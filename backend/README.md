@@ -13,7 +13,7 @@
 
 ## 📖 项目概述
 
-陕西非遗文化智能旅游平台的后端服务，提供用户认证、非遗数据管理、论坛系统、Agent 服务代理等核心功能。
+陕西非遗文化智能旅游平台的后端服务，提供用户认证、非遗数据管理与论坛系统。新版 Agent 统一走 canonical `/api/v1/`，不再由 Django 代理旧 Agent。
 
 基于 **Django 4.2** + **Django REST Framework** 构建的后端 API 服务，为前端提供数据接口和业务逻辑支持。
 
@@ -127,7 +127,6 @@ DB_USER=root
 DB_PASSWORD=your_password
 REDIS_HOST=127.0.0.1
 BAIDU_MAP_AK=your_baidu_map_ak
-AGENT_SERVICE_URL=http://localhost:8001
 ```
 
 ### 数据库初始化
@@ -234,11 +233,11 @@ gunicorn heritage_project.wsgi:application --bind 0.0.0.0:8000
 | `/api/forum/tags/` | GET | 标签列表 |
 | `/api/forum/users/{id}/follow/` | POST | 切换用户关注状态 |
 
-### Agent 代理接口
+### Agent 网关接口
 
 | 接口 | 方法 | 描述 |
 |:---|:---:|:---|
-| `/api/agent/{path}` | ALL | 代理转发到 Agent 服务（开发环境） |
+| `/api/v1/{path}` | GET/POST/PATCH | 转发到 canonical Agent；旧 `/api/agent/` 明确返回 404 |
 | `/api/map/config/` | GET | 获取百度地图 API 配置 |
 
 ### 管理后台接口
@@ -311,19 +310,7 @@ gunicorn heritage_project.wsgi:application --bind 0.0.0.0:8000
 
 ### Agent 服务代理
 
-生产环境由 Nginx 直接将 `/api/agent/` 请求转发到 Agent 服务（不经过 Django）：
-
-```
-# 生产环境
-前端 → Nginx → Agent服务(localhost:8001)
-```
-
-Django 中保留 `/api/agent/<path>` 反向代理路由，仅在开发环境（无 Nginx）时生效：
-
-```
-# 开发环境
-前端 → Django后端(/api/agent/*) → Agent服务(localhost:8001)
-```
+同源开发请求经 Django `/api/v1/` 转发到 `CANONICAL_AGENT_SERVICE_URL`（通常指向本机 8010）；Nginx 部署配置也将 `/api/v1/` 代理到 canonical 服务。旧 8001 服务和 `/api/agent/` 代理入口已退役，不应再启动或配置 `AGENT_SERVICE_URL`。
 
 ### Redis 缓存
 

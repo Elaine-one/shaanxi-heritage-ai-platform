@@ -1,0 +1,1163 @@
+# -*- coding: utf-8 -*-
+"""交互式规划草稿领域契约测试（B07-C10）。
+
+覆盖：状态机启用边界（本批仅 COLLECTING/READY）、稳定 heritage identity
+词表反例、手动勾选逐项验证（整体拒绝）、受控字段 spec 反例（未知字段/
+非法枚举/int 类型与范围/default 来源越界/日期格式）、就绪判定最小条件
+与固定缺失序、明日默认日期（可追踪 source=default）、选择卡确定性目录
+（缺什么问什么）、偏好两级优先级排序（manual 提交序 > favorites
+heritage_id 升序）、引导文本确定性（无模型参与、不输出草稿 JSON）、
+start gate 拒绝细节、不可变值对象边界。
+
+只测 :mod:`Agent.domain.planning` 纯领域逻辑：无网络、无数据库、无模型。
+"""
+
+from datetime import date, timedelta
+
+import pathlib
+
+import pytest
+
+from Agent.core.contracts import ErrorCode
+from Agent.domain.planning import (
+    DRAFT_PANEL_NAME,
+    FIELD_ANSWER_FIELDS,
+    FIELD_CHOICE_OPTIONS,
+    FIELD_LABELS,
+    REPORTS_PANEL_NAME,
+    REQUIRED_FIELD_NAMES,
+    START_BUTTON_NAME,
+    FavoritePreference,
+    PlanningChoiceCard,
+    PlanningDraft,
+    PlanningDraftStatus,
+    PlanningRequirements,
+    PlanningReadiness,
+    TravelPlanningCoordinator,
+    UserFavoriteEntry,
+    _ALLOWED_STATUS_TRANSITIONS,
+    apply_field_updates,
+    build_choice_cards,
+    compute_readiness,
+    default_plan_date,
+    render_no_draft_guidance,
+    render_planning_guidance,
+    resolve_field_answer,
+    validate_heritage_id,
+    validate_selection_input,
+    validate_status_transition,
+)
+from Agent.runtime import HarnessRuntimeError
+
+
+def _entry(heritage_id="heritage-1", name="陕西皮影戏", *, is_public=True,
+           category="传统戏剧", region="陕西"):
+    return UserFavoriteEntry(
+        heritage_id=heritage_id, name=name, category=category, region=region,
+        image_ref=f"/media/{heritage_id}.jpg", is_public=is_public,
+    )
+
+
+def _draft(*, favorites=(), selected=(), actor="u1", thread="11111111-1111-1111-1111-111111111111",
+           draft_id="draft-1", today=date(2026, 9, 16)):
+    """经 Coordinator 真实路径构建草稿（不手搓聚合内部状态）。"""
+    return TravelPlanningCoordinator.create_draft(
+        draft_id=draft_id, thread_id=thread, actor_user_id=actor,
+        favorites=tuple(favorites), selected_ids=list(selected), today=today,
+    )
+
+
+_FULL_FIELDS = (
+    ("departure_location", "西安市区", "user_input"),
+    ("travel_days", 3, "user_input"),
+    ("travel_mode", "self_driving", "choice_card"),
+    ("companion_count", 2, "user_input"),
+    ("budget_range", "全程预算暂不确定", "user_input"),
+)
+
+
+def _apply(draft, *extra, manual_entries=None, favorite_entries=None):
+    return apply_field_updates(
+        draft,
+        [ {"field": f, "value": v, "source": s} for f, v, s in _FULL_FIELDS ]
+        + [ {"field": f, "value": v, "source": s} for f, v, s in extra ],
+        manual_entries=manual_entries, favorite_entries=favorite_entries,
+    )
+
+
+# ── 状态机 ───────────────────────────────────────────────────────────────
+
+class TestStatusVocabulary:
+    def test_nine_state_vocabulary(self):
+        """九态词表（B07-C13 七态扩展：+EDIT_REQUESTED/+APPROVED）。"""
+        assert {s.value for s in PlanningDraftStatus} == {
+            "collecting", "ready", "generating", "candidate_ready",
+            "edit_requested", "approved",
+            "confirmed", "cancelled", "failed",
+        }
+
+    @pytest.mark.parametrize("status", list(PlanningDraftStatus))
+    def test_all_statuses_constructible(self, status):
+        """九态全部启用（B07-C13）：构造器仅校验状态类型，不封锁词表。"""
+        draft = PlanningDraft(
+            draft_id="draft-x", thread_id="t", actor_user_id="u",
+            status=status,
+            requirements=PlanningRequirements(),
+            manual_preferences=(), favorite_preferences=(),
+            version=1, created_at="now", updated_at="now",
+        )
+        assert draft.status is status
+
+    def test_non_enum_status_rejected(self):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            PlanningDraft(
+                draft_id="draft-x", thread_id="t", actor_user_id="u",
+                status="ready",  # type: ignore[arg-type]
+                requirements=PlanningRequirements(),
+                manual_preferences=(), favorite_preferences=(),
+                version=1, created_at="now", updated_at="now",
+            )
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+
+
+# ── 状态转移表（fail-closed） ────────────────────────────────────────────
+
+class TestStatusTransitions:
+
+    def _transition_pairs(self) -> list[tuple[PlanningDraftStatus, PlanningDraftStatus]]:
+        return [
+            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.READY),
+            (PlanningDraftStatus.READY, PlanningDraftStatus.COLLECTING),
+            (PlanningDraftStatus.READY, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.CANDIDATE_READY),
+            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.FAILED),
+            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.CANCELLED),
+            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.READY),  # 重启孤儿恢复
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.READY),
+            # B07-C13 候选期：确认修改 / 接受候选
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.EDIT_REQUESTED),
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.APPROVED),
+            # C50：一次最终保存的原子协调器出口。
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.EDIT_REQUESTED),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.READY),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.COLLECTING),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.READY),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.COLLECTING),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.EDIT_REQUESTED),
+            (PlanningDraftStatus.CONFIRMED, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.FAILED, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.CANCELLED, PlanningDraftStatus.GENERATING),
+        ]
+
+    def test_allowed_transitions_accepted(self):
+        for current, target in self._transition_pairs():
+            # 不抛异常即通过
+            validate_status_transition(current, target)
+
+    @pytest.mark.parametrize(
+        "current,target",
+        [
+            # GENERATING→READY（重启孤儿恢复）是合法出口，不在禁止之列。
+            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.GENERATING),
+            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.READY, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.FAILED),
+            (PlanningDraftStatus.CONFIRMED, PlanningDraftStatus.FAILED),
+            (PlanningDraftStatus.CONFIRMED, PlanningDraftStatus.CANCELLED),
+            (PlanningDraftStatus.FAILED, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.CANCELLED, PlanningDraftStatus.CONFIRMED),
+            # 收集/修改阶段仍不能绕过可用工作稿直接保存。
+            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.COLLECTING),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.CONFIRMED),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.APPROVED),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.FAILED),
+            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.CANCELLED),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.FAILED),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.CANCELLED),
+            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.APPROVED),
+        ],
+    )
+    def test_forbidden_transitions_rejected(self, current, target):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            validate_status_transition(current, target)
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+        assert "转移不合法" in str(exc_info.value)
+
+    def test_every_status_has_transition_row(self):
+        for status in PlanningDraftStatus:
+            assert status in _ALLOWED_STATUS_TRANSITIONS
+
+    def test_edit_returns_confirmed_draft_to_ready(self):
+        """CONFIRMED 草稿编辑后回到 READY/COLLECTING（不覆盖既有 revision）。"""
+        draft = PlanningDraft(
+            draft_id="draft-x", thread_id="t", actor_user_id="u",
+            status=PlanningDraftStatus.CONFIRMED,
+            requirements=PlanningRequirements(),
+            manual_preferences=(), favorite_preferences=(),
+            version=1, created_at="now", updated_at="now",
+        )
+        updated = apply_field_updates(
+            draft,
+            [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
+        )
+        assert updated.status in (
+            PlanningDraftStatus.READY, PlanningDraftStatus.COLLECTING,
+        )
+        assert updated.version == draft.version + 1
+
+    def test_new_draft_starts_collecting(self):
+        assert _draft(favorites=[_entry()]).status is PlanningDraftStatus.COLLECTING
+
+
+# ── C13 候选期修改语义（派生 EDIT_REQUESTED；原候选保留） ────────────────
+
+def _candidate_phase_draft(status: PlanningDraftStatus, *, version: int = 7):
+    """构造候选期草稿（字段齐备；直接注入状态，不经转移路径）。"""
+    draft = _apply(_draft(favorites=[_entry()]))
+    return PlanningDraft(
+        draft_id=draft.draft_id, thread_id=draft.thread_id,
+        actor_user_id=draft.actor_user_id, status=status,
+        requirements=draft.requirements,
+        manual_preferences=draft.manual_preferences,
+        favorite_preferences=draft.favorite_preferences,
+        version=version, created_at=draft.created_at, updated_at=draft.updated_at,
+    )
+
+
+class TestCandidatePhaseEdits:
+    """B07-C13：候选期三态字段修改一律派生 EDIT_REQUESTED（不回收集期）。"""
+
+    @pytest.mark.parametrize("phase_status", [
+        PlanningDraftStatus.CANDIDATE_READY,
+        PlanningDraftStatus.EDIT_REQUESTED,
+        PlanningDraftStatus.APPROVED,
+    ])
+    def test_edit_in_candidate_phase_derives_edit_requested(self, phase_status):
+        draft = _candidate_phase_draft(phase_status)
+        updated = apply_field_updates(
+            draft,
+            [{"field": "travel_days", "value": 5, "source": "user_input"}],
+        )
+        assert updated.status is PlanningDraftStatus.EDIT_REQUESTED
+        assert updated.version == draft.version + 1
+
+    def test_edit_making_draft_not_ready_stays_edit_requested(self):
+        """T2：候选期修改后未就绪停留 EDIT_REQUESTED（start gate 422 拦截），
+        不得重置回 COLLECTING/READY。以显式空勾选 + 空其余收藏（三态语义）
+        清掉全部偏好来源制造未就绪（受控字段不接受空值，清字段不是 PATCH
+        语义）。"""
+        draft = _candidate_phase_draft(PlanningDraftStatus.CANDIDATE_READY)
+        updated = apply_field_updates(
+            draft,
+            [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
+            manual_entries=[], favorite_entries=[],
+        )
+        assert updated.status is PlanningDraftStatus.EDIT_REQUESTED
+        assert not compute_readiness(updated).ready
+
+    def test_not_ready_edit_requested_start_gate_rejects_with_missing(self):
+        draft = _candidate_phase_draft(PlanningDraftStatus.EDIT_REQUESTED)
+        unready = apply_field_updates(
+            draft,
+            [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
+            manual_entries=[], favorite_entries=[],
+        )
+        assert not compute_readiness(unready).ready
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            TravelPlanningCoordinator.start_gate(unready)
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_edit_requested_self_transition_allows_continued_edits(self):
+        """T3：EDIT_REQUESTED 继续修改 = 自环（version 递增，状态不变）。"""
+        draft = _candidate_phase_draft(PlanningDraftStatus.EDIT_REQUESTED)
+        updated = apply_field_updates(
+            draft,
+            [{"field": "special_requests", "value": "避开节假日", "source": "user_input"}],
+        )
+        assert updated.status is PlanningDraftStatus.EDIT_REQUESTED
+        assert updated.version == draft.version + 1
+
+    @pytest.mark.parametrize("phase_status", [
+        PlanningDraftStatus.FAILED, PlanningDraftStatus.CANCELLED,
+    ])
+    def test_non_candidate_phase_edit_behavior_unchanged(self, phase_status):
+        """不回归：FAILED/CANCELLED 编辑仍派生 COLLECTING/READY（既有语义）。"""
+        draft = _candidate_phase_draft(phase_status)
+        updated = apply_field_updates(
+            draft,
+            [{"field": "travel_days", "value": 4, "source": "user_input"}],
+        )
+        assert updated.status in (
+            PlanningDraftStatus.COLLECTING, PlanningDraftStatus.READY,
+        )
+
+    def test_generating_edit_still_rejected(self):
+        draft = _candidate_phase_draft(PlanningDraftStatus.GENERATING)
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            apply_field_updates(
+                draft,
+                [{"field": "travel_days", "value": 4, "source": "user_input"}],
+            )
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+
+
+# ── 稳定 heritage identity ───────────────────────────────────────────────
+
+class TestHeritageIdentity:
+    @pytest.mark.parametrize("value", [
+        "heritage-1", "heritage-42", "heritage-1234567890",
+    ])
+    def test_valid_ids(self, value):
+        assert validate_heritage_id(value) == value
+
+    @pytest.mark.parametrize("value", [
+        "heritage-0", "heritage-", "heritage", "heritage-abc", "HERITAGE-1",
+        "heritage-1.5", "heritage-01", "heritage-12345678901", "", "1",
+        "heritage-1 ", None, 42,
+    ])
+    def test_invalid_ids_rejected(self, value):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            validate_heritage_id(value)
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+        assert "非遗项目 ID 格式不合法" in str(exc_info.value)
+
+
+# ── 收藏 allow-list 投影 ─────────────────────────────────────────────────
+
+class TestUserFavoriteEntry:
+    def test_name_is_stripped(self):
+        assert _entry(name="  皮影  ").name == "皮影"
+
+    def test_blank_name_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            _entry(name="   ")
+
+    def test_non_string_category_becomes_empty(self):
+        assert _entry(category=None).category == ""
+
+    def test_empty_image_ref_becomes_none(self):
+        assert _entry().image_ref.startswith("/media/")
+        entry = UserFavoriteEntry(
+            heritage_id="heritage-2", name="泥塑", category="", region="",
+            image_ref="", is_public=True,
+        )
+        assert entry.image_ref is None
+
+    def test_immutable(self):
+        entry = _entry()
+        with pytest.raises(AttributeError):
+            entry.name = "改名"
+
+    def test_is_public_false_allowed_on_entry(self):
+        assert _entry(is_public=False).is_public is False
+
+
+# ── 手动勾选逐项验证 ─────────────────────────────────────────────────────
+
+class TestSelectionValidation:
+    def test_valid_selection_preserves_order(self):
+        favorites = [_entry("heritage-3"), _entry("heritage-1")]
+        selected = validate_selection_input(
+            ["heritage-3", "heritage-1"], favorites
+        )
+        assert [e.heritage_id for e in selected] == ["heritage-3", "heritage-1"]
+
+    def test_empty_selection_ok(self):
+        assert validate_selection_input([], [_entry()]) == ()
+
+    def test_bad_format_rejected(self):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            validate_selection_input(["heritage-0"], [_entry()])
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_not_in_favorites_rejected(self):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            validate_selection_input(["heritage-99"], [_entry()])
+        assert "所选项目不在当前用户收藏中" in str(exc_info.value)
+
+    def test_not_public_rejected(self):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            validate_selection_input(
+                ["heritage-1"], [_entry(is_public=False)]
+            )
+        assert "所选项目当前不可用" in str(exc_info.value)
+
+    def test_duplicate_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            validate_selection_input(
+                ["heritage-1", "heritage-1"], [_entry()]
+            )
+
+    def test_all_or_nothing(self):
+        """任何一项失败整体拒绝（不部分接受）。"""
+        favorites = [_entry("heritage-1"), _entry("heritage-2")]
+        with pytest.raises(HarnessRuntimeError):
+            validate_selection_input(
+                ["heritage-1", "heritage-999"], favorites
+            )
+
+
+# ── 受控字段 spec ────────────────────────────────────────────────────────
+
+class TestFieldSpec:
+    def test_required_field_names_fixed_order(self):
+        """当前就绪门槛使用行程所需的五项最低事实。"""
+        assert REQUIRED_FIELD_NAMES == (
+            "departure_location", "travel_days", "travel_mode",
+            "companion_count", "budget_range",
+        )
+
+    def test_with_update_returns_new_instance(self):
+        req = PlanningRequirements()
+        updated = req.with_update("travel_mode", "charter", "choice_card")
+        assert req.value_of("travel_mode") is None
+        assert updated.value_of("travel_mode") == "charter"
+        assert updated.source_of("travel_mode") == "choice_card"
+
+    def test_unknown_field_rejected(self):
+        with pytest.raises(Exception, match="未知字段"):
+            PlanningRequirements().with_update("destination", "西安", "user_input")
+
+    def test_invalid_enum_rejected(self):
+        with pytest.raises(Exception, match="受控词表"):
+            PlanningRequirements().with_update(
+                "travel_mode", "rocket", "choice_card"
+            )
+
+    @pytest.mark.parametrize("value", ["3", 3.0, True, None])
+    def test_travel_days_requires_int(self, value):
+        with pytest.raises(Exception, match="类型不合法"):
+            PlanningRequirements().with_update(
+                "travel_days", value, "user_input"
+            )
+
+    @pytest.mark.parametrize("value", [0, 16, -1])
+    def test_travel_days_range(self, value):
+        with pytest.raises(Exception, match="超出范围"):
+            PlanningRequirements().with_update(
+                "travel_days", value, "user_input"
+            )
+
+    def test_companion_count_range(self):
+        with pytest.raises(Exception):
+            PlanningRequirements().with_update(
+                "companion_count", 51, "user_input"
+            )
+
+    def test_departure_location_blank_rejected(self):
+        with pytest.raises(Exception, match="不能为空"):
+            PlanningRequirements().with_update(
+                "departure_location", "   ", "user_input"
+            )
+
+    def test_departure_location_too_long_rejected(self):
+        with pytest.raises(Exception, match="超长"):
+            PlanningRequirements().with_update(
+                "departure_location", "西" * 51, "user_input"
+            )
+
+    def test_special_requests_too_long_rejected(self):
+        with pytest.raises(Exception, match="超长"):
+            PlanningRequirements().with_update(
+                "special_requests", "长" * 201, "user_input"
+            )
+
+    def test_special_requests_control_chars_stripped(self):
+        updated = PlanningRequirements().with_update(
+            "special_requests", "  无障碍\t需求 ", "user_input"
+        )
+        # 非可打印字符被剥除（不替换为空格）；首尾空白 strip。
+        assert updated.value_of("special_requests") == "无障碍需求"
+
+    def test_default_source_only_for_plan_date(self):
+        with pytest.raises(Exception, match="default 来源仅适用于"):
+            PlanningRequirements().with_update(
+                "travel_mode", "charter", "default"
+            )
+
+    def test_client_cannot_use_default_even_for_plan_date_via_service_path(self):
+        """domain 允许 plan_date+default（服务端创建专用）；service 层
+        schema 拒绝客户端提交（API 测试锁定）。"""
+        req = PlanningRequirements().with_update(
+            "plan_date", "2026-10-01", "default"
+        )
+        assert req.source_of("plan_date") == "default"
+
+    @pytest.mark.parametrize("value", ["2026-13-01", "2026/09/17", "明天",
+                                       "2026-02-30", 20260917])
+    def test_plan_date_format_rejected(self, value):
+        with pytest.raises(Exception):
+            PlanningRequirements().with_update(
+                "plan_date", value, "user_input"
+            )
+
+    def test_interests_string_normalized_to_tuple(self):
+        updated = PlanningRequirements().with_update(
+            "interests", "food", "user_input"
+        )
+        assert updated.value_of("interests") == ("food",)
+
+    def test_interests_empty_rejected(self):
+        with pytest.raises(Exception):
+            PlanningRequirements().with_update(
+                "interests", [], "user_input"
+            )
+
+    def test_interests_duplicates_rejected(self):
+        with pytest.raises(Exception):
+            PlanningRequirements().with_update(
+                "interests", ["food", "food"], "user_input"
+            )
+
+    def test_interests_invalid_value_rejected(self):
+        with pytest.raises(Exception, match="受控词表"):
+            PlanningRequirements().with_update(
+                "interests", ["shopping"], "user_input"
+            )
+
+    def test_storage_round_trip(self):
+        req = PlanningRequirements({
+            "plan_date": {"value": "2026-09-17", "source": "default"},
+        }).with_update("travel_mode", "charter", "choice_card")
+        restored = PlanningRequirements.from_storage(req.as_storage_dict())
+        assert restored == req
+
+    def test_storage_structure_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            PlanningRequirements({"travel_mode": {"value": "charter"}})
+
+
+# ── 就绪判定 ─────────────────────────────────────────────────────────────
+
+class TestReadiness:
+    def test_selection_cancel_preserves_autonomous_favorites_mode(self):
+        draft = _apply(_draft(favorites=[_entry()]))
+        assert compute_readiness(draft).ready
+        chosen = _apply(draft, manual_entries=(_entry(),), favorite_entries=())
+        assert compute_readiness(chosen).ready
+        cleared = _apply(chosen, manual_entries=(), favorite_entries=(_entry(),))
+        assert compute_readiness(cleared).ready
+        assert compute_readiness(cleared).missing_labels == ()
+        assert "不要求逐项勾选" in render_planning_guidance(
+            cleared, compute_readiness(cleared))
+
+    def test_fresh_draft_missing_five_fields_in_fixed_order(self):
+        draft = _draft(favorites=[_entry()])
+        readiness = compute_readiness(draft)
+        assert readiness.missing_fields == REQUIRED_FIELD_NAMES
+        assert list(readiness.missing_labels) == [
+            FIELD_LABELS[f] for f in REQUIRED_FIELD_NAMES
+        ]
+        assert readiness.ready is False
+        assert readiness.has_preference_source is True  # 其余收藏快照非空
+
+    def test_default_date_annotated_in_summary(self):
+        draft = _draft(today=date(2026, 9, 16))
+        line = next(
+            line for line in compute_readiness(draft).summary_lines
+            if line.startswith("出发日期")
+        )
+        assert line == "出发日期：2026-09-17（暂按默认安排，可随时修改）"
+
+    def test_default_date_is_tomorrow(self):
+        today = date(2026, 9, 16)
+        assert default_plan_date(today) == (today + timedelta(days=1)).isoformat()
+
+    def test_fields_filled_but_no_preference_source_not_ready(self):
+        draft = _draft()  # 无收藏、无勾选
+        draft = _apply(draft)
+        readiness = compute_readiness(draft)
+        assert readiness.missing_fields == ()
+        assert readiness.has_preference_source is False
+        assert readiness.ready is False
+
+    def test_interests_count_as_preference_source(self):
+        draft = _draft()
+        draft = _apply(draft, ("interests", "food", "user_input"))
+        readiness = compute_readiness(draft)
+        assert readiness.has_preference_source is True
+        assert readiness.ready is True
+        assert readiness.missing_labels == ()
+
+    def test_ready_with_manual_preferences(self):
+        draft = _draft(favorites=[_entry()], selected=["heritage-1"])
+        draft = _apply(draft)
+        readiness = compute_readiness(draft)
+        assert readiness.ready is True
+        assert any("本次希望尽量纳入" in line
+                   for line in readiness.summary_lines)
+
+    def test_rest_favorites_count_as_preference_source(self):
+        draft = _draft(favorites=[_entry("heritage-2"), _entry("heritage-1")])
+        draft = _apply(draft, manual_entries=(), favorite_entries=(
+            _entry("heritage-2"), _entry("heritage-1"),
+        ))
+        readiness = compute_readiness(draft)
+        assert readiness.ready is True
+        assert readiness.missing_fields == ()
+        assert any("2 项收藏将作为偏好参考" in line
+                   for line in readiness.summary_lines)
+
+    def test_summary_line_for_user_input_date_has_no_default_note(self):
+        draft = _draft(favorites=[_entry()])
+        draft = _apply(draft, ("plan_date", "2026-10-01", "user_input"))
+        line = next(
+            line for line in compute_readiness(draft).summary_lines
+            if line.startswith("出发日期")
+        )
+        assert line == "出发日期：2026-10-01"
+        assert "暂按默认安排" not in line
+
+
+# ── 受控选择卡目录 ───────────────────────────────────────────────────────
+
+class TestChoiceCards:
+    def test_fresh_draft_card_catalog_order(self):
+        """每次只呈现当前缺失的第一项必填卡，并提供收藏多选卡。"""
+        draft = _draft(favorites=[_entry()])
+        cards = build_choice_cards(draft, [_entry()])
+        assert [c.card_id for c in cards] == [
+            "card_departure_location", "card_favorites",
+        ]
+
+    def test_kinds(self):
+        draft = _draft(favorites=[_entry()])
+        cards = {c.card_id: c for c in build_choice_cards(draft, [_entry()])}
+        assert cards["card_departure_location"].kind == "custom"
+        assert cards["card_favorites"].kind == "favorites"
+        assert cards["card_favorites"].allow_multiple is True
+
+    def test_filled_fields_no_longer_carded(self):
+        draft = _draft(favorites=[_entry()])
+        draft = apply_field_updates(draft, [
+            {"field": "travel_mode", "value": "charter", "source": "choice_card"},
+        ])
+        ids = [c.card_id for c in build_choice_cards(draft, [_entry()])]
+        assert "card_travel_mode" not in ids
+        assert "card_departure_location" in ids
+
+    def test_favorites_card_options_from_allow_list(self):
+        favorites = [_entry("heritage-2", "凤翔泥塑"), _entry("heritage-1", "皮影")]
+        draft = _draft(favorites=favorites)
+        favorites_card = next(
+            c for c in build_choice_cards(draft, favorites)
+            if c.card_id == "card_favorites"
+        )
+        assert favorites_card.options == (
+            {"value": "heritage-2", "label": "凤翔泥塑"},
+            {"value": "heritage-1", "label": "皮影"},
+        )
+
+    def test_enum_options_are_controlled_vocabulary(self):
+        draft = apply_field_updates(_draft(), [
+            {"field": "departure_location", "value": "西安市", "source": "user_input"},
+            {"field": "travel_days", "value": 3, "source": "user_input"},
+        ])
+        travel_mode = next(
+            c for c in build_choice_cards(draft, [])
+            if c.card_id == "card_travel_mode"
+        )
+        assert [o["value"] for o in travel_mode.options] == [
+            "self_driving", "public_transport", "charter", "undecided",
+        ]
+
+    def test_card_rejects_unknown_kind(self):
+        with pytest.raises(HarnessRuntimeError):
+            PlanningChoiceCard(
+                card_id="card_x", kind="free_text", field=None,
+                prompt="p", options=(),
+            )
+
+
+# ── 应用更新 / 状态派生 / 优先级 ─────────────────────────────────────────
+
+class TestResolveFieldAnswer:
+    """B07-C28：``ask_user`` 答案 → 受控值的确定性转换。
+
+    转换只在**无歧义**时成立；失败返回 ``(False, None)``，调用方按「本次
+    不写草稿」降级——本函数不猜测、不清洗（不阻断对话）。
+    """
+
+    def test_enum_accepts_controlled_value(self):
+        assert resolve_field_answer("travel_mode", "self_driving") == (
+            True, "self_driving",
+        )
+
+    @pytest.mark.parametrize(
+        "field,label,value",
+        [
+            ("travel_mode", "自驾", "self_driving"),
+            ("travel_mode", "还没想好", "undecided"),
+            ("companion_group", "家庭出行", "family"),
+            ("budget_tier", "品质优先", "premium"),
+            ("pace", "深度紧凑", "intensive"),
+        ],
+    )
+    def test_enum_accepts_standard_label(self, field, label, value):
+        """标准中文说法逐字取自受控选项表（模型照抄的同一份）。"""
+        assert resolve_field_answer(field, label) == (True, value)
+
+    def test_enum_covers_every_option_in_table(self):
+        """选项表每一项都能反查——渲染与反查同源，不得有对不上的项。"""
+        for field, options in FIELD_CHOICE_OPTIONS.items():
+            for value, label in options:
+                assert resolve_field_answer(field, label) == (True, value)
+
+    def test_enum_rejects_unknown_text(self):
+        assert resolve_field_answer("travel_mode", "随便走走") == (False, None)
+
+    def test_enum_rejects_cross_field_label(self):
+        """别的字段的中文说法不得跨字段命中。"""
+        assert resolve_field_answer("pace", "自驾") == (False, None)
+
+    def test_int_accepts_plain_digits(self):
+        assert resolve_field_answer("travel_days", "5") == (True, 5)
+
+    @pytest.mark.parametrize(
+        "field,answer,expected",
+        [
+            ("travel_days", "3天", 3),
+            ("travel_days", "5日", 5),
+            ("travel_days", "3 天", 3),
+            ("companion_count", "2人", 2),
+            ("companion_count", "4位", 4),
+        ],
+    )
+    def test_int_accepts_declared_unit_suffix(self, field, answer, expected):
+        """带**已声明**单位的数字照收（真实模型实测：天数问题 3/3 次给的
+        都是「3天」这类选项，不收则必填项永远写不进草稿）。"""
+        assert resolve_field_answer(field, answer) == (True, expected)
+
+    @pytest.mark.parametrize(
+        "field,answer",
+        [
+            ("travel_days", "3天左右"),   # 限定词：可能是 3 也可能是 4
+            ("travel_days", "7天及以上"),  # 区间：不是单值
+            ("travel_days", "约3天"),
+            ("travel_days", "3周"),       # 未声明的单位
+            ("travel_days", "3人"),       # 别的字段的单位，不跨字段命中
+            ("companion_count", "2天"),
+            ("travel_days", "天"),
+        ],
+    )
+    def test_int_rejects_hedged_or_undeclared_unit(self, field, answer):
+        """剥掉已声明单位后仍须纯数字：带限定词/区间的照旧拒绝——这是去
+        单位，不是猜区间（「不清洗不猜测」原则不回退）。"""
+        assert resolve_field_answer(field, answer) == (False, None)
+
+    @pytest.mark.parametrize("answer", ["0", "16", "-1", "1.5", "abc"])
+    def test_int_rejects_out_of_range_or_non_numeric(self, answer):
+        assert resolve_field_answer("travel_days", answer) == (False, None)
+
+    @pytest.mark.parametrize("answer,expected", [("1", 1), ("15", 15)])
+    def test_int_accepts_range_bounds(self, answer, expected):
+        assert resolve_field_answer("travel_days", answer) == (True, expected)
+
+    def test_text_field_strips_outer_whitespace_only(self):
+        """文本字段仅去首尾空白：清洗与长度由领域校验把关，本函数不动手。"""
+        assert resolve_field_answer("departure_location", " 西安市 ") == (
+            True, "西安市",
+        )
+
+    def test_multivalue_field_not_converted(self):
+        """interests 为受控多值词表，本版不转换（非必填，且需词表反查）。"""
+        assert resolve_field_answer("interests", "摄影") == (False, None)
+
+    def test_declared_recordable_set_matches_actual_behaviour(self):
+        """``FIELD_ANSWER_FIELDS`` 是描述符对模型承诺的「能自动记录」集合，
+        必须与本函数实际接受的范围逐字一致——两者一旦脱节，模型就会为
+        一个写不进的字段声明 field，答案静默丢失（travel_days 曾踩过）。"""
+        probes = {
+            "travel_mode": "自驾", "companion_group": "家庭出行",
+            "budget_tier": "标准", "pace": "轻松悠闲",
+            "travel_days": "3", "companion_count": "2",
+            "departure_location": "西安市", "special_requests": "少爬山",
+            "interests": "摄影", "plan_date": "2026-10-01",
+            "budget_range": "全程预算暂不确定",
+        }
+        assert set(probes) == set(FIELD_LABELS)
+        for field, answer in probes.items():
+            ok, _ = resolve_field_answer(field, answer)
+            assert ok is (field in FIELD_ANSWER_FIELDS), field
+
+    def test_unknown_field_rejected(self):
+        """自造字段名（冒烟中模型确实会写 departure_place）一律不写。"""
+        assert resolve_field_answer("departure_place", "西安") == (False, None)
+
+    @pytest.mark.parametrize("answer", ["", "   "])
+    def test_blank_answer_rejected(self, answer):
+        assert resolve_field_answer("travel_mode", answer) == (False, None)
+
+    def test_resolved_value_is_writable(self):
+        """转换结果必须能直接过领域校验——两端不得脱节。"""
+        draft = _draft(favorites=[_entry()])
+        for field, answer in [
+            ("travel_mode", "自驾"),
+            ("travel_days", "3"),
+            ("departure_location", "西安市"),
+        ]:
+            ok, value = resolve_field_answer(field, answer)
+            assert ok, (field, answer)
+            draft = apply_field_updates(
+                draft,
+                [{"field": field, "value": value, "source": "user_input"}],
+            )
+        assert draft.requirements.entries["travel_mode"]["value"] == "self_driving"
+        assert draft.requirements.entries["travel_days"]["value"] == 3
+        assert draft.requirements.entries["departure_location"]["value"] == "西安市"
+
+
+class TestApplyUpdates:
+    def test_version_increments_and_original_unchanged(self):
+        draft = _draft(favorites=[_entry()])
+        updated = apply_field_updates(draft, [
+            {"field": "travel_mode", "value": "charter", "source": "choice_card"},
+        ])
+        assert updated.version == draft.version + 1
+        assert draft.version == 1
+        assert draft.requirements.value_of("travel_mode") is None
+
+    def test_status_derives_to_ready(self):
+        draft = _draft(favorites=[_entry()], selected=["heritage-1"])
+        ready = _apply(draft)
+        assert ready.status is PlanningDraftStatus.READY
+
+    def test_status_stays_collecting_without_preference(self):
+        draft = _draft()
+        collecting = _apply(draft)
+        assert collecting.status is PlanningDraftStatus.COLLECTING
+
+    def test_manual_snapshot_rebuilt_from_entries(self):
+        draft = _draft()
+        updated = apply_field_updates(
+            draft, [],
+            manual_entries=(_entry("heritage-5"), _entry("heritage-2")),
+        )
+        assert [p.heritage_id for p in updated.manual_preferences] == [
+            "heritage-5", "heritage-2"
+        ]
+        assert [p.position for p in updated.manual_preferences] == [0, 1]
+        assert all(p.priority == "manual"
+                   for p in updated.manual_preferences)
+
+    def test_favorite_snapshot_sorted_by_heritage_id(self):
+        draft = _draft()
+        updated = apply_field_updates(
+            draft, [],
+            favorite_entries=(
+                _entry("heritage-9"), _entry("heritage-2"),
+                _entry("heritage-5"),
+            ),
+        )
+        assert [p.heritage_id for p in updated.favorite_preferences] == [
+            "heritage-2", "heritage-5", "heritage-9"
+        ]
+        assert all(p.priority == "favorites"
+                   for p in updated.favorite_preferences)
+
+    def test_create_draft_priority_ordering(self):
+        favorites = [
+            _entry("heritage-7", "A"), _entry("heritage-2", "B"),
+            _entry("heritage-4", "C"),
+        ]
+        draft = _draft(favorites=favorites, selected=["heritage-4", "heritage-7"])
+        # manual = 提交序；favorites = 其余收藏 heritage_id 升序。
+        assert [p.heritage_id for p in draft.manual_preferences] == [
+            "heritage-4", "heritage-7"
+        ]
+        assert [p.heritage_id for p in draft.favorite_preferences] == ["heritage-2"]
+
+    def test_create_draft_default_date_source(self):
+        draft = _draft(today=date(2026, 9, 16))
+        assert draft.requirements.value_of("plan_date") == "2026-09-17"
+        assert draft.requirements.source_of("plan_date") == "default"
+
+    def test_create_draft_forged_selection_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            _draft(favorites=[_entry()], selected=["heritage-42"])
+
+    def test_create_draft_empty_favorites_ok(self):
+        draft = _draft()
+        assert draft.manual_preferences == ()
+        assert draft.favorite_preferences == ()
+
+    def test_structurally_invalid_update_rejected(self):
+        draft = _draft()
+        with pytest.raises(HarnessRuntimeError):
+            apply_field_updates(draft, [{"value": "x", "source": "user_input"}])
+        with pytest.raises(HarnessRuntimeError):
+            apply_field_updates(draft, [{"field": "travel_mode", "value": "x"}])
+
+
+class TestSelectionReplacementSemantics:
+    """勾选全量替换三态语义（B07-C10.1 修正：空序列 ≠ 未提交更新）。
+
+    缺陷回归背景：旧实现以序列真假值代替业务语义，提交空数组时旧
+    manual_preferences 被保留，同一项目同时落入手动与其余收藏两层。
+    """
+
+    FAVORITES = [
+        _entry("heritage-3", "皮影"), _entry("heritage-1", "泥塑"),
+        _entry("heritage-2", "剪纸"),
+    ]
+
+    def _rebuild(self, draft, selected_ids, favorites=None):
+        """模拟服务层路径：实时收藏 → 手动/其余拆分 → apply（纯 domain 等价）。"""
+        favorites = self.FAVORITES if favorites is None else favorites
+        selected = validate_selection_input(selected_ids, favorites)
+        selected_set = {e.heritage_id for e in selected}
+        rest = tuple(
+            e for e in favorites if e.heritage_id not in selected_set
+        )
+        return apply_field_updates(
+            draft, [], manual_entries=selected, favorite_entries=rest,
+        )
+
+    def test_empty_list_clears_all_manual_selections(self):
+        draft = _draft(favorites=self.FAVORITES, selected=["heritage-2", "heritage-1"])
+        cleared = self._rebuild(draft, [])
+        assert cleared.manual_preferences == ()
+        assert cleared.version == draft.version + 1
+
+    def test_cleared_items_move_to_favorites_layer_exclusively(self):
+        draft = _draft(favorites=self.FAVORITES, selected=["heritage-2", "heritage-1"])
+        cleared = self._rebuild(draft, [])
+        manual_ids = {p.heritage_id for p in cleared.manual_preferences}
+        favorite_ids = {p.heritage_id for p in cleared.favorite_preferences}
+        assert manual_ids.isdisjoint(favorite_ids)
+        # 原手动项目回到其余收藏层（heritage_id 升序）。
+        assert favorite_ids == {"heritage-1", "heritage-2", "heritage-3"}
+        assert [p.heritage_id for p in cleared.favorite_preferences] == [
+            "heritage-1", "heritage-2", "heritage-3",
+        ]
+
+    def test_deselect_one_of_many_preserves_order(self):
+        draft = _draft(favorites=self.FAVORITES, selected=["heritage-3", "heritage-1", "heritage-2"])
+        updated = self._rebuild(draft, ["heritage-3", "heritage-2"])
+        assert [p.heritage_id for p in updated.manual_preferences] == [
+            "heritage-3", "heritage-2",
+        ]
+        assert [p.heritage_id for p in updated.favorite_preferences] == ["heritage-1"]
+
+    def test_reselect_restores_manual_priority(self):
+        draft = _draft(favorites=self.FAVORITES, selected=["heritage-1"])
+        cleared = self._rebuild(draft, [])
+        restored = self._rebuild(cleared, ["heritage-1"])
+        assert [p.heritage_id for p in restored.manual_preferences] == ["heritage-1"]
+        assert [p.heritage_id for p in restored.favorite_preferences] == [
+            "heritage-2", "heritage-3",
+        ]
+
+    def test_empty_favorites_user_empty_list_semantics(self):
+        draft = _draft(favorites=[], selected=[])
+        cleared = self._rebuild(draft, [], favorites=[])
+        assert cleared.manual_preferences == ()
+        assert cleared.favorite_preferences == ()
+        assert cleared.version == draft.version + 1
+
+    def test_no_selection_update_keeps_snapshot_untouched(self):
+        draft = _draft(favorites=self.FAVORITES, selected=["heritage-1"])
+        updated = apply_field_updates(draft, [
+            {"field": "departure_location", "value": "西安", "source": "user_input"},
+        ])
+        assert [p.heritage_id for p in updated.manual_preferences] == ["heritage-1"]
+        assert [p.heritage_id for p in updated.favorite_preferences] == [
+            "heritage-2", "heritage-3",
+        ]
+
+    def test_field_only_update_does_not_clear_selection(self):
+        """API 默认值缺陷回归：无勾选更新时不得误清手动勾选。"""
+        draft = _draft(favorites=self.FAVORITES, selected=["heritage-1", "heritage-2"])
+        updated = _apply(draft)
+        assert [p.heritage_id for p in updated.manual_preferences] == [
+            "heritage-1", "heritage-2",
+        ]
+
+    def test_forged_id_still_rejected_on_replacement(self):
+        with pytest.raises(HarnessRuntimeError):
+            self._rebuild(_draft(favorites=self.FAVORITES), ["heritage-99"])
+
+    def test_not_public_entry_rejected_on_replacement(self):
+        favorites = [_entry("heritage-1", is_public=False)]
+        with pytest.raises(HarnessRuntimeError):
+            validate_selection_input(["heritage-1"], favorites)
+
+    def test_duplicate_ids_rejected_on_replacement(self):
+        with pytest.raises(HarnessRuntimeError):
+            validate_selection_input(["heritage-1", "heritage-1"], self.FAVORITES)
+
+
+# ── 引导文本 / start gate ────────────────────────────────────────────────
+
+class TestGuidanceAndStartGate:
+    def test_guidance_deterministic(self):
+        draft = _draft(favorites=[_entry()], selected=["heritage-1"])
+        readiness = compute_readiness(draft)
+        assert (render_planning_guidance(draft, readiness)
+                == render_planning_guidance(draft, readiness))
+
+    def test_guidance_contains_summary_missing_and_rules(self):
+        draft = _draft(favorites=[_entry()])
+        text = render_planning_guidance(draft, compute_readiness(draft))
+        assert "出发日期：2026-09-17" in text
+        assert "仍缺：" in text
+        assert "不得引导用户开始生成" in text
+        assert "真实工具" in text or "相关工具" in text
+        assert "生成 HTML 攻略" in text
+        assert "expected_version" in text
+
+    def test_guidance_does_not_leak_draft_json(self):
+        draft = _draft(favorites=[_entry()])
+        text = render_planning_guidance(draft, compute_readiness(draft))
+        # B07-C22 二期：draft_id（系统生成 UUID，update_draft 工具定位用）
+        # 是引导文本的唯一显式标识，不算泄漏；草稿 JSON 原文仍禁止输出。
+        assert "draft_id" in text
+        assert "draft-1" in text
+        assert "{" not in text and "}" not in text
+        assert "requirements" not in text
+
+    def test_no_draft_guidance_directs_to_start_planning(self):
+        """零草稿引导（C24 规划自发起）：此前该场景**不注入任何文本**
+        （``_planning_guidance_provider`` 返回 None），模型对规划链路完全
+        无感知；现在给出可行动作，并划定「仅咨询不建草稿」边界。"""
+        text = render_no_draft_guidance()
+        assert text == render_no_draft_guidance()  # 确定性（无模型参与）
+        assert "start_planning" in text
+        assert "不要" in text and "咨询" in text
+        # C49：可以对话内试排；不得把工作稿伪称已保存报告。
+        assert "edit_working_draft" in text
+        assert "不得伪称已保存报告" in text
+
+    def test_guidance_names_the_actual_ui_affordances(self):
+        """B07-C29：模型必须知道页面上有哪些可点入口，且名字是真的。
+
+        此前引导只在规则 3/5 里顺带提到「选项卡片」「开始生成路线」，
+        模型对工作台全貌无感知，会说出页面上并不存在的操作名。这里逐个
+        核对：可点入口名称 + 「由用户点击」这一层语义边界。
+        """
+        draft = _draft(favorites=[_entry()])
+        text = render_planning_guidance(draft, compute_readiness(draft))
+        for name in (START_BUTTON_NAME, REPORTS_PANEL_NAME, DRAFT_PANEL_NAME):
+            assert name in text, name
+        # C50：制作攻略不再次排程，也不是首次获得路线的前提。
+        assert "不重新排程" in text
+        assert "不自动保存" in text
+        assert "不得引导用户开始生成" in text
+        assert "edit_working_draft" in render_no_draft_guidance()
+
+    def test_planning_ui_affordance_names_match_frontend(self):
+        """同源守卫：引导文本里的入口名必须在前端真实存在（B07-C29）。
+
+        服务端 ``planning.py`` 与前端 JS/HTML 各写一份按钮文案，改一处
+        不改另一处就会出现「模型让用户点一个不存在的按钮」。这条测试把
+        两个仓库位置的字面量钉在一起——名字变了必须两边一起改。
+        """
+        root = pathlib.Path(__file__).resolve().parents[3]
+        draft_js = (root / "frontend/js/pages/planning-draft.js").read_text(
+            encoding="utf-8")
+        reports_js = (root / "frontend/js/pages/planning-reports.js").read_text(
+            encoding="utf-8")
+        workbench_html = (root / "frontend/pages/agent-workbench.html").read_text(
+            encoding="utf-8")
+        workbench_js = (
+            root / "frontend/js/pages/agent-workbench.js").read_text(
+                encoding="utf-8")
+        # 「开始生成路线」在规划模块的按钮文案里（B07-C22 状态化）。
+        assert START_BUTTON_NAME in draft_js
+        # 「我的规划」是工作台侧栏与报告面板的入口名。
+        assert REPORTS_PANEL_NAME in draft_js
+        assert REPORTS_PANEL_NAME in workbench_html
+        # 「规划快照」是右栏面板快照态的标题，由 showSnapshot 运行时写进
+        # #report-panel-title（B07-C32：草稿界面从对话面板顶部的草稿条迁入
+        # 右栏）。断言打在 JS 的字面量上而不是 HTML：HTML 里出现同名文字可能
+        # 只是注释，注释不构成用户看得到的入口——B07-C32 撤条时这条守卫就靠
+        # 一句注释里的「规划草稿条」维持了全绿，而页面上那个名字已经没了。
+        assert DRAFT_PANEL_NAME in workbench_js
+        # 报告下载能力必须在报告预览模块里真实存在。
+        assert "sandbox" in reports_js
+
+    def test_start_gate_rejects_not_ready_with_details(self):
+        draft = _draft()  # 无收藏、无勾选、无字段
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            TravelPlanningCoordinator.start_gate(draft)
+        error = exc_info.value
+        assert error.code is ErrorCode.VALIDATION_ERROR
+        details = error.error.details or {}
+        assert details["missing_fields"] == list(REQUIRED_FIELD_NAMES) + [
+            "preference_source"
+        ]
+        assert "偏好来源" in details["missing_labels"]
+
+    def test_start_gate_ready_returns_readiness(self):
+        draft = _draft(favorites=[_entry()], selected=["heritage-1"])
+        draft = _apply(draft, ("companion_count", 2, "user_input"),
+                       ("budget_range", "暂不确定", "user_input"))
+        readiness = TravelPlanningCoordinator.start_gate(draft)
+        assert readiness.ready is True
+
+    def test_start_gate_does_not_mutate_draft(self):
+        draft = _draft(favorites=[_entry()])
+        with pytest.raises(HarnessRuntimeError):
+            TravelPlanningCoordinator.start_gate(draft)
+        assert draft.status is PlanningDraftStatus.COLLECTING
+        assert draft.version == 1
+
+
+# ── 不可变值对象边界 ─────────────────────────────────────────────────────
+
+class TestImmutability:
+    def test_draft_immutable(self):
+        draft = _draft(favorites=[_entry()])
+        with pytest.raises(AttributeError):
+            draft.status = PlanningDraftStatus.READY
+
+    def test_requirements_immutable(self):
+        req = PlanningRequirements()
+        with pytest.raises(AttributeError):
+            req._entries = {}
+
+    def test_readiness_immutable(self):
+        readiness = PlanningReadiness(
+            ready=False, missing_fields=(), missing_labels=(),
+            has_preference_source=False, summary_lines=(),
+        )
+        with pytest.raises(AttributeError):
+            readiness.ready = True
+
+    def test_preference_immutable(self):
+        preference = FavoritePreference(
+            heritage_id="heritage-1", name="皮影", category="", region="",
+            image_ref=None, priority="manual", position=0,
+        )
+        with pytest.raises(AttributeError):
+            preference.position = 5
+
+    def test_preference_invalid_priority_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            FavoritePreference(
+                heritage_id="heritage-1", name="皮影", category="", region="",
+                image_ref=None, priority="whatever", position=0,
+            )
+
+    def test_preference_negative_position_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            FavoritePreference(
+                heritage_id="heritage-1", name="皮影", category="", region="",
+                image_ref=None, priority="manual", position=-1,
+            )
+
+    def test_preference_public_dict_is_allow_list(self):
+        preference = FavoritePreference(
+            heritage_id="heritage-1", name="皮影", category="戏剧",
+            region="陕西", image_ref="/m.jpg", priority="manual", position=0,
+        )
+        assert set(preference.as_public_dict()) == {
+            "heritage_id", "name", "category", "region", "image_ref",
+            "priority", "position",
+        }

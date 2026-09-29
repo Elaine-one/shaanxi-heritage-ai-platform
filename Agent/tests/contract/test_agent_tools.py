@@ -1,0 +1,296 @@
+# -*- coding: utf-8 -*-
+"""模型工具契约：``update_draft``（B07-C22 二期）与 ``start_planning``
+（C24 规划自发起）。
+
+固化 ``api_v1/agent_tools.py`` 的分支行为：
+- 正常路径：复用 PATCH 同段领域校验（``apply_updates``）+ 乐观并发写回
+  （``expected_version=current.version``），返回草稿就绪摘要；
+- owner 边界：非 owner actor / 不存在的 draft_id → store 错误语义透传，
+  工具不放大也不吞掉；
+- 参数防线：draft_id 空 / fields 空或非对象 / 缺执行身份 / 存储未就绪；
+- actor / thread 注入链路：工具实现显式声明形参，经 ToolExecutor 执行时
+  由执行上下文注入（模型伪造不了身份与线程归属）；
+- ``start_planning``：建无收藏快照的空草稿，一线程一份（幂等）；
+- 描述符形状：ask_user 只给描述符（拦截于 transport 层）、update_draft
+  必填 draft_id+fields、start_planning 无业务参数。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+
+import pytest
+
+from Agent.api_v1.agent_tools import (
+    ASK_USER_TOOL_NAME,
+    START_PLANNING_TOOL_NAME,
+    UPDATE_DRAFT_TOOL_NAME,
+    build_ask_user_descriptor,
+    build_start_planning_descriptor,
+    build_start_planning_tool,
+    build_update_draft_descriptor,
+    build_update_draft_tool,
+)
+from Agent.core.contracts import ErrorCode
+from Agent.domain.planning import (
+    FIELD_ANSWER_FIELDS,
+    FIELD_LABELS,
+    TravelPlanningCoordinator,
+)
+from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.tools import ToolExecutor
+
+from _runtime_fakes import tool_call
+
+
+class FakeDraftStore:
+    """镜像 ``MySqlPlanningDraftStore`` owner/版本语义的最小内存替身。"""
+
+    def __init__(self, draft=None):
+        self._draft = draft
+
+    def create_or_get(self, draft, actor_user_id):
+        """镜像真实现：thread 已有草稿则返回既有草稿（幂等），否则插入。"""
+        if self._draft is not None:
+            if self._draft.actor_user_id != actor_user_id:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.THREAD_FORBIDDEN, message="无权访问该规划草稿",
+                )
+            return self._draft, False
+        self._draft = draft
+        return draft, True
+
+    def get(self, draft_id, actor_user_id):
+        if self._draft is None or self._draft.draft_id != draft_id:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.PLANNING_DRAFT_NOT_FOUND,
+                message=f"规划草稿不存在: {draft_id}",
+            )
+        if self._draft.actor_user_id != actor_user_id:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.THREAD_FORBIDDEN, message="无权访问该规划草稿",
+            )
+        return self._draft
+
+    def update(self, draft, *, expected_version):
+        if self._draft.version != expected_version:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.PLANNING_DRAFT_CONFLICT,
+                message="规划草稿已被更新，请刷新后重试",
+            )
+        self._draft = draft
+        return draft
+
+
+def _make_draft(*, draft_id="draft-1", thread_id="t1", actor="u1"):
+    return TravelPlanningCoordinator.create_draft(
+        draft_id=draft_id, thread_id=thread_id, actor_user_id=actor,
+        favorites=[], selected_ids=[], today=date(2026, 9, 21),
+    )
+
+
+class TestUpdateDraftTool:
+    def test_writes_field_and_returns_summary(self):
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"departure_location": "西安市区"},
+            actor_user_id="u1",
+        ))
+        assert out["ok"] is True
+        assert out["draft_id"] == "draft-1"
+        assert out["version"] == 2  # 乐观并发推进
+        # 草稿是不可变值对象：apply_updates 产生新实例，store 持有新版本。
+        entry = store._draft.requirements.entries["departure_location"]
+        assert entry["value"] == "西安市区"
+        assert entry["source"] == "user_input"
+
+    def test_owner_boundary_rejects_foreign_actor(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"departure_location": "宝鸡市"},
+                actor_user_id="intruder",
+            ))
+        assert exc.value.code is ErrorCode.THREAD_FORBIDDEN
+
+    def test_unknown_draft_id_rejected(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(
+                draft_id="draft-404",
+                fields={"departure_location": "宝鸡市"},
+                actor_user_id="u1",
+            ))
+        assert exc.value.code is ErrorCode.PLANNING_DRAFT_NOT_FOUND
+
+    def test_invalid_field_value_rejected_by_domain_rules(self):
+        """字段校验复用 PATCH 领域规则：越界值被拒（不写第二套词表）。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"travel_days": 16},
+                actor_user_id="u1",
+            ))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    @pytest.mark.parametrize("kwargs", [
+        {"draft_id": "  ", "fields": {"departure_location": "宝鸡市"}},
+        {"draft_id": "draft-1", "fields": {}},
+        {"draft_id": "draft-1", "fields": "departure_location"},
+        {"draft_id": "", "fields": {"departure_location": "宝鸡市"}},
+    ])
+    def test_malformed_arguments_rejected(self, kwargs):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(actor_user_id="u1", **kwargs))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_missing_actor_rejected(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"departure_location": "宝鸡市"},
+            ))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_store_not_ready_rejected(self):
+        tool = build_update_draft_tool(lambda: None)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"departure_location": "宝鸡市"},
+                actor_user_id="u1",
+            ))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_executor_injects_actor_on_execution(self):
+        """actor 注入链路：模型 tool_call 只带 draft_id/fields，执行身份
+        由 ToolExecutor 从执行上下文注入——模型无法伪造 actor。"""
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        executor = ToolExecutor(
+            [build_update_draft_tool(lambda: store)], default_timeout_seconds=10,
+        )
+        result = asyncio.run(executor.execute_one(
+            tool_call("c1", UPDATE_DRAFT_TOOL_NAME,
+                      draft_id="draft-1",
+                      fields={"departure_location": "宝鸡市"}),
+            actor_user_id="u1",
+        ))
+        assert result.ok is True, result.error_message
+        assert result.content["version"] == 2
+
+
+class TestStartPlanningTool:
+    def test_creates_empty_draft_for_thread(self):
+        """模型自发起：建的是无收藏快照的空草稿，必需字段全缺。"""
+        store = FakeDraftStore()
+        tool = build_start_planning_tool(lambda: store)
+
+        out = asyncio.run(tool.func(actor_user_id="u1", thread_id="t1"))
+
+        assert out["ok"] is True
+        assert out["created"] is True
+        assert out["status"] == "collecting"
+        assert out["ready"] is False
+        assert out["missing"] == [
+            FIELD_LABELS["departure_location"], FIELD_LABELS["travel_days"],
+            FIELD_LABELS["travel_mode"], FIELD_LABELS["companion_count"], FIELD_LABELS["budget_range"],
+            "至少一项偏好来源",
+        ]
+        # 线程归属来自执行上下文（非模型参数）。
+        assert store._draft.thread_id == "t1"
+        assert store._draft.actor_user_id == "u1"
+
+    def test_idempotent_per_thread(self):
+        """一线程一份：重复调用返回既有草稿，不新建。"""
+        store = FakeDraftStore()
+        tool = build_start_planning_tool(lambda: store)
+        first = asyncio.run(tool.func(actor_user_id="u1", thread_id="t1"))
+        second = asyncio.run(tool.func(actor_user_id="u1", thread_id="t1"))
+
+        assert second["created"] is False
+        assert second["draft_id"] == first["draft_id"]
+        assert second["version"] == 1
+
+    @pytest.mark.parametrize("kwargs", [
+        {"thread_id": "t1"},
+        {"actor_user_id": "u1"},
+        {"actor_user_id": "u1", "thread_id": "  "},
+    ])
+    def test_missing_identity_or_thread_rejected(self, kwargs):
+        tool = build_start_planning_tool(lambda: FakeDraftStore())
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(**kwargs))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_store_not_ready_rejected(self):
+        tool = build_start_planning_tool(lambda: None)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func(actor_user_id="u1", thread_id="t1"))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_executor_injects_thread_and_actor(self):
+        """注入链路：模型 tool_call 无任何参数，actor 与 thread 均由执行器
+        从当前 Run 注入——模型既伪造不了身份，也伪造不了线程归属。"""
+        store = FakeDraftStore()
+        executor = ToolExecutor(
+            [build_start_planning_tool(lambda: store)], default_timeout_seconds=10,
+        )
+        result = asyncio.run(executor.execute_one(
+            tool_call("c1", START_PLANNING_TOOL_NAME),
+            actor_user_id="u1", thread_id="t1",
+        ))
+        assert result.ok is True, result.error_message
+        assert result.content["created"] is True
+        assert store._draft.thread_id == "t1"
+
+
+class TestToolDescriptors:
+    def test_ask_user_descriptor_shape(self):
+        d = build_ask_user_descriptor()
+        assert d.name == ASK_USER_TOOL_NAME
+        assert d.input_schema["required"] == ["question"]
+        assert d.input_schema["properties"]["options"]["maxItems"] == 6
+
+    def test_ask_user_declares_optional_field(self):
+        """B07-C28：``field`` 可选（不进 required，存量模型照旧可用），
+        且说明里必须列出服务端认得的字段名与枚举标准说法——模型照抄
+        才能与服务端反查词表对齐。"""
+        d = build_ask_user_descriptor()
+        assert "field" in d.input_schema["properties"]
+        assert d.input_schema["required"] == ["question"]
+        description = d.description
+        for field in ("travel_mode", "departure_location", "travel_days"):
+            assert field in description
+        # 枚举标准说法逐字来自 ``_CARD_ENUM_OPTIONS``，与服务端反查同源。
+        assert "自驾" in description
+        assert "经济实惠" in description
+        # 数字字段要求纯数字选项：真实模型实测天数问题惯给「3天」，服务端
+        # 剥单位后仍收，但带限定词的读不出——故在源头要求纯数字。
+        assert "纯数字" in description
+        assert "travel_days" in description
+        # 「能自动记录」清单由 ``FIELD_ANSWER_FIELDS`` 推导，与反查实现同源。
+        for field in sorted(FIELD_ANSWER_FIELDS):
+            assert field in description
+
+    def test_update_draft_descriptor_shape(self):
+        d = build_update_draft_descriptor()
+        assert d.name == UPDATE_DRAFT_TOOL_NAME
+        assert d.input_schema["required"] == ["draft_id", "fields"]
+
+    def test_start_planning_descriptor_shape(self):
+        d = build_start_planning_descriptor()
+        assert d.name == START_PLANNING_TOOL_NAME
+        # 无业务参数（线程归属走执行器注入），故无 required 键。
+        assert set(d.input_schema["properties"]) == {"fields"}
+        assert "required" not in d.input_schema
+        assert d.idempotent is True

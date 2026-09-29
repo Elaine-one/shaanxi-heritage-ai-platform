@@ -1,0 +1,304 @@
+# -*- coding: utf-8 -*-
+"""PlanningDraft 持久化的 MySQL 实现（B07-C10；v6 ``planning_drafts`` 表）。
+
+语义边界（镜像 :mod:`Agent.domain.planning`）：
+- ``create_or_get``：每 Thread 至多一份草稿（``uq_planning_draft_thread``
+  UNIQUE）；插入冲突时读取既有行并校验 actor——跨用户访问统一按
+  ``THREAD_FORBIDDEN`` 拒绝（不泄露存在性差异）；
+- ``get``/``get_by_thread``：owner 不符 → ``THREAD_FORBIDDEN``；
+- ``update``：乐观并发（``WHERE version = %s``），版本不匹配 →
+  ``PLANNING_DRAFT_CONFLICT``（409），由调用方重新读取后重试；
+- 偏好快照（manual/favorite）是服务端在写入时从 allow-list 实时数据
+  构建的投影 JSON：不含用户名、邮箱、Cookie、会话或完整收藏业务行；
+- 无跨库外键：Thread 归属与 owner 校验在本层完成（与 plan_store 一致）。
+
+并发：写事务对草稿行 ``SELECT ... FOR UPDATE`` 串行化；读取路径只读
+连接。连接池为同步 pymysql 池（与既有 owner store 一致）。
+"""
+
+from __future__ import annotations
+
+import json
+
+from Agent.core.contracts import ErrorCode, utc_now
+from Agent.domain.planning import (
+    FavoritePreference,
+    PlanningDraft,
+    PlanningDraftStatus,
+    PlanningRequirements,
+    validate_status_transition,
+)
+from Agent.runtime import HarnessRuntimeError
+
+from .connection import PersistenceConnectionPool
+
+__all__ = ["MySqlPlanningDraftStore"]
+
+_DRAFT_COLUMNS = (
+    "draft_id, thread_id, actor_user_id, status, requirements, "
+    "manual_preferences, favorite_snapshot, version, created_at, updated_at"
+)
+
+
+def _err(code: ErrorCode, message: str, **details) -> HarnessRuntimeError:
+    return HarnessRuntimeError.from_error(
+        code=code, message=message, details=details or None
+    )
+
+
+def _dump(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _iso(value):
+    """时间戳列归一化：驱动可能返回 datetime，统一为 ISO 字符串
+    （与 thread_store 读侧约定一致）。"""
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _preferences_from_storage(data, *, priority: str):
+    entries: list[FavoritePreference] = []
+    for item in data or []:
+        if not isinstance(item, dict):
+            raise _err(ErrorCode.VALIDATION_ERROR, "草稿偏好快照结构不合法")
+        entries.append(FavoritePreference(
+            heritage_id=item["heritage_id"], name=item["name"],
+            category=item.get("category", ""), region=item.get("region", ""),
+            image_ref=item.get("image_ref"), priority=priority,
+            position=item["position"],
+        ))
+    return tuple(entries)
+
+
+def _row_to_draft(row) -> PlanningDraft:
+    (draft_id, thread_id, actor_user_id, status, requirements,
+     manual_preferences, favorite_snapshot, version, created_at,
+     updated_at) = row
+    return PlanningDraft(
+        draft_id=draft_id,
+        thread_id=thread_id,
+        actor_user_id=actor_user_id,
+        status=PlanningDraftStatus(status),
+        requirements=PlanningRequirements.from_storage(json.loads(requirements)),
+        manual_preferences=_preferences_from_storage(
+            json.loads(manual_preferences), priority="manual"
+        ),
+        favorite_preferences=_preferences_from_storage(
+            json.loads(favorite_snapshot), priority="favorites"
+        ),
+        version=version,
+        created_at=_iso(created_at),
+        updated_at=_iso(updated_at),
+    )
+
+
+def _draft_row_values(draft: PlanningDraft) -> tuple:
+    return (
+        draft.draft_id, draft.thread_id, draft.actor_user_id,
+        draft.status.value, _dump(draft.requirements.as_storage_dict()),
+        _dump([p.as_public_dict() for p in draft.manual_preferences]),
+        _dump([p.as_public_dict() for p in draft.favorite_preferences]),
+        draft.version, draft.created_at, draft.updated_at,
+    )
+
+
+class MySqlPlanningDraftStore:
+    """PlanningDraft 持久化 owner（满足规划草稿仓储协议 + list seam）。"""
+
+    def __init__(self, pool: PersistenceConnectionPool) -> None:
+        self._pool = pool
+
+    # ---- 内部读取（须在已持有的事务/连接中调用） --------------------------
+
+    @staticmethod
+    def _fetch_draft(cur, draft_id: str, *, for_update: bool) -> PlanningDraft | None:
+        sql = f"SELECT {_DRAFT_COLUMNS} FROM planning_drafts WHERE draft_id = %s"
+        if for_update:
+            sql += " FOR UPDATE"
+        cur.execute(sql, (draft_id,))
+        row = cur.fetchone()
+        return _row_to_draft(row) if row else None
+
+    @staticmethod
+    def _fetch_draft_by_thread(
+        cur, thread_id: str, *, for_update: bool
+    ) -> PlanningDraft | None:
+        sql = f"SELECT {_DRAFT_COLUMNS} FROM planning_drafts WHERE thread_id = %s"
+        if for_update:
+            sql += " FOR UPDATE"
+        cur.execute(sql, (thread_id,))
+        row = cur.fetchone()
+        return _row_to_draft(row) if row else None
+
+    @staticmethod
+    def _require_owner(draft: PlanningDraft, actor_user_id: str) -> None:
+        if draft.actor_user_id != actor_user_id:
+            raise _err(
+                ErrorCode.THREAD_FORBIDDEN,
+                "无权访问该规划草稿", draft_id=draft.draft_id,
+            )
+
+    # ---- 协议方法 ---------------------------------------------------------
+
+    def create_or_get(
+        self, draft: PlanningDraft, actor_user_id: str
+    ) -> tuple[PlanningDraft, bool]:
+        """插入新草稿；thread 已有草稿时返回既有草稿（幂等 create-or-get）。
+
+        返回 ``(draft, created)``。既有草稿 owner 与请求 actor 不符时按
+        ``THREAD_FORBIDDEN`` 拒绝（不区分"不存在"与"非本人"）。
+        """
+        with self._pool.transaction() as cur:
+            existing = self._fetch_draft_by_thread(cur, draft.thread_id, for_update=True)
+            if existing is not None:
+                self._require_owner(existing, actor_user_id)
+                return existing, False
+            cur.execute(
+                f"INSERT INTO planning_drafts ({_DRAFT_COLUMNS}) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                _draft_row_values(draft),
+            )
+            return draft, True
+
+    def get(self, draft_id: str, actor_user_id: str) -> PlanningDraft:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                draft = self._fetch_draft(cur, draft_id, for_update=False)
+        if draft is None:
+            raise _err(
+                ErrorCode.PLANNING_DRAFT_NOT_FOUND,
+                f"规划草稿不存在: {draft_id}", draft_id=draft_id,
+            )
+        self._require_owner(draft, actor_user_id)
+        return draft
+
+    def get_by_thread(
+        self, thread_id: str, actor_user_id: str
+    ) -> PlanningDraft | None:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                draft = self._fetch_draft_by_thread(
+                    cur, thread_id, for_update=False
+                )
+        if draft is None:
+            return None
+        self._require_owner(draft, actor_user_id)
+        return draft
+
+    def list_by_actor(self, actor_user_id: str) -> list[PlanningDraft]:
+        """当前用户全部草稿（更新时间倒序；bootstrap 摘要用）。"""
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT {_DRAFT_COLUMNS} FROM planning_drafts "
+                    "WHERE actor_user_id = %s ORDER BY updated_at DESC, draft_id DESC",
+                    (actor_user_id,),
+                )
+                rows = cur.fetchall()
+        return [_row_to_draft(row) for row in rows]
+
+    def update(
+        self, draft: PlanningDraft, *, expected_version: int
+    ) -> PlanningDraft:
+        """乐观并发更新（版本不匹配 → ``PLANNING_DRAFT_CONFLICT``）。
+
+        写事务内再次锁定并复核版本（跨连接 stale 写必然失败），成功后
+        写入新版本行。
+        """
+        with self._pool.transaction() as cur:
+            current = self._fetch_draft(cur, draft.draft_id, for_update=True)
+            if current is None:
+                raise _err(
+                    ErrorCode.PLANNING_DRAFT_NOT_FOUND,
+                    f"规划草稿不存在: {draft.draft_id}", draft_id=draft.draft_id,
+                )
+            self._require_owner(current, draft.actor_user_id)
+            if current.version != expected_version:
+                raise _err(
+                    ErrorCode.PLANNING_DRAFT_CONFLICT,
+                    "规划草稿已被更新，请刷新后重试",
+                    draft_id=draft.draft_id,
+                    current_version=current.version,
+                )
+            cur.execute(
+                "UPDATE planning_drafts SET status = %s, requirements = %s, "
+                "manual_preferences = %s, favorite_snapshot = %s, "
+                "version = %s, updated_at = %s WHERE draft_id = %s "
+                "AND version = %s",
+                (
+                    draft.status.value,
+                    _dump(draft.requirements.as_storage_dict()),
+                    _dump([p.as_public_dict() for p in draft.manual_preferences]),
+                    _dump([p.as_public_dict() for p in draft.favorite_preferences]),
+                    draft.version, draft.updated_at,
+                    draft.draft_id, expected_version,
+                ),
+            )
+        return draft
+
+    def transition_status(
+        self, draft_id: str, actor_user_id: str, *,
+        expected_status: PlanningDraftStatus,
+        target_status: PlanningDraftStatus,
+        expected_version: int | None = None,
+    ) -> PlanningDraft | None:
+        """CAS 状态推进；与字段更新共用递增 ``version``。
+
+        ``expected_version`` 可选，用于对话工具在行锁内验证需求快照。
+        ``updated_at`` 随状态推进刷新。仅当当前状态等于 ``expected_status`` 时经领域
+        状态机校验后推进，返回推进后的草稿；不匹配（并发已改写）返回
+        ``None``，由调用方按冲突如实处理（不静默重写状态）。
+        """
+        with self._pool.transaction() as cur:
+            return self._transition_status_in(
+                cur, draft_id, actor_user_id,
+                expected_status=expected_status, target_status=target_status,
+                expected_version=expected_version,
+            )
+
+    def _transition_status_in(
+        self, cur, draft_id: str, actor_user_id: str, *,
+        expected_status: PlanningDraftStatus,
+        target_status: PlanningDraftStatus,
+        expected_version: int | None = None,
+    ) -> PlanningDraft | None:
+        """cursor 级 CAS 状态推进（供本类与跨仓储协调器在同一事务内复用）。
+
+        语义与公开方法一致：FOR UPDATE 读取 + owner 校验 + CAS 命中后
+        经领域状态机推进；**B07-C13 起状态推进递增 version**（字段更新
+        与状态推进共用同一乐观并发凭据——并发 stale 编辑/状态动作一律
+        下次写入 409，不静默改写已推进状态）；调用方负责事务边界。
+        """
+        current = self._fetch_draft(cur, draft_id, for_update=True)
+        if current is None:
+            raise _err(
+                ErrorCode.PLANNING_DRAFT_NOT_FOUND,
+                f"规划草稿不存在: {draft_id}", draft_id=draft_id,
+            )
+        self._require_owner(current, actor_user_id)
+        if current.status is not expected_status or (
+            expected_version is not None and current.version != expected_version
+        ):
+            return None
+        validate_status_transition(expected_status, target_status)
+        cur.execute(
+            "UPDATE planning_drafts SET status = %s, version = %s, "
+            "updated_at = %s WHERE draft_id = %s AND status = %s",
+            (
+                target_status.value, current.version + 1,
+                utc_now().isoformat(),
+                draft_id, expected_status.value,
+            ),
+        )
+        return PlanningDraft(
+            draft_id=current.draft_id,
+            thread_id=current.thread_id,
+            actor_user_id=current.actor_user_id,
+            status=target_status,
+            requirements=current.requirements,
+            manual_preferences=current.manual_preferences,
+            favorite_preferences=current.favorite_preferences,
+            version=current.version + 1,
+            created_at=current.created_at,
+            updated_at=utc_now().isoformat(),
+        )

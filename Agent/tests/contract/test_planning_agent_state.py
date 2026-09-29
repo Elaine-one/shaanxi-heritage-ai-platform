@@ -1,0 +1,155 @@
+"""C39 权威状态、复合条件与认证收藏边界的运行期反例。"""
+import asyncio
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from Agent.api_v1.agent_tools import build_start_planning_tool, build_update_draft_tool, build_favorites_tool
+from Agent.api_v1.planning import UserFavoritesSnapshot
+from Agent.api_v1.planning_execution import planning_execution_context
+from Agent.api_v1.planning_model import PlanningStateModel
+from Agent.api_v1.composition import _planning_guidance_provider
+from Agent.core.contracts import ContextOutput
+from Agent.domain.planning import (TravelPlanningCoordinator, UserFavoriteEntry, compute_readiness,
+                                   render_planning_guidance, resolve_field_answer)
+from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
+from Agent.runtime.tools import ToolExecutor
+from Agent.runtime.types import StartRunCommand
+from Agent.tests.contract.test_agent_tools import FakeDraftStore
+
+
+def context(actor="u1", status="available"):
+    return {"planning_favorites": {"actor_user_id": actor, "status": status, "items": [{
+        "heritage_id": "heritage-1", "name": "测试非遗", "category": "传统技艺",
+        "region": "陕西", "image_ref": None, "is_public": True,
+    }]}}
+
+
+def create(store, fields=None, ctx=None):
+    return asyncio.run(build_start_planning_tool(lambda: store).func(
+        actor_user_id="u1", thread_id="t1", fields=fields, execution_context=ctx,
+    ))
+
+
+def test_full_initial_conditions_and_favorites_are_recorded():
+    store = FakeDraftStore()
+    result = create(store, {"departure_location": "成都", "travel_days": 5,
+                            "companion_count": 2, "travel_mode": "self_driving",
+                            "budget_range": "暂不确定"}, context())
+    assert result["ready"] and result["missing"] == []
+    assert len(store._draft.favorite_preferences) == 1
+    assert "自驾" in "|".join(result["summary"])
+    old = store._draft
+    create(store, {"travel_days": 8}, context())
+    assert store._draft is old  # 重试创建不能覆盖已有草稿
+
+
+@pytest.mark.parametrize("fields", [{"travel_days": True}, {"departure_location": "成都", "bogus": 5}, []])
+def test_invalid_initial_conditions_have_zero_writes(fields):
+    store = FakeDraftStore()
+    with pytest.raises(HarnessRuntimeError):
+        create(store, fields, context())
+    assert store._draft is None
+
+
+@pytest.mark.parametrize("ctx", [context("u2"), context(status="unavailable"), {}])
+def test_unavailable_or_cross_actor_favorites_cannot_create(ctx):
+    store = FakeDraftStore()
+    with pytest.raises(HarnessRuntimeError):
+        create(store, ctx=ctx)
+    assert store._draft is None
+
+
+def test_compound_answer_is_one_atomic_update_and_selection_is_controlled():
+    store = FakeDraftStore()
+    created = create(store, ctx=context())
+    update = build_update_draft_tool(lambda: store)
+    result = asyncio.run(update.func(created["draft_id"],
+        {"companion_count": 2, "travel_mode": "self_driving"}, actor_user_id="u1"))
+    assert result["version"] == created["version"] + 1
+    assert "自驾" in "|".join(result["summary"])
+    before = store._draft
+    with pytest.raises(HarnessRuntimeError):
+        asyncio.run(update.func(created["draft_id"], {"travel_days": 3, "bogus": 1}, actor_user_id="u1"))
+    assert store._draft is before
+    with pytest.raises(HarnessRuntimeError):
+        asyncio.run(update.func(created["draft_id"], {}, actor_user_id="u1",
+            selected_heritage_ids=["heritage-999"], execution_context=context()))
+    assert store._draft is before
+    asyncio.run(update.func(created["draft_id"], {}, actor_user_id="u1",
+        selected_heritage_ids=["heritage-1"], execution_context=context()))
+    assert len(store._draft.manual_preferences) == 1
+
+
+def test_no_preference_never_announces_ready():
+    store = FakeDraftStore()
+    result = create(store, {"departure_location": "成都", "travel_days": 5})
+    assert not result["ready"] and "至少一项偏好来源" in result["missing"]
+    text = render_planning_guidance(store._draft, compute_readiness(store._draft))
+    assert "规划需求收集状态：尚未达到开始生成的最低条件" in text
+    assert "必需条件已齐备。" not in text
+    assert "至少一项偏好来源" in text
+    assert resolve_field_answer("companion_count", "两个人自驾") == (False, None)
+    assert "复合" in text and "update_draft" in text
+
+
+def test_latest_owner_scoped_state_replaces_old_guide_each_step():
+    store = FakeDraftStore()
+    store.get_by_thread = lambda thread, actor: store._draft if actor == "u1" else None
+    seen = []
+    class Model:
+        async def step(self, request):
+            seen.append(request)
+            return ModelResponse(content="ok", done=True)
+    wrapped = PlanningStateModel(Model(), _planning_guidance_provider(store))
+    ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[
+        {"source": "system_instruction", "text": "old", "provenance": {"planning_draft": True}},
+    ])
+    req = ModelRequest(thread_id="t1", run_id="r1", context=ctx, actor_user_id="u1")
+    asyncio.run(wrapped.step(req))
+    assert "还没有" in seen[-1].context.sections[0]["text"]
+    create(store, {"departure_location": "成都", "travel_days": 5,
+                   "companion_count": 2, "travel_mode": "self_driving", "budget_range": "暂不确定"})
+    asyncio.run(wrapped.step(req))
+    assert "至少一项偏好来源" in seen[-1].context.sections[0]["text"]
+    asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
+        {"interests": ["crafts"]}, actor_user_id="u1"))
+    asyncio.run(wrapped.step(req))
+    assert compute_readiness(store._draft).ready
+    assert "规划需求收集状态：已达到开始生成的最低条件" in seen[-1].context.sections[0]["text"]
+    assert "不要求逐项勾选" in seen[-1].context.sections[0]["text"]
+    asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
+        {}, actor_user_id="u1", selected_heritage_ids=["heritage-1"],
+        execution_context=context()))
+    asyncio.run(wrapped.step(req))
+    assert "规划需求收集状态：已达到开始生成的最低条件" in seen[-1].context.sections[0]["text"]
+    assert len(seen[-1].context.sections) == 1
+    assert req.context.sections[0]["text"] == "old"
+
+
+def test_context_injection_overrides_model_forgery_and_is_immutable():
+    supplied = context()
+    command = StartRunCommand("t1", "hello", "u1", execution_context=supplied)
+    supplied["planning_favorites"]["items"].clear()
+    executor = ToolExecutor([build_favorites_tool()], default_timeout_seconds=10)
+    result = asyncio.run(executor.execute_one(ToolCallRequest("c1", "get_favorites", {
+        "actor_user_id": "u2", "execution_context": context("u2"),
+    }), actor_user_id="u1", execution_context=command.execution_context))
+    assert result.ok and result.content["favorites"][0]["heritage_id"] == "heritage-1"
+    assert "actor_user_id" not in result.content
+
+
+def test_authenticated_snapshot_filters_private_entries_and_failure_is_explicit():
+    public = UserFavoriteEntry(heritage_id="heritage-1", name="公开", category=None, region=None, image_ref=None, is_public=True)
+    private = UserFavoriteEntry(heritage_id="heritage-2", name="私有", category=None, region=None, image_ref=None, is_public=False)
+    class Provider:
+        async def get_user_favorites(self, request):
+            return UserFavoritesSnapshot("u1", (public, private))
+    deps = SimpleNamespace(favorites_provider=Provider())
+    result = asyncio.run(planning_execution_context(deps, object(), "u1"))
+    assert len(result["planning_favorites"]["items"]) == 1
+    other = asyncio.run(planning_execution_context(deps, object(), "u2"))
+    assert other["planning_favorites"]["status"] == "unavailable"
+    assert other["planning_favorites"]["items"] == ()

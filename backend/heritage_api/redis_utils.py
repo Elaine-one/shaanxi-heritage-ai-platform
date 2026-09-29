@@ -21,7 +21,11 @@ class RedisClient:
                 'port': getattr(settings, 'REDIS_PORT', 6379),
                 'password': getattr(settings, 'REDIS_PASSWORD', None),
                 'db': getattr(settings, 'REDIS_DB', 0),
-                'decode_responses': True
+                'decode_responses': True,
+                # Redis 不可达时不能阻塞登录/验证码请求；调用方已有降级语义。
+                'socket_connect_timeout': 2,
+                'socket_timeout': 2,
+                'retry_on_timeout': False,
             }
             
             self.redis_client = redis.Redis(**redis_config)

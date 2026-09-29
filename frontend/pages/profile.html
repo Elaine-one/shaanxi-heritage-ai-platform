@@ -6,8 +6,7 @@
     <title>个人中心 - 陕西非物质文化遗产展示平台</title>
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <link rel="stylesheet" href="../css/base/common.css">
-    <link rel="stylesheet" href="../css/pages/user/profile.css">
-    <link rel="stylesheet" href="../css/agent/travel-planning.css">
+    <link rel="stylesheet" href="../css/pages/user/profile.css?v=20260919-c19-2">
     <!-- Font Awesome图标库 -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <!-- 新增：统一组件样式 -->
@@ -27,9 +26,11 @@
 <!-- 用户资料API -->
 <script src="../js/api/user-profile-api.js" defer></script>
 <!-- Markdown处理库 - 不使用defer，确保先加载 -->
-<script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/marked.min.js"></script>
-<!-- 备用Markdown处理库 -->
-<script src="https://cdn.jsdelivr.net/npm/markdown-it@13.0.1/dist/markdown-it.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+<!-- Markdown 白名单净化（B07-C18 D-2：marked 渲染必经 sanitize） -->
+<script src="../js/core/sanitizer.js"></script>
+    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20260927-c39">
+    <script src="../js/components/agent-interaction.js?v=20260927-c44" defer></script>
 </head>
 <body>
     <header>
@@ -85,6 +86,7 @@
                 <li data-section="following"><a href="#following">我的关注</a></li>
                 <li data-section="followers"><a href="#followers">我的粉丝</a></li>
                 <li data-section="history"><a href="#history">浏览历史</a></li>
+                <li data-section="planning"><a href="#planning">智能规划</a></li>
                 <li data-section="settings"><a href="#settings">账号设置</a></li>
                 <li id="logout-btn">退出登录</li>
             </ul>
@@ -102,28 +104,9 @@
                             <option value="name-asc">名称升序</option>
                             <option value="name-desc">名称降序</option>
                         </select>
-                        <button id="multi-select-btn" class="btn">多选</button>
                     </div>
                 </div>
-                
-                <div id="multi-select-actions" class="multi-select-actions">
-                    <button id="planTravelBtn" class="btn primary-btn">进行旅游规划</button>
-                    <button id="cancelPlanBtn" class="btn cancel-btn-hidden">取消规划</button>
-                    <button id="cancel-multi-select-btn" class="btn">取消</button>
-                    <span id="selected-count" class="selected-count">已选择 0 项</span>
-                </div>
-                
-                <!-- 旅游规划进度显示区域 -->
-                <div class="planning-progress" id="planning-progress">
-                    <div class="progress-container">
-                        <div class="progress-bar-container">
-                            <div class="progress-bar progress-bar-initial">0%</div>
-                        </div>
-                        <div class="current-step">准备开始规划...</div>
-                    </div>
-                    <div class="planning-steps"></div>
-                </div>
-                
+
                 <div class="favorites-container" id="favorites-container">
                     <!-- 收藏的非遗项目将通过JavaScript动态加载 -->
                     <div class="loading">加载中...</div>
@@ -171,6 +154,78 @@
                         <div class="loading">加载中...</div>
                     </div>
                 </div>
+            </div>
+
+            <!-- 个人中心内的简略对话；完整历史与高级能力通过右上角箭头进入工作台。 -->
+            <div class="content-section" id="planning-section">
+                <div class="section-title">
+                    <h3>智能规划</h3>
+                    <a class="planning-open-full" id="planning-open-full" href="agent-workbench.html" target="_blank" rel="noopener" title="打开完整对话工作台" aria-label="打开完整对话工作台"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+                </div>
+                <div class="planning-compact" id="planning-compact">
+                    <!-- 历史对话：默认收起为一条窄图标栏，展开为常驻分栏
+                         （挤压消息区，完整版同理）。列表数据与完整工作台同源
+                         （canonical /api/v1/threads），不含草稿与问答卡。 -->
+                    <aside class="planning-compact-history" id="planning-compact-history" data-expanded="0"
+                           aria-label="历史对话">
+                        <!-- 收起态窄条：展开开关 + 新建对话快捷入口。原先这条
+                             只有一个「时钟」图标，语义是「历史记录」而不是
+                             「展开/收起」，收起后也进不了新建对话。
+                             展开态这两个按钮整体隐藏（见 compact-planning.css），
+                             由标题行右侧的收起按钮与常驻「新建对话」承担，
+                             避免同一动作在屏上出现两次。 -->
+                        <button class="planning-compact-rail-toggle" id="planning-compact-history-toggle"
+                                type="button" aria-expanded="false" aria-controls="planning-compact-history-body"
+                                title="展开历史对话" aria-label="展开历史对话">
+                            <i class="fa-solid fa-angles-right" aria-hidden="true"></i>
+                        </button>
+                        <button class="planning-compact-rail-new" id="planning-compact-rail-new"
+                                type="button" title="新建对话" aria-label="新建对话">
+                            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                        </button>
+                        <div class="planning-compact-history-body" id="planning-compact-history-body">
+                            <button class="planning-compact-new" id="planning-compact-new" type="button">
+                                <i class="fa-solid fa-plus" aria-hidden="true"></i> 新建对话
+                            </button>
+                            <div class="planning-compact-history-head">
+                                <span>历史对话</span>
+                                <span class="planning-compact-history-head-actions">
+                                    <button class="planning-compact-refresh" id="planning-compact-refresh"
+                                            type="button" title="刷新历史对话" aria-label="刷新历史对话">
+                                        <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                                    </button>
+                                    <button class="planning-compact-collapse" id="planning-compact-history-collapse"
+                                            type="button" title="收起历史对话" aria-label="收起历史对话">
+                                        <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
+                                    </button>
+                                </span>
+                            </div>
+                            <div class="planning-compact-thread-list" id="planning-compact-thread-list" aria-live="polite"></div>
+                        </div>
+                    </aside>
+                    <div class="planning-compact-main">
+                        <div class="planning-compact-messages" id="planning-compact-messages" aria-live="polite">
+                            <p class="planning-compact-empty">可以询问非遗项目背景、地域特色，或让助手帮你整理探索思路。</p>
+                        </div>
+                        <form class="planning-compact-form" id="planning-compact-form">
+                            <div class="planning-compact-composer">
+                                <textarea id="planning-compact-input" maxlength="4000" rows="1" placeholder="例如：介绍一下陕西皮影戏的历史与艺术特色…" aria-label="输入规划问题"></textarea>
+                                <button class="btn" id="planning-compact-cancel" type="button" hidden aria-label="取消当前生成">取消生成</button>
+                                <button class="planning-compact-send" id="planning-compact-send" type="submit" title="发送" aria-label="发送">
+                                    <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <div class="planning-compact-actions">
+                                <span id="planning-compact-status">对话会保存到新版对话历史</span>
+                                <span id="planning-compact-count">0 / 4000</span>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <!-- B07-C19 D-1：简略入口只保留对话。规划面板、草稿明细与
+                     「我的规划」已收敛至完整工作台（右上角箭头进入，链接
+                     携带当前 Thread）。 -->
+
             </div>
             
             <!-- 账号设置区域 -->
@@ -251,20 +306,13 @@
 <script src="../js/components/bg-image-handler.js" defer></script>
 <!-- API工具模块 -->
 <script src="../js/core/api-utils.js" defer></script>
-<script src="../js/pages/user/profile.js" defer></script>
-<!-- 旅游规划Agent模块 -->
-<link rel="stylesheet" href="../css/agent/plan-editor.css">
-<script src="../js/agent/dialog-manager.js" defer></script>
-<script src="../js/agent/agent-core.js" defer></script>
-<script src="../js/agent/progress-manager.js" defer></script>
-<script src="../js/agent/result-renderer.js" defer></script>
-<!-- Plan Editor 模块化组件 (按依赖顺序加载) -->
-<script src="../js/agent/streaming-core.js" defer></script>
-<script src="../js/agent/plan-editor-api.js" defer></script>
-<script src="../js/agent/plan-editor-chat.js" defer></script>
-<script src="../js/agent/plan-editor-ui.js" defer></script>
-<script src="../js/agent/plan-editor.js" defer></script>
-<script src="../js/agent/travel-planning.js" defer></script>
+<script src="../js/pages/user/profile.js?v=20260918-c18-1" defer></script>
+<!-- C16 旧旅游规划脚本栈的 UI 链已退役；B07-C19 D-1 进一步收敛：
+     个人中心只保留简略对话（规划面板与「我的规划」移至完整工作台）。
+     旧服务端 API 与旧 Agent 服务端未触碰。 -->
+<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20260921-c22">
+<script src="../js/components/report-download.js?v=20260927-c44" defer></script>
+<script src="../js/pages/user/compact-planning.js?v=20260927-c39" defer></script>
 <script src="../lib/maxkb_embed.js" defer></script>
 </body>
 </html>

@@ -1,0 +1,163 @@
+# -*- coding: utf-8 -*-
+"""v1.0 核心状态枚举 — 与《正式规格》逐字对齐。
+
+来源约束（不得偏离，不得扩充语义外状态）：
+- Run 状态机：《正式规格》§5；
+- Revision 生命周期：§3.3；
+- Artifact 状态：§3.3；
+- Runtime Event 词表：§8 与《目标架构》"运行时事件"；
+- Harness Error Code：§8。
+
+注意：
+- ``Plan`` 本身没有独立状态枚举——正式规格 §3.3 中 Plan 的状态由其
+  committed/candidate Revision 引用表达；B01 不发明 Plan 状态枚举，
+  以避免产生第二真相源。
+- Thread 只保留规格明确的最小状态（§3.1 "删除状态"）：``ACTIVE``/``DELETED``。
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+__all__ = [
+    "EventType",
+    "ErrorCode",
+    "RunStatus",
+    "ThreadStatus",
+    "InteractionStatus",
+    "RevisionStatus",
+    "ArtifactStatus",
+]
+
+
+class EventType(str, Enum):
+    """Runtime Event 词表（正式规格 §8 / 目标架构"运行时事件"）。
+
+    这些是 Harness 发出的语义事件，不直接绑定 FastAPI/SSE（SSE adapter 属 B06）。
+    ``progress`` 是安全的 action summary，绝不能携带隐藏思维链。
+    """
+
+    CONTENT_DELTA = "content_delta"
+    STATUS = "status"
+    PROGRESS = "progress"
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+    INTERACTION_REQUEST = "interaction_request"
+    PLAN_PREVIEW = "plan_preview"
+    PLAN_COMMITTED = "plan_committed"
+    SOURCES = "sources"  # B07-C17：来源引用投影（字段白名单子集，见 §8）
+    ERROR = "error"
+    DONE = "done"
+
+
+class ErrorCode(str, Enum):
+    """Harness Error Contract 的必需错误码（正式规格 §8 + §8.1/§8.2/§8.3 扩展，共 23 个）。
+
+    §8.1（B07-C1）新增认证边界三码：``UNAUTHENTICATED``（session 缺失/无效统一
+    认证失败）、``CSRF_FAILURE``（unsafe 方法 Django CSRF 校验失败）、
+    ``AUTH_PROVIDER_UNAVAILABLE``（身份验证上游不可用，可重试）。
+    §8.2（B07-C7）新增模型 provider 边界两码：``MODEL_PROVIDER_UNAVAILABLE``
+    （模型服务不可用/超时/过载，可重试）、``MODEL_PROVIDER_REJECTED``
+    （认证失败/拒绝/畸形响应/非法 usage/非法工具调用，不可重试）。
+    §8.3（B07-C10）新增规划草稿边界三码：``PLANNING_DRAFT_NOT_FOUND``
+    （草稿不存在）、``PLANNING_DRAFT_CONFLICT``（草稿乐观并发版本冲突，
+    由调用方重读后重试）、``PLANNING_CAPABILITY_UNAVAILABLE``（规划能力
+    未装配/收藏读取失败，fail-closed，可重试）。
+    HTTP 映射见 ``errors.http_status_for``；HTTP 与 SSE 必须映射同一错误，
+    不得重新包装任意 exception string。
+    """
+
+    THREAD_NOT_FOUND = "THREAD_NOT_FOUND"
+    THREAD_FORBIDDEN = "THREAD_FORBIDDEN"
+    THREAD_BUSY = "THREAD_BUSY"
+    RUN_NOT_FOUND = "RUN_NOT_FOUND"
+    RUN_CANCELLED = "RUN_CANCELLED"
+    RUN_ALREADY_FINISHED = "RUN_ALREADY_FINISHED"
+    INTERACTION_NOT_FOUND = "INTERACTION_NOT_FOUND"
+    INTERACTION_EXPIRED = "INTERACTION_EXPIRED"
+    INVALID_RESUME = "INVALID_RESUME"
+    PLAN_REVISION_NOT_FOUND = "PLAN_REVISION_NOT_FOUND"
+    PLAN_REVISION_CONFLICT = "PLAN_REVISION_CONFLICT"
+    TOOL_ERROR = "TOOL_ERROR"
+    KNOWLEDGE_DEGRADED = "KNOWLEDGE_DEGRADED"
+    CHECKPOINT_FAILURE = "CHECKPOINT_FAILURE"
+    VALIDATION_ERROR = "VALIDATION_ERROR"
+    UNAUTHENTICATED = "UNAUTHENTICATED"
+    CSRF_FAILURE = "CSRF_FAILURE"
+    AUTH_PROVIDER_UNAVAILABLE = "AUTH_PROVIDER_UNAVAILABLE"
+    MODEL_PROVIDER_UNAVAILABLE = "MODEL_PROVIDER_UNAVAILABLE"
+    MODEL_PROVIDER_REJECTED = "MODEL_PROVIDER_REJECTED"
+    PLANNING_DRAFT_NOT_FOUND = "PLANNING_DRAFT_NOT_FOUND"
+    PLANNING_DRAFT_CONFLICT = "PLANNING_DRAFT_CONFLICT"
+    PLANNING_CAPABILITY_UNAVAILABLE = "PLANNING_CAPABILITY_UNAVAILABLE"
+
+
+class RunStatus(str, Enum):
+    """Run 状态机（正式规格 §5 stateDiagram）。
+
+    合法转移：queued→running / queued→cancelled / running→running(loop) /
+    running→waiting_for_user / waiting_for_user→running(valid resume) /
+    running→completed / running→failed / running→cancelled /
+    waiting_for_user→cancelled。转移校验逻辑属 B03 运行时，B01 仅固定词表。
+    """
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    WAITING_FOR_USER = "waiting_for_user"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ThreadStatus(str, Enum):
+    """Thread 生命周期最小词表（正式规格 §3.1 删除状态 + §3.4）。
+
+    v1.0 仅区分活跃与已删除；"归档"是旧 ConversationService 概念，
+    不在此引入以免与 Full Transcript/Recovery State 的既有语义冲突。
+    """
+
+    ACTIVE = "active"
+    DELETED = "deleted"
+
+
+class InteractionStatus(str, Enum):
+    """Pending interaction 的最小状态（正式规格 §2/§6）。
+
+    ``OPEN``：等待用户输入，可被 resume 一次；``RESOLVED``：已被合法 resume；
+    ``EXPIRED``：超过 expiry policy；``CANCELLED``：随 Run 取消而关闭。
+    duplicate/expired resume 的拒绝语义由 B03 运行时执行（§6 错误码）。
+    """
+
+    OPEN = "open"
+    RESOLVED = "resolved"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class RevisionStatus(str, Enum):
+    """Plan Revision 生命周期（正式规格 §3.3）。
+
+    合法流转：candidate → preview → approved / edit_requested / rejected；
+    approved → committed；cancelled / rejected → discarded。
+    """
+
+    CANDIDATE = "candidate"
+    PREVIEW = "preview"
+    APPROVED = "approved"
+    EDIT_REQUESTED = "edit_requested"
+    REJECTED = "rejected"
+    COMMITTED = "committed"
+    DISCARDED = "discarded"
+
+
+class ArtifactStatus(str, Enum):
+    """Artifact 生成生命周期（正式规格 §3.3）。
+
+    v1.0 仅支持 PDF 与 HTML plan artifact；状态由 ArtifactService（B05）驱动。
+    """
+
+    REQUESTED = "requested"
+    GENERATING = "generating"
+    READY = "ready"
+    FAILED = "failed"
+    EXPIRED = "expired"

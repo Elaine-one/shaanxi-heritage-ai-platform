@@ -9,6 +9,14 @@
 
 ## [Unreleased](https://github.com/Elaine-one/shaanxi-heritage-ai-platform/compare/v1.4.0...HEAD)
 
+### canonical 智能规划工作台基础（2026-09-07）
+
+- 🆕 新增 `pages/agent-workbench.html`：左侧 canonical 对话历史、右侧完整消息与发送区，沿用现有陕西红/金色/纸本卡片视觉。
+- 🆕 个人中心增加“智能规划”入口；新版工作台仅访问同源 `/api/v1` 的 Thread、Transcript、Run 与 SSE，不在浏览器保存消息正文。
+- 🏗️ Django 新增受限同源 `/api/v1` 开发网关：工作台可经显式 canonical 服务地址联调，Session/CSRF 校验仍由 Django 验证链完成；未配置上游时安全显示服务未连接，不回退旧 Agent。
+- ✅ 本机开发组合根已可复用既有 DashScope 密钥的**配置引用**启动；未登录工作台会明确显示“需要登录”，而不是误报服务未连接。
+- ℹ️ 未修改旧悬浮窗、旧 Agent 或 nginx；生产直连、进程管理和切流仍未实施。
+
 ### API 路径规范化（2026-06-23）
 
 - 🏗️ `agent-core.js`：`apiBaseUrl` 从 `/api/agent/api/travel-plan` 简化为 `/api/agent/travel-plan`，移除补偿段

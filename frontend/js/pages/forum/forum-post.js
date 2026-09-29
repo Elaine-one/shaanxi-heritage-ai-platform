@@ -970,8 +970,9 @@ class ForumPostManager {
     
     // 管理员操作方法
     async editPost() {
-        // 跳转到编辑页面或显示编辑模态框
-        window.location.href = `/pages/forum-edit.html?id=${this.postId}`;
+        // 编辑页从未实现（/pages/forum-edit.html 不存在，B07-C18 D-1
+        // 死链治理）：诚实降级提示，不跳转不存在的页面。
+        if (window.notify) window.notify('帖子编辑功能暂未开放', 'info');
     }
     
     async deletePost() {

@@ -5,11 +5,13 @@ from .api.heritage import HeritageViewSet, UserFavoriteViewSet, NewsViewSet, Pol
 from .api.heritage import UserCreationViewSet, CreationLikeViewSet, CreationCommentViewSet
 from .api.heritage import CreationViewHistoryViewSet, CreationFavoriteViewSet
 from django.conf import settings
+from django.http import HttpResponseNotFound
 from .map_config import get_map_config
 from .api.auth import register_user, login_user, logout_user, get_user_info, get_csrf_token, request_password_reset, reset_password, get_security_status, generate_captcha_view, verify_captcha
 from .api.user import UserProfileViewSet, UserAnalyticsView, UserStatsView
 from .api.history import UserHistoryViewSet
-from .api.agent import proxy_agent_request
+from .api.agent_auth import agent_favorites_allowlist, verify_agent_identity
+from .api.canonical_proxy import proxy_canonical_request
 from .api.admin_api import (
     admin_login, admin_user_list, admin_user_detail, admin_user_create,
     admin_user_reset_password, admin_stats, admin_operation_log_list,
@@ -96,13 +98,27 @@ router.register(r'creation-favorites', CreationFavoriteViewSet, basename='creati
 router.register(r'profile', UserProfileViewSet, basename='userprofile')
 
 
+def retired_agent_endpoint(request, path=""):
+    """旧 Agent API 明确退役，阻止开发服务器 SPA fallback 返回 200 HTML。"""
+    return HttpResponseNotFound("Legacy Agent API retired; use /api/v1/.")
+
+
 urlpatterns = [
+    # canonical 同源开发网关必须在 DRF router 之前匹配，避免 /api/v1/... 被
+    # 旧 API 路由误处理。认证/CSRF 仍由 canonical → Django verify 链完成。
+    path('v1/<path:path>', proxy_canonical_request, name='canonical-agent-proxy'),
+    path('agent/<path:path>', retired_agent_endpoint, name='retired-agent-api'),
     path('', include(router.urls)),
     path('map/config/', get_map_config, name='map-config'),
     
-    # Agent服务反向代理路由
-    # 匹配 /api/agent/... 下的所有请求，转发给 Agent 服务
-    path('agent/<path:path>', proxy_agent_request, name='agent-proxy'),
+    # Agent → Django 内部身份验证 endpoint（B07-C1，canonical API 认证接线）
+    # GET：仅 session 判定；POST：CsrfViewMiddleware 真实 CSRF 校验后 session 判定；
+    # 仅返回最小 user_id；该身份桥接仅供 canonical /api/v1 使用。
+    path('agent-auth/verify/', verify_agent_identity, name='agent-auth-verify'),
+
+    # Agent → Django 收藏 allow-list bridge（B07-C10，canonical 规划草稿）；
+    # 仅 GET、session 认证、allow-list 字段（不返回完整业务行/账户资料）。
+    path('agent-auth/favorites/', agent_favorites_allowlist, name='agent-auth-favorites'),
     
     # 认证相关
     path('auth/register/', register_user, name='register'),

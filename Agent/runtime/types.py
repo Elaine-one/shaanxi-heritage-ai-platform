@@ -1,0 +1,179 @@
+# -*- coding: utf-8 -*-
+"""Harness Runtime 命令、句柄与快照类型（正式规格 §4/§6）。
+
+- ``StartRunCommand`` / ``ResumeInteractionCommand``：harness 入口参数；
+- ``RunHandle`` / ``RunSnapshot`` / ``RecoverySnapshot``：返回给调用方的最小视图；
+- ``InteractionRequest``：pending interaction 的可序列化请求（§6：不包含
+  raw chain-of-thought 或内部 prompt）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Mapping
+
+from Agent.core.contracts.immutable import freeze_immutable_value
+
+from Agent.core.contracts import (
+    ErrorCode,
+    RunStatus,
+    ThreadStatus,
+    new_interaction_id,
+    utc_now,
+)
+from Agent.threads import RecoveryState
+
+__all__ = [
+    "StartRunCommand",
+    "StartGenerationCommand",
+    "ResumeInteractionCommand",
+    "InteractionRequest",
+    "RunHandle",
+    "RunSnapshot",
+    "RecoverySnapshot",
+]
+
+
+@dataclass(frozen=True)
+class StartRunCommand:
+    """启动一次 Run 的命令（§4：校验 ownership 后创建 canonical Run）。"""
+
+    thread_id: str
+    user_input: str
+    actor_user_id: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+    execution_context: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.execution_context, Mapping):
+            raise TypeError('execution_context 必须为映射')
+        object.__setattr__(self, 'execution_context', freeze_immutable_value(self.execution_context))
+
+
+@dataclass(frozen=True)
+class StartGenerationCommand:
+    """启动一次旅行候选生成 Run 的命令（B07-C11-E；复用 canonical Run）。
+
+    生成 Run（``run_kind="generation"``）走同一 Run 生命周期、状态机、
+    Thread 守卫与取消语义（不另造后台任务系统）；无 ``user_input``
+    （用户动作是"开始生成路线"，不追加对话消息）。
+
+    ``expected_entry_status``（B07-C13）：start 校验通过时刻的草稿状态
+    快照——runner 以快照做入口 CAS，执行时草稿状态已变（并发接受/最终
+    确认/编辑抢先）则 Run 失败且不推进草稿（单胜者归用户动作）。
+    ``None`` 仅允许测试替身兼容（生产路径必须携带快照）。
+    """
+
+    thread_id: str
+    actor_user_id: str
+    expected_entry_status: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ResumeInteractionCommand:
+    """恢复同一 pending interaction 的命令（§6：button value 或 free text）。"""
+
+    interaction_id: str
+    answer: str
+    actor_user_id: str
+    run_id: str | None = None  # 冗余标识；恢复时以 interaction 绑定 run 为准
+    metadata: dict[str, Any] = field(default_factory=dict)
+    execution_context: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.execution_context, Mapping):
+            raise TypeError('execution_context 必须为映射')
+        object.__setattr__(self, 'execution_context', freeze_immutable_value(self.execution_context))
+
+
+@dataclass(frozen=True)
+class InteractionRequest:
+    """一次 pending interaction 的可序列化请求（§6）。
+
+    明确禁止包含 raw chain-of-thought 或内部 prompt text。
+    """
+
+    interaction_id: str
+    run_id: str
+    thread_id: str
+    type: str
+    prompt: str
+    options: list[str] = field(default_factory=list)
+    created_at: datetime = field(default_factory=utc_now)
+    expiry_at: datetime | None = None
+    # B07-C22 二期：模型经 ``ask_user`` 工具提问时的呈现元数据。
+    # 带默认值——``run_store`` 的 JSON 列 ``asdict``/``**payload`` 双向
+    # 兼容存量行（无字段的旧行按 False/True 读出）。
+    multi_select: bool = False
+    allow_free_text: bool = True
+    # B07-C28：本问题对应的规划字段名（模型自报，可选）。带默认值——
+    # ``run_store`` 的 JSON 列 ``asdict``/``**payload`` 双向兼容存量行
+    # （旧行读出空串，语义=未声明，服务端据此不写草稿）。
+    field: str = ""
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        run_id: str,
+        thread_id: str,
+        type: str,
+        prompt: str,
+        options: list[str] | None = None,
+        expiry_at: datetime | None = None,
+        multi_select: bool = False,
+        allow_free_text: bool = True,
+        field: str = "",
+    ) -> "InteractionRequest":
+        return cls(
+            interaction_id=new_interaction_id(),
+            run_id=run_id,
+            thread_id=thread_id,
+            type=type,
+            prompt=prompt,
+            options=options or [],
+            expiry_at=expiry_at,
+            multi_select=multi_select,
+            allow_free_text=allow_free_text,
+            field=field,
+        )
+
+
+@dataclass(frozen=True)
+class RunHandle:
+    """start_run/resume_interaction 的返回句柄（§4）。"""
+
+    run_id: str
+    thread_id: str
+    status: RunStatus
+    interaction: InteractionRequest | None = None
+
+
+@dataclass(frozen=True)
+class RunSnapshot:
+    """get_run/cancel_run 的返回快照（对调用方的只读视图）。"""
+
+    run_id: str
+    thread_id: str
+    status: RunStatus
+    created_at: datetime
+    updated_at: datetime
+    interaction: InteractionRequest | None = None
+    error_code: ErrorCode | None = None
+    error_message: str | None = None
+    # Run 种类（v7；B07-C16 随活动 Run 发现端点透出，供前端区分
+    # 对话/生成恢复路径；None=普通对话 Run）
+    run_kind: str | None = None
+
+
+@dataclass(frozen=True)
+class RecoverySnapshot:
+    """recover_thread 的返回快照（§3.2：只含 continuation 引用）。"""
+
+    thread_id: str
+    status: ThreadStatus
+    recovery_state: RecoveryState | None
+    latest_run_id: str | None
+    updated_at: datetime = field(default_factory=utc_now)

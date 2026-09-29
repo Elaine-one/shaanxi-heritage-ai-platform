@@ -1,0 +1,26 @@
+# -*- coding: utf-8 -*-
+"""Django 测试专用设置（B07-C1 内部身份验证 endpoint 测试）。
+
+覆盖数据库为 sqlite 内存库，避免连接真实 MySQL；其余继承项目 settings。
+运行方式（从 backend/ 目录）：
+
+    DJANGO_SETTINGS_MODULE=heritage_project.test_settings \
+        python manage.py test heritage_api.tests
+
+说明：旧 ``/api/agent/`` 代理已退役；测试配置不再设置 legacy Agent 上游。
+"""
+
+from .settings import *  # noqa: F401,F403
+
+# 仅供 Django 网关单元测试 override；不会连接此地址。
+CANONICAL_AGENT_SERVICE_URL = "http://canonical.test"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": ":memory:",
+    }
+}
+
+# 测试加速：弱哈希仅用于内存测试用户，不涉及被测行为
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

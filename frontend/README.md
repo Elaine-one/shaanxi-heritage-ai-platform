@@ -51,6 +51,7 @@
 - **AI 对话助手**: 原生实现的 AI 聊天机器人，通过 SSE 流式返回响应
 - **对话历史管理**: 完整的对话历史记录和智能摘要
 - **AI 创作辅助**: 智能内容生成和优化建议
+- **新版智能规划工作台**: 个人中心的“智能规划”入口打开完整工作台；其历史只读取 canonical `/api/v1` 的 Thread/Transcript。本地可经 Django 受限同源网关联调，未配置 canonical 上游时安全提示；尚未切换生产流量或替换旧悬浮窗
 
 #### 技术特性
 
@@ -81,8 +82,7 @@
 frontend/
 ├── css/
 │   ├── agent/
-│   │   ├── plan-editor.css
-│   │   └── travel-planning.css
+│   │   └── compact-planning.css
 │   ├── base/
 │   │   └── common.css
 │   ├── components/
@@ -95,35 +95,23 @@ frontend/
 │       │   ├── forum.css
 │       │   ├── forum-post.css
 │       │   ├── forum-post-header.css
-│       │   ├── forum-post-optimized.css
-│       │   └── post-detail.css
+│       │   └── forum-post-optimized.css
 │       ├── heritage/
 │       │   ├── heritage-detail.css
 │       │   ├── heritage-map.css
-│       │   ├── heritage-map-overlay.css
-│       │   └── heritage-statistics.css
+│       │   └── heritage-map-overlay.css
 │       ├── user/
 │       │   ├── creation-center.css
 │       │   ├── login.css
 │       │   ├── profile.css
 │       │   └── user-creation.css
 │       ├── index.css
+│       ├── agent-workbench.css
 │       ├── news.css
 │       ├── non-heritage-list.css
 │       └── policy.css
 │
 ├── js/
-│   ├── agent/
-│   │   ├── agent-core.js
-│   │   ├── dialog-manager.js
-│   │   ├── plan-editor.js
-│   │   ├── plan-editor-api.js
-│   │   ├── plan-editor-chat.js
-│   │   ├── plan-editor-ui.js
-│   │   ├── progress-manager.js
-│   │   ├── result-renderer.js
-│   │   ├── streaming-chat.js
-│   │   └── travel-planning.js
 │   ├── api/
 │   │   ├── forum-api.js
 │   │   ├── heritage-api.js
@@ -131,7 +119,6 @@ frontend/
 │   ├── components/
 │   │   ├── advanced-lightbox.js
 │   │   ├── bg-image-handler.js
-│   │   ├── floating-ai-assistant.js
 │   │   ├── heritage-ui.js
 │   │   ├── login-modal.js
 │   │   ├── modal-manager.js
@@ -145,6 +132,7 @@ frontend/
 │   ├── lib/
 │   │   └── LunarSolarConverter.js
 │   ├── pages/
+│   │   ├── agent-workbench.js
 │   │   ├── forum/
 │   │   │   ├── forum.js
 │   │   │   ├── forum-post.js
@@ -180,6 +168,7 @@ frontend/
 │   └── third-party-embed.js
 │
 ├── pages/
+│   ├── agent-workbench.html
 │   ├── creation-center.html
 │   ├── forgot-password.html
 │   ├── forum.html
@@ -294,11 +283,15 @@ frontend/
 
 聊天助手功能基于原生 JavaScript 实现，通过 SSE 与后端 Agent 服务通信，提供实时智能问答服务。
 
-### 聊天助手核心文件
+### 聊天助手核心文件（现役）
 
-- **js/agent/streaming-chat.js**: SSE 流式聊天管理器，支持不完整的 Markdown 处理
-- **js/agent/progress-manager.js**: 进度监控管理器
-- **js/components/floating-ai-assistant.js**: 浮层 AI 助手组件
+- **js/pages/agent-workbench.js**: 完整工作台（canonical /api/v1，EventSource 受控流式）
+- **js/pages/user/compact-planning.js**: 个人中心简略对话（与工作台同一渲染守卫）
+- **js/pages/planning-draft.js**: 规划草稿面板（受控建议/候选/收藏勾选）
+
+> 旧 agent 栈（`js/agent/` 目录、`css/agent/` 旧样式两文件、`js/components/floating-ai-assistant.js`）
+> 已于 C16 功能性退役并于 C18 删除（删除前整文件备份于批次证据 archive 目录）。
+> `css/agent/` 目录本身保留，现役 `compact-planning.css`（profile.html 简略对话样式）仍在其中。
 
 ### 第三方嵌入占位符
 
@@ -378,35 +371,22 @@ frontend/
 
 ---
 
-## 浮层 AI 助手
-
-页面浮层 AI 助手组件。
-
-- **js/components/floating-ai-assistant.js**: 浮层 AI 助手
-
----
-
 ## 流式聊天
 
 支持 SSE 流式响应，用于 AI 对话场景。
 
-- **js/agent/streaming-chat.js**: `StreamingChatManager` 类
-- **js/agent/progress-manager.js**: 进度管理器
-- **js/agent/result-renderer.js**: 结果渲染器
+- **js/pages/agent-workbench.js**: canonical EventSource 受控流式（完整工作台）
+- **js/pages/user/compact-planning.js**: 个人中心简略对话（同一渲染守卫）
 
 ---
 
 ## Agent 智能规划
 
-AI 旅游规划 Agent，支持 SSE 流式进度推送。
+AI 旅游规划 Agent，canonical /api/v1 受控链路。
 
-- **js/agent/agent-core.js**: 规划核心功能
-- **js/agent/dialog-manager.js**: 对话管理器
-- **js/agent/plan-editor.js**: 规划编辑器
-- **js/agent/plan-editor-api.js**: 规划编辑器 API
-- **js/agent/plan-editor-chat.js**: 规划编辑器聊天
-- **js/agent/plan-editor-ui.js**: 规划编辑器 UI
-- **js/agent/travel-planning.js**: 旅游规划主入口（自动初始化为 `window.travelAgent`）
+- **js/pages/planning-draft.js**: 规划草稿面板（建议确认/候选行程/收藏勾选）
+- **js/pages/agent-workbench.js**: 完整工作台（历史 Thread 侧栏独占）
+- **js/pages/user/compact-planning.js**: 个人中心简略入口（右侧对话容器）
 
 ---
 
@@ -521,7 +501,7 @@ Nginx 配置文件位于项目根目录的 `nginx.conf`，主要配置包括：
 
 - 前端静态文件服务（`/`）
 - 后端 API 代理（`/api/`）
-- Agent 服务代理（`/api/agent/`）
+- 新版 Agent canonical API（`/api/v1/`，由 Nginx 转发至 8010；旧 `/api/agent/` 已退役）
 - 管理后台代理（`/admin/`）
 - 静态文件代理（`/static/`）
 - 媒体文件代理（`/media/`）
@@ -583,15 +563,16 @@ API.userProfile.uploadUserAvatar(file)  // 上传头像
 3. 在 `js/pages/` 目录下创建对应的 JavaScript 文件
 4. 在 HTML 文件中引入必要的 CSS 和 JavaScript 文件
 
-### 添加 AI 助手到新页面
+### 添加 AI 对话入口到新页面
 
-1. 在 HTML 页面底部引入 AI 助手脚本
+1. 在 HTML 页面引入 marked 与本地 sanitizer（Markdown 渲染必经净化）
 
 ```html
-<script src="../js/components/floating-ai-assistant.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/marked.min.js" defer></script>
+<script src="../js/core/sanitizer.js" defer></script>
 ```
 
-2. 根据需要初始化 AI 助手组件
+2. 对话链路参照 `js/pages/agent-workbench.js`（canonical /api/v1 受控流式）
 
 ---
 

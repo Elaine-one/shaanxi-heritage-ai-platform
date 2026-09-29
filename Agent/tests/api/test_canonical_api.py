@@ -1,0 +1,1243 @@
+# -*- coding: utf-8 -*-
+"""Canonical API 契约测试（B06；B07-C1 起前缀为 ``/api/v1``、认证为 Session+CSRF）。
+
+覆盖：唯一 actor 规则（身份只来自注入的身份验证能力：session cookie；
+unsafe 方法需 CSRF；``X-Actor-User-Id`` 被拒绝）、schema extra 拒绝、
+canonical ID / owner 隔离、统一错误 HTTP 映射、Plan/Artifact 不变量不可被
+API 绕过、legacy adapter 边界。
+"""
+
+import asyncio
+import time
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from Agent.api_v1 import CanonicalDeps, create_app
+from Agent.core.contracts import (
+    ErrorCode,
+    HarnessDependencies,
+    InMemoryRuntimeEventStore,
+    RunStatus,
+    ThreadStatus,
+    for_testing,
+    new_run_id,
+    new_thread_id,
+    utc_now,
+)
+from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
+from Agent.runtime import (
+    InMemoryHeritageHarness,
+    ModelResponse,
+    StaticToolCatalog,
+    ToolExecutor,
+    default_context_assembler,
+    default_transcript_resolver,
+)
+from Agent.threads import (
+    InMemoryThreadRepository,
+    InMemoryTranscriptRepository,
+    MemoryRecoveryStore,
+    ThreadMetadata,
+)
+from Agent.threads.thread_cursor import decode_thread_cursor, encode_thread_cursor
+from _identity_stub import SessionIdentityProviderStub
+
+
+class FakeModel:
+    def __init__(self):
+        self._done = False
+
+    async def step(self, request):
+        if not self._done:
+            self._done = True
+            return ModelResponse(content="你好", token_usage=1)
+        return ModelResponse(done=True, token_usage=1)
+
+
+def _build_app_and_repo(model=None, readiness_probes=(),
+                        interaction_answer_sink=None):
+    """构建 app 并同时返回 thread repo（供历史列表分页测试直接注入数据）。"""
+    trepo = InMemoryThreadRepository()
+    tr = InMemoryTranscriptRepository()
+    rs = MemoryRecoveryStore()
+    deps_h = HarnessDependencies(
+        limits=for_testing(), event_store=InMemoryRuntimeEventStore(),
+        tool_catalog=StaticToolCatalog(),
+        context_assembler=default_context_assembler(
+            transcript_resolver=default_transcript_resolver(
+                thread_repo=trepo, transcript_repo=tr,
+            )
+        ),
+        model_factory=None,
+        checkpoint_provider=rs._provider,
+    )
+    harness = InMemoryHeritageHarness(
+        deps=deps_h, thread_repo=trepo, transcript_repo=tr,
+        recovery_store=rs, model=model or FakeModel(),
+        executor=ToolExecutor([], default_timeout_seconds=10),
+    )
+    plan_repo = InMemoryPlanRepository()
+    stub = SessionIdentityProviderStub()
+    for user_id in ("u1", "owner", "intruder", "u_new"):
+        stub.add_user(user_id)
+    deps = CanonicalDeps(
+        harness=harness, thread_repo=trepo, transcript_repo=tr,
+        plan_repo=plan_repo, artifact_service=InMemoryArtifactService(plan_repo),
+        identity_provider=stub,
+        readiness_probes=readiness_probes,
+        interaction_answer_sink=interaction_answer_sink,
+    )
+    return create_app(deps), trepo
+
+
+def _build_app(model=None, readiness_probes=(), interaction_answer_sink=None):
+    return _build_app_and_repo(model, readiness_probes, interaction_answer_sink)[0]
+
+
+@pytest.fixture
+def client():
+    with TestClient(_build_app()) as c:
+        yield c
+
+
+def _create_thread(client, user_id="u1"):
+    r = client.post("/api/v1/threads",
+                    headers=SessionIdentityProviderStub.headers(user_id))
+    assert r.status_code == 201, r.text
+    return r.json()["thread_id"]
+
+
+class TestActorRule:
+    """唯一 actor：身份只来自注入的身份验证能力（session cookie；unsafe
+    方法需 CSRF）；缺失/无效 session → 401；body 不得携带身份；
+    ``X-Actor-User-Id`` 被拒绝（422），不产生 header 身份后门。"""
+
+    def test_thread_create_requires_credentials(self, client):
+        """无任何凭据的 unsafe 请求 → 401（安全修正后 session 判定一律先于
+        CSRF/来源校验；修正前该场景错误地返回 403 CSRF_FAILURE，反例已在
+        test_no_session_no_csrf_401 与本测试双处锁定）；纯 session 缺失语义
+        由 GET 路径验证（test_get_thread_requires_session）。"""
+        r = client.post("/api/v1/threads", json={"display_metadata": {}})
+        assert r.status_code == 401
+        assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
+
+    def test_thread_create_forbids_body_owner(self, client):
+        """body 不得指定 owner（伪造他人创建）。"""
+        r = client.post("/api/v1/threads", json={"user_id": "intruder"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422  # extra=forbid 拒绝未知字段
+
+    def test_get_thread_requires_session(self, client):
+        tid = _create_thread(client)
+        r = client.get(f"/api/v1/threads/{tid}")
+        assert r.status_code == 401
+        assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
+
+    def test_invalid_session_rejected(self, client):
+        r = client.get(f"/api/v1/threads/{_create_thread(client)}",
+                       headers={"Cookie": "sessionid=bogus-session-id"})
+        assert r.status_code == 401
+        assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
+
+    def test_run_create_forbids_body_actor(self, client):
+        tid = _create_thread(client)
+        r = client.post(f"/api/v1/threads/{tid}/runs",
+                        json={"user_input": "hi", "actor_user_id": "u1"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422  # extra=forbid 拒绝 body actor
+
+
+class TestSchemaAndOwnership:
+    def test_thread_extra_field_rejected(self, client):
+        r = client.post("/api/v1/threads", json={"bogus": 1},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422
+
+    def test_thread_owner_isolation(self, client):
+        tid = _create_thread(client, user_id="owner")
+        r = client.get(f"/api/v1/threads/{tid}",
+                       headers=SessionIdentityProviderStub.headers("intruder"))
+        assert r.status_code == 403
+        assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
+
+    def test_noncanonical_thread_id_rejected(self, client):
+        r = client.get("/api/v1/threads/session-123",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422  # validate_id 拒绝非 canonical
+
+    def test_old_session_id_not_accepted_as_canonical(self, client):
+        r = client.post("/api/v1/threads/session-123/runs",
+                        json={"user_input": "x"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422  # path 参数 validate_id 失败
+
+
+class TestRunAndErrorMapping:
+    def test_create_and_get_run(self, client):
+        tid = _create_thread(client)
+        r = client.post(f"/api/v1/threads/{tid}/runs",
+                        json={"user_input": "hi"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 201
+        run_id = r.json()["run_id"]
+        r2 = client.get(f"/api/v1/runs/{run_id}",
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r2.status_code == 200
+        assert r2.json()["run_id"] == run_id
+
+    def test_run_read_requires_session(self, client):
+        tid = _create_thread(client)
+        r = client.post(f"/api/v1/threads/{tid}/runs",
+                        json={"user_input": "hi"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        run_id = r.json()["run_id"]
+        r2 = client.get(f"/api/v1/runs/{run_id}")  # 无 session
+        assert r2.status_code == 401
+        assert r2.json()["code"] == ErrorCode.UNAUTHENTICATED.value
+
+    def test_run_cross_owner_forbidden(self, client):
+        tid = _create_thread(client, user_id="owner")
+        r = client.post(f"/api/v1/threads/{tid}/runs",
+                        json={"user_input": "hi"},
+                        headers=SessionIdentityProviderStub.headers("owner"))
+        run_id = r.json()["run_id"]
+        r2 = client.get(f"/api/v1/runs/{run_id}",
+                        headers=SessionIdentityProviderStub.headers("intruder"))
+        assert r2.status_code == 403
+
+    def test_unknown_run_404(self, client):
+        r = client.get(f"/api/v1/runs/{new_run_id()}",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 404
+        assert r.json()["code"] == ErrorCode.RUN_NOT_FOUND.value
+
+    def test_thread_busy_maps_409(self):
+        """同 Thread 并发第二个 Run → THREAD_BUSY(409)（用挂起模型占住线程）。"""
+
+        class HangingModel:
+            async def step(self, request):
+                await asyncio.Event().wait()
+
+        with TestClient(_build_app(HangingModel())) as c:
+            tid = _create_thread(c)
+            r1 = c.post(f"/api/v1/threads/{tid}/runs",
+                        json={"user_input": "hi"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+            r2 = c.post(f"/api/v1/threads/{tid}/runs",
+                        json={"user_input": "again"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+            assert r2.status_code == 409
+            assert r2.json()["code"] == ErrorCode.THREAD_BUSY.value
+
+
+class TestPlanAndArtifactNotBypassable:
+    def _create_plan(self, client, actor="u1"):
+        tid = _create_thread(client, user_id=actor)
+        r = client.post(f"/api/v1/threads/{tid}/plan",
+                        headers=SessionIdentityProviderStub.headers(actor))
+        assert r.status_code == 201
+        return tid, r.json()["plan_id"]
+
+    def _commit_flow(self, client, plan_id, actor="u1"):
+        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                        json={"payload": {"days": 3}},
+                        headers=SessionIdentityProviderStub.headers(actor))
+        revision_id = r.json()["revision_id"]
+        for action in ("preview", "approve", "commit"):
+            r2 = client.post(f"/api/v1/plans/{plan_id}/revisions/{revision_id}/resolve",
+                             json={"action": action},
+                             headers=SessionIdentityProviderStub.headers(actor))
+            assert r2.status_code == 200, (action, r2.text)
+        return revision_id
+
+    def test_two_round_revision_flow(self, client):
+        """两轮 commit：第二轮以当前 committed 为 expected_base。"""
+        tid, plan_id = self._create_plan(client)
+        rev1 = self._commit_flow(client, plan_id)
+        # 第二轮：expected_base = rev1（当前 committed）
+        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                        json={"payload": {"days": 4},
+                              "expected_base_revision_id": rev1},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 201
+        rev2 = r.json()["revision_id"]
+        assert r.json()["based_on_revision_id"] == rev1
+        for action in ("preview", "approve", "commit"):
+            r2 = client.post(f"/api/v1/plans/{plan_id}/revisions/{rev2}/resolve",
+                             json={"action": action},
+                             headers=SessionIdentityProviderStub.headers("u1"))
+            assert r2.status_code == 200, (action, r2.text)
+
+    def test_stale_base_rejected(self, client):
+        """过期 expected base → 409，不写 candidate。"""
+        tid, plan_id = self._create_plan(client)
+        rev1 = self._commit_flow(client, plan_id)
+        # 第二条用错误 base（非当前 committed）
+        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                        json={"payload": {"days": 4},
+                              "expected_base_revision_id": None},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 409
+        assert r.json()["code"] == ErrorCode.PLAN_REVISION_CONFLICT.value
+        # Plan 状态不变（committed 仍 rev1，无新 candidate）
+        r2 = client.get(f"/api/v1/threads/{tid}/plan",
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r2.json()["committed_revision_id"] == rev1
+        assert r2.json()["candidate_revision_id"] is None
+
+    def test_cross_owner_revision_forbidden(self, client):
+        _, plan_id = self._create_plan(client, actor="owner")
+        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                        json={"payload": {"days": 3}},
+                        headers=SessionIdentityProviderStub.headers("intruder"))
+        assert r.status_code == 403
+        assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
+
+    def test_commit_not_approved_conflict(self, client):
+        _, plan_id = self._create_plan(client)
+        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                        json={"payload": {"days": 3}},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        revision_id = r.json()["revision_id"]
+        r2 = client.post(f"/api/v1/plans/{plan_id}/revisions/{revision_id}/resolve",
+                         json={"action": "commit"},
+                         headers=SessionIdentityProviderStub.headers("u1"))
+        assert r2.status_code == 409
+        assert r2.json()["code"] == ErrorCode.PLAN_REVISION_CONFLICT.value
+
+    def test_artifact_request_does_not_commit(self, client):
+        tid, plan_id = self._create_plan(client)
+        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                        json={"payload": {"days": 3}},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        revision_id = r.json()["revision_id"]
+        client.post(f"/api/v1/plans/{plan_id}/revisions/{revision_id}/resolve",
+                    json={"action": "approve"},
+                    headers=SessionIdentityProviderStub.headers("u1"))
+        r4 = client.post(f"/api/v1/revisions/{revision_id}/artifacts",
+                         json={"format": "pdf"},
+                         headers=SessionIdentityProviderStub.headers("u1"))
+        assert r4.status_code == 201
+        assert r4.json()["status"] == "requested"
+        r5 = client.get(f"/api/v1/threads/{tid}/plan",
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r5.json()["committed_revision_id"] is None
+
+
+class TestResumeRunConsistency:
+    """resume 路径 run_id 必须与 interaction 所属 Run 一致。"""
+
+    def test_cross_run_resume_rejected(self):
+        """Run A 路径 + Run B 的 interaction → 拒绝，两个 Run 保持 waiting。"""
+        from Agent.runtime import ModelResponse as MR
+
+        class InteractionModel:
+            async def step(self, request):
+                return MR(request_interaction=True, interaction_prompt="确认？",
+                          interaction_options=["是"], token_usage=1)
+
+        with TestClient(_build_app(InteractionModel())) as c:
+            # 两个 thread 各一个 waiting run
+            runs = []
+            for _ in range(2):
+                tid = _create_thread(c)
+                r = c.post(f"/api/v1/threads/{tid}/runs",
+                           json={"user_input": "规划"},
+                           headers=SessionIdentityProviderStub.headers("u1"))
+                run_id = r.json()["run_id"]
+                for _ in range(50):
+                    snap = c.get(f"/api/v1/runs/{run_id}",
+                                 headers=SessionIdentityProviderStub.headers("u1")).json()
+                    if snap["status"] == "waiting_for_user" and snap["interaction_id"]:
+                        runs.append((run_id, snap["interaction_id"]))
+                        break
+                    time.sleep(0.02)
+            assert len(runs) == 2
+            run_a, inter_a = runs[0]
+            run_b, inter_b = runs[1]
+            # Run A 路径 + Run B interaction → 同 owner 路径不一致：409 INVALID_RESUME
+            r = c.post(f"/api/v1/runs/{run_a}/interactions/{inter_b}/resume",
+                       json={"answer": "是"},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            assert r.status_code == 409, r.text
+            assert r.json()["code"] == ErrorCode.INVALID_RESUME.value
+            # 响应不得泄露实际 Run B ID / interaction_run_id 字段
+            assert run_b not in r.text
+            assert "interaction_run_id" not in r.text
+            # 两个 Run 状态不变（仍 waiting）
+            for run_id, _ in runs:
+                snap = c.get(f"/api/v1/runs/{run_id}",
+                             headers=SessionIdentityProviderStub.headers("u1")).json()
+                assert snap["status"] == "waiting_for_user"
+
+    def test_cross_owner_cross_run_forbidden(self):
+        """跨 owner + 路径 Run 不一致 → 403 THREAD_FORBIDDEN，响应不含受保护 ID。
+
+        复现：interaction B 属于 owner 的 Run B；intruder 携带自己的 Run A 路径
+        + interaction B。授权必须先于路径一致性检查，返回 403（而非 409/
+        INVALID_RESUME），且响应 body 不得含 Run B ID、interaction_run_id、
+        thread_id、traceback 或内部异常。
+        """
+        from Agent.runtime import ModelResponse as MR
+
+        class AlwaysInteractionModel:
+            async def step(self, request):
+                return MR(request_interaction=True, interaction_prompt="确认？",
+                          interaction_options=["是"], token_usage=1)
+
+        with TestClient(_build_app(AlwaysInteractionModel())) as c:
+            # owner 的 Run B
+            tid_b = _create_thread(c, user_id="owner")
+            r = c.post(f"/api/v1/threads/{tid_b}/runs", json={"user_input": "规划"},
+                       headers=SessionIdentityProviderStub.headers("owner"))
+            run_b = r.json()["run_id"]
+            # intruder 的 Run A
+            tid_a = _create_thread(c, user_id="intruder")
+            r = c.post(f"/api/v1/threads/{tid_a}/runs", json={"user_input": "入侵"},
+                       headers=SessionIdentityProviderStub.headers("intruder"))
+            run_a = r.json()["run_id"]
+            inter_b = None
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_b}",
+                             headers=SessionIdentityProviderStub.headers("owner")).json()
+                if snap["status"] == "waiting_for_user" and snap["interaction_id"]:
+                    inter_b = snap["interaction_id"]
+                    break
+                time.sleep(0.02)
+            assert inter_b is not None
+            # intruder：Run A 路径 + owner 的 interaction B → 必须 403 THREAD_FORBIDDEN
+            r = c.post(f"/api/v1/runs/{run_a}/interactions/{inter_b}/resume",
+                       json={"answer": "是"},
+                       headers=SessionIdentityProviderStub.headers("intruder"))
+            assert r.status_code == 403, r.text
+            assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
+            # 响应不得泄露受保护 ID / 内部异常
+            body = r.text
+            assert run_b not in body
+            assert run_a not in body
+            assert tid_b not in body and tid_a not in body
+            assert inter_b not in body
+            assert "interaction_run_id" not in body
+            assert "Traceback" not in body
+            # 状态不变：两 Run 仍 waiting（各自 owner 可读）
+            for run_id, owner in ((run_a, "intruder"), (run_b, "owner")):
+                snap = c.get(f"/api/v1/runs/{run_id}",
+                             headers=SessionIdentityProviderStub.headers(owner)).json()
+                assert snap["status"] == "waiting_for_user"
+
+    def test_normal_resume_same_run(self, client):
+        """正常同 Run interaction 可恢复。"""
+        from Agent.runtime import ModelResponse as MR
+
+        class InteractionThenDoneModel:
+            def __init__(self):
+                self._step = 0
+
+            async def step(self, request):
+                self._step += 1
+                if self._step == 1:
+                    return MR(request_interaction=True, interaction_prompt="确认？",
+                              interaction_options=["是"], token_usage=1)
+                return MR(content="好的", token_usage=1) if self._step == 2 \
+                    else MR(done=True, token_usage=1)
+
+        with TestClient(_build_app(InteractionThenDoneModel())) as c:
+            tid = _create_thread(c)
+            r = c.post(f"/api/v1/threads/{tid}/runs",
+                       json={"user_input": "规划"},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            run_id = r.json()["run_id"]
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}",
+                             headers=SessionIdentityProviderStub.headers("u1")).json()
+                if snap["status"] == "waiting_for_user" and snap["interaction_id"]:
+                    interaction_id = snap["interaction_id"]
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未进入 waiting_for_user")
+            r2 = c.post(f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                        json={"answer": "是"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+            assert r2.status_code == 200
+            assert r2.json()["run_id"] == run_id
+
+
+class TestResumeAnswerSinkWiring:
+    """B07-C28：resume 端点的草稿落库接线与**顺序**。
+
+    处理器的自身行为由 ``test_planning_interaction`` 单独覆盖；此处补的是
+    端点这一层——``interaction_answer_sink`` 是否被调用、参数是否传对，
+    以及最关键的**顺序**：写入必须在 ``harness.resume_interaction`` **之前**
+    发生，否则下一个模型步读到的引导文本仍缺本轮答案，白挂一轮。
+    """
+
+    class _InteractionThenDoneModel:
+        def __init__(self):
+            self._step = 0
+
+        async def step(self, request):
+            self._step += 1
+            if self._step == 1:
+                return ModelResponse(
+                    request_interaction=True,
+                    interaction_prompt="从哪出发？",
+                    interaction_options=["西安市", "宝鸡市"],
+                    interaction_field="departure_location",
+                    token_usage=1,
+                )
+            return ModelResponse(content="好的", token_usage=1) \
+                if self._step == 2 else ModelResponse(done=True, token_usage=1)
+
+    @staticmethod
+    def _suspend_in(client, headers, thread_id):
+        """在**既有** Thread 上发起并等到挂起（草稿须预先挂在该 Thread 上）。"""
+        r = client.post(f"/api/v1/threads/{thread_id}/runs",
+                        json={"user_input": "规划"}, headers=headers)
+        run_id = r.json()["run_id"]
+        for _ in range(50):
+            snap = client.get(f"/api/v1/runs/{run_id}", headers=headers).json()
+            if snap["status"] == "waiting_for_user" and snap["interaction_id"]:
+                return run_id, snap["interaction_id"]
+            time.sleep(0.02)
+        raise AssertionError("未进入 waiting_for_user")
+
+    @classmethod
+    def _suspend(cls, client, headers):
+        return cls._suspend_in(client, headers, _create_thread(client))
+
+    def test_sink_receives_answer_and_actor(self):
+        calls = []
+
+        async def sink(harness, run_id, answer, actor):
+            calls.append((run_id, answer, actor))
+
+        with TestClient(_build_app(
+            self._InteractionThenDoneModel(), interaction_answer_sink=sink,
+        )) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            run_id, interaction_id = self._suspend(c, headers)
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert r.status_code == 200
+        assert calls == [(run_id, "西安市", "u1")]
+
+    def test_sink_runs_before_resume(self):
+        """顺序断言用 Run 状态取证：写入时 Run 必须**仍处挂起态**。若端点
+        先 resume 再写，此刻状态已推进（running/completed），断言即失败。"""
+        observed = []
+
+        async def sink(harness, run_id, answer, actor):
+            snapshot = await harness.get_run(run_id)
+            observed.append(snapshot.status)
+
+        with TestClient(_build_app(
+            self._InteractionThenDoneModel(), interaction_answer_sink=sink,
+        )) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            run_id, interaction_id = self._suspend(c, headers)
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert r.status_code == 200
+        assert observed == [RunStatus.WAITING_FOR_USER]
+
+    def test_resume_unaffected_when_sink_absent(self):
+        """未装配处理器（未启用规划能力的 app）时端点行为不变。"""
+        with TestClient(_build_app(self._InteractionThenDoneModel())) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            run_id, interaction_id = self._suspend(c, headers)
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert r.status_code == 200
+            assert r.json()["run_id"] == run_id
+
+    def test_sink_failure_does_not_block_resume(self):
+        """降级是端点层的硬约定：处理器抛错不得让 resume 变成 5xx。
+        （生产处理器自身已内联降级，此处守住接线不引入新的失败面。）"""
+        async def sink(harness, run_id, answer, actor):
+            raise RuntimeError("sink boom")
+
+        with TestClient(_build_app(
+            self._InteractionThenDoneModel(), interaction_answer_sink=sink,
+        )) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            run_id, interaction_id = self._suspend(c, headers)
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert r.status_code == 200
+
+    def test_real_sink_writes_draft_through_endpoint(self):
+        """**本批功能的端到端验证**：真实处理器 + 内存草稿仓储，走完整
+        HTTP 路径——模型声明 ``field`` → POST resume → 草稿出现受控值。
+
+        为什么单列一条：E2E 用 fake 模型（不声明 ``field``），sink 会早退，
+        该路径覆盖不到；而它恰是本批唯一把「端点 + 真实处理器 + 草稿读写」
+        串起来的地方。
+        """
+        from Agent.api_v1.planning_interaction import build_interaction_answer_sink
+        from Agent.domain.planning import TravelPlanningCoordinator
+        from test_planning_api import InMemoryPlanningDraftStore
+
+        store = InMemoryPlanningDraftStore()
+        with TestClient(_build_app(
+            self._InteractionThenDoneModel(),
+            interaction_answer_sink=build_interaction_answer_sink(store),
+        )) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            tid = _create_thread(c)
+            store.create_or_get(
+                TravelPlanningCoordinator.create_draft(
+                    draft_id="draft-1", thread_id=tid, actor_user_id="u1",
+                    favorites=(), selected_ids=[], today=date(2026, 9, 16),
+                ),
+                "u1",
+            )
+            # 该 helper 自建 Thread，故此处按同一 Thread 重新挂起。
+            run_id, interaction_id = self._suspend_in(
+                c, headers, tid,
+            )
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert r.status_code == 200
+        entry = store.get_by_thread(tid, "u1").requirements.entries[
+            "departure_location"
+        ]
+        assert entry["value"] == "西安市"
+        assert entry["source"] == "choice_card"  # 「西安市」在选项内
+
+
+class TestActiveRunPendingInteraction:
+    """B07-C22 二期：runs/active 投影 pending_interaction（前端刷新恢复
+    重建交互卡的数据源）；无挂起时为 null。"""
+
+    @staticmethod
+    def _run_with_interaction_model(model, scenario):
+        with TestClient(_build_app(model)) as c:
+            scenario(c)
+
+    def test_waiting_run_projects_pending_interaction(self):
+        from Agent.runtime import ModelResponse as MR
+
+        class InteractionModel:
+            async def step(self, request):
+                return MR(request_interaction=True,
+                          interaction_prompt="想覆盖哪些主题？",
+                          interaction_options=["民俗", "戏曲"],
+                          interaction_multi_select=True,
+                          interaction_allow_free_text=False,
+                          token_usage=1)
+
+        def scenario(c):
+            tid = _create_thread(c)
+            r = c.post(f"/api/v1/threads/{tid}/runs",
+                       json={"user_input": "规划"},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            run_id = r.json()["run_id"]
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}",
+                             headers=SessionIdentityProviderStub.headers("u1")).json()
+                if snap["status"] == "waiting_for_user":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未进入 waiting_for_user")
+            r2 = c.get(f"/api/v1/threads/{tid}/runs/active",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            assert r2.status_code == 200
+            body = r2.json()
+            assert body["run"]["run_id"] == run_id
+            assert body["run"]["status"] == "waiting_for_user"
+            pending = body["run"]["pending_interaction"]
+            assert pending["interaction_id"] == snap["interaction_id"]
+            assert pending["run_id"] == run_id
+            assert pending["prompt"] == "想覆盖哪些主题？"
+            assert pending["options"] == ["民俗", "戏曲"]
+            assert pending["multi_select"] is True
+            assert pending["allow_free_text"] is False
+
+        self._run_with_interaction_model(InteractionModel(), scenario)
+
+    def test_no_interaction_projects_null_pending(self):
+        def scenario(c):
+            tid = _create_thread(c)
+            r = c.post(f"/api/v1/threads/{tid}/runs",
+                       json={"user_input": "你好"},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            run_id = r.json()["run_id"]
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}",
+                             headers=SessionIdentityProviderStub.headers("u1")).json()
+                if snap["status"] == "completed":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未完成")
+            r2 = c.get(f"/api/v1/threads/{tid}/runs/active",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            body = r2.json()
+            # Run 已完成：不再属于"活动 Run"（run 为 null），也无待答交互。
+            assert body["run"] is None
+
+        self._run_with_interaction_model(None, scenario)
+
+
+
+class TestLegacyAdapterBoundary:
+    def test_legacy_routes_not_served_by_canonical_app(self, client):
+        r = client.post("/api/agent/chat-stream", json={"message": "hi"})
+        assert r.status_code == 404
+
+    def test_old_v1_prefix_not_served(self, client):
+        """B07-C1：临时前缀 ``/v1`` 退出 canonical；旧路径不再被服务。"""
+        for method, path in (
+            ("GET", "/v1/threads"),
+            ("POST", "/v1/threads"),
+            ("GET", "/v1/docs"),
+            ("GET", "/v1/openapi.json"),
+        ):
+            r = client.request(method, path)
+            assert r.status_code == 404, (method, path, r.status_code)
+
+    def test_old_session_id_rejected_as_canonical(self, client):
+        r = client.get("/api/v1/threads/session-123",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422
+
+
+# ── B07-C3：canonical API 完整度与健康检查 ──────────────────────────────
+
+
+def _append_message(deps, thread_id, sequence, *, role="user",
+                    content="hi", provenance=None):
+    """直接经 repo 追加 transcript 消息（API 无写入端点，append-only）。"""
+    from Agent.core.contracts import new_message_id
+    from Agent.threads import MessageRole, TranscriptMessage
+    return deps.transcript_repo.append(TranscriptMessage(
+        message_id=new_message_id(), thread_id=thread_id,
+        sequence=sequence, role=MessageRole(role), content=content,
+        provenance=provenance,
+    ))
+
+
+class TestThreadList:
+    """GET /threads（B07-C3.1 历史列表语义）：仅本人未删除 Thread，
+    ``(updated_at, thread_id)`` 倒序稳定排序 + keyset 分页（limit/cursor
+    校验统一 422）；owner 隔离由 ``list_page(user_id)`` 下推承载。"""
+
+    @staticmethod
+    def _seed(trepo, user_id, *, updated_at, thread_id=None,
+              status=ThreadStatus.ACTIVE):
+        meta = ThreadMetadata(
+            thread_id=thread_id or new_thread_id(), user_id=user_id,
+            status=status,
+            created_at=updated_at - timedelta(hours=1),
+            updated_at=updated_at,
+            deleted_at=utc_now() if status is ThreadStatus.DELETED else None,
+        )
+        trepo.create(meta)
+        return meta
+
+    def test_list_threads_only_own(self, client):
+        own = {_create_thread(client) for _ in range(2)}
+        other = _create_thread(client, user_id="owner")
+        r = client.get("/api/v1/threads",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 200
+        listed = {t["thread_id"] for t in r.json()["threads"]}
+        assert listed == own
+        assert other not in listed
+
+    def test_list_threads_empty(self, client):
+        r = client.get("/api/v1/threads",
+                       headers=SessionIdentityProviderStub.headers("u_new"))
+        assert r.status_code == 200
+        assert r.json()["threads"] == []
+        assert r.json()["next_cursor"] is None
+
+    def test_list_threads_requires_session(self, client):
+        r = client.get("/api/v1/threads")
+        assert r.status_code == 401
+        assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
+
+    def test_list_threads_rejects_actor_header(self, client):
+        r = client.get("/api/v1/threads",
+                       headers={"X-Actor-User-Id": "u1"})
+        assert r.status_code == 422
+        assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    def test_list_threads_excludes_deleted_and_keeps_get_semantics(
+        self, client,
+    ):
+        """DELETED 不出现在列表；单条 GET 对已删除 Thread 的既有语义
+        （200 + status=deleted）不回归。"""
+        app, trepo = _build_app_and_repo()
+        keep = self._seed(trepo, "u1", updated_at=utc_now())
+        gone = self._seed(
+            trepo, "u1", updated_at=utc_now(),
+            status=ThreadStatus.DELETED,
+        )
+        with TestClient(app) as c:
+            r = c.get("/api/v1/threads",
+                      headers=SessionIdentityProviderStub.headers("u1"))
+            assert r.status_code == 200
+            listed = {t["thread_id"] for t in r.json()["threads"]}
+            assert listed == {keep.thread_id}
+            assert gone.thread_id not in listed
+            r2 = c.get(f"/api/v1/threads/{gone.thread_id}",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+            assert r2.status_code == 200
+            assert r2.json()["status"] == ThreadStatus.DELETED.value
+
+    def test_list_threads_recent_activity_first_with_tie_break(self, client):
+        """稳定排序：updated_at 倒序，并列时 thread_id 倒序。"""
+        app, trepo = _build_app_and_repo()
+        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        older = self._seed(trepo, "u1", updated_at=t0)
+        newer = self._seed(trepo, "u1", updated_at=t0 + timedelta(hours=1))
+        tie_a = self._seed(
+            trepo, "u1", updated_at=t0 + timedelta(hours=2),
+            thread_id="00000000-0000-0000-0000-000000000001",
+        )
+        tie_b = self._seed(
+            trepo, "u1", updated_at=t0 + timedelta(hours=2),
+            thread_id="00000000-0000-0000-0000-000000000002",
+        )
+        with TestClient(app) as c:
+            r = c.get("/api/v1/threads",
+                      headers=SessionIdentityProviderStub.headers("u1"))
+            assert r.status_code == 200
+            listed = [t["thread_id"] for t in r.json()["threads"]]
+            assert listed == [
+                tie_b.thread_id, tie_a.thread_id,
+                newer.thread_id, older.thread_id,
+            ]
+
+    def test_list_threads_response_includes_updated_at(self, client):
+        app, trepo = _build_app_and_repo()
+        meta = self._seed(trepo, "u1", updated_at=utc_now())
+        with TestClient(app) as c:
+            r = c.get("/api/v1/threads",
+                      headers=SessionIdentityProviderStub.headers("u1"))
+            row = next(t for t in r.json()["threads"]
+                       if t["thread_id"] == meta.thread_id)
+            assert row["updated_at"] == meta.updated_at.isoformat()
+
+    def test_list_threads_pagination_walk_no_duplicate_no_miss(self, client):
+        app, trepo = _build_app_and_repo()
+        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        metas = [
+            self._seed(trepo, "u1", updated_at=t0 + timedelta(minutes=i))
+            for i in range(7)
+        ]
+        expected = [
+            m.thread_id for m in sorted(
+                metas, key=lambda m: (m.updated_at, m.thread_id), reverse=True,
+            )
+        ]
+        seen, cursor = [], None
+        with TestClient(app) as c:
+            for _ in range(10):
+                params = {"limit": 3}
+                if cursor is not None:
+                    params["cursor"] = cursor
+                r = c.get("/api/v1/threads", params=params,
+                          headers=SessionIdentityProviderStub.headers("u1"))
+                assert r.status_code == 200
+                body = r.json()
+                seen.extend(t["thread_id"] for t in body["threads"])
+                cursor = body["next_cursor"]
+                if cursor is None:
+                    break
+        assert seen == expected
+        assert len(seen) == len(set(seen))
+
+    def test_list_threads_next_cursor_points_at_last_row(self, client):
+        app, trepo = _build_app_and_repo()
+        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        metas = [
+            self._seed(trepo, "u1", updated_at=t0 + timedelta(minutes=i))
+            for i in range(3)
+        ]
+        ordered = sorted(
+            metas, key=lambda m: (m.updated_at, m.thread_id), reverse=True,
+        )
+        with TestClient(app) as c:
+            r = c.get("/api/v1/threads", params={"limit": 2},
+                      headers=SessionIdentityProviderStub.headers("u1"))
+            body = r.json()
+            assert [t["thread_id"] for t in body["threads"]] == [
+                ordered[0].thread_id, ordered[1].thread_id,
+            ]
+            keyset = decode_thread_cursor(body["next_cursor"])
+            assert keyset[1] == ordered[1].thread_id  # 基于本页最后一条
+
+    @pytest.mark.parametrize("bad_limit", ["0", "101", "abc", "-1"])
+    def test_list_threads_limit_out_of_range_422(self, client, bad_limit):
+        # Query 参数校验统一走 canonical 422 形状（B07-C3.2 与 body 校验一致）
+        r = client.get("/api/v1/threads", params={"limit": bad_limit},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422, bad_limit
+        body = r.json()
+        assert body["code"] == ErrorCode.VALIDATION_ERROR.value
+        assert "detail" not in body
+
+    @pytest.mark.parametrize(
+        "cursor",
+        ["", "   ", "not-base64!!", "AAAA", "e30", "Z" * 600],
+    )
+    def test_list_threads_malformed_cursor_422(self, client, cursor):
+        r = client.get("/api/v1/threads", params={"cursor": cursor},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 422
+        assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    def test_list_threads_non_utc_offset_cursor_paginates_identically(self):
+        """API 层反例：同一瞬间 +08:00 cursor 与 UTC cursor 结果一致。"""
+        import base64
+        import json
+
+        app, trepo = _build_app_and_repo()
+        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        metas = [
+            self._seed(trepo, "u1", updated_at=t0 + timedelta(minutes=i))
+            for i in range(4)
+        ]
+        ordered = sorted(
+            metas, key=lambda m: (m.updated_at, m.thread_id), reverse=True,
+        )
+        with TestClient(app) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            first = c.get("/api/v1/threads", params={"limit": 2},
+                          headers=headers).json()
+            cursor = first["next_cursor"]
+            r_utc = c.get("/api/v1/threads",
+                          params={"limit": 2, "cursor": cursor}, headers=headers)
+            updated_at, thread_id = decode_thread_cursor(cursor)
+            payload = json.dumps({
+                "updated_at": updated_at.astimezone(
+                    timezone(timedelta(hours=8))
+                ).isoformat(),
+                "thread_id": thread_id,
+            })
+            offset_cursor = base64.b64encode(
+                payload.encode("utf-8")
+            ).decode("ascii")
+            r_offset = c.get("/api/v1/threads",
+                             params={"limit": 2, "cursor": offset_cursor},
+                             headers=headers)
+        assert r_utc.status_code == r_offset.status_code == 200
+        assert r_offset.json() == r_utc.json()   # 页内容与 next_cursor 均一致
+        assert [t["thread_id"] for t in r_utc.json()["threads"]] == [
+            ordered[2].thread_id, ordered[3].thread_id,
+        ]
+
+    def test_list_threads_cursor_does_not_leak_other_users(self, client):
+        """用户不得借他人 Thread 位置的 cursor 越权读取或推断他人数据。"""
+        app, trepo = _build_app_and_repo()
+        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        # "owner" 为 stub 已注册的另一用户（u2 未注册，认证层不可达）
+        other = self._seed(
+            trepo, "owner", updated_at=t0 + timedelta(hours=5),
+        )
+        cursor_other = encode_thread_cursor(other.updated_at, other.thread_id)
+        own = [
+            self._seed(trepo, "u1", updated_at=t0 + timedelta(minutes=i))
+            for i in range(2)
+        ]
+        with TestClient(app) as c:
+            r = c.get("/api/v1/threads", params={"cursor": cursor_other},
+                      headers=SessionIdentityProviderStub.headers("u1"))
+            assert r.status_code == 200
+            listed = [t["thread_id"] for t in r.json()["threads"]]
+            assert other.thread_id not in listed
+            assert set(listed) <= {m.thread_id for m in own}
+            assert all(
+                t["user_id"] == "u1" for t in r.json()["threads"]
+            )
+
+
+class TestTranscriptEndpoint:
+    """GET /threads/{thread_id}/transcript：有序完整 Transcript + 传输层
+    cursor 分页（after/limit 切片；领域 repo 协议不变）。"""
+
+    def _seed(self, client, count=5, user_id="u1"):
+        tid = _create_thread(client, user_id=user_id)
+        deps = client.app.state.deps
+        for i in range(1, count + 1):
+            _append_message(deps, tid, i, content=f"m{i}")
+        return tid
+
+    def test_transcript_full_order(self, client):
+        tid = self._seed(client, count=3)
+        r = client.get(f"/api/v1/threads/{tid}/transcript",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["thread_id"] == tid
+        assert [m["sequence"] for m in body["messages"]] == [1, 2, 3]
+        assert [m["content"] for m in body["messages"]] == ["m1", "m2", "m3"]
+        assert body["messages"][0]["role"] == "user"
+        assert body["messages"][0]["message_id"]
+        assert body["next_after"] is None
+
+    def test_transcript_owner_isolation(self, client):
+        tid = self._seed(client)
+        r = client.get(f"/api/v1/threads/{tid}/transcript",
+                       headers=SessionIdentityProviderStub.headers("intruder"))
+        assert r.status_code == 403
+        assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
+
+    def test_transcript_not_found(self, client):
+        r = client.get("/api/v1/threads/00000000-0000-0000-0000-000000000001/transcript",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 404
+        assert r.json()["code"] == ErrorCode.THREAD_NOT_FOUND.value
+
+    def test_transcript_requires_session(self, client):
+        tid = self._seed(client)
+        r = client.get(f"/api/v1/threads/{tid}/transcript")
+        assert r.status_code == 401
+
+    def test_transcript_empty(self, client):
+        tid = _create_thread(client)
+        r = client.get(f"/api/v1/threads/{tid}/transcript",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 200
+        assert r.json()["messages"] == []
+        assert r.json()["next_after"] is None
+
+    def test_transcript_pagination(self, client):
+        tid = self._seed(client, count=5)
+        headers = SessionIdentityProviderStub.headers("u1")
+        # 第一页：limit=2 → seq [1,2]，next_after=2
+        r1 = client.get(f"/api/v1/threads/{tid}/transcript",
+                        params={"after": 0, "limit": 2}, headers=headers)
+        assert [m["sequence"] for m in r1.json()["messages"]] == [1, 2]
+        assert r1.json()["next_after"] == 2
+        # 第二页：after=2 → [3,4]，next_after=4
+        r2 = client.get(f"/api/v1/threads/{tid}/transcript",
+                        params={"after": 2, "limit": 2}, headers=headers)
+        assert [m["sequence"] for m in r2.json()["messages"]] == [3, 4]
+        assert r2.json()["next_after"] == 4
+        # 末页：after=4 → [5]，已到末尾 next_after=None
+        r3 = client.get(f"/api/v1/threads/{tid}/transcript",
+                        params={"after": 4, "limit": 2}, headers=headers)
+        assert [m["sequence"] for m in r3.json()["messages"]] == [5]
+        assert r3.json()["next_after"] is None
+
+    def test_transcript_after_beyond_end(self, client):
+        tid = self._seed(client, count=2)
+        r = client.get(f"/api/v1/threads/{tid}/transcript",
+                       params={"after": 100},
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 200
+        assert r.json()["messages"] == []
+        assert r.json()["next_after"] is None
+
+    def test_transcript_limit_validation(self, client):
+        tid = self._seed(client)
+        headers = SessionIdentityProviderStub.headers("u1")
+        for params in ({"limit": 0}, {"limit": 201},
+                       {"limit": "abc"}, {"after": -1}):
+            r = client.get(f"/api/v1/threads/{tid}/transcript",
+                           params=params, headers=headers)
+            # Query 校验统一 canonical 422 形状（B07-C3.2）
+            assert r.status_code == 422, params
+            assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    def test_transcript_includes_provenance(self, client):
+        tid = _create_thread(client)
+        deps = client.app.state.deps
+        _append_message(deps, tid, 1, content="m1",
+                        provenance={"source": "test"})
+        r = client.get(f"/api/v1/threads/{tid}/transcript",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.json()["messages"][0]["provenance"] == {"source": "test"}
+
+
+class TestRevisionDetail:
+    """GET /plans/{plan_id}/revisions/{revision_id}：plan 归属校验。"""
+
+    def _revision(self, client, actor="u1"):
+        tid = _create_thread(client, user_id=actor)
+        r = client.post(f"/api/v1/threads/{tid}/plan",
+                        headers=SessionIdentityProviderStub.headers(actor))
+        plan_id = r.json()["plan_id"]
+        r2 = client.post(f"/api/v1/plans/{plan_id}/revisions",
+                         json={"payload": {"days": 3}},
+                         headers=SessionIdentityProviderStub.headers(actor))
+        assert r2.status_code == 201
+        return plan_id, r2.json()["revision_id"]
+
+    def test_revision_detail_success(self, client):
+        plan_id, revision_id = self._revision(client)
+        r = client.get(f"/api/v1/plans/{plan_id}/revisions/{revision_id}",
+                       headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["revision_id"] == revision_id
+        assert body["plan_id"] == plan_id
+        assert body["status"] == "candidate"
+        assert body["created_by_user_id"] == "u1"
+
+    def test_revision_detail_plan_mismatch_not_leaked(self, client):
+        """revision 属 plan A；用 plan B 路径 → 404（不泄露归属关系）。"""
+        _, revision_id = self._revision(client)
+        tid_b = _create_thread(client)
+        r = client.post(f"/api/v1/threads/{tid_b}/plan",
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        plan_b = r.json()["plan_id"]
+        r2 = client.get(f"/api/v1/plans/{plan_b}/revisions/{revision_id}",
+                        headers=SessionIdentityProviderStub.headers("u1"))
+        assert r2.status_code == 404
+        assert r2.json()["code"] == ErrorCode.PLAN_REVISION_NOT_FOUND.value
+
+    def test_revision_detail_cross_owner_forbidden(self, client):
+        plan_id, revision_id = self._revision(client, actor="owner")
+        r = client.get(f"/api/v1/plans/{plan_id}/revisions/{revision_id}",
+                       headers=SessionIdentityProviderStub.headers("intruder"))
+        assert r.status_code == 403
+        assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
+
+    def test_revision_detail_not_found(self, client):
+        plan_id, _ = self._revision(client)
+        r = client.get(
+            f"/api/v1/plans/{plan_id}/revisions/00000000-0000-0000-0000-000000000002",
+            headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 404
+
+
+class _FakeProbe:
+    """readiness probe 测试替身（符合 api_v1/health.ReadinessProbe 协议）。"""
+
+    def __init__(self, name="fake_dep", healthy=True, detail="ok"):
+        self._name, self._healthy, self._detail = name, healthy, detail
+
+    def check(self):
+        from Agent.core.contracts import ProbeOutcome
+        return ProbeOutcome(name=self._name, healthy=self._healthy,
+                            detail=self._detail)
+
+
+class _BoomProbe:
+    """check 抛异常的探针（探针契约要求自兜底；聚合层必须再兜一层）。"""
+
+    name = "boom_dep"
+
+    def check(self):
+        raise RuntimeError("boom")
+
+
+class _BadOutcomeProbe:
+    """返回值不符合 ProbeOutcome 契约的探针。"""
+
+    name = "bad_outcome_dep"
+
+    def check(self):
+        return "not-an-outcome"
+
+
+class TestHealthProbes:
+    """三探针（live/ready/diagnostics）认证边界与失败语义（B07-C3）。"""
+
+    def test_health_live_anonymous(self, client):
+        r = client.get("/api/v1/health/live")
+        assert r.status_code == 200
+        assert r.json() == {"status": "live"}
+
+    def test_health_live_ignores_actor_header(self, client):
+        """匿名端点不解析身份：携带已退出契约的 header 不构成 422
+        （该 header 在匿名端点无意义，不产生身份后门）。"""
+        r = client.get("/api/v1/health/live",
+                       headers={"X-Actor-User-Id": "u1"})
+        assert r.status_code == 200
+
+    def test_health_ready_no_declared_probes(self, client):
+        """无声明依赖（probes 空）→ ready 且 checks 如实为空。"""
+        r = client.get("/api/v1/health/ready")
+        assert r.status_code == 200
+        assert r.json() == {"status": "ready", "checks": []}
+
+    def test_health_ready_all_healthy(self):
+        with TestClient(_build_app(readiness_probes=(
+            _FakeProbe("dep_a"), _FakeProbe("dep_b"),
+        ))) as c:
+            r = c.get("/api/v1/health/ready")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ready"
+        assert [c["name"] for c in body["checks"]] == ["dep_a", "dep_b"]
+
+    def test_health_ready_failure_503(self):
+        with TestClient(_build_app(readiness_probes=(
+            _FakeProbe("dep_a"), _FakeProbe("dep_b", healthy=False),
+        ))) as c:
+            r = c.get("/api/v1/health/ready")
+        assert r.status_code == 503
+        body = r.json()
+        assert body["status"] == "not_ready"
+        assert [c["healthy"] for c in body["checks"]] == [True, False]
+
+    def test_health_ready_raising_probe_does_not_500(self):
+        with TestClient(_build_app(readiness_probes=(_BoomProbe(),))) as c:
+            r = c.get("/api/v1/health/ready")
+        assert r.status_code == 503
+        assert r.json()["checks"][0]["name"] == "boom_dep"
+        assert r.json()["checks"][0]["healthy"] is False
+
+    def test_health_ready_bad_outcome_probe(self):
+        with TestClient(_build_app(readiness_probes=(_BadOutcomeProbe(),))) as c:
+            r = c.get("/api/v1/health/ready")
+        assert r.status_code == 503
+        assert r.json()["checks"][0]["healthy"] is False
+
+    def test_health_diagnostics_requires_auth(self, client):
+        r = client.get("/api/v1/health/diagnostics")
+        assert r.status_code == 401
+        assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
+
+    def test_health_diagnostics_rejects_actor_header(self, client):
+        r = client.get("/api/v1/health/diagnostics",
+                       headers={"X-Actor-User-Id": "u1"})
+        assert r.status_code == 422
+
+    def test_health_diagnostics_content(self):
+        with TestClient(_build_app(readiness_probes=(
+            _FakeProbe("dep_a", detail="ok"),
+        ))) as c:
+            r = c.get("/api/v1/health/diagnostics",
+                      headers=SessionIdentityProviderStub.headers("u1"))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ready"
+        assert body["checks"] == [{"name": "dep_a", "healthy": True,
+                                   "detail": "ok"}]
+        # 装配摘要：依赖位 → 类型名（架构信息，非敏感数据）
+        assert body["dependencies"]["harness"] == "InMemoryHeritageHarness"
+        assert body["dependencies"]["readiness_probes"] == "1"
+        payload = str(body)
+        for forbidden in ("password", "mysql://", "secret", "token"):
+            assert forbidden not in payload.lower(), forbidden
+
+    def test_health_diagnostics_reflects_failure_status(self):
+        with TestClient(_build_app(readiness_probes=(
+            _FakeProbe("dep_a", healthy=False),
+        ))) as c:
+            r = c.get("/api/v1/health/diagnostics",
+                      headers=SessionIdentityProviderStub.headers("u1"))
+        # diagnostics 是受保护查询端点：HTTP 200 + payload 内 status 反映
+        # not_ready（探针探测语义只属 /health/ready）。
+        assert r.status_code == 200
+        assert r.json()["status"] == "not_ready"

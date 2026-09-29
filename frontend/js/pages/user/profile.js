@@ -23,13 +23,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const uploadAvatarBtn = document.getElementById('upload-avatar-btn');
     const defaultAvatarBtn = document.getElementById('default-avatar-btn');
     const settingsAvatar = document.getElementById('settings-avatar');
-    // 多选相关元素
-    const multiSelectBtn = document.getElementById('multi-select-btn');
-    const multiSelectActions = document.getElementById('multi-select-actions');
-    const cancelMultiSelectBtn = document.getElementById('cancel-multi-select-btn');
-    const travelPlanBtn = document.getElementById('planTravelBtn');
-    const selectedCount = document.getElementById('selected-count');
-    
+
     // 检查用户是否已登录
     const user = JSON.parse(localStorage.getItem('user'));
     if (!user) {
@@ -85,35 +79,7 @@ document.addEventListener('DOMContentLoaded', function() {
             sortFavorites(this.value);
         });
     }
-    
-    // 添加多选按钮事件
-    if (multiSelectBtn) {
-        multiSelectBtn.addEventListener('click', function() {
-            toggleMultiSelect(true);
-        });
-    } else {
-        console.warn('多选按钮元素未找到');
-    }
-    
-    // 添加取消多选按钮事件
-    if (cancelMultiSelectBtn) {
-        cancelMultiSelectBtn.addEventListener('click', function() {
-            toggleMultiSelect(false);
-        });
-    } else {
-        console.warn('取消多选按钮元素未找到');
-    }
-    
-    // 旅游规划功能 - 使用全局travelAgent实例
-    // 注意：travelAgent实例由travel-planning.js在DOM加载完成后创建
-    let travelAgent = window.travelAgent;
-    if (!travelAgent) {
-        // 如果全局实例还未创建，等待DOM加载完成后再获取
-        document.addEventListener('DOMContentLoaded', () => {
-            travelAgent = window.travelAgent;
-        });
-    }
-    
+
 
 
 
@@ -203,6 +169,12 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // 更新URL哈希值，但不触发hashchange事件
         history.replaceState(null, null, `#${sectionId}`);
+
+        // 简略规划面板初始可能处于 display:none；切换到可见区后通知其
+        // 重新测量长回答，避免隐藏态 scrollHeight=0 而错过折叠。
+        document.dispatchEvent(new CustomEvent('profile:sectionchange', {
+            detail: { sectionId }
+        }));
     }
     
     // 根据URL哈希切换内容区域
@@ -299,125 +271,7 @@ document.addEventListener('DOMContentLoaded', function() {
             favoritesContainer.innerHTML = '<div class="no-favorites">获取收藏列表失败，请稍后重试</div>';
         });
     }
-    
-    // 切换多选模式
-    function toggleMultiSelect(enable) {
-        console.log('切换多选模式:', enable);
-        const checkboxes = document.querySelectorAll('.favorite-checkbox');
-        const favoriteItems = document.querySelectorAll('.favorite-item');
-        
-        console.log('找到复选框数量:', checkboxes.length);
-        console.log('找到收藏项目数量:', favoriteItems.length);
-        
-        if (enable) {
-            // 显示多选操作栏
-            if (multiSelectActions) {
-                multiSelectActions.style.display = 'flex';
-                console.log('显示多选操作栏');
-            } else {
-                console.warn('多选操作栏元素未找到');
-            }
-            
-            // 显示复选框
-            checkboxes.forEach(checkbox => {
-                checkbox.style.display = 'block';
-            });
-            
-            // 添加多选样式
-            favoriteItems.forEach(item => {
-                item.classList.add('multi-select-mode');
-            });
-            
-            // 隐藏多选按钮
-            if (multiSelectBtn) {
-                multiSelectBtn.style.display = 'none';
-                console.log('隐藏多选按钮');
-            }
-            
-            // 重置选择计数
-            updateSelectedCount();
-        } else {
-            // 隐藏多选操作栏
-            if (multiSelectActions) {
-                multiSelectActions.style.display = 'none';
-                console.log('隐藏多选操作栏');
-            }
-            
-            // 隐藏复选框并取消选中
-            checkboxes.forEach(checkbox => {
-                checkbox.style.display = 'none';
-                const checkboxInput = checkbox.querySelector('input[type="checkbox"]');
-                if (checkboxInput) {
-                    checkboxInput.checked = false;
-                }
-            });
-            
-            // 移除多选样式
-            favoriteItems.forEach(item => {
-                item.classList.remove('multi-select-mode');
-            });
-            
-            // 显示多选按钮
-            if (multiSelectBtn) {
-                multiSelectBtn.style.display = 'block';
-                console.log('显示多选按钮');
-            }
-        }
-    }
-    
-    // 更新已选择项目计数
-    function updateSelectedCount() {
-        if (!selectedCount) {
-            console.warn('选择计数元素未找到');
-            return;
-        }
-        
-        const checkedBoxes = document.querySelectorAll('.select-checkbox:checked');
-        console.log('已选择的项目数量:', checkedBoxes.length);
-        selectedCount.textContent = `已选择 ${checkedBoxes.length} 项`;
-    }
-    
-    // 获取选中的项目
-    function getSelectedItems() {
-        const selectedItems = [];
-        const checkedBoxes = document.querySelectorAll('.select-checkbox:checked');
-        
-        checkedBoxes.forEach(checkbox => {
-            const favoriteItem = checkbox.closest('.favorite-item');
-            if (favoriteItem) {
-                const itemId = favoriteItem.getAttribute('data-id');
-                const itemName = favoriteItem.querySelector('h4')?.textContent || '未命名项目';
-                const itemInfo = favoriteItem.querySelector('.favorite-info p')?.textContent || '';
-                const [category, region] = itemInfo.split(' · ');
-                
-                selectedItems.push({
-                    id: itemId,
-                    name: itemName,
-                    category: category || '未分类',
-                    region: region || '未知地区'
-                });
-            }
-        });
-        
-        return selectedItems;
-    }
-    
-    // 导出旅游规划
-    async function exportTravelPlan() {
-        // 确保travelAgent已初始化
-        if (!travelAgent) {
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('旅游规划功能未初始化，请刷新页面重试');
-            } else {
-                alert('旅游规划功能未初始化，请刷新页面重试');
-            }
-            return;
-        }
-        
-        // 调用travelAgent的exportTravelPlan方法
-        await travelAgent.exportTravelPlan();
-    }
-    
+
     // 渲染收藏列表
     function renderFavorites(favorites) {
         // 清空容器
@@ -462,11 +316,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             }
             
-            // 添加多选复选框
-            const checkboxHtml = `<div class="favorite-checkbox"><input type="checkbox" class="select-checkbox"></div>`;
-            
             favoriteItem.innerHTML = `
-                ${checkboxHtml}
                 <div class="favorite-image" data-bg-image="${imageUrl}"></div>
                 <div class="favorite-info">
                     <h4>${itemName}</h4>
@@ -477,17 +327,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                 </div>
             `;
-            
-            // 确保复选框在DOM中正确渲染
-            const checkboxElement = favoriteItem.querySelector('.favorite-checkbox');
-            if (checkboxElement) {
-                // 如果当前处于多选模式，显示复选框
-                if (multiSelectActions && multiSelectActions.style.display === 'flex') {
-                    checkboxElement.style.display = 'block';
-                    favoriteItem.classList.add('multi-select-mode');
-                }
-            }
-            
+
             favoritesContainer.appendChild(favoriteItem);
             
             // 添加查看详情按钮事件
@@ -505,14 +345,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 const favoriteId = this.getAttribute('data-id');
                 removeFavorite(favoriteId, favoriteItem);
             });
-            
-            // 添加复选框事件
-            const checkbox = favoriteItem.querySelector('.select-checkbox');
-            if (checkbox) {
-                checkbox.addEventListener('change', function() {
-                    updateSelectedCount();
-                });
-            }
         });
     }
     

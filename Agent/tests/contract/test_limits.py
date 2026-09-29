@@ -1,0 +1,98 @@
+# -*- coding: utf-8 -*-
+"""RuntimeLimitsConfig 测试（正式规格 §5 / B01 验收：缺失或非法 limit 时启动配置校验失败）。"""
+
+import pytest
+from pydantic import ValidationError
+
+from Agent.core.contracts import (
+    RUNTIME_LIMIT_ENV_KEYS,
+    RuntimeLimitsConfig,
+    RuntimeLimitsError,
+    for_testing,
+    load_runtime_limits,
+    validate_runtime_limits,
+)
+
+REQUIRED_ENV_KEYS = sorted(RUNTIME_LIMIT_ENV_KEYS)
+
+
+class TestConfigKeys:
+    """配置键唯一归属：§5 的七项 loop 限制 + §8 事件保留窗口。"""
+
+    def test_all_required_keys_declared(self):
+        fields = {
+            "max_model_steps", "max_tool_rounds", "max_planning_tool_rounds",
+            "wall_clock_deadline_seconds",
+            "model_token_budget", "tool_timeout_seconds", "tool_retry_limit",
+            "tool_retry_backoff_seconds",
+        }
+        assert fields <= set(RUNTIME_LIMIT_ENV_KEYS.values())
+        assert "event_retention_seconds" in RUNTIME_LIMIT_ENV_KEYS.values()
+
+    def test_env_keys_prefixed_to_avoid_legacy_clash(self):
+        """新配置键必须使用独立前缀，不得与旧 Config/memory_budget 键冲突。"""
+        assert all(k.startswith("HERITAGE_RT_") for k in RUNTIME_LIMIT_ENV_KEYS)
+
+
+class TestProductionGuardrails:
+    """生产环境不存在无限制默认值：缺失/非法必须失败。"""
+
+    def test_missing_env_fails(self):
+        with pytest.raises(RuntimeLimitsError):
+            load_runtime_limits({})
+
+    def test_partial_env_fails(self):
+        env = {REQUIRED_ENV_KEYS[0]: "10"}
+        with pytest.raises(RuntimeLimitsError, match="缺失键"):
+            load_runtime_limits(env)
+
+    def test_non_integer_fails(self):
+        env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
+        env["HERITAGE_RT_MAX_MODEL_STEPS"] = "unlimited"
+        with pytest.raises(RuntimeLimitsError, match="正整数"):
+            load_runtime_limits(env)
+
+    @pytest.mark.parametrize("bad", ["0", "-1"])
+    def test_non_positive_fails(self, bad):
+        env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
+        env["HERITAGE_RT_TOOL_RETRY_LIMIT"] = bad
+        with pytest.raises(RuntimeLimitsError):
+            load_runtime_limits(env)
+
+    def test_valid_env_loads(self):
+        env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
+        config = load_runtime_limits(env)
+        assert config.max_model_steps == 10
+        assert config.event_retention_seconds == 10
+
+    def test_for_testing_values_explicit(self):
+        config = for_testing()
+        assert config.max_model_steps > 0
+        assert config.max_tool_rounds == 15
+        assert config.max_planning_tool_rounds == 30
+        assert config.tool_timeout_seconds > 0
+        assert config.event_retention_seconds > 0
+
+
+class TestDirectValidation:
+    """字段级与启动校验入口。"""
+
+    def test_zero_field_rejected_by_model(self):
+        values = dict(
+            max_model_steps=8, max_tool_rounds=8, wall_clock_deadline_seconds=300,
+            max_planning_tool_rounds=30,
+            model_token_budget=128000, tool_timeout_seconds=30,
+            tool_retry_limit=2, tool_retry_backoff_seconds=1,
+            event_retention_seconds=3600,
+        )
+        values["max_model_steps"] = 0
+        with pytest.raises(ValidationError):
+            RuntimeLimitsConfig(**values)
+
+    def test_validate_entry_point_accepts_valid(self):
+        validate_runtime_limits(for_testing())
+
+    def test_config_frozen(self):
+        config = for_testing()
+        with pytest.raises(ValidationError):
+            config.max_model_steps = 99

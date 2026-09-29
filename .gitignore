@@ -1,16 +1,16 @@
 # 环境变量文件
-.env
-.env.local
-.env.*.local
-.env.production
-.env.staging
+.env*
+!.env.example
+!**/.env.example
 
-# 测试文件
-tests/*
-Agent/tests/*
+# 测试源码应纳入版本控制；仅忽略缓存和运行产物
+tests/**/__pycache__/
+Agent/tests/**/__pycache__/
+Agent/tests/**/.pytest_cache/
 
 # 日志文件
 *.log
+*.log.*
 logs/
 logs/*
 
@@ -23,22 +23,34 @@ data/
 # Nginx 日志
 nginx_logs/
 
-# 脚本文件
+# 遗留/主机专用运维脚本默认不追踪；仅放开新版运行链实际使用的维护脚本
 scripts/
+!/scripts/
+scripts/*
+!scripts/extract_and_import_inheritors.py
+!scripts/llm_verify_inheritors.py
+!scripts/match_dynasties.py
+!scripts/start_canonical_dev.py
+!scripts/test_inheritor_parser.py
 
 # Python 缓存文件
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-*.pyi
 
 # 文档
 docs/
+# 仅追踪 Agent v1.0 的版本化开发记录；基线文档继续忽略
+!Agent/docs/
+Agent/docs/*
+!Agent/docs/v1.0/
+!Agent/docs/v1.0/**
+# 设计与实施文档暂缓公开；本地保留，后续经明确验收后再移除此规则
+Agent/docs/v1.0/**
 
 # 测试缓存
 .pytest_cache/
-pytest.ini
 .coverage
 coverage.xml
 htmlcov/
@@ -80,7 +92,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-package-lock.json
 
 # 环境文件
 venv/
@@ -92,6 +103,10 @@ ENV/
 *.sqlite3
 *.sqlite
 *.db
+*.db-shm
+*.db-wal
+*.sqlite-shm
+*.sqlite-wal
 
 # 其他临时文件
 *.tmp
@@ -107,7 +122,6 @@ mime.types
 
 # Claude Code
 .claude/
-CLAUDE.md
 
 # Nginx 运行时临时目录
 temp/

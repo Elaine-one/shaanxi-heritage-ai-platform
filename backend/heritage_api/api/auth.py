@@ -524,7 +524,12 @@ def generate_captcha_view(request):
     
     # 将验证码存储到Redis，有效期5分钟
     captcha_key = get_random_string(32)
-    redis_client.set_captcha(captcha_key, captcha_text)
+    # 验证码文本必须落 Redis；写入失败时不得返回一个无法校验的“成功”验证码。
+    if not redis_client.set_captcha(captcha_key, captcha_text):
+        return Response(
+            {'message': '验证码服务暂不可用，请稍后重试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     
     # 将图片转换为base64格式
     img_str = base64.b64encode(buffer.getvalue()).decode()

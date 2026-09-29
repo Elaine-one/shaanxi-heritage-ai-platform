@@ -1,0 +1,227 @@
+/*
+ * 我的规划列表与报告内嵌预览（canonical /api/v1；B07-C14）。
+ *
+ * 绑定 [data-ph-reports-panel="1"]。B07-C19 起宿主是完整工作台左栏
+ * （agent-workbench.html「我的规划」折叠区）——个人中心简略入口不再
+ * 承载规划写入与已保存列表。confirmed 态候选区经 planning-draft.js 以
+ * 新标签打开同一直出 URL，不引入第二套预览 UI。列表数据来自
+ * owner-scoped GET /plans（仅本人已保存行程、已删除 Thread 不入列）；
+ * 报告正文经
+ * GET /artifacts/{id}/content 直出（服务端 nosniff/CSP/no-store，
+ * 网关对 text/html 补 XFO SAMEORIGIN）。
+ *
+ * 安全边界：服务端字段一律 createElement/textContent 渲染，不使用
+ * innerHTML；iframe 挂载固定 sandbox="allow-scripts"（B07-C29 起放行脚本
+ * 以支撑报告内交互；**不带 allow-same-origin**，文档源仍为不透明源，
+ * 配合响应头按内容哈希放行的那一段脚本构成双层边界）；src 仅由本模块
+ * 用 encodeURIComponent 的 artifact_id 拼出同源 /api/v1 路径；不把
+ * 列表正文写入 localStorage；摘要不可用（summary_available=false）或
+ * 无报告引用的行如实呈现，不编造数据。
+ */
+(function () {
+    'use strict';
+
+    var API_BASE = '/api/v1';
+    var PAGE_SIZE = 20;
+    var FRAME_SANDBOX = 'allow-scripts';
+
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+    }
+
+    function clearNode(node) {
+        while (node && node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function formatSavedAt(iso) {
+        if (!iso) return '';
+        var date = new Date(iso);
+        if (isNaN(date.getTime())) return iso; /* 非法值原样显示，不编造 */
+        var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-'
+            + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':'
+            + pad(date.getMinutes());
+    }
+
+    function requestPlans(cursor) {
+        var path = '/plans?limit=' + PAGE_SIZE
+            + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+        return fetch(API_BASE + path, { credentials: 'include' })
+            .then(function (response) {
+                if (response.status === 200) return response.json();
+                var error = new Error('我的规划暂时无法读取，请稍后重试。');
+                error.status = response.status;
+                throw error;
+            });
+    }
+
+    function reportUrl(artifactId) {
+        return API_BASE + '/artifacts/' + encodeURIComponent(artifactId)
+            + '/content';
+    }
+
+    function renderReportPreview(plan) {
+        var frame = el('div', 'ph-reports-preview');
+        var iframe = document.createElement('iframe');
+        iframe.className = 'ph-reports-frame';
+        iframe.setAttribute('sandbox', FRAME_SANDBOX);
+        iframe.src = reportUrl(plan.artifact.artifact_id);
+        iframe.title = '行程报告预览';
+        iframe.loading = 'lazy';
+        frame.appendChild(iframe);
+        frame._disposeDownload = window.HeritageReportDownload
+            ? window.HeritageReportDownload.bind(iframe, iframe.src.replace(window.location.origin, ''), plan.origin_name)
+            : null;
+        return frame;
+    }
+
+    function initPanel(root) {
+        if (root.dataset.phReportsReady === '1') return null;
+        root.dataset.phReportsReady = '1';
+        var listNode = root.querySelector('[data-ph-reports="list"]');
+        var moreNode = root.querySelector('[data-ph-reports="more"]');
+        if (!listNode) return null;
+
+        var state = { cursor: null, openRow: null, openToggle: null };
+
+        /* 版块内一次只展开一份报告预览。 */
+        function closeOpenPreview() {
+            if (!state.openRow) return;
+            var preview = state.openRow.querySelector('.ph-reports-preview');
+            if (preview) {
+                if (preview._disposeDownload) preview._disposeDownload();
+                preview.parentNode.removeChild(preview);
+            }
+            if (state.openToggle) state.openToggle.textContent = '查看报告';
+            state.openRow = null;
+            state.openToggle = null;
+        }
+        var api = { closeOpenPreview: closeOpenPreview };
+
+        function renderRow(plan) {
+            var row = el('li', 'ph-reports-item');
+            var head = el('div', 'ph-reports-item-head');
+            head.appendChild(el('p', 'ph-reports-item-title',
+                plan.summary_available
+                    ? (plan.origin_name || '行程规划')
+                    : '行程摘要暂不可用'));
+            if (plan.artifact && plan.artifact.artifact_id) {
+                var toggle = el('button',
+                    'ph-plan-button is-secondary ph-reports-toggle',
+                    '查看报告');
+                toggle.type = 'button';
+                toggle.addEventListener('click', function () {
+                    var url = reportUrl(plan.artifact.artifact_id);
+                    var title = plan.origin_name || '行程报告';
+                    /* 宿主提供右侧整幅面板（工作台，B07-C20）时优先用它：
+                       292px 侧栏里的就地预览读不了正文。 */
+                    var panel = window.WorkbenchReportPanel;
+                    if (panel && panel.open(url, title)) return;
+                    /* 无面板的宿主回退为就地预览（模块保持独立可用）。 */
+                    if (state.openRow === row) {
+                        closeOpenPreview();
+                        return;
+                    }
+                    closeOpenPreview();
+                    row.appendChild(renderReportPreview(plan));
+                    state.openRow = row;
+                    state.openToggle = toggle;
+                    toggle.textContent = '收起报告';
+                });
+                head.appendChild(toggle);
+            }
+            row.appendChild(head);
+
+            var metaParts = [];
+            if (plan.summary_available) {
+                if (plan.day_count !== null && plan.day_count !== undefined) {
+                    metaParts.push(plan.day_count + ' 天');
+                }
+                if (plan.stop_count !== null && plan.stop_count !== undefined) {
+                    metaParts.push(plan.stop_count + ' 个项目');
+                }
+                if (plan.pending_count) {
+                    metaParts.push('含 ' + plan.pending_count + ' 项待确认');
+                }
+            }
+            metaParts.push('保存于 ' + formatSavedAt(plan.saved_at));
+            row.appendChild(el('p', 'ph-reports-item-meta',
+                metaParts.join(' · ')));
+            if (plan.summary_available && plan.heritage_names
+                    && plan.heritage_names.length) {
+                row.appendChild(el('p', 'ph-reports-item-heritages',
+                    plan.heritage_names.join('、')));
+            }
+            return row;
+        }
+
+        function load(cursor, append) {
+            if (!append) {
+                state.cursor = null;
+                closeOpenPreview();
+                clearNode(listNode);
+                listNode.appendChild(el('p', 'ph-reports-empty', '正在加载…'));
+            }
+            return requestPlans(cursor).then(function (body) {
+                state.cursor = body.next_cursor || null;
+                var plans = body.plans || [];
+                if (!append) clearNode(listNode);
+                if (!plans.length && !append) {
+                    listNode.appendChild(el('p', 'ph-reports-empty',
+                        '还没有已保存的行程规划；生成候选并最终确认后，会显示在这里。'));
+                }
+                plans.forEach(function (plan) {
+                    listNode.appendChild(renderRow(plan));
+                });
+                if (moreNode) moreNode.hidden = !state.cursor;
+            }).catch(function (error) {
+                if (!append) clearNode(listNode);
+                listNode.appendChild(el('p', 'ph-reports-error',
+                    error.status === 401
+                        ? '请先登录后再查看我的规划。'
+                        : (error.message || '加载失败，请稍后重试。')));
+                if (moreNode) moreNode.hidden = true;
+            });
+        }
+
+        if (moreNode) {
+            var moreButton = el('button',
+                'ph-plan-button is-secondary ph-reports-more', '加载更多');
+            moreButton.type = 'button';
+            moreButton.addEventListener('click', function () {
+                if (state.cursor) load(state.cursor, true);
+            });
+            moreNode.appendChild(moreButton);
+            moreNode.hidden = true;
+        }
+        load(null, false);
+
+        return {
+            refresh: function () { load(null, false); },
+        };
+    }
+
+    var _panels = [];
+
+    function initAll(roots) {
+        Array.prototype.slice.call(roots || []).forEach(function (root) {
+            var panel = initPanel(root); /* 已绑定的面板返回 null */
+            if (panel && _panels.indexOf(panel) === -1) _panels.push(panel);
+        });
+        return _panels.slice();
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        initAll(document.querySelectorAll('[data-ph-reports-panel="1"]'));
+    });
+
+    window.PlanningReports = {
+        init: initAll,
+        refresh: function () {
+            _panels.forEach(function (panel) { panel.refresh(); });
+        },
+    };
+})();

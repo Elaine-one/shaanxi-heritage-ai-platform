@@ -34,16 +34,26 @@ async function checkBackendAuth(forceRefresh = false) {
     }
 }
 
-async function updateUserIcon() {
-    const userIcon = document.querySelector('.user-icon');
-    if (!userIcon) {
-        return;
-    }
-    
-    const user = await checkBackendAuth();
-    
+/**
+ * 解析当前用户头像并发布为页面级共享结果（头像的唯一来源）。
+ *
+ * 与元素渲染解耦：页面没有 .user-icon 时同样执行——完整工作台与个人中心
+ * 简略对话都从这里取同一份头像，不各自再请求一次。结果发布为根节点 CSS
+ * 变量，并派发 heritage:user-avatar 事件供晚加载的消费者订阅：
+ *   --ph-user-avatar   有头像时为 url("...")，否则 none
+ *   --ph-user-initial  无头像时的首字母（带引号，可直接用于 content）
+ * 返回有头像时的 URL；空字符串表示应回退首字母。
+ */
+async function resolveAndPublishUserAvatar(user) {
+    let avatarUrl = '';
+    const initial = user && user.username ? user.username.charAt(0).toUpperCase() : '';
+
+    // 首字母先落地：头像要等 /api/profile/me/ 回来，先给一个可读的兜底，
+    // 免去这段时间里的空头像圈。
+    document.documentElement.style.setProperty('--ph-user-avatar', 'none');
+    document.documentElement.style.setProperty('--ph-user-initial', JSON.stringify(initial));
+
     if (user && user.username) {
-        let hasAvatar = false;
         try {
             const response = await fetch('/api/profile/me/', {
                 method: 'GET',
@@ -53,13 +63,11 @@ async function updateUserIcon() {
                     'Pragma': 'no-cache'
                 }
             });
-            
+
             if (response.ok) {
                 const userData = await response.json();
                 if (userData.profile && userData.profile.avatar) {
-                    userIcon.textContent = '';
-                    
-                    let avatarUrl = userData.profile.avatar;
+                    avatarUrl = userData.profile.avatar;
                     if (typeof AvatarCache !== 'undefined') {
                         avatarUrl = AvatarCache.getCacheBustedUrl(avatarUrl, user.id);
                     } else {
@@ -69,14 +77,7 @@ async function updateUserIcon() {
                         const separator = avatarUrl.includes('?') ? '&' : '?';
                         avatarUrl += `${separator}_v=${Date.now()}`;
                     }
-                    
-                    userIcon.style.backgroundImage = `url(${avatarUrl})`;
-                    userIcon.style.backgroundSize = 'cover';
-                    userIcon.style.backgroundPosition = 'center';
-                    userIcon.style.backgroundColor = '';
-                    userIcon.style.color = '';
-                    hasAvatar = true;
-                    
+
                     const userFromStorage = JSON.parse(localStorage.getItem('user')) || {};
                     userFromStorage.avatar = userData.profile.avatar;
                     userFromStorage.id = user.id;
@@ -86,8 +87,37 @@ async function updateUserIcon() {
         } catch (error) {
             console.error('[auth.js] Error fetching user profile:', error);
         }
-        
-        if (!hasAvatar) {
+    }
+
+    document.documentElement.style.setProperty(
+        '--ph-user-avatar', avatarUrl ? `url("${avatarUrl}")` : 'none');
+    // 有头像图时把首字母置空：两者共用同一个伪元素槽位，否则字母会压在图上。
+    document.documentElement.style.setProperty(
+        '--ph-user-initial', JSON.stringify(avatarUrl ? '' : initial));
+    window.HeritageUserAvatar = { username: user && user.username ? user.username : '', initial, url: avatarUrl };
+    document.dispatchEvent(new CustomEvent('heritage:user-avatar', { detail: window.HeritageUserAvatar }));
+    return avatarUrl;
+}
+
+async function updateUserIcon() {
+    const user = await checkBackendAuth();
+    // 先解析并发布共享头像，再渲染图标——图标只是它的一个消费者。
+    const avatarUrl = await resolveAndPublishUserAvatar(user);
+
+    const userIcon = document.querySelector('.user-icon');
+    if (!userIcon) {
+        return;
+    }
+
+    if (user && user.username) {
+        if (avatarUrl) {
+            userIcon.textContent = '';
+            userIcon.style.backgroundImage = `url(${avatarUrl})`;
+            userIcon.style.backgroundSize = 'cover';
+            userIcon.style.backgroundPosition = 'center';
+            userIcon.style.backgroundColor = '';
+            userIcon.style.color = '';
+        } else {
             userIcon.textContent = user.username.charAt(0).toUpperCase();
             userIcon.style.backgroundImage = '';
             userIcon.style.backgroundSize = '';
@@ -95,7 +125,7 @@ async function updateUserIcon() {
             userIcon.style.backgroundColor = '#8c2e2e';
             userIcon.style.color = 'white';
         }
-        
+
         userIcon.title = `${user.username} (点击查看个人中心)`;
         userIcon.style.borderRadius = '50%';
         userIcon.style.width = '30px';

@@ -1,0 +1,177 @@
+"""攻略阶段模型自主补查；真实受控循环、合成工具和模型，零网络。"""
+import asyncio
+import json
+from dataclasses import replace
+import pytest
+from Agent.api_v1.guide_builder import GuideBuilder
+from Agent.core.contracts import RuntimeLimitsConfig
+from Agent.domain.travel_planning import PoiHit, PoiSearchResult, CapabilityStatus, CapabilityState
+from Agent.runtime.model_provider import ModelStreamToolCall, ModelStreamTextDelta, ModelStreamDone
+from Agent.tests.contract.test_return_planning import base
+
+
+def limits():
+    return RuntimeLimitsConfig(max_model_steps=35, max_tool_rounds=15,
+        max_planning_tool_rounds=30,
+        wall_clock_deadline_seconds=10, model_token_budget=10000,
+        tool_timeout_seconds=2, tool_retry_limit=1, tool_retry_backoff_seconds=1,
+        event_retention_seconds=60)
+
+
+@pytest.mark.parametrize("category", ["food", "lodging"])
+@pytest.mark.parametrize("return_day", [False, True])
+def test_model_queries_during_guide_build_then_writes(category, return_day):
+    calls, requests, progress = [], [], []
+    class Poi:
+        async def search_around(self, center, **kwargs):
+            calls.append((center, kwargs))
+            return PoiSearchResult(capability=CapabilityStatus(state=CapabilityState.AVAILABLE, provider="fake"),
+                                   hits=(PoiHit(poi_id="p1", name="检索候选", address="测试地址"),))
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            if len(requests) == 1:
+                yield ModelStreamToolCall(tool_call_id="lookup-1", name="lookup_guide_places",
+                                          arguments={"day_index": 2 if return_day else 1, "category": category})
+            else:
+                evidence = next(m for m in request.messages if m.role == "tool")
+                assert evidence.tool_call_id == "lookup-1"
+                assert "测试地址" in evidence.content
+                yield ModelStreamTextDelta(json.dumps({"overview": "沿线查询后完善的攻略", "days": [],
+                                                       "stops": [], "unverified": []}, ensure_ascii=False))
+            yield ModelStreamDone()
+    value = base()
+    if return_day:
+        from test_return_rest_planning import build, Routes, Poi as RestPoi
+        value = build(routes=Routes(), poi=RestPoi())
+    result = asyncio.run(GuideBuilder(model=Model(), limits=limits(), poi=Poi()).build(
+        value, requirements=None, run_id="run-guide", thread_id="thread-guide", actor_user_id="u1",
+        emit=lambda m, p: progress.append(m), is_cancelled=lambda: False))
+    assert result.overview == "沿线查询后完善的攻略"
+    expected_anchor = value.days[0].stops[-1].location
+    assert calls[0][0] == expected_anchor
+    assert len(calls) == 1 and len(requests) == 2
+    assert all(r.run_id == "run-guide" and r.thread_id == "thread-guide" for r in requests)
+    assert "正在查询攻略所需的地点资料" in progress
+    assert len(value.days[0].stops) == 1  # 查询不添加停靠/改写骨架
+
+
+def test_no_provider_exposes_no_query_tools():
+    class Model:
+        async def stream(self, request):
+            assert request.tools == ()
+            yield ModelStreamTextDelta('{"overview":"无需补查的攻略"}')
+            yield ModelStreamDone()
+    result = asyncio.run(GuideBuilder(model=Model(), limits=limits()).build(
+        base(), requirements=None, run_id="r", thread_id="t", actor_user_id="u",
+        emit=lambda *a: None, is_cancelled=lambda: False))
+    assert result.overview == "无需补查的攻略"
+
+
+def test_guide_can_query_shared_weather_tool_and_consume_evidence():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from Agent.domain.travel_planning import LocationResolution, LocationSource
+    location = base().days[0].stops[0].location
+    travel = SimpleNamespace(
+        geocoding=SimpleNamespace(resolve_location=AsyncMock(return_value=LocationResolution(
+            capability=CapabilityStatus(state=CapabilityState.AVAILABLE, provider="fake"),
+            location=replace(location, source=LocationSource.PROVIDER)))),
+        weather=SimpleNamespace(get_weather_window=AsyncMock(return_value={"summary": "有雨"})),
+    )
+    requests = []
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            if len(requests) == 1:
+                yield ModelStreamToolCall(tool_call_id="weather", name="lookup_travel_weather",
+                    arguments={"place": "西安", "date_start": "2026-09-28"})
+            else:
+                evidence = next(m for m in request.messages if m.role == "tool")
+                assert evidence.tool_call_id == "weather" and "有雨" in evidence.content
+                yield ModelStreamTextDelta('{"overview":"依据天气建议携带雨具"}')
+            yield ModelStreamDone()
+    result = asyncio.run(GuideBuilder(model=Model(), limits=limits(), travel=travel).build(
+        base(), requirements=None, run_id="weather-guide", thread_id="t", actor_user_id="u",
+        emit=lambda *a: None, is_cancelled=lambda: False))
+    assert result.overview == "依据天气建议携带雨具"
+    assert len(requests) == 2
+    travel.weather.get_weather_window.assert_awaited_once()
+
+
+def test_cancel_before_build_never_calls_model():
+    class Model:
+        async def stream(self, request):
+            raise AssertionError("不应调用")
+            yield
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(GuideBuilder(model=Model(), limits=limits()).build(
+            base(), requirements=None, run_id="r", thread_id="t", actor_user_id="u",
+            emit=lambda *a: None, is_cancelled=lambda: True))
+
+
+def test_flexible_day_can_research_optional_food_without_adding_stops():
+    from Agent.domain.travel_planning import ItineraryDay
+    value = replace(base(), days=base().days + (ItineraryDay(day_index=2),))
+    calls, requests = [], []
+    class Poi:
+        async def search_around(self, center, **kwargs):
+            calls.append(center)
+            return PoiSearchResult(capability=CapabilityStatus(state=CapabilityState.AVAILABLE, provider="fake"),
+                hits=(PoiHit(poi_id="p", name="检索候选", address="测试地址"),))
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            if len(requests) == 1:
+                yield ModelStreamToolCall(tool_call_id="flexible-food", name="lookup_guide_places",
+                    arguments={"day_index": 2, "category": "food"})
+            else:
+                evidence = next(m for m in request.messages if m.role == "tool")
+                assert "上一停靠区域参考" in evidence.content
+                assert "检索候选" in evidence.content
+                yield ModelStreamTextDelta(json.dumps({"overview": "保留休息时间", "days": [{"day_index": 2,
+                    "title": "自由探索", "note": "可在上一停靠区域尝试检索候选，也可以休息；不是固定安排。"}]},
+                    ensure_ascii=False))
+            yield ModelStreamDone()
+    result = asyncio.run(GuideBuilder(model=Model(), limits=limits(), poi=Poi()).build(
+        value, requirements=None, run_id="r", thread_id="t", actor_user_id="u",
+        emit=lambda *a: None, is_cancelled=lambda: False))
+    assert result is not None and result.days[0].title == "自由探索"
+    assert calls == [value.days[0].stops[-1].location]
+    assert not value.days[1].stops and not value.days[1].blocks
+
+
+def test_missing_transport_has_no_fake_visit_clock():
+    from Agent.domain.travel_planner_engine import DeterministicItineraryPlanner
+    from Agent.domain.travel_planning import InformationStatus
+    value = base()
+    legs = (replace(value.legs[0], distance_km=None, duration_minutes=None,
+                    information_status=InformationStatus.UNAVAILABLE),)
+    planner = DeterministicItineraryPlanner(heritage_location_reader=None)
+    result = planner._build_schedules([(value.days[0].stops, None)], legs, {})
+    assert result[0][1] == ()
+
+
+@pytest.mark.parametrize("tool_name,arguments", [
+    ("update_draft", {"fields": {"travel_days": 1}}),
+    ("lookup_guide_places", {"day_index": 100, "category": "food"}),
+])
+def test_research_cannot_write_or_query_outside_days(tool_name, arguments):
+    calls, requests = [], []
+    class Poi:
+        async def search_around(self, *args, **kwargs):
+            calls.append(True)
+            raise AssertionError("不应查询")
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            if len(requests) == 1:
+                yield ModelStreamToolCall(tool_call_id="bad", name=tool_name, arguments=arguments)
+            else:
+                yield ModelStreamTextDelta('{"overview":"继续按已有资料构建"}')
+            yield ModelStreamDone()
+    result = asyncio.run(GuideBuilder(model=Model(), limits=limits(), poi=Poi()).build(
+        base(), requirements=None, run_id="r", thread_id="t", actor_user_id="u",
+        emit=lambda *a: None, is_cancelled=lambda: False))
+    assert calls == [] and result.overview == "继续按已有资料构建"
+    assert all(t.name == "lookup_guide_places" for t in requests[0].tools)

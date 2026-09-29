@@ -73,43 +73,64 @@
 
 ### 整体架构
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         用户层 (Frontend)                         │
-│  ┌─────────────────────┐  ┌─────────────────────────────────┐  │
-│  │ 用户前端             │  │ 管理后台前端 (admin-frontend)    │  │
-│  │ HTML5 + CSS3 + JS   │  │ Vue3 + Vite                     │  │
-│  └─────────────────────┘  └─────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      网关层 (Nginx)                              │
-│                    端口: 80 | 统一入口                            │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌──────────┐ │
-│  │ / 静态文件  │  │ /api/      │  │/api/agent/ │  │/vue-admin│ │
-│  │ 前端 SPA   │  │ Django API │  │ Agent 直连  │  │ 管理后台  │ │
-│  └────────────┘  └────────────┘  └────────────┘  └──────────┘ │
-└─────────────────────────────────────────────────────────────────┘
-      │                    │                    │
-      ▼                    ▼                    ▼
-┌──────────┐     ┌─────────────┐      ┌─────────────┐
-│ Frontend │     │   Django    │      │   Agent     │
-│  静态文件  │     │  端口: 8000  │      │  端口: 8001  │
-└──────────┘     └──────┬──────┘      └──────┬──────┘
-                        │                    │
-                  ┌─────┼─────┐        ┌─────┼──────────────┐
-                  ▼     ▼     ▼        ▼     ▼     ▼        ▼
-            ┌──────┐ ┌──────┐    ┌────────┐ ┌──────┐ ┌──────────┐
-            │MySQL │ │Redis │    │ Neo4j  │ │Redis │ │ ChromaDB │
-            │ 数据  │ │Celery│    │知识图谱│ │ 会话  │ │ 向量数据库│
-            └──────┘ │验证码│    └────────┘ └──────┘ └─────┬────┘
-            ┌────────┐│限流锁│         ▲              ▲         │
-            │ Django ││浏览量│         │              │         ▼
-            │ Admin  │└──────┘         └──────────────┘  ┌──────────┐
-            └────────┘        共享 Redis 实例            │ SQLite   │
-                                                     │L3审计账本│
-                                                     └──────────┘
+新版 Agent 使用 canonical `/api/v1/`，Nginx 将该路径转发到 Agent 8010；无 Nginx 的同源开发模式由 Django 按 `CANONICAL_AGENT_SERVICE_URL` 代理。旧 `/api/agent/`、8001 服务与 `AGENT_SERVICE_URL` 配置已退役。Neo4j/Chroma 是知识图谱与检索资产存储，不属于 Agent HTTP 入口；新版通过显式工具读取图谱/RAG，LLM 统一读取 `LLM_*` 配置。
+
+```mermaid
+flowchart TB
+    subgraph FE ["用户层"]
+        UF["用户前端<br/>HTML5 + CSS3 + JS"]
+        AF["管理后台前端<br/>Vue3 + Vite"]
+    end
+
+    NG["Nginx 网关<br/>端口 80 统一入口"]
+
+    FE --> NG
+
+    subgraph RT ["Nginx 路由"]
+        R1["/ 前端 SPA"]
+        R2["/api/ Django API"]
+        R3["/api/v1/ canonical Agent"]
+        R4["/vue-admin/ 管理后台"]
+        R5["/admin/ Django Admin"]
+        R6["/static/ 静态资源"]
+        R7["/media/ 媒体文件"]
+    end
+
+    NG --> RT
+
+    Django["Django 后端<br/>端口 8000"]
+    Celery["Celery Worker / Beat<br/>独立进程 需单独启动"]
+    Agent["Canonical Agent FastAPI<br/>端口 8010"]
+
+    R1 --> FES["frontend/ 静态文件"]
+    R2 --> Django
+    R3 --> Agent
+    R4 --> ADS["backend/admin_static/"]
+    R5 --> Django
+    R6 --> STC["backend/static/ Nginx 直接服务"]
+    R7 --> MED["backend/media/ Nginx 直接服务"]
+
+    subgraph DATA ["数据与中间件层"]
+        MySQL["MySQL<br/>Django 业务数据"]
+        Redis["Redis<br/>Django 与 Agent 部署配置相同 host/port 可共用<br/>默认 DB 均为 0"]
+        Neo4j["Neo4j 知识图谱<br/>Agent 可选"]
+        Chroma["ChromaDB 向量库<br/>Agent 可选"]
+        SQLite["SQLite L3 审计账本<br/>Agent"]
+        MinIO["MinIO 对象存储<br/>Agent 按需"]
+        LLM["LLM Provider<br/>云 API 或本地 Ollama 按配置"]
+    end
+
+    Django --> MySQL
+    Django --> Redis
+    Django -.异步任务.-> Celery
+    Celery -.broker.-> Redis
+    Agent --> Redis
+    Agent --> Neo4j
+    Agent --> Chroma
+    Agent --> SQLite
+    Agent -.按需.-> MinIO
+    Agent -->|主推理| LLM
+    Agent -.HTTP API.-> Django
 ```
 
 ### 技术栈全景
@@ -124,29 +145,34 @@
 
 ### Agent 系统架构
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                 LangGraph ReAct Agent 核心                   │
-│                                                              │
-│   用户输入                                                   │
-│     ↓                                                        │
-│   安全检测 (safety_checker)                                  │
-│     ↓                                                        │
-│   上下文构建 (context_builder) ← 记忆协调器 (memory_coordinator)│
-│     ↓                                    ↑                   │
-│   意图检测                          L1 Redis 感知层          │
-│     ↓                               L2 Neo4j 图记忆          │
-│   LangGraph ReAct Agent             L3 SQLite 审计账本       │
-│     ↓                                                        │
-│   ├─→ RAG 检索 (ChromaDB)                                    │
-│   ├─→ 知识图谱查询 (Neo4j)                                   │
-│   ├─→ MCP 工具调用 (高德地图 / 天气 / 周边搜索)               │
-│   ├─→ LLM 推理                                               │
-│     ↓                                                        │
-│   流式输出 / Final Answer                                    │
-│     ↓                                                        │
-│   返回用户                                                   │
-└─────────────────────────────────────────────────────────────┘
+Agent 基于 LangGraph 预构建的 `create_react_agent` 实现 ReAct 循环（`recursion_limit=30`，图执行步数限制）。安全检测（关键词快查必经，LLM 二次判定仅关键词命中时）与意图检测（关键词加权评分，非 LLM）在 ReAct 之前执行；RAG 检索在提示词构建阶段预检索并注入相关知识，并非 ReAct 工具分支；知识图谱查询与 MCP 工具调用才是 ReAct 中按需调用的工具。流式输出正常产生 `content` 与 `done`，异常时产生 `error` 事件。
+
+```mermaid
+flowchart TD
+    IN["用户输入"]
+    SAFE["安全检测 safety_checker<br/>关键词快查 必经 + LLM 二次判定 仅关键词命中时"]
+    CTX["上下文构建 context_builder<br/>含意图检测 关键词加权评分"]
+    MEM["memory_coordinator<br/>L1 Redis L2 Neo4j L3 SQLite"]
+    PROMPT["提示词构建<br/>含 RAG 预检索 注入相关知识"]
+    REACT["LangGraph ReAct Agent<br/>create_react_agent recursion_limit=30 图执行步数限制"]
+
+    subgraph TOOLS ["ReAct 工具分支 按需调用"]
+        KG["知识图谱查询 Neo4j"]
+        MCP["MCP 工具 高德地图 天气 周边搜索"]
+        PLAN["规划工具 plan_edit plan_query route_preview"]
+    end
+
+    OUT["流式输出 Final Answer<br/>SSE 事件 content done 异常 error"]
+
+    IN --> SAFE
+    SAFE --> CTX
+    CTX -.读写.-> MEM
+    CTX --> PROMPT
+    PROMPT --> REACT
+    REACT -->|Action| TOOLS
+    TOOLS -->|Observation| REACT
+    REACT -->|Final Answer| OUT
+    OUT --> RET["返回用户"]
 ```
 
 ***
@@ -156,18 +182,16 @@
 ```
 shaanxi-heritage-ai-platform/
 ├── Agent/                    # 🤖 AI Agent 服务 (FastAPI)
-│   ├── agent/                # Agent 核心 (LangGraph ReAct)
-│   ├── api/                  # FastAPI 接口 & 路由
-│   ├── config/               # 配置 (settings, memory_budget)
-│   ├── context/              # 上下文工程
-│   ├── core/                 # 启动 & 资源管理
-│   ├── memory/               # 记忆系统 (Redis/Neo4j/SQLite)
-│   ├── models/               # LLM 模型封装
-│   ├── prompts/              # 提示词模板
-│   ├── safety/               # 安全检测
-│   ├── services/             # 业务服务 (天气/PDF/MinIO/地理编码)
-│   ├── tools/                # 工具系统 (MCP/地图/RAG)
-│   └── utils/                # 工具函数
+│   ├── api_v1/               # canonical HTTP API、工具装配与旅行工作流
+│   ├── runtime/              # Agent Harness、模型 provider、Run loop
+│   ├── domain/               # 非遗旅行、规划草稿、行程与报告领域模型
+│   ├── threads/              # Thread、Transcript 与恢复状态
+│   ├── context/              # canonical 上下文组装
+│   ├── knowledge/            # 新版知识检索与已发布语料
+│   ├── infrastructure/      # 数据库、地图/天气/MCP provider
+│   ├── personalization/     # 用户偏好与来源追溯
+│   ├── memory/knowledge_graph/ # Neo4j 图谱查询与维护资产
+│   └── tests/                # 新版分层测试
 │
 ├── backend/                  # 🖥️ Django 后端服务
 │   ├── heritage_api/         # 核心应用
@@ -232,8 +256,8 @@ cd backend && python manage.py migrate
 # 终端1: Django 后端
 cd backend && python manage.py runserver
 
-# 终端2: Agent 服务
-python -m Agent.api.app
+# 终端2: 新版 Agent 服务（Canonical API，监听 8010）
+python -m Agent.api_v1.dev_server
 
 # 终端3: 管理后台前端 (开发模式，端口 3000)
 cd admin-frontend && npm install && npm run dev
@@ -249,7 +273,7 @@ cd admin-frontend && npm install && npm run dev
 | :---------- | :--------------------------- | :-------------------- |
 | 🌐 前端首页     | <http://localhost:8000>      | 主界面                   |
 | 📡 API 文档   | <http://localhost:8000/api>  | RESTful API           |
-| 🤖 Agent 文档 | <http://localhost:8001/docs> | FastAPI 文档            |
+| 🤖 Agent 文档 | <http://localhost:8010/api/v1/docs> | Canonical FastAPI 文档            |
 | 🛠️ 管理后台开发 | <http://localhost:3000>      | admin-frontend (开发模式) |
 | 🛠️ 管理后台生产 | <http://localhost:8000/vue-admin/> | admin-frontend (生产模式) |
 
@@ -265,7 +289,7 @@ DJANGO_SECRET_KEY=your_secret_key
 DB_PASSWORD=your_db_password
 REDIS_HOST=127.0.0.1
 BAIDU_MAP_AK=your_baidu_ak
-AGENT_SERVICE_URL=http://localhost:8001
+CANONICAL_AGENT_SERVICE_URL=http://127.0.0.1:8010
 
 # Agent/.env
 LLM_PROVIDER=dashscope
@@ -290,7 +314,7 @@ MAP_PROVIDER=amap          # amap | baidu
 | Moonshot         | `moonshot`    | moonshot-v1-8k |
 | Ollama           | `ollama`      | llama3         |
 
-> 记忆与上下文预算相关环境变量（`MODEL_CONTEXT_WINDOW`、`INPUT_BUDGET`、`OUTPUT_BUDGET_*`、`RAG_*`、`MEMORY_L1_*`、`GRAPH_MEMORY_ENABLED` 等）详见 `Agent/.env.example` 与 `Agent/config/memory_budget.py`。
+> 新版只维护一套 `LLM_*` 模型环境变量；上下文/Run 限额使用 `HERITAGE_RT_*`。旧记忆预算变量已从模板移除。完整说明见 [`Agent/README.md`](Agent/README.md) 与 [`Agent/docs/v1.0/`](Agent/docs/v1.0/README.md)。
 
 ***
 

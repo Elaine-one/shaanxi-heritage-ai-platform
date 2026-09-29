@@ -54,14 +54,31 @@ document.addEventListener('DOMContentLoaded', function() {
             method: 'GET',
             credentials: 'include'
         })
-        .then(response => response.json())
+        .then(response => {
+            /* 后端异常时返回的仍是 JSON 错误体（429 限流 / 503 缓存不可用），
+               直接 json() 会把它当成功数据：captcha_key 取到 undefined、
+               图片 src 变成 data:image/png;base64,undefined 的空图，且不进
+               catch，页面既无图也无提示——静默失效。故先判 ok。 */
+            if (!response.ok) {
+                throw new Error(
+                    response.status === 429
+                        ? '验证码请求过于频繁，请稍后再试'
+                        : '加载验证码失败，请重试'
+                );
+            }
+            return response.json();
+        })
         .then(data => {
+            // 200 也可能字段不全（如代理返回的错误 JSON），同样要挡住。
+            if (!data.captcha_key || !data.captcha_image) {
+                throw new Error('加载验证码失败，请重试');
+            }
             captchaKey = data.captcha_key;
             captchaImage.src = `data:image/png;base64,${data.captcha_image}`;
         })
         .catch(error => {
             console.error('加载验证码失败:', error);
-            showMessage('加载验证码失败，请重试', 'error');
+            showMessage(error.message || '加载验证码失败，请重试', 'error');
         });
     }
     

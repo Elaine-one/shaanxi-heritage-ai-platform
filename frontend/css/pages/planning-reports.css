@@ -1,0 +1,82 @@
+/*
+ * 我的规划列表与报告预览（B07-C14）。
+ *
+ * 命名空间约定：所有选择器一律以 .ph-reports- 前缀限定，零全局规则——
+ * 与 .ph-plan-（planning-draft.css）同纪律；按钮复用 .ph-plan-button，
+ * 视觉延续站点红/金/米白（主红 #a62d2d、暖金 #826d42、米白 #faf6ef）。
+ */
+
+.ph-reports { margin: 14px 0 0; }
+
+.ph-reports-label { margin-top: 4px; }
+
+.ph-reports-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.ph-reports-item {
+    background: #faf6ef;
+    border: 1px solid #e5d9c3;
+    border-radius: 10px;
+    padding: 10px 12px;
+}
+
+.ph-reports-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ph-reports-item-title {
+    margin: 0;
+    font-weight: 700;
+    color: #4a3a24;
+    font-size: 14px;
+}
+
+.ph-reports-item-meta {
+    margin: 4px 0 0;
+    color: #826d42;
+    font-size: 12px;
+}
+
+.ph-reports-item-heritages {
+    margin: 4px 0 0;
+    color: #6b5a3e;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.ph-reports-empty { margin: 6px 0; color: #826d42; font-size: 13px; }
+
+.ph-reports-error { margin: 6px 0; color: #a62d2d; font-size: 13px; }
+
+.ph-reports-more { margin: 10px 0 0; }
+.ph-reports-more[hidden] { display: none; }
+
+/* 版块内报告预览：iframe 固定高度 + 内滚动；sandbox="allow-scripts"
+   放行报告自身脚本（不带 allow-same-origin，文档源不透明）。 */
+.ph-reports-preview { margin: 10px 0 0; }
+
+.ph-reports-frame {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: 420px;
+    border: 1px solid #e5d9c3;
+    border-radius: 8px;
+    background: #fffdf8;
+}
+
+@media (max-width: 720px) {
+    .ph-reports-item-head { flex-wrap: wrap; }
+    .ph-reports-frame { height: 320px; }
+}
+/* 宿主下载操作独立于不透明源报告 iframe。 */
+.report-download-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 0; }
+.report-download-bar [role="status"] { font-size: 13px; color: #70685c; }
