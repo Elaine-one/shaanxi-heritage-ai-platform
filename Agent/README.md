@@ -1,13 +1,13 @@
 # Agent 服务（当前开发版）
 
-当前受支持的对话服务是 `Agent.api_v1` canonical Harness。旧 `Agent.api`、`Agent.agent`、`Agent.tools` 与旧会话/记忆运行栈已退役；不要按仓库历史文档启动或导入它们。架构、配置和启动细节见 [`docs/v1.0/`](docs/v1.0/README.md)。
+当前受支持的对话服务是 `Agent.api_v1`（传输层）+ `Agent.bootstrap`（组合根）承载的 canonical Harness。旧 `Agent.api`、`Agent.agent`、`Agent.tools` 与旧会话/记忆运行栈已退役；不要按仓库历史文档启动或导入它们。架构、配置和启动细节见 [`docs/v1.0/`](docs/v1.0/README.md)。
 
 ## 启动
 
 在仓库根目录、项目 Conda 环境已激活后运行：
 
 ```powershell
-python -m Agent.api_v1.dev_server
+python -m Agent.bootstrap.dev_server
 ```
 
 默认监听 `127.0.0.1:8010`。HTTP 文档为 `http://127.0.0.1:8010/docs`，健康检查为 `http://127.0.0.1:8010/health`。本地身份与前端代理配置见根目录和 `backend/` 的当前开发说明。

@@ -141,7 +141,7 @@ class TestDevHeritageReadToolsWiring:
 
         实证过的缺陷：``_load_dev_heritage_read_tools(env)`` 排在
         ``load_local_dev_environment`` 之前时，``python -m
-        Agent.api_v1.dev_server`` 一启动就 AttributeError（None.get），
+        Agent.bootstrap.dev_server`` 一启动就 AttributeError（None.get），
         服务根本起不来。既有测试全部显式传 env，故一并补上无参路径守卫。
         """
         seen = {}

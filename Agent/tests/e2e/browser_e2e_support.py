@@ -36,7 +36,7 @@ from wsgiref.simple_server import WSGIServer
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 LIVE_PORT = 8977
-# 与 ``Agent.api_v1.dev_server`` 的默认端口（8010）错开：两者相同会让
+# 与 ``Agent.bootstrap.dev_server`` 的默认端口（8010）错开：两者相同会让
 # E2E 与开发中的 agent 互相顶替——``wait_canonical`` 把 401 也当作「已就绪」，
 # 于是本机跑着开发 agent 时，E2E 会连上那个 agent 走完整个旅程，而它按
 # 8010 之外的 verify 地址校验身份，表现为满屏 401 而非端口冲突。E2E 必须

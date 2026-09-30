@@ -27,7 +27,7 @@
 
 用法（Agent 目录下）::
 
-    python -m Agent.api_v1.dev_server
+    python -m Agent.bootstrap.dev_server
 
 **资源 ownership 与失败语义（B07-C3.7；C3.7.1 收紧同步清理入口）**：
 
