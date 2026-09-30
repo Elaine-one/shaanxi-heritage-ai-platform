@@ -80,7 +80,7 @@ import uuid
 from Agent.domain.meal_context import meal_search_center
 from Agent.domain.day_allocation import DayAllocationPolicy, allocate_by_workload
 from Agent.domain.return_planning import query_return_leg, needs_return_day
-from Agent.domain.return_rest_planning import attach_supported_return
+from Agent.domain.return_planning import attach_supported_return
 from Agent.domain.route_focus import validate_focus_ids
 from Agent.domain.travel_load import (
     MAX_TRAVEL_MINUTES_PER_DAY, daily_travel_minutes, travel_load_problems,

@@ -67,3 +67,15 @@ def attach_return(itinerary, leg, *, start_minutes=None):
                    return_journey=ReturnJourney(day_index=day.day_index, leg=leg),
                    pending_items=tuple(pending),
                    assumptions=itinerary.assumptions + ("行程天数包含直接返程；未编造沿途休息或住宿落点",))
+
+
+async def attach_supported_return(itinerary, direct_leg, routes, poi,
+                                  cancel_check=None, *, return_start_minutes=None):
+    """Attach the actual direct route without auto-inserting lodging or days.
+
+    POI/route providers remain available as explicit read tools. The planner no
+    longer applies a fixed daily-load threshold to invent a rest-day placement.
+    """
+    if cancel_check:
+        cancel_check()
+    return attach_return(itinerary, direct_leg, start_minutes=return_start_minutes)

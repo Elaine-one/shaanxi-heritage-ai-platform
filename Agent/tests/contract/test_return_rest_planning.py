@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from Agent.domain.return_rest_planning import attach_supported_return
+from Agent.domain.return_planning import attach_supported_return
 from Agent.domain.itinerary_quality import require_transport_complete
 from Agent.domain.travel_planning import (
     ItineraryDay, PoiHit, PoiDetail, PoiSearchResult, LocationSource,
