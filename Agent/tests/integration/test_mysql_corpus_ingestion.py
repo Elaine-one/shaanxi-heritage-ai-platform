@@ -16,7 +16,7 @@
 
 安全边界与既有 MySQL 集成测试一致：精确等于 ``heritage_agent_v1``、
 每测试唯一 ID、结束定向 DELETE、绝不 TRUNCATE/DROP/ALTER 主库 schema；
-旧系统 Chroma（``Agent/data/chromadb``）不读写（测试索引一律临时目录）。
+旧系统 Chroma（已存档于 ``Agent/data/legacy/chromadb``）不读写（测试索引一律临时目录）。
 """
 
 from __future__ import annotations

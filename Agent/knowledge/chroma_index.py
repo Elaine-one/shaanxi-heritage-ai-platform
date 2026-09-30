@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Chroma 持久化向量索引（B07-C5 新版独立知识库）。
 
-与旧系统 Chroma（``Agent/data/chromadb``）物理隔离：持久化路径与 collection
-必须显式配置，构造期 fail-closed 校验路径不得等于或位于旧目录内；匿名遥测
-禁用（不访问网络）。真实语料导入属后续批次；本实现仅允许在测试中以临时
-目录实例化（永不指向旧目录）。
+与旧系统 Chroma（2026-09-30 起存档于 ``Agent/data/legacy/chromadb``）物理
+隔离：持久化路径与 collection 必须显式配置，构造期 fail-closed 校验路径不得
+等于或位于旧目录内；匿名遥测禁用（不访问网络）。真实语料导入属后续批次；
+本实现仅允许在测试中以临时目录实例化（永不指向旧目录）。
 
 chromadb 采用延迟 import：仅在实际构造本类时加载，内存实现与纯协议测试
 不支付 chromadb 加载成本。
@@ -20,8 +20,9 @@ from Agent.knowledge.vector_index import ChunkHit
 
 __all__ = ["LEGACY_CHROMA_DIR", "ChromaVectorIndex"]
 
-#: 旧系统 Chroma 持久化目录（唯一隔离基准；不得读取、写入或复用）。
-LEGACY_CHROMA_DIR = Path(__file__).resolve().parents[1] / "data" / "chromadb"
+#: 旧系统 Chroma 持久化目录（2026-09-30 存档至 ``data/legacy/chromadb``；
+#: 唯一隔离基准，不得读取、写入或复用）。
+LEGACY_CHROMA_DIR = Path(__file__).resolve().parents[1] / "data" / "legacy" / "chromadb"
 
 
 def _assert_isolated(resolved: Path) -> None:

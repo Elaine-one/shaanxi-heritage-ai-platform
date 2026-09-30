@@ -14,27 +14,31 @@ Agent/tests/**/.pytest_cache/
 logs/
 logs/*
 
-# Agent 数据目录
-Agent/data/
+# Agent 数据目录：内容不入版本控制，仅目录说明 README 追踪
+# （用 data/* 而非 data/ ：后者会排除目录本身，导致无法反向放行目录内文件）
+Agent/data/*
+!/Agent/data/README.md
 
-# 项目数据目录
-data/
+# 项目数据目录（仓库根）
+/data/
 
 # Nginx 日志
 nginx_logs/
 
-# 遗留/主机专用运维脚本默认不追踪；仅放开新版运行链实际使用的维护脚本
-scripts/
-!/scripts/
-scripts/*
-!scripts/extract_and_import_inheritors.py
-!scripts/llm_verify_inheritors.py
-!scripts/match_dynasties.py
-!scripts/start_canonical_dev.py
-!scripts/test_inheritor_parser.py
+# 脚本策略：
+#   - 根 /scripts/ 与 /backend/scripts/：不追踪（主机专用、一次性数据修脚本）；
+#   - Agent/scripts/：canonical 运维脚本，纳入版本控制（无需规则，未被任何模式忽略）。
+# 一律用锚定写法（前导 /），避免裸 scripts/ 模式命中任意层级而误伤 Agent/scripts。
+/scripts/*
+!/scripts/extract_and_import_inheritors.py
+!/scripts/llm_verify_inheritors.py
+!/scripts/match_dynasties.py
+!/scripts/start_canonical_dev.py
+!/scripts/test_inheritor_parser.py
 # 工程结构重构工具（B07 结构批次；保留可复现的迁移过程与引用清单）
-!scripts/refactor_structure/
-!scripts/refactor_structure/**
+!/scripts/refactor_structure/
+!/scripts/refactor_structure/**
+/backend/scripts/
 
 # Python 缓存文件
 __pycache__/

@@ -4,7 +4,7 @@
 新版独立知识检索能力（正式规格 §7.3）：语料模型、确定性嵌入、向量索引
 （内存/Chroma）、语料检索器、env 配置与语料导入/版本管理（B07-C5.4）。
 依赖方向：``knowledge → core.contracts`` 单向；不 import 旧业务模块；
-与旧系统 Chroma（``Agent/data/chromadb``）物理隔离。
+与旧系统 Chroma（已存档于 ``Agent/data/legacy/chromadb``）物理隔离。
 
 生产可用性边界（B07-C5.1/C5.2）：``capability`` 模块定义显式程序化生产
 标记；``HashingEmbeddingProvider`` 与 ``InMemoryKnowledgeRetrieval`` 是
