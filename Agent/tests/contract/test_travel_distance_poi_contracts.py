@@ -23,7 +23,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     DEFAULT_POI_LIMIT,
     DEFAULT_POI_RADIUS_METERS,
     DISTANCE_KINDS,

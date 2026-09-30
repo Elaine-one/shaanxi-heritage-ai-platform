@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from Agent.core.contracts import RevisionStatus
-from Agent.domain.travel_planning import ItineraryNarration, candidate_to_payload
+from Agent.domain.itinerary.travel_planning import ItineraryNarration, candidate_to_payload
 from Agent.runtime import HarnessRuntimeError
 from Agent.tests.contract.test_return_planning import base
 from Agent.tests.integration.test_candidate_transitions import (

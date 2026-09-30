@@ -36,14 +36,14 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     DEFAULT_QUERY_LIMIT,
     HeritageProjectLocation,
     HeritageProjectProfile,
     HeritageQueryReader,
     HeritageQuerySpec,
 )
-from Agent.domain.travel_planner_engine import rank_by_distance
+from Agent.domain.itinerary.travel_planner_engine import rank_by_distance
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 

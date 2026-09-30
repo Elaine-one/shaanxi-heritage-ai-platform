@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from Agent.orchestration.guide_builder import GuideBuilder
 from Agent.core.contracts import RuntimeLimitsConfig
-from Agent.domain.travel_planning import PoiHit, PoiSearchResult, CapabilityStatus, CapabilityState
+from Agent.domain.itinerary.travel_planning import PoiHit, PoiSearchResult, CapabilityStatus, CapabilityState
 from Agent.runtime.model_provider import ModelStreamToolCall, ModelStreamTextDelta, ModelStreamDone
 from Agent.tests.contract.test_return_planning import base
 
@@ -71,7 +71,7 @@ def test_no_provider_exposes_no_query_tools():
 def test_guide_can_query_shared_weather_tool_and_consume_evidence():
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    from Agent.domain.travel_planning import LocationResolution, LocationSource
+    from Agent.domain.itinerary.travel_planning import LocationResolution, LocationSource
     location = base().days[0].stops[0].location
     travel = SimpleNamespace(
         geocoding=SimpleNamespace(resolve_location=AsyncMock(return_value=LocationResolution(
@@ -111,7 +111,7 @@ def test_cancel_before_build_never_calls_model():
 
 
 def test_flexible_day_can_research_optional_food_without_adding_stops():
-    from Agent.domain.travel_planning import ItineraryDay
+    from Agent.domain.itinerary.travel_planning import ItineraryDay
     value = replace(base(), days=base().days + (ItineraryDay(day_index=2),))
     calls, requests = [], []
     class Poi:
@@ -142,8 +142,8 @@ def test_flexible_day_can_research_optional_food_without_adding_stops():
 
 
 def test_missing_transport_has_no_fake_visit_clock():
-    from Agent.domain.travel_planner_engine import DeterministicItineraryPlanner
-    from Agent.domain.travel_planning import InformationStatus
+    from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
+    from Agent.domain.itinerary.travel_planning import InformationStatus
     value = base()
     legs = (replace(value.legs[0], distance_km=None, duration_minutes=None,
                     information_status=InformationStatus.UNAVAILABLE),)

@@ -6,9 +6,9 @@ import pytest
 
 from Agent.orchestration.route_focus_selector import RouteFocusSelector
 from Agent.orchestration.travel_generation import TravelGenerationRunner
-from Agent.domain.route_focus import focus_from_payload, validate_focus_ids
-from Agent.domain.planning import PlanningDraft, PlanningDraftStatus, FavoritePreference
-from Agent.domain.travel_planning import candidate_from_payload
+from Agent.domain.itinerary.route_focus import focus_from_payload, validate_focus_ids
+from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftStatus, FavoritePreference
+from Agent.domain.itinerary.travel_planning import candidate_from_payload
 from Agent.runtime.model_provider import ModelStreamTextDelta, ModelStreamDone
 from test_guide_builder import limits
 from test_travel_generation import (
@@ -229,8 +229,8 @@ def test_cancel_during_selection_does_not_save_candidate():
 
 
 def test_real_engine_reads_only_selected_favorite_locations():
-    from Agent.domain.travel_planner_engine import DeterministicItineraryPlanner
-    from Agent.domain.travel_planning import HeritageProjectLocation, LocationPrecision
+    from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
+    from Agent.domain.itinerary.travel_planning import HeritageProjectLocation, LocationPrecision
     draft, reads = draft_with_favorites(), []
     class Reader:
         async def read_locations(self, ids):

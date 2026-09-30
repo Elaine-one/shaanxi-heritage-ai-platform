@@ -1,5 +1,5 @@
 """把用户点选的项目卡绑定到当前用户草稿中的真实项目，不信任模型 ID。"""
-from Agent.domain.planning import UserFavoriteEntry
+from Agent.domain.planning_draft.planning import UserFavoriteEntry
 
 USE_FAVORITES = "按我的收藏推荐"
 

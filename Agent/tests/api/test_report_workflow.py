@@ -8,10 +8,10 @@ import pytest
 from Agent.tools.report_preparation import build_report_tool
 from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 from Agent.core.contracts import RevisionStatus, new_draft_id, new_thread_id, new_plan_id, new_revision_id, utc_now
-from Agent.domain.plan import InMemoryPlanRepository, PlanRevision
-from Agent.domain.planning import PlanningDraft, PlanningDraftStatus, PlanningRequirements
-from Agent.domain.report_workflow import require_report_snapshot
-from Agent.domain.travel_planning import ItineraryNarration, ItineraryRevision, candidate_to_payload, candidate_from_payload
+from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository, PlanRevision
+from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftStatus, PlanningRequirements
+from Agent.domain.plan_artifacts.report_workflow import require_report_snapshot
+from Agent.domain.itinerary.travel_planning import ItineraryNarration, ItineraryRevision, candidate_to_payload, candidate_from_payload
 from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
 from Agent.runtime import HarnessRuntimeError
 from Agent.tests.api.test_planning_api import InMemoryPlanningDraftStore
@@ -123,7 +123,7 @@ def test_report_tool_research_uses_chat_run_and_publishes_only_on_success(behavi
             if behavior == "cancel":
                 cancelled[0] = True
             if behavior == "stale":
-                from Agent.domain.report_workflow import bump_report_version
+                from Agent.domain.plan_artifacts.report_workflow import bump_report_version
                 stores.update(bump_report_version(draft), expected_version=draft.version)
             if behavior == "failure":
                 raise RuntimeError("research failed")
@@ -156,7 +156,7 @@ def test_unprepared_work_cannot_be_saved():
 
 @pytest.mark.parametrize("action", ["publish", "save"])
 def test_missing_transport_is_advisory_for_report_publish_and_save(action):
-    from Agent.domain.travel_planning import InformationStatus
+    from Agent.domain.itinerary.travel_planning import InformationStatus
     itinerary = base()
     itinerary = replace(itinerary, narration=ItineraryNarration(overview="已经写好的说明"),
         legs=(replace(itinerary.legs[0], distance_km=None, duration_minutes=None,

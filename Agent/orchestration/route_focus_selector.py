@@ -2,7 +2,7 @@
 import json
 
 from Agent.runtime.loop.controlled_model_stage import complete_model_stage
-from Agent.domain.route_focus import focus_from_payload
+from Agent.domain.itinerary.route_focus import focus_from_payload
 
 
 _SYSTEM = """你为陕西非遗旅行提出主线建议。收藏是偏好候选，不是全部必去。

@@ -268,7 +268,7 @@ class _FakeHeritageLocationReader:
     """
 
     async def read_locations(self, heritage_ids):
-        from Agent.domain.travel_planning import (
+        from Agent.domain.itinerary.travel_planning import (
             HeritageProjectLocation,
             LocationPrecision,
         )
@@ -293,7 +293,7 @@ class _FakeGeocoding:
     """``GeocodingProvider`` fake：任意文本 → 西安市内固定精确坐标。"""
 
     async def resolve_location(self, raw_text, *, admin_hint=None):
-        from Agent.domain.travel_planning import (
+        from Agent.domain.itinerary.travel_planning import (
             CapabilityState,
             CapabilityStatus,
             LocationPrecision,
@@ -322,7 +322,7 @@ class _FakeRouteProvider:
     """``RouteProvider`` fake：固定估算距离/时长（estimated，可审计）。"""
 
     async def get_route(self, origin, stops, *, transport_mode):
-        from Agent.domain.travel_planning import (
+        from Agent.domain.itinerary.travel_planning import (
             CapabilityState,
             CapabilityStatus,
             InformationStatus,
@@ -359,7 +359,7 @@ class _FakeProfileReader:
     """
 
     async def read_profiles(self, heritage_ids):
-        from Agent.domain.travel_planning import HeritageProjectProfile
+        from Agent.domain.itinerary.travel_planning import HeritageProjectProfile
 
         return {
             value: HeritageProjectProfile(
@@ -388,7 +388,7 @@ def build_fake_travel_providers():
     :class:`_FakeProfileReader` 提供，覆盖「内容 → 候选卡 → 报告」的
     渲染链路（B07-C20）。
     """
-    from Agent.domain.travel_planner_engine import DeterministicItineraryPlanner
+    from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
 
     geocoding = _FakeGeocoding()
     planner = DeterministicItineraryPlanner(

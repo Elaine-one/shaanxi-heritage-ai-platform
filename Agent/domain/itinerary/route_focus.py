@@ -1,7 +1,7 @@
 """收藏主线的有限选择契约；模型建议不代替真实路线可行性。"""
 from dataclasses import dataclass
 
-from Agent.domain.travel_planning import TradeOffNote
+from Agent.domain.itinerary.travel_planning import TradeOffNote
 
 
 def validate_focus_ids(draft, selected_ids):

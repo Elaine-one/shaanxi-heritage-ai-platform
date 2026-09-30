@@ -538,7 +538,7 @@ class TestMySqlPersistentHarnessRebuild:
     """执行一次 Run → 关闭组件 → 重建组件 → 经真实 Harness 路径读回。"""
 
     def test_run_lifecycle_rebuild_readback(self, user_id, cleanup):
-        from Agent.api_v1 import build_canonical_persistent_composition
+        from Agent.bootstrap.composition import build_canonical_persistent_composition
 
         env = _composition_env()
 
@@ -756,7 +756,7 @@ class TestMySqlReadinessProbeIntegration:
         assert str(len(MIGRATIONS)) in outcome.detail
 
     def test_persistent_composition_injects_probe(self):
-        from Agent.api_v1 import build_canonical_persistent_composition
+        from Agent.bootstrap.composition import build_canonical_persistent_composition
         from Agent.infrastructure.persistence import MySqlReadinessProbe
 
         comp = build_canonical_persistent_composition(
@@ -1171,7 +1171,7 @@ class TestMySqlConcurrentStartRunGuard:
 
     def test_concurrent_start_run_single_winner(self, comps, user_id,
                                                 cleanup):
-        from Agent.api_v1 import build_canonical_persistent_composition
+        from Agent.bootstrap.composition import build_canonical_persistent_composition
 
         env = _composition_env()
         rounds = 3

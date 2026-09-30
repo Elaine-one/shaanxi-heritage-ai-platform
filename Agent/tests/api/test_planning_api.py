@@ -43,14 +43,14 @@ from Agent.core.contracts import (
     utc_now,
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
-from Agent.domain.candidate_audit import InMemoryCandidateAuditStore
-from Agent.domain.planning import (
+from Agent.domain.candidates.candidate_audit import InMemoryCandidateAuditStore
+from Agent.domain.planning_draft.planning import (
     PlanningDraft,
     PlanningDraftStatus,
     UserFavoriteEntry,
     validate_status_transition,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     CapabilityStatus,
     CandidateItinerary,

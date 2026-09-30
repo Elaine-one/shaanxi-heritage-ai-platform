@@ -25,11 +25,6 @@ from .auth import (
     IdentityProvider,
     SAFE_METHODS,
 )
-from Agent.bootstrap.composition import (
-    CanonicalComposition,
-    build_canonical_deps_from_env,
-    build_canonical_persistent_composition,
-)
 from .deps import CanonicalDeps
 from .health import (
     build_diagnostics,
@@ -42,9 +37,6 @@ from .health import (
 __all__ = [
     "create_app",
     "CanonicalDeps",
-    "CanonicalComposition",
-    "build_canonical_deps_from_env",
-    "build_canonical_persistent_composition",
     "ActorIdentity",
     "DjangoSessionIdentityProvider",
     "IdentityProvider",

@@ -12,12 +12,12 @@ from Agent.tools.working_draft import (
     build_edit_working_draft_tool, build_read_working_draft_tool,
 )
 from Agent.core.contracts import ErrorCode, RevisionStatus
-from Agent.domain.plan import InMemoryPlanRepository
-from Agent.domain.planning import (
+from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+from Agent.domain.planning_draft.planning import (
     FavoritePreference, PlanningDraft, PlanningDraftStatus, PlanningRequirements,
     validate_status_transition,
 )
-from Agent.domain.travel_planning import candidate_from_payload
+from Agent.domain.itinerary.travel_planning import candidate_from_payload
 from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.tools import ToolCallRequest, ToolExecutor
@@ -168,7 +168,7 @@ async def test_blank_draft_edit_then_cross_run_read_and_report_projection(compos
 
     response = _candidate_payload(composition.persistence.planning_store.draft, plan, current, itinerary)
     assert response.days[0].items[0].title == "街区午餐"
-    from Agent.domain.travel_planning import ItineraryNarration, ItineraryRevision
+    from Agent.domain.itinerary.travel_planning import ItineraryNarration, ItineraryRevision
     itinerary = replace(itinerary, narration=ItineraryNarration(overview="工作稿报告"))
     html = HtmlReportRenderer().render_preview(ItineraryRevision(
         revision_id=current.revision_id, itinerary_id=itinerary.itinerary_id,

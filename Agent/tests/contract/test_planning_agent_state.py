@@ -11,7 +11,7 @@ from Agent.api_v1.planning_execution import planning_execution_context
 from Agent.runtime.planning_model import PlanningStateModel
 from Agent.bootstrap.composition import _planning_guidance_provider
 from Agent.core.contracts import ContextOutput
-from Agent.domain.planning import (TravelPlanningCoordinator, UserFavoriteEntry, compute_readiness,
+from Agent.domain.planning_draft.planning import (TravelPlanningCoordinator, UserFavoriteEntry, compute_readiness,
                                    render_planning_guidance, resolve_field_answer)
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest

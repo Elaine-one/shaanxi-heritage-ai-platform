@@ -22,7 +22,7 @@ from datetime import datetime
 
 from Agent.core.contracts import RevisionStatus, utc_now
 from Agent.core.contracts.protocols import unfreeze_json
-from Agent.domain.plan import Plan, PlanRevision, RevisionStateMachine
+from Agent.domain.plan_artifacts.plan import Plan, PlanRevision, RevisionStateMachine
 from Agent.runtime import HarnessRuntimeError
 from Agent.core.contracts import ErrorCode
 from Agent.threads.keyset_cursor import (

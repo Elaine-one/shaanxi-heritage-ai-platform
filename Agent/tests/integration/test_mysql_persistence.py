@@ -28,7 +28,7 @@ from Agent.core.contracts import (
     new_run_id,
     new_thread_id,
 )
-from Agent.domain.plan import PlanRevision
+from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.infrastructure.persistence import (
     PersistenceComponents,
     SchemaMigrator,
@@ -697,7 +697,7 @@ class TestCanonicalCompositionRebuild:
     """
 
     def test_rebuild_reads_back_persisted_state(self, user_id, cleanup):
-        from Agent.api_v1 import build_canonical_deps_from_env
+        from Agent.bootstrap.composition import build_canonical_deps_from_env
         from Agent.core.contracts import RuntimeEvent
         from Agent.threads.models import ThreadMetadata
         from Agent.threads.recovery import RecoveryState

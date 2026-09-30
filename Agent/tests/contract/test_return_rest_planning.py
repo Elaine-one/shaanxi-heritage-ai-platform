@@ -4,9 +4,9 @@ from dataclasses import replace
 
 import pytest
 
-from Agent.domain.return_planning import attach_supported_return
-from Agent.domain.itinerary_quality import require_transport_complete
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.return_planning import attach_supported_return
+from Agent.domain.itinerary.itinerary_quality import require_transport_complete
+from Agent.domain.itinerary.travel_planning import (
     ItineraryDay, PoiHit, PoiDetail, PoiSearchResult, LocationSource,
     CapabilityState, CapabilityStatus, InformationStatus, RouteSummary,
     candidate_to_payload, candidate_from_payload,
@@ -84,7 +84,7 @@ def test_return_attachment_preserves_model_days_and_does_not_invent_lodging():
 
 @pytest.mark.parametrize("field", ["distance_km", "duration_minutes"])
 def test_missing_return_measurement_is_visible_and_repairable(field):
-    from Agent.domain.itinerary_quality import transport_quality_blockers
+    from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
     value, direct = fixture()
     result = asyncio.run(attach_supported_return(
         value, replace(direct, **{field: None}), Routes(), Poi()))
@@ -132,7 +132,7 @@ def test_inconsistent_direct_return_is_rejected_as_stale_fact(defect):
 
 
 def test_current_payload_round_trip_has_direct_return_and_no_legacy_shape():
-    from Agent.domain.return_planning import attach_return
+    from Agent.domain.itinerary.return_planning import attach_return
     value = base()
     result = attach_return(value, return_leg(value))
     payload = candidate_to_payload(result)
@@ -144,11 +144,11 @@ def test_current_payload_round_trip_has_direct_return_and_no_legacy_shape():
 def test_api_and_report_show_direct_return_without_invented_rest_segments():
     from Agent.api_v1.planning_routes import _candidate_payload
     from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
-    from Agent.domain.travel_planning import ItineraryRevision
+    from Agent.domain.itinerary.travel_planning import ItineraryRevision
     from Agent.core.contracts import RevisionStatus
     from types import SimpleNamespace
     result = build(routes=Routes(), poi=Poi())
-    from Agent.domain.planning import PlanningDraftStatus
+    from Agent.domain.planning_draft.planning import PlanningDraftStatus
     draft = SimpleNamespace(draft_id="00000000-0000-0000-0000-000000000001", thread_id="thread",
                             status=PlanningDraftStatus.CANDIDATE_READY)
     revision = SimpleNamespace(revision_id="rev", status=RevisionStatus.CANDIDATE)

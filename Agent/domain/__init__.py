@@ -1,23 +1,27 @@
 # -*- coding: utf-8 -*-
-"""Heritage Agent v1.0 Plan / Revision / Artifact 领域边界（B05）。
+"""Heritage Agent v1.0 领域层。
 
-- ``Plan`` 是聚合入口，``PlanRevision`` 是不可变历史（D-03/D-19 draft-commit）；
-- ``Artifact`` 绑定不可变 Revision，不生成于可变 Plan 当前内容（§3.3）；
-- 依赖方向：``domain → core.contracts + threads + runtime`` 稳定接口，
-  不 import 旧业务模块；全部嵌套值递归不可变（复用 core 冻结规则）。
+按主题分为四个子包（B07 结构批次分族，文件名保持原样不改名）：
 
-B05 仅实现领域模型 + repository + 内存替身；真实存储、渲染、旧编辑路由
-迁移与 API/SSE 属后续批次（B07/B06）。PlanRepository/ArtifactService 注入
-Harness 亦属后续。
+- ``plan_artifacts``：Plan 聚合、不可变 Revision 历史与 Artifact（B05）；
+- ``planning_draft``：规划草稿受控字段 schema、就绪判定与确认建议；
+- ``itinerary``：行程契约值对象、确定性生成引擎、质量门与局部规则；
+- ``candidates``：候选裁决门与审计记录。
+
+依赖方向：``domain → core.contracts (+ threads)``；不依赖 runtime /
+infrastructure / api_v1（错误通道统一用 ``core.contracts.HarnessRuntimeError``）。
+
+本门面保持既有 B05 导出面（``Plan``/``Artifact`` 族）不变，历史调用方
+``from Agent.domain import X`` 零改动。
 """
 
-from .artifact import (
+from .plan_artifacts.artifact import (
     Artifact,
     ArtifactService,
     ArtifactStateMachine,
     InMemoryArtifactService,
 )
-from .plan import (
+from .plan_artifacts.plan import (
     InMemoryPlanRepository,
     Plan,
     PlanRepository,

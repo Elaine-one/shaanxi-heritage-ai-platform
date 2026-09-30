@@ -33,14 +33,14 @@ from Agent.api_v1 import planning_routes
 from Agent.orchestration import travel_generation
 from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.core.contracts import ErrorCode, new_plan_id, new_thread_id, utc_now
-from Agent.domain.plan import Plan, PlanRevision, RevisionStatus
-from Agent.domain.planning import (
+from Agent.domain.plan_artifacts.plan import Plan, PlanRevision, RevisionStatus
+from Agent.domain.planning_draft.planning import (
     FavoritePreference,
     PlanningDraft,
     PlanningDraftStatus,
     PlanningRequirements,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     CapabilityStatus,
     CandidateItinerary,
@@ -59,7 +59,7 @@ from Agent.domain.travel_planning import (
     candidate_from_payload,
     candidate_to_payload,
 )
-from Agent.domain.candidate_gates import (
+from Agent.domain.candidates.candidate_gates import (
     adjudicate_accept,
     adjudicate_finalize,
 )

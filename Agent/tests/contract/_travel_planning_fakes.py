@@ -12,7 +12,7 @@ fake 的失败路径与生产 adapter 的未来约束一致：抛
 
 from __future__ import annotations
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     CapabilityState,
     CapabilityStatus,

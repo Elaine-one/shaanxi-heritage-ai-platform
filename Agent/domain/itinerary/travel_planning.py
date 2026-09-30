@@ -68,7 +68,7 @@ from typing import Mapping, Protocol, Sequence, runtime_checkable
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
-from Agent.domain.planning import PlanningDraft, PlanningRequirements, validate_heritage_id
+from Agent.domain.planning_draft.planning import PlanningDraft, PlanningRequirements, validate_heritage_id
 from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [

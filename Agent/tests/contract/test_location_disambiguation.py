@@ -19,12 +19,12 @@ import asyncio
 
 import pytest
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     LocationPrecision,
     LocationRef,
     LocationSource,
 )
-from Agent.domain.location_disambiguation import (
+from Agent.domain.itinerary.location_disambiguation import (
     PLATFORM_DEFAULT_PROVINCE,
     disambiguate_candidates,
     is_province_name,

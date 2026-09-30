@@ -27,7 +27,7 @@ import asyncio
 import pytest
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     DistanceDirection,
     InformationStatus,
     LocationPrecision,
@@ -218,7 +218,7 @@ class TestTransportModeMapping:
         assert client.calls == []
 
     def test_mapping_table_only_covers_known_modes(self):
-        from Agent.domain.travel_planning import KNOWN_TRANSPORT_MODES
+        from Agent.domain.itinerary.travel_planning import KNOWN_TRANSPORT_MODES
 
         assert set(DISTANCE_TYPE_BY_MODE) == set(KNOWN_TRANSPORT_MODES)
 
@@ -642,7 +642,7 @@ class TestPoiSearchMapping:
         assert result.hits[1].category_code == "110210|110204"
 
     def test_photo_is_not_carried_into_the_contract(self):
-        from Agent.domain.travel_planning import PoiHit
+        from Agent.domain.itinerary.travel_planning import PoiHit
 
         client = _StubClient(_pois(*REAL_SEARCH_POIS))
         result = asyncio.run(_poi_adapter(client).search_around(_ref("安塞")))
@@ -726,7 +726,7 @@ class TestPoiDetailMapping:
 
     def test_out_of_scope_fields_never_reach_the_contract(self):
         """价格/评分/营业时间/图片属平台事实范围外，提供方给了也不进契约。"""
-        from Agent.domain.travel_planning import PoiHit
+        from Agent.domain.itinerary.travel_planning import PoiHit
 
         client = _StubClient(lambda name, arguments: dict(REAL_DETAIL))
         hit = asyncio.run(_poi_adapter(client).get_poi_detail("B"))

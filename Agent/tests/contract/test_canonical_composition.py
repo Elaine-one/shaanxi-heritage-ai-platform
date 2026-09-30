@@ -289,7 +289,7 @@ class TestPlanningGuidanceProvider:
     def test_existing_draft_yields_draft_guidance(self):
         from datetime import date
 
-        from Agent.domain.planning import TravelPlanningCoordinator
+        from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
 
         draft = TravelPlanningCoordinator.create_draft(
             draft_id="d1", thread_id="t1", actor_user_id="u1",

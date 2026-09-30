@@ -77,12 +77,12 @@ from __future__ import annotations
 import dataclasses
 import math
 import uuid
-from Agent.domain.meal_context import meal_search_center
-from Agent.domain.day_allocation import DayAllocationPolicy, allocate_by_workload
-from Agent.domain.return_planning import query_return_leg, needs_return_day
-from Agent.domain.return_planning import attach_supported_return
-from Agent.domain.route_focus import validate_focus_ids
-from Agent.domain.travel_load import (
+from Agent.domain.itinerary.meal_context import meal_search_center
+from Agent.domain.itinerary.day_allocation import DayAllocationPolicy, allocate_by_workload
+from Agent.domain.itinerary.return_planning import query_return_leg, needs_return_day
+from Agent.domain.itinerary.return_planning import attach_supported_return
+from Agent.domain.itinerary.route_focus import validate_focus_ids
+from Agent.domain.itinerary.travel_load import (
     MAX_TRAVEL_MINUTES_PER_DAY, daily_travel_minutes, travel_load_problems,
 )
 from dataclasses import dataclass, replace
@@ -90,8 +90,8 @@ from datetime import date, timedelta
 from typing import Callable, Mapping, Protocol, Sequence, runtime_checkable
 
 from Agent.core.contracts import ErrorCode, utc_now
-from Agent.domain.planning import PlanningDraft, validate_heritage_id
-from Agent.domain.travel_planning import (
+from Agent.domain.planning_draft.planning import PlanningDraft, validate_heritage_id
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     CapabilityState,
     HeritageLocationReader,
@@ -519,7 +519,7 @@ class DeterministicItineraryPlanner:
         # 生产有模型时由模型决定分日；旧算法仅供未装配模型的直接调用。
         model_days = None
         if day_planner is not None:
-            from Agent.domain.model_day_plan import arrange_model_days
+            from Agent.domain.itinerary.model_day_plan import arrange_model_days
             model_days, ordered, daily_stops, legs, return_leg, model_pending = await arrange_model_days(
                 day_planner, draft=draft, origin=origin, ordered=ordered, legs=legs,
                 facts=facts, day_count=travel_days, mode=estimate_mode,

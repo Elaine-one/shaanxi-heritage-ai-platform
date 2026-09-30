@@ -40,7 +40,7 @@ from Agent.core.contracts import (
 )
 from Agent.context.v1_context import PriorityContextAssembler
 from Agent.domain import InMemoryPlanRepository
-from Agent.domain.plan import PlanRevision
+from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import (
     HarnessRuntimeError,
     InMemoryHeritageHarness,

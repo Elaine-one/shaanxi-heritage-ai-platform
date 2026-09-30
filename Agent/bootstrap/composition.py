@@ -72,7 +72,7 @@ from Agent.infrastructure.llm import (
 )
 from Agent.infrastructure.travel.location_arbiter import ModelLocationArbiter
 from Agent.context.planning_aware import PlanningAwareContextAssembler
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     compute_readiness,
     render_no_draft_guidance,
     render_planning_guidance,
@@ -114,8 +114,8 @@ def _planning_guidance_provider(planning_store, plan_store=None):
             label = "当前候选行程"
         if not revision_id:
             return guidance
-        from Agent.domain.travel_planning import candidate_from_payload
-        from Agent.domain.itinerary_quality import transport_quality_blockers
+        from Agent.domain.itinerary.travel_planning import candidate_from_payload
+        from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
 
         revision = plan_store.get_revision(revision_id, actor_user_id)
         itinerary = candidate_from_payload(revision.payload)

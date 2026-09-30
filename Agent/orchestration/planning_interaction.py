@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable
 
-from Agent.domain.planning import TravelPlanningCoordinator, resolve_field_answer
+from Agent.domain.planning_draft.planning import TravelPlanningCoordinator, resolve_field_answer
 from Agent.domain.planning_draft.heritage_selection import selection_entries
 
 __all__ = ["build_interaction_answer_sink"]

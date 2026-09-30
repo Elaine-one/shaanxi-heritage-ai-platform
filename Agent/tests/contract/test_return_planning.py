@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from Agent.core.contracts import RevisionStatus
-from Agent.domain.planning import PlanningDraftStatus
-from Agent.domain.candidate_gates import adjudicate_accept, adjudicate_finalize
-from Agent.domain.itinerary_quality import require_transport_complete
-from Agent.domain.return_planning import attach_return, query_return_leg, needs_return_day
-from Agent.domain.travel_planning import (
+from Agent.domain.planning_draft.planning import PlanningDraftStatus
+from Agent.domain.candidates.candidate_gates import adjudicate_accept, adjudicate_finalize
+from Agent.domain.itinerary.itinerary_quality import require_transport_complete
+from Agent.domain.itinerary.return_planning import attach_return, query_return_leg, needs_return_day
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary, LocationRef, LocationPrecision, ItineraryDay,
     ItineraryActivity, ItineraryLeg, InformationStatus,
     CapabilityStatus, CapabilityState, RouteSummary, ReturnJourney,
@@ -67,7 +67,7 @@ def test_return_same_day_is_an_ordered_item_and_renders_from_items():
     assert result.days[0].items[-1].start_time is None
     assert result.legs == value.legs and len(result.all_legs) == 2
     assert candidate_from_payload(candidate_to_payload(result)) == result
-    from Agent.domain.travel_planning import ItineraryRevision
+    from Agent.domain.itinerary.travel_planning import ItineraryRevision
     content = HtmlReportRenderer().render(ItineraryRevision(
         revision_id="rev", itinerary_id=result.itinerary_id, itinerary=result,
         status=RevisionStatus.COMMITTED,

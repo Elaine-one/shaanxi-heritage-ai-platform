@@ -29,7 +29,7 @@ import httpx
 from fastapi import Request
 
 from Agent.core.contracts import ErrorCode, HarnessRuntimeError
-from Agent.domain.planning import UserFavoriteEntry
+from Agent.domain.planning_draft.planning import UserFavoriteEntry
 
 __all__ = [
     "UserFavoritesProvider",

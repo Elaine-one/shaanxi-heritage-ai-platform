@@ -10,8 +10,8 @@ from datetime import date
 
 import pytest
 
-from Agent.domain.planning import FieldSpecError, TravelPlanningCoordinator
-from Agent.domain.planning_proposal import (
+from Agent.domain.planning_draft.planning import FieldSpecError, TravelPlanningCoordinator
+from Agent.domain.planning_draft.planning_proposal import (
     MAX_PROPOSAL_TEXT_LENGTH,
     PlanningUpdateProposal,
     parse_update_proposals,
@@ -164,7 +164,7 @@ class TestSafetySemantics:
             draft_id="draft-1", thread_id=_THREAD, actor_user_id="u1",
             favorites=(), selected_ids=[], today=date(2026, 9, 16),
         )
-        from Agent.domain.planning import apply_field_updates
+        from Agent.domain.planning_draft.planning import apply_field_updates
         filled = apply_field_updates(draft, [
             {"field": "departure_location", "value": "宝鸡", "source": "user_input"},
         ])

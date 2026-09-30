@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from Agent.core.contracts import RevisionStatus
-from Agent.domain.candidate_gates import adjudicate_accept, adjudicate_finalize
-from Agent.domain.planning import PlanningDraftStatus
-from Agent.domain.travel_planning import (
+from Agent.domain.candidates.candidate_gates import adjudicate_accept, adjudicate_finalize
+from Agent.domain.planning_draft.planning import PlanningDraftStatus
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary, InformationStatus, ItineraryDay, ItineraryLeg,
     ItineraryActivity, LocationRef, LocationPrecision, candidate_to_payload,
 )
-from Agent.domain.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
 from Agent.runtime import HarnessRuntimeError
 
 

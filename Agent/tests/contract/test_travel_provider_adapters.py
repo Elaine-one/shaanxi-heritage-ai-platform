@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     InformationStatus,
     LocationPrecision,

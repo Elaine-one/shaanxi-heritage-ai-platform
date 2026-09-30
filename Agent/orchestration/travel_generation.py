@@ -34,16 +34,16 @@ from dataclasses import replace
 from typing import Any, Callable
 
 from Agent.core.contracts import ErrorCode, new_plan_id
-from Agent.domain.plan import PlanRevision, RevisionStatus
-from Agent.domain.planning import (
+from Agent.domain.plan_artifacts.plan import PlanRevision, RevisionStatus
+from Agent.domain.planning_draft.planning import (
     START_ENTRY_STATUSES,
     PlanningDraftStatus,
     compute_readiness,
 )
-from Agent.domain.location_disambiguation import (
+from Agent.domain.itinerary.location_disambiguation import (
     disambiguate_candidates,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     CandidateItinerary,
     ItineraryPendingItem,
@@ -53,8 +53,8 @@ from Agent.domain.travel_planning import (
     candidate_to_payload,
 )
 from Agent.runtime import HarnessRuntimeError
-from Agent.domain.itinerary_quality import transport_quality_blockers
-from Agent.domain.route_focus import validate_focus_ids
+from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.route_focus import validate_focus_ids
 
 __all__ = ["TravelGenerationRunner"]
 

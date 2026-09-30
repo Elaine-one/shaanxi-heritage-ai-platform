@@ -4,10 +4,10 @@ from dataclasses import replace
 
 import pytest
 
-from Agent.domain.day_allocation import DayAllocationPolicy, allocate_by_workload
-from Agent.domain.itinerary_quality import require_transport_complete
-from Agent.domain.return_planning import attach_return
-from Agent.domain.travel_planning import ItineraryDay
+from Agent.domain.itinerary.day_allocation import DayAllocationPolicy, allocate_by_workload
+from Agent.domain.itinerary.itinerary_quality import require_transport_complete
+from Agent.domain.itinerary.return_planning import attach_return
+from Agent.domain.itinerary.travel_planning import ItineraryDay
 from Agent.runtime import HarnessRuntimeError
 from test_return_planning import base, return_leg
 
@@ -55,7 +55,7 @@ def test_flexible_days_do_not_require_extra_projects_or_fake_time_blocks():
 def test_flexible_days_do_not_hide_missing_return():
     value = replace(base(), days=(base().days[0], ItineraryDay(day_index=2)), round_trip_required=True)
     require_transport_complete(value)
-    from Agent.domain.itinerary_quality import transport_quality_blockers
+    from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
     assert "往返交通尚待查询与关联" in transport_quality_blockers(value)
 
 

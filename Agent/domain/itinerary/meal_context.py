@@ -1,6 +1,6 @@
 """从计划时间轴确定用餐检索锚点；不推断用户实时位置。"""
 
-from Agent.domain.travel_planning import LocationPrecision
+from Agent.domain.itinerary.travel_planning import LocationPrecision
 
 
 def meal_search_center(blocks, stops, meal_index):

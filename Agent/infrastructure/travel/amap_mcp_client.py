@@ -35,7 +35,7 @@ from contextlib import AsyncExitStack
 from typing import Any, Mapping
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     provider_unavailable_error,
     validate_unavailable_capability,
 )

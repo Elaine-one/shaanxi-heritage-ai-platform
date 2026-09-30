@@ -29,19 +29,19 @@ from Agent.core.contracts import (
     new_draft_id,
     validate_id,
 )
-from Agent.domain.candidate_audit import CandidateAuditRecord
-from Agent.domain.candidate_gates import open_items
-from Agent.domain.planning import (
+from Agent.domain.candidates.candidate_audit import CandidateAuditRecord
+from Agent.domain.candidates.candidate_gates import open_items
+from Agent.domain.planning_draft.planning import (
     CANDIDATE_PHASE_STATUSES,
     FieldSpecError as PlanningFieldSpecError,
     PlanningDraftStatus,
     START_ENTRY_STATUSES,
     TravelPlanningCoordinator,
 )
-from Agent.domain.planning_proposal import parse_update_proposals
-from Agent.domain.travel_planning import candidate_from_payload
+from Agent.domain.planning_draft.planning_proposal import parse_update_proposals
+from Agent.domain.itinerary.travel_planning import candidate_from_payload
 from Agent.api_v1.favorites import load_user_favorites
-from Agent.domain.planning import rebuild_preference_snapshot
+from Agent.domain.planning_draft.planning import rebuild_preference_snapshot
 from Agent.runtime import HarnessRuntimeError, StartGenerationCommand
 
 from .deps import CanonicalDeps
@@ -553,7 +553,7 @@ def _narration_payload(narration):
 
 
 def _candidate_payload(draft, plan, revision, itinerary, *, artifact=None):
-    from Agent.domain.itinerary_quality import transport_quality_blockers
+    from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
     findings = list(transport_quality_blockers(itinerary))
     return PlanningCandidateResponse(
         findings=findings,
@@ -779,8 +779,8 @@ async def accept_planning_candidate(
 async def preview_planning_report(draft_id: str, expected_version: int = Query(ge=1),
                                   revision_id: str = Query(), actor: str = Depends(require_actor),
                                   deps: CanonicalDeps = Depends(_deps)):
-    from Agent.domain.report_workflow import require_report_snapshot
-    from Agent.domain.travel_planning import ItineraryRevision
+    from Agent.domain.plan_artifacts.report_workflow import require_report_snapshot
+    from Agent.domain.itinerary.travel_planning import ItineraryRevision
     from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
     validate_id("draft_id", draft_id)
     validate_id("revision_id", revision_id)

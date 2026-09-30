@@ -23,7 +23,7 @@ import asyncio
 
 import pytest
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     HeritageQuerySpec,
     LocationPrecision,
 )

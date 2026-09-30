@@ -1,6 +1,6 @@
 """Pure transformations shared by the owner-scoped working-draft tools."""
 
-from Agent.domain.travel_planning import ItineraryDay, LocationRef, LocationSource
+from Agent.domain.itinerary.travel_planning import ItineraryDay, LocationRef, LocationSource
 
 
 _ROUTELESS_KINDS = frozenset({"transport"})

@@ -60,7 +60,7 @@ from typing import Mapping
 
 from dotenv import dotenv_values
 
-from Agent.domain.travel_planner_engine import DeterministicItineraryPlanner
+from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
 from Agent.infrastructure.travel.amap_adapter import (
     AmapGeocodingAdapter,
     AmapRouteAdapter,

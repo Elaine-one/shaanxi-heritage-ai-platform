@@ -14,13 +14,13 @@ import asyncio
 import pytest
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     FavoritePreference,
     PlanningDraft,
     PlanningDraftStatus,
     PlanningRequirements,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     CapabilityStatus,
     HeritageProjectLocation,
@@ -35,7 +35,7 @@ from Agent.domain.travel_planning import (
     TransitSnapshot,
     candidate_to_payload,
 )
-from Agent.domain.travel_planner_engine import (
+from Agent.domain.itinerary.travel_planner_engine import (
     MAX_STOPS_PER_DAY,
     MAX_TRAVEL_MINUTES_PER_DAY,
     DeterministicItineraryPlanner,
@@ -480,7 +480,7 @@ class TestLegsAndWeather:
         )
 
     def test_weather_windows_attached_when_available(self):
-        from Agent.domain.travel_planning import WeatherSnapshot, WeatherWindow
+        from Agent.domain.itinerary.travel_planning import WeatherSnapshot, WeatherWindow
 
         class _Weather:
             async def get_weather_window(self, location, date_start, date_end):
@@ -511,7 +511,7 @@ class TestLegsAndWeather:
         )
 
     def test_no_plan_date_means_no_weather_query(self):
-        from Agent.domain.travel_planning import WeatherSnapshot
+        from Agent.domain.itinerary.travel_planning import WeatherSnapshot
 
         class _Weather:
             def __init__(self):
@@ -554,7 +554,7 @@ class TestDestinationWeather:
                     and len(self.calls) == self._fail_on_call:
                 # 模拟 provider 下游异常（引擎须将其归一为待确认项）。
                 raise RuntimeError("weather downstream failure")
-            from Agent.domain.travel_planning import WeatherSnapshot, WeatherWindow
+            from Agent.domain.itinerary.travel_planning import WeatherSnapshot, WeatherWindow
 
             return WeatherSnapshot(
                 capability=CapabilityStatus(
@@ -589,7 +589,7 @@ class TestDestinationWeather:
         ``_weather_windows`` 的 daily 输入形态构造——被测对象是
         逐日查询与归属，不是分配器。）
         """
-        from Agent.domain.travel_planning import ItineraryStop
+        from Agent.domain.itinerary.travel_planning import ItineraryStop
 
         def _stop(name: str, city: str) -> ItineraryStop:
             lon, lat, region = CITY[city]
@@ -624,7 +624,7 @@ class TestDestinationWeather:
 
     def test_one_day_failure_records_pending_keeps_other_days(self):
         """某日查询失败：该日无窗口 + weather_unavailable 待确认；其余日保留。"""
-        from Agent.domain.travel_planning import ItineraryStop
+        from Agent.domain.itinerary.travel_planning import ItineraryStop
 
         def _stop(name: str, city: str) -> ItineraryStop:
             lon, lat, region = CITY[city]
@@ -1148,7 +1148,7 @@ class TestMealPoiWiring:
 
     def test_meal_anchor_does_not_fallback_when_arrival_identity_missing(self):
         from dataclasses import replace
-        from Agent.domain.meal_context import meal_search_center
+        from Agent.domain.itinerary.meal_context import meal_search_center
         candidate = _meal_fixture(poi=None)
         day = candidate.days[0]
         index = next(i for i, block in enumerate(day.blocks) if block.kind == "meal")
@@ -1158,7 +1158,7 @@ class TestMealPoiWiring:
 
     def test_meal_anchor_rejects_regional_coordinate_without_other_stop_fallback(self):
         from dataclasses import replace
-        from Agent.domain.meal_context import meal_search_center
+        from Agent.domain.itinerary.meal_context import meal_search_center
         day = _meal_fixture(poi=None).days[0]
         index = next(i for i, block in enumerate(day.blocks) if block.kind == "meal")
         stops = tuple(replace(stop, location=replace(
@@ -1275,7 +1275,7 @@ class TestMealPoiWiring:
         同坐标下换词即消失 ⇒ 这是**分类目下酒店餐饮权重高**的问题，不是
         圆心选错。日后有人把关键词改回宽泛词，本用例会红。
         """
-        from Agent.domain.travel_planner_engine import _MEAL_POI_KEYWORD
+        from Agent.domain.itinerary.travel_planner_engine import _MEAL_POI_KEYWORD
         assert _MEAL_POI_KEYWORD == "地方菜"
         # 明确排除实测过会引酒店的两个宽泛词。
         assert _MEAL_POI_KEYWORD not in {"餐厅", "中餐", "美食", "快餐"}
@@ -1289,7 +1289,7 @@ class TestMealPoiWiring:
         这是本批**不改数据模型**的关键证据：``label`` 是 v4 起就有的
         payload 键，故新增内容不需要升版、不需要迁移。
         """
-        from Agent.domain.travel_planning import candidate_from_payload
+        from Agent.domain.itinerary.travel_planning import candidate_from_payload
         candidate = _meal_fixture(_poi_provider("德发长饺子"))
         restored = candidate_from_payload(candidate_to_payload(candidate))
         assert any(

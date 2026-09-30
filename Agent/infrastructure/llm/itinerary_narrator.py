@@ -23,16 +23,16 @@ import json
 import logging
 import re
 from typing import Callable, Sequence
-from Agent.domain.planning import PlanningRequirements
+from Agent.domain.planning_draft.planning import PlanningRequirements
 from Agent.prompts.travel_report_v1 import REPORT_SYSTEM, build_report_prompt
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     ItineraryNarration,
     NarrationDayNote,
     NarrationStopNote,
 )
-from Agent.domain.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
 
 __all__ = ["ModelItineraryNarrator"]
 

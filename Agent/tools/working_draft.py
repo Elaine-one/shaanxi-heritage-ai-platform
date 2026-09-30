@@ -4,13 +4,13 @@ from dataclasses import replace
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor, utc_now
-from Agent.domain.plan import PlanRevision
-from Agent.domain.planning import PlanningDraft, PlanningDraftStatus
-from Agent.domain.working_draft import (
+from Agent.domain.plan_artifacts.plan import PlanRevision
+from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftStatus
+from Agent.domain.itinerary.working_draft import (
     adjacent_route_pairs, day_position, ensure_day,
     filter_stale_route_facts, insertion_position, route_name, text_location,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary, CapabilityState, InformationStatus, ItineraryActivity,
     ItineraryDay, ItineraryLeg, LocationPrecision, LocationRef, LocationSource,
     candidate_from_payload, candidate_to_payload, validate_transport_mode,

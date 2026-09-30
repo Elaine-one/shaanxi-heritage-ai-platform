@@ -48,14 +48,14 @@ from Agent.core.contracts import (
     new_thread_id,
     utc_now,
 )
-from Agent.domain.plan import PlanRevision
-from Agent.domain.planning import (
+from Agent.domain.plan_artifacts.plan import PlanRevision
+from Agent.domain.planning_draft.planning import (
     FavoritePreference,
     PlanningDraft,
     PlanningDraftStatus,
     PlanningRequirements,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     InformationStatus,
     ItineraryDay,
@@ -645,7 +645,7 @@ class TestWeatherAttributionPersisted:
         assert isinstance(stored, str)
         assert '"source": "heritage_db"' in stored or \
             '"source":"heritage_db"' in stored
-        from Agent.domain.travel_planning import candidate_from_payload
+        from Agent.domain.itinerary.travel_planning import candidate_from_payload
 
         itinerary = candidate_from_payload(json.loads(stored))
         stop = itinerary.days[0].stops[0]

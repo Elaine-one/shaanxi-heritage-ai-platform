@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     REPORT_FORMATS,
     PREFERENCE_PRIORITIES,
     PENDING_ITEM_KINDS,
@@ -364,7 +364,7 @@ class TestTransportMode:
         ``undecided``（还没想好）是草稿域收集期取值，不是行程段交通方式，
         不属于 ``KNOWN_TRANSPORT_MODES``。
         """
-        from Agent.domain.planning import FIELD_LABELS  # noqa: F401  (词表 owner 存在性)
+        from Agent.domain.planning_draft.planning import FIELD_LABELS  # noqa: F401  (词表 owner 存在性)
         assert {"self_driving", "public_transport", "charter"} <= {
             "self_driving", "public_transport", "charter", "undecided",
         }
@@ -1338,7 +1338,8 @@ _FORBIDDEN_IMPORT_ROOTS = frozenset(
 def _domain_import_roots() -> dict[str, set[str]]:
     """AST 提取 domain 目录每个模块的 import 顶层名（不做文本误报扫描）。"""
     result: dict[str, set[str]] = {}
-    for path in sorted(_DOMAIN_DIR.glob("*.py")):
+    # 分族后必须递归扫描：只 glob 顶层会让子包文件漏检（fail-open）。
+    for path in sorted(_DOMAIN_DIR.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         roots: set[str] = set()
         for node in ast.walk(tree):
@@ -1346,7 +1347,7 @@ def _domain_import_roots() -> dict[str, set[str]]:
                 roots.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 roots.add(node.module.split(".")[0])
-        result[path.name] = roots
+        result[path.relative_to(_DOMAIN_DIR).as_posix()] = roots
     return result
 
 
@@ -1365,14 +1366,16 @@ class TestTravelPlanningDependencyDirection:
 
     def test_domain_source_no_env_access(self):
         """文本级守卫：os.environ/os.getenv 从不出现在领域层源码。"""
-        for path in sorted(_DOMAIN_DIR.glob("*.py")):
+        for path in sorted(_DOMAIN_DIR.rglob("*.py")):
             source = path.read_text(encoding="utf-8")
             for token in ("os.environ", "os.getenv", "environ[", "getenv("):
                 assert token not in source, f"{path.name} 疑似读取环境变量: {token}"
 
     def test_travel_planning_module_declares_boundary(self):
         """新契约模块自身：零 HTTP SDK / 厂商 SDK 文本 import（含规避写法）。"""
-        source = (_DOMAIN_DIR / "travel_planning.py").read_text(encoding="utf-8")
+        source = (_DOMAIN_DIR / "itinerary" / "travel_planning.py").read_text(
+            encoding="utf-8"
+        )
         for token in (
             "import httpx", "import requests", "import aiohttp", "import urllib",
             "import socket", "import amap", "import boto", "import google",

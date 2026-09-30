@@ -13,13 +13,13 @@ from Agent.tools.research_records import (
 from Agent.tools.working_itinerary import build_edit_activity_tool
 from Agent.api_v1.planning_routes import _candidate_payload
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
-from Agent.domain.plan import InMemoryPlanRepository, PlanRevision
-from Agent.domain.travel_planning import (
+from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository, PlanRevision
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary, InformationStatus, ItineraryDay, ItineraryStop,
     ItineraryNarration, LocationPrecision, LocationRef, LocationSource, candidate_from_payload,
     candidate_to_payload, items_from_stops_and_blocks,
 )
-from Agent.domain.travel_planning import ItineraryActivity, ItineraryRevision
+from Agent.domain.itinerary.travel_planning import ItineraryActivity, ItineraryRevision
 from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
 from Agent.runtime.tools import AsyncTool, ToolCallRequest, ToolExecutor
 from Agent.runtime.errors import HarnessRuntimeError
@@ -164,7 +164,7 @@ async def test_local_day_activity_edit_cas_preserves_other_day_and_heritage_stop
     assert updated.days[1] == candidate_from_payload(original.payload).days[1]
     assert updated.narration is None
     with pytest.raises(HarnessRuntimeError):
-        from Agent.domain.report_workflow import require_prepared_report
+        from Agent.domain.plan_artifacts.report_workflow import require_prepared_report
         require_prepared_report(updated)
     assert composition.persistence.plan_store.get_revision(original.revision_id, ACTOR).status is RevisionStatus.DISCARDED
     with pytest.raises(HarnessRuntimeError) as err:
@@ -183,7 +183,7 @@ def test_snapshot_projection_exposes_general_activities():
     itinerary = replace(itinerary, days=(itinerary.days[0],
                                          replace(itinerary.days[1], items=(tea,))))
     payload = candidate_to_payload(itinerary)
-    from Agent.domain.plan import PlanRevision
+    from Agent.domain.plan_artifacts.plan import PlanRevision
     candidate = candidate_from_payload(payload)
     candidate_plan = composition.persistence.plan_store.create_plan(str(uuid4()), THREAD, ACTOR)
     revision = PlanRevision(revision_id=str(uuid4()), plan_id=candidate_plan.plan_id,

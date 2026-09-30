@@ -4,7 +4,7 @@ from math import isfinite
 
 from Agent.core.contracts import ErrorCode
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.domain.travel_planning import InformationStatus
+from Agent.domain.itinerary.travel_planning import InformationStatus
 
 
 def _name(item):

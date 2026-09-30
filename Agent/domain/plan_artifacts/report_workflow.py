@@ -2,10 +2,10 @@
 from dataclasses import replace
 
 from Agent.core.contracts import ErrorCode, RevisionStatus, new_revision_id, utc_now
-from Agent.domain.plan import PlanRevision
-from Agent.domain.planning import PlanningDraft, PlanningDraftStatus
-from Agent.domain.travel_planning import candidate_from_payload, candidate_to_payload
-from Agent.domain.itinerary_quality import require_transport_complete
+from Agent.domain.plan_artifacts.plan import PlanRevision
+from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftStatus
+from Agent.domain.itinerary.travel_planning import candidate_from_payload, candidate_to_payload
+from Agent.domain.itinerary.itinerary_quality import require_transport_complete
 from Agent.core.contracts import HarnessRuntimeError
 
 

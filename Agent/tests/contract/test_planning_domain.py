@@ -19,7 +19,7 @@ import pathlib
 import pytest
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     DRAFT_PANEL_NAME,
     FIELD_ANSWER_FIELDS,
     FIELD_CHOICE_OPTIONS,

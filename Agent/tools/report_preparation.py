@@ -1,7 +1,7 @@
 """当前聊天 Run 内制作攻略；研究在事务外，发布时重新校验版本。"""
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.domain.planning import PlanningDraftStatus
-from Agent.domain.report_workflow import require_report_snapshot
+from Agent.domain.planning_draft.planning import PlanningDraftStatus
+from Agent.domain.plan_artifacts.report_workflow import require_report_snapshot
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 

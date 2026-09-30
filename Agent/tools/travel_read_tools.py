@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from enum import Enum
 
 from Agent.core.contracts import ToolDescriptor, utc_now
-from Agent.domain.travel_planning import provider_unavailable_error
+from Agent.domain.itinerary.travel_planning import provider_unavailable_error
 from Agent.runtime.tools import AsyncTool
 from Agent.tools.heritage_tools import HeritageReadTools
 

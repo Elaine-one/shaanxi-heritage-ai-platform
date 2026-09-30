@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from Agent.tools.travel_read_tools import build_travel_read_tools
-from Agent.domain.travel_planning import LocationRef
+from Agent.domain.itinerary.travel_planning import LocationRef
 
 
 def bundle():

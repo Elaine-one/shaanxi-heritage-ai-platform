@@ -18,7 +18,7 @@ env 键/Provider/授权面）。边界：
 
 from __future__ import annotations
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     InformationStatus,
     LocationRef,

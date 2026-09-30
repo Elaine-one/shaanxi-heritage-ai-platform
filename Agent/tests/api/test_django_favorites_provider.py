@@ -36,7 +36,7 @@ from Agent.api_v1.favorites import (
 from Agent.context.planning_aware import PlanningAwareContextAssembler
 from Agent.core.contracts import ContextRequest, ContextSource, ErrorCode
 from Agent.core.contracts.context import AssemblyBudget, ContextOutput
-from Agent.domain.planning import UserFavoriteEntry, rebuild_preference_snapshot
+from Agent.domain.planning_draft.planning import UserFavoriteEntry, rebuild_preference_snapshot
 from Agent.runtime import HarnessRuntimeError
 
 FAVORITES_URL = "http://django.test/api/agent-auth/favorites/"

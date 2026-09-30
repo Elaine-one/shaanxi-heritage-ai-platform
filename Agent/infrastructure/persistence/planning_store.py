@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 
 from Agent.core.contracts import ErrorCode, utc_now
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     FavoritePreference,
     PlanningDraft,
     PlanningDraftStatus,

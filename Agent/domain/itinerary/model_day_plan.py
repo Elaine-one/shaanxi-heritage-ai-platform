@@ -2,9 +2,9 @@
 from dataclasses import dataclass
 import re
 
-from Agent.domain.return_planning import query_return_leg
-from Agent.domain.travel_load import daily_travel_minutes, MAX_TRAVEL_MINUTES_PER_DAY
-from Agent.domain.travel_planning import ItineraryPendingItem
+from Agent.domain.itinerary.return_planning import query_return_leg
+from Agent.domain.itinerary.travel_load import daily_travel_minutes, MAX_TRAVEL_MINUTES_PER_DAY
+from Agent.domain.itinerary.travel_planning import ItineraryPendingItem
 from Agent.core.contracts import ErrorCode
 from Agent.core.contracts import HarnessRuntimeError
 

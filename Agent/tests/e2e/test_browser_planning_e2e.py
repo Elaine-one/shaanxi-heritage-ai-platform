@@ -483,7 +483,7 @@ def test_report_csp_allows_own_script_and_blocks_injected(e2e_env):
 
     from Agent.api_v1.routes import _report_csp
     from Agent.core.contracts import RevisionStatus
-    from Agent.domain.travel_planning import (
+    from Agent.domain.itinerary.travel_planning import (
         CandidateItinerary,
         HeritageProjectProfile,
         InformationStatus,
@@ -608,7 +608,7 @@ def test_report_download_is_the_report_not_the_current_view(e2e_env):
     import re
 
     from Agent.core.contracts import RevisionStatus
-    from Agent.domain.travel_planning import (
+    from Agent.domain.itinerary.travel_planning import (
         CandidateItinerary,
         HeritageProjectProfile,
         ItineraryDay,

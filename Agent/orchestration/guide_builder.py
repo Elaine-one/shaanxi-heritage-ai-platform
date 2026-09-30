@@ -1,7 +1,7 @@
 """攻略构建阶段：复用受控模型/工具循环，不拥有 Run 或保存事务。"""
 from Agent.core.contracts import EventType, ToolDescriptor, utc_now
 from Agent.infrastructure.llm.itinerary_narrator import ModelItineraryNarrator
-from Agent.domain.travel_planning import provider_unavailable_error
+from Agent.domain.itinerary.travel_planning import provider_unavailable_error
 from Agent.runtime.tools import AsyncTool
 from Agent.runtime.loop.controlled_model_stage import complete_model_stage
 from Agent.tools.travel_read_tools import build_travel_read_tools

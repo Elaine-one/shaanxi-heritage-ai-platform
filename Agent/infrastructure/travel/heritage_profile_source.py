@@ -27,7 +27,7 @@ import asyncio
 import json
 from typing import Callable, Mapping, Sequence
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     HeritageProjectProfile,
     validate_media_path,
 )

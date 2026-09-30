@@ -2,7 +2,7 @@
 import json
 
 from Agent.runtime.loop.controlled_model_stage import complete_model_stage
-from Agent.domain.model_day_plan import parse_day_plan
+from Agent.domain.itinerary.model_day_plan import parse_day_plan
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import HarnessRuntimeError
 

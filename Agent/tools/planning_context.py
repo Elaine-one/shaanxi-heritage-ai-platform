@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from Agent.core.contracts import ErrorCode, HarnessRuntimeError
-from Agent.domain.planning import UserFavoriteEntry
+from Agent.domain.planning_draft.planning import UserFavoriteEntry
 
 __all__ = ["execution_favorites"]
 

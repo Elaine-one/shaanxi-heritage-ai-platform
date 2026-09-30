@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from Agent.runtime.planning_model import PlanningStateModel
 from Agent.core.contracts import ContextOutput
-from Agent.domain.travel_planning import ItineraryDay, WeatherWindow, InformationStatus
+from Agent.domain.itinerary.travel_planning import ItineraryDay, WeatherWindow, InformationStatus
 from Agent.infrastructure.llm.itinerary_narrator import ModelItineraryNarrator
 from Agent.runtime.model import ModelRequest, ModelResponse
 from Agent.tests.contract.test_return_planning import base
@@ -49,6 +49,6 @@ def test_forecast_and_flexible_day_reach_guide_with_useful_advice():
 
 
 def test_draft_instructions_are_state_specific_and_shorter():
-    from Agent.domain.planning import _GUIDANCE_RULES
+    from Agent.domain.planning_draft.planning import _GUIDANCE_RULES
     assert len(_GUIDANCE_RULES) < 1300
     assert "不按天数凑项目" in _GUIDANCE_RULES

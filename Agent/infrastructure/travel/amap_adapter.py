@@ -25,7 +25,7 @@ from typing import Sequence
 import httpx
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     CapabilityStatus,
     InformationStatus,

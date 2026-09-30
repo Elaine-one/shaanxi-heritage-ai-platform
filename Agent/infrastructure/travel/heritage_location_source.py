@@ -20,8 +20,8 @@ import asyncio
 from typing import Callable, Mapping, Sequence
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.planning import validate_heritage_id
-from Agent.domain.travel_planning import (
+from Agent.domain.planning_draft.planning import validate_heritage_id
+from Agent.domain.itinerary.travel_planning import (
     HeritageProjectLocation,
     LocationPrecision,
 )

@@ -30,7 +30,7 @@ from Agent.core.contracts import (
     new_thread_id,
     utc_now,
 )
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     FavoritePreference,
     PlanningDraft,
     PlanningDraftStatus,

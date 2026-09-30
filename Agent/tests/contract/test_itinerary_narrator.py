@@ -16,9 +16,9 @@
 
 import asyncio
 import json
-from Agent.domain.planning import PlanningRequirements
+from Agent.domain.planning_draft.planning import PlanningRequirements
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     InformationStatus,
     ItineraryDay,
     ItineraryActivity,
@@ -28,7 +28,7 @@ from Agent.domain.travel_planning import (
     LocationSource,
 )
 from Agent.infrastructure.llm.itinerary_narrator import ModelItineraryNarrator
-from Agent.domain.travel_planning import CandidateItinerary
+from Agent.domain.itinerary.travel_planning import CandidateItinerary
 
 
 def _stop(heritage_id="heritage-1", name="安塞腰鼓"):

@@ -30,8 +30,8 @@ from Agent.core.contracts import (
     new_thread_id,
     utc_now,
 )
-from Agent.domain.plan import PlanRevision
-from Agent.domain.travel_planning import (
+from Agent.domain.plan_artifacts.plan import PlanRevision
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     InformationStatus,
     ItineraryDay,

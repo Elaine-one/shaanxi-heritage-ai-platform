@@ -33,7 +33,7 @@ from Agent.tools.agent_tools import (
     build_update_draft_tool,
 )
 from Agent.core.contracts import ErrorCode
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     FIELD_ANSWER_FIELDS,
     FIELD_LABELS,
     TravelPlanningCoordinator,

@@ -47,7 +47,7 @@ import html
 import math
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     InformationStatus,
     ItineraryRevision,
     RenderedReport,
@@ -1003,8 +1003,8 @@ class HtmlReportRenderer:
 
     def render_preview(self, revision: ItineraryRevision) -> RenderedReport:
         """只读候选预览，不改 revision 状态、不创建正式 Artifact。"""
-        from Agent.domain.itinerary_quality import require_transport_complete
-        from Agent.domain.report_workflow import require_prepared_report
+        from Agent.domain.itinerary.itinerary_quality import require_transport_complete
+        from Agent.domain.plan_artifacts.report_workflow import require_prepared_report
         if revision.status not in (RevisionStatus.CANDIDATE, RevisionStatus.APPROVED):
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                 message="仅当前未保存的攻略可以预览")

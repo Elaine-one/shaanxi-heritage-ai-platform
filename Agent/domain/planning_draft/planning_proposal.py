@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     FIELD_LABELS,
     FieldSpecError,
     PlanningDraft,

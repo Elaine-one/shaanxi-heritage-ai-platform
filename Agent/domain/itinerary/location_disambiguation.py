@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from typing import Mapping, Protocol, Sequence, runtime_checkable
 
-from Agent.domain.travel_planning import LocationRef
+from Agent.domain.itinerary.travel_planning import LocationRef
 
 __all__ = [
     "AmbiguityDecision",

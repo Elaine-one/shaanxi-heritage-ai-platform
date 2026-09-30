@@ -17,7 +17,7 @@ import json
 
 import pytest
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     ItineraryNarration,
     LocationPrecision,
     LocationRef,
@@ -331,7 +331,7 @@ class TestSkeletonRendering:
 
     def test_legs_and_weather_and_pending_rendered(self):
         """路线段/天气/待确认项进入骨架（模型如实复述，不粉饰）。"""
-        from Agent.domain.travel_planning import (
+        from Agent.domain.itinerary.travel_planning import (
             InformationStatus,
             ItineraryLeg,
             ItineraryPendingItem,
@@ -365,7 +365,7 @@ class TestSkeletonRendering:
         assert "某段行车时长暂缺" in prompt
 
     def test_leg_without_data_is_explicit(self):
-        from Agent.domain.travel_planning import (
+        from Agent.domain.itinerary.travel_planning import (
             InformationStatus,
             ItineraryLeg,
         )

@@ -34,15 +34,15 @@ import pymysql
 
 from Agent.core.contracts import ErrorCode, RevisionStatus, utc_now, validate_id
 from Agent.core.contracts.protocols import unfreeze_json
-from Agent.domain.artifact import ArtifactStatus
-from Agent.domain.candidate_gates import (
+from Agent.domain.plan_artifacts.artifact import ArtifactStatus
+from Agent.domain.candidates.candidate_gates import (
     FINALIZE_REPORT_METADATA,
     adjudicate_accept,
     adjudicate_discard_target,
     adjudicate_finalize,
     render_finalized_report,
 )
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     CANDIDATE_PHASE_STATUSES,
     PlanningDraftStatus,
 )
@@ -50,7 +50,7 @@ from Agent.infrastructure.rendering.html_report_renderer import (
     HtmlReportRenderer,
 )
 from Agent.runtime import HarnessRuntimeError
-from Agent.domain.report_workflow import (
+from Agent.domain.plan_artifacts.report_workflow import (
     require_report_snapshot, require_prepared_report, report_revision,
 )
 

@@ -585,7 +585,7 @@ class TestResumeAnswerSinkWiring:
         串起来的地方。
         """
         from Agent.orchestration.planning_interaction import build_interaction_answer_sink
-        from Agent.domain.planning import TravelPlanningCoordinator
+        from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
         from test_planning_api import InMemoryPlanningDraftStore
 
         store = InMemoryPlanningDraftStore()

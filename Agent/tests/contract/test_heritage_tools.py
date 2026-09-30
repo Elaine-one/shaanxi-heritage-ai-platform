@@ -32,7 +32,7 @@ from Agent.tools.heritage_tools import (
     build_query_nearby_tool,
 )
 from Agent.core.contracts import ErrorCode
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     HeritageProjectLocation,
     HeritageProjectProfile,
     HeritageQuerySpec,

@@ -30,7 +30,7 @@ import pytest
 from html.parser import HTMLParser
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     HeritageProjectProfile,
     InformationStatus,

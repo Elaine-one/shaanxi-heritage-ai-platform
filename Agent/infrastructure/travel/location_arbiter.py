@@ -19,7 +19,7 @@ import logging
 import re
 from typing import Callable, Mapping, Sequence
 
-from Agent.domain.travel_planning import LocationRef
+from Agent.domain.itinerary.travel_planning import LocationRef
 
 __all__ = ["ModelLocationArbiter"]
 

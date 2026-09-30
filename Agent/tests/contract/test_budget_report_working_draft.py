@@ -8,8 +8,8 @@ import pytest
 from test_working_draft import (
     ACTOR, RUN, THREAD, Composition, DraftStore, ResearchStore, _draft, _executor,
 )
-from Agent.domain.plan import InMemoryPlanRepository
-from Agent.domain.planning import FavoritePreference
+from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+from Agent.domain.planning_draft.planning import FavoritePreference
 from Agent.runtime.tools import ToolCallRequest
 
 

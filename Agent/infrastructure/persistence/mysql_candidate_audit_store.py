@@ -8,7 +8,7 @@ append-only：只提供 INSERT 与按写入序读取，不提供更新/删除（
 
 from __future__ import annotations
 
-from Agent.domain.candidate_audit import CandidateAuditRecord
+from Agent.domain.candidates.candidate_audit import CandidateAuditRecord
 
 from .connection import PersistenceConnectionPool
 

@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from uuid import NAMESPACE_URL, uuid5
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     InformationStatus, ItineraryActivity, ItineraryLeg, ItineraryPendingItem,
     ReturnJourney,
 )

@@ -15,18 +15,18 @@ accept/finalize/discard 的裁决逻辑（草稿状态门、未决项 acknowledg
 from __future__ import annotations
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     CANDIDATE_PHASE_STATUSES,
     PlanningDraftStatus,
     compute_readiness,
 )
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     ItineraryRevision,
     candidate_from_payload,
     provider_unavailable_error,
 )
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.domain.itinerary_quality import require_transport_complete
+from Agent.domain.itinerary.itinerary_quality import require_transport_complete
 
 __all__ = [
     "adjudicate_accept",

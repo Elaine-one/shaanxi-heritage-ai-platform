@@ -69,7 +69,7 @@ import logging
 from typing import Any, Sequence
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     DEFAULT_POI_LIMIT,
     DEFAULT_POI_RADIUS_METERS,
     CapabilityState,

@@ -31,7 +31,7 @@ from datetime import date
 from typing import Any, Callable, Mapping
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, new_draft_id
-from Agent.domain.planning import (
+from Agent.domain.planning_draft.planning import (
     FIELD_ANSWER_FIELDS,
     FIELD_CHOICE_OPTIONS,
     FIELD_LABELS,
@@ -45,7 +45,7 @@ from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model_provider import ASK_USER_TOOL_NAME
 from Agent.runtime.tools import AsyncTool
 from Agent.tools.planning_context import execution_favorites
-from Agent.domain.planning import rebuild_preference_snapshot
+from Agent.domain.planning_draft.planning import rebuild_preference_snapshot
 
 __all__ = [
     "ASK_USER_TOOL_NAME",

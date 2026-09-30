@@ -22,8 +22,8 @@ import pymysql
 
 from Agent.core.contracts import ArtifactStatus, ErrorCode, utc_now, validate_id
 from Agent.core.contracts.protocols import unfreeze_json
-from Agent.domain.artifact import Artifact, ArtifactStateMachine
-from Agent.domain.plan import PlanRevision
+from Agent.domain.plan_artifacts.artifact import Artifact, ArtifactStateMachine
+from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
 
 from .connection import PersistenceConnectionPool

@@ -7,8 +7,8 @@ import pytest
 
 from Agent.tools.working_itinerary import build_working_itinerary_tool
 from Agent.orchestration.travel_generation import TravelGenerationRunner
-from Agent.domain.planning import FavoritePreference, PlanningDraft, PlanningRequirements, PlanningDraftStatus
-from Agent.domain.travel_planning import InformationStatus
+from Agent.domain.planning_draft.planning import FavoritePreference, PlanningDraft, PlanningRequirements, PlanningDraftStatus
+from Agent.domain.itinerary.travel_planning import InformationStatus
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.tools import ToolExecutor
 from Agent.tests.contract.test_travel_generation import (

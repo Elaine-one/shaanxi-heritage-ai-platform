@@ -4,13 +4,13 @@ from dataclasses import replace
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
-from Agent.domain.planning import compute_readiness, planning_missing_labels
-from Agent.domain.travel_planning import (
+from Agent.domain.planning_draft.planning import compute_readiness, planning_missing_labels
+from Agent.domain.itinerary.travel_planning import (
     ItineraryActivity, InformationStatus, candidate_from_payload,
     candidate_to_payload,
 )
-from Agent.domain.plan import PlanRevision
-from Agent.domain.itinerary_quality import transport_quality_blockers
+from Agent.domain.plan_artifacts.plan import PlanRevision
+from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 

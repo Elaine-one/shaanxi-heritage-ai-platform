@@ -32,7 +32,7 @@ from __future__ import annotations
 import asyncio
 from typing import Callable, Mapping, Sequence
 
-from Agent.domain.travel_planning import (
+from Agent.domain.itinerary.travel_planning import (
     HeritageProjectLocation,
     HeritageProjectProfile,
     HeritageQuerySpec,

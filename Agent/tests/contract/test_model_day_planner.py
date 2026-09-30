@@ -5,9 +5,9 @@ import json
 import pytest
 
 from Agent.orchestration.model_day_planner import ModelDayPlanner
-from Agent.domain.model_day_plan import parse_day_plan
-from Agent.domain.itinerary_quality import transport_quality_blockers
-from Agent.domain.travel_planning import candidate_from_payload, candidate_to_payload
+from Agent.domain.itinerary.model_day_plan import parse_day_plan
+from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.travel_planning import candidate_from_payload, candidate_to_payload
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.model_provider import ModelStreamTextDelta, ModelStreamDone
 from test_guide_builder import limits
@@ -188,8 +188,8 @@ def test_runner_injects_model_days_with_parent_scope_before_persisting():
 
 def test_runner_model_failure_preserves_old_candidate_revision():
     from Agent.orchestration.travel_generation import TravelGenerationRunner
-    from Agent.domain.plan import Plan, PlanRevision, RevisionStatus
-    from Agent.domain.planning import PlanningDraftStatus
+    from Agent.domain.plan_artifacts.plan import Plan, PlanRevision, RevisionStatus
+    from Agent.domain.planning_draft.planning import PlanningDraftStatus
     from Agent.core.contracts import new_plan_id
     from test_travel_generation import _make_draft, _resolved_resolution, FakePlanningStore, FakePlanStore, FakeGeocoding
     draft = _make_draft(status=PlanningDraftStatus.CANDIDATE_READY)

@@ -30,8 +30,8 @@ from Agent.core.contracts import (
     validate_id,
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository, PlanRevision
-from Agent.domain.candidate_gates import open_items
-from Agent.domain.travel_planning import candidate_from_payload
+from Agent.domain.candidates.candidate_gates import open_items
+from Agent.domain.itinerary.travel_planning import candidate_from_payload
 from Agent.infrastructure.rendering.html_report_renderer import (
     report_script_csp_source,
 )
