@@ -47,17 +47,17 @@ from Agent.core.contracts import (
     utc_now,
 )
 
-from .errors import HarnessRuntimeError
-from .events import RuntimeEventProjector
-from .model import ModelRequest, RuntimeModel, ToolCallRequest
+from ..errors import HarnessRuntimeError
+from ..events import RuntimeEventProjector
+from ..model import ModelRequest, RuntimeModel, ToolCallRequest
 from .model_history import (
     assistant_entry,
     history_from_state,
     interaction_entry,
     tool_exchange_entry,
 )
-from .tools import ToolExecutor, ToolResult
-from .types import InteractionRequest
+from ..tools import ToolExecutor, ToolResult
+from ..types import InteractionRequest
 
 __all__ = ["LoopGraphState", "LoopRuntimeContext", "execute_graph"]
 

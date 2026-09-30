@@ -8,7 +8,7 @@ import pytest
 from Agent.api_v1.agent_tools import build_start_planning_tool, build_update_draft_tool, build_favorites_tool
 from Agent.api_v1.planning import UserFavoritesSnapshot
 from Agent.api_v1.planning_execution import planning_execution_context
-from Agent.api_v1.planning_model import PlanningStateModel
+from Agent.runtime.planning_model import PlanningStateModel
 from Agent.api_v1.composition import _planning_guidance_provider
 from Agent.core.contracts import ContextOutput
 from Agent.domain.planning import (TravelPlanningCoordinator, UserFavoriteEntry, compute_readiness,

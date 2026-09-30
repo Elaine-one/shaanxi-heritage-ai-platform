@@ -3,7 +3,7 @@
 from math import isfinite
 
 from Agent.core.contracts import ErrorCode
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.domain.travel_planning import InformationStatus
 
 

@@ -115,7 +115,7 @@ from Agent.domain.travel_planning import (
     validate_transport_mode,
     items_from_stops_and_blocks,
 )
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [
     "KnowledgeFillSource",

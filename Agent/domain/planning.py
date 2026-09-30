@@ -38,7 +38,7 @@ from typing import Any, Mapping, Sequence
 
 from Agent.core.contracts import ErrorCode, utc_now
 from Agent.core.contracts.immutable import freeze_immutable_value
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [
     "PlanningDraftStatus",

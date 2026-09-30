@@ -76,7 +76,7 @@ from Agent.core.contracts import (
 )
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
 from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model_history import decode_history_messages
+from Agent.runtime.loop.model_history import decode_history_messages
 from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
 from Agent.runtime.tools import ToolResult
 

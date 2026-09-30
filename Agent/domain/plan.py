@@ -35,7 +35,7 @@ from Agent.core.contracts import (
     validate_id,
 )
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.threads.keyset_cursor import decode_keyset_cursor, encode_keyset_cursor
 
 __all__ = [

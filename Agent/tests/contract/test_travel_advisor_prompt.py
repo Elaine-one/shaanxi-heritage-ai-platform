@@ -3,7 +3,7 @@ import asyncio
 import json
 from dataclasses import replace
 
-from Agent.api_v1.planning_model import PlanningStateModel
+from Agent.runtime.planning_model import PlanningStateModel
 from Agent.core.contracts import ContextOutput
 from Agent.domain.travel_planning import ItineraryDay, WeatherWindow, InformationStatus
 from Agent.infrastructure.llm.itinerary_narrator import ModelItineraryNarrator

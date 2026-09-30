@@ -30,7 +30,7 @@ from Agent.core.contracts import (
     validate_id,
 )
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 from .plan import InMemoryPlanRepository, PlanRevision, RevisionStatus
 

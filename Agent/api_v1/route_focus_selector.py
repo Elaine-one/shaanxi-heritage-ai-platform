@@ -1,7 +1,7 @@
 """模型提出收藏主线，领域校验约束 ID；不写草稿或调用地图。"""
 import json
 
-from Agent.api_v1.controlled_model_stage import complete_model_stage
+from Agent.runtime.loop.controlled_model_stage import complete_model_stage
 from Agent.domain.route_focus import focus_from_payload
 
 

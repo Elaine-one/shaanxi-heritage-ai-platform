@@ -1,7 +1,7 @@
 """分日决策交给模型；交通事实由领域引擎查询，不由文案生成。"""
 import json
 
-from Agent.api_v1.controlled_model_stage import complete_model_stage
+from Agent.runtime.loop.controlled_model_stage import complete_model_stage
 from Agent.domain.model_day_plan import parse_day_plan
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import HarnessRuntimeError

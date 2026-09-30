@@ -30,7 +30,7 @@ from Agent.runtime import (
 )
 
 from _runtime_fakes import FakeModel, make_tool, tool_call
-from Agent.runtime.graph_loop import interaction_from_value
+from Agent.runtime.loop.graph_loop import interaction_from_value
 
 
 def _make_loop(

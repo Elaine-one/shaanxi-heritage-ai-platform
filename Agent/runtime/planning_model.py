@@ -2,7 +2,7 @@
 from dataclasses import replace
 from Agent.core.contracts import ContextOutput, ErrorCode
 from Agent.core.contracts.context import ContextSource
-from Agent.runtime.errors import HarnessRuntimeError
+from .errors import HarnessRuntimeError
 from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
 

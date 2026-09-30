@@ -33,7 +33,7 @@ from .enums import (
     RunStatus,
     ThreadStatus,
 )
-from .errors import HarnessError, http_status_for
+from .errors import HarnessError, HarnessRuntimeError, http_status_for
 from .events import RuntimeEvent, utc_now
 from .identities import (
     ID_PATTERN,
@@ -78,6 +78,7 @@ __all__ = [
     "ArtifactStatus",
     # 错误
     "HarnessError",
+    "HarnessRuntimeError",
     "http_status_for",
     # 事件
     "RuntimeEvent",

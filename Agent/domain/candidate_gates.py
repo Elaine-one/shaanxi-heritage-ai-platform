@@ -25,7 +25,7 @@ from Agent.domain.travel_planning import (
     candidate_from_payload,
     provider_unavailable_error,
 )
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.domain.itinerary_quality import require_transport_complete
 
 __all__ = [

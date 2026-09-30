@@ -149,7 +149,7 @@ def _planning_guidance_provider(planning_store, plan_store=None):
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import PermissionProvider, ToolExecutor
 
-from .planning_model import PlanningStateModel
+from Agent.runtime.planning_model import PlanningStateModel
 from .auth import IdentityProvider
 from .deps import CanonicalDeps
 

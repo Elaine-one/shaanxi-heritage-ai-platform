@@ -31,9 +31,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 
-from .checkpoint import checkpoint_thread_id
-from .errors import HarnessRuntimeError
-from .events import RuntimeEventProjector
+from ..checkpoint import checkpoint_thread_id
+from ..errors import HarnessRuntimeError
+from ..events import RuntimeEventProjector
 from .graph_loop import (
     LoopRuntimeContext,
     build_loop_graph,
@@ -41,9 +41,9 @@ from .graph_loop import (
     interaction_from_value,
     resume_command,
 )
-from .model import RuntimeModel
-from .tools import ToolExecutor
-from .types import InteractionRequest
+from ..model import RuntimeModel
+from ..tools import ToolExecutor
+from ..types import InteractionRequest
 
 __all__ = ["LoopResult", "ControlledLoop"]
 

@@ -2,10 +2,10 @@
 import asyncio
 
 from Agent.core.contracts import ContextOutput, RunStatus
-from Agent.runtime.loop import ControlledLoop
-from Agent.runtime.model_provider import ProviderRuntimeModel
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.tools import ToolExecutor
+from .loop import ControlledLoop
+from ..model_provider import ProviderRuntimeModel
+from ..tool_catalog import StaticToolCatalog
+from ..tools import ToolExecutor
 
 
 class _SilentProjection:

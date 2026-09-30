@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .enums import ErrorCode
 
-__all__ = ["HarnessError", "http_status_for"]
+__all__ = ["HarnessError", "HarnessRuntimeError", "http_status_for"]
 
 
 class HarnessError(BaseModel):
@@ -79,6 +79,53 @@ _HTTP_STATUS_MAP: Final[dict[ErrorCode, int]] = {
     ErrorCode.PLANNING_DRAFT_CONFLICT: 409,
     ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE: 503,
 }
+
+
+class HarnessRuntimeError(RuntimeError):
+    """运行时异常：携带统一的 ``HarnessError`` 数据契约（B01 契约的抛错通道）。
+
+    位于 core 契约层而非 runtime：domain / infrastructure 的领域校验同样需要
+    抛出带稳定 ``code`` 的错误，但不应反向依赖 runtime（依赖倒置）。运行时
+    语义不变——``code`` 仍来自统一 ``ErrorCode``，不引入第二套错误契约。
+    """
+
+    def __init__(self, error: HarnessError) -> None:
+        self.error = error
+        super().__init__(error.message)
+
+    @classmethod
+    def from_error(
+        cls,
+        *,
+        code: ErrorCode,
+        message: str,
+        retryable: bool = False,
+        details: dict[str, Any] | None = None,
+        run_id: str | None = None,
+        correlation_id: str | None = None,
+    ) -> "HarnessRuntimeError":
+        return cls(
+            HarnessError(
+                code=code,
+                message=message,
+                retryable=retryable,
+                details=details,
+                run_id=run_id,
+                correlation_id=correlation_id,
+            )
+        )
+
+    @property
+    def code(self) -> ErrorCode:
+        return self.error.code
+
+    @property
+    def retryable(self) -> bool:
+        return self.error.retryable
+
+    @property
+    def correlation_id(self) -> str | None:
+        return self.error.correlation_id
 
 
 def http_status_for(code: ErrorCode) -> int:

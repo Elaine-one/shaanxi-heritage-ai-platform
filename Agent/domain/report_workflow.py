@@ -6,7 +6,7 @@ from Agent.domain.plan import PlanRevision
 from Agent.domain.planning import PlanningDraft, PlanningDraftStatus
 from Agent.domain.travel_planning import candidate_from_payload, candidate_to_payload
 from Agent.domain.itinerary_quality import require_transport_complete
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 
 def require_report_snapshot(draft, revision, *, expected_version, expected_revision_id):

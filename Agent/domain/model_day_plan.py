@@ -6,7 +6,7 @@ from Agent.domain.return_planning import query_return_leg
 from Agent.domain.travel_load import daily_travel_minutes, MAX_TRAVEL_MINUTES_PER_DAY
 from Agent.domain.travel_planning import ItineraryPendingItem
 from Agent.core.contracts import ErrorCode
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 
 @dataclass(frozen=True)

@@ -69,7 +69,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
 from Agent.domain.planning import PlanningDraft, PlanningRequirements, validate_heritage_id
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [
     "InformationStatus",

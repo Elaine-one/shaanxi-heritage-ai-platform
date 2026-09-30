@@ -25,8 +25,8 @@ from Agent.runtime import (
     ToolExecutor,
 )
 from Agent.runtime.checkpoint import open_sqlite_checkpointer
-from Agent.runtime.graph_loop import _tool_call_from_dict, _tool_result_from_dict
-from Agent.runtime.model_history import history_from_state, tool_exchange_entry
+from Agent.runtime.loop.graph_loop import _tool_call_from_dict, _tool_result_from_dict
+from Agent.runtime.loop.model_history import history_from_state, tool_exchange_entry
 from Agent.runtime.model_provider import ProviderRuntimeModel
 from Agent.runtime.tools import ToolResult
 from _runtime_fakes import FakeModel, make_tool, tool_call
