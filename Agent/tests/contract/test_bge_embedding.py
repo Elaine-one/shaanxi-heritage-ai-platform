@@ -110,11 +110,11 @@ def bge() -> LocalBgeEmbeddingProvider:
 
 def _kb_env(persist_dir, *, model_path=_MODEL_DIR):
     return {
-        "HERITAGE_KB_BACKEND": "chroma",
-        "HERITAGE_KB_PERSIST_DIR": str(persist_dir),
-        "HERITAGE_KB_COLLECTION": "kb_bge_contract",
-        "HERITAGE_KB_EMBEDDING_BACKEND": "local_bge",
-        "HERITAGE_KB_EMBEDDING_MODEL_PATH": str(model_path),
+        "AGENT_KB_BACKEND": "chroma",
+        "AGENT_KB_PERSIST_DIR": str(persist_dir),
+        "AGENT_KB_COLLECTION": "kb_bge_contract",
+        "AGENT_KB_EMBEDDING_BACKEND": "local_bge",
+        "AGENT_KB_EMBEDDING_MODEL_PATH": str(model_path),
     }
 
 
@@ -231,9 +231,9 @@ class TestBgeFactoryWiring:
 
     async def test_three_key_env_with_injected_bge(self, tmp_path, bge):
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "kb_inject",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "kb_inject",
         }
         retriever = build_knowledge_retrieval_from_env(env, embedding_provider=bge)
         assert retriever.production_semantic_embedding is True
@@ -246,7 +246,7 @@ class TestBgeFactoryWiring:
 
     async def test_unknown_embedding_backend_rejected(self, tmp_path):
         env = _kb_env(tmp_path)
-        env["HERITAGE_KB_EMBEDDING_BACKEND"] = "openai_cloud"
+        env["AGENT_KB_EMBEDDING_BACKEND"] = "openai_cloud"
         with pytest.raises(ValueError, match="仅支持 local_bge"):
             build_knowledge_retrieval_from_env(env)
         assert not list(tmp_path.iterdir())  # 零持久化副作用
@@ -260,9 +260,9 @@ class TestBgeFactoryWiring:
 
     async def test_three_key_env_without_provider_still_rejected(self, tmp_path):
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "kb",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "kb",
         }
         with pytest.raises(ValueError, match="embedding provider"):
             build_knowledge_retrieval_from_env(env)
@@ -271,9 +271,9 @@ class TestBgeFactoryWiring:
     async def test_hashing_stub_still_rejected(self, tmp_path):
         """C5.1 边界不回归：hashing 替身经注入路径仍被拒绝。"""
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "kb",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "kb",
         }
         with pytest.raises(ValueError, match="生产级语义嵌入"):
             build_knowledge_retrieval_from_env(

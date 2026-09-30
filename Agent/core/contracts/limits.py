@@ -10,7 +10,7 @@
 - 事件保留窗口（§8 retention window）一并在此定义。
 
 归属原则：本模块是运行时限制配置的**唯一**读取入口；模型配置由 canonical
-model provider 单独读取 ``LLM_*``。环境变量键名以 ``HERITAGE_RT_`` 为前缀。
+model provider 单独读取 ``LLM_*``。环境变量键名以 ``AGENT_RUN_`` 为前缀。
 """
 
 from __future__ import annotations
@@ -31,15 +31,15 @@ __all__ = [
 
 # 环境变量键名 → 字段名的唯一映射（配置归属的唯一事实表）。
 RUNTIME_LIMIT_ENV_KEYS: Final[dict[str, str]] = {
-    "HERITAGE_RT_MAX_MODEL_STEPS": "max_model_steps",
-    "HERITAGE_RT_MAX_TOOL_ROUNDS": "max_tool_rounds",
-    "HERITAGE_RT_MAX_PLANNING_TOOL_ROUNDS": "max_planning_tool_rounds",
-    "HERITAGE_RT_WALL_CLOCK_DEADLINE_SECONDS": "wall_clock_deadline_seconds",
-    "HERITAGE_RT_MODEL_TOKEN_BUDGET": "model_token_budget",
-    "HERITAGE_RT_TOOL_TIMEOUT_SECONDS": "tool_timeout_seconds",
-    "HERITAGE_RT_TOOL_RETRY_LIMIT": "tool_retry_limit",
-    "HERITAGE_RT_TOOL_RETRY_BACKOFF_SECONDS": "tool_retry_backoff_seconds",
-    "HERITAGE_RT_EVENT_RETENTION_SECONDS": "event_retention_seconds",
+    "AGENT_RUN_MAX_MODEL_STEPS": "max_model_steps",
+    "AGENT_RUN_MAX_TOOL_ROUNDS": "max_tool_rounds",
+    "AGENT_RUN_MAX_PLANNING_TOOL_ROUNDS": "max_planning_tool_rounds",
+    "AGENT_RUN_WALL_CLOCK_SECONDS": "wall_clock_deadline_seconds",
+    "AGENT_RUN_TOKEN_BUDGET": "model_token_budget",
+    "AGENT_RUN_TOOL_TIMEOUT_SECONDS": "tool_timeout_seconds",
+    "AGENT_RUN_TOOL_RETRY_LIMIT": "tool_retry_limit",
+    "AGENT_RUN_TOOL_RETRY_BACKOFF_SECONDS": "tool_retry_backoff_seconds",
+    "AGENT_RUN_EVENT_RETENTION_SECONDS": "event_retention_seconds",
 }
 
 

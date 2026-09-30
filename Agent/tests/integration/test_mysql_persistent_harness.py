@@ -84,18 +84,18 @@ _TERMINAL = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 def _db_env_ready() -> tuple[bool, str]:
     required = [
-        "HERITAGE_AGENT_V1_DB_HOST",
-        "HERITAGE_AGENT_V1_DB_PORT",
-        "HERITAGE_AGENT_V1_DB_NAME",
-        "HERITAGE_AGENT_V1_DB_USER",
-        "HERITAGE_AGENT_V1_DB_PASSWORD",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE",
+        "AGENT_DB_HOST",
+        "AGENT_DB_PORT",
+        "AGENT_DB_NAME",
+        "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD",
+        "AGENT_DB_POOL_SIZE",
     ]
     missing = [key for key in required if not os.environ.get(key)]
     if missing:
         return False, "缺少环境变量: " + ", ".join(missing)
-    if os.environ["HERITAGE_AGENT_V1_DB_NAME"].strip() != "heritage_agent_v1":
-        return False, "HERITAGE_AGENT_V1_DB_NAME 不是授权库名 heritage_agent_v1"
+    if os.environ["AGENT_DB_NAME"].strip() != "heritage_agent_v1":
+        return False, "AGENT_DB_NAME 不是授权库名 heritage_agent_v1"
     return True, "ok"
 
 
@@ -194,18 +194,18 @@ def _persisted(run_id, tid, user, status, **kwargs) -> PersistedRun:
 
 
 def _composition_env() -> dict[str, str]:
-    """DB 配置取进程环境（conftest 已装载）；HERITAGE_RT_* 用显式测试值
+    """DB 配置取进程环境（conftest 已装载）；AGENT_RUN_* 用显式测试值
     （组合根 fail-closed 读取，无默认值）。"""
     env = dict(os.environ)
     env.update({
-        "HERITAGE_RT_MAX_MODEL_STEPS": "8",
-        "HERITAGE_RT_MAX_TOOL_ROUNDS": "8",
-        "HERITAGE_RT_WALL_CLOCK_DEADLINE_SECONDS": "300",
-        "HERITAGE_RT_MODEL_TOKEN_BUDGET": "128000",
-        "HERITAGE_RT_TOOL_TIMEOUT_SECONDS": "30",
-        "HERITAGE_RT_TOOL_RETRY_LIMIT": "2",
-        "HERITAGE_RT_TOOL_RETRY_BACKOFF_SECONDS": "1",
-        "HERITAGE_RT_EVENT_RETENTION_SECONDS": "3600",
+        "AGENT_RUN_MAX_MODEL_STEPS": "8",
+        "AGENT_RUN_MAX_TOOL_ROUNDS": "8",
+        "AGENT_RUN_WALL_CLOCK_SECONDS": "300",
+        "AGENT_RUN_TOKEN_BUDGET": "128000",
+        "AGENT_RUN_TOOL_TIMEOUT_SECONDS": "30",
+        "AGENT_RUN_TOOL_RETRY_LIMIT": "2",
+        "AGENT_RUN_TOOL_RETRY_BACKOFF_SECONDS": "1",
+        "AGENT_RUN_EVENT_RETENTION_SECONDS": "3600",
     })
     return env
 

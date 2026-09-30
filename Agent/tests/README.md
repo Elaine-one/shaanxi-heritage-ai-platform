@@ -43,7 +43,7 @@ Agent/tests/
 
 `contract/` 自 B01 起承载 `Agent/core/contracts` 的 schema、事件、错误与配置限制契约测试；B02 起新增 `Agent/threads` 的 Thread/Transcript/Recovery State 契约与删除语义测试；B03 起新增 `Agent/runtime` 的 Harness/执行循环/工具生命周期/并发守卫契约测试（使用 fake model/tool）；B04 起新增 `Agent/knowledge`/`Agent/personalization`/`Agent/observability`/`Agent/context/v1_context.py`/`Agent/prompts/skills_v1.py` 的 Context Assembly、知识 evidence 与降级、Skill discovery、用户记忆 provenance、依赖注入不可变与旧业务隔离契约测试；B05 起新增 `Agent/domain` 的 Plan/Revision 状态机与乐观并发、Artifact 绑定不可变 Revision 与幂等去重的契约测试；B06 起新增 `Agent/api_v1` 的 canonical API 契约、统一错误 HTTP 映射、Runtime Event→SSE（Last-Event-ID 续传）与 legacy adapter 边界测试（均不触碰真实外部服务，使用 FastAPI TestClient/ASGI）；B07-C1 起新增 canonical 认证/CSRF 契约测试（`api/test_canonical_auth_csrf.py`，身份经注入 `api/_identity_stub.py` 的显式测试替身）、生产 provider 转发/映射测试（`api/test_django_identity_provider.py`，httpx MockTransport，不连真实 Django）与 Django 内部验证 endpoint 测试（位于 `backend/heritage_api/tests/`，用 Django test runner 运行，见下）。
 
-B07-C2 起：`integration/` 目录建立，承载真实 MySQL 集成测试（`test_mysql_bootstrap.py` 授权库幂等 bootstrap 与业务库零触碰证据、`test_mysql_persistence.py` 六类 owner store roundtrip 与语义反例）；`contract/` 新增持久化配置与 schema 契约测试（`contract/test_persistence_config.py`、`contract/test_persistence_schema.py`，FakePool 不连 MySQL）。**集成测试门控**：仅当 `HERITAGE_AGENT_V1_DB_*` 环境变量齐备且库名精确为 `heritage_agent_v1` 时运行（测试目录内另有显式 opt-in 的 env 文件装载，见 `tests/integration/conftest.py`；支持 `--db-env-file` 选项或 `HERITAGE_AGENT_V1_DB_ENV_FILE` 变量指向 dotenv 文件）；缺省时 integration 目录整体 skip，**默认回归门不依赖 MySQL**。集成测试内部边界固化：启动前断言连接库名精确匹配授权库；每测试用独立随机 ID 天然隔离；结束定向 DELETE 本测试数据；绝不 TRUNCATE/DROP/ALTER schema；不读写业务库。
+B07-C2 起：`integration/` 目录建立，承载真实 MySQL 集成测试（`test_mysql_bootstrap.py` 授权库幂等 bootstrap 与业务库零触碰证据、`test_mysql_persistence.py` 六类 owner store roundtrip 与语义反例）；`contract/` 新增持久化配置与 schema 契约测试（`contract/test_persistence_config.py`、`contract/test_persistence_schema.py`，FakePool 不连 MySQL）。**集成测试门控**：仅当 `AGENT_DB_*` 环境变量齐备且库名精确为 `heritage_agent_v1` 时运行（测试目录内另有显式 opt-in 的 env 文件装载，见 `tests/integration/conftest.py`；支持 `--db-env-file` 选项或 `AGENT_DB_ENV_FILE` 变量指向 dotenv 文件）；缺省时 integration 目录整体 skip，**默认回归门不依赖 MySQL**。集成测试内部边界固化：启动前断言连接库名精确匹配授权库；每测试用独立随机 ID 天然隔离；结束定向 DELETE 本测试数据；绝不 TRUNCATE/DROP/ALTER schema；不读写业务库。
 
 2026-09-03（持久化 Harness 真正接线修正批次）新增：`contract/test_persistent_harness.py` 24 项（fake RunLifecycleStore 全语义：store 协议/生命周期/跨实例守卫与重建/pending interaction/cancel/孤儿策略/定向清理）与 `integration/test_mysql_persistent_harness.py` 14 项（真实 MySQL：RunStore 语义、组合根重建读回、跨实例 THREAD_BUSY/resume、v3 `runs` 表 schema/幂等）。同日第二修正批次（跨实例取消传播）再增契约 5 项与集成 3 项（双取消窗口 + 并发守卫反例）。durability 口径见下"当前验证记录"。
 
@@ -99,7 +99,7 @@ python -m pytest -m evaluation -q
 
 - **默认快速回归门** `unit + component + api + contract`：**932 通过、1 跳过（既有 `RUN_INTEGRATION_TESTS` 门），0 失败**（197.78s；基线 887 + B07-C2 契约 29 + 迁移链正式化修正新增契约 16）。
 - B07-C2 契约测试（默认门内，不连 MySQL）：`contract/test_persistence_config.py` 12 项、`contract/test_persistence_schema.py` 28 项（FakePool；含前向安全分层、受控 ADD COLUMN 反例、v1 原始语义锁定、v2 加列语句、四类迁移路径、guard 当前库限定）、`contract/test_persistence_composition.py` 11 项（fail-closed、close 委托、recovery_store 所有权边界、生产 store 无 clear 契约）。
-- **MySQL 集成门**（显式运行，`pytest Agent/tests/integration -q`）：**40 通过**（`test_mysql_bootstrap.py` 2 项：授权库幂等 bootstrap + 业务库零触碰；`test_mysql_persistence.py` 38 项：连接库名安全断言、六 owner roundtrip/语义反例、SQL 注入反例、MemoryRecoveryStore 接缝、CanonicalDeps 可注入、定向清理、真实库迁移链断言（版本账目 [1,2]、created_at 列在位、重复迁移零语句、created_at 精确往返））。缺 `HERITAGE_AGENT_V1_DB_*` 时整体 skip，默认回归门不依赖 MySQL。
+- **MySQL 集成门**（显式运行，`pytest Agent/tests/integration -q`）：**40 通过**（`test_mysql_bootstrap.py` 2 项：授权库幂等 bootstrap + 业务库零触碰；`test_mysql_persistence.py` 38 项：连接库名安全断言、六 owner roundtrip/语义反例、SQL 注入反例、MemoryRecoveryStore 接缝、CanonicalDeps 可注入、定向清理、真实库迁移链断言（版本账目 [1,2]、created_at 列在位、重复迁移零语句、created_at 精确往返））。缺 `AGENT_DB_*` 时整体 skip，默认回归门不依赖 MySQL。
 - **迁移链修正要点**：v1 恢复原始语义（transcript_messages 建表不含 created_at），created_at 补列由 v2 受限非破坏性迁移承担（`ALTER TABLE transcript_messages ADD COLUMN created_at VARCHAR(64) NULL AFTER provenance`）；前向安全分层（仅建表类 / 受限加列类）；列 guard 兼容"已补列旧库"（跳过语句、如实落账）；授权库 `schema_migrations` 已正式落账 [1, 2]。生产 store 移除全表 `clear()` 方法（保留按 Thread 定向删除）；组合根新增 `recovery_store` 所有权边界。实施记录如实承认此前"手工补列 + 改写 v1 定义"不是正式迁移链。
 - **组合根接线（同日续跑）**：新增 `contract/test_canonical_composition.py` 8 项（`build_canonical_deps_from_env` fail-closed、harness/identity_provider 必填关键字契约、装配形状、依赖边界静态断言）+ 集成 `TestCanonicalCompositionRebuild` 1 项（进程 A 写入 → 关闭连接池 → 进程 B 全新装配读回：Thread/Transcript/Event replay/Recovery checkpoint 全一致）；`api_v1/deps.py` 注解改为协议类型（运行时 duck-typing 不变），api 层 144 项零回归。Run 生命周期仍为进程内状态，未实现 LangGraph durable interrupt 恢复。接线后全量默认回归门 **940 通过、1 跳过、0 失败**（188.73s）。
 - **业务库零触碰**：bootstrap 输出建库前后业务库表数一致；集成套件对 `heritage_db` 仅做 information_schema 只读计数断言。
@@ -276,7 +276,7 @@ python -m pytest -m evaluation -q
 
 当前验证记录（2026-09-06，B07-C5.2「本地 bge-small-zh 正式 embedding provider 接线」批次，Conda `langchain_v1` / Python 3.11.14 / pytest 9.0.2 / MySQL 8.0.31）：
 
-- **本批新增**：`Agent/knowledge/bge_embedding.py` `LocalBgeEmbeddingProvider`（用户选型本地 `bge-small-zh`，MIT 许可；离线 CPU 加载 `local_files_only=True`，不下载/不联网/无远程代码执行面；构造链路径/文件/依赖/加载/维度/冒烟编码全 fail-closed——失败则无实例；逐条编码与单条同路径保证逐位确定性；实例级 Lock 串行化；`close()` 显式释放）。配置三键扩五键（`HERITAGE_KB_EMBEDDING_BACKEND` 必须恰为 `local_bge` + `HERITAGE_KB_EMBEDDING_MODEL_PATH`），provider 来源二选一（注入或 env 构造，双源拒绝），工厂在 Chroma 构造前失败零持久化副作用。
+- **本批新增**：`Agent/knowledge/bge_embedding.py` `LocalBgeEmbeddingProvider`（用户选型本地 `bge-small-zh`，MIT 许可；离线 CPU 加载 `local_files_only=True`，不下载/不联网/无远程代码执行面；构造链路径/文件/依赖/加载/维度/冒烟编码全 fail-closed——失败则无实例；逐条编码与单条同路径保证逐位确定性；实例级 Lock 串行化；`close()` 显式释放）。配置三键扩五键（`AGENT_KB_EMBEDDING_BACKEND` 必须恰为 `local_bge` + `AGENT_KB_EMBEDDING_MODEL_PATH`），provider 来源二选一（注入或 env 构造，双源拒绝），工厂在 Chroma 构造前失败零持久化副作用。
 - **分层门**：contract 门 **696 通过**（C5.1 终态 668 + 新文件 `test_bge_embedding.py` 28：provider 单元 10 + 构造期 fail-closed 6 + 工厂接线 7 + 真实 BGE synthetic 语义检索 3 + 内存 Harness e2e 2）；api 门 **260 通过**（259 + 1：真实 BGE HTTP e2e）；MySQL 集成门 **98 通过**（97 + 1：真实 BGE + 临时 Chroma + 真实库 persistent Harness e2e）；unit+component **399 通过、1 跳过**（32+367，持平）。分层账目核对：32+367+696+260+98 = 1453；全门 **1620 通过、1 跳过、2 失败**（246.66s；2 失败仍为 `evaluation/test_memory_evaluation.py::TestL3Stability` Redis 127.0.0.1:6379 连接拒绝——与 C5/C5.1 终态完全一致的环境性既有失败）。
 - **真实 BGE synthetic 语义检索证据**：互不混淆夹具语料（皮影戏/秦腔/剪纸/玄武岩【无关对照】）+ 测试临时目录新版 Chroma——中文 query top1 各归其位、无关条目不构成 top1；BGE 排序与 hashing 字面替身排序不同（检索结果不源于固定关键词匹配）；真实 BGE evidence 与 provenance 经内存/HTTP/MySQL persistent 三路径进入模型 Context；检索失败仍三态②固定文案 + 无 assistant 写入。
 - **本批固化事实**：`LocalBgeEmbeddingProvider` 是当前唯一声明 `production_semantic_embedding = True` 的实现（仅当真实本地模型加载 + 冒烟编码验证成功后实例才存在）；查询不加 BGE 指令（与"query 仅由 user_input 构成"严格一致，指令开关属后续优化）；模型缺失环境 `test_bge_embedding.py` 整体 skip（不下载模型）。
@@ -309,12 +309,12 @@ python -m pytest -m evaluation -q
 当前验证记录（2026-09-07，B07-C6「heritage_db 只读盘点、语料映射与导入预览」批次，Conda `langchain_v1` / Python 3.11.14 / pytest 9.0.2）：
 
 - **本批新增测试**：contract `test_heritage_corpus_source.py` 36 项——allow-list 边界 9（显式列清单 SELECT 无 `*`、information_schema 参数化、仅登记源表、默认库/只读标志/缺列/保留发布状态列 fail-closed、DB 异常脱敏、工厂失败包装、列核对）+ 列核对 3 + 映射边界 11（空正文/缺名/超长不截断/代理对整行拒绝/控制字符与换行/重复 identity/主键缺失/缺类别进聚合/图片仅计数/图集空计数）+ 不可变与 JSON 安全 3 + 预览确定性与许可门 7（同快照重放逐位一致、占位许可不产字节、确认许可字节经 C5.4 预检对齐、许可门拒绝、拒绝报告不含正文、聚合覆盖全部可读行）+ 合成 e2e 2（manifest → C5.4 管线 → published 检索 provenance 回指 heritage_id；scope fail-closed）+ 版本失效语义 1（更新/删除 → 新 revision 不覆盖、指针切换后删除条目退出检索、同 hash 幂等）。全部内存替身，零 MySQL/Chroma/网络依赖。
-- **本批新增 integration（只读）**：`test_mysql_heritage_source.py`——经 `open_read_only_heritage_connection`（session 只读事务模式强制）做真实库只读检查：连接默认库与只读标志断言、`heritage_api_heritage` 真实列集合通过登记核对、抽取行数与 `COUNT(*)` 独立复核、候选/拒绝计数闭合、identity 唯一、占位许可 `manifest_bytes is None`、抽取前后业务库证据指纹（表数/源表列数/行数/UPDATE_TIME 可用表数）不变；输出仅脱敏聚合。门控沿用 `HERITAGE_AGENT_V1_DB_*`（未配置整体 skip）。
+- **本批新增 integration（只读）**：`test_mysql_heritage_source.py`——经 `open_read_only_heritage_connection`（session 只读事务模式强制）做真实库只读检查：连接默认库与只读标志断言、`heritage_api_heritage` 真实列集合通过登记核对、抽取行数与 `COUNT(*)` 独立复核、候选/拒绝计数闭合、identity 唯一、占位许可 `manifest_bytes is None`、抽取前后业务库证据指纹（表数/源表列数/行数/UPDATE_TIME 可用表数）不变；输出仅脱敏聚合。门控沿用 `AGENT_DB_*`（未配置整体 skip）。
 - **本批实测**：contract `test_heritage_corpus_source.py` **36 通过**；integration `test_mysql_heritage_source.py` **3 通过**（真实库只读）；**canonical 默认门 1443 通过 1 跳过**（C5.4 修正后 1407+1 + 本批 36）；**integration 门 115 通过**（112+3）；五目录 collect-only 1559 无收集错误；逐命令前后旧 Chroma 指纹链式全部一致（22 文件 / 15,632,462 B / `8fbb8143…`）。evaluation 未运行（既有边界维持）。
 - **真实库盘点（integration 输出，脱敏聚合）**：`heritage_api_heritage` 19 列/32 行 → 32 候选 0 拒绝；国家级 18/省级 12/市级 2；预计 chunk 142；空值与富文本清洗统计均为空（现有数据完整且无 HTML 标记）；主图 32/图集 178（仅计数）；抽取前后业务库证据指纹一致。
 - **边界口径**：本批不创建/不发布正式 corpus revision，不写正式索引，不修改 `heritage_db`（零 DDL/DML/写探测）；连接账号为本机既有高权限账号（root），缓解 = session 级 READ ONLY + 仅参数化 SELECT + 前后指纹证据；专用只读账号属用户决策。实施细节见[B07-C6 批次文件](../docs/v1.0/06-实施执行/batches/B07-C6-heritage_db只读盘点与语料映射预览.md)。
 
-**C6 最小权限账号修正（2026-09-07）**：初版真实库核验使用高权限 root，虽有 session 级 READ ONLY，仍不满足 C6 最小权限前提，故不作为最终真实库证据。经用户授权后，integration 语料源测试改为仅接受独立 `HERITAGE_CORPUS_RO_DB_*`，并以 `SHOW GRANTS` 断言仅有 `USAGE` 与 `SELECT ON heritage_db.*`；定向真实库门 **4 通过**，完整 integration 门 **116 通过**，canonical 默认门 **1443 通过、1 跳过**。上述命令前后旧 Chroma 均为 22 文件、内容汇总 SHA-256 `b5cfd70b15e0859cd9ee3a73871d1d3b054991433725be9f3dfb9d1af39de179`；未收集 evaluation。
+**C6 最小权限账号修正（2026-09-07）**：初版真实库核验使用高权限 root，虽有 session 级 READ ONLY，仍不满足 C6 最小权限前提，故不作为最终真实库证据。经用户授权后，integration 语料源测试改为仅接受独立 `AGENT_CORPUS_DB_*`，并以 `SHOW GRANTS` 断言仅有 `USAGE` 与 `SELECT ON heritage_db.*`；定向真实库门 **4 通过**，完整 integration 门 **116 通过**，canonical 默认门 **1443 通过、1 跳过**。上述命令前后旧 Chroma 均为 22 文件、内容汇总 SHA-256 `b5cfd70b15e0859cd9ee3a73871d1d3b054991433725be9f3dfb9d1af39de179`；未收集 evaluation。
 
 当前验证记录（2026-09-07，B07-C7 canonical LLM Provider 与受控模型调用批次，Conda `langchain_v1` / Python 3.11.14 / pytest 9.0.2 / MySQL 8.0.31）：
 
@@ -341,7 +341,7 @@ python -m pytest -m evaluation -q
 当前验证记录（2026-09-16，B07-C10.2 C10.1 验收证据与规划对话入口一致性修正批次，Conda `langchain_v1` / Python 3.11.14 / pytest 9.0.2 / MySQL 8.0.31）：
 
 - **本批新增测试**：contract `test_frontend_planning_surface.py` **7 项**（前端表面契约：面板无第二自由输入框残留、受控接管 API `proposeFromText`/`hasDraft` 导出、`planning-draft.js` 零 innerHTML/document.write/insertAdjacentHTML、两页 HTML 无 `ph-plan-chat` 且面板容器在、workbench/compact 主输入先 `hasDraft()` 再 `proposeFromText`、三关键 JS 零 `/api/agent/` 引用、CSS 无死样式）；新建 `Agent/tests/e2e/` 目录（`conftest.py` 自动打 `e2e_browser` 标记 + `browser_e2e_support.py` 支撑模块 + `test_browser_planning_e2e.py` 13 项旅程）——`pytest.ini` 注册 `e2e_browser` marker。
-- **浏览器 E2E（显式 opt-in）**：`HERITAGE_E2E_BROWSER=1 python -m pytest Agent/tests/e2e -q -o log_cli=false` → **1 passed（13 项断言全 PASS）**；未设环境变量整体 skip（默认收集 1 skipped），默认回归门不依赖浏览器/下载/外部网络、不自动安装包/下载内核。环境：临时文件 sqlite + fixtures（1 用户/3 非遗/2 收藏，收尾删除）+ 多线程 WSGI LiveServer + canonical dev_server 子进程（`HERITAGE_DEV_MODEL_FACTORY` 指向测试 fake，零真实模型）+ playwright 系统 Edge 无头（`HERITAGE_E2E_BROWSER_CHANNEL` 可覆盖）；授权库"快照-精准清理 + 残留校验"。覆盖：规划入口/收藏卡片/无草稿普通对话（Run=1）/建草稿 v1/主输入→受控 proposal（未确认 version 不变、Run 不增）/逐卡确认 5 PATCH v6/勾选+choice READY/取消全部勾选三态回归/start gate 仅 feature gate（DB plans=0、新增 threads 总 runs=1）/workbench 同一 Thread+主输入 proposals 忽略零写入/切 tab 不占布局/Network 审计（PATCH=8、runs=1、proposals=2、全同源、零 `/api/agent/`）/console+page 错误为零。
+- **浏览器 E2E（显式 opt-in）**：`HERITAGE_E2E_BROWSER=1 python -m pytest Agent/tests/e2e -q -o log_cli=false` → **1 passed（13 项断言全 PASS）**；未设环境变量整体 skip（默认收集 1 skipped），默认回归门不依赖浏览器/下载/外部网络、不自动安装包/下载内核。环境：临时文件 sqlite + fixtures（1 用户/3 非遗/2 收藏，收尾删除）+ 多线程 WSGI LiveServer + canonical dev_server 子进程（`AGENT_DEV_MODEL_FACTORY` 指向测试 fake，零真实模型）+ playwright 系统 Edge 无头（`HERITAGE_E2E_BROWSER_CHANNEL` 可覆盖）；授权库"快照-精准清理 + 残留校验"。覆盖：规划入口/收藏卡片/无草稿普通对话（Run=1）/建草稿 v1/主输入→受控 proposal（未确认 version 不变、Run 不增）/逐卡确认 5 PATCH v6/勾选+choice READY/取消全部勾选三态回归/start gate 仅 feature gate（DB plans=0、新增 threads 总 runs=1）/workbench 同一 Thread+主输入 proposals 忽略零写入/切 tab 不占布局/Network 审计（PATCH=8、runs=1、proposals=2、全同源、零 `/api/agent/`）/console+page 错误为零。
 - **本批实测**：canonical 默认门 **1821 通过、1 跳过、0 失败**（= C10.1 的 1814 + contract 7，182.71s）；MySQL 集成门 **134 通过**（27.35s）；Django 门 **41 OK**；`git diff --check` 仓库根实跑退出码 0（仅 LF→CRLF 提示；C10.1 终端报告"非 Git 仓库"系在仓库外层目录执行所致，已在批次文档修正）。
 - **零污染**：旧 Chroma 22 文件/15,632,462 B 汇总 `de052b58…` 在默认门前/默认门后/E2E 实跑后三次核验一致；`heritage_db` 34 表（只读核验）；迁移链 v1–v6 零改动（git 状态零迁移文件命中）；授权库快照-精准清理 + 残留校验通过。evaluation 未运行（既有边界维持）。
 - 实施细节见[B07-C10 批次文件](../docs/v1.0/06-实施执行/batches/B07-C10-交互式非遗旅行规划与受控开始规划.md)实施记录追加段 B07-C10.2。
@@ -464,14 +464,14 @@ python -m pytest -m evaluation -q
 - **本批替换执行层骨架**：StateGraph 取代循环骨架、`interrupt` 放零副作用 `ask_user` 节点、MySQL runs = 生命周期真相 / SQLite checkpoint = 执行现场、删除 `_resume_loop` 与 `initial_tool_results` 两处替身。契约层新增 `contract/test_langgraph_loop.py`。
 - **本批实测**：默认门 **2399 passed、1 skipped**（较 C21 的 2381 净 +18）；MySQL 集成 **28 passed**（该次记录未注明是整门还是定向，如实保留原始口径）；E2E 主旅程 **12/13**；真实冒烟"挂起→杀进程→新进程 resume" **PASS**。
 - **三个实测坑（已固化为契约断言）**：LangGraph 只在参数标注 `RunnableConfig` 时注入 config；墙钟语义是**活动执行时间**、挂起等待须在 resume 时顺延扣除；`LoopGraphState` 未声明键被**静默丢弃**。
-- **部署前提**：必须配 `HERITAGE_RUNTIME_CHECKPOINT_DB`，未配置时退化为实例级内存现场。**"执行中 Run 的跨进程继续执行"仍未实现**。
+- **部署前提**：必须配 `AGENT_CHECKPOINT_DB`，未配置时退化为实例级内存现场。**"执行中 Run 的跨进程继续执行"仍未实现**。
 - 实施细节见[B07-C23 批次文件](../docs/v1.0/06-实施执行/batches/B07-C23-执行层LangGraph归位与durable-interrupt恢复.md)。
 
 当前验证记录（2026-09-21，B07-C22 规划交互 Agent 工具化：一期 / 二期 / 二期收口，Conda `langchain_v1` / Python 3.11.14 / pytest 9.0.2 / MySQL 8.0.31）：
 
 - **一期为纯前端零服务端语义变化**（用户消息防护、入口 chip 三态、composer 附属固定层、快照 2s 轮询**只做版本比对**、重新生成按钮独占、generating 时候选动作条整体隐藏）。
 - **二期为契约级工具通电**：`_extract_ask_user` 拦截 `ask_user` → `ModelInteractionRequest`（命中即不执行、**不进 tool_step**）、新增 `update_draft` 工具、ToolExecutor 显式 `actor_user_id` 形参注入（**模型伪造不了身份**）、`runs/active` 投影 `pending_interaction` 与 `run_kind`；新增 `contract/test_agent_tools.py`。
-- **二期收口**按用户裁定"加终态守卫 → 改实现"：`TERMINAL_DRAFT_STATUSES` 按服务端终态收口，随即暴露第二层既有缺陷——插桩证实 `.ph-plan-candidate-confirmed` **已渲染但 hidden**，七轮红都停在第一层断言从未走到；同处死断言修正（`查看报告` 是 `<button>` 非 `<a>`）；运行预算 `HERITAGE_RT_MODEL_TOKEN_BUDGET` 8192→32768。
+- **二期收口**按用户裁定"加终态守卫 → 改实现"：`TERMINAL_DRAFT_STATUSES` 按服务端终态收口，随即暴露第二层既有缺陷——插桩证实 `.ph-plan-candidate-confirmed` **已渲染但 hidden**，七轮红都停在第一层断言从未走到；同处死断言修正（`查看报告` 是 `<button>` 非 `<a>`）；运行预算 `AGENT_RUN_TOKEN_BUDGET` 8192→32768。
 - **本批实测**：一期默认门 **2399 passed、1 skipped**（与 C23 持平）、契约门 **1569**、E2E 主旅程 12/13；二期默认门 **2424 passed、1 skipped**（净 +25）、E2E **3 passed**；收口默认门 **2424 passed、1 skipped**（224.53s，零回归）、E2E **3 passed = 主旅程 13/13 首次全绿 + 渲染安全 4/4 + 交互旅程 4/4**。
 - 真实 qwen 冒烟 5/5，并抓出真 bug：`ModelToolCall` 经 `freeze_immutable_value` 递归冻结 arguments 后 `validate_model_call_result` 只做顶层浅转换 → 嵌套 `mappingproxy` 不可 `json.dumps` → 被归一为 `TOOL_CALL_INVALID`。
 - 实施细节见[B07-C22 批次文件](../docs/v1.0/06-实施执行/batches/B07-C22-规划交互Agent工具化-设计方案.md) §9、§10。
@@ -581,7 +581,7 @@ python -m pytest -m evaluation -q
 
 当前验证记录（2026-09-27，B07-C36 MCP 能力的可选装配与配置键，Conda `langchain_v1` / Python 3.11.14 / pytest 9.0.2 / MySQL 8.0.31）：
 
-- **本批为配置语义 + 装配边界，且是本区间唯一留存了前后门数字的一批**：新增 `HERITAGE_TRAVEL_MCP_ENDPOINT`（必须 https）/ `HERITAGE_TRAVEL_MCP_TRANSPORT`（缺省 `streamable_http`），凭据沿用既有 `AMAP_API_KEY` **不另设键**；两键留空 = 能力**不装配**（"未装配"是正常状态而非异常）；半配置/非 https/非法传输一律 fail-closed；**不复用旧键 `AMAP_MCP_URL`**；**按能力混合不按链路二选一**；**装配期不建立会话**（同步装配 vs 异步握手，故启动**不依赖外部服务可达**）；**不存在静默回退且这是结构性成立的**（REST 侧无对应实现，不是靠某条 `if` 挡住）。
+- **本批为配置语义 + 装配边界，且是本区间唯一留存了前后门数字的一批**：新增 `AMAP_MCP_ENDPOINT`（必须 https）/ `AMAP_MCP_TRANSPORT`（缺省 `streamable_http`），凭据沿用既有 `AMAP_API_KEY` **不另设键**；两键留空 = 能力**不装配**（"未装配"是正常状态而非异常）；半配置/非 https/非法传输一律 fail-closed；**不复用旧键 `AMAP_MCP_URL`**；**按能力混合不按链路二选一**；**装配期不建立会话**（同步装配 vs 异步握手，故启动**不依赖外部服务可达**）；**不存在静默回退且这是结构性成立的**（REST 侧无对应实现，不是靠某条 `if` 挡住）。
 - **本批新增测试文件**：`contract/test_travel_local_assembly.py`（**`local_assembly` 此前零测试覆盖，本批首补**）；`contract/test_travel_provider_adapters.py` 新增"高德 MCP 配置（纯增量能力，无二选一）"组。
 - **本批测试全部离线**：三个 MySQL 事实源与高德 adapter 都是**惰性构造**（构造期零连接、零网络），`env` 显式注入故**不读任何 dotenv 文件**。
 - **本批实测**：**改动前默认门 2851 passed, 1 skipped → 改动后 2890 passed, 1 skipped（净 +39，206.66s）**；MCP 相关目标文件 **207 passed**。
@@ -594,7 +594,7 @@ python -m pytest -m evaluation -q
 
 - `unit/component/api/contract` 各层目录均有一份最小 `conftest.py`，通过 `pytest_collection_modifyitems` 自动为所在层测试打 `unit` / `component` / `api` / `contract` / `evaluation` 标记；无需在单个测试文件手动加层标记。`integration/` 目录自 B07-C2 起同模式自动打 `integration` 标记。
 - **默认快速回归门**：`python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q -o log_cli=false`（自 B01 起 contract 纳入默认门，对应测试结构规范的目标门 `unit + component + api + contract`）；**不含 integration**。
-- **MySQL 集成门**：`python -m pytest Agent/tests/integration -q -o log_cli=false`，显式运行；`HERITAGE_AGENT_V1_DB_*` 未配置时整体 skip，配置后仅访问授权库 `heritage_agent_v1`。
+- **MySQL 集成门**：`python -m pytest Agent/tests/integration -q -o log_cli=false`，显式运行；`AGENT_DB_*` 未配置时整体 skip，配置后仅访问授权库 `heritage_agent_v1`。
 - 各层测试不得访问真实 Redis、真实 Chroma 持久库（`Agent/data/chromadb`）、真实 MinIO、真实外部网络或真实模型；测试应使用各层 fixture/mock 与临时目录隔离。integration 层例外：仅访问授权 MySQL 库 `heritage_agent_v1`（边界见上）。
 - **evaluation 是显式门**：`python -m pytest -m evaluation -q`，不计入默认回归；运行前须单独完成副作用审查并记录。**已知副作用（C5.3 只读定位）**：运行 `evaluation/` 目录（或含它的全门）会经 `test_memory_evaluation.py::TestL3Stability` → `MemoryCoordinator()` → `get_vector_store()` 打开旧 `Agent/data/chromadb` 持久库并向 `acquire_write` 表追加行——canonical 门与零触碰口径必须排除它。
 
@@ -625,7 +625,7 @@ python -m pytest -m evaluation -q
 
 **B07-C21 地点消歧与 AI 叙述层（2026-09-19）**：契约级。默认门 **2381 passed, 1 skipped**、E2E 1 failed 1 passed；真实冒烟双流程 18/18。payload v5；同日第二轮修复裸市名省份缺陷（`infocode=30001` 归 FAILED）与叙述层解码延迟问题。详见 [B07-C21 批次文件](../docs/v1.0/06-实施执行/batches/B07-C21-地点消歧与AI叙述层.md)。
 
-**B07-C23 执行层 LangGraph 归位与 durable interrupt 恢复（2026-09-20）**：默认门 **2399 passed, 1 skipped**、MySQL 集成 28 passed（原始记录未注明整门/定向）、E2E 12/13，真实冒烟"挂起→杀进程→新进程 resume" PASS。新增 `contract/test_langgraph_loop.py`。**部署要求**：必须配 `HERITAGE_RUNTIME_CHECKPOINT_DB`；**"执行中 Run 的跨进程继续执行"仍未实现**。详见 [B07-C23 批次文件](../docs/v1.0/06-实施执行/batches/B07-C23-执行层LangGraph归位与durable-interrupt恢复.md)。
+**B07-C23 执行层 LangGraph 归位与 durable interrupt 恢复（2026-09-20）**：默认门 **2399 passed, 1 skipped**、MySQL 集成 28 passed（原始记录未注明整门/定向）、E2E 12/13，真实冒烟"挂起→杀进程→新进程 resume" PASS。新增 `contract/test_langgraph_loop.py`。**部署要求**：必须配 `AGENT_CHECKPOINT_DB`；**"执行中 Run 的跨进程继续执行"仍未实现**。详见 [B07-C23 批次文件](../docs/v1.0/06-实施执行/batches/B07-C23-执行层LangGraph归位与durable-interrupt恢复.md)。
 
 **B07-C22 规划交互 Agent 工具化（一期 / 二期 / 二期收口，2026-09-21）**：一期纯前端，默认门 2399（与 C23 持平）、契约门 1569、E2E 12/13；二期契约级（`ask_user` 拦截 + `update_draft` + `actor_user_id` 显式注入），默认门 **2424 passed, 1 skipped**、E2E **3 passed**；二期收口按用户裁定"加终态守卫 → 改实现"，默认门 **2424 passed, 1 skipped**（224.53s，零回归）、E2E **3 passed = 主旅程 13/13 首次全绿 + 渲染安全 4/4 + 交互旅程 4/4**。真机冒烟抓出 `mappingproxy` 不可 `json.dumps` 的真 bug。详见 [B07-C22 批次文件](../docs/v1.0/06-实施执行/batches/B07-C22-规划交互Agent工具化-设计方案.md) §9、§10。
 

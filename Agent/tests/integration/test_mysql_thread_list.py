@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Thread 历史列表分页 MySQL 集成测试（B07-C3.1）。
 
-前置门：``HERITAGE_AGENT_V1_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
+前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （缺环境变量时整体 skip，默认回归门不依赖 MySQL）。
 
 安全边界（本文件内固化）：
@@ -37,18 +37,18 @@ from Agent.threads.thread_cursor import decode_thread_cursor
 
 def _db_env_ready() -> tuple[bool, str]:
     required = [
-        "HERITAGE_AGENT_V1_DB_HOST",
-        "HERITAGE_AGENT_V1_DB_PORT",
-        "HERITAGE_AGENT_V1_DB_NAME",
-        "HERITAGE_AGENT_V1_DB_USER",
-        "HERITAGE_AGENT_V1_DB_PASSWORD",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE",
+        "AGENT_DB_HOST",
+        "AGENT_DB_PORT",
+        "AGENT_DB_NAME",
+        "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD",
+        "AGENT_DB_POOL_SIZE",
     ]
     missing = [key for key in required if not os.environ.get(key)]
     if missing:
         return False, "缺少环境变量: " + ", ".join(missing)
-    if os.environ["HERITAGE_AGENT_V1_DB_NAME"].strip() != "heritage_agent_v1":
-        return False, "HERITAGE_AGENT_V1_DB_NAME 不是授权库名 heritage_agent_v1"
+    if os.environ["AGENT_DB_NAME"].strip() != "heritage_agent_v1":
+        return False, "AGENT_DB_NAME 不是授权库名 heritage_agent_v1"
     return True, "ok"
 
 

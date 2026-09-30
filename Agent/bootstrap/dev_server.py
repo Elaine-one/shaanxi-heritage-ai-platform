@@ -7,21 +7,21 @@
   Nginx 的新版 Agent 路由使用 8010。旧 ``Agent.api.app`` 网络入口已退役，
   此处不再提供旧 API 兼容服务；
 - canonical 无默认模型路径（组合根 fail-closed，禁止伪生产化）：本地启动
-  必须显式提供 ``HERITAGE_DEV_MODEL_FACTORY`` 测试工厂，或统一的
+  必须显式提供 ``AGENT_DEV_MODEL_FACTORY`` 测试工厂，或统一的
   ``LLM_*`` 的真实 provider 配置；统一读取 ``LLM_*``；
 - 身份复用既有 Django Session 验证（``DjangoSessionIdentityProvider``）：
-  ``HERITAGE_DEV_IDENTITY_VERIFY_URL`` 必须是含主机名的 http(s) URL
+  ``AGENT_DEV_IDENTITY_VERIFY_URL`` 必须是含主机名的 http(s) URL
   （dev 层先做严格校验，provider 构造再兜底）；
 - 工具：交互工具 ``ask_user`` / ``update_draft`` / ``start_planning``
   恒装配（目录与执行器同源）；非遗资料**只读**查询工具
   ``query_heritage`` / ``query_nearby``（B07-C33）在
-  ``HERITAGE_CORPUS_RO_DB_*`` 五键齐备时装配，全缺则两个工具都不注册
+  ``AGENT_CORPUS_DB_*`` 五键齐备时装配，全缺则两个工具都不注册
   （模型看不到不存在的工具），半配置即 fail-closed；
 - 持久化：``build_canonical_persistent_composition``（MySQL
-  ``heritage_agent_v1``，``HERITAGE_AGENT_V1_DB_*`` + ``HERITAGE_RT_*``
+  ``heritage_agent_v1``，``AGENT_DB_*`` + ``AGENT_RUN_*``
   全部 fail-closed，缺失即失败——环境变量清单见批次文档与
   ``Agent/.env.example``）。
-- 已发布知识库（C8，可选）：三个 ``HERITAGE_DEV_PUBLISHED_*`` / knowledge
+- 已发布知识库（C8，可选）：三个 ``AGENT_DEV_PUBLISHED_*`` / knowledge
   键齐备时，组合根用同一个 MySQL pool 读取发布指针并装配独立新版索引；
   不扫描、导入或发布任何语料，缺失三键则能力保持未装配。
 
@@ -139,9 +139,9 @@ _CLI_INITIAL_THREAD_IDS: set[int | None] = set()
 # 避开既有服务端口（Django 8000 / Nginx 80）。
 
 _DEV_KNOWLEDGE_KEYS = (
-    "HERITAGE_DEV_PUBLISHED_CORPUS_ID",
-    "HERITAGE_DEV_KNOWLEDGE_PERSIST_DIR",
-    "HERITAGE_DEV_KNOWLEDGE_MODEL_PATH",
+    "AGENT_DEV_PUBLISHED_CORPUS_ID",
+    "AGENT_DEV_KNOWLEDGE_PERSIST_DIR",
+    "AGENT_DEV_KNOWLEDGE_MODEL_PATH",
 )
 
 class DevServerConfigError(RuntimeError):
@@ -150,7 +150,7 @@ class DevServerConfigError(RuntimeError):
 
 def load_model_factory(path: str):
     """解析 ``module:attr`` 工厂路径并返回可调用对象（不调用）。"""
-    return _load_factory(path, "HERITAGE_DEV_MODEL_FACTORY")
+    return _load_factory(path, "AGENT_DEV_MODEL_FACTORY")
 
 
 def _load_factory(path: str, env_name: str):
@@ -190,11 +190,11 @@ def parse_dev_port(port_text: str) -> int:
         port = int(port_text)
     except ValueError:
         raise DevServerConfigError(
-            f"HERITAGE_DEV_PORT 不是合法端口: {port_text!r}"
+            f"AGENT_DEV_PORT 不是合法端口: {port_text!r}"
         ) from None
     if not 1 <= port <= 65535:
         raise DevServerConfigError(
-            f"HERITAGE_DEV_PORT 超出合法范围 1-65535: {port_text!r}"
+            f"AGENT_DEV_PORT 超出合法范围 1-65535: {port_text!r}"
         )
     return port
 
@@ -204,7 +204,7 @@ def _validate_verify_url(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise DevServerConfigError(
-            "HERITAGE_DEV_IDENTITY_VERIFY_URL 必须是含主机名的"
+            "AGENT_DEV_IDENTITY_VERIFY_URL 必须是含主机名的"
             " http(s) URL"
         )
 
@@ -283,19 +283,19 @@ def _load_dev_model_and_verify_url(
     装配段自管，HTTP 客户端尚未创建）。
     """
     env = load_local_dev_environment(env)
-    factory_path = env.get("HERITAGE_DEV_MODEL_FACTORY", "").strip()
-    verify_url = env.get("HERITAGE_DEV_IDENTITY_VERIFY_URL", "").strip()
+    factory_path = env.get("AGENT_DEV_MODEL_FACTORY", "").strip()
+    verify_url = env.get("AGENT_DEV_IDENTITY_VERIFY_URL", "").strip()
     canonical_llm_present = any(
         key.startswith("LLM_")
         for key in env
     )
     missing = [
         name for name, value in (
-            ("HERITAGE_DEV_IDENTITY_VERIFY_URL", verify_url),
+            ("AGENT_DEV_IDENTITY_VERIFY_URL", verify_url),
         ) if not value
     ]
     if not factory_path and not canonical_llm_present:
-        missing.append("HERITAGE_DEV_MODEL_FACTORY 或 LLM_*")
+        missing.append("AGENT_DEV_MODEL_FACTORY 或 LLM_*")
     if missing:
         raise DevServerConfigError(
             "本地开发启动缺少必需环境变量: " + ", ".join(missing)
@@ -350,9 +350,9 @@ def _load_dev_knowledge_retrieval_factory(
             + ", ".join(missing)
         )
 
-    corpus_id = values["HERITAGE_DEV_PUBLISHED_CORPUS_ID"]
-    persist_dir = values["HERITAGE_DEV_KNOWLEDGE_PERSIST_DIR"]
-    model_path = values["HERITAGE_DEV_KNOWLEDGE_MODEL_PATH"]
+    corpus_id = values["AGENT_DEV_PUBLISHED_CORPUS_ID"]
+    persist_dir = values["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"]
+    model_path = values["AGENT_DEV_KNOWLEDGE_MODEL_PATH"]
 
     def _factory(
         persistence: PersistenceComponents,
@@ -383,7 +383,7 @@ def _load_dev_knowledge_retrieval_factory(
 
 
 def _load_dev_travel_generation(env: dict[str, str]):
-    """可选装配旅行候选生成能力包（``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY``）。
+    """可选装配旅行候选生成能力包（``AGENT_DEV_TRAVEL_PROVIDER_FACTORY``）。
 
     显式 opt-in（B07-C11-E）：``module:attr`` 指向无参工厂，返回含
     ``planner``（确定性规划引擎）与可选 ``geocoding`` 的能力包。未设置 =
@@ -392,14 +392,14 @@ def _load_dev_travel_generation(env: dict[str, str]):
     不静默降级为无生成能力。工厂实现方自行负责 provider 的显式装配与
     生命周期（组合根不接手工厂内部资源）。
     """
-    path = env.get("HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY", "").strip()
+    path = env.get("AGENT_DEV_TRAVEL_PROVIDER_FACTORY", "").strip()
     if not path:
         return None
-    factory = _load_factory(path, "HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY")
+    factory = _load_factory(path, "AGENT_DEV_TRAVEL_PROVIDER_FACTORY")
     package = factory()
     if getattr(package, "planner", None) is None:
         raise DevServerConfigError(
-            "HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY 返回值缺少 planner"
+            "AGENT_DEV_TRAVEL_PROVIDER_FACTORY 返回值缺少 planner"
             "（确定性规划引擎）"
         )
     return package
@@ -410,7 +410,7 @@ def _load_dev_heritage_query_source(
 ):
     """可选装配非遗资料只读查询源（B07-C33）。
 
-    ``HERITAGE_CORPUS_RO_DB_*`` 五键全缺 → ``None``：查询能力缺席，模型
+    ``AGENT_CORPUS_DB_*`` 五键全缺 → ``None``：查询能力缺席，模型
     侧两个只读工具**不注册**（模型看不到不存在的工具，比给一个必然报错
     的工具干净；与"知识能力未装配"同一语义）。任一键出现即要求齐备，
     半配置属配置错误 → fail-closed 启动失败，不静默少装。
@@ -849,10 +849,10 @@ def main(*, cli_shutdown_guard: bool = False) -> None:
     global _CLI_SHUTDOWN_CLEANUP_COMPLETE, _CLI_SHUTDOWN_WATCHDOG
     global _CLI_INITIAL_THREAD_IDS
     # host/port 先解析：端口非法时不进入装配，不产生任何资源。
-    host = os.environ.get("HERITAGE_DEV_HOST", _DEV_DEFAULT_HOST).strip()
+    host = os.environ.get("AGENT_DEV_HOST", _DEV_DEFAULT_HOST).strip()
     try:
         port = parse_dev_port(
-            os.environ.get("HERITAGE_DEV_PORT", _DEV_DEFAULT_PORT).strip()
+            os.environ.get("AGENT_DEV_PORT", _DEV_DEFAULT_PORT).strip()
         )
     except DevServerConfigError as exc:
         raise SystemExit(f"本地开发启动配置错误: {exc}") from None

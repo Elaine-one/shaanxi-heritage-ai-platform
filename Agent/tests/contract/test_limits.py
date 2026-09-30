@@ -31,7 +31,7 @@ class TestConfigKeys:
 
     def test_env_keys_prefixed_to_avoid_legacy_clash(self):
         """新配置键必须使用独立前缀，不得与旧 Config/memory_budget 键冲突。"""
-        assert all(k.startswith("HERITAGE_RT_") for k in RUNTIME_LIMIT_ENV_KEYS)
+        assert all(k.startswith("AGENT_RUN_") for k in RUNTIME_LIMIT_ENV_KEYS)
 
 
 class TestProductionGuardrails:
@@ -48,14 +48,14 @@ class TestProductionGuardrails:
 
     def test_non_integer_fails(self):
         env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
-        env["HERITAGE_RT_MAX_MODEL_STEPS"] = "unlimited"
+        env["AGENT_RUN_MAX_MODEL_STEPS"] = "unlimited"
         with pytest.raises(RuntimeLimitsError, match="正整数"):
             load_runtime_limits(env)
 
     @pytest.mark.parametrize("bad", ["0", "-1"])
     def test_non_positive_fails(self, bad):
         env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
-        env["HERITAGE_RT_TOOL_RETRY_LIMIT"] = bad
+        env["AGENT_RUN_TOOL_RETRY_LIMIT"] = bad
         with pytest.raises(RuntimeLimitsError):
             load_runtime_limits(env)
 

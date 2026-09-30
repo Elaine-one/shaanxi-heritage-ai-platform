@@ -6,7 +6,7 @@ opt-in** 的（缺省 None → 「开始生成路线」fail-closed 503）。要�
 用上真实的高德地点解析/路线/交通、Open-Meteo 天气与 heritage_db 只读
 事实源，必须：
 
-1. 把 ``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY`` 指向
+1. 把 ``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向
    ``Agent.infrastructure.travel.local_assembly:build_local_travel_providers``；
 2. 把 heritage_db 只读五键放进**进程环境**——这五项只存在于
    ``backend/.env``，不在 ``Agent/.env``（``dev_server`` 的 env 快照只
@@ -39,11 +39,11 @@ TRAVEL_FACTORY = (
     "Agent.infrastructure.travel.local_assembly:build_local_travel_providers"
 )
 RO_DB_KEYS = (
-    "HERITAGE_CORPUS_RO_DB_HOST",
-    "HERITAGE_CORPUS_RO_DB_PORT",
-    "HERITAGE_CORPUS_RO_DB_NAME",
-    "HERITAGE_CORPUS_RO_DB_USER",
-    "HERITAGE_CORPUS_RO_DB_PASSWORD",
+    "AGENT_CORPUS_DB_HOST",
+    "AGENT_CORPUS_DB_PORT",
+    "AGENT_CORPUS_DB_NAME",
+    "AGENT_CORPUS_DB_USER",
+    "AGENT_CORPUS_DB_PASSWORD",
 )
 
 
@@ -124,9 +124,9 @@ def main() -> int:
 
     env = dict(os.environ)
     env.update(read_ro_db_env())
-    env["HERITAGE_DEV_PORT"] = PORT
-    env["HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY"] = TRAVEL_FACTORY
-    # 不注入 HERITAGE_DEV_MODEL_FACTORY：走 Agent/.env 的真实 canonical
+    env["AGENT_DEV_PORT"] = PORT
+    env["AGENT_DEV_TRAVEL_PROVIDER_FACTORY"] = TRAVEL_FACTORY
+    # 不注入 AGENT_DEV_MODEL_FACTORY：走 Agent/.env 的真实 canonical
     # 模型配置（本机开发组合根，不是测试替身；B07-C25 起单文件管理）。
 
     log_dir = REPO_ROOT / "logs"

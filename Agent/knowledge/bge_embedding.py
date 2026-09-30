@@ -65,7 +65,7 @@ class LocalBgeEmbeddingProvider:
     def __init__(self, model_path: str | Path) -> None:
         raw_path = str(model_path or "").strip()
         if not raw_path:
-            raise ValueError("本地 BGE 模型路径不得为空（HERITAGE_KB_EMBEDDING_MODEL_PATH）")
+            raise ValueError("本地 BGE 模型路径不得为空（AGENT_KB_EMBEDDING_MODEL_PATH）")
         path = Path(raw_path).expanduser()
         if not path.exists() or not path.is_dir():
             raise ValueError(f"本地 BGE 模型路径不存在或不是目录: {path}")

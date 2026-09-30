@@ -51,18 +51,18 @@ from Agent.infrastructure.persistence.connection import PersistenceConnectionPoo
 
 def _db_env_ready() -> tuple[bool, str]:
     required = [
-        "HERITAGE_AGENT_V1_DB_HOST",
-        "HERITAGE_AGENT_V1_DB_PORT",
-        "HERITAGE_AGENT_V1_DB_NAME",
-        "HERITAGE_AGENT_V1_DB_USER",
-        "HERITAGE_AGENT_V1_DB_PASSWORD",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE",
+        "AGENT_DB_HOST",
+        "AGENT_DB_PORT",
+        "AGENT_DB_NAME",
+        "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD",
+        "AGENT_DB_POOL_SIZE",
     ]
     missing = [key for key in required if not os.environ.get(key)]
     if missing:
         return False, "缺少环境变量: " + ", ".join(missing)
-    if os.environ["HERITAGE_AGENT_V1_DB_NAME"].strip() != "heritage_agent_v1":
-        return False, "HERITAGE_AGENT_V1_DB_NAME 不是授权库名 heritage_agent_v1"
+    if os.environ["AGENT_DB_NAME"].strip() != "heritage_agent_v1":
+        return False, "AGENT_DB_NAME 不是授权库名 heritage_agent_v1"
     return True, "ok"
 
 
@@ -79,18 +79,18 @@ def _heritage_source_env_ready() -> bool:
     return all(
         os.environ.get(key)
         for key in (
-            "HERITAGE_CORPUS_RO_DB_HOST",
-            "HERITAGE_CORPUS_RO_DB_PORT",
-            "HERITAGE_CORPUS_RO_DB_NAME",
-            "HERITAGE_CORPUS_RO_DB_USER",
-            "HERITAGE_CORPUS_RO_DB_PASSWORD",
+            "AGENT_CORPUS_DB_HOST",
+            "AGENT_CORPUS_DB_PORT",
+            "AGENT_CORPUS_DB_NAME",
+            "AGENT_CORPUS_DB_USER",
+            "AGENT_CORPUS_DB_PASSWORD",
         )
     )
 
 
 requires_heritage_source = pytest.mark.skipif(
     not _heritage_source_env_ready(),
-    reason="heritage_db 只读证据需要独立 HERITAGE_CORPUS_RO_DB_* 账号",
+    reason="heritage_db 只读证据需要独立 AGENT_CORPUS_DB_* 账号",
 )
 
 
@@ -702,11 +702,11 @@ class TestBusinessDbUntouched:
         store = MySqlKnowledgeCorpusStore(comps.pool)
         def business_table_count() -> int:
             conn = open_read_only_heritage_connection(
-                host=os.environ["HERITAGE_CORPUS_RO_DB_HOST"],
-                port=int(os.environ["HERITAGE_CORPUS_RO_DB_PORT"]),
-                user=os.environ["HERITAGE_CORPUS_RO_DB_USER"],
-                password=os.environ["HERITAGE_CORPUS_RO_DB_PASSWORD"],
-                database=os.environ["HERITAGE_CORPUS_RO_DB_NAME"],
+                host=os.environ["AGENT_CORPUS_DB_HOST"],
+                port=int(os.environ["AGENT_CORPUS_DB_PORT"]),
+                user=os.environ["AGENT_CORPUS_DB_USER"],
+                password=os.environ["AGENT_CORPUS_DB_PASSWORD"],
+                database=os.environ["AGENT_CORPUS_DB_NAME"],
             )
             try:
                 with conn.cursor() as cursor:

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """canonical 持久化配置（B07-C2）。
 
-只读专用前缀 ``HERITAGE_AGENT_V1_DB_*``，不读旧业务 ``Config``/``backend/.env``；
+只读专用前缀 ``AGENT_DB_*``，不读旧业务 ``Config``/``backend/.env``；
 全部键必填、无默认值（fail-closed），缺失或非法即抛
 ``PersistenceConfigError``，错误信息不含密码或连接串。
 
@@ -27,12 +27,12 @@ __all__ = [
 
 # 必填环境变量键（全部无默认值，缺失即 fail-closed）
 PERSISTENCE_DB_ENV_KEYS: dict[str, str] = {
-    "HERITAGE_AGENT_V1_DB_HOST": "host",
-    "HERITAGE_AGENT_V1_DB_PORT": "port",
-    "HERITAGE_AGENT_V1_DB_NAME": "database",
-    "HERITAGE_AGENT_V1_DB_USER": "user",
-    "HERITAGE_AGENT_V1_DB_PASSWORD": "password",
-    "HERITAGE_AGENT_V1_DB_POOL_SIZE": "pool_size",
+    "AGENT_DB_HOST": "host",
+    "AGENT_DB_PORT": "port",
+    "AGENT_DB_NAME": "database",
+    "AGENT_DB_USER": "user",
+    "AGENT_DB_PASSWORD": "password",
+    "AGENT_DB_POOL_SIZE": "pool_size",
 }
 
 # B07-C2 用户授权的唯一数据库名
@@ -42,7 +42,7 @@ REQUIRED_DATABASE_NAME = "heritage_agent_v1"
 MYSQL_CHARSET = "utf8mb4"
 
 _ERROR_HINT = (
-    "配置缺失或非法；请检查 HERITAGE_AGENT_V1_DB_* 环境变量"
+    "配置缺失或非法；请检查 AGENT_DB_* 环境变量"
     "（变量名清单见 PERSISTENCE_DB_ENV_KEYS）。"
 )
 
@@ -109,23 +109,23 @@ def load_persistence_config(env: dict[str, str] | None = None) -> PersistenceCon
             )
         return value
 
-    port = _int_field("HERITAGE_AGENT_V1_DB_PORT", "port")
-    pool_size = _int_field("HERITAGE_AGENT_V1_DB_POOL_SIZE", "pool_size")
+    port = _int_field("AGENT_DB_PORT", "port")
+    pool_size = _int_field("AGENT_DB_POOL_SIZE", "pool_size")
 
     # 库名精确匹配，不做 strip 等宽松化（防尾随空白等侥幸通过）
-    database = source["HERITAGE_AGENT_V1_DB_NAME"]
+    database = source["AGENT_DB_NAME"]
     if database != REQUIRED_DATABASE_NAME:
         raise PersistenceConfigError(
-            f"HERITAGE_AGENT_V1_DB_NAME 必须精确等于 {REQUIRED_DATABASE_NAME!r}，"
+            f"AGENT_DB_NAME 必须精确等于 {REQUIRED_DATABASE_NAME!r}，"
             f"收到其他值（禁止连接业务库或未授权数据库）；{_ERROR_HINT}"
         )
 
-    host = source["HERITAGE_AGENT_V1_DB_HOST"].strip()
-    user = source["HERITAGE_AGENT_V1_DB_USER"].strip()
-    password = source["HERITAGE_AGENT_V1_DB_PASSWORD"]
+    host = source["AGENT_DB_HOST"].strip()
+    user = source["AGENT_DB_USER"].strip()
+    password = source["AGENT_DB_PASSWORD"]
     if not host or not user:
         raise PersistenceConfigError(
-            "HERITAGE_AGENT_V1_DB_HOST / HERITAGE_AGENT_V1_DB_USER 不得为空白；"
+            "AGENT_DB_HOST / AGENT_DB_USER 不得为空白；"
             + _ERROR_HINT
         )
 

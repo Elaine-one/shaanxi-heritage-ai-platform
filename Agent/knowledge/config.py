@@ -3,10 +3,10 @@
 
 知识库配置键（唯一供源为 env，组合根不引入第二配置面）：
 
-- 知识库三键：``HERITAGE_KB_BACKEND`` / ``HERITAGE_KB_PERSIST_DIR`` /
-  ``HERITAGE_KB_COLLECTION``；
-- 嵌入配置两键（B07-C5.2）：``HERITAGE_KB_EMBEDDING_BACKEND``（必须恰为
-  ``"local_bge"``）/ ``HERITAGE_KB_EMBEDDING_MODEL_PATH``（本地模型目录，
+- 知识库三键：``AGENT_KB_BACKEND`` / ``AGENT_KB_PERSIST_DIR`` /
+  ``AGENT_KB_COLLECTION``；
+- 嵌入配置两键（B07-C5.2）：``AGENT_KB_EMBEDDING_BACKEND``（必须恰为
+  ``"local_bge"``）/ ``AGENT_KB_EMBEDDING_MODEL_PATH``（本地模型目录，
   显式配置，不猜测默认路径）。
 
 解析规则（fail-closed）：
@@ -50,14 +50,14 @@ __all__ = [
 ]
 
 _KB_ENV_KEYS = (
-    "HERITAGE_KB_BACKEND",
-    "HERITAGE_KB_PERSIST_DIR",
-    "HERITAGE_KB_COLLECTION",
+    "AGENT_KB_BACKEND",
+    "AGENT_KB_PERSIST_DIR",
+    "AGENT_KB_COLLECTION",
 )
 
 _KB_EMBEDDING_ENV_KEYS = (
-    "HERITAGE_KB_EMBEDDING_BACKEND",
-    "HERITAGE_KB_EMBEDDING_MODEL_PATH",
+    "AGENT_KB_EMBEDDING_BACKEND",
+    "AGENT_KB_EMBEDDING_MODEL_PATH",
 )
 
 #: 嵌入后端唯一支持值（本地 BGE；禁止云端 API 或其他后端）。
@@ -85,7 +85,7 @@ def _is_blank(value: str | None) -> bool:
 
 
 def load_knowledge_base_config(env: Mapping[str, str]) -> KnowledgeBaseConfig | None:
-    """fail-closed 解析 HERITAGE_KB_* 配置；五键全缺返回 None。
+    """fail-closed 解析 AGENT_KB_* 配置；五键全缺返回 None。
 
     三键齐备 + 嵌入两键全缺 → 合法配置（``embedding_backend`` 为 None，
     表示嵌入 provider 须由调用方显式注入）；三键齐备 + 嵌入两键齐备 →
@@ -104,21 +104,21 @@ def load_knowledge_base_config(env: Mapping[str, str]) -> KnowledgeBaseConfig | 
         raise ValueError(
             f"知识库嵌入配置不完整，缺少: {','.join(emb_missing)}"
         )
-    backend = env["HERITAGE_KB_BACKEND"].strip()
-    persist_dir = env["HERITAGE_KB_PERSIST_DIR"].strip()
-    collection = env["HERITAGE_KB_COLLECTION"].strip()
+    backend = env["AGENT_KB_BACKEND"].strip()
+    persist_dir = env["AGENT_KB_PERSIST_DIR"].strip()
+    collection = env["AGENT_KB_COLLECTION"].strip()
     if backend != "chroma":
-        raise ValueError("HERITAGE_KB_BACKEND 仅支持 chroma")
+        raise ValueError("AGENT_KB_BACKEND 仅支持 chroma")
     embedding_backend: str | None = None
     embedding_model_path: str | None = None
     if emb_present and not emb_missing:
-        embedding_backend = env["HERITAGE_KB_EMBEDDING_BACKEND"].strip()
+        embedding_backend = env["AGENT_KB_EMBEDDING_BACKEND"].strip()
         if embedding_backend != SUPPORTED_EMBEDDING_BACKEND:
             raise ValueError(
-                "HERITAGE_KB_EMBEDDING_BACKEND 仅支持 local_bge"
+                "AGENT_KB_EMBEDDING_BACKEND 仅支持 local_bge"
                 "（本地模型，禁止云端 API 或其他后端）"
             )
-        embedding_model_path = env["HERITAGE_KB_EMBEDDING_MODEL_PATH"].strip()
+        embedding_model_path = env["AGENT_KB_EMBEDDING_MODEL_PATH"].strip()
     return KnowledgeBaseConfig(
         backend=backend,
         persist_dir=persist_dir,
@@ -132,7 +132,7 @@ def build_local_bge_provider(config: KnowledgeBaseConfig) -> LocalBgeEmbeddingPr
     """按配置构造本地 BGE provider（fail-closed；加载失败不产生索引副作用）。"""
     if config.embedding_backend != SUPPORTED_EMBEDDING_BACKEND:
         raise ValueError(
-            "HERITAGE_KB_EMBEDDING_BACKEND 仅支持 local_bge，拒绝构造嵌入 provider"
+            "AGENT_KB_EMBEDDING_BACKEND 仅支持 local_bge，拒绝构造嵌入 provider"
         )
     return LocalBgeEmbeddingProvider(config.embedding_model_path)
 
@@ -152,7 +152,7 @@ def build_knowledge_retrieval_from_env(
     if embedding_provider is not None:
         if config.embedding_backend is not None:
             raise ValueError(
-                "嵌入 provider 注入与 HERITAGE_KB_EMBEDDING_* env 配置二选一，"
+                "嵌入 provider 注入与 AGENT_KB_EMBEDDING_* env 配置二选一，"
                 "拒绝双源歧义装配"
             )
         require_production_embedding_provider(embedding_provider)

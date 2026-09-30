@@ -125,5 +125,5 @@ def build_persistence_components(
 def build_persistence_from_env(
     env: dict[str, str] | None = None,
 ) -> PersistenceComponents:
-    """从环境变量（``HERITAGE_AGENT_V1_DB_*``）装配；缺失 fail-closed。"""
+    """从环境变量（``AGENT_DB_*``）装配；缺失 fail-closed。"""
     return build_persistence_components(load_persistence_config(env))

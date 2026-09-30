@@ -3,7 +3,7 @@
 （B07-C12.1 确立；B07-C13 扩展：confirm 拆分 accept+finalize；
 B07-C14 扩展：finalize 联动渲染 + artifact 落库 R4/R6/R8/R18）。
 
-前置门：``HERITAGE_AGENT_V1_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
+前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （缺环境变量时整体 skip，默认回归门不依赖 MySQL）。
 
 安全边界（本文件内固化）：
@@ -84,18 +84,18 @@ from Agent.runtime import HarnessRuntimeError
 
 def _db_env_ready() -> tuple[bool, str]:
     required = [
-        "HERITAGE_AGENT_V1_DB_HOST",
-        "HERITAGE_AGENT_V1_DB_PORT",
-        "HERITAGE_AGENT_V1_DB_NAME",
-        "HERITAGE_AGENT_V1_DB_USER",
-        "HERITAGE_AGENT_V1_DB_PASSWORD",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE",
+        "AGENT_DB_HOST",
+        "AGENT_DB_PORT",
+        "AGENT_DB_NAME",
+        "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD",
+        "AGENT_DB_POOL_SIZE",
     ]
     missing = [key for key in required if not os_environ_get(key)]
     if missing:
         return False, "缺少环境变量: " + ", ".join(missing)
     if environ_db_name() != "heritage_agent_v1":
-        return False, "HERITAGE_AGENT_V1_DB_NAME 不是授权库名 heritage_agent_v1"
+        return False, "AGENT_DB_NAME 不是授权库名 heritage_agent_v1"
     return True, "ok"
 
 
@@ -108,7 +108,7 @@ def os_environ_get(key: str) -> str | None:
 def environ_db_name() -> str:
     import os
 
-    return os.environ.get("HERITAGE_AGENT_V1_DB_NAME", "").strip()
+    return os.environ.get("AGENT_DB_NAME", "").strip()
 
 
 _GATE = _db_env_ready()

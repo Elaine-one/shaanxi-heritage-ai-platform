@@ -41,7 +41,7 @@ class TestFailClosedComposition:
         message = str(exc.value)
         # fail-closed：六键全部列入缺失报告
         for key in ("HOST", "PORT", "NAME", "USER", "PASSWORD", "POOL_SIZE"):
-            assert f"HERITAGE_AGENT_V1_DB_{key}" in message, key
+            assert f"AGENT_DB_{key}" in message, key
         # 不含连接串/凭据值形态
         assert "://" not in message
         assert "mysql://" not in message
@@ -50,12 +50,12 @@ class TestFailClosedComposition:
     def test_wrong_database_name_rejected_at_composition(self):
         """错库名在组合根入口即被拒（防误连业务库）。"""
         env = {
-            "HERITAGE_AGENT_V1_DB_HOST": "127.0.0.1",
-            "HERITAGE_AGENT_V1_DB_PORT": "3306",
-            "HERITAGE_AGENT_V1_DB_NAME": "heritage_db",
-            "HERITAGE_AGENT_V1_DB_USER": "u",
-            "HERITAGE_AGENT_V1_DB_PASSWORD": "p",
-            "HERITAGE_AGENT_V1_DB_POOL_SIZE": "2",
+            "AGENT_DB_HOST": "127.0.0.1",
+            "AGENT_DB_PORT": "3306",
+            "AGENT_DB_NAME": "heritage_db",
+            "AGENT_DB_USER": "u",
+            "AGENT_DB_PASSWORD": "p",
+            "AGENT_DB_POOL_SIZE": "2",
         }
         with pytest.raises(PersistenceConfigError):
             build_persistence_from_env(env=env)

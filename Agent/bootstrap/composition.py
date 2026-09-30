@@ -2,7 +2,7 @@
 """canonical 组合根：显式装配持久化组件与 API 依赖（B07-C2 续跑接线）。
 
 职责边界：
-- ``build_canonical_deps_from_env``：从 ``HERITAGE_AGENT_V1_DB_*`` 环境变量
+- ``build_canonical_deps_from_env``：从 ``AGENT_DB_*`` 环境变量
   fail-closed 装配持久化组件（版本化迁移幂等执行），并把六类 owner store
   中的 Thread/Transcript/Plan/Artifact 注入 :class:`CanonicalDeps`；
   ``harness`` 由调用方显式提供（协议位注入，无默认 fake 路径）；
@@ -10,7 +10,7 @@
   ——用 ``PersistentHeritageHarness``（Run 生命周期持久化 owner = MySQL
   ``runs`` 表）装配完整 canonical 依赖；``model``/``executor``/
   ``identity_provider`` 为必填关键字参数（无默认值），limits 经
-  ``load_runtime_limits`` fail-closed 读取（``HERITAGE_RT_*``）；
+  ``load_runtime_limits`` fail-closed 读取（``AGENT_RUN_*``）；
 - **fail-closed**：配置缺失/非法/建连失败一律抛错，绝不静默回退 InMemory
   替身（禁止伪生产化）；不存在"默认 model/默认工具"路径；
 - **不自动挂载**：不修改 ``create_app`` 默认行为、不绑定端口、不接入生产
@@ -26,7 +26,7 @@
   与 Run 生命周期（状态/pending interaction/Thread 守卫）持久化于 MySQL，
   进程重建后可经真实 Harness 路径读回状态/事件/Recovery（见集成测试）；
   **"LangGraph durable interrupt 恢复"自 B07-C23 起已实现**：interaction
-  挂起现场落 durable checkpointer（``HERITAGE_RUNTIME_CHECKPOINT_DB``
+  挂起现场落 durable checkpointer（``AGENT_CHECKPOINT_DB``
   SQLite 文件），重启后 resume 从挂起点恢复同一轮执行；**"执行中 Run 的
   跨进程继续执行"仍未实现**：执行中 Task 仍是进程内 asyncio Task，重启后
   由部署方显式调用 ``fail_orphaned_executing_runs`` 落安全终态（不静默
@@ -337,7 +337,7 @@ def build_canonical_persistent_composition(
     - ``executor``：符合 :class:`ToolExecutor` 协议的工具执行器；
     - ``identity_provider``：符合 :class:`IdentityProvider` 协议
       （Django Session 身份仍由调用方显式传入）；
-    - ``env``：``HERITAGE_AGENT_V1_DB_*`` 与 ``HERITAGE_RT_*`` 环境变量
+    - ``env``：``AGENT_DB_*`` 与 ``AGENT_RUN_*`` 环境变量
       字典（``None`` 读进程环境；limits fail-closed，缺失即失败）；
     - ``context_assembler``/``tool_catalog``（B07-C4）：Run 期模型输入组装
       与能力筛选依赖；缺省装配 canonical 默认实现（``PriorityContextAssembler``
@@ -352,7 +352,7 @@ def build_canonical_persistent_composition(
       能力与 Agent Profile 能力策略，显式注入 :class:`HarnessDependencies`
       （``None`` = 能力缺席，Run 以"未装配"语义留空继续；知识库 env 配置
       经 :func:`Agent.knowledge.build_knowledge_retrieval_from_env`
-      fail-closed 构造后传入——本组合根不读 ``HERITAGE_KB_*`` 之外的配置，
+      fail-closed 构造后传入——本组合根不读 ``AGENT_KB_*`` 之外的配置，
       也不以 env 缺失回退旧检索）。
     - ``favorites_provider``（B07-C10）：规划草稿收藏提供方（实现
       ``UserFavoritesProvider`` 协议；生产 = ``DjangoFavoritesProvider``）。
@@ -434,7 +434,7 @@ def build_canonical_persistent_composition(
             plan_repo=persistence.plan_store,
             permission_provider=permission_provider,
             # B07-C23：执行现场 durable checkpoint（interaction 挂起/恢复）。
-            # 未配置 HERITAGE_RUNTIME_CHECKPOINT_DB 时退化为实例级内存现场
+            # 未配置 AGENT_CHECKPOINT_DB 时退化为实例级内存现场
             # （重启后挂起 Run 不可恢复）——生产部署必须配置该文件路径。
             checkpoint_db=resolve_checkpoint_db(env),
             generation_runner=(generation_runner :=

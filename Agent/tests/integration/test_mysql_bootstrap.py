@@ -8,7 +8,7 @@
 - 库已存在 → 只断言可连接并输出 EXISTS，绝不覆盖/清空/接管；
 - 库已存在但含未知数据（无 schema_migrations 且已有业务表）→ 立即失败报告；
 - 除 ``CREATE DATABASE`` 外零 DDL/DML（表结构由 SchemaMigrator 建立）；
-- 凭据仅从 ``HERITAGE_AGENT_V1_DB_*`` 读取；输出不含密码/连接串。
+- 凭据仅从 ``AGENT_DB_*`` 读取；输出不含密码/连接串。
 """
 
 from __future__ import annotations
@@ -23,18 +23,18 @@ from Agent.infrastructure.persistence import load_persistence_config
 
 def _db_env_ready() -> tuple[bool, str]:
     required = [
-        "HERITAGE_AGENT_V1_DB_HOST",
-        "HERITAGE_AGENT_V1_DB_PORT",
-        "HERITAGE_AGENT_V1_DB_NAME",
-        "HERITAGE_AGENT_V1_DB_USER",
-        "HERITAGE_AGENT_V1_DB_PASSWORD",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE",
+        "AGENT_DB_HOST",
+        "AGENT_DB_PORT",
+        "AGENT_DB_NAME",
+        "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD",
+        "AGENT_DB_POOL_SIZE",
     ]
     missing = [key for key in required if not os.environ.get(key)]
     if missing:
         return False, "缺少环境变量: " + ", ".join(missing)
-    if os.environ["HERITAGE_AGENT_V1_DB_NAME"].strip() != "heritage_agent_v1":
-        return False, "HERITAGE_AGENT_V1_DB_NAME 不是授权库名 heritage_agent_v1"
+    if os.environ["AGENT_DB_NAME"].strip() != "heritage_agent_v1":
+        return False, "AGENT_DB_NAME 不是授权库名 heritage_agent_v1"
     return True, "ok"
 
 

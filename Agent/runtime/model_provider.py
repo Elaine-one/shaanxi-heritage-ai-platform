@@ -5,8 +5,8 @@
 
 - ``CanonicalLlmConfig`` / ``load_canonical_llm_config``：``LLM_*``
   fail-closed 配置（全缺 = 能力缺席返回 ``None``；半配置/非法值一律失败；
-  统一读取 ``LLM_*``；不读取 Django ``DB_*``、``HERITAGE_AGENT_V1_DB_*`` 或
-  ``HERITAGE_KB_*`` 作为回退）；
+  统一读取 ``LLM_*``；不读取 Django ``DB_*``、``AGENT_DB_*`` 或
+  ``AGENT_KB_*`` 作为回退）；
 - ``ModelProvider`` / ``ModelTransport`` Protocol：模型调用的协议 seam。
   transport 负责 provider 格式序列化 + HTTP + 状态→失败类别映射；provider
   负责响应结构规范化与校验。二者均可注入替身（测试零真实网络）；
@@ -174,8 +174,8 @@ def load_canonical_llm_config(
     - 主配置出现 → provider/key/model 必须齐备，地址可用共享厂商默认；出现但空白、缺键、非法值均抛
       :class:`CanonicalLlmConfigError`（错误信息只含 env 键名与原因类别，
       不回显值，避免把密钥/URL 写进错误消息）；
-    - 不读取旧独立模型前缀、Django ``DB_*``、``HERITAGE_AGENT_V1_DB_*``、
-      ``HERITAGE_KB_*``——它们不出现在本函数的任何读取路径。
+    - 不读取旧独立模型前缀、Django ``DB_*``、``AGENT_DB_*``、
+      ``AGENT_KB_*``——它们不出现在本函数的任何读取路径。
     """
     source = os.environ if env is None else env
     present = [

@@ -33,19 +33,19 @@ class TestFailClosedComposition:
             )
         message = str(exc.value)
         for key in ("HOST", "PORT", "NAME", "USER", "PASSWORD", "POOL_SIZE"):
-            assert f"HERITAGE_AGENT_V1_DB_{key}" in message, key
+            assert f"AGENT_DB_{key}" in message, key
         assert "://" not in message
         assert "mysql://" not in message
 
     def test_wrong_database_name_rejected_before_connection(self):
         """错库名（业务库）在配置校验即拒绝，不建立任何连接。"""
         env = {
-            "HERITAGE_AGENT_V1_DB_HOST": "127.0.0.1",
-            "HERITAGE_AGENT_V1_DB_PORT": "3306",
-            "HERITAGE_AGENT_V1_DB_NAME": "heritage_db",
-            "HERITAGE_AGENT_V1_DB_USER": "u",
-            "HERITAGE_AGENT_V1_DB_PASSWORD": "p",
-            "HERITAGE_AGENT_V1_DB_POOL_SIZE": "2",
+            "AGENT_DB_HOST": "127.0.0.1",
+            "AGENT_DB_PORT": "3306",
+            "AGENT_DB_NAME": "heritage_db",
+            "AGENT_DB_USER": "u",
+            "AGENT_DB_PASSWORD": "p",
+            "AGENT_DB_POOL_SIZE": "2",
         }
         with pytest.raises(PersistenceConfigError):
             build_canonical_deps_from_env(
@@ -222,12 +222,12 @@ class TestReadinessProbeInjection:
     """``build_canonical_deps_from_env`` 装配 MySqlReadinessProbe（B07-C3）。"""
 
     _VALID_ENV = {
-        "HERITAGE_AGENT_V1_DB_HOST": "127.0.0.1",
-        "HERITAGE_AGENT_V1_DB_PORT": "3306",
-        "HERITAGE_AGENT_V1_DB_NAME": "heritage_agent_v1",
-        "HERITAGE_AGENT_V1_DB_USER": "u",
-        "HERITAGE_AGENT_V1_DB_PASSWORD": "p",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE": "2",
+        "AGENT_DB_HOST": "127.0.0.1",
+        "AGENT_DB_PORT": "3306",
+        "AGENT_DB_NAME": "heritage_agent_v1",
+        "AGENT_DB_USER": "u",
+        "AGENT_DB_PASSWORD": "p",
+        "AGENT_DB_POOL_SIZE": "2",
     }
 
     def test_env_composition_injects_mysql_probe(self, monkeypatch):

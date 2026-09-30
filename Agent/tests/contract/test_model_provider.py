@@ -4,8 +4,8 @@
 覆盖（全部使用 MockTransport / 脚本化替身，**零真实网络、零真实模型**）：
 
 1. ``LLM_*`` 配置矩阵：统一 LLM_*；主键全缺=能力缺席；半配置/空白/
-   非法值 fail-closed；统一读取 ``LLM_*``，不读``DB_*``/``HERITAGE_AGENT_V1_DB_*``/
-   ``HERITAGE_KB_*``；
+   非法值 fail-closed；统一读取 ``LLM_*``，不读``DB_*``/``AGENT_DB_*``/
+   ``AGENT_KB_*``；
 2. ``build_canonical_production_model`` 显式工厂边界与默认路径不自动启用；
 3. 请求安全：请求头白名单、payload 字段登记制、未知响应字段丢弃、
    递归不可变数据模型；
@@ -269,10 +269,10 @@ class TestCanonicalLlmConfig:
     def test_never_reads_django_or_agent_db_or_kb_env(self):
         env = {
             "DB_HOST": "localhost", "DB_PASSWORD": "x",
-            "HERITAGE_AGENT_V1_DB_HOST": "localhost",
-            "HERITAGE_AGENT_V1_DB_PASSWORD": "x",
-            "HERITAGE_KB_CHROMA_DIR": "./data/chromadb",
-            "HERITAGE_KB_COLLECTION": "kb",
+            "AGENT_DB_HOST": "localhost",
+            "AGENT_DB_PASSWORD": "x",
+            "AGENT_KB_CHROMA_DIR": "./data/chromadb",
+            "AGENT_KB_COLLECTION": "kb",
         }
         assert load_canonical_llm_config(env) is None
 
@@ -333,7 +333,7 @@ class TestProductionFactoryBoundary:
 
         env = {
             **_VALID_ENV,
-            "HERITAGE_DEV_IDENTITY_VERIFY_URL": "http://127.0.0.1:8000/profile/me/",
+            "AGENT_DEV_IDENTITY_VERIFY_URL": "http://127.0.0.1:8000/profile/me/",
         }
         with pytest.raises(RuntimeLimitsError) as excinfo:
             _load_dev_model_and_verify_url(env)

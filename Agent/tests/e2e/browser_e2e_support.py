@@ -5,7 +5,7 @@
 - **不依赖**真实用户、真实 Cookie、真实 API Key、真实 ``heritage_db`` 数据或
   生产服务：Django 侧使用 ``heritage_project.test_settings`` + 临时文件
   sqlite + 本测试自建 fixtures（1 个测试用户 / 3 个 Heritage / 2 条收藏）；
-  canonical 侧使用 dev_server 子进程 + ``HERITAGE_DEV_MODEL_FACTORY`` 指向
+  canonical 侧使用 dev_server 子进程 + ``AGENT_DEV_MODEL_FACTORY`` 指向
   本模块的确定性 fake 模型（零网络、零 Key、不调用任何真实模型）；
 - canonical 持久化使用既有授权库 ``heritage_agent_v1``（与集成测试同一
   前置门）：测试前后对测试用户做"快照-精准清理"，仅删除本次运行新增的
@@ -82,7 +82,7 @@ def browser_opt_in() -> bool:
 
 
 def build_fake_model():
-    """``HERITAGE_DEV_MODEL_FACTORY`` 指向的确定性测试模型工厂。
+    """``AGENT_DEV_MODEL_FACTORY`` 指向的确定性测试模型工厂。
 
     返回满足 canonical ``RuntimeModel`` 协议（``async step(request)``）的
     固定回复模型：零网络、零 API Key、每次返回同一句固定文案。
@@ -342,7 +342,7 @@ class _FakeRouteProvider:
 
 
 class _FakeTravelProviderBundle:
-    """``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包（planner 必备）。"""
+    """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包（planner 必备）。"""
 
     def __init__(self, planner, geocoding) -> None:
         self.planner = planner
@@ -380,7 +380,7 @@ class _FakeProfileReader:
 
 
 def build_fake_travel_providers():
-    """``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的确定性旅行能力工厂。
+    """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的确定性旅行能力工厂。
 
     组合确定性规划引擎 + fake 地点事实/解析/路线 provider：零网络、零
     Key、不写业务库；天气 provider 缺席（引擎据实生成待确认项，正好
@@ -404,19 +404,19 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
                     canonical_port: int = CANONICAL_PORT):
     """启动 canonical dev_server 子进程（fake 模型工厂 + verify 指向 LiveServer）。
 
-    持久化环境沿用本机既有 ``HERITAGE_AGENT_V1_DB_*``（dev_server 内部经
+    持久化环境沿用本机既有 ``AGENT_DB_*``（dev_server 内部经
     ``load_local_dev_environment`` 读取，本函数不复制任何凭据到日志）。
     同时注入 fake 旅行能力工厂：候选行程生成本地确定性完成（零网络）。
     """
     env = dict(os.environ)
-    env["HERITAGE_DEV_PORT"] = str(canonical_port)
-    env["HERITAGE_DEV_IDENTITY_VERIFY_URL"] = (
+    env["AGENT_DEV_PORT"] = str(canonical_port)
+    env["AGENT_DEV_IDENTITY_VERIFY_URL"] = (
         f"http://127.0.0.1:{live_port}/api/agent-auth/verify/"
     )
-    env["HERITAGE_DEV_MODEL_FACTORY"] = (
+    env["AGENT_DEV_MODEL_FACTORY"] = (
         "Agent.tests.e2e.browser_e2e_support:build_fake_model"
     )
-    env["HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY"] = (
+    env["AGENT_DEV_TRAVEL_PROVIDER_FACTORY"] = (
         "Agent.tests.e2e.browser_e2e_support:build_fake_travel_providers"
     )
     log = open(log_path, "w", encoding="utf-8")

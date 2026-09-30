@@ -212,7 +212,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             # 真相源分工：本组表只存 corpus/revision **元数据与发布指针**
             # （ID、状态、清单 hash、chunk/doc 计数、collection 名、时间、
             # 失败摘要）；chunk 正文与 embedding 唯一存于独立知识索引
-            # （HERITAGE_KB_PERSIST_DIR 下 per-revision collection）——本表
+            # （AGENT_KB_PERSIST_DIR 下 per-revision collection）——本表
             # 不存任何正文副本，不构成与索引的第二真相源。
             # kb_revisions.collection_name 全库唯一：collection 与 revision
             # 一一对应，杜绝不同 corpus/revision 混写同一 collection。

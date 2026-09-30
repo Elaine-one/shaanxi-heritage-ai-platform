@@ -125,7 +125,7 @@ class TestMcpConfig:
         """按能力混合：MCP 与 REST 并存，不是二选一。"""
         config = load_travel_provider_config(environ={
             "AMAP_API_KEY": "test-key",
-            "HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT,
+            "AMAP_MCP_ENDPOINT": _MCP_ENDPOINT,
         })
         assert config.mcp is not None
         assert config.mcp.endpoint == _MCP_ENDPOINT
@@ -135,7 +135,7 @@ class TestMcpConfig:
     def test_mcp_implies_amap_present(self):
         config = load_travel_provider_config(environ={
             "AMAP_API_KEY": "test-key",
-            "HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT,
+            "AMAP_MCP_ENDPOINT": _MCP_ENDPOINT,
         })
         assert config.mcp is not None and config.amap is not None
         assert config.any_configured
@@ -144,16 +144,16 @@ class TestMcpConfig:
     def test_known_transports_accepted(self, transport):
         config = load_travel_provider_config(environ={
             "AMAP_API_KEY": "test-key",
-            "HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT,
-            "HERITAGE_TRAVEL_MCP_TRANSPORT": transport,
+            "AMAP_MCP_ENDPOINT": _MCP_ENDPOINT,
+            "AMAP_MCP_TRANSPORT": transport,
         })
         assert config.mcp.transport == transport
 
     def test_blank_transport_falls_back_to_default(self):
         config = load_travel_provider_config(environ={
             "AMAP_API_KEY": "test-key",
-            "HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT,
-            "HERITAGE_TRAVEL_MCP_TRANSPORT": "  ",
+            "AMAP_MCP_ENDPOINT": _MCP_ENDPOINT,
+            "AMAP_MCP_TRANSPORT": "  ",
         })
         assert config.mcp.transport == "streamable_http"
 
@@ -162,8 +162,8 @@ class TestMcpConfig:
         with pytest.raises(Exception, match="传输方式不合法"):
             load_travel_provider_config(environ={
                 "AMAP_API_KEY": "test-key",
-                "HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT,
-                "HERITAGE_TRAVEL_MCP_TRANSPORT": transport,
+                "AMAP_MCP_ENDPOINT": _MCP_ENDPOINT,
+                "AMAP_MCP_TRANSPORT": transport,
             })
 
     @pytest.mark.parametrize("endpoint", [
@@ -175,14 +175,14 @@ class TestMcpConfig:
         with pytest.raises(Exception, match="必须为 https"):
             load_travel_provider_config(environ={
                 "AMAP_API_KEY": "test-key",
-                "HERITAGE_TRAVEL_MCP_ENDPOINT": endpoint,
+                "AMAP_MCP_ENDPOINT": endpoint,
             })
 
     def test_endpoint_without_map_credential_rejected(self):
         """半配置：有 MCP 地址却没有高德凭据——不猜测，配置错误。"""
         with pytest.raises(Exception, match="配置不完整"):
             load_travel_provider_config(environ={
-                "HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT,
+                "AMAP_MCP_ENDPOINT": _MCP_ENDPOINT,
             })
 
     def test_transport_without_endpoint_rejected(self):
@@ -190,7 +190,7 @@ class TestMcpConfig:
         with pytest.raises(Exception, match="配置不完整"):
             load_travel_provider_config(environ={
                 "AMAP_API_KEY": "test-key",
-                "HERITAGE_TRAVEL_MCP_TRANSPORT": "sse",
+                "AMAP_MCP_TRANSPORT": "sse",
             })
 
     def test_mcp_config_carries_no_credential(self):

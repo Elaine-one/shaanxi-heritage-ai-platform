@@ -326,7 +326,7 @@ class SharedComponents:
     实例指向同一组 store，各持有各自 model/executor 与进程内 task）。
 
     B07-C23：执行现场（LangGraph checkpoint）也是跨实例共享的 durable
-    站点——生产为 ``HERITAGE_RUNTIME_CHECKPOINT_DB`` 指向的 SQLite 文件，
+    站点——生产为 ``AGENT_CHECKPOINT_DB`` 指向的 SQLite 文件，
     测试以同一 ``InMemorySaver`` 实例模拟"同一站点被两个实例访问"。
     """
 

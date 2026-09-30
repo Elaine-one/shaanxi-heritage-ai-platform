@@ -43,11 +43,11 @@ def _env(**overrides) -> dict:
     """装配所需的最小 env（占位值；不含任何真实凭据）。"""
     env = {
         "AMAP_API_KEY": _FAKE_KEY,
-        "HERITAGE_CORPUS_RO_DB_HOST": "127.0.0.1",
-        "HERITAGE_CORPUS_RO_DB_PORT": "3306",
-        "HERITAGE_CORPUS_RO_DB_NAME": "heritage_db",
-        "HERITAGE_CORPUS_RO_DB_USER": "ro_user",
-        "HERITAGE_CORPUS_RO_DB_PASSWORD": "test-placeholder",
+        "AGENT_CORPUS_DB_HOST": "127.0.0.1",
+        "AGENT_CORPUS_DB_PORT": "3306",
+        "AGENT_CORPUS_DB_NAME": "heritage_db",
+        "AGENT_CORPUS_DB_USER": "ro_user",
+        "AGENT_CORPUS_DB_PASSWORD": "test-placeholder",
     }
     env.update(overrides)
     return env
@@ -67,24 +67,24 @@ class TestAdditiveAssembly:
         assert bundle.poi is None
 
     def test_with_mcp_endpoint_both_capabilities_appear(self):
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         assert isinstance(bundle.distance, AmapMcpDistanceAdapter)
         assert isinstance(bundle.poi, AmapMcpPoiAdapter)
 
     def test_mcp_does_not_displace_rest_capabilities(self):
         """按能力混合：装了 MCP，REST 那几项照旧在。"""
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         assert bundle.planner is not None
         assert bundle.geocoding is not None
 
     def test_planner_is_present_regardless(self):
-        for overrides in ({}, {"HERITAGE_TRAVEL_MCP_ENDPOINT": _MCP_ENDPOINT}):
+        for overrides in ({}, {"AMAP_MCP_ENDPOINT": _MCP_ENDPOINT}):
             assert _bundle(**overrides).planner is not None
 
     def test_transport_choice_reaches_provenance(self):
         bundle = _bundle(
-            HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT,
-            HERITAGE_TRAVEL_MCP_TRANSPORT="sse",
+            AMAP_MCP_ENDPOINT=_MCP_ENDPOINT,
+            AMAP_MCP_TRANSPORT="sse",
         )
         assert bundle.distance.provider_name == "amap_mcp_sse"
         assert bundle.poi.provider_name == "amap_mcp_sse"
@@ -96,18 +96,18 @@ class TestSessionLifecycle:
 
     def test_adapters_share_one_session_owner(self):
         """一条会话供两个 adapter 共用：各建一个会白白多一条连接。"""
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         assert bundle.distance._client is bundle.poi._client
 
     def test_session_owner_is_registered_for_close_exactly_once(self):
         """登记两次会让关闭路径重复关闭同一条会话。"""
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         client = bundle.distance._client
         assert list(bundle._closables).count(client) == 1
 
     def test_adapters_are_not_registered_for_close(self):
         """adapter 只是使用者，会话归客户端所有——登记 adapter 会关到空处。"""
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         assert bundle.distance not in bundle._closables
         assert bundle.poi not in bundle._closables
 
@@ -118,11 +118,11 @@ class TestSessionLifecycle:
         装配改成异步，代价大于收益；失败留到首次调用按能力失败呈现，效果
         相同（没有可回退的第二实现）。
         """
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         assert bundle.distance._client.is_open is False
 
     def test_aclose_reaches_the_session_owner(self):
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         client = bundle.distance._client
         calls: list[int] = []
 
@@ -139,7 +139,7 @@ class TestSessionLifecycle:
         asyncio.run(bundle.aclose())  # 幂等
 
     def test_aclose_is_idempotent_with_mcp(self):
-        bundle = _bundle(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        bundle = _bundle(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         asyncio.run(bundle.aclose())
         asyncio.run(bundle.aclose())
 
@@ -155,11 +155,11 @@ class TestAssemblyFailClosed:
             build_local_travel_providers(env=env)
 
     @pytest.mark.parametrize("missing", [
-        "HERITAGE_CORPUS_RO_DB_HOST",
-        "HERITAGE_CORPUS_RO_DB_PORT",
-        "HERITAGE_CORPUS_RO_DB_NAME",
-        "HERITAGE_CORPUS_RO_DB_USER",
-        "HERITAGE_CORPUS_RO_DB_PASSWORD",
+        "AGENT_CORPUS_DB_HOST",
+        "AGENT_CORPUS_DB_PORT",
+        "AGENT_CORPUS_DB_NAME",
+        "AGENT_CORPUS_DB_USER",
+        "AGENT_CORPUS_DB_PASSWORD",
     ])
     def test_missing_ro_db_key_rejected_by_name(self, missing):
         env = _env()
@@ -171,16 +171,16 @@ class TestAssemblyFailClosed:
 
     def test_non_numeric_ro_db_port_rejected(self):
         with pytest.raises(TravelAssemblyError, match="不是合法端口"):
-            _bundle(HERITAGE_CORPUS_RO_DB_PORT="not-a-port")
+            _bundle(AGENT_CORPUS_DB_PORT="not-a-port")
 
     def test_error_messages_never_echo_the_credential(self):
         with pytest.raises(TravelAssemblyError) as excinfo:
-            _bundle(HERITAGE_CORPUS_RO_DB_PORT="not-a-port")
+            _bundle(AGENT_CORPUS_DB_PORT="not-a-port")
         assert _FAKE_KEY not in str(excinfo.value)
 
     def test_mcp_endpoint_without_credential_rejected_at_config_layer(self):
         """MCP 与 REST 共用凭据：没有凭据就谈不上装配（配置层拒，不静默跳过）。"""
-        env = _env(HERITAGE_TRAVEL_MCP_ENDPOINT=_MCP_ENDPOINT)
+        env = _env(AMAP_MCP_ENDPOINT=_MCP_ENDPOINT)
         env.pop("AMAP_API_KEY")
         with pytest.raises(TravelProviderConfigError, match="配置不完整"):
             build_local_travel_providers(env=env)

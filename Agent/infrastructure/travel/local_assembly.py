@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """本机开发用的旅行生成能力装配（B07-C19.1）——**真实 provider，非测试替身**。
 
-用途：把 ``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY`` 指向本模块的
+用途：把 ``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向本模块的
 :func:`build_local_travel_providers`，dev_server 即装配真实的高德地点解析 /
 路线 / 交通可达性、Open-Meteo 天气，以及 heritage_db 只读地点事实源、
 项目内容事实源与知识库补足来源（B07-C20）。
@@ -17,11 +17,11 @@ opt-in 语义不变；不设置时生成能力仍为未装配，``start`` 端点
 
 - ``AMAP_API_KEY`` / ``AMAP_API_URL``——高德 REST；
 - ``WEATHER_API_URL``（``WEATHER_API_KEY`` 参与半配置校验；Open-Meteo 无鉴权）；
-- ``HERITAGE_CORPUS_RO_DB_{HOST,PORT,NAME,USER,PASSWORD}``——heritage_db
+- ``AGENT_CORPUS_DB_{HOST,PORT,NAME,USER,PASSWORD}``——heritage_db
   只读账号，交给 :class:`MySqlHeritageLocationReader`。
 
-B07-C36 起另有一组**可选的纯增量**键 ``HERITAGE_TRAVEL_MCP_ENDPOINT`` /
-``HERITAGE_TRAVEL_MCP_TRANSPORT``——高德 MCP，补 REST 给不出的星形路网测距
+B07-C36 起另有一组**可选的纯增量**键 ``AMAP_MCP_ENDPOINT`` /
+``AMAP_MCP_TRANSPORT``——高德 MCP，补 REST 给不出的星形路网测距
 与 POI 检索。**没有"二选一"**：这两个能力在 REST 侧本就没有实现，所以是
 装或不装，而不是切换。未给地址时两能力缺席（``distance``/``poi`` 为
 ``None``），与"知识能力未装配"同一语义。
@@ -87,11 +87,11 @@ __all__ = ["TravelAssemblyError", "LocalTravelProviderBundle", "RO_DB_KEYS",
            "build_local_travel_providers", "read_ro_db_config"]
 
 RO_DB_KEYS = (
-    "HERITAGE_CORPUS_RO_DB_HOST",
-    "HERITAGE_CORPUS_RO_DB_PORT",
-    "HERITAGE_CORPUS_RO_DB_NAME",
-    "HERITAGE_CORPUS_RO_DB_USER",
-    "HERITAGE_CORPUS_RO_DB_PASSWORD",
+    "AGENT_CORPUS_DB_HOST",
+    "AGENT_CORPUS_DB_PORT",
+    "AGENT_CORPUS_DB_NAME",
+    "AGENT_CORPUS_DB_USER",
+    "AGENT_CORPUS_DB_PASSWORD",
 )
 
 
@@ -100,7 +100,7 @@ class TravelAssemblyError(Exception):
 
 
 class LocalTravelProviderBundle:
-    """``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包。
+    """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包。
 
     ``planner`` 为组合根消费的必备项；``geocoding`` 供出发地解析；
     ``distance``/``poi`` 为 B07-C36 的 MCP 增量能力（未配置时为 ``None``）。
@@ -177,19 +177,19 @@ def read_ro_db_config(env: Mapping[str, str]) -> dict:
             "heritage_db 只读凭据不完整，缺少：" + "、".join(missing)
             + "（B07-C25 起本机配置于 Agent/.env 的 RO 五键）"
         )
-    raw_port = env["HERITAGE_CORPUS_RO_DB_PORT"].strip()
+    raw_port = env["AGENT_CORPUS_DB_PORT"].strip()
     try:
         port = int(raw_port)
     except ValueError as exc:
         raise TravelAssemblyError(
-            "HERITAGE_CORPUS_RO_DB_PORT 不是合法端口"
+            "AGENT_CORPUS_DB_PORT 不是合法端口"
         ) from exc
     return {
-        "host": env["HERITAGE_CORPUS_RO_DB_HOST"].strip(),
+        "host": env["AGENT_CORPUS_DB_HOST"].strip(),
         "port": port,
-        "user": env["HERITAGE_CORPUS_RO_DB_USER"].strip(),
-        "password": env["HERITAGE_CORPUS_RO_DB_PASSWORD"],
-        "database": env["HERITAGE_CORPUS_RO_DB_NAME"].strip(),
+        "user": env["AGENT_CORPUS_DB_USER"].strip(),
+        "password": env["AGENT_CORPUS_DB_PASSWORD"],
+        "database": env["AGENT_CORPUS_DB_NAME"].strip(),
     }
 
 
@@ -223,7 +223,7 @@ def _dev_env_snapshot() -> dict[str, str]:
 
 
 def build_local_travel_providers(env: Mapping[str, str] | None = None):
-    """``HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的装配入口（无参调用）。
+    """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的装配入口（无参调用）。
 
     ``env=None``（dev_server 的无参工厂调用形态）时读「进程环境 +
     Agent dotenv」快照；可用 ``env`` 显式注入（便于测试，完全不读

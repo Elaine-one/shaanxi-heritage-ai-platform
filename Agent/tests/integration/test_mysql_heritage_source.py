@@ -11,8 +11,8 @@
 - 抽取前后对业务库做证据对比：表数量、``heritage_api_heritage`` 行数、
   可用的更新时间证据（information_schema TABLES UPDATE_TIME，可能为
   NULL）——本批不修改业务库，证据必须前后一致；
-- 环境门控要求独立的 ``HERITAGE_CORPUS_RO_DB_*``；该账号不得从 Django
-  ``DB_*`` 或 ``HERITAGE_AGENT_V1_DB_*`` 回退推导，且仅有
+- 环境门控要求独立的 ``AGENT_CORPUS_DB_*``；该账号不得从 Django
+  ``DB_*`` 或 ``AGENT_DB_*`` 回退推导，且仅有
   ``heritage_db`` 的 ``SELECT`` 权限。
 """
 
@@ -37,11 +37,11 @@ from Agent.knowledge.heritage_source import (
 
 def _source_env_ready() -> bool:
     required = (
-        "HERITAGE_CORPUS_RO_DB_HOST",
-        "HERITAGE_CORPUS_RO_DB_PORT",
-        "HERITAGE_CORPUS_RO_DB_NAME",
-        "HERITAGE_CORPUS_RO_DB_USER",
-        "HERITAGE_CORPUS_RO_DB_PASSWORD",
+        "AGENT_CORPUS_DB_HOST",
+        "AGENT_CORPUS_DB_PORT",
+        "AGENT_CORPUS_DB_NAME",
+        "AGENT_CORPUS_DB_USER",
+        "AGENT_CORPUS_DB_PASSWORD",
     )
     return all(os.environ.get(key) for key in required)
 
@@ -49,7 +49,7 @@ def _source_env_ready() -> bool:
 requires_mysql = pytest.mark.skipif(
     not _source_env_ready(),
     reason=(
-        "HERITAGE_CORPUS_RO_DB_* 未配置（必须是独立 least-privilege 只读"
+        "AGENT_CORPUS_DB_* 未配置（必须是独立 least-privilege 只读"
         "账号）；heritage_db 只读检查跳过"
     ),
 )
@@ -59,11 +59,11 @@ CORPUS_ID = "heritage-c6-preview"
 
 def _connect():
     return open_read_only_heritage_connection(
-        host=os.environ["HERITAGE_CORPUS_RO_DB_HOST"],
-        port=int(os.environ["HERITAGE_CORPUS_RO_DB_PORT"]),
-        user=os.environ["HERITAGE_CORPUS_RO_DB_USER"],
-        password=os.environ["HERITAGE_CORPUS_RO_DB_PASSWORD"],
-        database=os.environ["HERITAGE_CORPUS_RO_DB_NAME"],
+        host=os.environ["AGENT_CORPUS_DB_HOST"],
+        port=int(os.environ["AGENT_CORPUS_DB_PORT"]),
+        user=os.environ["AGENT_CORPUS_DB_USER"],
+        password=os.environ["AGENT_CORPUS_DB_PASSWORD"],
+        database=os.environ["AGENT_CORPUS_DB_NAME"],
     )
 
 

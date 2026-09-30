@@ -66,18 +66,18 @@ _TERMINAL = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 def _db_env_ready() -> tuple[bool, str]:
     required = [
-        "HERITAGE_AGENT_V1_DB_HOST",
-        "HERITAGE_AGENT_V1_DB_PORT",
-        "HERITAGE_AGENT_V1_DB_NAME",
-        "HERITAGE_AGENT_V1_DB_USER",
-        "HERITAGE_AGENT_V1_DB_PASSWORD",
-        "HERITAGE_AGENT_V1_DB_POOL_SIZE",
+        "AGENT_DB_HOST",
+        "AGENT_DB_PORT",
+        "AGENT_DB_NAME",
+        "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD",
+        "AGENT_DB_POOL_SIZE",
     ]
     missing = [key for key in required if not os.environ.get(key)]
     if missing:
         return False, "缺少环境变量: " + ", ".join(missing)
-    if os.environ["HERITAGE_AGENT_V1_DB_NAME"].strip() != "heritage_agent_v1":
-        return False, "HERITAGE_AGENT_V1_DB_NAME 不是授权库名 heritage_agent_v1"
+    if os.environ["AGENT_DB_NAME"].strip() != "heritage_agent_v1":
+        return False, "AGENT_DB_NAME 不是授权库名 heritage_agent_v1"
     return True, "ok"
 
 
@@ -297,7 +297,7 @@ class TestCanonicalCompositionRejectsTestStubs:
         """子串匹配替身 → 拒绝，错误来自知识检索门而非 DB 配置缺失。"""
         with pytest.raises(ValueError, match="生产级语义嵌入") as exc_info:
             self._call(knowledge_retrieval=InMemoryKnowledgeRetrieval())
-        assert "HERITAGE_AGENT_V1_DB" not in str(exc_info.value)
+        assert "AGENT_DB" not in str(exc_info.value)
 
     def test_rejects_hashing_built_corpus_retriever(self):
         """hashing 替身构造的检索器（结构标记 True、嵌入标记透传 False）
@@ -311,7 +311,7 @@ class TestCanonicalCompositionRejectsTestStubs:
         with pytest.raises(Exception) as exc_info:
             self._call()
         assert "生产级语义嵌入" not in str(exc_info.value)
-        assert "HERITAGE_AGENT_V1_DB" in str(exc_info.value)
+        assert "AGENT_DB" in str(exc_info.value)
 
 
 # ── B07-C5.2：真实本地 BGE + 临时 Chroma 的持久化路径 ───────────────────

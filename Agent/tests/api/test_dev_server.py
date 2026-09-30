@@ -62,10 +62,10 @@ from Agent.runtime.tools import ToolExecutor
 from Agent.runtime.model import ToolCallRequest
 
 _BASE_ENV = {
-    "HERITAGE_DEV_MODEL_FACTORY": "json:dumps",
+    "AGENT_DEV_MODEL_FACTORY": "json:dumps",
     # 收藏 bridge URL 由 verify URL 同族派生（/agent-auth/verify/ 结尾），
     # 故 dev 环境的 verify URL 必须是真实路径族形态。
-    "HERITAGE_DEV_IDENTITY_VERIFY_URL":
+    "AGENT_DEV_IDENTITY_VERIFY_URL":
         "http://127.0.0.1:8000/api/agent-auth/verify/",
 }
 
@@ -99,7 +99,7 @@ class TestLoadDevTravelGeneration:
 
     def test_resolves_bundle_with_planner(self):
         bundle = dev_server._load_dev_travel_generation({
-            "HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY": (
+            "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": (
                 "Agent.tests.e2e.browser_e2e_support:"
                 "build_fake_travel_providers"
             ),
@@ -110,7 +110,7 @@ class TestLoadDevTravelGeneration:
     def test_rejects_bundle_without_planner(self):
         with pytest.raises(DevServerConfigError, match="planner"):
             dev_server._load_dev_travel_generation({
-                "HERITAGE_DEV_TRAVEL_PROVIDER_FACTORY": "json:JSONEncoder",
+                "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": "json:JSONEncoder",
             })
 
 
@@ -123,11 +123,11 @@ class TestDevHeritageReadToolsWiring:
     """
 
     _FULL = {
-        "HERITAGE_CORPUS_RO_DB_HOST": "127.0.0.1",
-        "HERITAGE_CORPUS_RO_DB_PORT": "3306",
-        "HERITAGE_CORPUS_RO_DB_NAME": "heritage_db",
-        "HERITAGE_CORPUS_RO_DB_USER": "ro_user",
-        "HERITAGE_CORPUS_RO_DB_PASSWORD": "test-password-placeholder",
+        "AGENT_CORPUS_DB_HOST": "127.0.0.1",
+        "AGENT_CORPUS_DB_PORT": "3306",
+        "AGENT_CORPUS_DB_NAME": "heritage_db",
+        "AGENT_CORPUS_DB_USER": "ro_user",
+        "AGENT_CORPUS_DB_PASSWORD": "test-password-placeholder",
     }
 
     def test_absent_credentials_means_capability_absent(self):
@@ -183,7 +183,7 @@ class TestDevHeritageReadToolsWiring:
     def test_partial_credentials_fail_closed(self):
         env = {
             key: value for key, value in self._FULL.items()
-            if key != "HERITAGE_CORPUS_RO_DB_PASSWORD"
+            if key != "AGENT_CORPUS_DB_PASSWORD"
         }
 
         with pytest.raises(DevServerConfigError) as excinfo:
@@ -191,12 +191,12 @@ class TestDevHeritageReadToolsWiring:
 
         assert "五键同时提供" in str(excinfo.value)
         # 缺哪个键要报出来，否则运维只能猜。
-        assert "HERITAGE_CORPUS_RO_DB_PASSWORD" in str(excinfo.value)
+        assert "AGENT_CORPUS_DB_PASSWORD" in str(excinfo.value)
 
     def test_blank_value_counts_as_missing(self):
-        env = {**self._FULL, "HERITAGE_CORPUS_RO_DB_HOST": "   "}
+        env = {**self._FULL, "AGENT_CORPUS_DB_HOST": "   "}
 
-        with pytest.raises(DevServerConfigError, match="HERITAGE_CORPUS_RO_DB_HOST"):
+        with pytest.raises(DevServerConfigError, match="AGENT_CORPUS_DB_HOST"):
             dev_server._load_dev_heritage_query_source(env)
 
     def test_full_credentials_build_the_query_source(self):
@@ -205,7 +205,7 @@ class TestDevHeritageReadToolsWiring:
         assert isinstance(source, MySqlHeritageQuerySource)
 
     def test_invalid_port_fails_closed(self):
-        env = {**self._FULL, "HERITAGE_CORPUS_RO_DB_PORT": "not-a-port"}
+        env = {**self._FULL, "AGENT_CORPUS_DB_PORT": "not-a-port"}
 
         with pytest.raises(DevServerConfigError, match="端口"):
             dev_server._load_dev_heritage_query_source(env)
@@ -311,7 +311,7 @@ class TestLocalDevEnvironment:
         """
         (tmp_path / ".env").write_text(
             "LLM_API_KEY=literal-${LLM_API_KEY}\n"
-            "HERITAGE_AGENT_V1_DB_HOST=db.example\n",
+            "AGENT_DB_HOST=db.example\n",
             encoding="utf-8",
         )
         from Agent.infrastructure import local_environment
@@ -321,7 +321,7 @@ class TestLocalDevEnvironment:
         # 其中。测试自隔离：剔除进程环境同名键（覆盖 tmp 文件写入的全部键），
         # 验证纯文件加载路径。
         monkeypatch.delenv("LLM_API_KEY", raising=False)
-        monkeypatch.delenv("HERITAGE_AGENT_V1_DB_HOST", raising=False)
+        monkeypatch.delenv("AGENT_DB_HOST", raising=False)
         monkeypatch.setenv("OTHER_KEY", "process-env-key")
 
         loaded = dev_server.load_local_dev_environment()
@@ -329,7 +329,7 @@ class TestLocalDevEnvironment:
         assert loaded["LLM_API_KEY"] == (
             "literal-${LLM_API_KEY}"
         )
-        assert loaded["HERITAGE_AGENT_V1_DB_HOST"] == "db.example"
+        assert loaded["AGENT_DB_HOST"] == "db.example"
         # 函数返回 snapshot，不污染进程环境或测试隔离。
         assert os.environ["OTHER_KEY"] == "process-env-key"
 
@@ -361,16 +361,16 @@ class TestLocalDevEnvironment:
 class TestBuildDevComposition:
     def test_missing_env_fails_closed_with_key_names(self):
         with pytest.raises(DevServerConfigError) as excinfo:
-            build_dev_composition({"HERITAGE_DEV_MODEL_FACTORY": "json:dumps"})
+            build_dev_composition({"AGENT_DEV_MODEL_FACTORY": "json:dumps"})
         message = str(excinfo.value)
-        assert "HERITAGE_DEV_IDENTITY_VERIFY_URL" in message
+        assert "AGENT_DEV_IDENTITY_VERIFY_URL" in message
         assert "无默认模型路径" in message
 
     def test_factory_without_step_fails_closed(self):
         # JSONEncoder 可调用、构造成功但返回值无 step → 协议不符即失败
         env = {
             **_BASE_ENV,
-            "HERITAGE_DEV_MODEL_FACTORY": "json:JSONEncoder",
+            "AGENT_DEV_MODEL_FACTORY": "json:JSONEncoder",
         }
         with pytest.raises(DevServerConfigError, match="RuntimeModel"):
             build_dev_composition(env)
@@ -407,7 +407,7 @@ class TestBuildDevComposition:
                 (lambda: factory_sentinel),
             )[1],
         )
-        env = {**_BASE_ENV, "HERITAGE_AGENT_V1_DB_NAME": "heritage_agent_v1"}
+        env = {**_BASE_ENV, "AGENT_DB_NAME": "heritage_agent_v1"}
         app, composition, client = build_dev_composition(env)
 
         assert isinstance(app, FastAPI)
@@ -424,8 +424,8 @@ class TestBuildDevComposition:
         # B07-C22 二期：模型工具目录随组合根透传（ask_user/update_draft）
         assert isinstance(captured["tool_catalog"], StaticToolCatalog)
         # env 透传（dev 专用键不清除；组合根自行 fail-closed 校验）
-        assert captured["env"]["HERITAGE_DEV_MODEL_FACTORY"] == "json:dumps"
-        assert captured["env"]["HERITAGE_AGENT_V1_DB_NAME"] == (
+        assert captured["env"]["AGENT_DEV_MODEL_FACTORY"] == "json:dumps"
+        assert captured["env"]["AGENT_DB_NAME"] == (
             "heritage_agent_v1")
 
         # 客户端由本入口创建，测试内显式释放
@@ -501,10 +501,10 @@ class TestDevPublishedKnowledgeConfig:
     @pytest.mark.parametrize(
         "env",
         [
-            {"HERITAGE_DEV_PUBLISHED_CORPUS_ID": "heritage-public-v1"},
+            {"AGENT_DEV_PUBLISHED_CORPUS_ID": "heritage-public-v1"},
             {
-                "HERITAGE_DEV_PUBLISHED_CORPUS_ID": "heritage-public-v1",
-                "HERITAGE_DEV_KNOWLEDGE_PERSIST_DIR": "tmp/kb",
+                "AGENT_DEV_PUBLISHED_CORPUS_ID": "heritage-public-v1",
+                "AGENT_DEV_KNOWLEDGE_PERSIST_DIR": "tmp/kb",
             },
         ],
     )
@@ -584,7 +584,7 @@ class TestParseDevPort:
 
     @pytest.mark.parametrize("text", ["abc", "", "0", "-1", "65536", "99999"])
     def test_rejects_invalid_ports(self, text):
-        with pytest.raises(DevServerConfigError, match="HERITAGE_DEV_PORT"):
+        with pytest.raises(DevServerConfigError, match="AGENT_DEV_PORT"):
             parse_dev_port(text)
 
 
@@ -614,7 +614,7 @@ class TestVerifyUrlAndModelProtocol:
     def test_rejects_non_http_url_before_creating_client(
             self, monkeypatch, url):
         created = self._patch_httpx_recorder(monkeypatch)
-        env = {**_BASE_ENV, "HERITAGE_DEV_IDENTITY_VERIFY_URL": url}
+        env = {**_BASE_ENV, "AGENT_DEV_IDENTITY_VERIFY_URL": url}
         with pytest.raises(DevServerConfigError, match=r"http\(s\)"):
             build_dev_composition(env)
         # URL 非法时根本不创建 HTTP 客户端（资源零产生）
@@ -818,8 +818,8 @@ class TestMainLifecycle:
             return ("app", SimpleNamespace(close=lambda: None), _FakeAsyncClient([]))
 
         monkeypatch.setattr(dev_server, "build_dev_composition_async", _record)
-        monkeypatch.setenv("HERITAGE_DEV_PORT", port)
-        with pytest.raises(SystemExit, match="HERITAGE_DEV_PORT"):
+        monkeypatch.setenv("AGENT_DEV_PORT", port)
+        with pytest.raises(SystemExit, match="AGENT_DEV_PORT"):
             main()
         # 端口非法时不进入装配，不产生任何资源
         assert built["flag"] is False

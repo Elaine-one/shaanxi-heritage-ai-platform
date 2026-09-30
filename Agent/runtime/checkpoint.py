@@ -30,7 +30,7 @@ __all__ = [
 ]
 
 #: SQLite checkpoint 文件路径的环境变量名（未配置 = 内存 saver，仅测试/本地）
-CHECKPOINT_DB_ENV = "HERITAGE_RUNTIME_CHECKPOINT_DB"
+CHECKPOINT_DB_ENV = "AGENT_CHECKPOINT_DB"
 
 
 def checkpoint_thread_id(run_id: str) -> str:

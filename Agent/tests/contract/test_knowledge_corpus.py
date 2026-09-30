@@ -14,7 +14,7 @@
 - ``CorpusKnowledgeRetriever``：scope fail-closed（未标注/未授权一律
   不可见）、非法 metadata 排除、非 VECTOR 模式显式拒绝、空查询诚实空、
   evidence 携带稳定 ID/来源/可追溯定位/分数/解释；
-- ``HERITAGE_KB_*`` 配置 fail-closed：三键全缺 → None；任一出现必须
+- ``AGENT_KB_*`` 配置 fail-closed：三键全缺 → None；任一出现必须
   齐备合法；backend 仅 ``chroma``；工厂缺 embedding provider 拒绝装配；
 - 生产装配边界（B07-C5.1）：工厂只接受显式声明生产级语义嵌入能力的
   provider——hashing 测试替身或未标记实现一律拒绝，且拒绝时零持久化
@@ -399,14 +399,14 @@ class TestKnowledgeConfig:
     def test_all_absent_returns_none(self):
         assert load_knowledge_base_config({}) is None
         assert load_knowledge_base_config(
-            {"HERITAGE_KB_BACKEND": "", "HERITAGE_KB_PERSIST_DIR": ""}
+            {"AGENT_KB_BACKEND": "", "AGENT_KB_PERSIST_DIR": ""}
         ) is None
 
     def test_partial_config_rejected(self):
         for partial in (
-            {"HERITAGE_KB_BACKEND": "chroma"},
-            {"HERITAGE_KB_BACKEND": "chroma", "HERITAGE_KB_PERSIST_DIR": "/x"},
-            {"HERITAGE_KB_PERSIST_DIR": "/x"},
+            {"AGENT_KB_BACKEND": "chroma"},
+            {"AGENT_KB_BACKEND": "chroma", "AGENT_KB_PERSIST_DIR": "/x"},
+            {"AGENT_KB_PERSIST_DIR": "/x"},
         ):
             with pytest.raises(ValueError, match="配置不完整"):
                 load_knowledge_base_config(partial)
@@ -414,16 +414,16 @@ class TestKnowledgeConfig:
     def test_backend_must_be_chroma(self):
         with pytest.raises(ValueError, match="仅支持 chroma"):
             load_knowledge_base_config({
-                "HERITAGE_KB_BACKEND": "sqlite",
-                "HERITAGE_KB_PERSIST_DIR": "/x",
-                "HERITAGE_KB_COLLECTION": "c",
+                "AGENT_KB_BACKEND": "sqlite",
+                "AGENT_KB_PERSIST_DIR": "/x",
+                "AGENT_KB_COLLECTION": "c",
             })
 
     def test_valid_config(self):
         config = load_knowledge_base_config({
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": "/x",
-            "HERITAGE_KB_COLLECTION": "kb",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": "/x",
+            "AGENT_KB_COLLECTION": "kb",
         })
         assert isinstance(config, KnowledgeBaseConfig)
         assert (config.backend, config.persist_dir, config.collection) == (
@@ -435,9 +435,9 @@ class TestKnowledgeConfig:
 
     def test_factory_with_config_without_provider_fails_closed(self, tmp_path):
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "c",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "c",
         }
         with pytest.raises(ValueError, match="embedding provider"):
             build_knowledge_retrieval_from_env(env, embedding_provider=None)
@@ -446,9 +446,9 @@ class TestKnowledgeConfig:
     def test_factory_rejects_test_embedding_stub(self, tmp_path):
         """hashing 测试替身声明非生产 → 工厂拒绝且零持久化副作用（C5.1）。"""
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "kb_reject_stub",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "kb_reject_stub",
         }
         with pytest.raises(ValueError, match="生产级语义嵌入"):
             build_knowledge_retrieval_from_env(
@@ -460,9 +460,9 @@ class TestKnowledgeConfig:
     def test_factory_rejects_unmarked_provider(self, tmp_path):
         """未声明生产标记的 provider → 拒绝（fail-closed，不猜测类名）。"""
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "kb_reject_unmarked",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "kb_reject_unmarked",
         }
 
         class UnmarkedEmbeddingProvider:
@@ -481,9 +481,9 @@ class TestKnowledgeConfig:
     def test_factory_accepts_declared_production_provider(self, tmp_path):
         """显式声明生产级语义嵌入的 provider → 装配成功（marker 机制正向）。"""
         env = {
-            "HERITAGE_KB_BACKEND": "chroma",
-            "HERITAGE_KB_PERSIST_DIR": str(tmp_path),
-            "HERITAGE_KB_COLLECTION": "kb_factory",
+            "AGENT_KB_BACKEND": "chroma",
+            "AGENT_KB_PERSIST_DIR": str(tmp_path),
+            "AGENT_KB_COLLECTION": "kb_factory",
         }
 
         class DeclaredProductionProvider:
