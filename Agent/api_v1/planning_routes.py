@@ -40,7 +40,8 @@ from Agent.domain.planning import (
 )
 from Agent.domain.planning_proposal import parse_update_proposals
 from Agent.domain.travel_planning import candidate_from_payload
-from Agent.api_v1.planning import load_user_favorites, rebuild_preference_snapshot
+from Agent.api_v1.favorites import load_user_favorites
+from Agent.domain.planning import rebuild_preference_snapshot
 from Agent.runtime import HarnessRuntimeError, StartGenerationCommand
 
 from .deps import CanonicalDeps
@@ -78,17 +79,14 @@ from .schemas import (
     PlanningNarrationDayNoteResponse,
     PlanningNarrationResponse,
     PlanningNarrationStopNoteResponse,
-    PlanningPlanListResponse,
     PlanningProposalItemResponse,
     PlanningProposalRequest,
     PlanningProposalResponse,
     PlanningReadinessResponse,
-    PlanningSavedPlanArtifactResponse,
-    PlanningSavedPlanResponse,
     PlanningStartResponse,
     PlanningReportSaveRequest,
 )
-from .travel_candidate_actions import InMemoryCandidateTransitions
+from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 
 # 产品资源 router：统一错误响应文档（B07-C3.2）——与 routes.product router
 # 同一状态码集合约定，payload 形状唯一来源仍是 errors.py handlers。
@@ -209,101 +207,6 @@ async def planning_bootstrap(
     )
 
 
-# ── 我的规划列表（B07-C14 §1.5；GET /plans）──────────────────────────────
-
-
-def _saved_plan_row(
-    deps: CanonicalDeps, actor: str, revision,
-) -> PlanningSavedPlanResponse | None:
-    """committed revision → 列表行投影（§1.5）。
-
-    thread 删除过滤（§3.4"对 owner 不可用"语义——已删除 Thread 的 plan
-    不入列）与 artifact/draft 引用查询在本层统一承担（plan 仓储不感知
-    Thread/artifact/planning 生命周期，双实现语义单点）；行程摘要解析
-    失败不阻塞列表——该行以 ``summary_available=False`` 最小呈现，不
-    伪造数据；``pending_count`` 与 accept 门 ``open_items`` 同口径
-    （candidate_gates 单点）。
-    """
-    meta = deps.thread_repo.get(revision.thread_id)
-    if meta is None or meta.status is ThreadStatus.DELETED:
-        return None
-    draft_id = None
-    if deps.planning_repo is not None:
-        draft = deps.planning_repo.get_by_thread(revision.thread_id, actor)
-        draft_id = draft.draft_id if draft is not None else None
-    artifact = _artifact_svc(deps).find_for_revision(
-        revision.revision_id, "html", actor,
-    )
-    artifact_ref = (
-        PlanningSavedPlanArtifactResponse(
-            artifact_id=artifact.artifact_id, status=artifact.status.value,
-        )
-        if artifact is not None else None
-    )
-    row_id = dict(
-        plan_id=revision.plan_id, thread_id=revision.thread_id,
-        draft_id=draft_id, revision_id=revision.revision_id,
-        saved_at=revision.committed_at or revision.created_at,
-        artifact=artifact_ref,
-    )
-    try:
-        itinerary = candidate_from_payload(revision.payload)
-        pending_count = len(open_items(revision))
-    except Exception:
-        # payload 畸形（历史/损坏数据）：最小摘要如实降级，不伪造、不吞行
-        return PlanningSavedPlanResponse(**row_id, summary_available=False)
-    names: list[str] = []
-    seen: set[str] = set()
-    for day in itinerary.days:
-        for item in day.items:
-            name = item.location or item.title
-            if name and name not in seen:
-                seen.add(name)
-                names.append(name)
-                if len(names) >= 20:
-                    break
-        if len(names) >= 20:
-            break
-    return PlanningSavedPlanResponse(
-        **row_id,
-        origin_name=itinerary.origin.name,
-        day_count=len(itinerary.days),
-        stop_count=sum(len(day.items) for day in itinerary.days),
-        heritage_names=names,
-        pending_count=pending_count,
-    )
-
-
-@planning_router.get("/plans", response_model=PlanningPlanListResponse)
-async def list_saved_plans(
-    actor: str = Depends(require_actor),
-    limit: int = Query(20, ge=1, le=50, description="单页最大规划数"),
-    cursor: str | None = Query(
-        None, description="分页 cursor（上一页响应的 next_cursor）",
-    ),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """我的规划列表（B07-C14 §1.5）：owner-scoped 已保存规划（仅
-    committed revision 非空的 plan；跨 Thread 聚合）。
-
-    - 排序 ``(committed_at, plan_id)`` 倒序 + keyset 分页（仓储下推，
-      ``next_cursor=None`` 表示已到末尾；非法 cursor 经统一错误映射 422）；
-    - 已删除 Thread 的 plan 不入列（§3.4）；C11-E 遗留 committed 指针
-      为空的 plan 不入列（列表按 committed 查询是 C14 语义，不伪造
-      兼容，D-1 预告兑现）；
-    - 行摘要解析失败 → 该行 ``summary_available=False`` 最小呈现，
-      整体仍 200。
-    """
-    revisions, next_cursor = _plan_repo(deps).list_saved_plans(
-        actor, limit=limit, cursor=cursor,
-    )
-    rows = [
-        row for row in (
-            _saved_plan_row(deps, actor, revision) for revision in revisions
-        )
-        if row is not None
-    ]
-    return PlanningPlanListResponse(plans=rows, next_cursor=next_cursor)
 
 
 @planning_router.post("/planning/drafts", response_model=PlanningDraftResponse,

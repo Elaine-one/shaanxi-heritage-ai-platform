@@ -9,11 +9,12 @@
 
 import asyncio
 import inspect
+import re
 from pathlib import Path
 
 import pytest
 
-from Agent.api_v1.composition import (
+from Agent.bootstrap.composition import (
     CanonicalComposition,
     _planning_guidance_provider,
     build_canonical_deps_from_env,
@@ -154,20 +155,15 @@ class TestDependencyBoundary:
         source = Path(inspect.getfile(build_canonical_deps_from_env)).read_text(
             encoding="utf-8"
         )
-        for forbidden in (
-            "from Agent.api",
-            "import Agent.api",
-            "from Agent.agent",
-            "import Agent.agent",
-            "from Agent.memory",
-            "import Agent.memory",
-            "from Agent.tools",
-            "import Agent.tools",
-            "from Agent.services",
-            "import Agent.services",
-            "session_dependencies",
-        ):
-            assert forbidden not in source, forbidden
+        # 用词边界匹配：``Agent.api`` 不得误伤现行的 ``Agent.api_v1``；
+        # ``Agent.tools`` 自 B07 结构批次起是正式工具包，不再列为禁区。
+        forbidden = re.compile(
+            r"^\s*(?:from|import)\s+Agent\.(?:api|agent|memory|services)(?![\w_])",
+            re.M,
+        )
+        match = forbidden.search(source)
+        assert match is None, f"组合根引用了旧业务模块: {match.group(0) if match else ''}"
+        assert "session_dependencies" not in source
 
     def test_composition_does_not_bind_port_or_serve(self):
         """不自动挂载：模块源码不含端口绑定/服务启动调用。"""
@@ -235,7 +231,7 @@ class TestReadinessProbeInjection:
     }
 
     def test_env_composition_injects_mysql_probe(self, monkeypatch):
-        from Agent.api_v1 import composition as comp
+        from Agent.bootstrap import composition as comp
         from Agent.infrastructure.persistence import MySqlReadinessProbe
 
         class _FakeComponents:

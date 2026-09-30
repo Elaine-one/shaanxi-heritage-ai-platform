@@ -30,9 +30,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from Agent.api_v1 import CanonicalDeps, create_app
-from Agent.api_v1.planning import UserFavoritesSnapshot
-from Agent.api_v1.travel_candidate_actions import InMemoryCandidateTransitions
-from Agent.api_v1.travel_generation import TravelGenerationRunner
+from Agent.api_v1.favorites import UserFavoritesSnapshot
+from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
+from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.core.contracts import (
     ErrorCode,
     HarnessDependencies,

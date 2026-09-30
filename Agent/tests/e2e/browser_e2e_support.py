@@ -421,7 +421,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
     )
     log = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "Agent.api_v1.dev_server"],
+        [sys.executable, "-m", "Agent.bootstrap.dev_server"],
         cwd=str(REPO_ROOT),
         env=env,
         stdout=log,
@@ -454,7 +454,7 @@ def wait_canonical(proc, base_url: str, timeout: float = 90.0) -> bool:
 
 def authorized_components():
     """按授权库配置构建持久化组件（与 dev_server 子进程同源环境合并）。"""
-    from Agent.api_v1.dev_server import load_local_dev_environment
+    from Agent.bootstrap.dev_server import load_local_dev_environment
     from Agent.infrastructure.persistence import (
         build_persistence_components,
         load_persistence_config,

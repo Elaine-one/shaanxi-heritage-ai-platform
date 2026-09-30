@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from Agent.api_v1.report_preparation import build_report_tool
-from Agent.api_v1.travel_candidate_actions import InMemoryCandidateTransitions
+from Agent.tools.report_preparation import build_report_tool
+from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 from Agent.core.contracts import RevisionStatus, new_draft_id, new_thread_id, new_plan_id, new_revision_id, utc_now
 from Agent.domain.plan import InMemoryPlanRepository, PlanRevision
 from Agent.domain.planning import PlanningDraft, PlanningDraftStatus, PlanningRequirements

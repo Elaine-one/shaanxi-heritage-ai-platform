@@ -53,7 +53,7 @@ def build_report_tool(composition_resolver):
         if is_cancelled():
             raise asyncio.CancelledError()
         try:
-            from Agent.api_v1.report_context import report_context, report_context_text
+            from Agent.tools.report_context import report_context, report_context_text
             reader, context_tools = report_context(composition_resolver,
                 thread_id=thread_id, actor_user_id=actor_user_id)
             conversation = await report_context_text(reader)

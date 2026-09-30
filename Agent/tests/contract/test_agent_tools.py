@@ -22,7 +22,7 @@ from datetime import date
 
 import pytest
 
-from Agent.api_v1.agent_tools import (
+from Agent.tools.agent_tools import (
     ASK_USER_TOOL_NAME,
     START_PLANNING_TOOL_NAME,
     UPDATE_DRAFT_TOOL_NAME,

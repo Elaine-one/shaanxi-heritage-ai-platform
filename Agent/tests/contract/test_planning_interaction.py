@@ -13,7 +13,7 @@ import asyncio
 from datetime import date
 from types import SimpleNamespace
 
-from Agent.api_v1.planning_interaction import build_interaction_answer_sink
+from Agent.orchestration.planning_interaction import build_interaction_answer_sink
 from Agent.domain.planning import TravelPlanningCoordinator, UserFavoriteEntry
 from Agent.runtime.types import InteractionRequest
 

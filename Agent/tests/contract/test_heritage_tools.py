@@ -21,7 +21,7 @@ import asyncio
 
 import pytest
 
-from Agent.api_v1.heritage_tools import (
+from Agent.tools.heritage_tools import (
     NEARBY_POOL_LIMIT,
     QUERY_HERITAGE_TOOL_NAME,
     QUERY_NEARBY_TOOL_NAME,
@@ -344,7 +344,7 @@ class TestHeritageReadToolsBundle:
         ]
 
     def test_empty_bundle_has_no_half_assembly(self):
-        from Agent.api_v1.heritage_tools import HeritageReadTools
+        from Agent.tools.heritage_tools import HeritageReadTools
 
         bundle = HeritageReadTools()
 

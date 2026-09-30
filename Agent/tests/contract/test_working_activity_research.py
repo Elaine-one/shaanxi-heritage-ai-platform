@@ -7,10 +7,10 @@ from uuid import uuid4
 import pytest
 import json
 
-from Agent.api_v1.research_records import (
+from Agent.tools.research_records import (
     build_research_reader, capture_research_tool,
 )
-from Agent.api_v1.working_itinerary import build_edit_activity_tool
+from Agent.tools.working_itinerary import build_edit_activity_tool
 from Agent.api_v1.planning_routes import _candidate_payload
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.domain.plan import InMemoryPlanRepository, PlanRevision

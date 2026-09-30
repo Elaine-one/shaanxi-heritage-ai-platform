@@ -139,7 +139,7 @@ def main() -> int:
         creationflags = (subprocess.DETACHED_PROCESS
                          | subprocess.CREATE_NEW_PROCESS_GROUP)
     proc = subprocess.Popen(
-        [sys.executable, "-m", "Agent.api_v1.dev_server"],
+        [sys.executable, "-m", "Agent.bootstrap.dev_server"],
         cwd=str(REPO_ROOT), env=env,
         stdout=out, stderr=err, creationflags=creationflags,
     )

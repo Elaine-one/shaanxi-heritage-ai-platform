@@ -39,14 +39,14 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from Agent.api_v1 import dev_server
+from Agent.bootstrap import dev_server
 from Agent.api_v1.auth import DjangoSessionIdentityProvider
-from Agent.api_v1.heritage_tools import (
+from Agent.tools.heritage_tools import (
     QUERY_HERITAGE_TOOL_NAME,
     QUERY_NEARBY_TOOL_NAME,
 )
-from Agent.api_v1.planning import DjangoFavoritesProvider
-from Agent.api_v1.dev_server import (
+from Agent.api_v1.favorites import DjangoFavoritesProvider
+from Agent.bootstrap.dev_server import (
     DevServerConfigError,
     build_dev_composition,
     build_dev_composition_async,
@@ -933,7 +933,7 @@ class TestCliSingleLoop:
         script = textwrap.dedent("""
             import asyncio, signal
             from types import SimpleNamespace
-            from Agent.api_v1 import dev_server
+            from Agent.bootstrap import dev_server
 
             class Client:
                 async def aclose(self): print('CLIENT_CLOSED', flush=True)
@@ -966,7 +966,7 @@ class TestCliSingleLoop:
     def test_cli_watchdog_exits_70_for_cancellation_swallowing_cleanup(self):
         script = textwrap.dedent("""
             import asyncio, signal
-            from Agent.api_v1 import dev_server
+            from Agent.bootstrap import dev_server
 
             class Client:
                 async def aclose(self): pass
@@ -1001,7 +1001,7 @@ class TestCliSingleLoop:
     def test_cli_watchdog_bounds_non_daemon_thread_after_asyncio_run(self):
         script = textwrap.dedent("""
             import asyncio, signal, threading
-            from Agent.api_v1 import dev_server
+            from Agent.bootstrap import dev_server
 
             class Client:
                 async def aclose(self): pass

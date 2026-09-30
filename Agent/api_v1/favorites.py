@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""交互式非遗旅行规划服务层（B07-C10）。
+"""收藏读取的请求域桥接（B07-C10，自 api_v1/planning.py 拆出）。
 
 职责与边界：
 - ``UserFavoritesProvider`` / ``HeritagePreferenceProvider``：显式收藏
@@ -13,12 +13,9 @@
   带伪造偏好的草稿）；响应仅接受 allow-list 字段；
 - ``load_user_favorites``：服务端把 bridge 响应中的 ``user_id`` 与
   identity provider 判定的 actor 做交叉断言（不一致即 fail-closed）；
-- ``rebuild_preference_snapshot``：由实时 allow-list 构建手动勾选 +
-  其余收藏两级优先级快照（manual 提交序 > favorites heritage_id 升序）；
-- ``PlanningAwareContextAssembler``：组合根可选包装——把草稿状态的
-  确定性引导文本（``render_planning_guidance``）作为
-  ``system_instruction`` section 注入模型输入；不改变既有组装/预算语义，
-  provider 未装配或无草稿时不注入（不加空 section）。
+
+与 ``auth.py`` 同族（请求域桥接：转发浏览器凭据到 Django），因此留在传输
+层包内；上下文装配器部分见 ``Agent.context.planning_aware``。
 
 无全局状态；所有资源显式注入。
 """
@@ -26,19 +23,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
+from typing import Any, Mapping, Protocol, runtime_checkable
 
 import httpx
 from fastapi import Request
 
-from Agent.core.contracts import ContextOutput, ContextRequest, ErrorCode
-from Agent.core.contracts.context import ContextAssembler, ContextSource
-from Agent.domain.planning import (
-    UserFavoriteEntry,
-    render_planning_guidance,
-    validate_selection_input,
-)
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import ErrorCode, HarnessRuntimeError
+from Agent.domain.planning import UserFavoriteEntry
 
 __all__ = [
     "UserFavoritesProvider",
@@ -46,8 +37,6 @@ __all__ = [
     "HeritagePreferenceProvider",
     "DjangoFavoritesProvider",
     "load_user_favorites",
-    "rebuild_preference_snapshot",
-    "PlanningAwareContextAssembler",
 ]
 
 _FAVORITES_UNAVAILABLE_MESSAGE = "收藏读取失败，请稍后重试"
@@ -192,60 +181,3 @@ def load_user_favorites(
     if snapshot.user_id is None or str(snapshot.user_id) != str(expected_user_id):
         raise _unavailable()
     return snapshot.entries
-
-
-def rebuild_preference_snapshot(
-    favorites: Sequence[UserFavoriteEntry],
-    selected_ids: Sequence[str],
-) -> tuple[tuple[UserFavoriteEntry, ...], tuple[UserFavoriteEntry, ...]]:
-    """由实时 allow-list 构建两级优先级快照（manual 勾选 + 其余收藏）。
-
-    勾选项逐项验证（格式/属于当前用户收藏/公开/去重保序）；其余收藏按
-    ``heritage_id`` 升序进入 ``favorites`` 优先级。
-    """
-    selected = validate_selection_input(selected_ids, favorites)
-    selected_set = {e.heritage_id for e in selected}
-    rest = tuple(e for e in favorites if e.heritage_id not in selected_set)
-    return selected, rest
-
-
-class PlanningAwareContextAssembler:
-    """把规划草稿引导文本注入模型输入的包装组装器（组合根显式装配）。
-
-    - 委托内部 assembler 完成既有组装/预算/裁剪语义；
-    - ``guidance_provider(thread_id, actor_user_id) -> str | None``：返回
-      非空文本时在 sections 头部插入 ``system_instruction`` 来源 section
-      （provenance 标注 ``planning_draft``）；返回 ``None``（无草稿/未
-      启用）时原样透传，不添加空 section；owner 校验由 provider 内部
-      完成（跨用户草稿读取一律 fail-closed）；
-    - provider 内部异常按组装失败统一 fail-closed（与既有语义一致），
-      不静默丢弃引导也不伪造内容。
-    """
-
-    def __init__(
-        self,
-        inner: ContextAssembler,
-        guidance_provider,
-    ) -> None:
-        self._inner = inner
-        self._guidance_provider = guidance_provider
-
-    def assemble(self, request: ContextRequest) -> ContextOutput:
-        output = self._inner.assemble(request)
-        guidance = self._guidance_provider(
-            request.thread_id, request.actor_user_id
-        )
-        if not guidance:
-            return output
-        section = {
-            "source": ContextSource.SYSTEM_INSTRUCTION,
-            "text": guidance,
-            "provenance": {"planning_draft": True},
-        }
-        sections = [section] + list(output.sections)
-        return output.model_copy(
-            update={
-                "sections": sections,
-                "total_tokens": output.total_tokens + len(guidance),
-            }
-        )

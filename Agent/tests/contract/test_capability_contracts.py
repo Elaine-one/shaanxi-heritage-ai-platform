@@ -4,7 +4,9 @@ capability 依赖注入（递归不可变、外部引用不泄漏）、新模块
 """
 
 import asyncio
+import importlib
 import inspect
+import re
 
 import pytest
 from pydantic import ValidationError
@@ -131,8 +133,10 @@ class TestHarnessDependenciesCapabilities:
 class TestNoLegacyImport:
     """新架构模块不得 import 旧业务模块（隔离检查）。"""
 
+    #: 已退役的旧栈包前缀；``Agent.tools`` 自 B07 结构批次起是正式工具包，
+    #: 不再是禁区（其依赖边界由本文件 test_tools_package_boundary 单独锁定）。
     _LEGACY_PREFIXES = ("Agent.agent", "Agent.api", "Agent.memory",
-                        "Agent.services", "Agent.tools")
+                        "Agent.services")
 
     @pytest.mark.parametrize(
         "module_path",
@@ -146,13 +150,18 @@ class TestNoLegacyImport:
         ],
     )
     def test_new_modules_do_not_import_legacy(self, module_path):
-        import importlib
         mod = importlib.import_module(module_path)
         # 遍历模块代码，确认源码不含旧业务 import
         source = inspect.getsource(mod)
-        for prefix in self._LEGACY_PREFIXES:
-            assert f"import {prefix}" not in source, f"{module_path} 引用了旧业务 {prefix}"
-            assert f"from {prefix}" not in source, f"{module_path} 引用了旧业务 {prefix}"
+        # 边界断言：``Agent.api`` 不得误匹配现行的 ``Agent.api_v1``，故用词边界。
+        forbidden = re.compile(
+            r"^\s*(?:from|import)\s+(?:"
+            + "|".join(re.escape(p) for p in self._LEGACY_PREFIXES)
+            + r")(?![\w_])",
+            re.M,
+        )
+        match = forbidden.search(source)
+        assert match is None, f"{module_path} 引用了旧业务模块: {match.group(0) if match else ''}"
 
 
 class TestUniqueContextProtocol:
@@ -426,3 +435,19 @@ class TestToolAuthorizationBoundary:
         assert by_id["c_ok"].ok is True
         assert by_id["c_guard"].ok is False
         assert by_id["c_guard"].error_code is ErrorCode.THREAD_FORBIDDEN
+
+
+class TestToolsPackageBoundary:
+    """``Agent.tools`` 是正式工具包，其依赖边界必须干净（B07 结构批次）。"""
+
+    def test_tools_do_not_import_transport_or_orchestration(self):
+        """工具实装不得 import 传输层与编排层（否则等于把 API/用例揉进工具）。"""
+        import pathlib
+        tools_dir = pathlib.Path(inspect.getfile(
+            importlib.import_module("Agent.tools")
+        )).parent
+        forbidden = re.compile(r"^\s*(?:from|import)\s+Agent\.(?:api_v1|orchestration)(?![\w_])", re.M)
+        for src in tools_dir.glob("*.py"):
+            text = src.read_text(encoding="utf-8")
+            match = forbidden.search(text)
+            assert match is None, f"{src.name} 引用了 {match.group(0).strip() if match else ''}"

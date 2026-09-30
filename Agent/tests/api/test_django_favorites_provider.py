@@ -28,16 +28,15 @@ import asyncio
 import httpx
 import pytest
 
-from Agent.api_v1.planning import (
+from Agent.api_v1.favorites import (
     DjangoFavoritesProvider,
-    PlanningAwareContextAssembler,
     UserFavoritesSnapshot,
     load_user_favorites,
-    rebuild_preference_snapshot,
 )
+from Agent.context.planning_aware import PlanningAwareContextAssembler
 from Agent.core.contracts import ContextRequest, ContextSource, ErrorCode
 from Agent.core.contracts.context import AssemblyBudget, ContextOutput
-from Agent.domain.planning import UserFavoriteEntry
+from Agent.domain.planning import UserFavoriteEntry, rebuild_preference_snapshot
 from Agent.runtime import HarnessRuntimeError
 
 FAVORITES_URL = "http://django.test/api/agent-auth/favorites/"

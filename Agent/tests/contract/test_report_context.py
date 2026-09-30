@@ -2,7 +2,7 @@
 import asyncio
 from types import SimpleNamespace
 import pytest
-from Agent.api_v1.report_context import report_context, report_context_text
+from Agent.tools.report_context import report_context, report_context_text
 from Agent.runtime import HarnessRuntimeError
 
 
@@ -34,7 +34,7 @@ def test_report_cannot_read_another_owners_conversation():
 
 def test_guide_model_receives_discussion_and_retrieval_tool(monkeypatch):
     import json
-    import Agent.api_v1.guide_builder as module
+    import Agent.orchestration.guide_builder as module
     from Agent.tests.contract.test_return_planning import base
     itinerary = base()
     reader, tools = fixture_context()

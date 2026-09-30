@@ -47,7 +47,7 @@ from Agent.knowledge import (
     RetrievalResult,
     CorpusKnowledgeRetriever,
 )
-from Agent.api_v1.composition import build_canonical_persistent_composition
+from Agent.bootstrap.composition import build_canonical_persistent_composition
 from Agent.runtime import (
     ModelResponse,
     PersistentHeritageHarness,

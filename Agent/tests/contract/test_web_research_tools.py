@@ -5,7 +5,7 @@ import asyncio
 import httpx
 import pytest
 
-from Agent.api_v1 import web_research_tools as web
+from Agent.tools import web_research_tools as web
 
 
 def _client_factory(handler):

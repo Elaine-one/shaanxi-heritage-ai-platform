@@ -1,9 +1,9 @@
-"""请求级收藏快照：认证后的公开投影，不保留 Request 或凭据。"""
-from collections.abc import Mapping
-from Agent.core.contracts import ErrorCode
-from Agent.domain.planning import UserFavoriteEntry
-from Agent.runtime.errors import HarnessRuntimeError
-from .planning import load_user_favorites
+"""请求级收藏快照：认证后的公开投影，不保留 Request 或凭据。
+
+本模块是传输层职责（需要 FastAPI Request 与注入的 favorites provider）；
+从执行上下文读取收藏的工具侧入口见 ``Agent.tools.planning_context.execution_favorites``。
+"""
+from Agent.api_v1.favorites import load_user_favorites
 
 
 async def planning_execution_context(deps, request, actor: str) -> dict:
@@ -22,27 +22,3 @@ async def planning_execution_context(deps, request, actor: str) -> dict:
         except Exception:  # 收藏故障不阻断普通聊天；使用收藏的工具明确失败。
             pass
     return {"planning_favorites": snapshot}
-
-
-def execution_favorites(context, actor: str):
-    snapshot = context.get("planning_favorites") if isinstance(context, Mapping) else None
-    if (not isinstance(snapshot, Mapping)
-            or snapshot.get("actor_user_id") != actor
-            or snapshot.get("status") != "available"):
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.AUTH_PROVIDER_UNAVAILABLE,
-            message="收藏读取失败，请稍后重试", retryable=True,
-        )
-    try:
-        items = snapshot["items"]
-        if not isinstance(items, (tuple, list)):
-            raise ValueError("invalid snapshot")
-        rows = tuple(UserFavoriteEntry(**dict(item)) for item in items)
-        if any(not row.is_public for row in rows):
-            raise ValueError("non-public snapshot")
-        return rows
-    except Exception:
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.AUTH_PROVIDER_UNAVAILABLE,
-            message="收藏读取失败，请稍后重试", retryable=True,
-        ) from None

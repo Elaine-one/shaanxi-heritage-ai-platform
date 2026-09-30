@@ -71,17 +71,17 @@ from Agent.infrastructure.llm import (
     ModelTextCompleter,
 )
 from Agent.infrastructure.travel.location_arbiter import ModelLocationArbiter
-from .planning import PlanningAwareContextAssembler
+from Agent.context.planning_aware import PlanningAwareContextAssembler
 from Agent.domain.planning import (
     compute_readiness,
     render_no_draft_guidance,
     render_planning_guidance,
 )
-from .planning_interaction import build_interaction_answer_sink
-from .travel_generation import TravelGenerationRunner
-from .guide_builder import GuideBuilder
-from .route_focus_selector import RouteFocusSelector
-from .model_day_planner import ModelDayPlanner
+from Agent.orchestration.planning_interaction import build_interaction_answer_sink
+from Agent.orchestration.travel_generation import TravelGenerationRunner
+from Agent.orchestration.guide_builder import GuideBuilder
+from Agent.orchestration.route_focus_selector import RouteFocusSelector
+from Agent.orchestration.model_day_planner import ModelDayPlanner
 
 
 def _planning_guidance_provider(planning_store, plan_store=None):
@@ -150,8 +150,8 @@ from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import PermissionProvider, ToolExecutor
 
 from Agent.runtime.planning_model import PlanningStateModel
-from .auth import IdentityProvider
-from .deps import CanonicalDeps
+from Agent.api_v1.auth import IdentityProvider
+from Agent.api_v1.deps import CanonicalDeps
 
 __all__ = [
     "CanonicalComposition",

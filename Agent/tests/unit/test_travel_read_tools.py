@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from Agent.api_v1.travel_read_tools import build_travel_read_tools
+from Agent.tools.travel_read_tools import build_travel_read_tools
 from Agent.domain.travel_planning import LocationRef
 
 

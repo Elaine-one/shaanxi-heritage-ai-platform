@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from Agent.api_v1.planning_routes import _candidate_payload
-from Agent.api_v1.working_draft import (
+from Agent.tools.working_draft import (
     build_edit_working_draft_tool, build_read_working_draft_tool,
 )
 from Agent.core.contracts import ErrorCode, RevisionStatus

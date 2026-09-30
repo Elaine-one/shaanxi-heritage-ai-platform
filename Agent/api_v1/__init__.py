@@ -25,7 +25,7 @@ from .auth import (
     IdentityProvider,
     SAFE_METHODS,
 )
-from .composition import (
+from Agent.bootstrap.composition import (
     CanonicalComposition,
     build_canonical_deps_from_env,
     build_canonical_persistent_composition,

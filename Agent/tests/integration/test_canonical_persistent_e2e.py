@@ -44,7 +44,7 @@ if str(_API_DIR) not in sys.path:
     sys.path.insert(0, str(_API_DIR))
 
 from Agent.api_v1 import create_app  # noqa: E402
-from Agent.api_v1.composition import (  # noqa: E402
+from Agent.bootstrap.composition import (  # noqa: E402
     build_canonical_persistent_composition,
 )
 from Agent.core.contracts import ErrorCode  # noqa: E402

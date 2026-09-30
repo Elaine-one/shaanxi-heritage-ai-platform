@@ -319,7 +319,7 @@ class TestProductionFactoryBoundary:
         """canonical env 齐备时，默认组合根仍无自动 provider 路径。"""
         import inspect
 
-        from Agent.api_v1.composition import build_canonical_persistent_composition
+        from Agent.bootstrap.composition import build_canonical_persistent_composition
 
         signature = inspect.signature(build_canonical_persistent_composition)
         assert "model" in signature.parameters
@@ -328,7 +328,7 @@ class TestProductionFactoryBoundary:
 
     def test_dev_server_canonical_provider_path_still_requires_limits(self):
         """C8 本地入口可显式用 canonical 七键，但运行时限制仍 fail-closed。"""
-        from Agent.api_v1.dev_server import _load_dev_model_and_verify_url
+        from Agent.bootstrap.dev_server import _load_dev_model_and_verify_url
         from Agent.core.contracts import RuntimeLimitsError
 
         env = {

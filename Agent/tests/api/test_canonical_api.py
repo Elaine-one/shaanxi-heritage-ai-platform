@@ -584,7 +584,7 @@ class TestResumeAnswerSinkWiring:
         该路径覆盖不到；而它恰是本批唯一把「端点 + 真实处理器 + 草稿读写」
         串起来的地方。
         """
-        from Agent.api_v1.planning_interaction import build_interaction_answer_sink
+        from Agent.orchestration.planning_interaction import build_interaction_answer_sink
         from Agent.domain.planning import TravelPlanningCoordinator
         from test_planning_api import InMemoryPlanningDraftStore
 

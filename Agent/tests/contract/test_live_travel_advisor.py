@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from Agent.api_v1.dev_server import load_local_dev_environment
-from Agent.api_v1.travel_read_tools import build_travel_read_tools
+from Agent.bootstrap.dev_server import load_local_dev_environment
+from Agent.tools.travel_read_tools import build_travel_read_tools
 from Agent.core.contracts import ContextOutput, load_runtime_limits
 from Agent.domain.travel_planning import (
     CapabilityState, CapabilityStatus, InformationStatus, LocationPrecision,

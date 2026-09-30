@@ -30,8 +30,8 @@ from collections.abc import Mapping
 import pytest
 
 from Agent.api_v1 import planning_routes
-from Agent.api_v1 import travel_generation
-from Agent.api_v1.travel_generation import TravelGenerationRunner
+from Agent.orchestration import travel_generation
+from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.core.contracts import ErrorCode, new_plan_id, new_thread_id, utc_now
 from Agent.domain.plan import Plan, PlanRevision, RevisionStatus
 from Agent.domain.planning import (

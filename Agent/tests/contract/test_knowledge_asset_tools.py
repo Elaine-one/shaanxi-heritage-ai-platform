@@ -7,12 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from Agent.api_v1.knowledge_tools import (
+from Agent.tools.knowledge_tools import (
     build_graph_tool,
     build_rag_tool,
     load_graph_reader,
 )
-from Agent.api_v1.dev_server import _load_dev_graph_read_tools
+from Agent.bootstrap.dev_server import _load_dev_graph_read_tools
 from Agent.infrastructure.knowledge_graph.neo4j_reader import (
     GraphReadError,
     Neo4jHeritageGraphReader,
@@ -215,9 +215,9 @@ def test_graph_sync_writer_has_no_legacy_graph_facade_dependency():
     )
     assert "Agent.memory.knowledge_graph" not in imported_modules
 
-    from Agent.api_v1 import sync_heritage_graph
+    from Agent.bootstrap import sync_heritage_graph
     command_source = inspect.getsource(sync_heritage_graph)
-    assert "Agent.api_v1.dev_server" not in command_source
+    assert "Agent.bootstrap.dev_server" not in command_source
     assert "Agent.infrastructure.local_environment" in command_source
 
 

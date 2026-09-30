@@ -58,6 +58,7 @@ __all__ = [
     "validate_status_transition",
     "validate_selection_input",
     "compute_readiness",
+    "rebuild_preference_snapshot",
     "build_choice_cards",
     "render_planning_guidance",
     "render_no_draft_guidance",
@@ -1266,3 +1267,17 @@ class TravelPlanningCoordinator:
     @staticmethod
     def start_gate(draft: PlanningDraft) -> PlanningReadiness:
         return assert_start_allowed(draft)
+
+
+def rebuild_preference_snapshot(
+    favorites, selected_ids,
+):
+    """由实时 allow-list 构建两级优先级快照（manual 勾选 + 其余收藏）。
+
+    勾选项逐项验证（格式/属于当前用户收藏/公开/去重保序）；其余收藏按
+    ``heritage_id`` 升序进入 favorites 优先级。纯领域变换，无 IO。
+    """
+    selected = validate_selection_input(selected_ids, favorites)
+    selected_set = {e.heritage_id for e in selected}
+    rest = tuple(e for e in favorites if e.heritage_id not in selected_set)
+    return selected, rest

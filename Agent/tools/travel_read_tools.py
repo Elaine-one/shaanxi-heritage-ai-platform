@@ -10,7 +10,7 @@ from enum import Enum
 from Agent.core.contracts import ToolDescriptor, utc_now
 from Agent.domain.travel_planning import provider_unavailable_error
 from Agent.runtime.tools import AsyncTool
-from Agent.api_v1.heritage_tools import HeritageReadTools
+from Agent.tools.heritage_tools import HeritageReadTools
 
 
 def _public(value):

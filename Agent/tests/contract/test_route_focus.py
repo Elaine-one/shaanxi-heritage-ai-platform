@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from Agent.api_v1.route_focus_selector import RouteFocusSelector
-from Agent.api_v1.travel_generation import TravelGenerationRunner
+from Agent.orchestration.route_focus_selector import RouteFocusSelector
+from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.domain.route_focus import focus_from_payload, validate_focus_ids
 from Agent.domain.planning import PlanningDraft, PlanningDraftStatus, FavoritePreference
 from Agent.domain.travel_planning import candidate_from_payload

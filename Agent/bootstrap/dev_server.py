@@ -62,8 +62,8 @@ import uvicorn
 
 from Agent.api_v1.app import create_app
 from Agent.api_v1.auth import DjangoSessionIdentityProvider
-from Agent.api_v1.planning import DjangoFavoritesProvider
-from Agent.api_v1.composition import build_canonical_persistent_composition
+from Agent.api_v1.favorites import DjangoFavoritesProvider
+from Agent.bootstrap.composition import build_canonical_persistent_composition
 from Agent.core.contracts import load_runtime_limits
 from Agent.infrastructure.persistence import PersistenceComponents
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore
@@ -74,7 +74,7 @@ from Agent.knowledge import (
     LocalBgeEmbeddingProvider,
     corpus_collection_name,
 )
-from Agent.api_v1.agent_tools import (
+from Agent.tools.agent_tools import (
     build_ask_user_descriptor,
     build_favorites_descriptor,
     build_favorites_tool,
@@ -83,24 +83,24 @@ from Agent.api_v1.agent_tools import (
     build_update_draft_descriptor,
     build_update_draft_tool,
 )
-from Agent.api_v1.heritage_tools import (
+from Agent.tools.heritage_tools import (
     HeritageReadTools,
     build_heritage_read_tools,
 )
-from Agent.api_v1.knowledge_tools import (
+from Agent.tools.knowledge_tools import (
     KnowledgeReadTools,
     build_graph_read_tools,
     build_rag_read_tools,
     load_graph_reader,
 )
-from Agent.api_v1.travel_read_tools import build_travel_read_tools
-from Agent.api_v1.web_research_tools import build_web_research_tools
-from Agent.api_v1.working_draft import (
+from Agent.tools.travel_read_tools import build_travel_read_tools
+from Agent.tools.web_research_tools import build_web_research_tools
+from Agent.tools.working_draft import (
     edit_working_draft_descriptor, build_edit_working_draft_tool,
     read_working_draft_descriptor, build_read_working_draft_tool,
 )
-from Agent.api_v1.report_preparation import report_descriptor, build_report_tool
-from Agent.api_v1.research_records import (
+from Agent.tools.report_preparation import report_descriptor, build_report_tool
+from Agent.tools.research_records import (
     build_research_reader, capture_research_tool, research_descriptor,
 )
 from Agent.infrastructure.travel.heritage_query_source import (

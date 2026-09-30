@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from Agent.api_v1.model_day_planner import ModelDayPlanner
+from Agent.orchestration.model_day_planner import ModelDayPlanner
 from Agent.domain.model_day_plan import parse_day_plan
 from Agent.domain.itinerary_quality import transport_quality_blockers
 from Agent.domain.travel_planning import candidate_from_payload, candidate_to_payload
@@ -166,7 +166,7 @@ def test_repeated_invalid_model_output_is_bounded_and_safe():
 
 
 def test_runner_injects_model_days_with_parent_scope_before_persisting():
-    from Agent.api_v1.travel_generation import TravelGenerationRunner
+    from Agent.orchestration.travel_generation import TravelGenerationRunner
     from test_travel_generation import _make_draft, _resolved_resolution, FakePlanningStore, FakePlanStore, FakeGeocoding
     draft, calls = _make_draft(), []
     class Days:
@@ -187,7 +187,7 @@ def test_runner_injects_model_days_with_parent_scope_before_persisting():
 
 
 def test_runner_model_failure_preserves_old_candidate_revision():
-    from Agent.api_v1.travel_generation import TravelGenerationRunner
+    from Agent.orchestration.travel_generation import TravelGenerationRunner
     from Agent.domain.plan import Plan, PlanRevision, RevisionStatus
     from Agent.domain.planning import PlanningDraftStatus
     from Agent.core.contracts import new_plan_id

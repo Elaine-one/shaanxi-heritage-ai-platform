@@ -4,7 +4,7 @@ import json
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
-from Agent.api_v1.research_records import build_research_reader
+from Agent.tools.research_records import build_research_reader
 
 
 def report_context(composition_resolver, *, thread_id, actor_user_id):

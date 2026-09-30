@@ -49,7 +49,7 @@ from Agent.infrastructure.rendering.html_report_renderer import (
     report_script_csp_source,
 )
 from Agent.threads import ThreadMetadata
-from Agent.api_v1.travel_candidate_actions import InMemoryCandidateTransitions
+from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 
 from test_planning_api import (
     SessionIdentityProviderStub,

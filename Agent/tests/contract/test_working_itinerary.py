@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from Agent.api_v1.working_itinerary import build_working_itinerary_tool
-from Agent.api_v1.travel_generation import TravelGenerationRunner
+from Agent.tools.working_itinerary import build_working_itinerary_tool
+from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.domain.planning import FavoritePreference, PlanningDraft, PlanningRequirements, PlanningDraftStatus
 from Agent.domain.travel_planning import InformationStatus
 from Agent.runtime.errors import HarnessRuntimeError

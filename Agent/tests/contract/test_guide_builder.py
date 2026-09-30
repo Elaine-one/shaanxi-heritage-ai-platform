@@ -3,7 +3,7 @@ import asyncio
 import json
 from dataclasses import replace
 import pytest
-from Agent.api_v1.guide_builder import GuideBuilder
+from Agent.orchestration.guide_builder import GuideBuilder
 from Agent.core.contracts import RuntimeLimitsConfig
 from Agent.domain.travel_planning import PoiHit, PoiSearchResult, CapabilityStatus, CapabilityState
 from Agent.runtime.model_provider import ModelStreamToolCall, ModelStreamTextDelta, ModelStreamDone
