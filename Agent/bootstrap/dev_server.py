@@ -20,7 +20,7 @@
 - 持久化：``build_canonical_persistent_composition``（MySQL
   ``heritage_agent_v1``，``HERITAGE_AGENT_V1_DB_*`` + ``HERITAGE_RT_*``
   全部 fail-closed，缺失即失败——环境变量清单见批次文档与
-  ``Agent/api_v1/env.example``）。
+  ``Agent/.env.example``）。
 - 已发布知识库（C8，可选）：三个 ``HERITAGE_DEV_PUBLISHED_*`` / knowledge
   键齐备时，组合根用同一个 MySQL pool 读取发布指针并装配独立新版索引；
   不扫描、导入或发布任何语料，缺失三键则能力保持未装配。
@@ -299,7 +299,7 @@ def _load_dev_model_and_verify_url(
     if missing:
         raise DevServerConfigError(
             "本地开发启动缺少必需环境变量: " + ", ".join(missing)
-            + "（canonical 无默认模型路径；env 清单见 Agent/api_v1/env.example）"
+            + "（canonical 无默认模型路径；env 清单见 Agent/.env.example）"
         )
     # B07-C22 二期：模型侧交互工具（ask_user 提问 / update_draft 写草稿）
     # 的描述符目录——真实 canonical 模型经它获得工具 schema；同一目录
