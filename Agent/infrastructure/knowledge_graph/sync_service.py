@@ -3,12 +3,19 @@
 This maintenance writer intentionally does not import the legacy KnowledgeGraph
 facade. It uses only the Neo4j driver interface and fixed, parameterized Cypher.
 All mutations are MERGE/SET upserts; no node or relationship is deleted.
+
+``NEAR`` 邻近关系按 :mod:`Agent.infrastructure.knowledge_graph.near_relations`
+的确定性规则 upsert（旧栈语义：Haversine R=6371、``<= 100 km``、小 id → 大
+id 单向）；旧实现"先全删再重建"的破坏性动作不被继承——过期邻近对的清理走
+显式运维命令。
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+
+from .near_relations import iter_near_pairs
 
 
 @dataclass(frozen=True)
@@ -25,6 +32,7 @@ class GraphSyncSummary:
     inheritor_nodes: int
     inheritor_relations: int
     failed_operations: tuple[str, ...] = ()
+    near_relations: int = 0
 
 
 REGION_TREE = {
@@ -248,6 +256,25 @@ class HeritageGraphSynchronizer:
             from_value=from_value, to_value=to_value,
         )
 
+    def sync_near_relations(self, heritage_rows) -> int:
+        """upsert ``(:Heritage)-[:NEAR {distance_km}]->(:Heritage)``。
+
+        规则由 ``iter_near_pairs`` 确定性给出（阈值/方向/取整固定）；只
+        MERGE/SET，不删除任何关系——过期邻近对的清理见显式运维命令
+        ``Agent.scripts.prune_graph_stale_near_relations``。
+        """
+        written = 0
+        for pair in iter_near_pairs(heritage_rows):
+            if self._write(
+                "MATCH (a:Heritage {id: $from_id}) "
+                "MATCH (b:Heritage {id: $to_id}) "
+                "MERGE (a)-[r:NEAR]->(b) "
+                "SET r.distance_km = $distance_km, r.updated_at = datetime()",
+                from_id=pair.from_id, to_id=pair.to_id, distance_km=pair.distance_km,
+            ):
+                written += 1
+        return written
+
     def _region(self, name: str, province="陕西省", city="", level="", latitude=None, longitude=None):
         return self._node("Region", "name", name, province=province, city=city, level=level,
                           latitude=latitude, longitude=longitude)
@@ -417,11 +444,12 @@ class HeritageGraphSynchronizer:
             if row_failed:
                 failed_ids.append(hid)
 
+        near_relations = self.sync_near_relations(rows)
         return GraphSyncSummary(
             source_rows=len(rows), heritage_nodes_written=written,
             failed_heritage_ids=tuple(sorted(set(failed_ids))), categories=len(categories),
             regions=len(regions), levels=len(levels), batches=len(batches),
             dynasty_nodes=len(DYNASTY_TABLE), originated_in_relations=dynasty_relations,
             inheritor_nodes=inheritor_nodes, inheritor_relations=inheritor_relations,
-            failed_operations=tuple(self._failures),
+            failed_operations=tuple(self._failures), near_relations=near_relations,
         )

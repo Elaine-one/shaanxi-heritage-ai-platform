@@ -12,7 +12,7 @@ from Agent.knowledge.heritage_source import (
 )
 
 SYNC_COLUMNS = (
-    "id", "name", "category", "level", "batch", "region", "description",
+    "id", "name", "pinyin_name", "category", "level", "batch", "region", "description",
     "history", "features", "value", "status", "protection_measures",
     "inheritors", "related_works", "latitude", "longitude",
 )

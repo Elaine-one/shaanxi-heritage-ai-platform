@@ -199,6 +199,26 @@ def test_graph_reader_failure_is_safe_and_sync_is_non_destructive():
     assert "credentials" not in repr(failed)
 
 
+def test_every_heritage_property_written_is_read_from_source():
+    """写入器 SET 的每个 Heritage 属性都必须由同步源读出。
+
+    否则该属性会被写成空值（``row.get(name, "")`` 的默认值）——这是真实
+    发生过的缺陷：写入器设置 ``h.pinyin_name``，而源列清单缺 ``pinyin_name``，
+    同步一次即把 32 个节点的拼音属性全部清空。
+    """
+    import re
+    import inspect
+    from Agent.infrastructure.knowledge_graph import sync_service
+    from Agent.infrastructure.knowledge_graph.mysql_sync_source import SYNC_COLUMNS
+
+    written = set(re.findall(r"h\.(\w+)\s*=\s*\$", inspect.getsource(sync_service)))
+    assert written, "未从写入器解析到任何属性赋值——测试本身失效，需更新解析方式"
+    missing = sorted(written - set(SYNC_COLUMNS))
+    assert not missing, (
+        f"同步源未读取这些会被写入的属性，同步会将其写成空值: {missing}"
+    )
+
+
 def test_graph_sync_writer_has_no_legacy_graph_facade_dependency():
     import ast
     import inspect
@@ -215,7 +235,7 @@ def test_graph_sync_writer_has_no_legacy_graph_facade_dependency():
     )
     assert "Agent.memory.knowledge_graph" not in imported_modules
 
-    from Agent.bootstrap import sync_heritage_graph
+    from Agent.scripts import sync_heritage_graph
     command_source = inspect.getsource(sync_heritage_graph)
     assert "Agent.bootstrap.dev_server" not in command_source
     assert "Agent.infrastructure.local_environment" in command_source
