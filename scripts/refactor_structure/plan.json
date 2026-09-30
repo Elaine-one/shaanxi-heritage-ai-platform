@@ -1,0 +1,52 @@
+{
+  "_comment": "Agent 目录结构重构迁移计划（B07 结构批次）。old/new 为 Python 模块路径；batch 对应设计文档 §4 的批次号。",
+  "moves": [
+    {"old": "Agent.api_v1.controlled_model_stage", "new": "Agent.runtime.loop.controlled_model_stage", "batch": "b2"},
+    {"old": "Agent.api_v1.planning_model", "new": "Agent.runtime.planning_model", "batch": "b2"},
+    {"old": "Agent.runtime.graph_loop", "new": "Agent.runtime.loop.graph_loop", "batch": "b2"},
+    {"old": "Agent.runtime.model_history", "new": "Agent.runtime.loop.model_history", "batch": "b2"},
+
+    {"old": "Agent.api_v1.agent_tools", "new": "Agent.tools.agent_tools", "batch": "b3a"},
+    {"old": "Agent.api_v1.heritage_tools", "new": "Agent.tools.heritage_tools", "batch": "b3a"},
+    {"old": "Agent.api_v1.knowledge_tools", "new": "Agent.tools.knowledge_tools", "batch": "b3a"},
+    {"old": "Agent.api_v1.travel_read_tools", "new": "Agent.tools.travel_read_tools", "batch": "b3a"},
+    {"old": "Agent.api_v1.web_research_tools", "new": "Agent.tools.web_research_tools", "batch": "b3a"},
+    {"old": "Agent.api_v1.research_records", "new": "Agent.tools.research_records", "batch": "b3a"},
+    {"old": "Agent.api_v1.working_draft", "new": "Agent.tools.working_draft", "batch": "b3a"},
+    {"old": "Agent.api_v1.working_itinerary", "new": "Agent.tools.working_itinerary", "batch": "b3a"},
+    {"old": "Agent.api_v1.report_preparation", "new": "Agent.tools.report_preparation", "batch": "b3a"},
+    {"old": "Agent.api_v1.report_context", "new": "Agent.tools.report_context", "batch": "b3a"},
+
+    {"old": "Agent.api_v1.travel_generation", "new": "Agent.orchestration.travel_generation", "batch": "b3a"},
+    {"old": "Agent.api_v1.travel_candidate_actions", "new": "Agent.orchestration.travel_candidate_actions", "batch": "b3a"},
+    {"old": "Agent.api_v1.guide_builder", "new": "Agent.orchestration.guide_builder", "batch": "b3a"},
+    {"old": "Agent.api_v1.model_day_planner", "new": "Agent.orchestration.model_day_planner", "batch": "b3a"},
+    {"old": "Agent.api_v1.route_focus_selector", "new": "Agent.orchestration.route_focus_selector", "batch": "b3a"},
+    {"old": "Agent.api_v1.planning_interaction", "new": "Agent.orchestration.planning_interaction", "batch": "b3a"},
+
+    {"old": "Agent.api_v1.composition", "new": "Agent.bootstrap.composition", "batch": "b3a"},
+    {"old": "Agent.api_v1.dev_server", "new": "Agent.bootstrap.dev_server", "batch": "b3a"},
+    {"old": "Agent.api_v1.sync_heritage_graph", "new": "Agent.bootstrap.sync_heritage_graph", "batch": "b3a"},
+
+    {"old": "Agent.api_v1.heritage_selection", "new": "Agent.domain.planning_draft.heritage_selection", "batch": "b3a"},
+
+    {"old": "Agent.domain.plan", "new": "Agent.domain.plan_artifacts.plan", "batch": "b3b"},
+    {"old": "Agent.domain.artifact", "new": "Agent.domain.plan_artifacts.artifact", "batch": "b3b"},
+    {"old": "Agent.domain.report_workflow", "new": "Agent.domain.plan_artifacts.report_workflow", "batch": "b3b"},
+    {"old": "Agent.domain.planning", "new": "Agent.domain.planning_draft.planning", "batch": "b3b"},
+    {"old": "Agent.domain.planning_proposal", "new": "Agent.domain.planning_draft.planning_proposal", "batch": "b3b"},
+    {"old": "Agent.domain.travel_planning", "new": "Agent.domain.itinerary.travel_planning", "batch": "b3b"},
+    {"old": "Agent.domain.travel_planner_engine", "new": "Agent.domain.itinerary.travel_planner_engine", "batch": "b3b"},
+    {"old": "Agent.domain.itinerary_quality", "new": "Agent.domain.itinerary.itinerary_quality", "batch": "b3b"},
+    {"old": "Agent.domain.travel_load", "new": "Agent.domain.itinerary.travel_load", "batch": "b3b"},
+    {"old": "Agent.domain.day_allocation", "new": "Agent.domain.itinerary.day_allocation", "batch": "b3b"},
+    {"old": "Agent.domain.model_day_plan", "new": "Agent.domain.itinerary.model_day_plan", "batch": "b3b"},
+    {"old": "Agent.domain.return_planning", "new": "Agent.domain.itinerary.return_planning", "batch": "b3b"},
+    {"old": "Agent.domain.route_focus", "new": "Agent.domain.itinerary.route_focus", "batch": "b3b"},
+    {"old": "Agent.domain.meal_context", "new": "Agent.domain.itinerary.meal_context", "batch": "b3b"},
+    {"old": "Agent.domain.working_draft", "new": "Agent.domain.itinerary.working_draft", "batch": "b3b"},
+    {"old": "Agent.domain.location_disambiguation", "new": "Agent.domain.itinerary.location_disambiguation", "batch": "b3b"},
+    {"old": "Agent.domain.candidate_gates", "new": "Agent.domain.candidates.candidate_gates", "batch": "b3b"},
+    {"old": "Agent.domain.candidate_audit", "new": "Agent.domain.candidates.candidate_audit", "batch": "b3b"}
+  ]
+}
