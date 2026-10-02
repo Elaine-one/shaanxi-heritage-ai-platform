@@ -1452,7 +1452,9 @@ class ProviderRuntimeModel:
             try:
                 result = await self._provider.complete(call_request)
             except ModelProviderFailureError as exc:
-                # 可重试类别且有剩余次数 → 指数退避后重试；
+                # 可重试类别且有剩余次数 → **线性**退避后重试
+                # （``backoff * attempt``，见下方 sleep；此前注释误写"指数退避"，
+                # 与实现不符，已按实现订正）；
                 # CancelledError（取消）不在本 except 内，原样穿透。
                 if not exc.retryable or attempt >= self._max_retries:
                     if exc.retryable:

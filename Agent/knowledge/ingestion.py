@@ -41,6 +41,7 @@ from enum import Enum
 from typing import Callable, Protocol
 
 from Agent.core.contracts.protocols import unfreeze_json
+from Agent.core.contracts import utc_now
 from Agent.knowledge.capability import require_production_embedding_provider
 from Agent.knowledge.corpus_retrieval import CorpusKnowledgeRetriever
 from Agent.knowledge.embeddings import EmbeddingProvider
@@ -172,7 +173,14 @@ class CorpusRevisionStore(Protocol):
 
 
 def _utc_now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="microseconds")
+    """revision 元数据时间戳：**UTC**（与项目唯一时钟 ``utc_now()`` 同源）。
+
+    此前实现是 ``datetime.now().astimezone()``——返回**本地时区偏移**的时间，
+    函数名却声明 UTC；同一包里 ``heritage_source`` 的同名函数返回的是真 UTC，
+    两处口径不一致会让同一批时间戳列混入不同基准。保留原本的微秒精度，
+    只把基准改回 UTC。
+    """
+    return utc_now().isoformat(timespec="microseconds")
 
 
 class InMemoryCorpusRevisionStore:
