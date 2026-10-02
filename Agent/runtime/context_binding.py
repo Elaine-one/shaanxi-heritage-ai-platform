@@ -143,6 +143,37 @@ def _plan_reference(
     return latest.plan_id, revision_id
 
 
+def _select_active_skills(
+    skill_loader: Any | None, user_input: str
+) -> tuple[list[str], list[str]]:
+    """选出本次 active skill 的 (refs, 渐进披露正文)。
+
+    - ``skill_loader`` 缺席（能力未装配）→ 两者皆空：不选、不伪造正文；
+    - 选中但 ``load`` 取不到（manifest 与选择结果不一致）→ **跳过该技能**，
+      不编造指令（宁可少注入，也不注入不存在的内容）；
+    - 正文 = ``instruction`` + ``output_rule``（后者非空时换行追加），
+      只含**本次选中**的技能——未激活技能的指令不得进入模型输入（§7.2）。
+    """
+    if skill_loader is None:
+        return [], []
+    try:
+        selection = skill_loader.select(user_input)
+    except Exception:  # noqa: BLE001 — 选技能失败不得让整个组装失败
+        return [], []
+    refs: list[str] = []
+    instructions: list[str] = []
+    for name in selection.refs:
+        skill = skill_loader.load(name)
+        if skill is None:
+            continue
+        refs.append(name)
+        text = skill.instruction
+        if skill.output_rule:
+            text = f"{text}\n{skill.output_rule}"
+        instructions.append(f"[技能 {skill.name} v{skill.version}]\n{text}")
+    return refs, instructions
+
+
 def build_context_request(
     *,
     thread_id: str,
@@ -152,6 +183,7 @@ def build_context_request(
     plan_repo: Any | None,
     limits: RuntimeLimitsConfig,
     knowledge_evidence: Sequence[Any] = (),
+    skill_loader: Any | None = None,
 ) -> ContextRequest:
     """构造 :class:`ContextRequest`（只放合法 canonical 引用）。
 
@@ -162,8 +194,11 @@ def build_context_request(
     - ``plan_id``/``revision_id``：仅来自 ``plan_repo.list_plans_by_thread``
       （owner 与 Thread 一致的查询），跨 Thread/跨 owner 的 Plan 永不进入。
     - ``summary_reference``：summary 内容加载 owner 协议未实现，置 ``None``
-      （不伪造）；``memory_facts``/``active_skill_refs`` 能力域未接线，显式
-      留空。``knowledge_evidence`` 为 B07-C5 检索结果（经
+      （不伪造）；``memory_facts`` 能力域未接线，显式留空。
+    - ``active_skill_refs``/``active_skill_instructions``：注入 ``skill_loader``
+      时按 ``user_input`` 选出最小 active set（§7.2），正文只含**选中**技能；
+      未注入 → 两者皆空，不选也不伪造。
+    - ``knowledge_evidence`` 为 B07-C5 检索结果（经
       :func:`retrieve_run_knowledge` 产出的合法 evidence，契约层再做一次
       isinstance 收窄）。
     - ``budget``：来自显式注入的 ``RuntimeLimitsConfig.model_token_budget``
@@ -203,6 +238,9 @@ def build_context_request(
             raise _assembly_error() from exc
         plan_id, revision_id = _plan_reference(plans)
 
+    skill_refs, skill_instructions = _select_active_skills(
+        skill_loader, user_input
+    )
     try:
         return ContextRequest(
             thread_id=thread_id,
@@ -211,6 +249,8 @@ def build_context_request(
             recent_window_refs=recent_window_refs,
             plan_id=plan_id,
             revision_id=revision_id,
+            active_skill_refs=skill_refs,
+            active_skill_instructions=skill_instructions,
             budget=budget,
             knowledge_evidence=list(knowledge_evidence),
         )

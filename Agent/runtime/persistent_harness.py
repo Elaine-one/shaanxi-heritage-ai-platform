@@ -583,6 +583,7 @@ class PersistentHeritageHarness:
             plan_repo=self._plan_repo,
             limits=self._deps.require("limits"),
             knowledge_evidence=knowledge_evidence,
+            skill_loader=self._deps.skill_loader,
         )
         context = assemble_run_context(
             context_assembler=self._deps.require("context_assembler"),

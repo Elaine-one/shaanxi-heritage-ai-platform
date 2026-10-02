@@ -90,9 +90,16 @@ class PriorityContextAssembler:
             return {"source": source.value, "text": request.user_input,
                     "provenance": {"kind": "input"}}
         if source is ContextSource.ACTIVE_SKILL:
+            # 渐进披露：只有本次选中的技能，其 instruction + output_rule 才进
+            # 模型输入（§7.2"inactive skill instruction 不得进入 model prompt"）。
+            # 无正文而只有 refs 时（历史调用方只填 refs）保持原样，不伪造正文。
+            instructions = list(request.active_skill_instructions)
             refs = ",".join(request.active_skill_refs)
-            return {"source": source.value,
-                    "text": f"[skills: {refs}]" if refs else "",
+            if instructions:
+                text = "\n\n".join(instructions)
+            else:
+                text = f"[skills: {refs}]" if refs else ""
+            return {"source": source.value, "text": text,
                     "provenance": {"skill_refs": list(request.active_skill_refs)}}
         if source is ContextSource.RECOVERY:
             parts = []

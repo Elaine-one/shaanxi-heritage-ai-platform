@@ -118,6 +118,7 @@ from Agent.infrastructure.travel.local_assembly import (
     read_ro_db_config,
 )
 from Agent.runtime.model_provider import build_canonical_production_model
+from Agent.prompts.skills_v1 import InMemorySkillLoader
 from Agent.runtime.profile import default_workbench_policy
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import ToolExecutor
@@ -552,6 +553,11 @@ def build_dev_composition(env: dict[str, str] | None = None):
             # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
             # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
             "profile_policy": default_workbench_policy(),
+            # §7.2 Built-in Skill：不装配时 loader 恒为 None，组装层
+            # active_skill_refs/instructions 皆空——技能指令永不进入模型输入
+            # （"实现了、测过、没接上"）。注入后按 user_input 选最小 active set，
+            # 只有选中技能的 instruction/output_rule 进 prompt。
+            "skill_loader": InMemorySkillLoader(),
         }
         if knowledge_retrieval_factory is not None:
             composition_kwargs["knowledge_retrieval_factory"] = (
@@ -658,6 +664,11 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
             # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
             "profile_policy": default_workbench_policy(),
+            # §7.2 Built-in Skill：不装配时 loader 恒为 None，组装层
+            # active_skill_refs/instructions 皆空——技能指令永不进入模型输入
+            # （"实现了、测过、没接上"）。注入后按 user_input 选最小 active set，
+            # 只有选中技能的 instruction/output_rule 进 prompt。
+            "skill_loader": InMemorySkillLoader(),
         }
         if knowledge_retrieval_factory is not None:
             composition_kwargs["knowledge_retrieval_factory"] = (

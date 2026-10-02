@@ -230,6 +230,10 @@ class ContextRequest(BaseModel):
     plan_id: str | None = Field(default=None)
     revision_id: str | None = Field(default=None)
     active_skill_refs: list[str] = Field(default_factory=list)
+    # 渐进披露的正文：**仅**本次选中的 active skill 的 instruction + output_rule
+    # 才会进这里；未激活技能的指令不得进入模型输入（§7.2）。与 refs 分开承载，
+    # 便于 refs 单独用于 provenance/审计而不夹带长文本。
+    active_skill_instructions: list[str] = Field(default_factory=list)
     # 元素在 validator 内延迟校验为 UserMemoryFact / KnowledgeEvidence；
     # 声明为 list[Any] 仅为避免 import 循环，运行时严格 isinstance 收窄。
     memory_facts: list[Any] = Field(default_factory=list)
@@ -247,6 +251,8 @@ class ContextRequest(BaseModel):
                            tuple(self.recent_window_refs))
         object.__setattr__(self, "active_skill_refs",
                            freeze_immutable_value(self.active_skill_refs))
+        object.__setattr__(self, "active_skill_instructions",
+                           freeze_immutable_value(self.active_skill_instructions))
         object.__setattr__(self, "memory_facts", tuple(self.memory_facts))
         object.__setattr__(self, "knowledge_evidence", tuple(self.knowledge_evidence))
         return self
@@ -307,6 +313,7 @@ class ContextRequest(BaseModel):
         return self
 
     @field_serializer("recent_window_refs", "active_skill_refs",
+                      "active_skill_instructions",
                       "memory_facts", "knowledge_evidence", when_used="json")
     def _ser_lists(self, value: Any) -> Any:
         return unfreeze_json(value)

@@ -7,6 +7,23 @@
   prompt（P-CONTEXT-01 目标）；
 - v1.0 仅四类 Skill：travel-planning、plan-revision、heritage-knowledge、
   export-preview；不做 marketplace / 用户安装 / 任意脚本（D-20）。
+
+**撰写约定（改 manifest 前先读这一段）**
+
+1. ``applicability`` 是**路由字段**，不是给人读的简介：``select`` 按
+   ``"/"`` 切分后做子串命中，所以它要写成用户真实会说到的触发词
+   （"几天""怎么安排""换成"），并刻意写窄——写宽会让技能在不该激活时激活，
+   把指令塞进不该有的对话。空段/纯空白段一律忽略（见 ``select``）。
+2. ``instruction`` 是**渐进披露的正文**，只在技能激活时进入模型输入：用祈使句，
+   讲清"为什么"而不只是"做什么"，并点名**真实工具名**。写错工具名等于让模型
+   去调一个不存在的工具——``permitted_tools`` 的守卫会把这类改名钉红。
+3. ``permitted_tools`` 是**声明**（对齐 SKILL.md 的 ``allowed-tools``），
+   当前**不用于运行时收紧工具面**：``select`` 是关键词路由，据此剥夺工具会让
+   一次措辞偏差变成"模型忽然没有某个工具"。运行时的收紧权归
+   ``AgentProfilePolicy.permitted_tool_names``（显式注入的治理层）。
+   因此本字段的作用是：① 声明该技能预期用到哪些工具，供守卫校验名称有效；
+   ② 为将来"技能级收紧"提供已校验的输入。名称必须是真实工具名。
+4. ``output_rule`` 与 ``instruction`` 一同注入（输出/交互约束）。
 """
 
 from __future__ import annotations
@@ -94,32 +111,96 @@ class InMemorySkillLoader(SkillLoader):
 
     DEFAULT_MANIFEST: tuple[BuiltinSkill, ...] = (
         BuiltinSkill(
-            name="travel-planning", version="1.0.0",
-            applicability="规划/路线/行程",
-            instruction="按用户出发地、天数、偏好规划非遗旅游行程；使用规划工具。",
-            permitted_tools=["route_preview", "plan_edit", "heritage_search"],
-            output_rule="输出结构化行程草稿，供预览/审批。",
+            name="travel-planning", version="2.0.0",
+            applicability=(
+                "行程/路线/规划/安排/几天/几日游/怎么玩/游玩顺序/排期/出发地/行程规划"
+            ),
+            instruction=(
+                "规划行程时先让条件落进草稿再排程：用 update_draft 把出发地、天数、"
+                "出行方式、同行人数与预算范围写入草稿——只在对话里说过、尚未落草稿的"
+                "条件不算已收集。落稿后调 refresh_working_itinerary 计算工作稿，它按当前"
+                "条件重算整条行程、不制作攻略；只想改单个条目（不重算路线与时段）时用"
+                "edit_working_draft。缺路线、天气或地点事实时如实说明并继续查询或提问"
+                "（lookup_travel_location / lookup_travel_weather / lookup_travel_places），"
+                "不要把可修复的缺口说成行程不可用。用户没有明确出行意愿时不要建草稿、"
+                "不要排程；拿不准的关键条件用 ask_user 问清楚再排。"
+            ),
+            permitted_tools=[
+                "start_planning", "update_draft", "refresh_working_itinerary",
+                "edit_working_draft", "read_working_draft",
+                "lookup_travel_location", "lookup_travel_weather",
+                "lookup_travel_places", "ask_user",
+            ],
+            output_rule=(
+                "先给可执行的行程摘要（每日安排、交通、待定项），再说明哪些事实尚未核实；"
+                "把建议与已核实事实分开表述，不得说成已预约或已实地核验。"
+            ),
         ),
         BuiltinSkill(
-            name="plan-revision", version="1.0.0",
-            applicability="修改/调整/更换计划",
-            instruction="对候选修订执行 preview/approve/reject/commit；提交前需确认。",
-            permitted_tools=["plan_edit"],
-            output_rule="不直接覆盖已提交修订；以候选修订呈现。",
+            name="plan-revision", version="2.0.0",
+            applicability=(
+                "修改/调整/换掉/更换/换成/改一下/删掉/去掉/加上/减少/增加一天/重排/"
+                "不喜欢/不要这个/重新排"
+            ),
+            instruction=(
+                "用户要改已有行程时，改动先落草稿再重算：用 update_draft 记录变更，"
+                "再调 refresh_working_itinerary 按新条件重算；只动某个条目而不重算路线与"
+                "时段时用 edit_working_draft。修改会派生新的工作稿版本，已接受或已保存的"
+                "版本保持不变——历史版本不被静默覆盖，不要在没重算的情况下宣称行程已更新。"
+            ),
+            permitted_tools=[
+                "update_draft", "edit_working_draft", "refresh_working_itinerary",
+                "read_working_draft", "lookup_travel_location", "ask_user",
+            ],
+            output_rule=(
+                "明确列出改了哪几处、重算后有什么变化；只提到改动点，不复述整份行程。"
+            ),
         ),
         BuiltinSkill(
-            name="heritage-knowledge", version="1.0.0",
-            applicability="非遗知识问答/推荐",
-            instruction="使用知识检索 evidence 回答；引用来源，不臆造。",
-            permitted_tools=["heritage_search"],
-            output_rule="回答须带 evidence 引用。",
+            name="heritage-knowledge", version="2.0.0",
+            # 刻意不含"是什么""有哪些""推荐"这类通用词：它们会把普通问句
+            # 也判成非遗知识请求，让指令常驻。领域词已足够覆盖真实提问。
+            applicability=(
+                "非遗/非物质文化遗产/项目介绍/类别/级别/传承人/历史/由来/特色"
+            ),
+            instruction=(
+                "回答非遗知识先检索再作答：用 search_heritage_knowledge 取知识库证据，"
+                "用 query_heritage 取项目结构化事实，需要关系（同类别、同地域）时用"
+                "query_heritage_graph，附近地点用 query_nearby。检索为空要区分三种情况："
+                "能力未装配（结构化错误）、确实没有匹配（空结果）、有结果但不完整（部分结果"
+                "并标注缺什么）——三者不得混为一谈，不得把“查不到”说成“没有这个地方”。"
+                "资料不足时用 internet_search / fetch_webpage 补充并注明来源；仍不确定就"
+                "明说不知道，不要凭印象补细节。"
+            ),
+            permitted_tools=[
+                "search_heritage_knowledge", "query_heritage", "query_nearby",
+                "query_heritage_graph", "internet_search", "fetch_webpage",
+            ],
+            output_rule=(
+                "结论与来源一并给出（项目名、检索来源或“未取到来源”）；"
+                "知识库与网络来源分别标注，不把推测写成事实。"
+            ),
         ),
         BuiltinSkill(
-            name="export-preview", version="1.0.0",
-            applicability="导出/预览/PDF",
-            instruction="按修订生成 PDF/HTML artifact；预览需授权。",
-            permitted_tools=[],
-            output_rule="artifact 状态须可追溯。",
+            name="export-preview", version="2.0.0",
+            applicability=(
+                "攻略/预览/导出/下载/保存/生成文件/PDF/HTML报告/行程单/打印"
+            ),
+            instruction=(
+                "制作攻略是报告动作、与保存分离：用 prepare_travel_report 基于当前工作稿"
+                "生成可预览的攻略（它不保存），先让用户看预览，再由用户显式发起最终保存。"
+                "预览是只读投影，制作后仍处于未保存状态——不要在预览后宣称“已保存”。"
+                "制作前用 read_working_draft 确认当前版本；条件刚变过时先调"
+                "refresh_working_itinerary 重算，避免把旧版本的行程写进报告。"
+            ),
+            permitted_tools=[
+                "prepare_travel_report", "read_working_draft",
+                "refresh_working_itinerary",
+            ],
+            output_rule=(
+                "每次产出都明确标注“未保存/已保存”两种状态之一，并给出下一步可选动作；"
+                "不伪造保存结果，也不代替用户点击保存。"
+            ),
         ),
     )
 
@@ -136,9 +217,27 @@ class InMemorySkillLoader(SkillLoader):
         return None
 
     def select(self, user_input: str, thread_id: str | None = None) -> SkillSelection:
-        # 最小适用判定：applicability 任一关键词命中即激活（确定性、稳定排序）。
+        """最小适用判定：``applicability`` 任一触发词命中即激活。
+
+        确定性、稳定排序（``SkillSelection`` 内排序）。空段与纯空白段一律
+        忽略——``"" in user_input`` 恒为真，一个写坏的尾部斜杠会让该技能
+        永远激活，等于把它的指令常驻进模型输入，直接破坏"最小 active set"
+        与"inactive 指令不得进入 prompt"。
+
+        ``thread_id`` 预留给将来按 Thread 状态选技能；当前判定只用
+        ``user_input``，不引入第二状态源。
+        """
+        triggers = {
+            skill.name: tuple(
+                keyword.strip() for keyword in skill.applicability.split("/")
+                if keyword.strip()
+            )
+            for skill in self._manifest
+        }
+        # 触发器全空的技能声明不合法（模型面永远选不中它），但这里不抛错：
+        # 校验由守卫测试承担，运行时保持确定性选择语义。
         active = [
-            skill.name for skill in self._manifest
-            if any(keyword in user_input for keyword in skill.applicability.split("/"))
+            name for name, words in triggers.items()
+            if words and any(word in user_input for word in words)
         ]
-        return SkillSelection(active=sorted(active))
+        return SkillSelection(active=tuple(sorted(active)))

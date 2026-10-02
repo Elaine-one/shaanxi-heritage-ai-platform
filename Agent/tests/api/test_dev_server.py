@@ -40,6 +40,7 @@ import pytest
 from fastapi import FastAPI
 
 from Agent.bootstrap import dev_server
+from Agent.prompts.skills_v1 import InMemorySkillLoader
 from Agent.api_v1.auth import DjangoSessionIdentityProvider
 from Agent.tools.heritage_tools import (
     QUERY_HERITAGE_TOOL_NAME,
@@ -299,6 +300,8 @@ class TestDevHeritageReadToolsWiring:
             # 与"声明需要知识却无检索器即 fail-closed"两条治理路径永不生效。
             assert "profile_policy" in captured
             assert captured["profile_policy"].profile_id == "workbench-default"
+            # §7.2 Skill loader 必须装配：曾恒为 None，技能指令永不进入模型输入。
+            assert isinstance(captured["skill_loader"], InMemorySkillLoader)
             read_result = asyncio.run(captured["executor"].execute_one(
                 ToolCallRequest(tool_call_id="assembly-read", name="read_thread_research",
                                 arguments={"limit": 3}),
@@ -436,7 +439,8 @@ class TestBuildDevComposition:
 
         def _fake_composition(env, *, model, executor, identity_provider,
                               tool_catalog=None, favorites_provider=None,
-                              travel_generation=None, profile_policy=None):
+                              travel_generation=None, profile_policy=None,
+                              skill_loader=None):
             captured.update({
                 "env": env, "model": model, "executor": executor,
                 "tool_catalog": tool_catalog,
@@ -445,6 +449,8 @@ class TestBuildDevComposition:
                 "travel_generation": travel_generation,
                 # B07-C5 Profile 策略（曾恒为 None，使治理路径永不生效）
                 "profile_policy": profile_policy,
+                # §7.2 Skill loader（曾恒为 None，技能指令永不进入模型输入）
+                "skill_loader": skill_loader,
             })
             # 组合根形状：persistence.planning_store 必在（dev 入口据此
             # 填充 update_draft 的惰性存储引用）。
@@ -476,6 +482,8 @@ class TestBuildDevComposition:
         # fail-closed 两条治理路径永不生效）。
         assert captured["profile_policy"] is not None
         assert captured["profile_policy"].profile_id == "workbench-default"
+        # §7.2 同上：技能选择器必须随装配下发（曾恒为 None）。
+        assert isinstance(captured["skill_loader"], InMemorySkillLoader)
         assert isinstance(
             captured["identity_provider"], DjangoSessionIdentityProvider)
         # 收藏 bridge 与身份验证同族派生且一并透传组合根（B07-C10）
@@ -500,9 +508,11 @@ class TestBuildDevComposition:
 
         def _fake_composition(env, *, model, executor, identity_provider,
                               tool_catalog=None, favorites_provider=None,
-                              travel_generation=None, profile_policy=None):
+                              travel_generation=None, profile_policy=None,
+                              skill_loader=None):
             captured["travel_generation"] = travel_generation
             captured["profile_policy"] = profile_policy
+            captured["skill_loader"] = skill_loader
             return SimpleNamespace(
                 deps=object(),
                 persistence=SimpleNamespace(planning_store=None),
