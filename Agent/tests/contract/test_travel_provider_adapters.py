@@ -199,6 +199,25 @@ class TestMcpConfig:
 
         assert "api_key" not in McpConfig.__dataclass_fields__
 
+    def test_env_example_loads_without_error_as_shipped(self):
+        """模板照原样复制必须可用：``.env.example`` 不得自相矛盾到启动失败。
+
+        曾出现：模板给出非空的 ``AMAP_MCP_TRANSPORT`` 却把地址留空——那正是
+        本层定义的半配置（"给了传输方式却没有地址"），照模板复制即启动失败。
+        模板是工程级默认，必须自身通过 fail-closed 校验；本守卫把模板逐行
+        喂给真实加载器（比对行为，不是比对文本）。
+        """
+        template = Path(__file__).resolve().parents[2] / ".env.example"
+        environ: dict[str, str] = {}
+        for line in template.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            environ[key.strip()] = value.strip()
+        assert environ, "模板解析为空——守卫本身失效，不是模板正确"
+        load_travel_provider_config(environ=environ)
+
     def test_legacy_mcp_key_is_not_read(self):
         """旧栈的 ``AMAP_MCP_URL`` 不得开启规范链路。
 
