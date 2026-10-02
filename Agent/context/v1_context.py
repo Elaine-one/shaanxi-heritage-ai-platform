@@ -38,7 +38,7 @@ __all__ = [
 _PRIORITY: tuple[ContextSource, ...] = (
     ContextSource.SYSTEM_INSTRUCTION,
     ContextSource.USER_INPUT,
-    ContextSource.ACTIVE_SKILL,
+    ContextSource.SKILL_CATALOGUE,
     ContextSource.RECOVERY,
     ContextSource.USER_MEMORY,
     ContextSource.KNOWLEDGE,
@@ -89,18 +89,12 @@ class PriorityContextAssembler:
         if source is ContextSource.USER_INPUT:
             return {"source": source.value, "text": request.user_input,
                     "provenance": {"kind": "input"}}
-        if source is ContextSource.ACTIVE_SKILL:
-            # 渐进披露：只有本次选中的技能，其 instruction + output_rule 才进
-            # 模型输入（§7.2"inactive skill instruction 不得进入 model prompt"）。
-            # 无正文而只有 refs 时（历史调用方只填 refs）保持原样，不伪造正文。
-            instructions = list(request.active_skill_instructions)
-            refs = ",".join(request.active_skill_refs)
-            if instructions:
-                text = "\n\n".join(instructions)
-            else:
-                text = f"[skills: {refs}]" if refs else ""
-            return {"source": source.value, "text": text,
-                    "provenance": {"skill_refs": list(request.active_skill_refs)}}
+        if source is ContextSource.SKILL_CATALOGUE:
+            # Level 1 渐进披露：常驻的只有各技能的 name + description（供模型
+            # 选择技能）；技能正文经 load_skill 工具结果进入上下文，此处不承载
+            # （§7.2：未选中技能的指令不得进入 model prompt）。未装配技能时为空。
+            return {"source": source.value, "text": request.skill_catalogue,
+                    "provenance": {"kind": "skill_catalogue"}}
         if source is ContextSource.RECOVERY:
             parts = []
             if request.plan_id:

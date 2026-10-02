@@ -37,11 +37,7 @@ from Agent.knowledge import (
 )
 from Agent.observability import NoopObservability
 from Agent.personalization import InMemoryUserMemory, UserMemoryFact
-from Agent.prompts.skills_v1 import (
-    BuiltinSkill,
-    InMemorySkillLoader,
-    SkillSelection,
-)
+from Agent.prompts.skill_loader import FileSystemSkillLoader
 from Agent.runtime import (
     AsyncTool,
     InMemoryPermissionProvider,
@@ -98,7 +94,7 @@ class TestHarnessDependenciesCapabilities:
 
     def test_inject_capabilities(self):
         deps = self._deps(
-            skill_loader=InMemorySkillLoader(),
+            skill_loader=FileSystemSkillLoader(),
             knowledge_retrieval=InMemoryKnowledgeRetrieval(),
             user_memory=InMemoryUserMemory(),
             observability=NoopObservability(),
@@ -146,7 +142,7 @@ class TestNoLegacyImport:
             "Agent.observability",
             "Agent.context.v1_context",
             "Agent.core.contracts.context",
-            "Agent.prompts.skills_v1",
+            "Agent.prompts.skill_loader",
         ],
     )
     def test_new_modules_do_not_import_legacy(self, module_path):
@@ -240,20 +236,16 @@ class TestB04RecursiveImmutability:
         dumped = ev.model_dump(mode="json")
         assert dumped["provenance"]["meta"]["seq"] == 1
 
-    def test_skill_permitted_tools_immutable(self):
-        tools = ["a"]
-        skill = BuiltinSkill(name="s", version="1.0.0", applicability="x",
-                             instruction="i", permitted_tools=tools)
-        tools.append("injected")  # 外部修改不泄漏
-        assert skill.permitted_tools == ("a",)
-        with pytest.raises((AttributeError, TypeError)):  # tuple 无 append 且不可变
-            skill.permitted_tools.append("b")  # type: ignore[attr-defined]
-
-    def test_skill_selection_active_immutable(self):
-        sel = SkillSelection(active=["b", "a"])
-        assert sel.active == ("b", "a")
+    def test_skill_metadata_is_frozen(self):
+        """技能元数据是冻结值对象——目录是共享的只读资产，调用方改不动。"""
+        meta = FileSystemSkillLoader().catalogue()[0]
         with pytest.raises(AttributeError):
-            sel.active.append("c")  # type: ignore[attr-defined]
+            meta.name = "other"  # type: ignore[misc]
+
+    def test_skill_resource_listing_is_immutable(self):
+        skill = FileSystemSkillLoader().load("export-preview")
+        assert isinstance(skill.resources, tuple)
+        assert isinstance(skill.metadata.allowed_tools, tuple)
 
     def test_context_request_lists_immutable(self):
         tid = new_thread_id()

@@ -126,7 +126,7 @@ class TestBudgetAndTrimming:
         budget = AssemblyBudget(total_tokens=100000, per_source_tokens={})
         req = ContextRequest(
             thread_id=_tid(), user_input="输入",
-            active_skill_refs=["travel-planning"],
+            skill_catalogue="- travel-planning：规划行程",
             plan_id=new_plan_id(), budget=budget,
         )
         seeded = SeededTranscriptContext(thread_id=req.thread_id)
@@ -134,10 +134,10 @@ class TestBudgetAndTrimming:
             system_instruction="系统指令", transcript_resolver=seeded.resolver(),
         ).assemble(req)
         order = [s["source"] for s in out.sections]
-        # 优先级：system > user_input > active_skill > recovery
+        # 优先级：system > user_input > skill 目录 > recovery
         assert order.index(ContextSource.SYSTEM_INSTRUCTION.value) < \
             order.index(ContextSource.USER_INPUT.value) < \
-            order.index(ContextSource.ACTIVE_SKILL.value) < \
+            order.index(ContextSource.SKILL_CATALOGUE.value) < \
             order.index(ContextSource.RECOVERY.value)
 
     def test_total_budget_drops_low_priority_sources(self):

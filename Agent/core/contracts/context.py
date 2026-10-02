@@ -74,7 +74,9 @@ class ContextSource(str, Enum):
 
     SYSTEM_INSTRUCTION = "system_instruction"
     USER_INPUT = "user_input"
-    ACTIVE_SKILL = "active_skill"
+    # 技能目录（Level 1）：各技能的 name + description，常驻供**模型**选择技能；
+    # 技能正文由 load_skill 工具按需取回后经 tool 结果进入上下文。
+    SKILL_CATALOGUE = "skill_catalogue"
     RECOVERY = "recovery"
     USER_MEMORY = "user_memory"
     KNOWLEDGE = "knowledge"
@@ -230,10 +232,10 @@ class ContextRequest(BaseModel):
     plan_id: str | None = Field(default=None)
     revision_id: str | None = Field(default=None)
     active_skill_refs: list[str] = Field(default_factory=list)
-    # 渐进披露的正文：**仅**本次选中的 active skill 的 instruction + output_rule
-    # 才会进这里；未激活技能的指令不得进入模型输入（§7.2）。与 refs 分开承载，
-    # 便于 refs 单独用于 provenance/审计而不夹带长文本。
-    active_skill_instructions: list[str] = Field(default_factory=list)
+    # 技能目录（Level 1）：预渲染成"name — description"的文本块，常驻模型上下文
+    # 供其选择技能。技能**正文不在这里**——模型经 ``load_skill`` 取回后由工具
+    # 结果承载（渐进披露：未选中的技能正文不进入模型输入，§7.2）。
+    skill_catalogue: str = Field(default="")
     # 元素在 validator 内延迟校验为 UserMemoryFact / KnowledgeEvidence；
     # 声明为 list[Any] 仅为避免 import 循环，运行时严格 isinstance 收窄。
     memory_facts: list[Any] = Field(default_factory=list)
@@ -251,8 +253,6 @@ class ContextRequest(BaseModel):
                            tuple(self.recent_window_refs))
         object.__setattr__(self, "active_skill_refs",
                            freeze_immutable_value(self.active_skill_refs))
-        object.__setattr__(self, "active_skill_instructions",
-                           freeze_immutable_value(self.active_skill_instructions))
         object.__setattr__(self, "memory_facts", tuple(self.memory_facts))
         object.__setattr__(self, "knowledge_evidence", tuple(self.knowledge_evidence))
         return self
@@ -313,7 +313,6 @@ class ContextRequest(BaseModel):
         return self
 
     @field_serializer("recent_window_refs", "active_skill_refs",
-                      "active_skill_instructions",
                       "memory_facts", "knowledge_evidence", when_used="json")
     def _ser_lists(self, value: Any) -> Any:
         return unfreeze_json(value)

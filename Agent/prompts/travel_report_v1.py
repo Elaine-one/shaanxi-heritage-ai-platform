@@ -13,7 +13,7 @@
 而不是等到某次报告撰写才静默降级。
 """
 
-from Agent.prompts.skills_v1 import InMemorySkillLoader
+from Agent.prompts.skill_loader import FileSystemSkillLoader
 
 REPORT_SYSTEM = (
     "你是陕西非遗旅行顾问，为已经规划的路线撰写能拿着出门的简明攻略。"
@@ -21,20 +21,24 @@ REPORT_SYSTEM = (
     "按行程的实际需要取舍信息，篇幅服务于实用性，不追求项目数量或文字数量。"
 )
 
-#: 撰写规格取自 export-preview 技能（单一来源；此处不做任何文本复制）。
+#: 撰写规格取自 export-preview 技能的资源文件（单一来源；此处不做任何文本复制）。
+#: 报告是**确定性**用技能的场合：叙述器被调用时必然在做报告，不需要模型选技能，
+#: 也不需要 ``load_skill`` 工具（那是给对话模型选技能用的）。
 _REPORT_SKILL_NAME = "export-preview"
+_REPORT_SPEC_RESOURCE = "references/report-writing-spec.md"
 
 
-def _authoring_rule() -> str:
-    skill = InMemorySkillLoader().load(_REPORT_SKILL_NAME)
-    if skill is None or not skill.authoring_rule.strip():
+def _writing_spec() -> str:
+    """Level 3 按需读取：只有真要写报告时才读这份规格（整篇文档原样使用）。"""
+    spec = FileSystemSkillLoader().read_resource(
+        _REPORT_SKILL_NAME, _REPORT_SPEC_RESOURCE,
+    )
+    if not spec or not spec.strip():
         raise RuntimeError(
-            f"报告撰写规格缺失：技能 {_REPORT_SKILL_NAME!r} 未定义 authoring_rule"
+            f"报告撰写规格缺失：技能 {_REPORT_SKILL_NAME!r} 的 "
+            f"{_REPORT_SPEC_RESOURCE} 不存在或为空"
         )
-    return skill.authoring_rule
-
-
-AUTHORING_RULE = _authoring_rule()
+    return spec.strip()
 
 _OUTPUT_CONTRACT = """只返回 JSON，不加围栏。days 数组必须逐一覆盖输入中实际存在的每个 day_index，
 每个已存在日恰好一项；不得只写第一天、不得发明缺失日期。输入中本来留白的日子，
@@ -51,9 +55,9 @@ day_index 和 heritage_id 只引用输入中存在的值。无需补足不存在
 
 
 def build_report_prompt(skeleton: str) -> str:
-    """组装叙述提示词（撰写规格来自技能，契约与骨架来自本模块）。"""
+    """组装叙述提示词（撰写规格来自技能资源，契约与骨架来自本模块）。"""
     return (
-        "# 任务\n" + AUTHORING_RULE
+        _writing_spec()
         + "\n\n# 输出契约\n" + _OUTPUT_CONTRACT
         + "\n\n# 行程数据\n" + skeleton + "\n"
     )

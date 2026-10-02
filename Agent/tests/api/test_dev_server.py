@@ -40,7 +40,7 @@ import pytest
 from fastapi import FastAPI
 
 from Agent.bootstrap import dev_server
-from Agent.prompts.skills_v1 import InMemorySkillLoader
+from Agent.prompts.skill_loader import FileSystemSkillLoader
 from Agent.api_v1.auth import DjangoSessionIdentityProvider
 from Agent.tools.heritage_tools import (
     QUERY_HERITAGE_TOOL_NAME,
@@ -301,7 +301,7 @@ class TestDevHeritageReadToolsWiring:
             assert "profile_policy" in captured
             assert captured["profile_policy"].profile_id == "workbench-default"
             # §7.2 Skill loader 必须装配：曾恒为 None，技能指令永不进入模型输入。
-            assert isinstance(captured["skill_loader"], InMemorySkillLoader)
+            assert isinstance(captured["skill_loader"], FileSystemSkillLoader)
             read_result = asyncio.run(captured["executor"].execute_one(
                 ToolCallRequest(tool_call_id="assembly-read", name="read_thread_research",
                                 arguments={"limit": 3}),
@@ -483,7 +483,7 @@ class TestBuildDevComposition:
         assert captured["profile_policy"] is not None
         assert captured["profile_policy"].profile_id == "workbench-default"
         # §7.2 同上：技能选择器必须随装配下发（曾恒为 None）。
-        assert isinstance(captured["skill_loader"], InMemorySkillLoader)
+        assert isinstance(captured["skill_loader"], FileSystemSkillLoader)
         assert isinstance(
             captured["identity_provider"], DjangoSessionIdentityProvider)
         # 收藏 bridge 与身份验证同族派生且一并透传组合根（B07-C10）

@@ -143,35 +143,21 @@ def _plan_reference(
     return latest.plan_id, revision_id
 
 
-def _select_active_skills(
-    skill_loader: Any | None, user_input: str
-) -> tuple[list[str], list[str]]:
-    """选出本次 active skill 的 (refs, 渐进披露正文)。
+def _skill_catalogue(skill_loader: Any | None) -> str:
+    """渲染技能目录（Level 1）：每行「名称：描述」，常驻供**模型**选择技能。
 
-    - ``skill_loader`` 缺席（能力未装配）→ 两者皆空：不选、不伪造正文；
-    - 选中但 ``load`` 取不到（manifest 与选择结果不一致）→ **跳过该技能**，
-      不编造指令（宁可少注入，也不注入不存在的内容）；
-    - 正文 = ``instruction`` + ``output_rule``（后者非空时换行追加），
-      只含**本次选中**的技能——未激活技能的指令不得进入模型输入（§7.2）。
+    只放 ``name`` 与 ``description``：模型据此决定要不要用某个技能、以及用
+    ``load_skill`` 取哪一份正文。这里**不塞正文**（渐进披露：未选中的技能正文
+    不得进入模型输入，§7.2），也**不做关键词匹配**——选择权归模型是规范做法。
+
+    ``skill_loader`` 缺席（能力未装配）→ 空字符串：不选、不伪造。加载器在装配期
+    已校验过全部技能，故此处不吞异常——真出错应当响亮地失败。
     """
     if skill_loader is None:
-        return [], []
-    try:
-        selection = skill_loader.select(user_input)
-    except Exception:  # noqa: BLE001 — 选技能失败不得让整个组装失败
-        return [], []
-    refs: list[str] = []
-    instructions: list[str] = []
-    for name in selection.refs:
-        skill = skill_loader.load(name)
-        if skill is None:
-            continue
-        refs.append(name)
-        text = skill.instruction
-        if skill.output_rule:
-            text = f"{text}\n{skill.output_rule}"
-        instructions.append(f"[技能 {skill.name} v{skill.version}]\n{text}")
-    return refs, instructions
+        return ""
+    return "\n".join(
+        f"- {meta.name}：{meta.description}" for meta in skill_loader.catalogue()
+    )
 
 
 def build_context_request(
@@ -195,9 +181,9 @@ def build_context_request(
       （owner 与 Thread 一致的查询），跨 Thread/跨 owner 的 Plan 永不进入。
     - ``summary_reference``：summary 内容加载 owner 协议未实现，置 ``None``
       （不伪造）；``memory_facts`` 能力域未接线，显式留空。
-    - ``active_skill_refs``/``active_skill_instructions``：注入 ``skill_loader``
-      时按 ``user_input`` 选出最小 active set（§7.2），正文只含**选中**技能；
-      未注入 → 两者皆空，不选也不伪造。
+    - ``skill_catalogue``：注入 ``skill_loader`` 时渲染技能目录（各技能的
+      name + description，§7.2 的 Level 1），常驻供**模型**选择技能；技能正文由
+      模型经 ``load_skill`` 取回、由工具结果承载。未注入 → 空，不伪造。
     - ``knowledge_evidence`` 为 B07-C5 检索结果（经
       :func:`retrieve_run_knowledge` 产出的合法 evidence，契约层再做一次
       isinstance 收窄）。
@@ -238,9 +224,6 @@ def build_context_request(
             raise _assembly_error() from exc
         plan_id, revision_id = _plan_reference(plans)
 
-    skill_refs, skill_instructions = _select_active_skills(
-        skill_loader, user_input
-    )
     try:
         return ContextRequest(
             thread_id=thread_id,
@@ -249,8 +232,7 @@ def build_context_request(
             recent_window_refs=recent_window_refs,
             plan_id=plan_id,
             revision_id=revision_id,
-            active_skill_refs=skill_refs,
-            active_skill_instructions=skill_instructions,
+            skill_catalogue=_skill_catalogue(skill_loader),
             budget=budget,
             knowledge_evidence=list(knowledge_evidence),
         )

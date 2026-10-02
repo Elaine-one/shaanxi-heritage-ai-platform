@@ -1,0 +1,43 @@
+# Agent 技能（skills）
+
+本目录按生态通行规范维护技能：**每个技能一个目录，内含 `SKILL.md`**（YAML
+frontmatter + markdown 正文），可选 `references/`（按需加载的文档）、`assets/`
+（模板等产出物）、`scripts/`（可执行脚本，只把输出交给模型，内容不进上下文）。
+参照 Claude Code（`.claude/skills/<name>/SKILL.md`）与 DeerFlow
+（`skills/public|custom/<name>/SKILL.md`，由 `parser.py`/`loader.py` 扫描）。
+
+## 三级渐进加载
+
+| 级 | 内容 | 何时进入模型上下文 |
+|---|---|---|
+| 1 | frontmatter 的 `name` + `description` | **始终**（供路由：模型据此决定用哪套技能） |
+| 2 | `SKILL.md` 正文 | 模型选定该技能后（`load_skill`） |
+| 3 | `references/` `assets/` 里的文件 | 真需要时按需读取；`scripts/` 只输出结果 |
+
+## frontmatter 字段
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `name` | 是 | kebab-case，须与目录名一致 |
+| `description` | 是 | **做什么 + 何时用**：写用户真实会说的说法（触发词）、并写明**不用于**什么场合。只写"做什么"会让技能永远选不中 |
+| `allowed-tools` | 否 | 该技能会调用哪些工具（组合使用，**不是**权限闸门；留空=不限） |
+| `metadata.version` | 否 | 该技能的版本 |
+
+## 撰写约定
+
+- 技能是**指令文本**：讲清流程、顺序、判断依据与边界，**调用**既有小工具完成，
+  不在技能里造工具、也不用代码固定流程。
+- 工具保持单一职责、小而明确；不要写"包办整段流程"的超级工具。
+- 正文点名**真实工具名**——写了不存在的工具，模型会去调一个不存在的名字。
+  `Agent/tests/contract/test_skills_wiring.py` 会逐名校验。
+- 正文用祈使句，讲清"为什么"而不只是"做什么"，让模型能在边界情形下自己判断。
+- 产出物模板放 `assets/`，长文档放 `references/`，且**只引用一层深**。
+
+## 目录
+
+| 技能 | 用途 |
+|---|---|
+| `travel-planning/` | 规划行程：条件落草稿 → 算工作稿 |
+| `plan-revision/` | 修改已有行程后重算 |
+| `heritage-knowledge/` | 非遗知识问答（检索 + 来源） |
+| `export-preview/` | 制作攻略、预览、保存（含报告撰写规格） |

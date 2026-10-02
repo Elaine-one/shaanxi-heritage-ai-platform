@@ -97,6 +97,9 @@ from Agent.tools.knowledge_tools import (
 )
 from Agent.tools.travel_read_tools import build_travel_read_tools
 from Agent.tools.web_research_tools import build_web_research_tools
+from Agent.tools.skill_tools import (
+    build_load_skill_descriptor, build_load_skill_tool,
+)
 from Agent.tools.working_draft import (
     edit_working_draft_descriptor, build_edit_working_draft_tool,
     read_working_draft_descriptor, build_read_working_draft_tool,
@@ -118,7 +121,7 @@ from Agent.infrastructure.travel.local_assembly import (
     read_ro_db_config,
 )
 from Agent.runtime.model_provider import build_canonical_production_model
-from Agent.prompts.skills_v1 import InMemorySkillLoader
+from Agent.prompts.skill_loader import FileSystemSkillLoader
 from Agent.runtime.profile import default_workbench_policy
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import ToolExecutor
@@ -493,6 +496,9 @@ def build_dev_composition(env: dict[str, str] | None = None):
     travel_generation = _load_dev_travel_generation(env)
     travel_read = build_travel_read_tools(travel_generation)
     web_research = build_web_research_tools()
+    # 技能：装配期校验全部 SKILL.md（写坏了要在启动时就知道），同一实例既供
+    # 上下文目录（Level 1）也供 load_skill 工具（Level 2/3），避免两处各扫一遍。
+    skill_loader = FileSystemSkillLoader()
     knowledge_retrieval_factory = _load_dev_knowledge_retrieval_factory(env)
     composition_ref: list = []
     rag_read = (build_rag_read_tools(lambda: composition_ref[0])
@@ -501,6 +507,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
         env, (*heritage_read.descriptors, *graph_read.descriptors,
               *travel_read.descriptors, *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(),
+              build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
               *((build_working_itinerary_descriptor(),) if travel_generation is not None else ()),
@@ -532,6 +539,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                                    *travel_read.tools, *rag_read.tools,
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
+                    build_load_skill_tool(skill_loader),
                     build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
@@ -553,11 +561,11 @@ def build_dev_composition(env: dict[str, str] | None = None):
             # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
             # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
             "profile_policy": default_workbench_policy(),
-            # §7.2 Built-in Skill：不装配时 loader 恒为 None，组装层
-            # active_skill_refs/instructions 皆空——技能指令永不进入模型输入
-            # （"实现了、测过、没接上"）。注入后按 user_input 选最小 active set，
-            # 只有选中技能的 instruction/output_rule 进 prompt。
-            "skill_loader": InMemorySkillLoader(),
+            # §7.2 技能：不装配时 loader 为 None，组装层技能目录为空、load_skill
+            # 也无从取正文——技能永不生效（"实现了、测过、没接上"）。装配后
+            # 目录（name+description）常驻模型上下文，技能正文由模型经 load_skill
+            # 按需取回（规范做法：选择权归模型，不由程序匹配关键词）。
+            "skill_loader": skill_loader,
         }
         if knowledge_retrieval_factory is not None:
             composition_kwargs["knowledge_retrieval_factory"] = (
@@ -606,6 +614,9 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
     travel_generation = _load_dev_travel_generation(env)
     travel_read = build_travel_read_tools(travel_generation)
     web_research = build_web_research_tools()
+    # 技能：装配期校验全部 SKILL.md（写坏了要在启动时就知道），同一实例既供
+    # 上下文目录（Level 1）也供 load_skill 工具（Level 2/3），避免两处各扫一遍。
+    skill_loader = FileSystemSkillLoader()
     knowledge_retrieval_factory = _load_dev_knowledge_retrieval_factory(env)
     composition_ref: list = []
     rag_read = (build_rag_read_tools(lambda: composition_ref[0])
@@ -614,6 +625,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         env, (*heritage_read.descriptors, *graph_read.descriptors,
               *travel_read.descriptors, *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(),
+              build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
               *((build_working_itinerary_descriptor(),) if travel_generation is not None else ()),
@@ -643,6 +655,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                                    *travel_read.tools, *rag_read.tools,
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
+                    build_load_skill_tool(skill_loader),
                     build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
@@ -664,11 +677,11 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
             # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
             "profile_policy": default_workbench_policy(),
-            # §7.2 Built-in Skill：不装配时 loader 恒为 None，组装层
-            # active_skill_refs/instructions 皆空——技能指令永不进入模型输入
-            # （"实现了、测过、没接上"）。注入后按 user_input 选最小 active set，
-            # 只有选中技能的 instruction/output_rule 进 prompt。
-            "skill_loader": InMemorySkillLoader(),
+            # §7.2 技能：不装配时 loader 为 None，组装层技能目录为空、load_skill
+            # 也无从取正文——技能永不生效（"实现了、测过、没接上"）。装配后
+            # 目录（name+description）常驻模型上下文，技能正文由模型经 load_skill
+            # 按需取回（规范做法：选择权归模型，不由程序匹配关键词）。
+            "skill_loader": skill_loader,
         }
         if knowledge_retrieval_factory is not None:
             composition_kwargs["knowledge_retrieval_factory"] = (

@@ -1,31 +1,39 @@
 # -*- coding: utf-8 -*-
-"""Built-in Skill 撰写与接线守卫（正式规格 §7.2 / 决策 D-20）。
+"""技能（skills）撰写与加载守卫（正式规格 §7.2 / 决策 D-20）。
 
-三层，各钉一类缺陷：
+规范见 ``Agent/skills/README.md``：**技能是文件系统资产**——每个技能一个目录，
+内含 ``SKILL.md``（YAML frontmatter + markdown 正文），可选 ``references/``、
+``assets/``。三级渐进加载：目录（name+description）常驻供**模型**选择；正文由
+``load_skill`` 按需取回；资源再按需读。
 
-1. **撰写约束**——``applicability`` 是路由字段而不是简介（触发词非空、
-   可被 ``select`` 命中）；``permitted_tools`` 必须是**真实工具名**。
-   后者针对已发生的真实缺陷：工具改名后 manifest 仍写着旧名
-   （``route_preview``/``plan_edit``/``heritage_search``），交集为空，
-   接线即空转。
-2. **选择语义**——最小 active set、确定性排序；空/纯空白触发词不得
-   恒定命中（``"" in text`` 恒真会让技能指令常驻模型输入）。
-3. **渐进披露**——只有本次选中的技能其 instruction/output_rule 进入模型
-   输入，**未选中技能的指令不得出现**；loader 缺席时不选也不伪造。
+本文件钉三件事：
+
+1. **撰写约束**——description 要同时写"做什么"和"何时用"（含用户真实说法），
+   ``allowed-tools`` 必须是**真实工具名**（曾发生：工具改名后技能仍写旧名，
+   声明变成空话）；
+2. **加载语义**——目录稳定排序、正文按名取、资源只在登记清单内可读（防越界）；
+3. **渐进披露**——常驻上下文里的只有目录，**正文不得**预先进入；模型经
+   ``load_skill`` 才拿到正文；未装配技能时不伪造。
 """
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 from pathlib import Path
 
 import pytest
 
+from Agent.core.contracts import ErrorCode, for_testing, new_thread_id
 from Agent.core.contracts.context import ContextSource
-from Agent.core.contracts import for_testing, new_thread_id
-from Agent.prompts.skills_v1 import BuiltinSkill, InMemorySkillLoader
+from Agent.prompts.skill_loader import (
+    SKILLS_ROOT,
+    FileSystemSkillLoader,
+    SkillError,
+)
 from Agent.runtime import (
+    HarnessRuntimeError,
     build_context_request,
     default_context_assembler,
     default_transcript_resolver,
@@ -35,6 +43,7 @@ from Agent.threads import (
     InMemoryTranscriptRepository,
     ThreadMetadata,
 )
+from Agent.tools.skill_tools import build_load_skill_tool
 
 #: 规格 §7.2 固定的四类技能（不做 marketplace，不得增删）。
 _SPEC_SKILLS = {
@@ -53,17 +62,17 @@ def _declared_tool_names() -> set[str]:
 
     扫描三类来源：``ToolDescriptor(name="…")`` 之类的关键字实参、模块级
     全大写字符串常量、``register("…", …)`` 注册调用。范围是整个 ``Agent/``
-    **实现层**（排除 ``tests/`` 与本清单自身所在的 ``prompts/``——否则清单里
-    写什么都会"自我满足"）：``ask_user`` 的常量就在 ``runtime/model_provider``
-    （transport 层拦截它），只扫 ``tools/`` 会误判为不存在。
+    **实现层**（排除 ``tests/`` 与 ``skills/``——否则技能里写什么都会"自我
+    满足"）：``ask_user`` 的常量就在 ``runtime/model_provider``（transport 层
+    拦截它），只扫 ``tools/`` 会误判为不存在。
 
     **刻意过近似**：宁可漏判一个伪造的名字，也不要把真实存在的名字误判为
-    不存在——本守卫要抓的是"工具改名后 manifest 仍写旧名"，那种名字在实现
-    层任何地方都不会出现。
+    不存在——本守卫要抓的是"工具改名后技能仍写旧名"，那种名字在实现层任何
+    地方都不会出现。
     """
     names: set[str] = set()
     for path in sorted(_AGENT_DIR.rglob("*.py")):
-        if "tests" in path.parts or "prompts" in path.parts:
+        if "tests" in path.parts or "skills" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -91,93 +100,228 @@ def _declared_tool_names() -> set[str]:
     return names
 
 
-def _assembler(thread_repo, transcript_repo):
-    return default_context_assembler(
-        transcript_resolver=default_transcript_resolver(
-            thread_repo=thread_repo, transcript_repo=transcript_repo,
-        )
-    )
-
-
-def _section_text(output, source: ContextSource) -> str:
-    for section in output.sections:
-        if section["source"] == source.value:
-            return section["text"]
-    return ""
-
-
-class TestManifestAuthoring:
-    """撰写约束：字段可路由、工具名真实。"""
+class TestSkillAuthoring:
+    """撰写约束：目录形态、description 可路由、工具名真实。"""
 
     def test_covers_exactly_the_four_spec_skills(self):
-        loader = InMemorySkillLoader()
-        assert {skill.name for skill in loader.list_skills()} == _SPEC_SKILLS
+        loader = FileSystemSkillLoader()
+        assert {meta.name for meta in loader.catalogue()} == _SPEC_SKILLS
 
-    def test_every_skill_is_routable_and_complete(self):
-        """``applicability`` 必须能真的被路由命中，instruction/output_rule 非空。"""
-        for skill in InMemorySkillLoader().list_skills():
-            triggers = [
-                word.strip() for word in skill.applicability.split("/")
-                if word.strip()
-            ]
-            assert triggers, f"{skill.name} 没有可用触发词——永远选不中它"
-            assert all(len(word) >= 2 for word in triggers), (
-                f"{skill.name} 存在单字触发词：{triggers}——过短会误触发"
+    def test_catalogue_is_deterministic(self):
+        names = [meta.name for meta in FileSystemSkillLoader().catalogue()]
+        assert names == sorted(names), "目录必须稳定排序（同一请求给同一次序）"
+
+    def test_every_description_says_what_and_when(self):
+        """description 是唯一进上下文做路由的部分：只写"做什么"会永远选不中。
+
+        规范要求写清"做什么 + 何时用"，且用用户真实会说的说法；这里抽查
+        每条都足够长、且点名了它**不用于**什么（负向边界）。
+        """
+        for meta in FileSystemSkillLoader().catalogue():
+            assert len(meta.description) >= 60, (
+                f"{meta.name} 的 description 太短（{len(meta.description)} 字）——"
+                "模型无法据此判断何时该用"
             )
-            assert skill.instruction.strip(), f"{skill.name} 指令为空"
-            assert skill.output_rule.strip(), f"{skill.name} 输出规则为空"
-            assert skill.version.count(".") == 2, f"{skill.name} 版本非语义化"
+            assert "不用于" in meta.description or "不负责" in meta.description, (
+                f"{meta.name} 未写明不适用场合（负向边界）"
+            )
 
-    def test_permitted_tools_are_real_tool_names(self):
-        """``permitted_tools`` 必须逐名存在于工具层——改名即红。
+    def test_allowed_tools_are_real_tool_names(self):
+        """``allowed-tools`` 必须逐名存在于工具层——改名即红。
 
-        这条针对真实发生过的缺陷：工具早已改名，manifest 仍写
-        ``route_preview``/``plan_edit``/``heritage_search``，三个名字全仓
-        只存在于 manifest 自身，"技能声明可用工具"变成空话。
+        这条针对真实发生过的缺陷：工具早已改名，技能里仍写着旧名，
+        "本技能会用到这些工具"变成空话。
         """
         declared = _declared_tool_names()
-        assert declared, "工具名扫描为空——守卫本身失效，不是 manifest 正确"
-        for skill in InMemorySkillLoader().list_skills():
-            unknown = [name for name in skill.permitted_tools
-                       if name not in declared]
+        assert declared, "工具名扫描为空——守卫本身失效，不是技能定义正确"
+        for meta in FileSystemSkillLoader().catalogue():
+            unknown = [name for name in meta.allowed_tools if name not in declared]
             assert not unknown, (
-                f"{skill.name} 声明了不存在的工具：{unknown}；"
-                "工具改名时必须同步 manifest"
+                f"{meta.name} 声明了不存在的工具：{unknown}；工具改名时必须同步技能"
             )
 
-    def test_permitted_tools_have_no_duplicates(self):
-        for skill in InMemorySkillLoader().list_skills():
-            names = list(skill.permitted_tools)
-            assert len(names) == len(set(names)), f"{skill.name} 工具有重复项"
+    def test_skill_directory_matches_name(self):
+        for meta in FileSystemSkillLoader().catalogue():
+            assert (SKILLS_ROOT / meta.name / "SKILL.md").is_file()
 
 
-class TestSelectionSemantics:
-    """选择语义：最小、确定、空触发词不得恒定命中。"""
+class TestSkillLoading:
+    """加载语义：正文按名取、资源受登记清单约束。"""
 
-    def test_unrelated_input_selects_nothing(self):
-        assert InMemorySkillLoader().select("你好").refs == []
+    def test_body_is_loaded_on_demand_and_mentions_real_tools(self):
+        loader = FileSystemSkillLoader()
+        declared = _declared_tool_names()
+        for meta in loader.catalogue():
+            skill = loader.load(meta.name)
+            assert skill is not None and skill.body.strip()
+            mentioned = [
+                name for name in declared if name in skill.body
+            ]
+            assert mentioned, (
+                f"{meta.name} 正文没有点名任何真实工具——技能应当组合调用既有工具"
+            )
 
-    def test_relevant_input_selects_a_minimal_deterministic_set(self):
-        loader = InMemorySkillLoader()
-        first = loader.select("帮我安排3天西安非遗行程").refs
-        assert first == sorted(first), "active set 必须稳定排序"
-        assert first == loader.select("帮我安排3天西安非遗行程").refs
-        assert set(first) <= _SPEC_SKILLS
+    def test_report_skill_ships_its_writing_spec_as_a_resource(self):
+        skill = FileSystemSkillLoader().load("export-preview")
+        assert "references/report-writing-spec.md" in skill.resources
 
-    def test_blank_trigger_never_matches(self):
-        """空/纯空白触发词必须被忽略：``"" in text`` 恒真会使命令常驻。
+    def test_unknown_skill_returns_none_instead_of_raising(self):
+        assert FileSystemSkillLoader().load("no-such-skill") is None
 
-        用一个合成 manifest 直接钉住匹配器本身——真实 manifest 不该出现
-        空触发词，但匹配器不能依赖"上游没写错"。
-        """
-        loader = InMemorySkillLoader(manifest=(
-            BuiltinSkill(
-                name="broken", version="1.0.0",
-                applicability="行程//  /",  # 含空段与纯空白段
-                instruction="不该被选中",
-            ),
+    def test_resource_read_is_confined_to_the_skill_directory(self):
+        """路径不得越出技能目录：这些内容会喂给模型，边界要收紧。"""
+        loader = FileSystemSkillLoader()
+        assert loader.read_resource("export-preview", "../SKILL.md") is None
+        assert loader.read_resource("export-preview", "no/such.md") is None
+
+    def test_malformed_skill_fails_at_load_not_at_request(self, tmp_path):
+        """技能写坏了要在装配期就失败，而不是某次对话才发现目录少一条。"""
+        broken = tmp_path / "broken"
+        broken.mkdir()
+        (broken / "SKILL.md").write_text("没有 frontmatter", encoding="utf-8")
+        with pytest.raises(SkillError, match="frontmatter"):
+            FileSystemSkillLoader(tmp_path)
+
+    def test_name_must_match_its_directory(self, tmp_path):
+        skill_dir = tmp_path / "mismatch"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: other\ndescription: 说明足够长足够长足够长足够长足够长"
+            "足够长足够长足够长\n---\n正文\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(SkillError, match="目录名一致"):
+            FileSystemSkillLoader(tmp_path)
+
+
+class TestLoadSkillTool:
+    """``load_skill``：模型取技能正文与资源的唯一入口，只读。"""
+
+    def _tool(self, loader=None):
+        return build_load_skill_tool(
+            FileSystemSkillLoader() if loader is None else loader
+        )
+
+    def test_returns_the_body_by_name(self):
+        tool = self._tool()
+        result = asyncio.run(tool.func(name="travel-planning"))
+        assert result["name"] == "travel-planning"
+        assert result["body"] == FileSystemSkillLoader().load(
+            "travel-planning").body
+
+    def test_returns_a_registered_resource(self):
+        tool = self._tool()
+        result = asyncio.run(tool.func(
+            name="export-preview", resource="references/report-writing-spec.md",
         ))
-        assert loader.select("完全没有关键词的输入").refs == []
+        assert "事实与建议的边界" in result["content"]
+
+    def test_unknown_skill_reports_the_catalogue_for_self_correction(self):
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(self._tool().func(name="no-such-skill"))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+        assert set(exc.value.error.details["available"]) == _SPEC_SKILLS
+
+    def test_unregistered_resource_is_rejected(self):
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(self._tool().func(
+                name="export-preview", resource="../SKILL.md",
+            ))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_tool_is_read_only(self):
+        """只读：同名调用两次结果一致，且没有第二套写路径。"""
+        tool = self._tool()
+        first = asyncio.run(tool.func(name="plan-revision"))
+        second = asyncio.run(tool.func(name="plan-revision"))
+        assert first == second
+        assert tool.descriptor.idempotent is True
+
+
+class TestProgressiveDisclosure:
+    """§7.2：常驻的只有目录，正文不得预先进入模型输入。"""
+
+    def _assemble(self, user_input, skill_loader):
+        thread_repo = InMemoryThreadRepository()
+        transcript_repo = InMemoryTranscriptRepository()
+        thread_id = new_thread_id()
+        thread_repo.create(ThreadMetadata(thread_id=thread_id, user_id="u1"))
+        request = build_context_request(
+            thread_id=thread_id, actor_user_id="u1", user_input=user_input,
+            transcript_repo=transcript_repo, plan_repo=None,
+            limits=for_testing(), skill_loader=skill_loader,
+        )
+        output = default_context_assembler(
+            transcript_resolver=default_transcript_resolver(
+                thread_repo=thread_repo, transcript_repo=transcript_repo,
+            )
+        ).assemble(request)
+        text = ""
+        for section in output.sections:
+            if section["source"] == ContextSource.SKILL_CATALOGUE.value:
+                text = section["text"]
+        return request, text
+
+    def test_catalogue_is_present_for_model_selection(self):
+        request, text = self._assemble("随便说点什么", FileSystemSkillLoader())
+        for name in _SPEC_SKILLS:
+            assert name in text, "目录里必须列出技能名，否则模型无从选择"
+        assert request.skill_catalogue == text
+
+    def test_skill_bodies_are_not_in_the_context(self):
+        """正文只经 load_skill 的工具结果进入上下文——不预先塞进目录段。"""
+        loader = FileSystemSkillLoader()
+        _, text = self._assemble("帮我安排3天西安非遗行程", loader)
+        for meta in loader.catalogue():
+            body_head = loader.load(meta.name).body.strip()[:20]
+            assert body_head not in text, (
+                f"{meta.name} 的正文预先进入了模型输入（渐进披露被破坏）"
+            )
+
+    def test_missing_loader_means_no_catalogue(self):
+        request, text = self._assemble("帮我安排3天西安非遗行程", None)
+        assert request.skill_catalogue == ""
+        assert text == ""
+
+
+class TestReportSpecSingleSource:
+    """报告撰写规格的唯一来源是技能资源（D-20：属 workflow Skill + template）。
+
+    这是"技能真的被使用"的**确定性**一例：叙述器不是靠模型选中技能，而是必然
+    在执行报告撰写——该流程的规格就该来自技能资源，而不是在提示词模块里另存
+    一份（两份文本必然漂移）。
+    """
+
+    def test_report_prompt_renders_the_skill_resource(self):
+        from Agent.prompts.travel_report_v1 import build_report_prompt
+
+        spec = FileSystemSkillLoader().read_resource(
+            "export-preview", "references/report-writing-spec.md",
+        )
+        assert spec.strip()
+        assert spec.strip() in build_report_prompt("骨架"), (
+            "报告提示词必须由技能资源渲染；此处若失败，说明文本又被复制回了提示词模块"
+        )
+
+    def test_missing_spec_fails_closed(self, tmp_path):
+        """技能缺撰写规格 = 报告规格不可知：宁可失败，不静默降级。"""
+        from Agent.prompts import travel_report_v1
+
+        empty_root = tmp_path
+        skill_dir = empty_root / "export-preview"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: export-preview\ndescription: 说明足够长足够长足够长足够长"
+            "足够长足够长足够长足够长\n---\n正文\n",
+            encoding="utf-8",
+        )
+        original = travel_report_v1.FileSystemSkillLoader
+        travel_report_v1.FileSystemSkillLoader = lambda: FileSystemSkillLoader(empty_root)
+        try:
+            with pytest.raises(RuntimeError, match="撰写规格缺失"):
+                travel_report_v1._writing_spec()
+        finally:
+            travel_report_v1.FileSystemSkillLoader = original
 
 
 class TestCorePromptSplit:
@@ -207,93 +351,5 @@ class TestCorePromptSplit:
                           "edit_working_draft"):
             assert tool_name not in core, (
                 f"工作流 SOP 又写回了常驻提示词（{tool_name}）——"
-                "按 D-20 它属于按需注入的技能"
+                "按 D-20 它属于按需加载的技能"
             )
-
-
-class TestReportSkillSingleSource:
-    """报告撰写规格的唯一来源是 ``export-preview`` 技能（D-20 资产分类）。
-
-    这是"技能真的被使用"的**确定性**一例：报告叙述器不是靠关键词选中技能，
-    而是**必然**在执行报告撰写——该流程的规格就该来自技能，而不是在提示词
-    模块里另存一份（两份文本必然漂移）。
-    """
-
-    def test_report_prompt_renders_the_skill_authoring_rule(self):
-        from Agent.prompts.travel_report_v1 import build_report_prompt
-
-        rule = InMemorySkillLoader().load("export-preview").authoring_rule
-        assert rule.strip(), "export-preview 必须定义撰写规格"
-        assert rule in build_report_prompt("骨架"), (
-            "报告提示词必须由技能渲染；此处若失败，说明文本又被复制回了提示词模块"
-        )
-
-    def test_missing_authoring_rule_fails_closed(self):
-        """技能缺撰写规格 = 报告规格不可知：宁可导入期失败，不静默降级。"""
-        from Agent.prompts import travel_report_v1
-
-        class _EmptyLoader:
-            def __init__(self, *args, **kwargs) -> None:
-                pass
-
-            def load(self, name: str):
-                return None
-
-        original = travel_report_v1.InMemorySkillLoader
-        travel_report_v1.InMemorySkillLoader = _EmptyLoader
-        try:
-            with pytest.raises(RuntimeError, match="撰写规格缺失"):
-                travel_report_v1._authoring_rule()
-        finally:
-            travel_report_v1.InMemorySkillLoader = original
-
-
-class TestProgressiveDisclosure:
-    """§7.2：inactive skill instruction 不得进入 model prompt。"""
-
-    def _assemble(self, user_input, skill_loader):
-        thread_repo = InMemoryThreadRepository()
-        transcript_repo = InMemoryTranscriptRepository()
-        thread_id = new_thread_id()
-        thread_repo.create(ThreadMetadata(thread_id=thread_id, user_id="u1"))
-        request = build_context_request(
-            thread_id=thread_id, actor_user_id="u1", user_input=user_input,
-            transcript_repo=transcript_repo, plan_repo=None,
-            limits=for_testing(), skill_loader=skill_loader,
-        )
-        output = _assembler(thread_repo, transcript_repo).assemble(request)
-        return request, _section_text(output, ContextSource.ACTIVE_SKILL)
-
-    def test_active_skill_instruction_reaches_the_model_input(self):
-        loader = InMemorySkillLoader()
-        marker = loader.load("travel-planning").instruction[:30]
-        request, text = self._assemble("帮我安排3天西安非遗行程", loader)
-        assert "travel-planning" in request.active_skill_refs
-        assert marker in text, "选中的技能其指令必须进入模型输入"
-
-    def test_inactive_skill_instruction_never_reaches_the_model_input(self):
-        loader = InMemorySkillLoader()
-        other = loader.load("export-preview").instruction[:30]
-        request, text = self._assemble("帮我安排3天西安非遗行程", loader)
-        assert "export-preview" not in request.active_skill_refs
-        assert other not in text, "未选中技能的指令不得进入模型输入"
-
-    def test_output_rule_is_injected_with_the_instruction(self):
-        loader = InMemorySkillLoader()
-        rule = loader.load("heritage-knowledge").output_rule[:20]
-        _, text = self._assemble("这个项目的传承人是谁", loader)
-        assert rule in text, "输出/交互规则必须与指令一同注入"
-
-    def test_writing_spec_is_not_injected_into_the_chat_model(self):
-        """产出撰写规格只给**产出模型**，不进对话模型——D-20：不为无关指令付费。"""
-        rule = InMemorySkillLoader().load("export-preview").authoring_rule
-        request, text = self._assemble("帮我出一份攻略预览", InMemorySkillLoader())
-        assert "export-preview" in request.active_skill_refs
-        assert rule[:20] not in text, "撰写规格被注入到了对话模型"
-
-    def test_missing_loader_selects_nothing_and_fabricates_nothing(self):
-        """loader 缺席 = 能力未装配：不选、不注入，也不报错。"""
-        request, text = self._assemble("帮我安排3天西安非遗行程", None)
-        assert tuple(request.active_skill_refs) == ()
-        assert tuple(request.active_skill_instructions) == ()
-        assert text == ""

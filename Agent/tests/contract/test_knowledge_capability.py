@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """Knowledge / Skill / Personalization / Observability 契约测试（§7.2-7.3 / D-17/D-20/D-21）。
 
-覆盖：evidence 字段与 provenance、空检索/失败/降级语义、skill discovery
-稳定排序与不可变 descriptor、user memory provenance、observability noop。
+覆盖：evidence 字段与 provenance、空检索/失败/降级语义、user memory
+provenance、observability noop。技能发现与加载见 ``test_skills_wiring.py``
+（技能已改为文件系统资产，选择权归模型）。
 """
 
 import asyncio
@@ -19,7 +20,6 @@ from Agent.knowledge import (
 )
 from Agent.observability import NoopObservability, Observability
 from Agent.personalization import InMemoryUserMemory, UserMemory, UserMemoryFact
-from Agent.prompts.skills_v1 import BuiltinSkill, InMemorySkillLoader, SkillLoader
 from Agent.core.contracts import RuntimeEvent, EventType
 
 
@@ -93,37 +93,10 @@ class TestKnowledgeRetrievalSemantics:
         assert all(e.source_type == "vector" for e in result.evidence)
 
 
-class TestSkillDiscovery:
-    """Skill discovery：稳定排序、不可变 descriptor、最小 active set。"""
-
-    def test_default_manifest_four_skills(self):
-        loader = InMemorySkillLoader()
-        names = [s.name for s in loader.list_skills()]
-        assert names == sorted(names)
-        assert {"travel-planning", "plan-revision",
-                "heritage-knowledge", "export-preview"} == set(names)
-
-    def test_select_minimal_active_set(self):
-        loader = InMemorySkillLoader()
-        sel = loader.select("帮我规划一条旅游路线")
-        assert "travel-planning" in sel.active
-        assert sel.active == tuple(sorted(sel.active))  # 稳定排序（冻结为 tuple）
-        assert "export-preview" not in sel.active  # 不相关 skill 不激活
-
-    def test_inactive_skill_instruction_not_loadable_by_default(self):
-        loader = InMemorySkillLoader()
-        # 未激活时 select 不返回其指令；仅 load(name) 可按需获取（渐进披露）
-        sel = loader.select("今天天气如何")
-        assert sel.active == ()
-
-    def test_skill_descriptor_immutable(self):
-        skill = BuiltinSkill(name="travel-planning", version="1.0.0",
-                             applicability="规划", instruction="指令")
-        with pytest.raises(ValidationError):
-            skill.name = "other"
-
-    def test_skill_protocol_conformance(self):
-        assert isinstance(InMemorySkillLoader(), SkillLoader)
+# 技能发现（原 TestSkillDiscovery）已随技能改为**文件系统资产**而迁往
+# ``test_skills_wiring.py``：目录扫描、稳定排序、正文与资源按需加载、越界防护
+# 都在那边守卫。旧用例测的是「按关键词选最小 active set」——该机制已删除
+# （选择权归模型是规范做法），故不再保留。
 
 
 class TestUserMemoryProvenance:

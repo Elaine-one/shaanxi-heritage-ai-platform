@@ -363,10 +363,10 @@ def build_canonical_persistent_composition(
       ``None`` 依赖 fail-closed。
     - ``permission_provider``（B07-C4）：目录工具 capability 判定；缺省
       None 时有 ``permission_required`` 的工具不暴露（fail-closed）。
-    - ``skill_loader``（§7.2）：Built-in Skill 选择器，显式注入
-      :class:`HarnessDependencies`；``None`` = 技能未装配，组装时
-      ``active_skill_refs``/``active_skill_instructions`` 皆空（不选也不伪造），
-      既不报错也不注入空指令。真实入口注入 ``InMemorySkillLoader``。
+    - ``skill_loader``（§7.2）：技能加载器（``Agent/skills/*/SKILL.md`` 的目录
+      扫描器），显式注入 :class:`HarnessDependencies`；``None`` = 技能未装配，
+      组装时技能目录为空（既不让模型看到目录，也无从取正文）。真实入口注入
+      ``FileSystemSkillLoader``；技能正文由模型经 ``load_skill`` 按需取回。
     - ``knowledge_retrieval``/``profile_policy``（B07-C5）：Run 期知识检索
       能力与 Agent Profile 能力策略，显式注入 :class:`HarnessDependencies`
       （``None`` = 能力缺席，Run 以"未装配"语义留空继续；知识库 env 配置

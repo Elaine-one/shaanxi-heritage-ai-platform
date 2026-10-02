@@ -1,4 +1,4 @@
-"""Canonical travel assistant 的**常驻**行为；工作流 SOP 见 ``skills_v1``。
+"""Canonical travel assistant 的**常驻**行为；工作流 SOP 见 ``Agent/skills/``。
 
 D-20 的资产分类在这里落到代码上：常驻部分只放**通用身份、安全、状态与交互、
 工具使用与边界**规则；规划、行程修订、非遗知识回答、攻略制作这些**工作流**
