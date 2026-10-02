@@ -69,6 +69,7 @@ from .types import (
     RunHandle,
     RunSnapshot,
     StartRunCommand,
+    interaction_expired,
 )
 
 __all__ = ["HeritageHarness", "InMemoryHeritageHarness", "RunRecord"]
@@ -641,6 +642,15 @@ class InMemoryHeritageHarness:
                 message="interaction 不属于命令指定的 Run",
                 details={"interaction_id": command.interaction_id,
                          "command_run_id": command.run_id},
+            )
+        # 3.5 过期判定（§6：interaction 携带 expiry policy）。与持久版同序：
+        #     授权与路径校验之后、任何状态改写之前。``expiry_at`` 为空 =
+        #     不自动过期（当前装配点均为空），字段一旦被设置即真的生效。
+        if run.interaction is not None and interaction_expired(run.interaction):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.INTERACTION_EXPIRED,
+                message="待处理交互已过期",
+                details={"interaction_id": command.interaction_id},
             )
         # 4. 仅 owner 与路径 Run 均一致后，校验 WAITING 状态并创建恢复 task。
         if run.machine.current is not RunStatus.WAITING_FOR_USER:

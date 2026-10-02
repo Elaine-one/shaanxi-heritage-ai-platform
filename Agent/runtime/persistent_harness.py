@@ -134,6 +134,7 @@ from .types import (
     RunSnapshot,
     StartGenerationCommand,
     StartRunCommand,
+    interaction_expired,
 )
 
 __all__ = ["PersistentHeritageHarness"]
@@ -1080,6 +1081,17 @@ class PersistentHeritageHarness:
                 message="interaction 不属于命令指定的 Run",
                 details={"interaction_id": command.interaction_id,
                          "command_run_id": command.run_id},
+            )
+        # 4.5 过期判定（§6：interaction 携带 expiry policy）。置于 owner 与
+        #     run_id 之后——未授权者不得据此得知任何交互信息；也置于
+        #     acquire_resume 之前——过期拒绝不得产生任何状态改写。
+        #     ``expiry_at`` 为空 = 不自动过期，当前装配点均为空，故本判定
+        #     眼下恒不触发；它保证字段一旦被策略设置就真的生效。
+        if run.interaction is not None and interaction_expired(run.interaction):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.INTERACTION_EXPIRED,
+                message="待处理交互已过期",
+                details={"interaction_id": command.interaction_id},
             )
         if run.status is not RunStatus.WAITING_FOR_USER:
             raise HarnessRuntimeError.from_error(

@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from Agent.core.contracts.immutable import freeze_immutable_value
@@ -32,6 +32,7 @@ __all__ = [
     "RunHandle",
     "RunSnapshot",
     "RecoverySnapshot",
+    "interaction_expired",
 ]
 
 
@@ -139,6 +140,30 @@ class InteractionRequest:
             allow_free_text=allow_free_text,
             field=field,
         )
+
+
+def interaction_expired(
+    interaction: InteractionRequest, *, now: datetime | None = None
+) -> bool:
+    """该交互是否已过期（§6：interaction 必须携带 expiry policy）。
+
+    ``expiry_at`` 为空（或缺字段）表示**不自动过期**——这是当前所有装配点
+    的取值，故此判定眼下恒为 False；它把契约已声明的字段落到实处，使
+    ``INTERACTION_EXPIRED`` 在将来任何策略开始设置该字段时真的可产生，
+    而不是一个永远不可达的必需错误码。两个 harness 的 resume 路径共用本
+    判定，避免"一处实现、一处漏判"。
+
+    取属性用 ``getattr``：内存 harness 的 Run 记录允许存放鸭子类型对象
+    （同处既有代码即以 ``getattr(interaction, "interaction_id", None)`` 取键）。
+    存储值可能是无时区的朴素时间（JSON 往返后时区信息取决于写入方），
+    故按 UTC 归一化后再比较——否则 aware 与 naive 相减会直接抛 TypeError。
+    """
+    expiry = getattr(interaction, "expiry_at", None)
+    if expiry is None:
+        return False
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    return (now or utc_now()) >= expiry
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,8 @@
 """
 
 import asyncio
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 
@@ -19,16 +21,19 @@ from Agent.core.contracts import (
     ThreadStatus,
     for_testing,
     new_thread_id,
+    utc_now,
 )
 from Agent.runtime import (
     HarnessRuntimeError,
     InMemoryHeritageHarness,
+    InteractionRequest,
     ModelResponse,
     ResumeInteractionCommand,
     StartRunCommand,
     ToolExecutor,
     default_context_assembler,
     default_transcript_resolver,
+    interaction_expired,
 )
 from Agent.threads import (
     InMemoryThreadRepository,
@@ -739,3 +744,81 @@ class TestResumeRunConsistencySeam:
         assert harness._runs[handle_b.run_id].interaction is not None, "interaction 未被消费"
         assert harness._runs[handle_b.run_id].task is task_b_before, "未创建新 task"
         assert harness._runs[handle_a.run_id].task is task_a_before, "未创建新 task"
+
+
+class TestInteractionExpiry:
+    """§6 expiry policy：字段既已声明就必须真的生效。
+
+    内存 harness 与持久 harness 共用 ``interaction_expired``，本类验证内存侧
+    的接线（resume 在授权与路径校验之后、任何状态改写之前判定过期）。
+    """
+
+    @staticmethod
+    def _interaction_model():
+        class AlwaysInteractionModel:
+            async def step(self, request):
+                return ModelResponse(request_interaction=True,
+                                     interaction_prompt="确认？",
+                                     interaction_options=["是"], token_usage=1)
+
+        return AlwaysInteractionModel()
+
+    async def _waiting(self):
+        harness, trepo, _ = _build_harness(model=self._interaction_model())
+        tid = _seed_thread(trepo)
+        handle = await harness.start_run(StartRunCommand(
+            thread_id=tid, user_input="规划", actor_user_id="u1",
+        ))
+        for _ in range(50):
+            snapshot = await harness.get_run(handle.run_id)
+            if snapshot.status is RunStatus.WAITING_FOR_USER:
+                break
+            await asyncio.sleep(0.01)
+        assert snapshot.status is RunStatus.WAITING_FOR_USER
+        return harness, handle, snapshot.interaction.interaction_id
+
+    def _set_expiry(self, harness, run_id, expiry_at):
+        record = harness._runs[run_id]
+        record.interaction = replace(record.interaction, expiry_at=expiry_at)
+
+    async def test_expired_interaction_rejected_without_state_change(self):
+        harness, handle, interaction_id = await self._waiting()
+        self._set_expiry(harness, handle.run_id, utc_now() - timedelta(seconds=1))
+        task_before = harness._runs[handle.run_id].task
+        with pytest.raises(HarnessRuntimeError) as exc:
+            await harness.resume_interaction(ResumeInteractionCommand(
+                interaction_id=interaction_id, answer="是", actor_user_id="u1",
+            ))
+        assert exc.value.code is ErrorCode.INTERACTION_EXPIRED
+        snapshot = await harness.get_run(handle.run_id)
+        assert snapshot.status is RunStatus.WAITING_FOR_USER, "过期拒绝不得推进状态"
+        assert harness._runs[handle.run_id].interaction is not None, "不得消费交互"
+        assert harness._runs[handle.run_id].task is task_before, "不得创建恢复 task"
+
+    async def test_no_expiry_policy_never_expires(self):
+        """``expiry_at`` 为空 = 不自动过期，即当前所有装配点的取值。"""
+        harness, handle, interaction_id = await self._waiting()
+        assert harness._runs[handle.run_id].interaction.expiry_at is None
+        await harness.resume_interaction(ResumeInteractionCommand(
+            interaction_id=interaction_id, answer="是", actor_user_id="u1",
+        ))
+        for _ in range(50):
+            snapshot = await harness.get_run(handle.run_id)
+            if snapshot.status is not RunStatus.WAITING_FOR_USER:
+                break
+            await asyncio.sleep(0.01)
+        assert snapshot.status is not RunStatus.WAITING_FOR_USER
+
+
+def test_interaction_expired_normalises_naive_timestamps():
+    """朴素时间按 UTC 归一化后比较：aware 与 naive 相减会直接抛 TypeError。"""
+    from datetime import datetime
+
+    base = InteractionRequest.create(
+        run_id="r1", thread_id="t1", type="confirm", prompt="确认？",
+    )
+    assert interaction_expired(base) is False
+    past_naive = datetime.utcnow() - timedelta(seconds=5)
+    assert interaction_expired(replace(base, expiry_at=past_naive)) is True
+    future_naive = datetime.utcnow() + timedelta(hours=1)
+    assert interaction_expired(replace(base, expiry_at=future_naive)) is False

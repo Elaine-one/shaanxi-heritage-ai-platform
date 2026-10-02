@@ -1069,6 +1069,49 @@ class TestPersistentHarnessInteraction:
         assert store.get(handle.run_id).status is RunStatus.WAITING_FOR_USER
 
 
+    def test_expired_interaction_is_rejected_as_gone(self):
+        """§6：interaction 携带 expiry policy；到期即 INTERACTION_EXPIRED（410）。
+
+        ``expiry_at`` 为空 = 不自动过期（当前装配点均为空），故必须显式把到期
+        时间设到过去才能走这条路径——它证明"字段一旦被策略设置就真的生效"，
+        而不是登记一个永远不可达的必需错误码。
+        """
+        harness, store, trepo, _, _ = _build_harness(_interaction_script())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="x",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        run = store._runs[handle.run_id]
+        store._runs[handle.run_id] = replace(
+            run, interaction=replace(
+                run.interaction, expiry_at=utc_now() - timedelta(seconds=1)))
+        with pytest.raises(HarnessRuntimeError) as exc:
+            _run(harness.resume_interaction(ResumeInteractionCommand(
+                interaction_id=snapshot.interaction.interaction_id,
+                answer="确认", actor_user_id="u1")))
+        assert exc.value.code is ErrorCode.INTERACTION_EXPIRED
+        # 过期拒绝不产生任何状态改写（不推进、不清 pending、不取租约）。
+        assert store.get(handle.run_id).status is RunStatus.WAITING_FOR_USER
+
+    def test_not_yet_expired_interaction_still_resumes(self):
+        """未来到期时间不得误伤：边界只挡真正到期的交互。"""
+        harness, store, trepo, _, _ = _build_harness(_interaction_script())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="x",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        run = store._runs[handle.run_id]
+        store._runs[handle.run_id] = replace(
+            run, interaction=replace(
+                run.interaction, expiry_at=utc_now() + timedelta(hours=1)))
+        _, final = _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answer="确认", actor_user_id="u1")))
+        assert final.status is RunStatus.COMPLETED
+
+
 class TestPersistentHarnessCancel:
     def test_cancel_local_cooperative(self):
         """本进程活动 task：cooperative 取消（标志 + 等待自然停止）。"""
