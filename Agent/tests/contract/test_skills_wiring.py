@@ -20,6 +20,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 from Agent.core.contracts.context import ContextSource
 from Agent.core.contracts import for_testing, new_thread_id
 from Agent.prompts.skills_v1 import BuiltinSkill, InMemorySkillLoader
@@ -178,6 +180,43 @@ class TestSelectionSemantics:
         assert loader.select("完全没有关键词的输入").refs == []
 
 
+class TestReportSkillSingleSource:
+    """报告撰写规格的唯一来源是 ``export-preview`` 技能（D-20 资产分类）。
+
+    这是"技能真的被使用"的**确定性**一例：报告叙述器不是靠关键词选中技能，
+    而是**必然**在执行报告撰写——该流程的规格就该来自技能，而不是在提示词
+    模块里另存一份（两份文本必然漂移）。
+    """
+
+    def test_report_prompt_renders_the_skill_authoring_rule(self):
+        from Agent.prompts.travel_report_v1 import build_report_prompt
+
+        rule = InMemorySkillLoader().load("export-preview").authoring_rule
+        assert rule.strip(), "export-preview 必须定义撰写规格"
+        assert rule in build_report_prompt("骨架"), (
+            "报告提示词必须由技能渲染；此处若失败，说明文本又被复制回了提示词模块"
+        )
+
+    def test_missing_authoring_rule_fails_closed(self):
+        """技能缺撰写规格 = 报告规格不可知：宁可导入期失败，不静默降级。"""
+        from Agent.prompts import travel_report_v1
+
+        class _EmptyLoader:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def load(self, name: str):
+                return None
+
+        original = travel_report_v1.InMemorySkillLoader
+        travel_report_v1.InMemorySkillLoader = _EmptyLoader
+        try:
+            with pytest.raises(RuntimeError, match="撰写规格缺失"):
+                travel_report_v1._authoring_rule()
+        finally:
+            travel_report_v1.InMemorySkillLoader = original
+
+
 class TestProgressiveDisclosure:
     """§7.2：inactive skill instruction 不得进入 model prompt。"""
 
@@ -213,6 +252,13 @@ class TestProgressiveDisclosure:
         rule = loader.load("heritage-knowledge").output_rule[:20]
         _, text = self._assemble("这个项目的传承人是谁", loader)
         assert rule in text, "输出/交互规则必须与指令一同注入"
+
+    def test_writing_spec_is_not_injected_into_the_chat_model(self):
+        """产出撰写规格只给**产出模型**，不进对话模型——D-20：不为无关指令付费。"""
+        rule = InMemorySkillLoader().load("export-preview").authoring_rule
+        request, text = self._assemble("帮我出一份攻略预览", InMemorySkillLoader())
+        assert "export-preview" in request.active_skill_refs
+        assert rule[:20] not in text, "撰写规格被注入到了对话模型"
 
     def test_missing_loader_selects_nothing_and_fabricates_nothing(self):
         """loader 缺席 = 能力未装配：不选、不注入，也不报错。"""
