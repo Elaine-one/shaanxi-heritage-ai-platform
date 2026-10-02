@@ -273,11 +273,6 @@ def _format_time(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def _parse_time(value: str) -> int:
-    hours, minutes = value.split(":")
-    return int(hours) * 60 + int(minutes)
-
-
 def _distance_km(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     """两坐标球面距离（km；haversine，仅用于确定性排序，不作为展示数据）。"""
     lon1_r, lat1_r = math.radians(lon1), math.radians(lat1)

@@ -10,7 +10,6 @@ import json
 from Agent.tools.research_records import (
     build_research_reader, capture_research_tool,
 )
-from Agent.tools.working_itinerary import build_edit_activity_tool
 from Agent.api_v1.planning_routes import _candidate_payload
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository, PlanRevision
@@ -137,41 +136,6 @@ async def test_read_tool_result_persists_and_is_available_in_later_run_by_owner(
             limit=5, actor_user_id=str(uuid4()), thread_id=THREAD,
         )
     assert err.value.code is ErrorCode.THREAD_FORBIDDEN
-
-
-@pytest.mark.asyncio
-async def test_local_day_activity_edit_cas_preserves_other_day_and_heritage_stop():
-    composition, original = _composition(prepared=True)
-    tool = build_edit_activity_tool(lambda: composition)
-    research_id = composition.persistence.research_store.record(
-        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN1,
-        tool_name="query_nearby", query={"place": "钟楼"},
-        result={"items": [{"name": "本地餐馆"}]},
-    )
-    result = await tool.func(expected_revision_id=original.revision_id, day_index=1,
-                             operation="add", kind="dining", title="本地餐馆",
-                             location="钟楼附近", research_record_ids=[research_id],
-                             actor_user_id=ACTOR,
-                             thread_id=THREAD, is_cancelled=lambda: False)
-    plan = composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
-    updated_rev = composition.persistence.plan_store.get_revision(plan.candidate_revision_id, ACTOR)
-    updated = candidate_from_payload(updated_rev.payload)
-    assert result["revision_id"] == updated_rev.revision_id
-    assert updated.days[0].items[-1].heritage_id is None
-    assert updated.days[0].items[-1].kind == "dining"
-    assert updated.days[0].items[-1].research_record_ids == (research_id,)
-    assert updated.days[0].stops == _itinerary().days[0].stops
-    assert updated.days[1] == candidate_from_payload(original.payload).days[1]
-    assert updated.narration is None
-    with pytest.raises(HarnessRuntimeError):
-        from Agent.domain.plan_artifacts.report_workflow import require_prepared_report
-        require_prepared_report(updated)
-    assert composition.persistence.plan_store.get_revision(original.revision_id, ACTOR).status is RevisionStatus.DISCARDED
-    with pytest.raises(HarnessRuntimeError) as err:
-        await tool.func(expected_revision_id=original.revision_id, day_index=1,
-                        operation="add", kind="rest", title="过期修改",
-                        actor_user_id=ACTOR, thread_id=THREAD, is_cancelled=lambda: False)
-    assert err.value.code is ErrorCode.PLAN_REVISION_CONFLICT
 
 
 def test_snapshot_projection_exposes_general_activities():

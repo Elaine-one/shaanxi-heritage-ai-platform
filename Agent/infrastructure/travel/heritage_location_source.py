@@ -49,13 +49,6 @@ class HeritageLocationReaderError(Exception):
     """地点事实读取失败（固定文案；不含凭据/连接串/SQL 正文）。"""
 
 
-def _reader_error() -> HarnessRuntimeError:
-    return HarnessRuntimeError.from_error(
-        code=ErrorCode.VALIDATION_ERROR,
-        message="非遗项目地点事实读取失败",
-    )
-
-
 def _format_coord(value) -> str:
     """坐标 → 领域字符串（原值浮点化；不做静默舍入）。"""
     return str(float(value))

@@ -517,21 +517,6 @@ class PlanningCandidateStopResponse(BaseModel):
     information_status: str
 
 
-class PlanningCandidateBlockResponse(BaseModel):
-    """单日时间轴条目投影（B07-C20；时刻为排程参考值，非现场事实）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    kind: str
-    start_time: str
-    end_time: str
-    label: str
-    duration_minutes: int
-    heritage_id: str | None = None
-    distance_km: float | None = None
-    information_status: str
-
-
 class PlanningCandidateActivityResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

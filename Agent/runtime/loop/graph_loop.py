@@ -59,7 +59,7 @@ from .model_history import (
 from ..tools import ToolExecutor, ToolResult
 from ..types import InteractionRequest
 
-__all__ = ["LoopGraphState", "LoopRuntimeContext", "execute_graph"]
+__all__ = ["LoopGraphState", "LoopRuntimeContext"]
 
 # 单 Run 交互轮数上限（C22 §3.4；提示词护栏「连续 ask_user 不超过 3 轮」
 # 之外的运行时硬收口）。跨挂起/恢复随 checkpoint 延续。
@@ -741,13 +741,3 @@ def initial_state(
 def resume_command(answer: str) -> Command:
     """resume 输入（LangGraph ``Command``）。"""
     return Command(resume=answer)
-
-
-async def execute_graph(
-    *,
-    graph: Any,
-    config: RunnableConfig,
-    graph_input: Any,
-) -> Any:
-    """执行图（薄封装，便于门面统一异常边界）。"""
-    return await graph.ainvoke(graph_input, config)

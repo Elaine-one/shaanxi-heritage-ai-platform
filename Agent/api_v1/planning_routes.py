@@ -60,7 +60,6 @@ from .schemas import (
     PlanningCandidateAcceptRequest,
     PlanningCandidateActionResponse,
     PlanningCandidateArtifactResponse,
-    PlanningCandidateBlockResponse,
     PlanningCandidateDayResponse,
     PlanningCandidateLegResponse, PlanningCandidateReturnResponse,
     PlanningCandidateLocationResponse,

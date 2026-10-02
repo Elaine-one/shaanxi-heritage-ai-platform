@@ -396,3 +396,42 @@ async def test_edit_after_save_creates_candidate_based_on_saved_revision(composi
     assert candidate.based_on_revision_id == saved.revision_id
     assert plan_store.get_revision(saved.revision_id, ACTOR).payload == saved_payload
 
+
+@pytest.mark.asyncio
+async def test_edit_discards_previous_revision_and_report_stays_unprepared(composition):
+    """编辑后：旧候选落 DISCARDED，报告仍是"未准备"态。
+
+    这条覆盖原先只挂在已删除的 ``edit_working_activity`` 用例上的两处守卫
+    （``require_prepared_report`` 与 DISCARDED）——删除 C54 已取代的死代码时
+    按后继工具 ``edit_working_draft`` 重写，避免覆盖真空。
+    """
+    from Agent.domain.plan_artifacts.report_workflow import require_prepared_report
+
+    executor = _executor(composition)
+    first = await executor.execute_one(ToolCallRequest(
+        tool_call_id="add-first", name="edit_working_draft", arguments={
+            "operation": "add", "day_index": 1, "expected_draft_version": 1,
+            "kind": "poi", "title": "钟楼", "location": "钟楼附近",
+        },
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert first.ok, first.content
+
+    second = await executor.execute_one(ToolCallRequest(
+        tool_call_id="add-second", name="edit_working_draft", arguments={
+            "operation": "add", "day_index": 1, "expected_draft_version": 2,
+            "expected_revision_id": first.content["revision_id"],
+            "kind": "rest", "title": "休息", "location": "钟楼附近",
+        },
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert second.ok, second.content
+
+    plan_store = composition.persistence.plan_store
+    plan = plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
+    current = plan_store.get_revision(plan.candidate_revision_id, ACTOR)
+    updated = candidate_from_payload(current.payload)
+    assert updated.narration is None
+    with pytest.raises(HarnessRuntimeError):
+        require_prepared_report(updated)
+    assert plan_store.get_revision(
+        first.content["revision_id"], ACTOR).status is RevisionStatus.DISCARDED
+

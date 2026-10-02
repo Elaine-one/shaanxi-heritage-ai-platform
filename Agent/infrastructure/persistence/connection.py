@@ -29,19 +29,6 @@ class PersistenceConnectionError(Exception):
     """连接池获取/建连失败（不携带密码）。"""
 
 
-class _PooledConnection:
-    """池内连接包装：归还时回到队列。"""
-
-    __slots__ = ("conn", "pool")
-
-    def __init__(self, conn, pool: "PersistenceConnectionPool") -> None:
-        self.conn = conn
-        self.pool = pool
-
-    def release(self) -> None:
-        self.pool._release(self.conn)
-
-
 class PersistenceConnectionPool:
     """显式生命周期的 MySQL 连接池。
 
