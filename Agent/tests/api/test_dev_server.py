@@ -281,6 +281,11 @@ class TestDevHeritageReadToolsWiring:
             assert {"internet_search", "fetch_webpage"} <= catalog_names
             assert "read_thread_research" in catalog_names
             assert {"read_working_draft", "edit_working_draft"} <= catalog_names
+            # refresh_working_itinerary 与 prepare_travel_report 都按「旅行生成
+            # 能力是否装配」门控：本用例未配工厂 → 两者都不许出现在目录里
+            # （门控与提示词同源，见 test_refresh_rule_only_when_the_tool_is_assembled）。
+            assert "refresh_working_itinerary" not in catalog_names
+            assert "prepare_travel_report" not in catalog_names
             # 同源：目录里有，执行器里也必须真的有。
             executor_names = set(captured["executor"].names())
             assert {QUERY_HERITAGE_TOOL_NAME, QUERY_NEARBY_TOOL_NAME} <= (
@@ -289,6 +294,11 @@ class TestDevHeritageReadToolsWiring:
             assert {"internet_search", "fetch_webpage"} <= executor_names
             assert {"read_thread_research", "read_working_draft",
                     "edit_working_draft"} <= executor_names
+            assert "refresh_working_itinerary" not in executor_names
+            # B07-C5 Profile 策略必须装配：曾恒为 None，使"工具白名单收紧"
+            # 与"声明需要知识却无检索器即 fail-closed"两条治理路径永不生效。
+            assert "profile_policy" in captured
+            assert captured["profile_policy"].profile_id == "workbench-default"
             read_result = asyncio.run(captured["executor"].execute_one(
                 ToolCallRequest(tool_call_id="assembly-read", name="read_thread_research",
                                 arguments={"limit": 3}),
@@ -297,6 +307,52 @@ class TestDevHeritageReadToolsWiring:
             assert read_result.ok
             assert read_result.content["records"][0]["run_id"] == "older-run"
         finally:
+            asyncio.run(client.aclose())
+
+    def test_itinerary_refresh_is_registered_when_generation_is_assembled(
+        self, monkeypatch,
+    ):
+        """回归守卫：``refresh_working_itinerary`` 曾"实现了、测过、没注册"。
+
+        C49 把它写成模型面工具（"不必要求用户点击开始生成"），但两个装配点
+        都只注册了 read/edit_working_draft，导致模型侧"对话内重算"不可达。
+        本用例在**配了旅行生成工厂**的前提下要求它同时出现在目录与执行器里
+        （与 ``prepare_travel_report`` 的门控一致）。
+        """
+        captured = {}
+        monkeypatch.setattr(
+            dev_server, "load_model_factory",
+            lambda path: (lambda: SimpleNamespace(step=lambda request: None)),
+        )
+
+        def _fake_composition(env, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                deps=object(), close=lambda: None,
+                persistence=SimpleNamespace(planning_store=None, research_store=None),
+            )
+
+        monkeypatch.setattr(
+            dev_server, "build_canonical_persistent_composition", _fake_composition,
+        )
+        app, composition, client = build_dev_composition({
+            **_BASE_ENV, **self._FULL,
+            "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": (
+                "Agent.tests.e2e.browser_e2e_support:build_fake_travel_providers"
+            ),
+        })
+        try:
+            catalog_names = {
+                descriptor.name
+                for descriptor in captured["tool_catalog"].list_tools()
+            }
+            executor_names = set(captured["executor"].names())
+            assert "refresh_working_itinerary" in catalog_names
+            assert "refresh_working_itinerary" in executor_names
+            assert "prepare_travel_report" in catalog_names
+        finally:
+            import asyncio
+
             asyncio.run(client.aclose())
 
 
@@ -380,13 +436,15 @@ class TestBuildDevComposition:
 
         def _fake_composition(env, *, model, executor, identity_provider,
                               tool_catalog=None, favorites_provider=None,
-                              travel_generation=None):
+                              travel_generation=None, profile_policy=None):
             captured.update({
                 "env": env, "model": model, "executor": executor,
                 "tool_catalog": tool_catalog,
                 "identity_provider": identity_provider,
                 "favorites_provider": favorites_provider,
                 "travel_generation": travel_generation,
+                # B07-C5 Profile 策略（曾恒为 None，使治理路径永不生效）
+                "profile_policy": profile_policy,
             })
             # 组合根形状：persistence.planning_store 必在（dev 入口据此
             # 填充 update_draft 的惰性存储引用）。
@@ -414,6 +472,10 @@ class TestBuildDevComposition:
         assert captured["factory_path"] == "json:dumps"
         assert captured["model"] is factory_sentinel
         assert isinstance(captured["executor"], ToolExecutor)
+        # B07-C5 Profile 策略必须随装配下发（曾恒为 None → 白名单与知识
+        # fail-closed 两条治理路径永不生效）。
+        assert captured["profile_policy"] is not None
+        assert captured["profile_policy"].profile_id == "workbench-default"
         assert isinstance(
             captured["identity_provider"], DjangoSessionIdentityProvider)
         # 收藏 bridge 与身份验证同族派生且一并透传组合根（B07-C10）
@@ -438,8 +500,9 @@ class TestBuildDevComposition:
 
         def _fake_composition(env, *, model, executor, identity_provider,
                               tool_catalog=None, favorites_provider=None,
-                              travel_generation=None):
+                              travel_generation=None, profile_policy=None):
             captured["travel_generation"] = travel_generation
+            captured["profile_policy"] = profile_policy
             return SimpleNamespace(
                 deps=object(),
                 persistence=SimpleNamespace(planning_store=None),

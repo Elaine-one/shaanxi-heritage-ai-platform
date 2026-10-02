@@ -50,8 +50,14 @@ class RuntimeLimitsError(ValueError):
 class RuntimeLimitsConfig(BaseModel):
     """有界执行循环与事件的全部限制值。
 
-    所有字段均为必填正整数（``gt=0``）且**无默认值**——这是"生产不存在
-    无限制默认值"的直接实现：缺失任何键都会在构造时抛出 ``ValidationError``。
+    所有字段均为必填且**无默认值**——这是"生产不存在无限制默认值"的直接
+    实现：缺失任何键都会在构造时抛出 ``ValidationError``。
+
+    ``model_token_budget`` **必须为正数**：它由 [graph_loop] 每步累加后
+    与预算比较，``0`` 会让 Run 在第一步即失败（不是"不限制"）。需要放宽
+    时填一个足够大的正整数（长行程规划实测会超过 26 万），不要填 0。
+    "0 = 不限制"曾出现在本文件与模板注释里，**从未实现**，已撤销。
+
     测试环境请使用 :func:`for_testing` 工厂获取显式测试值。
     """
 
@@ -63,7 +69,10 @@ class RuntimeLimitsConfig(BaseModel):
         default=30, gt=0, description="规划/攻略 Run 最大工具轮数",
     )
     wall_clock_deadline_seconds: int = Field(gt=0, description="单 Run 墙钟截止")
-    model_token_budget: int = Field(gt=0, description="单 Run 模型 token 预算")
+    model_token_budget: int = Field(
+        gt=0,
+        description="单 Run 模型 token 预算，必须为正数（0 会让 Run 首步即失败）",
+    )
     tool_timeout_seconds: int = Field(gt=0, description="单工具执行超时")
     tool_retry_limit: int = Field(gt=0, description="单工具最大重试次数")
     tool_retry_backoff_seconds: int = Field(gt=0, description="重试退避基数秒")
@@ -82,8 +91,9 @@ def load_runtime_limits(
         env: 显式环境映射（测试注入用）；缺省读取 ``os.environ``。
 
     Raises:
-        RuntimeLimitsError: 任一键缺失、非整数或非正数——按 B01 验收标准，
-            缺失/非法 limit 必须失败，禁止静默回退默认值。
+        RuntimeLimitsError: 任一键缺失、非整数或非法——按 B01 验收标准，
+            缺失/非法 limit 必须失败，禁止静默回退默认值。token 预算同样
+            必须为正数：``0`` 在此处即失败（不留到 Run 首步才炸）。
     """
     source = os.environ if env is None else env
     kwargs: dict[str, int] = {}
@@ -110,9 +120,9 @@ def load_runtime_limits(
 def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
     """启动时的显式校验入口（供未来 startup 调用）。
 
-    当前字段级 ``gt=0`` 已排除 0/负值与无界默认；此函数保留为启动校验的
-    唯一挂接点，后续若新增跨字段规则（如 deadline 与 tool timeout 的关系）
-    在此集中实现。
+    当前字段级约束已排除负值与"无界默认"；此函数保留为启动校验的唯一挂接
+    点，后续若新增跨字段规则（如 deadline 与 tool timeout 的关系）在此集中
+    实现。
     """
     if (config.max_model_steps <= 0 or config.max_tool_rounds <= 0
             or config.max_planning_tool_rounds <= 0):

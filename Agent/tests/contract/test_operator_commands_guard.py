@@ -214,6 +214,24 @@ class TestOpsLog:
         assert "Agent" in parts
 
 
+def test_corpus_command_wires_the_quality_evaluator():
+    """语料质量评估器必须真的被运维命令接线。
+
+    ``Agent/knowledge/evaluation.py``（B07-C17 治理链的"评估"环节）曾长期
+    **只有契约测试、生产零调用**——与 ``refresh_working_itinerary`` 同类：
+    实现了、测过了、没接线。这条守卫要求命令模块确实构造它、并提供对应的
+    子命令，避免再次静默失联。
+    """
+    source = Path(corpus.__file__).read_text(encoding="utf-8")
+    assert "CorpusQualityEvaluator(" in source, "评估器未被运维命令接线"
+    assert '"evaluate"' in source, "缺少 evaluate 子命令"
+    # 存在判定必须走零写入探针 `_index_count`（其"不创建目录"由
+    # test_index_probe_never_creates_persist_dir 功能断言保证）。
+    assert "presence_checker=" in source and "_index_count(" in source, (
+        "存在判定必须使用非创建性探针"
+    )
+
+
 def test_corpus_command_module_has_no_legacy_chroma_path():
     source = Path(corpus.__file__).read_text(encoding="utf-8")
     assert "data/chromadb" not in source and "data\\chromadb" not in source

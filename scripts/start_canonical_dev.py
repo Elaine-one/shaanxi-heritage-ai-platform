@@ -1,27 +1,25 @@
 # -*- coding: utf-8 -*-
-"""本机 canonical 服务（8010）启动器——带真实旅行能力的开发组合根。
+"""本机 canonical 服务（8010）启动器：后台驻留 + 日志落文件。
 
-为什么需要这个脚本：``Agent/api_v1/dev_server.py`` 的能力装配是**显式
-opt-in** 的（缺省 None → 「开始生成路线」fail-closed 503）。要让工作台
-用上真实的高德地点解析/路线/交通、Open-Meteo 天气与 heritage_db 只读
-事实源，必须：
+本脚本的价值是**进程管理**，不是配置加载——``python -m
+Agent.bootstrap.dev_server`` 本身就会读 ``Agent/.env`` 并以
+127.0.0.1:8010 启动。本脚本在此之上多做三件事：
 
-1. 把 ``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向
-   ``Agent.infrastructure.travel.local_assembly:build_local_travel_providers``；
-2. 把 heritage_db 只读五键放进**进程环境**——这五项只存在于
-   ``backend/.env``，不在 ``Agent/.env``（``dev_server`` 的 env 快照只
-   读 Agent 侧的两个 dotenv 片段，且设计上不改写进程环境）。
+1. **分离启动**：父脚本退出后进程仍存活，stdout/stderr 落到
+   ``logs/dev_canonical_8010.{out,err}.log``；
+2. **幂等与重启**：已在监听则不重启（``--restart`` 先停旧进程再起）；
+3. **兜底注入**：把 heritage_db 只读五键、``AGENT_DEV_PORT`` 与真实旅行
+   能力所需的 ``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 放进进程环境。五键是
+   **Agent 侧**凭据（Django 自己不读），真相源为 ``Agent/.env``，
+   ``backend/.env`` 仅作兜底——按模板配置好时，这三项注入都是幂等的
+   no-op。
 
-第 2 步手工敲命令既长又容易漏键，故固化成脚本。**凭据零回显**：脚本只
-读取、只注入，任何输出都不含键值。
+**凭据零回显**：脚本只读取、只注入，任何输出都不含键值。
 
 用法::
 
     python scripts/start_canonical_dev.py            # 已在监听则不重启
     python scripts/start_canonical_dev.py --restart  # 先停掉旧进程再起
-
-进程以分离方式启动（父脚本退出后继续存活），日志落在
-``logs/dev_canonical_8010.{out,err}.log``。
 """
 
 from __future__ import annotations
@@ -46,25 +44,42 @@ RO_DB_KEYS = (
     "AGENT_CORPUS_DB_PASSWORD",
 )
 
+AGENT_ENV = REPO_ROOT / "Agent" / ".env"
+BACKEND_ENV = REPO_ROOT / "backend" / ".env"
 
-def read_ro_db_env() -> dict[str, str]:
-    """从 backend/.env 读取只读五键（缺任一即失败；不回显任何值）。"""
-    env_path = REPO_ROOT / "backend" / ".env"
-    if not env_path.is_file():
-        raise SystemExit(f"找不到 {env_path}（只读凭据来源）")
+
+def _dotenv_subset(path: Path, keys) -> dict[str, str]:
+    """取 dotenv 文件中的指定键（文件不存在返回空；不回显任何值）。"""
     values: dict[str, str] = {}
-    for raw in env_path.read_text(encoding="utf-8").splitlines():
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        key = key.strip()
-        if key in RO_DB_KEYS:
-            values[key] = value.strip()
+        if key.strip() in keys and value.strip():
+            values[key.strip()] = value.strip()
+    return values
+
+
+def read_ro_db_env() -> dict[str, str]:
+    """读取只读五键：``Agent/.env`` 为唯一来源，``backend/.env`` 仅兜底。
+
+    五键是 **Agent 侧**的只读凭据（Django 自己不读它们）；真相源固定在
+    ``Agent/.env``（``.env.example`` 同样把它登记在 Agent 侧），只有 Agent
+    侧缺项时才回落到 ``backend/.env`` 的历史副本。缺任一即失败，且任何
+    输出都不回显键值。
+    """
+    values = _dotenv_subset(AGENT_ENV, RO_DB_KEYS)
+    missing = [key for key in RO_DB_KEYS if key not in values]
+    if missing:
+        values.update(_dotenv_subset(BACKEND_ENV, missing))
     missing = [key for key in RO_DB_KEYS if not values.get(key)]
     if missing:
         raise SystemExit(
-            "backend/.env 缺少只读凭据键：" + "、".join(missing)
+            "只读语料凭据缺失（已查 Agent/.env，后端副本 backend/.env 亦无）："
+            + "、".join(missing)
         )
     return values
 

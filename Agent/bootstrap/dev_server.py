@@ -55,6 +55,8 @@ import os
 import sys
 import threading
 from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -64,7 +66,7 @@ from Agent.api_v1.app import create_app
 from Agent.api_v1.auth import DjangoSessionIdentityProvider
 from Agent.api_v1.favorites import DjangoFavoritesProvider
 from Agent.bootstrap.composition import build_canonical_persistent_composition
-from Agent.core.contracts import load_runtime_limits
+from Agent.core.contracts import RuntimeLimitsError, load_runtime_limits
 from Agent.infrastructure.persistence import PersistenceComponents
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore
 from Agent.infrastructure.local_environment import load_local_dev_environment
@@ -99,6 +101,10 @@ from Agent.tools.working_draft import (
     edit_working_draft_descriptor, build_edit_working_draft_tool,
     read_working_draft_descriptor, build_read_working_draft_tool,
 )
+from Agent.tools.working_itinerary import (
+    build_working_itinerary_descriptor,
+    build_working_itinerary_tool,
+)
 from Agent.tools.report_preparation import report_descriptor, build_report_tool
 from Agent.tools.research_records import (
     build_research_reader, capture_research_tool, research_descriptor,
@@ -112,6 +118,7 @@ from Agent.infrastructure.travel.local_assembly import (
     read_ro_db_config,
 )
 from Agent.runtime.model_provider import build_canonical_production_model
+from Agent.runtime.profile import default_workbench_policy
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import ToolExecutor
 
@@ -495,6 +502,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
               *web_research.descriptors, research_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
+              *((build_working_itinerary_descriptor(),) if travel_generation is not None else ()),
               *((report_descriptor(),) if travel_generation is not None else ())),
     )
     _assert_no_running_loop()  # 零资源 fail-closed（见 docstring）
@@ -525,6 +533,8 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     build_research_reader(lambda: composition_ref[0]),
                     build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
+                    *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
+                      if travel_generation is not None else ()),
                     *((build_report_tool(lambda: composition_ref[0] if composition_ref else None),)
                       if travel_generation is not None else ()),
                 ],
@@ -536,6 +546,12 @@ def build_dev_composition(env: dict[str, str] | None = None):
                 _favorites_url_from_verify_url(verify_url), http_client
             ),
             "travel_generation": travel_generation,
+            # B07-C5 Profile 策略：不装配时 HarnessDependencies.profile_policy
+            # 恒为 None，使"工具白名单收紧"与"声明需要知识却无检索器即
+            # fail-closed"两条治理路径永不生效。工作台默认档不收紧
+            # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
+            # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
+            "profile_policy": default_workbench_policy(),
         }
         if knowledge_retrieval_factory is not None:
             composition_kwargs["knowledge_retrieval_factory"] = (
@@ -594,6 +610,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
               *web_research.descriptors, research_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
+              *((build_working_itinerary_descriptor(),) if travel_generation is not None else ()),
               *((report_descriptor(),) if travel_generation is not None else ())),
     )
     http_client = httpx.AsyncClient(timeout=5.0)
@@ -622,6 +639,8 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     build_research_reader(lambda: composition_ref[0]),
                     build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
+                    *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
+                      if travel_generation is not None else ()),
                     *((build_report_tool(lambda: composition_ref[0] if composition_ref else None),)
                       if travel_generation is not None else ()),
                 ],
@@ -633,6 +652,12 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                 _favorites_url_from_verify_url(verify_url), http_client
             ),
             "travel_generation": travel_generation,
+            # B07-C5 Profile 策略：不装配时 HarnessDependencies.profile_policy
+            # 恒为 None，使"工具白名单收紧"与"声明需要知识却无检索器即
+            # fail-closed"两条治理路径永不生效。工作台默认档不收紧
+            # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
+            # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
+            "profile_policy": default_workbench_policy(),
         }
         if knowledge_retrieval_factory is not None:
             composition_kwargs["knowledge_retrieval_factory"] = (
@@ -844,8 +869,77 @@ async def _serve_dev(host: str, port: int, *, arm_watchdog=None) -> None:
             _CLI_SHUTDOWN_CLEANUP_COMPLETE = cleanup_complete
 
 
-def main(*, cli_shutdown_guard: bool = False) -> None:
-    """CLI 阻塞入口；同一 asyncio.run 内完成运行与资源退出清理。"""
+_DEV_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "dev_server.log"
+
+
+class _Tee:
+    """把写入同时送到原流与日志文件（控制台行为不变）。"""
+
+    def __init__(self, *streams) -> None:
+        self._streams = streams
+
+    def write(self, data):
+        for stream in self._streams:
+            try:
+                stream.write(data)
+            except Exception:  # 任一目标失败不得影响另一目标
+                pass
+        return len(data)
+
+    def flush(self) -> None:
+        for stream in self._streams:
+            try:
+                stream.flush()
+            except Exception:
+                pass
+
+    def isatty(self) -> bool:  # uvicorn/argparse 会问
+        return False
+
+    def __getattr__(self, name):
+        return getattr(self._streams[0], name)
+
+
+def _install_dev_log():
+    """把 stdio 接到 ``logs/dev_server.log``（追加）；返回还原函数。
+
+    文件不可写时**不阻断启动**——日志是运维辅助，不构成启动前置条件。
+    """
+    original_out, original_err = sys.stdout, sys.stderr
+    handle = None
+    try:
+        _DEV_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        handle = _DEV_LOG_PATH.open("a", encoding="utf-8", buffering=1)
+        handle.write(
+            f"\n===== dev server start {datetime.now(timezone.utc).isoformat()} =====\n"
+        )
+        sys.stdout = _Tee(original_out, handle)
+        sys.stderr = _Tee(original_err, handle)
+    except Exception:
+        if handle is not None:
+            handle.close()
+        sys.stdout, sys.stderr = original_out, original_err
+        return lambda: None
+
+    def restore() -> None:
+        sys.stdout, sys.stderr = original_out, original_err
+        try:
+            handle.close()
+        except Exception:
+            pass
+
+    return restore
+
+
+def main(*, cli_shutdown_guard: bool = False, install_log: bool = False) -> None:
+    """CLI 阻塞入口；同一 asyncio.run 内完成运行与资源退出清理。
+
+    ``install_log`` 只由 ``__main__`` 打开：把 stdout/stderr 同时落到
+    ``logs/dev_server.log``（追加 + 启动横幅）。此前只有
+    ``scripts/start_canonical_dev.py`` 会重定向输出，裸入口的日志只存在于
+    控制台，事后无法回查（真机故障调查因此只能依赖数据库记录）。默认关闭是
+    为了让测试等非服务调用方保持零副作用。
+    """
     global _CLI_SHUTDOWN_CLEANUP_COMPLETE, _CLI_SHUTDOWN_WATCHDOG
     global _CLI_INITIAL_THREAD_IDS
     # host/port 先解析：端口非法时不进入装配，不产生任何资源。
@@ -856,6 +950,7 @@ def main(*, cli_shutdown_guard: bool = False) -> None:
         )
     except DevServerConfigError as exc:
         raise SystemExit(f"本地开发启动配置错误: {exc}") from None
+    restore_log = _install_dev_log() if install_log else (lambda: None)
     _CLI_SHUTDOWN_CLEANUP_COMPLETE = False
     _CLI_SHUTDOWN_WATCHDOG = None
     _CLI_INITIAL_THREAD_IDS = {
@@ -872,10 +967,15 @@ def main(*, cli_shutdown_guard: bool = False) -> None:
         return
     except DevServerConfigError as exc:
         raise SystemExit(f"本地开发启动配置错误: {exc}") from None
+    except RuntimeLimitsError as exc:
+        # 限制配置非法（如 token 预算填 0）同属启动配置错误：给干净文案，
+        # 不把 pydantic 校验栈直接甩给使用者。
+        raise SystemExit(f"本地开发启动配置错误: {exc}") from None
     finally:
         if cli_shutdown_guard:
             _finish_cli_shutdown_watchdog()
+        restore_log()
 
 
 if __name__ == "__main__":
-    main(cli_shutdown_guard=True)
+    main(cli_shutdown_guard=True, install_log=True)

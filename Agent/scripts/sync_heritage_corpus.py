@@ -39,6 +39,7 @@ from Agent.knowledge import (
     LocalBgeEmbeddingProvider,
     corpus_collection_name,
 )
+from Agent.knowledge.evaluation import CorpusQualityEvaluator
 from Agent.knowledge.heritage_source import (
     MySqlHeritageCorpusSource,
     build_heritage_corpus_preview,
@@ -339,11 +340,61 @@ def _run_unpublish(apply: bool, log_dir: Path | None) -> int:
         context.close()
 
 
+def _run_evaluate(revision_id: str | None, sample_queries, log_dir: Path | None) -> int:
+    env = load_local_dev_environment()
+    context = _Context(env)
+    try:
+        publication = context.store.get_publication(context.corpus_id)
+        target = revision_id or (
+            publication.active_revision_id if publication is not None else None
+        )
+        if not target:
+            raise RuntimeError(
+                "当前没有发布指针；用 --revision 指定要评估的 revision"
+            )
+        provider = LocalBgeEmbeddingProvider(context.model_path)
+        try:
+            evaluator = CorpusQualityEvaluator(
+                store=context.store,
+                # 非创建性存在判定：只列 collection，不使用会创建集合的
+                # 打开语义（否则评估缺失索引会顺手造出空索引，把
+                # unavailable 误判成健康）。
+                presence_checker=lambda rid: _index_count(
+                    context.persist_dir, corpus_collection_name(rid),
+                ) is not None,
+                index_factory=lambda rid: ChromaVectorIndex(
+                    persist_dir=context.persist_dir,
+                    collection=corpus_collection_name(rid),
+                ),
+                embedding_provider=provider,
+            )
+            report = asyncio.run(
+                evaluator.evaluate_revision(target, sample_queries=tuple(sample_queries))
+            )
+        finally:
+            provider.close()
+        payload = {
+            "revision_id": report.revision_id, "corpus_id": report.corpus_id,
+            "conclusion": report.conclusion, "findings": list(report.findings),
+            "checked_at": report.checked_at,
+        }
+        record_ops_run("corpus-evaluate", payload, directory=log_dir)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        # 结论非 healthy 即非零退出：调用方（人或脚本）需要据此动作。
+        return 0 if report.conclusion == "healthy" else 1
+    finally:
+        context.close()
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="从 heritage_db 同步/重建 canonical 知识语料索引"
     )
-    parser.add_argument("command", choices=("status", "sync", "unpublish"))
+    parser.add_argument("command", choices=("status", "sync", "unpublish", "evaluate"))
+    parser.add_argument("--revision", default=None,
+                        help="evaluate 的目标 revision（默认取当前发布指针）")
+    parser.add_argument("--sample-query", action="append", default=[],
+                        help="evaluate 的冒烟检索查询，可重复；留空则只核对元数据与索引计数")
     parser.add_argument("--apply", action="store_true",
                         help="执行写入；缺省为只读预览")
     parser.add_argument("--license", default=DEFAULT_LICENSE,
@@ -357,7 +408,9 @@ def main(argv=None) -> int:
             return _run_status(args.license, log_dir)
         if args.command == "sync":
             return _run_sync(args.license, args.apply, log_dir)
-        return _run_unpublish(args.apply, log_dir)
+        if args.command == "unpublish":
+            return _run_unpublish(args.apply, log_dir)
+        return _run_evaluate(args.revision, args.sample_query, log_dir)
     except Exception as exc:
         print(f"知识库运维未完成：{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

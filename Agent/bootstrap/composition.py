@@ -84,13 +84,18 @@ from Agent.orchestration.route_focus_selector import RouteFocusSelector
 from Agent.orchestration.model_day_planner import ModelDayPlanner
 
 
-def _planning_guidance_provider(planning_store, plan_store=None):
+def _planning_guidance_provider(planning_store, plan_store=None, *,
+                                itinerary_refresh_available: bool = False):
     """构造草稿引导文本 provider（组合根闭包；owner 校验在 store 层）。
 
     无草稿 → ``render_no_draft_guidance()``（规划自发起：告知模型当前无
     草稿、可调 ``start_planning`` 创建，并划定「仅咨询不建草稿」边界）；
     未认证 actor → ``None``（不注入）；读取异常向上传播，由组装层既有
     fail-closed 语义落为 Run 安全终止（不静默丢弃、不伪造内容）。
+
+    ``itinerary_refresh_available``：只有 ``refresh_working_itinerary``
+    真的注册进工具目录时才写它的使用规则——**说明书与装配同源**，不得
+    让模型看到目录里没有的工具指令。
     """
 
     def provider(thread_id: str, actor_user_id: str | None) -> str | None:
@@ -100,6 +105,15 @@ def _planning_guidance_provider(planning_store, plan_store=None):
         if draft is None:
             return render_no_draft_guidance()
         guidance = render_planning_guidance(draft, compute_readiness(draft))
+        if itinerary_refresh_available:
+            # 只有 refresh 工具真的注册进工具目录时才写这条规则——说明书与
+            # 装配同源；且必须写在 plan 存在性分支之前：首次重算恰恰发生在
+            # 还没有候选行程的时候。
+            guidance += (
+                "\nupdate_draft 写入条件变更后需要按新条件把整条行程重算一遍时，"
+                "调用 refresh_working_itinerary；它只重算工作稿、不制作攻略，"
+                "不必要求用户点击开始生成。只想调整条目而不重算时仍用 edit_working_draft。"
+            )
         if plan_store is None:
             return guidance
         plan_rows = plan_store.list_plans_by_thread(thread_id, actor_user_id)
@@ -414,7 +428,8 @@ def build_canonical_persistent_composition(
                         )
                     ),
                     guidance_provider=_planning_guidance_provider(
-                        persistence.planning_store, persistence.plan_store
+                        persistence.planning_store, persistence.plan_store,
+                        itinerary_refresh_available=travel_generation is not None,
                     ),
                 )
             ),
@@ -429,6 +444,7 @@ def build_canonical_persistent_composition(
             recovery_store=persistence.recovery_store,
             model=PlanningStateModel(model, _planning_guidance_provider(
                 persistence.planning_store, persistence.plan_store,
+                itinerary_refresh_available=travel_generation is not None,
             )),
             executor=executor,
             plan_repo=persistence.plan_store,

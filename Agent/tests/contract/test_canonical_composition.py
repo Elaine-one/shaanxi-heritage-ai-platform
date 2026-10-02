@@ -274,12 +274,25 @@ class TestPlanningGuidanceProvider:
     """
 
     @staticmethod
-    def _provider_for(draft):
+    def _provider_for(draft, *, itinerary_refresh_available=False):
         class _Store:
             def get_by_thread(self, thread_id, actor_user_id):
                 return draft
 
-        return _planning_guidance_provider(_Store())
+        return _planning_guidance_provider(
+            _Store(), itinerary_refresh_available=itinerary_refresh_available,
+        )
+
+    @staticmethod
+    def _draft():
+        from datetime import date
+
+        from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
+
+        return TravelPlanningCoordinator.create_draft(
+            draft_id="d1", thread_id="t1", actor_user_id="u1",
+            favorites=[], selected_ids=[], today=date(2026, 9, 21),
+        )
 
     def test_no_draft_yields_start_planning_guidance(self):
         text = self._provider_for(None)("t1", "u1")
@@ -287,16 +300,25 @@ class TestPlanningGuidanceProvider:
         assert "start_planning" in text
 
     def test_existing_draft_yields_draft_guidance(self):
-        from datetime import date
-
-        from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
-
-        draft = TravelPlanningCoordinator.create_draft(
-            draft_id="d1", thread_id="t1", actor_user_id="u1",
-            favorites=[], selected_ids=[], today=date(2026, 9, 21),
-        )
-        text = self._provider_for(draft)("t1", "u1")
+        text = self._provider_for(self._draft())("t1", "u1")
         assert "当前草稿编号" in text
+
+    def test_refresh_rule_only_when_the_tool_is_assembled(self):
+        """说明书与装配同源：refresh 工具没注册时，引导文本不得提它。
+
+        C49 实现了 ``refresh_working_itinerary`` 却没注册进工具目录，导致
+        模型侧"对话内重算"不可达。这里锁住两个方向：装配了才写规则；未装配
+        就不许出现——避免"承诺一个目录里没有的工具"。
+        """
+        without = self._provider_for(self._draft())("t1", "u1")
+        assert "refresh_working_itinerary" not in without
+        with_tool = self._provider_for(
+            self._draft(), itinerary_refresh_available=True,
+        )("t1", "u1")
+        assert "refresh_working_itinerary" in with_tool
+        # 边界必须同现：只重算工作稿、不制作攻略、不必引导用户点开始生成。
+        assert "不制作攻略" in with_tool
+        assert "不必要求用户点击开始生成" in with_tool
 
     def test_missing_actor_yields_none(self):
         """未认证 actor 不注入（与既有 fail-closed 语义一致）。"""

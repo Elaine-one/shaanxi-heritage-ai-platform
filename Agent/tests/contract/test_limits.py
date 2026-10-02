@@ -59,6 +59,19 @@ class TestProductionGuardrails:
         with pytest.raises(RuntimeLimitsError):
             load_runtime_limits(env)
 
+    def test_zero_token_budget_fails_at_load(self):
+        """token 预算 0 **不是**"不限制"：必须在加载期就失败，不留到 Run 首步。
+
+        历史上本文件与模板注释曾写"0 = 不限制"，但执行处（graph_loop 每步
+        累加后比较）从未实现该语义——填 0 会让每个 Run 在第一步即失败。这条
+        守卫把语义钉在"必须为正数"上。
+        """
+        env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
+        env["AGENT_RUN_TOKEN_BUDGET"] = "0"
+        with pytest.raises(RuntimeLimitsError) as err:
+            load_runtime_limits(env)
+        assert "model_token_budget" in str(err.value)
+
     def test_valid_env_loads(self):
         env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
         config = load_runtime_limits(env)
@@ -86,6 +99,18 @@ class TestDirectValidation:
             event_retention_seconds=3600,
         )
         values["max_model_steps"] = 0
+        with pytest.raises(ValidationError):
+            RuntimeLimitsConfig(**values)
+
+    def test_zero_token_budget_rejected_by_model(self):
+        """字段级同一条语义：token 预算 0 非法（"0 = 不限制"已撤销）。"""
+        values = dict(
+            max_model_steps=8, max_tool_rounds=8, wall_clock_deadline_seconds=300,
+            max_planning_tool_rounds=30,
+            model_token_budget=0, tool_timeout_seconds=30,
+            tool_retry_limit=2, tool_retry_backoff_seconds=1,
+            event_retention_seconds=3600,
+        )
         with pytest.raises(ValidationError):
             RuntimeLimitsConfig(**values)
 

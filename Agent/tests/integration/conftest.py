@@ -21,10 +21,11 @@ def _load_test_db_env() -> None:
     """测试专用 env 装载（仅本目录；生产代码路径不读 backend/.env）。
 
     显式 opt-in：设置 ``AGENT_DB_ENV_FILE`` 指向一个 dotenv 格式
-    文件（如 backend/.env），从中映射 ``DB_HOST/DB_PORT/DB_USER/DB_PASSWORD``
-    → ``AGENT_DB_*``。另外，仅当 dotenv 文件显式提供
-    ``AGENT_CORPUS_DB_*`` 时才映射该五项只读语料源凭据；绝不从
-    ``DB_USER``/``DB_PASSWORD`` 或 canonical 持久化凭据回退推导。安全边界：
+    文件（本机为 ``Agent/.env``）。文件支持两种形态：Django 形态的
+    ``DB_HOST/DB_PORT/DB_USER/DB_PASSWORD`` 会映射为 ``AGENT_DB_*``；Agent
+    形态的 ``AGENT_DB_*`` 同义键直接采用（同名已存在时不覆盖）。另外，仅当
+    dotenv 文件显式提供 ``AGENT_CORPUS_DB_*`` 时才映射该五项只读语料源凭据；
+    绝不从 ``DB_USER``/``DB_PASSWORD`` 或 canonical 持久化凭据回退推导。安全边界：
     - 库名**强制**为 ``heritage_agent_v1``，不读文件中的任何库名；
     - 已显式设置的 AGENT_DB_* 不覆盖；
     - POOL_SIZE 未设置时默认 4。
@@ -56,10 +57,18 @@ def _load_test_db_env() -> None:
             key, value = line.split("=", 1)
             values[key.strip()] = value.strip()
     mapping = {
+        # Django 形态的 dotenv（如 backend/.env）：DB_* → AGENT_DB_*
         "DB_HOST": "AGENT_DB_HOST",
         "DB_PORT": "AGENT_DB_PORT",
         "DB_USER": "AGENT_DB_USER",
         "DB_PASSWORD": "AGENT_DB_PASSWORD",
+        # Agent 形态的 dotenv（Agent/.env）：已按 Agent 命名写好的同义键直接用；
+        # 两种形态都支持，故单一来源可以是任意一侧（本篇 docstring 指明本机为
+        # Agent/.env）。同名键已存在时不覆盖（见下方 guard）。
+        "AGENT_DB_HOST": "AGENT_DB_HOST",
+        "AGENT_DB_PORT": "AGENT_DB_PORT",
+        "AGENT_DB_USER": "AGENT_DB_USER",
+        "AGENT_DB_PASSWORD": "AGENT_DB_PASSWORD",
     }
     for src, dst in mapping.items():
         if not os.environ.get(dst) and values.get(src):
