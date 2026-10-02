@@ -11,7 +11,9 @@ from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary, InformationStatus, ItineraryDay, ItineraryLeg,
     ItineraryActivity, LocationRef, LocationPrecision, candidate_to_payload,
 )
-from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.itinerary_quality import (
+    require_transport_complete, transport_gate_clear, transport_quality_blockers,
+)
 from Agent.runtime import HarnessRuntimeError
 
 
@@ -85,3 +87,42 @@ def test_load_limit_boundary_remains_acceptable():
     assert adjudicate_accept(draft_status=PlanningDraftStatus.CANDIDATE_READY,
         revision=SimpleNamespace(payload=candidate_to_payload(value)),
         acknowledge_open_items=False) == ()
+
+
+def _accepted(value) -> bool:
+    try:
+        adjudicate_accept(draft_status=PlanningDraftStatus.CANDIDATE_READY,
+                          revision=SimpleNamespace(payload=candidate_to_payload(value)),
+                          acknowledge_open_items=True)
+        return True
+    except HarnessRuntimeError:
+        return False
+
+
+def test_ready_predicate_agrees_with_the_accept_gate():
+    """工具对模型宣称的 ``itinerary_ready`` 必须与接受门同一判据（C69 / B07-C49）。
+
+    ``transport_gate_clear`` 是模型面工具使用的谓词。它一旦与
+    ``adjudicate_accept`` 的实际裁决漂移，就会出现"助手说工作稿可用、
+    用户点接受却被拒"的对话内状态冲突。
+    """
+    repairable = itinerary()
+    repairable = replace(repairable,
+        legs=(replace(repairable.legs[0], distance_km=None),))
+    stale = itinerary()
+    stale = replace(stale, legs=(replace(stale.legs[0],
+        from_location=stale.days[0].items[0].location_ref),))
+    for value in (itinerary(), repairable, stale):
+        assert transport_gate_clear(value) is _accepted(value)
+
+
+def test_empty_itinerary_is_not_ready_even_though_facts_are_consistent():
+    """空行程："无有效行程"是硬拦（C69），但不由交通事实检查承担。
+
+    交通事实检查只审视**已存在**的事实，空行程对它不构成矛盾；"无有效行程"
+    由接受门裁决。两者必须一致地表现为"未就绪"。
+    """
+    value = replace(itinerary(), days=(), legs=())
+    assert not transport_gate_clear(value)
+    require_transport_complete(value)  # 不抛错：它不负责空行程判定。
+    assert not _accepted(value)

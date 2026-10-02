@@ -89,10 +89,24 @@ def test_blocker_returns_to_model_instead_of_claiming_report_ready():
     planner._itinerary = replace(value, legs=(replace(value.legs[0], distance_km=None,
         duration_minutes=None, information_status=InformationStatus.UNAVAILABLE),))
     result = call(tool, draft)
-    assert result["stage"] == "working_itinerary" and result["itinerary_ready"]
+    assert result["stage"] == "working_itinerary" and result["itinerary_ready"] is True
     assert not result["report_ready"]
     assert result["findings"]
     assert store._draft.status is PlanningDraftStatus.CANDIDATE_READY
+
+
+def test_empty_itinerary_tells_the_model_it_is_not_ready():
+    """空行程不得宣称就绪：``itinerary_ready`` 只表示交通质量门通过（B07-C49）。
+
+    模型会照工具结果向用户复述状态。同一份结果里 ``days`` 为空而
+    ``itinerary_ready`` 为真，就是用户可见的"一处说完整、一处说不完整"。
+    """
+    draft, store, plans, planner, tool = setup_work()
+    planner._itinerary = replace(planner._itinerary, days=(), legs=())
+    result = call(tool, draft)
+    assert result["days"] == []
+    assert result["itinerary_ready"] is False
+    assert not result["report_ready"]
 
 
 @pytest.mark.parametrize("status", [PlanningDraftStatus.APPROVED, PlanningDraftStatus.CONFIRMED])

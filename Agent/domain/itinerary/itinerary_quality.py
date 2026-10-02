@@ -59,28 +59,58 @@ def transport_quality_blockers(itinerary) -> tuple[str, ...]:
     return tuple(dict.fromkeys(findings))
 
 
-def require_transport_complete(itinerary) -> None:
-    """Reject malformed or inconsistent *present* route facts only.
+#: 可由"继续查询"修复的路线缺口（C69）：它们只作 findings 交回模型/用户，
+#: 不构成硬门，也不得据此拒绝接受或制作报告。
+REPAIRABLE_ROUTE_FINDINGS = (
+    "路线段尚未查询或关联", "关键交通段缺少可靠的距离或时长",
+    "往返交通尚待查询与关联", "返程缺少可靠路线事实",
+)
 
-    Missing facts and scheduling quality are deliberately non-blocking; callers
-    can surface :func:`transport_quality_blockers` as an actionable finding.
-    """
-    findings = transport_quality_blockers(itinerary)
-    # Missing route data is repairable and therefore never a storage/accept gate.
-    stale = [item for item in findings if item not in (
-        "路线段尚未查询或关联", "关键交通段缺少可靠的距离或时长",
-        "往返交通尚待查询与关联", "返程缺少可靠路线事实",
-    )]
-    invalid_numeric = any(
+
+def _has_invalid_route_numbers(itinerary) -> bool:
+    """是否存在非有限或负数的路线数值（结构性问题，非可修复缺口）。"""
+    return any(
         (leg.distance_km is not None and (not isfinite(leg.distance_km) or leg.distance_km < 0))
         or (leg.duration_minutes is not None
             and (not isfinite(leg.duration_minutes) or leg.duration_minutes < 0))
         for leg in (*itinerary.legs,
                     *((itinerary.return_journey.leg,) if itinerary.return_journey else ()))
     )
-    if stale or invalid_numeric:
+
+
+def transport_gate_findings(itinerary) -> tuple[str, ...]:
+    """硬门 findings：**已有**事实自相矛盾（不包含可修复的缺失缺口）。
+
+    与 :func:`transport_quality_blockers` 的差别就是 C69 划的那条线——
+    缺失/未查询一律不进本函数，只有已存在却不匹配当前工作稿的路线事实才算。
+    """
+    return tuple(item for item in transport_quality_blockers(itinerary)
+                 if item not in REPAIRABLE_ROUTE_FINDINGS)
+
+
+def transport_gate_clear(itinerary) -> bool:
+    """行程是否通过交通质量门（即 B07-C49 的 ``itinerary_ready`` 口径）。
+
+    门 = 有有效行程日 ∧ 无结构性矛盾 ∧ 无数值非法。可修复的距离/时长/开放
+    信息缺口**不**计入门（见 C69）。判据与接受门
+    （``adjudicate_accept``）同源，避免工具对模型的宣称与真实接受门漂移。
+    """
+    return (bool(itinerary.days)
+            and not transport_gate_findings(itinerary)
+            and not _has_invalid_route_numbers(itinerary))
+
+
+def require_transport_complete(itinerary) -> None:
+    """Reject malformed or inconsistent *present* route facts only.
+
+    Missing facts and scheduling quality are deliberately non-blocking; callers
+    can surface :func:`transport_quality_blockers` as an actionable finding.
+    """
+    stale = transport_gate_findings(itinerary)
+    # Missing route data is repairable and therefore never a storage/accept gate.
+    if stale or _has_invalid_route_numbers(itinerary):
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR,
             message="已有路线事实与当前工作稿不一致，请查询并重新关联",
-            details={"findings": stale},
+            details={"findings": list(stale)},
         )

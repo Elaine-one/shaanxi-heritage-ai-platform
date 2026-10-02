@@ -9,7 +9,10 @@ from collections.abc import Callable
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.domain.planning_draft.planning import compute_readiness, planning_missing_labels
 from Agent.domain.itinerary.travel_planning import candidate_from_payload
-from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.itinerary_quality import (
+    transport_gate_clear,
+    transport_quality_blockers,
+)
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 
@@ -77,12 +80,14 @@ def build_working_itinerary_tool(composition_resolver: Callable) -> AsyncTool:
         findings = transport_quality_blockers(itinerary)
         current = store.get_by_thread(thread_id, actor_user_id)
         return {
-            # Missing route measurements are actionable facts for the model
-            # and user, not a reason to make an existing itinerary unusable.
+            # 可修复的距离/时长缺口是交给模型与用户的行动项，不使已算出的
+            # 工作稿不可用（C69）；itinerary_ready 只表示交通质量门通过
+            # （B07-C49），因此空行程或结构性矛盾必须如实回 False，不得恒 True。
             "stage": "working_itinerary",
             "draft_id": draft.draft_id, "version": current.version,
             "revision_id": revision.revision_id,
-            "itinerary_ready": True, "report_ready": False,
+            "itinerary_ready": transport_gate_clear(itinerary),
+            "report_ready": False,
             "findings": list(findings),
             "days": [{"day": day.day_index, "date": day.plan_date,
                       "stops": [stop.location.name for stop in day.stops],
