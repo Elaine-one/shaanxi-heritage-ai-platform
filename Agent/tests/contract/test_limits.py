@@ -78,6 +78,25 @@ class TestProductionGuardrails:
         assert config.max_model_steps == 10
         assert config.event_retention_seconds == 10
 
+    def test_planning_tool_rounds_has_no_hidden_default(self):
+        """规划工具轮数与其他限制同权：缺键即失败，不得有静默默认值。
+
+        该字段曾带 ``default=30``——与"所有字段必填且无默认值"的声明相悖，
+        且漏配时不会失败而是静默按 30 运行。字段级与装载级各钉一次。
+        """
+        values = dict(
+            max_model_steps=8, max_tool_rounds=8, wall_clock_deadline_seconds=300,
+            model_token_budget=128000, tool_timeout_seconds=30,
+            tool_retry_limit=2, tool_retry_backoff_seconds=1,
+            event_retention_seconds=3600,
+        )
+        with pytest.raises(ValidationError):
+            RuntimeLimitsConfig(**values)
+        env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
+        del env["AGENT_RUN_MAX_PLANNING_TOOL_ROUNDS"]
+        with pytest.raises(RuntimeLimitsError, match="max_planning_tool_rounds"):
+            load_runtime_limits(env)
+
     def test_for_testing_values_explicit(self):
         config = for_testing()
         assert config.max_model_steps > 0

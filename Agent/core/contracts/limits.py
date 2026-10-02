@@ -58,6 +58,10 @@ class RuntimeLimitsConfig(BaseModel):
     时填一个足够大的正整数（长行程规划实测会超过 26 万），不要填 0。
     "0 = 不限制"曾出现在本文件与模板注释里，**从未实现**，已撤销。
 
+    ``max_planning_tool_rounds`` 曾带 ``default=30``，与本类的必填声明相悖：
+    环境漏配时不会失败，而是静默按 30 运行，等于给规划 Run 留了一个隐式
+    上限。该默认值已删除（缺键即失败），规划轮数与其他限制同权。
+
     测试环境请使用 :func:`for_testing` 工厂获取显式测试值。
     """
 
@@ -66,7 +70,7 @@ class RuntimeLimitsConfig(BaseModel):
     max_model_steps: int = Field(gt=0, description="单 Run 最大模型步数")
     max_tool_rounds: int = Field(gt=0, description="单 Run 最大工具轮数")
     max_planning_tool_rounds: int = Field(
-        default=30, gt=0, description="规划/攻略 Run 最大工具轮数",
+        gt=0, description="规划/攻略 Run 最大工具轮数",
     )
     wall_clock_deadline_seconds: int = Field(gt=0, description="单 Run 墙钟截止")
     model_token_budget: int = Field(
