@@ -1121,46 +1121,31 @@ _UI_AFFORDANCE_BLOCK = (
     "这类没有落点的提示——用户无法照着找不到的东西操作。"
 )
 
-_GUIDANCE_RULES = (
-    "草稿协作约定：\n"
-    "- 用户明确的条件用 update_draft 一次记录，复合回答完整提取；摘要已有的值不重复写。"
-    "draft_id 取上方真实编号，以工具成功结果确认已记录。\n"
-    "- 缺少关键条件时用 ask_user 提问，优先问最影响建议的问题；字段问题声明 field，"
-    "其余用对话解释。无歧义单字段答案可能自动写入，复合回答仍用 update_draft 核对。\n"
-    "- 可用 get_favorites 获取真实收藏；用户想挑选时提供项目多选卡："
-    "field=selected_heritage_ids、multi_select=true，选项使用真实『名称 · 类别 · 地区』标签，"
-    "保留『按我的收藏推荐』。已有草稿缺收藏快照时可用 selected_heritage_ids 空数组载入。\n"
-    "- 手动选择是主线，其余收藏是偏好。用户希望推荐时自主给合理建议，不要求逐项审批；"
-    "小吃、普通景点和休息可顺路补充，不按天数凑项目。重要绕路或删替核心项目先讨论。\n"
-    "- 随时调用 read_working_draft 查看当前工作稿，调用 edit_working_draft 从空白创建或局部增改、排序、移动；"
-    "工作稿可继续修改，最终保存仍需明确确认。方案可接受以当前质量门为准，"
-    "未过时继续调查与讨论最关键取舍，不引导用户知悉硬缺口后保存。\n"
-    "- 天数包含去程与返家；人数、交通、总体预算范围和偏好先了解，"
-    "预算未定可如实记录。日期可按默认安排。休息、自由探索与天气机动时间允许留白。\n"
-    "- 当前草稿不代表用户每句话都要规划。天气或交通咨询直接使用本轮相关工具；"
-    "按游览地与日期核查天气并给备用建议，回到规划话题再继续补全。\n"
-)
-
-_NO_DRAFT_GUIDANCE = (
-    "你是陕西非遗行程顾问。当前会话**还没有**规划草稿，系统未记录任何"
-    "规划条件。\n"
-    "若用户表达了要规划一段行程的意愿（如「帮我规划三天行程」「想去陕西"
-    "玩几天」），调用 start_planning，并用 fields 一次记录本轮已明确提供的"
-    "条件；创建时自动带入已授权收藏。可用 get_favorites 查看收藏供推荐，"
-    "再用 ask_user 仅询问仍缺的关键条件。"
-    "意图模糊时先自然澄清，不把旅行文化知识咨询误判成创建路线。\n"
-    "用户只是在咨询非遗知识、赏鉴、历史、传承等，并未表达出行意愿时，"
-    "**不要**创建草稿，照常回答即可。\n"
-    "行程讨论过程中可随时使用本轮提供的 read_working_draft / edit_working_draft；不得伪称已保存报告。"
-)
+# 工作流 SOP（草稿协作约定、无草稿引导）已移交 travel-planning 技能
+# （Agent/skills/travel-planning/SKILL.md）。domain 只保留状态事实与 UI 事实。
+# 行为指引由模型经 load_skill 按需取回，避免与技能文本漂移。
 
 
 def render_no_draft_guidance() -> str:
     """无草稿会话的确定性引导文本（``render_planning_guidance`` 的零草稿
     对照）：告知模型当前无草稿、可自发起创建，并划定「仅咨询不建草稿」
     的边界。此前该场景返回 ``None``（模型对规划链路完全无感知）。
+
+    工作流细节（何时调 start_planning、如何记录条件、如何提问）已移交
+    travel-planning 技能；此处只保留状态事实与 UI 事实。
     """
-    return _NO_DRAFT_GUIDANCE
+    return (
+        "当前会话**还没有**规划草稿，系统未记录任何规划条件。\n"
+        "工作台可点入口（你可以直接用这些名称指路，用户在页面上找得到）：\n"
+        "- 「" + START_BUTTON_NAME + "」：已有可用工作稿后制作可预览的攻略，不重新排程，"
+        "也不自动保存。工作稿先在对话中计算与完善。\n"
+        "- 选项卡片：页面上的可点选项用于回答你的提问，选项字面即用户的回答。\n"
+        "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出系统已记录的规划条件与"
+        "还差的条件；用户在那里核对现状，改条件要在对话里说明或用选项卡片作答。\n"
+        "- 「" + REPORTS_PANEL_NAME + "」：生成并确认后的行程报告在此查看与下载。\n"
+        "指路用词要落到具体动作上（例：「就按『自驾』来」「把行程改成三天」），不要只说「你可以开始了」"
+        "这类没有落点的提示——用户无法照着找不到的东西操作。"
+    )
 
 
 def planning_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
@@ -1192,7 +1177,7 @@ def render_planning_guidance(
         lines.append("当前真实项目卡标签（名称 · 类别 · 地区，逐字使用；收藏参考不等于必去）：")
         lines.extend("- " + " · ".join((entry.name, entry.category, entry.region))
                      for entry in preferences)
-    lines.append(_GUIDANCE_RULES)
+    # 工作流 SOP（草稿协作约定）已移交 travel-planning 技能，此处不再重复。
     return "\n".join(lines)
 
 

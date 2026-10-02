@@ -105,15 +105,9 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
         if draft is None:
             return render_no_draft_guidance()
         guidance = render_planning_guidance(draft, compute_readiness(draft))
-        if itinerary_refresh_available:
-            # 只有 refresh 工具真的注册进工具目录时才写这条规则——说明书与
-            # 装配同源；且必须写在 plan 存在性分支之前：首次重算恰恰发生在
-            # 还没有候选行程的时候。
-            guidance += (
-                "\nupdate_draft 写入条件变更后需要按新条件把整条行程重算一遍时，"
-                "调用 refresh_working_itinerary；它只重算工作稿、不制作攻略，"
-                "不必要求用户点击开始生成。只想调整条目而不重算时仍用 edit_working_draft。"
-            )
+        # 工作流 SOP（何时重算、何时制作攻略、如何修订）已移交技能
+        # （travel-planning / plan-revision / export-preview），由模型经
+        # load_skill 按需取回。此处只投影**状态事实**，不重复行为指引。
         if plan_store is None:
             return guidance
         plan_rows = plan_store.list_plans_by_thread(thread_id, actor_user_id)
@@ -143,11 +137,10 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                 )
                 lines.append(f"第{day.day_index}天工作稿条目：{items}。顺序与时间为计划建议，未有真实研究来源的地点信息不得说成已核实事实。")
         lines.append("需要延续以前 Run 的地图/天气/知识查询时，先按需调用 read_thread_research；其中来源与时间由服务端记录。")
-        lines.append("使用 read_working_draft 查看当前统一工作稿；使用 edit_working_draft 从空白创建或局部增改删、排序、移动条目，并把当前 Thread 的真实路线查询关联到相邻条目。单次修改不得重排未指定日期；时间仅为建议。修改后需重新制作攻略。")
         if draft.status.value == "candidate_ready":
-            lines.append("用户明确要求制作攻略时调用本轮提供的 prepare_travel_report，基于工作稿研究撰写；不再次排程、不自动保存。")
+            lines.append("当前草稿已可制作攻略（用户明确要求时调用 prepare_travel_report）。")
         elif draft.status.value == "confirmed":
-            lines.append("这份行程已保存。用户要求改变行程时先明确修订，不调用报告制作工具隐式覆盖已保存版本。")
+            lines.append("这份行程已保存。")
         findings = transport_quality_blockers(itinerary)
         if not itinerary.days:
             lines.append(f"{label}还是空白工作稿；可直接用 edit_working_draft 开始，不要求先触发固定路线生成阶段。")

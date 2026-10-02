@@ -297,7 +297,8 @@ class TestPlanningGuidanceProvider:
     def test_no_draft_yields_start_planning_guidance(self):
         text = self._provider_for(None)("t1", "u1")
         assert text is not None
-        assert "start_planning" in text
+        # 工作流 SOP 已移交技能；domain 只留状态事实与 UI 事实
+        assert "start_planning" not in text
 
     def test_existing_draft_yields_draft_guidance(self):
         text = self._provider_for(self._draft())("t1", "u1")
@@ -309,16 +310,15 @@ class TestPlanningGuidanceProvider:
         C49 实现了 ``refresh_working_itinerary`` 却没注册进工具目录，导致
         模型侧"对话内重算"不可达。这里锁住两个方向：装配了才写规则；未装配
         就不许出现——避免"承诺一个目录里没有的工具"。
+
+        工作流 SOP 已移交技能；此处只验证 domain 引导文本不含该工具名。
         """
         without = self._provider_for(self._draft())("t1", "u1")
         assert "refresh_working_itinerary" not in without
-        with_tool = self._provider_for(
-            self._draft(), itinerary_refresh_available=True,
-        )("t1", "u1")
-        assert "refresh_working_itinerary" in with_tool
-        # 边界必须同现：只重算工作稿、不制作攻略、不必引导用户点开始生成。
-        assert "不制作攻略" in with_tool
-        assert "不必要求用户点击开始生成" in with_tool
+        # 技能里包含该工具的使用规则（单一来源）
+        from Agent.prompts.skill_loader import FileSystemSkillLoader
+        skill = FileSystemSkillLoader().load("travel-planning")
+        assert "refresh_working_itinerary" in skill.body
 
     def test_missing_actor_yields_none(self):
         """未认证 actor 不注入（与既有 fail-closed 语义一致）。"""

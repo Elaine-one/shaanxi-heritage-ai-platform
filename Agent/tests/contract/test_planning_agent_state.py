@@ -92,7 +92,11 @@ def test_no_preference_never_announces_ready():
     assert "必需条件已齐备。" not in text
     assert "至少一项偏好来源" in text
     assert resolve_field_answer("companion_count", "两个人自驾") == (False, None)
-    assert "复合" in text and "update_draft" in text
+    # 工作流 SOP 已移交技能；domain 只留状态事实
+    # 注意："复合"出现在 _GUIDANCE_HEADER（"结合当前对话"），"update_draft"
+    # 出现在 draft_id 说明里——这些是状态事实，不是 SOP
+    assert "复合回答完整提取" not in text
+    assert "update_draft 一次记录" not in text
 
 
 def test_latest_owner_scoped_state_replaces_old_guide_each_step():

@@ -1008,7 +1008,8 @@ class TestGuidanceAndStartGate:
         assert "出发日期：2026-09-17" in text
         assert "仍缺：" in text
         assert "不得引导用户开始生成" in text
-        assert "真实工具" in text or "相关工具" in text
+        # 工作流 SOP 已移交技能；domain 只留状态事实与 UI 事实
+        assert "真实工具" not in text and "相关工具" not in text
         assert "生成 HTML 攻略" in text
         assert "expected_version" in text
 
@@ -1025,14 +1026,21 @@ class TestGuidanceAndStartGate:
     def test_no_draft_guidance_directs_to_start_planning(self):
         """零草稿引导（C24 规划自发起）：此前该场景**不注入任何文本**
         （``_planning_guidance_provider`` 返回 None），模型对规划链路完全
-        无感知；现在给出可行动作，并划定「仅咨询不建草稿」边界。"""
+        无感知；现在给出可行动作，并划定「仅咨询不建草稿」边界。
+
+        工作流细节（何时调 start_planning、如何记录条件）已移交技能；
+        domain 只留状态事实与 UI 事实。
+        """
         text = render_no_draft_guidance()
         assert text == render_no_draft_guidance()  # 确定性（无模型参与）
-        assert "start_planning" in text
-        assert "不要" in text and "咨询" in text
-        # C49：可以对话内试排；不得把工作稿伪称已保存报告。
-        assert "edit_working_draft" in text
-        assert "不得伪称已保存报告" in text
+        # domain 不含工作流 SOP
+        assert "start_planning" not in text
+        assert "edit_working_draft" not in text
+        # 技能里包含该 SOP（单一来源）
+        from Agent.prompts.skill_loader import FileSystemSkillLoader
+        skill = FileSystemSkillLoader().load("travel-planning")
+        assert "start_planning" in skill.body
+        assert "edit_working_draft" in skill.body
 
     def test_guidance_names_the_actual_ui_affordances(self):
         """B07-C29：模型必须知道页面上有哪些可点入口，且名字是真的。
@@ -1049,7 +1057,8 @@ class TestGuidanceAndStartGate:
         assert "不重新排程" in text
         assert "不自动保存" in text
         assert "不得引导用户开始生成" in text
-        assert "edit_working_draft" in render_no_draft_guidance()
+        # 工作流 SOP 已移交技能
+        assert "edit_working_draft" not in render_no_draft_guidance()
 
     def test_planning_ui_affordance_names_match_frontend(self):
         """同源守卫：引导文本里的入口名必须在前端真实存在（B07-C29）。
