@@ -47,6 +47,7 @@ from Agent.domain.candidates.candidate_audit import InMemoryCandidateAuditStore
 from Agent.domain.planning_draft.planning import (
     PlanningDraft,
     PlanningDraftStatus,
+    PlanningRequirements,
     UserFavoriteEntry,
     validate_status_transition,
 )
@@ -1948,6 +1949,36 @@ class TestGenerationEndToEnd:
             assert r.status_code == 200, r.text
             env.wait_status(draft_id, {"candidate_ready"})
             assert env.candidate(draft_id).status_code == 200
+
+    def test_orphan_recovery_refuses_ready_when_draft_is_not_ready(self):
+        """READY 不变量（落库 READY 必满足就绪）：孤儿恢复也不例外。
+
+        GENERATING 期间字段冻结、且进入 GENERATING 必先过就绪门，故"未就绪
+        的 GENERATING"当前不可达；这里把存储直接改成该形态，钉住 fail-closed
+        守卫本身——真出现不变量破坏时不得写入一个与就绪门相矛盾的 READY。
+        """
+        with _generation_env() as env:
+            draft_id, _, _ = self._ready_draft(env)
+            env.planning_repo.transition_status(
+                draft_id, "u1",
+                expected_status=PlanningDraftStatus.READY,
+                target_status=PlanningDraftStatus.GENERATING,
+            )
+            stored = env.planning_repo.get(draft_id, "u1")
+            broken = PlanningDraft(
+                draft_id=stored.draft_id, thread_id=stored.thread_id,
+                actor_user_id=stored.actor_user_id, status=stored.status,
+                requirements=PlanningRequirements({}),
+                manual_preferences=(), favorite_preferences=(),
+                version=stored.version, created_at=stored.created_at,
+                updated_at=stored.updated_at,
+            )
+            env.planning_repo._by_id[draft_id] = broken
+            env.planning_repo._by_thread[broken.thread_id] = broken
+            r = env.start(draft_id)
+            assert r.status_code == 409, r.text
+            assert (env.planning_repo.get(draft_id, "u1").status
+                    is PlanningDraftStatus.GENERATING), "不得写入 READY"
 
 
 # ── B07-C13 候选动作反例（T5-T14 验收门） ────────────────────────────────

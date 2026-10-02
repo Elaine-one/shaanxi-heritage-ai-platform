@@ -37,6 +37,7 @@ from Agent.domain.planning_draft.planning import (
     PlanningDraftStatus,
     START_ENTRY_STATUSES,
     TravelPlanningCoordinator,
+    ready_or_collecting,
 )
 from Agent.domain.planning_draft.planning_proposal import parse_update_proposals
 from Agent.domain.itinerary.travel_planning import candidate_from_payload
@@ -418,10 +419,20 @@ async def start_planning(
             )
         # 无活动生成 Run（生成能力未装配/Run 已终结而落态失败）：按既有
         # 孤儿恢复出口 GENERATING→READY 恢复，下次 start 以 READY 发起。
+        # READY 不变量（落库 READY 必满足就绪）在此显式校验：GENERATING 期间
+        # 字段冻结且进入 GENERATING 必先过就绪门，故此态当前不可达——真出现
+        # 即说明不变量已被破坏，fail-closed 报错，而不是写入一个与就绪门、
+        # 前端 readiness 相矛盾的 READY。派生与废弃路径同一函数。
+        target_status = ready_or_collecting(draft)
+        if target_status is not PlanningDraftStatus.READY:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.PLANNING_DRAFT_CONFLICT,
+                message="草稿状态与就绪条件不一致，请刷新后重试",
+            )
         recovered = planning.transition_status(
             draft.draft_id, actor,
             expected_status=PlanningDraftStatus.GENERATING,
-            target_status=PlanningDraftStatus.READY,
+            target_status=target_status,
         )
         if recovered is None:
             raise HarnessRuntimeError.from_error(

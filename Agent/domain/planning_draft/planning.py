@@ -58,6 +58,7 @@ __all__ = [
     "validate_status_transition",
     "validate_selection_input",
     "compute_readiness",
+    "ready_or_collecting",
     "rebuild_preference_snapshot",
     "build_choice_cards",
     "render_planning_guidance",
@@ -882,6 +883,19 @@ class PlanningDraft:
 
 
 # ── 就绪判定 / 卡片 / 引导文本（确定性、可审计） ─────────────────────────
+
+def ready_or_collecting(draft: PlanningDraft) -> PlanningDraftStatus:
+    """按当前草稿内容派生"回到可继续状态"的目标态（READY 不变量）。
+
+    规格的 READY 不变量是"**落库 READY 必满足就绪**"：任何把草稿写回 READY
+    的路径都必须先过就绪判定，否则就退到 COLLECTING。废弃候选与孤儿恢复
+    共用本派生，避免一处检查、一处直写 READY 造成漂移。
+    """
+    return (
+        PlanningDraftStatus.READY if compute_readiness(draft).ready
+        else PlanningDraftStatus.COLLECTING
+    )
+
 
 def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
     """READY 最小条件判定（缺失清单按固定字段序）。

@@ -18,7 +18,7 @@ from Agent.core.contracts import ErrorCode, RevisionStatus
 from Agent.domain.planning_draft.planning import (
     CANDIDATE_PHASE_STATUSES,
     PlanningDraftStatus,
-    compute_readiness,
+    ready_or_collecting,
 )
 from Agent.domain.itinerary.travel_planning import (
     ItineraryRevision,
@@ -64,6 +64,22 @@ def open_items(revision) -> tuple:
     )
 
 
+def _require_non_empty_itinerary(itinerary, *, action: str) -> None:
+    """空行程硬拦（B07-C21 / C69"无有效行程"）：接受与最终确认共用。
+
+    该规则曾分别写在两个裁决门里；同一判据分头表达容易漂移，故同源为
+    一处——只有面向用户的动作措辞不同。``empty_itinerary`` 标记同时供
+    前端区分"结构为空"与其它校验失败。
+    """
+    if not itinerary.days:
+        raise _err(
+            ErrorCode.VALIDATION_ERROR,
+            f"该候选行程没有任何行程日，无法{action}；"
+            "请查看待确认原因，继续讨论或重新生成",
+            empty_itinerary=True,
+        )
+
+
 def adjudicate_accept(*, draft_status: PlanningDraftStatus, revision,
                       acknowledge_open_items: bool) -> tuple:
     """接受候选裁决门。
@@ -86,13 +102,7 @@ def adjudicate_accept(*, draft_status: PlanningDraftStatus, revision,
             "当前没有可接受的候选行程", status=draft_status.value,
         )
     itinerary = candidate_from_payload(revision.payload)
-    if not itinerary.days:
-        raise _err(
-            ErrorCode.VALIDATION_ERROR,
-            "该候选行程没有任何行程日，"
-            "无法接受；请查看待确认原因，继续讨论或重新生成",
-            empty_itinerary=True,
-        )
+    _require_non_empty_itinerary(itinerary, action="接受")
     require_transport_complete(itinerary)
     open_items_tuple = tuple(
         item for item in (*itinerary.pending_items, *itinerary.tradeoffs)
@@ -130,14 +140,9 @@ def adjudicate_finalize(*, draft_status: PlanningDraftStatus,
             ErrorCode.PLAN_REVISION_CONFLICT,
             "候选行程尚未处于已接受状态", status=revision.status.value,
         )
-    if not candidate_from_payload(revision.payload).days:
-        raise _err(
-            ErrorCode.VALIDATION_ERROR,
-            "该候选行程没有任何行程日，无法保存为正式行程；"
-            "请查看待确认原因，继续讨论或重新生成",
-            empty_itinerary=True,
-        )
-    require_transport_complete(candidate_from_payload(revision.payload))
+    itinerary = candidate_from_payload(revision.payload)
+    _require_non_empty_itinerary(itinerary, action="保存为正式行程")
+    require_transport_complete(itinerary)
 
 
 def adjudicate_discard_target(draft) -> PlanningDraftStatus:
@@ -152,11 +157,7 @@ def adjudicate_discard_target(draft) -> PlanningDraftStatus:
             ErrorCode.PLANNING_DRAFT_CONFLICT,
             "当前没有可废弃的候选行程", status=draft.status.value,
         )
-    readiness = compute_readiness(draft)
-    return (
-        PlanningDraftStatus.READY if readiness.ready
-        else PlanningDraftStatus.COLLECTING
-    )
+    return ready_or_collecting(draft)
 
 
 # ── finalize 渲染联动（B07-C14；两协调器共享的渲染步骤） ─────────────────
