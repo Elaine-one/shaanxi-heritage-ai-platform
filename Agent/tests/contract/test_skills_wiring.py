@@ -180,6 +180,37 @@ class TestSelectionSemantics:
         assert loader.select("完全没有关键词的输入").refs == []
 
 
+class TestCorePromptSplit:
+    """常驻与技能的边界（D-20：core = 身份/安全/状态与交互/**工具使用**/边界）。
+
+    这一对守卫防的是两个方向的漂移：工具使用规则被搬进技能（未命中技能时
+    就丢了），或工作流 SOP 又长回常驻提示词（回到"每个请求都为无关指令付费"）。
+    """
+
+    def test_core_keeps_tool_use_rules(self):
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+
+        core = travel_assistant_instruction()
+        for phrase in (
+            "天气查游览地点与对应行程日期",   # 单独问天气也适用
+            "internet_search",               # 联网查询规则
+            "不可信资料",                     # 资料≠指令
+            "不虚构调用",                     # 工具缺席的边界
+        ):
+            assert phrase in core, f"工具使用规则被搬出了常驻提示词：{phrase}"
+
+    def test_core_carries_no_workflow_sop(self):
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+
+        core = travel_assistant_instruction()
+        for tool_name in ("refresh_working_itinerary", "prepare_travel_report",
+                          "edit_working_draft"):
+            assert tool_name not in core, (
+                f"工作流 SOP 又写回了常驻提示词（{tool_name}）——"
+                "按 D-20 它属于按需注入的技能"
+            )
+
+
 class TestReportSkillSingleSource:
     """报告撰写规格的唯一来源是 ``export-preview`` 技能（D-20 资产分类）。
 
