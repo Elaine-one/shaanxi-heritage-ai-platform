@@ -343,6 +343,24 @@ class TestCorePromptSplit:
         ):
             assert phrase in core, f"工具使用规则被搬出了常驻提示词：{phrase}"
 
+    def test_core_tells_the_model_how_to_get_workflow_sop(self):
+        """常驻提示词必须说明技能正文的取用方式。
+
+        真机教训（2026-10-04）：常驻提示词写着"按本轮注入的对应流程说明执行"，
+        但技能正文**没有任何自动注入路径**——唯一入口是模型主动调 `load_skill`，
+        而常驻提示词**零次提到它**。模型据此可能认为 SOP 已在上下文而不去取，
+        或以为无事可做。
+        """
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+
+        core = travel_assistant_instruction()
+        assert "load_skill" in core, (
+            "常驻提示词未提及 load_skill——模型无从知道技能正文要自己取"
+        )
+        assert "本轮注入" not in core, (
+            "残留关键词激活时代的承诺：技能正文没有自动注入路径"
+        )
+
     def test_core_pins_the_answer_language(self):
         """回复语言必须显式约束：真机里模型用英文回中间说明。
 

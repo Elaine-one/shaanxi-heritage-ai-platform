@@ -1,10 +1,13 @@
-"""攻略构建阶段：复用受控模型/工具循环，不拥有 Run 或保存事务。"""
-from Agent.core.contracts import EventType, ToolDescriptor, utc_now
+"""攻略构建阶段：复用受控模型/工具循环，不拥有 Run 或保存事务。
+
+``lookup_day_nearby_places`` 工具已迁至 ``Agent/tools/guide_tools.py``（F5）：
+工具实装应在 ``tools/``，不应在编排层内联定义。
+"""
+from Agent.core.contracts import EventType
 from Agent.infrastructure.llm.itinerary_narrator import ModelItineraryNarrator
-from Agent.domain.itinerary.travel_planning import provider_unavailable_error
-from Agent.runtime.tools import AsyncTool
 from Agent.runtime.loop.controlled_model_stage import complete_model_stage
 from Agent.tools.travel_read_tools import build_travel_read_tools
+from Agent.tools.guide_tools import build_lookup_day_nearby_places_tool
 
 
 class _ProgressProjection:
@@ -13,7 +16,7 @@ class _ProgressProjection:
         self._emit = emit
 
     def emit(self, *, type, payload=None, **kwargs):
-        if type == EventType.TOOL_CALL and (payload or {}).get("name") == "lookup_guide_places":
+        if type == EventType.TOOL_CALL and (payload or {}).get("name") == "lookup_day_nearby_places":
             self._emit("正在查询攻略所需的地点资料", {})
         elif type == EventType.TOOL_RESULT:
             self._emit("地点查询已返回，正在完善攻略", {})
@@ -27,59 +30,16 @@ class GuideBuilder:
 
     async def build(self, itinerary, *, requirements, run_id, thread_id,
                     actor_user_id, emit, is_cancelled, conversation_context="", context_tools=()):
-        async def lookup_guide_places(day_index, category):
-            if isinstance(day_index, bool) or not isinstance(day_index, int):
-                raise ValueError("行程日必须为整数")
-            if category not in ("food", "lodging"):
-                raise ValueError("仅支持餐饮或住宿查询")
-            day = next((d for d in itinerary.days if d.day_index == day_index), None)
-            located = [item.location_ref for item in day.items
-                       if item.location_ref is not None] if day is not None else []
-            anchor = located[-1] if located else None
-            if anchor is None and itinerary.return_journey:
-                anchor = next((s.leg.to_location for s in itinerary.return_journey.segments
-                               if s.day_index == day_index), None)
-                if (anchor is None and not itinerary.return_journey.segments
-                        and itinerary.return_journey.day_index == day_index):
-                    anchor = itinerary.return_journey.leg.to_location
-            inferred_anchor = False
-            if day is not None and anchor is None:
-                previous = [d for d in itinerary.days if d.day_index < day_index
-                            and any(item.location_ref for item in d.items)]
-                if previous:
-                    anchor = [item.location_ref for item in previous[-1].items
-                              if item.location_ref][-1]
-                    inferred_anchor = True
-            if day is None or anchor is None:
-                return {"status": "no_anchor", "places": []}
-            try:
-                result = await self._poi.search_around(
-                    anchor,
-                    keywords="餐饮" if category == "food" else "住宿",
-                    radius_meters=3000, limit=3,
-                )
-            except Exception:
-                # 执行器的失败回填不能带厂商异常正文、URL 或密钥。
-                raise provider_unavailable_error(details={"capability": "poi"}) from None
-            return {"status": "available" if result.capability.is_usable else "unavailable",
-                    "source": "map_poi", "queried_at": utc_now().isoformat(),
-                    "day_index": day_index, "category": category,
-                    "anchor": anchor.name,
-                    "anchor_basis": ("上一停靠区域参考，未确认驻留或住宿" if inferred_anchor
-                                     else "已有行程地点"),
-                    "limitations": "仅地点检索；未核实营业、价格、预约或空房；不属于新增停靠",
-                    "places": [{"name": h.name, "address": h.address} for h in result.hits[:3]]}
-
-        descriptor = ToolDescriptor(
-            name="lookup_guide_places",
-            description="按行程日查询沿线餐饮或住宿候选，留白日可参考上一停靠区域；建议不修改路线、不代表预订。",
-            input_schema={"type": "object", "properties": {
-                "day_index": {"type": "integer"},
-                "category": {"type": "string", "enum": ["food", "lodging"]}},
-                "required": ["day_index", "category"], "additionalProperties": False},
-            timeout_seconds=self._limits.tool_timeout_seconds, idempotent=True,
-        )
-        tools = [AsyncTool(descriptor, lookup_guide_places)] if self._poi is not None else []
+        # lookup_day_nearby_places 工具已迁至 Agent/tools/guide_tools.py（F5）
+        guide_tool = None
+        if self._poi is not None:
+            base_tool = build_lookup_day_nearby_places_tool(self._poi)
+            # 包装：注入 itinerary 闭包（工具签名要求 day_index, category, itinerary）
+            async def lookup_day_nearby_places(day_index, category):
+                return await base_tool.func(day_index, category, itinerary)
+            from Agent.runtime.tools import AsyncTool
+            guide_tool = AsyncTool(base_tool.descriptor, lookup_day_nearby_places)
+        tools = [guide_tool] if guide_tool is not None else []
         tools.extend(self._read_tools)
         tools.extend(context_tools)
         async def complete(prompt, *, system=""):

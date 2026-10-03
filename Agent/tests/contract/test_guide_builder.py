@@ -31,7 +31,7 @@ def test_model_queries_during_guide_build_then_writes(category, return_day):
         async def stream(self, request):
             requests.append(request)
             if len(requests) == 1:
-                yield ModelStreamToolCall(tool_call_id="lookup-1", name="lookup_guide_places",
+                yield ModelStreamToolCall(tool_call_id="lookup-1", name="lookup_day_nearby_places",
                                           arguments={"day_index": 2 if return_day else 1, "category": category})
             else:
                 evidence = next(m for m in request.messages if m.role == "tool")
@@ -123,7 +123,7 @@ def test_flexible_day_can_research_optional_food_without_adding_stops():
         async def stream(self, request):
             requests.append(request)
             if len(requests) == 1:
-                yield ModelStreamToolCall(tool_call_id="flexible-food", name="lookup_guide_places",
+                yield ModelStreamToolCall(tool_call_id="flexible-food", name="lookup_day_nearby_places",
                     arguments={"day_index": 2, "category": "food"})
             else:
                 evidence = next(m for m in request.messages if m.role == "tool")
@@ -154,7 +154,7 @@ def test_missing_transport_has_no_fake_visit_clock():
 
 @pytest.mark.parametrize("tool_name,arguments", [
     ("update_draft", {"fields": {"travel_days": 1}}),
-    ("lookup_guide_places", {"day_index": 100, "category": "food"}),
+    ("lookup_day_nearby_places", {"day_index": 100, "category": "food"}),
 ])
 def test_research_cannot_write_or_query_outside_days(tool_name, arguments):
     calls, requests = [], []
@@ -174,4 +174,4 @@ def test_research_cannot_write_or_query_outside_days(tool_name, arguments):
         base(), requirements=None, run_id="r", thread_id="t", actor_user_id="u",
         emit=lambda *a: None, is_cancelled=lambda: False))
     assert calls == [] and result.overview == "继续按已有资料构建"
-    assert all(t.name == "lookup_guide_places" for t in requests[0].tools)
+    assert all(t.name == "lookup_day_nearby_places" for t in requests[0].tools)
