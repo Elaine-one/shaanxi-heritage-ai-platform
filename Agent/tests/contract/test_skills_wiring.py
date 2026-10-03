@@ -343,6 +343,18 @@ class TestCorePromptSplit:
         ):
             assert phrase in core, f"工具使用规则被搬出了常驻提示词：{phrase}"
 
+    def test_core_pins_the_answer_language(self):
+        """回复语言必须显式约束：真机里模型用英文回中间说明。
+
+        提示词全程中文但**从未要求用中文回复**，模型（DeepSeek）在工具调用前
+        的说明句用了英文，用户在对话流里直接看到 "I'll start by reviewing..."。
+        这不是模型自选风格的小事——产品面向中文用户，语言是交互契约。
+        """
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+
+        core = travel_assistant_instruction()
+        assert "简体中文" in core, "常驻提示词未约束回复语言"
+
     def test_core_carries_no_workflow_sop(self):
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
