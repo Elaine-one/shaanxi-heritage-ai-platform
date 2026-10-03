@@ -139,11 +139,17 @@ def edit_working_draft_descriptor() -> ToolDescriptor:
     return ToolDescriptor(
         name=EDIT_WORKING_DRAFT,
         description=(
-            "在同一个有序活动真相中创建或修改行程工作稿，可从空白开始；支持活动增改删、" 
+            "在同一个有序活动真相中创建或修改行程工作稿，可从空白开始；支持活动增改删、"
             "目标日内排序、跨日移动和把实际路线查询结果关联到相邻活动。只修改明确目标项/日期；"
             "不设每日活动数量或负荷门，不提交坐标、距离或已核实交通时长。先 read_working_draft，"
             "并始终传最新 revision_id；手选非遗必须先经 update_draft 的可信偏好更新才能取消。"
             "同一轮若需修改多个日期，请用 add_many 合并成一次原子工作稿写入。"
+            "各 operation 所需参数（day_index **始终必填**，指向目标日；用 add_many 时"
+            "它被忽略、实际日期取自 activities 每条的 day_index）："
+            "add 需 activities；update 需 activity_id 与要改的字段；"
+            "remove 需 activity_id；reorder 需 activity_ids（须完整覆盖该日全部活动）；"
+            "move 需 activity_id 与 target_day_index；attach_route_fact 需 to_activity_id "
+            "（可带 from_activity_id）与 research_record_id。"
         ),
         input_schema={"type": "object", "properties": {
             "expected_revision_id": {"type": ["string", "null"]},
@@ -186,7 +192,9 @@ def edit_working_draft_descriptor() -> ToolDescriptor:
             "from_activity_id": {"type": ["string", "null"]},
             "to_activity_id": {"type": "string", "minLength": 1},
             "research_record_id": {"type": "string", "minLength": 1},
-        }, "required": ["operation", "expected_draft_version"], "additionalProperties": False},
+        }, "required": [
+            "operation", "expected_draft_version", "day_index",
+        ], "additionalProperties": False},
         timeout_seconds=15, idempotent=False,
     )
 

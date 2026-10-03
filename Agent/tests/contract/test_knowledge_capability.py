@@ -152,3 +152,60 @@ class TestObservability:
         )
         obs.record_event(event)  # 不抛、不写遥测
         obs.record_run("r1", "t1", "completed")
+
+
+class TestRagToolReadsRetrievalFromCanonicalDeps:
+    """RAG 工具必须能从**真实**的 ``CanonicalComposition.deps`` 取到检索器。
+
+    真机教训（2026-10-04）：``search_heritage_knowledge`` 读
+    ``composition.deps.knowledge_retrieval``，而 ``CanonicalComposition.deps``
+    的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——该字段当时
+    在 ``CanonicalDeps`` 上根本不存在，``getattr`` 恒取到 None，于是
+    **知识检索在真机上永远返回 KNOWLEDGE_DEGRADED**。此前该工具零测试覆盖，
+    而仅有的调用方替身把 ``.deps`` 造成 ``HarnessDependencies`` 形状，
+    于是测试全绿、真机全挂。
+
+    本测试用**真实的 CanonicalDeps**（而非 SimpleNamespace）构造，
+    字段被改名/移除即判红。
+    """
+
+    def _deps(self, retrieval):
+        from types import SimpleNamespace
+        from Agent.api_v1.deps import CanonicalDeps
+
+        stub = SimpleNamespace()
+        return CanonicalDeps(
+            harness=stub, thread_repo=stub, transcript_repo=stub,
+            plan_repo=stub, artifact_service=stub, identity_provider=stub,
+            knowledge_retrieval=retrieval,
+        )
+
+    def _tool(self, retrieval):
+        from Agent.tools.knowledge_tools import build_rag_read_tools
+        composition = type("C", (), {})()
+        composition.deps = self._deps(retrieval)
+        return build_rag_read_tools(lambda: composition).tools[0]
+
+    def test_canonical_deps_declares_the_field(self):
+        """字段必须存在：工具按名读取它，缺字段即真机全线降级。"""
+        deps = self._deps(None)
+        assert hasattr(deps, "knowledge_retrieval"), (
+            "CanonicalDeps 缺 knowledge_retrieval——RAG 工具会恒取到 None"
+        )
+
+    def test_tool_returns_evidence_when_retrieval_is_assembled(self):
+        tool = self._tool(InMemoryKnowledgeRetrieval())
+        result = asyncio.run(tool.func(
+            "安塞腰鼓", actor_user_id="u1", thread_id="t1",
+        ))
+        assert "status" in result and "evidence" in result
+
+    def test_tool_reports_degraded_when_retrieval_absent(self):
+        """未装配 = 如实降级（不是伪造空结果，也不是崩溃）。"""
+        from Agent.runtime import HarnessRuntimeError
+        from Agent.core.contracts import ErrorCode
+
+        tool = self._tool(None)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func("安塞腰鼓", actor_user_id="u1", thread_id="t1"))
+        assert exc.value.code is ErrorCode.KNOWLEDGE_DEGRADED

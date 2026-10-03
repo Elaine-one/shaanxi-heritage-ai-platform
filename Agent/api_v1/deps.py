@@ -71,3 +71,15 @@ class CanonicalDeps:
     # 向后兼容——未装配时 resume 端点跳过该步，草稿写入回退为模型自行
     # 调用 update_draft（即此前行为，不会更差）。
     interaction_answer_sink: Any = None
+    # 已发布知识语料检索器（B07-C17）。同一实例也注入 HarnessDependencies
+    # （供 Run 期上下文组装）：**工具层从本字段读**（RAG 工具的
+    # ``search_heritage_knowledge`` 经此取检索器），harness 从自己的依赖包读。
+    # 默认 None 保持向后兼容 = 知识能力未装配（工具如实返回
+    # KNOWLEDGE_DEGRADED，不伪造空结果）。
+    #
+    # 真机教训：本字段曾缺失，而 RAG 工具按 ``composition.deps.knowledge_retrieval``
+    # 取值——``CanonicalComposition.deps`` 正是本类型（不是 HarnessDependencies），
+    # 于是 ``getattr`` 恒取到 None，**知识检索在真机上永远不可用**；测试因为用
+    # HarnessDependencies 形状的替身而全绿。守卫见
+    # ``test_knowledge_capability.py::test_rag_tool_reads_retrieval_from_canonical_deps``。
+    knowledge_retrieval: Any = None

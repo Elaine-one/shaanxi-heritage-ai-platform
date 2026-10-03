@@ -194,9 +194,12 @@ class ToolExecutor:
         try:
             self._validate_input(tool, call.arguments)
         except HarnessRuntimeError as exc:
+            # 与权限拒绝等同类分支一致：校验失败也必须携带稳定错误码，
+            # 否则调用方只能靠文案判断失败类别（真机诊断时曾因此丢失线索）。
             return ToolResult(
                 tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                error_message=exc.error.message, retryable=False,
+                error_message=exc.error.message, error_code=exc.code,
+                retryable=False,
             )
 
         limit = retry_limit if tool.descriptor.retryable else 0

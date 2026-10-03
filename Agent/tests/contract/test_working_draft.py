@@ -435,3 +435,28 @@ async def test_edit_discards_previous_revision_and_report_stays_unprepared(compo
     assert plan_store.get_revision(
         first.content["revision_id"], ACTOR).status is RevisionStatus.DISCARDED
 
+
+
+@pytest.mark.parametrize("operation", [
+    "add", "update", "remove", "reorder", "move", "attach_route_fact",
+])
+@pytest.mark.asyncio
+async def test_missing_day_index_is_rejected_at_the_boundary(composition, operation):
+    """``day_index`` 必须在**执行器边界**被拒，而不是深层报错。
+
+    真机教训（2026-10-04）：schema 的 ``required`` 只有 operation 与
+    expected_draft_version，而实现要求 add/update/remove/reorder/move/
+    attach_route_fact 都有目标日——模型严格按 schema 调用（不传 day_index），
+    于是**必然被实现拒绝**，在真实对话里连续失败并触发重试。
+
+    「说明书的承诺集合必须与实现的接受集合同源推导」：这里钉住 schema
+    声明的必填集合确实覆盖了实现的真实要求。
+    """
+    executor = _executor(composition)
+    result = await executor.execute_one(ToolCallRequest(
+        tool_call_id=f"no-day-{operation}", name="edit_working_draft",
+        arguments={"operation": operation, "expected_draft_version": 1},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False)
+    assert result.ok is False, f"{operation} 缺 day_index 竟被接受"
+    assert result.error_code is ErrorCode.VALIDATION_ERROR

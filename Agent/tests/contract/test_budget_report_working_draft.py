@@ -35,7 +35,10 @@ async def test_add_many_edits_multiple_days_in_one_revision_and_reports_missing_
     )
     result = await _executor(composition).execute_one(ToolCallRequest(
         tool_call_id="batch", name="edit_working_draft", arguments={
-            "operation": "add_many", "expected_draft_version": 1,
+            # day_index 是 schema 顶层必填（执行器边界校验，真机教训见
+            # test_working_draft.py 的边界守卫）；add_many 实际按每条
+            # activities 自带的 day_index 落日，这个顶层值被忽略。
+            "operation": "add_many", "expected_draft_version": 1, "day_index": 1,
             "activities": [
                 {"day_index": 2, "kind": "dining", "title": "午餐", "location": "西安"},
                 {"day_index": 4, "kind": "rest", "title": "休息日"},

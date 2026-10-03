@@ -275,6 +275,7 @@ def build_canonical_deps_from_env(
     harness: HeritageHarness,
     identity_provider: IdentityProvider,
     apply_migrations: bool = True,
+    knowledge_retrieval: Any | None = None,
 ) -> CanonicalComposition:
     """从环境变量装配 canonical 依赖（fail-closed，无 InMemory fallback）。
 
@@ -310,6 +311,8 @@ def build_canonical_deps_from_env(
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
         ),
+        # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释的真机教训）
+        knowledge_retrieval=knowledge_retrieval,
     )
     return CanonicalComposition(deps=deps, persistence=persistence, config=config)
 
@@ -507,6 +510,8 @@ def build_canonical_persistent_composition(
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
         ),
+        # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释的真机教训）
+        knowledge_retrieval=knowledge_retrieval,
     )
     return CanonicalComposition(
         deps=deps,
