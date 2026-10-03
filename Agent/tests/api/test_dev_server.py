@@ -1488,3 +1488,17 @@ class TestAsyncClosePartialFailureIsolation:
         captured = capsys.readouterr()
         assert "http_client.aclose" in captured.err
         assert "aclose 失败" not in captured.err
+
+
+def test_dev_log_path_lives_under_agent_logs():
+    """裸入口日志必须落在 ``Agent/logs/``，与 ops 运维日志同处。
+
+    真机教训（2026-10-04）：曾用 ``parents[2]`` 把日志写到**仓库根**
+    ``logs/dev_server.log``——文件确实生成了、内容也有用，但位置与文档承诺
+    的 ``Agent/logs/dev_server.log`` 不符，排查时按文档去翻是空的。
+    """
+    from Agent.bootstrap.dev_server import _DEV_LOG_PATH
+
+    parts = _DEV_LOG_PATH.parts
+    assert parts[-2:] == ("logs", "dev_server.log"), _DEV_LOG_PATH
+    assert "Agent" in parts, f"日志不在 Agent/ 下：{_DEV_LOG_PATH}"

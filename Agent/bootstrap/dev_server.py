@@ -893,7 +893,10 @@ async def _serve_dev(host: str, port: int, *, arm_watchdog=None) -> None:
             _CLI_SHUTDOWN_CLEANUP_COMPLETE = cleanup_complete
 
 
-_DEV_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "dev_server.log"
+# ``__file__`` = Agent/bootstrap/dev_server.py：parents[1] 才是 Agent，
+# 日志落在 ``Agent/logs/dev_server.log``（与运维日志 ops/ 同处）。曾误用
+# parents[2] 写到**仓库根** ``logs/``，与文档承诺的位置不符。
+_DEV_LOG_PATH = Path(__file__).resolve().parents[1] / "logs" / "dev_server.log"
 
 
 class _Tee:
