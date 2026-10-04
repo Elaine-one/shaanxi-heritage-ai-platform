@@ -63,7 +63,8 @@ OPENAPI_ERROR_RESPONSES: dict[int, dict] = {
           "content": _error_content(
               "THREAD_NOT_FOUND", "对话不存在")},
     409: {"description": "状态冲突（THREAD_BUSY / RUN_CANCELLED / "
-          "RUN_ALREADY_FINISHED / INVALID_RESUME / PLAN_REVISION_CONFLICT）",
+          "RUN_ALREADY_FINISHED / RUN_LIMIT_EXCEEDED / INVALID_RESUME / "
+          "PLAN_REVISION_CONFLICT）",
           "content": _error_content(
               "THREAD_BUSY", "对话正被另一个运行占用",
               details={"active_run_id": "…"},

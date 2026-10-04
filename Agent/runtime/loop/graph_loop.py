@@ -295,19 +295,19 @@ def _check_limits(
     limits = rt.limits
     if model_steps >= model_step_limit:
         raise HarnessRuntimeError.from_error(
-            code=ErrorCode.RUN_ALREADY_FINISHED,
+            code=ErrorCode.RUN_LIMIT_EXCEEDED,
             message=f"达到最大模型步数上限 {model_step_limit}",
             run_id=run_id,
         )
     if utc_now() > deadline:
         raise HarnessRuntimeError.from_error(
-            code=ErrorCode.RUN_ALREADY_FINISHED,
+            code=ErrorCode.RUN_LIMIT_EXCEEDED,
             message=f"超过墙钟截止时间 {limits.wall_clock_deadline_seconds}s",
             run_id=run_id,
         )
     if total_tokens > limits.model_token_budget:
         raise HarnessRuntimeError.from_error(
-            code=ErrorCode.RUN_ALREADY_FINISHED,
+            code=ErrorCode.RUN_LIMIT_EXCEEDED,
             message=f"超过模型 token 预算 {limits.model_token_budget}",
             run_id=run_id,
         )
@@ -439,7 +439,7 @@ def build_loop_graph(
                 # 单 Run 交互轮数上限（C22 §3.4）：提示词护栏之外的硬收口。
                 # 挂起前拦截，不产生半挂起状态；错误码族与既有 limits 一致。
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_ALREADY_FINISHED,
+                    code=ErrorCode.RUN_LIMIT_EXCEEDED,
                     message=(
                         f"达到单 Run 交互轮数上限 {_MAX_INTERACTIONS_PER_RUN}"
                     ),
@@ -483,7 +483,7 @@ def build_loop_graph(
             tool_round_limit = int(state.get("tool_round_limit", rt.limits.max_tool_rounds))
             if tool_rounds >= tool_round_limit:
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_ALREADY_FINISHED,
+                    code=ErrorCode.RUN_LIMIT_EXCEEDED,
                     message=f"达到最大工具轮数上限 {tool_round_limit}",
                     run_id=run_id,
                 )

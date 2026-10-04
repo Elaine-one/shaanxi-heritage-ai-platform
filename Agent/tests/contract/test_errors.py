@@ -11,11 +11,17 @@ from Agent.core.contracts import ErrorCode, HarnessError, http_status_for
 
 
 class TestErrorCodeVocabulary:
-    """错误码必须与正式规格 §8 + §8.1/§8.2/§8.3 的 23 个 code 逐字一致。"""
+    """错误码必须与正式规格 §8 + §8.1/§8.2/§8.3 的 code 逐字一致。
+
+    2026-10-05 起为 24 个：新增 ``RUN_LIMIT_EXCEEDED``（Run 触及执行上限——
+    模型步数/工具轮数/墙钟/token 预算/单 Run 交互轮数五类共用）。规格 §8 的
+    必需码表已同步；改这里必须同时改规格，否则本守卫判红。
+    """
 
     EXPECTED = {
         "THREAD_NOT_FOUND", "THREAD_FORBIDDEN", "THREAD_BUSY",
         "RUN_NOT_FOUND", "RUN_CANCELLED", "RUN_ALREADY_FINISHED",
+        "RUN_LIMIT_EXCEEDED",
         "INTERACTION_NOT_FOUND", "INTERACTION_EXPIRED", "INVALID_RESUME",
         "PLAN_REVISION_NOT_FOUND", "PLAN_REVISION_CONFLICT",
         "TOOL_ERROR", "KNOWLEDGE_DEGRADED", "CHECKPOINT_FAILURE",
@@ -30,7 +36,8 @@ class TestErrorCodeVocabulary:
         assert {c.value for c in ErrorCode} == self.EXPECTED
 
     def test_vocabulary_count(self):
-        assert len(ErrorCode) == 23
+        # 2026-10-05 起 24 个（新增 RUN_LIMIT_EXCEEDED）；与规格 §8 必需码表同源
+        assert len(ErrorCode) == 24
 
 
 class TestHarnessErrorModel:
@@ -82,6 +89,7 @@ class TestHttpStatusMapping:
             (ErrorCode.RUN_NOT_FOUND, 404),
             (ErrorCode.RUN_CANCELLED, 409),
             (ErrorCode.RUN_ALREADY_FINISHED, 409),
+            (ErrorCode.RUN_LIMIT_EXCEEDED, 409),
             (ErrorCode.INTERACTION_NOT_FOUND, 404),
             (ErrorCode.INTERACTION_EXPIRED, 410),
             (ErrorCode.INVALID_RESUME, 409),

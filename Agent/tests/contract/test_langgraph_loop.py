@@ -292,7 +292,8 @@ class TestWallClockAcrossPause:
 
         result = asyncio.run(_scenario())
         assert result.status is RunStatus.FAILED
-        assert result.error.code is ErrorCode.RUN_ALREADY_FINISHED
+        # 模型步数是**执行上限**，不是"Run 已结束"——真机诊断曾被旧码误导
+        assert result.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
         assert model.steps_taken == 2  # 上限在恢复后的第 3 步生效
 
 

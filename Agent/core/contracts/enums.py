@@ -73,6 +73,13 @@ class ErrorCode(str, Enum):
     RUN_NOT_FOUND = "RUN_NOT_FOUND"
     RUN_CANCELLED = "RUN_CANCELLED"
     RUN_ALREADY_FINISHED = "RUN_ALREADY_FINISHED"
+    #: Run 触及**执行上限**（模型步数 / 工具轮数 / 墙钟 / token 预算 / 单 Run
+    #: 交互轮数）。与 ``RUN_ALREADY_FINISHED`` 的分工：后者表示"Run 已处于终态、
+    #: 不能再接受动作"（幂等/重复请求语义），本码表示"Run 因预算耗尽而失败"。
+    #: 真机教训：五处上限曾全部复用 ``RUN_ALREADY_FINISHED``，诊断时被误导成
+    #: "运行已结束"，而实际是预算耗尽——两者对调用方的含义完全不同
+    #: （前者无需重试，后者应调大预算或缩短输入）。
+    RUN_LIMIT_EXCEEDED = "RUN_LIMIT_EXCEEDED"
     INTERACTION_NOT_FOUND = "INTERACTION_NOT_FOUND"
     INTERACTION_EXPIRED = "INTERACTION_EXPIRED"
     INVALID_RESUME = "INVALID_RESUME"
