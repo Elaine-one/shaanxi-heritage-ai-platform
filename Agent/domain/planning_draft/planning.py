@@ -374,14 +374,6 @@ def default_plan_date(today: date) -> str:
     return (today + timedelta(days=1)).isoformat()
 
 
-def enum_display_label(field: str, value: Any) -> str | None:
-    """枚举受控值 → 卡片中文展示名（词表 owner 唯一投影；无映射 None）。"""
-    options = _CARD_ENUM_OPTIONS.get(field)
-    if not options:
-        return None
-    return dict(options).get(value)
-
-
 def validate_controlled_field_value(field: str, value: Any, source: str) -> Any:
     """受控字段值校验（唯一 schema owner 的公共入口）。
 

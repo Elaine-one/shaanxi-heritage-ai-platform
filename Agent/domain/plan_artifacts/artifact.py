@@ -26,6 +26,7 @@ from pydantic import (
 from Agent.core.contracts import (
     ArtifactStatus,
     ErrorCode,
+    new_artifact_id,
     utc_now,
     validate_id,
 )
@@ -366,5 +367,9 @@ class InMemoryArtifactService:
 
 
 def _new_artifact_id() -> str:
-    import uuid
-    return str(uuid.uuid4())
+    """本地别名：ID 生成的唯一入口是 ``core.contracts.new_artifact_id``。
+
+    保留别名而非直接改三处调用，是为了让"这里用的是规范 ID 工厂"这件事在
+    调用点可读；规范工厂自带 ``validate_id`` 形态校验，本地另写一份就会绕过。
+    """
+    return new_artifact_id()

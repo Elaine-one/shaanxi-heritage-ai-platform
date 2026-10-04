@@ -4,7 +4,7 @@
 零行为变化，URL 与请求/响应形状不变）。
 
 - 交互式规划组（§7.5）：bootstrap / drafts（create-or-get、读取、受控
-  更新）/ proposals / start（生成入口）；
+  更新）/ start（生成入口）；
 - 候选行程组（§7.7）：candidate 读取 / accept / finalize / discard。
 
 边界：本模块端点只承载"收集条件 → 就绪判定 → 受控 start gate"与候选
@@ -25,12 +25,10 @@ from fastapi.responses import JSONResponse, Response
 from Agent.core.contracts import (
     ErrorCode,
     RunStatus,
-    ThreadStatus,
     new_draft_id,
     validate_id,
 )
 from Agent.domain.candidates.candidate_audit import CandidateAuditRecord
-from Agent.domain.candidates.candidate_gates import open_items
 from Agent.domain.planning_draft.planning import (
     CANDIDATE_PHASE_STATUSES,
     FieldSpecError as PlanningFieldSpecError,
@@ -39,7 +37,6 @@ from Agent.domain.planning_draft.planning import (
     TravelPlanningCoordinator,
     ready_or_collecting,
 )
-from Agent.domain.planning_draft.planning_proposal import parse_update_proposals
 from Agent.domain.itinerary.travel_planning import candidate_from_payload
 from Agent.api_v1.favorites import load_user_favorites
 from Agent.domain.planning_draft.planning import rebuild_preference_snapshot
@@ -79,9 +76,6 @@ from .schemas import (
     PlanningNarrationDayNoteResponse,
     PlanningNarrationResponse,
     PlanningNarrationStopNoteResponse,
-    PlanningProposalItemResponse,
-    PlanningProposalRequest,
-    PlanningProposalResponse,
     PlanningReadinessResponse,
     PlanningStartResponse,
     PlanningReportSaveRequest,
@@ -323,47 +317,6 @@ async def update_planning_draft(
     )
 
 
-@planning_router.post(
-    "/planning/drafts/{draft_id}/proposals",
-    response_model=PlanningProposalResponse,
-)
-async def propose_planning_updates(
-    draft_id: str,
-    body: PlanningProposalRequest,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """自然语言 → 受控更新建议（确定性解析；不写草稿、不产生 Run）。
-
-    - 仅针对当前 actor 的草稿（owner 校验先行，跨用户/不存在按既有
-      403/404 语义）；
-    - 建议带 ``source=conversation_proposal`` 与
-      ``requires_confirmation=true``：用户在界面确认后仍走既有受控
-      PATCH（服务端按同一字段 spec 重新校验），拒绝/忽略则草稿不变；
-    - 解析器离线可测、不调用模型；日期不解析（``source=default`` 仅
-      服务端创建时写入）；模型/前端输入都不是可信事实。
-    """
-    validate_id("draft_id", draft_id)
-    draft = _planning_repo(deps).get(draft_id, actor)  # owner 校验
-    try:
-        result = parse_update_proposals(body.text, draft)
-    except PlanningFieldSpecError as error:
-        raise _domain_value_error(error) from None
-    return PlanningProposalResponse(
-        draft_id=draft.draft_id,
-        proposals=[
-            PlanningProposalItemResponse(
-                field=p.field, label=p.label,
-                proposed_value=(
-                    list(p.proposed_value)
-                    if isinstance(p.proposed_value, tuple) else p.proposed_value
-                ),
-                display_value=p.display_value, reason=p.reason,
-            )
-            for p in result.proposals
-        ],
-        clarifying_question=result.clarifying_question,
-    )
 
 
 # 可直接发起生成的草稿状态——与生成 runner 同源（domain

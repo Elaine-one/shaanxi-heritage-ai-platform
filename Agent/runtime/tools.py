@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Coroutine, Mapping, Protocol, runtime_checkable
+from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, utc_now
 

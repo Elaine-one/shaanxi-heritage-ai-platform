@@ -82,7 +82,11 @@ class RuntimeLimitsConfig(BaseModel):
     tool_retry_backoff_seconds: int = Field(gt=0, description="重试退避基数秒")
     event_retention_seconds: int = Field(
         gt=0,
-        description="Runtime Event 保留窗口（§8 retention window）",
+        description=(
+            "Runtime Event 保留窗口（§8 retention window）。"
+            "**当前无自动清理消费者**：事件只增不删，本值仅作声明与运维参考。"
+            "需要真正裁剪时由运维脚本按时间窗清理（不得在读取路径上静默丢弃）。"
+        ),
     )
 
 

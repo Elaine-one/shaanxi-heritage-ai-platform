@@ -113,7 +113,7 @@ from .context_binding import (
     resolve_allowed_tools,
     retrieve_run_knowledge,
 )
-from .checkpoint import open_sqlite_checkpointer, resolve_checkpoint_db
+from .checkpoint import open_sqlite_checkpointer
 from .transcript_output import persist_visible_output
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector

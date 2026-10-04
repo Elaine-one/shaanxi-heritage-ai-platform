@@ -12,7 +12,7 @@ from Agent.domain.itinerary.working_draft import (
 )
 from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary, CapabilityState, InformationStatus, ItineraryActivity,
-    ItineraryDay, ItineraryLeg, LocationPrecision, LocationRef, LocationSource,
+    ItineraryLeg, LocationPrecision, LocationRef, LocationSource,
     candidate_from_payload, candidate_to_payload, validate_transport_mode,
 )
 from Agent.runtime import HarnessRuntimeError

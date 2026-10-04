@@ -3,6 +3,7 @@ from dataclasses import replace
 
 from uuid import NAMESPACE_URL, uuid5
 
+from Agent.domain.itinerary.travel_load import MAX_TRAVEL_MINUTES_PER_DAY
 from Agent.domain.itinerary.travel_planning import (
     InformationStatus, ItineraryActivity, ItineraryLeg, ItineraryPendingItem,
     ReturnJourney,
@@ -45,7 +46,9 @@ def attach_return(itinerary, leg, *, start_minutes=None):
     if (minutes is None or leg.distance_km is None
             or leg.information_status not in (InformationStatus.CONFIRMED, InformationStatus.ESTIMATED)):
         pending.append(ItineraryPendingItem(kind="provider_unavailable", reason="返程缺少可靠距离或时长，请重试交通查询"))
-    elif len(days) == 1 and sum(item.duration_minutes or 0 for item in itinerary.legs) + minutes > 480:
+    elif (len(days) == 1
+          and sum(item.duration_minutes or 0 for item in itinerary.legs) + minutes
+          > MAX_TRAVEL_MINUTES_PER_DAY):
         # Soft repair feedback only: preserve the draft and actual route facts;
         # never reject or redistribute a model/user-authored schedule here.
         pending.append(ItineraryPendingItem(
