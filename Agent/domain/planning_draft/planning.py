@@ -1101,16 +1101,16 @@ REPORTS_PANEL_NAME = "我的规划"
 #: 旧名沿用会让模型让用户去找一个已经不存在的横条。
 DRAFT_PANEL_NAME = "规划快照"
 
+#: 工作台可点入口（模型据此指路；字面量与前端同源，契约测试逐个核对）。
+#: 刻意只保留**名称 + 一句语义**：解释性长句已移交 travel-planning 技能
+#: （按需加载），常驻段每轮都付费，不应重复支付。
 _UI_AFFORDANCE_BLOCK = (
-    "工作台可点入口（你可以直接用这些名称指路，用户在页面上找得到）：\n"
-    "- 「" + START_BUTTON_NAME + "」：已有可用工作稿后制作可预览的攻略，不重新排程，"
-    "也不自动保存。工作稿先在对话中计算与完善。\n"
-    "- 选项卡片：页面上的可点选项用于回答你的提问，选项字面即用户的回答。\n"
-    "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出系统已记录的规划条件与"
-    "还差的条件；用户在那里核对现状，改条件要在对话里说明或用选项卡片作答。\n"
-    "- 「" + REPORTS_PANEL_NAME + "」：生成并确认后的行程报告在此查看与下载。\n"
-    "指路用词要落到具体动作上（例：「就按『自驾』来」「把行程改成三天」），不要只说「你可以开始了」"
-    "这类没有落点的提示——用户无法照着找不到的东西操作。"
+    "工作台可点入口（可直接用这些名称指路）：\n"
+    "- 「" + START_BUTTON_NAME + "」：制作可预览的攻略，不重新排程、不自动保存。\n"
+    "- 选项卡片：可点选项用于回答提问，选项字面即用户的回答。\n"
+    "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出已记录的规划条件与还缺的条件。\n"
+    "- 「" + REPORTS_PANEL_NAME + "」：已确认的行程报告在此查看与下载。\n"
+    "指路要落到具体动作（例：「就按『自驾』来」「把行程改成三天」），不要只说「你可以开始了」。"
 )
 
 # 工作流 SOP（草稿协作约定、无草稿引导）已移交 travel-planning 技能
@@ -1126,17 +1126,11 @@ def render_no_draft_guidance() -> str:
     工作流细节（何时调 start_planning、如何记录条件、如何提问）已移交
     travel-planning 技能；此处只保留状态事实与 UI 事实。
     """
+    # UI 块与 render_planning_guidance 共用同一常量：此前此处整段复制，
+    # 改一处忘另一处就会让两个场景的指路口径分叉。
     return (
         "当前会话**还没有**规划草稿，系统未记录任何规划条件。\n"
-        "工作台可点入口（你可以直接用这些名称指路，用户在页面上找得到）：\n"
-        "- 「" + START_BUTTON_NAME + "」：已有可用工作稿后制作可预览的攻略，不重新排程，"
-        "也不自动保存。工作稿先在对话中计算与完善。\n"
-        "- 选项卡片：页面上的可点选项用于回答你的提问，选项字面即用户的回答。\n"
-        "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出系统已记录的规划条件与"
-        "还差的条件；用户在那里核对现状，改条件要在对话里说明或用选项卡片作答。\n"
-        "- 「" + REPORTS_PANEL_NAME + "」：生成并确认后的行程报告在此查看与下载。\n"
-        "指路用词要落到具体动作上（例：「就按『自驾』来」「把行程改成三天」），不要只说「你可以开始了」"
-        "这类没有落点的提示——用户无法照着找不到的东西操作。"
+        + _UI_AFFORDANCE_BLOCK
     )
 
 
@@ -1166,9 +1160,15 @@ def render_planning_guidance(
     lines.append(_UI_AFFORDANCE_BLOCK)
     preferences = tuple(draft.manual_preferences) + tuple(draft.favorite_preferences)
     if preferences:
-        lines.append("当前真实项目卡标签（名称 · 类别 · 地区，逐字使用；收藏参考不等于必去）：")
-        lines.extend("- " + " · ".join((entry.name, entry.category, entry.region))
-                     for entry in preferences)
+        # 只给数量与手选标记，不逐条列全量：收藏清单随用户收藏数线性增长，
+        # 而多数 Run 只会用到其中少数几项。完整清单由 get_favorites 按需取回
+        # （技能已教模型在用户想挑选时调用它生成多选卡）。
+        manual = {entry.heritage_id for entry in draft.manual_preferences}
+        lines.append(
+            f"当前收藏 {len(preferences)} 项"
+            f"（其中手选 {len(manual)} 项，是主线）；"
+            "完整清单用 get_favorites 取回，收藏参考不等于必去。"
+        )
     # 工作流 SOP（草稿协作约定）已移交 travel-planning 技能，此处不再重复。
     return "\n".join(lines)
 
