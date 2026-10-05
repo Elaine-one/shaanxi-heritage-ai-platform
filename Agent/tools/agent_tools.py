@@ -279,7 +279,10 @@ def build_update_draft_tool(
 def build_start_planning_descriptor() -> ToolDescriptor:
     return ToolDescriptor(
         name=START_PLANNING_TOOL_NAME,
-        description=_START_PLANNING_DESCRIPTION + '\n' + _UPDATE_DRAFT_DESCRIPTION,
+        # 不拼接 _UPDATE_DRAFT_DESCRIPTION 全文（约 346 est tokens 的纯重复）：
+        # 字段词表与取值规则的唯一来源是 update_draft 的描述，抄一份就有两处
+        # 要同步。这里只声明差异，公共部分让模型去读 update_draft。
+        description=_START_PLANNING_DESCRIPTION,
         # 业务 fields 可选；身份与收藏上下文只由执行器注入。
         input_schema={"type": "object", "properties": {
             "fields": {"type": "object", "description": "用户已明确的受控条件，一次写入多个字段；不编造缺失值"},

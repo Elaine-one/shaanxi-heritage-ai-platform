@@ -134,8 +134,59 @@ def build_read_working_draft_tool(composition_resolver: Callable) -> AsyncTool:
     return AsyncTool(read_working_draft_descriptor(), read)
 
 
+#: 活动字段的 schema 块——``activities`` 数组项与顶层单活动参数**共用同一份**。
+#: 此前两处逐项重复（约 200 est tokens 的纯重复），改一处忘另一处就会让
+#: "批量添加"与"单个修改"的字段口径分叉。
+_ACTIVITY_SCHEMA = {
+    "day_index": {"type": "integer", "minimum": 1},
+    "position": {"type": "integer", "minimum": 0},
+    "kind": {"type": "string", "enum": [
+        "heritage", "dining", "poi", "transport", "lodging", "rest", "optional",
+    ]},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "description": {"type": "string", "maxLength": 1000},
+    "location": {"type": "string", "maxLength": 300},
+    "heritage_id": {"type": ["string", "null"]},
+    "research_record_ids": {"type": "array", "items": {"type": "string"}},
+    "start_time": {"type": ["string", "null"], "pattern": "^[0-2][0-9]:[0-5][0-9]$"},
+    "duration_minutes": {"type": ["integer", "null"], "minimum": 0},
+    "visit_note": {"type": "string", "maxLength": 1000},
+}
+
+
 def edit_working_draft_descriptor() -> ToolDescriptor:
     text = {"type": "string", "maxLength": 1000}
+    activity_item_schema = {
+        "type": "object",
+        "properties": _ACTIVITY_SCHEMA,
+        "required": ["day_index", "kind", "title"],
+        "additionalProperties": False,
+    }
+    top_level_properties = {
+        "expected_revision_id": {"type": ["string", "null"]},
+        "expected_draft_version": {"type": "integer", "minimum": 1},
+        "day_index": {"type": "integer", "minimum": 1},
+        "operation": {
+            "type": "string",
+            "enum": ["add", "add_many", "update", "remove", "reorder", "move", "attach_route_fact"],
+        },
+        "activities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": activity_item_schema,
+        },
+        "activity_id": {"type": "string", "minLength": 1},
+        "activity_ids": {"type": "array", "items": {"type": "string"}},
+        "target_day_index": {"type": "integer", "minimum": 1},
+        "from_activity_id": {"type": ["string", "null"]},
+        "to_activity_id": {"type": "string", "minLength": 1},
+        "research_record_id": {"type": "string", "minLength": 1},
+        # 单活动操作（update/remove/reorder/move）的字段与 activities 项**同源**：
+        # 此前两处逐项重复，改一处忘另一处就会让"批量添加"与"单个修改"的
+        # 字段口径分叉。
+        **_ACTIVITY_SCHEMA,
+    }
     return ToolDescriptor(
         name=EDIT_WORKING_DRAFT,
         description=(
@@ -151,51 +202,14 @@ def edit_working_draft_descriptor() -> ToolDescriptor:
             "move 需 activity_id 与 target_day_index；attach_route_fact 需 to_activity_id "
             "（可带 from_activity_id）与 research_record_id。"
         ),
-        input_schema={"type": "object", "properties": {
-            "expected_revision_id": {"type": ["string", "null"]},
-            "expected_draft_version": {"type": "integer", "minimum": 1},
-            "day_index": {"type": "integer", "minimum": 1},
-            "operation": {"type": "string", "enum": [
-                "add", "add_many", "update", "remove", "reorder", "move", "attach_route_fact",
-            ]},
-            "activities": {"type": "array", "minItems": 1, "maxItems": 100,
-                "items": {"type": "object", "properties": {
-                    "day_index": {"type": "integer", "minimum": 1},
-                    "position": {"type": "integer", "minimum": 0},
-                    "kind": {"type": "string", "enum": [
-                        "heritage", "dining", "poi", "transport", "lodging", "rest", "optional",
-                    ]},
-                    "title": {"type": "string", "minLength": 1, "maxLength": 200},
-                    "description": text,
-                    "location": {"type": "string", "maxLength": 300},
-                    "heritage_id": {"type": ["string", "null"]},
-                    "research_record_ids": {"type": "array", "items": {"type": "string"}},
-                    "start_time": {"type": ["string", "null"], "pattern": "^[0-2][0-9]:[0-5][0-9]$"},
-                    "duration_minutes": {"type": ["integer", "null"], "minimum": 0},
-                    "visit_note": {"type": "string", "maxLength": 1000},
-                }, "required": ["day_index", "kind", "title"], "additionalProperties": False}},
-            "activity_id": {"type": "string", "minLength": 1},
-            "activity_ids": {"type": "array", "items": {"type": "string"}},
-            "target_day_index": {"type": "integer", "minimum": 1},
-            "position": {"type": "integer", "minimum": 0},
-            "kind": {"type": "string", "enum": [
-                "heritage", "dining", "poi", "transport", "lodging", "rest", "optional",
-            ]},
-            "title": {"type": "string", "minLength": 1, "maxLength": 200},
-            "description": text,
-            "location": {"type": "string", "maxLength": 300},
-            "heritage_id": {"type": ["string", "null"]},
-            "research_record_ids": {"type": "array", "items": {"type": "string"}},
-            "start_time": {"type": ["string", "null"], "pattern": "^[0-2][0-9]:[0-5][0-9]$"},
-            "duration_minutes": {"type": ["integer", "null"], "minimum": 0},
-            "visit_note": {"type": "string", "maxLength": 1000},
-            "from_activity_id": {"type": ["string", "null"]},
-            "to_activity_id": {"type": "string", "minLength": 1},
-            "research_record_id": {"type": "string", "minLength": 1},
-        }, "required": [
-            "operation", "expected_draft_version", "day_index",
-        ], "additionalProperties": False},
-        timeout_seconds=15, idempotent=False,
+        input_schema={
+            "type": "object",
+            "properties": top_level_properties,
+            "required": ["operation", "expected_draft_version", "day_index"],
+            "additionalProperties": False,
+        },
+        timeout_seconds=15,
+        idempotent=False,
     )
 
 
