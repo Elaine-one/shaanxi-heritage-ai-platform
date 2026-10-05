@@ -112,19 +112,22 @@ class TestSkillAuthoring:
         assert names == sorted(names), "目录必须稳定排序（同一请求给同一次序）"
 
     def test_every_description_says_what_and_when(self):
-        """description 是唯一进上下文做路由的部分：只写"做什么"会永远选不中。
+        """description 是**唯一进上下文做路由**的部分：只写"做什么"会永远选不中。
 
-        规范要求写清"做什么 + 何时用"，且用用户真实会说的说法；这里抽查
-        每条都足够长、且点名了它**不用于**什么（负向边界）。
+        规范要求写清"做什么 + 何时用"，且用用户真实会说的说法。互斥关系不在此
+        重复（收敛为 skills/README.md 的目录段头一行，见该文件）。
         """
         for meta in FileSystemSkillLoader().catalogue():
-            assert len(meta.description) >= 60, (
+            assert len(meta.description) >= 32, (
                 f"{meta.name} 的 description 太短（{len(meta.description)} 字）——"
                 "模型无法据此判断何时该用"
             )
-            assert "不用于" in meta.description or "不负责" in meta.description, (
-                f"{meta.name} 未写明不适用场合（负向边界）"
-            )
+            # 必须能让模型区分"该用它"与"不该用它"：要么点名触发说法，
+            # 要么（对通用技能）明确说明它覆盖的范围。
+            assert any(
+                marker in meta.description
+                for marker in ("攻略", "行程", "非遗", "问答", "规划", "修改")
+            ), f"{meta.name} 的 description 缺少可路由的语义标记"
 
     def test_allowed_tools_are_real_tool_names(self):
         """``allowed-tools`` 必须逐名存在于工具层——改名即红。
@@ -383,3 +386,20 @@ class TestCorePromptSplit:
                 f"工作流 SOP 又写回了常驻提示词（{tool_name}）——"
                 "按 D-20 它属于按需加载的技能"
             )
+
+
+def test_descriptions_stay_bounded():
+    """description 必须有长度上限——它是**每轮都付费**的常驻段。
+
+    四条 description 此前共 767 字符，其中 8 处是互相指向的互斥清单（同一
+    排除关系出现两次）。Claude Code 把 description + when_to_use 截断在
+    1536 字符；本仓只有 4 条，用更严的 256 字符/条，把成本从"每轮固定"
+    压到"按需加载正文"。互斥关系收敛为目录段头一行（见 skills/README.md）。
+    """
+    catalogue = FileSystemSkillLoader().catalogue()
+    assert catalogue, "技能目录为空"
+    for meta in catalogue:
+        assert len(meta.description) <= 256, (
+            f"{meta.name} 的 description 为 {len(meta.description)} 字符，"
+            "超过 256 上限——常驻段必须短，细节放正文按需加载"
+        )

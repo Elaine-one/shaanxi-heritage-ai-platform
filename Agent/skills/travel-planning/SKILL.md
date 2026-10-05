@@ -1,6 +1,6 @@
 ---
 name: travel-planning
-description: 与用户一起规划和生成陕西非遗旅行行程——把出发地、天数、出行方式、同行人数与预算范围写进规划草稿，再算出可继续讨论的行程工作稿。当用户说“帮我安排几天”“怎么玩”“玩几天合适”“规划一下路线”“行程怎么排”“从哪里出发比较好”时使用；也用于讨论这些条件本身。不用于纯知识问答（用 heritage-knowledge），不用于修改已生成的行程（用 plan-revision），不用于制作攻略（用 export-preview）。
+description: 规划陕西非遗行程——把出发地、天数、出行方式、同行人数与预算写进草稿，再算出可继续讨论的工作稿；也用于讨论这些条件本身。
 allowed-tools:
   - start_planning
   - update_draft

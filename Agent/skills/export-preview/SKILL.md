@@ -1,6 +1,6 @@
 ---
 name: export-preview
-description: 把当前行程制作成可预览的攻略，并在用户确认后完成保存——生成 HTML 攻略、先预览、再由用户最终保存。当用户说“生成攻略”“出一份行程单”“预览一下”“导出 PDF”“保存这份报告”“打印出来”时使用。报告正文的撰写规格见 references/report-writing-spec.md，需要时再读。不负责排程（用 travel-planning），不负责修改行程（用 plan-revision）。
+description: 把当前行程制作成可预览攻略，并在用户确认后保存。报告正文的撰写规格见 references/report-writing-spec.md，需要时再读。
 allowed-tools:
   - prepare_travel_report
   - read_working_draft

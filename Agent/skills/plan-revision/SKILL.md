@@ -1,6 +1,6 @@
 ---
 name: plan-revision
-description: 修改已经存在的行程安排并重新计算工作稿——换掉或增删某一天、某个项目，调整顺序、天数或同行条件。当用户说“换成”“改一下”“删掉第二天”“加上这个地方”“少一天”“重排一下”“不喜欢这个安排”时使用。不用于首次规划（用 travel-planning），不用于制作攻略（用 export-preview），也不用于纯知识问答（用 heritage-knowledge）。
+description: 修改已有行程并重算工作稿（换/增删某天或某项、调顺序、改天数或同行条件）。
 allowed-tools:
   - update_draft
   - edit_working_draft

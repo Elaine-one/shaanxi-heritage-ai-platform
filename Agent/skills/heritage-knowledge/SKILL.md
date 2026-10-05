@@ -1,6 +1,6 @@
 ---
 name: heritage-knowledge
-description: 回答陕西非物质文化遗产的知识问题——项目介绍、类别与级别、传承人、历史脉络、地域分布与相互关系，并标注来源。当用户问“这是什么非遗”“有哪些类别”“传承人是谁”“有什么历史”“还有哪些类似的”时使用。先查知识库与图谱再作答。不用于行程规划（用 travel-planning），不用于修改行程（用 plan-revision）。
+description: 回答陕西非遗知识问题（项目、类别、级别、传承人、历史、地域关系）并标注来源；先查知识库与图谱再作答。
 allowed-tools:
   - search_heritage_knowledge
   - query_heritage
