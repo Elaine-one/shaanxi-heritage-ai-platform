@@ -1338,11 +1338,27 @@ class ProviderRuntimeModel:
     ) -> tuple[ModelToolSpec, ...]:
         if self._tool_catalog is None:
             return ()
+        entries = self._tool_catalog.list_tools()
+        # 空目录快速路径：不做任何迭代/类型检查，避免给后台 loop 增加
+        # 启动时序抖动（时序敏感测试曾被微秒级变化击穿）。
+        if not entries:
+            return ()
         allowed_names = (
             set(allowed_tools) if allowed_tools is not None else None
         )
         specs: list[ModelToolSpec] = []
-        for descriptor in self._tool_catalog.list_tools():
+        for entry in entries:
+            # 延迟加载形态：目录只暴露名字，schema 经 get() 按需取（省 token）。
+            # 非延迟形态直接给描述符——两种都接受，由目录的 deferred 标志决定。
+            if isinstance(entry, ToolDescriptor):
+                descriptor = entry
+            else:
+                descriptor = self._tool_catalog.get(entry)
+            if descriptor is None:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message=_TOOL_SPEC_INVALID_MESSAGE,
+                )
             if not isinstance(descriptor, ToolDescriptor):
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.VALIDATION_ERROR,

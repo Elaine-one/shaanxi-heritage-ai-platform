@@ -17,13 +17,35 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 
 from .errors import HarnessRuntimeError
 
-__all__ = ["StaticToolCatalog"]
+__all__ = ["StaticToolCatalog", "ToolCatalog"]
+
+
+class ToolCatalog:
+    """工具目录协议：``list_tools`` 只暴露**名字**，schema 经 ``get`` 按需取。
+
+    延迟加载是上下文成本控制的核心（对齐 Claude Code 的 deferred 工具、
+    deepseek-harness 的 tool_search）：21 个工具的完整 input_schema 每步重发
+    约 5.3k est tokens，而其中多数工具在一次 Run 里根本不会被调用。
+    """
+
+    def list_tools(self) -> Sequence[str]:
+        """本次运行允许暴露的工具名（稳定排序）。"""
+        ...  # pragma: no cover
+
+    def get(self, name: str) -> ToolDescriptor | None:
+        """按名取完整描述符；不存在返回 None（不抛错、不伪造）。"""
+        ...  # pragma: no cover
 
 
 class StaticToolCatalog:
-    """显式静态目录；``list_tools`` 返回构造顺序快照，``get`` 缺失返回 None。"""
+    """显式静态目录；``list_tools`` 返回构造顺序快照，``get`` 缺失返回 None。
 
-    def __init__(self, descriptors: Sequence[ToolDescriptor] = ()) -> None:
+    ``deferred`` 为 True 时 :meth:`list_tools` 只返回名字（不返回描述符），
+    由调用方经 :meth:`get` 按需取 schema——用于工具数量较多时的延迟加载。
+    """
+
+    def __init__(self, descriptors: Sequence[ToolDescriptor] = (), *,
+                 deferred: Sequence[str] = ()) -> None:
         items = tuple(descriptors)
         names = [d.name for d in items]
         if len(set(names)) != len(names):
@@ -33,9 +55,21 @@ class StaticToolCatalog:
             )
         self._descriptors = items
         self._by_name: dict[str, ToolDescriptor] = {d.name: d for d in items}
+        #: 延迟加载的工具名：``list_tools`` 对它们只返回名字，schema 须经
+        #: :meth:`get` 按需取。**未列入的工具始终返回完整描述符**——核心工具
+        #: （提问、读草稿、写草稿、取技能）必须常驻，否则模型连"该调什么"都
+        #: 要额外花一轮去查。
+        #: 用 tuple 而非 set/frozenset：``ToolDescriptor`` 是含 dict 字段的
+        #: frozen dataclass，不可哈希。
+        self._deferred = tuple(deferred)
 
-    def list_tools(self) -> Sequence[ToolDescriptor]:
-        return self._descriptors
+    def list_tools(self) -> Sequence[str] | Sequence[ToolDescriptor]:
+        if not self._deferred:
+            return self._descriptors
+        return tuple(
+            descriptor.name if descriptor.name in self._deferred else descriptor
+            for descriptor in self._descriptors
+        )
 
     def get(self, name: str) -> ToolDescriptor | None:
         return self._by_name.get(name)

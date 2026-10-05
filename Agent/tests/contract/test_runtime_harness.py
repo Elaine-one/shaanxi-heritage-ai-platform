@@ -200,7 +200,13 @@ class TestCancellation:
             handle = await harness.start_run(
                 StartRunCommand(thread_id=tid, user_input="x", actor_user_id="u1"),
             )
-            await asyncio.sleep(0.05)  # 等待后台 loop 到达终态
+            # 轮询等待后台 loop 到达终态（固定 sleep 在负载高时不够用）。
+            for _ in range(100):
+                snap = await harness.get_run(handle.run_id)
+                if snap.status in (RunStatus.COMPLETED, RunStatus.FAILED,
+                                 RunStatus.CANCELLED):
+                    break
+                await asyncio.sleep(0.01)
             return await harness.cancel_run(handle.run_id, "u1")
 
         snap = asyncio.run(_scenario())
@@ -236,8 +242,15 @@ class TestResumeInteraction:
             handle = await harness.start_run(
                 StartRunCommand(thread_id=tid, user_input="规划", actor_user_id="u1"),
             )
-            await asyncio.sleep(0.05)  # 等待后台 loop 进入挂起态
-            return handle, await harness.get_run(handle.run_id)
+            # 轮询等待后台 loop 进入挂起态，而非固定 sleep——后者在负载高时
+            # 不够用（时序竞态，曾被无关改动的微秒级时序变化击穿）。
+            snap = None
+            for _ in range(100):
+                snap = await harness.get_run(handle.run_id)
+                if snap.status is RunStatus.WAITING_FOR_USER:
+                    break
+                await asyncio.sleep(0.01)
+            return handle, snap
 
         handle, snap = asyncio.run(_scenario())
         assert snap.status is RunStatus.WAITING_FOR_USER

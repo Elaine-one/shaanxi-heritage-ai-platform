@@ -18,9 +18,16 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 
-__all__ = ["LOAD_SKILL_TOOL", "build_load_skill_descriptor", "build_load_skill_tool"]
+__all__ = [
+    "LOAD_SKILL_TOOL",
+    "SEARCH_TOOLS_TOOL",
+    "build_load_skill_descriptor",
+    "build_load_skill_tool",
+    "build_search_tools_tool",
+]
 
 LOAD_SKILL_TOOL = "load_skill"
+SEARCH_TOOLS_TOOL = "search_tools"
 
 
 def build_load_skill_descriptor() -> ToolDescriptor:
@@ -75,3 +82,53 @@ def build_load_skill_tool(loader: Any) -> AsyncTool:
         }
 
     return AsyncTool(build_load_skill_descriptor(), load)
+
+
+def build_search_tools_descriptor() -> ToolDescriptor:
+    return ToolDescriptor(
+        name=SEARCH_TOOLS_TOOL,
+        description=(
+            "按关键词搜索可用工具，并返回匹配工具的完整参数说明（名称、用途、"
+            "入参 schema）。当不确定某个工具是否存在、或需要查看某工具的参数时"
+            "使用。本工具只读，不执行任何操作。"
+        ),
+        input_schema={"type": "object", "properties": {
+            "query": {"type": "string", "minLength": 1, "maxLength": 200,
+                      "description": "搜索关键词（工具名或用途描述）"},
+        }, "required": ["query"], "additionalProperties": False},
+        timeout_seconds=10, idempotent=True,
+    )
+
+
+def build_search_tools_tool(catalog: Any) -> AsyncTool:
+    """由组合根注入工具目录；``catalog`` 缺席即能力未装配（fail-closed）。"""
+
+    async def search(*, query: str) -> dict:
+        if catalog is None:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="工具目录未装配",
+                details={"capability": "tool_catalog"},
+            )
+        matches = []
+        for entry in catalog.list_tools():
+            # 延迟加载形态返回名字（str），非延迟形态返回描述符——两者都要能搜，
+            # 否则非延迟目录会静默返回空结果（把描述符当名字去 get 必然取不到）。
+            if isinstance(entry, str):
+                name = entry
+                descriptor = catalog.get(name)
+            else:
+                descriptor = entry
+                name = descriptor.name
+            if descriptor is None:
+                continue
+            haystack = f"{name} {descriptor.description}".lower()
+            if query.lower() in haystack:
+                matches.append({
+                    "name": descriptor.name,
+                    "description": descriptor.description,
+                    "input_schema": dict(descriptor.input_schema),
+                })
+        return {"query": query, "matches": matches}
+
+    return AsyncTool(build_search_tools_descriptor(), search)

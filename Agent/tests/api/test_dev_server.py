@@ -273,9 +273,11 @@ class TestDevHeritageReadToolsWiring:
         try:
             assert isinstance(app, FastAPI)
             assert composition is not None
+            # 延迟加载形态下目录只暴露名字（str），非延迟形态给描述符——
+            # 两种都要能取出名字（见 TestDeferredToolCatalog 的守卫）。
             catalog_names = {
-                descriptor.name
-                for descriptor in captured["tool_catalog"].list_tools()
+                entry.name if hasattr(entry, "name") else entry
+                for entry in captured["tool_catalog"].list_tools()
             }
             assert QUERY_HERITAGE_TOOL_NAME in catalog_names
             assert QUERY_NEARBY_TOOL_NAME in catalog_names
@@ -345,9 +347,11 @@ class TestDevHeritageReadToolsWiring:
             ),
         })
         try:
+            # 延迟加载形态下目录只暴露名字（str），非延迟形态给描述符——
+            # 两种都要能取出名字（见 TestDeferredToolCatalog 的守卫）。
             catalog_names = {
-                descriptor.name
-                for descriptor in captured["tool_catalog"].list_tools()
+                entry.name if hasattr(entry, "name") else entry
+                for entry in captured["tool_catalog"].list_tools()
             }
             executor_names = set(captured["executor"].names())
             assert "refresh_working_itinerary" in catalog_names

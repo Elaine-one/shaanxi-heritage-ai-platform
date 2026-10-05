@@ -99,6 +99,7 @@ from Agent.tools.travel_read_tools import build_travel_read_tools
 from Agent.tools.web_research_tools import build_web_research_tools
 from Agent.tools.skill_tools import (
     build_load_skill_descriptor, build_load_skill_tool,
+    build_search_tools_tool,
 )
 from Agent.tools.working_draft import (
     edit_working_draft_descriptor, build_edit_working_draft_tool,
@@ -316,13 +317,29 @@ def _load_dev_model_and_verify_url(
     # 的描述符目录——真实 canonical 模型经它获得工具 schema；同一目录
     # 也传给组合根（allowed_tools 解析与 executor 授权同源）。fake 工厂
     # 路径（测试）不消费目录，但传入保持装配路径单一。
+    # 延迟加载：低频工具的完整 input_schema 不进每步重发的工具列表，由模型经
+    # search_tools 按需拉取。21 个工具的完整 schema 每步重发约 5.3k est tokens，
+    # 而其中多数工具在一次 Run 里不会被调用（对齐 Claude Code 的 deferred 工具、
+    # deepseek-harness 的 tool_search）。
+    #
+    # 判定口径是**使用频率**，不是"看起来高级"：核心工具（提问、读/写草稿、
+    # 取收藏、开始规划、取技能）必须常驻，否则模型连"该调什么"都要多花一轮。
+    _DEFERRED_TOOLS = frozenset({
+        "query_heritage", "query_nearby", "query_heritage_graph",
+        "search_heritage_knowledge", "lookup_travel_location",
+        "lookup_travel_weather", "lookup_travel_places",
+        "lookup_travel_route", "lookup_travel_transit",
+        "lookup_day_nearby_places", "internet_search", "fetch_webpage",
+        "read_thread_research", "edit_working_draft",
+        "refresh_working_itinerary", "prepare_travel_report",
+    })
     tool_catalog = StaticToolCatalog([
         build_ask_user_descriptor(),
         build_favorites_descriptor(),
         build_start_planning_descriptor(),
         build_update_draft_descriptor(),
         *read_tool_descriptors,
-    ])
+    ], deferred=_DEFERRED_TOOLS)
     # C40：生产模型统一读取 LLM_*；显式测试工厂路径仍优先。
     model = (
         load_model_factory(factory_path)()
@@ -540,6 +557,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
                     build_load_skill_tool(skill_loader),
+                    build_search_tools_tool(tool_catalog),
                     build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
@@ -656,6 +674,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
                     build_load_skill_tool(skill_loader),
+                    build_search_tools_tool(tool_catalog),
                     build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
                     *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)

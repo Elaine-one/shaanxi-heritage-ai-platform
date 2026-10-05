@@ -212,3 +212,84 @@ class TestAuxiliaryStageHonorsStreamingConfig:
 
         monkeypatch.delenv("LLM_STREAMING", raising=False)
         assert _streaming_enabled() is True
+
+
+class TestDeferredToolCatalog:
+    """工具延迟加载：低频工具只暴露名字，核心工具常驻。
+
+    21 个工具的完整 input_schema 每步重发约 5.3k est tokens，而其中多数工具在
+    一次 Run 里不会被调用。延迟加载把这部分成本从"每步固定"变成"按需一次"。
+    """
+
+    def test_core_tools_always_expose_full_schema(self):
+        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.tools.agent_tools import (
+            build_ask_user_descriptor, build_update_draft_descriptor,
+        )
+
+        catalog = StaticToolCatalog(
+            [build_ask_user_descriptor(), build_update_draft_descriptor()],
+            deferred=("update_draft",),
+        )
+        entries = list(catalog.list_tools())
+        # 未列入 deferred 的必须给完整描述符（模型据此知道怎么调）
+        assert any(getattr(e, "name", None) == "ask_user" for e in entries)
+        # 列入 deferred 的只给名字
+        assert "update_draft" in entries
+        assert all(getattr(e, "name", None) != "update_draft" for e in entries)
+
+    def test_deferred_tool_schema_is_still_fetchable(self):
+        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.tools.agent_tools import build_update_draft_descriptor
+
+        catalog = StaticToolCatalog(
+            [build_update_draft_descriptor()], deferred=("update_draft",))
+        descriptor = catalog.get("update_draft")
+        assert descriptor is not None and descriptor.name == "update_draft"
+        assert descriptor.input_schema  # schema 仍可取，只是不常驻
+
+    def test_unknown_tool_returns_none(self):
+        from Agent.runtime.tool_catalog import StaticToolCatalog
+        assert StaticToolCatalog([]).get("no-such-tool") is None
+
+    def test_duplicate_names_rejected(self):
+        import pytest
+        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.tools.agent_tools import build_ask_user_descriptor
+
+        with pytest.raises(Exception, match="重复名称"):
+            StaticToolCatalog([build_ask_user_descriptor(), build_ask_user_descriptor()])
+
+
+class TestSearchToolsTool:
+    """``search_tools``：模型按需拉取工具 schema，只读。"""
+
+    def test_returns_matching_schema(self):
+        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.tools.agent_tools import build_update_draft_descriptor
+        from Agent.tools.skill_tools import build_search_tools_tool
+
+        catalog = StaticToolCatalog([build_update_draft_descriptor()])
+        result = asyncio.run(
+            build_search_tools_tool(catalog).func(query="update_draft"))
+        # 目录本身不是工具：search_tools 接收的是 catalog，不是 descriptor
+        assert result["matches"], "按工具名应命中"
+        assert result["matches"][0]["name"] == "update_draft"
+        assert result["matches"][0]["input_schema"]
+
+    def test_no_match_returns_empty_list(self):
+        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.tools.skill_tools import build_search_tools_tool
+
+        result = asyncio.run(
+            build_search_tools_tool(StaticToolCatalog([])).func(query="不存在的东西"))
+        assert result["matches"] == []
+
+    def test_absent_catalog_fails_closed(self):
+        from Agent.core.contracts import ErrorCode
+        from Agent.runtime import HarnessRuntimeError
+        from Agent.tools.skill_tools import build_search_tools_tool
+
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(build_search_tools_tool(None).func(query="x"))
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
