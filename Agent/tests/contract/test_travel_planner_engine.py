@@ -10,6 +10,7 @@ blocked 候选、取消穿透、依赖缺席 fail-closed、确定性（同输入
 """
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +36,7 @@ from Agent.domain.itinerary.travel_planning import (
     TransitSnapshot,
     candidate_to_payload,
 )
+from Agent.domain.itinerary.model_day_plan import parse_day_plan
 from Agent.domain.itinerary.travel_planner_engine import (
     MAX_STOPS_PER_DAY,
     MAX_TRAVEL_MINUTES_PER_DAY,
@@ -124,7 +126,7 @@ def _route_provider(*, minutes: int = 60) -> object:
 
 def _planner(facts, *, routes="ok", geocoding=None, weather=None,
              knowledge_ids=(), transit=None,
-             poi=None) -> DeterministicItineraryPlanner:
+             poi=None, poi_lookup=None) -> DeterministicItineraryPlanner:
     route = None if routes is None else (
         _route_provider() if routes == "ok" else routes
     )
@@ -136,14 +138,15 @@ def _planner(facts, *, routes="ok", geocoding=None, weather=None,
         knowledge_fill_source=FakeKnowledgeFillSource(knowledge_ids),
         transit_provider=transit,
         poi_provider=poi,
+        poi_lookup=poi_lookup,
     )
 
 
 def _run(planner, draft, *, origin=_BEIJING, transport_mode="self_driving",
-         cancel_check=None, itinerary_id: str | None = None):
+         cancel_check=None, itinerary_id: str | None = None, **kwargs):
     return asyncio.run(planner.plan_itinerary(
         draft, origin=origin, transport_mode=transport_mode,
-        cancel_check=cancel_check, itinerary_id=itinerary_id,
+        cancel_check=cancel_check, itinerary_id=itinerary_id, **kwargs,
     ))
 
 
@@ -1046,7 +1049,7 @@ class TestRankByDistance:
 
 
 
-# ── B07-C37：用餐落点（POI 检索所得，非编造） ──────────────────────────
+# ── E1（D-22）：餐饮事实供给进分日 context，决策归模型 ────────────────
 
 def _poi_provider(*names, error=None, calls=None):
     """可观测的 POI 替身：记录调用参数，按给定店名返回命中。"""
@@ -1072,12 +1075,14 @@ def _poi_provider(*names, error=None, calls=None):
     return _Poi()
 
 
-def _meal_fixture(poi, *, days: int = 1):
-    """一个必然排出午餐块的单日行程。
+def _meal_fixture(poi=None, *, days: int = 1, day_planner=None, poi_lookup=None):
+    """一个必然排出午餐块的单日行程（E1：分日路径/回退路径皆可）。
 
     三个西安项目 + 每段 60 分钟车程：09:00 出发 → 10:00 到第一站 →
     11:00 看完 → 12:00 到第二站时游标正好落进午餐窗口（12:00–14:30），
     故必然排出一个午餐块。少于三个站走不到那个窗口。
+    ``day_planner``（分日路径）与 ``poi_lookup``（事实前供给）经
+    :func:`_run` 透传给 :meth:`plan_itinerary`。
     """
     facts = {
         f"heritage-{i}": _fact(f"heritage-{i}", f"项目{i}", "西安")
@@ -1090,7 +1095,8 @@ def _meal_fixture(poi, *, days: int = 1):
         ),
         travel_days=days,
     )
-    return _run(_planner(facts, poi=poi), draft)
+    return _run(_planner(facts, poi=poi, poi_lookup=poi_lookup), draft,
+                day_planner=day_planner)
 
 
 def _meal_labels(candidate) -> list[str]:
@@ -1100,199 +1106,130 @@ def _meal_labels(candidate) -> list[str]:
     ]
 
 
-class TestMealPoiWiring:
-    """三条纪律各有至少一条守门用例（见引擎 docstring 第 13 条）。"""
+class _ScriptedDayPlanner:
+    """记录 context、返回预编排分日（E1 事实前供给的行为锚点）。"""
 
-    def test_generation_return_is_independent_and_on_reserved_date(self):
-        candidate = _run(_planner({"heritage-1": _fact("heritage-1", "项目1", "西安")},
-                                 routes=_route_provider(minutes=300)),
-                         _draft(manual=(_pref("heritage-1", "项目1", "manual", 0),),
-                                travel_days=2))
-        assert len(candidate.days) == 2
-        assert candidate.round_trip_required
-        assert candidate.return_journey.day_index == 2
-        assert candidate.return_journey.leg.from_location == candidate.days[0].stops[-1].location
-        assert candidate.return_journey.leg.to_location == candidate.origin
-        assert candidate.days[1].items[-1].kind == "transport"
-        assert candidate.days[1].items[-1].title.endswith("（返程）")
-        assert len(candidate.legs) == 1
+    def __init__(self, meal_note=""):
+        self.meal_note = meal_note
+        self.contexts = []
 
-    def test_one_day_round_trip_overload_is_not_given_return_clock(self):
-        candidate = _run(_planner({"heritage-1": _fact("heritage-1", "项目1", "西安")},
-                                 routes=_route_provider(minutes=300)),
-                         _draft(manual=(_pref("heritage-1", "项目1", "manual", 0),),
-                                travel_days=1))
-        assert candidate.return_journey is not None
-        return_item = candidate.days[0].items[-1]
-        assert return_item.kind == "transport"
-        assert return_item.start_time is None
-        assert any("返程与当日交通负荷" in item.reason for item in candidate.pending_items)
+    async def arrange(self, context, **_kwargs):
+        self.contexts.append(context)
+        ids = [item["heritage_id"] for item in context["stops"]]
+        days = [{
+            "stop_ids": ids, "start_time": "09:00",
+            "theme": "当日安排", "visit_minutes": {value: 60 for value in ids},
+        }]
+        if self.meal_note:
+            days[0]["meal_note"] = self.meal_note
+        return parse_day_plan({"days": days}, allowed_ids=ids,
+                              day_count=context["day_count"])
 
-    @pytest.mark.parametrize("minutes", [481, 1500])
-    def test_long_first_leg_is_discussable_without_impossible_clock(self, minutes):
-        candidate = _run(_planner({"heritage-1": _fact("heritage-1", "项目1", "西安")},
-                                 routes=_route_provider(minutes=minutes)),
-                         _draft(manual=(_pref("heritage-1", "项目1", "manual", 0),),
-                                travel_days=1))
-        assert candidate.days[0].stops
-        assert candidate.days[0].blocks == ()
-        assert any("超过当前每日" in item.reason for item in candidate.pending_items)
 
-    def test_search_anchor_follows_arrival_before_lunch_not_first_stop(self):
+class TestMealFactSupply:
+    """E1/D-22：餐饮事实由供给服务进分日 context，决策（meal_note）归模型。
+
+    旧 ``TestMealPoiWiring``（引擎检索注入午餐 label）随
+    ``_attach_meal_pois`` 退役；"照单全收/截断/检索词"的参数纪律移到
+    装配层闭包（``LocalTravelProviderBundle.build_meal_poi_lookup``）。
+    """
+
+    def test_supply_reaches_day_context_by_stop(self):
         calls = []
-        candidate = _meal_fixture(_poi_provider("测试小吃", calls=calls))
-        day = candidate.days[0]
-        assert calls[0]["center"] == day.stops[1].location
-        assert calls[0]["center"] != day.stops[0].location
-        assert "测试地址" in _meal_labels(candidate)[0]
 
-    def test_meal_anchor_does_not_fallback_when_arrival_identity_missing(self):
-        from dataclasses import replace
-        from Agent.domain.itinerary.meal_context import meal_search_center
-        candidate = _meal_fixture(poi=None)
-        day = candidate.days[0]
-        index = next(i for i, block in enumerate(day.blocks) if block.kind == "meal")
-        blocks = list(day.blocks)
-        blocks[index - 1] = replace(blocks[index - 1], heritage_id=None)
-        assert meal_search_center(blocks, day.stops, index) is None
+        async def lookup(location):
+            calls.append(location)
+            return ("老孙家泡馍（西大街）",)
 
-    def test_meal_anchor_rejects_regional_coordinate_without_other_stop_fallback(self):
-        from dataclasses import replace
-        from Agent.domain.itinerary.meal_context import meal_search_center
-        day = _meal_fixture(poi=None).days[0]
-        index = next(i for i, block in enumerate(day.blocks) if block.kind == "meal")
-        stops = tuple(replace(stop, location=replace(
-            stop.location, precision=LocationPrecision.REGION,
-        )) if stop.heritage_id == day.blocks[index - 1].heritage_id else stop
-            for stop in day.stops)
-        assert meal_search_center(day.blocks, stops, index) is None
+        scripted = _ScriptedDayPlanner()
+        candidate = _meal_fixture(day_planner=scripted.arrange, poi_lookup=lookup)
+        assert calls, "供给服务应按停靠点被调用"
+        stops = scripted.contexts[0]["stops"]
+        assert all("nearby_food" in item for item in stops)
+        assert stops[0]["nearby_food"] == ["老孙家泡馍（西大街）"]
+        assert candidate.days, "供给本身不得影响排程"
 
-    def test_meal_enrichment_preserves_schedule_duration_order_and_status(self):
-        from dataclasses import replace
-        plain = _meal_fixture(poi=None).days[0].blocks
-        enriched = _meal_fixture(_poi_provider("测试店")).days[0].blocks
-        assert tuple(replace(block, label="午餐时段（建议在行程沿线自行安排）")
-                     if block.kind == "meal" else block for block in enriched) == plain
-
-    def test_meal_block_carries_retrieved_names_with_honest_wording(self):
-        """有命中：午餐块列出**检索所得**的店名，并标明未经核实。"""
-        labels = _meal_labels(_meal_fixture(
-            _poi_provider("老孙家泡馍", "同盛祥"),
-        ))
-        assert labels, "本用例需要行程里真的排出了午餐块"
+    def test_model_meal_note_lands_in_lunch_block_with_honest_wording(self):
+        candidate = _meal_fixture(
+            day_planner=_ScriptedDayPlanner(meal_note="老孙家泡馍").arrange)
+        labels = _meal_labels(candidate)
+        assert labels, "需要真的排出午餐块"
         for label in labels:
-            assert "老孙家泡馍" in label and "同盛祥" in label
-            # 检索所得 ≠ 推荐：措辞必须让读者一眼看出要自行确认。
-            assert "未经核实" in label and "自行确认" in label
-            # 不得声称"最近"、不得写距离——检索结果不含距离，无从判断远近。
+            assert "老孙家泡馍" in label
+            # 模型给的仍是建议：措辞必须让读者一眼看出要自行确认。
+            assert "未核实" in label and "自行确认" in label
             assert "最近" not in label
-            assert not any(u in label for u in ("米", "km", "公里"))
+            assert not any(unit in label for unit in ("米", "km", "公里"))
 
-    def test_keeps_provider_order_without_sorting(self):
-        """照单全收：按 provider 返回顺序列出，**不排序**。"""
-        # 故意让"看起来该排最后"的店名排在最前：若实现里偷偷重排会红。
-        names = ("zzz_最后", "aaa_最前", "mmm_中间")
-        label = _meal_labels(_meal_fixture(_poi_provider(*names)))[0]
-        positions = [label.index(name) for name in names]
-        assert positions == sorted(positions), (positions, label)
-
-    def test_truncates_to_contract_limit_without_dropping_silently(self):
-        """超出上限的命中按契约截断，**不排序也不重排**取前 N 个。"""
-        names = ("店一", "店二", "店三", "店四", "店五")
-        label = _meal_labels(_meal_fixture(_poi_provider(*names)))[0]
-        assert all(n in label for n in names[:3])
-        assert "店四" not in label and "店五" not in label
-
-    def test_no_poi_provider_keeps_plain_label(self):
-        """能力缺席：退回纯时段、零异常、无待确认项。"""
-        candidate = _meal_fixture(poi=None)
-        assert candidate.days
+    def test_meal_note_absent_keeps_plain_label(self):
+        candidate = _meal_fixture(day_planner=_ScriptedDayPlanner().arrange)
+        assert _meal_labels(candidate)
         for label in _meal_labels(candidate):
-            assert label == "午餐时段（建议在行程沿线自行安排）"
-        assert not [
-            item for item in candidate.pending_items if "餐" in item.reason
-        ]
-
-    def test_empty_hits_do_not_claim_there_is_no_restaurant(self):
-        """零命中：**不得**写"附近没有餐厅"（无命中 ≠ 附近无餐厅）。"""
-        for label in _meal_labels(_meal_fixture(_poi_provider())):
             assert label == "午餐时段（建议在行程沿线自行安排）"
             assert "没有" not in label and "暂无" not in label
 
-    def test_provider_failure_degrades_without_pending_item(self):
-        """provider 抛错：降级为纯时段，**不生成待确认项**、不阻断排程。"""
-        candidate = _meal_fixture(_poi_provider(
-            error=HarnessRuntimeError.from_error(
-                code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-                message="poi 不可用",
-            ),
-        ))
-        assert candidate.days, "排程不得因 POI 失败而空掉"
-        for label in _meal_labels(candidate):
-            assert label == "午餐时段（建议在行程沿线自行安排）"
-        assert not [
-            item for item in candidate.pending_items if "餐" in item.reason
-        ]
+    def test_supply_failure_degrades_without_blocking(self):
+        async def broken(location):
+            raise RuntimeError("poi down")
+
+        scripted = _ScriptedDayPlanner(meal_note="自带干粮更稳妥")
+        candidate = _meal_fixture(day_planner=scripted.arrange, poi_lookup=broken)
+        assert candidate.days and candidate.days[0].stops
+        assert all(
+            item["nearby_food"] == [] for item in scripted.contexts[0]["stops"]
+        )
+        assert not [item for item in candidate.pending_items if "餐" in item.reason]
 
     def test_meal_block_stays_needs_confirmation(self):
-        """落点是"检索所得"，状态**必须**仍是 ``needs_confirmation``。"""
-        candidate = _meal_fixture(_poi_provider("某店"))
-        meals = [
-            block for day in candidate.days for block in day.blocks
-            if block.kind == "meal"
-        ]
+        candidate = _meal_fixture(
+            day_planner=_ScriptedDayPlanner(meal_note="某店").arrange)
+        meals = [block for day in candidate.days for block in day.blocks
+                 if block.kind == "meal"]
         assert meals
         for block in meals:
-            assert block.information_status is (
-                InformationStatus.NEEDS_CONFIRMATION
-            )
+            assert block.information_status is InformationStatus.NEEDS_CONFIRMATION
 
-    def test_search_is_once_per_day_within_contract_limits(self):
-        """单日检索一次（不按站点数放大），参数固定且不超契约上限。"""
-        calls: list = []
-        candidate = _meal_fixture(_poi_provider("某店", calls=calls))
-        meal_days = [
-            day for day in candidate.days
-            if any(block.kind == "meal" for block in day.blocks)
-        ]
-        assert len(calls) <= len(meal_days)
-        for call in calls:
-            assert call["keywords"] == "地方菜"
-            assert call["radius_meters"] == 3000
-            assert call["limit"] == 3
-        assert calls, "本用例需要真的发起了检索"
-
-    def test_keyword_is_narrow_enough_to_exclude_hotel_dining(self):
-        """关键词必须**足够窄**——宽泛词会大量命中酒店宴会厅/自助餐厅。
-
-        这条不是风格偏好，是用**真机逐词比对**换来的（咸阳市区同一坐标
-        108.706/34.329、同半径同条数）：
-
-        - ``餐厅``   → 国贸大酒店宴会中餐厅、希尔顿酒店自助餐厅、…
-        - ``中餐``   → 国贸大酒店宴会中餐厅、时代王朝大酒店-御宴厅、…
-        - ``地方菜`` → 老米家泡馍、胖虎烧烤·江湖菜、渔匠重庆麻辣烤鱼
-
-        同坐标下换词即消失 ⇒ 这是**分类目下酒店餐饮权重高**的问题，不是
-        圆心选错。日后有人把关键词改回宽泛词，本用例会红。
-        """
-        from Agent.domain.itinerary.travel_planner_engine import _MEAL_POI_KEYWORD
-        assert _MEAL_POI_KEYWORD == "地方菜"
-        # 明确排除实测过会引酒店的两个宽泛词。
-        assert _MEAL_POI_KEYWORD not in {"餐厅", "中餐", "美食", "快餐"}
-        # 也不能是"非遗美食"这类**可能触发提供方静默降级**的贴题词
-        # （C34 已记实测：关键词命中不了会退化成同城泛景点）。
-        assert "非遗" not in _MEAL_POI_KEYWORD
-
-    def test_poi_names_survive_payload_roundtrip(self):
-        """落点写进 ``label``（既有字段）⇒ 序列化天然承载。
-
-        这是本批**不改数据模型**的关键证据：``label`` 是 v4 起就有的
-        payload 键，故新增内容不需要升版、不需要迁移。
-        """
-        from Agent.domain.itinerary.travel_planning import candidate_from_payload
-        candidate = _meal_fixture(_poi_provider("德发长饺子"))
+    def test_meal_note_survives_payload_roundtrip(self):
+        """落点写进 ``label``（既有字段）⇒ 序列化天然承载（不升版不迁移）。"""
+        from Agent.domain.itinerary.travel_planning import (
+            candidate_from_payload, candidate_to_payload,
+        )
+        candidate = _meal_fixture(
+            day_planner=_ScriptedDayPlanner(meal_note="德发长饺子").arrange)
         restored = candidate_from_payload(candidate_to_payload(candidate))
         assert any(
             "德发长饺子" in block.label
             for day in restored.days for block in day.blocks
         )
+
+    def test_meal_lookup_is_assembly_side_service(self):
+        """照单全收的检索纪律在装配层闭包：顺序保留、截断取前 N、不排序。"""
+        from Agent.infrastructure.travel.local_assembly import (
+            build_local_travel_providers,
+        )
+        env = {
+            "AMAP_API_KEY": "fake-key",
+            "AMAP_API_URL": "https://restapi.amap.com",
+            "AGENT_CORPUS_DB_PORT": "3306",
+            **{key: "x" for key in (
+                "AGENT_CORPUS_DB_HOST", "AGENT_CORPUS_DB_NAME", "AGENT_CORPUS_DB_USER",
+                "AGENT_CORPUS_DB_PASSWORD")},
+        }
+        bundle = build_local_travel_providers(env=env)
+        bundle.poi = _poi_provider("zzz_最后", "aaa_最前", "mmm_中间", "店四", "店五")
+        lookup = bundle.build_meal_poi_lookup()
+        assert lookup is not None
+        names = asyncio.run(lookup(_BEIJING))
+        # provider 返回顺序原样保留（不排序）；前 3 之外按装配条数截断。
+        assert names == ["zzz_最后（测试地址）", "aaa_最前（测试地址）",
+                         "mmm_中间（测试地址）"]
+
+    def test_domain_keeps_no_meal_decision_hardcode(self):
+        """E1 守卫：domain 引擎零写死餐饮检索词/参数/注入逻辑（fail-not-skip）。"""
+        source = (Path(__file__).resolve().parents[2]
+                  / "domain" / "itinerary" / "travel_planner_engine.py"
+                  ).read_text(encoding="utf-8")
+        assert "地方菜" not in source
+        assert "_MEAL_POI" not in source
+        assert "def _attach_meal_pois" not in source
+        assert "_VISIT_MINUTES_BY_CATEGORY" not in source

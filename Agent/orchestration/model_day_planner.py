@@ -10,8 +10,9 @@ from Agent.runtime import HarnessRuntimeError
 # 输出契约（与解析器 parse_day_plan 成对，不放进可复用的工作流知识里）
 _OUTPUT_CONTRACT = """只输出 JSON：{"days":[{"stop_ids":["给定ID"],"start_time":"09:00",
 "theme":"当天主线和可选建议（未核实建议须条件表达）",
-"visit_minutes":{"给定ID":75}}]}。
-days 长度为总天数，按日期顺序；没有主项目的日 stop_ids=[]、visit_minutes={}，
+"visit_minutes":{"给定ID":75},
+"meal_note":"当日餐饮安排或建议（可选；可引用 stops 中 nearby_food 的真实店名，未核实建议须条件表达）"}]}。
+days 长度为总天数，按日期顺序；没有主项目的日 stop_ids=[]、visit_minutes={}、meal_note 可省略，
 theme 仍须说明当天安排或可选建议。不要输出 Markdown 或其他字段。"""
 
 

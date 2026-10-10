@@ -15,6 +15,7 @@ class ModelDay:
     start_minutes: int
     theme: str
     visit_minutes: dict[str, int]
+    meal_note: str = ""
 
 
 def parse_day_plan(payload, *, allowed_ids, day_count) -> tuple[ModelDay, ...]:
@@ -26,8 +27,10 @@ def parse_day_plan(payload, *, allowed_ids, day_count) -> tuple[ModelDay, ...]:
         raise ValueError("days 长度必须与包含往返的总天数一致")
     result, seen = [], []
     for day in days:
-        if not isinstance(day, dict) or set(day) != {"stop_ids", "start_time", "theme", "visit_minutes"}:
-            raise ValueError("每日须含 stop_ids/start_time/theme/visit_minutes")
+        # meal_note（E1）是唯一可选键：当日餐饮安排/建议，只能来自模型对
+        # nearby_food 事实的选择或条件化建议——呈现层按"未核实"标注。
+        if not isinstance(day, dict) or set(day) - {"meal_note"} != {"stop_ids", "start_time", "theme", "visit_minutes"}:
+            raise ValueError("每日须含 stop_ids/start_time/theme/visit_minutes（meal_note 可选）")
         ids, start, theme, visits = (day[key] for key in
                                      ("stop_ids", "start_time", "theme", "visit_minutes"))
         if not isinstance(ids, list) or any(not isinstance(value, str) for value in ids):
@@ -41,8 +44,12 @@ def parse_day_plan(payload, *, allowed_ids, day_count) -> tuple[ModelDay, ...]:
         if any(isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 1440
                for value in visits.values()):
             raise ValueError("体验时长须为当日有效的正整数分钟")
+        meal_note = day.get("meal_note", "")
+        if not isinstance(meal_note, str) or len(meal_note) > 200:
+            raise ValueError("meal_note 须为不超过 200 字的字符串")
         hour, minute = map(int, start.split(":"))
-        result.append(ModelDay(tuple(ids), hour * 60 + minute, theme.strip(), dict(visits)))
+        result.append(ModelDay(tuple(ids), hour * 60 + minute, theme.strip(), dict(visits),
+                               meal_note.strip()))
         seen.extend(ids)
     if len(seen) != len(set(seen)) or set(seen) != set(allowed_ids):
         raise ValueError("须保留给定项目各一次，不得伪造、重复或静默遗漏")
@@ -51,12 +58,30 @@ def parse_day_plan(payload, *, allowed_ids, day_count) -> tuple[ModelDay, ...]:
 
 async def arrange_model_days(callback, *, draft, origin, ordered, legs, facts,
                              day_count, mode, routes, build_legs, visit_minutes,
-                             cancel_check, initial_pending=()):
-    """模型编排 → 实际测距 → 一次反馈修订；不退回配额或前缀截断。"""
+                             cancel_check, initial_pending=(), poi_lookup=None):
+    """模型编排 → 实际测距 → 一次反馈修订；不退回配额或前缀截断。
+
+    ``poi_lookup``（E1 事实前供给）：async callable ``(LocationRef) ->
+    序列[str]``——按停靠点检索周边餐饮候选的**服务**；检索失败降级为空
+    列表（与 C37 同纪律：不阻塞、不生成待确认项）。用不用候选、当天
+    午餐怎么安排是模型的决策（``meal_note``），产出呈现层标"未核实"。
+    """
     lookup = {item.stop.heritage_id: item for item in ordered}
     return_leg = await query_return_leg(routes, ordered[-1].stop.location, origin, mode, cancel_check)
     feedback = []
     pending = list(initial_pending)
+    nearby_food: dict[str, list] = {}
+    if poi_lookup is not None:
+        for item in ordered:
+            if cancel_check:
+                cancel_check()
+            try:
+                nearby_food[item.stop.heritage_id] = [
+                    str(name) for name in await poi_lookup(item.stop.location) if str(name).strip()
+                ]
+            except Exception:
+                # 事实供给失败降级为空：分日本身不依赖餐饮候选（不阻塞）。
+                nearby_food[item.stop.heritage_id] = []
     for attempt in range(2):
         if cancel_check:
             cancel_check()
@@ -67,7 +92,8 @@ async def arrange_model_days(callback, *, draft, origin, ordered, legs, facts,
             "stops": [{"heritage_id": item.stop.heritage_id,
                        "name": item.stop.location.name, "region": item.stop.location.admin_region,
                        "longitude": item.stop.location.longitude, "latitude": item.stop.location.latitude,
-                       "reference_visit_minutes": visit_minutes(facts.get(item.stop.heritage_id))}
+                       "reference_visit_minutes": visit_minutes(facts.get(item.stop.heritage_id)),
+                       "nearby_food": nearby_food.get(item.stop.heritage_id, [])}
                       for item in ordered],
             "route_reference": [{"from": leg.from_location.name, "to": leg.to_location.name,
                                  "distance_km": leg.distance_km, "duration_minutes": leg.duration_minutes}
@@ -81,7 +107,9 @@ async def arrange_model_days(callback, *, draft, origin, ordered, legs, facts,
         model_days = parse_day_plan({"days": [
             {"stop_ids": list(day.stop_ids),
              "start_time": f"{day.start_minutes // 60:02d}:{day.start_minutes % 60:02d}",
-             "theme": day.theme, "visit_minutes": day.visit_minutes} for day in model_days
+             "theme": day.theme, "visit_minutes": day.visit_minutes,
+             **({"meal_note": day.meal_note} if day.meal_note else {})}
+            for day in model_days
         ]}, allowed_ids=lookup, day_count=day_count)
         daily = [[lookup[value].stop for value in day.stop_ids] for day in model_days]
         new_order = [lookup[value] for day in model_days for value in day.stop_ids]

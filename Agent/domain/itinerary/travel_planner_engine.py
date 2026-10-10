@@ -45,20 +45,21 @@ B07-C20 增补（让候选「像一份行程」）：
 **不得编造的红线不变**：开放时间、门票、展演场次、预约要求、住宿
 在事实源中不存在，一律不进候选与报告（以固定文案的待确认项如实呈现）。
 
-B07-C37 增补（用餐落点：把"编造"换成"检索"）：
+E1 修订（D-22 引擎职责退位；取代 B07-C37 第 13 条的引擎侧检索注入）：
 
-13. **用餐落点**：``PoiSearchProvider`` 可用时，在**当日排程经过的地点**
-    附近按固定半径检索餐饮 POI，把命中的**店名**写进午餐时段块的
-    ``label``，让模型与用户拿到的是**检索到的真实店名**而不是凭记忆编的
-    名字。三条纪律（缺一条即越线）：
-    - **照单全收**：检索结果不含距离（见 C34 契约），故**不排序、不声称
-      "最近"、不写距离**——只按提供方返回顺序取前 N 个并如实列出；
-    - **无命中即保持原样**：不写"附近没有餐厅"（无命中 ≠ 附近无餐厅）；
-      POI 能力缺席或失败同样退回原占位文案，**不生成待确认项**（餐饮食宿
-      本就在红线之外，它只是"锦上添花"，不是缺口）；
-    - 仍然标 ``needs_confirmation`` 且措辞带"检索所得、请自行确认"——
-      **检索得到 ≠ 推荐**，与 ``narration.unverified`` 的语义一致。
-    住宿**仍然不做**：本项只覆盖当日可达的用餐落点，不给"住哪"任何建议。
+13. **用餐落点归模型**：引擎不再检索 POI、不再写死关键词/半径/数量/
+    时段决策（``_attach_meal_pois`` 与类别时长表已退役）。分日路径的
+    餐饮事实由**装配层构造的检索服务**（``poi_lookup``——查询词/半径/
+    条数是装配决策）按停靠点供给进分日 context（``nearby_food``），
+    模型决定用不用与怎么安排（``meal_note``），经午餐块 label 承载并
+    标"未核实，请自行确认"——**检索得到 ≠ 推荐**，与
+    ``narration.unverified`` 的语义一致。继承 C37 的两条纪律：
+    - **照单全收**：检索结果不含距离（C34 契约），供给侧**不排序、
+      不声称"最近"、不写距离**；
+    - **无命中/缺席/失败即纯时段占位**：不写"附近没有餐厅"（无命中
+      ≠ 附近无餐厅），不生成待确认项（餐饮食宿在"不进候选"红线之外，
+      锦上添花而非结构缺口）。
+    住宿**仍然不做**：不给"住哪"任何建议。
 
 B07-C33 增补（查询面复用同一份距离口径）：
 
@@ -74,10 +75,8 @@ B07-C33 增补（查询面复用同一份距离口径）：
 
 from __future__ import annotations
 
-import dataclasses
 import math
 import uuid
-from Agent.domain.itinerary.meal_context import meal_search_center
 from Agent.domain.itinerary.day_allocation import DayAllocationPolicy, allocate_by_workload
 from Agent.domain.itinerary.return_planning import query_return_leg, needs_return_day
 from Agent.domain.itinerary.return_planning import attach_supported_return
@@ -146,63 +145,22 @@ MAX_STOPS_PER_DAY = 4
 DAY_START_TIME = "09:00"
 _DAY_START_MINUTES = 9 * 60
 
-#: 午餐时段（计划性时段）。B07-C37 起：店名**不再由平台编造**，而是由
-#: ``PoiSearchProvider`` 检索当日途经地点附近的真实 POI 填入；能力缺席时
-#: 退回纯时段（见模块 docstring 第 13 条的三条纪律）。
+#: 午餐时段（计划性时段）。E1（D-22）起：午餐**内容**不由此处产出——
+#: 引擎不再检索 POI、不再写死关键词/半径/数量（那些是装配层的服务参数）；
+#: 模型分日输出 ``meal_note`` 时经时间轴承载（仍标"未核实"），缺席回退
+#: 纯时段占位（不声称附近有或没有餐厅）。
 _LUNCH_START_MINUTES = 12 * 60
 _LUNCH_MINUTES = 60
 
-#: 用餐 POI 检索参数（B07-C37；确定性常数，不做环境变量配置）。
-#: 半径与条数取 ``PoiSearchProvider`` 契约的默认值；条数同时受"照单全收"
-#: 约束——超出这个数的其余命中一律丢弃，**不排序**（检索结果无距离）。
-_MEAL_POI_RADIUS_METERS = 3000
-_MEAL_POI_LIMIT = 3
-#: 检索关键词（契约上限 32 字符；留空会退化成泛景点，故必须给）。
-#:
-#: 选 ``地方菜`` 是**真机实测逐词比对后**的结论（咸阳市区同一坐标
-#: 108.706/34.329、同半径同条数）：
-#:
-#: ============== ====================================================
-#: 关键词         命中质量
-#: ============== ====================================================
-#: ``餐厅``       国贸大酒店宴会中餐厅、希尔顿酒店自助餐厅、…
-#: ``中餐``       国贸大酒店宴会中餐厅、时代王朝大酒店-御宴厅、…
-#: ``地方菜``     老米家泡馍、胖虎烧烤·江湖菜、渔匠重庆麻辣烤鱼
-#: ``非遗美食``   命中带"非遗"标记的门店，但**可能静默降级**
-#: ============== ====================================================
-#:
-#: 两个要点：
-#:
-#: 1. ``餐厅``/``中餐`` 这类**宽泛词**在市中心商圈会大量命中**酒店宴会厅与
-#:    自助餐厅**——对游客没有参考价值。这不是坐标问题（同一坐标下换词即
-#:    消失），是分类目下酒店餐饮权重高。
-#: 2. ``非遗美食`` 命中最贴题，但**不采用**：``search_keyword`` 命中不了时
-#:    高德会**静默退化成同城泛景点**（C34 契约已记实测），一个"贴题但可能
-#:    悄悄变成景点列表"的关键词，风险高于收益。
-#:
-#: 残余风险如实交代：``地方菜`` 在某些以酒店为主的商圈仍可能混进酒店餐饮，
-#: 本引擎**不做二次过滤**（见 :meth:`_attach_meal_pois` 的照单全收纪律），
-#: 命中内容一律标"未经核实"。
-_MEAL_POI_KEYWORD = "地方菜"
-
-#: 午餐块的两种 ``label``（B07-C37）。能力缺席用前者（**不声称**附近有或
-#: 没有餐厅）；检索有命中用后者，明说"检索所得、请自行确认"——检索得到
-#: 不等于推荐，与 ``narration.unverified`` 的语义口径一致。
+#: 午餐块的两种 ``label``。占位（**不声称**附近有或没有餐厅）与模型
+#: 当日安排版——措辞带"未核实，请自行确认"，与 ``narration.unverified``
+#: 的语义口径一致（模型给的仍是建议，不是核实过的营业事实）。
 _MEAL_LABEL_PLAIN = "午餐时段（建议在行程沿线自行安排）"
-_MEAL_LABEL_TEMPLATE = "午餐时段 · 附近检索所得（未经核实，请自行确认）：{}"
+_MEAL_LABEL_FROM_MODEL = "午餐时段 · 当日安排（未核实，请自行确认）：{}"
 
-#: 平台建议停留时长（按项目类别推导的**排程参考值**，非现场事实）。
-#: 未命中类别即 ``_DEFAULT_VISIT_MINUTES``。
-_VISIT_MINUTES_BY_CATEGORY = {
-    "传统技艺": 90,
-    "传统美术": 75,
-    "传统戏剧": 75,
-    "传统音乐": 60,
-    "传统舞蹈": 60,
-    "曲艺": 60,
-    "民俗": 60,
-    "民间文学": 45,
-}
+#: 平台建议停留时长的**默认参考值**。E1（D-22）起不再按类别维护时长表
+#: （那是替模型做排程决策）：分日路径的参考值恒为默认，实际时长由模型
+#: 决定（``visit_minutes``）；回退路径同样使用默认值。
 _DEFAULT_VISIT_MINUTES = 60
 
 
@@ -365,7 +323,13 @@ class DeterministicItineraryPlanner:
         knowledge_fill_source: KnowledgeFillSource | None = None,
         heritage_profile_reader: HeritageProfileReader | None = None,
         poi_provider=None,
+        poi_lookup=None,
     ) -> None:
+        # poi_lookup（E1 事实前供给）：装配层构造的餐饮候选检索闭包；
+        # 仅被模型分日路径消费（进 context 的 nearby_food），None = 无供给。
+        # 走构造期注入（与 route/weather 同模式），不经 ItineraryPlanner
+        # 协议——协议签名不变，测试替身零改动。
+        self._poi_lookup = poi_lookup
         self._reader = heritage_location_reader
         self._routes = route_provider
         self._weather = weather_provider
@@ -397,6 +361,9 @@ class DeterministicItineraryPlanner:
         层级与行程省份判定为「陕西省西安市」）——写入假设说明，让判定
         依据可见可复核，而不是静默替用户决定。
         ``transport_mode="undecided"`` 按自驾估算并在假设中显式声明。
+        餐饮事实前供给（``poi_lookup``）走**构造期注入**（与
+        route/weather provider 同模式，见 ``__init__``），不经本方法
+        传参——``ItineraryPlanner`` 协议签名保持不变，测试替身零改动。
         """
         validate_transport_mode(transport_mode)
         if cancel_check:
@@ -520,7 +487,7 @@ class DeterministicItineraryPlanner:
                 facts=facts, day_count=travel_days, mode=estimate_mode,
                 routes=self._routes, build_legs=self._build_legs,
                 visit_minutes=self._visit_minutes, cancel_check=cancel_check,
-                initial_pending=route_pending,
+                initial_pending=route_pending, poi_lookup=self._poi_lookup,
             )
             # 初始路线只是输入参考；最终路线的状态才是持久化事实。
             pending = [item for item in pending if item not in route_pending]
@@ -563,23 +530,10 @@ class DeterministicItineraryPlanner:
         # 天气在返程落点确定后查询，覆盖留白日和返程日。
 
         # 7.5) 单日时间轴与当日主题（排程参考；非现场事实，见模块头注）。
+        # E1（D-22）起：午餐内容不再由引擎检索注入——模型分日的
+        # ``meal_note``（基于分日 context 里的 nearby_food 事实供给）经
+        # ``_build_schedules`` 进午餐块；回退路径为纯时段占位。
         schedules = self._build_schedules(daily, legs, facts, model_days=model_days)
-
-        # 7.6) 用餐落点（B07-C37）：把午餐块补上**检索所得**的真实店名。
-        # 单独一轮，因为排程是同步的而 POI 检索是异步的；能力缺席/失败/
-        # 无命中一律保持纯时段（不生成待确认项，见模块 docstring 第 13 条）。
-        #
-        # **刻意保持逐日串行**：各日之间本无依赖，用 `asyncio.gather` 并发
-        # 可把 N 次 MCP 往返压成一次——但那要在领域层引入 `asyncio` 顶层
-        # import，而领域层的 import 白名单
-        # （`test_domain_imports_within_allowlist`）是刻意收紧到 12 个模块
-        # 的架构边界，不该为了本项的性能优化去放宽它。串行的代价是 N 天
-        # 行程叠加 N 次往返（典型 2–5 天，可接受）。若日后确需并发，应作为
-        # 独立批次评估白名单调整，而不是在这里顺手改。
-        schedules = [
-            (theme, await self._attach_meal_pois(blocks, stops, cancel_check))
-            for (theme, blocks), (stops, _plan_date) in zip(schedules, daily)
-        ]
 
         days = tuple(
             ItineraryDay(
@@ -1026,11 +980,12 @@ class DeterministicItineraryPlanner:
 
     @staticmethod
     def _visit_minutes(fact) -> int:
-        """平台建议停留时长（按类别推导；未命中类别即默认值）。"""
-        category = getattr(fact, "category", "") or ""
-        for key, minutes in _VISIT_MINUTES_BY_CATEGORY.items():
-            if category.startswith(key):
-                return minutes
+        """分日参考时长（E1 起恒为默认值；实际时长由模型决定）。
+
+        曾经的"按类别推导建议时长"表已删（D-22 引擎职责退位）：那是替
+        模型做排程决策。参考值保留通道（``reference_visit_minutes`` 进
+        分日 context）供模型对照，模型输出自己的 ``visit_minutes``。
+        """
         return _DEFAULT_VISIT_MINUTES
 
     @staticmethod
@@ -1038,75 +993,16 @@ class DeterministicItineraryPlanner:
         """游标落在午餐窗口内即安排（不早于 12:00、不晚于 14:30）。"""
         return _LUNCH_START_MINUTES <= cursor <= _LUNCH_START_MINUTES + 150
 
-    async def _attach_meal_pois(
-        self, blocks: tuple[ItineraryTimeBlock, ...], stops, cancel_check,
-    ) -> tuple[ItineraryTimeBlock, ...]:
-        """给当日午餐块补上**检索所得**的店名（B07-C37）。
-
-        返回值只是替换了午餐块的 ``label``，其余块**原样返回**（不重建、
-        不改顺序、不改时长与状态）——排程结果不该被这一轮检索扰动。
-
-        失败语义（全部退回纯时段，**不抛、不生成待确认项**）：
-
-        - POI 能力未装配（``self._poi is None``）→ 直接返回，零调用；
-        - 当日无午餐块 / 当日无可用坐标的站点 → 直接返回；
-        - provider 抛错（含能力不可用）→ 捕获后返回原块；
-        - 检索有请求但零命中 → 返回原块，**不写"附近没有餐厅"**
-          （无命中 ≠ 附近无餐厅，见模块 docstring 第 13 条）。
-
-        **照单全收**：命中按 provider 返回顺序取前 ``_MEAL_POI_LIMIT`` 个
-        店名，**不排序、不声称最近、不写距离**（C34 契约：检索结果不含
-        距离与坐标）。
-        """
-        if self._poi is None or not blocks:
-            return blocks
-        meal_indexes = [
-            index for index, block in enumerate(blocks)
-            if block.kind == "meal" and block.label == _MEAL_LABEL_PLAIN
-        ]
-        if not meal_indexes:
-            return blocks
-        # 根据计划到达点查询，不是实时定位；无明确锚点不换到另一站查询。
-        centre = meal_search_center(blocks, stops, meal_indexes[0])
-        if centre is None:
-            return blocks
-        if cancel_check is not None:
-            cancel_check()
-        try:
-            result = await self._poi.search_around(
-                centre,
-                keywords=_MEAL_POI_KEYWORD,
-                radius_meters=_MEAL_POI_RADIUS_METERS,
-                limit=_MEAL_POI_LIMIT,
-            )
-        except Exception:
-            # 能力失败不阻塞排程（与路线/天气同一纪律），也不留待确认项。
-            return blocks
-        names = tuple(
-            hit.name.strip() + ("（" + hit.address.strip() + "）" if hit.address.strip() else "")
-            for hit in result.hits[:_MEAL_POI_LIMIT]
-            if hit.name and hit.name.strip()
-        )
-        if not names:
-            return blocks
-        label = _MEAL_LABEL_TEMPLATE.format("、".join(names))
-        return tuple(
-            dataclasses.replace(block, label=label)
-            if index in meal_indexes else block
-            for index, block in enumerate(blocks)
-        )
-
     def _build_schedules(self, daily, legs, facts, *, model_days=None):
         """逐日推导时间轴与主题（确定性；返回 (theme, blocks) 列表）。
 
-        时刻 = 固定出发时刻假设 + 真实行车时长 + **平台建议停留时长**：
+        时刻 = 固定出发时刻假设 + 真实行车时长 + **建议停留时长**：
         行车段来自 ``RouteProvider``（时长缺失即不排该段，不编造），
         停留段与午餐段为计划性参考，一律 ``needs_confirmation``。
 
-        午餐块的**店名**不由此处产出（POI 检索是异步的，见
-        :meth:`_attach_meal_pois`）：本方法只给纯时段，用餐检索在排程
-        之后由 :meth:`plan_itinerary` 单独一轮补上。分两轮是为了保持
-        排程本身的同步与确定性——同一草稿必得同一时间轴。
+        午餐块内容（E1）：分日路径取模型 ``meal_note``（对 nearby_food
+        事实供给的选择/建议），回退路径为纯时段占位；引擎不检索 POI、
+        不编造店名——检索作为服务在装配层（事实前供给），决策在模型。
         """
         schedules: list[tuple[str, tuple[ItineraryTimeBlock, ...]]] = []
         leg_cursor = 0
@@ -1137,10 +1033,17 @@ class DeterministicItineraryPlanner:
                 nonlocal cursor, lunch_done
                 if lunch_done or not self._lunch_due(cursor):
                     return
+                # E1：午餐内容唯一来源 = 模型分日的 meal_note（基于分日
+                # context 的 nearby_food 事实供给，由模型决定用不用/怎么
+                # 安排）；缺席回退纯时段占位，不声称附近有或没有餐厅。
+                if suggestion is not None and suggestion.meal_note:
+                    meal_label = _MEAL_LABEL_FROM_MODEL.format(suggestion.meal_note)
+                else:
+                    meal_label = _MEAL_LABEL_PLAIN
                 blocks.append(ItineraryTimeBlock(
                     kind="meal", start_time=_format_time(cursor),
                     end_time=_format_time(cursor + _LUNCH_MINUTES),
-                    label=_MEAL_LABEL_PLAIN,
+                    label=meal_label,
                     duration_minutes=_LUNCH_MINUTES,
                     information_status=InformationStatus.NEEDS_CONFIRMATION,
                 ))

@@ -98,9 +98,49 @@ RO_DB_KEYS = (
     "AGENT_CORPUS_DB_PASSWORD",
 )
 
+#: 分日餐饮事实供给的检索参数（E1/D-22：**装配层服务参数**，不是领域
+#: 规则——domain 引擎只消费注入的 ``poi_lookup``，查询词/半径/条数的
+#: 选择在装配层）。
+#:
+#: 选 ``地方菜`` 是 C37 真机实测逐词比对后的结论（咸阳市区同一坐标、
+#: 同半径同条数）：``餐厅``/``中餐`` 等宽泛词在市中心商圈会大量命中
+#: 酒店宴会厅与自助餐厅；``非遗美食`` 贴题但可能触发上游静默降级为
+#: 同城泛景点（C34 契约实测）。残余风险：酒店为主的商圈仍可能混入
+#: 酒店餐饮，供给侧不做二次过滤，消费侧一律标"未核实"。
+_MEAL_SEARCH_KEYWORD = "地方菜"
+_MEAL_SEARCH_RADIUS_METERS = 3000
+_MEAL_SEARCH_LIMIT = 3
+
 
 class TravelAssemblyError(Exception):
     """本机旅行能力装配失败（只含缺失键名；不含任何键值）。"""
+
+
+def make_meal_poi_lookup(poi):
+    """构造分日餐饮候选检索闭包（E1 事实前供给；``poi`` 为 None 返回 None）。
+
+    查询词/半径/条数是**装配层服务参数**（模块常量）；domain 引擎只消费
+    注入的 callable（构造期注入，与 route/weather provider 同模式），不做
+    检索决策。照单全收：不排序、不声称最近、不写距离（检索结果不含距离，
+    C34 契约）。
+    """
+    if poi is None:
+        return None
+
+    async def meal_poi_lookup(location):
+        result = await poi.search_around(
+            location,
+            keywords=_MEAL_SEARCH_KEYWORD,
+            radius_meters=_MEAL_SEARCH_RADIUS_METERS,
+            limit=_MEAL_SEARCH_LIMIT,
+        )
+        return [
+            hit.name.strip() + ("（" + hit.address.strip() + "）" if hit.address.strip() else "")
+            for hit in result.hits[:_MEAL_SEARCH_LIMIT]
+            if hit.name and hit.name.strip()
+        ]
+
+    return meal_poi_lookup
 
 
 class LocalTravelProviderBundle:
@@ -125,6 +165,10 @@ class LocalTravelProviderBundle:
         self.weather = weather
         self.transit = transit
         self.mcp_client = mcp_client
+        # E1 事实前供给：餐饮候选检索服务（分日 context 的 nearby_food）。
+        # 构造期自建（POI 未装配时为 None）；检索参数见模块常量——它们是
+        # 装配层服务参数，用不用候选由模型决定。
+        self.meal_poi_lookup = self.build_meal_poi_lookup()
         self._closables = tuple(closables)
         self._close_task: asyncio.Task | None = None
         # 公开属性（与 planner/poi 等同风格）：None=未发现；()=已发现但
@@ -167,6 +211,10 @@ class LocalTravelProviderBundle:
             return ()
         self.mcp_read_specs = tuple(specs)
         return self.mcp_read_specs
+
+    def build_meal_poi_lookup(self):
+        """构造分日餐饮候选检索闭包（E1 事实前供给；None = POI 未装配）。"""
+        return make_meal_poi_lookup(self.poi)
 
     async def aclose(self) -> None:
         """关闭本包自有的 provider client 与 MCP 会话（幂等；显式触发）。
@@ -323,9 +371,11 @@ def build_local_travel_providers(env: Mapping[str, str] | None = None):
         geocoding_provider=geocoding,
         heritage_profile_reader=profiles,
         knowledge_fill_source=fill_source,
-        # B07-C37：把 POI 能力接进规划器，用餐落点因此是**检索所得**的
-        # 真实店名而非编造（未配置 MCP 时为 None，午餐块退回纯时段）。
+        # B07-C37 的 POI 能力接进规划器的职责在 E1 重定位：引擎不再检索
+        # 注入午餐（poi_provider 保留给需要它的消费者）；餐饮事实改走
+        # 事实前供给（poi_lookup 闭包，构造期注入，进分日 context）。
         poi_provider=poi,
+        poi_lookup=make_meal_poi_lookup(poi),
     )
     return LocalTravelProviderBundle(
         planner, geocoding, closables, distance=distance, poi=poi,
