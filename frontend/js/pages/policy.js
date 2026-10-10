@@ -6,6 +6,12 @@ class PolicyPage {
         this.pageSize = 12;
         this.isLoading = false;
         this.hasMore = true;
+        this.viewCounts = new Map();
+        this.pendingDetailIds = new Set();
+        this.detailVersion = 0;
+        this.activeDetailId = null;
+        this.modalShowTimer = null;
+        this.modalCloseTimer = null;
         this.currentFilters = {
             search: '',
             policy_type: '',
@@ -152,7 +158,7 @@ class PolicyPage {
                 }
             }
             
-            const response = await fetch(`/api/policies/?${params}`);
+            const response = await fetch(`/api/policies/?${params}`, { cache: 'no-store' });
             const data = await response.json();
             
             if (data.results) {
@@ -245,6 +251,7 @@ class PolicyPage {
     }
     
     createPolicyCard(policy, index) {
+        this.applyKnownViewCount(policy);
         const card = document.createElement('div');
         card.className = 'policy-card';
         card.style.opacity = '0';
@@ -290,7 +297,7 @@ class PolicyPage {
                 ` : ''}
                 <div class="policy-card-footer">
                     <span class="policy-authority"><i class="fas fa-building"></i> ${policy.issuing_authority || '未知机构'}</span>
-                    <span class="policy-views"><i class="fas fa-eye"></i> ${policy.view_count || 0}</span>
+                    <span class="policy-views" data-view-count><i class="fas fa-eye"></i> ${policy.view_count || 0}</span>
                 </div>
             </div>
         `;
@@ -364,44 +371,56 @@ class PolicyPage {
         return labelMap[policyType] || '其他';
     }
     
-    async showPolicyDetail(policy) {
-        const modal = document.getElementById('policyModal');
-        const cardElement = document.querySelector(`.policy-card[data-id="${policy.id}"]`);
-        
-        try {
-            const response = await fetch(`/api/policies/${policy.id}/`);
-            
-            if (response.ok) {
-                const contentType = response.headers.get('content-type');
-                if (contentType && contentType.includes('application/json')) {
-                    const updatedPolicy = await response.json();
-                    this.populateModal(updatedPolicy);
-                    
-                    if (cardElement && updatedPolicy.view_count !== undefined) {
-                        const viewsElement = cardElement.querySelector('.policy-views');
-                        if (viewsElement) {
-                            viewsElement.innerHTML = `<i class="fas fa-eye"></i> ${updatedPolicy.view_count}`;
-                        }
-                        policy.view_count = updatedPolicy.view_count;
-                    }
-                } else {
-                    this.populateModal(policy);
-                }
-            } else {
-                this.populateModal(policy);
-            }
-        } catch (error) {
-            this.populateModal(policy);
-        }
-        
-        modal.style.display = 'block';
-        document.body.style.overflow = 'hidden';
-        
-        setTimeout(() => {
-            modal.classList.add('visible');
-        }, 10);
+    applyKnownViewCount(policy) {
+        const count = Math.max(policy.view_count || 0, this.viewCounts.get(policy.id) || 0);
+        policy.view_count = count;
+        this.viewCounts.set(policy.id, count);
+        return policy;
     }
-    
+
+    syncViewCount(policy) {
+        this.applyKnownViewCount(policy);
+        document.querySelectorAll(`.policy-card[data-id="${policy.id}"]`).forEach(card => {
+            const views = card.querySelector('[data-view-count]');
+            if (views) views.innerHTML = `<i class="fas fa-eye"></i> ${policy.view_count}`;
+        });
+    }
+
+    async showPolicyDetail(policy) {
+        if (this.pendingDetailIds.has(policy.id) || this.activeDetailId === policy.id) return;
+        const version = ++this.detailVersion;
+        this.pendingDetailIds.add(policy.id);
+        try {
+            const response = await fetch(`/api/policies/${policy.id}/`, { cache: 'no-store' });
+            if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+                throw new Error('详情接口返回异常');
+            }
+            const updated = await response.json();
+            if (updated.id !== policy.id || !Number.isInteger(updated.view_count) || updated.view_count < 0) {
+                throw new Error('详情接口计数无效');
+            }
+            this.syncViewCount(updated);
+            policy.view_count = updated.view_count;
+            // 已关闭或切换的请求仍同步计数，但不能重新打开或覆盖弹窗。
+            if (version !== this.detailVersion) return;
+            this.populateModal(updated);
+            this.activeDetailId = policy.id;
+            const modal = document.getElementById('policyModal');
+            clearTimeout(this.modalCloseTimer);
+            clearTimeout(this.modalShowTimer);
+            modal.style.display = 'block';
+            document.body.style.overflow = 'hidden';
+            this.modalShowTimer = setTimeout(() => {
+                if (version === this.detailVersion) modal.classList.add('visible');
+            }, 10);
+        } catch (error) {
+            console.error('加载政策详情失败:', error);
+            if (version === this.detailVersion) window.alert('政策详情加载失败，请稍后重试。');
+        } finally {
+            this.pendingDetailIds.delete(policy.id);
+        }
+    }
+
     populateModal(policy) {
         const modalTitle = document.getElementById('modalTitle');
         modalTitle.textContent = policy.title;
@@ -483,15 +502,18 @@ class PolicyPage {
     }
     
     closeModal() {
+        ++this.detailVersion;
+        this.activeDetailId = null;
+        clearTimeout(this.modalShowTimer);
+        clearTimeout(this.modalCloseTimer);
         const modal = document.getElementById('policyModal');
         modal.classList.remove('visible');
-        
-        setTimeout(() => {
+        this.modalCloseTimer = setTimeout(() => {
             modal.style.display = 'none';
             document.body.style.overflow = 'auto';
         }, 300);
     }
-    
+
     loadMore() {
         this.currentPage++;
         this.loadPolicies();

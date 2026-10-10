@@ -271,19 +271,29 @@ class NewsViewSet(viewsets.ModelViewSet):
         tag = self.request.query_params.get('tag')
         if tag:
             queryset = queryset.filter(tags__icontains=tag)
-            
-        return queryset.order_by('-publish_date')
+
+        ordering = self.request.query_params.get('ordering', '-publish_date')
+        allowed = {'publish_date', 'id', 'view_count'}
+        if ordering.lstrip('-') not in allowed:
+            ordering = '-publish_date'
+        return queryset.order_by(ordering, '-id')
     
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response['Cache-Control'] = 'no-store'
+        return response
+
     def retrieve(self, request, *args, **kwargs):
         """获取单个资讯详情时增加浏览次数"""
         instance = self.get_object()
         
         # 使用通用函数处理浏览量增加
         from ..utils import handle_view_count_increase
-        handle_view_count_increase(instance, 'news')
+        if request.method == 'GET':
+            handle_view_count_increase(instance, 'news')
         
         serializer = self.get_serializer(instance)
-        return Response(serializer.data)
+        return Response(serializer.data, headers={'Cache-Control': 'no-store'})
     
     @action(detail=False, methods=['get'])
     def sources(self, request):
@@ -1008,18 +1018,28 @@ class PolicyViewSet(viewsets.ModelViewSet):
         if tag:
             queryset = queryset.filter(tags__icontains=tag)
             
-        return queryset.order_by('-publish_date')
+        ordering = self.request.query_params.get('ordering', '-publish_date')
+        allowed = {'publish_date', 'effective_date', 'id', 'view_count'}
+        if ordering.lstrip('-') not in allowed:
+            ordering = '-publish_date'
+        return queryset.order_by(ordering, '-id')
     
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response['Cache-Control'] = 'no-store'
+        return response
+
     def retrieve(self, request, *args, **kwargs):
         """获取单个政策详情时增加浏览次数"""
         instance = self.get_object()
         
         # 使用通用函数处理浏览量增加
         from ..utils import handle_view_count_increase
-        handle_view_count_increase(instance, 'policy')
+        if request.method == 'GET':
+            handle_view_count_increase(instance, 'policy')
         
         serializer = self.get_serializer(instance)
-        return Response(serializer.data)
+        return Response(serializer.data, headers={'Cache-Control': 'no-store'})
     
     @action(detail=False, methods=['get'])
     def policy_types(self, request):

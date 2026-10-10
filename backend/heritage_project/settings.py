@@ -293,16 +293,6 @@ CELERY_ENABLE_UTC = True
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
-    # 每5分钟同步一次浏览量数据
-    'sync-view-counts': {
-        'task': 'heritage_api.tasks.sync_view_counts_to_db',
-        'schedule': crontab(minute='*/5'),  # 每5分钟执行一次
-    },
-    # 每天凌晨2点清理过期缓存
-    'cleanup-cache': {
-        'task': 'heritage_api.tasks.cleanup_old_view_count_cache',
-        'schedule': crontab(hour=2, minute=0),  # 每天凌晨2点执行
-    },
     # 每小时更新搜索索引（如果需要）
     'update-search-index': {
         'task': 'heritage_api.tasks.update_search_index',

@@ -4,9 +4,16 @@ class NewsPage {
         this.pageSize = 12;
         this.isLoading = false;
         this.hasMore = true;
+        this.viewCounts = new Map();
+        this.pendingDetailIds = new Set();
+        this.detailVersion = 0;
+        this.activeDetailId = null;
+        this.modalShowTimer = null;
+        this.modalCloseTimer = null;
         this.currentCategory = '';
         this.heroIndex = 0;
         this.heroData = [];
+        this.featuredData = [];
         this.heroTimer = null;
         this.currentFilters = {
             search: '',
@@ -83,11 +90,11 @@ class NewsPage {
     
     async loadHeroNews() {
         try {
-            const response = await fetch('/api/news/?page=1&page_size=5&ordering=-view_count');
+            const response = await fetch('/api/news/?page=1&page_size=5&ordering=-view_count', { cache: 'no-store' });
             const data = await response.json();
             
             if (data.results && data.results.length > 0) {
-                this.heroData = data.results;
+                this.heroData = data.results.map(news => this.applyKnownViewCount(news));
                 this.renderHero();
             }
         } catch (error) {
@@ -184,13 +191,13 @@ class NewsPage {
     
     async loadFeaturedNews() {
         try {
-            const response = await fetch('/api/news/?page=1&page_size=3&is_featured=true&ordering=-publish_date');
+            const response = await fetch('/api/news/?page=1&page_size=3&is_featured=true&ordering=-publish_date', { cache: 'no-store' });
             const data = await response.json();
             
             if (data.results && data.results.length > 0) {
                 this.renderFeatured(data.results);
             } else {
-                const fallbackResponse = await fetch('/api/news/?page=1&page_size=3&ordering=-view_count');
+                const fallbackResponse = await fetch('/api/news/?page=1&page_size=3&ordering=-view_count', { cache: 'no-store' });
                 const fallbackData = await fallbackResponse.json();
                 if (fallbackData.results && fallbackData.results.length > 0) {
                     this.renderFeatured(fallbackData.results);
@@ -202,6 +209,8 @@ class NewsPage {
     }
     
     renderFeatured(newsList) {
+        this.featuredData = newsList;
+        newsList.forEach(news => this.applyKnownViewCount(news));
         const grid = document.getElementById('featuredGrid');
         
         grid.innerHTML = newsList.map(news => {
@@ -219,7 +228,7 @@ class NewsPage {
                         <p class="featured-card-summary">${news.summary || '暂无摘要'}</p>
                         <div class="featured-card-meta">
                             <span><i class="fas fa-calendar"></i> ${publishDate}</span>
-                            <span><i class="fas fa-eye"></i> ${news.view_count || 0}</span>
+                            <span data-view-count><i class="fas fa-eye"></i> ${news.view_count || 0}</span>
                         </div>
                     </div>
                 </div>
@@ -293,7 +302,7 @@ class NewsPage {
                 }
             }
             
-            const response = await fetch(`/api/news/?${params}`);
+            const response = await fetch(`/api/news/?${params}`, { cache: 'no-store' });
             const data = await response.json();
             
             if (data.results) {
@@ -339,6 +348,7 @@ class NewsPage {
     }
     
     createNewsCard(news, index) {
+        this.applyKnownViewCount(news);
         const card = document.createElement('div');
         card.className = 'news-card';
         card.style.opacity = '0';
@@ -372,7 +382,7 @@ class NewsPage {
                 ` : ''}
                 <div class="news-card-footer">
                     <span><i class="fas fa-calendar"></i> ${publishDate}</span>
-                    <span class="news-views"><i class="fas fa-eye"></i> ${news.view_count || 0}</span>
+                    <span class="news-views" data-view-count><i class="fas fa-eye"></i> ${news.view_count || 0}</span>
                 </div>
             </div>
         `;
@@ -423,44 +433,59 @@ class NewsPage {
         }
     }
     
-    async showNewsDetail(news) {
-        const modal = document.getElementById('newsModal');
-        const cardElement = document.querySelector(`.news-card[data-id="${news.id}"]`);
-        
-        try {
-            const response = await fetch(`/api/news/${news.id}/`);
-            
-            if (response.ok) {
-                const contentType = response.headers.get('content-type');
-                if (contentType && contentType.includes('application/json')) {
-                    const updatedNews = await response.json();
-                    this.populateModal(updatedNews);
-                    
-                    if (cardElement && updatedNews.view_count !== undefined) {
-                        const viewsElement = cardElement.querySelector('.news-views');
-                        if (viewsElement) {
-                            viewsElement.innerHTML = `<i class="fas fa-eye"></i> ${updatedNews.view_count}`;
-                        }
-                        news.view_count = updatedNews.view_count;
-                    }
-                } else {
-                    this.populateModal(news);
-                }
-            } else {
-                this.populateModal(news);
-            }
-        } catch (error) {
-            this.populateModal(news);
-        }
-        
-        modal.style.display = 'block';
-        document.body.style.overflow = 'hidden';
-        
-        setTimeout(() => {
-            modal.classList.add('visible');
-        }, 10);
+    applyKnownViewCount(news) {
+        const count = Math.max(news.view_count || 0, this.viewCounts.get(news.id) || 0);
+        news.view_count = count;
+        this.viewCounts.set(news.id, count);
+        return news;
     }
-    
+
+    syncViewCount(news) {
+        this.applyKnownViewCount(news);
+        [...this.heroData, ...this.featuredData].forEach(entry => {
+            if (entry.id === news.id) entry.view_count = news.view_count;
+        });
+        document.querySelectorAll(`.news-card[data-id="${news.id}"], .featured-card[data-id="${news.id}"]`).forEach(card => {
+            const views = card.querySelector('[data-view-count]');
+            if (views) views.innerHTML = `<i class="fas fa-eye"></i> ${news.view_count}`;
+        });
+    }
+
+    async showNewsDetail(news) {
+        if (this.pendingDetailIds.has(news.id) || this.activeDetailId === news.id) return;
+        const version = ++this.detailVersion;
+        this.pendingDetailIds.add(news.id);
+        try {
+            const response = await fetch(`/api/news/${news.id}/`, { cache: 'no-store' });
+            if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+                throw new Error('详情接口返回异常');
+            }
+            const updated = await response.json();
+            if (updated.id !== news.id || !Number.isInteger(updated.view_count) || updated.view_count < 0) {
+                throw new Error('详情接口计数无效');
+            }
+            this.syncViewCount(updated);
+            news.view_count = updated.view_count;
+            // 已关闭或切换的请求仍同步计数，但不能重新打开或覆盖弹窗。
+            if (version !== this.detailVersion) return;
+            this.populateModal(updated);
+            this.activeDetailId = news.id;
+            const modal = document.getElementById('newsModal');
+            clearTimeout(this.modalCloseTimer);
+            clearTimeout(this.modalShowTimer);
+            modal.style.display = 'block';
+            document.body.style.overflow = 'hidden';
+            this.modalShowTimer = setTimeout(() => {
+                if (version === this.detailVersion) modal.classList.add('visible');
+            }, 10);
+        } catch (error) {
+            console.error('加载资讯详情失败:', error);
+            if (version === this.detailVersion) window.alert('资讯详情加载失败，请稍后重试。');
+        } finally {
+            this.pendingDetailIds.delete(news.id);
+        }
+    }
+
     populateModal(news) {
         const modalTitle = document.getElementById('modalTitle');
         modalTitle.textContent = news.title;
@@ -534,15 +559,18 @@ class NewsPage {
     }
     
     closeModal() {
+        ++this.detailVersion;
+        this.activeDetailId = null;
+        clearTimeout(this.modalShowTimer);
+        clearTimeout(this.modalCloseTimer);
         const modal = document.getElementById('newsModal');
         modal.classList.remove('visible');
-        
-        setTimeout(() => {
+        this.modalCloseTimer = setTimeout(() => {
             modal.style.display = 'none';
             document.body.style.overflow = 'auto';
         }, 300);
     }
-    
+
     loadMore() {
         this.currentPage++;
         this.loadNews();
