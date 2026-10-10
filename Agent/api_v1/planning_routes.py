@@ -22,9 +22,9 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 
+from Agent.runtime import HarnessRuntimeError
 from Agent.core.contracts import (
     ErrorCode,
-    RunStatus,
     new_draft_id,
     validate_id,
 )
@@ -40,7 +40,6 @@ from Agent.domain.planning_draft.planning import (
 from Agent.domain.itinerary.travel_planning import candidate_from_payload
 from Agent.api_v1.favorites import load_user_favorites
 from Agent.domain.planning_draft.planning import rebuild_preference_snapshot
-from Agent.runtime import HarnessRuntimeError, StartGenerationCommand
 
 from .deps import CanonicalDeps
 from .errors import OPENAPI_ERROR_RESPONSES
@@ -55,7 +54,6 @@ from .routes import (
 )
 from .schemas import (
     PlanningBootstrapResponse,
-    PlanningCandidateAcceptRequest,
     PlanningCandidateActionResponse,
     PlanningCandidateArtifactResponse,
     PlanningCandidateDayResponse,
@@ -77,7 +75,6 @@ from .schemas import (
     PlanningNarrationResponse,
     PlanningNarrationStopNoteResponse,
     PlanningReadinessResponse,
-    PlanningStartResponse,
     PlanningReportSaveRequest,
 )
 from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
@@ -325,93 +322,6 @@ async def update_planning_draft(
 # CONFIRMED=确认后修订。COLLECTING 不在列（字段未定稿）；GENERATING 由
 # 幂等/孤儿恢复分支处理。
 _START_ALLOWED_STATUSES = START_ENTRY_STATUSES
-
-
-def _generation_start(deps: CanonicalDeps):
-    """fail-closed 解析生成 Run 入口：harness 未装配生成能力统一 503。"""
-    start = getattr(deps.harness, "start_generation_run", None)
-    if start is None:
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-            message="候选行程生成能力未装配",
-        )
-    return start
-
-
-@planning_router.post("/planning/drafts/{draft_id}/start", response_model=PlanningStartResponse)
-async def start_planning(
-    draft_id: str,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """开始生成候选行程（B07-C11-E；canonical Run 生命周期承载）。
-
-    - 未就绪 → 422 并返回稳定缺失项；状态不在允许词表 → 409；
-    - GENERATING：存在进行中生成 Run → 幂等返回该 Run（不重复生成）；
-      无活动 Run（重启孤儿）→ GENERATING→READY 恢复后正常发起；
-    - 生成 Run 复用 canonical Run 生命周期（Thread 守卫/租约/取消/事件）；
-      THREAD_BUSY（对话 Run 占用 Thread）→ 409，本端点不推进草稿状态
-      （入口推进由生成 runner 经 CAS 承担，无本地回滚窗口）；
-    - B07-C13 入口快照：校验通过时刻的草稿状态随命令下发，runner 以
-      快照做入口 CAS（校验后状态被并发动作改变 → Run 失败且不推进
-      草稿，单胜者归用户动作）。
-    """
-    validate_id("draft_id", draft_id)
-    planning = _planning_repo(deps)
-    draft = planning.get(draft_id, actor)  # owner 校验
-    if draft.status is PlanningDraftStatus.GENERATING:
-        find = getattr(deps.harness, "find_generation_run", None)
-        active = find(draft.thread_id) if find is not None else None
-        if active is not None and active.status in (
-            RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_FOR_USER,
-        ):
-            return PlanningStartResponse(
-                draft_id=draft.draft_id, status=draft.status.value,
-                run_id=active.run_id, run_status=active.status.value,
-                message="候选行程正在生成中",
-            )
-        # 无活动生成 Run（生成能力未装配/Run 已终结而落态失败）：按既有
-        # 孤儿恢复出口 GENERATING→READY 恢复，下次 start 以 READY 发起。
-        # READY 不变量（落库 READY 必满足就绪）在此显式校验：GENERATING 期间
-        # 字段冻结且进入 GENERATING 必先过就绪门，故此态当前不可达——真出现
-        # 即说明不变量已被破坏，fail-closed 报错，而不是写入一个与就绪门、
-        # 前端 readiness 相矛盾的 READY。派生与废弃路径同一函数。
-        target_status = ready_or_collecting(draft)
-        if target_status is not PlanningDraftStatus.READY:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.PLANNING_DRAFT_CONFLICT,
-                message="草稿状态与就绪条件不一致，请刷新后重试",
-            )
-        recovered = planning.transition_status(
-            draft.draft_id, actor,
-            expected_status=PlanningDraftStatus.GENERATING,
-            target_status=target_status,
-        )
-        if recovered is None:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.PLANNING_DRAFT_CONFLICT,
-                message="草稿状态已变化，请刷新后重试",
-            )
-        draft = recovered
-    else:
-        TravelPlanningCoordinator.start_gate(draft)  # 就绪 422 门
-        if draft.status not in _START_ALLOWED_STATUSES:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.PLANNING_DRAFT_CONFLICT,
-                message="草稿当前状态不允许开始生成路线",
-            )
-    # 入口快照（B07-C13）：全部校验通过时刻的草稿状态——孤儿恢复后为
-    # READY，其余为校验时的当前态。
-    handle = await _generation_start(deps)(StartGenerationCommand(
-        thread_id=draft.thread_id, actor_user_id=actor,
-        expected_entry_status=draft.status.value,
-    ))
-    return PlanningStartResponse(
-        draft_id=draft.draft_id,
-        status=PlanningDraftStatus.GENERATING.value,
-        run_id=handle.run_id, run_status=handle.status.value,
-        message="候选行程生成已开始",
-    )
 
 
 # ── 候选行程（B07-C11-E 确立，B07-C13 扩展）：受控预览 / 接受 / 最终
@@ -711,33 +621,6 @@ def _record_candidate_audit(
         pass
 
 
-@planning_router.post("/planning/drafts/{draft_id}/candidate/accept",
-                      response_model=PlanningCandidateActionResponse)
-async def accept_planning_candidate(
-    draft_id: str,
-    body: PlanningCandidateAcceptRequest | None = None,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """接受当前候选（B07-C13：接受≠保存）。
-
-    revision CANDIDATE→PREVIEW→APPROVED + 草稿 CANDIDATE_READY→APPROVED
-    （单事务原子语义——任一步失败零半成功残留）。含
-    ``requires_confirmation`` 未决项须 ``acknowledge_open_items=true``
-    显式知悉，否则 422 并枚举明细；已接受候选重复接受如实 409。
-    """
-    validate_id("draft_id", draft_id)
-    revision = _candidate_transitions(deps).accept_candidate(
-        draft_id=draft_id, actor_user_id=actor,
-        acknowledge_open_items=(
-            body.acknowledge_open_items if body is not None else False
-        ),
-    )
-    response = _candidate_action_response(deps, draft_id, actor, revision)
-    _record_candidate_audit(deps, "accept", response, actor, revision)
-    return response
-
-
 @planning_router.get("/planning/drafts/{draft_id}/candidate/report-preview")
 async def preview_planning_report(draft_id: str, expected_version: int = Query(ge=1),
                                   revision_id: str = Query(), actor: str = Depends(require_actor),
@@ -775,46 +658,6 @@ async def save_planning_report(draft_id: str, body: PlanningReportSaveRequest,
         acknowledge_open_items=body.acknowledge_open_items)
     response = _candidate_action_response(deps, draft_id, actor, revision, include_artifact=True)
     # 最终保存仍是既有 finalize 审计语义，不创造第二个裁决状态 owner。
-    _record_candidate_audit(deps, "finalize", response, actor, revision)
-    return response
-
-
-@planning_router.post("/planning/drafts/{draft_id}/candidate/finalize",
-                      response_model=PlanningCandidateActionResponse)
-async def finalize_planning_candidate(
-    draft_id: str,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """最终确认已接受候选（B07-C13：接受→最终确认两段式）。
-
-    revision APPROVED→COMMITTED（乐观并发 base 三方一致）+ 草稿
-    APPROVED→CONFIRMED（单事务原子语义）；仅已接受候选可最终确认，
-    其余状态如实 409。
-    """
-    validate_id("draft_id", draft_id)
-    # B07-C21 空行程守卫：blocked 候选（无行程日，多为出发地/项目信息
-    # 未解析成功）禁止最终确认——确认会不可逆落库并渲染出空报告。拒绝
-    # 时给可行动作指引（废弃候选 → 修改出发地 → 重新生成），不伪造空报告。
-    # 无既有候选（plan/指针缺失）不改判：语义仍由协调器按既有 409 报出。
-    draft = _planning_repo(deps).get(draft_id, actor)
-    try:
-        _, revision = _locate_candidate_for_read(deps, draft, actor)
-    except HarnessRuntimeError:
-        revision = None
-    else:
-        if not candidate_from_payload(revision.payload).days:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.PLANNING_DRAFT_CONFLICT,
-                message="该候选没有可用行程，"
-                        "无法最终确认；请查看具体原因，继续讨论并重新生成",
-            )
-    revision = _candidate_transitions(deps).finalize_candidate(
-        draft_id=draft_id, actor_user_id=actor,
-    )
-    response = _candidate_action_response(
-        deps, draft_id, actor, revision, include_artifact=True,
-    )
     _record_candidate_audit(deps, "finalize", response, actor, revision)
     return response
 

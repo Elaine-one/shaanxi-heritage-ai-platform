@@ -52,7 +52,6 @@ __all__ = [
     "PlanningDraftSummaryResponse",
     "PlanningDraftResponse",
     "PlanningBootstrapResponse",
-    "PlanningStartResponse",
     "PlanningCandidateNoteResponse",
     "PlanningCandidateLocationResponse",
     "PlanningCandidateStopResponse",
@@ -61,7 +60,6 @@ __all__ = [
     "PlanningCandidateWeatherResponse",
     "PlanningCandidateArtifactResponse",
     "PlanningCandidateResponse",
-    "PlanningCandidateAcceptRequest",
     "PlanningCandidateActionResponse",
     "PlanningSavedPlanArtifactResponse",
     "PlanningSavedPlanResponse",
@@ -463,22 +461,6 @@ class PlanningBootstrapResponse(BaseModel):
     drafts: list[PlanningDraftSummaryResponse] = Field(default_factory=list)
 
 
-class PlanningStartResponse(BaseModel):
-    """开始生成路线响应（B07-C11-E；canonical Run 生命周期承载生成）。
-
-    ``run_id`` 为生成 Run 的服务端标识（幂等恢复时返回进行中 Run）；
-    ``run_status`` 为 Run 当前状态（queued/running）。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    draft_id: str = Field(pattern="^[0-9a-f-]{36}$")
-    status: str
-    run_id: str
-    run_status: str
-    message: str
-
-
 class PlanningCandidateNoteResponse(BaseModel):
     """候选行程待确认项 / 取舍说明（同构：kind+reason+归属项目）。"""
 
@@ -701,19 +683,6 @@ class PlanningCandidateResponse(BaseModel):
     round_trip_required: bool = False
     findings: list[str] = Field(default_factory=list)
     return_journey: PlanningCandidateReturnResponse | None = None
-
-
-class PlanningCandidateAcceptRequest(BaseModel):
-    """候选接受请求（B07-C13：接受≠保存）。
-
-    ``acknowledge_open_items``：候选含 ``requires_confirmation`` 未决项
-    （待确认/取舍）时须显式知悉（``true``）方可接受；缺失时 422 并枚举
-    明细（kind/heritage_id）。无未决项时该标志幂等容忍。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    acknowledge_open_items: bool = False
 
 
 class PlanningReportSaveRequest(BaseModel):

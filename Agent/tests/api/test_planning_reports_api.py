@@ -154,11 +154,23 @@ def _commit_direct(plan_repo, *, actor="u1", payload=None, committed_at=None,
 
 
 def _accepted_candidate(env):
-    """生成候选并接受（返回 draft_id / thread_id / candidate revision id）。"""
+    """生成候选并接受（返回 draft_id / thread_id / candidate revision id）。
+
+    R1：accept 端点退役——经候选事务协调器直接推进（与原 HTTP 端点
+    同一领域语义：revision →APPROVED + 草稿 →APPROVED，单事务原子）。
+    """
     draft_id, thread_id = _generate_candidate_in(env)
-    assert _candidate_action(env, draft_id, "accept").status_code == 200
+    from Agent.api_v1.planning_routes import _candidate_transitions
+    revision = _candidate_transitions(
+        env.client.app.state.deps,
+    ).accept_candidate(draft_id=draft_id, actor_user_id="u1")
     plan = env.plan_repo.list_plans_by_thread(thread_id, "u1")[0]
     return draft_id, thread_id, plan.candidate_revision_id
+
+
+def _coordinator(env):
+    from Agent.api_v1.planning_routes import _candidate_transitions
+    return _candidate_transitions(env.client.app.state.deps)
 
 
 def _artifact_svc(env):
@@ -230,11 +242,12 @@ class TestFinalizeArtifactTransitions:
             stored = env.plan_repo.get_revision(rid, "u1")
             placeholder = svc.request(stored, "html", "u1")
             assert placeholder.status.value == "requested"
-            # API finalize 走 deps 共享 artifact 仓储（同一实例，占位升级）
-            r = _candidate_action(env, draft_id, "finalize")
-            assert r.status_code == 200, r.text
-            assert r.json()["artifact"]["artifact_id"] == placeholder.artifact_id
+            # finalize 走 deps 共享 artifact 仓储（同一实例，占位升级）；
+            # R1：端点退役 → 协调器直调（同一领域语义）。
+            _coordinator(env).finalize_candidate(
+                draft_id=draft_id, actor_user_id="u1")
             final = svc.find_for_revision(rid, "html", "u1")
+            assert final.artifact_id == placeholder.artifact_id
             assert final.status.value == "ready"
             fmt, content = svc.get_content(placeholder.artifact_id, "u1")
             assert fmt == "html" and content
@@ -287,12 +300,14 @@ class TestFinalizeArtifactTransitions:
         with _generation_env() as env:
             draft_id, _, rid = _accepted_candidate(env)
             svc = _artifact_svc(env)
-            first = _candidate_action(env, draft_id, "finalize")
-            assert first.status_code == 200, first.text
-            artifact_id = first.json()["artifact"]["artifact_id"]
-            second = _candidate_action(env, draft_id, "finalize")
-            assert second.status_code == 409, second.text
-            assert second.json()["code"] == ErrorCode.PLANNING_DRAFT_CONFLICT.value
+            _coordinator(env).finalize_candidate(
+                draft_id=draft_id, actor_user_id="u1")
+            first = svc.find_for_revision(rid, "html", "u1")
+            artifact_id = first.artifact_id
+            with pytest.raises(HarnessRuntimeError) as second:
+                _coordinator(env).finalize_candidate(
+                    draft_id=draft_id, actor_user_id="u1")
+            assert second.value.code == ErrorCode.PLANNING_DRAFT_CONFLICT
             assert len(svc._artifacts) == 1
             final = svc.find_for_revision(rid, "html", "u1")
             assert final.artifact_id == artifact_id
@@ -304,9 +319,10 @@ class TestFinalizeArtifactTransitions:
 class TestReportContentEndpoint:
     def _finalized(self, env):
         draft_id, thread_id, rid = _accepted_candidate(env)
-        r = _candidate_action(env, draft_id, "finalize")
-        assert r.status_code == 200, r.text
-        artifact_id = r.json()["artifact"]["artifact_id"]
+        _coordinator(env).finalize_candidate(
+            draft_id=draft_id, actor_user_id="u1")
+        artifact_id = _artifact_svc(env).find_for_revision(
+            rid, "html", "u1").artifact_id
         return draft_id, thread_id, rid, artifact_id
 
     def test_r10_owner_reads_html_intruder_forbidden_same_message(self):
@@ -488,18 +504,21 @@ class TestCandidateArtifactContract:
         with _generation_env() as env:
             draft_id, _ = _generate_candidate_in(env)
             assert env.candidate(draft_id).json()["artifact"] is None
-            accepted = _candidate_action(env, draft_id, "accept")
-            assert accepted.status_code == 200
-            assert accepted.json()["artifact"] is None  # accept 恒 null
-            finalized = _candidate_action(env, draft_id, "finalize")
-            assert finalized.status_code == 200, finalized.text
-            ref = finalized.json()["artifact"]
-            assert ref["status"] == "ready"
-            assert ref["format"] == "html"
+            accepted = _coordinator(env).accept_candidate(
+                draft_id=draft_id, actor_user_id="u1")
+            # accept 的护栏锚在草稿态（candidate revision 指针语义见协调器）
+            assert env.draft(draft_id).json()["status"] == "approved"
+            assert _artifact_svc(env).find_for_revision(
+                accepted.revision_id, "html", "u1") is None  # accept 恒无 artifact
+            _coordinator(env).finalize_candidate(
+                draft_id=draft_id, actor_user_id="u1")
+            ref = _artifact_svc(env).find_for_revision(
+                accepted.revision_id, "html", "u1")
+            assert ref.status.value == "ready"
             # confirmed 读 committed：报告引用有值且一致
             confirmed = env.candidate(draft_id).json()
             assert confirmed["draft_status"] == "confirmed"
-            assert confirmed["artifact"]["artifact_id"] == ref["artifact_id"]
+            assert confirmed["artifact"]["artifact_id"] == ref.artifact_id
 
     def test_r15_discard_action_artifact_null(self):
         with _generation_env() as env:
@@ -520,10 +539,8 @@ class TestCandidateArtifactContract:
                 "round_trip_required", "return_journey",
                 "findings",
             }
-            accepted = _candidate_action(env, draft_id, "accept").json()
-            assert set(accepted.keys()) == {
-                "draft_id", "status", "revision_id", "version", "artifact",
-            }
+            # R1：accept 端点退役，动作响应键集断言随端点退役删除
+            # （candidate 读取响应键集仍由上方断言锁定）。
 
 
 # ── B07-C21：空行程守卫（blocked 候选不落空报告） ─────────────────────────
@@ -539,12 +556,11 @@ class TestFinalizeEmptyItineraryGuard:
         """
         with _generation_env(planner=_FixedPlanner(empty=True)) as env:
             draft_id, _ = _generate_candidate_in(env, expect_status="ready")
-            r = _candidate_action(
-                env, draft_id, "accept",
-                json_body={"acknowledge_open_items": True},
-            )
-            assert r.status_code == 409, r.text
-            assert r.json()["code"] == "PLANNING_DRAFT_CONFLICT"
+            with pytest.raises(HarnessRuntimeError) as rejected:
+                _coordinator(env).accept_candidate(
+                    draft_id=draft_id, actor_user_id="u1",
+                    acknowledge_open_items=True)
+            assert rejected.value.code == ErrorCode.PLANNING_DRAFT_CONFLICT
             assert env.draft(draft_id).json()["status"] == "ready"
 
     def test_accepted_candidate_emptied_payload_finalize_conflict(self):
@@ -552,9 +568,9 @@ class TestFinalizeEmptyItineraryGuard:
         异常窗口）时 409 拒绝，草稿停留 approved，不落库空报告。"""
         with _generation_env() as env:
             draft_id, _ = _generate_candidate_in(env)
-            accepted = _candidate_action(env, draft_id, "accept")
-            assert accepted.status_code == 200, accepted.text
-            revision_id = accepted.json()["revision_id"]
+            accepted = _coordinator(env).accept_candidate(
+                draft_id=draft_id, actor_user_id="u1")
+            revision_id = accepted.revision_id
             # 模拟残留：candidate revision payload 被清空行程日
             revision = env.plan_repo._revisions[revision_id]
             emptied = dict(revision.payload)
@@ -562,7 +578,8 @@ class TestFinalizeEmptyItineraryGuard:
             env.plan_repo._revisions[revision_id] = revision.model_copy(
                 update={"payload": emptied},
             )
-            finalized = _candidate_action(env, draft_id, "finalize")
-            assert finalized.status_code == 409, finalized.text
-            assert "没有可用行程" in finalized.json()["message"]
+            with pytest.raises(HarnessRuntimeError) as finalized:
+                _coordinator(env).finalize_candidate(
+                    draft_id=draft_id, actor_user_id="u1")
+            assert "没有任何行程日" in str(finalized.value)
             assert env.draft(draft_id).json()["status"] == "approved"
