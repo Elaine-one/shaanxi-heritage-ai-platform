@@ -53,7 +53,10 @@ from Agent.domain.itinerary.travel_planning import (
     candidate_to_payload,
 )
 from Agent.runtime import HarnessRuntimeError
-from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
+from Agent.domain.itinerary.itinerary_quality import (
+    transport_gate_clear,
+    transport_quality_blockers,
+)
 from Agent.domain.itinerary.route_focus import validate_focus_ids
 
 __all__ = ["TravelGenerationRunner"]
@@ -379,9 +382,17 @@ class TravelGenerationRunner:
             {"revision_id": revision.revision_id,
              "pending_count": len(itinerary.pending_items)},
         )
-        # candidate_ready 表示工作稿可在对话中继续讨论、编辑与制作攻略；
-        # 交通缺项单独作为 findings 暴露，不把可修复事实缺口变成 FAILED。
-        target_status = PlanningDraftStatus.CANDIDATE_READY
+        # 正式规格 §90：**路线质量门通过才允许草稿进入 candidate_ready**。
+        # 未过门时（无可用日程，或已有路线事实自相矛盾/数值非法）仍保留
+        # 结构化诊断行程供查看，但草稿必须停在**可恢复的非接受状态**
+        # （READY：条件仍齐、可再次生成或继续编辑），accept/finalize 因此
+        # 继续拒绝——不得伪装成待接受候选。门判据与接受门同源
+        # （``transport_gate_clear``），避免"可生成"与"可接受"两套口径漂移。
+        target_status = (
+            PlanningDraftStatus.CANDIDATE_READY
+            if transport_gate_clear(itinerary)
+            else PlanningDraftStatus.READY
+        )
         advanced = self._planning_store.transition_status(
             draft.draft_id, actor_user_id,
             expected_status=PlanningDraftStatus.GENERATING,

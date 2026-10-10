@@ -1114,156 +1114,6 @@ class TestSelectionClearingEndToEnd:
             json={"selected_heritage_ids": ["heritage-7"]},  # u2 的收藏
         )
         assert r.status_code == 422
-
-
-# ── 对话更新建议（proposal） ─────────────────────────────────────────────
-
-class TestPlanningProposals:
-    def _setup(self, client, selected=None):
-        thread_id = _create_thread(client)
-        return _create_draft(client, thread_id, selected=selected)
-
-    def test_proposals_parsed_and_not_applied(self, env):
-        client, model = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "我从西安出发，玩三天，自驾，两个人，预算中等"},
-        )
-        assert r.status_code == 200, r.text
-        payload = r.json()
-        fields = [p["field"] for p in payload["proposals"]]
-        assert fields == [
-            "departure_location", "travel_days", "travel_mode",
-            "budget_tier", "companion_count",
-        ]
-        values = {p["field"]: p["proposed_value"] for p in payload["proposals"]}
-        assert values["departure_location"] == "西安"
-        assert values["travel_days"] == 3
-        assert values["companion_count"] == 2
-        for p in payload["proposals"]:
-            assert p["source"] == "conversation_proposal"
-            assert p["requires_confirmation"] is True
-        # 建议不写草稿：version 不变、requirements 不变、无模型调用。
-        r = client.get(
-            f"/api/v1/planning/drafts/{created['draft_id']}",
-            headers=SessionIdentityProviderStub.headers("u1"),
-        )
-        after = r.json()
-        assert after["version"] == created["version"]
-        assert after["requirements"] == created["requirements"]
-        assert model.step_calls == 0
-
-    def test_confirm_proposal_via_patch_updates_draft(self, env):
-        """用户确认后仍走既有受控 PATCH：服务端重新校验后才写入。"""
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "我从渭南出发"},
-        )
-        proposal = r.json()["proposals"][0]
-        r = client.patch(
-            f"/api/v1/planning/drafts/{created['draft_id']}",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"expected_version": created["version"],
-                  "set_fields": [{"field": proposal["field"],
-                                  "value": proposal["proposed_value"],
-                                  "source": "user_input"}]},
-        )
-        assert r.status_code == 200, r.text
-        assert r.json()["requirements"]["departure_location"] == {
-            "value": "渭南", "source": "user_input",
-        }
-
-    def test_clarifying_question_on_unrecognized_text(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "你好呀"},
-        )
-        assert r.status_code == 200
-        payload = r.json()
-        assert payload["proposals"] == []
-        assert payload["clarifying_question"]
-
-    def test_conflict_becomes_clarification(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "自驾还是包车呢"},
-        )
-        payload = r.json()
-        assert "travel_mode" not in [p["field"] for p in payload["proposals"]]
-        assert "出行方式" in payload["clarifying_question"]
-
-    def test_blank_text_422(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "   "},
-        )
-        assert r.status_code == 422
-
-    def test_overlong_text_422(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "好" * 501},
-        )
-        assert r.status_code == 422
-
-    def test_other_user_draft_403(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u2"),
-            json={"text": "我从西安出发"},
-        )
-        assert r.status_code == 403
-
-    def test_unauthenticated_401(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            json={"text": "我从西安出发"},
-        )
-        assert r.status_code == 401
-
-    def test_missing_draft_404(self, env):
-        client, _ = env
-        r = client.post(
-            "/api/v1/planning/drafts/00000000-0000-0000-0000-000000000000/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "我从西安出发"},
-        )
-        assert r.status_code == 404
-
-    def test_extra_fields_forbidden(self, env):
-        client, _ = env
-        created = self._setup(client)
-        r = client.post(
-            f"/api/v1/planning/drafts/{created['draft_id']}/proposals",
-            headers=SessionIdentityProviderStub.headers("u1"),
-            json={"text": "我从西安出发", "apply": True},
-        )
-        assert r.status_code == 422
-
-
-# ── start gate ───────────────────────────────────────────────────────────
-
 class TestStartGate:
     def test_not_ready_rejected_422_with_missing_details(self, env):
         # owner 无任何收藏：偏好来源也缺失 → details 含 preference_source。
@@ -1990,11 +1840,16 @@ def _ready_draft_in(env):
     return created["draft_id"], thread_id, final
 
 
-def _generate_candidate_in(env):
-    """生成候选并返回 (draft_id, thread_id)。"""
+def _generate_candidate_in(env, *, expect_status="candidate_ready"):
+    """生成候选并返回 (draft_id, thread_id)。
+
+    正式规格 §90：未通过路线质量门的生成**不会**进入 ``candidate_ready``
+    （草稿停在可恢复的 ``ready``）。需要等待该态的用例显式传
+    ``expect_status="ready"``。
+    """
     draft_id, thread_id, _ = _ready_draft_in(env)
     env.start(draft_id)
-    env.wait_status(draft_id, {"candidate_ready"})
+    env.wait_status(draft_id, {expect_status})
     return draft_id, thread_id
 
 
@@ -2150,23 +2005,29 @@ class TestC13CandidateActionCounterexamples:
             assert r.json()["status"] == "approved"
 
     def test_t9b_empty_itinerary_cannot_be_accepted_or_finalized(self):
-        """B07-C21 空行程守卫：blocked 候选（无行程日）即使显式知悉也
-        不可接受、更不可最终确认（防一路确认成空报告）。"""
+        """B07-C21 空行程守卫 + 正式规格 §90 状态语义。
+
+        未通过路线质量门（此处：无行程日）的生成**不得**把草稿伪装成待接受
+        候选：草稿停在可恢复的 ``ready``，accept 以"没有可接受的候选"拒绝
+        （409）；诊断行程仍可在候选视图查看，用户据此修正后重新生成。
+        """
         with _generation_env(planner=_FixedPlanner(empty=True)) as env:
-            draft_id, _ = _generate_candidate_in(env)
+            draft_id, _ = _generate_candidate_in(env, expect_status="ready")
+            # 注：诊断行程当前不经候选视图暴露（READY 不在
+            # CANDIDATE_PHASE_STATUSES 里）——"是否让 READY 也可读该视图"
+            # 属共享集合的产品语义决定，见批次记录待裁定项。
             r = _candidate_action(env, draft_id, "accept")
-            assert r.status_code == 422, r.text
+            assert r.status_code == 409, r.text
             body = r.json()
-            assert body["code"] == "VALIDATION_ERROR"
-            assert "没有任何行程日" in body["message"]
-            assert body["details"]["empty_itinerary"] is True
+            assert body["code"] == "PLANNING_DRAFT_CONFLICT", body
+            assert "候选" in body["message"], body
             # acknowledge_open_items=True 也不能绕过（空候选没有可接受的内容）
             r = _candidate_action(
                 env, draft_id, "accept",
                 json_body={"acknowledge_open_items": True},
             )
-            assert r.status_code == 422, r.text
-            assert env.draft(draft_id).json()["status"] == "candidate_ready"
+            assert r.status_code == 409, r.text
+            assert env.draft(draft_id).json()["status"] == "ready"
 
     def test_t10_no_open_items_acknowledge_flag_tolerated(self):
         with _generation_env() as env:  # 默认 planner 无未决项

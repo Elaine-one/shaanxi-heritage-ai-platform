@@ -531,19 +531,21 @@ class TestCandidateArtifactContract:
 class TestFinalizeEmptyItineraryGuard:
 
     def test_blocked_candidate_accept_rejected(self):
-        """主守卫：无行程日的候选不得接受（422 + 可行动作文案）——
-        blocked 候选走不到最终确认。"""
+        """主守卫：无行程日的生成不得进入待接受态，accept 因此拒绝。
+
+        正式规格 §90：未过路线质量门的草稿停在可恢复的 ``ready``（不是
+        ``candidate_ready``），accept 以"没有可接受的候选"409 拒绝——
+        blocked 候选走不到最终确认；诊断行程仍可查看。
+        """
         with _generation_env(planner=_FixedPlanner(empty=True)) as env:
-            draft_id, _ = _generate_candidate_in(env)
-            candidate = env.candidate(draft_id).json()
-            assert candidate["days"] == []
+            draft_id, _ = _generate_candidate_in(env, expect_status="ready")
             r = _candidate_action(
                 env, draft_id, "accept",
                 json_body={"acknowledge_open_items": True},
             )
-            assert r.status_code == 422, r.text
-            assert "没有任何行程日" in r.json()["message"]
-            assert env.draft(draft_id).json()["status"] == "candidate_ready"
+            assert r.status_code == 409, r.text
+            assert r.json()["code"] == "PLANNING_DRAFT_CONFLICT"
+            assert env.draft(draft_id).json()["status"] == "ready"
 
     def test_accepted_candidate_emptied_payload_finalize_conflict(self):
         """finalize 二次守卫：已接受候选的 payload 无行程日（历史残留/

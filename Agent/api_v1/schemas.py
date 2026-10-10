@@ -63,9 +63,6 @@ __all__ = [
     "PlanningCandidateResponse",
     "PlanningCandidateAcceptRequest",
     "PlanningCandidateActionResponse",
-    "PlanningProposalRequest",
-    "PlanningProposalItemResponse",
-    "PlanningProposalResponse",
     "PlanningSavedPlanArtifactResponse",
     "PlanningSavedPlanResponse",
     "PlanningPlanListResponse",
@@ -792,40 +789,5 @@ class PlanningPlanListResponse(BaseModel):
     next_cursor: str | None = None
 
 
-class PlanningProposalRequest(BaseModel):
-    """自然语言草稿更新建议请求（仅解析建议，不写草稿）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    text: str = Field(min_length=1, max_length=500)
-
-    @field_validator("text")
-    @classmethod
-    def _text(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("输入不能为空")
-        return v
 
 
-class PlanningProposalItemResponse(BaseModel):
-    """一条草稿字段更新建议（``conversation_proposal``；确认后才经受控
-    PATCH 写入，不确认不生效——建议不等于写入）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    field: str
-    label: str
-    proposed_value: Any
-    display_value: str
-    reason: str
-    source: str = Field(default="conversation_proposal", pattern="^conversation_proposal$")
-    requires_confirmation: bool = Field(default=True)
-
-
-class PlanningProposalResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    draft_id: str = Field(pattern="^[0-9a-f-]{36}$")
-    proposals: list[PlanningProposalItemResponse] = Field(default_factory=list)
-    clarifying_question: str | None = None

@@ -200,6 +200,9 @@ def _composition_env() -> dict[str, str]:
     env.update({
         "AGENT_RUN_MAX_MODEL_STEPS": "8",
         "AGENT_RUN_MAX_TOOL_ROUNDS": "8",
+        # 该键曾带 default=30（静默回退），已按"所有 limit 必填"移除 →
+        # 测试须显式给值，不再依赖隐式默认。
+        "AGENT_RUN_MAX_PLANNING_TOOL_ROUNDS": "30",
         "AGENT_RUN_WALL_CLOCK_SECONDS": "300",
         "AGENT_RUN_TOKEN_BUDGET": "128000",
         "AGENT_RUN_TOOL_TIMEOUT_SECONDS": "30",
