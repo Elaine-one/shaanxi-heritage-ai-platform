@@ -95,6 +95,7 @@ from Agent.tools.knowledge_tools import (
     build_rag_read_tools,
     load_graph_reader,
 )
+from Agent.tools.amap_mcp_tools import build_amap_mcp_tools
 from Agent.tools.travel_read_tools import build_travel_read_tools
 from Agent.tools.web_research_tools import build_web_research_tools
 from Agent.tools.skill_tools import (
@@ -511,6 +512,12 @@ def build_dev_composition(env: dict[str, str] | None = None):
     heritage_read = _load_dev_heritage_read_tools(env)
     graph_read = _load_dev_graph_read_tools(env)
     travel_generation = _load_dev_travel_generation(env)
+    # D-22 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
+    # 进程照常启动）。同步入口在资源创建前断言无运行中事件循环，此处
+    # asyncio.run 一次完成发现并缓存到 bundle。
+    if getattr(travel_generation, "mcp_client", None) is not None:
+        asyncio.run(travel_generation.discover_mcp_read_tools())
+    mcp_read = build_amap_mcp_tools(travel_generation)
     travel_read = build_travel_read_tools(travel_generation)
     web_research = build_web_research_tools()
     # 技能：装配期校验全部 SKILL.md（写坏了要在启动时就知道），同一实例既供
@@ -522,7 +529,8 @@ def build_dev_composition(env: dict[str, str] | None = None):
                 if knowledge_retrieval_factory is not None else KnowledgeReadTools())
     env, model, verify_url, tool_catalog = _load_dev_model_and_verify_url(
         env, (*heritage_read.descriptors, *graph_read.descriptors,
-              *travel_read.descriptors, *rag_read.descriptors,
+              *travel_read.descriptors, *mcp_read.descriptors,
+              *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
@@ -553,7 +561,8 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     build_favorites_tool(),
                     *(capture_research_tool(tool, lambda: composition_ref[0])
                       for tool in (*heritage_read.tools, *graph_read.tools,
-                                   *travel_read.tools, *rag_read.tools,
+                                   *travel_read.tools, *mcp_read.tools,
+                                   *rag_read.tools,
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
                     build_load_skill_tool(skill_loader),
@@ -630,6 +639,11 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
     heritage_read = _load_dev_heritage_read_tools(env)
     graph_read = _load_dev_graph_read_tools(env)
     travel_generation = _load_dev_travel_generation(env)
+    # D-22 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
+    # 进程照常启动）；异步入口直接 await。
+    if getattr(travel_generation, "mcp_client", None) is not None:
+        await travel_generation.discover_mcp_read_tools()
+    mcp_read = build_amap_mcp_tools(travel_generation)
     travel_read = build_travel_read_tools(travel_generation)
     web_research = build_web_research_tools()
     # 技能：装配期校验全部 SKILL.md（写坏了要在启动时就知道），同一实例既供
@@ -641,7 +655,8 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                 if knowledge_retrieval_factory is not None else KnowledgeReadTools())
     env, model, verify_url, tool_catalog = _load_dev_model_and_verify_url(
         env, (*heritage_read.descriptors, *graph_read.descriptors,
-              *travel_read.descriptors, *rag_read.descriptors,
+              *travel_read.descriptors, *mcp_read.descriptors,
+              *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
@@ -670,7 +685,8 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     build_favorites_tool(),
                     *(capture_research_tool(tool, lambda: composition_ref[0])
                       for tool in (*heritage_read.tools, *graph_read.tools,
-                                   *travel_read.tools, *rag_read.tools,
+                                   *travel_read.tools, *mcp_read.tools,
+                                   *rag_read.tools,
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
                     build_load_skill_tool(skill_loader),

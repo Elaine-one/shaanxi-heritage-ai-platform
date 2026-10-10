@@ -114,15 +114,9 @@ def build_travel_read_tools(bundle):
             properties["transport_mode"] = {"type": "string", "enum": ["self_driving", "public_transport"]}
         register(name, description, properties, ["origin", "destination"], handler, attr)
 
-    poi = getattr(bundle, "poi", None)
-    if poi is not None:
-        async def lookup_places(keywords, city=""):
-            if not isinstance(city, str) or len(city) > 100:
-                raise ValueError("城市无效")
-            result = await poi.search_keyword(_text(keywords, "关键词"), city=city, limit=5)
-            return {"places": _public(result),
-                    "limitations": "地图地点检索；不证明营业、场次、价格或可预约。"}
-        register("lookup_travel_places", "检索真实餐饮、住宿、景点或体验地点；地图检索不等于营业/预约核实。",
-                 {"keywords": text, "city": {"type": "string", "maxLength": 100}},
-                 ["keywords"], lookup_places, "poi")
+    # D-22：lookup_travel_places（经厚 PoiSearchProvider 的模型侧 POI 工具）
+    # 退役——模型面 POI 检索由薄注册的 amap_maps_around_search /
+    # amap_maps_text_search 承接（tools/amap_mcp_tools.py，替换不并存）。
+    # bundle.poi 仍保留：它是确定性引擎（C37 用餐落点）的依赖注入端口，
+    # 与 MCP/模型面正交。
     return HeritageReadTools(tuple(t.descriptor for t in tools), tuple(tools))

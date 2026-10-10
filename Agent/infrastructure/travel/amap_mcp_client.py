@@ -32,6 +32,7 @@ import asyncio
 import json
 import logging
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 from Agent.core.contracts import ErrorCode
@@ -47,7 +48,22 @@ __all__ = [
     "MCP_TRANSPORTS",
     "MCP_HANDSHAKE_TIMEOUT_SECONDS",
     "MCP_CALL_TIMEOUT_SECONDS",
+    "McpToolSpec",
 ]
+
+
+@dataclass(frozen=True)
+class McpToolSpec:
+    """远端工具面的一个条目（D-22 薄注册的原始素材）。
+
+    字段**原样透传**，不做领域映射：``input_schema`` 是厂商 JSON Schema
+    dict，是否可进模型面由调用方（白名单 + 工具实装层）裁决；本类型只
+    保证"name 非空且 schema 是 dict"两个最低形态事实。
+    """
+
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
 
 _LOG = logging.getLogger(__name__)
 
@@ -274,6 +290,55 @@ class AmapMcpClient:
             _LOG.warning("地图工具 %s 调用失败：%s", name, type(exc).__name__)
             raise provider_unavailable_error(details={"capability": capability})
         return self._extract_object(name, result, capability)
+
+    async def list_tools(self, *, capability: str = "poi") -> tuple[McpToolSpec, ...]:
+        """发现远端工具面（D-22 薄注册：装配期握手 + ``list_tools``）。
+
+        与 :meth:`call_tool` 同一套会话/超时/形态纪律：会话未建立则惰性
+        握手；任何形态偏差归一为能力失败（不重试、不降级）。分页按协议
+        取全（高德当前单页返回全部工具，但实现不依赖这一点）。条目
+        **原样透传**——不过滤、不映射：白名单与命名空间是工具实装层的
+        治理决策，不是传输层的。
+
+        形态守卫（逐条跳过而非整体失败，保证一个坏条目不拖垮整个清单）：
+        ``name`` 非字符串/为空、``inputSchema`` 非 dict 的条目不计入；
+        ``description`` 非字符串按空串透传（空描述工具由上层拒绝注册）。
+        """
+        validate_unavailable_capability(capability)
+        await self.open(capability=capability)
+        session = self._session
+        specs: list[McpToolSpec] = []
+        cursor: str | None = None
+        while True:
+            try:
+                result = await asyncio.wait_for(
+                    session.list_tools(cursor=cursor),
+                    timeout=self._call_timeout,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                _LOG.warning("地图工具清单获取失败：%s", type(exc).__name__)
+                raise provider_unavailable_error(
+                    details={"capability": capability}
+                ) from None
+            for tool in getattr(result, "tools", None) or ():
+                name = getattr(tool, "name", None)
+                if not isinstance(name, str) or not name.strip():
+                    continue
+                schema = getattr(tool, "inputSchema", None)
+                if not isinstance(schema, dict):
+                    continue
+                description = getattr(tool, "description", None)
+                specs.append(McpToolSpec(
+                    name=name,
+                    description=description if isinstance(description, str) else "",
+                    input_schema=schema,
+                ))
+            cursor = getattr(result, "nextCursor", None)
+            if not cursor:
+                break
+        return tuple(specs)
 
     @staticmethod
     def _extract_object(name: str, result: Any, capability: str) -> dict:

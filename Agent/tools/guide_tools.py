@@ -71,8 +71,8 @@ def build_lookup_day_nearby_places_tool(poi: Any) -> AsyncTool:
         name=LOOKUP_DAY_NEARBY_PLACES,
         description=(
             "按**行程日**查询该日沿线餐饮或住宿候选（锚点自动取当日最后停靠，"
-            "留白日回退到上一停靠区域）。与 lookup_travel_places 的分工：本工具用于"
-            "「我知道要查哪一天」，lookup_travel_places 用于「我知道要查什么关键词」。"
+            "留白日回退到上一停靠区域）。与 amap_maps_text_search 的分工：本工具用于"
+            "「我知道要查哪一天」，关键词检索用于「我知道要查什么关键词」。"
             "建议不修改路线、不代表预订。"
         ),
         input_schema={"type": "object", "properties": {

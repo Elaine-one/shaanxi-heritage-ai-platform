@@ -30,15 +30,19 @@ B07-C36 起另有一组**可选的纯增量**键 ``AMAP_MCP_ENDPOINT`` /
 MCP——那三项经 MCP 拿到的是同一份数据，多写一份实现不增加能力，反而丢掉
 两个已经在用的 REST 实现。
 
-两点必须如实交代的边界：
+两点必须如实交代的边界（B07-D22 修订）：
 
-1. **装配期不建立 MCP 会话**。本模块是同步函数，而握手是异步的；故第一个
-   用到测距/POI 的调用才握手，握手失败按能力失败抛出。启动因此不依赖外部
-   服务可达——这是有意的，不是遗漏。
-2. **不存在静默回退**。这两个能力没有 REST 对应实现，"回退"无处可退，
-   fail-closed 在这里是**结构性成立**的，不是靠某一条 ``if`` 挡住的。
-   MCP 会话关闭由能力包的 ``aclose()`` 统一收口（会话 owner 是客户端，
-   adapter 不持有它）。
+1. **装配期握手与发现**（D-22 推翻 C36"装配期不建立会话"的旧口径）：
+   本模块的工厂仍是同步函数，只构造客户端；握手与 ``list_tools`` 发现由
+   :meth:`LocalTravelProviderBundle.discover_mcp_read_tools` 在 dev_server
+   装配链（同步入口 ``asyncio.run`` / 异步入口 ``await``）显式触发。
+   **发现失败降级为薄工具缺席**（固定 warning，进程照常启动）——"启动
+   不依赖外部服务可达"保留为"失败不阻断启动"，而非"完全不试"。既有
+   厚契约能力（distance/poi）的首次调用惰性握手语义不变。
+2. **不存在静默回退**。薄工具清单来自远端发现，白名单过滤在工具实装层
+   （``tools/amap_mcp_tools.py``）；清单缺席即工具缺席，"回退"无处可退，
+   fail-closed 在这里是**结构性成立**的。MCP 会话关闭由能力包的
+   ``aclose()`` 统一收口（会话 owner 是客户端，adapter 不持有它）。
 
 fail-closed：任一必需项缺失或半配置 → 抛 :class:`TravelAssemblyError` 拒绝
 装配，**不猜测、不降级、不静默退回测试替身**。错误消息只报键名，不回显值。
@@ -103,14 +107,16 @@ class LocalTravelProviderBundle:
     """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包。
 
     ``planner`` 为组合根消费的必备项；``geocoding`` 供出发地解析；
-    ``distance``/``poi`` 为 B07-C36 的 MCP 增量能力（未配置时为 ``None``）。
+    ``distance``/``poi`` 为 B07-C36 的 MCP 增量能力（未配置时为 ``None``）；
+    ``mcp_client`` 供 D-22 薄注册的工具发现（未配置时为 ``None``）。
 
-    三个 provider 属性都可能为 ``None``——消费方必须自己判空，不能假定
+    各 provider 属性都可能为 ``None``——消费方必须自己判空，不能假定
     装配成功（"未装配"是正常状态，不是异常）。
     """
 
     def __init__(self, planner, geocoding, closables, *,
-                 distance=None, poi=None, route=None, weather=None, transit=None) -> None:
+                 distance=None, poi=None, route=None, weather=None, transit=None,
+                 mcp_client=None) -> None:
         self.planner = planner
         self.geocoding = geocoding
         self.distance = distance
@@ -118,8 +124,49 @@ class LocalTravelProviderBundle:
         self.route = route
         self.weather = weather
         self.transit = transit
+        self.mcp_client = mcp_client
         self._closables = tuple(closables)
         self._close_task: asyncio.Task | None = None
+        # 公开属性（与 planner/poi 等同风格）：None=未发现；()=已发现但
+        # 缺席/失败降级；非空=可注册的远端工具清单（薄包装层读取它）。
+        self.mcp_read_specs: tuple | None = None
+
+    async def discover_mcp_read_tools(self) -> tuple:
+        """装配期发现薄注册工具面（D-22；幂等，失败降级为空元组）。
+
+        推翻 C36"装配期不握手"的就是这一步：薄注册工具必须在目录构建
+        前拿到 ``list_tools`` 清单，否则模型永远看不到它们。失败语义按
+        D-22 替代条款——**降级为能力缺席**（固定 warning，进程照常），
+        不阻断启动、不静默换实现。结果幂等缓存：重复调用零开销。
+        """
+        if self.mcp_read_specs is not None:
+            return self.mcp_read_specs
+        client = self.mcp_client
+        if client is None:
+            self.mcp_read_specs = ()
+            return ()
+        try:
+            specs = await client.list_tools()
+        except asyncio.CancelledError:
+            # 仅装配期成立：本方法无外部取消源，CancelledError 归因于握手
+            # 内部的 AnyIO task group 收尾（实测端点不可达即此形态——
+            # ExceptionGroup 内含 CancelledError，穿透 client 的
+            # ``except Exception``）。按 D-22 降级缺席；运行期
+            # ``call_tool`` 的取消穿透纪律不受影响。
+            logging.getLogger(__name__).warning(
+                "高德 MCP 握手在收尾中被取消（端点不可达的常见形态），"
+                "按失败降级：薄注册工具缺席",
+            )
+            self.mcp_read_specs = ()
+            return ()
+        except Exception as exc:  # noqa: BLE001 - 降级是本方法的语义
+            logging.getLogger(__name__).warning(
+                "高德 MCP 工具发现失败，薄注册工具缺席：%s", type(exc).__name__,
+            )
+            self.mcp_read_specs = ()
+            return ()
+        self.mcp_read_specs = tuple(specs)
+        return self.mcp_read_specs
 
     async def aclose(self) -> None:
         """关闭本包自有的 provider client 与 MCP 会话（幂等；显式触发）。
@@ -283,4 +330,7 @@ def build_local_travel_providers(env: Mapping[str, str] | None = None):
     return LocalTravelProviderBundle(
         planner, geocoding, closables, distance=distance, poi=poi,
         route=route, weather=weather, transit=transit,
+        # D-22 薄注册：客户端实例交给 bundle，供装配期 list_tools 发现
+        # 与薄工具调用共用（与 distance/poi 厚 adapter 同一会话 owner）。
+        mcp_client=mcp_client if config.mcp is not None else None,
     )

@@ -9,7 +9,8 @@ allowed-tools:
   - read_working_draft
   - lookup_travel_location
   - lookup_travel_weather
-  - lookup_travel_places
+  - amap_maps_around_search
+  - amap_maps_text_search
   - ask_user
 metadata:
   version: 2.0.0
@@ -33,8 +34,10 @@ metadata:
 3. **算工作稿**。用 `refresh_working_itinerary` 按当前条件算整条行程。它只算工作稿、
    不做攻略。想调单个条目（不重算路线与时段）用 `edit_working_draft`。
 4. **补事实再给结论**。缺地点、路线或天气时用 `lookup_travel_location` /
-   `lookup_travel_weather` / `lookup_travel_places` 查询；能力不可用要如实说明，
-   不要用印象补。
+   `lookup_travel_weather` 查询；查餐饮、景点等具体地点用 `amap_maps_around_search`
+   （沿线周边搜）或 `amap_maps_text_search`（关键词搜），餐饮检索优先陕菜、
+   老字号与非遗美食类关键词；地图检索不等于营业或预约核实，能力不可用要
+   如实说明，不要用印象补。
 5. **对照草稿与目标**。把新查到的结果与最新工作稿、用户目标对照；发现矛盾就继续
    调查或问关键取舍，而不是宣布完成。需要时用 `read_working_draft` 看当前版本。
 

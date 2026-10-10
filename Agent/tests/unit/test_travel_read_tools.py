@@ -15,6 +15,8 @@ def bundle():
         route=SimpleNamespace(get_route=AsyncMock(return_value={"distance_km": 20})),
         weather=SimpleNamespace(get_weather_window=AsyncMock(return_value={"summary": "晴"})),
         transit=SimpleNamespace(get_transit_options=AsyncMock(return_value={"options": []})),
+        # D-22：bundle.poi（厚 PoiSearchProvider）仍属引擎依赖端口，但模型面
+        # POI 工具已退役——旅行只读工具不再消费它。
         poi=SimpleNamespace(search_keyword=AsyncMock(return_value={"hits": []})),
     )
 
@@ -30,8 +32,16 @@ def test_absent_capabilities_not_advertised():
 
 def test_catalog_and_executor_same_source():
     tools = build_travel_read_tools(bundle())
-    assert len(tools.tools) == 5
+    assert len(tools.tools) == 4
     assert [d.name for d in tools.descriptors] == [t.descriptor.name for t in tools.tools]
+
+
+def test_poi_placeholder_retired_in_favor_of_thin_mcp_tools():
+    """D-22：模型面 POI 检索由薄注册 amap_* 承接，旧厚包装不并存。"""
+    names = [t.descriptor.name for t in build_travel_read_tools(bundle()).tools]
+    assert "lookup_travel_places" not in names
+    assert names == ["lookup_travel_location", "lookup_travel_weather",
+                     "lookup_travel_route", "lookup_travel_transit"]
 
 
 @pytest.mark.asyncio
@@ -68,13 +78,6 @@ async def test_upstream_secret_not_exposed():
     with pytest.raises(Exception) as caught:
         await handler(b, "lookup_travel_route")(origin="武汉", destination="西安")
     assert "secret-key" not in str(caught.value)
-
-
-@pytest.mark.asyncio
-async def test_place_search_bounded():
-    b = bundle()
-    await handler(b, "lookup_travel_places")(keywords="小吃", city="西安")
-    b.poi.search_keyword.assert_awaited_once_with("小吃", city="西安", limit=5)
 
 
 @pytest.mark.asyncio
