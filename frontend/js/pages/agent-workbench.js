@@ -475,17 +475,26 @@
             const body = document.createElement('div');
             const sourcesBox = document.createElement('div');
             sourcesBox.className = 'sources-box';
+            // B07-D22：思考折叠块——进行中展开、Run 完成折叠（P2）。
+            const thinkingBox = document.createElement('details');
+            thinkingBox.className = 'thinking-box';
+            thinkingBox.open = true;
+            const thinkingSummary = document.createElement('summary');
+            thinkingSummary.innerHTML = '<i class="fa-solid fa-brain" aria-hidden="true"></i> 思考过程';
+            const thinkingText = document.createElement('div');
+            thinkingText.className = 'thinking-text';
+            thinkingBox.append(thinkingSummary, thinkingText);
             const content = document.createElement('div');
             content.className = 'message-content streaming-text';
             const hint = document.createElement('p');
             hint.className = 'streaming-hint';
             hint.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> 正在回复…';
-            body.append(sourcesBox, content, hint);
+            body.append(thinkingBox, sourcesBox, content, hint);
             wrapper.append(avatar, body);
             elements.transcript.append(wrapper);
             elements.welcome.hidden = true;
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
-            return { content, hint, sourcesBox };
+            return { content, hint, sourcesBox, thinkingBox, thinkingText, raw: '' };
         }
 
         // B07-C17 来源引用小卡：仅标题（heritage_id 兜底）/来源类型等展示
@@ -495,19 +504,19 @@
             const card = document.createElement('details');
             card.className = 'sources-card';
             const summary = document.createElement('summary');
-            summary.textContent = `引用来源 ${sources.length} 条`;
+            summary.textContent = `参考来源 ${sources.length} 条`;
             const list = document.createElement('ul');
             sources.forEach((item) => {
                 if (!item || typeof item !== 'object') return;
                 const li = document.createElement('li');
+                // 拍板 c（D-22 呈现）：详情只写项目名称/来源类型——内部编号
+                // （heritage-XX）不上界面；无标题的条目只显示来源类型。
                 const label = typeof item.title === 'string' && item.title
                     ? item.title
-                    : (typeof item.heritage_id === 'string' && item.heritage_id
-                        ? item.heritage_id
-                        : '');
-                if (!label) return;
-                const kind = item.source_type === 'vector' ? '语料检索' : String(item.source_type ?? '');
-                li.textContent = kind ? `${label}（${kind}）` : label;
+                    : '';
+                const kind = item.source_type === 'vector' ? '资料检索' : String(item.source_type ?? '');
+                if (!label && !kind) return;
+                li.textContent = label ? `${label}（${kind}）` : kind;
                 list.append(li);
             });
             card.append(summary, list);
@@ -522,14 +531,46 @@
             if (!bubble?.content) return;
             const node = bubble.content.closest('.message');
             if (!node || !node.isConnected) return;
-            const content = bubble.content.textContent;
+            const content = bubble.raw ?? bubble.content.textContent;
             if (!content) { node.remove(); return; }
             node.classList.remove('is-streaming');
             node.removeAttribute('id');
             bubble.content.classList.remove('streaming-text');
             bubble.hint.remove();
             node.dataset.transcriptRole = 'assistant';
+            // dataset 存源文本（P2：流式渲染后 textContent 是渲染近似，
+            // 不能回写覆盖源文本语义）。
             node.dataset.transcriptContent = content;
+            const thinking = node.querySelector('.thinking-box');
+            if (thinking) thinking.open = false;
+        }
+
+        // B07-D22：流式期间的悬置闭合——未闭合代码围栏补齐，防止部分渲染
+        // 闪烁（表格容忍 marked 的部分渲染形态）。
+        function closeUnterminatedFence(markdownText) {
+            const fences = (markdownText.match(/```/g) || []).length;
+            return fences % 2 === 1 ? markdownText + '\n```' : markdownText;
+        }
+
+        // 流式节流增量 Markdown 渲染（P2）：~100ms 防抖对累积源文本重跑
+        // marked + sanitize（管线与历史渲染同源）；强制刷出由调用方触发。
+        function renderStreamMarkdown(contentEl, rawText, finalPass = false) {
+            if (contentEl._renderTimer) {
+                if (!finalPass) return;
+                clearTimeout(contentEl._renderTimer);
+                contentEl._renderTimer = null;
+            }
+            const paint = () => {
+                if (window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
+                    contentEl.innerHTML = window.Sanitizer.sanitizeRichHTML(
+                        window.marked.parse(closeUnterminatedFence(rawText),
+                                            { breaks: true, gfm: true }));
+                } else {
+                    contentEl.textContent = rawText;
+                }
+            };
+            if (finalPass) paint();
+            else contentEl._renderTimer = setTimeout(paint, 100);
         }
 
         // A fresh EventSource starts replay at event 0. The active Run exposes
@@ -694,6 +735,7 @@
                 // 重建占位继续接 content_delta——同一 SSE 连接不重开。
                 let bubble = appendStreamingBubble();
                 let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
+                let thinkingText = '';
                 openRunStream(runId, {
                     onToolResult: (payload) => {
                         if (payload.ok && ['start_planning', 'update_draft', 'refresh_working_itinerary', 'prepare_travel_report'].includes(payload.name)) {
@@ -710,14 +752,26 @@
                         );
                         elements.messageList.scrollTop = elements.messageList.scrollHeight;
                     },
+                    onThinkingDelta: (payload) => {
+                        // B07-D22：思考流式增量（AGENT_STREAM_THINKING=true 时
+                        // 服务端才投影）；进行中展开、完成后折叠重插。
+                        if (!bubble || typeof payload.text !== 'string' || !payload.text) return;
+                        thinkingText += payload.text;
+                        bubble.thinkingText.textContent = thinkingText;
+                        bubble.thinkingBox.open = true;
+                        elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                    },
                     onDelta: (payload) => {
                         if (bubble && typeof payload.text === 'string' && payload.text) {
                             const delta = skipPersistedDeltaPrefix(payload.text, replayPrefixRemaining);
                             replayPrefixRemaining = delta.remaining;
                             if (!delta.text) return;
-                            bubble.content.textContent += delta.text;
+                            // P2：流式节流增量 Markdown 渲染（源文本缓冲，
+                            // dataset 仍存源文本以保持 transcript 校准语义）。
+                            bubble.raw = (bubble.raw || '') + delta.text;
                             const node = bubble.content.closest('.message');
-                            if (node) node.dataset.transcriptContent = bubble.content.textContent;
+                            if (node) node.dataset.transcriptContent = bubble.raw;
+                            renderStreamMarkdown(bubble.content, bubble.raw);
                             elements.messageList.scrollTop = elements.messageList.scrollHeight;
                         }
                     },
@@ -739,11 +793,11 @@
                     },
                     onDone: (payload) => {
                         dismissInteractionCard();
-                        resolve({ status: 'completed', payload });
+                        resolve({ status: 'completed', payload, thinkingText });
                     },
                     onError: (payload) => {
                         dismissInteractionCard();
-                        resolve({ status: 'error', payload: payload || {} });
+                        resolve({ status: 'error', payload: payload || {}, thinkingText });
                     },
                 });
             });
@@ -751,6 +805,27 @@
 
         // 终态后的统一收尾：Transcript 回读校准 + 提示/重试回填。
         async function settleRunOutcome(threadId, outcome, retryText) {
+            // B07-D22/P2：Run 完成后把思考折叠块（折叠态）重插到最后一条
+            // 助手气泡前——loadTranscript 重建不含思考，这里补回留档。
+            const thinking = (outcome.thinkingText || '').trim();
+            if (thinking) {
+                const box = document.createElement('details');
+                box.className = 'thinking-box is-settled';
+                const summary = document.createElement('summary');
+                summary.innerHTML = '<i class="fa-solid fa-brain" aria-hidden="true"></i> 思考过程';
+                const body = document.createElement('div');
+                body.className = 'thinking-text';
+                body.textContent = thinking;
+                box.append(summary, body);
+                const assistantNodes = elements.transcript.querySelectorAll(
+                    '.message.is-assistant');
+                const lastAssistant = assistantNodes[assistantNodes.length - 1];
+                if (lastAssistant) {
+                    lastAssistant.before(box);
+                } else {
+                    elements.transcript.append(box);
+                }
+            }
             const currentBubble = document.getElementById('streaming-message');
             if (outcome.status === 'error') preserveStreamingBubble({
                 content: currentBubble?.querySelector('.streaming-text'),

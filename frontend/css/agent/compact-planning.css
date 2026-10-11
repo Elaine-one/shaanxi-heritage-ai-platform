@@ -158,3 +158,8 @@
     }
     .planning-compact-actions > span:first-child { display: none; }
 }
+
+/* ── B07-D22/P2：思考折叠块 ─────────────────────────────────────────── */
+.thinking-box { margin: 0 0 6px; font-size: 12px; color: #7b704f; border: 1px dashed #e3d5b8; border-radius: 8px; background: #fbf6ea; }
+.thinking-box summary { cursor: pointer; padding: 4px 8px; color: #9a8d73; user-select: none; }
+.thinking-box .thinking-text { padding: 4px 10px 8px; white-space: pre-wrap; color: #6d6455; max-height: 200px; overflow: auto; }

@@ -196,6 +196,13 @@
         const skipped = Math.min(chars.length, Math.max(0, remaining));
         return { text: chars.slice(skipped).join(''), remaining: remaining - skipped };
     }
+    // B07-D22/P2：流式悬置闭合（未闭合代码围栏补齐）与节流增量 Markdown
+    // 渲染——与 agent-workbench.js 同源管线（marked + Sanitizer 白名单）。
+    function closeUnterminatedFence(markdownText) {
+        const fences = (markdownText.match(/```/g) || []).length;
+        return fences % 2 === 1 ? markdownText + '\n```' : markdownText;
+    }
+
     function showCancel(visible) {
         const button = $('planning-compact-cancel'); if (!button) return;
         button.hidden = !visible;
@@ -222,6 +229,17 @@
             bubble.classList.add('is-streaming');
             row.id = 'planning-compact-streaming';
             row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
+            // B07-D22：思考折叠块（进行中展开、完成折叠）。
+            let thinkingText = '';
+            const thinkingBox = document.createElement('details');
+            thinkingBox.className = 'thinking-box'; thinkingBox.open = true;
+            const thinkingSummary = document.createElement('summary');
+            thinkingSummary.textContent = '思考过程';
+            const thinkingBody = document.createElement('div');
+            thinkingBody.className = 'thinking-text';
+            thinkingBox.append(thinkingSummary, thinkingBody);
+            bubble.before(thinkingBox);
+            let raw = '';
             let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
             box.appendChild(row); box.scrollTop = box.scrollHeight;
             let lastEventId = 0; let errorStreak = 0; let closed = false;
@@ -292,15 +310,36 @@
                 const payload = accept(event);
                 if (payload) question(payload);
             });
+            es.addEventListener('thinking_delta', (event) => {
+                const p = accept(event);
+                if (p && typeof p.text === 'string' && p.text) {
+                    thinkingText += p.text;
+                    thinkingBody.textContent = thinkingText;
+                    thinkingBox.open = true;
+                    box.scrollTop = box.scrollHeight;
+                }
+            });
             es.addEventListener('content_delta', (event) => {
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
                     const delta = skipPersistedDeltaPrefix(p.text, replayPrefixRemaining);
                     replayPrefixRemaining = delta.remaining;
                     if (!delta.text) return;
-                    bubble.textContent += delta.text;
-                    row.dataset.transcriptContent = bubble.textContent;
-                    box.scrollTop = box.scrollHeight;
+                    // P2：流式节流增量 Markdown（源文本缓冲，dataset 存源文本）。
+                    raw += delta.text;
+                    row.dataset.transcriptContent = raw;
+                    if (!bubble._renderTimer) {
+                        bubble._renderTimer = setTimeout(() => {
+                            bubble._renderTimer = null;
+                            if (window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
+                                bubble.innerHTML = window.Sanitizer.sanitizeRichHTML(
+                                    window.marked.parse(closeUnterminatedFence(raw), { breaks: true, gfm: true }));
+                            } else {
+                                bubble.textContent = raw;
+                            }
+                            box.scrollTop = box.scrollHeight;
+                        }, 100);
+                    }
                 }
             });
             es.addEventListener('tool_result', (event) => {

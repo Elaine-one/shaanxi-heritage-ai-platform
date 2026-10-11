@@ -621,3 +621,15 @@ body.is-resizing * {
     .suggestion-list { align-items: stretch; flex-direction: column; }
     .suggestion { width: 100%; }
 }
+
+/* ── B07-D22/P2：思考折叠块与富格式（表格/代码块） ─────────────────── */
+.thinking-box { margin: 0 0 7px; font-size: 12px; color: #7b704f; border: 1px dashed #e3d5b8; border-radius: 8px; background: #fbf6ea; }
+.thinking-box summary { cursor: pointer; padding: 5px 9px; color: #9a8d73; user-select: none; }
+.thinking-box summary:hover { color: #7b704f; }
+.thinking-box .thinking-text { padding: 4px 10px 8px; white-space: pre-wrap; color: #6d6455; max-height: 220px; overflow: auto; }
+.message-content table { border-collapse: collapse; margin: .6em 0; width: 100%; font-size: 13px; }
+.message-content th, .message-content td { border: 1px solid #e8dcc4; padding: 5px 8px; text-align: left; vertical-align: top; }
+.message-content th { background: #f7efdd; color: #6b5d3f; }
+.message-content tr:nth-child(even) td { background: #fdfaf2; }
+.message-content code { background: #f6efe0; padding: 1px 4px; border-radius: 4px; }
+.message-content pre { background: #f6efe0; padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
