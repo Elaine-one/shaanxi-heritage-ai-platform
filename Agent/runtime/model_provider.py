@@ -100,6 +100,7 @@ __all__ = [
     "ModelCallResult",
     # 流式协议
     "ModelStreamTextDelta",
+    "ModelStreamThinkingDelta",
     "ModelStreamToolCall",
     "ModelStreamDone",
     "accumulate_stream_events",
@@ -133,6 +134,33 @@ SUPPORTED_LLM_PROVIDER_KIND = "openai_compatible"
 #: fail-closed 拒绝）。
 _STREAMING_ENV_KEY = "LLM_STREAMING"
 
+#: 思考模式键（B07-D22；可选三态键：缺省**不传任何思考参数**——对任何通道
+#: 零副作用；"1" 按官方 DeepSeek 形态传 ``thinking: {"type": "enabled"}``；
+#: "0" 显式不传（等同缺省）。非官方通道对未知参数实测被忽略（不报错）。
+#: 官方 DeepSeek 默认不思考，故本键缺省即"不开启思考"的正常形态。
+_ENABLE_THINKING_ENV_KEY = "LLM_ENABLE_THINKING"
+
+
+def _parse_enable_thinking(
+    source: Mapping[str, str],
+) -> bool | None:
+    """三态解析 ``LLM_ENABLE_THINKING``（缺省 None=不传参数）。
+
+    仅接受 "0"/"1"（其余值 fail-closed）；"1" 映射 True、"0" 映射 False、
+    缺省 None——None 与 False 在请求层等价（都不传思考参数），区分保留
+    是为了配置审计能区分"未配置"与"显式关闭"。
+    """
+    raw = (source.get(_ENABLE_THINKING_ENV_KEY) or "").strip()
+    if not raw:
+        return None
+    if raw == "1":
+        return True
+    if raw == "0":
+        return False
+    raise CanonicalLlmConfigError(
+        "LLM_ENABLE_THINKING 非法（仅接受 0/1 或留空）"
+    )
+
 # 模型名上限（防御超长输入；字符集以外的合法性由 provider 服务自行判定）。
 _MODEL_NAME_MAX_CHARS = 128
 
@@ -158,6 +186,10 @@ class CanonicalLlmConfig:
     streaming: bool = True
     temperature: float = 0.7
     max_tokens: int = 4096
+    # 思考模式三态（B07-D22）：None=不传任何思考参数（任何通道零副作用，
+    # 官方 DeepSeek 默认即不思考）；True=按官方形态传 thinking.enabled；
+    # False=不传（与 None 等效，显式表达"不开启"）。
+    enable_thinking: bool | None = None
 
 
 def _is_blank(value: Any) -> bool:
@@ -466,6 +498,20 @@ class ModelStreamTextDelta:
 
 
 @dataclass(frozen=True)
+class ModelStreamThinkingDelta:
+    """一段思考通道增量（B07-D22；provider 思考字段的原生流式输出）。
+
+    来源是 provider 思考通道（如千问/方舟 ``reasoning_content``、DeepSeek
+    官方 ``thinking`` 输出）——过程/回答的分离由 provider 原生承载，服务端
+    不做归属推断。聚合语义与 TextDelta 同型（拼接 == 聚合 == 持久化思考
+    正文），**不计入** :class:`ModelCallResult` 的 ``content``（回答正文只含
+    content 通道）。
+    """
+
+    text: str
+
+
+@dataclass(frozen=True)
 class ModelStreamToolCall:
     """一次完整工具调用（在流结束、参数聚合完成后发出）。"""
 
@@ -557,6 +603,7 @@ async def accumulate_stream_events(
     events: AsyncIterator[Any],
     *,
     on_text_delta: Callable[[str], None] | None = None,
+    on_thinking_delta: Callable[[str], None] | None = None,
 ) -> ModelCallResult:
     """把规范化流事件聚合为一个 :class:`ModelCallResult`。
 
@@ -581,7 +628,11 @@ async def accumulate_stream_events(
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.MALFORMED_RESPONSE
             )
-        if isinstance(event, ModelStreamTextDelta):
+        if isinstance(event, ModelStreamThinkingDelta):
+            # 思考增量只走观察回调，不进 content 聚合（回答正文不含思考）。
+            if on_thinking_delta is not None:
+                on_thinking_delta(event.text)
+        elif isinstance(event, ModelStreamTextDelta):
             content_parts.append(event.text)
             if on_text_delta is not None:
                 on_text_delta(event.text)
@@ -891,11 +942,13 @@ class OpenAICompatibleProvider:
     )
 
     def __init__(self, transport: ModelTransport, *, model_name: str,
-                 temperature: float = 0.7, max_tokens: int = 4096) -> None:
+                 temperature: float = 0.7, max_tokens: int = 4096,
+                 enable_thinking: bool | None = None) -> None:
         self._transport = transport
         self._model_name = model_name
         self._temperature = temperature
         self._max_tokens = max_tokens
+        self._enable_thinking = enable_thinking
 
     def _payload(self, request: ModelCallRequest) -> dict[str, Any]:
         payload = _ModelHttpPayload(
@@ -905,6 +958,10 @@ class OpenAICompatibleProvider:
         payload["temperature"] = self._temperature
         if self._max_tokens:
             payload["max_tokens"] = self._max_tokens
+        if self._enable_thinking:
+            # B07-D22：按官方 DeepSeek 形态显式开启思考；None/False 不传
+            # （任何通道零副作用）。方舟等通道实测忽略该参数（不报错）。
+            payload["thinking"] = {"type": "enabled"}
         return payload
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
@@ -938,6 +995,12 @@ class OpenAICompatibleProvider:
                     )
                 delta = choice.get("delta")
                 if isinstance(delta, dict):
+                    thinking = delta.get("reasoning_content")
+                    if isinstance(thinking, str) and thinking:
+                        # B07-D22：provider 思考通道原生增量（方舟/千问
+                        # reasoning_content、DeepSeek thinking 输出）。独立
+                        # 规范化事件，不混入 content。
+                        yield ModelStreamThinkingDelta(text=thinking)
                     text = delta.get("content")
                     if isinstance(text, str) and text:
                         yield ModelStreamTextDelta(text=text)
@@ -1379,6 +1442,7 @@ class ProviderRuntimeModel:
         call_request = self._build_call_request(request)
         remaining = request.remaining_wall_clock_seconds
         stream_sink = request.stream_sink
+        thinking_sink = request.thinking_sink
         if remaining is not None:
             if (
                 not isinstance(remaining, (int, float))
@@ -1392,7 +1456,8 @@ class ProviderRuntimeModel:
                 # 自己的新限制。它包住完整重试链（请求 + backoff + 流聚合），
                 # 因此任何累计耗时都不得越过 loop 传入的截止点。
                 async with asyncio.timeout(float(remaining)):
-                    result = await self._invoke(call_request, stream_sink)
+                    result = await self._invoke(
+                        call_request, stream_sink, thinking_sink)
             except TimeoutError:
                 raise ModelProviderFailureError(
                     ModelProviderFailureKind.TIMEOUT
@@ -1455,9 +1520,11 @@ class ProviderRuntimeModel:
     async def _invoke(
         self, call_request: ModelCallRequest,
         stream_sink: Callable[[str], None] | None = None,
+        thinking_sink: Callable[[str], None] | None = None,
     ) -> ModelCallResult:
         if self._use_streaming:
-            return await self._stream_call(call_request, stream_sink)
+            return await self._stream_call(call_request, stream_sink,
+                                           thinking_sink)
         return await self._complete_with_retries(call_request)
 
     async def _complete_with_retries(
@@ -1488,6 +1555,7 @@ class ProviderRuntimeModel:
     async def _stream_call(
         self, call_request: ModelCallRequest,
         stream_sink: Callable[[str], None] | None = None,
+        thinking_sink: Callable[[str], None] | None = None,
     ) -> ModelCallResult:
         async def _events() -> AsyncIterator[Any]:
             async for event in self._provider.stream(call_request):
@@ -1496,25 +1564,36 @@ class ProviderRuntimeModel:
         # 流聚合内的失败同样适用重试语义（生成器在聚合前完整消费）；
         # 但已对外发出 delta 的尝试不得重试——delta 投影是外部可见
         # 副作用，重试会产生重复投影（B07-C16）。
-        return await self._complete_with_retries_stream(_events, stream_sink)
+        return await self._complete_with_retries_stream(
+            _events, stream_sink, thinking_sink)
 
     async def _complete_with_retries_stream(
         self, events_factory,
         on_text_delta: Callable[[str], None] | None = None,
+        on_thinking_delta: Callable[[str], None] | None = None,
     ) -> ModelCallResult:
         attempt = 0
         while True:
             emitted = 0
 
-            def _sink(text: str) -> None:
+            def _sink(text: str, *, _thinking: bool = False) -> None:
                 nonlocal emitted
+                # 思考增量同样属外部可见副作用：已发出的尝试不得重试
+                # （重复投影，B07-C16 同一纪律）。
                 emitted += 1
-                if on_text_delta is not None:
+                if _thinking:
+                    if on_thinking_delta is not None:
+                        on_thinking_delta(text)
+                elif on_text_delta is not None:
                     on_text_delta(text)
+
+            def _thinking_sink(text: str) -> None:
+                _sink(text, _thinking=True)
 
             try:
                 return await accumulate_stream_events(
                     events_factory(), on_text_delta=_sink,
+                    on_thinking_delta=_thinking_sink,
                 )
             except ModelProviderFailureError as exc:
                 if (
@@ -1649,6 +1728,7 @@ def build_canonical_production_model(
     provider = OpenAICompatibleProvider(
         transport, model_name=config.model,
         temperature=config.temperature, max_tokens=config.max_tokens,
+        enable_thinking=config.enable_thinking,
     )
     return ProviderRuntimeModel(
         provider,

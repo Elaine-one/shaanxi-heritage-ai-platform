@@ -289,6 +289,7 @@ class SlowFakeModel(FakeModel):
 def _build_harness(
     model_script=None, *, store: FakeRunLifecycleStore | None = None,
     model=None, generation_runner=None, checkpointer=None, checkpoint_db=None,
+    knowledge_retrieval=None,
 ):
     store = store if store is not None else FakeRunLifecycleStore()
     thread_repo = InMemoryThreadRepository()
@@ -304,6 +305,7 @@ def _build_harness(
             )
         ),
         checkpoint_provider=recovery_store._provider,
+        knowledge_retrieval=knowledge_retrieval,
     )
     model = model or FakeModel(model_script or list(_DEFAULT_SCRIPT))
     harness = PersistentHeritageHarness(
@@ -1956,3 +1958,37 @@ class TestPersistentHeritageHarnessShutdown:
         harness, _, _, _, _ = _build_harness(checkpointer=saver)
         _run(harness.aclose())
         assert saver.conn.closed is False
+
+
+class TestPreLoopFailureErrorFrame:
+    """P-G（B07-D22 呈现批次）：循环启动前失败同样投影 error 终止帧。
+
+    此前该阶段（组装/检索/工具解析）失败零帧，SSE 消费者只能永远
+    "正在回复…"（真机 P-A 的呈现层缺陷）。修复后 error 帧先于 settle
+    投影，前端据帧显示固定安全文案并关流。
+    """
+
+    def test_pg_pre_loop_failure_projects_error_frame(self):
+        class _ExplodingRetrieval:
+            async def retrieve(self, request):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="检索配置坏了（固定安全文案）",
+                )
+
+        harness, store, thread_repo, transcript_repo, recovery_store = (
+            _build_harness(knowledge_retrieval=_ExplodingRetrieval()))
+        tid = _seed_thread(thread_repo)
+        handle, snapshot = _run(_start_and_wait(
+            harness,
+            StartRunCommand(thread_id=tid, user_input="介绍一下皮影戏",
+                            actor_user_id="u1"),
+        ))
+        assert snapshot.status is RunStatus.FAILED
+        # 检索依赖故障在组装期归一为 KNOWLEDGE_DEGRADED（固定文案）——
+        # 断言的本意是"error 帧到达"，不是特定错误码。
+        assert snapshot.error_code is ErrorCode.KNOWLEDGE_DEGRADED
+        events = harness._deps.event_store.list_events(handle.run_id)
+        error_frames = [e for e in events if e.type is EventType.ERROR]
+        assert error_frames, "组装阶段失败必须投影 error 终止帧（P-G）"
+        assert error_frames[0].payload["code"] == "KNOWLEDGE_DEGRADED"

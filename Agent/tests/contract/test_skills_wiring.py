@@ -376,6 +376,19 @@ class TestCorePromptSplit:
         core = travel_assistant_instruction()
         assert "简体中文" in core, "常驻提示词未约束回复语言"
 
+    def test_core_bans_internal_identifiers_in_user_facing_text(self):
+        """P-C：常驻提示词必须禁止正文复述内部编号/系统词汇。
+
+        真机里模型把 heritage-22、草稿编号、"知识库/图谱"写进了面向用户的
+        回复——内部定位词汇不该让用户看到（来源明细由界面"参考来源"承载）。
+        """
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+
+        core = travel_assistant_instruction()
+        assert "heritage-" in core and "不得出现" in core, (
+            "常驻提示词未约束内部标识复述"
+        )
+
     def test_core_carries_no_workflow_sop(self):
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 

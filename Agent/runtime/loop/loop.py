@@ -81,7 +81,10 @@ class ControlledLoop:
         actor_user_id: str | None = None,
         checkpointer: BaseCheckpointSaver | None = None,
         execution_context: Any | None = None,
+        expose_thinking: bool = False,
     ) -> None:
+        # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
+        self._expose_thinking = expose_thinking
         self._execution_context = execution_context
         self._model = model
         self._executor = executor
@@ -110,6 +113,7 @@ class ControlledLoop:
             context=context,
             execution_context=self._execution_context,
             allowed_tools=allowed_tools,
+            expose_thinking=self._expose_thinking,
         )
 
     def _config(

@@ -81,6 +81,11 @@ class ModelRequest:
     # 缺省 None=不观察（非流式模型忽略该字段）。事件 event_id 仍由
     # RuntimeEvent owner（projector）分配——sink 不构成第二事件通道。
     stream_sink: Callable[[str], None] | None = None
+    # 思考通道增量上抛（B07-D22）：loop 注入的 per-call sink（与 stream_sink
+    # 同型同生命周期），provider 思考字段（reasoning_content 等）的增量逐段
+    # 调用之；缺省 None=不观察（无思考字段/投影关闭的模型零调用）。事件
+    # event_id 仍由 RuntimeEvent owner 分配——sink 不构成第二事件通道。
+    thinking_sink: Callable[[str], None] | None = None
     actor_user_id: str | None = None  # 服务端执行身份；不构成模型可写参数
 
 

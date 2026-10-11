@@ -38,6 +38,7 @@ from Agent.core.contracts.errors import http_status_for
 from Agent.runtime import ModelRequest, ToolCallRequest
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model_provider import (
+    ModelStreamThinkingDelta,
     CANONICAL_LLM_ENV_KEYS,
     CanonicalLlmConfig,
     CanonicalLlmConfigError,
@@ -968,6 +969,39 @@ class TestStreamingProtocol:
     def _provider(self, handler) -> OpenAICompatibleProvider:
         transport = _make_transport(_VALID_ENV, handler)
         return OpenAICompatibleProvider(transport, model_name="m1")
+
+    async def test_thinking_deltas_route_to_callback_not_content(self):
+        """B07-D22：思考增量走 on_thinking_delta 回调，**不进 content 聚合**。"""
+        events = []
+        async def gen():
+            yield ModelStreamThinkingDelta(text="思考一")
+            yield ModelStreamThinkingDelta(text="思考二")
+            yield ModelStreamTextDelta(text="回答")
+            yield ModelStreamDone(finish_reason="stop")
+        seen: list[str] = []
+        result = await accumulate_stream_events(
+            gen(), on_thinking_delta=seen.append,
+        )
+        assert seen == ["思考一", "思考二"]
+        assert result.content == "回答"
+
+    async def test_openai_reasoning_content_frames_to_thinking_delta(self):
+        """SSE 的 reasoning_content 增量映射为 ModelStreamThinkingDelta，
+        不与 content 混流（真机：方舟/千问通道实测 298 个思考 delta）。"""
+        frames = [
+            'data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}',
+            'data: {"choices":[{"delta":{"content":"回答"}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            'data: [DONE]',
+        ]
+        provider = self._provider(_sse_responder(frames))
+        events = [event async for event in provider.stream(_call_request())]
+        thinking = [
+            e for e in events if isinstance(e, ModelStreamThinkingDelta)
+        ]
+        texts = [e for e in events if isinstance(e, ModelStreamTextDelta)]
+        assert [t.text for t in thinking] == ["思考中"]
+        assert [t.text for t in texts] == ["回答"]
 
     async def test_openai_stream_frames_to_canonical_events(self):
         frames = [

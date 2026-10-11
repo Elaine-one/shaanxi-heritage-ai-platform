@@ -317,6 +317,25 @@ def build_canonical_deps_from_env(
     return CanonicalComposition(deps=deps, persistence=persistence, config=config)
 
 
+def _parse_expose_thinking(env: dict[str, str] | None) -> bool:
+    """解析 ``AGENT_STREAM_THINKING``（B07-D22；fail-closed）。
+
+    缺省 ``False``——思考增量是内部过程文本，"不暴露"是安全态；``1`` 时
+    ``thinking_delta`` 事件投影给客户端（开发者调试）；其余值拒绝启动。
+    """
+    raw = (env or {}).get("AGENT_STREAM_THINKING", "")
+    raw = raw.strip()
+    if not raw:
+        return False
+    if raw == "1":
+        return True
+    if raw == "0":
+        return False
+    raise ValueError(
+        "AGENT_STREAM_THINKING 非法（仅接受 0/1 或留空）"
+    )
+
+
 def build_canonical_persistent_composition(
     env: dict[str, str] | None = None,
     *,
@@ -443,6 +462,7 @@ def build_canonical_persistent_composition(
             run_store=persistence.run_store,
             thread_repo=persistence.thread_store,
             transcript_repo=persistence.transcript_store,
+            expose_thinking=_parse_expose_thinking(env),
             recovery_store=persistence.recovery_store,
             model=PlanningStateModel(model, _planning_guidance_provider(
                 persistence.planning_store, persistence.plan_store,

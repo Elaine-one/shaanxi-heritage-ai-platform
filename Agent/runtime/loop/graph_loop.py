@@ -124,6 +124,9 @@ class LoopRuntimeContext:
     context: Any | None = None
     execution_context: Mapping[str, Any] | None = None
     allowed_tools: tuple[str, ...] | None = None
+    # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
+    # 默认 False=思考增量不产生任何事件）。经 ControlledLoop 构造透传。
+    expose_thinking: bool = False
 
 
 # ── 序列化边界（图状态 ↔ 运行时对象） ────────────────────────────────────
@@ -367,6 +370,14 @@ def build_loop_graph(
                 type=EventType.CONTENT_DELTA, payload={"text": text},
             )
 
+        def emit_thinking_delta(text: str) -> None:
+            # B07-D22：思考通道流式增量（provider reasoning_content 原生
+            # 分离）；投影受装配期开关控制——False 时 sink 根本不注入。
+            rt.projector.emit(
+                run_id=run_id, thread_id=thread_id,
+                type=EventType.THINKING_DELTA, payload={"text": text},
+            )
+
         request = ModelRequest(
             thread_id=thread_id,
             run_id=run_id,
@@ -403,6 +414,9 @@ def build_loop_graph(
             ),
             allowed_tools=rt.allowed_tools,
             stream_sink=emit_stream_delta,
+            thinking_sink=(
+                emit_thinking_delta if rt.expose_thinking else None
+            ),
         )
         response = await rt.model.step(request)
         model_steps += 1

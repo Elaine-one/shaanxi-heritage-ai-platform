@@ -171,6 +171,7 @@ class PersistentHeritageHarness:
         generation_runner=None,
         checkpointer: BaseCheckpointSaver | None = None,
         checkpoint_db: str | None = None,
+        expose_thinking: bool = False,
     ) -> None:
         # fail-closed（B07-C4）：模型输入组装与能力筛选是 Run 必经契约，
         # context_assembler/tool_catalog 缺失在构造期失败（不静默降级）。
@@ -182,6 +183,9 @@ class PersistentHeritageHarness:
         self._transcript_repo = transcript_repo
         self._recovery_store = recovery_store
         self._model = model
+        # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
+        # 默认 False=思考增量不产生任何事件）。
+        self._expose_thinking = expose_thinking
         self._executor = executor
         self._plan_repo = plan_repo
         self._permission_provider = permission_provider
@@ -551,6 +555,7 @@ class PersistentHeritageHarness:
             actor_user_id=run.user_id,
             checkpointer=checkpointer,
             execution_context=execution_context,
+            expose_thinking=self._expose_thinking,
         )
 
     async def _prepare_binding(
@@ -604,13 +609,25 @@ class PersistentHeritageHarness:
         run = self._load_run(run_id)
         try:
             recovery = self._recovery_store.load(run.thread_id)
-            context, allowed_tools, knowledge_evidence = (
-                await self._prepare_binding(
-                    thread_id=run.thread_id,
-                    actor_user_id=run.user_id,
-                    user_input=user_input,
+            try:
+                context, allowed_tools, knowledge_evidence = (
+                    await self._prepare_binding(
+                        thread_id=run.thread_id,
+                        actor_user_id=run.user_id,
+                        user_input=user_input,
+                    )
                 )
-            )
+            except HarnessRuntimeError as exc:
+                # B07-D22/P-G：循环启动前的失败（组装/检索/工具解析）同样
+                # 投影 error 终止帧——此前该阶段失败零帧，SSE 消费者只能
+                # 永远等待。循环内失败由 loop 自身投影（不重复补帧）。
+                self._projector.emit(
+                    run_id=run_id, thread_id=run.thread_id,
+                    type=EventType.ERROR,
+                    payload={"code": exc.code.value,
+                             "message": exc.error.message},
+                )
+                raise
             # B07-C17：组装全部成功后投影来源引用（evidence 为空不投影；
             # emit 失败沿既有异常路径 FAILED，不吞）。
             emit_sources_event(
