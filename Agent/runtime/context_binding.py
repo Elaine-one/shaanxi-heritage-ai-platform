@@ -367,7 +367,17 @@ def resolve_allowed_tools(
 
     allowed: list[str] = []
     seen: set[str] = set()
-    for descriptor in descriptors:
+    for entry in descriptors:
+        # 延迟加载（工具延迟加载批次）：``StaticToolCatalog.list_tools`` 对
+        # deferred 工具只给**名字**（完整描述符经 ``catalog.get`` 按需取），
+        # 非延迟工具给描述符——两种形态在这里归一后再走统一过滤。
+        if isinstance(entry, str):
+            descriptor = tool_catalog.get(entry)
+            if descriptor is None:
+                # 名字在目录缺席＝目录与延迟名单脱节，fail-closed 不猜。
+                raise _assembly_error()
+        else:
+            descriptor = entry
         if not isinstance(descriptor, ToolDescriptor):
             raise _assembly_error()
         if descriptor.name in seen:

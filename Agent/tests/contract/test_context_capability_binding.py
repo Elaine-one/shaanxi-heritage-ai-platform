@@ -319,6 +319,24 @@ class TestResolveAllowedTools:
         )
         assert allowed == ("open_tool",)
 
+    def test_deferred_names_resolved_via_catalog_get(self):
+        """延迟加载：目录对 deferred 工具只给名字（list_tools 混合序列），
+        resolve 经 ``get`` 取回完整描述符后按同一规则过滤——真机缺陷
+        （deferred 名字被 isinstance 拒绝 → 每条对话 Run 组装即失败）的守卫。"""
+        catalog = StaticToolCatalog([
+            make_descriptor("core_tool"),
+            make_descriptor("deferred_tool"),
+            _make_tool_with_meta("deferred_perm", _noop,
+                                 permission="premium").descriptor,
+        ], deferred=["deferred_tool", "deferred_perm"])
+        provider = InMemoryPermissionProvider({"u1": {"premium"}})
+        allowed = resolve_allowed_tools(
+            tool_catalog=catalog, permission_provider=provider,
+            actor_user_id="u1",
+        )
+        assert allowed == ("core_tool", "deferred_perm", "deferred_tool")
+
+
     def test_unknown_risk_level_fail_closed(self):
         catalog = StaticToolCatalog([
             _make_tool_with_meta("odd_tool", _noop, risk="undefined"
