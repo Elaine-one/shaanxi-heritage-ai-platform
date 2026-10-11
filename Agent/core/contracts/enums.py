@@ -35,9 +35,12 @@ class EventType(str, Enum):
 
     这些是 Harness 发出的语义事件，不直接绑定 FastAPI/SSE（SSE adapter 属 B06）。
     ``progress`` 是安全的 action summary，绝不能携带隐藏思维链。
+    ``thinking_delta``（B07-D22）是 provider 思考通道的**显式**流式增量——
+    独立类型、投影受 ``AGENT_STREAM_THINKING`` 控制，不属于隐藏思维链。
     """
 
     CONTENT_DELTA = "content_delta"
+    THINKING_DELTA = "thinking_delta"  # B07-D22：provider 思考通道流式增量（§8；AGENT_STREAM_THINKING 控制投影）
     STATUS = "status"
     PROGRESS = "progress"
     TOOL_CALL = "tool_call"
