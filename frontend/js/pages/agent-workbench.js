@@ -594,17 +594,22 @@
         // createElement/createTextNode 构建，零 innerHTML。
         function renderSourceChips(sources) {
             const chips = [];
+            const seen = new Set();
             sources.forEach((item) => {
                 if (!item || typeof item !== 'object') return;
                 const title = typeof item.title === 'string' && item.title ? item.title : '';
                 const kind = item.source_type === 'vector' ? '资料检索' : String(item.source_type ?? '');
                 if (!title && !kind) return;
+                // 同名来源去重（检索常返回同一项目的多条语料，chips 重复无意义）
+                const label = title || kind;
+                if (title && seen.has(label)) return;
+                if (title) seen.add(label);
                 const chip = document.createElement('span');
                 chip.className = 'source-chip';
                 const icon = document.createElement('i');
                 icon.className = 'fa-solid fa-book';
                 icon.setAttribute('aria-hidden', 'true');
-                chip.append(icon, document.createTextNode(title || kind));
+                chip.append(icon, document.createTextNode(label));
                 chips.push(chip);
             });
             return chips;
