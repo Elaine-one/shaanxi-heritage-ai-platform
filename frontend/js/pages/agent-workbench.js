@@ -243,6 +243,7 @@
             // 助手侧仍是占位图标——与个人中心简略对话同一套变量，头像一起换。
             if (!isUser) avatar.innerHTML = '<i class="fa-solid fa-landmark"></i>';
             const body = document.createElement('div');
+            body.className = 'message-body';
             const content = document.createElement('div');
             content.className = 'message-content';
             const rawContent = message.content || '（无文本内容）';
@@ -462,6 +463,84 @@
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
         }
 
+        // ── B07-D22/P3：过程折叠行（对齐 deepseek-harness）─────────────
+        // 思考与参考来源共用同一行形态：26px 行高、13px 低对比文字、无边框，
+        // 默认折叠；折叠时用"末段首行"作预览（流式中带渐隐+呼吸动画），
+        // 整行可点展开。摘要取"最后一个非空段落的非空首行"——思考常以
+        // 空行分段，末段未完成的换行不该把预览刷成空白。
+        function firstLine(text) {
+            const lines = String(text || '').split('\n');
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (trimmed) return trimmed;
+            }
+            return '';
+        }
+
+        function firstLineOfLastParagraph(text) {
+            const paragraphs = String(text || '').split(/\n\s*\n/);
+            for (let i = paragraphs.length - 1; i >= 0; i -= 1) {
+                const line = firstLine(paragraphs[i]);
+                if (line) return line;
+            }
+            return '';
+        }
+
+        function buildThinkingRow() {
+            const row = document.createElement('details');
+            row.className = 'thinking-row';
+            const summary = document.createElement('summary');
+            const icon = document.createElement('i');
+            icon.className = 'process-icon fa-solid fa-brain';
+            icon.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.className = 'process-label';
+            label.textContent = '思考';
+            const dot = document.createElement('span');
+            dot.className = 'process-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            dot.style.display = 'none';
+            const preview = document.createElement('span');
+            preview.className = 'process-preview';
+            const chevron = document.createElement('i');
+            chevron.className = 'process-chevron fa-solid fa-chevron-down';
+            chevron.setAttribute('aria-hidden', 'true');
+            summary.append(icon, label, dot, preview, chevron);
+            const body = document.createElement('div');
+            body.className = 'thinking-text';
+            row.append(summary, body);
+            return { row, preview, dot, body };
+        }
+
+        // 预览为空（思考尚无完整行）时收起圆点，不让行上留一个孤零的“·”。
+        function setThinkingPreview(bubble, line) {
+            if (!bubble?.thinkingPreview) return;
+            bubble.thinkingPreview.textContent = line;
+            if (bubble.thinkingDot) bubble.thinkingDot.style.display = line ? '' : 'none';
+        }
+
+        // 工具活动的固定文案（B07-D22/P3，对齐 deepseek-harness 的
+        // “正在读取文件/正在搜索网页”活动行）：只映射成人类可读类别，
+        // 不显示工具注册名等内部标识。
+        function toolActivityLabel(name) {
+            const value = String(name || '');
+            if (value === 'ask_user') return '正在向你确认…';
+            if (value.startsWith('amap_')) return '正在查询地图信息…';
+            if (value.includes('graph')) return '正在查阅知识图谱…';
+            if (value.includes('knowledge')) return '正在检索非遗资料…';
+            if (value.includes('favorites')) return '正在读取你的收藏…';
+            if (value.includes('skill')) return '正在加载技能…';
+            if (value.includes('draft') || value.includes('itinerary')
+                || value.includes('planning') || value.includes('travel_report')) {
+                return '正在整理行程草稿…';
+            }
+            if (value.includes('internet') || value.includes('webpage')
+                || value.includes('search')) {
+                return '正在联网检索…';
+            }
+            return '正在调用工具…';
+        }
+
         function appendStreamingBubble() {
             const wrapper = document.createElement('article');
             wrapper.className = 'message is-assistant is-streaming';
@@ -473,38 +552,68 @@
             avatar.setAttribute('aria-hidden', 'true');
             avatar.innerHTML = '<i class="fa-solid fa-landmark"></i>';
             const body = document.createElement('div');
+            body.className = 'message-body';
             const sourcesBox = document.createElement('div');
             sourcesBox.className = 'sources-box';
-            // B07-D22：思考折叠块——进行中展开、Run 完成折叠（P2）。
-            const thinkingBox = document.createElement('details');
-            thinkingBox.className = 'thinking-box';
-            thinkingBox.open = true;
-            const thinkingSummary = document.createElement('summary');
-            thinkingSummary.innerHTML = '<i class="fa-solid fa-brain" aria-hidden="true"></i> 思考过程';
-            const thinkingText = document.createElement('div');
-            thinkingText.className = 'thinking-text';
-            thinkingBox.append(thinkingSummary, thinkingText);
+            // B07-D22/P3：思考折叠行——默认折叠（对齐 deepseek-harness），
+            // 靠末段首行预览 + 呼吸动画表达进行中。首个增量到达前整行隐藏
+            // （AGENT_STREAM_THINKING=0 时服务端不投影，不留空行）。
+            const thinking = buildThinkingRow();
+            thinking.row.classList.add('is-running');
+            thinking.row.style.display = 'none';
+            // 工具活动行（P3）：长工具调用（如知识图谱检索）期间顶住
+            // “界面没动静”的观感；有在途调用时显示最新一条的类别文案。
+            const activityRow = document.createElement('div');
+            activityRow.className = 'activity-row';
+            activityRow.style.display = 'none';
+            const activityIcon = document.createElement('i');
+            activityIcon.className = 'process-icon fa-solid fa-circle-notch fa-spin';
+            activityIcon.setAttribute('aria-hidden', 'true');
+            const activityLabel = document.createElement('span');
+            activityLabel.className = 'process-label';
+            activityRow.append(activityIcon, activityLabel);
             const content = document.createElement('div');
             content.className = 'message-content streaming-text';
             const hint = document.createElement('p');
             hint.className = 'streaming-hint';
             hint.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> 正在回复…';
-            body.append(thinkingBox, sourcesBox, content, hint);
+            body.append(thinking.row, activityRow, sourcesBox, content, hint);
             wrapper.append(avatar, body);
             elements.transcript.append(wrapper);
             elements.welcome.hidden = true;
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
-            return { content, hint, sourcesBox, thinkingBox, thinkingText, raw: '' };
+            return {
+                content, hint, sourcesBox, raw: '',
+                thinkingRow: thinking.row, thinkingPreview: thinking.preview,
+                thinkingDot: thinking.dot, thinkingBody: thinking.body,
+                activityRow, activityLabel, inflightCalls: new Set(),
+            };
         }
 
-        // B07-C17 来源引用小卡：仅标题（heritage_id 兜底）/来源类型等展示
+        // B07-C17 来源引用行：仅标题（heritage_id 兜底）/来源类型等展示
         // 字段，不渲染分数与内部定位（doc/chunk 定位不透出）；
-        // createElement/textContent 构建，零 innerHTML。
+        // createElement/textContent 构建，零 innerHTML。行形态与思考行同构
+        //（P3）：折叠只占 26px，展开列条目。
         function renderSourcesCard(sources) {
             const card = document.createElement('details');
-            card.className = 'sources-card';
+            card.className = 'sources-row';
             const summary = document.createElement('summary');
-            summary.textContent = `参考来源 ${sources.length} 条`;
+            const icon = document.createElement('i');
+            icon.className = 'process-icon fa-solid fa-book';
+            icon.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.className = 'process-label';
+            label.textContent = '参考来源';
+            const dot = document.createElement('span');
+            dot.className = 'process-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            const count = document.createElement('span');
+            count.className = 'process-preview';
+            count.textContent = `${sources.length} 条`;
+            const chevron = document.createElement('i');
+            chevron.className = 'process-chevron fa-solid fa-chevron-down';
+            chevron.setAttribute('aria-hidden', 'true');
+            summary.append(icon, label, dot, count, chevron);
             const list = document.createElement('ul');
             sources.forEach((item) => {
                 if (!item || typeof item !== 'object') return;
@@ -541,8 +650,15 @@
             // dataset 存源文本（P2：流式渲染后 textContent 是渲染近似，
             // 不能回写覆盖源文本语义）。
             node.dataset.transcriptContent = content;
-            const thinking = node.querySelector('.thinking-box');
-            if (thinking) thinking.open = false;
+            // P3：思考行定格——去掉进行中动画、收起展开态（终态后的留档
+            // 形态；insetSettledThinking 会在校准后补齐/归一位预览）。
+            const thinking = node.querySelector('.thinking-row');
+            if (thinking) {
+                thinking.classList.remove('is-running');
+                thinking.open = false;
+            }
+            const activity = node.querySelector('.activity-row');
+            if (activity) activity.style.display = 'none';
         }
 
         // B07-D22：流式期间的悬置闭合——未闭合代码围栏补齐，防止部分渲染
@@ -618,6 +734,10 @@
             source.addEventListener('progress', (event) => {
                 const payload = accept(event);
                 if (payload) handlers.onProgress?.(payload);
+            });
+            source.addEventListener('tool_call', (event) => {
+                const payload = accept(event);
+                if (payload) handlers.onToolCall?.(payload);
             });
             source.addEventListener('tool_result', (event) => {
                 const payload = accept(event);
@@ -737,7 +857,20 @@
                 let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
                 let thinkingText = '';
                 openRunStream(runId, {
+                    onToolCall: (payload) => {
+                        // P3：工具活动行——记录在途调用，显示最新一条类别文案。
+                        if (!bubble || !payload?.name) return;
+                        bubble.inflightCalls.add(String(payload.tool_call_id || payload.name));
+                        bubble.activityLabel.textContent = toolActivityLabel(payload.name);
+                        bubble.activityRow.style.display = '';
+                        elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                    },
                     onToolResult: (payload) => {
+                        // P3：在途计数归零即收起活动行（并行调用按 id 一一销账）。
+                        if (bubble) {
+                            bubble.inflightCalls.delete(String(payload?.tool_call_id || ''));
+                            if (!bubble.inflightCalls.size) bubble.activityRow.style.display = 'none';
+                        }
                         if (payload.ok && ['start_planning', 'update_draft', 'refresh_working_itinerary', 'prepare_travel_report'].includes(payload.name)) {
                             window.HeritagePlanningDraft?.sync(state.activeThreadId).catch(showCanonicalError);
                         }
@@ -753,12 +886,16 @@
                         elements.messageList.scrollTop = elements.messageList.scrollHeight;
                     },
                     onThinkingDelta: (payload) => {
-                        // B07-D22：思考流式增量（AGENT_STREAM_THINKING=true 时
-                        // 服务端才投影）；进行中展开、完成后折叠重插。
+                        // B07-D22/P3：思考流式增量（AGENT_STREAM_THINKING=true
+                        // 时服务端才投影）；折叠行只更新末段首行预览，不强制
+                        // 展开（对齐 deepseek-harness：默认折叠，点开才看全文）。
                         if (!bubble || typeof payload.text !== 'string' || !payload.text) return;
                         thinkingText += payload.text;
-                        bubble.thinkingText.textContent = thinkingText;
-                        bubble.thinkingBox.open = true;
+                        if (bubble.thinkingRow && bubble.thinkingRow.style.display === 'none') {
+                            bubble.thinkingRow.style.display = '';
+                        }
+                        setThinkingPreview(bubble, firstLineOfLastParagraph(thinkingText));
+                        bubble.thinkingBody.textContent = thinkingText;
                         elements.messageList.scrollTop = elements.messageList.scrollHeight;
                     },
                     onDelta: (payload) => {
@@ -803,29 +940,37 @@
             });
         }
 
+        // B07-D22/P3：Run 终态后把思考行并入最后一条助手消息体内（对齐
+        // deepseek-harness：过程行与正文同一容器）。必须在 loadTranscript
+        // 之后调用——校准重建的节点才是最终形态。交互挂起会把一轮拆成多段
+        // 助手消息、各段冻结一个局部思考行；留档统一收敛为最后一条消息体内
+        // 一条完整思考行（文本本就是全程累积），先清同轮旧副本防重复。
+        function insertSettledThinking(thinkingText) {
+            const text = (thinkingText || '').trim();
+            if (!text) return;
+            const children = Array.from(elements.transcript.children);
+            const lastUserIndex = children.map(node => node.classList.contains('is-user')).lastIndexOf(true);
+            const scope = lastUserIndex >= 0
+                ? children.slice(lastUserIndex + 1)
+                : children.slice(-1);
+            scope.forEach((node) => {
+                if (node.classList.contains('is-assistant')) {
+                    node.querySelector('.thinking-row')?.remove();
+                }
+            });
+            const assistantNodes = elements.transcript.querySelectorAll('.message.is-assistant');
+            const body = assistantNodes[assistantNodes.length - 1]?.querySelector('.message-body');
+            if (!body) return;
+            const thinking = buildThinkingRow();
+            thinking.row.classList.add('is-settled');
+            thinking.preview.textContent = firstLine(text);
+            thinking.dot.style.display = '';
+            thinking.body.textContent = text;
+            body.prepend(thinking.row);
+        }
+
         // 终态后的统一收尾：Transcript 回读校准 + 提示/重试回填。
         async function settleRunOutcome(threadId, outcome, retryText) {
-            // B07-D22/P2：Run 完成后把思考折叠块（折叠态）重插到最后一条
-            // 助手气泡前——loadTranscript 重建不含思考，这里补回留档。
-            const thinking = (outcome.thinkingText || '').trim();
-            if (thinking) {
-                const box = document.createElement('details');
-                box.className = 'thinking-box is-settled';
-                const summary = document.createElement('summary');
-                summary.innerHTML = '<i class="fa-solid fa-brain" aria-hidden="true"></i> 思考过程';
-                const body = document.createElement('div');
-                body.className = 'thinking-text';
-                body.textContent = thinking;
-                box.append(summary, body);
-                const assistantNodes = elements.transcript.querySelectorAll(
-                    '.message.is-assistant');
-                const lastAssistant = assistantNodes[assistantNodes.length - 1];
-                if (lastAssistant) {
-                    lastAssistant.before(box);
-                } else {
-                    elements.transcript.append(box);
-                }
-            }
             const currentBubble = document.getElementById('streaming-message');
             if (outcome.status === 'error') preserveStreamingBubble({
                 content: currentBubble?.querySelector('.streaming-text'),
@@ -840,9 +985,11 @@
                     elements.input.dispatchEvent(new Event('input'));
                 }
                 try { await loadTranscript(threadId); } catch (_) { /* 校准失败不覆盖固定文案 */ }
+                insertSettledThinking(outcome.thinkingText);
                 return;
             }
             await loadTranscript(threadId);
+            insertSettledThinking(outcome.thinkingText);
             await loadThreads();
             await window.HeritagePlanningDraft?.sync(threadId);
         }

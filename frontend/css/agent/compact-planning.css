@@ -77,7 +77,7 @@
 .planning-compact-row { display: flex; gap: 10px; align-items: flex-start; max-width: min(760px, 92%); margin: 8px 0; }
 .planning-compact-row.is-user { align-self: flex-end; flex-direction: row-reverse; }
 .planning-compact-row.is-assistant { align-self: flex-start; }
-.planning-compact-body { display: flex; min-width: 0; flex-direction: column; }
+.planning-compact-body { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 
 /* 头像：用户侧与站点同源（auth.js 发布 --ph-user-avatar），无图时回退
    首字母；助手侧为占位实现，设 --ph-assistant-avatar 即可换成专门头像
@@ -87,13 +87,24 @@
 .planning-compact-avatar.is-user { background-color: var(--shaanxi-red); background-image: var(--ph-user-avatar, none); }
 .planning-compact-avatar.is-user::after { content: var(--ph-user-initial, ""); }
 
-.planning-compact-message { max-width: 100%; margin: 0; padding: 10px 14px; border-radius: 12px; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
-.planning-compact-message.user { border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; }
-.planning-compact-message.assistant { border: 1px solid #eee5d5; border-radius: 12px 12px 12px 4px; background: #faf8f3; color: #33291f; }
+/* 助手消息不用背景气泡（B07-D22/P3，对齐 deepseek-harness 与工作台）：
+   思考行/正文在同一消息体内按行堆叠，直接排版在页面背景上；只有用户
+   消息是气泡。 */
+.planning-compact-message { max-width: 100%; margin: 0; line-height: 1.75; font-size: 14px; overflow-wrap: anywhere; }
+.planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; }
+.planning-compact-message.assistant { color: #33291f; }
 .planning-compact-message.assistant h1,.planning-compact-message.assistant h2,.planning-compact-message.assistant h3 { margin: .7em 0 .35em; color: #8d2925; }
 .planning-compact-message.assistant p { margin: .45em 0; }
 .planning-compact-message.assistant ul,.planning-compact-message.assistant ol { padding-left: 1.5em; }
-.planning-compact-message.assistant pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: #2d2926; color: #fff; }
+/* 富格式（与工作台 P2 同源）：表格/代码块观感一致。 */
+.planning-compact-message.assistant table { border-collapse: collapse; margin: .6em 0; width: auto; max-width: 100%; font-size: 13px; }
+.planning-compact-message.assistant th,
+.planning-compact-message.assistant td { border: 1px solid #e8dcc4; padding: 5px 8px; text-align: left; vertical-align: top; }
+.planning-compact-message.assistant th { background: #f7efdd; color: #6b5d3f; }
+.planning-compact-message.assistant tr:nth-child(even) td { background: #fdfaf2; }
+.planning-compact-message.assistant pre { overflow-x: auto; padding: 8px 10px; border-radius: 8px; background: #f6efe0; color: #403b33; }
+.planning-compact-message.assistant code { padding: 1px 4px; border-radius: 4px; background: #f6efe0; }
+.planning-compact-message.assistant pre code { padding: 0; background: transparent; }
 /* C16 受控流式：流式节点与取消按钮（终态后以 Transcript 校准替换）。 */
 .planning-compact-message.assistant.is-streaming { color: #756a5a; font-style: italic; }
 /* 乐观回声（B07-C22 §4.5）：本地先显示的用户消息，未经服务端 Transcript
@@ -159,7 +170,37 @@
     .planning-compact-actions > span:first-child { display: none; }
 }
 
-/* ── B07-D22/P2：思考折叠块 ─────────────────────────────────────────── */
-.thinking-box { margin: 0 0 6px; font-size: 12px; color: #7b704f; border: 1px dashed #e3d5b8; border-radius: 8px; background: #fbf6ea; }
-.thinking-box summary { cursor: pointer; padding: 4px 8px; color: #9a8d73; user-select: none; }
-.thinking-box .thinking-text { padding: 4px 10px 8px; white-space: pre-wrap; color: #6d6455; max-height: 200px; overflow: auto; }
+/* ── B07-D22/P3：过程折叠行（与工作台同源，对齐 deepseek-harness）──
+   26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠；
+   折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
+.thinking-row { margin: 0; font-size: 13px; }
+.thinking-row > summary {
+    display: flex; align-items: center; gap: 8px; min-height: 26px;
+    color: #9a8d73; cursor: pointer; user-select: none; list-style: none;
+    transition: color .15s ease;
+}
+.thinking-row > summary::-webkit-details-marker { display: none; }
+.thinking-row > summary::marker { content: ""; }
+.thinking-row > summary:hover { color: #5d5240; }
+.thinking-row > summary:focus-visible { outline: 3px solid rgba(193, 48, 48, .25); outline-offset: 2px; border-radius: 6px; }
+.process-icon { flex: 0 0 16px; font-size: 12px; text-align: center; }
+.process-label { flex: 0 0 auto; }
+.process-dot { flex: 0 0 auto; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; }
+.process-preview { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.process-chevron { flex: 0 0 auto; margin-left: auto; font-size: 9px; opacity: .55; transition: transform .18s ease; }
+.thinking-row[open] .process-chevron { transform: rotate(180deg); }
+/* 展开后摘要/圆点让位：内容已在下方全文呈现，行上不重复。 */
+.thinking-row[open] > summary .process-preview,
+.thinking-row[open] > summary .process-dot { display: none; }
+.thinking-row.is-running > summary .process-preview {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+}
+.thinking-row.is-running > summary { animation: process-shimmer 1.8s ease-in-out infinite; }
+@keyframes process-shimmer { 0%, 100% { color: #a89a7d; } 50% { color: #574c39; } }
+@media (prefers-reduced-motion: reduce) {
+    .thinking-row.is-running > summary { animation: none; }
+}
+.thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+/* 工具活动行（P3）：与思考行同高度的进行中提示。 */
+.activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }

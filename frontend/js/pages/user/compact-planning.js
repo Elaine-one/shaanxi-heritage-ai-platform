@@ -203,6 +203,74 @@
         return fences % 2 === 1 ? markdownText + '\n```' : markdownText;
     }
 
+    // ── B07-D22/P3：过程折叠行（与工作台同源，对齐 deepseek-harness）────
+    // 26px 行高、13px 低对比文字、无边框、默认折叠；折叠时以"末段首行"
+    // 作预览（流式中带渐隐+呼吸动画），整行可点展开。
+    function firstLine(text) {
+        const lines = String(text || '').split('\n');
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed) return trimmed;
+        }
+        return '';
+    }
+
+    function firstLineOfLastParagraph(text) {
+        const paragraphs = String(text || '').split(/\n\s*\n/);
+        for (let i = paragraphs.length - 1; i >= 0; i -= 1) {
+            const line = firstLine(paragraphs[i]);
+            if (line) return line;
+        }
+        return '';
+    }
+
+    // 工具活动固定文案（与工作台同源）：只映射人类可读类别，不显示
+    // 工具注册名等内部标识。
+    function toolActivityLabel(name) {
+        const value = String(name || '');
+        if (value === 'ask_user') return '正在向你确认…';
+        if (value.startsWith('amap_')) return '正在查询地图信息…';
+        if (value.includes('graph')) return '正在查阅知识图谱…';
+        if (value.includes('knowledge')) return '正在检索非遗资料…';
+        if (value.includes('favorites')) return '正在读取你的收藏…';
+        if (value.includes('skill')) return '正在加载技能…';
+        if (value.includes('draft') || value.includes('itinerary')
+            || value.includes('planning') || value.includes('travel_report')) {
+            return '正在整理行程草稿…';
+        }
+        if (value.includes('internet') || value.includes('webpage')
+            || value.includes('search')) {
+            return '正在联网检索…';
+        }
+        return '正在调用工具…';
+    }
+
+    function buildThinkingRow() {
+        const row = document.createElement('details');
+        row.className = 'thinking-row';
+        const summary = document.createElement('summary');
+        const icon = document.createElement('i');
+        icon.className = 'process-icon fa-solid fa-brain';
+        icon.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span');
+        label.className = 'process-label';
+        label.textContent = '思考';
+        const dot = document.createElement('span');
+        dot.className = 'process-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        dot.style.display = 'none';
+        const preview = document.createElement('span');
+        preview.className = 'process-preview';
+        const chevron = document.createElement('i');
+        chevron.className = 'process-chevron fa-solid fa-chevron-down';
+        chevron.setAttribute('aria-hidden', 'true');
+        summary.append(icon, label, dot, preview, chevron);
+        const body = document.createElement('div');
+        body.className = 'thinking-text';
+        row.append(summary, body);
+        return { row, preview, dot, body };
+    }
+
     function showCancel(visible) {
         const button = $('planning-compact-cancel'); if (!button) return;
         button.hidden = !visible;
@@ -229,16 +297,26 @@
             bubble.classList.add('is-streaming');
             row.id = 'planning-compact-streaming';
             row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
-            // B07-D22：思考折叠块（进行中展开、完成折叠）。
+            // B07-D22/P3：思考折叠行——默认折叠，靠末段首行预览 +
+            // 呼吸动画表达进行中（对齐 deepseek-harness）。首个增量到达前
+            // 整行隐藏（开关关闭时不投影思考，不留空行）。
             let thinkingText = '';
-            const thinkingBox = document.createElement('details');
-            thinkingBox.className = 'thinking-box'; thinkingBox.open = true;
-            const thinkingSummary = document.createElement('summary');
-            thinkingSummary.textContent = '思考过程';
-            const thinkingBody = document.createElement('div');
-            thinkingBody.className = 'thinking-text';
-            thinkingBox.append(thinkingSummary, thinkingBody);
-            bubble.before(thinkingBox);
+            const thinking = buildThinkingRow();
+            thinking.row.classList.add('is-running');
+            thinking.row.style.display = 'none';
+            // 工具活动行（P3）：长工具调用期间顶住“界面没动静”的观感。
+            const activityRow = document.createElement('div');
+            activityRow.className = 'activity-row';
+            activityRow.style.display = 'none';
+            const activityIcon = document.createElement('i');
+            activityIcon.className = 'process-icon fa-solid fa-circle-notch fa-spin';
+            activityIcon.setAttribute('aria-hidden', 'true');
+            const activityLabel = document.createElement('span');
+            activityLabel.className = 'process-label';
+            activityRow.append(activityIcon, activityLabel);
+            const inflightCalls = new Set();
+            bubble.before(thinking.row);
+            bubble.before(activityRow);
             let raw = '';
             let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
             box.appendChild(row); box.scrollTop = box.scrollHeight;
@@ -314,8 +392,11 @@
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
                     thinkingText += p.text;
-                    thinkingBody.textContent = thinkingText;
-                    thinkingBox.open = true;
+                    if (thinking.row.style.display === 'none') thinking.row.style.display = '';
+                    thinking.preview.textContent = firstLineOfLastParagraph(thinkingText);
+                    thinking.dot.style.display = thinking.preview.textContent ? '' : 'none';
+                    thinking.body.textContent = thinkingText;
+                    // 不强制展开：默认折叠，用户点开才看全文。
                     box.scrollTop = box.scrollHeight;
                 }
             });
@@ -342,14 +423,26 @@
                     }
                 }
             });
+            es.addEventListener('tool_call', (event) => {
+                const p = accept(event);
+                if (p?.name) {
+                    inflightCalls.add(String(p.tool_call_id || p.name));
+                    activityLabel.textContent = toolActivityLabel(p.name);
+                    activityRow.style.display = '';
+                    box.scrollTop = box.scrollHeight;
+                }
+            });
             es.addEventListener('tool_result', (event) => {
                 const p = accept(event);
+                // P3：在途计数归零即收起活动行（并行调用按 id 一一销账）。
+                inflightCalls.delete(String(p?.tool_call_id || ''));
+                if (!inflightCalls.size) activityRow.style.display = 'none';
                 if (p?.ok && ['start_planning', 'update_draft', 'refresh_working_itinerary', 'prepare_travel_report'].includes(p.name)) {
                     window.HeritagePlanningDraft?.sync(state.threadId).catch(() => {});
                 }
             });
-            es.addEventListener('done', (event) => { const p = accept(event); close(); resolve(p && p.code ? p : {}); });
-            es.addEventListener('error', (event) => { const p = accept(event); close(); resolve(p && p.code ? p : { code: 'REQUEST_FAILED' }); });
+            es.addEventListener('done', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? null, thinkingText }); });
+            es.addEventListener('error', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? 'REQUEST_FAILED', thinkingText }); });
             es.onerror = (event) => {
                 if (typeof event.data === 'string' || closed) return;
                 errorStreak += 1;
@@ -367,7 +460,33 @@
         if (pendingText && !(seen || []).some(m => m.role === 'user' && (m.content || '') === pendingText)) {
             add('user', pendingText, true);
         }
-        return run && run.code ? run.code : null;
+        // B07-D22/P3：思考行并入最后一条助手消息体内（与工作台同型）；
+        // Transcript 重建不含思考，这里以流式期间累积的文本补回留档。
+        // 同轮（最后一条用户消息之后）各段若已冻结局部思考行，先清副本
+        // 再插一条完整行，避免交互挂起拆段造成重复。
+        const think = (run?.thinkingText || '').trim();
+        if (think) {
+            const box = $('planning-compact-messages');
+            const children = Array.from(box.children);
+            const lastUserIndex = children.map(node => node.classList.contains('is-user')).lastIndexOf(true);
+            const scope = lastUserIndex >= 0 ? children.slice(lastUserIndex + 1) : children.slice(-1);
+            scope.forEach((node) => {
+                if (node.classList.contains('is-assistant')) {
+                    node.querySelector('.thinking-row')?.remove();
+                }
+            });
+            const rows = box.querySelectorAll('.planning-compact-row.is-assistant');
+            const body = rows[rows.length - 1]?.querySelector('.planning-compact-body');
+            if (body) {
+                const settled = buildThinkingRow();
+                settled.row.classList.add('is-settled');
+                settled.preview.textContent = firstLine(think);
+                settled.dot.style.display = '';
+                settled.body.textContent = think;
+                body.prepend(settled.row);
+            }
+        }
+        return run?.code || null;
     }
     // Transcript 回读渲染（请求成功才清空旧内容，失败保留原状）。
     // 返回渲染的消息数组，供调用方做乐观回声的缺失校验。
