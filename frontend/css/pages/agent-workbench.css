@@ -431,54 +431,57 @@ body.is-resizing * {
 .message-avatar.is-assistant { background-color: #a88647; background-image: var(--ph-assistant-avatar, none); }
 .message-avatar.is-user { background-color: var(--shaanxi-red); background-image: var(--ph-user-avatar, none); }
 .message-avatar.is-user::after { content: var(--ph-user-initial, ""); }
-/* 助手消息体（B07-D22/P3，对齐 deepseek-harness）：思考行/来源行/正文
-   在同一个容器里按行堆叠（gap 6px），助手侧不用背景气泡——只有用户
-   消息是气泡。正文直接排版在对话背景上，左右盒边距不对齐的问题随之消失。 */
+/* 助手消息体（B07-D22/P3）：思考行/工具行/正文在同一个容器里按行堆叠
+   （gap 6px），助手侧不用背景气泡——只有用户消息是气泡。 */
 .message-body { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 6px; }
-.message-content { color: #403b33; line-height: 1.75; overflow-wrap: anywhere; font-size: 14px; }
-.message-content > :first-child { margin-top: 0; }
-.message-content > :last-child { margin-bottom: 0; }
-.message-content p { margin: .45em 0; }
-.message-content h1,.message-content h2,.message-content h3,.message-content h4 { margin: .7em 0 .35em; color: #8d2925; line-height: 1.35; }
-.message-content ul,.message-content ol { padding-left: 1.35em; }
+/* ── B07-D22/P4：助手正文渲染标尺（对齐 GPT 层级感）──────────────
+   按模型实际层级习惯映射：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。
+   标题后紧跟的第一段视作"引言"淡色呈现（h1/h2 限定，节内正文不受影响）。 */
+.message-content { color: #3c3629; line-height: 1.85; overflow-wrap: anywhere; font-size: 15px; }
+.message-content p { margin: 1em 0; }
+.message-content h1, .message-content h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }
+.message-content h1 + p, .message-content h2 + p { margin: 0 0 14px; color: #7a6f5c; }
+.message-content h3 { margin: 30px 0 12px; padding-left: 12px; border-left: 3px solid var(--shaanxi-red); font-size: 19px; line-height: 1.4; font-weight: 700; color: #2b2620; }
+.message-content h4 { margin: 22px 0 8px; font-size: 16.5px; font-weight: 700; color: #2b2620; }
+.message-content ul, .message-content ol { margin: 1em 0; padding-left: 1.5em; }
+.message-content li { margin: .5em 0; }
+.message-content blockquote { margin: 1em 0; padding: 2px 0 2px 12px; border-left: 3px solid #eadfc8; color: #6f6657; }
+.message-content hr { margin: 22px 0; border: 0; border-top: 1px solid #eee3cf; }
 .message-content pre { overflow-x: auto; padding: 10px 12px; border-radius: 7px; color: #fff; background: #2d2926; }
 .message-content code { padding: 1px 4px; border-radius: 4px; background: #f2eadb; }
 .message-content pre code { padding: 0; background: transparent; }
-.message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); }
+.message-content > :first-child { margin-top: 0; }
+.message-content > :last-child { margin-bottom: 0; }
+.message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; }
 .message-meta { display: block; margin-top: 5px; color: #9a8d73; font-size: 11px; }
 .message.is-user .message-meta { text-align: right; }
 /* C16 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */
 .message.is-streaming .message-content { min-height: 38px; }
 .streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #a89a7d; font-size: 13px; }
 .sources-box:empty { display: none; }
-/* ── 过程折叠行（B07-D22/P3，思考/来源同构，对齐 deepseek-harness）──
+/* ── 过程折叠行（B07-D22/P3，对齐 deepseek-harness）──
    26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠；
    折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
-.thinking-row, .sources-row { margin: 0; font-size: 13px; }
-.thinking-row > summary, .sources-row > summary {
+.thinking-row { margin: 0; font-size: 13px; }
+.thinking-row > summary {
     display: flex; align-items: center; gap: 8px; min-height: 26px;
     color: #9a8d73; cursor: pointer; user-select: none; list-style: none;
     transition: color .15s ease;
 }
-.thinking-row > summary::-webkit-details-marker,
-.sources-row > summary::-webkit-details-marker { display: none; }
-.thinking-row > summary::marker,
-.sources-row > summary::marker { content: ""; }
-.thinking-row > summary:hover, .sources-row > summary:hover { color: #5d5240; }
-.thinking-row:focus-visible, .sources-row:focus-visible { outline: none; }
-.thinking-row > summary:focus-visible,
-.sources-row > summary:focus-visible { outline: 3px solid rgba(193, 48, 48, .25); outline-offset: 2px; border-radius: 6px; }
+.thinking-row > summary::-webkit-details-marker { display: none; }
+.thinking-row > summary::marker { content: ""; }
+.thinking-row > summary:hover { color: #5d5240; }
+.thinking-row:focus-visible { outline: none; }
+.thinking-row > summary:focus-visible { outline: 3px solid rgba(193, 48, 48, .25); outline-offset: 2px; border-radius: 6px; }
 .process-icon { flex: 0 0 16px; font-size: 12px; text-align: center; }
 .process-label { flex: 0 0 auto; }
 .process-dot { flex: 0 0 auto; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; }
 .process-preview { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .process-chevron { flex: 0 0 auto; margin-left: auto; font-size: 9px; opacity: .55; transition: transform .18s ease; }
-.thinking-row[open] .process-chevron,
-.sources-row[open] .process-chevron { transform: rotate(180deg); }
+.thinking-row[open] .process-chevron { transform: rotate(180deg); }
 /* 展开后摘要/圆点让位：内容已在下方全文呈现，行上不重复。 */
 .thinking-row[open] > summary .process-preview,
-.thinking-row[open] > summary .process-dot,
-.sources-row[open] > summary .process-preview { display: none; }
+.thinking-row[open] > summary .process-dot { display: none; }
 /* 流式中：预览右侧渐隐 + 明暗呼吸，表达"仍在进行"。 */
 .thinking-row.is-running > summary .process-preview {
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
@@ -492,9 +495,39 @@ body.is-resizing * {
 .thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
 /* 工具活动行（P3）：与思考行同高度的进行中提示，有在途工具调用时显示。 */
 .activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
-.sources-row ul { margin: 0; padding: 2px 0 6px 24px; list-style: none; }
-.sources-row li { color: #7b704f; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
-.sources-row li + li { margin-top: 2px; }
+
+/* ── B07-D22/P4：参考来源 chips（修订 P3 折叠行：底部一行小胶囊）── */
+.sources-box { display: flex; flex-wrap: wrap; gap: 8px; }
+.sources-box:empty { display: none; }
+.source-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid #e8dcc4; border-radius: 999px; background: #fffdf8; font-size: 12.5px; color: #6b5d3f; }
+.source-chip i { font-size: 11px; color: #b08d4f; }
+
+/* ── B07-D22/P4：受控块组件（timeline / compare / steps）───────────
+   模型经技能指引输出 ```timeline / ```compare / ```steps 受控围栏，由
+   AssistantMarkdown 解析为结构化数据、在此按组件样式呈现（样式即设计，
+   模型只提供数据；解析失败自动回落普通文本，见 lib/assistant-markdown.js）。 */
+.ui-block.is-timeline { margin: 14px 0 8px; }
+.tl-item { position: relative; padding: 0 0 16px 110px; }
+.tl-item::before { content: ""; position: absolute; left: 86px; top: 8px; bottom: -8px; width: 2px; background: #ecdfc6; }
+.tl-item:last-child::before { display: none; }
+.tl-item:last-child { padding-bottom: 2px; }
+.tl-year { position: absolute; left: 0; top: 1px; width: 76px; text-align: right; font-size: 12.5px; font-weight: 700; color: #8a6d3b; overflow-wrap: anywhere; }
+.tl-dot { position: absolute; left: 80px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3.5px solid var(--shaanxi-red); box-sizing: border-box; }
+.tl-item.is-now .tl-dot { background: var(--shaanxi-red); }
+.tl-title { font-weight: 700; color: #2b2620; font-size: 15px; }
+.tl-text { margin-top: 3px; font-size: 14px; line-height: 1.75; color: #5b5346; }
+
+.ui-block.is-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
+.cmp-card { border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 14px 16px 12px; }
+.cmp-card h4 { margin: 0 0 9px; font-size: 15px; color: #8d2925; }
+.cmp-row { display: flex; gap: 10px; margin: 6px 0; font-size: 13.5px; line-height: 1.65; color: #4a4234; }
+.cmp-key { flex: 0 0 40px; color: #9a8d73; }
+
+.ui-block.is-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 6px; }
+.step-card { display: flex; gap: 11px; padding: 12px 14px; border: 1px solid #f0e6d2; border-radius: 10px; background: #fffcf5; }
+.step-num { flex: 0 0 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #fdeeea; color: var(--shaanxi-red); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.step-body b { display: block; color: #2b2620; font-size: 14.5px; margin-bottom: 2px; }
+.step-body span { font-size: 13.5px; line-height: 1.65; color: #5b5346; }
 /* .cancel-run-button 已于 B07-C19.1 #6 移除：取消与发送合并成同一个
    .send-button（生成中图标换成 ■，见 agent-workbench.js setSendMode）。 */
 
@@ -653,6 +686,8 @@ body.is-resizing * {
     .conversation-header h1 { font-size: 19px; }
     .connection-state { font-size: 11px; }
     .message-list { min-height: 58dvh; padding: 16px; }
+    /* 组件在窄屏收为单列（双列对比/要点卡并排不可读）。 */
+    .ui-block.is-compare, .ui-block.is-steps { grid-template-columns: 1fr; }
     .conversation-notice { margin: 12px 16px 0; }
     .composer-annex { margin: 0 12px; }
     .message-composer { margin: 0 12px 12px; }

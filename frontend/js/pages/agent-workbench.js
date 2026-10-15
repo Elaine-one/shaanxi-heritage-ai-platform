@@ -247,11 +247,10 @@
             const content = document.createElement('div');
             content.className = 'message-content';
             const rawContent = message.content || '（无文本内容）';
-            if (!isUser && window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
-                // marked 9.x 原始 HTML 透传，必须经白名单净化后再入 DOM
-                //（B07-C18 D-2）；Sanitizer 缺失时降级纯文本，不裸奔。
-                content.innerHTML = window.Sanitizer.sanitizeRichHTML(
-                    window.marked.parse(rawContent, { breaks: true, gfm: true }));
+            if (!isUser && window.AssistantMarkdown) {
+                // P4：统一渲染管线（中文修复 + 受控块组件 + marked + 白名单
+                // 净化；依赖缺失时管线内部降级纯文本，不裸奔，B07-C18 D-2）。
+                window.AssistantMarkdown.paint(content, rawContent, { final: true });
             } else {
                 content.textContent = rawContent;
             }
@@ -577,7 +576,7 @@
             const hint = document.createElement('p');
             hint.className = 'streaming-hint';
             hint.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> 正在回复…';
-            body.append(thinking.row, activityRow, sourcesBox, content, hint);
+            body.append(thinking.row, activityRow, content, sourcesBox, hint);
             wrapper.append(avatar, body);
             elements.transcript.append(wrapper);
             elements.welcome.hidden = true;
@@ -590,46 +589,25 @@
             };
         }
 
-        // B07-C17 来源引用行：仅标题（heritage_id 兜底）/来源类型等展示
-        // 字段，不渲染分数与内部定位（doc/chunk 定位不透出）；
-        // createElement/textContent 构建，零 innerHTML。行形态与思考行同构
-        //（P3）：折叠只占 26px，展开列条目。
-        function renderSourcesCard(sources) {
-            const card = document.createElement('details');
-            card.className = 'sources-row';
-            const summary = document.createElement('summary');
-            const icon = document.createElement('i');
-            icon.className = 'process-icon fa-solid fa-book';
-            icon.setAttribute('aria-hidden', 'true');
-            const label = document.createElement('span');
-            label.className = 'process-label';
-            label.textContent = '参考来源';
-            const dot = document.createElement('span');
-            dot.className = 'process-dot';
-            dot.setAttribute('aria-hidden', 'true');
-            const count = document.createElement('span');
-            count.className = 'process-preview';
-            count.textContent = `${sources.length} 条`;
-            const chevron = document.createElement('i');
-            chevron.className = 'process-chevron fa-solid fa-chevron-down';
-            chevron.setAttribute('aria-hidden', 'true');
-            summary.append(icon, label, dot, count, chevron);
-            const list = document.createElement('ul');
+        // B07-C17 来源引用（P4 修订：折叠行改底部 chips 行）——仅项目名称/
+        // 来源类型，内部编号与定位不上界面（D-22 呈现拍板 c 的 chips 形态）；
+        // createElement/createTextNode 构建，零 innerHTML。
+        function renderSourceChips(sources) {
+            const chips = [];
             sources.forEach((item) => {
                 if (!item || typeof item !== 'object') return;
-                const li = document.createElement('li');
-                // 拍板 c（D-22 呈现）：详情只写项目名称/来源类型——内部编号
-                // （heritage-XX）不上界面；无标题的条目只显示来源类型。
-                const label = typeof item.title === 'string' && item.title
-                    ? item.title
-                    : '';
+                const title = typeof item.title === 'string' && item.title ? item.title : '';
                 const kind = item.source_type === 'vector' ? '资料检索' : String(item.source_type ?? '');
-                if (!label && !kind) return;
-                li.textContent = label ? `${label}（${kind}）` : kind;
-                list.append(li);
+                if (!title && !kind) return;
+                const chip = document.createElement('span');
+                chip.className = 'source-chip';
+                const icon = document.createElement('i');
+                icon.className = 'fa-solid fa-book';
+                icon.setAttribute('aria-hidden', 'true');
+                chip.append(icon, document.createTextNode(title || kind));
+                chips.push(chip);
             });
-            card.append(summary, list);
-            return card;
+            return chips;
         }
 
         function removeStreamingBubble() {
@@ -661,15 +639,9 @@
             if (activity) activity.style.display = 'none';
         }
 
-        // B07-D22：流式期间的悬置闭合——未闭合代码围栏补齐，防止部分渲染
-        // 闪烁（表格容忍 marked 的部分渲染形态）。
-        function closeUnterminatedFence(markdownText) {
-            const fences = (markdownText.match(/```/g) || []).length;
-            return fences % 2 === 1 ? markdownText + '\n```' : markdownText;
-        }
-
         // 流式节流增量 Markdown 渲染（P2）：~100ms 防抖对累积源文本重跑
-        // marked + sanitize（管线与历史渲染同源）；强制刷出由调用方触发。
+        // 统一渲染管线（P4：围栏悬置闭合、中文修复、受控块组件与 sanitize
+        // 都在 AssistantMarkdown 内；非终稿 final:false）。强制刷出由调用方触发。
         function renderStreamMarkdown(contentEl, rawText, finalPass = false) {
             if (contentEl._renderTimer) {
                 if (!finalPass) return;
@@ -677,10 +649,8 @@
                 contentEl._renderTimer = null;
             }
             const paint = () => {
-                if (window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
-                    contentEl.innerHTML = window.Sanitizer.sanitizeRichHTML(
-                        window.marked.parse(closeUnterminatedFence(rawText),
-                                            { breaks: true, gfm: true }));
+                if (window.AssistantMarkdown) {
+                    window.AssistantMarkdown.paint(contentEl, rawText, { final: finalPass });
                 } else {
                     contentEl.textContent = rawText;
                 }
@@ -856,6 +826,11 @@
                 let bubble = appendStreamingBubble();
                 let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
                 let thinkingText = '';
+                // P4：思考时长（首个到最后一个 thinking_delta 的跨度，终态
+                // 归档时作为折叠行预览前缀）与来源快照（终态重插 chips）。
+                let thinkingFirstAt = 0;
+                let thinkingLastAt = 0;
+                let lastSources = [];
                 openRunStream(runId, {
                     onToolCall: (payload) => {
                         // P3：工具活动行——记录在途调用，显示最新一条类别文案。
@@ -879,10 +854,10 @@
                         // 仅进行中 Run 订阅时渲染；历史对话视图不回放。
                         const sources = Array.isArray(payload?.sources)
                             ? payload.sources : [];
-                        if (!sources.length || !bubble) return;
-                        bubble.sourcesBox.replaceChildren(
-                            renderSourcesCard(sources)
-                        );
+                        if (!sources.length) return;
+                        lastSources = sources;
+                        if (!bubble) return;
+                        bubble.sourcesBox.replaceChildren(...renderSourceChips(sources));
                         elements.messageList.scrollTop = elements.messageList.scrollHeight;
                     },
                     onThinkingDelta: (payload) => {
@@ -891,6 +866,9 @@
                         // 展开（对齐 deepseek-harness：默认折叠，点开才看全文）。
                         if (!bubble || typeof payload.text !== 'string' || !payload.text) return;
                         thinkingText += payload.text;
+                        const now = Date.now();
+                        if (!thinkingFirstAt) thinkingFirstAt = now;
+                        thinkingLastAt = now;
                         if (bubble.thinkingRow && bubble.thinkingRow.style.display === 'none') {
                             bubble.thinkingRow.style.display = '';
                         }
@@ -930,24 +908,28 @@
                     },
                     onDone: (payload) => {
                         dismissInteractionCard();
-                        resolve({ status: 'completed', payload, thinkingText });
+                        resolve({
+                            status: 'completed', payload, thinkingText,
+                            thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0,
+                            sources: lastSources,
+                        });
                     },
                     onError: (payload) => {
                         dismissInteractionCard();
-                        resolve({ status: 'error', payload: payload || {}, thinkingText });
+                        resolve({
+                            status: 'error', payload: payload || {}, thinkingText,
+                            thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0,
+                            sources: lastSources,
+                        });
                     },
                 });
             });
         }
 
-        // B07-D22/P3：Run 终态后把思考行并入最后一条助手消息体内（对齐
-        // deepseek-harness：过程行与正文同一容器）。必须在 loadTranscript
-        // 之后调用——校准重建的节点才是最终形态。交互挂起会把一轮拆成多段
-        // 助手消息、各段冻结一个局部思考行；留档统一收敛为最后一条消息体内
-        // 一条完整思考行（文本本就是全程累积），先清同轮旧副本防重复。
-        function insertSettledThinking(thinkingText) {
-            const text = (thinkingText || '').trim();
-            if (!text) return;
+        // 终态归档辅助（P4 重构）：交互挂起会把一轮拆成多段助手消息、
+        // 各段留有局部流式元素；归档前先按"最后一条用户消息之后"清理同轮
+        // 旧副本，再统一并入最后一条助手消息体内。
+        function pruneTurnElements(selector) {
             const children = Array.from(elements.transcript.children);
             const lastUserIndex = children.map(node => node.classList.contains('is-user')).lastIndexOf(true);
             const scope = lastUserIndex >= 0
@@ -955,18 +937,58 @@
                 : children.slice(-1);
             scope.forEach((node) => {
                 if (node.classList.contains('is-assistant')) {
-                    node.querySelector('.thinking-row')?.remove();
+                    node.querySelector(selector)?.remove();
                 }
             });
+        }
+
+        function lastAssistantBody() {
             const assistantNodes = elements.transcript.querySelectorAll('.message.is-assistant');
-            const body = assistantNodes[assistantNodes.length - 1]?.querySelector('.message-body');
+            const last = assistantNodes[assistantNodes.length - 1];
+            return last ? last.querySelector('.message-body') : null;
+        }
+
+        // 思考时长展示（P4）：秒级取整，≥60 秒用"X 分 Y 秒"；无跨度不显示。
+        function formatThinkingDuration(durationMs) {
+            const ms = Number(durationMs) || 0;
+            if (ms <= 0) return '';
+            const total = Math.max(1, Math.round(ms / 1000));
+            if (total < 60) return `${total} 秒`;
+            return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
+        }
+
+        // B07-D22/P3/P4：Run 终态后把思考行并入最后一条助手消息体内（对齐
+        // deepseek-harness：过程行与正文同一容器）。必须在 loadTranscript
+        // 之后调用——校准重建的节点才是最终形态。
+        function insertSettledThinking(thinkingText, durationMs) {
+            const text = (thinkingText || '').trim();
+            if (!text) return;
+            pruneTurnElements('.thinking-row');
+            const body = lastAssistantBody();
             if (!body) return;
+            const duration = formatThinkingDuration(durationMs);
             const thinking = buildThinkingRow();
             thinking.row.classList.add('is-settled');
-            thinking.preview.textContent = firstLine(text);
+            thinking.preview.textContent = duration ? `${duration} · ${firstLine(text)}` : firstLine(text);
             thinking.dot.style.display = '';
             thinking.body.textContent = text;
             body.prepend(thinking.row);
+        }
+
+        // P4：来源 chips 随终态归档重插——流式期间收集的 sources 不在
+        // Transcript 里，消息重建后这里补回（语义与思考行一致：会话内
+        // 留存、刷新后消失）。
+        function insertSettledSources(sources) {
+            const list = Array.isArray(sources) ? sources : [];
+            if (!list.length) return;
+            pruneTurnElements('.sources-box');
+            const body = lastAssistantBody();
+            if (!body) return;
+            const box = document.createElement('div');
+            box.className = 'sources-box';
+            box.append(...renderSourceChips(list));
+            if (!box.childElementCount) return;
+            body.append(box);
         }
 
         // 终态后的统一收尾：Transcript 回读校准 + 提示/重试回填。
@@ -985,11 +1007,13 @@
                     elements.input.dispatchEvent(new Event('input'));
                 }
                 try { await loadTranscript(threadId); } catch (_) { /* 校准失败不覆盖固定文案 */ }
-                insertSettledThinking(outcome.thinkingText);
+                insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
+                insertSettledSources(outcome.sources);
                 return;
             }
             await loadTranscript(threadId);
-            insertSettledThinking(outcome.thinkingText);
+            insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
+            insertSettledSources(outcome.sources);
             await loadThreads();
             await window.HeritagePlanningDraft?.sync(threadId);
         }

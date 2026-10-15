@@ -147,6 +147,19 @@ class TestSkillAuthoring:
         for meta in FileSystemSkillLoader().catalogue():
             assert (SKILLS_ROOT / meta.name / "SKILL.md").is_file()
 
+    def test_surfacing_skills_document_controlled_blocks(self):
+        """P4：受控块语法必须写进技能——模型产出的唯一入口是技能指引。
+
+        ``timeline / compare / steps`` 由前端渲染成组件（lib/assistant-markdown.js），
+        技能里不写清楚格式，模型无从输出；写错格式会回落普通文本（不吞内容）。
+        """
+        loader = FileSystemSkillLoader()
+        for name in ("heritage-knowledge", "travel-planning"):
+            skill = loader.load(name)
+            assert skill is not None, name
+            for phrase in ("```timeline", "```compare", "```steps"):
+                assert phrase in skill.body, f"{name} 未写明受控块语法：{phrase}"
+
 
 class TestSkillLoading:
     """加载语义：正文按名取、资源受登记清单约束。"""
@@ -388,6 +401,19 @@ class TestCorePromptSplit:
         assert "heritage-" in core and "不得出现" in core, (
             "常驻提示词未约束内部标识复述"
         )
+
+    def test_core_pins_answer_structure_rules(self):
+        """P4：常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
+
+        真机缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
+        以字面显示；并把"我先读取……接口超时了我重试一次"这类过程叙述写进
+        正文。前端已有兜底修复，但根因侧要靠这里压住。
+        """
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+
+        core = travel_assistant_instruction()
+        for phrase in ("独立成行", "不要写进正文", "受控块"):
+            assert phrase in core, f"P4 结构纪律缺失：{phrase}"
 
     def test_core_carries_no_workflow_sop(self):
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction

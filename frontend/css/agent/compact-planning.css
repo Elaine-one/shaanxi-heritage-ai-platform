@@ -90,12 +90,21 @@
 /* 助手消息不用背景气泡（B07-D22/P3，对齐 deepseek-harness 与工作台）：
    思考行/正文在同一消息体内按行堆叠，直接排版在页面背景上；只有用户
    消息是气泡。 */
-.planning-compact-message { max-width: 100%; margin: 0; line-height: 1.75; font-size: 14px; overflow-wrap: anywhere; }
+.planning-compact-message { max-width: 100%; margin: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
 .planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; }
-.planning-compact-message.assistant { color: #33291f; }
-.planning-compact-message.assistant h1,.planning-compact-message.assistant h2,.planning-compact-message.assistant h3 { margin: .7em 0 .35em; color: #8d2925; }
-.planning-compact-message.assistant p { margin: .45em 0; }
-.planning-compact-message.assistant ul,.planning-compact-message.assistant ol { padding-left: 1.5em; }
+/* P4 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
+.planning-compact-message.assistant { color: #3c3629; line-height: 1.85; font-size: 15px; }
+.planning-compact-message.assistant h1, .planning-compact-message.assistant h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }
+.planning-compact-message.assistant h1 + p, .planning-compact-message.assistant h2 + p { margin: 0 0 14px; color: #7a6f5c; }
+.planning-compact-message.assistant h3 { margin: 30px 0 12px; padding-left: 12px; border-left: 3px solid var(--shaanxi-red); font-size: 19px; line-height: 1.4; font-weight: 700; color: #2b2620; }
+.planning-compact-message.assistant h4 { margin: 22px 0 8px; font-size: 16.5px; font-weight: 700; color: #2b2620; }
+.planning-compact-message.assistant p { margin: 1em 0; }
+.planning-compact-message.assistant ul,.planning-compact-message.assistant ol { margin: 1em 0; padding-left: 1.5em; }
+.planning-compact-message.assistant li { margin: .5em 0; }
+.planning-compact-message.assistant blockquote { margin: 1em 0; padding: 2px 0 2px 12px; border-left: 3px solid #eadfc8; color: #6f6657; }
+.planning-compact-message.assistant hr { margin: 22px 0; border: 0; border-top: 1px solid #eee3cf; }
+.planning-compact-message.assistant > :first-child { margin-top: 0; }
+.planning-compact-message.assistant > :last-child { margin-bottom: 0; }
 /* 富格式（与工作台 P2 同源）：表格/代码块观感一致。 */
 .planning-compact-message.assistant table { border-collapse: collapse; margin: .6em 0; width: auto; max-width: 100%; font-size: 13px; }
 .planning-compact-message.assistant th,
@@ -160,6 +169,8 @@
 
 @media (max-width: 820px) {
     .planning-compact-messages { padding: 16px; }
+    /* 组件在窄屏收为单列。 */
+    .ui-block.is-compare, .ui-block.is-steps { grid-template-columns: 1fr; }
     /* 窄屏展开的历史栏改为浮层：390px 宽下「挤压消息区」会把气泡压到不可读。 */
     .planning-compact-history[data-expanded="1"] { width: 46px; }
     .planning-compact-history[data-expanded="1"] .planning-compact-history-body {
@@ -204,3 +215,27 @@
 .thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
 /* 工具活动行（P3）：与思考行同高度的进行中提示。 */
 .activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
+
+/* ── B07-D22/P4：受控块组件（与工作台同源同名）────────────────── */
+.ui-block.is-timeline { margin: 14px 0 8px; }
+.tl-item { position: relative; padding: 0 0 16px 110px; }
+.tl-item::before { content: ""; position: absolute; left: 86px; top: 8px; bottom: -8px; width: 2px; background: #ecdfc6; }
+.tl-item:last-child::before { display: none; }
+.tl-item:last-child { padding-bottom: 2px; }
+.tl-year { position: absolute; left: 0; top: 1px; width: 76px; text-align: right; font-size: 12.5px; font-weight: 700; color: #8a6d3b; overflow-wrap: anywhere; }
+.tl-dot { position: absolute; left: 80px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3.5px solid var(--shaanxi-red); box-sizing: border-box; }
+.tl-item.is-now .tl-dot { background: var(--shaanxi-red); }
+.tl-title { font-weight: 700; color: #2b2620; font-size: 15px; }
+.tl-text { margin-top: 3px; font-size: 14px; line-height: 1.75; color: #5b5346; }
+
+.ui-block.is-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
+.cmp-card { border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 14px 16px 12px; }
+.cmp-card h4 { margin: 0 0 9px; font-size: 15px; color: #8d2925; }
+.cmp-row { display: flex; gap: 10px; margin: 6px 0; font-size: 13.5px; line-height: 1.65; color: #4a4234; }
+.cmp-key { flex: 0 0 40px; color: #9a8d73; }
+
+.ui-block.is-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 6px; }
+.step-card { display: flex; gap: 11px; padding: 12px 14px; border: 1px solid #f0e6d2; border-radius: 10px; background: #fffcf5; }
+.step-num { flex: 0 0 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #fdeeea; color: var(--shaanxi-red); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.step-body b { display: block; color: #2b2620; font-size: 14.5px; margin-bottom: 2px; }
+.step-body span { font-size: 13.5px; line-height: 1.65; color: #5b5346; }

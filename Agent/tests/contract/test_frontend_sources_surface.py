@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
 """B07-C17 来源引用（``sources``）前端表面契约（静态断言，无浏览器依赖）。
 
-锁定「对话 Run 流来源引用小卡」的前端表面约束，防止回退：
+锁定「对话 Run 流来源引用」的前端表面约束，防止回退：
 
 1. ``agent-workbench.js`` 注册 ``sources`` 命名帧监听（onSources 契约）；
-2. 小卡渲染（``renderSourcesCard`` 函数体）只经 createElement/textContent，
-   零 innerHTML/document.write/insertAdjacentHTML；
-3. 渲染字段不含分数（score）与内部定位（doc_id/chunk_id）——仅标题
-   （heritage_id 兜底）与来源类型；
+2. 来源 chips 渲染（``renderSourceChips`` 函数体，P4 修订：折叠行 → 底部
+   chips）只经 createElement/createTextNode，零 innerHTML/document.write/
+   insertAdjacentHTML；
+3. 渲染字段不含分数（score）与内部定位（doc_id/chunk_id）——仅项目名称
+   与来源类型；P4 chips 修订后取消 heritage_id 兜底（无标题条目只显示
+   来源类型，内部编号一律不上界面）；
 4. 生成 Run 链（``planning-draft.js``/``user/compact-planning.js``）不注册
    sources 监听——后端生成 Run 不经 binding 不投影（未知事件忽略即可，
    不加死监听）；
-5. 小卡样式存在且空容器默认隐藏（``.sources-box:empty``）。
+5. chips 样式存在且空容器默认隐藏（``.sources-box:empty``）。
 
 文件路径以测试文件位置反推仓库根，不依赖工作目录。
 """
@@ -55,27 +57,27 @@ def test_workbench_registers_sources_listener():
     ), "处理器契约注释未同步 sources"
 
 
-def test_render_sources_card_uses_only_create_and_textcontent():
+def test_source_chips_use_only_create_and_text_nodes():
     source = _read(WORKBENCH_JS)
-    body = _extract_function(source, "renderSourcesCard")
+    body = _extract_function(source, "renderSourceChips")
     for banned in (".innerHTML", "document.write", "insertAdjacentHTML"):
         assert banned not in body, (
-            f"renderSourcesCard 出现 {banned}：来源小卡只允许 "
-            "createElement/textContent 渲染"
+            f"renderSourceChips 出现 {banned}：来源 chips 只允许 "
+            "createElement/createTextNode 渲染"
         )
-    assert "createElement" in body and "textContent" in body
+    assert "createElement" in body and "createTextNode" in body
 
 
-def test_sources_card_renders_no_score_or_internal_location():
+def test_source_chips_render_no_score_or_internal_location():
     source = _read(WORKBENCH_JS)
-    body = _extract_function(source, "renderSourcesCard")
+    body = _extract_function(source, "renderSourceChips")
     for banned_field in ("score", "doc_id", "chunk_id", "corpus_id",
-                         "revision_id", "provenance", "content"):
+                         "revision_id", "provenance", "content", "heritage_id"):
         assert banned_field not in body, (
-            f"来源小卡渲染引用了 {banned_field}：仅标题（heritage_id 兜底）"
-            "与来源类型可展示，分数与内部定位不得透出"
+            f"来源 chips 渲染引用了 {banned_field}：仅项目名称与来源类型"
+            "可展示，分数与内部定位不得透出（P4 起不再以 heritage_id 兜底）"
         )
-    assert "title" in body and "heritage_id" in body and "source_type" in body
+    assert "title" in body and "source_type" in body
 
 
 def test_generation_run_chains_do_not_listen_sources():
@@ -87,7 +89,7 @@ def test_generation_run_chains_do_not_listen_sources():
         )
 
 
-def test_sources_card_styles_present_and_empty_hidden():
+def test_source_chip_styles_present_and_empty_hidden():
     source = _read(WORKBENCH_CSS)
-    assert ".sources-card" in source, "来源小卡样式缺失"
+    assert ".source-chip" in source, "来源 chips 样式缺失"
     assert ".sources-box:empty" in source, "空来源容器未默认隐藏"

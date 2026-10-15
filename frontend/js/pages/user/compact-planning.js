@@ -84,8 +84,11 @@
         if (isPending) row.classList.add('is-pending');
         row.dataset.transcriptRole = role;
         row.dataset.transcriptContent = text || '';
-        if (role === 'assistant' && window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
-            bubble.innerHTML = window.Sanitizer.sanitizeRichHTML(window.marked.parse(text, { breaks: true, gfm: true }));
+        // assistant 正文与 agent-workbench.js 同一渲染管线（P4：
+        // AssistantMarkdown——中文修复、受控块组件、marked 结果必经
+        // Sanitizer 白名单净化；依赖缺失时管线内部降级纯文本，B07-C18 D-2）。
+        if (role === 'assistant' && window.AssistantMarkdown) {
+            window.AssistantMarkdown.paint(bubble, text, { final: true });
         } else {
             bubble.textContent = text;
         }
@@ -196,11 +199,14 @@
         const skipped = Math.min(chars.length, Math.max(0, remaining));
         return { text: chars.slice(skipped).join(''), remaining: remaining - skipped };
     }
-    // B07-D22/P2：流式悬置闭合（未闭合代码围栏补齐）与节流增量 Markdown
-    // 渲染——与 agent-workbench.js 同源管线（marked + Sanitizer 白名单）。
-    function closeUnterminatedFence(markdownText) {
-        const fences = (markdownText.match(/```/g) || []).length;
-        return fences % 2 === 1 ? markdownText + '\n```' : markdownText;
+    // P4：流式渲染走统一管线（围栏悬置闭合、中文修复、受控块组件都在
+    // AssistantMarkdown 内；非终稿 final:false），本地不再维护副本。
+    function paintStreamMarkdown(bubble, raw) {
+        if (window.AssistantMarkdown) {
+            window.AssistantMarkdown.paint(bubble, raw, { final: false });
+        } else {
+            bubble.textContent = raw;
+        }
     }
 
     // ── B07-D22/P3：过程折叠行（与工作台同源，对齐 deepseek-harness）────
@@ -222,6 +228,15 @@
             if (line) return line;
         }
         return '';
+    }
+
+    // 思考时长展示（P4，与工作台同源）：秒级取整，≥60 秒用"X 分 Y 秒"。
+    function formatThinkingDuration(durationMs) {
+        const ms = Number(durationMs) || 0;
+        if (ms <= 0) return '';
+        const total = Math.max(1, Math.round(ms / 1000));
+        if (total < 60) return `${total} 秒`;
+        return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
     }
 
     // 工具活动固定文案（与工作台同源）：只映射人类可读类别，不显示
@@ -301,6 +316,9 @@
             // 呼吸动画表达进行中（对齐 deepseek-harness）。首个增量到达前
             // 整行隐藏（开关关闭时不投影思考，不留空行）。
             let thinkingText = '';
+            // P4：思考时长（首末 thinking_delta 跨度），终态归档作预览前缀。
+            let thinkingFirstAt = 0;
+            let thinkingLastAt = 0;
             const thinking = buildThinkingRow();
             thinking.row.classList.add('is-running');
             thinking.row.style.display = 'none';
@@ -392,6 +410,9 @@
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
                     thinkingText += p.text;
+                    const now = Date.now();
+                    if (!thinkingFirstAt) thinkingFirstAt = now;
+                    thinkingLastAt = now;
                     if (thinking.row.style.display === 'none') thinking.row.style.display = '';
                     thinking.preview.textContent = firstLineOfLastParagraph(thinkingText);
                     thinking.dot.style.display = thinking.preview.textContent ? '' : 'none';
@@ -412,12 +433,7 @@
                     if (!bubble._renderTimer) {
                         bubble._renderTimer = setTimeout(() => {
                             bubble._renderTimer = null;
-                            if (window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
-                                bubble.innerHTML = window.Sanitizer.sanitizeRichHTML(
-                                    window.marked.parse(closeUnterminatedFence(raw), { breaks: true, gfm: true }));
-                            } else {
-                                bubble.textContent = raw;
-                            }
+                            paintStreamMarkdown(bubble, raw);
                             box.scrollTop = box.scrollHeight;
                         }, 100);
                     }
@@ -441,8 +457,8 @@
                     window.HeritagePlanningDraft?.sync(state.threadId).catch(() => {});
                 }
             });
-            es.addEventListener('done', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? null, thinkingText }); });
-            es.addEventListener('error', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? 'REQUEST_FAILED', thinkingText }); });
+            es.addEventListener('done', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? null, thinkingText, thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0 }); });
+            es.addEventListener('error', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? 'REQUEST_FAILED', thinkingText, thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0 }); });
             es.onerror = (event) => {
                 if (typeof event.data === 'string' || closed) return;
                 errorStreak += 1;
@@ -480,7 +496,8 @@
             if (body) {
                 const settled = buildThinkingRow();
                 settled.row.classList.add('is-settled');
-                settled.preview.textContent = firstLine(think);
+                const duration = formatThinkingDuration(run?.thinkingDurationMs);
+                settled.preview.textContent = duration ? `${duration} · ${firstLine(think)}` : firstLine(think);
                 settled.dot.style.display = '';
                 settled.body.textContent = think;
                 body.prepend(settled.row);
@@ -519,8 +536,8 @@
                 node = built.row;
                 const bubble = built.bubble;
                 node.dataset.transcriptRole = role; node.dataset.transcriptContent = content;
-                if (role === 'assistant' && window.marked?.parse && window.Sanitizer?.sanitizeRichHTML) {
-                    bubble.innerHTML = window.Sanitizer.sanitizeRichHTML(window.marked.parse(content, { breaks: true, gfm: true }));
+                if (role === 'assistant' && window.AssistantMarkdown) {
+                    window.AssistantMarkdown.paint(bubble, content, { final: true });
                 } else bubble.textContent = content;
             }
             node.dataset.interactionId = m.provenance?.kind === 'interaction_question'

@@ -37,6 +37,7 @@ PLANNING_JS = FRONTEND / "js" / "pages" / "planning-draft.js"
 WORKBENCH_CSS = FRONTEND / "css" / "pages" / "agent-workbench.css"
 COMPACT_CSS = FRONTEND / "css" / "agent" / "compact-planning.css"
 PROFILE_JS = FRONTEND / "js" / "pages" / "user" / "profile.js"
+ASSISTANT_MD = FRONTEND / "lib" / "assistant-markdown.js"
 
 
 def _read(path: Path) -> str:
@@ -67,32 +68,57 @@ def test_markdown_pages_load_local_sanitizer():
 
 
 def test_markdown_rendering_sites_pass_through_sanitizer():
+    """P4：marked→sanitize 管线收敛到 lib/assistant-markdown.js 单站点。
+
+    ``paint()`` 是唯一的白名单净化点（marked.parse → Sanitizer.
+    sanitizeRichHTML → innerHTML）；两页与两个 HTML 都必须经
+    ``window.AssistantMarkdown`` 渲染，页面内不得再自建裸 marked→innerHTML。
+    """
+    lib = _read(ASSISTANT_MD)
+    assert "marked.parse" in lib, "渲染管线缺既有 marked"
+    assert re.search(r"sanitizeRichHTML\(\s*marked\.parse\(", lib), (
+        "lib 的 marked 渲染未经 Sanitizer.sanitizeRichHTML 白名单净化（C18 D-2）"
+    )
+    for line in lib.splitlines():
+        if ".innerHTML" in line and "marked.parse" in line:
+            assert "sanitizeRichHTML" in line, (
+                f"lib 存在裸 marked→innerHTML 行：{line.strip()}"
+            )
+    for path in (WORKBENCH_HTML, PROFILE_HTML):
+        assert "lib/assistant-markdown.js" in _read(path), (
+            f"{path.name} 未引入统一渲染管线（P4）"
+        )
     for path in (WORKBENCH_JS, COMPACT_JS):
         source = _read(path)
-        assert "marked.parse" in source, f"{path.name} 缺既有 marked 渲染"
-        # 允许调用跨行排版（workbench 为两行，compact 为单行）。
-        assert re.search(
-            r"Sanitizer\.sanitizeRichHTML\(\s*window\.marked\.parse\(", source
-        ), (
-            f"{path.name} 的 marked 渲染未经 Sanitizer.sanitizeRichHTML "
-            "白名单净化（C18 D-2）"
+        assert "window.AssistantMarkdown" in source, (
+            f"{path.name} 未经 window.AssistantMarkdown 渲染"
         )
         for line in source.splitlines():
             if ".innerHTML" in line and "marked.parse" in line:
-                assert "sanitizeRichHTML" in line, (
-                    f"{path.name} 存在裸 marked→innerHTML 行：{line.strip()}"
+                raise AssertionError(
+                    f"{path.name} 出现页面自建的裸 marked→innerHTML 行："
+                    f"{line.strip()}"
                 )
 
 
 def test_markdown_rendering_degrades_to_text_without_sanitizer():
-    """Sanitizer 缺失时必须降级 textContent，不得裸 innerHTML 透传（D-2）。"""
+    """依赖缺失时必须降级 textContent，不得裸 innerHTML 透传（D-2）。
+
+    P4：降级守卫在 lib 的 paint() 内（marked/Sanitizer 任一缺失 →
+    textContent）；两页在 AssistantMarkdown 缺失时同样降级 textContent。
+    """
+    lib = _read(ASSISTANT_MD)
+    assert "marked" in lib and "Sanitizer" in lib, (
+        "lib 渲染站点未探测 marked/Sanitizer 可用性（降级守卫缺失）"
+    )
+    assert "textContent" in lib, "lib 缺依赖缺失时的 textContent 降级路径"
     for path in (WORKBENCH_JS, COMPACT_JS):
         source = _read(path)
-        assert "window.Sanitizer" in source, (
-            f"{path.name} 渲染分支未探测 Sanitizer 可用性（降级守卫缺失）"
+        assert "window.AssistantMarkdown" in source, (
+            f"{path.name} 渲染分支未探测 AssistantMarkdown 可用性"
         )
         assert "textContent" in source, (
-            f"{path.name} 缺 Sanitizer 缺失时的 textContent 降级路径"
+            f"{path.name} 缺管线缺失时的 textContent 降级路径"
         )
 
 
