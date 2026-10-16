@@ -45,6 +45,7 @@ import base64
 import hashlib
 import html
 import math
+from datetime import date, datetime
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
 from Agent.domain.itinerary.travel_planning import (
@@ -93,6 +94,14 @@ _TIME_BLOCK_KIND_LABELS = {
     "visit": "项目停留",
     "meal": "用餐时段",
     "rest": "休息与住宿准备",
+}
+
+#: 当日条目 kind 的展示标签（P5-a；与逐站时间轴的时间块词表分离——
+#: 条目的 kind 取值见 ``ItineraryRevision`` 条目白名单）。
+_CANDIDATE_ITEM_KIND_LABELS = {
+    "heritage": "非遗参观", "dining": "餐饮", "poi": "游览点",
+    "transport": "交通衔接", "lodging": "住宿", "rest": "休息",
+    "optional": "可选安排",
 }
 
 #: 行车块 ``label`` 的固定前缀（B07-C37）。与引擎构造 travel 块时的写法
@@ -888,6 +897,26 @@ section.unverified > h2 { border-left-color: #a4471f; color: #a4471f; }
   /* 勾选态是运行期内存态，打印出来不该带删除线（用户勾的是"要带"）。 */
   .check-item.is-done { text-decoration: none; }
 }
+/* ── P5-a：速览逐日行 / 出发倒计时 / 时间轴细节 ── */
+.day-lines { list-style: none; margin: 12px 0 0; padding: 0; }
+.day-lines li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px dashed var(--line-soft); font-size: 14px; }
+.day-lines li:last-child { border-bottom: 0; }
+.day-lines .dl-day { flex: 0 0 auto; font-weight: 700; color: var(--gold, #b08d4f); font-size: 13px; }
+.day-lines .dl-title { flex: 0 0 auto; font-weight: 700; color: var(--ink); }
+.day-lines .dl-tail { flex: 1 1 100%; color: var(--ink-2); font-size: 13px; }
+.hero { position: relative; }
+.hero-countdown { position: absolute; top: 20px; right: 24px; text-align: center; margin: 0; padding: 7px 13px; border: 1px solid rgba(255,255,255,.35); border-radius: 12px; background: rgba(255,255,255,.14); color: #fff4e2; font-size: 12px; }
+.hero-countdown b { display: block; font-size: 20px; color: #fff; }
+.tl-body { display: block; }
+.tl-body .tl-note { display: block; margin-top: 3px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.day-extras-title { margin: 14px 0 0; color: var(--muted); font-size: 12px; letter-spacing: .08em; }
+.day-extras { list-style: none; margin: 4px 0 0; padding: 0; }
+.day-extras li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed var(--line-soft); font-size: 14px; }
+.day-extras li:last-child { border-bottom: 0; }
+.day-extras .dx-kind { flex: 0 0 auto; padding: 1px 8px; border-radius: 999px; background: var(--line-soft); color: var(--gold-deep, #8a6f3a); font-size: 12px; }
+.day-extras .dx-title { font-weight: 700; color: var(--ink); }
+.day-extras .dx-when, .day-extras .dx-place { color: var(--muted); font-size: 13px; }
+.day-extras .dx-note { flex: 1 1 100%; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -1027,7 +1056,7 @@ class HtmlReportRenderer:
         # 再统一拼装——目录只列**实际存在**的段落，空段不产生目录项，
         # 段落标签（含 id 属性）只有 :func:`_section` 一处定义。
         sections: list[tuple[str, str, str, str]] = []
-        overview = self._overview(itinerary)
+        overview = self._overview(itinerary) + self._day_lines(itinerary, narration)
         if overview:
             sections.append(("sec-overview", "行程总览", "", overview))
         if has_narration and narration.overview:
@@ -1086,6 +1115,69 @@ class HtmlReportRenderer:
     def _narration_overview(self, narration) -> str:
         return '<p class="lead">' + _esc(narration.overview) + "</p>"
 
+
+    @staticmethod
+    def _countdown(dated) -> str:
+        """封面出发倒计时（P5）：首个出发日可解析且在 0-180 天内才显示。"""
+        if not dated:
+            return ""
+        try:
+            first = datetime.strptime(min(dated), "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return ""
+        days_left = (first - date.today()).days
+        if days_left < 0 or days_left > 180:
+            return ""
+        return ('<p class="hero-countdown">距出发 <b>' + str(days_left)
+                + "</b> 天</p>")
+
+    @staticmethod
+    def _weekday_cn(plan_date: str) -> str:
+        try:
+            parsed = datetime.strptime(plan_date, "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return ""
+        return "周" + "一二三四五六日"[parsed.weekday()]
+
+    def _day_lines(self, itinerary, narration=None) -> str:
+        """行程速览（P5）：每日一行——日期 / 主题 / 主线项目 / 里程。
+
+        全部取自已渲染事实（计划日期、叙述日标题、heritage 条目、行车块
+        里程）；缺失即留白，不编造。无任何行时不渲染本段。
+        """
+        day_notes = (
+            {note.day_index: note for note in narration.days}
+            if narration is not None else {}
+        )
+        rows: list[str] = []
+        for day in itinerary.days:
+            note = day_notes.get(day.day_index)
+            title = (note.title if note is not None and note.title else "") \
+                or day.theme or "自由安排"
+            names = [
+                item.title for item in day.items if item.kind == "heritage"
+            ]
+            tail = "、".join(names) if names else "休整 / 自由活动"
+            kilometres = sum(
+                block.distance_km for block in day.blocks
+                if block.kind == "travel" and block.distance_km is not None
+            )
+            if kilometres:
+                tail += " · 行车约 " + str(round(kilometres, 1)) + " 公里"
+            date_text = day.plan_date or "日期待定"
+            weekday = self._weekday_cn(day.plan_date) if day.plan_date else ""
+            head = ("第 " + str(day.day_index) + " 天 · " + date_text
+                    + ((" " + weekday) if weekday else ""))
+            rows.append(
+                '<li><span class="dl-day">' + _esc(head) + '</span>'
+                '<span class="dl-title">' + _esc(title) + '</span>'
+                '<span class="dl-tail">' + _esc(tail) + "</span></li>"
+            )
+        if not rows:
+            return ""
+        return ('<ul class="day-lines" aria-label="逐日速览">'
+                + "".join(rows) + "</ul>")
+
     def _unverified(self, narration) -> str:
         items = "".join(
             "<li>" + _esc(text) + "</li>" for text in narration.unverified
@@ -1113,6 +1205,7 @@ class HtmlReportRenderer:
             )
         else:
             date_range = "暂定（未确定出行日期）"
+        countdown_html = self._countdown(dated)
         origin_name = origin.name or "未标注出发地"
         if days:
             lead = ("从 " + origin_name + " 出发 · 共 " + str(len(days))
@@ -1142,7 +1235,8 @@ class HtmlReportRenderer:
             "<h1>陕西非遗旅行规划报告</h1>"
             '<div class="hero-rule" aria-hidden="true"></div>'
             '<p class="hero-lead">' + _esc(lead) + "</p>"
-            '<ul class="hero-chips">' + chip_html + "</ul>"
+            + countdown_html
+            + '<ul class="hero-chips">' + chip_html + "</ul>"
             "</header>"
         )
 
@@ -1234,15 +1328,24 @@ class HtmlReportRenderer:
         """
         points: list[dict] = []
         seen: set[str] = set()
+        seen_spots: set[tuple[float, float]] = set()
         for day in itinerary.days:
             for item in day.items:
                 location = item.location_ref
                 if location is None or item.activity_id in seen:
                     continue
+                if item.kind == "transport":
+                    # P5-a：行车条目与紧随的到访条目共用终点坐标——只画到访
+                    # 点，否则每个项目出两个相邻编号（真机 2026-10-16 目验）。
+                    continue
                 lng = _parse_coord(location.longitude, -180.0, 180.0)
                 lat = _parse_coord(location.latitude, -90.0, 90.0)
                 if lng is None or lat is None:
                     continue
+                spot = (round(lng, 3), round(lat, 3))
+                if spot in seen_spots:
+                    continue  # 同坐标只保留首个到访点
+                seen_spots.add(spot)
                 seen.add(item.activity_id)
                 points.append({
                     "day": day.day_index, "name": location.name,
@@ -1492,39 +1595,73 @@ class HtmlReportRenderer:
             if note is not None and note.note:
                 body_parts.append('<p class="day-note">'
                                   + _esc(note.note) + "</p>")
-            if day.items:
-                rows = []
-                for item in day.items:
-                    when = (item.start_time + "–" + item.end_time
-                            if item.start_time and item.end_time else "—")
-                    location = item.location or (item.location_ref.name if item.location_ref else "—")
-                    note = _esc(item.visit_note or item.description or "—")
-                    if item.heritage_id:
-                        note += self._practical_stop_note(stop_notes.get(item.heritage_id))
-                    rows.append(
-                        "<tr><td>" + _esc(when) + "</td><td>" + _esc(item.title)
-                        + "</td><td>" + _esc(item.kind) + "</td><td>"
-                        + _esc(location) + "</td><td>" + note
-                        + "</td><td>" + _status_tag(item.information_status)
-                        + "</td></tr>"
-                    )
-                body_parts.append(
-                    '<table class="itinerary-items"><thead><tr><th>建议时段</th>'
-                    '<th>活动</th><th>类型</th><th>地点</th><th>说明</th>'
-                    '<th>信息状态</th></tr></thead><tbody>'
-                    + "".join(rows) + "</tbody></table>"
-                )
-            else:
+            # P5-a：六列表格退役——与逐站时间轴信息重复，且"类型"列曾漏出
+            # raw 词表值（transport/heritage）。说明/看点/提示并入时间轴节点。
+            if not day.items and not day.blocks:
                 body_parts.append('<p class="muted">当日暂无停靠项目</p>')
-            timeline = self._timeline(day, itinerary)
+            timeline = self._timeline(day, itinerary, stop_notes)
             if timeline:
                 body_parts.append(timeline)
+            leftovers = self._uncovered_items(day)
+            if leftovers:
+                body_parts.append(self._day_extras(leftovers))
             cards.append(
                 '<article class="day-card" data-fold="1" style="--day:'
                 + accent + '">' + head + '<div class="day-body">'
                 + "".join(body_parts) + "</div></article>"
             )
         return "".join(cards)
+
+    @staticmethod
+    def _uncovered_items(day) -> list:
+        """未被时间轴块覆盖的当日条目（P5-a）。
+
+        时间轴（``day.blocks``）覆盖已排程的行车/停留/用餐时段；条目中
+        没有时间轴对应项的（如无时刻的返程条目、通用餐饮/游览条目）不得
+        在退役表格后丢失——归入"当日补充安排"清单逐条呈现。
+        覆盖判据：heritage_id 命中任一块的 heritage_id，或条目标题与块
+        label 相同（行车块 label 带"前往 "前缀，不与条目标题等同）。
+        """
+        covered_ids = {
+            block.heritage_id for block in day.blocks if block.heritage_id
+        }
+        covered_labels = {block.label for block in day.blocks}
+        leftovers = []
+        for item in day.items:
+            if item.heritage_id and item.heritage_id in covered_ids:
+                continue
+            if item.title and item.title in covered_labels:
+                continue
+            leftovers.append(item)
+        return leftovers
+
+    def _day_extras(self, items) -> str:
+        """当日补充安排：条目标题 / 类型 / 地点 / 说明（全部转义）。"""
+        rows: list[str] = []
+        for item in items:
+            when = ""
+            if item.start_time and item.end_time:
+                when = item.start_time + "–" + item.end_time + " · "
+            location = item.location or (
+                item.location_ref.name if item.location_ref else ""
+            )
+            detail = (item.visit_note or item.description or "").strip()
+            row = (
+                '<li><span class="dx-kind">'
+                + _esc(_CANDIDATE_ITEM_KIND_LABELS.get(item.kind, item.kind))
+                + '</span><span class="dx-title">'
+                + _esc(item.title or "未命名安排") + "</span>"
+                + ('<span class="dx-when">' + _esc(when.rstrip(" ·")) + "</span>"
+                   if when else "")
+                + ('<span class="dx-place">' + _esc(location) + "</span>"
+                   if location else "")
+                + _status_tag(item.information_status)
+            )
+            if detail:
+                row += '<span class="dx-note">' + _esc(detail) + "</span>"
+            rows.append(row + "</li>")
+        return ('<p class="day-extras-title">当日补充安排</p>'
+                '<ul class="day-extras">' + "".join(rows) + "</ul>")
 
     def _practical_stop_note(self, note) -> str:
         """每日行程就近展示有用说明，避免读者到百科附录来回找。"""
@@ -1613,7 +1750,7 @@ class HtmlReportRenderer:
         }
         return matches[0] if len(measurements) == 1 else None
 
-    def _timeline(self, day, itinerary) -> str:
+    def _timeline(self, day, itinerary, stop_notes=None) -> str:
         """单日时间轴（排程参考；时刻非现场公示信息）。"""
         if not day.blocks:
             return ""
@@ -1651,15 +1788,30 @@ class HtmlReportRenderer:
                 meta = "建议停留约 " + str(block.duration_minutes) + " 分钟"
             else:
                 meta = "约 " + str(block.duration_minutes) + " 分钟"
+            extras = ""
+            if block.kind == "visit" and block.heritage_id:
+                item = next(
+                    (candidate for candidate in day.items
+                     if candidate.heritage_id == block.heritage_id), None,
+                )
+                if item is not None:
+                    detail = (item.visit_note or item.description or "").strip()
+                    if detail:
+                        extras += ('<span class="tl-note">'
+                                   + _esc(detail) + "</span>")
+                if stop_notes:
+                    extras += self._practical_stop_note(
+                        stop_notes.get(block.heritage_id))
             items.append(
                 '<li class="tl-item is-' + kind_class + '">'
                 '<span class="tl-time">' + _esc(block.start_time) + "–"
                 + _esc(block.end_time) + "</span>"
                 '<span class="tl-dot" aria-hidden="true"></span>'
-                '<span class="tl-body"><b>' + _esc(block.label) + "</b> "
+                '<div class="tl-body"><b>' + _esc(block.label) + "</b> "
                 + _status_tag(block.information_status)
                 + '<span class="tl-meta">' + _esc(kind_label) + " · "
-                + _esc(meta) + "</span></span></li>"
+                + _esc(meta) + "</span>" + extras
+                + "</div></li>"
             )
         return (
             '<ul class="tl">' + "".join(items) + "</ul>"
