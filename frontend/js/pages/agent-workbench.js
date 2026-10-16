@@ -784,14 +784,21 @@
             if (state.answeredQuestions.has(key) || state.pendingQuestionKey === key) return;
             dismissInteractionCard();
             state.pendingQuestionKey = key;
-            state.pendingQuestion = window.AgentInteraction.mount({
-                container: elements.interactionCardBox, payload,
-                onSubmit: (answer) => submitInteractionAnswer(runId, payload, answer),
-                onBusy: (busy) => {
-                    elements.input.disabled = busy || payload.allow_free_text === false;
-                    setSendMode(busy ? 'waiting' : 'send');
-                },
-                onAnswered: (answer) => {
+        state.pendingQuestion = window.AgentInteraction.mount({
+            container: elements.interactionCardBox, payload,
+            onSubmit: (answer) => submitInteractionAnswer(runId, payload, answer),
+            onBusy: (busy) => {
+                elements.input.disabled = busy || payload.allow_free_text === false;
+                setSendMode(busy ? 'waiting' : 'send');
+            },
+            onStale: () => {
+                // 过期交互（重复点击/刷新竞态）：重新拉当前挂起交互并重渲卡片；
+                // 若 run 已在恢复执行，recoverActiveRun 的 running 守卫会安静退场，
+                // 由仍在的流式订阅继续接内容。
+                dismissInteractionCard();
+                recoverActiveRun(state.activeThreadId);
+            },
+            onAnswered: (answer) => {
                     state.answeredQuestions.add(key);
                     state.pendingQuestionKey = null;
                     state.pendingQuestion = null;

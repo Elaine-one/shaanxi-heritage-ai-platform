@@ -3,7 +3,7 @@
 
     // 两个聊天入口共用的 Agent 提问视图。自由文本由主输入框提交；
     // 此处只呈现模型提供的选项，答案始终恢复同一个 pending Run。
-    function mount({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel }) {
+    function mount({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel, onStale }) {
         const card = document.createElement('section');
         card.className = 'agent-question';
         card.setAttribute('aria-label', '助手的提问');
@@ -68,6 +68,15 @@
                 try { onAnswered?.(text); } catch (error) { onError?.(error); }
                 return true;
             } catch (error) {
+                // 过期交互（重复点击 / 刷新竞态 / 已在别处作答）：这张卡对应
+                // 的 pending interaction 已被消费——不当错误吓用户，静默自毁
+                // 并交给 onStale 重新同步当前待答问题（P4 真机教训）。
+                if (error && error.code === 'INTERACTION_NOT_FOUND' && !disposed) {
+                    disposed = true;
+                    card.remove();
+                    onStale?.();
+                    return false;
+                }
                 if (!disposed) {
                     errorNote.textContent = error.message || '回答未发送成功，请重试';
                     setBusy(false);

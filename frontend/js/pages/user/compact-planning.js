@@ -370,6 +370,10 @@
                             + '/interactions/' + encodeURIComponent(payload.interaction_id)
                             + '/resume', { method: 'POST', body: JSON.stringify({ answer }) });
                     },
+                    onStale: () => {
+                        // 过期交互（重复点击/刷新竞态）：移除旧卡并提示同步。
+                        $('planning-compact-status').textContent = '问题已更新，请刷新页面继续';
+                    },
                     onBusy: (busy) => {
                         state.setSendBusy?.(busy);
                         $('planning-compact-input').disabled = busy || payload.allow_free_text === false;
