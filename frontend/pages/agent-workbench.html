@@ -7,7 +7,7 @@
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <!-- B07-C19 D-2：独立整页，不引入站点外壳样式表（css/base/common.css
          的 main/header 元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
-    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261016-p7">
+    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261016-p9">
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20260919-c20">
     <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261016-p8">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
@@ -17,7 +17,7 @@
     <script src="../js/core/auth.js" defer></script>
     <script src="../js/components/report-download.js?v=20260927-c44" defer></script>
     <script src="../js/pages/agent-workbench.js?v=20261016-p8" defer></script>
-    <script src="../js/pages/planning-draft.js?v=20261016-p7" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261016-p9" defer></script>
     <script src="../js/pages/planning-reports.js?v=20260919-c20" defer></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261016-p7">
     <script src="../js/components/agent-interaction.js?v=20261016-p7" defer></script>
@@ -140,13 +140,11 @@
                 <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
                 <div class="ph-plan-proposals" data-ph-plan="proposals"></div>
                 
+                <p class="ph-plan-candidate-findings" data-ph-plan="candidate-findings" hidden></p>
                 <div class="ph-plan-action-bar" data-ph-plan="action-bar" hidden>
-                    <!-- 候选期提示与动作（路线提示/放弃等）由 planning-draft.js
-                         渲染进本容器，排在主按钮之前——底部区自上而下读作
-                         "提示 → 操作"，不再是按钮后面跟一坨说明。 -->
-                    <div class="ph-plan-candidate-actions" data-ph-plan="candidate-actions" hidden></div>
                     <button class="ph-plan-button" data-ph-plan="start" type="button">生成 HTML 攻略</button>
                     <button class="ph-plan-button is-secondary" data-ph-plan="cancel-run" type="button" hidden aria-label="取消当前生成">取消生成</button>
+                    <button class="ph-plan-button is-ghost" data-ph-plan="discard" type="button" hidden>放弃工作稿</button>
                 </div>
                 <p class="ph-plan-start-note" data-ph-plan="start-note"></p>
                 <!-- 一问一答卡片（B07-C19 D-4）：一次只出现一张，由

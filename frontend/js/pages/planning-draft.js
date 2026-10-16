@@ -222,6 +222,8 @@
             /* B07-C22 §4.3：动作按钮条与候选动作容器（输入框上方固定层）。 */
             actionBar: root.querySelector('[data-ph-plan="action-bar"]'),
             candidateActions: root.querySelector('[data-ph-plan="candidate-actions"]'),
+            candidateFindings: root.querySelector('[data-ph-plan="candidate-findings"]'),
+            discard: root.querySelector('[data-ph-plan="discard"]'),
         };
         /* 单卡槽所在的一问一答容器（B07-C19 D-4）：空槽时整块收起，
          * 不在对话流末尾留空白条。 */
@@ -813,23 +815,30 @@
          * 放置——唯一入口是操作条的 start 按钮（setStartButton 已按草稿
          * 状态改名），避免同一动作出现两个按钮。 */
         function renderCandidateActions() {
-            if (!nodes.candidateActions) return;
-            clearNode(nodes.candidateActions);
+            if (!nodes.candidateActions || !nodes.candidateFindings
+                    || !nodes.discard) return;
             var candidate = state.candidate;
             var draftStatus = candidate ? candidate.draft_status : null;
             /* 生成进行中不渲染候选动作：旧候选正待被替换，接受/放弃
              * 都没有意义（服务端同样会拒绝）。 */
             var generating = !!(state.draft && state.draft.status === 'generating');
             var visible = !!(candidate && state.draft && !generating);
-            nodes.candidateActions.hidden = !visible;
-            if (!visible) return;
-            if (candidate.findings && candidate.findings.length) {
-                // P4 真机修正：长括号提示拆短、只留一条引导（下方 startNote
-                // 已承载"先预览再保存"，此处不再重复）。
-                nodes.candidateActions.appendChild(el('p', 'ph-plan-candidate-findings',
-                    '路线提示：' + candidate.findings.join('；')
-                    + '。不影响继续编辑与保存。'));
+            /* P4 真机修正：提示与动作分离——findings 独立整行小字（有才
+             * 显示），弃稿按钮并入按钮行且排在主按钮之后。 */
+            var hasFindings = !!(candidate && candidate.findings
+                && candidate.findings.length);
+            nodes.candidateFindings.hidden = !visible || !hasFindings;
+            if (visible && hasFindings) {
+                nodes.candidateFindings.textContent = '路线提示：'
+                    + candidate.findings.join('；')
+                    + '。不影响继续编辑与保存。';
             }
+            clearNode(nodes.candidateActions);
+            var discardable = visible
+                && (draftStatus === 'candidate_ready' || draftStatus === 'approved');
+            nodes.discard.hidden = !discardable;
+            nodes.discard.disabled = state.candidateLoading;
+            if (!visible) return;
             if (draftStatus === 'candidate_ready' || draftStatus === 'approved') {
                 var prepared = hasReportContent(candidate) && candidate.days.length;
                 if (prepared) {
@@ -843,11 +852,6 @@
                     saveButton.addEventListener('click', onSaveReport);
                     nodes.candidateActions.append(previewButton, saveButton);
                 }
-                var discardButton = el('button', 'ph-plan-button is-secondary', '放弃工作稿');
-                discardButton.type = 'button';
-                discardButton.disabled = state.candidateLoading;
-                discardButton.addEventListener('click', onDiscardCandidate);
-                nodes.candidateActions.appendChild(discardButton);
             } else if (draftStatus === 'edit_requested') {
                 nodes.candidateActions.appendChild(el('p', 'ph-plan-status',
                     '修改已记录，请继续与助手讨论并更新行程工作稿。'));
