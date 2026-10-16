@@ -389,6 +389,7 @@
                             node.dataset.interactionId === String(payload.interaction_id));
                         if (questionText && !alreadyPresent) {
                             add('assistant', questionText);
+                            box.lastElementChild.classList.add('is-question');
                             box.lastElementChild.dataset.interactionId = String(payload.interaction_id);
                         }
                         add('user', answer, true);

@@ -92,6 +92,14 @@
    消息是气泡。 */
 .planning-compact-message { max-width: 100%; margin: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
 .planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; text-align: center; }
+/* P4：交互提问行——轻面板形态（与完整页同语言）。 */
+.planning-compact-row.is-question .planning-compact-message.assistant {
+    padding: 10px 14px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-left: 3px solid var(--shaanxi-red);
+    border-radius: 0 12px 12px 12px;
+    background: #fff8ec;
+}
 /* P4 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
 .planning-compact-message.assistant { color: #3c3629; line-height: 1.85; font-size: 15px; }
 .planning-compact-message.assistant h1, .planning-compact-message.assistant h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }

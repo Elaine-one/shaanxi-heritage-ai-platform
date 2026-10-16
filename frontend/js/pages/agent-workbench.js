@@ -236,6 +236,11 @@
             const isUser = role === 'user';
             const wrapper = document.createElement('article');
             wrapper.className = `message ${isUser ? 'is-user' : 'is-assistant'}`;
+            // P4 真机修正：交互提问行给"提问面板"形态——裸文本提问与实心
+            // 用户气泡对比显得飘（用户实测"显示效果不好"）。
+            if (!isUser && message.provenance?.kind === 'interaction_question') {
+                wrapper.classList.add('is-question');
+            }
             const avatar = document.createElement('span');
             avatar.className = `message-avatar is-${isUser ? 'user' : 'assistant'}`;
             avatar.setAttribute('aria-hidden', 'true');

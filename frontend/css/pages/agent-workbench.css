@@ -453,6 +453,14 @@ body.is-resizing * {
 .message-content > :first-child { margin-top: 0; }
 .message-content > :last-child { margin-bottom: 0; }
 .message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; text-align: center; }
+/* P4：交互提问行——轻面板形态，读作"助手在问你"而非裸文本。 */
+.message.is-question .message-content {
+    padding: 10px 14px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-left: 3px solid var(--shaanxi-red);
+    border-radius: 0 9px 9px 9px;
+    background: #fff8ec;
+}
 .message-meta { display: block; margin-top: 5px; color: #9a8d73; font-size: 11px; }
 .message.is-user .message-meta { text-align: right; }
 /* C16 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */
