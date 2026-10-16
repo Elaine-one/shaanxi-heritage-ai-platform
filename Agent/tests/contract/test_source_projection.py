@@ -27,9 +27,12 @@ from Agent.core.contracts.enums import EventType
 from Agent.core.contracts.memory_impl import InMemoryRuntimeEventStore
 from Agent.api_v1.sse import _sse_frame
 from Agent.knowledge.protocols import EvidenceStatus, KnowledgeEvidence
+from Agent.runtime.events import RuntimeEventProjector
 from Agent.runtime.source_projection import (
     MAX_SOURCES_PER_EVENT,
+    RAG_SEARCH_TOOL_NAME,
     build_sources_payload,
+    emit_sources_event_from_tool_content,
 )
 
 import pytest
@@ -181,3 +184,44 @@ class TestSourcesEventRoundtrip:
 @pytest.mark.parametrize("count", [1, MAX_SOURCES_PER_EVENT])
 def test_cap_constant_is_positive_bounded(count):
     assert 1 <= MAX_SOURCES_PER_EVENT <= 16
+
+
+class TestEmitFromToolContent:
+    """P4 补账：检索工具返回内容 → sources 投影（形态非法静默跳过）。"""
+
+    def _projector(self):
+        store = InMemoryRuntimeEventStore()
+        return RuntimeEventProjector(store), store
+
+    def test_valid_content_projects_sources(self):
+        projector, store = self._projector()
+        item = _evidence().model_dump(mode="json")
+        emit_sources_event_from_tool_content(
+            projector, run_id="r1", thread_id="t1",
+            content={"status": "ok", "evidence": [item]},
+        )
+        events = [e for e in store.list_events("r1") if e.type is EventType.SOURCES]
+        assert len(events) == 1
+        assert events[0].payload["sources"][0]["title"] == "皮影戏概述"
+
+    def test_malformed_shapes_skip_silently(self):
+        projector, store = self._projector()
+        for bad in (None, "text", {"no_evidence": 1}, {"evidence": "not-a-list"},
+                    {"evidence": [{"missing": "required"}]}):
+            emit_sources_event_from_tool_content(
+                projector, run_id="r1", thread_id="t1", content=bad)
+        assert store.list_events("r1") == []
+
+    def test_empty_evidence_projects_nothing(self):
+        projector, store = self._projector()
+        emit_sources_event_from_tool_content(
+            projector, run_id="r1", thread_id="t1", content={"evidence": []})
+        assert store.list_events("r1") == []
+
+
+def test_rag_tool_name_alignment():
+    """runtime 侧常量与 tools 层工具名一致（runtime 不反向依赖 tools，
+    由本测试锁定两处同步——改名即红）。"""
+    from Agent.tools.knowledge_tools import RAG_TOOL_NAME
+
+    assert RAG_SEARCH_TOOL_NAME == RAG_TOOL_NAME

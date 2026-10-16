@@ -31,7 +31,17 @@ from Agent.knowledge.protocols import KnowledgeEvidence
 if TYPE_CHECKING:  # 循环导入防护：仅类型引用
     from Agent.runtime.events import RuntimeEventProjector
 
-__all__ = ["MAX_SOURCES_PER_EVENT", "build_sources_payload", "emit_sources_event"]
+__all__ = [
+    "MAX_SOURCES_PER_EVENT",
+    "RAG_SEARCH_TOOL_NAME",
+    "build_sources_payload",
+    "emit_sources_event",
+    "emit_sources_event_from_tool_content",
+]
+
+#: 检索工具名（与 ``Agent.tools.knowledge_tools.RAG_TOOL_NAME`` 对齐；
+#: runtime 层不反向依赖 tools 层，两处一致由契约测试锁定）。
+RAG_SEARCH_TOOL_NAME = "search_heritage_knowledge"
 
 #: 单条 ``sources`` 事件的来源条数上限（防御纵深；常规由检索 top_k 有界）。
 MAX_SOURCES_PER_EVENT = 8
@@ -95,3 +105,27 @@ def emit_sources_event(
         type=EventType.SOURCES,
         payload=payload,
     )
+
+
+def emit_sources_event_from_tool_content(
+    projector: "RuntimeEventProjector",
+    *,
+    run_id: str,
+    thread_id: str,
+    content: Any,
+) -> None:
+    """从检索工具（``RAG_SEARCH_TOOL_NAME``）的返回内容投影 sources。
+
+    P4 补账：模型自主检索的证据此前用户看不到（装配期检索曾"代打"遮住
+    这个缺口，且其 query 与对话常不相关）。工具返回 ``{"evidence": [...]}``
+    时逐条 ``KnowledgeEvidence.model_validate`` 后复用 :func:`emit_sources_event`；
+    内容形态非法 / 校验失败一律静默跳过——投影是尽力而为，**绝不阻断工具轮**。
+    """
+    try:
+        items = content.get("evidence") if isinstance(content, dict) else None
+        if not isinstance(items, list):
+            return
+        evidence = [KnowledgeEvidence.model_validate(item) for item in items]
+    except Exception:  # noqa: BLE001 — 投影尽力而为，形态非法静默跳过
+        return
+    emit_sources_event(projector, run_id=run_id, thread_id=thread_id, evidence=evidence)

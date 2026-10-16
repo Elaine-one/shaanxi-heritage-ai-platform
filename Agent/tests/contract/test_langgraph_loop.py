@@ -465,3 +465,73 @@ class TestGraphProjectionSemantics:
             e for e in store.list_events("r1") if e.type is EventType.TOOL_RESULT
         ]
         assert results and results[0].payload["ok"] is False
+
+
+class TestRagToolSourcesProjection:
+    """P4 补账：检索工具命中的证据投影 sources 事件（模型自主检索的
+    来源此前用户看不到；装配期检索已被 Profile 策略门控收闸）。"""
+
+    def test_rag_tool_hit_projects_sources_event(self):
+        # 与工具真实返回同构：KnowledgeEvidence.model_dump（title 在 provenance）
+        evidence_item = {
+            "source_type": "vector",
+            "heritage_id": "h-1",
+            "content": "影人" * 50,
+            "score": 0.87,
+            "provenance": {"doc_id": "doc-1", "chunk_id": "doc-1::c0",
+                           "title": "皮影戏概述"},
+        }
+
+        async def _search(**kwargs):
+            return {"status": "ok", "count": 1, "evidence": [evidence_item]}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[
+                tool_call("c1", "search_heritage_knowledge", query="皮影戏")
+            ], token_usage=1),
+            ModelResponse(content="来源已给出。", done=True),
+        ])
+        loop, store = _make_loop(
+            model, [make_tool("search_heritage_knowledge", _search)])
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="皮影戏"))
+        assert result.status is RunStatus.COMPLETED
+        sources = [e for e in store.list_events("r1") if e.type is EventType.SOURCES]
+        assert len(sources) == 1
+        items = sources[0].payload["sources"]
+        assert items[0]["title"] == "皮影戏概述"
+        assert items[0]["heritage_id"] == "h-1"
+        # 安全子集：工具返回的正文与 provenance 内部字段不进 payload
+        assert "content" not in items[0]
+        assert "provenance" not in items[0]
+
+    def test_non_rag_tool_does_not_project_sources(self):
+        async def _other(**kwargs):
+            return {"evidence": [{"source_type": "vector", "content": "x", "score": 1.0}]}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("c1", "other_tool")], token_usage=1),
+            ModelResponse(content="完成", done=True),
+        ])
+        loop, store = _make_loop(model, [make_tool("other_tool", _other)])
+        asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="x"))
+        assert [e for e in store.list_events("r1") if e.type is EventType.SOURCES] == []
+
+    def test_rag_tool_malformed_content_skips_projection(self):
+        """投影是尽力而为：evidence 形态非法时静默跳过，不阻断工具轮。"""
+
+        async def _search(**kwargs):
+            return {"evidence": [{"bogus": "shape"}]}  # 缺必填字段 → 校验失败
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[
+                tool_call("c1", "search_heritage_knowledge", query="x")
+            ], token_usage=1),
+            ModelResponse(content="完成", done=True),
+        ])
+        loop, store = _make_loop(
+            model, [make_tool("search_heritage_knowledge", _search)])
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x"))
+        assert result.status is RunStatus.COMPLETED
+        assert [e for e in store.list_events("r1") if e.type is EventType.SOURCES] == []

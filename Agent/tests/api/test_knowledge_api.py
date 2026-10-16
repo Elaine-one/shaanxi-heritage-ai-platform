@@ -251,8 +251,11 @@ class TestApiKnowledgeE2E:
         knowledge_sections = [
             s for s in context.sections if s["source"] == ContextSource.KNOWLEDGE
         ]
-        # workbench 策略不强制知识检索，但装配了检索器时 evidence 照常注入。
-        assert knowledge_sections
+        # P4 修正：workbench 策略显式关闭装配期知识检索——即使检索器在位也
+        # 不注入 evidence（真机缺陷：规划对话每轮挂弱相关来源 chips，ask_user
+        # 恢复还以答案为 query 再查一次）。知识问答的来源由检索工具路径投影
+        # （graph_loop 的 RAG 工具 sources 投影），策略启用档不受影响。
+        assert knowledge_sections == []
 
     def test_sources_event_projected_in_http_stream(self):
         """B07-C17：会话 Run 组装成功后投影 ``sources`` 帧（字段白名单）。"""

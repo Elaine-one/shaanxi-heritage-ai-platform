@@ -356,6 +356,25 @@ class TestPolicyKnowledgeGate:
         )
         assert result == ()
 
+    async def test_policy_disabled_with_retriever_skips_retrieval(self):
+        """P4 修正：策略显式关闭时即使检索器在位也跳过装配期检索。
+
+        真机缺陷：检索器在位即无条件检索，default 工作台（策略 False）对
+        任意消息（含规划闲聊）都投影弱相关 sources；ask_user 恢复还以答案
+        为 query 再查一次。知识问答的来源由检索工具路径投影。
+        """
+        retriever = RecordingRetriever(
+            chunks=[_chunk("c-1", "皮影戏是国家级非物质文化遗产")]
+        )
+        await retriever.seed()
+        result = await retrieve_run_knowledge(
+            knowledge_retrieval=retriever,
+            profile_policy=default_workbench_policy(),
+            user_input="皮影戏", thread_id="t", actor_user_id="u1",
+        )
+        assert result == ()
+        assert retriever.call_count == 0  # 策略关闭不调用检索
+
     async def test_non_policy_shape_rejected(self):
         with pytest.raises(HarnessRuntimeError):
             await retrieve_run_knowledge(

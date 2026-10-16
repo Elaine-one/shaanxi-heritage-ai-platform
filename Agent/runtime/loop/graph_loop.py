@@ -50,6 +50,10 @@ from Agent.core.contracts import (
 from ..errors import HarnessRuntimeError
 from ..events import RuntimeEventProjector
 from ..model import ModelRequest, RuntimeModel, ToolCallRequest
+from ..source_projection import (
+    RAG_SEARCH_TOOL_NAME,
+    emit_sources_event_from_tool_content,
+)
 from .model_history import (
     assistant_entry,
     history_from_state,
@@ -614,6 +618,15 @@ def build_loop_graph(
                 payload=result_payload,
                 correlation_id=result.tool_call_id,
             )
+        # B07-C17/P4 补账：检索工具命中的证据投影为 sources——模型自主查到的
+        # 来源用户此前看不到（此前由装配期检索"代打"，其 query 与对话常不相关，
+        # 且已被 Profile 策略门控收闸）。内容形态非法时静默跳过，不阻断工具轮。
+        for result in results:
+            if result.ok and result.name == RAG_SEARCH_TOOL_NAME:
+                emit_sources_event_from_tool_content(
+                    rt.projector, run_id=run_id, thread_id=thread_id,
+                    content=result.content,
+                )
         # await 边界 b：工具执行返回后重新检查取消（即使下一轮 model 正常
         # 返回，取消也必须优先于任何完成态投影）。
         _check_cancelled(rt, run_id, thread_id)

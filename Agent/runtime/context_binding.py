@@ -275,6 +275,14 @@ async def retrieve_run_knowledge(
         if policy_requires_knowledge:
             raise _knowledge_error()
         return ()
+    # P4 真机修正：Profile 策略是检索的**开关**，不只是"缺席兜底"——策略
+    # 显式关闭（knowledge_retrieval_enabled=False，如 default 工作台档）时
+    # 跳过装配期检索。此前检索器在位即无条件检索，任意消息（含规划闲聊）
+    # 都以原话做向量检索并投影弱相关 sources（真机 2026-10-16：规划对话
+    # 每轮挂无关 chips，ask_user 恢复还以答案为 query 再查一次）。知识问答
+    # 的来源由检索工具路径投影（graph_loop 的 RAG 工具 sources 投影）。
+    if profile_policy is not None and not policy_requires_knowledge:
+        return ()
     query = user_input.strip()
     if not query:
         return ()
