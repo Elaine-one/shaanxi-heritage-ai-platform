@@ -15,6 +15,7 @@ replay；不宣称跨进程/跨重启可靠续传。live tail 在 Run 到达 ter
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, AsyncIterator
 
@@ -97,15 +98,50 @@ async def sse_events(
     harness,
     run_id: str,
     after_event_id: int,
+    *,
+    heartbeat_interval: float = 20.0,
 ) -> AsyncIterator[str]:
     """从 harness.stream_events 产出 SSE 文本流；terminal/连接取消时终止。
 
     run 存在性已在路由层预校验（未知 Run → 统一 HTTP 404），generator 内
     不再抛 HTTPException（避免 response 已启动后无法改状态码）。
+
+    **空闲心跳（P4 真机修正）**：Run 挂起等用户 / 长思考 / 慢工具期间，
+    SSE 可能长时间零字节——任何中间代理都会按读超时掐断连接（真机
+    2026-10-16：nginx `proxy_read_timeout 300s` 掐断等待中的 SSE，用户
+    迟些回答后 run 服务端正常恢复，但前端订阅已死，"正在继续…"永久
+    空转）。这里每 ``heartbeat_interval`` 秒发一条 SSE 注释行（``: ping``），
+    EventSource 按规范忽略注释，但连接上始终有数据，代理不再掐断。
     """
-    async for event in harness.stream_events(run_id, after_event_id):
-        yield _sse_frame(event)
-        if event.type.value == "done":
-            return
-        if event.type.value == "error":
-            return
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def _pump() -> None:
+        try:
+            async for event in harness.stream_events(run_id, after_event_id):
+                queue.put_nowait(event)
+        except BaseException as exc:  # noqa: BLE001 — 原样转交消费端语义
+            queue.put_nowait(exc)
+        finally:
+            queue.put_nowait(None)  # 结束哨兵：tail 终止（terminal/不可达）
+
+    pump = asyncio.ensure_future(_pump())
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(
+                    queue.get(), timeout=heartbeat_interval,
+                )
+            except asyncio.TimeoutError:
+                yield ": ping\n\n"
+                continue
+            if isinstance(item, BaseException):
+                raise item
+            if item is None:
+                return
+            yield _sse_frame(item)
+            if item.type.value == "done":
+                return
+            if item.type.value == "error":
+                return
+    finally:
+        pump.cancel()
