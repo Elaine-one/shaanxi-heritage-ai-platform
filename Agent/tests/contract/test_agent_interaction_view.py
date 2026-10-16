@@ -29,7 +29,10 @@ require(process.argv[1]);
   const widget=window.AgentInteraction.mount({container,payload,
     onSubmit: async () => { calls++; await new Promise(r => release=r); },
     onAnswered: () => answered++});
-  const card=container.children[0];
+  // P4：卡片外包装了"头像 + 卡片"行（与消息流同一头像语言）。
+  const row=container.children[0];
+  assert.equal(row.children[0].className,'agent-question-avatar');
+  const card=row.children[1];
   assert.equal(card.children[0].textContent,payload.prompt);
   assert.equal(card.children.filter(n => n.tagName==='input').length,0);
   const first=widget.answer('西安');
@@ -60,7 +63,7 @@ require(process.argv[1]);
     allow_free_text:false,options:['皮影戏 · 戏剧 · 西安','剪纸 · 美术 · 延安','按我的收藏推荐']};
   let submitted;
   window.AgentInteraction.mount({container,payload:projectPayload,onSubmit:async text=>submitted=text});
-  const project=container.children[0], choices=project.children[1].children;
+  const project=container.children[0].children[1], choices=project.children[1].children;
   assert.equal(choices[0].children[0].textContent,'皮影戏');
   choices[0].listeners.click(); choices[1].listeners.click();
   assert.equal(choices[0].attrs['aria-pressed'],'true');

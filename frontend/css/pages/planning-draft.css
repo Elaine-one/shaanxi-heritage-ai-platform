@@ -307,6 +307,22 @@
     font-size: 12px;
 }
 
+/* P4：候选动作区整行排布——"提示 → 操作"自上而下；findings 为整行小字。 */
+.ph-plan-candidate-actions {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+.ph-plan-candidate-actions .ph-plan-candidate-findings {
+    flex: 1 1 100%;
+    margin: 0;
+    color: #8a7a5c;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
 /* ── 候选行程预览（B07-C11-E）───────────────────────────── */
 .ph-plan-candidate { margin: 0 0 8px; }
 

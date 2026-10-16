@@ -1,4 +1,19 @@
 .agent-question { padding: 12px 0; color: #34312e; font: inherit; }
+/* P4：提问卡与消息流同一头像语言（对齐 .message-avatar 的 30px 金圆）。 */
+.agent-question-row { display: flex; gap: 10px; align-items: flex-start; }
+.agent-question-avatar {
+    display: inline-flex;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    align-items: center;
+    justify-content: center;
+    margin-top: 10px;
+    border-radius: 50%;
+    color: #fff;
+    background-color: #a88647;
+    font-size: 13px;
+}
 .agent-question-prompt { margin: 0 0 12px; font-size: 15px; font-weight: 500; line-height: 1.65; }
 .agent-question-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .agent-question button { font: inherit; font-size: 13px; cursor: pointer; }

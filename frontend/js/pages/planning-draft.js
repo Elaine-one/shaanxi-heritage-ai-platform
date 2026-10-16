@@ -245,7 +245,7 @@
                 nodes.startNote.hidden = nodes.start.hidden;
                 nodes.startNote.textContent = state.starting
                     ? '助手正在基于当前工作稿补查和撰写，不会重新排程；可用对话停止按钮取消。'
-                    : '行程工作稿已可供讨论；制作攻略后先预览，再最终保存。';
+                    : '制作攻略后先预览、再最终保存；随时可以和助手继续调整。';
             }
             setCancelButton();
         }
@@ -824,9 +824,11 @@
             nodes.candidateActions.hidden = !visible;
             if (!visible) return;
             if (candidate.findings && candidate.findings.length) {
-                nodes.candidateActions.appendChild(el('p', 'ph-plan-candidate-blocked',
-                    '可修复的路线提示（不阻止继续编辑或保存）：'
-                    + candidate.findings.join('；')));
+                // P4 真机修正：长括号提示拆短、只留一条引导（下方 startNote
+                // 已承载"先预览再保存"，此处不再重复）。
+                nodes.candidateActions.appendChild(el('p', 'ph-plan-candidate-findings',
+                    '路线提示：' + candidate.findings.join('；')
+                    + '。不影响继续编辑与保存。'));
             }
             if (draftStatus === 'candidate_ready' || draftStatus === 'approved') {
                 var prepared = hasReportContent(candidate) && candidate.days.length;
@@ -840,9 +842,6 @@
                     saveButton.disabled = state.candidateLoading;
                     saveButton.addEventListener('click', onSaveReport);
                     nodes.candidateActions.append(previewButton, saveButton);
-                } else {
-                    nodes.candidateActions.appendChild(el('p', 'ph-plan-status',
-                        '工作稿可继续讨论调整；制作 HTML 攻略后先预览，再最终保存。'));
                 }
                 var discardButton = el('button', 'ph-plan-button is-secondary', '放弃工作稿');
                 discardButton.type = 'button';

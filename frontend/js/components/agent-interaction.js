@@ -63,7 +63,7 @@
                 await onSubmit(text);
                 if (disposed) return false;
                 answered = true;
-                card.remove();
+                row.remove();
                 // 服务端已接受答案；本地显示回调错误不能伪装成可重发。
                 try { onAnswered?.(text); } catch (error) { onError?.(error); }
                 return true;
@@ -73,7 +73,7 @@
                 // 并交给 onStale 重新同步当前待答问题（P4 真机教训）。
                 if (error && error.code === 'INTERACTION_NOT_FOUND' && !disposed) {
                     disposed = true;
-                    card.remove();
+                    row.remove();
                     onStale?.();
                     return false;
                 }
@@ -129,10 +129,19 @@
             card.append(cancel);
             buttons.push(cancel);
         }
-        container.replaceChildren(card);
+        // P4 真机修正（完整页先做）：提问卡与消息流同一"头像 + 内容"语言——
+        // 没有头像列时，卡片读起来像一条插进来的无头消息（用户实测）。
+        const row = document.createElement('div');
+        row.className = 'agent-question-row';
+        const avatar = document.createElement('span');
+        avatar.className = 'agent-question-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.innerHTML = '<i class="fa-solid fa-landmark"></i>';
+        row.append(avatar, card);
+        container.replaceChildren(row);
         return {
             answer,
-            destroy() { disposed = true; card.remove(); },
+            destroy() { disposed = true; row.remove(); },
         };
     }
 
