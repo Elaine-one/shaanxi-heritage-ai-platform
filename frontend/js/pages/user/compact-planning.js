@@ -352,6 +352,9 @@
                 const key = runId + ':' + payload.interaction_id;
                 if (state.answeredQuestions.has(key) || state.pendingQuestionKey === key) return;
                 state.pendingQuestionKey = key;
+                // 挂起前强制刷出节流渲染的最后一帧（防"内容缺尾"外观）。
+                if (bubble._renderTimer) { clearTimeout(bubble._renderTimer); bubble._renderTimer = null; }
+                paintStreamMarkdown(bubble, raw);
                 // ask_user 前的可见正文本身就是助手消息，转为普通消息保留。
                 if (bubble.textContent) {
                     row.classList.remove('is-streaming'); row.removeAttribute('id');

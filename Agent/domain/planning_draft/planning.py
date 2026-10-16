@@ -265,6 +265,18 @@ _INTEREST_VALUES = frozenset(
     }
 )
 
+#: interests 值 → 展示标签（真机 2026-10-16：摘要行直接漏出 raw 值 "food"）。
+#: 仅用于展示；词表本身（FIELD_INPUT_VALUES）保持英文稳定键。
+_INTEREST_LABELS: Mapping[str, str] = {
+    "deep_experience": "深度体验",
+    "family_friendly": "亲子出行",
+    "photography": "摄影",
+    "food": "美食",
+    "crafts": "手作工艺",
+    "performance": "演艺演出",
+    "history": "历史人文",
+}
+
 FIELD_INPUT_VALUES = freeze_immutable_value({
     **{field: tuple(sorted(values)) for field, values in _ENUM_FIELDS.items()},
     'interests': tuple(sorted(_INTEREST_VALUES)),
@@ -930,7 +942,11 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
             label_map = dict(_CARD_ENUM_OPTIONS["pace"])
             summary_lines.append(f"节奏偏好：{label_map.get(value, value)}")
         elif field == "interests":
-            summary_lines.append(f"主题偏好：{'、'.join(value)}")
+            summary_lines.append(
+                "主题偏好：" + "、".join(
+                    _INTEREST_LABELS.get(item, item) for item in value
+                )
+            )
         else:
             summary_lines.append(f"{FIELD_LABELS[field]}：{value}")
 

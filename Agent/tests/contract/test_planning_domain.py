@@ -593,6 +593,19 @@ class TestReadiness:
         assert any("本次希望尽量纳入" in line
                    for line in readiness.summary_lines)
 
+    def test_interests_summary_uses_chinese_labels(self):
+        """P4 真机修正：摘要行的主题偏好不得漏出 raw 词表值（"food"）。
+
+        真机 2026-10-16：快照字段显示"主题偏好 food"——模型从 FIELD_INPUT_VALUES
+        取了英文键，展示层必须经 _INTEREST_LABELS 本地化（词表保持英文稳定键）。
+        """
+        draft = _draft(favorites=[_entry()])
+        draft = _apply(draft, ("interests", ["food", "photography"], "user_input"))
+        lines = [line for line in compute_readiness(draft).summary_lines
+                 if line.startswith("主题偏好")]
+        assert lines and "美食" in lines[0] and "摄影" in lines[0]
+        assert "food" not in lines[0] and "photography" not in lines[0]
+
     def test_rest_favorites_count_as_preference_source(self):
         draft = _draft(favorites=[_entry("heritage-2"), _entry("heritage-1")])
         draft = _apply(draft, manual_entries=(), favorite_entries=(

@@ -91,7 +91,7 @@
    思考行/正文在同一消息体内按行堆叠，直接排版在页面背景上；只有用户
    消息是气泡。 */
 .planning-compact-message { max-width: 100%; margin: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
-.planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; }
+.planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; text-align: center; }
 /* P4 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
 .planning-compact-message.assistant { color: #3c3629; line-height: 1.85; font-size: 15px; }
 .planning-compact-message.assistant h1, .planning-compact-message.assistant h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }

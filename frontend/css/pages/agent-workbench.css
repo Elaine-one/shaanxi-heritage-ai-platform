@@ -452,7 +452,7 @@ body.is-resizing * {
 .message-content pre code { padding: 0; background: transparent; }
 .message-content > :first-child { margin-top: 0; }
 .message-content > :last-child { margin-bottom: 0; }
-.message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; }
+.message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; text-align: center; }
 .message-meta { display: block; margin-top: 5px; color: #9a8d73; font-size: 11px; }
 .message.is-user .message-meta { text-align: right; }
 /* C16 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */

@@ -425,7 +425,9 @@ def test_c38_welcome_has_chat_example_not_service_activation():
     assert 'data-prompt="我想规划一次陕西非遗旅行' in html
     assert "startPlanningFromEntry" not in _read(WORKBENCH_JS)
     for path in (WORKBENCH_HTML, PROFILE_HTML):
-        assert "components/agent-interaction.js?v=20260927-c44" in _read(path)
+        # 只锁"接入了交互组件"，不锁具体 ?v= 版本串——版本号随批次递进
+        # （P4/P5 起多次升版），钉死会每次升版误红。
+        assert "components/agent-interaction.js?v=" in _read(path)
 
 REPORTS_CSS = FRONTEND / "css" / "pages" / "planning-reports.css"
 WORKBENCH_SHEETS = (WORKBENCH_CSS, PLANNING_CSS, REPORTS_CSS)

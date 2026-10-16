@@ -44,6 +44,13 @@
         confirmed: '已确认', estimated: '估算',
         unavailable: '暂无数据', needs_confirmation: '待确认',
     };
+    /* 日程条类型词表与服务端日程项 kind 对齐（真机 2026-10-16：快照
+     * 时间轴漏出 raw 值 "transport"/"heritage"；未知值原样显示）。 */
+    var KIND_LABELS = {
+        heritage: '非遗参观', dining: '餐饮', poi: '游览点',
+        transport: '交通衔接', lodging: '住宿', rest: '休息',
+        optional: '可选安排',
+    };
     /* 候选期三态标题与横幅（B07-C13；接受与最终确认拆为两段动作）。 */
     var CANDIDATE_TITLES = {
         candidate_ready: '行程工作稿（尚未保存）',
@@ -491,7 +498,7 @@
                 item.appendChild(el('span', 'ph-plan-timeline-time',
                     activity.start_time ? activity.start_time + (activity.end_time ? '–' + activity.end_time : ' 起') : '时间待商定'));
                 item.appendChild(el('span', 'ph-plan-timeline-label', activity.title));
-                var meta = [activity.kind, activity.location || '地点待商定'];
+                var meta = [KIND_LABELS[activity.kind] || activity.kind, activity.location || '地点待商定'];
                 if (activity.duration_minutes !== null && activity.duration_minutes !== undefined) {
                     meta.push('建议停留 ' + activity.duration_minutes + ' 分钟');
                 }

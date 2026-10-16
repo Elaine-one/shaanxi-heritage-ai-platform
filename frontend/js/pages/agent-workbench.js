@@ -903,6 +903,10 @@
                         }
                     },
                     onInteraction: (payload) => {
+                        // 挂起前强制刷出节流渲染的最后一帧：100ms 节流窗内的
+                        // 增量若停留在未绘制状态，配合中途刷新会出现"内容缺尾"
+                        // 的外观（真机 2026-10-16）。
+                        if (bubble) renderStreamMarkdown(bubble.content, bubble.raw, true);
                         preserveStreamingBubble(bubble);
                         bubble = null;
                         renderInteractionCard(runId, payload, {
