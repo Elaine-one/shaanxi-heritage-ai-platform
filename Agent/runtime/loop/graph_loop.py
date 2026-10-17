@@ -57,6 +57,7 @@ from ..source_projection import (
 from .model_history import (
     assistant_entry,
     history_from_state,
+    system_note_entry,
     interaction_entry,
     tool_exchange_entry,
 )
@@ -111,6 +112,9 @@ class LoopGraphState(TypedDict, total=False):
     # 有序 Run 内模型消息现场。键缺失表示旧 checkpoint；[] 表示新格式的
     # 明确空历史，两者不可混淆，否则会把旧兼容投影重复拼入新历史。
     model_history: list[dict[str, Any]]
+    # 静默收尾护栏（2026-10-17）：「继续」提示每 Run 只注入一次的标记；
+    # 随 checkpoint 跨挂起/恢复延续。
+    silent_done_nudged: bool
     pending_tool_content: str
     pending_interaction_content: str
 
@@ -524,6 +528,27 @@ def build_loop_graph(
         if response.done:
             # await 边界 c：进入完成态投影前再次检查取消。
             _check_cancelled(rt, run_id, thread_id)
+            # 静默收尾护栏（2026-10-17 真机 ×2，run 76e229ff / 7505f187）：
+            # 模型宣布完成却零正文，或正文以冒号/破折号悬置（"先问同行的
+            # 情况："之后再无下文）——用户面对的是无声卡住。每 Run 仅注入
+            # 一次系统提示让模型继续；再次收尾则如实放行（有界，防死循环）。
+            content = (response.content or "").strip()
+            hanging = not content or content.endswith(("：", ":", "—", "…"))
+            if hanging and not state.get("silent_done_nudged"):
+                history = history_from_state(
+                    state, decode_call=_tool_call_from_dict,
+                    decode_result=_tool_result_from_dict,
+                )
+                if content:
+                    history.append(assistant_entry(response.content))
+                history.append(system_note_entry(
+                    "你上一条回复没有写完就结束了回合（以冒号/破折号收尾，"
+                    "或没有正文）。请继续完成它：用 ask_user 发出你说过要问"
+                    "的问题，或给出完整回应；不要再次直接结束回合。"))
+                base["model_history"] = _jsonable(history)
+                base["silent_done_nudged"] = True
+                base["route"] = "again"
+                return base
             rt.projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.DONE,
             )

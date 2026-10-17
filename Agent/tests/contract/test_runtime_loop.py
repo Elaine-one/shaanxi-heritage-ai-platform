@@ -288,9 +288,11 @@ class TestLoopStreamingDelta:
 
     def test_streaming_step_with_tool_calls_keeps_join(self):
         # 流式步携带 tool call：delta 照常上抛，tool 聚合/join 语义不变。
+        # （第二段脚本曾用"零正文 done"收尾——那现在是静默收尾护栏的拦截面，
+        # 工具轮之后应以有正文收尾，delta 顺延为两段。）
         model = _ScriptedStreamingModel([
             _StreamingFakeModel(["查一下"], tool_calls=[tool_call("a", "ta")]),
-            FakeModel([ModelResponse(content="", done=True, token_usage=1)]),
+            FakeModel([ModelResponse(content="查好了。", done=True, token_usage=1)]),
         ])
         loop, store = _make_loop(model, tools=[make_tool("ta", _noop)])
         result = asyncio.run(loop.run(
@@ -301,7 +303,7 @@ class TestLoopStreamingDelta:
         assert EventType.TOOL_CALL in types and EventType.TOOL_RESULT in types
         deltas = [e for e in store.list_events("r1")
                   if e.type is EventType.CONTENT_DELTA]
-        assert [e.payload["text"] for e in deltas] == ["查一下"]
+        assert [e.payload["text"] for e in deltas] == ["查一下", "查好了。"]
 
     def test_streaming_deltas_precede_done_event(self):
         model = _StreamingFakeModel(["a", "b"])

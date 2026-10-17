@@ -535,3 +535,110 @@ class TestRagToolSourcesProjection:
             loop.run(run_id="r1", thread_id="t1", user_input="x"))
         assert result.status is RunStatus.COMPLETED
         assert [e for e in store.list_events("r1") if e.type is EventType.SOURCES] == []
+
+
+class TestSilentDoneGuard:
+    """静默收尾护栏（2026-10-17 真机 ×2）：悬置/零正文的 done 不再直接收尾。
+
+    模型宣布完成却以冒号/破折号悬置（"先问同行的情况："）或零正文收尾时，
+    用户面对的是无声卡住。护栏每 Run 注入一次系统提示让模型继续；第二次
+    仍收尾则如实放行（有界，防死循环）。
+    """
+
+    def test_hanging_colon_done_is_nudged_to_continue(self):
+        import json
+
+        requests = []
+        model = FakeModel(
+            [
+                ModelResponse(
+                    content="自驾记下了。再确认两件事，先问同行的情况：",
+                    done=True, token_usage=2,
+                ),
+                ModelResponse(
+                    request_interaction=True,
+                    interaction_prompt="几个人一起去？",
+                    token_usage=1,
+                ),
+            ],
+            on_step=lambda req: requests.append(req),
+        )
+        loop, store = _make_loop(model)
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="帮我规划")
+        )
+        assert result.status is RunStatus.WAITING_FOR_USER
+        assert result.interaction.prompt == "几个人一起去？"
+        # 悬置的 done 没有被当成终态：无 done 事件，模型被推了第二步。
+        assert EventType.DONE not in _types(store)
+        assert model.steps_taken == 2
+        # 第二步的模型历史带着悬置正文与系统提示（先话后令，顺序保留）。
+        history = requests[1].model_history
+        kinds = [entry.get("kind") for entry in (history or ())]
+        assert kinds[-2:] == ["assistant", "system_note"]
+        note = json.dumps(history[-1], ensure_ascii=False)
+        assert "ask_user" in note and "不要再次直接结束回合" in note
+
+    def test_empty_done_is_nudged_then_second_done_honored(self):
+        model = FakeModel([
+            ModelResponse(done=True, token_usage=1),
+            ModelResponse(content="这是完整回应。", done=True, token_usage=1),
+        ])
+        loop, store = _make_loop(model)
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="你好")
+        )
+        assert result.status is RunStatus.COMPLETED
+        assert result.content == "这是完整回应。"
+        assert model.steps_taken == 2
+        assert _types(store).count(EventType.DONE) == 1
+
+    def test_second_hanging_done_is_honored(self):
+        """护栏有界：同一 Run 内只注入一次提示，再次收尾如实放行。"""
+        model = FakeModel([
+            ModelResponse(content="先问一件事：", done=True, token_usage=1),
+            ModelResponse(content="还是先问一件事：", done=True, token_usage=1),
+        ])
+        loop, store = _make_loop(model)
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="帮我规划")
+        )
+        assert result.status is RunStatus.COMPLETED
+        assert model.steps_taken == 2
+        assert _types(store).count(EventType.DONE) == 1
+
+    def test_proper_done_is_not_nudged(self):
+        model = FakeModel([ModelResponse(content="已完成规划。", done=True)])
+        loop, store = _make_loop(model)
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="帮我规划")
+        )
+        assert result.status is RunStatus.COMPLETED
+        assert result.content == "已完成规划。"
+        assert model.steps_taken == 1
+
+    def test_nudge_works_after_resume(self):
+        """挂起-恢复后同样受护栏保护（恢复生命周期的第一次悬置即被推回）。"""
+        model = FakeModel([
+            ModelResponse(
+                request_interaction=True,
+                interaction_prompt="出发地？",
+                token_usage=1,
+            ),
+            ModelResponse(content="先问天数：", done=True, token_usage=1),
+            ModelResponse(content="好，天数记下了。", done=True, token_usage=1),
+        ])
+        loop, store = _make_loop(model)
+        first = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="帮我规划")
+        )
+        assert first.status is RunStatus.WAITING_FOR_USER
+        second = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="",
+                     resume_answer="西安")
+        )
+        assert second.status is RunStatus.COMPLETED
+        # content 是流式累计：悬置文本用户已看到，护栏后模型补完剩余回应。
+        assert second.content == "先问天数：好，天数记下了。"
+        assert model.steps_taken == 3
+        assert _types(store).count(EventType.DONE) == 1

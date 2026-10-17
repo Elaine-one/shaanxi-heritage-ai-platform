@@ -20,6 +20,7 @@ __all__ = [
     "history_from_state",
     "interaction_entry",
     "legacy_entries",
+    "system_note_entry",
     "tool_exchange_entry",
 ]
 
@@ -55,6 +56,16 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
         if kind == "assistant":
             if content:
                 messages.append({"role": "assistant", "content": content})
+            continue
+        if kind == "system_note":
+            # 循环护栏的系统提示（2026-10-17）：投影为带标签的 user 消息，
+            # 让模型把它当指令而非自己的话。
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("模型系统提示正文非法")
+            messages.append({
+                "role": "user",
+                "content": "【系统提示】" + content,
+            })
             continue
         if kind == "interaction":
             prompt, answer = entry.get("prompt"), entry.get("answer")
@@ -123,6 +134,11 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
 def assistant_entry(content: str) -> dict[str, Any]:
     """一次不含工具调用的 assistant 消息。"""
     return {"kind": "assistant", "content": str(content)}
+
+
+def system_note_entry(content: str) -> dict[str, Any]:
+    """循环护栏的系统提示（静默收尾护栏专用；投影为带标签 user 消息）。"""
+    return {"kind": "system_note", "content": str(content)}
 
 
 def interaction_entry(
