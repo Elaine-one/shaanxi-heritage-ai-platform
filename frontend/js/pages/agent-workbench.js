@@ -855,13 +855,21 @@
                         bubble.inflightCalls.add(String(payload.tool_call_id || payload.name));
                         bubble.activityLabel.textContent = toolActivityLabel(payload.name);
                         bubble.activityRow.style.display = '';
+                        // 双提示并存合并（真机反馈 2026-10-17）：活动行在场时
+                        // 收起"正在回复…"占位——同一时刻只保留一个进行中信号。
+                        bubble.hint.style.display = 'none';
                         elements.messageList.scrollTop = elements.messageList.scrollHeight;
                     },
                     onToolResult: (payload) => {
                         // P3：在途计数归零即收起活动行（并行调用按 id 一一销账）。
                         if (bubble) {
                             bubble.inflightCalls.delete(String(payload?.tool_call_id || ''));
-                            if (!bubble.inflightCalls.size) bubble.activityRow.style.display = 'none';
+                            if (!bubble.inflightCalls.size) {
+                                bubble.activityRow.style.display = 'none';
+                                // 工具全部结束而正文未至：占位提示回归，界面
+                                // 不失去"还在进行"的信号。
+                                if (!(bubble.raw || '')) bubble.hint.style.display = '';
+                            }
                         }
                         if (payload.ok && ['start_planning', 'update_draft', 'refresh_working_itinerary', 'prepare_travel_report'].includes(payload.name)) {
                             window.HeritagePlanningDraft?.sync(state.activeThreadId).catch(showCanonicalError);
@@ -898,6 +906,8 @@
                             const delta = skipPersistedDeltaPrefix(payload.text, replayPrefixRemaining);
                             replayPrefixRemaining = delta.remaining;
                             if (!delta.text) return;
+                            // 正文开始流式：占位提示退场（正文本身就是进行中信号）。
+                            bubble.hint.style.display = 'none';
                             // P2：流式节流增量 Markdown 渲染（源文本缓冲，
                             // dataset 仍存源文本以保持 transcript 校准语义）。
                             bubble.raw = (bubble.raw || '') + delta.text;
