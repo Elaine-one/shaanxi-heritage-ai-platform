@@ -190,6 +190,10 @@
         if (code === 'RUN_CANCELLED') return '已按您的请求取消本次生成';
         if (code === 'PLANNING_CAPABILITY_UNAVAILABLE') return '候选行程生成能力未装配';
         if (code === 'MODEL_PROVIDER_UNAVAILABLE') return '对话服务暂时不可用，请稍后重试';
+        if (code === 'RUN_LIMIT_EXCEEDED') {
+            return '这一轮超出了单次处理上限，已停止；最后一条输入未生效。'
+                + '已记录的条件不会丢，新开对话继续即可';
+        }
         return '对话暂时无法继续，请稍后重试';
     }
     // Python output_end counts Unicode code points; Array.from mirrors that
