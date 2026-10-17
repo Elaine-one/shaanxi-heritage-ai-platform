@@ -54,8 +54,17 @@ from ..source_projection import (
     RAG_SEARCH_TOOL_NAME,
     emit_sources_event_from_tool_content,
 )
+
+#: B3 输入雪球治理（2026-10-18）：模型历史超过该字符量即压缩老工具轮
+#: （最近 4 轮完整保留）。字符量是 token 的粗代理，仅作触发阈值——
+#: 真机失败 run 的每步增量 8K→40K 雪球，历史重读占大头。
+_HISTORY_COMPACT_CHARS = 72000
+_HISTORY_KEEP_RECENT_TOOL_EXCHANGES = 4
+
 from .model_history import (
     assistant_entry,
+    compact_history_entries,
+    history_chars,
     history_from_state,
     system_note_entry,
     interaction_entry,
@@ -689,6 +698,14 @@ def build_loop_graph(
             calls=calls,
             results=results,
         ))
+        # B3 输入雪球治理：超阈值即把老工具轮压缩为可见叙述（最近数轮
+        # 完整保留）——压缩随 checkpoint 持久化，此后每步提示的历史部分
+        # 有界，token 增量不再随轮数雪球（每步 8K→40K 实测曲线）。
+        if history_chars(history) > _HISTORY_COMPACT_CHARS:
+            history = compact_history_entries(
+                history,
+                keep_recent_tool_exchanges=_HISTORY_KEEP_RECENT_TOOL_EXCHANGES,
+            )
         # Only an actual permitted planning/report tool call raises this Run's
         # ceiling. Existing drafts or unrelated weather tools do not classify
         # the Run as planning work.

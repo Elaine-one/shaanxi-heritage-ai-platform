@@ -296,7 +296,11 @@ def _parse_route_record(composition, thread_id, actor, record_id,
     record = store.get_owned_record(thread_id=thread_id, actor_user_id=actor,
                                     record_id=record_id)
     if record is None or record["tool_name"] != "lookup_travel_route":
-        raise _error(ErrorCode.VALIDATION_ERROR, "路线引用必须来自当前会话实际路线查询")
+        raise _error(
+            ErrorCode.VALIDATION_ERROR,
+            "路线引用必须来自当前会话实际路线查询：请先用 lookup_travel_route "
+            "查询该段路线，再把返回的路线引用挂到对应活动上",
+        )
     query = record["query"]
     expected_origin = itinerary.origin.name if from_activity is None else route_name(from_activity)
     if (query.get("origin", "").strip() != expected_origin
