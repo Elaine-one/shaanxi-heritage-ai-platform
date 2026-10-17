@@ -1149,15 +1149,16 @@ class TestMealFactSupply:
         assert stops[0]["nearby_food"] == ["老孙家泡馍（西大街）"]
         assert candidate.days, "供给本身不得影响排程"
 
-    def test_model_meal_note_lands_in_lunch_block_with_honest_wording(self):
+    def test_model_meal_note_lands_in_lunch_block_with_reference_wording(self):
         candidate = _meal_fixture(
             day_planner=_ScriptedDayPlanner(meal_note="老孙家泡馍").arrange)
         labels = _meal_labels(candidate)
         assert labels, "需要真的排出午餐块"
         for label in labels:
             assert "老孙家泡馍" in label
-            # 模型给的仍是建议：措辞必须让读者一眼看出要自行确认。
-            assert "未核实" in label and "自行确认" in label
+            # P5-c：模型给的仍是建议，以「参考」标记——免责口径统一收在
+            # 报告尾注，不再逐条堆"未核实/请自行确认"。
+            assert "（参考）" in label
             assert "最近" not in label
             assert not any(unit in label for unit in ("米", "km", "公里"))
 

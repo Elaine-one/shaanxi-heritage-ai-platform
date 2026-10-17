@@ -456,7 +456,7 @@ def test_route_map_svg_is_numeric_only():
     assert "<svg" in content
     number = r"^-?\d+(?:\.\d+)?$"
     for match in re.finditer(
-        r'\b(points|cx|cy|r)="([^"]*)"', content
+        r'\b(points|cx|cy|r|x1|y1|x2|y2)="([^"]*)"', content
     ):
         key, value = match.groups()
         if key == "points":
@@ -484,7 +484,9 @@ def test_route_map_svg_is_numeric_only():
 
 
 def test_route_map_projection_stays_inside_viewbox():
-    """投影出的全部坐标必须落在画布内——极区/极端经度不得把点甩出画布。"""
+    """投影出的全部坐标必须落在 viewBox 内——极区/极端经度不得把点甩出
+    画布。P5-c 起 viewBox 是内容包围盒的裁切（不再是固定 720×400），
+    断言按**实际渲染出的 viewBox** 逐例核对，并夹在原画布量程内。"""
     renderer = HtmlReportRenderer()
     for lngs, lats in (
         (["109.32", "110.09"], ["36.86", "34.57"]),
@@ -495,9 +497,18 @@ def test_route_map_projection_stays_inside_viewbox():
         content = renderer.render(
             _two_stop_revision(lngs, lats)).content
         assert "<svg" in content, (lngs, lats)
-        for key, limit in (("cx", 720.0), ("cy", 400.0)):
+        box = re.search(r'viewBox="([^"]*)"[^>]*role="img"', content)
+        assert box, (lngs, lats)
+        x0, y0, width, height = (float(v) for v in box.group(1).split(" "))
+        assert 0.0 <= x0 and 0.0 <= y0, (box.group(1), lngs, lats)
+        assert x0 + width <= 720.0 and y0 + height <= 400.0, (
+            box.group(1), lngs, lats)
+        for key, lo, hi in (
+            ("cx", x0, x0 + width), ("cy", y0, y0 + height),
+        ):
             for value in re.findall(r'\b' + key + r'="([^"]*)"', content):
-                assert 0.0 <= float(value) <= limit, (key, value, lngs, lats)
+                assert lo - 1e-6 <= float(value) <= hi + 1e-6, (
+                    key, value, box.group(1), lngs, lats)
 
 
 def test_parse_coord_rejects_non_finite_and_out_of_range():
@@ -691,23 +702,30 @@ def _narrated_revision(name=INJECTION):
 
 
 def test_narration_sections_render_in_order():
-    """总述/每日导读/单站看点提示/「AI 建议·未核实」四类叙述均入报告。"""
+    """总述/每日导读/单站看点提示/「补充建议」四类叙述均入报告。"""
     content = HtmlReportRenderer().render(_narrated_revision(name="安塞腰鼓")
                                           ).content
     for fragment in (
-        "行程总述", "看点：", "提示：", "AI 建议 · 未核实",
-        "未经平台事实源核实", "店铺营业时间请自行核实",
+        "行程总述", "看点：", "提示：", "补充建议",
+        "店铺营业时间请自行核实",
     ):
         assert fragment in content
+    # P5-c：AI 免责不再整段铺垫正文，参考口径统一收在文末尾注。
+    assert "以下内容由 AI 撰写" not in content
+    assert "本报告由 AI 生成，仅供出行参考" in content
 
 
-def test_practical_notes_live_with_daily_stops_and_background_is_folded():
+def test_practical_notes_live_with_daily_stops_and_background_block_removed():
+    """P5-c：看点/提示留在逐日与项目卡片；「了解非遗背景」整块移除——
+    报告为出行服务，背景知识与逐卡重复的免责不占版面；参考口径收拢为
+    项目段尾一行。"""
     content = HtmlReportRenderer().render(_narrated_revision(name="安塞腰鼓")).content
     daily = content.split('id="sec-days"', 1)[1].split('id="sec-profiles"', 1)[0]
     assert "看点：" in daily
     assert "提示：" in daily
-    assert '<details class="profile-background"><summary>了解非遗背景</summary>' in content
-    assert '<details class="profile-background" open' not in content
+    assert "了解非遗背景" not in content
+    assert "profile-background" not in content
+    assert "各项目开放时间、门票与展演场次请以官方渠道公示为准" in content
 
 
 def test_report_prompt_keeps_discretion_without_length_quotas():
@@ -716,7 +734,8 @@ def test_report_prompt_keeps_discretion_without_length_quotas():
     assert '{"note":"保留原始数据"}' in prompt
     assert "不必凑字数" in prompt
     assert "没有有用建议就返回空数组" in prompt
-    assert "标为未核实也不能使编造合法" in prompt
+    assert "免责话术不能为编造背书" in prompt
+    assert "不要堆「未核实」" in prompt
     assert "80–200" not in prompt
 
 
@@ -731,15 +750,15 @@ def test_narration_text_is_escaped():
     assert INJECTION not in content
     assert INJECTION_ATTR not in content
     assert "&lt;script&gt;" in content
-    # unverified 列表项同样转义
-    assert "&lt;script&gt;" in content.split("AI 建议")[1]
+    # 补充建议列表项同样转义
+    assert "&lt;script&gt;" in content.split("补充建议")[1]
 
 
 def test_narration_absent_omits_all_narration_sections():
     """narration 缺席（payload v4 及更旧行）：叙述段整段省略。"""
     content = HtmlReportRenderer().render(_full_revision()).content
     assert "行程总述" not in content
-    assert "AI 建议" not in content
+    assert "补充建议" not in content
     assert "看点：" not in content
 
 
@@ -755,7 +774,7 @@ def test_empty_narration_omits_all_narration_sections():
     )
     content = HtmlReportRenderer().render(revision).content
     assert "行程总述" not in content
-    assert "AI 建议" not in content
+    assert "补充建议" not in content
     assert "看点：" not in content
 
 

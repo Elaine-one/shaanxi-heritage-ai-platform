@@ -85,9 +85,14 @@ _PENDING_KIND_LABELS = {
     "unresolvable_location": "地点暂无法解析",
     "provider_unavailable": "路线/解析能力暂不可用",
     "weather_unavailable": "天气窗口暂不可用",
-    "not_in_scope": "平台事实范围外事项",
+    "not_in_scope": "参考信息",
     "other": "其他待确认",
 }
+
+#: 「not_in_scope」条目的正文由渲染器落笔（P5-c）：该 kind 的 reason 是
+#: 平台能力口径而非行程数据，与标签同源统一措辞；历史报告里存的旧文案
+#: （"不在平台事实范围内"）不再原样进入正文。
+_NOT_IN_SCOPE_TEXT = "开放时间、门票与展演场次请以官方渠道公示为准"
 
 _TIME_BLOCK_KIND_LABELS = {
     "travel": "行车",
@@ -110,16 +115,6 @@ _CANDIDATE_ITEM_KIND_LABELS = {
 #: 交通方式静默消失（不报错，只是没显示）。
 _TRAVEL_LABEL_PREFIX = "前往 "
 
-#: 项目详解的小节顺序（标签, 字段名）；空字段整段省略。
-_PROFILE_SECTIONS = (
-    ("特色", "features"),
-    ("代表性传承人", "inheritors"),
-    ("历史脉络", "history"),
-    ("项目价值", "value"),
-    ("相关作品", "related_works"),
-    ("保护与传承", "protection"),
-    ("存续状况", "transmission_status"),
-)
 _TRADEOFF_KIND_LABELS = {
     "dropped_conflict": "因路线冲突未安排",
     "reordered": "顺序调整",
@@ -227,6 +222,10 @@ _FRET_BAND = (
 _MAP_WIDTH = 720.0
 _MAP_HEIGHT = 400.0
 _MAP_PADDING = 54.0
+#: viewBox 最小宽高（P5-c）：内容包围盒过小时给一个仍能读标注的画布
+#: （居中放置），避免少量锚点时贴边或退化。
+_MAP_MIN_WIDTH = 460.0
+_MAP_MIN_HEIGHT = 250.0
 #: 标签盒估算尺寸（11px 字高约 15px；中文按全宽计）。仅用于去重叠排布，
 #: 不参与任何缩放计算——估算偏大只是让标签排得松一点，不会压字。
 _MAP_LABEL_WIDTH_PER_CHAR = 11.5
@@ -639,6 +638,9 @@ section.has-band > h2 { margin-bottom: 6px; }
   fill: none; stroke-width: 2.4; stroke-linecap: round;
   stroke-linejoin: round; opacity: .82;
 }
+.map-first-leg {
+  stroke: #8e1f1d; stroke-width: 1.8; stroke-dasharray: 5 4; opacity: .55;
+}
 .map-leader {
   stroke: #b6a67f; stroke-width: 1.2; stroke-dasharray: 3 3;
 }
@@ -781,15 +783,6 @@ section.has-band > h2 { margin-bottom: 6px; }
   font-size: 12px; color: var(--gold-deep); margin-bottom: 10px;
   letter-spacing: .5px;
 }
-.profile .lead {
-  font-size: 13.5px; line-height: 1.85; color: var(--ink-2);
-  margin-bottom: 10px;
-}
-.profile .row {
-  font-size: 13px; line-height: 1.8; margin-bottom: 6px;
-  color: var(--ink-2);
-}
-.profile .row .k { color: var(--gold-deep); font-weight: 600; }
 .stop-highlight, .stop-tip {
   font-size: 13px; line-height: 1.8; margin-bottom: 7px;
   padding: 7px 11px; border-radius: 8px; color: var(--ink-2);
@@ -854,10 +847,6 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
   border-bottom: 1px dashed var(--line-soft);
 }
 .leg-list li:last-child, .note-list li:last-child { border-bottom: none; }
-section.unverified {
-  border: 1px dashed #c07a52; background: #fbf4e4;
-}
-section.unverified > h2 { border-left-color: #a4471f; color: #a4471f; }
 .footnote {
   border-top: 1px solid var(--line); margin-top: 22px;
   padding: 14px 4px 0; color: var(--muted); font-size: 12px;
@@ -1048,7 +1037,7 @@ class HtmlReportRenderer:
 
     def _render_html(self, revision: ItineraryRevision) -> str:
         itinerary = revision.itinerary
-        # B07-C21 叙述层：模型撰写的总述/导读/看点与「未核实」建议。
+        # B07-C21 叙述层：模型撰写的总述/导读/看点与「补充建议」。
         # narration 缺席（payload v4 及更早）或为空时各段整段省略。
         narration = itinerary.narration
         has_narration = narration is not None and not narration.is_empty()
@@ -1078,10 +1067,10 @@ class HtmlReportRenderer:
             sections.append(("sec-open", "待确认与取舍", "",
                              self._open_items(itinerary)))
         if has_narration and narration.unverified:
-            # 「AI 建议·未核实」独立 section：与事实区物理隔开（位于
-            # 待确认之后、假设之前），样式独立并明示未经核实。
-            sections.append(("sec-unverified", "AI 建议 · 未核实",
-                             "unverified", self._unverified(narration)))
+            # 「补充建议」独立 section（P5-c 更名）：模型撰写的通用建议
+            # 与事实区隔开；免责口径统一收在文末一行，不再整段铺垫。
+            sections.append(("sec-unverified", "补充建议", "",
+                             self._unverified(narration)))
         if itinerary.assumptions:
             sections.append(("sec-assumptions", "行程假设", "",
                              self._assumptions(itinerary)))
@@ -1179,14 +1168,15 @@ class HtmlReportRenderer:
                 + "".join(rows) + "</ul>")
 
     def _unverified(self, narration) -> str:
+        """补充建议（P5-c）：直给建议清单——AI 与参考口径收在文末尾注。
+
+        研究报告口径（2026-10-16）：长免责只出现一次且不占正文；呈现层
+        不再整段铺垫"由 AI 撰写、未经核实"。
+        """
         items = "".join(
             "<li>" + _esc(text) + "</li>" for text in narration.unverified
         )
-        return (
-            '<p class="muted">以下内容由 AI 撰写，未经平台事实源核实'
-            "（店铺、价格、班次等可能变化），请自行确认后再作参考。</p>"
-            '<ul class="note-list">' + items + "</ul>"
-        )
+        return '<ul class="note-list">' + items + "</ul>"
 
     def _hero(self, revision: ItineraryRevision) -> str:
         """分层封面（B07-C29）：题名 / 引导语 / 速览药丸。
@@ -1322,9 +1312,14 @@ class HtmlReportRenderer:
         几何全部派生自 payload v5 起随停靠点携带的 ``longitude``/
         ``latitude``：坐标先经 :func:`_parse_coord` 收成量程内的有限浮点，
         再按等距圆柱投影（经度乘中心纬度余弦，避免高纬横向拉伸）线性映射
-        进固定 viewBox。**不足两个有效坐标即整段省略**——不猜测、不用
-        0 或区域中心顶替缺失坐标。连线是同日站点间的直线示意，不是实际
-        行车路径，故图上不标里程。
+        进映射画布。**不足两个有效坐标即整段省略**——不猜测、不用
+        0 或区域中心顶替缺失坐标。连线是按行程顺序的直线示意（含跨日
+        转场段与出发地引出线），不是实际行车路径，故图上不标里程。
+
+        P5-c：viewBox 按内容包围盒裁切（真机反馈"太空"）——固定 720×400
+        画布在少量锚点时上下大片留白；裁切后画布贴合点位与标签的实际
+        范围，不足 :data:`_MAP_MIN_WIDTH`/:data:`_MAP_MIN_HEIGHT` 时居中
+        扩展到最小画布。
         """
         points: list[dict] = []
         seen: set[str] = set()
@@ -1383,24 +1378,33 @@ class HtmlReportRenderer:
                 _MAP_HEIGHT / 2.0 - (lat - centre_y) * scale,
             )
 
+        # P5-c：收集全部已落位几何的坐标范围，供结尾的 viewBox 裁切。
+        bound_xs: list[float] = []
+        bound_ys: list[float] = []
+
+        def mark_bounds(x: float, y: float) -> None:
+            bound_xs.append(x)
+            bound_ys.append(y)
+
         layers: list[str] = []
         day_indexes = sorted({point["day"] for point in points})
-        for day_index in day_indexes:
-            sequence = [
-                point for point in points if point["day"] == day_index
-            ]
-            if len(sequence) < 2:
-                continue  # 单点成不了路线，只留点位
-            accent = _DAY_ACCENTS[(day_index - 1) % len(_DAY_ACCENTS)]
-            coords = " ".join(
-                ",".join(_fmt(value) for value in project(p["lng"], p["lat"]))
-                for p in sequence
-            )
+        # P5-c：按行程顺序把全部停靠点串成一条路线（逐段一天一色）。
+        # 先前只连同日点——每天只有一个项目时，图里只剩一颗颗孤点，
+        # "路线图"名不副实；顺序连线（含跨日转场段）才读得出空间关系。
+        chain = [(point, project(point["lng"], point["lat"]))
+                 for point in points]
+        for (head, (x1, y1)), (tail, (x2, y2)) in zip(chain, chain[1:]):
+            # 段色按**到达日**取：跨日段是次日清晨开过去的车程，归次日。
+            accent = _DAY_ACCENTS[(tail["day"] - 1) % len(_DAY_ACCENTS)]
+            mark_bounds(x1, y1)
+            mark_bounds(x2, y2)
             layers.append(
-                '<polyline class="map-line" points="' + coords
+                '<line class="map-line" x1="' + _fmt(x1) + '" y1="'
+                + _fmt(y1) + '" x2="' + _fmt(x2) + '" y2="' + _fmt(y2)
                 + '" stroke="' + accent + '"><title>'
-                + _esc("第 " + str(day_index) + " 天行程连线（示意）")
-                + "</title></polyline>"
+                + _esc((head["name"] or "未命名") + " → "
+                       + (tail["name"] or "未命名") + "（示意）")
+                + "</title></line>"
             )
 
         # 落位分两趟：先定全部**点位**（去重叠），再排**标签**（同时避开点位
@@ -1436,6 +1440,7 @@ class HtmlReportRenderer:
         leader_lines: list[str] = []
         for point in points:
             px, py = project(point["lng"], point["lat"])
+            mark_bounds(px, py)
             dx, dy = offsets[0]
             for candidate in offsets:
                 dx, dy = candidate
@@ -1453,10 +1458,12 @@ class HtmlReportRenderer:
                     + _fmt(py) + '" x2="' + _fmt(px + dx) + '" y2="'
                     + _fmt(py + dy) + '"/>'
                 )
-            pin_centres.append((
+            centre = (
                 min(max(px + dx, 12.0), _MAP_WIDTH - 12.0),
                 min(max(py + dy, 12.0), _MAP_HEIGHT - 12.0),
-            ))
+            )
+            mark_bounds(centre[0], centre[1])
+            pin_centres.append(centre)
 
         # 第二趟：标签。障碍 = 全部圆点（半径 + 留白）+ 已排标签。
         pin_boxes = [
@@ -1501,6 +1508,20 @@ class HtmlReportRenderer:
         if origin_lng is not None and origin_lat is not None:
             ox, oy = project(origin_lng, origin_lat)
             half = 7.5
+            mark_bounds(ox - half, oy - half)
+            mark_bounds(ox + half, oy + half)
+            # P5-c：出发地到首个停靠点补一条虚线引出，让菱形标记不再
+            # 孤悬（与实线路线同一"示意"口径，见图注）。
+            if chain:
+                fx, fy = chain[0][1]
+                layers.append(
+                    '<line class="map-first-leg" x1="' + _fmt(ox)
+                    + '" y1="' + _fmt(oy) + '" x2="' + _fmt(fx)
+                    + '" y2="' + _fmt(fy) + '"><title>'
+                    + _esc("从" + (itinerary.origin.name or "出发地")
+                           + "出发（示意）")
+                    + "</title></line>"
+                )
             layers.append(
                 '<g class="map-origin"><polygon points="'
                 + " ".join((
@@ -1529,6 +1550,10 @@ class HtmlReportRenderer:
             )
             name = point["name"] or "未命名"
             lx, ly = place(px, py, name)
+            placed_box = label_boxes[-1]
+            mark_bounds(placed_box[0], placed_box[1])
+            mark_bounds(placed_box[0] + placed_box[2],
+                        placed_box[1] + placed_box[3])
             layers.append(
                 '<text class="map-name" x="' + _fmt(lx) + '" y="'
                 + _fmt(ly) + '" text-anchor="middle">' + _esc(name) + "</text>"
@@ -1544,16 +1569,30 @@ class HtmlReportRenderer:
                 '<li><span class="dot" style="background:#8e1f1d"></span>'
                 "出发地</li>"
             )
+        # P5-c：viewBox 取内容包围盒（先前固定 720×400，少量锚点时上下
+        # 大片留白）。扁平路线得到横条、聚簇路线得到方框，都不带空带；
+        # 小于最小画布时居中扩展（位置仍在原量程内）。
+        margin = 12.0
+        x0 = max(min(bound_xs) - margin, 0.0)
+        y0 = max(min(bound_ys) - margin, 0.0)
+        x1 = min(max(bound_xs) + margin, _MAP_WIDTH)
+        y1 = min(max(bound_ys) + margin, _MAP_HEIGHT)
+        width = max(x1 - x0, _MAP_MIN_WIDTH)
+        height = max(y1 - y0, _MAP_MIN_HEIGHT)
+        x0 = min(max((x0 + x1) / 2.0 - width / 2.0, 0.0),
+                 _MAP_WIDTH - width)
+        y0 = min(max((y0 + y1) / 2.0 - height / 2.0, 0.0),
+                 _MAP_HEIGHT - height)
+        view_box = " ".join(_fmt(v) for v in (x0, y0, width, height))
         return (
             '<div class="map-wrap">'
-            '<svg viewBox="0 0 ' + str(int(_MAP_WIDTH)) + " "
-            + str(int(_MAP_HEIGHT))
+            '<svg viewBox="' + view_box
             + '" role="img" aria-label="行程路线示意图">'
             + "".join(layers) + "</svg></div>"
             '<ul class="map-legend">' + "".join(legend) + "</ul>"
-            '<p class="muted map-cap">示意图：点位由项目坐标按等距圆柱投影'
-            "落到画布，连线为同日站点间的直线，<b>不是实际行车路径</b>；"
-            "实际里程与时长以报告中的路线数据为准。</p>"
+            '<p class="muted map-cap">示意图：连线按停靠顺序串接（含跨日'
+            "转场段），<b>不是实际行车路径</b>；实际里程与时长以报告中的"
+            "路线数据为准。</p>"
         )
 
     def _days(self, itinerary, narration=None) -> str:
@@ -1820,8 +1859,12 @@ class HtmlReportRenderer:
         )
 
     def _profiles(self, itinerary, narration=None) -> str:
-        """项目详解段（B07-C20）：业务库公开内容字段 + 站内图集；
-        B07-C21 附加 AI 撰写的看点与出行提示（叙述不改事实）。"""
+        """项目详解段：名称/标签 + AI 撰写的看点与出行提示（叙述不改事实）。
+
+        P5-c（真机反馈）：折叠的「了解非遗背景」整块移除——报告为出行
+        服务，背景知识与逐卡重复的免责不占版面；开放时间/门票/场次的
+        参考口径收拢为段尾一行。
+        """
         stop_notes = (
             {note.heritage_id: note for note in narration.stops}
             if narration is not None else {}
@@ -1860,28 +1903,13 @@ class HtmlReportRenderer:
             # 的类别装饰图形——纯矢量、自包含。
             # `image_paths` 字段仍在领域层保留（真实数据不丢），只是本渲染器
             # 不再投影它；重新启用时须一并解决自包含（见批次文件 §5）。
-            if profile.introduction:
-                parts.append('<details class="profile-background"><summary>了解非遗背景</summary>')
-                parts.append(
-                    '<p class="lead">' + _esc(profile.introduction) + "</p>"
-                )
-            elif any(getattr(profile, field) for _, field in _PROFILE_SECTIONS):
-                parts.append('<details class="profile-background"><summary>了解非遗背景</summary>')
-            for label, field in _PROFILE_SECTIONS:
-                text = getattr(profile, field)
-                if not text:
-                    continue
-                parts.append(
-                    '<p class="row"><span class="k">' + _esc(label)
-                    + "：</span>" + _esc(text) + "</p>"
-                )
-            if profile.introduction or any(getattr(profile, field) for _, field in _PROFILE_SECTIONS):
-                parts.append('</details>')
-            parts.append(
-                '<p class="muted">开放时间、门票与展演场次不在平台事实'
-                "范围内，出行前请以官方渠道公示为准。</p></div>"
-            )
+            parts.append("</div>")
             blocks.append("".join(parts))
+        if blocks:
+            blocks.append(
+                '<p class="muted">各项目开放时间、门票与展演场次'
+                "请以官方渠道公示为准。</p>"
+            )
         return "".join(blocks)
 
     def _legs(self, itinerary) -> str:
@@ -1935,7 +1963,10 @@ class HtmlReportRenderer:
             items = "".join(
                 "<li>" + _esc(_PENDING_KIND_LABELS.get(item.kind, item.kind))
                 + ("（" + _esc(item.heritage_id) + "）" if item.heritage_id else "")
-                + "：" + _esc(item.reason) + "</li>"
+                + "：" + _esc(
+                    _NOT_IN_SCOPE_TEXT if item.kind == "not_in_scope"
+                    else item.reason)
+                + "</li>"
                 for item in itinerary.pending_items
             )
             blocks.append(
@@ -2005,10 +2036,9 @@ class HtmlReportRenderer:
         return (
             '<div class="footnote">'
             "<p>数据来源说明：非遗项目与地点事实来自平台业务数据库；"
-            "路线距离/时长为地图服务估算；天气为预估窗口。"
-            "标注「估算值」或「待确认」的数据未经核实，仅供参考。</p>"
-            "<p>本报告为用户私有内容，不含预订、支付或出票确认；"
-            "门票开放时间与费用请以官方渠道为准。</p>"
+            "路线距离/时长为地图服务估算；天气为预估窗口。</p>"
+            "<p>本报告由 AI 生成，仅供出行参考；不含预订、支付或出票"
+            "确认。</p>"
             '<p class="stamp">版本标识 ' + _esc(revision.revision_id)
             + " · 报告生成时间 "
             + _esc(revision.created_at or "未知") + "</p>"
