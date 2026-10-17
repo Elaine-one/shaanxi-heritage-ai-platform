@@ -549,8 +549,7 @@ class TestMySqlPersistentHarnessRebuild:
         comp_a = build_canonical_persistent_composition(
             env,
             model=FakeModel([
-                ModelResponse(content="重建前的回答", token_usage=5),
-                ModelResponse(done=True, token_usage=5),
+                ModelResponse(content="重建前的回答", done=True, token_usage=5),
             ]),
             executor=ToolExecutor([], default_timeout_seconds=10),
             identity_provider=_StubIdentity(),
@@ -576,7 +575,7 @@ class TestMySqlPersistentHarnessRebuild:
         # ── 进程 B：全新组合（新连接池、新 Harness 实例）→ 经 Harness 读回 ──
         comp_b = build_canonical_persistent_composition(
             env,
-            model=FakeModel([ModelResponse(done=True)]),  # 重建路径不消费脚本
+            model=FakeModel([ModelResponse(content="好的。", done=True)]),  # 重建路径不消费脚本
             executor=ToolExecutor([], default_timeout_seconds=10),
             identity_provider=_StubIdentity(),
         )
@@ -632,7 +631,7 @@ def _shared_harness(
         thread_repo=comps.thread_store,
         transcript_repo=comps.transcript_store,
         recovery_store=comps.recovery_store,
-        model=model or FakeModel(script or [ModelResponse(done=True)]),
+        model=model or FakeModel(script or [ModelResponse(content="好的。", done=True)]),
         executor=exec_final,
         checkpointer=checkpointer,
     )
@@ -707,7 +706,7 @@ class TestMySqlCrossInstance:
                             (rid_w, RunStatus.WAITING_FOR_USER)):
             cleanup["runs"].append(rid)
             comps.run_store.create(_persisted(rid, tid, user_id, status))
-        harness = _shared_harness(comps, [ModelResponse(done=True)])
+        harness = _shared_harness(comps, [ModelResponse(content="好的。", done=True)])
         affected = harness.fail_orphaned_executing_runs()
         assert sorted(affected) == sorted([rid_q, rid_r])
         assert comps.run_store.get(rid_q).status is RunStatus.CANCELLED
@@ -764,7 +763,7 @@ class TestMySqlReadinessProbeIntegration:
 
         comp = build_canonical_persistent_composition(
             _composition_env(),
-            model=FakeModel([ModelResponse(done=True)]),
+            model=FakeModel([ModelResponse(content="好的。", done=True)]),
             executor=ToolExecutor([], default_timeout_seconds=10),
             identity_provider=_StubIdentity(),
         )
@@ -1084,7 +1083,7 @@ class TestMySqlOrphanLeaseRecovery:
             rid_done, tid, user_id, RunStatus.COMPLETED,
             execution_token="orphan-terminal-lease"))
 
-        harness = _shared_harness(comps, [ModelResponse(done=True)])
+        harness = _shared_harness(comps, [ModelResponse(content="好的。", done=True)])
         # 非显式回收：守卫由租约保持，新 Run 稳定 THREAD_BUSY 且行不变
         with pytest.raises(Exception) as exc:  # noqa: PT011
             _run(harness.start_run(StartRunCommand(
@@ -1133,7 +1132,7 @@ class TestMySqlOrphanLeaseRecovery:
         comps.run_store.create(_persisted(
             rid_wait, tid, user_id, RunStatus.WAITING_FOR_USER,
             interaction=interaction))
-        harness = _shared_harness(comps, [ModelResponse(done=True)])
+        harness = _shared_harness(comps, [ModelResponse(content="好的。", done=True)])
         harness.fail_orphaned_executing_runs()
         row = comps.run_store.get(rid_wait)
         assert row.status is RunStatus.WAITING_FOR_USER
@@ -1156,7 +1155,7 @@ class _ThreadGateModel:
     async def step(self, request) -> ModelResponse:
         while not self._release.is_set():
             await asyncio.sleep(0.01)
-        return ModelResponse(done=True, token_usage=1)
+        return ModelResponse(content="好的。", done=True, token_usage=1)
 
 
 class TestMySqlConcurrentStartRunGuard:

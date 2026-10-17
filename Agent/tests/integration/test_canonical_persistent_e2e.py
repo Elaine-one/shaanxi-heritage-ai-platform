@@ -251,7 +251,7 @@ def e2e_session(model, *, cleanup_on_exit: bool = True):
 
 def _completed_script():
     return [ModelResponse(content="回答", token_usage=5),
-            ModelResponse(done=True, token_usage=5)]
+            ModelResponse(content="好的。", done=True, token_usage=5)]
 
 
 def _interaction_script():

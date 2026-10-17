@@ -642,3 +642,65 @@ class TestSilentDoneGuard:
         assert second.content == "先问天数：好，天数记下了。"
         assert model.steps_taken == 3
         assert _types(store).count(EventType.DONE) == 1
+
+
+class TestSegmentBudget:
+    """分段预算（2026-10-18）：token 预算语义为「每段」——用户回答 ask_user
+    即新段授权（段基线在恢复分支重置）；>80% 注入收尾提示；>100% 体面落地
+    （completed + 系统说明）而非硬杀；Run 总顶仍是硬失败兜底。
+    数据依据（temp/analyze_budget.py）：失败 run 每步增量 8K→40K 雪球，
+    历史重读占大头，一刀切轮预算让跨多次问答的长规划回合必死。"""
+
+    def _limits(self, budget, ceiling=0):
+        return for_testing().model_copy(update={
+            "model_token_budget": budget,
+            "model_token_ceiling": ceiling or budget * 3,
+        })
+
+    def test_segment_exhausted_ends_gracefully_not_failed(self):
+        model = FakeModel([
+            ModelResponse(request_interaction=True,
+                          interaction_prompt="出发地？", token_usage=60),
+            ModelResponse(content="第一步", token_usage=60),
+            ModelResponse(content="第二步", token_usage=60),
+        ])
+        loop, store = _make_loop(model, limits=self._limits(100))
+        first = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="规划")
+        )
+        assert first.status is RunStatus.WAITING_FOR_USER
+        second = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="",
+                     resume_answer="西安")
+        )
+        # 段基线恢复时重置：第二步仍可执行；第三步前段内 120>100 → 体面
+        # 落地（completed + 系统说明），不 failed、用户输入不蒸发。
+        assert second.status is RunStatus.COMPLETED
+        assert "第二步" in second.content
+        assert "本轮处理额度已用完" in second.content
+
+    def test_wrapup_note_injected_past_eighty_percent(self):
+        requests = []
+        model = FakeModel([
+            ModelResponse(content="分析中", token_usage=85),
+            ModelResponse(content="收尾。", done=True, token_usage=5),
+        ], on_step=lambda req: requests.append(req))
+        loop, store = _make_loop(model, limits=self._limits(100))
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x")
+        )
+        assert result.status is RunStatus.COMPLETED
+        first_kinds = [e.get("kind") for e in (requests[0].model_history or ())]
+        assert "system_note" not in first_kinds
+        second_kinds = [e.get("kind") for e in (requests[1].model_history or ())]
+        assert second_kinds[-1] == "system_note"
+
+    def test_run_ceiling_hard_fails_as_backstop(self):
+        model = FakeModel([ModelResponse(content="x", token_usage=500)])
+        loop, store = _make_loop(
+            model, limits=self._limits(100, ceiling=200))
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x")
+        )
+        assert result.status is RunStatus.FAILED
+        assert result.error.code is ErrorCode.RUN_LIMIT_EXCEEDED

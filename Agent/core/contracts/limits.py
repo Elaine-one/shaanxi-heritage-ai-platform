@@ -36,6 +36,7 @@ RUNTIME_LIMIT_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_RUN_MAX_PLANNING_TOOL_ROUNDS": "max_planning_tool_rounds",
     "AGENT_RUN_WALL_CLOCK_SECONDS": "wall_clock_deadline_seconds",
     "AGENT_RUN_TOKEN_BUDGET": "model_token_budget",
+    "AGENT_RUN_TOKEN_CEILING": "model_token_ceiling",
     "AGENT_RUN_TOOL_TIMEOUT_SECONDS": "tool_timeout_seconds",
     "AGENT_RUN_TOOL_RETRY_LIMIT": "tool_retry_limit",
     "AGENT_RUN_TOOL_RETRY_BACKOFF_SECONDS": "tool_retry_backoff_seconds",
@@ -75,7 +76,13 @@ class RuntimeLimitsConfig(BaseModel):
     wall_clock_deadline_seconds: int = Field(gt=0, description="单 Run 墙钟截止")
     model_token_budget: int = Field(
         gt=0,
-        description="单 Run 模型 token 预算，必须为正数（0 会让 Run 首步即失败）",
+        description="单段（ask_user 恢复之间）模型 token 预算，必须为正数"
+        "（0 会让 Run 首步即失败）",
+    )
+    model_token_ceiling: int = Field(
+        default=0,
+        description="Run 生命周期 token 总顶（失控保护，硬失败）。"
+        "0 = 不启用总顶（仅段预算生效）；加载入口会把 0 推导为 3×段预算。",
     )
     tool_timeout_seconds: int = Field(gt=0, description="单工具执行超时")
     tool_retry_limit: int = Field(gt=0, description="单工具最大重试次数")
@@ -121,6 +128,12 @@ def load_runtime_limits(
         raise RuntimeLimitsError(
             f"运行时限制配置缺失或非法（缺失键={sorted(set(RUNTIME_LIMIT_ENV_KEYS.values()) - set(kwargs))}）: {exc}"
         ) from exc
+    if config.model_token_ceiling <= 0:
+        # 总顶缺省推导（pydantic after-validator 在 frozen + __init__ 路径
+        # 下返回副本会被丢弃，故在加载入口显式推导）：0 = 3×段预算。
+        config = config.model_copy(
+            update={"model_token_ceiling": config.model_token_budget * 3},
+        )
     validate_runtime_limits(config)
     return config
 
@@ -137,6 +150,11 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
         raise ValueError("loop 上限必须为正数（不存在无限制默认值）")
     if config.tool_timeout_seconds <= 0 or config.tool_retry_limit <= 0:
         raise ValueError("tool timeout/retry 上限必须为正数")
+    if config.model_token_ceiling < config.model_token_budget:
+        raise ValueError(
+            "Run token 总顶不得小于段预算（否则总顶先于分段处置触发，"
+            "分段语义失效）"
+        )
 
 
 def for_testing() -> RuntimeLimitsConfig:
@@ -147,6 +165,7 @@ def for_testing() -> RuntimeLimitsConfig:
         max_planning_tool_rounds=30,
         wall_clock_deadline_seconds=300,
         model_token_budget=128000,
+        model_token_ceiling=384000,
         tool_timeout_seconds=30,
         tool_retry_limit=2,
         tool_retry_backoff_seconds=1,

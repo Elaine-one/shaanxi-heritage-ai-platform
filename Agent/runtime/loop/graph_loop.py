@@ -115,6 +115,9 @@ class LoopGraphState(TypedDict, total=False):
     # 静默收尾护栏（2026-10-17）：「继续」提示每 Run 只注入一次的标记；
     # 随 checkpoint 跨挂起/恢复延续。
     silent_done_nudged: bool
+    # 分段预算（2026-10-18）：当前段的 token 基线——ask_user 恢复时重置为
+    # 当时累计值；缺省 0 = 尚未分段（首段从零起算）。
+    segment_token_base: int
     pending_tool_content: str
     pending_interaction_content: str
 
@@ -316,10 +319,13 @@ def _check_limits(
             message=f"超过墙钟截止时间 {limits.wall_clock_deadline_seconds}s",
             run_id=run_id,
         )
-    if total_tokens > limits.model_token_budget:
+    if limits.model_token_ceiling \
+            and total_tokens > limits.model_token_ceiling:
+        # Run token 总顶（失控保护，硬失败兜底）：分段预算的分级处置在
+        # model_step（>80% 收尾提示、>100% 体面落地）；只有总顶仍硬失败。
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.RUN_LIMIT_EXCEEDED,
-            message=f"超过模型 token 预算 {limits.model_token_budget}",
+            message=f"超过 Run token 总顶 {limits.model_token_ceiling}",
             run_id=run_id,
         )
 
@@ -386,6 +392,32 @@ def build_loop_graph(
                 type=EventType.THINKING_DELTA, payload={"text": text},
             )
 
+        # 分段预算分级处置（2026-10-18；数据依据 temp/analyze_budget.py：
+        # 失败 run 的每步增量从 ~8K 雪球到 ~40K，历史重读占大头，一刀切
+        # 轮预算让跨多次问答的长规划回合在用户答完后被硬杀）。409600 自此
+        # 是「每段」额度——段基线在 ask_user 恢复分支重置（用户回答即新段
+        # 授权）；分级处置：>80% 在本步请求里注入收尾提示；>100% 在调模型
+        # 之前体面落地（completed + 系统说明），不再中途 raise 让用户最后
+        # 一条输入蒸发。Run 总顶仍在 _check_limits 硬失败兜底。
+        segment_used = max(
+            0, total_tokens - int(state.get("segment_token_base", 0)))
+        token_budget = rt.limits.model_token_budget
+        if segment_used > token_budget:
+            note = ("（系统：本轮处理额度已用完，处理到此为止；你最后一条"
+                    "输入未生效。已记录的条件不会丢——回复「继续」即可接着"
+                    "处理。）")
+            emit_stream_delta(note)
+            content_parts.append(note)
+            rt.projector.emit(
+                run_id=run_id, thread_id=thread_id, type=EventType.DONE,
+            )
+            return {"route": "end", "content_parts": content_parts}
+        budget_nudge = None
+        if segment_used > int(token_budget * 0.8):
+            budget_nudge = system_note_entry(
+                "处理预算将尽：不要再发起新的工具调用或扩展内容；用最短的"
+                "话收尾——确认已记录的条件，并告知用户可直接继续对话。")
+
         request = ModelRequest(
             thread_id=thread_id,
             run_id=run_id,
@@ -406,7 +438,8 @@ def build_loop_graph(
                 if isinstance(item, Mapping)
             ),
             model_history=(
-                tuple(state.get("model_history") or [])
+                tuple(list(state.get("model_history") or [])
+                      + ([budget_nudge] if budget_nudge else []))
                 if "model_history" in state else None
             ),
             pending_tool_results=[
@@ -738,6 +771,9 @@ def build_loop_graph(
             "interaction": None,
             "deadline": _extend_deadline_over_pause(state),
             "suspended_at": None,
+            # 分段预算（2026-10-18）：用户回答 = 新段授权，段基线取当前
+            # 累计值——后续 model_step 的 80%/100% 分级按「段内增量」判。
+            "segment_token_base": int(state.get("total_tokens", 0)),
             "route": "again",
         }
 
