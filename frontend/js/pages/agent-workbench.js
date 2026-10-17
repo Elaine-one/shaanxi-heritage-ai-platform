@@ -800,13 +800,15 @@
                 elements.input.disabled = busy || payload.allow_free_text === false;
                 setSendMode(busy ? 'waiting' : 'send');
             },
-            onStale: () => {
-                // 过期交互（重复点击/刷新竞态）：重新拉当前挂起交互并重渲卡片；
-                // 若 run 已在恢复执行，recoverActiveRun 的 running 守卫会安静退场，
-                // 由仍在的流式订阅继续接内容。
-                dismissInteractionCard();
-                recoverActiveRun(state.activeThreadId);
-            },
+                    onStale: (payload) => {
+                        // 过期卡（重复点击/刷新竞态）：先给调用方一次重建
+                        // 现场（流式场景需重挂占位接住恢复后的增量），再
+                        // 重新拉当前待答问题；若本 Run 订阅仍在，恢复守卫
+                        // 会安静退场，由仍在的流式订阅继续接内容。
+                        callbacks.onStale?.();
+                        dismissInteractionCard();
+                        recoverActiveRun(state.activeThreadId);
+                    },
             onAnswered: (answer) => {
                     state.answeredQuestions.add(key);
                     state.pendingQuestionKey = null;
@@ -932,6 +934,14 @@
                             onAnswered: () => {
                                 bubble = appendStreamingBubble();
                                 setStreamingHint(bubble.hint, '正在继续…');
+                            },
+                            onStale: () => {
+                                // 过期卡自毁后，本 Run 订阅仍在（挂起等待中）：
+                                // 重建流式占位接住恢复后的增量，不让内容落空。
+                                if (state.running && !bubble) {
+                                    bubble = appendStreamingBubble();
+                                    setStreamingHint(bubble.hint, '正在继续…');
+                                }
                             },
                         });
                     },
@@ -1096,6 +1106,16 @@
                                 setBusy(false);
                                 elements.input.focus();
                             });
+                    },
+                    onStale: () => {
+                        // 本分支没有活跃订阅（state.running 为假），过期卡
+                        // 自毁后必须释放占位并重查当前待答问题——否则输入框
+                        // 永久禁用、界面死路（对抗评审 A1）。
+                        setBusy(false);
+                        setStopAction(false);
+                        dismissInteractionCard();
+                        state.activeRunId = null;
+                        recoverActiveRun(threadId);
                     },
                 });
                 setNotice('助手有一个问题等待你的回答。');

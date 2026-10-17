@@ -774,16 +774,12 @@
                 box.appendChild(assumptionList);
             }
 
-            /* B07-C21 「AI 建议·未核实」独立区：模型撰写的无事实来源建议
-             * （餐厅/住宿/费用/换乘等）。与上方事实区物理隔开、独立样式，
-             * 明示"未经核实、仅供参考"，不得与平台事实混排。 */
+            /* B07-C21 建议独立区（P5-c 口径对齐：「补充建议」，免责统一
+             * 收在报告文末一行，快照面板不再重复 AI 免责段）。 */
             if (narration.unverified.length) {
                 var unverified = el('div', 'ph-plan-unverified');
                 unverified.appendChild(el('p', 'ph-plan-unverified-title',
-                    'AI 建议 · 未核实'));
-                unverified.appendChild(el('p', 'ph-plan-unverified-note',
-                    '以下内容由 AI 撰写，未经平台事实源核实（店铺、价格、'
-                    + '班次等可能变化），请自行确认后再作参考。'));
+                    '补充建议'));
                 var unverifiedList = el('ul', 'ph-plan-unverified-list');
                 narration.unverified.forEach(function (text) {
                     unverifiedList.appendChild(el('li', null, text));

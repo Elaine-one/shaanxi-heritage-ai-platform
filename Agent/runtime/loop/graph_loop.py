@@ -319,15 +319,6 @@ def _check_limits(
             message=f"超过墙钟截止时间 {limits.wall_clock_deadline_seconds}s",
             run_id=run_id,
         )
-    if limits.model_token_ceiling \
-            and total_tokens > limits.model_token_ceiling:
-        # Run token 总顶（失控保护，硬失败兜底）：分段预算的分级处置在
-        # model_step（>80% 收尾提示、>100% 体面落地）；只有总顶仍硬失败。
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.RUN_LIMIT_EXCEEDED,
-            message=f"超过 Run token 总顶 {limits.model_token_ceiling}",
-            run_id=run_id,
-        )
 
 
 def _extend_deadline_over_pause(state: Mapping[str, Any]) -> str:

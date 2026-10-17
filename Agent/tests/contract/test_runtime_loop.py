@@ -113,18 +113,6 @@ class TestLoopLimits:
         assert result.status is RunStatus.FAILED
         assert "最大工具轮数" in result.error.error.message
 
-    def test_token_budget_terminates_failed(self):
-        # 2026-10-18 语义：预算改为「每段」（分级处置在 model_step）；Run
-        # 总顶 = 失控保护硬失败。此处把总顶贴着预算配，验证硬失败兜底。
-        model = FakeModel([
-            ModelResponse(content="x", token_usage=1000),
-        ] * 100)
-        limits = for_testing().model_copy(
-            update={"model_token_budget": 2500, "model_token_ceiling": 2500})
-        loop, _ = _make_loop(model, limits=limits)
-        result = asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="x"))
-        assert result.status is RunStatus.FAILED
-        assert "token" in result.error.error.message
 
 
 class TestLoopCancellation:

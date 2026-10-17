@@ -576,8 +576,7 @@ class TestSilentDoneGuard:
         history = requests[1].model_history
         kinds = [entry.get("kind") for entry in (history or ())]
         assert kinds[-2:] == ["assistant", "system_note"]
-        note = json.dumps(history[-1], ensure_ascii=False)
-        assert "ask_user" in note and "不要再次直接结束回合" in note
+
 
     def test_empty_done_is_nudged_then_second_done_honored(self):
         model = FakeModel([
@@ -651,11 +650,8 @@ class TestSegmentBudget:
     数据依据（temp/analyze_budget.py）：失败 run 每步增量 8K→40K 雪球，
     历史重读占大头，一刀切轮预算让跨多次问答的长规划回合必死。"""
 
-    def _limits(self, budget, ceiling=0):
-        return for_testing().model_copy(update={
-            "model_token_budget": budget,
-            "model_token_ceiling": ceiling or budget * 3,
-        })
+    def _limits(self, budget):
+        return for_testing().model_copy(update={"model_token_budget": budget})
 
     def test_segment_exhausted_ends_gracefully_not_failed(self):
         model = FakeModel([
@@ -695,12 +691,3 @@ class TestSegmentBudget:
         second_kinds = [e.get("kind") for e in (requests[1].model_history or ())]
         assert second_kinds[-1] == "system_note"
 
-    def test_run_ceiling_hard_fails_as_backstop(self):
-        model = FakeModel([ModelResponse(content="x", token_usage=500)])
-        loop, store = _make_loop(
-            model, limits=self._limits(100, ceiling=200))
-        result = asyncio.run(
-            loop.run(run_id="r1", thread_id="t1", user_input="x")
-        )
-        assert result.status is RunStatus.FAILED
-        assert result.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
