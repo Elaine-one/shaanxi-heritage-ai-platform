@@ -29,7 +29,11 @@ from Agent.prompts.travel_report_v1 import REPORT_SYSTEM, build_report_prompt
 from Agent.domain.itinerary.travel_planning import (
     CandidateItinerary,
     ItineraryNarration,
+    NarrationBudgetNote,
+    NarrationChecklistItem,
     NarrationDayNote,
+    NarrationFoodNote,
+    NarrationLodgingNote,
     NarrationStopNote,
 )
 from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
@@ -142,9 +146,54 @@ class ModelItineraryNarrator:
             if _as_text(item)
         )[:_MAX_ITEMS]
 
+        # P5-b：建议字段族（住宿锚点/美食/预算视野/出发前清单）。逐条
+        # fail-closed——单条不合规丢弃，不拖垮整份叙述；无有用内容留空。
+        lodging: list[NarrationLodgingNote] = []
+        for item in _as_list(payload.get("lodging"))[:8]:
+            if not isinstance(item, dict):
+                continue
+            area = _as_text(item.get("area"))
+            if not area:
+                continue
+            lodging.append(NarrationLodgingNote(
+                area=area[:40], note=_as_text(item.get("note"))[:200]))
+
+        food: list[NarrationFoodNote] = []
+        for item in _as_list(payload.get("food"))[:10]:
+            if not isinstance(item, dict):
+                continue
+            area = _as_text(item.get("area"))
+            if not area:
+                continue
+            food.append(NarrationFoodNote(
+                area=area[:40], note=_as_text(item.get("note"))[:200]))
+
+        budget: list[NarrationBudgetNote] = []
+        for item in _as_list(payload.get("budget_notes"))[:10]:
+            if not isinstance(item, dict):
+                continue
+            key = _as_text(item.get("key"))
+            if not key:
+                continue
+            budget.append(NarrationBudgetNote(
+                key=key[:24], note=_as_text(item.get("note"))[:160]))
+
+        checklist: list[NarrationChecklistItem] = []
+        for item in _as_list(payload.get("checklist"))[:12]:
+            if not isinstance(item, dict):
+                continue
+            text = _as_text(item.get("text"))
+            if not text:
+                continue
+            checklist.append(NarrationChecklistItem(
+                phase=_as_text(item.get("phase"))[:20], text=text[:120],
+                how=_as_text(item.get("how"))[:40]))
+
         narration = ItineraryNarration(
             overview=_as_text(payload.get("overview"))[:1200],
             days=tuple(days), stops=tuple(stops), unverified=unverified,
+            lodging=tuple(lodging), food=tuple(food),
+            budget_notes=tuple(budget), checklist=tuple(checklist),
         )
         return None if narration.is_empty() else narration
 

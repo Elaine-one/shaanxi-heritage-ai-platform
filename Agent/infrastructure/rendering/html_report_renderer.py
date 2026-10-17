@@ -482,14 +482,14 @@ _TEMPLATE_HEAD = """<!DOCTYPE html>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
 body {
-  font-family: "Songti SC", "SimSun", "Source Han Serif SC",
-               "Microsoft YaHei", serif;
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei",
+               "PingFang SC", sans-serif;
   background-color: var(--cream);
   background-image:
     radial-gradient(circle at 10% 4%, rgba(193, 48, 46, .05), transparent 40%),
     radial-gradient(circle at 92% 2%, rgba(176, 141, 63, .09), transparent 36%);
   background-repeat: no-repeat;
-  color: var(--ink); line-height: 1.75;
+  color: var(--ink); font-size: 15px; line-height: 1.85;
   padding: 0 16px 44px;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
@@ -587,7 +587,7 @@ section {
   scroll-margin-top: 62px;
 }
 section > h2 {
-  color: var(--gold-deep); font-size: 17px; letter-spacing: 1px;
+  color: var(--ink); font-size: 20px; font-weight: 700;
   margin-bottom: 14px; padding-left: 10px;
   border-left: 4px solid var(--red);
 }
@@ -613,7 +613,7 @@ section.has-band > h2 { margin-bottom: 6px; }
   display: block; font-size: 12px; color: var(--muted); letter-spacing: 1px;
 }
 .stat .v {
-  display: block; font-size: 23px; font-weight: 700;
+  display: block; font-size: 20px; font-weight: 700;
   color: var(--red-deep); line-height: 1.35;
 }
 .stat .v small {
@@ -678,6 +678,9 @@ section.has-band > h2 { margin-bottom: 6px; }
   margin-bottom: 14px; overflow: hidden; box-shadow: var(--shadow);
 }
 .day-card:last-child { margin-bottom: 0; }
+/* 轻日（休整日）：虚线框 + 弱化日序，读作"这天不赶路"（样张同款）。 */
+.day-card.is-rest { border-style: dashed; border-left-style: solid; background: #fdfaf2; }
+.day-card.is-rest .day-no { background: #b8a77f; }
 .day-head {
   display: flex; align-items: center; gap: 12px;
   padding: 12px 16px; cursor: pointer; user-select: none;
@@ -847,6 +850,45 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
   border-bottom: 1px dashed var(--line-soft);
 }
 .leg-list li:last-child, .note-list li:last-child { border-bottom: none; }
+/* ⑬ P5-b 建议段：住宿锚点 / 预算视野 / 美食 / 出发前清单 */
+.lodging {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  margin: 4px 0 10px;
+}
+.lod-card {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--paper); padding: 13px 15px; box-shadow: var(--shadow);
+}
+.lod-card b {
+  display: block; margin-bottom: 5px; color: var(--ink); font-size: 14.5px;
+}
+.lod-why { display: block; color: var(--ink-2); font-size: 13.5px; line-height: 1.7; }
+.budget {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--paper); padding: 4px 16px; margin: 4px 0 10px;
+  box-shadow: var(--shadow);
+}
+.b-row {
+  display: flex; gap: 12px; align-items: baseline;
+  padding: 9px 0; border-bottom: 1px dashed var(--line-soft);
+}
+.b-row:last-of-type { border-bottom: 0; }
+.b-key { flex: 0 0 76px; color: var(--muted); font-size: 13px; }
+.b-val { flex: 1 1 auto; font-size: 14px; color: var(--ink-2); }
+.b-tag {
+  flex: 0 0 auto; padding: 2px 9px; border-radius: 999px;
+  font-size: 11px; color: #9a6b1f; background: #f9efd8;
+}
+.food-list li b { color: var(--ink); }
+.chk-phase {
+  margin: 14px 0 4px; font-size: 13px; font-weight: 700;
+  color: var(--gold-deep);
+}
+.chk-items { list-style: none; }
+.chk-items .check-item .chk-how {
+  margin-left: auto; flex: 0 0 auto;
+  color: var(--muted); font-size: 12px;
+}
 .footnote {
   border-top: 1px solid var(--line); margin-top: 22px;
   padding: 14px 4px 0; color: var(--muted); font-size: 12px;
@@ -864,6 +906,11 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
   .tl-time { font-size: 11px; }
   .stops .col-region, .stops .col-source { display: none; }
   .to-top { right: 12px; bottom: 12px; }
+  .lodging { grid-template-columns: 1fr; }
+  .b-row { flex-wrap: wrap; }
+  .chk-items .check-item .chk-how {
+    display: block; margin-left: 0; flex-basis: 100%;
+  }
 }
 @media print {
   body { background: #fff; padding: 0; }
@@ -1028,14 +1075,15 @@ class HtmlReportRenderer:
                 message="仅当前未保存的攻略可以预览")
         require_transport_complete(revision.itinerary)
         require_prepared_report(revision.itinerary)
-        content = self._render_html(revision).replace("<body>",
+        content = self._render_html(revision, preview=True).replace("<body>",
             '<body><p role="status" style="text-align:center;padding:12px">攻略预览 · 尚未保存，最终确认后进入我的规划</p>', 1)
         content = content.replace('<button class="bar-btn" type="button" data-act="print">打印 / 存 PDF</button>', '')
         content = content.replace('<button class="bar-btn is-primary" type="button" data-act="download">下载 HTML</button>',
             '<span>最终保存后可下载 HTML</span>')
         return RenderedReport(format="html", content=content)
 
-    def _render_html(self, revision: ItineraryRevision) -> str:
+    def _render_html(self, revision: ItineraryRevision, *,
+                     preview: bool = False) -> str:
         itinerary = revision.itinerary
         # B07-C21 叙述层：模型撰写的总述/导读/看点与「补充建议」。
         # narration 缺席（payload v4 及更早）或为空时各段整段省略。
@@ -1063,6 +1111,16 @@ class HtmlReportRenderer:
         if itinerary.weather:
             sections.append(("sec-weather", "天气参考", "",
                              self._weather(itinerary)))
+        # P5-b：建议字段族四段（有数据才成段；缺席合法）。
+        if has_narration and narration.lodging:
+            sections.append(("sec-lodging", "住宿锚点", "",
+                             self._lodging(narration)))
+        if has_narration and narration.food:
+            sections.append(("sec-food", "美食与小吃", "",
+                             self._food(narration)))
+        if has_narration and narration.budget_notes:
+            sections.append(("sec-budget", "预算视野", "",
+                             self._budget(narration)))
         if itinerary.pending_items or itinerary.tradeoffs:
             sections.append(("sec-open", "待确认与取舍", "",
                              self._open_items(itinerary)))
@@ -1077,6 +1135,22 @@ class HtmlReportRenderer:
         # B07-C37：实用信息段**无条件**渲染——其内容是静态通用事实，与本次
         # 行程无关，故不受"缺数据就整段省略"约束（那是对行程事实的纪律）。
         sections.append(("sec-practical", "实用信息", "", self._practical()))
+        if has_narration and narration.checklist:
+            sections.append(("sec-checklist", "出发前清单", "",
+                             self._checklist(narration)))
+        # P5-b 完整性自检（仅预览）：叙述在而某建议段缺席时显式标注，
+        # 不让"模型没写"与"没有有用建议"在预览里无法区分。
+        preview_note = ""
+        if preview and has_narration:
+            absent = [title for title, present in (
+                ("出发前清单", bool(narration.checklist)),
+                ("住宿锚点", bool(narration.lodging)),
+                ("美食与小吃", bool(narration.food)),
+                ("预算视野", bool(narration.budget_notes)),
+            ) if not present]
+            if absent:
+                preview_note = ('<p class="muted">预览注：本次 AI 叙述未提供 '
+                                + _esc("、".join(absent)) + " 段。</p>")
         return "".join((
             _TEMPLATE_HEAD,
             self._hero(revision),
@@ -1085,6 +1159,7 @@ class HtmlReportRenderer:
                 _section(sid, title, body, css_class)
                 for sid, title, css_class, body in sections
             ),
+            preview_note,
             self._footnote(revision),
             _FOOT,
         ))
@@ -1177,6 +1252,79 @@ class HtmlReportRenderer:
             "<li>" + _esc(text) + "</li>" for text in narration.unverified
         )
         return '<ul class="note-list">' + items + "</ul>"
+
+    def _lodging(self, narration) -> str:
+        """住宿锚点（P5-b）：区域级卡片 + 固定口径尾注；不渲染具体酒店。"""
+        cards = "".join(
+            '<div class="lod-card"><b>' + _esc(note.area) + "</b>"
+            '<span class="lod-why">' + _esc(note.note) + "</span></div>"
+            for note in narration.lodging
+        )
+        return (
+            '<div class="lodging">' + cards + "</div>"
+            '<p class="muted">住宿只给区域锚点与理由，不推荐具体酒店——'
+            "平台不掌握实时房态与价格，预订请自行完成。</p>"
+        )
+
+    def _food(self, narration) -> str:
+        """美食与小吃（P5-b）：区域 + 说明直给清单（工具来源店名可用）。"""
+        items = "".join(
+            "<li><b>" + _esc(note.area) + "：</b>" + _esc(note.note) + "</li>"
+            for note in narration.food
+        )
+        return '<ul class="note-list food-list">' + items + "</ul>"
+
+    def _budget(self, narration) -> str:
+        """预算视野（P5-b）：分项估算行 + 固定口径尾注；不做精确对账。"""
+        rows = "".join(
+            '<div class="b-row"><span class="b-key">' + _esc(note.key)
+            + '</span><span class="b-val">' + _esc(note.note)
+            + '</span><span class="b-tag">估算</span></div>'
+            for note in narration.budget_notes
+        )
+        return (
+            '<div class="budget">' + rows + "</div>"
+            '<p class="muted">以上为估算区间，不是报价；门票、场次与房价'
+            "以官方或商家公示为准。</p>"
+        )
+
+    def _checklist(self, narration) -> str:
+        """出发前清单（P5-b）：按阶段分组的勾选清单（勾选态仅本次打开有效）。
+
+        复用静态行前清单的交互类（``check-item``/``data-check``）——交互
+        脚本是固定字面量、按属性泛化处理，动态键天然可用；渠道小字右对齐。
+        """
+        blocks: list[str] = []
+        items: list[str] = []
+        current_phase: str | None = None
+
+        def flush() -> None:
+            if items:
+                blocks.append(
+                    '<ul class="chk-items">' + "".join(items) + "</ul>")
+                items.clear()
+
+        for index, item in enumerate(narration.checklist):
+            if item.phase != current_phase:
+                flush()
+                current_phase = item.phase
+                blocks.append(
+                    '<p class="chk-phase">'
+                    + _esc(item.phase or "出发前") + "</p>"
+                )
+            how = ('<span class="chk-how">' + _esc(item.how) + "</span>"
+                   if item.how else "")
+            items.append(
+                '<li class="check-item" data-check="narrated-chk-'
+                + str(index) + '" role="button" tabindex="0"'
+                ' aria-pressed="false"><span>' + _esc(item.text) + "</span>"
+                + how + "</li>"
+            )
+        flush()
+        return (
+            "".join(blocks)
+            + '<p class="muted">勾选状态仅在本次打开时有效，关闭后不保留。</p>'
+        )
 
     def _hero(self, revision: ItineraryRevision) -> str:
         """分层封面（B07-C29）：题名 / 引导语 / 速览药丸。
@@ -1610,6 +1758,8 @@ class HtmlReportRenderer:
         for day in itinerary.days:
             accent = _DAY_ACCENTS[(day.day_index - 1) % len(_DAY_ACCENTS)]
             order = str(day.day_index)
+            # 轻日：无条目也无时间轴块（休息/自由日），整卡弱化呈现。
+            is_rest = not day.items and not day.blocks
             head = (
                 '<header class="day-head" data-fold-head role="button"'
                 ' tabindex="0">'
@@ -1636,7 +1786,7 @@ class HtmlReportRenderer:
                                   + _esc(note.note) + "</p>")
             # P5-a：六列表格退役——与逐站时间轴信息重复，且"类型"列曾漏出
             # raw 词表值（transport/heritage）。说明/看点/提示并入时间轴节点。
-            if not day.items and not day.blocks:
+            if is_rest:
                 body_parts.append('<p class="muted">当日暂无停靠项目</p>')
             timeline = self._timeline(day, itinerary, stop_notes)
             if timeline:
@@ -1645,7 +1795,9 @@ class HtmlReportRenderer:
             if leftovers:
                 body_parts.append(self._day_extras(leftovers))
             cards.append(
-                '<article class="day-card" data-fold="1" style="--day:'
+                '<article class="day-card'
+                + (' is-rest' if is_rest else '')
+                + '" data-fold="1" style="--day:'
                 + accent + '">' + head + '<div class="day-body">'
                 + "".join(body_parts) + "</div></article>"
             )

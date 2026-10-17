@@ -136,7 +136,7 @@ def test_current_payload_round_trip_has_direct_return_and_no_legacy_shape():
     value = base()
     result = attach_return(value, return_leg(value))
     payload = candidate_to_payload(result)
-    assert payload["version"] == 9
+    assert payload["version"] == 10
     assert payload["return_journey"]["segments"] == []
     assert candidate_from_payload(payload) == result
 

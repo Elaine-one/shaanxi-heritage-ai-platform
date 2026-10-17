@@ -199,3 +199,51 @@ class TestModelItineraryNarrator:
         narration = asyncio.run(narrator.narrate(_itinerary()))
         assert narration is not None
         assert len(narration.overview) <= 1201  # 截断含省略号
+
+    def test_suggestion_fields_parsed_with_drops(self):
+        """P5-b 建议字段族逐条 fail-closed：缺 area/key/text 的条目丢弃。"""
+        reply = json.dumps({
+            "overview": "总述",
+            "lodging": [
+                {"area": "华阴市区", "note": "靠近演出地。"},
+                {"note": "没有 area 的条目丢弃"},
+                {"area": "  "},
+            ],
+            "food": [{"area": "回民街", "note": "错峰去。"}],
+            "budget_notes": [
+                {"key": "油费+过路", "note": "约 323 公里 ≈ 250–350 元。"},
+                {"note": "缺 key 丢弃"},
+            ],
+            "checklist": [
+                {"phase": "出发前 7 天", "text": "确认场次", "how": "官方渠道"},
+                {"phase": "当天", "how": "没有 text 丢弃"},
+            ],
+        }, ensure_ascii=False)
+        narration = asyncio.run(ModelItineraryNarrator(
+            _FakeComplete(reply)).narrate(_itinerary()))
+        assert narration is not None
+        assert [note.area for note in narration.lodging] == ["华阴市区"]
+        assert [note.area for note in narration.food] == ["回民街"]
+        assert [note.key for note in narration.budget_notes] == ["油费+过路"]
+        assert [item.text for item in narration.checklist] == ["确认场次"]
+
+    def test_suggestion_fields_clipped(self):
+        """建议字段超长截断（切片上限：area 40 / note 200）。"""
+        reply = json.dumps({
+            "overview": "总述",
+            "lodging": [{"area": "长" * 60, "note": "长" * 300}],
+        }, ensure_ascii=False)
+        narration = asyncio.run(ModelItineraryNarrator(
+            _FakeComplete(reply)).narrate(_itinerary()))
+        assert narration is not None
+        assert len(narration.lodging[0].area) == 40
+        assert len(narration.lodging[0].note) == 200
+
+    def test_only_suggestion_fields_still_count_as_narration(self):
+        """只有建议字段也算有效叙述（is_empty 覆盖 P5-b 新字段）。"""
+        reply = json.dumps({"checklist": [
+            {"phase": "当天", "text": "带身份证件"}]}, ensure_ascii=False)
+        narration = asyncio.run(ModelItineraryNarrator(
+            _FakeComplete(reply)).narrate(_itinerary()))
+        assert narration is not None and narration.overview == ""
+        assert len(narration.checklist) == 1

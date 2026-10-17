@@ -21,7 +21,7 @@
 
 import ast
 import asyncio
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -53,6 +53,10 @@ from Agent.domain.itinerary.travel_planning import (
     ItineraryTimeBlock,
     NarrationDayNote,
     NarrationStopNote,
+    NarrationLodgingNote,
+    NarrationFoodNote,
+    NarrationBudgetNote,
+    NarrationChecklistItem,
     MEDIA_PATH_PREFIX,
     TIME_BLOCK_KINDS,
     validate_media_path,
@@ -889,7 +893,7 @@ class TestCandidatePayloadV9:
         """叙述（B07-C21）经 payload 往返不变形；无叙述为 None。"""
         narrated = self._narrated_itinerary()
         payload = candidate_to_payload(narrated)
-        assert payload["version"] == 9
+        assert payload["version"] == 10
         assert payload["narration"] == {
             "overview": narrated.narration.overview,
             "days": [{"day_index": 1, "title": "延安传统舞蹈一日",
@@ -898,12 +902,53 @@ class TestCandidatePayloadV9:
                        "highlight": narrated.narration.stops[0].highlight,
                        "tip": narrated.narration.stops[0].tip}],
             "unverified": list(narrated.narration.unverified),
+            "lodging": [], "food": [], "budget_notes": [], "checklist": [],
         }
         assert candidate_from_payload(payload) == narrated
         # 无叙述候选：payload 顶层 narration 为 null（不伪造空叙述对象）。
         plain = candidate_to_payload(self._itinerary())
         assert plain["narration"] is None
         assert candidate_from_payload(plain).narration is None
+
+    def test_suggestion_fields_round_trip(self):
+        """P5-b 建议字段族经 payload 往返不变形。"""
+        narrated = replace(
+            self._narrated_itinerary(),
+            narration=ItineraryNarration(
+                overview="总述",
+                lodging=(NarrationLodgingNote(
+                    area="华阴市区 D1–D2",
+                    note="靠近老腔演出与华山游客中心。"),),
+                food=(NarrationFoodNote(
+                    area="玉泉路一带", note="晚市小吃集中，错峰去。"),),
+                budget_notes=(NarrationBudgetNote(
+                    key="油费+过路", note="约 323 公里 ≈ 250–350 元。"),),
+                checklist=(NarrationChecklistItem(
+                    phase="出发前 7 天", text="确认演出场次",
+                    how="官方渠道"),),
+            ),
+        )
+        payload = candidate_to_payload(narrated)
+        assert payload["version"] == 10
+        assert payload["narration"]["lodging"] == [
+            {"area": "华阴市区 D1–D2",
+             "note": "靠近老腔演出与华山游客中心。"}]
+        assert payload["narration"]["checklist"] == [
+            {"phase": "出发前 7 天", "text": "确认演出场次",
+             "how": "官方渠道"}]
+        assert candidate_from_payload(payload) == narrated
+
+    def test_v9_payload_reads_with_empty_suggestion_fields(self):
+        """v9 存量（P5-b 前）兼容读：建议字段族缺席按空处理。"""
+        payload = candidate_to_payload(self._narrated_itinerary())
+        legacy = _as_version(payload, 9)
+        legacy["narration"] = {
+            key: value for key, value in legacy["narration"].items()
+            if key in {"overview", "days", "stops", "unverified"}
+        }
+        restored = candidate_from_payload(legacy)
+        assert restored.narration.lodging == ()
+        assert restored.narration.checklist == ()
 
     def test_v4_payload_rejected_as_noncurrent_development_format(self):
         """旧开发格式不进入当前候选重建路径。"""
@@ -951,7 +996,7 @@ class TestCandidatePayload:
     def test_payload_shape_is_controlled(self):
         payload = candidate_to_payload(make_itinerary())
         assert payload["kind"] == "candidate_itinerary"
-        assert payload["version"] == 9
+        assert payload["version"] == 10
         assert set(payload) == {
             "kind", "version", "itinerary_id", "draft_id", "created_at",
             "origin", "days", "legs", "tradeoffs", "pending_items",
@@ -1099,7 +1144,7 @@ class TestCandidatePayload:
             days=base.days, transit_options=self._transit_options(),
         )
         payload = candidate_to_payload(itinerary)
-        assert payload["version"] == 9
+        assert payload["version"] == 10
         options = payload["transit_options"]
         assert options[0] == {
             "transport_mode": "high_speed_rail", "reachable": True,

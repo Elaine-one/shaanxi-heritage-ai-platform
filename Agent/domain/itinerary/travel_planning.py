@@ -131,6 +131,10 @@ __all__ = [
     "ItineraryNarrator",
     "NarrationDayNote",
     "NarrationStopNote",
+    "NarrationLodgingNote",
+    "NarrationFoodNote",
+    "NarrationBudgetNote",
+    "NarrationChecklistItem",
     "ItineraryRevision",
     "candidate_to_payload",
     "candidate_from_payload",
@@ -1889,6 +1893,79 @@ class NarrationDayNote:
 
 
 @dataclass(frozen=True)
+class NarrationLodgingNote:
+    """住宿锚点（P5-b）：**区域级**住宿建议与理由。
+
+    刻意不含具体酒店/价格/房态——平台不掌握实时房态，写了就是编造；
+    预订由用户自行完成。
+    """
+
+    area: str
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        for value in (self.area, self.note):
+            if not isinstance(value, str):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="住宿锚点文本不合法",
+                )
+
+
+@dataclass(frozen=True)
+class NarrationFoodNote:
+    """美食建议（P5-b）：区域/街区 + 吃什么、何时去。"""
+
+    area: str
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        for value in (self.area, self.note):
+            if not isinstance(value, str):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="美食建议文本不合法",
+                )
+
+
+@dataclass(frozen=True)
+class NarrationBudgetNote:
+    """预算视野（P5-b）：类别 + 估算说明。
+
+    ``note`` 只承载**估算区间与依据**，不是报价；类别来自模型归纳
+    （油费/门票/住宿/餐饮等）。
+    """
+
+    key: str
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        for value in (self.key, self.note):
+            if not isinstance(value, str):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="预算条目不合法",
+                )
+
+
+@dataclass(frozen=True)
+class NarrationChecklistItem:
+    """出发前清单（P5-b）：阶段 + 要办的事 + 办理/核实渠道。
+
+    ``phase`` 是自由短语（如"出发前 7 天"/"当天"），渲染按**连续出现**
+    分组；``how`` 告诉读者去哪核实/办理，不编造预约结果。
+    """
+
+    phase: str
+    text: str
+    how: str = ""
+
+    def __post_init__(self) -> None:
+        for value in (self.phase, self.text, self.how):
+            if not isinstance(value, str):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="出发前清单条目不合法",
+                )
+
+
+@dataclass(frozen=True)
 class ItineraryNarration:
     """行程叙述（B07-C21）：模型的**撰写层**输出，不改写任何事实。
 
@@ -1905,6 +1982,13 @@ class ItineraryNarration:
     days: tuple[NarrationDayNote, ...] = ()
     stops: tuple[NarrationStopNote, ...] = ()
     unverified: tuple[str, ...] = ()
+    # P5-b：建议字段族（住宿锚点/美食/预算视野/出发前清单）。全部是**建议**
+    # 语义，缺席合法（模型没有有用建议就留空）；住宿与预算刻意不含具体
+    # 酒店/报价（平台无实时事实）。
+    lodging: tuple[NarrationLodgingNote, ...] = ()
+    food: tuple[NarrationFoodNote, ...] = ()
+    budget_notes: tuple[NarrationBudgetNote, ...] = ()
+    checklist: tuple[NarrationChecklistItem, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.overview, str):
@@ -1914,6 +1998,10 @@ class ItineraryNarration:
         object.__setattr__(self, "days", tuple(self.days or ()))
         object.__setattr__(self, "stops", tuple(self.stops or ()))
         object.__setattr__(self, "unverified", tuple(self.unverified or ()))
+        object.__setattr__(self, "lodging", tuple(self.lodging or ()))
+        object.__setattr__(self, "food", tuple(self.food or ()))
+        object.__setattr__(self, "budget_notes", tuple(self.budget_notes or ()))
+        object.__setattr__(self, "checklist", tuple(self.checklist or ()))
         for note in self.days:
             if not isinstance(note, NarrationDayNote):
                 raise HarnessRuntimeError.from_error(
@@ -1929,9 +2017,31 @@ class ItineraryNarration:
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.VALIDATION_ERROR, message="未核实建议条目不合法",
                 )
+        for note in self.lodging:
+            if not isinstance(note, NarrationLodgingNote):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="住宿锚点结构不合法",
+                )
+        for note in self.food:
+            if not isinstance(note, NarrationFoodNote):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="美食建议结构不合法",
+                )
+        for note in self.budget_notes:
+            if not isinstance(note, NarrationBudgetNote):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="预算条目结构不合法",
+                )
+        for item in self.checklist:
+            if not isinstance(item, NarrationChecklistItem):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="出发前清单结构不合法",
+                )
 
     def is_empty(self) -> bool:
-        return not (self.overview or self.days or self.stops or self.unverified)
+        return not (self.overview or self.days or self.stops
+                    or self.unverified or self.lodging or self.food
+                    or self.budget_notes or self.checklist)
 
 
 @runtime_checkable
@@ -1994,8 +2104,10 @@ class ItineraryRevision:
 # ── 候选行程 payload 序列化（plan_revisions 承载的唯一出入口） ───────────
 
 _CANDIDATE_PAYLOAD_KIND = "candidate_itinerary"
-# 当前开发主路径 v9：有序 items 是每日唯一真相。未上线，不维护旧格式兼容。
-_CANDIDATE_PAYLOAD_VERSION = 9
+# 当前开发主路径 v10（P5-b：叙述扩四段建议字段）。读取兼容 v9 存量 payload
+# （新字段缺席按空处理）；写入一律 v10。
+_CANDIDATE_PAYLOAD_VERSION = 10
+_CANDIDATE_PAYLOAD_VERSIONS_READ = (9, 10)
 
 _LOCATION_KEYS = frozenset(
     {"raw_text", "name", "longitude", "latitude", "admin_region",
@@ -2026,7 +2138,15 @@ _TIME_BLOCK_KEYS = frozenset(
 )
 _NARRATION_DAY_KEYS = frozenset({"day_index", "title", "note"})
 _NARRATION_STOP_KEYS = frozenset({"heritage_id", "highlight", "tip"})
+_NARRATION_LODGING_KEYS = frozenset({"area", "note"})
+_NARRATION_FOOD_KEYS = frozenset({"area", "note"})
+_NARRATION_BUDGET_KEYS = frozenset({"key", "note"})
+_NARRATION_CHECKLIST_KEYS = frozenset({"phase", "text", "how"})
 _NARRATION_KEYS = frozenset({"overview", "days", "stops", "unverified"})
+# v10（P5-b）：叙述扩四段建议字段；v9 = P5-b 之前的存量 payload（只读兼容）。
+_NARRATION_KEYS_V10 = _NARRATION_KEYS | {
+    "lodging", "food", "budget_notes", "checklist",
+}
 _PROFILE_KEYS = frozenset(
     {"heritage_id", "name", "category", "level", "batch", "region",
      "introduction", "value", "features", "history", "inheritors",
@@ -2266,6 +2386,22 @@ def _narration_payload(narration: ItineraryNarration | None) -> dict | None:
             for note in narration.stops
         ],
         "unverified": list(narration.unverified),
+        "lodging": [
+            {"area": note.area, "note": note.note}
+            for note in narration.lodging
+        ],
+        "food": [
+            {"area": note.area, "note": note.note}
+            for note in narration.food
+        ],
+        "budget_notes": [
+            {"key": note.key, "note": note.note}
+            for note in narration.budget_notes
+        ],
+        "checklist": [
+            {"phase": item.phase, "text": item.text, "how": item.how}
+            for item in narration.checklist
+        ],
     }
 
 
@@ -2281,7 +2417,8 @@ def candidate_from_payload(payload: object) -> CandidateItinerary:
             code=ErrorCode.VALIDATION_ERROR, message="候选行程 payload 类型不合法",
         )
     version = data["version"]
-    if isinstance(version, bool) or not isinstance(version, int) or version != _CANDIDATE_PAYLOAD_VERSION:
+    if isinstance(version, bool) or not isinstance(version, int) \
+            or version not in _CANDIDATE_PAYLOAD_VERSIONS_READ:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR, message="候选行程 payload 版本不合法",
         )
@@ -2409,7 +2546,7 @@ def candidate_from_payload(payload: object) -> CandidateItinerary:
             main_image_path=profile_data["main_image_path"],
             image_paths=tuple(images),
         ))
-    narration = _narration_from_payload(data["narration"])
+    narration = _narration_from_payload(data["narration"], legacy=version == 9)
     return_journey = None
     if data["return_journey"] is not None:
         journey = _payload_object(data["return_journey"], "返程")
@@ -2434,12 +2571,17 @@ def candidate_from_payload(payload: object) -> CandidateItinerary:
     )
 
 
-def _narration_from_payload(value: object) -> ItineraryNarration | None:
-    """payload → 叙述（None 表示无叙述；结构不合法 fail-closed）。"""
+def _narration_from_payload(value: object, *, legacy: bool = False) \
+        -> ItineraryNarration | None:
+    """payload → 叙述（None 表示无叙述；结构不合法 fail-closed）。
+
+    ``legacy=True``（v9 存量）：叙述只有四键，建议字段族按缺席处理。
+    """
     if value is None:
         return None
     data = _payload_object(value, "行程叙述")
-    _payload_keys(data, _NARRATION_KEYS, "行程叙述")
+    _payload_keys(data, _NARRATION_KEYS_V10 if not legacy else _NARRATION_KEYS,
+                  "行程叙述")
     days: list[NarrationDayNote] = []
     for item in _payload_object_list(data["days"], "当日叙述"):
         note = _payload_object(item, "当日叙述")
@@ -2468,9 +2610,37 @@ def _narration_from_payload(value: object) -> ItineraryNarration | None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR, message="未核实建议条目不合法",
         )
+    lodging: list[NarrationLodgingNote] = []
+    food: list[NarrationFoodNote] = []
+    budget: list[NarrationBudgetNote] = []
+    checklist: list[NarrationChecklistItem] = []
+    if not legacy:
+        for item in _payload_object_list(data["lodging"], "住宿锚点"):
+            note_data = _payload_object(item, "住宿锚点")
+            _payload_keys(note_data, _NARRATION_LODGING_KEYS, "住宿锚点")
+            lodging.append(NarrationLodgingNote(
+                area=note_data["area"], note=note_data["note"]))
+        for item in _payload_object_list(data["food"], "美食建议"):
+            note_data = _payload_object(item, "美食建议")
+            _payload_keys(note_data, _NARRATION_FOOD_KEYS, "美食建议")
+            food.append(NarrationFoodNote(
+                area=note_data["area"], note=note_data["note"]))
+        for item in _payload_object_list(data["budget_notes"], "预算条目"):
+            note_data = _payload_object(item, "预算条目")
+            _payload_keys(note_data, _NARRATION_BUDGET_KEYS, "预算条目")
+            budget.append(NarrationBudgetNote(
+                key=note_data["key"], note=note_data["note"]))
+        for item in _payload_object_list(data["checklist"], "出发前清单"):
+            item_data = _payload_object(item, "出发前清单")
+            _payload_keys(item_data, _NARRATION_CHECKLIST_KEYS, "出发前清单")
+            checklist.append(NarrationChecklistItem(
+                phase=item_data["phase"], text=item_data["text"],
+                how=item_data["how"]))
     return ItineraryNarration(
         overview=overview, days=tuple(days), stops=tuple(stops),
-        unverified=tuple(unverified),
+        unverified=tuple(unverified), lodging=tuple(lodging),
+        food=tuple(food), budget_notes=tuple(budget),
+        checklist=tuple(checklist),
     )
 
 

@@ -48,9 +48,14 @@ _OUTPUT_CONTRACT = """只返回 JSON，不加围栏。days 数组必须逐一覆
   "overview": "简短路线导读",
   "days": [每个输入中已有 day_index 对应一个 {"day_index": 现有日序, "title": "当日简短主题", "note": "实用导读"}],
   "stops": [{"heritage_id": "输入中的项目标识", "highlight": "有依据的看点", "tip": "必要时的提示，可空"}],
-  "unverified": ["可选的通用建议，明确区别于已核实安排"]
+  "lodging": [{"area": "住宿区域锚点（含夜次，如 华阴市区 D1–D2）", "note": "选址理由与提示，可空"}],
+  "food": [{"area": "一带/街区", "note": "吃什么、什么时段去"}],
+  "budget_notes": [{"key": "费用类别", "note": "估算区间与依据，不是报价"}],
+  "checklist": [{"phase": "出发前 7 天 / 出发前 3 天 / 当天", "text": "要办的事", "how": "办理或核实渠道"}],
+  "unverified": ["可选的其他通用建议，明确区别于已核实安排"]
 }
-day_index 和 heritage_id 只引用输入中存在的值。无需补足不存在的数据。
+day_index 和 heritage_id 只引用输入中存在的值。无需补足不存在的数据；
+四个建议段没有有用内容就返回空数组，不要硬凑。
 留白日也可有简短 title/note；把建议写清楚，保持自由选择，不编造固定时刻或预订。"""
 
 

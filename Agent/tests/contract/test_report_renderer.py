@@ -46,6 +46,10 @@ from Agent.domain.itinerary.travel_planning import (
     LocationSource,
     NarrationDayNote,
     NarrationStopNote,
+    NarrationLodgingNote,
+    NarrationFoodNote,
+    NarrationBudgetNote,
+    NarrationChecklistItem,
     RenderedReport,
     TradeOffNote,
     WeatherWindow,
@@ -776,6 +780,80 @@ def test_empty_narration_omits_all_narration_sections():
     assert "行程总述" not in content
     assert "补充建议" not in content
     assert "看点：" not in content
+
+
+def _suggestion_narrated_revision(name=INJECTION):
+    """在叙述上附加 P5-b 建议字段族（自由文本全部填注入载荷）。"""
+    base = _narrated_revision(name=name)
+    itinerary = dataclasses.replace(
+        base.itinerary,
+        narration=ItineraryNarration(
+            overview=INJECTION,
+            lodging=(NarrationLodgingNote(area=INJECTION_ATTR, note=INJECTION),),
+            food=(NarrationFoodNote(area=INJECTION_ATTR, note=INJECTION_ATTR),),
+            budget_notes=(NarrationBudgetNote(key=INJECTION_ATTR, note=INJECTION),),
+            checklist=(NarrationChecklistItem(
+                phase=INJECTION_ATTR, text=INJECTION, how=INJECTION_ATTR),),
+        ),
+    )
+    return ItineraryRevision(
+        revision_id=base.revision_id, itinerary_id=base.itinerary_id,
+        itinerary=itinerary, status=base.status, created_at=base.created_at,
+    )
+
+
+def test_suggestion_sections_render_in_order():
+    """P5-b：住宿锚点/美食/预算/出发前清单按序入报告并带固定口径尾注。"""
+    content = HtmlReportRenderer().render(
+        _suggestion_narrated_revision(name="安塞腰鼓")).content
+    for fragment in (
+        "住宿锚点", "美食与小吃", "预算视野", "出发前清单",
+        "住宿只给区域锚点与理由", "以上为估算区间，不是报价",
+        "勾选状态仅在本次打开时有效",
+    ):
+        assert fragment in content
+    order = [content.index('id="' + sid + '"') for sid in (
+        "sec-lodging", "sec-food", "sec-budget", "sec-open", "sec-checklist",
+    )]
+    assert order == sorted(order)
+
+
+def test_suggestion_fields_are_escaped():
+    """建议字段是模型自由文本：注入载荷必须全部转义（与事实字段同闸）。"""
+    content = HtmlReportRenderer().render(
+        _suggestion_narrated_revision()).content
+    assert INJECTION not in content
+    assert INJECTION_ATTR not in content
+
+
+def test_suggestion_sections_omitted_without_data():
+    """叙述只有旧四字段：建议四段整段省略（按段 id 断言，避开样式注释）。"""
+    content = HtmlReportRenderer().render(
+        _narrated_revision(name="安塞腰鼓")).content
+    for fragment in ('id="sec-lodging"', 'id="sec-food"', 'id="sec-budget"',
+                     'id="sec-checklist"', "预览注"):
+        assert fragment not in content
+
+
+def test_preview_notes_missing_suggestion_sections():
+    """完整性自检只在预览：叙述在而建议段缺席 → 预览显式标注。"""
+    renderer = HtmlReportRenderer()
+    narrated = dataclasses.replace(
+        _narrated_revision(name="安塞腰鼓"), status=RevisionStatus.CANDIDATE)
+    preview = renderer.render_preview(narrated).content
+    assert ("预览注：本次 AI 叙述未提供 出发前清单、住宿锚点、美食与小吃、"
+            "预算视野 段。") in preview
+    final = renderer.render(_narrated_revision(name="安塞腰鼓")).content
+    assert "预览注" not in final
+
+
+def test_checklist_is_interactive_and_grouped_by_phase():
+    """出发前清单复用勾选交互：动态 data-check 键 + 阶段标题 + 渠道小字。"""
+    content = HtmlReportRenderer().render(
+        _suggestion_narrated_revision(name="安塞腰鼓")).content
+    assert 'data-check="narrated-chk-0"' in content
+    assert 'class="chk-phase"' in content
+    assert 'class="chk-how"' in content
 
 
 # ── B07-C37：非遗装饰（类别标识 + 回纹带） ──────────────────────────────

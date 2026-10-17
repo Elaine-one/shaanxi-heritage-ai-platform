@@ -710,7 +710,7 @@ class TestTransitOptionsPersisted:
             components, seed.revision_id, candidate_to_payload(enriched),
         )
         payload = _stored_payload(components, seed.revision_id)
-        assert payload["version"] == 9
+        assert payload["version"] == 10
         restored = candidate_from_payload(payload)
         assert restored.transit_options == enriched.transit_options
         assert restored.transit_options[1].estimated_minutes is None
