@@ -6,7 +6,7 @@
     <title>个人中心 - 陕西非物质文化遗产展示平台</title>
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <link rel="stylesheet" href="../css/base/common.css">
-    <link rel="stylesheet" href="../css/pages/user/profile.css?v=20260919-c19-2">
+    <link rel="stylesheet" href="../css/pages/user/profile.css?v=20261019-p20">
     <!-- Font Awesome图标库 -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <!-- 新增：统一组件样式 -->
@@ -30,6 +30,7 @@
 <!-- Markdown 白名单净化（B07-C18 D-2：marked 渲染必经 sanitize） -->
 <script src="../js/core/sanitizer.js"></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261016-p7">
+    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p15">
     <script src="../js/components/agent-interaction.js?v=20261016-p7" defer></script>
 </head>
 <body>
@@ -147,6 +148,7 @@
             <div class="content-section" id="history-section">
                 <div class="section-title">
                     <h3>浏览历史</h3>
+                    <button class="btn clear-history-btn" id="clear-history-btn" type="button" hidden>清除历史记录</button>
                 </div>
                 
                 <div class="history-scroll-wrapper">
@@ -160,7 +162,7 @@
             <div class="content-section" id="planning-section">
                 <div class="section-title">
                     <h3>智能规划</h3>
-                    <a class="planning-open-full" id="planning-open-full" href="agent-workbench.html" target="_blank" rel="noopener" title="打开完整对话工作台" aria-label="打开完整对话工作台"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+                    <a class="planning-open-full" id="planning-open-full" href="agent-workbench.html" target="_blank" rel="noopener" title="进入完整工作台（行程规划与 HTML 攻略）" aria-label="进入完整工作台（行程规划与 HTML 攻略）"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
                 </div>
                 <div class="planning-compact" id="planning-compact">
                     <!-- 历史对话：默认收起为一条窄图标栏，展开为常驻分栏
@@ -205,7 +207,11 @@
                     </aside>
                     <div class="planning-compact-main">
                         <div class="planning-compact-messages" id="planning-compact-messages" aria-live="polite">
-                            <p class="planning-compact-empty">可以询问非遗项目背景、地域特色，或让助手帮你整理探索思路。</p>
+                            <div class="planning-compact-empty">
+                                <h4>非遗智能规划</h4>
+                                <p>这里适合快速提问：非遗项目的来历与特色、地域文化，以及值得一看的展演与去处。对话会自动保存，之后可从左侧历史里找回。</p>
+                                <p class="planning-compact-empty-tip">要安排完整行程、把路线与预算整理成一份能带出门的 HTML 攻略，点右上角 ↗ 进入完整工作台。</p>
+                            </div>
                         </div>
                         <form class="planning-compact-form" id="planning-compact-form">
                             <div class="planning-compact-composer">
@@ -306,14 +312,14 @@
 <script src="../js/components/bg-image-handler.js" defer></script>
 <!-- API工具模块 -->
 <script src="../js/core/api-utils.js" defer></script>
-<script src="../js/pages/user/profile.js?v=20260918-c18-1" defer></script>
+<script src="../js/pages/user/profile.js?v=20261019-p18" defer></script>
 <!-- C16 旧旅游规划脚本栈的 UI 链已退役；B07-C19 D-1 进一步收敛：
      个人中心只保留简略对话（规划面板与「我的规划」移至完整工作台）。
      旧服务端 API 与旧 Agent 服务端未触碰。 -->
-<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261016-p8">
+<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261019-p17">
 <script src="../js/components/report-download.js?v=20260927-c44" defer></script>
-<script src="../lib/assistant-markdown.js?v=20261016-p4" defer></script>
-<script src="../js/pages/user/compact-planning.js?v=20261018-p11" defer></script>
+<script src="../lib/assistant-markdown.js?v=20261019-p15" defer></script>
+<script src="../js/pages/user/compact-planning.js?v=20261019-p17" defer></script>
 <script src="../lib/maxkb_embed.js" defer></script>
 </body>
 </html>

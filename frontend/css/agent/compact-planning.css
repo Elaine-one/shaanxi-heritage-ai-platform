@@ -69,7 +69,11 @@
 .planning-compact-main { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
 .planning-compact-messages { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; padding: 20px clamp(16px, 3vw, 44px); }
 .planning-compact-empty { max-width: 580px; margin: 42px auto auto; color: #756a5a; text-align: left; padding: 0; font-size: 15px; line-height: 1.75; }
-.planning-compact-empty::before { content: '非遗智能规划'; display: block; margin-bottom: 10px; color: #2b2926; font-size: 21px; font-weight: 700; }
+.planning-compact-empty h4 { margin: 0 0 10px; color: #2b2926; font-size: 21px; font-weight: 700; }
+.planning-compact-empty p { margin: 0 0 10px; }
+.planning-compact-empty p:last-child { margin-bottom: 0; }
+/* 引导进入完整工作台：与普通说明拉开层级，但不做成整块按钮。 */
+.planning-compact-empty .planning-compact-empty-tip { color: #8d2925; font-weight: 600; }
 
 /* 消息行：头像 + 正文。气泡贴合内容（宽度由内容决定，只受行的上限约束），
    不再像此前那样每条恒为 min(760px, 86%) 的定宽块——「你好啊」三个字
@@ -177,8 +181,7 @@
 
 @media (max-width: 820px) {
     .planning-compact-messages { padding: 16px; }
-    /* 组件在窄屏收为单列。 */
-    .ui-block.is-compare, .ui-block.is-steps { grid-template-columns: 1fr; }
+    /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
     /* 窄屏展开的历史栏改为浮层：390px 宽下「挤压消息区」会把气泡压到不可读。 */
     .planning-compact-history[data-expanded="1"] { width: 46px; }
     .planning-compact-history[data-expanded="1"] .planning-compact-history-body {
@@ -224,26 +227,5 @@
 /* 工具活动行（P3）：与思考行同高度的进行中提示。 */
 .activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
 
-/* ── B07-D22/P4：受控块组件（与工作台同源同名）────────────────── */
-.ui-block.is-timeline { margin: 14px 0 8px; }
-.tl-item { position: relative; padding: 0 0 16px 110px; }
-.tl-item::before { content: ""; position: absolute; left: 86px; top: 8px; bottom: -8px; width: 2px; background: #ecdfc6; }
-.tl-item:last-child::before { display: none; }
-.tl-item:last-child { padding-bottom: 2px; }
-.tl-year { position: absolute; left: 0; top: 1px; width: 76px; text-align: right; font-size: 12.5px; font-weight: 700; color: #8a6d3b; overflow-wrap: anywhere; }
-.tl-dot { position: absolute; left: 80px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3.5px solid var(--shaanxi-red); box-sizing: border-box; }
-.tl-item.is-now .tl-dot { background: var(--shaanxi-red); }
-.tl-title { font-weight: 700; color: #2b2620; font-size: 15px; }
-.tl-text { margin-top: 3px; font-size: 14px; line-height: 1.75; color: #5b5346; }
-
-.ui-block.is-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
-.cmp-card { border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 14px 16px 12px; }
-.cmp-card h4 { margin: 0 0 9px; font-size: 15px; color: #8d2925; }
-.cmp-row { display: flex; gap: 10px; margin: 6px 0; font-size: 13.5px; line-height: 1.65; color: #4a4234; }
-.cmp-key { flex: 0 0 40px; color: #9a8d73; }
-
-.ui-block.is-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 6px; }
-.step-card { display: flex; gap: 11px; padding: 12px 14px; border: 1px solid #f0e6d2; border-radius: 10px; background: #fffcf5; }
-.step-num { flex: 0 0 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #fdeeea; color: var(--shaanxi-red); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-.step-body b { display: block; color: #2b2620; font-size: 14.5px; margin-bottom: 2px; }
-.step-body span { font-size: 13.5px; line-height: 1.65; color: #5b5346; }
+/* 受控块与代码块 chrome 的样式统一在
+   css/components/assistant-blocks.css 维护，本文件不再复制。 */

@@ -79,3 +79,134 @@ test('extractBlocks：steps 解析；非受控围栏原样保留', () => {
     assert.equal(out.blocks[0].items[1].title, '推皮走刀');
     assert.match(out.markdown, /```python\nprint\(1\)\n```/);
 });
+
+test('extractBlocks：flow 单泳道解析为横向流程条数据（含副标题与尾注）', () => {
+    const text = '```flow\n构建机: 编写 Dockerfile::多阶段构建 | 构建镜像 | 推送镜像 @Push\n```';
+    const out = pipeline.extractBlocks(text);
+    assert.equal(out.blocks.length, 1);
+    const block = out.blocks[0];
+    assert.equal(block.kind, 'flow');
+    assert.equal(block.lanes.length, 1);
+    assert.equal(block.lanes[0].name, '构建机');
+    assert.equal(block.lanes[0].note, 'Push');
+    assert.deepEqual(block.lanes[0].steps[0], { title: '编写 Dockerfile', sub: '多阶段构建' });
+    assert.equal(block.lanes[0].steps.length, 3);
+});
+
+test('extractBlocks：flow 多泳道各自成列，title 元数据行被识别', () => {
+    const text = '```flow\ntitle: 镜像流转\n构建机: 构建镜像 | 推送镜像 @Push\n服务器: 拉取镜像 | 运行容器 @Pull\n```';
+    const block = pipeline.extractBlocks(text).blocks[0];
+    assert.equal(block.kind, 'flow');
+    assert.equal(block.title, '镜像流转');
+    assert.equal(block.lanes.length, 2);
+    assert.equal(block.lanes[1].note, 'Pull');
+    assert.equal(block.lanes[1].steps[1].title, '运行容器');
+});
+
+test('extractBlocks：flow 不足两个节点时回落为普通文本', () => {
+    const out = pipeline.extractBlocks('```flow\n只有一步\n```');
+    assert.equal(out.blocks.length, 0);
+    assert.ok(!out.markdown.includes('```'));
+    assert.match(out.markdown, /只有一步/);
+});
+
+test('extractBlocks：choice 解析选项、默认项与推荐文案', () => {
+    const text = '```choice\n部署方式\n*Docker Compose | 本地开发服务器 | 云托管\n'
+        + 'Docker Compose => 一条命令起停三服务。\n本地开发服务器 => 改代码即生效。\n```';
+    const block = pipeline.extractBlocks(text).blocks[0];
+    assert.equal(block.kind, 'choice');
+    assert.equal(block.title, '部署方式');
+    assert.equal(block.options.length, 3);
+    assert.equal(block.options[0].selected, true);
+    assert.equal(block.notes['本地开发服务器'], '改代码即生效。');
+});
+
+test('extractBlocks：choice 无推荐文案或选项不足时回落', () => {
+    const noNotes = '```choice\n部署方式\nA | B\n```';
+    assert.equal(pipeline.extractBlocks(noNotes).blocks.length, 0);
+    const oneOption = '```choice\n部署方式\nA\nA => 说明\n```';
+    assert.equal(pipeline.extractBlocks(oneOption).blocks.length, 0);
+});
+
+test('repair：==重点== 渲染为 mark.hl，代码围栏内不转换', () => {
+    assert.equal(pipeline.repair('确认后用==生成 HTML 攻略==导出。'),
+        '确认后用<mark class="hl">生成 HTML 攻略</mark>导出。');
+    const fenced = '```\n==x==\n```';
+    assert.equal(pipeline.repair(fenced), fenced);
+    assert.equal(pipeline.repair('==第一行\n第二行=='), '==第一行\n第二行==');
+});
+
+/* ── 流式节流器（schedulePaint）──
+ * 真机缺陷（2026-10-19）：工作台副本在定时器触发后没有清空标志，第二次
+ * 及以后的增量全部被开头守卫挡掉，正文冻结到终稿才整段出现。以下三条
+ * 锁住节流器的三个必要语义。 */
+function fakeElement() {
+    return {
+        innerHTML: '',
+        textContent: '',
+        dataset: {},
+        ownerDocument: {
+            createElement: () => ({
+                append() {},
+                setAttribute() {},
+                classList: { add() {}, toggle() {} },
+                style: {},
+            }),
+        },
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        addEventListener: () => {},
+    };
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function withMarkdownStubs(fn) {
+    const previousMarked = globalThis.marked;
+    const previousSanitizer = globalThis.Sanitizer;
+    globalThis.marked = { parse: (text) => '<p>' + text + '</p>' };
+    globalThis.Sanitizer = { sanitizeRichHTML: (html) => html };
+    return Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            globalThis.marked = previousMarked;
+            globalThis.Sanitizer = previousSanitizer;
+        });
+}
+
+test('schedulePaint：定时器触发后标志清空，后续增量还能继续渲染', () => withMarkdownStubs(async () => {
+    const el = fakeElement();
+    let paints = 0;
+    pipeline.schedulePaint(el, '第一段', { delay: 10, onPaint: () => { paints += 1; } });
+    await sleep(30);
+    assert.match(el.innerHTML, /第一段/);
+
+    pipeline.schedulePaint(el, '第二段', { delay: 10, onPaint: () => { paints += 1; } });
+    await sleep(30);
+    assert.match(el.innerHTML, /第二段/);
+    assert.equal(paints, 2);
+}));
+
+test('schedulePaint：排期窗口内的多次增量合并为一帧，取最新文本', () => withMarkdownStubs(async () => {
+    const el = fakeElement();
+    let paints = 0;
+    const onPaint = () => { paints += 1; };
+    pipeline.schedulePaint(el, 'A', { delay: 20, onPaint });
+    pipeline.schedulePaint(el, 'AB', { delay: 20, onPaint });
+    pipeline.schedulePaint(el, 'ABC', { delay: 20, onPaint });
+    await sleep(50);
+    assert.match(el.innerHTML, /ABC/);
+    assert.equal(paints, 1);
+}));
+
+test('schedulePaint：final 立即渲染并取消待执行帧', () => withMarkdownStubs(async () => {
+    const el = fakeElement();
+    let paints = 0;
+    const onPaint = () => { paints += 1; };
+    pipeline.schedulePaint(el, '中间稿', { delay: 50, onPaint });
+    pipeline.schedulePaint(el, '终稿', { final: true, onPaint });
+    assert.match(el.innerHTML, /终稿/);
+    assert.equal(paints, 1);
+    await sleep(80);
+    assert.equal(paints, 1);
+}));

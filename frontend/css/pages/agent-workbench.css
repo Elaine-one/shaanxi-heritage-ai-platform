@@ -423,6 +423,12 @@ body.is-resizing * {
 
 .message { display: flex; max-width: min(760px, 88%); gap: 10px; align-items: flex-start; }
 .message.is-user { align-self: flex-end; flex-direction: row-reverse; }
+/* 用户气泡按内容收缩：原先 .message-body 的 flex:1 1 auto 会让气泡无论
+   长短都顶到 760px 上限，短句留白、长指令铺满半屏（真机 2026-10-19）。
+   头像仍固定在右侧，气泡宽度由文字决定，超过上限才换行。 */
+.message.is-user { max-width: min(640px, 84%); }
+.message.is-user .message-body { flex: 0 1 auto; }
+.message.is-user .message-content { width: fit-content; max-width: 100%; }
 /* 头像：用户侧与站点同源（auth.js 发布 --ph-user-avatar），无图时以
    --ph-user-initial 回退首字母；助手侧为占位实现，设 --ph-assistant-avatar
    即可换成专门头像（届时同时移除 .is-assistant 内的占位图标）。
@@ -510,32 +516,8 @@ body.is-resizing * {
 .source-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid #e8dcc4; border-radius: 999px; background: #fffdf8; font-size: 12.5px; color: #6b5d3f; }
 .source-chip i { font-size: 11px; color: #b08d4f; }
 
-/* ── B07-D22/P4：受控块组件（timeline / compare / steps）───────────
-   模型经技能指引输出 ```timeline / ```compare / ```steps 受控围栏，由
-   AssistantMarkdown 解析为结构化数据、在此按组件样式呈现（样式即设计，
-   模型只提供数据；解析失败自动回落普通文本，见 lib/assistant-markdown.js）。 */
-.ui-block.is-timeline { margin: 14px 0 8px; }
-.tl-item { position: relative; padding: 0 0 16px 110px; }
-.tl-item::before { content: ""; position: absolute; left: 86px; top: 8px; bottom: -8px; width: 2px; background: #ecdfc6; }
-.tl-item:last-child::before { display: none; }
-.tl-item:last-child { padding-bottom: 2px; }
-.tl-year { position: absolute; left: 0; top: 1px; width: 76px; text-align: right; font-size: 12.5px; font-weight: 700; color: #8a6d3b; overflow-wrap: anywhere; }
-.tl-dot { position: absolute; left: 80px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3.5px solid var(--shaanxi-red); box-sizing: border-box; }
-.tl-item.is-now .tl-dot { background: var(--shaanxi-red); }
-.tl-title { font-weight: 700; color: #2b2620; font-size: 15px; }
-.tl-text { margin-top: 3px; font-size: 14px; line-height: 1.75; color: #5b5346; }
-
-.ui-block.is-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
-.cmp-card { border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 14px 16px 12px; }
-.cmp-card h4 { margin: 0 0 9px; font-size: 15px; color: #8d2925; }
-.cmp-row { display: flex; gap: 10px; margin: 6px 0; font-size: 13.5px; line-height: 1.65; color: #4a4234; }
-.cmp-key { flex: 0 0 40px; color: #9a8d73; }
-
-.ui-block.is-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 6px; }
-.step-card { display: flex; gap: 11px; padding: 12px 14px; border: 1px solid #f0e6d2; border-radius: 10px; background: #fffcf5; }
-.step-num { flex: 0 0 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #fdeeea; color: var(--shaanxi-red); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-.step-body b { display: block; color: #2b2620; font-size: 14.5px; margin-bottom: 2px; }
-.step-body span { font-size: 13.5px; line-height: 1.65; color: #5b5346; }
+/* 受控块（timeline / compare / steps / flow / choice）与代码块 chrome 的
+   样式统一在 css/components/assistant-blocks.css 维护，本文件不再复制。 */
 /* .cancel-run-button 已于 B07-C19.1 #6 移除：取消与发送合并成同一个
    .send-button（生成中图标换成 ■，见 agent-workbench.js setSendMode）。 */
 
@@ -694,8 +676,7 @@ body.is-resizing * {
     .conversation-header h1 { font-size: 19px; }
     .connection-state { font-size: 11px; }
     .message-list { min-height: 58dvh; padding: 16px; }
-    /* 组件在窄屏收为单列（双列对比/要点卡并排不可读）。 */
-    .ui-block.is-compare, .ui-block.is-steps { grid-template-columns: 1fr; }
+    /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
     .conversation-notice { margin: 12px 16px 0; }
     .composer-annex { margin: 0 12px; }
     .message-composer { margin: 0 12px 12px; }

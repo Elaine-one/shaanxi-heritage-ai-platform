@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const logoutBtn = document.getElementById('logout-btn');
     const favoritesContainer = document.getElementById('favorites-container');
     const historyContainer = document.getElementById('history-container');
+    const clearHistoryBtn = document.getElementById('clear-history-btn');
     const followingContainer = document.getElementById('following-container');
     const followersContainer = document.getElementById('followers-container');
     const favoritesCount = document.getElementById('favorites-count');
@@ -39,6 +40,7 @@ document.addEventListener('DOMContentLoaded', function() {
     fetchUserFavorites();
     
     // 获取浏览历史
+    clearHistoryBtn?.addEventListener('click', clearBrowsingHistory);
     fetchBrowsingHistory();
     
     // 获取关注列表
@@ -69,7 +71,7 @@ document.addEventListener('DOMContentLoaded', function() {
         item.addEventListener('click', function(e) {
             e.preventDefault();
             const sectionId = this.getAttribute('data-section');
-            switchSection(sectionId);
+            switchSection(sectionId, 'menu');
         });
     });
     
@@ -143,8 +145,10 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     
-    // 切换内容区域函数
-    function switchSection(sectionId) {
+    // 切换内容区域函数。source 区分入口：'menu' = 用户点击左侧菜单
+    // （简略对话据此开新会话）；'init'/'hash' = 页面初始化或改 hash，
+    // 由简略对话自己的 loadThread 决定打开哪个会话。
+    function switchSection(sectionId, source = 'init') {
         // 移除所有内容区域的active类
         contentSections.forEach(section => {
             section.classList.remove('active');
@@ -173,15 +177,15 @@ document.addEventListener('DOMContentLoaded', function() {
         // 简略规划面板初始可能处于 display:none；切换到可见区后通知其
         // 重新测量长回答，避免隐藏态 scrollHeight=0 而错过折叠。
         document.dispatchEvent(new CustomEvent('profile:sectionchange', {
-            detail: { sectionId }
+            detail: { sectionId, source }
         }));
     }
     
     // 根据URL哈希切换内容区域
-    function checkUrlHash() {
+    function checkUrlHash(source = 'init') {
         const hash = window.location.hash.substring(1);
         if (hash && document.querySelector(`.profile-menu li[data-section="${hash}"]`)) {
-            switchSection(hash);
+            switchSection(hash, source);
         }
     }
 
@@ -189,7 +193,7 @@ document.addEventListener('DOMContentLoaded', function() {
     checkUrlHash();
 
     // 监听哈希变化事件
-    window.addEventListener('hashchange', checkUrlHash);
+    window.addEventListener('hashchange', () => checkUrlHash('hash'));
     
     // 页面加载时检查URL哈希，如果没有哈希值则默认显示收藏页面
     if (!window.location.hash) {
@@ -453,6 +457,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         } catch (error) {
             console.error('获取浏览历史失败:', error);
+            if (clearHistoryBtn) clearHistoryBtn.hidden = true;
             historyContainer.innerHTML = '<div class="no-history">获取浏览历史失败</div>';
         }
     }
@@ -470,21 +475,14 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // 如果没有历史记录
         if (!history || history.length === 0) {
+            if (clearHistoryBtn) clearHistoryBtn.hidden = true;
             historyContainer.innerHTML = '<div class="no-history">暂无浏览历史</div>';
             return; // 没有历史记录，不显示清除按钮
         }
 
-        // 添加清除历史记录按钮 (仅当有历史记录时)
-        const clearHistoryBtn = document.createElement('button');
-        clearHistoryBtn.className = 'btn clear-history-btn';
-        clearHistoryBtn.textContent = '清除历史记录';
-        clearHistoryBtn.addEventListener('click', clearBrowsingHistory);
-        
-        const historyHeader = document.createElement('div');
-        historyHeader.className = 'history-header';
-        historyHeader.appendChild(clearHistoryBtn);
-        historyContainer.appendChild(historyHeader);
-        
+        // 清除按钮固定在标题行右侧（不再独占一行，见 profile.css）。
+        if (clearHistoryBtn) clearHistoryBtn.hidden = false;
+
         // 按访问时间倒序排序 (确保 visitTime 存在且有效)
         history.sort((a, b) => {
             const dateA = a.visit_time || a.visitTime; // 兼容后端字段名 visit_time

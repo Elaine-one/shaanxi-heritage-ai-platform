@@ -472,7 +472,7 @@ textarea.form-control {
 
 /* 历史记录样式 */
 .history-container {
-    margin-top: 20px;
+    margin-top: 0;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -700,14 +700,11 @@ textarea.form-control {
     background-color: #e0e0e0;
 }
 
-/* 清除历史记录按钮样式 */
-.history-header {
-    display: flex;
-    justify-content: flex-end;
-    margin-bottom: 15px;
-}
-
+/* 清除历史记录按钮：固定在 .section-title 右侧，不再独占一行
+   （原先 .history-header 整行 + 上下 margin 造成约 80px 顶部空白）。 */
 .clear-history-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
     background-color: #f0f0f0;
     color: #666;
     border: none;
@@ -724,7 +721,7 @@ textarea.form-control {
 }
 
 .history-list {
-    margin-top: 15px;
+    margin-top: 0;
     display: flex;
     flex-direction: column;
     gap: 10px; /* 统一设置项目间距 */

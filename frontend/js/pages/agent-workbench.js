@@ -407,6 +407,10 @@
             if (code === 'RUN_CANCELLED') return '已按您的请求取消本次生成。';
             if (code === 'PLANNING_CAPABILITY_UNAVAILABLE') return '候选行程生成能力未装配。';
             if (code === 'MODEL_PROVIDER_UNAVAILABLE') return '对话服务暂时不可用，请稍后重试。';
+            if (code === 'MODEL_PROVIDER_REJECTED') {
+                return '模型这一轮返回了无法执行的操作，已停止；已记录的条件不会丢，'
+                    + '直接继续或换一种说法即可。';
+            }
             if (code === 'RUN_LIMIT_EXCEEDED') {
                 return '这一轮对话超出了单次处理的预算上限，已停止；你最后一条输入未生效。'
                     + '已记录的条件不会丢——新开一个对话继续即可。';
@@ -653,24 +657,18 @@
             if (activity) activity.style.display = 'none';
         }
 
-        // 流式节流增量 Markdown 渲染（P2）：~100ms 防抖对累积源文本重跑
-        // 统一渲染管线（P4：围栏悬置闭合、中文修复、受控块组件与 sanitize
-        // 都在 AssistantMarkdown 内；非终稿 final:false）。强制刷出由调用方触发。
+        // 流式节流增量 Markdown 渲染（P2）：~100ms 合并一帧，重跑统一渲染
+        // 管线（P4：围栏悬置闭合、中文修复、受控块组件与 sanitize 都在
+        // AssistantMarkdown 内；非终稿 final:false）。节流器唯一实现在
+        // lib/assistant-markdown.js：曾因页面各自维护副本，工作台漏清
+        // 定时器标志，导致正文冻结到终稿才整段出现。
         function renderStreamMarkdown(contentEl, rawText, finalPass = false) {
-            if (contentEl._renderTimer) {
-                if (!finalPass) return;
-                clearTimeout(contentEl._renderTimer);
-                contentEl._renderTimer = null;
+            if (!contentEl) return;
+            if (window.AssistantMarkdown) {
+                window.AssistantMarkdown.schedulePaint(contentEl, rawText, { final: finalPass });
+                return;
             }
-            const paint = () => {
-                if (window.AssistantMarkdown) {
-                    window.AssistantMarkdown.paint(contentEl, rawText, { final: finalPass });
-                } else {
-                    contentEl.textContent = rawText;
-                }
-            };
-            if (finalPass) paint();
-            else contentEl._renderTimer = setTimeout(paint, 100);
+            contentEl.textContent = rawText;
         }
 
         // A fresh EventSource starts replay at event 0. The active Run exposes
@@ -1038,24 +1036,31 @@
 
         // 终态后的统一收尾：Transcript 回读校准 + 提示/重试回填。
         async function settleRunOutcome(threadId, outcome, retryText) {
-            const currentBubble = document.getElementById('streaming-message');
-            if (outcome.status === 'error') preserveStreamingBubble({
-                content: currentBubble?.querySelector('.streaming-text'),
-                hint: currentBubble?.querySelector('.streaming-hint'),
-            });
-            else removeStreamingBubble();
             if (outcome.status === 'error') {
+                const currentBubble = document.getElementById('streaming-message');
                 const code = outcome.payload?.code;
                 setNotice(errorCopy(code), code !== 'RUN_CANCELLED');
                 if (code !== 'RUN_CANCELLED' && retryText) {
                     elements.input.value = retryText;
                     elements.input.dispatchEvent(new Event('input'));
                 }
-                try { await loadTranscript(threadId); } catch (_) { /* 校准失败不覆盖固定文案 */ }
+                // 正文真相始终以 Transcript 为准：失败轮的非空正文也会由
+                // persist_visible_output 落库，重绘时 replaceChildren 会清掉
+                // 流式气泡。此前先保留气泡再重绘，同一段回答渲染两遍
+                // （真机 2026-10-19）。Transcript 不可读时才保留已见内容。
+                try {
+                    await loadTranscript(threadId);
+                } catch (_) {
+                    preserveStreamingBubble({
+                        content: currentBubble?.querySelector('.streaming-text'),
+                        hint: currentBubble?.querySelector('.streaming-hint'),
+                    });
+                }
                 insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
                 insertSettledSources(outcome.sources);
                 return;
             }
+            removeStreamingBubble();
             await loadTranscript(threadId);
             insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
             insertSettledSources(outcome.sources);

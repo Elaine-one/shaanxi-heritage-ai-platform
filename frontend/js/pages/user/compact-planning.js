@@ -97,9 +97,18 @@
     }
 
     function emptyStateNode() {
-        const node = document.createElement('p');
+        const node = document.createElement('div');
         node.className = 'planning-compact-empty';
-        node.textContent = '可以询问非遗项目背景、地域特色，或让助手帮你整理探索思路。';
+        const title = document.createElement('h4');
+        title.textContent = '非遗智能规划';
+        const intro = document.createElement('p');
+        intro.textContent = '这里适合快速提问：非遗项目的来历与特色、地域文化，'
+            + '以及值得一看的展演与去处。对话会自动保存，之后可从左侧历史里找回。';
+        const tip = document.createElement('p');
+        tip.className = 'planning-compact-empty-tip';
+        tip.textContent = '要安排完整行程、把路线与预算整理成一份能带出门的 HTML 攻略，'
+            + '点右上角 ↗ 进入完整工作台。';
+        node.append(title, intro, tip);
         return node;
     }
 
@@ -171,7 +180,7 @@
         }
     }
 
-    function startNewThread() {
+    function startNewThread(focus = true) {
         if (state.running) return;
         // 不在服务端建空 Thread：首条消息发出时由 send() 统一创建，
         // 避免留下没有内容的会话。
@@ -183,13 +192,17 @@
         $('planning-compact-messages').replaceChildren(emptyStateNode());
         $('planning-compact-status').textContent = '对话会保存到新版对话历史';
         autosizeInput();
-        $('planning-compact-input')?.focus();
+        if (focus) $('planning-compact-input')?.focus();
     }
 
     function statusCopy(code) {
         if (code === 'RUN_CANCELLED') return '已按您的请求取消本次生成';
         if (code === 'PLANNING_CAPABILITY_UNAVAILABLE') return '候选行程生成能力未装配';
         if (code === 'MODEL_PROVIDER_UNAVAILABLE') return '对话服务暂时不可用，请稍后重试';
+        if (code === 'MODEL_PROVIDER_REJECTED') {
+            return '模型这一轮返回了无法执行的操作，已停止；已记录的条件不会丢，'
+                + '直接继续或换一种说法即可';
+        }
         if (code === 'RUN_LIMIT_EXCEEDED') {
             return '这一轮超出了单次处理上限，已停止；最后一条输入未生效。'
                 + '已记录的条件不会丢，新开对话继续即可';
@@ -204,12 +217,17 @@
         return { text: chars.slice(skipped).join(''), remaining: remaining - skipped };
     }
     // P4：流式渲染走统一管线（围栏悬置闭合、中文修复、受控块组件都在
-    // AssistantMarkdown 内；非终稿 final:false），本地不再维护副本。
-    function paintStreamMarkdown(bubble, raw) {
+    // AssistantMarkdown 内；非终稿 final:false）。节流器在共享库里，两页
+    // 同一实现——本地不再维护副本。
+    function scheduleStreamMarkdown(bubble, raw, onPaint) {
         if (window.AssistantMarkdown) {
-            window.AssistantMarkdown.paint(bubble, raw, { final: false });
+            window.AssistantMarkdown.schedulePaint(bubble, raw, {
+                final: false,
+                onPaint: onPaint,
+            });
         } else {
             bubble.textContent = raw;
+            if (typeof onPaint === 'function') onPaint();
         }
     }
 
@@ -357,8 +375,11 @@
                 if (state.answeredQuestions.has(key) || state.pendingQuestionKey === key) return;
                 state.pendingQuestionKey = key;
                 // 挂起前强制刷出节流渲染的最后一帧（防"内容缺尾"外观）。
-                if (bubble._renderTimer) { clearTimeout(bubble._renderTimer); bubble._renderTimer = null; }
-                paintStreamMarkdown(bubble, raw);
+                if (window.AssistantMarkdown) {
+                    window.AssistantMarkdown.schedulePaint(bubble, raw, { final: true });
+                } else {
+                    bubble.textContent = raw;
+                }
                 // ask_user 前的可见正文本身就是助手消息，转为普通消息保留。
                 if (bubble.textContent) {
                     row.classList.remove('is-streaming'); row.removeAttribute('id');
@@ -442,13 +463,9 @@
                     // P2：流式节流增量 Markdown（源文本缓冲，dataset 存源文本）。
                     raw += delta.text;
                     row.dataset.transcriptContent = raw;
-                    if (!bubble._renderTimer) {
-                        bubble._renderTimer = setTimeout(() => {
-                            bubble._renderTimer = null;
-                            paintStreamMarkdown(bubble, raw);
-                            box.scrollTop = box.scrollHeight;
-                        }, 100);
-                    }
+                    scheduleStreamMarkdown(bubble, raw, () => {
+                        box.scrollTop = box.scrollHeight;
+                    });
                 }
             });
             es.addEventListener('tool_call', (event) => {
@@ -566,7 +583,7 @@
     }
     async function loadThread() {
         // 工作台回跳带 ?thread= 时优先该会话；无效/非本人（transcript 请求
-        // 失败）回退最近 Thread，不空白、不伪造。
+        // 失败）回退新会话，不空白、不伪造。
         await loadThreads();
         let requested = null;
         try { requested = new URLSearchParams(window.location.search).get('thread'); } catch (_) { requested = null; }
@@ -579,13 +596,10 @@
                 return;
             } catch (_) { requested = null; }
         }
-        const first = threads.items[0];
-        const id = first ? (first.thread_id || first.id) : null;
-        if (!id) return;
-        state.threadId = id; threads.activeId = id;
-        renderThreads();
-        await renderTranscript(id);
-        syncOpenFull();
+        // 无指定会话：按产品约定默认开新会话（2026-10-19 用户拍板）。
+        // 旧对话不再自动恢复，需要时从左侧历史栏打开；历史列表已在
+        // loadThreads() 中渲染，startNewThread 不会清空它。
+        startNewThread(false);
     }
     async function send(text) {
         if (!state.threadId) {
@@ -716,9 +730,12 @@
         // profile.js 在 tab 完成可见切换后派发事件；下一帧再读尺寸，确保
         // display:none 期间无法测量的输入框能在可见后归位。
         document.addEventListener('profile:sectionchange', event => {
-            if (event.detail?.sectionId === 'planning') {
-                requestAnimationFrame(autosizeInput);
-            }
+            if (event.detail?.sectionId !== 'planning') return;
+            requestAnimationFrame(autosizeInput);
+            // 用户点击左侧菜单进入：按产品约定开一个新会话（在途生成由
+            // startNewThread 自带的 guard 挡下）；页面初始化与 hash 变更
+            // 不重置——初始会话由 loadThread 决定（可能是 ?thread= 回跳）。
+            if (event.detail?.source === 'menu') startNewThread();
         });
     });
 }());

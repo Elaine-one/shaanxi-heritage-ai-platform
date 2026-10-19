@@ -1,0 +1,176 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+
+// 运行真实页面类；DOM、网络和计时器隔离，不启动服务或更改业务数据。
+function setup(kind) {
+    const modal = { style: { display: 'none' }, classList: { add() {}, remove() {} } };
+    const timers = new Map();
+    const cards = [];
+    const alerts = [];
+    const calls = [];
+    let timerId = 0;
+    const context = {
+        module: { exports: {} },
+        console: { error() {} },
+        window: { alert: message => alerts.push(message) },
+        document: {
+            body: { style: { overflow: 'auto' } },
+            addEventListener() {},
+            getElementById: () => modal,
+            querySelectorAll: selector => cards.filter(card => selector.includes(`.${card.variant}-card[data-id="${card.id}"]`)),
+            createElement: () => ({ style: {}, dataset: {}, addEventListener() {} }),
+        },
+        setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
+        clearTimeout: id => timers.delete(id),
+        fetch: (...args) => { calls.push(args); return context.respond(...args); },
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../js/pages', `${kind}.js`), 'utf8'), context);
+    const Page = context.module.exports;
+    Page.prototype.init = function () {};
+    const page = new Page();
+    const displayed = [];
+    page.populateModal = item => displayed.push(item);
+    const show = item => page[kind === 'news' ? 'showNewsDetail' : 'showPolicyDetail'](item);
+    const addCard = (id, variant = kind) => {
+        const counter = { innerHTML: '' };
+        const card = { id, variant, counter, querySelector: () => counter };
+        cards.push(card);
+        return counter;
+    };
+    const runTimers = () => {
+        const pending = [...timers.values()];
+        timers.clear();
+        pending.forEach(callback => callback());
+    };
+    return { page, show, context, modal, displayed, alerts, calls, addCard, runTimers };
+}
+
+const response = (id, count) => ({
+    ok: true,
+    headers: { get: () => 'application/json; charset=utf-8' },
+    json: async () => ({ id, view_count: count, title: '测试标题' }),
+});
+function deferred() {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+}
+
+for (const kind of ['news', 'policy']) {
+    test(`${kind}: pending double-click issues one uncached request`, async () => {
+        const env = setup(kind);
+        const pending = deferred();
+        env.context.respond = () => pending.promise;
+        const item = { id: 1, view_count: 0 };
+        const opening = env.show(item);
+        await env.show(item);
+        assert.equal(env.calls.length, 1);
+        assert.equal(env.calls[0][1].cache, 'no-store');
+        pending.resolve(response(1, 1));
+        await opening;
+        assert.equal(env.displayed[0].view_count, 1);
+        assert.equal(item.view_count, 1);
+        await env.show(item);
+        assert.equal(env.calls.length, 1, 'already open detail does not increment again');
+        env.page.closeModal();
+        env.context.respond = () => response(1, 2);
+        await env.show(item);
+        assert.equal(env.calls.length, 2, 'explicit reopening is a new view');
+        env.runTimers();
+        assert.equal(env.modal.style.display, 'block', 'old close timer cannot hide new opening');
+    });
+
+    test(`${kind}: closing a pending detail never reopens it`, async () => {
+        const env = setup(kind);
+        const pending = deferred();
+        const card = env.addCard(1);
+        env.context.respond = () => pending.promise;
+        const opening = env.show({ id: 1, view_count: 0 });
+        env.page.closeModal();
+        pending.resolve(response(1, 4));
+        await opening;
+        env.runTimers();
+        assert.equal(env.modal.style.display, 'none');
+        assert.equal(env.displayed.length, 0);
+        assert.match(card.innerHTML, /4$/);
+        assert.equal(env.alerts.length, 0);
+    });
+
+    test(`${kind}: older response cannot overwrite newer selected detail`, async () => {
+        const env = setup(kind);
+        const first = deferred();
+        const second = deferred();
+        env.context.respond = url => url.endsWith('/1/') ? first.promise : second.promise;
+        const oldOpening = env.show({ id: 1, view_count: 0 });
+        const newOpening = env.show({ id: 2, view_count: 0 });
+        second.resolve(response(2, 7));
+        await newOpening;
+        first.resolve(response(1, 3));
+        await oldOpening;
+        assert.equal(env.displayed.length, 1);
+        assert.equal(env.displayed[0].id, 2);
+        assert.equal(env.page.viewCounts.get(1), 3);
+        assert.equal(env.page.viewCounts.get(2), 7);
+    });
+
+    test(`${kind}: all matching counters update and late list rendering keeps latest count`, async () => {
+        const env = setup(kind);
+        const regular = env.addCard(1);
+        const other = env.addCard(2);
+        const featured = kind === 'news' ? env.addCard(1, 'featured') : null;
+        if (kind === 'news') {
+            env.page.heroData = [{ id: 1, view_count: 0 }];
+            env.page.featuredData = [{ id: 1, view_count: 0 }];
+        }
+        env.context.respond = () => response(1, 9);
+        await env.show({ id: 1, view_count: 0 });
+        assert.match(regular.innerHTML, /9$/);
+        assert.equal(other.innerHTML, '');
+        if (featured) {
+            assert.match(featured.innerHTML, /9$/);
+            assert.equal(env.page.heroData[0].view_count, 9);
+            assert.equal(env.page.featuredData[0].view_count, 9);
+        }
+        const stale = { id: 1, view_count: 0, title: '旧列表', publish_date: '2026-01-01' };
+        const card = env.page[kind === 'news' ? 'createNewsCard' : 'createPolicyCard'](stale, 0);
+        assert.equal(stale.view_count, 9);
+        assert.match(card.innerHTML, /data-view-count><i class="fas fa-eye"><\/i> 9/);
+        assert.equal(env.calls.length, 1, 'rendering does not fetch counted details');
+    });
+
+    test(`${kind}: opening without a list card still updates source object`, async () => {
+        const env = setup(kind);
+        const item = { id: 1, view_count: 0 };
+        env.context.respond = () => response(1, 8);
+        await env.show(item);
+        assert.equal(item.view_count, 8);
+        assert.equal(env.displayed[0].view_count, 8);
+    });
+
+    for (const failure of ['http', 'html', 'network', 'wrong-id', 'bad-count']) {
+        test(`${kind}: ${failure} failure reports error without stale fallback, and permits retry`, async () => {
+            const env = setup(kind);
+            env.context.respond = () => {
+                if (failure === 'http') return { ok: false };
+                if (failure === 'html') return { ok: true, headers: { get: () => 'text/html' } };
+                if (failure === 'network') throw new Error('offline');
+                if (failure === 'wrong-id') return response(2, 3);
+                return response(1, 'invalid');
+            };
+            const item = { id: 1, view_count: 2 };
+            await env.show(item);
+            assert.equal(env.alerts.length, 1);
+            assert.equal(env.displayed.length, 0);
+            assert.equal(item.view_count, 2);
+            assert.equal(env.modal.style.display, 'none');
+            env.context.respond = () => response(1, 3);
+            await env.show(item);
+            assert.equal(env.displayed.length, 1);
+            assert.equal(env.calls.length, 2);
+        });
+    }
+}
