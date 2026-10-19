@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import weakref
 from typing import Sequence
 
 import httpx
@@ -47,6 +49,36 @@ _DRIVING_PATH = "/direction/driving"
 _TRANSIT_PATH = "/direction/transit/integrated"
 
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+
+# 个人开发者 key 的 QPS 很低（实测 CUQPS_HAS_EXCEEDED_THE_LIMIT / 10021）：
+# 同一进程内对高德请求做最小间隔节流，避免模型一批并行调用瞬间打满配额。
+_MIN_REQUEST_INTERVAL_SECONDS = 0.35
+# QPS 类错误：短暂退避后重试一次通常即可恢复；日配额用尽（10003）重试无意义。
+_RATE_LIMIT_INFOCODES = frozenset({"10019", "10020", "10021"})
+_DAILY_QUOTA_INFOCODES = frozenset({"10003"})
+_RATE_LIMIT_BACKOFF_SECONDS = 1.0
+
+# 按键节流（geocoding/route/transit 共用同一个 key）。按事件循环保存，
+# 避免模块级 asyncio.Lock 绑定到已关闭的 loop（测试大量使用 asyncio.run）。
+_throttle_states: "weakref.WeakKeyDictionary[object, dict]" = weakref.WeakKeyDictionary()
+
+
+def _throttle_state() -> dict:
+    loop = asyncio.get_running_loop()
+    state = _throttle_states.get(loop)
+    if state is None:
+        state = {"lock": asyncio.Lock(), "last": 0.0}
+        _throttle_states[loop] = state
+    return state
+
+
+def _unavailable_from_payload(payload: object, capability: str):
+    """业务错误 → 能力错误；日配额耗尽标记为不可重试（避免模型螺旋）。"""
+    infocode = str(payload.get("infocode") or "") if isinstance(payload, dict) else ""
+    return provider_unavailable_error(
+        retryable=infocode not in _DAILY_QUOTA_INFOCODES,
+        details={"capability": capability},
+    )
 
 
 def _capability(state: CapabilityState, provider: str, detail: str = ""):
@@ -94,11 +126,21 @@ class _AmapRestBase:
         client = await self._ensure_client()
         request_params = dict(params)
         request_params["key"] = self._api_key
-        for attempt in range(2):  # 有界重试 1 次（网络级/5xx/429）
+        state = _throttle_state()
+        # 有界重试：网络级/5xx/429 一次，QPS 业务限流再退避一次。
+        for attempt in range(3):
             try:
-                response = await client.get(
-                    f"{self._base_url}{path}", params=request_params,
-                )
+                async with state["lock"]:
+                    wait = _MIN_REQUEST_INTERVAL_SECONDS - (
+                        time.monotonic() - state["last"])
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    try:
+                        response = await client.get(
+                            f"{self._base_url}{path}", params=request_params,
+                        )
+                    finally:
+                        state["last"] = time.monotonic()
             except asyncio.CancelledError:
                 raise
             except httpx.HTTPError as exc:
@@ -122,10 +164,22 @@ class _AmapRestBase:
                     details={"capability": capability},
                 )
             try:
-                return response.json()
+                payload = response.json()
             except ValueError:
                 _LOG.warning("amap %s 响应非 JSON（第 %d 次）", capability, attempt + 1)
                 continue
+            # 高德 QPS 类限流以 HTTP 200 + status=0 返回：退避后重试一次。
+            if (isinstance(payload, dict)
+                    and payload.get("status") != "1"
+                    and str(payload.get("infocode") or "") in _RATE_LIMIT_INFOCODES
+                    and attempt < 2):
+                _LOG.warning(
+                    "amap %s QPS 限流（infocode=%s），退避后重试",
+                    capability, payload.get("infocode"),
+                )
+                await asyncio.sleep(_RATE_LIMIT_BACKOFF_SECONDS)
+                continue
+            return payload
         _LOG.warning("amap %s 重试后仍失败", capability)
         raise provider_unavailable_error(details={"capability": capability})
 
@@ -188,7 +242,7 @@ class AmapGeocodingAdapter(_AmapRestBase):
                         "未找到匹配地点",
                     ),
                 )
-            raise provider_unavailable_error(details={"capability": "geocoding"})
+            raise _unavailable_from_payload(payload, "geocoding")
         geocodes = payload.get("geocodes")
         if not isinstance(geocodes, list) or not geocodes:
             return LocationResolution(
@@ -322,7 +376,7 @@ class AmapRouteAdapter(_AmapRestBase):
             "destination": self._coord(destination, capability="route"),
         }, capability="route")
         if not isinstance(payload, dict) or payload.get("status") != "1":
-            raise provider_unavailable_error(details={"capability": "route"})
+            raise _unavailable_from_payload(payload, "route")
         route = payload.get("route")
         paths = route.get("paths") if isinstance(route, dict) else None
         if not isinstance(paths, list) or not paths:
@@ -343,7 +397,7 @@ class AmapRouteAdapter(_AmapRestBase):
             "cityd": destination.admin_region or "陕西省",
         }, capability="route")
         if not isinstance(payload, dict) or payload.get("status") != "1":
-            raise provider_unavailable_error(details={"capability": "route"})
+            raise _unavailable_from_payload(payload, "route")
         route = payload.get("route")
         transits = route.get("transits") if isinstance(route, dict) else None
         if not isinstance(transits, list) or not transits:

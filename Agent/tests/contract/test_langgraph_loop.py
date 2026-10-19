@@ -691,3 +691,113 @@ class TestSegmentBudget:
         second_kinds = [e.get("kind") for e in (requests[1].model_history or ())]
         assert second_kinds[-1] == "system_note"
 
+
+
+class TestToolFailureNudge:
+    """P6 工具失败止损（2026-10-19）：同一工具连续失败 3 次才提示换方式。
+
+    真机事故：高德 QPS 被打满后模型并行重试 6 次，整轮拖到 92 秒被
+    provider 拒绝。工具本身允许多次调用（路线按段查），所以不硬禁，
+    只在连续失败达到阈值时注入一次系统提示，成功一次即清零。
+    """
+
+    def test_three_consecutive_failures_nudge_model_once(self):
+        seen: list[str] = []
+
+        def observe(request):
+            for entry in request.model_history or ():
+                if isinstance(entry, dict):
+                    content = str(entry.get("content") or "")
+                    if "已连续失败" in content:
+                        seen.append(content)
+
+        async def _fail(**kwargs):
+            raise RuntimeError("upstream down")
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[
+                tool_call(f"c{i}", "flaky") for i in range(3)
+            ], token_usage=1),
+            ModelResponse(content="改用已有信息继续。", done=True),
+        ], on_step=observe)
+        loop, _store = _make_loop(model, [make_tool("flaky", _fail)])
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x"))
+        assert result.status is RunStatus.COMPLETED
+        assert len(seen) == 1, seen
+        assert "flaky" in seen[0] and "3 次" in seen[0]
+
+    def test_success_resets_streak_without_nudge(self):
+        seen: list[str] = []
+        attempts = {"n": 0}
+
+        def observe(request):
+            for entry in request.model_history or ():
+                if isinstance(entry, dict) and "已连续失败" in str(entry.get("content") or ""):
+                    seen.append(str(entry["content"]))
+
+        async def _flaky(**kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 3:
+                return {"ok": True}
+            raise RuntimeError("boom")
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("c1", "flaky")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("c2", "flaky")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("c3", "flaky")], token_usage=1),
+            ModelResponse(content="完成", done=True),
+        ], on_step=observe)
+        loop, _store = _make_loop(model, [make_tool("flaky", _flaky)])
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x"))
+        assert result.status is RunStatus.COMPLETED
+        assert seen == []
+
+
+class TestPlanningTokenBudget:
+    """分档预算（2026-10-19）：普通对话段用低预算，规划/攻略工具出现后
+    切换到 planning_token_budget。
+
+    数据依据（checkpoint total_tokens）：普通问答 0.7 万～5 万；攻略生成
+    36 万～38 万；长规划 13 万～17 万。一刀切 40 万会让普通对话的上限
+    失去约束，一刀切 12 万会把攻略生成砍断。"""
+
+    def _limits(self, base, planning):
+        return for_testing().model_copy(update={
+            "model_token_budget": base,
+            "planning_token_budget": planning,
+        })
+
+    @staticmethod
+    async def _report(**kwargs):
+        return {"stage": "report_preview", "report_ready": True}
+
+    def test_planning_tool_switches_budget_mid_run(self):
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("c1", "prepare_travel_report")],
+                          token_usage=120),
+            ModelResponse(content="攻略已生成。", done=True, token_usage=100),
+        ])
+        loop, _store = _make_loop(
+            model, [make_tool("prepare_travel_report", self._report)],
+            limits=self._limits(100, 300))
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x"))
+        assert result.status is RunStatus.COMPLETED
+        assert "攻略已生成" in result.content
+        assert "本轮处理额度已用完" not in result.content
+
+    def test_same_run_without_planning_budget_stops_at_base(self):
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("c1", "prepare_travel_report")],
+                          token_usage=120),
+            ModelResponse(content="攻略已生成。", done=True, token_usage=100),
+        ])
+        loop, _store = _make_loop(
+            model, [make_tool("prepare_travel_report", self._report)],
+            limits=self._limits(100, None))
+        result = asyncio.run(
+            loop.run(run_id="r1", thread_id="t1", user_input="x"))
+        assert result.status is RunStatus.COMPLETED
+        assert "本轮处理额度已用完" in result.content

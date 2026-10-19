@@ -79,6 +79,12 @@ __all__ = ["LoopGraphState", "LoopRuntimeContext"]
 # 之外的运行时硬收口）。跨挂起/恢复随 checkpoint 延续。
 _MAX_INTERACTIONS_PER_RUN = 8
 
+# 同一工具连续失败达到该次数 → 向模型注入一次「换工具/换方式」提示。
+# 不硬禁：路线查询等工具本就需要多次调用，成功一次即清零；这里只打断
+# 「并行失败 → 立即重试 → 继续限流」的螺旋（真机 2026-10-19：高德 QPS
+# 被打满，6 次路线查询失败后模型仍重试，整轮拖到 92 秒后被 provider 拒绝）。
+_TOOL_FAILURE_NUDGE_THRESHOLD = 3
+
 
 class LoopGraphState(TypedDict, total=False):
     """图状态（checkpoint 持久化对象；仅 JSON 兼容值）。
@@ -127,6 +133,14 @@ class LoopGraphState(TypedDict, total=False):
     # 分段预算（2026-10-18）：当前段的 token 基线——ask_user 恢复时重置为
     # 当时累计值；缺省 0 = 尚未分段（首段从零起算）。
     segment_token_base: int
+    # 工具失败止损（2026-10-19）：同一工具连续失败计数（成功清零）；
+    # 连续 3 次向模型注入一次系统提示，提示换工具/换查法/如实说明。
+    tool_failure_streaks: dict[str, int]
+    tool_failure_nudged: list[str]
+    # 规划模式（2026-10-19）：本 Run 出现过规划/攻略工具调用后置 True，
+    # 段预算切换到 planning_token_budget（普通问答不被长任务额度惯坏，
+    # 长任务也不被问答额度砍断）；随 checkpoint 跨挂起延续。
+    planning_mode: bool
     pending_tool_content: str
     pending_interaction_content: str
 
@@ -402,6 +416,9 @@ def build_loop_graph(
         segment_used = max(
             0, total_tokens - int(state.get("segment_token_base", 0)))
         token_budget = rt.limits.model_token_budget
+        if state.get("planning_mode"):
+            token_budget = int(
+                rt.limits.planning_token_budget or token_budget)
         if segment_used > token_budget:
             note = ("（系统：本轮处理额度已用完，处理到此为止；你最后一条"
                     "输入未生效。已记录的条件不会丢——回复「继续」即可接着"
@@ -417,6 +434,22 @@ def build_loop_graph(
             budget_nudge = system_note_entry(
                 "处理预算将尽：不要再发起新的工具调用或扩展内容；用最短的"
                 "话收尾——确认已记录的条件，并告知用户可直接继续对话。")
+        # 工具失败止损：同一工具连续失败 3 次 → 每工具每 Run 注入一次提示。
+        # 不硬禁工具本身（路线查询按行程段数本就要多次调用），只要求换方式，
+        # 打断「并行失败 → 立即重试 → 继续限流」的螺旋。
+        failure_streaks = dict(state.get("tool_failure_streaks") or {})
+        failure_nudged = set(state.get("tool_failure_nudged") or [])
+        failure_notes: list[dict[str, Any]] = []
+        for tool_name, streak in failure_streaks.items():
+            count = int(streak)
+            if count < _TOOL_FAILURE_NUDGE_THRESHOLD or tool_name in failure_nudged:
+                continue
+            failure_notes.append(system_note_entry(
+                f"工具 {tool_name} 已连续失败 {count} 次，可能是服务限流或暂时不可用。"
+                "不要继续并行或立即重试它：改用其他工具、换一种查法，或基于已有"
+                "信息继续；如果它决定结论，如实告诉用户该项暂时查不到。"))
+            failure_nudged.add(tool_name)
+        request_notes = ([budget_nudge] if budget_nudge else []) + failure_notes
 
         request = ModelRequest(
             thread_id=thread_id,
@@ -438,8 +471,7 @@ def build_loop_graph(
                 if isinstance(item, Mapping)
             ),
             model_history=(
-                tuple(list(state.get("model_history") or [])
-                      + ([budget_nudge] if budget_nudge else []))
+                tuple(list(state.get("model_history") or []) + request_notes)
                 if "model_history" in state else None
             ),
             pending_tool_results=[
@@ -471,6 +503,7 @@ def build_loop_graph(
             "model_steps": model_steps,
             "total_tokens": total_tokens,
             "content_parts": content_parts,
+            "tool_failure_nudged": sorted(failure_nudged),
         }
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
@@ -660,6 +693,14 @@ def build_loop_graph(
         for result in rejected:
             by_id[result.tool_call_id] = result
         results = [by_id[c.tool_call_id] for c in calls]
+        # 连续失败计数：一次失败 +1，成功清零（同一批并行失败会累加）。
+        streaks = dict(state.get("tool_failure_streaks") or {})
+        for result in results:
+            if result.ok:
+                streaks[result.name] = 0
+            else:
+                streaks[result.name] = int(streaks.get(result.name, 0)) + 1
+        streaks = {name: count for name, count in streaks.items() if count > 0}
         for result in results:
             result_payload = {
                 "tool_call_id": result.tool_call_id,
@@ -708,11 +749,15 @@ def build_loop_graph(
             )
         # Only an actual permitted planning/report tool call raises this Run's
         # ceiling. Existing drafts or unrelated weather tools do not classify
-        # the Run as planning work.
+        # the Run as planning work. 名称与 tools/ 注册表一致（update_draft 与
+        # refresh_working_itinerary 是现有实名；edit_working_draft 保留兼容
+        # 旧 checkpoint/旧技能文本）。
         planning_tool_names = {
-            "start_planning", "edit_working_draft", "prepare_travel_report",
+            "start_planning", "update_draft", "edit_working_draft",
+            "refresh_working_itinerary", "prepare_travel_report",
         }
         planning_task = any(call.name in planning_tool_names for call in scheduled)
+        planning_mode = bool(state.get("planning_mode")) or planning_task
         tool_round_limit = int(state.get("tool_round_limit", rt.limits.max_tool_rounds))
         model_step_limit = int(state.get("model_step_limit", rt.limits.max_model_steps))
         if planning_task:
@@ -727,6 +772,8 @@ def build_loop_graph(
             "model_history": _jsonable(history),
             "pending_calls": [],
             "tool_rounds": int(state.get("tool_rounds", 0)) + 1,
+            "tool_failure_streaks": streaks,
+            "planning_mode": planning_mode,
             "tool_round_limit": tool_round_limit,
             "model_step_limit": model_step_limit,
         }
@@ -816,6 +863,9 @@ def initial_state(
         "pending_tool_results": [],
         "prior_tool_calls": [],
         "pending_calls": [],
+        "tool_failure_streaks": {},
+        "tool_failure_nudged": [],
+        "planning_mode": False,
         "content_parts": [],
         "model_steps": 0,
         "model_step_limit": max_model_steps,

@@ -148,17 +148,36 @@ class TestSkillAuthoring:
             assert (SKILLS_ROOT / meta.name / "SKILL.md").is_file()
 
     def test_surfacing_skills_document_controlled_blocks(self):
-        """P4：受控块语法必须写进技能——模型产出的唯一入口是技能指引。
+        """P4/P6：受控块语法必须写进技能——模型产出的唯一入口是技能指引。
 
-        ``timeline / compare / steps`` 由前端渲染成组件（lib/assistant-markdown.js），
+        ``timeline / compare / steps / flow / choice`` 由前端渲染成组件
+        （``lib/assistant-markdown.js`` 的 ``BLOCK_DEFINITIONS`` 注册表）。
         技能里不写清楚格式，模型无从输出；写错格式会回落普通文本（不吞内容）。
+        新增块时必须同步两处：注册表 + 对用户可见的技能。
         """
+        expected = {
+            "heritage-knowledge": ("```timeline", "```compare", "```steps", "```flow"),
+            "travel-planning": (
+                "```timeline", "```compare", "```steps", "```flow", "```choice"),
+        }
         loader = FileSystemSkillLoader()
-        for name in ("heritage-knowledge", "travel-planning"):
+        for name, phrases in expected.items():
             skill = loader.load(name)
             assert skill is not None, name
-            for phrase in ("```timeline", "```compare", "```steps"):
+            for phrase in phrases:
                 assert phrase in skill.body, f"{name} 未写明受控块语法：{phrase}"
+        # 代码块 chrome（语言标签/高亮）依赖围栏标注语言。
+        planning = loader.load("travel-planning")
+        assert "```bash" in planning.body, "规划技能未引导标注代码语言"
+        # P6：引导用户操作的关键动作使用 ==动作== 重点标记。
+        assert "==" in planning.body, "规划技能未写明 ==动作== 重点标记"
+        assert "==" in loader.load("heritage-knowledge").body, (
+            "知识技能未写明 ==关键内容== 重点标记")
+        # 2026-10-19 真机：模型因演出场次未核实而连续两轮跳过制作。
+        report = loader.load("export-preview")
+        assert "直接调用 `prepare_travel_report`" in report.body, (
+            "报告技能未要求用户明确要求时直接制作")
+        assert "不得因为" in report.body, "报告技能缺少'信息未核实不跳过'纪律"
 
 
 class TestSkillLoading:
@@ -403,7 +422,7 @@ class TestCorePromptSplit:
         )
 
     def test_core_pins_answer_structure_rules(self):
-        """P4：常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
+        """P4/P6：常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
 
         真机缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
         以字面显示；并把"我先读取……接口超时了我重试一次"这类过程叙述写进
@@ -412,8 +431,11 @@ class TestCorePromptSplit:
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
-        for phrase in ("独立成行", "不要写进正文", "受控块"):
-            assert phrase in core, f"P4 结构纪律缺失：{phrase}"
+        for phrase in ("独立成行", "不要写进正文", "受控块",
+                       "流程图", "选择卡", "代码围栏",
+                       "导语", "==动作==", "技能",
+                       "不得因为演出场次"):
+            assert phrase in core, f"结构纪律缺失：{phrase}"
 
     def test_core_carries_no_workflow_sop(self):
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction

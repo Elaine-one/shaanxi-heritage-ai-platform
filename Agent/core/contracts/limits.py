@@ -36,6 +36,7 @@ RUNTIME_LIMIT_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_RUN_MAX_PLANNING_TOOL_ROUNDS": "max_planning_tool_rounds",
     "AGENT_RUN_WALL_CLOCK_SECONDS": "wall_clock_deadline_seconds",
     "AGENT_RUN_TOKEN_BUDGET": "model_token_budget",
+    "AGENT_RUN_PLANNING_TOKEN_BUDGET": "planning_token_budget",
     "AGENT_RUN_TOOL_TIMEOUT_SECONDS": "tool_timeout_seconds",
     "AGENT_RUN_TOOL_RETRY_LIMIT": "tool_retry_limit",
     "AGENT_RUN_TOOL_RETRY_BACKOFF_SECONDS": "tool_retry_backoff_seconds",
@@ -58,6 +59,13 @@ class RuntimeLimitsConfig(BaseModel):
     时填一个足够大的正整数（长行程规划实测会超过 26 万），不要填 0。
     "0 = 不限制"曾出现在本文件与模板注释里，**从未实现**，已撤销。
 
+    ``planning_token_budget`` 是本类唯一的**可选**字段：普通对话段用
+    ``model_token_budget``；一旦该 Run 出现规划/攻略工具调用
+    （start_planning / update_draft / refresh_working_itinerary /
+    prepare_travel_report），本段改用更高预算，避免普通问答被长任务的
+    高额度"惯坏"，也避免长任务被问答额度砍断。缺省 ``None`` = 沿用
+    ``model_token_budget``（向后兼容既有部署）。
+
     ``max_planning_tool_rounds`` 曾带 ``default=30``，与本类的必填声明相悖：
     环境漏配时不会失败，而是静默按 30 运行，等于给规划 Run 留了一个隐式
     上限。该默认值已删除（缺键即失败），规划轮数与其他限制同权。
@@ -77,6 +85,12 @@ class RuntimeLimitsConfig(BaseModel):
         gt=0,
         description="单段（ask_user 恢复之间）模型 token 预算，必须为正数"
         "（0 会让 Run 首步即失败）",
+    )
+    planning_token_budget: int | None = Field(
+        default=None,
+        gt=0,
+        description="出现规划/攻略工具调用后的单段 token 预算；None=沿用 "
+        "model_token_budget",
     )
     tool_timeout_seconds: int = Field(gt=0, description="单工具执行超时")
     tool_retry_limit: int = Field(gt=0, description="单工具最大重试次数")
@@ -138,6 +152,9 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
         raise ValueError("loop 上限必须为正数（不存在无限制默认值）")
     if config.tool_timeout_seconds <= 0 or config.tool_retry_limit <= 0:
         raise ValueError("tool timeout/retry 上限必须为正数")
+    if (config.planning_token_budget is not None
+            and config.planning_token_budget <= 0):
+        raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
 
 
 def for_testing() -> RuntimeLimitsConfig:

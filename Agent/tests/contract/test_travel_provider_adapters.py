@@ -385,7 +385,7 @@ class TestAmapGeocodingAdapter:
 
         with pytest.raises(HarnessRuntimeError, match="旅行规划能力暂不可用"):
             asyncio.run(run())
-        assert calls["n"] == 2  # 有界重试 1 次
+        assert calls["n"] == 3  # 有界：网络级 1 次 + QPS 退避 1 次
 
     def test_status_not_ok_raises_unavailable(self):
         async def run():
@@ -655,6 +655,60 @@ class TestAmapRouteAdapter:
         with pytest.raises(HarnessRuntimeError):
             asyncio.run(run())
 
+    def test_qps_limit_backs_off_then_succeeds(self, monkeypatch):
+        """高德 QPS 限流以 HTTP 200 + status=0 返回：退避一次后应恢复。"""
+        from Agent.infrastructure.travel import amap_adapter as module
+        monkeypatch.setattr(module, "_MIN_REQUEST_INTERVAL_SECONDS", 0.0)
+        monkeypatch.setattr(module, "_RATE_LIMIT_BACKOFF_SECONDS", 0.01)
+        calls = {"n": 0}
+
+        def handler(request):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(200, json={
+                    "status": "0",
+                    "info": "CUQPS_HAS_EXCEEDED_THE_LIMIT",
+                    "infocode": "10021",
+                })
+            return httpx.Response(200, json=self._driving_payload(15000, 1800))
+
+        async def run():
+            adapter = self._adapter(handler)
+            try:
+                return await adapter.get_route(
+                    _XIAN, [_BAOJI], transport_mode="self_driving")
+            finally:
+                await adapter.aclose()
+
+        summary = asyncio.run(run())
+        assert summary.distance_km == pytest.approx(15.0)
+        assert calls["n"] == 2
+
+    def test_daily_quota_is_not_retryable(self, monkeypatch):
+        """日配额用尽（10003）：不重试，且 retryable=False 阻止模型螺旋。"""
+        from Agent.infrastructure.travel import amap_adapter as module
+        monkeypatch.setattr(module, "_MIN_REQUEST_INTERVAL_SECONDS", 0.0)
+        calls = {"n": 0}
+
+        def handler(request):
+            calls["n"] += 1
+            return httpx.Response(200, json={
+                "status": "0", "info": "DAILY_QUERY_OVER_LIMIT", "infocode": "10003",
+            })
+
+        async def run():
+            adapter = self._adapter(handler)
+            try:
+                await adapter.get_route(
+                    _XIAN, [_BAOJI], transport_mode="self_driving")
+            finally:
+                await adapter.aclose()
+
+        with pytest.raises(HarnessRuntimeError) as excinfo:
+            asyncio.run(run())
+        assert excinfo.value.error.retryable is False
+        assert calls["n"] == 1
+
 
 # ── 交通可达性 adapter（B07-C15；TransitProvider 生产实现） ──────────────
 
@@ -797,7 +851,7 @@ class TestAmapTransitAdapter:
 
         with pytest.raises(HarnessRuntimeError):
             self._run_options(handler)
-        assert calls["n"] == 2  # 有界重试 1 次，不轰炸上游
+        assert calls["n"] == 3  # 有界：网络级 1 次 + QPS 退避 1 次，不轰炸上游
 
     def test_timeout_error_raises_unavailable(self):
         def handler(request):

@@ -83,7 +83,15 @@ class ModelItineraryNarrator:
             return None
         narration = self._parse(raw, itinerary, profile_index)
         if narration is None:
-            _LOG.warning("行程叙述输出不可用（非 JSON 或校验未通过），回退确定性呈现")
+            # 失败诊断只记形态（长度/是否闭合），不记正文：真机 2026-10-19
+            # 的根因是 LLM_MAX_TOKENS=4096 截断长 JSON，日志里却只能看到
+            #「非 JSON 或校验未通过」，无法区分截断与格式错误。
+            text = raw if isinstance(raw, str) else ""
+            _LOG.warning(
+                "行程叙述输出不可用（非 JSON 或校验未通过），回退确定性呈现："
+                "type=%s len=%d closed=%s",
+                type(raw).__name__, len(text), text.rstrip().endswith("}"),
+            )
             return None
         return narration
 
