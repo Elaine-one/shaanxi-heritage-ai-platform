@@ -375,6 +375,24 @@ def test_browser_planning_full_journey(e2e_env):
         try:
             card.wait_for(state="visible", timeout=15000)
         except Exception:
+            try:
+                comps = e2e_env["comps"]
+                _at = page.evaluate("() => window.__c71Debug ? window.__c71Debug.activeThreadId() : null")
+                with comps.pool.transaction() as cur:
+                    cur.execute("SELECT run_id,status,error_code,LEFT(error_message,100) FROM runs ORDER BY created_at DESC LIMIT 3")
+                    print("[E2E-DIAG] runs:", cur.fetchall())
+                    cur.execute("SELECT plan_id, working_revision_id, candidate_revision_id, committed_revision_id FROM plans LIMIT 3")
+                    print("[E2E-DIAG] plans:", cur.fetchall())
+                    if _at:
+                        cur.execute("SELECT type, LEFT(payload,160) FROM runtime_events WHERE thread_id=%s ORDER BY event_id DESC LIMIT 6", (_at,))
+                        print("[E2E-DIAG] last-events:", cur.fetchall())
+                    cur.execute("SELECT type, payload FROM runtime_events WHERE payload LIKE '%%update-1%%' ORDER BY event_id")
+                    for tp, pl in cur.fetchall():
+                        print("[E2E-DIAG] upd:", tp, pl[:500])
+                    cur.execute("SELECT COUNT(*) FROM plan_revisions")
+                    print("[E2E-DIAG] plan_revisions:", cur.fetchone()[0])
+            except Exception as exc:
+                print("[E2E-DIAG] db read failed:", type(exc).__name__, exc)
             print("[E2E-DIAG] card state:", page.evaluate(
                 "() => { const el = document.getElementById('c71-report-card');"
                 " return {hidden: el.hidden, html: el.innerHTML.slice(0, 120),"
@@ -1540,8 +1558,9 @@ def test_workbench_waiting_during_loss_restores_original_interaction(e2e_env):
             page,
             lambda s: "哪个城市" in s["question"]
             and s["executionState"] == "waiting_for_user"
-            and s["sendMode"] == "stop" and s["activeRunId"],
-            "断流后必须按服务端挂起状态恢复原交互，并保留原 Run 的停止入口")
+            and s["sendMode"] == "send" and s["activeRunId"],
+            "断流后必须按服务端挂起状态恢复原交互；自由文本等待的发送键是"
+            "「发送」（停止入口在交互卡的「结束这次对话」），并保留原 Run")
         page.fill("#message-input", "回答前先留一句草稿")
         start = len(api_calls)
         page.locator(".agent-question-option").nth(0).click()

@@ -25,16 +25,20 @@ redis>=5.0.0
 # -----------------------------------------------------------------------------
 # AI & LangChain / LangGraph
 # -----------------------------------------------------------------------------
-langchain>=1.2.0
-langchain-core>=1.2.0
+langchain==1.4.3
+langchain-core==1.6.7
 langchain-openai>=1.1.0
 langchain-community>=0.1.0
-langgraph>=1.0.0
-langgraph-checkpoint>=4.0.0
-langgraph-prebuilt>=1.0.0
-langgraph-sdk>=0.3.0
+langchain-protocol>=0.0.20
+langgraph==1.2.14
+langgraph-checkpoint==4.2.0
+langgraph-checkpoint-sqlite>=3.1.1
+langgraph-prebuilt==1.1.0
+langgraph-sdk>=0.4.10
 langsmith>=0.7.0
 dashscope>=1.14.0
+
+# 精确锁定见 Agent/requirements-lock.txt（P0-0 产出；可复现安装以锁文件为准）
 
 # -----------------------------------------------------------------------------
 # OpenAI SDK

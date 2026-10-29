@@ -30,6 +30,7 @@ from uuid import uuid4
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import NodeCancelledError
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 
@@ -338,6 +339,30 @@ class ControlledLoop:
             # Context preparation is its own transaction: its summary and cost
             # must reach durable storage before the next main model can start.
             final = await self._graph.ainvoke(graph_input, config, durability="sync")
+        except NodeCancelledError:
+            # langgraph 1.2 起：节点内 asyncio.CancelledError 被包装为
+            # NodeCancelledError（Exception 子类，1.0 时代裸 CancelledError
+            # 直穿到 harness 的 cooperative-cancel 分支）。语义不变：执行被
+            # 取消 → CANCELLED 终态（含外部 task.cancel 与协作取消）。
+            self._projector.emit(
+                run_id=run_id, thread_id=thread_id, type=EventType.ERROR,
+                payload={"code": ErrorCode.RUN_CANCELLED.value, "message": "Run 已被取消"},
+            )
+            state = await self._safe_state(config)
+            aux_tokens, aux_steps = runtime.auxiliary.drain() if runtime.auxiliary else (0, 0)
+            main_tokens, main_steps = runtime.pending_model_usage.drain() if runtime.pending_model_usage else (0, 0)
+            return LoopResult(
+                status=RunStatus.CANCELLED,
+                content="".join(state.get("content_parts") or []),
+                error=HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_CANCELLED,
+                    message="Run 已被取消（cooperative）",
+                    run_id=run_id,
+                ),
+                model_steps=int(state.get("model_steps", 0)) + aux_steps + main_steps,
+                tool_rounds=int(state.get("tool_rounds", 0)),
+                total_tokens=int(state.get("total_tokens", 0)) + aux_tokens + main_tokens,
+            )
         except HarnessRuntimeError as exc:
             # 取消/限制耗尽：归一化 terminal error，并发出 error 事件。
             from ..tool_journal import RECOVERY_REASONS

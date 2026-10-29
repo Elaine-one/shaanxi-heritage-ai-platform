@@ -203,7 +203,33 @@ def build_fake_model():
                             "interests": ["crafts"],
                         }},
                     )], token_usage=1)
-                assert request.pending_tool_results[0].ok
+                if step == 2:
+                    # v13 交付门：报告卡生成入口只在工作稿修订（working
+                    # revision）存在后出现——需求齐备后由模型用
+                    # edit_working_draft 形成工作稿（与真实新流程一致：
+                    # 无活动先形成工作稿，再谈生成）。
+                    result = request.pending_tool_results[0]
+                    assert result.ok, result.error_code
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "edit-1", "edit_working_draft",
+                        {"operation": "replace_days", "expected_draft_version": 2,
+                         "expected_revision_id": None,
+                         "days": [{"day_index": 1, "theme": "城墙与传统技艺",
+                                   "items": [
+                                       {"kind": "transport", "title": "西安到西安城墙",
+                                        "origin": {"place_id": "西安", "name": "西安"},
+                                        "destination": {"place_id": "xian-city-wall",
+                                                        "name": "西安城墙"},
+                                        "mode": "driving", "start_time": "08:30",
+                                        "duration_minutes": 30},
+                                       {"kind": "poi", "title": "西安城墙",
+                                        "place": {"place_id": "xian-city-wall",
+                                                  "name": "西安城墙"},
+                                        "start_time": "09:00",
+                                        "duration_minutes": 120}]}]},
+                    )], token_usage=1)
+                assert request.pending_tool_results[0].ok, (
+                    request.pending_tool_results[0].error_code)
                 return ModelResponse(content="已记录你的条件，行程工作稿可以开始准备了。",
                                      done=True, token_usage=1)
 

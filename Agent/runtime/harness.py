@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, AsyncIterator, Protocol, runtime_checkable
 
+from langgraph.errors import NodeCancelledError
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -454,8 +455,9 @@ class InMemoryHeritageHarness:
                 interaction=result.interaction,
                 terminal_payload=result.terminal_payload,
             )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, NodeCancelledError):
             # cooperative cancellation：取消已由 cancel_run 置位；收敛到终态。
+            # （NodeCancelledError：langgraph 1.2 对节点内 CancelledError 的包装。）
             self._finalize_run(
                 run_id, RunStatus.CANCELLED,
                 error=HarnessRuntimeError.from_error(

@@ -44,10 +44,14 @@ sentence-transformers>=2.2.0
 # -----------------------------------------------------------------------------
 # 图编排与模型（runtime 独占的对外边界）
 # -----------------------------------------------------------------------------
-langchain-core>=1.2.0
-langgraph>=1.0.0
-langgraph-checkpoint>=4.0.0
-langgraph-checkpoint-sqlite>=3.0.0
+langchain==1.4.3
+langchain-core==1.6.7
+langchain-protocol>=0.0.20
+langgraph==1.2.14
+langgraph-checkpoint==4.2.0
+langgraph-checkpoint-sqlite>=3.1.1
+langgraph-prebuilt==1.1.0
+langgraph-sdk>=0.4.10
 
 # -----------------------------------------------------------------------------
 # MCP 客户端（高德 MCP 会话）

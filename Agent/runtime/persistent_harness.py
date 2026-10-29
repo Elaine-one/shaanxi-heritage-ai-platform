@@ -88,6 +88,7 @@ from datetime import datetime
 from functools import partial
 from typing import Any, AsyncIterator
 
+from langgraph.errors import NodeCancelledError
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -778,7 +779,8 @@ class PersistentHeritageHarness:
                 expected_execution_token=execution_token,
                 terminal_payload=result.terminal_payload,
             )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, NodeCancelledError):
+            # NodeCancelledError：langgraph 1.2 对节点内 CancelledError 的包装。
             self._finalize_run(
                 run_id, RunStatus.CANCELLED, expected_execution_token=execution_token,
                 error=HarnessRuntimeError.from_error(
