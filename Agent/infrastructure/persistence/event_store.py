@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import json
+import pymysql
 
-from Agent.core.contracts import EventType, RuntimeEvent, RuntimeEventStore
+from Agent.core.contracts import ErrorCode, EventType, RuntimeEvent, RuntimeEventStore
+from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.protocols import unfreeze_json
 
 from .connection import PersistenceConnectionPool
@@ -50,8 +52,79 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
         self._pool = pool
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
+        if event.type is not EventType.DONE:
+            return self._append(event)
+        # The unique completion key is the final fence, including late writers.
+        for attempt in range(3):
+            try:
+                return self._append(event)
+            except pymysql.err.IntegrityError as error:
+                if error.args[0] != 1062:
+                    raise
+                rows = self.list_events(event.run_id)
+                prior = next((row for row in rows if row.type is EventType.DONE), None)
+                if prior is None:
+                    raise
+                return self._same_completion(event, prior)
+            except pymysql.err.OperationalError as error:
+                if error.args[0] != 1213 or attempt == 2:
+                    raise
+        raise RuntimeError("Completion event was not committed")
+
+    @staticmethod
+    def _same_completion(event, prior):
+        if prior.thread_id != event.thread_id:
+            raise ValueError("Completion event identity mismatch")
+        return prior
+
+    def purge_thread(self, thread_id: str) -> dict:
+        """Delete conversation/status events, retain fee receipts.
+
+        ``model_usage`` rows are the fee/accounting evidence and contain no
+        conversation text; every other type is part of the deleted thread.
+        """
+        with self._pool.transaction() as cur:
+            return self.purge_thread_in(cur, thread_id)
+
+    def purge_thread_in(self, cur, thread_id: str) -> dict:
+        """Same deletion on the caller's transaction (receipt stays atomic)."""
+        cur.execute("SELECT COUNT(*) FROM runtime_events WHERE thread_id=%s AND type<>%s",
+                    (thread_id, EventType.MODEL_USAGE.value))
+        deleted = int(cur.fetchone()[0])
+        cur.execute("SELECT COUNT(*) FROM runtime_events WHERE thread_id=%s AND type=%s",
+                    (thread_id, EventType.MODEL_USAGE.value))
+        retained = int(cur.fetchone()[0])
+        cur.execute("DELETE FROM runtime_events WHERE thread_id=%s AND type<>%s",
+                    (thread_id, EventType.MODEL_USAGE.value))
+        return {"deleted": deleted, "usage_retained": retained}
+
+    def _after_thread_lock(self):
+        """No production effect; deterministic lock-order tests override this."""
+        return None
+
+    def _append(self, event: RuntimeEvent) -> RuntimeEvent:
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                if event.type is not EventType.MODEL_USAGE:
+                    # Hold the Thread row's shared lock until this event commits:
+                    # a deletion's exclusive UPDATE must wait, so a non-usage
+                    # event can never commit after access was revoked.
+                    cur.execute("SELECT status FROM threads WHERE thread_id=%s "
+                                "LOCK IN SHARE MODE", (event.thread_id,))
+                    thread = cur.fetchone()
+                    self._after_thread_lock()
+                    if thread is not None and thread[0] == "deleted":
+                        raise HarnessRuntimeError.from_error(
+                            code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                completion = event.type is EventType.DONE
+                if completion:
+                    cur.execute("SELECT run_id FROM runs WHERE run_id=%s FOR UPDATE", (event.run_id,))
+                    cur.fetchone()
+                    cur.execute(f"SELECT {_COLUMNS} FROM runtime_events WHERE run_id=%s AND type='done' ORDER BY event_id LIMIT 1 FOR UPDATE",
+                        (event.run_id,))
+                    prior = cur.fetchone()
+                    if prior is not None:
+                        return self._same_completion(event, _row_to_event(prior))
                 cur.execute(
                     "SELECT event_id FROM runtime_events "
                     "WHERE run_id = %s ORDER BY event_id DESC LIMIT 1 FOR UPDATE",
@@ -60,8 +133,8 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
                 row = cur.fetchone()
                 next_id = (int(row[0]) if row else 0) + 1
                 cur.execute(
-                    f"INSERT INTO runtime_events ({_COLUMNS}) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    f"INSERT INTO runtime_events ({_COLUMNS}{', completion_key' if completion else ''}) "
+                    f"VALUES (%s, %s, %s, %s, %s, %s, %s{', %s' if completion else ''})",
                     (
                         event.run_id,
                         next_id,
@@ -70,6 +143,7 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
                         event.timestamp.isoformat(),
                         _dump(event.payload),
                         event.correlation_id,
+                        *((1,) if completion else ()),
                     ),
                 )
         return event.with_event_id(next_id)

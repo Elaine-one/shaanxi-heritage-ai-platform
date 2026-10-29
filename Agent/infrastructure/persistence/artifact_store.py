@@ -86,6 +86,21 @@ class MySqlArtifactStore:
             )
 
     @staticmethod
+    def _lock_active_thread_in(cur, thread_id: str, actor_user_id: str) -> None:
+        """Thread shared lock before Plan/Artifact writes (global lock order)."""
+        cur.execute("SELECT user_id,status FROM threads WHERE thread_id=%s "
+                    "LOCK IN SHARE MODE", (thread_id,))
+        row = cur.fetchone()
+        if row is not None and (row[0] != actor_user_id or row[1] != "active"):
+            raise _err(ErrorCode.THREAD_FORBIDDEN, "无权访问该报告")
+
+    @staticmethod
+    def _artifact_scope(cur, artifact_id: str):
+        cur.execute("SELECT thread_id FROM artifacts WHERE artifact_id=%s",
+                    (artifact_id,))
+        return cur.fetchone()
+
+    @staticmethod
     def _fetch(cur, artifact_id: str) -> Artifact | None:
         cur.execute(
             f"SELECT {_COLUMNS} FROM artifacts WHERE artifact_id = %s",
@@ -107,6 +122,19 @@ class MySqlArtifactStore:
             )
         now = utc_now().isoformat()
         with self._pool.transaction() as cur:
+            # A request that starts after revocation must not create a row;
+            # one already inside this transaction commits before the revoke.
+            self._lock_active_thread_in(cur, revision.thread_id, actor_user_id)
+            # C71 迁移 v18 已移除旧的 (revision_id, format) 唯一键；旧保存入口
+            # 不能再用"先查后插"依赖数据库撞键。与 finalize 一样先锁 Plan，
+            # 让 request 与 finalize 串行：后到者读取已提交的 ready/placeholder，
+            # 不会各插一行。
+            cur.execute(
+                "SELECT 1 FROM plans WHERE plan_id = %s AND owner_user_id = %s FOR UPDATE",
+                (revision.plan_id, actor_user_id),
+            )
+            if cur.fetchone() is None:
+                raise _err(ErrorCode.THREAD_FORBIDDEN, "无权为该计划生成 Artifact")
             cur.execute(
                 "SELECT artifact_id FROM artifacts "
                 "WHERE revision_id = %s AND format = %s",
@@ -166,6 +194,17 @@ class MySqlArtifactStore:
                 return existing
         return artifact
 
+    def _require_active_thread(self, thread_id, actor_user_id):
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT user_id,status FROM threads WHERE thread_id=%s",
+                            (thread_id,))
+                row = cur.fetchone()
+        # Missing Thread rows are legacy store-level fixtures; the API pair
+        # check remains the authority. An explicit deletion always denies.
+        if row is not None and (row[0] != actor_user_id or row[1] != "active"):
+            raise _err(ErrorCode.THREAD_FORBIDDEN, "无权访问该报告")
+
     def get(self, artifact_id: str, actor_user_id: str) -> Artifact:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -176,6 +215,7 @@ class MySqlArtifactStore:
                 f"Artifact 不存在: {artifact_id}",
             )
         self._require_owner(artifact.owner_user_id, actor_user_id)
+        self._require_active_thread(artifact.thread_id, actor_user_id)
         return artifact
 
     def find_for_revision(
@@ -213,7 +253,7 @@ class MySqlArtifactStore:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT owner_user_id, format, content "
+                    "SELECT owner_user_id, format, content, thread_id "
                     "FROM artifacts WHERE artifact_id = %s",
                     (artifact_id,),
                 )
@@ -223,8 +263,9 @@ class MySqlArtifactStore:
                 ErrorCode.PLAN_REVISION_NOT_FOUND,
                 f"Artifact 不存在: {artifact_id}",
             )
-        owner_user_id, format_, content = row
+        owner_user_id, format_, content, thread_id = row
         self._require_owner(owner_user_id, actor_user_id)
+        self._require_active_thread(thread_id, actor_user_id)
         if not content:
             raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "报告内容不存在")
         return format_, content
@@ -240,6 +281,11 @@ class MySqlArtifactStore:
     def mark_failed(self, artifact_id: str, actor_user_id: str,
                     safe_summary: str) -> Artifact:
         with self._pool.transaction() as cur:
+            scope = self._artifact_scope(cur, artifact_id)
+            if scope is None:
+                raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND,
+                           f"Artifact 不存在: {artifact_id}")
+            self._lock_active_thread_in(cur, scope[0], actor_user_id)
             artifact = self._fetch_for_update(cur, artifact_id)
             self._require_owner(artifact.owner_user_id, actor_user_id)
             ArtifactStateMachine.transition(artifact.status, ArtifactStatus.FAILED)
@@ -269,6 +315,11 @@ class MySqlArtifactStore:
     def _transition(self, artifact_id: str, target: ArtifactStatus,
                     actor_user_id: str) -> Artifact:
         with self._pool.transaction() as cur:
+            scope = self._artifact_scope(cur, artifact_id)
+            if scope is None:
+                raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND,
+                           f"Artifact 不存在: {artifact_id}")
+            self._lock_active_thread_in(cur, scope[0], actor_user_id)
             artifact = self._fetch_for_update(cur, artifact_id)
             self._require_owner(artifact.owner_user_id, actor_user_id)
             new_status = ArtifactStateMachine.transition(artifact.status, target)

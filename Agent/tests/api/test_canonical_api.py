@@ -777,11 +777,10 @@ class TestThreadList:
         assert r.status_code == 422
         assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
 
-    def test_list_threads_excludes_deleted_and_keeps_get_semantics(
+    def test_list_threads_excludes_deleted_and_get_is_revoked(
         self, client,
     ):
-        """DELETED 不出现在列表；单条 GET 对已删除 Thread 的既有语义
-        （200 + status=deleted）不回归。"""
+        """DELETED 不出现在列表；单条 GET 是访问撤销（404），不是内容读取。"""
         app, trepo = _build_app_and_repo()
         keep = self._seed(trepo, "u1", updated_at=utc_now())
         gone = self._seed(
@@ -797,8 +796,8 @@ class TestThreadList:
             assert gone.thread_id not in listed
             r2 = c.get(f"/api/v1/threads/{gone.thread_id}",
                        headers=SessionIdentityProviderStub.headers("u1"))
-            assert r2.status_code == 200
-            assert r2.json()["status"] == ThreadStatus.DELETED.value
+            assert r2.status_code == 404
+            assert r2.json()["code"] == "THREAD_NOT_FOUND"
 
     def test_list_threads_recent_activity_first_with_tie_break(self, client):
         """稳定排序：updated_at 倒序，并列时 thread_id 倒序。"""

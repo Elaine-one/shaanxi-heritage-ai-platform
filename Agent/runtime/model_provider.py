@@ -52,7 +52,7 @@ import math
 import hashlib
 from Agent.core.llm_defaults import PROVIDER_DEFAULTS
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import (
     Any,
@@ -79,6 +79,7 @@ from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.loop.model_history import decode_history_messages
 from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
 from Agent.runtime.tools import ToolResult
+from Agent.runtime.model_accounting import AttemptAccounting
 
 __all__ = [
     # 配置
@@ -136,8 +137,8 @@ _STREAMING_ENV_KEY = "LLM_STREAMING"
 
 #: 思考模式键（B07-D22；可选三态键：缺省**不传任何思考参数**——对任何通道
 #: 零副作用；"1" 按官方 DeepSeek 形态传 ``thinking: {"type": "enabled"}``；
-#: "0" 显式不传（等同缺省）。非官方通道对未知参数实测被忽略（不报错）。
-#: 官方 DeepSeek 默认不思考，故本键缺省即"不开启思考"的正常形态。
+#: "0" 发送 ``thinking: {"type": "disabled"}``；留空沿用通道默认。
+#: 显式配置仅用于支持该参数的通道，不能假设所有兼容服务都会接受或忽略。
 _ENABLE_THINKING_ENV_KEY = "LLM_ENABLE_THINKING"
 
 
@@ -147,8 +148,7 @@ def _parse_enable_thinking(
     """三态解析 ``LLM_ENABLE_THINKING``（缺省 None=不传参数）。
 
     仅接受 "0"/"1"（其余值 fail-closed）；"1" 映射 True、"0" 映射 False、
-    缺省 None——None 与 False 在请求层等价（都不传思考参数），区分保留
-    是为了配置审计能区分"未配置"与"显式关闭"。
+    缺省 None——None 不传参数，False 显式关闭；不推断供应方默认值。
     """
     raw = (source.get(_ENABLE_THINKING_ENV_KEY) or "").strip()
     if not raw:
@@ -186,9 +186,9 @@ class CanonicalLlmConfig:
     streaming: bool = True
     temperature: float = 0.7
     max_tokens: int = 4096
-    # 思考模式三态（B07-D22）：None=不传任何思考参数（任何通道零副作用，
-    # 官方 DeepSeek 默认即不思考）；True=按官方形态传 thinking.enabled；
-    # False=不传（与 None 等效，显式表达"不开启"）。
+    context_window_tokens: int | None = None
+    # None=不传参数；True/False=显式 thinking.enabled/disabled。
+    # 与公开思考投影 AGENT_STREAM_THINKING 独立。
     enable_thinking: bool | None = None
 
 
@@ -288,10 +288,14 @@ def load_canonical_llm_config(
     try:
         temperature = float(source.get("LLM_TEMPERATURE", "0.7"))
         max_tokens = int(source.get("LLM_MAX_TOKENS", "4096"))
+        window_raw = source.get("LLM_CONTEXT_WINDOW_TOKENS")
+        context_window = int(window_raw) if window_raw is not None else None
     except (ValueError, TypeError):
         raise CanonicalLlmConfigError("LLM_TEMPERATURE/LLM_MAX_TOKENS 非法") from None
     if not math.isfinite(temperature) or not 0 <= temperature <= 2 or max_tokens < 0:
         raise CanonicalLlmConfigError("LLM_TEMPERATURE/LLM_MAX_TOKENS 非法")
+    if context_window is not None and context_window <= max_tokens:
+        raise CanonicalLlmConfigError("LLM_CONTEXT_WINDOW_TOKENS 必须大于输出上限")
     streaming_raw = source.get(_STREAMING_ENV_KEY)
     streaming = True
     if streaming_raw is not None:
@@ -312,6 +316,8 @@ def load_canonical_llm_config(
         streaming=streaming,
         temperature=temperature,
         max_tokens=max_tokens,
+        context_window_tokens=context_window,
+        enable_thinking=_parse_enable_thinking(source),
     )
 
 
@@ -405,6 +411,7 @@ class ModelCallMessage:
     tool_call_id: str | None = None
     tool_name: str | None = None
     tool_calls: tuple[ModelToolCall, ...] = ()
+    reasoning_content: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -433,6 +440,7 @@ class ModelCallRequest:
     tools: tuple[ModelToolSpec, ...]
     run_id: str
     thread_id: str
+    max_output_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -485,6 +493,7 @@ class ModelCallResult:
     usage: ModelTokenUsage | None = None
     finish_reason: str | None = None
     interaction: ModelInteractionRequest | None = None
+    reasoning_content: str | None = field(default=None, repr=False)
 
 
 # ── 流式协议（canonical 侧规范化事件） ──────────────────────────────────
@@ -617,6 +626,7 @@ async def accumulate_stream_events(
     - ``usage``/``finish_reason`` 以 ``done`` 事件携带值为准。
     """
     content_parts: list[str] = []
+    reasoning_parts: list[str] = []
     tool_calls: list[ModelToolCall] = []
     usage: ModelTokenUsage | None = None
     finish_reason: str | None = None
@@ -632,6 +642,7 @@ async def accumulate_stream_events(
             # 思考增量只走观察回调，不进 content 聚合（回答正文不含思考）。
             if on_thinking_delta is not None:
                 on_thinking_delta(event.text)
+            reasoning_parts.append(event.text)
         elif isinstance(event, ModelStreamTextDelta):
             content_parts.append(event.text)
             if on_text_delta is not None:
@@ -659,6 +670,7 @@ async def accumulate_stream_events(
         tool_calls=tuple(tool_calls),
         usage=usage,
         finish_reason=finish_reason,
+        reasoning_content="".join(reasoning_parts) if reasoning_parts else None,
     )
     validate_model_call_result(result)
     return result
@@ -741,6 +753,82 @@ def _kind_for_status(status_code: int) -> ModelProviderFailureKind:
     return ModelProviderFailureKind.REQUEST_REJECTED
 
 
+def estimate_wire_tokens(text: str) -> int:
+    """wire payload 的保守 token 估算（CJK/全角 1 token/字，其余 1/4 token/字符）。
+
+    不能用 UTF-8 字节数当 token：中文约 3 字节/字，实测同一请求字节口径
+    估算 50,163 而 provider 返回 prompt_tokens 12,854（约 4 倍），使 12 万
+    普通段预算在 2–3 步内就被预留门误判为 ``RUN_LIMIT_EXCEEDED``。字符
+    口径对中文模型略偏保守（真实分词常 <1 token/字），足以覆盖分词差异；
+    输出上限与固定安全余量另行相加。
+    """
+    if not text:
+        return 0
+    cjk = sum(1 for char in text if ord(char) >= 0x2E80)
+    other = len(text) - cjk
+    return cjk + ((other + 3) // 4 if other else 0)
+
+
+def serialize_chat_payload(request: ModelCallRequest) -> dict[str, Any]:
+    """序列化为 ``/chat/completions`` payload（仅登记字段，未知字段不透传）。
+
+    不含 ``model`` 字段——模型名由 provider 层依据 ``CanonicalLlmConfig``
+    统一注入（请求不携带模型名，避免调用方注入任意目标模型）。
+    """
+    messages: list[dict[str, Any]] = []
+    for message in request.messages:
+        item: dict[str, Any] = {
+            "role": message.role,
+            "content": message.content,
+        }
+        if message.role == "assistant" and message.reasoning_content is not None:
+            item["reasoning_content"] = message.reasoning_content
+        if message.role == "tool":
+            if not message.tool_call_id:
+                raise ModelProviderFailureError(
+                    ModelProviderFailureKind.REQUEST_REJECTED
+                )
+            item["tool_call_id"] = message.tool_call_id
+        elif message.role == "assistant" and message.tool_calls:
+            # OpenAI-compatible 消息顺序约束：role=tool 消息必须跟在
+            # 带完整 tool_calls 的 assistant 轮之后。arguments 必须是
+            # 原始 canonical 调用参数，禁止用 {} 占位伪造历史。
+            item["tool_calls"] = [
+                {
+                    "id": call.tool_call_id,
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": json.dumps(
+                            unfreeze_json(call.arguments),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                            sort_keys=True,
+                        ),
+                    },
+                }
+                for call in message.tool_calls
+            ]
+        messages.append(item)
+    payload: dict[str, Any] = {
+        "messages": messages,
+        "stream": False,
+    }
+    if request.tools:
+        payload["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": unfreeze_json(spec.input_schema),
+                },
+            }
+            for spec in request.tools
+        ]
+    return payload
+
+
 class OpenAICompatibleTransport:
     """通用 OpenAI-compatible HTTP transport（第一版 provider seam）。
 
@@ -787,61 +875,7 @@ class OpenAICompatibleTransport:
         return headers
 
     def build_chat_payload(self, request: ModelCallRequest) -> dict[str, Any]:
-        """序列化为 ``/chat/completions`` payload（仅登记字段，未知字段不透传）。
-
-        不含 ``model`` 字段——模型名由 provider 层依据 ``CanonicalLlmConfig``
-        统一注入（请求不携带模型名，避免调用方注入任意目标模型）。
-        """
-        messages: list[dict[str, Any]] = []
-        for message in request.messages:
-            item: dict[str, Any] = {
-                "role": message.role,
-                "content": message.content,
-            }
-            if message.role == "tool":
-                if not message.tool_call_id:
-                    raise ModelProviderFailureError(
-                        ModelProviderFailureKind.REQUEST_REJECTED
-                    )
-                item["tool_call_id"] = message.tool_call_id
-            elif message.role == "assistant" and message.tool_calls:
-                # OpenAI-compatible 消息顺序约束：role=tool 消息必须跟在
-                # 带完整 tool_calls 的 assistant 轮之后。arguments 必须是
-                # 原始 canonical 调用参数，禁止用 {} 占位伪造历史。
-                item["tool_calls"] = [
-                    {
-                        "id": call.tool_call_id,
-                        "type": "function",
-                        "function": {
-                            "name": call.name,
-                            "arguments": json.dumps(
-                                unfreeze_json(call.arguments),
-                                ensure_ascii=False,
-                                separators=(",", ":"),
-                                sort_keys=True,
-                            ),
-                        },
-                    }
-                    for call in message.tool_calls
-                ]
-            messages.append(item)
-        payload: dict[str, Any] = {
-            "messages": messages,
-            "stream": False,
-        }
-        if request.tools:
-            payload["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": spec.name,
-                        "description": spec.description,
-                        "parameters": unfreeze_json(spec.input_schema),
-                    },
-                }
-                for spec in request.tools
-            ]
-        return payload
+        return serialize_chat_payload(request)
 
     async def complete(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         try:
@@ -956,12 +990,13 @@ class OpenAICompatibleProvider:
         )
         payload["model"] = self._model_name
         payload["temperature"] = self._temperature
-        if self._max_tokens:
+        output_limit = request.max_output_tokens
+        if output_limit is not None:
+            payload["max_tokens"] = min(self._max_tokens, output_limit) if self._max_tokens else output_limit
+        elif self._max_tokens:
             payload["max_tokens"] = self._max_tokens
-        if self._enable_thinking:
-            # B07-D22：按官方 DeepSeek 形态显式开启思考；None/False 不传
-            # （任何通道零副作用）。方舟等通道实测忽略该参数（不报错）。
-            payload["thinking"] = {"type": "enabled"}
+        if self._enable_thinking is not None:
+            payload["thinking"] = {"type": "enabled" if self._enable_thinking else "disabled"}
         return payload
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
@@ -1143,6 +1178,7 @@ class OpenAICompatibleProvider:
             tool_calls=tool_calls,
             usage=usage,
             finish_reason=finish_reason,
+            reasoning_content=message.get("reasoning_content") if isinstance(message.get("reasoning_content"), str) else None,
         )
         validate_model_call_result(result)
         return result
@@ -1229,6 +1265,7 @@ class ProviderRuntimeModel:
         max_retries: int = 0,
         retry_backoff_seconds: float = 1.0,
         use_streaming: bool = False,
+        context_window_tokens: int | None = None,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries 不得为负数")
@@ -1239,6 +1276,7 @@ class ProviderRuntimeModel:
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
         self._use_streaming = use_streaming
+        self._context_window_tokens = context_window_tokens
 
     # ── 请求组装 ────────────────────────────────────────────────────────
 
@@ -1288,10 +1326,11 @@ class ProviderRuntimeModel:
                     tool_calls=calls,
                     tool_call_id=item.get("tool_call_id"),
                     tool_name=item.get("tool_name"),
+                    reasoning_content=item.get("reasoning_content"),
                 ))
             return ModelCallRequest(
                 messages=tuple(messages),
-                tools=self._resolve_tool_specs(request.allowed_tools),
+                tools=self._resolve_tool_specs(request.allowed_tools, request.discovered_tool_names),
                 run_id=request.run_id,
                 thread_id=request.thread_id,
             )
@@ -1391,13 +1430,13 @@ class ProviderRuntimeModel:
             messages.extend(tool_messages)
         return ModelCallRequest(
             messages=tuple(messages),
-            tools=self._resolve_tool_specs(request.allowed_tools),
+            tools=self._resolve_tool_specs(request.allowed_tools, request.discovered_tool_names),
             run_id=request.run_id,
             thread_id=request.thread_id,
         )
 
     def _resolve_tool_specs(
-        self, allowed_tools: tuple[str, ...] | None
+        self, allowed_tools: tuple[str, ...] | None, discovered_tool_names: tuple[str, ...] = ()
     ) -> tuple[ModelToolSpec, ...]:
         if self._tool_catalog is None:
             return ()
@@ -1410,6 +1449,7 @@ class ProviderRuntimeModel:
             set(allowed_tools) if allowed_tools is not None else None
         )
         specs: list[ModelToolSpec] = []
+        discovered = set(discovered_tool_names)
         for entry in entries:
             # 延迟加载形态：目录只暴露名字，schema 经 get() 按需取（省 token）。
             # 非延迟形态直接给描述符——两种都接受，由目录的 deferred 标志决定。
@@ -1429,6 +1469,8 @@ class ProviderRuntimeModel:
                 )
             if allowed_names is not None and descriptor.name not in allowed_names:
                 continue
+            if isinstance(entry, str) and descriptor.name not in discovered:
+                continue
             specs.append(ModelToolSpec(
                 name=descriptor.name,
                 description=descriptor.description,
@@ -1438,8 +1480,32 @@ class ProviderRuntimeModel:
 
     # ── 调用与重试 ──────────────────────────────────────────────────────
 
+    def measure_input(self, request: ModelRequest):
+        """One wire serializer owns preflight and transport, including schemas/reasoning."""
+        from .model import ModelInputFootprint
+        payload = serialize_chat_payload(self._build_call_request(request))
+        return ModelInputFootprint(
+            input_tokens=estimate_wire_tokens(json.dumps(payload, ensure_ascii=False)) + 1024,
+            window_tokens=self._context_window_tokens,
+            output_tokens=request.budget.max_output_tokens if request.budget else 0)
+
     async def step(self, request: ModelRequest) -> ModelResponse:
         call_request = self._build_call_request(request)
+        accounting = None
+        if request.budget is not None:
+            if self._context_window_tokens is None:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_REJECTED,
+                    message="缺少模型输入窗口配置 LLM_CONTEXT_WINDOW_TOKENS")
+            # Estimate the exact canonical wire shape, including nested argument
+            # escaping and tool schemas. One serializer owns both HTTP and preflight.
+            # 口径是 token 而非字节（中文 3 字节/字会高估约 4 倍，见
+            # ``estimate_wire_tokens``）；1024 为结构/分词差异的固定余量。
+            input_estimate = self.measure_input(request).input_tokens
+            if input_estimate + request.budget.max_output_tokens > self._context_window_tokens:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_REJECTED,
+                    message="本次完整模型输入超过配置窗口，请缩小上下文投影")
+            accounting = AttemptAccounting(request.budget, input_estimate)
+            call_request = replace(call_request, max_output_tokens=request.budget.max_output_tokens)
         remaining = request.remaining_wall_clock_seconds
         stream_sink = request.stream_sink
         thinking_sink = request.thinking_sink
@@ -1457,16 +1523,18 @@ class ProviderRuntimeModel:
                 # 因此任何累计耗时都不得越过 loop 传入的截止点。
                 async with asyncio.timeout(float(remaining)):
                     result = await self._invoke(
-                        call_request, stream_sink, thinking_sink)
+                        call_request, stream_sink, thinking_sink, accounting)
             except TimeoutError:
                 raise ModelProviderFailureError(
                     ModelProviderFailureKind.TIMEOUT
                 ) from None
         else:
-            result = await self._invoke(call_request, stream_sink)
-        return self._to_model_response(
+            result = await self._invoke(call_request, stream_sink, thinking_sink, accounting)
+        response = self._to_model_response(
             self._extract_ask_user(result), streamed=self._use_streaming
         )
+        return replace(response, token_usage=accounting.charged if accounting else response.token_usage,
+                       finish_reason=result.finish_reason)
 
     def _extract_ask_user(self, result: ModelCallResult) -> ModelCallResult:
         """把模型的 ``ask_user`` 工具调用转成结构化 interaction（C22 二期）。
@@ -1502,6 +1570,7 @@ class ProviderRuntimeModel:
         field = call.arguments.get("field")
         return ModelCallResult(
             content=result.content,
+            reasoning_content=result.reasoning_content,
             usage=result.usage,
             finish_reason=result.finish_reason,
             interaction=ModelInteractionRequest(
@@ -1521,20 +1590,27 @@ class ProviderRuntimeModel:
         self, call_request: ModelCallRequest,
         stream_sink: Callable[[str], None] | None = None,
         thinking_sink: Callable[[str], None] | None = None,
+        accounting=None,
     ) -> ModelCallResult:
         if self._use_streaming:
             return await self._stream_call(call_request, stream_sink,
-                                           thinking_sink)
-        return await self._complete_with_retries(call_request)
+                                           thinking_sink, accounting)
+        return await self._complete_with_retries(call_request, accounting)
 
     async def _complete_with_retries(
-        self, call_request: ModelCallRequest
+        self, call_request: ModelCallRequest, accounting=None
     ) -> ModelCallResult:
         attempt = 0
         while True:
+            if accounting:
+                accounting.reserve()
             try:
                 result = await self._provider.complete(call_request)
+                if accounting:
+                    accounting.settle(result.usage)
             except ModelProviderFailureError as exc:
+                if accounting:
+                    accounting.unknown()
                 # 可重试类别且有剩余次数 → **线性**退避后重试
                 # （``backoff * attempt``，见下方 sleep；此前注释误写"指数退避"，
                 # 与实现不符，已按实现订正）；
@@ -1550,12 +1626,17 @@ class ProviderRuntimeModel:
                     self._retry_backoff_seconds * attempt
                 )
                 continue
+            except BaseException:
+                if accounting:
+                    accounting.unknown()
+                raise
             return result
 
     async def _stream_call(
         self, call_request: ModelCallRequest,
         stream_sink: Callable[[str], None] | None = None,
         thinking_sink: Callable[[str], None] | None = None,
+        accounting=None,
     ) -> ModelCallResult:
         async def _events() -> AsyncIterator[Any]:
             async for event in self._provider.stream(call_request):
@@ -1565,37 +1646,47 @@ class ProviderRuntimeModel:
         # 但已对外发出 delta 的尝试不得重试——delta 投影是外部可见
         # 副作用，重试会产生重复投影（B07-C16）。
         return await self._complete_with_retries_stream(
-            _events, stream_sink, thinking_sink)
+            _events, stream_sink, thinking_sink, accounting)
 
     async def _complete_with_retries_stream(
         self, events_factory,
         on_text_delta: Callable[[str], None] | None = None,
         on_thinking_delta: Callable[[str], None] | None = None,
+        accounting=None,
     ) -> ModelCallResult:
         attempt = 0
         while True:
+            if accounting:
+                accounting.reserve()
             emitted = 0
 
             def _sink(text: str, *, _thinking: bool = False) -> None:
+                # 只有**真正对外发出**的 delta 才算外部可见副作用：报告任务
+                # 等场景 stream_sink=None，解析到的增量从未投影给用户——把它们
+                # 误记成"已输出"会让一次瞬时失败直接失去重试（真机观察项）。
                 nonlocal emitted
-                # 思考增量同样属外部可见副作用：已发出的尝试不得重试
-                # （重复投影，B07-C16 同一纪律）。
-                emitted += 1
                 if _thinking:
                     if on_thinking_delta is not None:
+                        emitted += 1
                         on_thinking_delta(text)
                 elif on_text_delta is not None:
+                    emitted += 1
                     on_text_delta(text)
 
             def _thinking_sink(text: str) -> None:
                 _sink(text, _thinking=True)
 
             try:
-                return await accumulate_stream_events(
+                result = await accumulate_stream_events(
                     events_factory(), on_text_delta=_sink,
                     on_thinking_delta=_thinking_sink,
                 )
+                if accounting:
+                    accounting.settle(result.usage)
+                return result
             except ModelProviderFailureError as exc:
+                if accounting:
+                    accounting.unknown()
                 if (
                     emitted > 0
                     or not exc.retryable
@@ -1610,6 +1701,10 @@ class ProviderRuntimeModel:
                 await asyncio.sleep(
                     self._retry_backoff_seconds * attempt
                 )
+            except BaseException:
+                if accounting:
+                    accounting.unknown()
+                raise
 
     # ── 结果收窄 ────────────────────────────────────────────────────────
 
@@ -1629,6 +1724,7 @@ class ProviderRuntimeModel:
                 done=False,
                 token_usage=token_usage,
                 streamed=streamed,
+                continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
             )
         if result.tool_calls:
             # 文本与工具调用并存时维持 loop 既有语义（工具轮次优先，
@@ -1646,10 +1742,12 @@ class ProviderRuntimeModel:
                 done=False,
                 token_usage=token_usage,
                 streamed=streamed,
+                continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
             )
         return ModelResponse(
             content=result.content, done=True, token_usage=token_usage,
             streamed=streamed,
+            continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
         )
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
@@ -1736,4 +1834,5 @@ def build_canonical_production_model(
         max_retries=config.max_retries,
         retry_backoff_seconds=config.retry_backoff_seconds,
         use_streaming=config.streaming,
+        context_window_tokens=config.context_window_tokens,
     )

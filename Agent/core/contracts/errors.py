@@ -81,6 +81,9 @@ _HTTP_STATUS_MAP: Final[dict[ErrorCode, int]] = {
     ErrorCode.PLANNING_DRAFT_NOT_FOUND: 404,
     ErrorCode.PLANNING_DRAFT_CONFLICT: 409,
     ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE: 503,
+    # 退休拒绝是当前状态/证明不满足，不应原样重试（site_busy 单独标
+    # retryable）；拒绝不删除任何记录。
+    ErrorCode.RETIREMENT_REFUSED: 409,
 }
 
 

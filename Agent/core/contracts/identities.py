@@ -28,6 +28,7 @@ __all__ = [
     "new_artifact_id",
     "new_message_id",
     "new_draft_id",
+    "new_report_operation_id",
 ]
 
 # 不透明 ID 的统一形态：小写 UUID（带连字符）。
@@ -44,6 +45,7 @@ _ID_KIND_DOC: Final[dict[str, str]] = {
     "artifact_id": "一个 Revision 所属 Artifact",
     "message_id": "一条 Transcript Message（稳定、有序、可被 provenance 引用）",
     "draft_id": "一份交互式规划草稿（每 Thread 至多一份；B07-C10）",
+    "report_operation_id": "一次持久化攻略生成/更新请求（C71）",
 }
 
 
@@ -112,3 +114,7 @@ def new_message_id() -> str:
 def new_draft_id() -> str:
     """生成新的 ``draft_id``（§7.5：规划草稿，每 Thread 至多一份）。"""
     return _new_id("draft_id")
+
+
+def new_report_operation_id() -> str:
+    return _new_id("report_operation_id")

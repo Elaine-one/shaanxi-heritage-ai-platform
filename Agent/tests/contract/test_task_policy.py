@@ -1,0 +1,467 @@
+"""C71 runtime policy: early declaration, reserve, bounded finish and resume."""
+import asyncio
+import json
+from dataclasses import replace
+
+from Agent.core.contracts import ErrorCode, EventType, InMemoryRuntimeEventStore, RunStatus, for_testing
+from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
+from Agent.runtime.task_policy import TaskContract
+from _runtime_fakes import FakeModel as BaseFakeModel, make_tool, tool_call
+
+
+class FakeModel(BaseFakeModel):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.requests = []
+
+    async def step(self, request):
+        self.requests.append(request)
+        return await super().step(request)
+
+
+def contract(**overrides):
+    return replace(TaskContract(key="test-task", token_budget=500, model_steps=12, tool_rounds=10,
+        wall_seconds=900, reserve_tokens=50, reserve_steps=2, reserve_seconds=60,
+        output_tokens=50, pending_instruction="请完成发布", summary="尚未保存"), **overrides)
+
+
+class Policy:
+    def __init__(self, current=None):
+        self.value = current
+        self.settled = []
+
+    def current(self, **kwargs):
+        return self.value
+
+    def settle(self, **kwargs):
+        self.settled.append(kwargs)
+
+
+class MappingPolicy(Policy):
+    """Records the loop's call and runs the production settlement mapping."""
+
+    def settle(self, **kwargs):
+        super().settle(**kwargs)
+        from Agent.domain.plan_artifacts.report_operation import settlement_operation_outcome
+        settlement_operation_outcome(kwargs["status"], kwargs["error_code"])
+
+
+def build_loop(model, policy, tools=(), **limits):
+    store = InMemoryRuntimeEventStore()
+    loop = ControlledLoop(model=model, task_policy=policy,
+        executor=ToolExecutor(list(tools), default_timeout_seconds=10),
+        projector=RuntimeEventProjector(store), is_cancelled=lambda: False,
+        limits=for_testing().model_copy(update={"model_token_budget": 100, **limits}))
+    return loop, store
+
+
+def run(loop, **kwargs):
+    return asyncio.run(loop.run(run_id="run", thread_id="thread", user_input="生成攻略", **kwargs))
+
+
+def test_activation_precedes_parallel_research_and_upgrades_before_next_model_step():
+    policy, order, budgets = Policy(), [], []
+
+    async def declare():
+        policy.value = contract()
+        order.append("activation")
+
+    async def research():
+        assert policy.value is not None
+        order.append("research")
+
+    async def publish():
+        policy.value = contract(status="complete", summary="已保存")
+
+    activation = make_tool("opaque-declaration", declare)
+    activation = replace(activation, descriptor=activation.descriptor.model_copy(update={"task_activation": True}))
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("search", "research"), tool_call("activate", "opaque-declaration")], token_usage=120),
+        ModelResponse(tool_calls=[tool_call("publish", "publish")], token_usage=100),
+        ModelResponse(content="模型成功宣言", done=True, token_usage=5),
+    ], on_step=lambda request: budgets.append(request.budget.remaining_tokens))
+    loop, events = build_loop(model, policy, [activation, make_tool("research", research), make_tool("publish", publish)])
+    result = run(loop)
+    assert result.status is RunStatus.COMPLETED and result.content == "已保存"
+    assert order == ["activation", "research"] and budgets == [100, 380, 280]
+    assert "模型成功宣言" not in str([event.payload for event in events.list_events("run")])
+
+
+def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
+    policy = Policy(contract())
+    model = FakeModel([ModelResponse(content="已全部生成", done=True), ModelResponse(content="已经保存", done=True)])
+    loop, events = build_loop(model, policy)
+    result = run(loop)
+    assert result.content == "尚未保存" and model.steps_taken == 2
+    # C71：任务状态每步注入（请求尾部的激活注），持久历史中是完成提示
+    # （一次 nudge）——两者文本同源但角色不同：激活注是临时投影，
+    # nudge 是 checkpoint 内的可重放历史。
+    assert model.requests[1].model_history[-1]["content"].endswith("请完成发布")
+    assert any(entry.get("content") == "请完成发布"
+               for entry in model.requests[1].model_history)
+    assert [e.payload.get("text") for e in events.list_events("run") if e.type is EventType.CONTENT_DELTA] == ["尚未保存"]
+
+
+def test_saved_partial_never_becomes_complete_from_model_prose():
+    policy = Policy(contract(status="partial", summary="已保存，核心场次待核实"))
+    loop, _ = build_loop(FakeModel([ModelResponse(content="场次全部查实", done=True)]), policy)
+    assert run(loop).content == "已保存，核心场次待核实"
+
+
+def test_task_input_state_is_immutable_and_refreshed_on_every_step():
+    original = {"goal": {"core_requirements": [{"statement": "第六天返程"}]}, "revision": "v1"}
+    policy = Policy(contract(input_state=original))
+    original["goal"]["core_requirements"][0]["statement"] = "外部篡改"
+
+    async def edit():
+        policy.value = contract(input_state={"goal": {"core_requirements": [
+            {"statement": "第六天返程"}]}, "revision": "v2"})
+
+    model = FakeModel([ModelResponse(tool_calls=[tool_call("edit", "edit")]),
+                       ModelResponse(request_interaction=True, interaction_prompt="确认？")])
+    loop, _ = build_loop(model, policy, [make_tool("edit", edit)])
+    result = run(loop)
+    assert result.status is RunStatus.WAITING_FOR_USER
+    for index, request in enumerate(model.requests):
+        note = next(note for note in _system_notes(request) if "当前任务状态：" in note)
+        data = json.loads(note.split("当前任务状态：", 1)[1])
+        assert data["revision"] == f"v{index + 1}"
+        assert data["goal"]["core_requirements"][0]["statement"] == "第六天返程"
+
+
+def test_resume_keeps_total_budget_and_does_not_repeat_completed_tools():
+    policy, seen = MappingPolicy(contract(token_budget=200, reserve_tokens=10)), []
+
+    async def lookup():
+        seen.append(1)
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("one", "lookup")], token_usage=130),
+        ModelResponse(request_interaction=True, interaction_prompt="选择？", token_usage=80),
+        ModelResponse(content="不应再调用", done=True),
+    ])
+    loop, _ = build_loop(model, policy, [make_tool("lookup", lookup)])
+    first = run(loop)
+    assert first.status is RunStatus.WAITING_FOR_USER
+    second = run(loop, resume_answer="A")
+    assert second.total_tokens == 210 and model.steps_taken == 2 and seen == [1]
+    assert policy.settled[-1]["error_code"] == "RUN_LIMIT_EXCEEDED"
+    assert "额度已用完" in second.content
+
+
+def test_reserve_refuses_expansion_but_permits_publish():
+    policy, called = Policy(contract(reserve_tokens=500)), []
+
+    async def expand():
+        called.append("expand")
+
+    async def publish():
+        called.append("publish")
+        policy.value = contract(status="complete", summary="已保存")
+
+    tool = make_tool("commit", publish)
+    tool = replace(tool, descriptor=tool.descriptor.model_copy(update={"finalization": True}))
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("x", "expand"), tool_call("c", "commit")]),
+        ModelResponse(done=True),
+    ])
+    loop, _ = build_loop(model, policy, [make_tool("expand", expand), tool])
+    assert run(loop).content == "已保存" and called == ["publish"]
+    note = model.requests[0].model_history[-1]["content"]
+    assert "收尾预留" in note
+    assert "update" in note and "prepare_travel_report" in note
+    assert "不重建整天" in note
+
+
+def test_activation_failure_prevents_same_batch_research():
+    policy, called = Policy(), []
+
+    async def declare():
+        raise ValueError("invalid goal")
+
+    async def research():
+        called.append(1)
+
+    tool = make_tool("declare", declare)
+    tool = replace(tool, descriptor=tool.descriptor.model_copy(update={"task_activation": True}))
+    model = FakeModel([ModelResponse(tool_calls=[tool_call("a", "declare"), tool_call("b", "research")]), ModelResponse(content="声明失败", done=True)])
+    loop, _ = build_loop(model, policy, [tool, make_tool("research", research)])
+    run(loop)
+    assert not called
+    assert all(not result.ok for result in model.requests[1].pending_tool_results)
+
+
+def test_mutation_scope_guards_are_generic_and_do_not_run_conflicting_writes():
+    called = []
+
+    async def write():
+        called.append(1)
+
+    tool = make_tool("opaque-write", write)
+    tool = replace(tool, descriptor=tool.descriptor.model_copy(update={"mutation_scope": "resource"}))
+    model = FakeModel([ModelResponse(tool_calls=[tool_call("a", "opaque-write"), tool_call("b", "opaque-write")]), ModelResponse(content="结束", done=True)])
+    loop, _ = build_loop(model, Policy(), [tool])
+    run(loop)
+    assert not called and len(model.requests[1].pending_tool_results) == 2
+
+
+# ── 2026-10-24 第四轮：真实失败回归（反复研究不生成报告） ─────────────────
+#
+# 证据 run 24fe22df（卡片入口，400,000 预算、17 个模型步、60 次工具调用、
+# 53 次相同参数重复检索、0 次工作稿修改、0 次发布）与 run 53d10095（自然
+# 语言入口，普通段 12 万预算在报告任务激活前耗尽）。以下用例证明失败行为
+# 得到纠正，而不是让假模型照固定顺序返回成功。
+
+_RECORD = {"research_record_status": {"status": "persisted",
+                                      "record_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}}
+
+
+def _system_notes(request):
+    return [entry.get("content") for entry in (request.model_history or ())
+            if entry.get("kind") == "system_note"]
+
+
+def test_identical_tool_repeat_gets_one_bounded_progress_note():
+    policy, seen = Policy(contract(token_budget=5000, reserve_tokens=10)), []
+
+    async def research(region=None):
+        seen.append(region)
+        return dict(_RECORD)
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("a", "research", region="宝鸡")]),
+        ModelResponse(tool_calls=[tool_call("b", "research", region="宝鸡")]),
+        ModelResponse(tool_calls=[tool_call("c", "research", region="宝鸡")]),
+        ModelResponse(tool_calls=[tool_call("d", "research", region="宝鸡")]),
+        ModelResponse(content="完成", done=True),
+    ])
+    loop, _ = build_loop(model, policy, [make_tool("research", research)])
+    run(loop)
+    notes = [note for request in model.requests[1:] for note in _system_notes(request)
+             if "已用相同参数" in note]
+    assert len(notes) == 1, notes
+    assert "7c9e6679-7425-40de-944b-e07fc1f90ae7" in notes[0]
+    assert "read_thread_research" in notes[0]
+    # 有界处理 ≠ 硬禁：重复调用仍被真实执行（模型可能有意重试），只提示。
+    assert seen == ["宝鸡"] * 4
+
+
+def test_task_without_draft_or_publish_progress_gets_one_sterile_round_note():
+    policy, seen = Policy(contract(token_budget=5000, reserve_tokens=10)), []
+
+    async def research(region=None):
+        seen.append(region)
+        return dict(_RECORD)
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(f"s{i}", "research", region=f"城{i}")])
+        for i in range(6)
+    ] + [ModelResponse(content="完成", done=True)])
+    loop, _ = build_loop(model, policy, [make_tool("research", research)])
+    run(loop)
+    notes = [note for request in model.requests[1:] for note in _system_notes(request)
+             if "只有检索" in note]
+    assert len(notes) == 1, notes
+    assert len(seen) == 6
+
+
+def test_planning_turn_without_task_gets_sterile_note_after_research_only():
+    """2026-10-27 真实现场：普通规划轮没有报告任务，模型只查不落稿直到预算耗尽。
+
+    规划工具（读/改工作稿）成功用过之后，本轮已有工作稿交付义务，
+    「连续只有检索」提示必须同样生效；提示不要求生成报告。
+    """
+    policy, seen = Policy(None), []
+
+    async def research(region=None):
+        seen.append(region)
+        return dict(_RECORD)
+
+    async def read_draft():
+        return {"stage": "empty_working_draft", "days": []}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("d0", "read_working_draft")]),
+    ] + [
+        ModelResponse(tool_calls=[tool_call(f"s{i}", "research", region=f"城{i}")])
+        for i in range(6)
+    ] + [ModelResponse(content="完成", done=True)])
+    loop, _ = build_loop(
+        model, policy,
+        [make_tool("research", research), make_tool("read_working_draft", read_draft)])
+    run(loop)
+    notes = [note for request in model.requests[1:] for note in _system_notes(request)
+             if "只有检索" in note]
+    assert len(notes) == 1, notes
+    assert "排进行程工作稿" in notes[0]
+    assert "生成保存" not in notes[0], "规划轮不要求生成报告"
+    assert len(seen) == 6
+
+
+def test_planning_turn_without_revision_is_pushed_to_draft_before_more_research():
+    """2026-10-27 真实现场：模型查完所有候选详情才想起落稿，预算已耗尽。
+
+    工作稿读出的真实返回没有 working_revision_id 时，应在第 2 轮之后
+    提示「先落稿、再补细节」，每 Run 一次；已有版本时不再提示。
+    """
+    policy, seen = Policy(None), []
+
+    async def research(region=None):
+        seen.append(region)
+        return dict(_RECORD)
+
+    async def read_draft():
+        return {"stage": "empty_working_draft", "days": [],
+                "working_revision_id": None}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("d0", "read_working_draft")]),
+    ] + [
+        ModelResponse(tool_calls=[tool_call(f"s{i}", "research", region=f"城{i}")])
+        for i in range(4)
+    ] + [ModelResponse(content="完成", done=True)])
+    loop, _ = build_loop(
+        model, policy,
+        [make_tool("research", research), make_tool("read_working_draft", read_draft)])
+    run(loop)
+    notes = [note for request in model.requests[1:] for note in _system_notes(request)
+             if "还没有任何行程活动" in note]
+    assert len(notes) == 1, notes
+    assert "replace_days" in notes[0]
+
+
+def test_planning_turn_with_existing_revision_is_not_pushed_to_redraft():
+    policy, seen = Policy(None), []
+
+    async def research(region=None):
+        seen.append(region)
+        return dict(_RECORD)
+
+    async def read_draft():
+        return {"stage": "working_draft", "days": [{"day_index": 1}],
+                "working_revision_id": "rev-1"}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("d0", "read_working_draft")]),
+    ] + [
+        ModelResponse(tool_calls=[tool_call(f"s{i}", "research", region=f"城{i}")])
+        for i in range(4)
+    ] + [ModelResponse(content="完成", done=True)])
+    loop, _ = build_loop(
+        model, policy,
+        [make_tool("research", research), make_tool("read_working_draft", read_draft)])
+    run(loop)
+    notes = [note for request in model.requests[1:] for note in _system_notes(request)
+             if "还没有任何行程活动" in note]
+    assert not notes
+
+
+def test_planning_turn_switches_to_planning_token_budget():
+    """真实现场（2026-10-27）：新会话规划请求在落稿前用尽普通问答段额度。
+
+    limits 契约声明「出现规划/攻略工具调用后本段改用 planning_token_budget」，
+    循环此前从未接线。规划工具成功执行后，下一次模型请求必须看到更高预算。
+    """
+    policy = Policy(None)
+
+    async def read_draft():
+        return {"stage": "working_draft", "working_revision_id": "rev-1"}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("d0", "read_working_draft")]),
+        ModelResponse(content="好的", done=True),
+    ])
+    loop, _ = build_loop(
+        model, policy, [make_tool("read_working_draft", read_draft)],
+        model_token_budget=100, planning_token_budget=1000)
+    run(loop)
+    assert model.requests[0].budget.remaining_tokens == 100
+    assert model.requests[1].budget.remaining_tokens >= 900
+
+
+def test_plain_turn_without_planning_keeps_model_token_budget():
+    policy = Policy(None)
+
+    async def research(region=None):
+        return dict(_RECORD)
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("s0", "research", region="西安")]),
+        ModelResponse(content="回答", done=True),
+    ])
+    loop, _ = build_loop(
+        model, policy, [make_tool("research", research)],
+        model_token_budget=100, planning_token_budget=1000)
+    run(loop)
+    assert all(request.budget.remaining_tokens <= 100 for request in model.requests)
+
+
+def test_ordinary_chat_without_task_is_not_pushed_toward_delivery():
+    policy, seen = Policy(None), []
+
+    async def research(region=None):
+        seen.append(region)
+        return dict(_RECORD)
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(f"s{i}", "research", region=f"城{i}")])
+        for i in range(6)
+    ] + [ModelResponse(content="回答", done=True)])
+    loop, _ = build_loop(model, policy, [make_tool("research", research)])
+    run(loop)
+    assert not [note for request in model.requests[1:] for note in _system_notes(request)
+                if "只有检索" in note]
+
+
+def test_finalization_rejection_is_state_error_not_revision_conflict():
+    policy, called = Policy(contract(reserve_tokens=500)), []
+
+    async def expand():
+        called.append("expand")
+
+    async def publish():
+        called.append("publish")
+        policy.value = contract(status="complete", summary="已保存")
+
+    tool = make_tool("commit", publish)
+    tool = replace(tool, descriptor=tool.descriptor.model_copy(update={"finalization": True}))
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("x", "expand"), tool_call("c", "commit")]),
+        ModelResponse(done=True),
+    ])
+    loop, _ = build_loop(model, policy, [make_tool("expand", expand), tool])
+    run(loop)
+    assert called == ["publish"]
+    rejected = [r for r in model.requests[1].pending_tool_results if not r.ok]
+    assert rejected and rejected[0].error_code is ErrorCode.VALIDATION_ERROR
+    assert rejected[0].error_code is not ErrorCode.PLAN_REVISION_CONFLICT
+    assert "read_thread_research" in rejected[0].error_message
+
+
+class _ReservingModel(BaseFakeModel):
+    """模拟 provider 边界的预扣：预留不足时按真实实现抛 RUN_LIMIT_EXCEEDED。"""
+
+    def __init__(self, *args, input_estimate=600, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.input_estimate = input_estimate
+
+    async def step(self, request):
+        from Agent.runtime.model_accounting import AttemptAccounting
+        AttemptAccounting(request.budget, self.input_estimate).reserve()
+        return await super().step(request)
+
+
+def test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete():
+    policy = MappingPolicy(contract(token_budget=500, reserve_tokens=10))
+    model = _ReservingModel([ModelResponse(content="不会到达", done=True)])
+    loop, events = build_loop(model, policy)
+    result = run(loop)
+    # 体面收束：不把"单次预扣失败"升级成 Run 失败；用户看到可继续的说明。
+    assert result.status is RunStatus.COMPLETED
+    assert "额度已用完" in result.content
+    assert "未生效" not in result.content
+    assert "上一份报告" not in result.content
+    assert model.steps_taken == 0
+    assert policy.settled[-1]["status"] == "incomplete"
+    assert policy.settled[-1]["error_code"] == "RUN_LIMIT_EXCEEDED"
+    assert any(event.type is EventType.DONE for event in events.list_events("run"))

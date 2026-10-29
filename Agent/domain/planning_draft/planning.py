@@ -1110,7 +1110,7 @@ _GUIDANCE_HEADER = (
 #: ``agent-workbench.js`` 里维护同名文案，契约测试
 #: ``test_planning_ui_affordance_names_match_frontend`` 逐个核对，
 #: 改一处必须同步另一处。
-START_BUTTON_NAME = "生成 HTML 攻略"
+START_BUTTON_NAME = "生成攻略"
 REPORTS_PANEL_NAME = "我的规划"
 #: B07-C32：草稿界面从对话面板顶部的「规划草稿」条整体迁入右栏快照态，
 #: 面板标题由 agent-workbench.js 的 showSnapshot 写为下面这个字面量。
@@ -1122,7 +1122,7 @@ DRAFT_PANEL_NAME = "规划快照"
 #: （按需加载），常驻段每轮都付费，不应重复支付。
 _UI_AFFORDANCE_BLOCK = (
     "工作台可点入口（可直接用这些名称指路）：\n"
-    "- 「" + START_BUTTON_NAME + "」：制作可预览的攻略，不重新排程、不自动保存。\n"
+    "- 「" + START_BUTTON_NAME + "」：工作稿至少有一个行程日后制作并自动保存攻略；报告只做表达、审阅和保存，不重新排程。\n"
     "- 选项卡片：可点选项用于回答提问，选项字面即用户的回答。\n"
     "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出已记录的规划条件与还缺的条件。\n"
     "- 「" + REPORTS_PANEL_NAME + "」：已确认的行程报告在此查看与下载。\n"
@@ -1167,12 +1167,18 @@ def render_planning_guidance(
     if readiness.summary_lines:
         lines.append("当前规划摘要：")
         lines.extend(f"- {line}" for line in readiness.summary_lines)
-    lines.append("规划需求收集状态：" + ("已达到开始生成的最低条件" if readiness.ready else "尚未达到开始生成的最低条件"))
+    lines.append("条件收集：" + ("主要条件已记录" if readiness.ready else "仍有建议补充项"))
     missing = planning_missing_labels(readiness)
     if missing:
-        lines.append(f"仍缺：{'、'.join(missing)}。不得引导用户开始生成。")
-    elif readiness.ready:
+        lines.append(
+            f"建议补充（不阻塞）：{'、'.join(missing)}。不要为了补齐字段而阻塞用户；"
+            "可按默认值/合理假设先形成工作稿，预算等未定项在报告中如实标注。")
+    else:
         lines.append("当前统一工作稿可从空白开始；用 read_working_draft 查看，用 edit_working_draft 局部添加、改动、移动或排序，不重排未指定日期。路线距离/时长需查询后关联，活动顺序与建议时间可由模型安排。")
+    lines.append(
+        "生成报告的前提是工作稿至少有一个行程日与活动；没有活动时先用 "
+        "edit_working_draft 形成工作稿，再 begin_report_task。报告任务只做表达、"
+        "审阅和保存，不在报告任务里重新排行程。")
     lines.append(_UI_AFFORDANCE_BLOCK)
     preferences = tuple(draft.manual_preferences) + tuple(draft.favorite_preferences)
     if preferences:

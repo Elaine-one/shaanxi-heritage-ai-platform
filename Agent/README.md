@@ -10,9 +10,11 @@
 python -m Agent.bootstrap.dev_server
 ```
 
-默认监听 `127.0.0.1:8010`。HTTP 文档为 `http://127.0.0.1:8010/docs`，健康检查为 `http://127.0.0.1:8010/health`。本地身份与前端代理配置见根目录和 `backend/` 的当前开发说明。
+默认监听 `127.0.0.1:8010`。HTTP 文档为 `http://127.0.0.1:8010/api/v1/docs`，健康探针为 `http://127.0.0.1:8010/api/v1/health/live` 与 `http://127.0.0.1:8010/api/v1/health/ready`。本地身份与前端代理配置见根目录和 `backend/` 的当前开发说明。
 
 ## 模型选择
+
+模型计算与前端展示分开配置：`LLM_ENABLE_THINKING` 留空采用通道默认，`0` 发送 `thinking.type=disabled`，`1` 发送 `enabled`；只用于支持该参数的通道。`AGENT_STREAM_THINKING` 仅控制是否投影思考通道，关闭展示不会关闭模型计算，也不删除工具续传所需的私有协议。配置修改后重启服务。当前方舟经济版ID及真实开关探针见[思考控制记录](docs/v1.0/06-实施执行/Harness模型思考控制-实施记录.md)。
 
 canonical Harness 由 `Agent/runtime/model_provider.py` 创建模型，并读取唯一的 `LLM_*` 配置。对话服务与图谱维护命令是否使用模型，取决于各自命令的实现；不要假设所有图谱/RAG维护脚本都会调用 LLM。`LLM_BASE_URL` 对已登记厂商可留空并使用共享地址表；自定义 OpenAI-compatible 服务必须填写该地址。
 

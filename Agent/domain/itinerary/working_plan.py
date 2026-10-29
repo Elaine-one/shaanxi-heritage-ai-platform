@@ -1,0 +1,120 @@
+"""Owner-scoped read model for immutable working revisions (C71)."""
+from Agent.core.contracts import ErrorCode
+from Agent.domain.itinerary.activity_plan import ActivityPlan, Place
+from Agent.domain.planning_draft.planning import compute_readiness, planning_missing_labels
+from Agent.runtime import HarnessRuntimeError
+
+
+def _error(code, message):
+    return HarnessRuntimeError.from_error(code=code, message=message)
+
+
+def _active_plan(store, thread_id, actor):
+    plans = store.list_plans_by_thread(thread_id, actor)
+    working = [p for p in plans if p.working_revision_id]
+    if len(working) > 1:
+        raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "当前会话存在多个工作计划，请先明确目标")
+    if working:
+        return working[0]
+    if any(p.candidate_revision_id or p.committed_revision_id for p in plans):
+        raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "历史工作稿需要显式转换，原数据已保留")
+    return plans[0] if plans else None
+
+
+def working_snapshot(planning_store, plan_store, thread_id, actor):
+    draft = planning_store.get_by_thread(thread_id, actor)
+    if draft is None:
+        raise _error(ErrorCode.PLANNING_DRAFT_NOT_FOUND, "当前会话尚无规划需求")
+    plan = _active_plan(plan_store, thread_id, actor)
+    revision = (plan_store.get_revision(plan.working_revision_id, actor)
+                if plan and plan.working_revision_id else None)
+    itinerary = ActivityPlan.from_payload(revision.payload) if revision else None
+    return draft, plan, revision, itinerary
+
+
+def delivery_status(draft, revision, itinerary) -> dict:
+    """报告交付资格的**唯一**服务端判定。
+
+    硬门槛只有一条：存在非空的工作版本（至少一个行程日、一个活动）。
+    需求字段缺失（预算、偏好等）是 advisory：允许生成，报告按 partial /
+    needs_decision 如实标注。前端只显示本结果，不再各自判断。
+    """
+    readiness = compute_readiness(draft)
+    missing = list(planning_missing_labels(readiness))
+    day_indices = []
+    item_count = 0
+    if itinerary is not None:
+        day_indices = [day.day_index for day in itinerary.days if day.items]
+        item_count = sum(len(day.items) for day in itinerary.days)
+    blockers = []
+    if revision is None or itinerary is None:
+        blockers.append({
+            "code": "working_revision_missing",
+            "message": "还没有行程工作稿，不能生成攻略。",
+            "next_step": "先在对话中排好行程（至少一个行程日与活动），再生成攻略。",
+        })
+    elif not day_indices:
+        blockers.append({
+            "code": "itinerary_empty",
+            "message": "行程工作稿还没有任何活动，不能生成攻略。",
+            "next_step": "先在对话中补充至少一个行程日与活动，再生成攻略。",
+        })
+    return {
+        "can_generate_report": not blockers,
+        "phase": "candidate" if not blockers else "collecting",
+        "revision_id": revision.revision_id if revision else None,
+        "requirements_version": draft.version,
+        "planned_days": day_indices,
+        "activity_count": item_count,
+        "readiness_ready": readiness.ready,
+        "missing_labels": missing,
+        "blockers": blockers,
+        "advisories": [{
+            "code": "requirement_missing",
+            "label": label,
+            "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
+        } for label in missing],
+    }
+
+
+def working_view(draft, plan, revision, itinerary, place_scope=None):
+    """工作稿权威视图。
+
+    ``place_scope`` 由调用方从已核实的 provider 记录构建（地点归属是
+    orchestration 的 owner，domain 不反向依赖）。传入后 ``return_day`` 与
+    ``findings`` 使用与报告 compose 相同的返程事实；缺省仍按旧的结构性
+    身份假设，并由 findings 显式标注未核实。
+    """
+    count = draft.requirements.value_of("travel_days")
+    requested = list(range(1, count + 1)) if isinstance(count, int) and not isinstance(count, bool) else []
+    planned = [day.day_index for day in itinerary.days if day.items] if itinerary else []
+    departure_name = draft.requirements.value_of("departure_location")
+    departure = itinerary.departure if itinerary else (
+        Place(place_id=departure_name, name=departure_name) if departure_name else None)
+    if itinerary is not None:
+        return_fact = itinerary.return_fact(place_scope)
+        findings = [x.model_dump() for x in itinerary.findings(return_fact=return_fact)]
+        return_day = return_fact.day_index
+    else:
+        findings, return_day = [], None
+    return {
+        "stage": "working_draft" if revision else "empty_working_draft",
+        "draft_id": draft.draft_id, "requirements_version": draft.version,
+        "plan_id": plan.plan_id if plan else None,
+        "working_revision_id": revision.revision_id if revision else None,
+        "schema_version": 10, "days": itinerary.to_payload()["days"] if itinerary else [],
+        "departure": departure.model_dump() if departure else None,
+        "findings": findings,
+        "positions": list(itinerary.position_chain()) if itinerary else [],
+        "return_day": return_day,
+        "latest_report_id": plan.latest_report_id if plan else None,
+        "requested_days": requested, "planned_day_indices": planned,
+        "missing_day_indices": sorted(set(requested) - set(planned)),
+        "delivery": delivery_status(draft, revision, itinerary),
+        "user_selected_heritage_ids": [p.heritage_id for p in draft.manual_preferences],
+        "favorite_preferences": [{key: getattr(p, key) for key in (
+            "heritage_id", "name", "category", "region")} for p in draft.favorite_preferences],
+        "note": "工作稿已持久保留；生成攻略后自动保存独立报告版本。时间和驻留为计划建议。",
+    }
+
+

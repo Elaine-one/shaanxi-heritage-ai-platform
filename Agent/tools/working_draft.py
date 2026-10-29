@@ -1,655 +1,492 @@
-"""Single-path, owner-scoped editing for the model-led itinerary work draft."""
-from collections.abc import Callable, Mapping
-from dataclasses import replace
+"""C71 direct activity editing; no scheduler, approval transition or private loop."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date, timedelta
+import json
 from uuid import uuid4
 
-from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor, utc_now
+from pydantic import ValidationError
+
+from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
+from Agent.core.contracts.immutable import unfreeze_json
+from Agent.domain.itinerary.activity_plan import Activity, ActivityPlan, Place, PositionChainConflict
+from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
-from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftStatus
-from Agent.domain.itinerary.working_draft import (
-    adjacent_route_pairs, day_position, ensure_day,
-    filter_stale_route_facts, insertion_position, route_name, text_location,
-)
-from Agent.domain.itinerary.travel_planning import (
-    CandidateItinerary, CapabilityState, InformationStatus, ItineraryActivity,
-    ItineraryLeg, LocationPrecision, LocationRef, LocationSource,
-    candidate_from_payload, candidate_to_payload, validate_transport_mode,
-)
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 
-
 READ_WORKING_DRAFT = "read_working_draft"
 EDIT_WORKING_DRAFT = "edit_working_draft"
-_EDITABLE_STATUS = {RevisionStatus.CANDIDATE, RevisionStatus.PREVIEW,
-                    RevisionStatus.EDIT_REQUESTED, RevisionStatus.APPROVED}
 
 
-def _error(code, message):
-    return HarnessRuntimeError.from_error(code=code, message=message)
+def _error(code, message, *, details=None):
+    return HarnessRuntimeError.from_error(code=code, message=message, details=details)
 
 
-def read_working_draft_descriptor() -> ToolDescriptor:
-    return ToolDescriptor(
-        name=READ_WORKING_DRAFT,
-        description=(
-            "读取当前 Thread 的行程工作稿。可从空白开始；结果只反映最新不可变 revision，"
-            "路线距离/交通时长只显示服务端查询结果，不把模型建议当成已核实事实。"
-        ),
+def _cancel(check):
+    if check():
+        raise _error(ErrorCode.RUN_CANCELLED, "工作稿修改已取消")
+
+
+def read_working_draft_descriptor():
+    return ToolDescriptor(name=READ_WORKING_DRAFT,
+        description="读取当前会话不可变工作版本、需求版本、统一活动和待核实项；不启动排程或生成报告。",
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-        timeout_seconds=10, idempotent=True,
-    )
+        timeout_seconds=10, idempotent=True, finalization=True, recovery_safe=True)
 
 
-def _owned_draft(composition, thread_id, actor_user_id):
-    draft = composition.persistence.planning_store.get_by_thread(thread_id, actor_user_id)
-    if draft is None:
-        raise _error(ErrorCode.PLANNING_DRAFT_NOT_FOUND, "当前会话尚无规划草稿")
-    return draft
-
-
-def _active_plan(plan_store, thread_id, actor_user_id):
-    plans = plan_store.list_plans_by_thread(thread_id, actor_user_id)
-    plan = next((p for p in plans if p.candidate_revision_id), None)
-    if plan is None:
-        plan = next((p for p in plans if p.committed_revision_id), None)
-    if plan is None and plans:
-        plan = plans[0]
-    return plan
-
-
-def _current_revision(plan_store, plan, actor_user_id):
-    if plan is None:
-        return None
-    revision_id = plan.candidate_revision_id or plan.committed_revision_id
-    if revision_id is None:
-        return None
-    return plan_store.get_revision(revision_id, actor_user_id)
-
-
-def _activity_view(item):
-    return {
-        "activity_id": item.activity_id, "kind": item.kind,
-        "title": item.title, "description": item.description,
-        "location": item.location,
-        "information_status": item.information_status.value,
-        "heritage_id": item.heritage_id,
-        "research_record_ids": list(item.research_record_ids),
-        "start_time": item.start_time, "end_time": item.end_time,
-        "duration_minutes": item.duration_minutes,
-        "source": item.source,
-    }
-
-
-def _day_coverage(draft, itinerary):
-    raw_days = draft.requirements.value_of("travel_days")
-    requested = list(range(1, raw_days + 1)) if isinstance(raw_days, int) and not isinstance(raw_days, bool) else []
-    planned = sorted({day.day_index for day in (itinerary.days if itinerary else ()) if day.items})
-    return {
-        "requested_days": requested,
-        "planned_day_indices": planned,
-        "missing_day_indices": sorted(set(requested) - set(planned)),
-    }
-
-
-def _working_view(draft, plan, revision, itinerary):
-    return {
-        "stage": "working_draft" if revision else "empty_working_draft",
-        "draft_id": draft.draft_id,
-        "version": draft.version,
-        "plan_id": plan.plan_id if plan else None,
-        "revision_id": revision.revision_id if revision else None,
-        "revision_status": revision.status.value if revision else None,
-        "days": [{"day_index": day.day_index, "plan_date": day.plan_date,
-                  "theme": day.theme,
-                  "items": [_activity_view(item) for item in day.items]}
-                 for day in itinerary.days] if itinerary else [],
-        **_day_coverage(draft, itinerary),
-        "route_facts": [{"from_activity_id": leg.from_activity_id,
-                         "to_activity_id": leg.to_activity_id,
-                         "from": leg.from_location.name,
-                         "to": leg.to_location.name,
-                         "transport_mode": leg.transport_mode,
-                         "distance_km": leg.distance_km,
-                         "duration_minutes": leg.duration_minutes,
-                         "information_status": leg.information_status.value,
-                         "research_record_id": leg.research_record_id}
-                        for leg in (itinerary.legs if itinerary else ())],
-        "user_selected_heritage_ids": [p.heritage_id for p in draft.manual_preferences],
-        "note": "工作稿尚未保存；活动顺序与时间是可修改的计划建议，路线数字仅来自实际查询。",
-    }
-
-
-def build_read_working_draft_tool(composition_resolver: Callable) -> AsyncTool:
+def build_read_working_draft_tool(resolver, place_scope_provider=None):
     async def read(*, actor_user_id=None, thread_id=None):
         if not actor_user_id or not thread_id:
             raise _error(ErrorCode.VALIDATION_ERROR, "缺少可信的会话执行上下文")
-        composition = composition_resolver()
-        draft = _owned_draft(composition, thread_id, actor_user_id)
-        plan_store = composition.persistence.plan_store
-        plan = _active_plan(plan_store, thread_id, actor_user_id)
-        revision = _current_revision(plan_store, plan, actor_user_id)
-        itinerary = candidate_from_payload(revision.payload) if revision else None
-        return _working_view(draft, plan, revision, itinerary)
+        persistence = resolver().persistence
+        draft, plan, revision, itinerary = working_snapshot(
+            persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)
+        scope = (place_scope_provider(
+            thread_id=thread_id, actor_user_id=actor_user_id, plan=itinerary)
+            if place_scope_provider is not None else None)
+        return working_view(draft, plan, revision, itinerary, place_scope=scope)
     return AsyncTool(read_working_draft_descriptor(), read)
 
 
-#: 活动字段的 schema 块——``activities`` 数组项与顶层单活动参数**共用同一份**。
-#: 此前两处逐项重复（约 200 est tokens 的纯重复），改一处忘另一处就会让
-#: "批量添加"与"单个修改"的字段口径分叉。
-_ACTIVITY_SCHEMA = {
-    "day_index": {"type": "integer", "minimum": 1},
-    "position": {"type": "integer", "minimum": 0},
-    "kind": {"type": "string", "enum": [
-        "heritage", "dining", "poi", "transport", "lodging", "rest", "optional",
-    ]},
-    "title": {"type": "string", "minLength": 1, "maxLength": 200},
-    "description": {"type": "string", "maxLength": 1000},
-    "location": {"type": "string", "maxLength": 300},
-    "heritage_id": {"type": ["string", "null"]},
-    "research_record_ids": {"type": "array", "items": {"type": "string"}},
-    "start_time": {"type": ["string", "null"], "pattern": "^[0-2][0-9]:[0-5][0-9]$"},
-    "duration_minutes": {"type": ["integer", "null"], "minimum": 0},
-    "visit_note": {"type": "string", "maxLength": 1000},
-}
+def edit_working_draft_descriptor():
+    schema = Activity.model_json_schema()
+    properties = {key: value for key, value in schema["properties"].items()
+                  if key not in {"provenance", "activity_id"}}
+    properties["heritage_id"] = {**properties.get("heritage_id", {}), "description": (
+        "非遗项目稳定编号。只有手选/收藏项目可直接写入；查询得到的项目还必须在 "
+        "observation_ids 中绑定同一条 query_heritage 研究记录。")}
+    properties["observation_ids"] = {**properties.get("observation_ids", {}), "description": (
+        "真实研究记录 ID。heritage 活动未在手选/收藏中时，至少一条记录必须来自本会话 "
+        "query_heritage 且其结果包含同一 heritage_id；把该查询返回的 "
+        "research_record_status.record_id（或 read_thread_research 的 record_id）填在这里。")}
+    item = {"type": "object", "properties": {**properties,
+            "activity_id": {"type": "string"}, "day_index": {"type": "integer", "minimum": 1},
+            "position": {"type": "integer", "minimum": 0}},
+            "required": ["kind", "title"], "additionalProperties": False}
+    return ToolDescriptor(name=EDIT_WORKING_DRAFT, description=(
+        "直接提出并编辑当前行程统一活动，不调用另一个排程模型。交通必须写 origin/destination/mode，"
+        "地点使用 place_id/name；未知可留空。首次/整日提案用 replace_days（只替换显式列出的日），"
+        "也可 add/add_many/update/remove/reorder/move。传最新 expected_revision_id 和 expected_draft_version"
+        "（即 requirements_version）；编辑不增加需求版本。手选项目不可静默删替。"
+        "heritage 活动的 heritage_id 只能来自手选/收藏，或 observation_ids 中至少一条本会话真实 "
+        "query_heritage 记录（该记录结果包含同一 heritage_id）；查询项目只写编号、不填 observation_ids "
+        "会被拒绝——把查询返回的 research_record_status.record_id 填入该活动的 observation_ids 再提交。"
+        "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
+        "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
+        "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
+        "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
+        "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
+        "每天首个活动若地点与上一日结束地点不同，必须先加显式交通活动；"
+        "行政区/城市名不是具体活动地点，不能替代 POI 的 place_id/name。"),
+        input_schema={"type": "object", "$defs": schema.get("$defs", {}), "properties": {
+            **properties,
+            "operation": {"type": "string", "enum": ["replace_days", "add", "add_many", "update", "remove", "reorder", "move"]},
+            "expected_draft_version": {"type": "integer", "minimum": 1},
+            "expected_revision_id": {"type": ["string", "null"]},
+            "day_index": {"type": "integer", "minimum": 1},
+            "activity_id": {"type": "string"},
+            "activity_ids": {"type": "array", "items": {"type": "string"}},
+            "position": {"type": "integer", "minimum": 0},
+            "target_day_index": {"type": "integer", "minimum": 1},
+            "round_trip_required": {"type": "boolean"},
+            "activities": {"type": "array", "items": item, "minItems": 1, "maxItems": 100},
+            "days": {"type": "array", "minItems": 1, "maxItems": 366, "items": {
+                "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
+                    "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},
+                    "items": {"type": "array", "items": item, "maxItems": 100}},
+                "required": ["day_index", "items"], "additionalProperties": False}},
+        }, "required": ["operation", "expected_draft_version"], "additionalProperties": False},
+        timeout_seconds=15, idempotent=False, mutation_scope="working_plan", finalization=True)
 
 
-def edit_working_draft_descriptor() -> ToolDescriptor:
-    text = {"type": "string", "maxLength": 1000}
-    activity_item_schema = {
-        "type": "object",
-        "properties": _ACTIVITY_SCHEMA,
-        "required": ["day_index", "kind", "title"],
-        "additionalProperties": False,
-    }
-    top_level_properties = {
-        "expected_revision_id": {"type": ["string", "null"]},
-        "expected_draft_version": {"type": "integer", "minimum": 1},
-        "day_index": {"type": "integer", "minimum": 1},
-        "operation": {
-            "type": "string",
-            "enum": ["add", "add_many", "update", "remove", "reorder", "move", "attach_route_fact"],
-        },
-        "activities": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 100,
-            "items": activity_item_schema,
-        },
-        "activity_id": {"type": "string", "minLength": 1},
-        "activity_ids": {"type": "array", "items": {"type": "string"}},
-        "target_day_index": {"type": "integer", "minimum": 1},
-        "from_activity_id": {"type": ["string", "null"]},
-        "to_activity_id": {"type": "string", "minLength": 1},
-        "research_record_id": {"type": "string", "minLength": 1},
-        # 单活动操作（update/remove/reorder/move）的字段与 activities 项**同源**：
-        # 此前两处逐项重复，改一处忘另一处就会让"批量添加"与"单个修改"的
-        # 字段口径分叉。
-        **_ACTIVITY_SCHEMA,
-    }
-    return ToolDescriptor(
-        name=EDIT_WORKING_DRAFT,
-        description=(
-            "在同一个有序活动真相中创建或修改行程工作稿，可从空白开始；支持活动增改删、"
-            "目标日内排序、跨日移动和把实际路线查询结果关联到相邻活动。只修改明确目标项/日期；"
-            "不设每日活动数量或负荷门，不提交坐标、距离或已核实交通时长。先 read_working_draft，"
-            "并始终传最新 revision_id；手选非遗必须先经 update_draft 的可信偏好更新才能取消。"
-            "同一轮若需修改多个日期，请用 add_many 合并成一次原子工作稿写入。"
-            "各 operation 所需参数（day_index **始终必填**，指向目标日；用 add_many 时"
-            "它被忽略、实际日期取自 activities 每条的 day_index）："
-            "add 需 activities；update 需 activity_id 与要改的字段；"
-            "remove 需 activity_id；reorder 需 activity_ids（须完整覆盖该日全部活动）；"
-            "move 需 activity_id 与 target_day_index；attach_route_fact 需 to_activity_id "
-            "（可带 from_activity_id）与 research_record_id。"
-        ),
-        input_schema={
-            "type": "object",
-            "properties": top_level_properties,
-            "required": ["operation", "expected_draft_version", "day_index"],
-            "additionalProperties": False,
-        },
-        timeout_seconds=15,
-        idempotent=False,
-    )
-
-
-def _is_selected(draft, heritage_id):
-    return heritage_id is not None and any(
-        pref.heritage_id == heritage_id for pref in draft.manual_preferences
-    )
-
-
-def _contains_heritage_id(value, heritage_id):
-    if isinstance(value, dict):
-        return value.get("heritage_id") == heritage_id or any(
-            _contains_heritage_id(child, heritage_id) for child in value.values()
-        )
+def _contains_identity(value, identity):
+    if isinstance(value, Mapping):
+        return value.get("heritage_id") == identity or any(_contains_identity(x, identity) for x in value.values())
     if isinstance(value, (list, tuple)):
-        return any(_contains_heritage_id(child, heritage_id) for child in value)
+        return any(_contains_identity(x, identity) for x in value)
     return False
 
 
-def _validate_research(composition, thread_id, actor, ids):
-    ids = tuple(ids or ())
-    if ids:
-        composition.persistence.research_store.validate_ids(
-            thread_id=thread_id, actor_user_id=actor, record_ids=ids,
-        )
-    return ids
+def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
+    """本会话/owner 内实际查询过该项目的记录（供错误修复路径直接引用）。
+
+    只做来源定位，不把"名称相似"或"同地区"当成该项目；精确结构匹配仍由
+    ``_contains_identity`` 完成，并且读侧 store 已限定 thread/owner。
+    """
+    lister = getattr(persistence.research_store, "list_for_thread", None)
+    if lister is None:
+        return []
+    rows = lister(thread_id=draft.thread_id, actor_user_id=actor, limit=20,
+                  tool_name="query_heritage", query_text=heritage_id)
+    return [row["record_id"] for row in rows
+            if row.get("source", row.get("tool_name")) == "query_heritage"
+            and _contains_identity(row.get("result"), heritage_id)]
 
 
-def _position(items, position):
+def _heritage_source_error(item, *, day_index, position, available, provided):
+    """复用 VALIDATION_ERROR，附带可直接执行的活动位置、字段与真实记录 ID。"""
+    location = []
+    if day_index is not None:
+        location.append(f"第 {day_index} 天")
+    if position is not None:
+        location.append(f"第 {position} 个活动")
+    where = "、".join(location) or "当前活动"
+    quoted = "、".join(available[:3])
+    if not provided:
+        problem = "缺少 observation_ids"
+        step = (f"把 {quoted} 中至少一个 record_id 填入该活动的 observation_ids 后重试"
+                if quoted else
+                f"先调用 query_heritage(heritage_id=\"{item.heritage_id}\") 取得真实记录，"
+                "再把返回的 research_record_status.record_id 填入 observation_ids 后重试")
+    else:
+        provided_list = "、".join(provided[:3])
+        problem = (f"observation_ids（{provided_list}）中没有任何 query_heritage "
+                   "记录包含该项目")
+        step = (f"改用本会话包含该项目的记录 {quoted}（填入 observation_ids）"
+                if quoted else
+                f"先调用 query_heritage(heritage_id=\"{item.heritage_id}\") 取得真实记录，"
+                "再把返回的 research_record_status.record_id 填入 observation_ids")
+    message = (f"非遗活动「{item.title}」（{item.heritage_id}，{where}）来源不合法："
+               f"{problem}，且它不是手选/收藏项目。{step}；只写 heritage_id 或引用其他项目的记录都不行。")
+    details = {
+        "kind": "heritage_source_missing" if not provided else "heritage_source_mismatch",
+        "activity": {"day_index": day_index, "position": position,
+                     "title": item.title, "heritage_id": item.heritage_id},
+        "missing_field": "observation_ids",
+        "provided_observation_ids": list(provided),
+        "available_query_record_ids": available[:3],
+        "allowed_sources": ["manual_preference", "favorite_preference",
+                            "query_heritage_observation"],
+        "next_step": step,
+    }
+    raise _error(ErrorCode.VALIDATION_ERROR, message, details=details)
+
+
+def _route_core(value) -> str:
+    """去空白与行政区后缀，保留可比较的地点核心名。"""
+    text = "".join(str(value or "").split())
+    if len(text) > 2 and text[-1] in "市区县":
+        text = text[:-1]
+    return text
+
+
+def _same_route_place(recorded, expected) -> bool:
+    """路线记录与活动的同一地点：provider 常带省/市前缀，活动用自然名。
+
+    逐字相等会把「陕西省咸阳市」与「咸阳市」、「陕西省渭南市韩城市韩城
+    古城」与「韩城古城」判成不同地点，导致合法工作稿永远无法落库。这里按
+    去后缀后的「短名是长名后缀」做地点身份归一；短名至少 2 字，避免
+    「市/区」等泛化。
+    """
+    left = _route_core(recorded)
+    right = _route_core(expected)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    short, long = (left, right) if len(left) <= len(right) else (right, left)
+    return len(short) >= 2 and long.endswith(short)
+
+
+def _validate_observations(persistence, draft, actor, item, *, day_index=None, position=None):
+    store = persistence.research_store
     try:
-        return insertion_position(items, position)
-    except ValueError:
-        raise _error(ErrorCode.VALIDATION_ERROR, "活动顺序位置不合法")
+        store.validate_ids(thread_id=draft.thread_id, actor_user_id=actor,
+                           record_ids=item.observation_ids)
+    except HarnessRuntimeError as exc:
+        if exc.code is not ErrorCode.VALIDATION_ERROR:
+            raise
+        # 引用校验发生在具体活动上下文之外；补上日/序号/标题，模型才能定位
+        # 是哪条活动的 observation_ids 编错了。
+        details = dict(exc.error.details or {})
+        details.setdefault("kind", "research_record_reference")
+        details["activity"] = {"day_index": day_index, "position": position,
+                               "title": item.title, "kind": item.kind}
+        raise _error(ErrorCode.VALIDATION_ERROR, exc.error.message,
+                     details=details) from None
+    preferences = (*draft.manual_preferences, *draft.favorite_preferences)
+    if item.kind == "heritage" and not any(p.heritage_id == item.heritage_id for p in preferences):
+        records = [store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=key)
+                   for key in item.observation_ids]
+        if not any(row and row["tool_name"] == "query_heritage" and _contains_identity(row["result"], item.heritage_id)
+                   for row in records):
+            _heritage_source_error(item, day_index=day_index, position=position,
+                available=_heritage_query_record_ids(persistence, draft, actor, item.heritage_id),
+                provided=item.observation_ids)
+    if item.route_record_id:
+        record = store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=item.route_record_id)
+        query = record["query"] if record else {}
+        # lookup_travel_route only accepts these two provider modes; the
+        # unified activity uses driving/public_transit names.
+        mode = {"driving": "self_driving", "self_driving": "self_driving",
+                "public_transit": "public_transport", "public_transport": "public_transport",
+                "walking": "walking", "bicycling": "bicycling",
+                "rail": "rail", "flight": "flight"}[item.mode]
+        expected = {"origin": item.origin.name, "destination": item.destination.name,
+                    "transport_mode": mode}
+        recorded = {"tool_name": record["tool_name"] if record else None,
+                    "origin": query.get("origin"),
+                    "destination": query.get("destination"),
+                    "transport_mode": query.get("transport_mode", "self_driving")}
+        if (not record or record["tool_name"] != "lookup_travel_route"
+                or not _same_route_place(recorded["origin"], expected["origin"])
+                or not _same_route_place(recorded["destination"], expected["destination"])
+                or recorded["transport_mode"] != expected["transport_mode"]):
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                "路线观察与当前交通起终点、方式不一致：" + str(recorded),
+                details={
+                    "kind": "route_observation_mismatch",
+                    "route_record_id": item.route_record_id,
+                    "expected": expected,
+                    "recorded": recorded,
+                    "next_step": (
+                        "用与当前 origin/destination/transport_mode 语义一致的 "
+                        "lookup_travel_route 记录（provider 的省市前缀与活动自然名"
+                        "视为同一地点）；把同一条 record_id 同时写入 "
+                        "route_record_id 与 observation_ids；不要提交测量数字。"
+                        "若当前移动是步行/骑行/铁路/航班，不必绑定路线测量，"
+                        "但必须显式写交通活动的两端与方式。"),
+                })
+        result = record["result"].get("result", {})
+        if result.get("capability", {}).get("state") not in {"available", "degraded"}:
+            raise _error(ErrorCode.VALIDATION_ERROR, "路线观察没有有效结果",
+                details={"kind": "route_observation_unavailable",
+                         "route_record_id": item.route_record_id,
+                         "capability": result.get("capability"),
+                         "next_step": "重新查询路线；能力不可用时如实说明，不要编造距离或耗时。"})
 
 
-def _build_item(composition, draft, thread_id, actor, *, kind, title,
-                description="", location="", heritage_id=None,
-                research_record_ids=(), start_time=None,
-                duration_minutes=None, visit_note=""):
-    if not kind or not title:
-        raise _error(ErrorCode.VALIDATION_ERROR, "新增活动需要类型和名称")
-    refs = _validate_research(composition, thread_id, actor, research_record_ids)
-    selected = _is_selected(draft, heritage_id)
-    favorite = heritage_id is not None and any(
-        pref.heritage_id == heritage_id for pref in draft.favorite_preferences
-    )
-    if kind == "heritage" and heritage_id and not selected:
-        verified = favorite or any(
-            (record := composition.persistence.research_store.get_owned_record(
-                thread_id=thread_id, actor_user_id=actor, record_id=record_id,
-            )) is not None
-            and record["tool_name"] == "query_heritage"
-            and _contains_heritage_id(record["result"], heritage_id)
-            for record_id in refs
-        )
-        if not verified:
-            raise _error(ErrorCode.VALIDATION_ERROR,
-                         "非遗活动必须来自当前用户手选或当前会话真实查询结果")
-    pref = next((p for p in draft.manual_preferences if p.heritage_id == heritage_id), None)
-    if pref is None:
-        pref = next((p for p in draft.favorite_preferences if p.heritage_id == heritage_id), None)
-    location_ref = text_location(location)
-    if pref is not None and kind == "heritage":
-        location_ref = LocationRef(raw_text=pref.region or pref.name,
-                                   name=pref.name, admin_region=pref.region,
-                                   precision=LocationPrecision.REGION,
-                                   source=LocationSource.DRAFT)
-    return ItineraryActivity(
-        activity_id=str(uuid4()), kind=kind, title=title,
-        description=description or "", location=location or title,
-        information_status=InformationStatus.NEEDS_CONFIRMATION,
-        heritage_id=heritage_id, research_record_ids=refs,
-        location_ref=location_ref,
-        preference_priority=("manual" if selected else "favorites" if pref else None),
-        visit_note=visit_note or "", start_time=start_time,
-        duration_minutes=duration_minutes,
-        source="user_selected" if selected else "model",
-    )
-
-
-def _parse_route_record(composition, thread_id, actor, record_id,
-                        from_activity, to_activity, itinerary):
-    store = composition.persistence.research_store
-    record = store.get_owned_record(thread_id=thread_id, actor_user_id=actor,
-                                    record_id=record_id)
-    if record is None or record["tool_name"] != "lookup_travel_route":
-        raise _error(
-            ErrorCode.VALIDATION_ERROR,
-            "路线引用必须来自当前会话实际路线查询：请先用 lookup_travel_route "
-            "查询该段路线，再把返回的路线引用挂到对应活动上",
-        )
-    query = record["query"]
-    expected_origin = itinerary.origin.name if from_activity is None else route_name(from_activity)
-    if (query.get("origin", "").strip() != expected_origin
-            or query.get("destination", "").strip() != route_name(to_activity)):
-        raise _error(ErrorCode.VALIDATION_ERROR, "路线查询起终点与当前相邻活动不一致")
-    result = record["result"]
-    data = result.get("result") if isinstance(result, dict) else None
-    capability = data.get("capability") if isinstance(data, dict) else None
-    if not isinstance(capability, dict) or capability.get("state") not in {
-        CapabilityState.AVAILABLE.value, CapabilityState.DEGRADED.value,
-    }:
-        raise _error(ErrorCode.VALIDATION_ERROR, "路线查询没有可关联的有效事实")
-    try:
-        mode = validate_transport_mode(query.get("transport_mode", "self_driving"))
-        status = InformationStatus(data.get("information_status", "estimated"))
-        distance = data.get("distance_km")
-        duration = data.get("duration_minutes")
-    except Exception:
-        raise _error(ErrorCode.VALIDATION_ERROR, "路线查询事实结构不合法") from None
-    from_ref = itinerary.origin if from_activity is None else (
-        from_activity.location_ref or text_location(route_name(from_activity))
-    )
-    to_ref = to_activity.location_ref or text_location(route_name(to_activity))
-    if from_ref is None or to_ref is None:
-        raise _error(ErrorCode.VALIDATION_ERROR, "路线活动缺少可追溯地点")
-    return ItineraryLeg(
-        from_location=from_ref, to_location=to_ref, transport_mode=mode,
-        distance_km=distance, duration_minutes=duration,
-        information_status=status, source="lookup_travel_route",
-        from_activity_id=from_activity.activity_id if from_activity else None,
-        to_activity_id=to_activity.activity_id,
-        research_record_id=record_id,
-    )
-
-
-def _check_day_limit(draft, day_index):
-    value = draft.requirements.value_of("travel_days")
-    if value is None:
-        return
-    try:
-        count = int(value)
-    except (TypeError, ValueError):
-        return
-    if day_index > count:
-        raise _error(ErrorCode.VALIDATION_ERROR,
-                     "日期超出用户当前确认的行程天数；先经 update_draft 更新天数")
-
-
-def build_edit_working_draft_tool(composition_resolver: Callable) -> AsyncTool:
-    async def edit(day_index=None, operation=None, activities=None, expected_revision_id=None,
-                   expected_draft_version=None,
-                   activity_id=None, activity_ids=None, target_day_index=None,
-                   position=None, kind=None, title=None, description=None,
-                   location=None, heritage_id=None, research_record_ids=None,
-                   start_time=None, duration_minutes=None, visit_note=None,
-                   from_activity_id=None, to_activity_id=None,
-                   research_record_id=None, *, actor_user_id=None,
-                   thread_id=None, run_id=None, is_cancelled=None):
+def build_edit_working_draft_tool(resolver, place_scope_provider=None):
+    async def edit(operation, expected_draft_version, expected_revision_id=None,
+                   days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,
+                   position=None, target_day_index=None, round_trip_required=None, *, actor_user_id=None, thread_id=None,
+                   run_id=None, is_cancelled=None, **fields):
         if not actor_user_id or not thread_id or not run_id or not callable(is_cancelled):
             raise _error(ErrorCode.VALIDATION_ERROR, "缺少可信的会话执行上下文")
-        if operation != "add_many" and (isinstance(day_index, bool)
-                or not isinstance(day_index, int) or day_index < 1):
-            raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不合法")
-        _check_cancelled(is_cancelled)
-        composition = composition_resolver()
-        draft = _owned_draft(composition, thread_id, actor_user_id)
-        if expected_draft_version != draft.version:
-            raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT,
-                         "规划草稿版本已变化，请先 read_working_draft")
-        plan_store = composition.persistence.plan_store
-        plan = _active_plan(plan_store, thread_id, actor_user_id)
-        current = _current_revision(plan_store, plan, actor_user_id)
-        if plan is not None and plan.candidate_revision_id:
-            if expected_revision_id != plan.candidate_revision_id:
-                raise _error(ErrorCode.PLAN_REVISION_CONFLICT,
-                             "工作稿版本已变化，请先 read_working_draft")
-            if current.status not in _EDITABLE_STATUS:
-                raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "当前候选状态不允许编辑")
-            if current.status is RevisionStatus.APPROVED:
-                current = plan_store.transition_status(
-                    plan.plan_id, current.revision_id,
-                    RevisionStatus.EDIT_REQUESTED, actor_user_id,
-                )
-            itinerary = candidate_from_payload(current.payload)
-        else:
-            if expected_revision_id is not None:
-                raise _error(ErrorCode.PLAN_REVISION_CONFLICT,
-                             "当前工作稿没有该 revision，请先 read_working_draft")
-            if current is not None:
-                base_revision = current
-                itinerary = candidate_from_payload(current.payload)
-            else:
-                base_revision = None
-                origin_text = draft.requirements.value_of("departure_location") or "尚未提供"
-                origin = LocationRef(raw_text=origin_text, name=origin_text,
-                                     source=LocationSource.DRAFT)
-                itinerary = CandidateItinerary(
-                    itinerary_id=str(uuid4()), draft_id=draft.draft_id,
-                    origin=origin, days=(),
-                )
-            base_revision = current if plan and plan.committed_revision_id else None
-        days = list(itinerary.days)
-        requested_days = []
-        added_activity_ids = []
-        if operation == "add_many":
-            # Tool arguments are frozen before dispatch, so JSON arrays arrive
-            # as tuples. Accept the immutable sequence rather than rejecting a
-            # valid model tool call.
-            if not isinstance(activities, (list, tuple)) or not activities:
-                raise _error(ErrorCode.VALIDATION_ERROR, "add_many 至少需要一条活动")
-            for entry in activities:
-                if not isinstance(entry, Mapping):
-                    raise _error(ErrorCode.VALIDATION_ERROR, "批量活动结构不合法")
-                target_day = entry.get("day_index")
-                if isinstance(target_day, bool) or not isinstance(target_day, int) or target_day < 1:
-                    raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不合法")
-                _check_day_limit(draft, target_day)
-                requested_days.append(target_day)
-            for entry in activities:
-                target_day = entry["day_index"]
-                target_pos_for_batch = day_position(days, target_day)
-                if target_pos_for_batch is None:
-                    days = ensure_day(days, target_day)
-                    target_pos_for_batch = day_position(days, target_day)
-                target_for_batch = days[target_pos_for_batch]
-                batch_items = list(target_for_batch.items)
-                item = _build_item(
-                    composition, draft, thread_id, actor_user_id,
-                    kind=entry.get("kind"), title=entry.get("title"),
-                    description=entry.get("description", ""),
-                    location=entry.get("location", ""),
-                    heritage_id=entry.get("heritage_id"),
-                    research_record_ids=entry.get("research_record_ids", ()),
-                    start_time=entry.get("start_time"),
-                    duration_minutes=entry.get("duration_minutes"),
-                    visit_note=entry.get("visit_note", ""),
-                )
-                batch_items.insert(_position(batch_items, entry.get("position")), item)
-                days[target_pos_for_batch] = replace(target_for_batch, items=tuple(batch_items))
-                added_activity_ids.append(item.activity_id)
-            itinerary = replace(itinerary, days=tuple(days))
-            # Continue through the single shared revision/CAS commit path.
-            day_index = requested_days[0]
-        else:
-            _check_day_limit(draft, day_index)
-        target_pos = day_position(days, day_index)
-        if operation in {"add", "attach_route_fact"} and target_pos is None:
-            days = ensure_day(days, day_index)
-            target_pos = day_position(days, day_index)
-        if target_pos is None:
-            raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不存在；先创建该日活动")
-        if target_day_index is not None:
-            _check_day_limit(draft, target_day_index)
-            if isinstance(target_day_index, bool) or not isinstance(target_day_index, int) or target_day_index < 1:
+        _cancel(is_cancelled)
+        persistence = resolver().persistence
+        draft, plan, revision, current = working_snapshot(persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)
+        if isinstance(expected_draft_version, bool) or expected_draft_version != draft.version:
+            raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT, "需求版本已变化，请读取最新工作稿")
+        if expected_revision_id != (revision.revision_id if revision else None):
+            raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "工作版本已变化，请读取最新工作稿")
+        if current is None:
+            name = draft.requirements.value_of("departure_location")
+            current = ActivityPlan(departure=Place(place_id=name, name=name) if name else None)
+        requested_days = draft.requirements.value_of("travel_days")
+        departure_date = draft.requirements.value_of("plan_date")
+        raw = current.to_payload()
+        raw["requirements_version"] = draft.version
+        if round_trip_required is not None:
+            if not isinstance(round_trip_required, bool):
+                raise _error(ErrorCode.VALIDATION_ERROR, "往返要求必须是布尔值")
+            raw["round_trip_required"] = round_trip_required
+        raw["requested_days"], raw["departure_date"] = requested_days, departure_date
+        by_day = {day["day_index"]: day for day in raw["days"]}
+        existing = {item.activity_id: item for day in current.days for item in day.items}
+        # activity_id 全稿唯一：按 ID 更新/删除/移动时不必再让模型猜所属日序；
+        # 真实会话曾因缺 day_index 得到“目标日期不合法”并连续失败。
+        if operation in {"update", "remove", "move"} and day_index is None and activity_id:
+            day_index = next((day.day_index for day in current.days
+                              for item in day.items if item.activity_id == activity_id), None)
+        if operation in {"update", "remove", "move"} and day_index is None:
+            raise _error(ErrorCode.VALIDATION_ERROR,
+                "目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
+        added_ids = []
+
+        def day(number):
+            if isinstance(number, bool) or not isinstance(number, int) or number < 1:
                 raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不合法")
-        target = days[target_pos]
-        items = list(target.items)
-        selected_ids = {p.heritage_id for p in draft.manual_preferences}
-        route_record_to_attach = None
-        if operation == "add_many":
-            # All entries were validated and applied to the local candidate above.
-            pass
-        elif operation == "add":
-            item = _build_item(
-                composition, draft, thread_id, actor_user_id,
-                kind=kind, title=title, description=description,
-                location=location or "", heritage_id=heritage_id,
-                research_record_ids=research_record_ids,
-                start_time=start_time, duration_minutes=duration_minutes,
-                visit_note=visit_note or "",
-            )
-            items.insert(_position(items, position), item)
-            activity_id = item.activity_id
-        elif operation == "update":
-            idx = next((i for i, item in enumerate(items)
-                        if item.activity_id == activity_id), None)
-            if idx is None:
-                raise _error(ErrorCode.VALIDATION_ERROR, "目标活动不存在")
-            old = items[idx]
-            protected = old.source == "user_selected" and old.heritage_id in selected_ids
-            if protected and ((kind is not None and kind != "heritage")
-                              or (heritage_id is not None and heritage_id != old.heritage_id)):
-                raise _error(ErrorCode.VALIDATION_ERROR,
-                             "用户手选非遗实体 ID 受保护；请先经 update_draft 明确调整手选项")
-            refs = (_validate_research(composition, thread_id, actor_user_id,
-                                       research_record_ids)
-                    if research_record_ids is not None else old.research_record_ids)
-            new_heritage_id = old.heritage_id if heritage_id is None else heritage_id
-            new_kind = kind or old.kind
-            if new_kind == "heritage" and new_heritage_id and not protected:
-                _build_item(composition, draft, thread_id, actor_user_id,
-                            kind=new_kind, title=title or old.title,
-                            heritage_id=new_heritage_id, research_record_ids=refs)
-            items[idx] = replace(
-                old, kind=new_kind, title=title or old.title,
-                description=old.description if description is None else description,
-                location=old.location if location is None else location,
-                heritage_id=new_heritage_id,
-                research_record_ids=refs,
-                location_ref=(text_location(location) if location is not None else old.location_ref),
-                visit_note=old.visit_note if visit_note is None else visit_note,
-                start_time=old.start_time if start_time is None else start_time,
-                duration_minutes=old.duration_minutes if duration_minutes is None else duration_minutes,
-                source="model" if not protected and old.source == "user_selected" else old.source,
-            )
-        elif operation == "remove":
-            idx = next((i for i, item in enumerate(items)
-                        if item.activity_id == activity_id), None)
-            if idx is None:
-                raise _error(ErrorCode.VALIDATION_ERROR, "目标活动不存在")
-            old = items[idx]
-            if old.source == "user_selected" and old.heritage_id in selected_ids:
-                raise _error(ErrorCode.VALIDATION_ERROR,
-                             "用户手选非遗不可静默移除；请先经 update_draft 明确调整手选项")
-            items.pop(idx)
-        elif operation == "reorder":
-            ids = list(activity_ids or ())
-            existing = [item.activity_id for item in items]
-            if len(ids) != len(set(ids)) or set(ids) != set(existing):
-                raise _error(ErrorCode.VALIDATION_ERROR, "排序必须完整保留目标日全部活动且不得重复")
-            by_id = {item.activity_id: item for item in items}
-            items = [by_id[item_id] for item_id in ids]
-        elif operation == "move":
-            idx = next((i for i, item in enumerate(items)
-                        if item.activity_id == activity_id), None)
-            if idx is None or target_day_index is None:
-                raise _error(ErrorCode.VALIDATION_ERROR, "移动需要已存在活动与目标日期")
-            item = items.pop(idx)
-            days[target_pos] = replace(target, items=tuple(items))
-            dest_pos = day_position(days, target_day_index)
-            if dest_pos is None:
-                days = ensure_day(days, target_day_index)
-                dest_pos = day_position(days, target_day_index)
-            dest = days[dest_pos]
-            dest_items = list(dest.items)
-            dest_items.insert(_position(dest_items, position), item)
-            days[dest_pos] = replace(dest, items=tuple(dest_items))
-        elif operation == "attach_route_fact":
-            all_items = [item for day in days for item in day.items]
-            by_id = {item.activity_id: item for item in all_items}
-            to_item = by_id.get(to_activity_id)
-            from_item = by_id.get(from_activity_id) if from_activity_id else None
-            if to_item is None or (from_activity_id is not None and from_item is None):
-                raise _error(ErrorCode.VALIDATION_ERROR, "路线关联活动不存在")
-            if (from_item is not None and from_item.activity_id == to_item.activity_id) \
-                or (from_item is None and itinerary.origin.name == route_name(to_item)):
-                raise _error(ErrorCode.VALIDATION_ERROR, "路线关联起终点不合法")
-            if (from_activity_id, to_activity_id) not in adjacent_route_pairs(itinerary):
-                raise _error(ErrorCode.VALIDATION_ERROR, "路线事实只能关联当前顺序中的相邻活动")
-            if (from_item is not None and from_item.activity_id not in {
-                    item.activity_id for item in all_items
-                }):
-                raise _error(ErrorCode.VALIDATION_ERROR, "路线起点不合法")
-            route_record_to_attach = _parse_route_record(
-                composition, thread_id, actor_user_id, research_record_id,
-                from_item, to_item, itinerary,
-            )
-            legs = [leg for leg in itinerary.legs if not (
-                leg.from_activity_id == route_record_to_attach.from_activity_id
-                and leg.to_activity_id == route_record_to_attach.to_activity_id
-            )]
-            legs.append(route_record_to_attach)
-        else:
-            raise _error(ErrorCode.VALIDATION_ERROR, "工作稿操作不合法")
-        if operation not in {"move", "attach_route_fact"}:
-            days[target_pos] = replace(target, items=tuple(items))
-        updated = replace(itinerary, days=tuple(days), narration=None)
-        if operation != "attach_route_fact":
-            updated_legs, invalidated = filter_stale_route_facts(itinerary, updated)
-            updated = replace(
-                updated, legs=updated_legs,
-                return_journey=None if invalidated else updated.return_journey,
-            )
-        elif route_record_to_attach is not None:
-            updated = replace(updated, legs=tuple(legs))
-        if is_cancelled():
-            raise _error(ErrorCode.RUN_CANCELLED, "行程工作稿修改已取消")
-        if plan is None:
+            if requested_days is not None and number > requested_days:
+                raise _error(ErrorCode.VALIDATION_ERROR, "目标日期超出需求天数")
+            if number not in by_day:
+                target_date = (date.fromisoformat(departure_date) + timedelta(days=number - 1)).isoformat() if departure_date else None
+                by_day[number] = dict(day_index=number, plan_date=target_date, theme="", items=[])
+            return by_day[number]
+
+        def proposal(value, *, old=None, day_index=None, position=None):
+            value = unfreeze_json(value)
+            value.pop("day_index", None)
+            value.pop("position", None)
+            if "provenance" in value:
+                raise _error(ErrorCode.VALIDATION_ERROR, "模型不得写入来源身份")
+            requested_id = value.pop("activity_id", None)
+            if requested_id and old is None:
+                old = existing.get(requested_id)
+                if old is None:
+                    raise _error(ErrorCode.VALIDATION_ERROR, "活动引用不存在")
+            data = old.model_dump(mode="json") if old else dict(activity_id=str(uuid4()), provenance={"source": "model"})
+            if old and any(key in value and value[key] != data.get(key) for key in ("origin", "destination", "mode")):
+                stale = data.get("route_record_id")
+                data["route_record_id"] = None
+                data["observation_ids"] = [key for key in data.get("observation_ids", []) if key != stale]
+            data.update(value)
+            if data.get("kind") != "heritage" and data.get("heritage_id"):
+                if old is None:
+                    raise _error(ErrorCode.VALIDATION_ERROR,
+                        "新活动不是 heritage，不能填写 heritage_id；只有 kind=heritage 才需要真实项目编号",
+                        details={"kind": "activity_validation", "field": "heritage_id",
+                                 "activity": {"day_index": day_index, "position": position},
+                                 "next_step": "rest/dining/poi 等活动去掉 heritage_id；非遗活动才写项目编号与 observation_ids。"})
+                # 把非遗活动改成休息/餐饮等：旧项目身份不再适用，随之清理引用，
+                # 避免模型改 kind 后反复撞上“非遗身份只能用于非遗活动”。
+                data["heritage_id"] = None
+                data["observation_ids"] = []
+            route_id = data.get("route_record_id")
+            if route_id and route_id not in (data.get("observation_ids") or ()):
+                raise _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"路线引用 {route_id} 必须同时加入该交通活动的 observation_ids",
+                    details={
+                        "kind": "route_observation_binding",
+                        "activity": {"day_index": day_index, "position": position,
+                                     "title": data.get("title"), "route_record_id": route_id},
+                        "observation_ids": list(data.get("observation_ids") or ()),
+                        "next_step": ("把同一条 lookup_travel_route 记录 ID 同时填入 "
+                                      "route_record_id 和 observation_ids 后重试。"),
+                    })
             try:
-                plan = plan_store.create_plan(str(uuid4()), thread_id, actor_user_id)
-            except HarnessRuntimeError:
-                plan = _active_plan(plan_store, thread_id, actor_user_id)
-                if plan is None:
-                    raise
-                if plan.candidate_revision_id:
-                    raise _error(ErrorCode.PLAN_REVISION_CONFLICT,
-                                 "并发创建了工作稿，请先读取最新版本")
-            if plan is None:
-                raise _error(ErrorCode.PLAN_REVISION_NOT_FOUND, "当前工作稿 Plan 不存在")
-        # All candidate edits stay based on the last explicitly committed
-        # revision; the prior candidate is audit history, not a save base.
-        base_revision_id = plan.committed_revision_id
-        revision = PlanRevision(
-            revision_id=str(uuid4()), plan_id=plan.plan_id,
-            thread_id=thread_id, based_on_revision_id=base_revision_id,
-            payload=candidate_to_payload(updated), status=RevisionStatus.CANDIDATE,
-            created_by_user_id=actor_user_id,
-        )
-        if current is not None and plan.candidate_revision_id:
-            stored = composition.persistence.plan_store.replace_candidate_revision(
-                plan.candidate_revision_id, revision, actor_user_id,
-            )
-        else:
-            stored = composition.persistence.plan_store.add_revision(revision, actor_user_id)
-        planning_store = composition.persistence.planning_store
-        if draft.status is PlanningDraftStatus.CANDIDATE_READY:
-            bumped = PlanningDraft(
-                draft_id=draft.draft_id, thread_id=draft.thread_id,
-                actor_user_id=draft.actor_user_id, status=draft.status,
-                requirements=draft.requirements,
-                manual_preferences=draft.manual_preferences,
-                favorite_preferences=draft.favorite_preferences,
-                version=draft.version + 1, created_at=draft.created_at,
-                updated_at=utc_now().isoformat(),
-            )
-            planning_store.update(bumped, expected_version=draft.version)
-        else:
-            advanced = planning_store.transition_status(
-                draft.draft_id, actor_user_id,
-                expected_status=draft.status,
-                target_status=PlanningDraftStatus.CANDIDATE_READY,
-                expected_version=draft.version,
-            )
-            if advanced is None:
-                raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT,
-                             "规划草稿版本已变化，候选已保留但尚未切换到工作稿状态")
-        refreshed = candidate_from_payload(stored.payload)
-        invalidated_count = max(0, len(itinerary.legs) - len(refreshed.legs))
-        return {
-            "stage": "working_draft", "revision_id": stored.revision_id,
-            "edited_day": day_index, "operation": operation,
-            "activity_id": activity_id,
-            **({
-                "activity_ids": added_activity_ids,
-                **_day_coverage(draft, refreshed),
-                "edited_day_indices": sorted(set(requested_days)),
-            } if operation == "add_many" else {}),
-            "days": [{"day_index": day.day_index,
-                      "items": [_activity_view(item) for item in day.items]}
-                     for day in refreshed.days],
-            "route_fact_feedback": (
-                [f"{invalidated_count} 段受影响路线事实已失效；可查询真实路线后用 attach_route_fact 重新关联。"]
-                if invalidated_count else []
-            ),
-            "note": "工作稿已产生新 revision，尚未保存；时间是建议，交通事实仅来自实际查询。",
-        }
+                parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
+            except ValidationError as exc:
+                # 单条活动错误必须带日/序号/标题/字段，否则模型只能看到
+                # “活动提案不合法”而无法定位（真实准备会话因此放弃落稿）。
+                messages = "; ".join(error["msg"] for error in exc.errors()[:4])
+                location = {"day_index": day_index, "position": position,
+                            "title": data.get("title"), "kind": data.get("kind")}
+                if data.get("kind") == "heritage" and not data.get("heritage_id"):
+                    next_step = ("heritage 活动必须提供真实 heritage_id；先 query_heritage 取得"
+                                 "项目编号并把同一记录写入 observation_ids，或改 kind 为 poi/rest/optional。"
+                                 "这次编辑没有产生工作稿；修正后必须再次调用 edit_working_draft 落稿，"
+                                 "不能只在回复中声称已排好。")
+                    reason = "heritage_id_missing"
+                else:
+                    next_step = ("按活动字段修正后重试；时间重叠调整 start_time/duration；"
+                                 "地点变化先补显式交通，不能只改名称。这次编辑没有产生工作稿；"
+                                 "修正后必须再次调用 edit_working_draft 落稿。")
+                    reason = "activity_validation"
+                raise _error(ErrorCode.VALIDATION_ERROR,
+                    f"活动提案不合法（第 {day_index} 天第 {position} 个活动"
+                    f"「{data.get('title') or '未命名'}」）：{messages}",
+                    details={"kind": reason, "activity": location,
+                             "violations": [{"path": list(error["loc"]),
+                                             "reason": error["msg"][:300]}
+                                            for error in exc.errors()[:8]],
+                             "next_step": next_step}) from None
+            _validate_observations(persistence, draft, actor_user_id, parsed,
+                                   day_index=day_index, position=position)
+            if old is None:
+                added_ids.append(parsed.activity_id)
+            return parsed.model_dump(mode="json")
+
+        try:
+            if operation == "replace_days":
+                if not days:
+                    raise ValueError("replace_days 至少指定一日")
+                seen = set()
+                for target in days:
+                    number = target["day_index"]
+                    if number in seen:
+                        raise ValueError("同一次替换不可重复指定日期")
+                    seen.add(number)
+                    target_day = day(number)
+                    target_day.update({key: unfreeze_json(value) for key, value in target.items() if key != "items"})
+                    target_day["items"] = [proposal(item, day_index=number, position=index)
+                                           for index, item in enumerate(target["items"], start=1)]
+            elif operation in {"add", "add_many"}:
+                entries = list(activities or ()) if operation == "add_many" else [fields]
+                if not entries:
+                    raise ValueError("至少指定一条活动")
+                for value in entries:
+                    target = day(value.get("day_index", day_index))
+                    at = value.get("position", position)
+                    at = len(target["items"]) if at is None else at
+                    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= len(target["items"]):
+                        raise ValueError("活动顺序位置不合法")
+                    target["items"].insert(at, proposal(value, day_index=target["day_index"],
+                                                        position=at + 1))
+            else:
+                target = day(day_index)
+                items = target["items"]
+                if operation == "reorder":
+                    requested = list(activity_ids or ())
+                    original = {item["activity_id"]: item for item in items}
+                    if len(requested) != len(set(requested)) or set(requested) != set(original):
+                        raise ValueError("排序必须覆盖目标日全部活动且不得重复")
+                    target["items"] = [original[key] for key in requested]
+                else:
+                    index = next((i for i, item in enumerate(items) if item["activity_id"] == activity_id), None)
+                    if index is None:
+                        raise ValueError("目标活动不存在")
+                    if operation == "update":
+                        items[index] = proposal(fields, old=existing[activity_id],
+                                                day_index=day_index, position=index + 1)
+                    elif operation == "remove":
+                        items.pop(index)
+                    elif operation == "move":
+                        destination = day(target_day_index)["items"]
+                        at = len(destination) if position is None else position
+                        if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= len(destination):
+                            raise ValueError("活动顺序位置不合法")
+                        destination.insert(at, items.pop(index))
+                    else:
+                        raise ValueError("未知工作稿编辑动作")
+            raw["days"] = [by_day[key] for key in sorted(by_day)]
+            updated = ActivityPlan.from_payload(raw)
+        except ValidationError as exc:
+            errors = exc.errors(include_input=False)
+            position_error = next((error.get("ctx", {}).get("error") for error in errors
+                                   if isinstance(error.get("ctx", {}).get("error"), PositionChainConflict)), None)
+            if position_error:
+                raise _error(ErrorCode.VALIDATION_ERROR, str(position_error), details=position_error.details) from None
+            messages = "; ".join(error["msg"] for error in errors[:4])
+            raise _error(
+                ErrorCode.VALIDATION_ERROR, "活动提案不合法：" + messages,
+                details={"kind": "activity_validation",
+                         "violations": [{"path": [part if isinstance(part, int) else str(part)[:80]
+                                                  for part in error["loc"][:8]],
+                                         "reason": error["msg"][:300]}
+                                        for error in errors[:8]],
+                         "more_violations": len(errors) > 8,
+                         "next_step": "按字段路径修正；时间重叠调整 start_time/duration；地点变化先补显式交通。"}) from None
+        except (ValueError, KeyError, TypeError):
+            raise _error(
+                ErrorCode.VALIDATION_ERROR, "活动结构、时间或地点链冲突，请检查提案",
+                details={
+                    "kind": "activity_validation",
+                    "next_step": (
+                        "按活动字段修正后重试；时间重叠调整 start_time/duration；"
+                        "地点变化先补显式交通。这次编辑没有产生工作稿；修正后必须再次调用 "
+                        "edit_working_draft 落稿。"),
+                }) from None
+        protected = {pref.heritage_id for pref in draft.manual_preferences}
+        before = {item.heritage_id for item in existing.values()} & protected
+        after = {item.heritage_id for value in updated.days for item in value.items}
+        if before - after:
+            raise _error(
+                ErrorCode.VALIDATION_ERROR, "手选项目不可静默删替；先明确更新用户要求",
+                details={
+                    "kind": "manual_preference_protected",
+                    "protected_heritage_ids": sorted(before - after),
+                    "next_step": (
+                        "确认用户是否明确要求删除或替换这些手选项目；得到确认后先更新需求，"
+                        "再提交工作稿。未确认前保留原活动。"),
+                })
+        _cancel(is_cancelled)
+        if plan is None:
+            plan = persistence.plan_store.create_plan(str(uuid4()), thread_id, actor_user_id)
+        new_revision = PlanRevision(revision_id=str(uuid4()), plan_id=plan.plan_id, thread_id=thread_id,
+            based_on_revision_id=expected_revision_id, status=RevisionStatus.WORKING,
+            payload=updated.to_payload(), created_by_user_id=actor_user_id)
+        persistence.plan_store.append_working_revision(new_revision, actor_user_id,
+            expected_revision_id=expected_revision_id, expected_requirements_version=draft.version)
+        plan = persistence.plan_store.get_plan(plan.plan_id, actor_user_id)
+        scope = (place_scope_provider(
+            thread_id=thread_id, actor_user_id=actor_user_id, plan=updated)
+            if place_scope_provider is not None else None)
+        return {**working_view(draft, plan, new_revision, updated, place_scope=scope),
+                "activity_ids": added_ids}
+
     return AsyncTool(edit_working_draft_descriptor(), edit)
-
-
-def _check_cancelled(is_cancelled):
-    if is_cancelled():
-        raise _error(ErrorCode.RUN_CANCELLED, "行程工作稿修改已取消")

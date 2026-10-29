@@ -41,6 +41,8 @@ class FakeCursor:
             )
         elif "FROM SCHEMA_MIGRATIONS" in normalized:
             self._result = [(v,) for v in self._state["applied"]]
+        elif "FROM INFORMATION_SCHEMA.STATISTICS" in normalized:
+            self._result = [(int(tuple(params) in self._state["indexes"]),)]
         elif "FROM INFORMATION_SCHEMA.COLUMNS" in normalized:
             # 列 guard 查询：模拟当前连接库中 (table, column) 是否存在
             table, column = params
@@ -48,6 +50,13 @@ class FakeCursor:
             self._result = [(1,)] if exists else [(0,)]
         else:
             self._result = []
+            if normalized.startswith("CREATE TABLE ARTIFACTS"):
+                self._state["indexes"].add(("artifacts", "uq_artifact_revision_format"))
+            elif normalized.startswith("CREATE UNIQUE INDEX"):
+                parts = sql.lower().split()
+                self._state["indexes"].add((parts[5], parts[3]))
+            elif normalized == "ALTER TABLE ARTIFACTS DROP INDEX UQ_ARTIFACT_REVISION_FORMAT":
+                self._state["indexes"].discard(("artifacts", "uq_artifact_revision_format"))
             if normalized.startswith("INSERT INTO SCHEMA_MIGRATIONS"):
                 self._state["applied"].append(int(params[0]))
 
@@ -70,7 +79,7 @@ class FakePool:
 
     def __init__(self, applied=None, columns=None):
         self._state = {"statements": [], "applied": list(applied or []),
-                       "columns": set(columns or []),
+                       "columns": set(columns or []), "indexes": {("artifacts", "uq_artifact_revision_format")} if applied else set(),
                        "commits": 0, "rollbacks": 0}
 
     def connection(self):
@@ -105,6 +114,16 @@ class TestForwardSafety:
             for stmt in statements:
                 normalized = " ".join(stmt.split()).upper()
                 if normalized.startswith("ALTER TABLE"):
+                    if version == 18:
+                        assert normalized == "ALTER TABLE ARTIFACTS DROP INDEX UQ_ARTIFACT_REVISION_FORMAT"
+                        assert len(statements) == 1
+                        _assert_forward_safe([stmt])
+                        continue
+                    if version == 23:
+                        assert normalized == "ALTER TABLE TRANSCRIPT_MESSAGES MODIFY COLUMN CONTENT MEDIUMTEXT NULL"
+                        assert len(statements) == 1
+                        _assert_forward_safe([stmt])
+                        continue
                     # 必须精确匹配受控加列形态（内部再校验禁词/结构字符）
                     _assert_restricted_add_column(normalized)
                 else:
@@ -118,6 +137,16 @@ class TestForwardSafety:
     def test_rejects_non_create_statement(self):
         with pytest.raises(SchemaMigrationError):
             _assert_forward_safe(["DROP TABLE threads"])
+
+    @pytest.mark.parametrize("sql", [
+        "ALTER TABLE artifacts DROP INDEX PRIMARY",
+        "ALTER TABLE plans DROP INDEX uq_artifact_revision_format",
+        "ALTER TABLE artifacts DROP INDEX uq_artifact_revision_format; DROP TABLE plans",
+        "DROP INDEX uq_artifact_revision_format ON artifacts",
+    ])
+    def test_c71_constraint_replacement_does_not_allow_any_other_drop(self, sql):
+        with pytest.raises(SchemaMigrationError):
+            _assert_forward_safe([sql])
 
     def test_rejects_forbidden_token_inside_create(self):
         with pytest.raises(SchemaMigrationError):
@@ -274,13 +303,14 @@ class TestMigrationPaths:
         v5（kb 语料三表）、v6（planning_drafts）、v9（candidate_audit）与 v10（thread research）。"""
         pool = FakePool()
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS]
         executed = [s for s in pool.statements if not s.startswith((
             "CREATE TABLE IF NOT EXISTS schema_migrations",
             "SELECT ", "INSERT INTO schema_migrations",
         ))]
         # v1 七张建表 + v3 runs 表 + v5 kb 三表 + v6 planning_drafts
-        # + v9 candidate_audit + v10 research records + v2/v4/v7/v8 四条受控加列
+        # + v9 candidate_audit + v10 research records + v13 report_operations
+        # + v2/v4/v7/v8/v11/v12/v14/v15/v19/v20/v21 受控加列（C71 报告版本、审阅计数与目标状态）
         create_count = sum(
             1 for s in executed if s.upper().startswith("CREATE TABLE")
             and "SCHEMA_MIGRATIONS" not in s.upper()
@@ -288,18 +318,18 @@ class TestMigrationPaths:
         alter_count = sum(
             1 for s in executed if s.upper().startswith("ALTER TABLE")
         )
-        assert create_count == 14
-        assert alter_count == 4
+        assert create_count == 22  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail
+        assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger
 
     def test_historical_v1_upgrade_adds_column(self):
         """历史 v1 库（未补列）：升级执行 v2/v4/v7/v8 加列、v3/v5/v6/v9 建表，
         v1 幂等跳过。"""
         pool = FakePool(applied=[1])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 2]
         alters = [s for s in pool.statements
                   if s.upper().startswith("ALTER TABLE")]
-        assert len(alters) == 4
+        assert len(alters) == 21
         assert "ADD COLUMN CREATED_AT" in alters[0].upper()
         assert "ADD COLUMN EXECUTION_TOKEN" in alters[1].upper()
         assert "ADD COLUMN RUN_KIND" in alters[2].upper()
@@ -314,53 +344,53 @@ class TestMigrationPaths:
             applied=[1], columns=[("transcript_messages", "created_at")]
         )
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 2]
         # 不执行 transcript_messages 的 ALTER（防重复加列失败）；
         # v4/v7/v8 runs/artifacts 加列照常执行；版本账目如实落 [1..10]
         alters = [s for s in pool.statements
                   if s.upper().startswith("ALTER TABLE")]
-        assert len(alters) == 3
+        assert len(alters) == 20
         assert "ADD COLUMN EXECUTION_TOKEN" in alters[0].upper()
         assert "ADD COLUMN RUN_KIND" in alters[1].upper()
         assert "ADD COLUMN CONTENT" in alters[2].upper()
-        assert pool._state["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 
     def test_existing_1_2_database_upgrades_to_v3_v4_v5(self):
         """已有 [1,2] 库升级：仅执行 v3/v5/v6/v9 建表、v4/v7/v8 加列并如实
         落账，不触碰 v1/v2。"""
         pool = FakePool(applied=[1, 2])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [3, 4, 5, 6, 7, 8, 9, 10]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 3]
         executed = [s for s in pool.statements if not s.startswith((
             "CREATE TABLE IF NOT EXISTS schema_migrations",
             "SELECT ", "INSERT INTO schema_migrations",
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
         # + v9 candidate_audit
-        assert len(executed) == 10
+        assert len(executed) == 38  # D-34 archive + D-35 retirement + D-37/38/39 deletion ledger
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
         assert "ADD COLUMN EXECUTION_TOKEN" in executed[1].upper()
-        assert executed[-2].upper().startswith("CREATE TABLE CANDIDATE_AUDIT")
-        assert executed[-1].upper().startswith("CREATE TABLE THREAD_RESEARCH_RECORDS")
-        assert pool._state["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert any(stmt.upper().startswith("CREATE TABLE CANDIDATE_AUDIT") for stmt in executed)
+        assert any(stmt.upper().startswith("CREATE TABLE THREAD_RESEARCH_RECORDS") for stmt in executed)
+        assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 
     def test_existing_1_2_3_database_upgrades_to_v4_and_v5(self):
         """已有 [1,2,3] 库升级：仅执行 v4/v7/v8 加列与 v5/v6/v9 建表并如实
         落账，不触碰 v1/v2/v3。"""
         pool = FakePool(applied=[1, 2, 3])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [4, 5, 6, 7, 8, 9, 10]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 4]
         alters = [s for s in pool.statements
                   if s.upper().startswith("ALTER TABLE")]
-        assert len(alters) == 3
+        assert len(alters) == 20
         assert "ADD COLUMN EXECUTION_TOKEN" in alters[0].upper()
         assert "ADD COLUMN RUN_KIND" in alters[1].upper()
         assert "ADD COLUMN CONTENT" in alters[2].upper()
-        assert pool._state["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 
     def test_rerun_after_full_migration_is_noop(self):
         """全量迁移后重复执行：幂等零语句、不重复落账。"""
-        pool = FakePool(applied=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        pool = FakePool(applied=[v for v, _ in MIGRATIONS])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == []
         alters = [s for s in pool.statements
@@ -374,6 +404,18 @@ class TestMigrationPaths:
         migrator.apply_pending()
         guard_sqls = [s for s in pool.statements
                       if "INFORMATION_SCHEMA.COLUMNS" in s.upper()]
-        assert len(guard_sqls) == 4  # v2 transcript + v4 runs + v7 runs + v8 artifacts
+        assert len(guard_sqls) == 19  # + v30-32, v33/34/35 deletion ledger columns
         for guard_sql in guard_sqls:
             assert "TABLE_SCHEMA = DATABASE()" in guard_sql
+
+
+@pytest.mark.parametrize("sql", [
+    "ALTER TABLE transcript_messages MODIFY COLUMN content TEXT NULL",
+    "ALTER TABLE transcript_messages MODIFY COLUMN content MEDIUMTEXT NOT NULL",
+    "ALTER TABLE transcript_messages MODIFY COLUMN content MEDIUMTEXT NULL, DROP COLUMN role",
+    "ALTER TABLE transcript_messages MODIFY COLUMN content MEDIUMTEXT NULL; DELETE FROM runs",
+    "ALTER TABLE another_table MODIFY COLUMN content MEDIUMTEXT NULL",
+])
+def test_transcript_capacity_migration_does_not_allow_other_modification(sql):
+    with pytest.raises(SchemaMigrationError):
+        _assert_forward_safe([sql])

@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import json
 
-from Agent.core.contracts import ThreadStatus, utc_now
+from Agent.core.contracts import ErrorCode, ThreadStatus, utc_now
+from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.protocols import unfreeze_json
 from Agent.threads.models import ThreadMetadata
 from Agent.threads.repository import ThreadRepository
@@ -169,6 +170,13 @@ class MySqlThreadStore(ThreadRepository):
 
     def update(self, metadata: ThreadMetadata) -> ThreadMetadata:
         with self._pool.transaction() as cur:
+            cur.execute("SELECT status FROM threads WHERE thread_id=%s FOR UPDATE",
+                        (metadata.thread_id,))
+            row = cur.fetchone()
+            if (row is not None and row[0] == ThreadStatus.DELETED.value
+                    and metadata.status is not ThreadStatus.DELETED):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
             cur.execute(
                 """
                 UPDATE threads SET user_id = %s, created_at = %s, updated_at = %s,

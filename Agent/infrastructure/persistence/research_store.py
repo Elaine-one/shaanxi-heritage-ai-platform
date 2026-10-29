@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode, utc_now
@@ -16,9 +17,10 @@ class MySqlThreadResearchStore:
                tool_name: str, query, result) -> str:
         record_id = str(uuid4())
         with self._pool.transaction() as cur:
-            cur.execute("SELECT user_id FROM threads WHERE thread_id = %s", (thread_id,))
+            cur.execute("SELECT user_id,status FROM threads WHERE thread_id = %s FOR UPDATE",
+                        (thread_id,))
             row = cur.fetchone()
-            if row is None or row[0] != actor_user_id:
+            if row is None or row[0] != actor_user_id or row[1] != "active":
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.THREAD_FORBIDDEN, message="无权记录该会话研究结果",
                 )
@@ -32,10 +34,30 @@ class MySqlThreadResearchStore:
             )
         return record_id
 
+    def clear_thread(self, thread_id: str) -> int:
+        with self._pool.transaction() as cur:
+            return self.clear_thread_in(cur, thread_id)
+
+    def clear_thread_in(self, cur, thread_id: str) -> int:
+        """Same deletion on the caller's transaction (receipt stays atomic)."""
+        cur.execute("DELETE FROM thread_research_records WHERE thread_id=%s", (thread_id,))
+        return int(cur.rowcount or 0)
+
     def list_for_thread(self, *, thread_id: str, actor_user_id: str,
-                        limit: int = 5, tool_name: str | None = None) -> list[dict]:
+                        limit: int = 5, tool_name: str | None = None, record_ids=None,
+                        query_text=None, target_date=None, targets=(), offset=0) -> list[dict]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
             raise ValueError("limit must be between 1 and 20")
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= 10000:
+            raise ValueError("offset must be bounded")
+        if record_ids is not None and (not 1 <= len(record_ids) <= 20 or len(set(record_ids)) != len(record_ids)):
+            raise ValueError("record IDs must be unique and bounded")
+        if query_text is not None and (not isinstance(query_text, str) or len(query_text) > 200):
+            raise ValueError("research query must be bounded")
+        if target_date is not None:
+            date.fromisoformat(target_date)
+        if len(targets) > 8 or any(not isinstance(value, str) or not 1 <= len(value) <= 300 for value in targets):
+            raise ValueError("research targets must be bounded")
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT user_id FROM threads WHERE thread_id = %s", (thread_id,))
@@ -44,20 +66,32 @@ class MySqlThreadResearchStore:
                     raise HarnessRuntimeError.from_error(
                         code=ErrorCode.THREAD_FORBIDDEN, message="无权读取该会话研究结果",
                     )
+                predicates, parameters = ["thread_id=%s", "owner_user_id=%s"], [thread_id, actor_user_id]
                 if tool_name:
-                    cur.execute(
-                        "SELECT record_id, run_id, tool_name, queried_at, query, result "
-                        "FROM thread_research_records WHERE thread_id=%s AND owner_user_id=%s AND tool_name=%s "
-                        "ORDER BY queried_at DESC, record_id DESC LIMIT %s",
-                        (thread_id, actor_user_id, tool_name, limit),
-                    )
-                else:
-                    cur.execute(
-                        "SELECT record_id, run_id, tool_name, queried_at, query, result "
-                        "FROM thread_research_records WHERE thread_id=%s AND owner_user_id=%s "
-                        "ORDER BY queried_at DESC, record_id DESC LIMIT %s",
-                        (thread_id, actor_user_id, limit),
-                    )
+                    predicates.append("tool_name=%s")
+                    parameters.append(tool_name)
+                if record_ids:
+                    predicates.append("record_id IN (" + ",".join(["%s"] * len(record_ids)) + ")")
+                    parameters.extend(record_ids)
+                terms = (query_text,) if query_text else tuple(targets)
+                if terms:
+                    predicates.append("(" + " OR ".join(["(LOCATE(%s,CAST(query AS CHAR))>0 OR LOCATE(%s,CAST(result AS CHAR))>0)"] * len(terms)) + ")")
+                    parameters.extend(value for term in terms for value in (term, term))
+                if target_date:
+                    # Evergreen knowledge/pages are retained. A dated weather
+                    # observation must actually cover the requested trip date;
+                    # unknown/default historical dates are not treated as fresh.
+                    predicates.append("(tool_name<>'lookup_travel_weather' OR (%s BETWEEN "
+                        "JSON_UNQUOTE(JSON_EXTRACT(query,'$.date_start')) AND "
+                        "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(query,'$.date_end')),JSON_UNQUOTE(JSON_EXTRACT(query,'$.date_start')))))")
+                    parameters.append(target_date)
+                query = "SELECT record_id, run_id, tool_name, queried_at, query, result FROM thread_research_records WHERE "
+                query += " AND ".join(predicates) + " ORDER BY queried_at DESC, record_id DESC LIMIT %s"
+                parameters.append(limit)
+                if offset:
+                    query += " OFFSET %s"
+                    parameters.append(offset)
+                cur.execute(query, tuple(parameters))
                 rows = cur.fetchall()
         return [{"record_id": row[0], "run_id": row[1], "source": row[2],
                  "queried_at": row[3], "query": json.loads(row[4]),
@@ -80,6 +114,15 @@ class MySqlThreadResearchStore:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
                 message="研究记录引用不存在或不属于当前会话",
+                details={
+                    "kind": "research_record_reference",
+                    "record_ids": list(record_ids)[:5],
+                    "record_count": len(record_ids),
+                    "next_step": (
+                        "先在本会话调用 query_heritage / lookup_travel_location / "
+                        "lookup_travel_route 等工具取得真实 record_id，再把返回的 "
+                        "record_id 填入 observation_ids；不要编造 ID 或复用其他会话的记录。"),
+                },
             )
 
     def get_owned_record(self, *, thread_id: str, actor_user_id: str,

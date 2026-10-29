@@ -15,8 +15,9 @@
 
 durability 边界（不得过度声称）：
 - **"重建后可读取状态"**：已实现并经真实 MySQL 集成测试验证；
-- **"跨进程继续执行"**：**执行中的** Task 仍是进程内 asyncio Task，进程
-  死亡即中断。重启后由部署方**显式**调用
+- **"跨进程继续执行"**：执行中的 Task 仍是进程内 asyncio Task，进程
+  死亡即中断。D-29 的 recover_run 仅显式接管同归属、未过期的持久
+  tool_step现场；不会自动扫描或从任意node重新执行。其他孤儿仍由部署方显式调用
   :meth:`fail_orphaned_executing_runs` 把 queued/running 的孤儿 Run 落安全
   终态（queued→cancelled、running→failed，附审计错误摘要）并回收其执行
   租约（另清扫 terminal 残留租约），不静默标为完成、不自动续跑；
@@ -58,7 +59,8 @@ Thread 新 ``start_run`` 在原执行 task 收敛前稳定得到 ``THREAD_BUSY``
 - 释放：**持有者唯一释放路径**——执行 task 的 ``finally``（完成/失败/
   取消/跨实例取消收敛/异常的全部出口）经 ``release_execution_lease``
   以 ``run_id + token`` 条件 CAS 释放（不可能误释放同 Run 新生命周期或
-  其他 Run 的占用；``cancel_run`` 任何分支都不释放他人租约）；
+  其他 Run 的占用；cancel仅在取得OS站点锁并证明同归属现场已废弃后
+  才回收已取消Run的旧令牌，不能清除活跃站点）；
 - 停放：``waiting_for_user`` 无活动 task，task 收敛时租约随之释放，
   Thread 占用交给 nonterminal Run 状态；resume 重新取得租约；
 - 孤儿：进程崩溃残留的租约（含 terminal 前残留）只能在启动/恢复窗口由
@@ -106,6 +108,7 @@ from Agent.threads import (
     RecoveryStoreOwnershipError,
 )
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
+from Agent.core.contracts.immutable import freeze_immutable_value
 
 from .context_binding import (
     assemble_run_context,
@@ -114,9 +117,10 @@ from .context_binding import (
     retrieve_run_knowledge,
 )
 from .checkpoint import open_sqlite_checkpointer
-from .transcript_output import persist_visible_output
+from .transcript_output import persist_failure_notice, persist_visible_output
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector
+from .completion import encode_completion, reconcile_completion
 from .loop import ControlledLoop
 from .model import RuntimeModel
 from .source_projection import emit_sources_event
@@ -172,6 +176,17 @@ class PersistentHeritageHarness:
         checkpointer: BaseCheckpointSaver | None = None,
         checkpoint_db: str | None = None,
         expose_thinking: bool = False,
+        tool_journal=None,
+        execution_archive=None,
+        retirement_ledger=None,
+        report_lookup=None,
+        report_open_lookup=None,
+        summary_store=None,
+        planning_store=None,
+        research_store=None,
+        thread_deletion_store=None,
+        report_store=None,
+        thread_deletion_deadline_seconds: float = 5.0,
     ) -> None:
         # fail-closed（B07-C4）：模型输入组装与能力筛选是 Run 必经契约，
         # context_assembler/tool_catalog 缺失在构造期失败（不静默降级）。
@@ -183,6 +198,17 @@ class PersistentHeritageHarness:
         self._transcript_repo = transcript_repo
         self._recovery_store = recovery_store
         self._model = model
+        self._tool_journal = tool_journal
+        self._execution_archive = execution_archive
+        self._retirement_ledger = retirement_ledger
+        self._report_lookup = report_lookup
+        self._report_open_lookup = report_open_lookup
+        self._summary_store = summary_store
+        self._planning_store = planning_store
+        self._research_store = research_store
+        self._thread_deletion_store = thread_deletion_store
+        self._report_store = report_store
+        self._thread_deletion_deadline_seconds = thread_deletion_deadline_seconds
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
         # 默认 False=思考增量不产生任何事件）。
         self._expose_thinking = expose_thinking
@@ -360,6 +386,9 @@ class PersistentHeritageHarness:
         )
 
     def _cleanup_local(self, run_id: str) -> None:
+        task = self._tasks.get(run_id)
+        if task is not None and not task.done():
+            return  # Finalization is not task completion: settle/release still belong to shutdown.
         self._tasks.pop(run_id, None)
         self._cancel_flags.pop(run_id, None)
 
@@ -374,12 +403,25 @@ class PersistentHeritageHarness:
             return
         self._run_store.release_execution_lease(run_id, execution_token)
 
+    def _settle_task(self, run_id, execution_token):
+        if self._deps.task_policy is None or execution_token is None:
+            return
+        run = self._load_run(run_id)
+        if run.execution_token != execution_token:
+            return  # A stale worker cannot settle another execution attempt.
+        self._deps.task_policy.settle(run_id=run_id, actor_user_id=run.user_id,
+            execution_token=execution_token, status=run.status.value, error_code=run.error_code)
+
     def _task_done_handler(self, task: asyncio.Task, *, run_id: str) -> None:
         """收集后台 Task 的未处理异常（兜底；不吞掉逃逸异常）。"""
+        if self._tasks.get(run_id) is task:
+            self._cleanup_local(run_id)
         if task.cancelled():
             return
         try:
-            task.exception()
+            error = task.exception()
+            if error is not None:
+                _LOG.error("Run task escaped exception (%s)", type(error).__name__)
         except asyncio.CancelledError:
             return
         except Exception:  # noqa: BLE001
@@ -401,6 +443,15 @@ class PersistentHeritageHarness:
         except Exception:  # noqa: BLE001 — 排序提示失败不阻断 Run 终结
             pass
 
+    def _persist_failure_notice(self, run, error_code) -> None:
+        """失败痕迹是用户可见事实；写通知失败不得改写已提交的终态。"""
+        try:
+            persist_failure_notice(
+                transcript=self._transcript_repo, run=run,
+                status=RunStatus.FAILED, error_code=error_code)
+        except Exception:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
+            pass
+
     def _finalize_run(
         self,
         run_id: str,
@@ -409,6 +460,9 @@ class PersistentHeritageHarness:
         content: str = "",
         error: HarnessRuntimeError | None = None,
         interaction=None,
+        expected_execution_token: str | None = None,
+        terminal_payload: dict | None = None,
+        failure_notice: bool = True,
     ) -> None:
         """唯一的状态终结路径（镜像 InMemory 语义）。
 
@@ -424,17 +478,49 @@ class PersistentHeritageHarness:
         if run_id in self._finalized:
             return  # 本地幂等（cancel 与 loop 并发推进收敛于此）
         run = self._load_run(run_id)
+        if expected_execution_token is not None and run.execution_token != expected_execution_token:
+            self._cleanup_local(run_id)
+            return
         if run.status in _TERMINAL_STATUSES:
+            persist_visible_output(transcript=self._transcript_repo, events=self._deps.require("event_store"),
+                run=run, status=run.status, content=content)
+            if run.status is RunStatus.FAILED and failure_notice:
+                self._persist_failure_notice(run, run.error_code)
             self._finalized.add(run_id)
             self._cleanup_local(run_id)
             return  # 已被并发取消/终结：terminal 不可改写
 
+        output_saved = False
+        output_failed = False
+        if status is RunStatus.COMPLETED:
+            try:
+                persist_visible_output(
+                    transcript=self._transcript_repo, events=self._deps.require("event_store"),
+                    run=run, status=status, content=content,
+                )
+                output_saved = True
+            except Exception:  # noqa: BLE001 — storage failure cannot become success
+                output_failed = True
+                status = RunStatus.FAILED
+                error = HarnessRuntimeError.from_error(
+                    code=ErrorCode.TOOL_ERROR,
+                    message="回复保存失败，原始执行记录已保留",
+                    details={"reason": "output_persistence_failed"}, run_id=run_id,
+                )
+                self._projector.emit(run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
+                    payload={"code": error.code.value, "message": error.error.message,
+                             "reason": "output_persistence_failed"})
+
         extra: dict = {}
+        if expected_execution_token is not None:
+            extra["execution_token"] = expected_execution_token
         if error is not None:
             extra["error_code"] = error.code.value
             extra["error_message"] = error.error.message
         if status is RunStatus.WAITING_FOR_USER and interaction is not None:
             extra["pending_interaction"] = interaction
+        if status is RunStatus.COMPLETED:
+            extra["completion_event"] = encode_completion(terminal_payload)
 
         current = self._transition(
             run_id, expected=run.status, target=status, **extra
@@ -450,10 +536,21 @@ class PersistentHeritageHarness:
         # 状态推进成功即刷新 Thread 活动时间（WAITING/terminal 全覆盖）。
         self._touch_thread(run.thread_id)
 
-        persist_visible_output(
-            transcript=self._transcript_repo, events=self._deps.require("event_store"),
-            run=run, status=status, content=content,
-        )
+        if not output_saved and not output_failed:
+            persist_visible_output(
+                transcript=self._transcript_repo, events=self._deps.require("event_store"),
+                run=run, status=status, content=content,
+            )
+        if status is RunStatus.FAILED and failure_notice:
+            self._persist_failure_notice(
+                run, error.code.value if error is not None else None)
+        if status is RunStatus.COMPLETED:
+            try:
+                reconcile_completion(self._projector, current)
+            except HarnessRuntimeError as projection_error:
+                if projection_error.error.details.get("reason") != "completion_projection_failed":
+                    raise
+                # State and repair intent are already committed. Reconnect repairs.
 
         if status is RunStatus.WAITING_FOR_USER:
             # B07-C22 二期：挂起时把模型的提问落 Transcript（assistant）。
@@ -495,7 +592,7 @@ class PersistentHeritageHarness:
 
     # ── 内部：执行循环 ──────────────────────────────────────────────────
 
-    def _persistent_cancelled(self, run_id: str) -> bool:
+    def _persistent_cancelled(self, run_id: str, execution_token=None) -> bool:
         """从持久化 owner 回读 Run 是否已被（可能来自另一实例的）取消。"""
         try:
             run = self._run_store.get(run_id)
@@ -508,6 +605,8 @@ class PersistentHeritageHarness:
                 message="取消状态检查失败：持久化 Run owner 暂不可达",
                 run_id=run_id,
             ) from exc
+        if execution_token is not None:
+            return run is None or run.execution_token != execution_token or run.status is not RunStatus.RUNNING
         return run is not None and run.status is RunStatus.CANCELLED
 
     async def _runtime_checkpointer(self) -> BaseCheckpointSaver:
@@ -544,7 +643,7 @@ class PersistentHeritageHarness:
                 return True
             # 2) 跨实例取消传播：回读持久化 owner——另一实例已把 Run 行落
             #    为 CANCELLED 时，执行实例必须在最近检查点停止。
-            return self._persistent_cancelled(run_id)
+            return self._persistent_cancelled(run_id, (execution_context or {}).get("_run_execution_token"))
 
         return ControlledLoop(
             model=self._model,
@@ -556,6 +655,10 @@ class PersistentHeritageHarness:
             checkpointer=checkpointer,
             execution_context=execution_context,
             expose_thinking=self._expose_thinking,
+            task_policy=self._deps.task_policy,
+            tool_journal=self._tool_journal,
+            execution_archive=self._execution_archive,
+            defer_terminal=True,
         )
 
     async def _prepare_binding(
@@ -605,10 +708,26 @@ class PersistentHeritageHarness:
     async def _execute_loop(
         self, run_id: str, user_input: str, *, execution_token: str | None,
         execution_context: Any | None = None,
+        resume_answer: str | None = None, restore_tool_round=False, execution_site=None,
+        restore_execution=False,
+        external_lease=False,
     ) -> None:
         run = self._load_run(run_id)
+        execution_context = {**dict(execution_context or {}), "_run_execution_token": execution_token}
         try:
-            recovery = self._recovery_store.load(run.thread_id)
+            # C71 §6：UI 报告动作由服务端在首个模型步之前直接建操作——
+            # 不靠前端注入"保存"文字，也不靠模型迟到激活。运行时只调用
+            # 注入的 TaskPolicy 协议，不识别领域工具或服务名。
+            action = (execution_context or {}).get("report_action")
+            if action and resume_answer is None and not (restore_tool_round or restore_execution):
+                if self._deps.task_policy is None:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
+                        message="报告交付能力未装配", retryable=True)
+                self._deps.task_policy.activate_run(run_id=run_id, thread_id=run.thread_id,
+                    actor_user_id=run.user_id, execution_token=execution_token,
+                    execution_context=execution_context)
+            recovery = self._recovery_store.load(run.thread_id) if resume_answer is None and not (restore_tool_round or restore_execution) else None
             try:
                 context, allowed_tools, knowledge_evidence = (
                     await self._prepare_binding(
@@ -646,6 +765,9 @@ class PersistentHeritageHarness:
                 recovery=recovery,
                 context=context,
                 allowed_tools=allowed_tools,
+                resume_answer=resume_answer, restore_tool_round=restore_tool_round,
+                restore_execution=restore_execution,
+                execution_site=execution_site,
             )
             self._finalize_run(
                 run_id,
@@ -653,10 +775,12 @@ class PersistentHeritageHarness:
                 content=result.content,
                 error=result.error,
                 interaction=result.interaction,
+                expected_execution_token=execution_token,
+                terminal_payload=result.terminal_payload,
             )
         except asyncio.CancelledError:
             self._finalize_run(
-                run_id, RunStatus.CANCELLED,
+                run_id, RunStatus.CANCELLED, expected_execution_token=execution_token,
                 error=HarnessRuntimeError.from_error(
                     code=ErrorCode.RUN_CANCELLED,
                     message="Run 已被取消（cooperative）",
@@ -664,10 +788,10 @@ class PersistentHeritageHarness:
                 ),
             )
         except HarnessRuntimeError as exc:
-            self._finalize_run(run_id, RunStatus.FAILED, error=exc)
+            self._finalize_run(run_id, RunStatus.FAILED, error=exc, expected_execution_token=execution_token)
         except Exception as exc:  # noqa: BLE001 — 兜底归一化，不产生未处理 Task 异常
             self._finalize_run(
-                run_id, RunStatus.FAILED,
+                run_id, RunStatus.FAILED, expected_execution_token=execution_token,
                 error=HarnessRuntimeError.from_error(
                     code=ErrorCode.TOOL_ERROR,
                     message=f"Run 执行异常: {type(exc).__name__}: {exc}",
@@ -678,73 +802,18 @@ class PersistentHeritageHarness:
             # 执行租约释放（持有者唯一释放点）：task 生命周期的全部出口
             # （完成/失败/取消/跨实例取消收敛/异常）都必须释放自己持有的
             # 占用——同 Thread 新 Run 只能在本 task 真正收敛后启动。
-            self._release_execution_lease(run_id, execution_token)
+            if not external_lease:
+                try:
+                    self._settle_task(run_id, execution_token)
+                finally:
+                    self._release_execution_lease(run_id, execution_token)
 
     async def _resume_loop(
         self, run_id: str, answer: str, *, execution_token: str | None,
         execution_context: Any | None = None,
     ) -> None:
-        # B07-C23：从挂起 checkpoint 恢复同一轮执行（Command(resume=answer)）
-        # ——现场落 durable SQLite，跨进程/跨实例可恢复；挂起前已完成的
-        # 模型步/工具轮不重放，计数与墙钟跨恢复连续；现场缺失 fail-closed
-        # （CHECKPOINT_FAILURE，不静默回退为「重新驱动一轮」）。
-        run = self._load_run(run_id)
-        try:
-            context, allowed_tools, knowledge_evidence = (
-                await self._prepare_binding(
-                    thread_id=run.thread_id,
-                    actor_user_id=run.user_id,
-                    user_input=answer,
-                )
-            )
-            emit_sources_event(
-                self._projector,
-                run_id=run_id,
-                thread_id=run.thread_id,
-                evidence=knowledge_evidence,
-            )
-            result = await self._make_loop(
-                run, checkpointer=await self._runtime_checkpointer(),
-                execution_context=execution_context,
-            ).run(
-                run_id=run_id,
-                thread_id=run.thread_id,
-                user_input=answer,
-                recovery=None,
-                context=context,
-                allowed_tools=allowed_tools,
-                resume_answer=answer,
-            )
-            self._finalize_run(
-                run_id,
-                result.status,
-                content=result.content,
-                error=result.error,
-                interaction=result.interaction,
-            )
-        except asyncio.CancelledError:
-            self._finalize_run(
-                run_id, RunStatus.CANCELLED,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_CANCELLED,
-                    message="Run 已被取消（resume 后 cooperative）",
-                    run_id=run_id,
-                ),
-            )
-        except HarnessRuntimeError as exc:
-            self._finalize_run(run_id, RunStatus.FAILED, error=exc)
-        except Exception as exc:  # noqa: BLE001
-            self._finalize_run(
-                run_id, RunStatus.FAILED,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.TOOL_ERROR,
-                    message=f"Run resume 异常: {type(exc).__name__}: {exc}",
-                    run_id=run_id,
-                ),
-            )
-        finally:
-            # 执行租约释放（持有者唯一释放点）：恢复生命周期同理。
-            self._release_execution_lease(run_id, execution_token)
+        await self._execute_loop(run_id, answer, execution_token=execution_token,
+            execution_context=execution_context, resume_answer=answer)
 
     def _spawn(self, run_id: str, coro) -> None:
         self._ensure_open()
@@ -754,6 +823,101 @@ class PersistentHeritageHarness:
         task.add_done_callback(partial(self._task_done_handler, run_id=run_id))
 
     # ── 公开协议（HeritageHarness） ─────────────────────────────────────
+
+    async def recover_run(self, run_id: str, actor_user_id: str, execution_context=None) -> RunHandle:
+        """Owner-triggered takeover of a durable tool boundary, never a new Run."""
+        self._ensure_open()
+        run = self._load_run(run_id)
+        if run.user_id != actor_user_id:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.THREAD_FORBIDDEN, message="无权操作该Run")
+        self._get_thread(run.thread_id, actor_user_id)
+        if (run.status is not RunStatus.RUNNING or run.run_kind is not None
+                or not getattr(self._tool_journal, "durable", False)):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.INVALID_RESUME, message="当前处理不能从持久工具轮恢复")
+        task = self._tasks.get(run_id)
+        if task is not None and not task.done():
+            raise HarnessRuntimeError.from_error(code=ErrorCode.THREAD_BUSY, message="该处理仍由本实例执行")
+        admission = asyncio.get_running_loop().create_future()
+        # Admission remains owned by the harness if the HTTP caller disconnects.
+        admission.add_done_callback(lambda value: None if value.cancelled() else value.exception())
+        context = freeze_immutable_value(execution_context or {})
+        self._spawn(run_id, self._recover_execution(run_id, actor_user_id, admission, context))
+        task = self._tasks[run_id]
+        def completed(value):
+            if not admission.done():
+                admission.set_exception(HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_CANCELLED, message="恢复接管已停止"))
+        task.add_done_callback(completed)
+        return await asyncio.shield(admission)
+
+    async def _recover_execution(self, run_id, actor, admission, execution_context=None):
+        token = None
+        try:
+            async with self._tool_journal.execution_guard(run_id) as site:
+                try:
+                    run = self._load_run(run_id)
+                    self._get_thread(run.thread_id, actor)
+                    if run.user_id != actor or run.status is not RunStatus.RUNNING or run.run_kind is not None:
+                        raise HarnessRuntimeError.from_error(code=ErrorCode.INVALID_RESUME, message="Run状态已变化，未接管")
+                    checkpointer = await self._runtime_checkpointer()
+                    inspector = self._make_loop(run, checkpointer=checkpointer)
+                    point = await inspector.inspect_recovery_site(run_id=run_id, thread_id=run.thread_id,
+                                                                 execution_site=site, recover_execution=True)
+                    self._ensure_open()
+                    if self._cancel_flags.get(run_id):
+                        raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="恢复接管已取消")
+                    proposed = uuid.uuid4().hex
+                    if not self._run_store.acquire_recovery(run_id, actor_user_id=actor,
+                            expected_token=run.execution_token, execution_token=proposed):
+                        raise HarnessRuntimeError.from_error(code=ErrorCode.INVALID_RESUME, message="Run状态已并发变化，未接管")
+                    token = proposed
+                    admission.set_result(RunHandle(run_id=run_id, thread_id=run.thread_id, status=RunStatus.RUNNING))
+                    self._projector.emit(run_id=run_id, thread_id=run.thread_id, type=EventType.PROGRESS,
+                        payload={"message": "正在恢复处理", "stage": "execution_recovered"})
+                    await self._execute_loop(run_id, point.get("initial_user_input", point["user_input"]),
+                        execution_token=token, execution_context=execution_context,
+                        restore_execution=True, execution_site=site, external_lease=True)
+                except asyncio.CancelledError:
+                    if token is not None:
+                        self._finalize_run(run_id, RunStatus.CANCELLED, expected_execution_token=token,
+                            error=HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="恢复处理已取消"))
+                    raise
+                except Exception as error:
+                    if token is not None:
+                        normalized = error if isinstance(error, HarnessRuntimeError) else HarnessRuntimeError.from_error(
+                            code=ErrorCode.CHECKPOINT_FAILURE, message="恢复处理失败，执行记录已保留")
+                        self._finalize_run(run_id, RunStatus.FAILED, error=normalized, expected_execution_token=token)
+                    raise
+                finally:
+                    if token is not None:
+                        try:
+                            self._settle_task(run_id, token)
+                        finally:
+                            self._release_execution_lease(run_id, token)
+        except asyncio.CancelledError:
+            if not admission.done():
+                admission.set_exception(HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="恢复接管已取消"))
+        except HarnessRuntimeError as error:
+            reason = (error.error.details or {}).get("reason")
+            if reason == "execution_site_busy":
+                error = HarnessRuntimeError.from_error(code=ErrorCode.THREAD_BUSY, message="原执行者仍在处理，未接管")
+            elif reason == "unsupported_recovery_stage":
+                error = HarnessRuntimeError.from_error(code=ErrorCode.INVALID_RESUME, message="当前阶段不能安全恢复，未重新执行")
+            if not admission.done():
+                admission.set_exception(error)
+            else:
+                _LOG.error("Run recovery failed after admission (%s)", error.code.value)
+        except Exception as error:
+            if not admission.done():
+                admission.set_exception(HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                    message="恢复接管失败，原执行记录已保留"))
+            _LOG.error("Run recovery failed (%s)", type(error).__name__)
+        finally:
+            if token is None:
+                # Cancellation may win while preflight holds the site. Its caller
+                # cannot release a live lock; after leaving it, prove abandonment again.
+                await self._release_cancelled_site(self._load_run(run_id))
+            self._cleanup_local(run_id)
 
     async def start_run(self, command: StartRunCommand) -> RunHandle:
         """创建 canonical Run；校验 ownership、持久化 Run 行、占线程、启动循环。
@@ -958,9 +1122,8 @@ class PersistentHeritageHarness:
     ) -> None:
         """生成 Run 的执行循环（异常归一化与租约释放镜像 _execute_loop）。
 
-        B07-C16 终止帧：完成/失败/取消在 _finalize_run 前投影事件驱动的
-        终止帧（done / error），SSE 消费者据此关流，不再静默观察到
-        terminal 状态后断流。
+        成功与普通Run共用正文保存、完成回执及done投影边界；
+        失败/取消沿用原错误帧，不提前投影成功。
         """
         run = self._load_run(run_id)
         entry_snapshot = self._generation_entry_snapshots.pop(run_id, None)
@@ -976,11 +1139,8 @@ class PersistentHeritageHarness:
                 ),
                 expected_entry_status=entry_snapshot,
             )
-            self._projector.emit(
-                run_id=run_id, thread_id=run.thread_id,
-                type=EventType.DONE, payload={"message": content},
-            )
-            self._finalize_run(run_id, RunStatus.COMPLETED, content=content)
+            self._finalize_run(run_id, RunStatus.COMPLETED, content=content,
+                expected_execution_token=execution_token)
         except asyncio.CancelledError:
             self._emit_terminal_error(
                 run_id, run.thread_id,
@@ -1000,7 +1160,8 @@ class PersistentHeritageHarness:
             )
         except HarnessRuntimeError as exc:
             self._emit_terminal_error(run_id, run.thread_id, exc)
-            self._finalize_run(run_id, RunStatus.FAILED, error=exc)
+            self._finalize_run(
+                run_id, RunStatus.FAILED, error=exc, failure_notice=False)
         except Exception as exc:  # noqa: BLE001 — 兜底归一化，不产生未处理 Task 异常
             normalized = HarnessRuntimeError.from_error(
                 code=ErrorCode.TOOL_ERROR,
@@ -1008,7 +1169,8 @@ class PersistentHeritageHarness:
                 run_id=run_id,
             )
             self._emit_terminal_error(run_id, run.thread_id, normalized)
-            self._finalize_run(run_id, RunStatus.FAILED, error=normalized)
+            self._finalize_run(
+                run_id, RunStatus.FAILED, error=normalized, failure_notice=False)
         finally:
             # 执行租约释放（持有者唯一释放点）：镜像 _execute_loop 语义。
             self._release_execution_lease(run_id, execution_token)
@@ -1032,6 +1194,26 @@ class PersistentHeritageHarness:
         self._load_run(run_id)
         return self._projector.list_after(run_id, after_event_id)
 
+    def _thread_active(self, thread_id: str) -> bool:
+        """Access revocation is a per-yield boundary, not a one-time gate."""
+        thread = self._thread_repo.get(thread_id)
+        return thread is not None and thread.status is not ThreadStatus.DELETED
+
+    def is_thread_active(self, thread_id: str) -> bool:
+        return self._thread_active(thread_id)
+
+    def _repair_completion_if_active(self, run) -> bool:
+        """Return False when revocation won; never repair a deleted Thread."""
+        if not self._thread_active(run.thread_id):
+            return False
+        try:
+            reconcile_completion(self._projector, run)
+        except HarnessRuntimeError:
+            if not self._thread_active(run.thread_id):
+                return False
+            raise
+        return True
+
     async def stream_events(
         self,
         run_id: str,
@@ -1044,12 +1226,19 @@ class PersistentHeritageHarness:
           持久化于 RuntimeEventStore，进程重建后仍可 replay）；
         - 随后轮询持久化事件直到 Run 到达 terminal（终态判定读 Run owner，
           跨实例可见）或连接被取消；
+        - **访问撤销是逐条边界**：每一条事件投影前、每次完成回执补发前、
+          每轮 live tail 前都重新核对 Thread 仍 active；已读入内存的批次
+          也不会越过撤销继续发送。已发送字节不撤回。
         - 未实现 LangGraph durable interrupt 恢复；live tail 轮询频率与
           保留窗口见 RuntimeLimitsConfig。
         """
-        self._load_run(run_id)
+        run = self._load_run(run_id)
+        if not self._repair_completion_if_active(run):
+            return
         cursor = after_event_id
         for event in self._projector.list_after(run_id, cursor):
+            if not self._thread_active(run.thread_id):
+                return
             yield event
             cursor = event.event_id
         while True:
@@ -1057,7 +1246,13 @@ class PersistentHeritageHarness:
                 run = self._load_run(run_id)
             except HarnessRuntimeError:
                 return  # Run 不可达：终止流
+            if not self._thread_active(run.thread_id):
+                return
+            if not self._repair_completion_if_active(run):
+                return
             for event in self._projector.list_after(run_id, cursor):
+                if not self._thread_active(run.thread_id):
+                    return
                 yield event
                 cursor = event.event_id
             if run.status in _TERMINAL_STATUSES:
@@ -1183,8 +1378,8 @@ class PersistentHeritageHarness:
     async def cancel_run(self, run_id: str, actor_user_id: str) -> RunSnapshot:
         """幂等取消；terminal Run 不重新执行。
 
-        - 取消只推进 Run **业务状态**，不释放执行租约——原执行 task 收敛
-          （其自身 ``finally`` 经 CAS 释放租约）后同 Thread 才放行新 Run；
+        - 活跃站点取消只推进业务状态，原执行 task 收敛后CAS释放租约。
+          已取消且能持锁证明废弃的站点可回收旧令牌；缺失scope不强清；
         - 本进程活动 Task：cooperative 取消（标志 + 等待自然停止 + 统一
           终结路径）；
         - 非本地执行（跨实例执行中/停放 waiting/重启后孤儿）：直接经
@@ -1201,6 +1396,7 @@ class PersistentHeritageHarness:
                 details={"run_id": run_id},
             )
         if run.status in _TERMINAL_STATUSES:
+            await self._release_cancelled_site(run)
             return await self.get_run(run_id)  # 幂等：terminal 已结束
 
         task = self._tasks.get(run_id)
@@ -1270,7 +1466,123 @@ class PersistentHeritageHarness:
             else:
                 if last_error is not None:
                     raise last_error
+        await self._release_cancelled_site(self._load_run(run_id))
         return await self.get_run(run_id)
+
+    async def _release_cancelled_site(self, run):
+        """Release only a cancelled, scope-proven abandoned execution; never steal a live site."""
+        if (run.status is not RunStatus.CANCELLED or run.execution_token is None
+                or not getattr(self._tool_journal, "durable", False)):
+            return
+        try:
+            async with self._tool_journal.execution_guard(run.run_id) as site:
+                inspector = self._make_loop(run, checkpointer=await self._runtime_checkpointer())
+                await inspector.inspect_recovery_site(run_id=run.run_id, thread_id=run.thread_id,
+                    execution_site=site, require_tools=False)
+                current = self._load_run(run.run_id)
+                if current.status is RunStatus.CANCELLED and current.execution_token == run.execution_token:
+                    self._release_execution_lease(run.run_id, run.execution_token)
+        except HarnessRuntimeError:
+            # A live/legacy/missing site is not proof of abandonment.
+            return
+
+    # ── 执行现场退休（D-35） ────────────────────────────────────────────
+    def _retirement_coordinator(self, checkpointer):
+        from .retirement import RunRetirementCoordinator, retirement_error
+        if (self._retirement_ledger is None or self._execution_archive is None
+                or not getattr(self._tool_journal, "durable", False)):
+            return None
+
+        async def state(thread_id):
+            tuple_ = await checkpointer.aget_tuple(
+                {"configurable": {"thread_id": thread_id}})
+            if tuple_ is None:
+                return None
+            return dict((tuple_.checkpoint or {}).get("channel_values") or {})
+
+        async def absent(thread_id):
+            return await checkpointer.aget_tuple(
+                {"configurable": {"thread_id": thread_id}}) is None
+
+        from .checkpoint_journal import SqliteRetirementSite
+        return RunRetirementCoordinator(
+            run_store=self._run_store, thread_repo=self._thread_repo,
+            transcript_repo=self._transcript_repo,
+            event_store=self._deps.require("event_store"),
+            archive=self._execution_archive, site=SqliteRetirementSite(self._tool_journal),
+            ledger=self._retirement_ledger, checkpoint_state=state,
+            checkpoint_absent=absent, report_lookup=self._report_lookup,
+            report_open_lookup=self._report_open_lookup)
+
+    async def retire_run(self, run_id: str, actor_user_id: str):
+        """Owner-scoped, idempotent retirement of one terminal Run's site.
+
+        Never changes Run state, leases, completion receipts, events, fees,
+        transcripts, archives or report results.
+        """
+        from .retirement import retirement_error
+        self._ensure_open()
+        run = self._load_run(run_id)
+        if run.user_id != actor_user_id:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.THREAD_FORBIDDEN, message="无权操作该Run")
+        self._get_thread(run.thread_id, actor_user_id)
+        checkpointer = await self._runtime_checkpointer()
+        if not callable(getattr(checkpointer, "adelete_thread", None)):
+            raise retirement_error(
+                "site_missing", message="当前执行站点不支持按 Run 退休")
+        from .checkpoint_journal import checkpoint_site_matches
+        site_path = getattr(self._tool_journal, "path", None)
+        if site_path is not None and not await checkpoint_site_matches(checkpointer, site_path):
+            raise retirement_error(
+                "site_missing", message="检查点与执行回执站点不一致，未退休")
+        coordinator = self._retirement_coordinator(checkpointer)
+        if coordinator is None:
+            raise retirement_error(
+                "site_missing", message="当前装配缺少退休台账或原始归档")
+        return await coordinator.retire(run_id=run_id, actor_user_id=actor_user_id)
+
+    # ── Thread 删除（D-37） ─────────────────────────────────────────────
+    def _thread_deletion_coordinator(self, checkpointer):
+        from .thread_deletion import ThreadDeletionCoordinator, ThreadDeletionOwners
+        from .checkpoint_journal import checkpoint_site_matches
+        if self._thread_deletion_store is None:
+            return None
+
+        async def matches():
+            path = getattr(self._tool_journal, "path", None)
+            if path is None:
+                return True
+            return await checkpoint_site_matches(checkpointer, path)
+
+        owners = ThreadDeletionOwners(
+            deletion_store=self._thread_deletion_store,
+            run_store=self._run_store, transcript_repo=self._transcript_repo,
+            summary_store=self._summary_store, planning_store=self._planning_store,
+            research_store=self._research_store, recovery_store=self._recovery_store,
+            event_store=self._deps.require("event_store"),
+            archive=self._execution_archive, retirement_store=self._retirement_ledger,
+            report_store=self._report_store, journal=self._tool_journal,
+            checkpoint_matches=matches)
+        return ThreadDeletionCoordinator(
+            owners, deadline_seconds=self._thread_deletion_deadline_seconds)
+
+    async def delete_thread(self, thread_id: str, actor_user_id: str):
+        """Owner-scoped, idempotent Thread deletion.
+
+        Access is revoked by the Thread row before physical cleanup; the
+        returned phase says whether every owner finished or a run/owner is
+        still pending. Reports and fee receipts are retained.
+        """
+        self._ensure_open()
+        checkpointer = await self._runtime_checkpointer()
+        coordinator = self._thread_deletion_coordinator(checkpointer)
+        if coordinator is None:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.CHECKPOINT_FAILURE,
+                message="会话删除协调未装配")
+        return await coordinator.delete(
+            thread_id=thread_id, actor_user_id=actor_user_id)
 
     async def recover_thread(
         self, thread_id: str, actor_user_id: str
@@ -1313,7 +1625,10 @@ class PersistentHeritageHarness:
         与 terminal 状态不触碰；不静默标为完成、不自动续跑。
         返回落终态的 run_id 列表（可审计）。
         """
-        return self._run_store.fail_orphaned_executing(
+        affected = self._run_store.fail_orphaned_executing(
             error_code=ErrorCode.TOOL_ERROR.value,
             error_message=_ORPHAN_ERROR_MESSAGE,
         )
+        if self._deps.task_policy is not None:
+            self._deps.task_policy.recover()
+        return affected

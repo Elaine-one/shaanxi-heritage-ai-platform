@@ -1,36 +1,23 @@
 ---
 name: plan-revision
-description: 修改已有行程并重算工作稿（换/增删某天或某项、调顺序、改天数或同行条件）。
+description: 基于最新不可变工作版本局部修改行程，保持用户主线、事实来源与既有报告。
 allowed-tools:
   - update_draft
   - edit_working_draft
-  - refresh_working_itinerary
   - read_working_draft
   - lookup_travel_location
+  - lookup_travel_route
   - ask_user
 metadata:
-  version: 2.0.0
+  version: 3.0.0
 ---
 
 # 行程修订
 
-## 何时使用
+1. 先用 `read_working_draft` 读取实际版本，确认改哪天、哪个活动。条件变更用 `update_draft` 记录，活动变更用 `edit_working_draft`；不调用私有重算助手。
+2. 以最新 expected_revision_id 和 expected_draft_version 提交。replace_days 仅用于首次或整日重排；修正单条活动优先用 update 并只传变化字段，不要为改一处重建整天。编辑失败不会修改当前工作版本；成功返回新的 revision_id。同一响应对同一工作稿只提交一次，多个新增合并 add_many。查询得到的非遗项目必须把对应 `query_heritage` 的 `research_record_status.record_id` 填入 `observation_ids`；工具拒绝时按返回的活动位置/记录 ID 补齐，不要只改名称或换用其他项目记录。
+3. 调整交通两端或方式后旧测量失效；重新查询真实路线并绑定新的 route_record_id，且把同一条记录同时写入该交通活动的 observation_ids。`lookup_travel_route` 只接受 `self_driving`/`public_transport`；对应活动 mode 写 `driving`/`public_transit`。步行/骑行/铁路/航班不绑定路线测量，但必须显式写两端与方式。相邻地点变化必须有显式交通；行政区/城市名不是具体活动地点，不能替代 POI 的 place_id/name。返程按用户实际选择的日期安排，允许返程后留一天休息。已形成报告目标后，编辑产生新工作版本时用 `begin_report_task` + supersedes_operation_id 重绑定，purpose/core_requirements 不变。
+4. 需求更新后要按最新条件校验并提交新工作版本，不能沿用旧需求绑定。手选项目不得偷偷删替；重大绕路、主线替换或费用变化先讨论。
+5. 只说明变化及其影响。已保存报告正文和历史工作版本保持可找回。用户要更新攻略时按 export-preview 生成新的保存版本；只编辑行程不能宣称报告也已更新。
 
-已经存在行程工作稿或候选行程，用户要改动它。首次规划用 `travel-planning`。
-
-## 流程
-
-1. **看清当前版本**。用 `read_working_draft` 读当前工作稿，确认要改的是哪一天、
-   哪些条目——不要凭记忆改。
-2. **改动落草稿**。用 `update_draft` 记录变更（天数、出行方式、同行人数、预算等
-   条件类改动）。用户表达含糊时先问清楚改哪一处、改成什么。
-3. **重算**。用 `refresh_working_itinerary` 按新条件重算整条行程；**只动某个条目、
-   不重算路线与时段**时用 `edit_working_draft`。
-4. **只报变化**。说明改了哪几处、重算后有什么不同；不复述整份行程。
-
-## 边界
-
-- 修改会派生新的工作稿版本；**已接受或已保存的版本保持不变**，不要覆盖它们，
-  也不要在没重算的情况下宣称行程已更新。
-- 不要把"查询到的建议"说成"已经改过的日程"。
-- 改动涉及换主线、跨城或改期时留给用户讨论后再重算。
+查询资料只提供事实或建议，不代表已修改安排。未明确地点或场次时保留缺口，不编造坐标、时长、营业和预约。

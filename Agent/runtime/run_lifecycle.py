@@ -61,6 +61,8 @@ class PersistedRun:
     execution_token: str | None = None
     # Run 种类（v7 ``runs.run_kind``；None = 存量行/普通对话 Run）。
     run_kind: str | None = None
+    # Versioned safe completion intent; NULL means legacy/unproven, never inferred.
+    completion_event: str | None = None
 
     @property
     def is_terminal(self) -> bool:
@@ -131,12 +133,20 @@ class RunLifecycleStore(Protocol):
         pending_interaction: InteractionRequest | None = ...,
         error_code: str | None = ...,
         error_message: str | None = ...,
+        execution_token: str | None = None,
+        completion_event: str | None = ...,
     ) -> bool:
         """乐观并发状态推进：expected 匹配才写入 target。
 
+        非空execution_token同时作为尝试围栏；旧尝试不能推进新尝试的状态。
         Returns:
-            True=推进成功；False=当前状态与 expected 不匹配（已并发终结）。
+            True=推进成功；False=状态或非空令牌不匹配。
         """
+        ...  # pragma: no cover
+
+    def acquire_recovery(self, run_id: str, *, actor_user_id: str,
+                         expected_token: str | None, execution_token: str) -> bool:
+        """CAS running ordinary Run after the caller proves exclusive site ownership."""
         ...  # pragma: no cover
 
     def acquire_resume(
@@ -145,7 +155,7 @@ class RunLifecycleStore(Protocol):
         """resume 准入（单事务原子）：waiting_for_user→running + 清除
         pending interaction + 取得新生命周期的执行租约。
 
-        仅当 Run 当前处于 waiting_for_user 时成功（乐观并发 gate：并发
+        仅当Run处于waiting_for_user且旧execution_token已释放时成功（并发
         resume/cancel 先行即失败返回 False）；新令牌随状态推进原子写入。
         Returns:
             True=resume 准入成功（调用方据此创建恢复执行 task）；
@@ -180,7 +190,7 @@ class RunLifecycleStore(Protocol):
         """
         ...  # pragma: no cover
 
-    def clear_thread(self, thread_id: str) -> None:
-        """按 Thread 定向删除 Run 行（既有 Thread deletion 协调语义的内部
-        组成）；**不提供全表清空方法**。"""
+    def clear_thread(self, thread_id: str) -> int:
+        """按 Thread 定向删除 Run 行（Thread deletion 协调语义的内部组成）；
+        **不提供全表清空方法**。返回删除行数。"""
         ...  # pragma: no cover

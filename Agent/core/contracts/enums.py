@@ -48,13 +48,16 @@ class EventType(str, Enum):
     INTERACTION_REQUEST = "interaction_request"
     PLAN_PREVIEW = "plan_preview"
     PLAN_COMMITTED = "plan_committed"
+    REPORT_SAVED = "report_saved"
+    MODEL_USAGE = "model_usage"
+    CONTEXT_STATUS = "context_status"
     SOURCES = "sources"  # B07-C17：来源引用投影（字段白名单子集，见 §8）
     ERROR = "error"
     DONE = "done"
 
 
 class ErrorCode(str, Enum):
-    """Harness Error Contract 的必需错误码（正式规格 §8 + §8.1/§8.2/§8.3 扩展，共 23 个）。
+    """Harness Error Contract 的必需错误码（正式规格 §8 + §8.1/§8.2/§8.3 扩展，共 25 个）。
 
     §8.1（B07-C1）新增认证边界三码：``UNAUTHENTICATED``（session 缺失/无效统一
     认证失败）、``CSRF_FAILURE``（unsafe 方法 Django CSRF 校验失败）、
@@ -100,6 +103,9 @@ class ErrorCode(str, Enum):
     PLANNING_DRAFT_NOT_FOUND = "PLANNING_DRAFT_NOT_FOUND"
     PLANNING_DRAFT_CONFLICT = "PLANNING_DRAFT_CONFLICT"
     PLANNING_CAPABILITY_UNAVAILABLE = "PLANNING_CAPABILITY_UNAVAILABLE"
+    #: 执行现场退休被拒绝（D-35）。资格/证明/并发/冲突类拒绝共用，安全
+    #: details 只含封闭 reason；拒绝不删除记录、不改写 Run 或业务结论。
+    RETIREMENT_REFUSED = "RETIREMENT_REFUSED"
 
 
 class RunStatus(str, Enum):
@@ -145,6 +151,7 @@ class InteractionStatus(str, Enum):
 
 
 class RevisionStatus(str, Enum):
+    WORKING = "working"  # C71 immutable working snapshot; no approval transitions
     """Plan Revision 生命周期（正式规格 §3.3）。
 
     合法流转：candidate → preview → approved / edit_requested / rejected；

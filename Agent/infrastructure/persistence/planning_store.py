@@ -131,6 +131,15 @@ class MySqlPlanningDraftStore:
         return _row_to_draft(row) if row else None
 
     @staticmethod
+    def _lock_active_thread(cur, thread_id: str) -> None:
+        """Shared Thread lock held to commit: deletion's UPDATE must wait."""
+        cur.execute("SELECT status FROM threads WHERE thread_id=%s LOCK IN SHARE MODE",
+                    (thread_id,))
+        row = cur.fetchone()
+        if row is not None and row[0] != "active":
+            raise _err(ErrorCode.THREAD_FORBIDDEN, "会话已删除，不能写入规划草稿")
+
+    @staticmethod
     def _require_owner(draft: PlanningDraft, actor_user_id: str) -> None:
         if draft.actor_user_id != actor_user_id:
             raise _err(
@@ -149,6 +158,7 @@ class MySqlPlanningDraftStore:
         ``THREAD_FORBIDDEN`` 拒绝（不区分"不存在"与"非本人"）。
         """
         with self._pool.transaction() as cur:
+            self._lock_active_thread(cur, draft.thread_id)
             existing = self._fetch_draft_by_thread(cur, draft.thread_id, for_update=True)
             if existing is not None:
                 self._require_owner(existing, actor_user_id)
@@ -171,6 +181,15 @@ class MySqlPlanningDraftStore:
             )
         self._require_owner(draft, actor_user_id)
         return draft
+
+    def clear_thread(self, thread_id: str) -> int:
+        with self._pool.transaction() as cur:
+            return self.clear_thread_in(cur, thread_id)
+
+    def clear_thread_in(self, cur, thread_id: str) -> int:
+        """Same deletion on the caller's transaction (receipt stays atomic)."""
+        cur.execute("DELETE FROM planning_drafts WHERE thread_id=%s", (thread_id,))
+        return int(cur.rowcount or 0)
 
     def get_by_thread(
         self, thread_id: str, actor_user_id: str
@@ -206,6 +225,7 @@ class MySqlPlanningDraftStore:
         写入新版本行。
         """
         with self._pool.transaction() as cur:
+            self._lock_active_thread(cur, draft.thread_id)
             current = self._fetch_draft(cur, draft.draft_id, for_update=True)
             if current is None:
                 raise _err(
@@ -250,6 +270,10 @@ class MySqlPlanningDraftStore:
         ``None``，由调用方按冲突如实处理（不静默重写状态）。
         """
         with self._pool.transaction() as cur:
+            cur.execute("SELECT thread_id FROM planning_drafts WHERE draft_id=%s", (draft_id,))
+            row = cur.fetchone()
+            if row is not None:
+                self._lock_active_thread(cur, row[0])
             return self._transition_status_in(
                 cur, draft_id, actor_user_id,
                 expected_status=expected_status, target_status=target_status,

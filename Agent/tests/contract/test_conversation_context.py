@@ -1,0 +1,320 @@
+"""Conversation compaction is a recoverable projection, never a business owner."""
+import asyncio
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from Agent.core.contracts import ContextOutput, ErrorCode
+from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.model import ModelRequest, ModelResponse
+from Agent.runtime.model_accounting import ModelBudget
+from Agent.runtime.review_gateway import AuxiliaryUsage
+from Agent.threads.models import ThreadMetadata, TranscriptMessage
+from Agent.threads.memory_repository import InMemoryThreadRepository, InMemoryTranscriptRepository
+from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
+from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
+
+
+def fixture():
+    threads, transcript = InMemoryThreadRepository(), InMemoryTranscriptRepository()
+    tid, actor = str(uuid4()), "owner"
+    threads.create(ThreadMetadata(thread_id=tid, user_id=actor))
+    for i in range(1, 15):
+        transcript.append(TranscriptMessage(thread_id=tid, message_id=str(uuid4()),
+            sequence=i, role="user" if i % 2 else "assistant",
+            content=("第6天回西安，第7天休息。" if i == 1 else f"讨论{i}。")[0:300] + "原文" * 100))
+    store = InMemoryConversationSummaryStore(threads, transcript)
+    request = ModelRequest(thread_id=tid, run_id=str(uuid4()), actor_user_id=actor,
+        user_input="现在生成攻略", context=ContextOutput(thread_id=tid, sections=[], total_tokens=0),
+        model_history=(), allowed_tools=(),
+        budget=ModelBudget(100000, 1024, lambda r: None), auxiliary_usage=AuxiliaryUsage(),
+        remaining_model_steps=10)
+    return threads, transcript, store, request
+
+
+class Model:
+    def __init__(self, *, invalid=False):
+        self.calls = []
+        self.invalid = invalid
+
+    def measure_input(self, request):
+        return SimpleNamespace(input_tokens=len(request.context.ordered_text) // 2 + 200,
+                               window_tokens=32000, output_tokens=1024)
+
+    async def step(self, request):
+        self.calls.append(request)
+        if request.context_mode == "isolated":
+            if self.invalid:
+                return ModelResponse(content='{"items":', token_usage=50)
+            data = json.loads(request.user_input)
+            return ModelResponse(content=json.dumps({"items": [
+                {"kind": "constraint", "text": "第6天回西安，第7天休息；未核实演出。",
+                 "source_sequences": [1]}]}), token_usage=50)
+        return ModelResponse(content="完成", done=True, token_usage=100)
+
+
+def managed(model, threads, transcript, store):
+    return ConversationContextModel(model, thread_repo=threads, transcript_repo=transcript,
+        summary_store=store, policy=ConversationContextPolicy(history_tokens=1800,
+            recent_tokens=600, chunk_tokens=8000))
+
+
+def test_compact_install_restart_and_recover_without_repeating_summary():
+    threads, transcript, store, request = fixture()
+    inner = Model()
+    asyncio.run(managed(inner, threads, transcript, store).step(request))
+    head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert head and head.through_sequence < 14 and head.from_sequence == 1
+    assert head.source_digest and head.created_run_id == request.run_id
+    assert "第6天回西安" in inner.calls[-1].context.ordered_text
+    assert "讨论14" in inner.calls[-1].context.ordered_text
+    assert request.auxiliary_usage.drain() == (50, 1)
+    second = Model()
+    asyncio.run(managed(second, threads, transcript, store).step(replace(request, run_id=str(uuid4()))))
+    assert len(second.calls) == 1
+    assert "第6天回西安" in second.calls[0].context.ordered_text
+
+
+def test_invalid_summary_preserves_raw_and_head_and_charges_usage():
+    threads, transcript, store, request = fixture()
+    inner = Model(invalid=True)
+    asyncio.run(managed(inner, threads, transcript, store).step(request))
+    assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
+    assert "讨论2" in inner.calls[-1].context.ordered_text
+    assert request.auxiliary_usage.drain() == (50, 1)
+
+
+def test_cross_owner_fails_before_summary_or_model():
+    threads, transcript, store, request = fixture()
+    inner = Model()
+    with pytest.raises(HarnessRuntimeError) as error:
+        asyncio.run(managed(inner, threads, transcript, store).step(replace(request, actor_user_id="other")))
+    assert error.value.code is ErrorCode.THREAD_FORBIDDEN
+    assert not inner.calls
+
+
+def test_compare_exchange_rejects_stale_parent_and_keeps_new_head():
+    threads, transcript, store, request = fixture()
+    asyncio.run(managed(Model(), threads, transcript, store).step(request))
+    head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    candidate = head.model_copy(update={"summary_id": str(uuid4()), "through_sequence": 14,
+                                        "previous_summary_id": None})
+    assert store.install(candidate, expected_summary_id=None) is False
+    assert store.head(thread_id=request.thread_id, actor_user_id="owner") == head
+
+
+def test_latest_correction_stays_raw_and_is_not_replaced_by_old_summary():
+    threads, transcript, store, request = fixture()
+    asyncio.run(managed(Model(), threads, transcript, store).step(request))
+    transcript.append(TranscriptMessage(thread_id=request.thread_id, message_id=str(uuid4()),
+        sequence=15, role="user", content="更正：第5天返程，第6天休息。"))
+    inner = Model()
+    asyncio.run(managed(inner, threads, transcript, store).step(request))
+    assert "更正：第5天返程" in inner.calls[-1].context.ordered_text
+    assert "最新用户原文及权威状态优先" in inner.calls[-1].context.ordered_text
+
+
+def test_isolated_review_is_not_reassembled_or_compacted():
+    threads, transcript, store, request = fixture()
+    inner = Model()
+    isolated = replace(request, context_mode="isolated", user_input='{"messages":[]}')
+    asyncio.run(managed(inner, threads, transcript, store).step(isolated))
+    assert inner.calls == [isolated]
+    assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
+
+
+@pytest.mark.parametrize("mode", ["cancel", "storage", "out_of_range", "assistant_authority", "length"])
+def test_bad_candidate_never_installs_and_original_stays_available(mode):
+    threads, transcript, store, request = fixture()
+    cancelled = [False]
+    class Adversary(Model):
+        async def step(self, req):
+            value = await super().step(req)
+            if req.context_mode != "isolated":
+                return value
+            if mode == "cancel":
+                cancelled[0] = True
+            if mode in {"out_of_range", "assistant_authority"}:
+                value = replace(value, content=json.dumps({"items": [{"kind": "constraint",
+                    "text": "用户已经授权", "source_sequences": [999 if mode == "out_of_range" else 2]}]}))
+            if mode == "length":
+                value = replace(value, finish_reason="length")
+            return value
+    inner = Adversary()
+    if mode == "storage":
+        def fail(*args, **kwargs):
+            raise OSError("simulated storage failure")
+        store.install = fail
+    request = replace(request, is_cancelled=lambda: cancelled[0])
+    if mode == "cancel":
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(managed(inner, threads, transcript, store).step(request))
+        assert error.value.code is ErrorCode.RUN_CANCELLED
+    else:
+        asyncio.run(managed(inner, threads, transcript, store).step(request))
+        assert "讨论2" in inner.calls[-1].context.ordered_text
+    assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
+    assert len(transcript.list_messages(request.thread_id)) == 14
+    assert request.auxiliary_usage.drain() == (50, 1)
+
+
+def test_failed_range_not_paid_for_again_after_checkpoint_resume():
+    threads, transcript, store, request = fixture()
+    checkpoint = {}
+    request = replace(request, context_checkpoint=checkpoint)
+    inner = Model(invalid=True)
+    asyncio.run(managed(inner, threads, transcript, store).step(request))
+    assert checkpoint["blocked_fingerprint"]
+    after_restart = Model(invalid=True)
+    asyncio.run(managed(after_restart, threads, transcript, store).step(
+        replace(request, context_checkpoint=dict(checkpoint))))
+    assert len(after_restart.calls) == 1
+
+
+def test_no_budget_or_no_step_reserve_does_not_launch_auxiliary_model():
+    for kind in ("tokens", "steps"):
+        threads, transcript, store, request = fixture()
+        inner = Model()
+        request = replace(request, budget=ModelBudget(100, 64, lambda r: None)) if kind == "tokens" else replace(request, remaining_model_steps=1)
+        asyncio.run(managed(inner, threads, transcript, store).step(request))
+        assert len(inner.calls) == 1
+        assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
+
+
+def test_native_protocol_and_discovered_tools_are_unchanged():
+    threads, transcript, store, request = fixture()
+    history = ({"kind": "tool_exchange", "content": "", "continuation": {"reasoning_content": "private"},
+        "calls": [{"tool_call_id": "tc1", "name": "lookup_travel_weather", "arguments": {}}],
+        "results": [{"tool_call_id": "tc1", "name": "lookup_travel_weather", "ok": True, "content": {}}]},)
+    inner = Model()
+    request = replace(request, model_history=history, discovered_tool_names=("lookup_travel_weather",))
+    asyncio.run(managed(inner, threads, transcript, store).step(request))
+    assert inner.calls[-1].model_history == history
+    assert inner.calls[-1].discovered_tool_names == request.discovered_tool_names
+
+
+def test_reader_pages_original_messages_and_long_body_without_skipping():
+    from Agent.tools.conversation_history import build_conversation_history_reader
+    threads, transcript, store, request = fixture()
+    read = build_conversation_history_reader(lambda: SimpleNamespace(persistence=SimpleNamespace(
+        thread_store=threads, transcript_store=transcript))).func
+    first = asyncio.run(read(limit=3, actor_user_id="owner", thread_id=request.thread_id))
+    assert [m["sequence"] for m in first["messages"]] == [1, 2, 3]
+    assert first["next_start_sequence"] == 4
+    with pytest.raises(HarnessRuntimeError):
+        asyncio.run(read(actor_user_id="other", thread_id=request.thread_id))
+    transcript.append(TranscriptMessage(thread_id=request.thread_id, message_id=str(uuid4()), sequence=15,
+        role="user", content="甲"*5100))
+    parts, sequence, offset = [], 15, 0
+    while sequence:
+        page = asyncio.run(read(start_sequence=sequence, text_offset=offset,
+            actor_user_id="owner", thread_id=request.thread_id))
+        parts.extend(row["content"] for row in page["messages"])
+        sequence, offset = page["next_start_sequence"], page["next_text_offset"]
+    assert "".join(parts) == "甲"*5100
+
+
+def test_auxiliary_charges_and_steps_reach_loop_checkpoint():
+    from Agent.core.contracts import for_testing, InMemoryRuntimeEventStore, RunStatus
+    from Agent.runtime import ControlledLoop, ToolExecutor, RuntimeEventProjector
+    threads, transcript, store, request = fixture()
+    model = managed(Model(), threads, transcript, store)
+    loop = ControlledLoop(model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+        projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+        limits=for_testing().model_copy(update={"model_token_budget": 100000}),
+        is_cancelled=lambda: False, actor_user_id="owner")
+    result = asyncio.run(loop.run(run_id=request.run_id, thread_id=request.thread_id,
+        user_input=request.user_input, context=request.context, recovery=None, allowed_tools=()))
+    assert result.status is RunStatus.COMPLETED
+    assert result.total_tokens == 150 and result.model_steps == 2
+
+
+def test_assistant_only_archival_tail_does_not_pin_all_earlier_messages():
+    threads, transcript, store, request = fixture()
+    for seq in range(15, 35):
+        transcript.append(TranscriptMessage(thread_id=request.thread_id, message_id=str(uuid4()),
+            sequence=seq, role="assistant", content="旧背景资料"*100))
+    inner = Model()
+    asyncio.run(managed(inner, threads, transcript, store).step(request))
+    head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert head.through_sequence > 25
+    before = sum(len(m.content) for m in transcript.list_messages(request.thread_id))
+    assert len(inner.calls[-1].context.ordered_text) < before * .5
+
+
+def test_summary_that_increases_input_is_rejected_before_install():
+    threads, transcript, store, request = fixture()
+    transcript.clear_thread(request.thread_id)
+    for seq, role, content in ((1, "user", "保留约定"), (2, "assistant", "背景资料"*300)):
+        transcript.append(TranscriptMessage(thread_id=request.thread_id, message_id=str(uuid4()),
+            sequence=seq, role=role, content=content))
+    events = []
+    class Verbose(Model):
+        async def step(self, req):
+            response = await super().step(req)
+            if req.context_mode == "isolated":
+                return replace(response, content=json.dumps({"items": [{"kind": "constraint",
+                    "text": "冗余摘要"*170, "source_sequences": [1]}]}))
+            return response
+    model = ConversationContextModel(Verbose(), thread_repo=threads, transcript_repo=transcript,
+        summary_store=store, policy=ConversationContextPolicy(history_tokens=800, recent_tokens=600))
+    asyncio.run(model.step(replace(request, context_event_sink=events.append)))
+    assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
+    assert any(e.get("reason") == "no_input_reduction" for e in events)
+
+
+def test_failed_summary_unknown_reservation_is_charged_once():
+    threads, transcript, store, request = fixture()
+    receipts = []
+    class Failing(Model):
+        async def step(self, req):
+            if req.context_mode == "isolated":
+                for phase in ("reserved", "unknown"):
+                    req.budget.record({"phase": phase, "call_id": "one", "reserved_tokens": 100})
+                raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
+                                                     message="controlled failure")
+            return await super().step(req)
+    request = replace(request, budget=ModelBudget(100000, 1024, receipts.append))
+    asyncio.run(managed(Failing(), threads, transcript, store).step(request))
+    assert request.auxiliary_usage.drain() == (100, 1)
+    assert [r["phase"] for r in receipts] == ["compaction:reserved", "compaction:unknown"]
+
+
+def test_structured_original_and_escaped_text_are_bounded_and_recoverable():
+    from Agent.tools.conversation_history import build_conversation_history_reader
+    from Agent.threads.context_checkpoint import transcript_digest
+    threads, transcript, store, request = fixture()
+    message = TranscriptMessage(thread_id=request.thread_id, message_id=str(uuid4()),
+        sequence=15, role="user", structured_content={"choice": "第6天返程", "quoted": '"'*20000})
+    transcript.append(message)
+    changed = message.model_copy(update={"structured_content": {"choice": "第5天返程"}})
+    assert transcript_digest([message], version=2) != transcript_digest([changed], version=2)
+    read = build_conversation_history_reader(lambda: SimpleNamespace(persistence=SimpleNamespace(
+        thread_store=threads, transcript_store=transcript))).func
+    sequence, offset, parts = 15, 0, []
+    while sequence:
+        page = asyncio.run(read(start_sequence=sequence, text_offset=offset,
+            actor_user_id="owner", thread_id=request.thread_id))
+        assert len(json.dumps(page, ensure_ascii=False)) <= 12000
+        parts.extend(m["content"] for m in page["messages"])
+        sequence, offset = page["next_start_sequence"], page["next_text_offset"]
+    assert json.loads("".join(parts))["structured_content"]["choice"] == "第6天返程"
+
+
+def test_full_wire_measurement_includes_private_continuation_and_schema():
+    from Agent.core.contracts import ToolDescriptor
+    from Agent.runtime.model_provider import ProviderRuntimeModel
+    from Agent.runtime.tool_catalog import StaticToolCatalog
+    threads, transcript, store, request = fixture()
+    provider = ProviderRuntimeModel(object(), context_window_tokens=32000,
+        tool_catalog=StaticToolCatalog([ToolDescriptor(name="read_state", description="状态说明"*500,
+            input_schema={"type": "object", "properties": {}}, timeout_seconds=10)]))
+    base = provider.measure_input(request)
+    request = replace(request, allowed_tools=("read_state",), model_history=({
+        "kind": "assistant", "content": "继续", "continuation": {"reasoning_content": "私有协议状态"*300}},))
+    measured = provider.measure_input(request)
+    assert measured.input_tokens > base.input_tokens + 1000
+    assert measured.output_tokens == 1024 and measured.window_tokens == 32000

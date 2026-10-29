@@ -48,11 +48,23 @@ _TEST_USER_ID_FLOOR = 1_500_000_000
 _TEST_USER_ID_SPAN = 500_000_000
 
 # canonical 每 Thread 的子行清理顺序（先子后父；绝不触碰 schema）。
+# C71：报告链/研究/规划子表一并纳入，否则 report_operations、artifacts、
+# plan_revisions、thread_research_records 会在隔离实例留 orphan，影响后续
+# 断言与重复运行（如 plan 维度的 report_version 唯一键）。
 _THREAD_CHILD_TABLES = (
+    ("conversation_summary_heads", "thread_id"),
+    ("conversation_summaries", "thread_id"),
+    ("report_operations", "thread_id"),
+    ("artifacts", "thread_id"),
+    ("plan_revisions", "thread_id"),
+    ("plans", "thread_id"),
+    ("thread_research_records", "thread_id"),
     ("planning_drafts", "thread_id"),
     ("transcript_messages", "thread_id"),
     ("recovery_checkpoints", "thread_id"),
     ("runtime_events", "thread_id"),
+    ("thread_deletion_runs", "thread_id"),
+    ("thread_deletions", "thread_id"),
     ("runs", "thread_id"),
 )
 
@@ -85,25 +97,93 @@ def build_fake_model():
     """``AGENT_DEV_MODEL_FACTORY`` 指向的确定性测试模型工厂。
 
     返回满足 canonical ``RuntimeModel`` 协议（``async step(request)``）的
-    固定回复模型：零网络、零 API Key、每次返回同一句固定文案。
+    脚本化模型：零网络、零 API Key。
 
-    B07-C22 二期：按输入内容分流支持交互场景——消息含「给我一个行程
-    推荐」时模型主动请求澄清（``request_interaction``，Run 挂起
-    WAITING_FOR_USER）；resume 答案「西安市」作为下一模型步输入返回
-    终态正文。其余输入维持原固定回复（主旅程/渲染安全场景不受影响）。
+    C71 起假模型**真实执行当前工具与报告契约**，不再只回固定文案：
+
+    - 规划消息：start_planning → update_draft（五必填 + interests）→ 终态；
+    - 报告动作消息（生成/更新攻略）：read_working_draft → edit_working_draft
+      （replace_days）→ begin_report_task（带 supersedes_operation_id 重绑定
+      服务端预建的操作——与真实模型同样从任务系统提示里解析操作 ID）→
+      prepare_travel_report（自动保存）；独立审阅网关回调返回封闭 verdict；
+    - 同一会话**第二次**更新请求：如实结束（业务未完成），用于验证旧报告
+      保留与 honest incomplete；
+    - 「给我一个行程推荐」触发 ask_user 交互（B07-C22 语义保留）。
     """
+    import json as _json
+    import re as _re
+
     from Agent.runtime.model import ModelResponse, ToolCallRequest
 
     _ASK_TRIGGER = "给我一个行程推荐"
     _ASK_ANSWER = "西安市"
+    _SLOW_TRIGGER = "断流测试：慢回答"
+    _VERY_SLOW_TRIGGER = "断流测试：很慢回答"
+    _FAST_TRIGGER = "断流测试：快回答"
+    _REPORT_TRIGGER = "生成或更新攻略"
+    _PLANNING_TRIGGER = "我从西安出发，玩三天，自驾，喜欢传统技艺"
+    _OP_ID_PATTERN = _re.compile(r"操作 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
     class _FakeRuntimeModel:
         def __init__(self):
             self.planning_steps = {}
+            self.report_steps = {}
+            # 更新失败模拟按 **run** 计数（同一 run 的每个模型步共享一次尝试）：
+            # 同一会话首次报告 run 走完整保存链；第二次报告 run 如实结束
+            # （业务未完成），用于验证旧报告保留与 incomplete 语义。
+            self.report_run_attempts = {}
+            self.report_runs_seen = {}
+            self.report_steps_seen = set()
+            self.slow_steps = {}
+
+        def _task_operation_id(self, request):
+            """从任务系统提示解析服务端预建的操作 ID（真实模型同样读它）。
+
+            历史条目经 checkpoint 冻结往返是 mappingproxy 而非 dict——
+            按 Mapping 判别，不能用 isinstance(dict)。
+            """
+            from collections.abc import Mapping as _Mapping
+            for entry in (request.model_history or ()):
+                content = entry.get("content", "") if isinstance(entry, _Mapping) else ""
+                match = _OP_ID_PATTERN.search(str(content))
+                if match:
+                    return match.group(1)
+            return None
 
         async def step(self, request):
             text = (request.user_input or "").strip()
-            if text == "我从西安出发，玩三天，自驾，喜欢传统技艺":
+
+            # C71 独立审阅网关：无工具 + 审阅 JSON 输入 → 封闭 verdict。
+            if request.allowed_tools == () and text.startswith('{"user_request"'):
+                return ModelResponse(content=_json.dumps(
+                    {"verdict": "consistent", "conflicts": [], "core_support": []},
+                    ensure_ascii=False), token_usage=25)
+
+            if text == _FAST_TRIGGER:
+                return ModelResponse(content="快回答完成", done=True, token_usage=1)
+
+            if text == _SLOW_TRIGGER:
+                step = self.slow_steps.get(request.run_id, 0)
+                self.slow_steps[request.run_id] = step + 1
+                if step == 0:
+                    return ModelResponse(content="第一段慢回答", token_usage=1)
+                import asyncio as _asyncio
+                await _asyncio.sleep(1.5)
+                return ModelResponse(content="慢回答完成", done=True, token_usage=1)
+
+            # 更慢的一轮：供「断流后切走再返回」用例使用，确保浏览器完成
+            # 若干次有界核对期间 Run 仍是 running，不靠测试延长等待。
+            if text == _VERY_SLOW_TRIGGER:
+                key = ("very", request.run_id)
+                step = self.slow_steps.get(key, 0)
+                self.slow_steps[key] = step + 1
+                if step == 0:
+                    return ModelResponse(content="第一段很慢回答", token_usage=1)
+                import asyncio as _asyncio
+                await _asyncio.sleep(6.0)
+                return ModelResponse(content="很慢回答完成", done=True, token_usage=1)
+
+            if text == _PLANNING_TRIGGER:
                 step = self.planning_steps.get(request.run_id, 0)
                 self.planning_steps[request.run_id] = step + 1
                 if step == 0:
@@ -118,12 +198,88 @@ def build_fake_model():
                         "update-1", "update_draft",
                         {"draft_id": draft_id, "fields": {
                             "departure_location": "西安", "travel_days": 3,
-                            "travel_mode": "self_driving", "interests": ["crafts"],
+                            "travel_mode": "self_driving",
+                            "companion_count": 2, "budget_range": "暂不确定",
+                            "interests": ["crafts"],
                         }},
                     )], token_usage=1)
                 assert request.pending_tool_results[0].ok
-                return ModelResponse(content="已记录你的条件，可以点击开始生成路线。",
+                return ModelResponse(content="已记录你的条件，行程工作稿可以开始准备了。",
                                      done=True, token_usage=1)
+
+            if _REPORT_TRIGGER in text:
+                if request.run_id not in self.report_runs_seen:
+                    self.report_runs_seen[request.run_id] = True
+                    self.report_run_attempts[request.thread_id] = (
+                        self.report_run_attempts.get(request.thread_id, 0) + 1)
+                attempt = self.report_run_attempts[request.thread_id]
+                step_key = (request.run_id, request.thread_id)
+                step = self.report_steps.get(step_key, 0)
+                self.report_steps[step_key] = step + 1
+                # 第三次更新请求起：如实结束（业务未完成），最新成功版本必须
+                # 保留。第 1/2 次分别产生 v1 首次生成与 v2 成功更新——
+                # 浏览器验收必须同时覆盖"成功更新确实产生新版本"与
+                # "失败不覆盖最新成功版本"，不能只测后者。
+                if attempt >= 3:
+                    return ModelResponse(
+                        content="本次未能完成更新；上一份攻略仍可查看。",
+                        done=True, token_usage=5)
+                if step == 0:
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "rep-read", "read_working_draft", {})], token_usage=5)
+                if step == 1:
+                    read = request.pending_tool_results[-1]
+                    assert read.ok, read.error_message
+                    view = read.content
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "rep-edit", "edit_working_draft", {
+                            "operation": "replace_days",
+                            "expected_draft_version": view["requirements_version"],
+                            "expected_revision_id": view["working_revision_id"],
+                            "days": [
+                                {"day_index": 1, "items": [
+                                    {"kind": "heritage", "heritage_id": "heritage-1",
+                                     "title": "安塞腰鼓"}]},
+                                {"day_index": 2, "items": [
+                                    {"kind": "heritage", "heritage_id": "heritage-2",
+                                     "title": "临潼皮影戏"}]},
+                                {"day_index": 3, "items": [
+                                    {"kind": "rest", "title": "机动休息日"}]},
+                            ],
+                        })], token_usage=5)
+                if step == 2:
+                    edit = request.pending_tool_results[-1]
+                    assert edit.ok, edit.error_message
+                    view = edit.content
+                    # 服务端已预建操作（typed action）时显式 rebase 绑定；
+                    # 无预建操作（纯文字声明）时不传 supersedes（与真实模型
+                    # 同一契约：该参数类型为 string，缺省即首次声明）。
+                    arguments = {
+                        "expected_revision_id": view["working_revision_id"],
+                        "expected_draft_version": view["requirements_version"],
+                        "purpose": "draft",
+                    }
+                    operation_id = self._task_operation_id(request)
+                    if operation_id:
+                        arguments["supersedes_operation_id"] = operation_id
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "rep-begin", "begin_report_task", arguments)], token_usage=5)
+                if step == 3:
+                    begin = request.pending_tool_results[-1]
+                    assert begin.ok, begin.error_message
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "rep-save", "prepare_travel_report", {
+                            "operation_id": begin.content["operation_id"],
+                            "notes": {"title": "非遗三日攻略",
+                                      "overview": "以传统技艺为主线的行程安排。"},
+                        })], token_usage=5)
+                saved = request.pending_tool_results[-1]
+                assert saved.ok, saved.error_message
+                assert saved.content.get("saved") is True, saved.content
+                return ModelResponse(
+                    content="攻略已生成并自动保存，可在右侧查看或下载。",
+                    done=True, token_usage=5)
+
             if _ASK_TRIGGER in text:
                 return ModelResponse(
                     request_interaction=True,
@@ -146,7 +302,7 @@ def build_fake_model():
     return _FakeRuntimeModel()
 
 
-def setup_django_and_fixtures(db_path: Path) -> dict:
+def setup_django_and_fixtures(db_path: Path, *, user_id: int | None = None) -> dict:
     """初始化 Django（临时文件 sqlite）+ 测试 fixtures。
 
     测试用户/收藏只存在于 ``db_path`` 临时库中，整个文件在收尾删除；
@@ -183,7 +339,7 @@ def setup_django_and_fixtures(db_path: Path) -> dict:
     # canonical owner 使用 Django user id。每次运行使用高位随机 id，避免
     # 被中断的旧 E2E 残留与下一次临时 sqlite 中恒为 1 的用户混淆；收尾
     # 仍只按本次唯一 owner 精准删除差集，不碰既有 owner 的任何数据。
-    test_user_id = _TEST_USER_ID_FLOOR + secrets.randbelow(_TEST_USER_ID_SPAN)
+    test_user_id = user_id or (_TEST_USER_ID_FLOOR + secrets.randbelow(_TEST_USER_ID_SPAN))
     user = User.objects.create_user(
         id=test_user_id,
         username=TEST_USERNAME,
@@ -400,25 +556,57 @@ def build_fake_travel_providers():
     return _FakeTravelProviderBundle(planner=planner, geocoding=geocoding)
 
 
+_FAKE_TRAVEL_FACTORY = (
+    "Agent.tests.e2e.browser_e2e_support:build_fake_travel_providers")
+
+
 def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
-                    canonical_port: int = CANONICAL_PORT):
+                    canonical_port: int = CANONICAL_PORT, *, db_env=None,
+                    model_factory: str | None = None,
+                    travel_provider_factory: str | None = _FAKE_TRAVEL_FACTORY):
     """启动 canonical dev_server 子进程（fake 模型工厂 + verify 指向 LiveServer）。
 
-    持久化环境沿用本机既有 ``AGENT_DB_*``（dev_server 内部经
-    ``load_local_dev_environment`` 读取，本函数不复制任何凭据到日志）。
-    同时注入 fake 旅行能力工厂：候选行程生成本地确定性完成（零网络）。
+    持久化环境**只来自显式传入的隔离库 env**（C71 数据隔离门；进程环境与
+    Agent/.env 中的 ``AGENT_DB_*`` 一律剥离，防止组合根把迁移落到开发库）。
+    默认注入 fake 旅行能力工厂（候选行程本地确定性完成、零网络）；
+    ``travel_provider_factory=None`` 时不覆盖，使用 Agent/.env 配置的真实
+    provider（仅用于需要真实地点归属的受控验收）。
     """
     env = dict(os.environ)
+    if not db_env:
+        raise RuntimeError("spawn_canonical 需要显式隔离库 env（C71 数据隔离门）")
+    for key in [key for key in env if key.startswith("AGENT_DB_")]:
+        env.pop(key, None)
+    env.update(db_env)
+    # Graph checkpoints and tool receipts are execution data too: never inherit
+    # the developer's SQLite site just because MySQL was isolated correctly.
+    env["AGENT_CHECKPOINT_DB"] = str(log_path.resolve().with_name(
+        f"{log_path.stem}-{secrets.token_hex(6)}.checkpoint.db"))
+    # 隔离实例没有已发布语料：显式置空 dev 知识库三键（.env 提供的值会被
+    # 同名进程环境覆盖为空 → 检索能力缺席，这是合法状态：Run 以"未装配"
+    # 语义留空继续），dev_server 不再因空 corpus 拒启。仅 pop 不够——缺失键
+    # 会从 Agent/.env 补缺而重新生效。
+    for key in ("AGENT_DEV_PUBLISHED_CORPUS_ID", "AGENT_DEV_KNOWLEDGE_PERSIST_DIR",
+                "AGENT_DEV_KNOWLEDGE_MODEL_PATH"):
+        env[key] = ""
     env["AGENT_DEV_PORT"] = str(canonical_port)
     env["AGENT_DEV_IDENTITY_VERIFY_URL"] = (
         f"http://127.0.0.1:{live_port}/api/agent-auth/verify/"
     )
-    env["AGENT_DEV_MODEL_FACTORY"] = (
-        "Agent.tests.e2e.browser_e2e_support:build_fake_model"
-    )
-    env["AGENT_DEV_TRAVEL_PROVIDER_FACTORY"] = (
-        "Agent.tests.e2e.browser_e2e_support:build_fake_travel_providers"
-    )
+    # 真实模型验收（B6 LIVE）：显式 opt-in 时不注入假模型工厂，走 LLM_*
+    # 生产工厂；默认（浏览器旅程）仍用确定性假模型，零额度消耗。
+    if model_factory:
+        # 显式注入（C71 小规模验收的零费用故障注入）：优先于默认假模型。
+        env["AGENT_DEV_MODEL_FACTORY"] = model_factory
+    elif os.environ.get("AGENT_E2E_REAL_MODEL") != "1":
+        env["AGENT_DEV_MODEL_FACTORY"] = (
+            "Agent.tests.e2e.browser_e2e_support:build_fake_model"
+        )
+    if travel_provider_factory is not None:
+        env["AGENT_DEV_TRAVEL_PROVIDER_FACTORY"] = travel_provider_factory
+    else:
+        # 让 Agent/.env 的真实 provider 工厂生效；不得继承进程里的 fake。
+        env.pop("AGENT_DEV_TRAVEL_PROVIDER_FACTORY", None)
     log = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
         [sys.executable, "-m", "Agent.bootstrap.dev_server"],
@@ -428,6 +616,26 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
         stderr=subprocess.STDOUT,
     )
     return proc, log
+
+
+def ensure_port_free(port: int) -> None:
+    """端口被其他进程占用时立即失败：不能把对方服务误认作测试服务。
+
+    仅检查可连接性（不读写数据）；占用者身份不猜测，报错让操作者处置。
+    """
+    import socket as _socket
+
+    probe = _socket.socket()
+    probe.settimeout(0.5)
+    try:
+        probe.connect(("127.0.0.1", port))
+    except OSError:
+        return
+    finally:
+        probe.close()
+    raise RuntimeError(
+        f"端口 127.0.0.1:{port} 已被其他进程占用；拒绝启动测试服务"
+        "（可能是残留的 dev_server 或无关服务，请先释放端口）")
 
 
 def wait_canonical(proc, base_url: str, timeout: float = 90.0) -> bool:
@@ -445,22 +653,107 @@ def wait_canonical(proc, base_url: str, timeout: float = 90.0) -> bool:
                 follow_redirects=False,
             )
             if response.status_code in (200, 307, 401, 403):
-                return True
+                # 端口有应答不等于应答者是本测试的服务：liveness 是匿名
+                # 探针，返回 {"status":"live"} 才认（占用者通常不满足）。
+                try:
+                    # health 路由挂载在 /api/v1 前缀下（api_v1.health_router）。
+                    probe = httpx.get(base_url + "/api/v1/health/live", timeout=3.0)
+                    if probe.status_code == 200 and probe.json().get("status") == "live":
+                        return True
+                except Exception:
+                    pass
         except Exception:
             pass
         time.sleep(1)
     return False
 
 
-def authorized_components():
-    """按授权库配置构建持久化组件（与 dev_server 子进程同源环境合并）。"""
-    from Agent.bootstrap.dev_server import load_local_dev_environment
+def isolated_db_env():
+    """C71 数据隔离门：e2e 必须显式指定隔离测试实例，绝不静默使用开发库。
+
+    2026-10-24 教训：本 harness 曾沿用进程环境的 ``AGENT_DB_*``（即开发库
+    Agent/.env），一次 e2e 运行把 v11–v20 迁移应用进了开发库。此后 e2e
+    fail-closed：未显式提供 ``AGENT_E2E_DB_ENV_FILE``（指向隔离实例的
+    test.env）即拒绝启动；提供时以其 ``AGENT_DB_*`` 覆盖子进程环境
+    （进程环境优先于 .env 文件，组合根迁移将落在隔离实例）。
+
+    **显式 env 文件本身不构成隔离证明**：文件内容可能指向开发库、错误实例
+    或伪造 marker。真正的门在 :func:`verify_db_identity`——建组件/迁移
+    **之前**连接并核验 ``@@server_uuid`` 与 ``harness_test_control`` marker。
+    """
+    env_file = os.environ.get("AGENT_E2E_DB_ENV_FILE", "").strip()
+    if not env_file:
+        raise RuntimeError(
+            "浏览器 E2E 需要显式隔离数据库：设置 AGENT_E2E_DB_ENV_FILE "
+            "指向隔离实例 test.env（不得指向 Agent/.env 或开发库）")
+    path = Path(env_file)
+    if not path.is_file():
+        raise RuntimeError(f"AGENT_E2E_DB_ENV_FILE 不存在：{env_file}")
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.startswith(("AGENT_DB_", "AGENT_TEST_MYSQL_")):
+            values[key] = value
+    required = ("AGENT_DB_HOST", "AGENT_DB_PORT", "AGENT_DB_NAME", "AGENT_DB_USER",
+                "AGENT_DB_PASSWORD", "AGENT_TEST_MYSQL_UUID", "AGENT_TEST_MYSQL_MARKER")
+    missing = [key for key in required if not values.get(key)]
+    if missing:
+        raise RuntimeError("隔离 env 文件缺少必需配置: " + ", ".join(missing))
+    if values["AGENT_DB_NAME"] != "heritage_agent_v1":
+        raise RuntimeError(
+            f"隔离库名必须为 heritage_agent_v1（收到 {values['AGENT_DB_NAME']}）；"
+            "开发库或其他库一律拒绝")
+    return values
+
+
+def verify_db_identity(db_env, *, connect=None):
+    """连接目标库并核验实例身份；任何不匹配立即拒绝（迁移前调用）。
+
+    开发库没有 ``harness_test_control`` marker 表且 ``@@server_uuid`` 不同，
+    因此"env 文件指向开发库 / 指错实例 / marker 伪造"三类都会在这里失败。
+    ``connect`` 仅供测试注入替身；生产路径用真实 pymysql 连接。
+    """
+    if connect is None:
+        import pymysql
+
+        def connect(**kwargs):
+            return pymysql.connect(connect_timeout=5, **kwargs)
+
+    connection = connect(host=db_env["AGENT_DB_HOST"],
+                         port=int(db_env["AGENT_DB_PORT"]),
+                         user=db_env["AGENT_DB_USER"],
+                         password=db_env["AGENT_DB_PASSWORD"],
+                         database=db_env["AGENT_DB_NAME"])
+    try:
+        from Agent.tests.integration.mysql_safety import verify_isolated_mysql
+
+        with connection.cursor() as cursor:
+            verify_isolated_mysql(cursor,
+                                  expected_uuid=db_env["AGENT_TEST_MYSQL_UUID"],
+                                  expected_marker=db_env["AGENT_TEST_MYSQL_MARKER"])
+    finally:
+        connection.close()
+    return True
+
+
+def authorized_components(db_env=None):
+    """按隔离实例配置构建持久化组件（必须显式传入 isolated_db_env()）。
+
+    身份核验发生在 ``build_persistence_components`` **之前**——后者会应用
+    迁移，任何把迁移引到非隔离实例的路径都必须在此之前被拒绝。
+    """
     from Agent.infrastructure.persistence import (
         build_persistence_components,
         load_persistence_config,
     )
 
-    config = load_persistence_config(load_local_dev_environment(None))
+    if not db_env:
+        raise RuntimeError("浏览器 E2E 必须经 isolated_db_env() 显式指定隔离库")
+    verify_db_identity(db_env)
+    config = load_persistence_config({**os.environ, **db_env})
     return build_persistence_components(config)
 
 
@@ -477,6 +770,8 @@ def cleanup_user_threads(components, user_id: str, before_ids: set) -> int:
     new_ids = sorted(after - before_ids)
     with components.pool.transaction() as cur:
         for thread_id in new_ids:
+            from Agent.tests.fixtures.archive_cleanup import clear_fixture_archives
+            clear_fixture_archives(cur, thread_id=thread_id)
             for table, column in _THREAD_CHILD_TABLES:
                 cur.execute(
                     f"DELETE FROM {table} WHERE {column} = %s", (thread_id,)

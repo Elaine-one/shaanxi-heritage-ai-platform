@@ -16,8 +16,27 @@ from typing import Sequence
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 
 from .errors import HarnessRuntimeError
+from collections.abc import Mapping
 
 __all__ = ["StaticToolCatalog", "ToolCatalog"]
+
+
+def discovered_tools(history) -> tuple[str, ...]:
+    """从可信发现工具的成功结果派生；不解析网页、技能正文或模型参数。"""
+    names = set()
+    for entry in history or ():
+        if entry.get("kind") != "tool_exchange":
+            continue
+        for result in entry.get("results", ()):
+            content = result.get("content")
+            if not result.get("ok") or not isinstance(content, Mapping):
+                continue
+            if result.get("name") == "load_skill":
+                names.update(name for name in content.get("tools", ()) if isinstance(name, str))
+            elif result.get("name") == "search_tools":
+                names.update(row["name"] for row in content.get("matches", ())
+                             if isinstance(row, Mapping) and isinstance(row.get("name"), str))
+    return tuple(sorted(names))
 
 
 class ToolCatalog:

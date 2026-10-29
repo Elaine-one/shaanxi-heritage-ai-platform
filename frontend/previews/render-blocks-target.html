@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>回答渲染形态样张 · flow / choice / 代码块</title>
+<link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p14">
+<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261019-p14">
+<style>
+    :root { --shaanxi-red: #c13030; --ink: #2b2620; --muted: #8a7a5c; }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; padding: 34px 20px 60px;
+        background: #f4efe5;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+            "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        color: var(--ink);
+    }
+    .sheet { max-width: 880px; margin: 0 auto; }
+    .sheet-head { margin-bottom: 24px; padding: 0 4px; }
+    .sheet-head h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: .01em; }
+    .sheet-head p { margin: 0; color: #6b5d3f; font-size: 14px; line-height: 1.8; }
+    .sheet-head code { padding: 1px 5px; border-radius: 4px; background: #e9dfcc; font-size: 12.5px; }
+    .shot { margin: 0 0 22px; }
+    .shot-label {
+        display: flex; align-items: baseline; gap: 10px;
+        margin: 0 0 8px 4px; color: #6b5d3f; font-size: 12.5px;
+    }
+    .shot-label b {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 21px; height: 21px; border-radius: 50%;
+        background: var(--shaanxi-red); color: #fff; font-size: 11.5px;
+        transform: translateY(3px);
+    }
+    .shot-label span { color: #9a8d73; }
+    .message-content {
+        padding: 19px 22px; border: 1px solid #e8dcc4; border-radius: 16px;
+        background: #fff; box-shadow: 0 2px 10px rgba(120, 96, 52, .06);
+    }
+    .message-content > :first-child { margin-top: 0; }
+    .message-content > :last-child { margin-bottom: 0; }
+    .message-content p { margin: 9px 0; font-size: 15px; line-height: 1.85; }
+    .message-content h3 { margin: 18px 0 8px; font-size: 17px; }
+    .planning-compact-message.assistant { padding: 19px 22px; border: 1px solid #eee8db; border-radius: 14px; background: #fff; }
+    .fallback { color: #a03; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="sheet">
+    <header class="sheet-head">
+        <h1>回答渲染形态样张</h1>
+        <p>
+            本页不是手工画的 HTML——每个气泡都由真实管线
+            <code>AssistantMarkdown.paint()</code> 渲染，与工作台、个人中心简略对话
+            使用同一份代码和同一份样式。样式表：
+            <code>css/components/assistant-blocks.css</code>。
+        </p>
+    </header>
+
+    <section class="shot">
+        <div class="shot-label"><b>A</b>横向流程条 <span>单泳道，4 个节点；对应截图 5</span></div>
+        <div class="message-content" id="shot-a"></div>
+    </section>
+
+    <section class="shot">
+        <div class="shot-label"><b>B</b>双列流程框图 <span>两条泳道自动成列，列底 Push / Pull；对应截图 1</span></div>
+        <div class="message-content" id="shot-b"></div>
+    </section>
+
+    <section class="shot">
+        <div class="shot-label"><b>C</b>大字号节点 <span>单泳道 ≤3 节点自动放大；对应截图 6 / 7</span></div>
+        <div class="message-content" id="shot-c"></div>
+    </section>
+
+    <section class="shot">
+        <div class="shot-label"><b>D</b>代码块 <span>语言标签 + 复制 + 轻量高亮（Bash / YAML）；对应截图 4</span></div>
+        <div class="message-content" id="shot-d"></div>
+    </section>
+
+    <section class="shot">
+        <div class="shot-label"><b>E</b>选择卡 <span>切换选项，下方推荐整段变化；对应截图 2 / 3</span></div>
+        <div class="message-content" id="shot-e"></div>
+    </section>
+
+    <section class="shot">
+        <div class="shot-label"><b>F</b>既有块回归 <span>timeline / compare / steps 迁移到共享样式后的样子</span></div>
+        <div class="message-content" id="shot-f"></div>
+    </section>
+
+    <section class="shot">
+        <div class="shot-label"><b>G</b>简略页容器实测 <span>个人中心 .planning-compact-message.assistant 下的代码块与流程</span></div>
+        <div class="planning-compact-message assistant" id="shot-g"></div>
+    </section>
+</div>
+
+<script type="text/markdown" id="sample-a">
+部署分四步走，前三步在构建机完成，最后一步才动服务器。
+
+```flow
+准备文件::Dockerfile 与 compose.yaml | 构建镜像 | 推送镜像 | 服务器拉取并启动
+```
+
+镜像推上去之后，服务器只负责拉取和运行，不需要装 Python 依赖。
+</script>
+
+<script type="text/markdown" id="sample-b">
+镜像从构建机流向服务器，两个环境只通过镜像仓库交接。
+
+```flow
+title: 镜像流转
+构建机: 编写 Dockerfile::多阶段构建 | 构建镜像 | 推送镜像 @Push
+服务器: 拉取镜像 | 运行容器::compose up -d @Pull
+```
+
+这样服务器上不用保留源码，回滚也只需换一个镜像标签。
+</script>
+
+<script type="text/markdown" id="sample-c">
+先说结论：容器化部署把三件事固定下来——依赖、启动顺序、端口。
+
+```flow
+容器化::一条命令起停全部服务 | 反向代理::nginx 转发静态页与 8010
+```
+
+代价是报告文件与 MySQL 数据需要挂载卷，不能让容器内部保存。
+</script>
+
+<script type="text/markdown" id="sample-d">
+先确认 compose 文件能解析，再起服务：
+
+```bash
+# 构建并启动三服务
+docker compose up -d --build
+docker compose logs -f agent   # 观察 Agent 启动日志
+curl -s http://127.0.0.1:8010/api/v1/health/ready
+```
+
+端口与环境变量写在 compose 文件里：
+
+```yaml
+services:
+  backend:
+    image: shaanxi/backend:latest
+    ports:
+      - "8000:8000"
+  agent:
+    image: shaanxi/agent:latest
+    environment:
+      AGENT_RUN_TOKEN_BUDGET: "409600"   # 单段处理预算
+```
+
+`health/ready` 返回 200 才说明链路通了。
+</script>
+
+<script type="text/markdown" id="sample-e">
+三种跑法各有代价，先选一种再往下看步骤：
+
+```choice
+部署方式
+*Docker Compose | 本地开发服务器 | 云托管
+Docker Compose => 推荐用于交付验收：一条命令起停 Django、Agent 与 nginx 三服务，环境隔离，换机器只需复制 compose 文件。代价是本机要装 Docker，首次构建约 5 分钟。
+本地开发服务器 => 适合改代码：后端 runserver 与 Agent dev_server 都带热重载，改动立即生效；代价是要在本机装齐 Python 依赖，并手动保证三服务启动顺序。
+云托管 => 省运维，适合长期在线；代价是 MySQL、Neo4j 与报告文件都要外置，首次接入与迁移成本最高。
+```
+</script>
+
+<script type="text/markdown" id="sample-f">
+## 时间线
+
+```timeline
+2026-09 | 报告渲染上线 | 路线图与项目详解
+2026-10 | 报告 v2 | 住宿、美食、预算、清单四段
+2026-10 | 图形化回答 | 流程、选择卡、代码块
+```
+
+## 对照
+
+```compare
+本地开发
+启动 | runserver + dev_server
+热重载 | 支持
+环境依赖 | 需本机装齐
+---
+Docker
+启动 | docker compose up -d
+热重载 | 需挂载源码
+环境依赖 | 镜像内固定
+```
+
+## 步骤
+
+```steps
+拉取代码 | git clone 后切到部署分支
+配置环境 | 复制 .env 并填数据库连接
+启动服务 | compose up -d，确认健康检查
+```
+</script>
+
+<script type="text/markdown" id="sample-g">
+简略页与工作台共用同一份组件代码，只是外层气泡的排版口径不同：
+
+```flow
+准备文件::Dockerfile 与 compose.yaml | 构建镜像 | 推送镜像 | 服务器拉取并启动
+```
+
+```bash
+docker compose up -d --build
+curl -s http://127.0.0.1:8010/api/v1/health/ready
+```
+
+```choice
+部署方式
+*Docker Compose | 本地开发服务器
+Docker Compose => 推荐：三服务一起起停。
+本地开发服务器 => 适合调试：热重载，但依赖要手动装。
+```
+</script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+<script src="../js/core/sanitizer.js"></script>
+<script src="../lib/assistant-markdown.js?v=20261019-p14"></script>
+<script>
+    document.querySelectorAll('script[type="text/markdown"]').forEach(function (source) {
+        var target = document.getElementById(source.id.replace('sample-', 'shot-'));
+        if (!target) return;
+        if (!window.marked || !window.Sanitizer) {
+            target.textContent = 'marked / Sanitizer 未加载，请联网后刷新。';
+            return;
+        }
+        AssistantMarkdown.paint(target, source.textContent.trim(), { final: true });
+    });
+</script>
+</body>
+</html>

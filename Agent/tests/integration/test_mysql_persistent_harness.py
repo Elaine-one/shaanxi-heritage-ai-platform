@@ -140,6 +140,8 @@ def cleanup(comps, user_id):
                 "DELETE FROM recovery_checkpoints WHERE thread_id = %s", (tid,))
             cur.execute(
                 "DELETE FROM runtime_events WHERE thread_id = %s", (tid,))
+            from Agent.tests.fixtures.archive_cleanup import clear_fixture_archives
+            clear_fixture_archives(cur, thread_id=tid)
             cur.execute("DELETE FROM runs WHERE thread_id = %s", (tid,))
             cur.execute("DELETE FROM threads WHERE thread_id = %s", (tid,))
         for pid in created["plans"]:
@@ -151,6 +153,8 @@ def cleanup(comps, user_id):
         for run_id in created["runs"]:
             cur.execute(
                 "DELETE FROM runtime_events WHERE run_id = %s", (run_id,))
+            from Agent.tests.fixtures.archive_cleanup import clear_fixture_archives
+            clear_fixture_archives(cur, run_id=run_id)
             cur.execute("DELETE FROM runs WHERE run_id = %s", (run_id,))
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -84,7 +85,7 @@ class FakeProvider:
         item = self._script.pop(0)
         if isinstance(item, Exception):
             raise item
-        return item
+        return replace(item, usage=item.usage or ModelTokenUsage(10, 5, 15))
 
     def stream(self, request):
         raise NotImplementedError  # e2e 走非流式；流式协议由 contract 覆盖
@@ -104,8 +105,8 @@ class SlowProvider:
         self.calls += 1
         if self.calls == 1:
             await asyncio.sleep(self._first)
-            return ModelCallResult(content="第一步", finish_reason="stop")
-        return ModelCallResult(content="done", finish_reason="stop")
+            return ModelCallResult(content="第一步", finish_reason="stop", usage=ModelTokenUsage(10, 5, 15))
+        return ModelCallResult(content="done", finish_reason="stop", usage=ModelTokenUsage(10, 5, 15))
 
     def stream(self, request):
         raise NotImplementedError
@@ -204,7 +205,7 @@ class TestProviderE2ESuccess:
         ])
         knowledge = FixedKnowledgeRetrieval("知识证据-ALCHEMY")
         app, _, _ = _build_app(
-            ProviderRuntimeModel(provider, max_retries=1,
+            ProviderRuntimeModel(provider, context_window_tokens=100000, max_retries=1,
                                  retry_backoff_seconds=0.001),
             knowledge=knowledge,
         )
@@ -255,7 +256,7 @@ class TestProviderE2ESuccess:
             ModelCallResult(content="秘密A", finish_reason="stop"),
             ModelCallResult(content="B 回答", finish_reason="stop"),
         ])
-        app, _, _ = _build_app(ProviderRuntimeModel(provider))
+        app, _, _ = _build_app(ProviderRuntimeModel(provider, context_window_tokens=100000))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid_a = client.post("/api/v1/threads", headers=headers).json()[
@@ -290,7 +291,7 @@ class TestProviderE2ESuccess:
                 arguments={"q": "兵马俑"}),), finish_reason="tool_calls"),
             ModelCallResult(content="最终回答", finish_reason="stop"),
         ])
-        app, _, executions = _build_app(ProviderRuntimeModel(provider))
+        app, _, executions = _build_app(ProviderRuntimeModel(provider, context_window_tokens=100000))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid = client.post("/api/v1/threads", headers=headers).json()[
@@ -345,7 +346,7 @@ class TestProviderE2ESuccess:
                 arguments={"evil": True}),), finish_reason="tool_calls"),
             ModelCallResult(content="改用文字回答", finish_reason="stop"),
         ])
-        app, _, executions = _build_app(ProviderRuntimeModel(provider))
+        app, _, executions = _build_app(ProviderRuntimeModel(provider, context_window_tokens=100000))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid = client.post("/api/v1/threads", headers=headers).json()[
@@ -397,7 +398,7 @@ class TestProviderE2EInteraction:
                 finish_reason="stop"),
             ModelCallResult(content="好的，去西安", finish_reason="stop"),
         ])
-        app, _, _ = _build_app(ProviderRuntimeModel(provider))
+        app, _, _ = _build_app(ProviderRuntimeModel(provider, context_window_tokens=100000))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid = client.post("/api/v1/threads", headers=headers).json()[
@@ -458,7 +459,7 @@ class TestProviderE2EFailures:
         provider = FakeProvider([
             ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE),
         ])
-        app, _, _ = _build_app(ProviderRuntimeModel(provider, max_retries=0))
+        app, _, _ = _build_app(ProviderRuntimeModel(provider, context_window_tokens=100000, max_retries=0))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid, snap, events = self._run_and_wait(client, headers)
@@ -478,7 +479,7 @@ class TestProviderE2EFailures:
         provider = FakeProvider([
             ModelProviderFailureError(ModelProviderFailureKind.AUTH_FAILED),
         ])
-        app, _, _ = _build_app(ProviderRuntimeModel(provider, max_retries=5))
+        app, _, _ = _build_app(ProviderRuntimeModel(provider, context_window_tokens=100000, max_retries=5))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid, snap, events = self._run_and_wait(client, headers)
@@ -496,7 +497,7 @@ class TestProviderE2EFailures:
 
         provider = AlwaysUnavailable([])
         app, _, _ = _build_app(ProviderRuntimeModel(
-            provider, max_retries=2, retry_backoff_seconds=0.001))
+            provider, context_window_tokens=100000, max_retries=2, retry_backoff_seconds=0.001))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid, snap, events = self._run_and_wait(client, headers)
@@ -510,7 +511,7 @@ class TestProviderE2EFailures:
             ModelCallResult(content="重试后成功", finish_reason="stop"),
         ])
         app, _, _ = _build_app(ProviderRuntimeModel(
-            provider, max_retries=2, retry_backoff_seconds=0.001))
+            provider, context_window_tokens=100000, max_retries=2, retry_backoff_seconds=0.001))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid, snap, events = self._run_and_wait(client, headers)
@@ -524,7 +525,7 @@ class TestProviderE2EFailures:
 
     def test_cancel_before_done(self):
         """done 前取消 → CANCELLED（取消优先于完成态投影），无成功投影。"""
-        app, _, _ = _build_app(ProviderRuntimeModel(SlowProvider(1.5)))
+        app, _, _ = _build_app(ProviderRuntimeModel(SlowProvider(1.5), context_window_tokens=100000))
         with TestClient(app) as client:
             headers = SessionIdentityProviderStub.headers("u1")
             tid = client.post("/api/v1/threads", headers=headers).json()[

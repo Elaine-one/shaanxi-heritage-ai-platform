@@ -116,7 +116,8 @@ class SummaryReference(BaseModel):
     """可追溯、非正文的 summary reference（禁止承载摘要或 Transcript 正文）。
 
     至少表达：Thread（owner）+ Transcript sequence 范围 + summary identity。
-    实际摘要正文的加载依赖后续 owner/repository 协议（未完成，见实施记录）。
+    摘要正文归属 threads.context_checkpoint；默认持久化接线经会话生命周期
+    层验证 owner、覆盖范围和原文指纹后加载，不在引用模型中缓存正文。
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

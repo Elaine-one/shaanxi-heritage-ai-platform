@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>渲染管线演示（P4：修复 + 受控块组件）</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261019-p14">
+<link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p14">
+<style>
+    html, body.workbench-body { height: auto; min-height: 0; overflow: visible; }
+    .stage { max-width: 900px; margin: 0 auto; padding: 26px 40px 80px; }
+    .stage .transcript { display: flex; flex-direction: column; gap: 14px; }
+    .note { margin: 8px 0 18px; padding: 9px 12px; border-left: 3px solid #d4b96a; border-radius: 4px;
+            background: #fff9ea; color: #765a2e; font-size: 12.5px; }
+</style>
+</head>
+<body class="workbench-body">
+<div class="stage">
+<p class="note">演示页：真实管线（Sanitizer + AssistantMarkdown + marked 9.1.6）渲染——
+① "。##" 粘连修复为大标题　② **（1736—1795）** 修复为粗体　③ timeline/compare/steps 三个受控块渲染为组件。</p>
+<div class="transcript">
+    <article class="message is-assistant">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <div class="message-content" id="demo-content"></div>
+        </div>
+    </article>
+</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+<script src="../js/core/sanitizer.js"></script>
+<script src="../lib/assistant-markdown.js?v=20261019-p14"></script>
+<script>
+(function () {
+    const F = '```';
+    const sample = [
+        '我先读取非遗知识问答的规范，并核查知识库里的皮影资料。知识图谱接口刚才超时了，我重试一次。## 陕西皮影戏：历史与艺术特色',
+        '',
+        '以渭南华州为核心传承地，一条从宋代源流到当代传承的完整线索。',
+        '',
+        '### 一、历史脉络',
+        '',
+        F + 'timeline',
+        '宋代 | 已有文献记载 | 陕西是中国皮影戏最重要的发源地之一',
+        '清乾隆（1736—1795） | 分化为东、西两大流派 | 东路以碗碗腔为主、雕刻精细；西路以弦板腔为主、造型粗犷',
+        '民国 | 华县皮影班社30余个 | 演出最盛的阶段之一',
+        '当代 | 进入国家级与人类非遗名录 | 2006年入选第一批国家级非遗，2011年列入人类非遗代表作名录',
+        F,
+        '',
+        '### 二、艺术特色',
+        '',
+        '**清乾隆年间（1736—1795）**分化为两大流派：**东路**（华县、华阴）以碗碗腔为主、雕刻精细；**西路**（宝鸡、凤翔）以弦板腔为主、造型粗犷。',
+        '',
+        F + 'steps',
+        '牛皮为材 | 精选秦川黄牛皮，经24道手工工序做成半透明皮料，可存数百年',
+        '推皮走刀 | 刀不动、皮动，全凭手感控制，纹样细密如丝',
+        '碗腔伴唱 | 东路碗碗腔以铜碗击节，婉转悠扬',
+        F,
+        '',
+        '### 三、东西两路怎么选',
+        '',
+        F + 'compare',
+        '东路 · 华县／华阴',
+        '声腔 | 碗碗腔，典雅婉转',
+        '做工 | 雕刻精细、技艺体系最完整',
+        '---',
+        '西路 · 宝鸡／凤翔',
+        '声腔 | 弦板腔，高亢粗犷',
+        '做工 | 造型粗犷质朴、影人略大',
+        F,
+        '',
+        '两支皮影同源异流：渭南皮影清道光年间从华县分流而成。',
+    ].join('\n');
+    window.AssistantMarkdown.paint(document.getElementById('demo-content'), sample, { final: true });
+})();
+</script>
+</body>
+</html>

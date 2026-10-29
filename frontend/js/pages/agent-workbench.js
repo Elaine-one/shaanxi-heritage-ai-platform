@@ -84,6 +84,9 @@
     }
 
     function setupWorkbench() {
+        /* C71 §7：共享会话状态控制器（草稿/发送守卫/报告卡模型）——
+           两入口共用，页面只做布局适配。 */
+        const c71 = { state: window.C71Session.createSessionState() };
         const elements = {
             threadList: document.getElementById('thread-list'),
             newThread: document.getElementById('new-thread-button'),
@@ -119,6 +122,9 @@
             reportPanelViewer: document.getElementById('report-panel-viewer'),
             reportPanelFrame: document.getElementById('report-panel-frame'),
             reportPanelToggle: document.getElementById('report-panel-toggle'),
+            /* C71 §7：输入区上方的报告卡（查看/更新/下载；报告操作不在
+               输入框区域堆按钮，卡片只承载成果入口）。 */
+            reportCard: document.getElementById('c71-report-card'),
             resizer: document.getElementById('workbench-resizer'),
             title: document.getElementById('conversation-title'),
             state: document.getElementById('connection-state'),
@@ -128,6 +134,9 @@
             activeThreadId: null, running: false, threads: [],
             transcriptThreadId: null,
             activeRunId: null, cancelling: false,
+            // 正在做「权威核对」的恢复订阅：同一条断流链只允许一次，
+            // 避免恢复失败后自己再触发恢复而无限重试。
+            reconciling: false,
             answeredQuestions: new Set(), pendingQuestionKey: null,
             // 发送键形态：'send'（↑ 发送）/ 'waiting'（请求在途、尚无
             // run_id）/ 'stop'（Run 在跑，■ 停止）。见 setSendMode。
@@ -137,6 +146,9 @@
             hasMessages: false,
             draftInfo: { hasDraft: false, status: null },
         };
+        /* 线程选择代际：初始化/建线程/切线程并发时，只有最新一次选择
+           可以继续写 DOM/URL；旧代际的 await 完成后必须静默退场。 */
+        let selectionEpoch = 0;
         const persistedOutputEnds = new Map();
 
         function rememberTranscriptOutputEnds(messages, offsets = persistedOutputEnds) {
@@ -189,6 +201,14 @@
             syncBackLinks(threadId);
         }
 
+        /* 唯一的选择权声明点：activeThreadId、URL 与代际同时推进。 */
+        function claimThread(threadId) {
+            selectionEpoch += 1;
+            state.activeThreadId = threadId;
+            updateUrl(threadId);
+            return selectionEpoch;
+        }
+
         // 返回个人中心/收藏链接携带当前 Thread（B07-C18 D-5）：profile
         // 简略入口与草稿面板读参后延续同一会话；无 Thread 时保持静态
         // href 兜底。updateUrl 是 thread 变化唯一汇聚点（selectThread 必经）。
@@ -225,10 +245,86 @@
         }
 
         function setBusy(busy) {
+            /* C71 §7：canEdit 恒真——回复期间用户可以编辑下一条消息。
+               页面 busy 只表示"当前正在提交/订阅"；服务端 Run 的在途状态
+               由共享会话条目的 beginRun/markRunUnverified/endRun 管理。 */
             state.running = busy;
-            elements.newThread.disabled = busy;
-            elements.input.disabled = busy;
             setSendMode(busy ? 'waiting' : 'send');
+        }
+
+        function runEntry(threadId = state.activeThreadId) {
+            return threadId
+                ? window.C71Session.stateFor(c71.state, threadId) : null;
+        }
+
+        function beginRunFor(threadId, runId, { reclaim = false } = {}) {
+            const entry = runEntry(threadId);
+            if (reclaim) window.C71Session.reclaimRun(entry, runId);
+            else window.C71Session.beginRun(entry, runId);
+            if (state.activeThreadId === threadId) {
+                state.running = true;
+                state.activeRunId = runId;
+                // 断流后的再次核对不把「未核实」改写成「运行中」：订阅还没
+                // 建立，这不是新的权威状态。连通后由流的 onOpen 转回。
+                if (!reclaim) state.executionState = 'running';
+                setSendMode('stop');
+            }
+        }
+
+        function markRunUnverifiedFor(threadId, runId, stateName = 'unverified') {
+            const entry = runEntry(threadId);
+            if (stateName === 'waiting_for_user') {
+                window.C71Session.markRunWaiting(entry, runId);
+            } else {
+                window.C71Session.markRunUnverified(entry, runId);
+            }
+            if (state.activeThreadId === threadId
+                    && (!runId || entry?.activeRunId === runId)) {
+                state.running = true;
+                state.activeRunId = runId || entry?.activeRunId || null;
+                state.executionState = stateName;
+                setSendMode('stop');
+            }
+        }
+
+        function endRunFor(threadId, runId = null) {
+            const entry = runEntry(threadId);
+            if (entry && (!runId || entry.activeRunId === runId)) {
+                window.C71Session.endRun(entry);
+            }
+            if (state.activeThreadId === threadId
+                    && (!runId || state.activeRunId === runId)) {
+                state.running = false;
+                state.activeRunId = null;
+                state.executionState = null;
+                setSendMode('send');
+                elements.input.disabled = false;
+            }
+        }
+
+        /* 订阅结束不等于 Run 结束：所有断流路径共用这一个收口。
+           保留所属 Run 的守卫与停止入口，如实提示，并做一次有界权威核对
+           （服务端可能已终结、已挂起等答，或确实仍在运行）。核对失败就停在
+           「未核实」，不伪造终态，也不在同一链上反复重试。 */
+        function acceptStreamLoss(threadId, runId, error) {
+            const waiting = error?.code === 'STREAM_LOST_WAITING';
+            markRunUnverifiedFor(threadId, runId,
+                waiting ? 'waiting_for_user' : 'unverified');
+            if (state.activeThreadId !== threadId) return;
+            preserveStreamingBubble({
+                content: document.querySelector('#streaming-message .streaming-text'),
+                hint: document.querySelector('#streaming-message .streaming-hint'),
+            });
+            if (error?.code === 'STREAM_LOST') {
+                setNotice('连接中断，任务状态未核实；已保留原 Run，可刷新核对。', false);
+                setConnection('warn', '状态未核实');
+            } else {
+                setNotice(error?.message || '连接中断，后台仍在运行。', false);
+                setConnection('warn', waiting ? '连接中断，等待回答' : '连接中断，后台仍在运行');
+            }
+            if (!state.reconciling) {
+                recoverActiveRun(threadId, { force: true }).catch(() => {});
+            }
         }
 
         function messageElement(message) {
@@ -302,8 +398,10 @@
                 const node = queues.get(key)?.shift() || messageElement(message);
                 node.dataset.transcriptRole = role;
                 node.dataset.transcriptContent = content;
-                node.dataset.interactionId = message.provenance?.kind === 'interaction_question'
+                const isQuestion = message.provenance?.kind === 'interaction_question';
+                node.dataset.interactionId = isQuestion
                     ? String(message.provenance.interaction_id || '') : '';
+                node.classList.toggle('is-question', isQuestion);
                 node.classList.remove('is-pending', 'is-streaming');
                 node.removeAttribute('id');
                 return node;
@@ -360,40 +458,192 @@
                 all.push(...(Array.isArray(payload.messages) ? payload.messages : []));
                 after = payload.next_after;
             } while (after !== null && after !== undefined);
+            // 旧 Thread 的 transcript 可能在切换后才返回；不得把旧正文
+            // 渲染到新 Thread 的 DOM（Thread/URL 错位的直接来源）。
+            if (state.activeThreadId !== threadId) return;
             renderTranscript(all);
         }
 
-        async function selectThread(threadId) {
-            if (state.running || !threadId) return;
-            state.activeThreadId = threadId;
-            updateUrl(threadId);
+        async function selectThread(threadId, { force = false } = {}) {
+            // 活跃订阅中的 Run 不允许切走；断流后进入 unverified 时允许切走
+            //（本地释放订阅，服务端 Run 与共享条目继续存在，返回时恢复）。
+            if (!threadId) return;
+            const previousEntry = runEntry();
+            if (!force && !window.C71Session.canSwitch(previousEntry)) return;
+            const epoch = claimThread(threadId);
+            // 只重置页面状态；不结束上一个 Thread 的共享 Run 条目。
+            state.running = false;
+            state.activeRunId = null;
+            state.executionState = null;
+            setSendMode('send');
             elements.title.textContent = '非遗对话';
             renderThreads();
             setNotice('');
             // 交互卡跟随 Thread：挂起 Run 的卡只属于它的会话，切走即清
             //（切回时 recoverActiveRun 按 runs/active 重建）。
             dismissInteractionCard();
+            // 交互卡提交会把输入框置 disabled；切 Thread 必须释放，否则
+            // 旧卡会把新会话的输入框一直锁住。
+            elements.input.disabled = false;
             // 规划草稿面板跟随当前 Thread：同 thread 恢复同一草稿（B07-C10）。
             // 等它落定再继续（B07-C19）：草稿状态/问答卡与 Transcript 同批次
             // 呈现，且后续「开始规划」建草稿不会撞上在途加载。
             await window.HeritagePlanningDraft?.sync(threadId);
+            if (epoch !== selectionEpoch || state.activeThreadId !== threadId) return;
             try {
                 await loadTranscript(threadId);
             } catch (error) {
+                if (epoch !== selectionEpoch || state.activeThreadId !== threadId) return;
                 renderTranscript([]);
                 showCanonicalError(error);
                 return;
             }
+            if (epoch !== selectionEpoch || state.activeThreadId !== threadId) return;
+            refreshReportCard(threadId);
+            if (epoch !== selectionEpoch || state.activeThreadId !== threadId) return;
             await recoverActiveRun(threadId);
         }
 
+        /* C71 §7：报告卡——读取最新保存操作，查看/更新/下载各有稳定入口；
+           查看不触发生成，更新走 typed action，刷新/重进按服务端恢复。 */
+        async function refreshReportCard(threadId = state.activeThreadId) {
+            if (!threadId || state.activeThreadId !== threadId || !elements.reportCard) return;
+            let latest = null;
+            let delivery = null;
+            try {
+                const response = await canonicalRequest(
+                    `/threads/${encodeURIComponent(threadId)}/report-operations/latest`);
+                latest = await response.json();
+            } catch (_) {
+                latest = null; // 读取失败不伪造卡片状态
+            }
+            try {
+                const response = await canonicalRequest(
+                    `/threads/${encodeURIComponent(threadId)}/working-plan`);
+                const workingPlan = await response.json();
+                delivery = workingPlan?.delivery || null;
+            } catch (_) {
+                delivery = null;
+            }
+            if (state.activeThreadId !== threadId) return;
+            renderReportCard(latest, { delivery });
+        }
+
+        function renderReportCard(latest, options = {}) {
+            const box = elements.reportCard;
+            if (!box) return;
+            const model = window.C71Session.reportCardModel(latest);
+            const delivery = options.delivery || null;
+            const canGenerate = !!(delivery && delivery.can_generate_report);
+            box.replaceChildren();
+            // 后端是唯一判定：没有「可生成」资格时不出现红色生成入口。
+            if (!model && !canGenerate) { box.hidden = true; return; }
+            box.hidden = false;
+            const headline = document.createElement('p');
+            headline.className = 'c71-report-headline';
+            const actions = document.createElement('div');
+            actions.className = 'c71-report-actions';
+            if (!model) {
+                // 有工作稿、尚无报告：唯一显式生成入口（typed action）。
+                headline.textContent = '行程工作稿已就绪，可以生成攻略。';
+                if (delivery?.advisories?.length) {
+                    const advisory = document.createElement('p');
+                    advisory.className = 'c71-report-advisory';
+                    advisory.textContent = '报告会如实标注：'
+                        + delivery.advisories.map(item => item.label).slice(0, 3).join('、') + '。';
+                    box.append(advisory);
+                }
+                const generate = document.createElement('button');
+                generate.type = 'button';
+                generate.className = 'ph-plan-button';
+                generate.textContent = '生成攻略';
+                generate.disabled = state.running;
+                generate.addEventListener('click', () => {
+                    sendMessage('请按当前工作稿生成或更新攻略，完成必要核对后自动保存。', {
+                        reportAction: { purpose: 'draft' },
+                    });
+                });
+                actions.append(generate);
+                box.append(headline, actions);
+                return;
+            }
+            headline.textContent = model.outdated ? `${model.headline}（工作稿已有修改）` : model.headline;
+            box.append(headline);
+            if (!canGenerate && delivery?.blockers?.length) {
+                const blocker = delivery.blockers[0];
+                const note = document.createElement('p');
+                note.className = 'c71-report-blocker';
+                note.textContent = `${blocker.message}${blocker.next_step ? ' ' + blocker.next_step : ''}`;
+                box.append(note);
+            }
+            if (model.assessmentText) {
+                const sub = document.createElement('p');
+                sub.className = 'c71-report-assessment';
+                sub.textContent = model.assessmentText;
+                box.append(sub);
+            }
+            // 已保存只证明持久化；审阅缺口/未核实必须与成功文案同时可见。
+            if (model.reviewText) {
+                const review = document.createElement('p');
+                review.className = 'c71-report-review';
+                review.textContent = model.reviewText;
+                box.append(review);
+            }
+            if (model.contentUrl) {
+                // 查看入口对"最新成功报告"开放（saved 或更新失败后的旧版）。
+                const view = document.createElement('button');
+                view.type = 'button';
+                view.className = 'ph-plan-button is-secondary';
+                view.textContent = model.saved ? '查看攻略' : '查看上一份攻略';
+                view.addEventListener('click', () => {
+                    if (!window.WorkbenchReportPanel?.open(model.contentUrl, '攻略')) {
+                        window.open(model.contentUrl, '_blank', 'noopener');
+                    }
+                });
+                const download = document.createElement('a');
+                download.className = 'ph-plan-button is-ghost';
+                download.href = model.downloadUrl;
+                download.textContent = '下载';
+                actions.append(view, download);
+            }
+            if (canGenerate && (model.saved || latest.status === 'open'
+                    || latest.status === 'incomplete' || latest.status === 'failed')) {
+                const update = document.createElement('button');
+                update.type = 'button';
+                update.className = 'ph-plan-button';
+                update.textContent = model.saved ? '更新攻略' : '生成攻略';
+                update.disabled = state.running;
+                update.addEventListener('click', () => {
+                    sendMessage('请按当前工作稿生成或更新攻略，完成必要核对后自动保存。', {
+                        reportAction: { purpose: 'draft' },
+                    });
+                });
+                actions.append(update);
+            }
+            box.append(actions);
+        }
+
         async function createThread() {
-            const response = await canonicalRequest('/threads', { method: 'POST', body: JSON.stringify({ display_metadata: {} }) });
-            const thread = await response.json();
-            state.threads.unshift(thread);
-            await selectThread(thread.thread_id);
-            await loadThreads();
-            return thread.thread_id;
+            // 在途去重：按钮点击与"立即发送"并发时只建一个 Thread——
+            // 否则一次误操作产生两个空会话（真机可见的产品缺陷）。
+            if (state.creatingThreadPromise) return state.creatingThreadPromise;
+            state.creatingThreadPromise = (async () => {
+                try {
+                    const response = await canonicalRequest('/threads', { method: 'POST', body: JSON.stringify({ display_metadata: {} }) });
+                    const thread = await response.json();
+                    state.threads.unshift(thread);
+                    // 先占位再装载：selectThread 的 running 守卫会拒绝发送期
+                    // "切换"，但这里不是切换——是本次发送目标线程的初次选中。
+                    // 不占位则 activeThreadId 恒空：报告卡/规划面板全部失联。
+                    state.activeThreadId = thread.thread_id;
+                    await selectThread(thread.thread_id, { force: true });
+                    await loadThreads();
+                    return thread.thread_id;
+                } finally {
+                    state.creatingThreadPromise = null;
+                }
+            })();
+            return state.creatingThreadPromise;
         }
 
         // ── C16 受控流式：EventSource 订阅 Run 事件流 ─────────────────────
@@ -412,8 +662,12 @@
                     + '直接继续或换一种说法即可。';
             }
             if (code === 'RUN_LIMIT_EXCEEDED') {
-                return '这一轮对话超出了单次处理的预算上限，已停止；你最后一条输入未生效。'
-                    + '已记录的条件不会丢——新开一个对话继续即可。';
+                return '本轮处理预算已用完，执行已停止；已记录的需求和工作稿会保留。'
+                    + '本次未生成保存的报告，可查看报告卡后继续。';
+            }
+            if (code === 'RUN_FAILED') {
+                return '本次生成未完成；工作稿和已保存内容会保留。'
+                    + '请查看报告卡的实际状态后重试。';
             }
             return '对话暂时无法继续，请稍后重试。';
         }
@@ -429,8 +683,72 @@
             }
         }
 
+        async function fetchRunStatus(runId, attempts = 3) {
+            for (let attempt = 0; attempt < attempts; attempt += 1) {
+                try {
+                    const response = await canonicalRequest(
+                        `/runs/${encodeURIComponent(runId)}`);
+                    const payload = await response.json();
+                    if (payload && typeof payload.status === 'string') {
+                        return payload.status;
+                    }
+                } catch (_) { /* bounded retry below */ }
+                if (attempt < attempts - 1) {
+                    await new Promise((resolve) => setTimeout(resolve, 200));
+                }
+            }
+            return null;
+        }
+
+        async function applyAuthoritativeStatus(threadId, runId, status) {
+            const kind = window.C71SseStream?.terminalOutcome(status)
+                ?? (status === 'completed' ? 'completed'
+                    : status === 'failed' ? 'failed'
+                    : status === 'cancelled' ? 'cancelled'
+                    : status === 'waiting_for_user' ? 'waiting'
+                    : status === 'running' || status === 'queued' ? 'running'
+                    : 'unknown');
+            if (kind === 'completed' || kind === 'failed' || kind === 'cancelled') {
+                endRunFor(threadId, runId);
+                if (state.activeThreadId !== threadId) return kind;
+                setStopAction(false);
+                dismissInteractionCard();
+                setBusy(false);
+                elements.input.disabled = false;
+                try { await loadTranscript(threadId); } catch (_) { /* 保留位置 */ }
+                if (kind === 'completed') {
+                    setNotice('');
+                } else if (kind === 'cancelled') {
+                    setNotice(errorCopy('RUN_CANCELLED'), false);
+                } else {
+                    setNotice(errorCopy('RUN_FAILED'), true);
+                }
+                refreshReportCard();
+                elements.input.focus();
+                return kind;
+            }
+            if (kind === 'waiting') {
+                markRunUnverifiedFor(threadId, runId, 'waiting_for_user');
+                if (state.activeThreadId === threadId) {
+                    setStopAction(true);
+                    recoverActiveRun(threadId, { force: true }).catch(() => {});
+                }
+                return kind;
+            }
+            // running/queued/unknown: keep the original Run guard and stop
+            // entry; never present the transport result as a terminal state.
+            markRunUnverifiedFor(threadId, runId, 'unverified');
+            if (state.activeThreadId === threadId) {
+                setStopAction(true);
+                elements.input.focus();
+            }
+            return kind;
+        }
+
         async function cancelActiveRun() {
-            if (!state.activeRunId || state.cancelling) return;
+            const threadId = state.activeThreadId;
+            const runId = state.activeRunId;
+            if (!runId || state.cancelling) return;
             state.cancelling = true;
             // 置为「正在取消」：禁用 + 转圈，不提前伪造已取消。固定文案
             // 落在 title/aria-label 上（键内仍只有图标，无文字节点）。
@@ -442,15 +760,39 @@
             icon.setAttribute('aria-hidden', 'true');
             elements.send.replaceChildren(icon);
             try {
-                await canonicalRequest(`/runs/${encodeURIComponent(state.activeRunId)}/cancel`, {
+                await canonicalRequest(`/runs/${encodeURIComponent(runId)}/cancel`, {
                     method: 'POST', body: JSON.stringify({}),
                 });
-                // 取消收敛是异步的：终态帧（error/RUN_CANCELLED）到达后由
-                // 流程统一恢复按钮与提示，这里不提前伪造已取消。
+                // 取消收敛是异步的：终态帧到达后由流程统一恢复。若订阅已
+                // 断（unverified），响应成功但终态帧永远不到，必须有界核对，
+                // 不能停在「正在取消」。
+                if (state.executionState === 'unverified') {
+                    const status = await fetchRunStatus(runId);
+                    const kind = await applyAuthoritativeStatus(threadId, runId, status);
+                    if (kind === 'running' || kind === 'waiting' || kind === 'unknown') {
+                        if (state.activeThreadId === threadId) {
+                            state.cancelling = false;
+                            setSendMode('stop');
+                            setNotice(kind === 'unknown'
+                                ? '取消请求已发送，任务状态未核实；可刷新查看。'
+                                : '取消请求已发送，后台仍在处理；可刷新核对。', false);
+                        }
+                    }
+                }
             } catch (error) {
-                state.cancelling = false;
-                setSendMode('stop');
-                setNotice('取消未能完成，可再次尝试或等待生成结束。', true);
+                // 响应丢失不等于取消失败：先读服务端权威状态，再决定
+                // 恢复停止入口还是释放。
+                if (state.activeThreadId === threadId) state.cancelling = false;
+                const status = await fetchRunStatus(runId);
+                const kind = await applyAuthoritativeStatus(threadId, runId, status);
+                if (kind === 'running' || kind === 'waiting' || kind === 'unknown') {
+                    if (state.activeThreadId === threadId) {
+                        setSendMode('stop');
+                        setNotice(kind === 'unknown'
+                            ? '取消请求未确认，状态未核实；可刷新查看。'
+                            : '取消请求未确认，后台仍在运行；可再次尝试或刷新核对。', false);
+                    }
+                }
             }
         }
 
@@ -535,22 +877,9 @@
         // “正在读取文件/正在搜索网页”活动行）：只映射成人类可读类别，
         // 不显示工具注册名等内部标识。
         function toolActivityLabel(name) {
-            const value = String(name || '');
-            if (value === 'ask_user') return '正在向你确认…';
-            if (value.startsWith('amap_')) return '正在查询地图信息…';
-            if (value.includes('graph')) return '正在查阅知识图谱…';
-            if (value.includes('knowledge')) return '正在检索非遗资料…';
-            if (value.includes('favorites')) return '正在读取你的收藏…';
-            if (value.includes('skill')) return '正在加载技能…';
-            if (value.includes('draft') || value.includes('itinerary')
-                || value.includes('planning') || value.includes('travel_report')) {
-                return '正在整理行程草稿…';
-            }
-            if (value.includes('internet') || value.includes('webpage')
-                || value.includes('search')) {
-                return '正在联网检索…';
-            }
-            return '正在调用工具…';
+            /* C71 §7：进度只使用用户能理解的动作摘要；共享控制器统一映射，
+               两入口不各自复制词表。 */
+            return window.C71Session.progressLabel(name);
         }
 
         function appendStreamingBubble() {
@@ -694,20 +1023,44 @@
             let lastEventId = 0;
             let errorStreak = 0;
             let closed = false;
+            const streamErrorLimit = Math.max(
+                1, Number(window.__C71_STREAM_ERROR_LIMIT) || STREAM_ERROR_LIMIT);
             const close = () => {
                 if (closed) return;
                 closed = true;
                 source.close();
             };
             // 服务器命名帧是 MessageEvent（有 data）；原生网络错误是无 data 的
-            // Event——两者同名 "error"，必须以此区分，否则网络错误会被当成
-            // 服务端错误帧解析。
+            // Event——两者同名 "error"。分类与关闭决策统一走共享 helpers，
+            // 原生错误必须留给 onerror 做有界重连/停连，不能在这里先 close。
+            const isNamedErrorFrame = (event) => (
+                window.C71SseStream?.isNamedErrorFrame(event)
+                ?? (typeof event?.data === 'string')
+            );
+            const nativeErrorAction = (state) => (
+                window.C71SseStream?.nativeErrorAction(state)
+                ?? (state.closed ? 'ignore'
+                    : (state.readyState === EventSource.CLOSED
+                        || state.errorStreak >= state.limit ? 'lost' : 'reconnecting'))
+            );
+            const terminalOutcome = (status) => (
+                window.C71SseStream?.terminalOutcome(status)
+                ?? (status === 'completed' ? 'completed'
+                    : status === 'failed' ? 'failed'
+                    : status === 'cancelled' ? 'cancelled'
+                    : status === 'waiting_for_user' ? 'waiting'
+                    : status === 'running' || status === 'queued' ? 'running'
+                    : 'unknown')
+            );
             const accept = (event) => {
                 if (typeof event.data !== 'string') return null;
                 const id = Number(event.lastEventId);
                 if (!Number.isFinite(id) || id <= lastEventId) return null;
                 lastEventId = id;
-                try { return JSON.parse(event.data); } catch (_) { return {}; }
+                try {
+                    const value = JSON.parse(event.data);
+                    return value && typeof value === 'object' ? value : null;
+                } catch (_) { return null; }
             };
             source.addEventListener('content_delta', (event) => {
                 const payload = accept(event);
@@ -734,25 +1087,40 @@
                 const payload = accept(event);
                 if (payload) handlers.onInteraction?.(payload);
             });
+            // C71 §6：保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
+            source.addEventListener('report_saved', (event) => {
+                const payload = accept(event);
+                if (payload) handlers.onReportSaved?.(payload);
+            });
             source.addEventListener('done', (event) => {
                 const payload = accept(event);
                 close();
                 if (payload) handlers.onDone?.(payload);
+                else handlers.onLost?.();  // malformed/duplicate terminal: reconcile, never hang
             });
             source.addEventListener('error', (event) => {
+                // Native transport errors have no data; onerror below owns them.
+                if (!isNamedErrorFrame(event)) return;
                 const payload = accept(event);
                 close();
                 if (payload) handlers.onError?.(payload);
+                else handlers.onLost?.();
             });
             source.onopen = () => {
                 errorStreak = 0;
                 if (!closed) handlers.onOpen?.();
             };
             source.onerror = (event) => {
-                // 服务器 error 终态帧也走这里，交给命名监听器处理。
-                if (typeof event.data === 'string' || closed) return;
+                // Server error frames are MessageEvents with data; the named
+                // listener handles them once. This branch is transport-only.
+                if (isNamedErrorFrame(event)) return;
                 errorStreak += 1;
-                if (source.readyState === EventSource.CLOSED || errorStreak >= STREAM_ERROR_LIMIT) {
+                const action = nativeErrorAction({
+                    closed, readyState: source.readyState,
+                    errorStreak, limit: streamErrorLimit,
+                });
+                if (action === 'ignore') return;
+                if (action === 'lost') {
                     close();
                     handlers.onLost?.();
                     return;
@@ -796,7 +1164,11 @@
             onSubmit: (answer) => submitInteractionAnswer(runId, payload, answer),
             onBusy: (busy) => {
                 elements.input.disabled = busy || payload.allow_free_text === false;
-                setSendMode(busy ? 'waiting' : 'send');
+                // 挂起等答仍属于同一个在途 Run：提交答案时才转「等待」，
+                // 其余时候保持可停止，不让 onBusy(false) 把停止入口吞掉。
+                if (busy) setSendMode('waiting');
+                else if (state.executionState) setSendMode('stop');
+                else setSendMode('send');
             },
                     onStale: (payload) => {
                         // 过期卡（重复点击/刷新竞态）：先给调用方一次重建
@@ -811,14 +1183,28 @@
                     state.answeredQuestions.add(key);
                     state.pendingQuestionKey = null;
                     state.pendingQuestion = null;
-                    elements.input.disabled = true;
+                    // 答案已被服务端接受；输入框立即恢复可编辑（C71 canEdit
+                    // 恒真）。此前这里置 true 后无人复位，Run 结束后输入框
+                    // 会一直锁死，直到刷新页面。
+                    elements.input.disabled = false;
                     setStopAction(true);
                     const questionText = payload.question || payload.prompt || payload.text;
                     if (questionText) {
                         const alreadyPresent = Array.from(elements.transcript.children).some(node =>
                             node.dataset.interactionId === String(payload.interaction_id));
                         if (!alreadyPresent) {
-                            const question = messageElement({ role: 'assistant', content: questionText, created_at: new Date().toISOString() });
+                            const question = messageElement({
+                                role: 'assistant', content: questionText,
+                                created_at: new Date().toISOString(),
+                                // 现场渲染必须与刷新后的 Transcript 同形：持久化
+                                // 的提问带 interaction_question，靠它得到提问面板
+                                // 样式；现场若丢 provenance，用户会先看到普通
+                                // 文本，刷新后才“变正常”。
+                                provenance: {
+                                    kind: 'interaction_question',
+                                    interaction_id: payload.interaction_id,
+                                },
+                            });
                             question.dataset.transcriptRole = 'assistant';
                             question.dataset.transcriptContent = questionText;
                             question.dataset.interactionId = String(payload.interaction_id);
@@ -833,14 +1219,21 @@
                 onCancel: cancelActiveRun,
             });
             elements.input.disabled = payload.allow_free_text === false;
-            setSendMode('send');
+            // 可自由文本作答时，底部按钮必须是「发送」：答案走 sendMessage →
+            // pendingQuestion.answer，而不是让用户只能按 Enter。停止/结束在
+            // 交互卡的「结束这次对话」里，不占用发送键。
+            if (payload.allow_free_text === false) {
+                setSendMode(state.executionState ? 'stop' : 'send');
+            } else {
+                setSendMode('send');
+            }
             elements.interactionCardBox.scrollIntoView({ block: 'nearest' });
             if (!elements.input.disabled) elements.input.focus();
         }
 
         // 订阅一条 Run 直到终态。error 终态也 resolve（带 payload），只有
         // 连接层停连才 reject——调用方据此区分"服务端失败"与"连接中断"。
-        function streamRun(runId, persistedOutputEnd = 0) {
+        function streamRun(runId, persistedOutputEnd = 0, lostRetries = 0, threadId = null) {
             return new Promise((resolve, reject) => {
                 // 挂起等答时流式占位让位于交互卡（bubble=null），resume 后
                 // 重建占位继续接 content_delta——同一 SSE 连接不重开。
@@ -863,6 +1256,10 @@
                         // 收起"正在回复…"占位——同一时刻只保留一个进行中信号。
                         bubble.hint.style.display = 'none';
                         elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                    },
+                    onReportSaved: () => {
+                        refreshReportCard();
+                        window.PlanningReports?.refresh();
                     },
                     onToolResult: (payload) => {
                         // P3：在途计数归零即收起活动行（并行调用按 id 一一销账）。
@@ -926,6 +1323,19 @@
                         // 增量若停留在未绘制状态，配合中途刷新会出现"内容缺尾"
                         // 的外观（真机 2026-10-16）。
                         if (bubble) renderStreamMarkdown(bubble.content, bubble.raw, true);
+                        // 模型常把提问直接写在正文里再调用 ask_user：现场这条
+                        // 流式气泡就是刷新后 Transcript 里的 interaction_question。
+                        // 只在正文确实包含提问时补提问面板样式，避免把普通前言
+                        // 误标成问题；刷新前后才能同形。
+                        const prompt = String(payload?.prompt || payload?.question || '').trim();
+                        if (bubble && prompt) {
+                            const raw = String(bubble.raw || '').trim();
+                            const node = bubble.content.closest('.message');
+                            if (node && raw && (raw === prompt || raw.endsWith(prompt))) {
+                                node.classList.add('is-question');
+                                node.dataset.interactionId = String(payload.interaction_id || '');
+                            }
+                        }
                         preserveStreamingBubble(bubble);
                         bubble = null;
                         renderInteractionCard(runId, payload, {
@@ -943,11 +1353,81 @@
                             },
                         });
                     },
-                    onOpen: () => { if (bubble) setStreamingHint(bubble.hint, '正在回复…'); },
+                    onOpen: () => {
+                        if (bubble) setStreamingHint(bubble.hint, '正在回复…');
+                        // 订阅真正打开才是「已恢复连通」的证据；此前对未核实
+                        // 的再次核对只是核对，不算回到运行中。
+                        if (threadId && state.activeThreadId === threadId
+                                && state.activeRunId === runId) {
+                            const entry = runEntry(threadId);
+                            if (entry && entry.activeRunId === runId) {
+                                window.C71Session.markRunRunning(entry, runId);
+                            }
+                            if (state.executionState === 'unverified') {
+                                state.executionState = 'running';
+                            }
+                        }
+                    },
                     onReconnecting: () => { if (bubble) setStreamingHint(bubble.hint, '连接中断，正在重连…'); },
-                    onLost: () => {
+                    onLost: async () => {
                         dismissInteractionCard();
-                        reject(new CanonicalRequestError('连接已中断，请稍后重试。', 0, 'STREAM_LOST'));
+                        // Transport loss is not a Run result. Read the
+                        // authoritative Run status before deciding; never
+                        // POST a new Run and never claim failure while the
+                        // server still reports running/waiting.
+                        let snapshot = null;
+                        try {
+                            snapshot = await (await canonicalRequest(
+                                `/runs/${encodeURIComponent(runId)}`)).json();
+                        } catch (_) { snapshot = null; }
+                        const status = snapshot?.status;
+                        const kind = window.C71SseStream?.terminalOutcome(status)
+                            ?? (status === 'completed' ? 'completed'
+                                : status === 'failed' ? 'failed'
+                                : status === 'cancelled' ? 'cancelled'
+                                : status === 'waiting_for_user' ? 'waiting'
+                                : status === 'running' || status === 'queued' ? 'running'
+                                : 'unknown');
+                        const settled = {
+                            thinkingText,
+                            thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0,
+                            sources: lastSources,
+                        };
+                        if (kind === 'completed') {
+                            resolve({ status: 'completed', payload: { reconciled: true }, ...settled });
+                            return;
+                        }
+                        if (kind === 'failed' || kind === 'cancelled') {
+                            resolve({
+                                status: 'error',
+                                payload: {
+                                    code: kind === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED',
+                                    reconciled: true,
+                                },
+                                ...settled,
+                            });
+                            return;
+                        }
+                        if (kind === 'running' && lostRetries < 1) {
+                            // The server Run is still authoritative; reopen the
+                            // same Run once. A second loss falls through to a
+                            // bounded, truthful notice below.
+                            removeStreamingBubble();
+                            try {
+                                resolve(await streamRun(runId, persistedOutputEnd, lostRetries + 1));
+                            } catch (error) {
+                                reject(error);
+                            }
+                            return;
+                        }
+                        const code = kind === 'running' ? 'STREAM_LOST_RUNNING'
+                            : kind === 'waiting' ? 'STREAM_LOST_WAITING' : 'STREAM_LOST';
+                        const message = kind === 'running'
+                            ? '连接中断，任务仍在后台运行；刷新会话可恢复结果。'
+                            : kind === 'waiting'
+                                ? '连接中断，助手仍在等待你的回答；刷新会话可恢复。'
+                                : '连接中断，未能核实任务状态；请刷新会话查看。';
+                        reject(new CanonicalRequestError(message, 0, code));
                     },
                     onDone: (payload) => {
                         dismissInteractionCard();
@@ -1035,12 +1515,34 @@
         }
 
         // 终态后的统一收尾：Transcript 回读校准 + 提示/重试回填。
+        function transcriptHasSettledAssistant() {
+            const children = Array.from(elements.transcript.children);
+            const lastUser = children.map(node => node.classList.contains('is-user')).lastIndexOf(true);
+            return children.slice(lastUser + 1).some(node =>
+                node.classList.contains('is-assistant')
+                && String(node.dataset.transcriptContent || '').trim());
+        }
+
+        // done 帧可能先于 assistant Transcript 落库；无流式正文可复用时，
+        // 以有界的规范读回等待这次提交完成（不是延长用户等待，也不放宽
+        // 任何断言——超过上限仍如实呈现回读结果）。
+        async function loadTranscriptAfterTerminal(threadId, { hadStreamed = false } = {}) {
+            await loadTranscript(threadId);
+            if (hadStreamed) return;
+            for (let attempt = 0; attempt < 20 && !transcriptHasSettledAssistant(); attempt += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                await loadTranscript(threadId);
+            }
+        }
+
         async function settleRunOutcome(threadId, outcome, retryText) {
             if (outcome.status === 'error') {
                 const currentBubble = document.getElementById('streaming-message');
                 const code = outcome.payload?.code;
                 setNotice(errorCopy(code), code !== 'RUN_CANCELLED');
-                if (code !== 'RUN_CANCELLED' && retryText) {
+                // Never overwrite a draft the user typed while the Run was
+                // in flight; only restore retry text into an empty input.
+                if (code !== 'RUN_CANCELLED' && retryText && !elements.input.value.trim()) {
                     elements.input.value = retryText;
                     elements.input.dispatchEvent(new Event('input'));
                 }
@@ -1060,8 +1562,17 @@
                 insertSettledSources(outcome.sources);
                 return;
             }
-            removeStreamingBubble();
-            await loadTranscript(threadId);
+            // 终态完成事件可能先于 Transcript 落库；有流式正文时不要先删气泡，
+            // 交给 renderTranscript 按 role+content 复用；若回读暂未包含本轮
+            // assistant，它会把该节点保留为已完成的助手消息，避免用户已经
+            // 看到的回答被一次过期回读清空。没有正文的占位按原逻辑移除，
+            // 并由有界规范读回等待本次提交。
+            const streaming = document.getElementById('streaming-message');
+            const hadStreamed = !!String(streaming?.dataset.transcriptContent || '').trim();
+            if (!hadStreamed) {
+                removeStreamingBubble();
+            }
+            await loadTranscriptAfterTerminal(threadId, { hadStreamed });
             insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
             insertSettledSources(outcome.sources);
             await loadThreads();
@@ -1072,8 +1583,9 @@
         // 生成 Run 由规划面板的恢复链接管，这里不重复订阅。
         // B07-C22 二期：挂起等答的 Run 重建待答交互卡（不订阅流——挂起
         // 期间无事件产生），提交后经 resume 恢复并转入正常流式收尾。
-        async function recoverActiveRun(threadId) {
-            if (!threadId || state.running) return;
+        async function recoverActiveRun(threadId, { force = false } = {}) {
+            if (!threadId || state.activeThreadId !== threadId) return;
+            if (state.running && state.executionState !== 'unverified' && !force) return;
             let run = null;
             try {
                 const response = await canonicalRequest(`/threads/${encodeURIComponent(threadId)}/runs/active`);
@@ -1081,122 +1593,264 @@
             } catch (_) {
                 return; // 发现失败不阻塞页面，保持现状呈现，不伪造恢复成功。
             }
-            if (!run || run.run_kind === 'generation') return;
+            if (state.activeThreadId !== threadId) return;
+            if (!run || run.run_kind === 'generation') {
+                // 服务端没有该 Thread 的活跃对话 Run：释放本地执行状态，
+                // 并按 Transcript 真相刷新（Run 可能刚终结），不宣称成功/失败。
+                const hadGuard = !!(state.running || state.activeRunId
+                    || state.executionState);
+                endRunFor(threadId, state.activeRunId);
+                setBusy(false);
+                setStopAction(false);
+                if (hadGuard) {
+                    try { await loadTranscript(threadId); } catch (_) { /* 保留现状 */ }
+                    refreshReportCard();
+                }
+                return;
+            }
+            // 核对期间用户可能已切到别的 Thread：不要再为旧 Thread 订阅或
+            // 渲染气泡，切回时 selectThread 会重新核对。
+            if (state.activeThreadId !== threadId) return;
             if (run.status === 'waiting_for_user' && run.pending_interaction) {
+                markRunUnverifiedFor(threadId, run.run_id, 'waiting_for_user');
                 setBusy(true);
-                state.activeRunId = run.run_id;
                 setStopAction(true);
                 renderInteractionCard(run.run_id, run.pending_interaction, {
                     onAnswered: () => {
-                        // resume 已被卡片提交动作发出：重建订阅接恢复后的流，
-                        // 终态后走统一收尾（Transcript 校准会带出问-答消息）。
-                        const streamPromise = streamRun(run.run_id, persistedOutputEnds.get(String(run.run_id)) || 0);
-                        streamPromise
+                        let keep = false;
+                        let settled = false;
+                        streamRun(run.run_id,
+                                  persistedOutputEnds.get(String(run.run_id)) || 0)
                             .then(async (outcome) => {
-                                await settleRunOutcome(threadId, outcome, null);
-                                setNotice('');
+                                settled = true;
+                                if (state.activeThreadId === threadId) {
+                                    endRunFor(threadId, run.run_id);
+                                    setStopAction(false);
+                                    await settleRunOutcome(threadId, outcome, null);
+                                    setNotice('');
+                                }
                             })
                             .catch((error) => {
-                                preserveStreamingBubble({
-                                    content: document.querySelector('#streaming-message .streaming-text'),
-                                    hint: document.querySelector('#streaming-message .streaming-hint'),
-                                });
-                                try { loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
-                                showCanonicalError(error);
+                                const still = error?.code === 'STREAM_LOST_RUNNING'
+                                    || error?.code === 'STREAM_LOST_WAITING'
+                                    || error?.code === 'STREAM_LOST';
+                                if (still) {
+                                    keep = true;
+                                    acceptStreamLoss(threadId, run.run_id, error);
+                                } else if (state.activeThreadId === threadId) {
+                                    preserveStreamingBubble({
+                                        content: document.querySelector('#streaming-message .streaming-text'),
+                                        hint: document.querySelector('#streaming-message .streaming-hint'),
+                                    });
+                                    try { loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
+                                    showCanonicalError(error);
+                                }
                             })
                             .finally(() => {
-                                setStopAction(false);
-                                dismissInteractionCard();
-                state.activeRunId = null;
-                                setBusy(false);
-                                elements.input.focus();
+                                if (keep) return;
+                                if (!settled) endRunFor(threadId, run.run_id);
+                                if (state.activeThreadId === threadId) {
+                                    setStopAction(false);
+                                    dismissInteractionCard();
+                                    setBusy(false);
+                                    elements.input.focus();
+                                }
                             });
                     },
                     onStale: () => {
-                        // 本分支没有活跃订阅（state.running 为假），过期卡
-                        // 自毁后必须释放占位并重查当前待答问题——否则输入框
-                        // 永久禁用、界面死路（对抗评审 A1）。
+                        // 过期卡不保留本地执行占位；按服务端 active-run 重查，
+                        // 仍在等待则重建原卡，已终态则释放。
                         setBusy(false);
                         setStopAction(false);
                         dismissInteractionCard();
-                        state.activeRunId = null;
-                        recoverActiveRun(threadId);
+                        endRunFor(threadId, run.run_id);
+                        recoverActiveRun(threadId, { force: true });
                     },
                 });
                 setNotice('助手有一个问题等待你的回答。');
                 return;
             }
+            // 从「未核实」再次核对时沿用原状态，不假装已重新连通。
+            beginRunFor(threadId, run.run_id,
+                        { reclaim: state.executionState === 'unverified' });
             setBusy(true);
             setNotice('正在恢复进行中的对话…');
-            state.activeRunId = run.run_id;
             setStopAction(true);
+            let keepRun = false;
+            let settled = false;
+            // 恢复订阅本身就是那条「有界权威核对」：它再断流时不再触发
+            // 新一轮恢复，避免同一条链无限重试。
+            state.reconciling = true;
             try {
-                const outcome = await streamRun(run.run_id, persistedOutputEnds.get(String(run.run_id)) || 0);
-                await settleRunOutcome(threadId, outcome, null);
-                setNotice('');
+                const outcome = await streamRun(
+                    run.run_id, persistedOutputEnds.get(String(run.run_id)) || 0, 0, threadId);
+                // 终态确认即释放守卫，呈现收尾不再占用「停止」入口。
+                settled = true;
+                if (state.activeThreadId === threadId) {
+                    endRunFor(threadId, run.run_id);
+                    setStopAction(false);
+                    await settleRunOutcome(threadId, outcome, null);
+                    setNotice('');
+                }
             } catch (error) {
-                preserveStreamingBubble({
-                    content: document.querySelector('#streaming-message .streaming-text'),
-                    hint: document.querySelector('#streaming-message .streaming-hint'),
-                });
-                try { await loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
-                showCanonicalError(error);
+                const stillRunning = error?.code === 'STREAM_LOST_RUNNING'
+                    || error?.code === 'STREAM_LOST_WAITING'
+                    || error?.code === 'STREAM_LOST';
+                if (stillRunning) {
+                    keepRun = true;
+                    acceptStreamLoss(threadId, run.run_id, error);
+                } else if (state.activeThreadId === threadId) {
+                    preserveStreamingBubble({
+                        content: document.querySelector('#streaming-message .streaming-text'),
+                        hint: document.querySelector('#streaming-message .streaming-hint'),
+                    });
+                    try { await loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
+                    if (error?.code === 'STREAM_LOST') {
+                        setNotice(error.message, true);
+                        setConnection('error', '状态未核实');
+                    } else {
+                        showCanonicalError(error);
+                    }
+                }
             } finally {
-                setStopAction(false);
-                dismissInteractionCard();
-                state.activeRunId = null;
-                setBusy(false);
-                elements.input.focus();
+                state.reconciling = false;
+                if (keepRun) {
+                    if (state.activeThreadId === threadId) elements.input.focus();
+                    return;
+                }
+                if (!settled) endRunFor(threadId, run.run_id);
+                if (state.activeThreadId === threadId) {
+                    setStopAction(false);
+                    dismissInteractionCard();
+                    setBusy(false);
+                    elements.input.focus();
+                }
             }
         }
 
-        async function sendMessage(rawValue) {
+        async function sendMessage(rawValue, options = {}) {
             const text = rawValue.trim();
-            if (!text) return;
+            if (!text) { window.__c71SendBlock = 'empty'; return; }
             if (state.pendingQuestion) {
+                window.__c71SendBlock = 'pending-question';
                 const answered = await state.pendingQuestion.answer(text);
                 if (answered && elements.input.value.trim() === text) clearInput();
                 return;
             }
-            if (state.running) return;
-            if (text.length > MAX_INPUT_LENGTH) {
-                setNotice(`单次消息不能超过 ${MAX_INPUT_LENGTH} 个字符。`, true);
-                return;
-            }
+            /* C71 §7：点击发送、Enter、双击共用同一守卫——提交中或运行中
+               一律拒绝，不产生第二个 Run；IME 组合态在 keydown 里拦截。 */
+            const guardKey = state.activeThreadId || 'pending';
+            // 收尾串行化：假/真模型回复完成后，上一条 send 仍在做 transcript
+            // 回读等收尾（submitting=true 窗口可达数百毫秒）。此时用户的
+            // 显式动作（报告卡生成/更新）直接被守卫拒绝＝静默吞掉——正是
+            // "必须不停点继续"的产品缺陷。排队等上一条完全结束后再发；
+            // 运行中（state.running）仍然立即拒绝，不产生并发 Run。
+            const prior = (window.C71Session.stateFor(c71.state, guardKey).sendChain) || null;
+            const invocation = (async () => {
+                if (prior) { try { await prior; } catch (_) { /* 前一条失败不阻断 */ } }
+                const sessionState = window.C71Session.stateFor(c71.state, state.activeThreadId || guardKey);
+                if (!window.C71Session.tryBeginSend(sessionState)) {
+                    window.__c71SendBlock = 'guard:' + JSON.stringify({
+                        running: sessionState.running, submitting: sessionState.submitting});
+                    return;
+                }
+                window.__c71SendBlock = null;
+                if (text.length > MAX_INPUT_LENGTH) {
+                    window.C71Session.endSend(sessionState);
+                    setNotice(`单次消息不能超过 ${MAX_INPUT_LENGTH} 个字符。`, true);
+                    return;
+                }
+                try {
+                    await dispatchMessage(text, options);
+                } finally {
+                    window.C71Session.endSend(sessionState);
+                }
+            })();
+            const chain = invocation.then(() => {}, () => {});
+            window.C71Session.stateFor(c71.state, guardKey).sendChain = chain;
+            chain.then(() => {
+                const entry = window.C71Session.stateFor(c71.state, guardKey);
+                if (entry.sendChain === chain) entry.sendChain = null;
+            });
+            return invocation;
+        }
+
+        async function dispatchMessage(text, options) {
             setBusy(true);
             setNotice('');
+            let threadId = state.activeThreadId;
+            let runId = null;
+            let keepRun = false;
+            let settled = false;
             try {
-                const threadId = state.activeThreadId || await createThread();
+                threadId = state.activeThreadId || await createThread();
+                // 本次发送的 Thread 是选择权的最终声明：初始化/建线程的
+                // 旧异步选择不得在稍后把 activeThreadId/URL 覆盖回旧会话。
+                claimThread(threadId);
+                elements.input.disabled = false;
                 clearInput();
                 // 先回读既有 Transcript，再把本条消息乐观插到末尾——顺序
                 // 不能反，否则 loadTranscript 的 replaceChildren 会把它清掉。
                 await loadTranscript(threadId);
                 appendPendingUserMessage(text);
+                const body = { user_input: text };
+                /* C71 §6：报告卡「更新攻略」走 typed action——服务端建操作，
+                   前端不注入"保存/不要保存"之类的流程文字。 */
+                if (options.reportAction) body.report_action = options.reportAction;
                 const response = await canonicalRequest(`/threads/${encodeURIComponent(threadId)}/runs`, {
-                    method: 'POST', body: JSON.stringify({ user_input: text }),
+                    method: 'POST', body: JSON.stringify(body),
                 });
                 const run = await response.json();
-                state.activeRunId = run.run_id;
+                runId = run.run_id;
+                beginRunFor(threadId, runId);
                 setStopAction(true);
-                const outcome = await streamRun(run.run_id);
-                await settleRunOutcome(threadId, outcome, text);
-                if (outcome.status === 'error') await loadThreads();
-            } catch (error) {
-                removeStreamingBubble();
-                // 尽力校准：Run 可能已完成或已失败，Transcript 是唯一正文真相。
-                if (state.activeThreadId) {
-                    try { await loadTranscript(state.activeThreadId); } catch (_) { /* 保留错误提示 */ }
+                const outcome = await streamRun(runId);
+                // Run 已终结（终态帧或权威核对）：执行守卫先于呈现收尾释放，
+                // 避免「正文已出、按钮仍可停止」的中间态。
+                settled = true;
+                if (state.activeThreadId === threadId) {
+                    endRunFor(threadId, runId);
+                    setStopAction(false);
+                    await settleRunOutcome(threadId, outcome, text);
+                    if (outcome.status === 'error') await loadThreads();
                 }
-                showCanonicalError(error);
+            } catch (error) {
+                const stillRunning = error?.code === 'STREAM_LOST_RUNNING'
+                    || error?.code === 'STREAM_LOST_WAITING'
+                    || error?.code === 'STREAM_LOST';
+                if (stillRunning) {
+                    // 订阅结束不等于 Run 结束：保留所属 Run、发送守卫和
+                    // 停止入口；运行中/未核实只提示刷新核对，不宣告失败。
+                    keepRun = true;
+                    if (runId) acceptStreamLoss(threadId, runId, error);
+                } else if (state.activeThreadId === threadId) {
+                    removeStreamingBubble();
+                    // 尽力校准：Run 可能已完成或已失败，Transcript 是唯一正文真相。
+                    try { await loadTranscript(threadId); } catch (_) { /* 保留错误提示 */ }
+                    if (error?.code === 'STREAM_LOST') {
+                        setNotice(error.message, true);
+                        setConnection('error', '状态未核实');
+                    } else {
+                        showCanonicalError(error);
+                    }
+                }
                 // 重试回填只在服务端明确失败（SSE error 帧，settleRunOutcome
                 // 内）进行；此处可能是流中断而 Run 实际完成，不回填避免误导。
             } finally {
-                setStopAction(false);
-                dismissInteractionCard();
-                state.activeRunId = null;
-                state.cancelling = false;
-                setBusy(false);
-                elements.input.focus();
+                if (keepRun) {
+                    if (state.activeThreadId === threadId) elements.input.focus();
+                    return;
+                }
+                if (runId && !settled) endRunFor(threadId, runId);
+                else if (!runId && state.activeThreadId === threadId) setBusy(false);
+                if (state.activeThreadId === threadId) {
+                    setStopAction(false);
+                    dismissInteractionCard();
+                    state.cancelling = false;
+                    elements.input.disabled = false;
+                    refreshReportCard();
+                    elements.input.focus();
+                }
             }
         }
 
@@ -1510,10 +2164,20 @@
             // 停止态下这个按钮是「取消当前生成」，不提交（点击已由下面的
             // click 拦截 preventDefault，这里是二重兜底：回车提交也不误发）。
             if (state.sendMode === 'stop') return;
-            sendMessage(elements.input.value);
+            const text = elements.input.value;
+            // 入口即读即清：双击/回车连击不会把同一段文本读两次；
+            // 失败回填由 settleRunOutcome 的 retry 路径负责。
+            clearInput();
+            sendMessage(text);
         });
         elements.newThread.addEventListener('click', async () => {
-            if (state.running) return;
+            // 与切换 Thread 同一规则：真在跑时不允许离开，未核实/挂起等答
+            // 允许离开（本地释放订阅，服务端 Run 与共享条目继续存在）。
+            // 拒绝时给出可见说明——静默吞掉点击会让用户以为按钮坏了。
+            if (!window.C71Session.canSwitch(runEntry())) {
+                setNotice('当前会话仍有一条正在执行的回复；可等待完成或先停止，再新建会话。', true);
+                return;
+            }
             try { await createThread(); elements.input.focus(); }
             catch (error) { showCanonicalError(error); }
         });
@@ -1571,8 +2235,30 @@
         async function initialize() {
             try {
                 await loadThreads();
+                // 用户在初始化探测期间已经建线程/选了会话：初始选择必须
+                // 让位，否则它会在稍后把 URL/activeThreadId 覆盖回旧线程。
+                if (state.activeThreadId) return;
                 const requested = new URL(window.location.href).searchParams.get('thread');
-                const initialThread = state.threads.some((thread) => thread.thread_id === requested) ? requested : state.threads[0]?.thread_id;
+                let initialThread = state.threads.some((thread) => thread.thread_id === requested) ? requested : null;
+                if (!initialThread) {
+                    // C71 §7：默认选中优先「有挂起交互/在途运行的线程」——
+                    // 用户误退出后重新进入，恢复入口必须在打开页面时可见，
+                    // 而不是要求用户去历史列表里猜。最近 3 个线程查
+                    // runs/active；命中 waiting 即选中（服务端唯一真相）。
+                    for (const thread of state.threads.slice(0, 3)) {
+                        try {
+                            const response = await canonicalRequest(
+                                `/threads/${encodeURIComponent(thread.thread_id)}/runs/active`);
+                            const active = (await response.json())?.run;
+                            if (active && active.status === 'waiting_for_user') {
+                                initialThread = thread.thread_id;
+                                break;
+                            }
+                        } catch (_) { /* 单线程探测失败不阻塞初始化 */ }
+                    }
+                    initialThread = initialThread || state.threads[0]?.thread_id;
+                }
+                if (state.activeThreadId) return;
                 if (initialThread) await selectThread(initialThread);
                 else {
                     renderTranscript([]);
@@ -1593,7 +2279,24 @@
                 window.HeritagePlanningDraft?.sync(null);
             }
         }
-        initialize();
+        initialize().finally(() => {
+            // E2E/探针就绪标记：初始化流程（含线程载入/错误分支）走完才置位。
+            document.documentElement.dataset.workbenchReady = '1';
+        });
+
+        // C71 测试诊断钩子（只读 + 手动触发一次卡片刷新；不承载业务状态）。
+        window.__c71Debug = {
+            activeThreadId: () => state.activeThreadId,
+            running: () => state.running,
+            activeRunId: () => state.activeRunId,
+            executionState: () => state.executionState,
+            sendMode: () => state.sendMode,
+            // 断流核对是否仍在进行：只有核对落定后的状态才是可判定的现场。
+            reconciling: () => !!state.reconciling,
+            creatingThread: () => !!state.creatingThreadPromise,
+            refreshReportCard,
+            sendBlock: () => window.__c71SendBlock || null,
+        };
     }
 
     document.addEventListener('DOMContentLoaded', setupWorkbench);

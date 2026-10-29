@@ -35,7 +35,8 @@ from datetime import datetime
 
 import pymysql
 
-from Agent.core.contracts import RunStatus, utc_now
+from Agent.core.contracts import ErrorCode, RunStatus, utc_now
+from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.runtime.run_lifecycle import (
     RUN_KIND_GENERATION,
     PersistedRun,
@@ -50,7 +51,7 @@ __all__ = ["MySqlRunStore"]
 _COLUMNS = (
     "run_id, thread_id, user_id, status, created_at, updated_at, "
     "pending_interaction, error_code, error_message, execution_token, "
-    "run_kind"
+    "run_kind, completion_event"
 )
 
 # §5 非 terminal 状态词表（同 Thread 单 nonterminal Run 守卫的检查范围）。
@@ -91,7 +92,7 @@ def _load_interaction(pending_interaction: str) -> InteractionRequest:
 def _row_to_run(row) -> PersistedRun:
     (run_id, thread_id, user_id, status, created_at, updated_at,
      pending_interaction, error_code, error_message,
-     execution_token, run_kind) = row
+     execution_token, run_kind, completion_event) = row
     interaction = None
     if pending_interaction:
         interaction = _load_interaction(pending_interaction)
@@ -107,13 +108,19 @@ def _row_to_run(row) -> PersistedRun:
         error_message=error_message,
         execution_token=execution_token,
         run_kind=run_kind,
+        completion_event=completion_event,
     )
 
 
 def _insert(cur, run: PersistedRun) -> None:
+    if run.completion_event is not None:
+        from Agent.runtime.completion import decode_completion
+        if run.status is not RunStatus.COMPLETED:
+            raise ValueError("Completion intent requires completed state")
+        decode_completion(run.completion_event)
     cur.execute(
         f"INSERT INTO runs ({_COLUMNS}) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             run.run_id,
             run.thread_id,
@@ -126,6 +133,7 @@ def _insert(cur, run: PersistedRun) -> None:
             run.error_message,
             run.execution_token,
             run.run_kind,
+            run.completion_event,
         ),
     )
 
@@ -143,6 +151,14 @@ class MySqlRunStore:
             )
             if cur.fetchone():
                 raise ValueError(f"Run 已存在: {run.run_id}")
+            # Same tombstone fence as the guarded entry: a direct store create
+            # must not insert into a Thread whose access was already revoked.
+            cur.execute("SELECT status FROM threads WHERE thread_id=%s LOCK IN SHARE MODE",
+                        (run.thread_id,))
+            thread = cur.fetchone()
+            if thread is not None and thread[0] != "active":
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
             _insert(cur, run)
 
     def create_if_thread_free(
@@ -169,6 +185,19 @@ class MySqlRunStore:
         self, run: PersistedRun
     ) -> PersistedRun | None:
         with self._pool.transaction() as cur:
+            # Thread 删除在同一个 threads 行上 CAS；先锁 Thread 再锁 Run，
+            # 阻止“删除已提交后仍新建 Run”的窗口。
+            # Shared lock: concurrent starts do not serialize on the Thread row
+            # (the Run guard below remains the single-winner gate), while a
+            # deletion's exclusive UPDATE waits for this create to commit.
+            cur.execute("SELECT status FROM threads WHERE thread_id=%s LOCK IN SHARE MODE",
+                        (run.thread_id,))
+            thread = cur.fetchone()
+            # A missing row is rejected by the Harness owner before this store;
+            # only an explicit DELETED row must block a racing create here.
+            if thread is not None and thread[0] != "active":
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
             # 占用谓词 = nonterminal 业务状态 OR 仍持有执行租约（原执行
             # task 未收敛的已取消 Run 同样不放行——B03 guard 语义在
             # "Run 行落 terminal"之后仍由租约维度延续，直至持有者 CAS
@@ -243,6 +272,15 @@ class MySqlRunStore:
                 row = cur.fetchone()
         return _row_to_run(row) if row else None
 
+    def list_by_thread(self, thread_id: str) -> list[PersistedRun]:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT {_COLUMNS} FROM runs WHERE thread_id = %s "
+                    "ORDER BY created_at, run_id", (thread_id,))
+                rows = cur.fetchall()
+        return [_row_to_run(row) for row in rows]
+
     def latest_generation_by_thread(self, thread_id: str) -> PersistedRun | None:
         """该 Thread 最近一次旅行候选生成 Run（v7 ``run_kind`` 词表过滤）。
 
@@ -288,11 +326,20 @@ class MySqlRunStore:
         pending_interaction: InteractionRequest | None = _UNSET,  # type: ignore[assignment]
         error_code: str | None = _UNSET,  # type: ignore[assignment]
         error_message: str | None = _UNSET,  # type: ignore[assignment]
+        execution_token: str | None = None,
+        completion_event: str | None = _UNSET,
     ) -> bool:
         if expected_status.value in _TERMINAL:
             return False  # terminal 不可改写（不匹配任何合法转换）
         sets = ["status = %s", "updated_at = %s"]
         params: list = [target_status.value, utc_now().isoformat()]
+        if completion_event is not _UNSET:
+            from Agent.runtime.completion import decode_completion
+            if target_status is not RunStatus.COMPLETED or completion_event is None:
+                raise ValueError("Completion intent requires completed state")
+            decode_completion(completion_event)
+            sets.append("completion_event = %s")
+            params.append(completion_event)
         if pending_interaction is not _UNSET:
             sets.append("pending_interaction = %s")
             params.append(_dump_interaction(pending_interaction))
@@ -303,13 +350,26 @@ class MySqlRunStore:
             sets.append("error_message = %s")
             params.append(error_message)
         params.extend([run_id, expected_status.value])
+        fence = ""
+        if execution_token is not None:
+            fence = " AND execution_token = %s"
+            params.append(execution_token)
         with self._pool.transaction() as cur:
             cur.execute(
                 f"UPDATE runs SET {', '.join(sets)} "
-                "WHERE run_id = %s AND status = %s",
+                "WHERE run_id = %s AND status = %s" + fence,
                 params,
             )
             return cur.rowcount > 0
+
+    def acquire_recovery(self, run_id: str, *, actor_user_id: str,
+                         expected_token: str | None, execution_token: str) -> bool:
+        with self._pool.transaction() as cursor:
+            cursor.execute("UPDATE runs SET execution_token=%s,updated_at=%s "
+                "WHERE run_id=%s AND user_id=%s AND status='running' AND run_kind IS NULL "
+                "AND execution_token <=> %s", (execution_token, utc_now().isoformat(),
+                                               run_id, actor_user_id, expected_token))
+            return cursor.rowcount == 1
 
     def acquire_resume(
         self, run_id: str, *, execution_token: str
@@ -320,7 +380,7 @@ class MySqlRunStore:
             cur.execute(
                 "UPDATE runs SET status = %s, updated_at = %s, "
                 "pending_interaction = NULL, execution_token = %s "
-                "WHERE run_id = %s AND status = %s",
+                "WHERE run_id = %s AND status = %s AND execution_token IS NULL",
                 (
                     RunStatus.RUNNING.value,
                     utc_now().isoformat(),
@@ -393,6 +453,24 @@ class MySqlRunStore:
             )
         return affected
 
-    def clear_thread(self, thread_id: str) -> None:
+    def cancel_thread_nonterminal(self, thread_id: str) -> int:
+        """Bulk revocation for a deleted Thread (one statement, no Run loop).
+
+        Access is already revoked by the Thread tombstone; this only settles
+        the business status of every nonterminal Run so the site drain can
+        proceed. Terminal Runs and execution leases are untouched.
+        """
+        now = utc_now().isoformat()
+        with self._pool.transaction() as cur:
+            cur.execute(
+                "UPDATE runs SET status=%s,error_code=%s,error_message=%s,"
+                "updated_at=%s WHERE thread_id=%s AND status IN "
+                "('queued','running','waiting_for_user')",
+                (RunStatus.CANCELLED.value, ErrorCode.RUN_CANCELLED.value,
+                 "会话已删除", now, thread_id))
+            return int(cur.rowcount or 0)
+
+    def clear_thread(self, thread_id: str) -> int:
         with self._pool.transaction() as cur:
             cur.execute("DELETE FROM runs WHERE thread_id = %s", (thread_id,))
+            return int(cur.rowcount or 0)

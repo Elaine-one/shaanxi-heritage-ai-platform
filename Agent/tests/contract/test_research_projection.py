@@ -1,0 +1,109 @@
+"""C71 bounded research views keep the raw observation and honest omission metadata."""
+from copy import deepcopy
+from Agent.domain.research.projection import project_record, encoded
+
+
+def record(result):
+    return dict(record_id="r" * 36, run_id="u" * 36, source="fetch_webpage", queried_at="2026-10-24T01:00:00Z",
+        query={"url": "https://example.org/primary"}, result=result)
+
+
+def test_short_observation_is_preserved_exactly():
+    value = record({"text": "短原文", "url": "https://example.org/primary"})
+    assert project_record(value) == value
+
+
+def test_large_page_can_be_read_completely_in_bounded_non_overlapping_pages():
+    text = "甲乙丙丁，正文日期与场次。" * 900
+    raw = record({"text": text, "url": "https://example.org/primary"})
+    original, recovered, offset, pages = deepcopy(raw), "", 0, []
+    while True:
+        page = project_record(raw, text_offset=offset)
+        pages.append(page)
+        assert len(encoded(page)) <= 2000
+        recovered += page["result"]["text"]
+        next_offset = page["projection"]["next_text_offset"]
+        if next_offset is None:
+            break
+        assert next_offset > offset
+        offset = next_offset
+    assert recovered == text and raw == original and len(pages) > 2
+
+
+def test_poi_images_never_consume_model_projection_but_stay_in_raw_record():
+    raw = record({"items": [{"name": "测试场馆", "address": "公开地址", "photos": ["https://example.org/photo.jpg?" + "x" * 9000]}]})
+    result = project_record(raw)
+    assert "photo.jpg" not in encoded(result)
+    assert result["result"]["items"][0]["name"] == "测试场馆"
+    assert result["projection"] == {"omitted_fields": ["photos"], "truncated": True}
+    assert raw["result"]["items"][0]["photos"]
+
+
+def test_large_generic_result_is_labelled_as_an_excerpt_not_a_complete_json_answer():
+    result = project_record(record({"items": [{"name": "场馆" * 900} for _ in range(20)]}))
+    assert len(encoded(result)) <= 2000
+    assert result["projection"]["truncated"]
+    assert result["result"]["excerpt_format"] == "partial_json"
+
+
+def test_heritage_query_projection_keeps_project_ids_when_json_is_truncated():
+    """D1：即使查询正文被截断，回读仍能看到该记录覆盖哪些 heritage_id。"""
+    raw = record({"ok": True, "count": 2, "items": [
+        {"heritage_id": "heritage-19", "name": "凤翔木版年画传习场所",
+         "description": "公开介绍" * 1200},
+        {"heritage_id": "heritage-2", "name": "宝鸡民间社火博物馆",
+         "description": "公开介绍" * 1200},
+    ]})
+    raw["source"] = "query_heritage"
+    result = project_record(raw)
+    assert result["heritage_ids"] == ["heritage-19", "heritage-2"]
+    assert result["projection"]["truncated"]
+    assert len(encoded(result)) <= 2000
+    assert raw["result"]["items"][0]["description"].startswith("公开介绍")
+
+
+def test_large_heritage_query_is_a_structured_index_of_all_projects_not_partial_json():
+    raw = record({"ok": True, "count": 3, "items": [
+        {"heritage_id": f"heritage-{index}", "name": f"项目{index}",
+         "region": "宝鸡市", "category": "传统美术",
+         "history": "历史" * 3000, "introduction": "项目介绍" * 3000}
+        for index in range(1, 4)]})
+    raw["source"] = "query_heritage"
+    original = deepcopy(raw)
+    result = project_record(raw)
+    assert [(item["heritage_id"], item["name"], item["region"])
+            for item in result["result"]["items"]] == [
+                (f"heritage-{index}", f"项目{index}", "宝鸡市") for index in range(1, 4)]
+    assert result["projection"]["view"] == "summary"
+    assert "excerpt_format" not in result["result"]
+    assert len(encoded(result)) <= 2000 and raw == original
+
+
+def test_nested_webpage_can_be_read_as_text_instead_of_json_fragments():
+    text = "原始网页正文与联系方式。" * 400
+    raw = record({"ok": True, "result": {"text": text, "url": "https://example.org/primary"}})
+    recovered, offset = "", 0
+    while True:
+        page = project_record(raw, text_offset=offset)
+        recovered += page["result"]["text"]
+        next_offset = page["projection"]["next_text_offset"]
+        if next_offset is None:
+            break
+        assert next_offset > offset
+        offset = next_offset
+    assert recovered == text
+
+
+def test_heritage_details_remain_explicitly_readable_from_the_start():
+    payload = {"count": 1, "items": [{"heritage_id": "heritage-19", "name": "木版年画",
+        "introduction": "项目介绍" * 1000, "history": "完整历史" * 1000}]}
+    raw = record(payload)
+    raw["source"] = "query_heritage"
+    recovered, offset = "", 0
+    while True:
+        page = project_record(raw, view="text", text_offset=offset)
+        recovered += page["result"]["excerpt"]
+        offset = page["projection"]["next_text_offset"]
+        if offset is None:
+            break
+    assert __import__("json").loads(recovered) == payload

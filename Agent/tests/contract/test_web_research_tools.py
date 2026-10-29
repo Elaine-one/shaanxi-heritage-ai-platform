@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from Agent.tools import web_research_tools as web
+from Agent.infrastructure.web import fetch as page_transport
 
 
 def _client_factory(handler):
@@ -14,16 +15,16 @@ def _client_factory(handler):
     )
 
 
-def test_search_uses_fixed_bing_endpoint_and_returns_sources():
+def test_search_uses_fixed_provider_endpoint_and_returns_unverified_sources():
     seen = []
 
     def handler(request):
         seen.append(request)
-        assert request.url.host == "cn.bing.com"
-        assert request.url.path == "/search"
+        assert request.url.host == "html.duckduckgo.com"
+        assert request.url.path == "/html/"
         assert request.url.params["q"] == "陕西非遗"
         return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
-                              text="""<ol><li class="b_algo"><h2><a href="https://example.org/a">来源标题</a></h2><p>摘要内容</p></li></ol>""")
+                              text="""<title>陕西非遗 at DuckDuckGo</title><a class="result__a" href="https://example.org/a">来源标题</a><a class="result__snippet">摘要内容</a>""")
 
     tools = web.build_web_research_tools(client_factory=_client_factory(handler))
     result = asyncio.run(tools.search("陕西非遗", count=1))
@@ -32,6 +33,7 @@ def test_search_uses_fixed_bing_endpoint_and_returns_sources():
         "title": "来源标题", "url": "https://example.org/a", "snippet": "摘要内容",
     }
     assert len(seen) == 1
+    assert result["answer_verified"] is False and result["outcome"] == "leads"
 
 
 def test_search_rejects_bad_query_and_count_before_network():
@@ -71,9 +73,9 @@ def test_fetch_rejects_unsafe_urls_before_network(url):
 
 def test_fetch_extracts_text_and_ignores_active_or_chrome_content(monkeypatch):
     async def public_resolution(_host):
-        return None
+        return ("93.184.216.34",)
 
-    monkeypatch.setattr(web, "_assert_public_resolution", public_resolution)
+    monkeypatch.setattr(page_transport, "_assert_public_resolution", public_resolution)
 
     def handler(_request):
         return httpx.Response(
@@ -96,17 +98,16 @@ def test_fetch_revalidates_redirect_target_and_does_not_follow_it():
         return httpx.Response(302, headers={"location": "https://127.0.0.1/private"})
 
     async def public_resolution(_host):
-        return None
+        return ("93.184.216.34",)
 
     tools = web.build_web_research_tools(client_factory=_client_factory(handler))
-    tools._assert_public_resolution = public_resolution  # not used; module resolver is below
-    old = web._assert_public_resolution
-    web._assert_public_resolution = public_resolution
+    old = page_transport._assert_public_resolution
+    page_transport._assert_public_resolution = public_resolution
     try:
         with pytest.raises(ValueError, match="不允许访问"):
             asyncio.run(tools.fetch("https://example.org/start"))
     finally:
-        web._assert_public_resolution = old
+        page_transport._assert_public_resolution = old
     assert len(calls) == 1
 
 
@@ -165,3 +166,56 @@ def test_get_limited_drops_entity_headers_of_the_decoded_body():
     # 要钉住的是"不再声明 gzip/br"这一条。
     assert response.headers.get("content-length") == "3"
     assert response.text == "abc"
+
+
+def test_fetch_decodes_gbk_page_declared_only_in_meta(monkeypatch):
+    async def public_resolution(_host):
+        return ("93.184.216.34",)
+
+    monkeypatch.setattr(page_transport, "_assert_public_resolution", public_resolution)
+    body = ('<html><head><meta charset="gb2312"><title>秦腔演出</title></head>'
+            '<body><p>陕西省戏曲研究院 029-12345678</p></body></html>').encode("gbk")
+
+    def handler(_request):
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=body)
+
+    tools = web.build_web_research_tools(client_factory=_client_factory(handler))
+    result = asyncio.run(tools.fetch("https://example.org/gbk"))
+    assert "陕西省戏曲研究院" in result["text"]
+    assert "029-12345678" in result["text"]
+    assert result["charset"] == "gb18030"
+    assert result["title"] == "秦腔演出"
+    assert result["content_sha256"] and result["bytes"] == len(body)
+
+
+def test_fetch_page_declaring_gbk_but_encoded_utf8_is_not_mojibake(monkeypatch):
+    async def public_resolution(_host):
+        return ("93.184.216.34",)
+
+    monkeypatch.setattr(page_transport, "_assert_public_resolution", public_resolution)
+
+    def handler(_request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=gbk"},
+                              content="<html><body><p>易俗社剧场</p></body></html>".encode("utf-8"))
+
+    tools = web.build_web_research_tools(client_factory=_client_factory(handler))
+    result = asyncio.run(tools.fetch("https://example.org/utf8"))
+    assert result["text"] == "易俗社剧场"
+    assert result["charset"] == "utf-8"
+
+
+def test_fetch_separates_inline_latin_text_and_keeps_footer_contacts(monkeypatch):
+    async def public_resolution(_host):
+        return ("93.184.216.34",)
+
+    monkeypatch.setattr(page_transport, "_assert_public_resolution", public_resolution)
+
+    def handler(_request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
+            text="<html><main><p>Shanxi<b>Opera</b>Show</p></main>"
+                 "<footer>咨询电话 029-87654321</footer></html>")
+
+    tools = web.build_web_research_tools(client_factory=_client_factory(handler))
+    result = asyncio.run(tools.fetch("https://example.org/contact"))
+    assert "Shanxi Opera Show" in result["text"]
+    assert "咨询电话 029-87654321" in result["text"]

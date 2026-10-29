@@ -75,7 +75,6 @@ from .schemas import (
     PlanningNarrationResponse,
     PlanningNarrationStopNoteResponse,
     PlanningReadinessResponse,
-    PlanningReportSaveRequest,
 )
 from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 
@@ -84,6 +83,74 @@ from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransi
 planning_router = APIRouter(
     prefix="/api/v1", responses=OPENAPI_ERROR_RESPONSES,
 )
+
+
+@planning_router.get("/threads/{thread_id}/working-plan")
+async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
+                           deps: CanonicalDeps = Depends(_deps)):
+    from Agent.domain.itinerary.working_plan import working_snapshot, working_view
+
+    validate_id("thread_id", thread_id)
+    _require_thread_owner(deps, thread_id, actor)
+    planning = _planning_repo(deps)
+    if planning.get_by_thread(thread_id, actor) is None:
+        return None
+    snapshot = working_snapshot(planning, _plan_repo(deps), thread_id, actor)
+    from Agent.orchestration.place_scope import working_place_scope
+    scope = working_place_scope(
+        getattr(deps, "research_store", None),
+        thread_id=thread_id, actor_user_id=actor, plan=snapshot[3])
+    return working_view(*snapshot, place_scope=scope)
+
+
+def _report_service(deps):
+    if deps.report_service is None:
+        raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
+                                             message="报告交付能力未装配", retryable=True)
+    return deps.report_service
+
+
+@planning_router.get("/threads/{thread_id}/report-operations/latest")
+async def latest_report_operation(thread_id: str, actor: str = Depends(require_actor),
+                                  deps: CanonicalDeps = Depends(_deps)):
+    validate_id("thread_id", thread_id)
+    _require_thread_owner(deps, thread_id, actor)
+    service = _report_service(deps)
+    operation = service.operations.latest_for_thread(thread_id, actor)
+    if operation is None:
+        return None
+    result = service.result(operation)
+    if operation["run_id"]:
+        run = await deps.harness.get_run(operation["run_id"])
+        result["run"] = {"run_id": run.run_id, "status": run.status.value}
+    if operation["status"] != "saved":
+        # C71 §7：更新失败/未完成时，最新**成功**报告的入口仍可恢复——
+        # 前端不猜测、不翻历史列表，服务端单点给出 last_saved 摘要。
+        plan = deps.plan_repo.get_plan(operation["plan_id"], actor)
+        if plan is not None and plan.latest_report_id:
+            artifact = deps.artifact_service.get(plan.latest_report_id, actor)
+            if artifact is not None:
+                metadata = artifact.metadata or {}
+                from Agent.orchestration.report_delivery import public_review
+
+                result["last_saved"] = {
+                    "artifact_id": artifact.artifact_id,
+                    "report_version": metadata.get("report_version"),
+                    "assessment": metadata.get("assessment"),
+                    "content_url": f"/api/v1/artifacts/{artifact.artifact_id}/content",
+                    "review": public_review(metadata),
+                }
+    return result
+
+
+@planning_router.get("/report-operations/{operation_id}")
+async def get_report_operation(operation_id: str, actor: str = Depends(require_actor),
+                               deps: CanonicalDeps = Depends(_deps)):
+    validate_id("report_operation_id", operation_id)
+    service = _report_service(deps)
+    operation = service.operations.get(operation_id, actor)
+    _require_thread_owner(deps, operation["thread_id"], actor)
+    return service.result(operation)
 
 
 def _planning_repo(deps: CanonicalDeps):
@@ -619,47 +686,6 @@ def _record_candidate_audit(
         ))
     except Exception:  # noqa: BLE001 — 审计失败不破坏已成功的裁决响应
         pass
-
-
-@planning_router.get("/planning/drafts/{draft_id}/candidate/report-preview")
-async def preview_planning_report(draft_id: str, expected_version: int = Query(ge=1),
-                                  revision_id: str = Query(), actor: str = Depends(require_actor),
-                                  deps: CanonicalDeps = Depends(_deps)):
-    from Agent.domain.plan_artifacts.report_workflow import require_report_snapshot
-    from Agent.domain.itinerary.travel_planning import ItineraryRevision
-    from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
-    validate_id("draft_id", draft_id)
-    validate_id("revision_id", revision_id)
-    draft = _planning_repo(deps).get(draft_id, actor)
-    _, revision = _locate_candidate_for_read(deps, draft, actor)
-    itinerary = require_report_snapshot(draft, revision, expected_version=expected_version,
-                                        expected_revision_id=revision_id)
-    renderer = deps.report_renderer or HtmlReportRenderer()
-    render_preview = getattr(renderer, "render_preview", None)
-    if not callable(render_preview):
-        raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-            message="攻略预览能力未装配", retryable=True)
-    rendered = render_preview(ItineraryRevision(revision_id=revision.revision_id,
-        itinerary_id=itinerary.itinerary_id, itinerary=itinerary,
-        status=revision.status, created_at=revision.created_at))
-    return Response(content=rendered.content, media_type="text/html", headers={
-        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": _report_csp(),
-        "Content-Disposition": "inline", "Cache-Control": "private, no-store"})
-
-
-@planning_router.post("/planning/drafts/{draft_id}/report/save",
-                      response_model=PlanningCandidateActionResponse)
-async def save_planning_report(draft_id: str, body: PlanningReportSaveRequest,
-                               actor: str = Depends(require_actor),
-                               deps: CanonicalDeps = Depends(_deps)):
-    validate_id("draft_id", draft_id)
-    revision = _candidate_transitions(deps).save_report(draft_id=draft_id, actor_user_id=actor,
-        expected_version=body.expected_version, expected_revision_id=body.revision_id,
-        acknowledge_open_items=body.acknowledge_open_items)
-    response = _candidate_action_response(deps, draft_id, actor, revision, include_artifact=True)
-    # 最终保存仍是既有 finalize 审计语义，不创造第二个裁决状态 owner。
-    _record_candidate_audit(deps, "finalize", response, actor, revision)
-    return response
 
 
 @planning_router.post("/planning/drafts/{draft_id}/candidate/discard",

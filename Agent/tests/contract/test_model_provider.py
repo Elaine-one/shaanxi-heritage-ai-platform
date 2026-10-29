@@ -1240,6 +1240,42 @@ class TestStreamingSinkForwarding:
         assert seen == ["成功"]
         assert scripted.stream_calls == 2
 
+    async def test_retry_allowed_when_deltas_parsed_but_never_projected(self):
+        # 报告任务形态：stream_sink=None——解析到的 delta 从未投影给用户，
+        # 不构成外部可见副作用；一次瞬时失败后仍应重试（此前被误判为
+        # "已输出"而直接失去重试）。
+        class ScriptedStreamProvider:
+            def __init__(self):
+                self.stream_calls = 0
+
+            async def complete(self, request):
+                raise NotImplementedError
+
+            async def stream(self, request):
+                self.stream_calls += 1
+                if self.stream_calls == 1:
+                    yield ModelStreamTextDelta(text="只解析")
+                    yield ModelStreamTextDelta(text="未投影")
+                    raise ModelProviderFailureError(
+                        ModelProviderFailureKind.UNAVAILABLE)
+                yield ModelStreamTextDelta(text="重试成功")
+                yield ModelStreamDone(finish_reason="stop")
+
+            async def aclose(self):
+                pass
+
+        scripted = ScriptedStreamProvider()
+        model = ProviderRuntimeModel(
+            scripted, use_streaming=True,
+            max_retries=2, retry_backoff_seconds=0.01,
+        )
+        response = await model.step(ModelRequest(
+            thread_id=new_thread_id(), run_id=new_run_id(),
+            user_input="hi", stream_sink=None,
+        ))
+        assert response.content == "重试成功"
+        assert scripted.stream_calls == 2
+
 
 class TestProductionFactoryStreamingEnv:
     """流式开关 env 键（B07-C16 D-1）：缺省开启；非法值 fail-closed。"""

@@ -6,6 +6,9 @@
 projection、清理 checkpoint 与 pending interaction，并重新评估/失效化不再
 拥有任何有效 provenance 的记忆事实。
 
+生产协调器见 ``Agent.runtime.thread_deletion``（D-37）；本模块保留 B02
+语义边界与内存测试替身，不承担生产持久化清理。
+
 B02 只落地删除语义的**边界与测试接口**：定义删除步骤枚举、计划模型与
 协调协议；内存实现验证"删除涉及多个 owner（metadata/Transcript/Recovery）"
 而非仅清 cache。跨系统清理的完整落地（含 L2/L3/向量索引/归档的真实清理与

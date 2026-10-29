@@ -196,8 +196,9 @@ class TestBuildContextRequest:
         ]
         assert request.recent_window_refs[0].thread_id == tid_a
         assert request.budget == AssemblyBudget(
-            total_tokens=limits.model_token_budget, per_source_tokens={}
+            total_tokens=32768, per_source_tokens={}
         )
+        assert request.budget.total_tokens != limits.model_token_budget
         # 引用不承载正文（正文无损保留在 Transcript owner）。
         for ref in request.recent_window_refs:
             assert "A-历史正文" not in repr(ref)
@@ -620,8 +621,12 @@ class TestAssemblyFailClosed:
         assert snapshot.status is RunStatus.FAILED
         assert snapshot.error_code is ErrorCode.VALIDATION_ERROR
         assert "组装失败" in snapshot.error_message
-        # 无部分写入：Transcript 只有 user 消息（无 assistant 内容）。
-        assert [m.role for m in tr.list_messages(tid)] == [MessageRole.USER]
+        # 无部分写入：没有 assistant 正文；失败通知是 system 事实行，
+        # 刷新后仍能看到本轮未完成（P0 失败痕迹）。
+        messages = tr.list_messages(tid)
+        assert [m.role for m in messages] == [MessageRole.USER, MessageRole.SYSTEM]
+        assert messages[-1].provenance["kind"] == "run_failure"
+        assert not any(m.role is MessageRole.ASSISTANT for m in messages)
 
     async def test_assembler_exception_fails_run(self):
         harness, trepo, tr, rs, _ = _wired_harness(
@@ -723,7 +728,10 @@ class TestRunLevelWindowResolution:
         assert snapshot.error_code is ErrorCode.VALIDATION_ERROR
         assert "组装失败" in snapshot.error_message
         assert captured == []
-        assert [m.role for m in tr.list_messages(tid)] == [MessageRole.USER]
+        messages = tr.list_messages(tid)
+        assert [m.role for m in messages] == [MessageRole.USER, MessageRole.SYSTEM]
+        assert messages[-1].provenance["kind"] == "run_failure"
+        assert not any(m.role is MessageRole.ASSISTANT for m in messages)
 
     async def test_resume_model_receives_history_context(self):
         """resume 路径同样经 resolver 获得同 Thread 授权历史正文。"""

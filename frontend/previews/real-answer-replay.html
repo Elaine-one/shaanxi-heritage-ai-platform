@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>真机回答重放（P4 管线，不调用模型）</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261019-p14">
+<link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p14">
+<style>
+    html, body.workbench-body { height: auto; min-height: 0; overflow: visible; }
+    .stage { max-width: 900px; margin: 0 auto; padding: 26px 40px 80px; }
+    .stage .transcript { display: flex; flex-direction: column; gap: 20px; }
+    .note { margin: 8px 0 18px; padding: 9px 12px; border-left: 3px solid #d4b96a; border-radius: 4px;
+            background: #fff9ea; color: #765a2e; font-size: 12.5px; }
+</style>
+</head>
+<body class="workbench-body">
+<div class="stage">
+<p class="note">真机回答重放（静态，零模型调用）：① 上面那条真实回答的数据库原文，经**已部署的新渲染管线**重排——注意 "。##" 粘连被修复为大标题、**（1736—1795）** 修复为粗体、正文层级/留白为新标尺；② 同一问题按新技能指引输出时的形态（含时间线/对比卡/步骤受控块）。</p>
+<div class="transcript">
+
+    <article class="message is-user">
+        <span class="message-avatar is-user" aria-hidden="true"></span>
+        <div class="message-body">
+            <div class="message-content">介绍一下陕西皮影戏的历史与艺术特色。</div>
+            <time class="message-meta">你 · 10/15 23:21</time>
+        </div>
+    </article>
+
+    <article class="message is-assistant">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <details class="thinking-row is-settled">
+                <summary>
+                    <i class="process-icon fa-solid fa-brain" aria-hidden="true"></i>
+                    <span class="process-label">思考</span>
+                    <span class="process-dot" aria-hidden="true"></span>
+                    <span class="process-preview">38 秒 · 核查皮影戏源流记载，核对碗碗腔与皮影的关系</span>
+                    <i class="process-chevron fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="thinking-text">核查皮影戏源流记载，核对碗碗腔与皮影的关系……（思考全文重放省略）</div>
+            </details>
+            <div class="message-content" id="replay-old"></div>
+            <div class="sources-box" id="replay-chips"></div>
+            <time class="message-meta">非遗助手 · 10/15 23:22</time>
+        </div>
+    </article>
+
+    <article class="message is-assistant">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <div class="message-content" id="replay-new"></div>
+        </div>
+    </article>
+
+</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+<script src="../js/core/sanitizer.js"></script>
+<script src="../lib/assistant-markdown.js?v=20261019-p14"></script>
+<script>
+(function () {
+    // ── ① 真机回答原文（transcript_messages seq=2 全文 1532 字，逐字取自数据库）──
+    const oldAnswer = [
+        '我先读取非遗知识问答的规范，并核查知识库里的皮影资料。知识图谱接口刚才超时了，我重试一次。## 陕西皮影戏：历史与艺术特色',
+        '',
+        '**定位**：国家级非遗（2006年第一批，传统戏剧类），以渭南华州（原华县）为核心传承地；2011年作为"中国皮影戏"的组成部分列入联合国教科文组织人类非物质文化遗产代表作名录。据《陕西皮影戏》项目资料整理。',
+        '',
+        '### 一、历史脉络',
+        '',
+        '- **宋代已有文献记载**，陕西是中国皮影戏最重要的发源地之一。',
+        '- **清乾隆年间（1736—1795）**分化为两大流派：**东路**（华县、华阴）以碗碗腔为主、雕刻精细；**西路**（宝鸡、凤翔）以弦板腔为主、造型粗犷。这一"东路／西路"格局是理解陕西皮影的关键线索。',
+        '- **民国时期**华县有皮影班社30余个，是演出最盛的阶段之一。',
+        '- **当代**：2006年入选第一批国家级非遗；2011年进入联合国人类非遗代表作名录；近年开发皮影动漫、非遗进校园、与国际品牌联名等新路径。华县现存清代皮影模板800余件，最早为康熙年间《麒麟送子》。',
+        '',
+        '### 二、艺术特色：一句话概括是"推皮走刀、碗腔托影"',
+        '',
+        '1. **牛皮为材**——精选秦川黄牛皮，经刮皮、磨薄、雕刻、敷色、熨烫、装订等24道手工工序做成半透明皮料，柔韧耐用，可存数百年。',
+        '2. **推皮走刀**——刻的时候刀不动、皮动，左手推皮、右手持刀，全凭手感控制，纹样细密如丝。这是陕西皮影最具辨识度的雕刻技法。',
+        '3. **碗腔伴唱**——东路用碗碗腔，以铜碗（"碗碗"）击节，唱腔婉转悠扬，被称"中国皮影戏最美的声腔"。',
+        '4. **11处关节**——影人身高约33厘米，全身11处活动关节，能完成翻跟斗、骑马、舞剑等动作。',
+        '5. **五根竹签**——整台影人只用5根签子操控，是皮影操控中最精简高效的方式。',
+        '6. **七人班底**——前首、签手、上档、下档、后槽各司其职，传统剧目有《卖杂货》《金碗钗》《周仁回府》等。',
+        '',
+        '### 三、渭南境内的三条皮影／影戏支脉',
+        '',
+        '| 项目 | 级别 | 核心特征 | 声腔与风格 |',
+        '|---|---|---|---|',
+        '| 陕西皮影戏（华州/华县，东路） | 国家级（2006）+ 人类非遗（2011） | 影人约33厘米、11处关节；"推皮走刀" | 碗碗腔，典雅婉转；技艺体系最完整 |',
+        '| 渭南皮影（临渭区一带） | 省级（2013年第四批） | 影人约28厘米、14处关节，小巧灵活；现存民国头茬2000余件 | 渭南地方小调、迷糊腔，轻松活泼，民间生活小戏为主；3—5人即可撑一台 |',
+        '| 华阴老腔 | 国家级（2006） | 形式上同样是皮影戏：签手、副签手、前首、后台、板胡五人一台 | 刚直高亢、融入渭水船工号子，"一人唱、众人帮合"，被称"黄土地上的摇滚" |',
+        '',
+        '两支皮影的关系是同源异流：渭南皮影清道光年间从华县皮影分流而成，1957年赴欧洲巡演，是陕西皮影最早走出国门的记录之一。',
+        '',
+        '### 四、传承现状（值得知道的一面）',
+        '',
+        '华县皮影存续状况严峻：演出市场萎缩、班社锐减、老一辈艺人相继离世。国家级代表性传承人潘京乐被誉为"中国皮影第一签"（碗碗腔演唱与签手技艺集大成者），汪天稳是"推皮走刀"雕刻技艺的传承人，另有魏金全等省级传承人。相比之下，渭南皮影更濒危，班社极少，尚无国家级或省级代表性传承人公布。',
+        '',
+        '小提示：这次知识图谱的关系脉络查询没返回结果，朝代脉络部分以项目资料为准；如果你想知道某个具体朝代或某位传承人的更多细节，我可以再查。',
+        '',
+        '要不要我帮你把这条线索落到行程上？比如以渭南为中心安排"看一场皮影、见一次刻皮影"的2—3天路线——你告诉我出发地和天数就行。',
+    ].join('\n');
+    window.AssistantMarkdown.paint(document.getElementById('replay-old'), oldAnswer, { final: true });
+
+    // 来源 chips（真机 sources 事件：同名条目去重后两条）
+    const chipsBox = document.getElementById('replay-chips');
+    [['陕西皮影戏'], ['陕西皮影戏'], ['渭南皮影']].forEach(function (src) {
+        const chip = document.createElement('span');
+        chip.className = 'source-chip';
+        const icon = document.createElement('i');
+        icon.className = 'fa-solid fa-book';
+        icon.setAttribute('aria-hidden', 'true');
+        chip.append(icon, document.createTextNode(src[0]));
+        chipsBox.append(chip);
+    });
+    // 与产品 renderSourceChips 同口径去重演示：移除第二条同名
+    const seen = new Set();
+    Array.from(chipsBox.children).forEach(function (chip) {
+        const label = chip.textContent;
+        if (seen.has(label)) chip.remove(); else seen.add(label);
+    });
+
+    // ── ② 同一问题按新技能指引输出时的形态（受控块） ──
+    const F = '```';
+    const newStyle = [
+        '## 陕西皮影戏的历史与艺术特色',
+        '',
+        '以渭南华州为核心传承地，一条从宋代源流到当代传承的完整线索。',
+        '',
+        '### 一、历史脉络',
+        '',
+        F + 'timeline',
+        '宋代 | 已有文献记载 | 陕西是中国皮影戏最重要的发源地之一',
+        '清乾隆（1736—1795） | 分化为东、西两大流派 | 东路以碗碗腔为主、雕刻精细；西路以弦板腔为主、造型粗犷',
+        '民国 | 华县皮影班社30余个 | 演出最盛的阶段之一；现存清代皮影模板800余件',
+        '当代 | 进入国家级与人类非遗名录 | 2006年入选第一批国家级非遗，2011年列入人类非遗代表作名录',
+        F,
+        '',
+        '### 二、东西两路怎么选',
+        '',
+        F + 'compare',
+        '东路 · 华县／华阴',
+        '声腔 | 碗碗腔，典雅婉转',
+        '做工 | 雕刻精细、技艺体系最完整',
+        '---',
+        '西路 · 宝鸡／凤翔',
+        '声腔 | 弦板腔，高亢粗犷',
+        '做工 | 造型粗犷质朴、影人略大',
+        F,
+        '',
+        '### 三、看一场皮影，重点体会什么',
+        '',
+        F + 'steps',
+        '推皮走刀 | 刻的时候刀不动、皮动，全凭手感控制——最具辨识度的技法',
+        '碗腔伴唱 | 东路碗碗腔以铜碗击节，被称"中国皮影戏最美的声腔"',
+        '五签操控 | 整台影人只用5根签子，前首、签手、上档、下档、后槽各司其职',
+        F,
+        '',
+        '据《陕西皮影戏》项目资料整理；想看某位传承人的细节可以继续问我。',
+    ].join('\n');
+    window.AssistantMarkdown.paint(document.getElementById('replay-new'), newStyle, { final: true });
+})();
+</script>
+</body>
+</html>

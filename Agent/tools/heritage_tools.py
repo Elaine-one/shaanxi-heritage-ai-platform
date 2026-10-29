@@ -153,6 +153,21 @@ def _profile_item(profile: HeritageProjectProfile) -> dict[str, Any]:
     return item
 
 
+def _profile_item_full(profile: HeritageProjectProfile) -> dict[str, Any]:
+    """研究 owner 的原样全文；只进入持久化记录，不进模型即时结果。"""
+    item: dict[str, Any] = {
+        "heritage_id": profile.heritage_id,
+        "name": profile.name,
+        "category": profile.category,
+        "level": profile.level,
+        "batch": profile.batch,
+        "region": profile.region,
+    }
+    for field in _PROFILE_TEXT_FIELDS:
+        item[field] = getattr(profile, field)
+    return item
+
+
 def _location_item(location: HeritageProjectLocation) -> dict[str, Any]:
     return {
         "heritage_id": location.heritage_id,
@@ -318,16 +333,20 @@ def build_query_heritage_tool(
             spec_kwargs["limit"] = min(resolved_limit + 1, TOOL_ITEM_LIMIT + 1)
 
         profiles = await reader.query_profiles(HeritageQuerySpec(**spec_kwargs))
-        items = [_profile_item(p) for p in profiles]
         if seed is not None:
-            items = [i for i in items if i["heritage_id"] != seed.heritage_id]
-        items = items[:resolved_limit]
+            profiles = [p for p in profiles if p.heritage_id != seed.heritage_id]
+        profiles = profiles[:resolved_limit]
+        items = [_profile_item(p) for p in profiles]
+        full_items = [_profile_item_full(p) for p in profiles]
 
         result: dict[str, Any] = {
             "ok": True,
             "count": len(items),
             "items": items,
             "text_limit_per_field": TOOL_TEXT_CHAR_LIMIT,
+            # 完整原文交给 capture wrapper 持久化；模型即时结果只看到
+            # 有界字段，引用时仍可用 read_thread_research(view="text") 回读。
+            "_full_result": {"ok": True, "count": len(full_items), "items": full_items},
         }
         if seed is not None:
             result["seed"] = {

@@ -54,6 +54,35 @@ def _estimate_tokens(text: str) -> int:
     return chinese + max(1, (len(text) - chinese) // 4)
 
 
+def _transcript_window(messages, token_limit):
+    """按完整消息预算，不以旧回答的前缀覆盖最近用户纠正（D-24）。"""
+    lines = [f"{m.role} (seq={m.sequence}, id={m.message_id}): {m.content}" for m in messages]
+    text = "\n".join(lines)
+    if _estimate_tokens(text) <= token_limit:
+        return text, {"message_refs": [m.message_id for m in messages]}
+    marker = "〔部分历史消息已省略，不代表用户取消这些要求〕"
+    if _estimate_tokens(marker) > token_limit:
+        marker = "已省略"
+    while _estimate_tokens(marker) > token_limit:
+        marker = marker[:-1]
+    latest_user = next((i for i in range(len(messages) - 1, -1, -1)
+                        if messages[i].role == "user"), None)
+    priority = ([latest_user] if latest_user is not None else [])
+    priority.extend(i for i in range(len(messages) - 1, -1, -1) if i != latest_user)
+    chosen = set()
+    for index in priority:
+        candidate = chosen | {index}
+        rendered = "\n".join([marker, *(lines[i] for i in sorted(candidate))])
+        if _estimate_tokens(rendered) <= token_limit:
+            chosen.add(index)
+    text = "\n".join([marker, *(lines[i] for i in sorted(chosen))])
+    return text, {
+        "message_refs": [m.message_id for i, m in enumerate(messages) if i in chosen],
+        "requested_message_refs": [m.message_id for m in messages],
+        "omitted_message_refs": [m.message_id for i, m in enumerate(messages) if i not in chosen],
+    }
+
+
 class PriorityContextAssembler:
     """按确定性优先级与预算组装上下文的实现（内存、可测试）。
 
@@ -155,13 +184,10 @@ class PriorityContextAssembler:
                     raise TranscriptResolutionError(
                         "transcript 窗口解析结果与引用不一致，已拒绝"
                     )
-            lines = [
-                f"{m.role} (seq={m.sequence}, id={m.message_id}): {m.content}"
-                for m in resolved
-            ]
+            cap = request.budget.per_source_tokens.get(source, request.budget.default_per_source)
+            text, provenance = _transcript_window(resolved, cap)
             return {"source": source.value,
-                    "text": "\n".join(lines),
-                    "provenance": {"message_refs": message_refs}}
+                    "text": text, "provenance": provenance}
         return {"source": source.value, "text": "", "provenance": {}}
 
     def assemble(self, request: ContextRequest) -> ContextOutput:
@@ -176,6 +202,8 @@ class PriorityContextAssembler:
                 dropped.append(source.value)
                 continue
             section = self._render_section(source, request)
+            if section.get("provenance", {}).get("omitted_message_refs"):
+                trimmed.append(source.value)
             text = section.get("text") or ""
             if not text:
                 continue  # 无内容来源跳过，不计裁剪

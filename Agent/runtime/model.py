@@ -10,7 +10,7 @@ Model Contract 收窄（D-15 不引入 DeerFlow 依赖）。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Protocol, runtime_checkable
+from typing import Any, Callable, Literal, Mapping, Protocol, runtime_checkable
 
 from Agent.core.contracts.immutable import freeze_immutable_value
 
@@ -76,6 +76,8 @@ class ModelRequest:
     # None=未接线（不过滤，兼容既有直接构造）；接线后由 Harness 从
     # ToolCatalog 解析传入，调度前不在集合内的调用不会到达 ToolExecutor。
     allowed_tools: tuple[str, ...] | None = None
+    # 当前 Run 已成功发现的工具；只控制 schema 披露，不扩大 allowed_tools 权限。
+    discovered_tool_names: tuple[str, ...] = ()
     # 流式文本增量上抛（B07-C16）：loop 注入的 per-call sink（闭包绑定
     # 当前 run_id/thread_id），支持流式的模型在聚合期间逐段调用之；
     # 缺省 None=不观察（非流式模型忽略该字段）。事件 event_id 仍由
@@ -87,6 +89,29 @@ class ModelRequest:
     # event_id 仍由 RuntimeEvent owner 分配——sink 不构成第二事件通道。
     thinking_sink: Callable[[str], None] | None = None
     actor_user_id: str | None = None  # 服务端执行身份；不构成模型可写参数
+    budget: Any | None = None  # ModelBudget; trusted per-call reservation and receipt sink
+    # 独立有界调用仅使用调用方已固定的输入，不再次装配主对话规划状态。
+    # 由运行时设置；同一模型、身份、预算与取消边界保持不变。
+    context_mode: Literal["conversation", "isolated"] = "conversation"
+    # Auxiliary context calls share the parent ledger, cancellation and deadline.
+    # These trusted execution objects never enter the provider payload/checkpoint.
+    auxiliary_usage: Any | None = None
+    remaining_model_steps: int | None = None
+    is_cancelled: Callable[[], bool] | None = None
+    context_event_sink: Callable[[dict[str, Any]], None] | None = None
+    # Per-step copy, persisted by the loop only after the node completes.
+    # Prevents repeatedly paying for the same failed summary range across resume.
+    context_checkpoint: dict[str, Any] | None = None
+    raw_history_length: int | None = None  # excludes ephemeral per-step control notes
+    context_prepared: bool = False  # context_step committed before this main call
+
+
+@dataclass(frozen=True)
+class ModelInputFootprint:
+    """Provider's full serialized input estimate; independent of cumulative spend."""
+    input_tokens: int
+    window_tokens: int | None
+    output_tokens: int
 
 
 @dataclass(frozen=True)
@@ -110,6 +135,13 @@ class ModelResponse:
     # loop 不再投影整块 content_delta（防重复事件）；聚合结果仍是唯一
     # 落库正文来源（Transcript 唯一正文真相不变）。
     streamed: bool = False
+    # 供应方协议续传状态；不属于用户正文或业务工具参数。
+    continuation: Mapping[str, Any] | None = field(default=None, repr=False)
+    finish_reason: str | None = None
+
+    def __post_init__(self):
+        if self.continuation is not None:
+            object.__setattr__(self, "continuation", freeze_immutable_value(dict(self.continuation)))
 
 
 @runtime_checkable

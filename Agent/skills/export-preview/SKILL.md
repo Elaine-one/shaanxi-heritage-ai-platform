@@ -1,44 +1,25 @@
 ---
 name: export-preview
-description: 把当前行程制作成可预览攻略，并在用户确认后保存。报告正文的撰写规格见 references/report-writing-spec.md，需要时再读。
+description: 将当前统一行程生成攻略并自动保存版本；主循环完成研究和表达，依据真实保存结果交付。
 allowed-tools:
+  - begin_report_task
   - prepare_travel_report
   - read_working_draft
-  - refresh_working_itinerary
+  - edit_working_draft
 metadata:
-  version: 3.0.0
+  version: 4.2.0
 ---
 
-# 攻略制作与保存
+# 攻略生成与更新
 
-## 何时使用
+用户要求攻略、报告或行程单时使用。查看已有报告只读取入口，不触发生成。
 
-用户要一份能拿出门的攻略、行程单或报告。**制作攻略是报告动作，与保存分离**。
+1. 读取当前需求版本和工作版本。**先确认工作稿至少有一个行程日与活动**；没有活动时先用 `edit_working_draft` 形成工作稿，再调用 `begin_report_task`：声明 draft（意向建议）或 executable（要落实核心安排），核心要求必须来自当前用户目标与需求快照，不能因为查不到而降低用途或删掉用户要求；没有额外核心要求时显式传 `core_requirements=[]`。UI 卡片可能已预建操作但目标尚未形成，第一次声明会一次性形成并冻结目标。报告只渲染工作稿，不在报告任务里排行程。
+2. 只补查影响本次交付的缺口。先用 `read_thread_research` 按记录、关键词、地点与目标日期复用本会话资料；天气过期、目的地/日期变化、路线两端/方式变化时才刷新对应事实。`search_tools` 只发现能力，返回 schema 不等于已查到事实。联网搜索只提供线索，具体日期/场次须 `fetch_webpage` 读取原文；政府首页和 POI 不证明演出存在。已有资料足以提出意向安排时进入编辑，未知保留为具体缺口；用途要求落实的核心条件仍须证据支持或向用户说明取舍，不用扩大查询掩盖缺口。
+3. 用 `edit_working_draft` 形成统一活动。交通、体验、餐饮、住宿、休息共用 days/items；全部日期、时刻和地点变化写入活动。不得另外生成一套文字时间表。手选项目不能静默删除，默认值与建议不能说成用户决定。查询得到的非遗项目不能只写 `heritage_id`：把该次 `query_heritage` 返回的 `research_record_status.record_id` 填进同一活动的 `observation_ids`；手选/收藏项目可直接写入。工具拒绝时会给出活动位置、缺失字段和本会话可用记录 ID，按返回补齐后重试，不要引用其他项目/会话/用户的记录。
+4. 行程或需求有变化时，再调用 `begin_report_task`，传最新 expected_revision_id / expected_draft_version、原 operation_id 作为 supersedes_operation_id。若 TaskContract 已给出 operation_id/goal.purpose，必须使用同一 purpose；直接复用冻结的 purpose/core_requirements，不重新措辞。rebase 只绑定新来源，不能重置 Run 预算或审阅修正次数。版本冲突时读最新状态再绑定；字段拒绝按返回位置修正。
+5. 首次提交表达前用 `load_skill(name="export-preview", resource="references/report-writing-spec.md")` 读取[撰写规格](references/report-writing-spec.md)，再提交 `prepare_travel_report(operation_id, notes)`。HTML 由模板渲染，notes 只解释现有事实；具体钟点由活动字段承载，insight/tips 不另写时间表。requirement_bindings 按冻结目标 core_index 对应实际 activity_id，core_evidence 引用本会话真实原文记录和逐字支持片段。没有证据就不伪造。
+6. 审阅拒绝时，核对当前任务的 `repair_feedback`，按[撰写规格中的审阅纠错](references/report-writing-spec.md#审阅纠错)修正具体问题。剩余次数和诊断从报告操作恢复，不靠记忆重猜；诊断是校验线索，用户目标仍以冻结目标和原消息为准。
+7. 以返回的 saved / assessment / content_url 为准。成功自动保存新版本；partial 明确“已保存，核心安排待核实”，needs_decision 指出具体取舍。失败保留旧报告，不能宣称已生成、要求另点保存或把反复输入“继续”当正常流程。
 
-## 流程
-
-1. **确认版本**。用 `read_working_draft` 确认当前工作稿；条件刚变过（用户改过天数、
-   换过项目）时先调 `refresh_working_itinerary` 重算，避免把旧版本的行程写进报告。
-2. **制作**。用户明确要求生成/预览攻略时，**直接调用 `prepare_travel_report`**。
-   不得因为演出场次、开放时间等部分信息未核实就跳过制作——未核实项由报告的
-   "补充建议/待确认事项"承载，缺失信息不是不生成的理由。只有工作稿本身不足以
-   确定行程（无法排程）时，才停下来与用户讨论。调用后若工具明确返回
-   "需要补充信息"，再把缺项如实告诉用户，并给出"先按未核实标注生成"的选项。
-   它会补查需要的事实并组织表达，但**不重新排程、不暗改已讨论的地点、日期与交通**。
-3. **预览**。制作结果是**只读预览，仍处于未保存状态**；提示用户查看，不要在预览后
-   宣称"已保存"。
-4. **保存由用户发起**。最终保存是用户的显式动作，不要代替用户点击，也不要因为
-   用户看过预览就说已经保存。
-
-## 报告正文怎么写
-
-报告正文由撰写模型产出，规格单独成文：**需要时读 `references/report-writing-spec.md`**
-（事实与建议的边界、每日导读取舍、天气怎么用、不能编造什么）。对话里不需要复述
-那份规格——照着执行即可。
-
-## 边界
-
-- 面向用户的正文只写结论与状态（如"攻略预览已生成，尚未保存"），**不叙述内部
-  步骤**（"我先读取技能说明""资料已补齐"这类过程话不进正文；要留痕放进思考）。
-  每次产出都明确标注"未保存 / 已保存"两种状态之一，并给出下一步可选动作。
-- 不伪造保存结果；工具缺席时如实说明，不虚构调用。
+同一次请求的重试返回原操作；用户明确要求新的更新才创建新的请求。正文只向用户说明成果、重要缺口和可选动作，不展示工具名、技能、版本 UUID 或内部执行过程。

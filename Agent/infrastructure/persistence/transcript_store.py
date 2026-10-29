@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from typing import Sequence
 
+from Agent.core.contracts import ErrorCode
+from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.protocols import unfreeze_json
 from Agent.threads.models import ThreadTranscript, TranscriptMessage
 from Agent.threads.repository import TranscriptRepository
@@ -66,6 +68,15 @@ class MySqlTranscriptStore(TranscriptRepository):
                expected_sequence: int | None = None) -> TranscriptMessage:
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                # 删除栅栏与 sequence 分配共用同一 Thread 行锁：删除提交后
+                # 的迟到写入不得把对话写回。
+                cur.execute(
+                    "SELECT status FROM threads WHERE thread_id=%s FOR UPDATE",
+                    (message.thread_id,))
+                thread = cur.fetchone()
+                if thread is not None and thread[0] == "deleted":
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
                 # 串行化同 Thread 的 sequence 分配窗口
                 cur.execute(
                     "SELECT sequence FROM transcript_messages "
@@ -117,6 +128,17 @@ class MySqlTranscriptStore(TranscriptRepository):
         transcript = self.get_thread(thread_id)
         return list(transcript.get_all()) if transcript else []
 
+    def read_page(self, thread_id, *, start_sequence, limit):
+        if start_sequence < 1 or not 1 <= limit <= 101:
+            raise ValueError("原文分页范围不合法")
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {_COLUMNS} FROM transcript_messages "
+                    "WHERE thread_id=%s AND sequence >= %s ORDER BY sequence LIMIT %s",
+                    (thread_id, start_sequence, limit))
+                rows = cur.fetchall()
+        return [_row_to_message(row) for row in rows]
+
     def get_messages_by_ids(
         self, thread_id: str, message_ids: Sequence[str]
     ) -> list[TranscriptMessage]:
@@ -141,9 +163,16 @@ class MySqlTranscriptStore(TranscriptRepository):
                 rows = cur.fetchall()
         return [_row_to_message(row) for row in rows]
 
-    def clear_thread(self, thread_id: str) -> None:
+    def clear_thread(self, thread_id: str) -> int:
         with self._pool.transaction() as cur:
-            cur.execute(
-                "DELETE FROM transcript_messages WHERE thread_id = %s",
-                (thread_id,),
-            )
+            return self.clear_thread_in(cur, thread_id)
+
+    def clear_thread_in(self, cur, thread_id: str) -> int:
+        """Same deletion on the caller's transaction (receipt stays atomic)."""
+        cur.execute("DELETE FROM conversation_summary_heads WHERE thread_id=%s", (thread_id,))
+        cur.execute("DELETE FROM conversation_summaries WHERE thread_id=%s", (thread_id,))
+        cur.execute(
+            "DELETE FROM transcript_messages WHERE thread_id = %s",
+            (thread_id,),
+        )
+        return int(cur.rowcount or 0)

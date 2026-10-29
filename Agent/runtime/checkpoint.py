@@ -17,6 +17,7 @@ backend 选型（部署决策，2026-09-20 用户裁定）：SQLite 文件。多
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Mapping
 
@@ -25,6 +26,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 __all__ = [
     "CHECKPOINT_DB_ENV",
     "checkpoint_thread_id",
+    "execution_scope",
     "open_sqlite_checkpointer",
     "resolve_checkpoint_db",
 ]
@@ -40,6 +42,17 @@ def checkpoint_thread_id(run_id: str) -> str:
     线程，因此恢复能精确回到挂起点；不同 Run 互不串场。
     """
     return f"ckpt:{run_id}"
+
+
+def execution_scope(*, run_id: str, thread_id: str, actor_user_id: str,
+                    journal: str | None) -> dict[str, str | None]:
+    """The single execution-ownership scope used by execution and retirement.
+
+    Execution writes this exact mapping into the checkpoint; recovery and
+    retirement compare against it instead of maintaining a second shape.
+    """
+    return {"run_id": run_id, "thread_id": thread_id,
+            "actor_user_id": actor_user_id, "journal": journal}
 
 
 def resolve_checkpoint_db(env: Mapping[str, str] | None = None) -> str | None:
@@ -60,8 +73,29 @@ async def open_sqlite_checkpointer(db_path: str) -> BaseCheckpointSaver:
 
     conn = await aiosqlite.connect(db_path)
     try:
-        await conn.execute("PRAGMA journal_mode=WAL")
         await conn.execute("PRAGMA busy_timeout=5000")
+        # Two harnesses may open the same site concurrently. SQLite's
+        # journal-mode switch cannot always use the busy handler, so retry a
+        # bounded number of times while another opener commits the switch.
+        last_error = None
+        for _ in range(25):
+            try:
+                await conn.execute("PRAGMA journal_mode=WAL")
+                last_error = None
+                break
+            except Exception as error:
+                last_error = error
+                try:
+                    async with conn.execute("PRAGMA journal_mode") as cursor:
+                        row = await cursor.fetchone()
+                    if row and str(row[0]).lower() == "wal":
+                        last_error = None
+                        break
+                except Exception:
+                    pass
+                await asyncio.sleep(0.02)
+        if last_error is not None:
+            raise last_error
         saver = AsyncSqliteSaver(conn)
         await saver.setup()
     except BaseException:

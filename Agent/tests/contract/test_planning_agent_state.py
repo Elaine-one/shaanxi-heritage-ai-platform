@@ -10,7 +10,7 @@ from Agent.api_v1.favorites import UserFavoritesSnapshot
 from Agent.api_v1.planning_execution import planning_execution_context
 from Agent.runtime.planning_model import PlanningStateModel
 from Agent.bootstrap.composition import _planning_guidance_provider
-from Agent.core.contracts import ContextOutput
+from Agent.core.contracts import ErrorCode, ContextOutput
 from Agent.domain.planning_draft.planning import (TravelPlanningCoordinator, UserFavoriteEntry, compute_readiness,
                                    render_planning_guidance, resolve_field_answer)
 from Agent.runtime.errors import HarnessRuntimeError
@@ -88,7 +88,8 @@ def test_no_preference_never_announces_ready():
     result = create(store, {"departure_location": "成都", "travel_days": 5})
     assert not result["ready"] and "至少一项偏好来源" in result["missing"]
     text = render_planning_guidance(store._draft, compute_readiness(store._draft))
-    assert "规划需求收集状态：尚未达到开始生成的最低条件" in text
+    assert "条件收集：仍有建议补充项" in text
+    assert "建议补充（不阻塞）" in text
     assert "必需条件已齐备。" not in text
     assert "至少一项偏好来源" in text
     assert resolve_field_answer("companion_count", "两个人自驾") == (False, None)
@@ -97,6 +98,16 @@ def test_no_preference_never_announces_ready():
     # 出现在 draft_id 说明里——这些是状态事实，不是 SOP
     assert "复合回答完整提取" not in text
     assert "update_draft 一次记录" not in text
+
+
+def test_authoritative_working_view_keeps_favorite_identity_after_tool_history_expires():
+    from Agent.domain.itinerary.working_plan import working_view
+    store = FakeDraftStore()
+    create(store, {"departure_location": "西安", "travel_days": 3}, ctx=context())
+    view = working_view(store._draft, None, None, None)
+    assert view["favorite_preferences"] == [{"heritage_id": "heritage-1", "name": "测试非遗",
+        "category": "传统技艺", "region": "陕西"}]
+    assert view["user_selected_heritage_ids"] == []  # 收藏仍是偏好，不冒充用户手选。
 
 
 def test_latest_owner_scoped_state_replaces_old_guide_each_step():
@@ -122,27 +133,42 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
         {"interests": ["crafts"]}, actor_user_id="u1"))
     asyncio.run(wrapped.step(req))
     assert compute_readiness(store._draft).ready
-    assert "规划需求收集状态：已达到开始生成的最低条件" in seen[-1].context.sections[0]["text"]
+    assert "条件收集：主要条件已记录" in seen[-1].context.sections[0]["text"]
     assert "不要求逐项勾选" in seen[-1].context.sections[0]["text"]
     asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
         {}, actor_user_id="u1", selected_heritage_ids=["heritage-1"],
         execution_context=context()))
     asyncio.run(wrapped.step(req))
-    assert "规划需求收集状态：已达到开始生成的最低条件" in seen[-1].context.sections[0]["text"]
+    assert "条件收集：主要条件已记录" in seen[-1].context.sections[0]["text"]
     assert len(seen[-1].context.sections) == 1
     assert req.context.sections[0]["text"] == "old"
 
 
-def test_context_injection_overrides_model_forgery_and_is_immutable():
+def test_forged_identity_arguments_are_rejected_and_tool_never_runs():
+    """C008 迁移：新边界显式拒绝伪造可信参数（不再静默覆盖）。
+
+    必须同时证明：① 伪造参数被拒绝且工具未执行（无部分副作用）；
+    ② 合法可信上下文正常执行，且调用方事后修改快照不影响结果。
+    """
     supplied = context()
     command = StartRunCommand("t1", "hello", "u1", execution_context=supplied)
-    supplied["planning_favorites"]["items"].clear()
     executor = ToolExecutor([build_favorites_tool()], default_timeout_seconds=10)
-    result = asyncio.run(executor.execute_one(ToolCallRequest("c1", "get_favorites", {
+    forged = asyncio.run(executor.execute_one(ToolCallRequest("c1", "get_favorites", {
         "actor_user_id": "u2", "execution_context": context("u2"),
     }), actor_user_id="u1", execution_context=command.execution_context))
+    assert forged.ok is False
+    assert forged.error_code is ErrorCode.VALIDATION_ERROR
+    assert forged.content is None  # 工具实现从未执行
+    # ② 合法路径：服务端注入的执行上下文生效；
+    # 命令创建后调用方修改快照字典不能改变本次执行所见（调用方无权改写）。
+    result = asyncio.run(executor.execute_one(ToolCallRequest("c2", "get_favorites", {}),
+        actor_user_id="u1", execution_context=command.execution_context))
     assert result.ok and result.content["favorites"][0]["heritage_id"] == "heritage-1"
     assert "actor_user_id" not in result.content
+    supplied["planning_favorites"]["items"].clear()
+    after = asyncio.run(executor.execute_one(ToolCallRequest("c3", "get_favorites", {}),
+        actor_user_id="u1", execution_context=command.execution_context))
+    assert after.ok and after.content["favorites"][0]["heritage_id"] == "heritage-1"
 
 
 def test_authenticated_snapshot_filters_private_entries_and_failure_is_explicit():
@@ -157,3 +183,121 @@ def test_authenticated_snapshot_filters_private_entries_and_failure_is_explicit(
     other = asyncio.run(planning_execution_context(deps, object(), "u2"))
     assert other["planning_favorites"]["status"] == "unavailable"
     assert other["planning_favorites"]["items"] == ()
+
+
+def test_guidance_builds_working_plan_before_report_declaration():
+    """C71 交付顺序：没有非空工作稿不能激活报告；预算等建议项不阻塞。"""
+    store = FakeDraftStore()
+    create(store, {"departure_location": "西安", "travel_days": 7})
+    store.get_by_thread = lambda thread, actor: store._draft if actor == "u1" else None
+    text = _planning_guidance_provider(store)("t1", "u1")
+    assert "先用 read_working_draft 检查工作稿" in text
+    assert "没有行程活动时先用 edit_working_draft 形成" in text
+    assert "再 begin_report_task" in text
+    assert "不在报告任务里排行程" in text
+    assert "不阻塞" in text
+    # 仍然是条件式建议：普通咨询/无关问答不能被改写成必须报告。
+    assert "若用户本轮明确要求生成或更新攻略" in text
+
+
+def test_working_view_uses_verified_place_scope_for_return_day():
+    from Agent.domain.itinerary.activity_plan import ActivityPlan
+    from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope
+    from Agent.domain.itinerary.working_plan import working_view
+
+    store = FakeDraftStore()
+    create(store, {"departure_location": "西安市", "travel_days": 2})
+    itinerary = ActivityPlan.from_payload({
+        "schema_version": 10, "requested_days": 2, "round_trip_required": True,
+        "departure": {"place_id": "西安市", "name": "西安市"},
+        "days": [
+            {"day_index": 1, "items": [
+                {"activity_id": "a0", "kind": "transport", "title": "西安市 → 宝鸡市",
+                 "provenance": {"source": "model"},
+                 "origin": {"place_id": "西安市", "name": "西安市"},
+                 "destination": {"place_id": "宝鸡市", "name": "宝鸡市"},
+                 "mode": "driving"},
+                {"activity_id": "a1", "kind": "poi", "title": "宝鸡青铜器博物院",
+                 "provenance": {"source": "model"},
+                 "place": {"place_id": "宝鸡市", "name": "宝鸡市"}}]},
+            {"day_index": 2, "items": [{
+                "activity_id": "a2", "kind": "transport", "title": "宝鸡市 → 大雁塔",
+                "provenance": {"source": "model"},
+                "origin": {"place_id": "宝鸡市", "name": "宝鸡市"},
+                "destination": {"place_id": "大雁塔", "name": "大雁塔"},
+                "mode": "driving"}]},
+        ],
+    })
+    structural = working_view(store._draft, None, None, itinerary)
+    assert structural["return_day"] is None
+    assert any(item["code"] == "return_missing"
+               for item in structural["findings"])
+
+    regions = {
+        "西安市": PlaceRegion(city="西安市", province="陕西省",
+                             source="provider_location", confidence="verified"),
+        "宝鸡市": PlaceRegion(city="宝鸡市", province="陕西省",
+                             source="provider_location", confidence="verified"),
+        # 大雁塔是西安市内的 POI；结构性字符串身份会把它当成异地。
+        "大雁塔": PlaceRegion(city="西安市", province="陕西省",
+                             source="provider_location", confidence="verified"),
+    }
+    verified = working_view(
+        store._draft, None, None, itinerary,
+        place_scope=PlaceScope(
+            regions=regions, departure_city="西安市", departure_province="陕西省"))
+    assert verified["return_day"] == 2
+    assert not any(item["code"] == "return_missing"
+                   for item in verified["findings"])
+
+
+def test_delivery_gate_is_the_only_report_eligibility_owner():
+    from Agent.domain.itinerary.activity_plan import ActivityPlan
+    from Agent.domain.itinerary.working_plan import working_view
+
+    store = FakeDraftStore()
+    create(store, {"departure_location": "西安市", "travel_days": 2})
+    empty = working_view(store._draft, None, None, None)
+    assert empty["delivery"]["can_generate_report"] is False
+    assert empty["delivery"]["phase"] == "collecting"
+    assert empty["delivery"]["blockers"][0]["code"] == "working_revision_missing"
+    # 缺预算只是 advisory：不阻止“具备工作稿后”的生成。
+    assert any(item["label"] == "全程总预算范围"
+               for item in empty["delivery"]["advisories"])
+
+    itinerary = ActivityPlan.from_payload({
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"place_id": "西安市", "name": "西安市"},
+        "days": [{"day_index": 1, "items": [{
+            "activity_id": "a1", "kind": "rest", "title": "自由休息",
+            "provenance": {"source": "model"}}]}],
+    })
+    revision = SimpleNamespace(revision_id="rev-1")
+    plan = SimpleNamespace(plan_id="plan-1", latest_report_id=None)
+    ready = working_view(store._draft, plan, revision, itinerary)
+    assert ready["delivery"]["can_generate_report"] is True
+    assert ready["delivery"]["phase"] == "candidate"
+    assert ready["delivery"]["revision_id"] == "rev-1"
+    assert ready["delivery"]["activity_count"] == 1
+    assert any(item["label"] == "全程总预算范围"
+               for item in ready["delivery"]["advisories"])
+
+
+def test_report_action_preflight_rejects_empty_working_plan():
+    """HTTP typed action 在创建 Run 之前就用同一 gate 拒绝空工作稿。"""
+    from Agent.api_v1.routes import _report_action_context
+    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+
+    store = FakeDraftStore()
+    create(store, {"departure_location": "西安市", "travel_days": 2})
+    store.get_by_thread = lambda thread, actor: (
+        store._draft if actor == "u1" else None)
+    deps = SimpleNamespace(report_service=object(), planning_repo=store,
+                           plan_repo=InMemoryPlanRepository())
+    with pytest.raises(HarnessRuntimeError) as error:
+        _report_action_context(
+            deps, "t1", "u1",
+            SimpleNamespace(purpose="draft", core_requirements=[]))
+    assert error.value.code is ErrorCode.VALIDATION_ERROR
+    assert error.value.error.details["reason"] == "report_source_empty"
+    assert error.value.error.details["current_revision_id"] is None

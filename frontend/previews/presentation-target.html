@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>目标形态样张 —— 非遗助手回答（对照 GPT 层级感）</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="../css/pages/agent-workbench.css?v=TARGET1">
+<style>
+/* ══════════════════════════════════════════════════════════════════
+   目标形态样张（设计讨论用，未提交）：只演示"层级 / 留白 / 组件化"，
+   保持站内暖色调，不照抄 GPT 深色主题。
+   标尺：h1 26 / dek 15 / h2 19（红条章头）/ 正文 15px · 行高 1.85 / 段距 1em
+   ══════════════════════════════════════════════════════════════════ */
+.stage { max-width: 900px; margin: 0 auto; padding: 26px 40px 80px; }
+.stage .transcript { display: flex; flex-direction: column; gap: 14px; }
+/* 样张页自身可滚动（线上工作台是固定视口内部滚动，这里整页滚动便于截图查看） */
+html, body.workbench-body { height: auto; min-height: 0; overflow: visible; }
+
+/* 样张自身说明条（产品里没有） */
+.note { margin: 8px 0 18px; padding: 9px 12px; border-left: 3px solid #d4b96a; border-radius: 4px;
+        background: #fff9ea; color: #765a2e; font-size: 12.5px; }
+
+/* ── 正文排版标尺（对比现状：14px/1.75/段距 .45em） ── */
+.msg-content h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.35; font-weight: 700; color: #241f18; }
+.msg-content .dek { margin: 0 0 4px; font-size: 15px; color: #7a6f5c; }
+.msg-content h2 { margin: 34px 0 12px; padding-left: 12px; border-left: 3px solid #c13030;
+                  font-size: 19px; line-height: 1.4; font-weight: 700; color: #2b2620; }
+.msg-content h3 { margin: 22px 0 8px; font-size: 16.5px; font-weight: 700; color: #2b2620; }
+.msg-content p { margin: 1em 0; font-size: 15px; line-height: 1.85; color: #3c3629; }
+.msg-content strong { color: #241f18; }
+.msg-content ul, .msg-content ol { margin: 1em 0; padding-left: 1.5em; }
+.msg-content li { margin: .5em 0; font-size: 15px; line-height: 1.8; color: #3c3629; }
+.msg-content .footnote { margin: 10px 0 0; font-size: 13px; color: #9a8d73; }
+
+/* ── 新组件 ① 时间线（非遗高频：朝代/事件脉络） ── */
+.tl { margin: 14px 0 8px; }
+.tl-item { position: relative; padding: 0 0 16px 96px; }
+.tl-item::before { content: ""; position: absolute; left: 72px; top: 8px; bottom: -8px; width: 2px; background: #ecdfc6; }
+.tl-item:last-child::before { display: none; }
+.tl-item:last-child { padding-bottom: 2px; }
+.tl-year { position: absolute; left: 0; top: 1px; width: 62px; text-align: right; font-size: 12.5px;
+           font-weight: 700; color: #8a6d3b; }
+.tl-dot { position: absolute; left: 66px; top: 4px; width: 14px; height: 14px; border-radius: 50%;
+          background: #fff; border: 3.5px solid #c13030; box-sizing: border-box; }
+.tl-item.is-now .tl-dot { background: #c13030; }
+.tl-title { font-weight: 700; color: #2b2620; font-size: 15px; }
+.tl-text { margin-top: 3px; font-size: 14px; line-height: 1.75; color: #5b5346; }
+
+/* ── 新组件 ② 双列对比卡（东路 vs 西路、两地 vs 两地） ── */
+.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
+.cmp-card { border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 14px 16px 12px; }
+.cmp-card h4 { margin: 0 0 9px; font-size: 15px; color: #8d2925; }
+.cmp-row { display: flex; gap: 10px; margin: 6px 0; font-size: 13.5px; line-height: 1.65; color: #4a4234; }
+.cmp-key { flex: 0 0 40px; color: #9a8d73; }
+
+/* ── 新组件 ③ 要点/步骤卡（工艺工序、要素清单） ── */
+.steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 6px; }
+.step { display: flex; gap: 11px; padding: 12px 14px; border: 1px solid #f0e6d2; border-radius: 10px; background: #fffcf5; }
+.step-num { flex: 0 0 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #fdeeea; color: #c13030;
+            font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.step b { display: block; color: #2b2620; font-size: 14.5px; margin-bottom: 2px; }
+.step span { font-size: 13.5px; line-height: 1.65; color: #5b5346; }
+
+/* ── 参考来源：chips 行（替代折叠行时的一组备选形态） ── */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+        border: 1px solid #e8dcc4; border-radius: 999px; background: #fffdf8;
+        font-size: 12.5px; color: #6b5d3f; }
+.chip i { font-size: 11px; color: #b08d4f; }
+</style>
+</head>
+<body class="workbench-body">
+<div class="stage">
+
+<p class="note">设计样张（讨论用）：① 排版标尺与 GPT 对齐层级感；② 三个非遗高频可视化组件（时间线 / 双列对比卡 / 要点卡）；③ 底部来源 chips。此页不改变线上样式。</p>
+
+<div class="transcript">
+
+    <article class="message is-user">
+        <span class="message-avatar is-user" aria-hidden="true"></span>
+        <div class="message-body">
+            <div class="message-content">介绍一下陕西皮影戏的历史与艺术特色。</div>
+            <time class="message-meta">你 · 10/15 23:21</time>
+        </div>
+    </article>
+
+    <article class="message is-assistant">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <details class="thinking-row is-settled">
+                <summary>
+                    <i class="process-icon fa-solid fa-brain" aria-hidden="true"></i>
+                    <span class="process-label">思考</span>
+                    <span class="process-dot" aria-hidden="true"></span>
+                    <span class="process-preview">26 秒 · 核查皮影戏源流记载，核对碗碗腔与东西两路的关系</span>
+                    <i class="process-chevron fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="thinking-text">核查皮影戏源流记载，核对碗碗腔与东西两路的关系……</div>
+            </details>
+
+            <div class="message-content msg-content">
+                <h1>陕西皮影戏的历史与艺术特色</h1>
+                <p class="dek">以渭南华州为核心传承地，一条从宋代源流到当代传承的完整线索。</p>
+
+                <h2>一、历史脉络</h2>
+                <div class="tl">
+                    <div class="tl-item">
+                        <span class="tl-year">宋代</span><span class="tl-dot"></span>
+                        <div class="tl-body">
+                            <div class="tl-title">已有文献记载</div>
+                            <div class="tl-text">陕西是中国皮影戏最重要的发源地之一。</div>
+                        </div>
+                    </div>
+                    <div class="tl-item">
+                        <span class="tl-year">清乾隆<br>1736–1795</span><span class="tl-dot"></span>
+                        <div class="tl-body">
+                            <div class="tl-title">分化为东、西两大流派</div>
+                            <div class="tl-text">东路（华县、华阴）以碗碗腔为主、雕刻精细；西路（宝鸡、凤翔）以弦板腔为主、造型粗犷——这是理解陕西皮影的关键线索。</div>
+                        </div>
+                    </div>
+                    <div class="tl-item">
+                        <span class="tl-year">民国</span><span class="tl-dot"></span>
+                        <div class="tl-body">
+                            <div class="tl-title">华县皮影班社 30 余个</div>
+                            <div class="tl-text">演出最盛的阶段之一；现存清代皮影模板 800 余件，最早为康熙年间《麒麟送子》。</div>
+                        </div>
+                    </div>
+                    <div class="tl-item is-now">
+                        <span class="tl-year">当代</span><span class="tl-dot"></span>
+                        <div class="tl-body">
+                            <div class="tl-title">进入国家级与人类非遗名录</div>
+                            <div class="tl-text">2006 年入选第一批国家级非遗，2011 年作为“中国皮影戏”的组成部分列入联合国教科文组织人类非遗代表作名录。</div>
+                        </div>
+                    </div>
+                </div>
+
+                <h2>二、艺术特色：推皮走刀，碗腔托影</h2>
+                <div class="steps">
+                    <div class="step"><span class="step-num">1</span><div><b>牛皮为材</b><span>精选秦川黄牛皮，经刮皮、磨薄、雕刻、敷色等 24 道工序做成半透明皮料，可存数百年。</span></div></div>
+                    <div class="step"><span class="step-num">2</span><div><b>推皮走刀</b><span>刻的时候刀不动、皮动，全凭手感控制，纹样细密如丝——陕西皮影最具辨识度的技法。</span></div></div>
+                    <div class="step"><span class="step-num">3</span><div><b>碗腔伴唱</b><span>东路碗碗腔以铜碗击节，婉转悠扬，被称“中国皮影戏最美的声腔”。</span></div></div>
+                    <div class="step"><span class="step-num">4</span><div><b>小身材大机关</b><span>影人约 33 厘米、全身 11 处活动关节；整台影人只用 5 根签子操控。</span></div></div>
+                </div>
+
+                <h2>三、东西两路怎么选</h2>
+                <div class="cmp">
+                    <div class="cmp-card">
+                        <h4>东路 · 华县／华阴</h4>
+                        <div class="cmp-row"><span class="cmp-key">声腔</span><span>碗碗腔，典雅婉转</span></div>
+                        <div class="cmp-row"><span class="cmp-key">做工</span><span>雕刻精细、技艺体系最完整</span></div>
+                        <div class="cmp-row"><span class="cmp-key">看点</span><span>“推皮走刀”代表作、清代老皮影</span></div>
+                    </div>
+                    <div class="cmp-card">
+                        <h4>西路 · 宝鸡／凤翔</h4>
+                        <div class="cmp-row"><span class="cmp-key">声腔</span><span>弦板腔，高亢粗犷</span></div>
+                        <div class="cmp-row"><span class="cmp-key">做工</span><span>造型粗犷质朴、影人略大</span></div>
+                        <div class="cmp-row"><span class="cmp-key">看点</span><span>乡土气质、临近渭北民俗线路</span></div>
+                    </div>
+                </div>
+
+                <p class="footnote">据《陕西皮影戏》项目资料与渭南市非遗档案整理；传承人信息以最新公布名录为准。</p>
+            </div>
+
+            <div class="chips">
+                <span class="chip"><i class="fa-solid fa-book" aria-hidden="true"></i>陕西皮影戏</span>
+                <span class="chip"><i class="fa-solid fa-book" aria-hidden="true"></i>渭南皮影</span>
+                <span class="chip"><i class="fa-solid fa-book" aria-hidden="true"></i>华阴老腔</span>
+            </div>
+            <time class="message-meta">非遗助手 · 10/15 23:22</time>
+        </div>
+    </article>
+
+</div>
+</div>
+</body>
+</html>

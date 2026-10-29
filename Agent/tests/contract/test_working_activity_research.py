@@ -42,7 +42,9 @@ class FakeResearchStore:
         self.rows.append(row)
         return row["record_id"]
 
-    def list_for_thread(self, *, thread_id, actor_user_id, limit=5, tool_name=None):
+    def list_for_thread(self, *, thread_id, actor_user_id, limit=5, tool_name=None,
+                        record_ids=None, query_text=None, target_date=None,
+                        targets=(), offset=0):
         if actor_user_id != ACTOR or thread_id != THREAD:
             from Agent.runtime.errors import HarnessRuntimeError
             from Agent.core.contracts import ErrorCode
@@ -51,6 +53,8 @@ class FakeResearchStore:
         rows = [r for r in self.rows if r["thread_id"] == thread_id]
         if tool_name:
             rows = [r for r in rows if r["tool_name"] == tool_name]
+        if record_ids:
+            rows = [r for r in rows if r["record_id"] in set(record_ids)]
         return [{"record_id": r["record_id"], "run_id": r["run_id"],
                  "source": r["tool_name"], "queried_at": r["queried_at"],
                  "query": r["query"],
@@ -243,7 +247,9 @@ class ResearchFakeCursor:
     def __exit__(self, *args): return False
     def execute(self, sql, params=()):
         normalized = " ".join(sql.split()).lower()
-        if normalized.startswith("select user_id from threads"):
+        if normalized.startswith("select user_id,status from threads"):
+            self.result = (ACTOR, "active")
+        elif normalized.startswith("select user_id from threads"):
             self.result = (ACTOR,)
         elif normalized.startswith("insert into thread_research_records"):
             self.pool.rows.append(tuple(params))
@@ -279,3 +285,125 @@ def test_mysql_research_store_owner_scope_time_source_and_selected_record_valida
     with pytest.raises(HarnessRuntimeError) as err:
         store.list_for_thread(thread_id=THREAD, actor_user_id=str(uuid4()), limit=5)
     assert err.value.code is ErrorCode.THREAD_FORBIDDEN
+
+
+@pytest.mark.asyncio
+async def test_truncated_provider_payload_is_persisted_but_not_shown_to_the_model():
+    """C71：模型只拿有界投影；完整上游结果仍进研究 owner 的审计记录。"""
+    composition, _ = _composition()
+    resolver = lambda: composition
+
+    async def query():
+        return {"truncated": True, "note": "结果超过单次呈现上限，已整体截断",
+                "queried_at": "provider-time", "_full_result": {"pois": ["完整地点"] * 200}}
+
+    tool = AsyncTool(ToolDescriptor(name="amap_maps_around_search", description="read",
+                                    input_schema={"type": "object"}, timeout_seconds=3,
+                                    idempotent=True), query)
+    executor = ToolExecutor([capture_research_tool(tool, resolver),
+                             build_research_reader(resolver)], default_timeout_seconds=3)
+    result = await executor.execute_one(ToolCallRequest(tool_call_id="call-1",
+                                                        name="amap_maps_around_search",
+                                                        arguments={}),
+                                        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1)
+    assert result.ok
+    assert "_full_result" not in result.content  # 投影不外泄完整原文
+    assert result.content["truncated"] is True
+    stored = composition.persistence.research_store.rows[0]["result"]
+    assert stored["full_result"]["pois"][0] == "完整地点"
+    later = await executor.execute_one(ToolCallRequest(tool_call_id="call-2",
+                                                       name="read_thread_research",
+                                                       arguments={"limit": 5}),
+                                       actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2)
+    record = later.content["records"][0]
+    assert "full_result" not in json.dumps(record["result"], ensure_ascii=False)
+    assert "full_result" in record["projection"]["omitted_fields"]
+
+
+def test_elided_history_note_exposes_complete_record_ids_the_reader_can_open():
+    """端到端证据（无模型）：工具结果 → 研究记录 → 省略注 → 读取器回放。
+
+    真机失败（2026-10-24 run 24fe22df）的断点：省略注给出的 ``record_id``
+    恒为 null；修复后还必须保证引用**完整可执行**（ID 不被截断、limit 与
+    条数一致），且读取仍受 owner 隔离。
+    """
+    import asyncio
+    import re
+
+    from Agent.context.step_context import project_history
+    from Agent.runtime.loop.model_history import tool_exchange_entry
+
+    composition, _ = _composition()
+    resolver = lambda: composition
+
+    async def query(place):
+        return {"queried_at": "provider-time", "result": {"place": place, "hours": "verified"}}
+
+    query_tool = AsyncTool(ToolDescriptor(name="lookup_travel_weather", description="read",
+                                           input_schema={"type": "object", "properties": {"place": {"type": "string"}},
+                                                         "required": ["place"]},
+                                           timeout_seconds=3, idempotent=True), query)
+    executor = ToolExecutor([capture_research_tool(query_tool, resolver),
+                             build_research_reader(resolver)], default_timeout_seconds=3)
+    calls, results, record_ids = [], [], []
+    for index, place in enumerate(["西安", "宝鸡", "咸阳", "渭南", "汉中", "延安"], start=1):
+        call = ToolCallRequest(tool_call_id=f"call-{index}", name="lookup_travel_weather",
+                               arguments={"place": place})
+        result = asyncio.run(executor.execute_one(
+            call, actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1))
+        calls.append(call)
+        results.append(result)
+        record_ids.append(result.content["research_record_status"]["record_id"])
+    entry = tool_exchange_entry(content="", calls=calls, results=results)
+
+    projected = project_history([entry], character_limit=1, keep_recent_exchanges=0)
+    note = projected[0]["content"]
+    cited = re.findall(r'"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"', note)
+    assert cited == record_ids
+    assert f"read_thread_research(record_ids={__import__('json').dumps(cited)}, limit={len(cited)})" in note
+    assert "lookup_travel_weather" in note
+
+    opened = asyncio.run(executor.execute_one(
+        ToolCallRequest(tool_call_id="call-read", name="read_thread_research",
+                        arguments={"record_ids": cited, "limit": len(cited)}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2))
+    assert opened.ok
+    assert {record["record_id"] for record in opened.content["records"]} == set(cited)
+    assert opened.content["records"][0]["result"]["result"]["hours"] == "verified"
+
+    forbidden = asyncio.run(executor.execute_one(
+        ToolCallRequest(tool_call_id="call-other", name="read_thread_research",
+                        arguments={"record_ids": cited, "limit": len(cited)}),
+        actor_user_id=str(uuid4()), thread_id=THREAD, run_id=RUN2))
+    assert not forbidden.ok and forbidden.error_code is ErrorCode.THREAD_FORBIDDEN
+
+
+@pytest.mark.asyncio
+async def test_query_heritage_capture_names_the_observation_field_and_record_id():
+    """D1：查询工具返回即告诉模型“引用哪个字段、用哪条记录”。"""
+    composition, _ = _composition()
+
+    async def query(heritage_id):
+        return {"ok": True, "count": 1, "items": [
+            {"heritage_id": heritage_id, "name": "凤翔木版年画传习场所"}]}
+
+    tool = AsyncTool(ToolDescriptor(name="query_heritage", description="read",
+        input_schema={"type": "object", "properties": {"heritage_id": {"type": "string"}},
+                      "required": ["heritage_id"]},
+        timeout_seconds=3, idempotent=True), query)
+    executor = ToolExecutor([capture_research_tool(tool, lambda: composition)],
+                            default_timeout_seconds=3)
+    result = await executor.execute_one(
+        ToolCallRequest(tool_call_id="heritage-19", name="query_heritage",
+                        arguments={"heritage_id": "heritage-19"}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1)
+    assert result.ok
+    record_id = result.content["research_record_status"]["record_id"]
+    binding = result.content["observation_binding"]
+    assert binding["field"] == "observation_ids"
+    assert binding["record_id"] == record_id
+    assert binding["heritage_ids"] == ["heritage-19"]
+    assert binding["items"][0]["heritage_id"] == "heritage-19"
+    assert "introduction" in binding["quote_fields"]
+    assert "view=\"text\"" in binding["quote_hint"]
+    assert binding["note"] == "把该记录写入引用这些项目的 heritage 活动的 observation_ids"

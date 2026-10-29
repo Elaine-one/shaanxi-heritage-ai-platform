@@ -13,7 +13,7 @@ from Agent.core.contracts import ErrorCode, HarnessError, http_status_for
 class TestErrorCodeVocabulary:
     """错误码必须与正式规格 §8 + §8.1/§8.2/§8.3 的 code 逐字一致。
 
-    2026-10-05 起为 24 个：新增 ``RUN_LIMIT_EXCEEDED``（Run 触及执行上限——
+    2026-10-27 起为 25 个：新增 ``RUN_LIMIT_EXCEEDED``（Run 触及执行上限——
     模型步数/工具轮数/墙钟/token 预算/单 Run 交互轮数五类共用）。规格 §8 的
     必需码表已同步；改这里必须同时改规格，否则本守卫判红。
     """
@@ -29,15 +29,15 @@ class TestErrorCodeVocabulary:
         "UNAUTHENTICATED", "CSRF_FAILURE", "AUTH_PROVIDER_UNAVAILABLE",
         "MODEL_PROVIDER_UNAVAILABLE", "MODEL_PROVIDER_REJECTED",
         "PLANNING_DRAFT_NOT_FOUND", "PLANNING_DRAFT_CONFLICT",
-        "PLANNING_CAPABILITY_UNAVAILABLE",
+        "PLANNING_CAPABILITY_UNAVAILABLE", "RETIREMENT_REFUSED",
     }
 
     def test_vocabulary_exact_match(self):
         assert {c.value for c in ErrorCode} == self.EXPECTED
 
     def test_vocabulary_count(self):
-        # 2026-10-05 起 24 个（新增 RUN_LIMIT_EXCEEDED）；与规格 §8 必需码表同源
-        assert len(ErrorCode) == 24
+        # 2026-10-27 起 25 个（D-35 新增 RETIREMENT_REFUSED）；与规格 §8 同源
+        assert len(ErrorCode) == 25
 
 
 class TestHarnessErrorModel:
@@ -102,6 +102,7 @@ class TestHttpStatusMapping:
             (ErrorCode.UNAUTHENTICATED, 401),
             (ErrorCode.CSRF_FAILURE, 403),
             (ErrorCode.AUTH_PROVIDER_UNAVAILABLE, 503),
+            (ErrorCode.RETIREMENT_REFUSED, 409),
         ],
     )
     def test_mapping_table(self, code, status):

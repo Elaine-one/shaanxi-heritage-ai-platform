@@ -2,7 +2,8 @@
 """有序、Run 内模型消息历史的 JSON checkpoint 投影。
 
 历史只包含本次 Run 实际发生的模型/工具/交互往返，不是 Thread Transcript，
-也不执行摘要或裁剪。ContextAssembler 仍是唯一长期上下文预算与压缩 owner。
+也不执行摘要或裁剪。运行时上下文生命周期 owner 在其上派生模型视图，
+ContextAssembler 负责启动装配，二者均不反写原始执行归档。
 """
 
 from __future__ import annotations
@@ -22,9 +23,51 @@ __all__ = [
     "history_from_state",
     "interaction_entry",
     "legacy_entries",
+    "research_record_id",
     "system_note_entry",
+    "tool_call_signature",
     "tool_exchange_entry",
 ]
+
+
+def tool_call_signature(call: Mapping[str, Any], *, max_arguments: int = 3,
+                        max_argument_chars: int = 40) -> str:
+    """工具调用的稳定、有界签名（名称 + 有界参数）。
+
+    只用于"是否已经查过同一件事"的进度判断与省略注展示：不是业务分类，
+    也不参与工具授权。参数按 JSON 规范化后截断，保证相同调用生成相同
+    签名，且长查询不会把状态撑大。
+    """
+    name = str(call.get("name") or "tool")
+    arguments = call.get("arguments")
+    if not isinstance(arguments, Mapping) or not arguments:
+        return name
+    parts = []
+    for key, value in list(arguments.items())[:max_arguments]:
+        rendered = json.dumps(value, ensure_ascii=False, default=str)
+        if len(rendered) > max_argument_chars:
+            rendered = rendered[:max_argument_chars - 3] + "..."
+        parts.append(f"{key}={rendered}")
+    return f"{name}({', '.join(parts)})"
+
+
+def research_record_id(result: Mapping[str, Any]) -> str | None:
+    """真实工具结果里的研究记录 ID（``capture_research_tool`` 的生产形态）。
+
+    生产包装把状态放在 ``research_record_status`` 下；早期投影只读顶层
+    ``record_id``，导致省略注里的引用全部为 null，模型无法回读已查事实
+    （真机 2026-10-24：重复检索 53/60 次）。顶层形式仍兼容读取。
+    """
+    content = result.get("content")
+    if not isinstance(content, Mapping):
+        return None
+    status = content.get("research_record_status")
+    if isinstance(status, Mapping):
+        record_id = status.get("record_id")
+        if isinstance(record_id, str) and record_id:
+            return record_id
+    record_id = content.get("record_id")
+    return record_id if isinstance(record_id, str) and record_id else None
 
 
 def history_from_state(state: Mapping[str, Any], *, decode_call, decode_result) -> list[dict[str, Any]]:
@@ -57,15 +100,14 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
             raise ValueError("模型历史正文非法")
         if kind == "assistant":
             if content:
-                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "assistant", "content": content, **_continuation_fields(entry)})
             continue
         if kind == "system_note":
-            # 循环护栏的系统提示（2026-10-17）：投影为带标签的 user 消息，
-            # 让模型把它当指令而非自己的话。
+            # 运行时控制信息不是用户新发言；伪装 user 会切断同轮供应方续传。
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("模型系统提示正文非法")
             messages.append({
-                "role": "user",
+                "role": "system",
                 "content": "【系统提示】" + content,
             })
             continue
@@ -114,6 +156,7 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
             "role": "assistant",
             "content": content,
             "tool_calls": list(calls.values()),
+            **_continuation_fields(entry),
         })
         for call_id, call in calls.items():
             result = results[call_id]
@@ -122,6 +165,11 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
                 if result["ok"]
                 else result.get("error_message") or "工具执行失败"
             )
+            if not result["ok"] and isinstance(result.get("details"), Mapping):
+                # 结构化修复信息属于安全错误契约；模型需要它才能补证/重试，
+                # 不能只留下概括文案（D1 真实失败即因此无从修复）。
+                rendered = f"{rendered}\n" + json.dumps(
+                    dict(result["details"]), ensure_ascii=False, default=str)
             if not isinstance(rendered, str):
                 raise ValueError("模型工具结果正文非法")
             messages.append({
@@ -133,9 +181,20 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
     return messages
 
 
-def assistant_entry(content: str) -> dict[str, Any]:
+def _continuation_fields(entry):
+    continuation = entry.get("continuation")
+    if continuation is None:
+        return {}
+    if (not isinstance(continuation, Mapping) or set(continuation) != {"reasoning_content"}
+            or not isinstance(continuation["reasoning_content"], str)):
+        raise ValueError("模型续传状态非法")
+    return {"reasoning_content": continuation["reasoning_content"]}
+
+
+def assistant_entry(content: str, *, continuation=None) -> dict[str, Any]:
     """一次不含工具调用的 assistant 消息。"""
-    return {"kind": "assistant", "content": str(content)}
+    return {"kind": "assistant", "content": str(content),
+            **({"continuation": continuation} if continuation is not None else {})}
 
 
 def system_note_entry(content: str) -> dict[str, Any]:
@@ -196,7 +255,7 @@ def interaction_entry(
 
 
 def tool_exchange_entry(
-    *, content: str, calls: Sequence[ToolCallRequest], results: Sequence[ToolResult]
+    *, content: str, calls: Sequence[ToolCallRequest], results: Sequence[ToolResult], continuation=None
 ) -> dict[str, Any]:
     """一个完整的 assistant tool-call 轮及其结果；不接受不完整/错配轮次。"""
     calls_by_id: dict[str, ToolCallRequest] = {}
@@ -223,6 +282,7 @@ def tool_exchange_entry(
     return {
         "kind": "tool_exchange",
         "content": str(content),
+        **({"continuation": continuation} if continuation is not None else {}),
         "calls": [
             {
                 "tool_call_id": call.tool_call_id,
@@ -243,6 +303,8 @@ def tool_exchange_entry(
                 ),
                 "retryable": result.retryable,
                 "duration_seconds": result.duration_seconds,
+                "details": result.details,
+                **({"reconciled": True} if result.reconciled else {}),
             }
             for result in results
         ],

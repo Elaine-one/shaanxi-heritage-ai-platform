@@ -83,3 +83,8 @@ class CanonicalDeps:
     # HarnessDependencies 形状的替身而全绿。守卫见
     # ``test_knowledge_capability.py::test_rag_tool_reads_retrieval_from_canonical_deps``。
     knowledge_retrieval: Any = None
+    report_service: Any = None  # C71 domain-specific delivery service, no HTTP ownership
+    # 工作稿读模型的地点归属来源（P0）：生产组合根必须注入，否则
+    # GET /threads/{id}/working-plan 退回结构性身份假设，return_day 会与
+    # 报告 compose 用已核实城市算出的返程不一致。默认 None 仅保测试兼容。
+    research_store: Any = None

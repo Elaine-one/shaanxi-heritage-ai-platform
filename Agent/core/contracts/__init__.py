@@ -39,6 +39,7 @@ from .identities import (
     ID_PATTERN,
     new_artifact_id,
     new_draft_id,
+    new_report_operation_id,
     new_interaction_id,
     new_message_id,
     new_plan_id,
@@ -94,6 +95,7 @@ __all__ = [
     "new_artifact_id",
     "new_message_id",
     "new_draft_id",
+    "new_report_operation_id",
     # 配置
     "RUNTIME_LIMIT_ENV_KEYS",
     "RuntimeLimitsConfig",

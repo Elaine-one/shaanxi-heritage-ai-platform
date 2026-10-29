@@ -114,37 +114,57 @@ def test_invalid_or_stale_version_has_zero_writes(version):
 
 
 @pytest.mark.parametrize("behavior", ["success", "empty", "cancel", "stale", "failure"])
-def test_report_tool_research_uses_chat_run_and_publishes_only_on_success(behavior):
+def test_report_tool_delegates_delivery_to_same_run_without_private_research(behavior):
     draft, revision, stores, plans, coordinator = setup_work()
-    cancelled = [False]
-    class Builder:
-        async def build(self, itinerary, **kwargs):
-            assert kwargs["run_id"] == "current-chat" and kwargs["actor_user_id"] == "u1"
-            if behavior == "cancel":
-                cancelled[0] = True
-            if behavior == "stale":
-                from Agent.domain.plan_artifacts.report_workflow import bump_report_version
-                stores.update(bump_report_version(draft), expected_version=draft.version)
+    seen = []
+    reviewed = []
+    class Service:
+        def compose(self, **kwargs):
+            seen.append(("compose", kwargs))
+            assert kwargs["run_id"] == "current-chat" and kwargs["actor"] == "u1"
+            assert kwargs["execution_token"] == "lease-token"
+            assert kwargs["thread_id"] == draft.thread_id
             if behavior == "failure":
-                raise RuntimeError("research failed")
-            return None if behavior == "empty" else ItineraryNarration(overview="攻略")
-    composition = SimpleNamespace(persistence=SimpleNamespace(planning_store=stores, plan_store=plans),
-        deps=SimpleNamespace(candidate_transitions=coordinator),
-        working_itinerary_runner=SimpleNamespace(guide_builder=Builder()))
+                raise RuntimeError("injected render failure")
+            if behavior == "empty":
+                from Agent.core.contracts import ErrorCode
+                raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message="无有效报告内容")
+            return {"saved": False, "review_input": {"goal": {"purpose": "draft"}}}
+        def publish_prepared(self, package, **kwargs):
+            seen.append(("publish", kwargs))
+            if behavior == "stale":
+                return {"status": "superseded", "report_ready": False, "saved": False}
+            return {"status": "saved", "report_ready": True, "saved": True, "artifact_id": "stable-result"}
+    class Gateway:
+        async def review(self, review_input):
+            reviewed.append(review_input)
+            return {"status": "ok", "conflicts": [], "core_support": []}
+    class PrivateResearchMustNotRun:
+        def __getattr__(self, name):
+            raise AssertionError("报告工具不应访问已退役的私有研究循环")
+    composition = SimpleNamespace(deps=SimpleNamespace(report_service=Service()),
+                                  working_itinerary_runner=PrivateResearchMustNotRun())
     tool = build_report_tool(lambda: composition)
     async def execute():
-        return await tool.func(expected_version=draft.version, revision_id=revision.revision_id,
+        return await tool.func(operation_id="operation", notes={"title": "攻略"},
             actor_user_id="u1", thread_id=draft.thread_id, run_id="current-chat",
-            is_cancelled=lambda: cancelled[0])
-    if behavior in ("cancel", "stale", "failure"):
-        with pytest.raises((asyncio.CancelledError, HarnessRuntimeError, RuntimeError)):
+            execution_context={"_run_execution_token": "lease-token", "_bounded_review_gateway": Gateway()},
+            is_cancelled=lambda: behavior == "cancel")
+    if behavior in ("cancel", "empty", "failure"):
+        with pytest.raises((HarnessRuntimeError, RuntimeError)):
             asyncio.run(execute())
     else:
         result = asyncio.run(execute())
         assert result["report_ready"] is (behavior == "success")
+        assert result["saved"] is (behavior == "success")
+    assert bool(seen) is (behavior != "cancel")
+    # C71 §7：审阅在发布前发生，且只调用一次；取消/构建失败不触发审阅。
+    assert len(reviewed) == (0 if behavior in ("cancel", "empty", "failure") else 1)
+    if reviewed:
+        assert reviewed[0] == {"goal": {"purpose": "draft"}}
     plan = plans.get_plan(revision.plan_id, "u1")
     assert plan.committed_revision_id is None
-    assert (plan.candidate_revision_id != revision.revision_id) is (behavior == "success")
+    assert plan.candidate_revision_id == revision.revision_id  # no old approval writes
 
 
 def test_unprepared_work_cannot_be_saved():
@@ -170,31 +190,21 @@ def test_missing_transport_is_advisory_for_report_publish_and_save(action):
         assert saved.status is RevisionStatus.COMMITTED
 
 
-def test_http_preview_then_one_save_exposes_download_without_cross_owner_access():
+def test_manual_preview_and_one_save_chain_is_retired():
+    """C71 §6 迁移：旧"预览 + 一次最终保存"写链退出路由（前端消费者已迁至
+    报告卡 + 自动保存新链）。等价覆盖：自动保存/版本/下载见
+    integration/test_mysql_report_delivery.py 与 test_mysql_report_listing.py；
+    独立审阅冲突阻断见 test_mysql_report_policy.py。旧入口必须 404，不保留
+    永久别名。"""
     from fastapi.testclient import TestClient
     from Agent.tests.api.test_planning_api import _build_app, SessionIdentityProviderStub
     draft, revision, stores, plans, coordinator = setup_work()
-    prepared = publish(draft, revision, coordinator)
     app, _, _ = _build_app(planning_repo=stores, plan_repo=plans)
     headers = SessionIdentityProviderStub.headers("u1")
     with TestClient(app) as client:
         path = f"/api/v1/planning/drafts/{draft.draft_id}"
-        params = {"expected_version": 2, "revision_id": prepared.revision_id}
-        preview = client.get(path + "/candidate/report-preview", params=params, headers=headers)
-        assert preview.status_code == 200, preview.text
-        assert "尚未保存" in preview.text
-        assert "no-store" in preview.headers["cache-control"]
-        assert "script-src" in preview.headers["content-security-policy"]
-        other = SessionIdentityProviderStub.headers("u2")
-        assert client.get(path + "/candidate/report-preview", params=params, headers=other).status_code == 403
-        assert client.post(path + "/report/save", json=params, headers=other).status_code == 403
-        assert client.post(path + "/report/save", json={**params, "expected_version": True}, headers=headers).status_code == 422
-        assert client.post(path + "/report/save", json={**params, "expected_version": 1}, headers=headers).status_code == 409
-        saved = client.post(path + "/report/save", json={**params, "acknowledge_open_items": True}, headers=headers)
-        assert saved.status_code == 200, saved.text
-        data = saved.json()
-        artifact_id = data["artifact"]["artifact_id"]
-        download = client.get(f"/api/v1/artifacts/{artifact_id}/content", headers=headers)
-        assert download.status_code == 200 and "简明攻略" in download.text
-        assert client.post(path + "/report/save", json=params, headers=headers).status_code == 409
-        assert client.get(path + "/candidate/report-preview", params=params, headers=headers).status_code == 409
+        params = {"expected_version": 1, "revision_id": revision.revision_id}
+        assert client.get(path + "/candidate/report-preview", params=params,
+                          headers=headers).status_code == 404
+        assert client.post(path + "/report/save", json=params,
+                           headers=headers).status_code == 404

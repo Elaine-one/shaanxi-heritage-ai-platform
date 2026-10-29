@@ -3,7 +3,7 @@
 
 唯一的 MySQL 持久化装配点：
 - ``build_persistence_components(config)``：用已校验配置创建连接池、执行
-  版本化迁移（幂等）、返回六类 owner store 集合；
+  版本化迁移（幂等）、返回各类 owner store 集合；
 - ``build_persistence_from_env(env=None)``：从环境变量读配置后装配；
 - **不自动挂载**：不修改 ``create_app``/``CanonicalDeps`` 默认行为、不接入
   生产流量；调用方显式持有返回组件并负责 ``pool.close()``；
@@ -18,6 +18,8 @@ from Agent.threads.recovery import MemoryRecoveryStore
 
 from .artifact_store import MySqlArtifactStore
 from .checkpoint_store import MySqlCheckpointProvider
+from .retirement_store import MySqlRunRetirementStore
+from .thread_deletion_store import MySqlThreadDeletionStore
 from .config import PersistenceConfig, load_persistence_config
 from .connection import PersistenceConnectionPool
 from .event_store import MySqlRuntimeEventStore
@@ -25,9 +27,12 @@ from .plan_store import MySqlPlanStore
 from .planning_store import MySqlPlanningDraftStore
 from .run_store import MySqlRunStore
 from .research_store import MySqlThreadResearchStore
+from .report_store import MySqlReportStore
 from .schema import SchemaMigrator
 from .thread_store import MySqlThreadStore
 from .transcript_store import MySqlTranscriptStore
+from .conversation_summary_store import MySqlConversationSummaryStore
+from .execution_archive_store import MySqlExecutionArchive
 
 __all__ = [
     "PersistenceComponents",
@@ -37,7 +42,7 @@ __all__ = [
 
 
 class PersistenceComponents:
-    """六类 owner + Run 生命周期持久化组件集合（含连接池生命周期）。
+    """持久化 owner 组件集合（含连接池生命周期及独立原生执行归档）。
 
     Recovery 读写边界：``recovery_store`` 是带 thread ownership 校验的
     Recovery State 读写入口（B02 语义，``save``/``load`` 拒绝 thread_id
@@ -87,6 +92,12 @@ class PersistenceComponents:
             else MySqlPlanningDraftStore(pool)
         )
         self.research_store = research_store if research_store is not None else MySqlThreadResearchStore(pool)
+        self.report_store = MySqlReportStore(pool)
+        self.conversation_summary_store = MySqlConversationSummaryStore(pool)
+        self.execution_archive = MySqlExecutionArchive(pool)
+        # 执行现场退休台账（D-35；v28 run_retirements）：只记有界证明与阶段。
+        self.retirement_store = MySqlRunRetirementStore(pool)
+        self.thread_deletion_store = MySqlThreadDeletionStore(pool)
 
     def close(self) -> None:
         """显式关闭连接池（调用方负责调用；不依赖进程退出）。"""

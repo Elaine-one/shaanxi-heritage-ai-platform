@@ -11,15 +11,15 @@ from Agent.runtime.loop.model_history import (
 )
 
 
-def test_system_note_decodes_to_labeled_user_message():
-    """system_note 投影为带【系统提示】标签的 user 消息（模型当指令读）。"""
+def test_system_note_keeps_system_authority_without_starting_a_new_user_turn():
+    """真实用户边界不能被每步控制注伪造（DeepSeek 续传会被切断）。"""
     messages = decode_history_messages([
         assistant_entry("先问一件事："),
         system_note_entry("请继续完成它。"),
     ])
     assert messages == [
         {"role": "assistant", "content": "先问一件事："},
-        {"role": "user", "content": "【系统提示】请继续完成它。"},
+        {"role": "system", "content": "【系统提示】请继续完成它。"},
     ]
 
 
@@ -60,3 +60,25 @@ def test_compact_keeps_recent_exchanges_and_preserves_narrative():
 def test_compact_empty_history_is_noop_and_chars_counts():
     assert compact_history_entries([]) == []
     assert history_chars([_exchange("", "a")]) > 0
+
+
+def test_failed_tool_error_details_are_rendered_for_the_model():
+    """D1：错误的结构化修复路径必须进入模型可见的工具结果，而不只留在日志。"""
+    entry = {
+        "kind": "tool_exchange", "content": "",
+        "calls": [{"tool_call_id": "c1", "name": "edit_working_draft", "arguments": {}}],
+        "results": [{
+            "tool_call_id": "c1", "name": "edit_working_draft", "ok": False,
+            "content": None, "error_message": "非遗活动来源不合法",
+            "error_code": "VALIDATION_ERROR", "retryable": False,
+            "duration_seconds": 0.1,
+            "details": {"missing_field": "observation_ids",
+                        "available_query_record_ids": ["record-1"],
+                        "next_step": "把 record-1 填入 observation_ids"},
+        }],
+    }
+    messages = decode_history_messages([entry])
+    content = messages[1]["content"]
+    assert content.startswith("非遗活动来源不合法")
+    assert "observation_ids" in content and "record-1" in content
+    assert "把 record-1 填入" in content

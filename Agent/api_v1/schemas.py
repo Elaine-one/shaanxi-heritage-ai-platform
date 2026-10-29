@@ -137,10 +137,33 @@ class TranscriptResponse(BaseModel):
         return validate_id("thread_id", v)
 
 
+class ReportActionRequirement(BaseModel):
+    """UI 报告动作声明的核心要求（C71 §5：来源固定为用户消息）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    statement: str = Field(min_length=1, max_length=500)
+    kind: str = Field(pattern="^(performance|visit|return|include_heritage|date|other)$")
+
+
+class ReportActionRequest(BaseModel):
+    """UI 报告动作（C71 §6）：服务端直接建操作，不由前端注入保存文字。
+
+    ``expected_revision_id``/``expected_draft_version`` 由服务端按请求时刻
+    的草稿状态填写，前端不得自报；这里只承载用户选定用途与核心要求。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    purpose: str = Field(pattern="^(draft|executable)$")
+    core_requirements: list[ReportActionRequirement] = Field(default_factory=list)
+
+
 class RunCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_input: str = Field(min_length=1)
+    report_action: ReportActionRequest | None = None
 
 
 class RunResponse(BaseModel):
@@ -212,6 +235,71 @@ class ThreadActiveRunResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run: ActiveRunBrief | None = None
+
+
+class ThreadDeleteRequest(BaseModel):
+    """删除入口不接受 actor、token、路径或清理范围；多余字段 422。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ThreadDeleteResponse(BaseModel):
+    """删除请求的访问/清理阶段；访问撤销先于物理清理。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str
+    status: ThreadStatus
+    deletion_id: str
+    phase: str
+    access_revoked: bool = True
+    cleanup_complete: bool = False
+    blocked_reason: str | None = None
+    steps: dict[str, dict] = Field(default_factory=dict)
+    counts: dict[str, int] = Field(default_factory=dict)
+    failures: list[dict] = Field(default_factory=list)
+    attempts: int = 0
+    legacy: bool = False
+    unknown_counts: list[str] = Field(default_factory=list)
+    scope_kind: str | None = None
+    history_unproven: bool = False
+
+    @field_validator("thread_id")
+    @classmethod
+    def _tid(cls, v: str) -> str:
+        return validate_id("thread_id", v)
+
+
+class RetirementResponse(BaseModel):
+    """POST /runs/{run_id}/retire：显式退休证明与已删除的站点行数。
+
+    不返回正文、证明原文或私有续传；只暴露计数与稳定标识。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    retirement_id: str
+    checkpoint_rows: int = 0
+    write_rows: int = 0
+    tool_receipts: int = 0
+    stage_receipts: int = 0
+    already_retired: bool = False
+
+    @field_validator("run_id")
+    @classmethod
+    def _rid(cls, v: str) -> str:
+        return validate_id("run_id", v)
+
+
+class RecoverRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RetireRunRequest(BaseModel):
+    """退休入口不接受任何权威/范围参数；多余字段直接 422。"""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class CancelRunRequest(BaseModel):
@@ -755,6 +843,62 @@ class PlanningPlanListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plans: list[PlanningSavedPlanResponse] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class PlanningReportRowResponse(BaseModel):
+    """GET /plans 的 C71 报告行：每 Plan 一条最新保存报告。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: str
+    thread_id: str
+    artifact_id: str
+    source_revision_id: str
+    report_version: int | None = None
+    assessment: str | None = None
+    report_outdated: bool = False
+    created_at: str
+    title: str | None = None
+    summary_available: bool = True
+    origin_name: str | None = None
+    day_count: int | None = None
+    stop_count: int | None = None
+    heritage_names: list[str] = Field(default_factory=list)
+    pending_count: int | None = None
+    content_url: str
+
+
+class PlanningReportListResponse(BaseModel):
+    """GET /plans 响应（C71：以 latest_report_id 为唯一列表入口）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reports: list[PlanningReportRowResponse] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class PlanningReportVersionResponse(BaseModel):
+    """单个报告版本（历史不评估的旧正文如实标 legacy_unassessed）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str
+    source_revision_id: str
+    report_version: int | None = None
+    assessment: str | None = None
+    legacy_unassessed: bool = False
+    created_at: str
+    title: str | None = None
+    is_latest: bool = False
+    content_url: str
+
+
+class PlanningReportVersionListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: str
+    reports: list[PlanningReportVersionResponse] = Field(default_factory=list)
     next_cursor: str | None = None
 
 

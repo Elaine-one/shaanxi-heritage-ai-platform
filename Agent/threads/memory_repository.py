@@ -81,6 +81,10 @@ class InMemoryThreadRepository:
 
     def update(self, metadata: ThreadMetadata) -> ThreadMetadata:
         with self._lock:
+            current = self._by_id.get(metadata.thread_id)
+            if (current is not None and current.status is ThreadStatus.DELETED
+                    and metadata.status is not ThreadStatus.DELETED):
+                raise ValueError("Thread 已删除")
             self._by_id[metadata.thread_id] = metadata
             return metadata
 
@@ -138,6 +142,12 @@ class InMemoryTranscriptRepository:
                 self._by_thread.get(thread_id, []),
                 key=lambda m: m.sequence,
             )
+
+    def read_page(self, thread_id, *, start_sequence, limit):
+        if start_sequence < 1 or not 1 <= limit <= 101:
+            raise ValueError("原文分页范围不合法")
+        with self._lock:
+            return list(self._by_thread.get(thread_id, ()))[start_sequence-1:start_sequence-1+limit]
 
     def get_messages_by_ids(
         self, thread_id: str, message_ids: Sequence[str]

@@ -65,6 +65,8 @@ async def complete_model_stage(*, model, limits, system, prompt, stage,
     loop = ControlledLoop(
         model=runtime_model, executor=executor, projector=projector or _SilentProjection(),
         limits=limits, is_cancelled=is_cancelled, actor_user_id=actor_user_id,
+        # Auxiliary stages cannot declare their parent Run complete.
+        defer_terminal=True,
     )
     result = await loop.run(run_id=run_id, thread_id=thread_id,
                             user_input=prompt, context=context,

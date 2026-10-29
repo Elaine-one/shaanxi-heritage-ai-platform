@@ -21,10 +21,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import time
+import json
+from itertools import islice
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Protocol
+from jsonschema import FormatChecker, validators
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, utc_now
+from Agent.core.contracts.immutable import unfreeze_json
 
 from .errors import HarnessRuntimeError
 from .model import ToolCallRequest
@@ -35,6 +40,7 @@ __all__ = [
     "PermissionProvider",
     "InMemoryPermissionProvider",
     "ToolExecutor",
+    "ProvenToolOutcome",
 ]
 
 
@@ -59,11 +65,19 @@ class InMemoryPermissionProvider:
 
 
 @dataclass(frozen=True)
+class ProvenToolOutcome:
+    """Explicit owner assertion of a committed result; None is no proof."""
+    content: Any
+
+
+@dataclass(frozen=True)
 class AsyncTool:
     """可执行工具：契约描述符 + 异步实现。"""
 
     descriptor: ToolDescriptor
     func: Callable[..., Awaitable[Any]]
+    # Optional owner query, never a second mutation implementation or model tool.
+    reconcile: Callable[..., Awaitable[ProvenToolOutcome | None]] | None = None
 
 
 #: 可由执行上下文注入的形参名（工具实现显式声明才注入）。
@@ -87,7 +101,8 @@ class ToolResult:
     """一次工具执行结果；``tool_call_id`` 是唯一关联键（D-05）。
 
     ``error_code`` 在授权/校验失败时携带统一 ``ErrorCode``（如无权限 →
-    ``THREAD_FORBIDDEN``）；``retryable`` 表达是否可安全重试。
+    ``THREAD_FORBIDDEN``）；``retryable`` 表达是否可安全重试；
+    ``details`` 只承接领域错误已有的安全结构化修复信息（不含内部正文）。
     """
 
     tool_call_id: str
@@ -98,13 +113,16 @@ class ToolResult:
     error_code: ErrorCode | None = None
     retryable: bool = False
     duration_seconds: float = 0.0
+    attempt_count: int = 0
+    details: dict[str, Any] | None = None
+    reconciled: bool = False
 
 
 class ToolExecutor:
     """按 ``tool_call_id`` 关联结果的最小工具执行器（内存测试实现）。
 
-    输入/输出 schema 边界做**最小 required 字段检查**（不引入 jsonschema
-    依赖）；完整 JSON Schema 校验与 MCP/旧工具适配属 B07。
+    输入采用完整 JSON Schema；校验先于 provider 和写入，可信执行上下文
+    只由服务端注入。所有实际尝试记录耗时和次数。
     """
 
     def __init__(
@@ -121,6 +139,24 @@ class ToolExecutor:
             t.descriptor.name: _declared_injectables(t.func)
             for t in tools
         }
+        self._validators = {}
+        for tool in tools:
+            schema = unfreeze_json(tool.descriptor.input_schema)
+            self._reject_external_refs(schema)
+            validator = validators.validator_for(schema)
+            validator.check_schema(schema)
+            self._validators[tool.descriptor.name] = validator(schema, format_checker=FormatChecker())
+
+    @staticmethod
+    def _reject_external_refs(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in {"$ref", "$dynamicRef"} and (not isinstance(item, str) or not item.startswith("#")):
+                    raise ValueError("工具 schema 只能使用本地引用")
+                ToolExecutor._reject_external_refs(item)
+        elif isinstance(value, list):
+            for item in value:
+                ToolExecutor._reject_external_refs(item)
 
     def names(self) -> list[str]:
         return sorted(self._tools)
@@ -128,12 +164,58 @@ class ToolExecutor:
     def _injectable(self, tool: AsyncTool) -> frozenset[str]:
         return self._injectables.get(tool.descriptor.name, frozenset())
 
+    @staticmethod
+    def _arguments(arguments, injectable, **scope):
+        return {**dict(arguments), **{name: scope[name] for name in injectable}}
+
+    async def reconcile_one(self, call, *, actor_user_id=None, thread_id=None, run_id=None,
+                            execution_context=None, is_cancelled=None, timeout_seconds=None):
+        """Query the trusted owner once; None means the outcome remains unknown."""
+        def check_cancelled():
+            if is_cancelled and is_cancelled():
+                raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="结果核对已取消")
+        check_cancelled()
+        rejection = self.preflight(call, actor_user_id=actor_user_id)
+        if rejection is not None:
+            return rejection
+        tool = self._tools[call.name]
+        if tool.reconcile is None:
+            return None
+        timeout = tool.descriptor.timeout_seconds or self._default_timeout
+        if timeout_seconds is not None:
+            timeout = min(timeout, timeout_seconds)
+        if timeout <= 0:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED, message="结果核对没有剩余执行时间")
+        kwargs = self._arguments(call.arguments, _declared_injectables(tool.reconcile), actor_user_id=actor_user_id,
+            thread_id=thread_id, run_id=run_id, execution_context=execution_context, is_cancelled=is_cancelled)
+        started = time.perf_counter()
+        try:
+            async with asyncio.timeout(timeout):
+                outcome = await tool.reconcile(**kwargs)
+            if time.perf_counter()-started > timeout:
+                raise TimeoutError
+            check_cancelled()
+            if outcome is None:
+                return None
+            if not isinstance(outcome, ProvenToolOutcome):
+                raise ValueError("Owner did not assert a proven outcome")
+            content = outcome.content
+            json.dumps(unfreeze_json(content), allow_nan=False)
+        except HarnessRuntimeError:
+            raise
+        except Exception:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="未能核实上次工具执行结果，已停止重复执行",
+                details={"reason": "tool_reconciliation_failed"}) from None
+        return ToolResult(tool_call_id=call.tool_call_id, name=call.name, ok=True, content=content,
+                          duration_seconds=time.perf_counter()-started, attempt_count=0, reconciled=True)
+
     def get_descriptor(self, name: str) -> ToolDescriptor | None:
         tool = self._tools.get(name)
         return tool.descriptor if tool else None
 
     def _validate_input(self, tool: AsyncTool, arguments: Mapping[str, Any]) -> None:
-        """最小 schema 校验：required 字段必须存在（非 jsonschema 全量校验）。"""
+        """Validate the entire JSON contract before any provider or mutation."""
         schema = tool.descriptor.input_schema or {}
         required = schema.get("required", [])
         for field_name in required:
@@ -145,6 +227,54 @@ class ToolExecutor:
                     ),
                     details={"tool": tool.descriptor.name, "missing": field_name},
                 )
+        if any(name in arguments for name in _INJECTABLE_PARAMS):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
+                message="执行身份与会话上下文只能由服务端注入")
+        try:
+            json.dumps(unfreeze_json(arguments), allow_nan=False)
+        except (ValueError, TypeError):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
+                message="工具参数必须是合法 JSON") from None
+        errors = list(islice(self._validators[tool.descriptor.name].iter_errors(unfreeze_json(arguments)), 6))
+        if errors:
+            violations = []
+            for error in errors[:5]:
+                issue = {"path": [part if isinstance(part, int) else str(part)[:80]
+                                  for part in list(error.absolute_path)[:8]],
+                         "constraint": error.validator}
+                # 只回传已公开 schema 中的有界约束，不回显 instance/message/堆栈。
+                expected = error.validator_value
+                if (error.validator in {"type", "enum", "required", "minimum", "maximum",
+                        "minLength", "maxLength", "minItems", "maxItems", "format", "additionalProperties"}
+                        and len(json.dumps(expected, ensure_ascii=False)) <= 300):
+                    issue["expected"] = expected
+                violations.append(issue)
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
+                message=f"工具 {tool.descriptor.name} 参数不符合完整契约",
+                details={"tool": tool.descriptor.name, "violations": violations,
+                         "more_violations": len(errors) > 5,
+                         "next_step": "按字段路径和 schema 约束修正参数；需要完整参数说明时使用 search_tools。"})
+
+    def preflight(self, call: ToolCallRequest, *, actor_user_id=None) -> ToolResult | None:
+        """The same authorization/schema gate applies before execution and receipt reuse."""
+        tool = self._tools.get(call.name)
+        if tool is None or not tool.descriptor.available:
+            return ToolResult(tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                error_message=f"工具不存在: {call.name}" if tool is None else f"工具不可用: {call.name}",
+                retryable=tool is not None)
+        permission = tool.descriptor.permission_required
+        if permission is not None and (self._permission_provider is None or
+                not self._permission_provider.has_permission(actor_user_id, permission)):
+            return ToolResult(tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                error_message=f"无权调用工具: {call.name}（需要权限 {permission}）",
+                error_code=ErrorCode.THREAD_FORBIDDEN, retryable=False)
+        try:
+            self._validate_input(tool, call.arguments)
+        except HarnessRuntimeError as exc:
+            return ToolResult(tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                error_message=exc.error.message, error_code=exc.code,
+                retryable=False, details=exc.error.details)
+        return None
 
     async def execute_one(
         self,
@@ -165,78 +295,29 @@ class ToolExecutor:
         ``PermissionProvider`` 判定通过；否则**不调用工具实现**、不产生成功
         TOOL_RESULT、不产生业务副作用，返回统一 ``THREAD_FORBIDDEN`` 错误。
         """
-        tool = self._tools.get(call.name)
-        if tool is None:
-            return ToolResult(
-                tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                error_message=f"工具不存在: {call.name}",
-                retryable=False,
-            )
-        if not tool.descriptor.available:
-            return ToolResult(
-                tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                error_message=f"工具不可用: {call.name}",
-                retryable=True,
-            )
-        permission = tool.descriptor.permission_required
-        if permission is not None:
-            allowed = (
-                self._permission_provider is not None
-                and self._permission_provider.has_permission(actor_user_id, permission)
-            )
-            if not allowed:
-                return ToolResult(
-                    tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                    error_message=f"无权调用工具: {call.name}（需要权限 {permission}）",
-                    error_code=ErrorCode.THREAD_FORBIDDEN,
-                    retryable=False,
-                )
-        try:
-            self._validate_input(tool, call.arguments)
-        except HarnessRuntimeError as exc:
-            # 与权限拒绝等同类分支一致：校验失败也必须携带稳定错误码，
-            # 否则调用方只能靠文案判断失败类别（真机诊断时曾因此丢失线索）。
-            return ToolResult(
-                tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                error_message=exc.error.message, error_code=exc.code,
-                retryable=False,
-            )
-
+        rejection = self.preflight(call, actor_user_id=actor_user_id)
+        if rejection is not None:
+            return rejection
+        tool = self._tools[call.name]
         limit = retry_limit if tool.descriptor.retryable else 0
         backoff = retry_backoff_seconds
         timeout = timeout_seconds or tool.descriptor.timeout_seconds or self._default_timeout
 
-        kwargs = dict(call.arguments)
-        injectable = self._injectable(tool)
-        if "actor_user_id" in injectable:
-            # 执行上下文注入（B07-C22 二期）：工具实现显式声明
-            # ``actor_user_id`` 形参时，执行器把本次调用的 actor 传入——
-            # 工具据此做 owner 边界校验；未声明的实现不受影响。
-            kwargs["actor_user_id"] = actor_user_id
-        if "thread_id" in injectable:
-            # 同一机制的扩展（规划自发起）：``start_planning`` 需要当前
-            # Thread 才能建草稿（一线程一份），而工具执行在后台 Run 里没有
-            # HTTP request；线程归属由执行器注入，模型伪造不了。
-            kwargs["thread_id"] = thread_id
-
-        if "execution_context" in injectable:
-            kwargs["execution_context"] = execution_context
-        if "run_id" in injectable:
-            kwargs["run_id"] = run_id
-        if "is_cancelled" in injectable:
-            kwargs["is_cancelled"] = is_cancelled
+        kwargs = self._arguments(call.arguments, self._injectable(tool), actor_user_id=actor_user_id,
+            thread_id=thread_id, run_id=run_id, execution_context=execution_context, is_cancelled=is_cancelled)
 
         last_error: Exception | None = None
+        overall_started = time.perf_counter()
         for attempt in range(limit + 1):
             if attempt > 0:
                 await asyncio.sleep(backoff * attempt)
-            started = utc_now()
             try:
                 content = await asyncio.wait_for(tool.func(**kwargs), timeout=timeout)
                 return ToolResult(
                     tool_call_id=call.tool_call_id, name=call.name, ok=True,
                     content=content,
-                    duration_seconds=(utc_now() - started).total_seconds(),
+                    duration_seconds=time.perf_counter() - overall_started,
+                    attempt_count=attempt + 1,
                 )
             except asyncio.TimeoutError:
                 last_error = TimeoutError(f"工具超时({timeout}s): {call.name}")
@@ -251,11 +332,16 @@ class ToolExecutor:
         return ToolResult(
             tool_call_id=call.tool_call_id, name=call.name, ok=False,
             error_message=(last_error.error.message if isinstance(last_error, HarnessRuntimeError)
-                           else f"{type(last_error).__name__}: {last_error}"),
+                           else "工具处理超时" if isinstance(last_error, TimeoutError)
+                           else f"工具执行失败（{type(last_error).__name__}）"),
             error_code=(last_error.code if isinstance(last_error, HarnessRuntimeError)
                         else ErrorCode.TOOL_ERROR),
             retryable=(last_error.retryable if isinstance(last_error, HarnessRuntimeError)
                        else tool.descriptor.retryable),
+            duration_seconds=time.perf_counter() - overall_started,
+            attempt_count=attempt + 1,
+            details=(last_error.error.details if isinstance(last_error, HarnessRuntimeError)
+                     else None),
         )
 
     async def execute_parallel(
@@ -270,6 +356,7 @@ class ToolExecutor:
         execution_context: Mapping[str, Any] | None = None,
         run_id: str | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        on_result: Callable[[ToolResult], None] | None = None,
     ) -> list[ToolResult]:
         """并行执行多个调用；结果按各自 ``tool_call_id`` 关联（乱序合法）。
 
@@ -278,9 +365,8 @@ class ToolExecutor:
         """
         if not calls:
             return []
-        results = await asyncio.gather(
-            *[
-                self.execute_one(
+        async def execute_and_record(call):
+            result = await self.execute_one(
                     call, timeout_seconds=timeout_seconds,
                     retry_limit=retry_limit,
                     retry_backoff_seconds=retry_backoff_seconds,
@@ -290,9 +376,10 @@ class ToolExecutor:
                     run_id=run_id,
                     is_cancelled=is_cancelled,
                 )
-                for call in calls
-            ]
-        )
+            if on_result:
+                on_result(result)
+            return result
+        results = await asyncio.gather(*(execute_and_record(call) for call in calls))
         # 显式保证每个结果与其请求一一对应（不按返回顺序猜测归属）。
         by_id = {c.tool_call_id: r for c, r in zip(calls, results)}
         return [by_id[c.tool_call_id] for c in calls]

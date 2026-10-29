@@ -790,6 +790,26 @@
 }
 .ph-plan-snapshot-candidate-card .ph-plan-summary-cards { margin-bottom: 0; }
 
+/* C71 工作稿候选：右侧逐日只读展示，调整仍走对话工具。 */
+.ph-plan-working-days { display: grid; gap: 8px; }
+.ph-plan-working-day {
+    padding-top: 6px;
+    border-top: 1px dashed rgba(212, 185, 106, .5);
+}
+.ph-plan-working-day:first-child { padding-top: 0; border-top: 0; }
+.ph-plan-working-day-title {
+    margin: 0 0 3px;
+    color: #6f5f45;
+    font-size: 12px;
+    font-weight: 700;
+}
+.ph-plan-working-line {
+    margin: 1px 0;
+    color: #5e5546;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
 /* 快照里的候选明细与摘要卡合为一张（B07-C31）：明细由 buildCandidateBox
    产出，自带「描边 + 左侧红条 + 米白底」的候选块框；原样嵌进来会套成
    「框里框」。这里降为无框内容块，描边与标题交给外层摘要卡承担，只留

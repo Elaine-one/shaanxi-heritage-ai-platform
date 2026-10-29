@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -18,12 +19,21 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 
+#: 检索词元分隔：空白与常见中英文标点。逐词匹配，不要求整串出现。
+_QUERY_SEPARATOR = re.compile(r"[\s,，、;；:：/\\|()（）\[\]【】]+")
+_MAX_QUERY_TERMS = 12
+#: 整串命中优先于单词命中（例：直接搜工具名）。
+_EXACT_QUERY_BONUS = 100
+#: 一次最多返回多少个 schema：够用即可，避免把目录整体灌回上下文。
+_MAX_TOOL_MATCHES = 8
+
 __all__ = [
     "LOAD_SKILL_TOOL",
     "SEARCH_TOOLS_TOOL",
     "build_load_skill_descriptor",
     "build_load_skill_tool",
     "build_search_tools_tool",
+    "build_search_tools_descriptor",
 ]
 
 LOAD_SKILL_TOOL = "load_skill"
@@ -79,6 +89,7 @@ def build_load_skill_tool(loader: Any) -> AsyncTool:
         return {
             "name": name, "version": skill.metadata.version,
             "body": skill.body, "resources": list(skill.resources),
+            "tools": list(skill.metadata.allowed_tools),
         }
 
     return AsyncTool(build_load_skill_descriptor(), load)
@@ -100,17 +111,31 @@ def build_search_tools_descriptor() -> ToolDescriptor:
     )
 
 
+def _query_terms(query: str) -> tuple[str, ...]:
+    """把模型给的检索词拆成可匹配的词元。
+
+    真实现场（2026-10-27）：模型按用途搜索 "地图 地点 搜索 周边 交通 路线 天气"，
+    旧实现要求**整串**出现在名称/描述里，必然零命中，模型据此放弃继续；
+    延迟加载的工具因此事实上不可发现。
+    """
+    terms = [part for part in _QUERY_SEPARATOR.split(query.lower()) if len(part) >= 2]
+    return tuple(dict.fromkeys(terms))[:_MAX_QUERY_TERMS]
+
+
 def build_search_tools_tool(catalog: Any) -> AsyncTool:
     """由组合根注入工具目录；``catalog`` 缺席即能力未装配（fail-closed）。"""
 
-    async def search(*, query: str) -> dict:
+    async def search(*, query: str, execution_context=None) -> dict:
         if catalog is None:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
                 message="工具目录未装配",
                 details={"capability": "tool_catalog"},
             )
-        matches = []
+        terms = _query_terms(query)
+        exact = query.strip().lower()
+        scored: list[tuple[int, str, Any]] = []
+        permitted = (execution_context or {}).get("_allowed_tool_names")
         for entry in catalog.list_tools():
             # 延迟加载形态返回名字（str），非延迟形态返回描述符——两者都要能搜，
             # 否则非延迟目录会静默返回空结果（把描述符当名字去 get 必然取不到）。
@@ -122,13 +147,21 @@ def build_search_tools_tool(catalog: Any) -> AsyncTool:
                 name = descriptor.name
             if descriptor is None:
                 continue
+            if not descriptor.available or (permitted is not None and name not in permitted):
+                continue
             haystack = f"{name} {descriptor.description}".lower()
-            if query.lower() in haystack:
-                matches.append({
-                    "name": descriptor.name,
-                    "description": descriptor.description,
-                    "input_schema": dict(descriptor.input_schema),
-                })
+            score = sum(1 for term in terms if term in haystack)
+            if exact and exact in haystack:
+                score += _EXACT_QUERY_BONUS
+            if score:
+                scored.append((score, name, descriptor))
+        # 名称/描述命中词元越多越靠前；同分按名称稳定排序，结果有界。
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        matches = [{
+            "name": descriptor.name,
+            "description": descriptor.description,
+            "input_schema": dict(descriptor.input_schema),
+        } for _, _, descriptor in scored[:_MAX_TOOL_MATCHES]]
         return {"query": query, "matches": matches}
 
     return AsyncTool(build_search_tools_descriptor(), search)

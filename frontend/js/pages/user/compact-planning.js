@@ -15,7 +15,47 @@
     // 与 compact-planning.css 中 .planning-compact-composer textarea 的
     // max-height 保持一致：到顶后不再增高，改为容器内滚动。
     const INPUT_MAX_HEIGHT = 168;
-    const state = { threadId: null, running: false, activeRunId: null, answeredQuestions: new Set(), pendingQuestionKey: null };
+    const state = { threadId: null, running: false, activeRunId: null, executionState: null, answeredQuestions: new Set(), pendingQuestionKey: null };
+    const sessionState = window.C71Session?.createSessionState
+        ? window.C71Session.createSessionState() : null;
+    function entryFor(threadId) {
+        return threadId && sessionState
+            ? window.C71Session.stateFor(sessionState, threadId) : null;
+    }
+    function beginRunFor(threadId, runId, { reclaim = false } = {}) {
+        if (reclaim) window.C71Session.reclaimRun(entryFor(threadId), runId);
+        else window.C71Session.beginRun(entryFor(threadId), runId);
+        if (state.threadId === threadId) {
+            state.running = true;
+            state.activeRunId = runId;
+            // 断流后的再次核对不把「未核实」改写成「运行中」；连通后由流的
+            // onOpen 转回（与完整工作台同一份状态语义）。
+            if (!reclaim) state.executionState = 'running';
+        }
+    }
+    function markRunFor(threadId, runId, kind) {
+        const entry = entryFor(threadId);
+        if (kind === 'waiting_for_user') window.C71Session.markRunWaiting(entry, runId);
+        else window.C71Session.markRunUnverified(entry, runId);
+        if (state.threadId === threadId
+                && (!runId || entry?.activeRunId === runId)) {
+            state.running = true;
+            state.activeRunId = runId || entry?.activeRunId || null;
+            state.executionState = kind;
+        }
+    }
+    function endRunFor(threadId, runId = null) {
+        const entry = entryFor(threadId);
+        if (entry && (!runId || entry.activeRunId === runId)) {
+            window.C71Session.endRun(entry);
+        }
+        if (state.threadId === threadId
+                && (!runId || state.activeRunId === runId)) {
+            state.running = false;
+            state.activeRunId = null;
+            state.executionState = null;
+        }
+    }
     let transcriptThreadId = null;
     const persistedOutputEnds = new Map();
     function rememberTranscriptOutputEnds(messages, offsets = persistedOutputEnds) {
@@ -165,7 +205,12 @@
 
     // 切换会话：生成中不允许切走（在途 Run 的终态会落到错误的会话上）。
     async function selectThread(threadId) {
-        if (!threadId || state.running || threadId === state.threadId) return;
+        if (!threadId || threadId === state.threadId) return;
+        if (sessionState && !window.C71Session.canSwitch(entryFor(state.threadId))) return;
+        // 只释放当前页面的订阅/按钮绑定；上一个 Thread 的共享 Run 条目
+        // 保留，切回时按服务端 active-run 恢复。
+        state.running = false; state.activeRunId = null; state.executionState = null;
+        showCancel(false);
         state.threadId = threadId;
         threads.activeId = threadId;
         renderThreads();
@@ -181,7 +226,13 @@
     }
 
     function startNewThread(focus = true) {
-        if (state.running) return;
+        if (sessionState && !window.C71Session.canSwitch(entryFor(state.threadId))) {
+            // 拒绝时说明原因，不静默吞掉点击。
+            $('planning-compact-status').textContent = '当前会话仍有一条正在执行的回复；可等待完成或先停止，再新建会话。';
+            return;
+        }
+        state.running = false; state.activeRunId = null; state.executionState = null;
+        showCancel(false);
         // 不在服务端建空 Thread：首条消息发出时由 send() 统一创建，
         // 避免留下没有内容的会话。
         state.threadId = null;
@@ -204,8 +255,11 @@
                 + '直接继续或换一种说法即可';
         }
         if (code === 'RUN_LIMIT_EXCEEDED') {
-            return '这一轮超出了单次处理上限，已停止；最后一条输入未生效。'
-                + '已记录的条件不会丢，新开对话继续即可';
+            return '本轮处理预算已用完，执行已停止；已记录的需求和工作稿会保留。'
+                + '本次未生成保存的报告';
+        }
+        if (code === 'RUN_FAILED') {
+            return '本次生成未完成；工作稿和已保存内容会保留，请查看实际状态后重试';
         }
         return '对话暂时无法继续，请稍后重试';
     }
@@ -264,22 +318,8 @@
     // 工具活动固定文案（与工作台同源）：只映射人类可读类别，不显示
     // 工具注册名等内部标识。
     function toolActivityLabel(name) {
-        const value = String(name || '');
-        if (value === 'ask_user') return '正在向你确认…';
-        if (value.startsWith('amap_')) return '正在查询地图信息…';
-        if (value.includes('graph')) return '正在查阅知识图谱…';
-        if (value.includes('knowledge')) return '正在检索非遗资料…';
-        if (value.includes('favorites')) return '正在读取你的收藏…';
-        if (value.includes('skill')) return '正在加载技能…';
-        if (value.includes('draft') || value.includes('itinerary')
-            || value.includes('planning') || value.includes('travel_report')) {
-            return '正在整理行程草稿…';
-        }
-        if (value.includes('internet') || value.includes('webpage')
-            || value.includes('search')) {
-            return '正在联网检索…';
-        }
-        return '正在调用工具…';
+        /* C71 §7：与完整工作台共用同一用户语义进度词表（共享控制器）。 */
+        return window.C71Session.progressLabel(name);
     }
 
     function buildThinkingRow() {
@@ -313,16 +353,85 @@
         button.hidden = !visible;
         if (visible) { button.disabled = false; button.textContent = '取消生成'; }
     }
+    async function fetchRunStatus(runId, attempts = 3) {
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+            try {
+                const response = await request(`/runs/${encodeURIComponent(runId)}`);
+                const payload = await response.json();
+                if (payload && typeof payload.status === 'string') return payload.status;
+            } catch (_) { /* bounded retry below */ }
+            if (attempt < attempts - 1) {
+                await new Promise((resolve) => setTimeout(resolve, 200));
+            }
+        }
+        return null;
+    }
+    async function applyAuthoritativeStatus(threadId, runId, status) {
+        const kind = window.C71SseStream?.terminalOutcome(status)
+            ?? (status === 'completed' ? 'completed'
+                : status === 'failed' ? 'failed'
+                : status === 'cancelled' ? 'cancelled'
+                : status === 'waiting_for_user' ? 'waiting'
+                : status === 'running' || status === 'queued' ? 'running'
+                : 'unknown');
+        if (kind === 'completed' || kind === 'failed' || kind === 'cancelled') {
+            endRunFor(threadId, runId);
+            if (state.threadId !== threadId) return kind;
+            showCancel(false);
+            state.setSendBusy?.(false);
+            try { await renderTranscript(threadId); } catch (_) { /* 保留位置 */ }
+            $('planning-compact-status').textContent = kind === 'completed'
+                ? '对话会保存到新版对话历史'
+                : statusCopy(kind === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED');
+            return kind;
+        }
+        if (kind === 'waiting') {
+            markRunFor(threadId, runId, 'waiting_for_user');
+            if (state.threadId === threadId) {
+                showCancel(true);
+                state.setSendBusy?.(true);
+                state.recoverActive?.();
+            }
+            return kind;
+        }
+        markRunFor(threadId, runId, 'unverified');
+        if (state.threadId === threadId) {
+            showCancel(true);
+            state.setSendBusy?.(true);
+        }
+        return kind;
+    }
     async function cancelRun() {
-        if (!state.activeRunId) return;
+        const threadId = state.threadId;
+        const runId = state.activeRunId;
+        if (!runId) return;
         const button = $('planning-compact-cancel');
         if (button) { button.disabled = true; button.textContent = '正在取消…'; }
         try {
-            await request(`/runs/${encodeURIComponent(state.activeRunId)}/cancel`, { method: 'POST', body: JSON.stringify({}) });
-            // 取消收敛异步：终态帧到达后统一恢复按钮与提示。
+            await request(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+            // 取消收敛异步：终态帧到达后统一恢复按钮与提示。订阅已断时
+            // 终态帧不会到，必须有界核对。
+            if (state.executionState === 'unverified') {
+                const kind = await applyAuthoritativeStatus(
+                    threadId, runId, await fetchRunStatus(runId));
+                if ((kind === 'running' || kind === 'waiting' || kind === 'unknown')
+                        && state.threadId === threadId) {
+                    showCancel(true);
+                    $('planning-compact-status').textContent = kind === 'unknown'
+                        ? '取消请求已发送，状态未核实；可刷新核对'
+                        : '取消请求已发送，后台仍在处理；可刷新核对';
+                }
+            }
         } catch (_) {
-            showCancel(true);
-            $('planning-compact-status').textContent = '取消未能完成，可再次尝试';
+            const kind = await applyAuthoritativeStatus(
+                threadId, runId, await fetchRunStatus(runId));
+            if ((kind === 'running' || kind === 'waiting' || kind === 'unknown')
+                    && state.threadId === threadId) {
+                showCancel(true);
+                $('planning-compact-status').textContent = kind === 'unknown'
+                    ? '取消请求未确认，状态未核实；可刷新核对'
+                    : '取消请求未能确认，后台仍在运行；可再次尝试或刷新';
+            }
         }
     }
     // EventSource 订阅至终态：error 终态 resolve({code})，停连 reject。
@@ -361,14 +470,40 @@
             let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
             box.appendChild(row); box.scrollTop = box.scrollHeight;
             let lastEventId = 0; let errorStreak = 0; let closed = false;
+            const streamErrorLimit = Math.max(
+                1, Number(window.__C71_STREAM_ERROR_LIMIT) || STREAM_ERROR_LIMIT);
             const es = new EventSource(`${api}/runs/${encodeURIComponent(runId)}/events`);
             const close = () => { if (!closed) { closed = true; es.close(); } };
+            // 订阅真正打开＝恢复连通，此刻才把「未核实」转回运行中。
+            es.onopen = () => {
+                errorStreak = 0;
+                const threadId = state.threadId;
+                if (!threadId || state.activeRunId !== runId) return;
+                const entry = entryFor(threadId);
+                if (entry && entry.activeRunId === runId) {
+                    window.C71Session.markRunRunning(entry, runId);
+                }
+                if (state.executionState === 'unverified') state.executionState = 'running';
+            };
+            const isNamedErrorFrame = (event) => (
+                window.C71SseStream?.isNamedErrorFrame(event)
+                ?? (typeof event?.data === 'string')
+            );
+            const nativeErrorAction = (state) => (
+                window.C71SseStream?.nativeErrorAction(state)
+                ?? (state.closed ? 'ignore'
+                    : (state.readyState === EventSource.CLOSED
+                        || state.errorStreak >= state.limit ? 'lost' : 'reconnecting'))
+            );
             const accept = (event) => {
                 if (typeof event.data !== 'string') return null;
                 const id = Number(event.lastEventId);
                 if (!Number.isFinite(id) || id <= lastEventId) return null;
                 lastEventId = id;
-                try { return JSON.parse(event.data); } catch (_) { return {}; }
+                try {
+                    const value = JSON.parse(event.data);
+                    return value && typeof value === 'object' ? value : null;
+                } catch (_) { return null; }
             };
             const question = (payload) => {
                 const key = runId + ':' + payload.interaction_id;
@@ -409,6 +544,8 @@
                     onAnswered: (answer) => {
                         state.answeredQuestions.add(key); state.pendingQuestionKey = null;
                         state.pendingQuestion = null; cardBox.remove();
+                        // 答案已接受：恢复输入框（提交期 onBusy(true) 会锁住）。
+                        $('planning-compact-input').disabled = false;
                         const questionText = payload.question || payload.prompt || payload.text;
                         const alreadyPresent = Array.from(box.children).some(node =>
                             node.dataset.interactionId === String(payload.interaction_id));
@@ -486,12 +623,74 @@
                     window.HeritagePlanningDraft?.sync(state.threadId).catch(() => {});
                 }
             });
-            es.addEventListener('done', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? null, thinkingText, thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0 }); });
-            es.addEventListener('error', (event) => { const p = accept(event); close(); resolve({ code: p?.code ?? 'REQUEST_FAILED', thinkingText, thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0 }); });
+            const settled = () => ({
+                thinkingText,
+                thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0,
+            });
+            // Transport loss is not a Run result: read the authoritative Run
+            // status before settling the waiting Promise.
+            const reconcileLoss = async () => {
+                let snapshot = null;
+                try {
+                    snapshot = await (await request(
+                        `/runs/${encodeURIComponent(runId)}`)).json();
+                } catch (_) { snapshot = null; }
+                const status = snapshot?.status;
+                const kind = window.C71SseStream?.terminalOutcome(status)
+                    ?? (status === 'completed' ? 'completed'
+                        : status === 'failed' ? 'failed'
+                        : status === 'cancelled' ? 'cancelled'
+                        : status === 'waiting_for_user' ? 'waiting'
+                        : status === 'running' || status === 'queued' ? 'running'
+                        : 'unknown');
+                if (kind === 'completed') {
+                    resolve({ code: null, reconciled: true, ...settled() });
+                    return;
+                }
+                if (kind === 'failed' || kind === 'cancelled') {
+                    resolve({ code: kind === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED',
+                        reconciled: true, ...settled() });
+                    return;
+                }
+                const error = new Error(kind === 'running'
+                    ? '连接中断，任务仍在后台运行；刷新页面可恢复。'
+                    : kind === 'waiting'
+                        ? '连接中断，助手仍在等待你的回答；刷新页面可恢复。'
+                        : '连接中断，未能核实任务状态；请刷新页面查看。');
+                error.code = kind === 'running' ? 'STREAM_LOST_RUNNING'
+                    : kind === 'waiting' ? 'STREAM_LOST_WAITING' : 'STREAM_LOST';
+                reject(error);
+            };
+            es.addEventListener('done', (event) => {
+                const p = accept(event);
+                close();
+                if (p) resolve({ code: p?.code ?? null, ...settled() });
+                else reconcileLoss();  // malformed/duplicate terminal: never claim success
+            });
+            es.addEventListener('error', (event) => {
+                if (!isNamedErrorFrame(event)) return;
+                const p = accept(event);
+                close();
+                if (p) resolve({ code: p?.code ?? 'REQUEST_FAILED', ...settled() });
+                else reconcileLoss();
+            });
             es.onerror = (event) => {
-                if (typeof event.data === 'string' || closed) return;
+                if (isNamedErrorFrame(event)) return;
                 errorStreak += 1;
-                if (es.readyState === EventSource.CLOSED || errorStreak >= STREAM_ERROR_LIMIT) { close(); row.classList.remove('is-streaming'); row.removeAttribute('id'); bubble.classList.remove('is-streaming'); reject(new Error('连接已中断，请稍后重试')); }
+                const action = nativeErrorAction({
+                    closed, readyState: es.readyState,
+                    errorStreak, limit: streamErrorLimit,
+                });
+                if (action === 'ignore') return;
+                if (action === 'lost') {
+                    close();
+                    row.classList.remove('is-streaming');
+                    row.removeAttribute('id');
+                    bubble.classList.remove('is-streaming');
+                    reconcileLoss();
+                    return;
+                }
+                $('planning-compact-status').textContent = '连接中断，正在重连…';
             };
         });
     }
@@ -569,8 +768,10 @@
                     window.AssistantMarkdown.paint(bubble, content, { final: true });
                 } else bubble.textContent = content;
             }
-            node.dataset.interactionId = m.provenance?.kind === 'interaction_question'
+            const isQuestion = m.provenance?.kind === 'interaction_question';
+            node.dataset.interactionId = isQuestion
                 ? String(m.provenance.interaction_id || '') : '';
+            node.classList.toggle('is-question', isQuestion);
             return node;
         });
         existing.filter(node => !ordered.includes(node) && node.isConnected).forEach(node => ordered.push(node));
@@ -601,7 +802,7 @@
         // loadThreads() 中渲染，startNewThread 不会清空它。
         startNewThread(false);
     }
-    async function send(text) {
+    async function send(text, options = {}) {
         if (!state.threadId) {
             const r = await request('/threads', { method: 'POST', body: JSON.stringify({ display_metadata: {} }) });
             const t = await r.json();
@@ -609,17 +810,32 @@
             threads.activeId = state.threadId;
             syncOpenFull();
         }
-        const run = await request(`/threads/${state.threadId}/runs`, { method: 'POST', body: JSON.stringify({ user_input: text }) });
+        const runThreadId = state.threadId;
+        state.lastRunThreadId = runThreadId;
+        const body = { user_input: text };
+        /* C71 §6：报告卡「更新攻略」走 typed action，不由前端注入保存文字。 */
+        if (options.reportAction) body.report_action = options.reportAction;
+        const run = await request(`/threads/${runThreadId}/runs`, { method: 'POST', body: JSON.stringify(body) });
         const info = await run.json();
-        state.activeRunId = info.run_id; showCancel(true);
+        beginRunFor(runThreadId, info.run_id);
+        showCancel(true);
         const outcome = await streamRun(info.run_id);
-        const code = await settleRun(outcome, state.threadId, text);
-        // 首条消息后本会话才在服务端存在，落地后刷新列表。
-        try { await loadThreads(); } catch (_) {}
-        return code;
+        // 终态已确认：执行守卫与取消入口先释放，呈现收尾不再占用它们。
+        endRunFor(runThreadId, info.run_id);
+        showCancel(false);
+        state.setSendBusy?.(false);
+        let code = null;
+        if (state.threadId === runThreadId) {
+            code = await settleRun(outcome, runThreadId, text);
+            // 首条消息后本会话才在服务端存在，落地后刷新列表。
+            try { await loadThreads(); } catch (_) {}
+        }
+        return { code, threadId: runThreadId };
     }
     document.addEventListener('DOMContentLoaded', () => {
         const form = $('planning-compact-form'); if (!form) return;
+        /* C71 §7：与完整工作台共用同一会话状态控制器。 */
+        const c71 = { state: sessionState || window.C71Session.createSessionState() };
         const input = $('planning-compact-input');
         const button = $('planning-compact-send');
         // 圆形图标钮：空闲态是向上箭头，生成中换成转圈并禁用——32px 的圆钮
@@ -637,13 +853,34 @@
             if (state.running || state.pendingQuestion) throw new Error('请先完成当前对话，再制作攻略。');
             if (state.threadId !== threadId) throw new Error('会话已切换，请重试。');
             state.running = true; setSendBusy(true); add('user', text);
-            try { await send(text); }
-            finally {
-                state.running = false; state.activeRunId = null;
+            let keepRun = false;
+            try {
+                await send(text);
+            } catch (err) {
+                if (err?.code === 'STREAM_LOST_RUNNING' || err?.code === 'STREAM_LOST_WAITING'
+                        || err?.code === 'STREAM_LOST') {
+                    keepRun = true;
+                    markRunFor(state.lastRunThreadId || state.threadId, state.activeRunId,
+                        err.code === 'STREAM_LOST_WAITING' ? 'waiting_for_user' : 'unverified');
+                    showCancel(true);
+                }
+            } finally {
+                if (keepRun) return;
+                endRunFor(state.lastRunThreadId || state.threadId, state.activeRunId);
                 showCancel(false); setSendBusy(false);
             }
         });
         state.recoverActive = recoverActive;
+        document.documentElement.dataset.compactReady = '1';
+        window.__compactThreadId = () => state.threadId;
+        window.__compactDebug = {
+            threadId: () => state.threadId,
+            running: () => state.running,
+            activeRunId: () => state.activeRunId,
+            executionState: () => state.executionState,
+            pendingQuestion: () => Boolean(state.pendingQuestion),
+            sendDisabled: () => Boolean(button.disabled),
+        };
         input.addEventListener('input', () => {
             $('planning-compact-count').textContent = `${input.value.length} / 4000`;
             autosizeInput();
@@ -678,25 +915,72 @@
         // （生成 Run 归完整工作台的规划模块接管，本入口不参与）。
         async function recoverActive() {
             if (!state.threadId) return;
+            const threadId = state.threadId;
             let active = null;
-            try { active = (await (await request(`/threads/${state.threadId}/runs/active`)).json())?.run || null; } catch (_) { return; }
-            if (!active || active.run_kind === 'generation') return;
-            state.running = true; setSendBusy(true);
-            showCancel(true); state.activeRunId = active.run_id;
+            try { active = (await (await request(`/threads/${threadId}/runs/active`)).json())?.run || null; } catch (_) { return; }
+            if (!active || active.run_kind === 'generation') {
+                // 服务端没有活跃对话 Run：释放本地守卫，并按 Transcript 真相
+                // 刷新（Run 可能刚终结），不宣称成功/失败。
+                const hadGuard = !!(state.running || state.activeRunId || state.executionState);
+                endRunFor(threadId, state.activeRunId);
+                showCancel(false);
+                setSendBusy(false);
+                if (hadGuard) {
+                    try { await renderTranscript(threadId); } catch (_) { /* 保留现状 */ }
+                }
+                return;
+            }
+            beginRunFor(threadId, active.run_id,
+                        { reclaim: state.executionState === 'unverified' });
+            setSendBusy(true);
+            showCancel(true);
             $('planning-compact-status').textContent = '正在恢复进行中的对话…';
+            let keepRun = false;
             try {
                 const outcome = await streamRun(active.run_id, active.pending_interaction,
                     persistedOutputEnds.get(String(active.run_id)) || 0);
-                const code = await settleRun(outcome, state.threadId);
-                $('planning-compact-status').textContent = code ? statusCopy(code) : '对话会保存到新版对话历史';
-            } catch (_) {
-                document.getElementById('planning-compact-streaming')?.remove();
-                $('planning-compact-status').textContent = '连接已中断，请稍后重试';
-            } finally {
-                state.running = false; state.activeRunId = null; showCancel(false);
-                state.pendingQuestion?.destroy(); state.pendingQuestion = null; state.pendingQuestionKey = null;
-                input.disabled = false;
+                // 终态已确认：先释放守卫与取消入口，再做呈现收尾。
+                endRunFor(threadId, active.run_id);
+                showCancel(false);
                 setSendBusy(false);
+                if (state.threadId === threadId) {
+                    const code = await settleRun(outcome, threadId);
+                    $('planning-compact-status').textContent = code ? statusCopy(code) : '对话会保存到新版对话历史';
+                }
+            } catch (err) {
+                const still = err?.code === 'STREAM_LOST_RUNNING'
+                    || err?.code === 'STREAM_LOST_WAITING'
+                    || err?.code === 'STREAM_LOST';
+                if (still) {
+                    keepRun = true;
+                    markRunFor(threadId, active.run_id,
+                        err?.code === 'STREAM_LOST_WAITING'
+                            ? 'waiting_for_user' : 'unverified');
+                    if (state.threadId === threadId) {
+                        document.getElementById('planning-compact-streaming')?.remove();
+                        $('planning-compact-status').textContent = err.message;
+                        showCancel(true);
+                        setSendBusy(true);
+                    }
+                } else {
+                    document.getElementById('planning-compact-streaming')?.remove();
+                    if (state.threadId === threadId) {
+                        $('planning-compact-status').textContent = '连接已中断，请稍后重试';
+                    }
+                }
+            } finally {
+                if (keepRun) {
+                    if (state.threadId === threadId) input.focus?.();
+                    return;
+                }
+                endRunFor(threadId, active.run_id);
+                if (state.threadId === threadId) {
+                    showCancel(false);
+                    state.pendingQuestion?.destroy(); state.pendingQuestion = null;
+                    state.pendingQuestionKey = null;
+                    input.disabled = false;
+                    setSendBusy(false);
+                }
             }
         }
         form.addEventListener('submit', async e => {
@@ -710,20 +994,58 @@
                 }
                 return;
             }
-            if (state.running) return;
+            /* C71 §7：点击与 Enter 共用同一守卫；提交中/运行中一律拒绝。 */
+            const sessionEntry = window.C71Session.stateFor(c71.state, state.threadId || 'pending');
+            if (!window.C71Session.tryBeginSend(sessionEntry)) return;
             state.running = true; setSendBusy(true);
             add('user', text); input.value = ''; $('planning-compact-count').textContent = '0 / 4000'; $('planning-compact-status').textContent = '正在回复…';
             autosizeInput();
+            let keepRun = false;
             try {
-                const code = await send(text);
-                $('planning-compact-status').textContent = code ? statusCopy(code) : '对话会保存到新版对话历史';
+                const result = await send(text);
+                const code = result?.code;
+                if (state.threadId === (result?.threadId || state.threadId)) {
+                    $('planning-compact-status').textContent = code ? statusCopy(code) : '对话会保存到新版对话历史';
+                }
             } catch (err) {
                 document.getElementById('planning-compact-streaming')?.remove();
-                add('assistant', err.message);
-                $('planning-compact-status').textContent = '发送失败，请重试';
+                const runThreadId = state.lastRunThreadId || state.threadId;
+                const still = err?.code === 'STREAM_LOST_RUNNING'
+                    || err?.code === 'STREAM_LOST_WAITING'
+                    || err?.code === 'STREAM_LOST';
+                if (still) {
+                    keepRun = true;
+                    markRunFor(runThreadId, state.activeRunId,
+                        err?.code === 'STREAM_LOST_WAITING'
+                            ? 'waiting_for_user' : 'unverified');
+                    if (state.threadId === runThreadId) {
+                        $('planning-compact-status').textContent = err.message;
+                        showCancel(true);
+                        setSendBusy(true);
+                        if (err?.code === 'STREAM_LOST_WAITING') {
+                            state.recoverActive?.();
+                        }
+                    }
+                } else if (state.threadId === runThreadId) {
+                    add('assistant', err.message);
+                    $('planning-compact-status').textContent = '发送失败，请重试';
+                }
             } finally {
-                state.running = false; state.activeRunId = null; showCancel(false);
-                setSendBusy(false);
+                window.C71Session.endSend(sessionEntry);
+                if (keepRun) {
+                    if (state.threadId === (state.lastRunThreadId || state.threadId)) {
+                        showCancel(true);
+                        setSendBusy(true);
+                        if (state.executionState !== 'waiting_for_user') input.disabled = false;
+                    }
+                    return;
+                }
+                const runThreadId = state.lastRunThreadId || state.threadId;
+                endRunFor(runThreadId, state.activeRunId);
+                if (state.threadId === runThreadId) {
+                    showCancel(false);
+                    setSendBusy(false);
+                }
             }
         });
         loadThread().then(recoverActive).catch(() => {});

@@ -1,10 +1,12 @@
 """Capture actual read-tool results and expose owner-scoped cross-Run lookup."""
+import json
 from collections.abc import Callable
 from inspect import signature
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime.tools import AsyncTool
 from Agent.runtime.errors import HarnessRuntimeError
+from Agent.domain.research.projection import project_record, encoded, heritage_ids
 
 RESEARCH_TOOL = "read_thread_research"
 
@@ -12,24 +14,60 @@ RESEARCH_TOOL = "read_thread_research"
 def research_descriptor():
     return ToolDescriptor(
         name=RESEARCH_TOOL,
-        description="按需读取当前会话以前 Run 的真实查询结果；来源与时间由服务端记录，不使用模型自报引用。",
+        description="读取本会话真实研究。默认给可用的有界资料视图，非遗查询保留各项目编号/名称/地区；可按记录、工具、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。summary 的 truncated_fields 只表示模型视图截断，不代表原文缺失：需要完整原文或跨过 160 字截断时，指定单个 record_id、view=text、text_offset 续读；next_offset 只表示还有其他记录，与正文 next_text_offset 不同。",
         input_schema={"type": "object", "properties": {
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
+            "record_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 20, "uniqueItems": True},
+            "query_text": {"type": "string", "maxLength": 200},
+            "target_date": {"type": "string", "format": "date"},
+            "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
+            "text_offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
+            "view": {"type": "string", "enum": ["summary", "text"]},
         }, "additionalProperties": False},
-        timeout_seconds=10, idempotent=True,
+        timeout_seconds=10, idempotent=True, finalization=True, recovery_safe=True,
     )
 
 
 def build_research_reader(composition_resolver: Callable) -> AsyncTool:
-    async def read(limit=5, tool_name=None, *, actor_user_id=None, thread_id=None):
+    async def read(limit=5, tool_name=None, record_ids=None, query_text=None, target_date=None,
+                   offset=0, text_offset=0, view="summary", *, actor_user_id=None, thread_id=None):
         if not actor_user_id or not thread_id:
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                                                   message="缺少可信的会话执行上下文")
-        store = composition_resolver().persistence.research_store
-        return {"records": store.list_for_thread(thread_id=thread_id,
-                                                  actor_user_id=actor_user_id,
-                                                  limit=limit, tool_name=tool_name)}
+        persistence = composition_resolver().persistence
+        if (text_offset or view == "text") and (not record_ids or len(record_ids) != 1):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message="正文续读必须指定单个记录")
+        filters = {key: value for key, value in dict(record_ids=record_ids, query_text=query_text,
+            target_date=target_date, offset=offset).items() if value}
+        if not record_ids and query_text is None and tool_name is None:
+            planning_store = getattr(persistence, "planning_store", None)
+            draft = planning_store.get_by_thread(thread_id, actor_user_id) if planning_store is not None else None
+            requirements = getattr(draft, "requirements", None)
+            targets = [getattr(pref, "name", "") for pref in getattr(draft, "manual_preferences", ())]
+            if requirements:
+                targets.append(requirements.value_of("departure_location") or "")
+                if target_date is None and requirements.value_of("plan_date"):
+                    filters["target_date"] = requirements.value_of("plan_date")
+            if any(targets):
+                filters["targets"] = tuple(dict.fromkeys(value for value in targets if value))[:8]
+        rows = persistence.research_store.list_for_thread(thread_id=thread_id,
+            actor_user_id=actor_user_id, limit=min(20, limit + 1), tool_name=tool_name, **filters)
+        records = []
+        for row in rows[:limit]:
+            projected = project_record(row, text_offset=text_offset, view=view)
+            if len(encoded({"records": [*records, projected], "applied_filters": filters})) > 11600:
+                break
+            records.append(projected)
+        has_more = len(rows) > len(records)
+        if not has_more and len(rows) == 20 and len(records) == 20:
+            probe_filters = {**filters, "offset": offset + len(records)}
+            has_more = bool(persistence.research_store.list_for_thread(thread_id=thread_id,
+                actor_user_id=actor_user_id, limit=1, tool_name=tool_name, **probe_filters))
+        return {"records": records, "applied_filters": filters,
+            "next_offset": offset + len(records) if has_more else None,
+            "projection": {"max_record_characters": 2000, "max_total_characters": 12000,
+                "full_observations_preserved": True, "dated_query_filter_does_not_verify_claims": True}}
     return AsyncTool(research_descriptor(), read)
 
 
@@ -50,12 +88,26 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
             if name in parameters:
                 forwarded[name] = value
         result = await original(**forwarded)
+        # C71：截断投影只面向模型；完整上游结果仍进研究 owner 的审计记录。
+        stored_result = result
+        private_full = None
+        if isinstance(result, dict) and "_full_result" in result:
+            public = {key: value for key, value in result.items() if key != "_full_result"}
+            private_full = result["_full_result"]
+            try:
+                oversized = len(json.dumps(private_full, ensure_ascii=False, default=str)) > 200_000
+            except (TypeError, ValueError):
+                oversized = True
+            stored_result = ({**public, "full_result": (
+                {"truncated_at_source": True, "reason": "provider_payload_oversize"}
+                if oversized else private_full)})
+            result = public
         if actor_user_id and thread_id and run_id:
             try:
                 record_id = composition_resolver().persistence.research_store.record(
                     thread_id=thread_id, actor_user_id=actor_user_id,
                     run_id=run_id, tool_name=tool.descriptor.name,
-                    query=kwargs, result=result,
+                    query=kwargs, result=stored_result,
                 )
             except Exception:
                 # The live provider answer remains usable; make loss of durable
@@ -64,7 +116,30 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
             else:
                 status = {"status": "persisted", "record_id": record_id}
             if isinstance(result, dict):
-                return {**result, "research_record_status": status}
+                captured = {**result, "research_record_status": status}
+                if tool.descriptor.name == "query_heritage" and status.get("status") == "persisted":
+                    identities = heritage_ids(stored_result)
+                    if identities:
+                        # D1/D-42：查询返回即给出"引用哪个字段、用哪条记录"，
+                        # 不需要模型猜 record_id 或把 heritage_id 当成证据本身。
+                        payload = stored_result.get("result", stored_result)
+                        entries = payload.get("items") if isinstance(payload, dict) else None
+                        captured["observation_binding"] = {
+                            "field": "observation_ids",
+                            "record_id": status["record_id"],
+                            "heritage_ids": identities[:20],
+                            "items": [{key: item.get(key) for key in
+                                       ("heritage_id", "name", "category", "region") if item.get(key)}
+                                      for item in (entries or [])[:10] if isinstance(item, dict)],
+                            "quote_fields": ["introduction", "features", "history", "value",
+                                             "inheritors", "protection"],
+                            "quote_hint": ("quote 必须逐字来自该记录中同一项目的字段；"
+                                           "模型视图截断时用 read_thread_research("
+                                           "record_ids=[...], view=\"text\") 读完整原文，"
+                                           "不要改写、拼接或跨项目引用。"),
+                            "note": "把该记录写入引用这些项目的 heritage 活动的 observation_ids",
+                        }
+                return captured
             return {"result": result, "research_record_status": status}
         return result
-    return AsyncTool(tool.descriptor, captured)
+    return AsyncTool(tool.descriptor, captured, reconcile=tool.reconcile)

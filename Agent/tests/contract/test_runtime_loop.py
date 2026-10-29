@@ -329,3 +329,23 @@ class _ScriptedStreamingModel:
     async def step(self, request):
         model = self._steps.pop(0)
         return await model.step(request)
+
+
+def test_planning_limits_are_wired_for_tool_rounds_and_review_budget():
+    from types import SimpleNamespace
+
+    from Agent.runtime.loop.graph_loop import _segment_budget, _tool_round_limit
+
+    limits = for_testing().model_copy(update={
+        "max_tool_rounds": 15,
+        "max_planning_tool_rounds": 30,
+        "planning_token_budget": 409600,
+    })
+    rt = SimpleNamespace(limits=limits)
+    assert _tool_round_limit(rt, {"tool_round_limit": 15}) == 15
+    assert _tool_round_limit(
+        rt, {"tool_round_limit": 15, "planning_active": True}) == 30
+    assert _tool_round_limit(
+        rt, {"tool_round_limit": 15}, SimpleNamespace(tool_rounds=7)) == 7
+    assert _segment_budget(rt, {"planning_active": True}, None) == 409600
+    assert _segment_budget(rt, {}, None) == limits.model_token_budget

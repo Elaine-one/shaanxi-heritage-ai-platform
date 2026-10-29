@@ -62,7 +62,10 @@ from Agent.infrastructure.persistence import (
 )
 # 经包级导入：子模块名的字面拼写会被"不绑定端口"守卫的子串检查无辜命中
 from Agent.runtime import default_context_assembler, default_transcript_resolver
+from Agent.runtime.conversation_context import ConversationContextModel
 from Agent.runtime.checkpoint import resolve_checkpoint_db
+from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.harness import HeritageHarness
 from Agent.runtime.model import RuntimeModel
 from Agent.runtime.persistent_harness import PersistentHeritageHarness
@@ -78,85 +81,62 @@ from Agent.domain.planning_draft.planning import (
     render_planning_guidance,
 )
 from Agent.orchestration.planning_interaction import build_interaction_answer_sink
-from Agent.orchestration.travel_generation import TravelGenerationRunner
-from Agent.orchestration.guide_builder import GuideBuilder
-from Agent.orchestration.route_focus_selector import RouteFocusSelector
-from Agent.orchestration.model_day_planner import ModelDayPlanner
 
 
 def _planning_guidance_provider(planning_store, plan_store=None, *,
-                                itinerary_refresh_available: bool = False):
-    """构造草稿引导文本 provider（组合根闭包；owner 校验在 store 层）。
-
-    无草稿 → ``render_no_draft_guidance()``（规划自发起：告知模型当前无
-    草稿、可调 ``start_planning`` 创建，并划定「仅咨询不建草稿」边界）；
-    未认证 actor → ``None``（不注入）；读取异常向上传播，由组装层既有
-    fail-closed 语义落为 Run 安全终止（不静默丢弃、不伪造内容）。
-
-    ``itinerary_refresh_available``：只有 ``refresh_working_itinerary``
-    真的注册进工具目录时才写它的使用规则——**说明书与装配同源**，不得
-    让模型看到目录里没有的工具指令。
-    """
-
-    def provider(thread_id: str, actor_user_id: str | None) -> str | None:
+                                itinerary_refresh_available=False, research_store=None):
+    """Project requirements and C71 working facts; never infer report from approval."""
+    def provider(thread_id, actor_user_id):
         if not actor_user_id:
             return None
         draft = planning_store.get_by_thread(thread_id, actor_user_id)
         if draft is None:
             return render_no_draft_guidance()
-        guidance = render_planning_guidance(draft, compute_readiness(draft))
-        # 工作流 SOP（何时重算、何时制作攻略、如何修订）已移交技能
-        # （travel-planning / plan-revision / export-preview），由模型经
-        # load_skill 按需取回。此处只投影**状态事实**，不重复行为指引。
-        if plan_store is None:
-            return guidance
-        plan_rows = plan_store.list_plans_by_thread(thread_id, actor_user_id)
-        if not plan_rows:
-            return guidance
-        plan = plan_rows[0]
-        if draft.status.value == "confirmed":
-            revision_id = plan.committed_revision_id
-            label = "当前已保存行程"
-        else:
-            revision_id = plan.candidate_revision_id
-            label = "当前候选行程"
-        if not revision_id:
-            return guidance
-        from Agent.domain.itinerary.travel_planning import candidate_from_payload
-        from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
-
-        revision = plan_store.get_revision(revision_id, actor_user_id)
-        itinerary = candidate_from_payload(revision.payload)
-        lines = ["\n权威行程状态（由服务端当前候选计算；优先于历史聊天中的判断）："]
-        lines.append(f"当前行程 revision_id：{revision.revision_id}；制作攻略工具使用当前草稿版本。")
-        for day in itinerary.days:
-            if day.items:
-                items = "、".join(
-                    f"{item.title}（{item.information_status.value}）"
-                    for item in day.items
-                )
-                lines.append(f"第{day.day_index}天工作稿条目：{items}。顺序与时间为计划建议，未有真实研究来源的地点信息不得说成已核实事实。")
-        lines.append("需要延续以前 Run 的地图/天气/知识查询时，先按需调用 read_thread_research；其中来源与时间由服务端记录。")
-        if draft.status.value == "candidate_ready":
-            lines.append("当前草稿已可制作攻略（用户明确要求时调用 prepare_travel_report）。")
-        elif draft.status.value == "confirmed":
-            lines.append("这份行程已保存。")
-        findings = transport_quality_blockers(itinerary)
-        if not itinerary.days:
-            lines.append(f"{label}还是空白工作稿；可直接用 edit_working_draft 开始，不要求先触发固定路线生成阶段。")
-        elif findings:
-            lines.append("服务端发现以下可修复提示；它们不阻止工作稿继续编辑或显式保存：")
-            lines.extend("- 提示：" + str(item) for item in findings)
-            lines.append("可按需查询真实路线并用 edit_working_draft 关联结果；不得把未查询内容说成已核实。")
-        else:
-            lines.append("当前工作稿仍可继续讨论；路线数字只在关联实际查询后作为事实呈现。")
-        return guidance + "\n" + "\n".join(lines)
-
+        import json
+        readiness = compute_readiness(draft)
+        from Agent.domain.planning_draft.planning import planning_missing_labels
+        lines = ["当前草稿编号（update_draft 的 draft_id）：" + draft.draft_id,
+                 "当前需求版本：" + str(draft.version),
+                 "需求（保留字段来源）：" + json.dumps(draft.requirements.as_storage_dict(), ensure_ascii=False),
+                 "手选项目必须保留：" + ", ".join(item.heritage_id for item in draft.manual_preferences)]
+        lines.extend(readiness.summary_lines)
+        lines.append("条件收集：" + ("主要条件已记录" if readiness.ready else "仍有建议补充项"))
+        missing = planning_missing_labels(readiness)
+        if missing:
+            lines.append("建议补充（不阻塞）：" + "、".join(missing))
+        # C71 交付顺序：报告激活要求非空工作稿；不能在报告任务里先排行程。
+        lines.append("若用户本轮明确要求生成或更新攻略：先用 read_working_draft 检查工作稿；"
+                     "没有行程活动时先用 edit_working_draft 形成至少一个行程日与活动，"
+                     "再 begin_report_task。报告只渲染工作稿，不在报告任务里排行程；"
+                     "预算/偏好等建议项未定不阻塞，报告中如实标注。")
+        if plan_store is not None:
+            from Agent.domain.itinerary.working_plan import working_snapshot, working_view
+            from Agent.runtime import HarnessRuntimeError
+            try:
+                snapshot = working_snapshot(
+                    planning_store, plan_store, thread_id, actor_user_id)
+                from Agent.orchestration.place_scope import working_place_scope
+                scope = working_place_scope(
+                    research_store, thread_id=thread_id,
+                    actor_user_id=actor_user_id, plan=snapshot[3])
+                view = working_view(*snapshot, place_scope=scope)
+            except HarnessRuntimeError as error:
+                if error.code.value != "PLAN_REVISION_CONFLICT":
+                    raise
+                lines.append("旧工作稿需显式转换；不要重排或覆盖历史。")
+            else:
+                lines.append("权威工作稿：" + json.dumps(view, ensure_ascii=False))
+        lines.append("直接通过 edit_working_draft 提出统一活动，先核验时间和位置链。生成报告使用独立操作并自动保存；已保存不等于核心安排已落实。")
+        return "\n".join(lines)
     return provider
+
+
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import PermissionProvider, ToolExecutor
 
 from Agent.runtime.planning_model import PlanningStateModel
+from Agent.orchestration.report_delivery import ReportDeliveryService
+from Agent.orchestration.report_task_policy import ReportTaskPolicy
 from Agent.api_v1.auth import IdentityProvider
 from Agent.api_v1.deps import CanonicalDeps
 
@@ -300,6 +280,7 @@ def build_canonical_deps_from_env(
         transcript_repo=persistence.transcript_store,
         plan_repo=persistence.plan_store,
         artifact_service=persistence.artifact_store,
+        report_service=ReportDeliveryService(persistence),
         identity_provider=identity_provider,
         readiness_probes=(MySqlReadinessProbe(persistence.pool),),
         planning_repo=persistence.planning_store,
@@ -313,6 +294,8 @@ def build_canonical_deps_from_env(
         ),
         # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释的真机教训）
         knowledge_retrieval=knowledge_retrieval,
+        # 工作稿读模型与报告 compose 共用已核实地点归属（P0）。
+        research_store=getattr(persistence, "research_store", None),
     )
     return CanonicalComposition(deps=deps, persistence=persistence, config=config)
 
@@ -430,6 +413,8 @@ def build_canonical_persistent_composition(
                 raise ValueError("知识检索工厂不得返回 None")
             require_production_knowledge_retrieval(knowledge_retrieval)
             closeables = (close_retrieval,)
+        report_service = ReportDeliveryService(
+            persistence, place_resolver=getattr(travel_generation, "geocoding", None))
         deps_bundle = HarnessDependencies(
             limits=load_runtime_limits(env),
             event_store=persistence.event_store,
@@ -456,7 +441,12 @@ def build_canonical_persistent_composition(
             knowledge_retrieval=knowledge_retrieval,
             profile_policy=profile_policy,
             skill_loader=skill_loader,
+            task_policy=ReportTaskPolicy(report_service),
         )
+        checkpoint_path = resolve_checkpoint_db(env)
+        tool_journal = (SqliteToolExecutionJournal(checkpoint_path) if checkpoint_path
+                        else InMemoryToolExecutionJournal())
+        async_closeables = (*async_closeables, tool_journal.aclose)
         harness = PersistentHeritageHarness(
             deps=deps_bundle,
             run_store=persistence.run_store,
@@ -464,9 +454,12 @@ def build_canonical_persistent_composition(
             transcript_repo=persistence.transcript_store,
             expose_thinking=_parse_expose_thinking(env),
             recovery_store=persistence.recovery_store,
-            model=PlanningStateModel(model, _planning_guidance_provider(
+            model=PlanningStateModel(ConversationContextModel(model,
+                thread_repo=persistence.thread_store, transcript_repo=persistence.transcript_store,
+                summary_store=persistence.conversation_summary_store, skill_loader=skill_loader), _planning_guidance_provider(
                 persistence.planning_store, persistence.plan_store,
                 itinerary_refresh_available=travel_generation is not None,
+                research_store=getattr(persistence, "research_store", None),
             )),
             executor=executor,
             plan_repo=persistence.plan_store,
@@ -474,33 +467,19 @@ def build_canonical_persistent_composition(
             # B07-C23：执行现场 durable checkpoint（interaction 挂起/恢复）。
             # 未配置 AGENT_CHECKPOINT_DB 时退化为实例级内存现场
             # （重启后挂起 Run 不可恢复）——生产部署必须配置该文件路径。
-            checkpoint_db=resolve_checkpoint_db(env),
-            generation_runner=(generation_runner :=
-                TravelGenerationRunner(
-                    planning_store=persistence.planning_store,
-                    plan_store=persistence.plan_store,
-                    planner=travel_generation.planner,
-                    geocoding=getattr(travel_generation, "geocoding", None),
-                    # B07-C21：出发地歧义仲裁（确定性打分定不了时的模型兜底）
-                    # 与行程叙述撰写。模型由组合根显式注入；缺席则各自降级
-                    # （仲裁不启用、叙述回退确定性文案），不阻塞生成。
-                    origin_arbiter=(
-                        ModelLocationArbiter(ModelTextCompleter(model))
-                        if model is not None else None
-                    ),
-                    guide_builder=(GuideBuilder(
-                        model=model, limits=deps_bundle.limits,
-                        poi=getattr(travel_generation, "poi", None),
-                        travel=travel_generation,
-                    ) if model is not None else None),
-                    focus_selector=(RouteFocusSelector(model=model, limits=deps_bundle.limits)
-                                    if model is not None else None),
-                    day_planner=(ModelDayPlanner(model=model, limits=deps_bundle.limits)
-                                 if model is not None else None),
-                )
-                if travel_generation is not None
-                else None
-            ),
+            checkpoint_db=checkpoint_path,
+            tool_journal=tool_journal,
+            execution_archive=persistence.execution_archive,
+            # D-35：显式 owner 退休只记证明与阶段，不删除归档/对话/费用/报告。
+            retirement_ledger=persistence.retirement_store,
+            report_lookup=persistence.report_store.list_for_run,
+            report_open_lookup=persistence.report_store.has_open_for_run,
+            summary_store=persistence.conversation_summary_store,
+            planning_store=persistence.planning_store,
+            research_store=getattr(persistence, "research_store", None),
+            thread_deletion_store=persistence.thread_deletion_store,
+            report_store=persistence.report_store,
+            generation_runner=None,  # C71: main Agent proposes activities directly
         )
     except Exception:
         for closer in reversed(closeables):
@@ -518,6 +497,7 @@ def build_canonical_persistent_composition(
         transcript_repo=persistence.transcript_store,
         plan_repo=persistence.plan_store,
         artifact_service=persistence.artifact_store,
+        report_service=report_service,
         identity_provider=identity_provider,
         readiness_probes=(MySqlReadinessProbe(persistence.pool),),
         planning_repo=persistence.planning_store,
@@ -532,6 +512,8 @@ def build_canonical_persistent_composition(
         ),
         # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释的真机教训）
         knowledge_retrieval=knowledge_retrieval,
+        # 工作稿读模型与报告 compose 共用已核实地点归属（P0）。
+        research_store=getattr(persistence, "research_store", None),
     )
     return CanonicalComposition(
         deps=deps,
@@ -539,5 +521,5 @@ def build_canonical_persistent_composition(
         config=config,
         closeables=closeables,
         async_closeables=async_closeables,
-        working_itinerary_runner=generation_runner,
+        working_itinerary_runner=None,
     )

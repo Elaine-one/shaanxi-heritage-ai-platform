@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -30,8 +32,7 @@ from Agent.core.contracts import (
     validate_id,
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository, PlanRevision
-from Agent.domain.candidates.candidate_gates import open_items
-from Agent.domain.itinerary.travel_planning import candidate_from_payload
+from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.infrastructure.rendering.html_report_renderer import (
     report_script_csp_source,
 )
@@ -53,11 +54,13 @@ from .health import (
 from .schemas import (
     ActiveRunBrief,
     ArtifactRequest,
-    PlanningPlanListResponse,
-    PlanningSavedPlanArtifactResponse,
-    PlanningSavedPlanResponse,
+    PlanningReportListResponse,
+    PlanningReportRowResponse,
+    PlanningReportVersionListResponse,
+    PlanningReportVersionResponse,
     ArtifactResponse,
     CancelRunRequest,
+    RecoverRunRequest,
     CreateRevisionRequest,
     PendingInteractionBrief,
     PlanResponse,
@@ -65,7 +68,11 @@ from .schemas import (
     RevisionResponse,
     ResolveRevisionRequest,
     RunCreateRequest,
+    RetireRunRequest,
     RunResponse,
+    RetirementResponse,
+    ThreadDeleteRequest,
+    ThreadDeleteResponse,
     ThreadActiveRunResponse,
     ThreadCreateRequest,
     ThreadListResponse,
@@ -119,7 +126,9 @@ async def require_actor(
     return identity.user_id
 
 
-def _require_thread_owner(deps: CanonicalDeps, thread_id: str, actor: str) -> ThreadMetadata:
+def _require_thread_owner_including_deleted(
+    deps: CanonicalDeps, thread_id: str, actor: str,
+) -> ThreadMetadata:
     meta = deps.thread_repo.get(thread_id)
     if meta is None:
         raise HarnessRuntimeError.from_error(
@@ -129,6 +138,16 @@ def _require_thread_owner(deps: CanonicalDeps, thread_id: str, actor: str) -> Th
     if meta.user_id != actor:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.THREAD_FORBIDDEN, message="无权访问该 Thread",
+        )
+    return meta
+
+
+def _require_thread_owner(deps: CanonicalDeps, thread_id: str, actor: str) -> ThreadMetadata:
+    """Active Thread only: deletion revokes every content/execution read."""
+    meta = _require_thread_owner_including_deleted(deps, thread_id, actor)
+    if meta.status is ThreadStatus.DELETED:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除",
         )
     return meta
 
@@ -155,6 +174,35 @@ async def create_thread(
         thread_id=thread_id, user_id=actor,
         status=metadata.status, created_at=metadata.created_at.isoformat(),
         updated_at=metadata.updated_at.isoformat(),
+    )
+
+
+@router.delete("/threads/{thread_id}", response_model=ThreadDeleteResponse)
+async def delete_thread_endpoint(
+    thread_id: str,
+    body: ThreadDeleteRequest | None = None,
+    actor: str = Depends(require_actor),
+    deps: CanonicalDeps = Depends(_deps),
+):
+    """Owner-scoped Thread deletion; idempotent and phase-aware.
+
+    Access is revoked before physical cleanup. Reports and fee receipts are
+    retained; a blocked run/owner leaves access revoked with a retryable phase.
+    """
+    validate_id("thread_id", thread_id)
+    _require_thread_owner_including_deleted(deps, thread_id, actor)
+    result = await deps.harness.delete_thread(thread_id, actor)
+    return ThreadDeleteResponse(
+        thread_id=result.thread_id, status=ThreadStatus.DELETED,
+        deletion_id=result.deletion_id, phase=result.phase,
+        access_revoked=result.access_revoked,
+        cleanup_complete=result.cleanup_complete,
+        blocked_reason=result.blocked_reason, steps=result.steps,
+        counts=result.counts, failures=result.failures,
+        attempts=result.attempts, legacy=result.legacy,
+        unknown_counts=list(getattr(result, "unknown_counts", ()) or ()),
+        scope_kind=getattr(result, "scope_kind", None),
+        history_unproven=getattr(result, "history_unproven", False),
     )
 
 
@@ -218,16 +266,23 @@ async def get_transcript(
     协议不变），``next_after=None`` 表示已到末尾。"""
     validate_id("thread_id", thread_id)
     _require_thread_owner(deps, thread_id, actor)
+    from Agent.runtime.visible_text import redact_visible_text
     messages = deps.transcript_repo.list_messages(thread_id)
     remaining = [m for m in messages if m.sequence > after]
     page = remaining[:limit]
     has_more = len(remaining) > limit
+
+    def _visible(message):
+        data = message.model_dump(mode="json")
+        # 历史消息可能保存了旧版模型输出的内部词；读取边界统一脱敏，
+        # 用户输入原文不动。
+        if message.role.value in {"assistant", "system"} and data.get("content"):
+            data["content"] = redact_visible_text(data["content"])
+        return TranscriptMessageResponse(**data)
+
     return TranscriptResponse(
         thread_id=thread_id,
-        messages=[
-            TranscriptMessageResponse(**m.model_dump(mode="json"))
-            for m in page
-        ],
+        messages=[_visible(message) for message in page],
         next_after=(page[-1].sequence if page and has_more else None),
     )
 
@@ -248,15 +303,61 @@ async def create_run(
 ):
     validate_id("thread_id", thread_id)
     _require_thread_owner(deps, thread_id, actor)
+    execution_context = await planning_execution_context(deps, request, actor)
+    if body.report_action is not None:
+        execution_context.update(_report_action_context(deps, thread_id, actor, body.report_action))
     handle = await deps.harness.start_run(StartRunCommand(
         thread_id=thread_id,
         user_input=body.user_input,
         actor_user_id=actor,
-        execution_context=await planning_execution_context(deps, request, actor),
+        execution_context=execution_context,
     ))
     return RunResponse(
         run_id=handle.run_id, thread_id=handle.thread_id, status=handle.status,
     )
+
+
+def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str, action) -> dict:
+    """C71 §6 UI 动作：服务端固定草稿快照与请求键，前端不得自报。
+
+    请求键由服务端生成（一次点击 = 一次明确更新请求）；来源版本取请求
+    时刻的工作指针，后续工作稿变化由发布侧 CAS 识别为 superseded，模型
+    必须显式重绑定。
+    """
+    if deps.report_service is None or deps.planning_repo is None:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
+            message="报告交付能力未装配", retryable=True,
+        )
+    if deps.planning_repo.get_by_thread(thread_id, actor) is None:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR,
+            message="尚无规划工作稿，请先在对话中说明需求",
+        )
+    from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
+    draft, _plan, revision, itinerary = working_snapshot(
+        deps.planning_repo, deps.plan_repo, thread_id, actor)
+    delivery = delivery_status(draft, revision, itinerary)
+    if not delivery["can_generate_report"]:
+        blocker = delivery["blockers"][0]
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR,
+            message=blocker["message"],
+            details={
+                "reason": "report_source_empty",
+                "blockers": delivery["blockers"],
+                "current_revision_id": revision.revision_id if revision else None,
+                "current_draft_version": draft.version,
+                "next_step": blocker["next_step"],
+            },
+        )
+    return {"report_action": {
+                "purpose": action.purpose,
+                "core_requirements": [requirement.model_dump() for requirement in action.core_requirements],
+                "expected_revision_id": revision.revision_id if revision else None,
+                "expected_draft_version": draft.version,
+            },
+            "report_request_key": f"ui:{uuid4().hex}:report"}
 
 
 @router.get("/runs/{run_id}", response_model=RunResponse)
@@ -276,6 +377,43 @@ async def get_run(
     )
 
 
+@router.post("/runs/{run_id}/recover", response_model=RunResponse, status_code=status.HTTP_202_ACCEPTED)
+async def recover_run_endpoint(
+    run_id: str, body: RecoverRunRequest, request: Request,
+    actor: str = Depends(require_actor), deps: CanonicalDeps = Depends(_deps),
+):
+    validate_id("run_id", run_id)
+    snapshot = await deps.harness.get_run(run_id)
+    _require_thread_owner(deps, snapshot.thread_id, actor)
+    handle = await deps.harness.recover_run(run_id, actor,
+        execution_context=await planning_execution_context(deps, request, actor))
+    return RunResponse(run_id=handle.run_id, thread_id=handle.thread_id, status=handle.status)
+
+
+@router.post("/runs/{run_id}/retire", response_model=RetirementResponse)
+async def retire_run_endpoint(
+    run_id: str, body: RetireRunRequest,
+    actor: str = Depends(require_actor),
+    deps: CanonicalDeps = Depends(_deps),
+):
+    """显式退休一个终态 Run 的恢复现场（D-35）。
+
+    只删除该 Run 的检查点与派生回执；原始归档、公开对话、费用、终态事件
+    与报告成果全部保留。拒绝时不删除任何记录。
+    """
+    validate_id("run_id", run_id)
+    snapshot = await deps.harness.get_run(run_id)
+    _require_thread_owner(deps, snapshot.thread_id, actor)
+    result = await deps.harness.retire_run(run_id, actor)
+    return RetirementResponse(
+        run_id=result.run_id, retirement_id=result.retirement_id,
+        checkpoint_rows=result.counts.checkpoints, write_rows=result.counts.writes,
+        tool_receipts=result.counts.tool_receipts,
+        stage_receipts=result.counts.stage_receipts,
+        already_retired=result.already_retired,
+    )
+
+
 @router.post("/runs/{run_id}/cancel", response_model=RunResponse)
 async def cancel_run(
     run_id: str,
@@ -284,6 +422,8 @@ async def cancel_run(
     deps: CanonicalDeps = Depends(_deps),
 ):
     validate_id("run_id", run_id)
+    snapshot = await deps.harness.get_run(run_id)
+    _require_thread_owner(deps, snapshot.thread_id, actor)
     snapshot = await deps.harness.cancel_run(run_id, actor)  # harness 内部校验 owner
     return RunResponse(
         run_id=snapshot.run_id, thread_id=snapshot.thread_id, status=snapshot.status,
@@ -401,97 +541,96 @@ def _plan_repo(deps: CanonicalDeps) -> InMemoryPlanRepository:
 # ── 我的规划列表（B07-C14 §1.5；GET /plans）──────────────────────────────
 
 
-def _saved_plan_row(
-    deps: CanonicalDeps, actor: str, revision,
-) -> PlanningSavedPlanResponse | None:
-    """committed revision → 列表行投影（§1.5）。
-
-    thread 删除过滤（§3.4"对 owner 不可用"语义——已删除 Thread 的 plan
-    不入列）与 artifact/draft 引用查询在本层统一承担（plan 仓储不感知
-    Thread/artifact/planning 生命周期，双实现语义单点）；行程摘要解析
-    失败不阻塞列表——该行以 ``summary_available=False`` 最小呈现，不
-    伪造数据；``pending_count`` 与 accept 门 ``open_items`` 同口径
-    （candidate_gates 单点）。
-    """
-    meta = deps.thread_repo.get(revision.thread_id)
-    if meta is None or meta.status is ThreadStatus.DELETED:
-        return None
-    draft_id = None
-    if deps.planning_repo is not None:
-        draft = deps.planning_repo.get_by_thread(revision.thread_id, actor)
-        draft_id = draft.draft_id if draft is not None else None
-    artifact = _artifact_svc(deps).find_for_revision(
-        revision.revision_id, "html", actor,
-    )
-    artifact_ref = (
-        PlanningSavedPlanArtifactResponse(
-            artifact_id=artifact.artifact_id, status=artifact.status.value,
-        )
-        if artifact is not None else None
-    )
-    row_id = dict(
-        plan_id=revision.plan_id, thread_id=revision.thread_id,
-        draft_id=draft_id, revision_id=revision.revision_id,
-        saved_at=revision.committed_at or revision.created_at,
-        artifact=artifact_ref,
-    )
-    try:
-        itinerary = candidate_from_payload(revision.payload)
-        pending_count = len(open_items(revision))
-    except Exception:
-        # payload 畸形（历史/损坏数据）：最小摘要如实降级，不伪造、不吞行
-        return PlanningSavedPlanResponse(**row_id, summary_available=False)
-    names: list[str] = []
-    seen: set[str] = set()
-    for day in itinerary.days:
-        for item in day.items:
-            name = item.location or item.title
-            if name and name not in seen:
-                seen.add(name)
-                names.append(name)
-                if len(names) >= 20:
-                    break
-        if len(names) >= 20:
-            break
-    return PlanningSavedPlanResponse(
-        **row_id,
-        origin_name=itinerary.origin.name,
-        day_count=len(itinerary.days),
-        stop_count=sum(len(day.items) for day in itinerary.days),
-        heritage_names=names,
-        pending_count=pending_count,
-    )
-
-@router.get("/plans", response_model=PlanningPlanListResponse)
+@router.get("/plans", response_model=PlanningReportListResponse)
 async def list_saved_plans(
     actor: str = Depends(require_actor),
-    limit: int = Query(20, ge=1, le=50, description="单页最大规划数"),
+    limit: int = Query(20, ge=1, le=50, description="单页最大报告数"),
     cursor: str | None = Query(
         None, description="分页 cursor（上一页响应的 next_cursor）",
     ),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """我的规划列表（B07-C14 §1.5）：owner-scoped 已保存规划（仅
-    committed revision 非空的 plan；跨 Thread 聚合）。
+    """我的攻略列表（C71 §6）：每 Plan 一条最新保存报告。
 
-    - 排序 ``(committed_at, plan_id)`` 倒序 + keyset 分页（仓储下推，
-      ``next_cursor=None`` 表示已到末尾；非法 cursor 经统一错误映射 422）；
-    - 已删除 Thread 的 plan 不入列（§3.4）；C11-E 遗留 committed 指针
-      为空的 plan 不入列（列表按 committed 查询是 C14 语义，不伪造
-      兼容，D-1 预告兑现）；
-    - 行摘要解析失败 → 该行 ``summary_available=False`` 最小呈现，
-      整体仍 200。
+    读取以 ``plans.latest_report_id`` 为唯一入口——新写链保存时推进该指针，
+    不依赖旧 committed/candidate 审批指针；``report_outdated`` 表示工作稿
+    在报告之后又有修改（旧报告仍可查看）；已删除 Thread 不入列；历史旧
+    Artifact 无 assessment 时如实为 null（历史未评估，不追认）。
     """
-    revisions, next_cursor = _plan_repo(deps).list_saved_plans(
+    service = deps.report_service
+    if service is None:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
+            message="报告交付能力未装配", retryable=True,
+        )
+    rows, next_cursor = service.operations.list_latest_reports(
         actor, limit=limit, cursor=cursor,
     )
-    rows = [
-        row for row in (
-            _saved_plan_row(deps, actor, revision) for revision in revisions
+    reports = [_report_row(deps, actor, row) for row in rows]
+    return PlanningReportListResponse(reports=reports, next_cursor=next_cursor)
+
+
+def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRowResponse:
+    metadata = row["metadata"] or {}
+    summary = dict(summary_available=True, origin_name=None, day_count=None,
+                   stop_count=None, heritage_names=[], pending_count=None)
+    try:
+        revision = deps.plan_repo.get_revision(row["source_revision_id"], actor)
+        plan = ActivityPlan.from_payload(revision.payload)
+        names, seen = [], set()
+        for day in plan.days:
+            for item in day.items:
+                name = item.place.name if item.place else item.title
+                if name and name not in seen:
+                    seen.add(name)
+                    names.append(name)
+        summary.update(origin_name=plan.departure.name if plan.departure else None,
+                       day_count=len(plan.days),
+                       stop_count=sum(len(day.items) for day in plan.days),
+                       heritage_names=names[:20],
+                       pending_count=len(plan.findings()))
+    except Exception:
+        # 历史/损坏 payload：最小呈现，不伪造行程摘要。
+        summary["summary_available"] = False
+    return PlanningReportRowResponse(
+        plan_id=row["plan_id"], thread_id=row["thread_id"],
+        artifact_id=row["artifact_id"], source_revision_id=row["source_revision_id"],
+        report_version=row["report_version"], assessment=row["assessment"],
+        report_outdated=row["report_outdated"], created_at=row["created_at"],
+        title=metadata.get("title"), content_url=f"/api/v1/artifacts/{row['artifact_id']}/content",
+        **summary)
+
+
+@router.get("/plans/{plan_id}/reports", response_model=PlanningReportVersionListResponse)
+async def list_plan_reports(
+    plan_id: str,
+    actor: str = Depends(require_actor),
+    limit: int = Query(20, ge=1, le=50),
+    cursor: str | None = Query(None),
+    deps: CanonicalDeps = Depends(_deps),
+):
+    """报告版本历史（C71 §6）：report_version 倒序，旧正文标 legacy_unassessed。"""
+    validate_id("plan_id", plan_id)
+    service = deps.report_service
+    if service is None:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
+            message="报告交付能力未装配", retryable=True,
         )
-        if row is not None
-    ]
-    return PlanningPlanListResponse(plans=rows, next_cursor=next_cursor)
+    rows, next_cursor = service.operations.list_report_versions(
+        plan_id, actor, limit=limit, cursor=cursor,
+    )
+    plan = deps.plan_repo.get_plan(plan_id, actor)
+    reports = [PlanningReportVersionResponse(
+        artifact_id=row["artifact_id"], source_revision_id=row["source_revision_id"],
+        report_version=row["report_version"], assessment=row["assessment"],
+        legacy_unassessed=row["legacy_unassessed"], created_at=row["created_at"],
+        title=(row["metadata"] or {}).get("title"),
+        is_latest=row["artifact_id"] == plan.latest_report_id,
+        content_url=f"/api/v1/artifacts/{row['artifact_id']}/content",
+    ) for row in rows]
+    return PlanningReportVersionListResponse(plan_id=plan_id, reports=reports,
+                                             next_cursor=next_cursor)
 
 
 def _artifact_svc(deps: CanonicalDeps) -> InMemoryArtifactService:
@@ -540,7 +679,8 @@ async def list_revisions(
     deps: CanonicalDeps = Depends(_deps),
 ):
     validate_id("plan_id", plan_id)
-    _plan_repo(deps).get_plan(plan_id, actor)  # owner 校验
+    plan = _plan_repo(deps).get_plan(plan_id, actor)  # owner 校验
+    _require_thread_owner(deps, plan.thread_id, actor)
     revisions = _plan_repo(deps).list_revisions(plan_id, actor)
     return [
         RevisionResponse(
@@ -564,6 +704,7 @@ async def get_revision_detail(
     validate_id("plan_id", plan_id)
     validate_id("revision_id", revision_id)
     revision = _plan_repo(deps).get_revision(revision_id, actor)  # owner 校验
+    _require_thread_owner(deps, revision.thread_id, actor)
     if revision.plan_id != plan_id:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLAN_REVISION_NOT_FOUND,
@@ -590,6 +731,7 @@ async def create_revision(
     """创建 candidate revision；expected_base 必须与当前 committed 一致。"""
     validate_id("plan_id", plan_id)
     plan = _plan_repo(deps).get_plan(plan_id, actor)
+    _require_thread_owner(deps, plan.thread_id, actor)
     # expected base 校验：第二条起必须提交当前 committed_revision_id
     if plan.committed_revision_id != body.expected_base_revision_id:
         raise HarnessRuntimeError.from_error(
@@ -629,8 +771,9 @@ async def resolve_revision(
     validate_id("plan_id", plan_id)
     validate_id("revision_id", revision_id)
     repo = _plan_repo(deps)
+    rev = repo.get_revision(revision_id, actor)
+    _require_thread_owner(deps, rev.thread_id, actor)
     if body.action == "commit":
-        rev = repo.get_revision(revision_id, actor)
         committed = repo.commit(
             plan_id, revision_id,
             expected_base_revision_id=rev.based_on_revision_id,
@@ -666,6 +809,7 @@ async def request_artifact(
 ):
     validate_id("revision_id", revision_id)
     revision = _plan_repo(deps).get_revision(revision_id, actor)
+    _require_thread_owner(deps, revision.thread_id, actor)
     artifact = _artifact_svc(deps).request(revision, body.format, actor)
     return ArtifactResponse(
         artifact_id=artifact.artifact_id, revision_id=artifact.revision_id,
@@ -683,6 +827,7 @@ async def get_artifact(
 ):
     validate_id("artifact_id", artifact_id)
     artifact = _artifact_svc(deps).get(artifact_id, actor)
+    _require_thread_owner(deps, artifact.thread_id, actor)
     return ArtifactResponse(
         artifact_id=artifact.artifact_id, revision_id=artifact.revision_id,
         plan_id=artifact.plan_id, thread_id=artifact.thread_id,
@@ -722,6 +867,7 @@ def _report_csp() -> str:
 @router.get("/artifacts/{artifact_id}/content")
 async def get_artifact_content(
     artifact_id: str,
+    download: bool = Query(False, description="true=按附件下载（C71 §6）"),
     actor: str = Depends(require_actor),
     deps: CanonicalDeps = Depends(_deps),
 ):
@@ -750,16 +896,27 @@ async def get_artifact_content(
     ``allow-same-origin``，文档源保持不透明。
     """
     validate_id("artifact_id", artifact_id)
+    artifact = _artifact_svc(deps).get(artifact_id, actor)
+    _require_thread_owner(deps, artifact.thread_id, actor)
     content_format, content = _artifact_svc(deps).get_content(
         artifact_id, actor,
     )
+    disposition = "inline"
+    if download:
+        # C71 §6：?download=1 为下载。中文标题按 RFC 5987 编码，ASCII
+        # 兜底文件名固定；标题中的控制字符/引号一律剔除（头注入防护）。
+        artifact = _artifact_svc(deps).get(artifact_id, actor)
+        title = str((artifact.metadata or {}).get("title") or "").replace('"', "").replace("\\", "")
+        title = "".join(char for char in title if char.isprintable())[:60] or "travel-report"
+        disposition = (f"attachment; filename=\"travel-report.html\"; "
+                       f"filename*=UTF-8''{quote(title)}.html")
     return Response(
         content=content,
         media_type=_artifact_media_type(content_format),
         headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": _report_csp(),
-            "Content-Disposition": "inline",
+            "Content-Disposition": disposition,
             "Cache-Control": "private, no-store",
         },
     )

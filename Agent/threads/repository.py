@@ -73,6 +73,10 @@ class TranscriptRepository(Protocol):
     按 Thread 隔离；cache/index 仅为可重建投影。
     """
 
+    def read_page(self, thread_id: str, *, start_sequence: int, limit: int) -> Sequence[TranscriptMessage]:
+        """Read at most limit original messages, sequence >= start_sequence, ascending."""
+        ...  # pragma: no cover
+
     def append(self, message: TranscriptMessage) -> TranscriptMessage:
         """追加一条消息；实现负责在 Thread 内分配/校验严格递增 sequence。"""
         ...  # pragma: no cover

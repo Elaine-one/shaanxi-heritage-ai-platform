@@ -101,16 +101,25 @@ from Agent.tools.web_research_tools import build_web_research_tools
 from Agent.tools.skill_tools import (
     build_load_skill_descriptor, build_load_skill_tool,
     build_search_tools_tool,
+    build_search_tools_descriptor,
 )
 from Agent.tools.working_draft import (
     edit_working_draft_descriptor, build_edit_working_draft_tool,
     read_working_draft_descriptor, build_read_working_draft_tool,
 )
-from Agent.tools.working_itinerary import (
-    build_working_itinerary_descriptor,
-    build_working_itinerary_tool,
-)
-from Agent.tools.report_preparation import report_descriptor, build_report_tool
+
+
+def _working_place_scope_provider(composition_ref):
+    """工具层不 import 编排层；地点归属由组合根注入。"""
+    def provide(*, thread_id, actor_user_id, plan):
+        composition = composition_ref[0] if composition_ref else None
+        persistence = getattr(composition, "persistence", None)
+        from Agent.orchestration.place_scope import working_place_scope
+        return working_place_scope(
+            getattr(persistence, "research_store", None),
+            thread_id=thread_id, actor_user_id=actor_user_id, plan=plan)
+    return provide
+from Agent.tools.report_preparation import report_descriptor, build_report_tool, report_task_descriptor, build_report_task_tool
 from Agent.tools.research_records import (
     build_research_reader, capture_research_tool, research_descriptor,
 )
@@ -126,6 +135,10 @@ from Agent.runtime.model_provider import build_canonical_production_model
 from Agent.prompts.skill_loader import FileSystemSkillLoader
 from Agent.runtime.profile import default_workbench_policy
 from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.tools.conversation_history import (
+    conversation_history_descriptor, build_conversation_history_reader,
+)
+from Agent.tools.execution_history import execution_history_descriptor, build_execution_history_reader
 from Agent.runtime.tools import ToolExecutor
 
 __all__ = [
@@ -331,14 +344,13 @@ def _load_dev_model_and_verify_url(
         "lookup_travel_weather", "lookup_travel_places",
         "lookup_travel_route", "lookup_travel_transit",
         "lookup_day_nearby_places", "internet_search", "fetch_webpage",
-        "read_thread_research", "edit_working_draft",
-        "refresh_working_itinerary", "prepare_travel_report",
     })
     tool_catalog = StaticToolCatalog([
         build_ask_user_descriptor(),
         build_favorites_descriptor(),
         build_start_planning_descriptor(),
         build_update_draft_descriptor(),
+        build_search_tools_descriptor(),
         *read_tool_descriptors,
     ], deferred=_DEFERRED_TOOLS)
     # C40：生产模型统一读取 LLM_*；显式测试工厂路径仍优先。
@@ -531,12 +543,11 @@ def build_dev_composition(env: dict[str, str] | None = None):
         env, (*heritage_read.descriptors, *graph_read.descriptors,
               *travel_read.descriptors, *mcp_read.descriptors,
               *rag_read.descriptors,
-              *web_research.descriptors, research_descriptor(),
+              *web_research.descriptors, research_descriptor(), conversation_history_descriptor(), execution_history_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
-              *((build_working_itinerary_descriptor(),) if travel_generation is not None else ()),
-              *((report_descriptor(),) if travel_generation is not None else ())),
+              report_task_descriptor(), report_descriptor()),
     )
     _assert_no_running_loop()  # 零资源 fail-closed（见 docstring）
     # 客户端显式注入（身份提供方不持有全局连接）；超时与 provider 默认一致。
@@ -565,14 +576,18 @@ def build_dev_composition(env: dict[str, str] | None = None):
                                    *rag_read.tools,
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
+                    build_conversation_history_reader(lambda: composition_ref[0]),
+                    build_execution_history_reader(),
                     build_load_skill_tool(skill_loader),
                     build_search_tools_tool(tool_catalog),
-                    build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
-                    build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
-                    *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
-                      if travel_generation is not None else ()),
-                    *((build_report_tool(lambda: composition_ref[0] if composition_ref else None),)
-                      if travel_generation is not None else ()),
+                    build_read_working_draft_tool(
+                        lambda: composition_ref[0] if composition_ref else None,
+                        _working_place_scope_provider(composition_ref)),
+                    build_edit_working_draft_tool(
+                        lambda: composition_ref[0] if composition_ref else None,
+                        _working_place_scope_provider(composition_ref)),
+                    build_report_task_tool(lambda: composition_ref[0]),
+                    build_report_tool(lambda: composition_ref[0]),
                 ],
                 default_timeout_seconds=10,
             ),
@@ -657,12 +672,11 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         env, (*heritage_read.descriptors, *graph_read.descriptors,
               *travel_read.descriptors, *mcp_read.descriptors,
               *rag_read.descriptors,
-              *web_research.descriptors, research_descriptor(),
+              *web_research.descriptors, research_descriptor(), conversation_history_descriptor(), execution_history_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
-              *((build_working_itinerary_descriptor(),) if travel_generation is not None else ()),
-              *((report_descriptor(),) if travel_generation is not None else ())),
+              report_task_descriptor(), report_descriptor()),
     )
     http_client = httpx.AsyncClient(timeout=5.0)
     composition = None
@@ -689,14 +703,18 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                                    *rag_read.tools,
                                    *web_research.tools)),
                     build_research_reader(lambda: composition_ref[0]),
+                    build_conversation_history_reader(lambda: composition_ref[0]),
+                    build_execution_history_reader(),
                     build_load_skill_tool(skill_loader),
                     build_search_tools_tool(tool_catalog),
-                    build_read_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
-                    build_edit_working_draft_tool(lambda: composition_ref[0] if composition_ref else None),
-                    *((build_working_itinerary_tool(lambda: composition_ref[0] if composition_ref else None),)
-                      if travel_generation is not None else ()),
-                    *((build_report_tool(lambda: composition_ref[0] if composition_ref else None),)
-                      if travel_generation is not None else ()),
+                    build_read_working_draft_tool(
+                        lambda: composition_ref[0] if composition_ref else None,
+                        _working_place_scope_provider(composition_ref)),
+                    build_edit_working_draft_tool(
+                        lambda: composition_ref[0] if composition_ref else None,
+                        _working_place_scope_provider(composition_ref)),
+                    build_report_task_tool(lambda: composition_ref[0]),
+                    build_report_tool(lambda: composition_ref[0]),
                 ],
                 default_timeout_seconds=10,
             ),

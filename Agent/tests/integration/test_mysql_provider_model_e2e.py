@@ -65,8 +65,10 @@ class SlowProvider:
         self.calls += 1
         if self.calls == 1:
             await asyncio.sleep(self._first)
-            return ModelCallResult(content="第一步", finish_reason="stop")
-        return ModelCallResult(content="done", finish_reason="stop")
+            return ModelCallResult(content="第一步", finish_reason="stop",
+                                   usage=ModelTokenUsage(2, 3, 5))
+        return ModelCallResult(content="done", finish_reason="stop",
+                               usage=ModelTokenUsage(2, 3, 5))
 
     def stream(self, request):
         raise NotImplementedError
@@ -107,7 +109,7 @@ class TestProviderModelPersistentE2E:
             ModelCallResult(content="持久化回答", finish_reason="stop",
                             usage=ModelTokenUsage(2, 3, 5)),
         ])
-        with e2e_session(ProviderRuntimeModel(provider)) as s:
+        with e2e_session(ProviderRuntimeModel(provider, context_window_tokens=131072)) as s:
             tid = s.create_thread()
             r = s.create_run(tid, "你好")
             assert r.status_code == 201, r.text
@@ -129,7 +131,7 @@ class TestProviderModelPersistentE2E:
         provider = FakeProvider([
             ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE),
         ])
-        with e2e_session(ProviderRuntimeModel(provider, max_retries=0)) as s:
+        with e2e_session(ProviderRuntimeModel(provider, max_retries=0, context_window_tokens=131072)) as s:
             tid = s.create_thread()
             r = s.create_run(tid, "会失败")
             assert r.status_code == 201, r.text
@@ -148,10 +150,12 @@ class TestProviderModelPersistentE2E:
     def test_provider_retry_then_success(self):
         provider = FakeProvider([
             ModelProviderFailureError(ModelProviderFailureKind.TIMEOUT),
-            ModelCallResult(content="重试后成功", finish_reason="stop"),
+            ModelCallResult(content="重试后成功", finish_reason="stop",
+                            usage=ModelTokenUsage(2, 3, 5)),
         ])
         with e2e_session(ProviderRuntimeModel(
-                provider, max_retries=2, retry_backoff_seconds=0.001)) as s:
+                provider, max_retries=2, retry_backoff_seconds=0.001,
+                context_window_tokens=131072)) as s:
             tid = s.create_thread()
             r = s.create_run(tid, "重试场景")
             assert r.status_code == 201, r.text
@@ -164,7 +168,7 @@ class TestProviderModelPersistentE2E:
     def test_cancel_before_done_releases_lease(self):
         """done 前取消 → CANCELLED；cancel 返回即收敛、租约释放、同 Thread
         可再启动；被取消 Run 不投影 assistant 成功消息。"""
-        with e2e_session(ProviderRuntimeModel(SlowProvider(1.5))) as s:
+        with e2e_session(ProviderRuntimeModel(SlowProvider(1.5), context_window_tokens=131072)) as s:
             tid = s.create_thread()
             r1 = s.create_run(tid, "会被取消")
             assert r1.status_code == 201, r1.text

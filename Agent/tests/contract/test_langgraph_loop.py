@@ -773,7 +773,7 @@ class TestPlanningTokenBudget:
     async def _report(**kwargs):
         return {"stage": "report_preview", "report_ready": True}
 
-    def test_planning_tool_switches_budget_mid_run(self):
+    def test_tool_name_alone_cannot_switch_budget(self):
         model = FakeModel([
             ModelResponse(tool_calls=[tool_call("c1", "prepare_travel_report")],
                           token_usage=120),
@@ -785,8 +785,11 @@ class TestPlanningTokenBudget:
         result = asyncio.run(
             loop.run(run_id="r1", thread_id="t1", user_input="x"))
         assert result.status is RunStatus.COMPLETED
-        assert "攻略已生成" in result.content
-        assert "本轮处理额度已用完" not in result.content
+        # C71 retires name-based classification. The positive policy-injection
+        # and early-activation cases live in test_task_policy.py.
+        assert "攻略已生成" not in result.content
+        assert "本轮处理额度已用完" in result.content
+        assert model.steps_taken == 1
 
     def test_same_run_without_planning_budget_stops_at_base(self):
         model = FakeModel([

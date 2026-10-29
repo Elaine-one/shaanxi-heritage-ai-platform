@@ -9,7 +9,7 @@ from Agent.domain.itinerary.model_day_plan import parse_day_plan
 from Agent.domain.itinerary.itinerary_quality import transport_quality_blockers
 from Agent.domain.itinerary.travel_planning import candidate_from_payload, candidate_to_payload
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.model_provider import ModelStreamTextDelta, ModelStreamDone
+from Agent.runtime import ModelResponse
 from test_guide_builder import limits
 from test_travel_planner_engine import _planner, _fact, _pref, _draft, _BEIJING, _route_provider
 
@@ -137,12 +137,12 @@ def test_cancel_between_fact_query_and_model_does_not_invoke_model():
 def test_controlled_stage_shares_parent_identity_and_repairs_format_once(bad_first):
     requests = []
     class Model:
-        async def stream(self, request):
+        async def step(self, request):
             requests.append(request)
-            assert not request.tools
-            text = "bad JSON" if bad_first and len(requests) == 1 else json.dumps(payload([["heritage-1"], []]))
-            yield ModelStreamTextDelta(text)
-            yield ModelStreamDone()
+            assert not request.allowed_tools
+            content = ("bad JSON" if bad_first and len(requests) == 1
+                       else json.dumps(payload([["heritage-1"], []])))
+            return ModelResponse(content=content, done=True, token_usage=1)
     result = asyncio.run(ModelDayPlanner(model=Model(), limits=limits()).arrange(
         {"day_count": 2, "stops": [{"heritage_id": "heritage-1"}]},
         run_id="run-days", thread_id="thread-days", actor_user_id="u1", is_cancelled=lambda: False))
@@ -154,10 +154,9 @@ def test_controlled_stage_shares_parent_identity_and_repairs_format_once(bad_fir
 def test_repeated_invalid_model_output_is_bounded_and_safe():
     requests = []
     class Model:
-        async def stream(self, request):
+        async def step(self, request):
             requests.append(request)
-            yield ModelStreamTextDelta("sensitive invalid output")
-            yield ModelStreamDone()
+            return ModelResponse(content="sensitive invalid output", done=True, token_usage=1)
     with pytest.raises(HarnessRuntimeError) as error:
         asyncio.run(ModelDayPlanner(model=Model(), limits=limits()).arrange(
             {"day_count": 2, "stops": [{"heritage_id": "heritage-1"}]},

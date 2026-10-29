@@ -1,0 +1,125 @@
+"""Bounded model view, separate from immutable full research observations."""
+import json
+from Agent.core.contracts.immutable import unfreeze_json
+
+IMAGE_FIELDS = {"photos", "images", "image", "image_urls", "photo", "pictures", "icon", "image_ref"}
+# 完整上游原文只供审计，进模型视图会让投影预算失效。
+_PRIVATE_FIELDS = IMAGE_FIELDS | {"full_result"}
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def heritage_ids(value):
+    """项目身份集合（仅用于理解"这条查询覆盖哪些 heritage_id"）。
+
+    不改变来源语义：记录仍然只是查询证据，不因出现在这里变成已核实结论。
+    """
+    found = []
+    if isinstance(value, dict):
+        identity = value.get("heritage_id")
+        if isinstance(identity, str) and identity and identity not in found:
+            found.append(identity)
+        for item in value.values():
+            for key in heritage_ids(item):
+                if key not in found:
+                    found.append(key)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            for key in heritage_ids(item):
+                if key not in found:
+                    found.append(key)
+    return found
+
+
+def _without_images(value, omitted):
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key.lower() in _PRIVATE_FIELDS:
+                omitted.add(key)
+            else:
+                result[key] = _without_images(item, omitted)
+        return result
+    if isinstance(value, list):
+        return [_without_images(item, omitted) for item in value]
+    return value
+
+
+def _heritage_summary(view, result, character_limit, omitted, *, full_text_available=False):
+    payload = result.get("result", result) if isinstance(result, dict) else None
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return None
+    original_items = [item for item in payload["items"] if isinstance(item, dict)]
+    identity_fields = ("heritage_id", "name", "category", "region", "level", "batch")
+    for text_limit in (120, 60, 0):
+        items = []
+        for item in original_items:
+            compact = {key: item[key] for key in identity_fields if key in item}
+            for key in ("introduction", "features"):
+                if text_limit and isinstance(item.get(key), str) and item[key]:
+                    compact[key] = item[key][:text_limit] + ("…" if len(item[key]) > text_limit else "")
+            items.append(compact)
+        summary = {**view, "result": {"items": items, "count": payload.get("count", len(original_items))},
+                   "projection": {"view": "summary", "truncated": True,
+                       "omitted_fields": sorted(omitted), "detail_view": "text",
+                       "detail_text_offset": 0, "omitted_items": 0,
+                       "full_text_available": full_text_available}}
+        if "ok" in payload:
+            summary["result"]["ok"] = payload["ok"]
+        if len(encoded(summary)) <= character_limit:
+            return summary
+    # 极长名称/元数据也必须保持结构完整；不能切断最后一个项目的 JSON。
+    while items and len(encoded(summary)) > character_limit:
+        items.pop()
+        summary["projection"]["omitted_items"] += 1
+    return summary if len(encoded(summary)) <= character_limit else None
+
+
+def project_record(row, *, character_limit=2000, text_offset=0, view="summary"):
+    raw = unfreeze_json(row)
+    omitted = set()
+    raw_result = raw.get("result")
+    full_text = (raw_result.get("full_result")
+                 if isinstance(raw_result, dict) and isinstance(raw_result.get("full_result"), (dict, list))
+                 else None)
+    result = _without_images(raw_result, omitted)
+    output_view = view
+    view = {key: raw[key] for key in ("record_id", "run_id", "queried_at", "query") if key in raw}
+    view["source"] = raw.get("source", raw.get("tool_name"))
+    if view["source"] == "query_heritage":
+        identities = heritage_ids(result)
+        if identities:
+            view["heritage_ids"] = identities[:20]
+    view["result"] = result
+    if omitted:
+        view["projection"] = {"omitted_fields": sorted(omitted), "truncated": True}
+        if full_text is not None:
+            view["projection"]["full_text_available"] = True
+    if not text_offset and output_view != "text" and len(encoded(view)) <= character_limit:
+        return view
+    if len(encoded(view.get("query"))) > 400:
+        view["query"] = {"excerpt": encoded(view["query"])[:300], "truncated": True}
+    if not text_offset and output_view != "text" and view["source"] == "query_heritage":
+        summary = _heritage_summary(view, result, character_limit, omitted,
+                                    full_text_available=full_text is not None)
+        if summary is not None:
+            return summary
+    page = (full_text if full_text is not None
+            else (result.get("result", result) if isinstance(result, dict) else None))
+    is_page = isinstance(page, dict) and isinstance(page.get("text"), str)
+    text = page["text"] if is_page else encoded(page)
+    available = max(0, character_limit - len(encoded({**view, "result": None})) - 240)
+    while True:
+        excerpt = text[text_offset:text_offset + available]
+        next_offset = text_offset + len(excerpt)
+        view["result"] = ({"url": page.get("url", ""), "text": excerpt} if is_page and len(page.get("url", "")) <= 300
+            else {"excerpt": excerpt, "excerpt_format": "partial_json"})
+        view["projection"] = dict(truncated=True, omitted_fields=sorted(omitted), text_offset=text_offset,
+            next_text_offset=next_offset if next_offset < len(text) else None, total_text_characters=len(text),
+            text_source="full_result" if full_text is not None else "model_projection")
+        excess = len(encoded(view)) - character_limit
+        if excess <= 0:
+            return view
+        available = max(0, available - excess)

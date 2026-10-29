@@ -127,7 +127,7 @@ class FakeRunLifecycleStore:
     ) -> bool:
         with self._lock:
             run = self._runs.get(run_id)
-            if run is None or run.status is not RunStatus.WAITING_FOR_USER:
+            if run is None or run.status is not RunStatus.WAITING_FOR_USER or run.execution_token is not None:
                 return False
             self._runs[run_id] = replace(
                 run, status=RunStatus.RUNNING, interaction=None,
@@ -158,12 +158,15 @@ class FakeRunLifecycleStore:
         pending_interaction=_UNSET,
         error_code=_UNSET,
         error_message=_UNSET,
+        execution_token=None,
+        completion_event=_UNSET,
     ) -> bool:
         with self._lock:
             if expected_status.value in _TERMINAL_VALUES:
                 return False  # terminal 不可改写（镜像 MySqlRunStore 守卫）
             run = self._runs.get(run_id)
-            if run is None or run.status is not expected_status:
+            if (run is None or run.status is not expected_status
+                    or execution_token is not None and run.execution_token != execution_token):
                 return False
             kwargs: dict = {
                 "status": target_status,
@@ -175,7 +178,18 @@ class FakeRunLifecycleStore:
                 kwargs["error_code"] = error_code
             if error_message is not _UNSET:
                 kwargs["error_message"] = error_message
+            if completion_event is not _UNSET:
+                kwargs["completion_event"] = completion_event
             self._runs[run_id] = replace(run, **kwargs)
+            return True
+
+    def acquire_recovery(self, run_id, *, actor_user_id, expected_token, execution_token):
+        with self._lock:
+            run = self._runs.get(run_id)
+            if (run is None or run.status is not RunStatus.RUNNING or run.user_id != actor_user_id
+                    or run.execution_token != expected_token or run.run_kind is not None):
+                return False
+            self._runs[run_id] = replace(run, execution_token=execution_token, updated_at=utc_now().isoformat())
             return True
 
     def fail_orphaned_executing(
@@ -1992,3 +2006,28 @@ class TestPreLoopFailureErrorFrame:
         error_frames = [e for e in events if e.type is EventType.ERROR]
         assert error_frames, "组装阶段失败必须投影 error 终止帧（P-G）"
         assert error_frames[0].payload["code"] == "KNOWLEDGE_DEGRADED"
+
+
+def test_finalization_cleanup_keeps_active_task_owned_until_shutdown_finishes():
+    """Business finalization cannot detach the task that still owns execution cleanup."""
+    async def scenario():
+        harness, _, _, _, _ = _build_harness()
+        entered, stopped = asyncio.Event(), []
+        async def worker():
+            harness._cleanup_local("managed")
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(True)
+        harness._spawn("managed", worker())
+        active = harness._tasks["managed"]
+        await entered.wait()
+        assert harness._tasks["managed"] is active
+        previous = asyncio.create_task(asyncio.sleep(0))
+        await previous
+        harness._task_done_handler(previous, run_id="managed")
+        assert harness._tasks["managed"] is active  # Old completion cannot retire a newer task.
+        await harness.aclose()
+        assert stopped == [True] and "managed" not in harness._tasks
+    _run(scenario())

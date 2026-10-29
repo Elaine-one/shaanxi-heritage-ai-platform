@@ -165,7 +165,11 @@ def test_c16_cancel_entrypoints_present_in_both_pages():
     assert "setSendMode('stop')" in _read(WORKBENCH_JS), (
         "工作台缺发送键的停止态切换（取消入口应表现为同一按钮换图标）"
     )
-    assert 'data-ph-plan="cancel-run"' in workbench, "工作台规划面板缺取消生成按钮"
+    # C71 §7：旧"生成 HTML 攻略"操作条（含其取消按钮）已随该流程退役；
+    # 停止是独立能力，由发送键的停止态与对话取消端点承载。
+    assert 'data-ph-plan="cancel-run"' not in workbench, (
+        "工作台仍保留旧规划流程取消按钮（该流程已退役，停止走发送键停止态）"
+    )
     assert 'id="planning-compact-cancel"' in profile, "个人中心缺对话取消按钮"
     assert 'data-ph-plan="cancel-run"' not in profile, (
         "个人中心仍挂载规划生成取消入口（面板已迁至完整工作台）"
@@ -285,15 +289,22 @@ def test_c39_dead_frontend_preference_state_removed():
     assert "function favoriteChip(" not in source
 
 
-def test_c50_final_save_requires_explicit_confirmation_and_version():
+def test_c71_manual_save_flow_is_retired_and_report_card_present():
+    """C71 §7 迁移：旧"预览 + 一次最终保存"前端链退役；报告卡承载
+    查看/更新/下载，更新经 typed action，不由前端注入保存文字。"""
     source = _read(PLANNING_JS)
-    body = _extract_function(source, "onSaveReport")
-    assert "if (!window.confirm(prompt)) return" in body
-    assert "acknowledge_open_items: true" in body
-    assert "expected_version: state.draft.version" in body
-    assert "revision_id: state.candidate.revision_id" in body
-    assert "onAcceptCandidate" not in source
-    assert "onFinalizeCandidate" not in source
+    assert "onSaveReport" not in source, "planning-draft.js 仍保留最终保存处理函数"
+    assert "previewReport" not in source, "planning-draft.js 仍保留未保存预览处理函数"
+    assert "/report/save" not in source, "planning-draft.js 仍调用旧手动保存端点"
+    assert "最终保存" not in source and "尚未保存" not in source and "不要保存" not in source, (
+        "planning-draft.js 仍保留旧保存流程文案"
+    )
+    workbench = _read(WORKBENCH_HTML)
+    assert 'id="c71-report-card"' in workbench, "工作台缺 C71 报告卡容器"
+    assert "report-session.js" in workbench, "工作台未接入共享会话控制器"
+    workbench_js = _read(WORKBENCH_JS)
+    assert "report_action" in workbench_js, "工作台更新入口未走 typed action"
+    assert "report-operations/latest" in workbench_js, "工作台报告卡未读取最新保存操作"
 
 def test_c18_profile_dead_multiselect_removed():
     """收藏 tab 死多选收敛：勾选无任何去向的死端 UI 不保留。"""
@@ -801,4 +812,70 @@ def test_c31_header_exposes_a_report_panel_toggle():
     )
     assert "reportPanelToggle" in js and "addEventListener('click'" in js, (
         "右栏开关未绑定点击"
+    )
+
+
+def test_free_text_interaction_keeps_a_send_action_in_the_composer():
+    """ask_user 允许自由文本时，底部必须是发送，不是只能取消的停止键。"""
+    js = _read(WORKBENCH_JS)
+    assert "if (payload.allow_free_text === false) {" in js
+    assert "} else {\n                setSendMode('send');" in js
+    compact = _read(COMPACT_JS)
+    assert "$('planning-compact-input').disabled = false;" in compact
+
+
+def test_c71_working_plan_is_rendered_as_the_right_panel_candidate():
+    """工作稿就是候选：右侧快照必须逐日展示，而不是只有“候选已就绪”状态。"""
+    source = _read(PLANNING_JS)
+    assert "state.workingPlan" in source
+    assert "当前候选行程" in source
+    assert "ph-plan-working-days" in source
+
+
+def test_thread_selection_is_guarded_and_interaction_answers_release_input():
+    """Thread 选择竞态与交互答完后的输入框释放（真机 2026-10-29）。
+
+    旧实现：初始化/建线程的异步 select 完成后可覆盖 activeThreadId/URL；
+    ask_user 答完后 input.disabled=true 且没有复位，Run 终态因 thread 不匹配
+    直接 return，输入框一直锁死到刷新。这里锁定两道守卫。
+    """
+    js = _read(WORKBENCH_JS)
+    assert "let selectionEpoch = 0;" in js, "缺少线程选择代际"
+    assert "function claimThread(" in js, "缺少唯一选择权声明"
+    assert js.count("if (state.activeThreadId !== threadId) return;") >= 3, (
+        "selectThread/loadTranscript/refresh 未全部按当前 thread 守卫"
+    )
+    assert "elements.input.disabled = true" not in js, (
+        "交互卡答完后不得把输入框永久锁死"
+    )
+    compact = _read(COMPACT_JS)
+    assert "$('planning-compact-input').disabled = false;" in compact, (
+        "简略页交互答完后未释放输入框"
+    )
+
+
+def test_interaction_question_uses_the_same_question_surface_live_and_after_refresh():
+    """ask_user 现场与刷新后必须同形（真机 2026-10-29）。
+
+    刷新后的 Transcript 按 interaction_question provenance 渲染提问面板；
+    现场如果只在流式正文里显示普通文本、或答完后补一条无 provenance 的
+    问题，用户就必须刷新一次才能看到正确样式。锁定三处现场路径：流式
+    气泡命中提问正文时加 is-question；答完后补的问题带 provenance；
+    Transcript 复用节点时按 provenance 同步 class。
+    """
+    js = _read(WORKBENCH_JS)
+    card = _extract_function(js, "renderInteractionCard")
+    assert "kind: 'interaction_question'" in card, (
+        "交互卡答完后补的问题缺少 interaction_question provenance"
+    )
+    stream = _extract_function(js, "streamRun")
+    assert "node.classList.add('is-question')" in stream, (
+        "流式正文承载提问时未在现场切换为提问面板"
+    )
+    assert "node.classList.toggle('is-question', isQuestion)" in js, (
+        "Transcript 复用节点时未按 provenance 同步提问样式"
+    )
+    compact = _read(COMPACT_JS)
+    assert "node.classList.toggle('is-question', isQuestion)" in compact, (
+        "简略页 Transcript 复用节点时未同步提问样式"
     )

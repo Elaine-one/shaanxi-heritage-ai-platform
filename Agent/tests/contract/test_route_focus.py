@@ -9,7 +9,7 @@ from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.domain.itinerary.route_focus import focus_from_payload, validate_focus_ids
 from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftStatus, FavoritePreference
 from Agent.domain.itinerary.travel_planning import candidate_from_payload
-from Agent.runtime.model_provider import ModelStreamTextDelta, ModelStreamDone
+from Agent.runtime import ModelResponse
 from test_guide_builder import limits
 from test_travel_generation import (
     _make_draft, _resolved_origin, _resolved_resolution, _full_itinerary,
@@ -81,15 +81,15 @@ def test_manual_projects_cannot_be_removed_even_by_direct_engine_input():
 def test_model_selection_uses_parent_scope_and_receives_preferences_without_write_tools():
     draft, requests = draft_with_favorites(), []
     class Model:
-        async def stream(self, request):
+        async def step(self, request):
             requests.append(request)
-            assert request.tools == ()
-            text = next(message.content for message in request.messages if message.role == "user")
+            assert request.allowed_tools == ()
+            text = request.user_input
             data = json.loads(text)
             assert data["requirements"]["interests"]["value"] == ["food"]
             assert len(data["candidates"]) == 3 and "actor_user_id" not in text
-            yield ModelStreamTextDelta(json.dumps(payload(), ensure_ascii=False))
-            yield ModelStreamDone()
+            return ModelResponse(content=json.dumps(payload(), ensure_ascii=False),
+                                 done=True, token_usage=1)
     result = asyncio.run(RouteFocusSelector(model=Model(), limits=limits()).select(
         draft, origin=_resolved_origin(), run_id="run-focus", thread_id=draft.thread_id,
         actor_user_id="u1", is_cancelled=lambda: False,
@@ -100,9 +100,8 @@ def test_model_selection_uses_parent_scope_and_receives_preferences_without_writ
 
 def test_cancel_before_selection_never_calls_model():
     class Model:
-        async def stream(self, request):
+        async def step(self, request):
             raise AssertionError("取消后不调用模型")
-            yield
     draft = draft_with_favorites()
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(RouteFocusSelector(model=Model(), limits=limits()).select(
@@ -126,11 +125,10 @@ def test_declared_runtime_model_step_is_supported_without_provider_methods():
 
 def test_model_json_cannot_select_projects_outside_authorized_favorites():
     class Model:
-        async def stream(self, request):
+        async def step(self, request):
             data = payload()
             data["selected_ids"] = ["heritage-999"]
-            yield ModelStreamTextDelta(json.dumps(data))
-            yield ModelStreamDone()
+            return ModelResponse(content=json.dumps(data), done=True, token_usage=1)
     draft = draft_with_favorites()
     with pytest.raises(ValueError):
         asyncio.run(RouteFocusSelector(model=Model(), limits=limits()).select(
@@ -140,16 +138,20 @@ def test_model_json_cannot_select_projects_outside_authorized_favorites():
 
 
 def test_model_deadline_applies_to_selection_stage():
+    from Agent.runtime.model_provider import ModelStreamTextDelta, ModelStreamDone, ProviderRuntimeModel
     class Model:
         async def stream(self, request):
             await asyncio.sleep(2)
             yield ModelStreamTextDelta(json.dumps(payload()))
             yield ModelStreamDone()
-    from Agent.runtime import HarnessRuntimeError
     draft = draft_with_favorites()
     bounded = limits().model_copy(update={"wall_clock_deadline_seconds": 1})
+    # 墙钟由 provider 适配层包住完整请求/流聚合（生产路径）；裸 fake 不经过
+    # 该边界，故此处显式用 ProviderRuntimeModel 流式包装复现同一 deadline 语义。
+    from Agent.runtime import HarnessRuntimeError
     with pytest.raises(HarnessRuntimeError):
-        asyncio.run(RouteFocusSelector(model=Model(), limits=bounded).select(
+        asyncio.run(RouteFocusSelector(model=ProviderRuntimeModel(
+            Model(), use_streaming=True, context_window_tokens=131072), limits=bounded).select(
             draft, origin=_resolved_origin(), run_id="r", thread_id=draft.thread_id,
             actor_user_id="u1", is_cancelled=lambda: False,
         ))

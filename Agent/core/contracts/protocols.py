@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .context import ContextAssembler  # 唯一 Context 协议（B04）
 from .enums import EventType
@@ -112,7 +112,7 @@ class RuntimeEventStore(Protocol):
     """
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
-        """落账事件并返回分配了 ``event_id`` 的副本。"""
+        """落账并分配event_id；DONE按Run原子去重，返回原事件，不改写payload。"""
         ...  # pragma: no cover
 
     def list_events(
@@ -160,6 +160,17 @@ class ToolDescriptor(BaseModel):
         default="low",
         description="风险分级（B04 扩展）：low/medium/high；高风险工具执行前需显式确认",
     )
+    task_activation: bool = Field(default=False, description="同批调用中先执行的可信任务声明")
+    mutation_scope: str | None = Field(default=None, description="同批不得并行写入的资源范围")
+    finalization: bool = Field(default=False, description="任务收尾预留阶段仍可调用的能力")
+    recovery_safe: bool = Field(default=False,
+        description="显式允许在结果未知后重新执行的无副作用读取；仍须幂等且不含mutation_scope")
+
+    @model_validator(mode="after")
+    def validate_recovery_safety(self):
+        if self.recovery_safe and (not self.idempotent or self.mutation_scope is not None):
+            raise ValueError("recovery_safe只允许显式幂等且无写入范围的读取")
+        return self
 
 
 @runtime_checkable
@@ -232,6 +243,7 @@ class HarnessDependencies:
     profile_policy: Any | None = None
     user_memory: Any | None = None
     observability: Any | None = None
+    task_policy: Any | None = None
     extras: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

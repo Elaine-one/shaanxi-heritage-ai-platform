@@ -32,12 +32,6 @@ def _load_test_db_env() -> None:
     """
     path = os.environ.get("AGENT_DB_ENV_FILE")
     if not path:
-        # 本机开发便利回退：固定位置指针文件（内容仅路径，不含凭据）
-        pointer = os.path.join(os.path.dirname(__file__), ".db_env_file")
-        if os.path.isfile(pointer):
-            with open(pointer, "r", encoding="utf-8") as fh:
-                path = fh.read().strip()
-    if not path:
         return
     base = os.path.dirname(__file__)
     resolved = path if os.path.isabs(path) else os.path.normpath(
@@ -69,6 +63,8 @@ def _load_test_db_env() -> None:
         "AGENT_DB_PORT": "AGENT_DB_PORT",
         "AGENT_DB_USER": "AGENT_DB_USER",
         "AGENT_DB_PASSWORD": "AGENT_DB_PASSWORD",
+        "AGENT_TEST_MYSQL_UUID": "AGENT_TEST_MYSQL_UUID",
+        "AGENT_TEST_MYSQL_MARKER": "AGENT_TEST_MYSQL_MARKER",
     }
     for src, dst in mapping.items():
         if not os.environ.get(dst) and values.get(src):
@@ -95,12 +91,38 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
+    global _DB_READY, requires_mysql
     path = config.getoption("db_env_file")
     if path:
         os.environ["AGENT_DB_ENV_FILE"] = path
+    _load_test_db_env()
+    _DB_READY = _db_env_ready()
+    requires_mysql = pytest.mark.skipif(not _DB_READY[0], reason=_DB_READY[1])
 
 
 _load_test_db_env()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_mysql_guard():
+    """Runs before module/function fixtures, including their schema migrations."""
+    ready, _ = _db_env_ready()
+    if not ready:
+        return
+    from Agent.infrastructure.persistence import load_persistence_config
+    from Agent.infrastructure.persistence.connection import PersistenceConnectionPool
+    from Agent.tests.integration.mysql_safety import verify_isolated_mysql
+
+    expected_uuid = os.environ.get("AGENT_TEST_MYSQL_UUID", "")
+    expected_marker = os.environ.get("AGENT_TEST_MYSQL_MARKER", "")
+    if not expected_uuid or not expected_marker:
+        pytest.fail("Refusing MySQL integration: use an explicit isolated instance, not Agent/.env")
+    pool = PersistenceConnectionPool(load_persistence_config())
+    try:
+        with pool.transaction() as cursor:
+            verify_isolated_mysql(cursor, expected_uuid=expected_uuid, expected_marker=expected_marker)
+    finally:
+        pool.close()
 
 
 def pytest_collection_modifyitems(config, items):

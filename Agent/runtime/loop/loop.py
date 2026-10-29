@@ -24,16 +24,18 @@ typed tool call → tool_call_id 关联结果 → 下一次 model step / termina
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable, Mapping
+from uuid import uuid4
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 
-from ..checkpoint import checkpoint_thread_id
+from ..checkpoint import checkpoint_thread_id, execution_scope
 from ..errors import HarnessRuntimeError
-from ..events import RuntimeEventProjector
+from ..events import RuntimeEventProjector, project_done_once
 from .graph_loop import (
     LoopRuntimeContext,
     build_loop_graph,
@@ -42,6 +44,9 @@ from .graph_loop import (
     resume_command,
 )
 from ..model import RuntimeModel
+from ..auxiliary_model import AuxiliaryUsage
+from ..stage_journal import STAGE_VERSION, RECORDED_STAGES, STAGE_RECOVERY_REASONS
+from ..execution_archive import ARCHIVE_REASONS
 from ..tools import ToolExecutor
 from ..types import InteractionRequest
 
@@ -59,6 +64,7 @@ class LoopResult:
     model_steps: int = 0
     tool_rounds: int = 0
     total_tokens: int = 0
+    terminal_payload: dict | None = None
 
 
 class ControlledLoop:
@@ -82,10 +88,20 @@ class ControlledLoop:
         checkpointer: BaseCheckpointSaver | None = None,
         execution_context: Any | None = None,
         expose_thinking: bool = False,
+        task_policy=None,
+        tool_journal=None,
+        defer_terminal: bool = False,
+        execution_archive=None,
     ) -> None:
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
         self._expose_thinking = expose_thinking
+        self._task_policy = task_policy
+        self._tool_journal = tool_journal
+        if execution_archive is not None and getattr(tool_journal, "stage_receipts", None) is None:
+            raise ValueError("An execution archive requires explicit stage receipts")
+        self._execution_archive = execution_archive
         self._execution_context = execution_context
+        self._defer_terminal = defer_terminal
         self._model = model
         self._executor = executor
         self._projector = projector
@@ -114,6 +130,14 @@ class ControlledLoop:
             execution_context=self._execution_context,
             allowed_tools=allowed_tools,
             expose_thinking=self._expose_thinking,
+            task_policy=self._task_policy,
+            # C71 §7：每次执行（含 resume）新建账本；已并入 checkpoint 的
+            # 计数不会重复收账（账本只在同一执行实例的工具轮内累计）。
+            auxiliary=AuxiliaryUsage(),
+            pending_model_usage=AuxiliaryUsage(),
+            tool_journal=self._tool_journal,
+            execution_archive=self._execution_archive,
+            execution_attempt=uuid4().hex,
         )
 
     def _config(
@@ -144,7 +168,7 @@ class ControlledLoop:
         return dict(values or {})
 
     async def _require_pending(
-        self, config: Mapping[str, Any], run_id: str
+        self, config: Mapping[str, Any], run_id: str, *, expected_scope=None
     ) -> None:
         """resume 前置：执行现场必须存在且处于挂起态（fail-closed）。"""
         try:
@@ -157,14 +181,102 @@ class ControlledLoop:
             ) from exc
         tasks = getattr(snapshot, "tasks", None) or ()
         has_interrupt = any(getattr(t, "interrupts", None) for t in tasks)
-        if snapshot is None or not (getattr(snapshot, "next", None) or has_interrupt):
+        saved_scope = (getattr(snapshot, "values", None) or {}).get("execution_scope")
+        if (snapshot is None or not has_interrupt or
+                (saved_scope is not None and saved_scope != expected_scope)):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行现场缺失或已终结，无法从挂起点恢复",
                 run_id=run_id,
             )
+        self._require_archive(snapshot, config)
+
+    def _require_archive(self, snapshot, config):
+        from ..execution_archive import ARCHIVE_VERSION, archive_error
+        marker = (snapshot.values or {}).get("execution_archive_version")
+        if marker is None:
+            return  # Old checkpoints are not implicitly imported.
+        if type(marker) is not int or marker != ARCHIVE_VERSION:
+            raise archive_error("archive_invalid")
+        if self._execution_archive is None:
+            raise archive_error("archive_unavailable")
+        conf = config["configurable"]
+        page = self._execution_archive.page(run_id=conf["heritage_run_id"], thread_id=conf["heritage_thread_id"],
+            actor_user_id=self._actor_user_id, start_index=0, limit=1)
+        if page.head.count < len(snapshot.values.get("model_history", [])):
+            raise archive_error("archive_missing")
 
     async def run(
+        self, *, run_id: str, thread_id: str, user_input: str,
+        recovery: object | None = None, context: object | None = None,
+        allowed_tools: tuple[str, ...] | None = None, resume_answer: str | None = None,
+        restore_tool_round: bool = False,
+        restore_execution: bool = False,
+        execution_site=None,
+    ) -> LoopResult:
+        """Execute or resume one Run; tool-only recovery requires an owned journal site."""
+        arguments = dict(run_id=run_id, thread_id=thread_id, user_input=user_input,
+            recovery=recovery, context=context, allowed_tools=allowed_tools,
+            resume_answer=resume_answer, restore_tool_round=restore_tool_round, restore_execution=restore_execution)
+        if execution_site is not None:
+            if self._tool_journal is None:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE, message="缺少执行回执站点")
+            self._tool_journal.require_site(execution_site, run_id)
+            return await self._invoke(**arguments)
+        if self._tool_journal is not None:
+            async with self._tool_journal.execution_guard(run_id):
+                return await self._invoke(**arguments)
+        if restore_tool_round or restore_execution:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="工具轮恢复要求显式执行回执站点")
+        return await self._invoke(**arguments)
+
+    async def inspect_recovery_site(self, *, run_id, thread_id, execution_site, require_tools=True, recover_execution=False):
+        """Read only, under a held site lease; no lifecycle mutation or model call."""
+        self._tool_journal.require_site(execution_site, run_id)
+        config = self._config(run_id=run_id, thread_id=thread_id,
+                              runtime=self._runtime(context=None, allowed_tools=()))
+        try:
+            snapshot = await self._graph.aget_state(config)
+        except Exception:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="执行现场不可读，不能恢复工具轮") from None
+        scope = execution_scope(run_id=run_id, thread_id=thread_id,
+                                actor_user_id=self._actor_user_id,
+                                journal=self._tool_journal.namespace)
+        if not snapshot or snapshot.values.get("execution_scope") != scope:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="执行现场归属不匹配，不能接管")
+        if require_tools:
+            self._require_archive(snapshot, config)
+            self._validate_tool_site(snapshot, scope, allow_stages=recover_execution and
+                                     getattr(self._tool_journal, "stage_receipts", None) is not None)
+        return dict(snapshot.values)
+
+    @staticmethod
+    def _validate_tool_site(snapshot, scope, *, allow_stages=False):
+        allowed = {"tool_step"}
+        version = snapshot.values.get("stage_journal_version") if snapshot else None
+        if version is not None and (type(version) is not int or version != STAGE_VERSION):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="执行阶段协议版本不受支持，未重新调用", details={"reason": "unsupported_recovery_stage"})
+        if allow_stages and version == STAGE_VERSION:
+            allowed |= RECORDED_STAGES
+        if (not snapshot or len(snapshot.next) != 1 or snapshot.next[0] not in allowed
+                or snapshot.values.get("execution_scope") != scope
+                or any(getattr(t, "interrupts", None) for t in snapshot.tasks)):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="执行站点不是可恢复的同归属工具轮", details={"reason": "unsupported_recovery_stage"})
+        try:
+            expired = datetime.fromisoformat(snapshot.values["deadline"]) <= utc_now()
+        except (KeyError, TypeError, ValueError):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                message="原执行时限不合法，不能恢复工具轮") from None
+        if expired:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED,
+                message="原执行时限已到，不能通过恢复重置时间预算")
+
+    async def _invoke(
         self,
         *,
         run_id: str,
@@ -174,6 +286,8 @@ class ControlledLoop:
         context: object | None = None,
         allowed_tools: tuple[str, ...] | None = None,
         resume_answer: str | None = None,
+        restore_tool_round: bool = False,
+        restore_execution: bool = False,
     ) -> LoopResult:
         """执行有界循环，返回 terminal 结果。
 
@@ -189,26 +303,55 @@ class ControlledLoop:
         """
         runtime = self._runtime(context=context, allowed_tools=allowed_tools)
         config = self._config(run_id=run_id, thread_id=thread_id, runtime=runtime)
-        if resume_answer is None:
+        scope = execution_scope(run_id=run_id, thread_id=thread_id,
+                                actor_user_id=self._actor_user_id,
+                                journal=self._tool_journal.namespace if self._tool_journal else None)
+        if restore_tool_round or restore_execution:
+            try:
+                snapshot = await self._graph.aget_state(config)
+            except Exception:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                    message="执行现场不可读，不能恢复工具轮") from None
+            if resume_answer is not None or restore_tool_round and restore_execution:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                    message="不能同时恢复交互和工具轮")
+            self._validate_tool_site(snapshot, scope, allow_stages=restore_execution and
+                                     getattr(self._tool_journal, "stage_receipts", None) is not None)
+            graph_input = None
+        elif resume_answer is None:
             graph_input: Any = initial_state(
                 user_input=user_input,
                 deadline_seconds=self._limits.wall_clock_deadline_seconds,
                 max_tool_rounds=self._limits.max_tool_rounds,
                 max_model_steps=self._limits.max_model_steps,
             )
+            graph_input["execution_scope"] = scope
+            if getattr(self._tool_journal, "stage_receipts", None) is not None:
+                graph_input["stage_journal_version"] = STAGE_VERSION
+            if self._execution_archive is not None:
+                graph_input["execution_archive_version"] = 1
         else:
-            await self._require_pending(config, run_id)
+            await self._require_pending(config, run_id, expected_scope=scope)
             graph_input = resume_command(resume_answer)
 
         try:
-            final = await self._graph.ainvoke(graph_input, config)
+            # Context preparation is its own transaction: its summary and cost
+            # must reach durable storage before the next main model can start.
+            final = await self._graph.ainvoke(graph_input, config, durability="sync")
         except HarnessRuntimeError as exc:
             # 取消/限制耗尽：归一化 terminal error，并发出 error 事件。
+            from ..tool_journal import RECOVERY_REASONS
+            reason = (exc.error.details or {}).get("reason")
             self._projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.ERROR,
-                payload={"code": exc.code.value, "message": exc.error.message},
+                payload={"code": exc.code.value, "message": exc.error.message,
+                         **({"reason": reason} if isinstance(reason, str) and reason in RECOVERY_REASONS | STAGE_RECOVERY_REASONS | ARCHIVE_REASONS else {}),
+                         **{key: exc.error.details[key] for key in ("execution_stage_id", "execution_stage", "execution_attempt_id")
+                            if exc.error.details and key in exc.error.details}},
             )
             state = await self._safe_state(config)
+            aux_tokens, aux_steps = runtime.auxiliary.drain() if runtime.auxiliary else (0, 0)
+            main_tokens, main_steps = runtime.pending_model_usage.drain() if runtime.pending_model_usage else (0, 0)
             status = (
                 RunStatus.CANCELLED
                 if exc.code is ErrorCode.RUN_CANCELLED
@@ -218,9 +361,9 @@ class ControlledLoop:
                 status=status,
                 content="".join(state.get("content_parts") or []),
                 error=exc,
-                model_steps=int(state.get("model_steps", 0)),
+                model_steps=int(state.get("model_steps", 0)) + aux_steps + main_steps,
                 tool_rounds=int(state.get("tool_rounds", 0)),
-                total_tokens=int(state.get("total_tokens", 0)),
+                total_tokens=int(state.get("total_tokens", 0)) + aux_tokens + main_tokens,
             )
 
         content = "".join(final.get("content_parts") or [])
@@ -239,4 +382,7 @@ class ControlledLoop:
                 interaction=interaction,
                 **counters,
             )
-        return LoopResult(status=RunStatus.COMPLETED, content=content, **counters)
+        terminal = dict(final.get("terminal_payload") or {})
+        if not self._defer_terminal:
+            project_done_once(self._projector, run_id=run_id, thread_id=thread_id, payload=terminal)
+        return LoopResult(status=RunStatus.COMPLETED, content=content, terminal_payload=terminal, **counters)

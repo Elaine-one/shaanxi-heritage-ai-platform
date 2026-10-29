@@ -198,8 +198,10 @@ class TestExecutionContextInjection:
         assert result.content == {"value": 7}
 
     def test_model_arguments_cannot_override_injected_identity(self):
-        """注入值覆盖同名模型参数：模型传 actor_user_id/thread_id 无效。"""
+        """C71 rejects forged execution identity before reaching the function."""
+        calls = []
         async def probe(*, actor_user_id=None, thread_id=None):
+            calls.append(1)
             return {"actor_user_id": actor_user_id, "thread_id": thread_id}
 
         ex = ToolExecutor([make_tool("probe", probe)], default_timeout_seconds=10)
@@ -207,5 +209,5 @@ class TestExecutionContextInjection:
             tool_call("id1", "probe", actor_user_id="intruder", thread_id="t9"),
             actor_user_id="u1", thread_id="t1",
         ))
-        assert result.ok is True, result.error_message
-        assert result.content == {"actor_user_id": "u1", "thread_id": "t1"}
+        assert result.ok is False and result.error_code is ErrorCode.VALIDATION_ERROR
+        assert calls == [] and result.attempt_count == 0

@@ -25,8 +25,8 @@ class TestEventTypeVocabulary:
 
     EXPECTED = {
         "content_delta", "thinking_delta", "status", "progress", "tool_call",
-        "tool_result", "interaction_request", "plan_preview", "plan_committed",
-        "sources", "error", "done",
+        "tool_result", "interaction_request", "plan_preview", "plan_committed", "report_saved",
+        "sources", "error", "done", "model_usage", "context_status",
     }
 
     def test_vocabulary_exact_match(self):

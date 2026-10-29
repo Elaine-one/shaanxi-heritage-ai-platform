@@ -8,7 +8,8 @@
     <link rel="stylesheet" href="../css/base/common.css">
     <link rel="stylesheet" href="../css/pages/user/profile.css?v=20261019-p20">
     <!-- Font Awesome图标库 -->
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"></noscript>
     <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="../css/components/modal.css">
     <link rel="stylesheet" href="../css/components/notification.css">
@@ -26,7 +27,7 @@
 <!-- 用户资料API -->
 <script src="../js/api/user-profile-api.js" defer></script>
 <!-- Markdown处理库 - 不使用defer，确保先加载 -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+<script src="../lib/vendor/marked.min.js"></script>
 <!-- Markdown 白名单净化（B07-C18 D-2：marked 渲染必经 sanitize） -->
 <script src="../js/core/sanitizer.js"></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261016-p7">
@@ -319,7 +320,9 @@
 <link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261019-p17">
 <script src="../js/components/report-download.js?v=20260927-c44" defer></script>
 <script src="../lib/assistant-markdown.js?v=20261019-p15" defer></script>
-<script src="../js/pages/user/compact-planning.js?v=20261019-p17" defer></script>
+<script src="../js/shared/report-session.js?v=20261029-c71b" defer></script>
+<script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
+<script src="../js/pages/user/compact-planning.js?v=20261029-c71e" defer></script>
 <script src="../lib/maxkb_embed.js" defer></script>
 </body>
 </html>

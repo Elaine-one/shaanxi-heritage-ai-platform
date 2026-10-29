@@ -16,11 +16,21 @@ from Agent.core.contracts import EventType, RuntimeEvent, RuntimeEventStore, utc
 __all__ = ["RuntimeEventProjector"]
 
 
+def project_done_once(projector, *, run_id, thread_id, payload=None):
+    """Completion projection belongs after its owner has committed success."""
+    return projector.emit(run_id=run_id, thread_id=thread_id, type=EventType.DONE, payload=payload or {})
+
+
 class RuntimeEventProjector:
     """把 Harness 语义事件投影进 RuntimeEventStore（B01 协议）。"""
 
-    def __init__(self, store: RuntimeEventStore) -> None:
+    def __init__(self, store: RuntimeEventStore, *, stage=None) -> None:
         self._store = store
+        self._stage = dict(stage or {})
+
+    def with_stage(self, identity, node, attempt):
+        return RuntimeEventProjector(self._store, stage={"execution_stage_id": identity,
+            "execution_stage": node, "execution_attempt_id": attempt})
 
     def emit(
         self,
@@ -38,7 +48,9 @@ class RuntimeEventProjector:
                 thread_id=thread_id,
                 type=type,
                 timestamp=utc_now(),
-                payload=payload or {},
+                payload={**(payload or {}), **self._stage} if type in {
+                    EventType.MODEL_USAGE, EventType.CONTEXT_STATUS, EventType.CONTENT_DELTA,
+                    EventType.TOOL_CALL, EventType.TOOL_RESULT} else payload or {},
                 correlation_id=correlation_id,
             )
         )

@@ -1019,11 +1019,11 @@ class TestGuidanceAndStartGate:
         draft = _draft(favorites=[_entry()])
         text = render_planning_guidance(draft, compute_readiness(draft))
         assert "出发日期：2026-09-17" in text
-        assert "仍缺：" in text
-        assert "不得引导用户开始生成" in text
+        assert "建议补充（不阻塞）：" in text
+        assert "不要为了补齐字段而阻塞用户" in text
         # 工作流 SOP 已移交技能；domain 只留状态事实与 UI 事实
         assert "真实工具" not in text and "相关工具" not in text
-        assert "生成 HTML 攻略" in text
+        assert "生成攻略" in text
         assert "expected_version" in text
 
     def test_guidance_does_not_leak_draft_json(self):
@@ -1068,8 +1068,8 @@ class TestGuidanceAndStartGate:
             assert name in text, name
         # C50：制作攻略不再次排程，也不是首次获得路线的前提。
         assert "不重新排程" in text
-        assert "不自动保存" in text
-        assert "不得引导用户开始生成" in text
+        assert "自动保存" in text
+        assert "不要为了补齐字段而阻塞用户" in text
         # 工作流 SOP 已移交技能
         assert "edit_working_draft" not in render_no_draft_guidance()
 
@@ -1090,8 +1090,8 @@ class TestGuidanceAndStartGate:
         workbench_js = (
             root / "frontend/js/pages/agent-workbench.js").read_text(
                 encoding="utf-8")
-        # 「开始生成路线」在规划模块的按钮文案里（B07-C22 状态化）。
-        assert START_BUTTON_NAME in draft_js
+        # 「生成攻略」是工作台报告卡的按钮文案（C71 §7）。
+        assert START_BUTTON_NAME in workbench_js
         # 「我的规划」是工作台侧栏与报告面板的入口名。
         assert REPORTS_PANEL_NAME in draft_js
         assert REPORTS_PANEL_NAME in workbench_html

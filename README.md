@@ -257,7 +257,8 @@ cd backend && python manage.py migrate
 cd backend && python manage.py runserver
 
 # 终端2: 新版 Agent 服务（Canonical API，监听 8010）
-python -m Agent.api_v1.dev_server
+# 需在仓库根目录、装有 Agent 依赖的 Conda 环境激活后运行（详见 Agent/README.md）
+python -m Agent.bootstrap.dev_server
 
 # 终端3: 管理后台前端 (开发模式，端口 3000)
 cd admin-frontend && npm install && npm run dev

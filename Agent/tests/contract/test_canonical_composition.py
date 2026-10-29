@@ -240,6 +240,7 @@ class TestReadinessProbeInjection:
             transcript_store = object()
             plan_store = object()
             artifact_store = object()
+            report_store = object()
             planning_store = object()
 
             def close(self):
@@ -318,7 +319,8 @@ class TestPlanningGuidanceProvider:
         # 技能里包含该工具的使用规则（单一来源）
         from Agent.prompts.skill_loader import FileSystemSkillLoader
         skill = FileSystemSkillLoader().load("travel-planning")
-        assert "refresh_working_itinerary" in skill.body
+        assert "refresh_working_itinerary" not in skill.body
+        assert "edit_working_draft" in skill.body and "days/items" in skill.body
 
     def test_missing_actor_yields_none(self):
         """未认证 actor 不注入（与既有 fail-closed 语义一致）。"""

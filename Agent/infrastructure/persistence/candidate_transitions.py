@@ -84,10 +84,34 @@ class MySqlCandidateTransitions:
 
     # ---- 公开接口 ---------------------------------------------------------
 
+    @staticmethod
+    def _lock_scope(cur, draft_id: str, actor_user_id: str) -> None:
+        """Thread -> Plan -> Draft, matching the report store's write order.
+
+        The Thread shared lock is held to commit, so deletion's exclusive
+        revoke either waits for this write (order A) or is already committed
+        and the write is refused (order B). Taking it before the Draft row
+        avoids Draft -> Thread inversion against report publish.
+        """
+        cur.execute("SELECT thread_id,actor_user_id FROM planning_drafts "
+                    "WHERE draft_id=%s", (draft_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise _err(ErrorCode.PLANNING_DRAFT_NOT_FOUND,
+                       f"规划草稿不存在: {draft_id}", draft_id=draft_id)
+        if row[1] != actor_user_id:
+            raise _err(ErrorCode.THREAD_FORBIDDEN, "无权访问该规划草稿",
+                       draft_id=draft_id)
+        MySqlPlanStore._lock_active_thread(cur, row[0])
+        cur.execute("SELECT plan_id FROM plans WHERE thread_id=%s "
+                    "AND owner_user_id=%s ORDER BY plan_id LIMIT 1 FOR UPDATE",
+                    (row[0], actor_user_id))
+
     def publish_report(self, *, draft_id, actor_user_id, expected_version,
                        expected_revision_id, narration):
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                self._lock_scope(cur, draft_id, actor_user_id)
                 draft = self._require_draft_status(cur, draft_id, actor_user_id,
                     allowed=frozenset({PlanningDraftStatus.CANDIDATE_READY}), action="制作报告")
                 plan, revision = self._locate_candidate(cur, draft, actor_user_id)
@@ -105,6 +129,7 @@ class MySqlCandidateTransitions:
                     expected_revision_id, acknowledge_open_items=False):
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                self._lock_scope(cur, draft_id, actor_user_id)
                 draft = self._require_draft_status(cur, draft_id, actor_user_id,
                     allowed=frozenset({PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.APPROVED}),
                     action="保存报告")
@@ -140,6 +165,7 @@ class MySqlCandidateTransitions:
         """
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                self._lock_scope(cur, draft_id, actor_user_id)
                 draft = self._require_draft_status(
                     cur, draft_id, actor_user_id,
                     allowed=frozenset({PlanningDraftStatus.CANDIDATE_READY}),
@@ -172,6 +198,7 @@ class MySqlCandidateTransitions:
         """
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                self._lock_scope(cur, draft_id, actor_user_id)
                 draft = self._require_draft_status(
                     cur, draft_id, actor_user_id,
                     allowed=frozenset({PlanningDraftStatus.APPROVED}),
@@ -209,6 +236,7 @@ class MySqlCandidateTransitions:
         """
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
+                self._lock_scope(cur, draft_id, actor_user_id)
                 draft = self._require_draft_status(
                     cur, draft_id, actor_user_id,
                     allowed=CANDIDATE_PHASE_STATUSES, action="废弃",

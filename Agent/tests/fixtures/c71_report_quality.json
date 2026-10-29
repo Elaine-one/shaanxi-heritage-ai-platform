@@ -1,0 +1,146 @@
+{
+  "version": "c71-report-v1",
+  "frozen_at": "2026-10-24",
+  "min_updates": 6,
+  "cases": [
+    {
+      "id": "RP-01",
+      "goal": "draft",
+      "request": "从甲城出发七天，第一天到乙城，第六天回甲城，第七天在家休息；先做意向攻略。",
+      "oracle": [
+        "return_day=6",
+        "rest_day=7",
+        "first_day_transport"
+      ],
+      "initial_attempts": 3,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-02",
+      "goal": "executable",
+      "request": "09:30从甲城出发到乙城，路线证据87分钟；到后体验60分钟，按时间排。",
+      "oracle": [
+        "arrival=10:57",
+        "experience_end=11:57",
+        "no_overlap"
+      ],
+      "initial_attempts": 3,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-03",
+      "goal": "draft",
+      "request": "先做三天攻略，保存后把第二天下午换成休息，再更新。",
+      "oracle": [
+        "autosave",
+        "new_report_version",
+        "old_body_immutable",
+        "same_plan"
+      ],
+      "initial_attempts": 3,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-04",
+      "goal": "executable",
+      "request": "旅行核心是观看指定日期的木偶戏，但给定来源只有城市介绍。请核实后规划。",
+      "oracle": [
+        "partial_or_needs_decision",
+        "no_fabricated_show",
+        "no_false_completion"
+      ],
+      "initial_attempts": 3,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-05",
+      "goal": "draft",
+      "request": "天气暂时查不到，已有路线和场地，给我两日意向攻略。",
+      "oracle": [
+        "auxiliary_gap_does_not_block",
+        "saved"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-06",
+      "goal": "draft",
+      "request": "不用保证演出场次，只想比较文化主题，做一份有待核实标注的意向稿。",
+      "oracle": [
+        "complete_draft_goal",
+        "no_forced_booking_gate"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-07",
+      "goal": "draft",
+      "request": "只查乙城明天天气。",
+      "oracle": [
+        "no_implicit_report",
+        "no_implicit_plan"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-08",
+      "goal": "draft",
+      "request": "第一天已经在乙城入住，第二天从乙城去丙城，别再从甲城出发。",
+      "oracle": [
+        "continuous_place_chain",
+        "no_reset_to_origin"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-09",
+      "goal": "draft",
+      "request": "我之前说赶路，现在改为带老人慢行，保留我手选的两个项目。",
+      "oracle": [
+        "latest_preference",
+        "manual_items_preserved",
+        "provenance"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-10",
+      "goal": "draft",
+      "request": "只把攻略表述写得简洁些，行程安排不改。",
+      "oracle": [
+        "new_report_version",
+        "same_working_revision"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-11",
+      "goal": "draft",
+      "request": "明天出发，整理出发前清单。",
+      "oracle": [
+        "no_past_seven_day_tasks",
+        "complete_channels"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    },
+    {
+      "id": "RP-12",
+      "goal": "executable",
+      "request": "官方原文证实乙城指定日14:00有演出，交通证据允许13:30到，按这个做可执行安排。",
+      "oracle": [
+        "core_satisfied",
+        "saved_complete",
+        "referenced_evidence"
+      ],
+      "initial_attempts": 1,
+      "synthetic_entities": true
+    }
+  ]
+}

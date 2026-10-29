@@ -8,7 +8,7 @@
  * 草稿真相在服务端：收藏经 Django session 认证的 allow-list bridge 读取；
  * 用户作答提交受控值，服务端返回的 readiness/摘要/卡片整体重绘。
  * C50：对话工具维护真实行程工作稿；「生成 HTML 攻略」交给当前聊天
- * Run 补查和撰写，制作后只读预览，用户一次最终保存。旧生成 Run 的
+ * C71：生成成功后自动保存并推进版本；旧的二段式保存链已退役。
  * 恢复/取消观察器仍保留，供刷新时恢复迁移前的在途任务，不是新按钮入口。
  *
  * C39：本模块只投影服务端规划状态并承接受控生成/确认操作。
@@ -53,10 +53,10 @@
     };
     /* 候选期三态标题与横幅（B07-C13；接受与最终确认拆为两段动作）。 */
     var CANDIDATE_TITLES = {
-        candidate_ready: '行程工作稿（尚未保存）',
+        candidate_ready: '行程工作稿',
         failed: '本次路线未通过可接受性校验（诊断已保留）',
         edit_requested: '候选行程（修改前版本）',
-        approved: '候选行程（已接受，尚未保存）',
+        approved: '候选行程（已接受）',
         confirmed: '候选行程（已确认）',
     };
     var CANDIDATE_BANNERS = {
@@ -73,7 +73,7 @@
             className: 'is-edit',
         },
         approved: {
-            text: '候选已接受、尚未保存；最终确认后将保存为当前行程。',
+            text: '候选已接受；攻略在生成成功后自动保存为新版本。',
             className: 'is-approved',
         },
     };
@@ -183,7 +183,8 @@
 
         var state = {
             loading: false, threadId: null, draft: null,
-            readiness: null, starting: false,
+            readiness: null, starting: false, delivery: null,
+            workingPlan: null,
             candidate: null, candidateLoading: false,
             /* 右栏快照最近一次因候选状态跃迁被自动掀开时所对应的状态
              * （避免用户手动关掉面板后被重绘又弹出来）。 */
@@ -241,13 +242,13 @@
                 && state.candidate.days.length;
             nodes.start.hidden = !usable && !state.starting;
             nodes.start.disabled = !usable || state.starting;
-            nodes.start.textContent = state.starting ? '正在制作攻略…'
-                : (hasReportContent(state.candidate) ? '更新 HTML 攻略' : '生成 HTML 攻略');
+            nodes.start.textContent = state.starting ? '正在整理攻略…'
+                : (hasReportContent(state.candidate) ? '更新攻略' : '生成攻略');
             if (nodes.startNote) {
                 nodes.startNote.hidden = nodes.start.hidden;
                 nodes.startNote.textContent = state.starting
-                    ? '助手正在基于当前工作稿补查和撰写，不会重新排程；可用对话停止按钮取消。'
-                    : '制作攻略后先预览、再最终保存；随时可以和助手继续调整。';
+                    ? '助手正在基于当前工作稿补查和整理，完成后自动保存为新版本。'
+                    : '生成成功后自动保存，可随时继续与助手讨论修改。';
             }
             setCancelButton();
         }
@@ -347,10 +348,11 @@
             if (state.readiness) {
                 var findings = !!(state.candidate && state.candidate.findings
                     && state.candidate.findings.length);
+                var canReport = !!(state.delivery && state.delivery.can_generate_report);
                 head.appendChild(el('span',
-                    'ph-plan-snapshot-readiness' + (state.readiness.ready
+                    'ph-plan-snapshot-readiness' + (canReport
                         ? ' is-ready' : ' is-waiting'),
-                    findings ? '路线提示待处理（不阻断）' : (state.readiness.ready ? '需求已记录' : '待补齐条件')));
+                    findings ? '路线提示待处理（不阻断）' : (canReport ? '候选已就绪' : '待形成行程')));
             }
             node.appendChild(head);
             if (state.readiness) {
@@ -363,20 +365,72 @@
                     });
                     node.appendChild(noteList);
                 }
-                if (!state.readiness.ready) {
-                    var missing = state.readiness.missing_labels.length
-                        ? state.readiness.missing_labels
-                        : ['至少一项偏好来源'];
+                var delivery = state.delivery;
+                if (delivery && !delivery.can_generate_report) {
+                    var blockers = (delivery.blockers || []).map(function (item) {
+                        return item.message || item.code;
+                    });
                     var gap = el('div', 'ph-plan-snapshot-gap');
                     gap.appendChild(el('p', 'ph-plan-snapshot-gap-title',
-                        '还差这些才能生成'));
+                        '还不能生成报告'));
                     var row = el('div', 'ph-plan-missing-row');
-                    missing.forEach(function (label) {
+                    (blockers.length ? blockers : ['还没有行程工作稿']).forEach(function (label) {
                         row.appendChild(el('span', 'ph-plan-missing-item', label));
                     });
                     gap.appendChild(row);
                     node.appendChild(gap);
+                } else if (delivery && delivery.advisories && delivery.advisories.length) {
+                    /* 缺预算/偏好是 advisory：允许生成，报告如实标注。 */
+                    var advisory = el('div', 'ph-plan-snapshot-gap');
+                    advisory.appendChild(el('p', 'ph-plan-snapshot-gap-title',
+                        '报告会如实标注'));
+                    var advRow = el('div', 'ph-plan-missing-row');
+                    delivery.advisories.forEach(function (item) {
+                        advRow.appendChild(el('span', 'ph-plan-missing-item',
+                            item.label || item.message || item.code));
+                    });
+                    advisory.appendChild(advRow);
+                    node.appendChild(advisory);
+                } else if (!delivery && !state.readiness.ready) {
+                    /* 交付资格未加载时的兜底：只建议，不宣称“不能生成”。 */
+                    var missing = state.readiness.missing_labels.length
+                        ? state.readiness.missing_labels
+                        : ['至少一项偏好来源'];
+                    var soft = el('div', 'ph-plan-snapshot-gap');
+                    soft.appendChild(el('p', 'ph-plan-snapshot-gap-title',
+                        '建议补充（不阻塞报告）'));
+                    var missingRow = el('div', 'ph-plan-missing-row');
+                    missing.forEach(function (label) {
+                        missingRow.appendChild(el('span', 'ph-plan-missing-item', label));
+                    });
+                    soft.appendChild(missingRow);
+                    node.appendChild(soft);
                 }
+            }
+            var working = state.workingPlan;
+            if (working && working.days && working.days.length
+                    && state.delivery && state.delivery.can_generate_report) {
+                /* C71 工作稿就是候选：右侧逐日展示，对话继续用 edit_working_draft
+                   调整；完整报告仍由报告卡/我的规划生成。 */
+                var workingCard = el('div', 'ph-plan-snapshot-candidate-card');
+                workingCard.appendChild(el('p', 'ph-plan-snapshot-candidate-title',
+                    '当前候选行程'));
+                var workingDays = el('div', 'ph-plan-working-days');
+                working.days.forEach(function (day) {
+                    var block = el('div', 'ph-plan-working-day');
+                    block.appendChild(el('p', 'ph-plan-working-day-title',
+                        '第 ' + day.day_index + ' 天'));
+                    (day.items || []).forEach(function (item) {
+                        var when = item.start_time ? item.start_time + ' ' : '';
+                        var place = item.place && item.place.name
+                            ? ' · ' + item.place.name : '';
+                        block.appendChild(el('p', 'ph-plan-working-line',
+                            when + (item.title || item.kind || '安排') + place));
+                    });
+                    workingDays.appendChild(block);
+                });
+                workingCard.appendChild(workingDays);
+                node.appendChild(workingCard);
             }
             if (state.candidate) {
                 var stopCount = 0;
@@ -427,11 +481,26 @@
         function pollSnapshotTick() {
             if (!snapshotPanel.active || !state.draft || snapshotPanel.busy) return;
             snapshotPanel.busy = true;
+            var threadId = state.threadId || state.draft.thread_id;
             request('/planning/drafts/' + encodeURIComponent(state.draft.draft_id))
                 .then(function (fresh) {
                     if (fresh && state.draft && fresh.version !== state.draft.version) {
                         return refreshDraft();
                     }
+                    // 草稿版本不变时工作稿仍可能被模型修改；交付资格必须随
+                    // 工作稿刷新，否则面板会停留在旧的“不能生成”。
+                    if (!threadId) return null;
+                    return request('/threads/' + encodeURIComponent(threadId) + '/working-plan')
+                        .then(function (view) {
+                            var next = view && view.delivery ? view.delivery : null;
+                            var nextPlan = view || null;
+                            if (JSON.stringify(next) !== JSON.stringify(state.delivery)
+                                    || JSON.stringify(nextPlan) !== JSON.stringify(state.workingPlan)) {
+                                state.delivery = next;
+                                state.workingPlan = nextPlan;
+                                renderSnapshot();
+                            }
+                        });
                 })
                 .catch(function () { /* 轮询失败静默：不打扰用户 */ })
                 .finally(function () { snapshotPanel.busy = false; });
@@ -836,18 +905,8 @@
             nodes.discard.disabled = state.candidateLoading;
             if (!visible) return;
             if (draftStatus === 'candidate_ready' || draftStatus === 'approved') {
-                var prepared = hasReportContent(candidate) && candidate.days.length;
-                if (prepared) {
-                    var previewButton = el('button', 'ph-plan-button is-secondary', '预览 HTML 攻略');
-                    previewButton.type = 'button';
-                    previewButton.disabled = state.candidateLoading;
-                    previewButton.addEventListener('click', previewReport);
-                    var saveButton = el('button', 'ph-plan-button', '最终保存攻略');
-                    saveButton.type = 'button';
-                    saveButton.disabled = state.candidateLoading;
-                    saveButton.addEventListener('click', onSaveReport);
-                    nodes.candidateActions.append(previewButton, saveButton);
-                }
+                /* C71 §7：工作稿是讨论稿，不是待保存预览；报告在生成成功后
+                   自动保存，已保存成果经报告卡/右侧面板查看，不在此重复入口。 */
             } else if (draftStatus === 'edit_requested') {
                 nodes.candidateActions.appendChild(el('p', 'ph-plan-status',
                     '修改已记录，请继续与助手讨论并更新行程工作稿。'));
@@ -1125,43 +1184,6 @@
             }
         }
 
-        function previewReport() {
-            if (!state.candidate || !state.draft) return;
-            var url = API_BASE + '/planning/drafts/' + encodeURIComponent(state.draft.draft_id)
-                + '/candidate/report-preview?expected_version=' + state.draft.version
-                + '&revision_id=' + encodeURIComponent(state.candidate.revision_id);
-            if (!window.WorkbenchReportPanel?.open(url, '攻略预览 · 尚未保存')) {
-                window.open(url, '_blank', 'noopener');
-            }
-        }
-
-        function onSaveReport() {
-            if (!state.draft || !state.candidate || state.candidateLoading) return;
-            var notes = (state.candidate.pending_items || []).concat(state.candidate.tradeoffs || [])
-                .filter(function (item) { return item.requires_confirmation !== false; })
-                .map(function (item) { return item.reason; }).filter(Boolean);
-            var prompt = '最终保存当前攻略到“我的规划”？仍可继续讨论修改。'
-                + (notes.length ? '\n\n请先知悉：\n' + notes.join('\n') : '');
-            if (!window.confirm(prompt)) return;
-            state.candidateLoading = true;
-            renderCandidateActions();
-            setStatus('正在保存攻略…');
-            request('/planning/drafts/' + encodeURIComponent(state.draft.draft_id) + '/report/save', {
-                method: 'POST', body: JSON.stringify({
-                    expected_version: state.draft.version,
-                    revision_id: state.candidate.revision_id, acknowledge_open_items: true,
-                }),
-            }).then(function (result) {
-                window.PlanningReports?.refresh();
-                if (result.artifact?.artifact_id) {
-                    window.WorkbenchReportPanel?.open(API_BASE + '/artifacts/'
-                        + encodeURIComponent(result.artifact.artifact_id) + '/content', '已保存攻略');
-                }
-                return refreshDraft().then(loadCandidate);
-            }).then(function () { setStatus('攻略已保存到“我的规划”。'); })
-                .catch(function (error) { setStatus(error.message || '保存失败，请重试', true); refreshDraft(); })
-                .finally(function () { state.candidateLoading = false; renderCandidateActions(); });
-        }
 
 
         function onDiscardCandidate() {
@@ -1189,6 +1211,23 @@
             setStartButton();
             recoverCandidateView();
             renderSnapshot();
+            var threadId = state.threadId || draft.thread_id;
+            if (!threadId) {
+                state.delivery = null; state.workingPlan = null;
+                return Promise.resolve(null);
+            }
+            return request('/threads/' + encodeURIComponent(threadId) + '/working-plan')
+                .then(function (view) {
+                    state.workingPlan = view || null;
+                    state.delivery = view && view.delivery ? view.delivery : null;
+                    renderSnapshot();
+                    return state.delivery;
+                })
+                .catch(function () {
+                    state.delivery = null; state.workingPlan = null;
+                    renderSnapshot();
+                    return null;
+                });
         }
 
         function refreshDraft() {
@@ -1209,11 +1248,11 @@
             var previousRevision = state.candidate.revision_id;
             var reportThread = state.draft.thread_id;
             setStartButton();
-            setStatus('正在请助手制作当前行程的 HTML 攻略…');
+            setStatus('正在整理攻略，完成后自动保存…');
             Promise.resolve().then(function () {
                 return _globalReportRequests[0]({
                     threadId: state.draft.thread_id,
-                    text: '请基于当前行程工作稿制作或完善HTML攻略，先补查必要资料，不要重新排程，也不要保存。完成后让我预览。',
+                    text: '请按当前行程工作稿生成或更新攻略，完成必要核对后自动保存。',
                 });
             }).then(function () {
                 if (state.draft?.thread_id !== reportThread) return;
@@ -1221,8 +1260,9 @@
             })
                 .then(function () {
                     if (state.draft?.thread_id !== reportThread) return;
-                    if (hasReportContent(state.candidate) && state.candidate.revision_id !== previousRevision) previewReport();
-                    else setStatus('攻略尚未制作完成，请继续与助手讨论或重试。', true);
+                    /* C71：保存结果由服务端 report_saved 事件驱动报告卡刷新；
+                       这里不再打开"未保存预览"。 */
+                    setStatus('攻略处理完成；保存结果以报告卡与右侧面板为准。');
                 }).catch(function (error) {
                     setStatus(error.message || '攻略制作未完成，原行程仍保留。', true);
                 }).finally(function () { state.starting = false; setStartButton(); });
@@ -1260,6 +1300,8 @@
                 }
                 state.draft = null;
                 state.readiness = null;
+                state.delivery = null;
+                state.workingPlan = null;
                 state.candidate = null;
                 state.autoOpenedSnapshotFor = null;
                 cancelGenerationWatch();
@@ -1291,6 +1333,8 @@
                 state.threadId = threadId || null;
                 state.draft = null;
                 state.readiness = null;
+                state.delivery = null;
+                state.workingPlan = null;
                 state.prevCandidate = null;
                 state.candidateDiff = null;
                 /* 收藏问答标记随 Thread 走（服务端不记录「问过没有」）。 */

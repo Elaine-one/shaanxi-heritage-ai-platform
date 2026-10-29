@@ -19,6 +19,7 @@ import threading
 from typing import Any
 
 from .events import RuntimeEvent, utc_now
+from .enums import EventType
 from .protocols import CheckpointRecord
 
 __all__ = ["InMemoryRuntimeEventStore", "InMemoryCheckpointProvider"]
@@ -39,6 +40,12 @@ class InMemoryRuntimeEventStore:
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
         """落账事件：分配 Run 内单调 ``event_id``（从 1 开始）。"""
         with self._lock:
+            if event.type is EventType.DONE:
+                prior = next((row for row in self._by_run.get(event.run_id, ()) if row.type is EventType.DONE), None)
+                if prior is not None:
+                    if prior.thread_id != event.thread_id:
+                        raise ValueError("Completion event identity mismatch")
+                    return prior
             counter = self._counters.get(event.run_id, 0) + 1
             self._counters[event.run_id] = counter
             stored = event.with_event_id(counter)

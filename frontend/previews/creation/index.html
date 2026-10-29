@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>创作社区 · 陕西非遗</title>
+  <link rel="stylesheet" href="creation-preview.css">
+  <script src="creation-preview.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#browse"><span class="brand-seal">陕</span><span>陕西非物质文化遗产<span class="brand-sub">民间文化展示平台</span></span></a>
+    <div class="header-tools"><span class="prototype-label">交互样稿 · 数据仅作演示</span><span class="avatar small">陕</span></div>
+  </header>
+  <nav class="site-nav" aria-label="平台导航">
+    <a href="../../index.html">首页</a><a href="../../pages/policy.html">相关政策</a><a href="../../pages/news.html">非遗资讯</a><a href="../../pages/non-heritage-list.html">非遗名录</a><a href="../../pages/forum.html">非遗论坛</a><a href="../../pages/heritage-map.html">非遗地图</a><a href="#browse" class="selected">用户创作</a><span>传承人风采</span>
+  </nav>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a href="#browse" class="community-brand"><span class="community-mark" data-icon="play"></span><span>创作社区<small>记录身边的非遗</small></span></a>
+      <p class="nav-label">发现作品</p>
+      <button class="side-link" data-browse="recommended"><span data-icon="compass"></span><span>为你推荐</span></button>
+      <button class="side-link" data-browse="latest"><span data-icon="clock"></span><span>最新发布</span></button>
+      <button class="side-link" data-browse="popular"><span data-icon="flame"></span><span>热门作品</span></button>
+      <div class="side-divider"></div>
+      <p class="nav-label">我的创作</p>
+      <a class="side-link" href="#center" data-nav="center"><span data-icon="grid"></span><span>创作者中心</span></a>
+      <a class="side-link" href="#center/draft" data-nav="draft"><span data-icon="file"></span><span>草稿箱</span><small id="draftBadge">1</small></a>
+      <a class="side-link" href="#saved" data-nav="saved"><span data-icon="bookmark"></span><span>我的收藏</span></a>
+      <div class="sidebar-bottom"><a class="primary publish-link" href="#publish"><span data-icon="plus"></span><span>发布作品</span></a><div class="side-user"><span class="avatar">陕</span><span>非遗记录者<small>用作品，留下传承的声音</small></span></div></div>
+    </aside>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <dialog id="commentsDialog" class="comments-panel"><div class="panel-title"><h2>作品评论</h2><button class="icon-button" data-close-comments aria-label="关闭评论"><span data-icon="close"></span></button></div><p class="muted">评论区样稿</p><div class="comment"><span class="avatar">秦</span><div><strong>秦地拾光</strong><p>原来陕西有这么多值得记录的非遗，想看到更多幕后故事。</p><small>刚刚 · 示例评论</small></div></div><form id="commentForm"><label for="commentText">留下你的感受</label><textarea id="commentText" maxlength="300" placeholder="聊聊这件作品…" required></textarea><button class="primary">发送评论</button></form></dialog>
+</body>
+</html>

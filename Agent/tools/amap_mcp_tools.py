@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 
-from Agent.core.contracts import ToolDescriptor, utc_now
+from Agent.core.contracts import ToolDescriptor, utc_now, HarnessRuntimeError
 from Agent.domain.itinerary.travel_planning import provider_unavailable_error
 from Agent.infrastructure.travel.amap_mcp_client import MCP_CALL_TIMEOUT_SECONDS
 from Agent.runtime.tools import AsyncTool
@@ -99,21 +99,22 @@ def build_amap_mcp_tools(bundle) -> HeritageReadTools:
             async def handler(**kwargs):
                 payload = await client.call_tool(remote_name, kwargs, capability=cap)
                 if len(json.dumps(payload, ensure_ascii=False)) > _RESULT_JSON_LIMIT:
+                    # C71：模型只拿有界投影，完整原文交给研究 owner 落库
+                    # （``_full_result`` 由 capture wrapper 剥离后持久化）。
                     return {"truncated": True, "note": "结果超过单次呈现上限，已整体截断",
-                            "queried_at": utc_now().isoformat()}
+                            "queried_at": utc_now().isoformat(), "_full_result": payload}
                 return payload
             return handler
 
-        async def safe(handler=make_handler(spec.name, capability), **kwargs):
-            try:
-                result = await handler(**kwargs)
-            except (ValueError, TypeError):
-                raise ValueError("地图查询参数不合法，请修正后重试") from None
-            except Exception as exc:
-                raise provider_unavailable_error(
-                    details={"capability": capability}
-                ) from exc
-            return result
+        def make_safe(handler, bound_capability):
+            async def safe(**kwargs):
+                try:
+                    return await handler(**kwargs)
+                except HarnessRuntimeError:
+                    raise  # Preserve provider type, retryability and safe details.
+                except Exception as exc:
+                    raise provider_unavailable_error(details={"capability": bound_capability}) from exc
+            return safe
 
         tools.append(AsyncTool(ToolDescriptor(
             name=AMAP_MCP_TOOL_PREFIX + spec.name,
@@ -121,5 +122,5 @@ def build_amap_mcp_tools(bundle) -> HeritageReadTools:
             input_schema=schema,
             timeout_seconds=int(MCP_CALL_TIMEOUT_SECONDS) + 5,
             idempotent=True,
-        ), safe))
+        ), make_safe(make_handler(spec.name, capability), capability)))
     return HeritageReadTools(tuple(t.descriptor for t in tools), tuple(tools))

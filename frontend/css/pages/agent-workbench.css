@@ -699,3 +699,57 @@ body.is-resizing * {
 .message-content tr:nth-child(even) td { background: #fdfaf2; }
 .message-content code { background: #f6efe0; padding: 1px 4px; border-radius: 4px; }
 .message-content pre { background: #f6efe0; padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
+
+/* ── C71 报告卡（composer-annex 内）：查看/更新/下载层次清楚，
+   不在输入框区域堆按钮；保存状态与目标达成评估分行呈现。 ── */
+.c71-report-card {
+    border: 1px solid var(--ph-border, #e5e0d5);
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin: 0 0 8px;
+    background: var(--ph-surface, #fffdf8);
+}
+.c71-report-card[hidden] { display: none; }
+.c71-report-headline {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ph-text, #33302a);
+}
+.c71-report-assessment {
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: var(--ph-text-secondary, #8a8474);
+}
+/* 已保存不等于质量通过：审阅缺口/未核实与成功文案同时可见。 */
+.c71-report-review {
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: var(--ph-text-secondary, #8a8474);
+    border-left: 2px solid var(--ph-accent-warm, #b8863b);
+    padding-left: 8px;
+}
+.c71-report-advisory {
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: var(--ph-text-secondary, #8a8474);
+}
+/* 后端 delivery 阻断：只显示原因，不出现红色生成入口。 */
+.c71-report-blocker {
+    margin: 0 0 6px;
+    padding-left: 8px;
+    font-size: 12px;
+    color: #8a3b3b;
+    border-left: 2px solid var(--shaanxi-red, #c13030);
+}
+.c71-report-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.c71-report-actions .ph-plan-button.is-ghost {
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+}

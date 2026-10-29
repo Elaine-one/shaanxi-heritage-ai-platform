@@ -328,3 +328,27 @@ class TestTranscriptWindowResolutionGuard:
                       if s["source"] == ContextSource.TRANSCRIPT_WINDOW.value)
         assert window["text"]  # 仍在（被截断），未整体丢弃
         assert out.total_tokens <= budget.total_tokens
+
+    @pytest.mark.parametrize("long_answer_last", [False, True])
+    def test_old_long_answer_cannot_remove_the_latest_user_correction(self, long_answer_last):
+        seeded = SeededTranscriptContext(thread_id=_tid())
+        first = seeded.append("user", "希望玩七天")
+        correction = "改为第六天返回西安，第七天在家休息"
+        ordered = ([('user', correction), ('assistant', '长回答' * 6000)] if long_answer_last
+                   else [('assistant', '长回答' * 6000), ('user', correction)])
+        refs = [first] + [seeded.append(role, body) for role, body in ordered]
+        request = self._request(seeded, refs, budget=AssemblyBudget(total_tokens=10000,
+            per_source_tokens={ContextSource.TRANSCRIPT_WINDOW: 200}))
+        output = PriorityContextAssembler(system_instruction="", transcript_resolver=seeded.resolver()).assemble(request)
+        window = next(section for section in output.sections if section["source"] == ContextSource.TRANSCRIPT_WINDOW.value)
+        assert correction in window["text"]
+        assert "长回答" not in window["text"]
+        omitted = refs[-1 if long_answer_last else 1].message_id
+        assert omitted in window["provenance"]["omitted_message_refs"]
+        assert omitted not in window["provenance"]["message_refs"]
+        assert ContextSource.TRANSCRIPT_WINDOW.value in output.trimmed_sources
+        assert output.total_tokens <= 201
+        # 只改变模型输入；原始授权解析仍返回完整旧回答。
+        raw = seeded.resolver().resolve(thread_id=seeded.thread_id,
+            actor_user_id=seeded.actor_user_id, references=refs)
+        assert any(message.content == '长回答' * 6000 for message in raw)

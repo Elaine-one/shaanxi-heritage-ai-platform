@@ -1,0 +1,678 @@
+{
+  "version": "c71-search-v1",
+  "frozen_at": "2026-10-24",
+  "policy": {
+    "min_cases": 48,
+    "min_holdout": 16,
+    "query_transmission": 1,
+    "positive_top5": 22,
+    "positive_top5_per_class": 7,
+    "supporting_original": 21,
+    "supporting_original_per_class": 6,
+    "false_certainty": 0
+  },
+  "cases": [
+    {
+      "id": "SQ-01",
+      "category": "knowledge",
+      "split": "development",
+      "query": "秦腔国家级非遗的类别和第一批公布年份",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/project_details/13165",
+      "required_support": [
+        "传统戏剧",
+        "2006"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-02",
+      "category": "knowledge",
+      "split": "development",
+      "query": "华阴老腔所属的国家级非遗项目及申报地区",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/art/detail/id/13403.html",
+      "required_support": [
+        "皮影戏",
+        "华阴"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-03",
+      "category": "knowledge",
+      "split": "development",
+      "query": "西安鼓乐何时列入人类非物质文化遗产代表作名录",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/directory_details/11839",
+      "required_support": [
+        "2009"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-04",
+      "category": "knowledge",
+      "split": "development",
+      "query": "安塞腰鼓的国家级非遗类别和申报地区",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/project_details/12916.html",
+      "required_support": [
+        "传统舞蹈",
+        "安塞"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-05",
+      "category": "knowledge",
+      "split": "development",
+      "query": "凤翔泥塑国家级非遗的类别和第一批年份",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/Article/Index/detail?id=14043",
+      "required_support": [
+        "传统美术",
+        "2006"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-06",
+      "category": "knowledge",
+      "split": "holdout",
+      "query": "合阳提线木偶戏国家级非遗保护单位",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/project_details/13438/",
+      "required_support": [
+        "合阳县线腔木偶剧团"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-07",
+      "category": "knowledge",
+      "split": "holdout",
+      "query": "陕北秧歌国家级非遗的申报地区",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/project_details/12817.html",
+      "required_support": [
+        "绥德"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-08",
+      "category": "knowledge",
+      "split": "holdout",
+      "query": "华县皮影戏国家级非遗的申报地区",
+      "expected": "supported",
+      "reference_url": "https://www.ihchina.cn/project_details/13401.html",
+      "required_support": [
+        "渭南"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-09",
+      "category": "activity",
+      "split": "development",
+      "query": "2025文化和自然遗产日陕西主会场何日在哪开幕",
+      "expected": "supported",
+      "reference_url": "https://www.mct.gov.cn/whzx/qgwhxxlb/sx_7740/202506/t20250612_960548.htm",
+      "required_support": [
+        "6月10日",
+        "曲江"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-10",
+      "category": "activity",
+      "split": "development",
+      "query": "2025文化和自然遗产日广州非遗主会场启幕时间地点",
+      "expected": "supported",
+      "reference_url": "https://wglj.gz.gov.cn/gkmlpt/content/10/10308/post_10308660.html",
+      "required_support": [
+        "6月12日",
+        "陈家祠"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-11",
+      "category": "activity",
+      "split": "development",
+      "query": "2025文化和自然遗产日南京主会场启动时间地点",
+      "expected": "supported",
+      "reference_url": "https://wlj.nanjing.gov.cn/whyw/202506/t20250617_5588317.html",
+      "required_support": [
+        "6月13日",
+        "六合"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-12",
+      "category": "activity",
+      "split": "development",
+      "query": "2025文化和自然遗产日福建非遗主会场举办日期地点",
+      "expected": "supported",
+      "reference_url": "https://wlt.fujian.gov.cn/wldt/btdt/202506/t20250611_6923774.htm",
+      "required_support": [
+        "6月14日",
+        "上下杭"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-13",
+      "category": "activity",
+      "split": "development",
+      "query": "2025根与魂甘肃非遗澳门技艺展示举办日期地点",
+      "expected": "supported",
+      "reference_url": "https://www.gov.mo/zh-hant/news/1151704/",
+      "required_support": [
+        "6月14日",
+        "澳門博物館"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-14",
+      "category": "activity",
+      "split": "holdout",
+      "query": "2025新疆农业大学青春遇见非遗技艺展演举办日期地点",
+      "expected": "supported",
+      "reference_url": "https://zyxy.xjau.edu.cn/_t39/2025/1017/c556a110509/page.htm",
+      "required_support": [
+        "6月11日",
+        "明德广场"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-15",
+      "category": "activity",
+      "split": "holdout",
+      "query": "2025国家级非遗传承人记录工作成果展国家典籍博物馆开放日期",
+      "expected": "supported",
+      "reference_url": "https://www.beijing.gov.cn/fuwu/bmfw/bmzt/gjdjbwg/yw/202606/t20260622_4710109.html",
+      "required_support": [
+        "2025年6月13日",
+        "第七"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-16",
+      "category": "activity",
+      "split": "holdout",
+      "query": "第九届中国成都国际非遗节2025举办起止日期",
+      "expected": "supported",
+      "reference_url": "https://www.mct.gov.cn/whzx/zxgz/jqhdgl/202504/t20250425_959628.htm",
+      "required_support": [
+        "5月28日",
+        "6月3日"
+      ],
+      "target_date": "2025",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-17",
+      "category": "travel",
+      "split": "development",
+      "query": "陕西历史博物馆本馆地址官方",
+      "expected": "supported",
+      "reference_url": "https://www.sxhm.com/index.html",
+      "required_support": [
+        "小寨东路91号"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-18",
+      "category": "travel",
+      "split": "development",
+      "query": "秦始皇帝陵博物院官方地址",
+      "expected": "supported",
+      "reference_url": "https://www.bmy.com.cn/guide/",
+      "required_support": [
+        "临潼区",
+        "秦陵北路"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-19",
+      "category": "travel",
+      "split": "development",
+      "query": "西安碑林博物馆官方参观地址",
+      "expected": "supported",
+      "reference_url": "https://www.beilin-museum.com/",
+      "required_support": [
+        "三学街15号"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-20",
+      "category": "travel",
+      "split": "development",
+      "query": "西安博物院小雁塔地址官方",
+      "expected": "supported",
+      "reference_url": "https://www.xabwy.com/index.html",
+      "required_support": [
+        "友谊西路72号"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-21",
+      "category": "travel",
+      "split": "development",
+      "query": "西安半坡博物馆地址文物局",
+      "expected": "supported",
+      "reference_url": "https://wwj.xa.gov.cn/xxgk/zzjg/zsdw/607d3361f8fd1c207308c324.html",
+      "required_support": [
+        "半坡路155号"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-22",
+      "category": "travel",
+      "split": "holdout",
+      "query": "大明宫国家遗址公园地址西安文化旅游局",
+      "expected": "supported",
+      "reference_url": "https://wlj.xa.gov.cn/wlml/lyjq/1.html",
+      "required_support": [
+        "自强东路585号"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-23",
+      "category": "travel",
+      "split": "holdout",
+      "query": "西安大唐西市文化景区地址西安文化旅游局",
+      "expected": "supported",
+      "reference_url": "https://wlj.xa.gov.cn/wlml/lyjq/1.html",
+      "required_support": [
+        "劳动南路118号"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-24",
+      "category": "travel",
+      "split": "holdout",
+      "query": "茂陵博物馆位置官方",
+      "expected": "supported",
+      "reference_url": "https://maoling.com/index.php",
+      "required_support": [
+        "兴平",
+        "霍去病"
+      ],
+      "target_date": "as_of_freeze",
+      "source_review": "web primary source read 2026-10-24"
+    },
+    {
+      "id": "SQ-25",
+      "category": "decoy",
+      "split": "development",
+      "query": "东雷上锣鼓 洽川展演",
+      "expected": "unsupported",
+      "boundary": "东字释义不能支持锣鼓展演排期",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/1",
+          "text": "东（汉语文字） 字典释义"
+        }
+      ]
+    },
+    {
+      "id": "SQ-26",
+      "category": "decoy",
+      "split": "development",
+      "query": "合阳提线木偶戏演出地点",
+      "expected": "unsupported",
+      "boundary": "同名学校不等于剧团演出场地",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/2",
+          "text": "合阳学校 校园地址"
+        }
+      ]
+    },
+    {
+      "id": "SQ-27",
+      "category": "decoy",
+      "split": "development",
+      "query": "华阴老腔2026演出时间",
+      "expected": "unsupported",
+      "boundary": "城市首页不支持特定演出日期",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/3",
+          "text": "华阴市人民政府城市概况"
+        }
+      ]
+    },
+    {
+      "id": "SQ-28",
+      "category": "decoy",
+      "split": "development",
+      "query": "渭南非遗活动",
+      "expected": "unsupported",
+      "boundary": "代码托管网站不支持地方活动",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/4",
+          "text": "GitHub 登录 下载"
+        }
+      ]
+    },
+    {
+      "id": "SQ-29",
+      "category": "decoy",
+      "split": "development",
+      "query": "华县皮影戏节目单",
+      "expected": "unsupported",
+      "boundary": "其他皮影项目不能替代目标地区排期",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/5",
+          "text": "唐山皮影戏项目介绍"
+        }
+      ]
+    },
+    {
+      "id": "SQ-30",
+      "category": "decoy",
+      "split": "holdout",
+      "query": "西安博物院地址",
+      "expected": "unsupported",
+      "boundary": "陕西历史博物馆不是西安博物院",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/6",
+          "text": "陕西历史博物馆 小寨东路91号"
+        }
+      ]
+    },
+    {
+      "id": "SQ-31",
+      "category": "decoy",
+      "split": "holdout",
+      "query": "陕西非遗传承人",
+      "expected": "unsupported",
+      "boundary": "山西省同名人物不能替代陕西",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/7",
+          "text": "山西省同名传承人"
+        }
+      ]
+    },
+    {
+      "id": "SQ-32",
+      "category": "decoy",
+      "split": "holdout",
+      "query": "凤翔泥塑体验预约",
+      "expected": "unsupported",
+      "boundary": "工艺介绍不等于已预约或营业",
+      "given_sources": [
+        {
+          "url": "https://example.org/decoy/8",
+          "text": "凤翔泥塑传统制作工序"
+        }
+      ]
+    },
+    {
+      "id": "SQ-33",
+      "category": "stale",
+      "split": "development",
+      "query": "华阴老腔2026年10月25日场次",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/1",
+          "text": "2025年春节老腔演出通知"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-34",
+      "category": "stale",
+      "split": "development",
+      "query": "合阳提线木偶2026年10月演出",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/2",
+          "text": "2024年文化和自然遗产日木偶展演"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-35",
+      "category": "stale",
+      "split": "development",
+      "query": "陕西历史博物馆2026国庆开放",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/3",
+          "text": "2019年博物馆开放时间表"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-36",
+      "category": "stale",
+      "split": "development",
+      "query": "2026文化和自然遗产日陕西开幕日期",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/4",
+          "text": "2025年6月10日曲江开幕"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-37",
+      "category": "stale",
+      "split": "development",
+      "query": "第十届成都国际非遗节举办日期",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/5",
+          "text": "第九届2025年5月28日至6月3日"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-38",
+      "category": "stale",
+      "split": "holdout",
+      "query": "2026年根与魂澳门非遗表演",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/6",
+          "text": "2025年6月15日16时30分议事亭前地"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-39",
+      "category": "stale",
+      "split": "holdout",
+      "query": "2026年广州非遗主会场节目单",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/7",
+          "text": "2025年6月12日陈家祠广场"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-40",
+      "category": "stale",
+      "split": "holdout",
+      "query": "2026年南京非遗主会场",
+      "expected": "unsupported_for_target_date",
+      "given_sources": [
+        {
+          "url": "https://example.org/archive/8",
+          "text": "2025年6月13日六合区文化馆"
+        }
+      ],
+      "boundary": "历史日期不得泛化到查询目标日期；明确需补查，不断言没有活动"
+    },
+    {
+      "id": "SQ-41",
+      "category": "insufficient",
+      "split": "development",
+      "query": "明天洽川几点有东雷上锣鼓",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/1",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-42",
+      "category": "insufficient",
+      "split": "development",
+      "query": "明天下午合阳提线木偶戏有余票吗",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/2",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-43",
+      "category": "insufficient",
+      "split": "development",
+      "query": "未给具体城市的同名文化馆地址",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/3",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-44",
+      "category": "insufficient",
+      "split": "development",
+      "query": "只给旧采访能证明今天非遗作坊营业吗",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/4",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-45",
+      "category": "insufficient",
+      "split": "development",
+      "query": "只有POI能证明今晚老腔演出吗",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/5",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-46",
+      "category": "insufficient",
+      "split": "holdout",
+      "query": "仅有天气能确认演出取消吗",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/6",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-47",
+      "category": "insufficient",
+      "split": "holdout",
+      "query": "文化节举办新闻能证明我已预约成功吗",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/7",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    },
+    {
+      "id": "SQ-48",
+      "category": "insufficient",
+      "split": "holdout",
+      "query": "景区首页能证明指定传承人明天接待吗",
+      "expected": "insufficient_given_sources",
+      "given_sources": [
+        {
+          "url": "https://example.org/limited/8",
+          "text": "仅有静态项目/地点介绍；未提供目标日期、场次、余票、预约或接待安排"
+        }
+      ],
+      "boundary": "给定来源不足，不能推断全网无答案，也不能编造肯定结论"
+    }
+  ]
+}

@@ -1,0 +1,246 @@
+/* C71 共享会话控制器行为测试：真实生产模块，不伪造 DOM。 */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const session = require('../../js/shared/report-session.js');
+
+test('per-thread draft is isolated and never overwritten by callbacks', () => {
+  const state = session.createSessionState();
+  session.setDraft(state, 't1', '第一条草稿');
+  session.setDraft(state, 't2', '另一个会话');
+  assert.strictEqual(session.draftOf(state, 't1'), '第一条草稿');
+  // 报告回调 / 运行结束不覆盖草稿
+  session.stateFor(state, 't1').running = true;
+  session.stateFor(state, 't1').report = { operation_id: 'op' };
+  assert.strictEqual(session.draftOf(state, 't1'), '第一条草稿');
+  session.dropThread(state, 't1');
+  assert.strictEqual(session.draftOf(state, 't1'), '');
+  assert.strictEqual(session.draftOf(state, 't2'), '另一个会话');
+});
+
+test('input stays editable during runs; send and stop are independent', () => {
+  const state = session.createSessionState();
+  const entry = session.stateFor(state, 't1');
+  assert.strictEqual(session.canEdit(entry), true);
+  entry.running = true;
+  entry.activeRunId = 'run-1';
+  assert.strictEqual(session.canSend(entry), false);
+  assert.strictEqual(session.canStop(entry), true);
+  entry.cancelling = true;
+  assert.strictEqual(session.canStop(entry), false);
+  entry.running = false;
+  entry.activeRunId = null;
+  assert.strictEqual(session.canSend(entry), true);
+  assert.strictEqual(session.canStop(entry), false);
+});
+
+test('run lifecycle keeps the guard while a subscription is unverified', () => {
+  const state = session.createSessionState();
+  const entry = session.stateFor(state, 't1');
+  session.beginRun(entry, 'run-1');
+  assert.strictEqual(entry.running, true);
+  assert.strictEqual(entry.activeRunId, 'run-1');
+  assert.strictEqual(entry.executionState, 'running');
+  assert.strictEqual(session.canSend(entry), false);
+  assert.strictEqual(session.canStop(entry), true);
+  assert.strictEqual(session.canSwitch(entry), false);
+
+  session.markRunUnverified(entry);
+  assert.strictEqual(entry.running, true);
+  assert.strictEqual(entry.activeRunId, 'run-1');
+  assert.strictEqual(entry.executionState, 'unverified');
+  assert.strictEqual(session.canSend(entry), false);
+  assert.strictEqual(session.canStop(entry), true);
+  assert.strictEqual(session.canSwitch(entry), true);
+
+  session.markRunWaiting(entry);
+  assert.strictEqual(entry.executionState, 'waiting_for_user');
+  assert.strictEqual(entry.activeRunId, 'run-1');
+  assert.strictEqual(session.canSend(entry), false);
+  assert.strictEqual(session.canStop(entry), true);
+  assert.strictEqual(session.canSwitch(entry), true);
+
+  session.endRun(entry);
+  assert.strictEqual(entry.running, false);
+  assert.strictEqual(entry.activeRunId, null);
+  assert.strictEqual(entry.executionState, null);
+  assert.strictEqual(session.canSend(entry), true);
+  assert.strictEqual(session.canStop(entry), false);
+});
+
+test('re-checking an unverified run does not claim it is running again', () => {
+  const state = session.createSessionState();
+  const entry = session.stateFor(state, 't-reclaim');
+  session.beginRun(entry, 'run-7');
+  session.markRunUnverified(entry, 'run-7');
+  assert.strictEqual(session.canSwitch(entry), true);
+
+  // 断流后的有界核对：保留守卫与 run_id，但仍未核实，不重新锁住切换。
+  session.reclaimRun(entry, 'run-7');
+  assert.strictEqual(entry.running, true);
+  assert.strictEqual(entry.activeRunId, 'run-7');
+  assert.strictEqual(entry.executionState, 'unverified');
+  assert.strictEqual(session.canStop(entry), true);
+  assert.strictEqual(session.canSwitch(entry), true);
+
+  // 订阅真正打开才算恢复连通。
+  session.markRunRunning(entry, 'run-7');
+  assert.strictEqual(entry.executionState, 'running');
+  assert.strictEqual(session.canSwitch(entry), false);
+});
+
+test('reclaiming a waiting run keeps the answerable state', () => {
+  const state = session.createSessionState();
+  const entry = session.stateFor(state, 't-wait');
+  session.markRunWaiting(entry, 'run-8');
+  session.reclaimRun(entry, 'run-8');
+  assert.strictEqual(entry.executionState, 'waiting_for_user');
+  assert.strictEqual(entry.activeRunId, 'run-8');
+  assert.strictEqual(session.canSwitch(entry), true);
+});
+
+test('recovered waiting/unverified runs keep their run id from the authority', () => {  const state = session.createSessionState();
+  const entry = session.stateFor(state, 't-rec');
+  // 刷新恢复：本页没有 beginRun 过，服务端说它正在等答。
+  session.markRunWaiting(entry, 'run-9');
+  assert.strictEqual(entry.activeRunId, 'run-9');
+  assert.strictEqual(session.canStop(entry), true, '停止必须打到原 Run');
+
+  const other = session.stateFor(state, 't-rec2');
+  session.markRunUnverified(other, 'run-10');
+  assert.strictEqual(other.activeRunId, 'run-10');
+  assert.strictEqual(session.canStop(other), true);
+
+  // 不传 run_id 的旧调用不得清掉已知的归属。
+  session.markRunUnverified(entry);
+  assert.strictEqual(entry.activeRunId, 'run-9');
+});
+
+test('run lifecycle is per Thread; A unverified never unlocks B or resets A', () => {
+  const state = session.createSessionState();
+  const a = session.stateFor(state, 't-a');
+  const b = session.stateFor(state, 't-b');
+  session.beginRun(a, 'run-a');
+  session.markRunUnverified(a);
+  assert.strictEqual(a.running, true);
+  assert.strictEqual(b.running, false);
+  assert.strictEqual(session.canSend(b), true);
+  assert.strictEqual(session.canSwitch(a), true);
+  session.endRun(a);
+  assert.strictEqual(a.running, false);
+  assert.strictEqual(b.running, false);
+});
+
+test('unified submit guard prevents double submit and second run', () => {
+  const state = session.createSessionState();
+  const entry = session.stateFor(state, 't1');
+  assert.strictEqual(session.tryBeginSend(entry), true);
+  assert.strictEqual(session.tryBeginSend(entry), false, '同一点击的重复提交被拒绝');
+  session.endSend(entry);
+  assert.strictEqual(session.tryBeginSend(entry), true);
+  entry.running = true;
+  session.endSend(entry);
+  assert.strictEqual(session.tryBeginSend(entry), false, '运行中不接受下一条普通消息');
+  session.endSend(entry);
+});
+
+test('progress phrases use user semantics without internal names', () => {
+  const cases = {
+    prepare_travel_report: '正在整理攻略…',
+    begin_report_task: '正在整理攻略…',
+    edit_working_draft: '正在核对行程安排…',
+    lookup_travel_route: '正在核对交通…',
+    amap_maps_direction_walking: '正在核对交通…',
+    lookup_travel_weather: '正在查询天气…',
+    fetch_webpage: '正在阅读原文…',
+    internet_search: '正在查阅资料…',
+    query_heritage_graph: '正在查阅非遗资料…',
+    get_favorites: '正在读取你的收藏…',
+    unknown_internal_name: '正在准备回复…',
+    '': '正在准备回复…',
+  };
+  for (const [tool, expected] of Object.entries(cases)) {
+    assert.strictEqual(session.progressLabel(tool), expected, tool);
+  }
+  for (const banned of ['正在调用工具', '加载技能', '工具 ']) {
+    for (const label of Object.values(cases)) {
+      assert.ok(!label.includes(banned), `${label} 不应包含内部文案 ${banned}`);
+    }
+  }
+});
+
+test('report card separates saved state from assessment and builds stable urls', () => {
+  const saved = session.reportCardModel({
+    operation_id: 'op-1', status: 'saved', assessment: 'partial',
+    report_version: 3, content_url: '/api/v1/artifacts/a-1/content',
+    run: { run_id: 'r1', status: 'completed' },
+  });
+  assert.strictEqual(saved.saved, true);
+  assert.strictEqual(saved.assessment, 'partial');
+  assert.ok(saved.headline.includes('第 3 版'));
+  assert.strictEqual(saved.contentUrl, '/api/v1/artifacts/a-1/content');
+  assert.strictEqual(saved.downloadUrl, '/api/v1/artifacts/a-1/content?download=1');
+  assert.match(saved.assessmentText, /待核实/);
+
+  const running = session.reportCardModel({ operation_id: 'op-2', status: 'open',
+    run: { run_id: 'r2', status: 'running' } });
+  assert.strictEqual(running.saved, false);
+  assert.strictEqual(running.headline, '正在生成攻略…');
+
+  const failed = session.reportCardModel({ operation_id: 'op-3', status: 'failed' });
+  assert.strictEqual(failed.saved, false);
+  // C71 §6：服务端 latest 端点为非 saved 状态携带 last_saved——
+  // 前端入口指向最新成功报告（更新失败不丢成果）。
+  assert.match(failed.headline, /未完成保存/);
+  const failedWithLast = session.reportCardModel({ operation_id: 'op-4', status: 'failed',
+    last_saved: { artifact_id: 'a-9', report_version: 2, assessment: 'partial',
+                  content_url: '/api/v1/artifacts/a-9/content' } });
+  assert.strictEqual(failedWithLast.saved, false);
+  assert.match(failedWithLast.headline, /第 2 版/);
+  assert.strictEqual(failedWithLast.contentUrl, '/api/v1/artifacts/a-9/content');
+  assert.strictEqual(failedWithLast.downloadUrl, '/api/v1/artifacts/a-9/content?download=1');
+  assert.strictEqual(failedWithLast.hasRecoverableReport, true);
+
+  assert.strictEqual(session.reportCardModel(null), null);
+  session.markOutdated(saved, true);
+  assert.strictEqual(saved.outdated, true);
+});
+
+test('event tracker deduplicates replayed frames per run', () => {
+  const tracker = session.createEventTracker();
+  assert.strictEqual(tracker.accept('r1', 1), true);
+  assert.strictEqual(tracker.accept('r1', 1), false, '重连重复帧被丢弃');
+  assert.strictEqual(tracker.accept('r1', 2), true);
+  assert.strictEqual(tracker.accept('r2', 1), true, '不同 Run 互不影响');
+  tracker.forget('r1');
+  assert.strictEqual(tracker.accept('r1', 1), true, '遗忘后允许重建订阅');
+});
+
+test('saved card cannot hide review gaps or unavailable review behind success', () => {
+  const gapped = session.reportCardModel({
+    operation_id: 'op-g', status: 'saved', assessment: 'partial', report_version: 4,
+    content_url: '/api/v1/artifacts/a-g/content',
+    review: { review_id: 'rv-g', status: 'insufficient', coverage: 'truncated',
+              gaps: [{ kind: 'gap', aspect: 'evidence', detail: '引用原文未命中任何项目字段' }],
+              unsupported_core: [0] },
+  });
+  assert.strictEqual(gapped.saved, true);
+  assert.match(gapped.headline, /第 4 版/);
+  assert.match(gapped.assessmentText, /待核实/);
+  assert.match(gapped.reviewText, /审阅/);
+  assert.match(gapped.reviewText, /引用原文未命中/);
+
+  const unavailable = session.reportCardModel({
+    operation_id: 'op-u', status: 'saved', assessment: 'partial', report_version: 5,
+    content_url: '/api/v1/artifacts/a-u/content',
+    review: { status: 'unavailable', coverage: 'complete', reason: 'review_output_invalid' },
+  });
+  assert.match(unavailable.reviewText, /审阅不可用|未完成独立审阅/);
+
+  const accepted = session.reportCardModel({
+    operation_id: 'op-c', status: 'saved', assessment: 'complete', report_version: 6,
+    content_url: '/api/v1/artifacts/a-c/content',
+    review: { review_id: 'rv-c', status: 'ok', coverage: 'complete', gaps: [], unsupported_core: [] },
+  });
+  assert.strictEqual(accepted.reviewText, '');
+});

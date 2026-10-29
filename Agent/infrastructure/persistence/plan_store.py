@@ -36,7 +36,7 @@ __all__ = ["MySqlPlanStore"]
 
 _PLAN_COLUMNS = (
     "plan_id, thread_id, owner_user_id, committed_revision_id, "
-    "candidate_revision_id"
+    "candidate_revision_id, working_revision_id, latest_report_id"
 )
 _REV_COLUMNS = (
     "revision_id, plan_id, thread_id, based_on_revision_id, payload, status, "
@@ -56,13 +56,15 @@ def _dump(value) -> str:
 
 def _row_to_plan(row) -> Plan:
     (plan_id, thread_id, owner_user_id, committed_revision_id,
-     candidate_revision_id) = row
+     candidate_revision_id, working_revision_id, latest_report_id) = row
     return Plan(
         plan_id=plan_id,
         thread_id=thread_id,
         owner_user_id=owner_user_id,
         committed_revision_id=committed_revision_id,
         candidate_revision_id=candidate_revision_id,
+        working_revision_id=working_revision_id,
+        latest_report_id=latest_report_id,
     )
 
 
@@ -87,6 +89,39 @@ class MySqlPlanStore:
 
     def __init__(self, pool: PersistenceConnectionPool) -> None:
         self._pool = pool
+
+    def append_working_revision(self, revision: PlanRevision, actor_user_id: str,
+                                *, expected_revision_id: str | None,
+                                expected_requirements_version: int | None = None) -> PlanRevision:
+        with self._pool.transaction() as cur:
+            self._lock_plan_thread(cur, revision.plan_id)
+            plan = self._fetch_plan(cur, revision.plan_id)
+            if plan is None:
+                raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "工作计划不存在")
+            self._require_owner(plan, actor_user_id)
+            if expected_requirements_version is not None:
+                cur.execute("SELECT version FROM planning_drafts WHERE thread_id=%s AND actor_user_id=%s FOR UPDATE",
+                            (plan.thread_id, actor_user_id))
+                row = cur.fetchone()
+                if not row or row[0] != expected_requirements_version:
+                    raise _err(ErrorCode.PLANNING_DRAFT_CONFLICT, "需求版本已变化")
+            if revision.created_by_user_id != actor_user_id:
+                raise _err(ErrorCode.THREAD_FORBIDDEN, "工作版本作者与执行身份不一致")
+            if (revision.thread_id != plan.thread_id
+                    or revision.status is not RevisionStatus.WORKING
+                    or revision.based_on_revision_id != expected_revision_id
+                    or plan.working_revision_id != expected_revision_id
+                    or self._fetch_revision(cur, revision.revision_id) is not None):
+                raise _err(ErrorCode.PLAN_REVISION_CONFLICT, "工作稿版本已变化或版本归属不合法")
+            cur.execute(
+                "INSERT INTO plan_revisions (" + _REV_COLUMNS + ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (revision.revision_id, revision.plan_id, revision.thread_id, expected_revision_id,
+                 _dump(revision.payload), RevisionStatus.WORKING.value, actor_user_id,
+                 revision.created_at, None),
+            )
+            cur.execute("UPDATE plans SET working_revision_id=%s WHERE plan_id=%s",
+                        (revision.revision_id, plan.plan_id))
+        return revision
 
     # ---- 内部读取（须在已持有的事务/连接中调用） --------------------------
 
@@ -149,9 +184,30 @@ class MySqlPlanStore:
         self._require_owner(plan, actor_user_id)
         return plan
 
+    @staticmethod
+    def _lock_active_thread(cur, thread_id: str) -> None:
+        cur.execute("SELECT status FROM threads WHERE thread_id=%s LOCK IN SHARE MODE",
+                    (thread_id,))
+        row = cur.fetchone()
+        if row is not None and row[0] != "active":
+            raise _err(ErrorCode.THREAD_FORBIDDEN, "会话已删除，不能写入计划")
+
+    @staticmethod
+    def _lock_plan_thread(cur, plan_id: str) -> None:
+        """Lock the Thread before the Plan row (global lock order).
+
+        A plan_id-only write must not take Plan -> Thread: a concurrent report
+        publish holds Thread -> Plan and would deadlock.
+        """
+        cur.execute("SELECT thread_id FROM plans WHERE plan_id=%s", (plan_id,))
+        row = cur.fetchone()
+        if row is not None:
+            MySqlPlanStore._lock_active_thread(cur, row[0])
+
     def create_plan(self, plan_id: str, thread_id: str,
                     owner_user_id: str) -> Plan:
         with self._pool.transaction() as cur:
+            self._lock_active_thread(cur, thread_id)
             existing = self._fetch_plan(cur, plan_id)
             if existing is not None:
                 raise _err(
@@ -161,15 +217,17 @@ class MySqlPlanStore:
                 plan_id=plan_id, thread_id=thread_id, owner_user_id=owner_user_id,
             )
             cur.execute(
-                f"INSERT INTO plans ({_PLAN_COLUMNS}) VALUES (%s, %s, %s, %s, %s)",
+                f"INSERT INTO plans ({_PLAN_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 (plan.plan_id, plan.thread_id, plan.owner_user_id,
-                 plan.committed_revision_id, plan.candidate_revision_id),
+                 plan.committed_revision_id, plan.candidate_revision_id,
+                 plan.working_revision_id, plan.latest_report_id),
             )
         return plan
 
     def add_revision(self, revision: PlanRevision,
                      actor_user_id: str) -> PlanRevision:
         with self._pool.transaction() as cur:
+            self._lock_plan_thread(cur, revision.plan_id)
             return self._add_revision_in(cur, revision, actor_user_id)
 
     def replace_candidate_revision(self, expected_revision_id: str,
@@ -177,6 +235,7 @@ class MySqlPlanStore:
                                    actor_user_id: str) -> PlanRevision:
         """在单一事务中 CAS 废弃旧候选并登记新候选。"""
         with self._pool.transaction() as cur:
+            self._lock_plan_thread(cur, revision.plan_id)
             plan = self._fetch_plan(cur, revision.plan_id)
             if plan is None:
                 raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "Plan 不存在")
@@ -385,6 +444,7 @@ class MySqlPlanStore:
                expected_base_revision_id: str | None,
                actor_user_id: str) -> PlanRevision:
         with self._pool.transaction() as cur:
+            self._lock_plan_thread(cur, plan_id)
             return self._commit_in(
                 cur, plan_id, revision_id,
                 expected_base_revision_id, actor_user_id,
@@ -458,6 +518,7 @@ class MySqlPlanStore:
                           target: RevisionStatus,
                           actor_user_id: str) -> PlanRevision:
         with self._pool.transaction() as cur:
+            self._lock_plan_thread(cur, plan_id)
             return self._transition_status_in(
                 cur, plan_id, revision_id, target, actor_user_id,
             )

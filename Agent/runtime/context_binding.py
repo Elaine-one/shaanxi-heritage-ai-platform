@@ -69,6 +69,9 @@ __all__ = [
 # Transcript 引用窗口：与 RecoveryState.recent_message_window 的 [-8:] 语义
 # 保持一致（引用进入 Context，完整正文仍无损保留在 Transcript owner）。
 CONTEXT_WINDOW_MESSAGES = 8
+# Bootstrap allocation is input capacity, not the Run's cumulative spending cap.
+# ConversationContextModel subsequently replaces this historical bootstrap slice.
+CONTEXT_ASSEMBLY_TOKENS = 32768
 
 # 允许暴露给模型的 risk_level 词表；``high`` 需要显式确认交互（B04 未实现），
 # 未知取值一律按 fail-closed 排除。
@@ -179,21 +182,22 @@ def build_context_request(
       组装策略——正文仍无损保留在 Transcript owner，不丢失数据。
     - ``plan_id``/``revision_id``：仅来自 ``plan_repo.list_plans_by_thread``
       （owner 与 Thread 一致的查询），跨 Thread/跨 owner 的 Plan 永不进入。
-    - ``summary_reference``：summary 内容加载 owner 协议未实现，置 ``None``
-      （不伪造）；``memory_facts`` 能力域未接线，显式留空。
+    - ``summary_reference``：bootstrap 只组装引用，不伪造正文；默认持久化
+      接线由 ConversationContextModel 从摘要 owner 恢复真实摘要和未覆盖
+      原文，替换此处的历史启动切片。``memory_facts`` 未接线时留空。
     - ``skill_catalogue``：注入 ``skill_loader`` 时渲染技能目录（各技能的
       name + description，§7.2 的 Level 1），常驻供**模型**选择技能；技能正文由
       模型经 ``load_skill`` 取回、由工具结果承载。未注入 → 空，不伪造。
     - ``knowledge_evidence`` 为 B07-C5 检索结果（经
       :func:`retrieve_run_knowledge` 产出的合法 evidence，契约层再做一次
       isinstance 收窄）。
-    - ``budget``：来自显式注入的 ``RuntimeLimitsConfig.model_token_budget``
-      （无静默默认值）。
+    - ``budget``：独立的输入启动配额 CONTEXT_ASSEMBLY_TOKENS，不再借用
+      Run 累计费用。limits 参数保留既有调用协议；完整窗口由 provider 测量。
     - ``actor_user_id``：透传进 :class:`ContextRequest`，作为 transcript
       窗口内容解析（resolver owner 校验）的授权输入（不承载正文）。
     """
     budget = AssemblyBudget(
-        total_tokens=limits.model_token_budget,
+        total_tokens=CONTEXT_ASSEMBLY_TOKENS,
         per_source_tokens={},
     )
     try:

@@ -97,6 +97,12 @@ def _declared_tool_names() -> set[str]:
                     if (isinstance(target, ast.Name)
                             and _UPPER_CONSTANT.match(target.id)):
                         names.add(value.value)
+    # Travel descriptors are generated from capability tuples, not name= AST
+    # literals. Include the actual catalog, with inert installed providers.
+    from types import SimpleNamespace
+    from Agent.tools.travel_read_tools import build_travel_read_tools
+    names.update(descriptor.name for descriptor in build_travel_read_tools(SimpleNamespace(
+        geocoding=object(), weather=object(), route=object(), transit=object())).descriptors)
     return names
 
 
@@ -175,9 +181,9 @@ class TestSkillAuthoring:
             "知识技能未写明 ==关键内容== 重点标记")
         # 2026-10-19 真机：模型因演出场次未核实而连续两轮跳过制作。
         report = loader.load("export-preview")
-        assert "直接调用 `prepare_travel_report`" in report.body, (
-            "报告技能未要求用户明确要求时直接制作")
-        assert "不得因为" in report.body, "报告技能缺少'信息未核实不跳过'纪律"
+        assert "begin_report_task" in report.body and "prepare_travel_report" in report.body
+        assert "允许保存 partial" in loader.read_resource("export-preview", "references/report-writing-spec.md")
+        assert "自动保存" in report.body and "assessment" in report.body
 
 
 class TestSkillLoading:
@@ -434,7 +440,7 @@ class TestCorePromptSplit:
         for phrase in ("独立成行", "不要写进正文", "受控块",
                        "流程图", "选择卡", "代码围栏",
                        "导语", "==动作==", "技能",
-                       "不得因为演出场次"):
+                       "辅助资料未知", "核心未知", "begin_report_task"):
             assert phrase in core, f"结构纪律缺失：{phrase}"
 
     def test_core_carries_no_workflow_sop(self):

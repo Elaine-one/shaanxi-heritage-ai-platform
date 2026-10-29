@@ -56,7 +56,8 @@ from .context_binding import (
     retrieve_run_knowledge,
 )
 from .errors import HarnessRuntimeError
-from .events import RuntimeEventProjector
+from .events import RuntimeEventProjector, project_done_once
+from .transcript_output import persist_failure_notice, persist_visible_output
 from .guard import ThreadRunGuard
 from .loop import ControlledLoop
 from .model import RuntimeModel
@@ -84,7 +85,11 @@ class HeritageHarness(Protocol):
     async def get_run(self, run_id: str) -> RunSnapshot: ...
     async def resume_interaction(self, command: ResumeInteractionCommand) -> RunHandle: ...
     async def cancel_run(self, run_id: str, actor_user_id: str) -> RunSnapshot: ...
+    async def recover_run(self, run_id: str, actor_user_id: str, execution_context=None) -> RunHandle: ...
     async def recover_thread(self, thread_id: str, actor_user_id: str) -> RecoverySnapshot: ...
+    async def retire_run(self, run_id: str, actor_user_id: str): ...
+    async def delete_thread(self, thread_id: str, actor_user_id: str): ...
+    def is_thread_active(self, thread_id: str) -> bool: ...
 
 
 @dataclass
@@ -203,6 +208,12 @@ class InMemoryHeritageHarness:
             )
         return run
 
+    async def recover_run(self, run_id: str, actor_user_id: str, execution_context=None) -> RunHandle:
+        run = self._get_run(run_id)
+        if run.user_id != actor_user_id:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.THREAD_FORBIDDEN, message="无权操作该Run")
+        raise HarnessRuntimeError.from_error(code=ErrorCode.INVALID_RESUME, message="当前运行时没有持久恢复站点")
+
     async def start_run(self, command: StartRunCommand) -> RunHandle:
         """创建 canonical Run；校验 ownership、追加 user message、占线程、启动循环。"""
         thread = self._get_thread(command.thread_id, command.actor_user_id)
@@ -289,6 +300,7 @@ class InMemoryHeritageHarness:
         content: str = "",
         error: HarnessRuntimeError | None = None,
         interaction: object | None = None,
+        terminal_payload: dict | None = None,
     ) -> None:
         """唯一的状态终结/guard release 路径。
 
@@ -302,6 +314,18 @@ class InMemoryHeritageHarness:
         if run.machine.is_terminal:
             return  # 已终结，忽略重复终结（cancel 与 loop 竞态收敛于此）
 
+        output_failed = False
+        if status is RunStatus.COMPLETED:
+            try:
+                persist_visible_output(transcript=self._transcript_repo, events=self._deps.require("event_store"),
+                    run=run, status=status, content=content)
+            except Exception:
+                output_failed = True
+                status = RunStatus.FAILED
+                error = HarnessRuntimeError.from_error(code=ErrorCode.TOOL_ERROR, message="回复保存失败，原始执行记录已保留")
+                self._projector.emit(run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
+                    payload={"code": error.code.value, "message": error.error.message, "reason": "output_persistence_failed"})
+
         run.machine.transition(status)
         run.content = content
         run.interaction = interaction
@@ -312,6 +336,18 @@ class InMemoryHeritageHarness:
 
         if status is RunStatus.WAITING_FOR_USER:
             return  # pending interaction 继续占用线程
+        if status is RunStatus.COMPLETED:
+            project_done_once(self._projector, run_id=run_id, thread_id=run.thread_id, payload=terminal_payload)
+        elif not output_failed:
+            persist_visible_output(transcript=self._transcript_repo, events=self._deps.require("event_store"),
+                run=run, status=status, content=content)
+        if status is RunStatus.FAILED:
+            try:
+                persist_failure_notice(
+                    transcript=self._transcript_repo, run=run, status=status,
+                    error_code=run.error.code.value if run.error is not None else None)
+            except Exception:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
+                pass
 
         # terminal：释放守卫（幂等）。
         self._guard.release(run.thread_id, run_id)
@@ -329,19 +365,6 @@ class InMemoryHeritageHarness:
             run_coordination={"run_id": run_id, "status": status.value},
         )
         self._recovery_store.save(run.thread_id, recovery_state)
-
-        # assistant Transcript 追加（terminal 时写入无损记录）。
-        if content and status in (RunStatus.COMPLETED, RunStatus.WAITING_FOR_USER):
-            self._transcript_repo.append(
-                TranscriptMessage(
-                    message_id=f"msg-{run_id}-a",
-                    thread_id=run.thread_id,
-                    sequence=self._transcript_repo.list_messages(run.thread_id).__len__() + 1,
-                    role=MessageRole.ASSISTANT,
-                    content=content,
-                    run_id=run_id,
-                )
-            )
 
     async def _prepare_binding(
         self, *, thread_id: str, actor_user_id: str, user_input: str
@@ -397,6 +420,7 @@ class InMemoryHeritageHarness:
             actor_user_id=run.user_id,
             checkpointer=self._checkpointer,
             execution_context=execution_context,
+            defer_terminal=True,
         )
         try:
             recovery = self._recovery_store.load(run.thread_id)
@@ -428,6 +452,7 @@ class InMemoryHeritageHarness:
                 content=result.content,
                 error=result.error,
                 interaction=result.interaction,
+                terminal_payload=result.terminal_payload,
             )
         except asyncio.CancelledError:
             # cooperative cancellation：取消已由 cancel_run 置位；收敛到终态。
@@ -470,6 +495,13 @@ class InMemoryHeritageHarness:
         run = self._get_run(run_id)
         return self._projector.list_after(run_id, after_event_id)
 
+    def _thread_active(self, thread_id: str) -> bool:
+        thread = self._thread_repo.get(thread_id)
+        return thread is not None and thread.status is not ThreadStatus.DELETED
+
+    def is_thread_active(self, thread_id: str) -> bool:
+        return self._thread_active(thread_id)
+
     async def stream_events(
         self,
         run_id: str,
@@ -494,9 +526,13 @@ class InMemoryHeritageHarness:
             按 event_id 严格升序的 RuntimeEvent（不重复、无内容匹配）。
         """
         run = self._get_run(run_id)
+        if not self._thread_active(run.thread_id):
+            return
         cursor = after_event_id
-        # 先回放存量
+        # 先回放存量；撤销后逐条停止，已读入批次也不越过撤销。
         for event in self._projector.list_after(run_id, cursor):
+            if not self._thread_active(run.thread_id):
+                return
             yield event
             cursor = event.event_id
         # 若已 terminal，回放完即结束；否则 live tail
@@ -507,7 +543,11 @@ class InMemoryHeritageHarness:
                 run = self._get_run(run_id)
             except HarnessRuntimeError:
                 return  # Run 被删除/不可达：终止流
+            if not self._thread_active(run.thread_id):
+                return
             for event in self._projector.list_after(run_id, cursor):
+                if not self._thread_active(run.thread_id):
+                    return
                 yield event
                 cursor = event.event_id
             if run.machine.is_terminal:
@@ -685,6 +725,7 @@ class InMemoryHeritageHarness:
             actor_user_id=run.user_id,
             checkpointer=self._checkpointer,
             execution_context=execution_context,
+            defer_terminal=True,
         )
         try:
             context, allowed_tools, knowledge_evidence = await self._prepare_binding(
@@ -714,6 +755,7 @@ class InMemoryHeritageHarness:
                 content=result.content,
                 error=result.error,
                 interaction=result.interaction,
+                terminal_payload=result.terminal_payload,
             )
         except asyncio.CancelledError:
             self._finalize_run(
@@ -757,3 +799,36 @@ class InMemoryHeritageHarness:
             recovery_state=recovery,
             latest_run_id=self._thread_activity.get(thread_id),
         )
+
+    async def retire_run(self, run_id: str, actor_user_id: str):
+        """内存站点没有可证明的持久执行现场（D-35 fail-closed）。"""
+        from .retirement import retirement_error
+        run = self._get_run(run_id)
+        if run.user_id != actor_user_id:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.THREAD_FORBIDDEN, message="无权操作该Run")
+        raise retirement_error(
+            "site_missing", message="当前装配没有持久执行站点，不能退休执行现场")
+
+    async def delete_thread(self, thread_id: str, actor_user_id: str):
+        """内存装配的会话删除（测试/本地；不冒充持久 owner 清理）。"""
+        from .thread_deletion import ThreadDeletionResult, deletion_id
+        thread = self._thread_repo.get(thread_id)
+        if thread is None:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.THREAD_NOT_FOUND, message="Thread 不存在")
+        if thread.user_id != actor_user_id:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.THREAD_FORBIDDEN, message="无权删除该 Thread")
+        if thread.status is not ThreadStatus.DELETED:
+            thread.mark_deleted()
+            thread.display_metadata = {}
+            thread.current_run_summary = None
+            self._thread_repo.update(thread)
+        self._transcript_repo.clear_thread(thread_id)
+        self._recovery_store.clear(thread_id)
+        return ThreadDeletionResult(
+            thread_id=thread_id, deletion_id=deletion_id(thread_id),
+            phase="completed", steps={"transcript": {"cleared": True},
+                                      "recovery": {"cleared": True}},
+            access_revoked=True, cleanup_complete=True)

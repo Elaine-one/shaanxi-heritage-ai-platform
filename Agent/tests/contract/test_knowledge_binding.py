@@ -464,7 +464,7 @@ class TestHarnessKnowledgeE2E:
         assert snapshot.status == RunStatus.COMPLETED
         assert _knowledge_section(captured[0].context) == ""
 
-    async def test_knowledge_dropped_within_tiny_budget(self):
+    async def test_tiny_spend_budget_does_not_change_input_allocation(self):
         retriever = RecordingRetriever(
             chunks=[_chunk("c-1", "皮影戏起源于汉代，兴于唐宋", heritage_id="h-1")]
         )
@@ -491,9 +491,10 @@ class TestHarnessKnowledgeE2E:
         snapshot = await _wait_terminal(harness, handle.run_id)
         assert snapshot.status == RunStatus.COMPLETED
         context = captured[0].context
-        # 预算不足：KNOWLEDGE 整体丢弃且如实记录（不悄悄塞入、不虚报成功）。
-        assert _knowledge_section(context) == ""
-        assert ContextSource.KNOWLEDGE.value in context.dropped_sources
+        # Run 累计费用并不是输入层配额，不能以小费用额度静默丢掉证据。
+        # 真正的输入容量裁剪由 ContextAssembler 的 AssemblyBudget 单独验证。
+        assert _knowledge_section(context) == "皮影戏起源于汉代，兴于唐宋"
+        assert ContextSource.KNOWLEDGE.value not in context.dropped_sources
 
     async def test_policy_enabled_without_retriever_fails_run(self):
         harness, thread_repo, *_ = _wired_harness(

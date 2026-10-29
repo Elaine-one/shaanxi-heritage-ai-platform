@@ -393,108 +393,25 @@ class TestReportContentEndpoint:
 # ── R13/R14/R19：GET /plans 我的规划列表 ──────────────────────────────────
 
 class TestMyPlansList:
-    def test_r13_lists_own_committed_with_projections(self):
-        with _generation_env() as env:
-            deps = env.client.app.state.deps
-            pid, rid, tid = _commit_direct(
-                env.plan_repo, actor="u1", thread_repo=deps.thread_repo)
-            _commit_direct(env.plan_repo, actor="u2",
-                           thread_repo=deps.thread_repo)
-            r = _get_plans(env)
-            assert r.status_code == 200, r.text
-            body = r.json()
-            assert body["next_cursor"] is None
-            assert [row["plan_id"] for row in body["plans"]] == [pid]
-            row = body["plans"][0]
-            assert row["thread_id"] == tid
-            assert row["revision_id"] == rid
-            assert row["draft_id"] is None  # 直造数据无草稿绑定
-            assert row["summary_available"] is True
-            assert row["origin_name"] == "西安市"
-            assert row["day_count"] == 1
-            assert row["stop_count"] == 1
-            assert row["heritage_names"] == ["安塞腰鼓"]
-            assert row["pending_count"] == 0
-            assert row["artifact"] is None  # 未 finalize 无报告引用
-            assert row["saved_at"]
+    """C71 起 GET /plans 以 ``plans.latest_report_id`` 为唯一入口。
 
-    def test_r13_candidate_phase_and_uncommitted_not_listed(self):
-        with _generation_env() as env:
-            _generate_candidate_in(env)  # 候选期 revision（未 commit）
-            r = _get_plans(env)
-            assert r.status_code == 200
-            assert r.json()["plans"] == []
+    列表/历史/分页/删除 Thread/畸形 payload 的真实持久化行为在
+    ``tests/integration/test_mysql_report_listing.py``（需要报告能力与真实
+    MySQL）；本层只锁定"能力未装配时 fail-closed"与查询参数边界，不伪造
+    空列表冒充成功。
+    """
 
-    def test_r13_deleted_thread_plan_excluded(self):
+    def test_reports_capability_absent_is_503_not_empty_success(self):
         with _generation_env() as env:
-            deps = env.client.app.state.deps
-            _commit_direct(env.plan_repo, actor="u1",
-                           thread_repo=deps.thread_repo)
-            # 该行所在 Thread 保留；另造一行并删除其 Thread
-            pid_deleted, _, tid_deleted = _commit_direct(
-                env.plan_repo, actor="u1", thread_repo=deps.thread_repo)
-            meta = deps.thread_repo.get(tid_deleted)
-            deps.thread_repo.update(meta.model_copy(update={
-                "status": ThreadStatus.DELETED,
-                "deleted_at": utc_now().isoformat(),
-            }))
-            body = _get_plans(env).json()
-            assert [row["plan_id"] for row in body["plans"]]
-            assert pid_deleted not in {row["plan_id"] for row in body["plans"]}
-
-    def test_r13_r19_malformed_payload_row_degrades_page_survives(self):
-        with _generation_env() as env:
-            deps = env.client.app.state.deps
-            pid_bad, _, _ = _commit_direct(
-                env.plan_repo, actor="u1", payload={},
-                thread_repo=deps.thread_repo)
-            pid_ok, _, _ = _commit_direct(
-                env.plan_repo, actor="u1", thread_repo=deps.thread_repo)
             r = _get_plans(env)
-            assert r.status_code == 200, r.text
-            rows = {row["plan_id"]: row for row in r.json()["plans"]}
-            assert set(rows) == {pid_bad, pid_ok}
-            bad = rows[pid_bad]
-            assert bad["summary_available"] is False
-            assert bad["origin_name"] is None
-            assert bad["day_count"] is None
-            assert bad["stop_count"] is None
-            assert bad["heritage_names"] == []
-            assert bad["pending_count"] is None
-            assert bad["revision_id"] and bad["saved_at"]
-            good = rows[pid_ok]
-            assert good["summary_available"] is True
-            assert good["origin_name"] == "西安市"
+            assert r.status_code == 503, r.text
+            assert r.json()["code"] == ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE.value
 
     def test_r13_limit_bounds_422(self):
         with _generation_env() as env:
             for limit in ("0", "51"):
                 r = _get_plans(env, params={"limit": limit})
                 assert r.status_code == 422, limit
-
-    def test_r14_keyset_pagination_no_gap_no_dup_on_tied_keys(self):
-        with _generation_env() as env:
-            deps = env.client.app.state.deps
-            ts = "2026-09-17T00:00:00+00:00"
-            expected = {
-                _commit_direct(env.plan_repo, actor="u1", committed_at=ts,
-                               thread_repo=deps.thread_repo)[1]
-                for _ in range(3)
-            }
-            seen, cursor = [], None
-            for _ in range(5):
-                params = {"limit": 1}
-                if cursor is not None:
-                    params["cursor"] = cursor
-                body = _get_plans(env, params=params).json()
-                seen.extend(row["revision_id"] for row in body["plans"])
-                cursor = body["next_cursor"]
-                if cursor is None:
-                    break
-            assert cursor is None
-            assert len(seen) == 3
-            assert set(seen) == expected
-            assert len(set(seen)) == 3  # 不重不漏
 
 
 # ── R15/R16：候选响应 artifact 三态与契约快照 ─────────────────────────────

@@ -14,9 +14,10 @@
 from __future__ import annotations
 
 from types import MappingProxyType
+import json
 from typing import Any, Final
 
-__all__ = ["freeze_immutable_value", "unfreeze_json"]
+__all__ = ["freeze_immutable_value", "unfreeze_json", "compact_json"]
 
 # 递归冻结时原样保留的不可变标量集合（bool 是 int 子类，一并覆盖）。
 _IMMUTABLE_SCALARS: Final[tuple[type, ...]] = (
@@ -73,10 +74,15 @@ def unfreeze_json(value: Any) -> Any:
     逆映射：MappingProxyType → dict、tuple → list、frozenset → list；
     标量与其他类型原样返回。本函数是 freeze 的唯一配套逆操作。
     """
-    if isinstance(value, MappingProxyType):
+    if isinstance(value, (MappingProxyType, dict)):
         return {key: unfreeze_json(item) for key, item in value.items()}
-    if isinstance(value, tuple):
+    if isinstance(value, (tuple, list)):
         return [unfreeze_json(item) for item in value]
     if isinstance(value, frozenset):
         return [unfreeze_json(item) for item in value]
     return value
+
+
+def compact_json(value: Any) -> str:
+    """预算检查与实际发送共享的无冗余 JSON 表示；不丢字段或改变值。"""
+    return json.dumps(unfreeze_json(value), ensure_ascii=False, separators=(",", ":"))

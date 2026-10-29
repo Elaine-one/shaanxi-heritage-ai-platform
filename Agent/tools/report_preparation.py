@@ -1,82 +1,154 @@
-"""当前聊天 Run 内制作攻略；研究在事务外，发布时重新校验版本。"""
+"""Activate and publish a report inside the existing autonomous Run."""
+import logging
+
+from pydantic import ValidationError
+
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.domain.planning_draft.planning import PlanningDraftStatus
-from Agent.domain.plan_artifacts.report_workflow import require_report_snapshot
+from Agent.core.contracts.immutable import unfreeze_json
+from Agent.domain.plan_artifacts.report_document import ReportNotes
+from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tools import AsyncTool, ProvenToolOutcome
+from Agent.runtime.auxiliary_model import AUXILIARY_MAX_SECONDS, AUXILIARY_PUBLISH_GRACE_SECONDS
 
 REPORT_TOOL = "prepare_travel_report"
+REPORT_TASK_TOOL = "begin_report_task"
+_LOG = logging.getLogger(__name__)
+
+
+def _schema_rejection(exc, message):
+    # 不回显 input/ctx，尤其不能把完整 notes、用户资料或原文写进错误信封。
+    errors = exc.errors(include_input=False, include_context=False, include_url=False)
+    violations = [{"path": [part if isinstance(part, int) else str(part)[:80]
+                            for part in error["loc"][:8]],
+                   "constraint": error["type"], "reason": error["msg"][:200]}
+                  for error in errors[:5]]
+    return HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message=message,
+        details={"violations": violations, "more_violations": len(errors) > 5,
+                 "next_step": "按字段路径修正；表达只解释统一活动，具体时刻写入活动字段。"})
+
+
+def report_task_descriptor():
+    goal = ReportGoal.model_json_schema()
+    return ToolDescriptor(name=REPORT_TASK_TOOL, description=(
+        "用户明确要求生成或更新攻略时，先读取当前工作稿、真实用户消息与需求快照；"
+        "工作稿至少有一个行程日与活动后才能激活报告操作，没有活动时先用 edit_working_draft 形成工作稿。"
+        "若当前任务投影已有 UI 预建操作（operation_id/goal.purpose），必须复用该 purpose，"
+        "不得按自己的判断改换；只有没有预建操作时，才按用户原话声明意向稿 draft 或可执行安排 executable。"
+        "声明不可偷换的核心要求；用户明确给出第 N 天返回或第 N 天某安排时，"
+        "kind=return/date 的核心要求同时填 day_index=N（此前各天必须在外地/该安排前）；"
+        "用户没有明确天数时留空，不得猜测。"
+        "没有额外核心要求时必须显式传 core_requirements=[]，不能靠省略制造空目标。"
+        "UI 已预建操作但目标尚未形成时，第一次调用会一次性形成并冻结目标；之后不能删改用户要求。"
+        "有工作稿时必须传当前 expected_revision_id；空工作稿不能激活，也不能把报告任务当排程阶段。工作稿变更后显式传 supersedes_operation_id"
+        " 与当前 expected_revision_id/expected_draft_version 重新绑定来源；已形成的目标可省略 core_requirements"
+        "（服务端沿用冻结值），显式改写仍被拒绝；purpose 不能改。"
+        "更新已保存报告时，结果里的 previous_report 是上一版被审阅的表达与引用，用于保留未变内容。"
+        "不能用重绑定重置预算或审阅修正次数。"
+        "身份、请求键、用户消息来源和执行租约由服务端绑定。此动作不保存正文；普通咨询不调用。"),
+        input_schema={"type": "object", "$defs": goal.get("$defs", {}), "properties": {
+            "expected_revision_id": {"type": ["string", "null"]},
+            "supersedes_operation_id": {"type": "string"},
+            "expected_draft_version": {"type": "integer", "minimum": 1},
+            "purpose": goal["properties"]["purpose"],
+            "core_requirements": goal["properties"]["core_requirements"],
+        }, "required": ["expected_revision_id", "expected_draft_version", "purpose"], "additionalProperties": False},
+        timeout_seconds=15, idempotent=True, task_activation=True, mutation_scope="report", finalization=True)
 
 
 def report_descriptor():
+    notes = ReportNotes.model_json_schema()
     return ToolDescriptor(name=REPORT_TOOL, description=(
-        "用户明确要求制作/更新HTML攻略时，基于当前真实行程工作稿补查资料和完善说明，"
-        "不重新排程、不暗改地点日期交通，不保存报告。返回预览入口或需继续讨论的问题。"
-        "工作稿有交通阻断先修订；expected_version与revision_id取最新权威状态。"
-        "普通聊天/查询/工作稿更新不调用本工具。"),
-        input_schema={"type": "object", "properties": {
-            "expected_version": {"type": "integer", "minimum": 1},
-            "revision_id": {"type": "string"}},
-            "required": ["expected_version", "revision_id"], "additionalProperties": False},
-        timeout_seconds=120, idempotent=False)
+        "将当前报告操作绑定的统一活动渲染并自动保存为新攻略版本，返回稳定查看入口。"
+        "工作稿至少有一个行程日与活动后，先 begin_report_task，再按缺口研究；"
+        "报告只渲染工作稿，不重新排行程；notes 只写解释/建议/完整渠道清单，不重写另一份时间表。"
+        "所有日期时刻交通由工作稿事实渲染；引用活动和实际研究记录。"
+        "core_evidence 每条写 claim（支持的结论）、proof、basis、activity_id、record_id、quote："
+        "proof=quote 用于外部事实（非遗身份/知识性描述/演出场次/场馆开放/票价/天气），quote 必须逐字"
+        "来自 record_id 的真实返回且属于同一项目；模型摘要截断时用 "
+        "read_thread_research(record_ids=[...], view=\"text\") 读全文，不得改写、拼接或跨项目引用。"
+        "proof=activity_fact 只证明工作稿的计划事实，basis 只能是 plan_date/plan_time/"
+        "plan_schedule/plan_transport/plan_return；它不能证明“场馆已开放/演出已确认”这类外部现实。"
+        "proof=baseline 用于本次版本变更，同时声明 change=removed|added|modified|moved|replaced；"
+        "change=replaced 还要写 related_activity_id（替换后的活动）。被删除的活动不需要出现在当前"
+        "工作稿；服务端按上一版基线核对，不要为通过校验编造活动或把删除改成休息。"
+        "非遗活动的 insight 若包含项目知识，必须各有一条 proof=quote 的证据；没有原文时删除"
+        "无依据细节或只把建议写在 tips。不要用外部网页证明上一版存在某活动，也不要用版本"
+        "差异证明演出真实存在。"
+        "requirement_bindings 说明每条核心要求由什么事实成立：安排/保留用 activity_ids "
+        "指向当前活动；删除用 change=removed + baseline_activity_id=<上一版活动>（activity_ids 留空，"
+        "被删除活动不需要出现在当前稿）；替换用 change=replaced + baseline_activity_id + "
+        "related_activity_id；新增用 change=added + activity_ids=<新增活动>；修改/移动用 "
+        "change=modified|moved + baseline_activity_id 且 activity_ids=[同一活动]。变更类绑定必须有一条"
+        "同 core_index、同对象、同 change 的 proof=baseline 证据；不能用仍存在的其他活动代表删除。"
+        "更新报告时，previous_report 是上一版被审阅的表达：未受本次改动影响的活动必须沿用其"
+        "insight/tips 与 quote 证据——quote 逐字复制 previous_report 里同一 activity 的原文，"
+        "不要用同一次查询里其他项目的原文顶替；确实要删除时在 retired 里写 "
+        "activity_id/field/reason（本次真正删除的活动也可以这样声明）。"
+        "审阅拒绝后按当前任务 repair_feedback 修正具体冲突，再提交；相同被拒绝表达不会重复审阅。"
+        "失败保留旧报告，不用用户再点保存。"),
+        input_schema={"type": "object", "$defs": notes.get("$defs", {}), "properties": {
+            "operation_id": {"type": "string"}, "notes": {key: value for key, value in notes.items() if key != "$defs"},
+        }, "required": ["operation_id", "notes"], "additionalProperties": False},
+        timeout_seconds=AUXILIARY_MAX_SECONDS + AUXILIARY_PUBLISH_GRACE_SECONDS,
+        idempotent=True, mutation_scope="report", finalization=True)
 
 
-def build_report_tool(composition_resolver):
-    async def prepare(expected_version, revision_id, *, actor_user_id=None,
-                      thread_id=None, run_id=None, is_cancelled=None):
-        import asyncio
-        composition = composition_resolver()
-        runner = getattr(composition, "working_itinerary_runner", None)
-        builder = getattr(runner, "guide_builder", None)
-        if builder is None:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-                message="攻略制作能力未装配", retryable=True)
-        if not actor_user_id or not thread_id or not run_id or not callable(is_cancelled):
-            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
-                message="缺少可信的对话执行上下文")
-        store, plans = composition.persistence.planning_store, composition.persistence.plan_store
-        draft = store.get_by_thread(thread_id, actor_user_id)
-        if draft is None:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_DRAFT_NOT_FOUND,
-                message="当前会话尚无规划工作稿")
-        plan = next((p for p in plans.list_plans_by_thread(thread_id, actor_user_id)
-                     if p.candidate_revision_id == revision_id), None)
-        if plan is None:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_DRAFT_CONFLICT,
-                message="工作稿已变化，请读取最新行程后再制作攻略")
-        revision = plans.get_revision(revision_id, actor_user_id)
-        itinerary = require_report_snapshot(draft, revision, expected_version=expected_version,
-                                            expected_revision_id=revision_id)
-        if draft.status is not PlanningDraftStatus.CANDIDATE_READY:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_DRAFT_CONFLICT,
-                message="已接受行程请先明确修改，再制作新攻略")
-        if is_cancelled():
-            raise asyncio.CancelledError()
+def _trusted(resolver, actor, thread, run, context, cancelled):
+    if not actor or not thread or not run or not callable(cancelled) or not context or not context.get("_run_execution_token"):
+        raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message="缺少可信的报告执行上下文")
+    if cancelled():
+        raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="报告任务已取消")
+    service = getattr(resolver().deps, "report_service", None)
+    if service is None:
+        raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE, message="报告交付能力未装配", retryable=True)
+    return service, context["_run_execution_token"]
+
+
+def build_report_task_tool(resolver):
+    async def begin(expected_revision_id, expected_draft_version, purpose, core_requirements=(), supersedes_operation_id=None, *,
+                    actor_user_id=None, thread_id=None, run_id=None, execution_context=None, is_cancelled=None):
+        service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
         try:
-            from Agent.tools.report_context import report_context, report_context_text
-            reader, context_tools = report_context(composition_resolver,
-                thread_id=thread_id, actor_user_id=actor_user_id)
-            conversation = await report_context_text(reader)
-            narration = await builder.build(itinerary, requirements=draft.requirements,
-                run_id=run_id, thread_id=thread_id, actor_user_id=actor_user_id,
-                emit=lambda *_args: None, is_cancelled=is_cancelled,
-                conversation_context=conversation, context_tools=context_tools)
-        except HarnessRuntimeError:
-            raise
-        except Exception:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-                message="攻略研究暂未完成，原工作稿已保留，可继续讨论或稍后重试",
-                retryable=True) from None
-        if is_cancelled():
-            raise asyncio.CancelledError()
-        if narration is None or narration.is_empty():
-            return {"stage": "needs_enrichment", "report_ready": False,
-                    "note": "本次攻略研究未完成，原工作稿未改变；可以继续补查或讨论后重试"}
-        prepared = composition.deps.candidate_transitions.publish_report(draft_id=draft.draft_id,
-            actor_user_id=actor_user_id, expected_version=expected_version,
-            expected_revision_id=revision_id, narration=narration)
-        current = store.get_by_thread(thread_id, actor_user_id)
-        return {"stage": "report_preview", "report_ready": True,
-                "draft_id": draft.draft_id, "revision_id": prepared.revision_id,
-                "version": current.version, "note": "攻略已制作，尚未保存；请预览后由用户最终确认"}
-    return AsyncTool(report_descriptor(), prepare)
+            return service.activate(actor=actor_user_id, thread_id=thread_id, run_id=run_id, execution_token=token,
+                expected_revision_id=expected_revision_id, expected_requirements_version=expected_draft_version,
+                purpose=purpose, core_requirements=unfreeze_json(core_requirements),
+                request_key=execution_context.get("report_request_key"), supersedes_operation_id=supersedes_operation_id)
+        except ValidationError as exc:
+            raise _schema_rejection(exc, "报告目标契约不合法") from None
+    return AsyncTool(report_task_descriptor(), begin)
+
+
+def build_report_tool(resolver):
+    async def prepare(operation_id, notes, *, actor_user_id=None, thread_id=None, run_id=None,
+                      execution_context=None, is_cancelled=None):
+        service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
+        # 报告生成前用既有 geocoding 补核实计划地点；失败只留下未知，不阻断
+        # 审阅/保存，也不让模型自报 city 字段成为归属依据。
+        if getattr(service, "place_resolver", None) is not None:
+            try:
+                plan = service.source_plan(operation_id, actor=actor_user_id, thread_id=thread_id)
+                await service.verify_places(plan, actor=actor_user_id,
+                                            thread_id=thread_id, run_id=run_id)
+            except Exception as exc:  # noqa: BLE001 — 地点核实失败不伪装成报告结论
+                _LOG.warning("place verification skipped (%s)", type(exc).__name__)
+        try:
+            package = service.compose(operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
+                run_id=run_id, execution_token=token, notes=unfreeze_json(notes), is_cancelled=is_cancelled)
+        except ValidationError as exc:
+            raise _schema_rejection(exc, "报告解释结构或引用不合法") from None
+        # C71 §7：发布前一次有界独立审阅。网关由运行时注入（同一 Model、
+        # 同一账本）；缺失时服务按"审阅不可用"封顶 assessment，不得 complete。
+        gateway = execution_context.get("_bounded_review_gateway")
+        outcome = None
+        if gateway is not None and not package.get("saved"):
+            outcome = await gateway.review(package["review_input"])
+        return service.publish_prepared(package, review_outcome=outcome, actor=actor_user_id,
+            thread_id=thread_id, run_id=run_id, execution_token=token, is_cancelled=is_cancelled)
+    async def reconcile(operation_id, notes, *, actor_user_id=None, thread_id=None, run_id=None,
+                        execution_context=None, is_cancelled=None):
+        service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
+        result = service.reconcile_saved(operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
+            run_id=run_id, execution_token=token, notes=unfreeze_json(notes), is_cancelled=is_cancelled)
+        return ProvenToolOutcome(result) if result is not None else None
+    return AsyncTool(report_descriptor(), prepare, reconcile=reconcile)

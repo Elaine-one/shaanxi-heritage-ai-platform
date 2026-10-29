@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>报告目标样张（P5 讨论用，未提交）</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<style>
+/* ══════════════════════════════════════════════════════════════
+   报告目标样张：与 P4 对话统一的设计语言（大标题/红条章头/时间轴
+   组件/功能色徽章），数据全部来自真机 Day 1/Day 2。仅演示形态。
+   排版：sans 栈、正文 15px/1.85、段距 1em；卡片 #fffdf8、纸底 #f4efe3。
+   ══════════════════════════════════════════════════════════════ */
+* { box-sizing: border-box; }
+body { margin: 0; background: #efe9db; color: #241f18;
+       font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+       font-size: 15px; line-height: 1.85; }
+.stage { max-width: 860px; margin: 0 auto; padding: 24px 36px 90px; }
+.note { margin: 0 0 18px; padding: 9px 12px; border-left: 3px solid #d4b96a; border-radius: 4px;
+        background: #fff9ea; color: #765a2e; font-size: 12.5px; }
+
+/* ── 封面（收紧的大字报感 + 出发倒计时） ── */
+.hero { position: relative; border-radius: 16px; overflow: hidden; padding: 34px 36px 30px;
+        background: linear-gradient(135deg, #a62626 0%, #c13030 55%, #8d2925 100%); color: #fff; }
+.hero .eyebrow { font-size: 12px; letter-spacing: .35em; opacity: .85; }
+.hero h1 { margin: 8px 0 4px; font-size: 30px; line-height: 1.3; font-weight: 700; }
+.hero .route { font-size: 14px; opacity: .92; }
+.hero .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.hero .chip { padding: 5px 12px; border: 1px solid rgba(255,255,255,.4); border-radius: 999px; font-size: 12.5px; }
+.hero .countdown { position: absolute; top: 26px; right: 28px; text-align: center;
+                   background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.35);
+                   border-radius: 12px; padding: 8px 14px; }
+.hero .countdown b { display: block; font-size: 22px; }
+.hero .countdown span { font-size: 11px; opacity: .85; }
+
+/* ── 章头（与 P4 对话同语言：红条 + 近黑大标题） ── */
+.sec { margin: 36px 0 14px; padding-left: 12px; border-left: 4px solid #c13030;
+       font-size: 20px; font-weight: 700; color: #241f18; }
+.sec small { margin-left: 10px; font-size: 12.5px; font-weight: 400; color: #9a8d73; }
+
+/* ── 行程速览：主线一句话 + 每日一行 ── */
+.tldr { margin: 0; font-size: 16px; line-height: 1.8; }
+.daylines { margin: 12px 0 0; padding: 0; list-style: none; }
+.daylines li { display: flex; gap: 10px; align-items: baseline; padding: 7px 0;
+               border-bottom: 1px dashed #e3d8c2; font-size: 14.5px; }
+.daylines li:last-child { border-bottom: 0; }
+.daylines .d { flex: 0 0 118px; color: #8a6d3b; font-weight: 700; font-size: 13px; }
+.daylines .rest .d { color: #a09272; }
+.daylines .tag { flex: 0 0 auto; margin-left: auto; font-size: 11.5px; color: #9a8d73; }
+
+/* ── 统计卡 ── */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0 0; }
+.stat { padding: 12px 14px; border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; }
+.stat small { display: block; color: #9a8d73; font-size: 12px; }
+.stat b { font-size: 20px; color: #8d2925; }
+.stat b i { font-style: normal; font-size: 12px; color: #b09d78; font-weight: 400; }
+
+/* ── 示意图（修复后示意：包围盒缩放 + 单点单项目 + 按日分色） ── */
+.map-card { margin: 14px 0 0; padding: 14px; border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; }
+.map-card svg { display: block; width: 100%; height: auto; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 12px; color: #6b5d3f; }
+.map-legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+.map-card .mapnote { margin-top: 6px; font-size: 12px; color: #a09272; }
+
+/* ── 逐日卡（重构核心：日期头 + 竖向时间轴，消灭六列表格） ── */
+.day-card { margin: 0 0 18px; border: 1px solid #ecdfc6; border-radius: 14px; background: #fffdf8; overflow: hidden; }
+.day-head { display: flex; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #f0e6d2; }
+.day-num { flex: 0 0 40px; height: 40px; border-radius: 50%; background: #c13030; color: #fff;
+           display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700; }
+.day-rest .day-num { background: #b8a77f; }
+.day-head .meta { min-width: 0; }
+.day-head .date { font-size: 12.5px; color: #9a8d73; }
+.day-head .title { font-size: 17px; font-weight: 700; color: #241f18; line-height: 1.4; }
+.day-body { padding: 16px 18px 14px 30px; }
+.day-body .lead { margin: 0 0 14px; color: #5b5346; }
+
+.tl { position: relative; margin: 0; padding-left: 26px; }
+.tl::before { content: ""; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 2px; background: #e8dcc4; }
+.tl-node { position: relative; padding: 0 0 18px; }
+.tl-node:last-child { padding-bottom: 4px; }
+.tl-node::before { content: ""; position: absolute; left: -26px; top: 7px; width: 12px; height: 12px;
+                   border-radius: 50%; background: #fff; border: 3px solid #c13030; box-sizing: border-box; }
+.tl-node.is-move::before { border-style: dashed; background: #fffdf8; }
+.tl-node.is-rest::before { border-color: #b8a77f; }
+.tl-node.is-last::before { background: #c13030; }
+.tl-time { position: absolute; left: -110px; top: 5px; width: 74px; text-align: right;
+           font-size: 12.5px; font-weight: 700; color: #8a6d3b; }
+.tl-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tl-head b { font-size: 16px; color: #241f18; }
+.badge { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.badge.ok { color: #1c7145; background: #e5f3e9; }
+.badge.est { color: #9a6b1f; background: #f9efd8; }
+.badge.cand { color: #765a2e; background: #f1ead9; }
+.badge.warn { color: #a62d2d; background: #fdeeeb; }
+.tl-sub { color: #8a6d3b; font-size: 13px; margin-top: 1px; }
+.tl-text { margin: 6px 0 0; color: #3c3629; }
+.tl-card { margin: 8px 0 0; padding: 10px 13px; border-radius: 10px; font-size: 14px; line-height: 1.75; }
+.tl-card.hl { background: #fbf6ea; color: #5b5346; }
+.tl-card.tip { background: #eef4ee; color: #4c5a4c; }
+.tl-card .lab { font-weight: 700; margin-right: 6px; }
+.day-foot { margin: 6px 0 0; padding-top: 10px; border-top: 1px dashed #eee3cf;
+            font-size: 12px; color: #a09272; }
+
+/* 轻日（休整日）：虚线框 + 弱化头 */
+.day-rest { border-style: dashed; background: #fdfaf2; }
+
+/* ── 项目深读（details 折叠，消重） ── */
+.deep { margin: 10px 0 0; border: 1px solid #eee3cf; border-radius: 10px; background: #fffcf5; }
+.deep summary { padding: 9px 13px; cursor: pointer; user-select: none; color: #8a6d3b; font-size: 13.5px; font-weight: 700; list-style: none; }
+.deep summary::-webkit-details-marker { display: none; }
+.deep summary::after { content: " ▾"; font-size: 10px; }
+.deep[open] summary::after { content: " ▴"; }
+.deep .deep-body { padding: 0 13px 11px; font-size: 13.5px; line-height: 1.75; color: #5b5346; }
+
+@media (max-width: 700px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .tl-time { position: static; width: auto; text-align: left; display: block; }
+    .tl-node { padding-left: 0; }
+}
+/* ── 报告 v2 新段：出发前清单 / 预算视野 / 住宿锚点 ── */
+.chk { margin: 14px 0 6px; }
+.chk-phase { margin: 14px 0 6px; font-size: 13px; font-weight: 700; color: #8a6d3b; }
+.chk ul { list-style: none; margin: 0; padding: 0; }
+.chk li { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px dashed #e3d8c2; font-size: 14px; }
+.chk-box { flex: 0 0 15px; height: 15px; border: 1.5px solid #c9bda0; border-radius: 4px; background: #fff; }
+.chk li b { color: #241f18; }
+.chk-how { margin-left: auto; flex: 0 0 auto; color: #a09272; font-size: 12px; }
+
+.budget { margin: 14px 0 6px; border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 4px 16px; }
+.b-row { display: flex; gap: 12px; align-items: baseline; padding: 9px 0; border-bottom: 1px dashed #e3d8c2; }
+.b-row:last-of-type { border-bottom: 0; }
+.b-key { flex: 0 0 72px; color: #9a8d73; font-size: 13px; }
+.b-val { flex: 1 1 auto; font-size: 14px; }
+.b-val b { color: #241f18; }
+.b-tag { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font-size: 11px; }
+.b-tag.est { color: #9a6b1f; background: #f9efd8; }
+.b-total { display: flex; gap: 12px; align-items: baseline; margin-top: 4px; padding: 10px 0 2px; border-top: 2px solid #ecdfc6; font-size: 15px; font-weight: 700; color: #241f18; }
+.b-total .b-tag { margin-left: auto; }
+
+.lodging { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
+.lod-card { border: 1px solid #ecdfc6; border-radius: 12px; background: #fffdf8; padding: 13px 15px; }
+.lod-card b { display: block; margin-bottom: 5px; color: #241f18; font-size: 14.5px; }
+.lod-why { color: #5b5346; font-size: 13.5px; line-height: 1.7; }
+@media (max-width: 700px) {
+    .lodging { grid-template-columns: 1fr; }
+    .chk-how { display: block; margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="stage">
+<p class="note">报告目标样张（讨论用，未提交）：统一 P4 设计语言——主线速览 + 每日一行、逐日卡改为<b>竖向时间轴</b>（消灭六列表格与英文类型列）、看点/提示并入站点卡、餐饮成为时间轴节点（候选徽章）、休整日轻卡、项目深读折叠去重、示意图包围盒缩放。数据全部来自真机 Day 1/Day 2。</p>
+
+<div class="hero">
+    <div class="eyebrow">陕西非遗 · 行程规划</div>
+    <h1>渭南皮影 3+4 日环线</h1>
+    <div class="route">从 陕西省咸阳市 出发 · 共 7 天 · 2026-10-05 至 2026-10-11</div>
+    <div class="chips">
+        <span class="chip">出发地 陕西省咸阳市</span>
+        <span class="chip">行程天数 7 天</span>
+        <span class="chip">覆盖地区 渭南市</span>
+        <span class="chip">主线 3 项收藏非遗</span>
+    </div>
+    <div class="countdown"><b>19</b><span>天后出发</span></div>
+</div>
+
+<div class="sec">行程速览 <small>先给结论，再展开</small></div>
+<p class="tldr"><b>7 天自驾环线，只保留 3 个收藏非遗作主线</b>：华阴老腔（10-05）→ 东雷上锣鼓（10-07）→ 合阳提线木偶戏（10-08），中间穿插华阴、合阳两个休整日，用小吃和顺路小景点填时间；三段车程都短，最长的两段是出发日和返程日。</p>
+<ul class="daylines">
+    <li><span class="d">D1 · 10-05 周一</span><span>咸阳 → 华阴 · 看<b>华阴老腔</b>，晚上华阴市区小吃</span><span class="tag">自驾 149km</span></li>
+    <li class="rest"><span class="d">D2 · 10-06 周二</span><span>华阴休整 · 只进小吃和小景点，不安排收藏非遗主线</span><span class="tag">轻日</span></li>
+    <li><span class="d">D3 · 10-07 周三</span><span>华阴 → 东雷上锣鼓 · 看民俗演出</span><span class="tag">自驾</span></li>
+    <li><span class="d">D4 · 10-08 周四</span><span>看<b>合阳提线木偶戏</b>，宿合阳</span><span class="tag">自驾</span></li>
+    <li class="rest"><span class="d">D5–D6 · 10-09/10</span><span>合阳休整 · 自由探索</span><span class="tag">轻日</span></li>
+    <li><span class="d">D7 · 10-11 周日</span><span>返程回咸阳</span><span class="tag">自驾 199km</span></li>
+</ul>
+<div class="stats">
+    <div class="stat"><small>行程天数</small><b>7 天</b></div>
+    <div class="stat"><small>行程活动</small><b>7 项</b></div>
+    <div class="stat"><small>覆盖地区</small><b>1 个</b></div>
+    <div class="stat"><small>已核实实际里程</small><b>445.4 <i>公里（估算）</i></b></div>
+</div>
+
+<div class="sec">路线示意 <small>包围盒自动缩放 · 单点单项目 · 按日分色</small></div>
+<div class="map-card">
+    <svg viewBox="0 0 780 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="路线示意图">
+        <rect x="0" y="0" width="780" height="300" rx="10" fill="#fdf9ef"/>
+        <path d="M90 250 L 520 235" stroke="#d8c9a8" stroke-width="2.5" stroke-dasharray="6 5" fill="none"/>
+        <path d="M520 235 L 640 130" stroke="#d8c9a8" stroke-width="2.5" stroke-dasharray="6 5" fill="none"/>
+        <path d="M640 130 L 700 70" stroke="#d8c9a8" stroke-width="2.5" stroke-dasharray="6 5" fill="none"/>
+        <circle cx="90" cy="250" r="13" fill="#8d2925"/><text x="90" y="255" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">起</text>
+        <text x="90" y="283" text-anchor="middle" font-size="13" fill="#5b5346">咸阳 · 出发地</text>
+        <circle cx="520" cy="235" r="12" fill="#c13030"/><text x="520" y="239" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">1</text>
+        <text x="520" y="266" text-anchor="middle" font-size="13" fill="#5b5346">华阴老腔 · D1</text>
+        <circle cx="640" cy="130" r="12" fill="#4a7c59"/><text x="640" y="134" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">3</text>
+        <text x="640" y="161" text-anchor="middle" font-size="13" fill="#5b5346">东雷上锣鼓 · D3</text>
+        <circle cx="700" cy="70" r="12" fill="#6b5b95"/><text x="700" y="74" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">4</text>
+        <text x="700" y="101" text-anchor="middle" font-size="13" fill="#5b5346">合阳提线木偶戏 · D4</text>
+    </svg>
+    <div class="map-legend">
+        <span><span class="dot" style="background:#c13030"></span>D1 华阴老腔</span>
+        <span><span class="dot" style="background:#4a7c59"></span>D3 东雷上锣鼓</span>
+        <span><span class="dot" style="background:#6b5b95"></span>D4 合阳提线木偶戏</span>
+        <span><span class="dot" style="background:#8d2925"></span>出发地</span>
+    </div>
+    <div class="mapnote">示意图：连线为同日站点间的直线，不是实际行车路径；实际里程与时长以报告路线数据为准。</div>
+</div>
+
+<div class="sec">逐日行程 <small>时间轴形态 · 看点/提示并入站点 · 候选餐饮上徽章</small></div>
+
+<div class="day-card">
+    <div class="day-head">
+        <div class="day-num">1</div>
+        <div class="meta">
+            <div class="date">2026-10-05 · 周一 · 自驾 149km · 约 96 分钟（估算值）</div>
+            <div class="title">咸阳 → 华阴，看华阴老腔</div>
+        </div>
+    </div>
+    <div class="day-body">
+        <p class="lead">三段车程都短，今天只留华阴老腔一个主线，下午在华阴周边慢逛、尝当地小吃；老腔山景区或西岳庙开放且体力允许，可作可选游览（未核实，请以现场为准）。</p>
+        <div class="tl">
+            <div class="tl-node is-move">
+                <span class="tl-time">09:00</span>
+                <div class="tl-head"><b>咸阳出发 → 华阴</b><span class="badge est">估算值</span></div>
+                <div class="tl-sub">自驾 · 约 149km / 96 分钟 · 走高速为主，上午到华阴</div>
+            </div>
+            <div class="tl-node">
+                <span class="tl-time">10:36</span>
+                <div class="tl-head"><b>华阴老腔</b><span class="badge ok">已确认</span><span class="tl-sub" style="margin:0">建议停留 75 分钟 · 室内演出，天气影响不大</span></div>
+                <div class="tl-card hl"><span class="lab">看点</span>国家级第一批（2006）传统戏剧，渭南华阴。看点是"一人吼起、满台皆活"：前首一声吼叫，帮腔齐声应和，主唱持月琴猛击钟杵，板胡师傅乘势打击乐，五人小班子配合原始而有张力；情绪高点时主唱猛击木凳、以癫代跳，是最标志性的动作。传承人张喜民 1980 年成立"喜民班"，2016 年与谭维维登央视春晚。</div>
+                <div class="tl-card tip"><span class="lab">提示</span>建议停留 75 分钟。展演场次、票价不在平台事实范围内，出发前宜官方渠道或问华阴当地，别默认到了就能看。五人以上同行可提前问是否能安排团体场次。</div>
+                <details class="deep"><summary>深读 · 华阴老腔：历史与传承</summary><div class="deep-body">此处承载原"项目详解"段的全量背景（历史脉络/传承人/代表作），不再与逐日时间轴重复展开……</div></details>
+            </div>
+            <div class="tl-node is-rest">
+                <span class="tl-time">12:00</span>
+                <div class="tl-head"><b>午餐 · 华阴市区小吃</b><span class="badge cand">候选 · 未核实营业</span></div>
+                <div class="tl-sub">玉泉路、华城街一带</div>
+                <div class="tl-text">华山夜市（玉泉路与华山东路交叉口东南 140 米）、华城夜市美食街、东方名城美食街，以及大快餐酸菜夹馍（杨寓路果品一条街 11 号南铺）——均为地图检索到的候选，不代表当天营业，到了先看再定。</div>
+            </div>
+            <div class="tl-node is-last">
+                <span class="tl-time">下午</span>
+                <div class="tl-head"><b>华阴周边慢逛</b><span class="badge est">机动</span></div>
+                <div class="tl-text">若体力足，华山景区和西岳庙可作可选游览；开放情况和排队都未核实，按现场决定，别为它挤掉下午的休息。</div>
+            </div>
+        </div>
+        <p class="day-foot">当日时刻为排程参考：由固定出发时刻、地图服务行车时长与建议停留时长推导，不是现场公示的开始时间或场次。</p>
+    </div>
+</div>
+
+<div class="day-card day-rest">
+    <div class="day-head">
+        <div class="day-num">2</div>
+        <div class="meta">
+            <div class="date">2026-10-06 · 周二 · 休整日</div>
+            <div class="title">华阴休整，只进小吃和小景点</div>
+        </div>
+    </div>
+    <div class="day-body">
+        <p class="lead">不安排收藏非遗主线；以小吃和小景点为主。可选：西岳庙、华山脚下小镇、当地面食小吃（开放与排队情况未核实，按现场调整）。这天不赶路，适合把体力留给明天的东雷上锣鼓。</p>
+        <div class="tl">
+            <div class="tl-node is-rest is-last">
+                <span class="tl-time">全天</span>
+                <div class="tl-head"><b>自由探索</b><span class="badge cand">候选建议</span></div>
+                <div class="tl-text">没有固定停靠的日子可以休息、自由探索或保留天气机动时间，不因留白强塞项目。</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+</div>
+<div class="stage">
+
+<div class="sec">出发前清单 <small>7 天 / 3 天 / 当天 · 每项附核实渠道</small></div>
+<div class="chk">
+    <div class="chk-phase"><span class="chk-when">现在 · 出发前 7 天</span></div>
+    <ul>
+        <li><span class="chk-box"></span><span>确认<b>华阴老腔、合阳提线木偶</b>演出场次</span><span class="chk-how">官方渠道 / 当地文化馆</span></li>
+        <li><span class="chk-box"></span><span>预订<b>华阴、合阳住宿</b>（见住宿锚点）</span><span class="chk-how">平台预订</span></li>
+    </ul>
+    <div class="chk-phase"><span class="chk-when">出发前 3 天</span></div>
+    <ul>
+        <li><span class="chk-box"></span><span>刷新<b>天气预报</b>，雨天备用方案见逐日注</span><span class="chk-how">重新生成本报告</span></li>
+        <li><span class="chk-box"></span><span>检查车况（胎压/机油/刹车）</span><span class="chk-how">4S 店或维保点</span></li>
+    </ul>
+    <div class="chk-phase"><span class="chk-when">当天</span></div>
+    <ul>
+        <li><span class="chk-box"></span><span>身份证件、预订截图、充电宝（见实用信息）</span><span class="chk-how">出发前清点</span></li>
+    </ul>
+</div>
+
+<div class="sec">预算视野 <small>全部为估算区间，非报价</small></div>
+<div class="budget">
+    <div class="b-row"><span class="b-key">油费+过路</span><span class="b-val">全程约 323 公里 · 自驾 ≈ <b>250–350 元</b></span><span class="b-tag est">估算</span></div>
+    <div class="b-row"><span class="b-key">门票/演出</span><span class="b-val">老腔/木偶 60–120 元/人/场 · 3 人 3 场 ≈ <b>540–1080 元</b></span><span class="b-tag est">估算</span></div>
+    <div class="b-row"><span class="b-key">住宿</span><span class="b-val">华阴/合阳 4 晚 ≈ <b>800–1600 元</b>（3 人两间）</span><span class="b-tag est">估算</span></div>
+    <div class="b-row"><span class="b-key">餐饮</span><span class="b-val">7 天 ≈ <b>1050–2100 元</b>（人均 50–100 元/天）</span><span class="b-tag est">估算</span></div>
+    <div class="b-total">合计参考 <b>2640–5130 元</b><span class="b-tag est">估算区间 · 门票与场次以官方公示为准</span></div>
+</div>
+
+<div class="sec">住宿锚点 <small>区域建议 · 需自行预订</small></div>
+<div class="lodging">
+    <div class="lod-card"><b>华阴市区（D1–D2）</b><span class="lod-why">靠近老腔演出与华山游客中心；餐饮集中在玉泉路一带</span></div>
+    <div class="lod-card"><b>合阳县城（D4–D6）</b><span class="lod-why">提线木偶戏在县城周边；去韩城行鼓顺路</span></div>
+</div>
+<p class="footnote">住宿只给区域锚点与理由，不推荐具体酒店——平台不掌握实时房态与价格，预订请自行完成。</p>
+
+</div>
+</body>
+</html>
+</html>

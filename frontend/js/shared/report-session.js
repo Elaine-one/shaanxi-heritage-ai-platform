@@ -1,0 +1,276 @@
+/* C71 共享会话状态控制器：两入口共用的状态推导，不是第二数据源。
+ *
+ * 服务端资源（Run/ReportOperation/Artifact/Transcript）是唯一真相；本模块
+ * 只把它们归并成 canEdit/canSend/canStop 与报告卡片模型，并承载按 Thread
+ * 隔离的未发送草稿。页面只做布局适配，不各自复制 busy/恢复规则。
+ *
+ * Node 可测（CommonJS 导出）；浏览器挂 window.C71Session。
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.C71Session = factory();
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var ASSESSMENT_TEXT = {
+    complete: '攻略已生成并保存，可查看或下载。',
+    partial: '攻略已保存，部分核心安排仍待核实，详见报告中的待办。',
+    needs_decision: '攻略已保存，核心安排仍需要你选择或补充条件。',
+  };
+
+  function createSessionState() {
+    return { threads: {} };
+  }
+
+  function stateFor(state, threadId) {
+    if (!threadId) return null;
+    if (!state.threads[threadId]) {
+      state.threads[threadId] = {
+        draft: '',            // 未发送草稿（按 Thread 隔离）
+        running: false,       // 当前 Run 在途（服务端权威，不由订阅结束推断）
+        activeRunId: null,    // 当前服务端 Run；断流后仍保留
+        executionState: null, // running | waiting_for_user | unverified | null
+        waiting: null,        // 待答交互（waiting_for_user）
+        cancelling: false,
+        report: null,         // 最新报告操作投影
+      };
+    }
+    return state.threads[threadId];
+  }
+
+  function dropThread(state, threadId) {
+    delete state.threads[threadId];
+  }
+
+  function draftOf(state, threadId) {
+    var entry = stateFor(state, threadId);
+    return entry ? entry.draft : '';
+  }
+
+  function setDraft(state, threadId, text) {
+    stateFor(state, threadId).draft = String(text == null ? '' : text);
+  }
+
+  /* canEdit：回复期间输入框保持可编辑（用户可以写下一条）。
+     canSend：当前 Run 终止且未被占用才允许提交下一条普通消息；
+     waiting 的回答经交互卡恢复同一 Run，不走 canSend。
+     canStop：独立于发送——Run 在途且尚未在取消中即可停止。 */
+  function canEdit(entry) {
+    return true;
+  }
+
+  function canSend(entry) {
+    return !entry || (!entry.running && !entry.submitting);
+  }
+
+  function canStop(entry) {
+    return !!(entry && entry.running && entry.activeRunId && !entry.cancelling);
+  }
+
+  /* A local subscription ending is not a server Run ending. The page keeps
+     the Run guard until the authoritative status is terminal; only an
+     explicitly unverified subscription may be switched away from. */
+  function beginRun(entry, runId) {
+    if (!entry || !runId) return;
+    entry.running = true;
+    entry.activeRunId = runId;
+    entry.executionState = 'running';
+    entry.cancelling = false;
+  }
+
+  /* 挂起/未核实仍属于同一个服务端 Run：必须留住 run_id，否则停止入口会
+     打到 /runs/null/cancel，刷新恢复后也认不出自己属于哪个 Run。 */
+  function markRunWaiting(entry, runId) {
+    if (!entry) return;
+    entry.running = true;
+    entry.executionState = 'waiting_for_user';
+    if (runId) entry.activeRunId = runId;
+  }
+
+  function markRunUnverified(entry, runId) {
+    if (!entry) return;
+    entry.running = true;
+    entry.executionState = 'unverified';
+    if (runId) entry.activeRunId = runId;
+  }
+
+  /* 断流后的再次核对只是「我还在看这条 Run」：保留守卫与 run_id，但不把
+     未核实改写成运行中——订阅尚未建立，服务端状态仍未核实。否则这条守卫
+     会在核对期间错误地拒绝切换会话等合法操作。 */
+  function reclaimRun(entry, runId) {
+    if (!entry || !runId) return;
+    entry.running = true;
+    entry.activeRunId = runId;
+    if (entry.executionState !== 'waiting_for_user') entry.executionState = 'unverified';
+    entry.cancelling = false;
+  }
+
+  /* 订阅真正打开＝已恢复与服务端的连通，此刻才把未核实转回运行中。 */
+  function markRunRunning(entry, runId) {
+    if (!entry) return;
+    entry.running = true;
+    entry.executionState = 'running';
+    if (runId) entry.activeRunId = runId;
+  }
+
+  function endRun(entry) {
+    if (!entry) return;
+    entry.running = false;
+    entry.activeRunId = null;
+    entry.executionState = null;
+    entry.cancelling = false;
+  }
+
+  function canSwitch(entry) {
+    return !entry || (!entry.submitting && (!entry.running
+      || entry.executionState === 'unverified'
+      || entry.executionState === 'waiting_for_user'));
+  }
+
+  /* 点击发送 / Enter / 输入法统一走这一个守卫：提交中或运行中一律拒绝，
+     不产生第二个 Run；输入法组合态由页面在 keydown 里用 isComposing 拦截。 */
+  function tryBeginSend(entry) {
+    if (!entry || entry.running || entry.submitting) return false;
+    entry.submitting = true;
+    return true;
+  }
+
+  function endSend(entry) {
+    if (entry) entry.submitting = false;
+  }
+
+  /* 用户语义进度：不出现工具注册名、技能加载或内部记账词汇。
+     未知过程使用简洁通用状态，绝不显示"正在调用工具/加载技能"。 */
+  function progressLabel(toolName) {
+    var value = String(toolName || '');
+    if (value === 'ask_user') return '正在向你确认…';
+    if (value === 'prepare_travel_report' || value === 'begin_report_task') return '正在整理攻略…';
+    if (value === 'edit_working_draft' || value === 'read_working_draft') return '正在核对行程安排…';
+    if (value.indexOf('route') >= 0 || value.indexOf('direction') >= 0 || value.indexOf('distance') >= 0) return '正在核对交通…';
+    if (value.indexOf('weather') >= 0) return '正在查询天气…';
+    if (value.indexOf('webpage') >= 0) return '正在阅读原文…';
+    if (value.indexOf('internet') >= 0 || value.indexOf('search') >= 0) return '正在查阅资料…';
+    if (value.indexOf('graph') >= 0 || value.indexOf('knowledge') >= 0 || value.indexOf('heritage') >= 0) return '正在查阅非遗资料…';
+    if (value.indexOf('favorites') >= 0) return '正在读取你的收藏…';
+    return '正在准备回复…';
+  }
+
+  var COVERAGE_TEXT = {
+    baseline_unavailable: '更新基线不可用',
+    user_request_missing: '缺少用户原文',
+    days: '部分行程日未进入审阅',
+    day_items: '部分活动未进入审阅',
+    observations: '部分证据未进入审阅',
+    requirements_snapshot: '需求快照被截断',
+    report_expression: '报告表达被截断',
+    checklist: '出发清单被截断',
+    excerpt: '证据摘录被截断',
+    quote: '引用原文被截断',
+  };
+
+  /* 已保存 ≠ 质量通过：把审阅状态与缺口摘出来，和成功文案同时显示。 */
+  function reviewTextFor(review) {
+    if (!review || !review.status) return '';
+    var gaps = review.gaps || [];
+    var details = review.coverage === 'truncated' ? (review.coverage_details || []) : [];
+    if (review.status === 'ok' && !gaps.length && !details.length) return '';
+    var parts = [];
+    if (review.status === 'unavailable') parts.push('未完成独立审阅，本次质量未核实');
+    else if (review.status === 'conflict') parts.push('审阅发现冲突，当前版本不应视为可交付');
+    else if (review.status === 'insufficient') parts.push('审阅仍有待核实项');
+    else parts.push('审阅覆盖不完整');
+    var detail = (gaps[0] && gaps[0].detail) || COVERAGE_TEXT[details[0]] || '';
+    // 审阅诊断可能带内部字段名；用户可见文案只保留可理解的结论。
+    if (detail && /claim_audit|cited_observations|activity_fact|baseline|binding|quote|工作稿|技能/i.test(String(detail))) {
+      detail = '部分核心安排缺少可核实的原文依据';
+    }
+    if (detail) parts.push(String(detail).slice(0, 120));
+    return parts.join('：');
+  }
+
+  /* 报告卡片模型：saved 与 assessment 分开；report_outdated 表示工作稿
+     又有修改；查看/下载入口永远指向已保存 Artifact，不依赖会失效的地址。 */
+  function reportCardModel(latest) {
+    if (!latest || !latest.operation_id) return null;
+    var saved = latest.status === 'saved';
+    var lastSaved = latest.last_saved || null;
+    var review = latest.review || (lastSaved && lastSaved.review) || null;
+    var model = {
+      operationId: latest.operation_id,
+      saved: saved,
+      assessment: saved ? (latest.assessment || null) : (lastSaved ? lastSaved.assessment : null),
+      assessmentText: saved ? (ASSESSMENT_TEXT[latest.assessment] || '') : '',
+      review: review,
+      reviewText: reviewTextFor(review),
+      reportVersion: saved ? (latest.report_version || null) : (lastSaved ? lastSaved.report_version : null),
+      // 未保存（更新失败/未完成）时入口指向最新成功报告——成果不可丢失。
+      contentUrl: saved ? (latest.content_url || null) : (lastSaved ? lastSaved.content_url : null),
+      runStatus: latest.run ? latest.run.status : null,
+      outdated: false,
+      hasRecoverableReport: saved || !!lastSaved,
+      headline: '',
+    };
+    model.downloadUrl = model.contentUrl ? model.contentUrl + '?download=1' : null;
+    if (saved) {
+      model.headline = '攻略已保存' + (model.reportVersion ? ' · 第 ' + model.reportVersion + ' 版' : '');
+    } else if (latest.status === 'open') {
+      model.headline = model.runStatus === 'running' ? '正在生成攻略…' : '攻略任务进行中…';
+    } else if (lastSaved) {
+      model.headline = '本次攻略未完成保存，上一份报告（第 ' + (lastSaved.report_version || '?') + ' 版）仍可查看。';
+    } else {
+      model.headline = '本次攻略未完成保存。';
+    }
+    return model;
+  }
+
+  function markOutdated(model, outdated) {
+    if (model) model.outdated = !!outdated;
+    return model;
+  }
+
+  /* SSE 事件去重：按 run 维护已见 event_id；迟到重复帧直接丢弃。 */
+  function createEventTracker() {
+    var seen = {};
+    return {
+      accept: function (runId, eventId) {
+        var key = String(runId);
+        seen[key] = seen[key] || {};
+        if (eventId == null) return true;
+        if (seen[key][eventId]) return false;
+        seen[key][eventId] = true;
+        return true;
+      },
+      forget: function (runId) {
+        delete seen[String(runId)];
+      },
+    };
+  }
+
+  return {
+    ASSESSMENT_TEXT: ASSESSMENT_TEXT,
+    createSessionState: createSessionState,
+    stateFor: stateFor,
+    dropThread: dropThread,
+    draftOf: draftOf,
+    setDraft: setDraft,
+    canEdit: canEdit,
+    canSend: canSend,
+    canStop: canStop,
+    canSwitch: canSwitch,
+    beginRun: beginRun,
+    markRunWaiting: markRunWaiting,
+    markRunUnverified: markRunUnverified,
+    reclaimRun: reclaimRun,
+    markRunRunning: markRunRunning,
+    endRun: endRun,
+    tryBeginSend: tryBeginSend,
+    endSend: endSend,
+    progressLabel: progressLabel,
+    reportCardModel: reportCardModel,
+    markOutdated: markOutdated,
+    createEventTracker: createEventTracker,
+  };
+});

@@ -114,6 +114,8 @@ class Plan(BaseModel):
     owner_user_id: str = Field(min_length=1)
     committed_revision_id: str | None = Field(default=None)
     candidate_revision_id: str | None = Field(default=None)
+    working_revision_id: str | None = Field(default=None)
+    latest_report_id: str | None = Field(default=None)
     created_at: str = Field(default_factory=lambda: utc_now().isoformat())
     updated_at: str = Field(default_factory=lambda: utc_now().isoformat())
 
@@ -127,7 +129,7 @@ class Plan(BaseModel):
     def _thread_canonical(cls, value: str) -> str:
         return validate_id("thread_id", value)
 
-    @field_validator("committed_revision_id", "candidate_revision_id")
+    @field_validator("committed_revision_id", "candidate_revision_id", "working_revision_id")
     @classmethod
     def _revision_canonical(cls, value: str | None) -> str | None:
         return validate_id("revision_id", value) if value is not None else None
@@ -135,6 +137,8 @@ class Plan(BaseModel):
     def copy_with(
         self, *, committed_revision_id: object = _UNSET,
         candidate_revision_id: object = _UNSET,
+        working_revision_id: object = _UNSET,
+        latest_report_id: object = _UNSET,
     ) -> "Plan":
         """更新指定引用；未传入的字段保持不变（默认参数不覆盖现有值）。"""
         update: dict[str, Any] = {"updated_at": utc_now().isoformat()}
@@ -142,6 +146,10 @@ class Plan(BaseModel):
             update["committed_revision_id"] = committed_revision_id
         if candidate_revision_id is not _UNSET:
             update["candidate_revision_id"] = candidate_revision_id
+        if working_revision_id is not _UNSET:
+            update["working_revision_id"] = working_revision_id
+        if latest_report_id is not _UNSET:
+            update["latest_report_id"] = latest_report_id
         return self.model_copy(update=update)
 
 
@@ -149,6 +157,7 @@ class RevisionStateMachine:
     """PlanRevision 状态机（合法转换表；terminal 不回退；复用 B01 RevisionStatus）。"""
 
     _ALLOWED: dict[RevisionStatus, frozenset[RevisionStatus]] = {
+        RevisionStatus.WORKING: frozenset(),
         RevisionStatus.CANDIDATE: frozenset({
             RevisionStatus.PREVIEW, RevisionStatus.DISCARDED,
         }),
@@ -193,6 +202,12 @@ class PlanRepository(Protocol):
         """创建空 Plan（无 committed/candidate）。"""
         ...  # pragma: no cover
 
+    def append_working_revision(self, revision: PlanRevision, actor_user_id: str,
+                                *, expected_revision_id: str | None,
+                                expected_requirements_version: int | None = None) -> PlanRevision:
+        """CAS append; old snapshots and approval references remain unchanged."""
+        ...  # pragma: no cover
+
     def add_revision(self, revision: PlanRevision, actor_user_id: str) -> PlanRevision:
         """登记一条 revision（须为当前 owner、初始 CANDIDATE、base 同 Plan/Thread）。
 
@@ -234,11 +249,12 @@ class InMemoryPlanRepository:
     ``PLAN_REVISION_CONFLICT``；重复 commit/非当前 candidate/过期 base 均冲突。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, requirements_reader=None) -> None:
         # RLock：协调器联合锁域内（同线程）重入各方法自身的锁安全。
         self._lock = threading.RLock()
         self._plans: dict[str, Plan] = {}
         self._revisions: dict[str, PlanRevision] = {}
+        self._requirements_reader = requirements_reader
 
     def _require_owner(self, plan: Plan, actor_user_id: str) -> None:
         if plan.owner_user_id != actor_user_id:
@@ -247,6 +263,32 @@ class InMemoryPlanRepository:
                 message="无权访问该 Plan",
                 details={"plan_id": plan.plan_id},
             )
+
+    def append_working_revision(self, revision: PlanRevision, actor_user_id: str,
+                                *, expected_revision_id: str | None,
+                                expected_requirements_version: int | None = None) -> PlanRevision:
+        with self._lock:
+            plan = self.get_plan(revision.plan_id, actor_user_id)
+            if expected_requirements_version is not None:
+                if self._requirements_reader is None:
+                    raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
+                                                         message="工作稿需求版本守卫未装配")
+                if self._requirements_reader(plan.thread_id, actor_user_id).version != expected_requirements_version:
+                    raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_DRAFT_CONFLICT,
+                                                         message="需求版本已变化")
+            if revision.created_by_user_id != actor_user_id:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.THREAD_FORBIDDEN,
+                                                     message="工作版本作者与执行身份不一致")
+            if (revision.thread_id != plan.thread_id
+                    or revision.status is not RevisionStatus.WORKING
+                    or revision.based_on_revision_id != expected_revision_id
+                    or plan.working_revision_id != expected_revision_id
+                    or revision.revision_id in self._revisions):
+                raise HarnessRuntimeError.from_error(code=ErrorCode.PLAN_REVISION_CONFLICT,
+                                                     message="工作稿版本已变化或版本归属不合法")
+            self._revisions[revision.revision_id] = revision
+            self._plans[plan.plan_id] = plan.copy_with(working_revision_id=revision.revision_id)
+            return revision
 
     def get_plan(self, plan_id: str, actor_user_id: str) -> Plan:
         with self._lock:

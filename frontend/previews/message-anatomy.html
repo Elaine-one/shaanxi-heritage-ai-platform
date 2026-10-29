@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>消息形态预览（P3 临时验收页）</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="../css/pages/agent-workbench.css">
+<style>
+    /* 仅预览页自身的舞台，不属产品样式 */
+    .stage { max-width: 960px; margin: 0 auto; padding: 22px 40px 60px; }
+    .stage h3 { margin: 30px 0 8px; color: #8a7c5e; font-size: 12px; letter-spacing: .08em; }
+    .stage .transcript { display: flex; flex-direction: column; gap: 12px; }
+</style>
+</head>
+<body class="workbench-body">
+<div class="stage">
+
+<h3>① 流式中：思考折叠行（呼吸+渐隐预览）＋ 工具活动行 ＋ 来源行 ＋ 增量正文</h3>
+<div class="transcript">
+    <article class="message is-user">
+        <span class="message-avatar is-user" aria-hidden="true"></span>
+        <div class="message-body">
+            <div class="message-content">介绍一下陕西皮影戏的历史与艺术特色。</div>
+            <time class="message-meta">你 · 10/15 23:21</time>
+        </div>
+    </article>
+    <article class="message is-assistant is-streaming">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <details class="thinking-row is-running">
+                <summary>
+                    <i class="process-icon fa-solid fa-brain" aria-hidden="true"></i>
+                    <span class="process-label">思考</span>
+                    <span class="process-dot" aria-hidden="true"></span>
+                    <span class="process-preview">先查皮影戏在省内的源流记载，再核对碗碗腔与老腔与皮影的关系，整理出艺术特色的几条主线</span>
+                    <i class="process-chevron fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="thinking-text">用户想了解陕西皮影戏的历史与艺术特色。先查皮影戏在省内的源流记载，再核对碗碗腔与老腔与皮影的关系……</div>
+            </details>
+            <div class="activity-row">
+                <i class="process-icon fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>
+                <span class="process-label">正在检索非遗资料…</span>
+            </div>
+            <div class="sources-box">
+                <details class="sources-row">
+                    <summary>
+                        <i class="process-icon fa-solid fa-book" aria-hidden="true"></i>
+                        <span class="process-label">参考来源</span>
+                        <span class="process-dot" aria-hidden="true"></span>
+                        <span class="process-preview">3 条</span>
+                        <i class="process-chevron fa-solid fa-chevron-down" aria-hidden="true"></i>
+                    </summary>
+                    <ul>
+                        <li>陕西皮影戏（资料检索）</li>
+                        <li>渭南皮影（资料检索）</li>
+                        <li>华阴老腔（资料检索）</li>
+                    </ul>
+                </details>
+            </div>
+            <div class="message-content streaming-text">
+                <h2>陕西皮影戏：历史与艺术特色</h2>
+                <p><strong>定位：</strong>国家级非遗（2006 年第一批，传统戏剧类），以渭南华州为核心传承地。</p>
+                <p>宋代已有文献记载，陕西是中国皮影戏最重要的发源地之一；清乾隆年间分化为东、西两路…</p>
+            </div>
+            <p class="streaming-hint"><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> 正在回复…</p>
+        </div>
+    </article>
+</div>
+
+<h3>② 完成后：思考行折叠留在消息体内（正文不再套气泡盒）</h3>
+<div class="transcript">
+    <article class="message is-assistant">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <details class="thinking-row is-settled">
+                <summary>
+                    <i class="process-icon fa-solid fa-brain" aria-hidden="true"></i>
+                    <span class="process-label">思考</span>
+                    <span class="process-dot" aria-hidden="true"></span>
+                    <span class="process-preview">核查皮影戏源流记载，核对碗碗腔与皮影的关系</span>
+                    <i class="process-chevron fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="thinking-text">核查皮影戏源流记载，核对碗碗腔与皮影的关系。资料显示东路碗碗腔、西路弦板腔……</div>
+            </details>
+            <div class="message-content">
+                <p>陕西皮影戏又称“灯影戏”，是<b>中国皮影戏最重要的分支之一</b>。</p>
+                <table>
+                    <thead><tr><th>项目</th><th>级别</th><th>核心特征</th></tr></thead>
+                    <tbody>
+                        <tr><td>陕西皮影戏（东路）</td><td>国家级</td><td>影人约33厘米、11处关节；“推皮走刀”</td></tr>
+                        <tr><td>渭南皮影（临渭区）</td><td>省级</td><td>影人约28厘米、14处关节，小巧灵活</td></tr>
+                    </tbody>
+                </table>
+                <ul>
+                    <li>推皮走刀——刻的时候刀不动、皮动</li>
+                    <li>碗碗腔伴唱——以铜碗击节，唱腔婉转悠扬</li>
+                </ul>
+            </div>
+            <time class="message-meta">非遗助手 · 10/15 23:22</time>
+        </div>
+    </article>
+</div>
+
+<h3>③ 展开态：思考全文（缩进小字，无边框）</h3>
+<div class="transcript">
+    <article class="message is-assistant">
+        <span class="message-avatar is-assistant" aria-hidden="true"><i class="fa-solid fa-landmark"></i></span>
+        <div class="message-body">
+            <details class="thinking-row" open>
+                <summary>
+                    <i class="process-icon fa-solid fa-brain" aria-hidden="true"></i>
+                    <span class="process-label">思考</span>
+                    <span class="process-dot" aria-hidden="true"></span>
+                    <span class="process-preview">核查皮影戏源流记载，核对碗碗腔与皮影的关系</span>
+                    <i class="process-chevron fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="thinking-text">核查皮影戏源流记载，核对碗碗腔与皮影的关系。
+
+资料显示：东路以华县、华阴为中心，碗碗腔为主；西路以宝鸡、凤翔为中心，弦板腔为主。两者在影人尺寸、雕镂风格上都有差异。</div>
+            </details>
+            <div class="message-content"><p>（正文）……</p></div>
+        </div>
+    </article>
+</div>
+
+</div>
+</body>
+</html>

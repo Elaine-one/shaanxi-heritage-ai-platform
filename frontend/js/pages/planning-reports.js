@@ -68,7 +68,8 @@
         var iframe = document.createElement('iframe');
         iframe.className = 'ph-reports-frame';
         iframe.setAttribute('sandbox', FRAME_SANDBOX);
-        iframe.src = reportUrl(plan.artifact.artifact_id);
+        var artifactId = plan.artifact_id || (plan.artifact && plan.artifact.artifact_id);
+        iframe.src = plan.content_url || reportUrl(artifactId);
         iframe.title = '行程报告预览';
         iframe.loading = 'lazy';
         frame.appendChild(iframe);
@@ -106,16 +107,17 @@
             var head = el('div', 'ph-reports-item-head');
             head.appendChild(el('p', 'ph-reports-item-title',
                 plan.summary_available
-                    ? (plan.origin_name || '行程规划')
+                    ? (plan.origin_name || plan.title || '行程规划')
                     : '行程摘要暂不可用'));
-            if (plan.artifact && plan.artifact.artifact_id) {
+            var artifactId = plan.artifact_id || (plan.artifact && plan.artifact.artifact_id);
+            if (artifactId) {
                 var toggle = el('button',
                     'ph-plan-button is-secondary ph-reports-toggle',
                     '查看报告');
                 toggle.type = 'button';
                 toggle.addEventListener('click', function () {
-                    var url = reportUrl(plan.artifact.artifact_id);
-                    var title = plan.origin_name || '行程报告';
+                    var url = plan.content_url || reportUrl(artifactId);
+                    var title = plan.origin_name || plan.title || '行程报告';
                     /* 宿主提供右侧整幅面板（工作台，B07-C20）时优先用它：
                        292px 侧栏里的就地预览读不了正文。 */
                     var panel = window.WorkbenchReportPanel;
@@ -147,7 +149,7 @@
                     metaParts.push('含 ' + plan.pending_count + ' 项待确认');
                 }
             }
-            metaParts.push('保存于 ' + formatSavedAt(plan.saved_at));
+            metaParts.push('保存于 ' + formatSavedAt(plan.created_at || plan.saved_at));
             row.appendChild(el('p', 'ph-reports-item-meta',
                 metaParts.join(' · ')));
             if (plan.summary_available && plan.heritage_names
@@ -167,11 +169,11 @@
             }
             return requestPlans(cursor).then(function (body) {
                 state.cursor = body.next_cursor || null;
-                var plans = body.plans || [];
+                var plans = body.reports || [];
                 if (!append) clearNode(listNode);
                 if (!plans.length && !append) {
                     listNode.appendChild(el('p', 'ph-reports-empty',
-                        '还没有已保存的行程规划；生成候选并最终确认后，会显示在这里。'));
+                        '还没有已保存的攻略；生成攻略并保存后会显示在这里。'));
                 }
                 plans.forEach(function (plan) {
                     listNode.appendChild(renderRow(plan));

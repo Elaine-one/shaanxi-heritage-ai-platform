@@ -360,6 +360,148 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             """,
         ],
     ),
+    (11, ["ALTER TABLE plans ADD COLUMN working_revision_id VARCHAR(64) NULL"]),
+    (12, ["ALTER TABLE plans ADD COLUMN latest_report_id VARCHAR(64) NULL"]),
+    (13, ["""
+        CREATE TABLE IF NOT EXISTS report_operations (
+            operation_id VARCHAR(64) NOT NULL PRIMARY KEY,
+            owner_user_id VARCHAR(255) NOT NULL,
+            thread_id VARCHAR(64) NOT NULL,
+            plan_id VARCHAR(64) NOT NULL,
+            request_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+            source_revision_id VARCHAR(64) NOT NULL,
+            requirements_version BIGINT NOT NULL,
+            expected_latest_report_id VARCHAR(64) NULL,
+            input_fingerprint CHAR(64) NOT NULL,
+            goal JSON NOT NULL,
+            run_id VARCHAR(64) NULL,
+            execution_token VARCHAR(64) NULL,
+            status VARCHAR(32) NOT NULL,
+            assessment VARCHAR(32) NULL,
+            result_artifact_id VARCHAR(64) NULL,
+            reason_code VARCHAR(64) NULL,
+            supersedes_operation_id VARCHAR(64) NULL,
+            created_at VARCHAR(64) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            UNIQUE KEY uq_report_request (owner_user_id, thread_id, request_key),
+            KEY idx_report_thread (thread_id, owner_user_id, created_at),
+            KEY idx_report_plan (plan_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """]),
+    (14, ["ALTER TABLE artifacts ADD COLUMN operation_id VARCHAR(64) NULL"]),
+    (15, ["ALTER TABLE artifacts ADD COLUMN report_version BIGINT NULL"]),
+    (16, ["CREATE UNIQUE INDEX uq_artifact_operation_format ON artifacts (operation_id, format)"]),
+    (17, ["CREATE UNIQUE INDEX uq_artifact_plan_report_version ON artifacts (plan_id, report_version, format)"]),
+    (18, ["ALTER TABLE artifacts DROP INDEX uq_artifact_revision_format"]),
+    (19, ["ALTER TABLE report_operations ADD COLUMN requirements_snapshot JSON NULL"]),
+    # C71 §7 独立语义审阅：审阅冲突次数跨进程持久，保证"最多一次有界修正"
+    # 在崩溃/恢复后仍成立（不靠内存计数）。
+    (20, ["ALTER TABLE report_operations ADD COLUMN review_state JSON NULL"]),
+    # C71 D2：UI 动作先建操作、后由模型声明目标。pending 表示"任务已激活、
+    # 核心目标尚未形成"；formed 后冻结。历史操作按既有语义视为已形成。
+    (21, ["ALTER TABLE report_operations ADD COLUMN goal_state VARCHAR(16) NOT NULL DEFAULT 'formed'"]),
+    (22, ["""
+        CREATE TABLE conversation_summaries (
+            summary_id VARCHAR(64) NOT NULL PRIMARY KEY,
+            thread_id VARCHAR(64) NOT NULL,
+            owner_user_id VARCHAR(128) NOT NULL,
+            through_sequence INT NOT NULL,
+            payload JSON NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            KEY idx_conversation_summary_thread (thread_id, through_sequence)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+        """, """
+        CREATE TABLE conversation_summary_heads (
+            thread_id VARCHAR(64) NOT NULL PRIMARY KEY,
+            summary_id VARCHAR(64) NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+        """]),
+    (23, ["ALTER TABLE transcript_messages MODIFY COLUMN content MEDIUMTEXT NULL"]),
+    (24, ["ALTER TABLE runs ADD COLUMN completion_event TEXT NULL"]),
+    (25, ["ALTER TABLE runtime_events ADD COLUMN completion_key TINYINT NULL"]),
+    (26, ["CREATE UNIQUE INDEX uq_runtime_completion ON runtime_events (run_id, completion_key)"]),
+    (27, ["""
+        CREATE TABLE IF NOT EXISTS execution_archive_heads (
+            run_id VARCHAR(64) NOT NULL PRIMARY KEY,
+            thread_id VARCHAR(64) NOT NULL,
+            actor_user_id VARCHAR(255) NOT NULL,
+            entry_count INT NOT NULL,
+            head_digest CHAR(64) NOT NULL,
+            KEY idx_execution_archive_thread (thread_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """, """
+        CREATE TABLE IF NOT EXISTS execution_archive_entries (
+            run_id VARCHAR(64) NOT NULL,
+            entry_index INT NOT NULL,
+            body MEDIUMTEXT NOT NULL,
+            entry_digest CHAR(64) NOT NULL,
+            prefix_digest CHAR(64) NOT NULL,
+            PRIMARY KEY (run_id,entry_index)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """]),
+    (28, ["""
+        CREATE TABLE IF NOT EXISTS run_retirements (
+            run_id VARCHAR(64) NOT NULL PRIMARY KEY,
+            retirement_id VARCHAR(64) NOT NULL,
+            thread_id VARCHAR(64) NOT NULL,
+            actor_user_id VARCHAR(255) NOT NULL,
+            proof_digest CHAR(64) NOT NULL,
+            binding_digest CHAR(64) NOT NULL,
+            phase VARCHAR(16) NOT NULL,
+            proof JSON NOT NULL,
+            checkpoint_rows INT NULL,
+            write_rows INT NULL,
+            tool_receipts INT NULL,
+            stage_receipts INT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            completed_at VARCHAR(64) NULL,
+            UNIQUE KEY uq_run_retirement_id (retirement_id),
+            KEY idx_run_retirements_thread (thread_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """]),
+    (29, ["""
+        CREATE TABLE IF NOT EXISTS thread_deletions (
+            thread_id VARCHAR(64) NOT NULL PRIMARY KEY,
+            deletion_id VARCHAR(64) NOT NULL,
+            user_id VARCHAR(255) NOT NULL,
+            phase VARCHAR(16) NOT NULL,
+            steps JSON NOT NULL,
+            blocked_reason VARCHAR(64) NULL,
+            created_at VARCHAR(64) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            completed_at VARCHAR(64) NULL,
+            KEY idx_thread_deletions_phase (phase)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """]),
+    # D-38: current steps separated from cumulative counts and historical failures.
+    (30, ["ALTER TABLE thread_deletions ADD COLUMN counts JSON NULL AFTER steps"]),
+    (31, ["ALTER TABLE thread_deletions ADD COLUMN failures JSON NULL AFTER counts"]),
+    (32, ["ALTER TABLE thread_deletions ADD COLUMN attempts INT NULL AFTER failures"]),
+    # D-39: the durable work scope must outlive the Run rows it describes;
+    # unknowable historical counts are listed instead of being written as 0.
+    (33, ["ALTER TABLE thread_deletions ADD COLUMN manifest JSON NULL AFTER attempts"]),
+    (34, ["ALTER TABLE thread_deletions ADD COLUMN unknown_counts JSON NULL AFTER manifest"]),
+    # D-39 boundary closure: the manifest parser's 512-id bound is a page
+    # bound, not a legal-Thread limit. New scopes live in a bounded per-Run
+    # detail table; ``scope_kind='detail'`` marks that authority.
+    (35, ["ALTER TABLE thread_deletions ADD COLUMN scope_kind VARCHAR(16) NULL AFTER unknown_counts"]),
+    (36, ["""
+        CREATE TABLE IF NOT EXISTS thread_deletion_runs (
+            thread_id VARCHAR(64) NOT NULL,
+            run_id VARCHAR(64) NOT NULL,
+            ordinal INT NOT NULL,
+            state VARCHAR(16) NOT NULL,
+            site_rows INT NULL,
+            retirement_markers INT NULL,
+            stage_unknown INT NULL,
+            tool_unknown INT NULL,
+            counts_known TINYINT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (thread_id, run_id),
+            KEY idx_thread_deletion_runs_scope (thread_id, ordinal, run_id),
+            KEY idx_thread_deletion_runs_state (thread_id, state)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """]),
 ]
 
 # 列已存在兼容 guard：版本 → (表名, 列名)。
@@ -371,7 +513,31 @@ _SKIP_IF_COLUMN_EXISTS: dict[int, tuple[str, str]] = {
     4: ("runs", "execution_token"),
     7: ("runs", "run_kind"),
     8: ("artifacts", "content"),
+    11: ("plans", "working_revision_id"),
+    12: ("plans", "latest_report_id"),
+    14: ("artifacts", "operation_id"),
+    15: ("artifacts", "report_version"),
+    19: ("report_operations", "requirements_snapshot"),
+    20: ("report_operations", "review_state"),
+    21: ("report_operations", "goal_state"),
+    24: ("runs", "completion_event"),
+    25: ("runtime_events", "completion_key"),
+    30: ("thread_deletions", "counts"),
+    31: ("thread_deletions", "failures"),
+    32: ("thread_deletions", "attempts"),
+    33: ("thread_deletions", "manifest"),
+    34: ("thread_deletions", "unknown_counts"),
+    35: ("thread_deletions", "scope_kind"),
 }
+
+_INDEX_GUARDS = {
+    16: ("artifacts", "uq_artifact_operation_format", True),
+    17: ("artifacts", "uq_artifact_plan_report_version", True),
+    18: ("artifacts", "uq_artifact_revision_format", False),
+    26: ("runtime_events", "uq_runtime_completion", True),
+}
+_C71_REPLACED_CONSTRAINT = "ALTER TABLE ARTIFACTS DROP INDEX UQ_ARTIFACT_REVISION_FORMAT"
+_TRANSCRIPT_CAPACITY_WIDENING = "ALTER TABLE TRANSCRIPT_MESSAGES MODIFY COLUMN CONTENT MEDIUMTEXT NULL"
 
 _ALLOWED_PREFIXES = ("CREATE TABLE", "CREATE INDEX", "CREATE UNIQUE INDEX")
 # 禁词按独立词匹配（\b 词边界），避免误伤 DELETED_AT / UPDATED_AT 等列名。
@@ -390,6 +556,8 @@ _ADD_COLUMN_FORBIDDEN_CHARS = (",", ";")
 def _assert_forward_safe(statements: list[str]) -> None:
     for stmt in statements:
         normalized = " ".join(stmt.split()).upper()
+        if normalized in {_C71_REPLACED_CONSTRAINT, _TRANSCRIPT_CAPACITY_WIDENING}:
+            continue  # C71 reviewed constraint replacement; no general DROP permission
         if normalized.startswith(_ALLOWED_PREFIXES):
             _assert_no_forbidden_tokens(normalized)
             continue
@@ -489,6 +657,14 @@ class SchemaMigrator:
                 if version in _SKIP_IF_COLUMN_EXISTS:
                     table, column = _SKIP_IF_COLUMN_EXISTS[version]
                     skip_statements = self._column_exists(cur, table, column)
+                if version in _INDEX_GUARDS:
+                    table, index, skip_when_exists = _INDEX_GUARDS[version]
+                    cur.execute("SELECT COUNT(*) FROM information_schema.STATISTICS "
+                                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s AND INDEX_NAME=%s",
+                                (table, index))
+                    index_row = cur.fetchone()
+                    exists = bool(index_row and index_row[0])
+                    skip_statements = exists == skip_when_exists
                 if not skip_statements:
                     for stmt in statements:
                         cur.execute(stmt)

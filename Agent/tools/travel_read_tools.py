@@ -27,6 +27,11 @@ def _public(value):
     return value
 
 
+def serialize_provider_result(value):
+    """provider 返回值 → 可持久化/可复核的普通结构（不含 provider detail）。"""
+    return _public(value)
+
+
 def _text(value, field):
     if not isinstance(value, str) or not value.strip() or len(value) > 300:
         raise ValueError(f"{field}必须为不超过300字的非空文本")
@@ -81,7 +86,12 @@ def build_travel_read_tools(bundle):
             end = date.fromisoformat(date_end) if date_end else start
             if end < start or end - start > timedelta(days=14):
                 raise ValueError("天气日期窗口无效")
-            return await weather.get_weather_window(location, start.isoformat(), end.isoformat())
+            window = await weather.get_weather_window(location, start.isoformat(), end.isoformat())
+            payload = serialize_provider_result(window)
+            if isinstance(payload, dict):
+                # 地点归属与天气窗口同源；供返程/同城判定复核，不是新的测量。
+                payload = {**payload, "location": serialize_provider_result(location)}
+            return payload
         register("lookup_travel_weather", "查询指定地点天气；未给日期查今天。超预报期如实说明，不能编造天气。",
                  {"place": text, "date_start": {"type": "string", "format": "date"},
                   "date_end": {"type": "string", "format": "date"}},
@@ -105,8 +115,17 @@ def build_travel_read_tools(bundle):
                 if clarification:
                     return {"endpoint": "destination", **clarification}
                 if attr == "route":
-                    return await provider.get_route(first, (last,), transport_mode=transport_mode)
-                return await provider.get_transit_options(first, last)
+                    result = await provider.get_route(first, (last,), transport_mode=transport_mode)
+                else:
+                    result = await provider.get_transit_options(first, last)
+                payload = serialize_provider_result(result)
+                if isinstance(payload, dict):
+                    # 解析后的两端是 provider 事实；与距离/时长一起持久化，
+                    # 返程判定不再需要模型自报 city 字段。
+                    payload = {**payload, "endpoints": {
+                        "origin": serialize_provider_result(first),
+                        "destination": serialize_provider_result(last)}}
+                return payload
             return lookup
         properties = {"origin": text, "destination": text}
         handler = make_handler(provider, attr)

@@ -1,5 +1,21 @@
 # Agent 测试说明
 
+> 2026-10-27 D-38：新增`integration/test_mysql_thread_deletion_sse.py`、`contract/test_thread_deletion_site.py`并扩展协调器/删除集成，覆盖已建立SSE逐条撤销（含真实uvicorn HTTP+屏障）、报告依赖与列表返回、台账当前/历史/累计、SQLite未知计数、事件/草稿/计划/墓碑栅栏。红灯与变异证据见[对抗记录](../docs/v1.0/06-实施执行/Thread删除对抗修复-实施记录.md)。
+
+> 2026-10-27 D-37：新增`contract/test_thread_deletion_coordinator.py`、`api/test_thread_delete_api.py`、`integration/test_mysql_thread_deletion.py`及`fixtures/thread_deletion_worker.py`，覆盖撤销/相位/幂等、owner清理与报告/费用保留、真实模型在途与撤销/站点两个独立进程强杀、旧已删Thread；v29仅在隔离库。失败与门禁见[删除记录](../docs/v1.0/06-实施执行/Thread删除owner协调-实施记录.md)。
+
+> 2026-10-27 D-36：新增`contract/test_run_retirement_adversarial.py`并扩展集成/API/站点测试，覆盖删除前重试重核完整证明与绑定匹配、checkpoint execution_scope 缺失/畸形/错配、台账与标记篡改、删除后部分现场/无标记、错误阶段真实性、报告 open 超出有界窗口；真实 MySQL+SQLite+独立进程中断验证。红灯首跑16失败保留于`logs/harness-retirement-adversarial-red-r1.log`，详见[二次审核记录](../docs/v1.0/06-实施执行/Harness恢复现场退休-二次审核-实施记录.md)。
+
+> 2026-10-27 D-35：新增`contract/test_run_retirement.py`、`contract/test_retirement_site.py`、`api/test_run_retirement_api.py`、`integration/test_mysql_run_retirement.py`及`fixtures/retirement_worker.py`，覆盖资格拒绝、全范围正文校验、公开输出/完成回执/报告结算、并发与幂等、两个真实进程强杀重启、同SQLite文件其他Run保留；v28仅在隔离库。失败与门禁见[退休记录](../docs/v1.0/06-实施执行/Harness恢复现场退休-实施记录.md)。
+
+> 2026-10-26 D-34：新增`contract/test_execution_archive.py`和`integration/test_mysql_execution_archive.py`，覆盖独立归档、最终响应、前缀/链、费用/时限、权限/回滚、文件删除后原文及两个阶段强杀恢复。共享worker保持旧默认，fixture精确清理新增表；最终须同时核验[本批清理及账本证据](../docs/v1.0/06-实施执行/Harness原生执行归档-实施记录.md)。模型全部为合成替身，v27仅在隔离库应用。
+
+> 2026-10-26 D-33：新增`contract/test_completion_projection.py`和`integration/test_mysql_completion_projection.py`，覆盖完成回执、安全校验、原状态及费用不回退、两个实际进程强杀、owner HTTP/SSE、并发去重和历史NULL兼容；worker禁止模型调用。默认3191/2，完整门禁与独立保留证据见[本批记录](../docs/v1.0/06-实施执行/Harness完成事件恢复-实施记录.md)。只在明确隔离实例迁移到v26，不以该门替代真实报告验收。
+
+> 2026-10-26 D-31/32：`contract/test_execution_stages.py`、`integration/test_mysql_stage_recovery.py`及独立worker覆盖模型/上下文阶段提交、6类真实进程中断、原费用与终态投影。`contract/test_thinking_controls.py`覆盖三态请求/流式/展示边界；显式真实协议探针为`python -m Agent.tests.evaluation.harness_thinking_live --execute`，须配置r2隔离env，按原Run账本计费。最终默认3176/2，集成255/8、浏览器8、Node48来自D-31实跑。分别见[阶段记录](../docs/v1.0/06-实施执行/Harness执行阶段对账-实施记录.md)及[思考记录](../docs/v1.0/06-实施执行/Harness模型思考控制-实施记录.md)。
+
+> 2026-10-26 D-30：新增contract/test_tool_outcome_reconciliation.py和integration/test_mysql_report_reconciliation.py，覆盖服务端显式结果证明、当前权限/租约、提交后真实进程强杀、原报告/费用、遗漏事件恢复及未知写入停止；journal契约另有Windows长锁路径反例。当前门3150/2、249/8、Node48、浏览器8，零真实模型调用。命令/失败与保留证据见[本批记录](../docs/v1.0/06-实施执行/Harness能力结果核对-实施记录.md)，不代替真实业务验收。
+
 > C58 新增 `contract/test_web_research_tools.py`：Bing Lite 固定端点与解析、网页 HTTPS/DNS/重定向边界、正文脚本与导航剔除；开发组合根目录/执行器同源注册由 `test_dev_server.py::TestDevHeritageReadToolsWiring::test_composition_registers_read_tools_in_catalog_and_executor` 验证。全程 mock 网络；不等于真实 Bing 可用性或生产 SSRF 隔离验收。
 
 > C57 新增 `contract/test_knowledge_asset_tools.py`：覆盖 Neo4j 固定只读查询/参数化/安全失败、RAG evidence 与 Thread 绑定、派生图谱同步不清空。应运行该目标文件与 `api/test_dev_server.py`；真实 Neo4j/MySQL 未连接时不构成生产数据端到端验证。
@@ -52,6 +68,12 @@ B07-C19 起：**默认回归门口径稳定为显式四目录**（`unit` + `comp
 B07-C20–C36 新增的契约文件（按批次）：C20/C21 扩展 `contract/test_report_renderer.py` 与候选 payload v4/v5 兼容读取；C33 新增 `contract/test_heritage_query_source.py`、`contract/test_heritage_tools.py`（模型侧只读查询面）；C34 新增 `contract/test_travel_distance_poi_contracts.py`（真实路网测距与 POI 检索两条独立协议）；C35 新增 `contract/test_amap_mcp_client.py`、`contract/test_amap_mcp_adapter.py`（高德 MCP 客户端与适配器）；C36 新增 `contract/test_travel_local_assembly.py`（**`local_assembly` 此前零覆盖，本批首补**）。C34–C36 这批测试**全部离线**：三个 MySQL 事实源与高德 adapter 均为**惰性构造**（构造期零连接、零网络），`env` 显式注入故**不读任何 dotenv 文件**。
 
 ## 运行方式
+
+会话生命周期定向门：`python -m pytest Agent/tests/contract/test_conversation_context.py -q`；隔离存储门：`python -m pytest Agent/tests/integration/test_mysql_conversation_context.py --db-env-file <隔离实例/test.env> -q`。长会话真实模型探针：显式设置 `AGENT_E2E_DB_ENV_FILE` 与供应方窗口后运行 `python -m Agent.tests.evaluation.harness_context_live --execute`，每次只启动一个收费 Run；使用 `--restore <上一份证据.json>` 在新进程验证恢复。默认不调用模型，证据保留在 logs；不得与隔离集成/E2E 同时运行。该探针验证历史约束回忆，不等于报告生成验收。
+
+C71 起 MySQL 集成测试只接受显式隔离实例，已移除 `.db_env_file` 自动读取开发配置。用 `scripts/harness_test_mysql.py start --root <新的独立目录> --mysqld <已安装的 mysqld> --port 33307` 建立独立本机实例；脚本不读取开发凭据、不复用旧目录、不自动删除数据。运行 `python -m pytest Agent/tests/integration --db-env-file <该目录/test.env> -q -o log_cli=false`。session fixture 在任何模块迁移/写入前，以只读方式核对 server_uuid、专用 marker 和库名，缺少或不匹配则拒绝。结束后用同脚本 `stop --root <该目录>`，校验实例身份后关闭，保留数据供回查。不得把 Agent/.env 用作测试配置。
+
+搜索链路诊断：从 Git 根运行 `python -m scripts.harness_search_diagnostic`；只访问三个公开查询，记录发送查询、响应页标题/搜索框、结果和响应 hash，不记录代理配置、请求头或密钥。质量冻结样本及 live 额度见 `Agent/tests/fixtures/c71_quality_readme.md`。
 
 从项目 Git 根目录执行：
 
@@ -600,6 +622,10 @@ python -m pytest -m evaluation -q
 
 ## 编写规则
 
+2026-10-26恢复批次：`contract/test_tool_execution_journal.py`使用本机Python子进程和临时SQLite，真实kill仅针对测试自己创建的进程，模型/工具为零网络替身。覆盖部分提交、未知写入、权限撤销、费用、并发锁、scope和原时限；`fixtures/tool_recovery_worker.py`不是服务或产品入口。`integration/test_mysql_report_policy.py`增加正常/孤儿终结六格对拍；E2E检查点与回执强制独立文件。见[恢复记录](../docs/v1.0/06-实施执行/Harness工具轮恢复-实施记录.md)。
+
+2026-10-26执行现场批次：`contract/test_run_context.py`、`test_visible_transcript.py`、`test_persistence_schema.py`及`integration/test_mysql_conversation_context.py`覆盖Run内摘要、真实SQLite提交/恢复、40/160/400条压力、技能总量、身份与输出持久化。显式收费协议探针：`python -m Agent.tests.evaluation.harness_run_context_live --execute`，须先配置r2隔离env与供应方窗口；前置是合成压力背景，摘要和后续工具/回答是真实模型，不计报告验收。结果见[批次记录](../docs/v1.0/06-实施执行/Harness执行现场压缩-实施记录.md)。
+
 - 新测试按[测试结构规范](../docs/v1.0/05-正式规格/测试结构规范.md)选择目录和命名。
 - 单元和组件测试默认使用 mock，不连接真实网络、数据库或模型。
 - API 测试验证状态码、认证、响应结构和 SSE 事件，不在 router 测试中重复领域逻辑。
@@ -686,3 +712,27 @@ verify endpoint；Thread → Run → SSE done → Transcript 全链路 **1 test 
 ## C68 测试树更新（2026-09-29）
 
 旧 `Agent.agent` / 会话记忆 / context builder 的专属 component 与 evaluation 测试已随旧运行栈退役；本 README 中 C5 及更早对 `evaluation/test_memory_evaluation.py` 和旧 Chroma 写入副作用的描述是历史记录，不代表当前测试目录仍包含该 suite。当前新版回归及未通过项以 [B07-C68 记录](../docs/v1.0/06-实施执行/batches/B07-C68-旧对话与记忆运行栈整体退役.md) 为准。
+
+
+## D-39 Thread 删除恢复与写入竞争（2026-10-27）
+
+- `integration/test_mysql_thread_deletion_recovery.py`：完成事务内强杀回滚、owner 回执回滚、Run 行已删后的清单+标记恢复、多 Run 部分进度、未知计数跨进程、旧台账未知、清单不匹配、并发清理、响应丢失重放、墓碑丢失阻断。
+- `integration/test_mysql_thread_deletion_writers.py`：报告发布/Plan 写入/Artifact 写入与撤销的顺序 A/B、入口检查通过后的 owner 栅栏、saved 幂等、发布与取消竞争、并发发布单版本、删除后不重开 open 操作/版本。
+- `fixtures/thread_deletion_worker.py` 新增 `complete-crash`、`owner-crash`，以确定性崩溃点验证原子性。
+
+
+## D-39 边界收口（2026-10-27）
+
+- `integration/test_mysql_thread_deletion_legacy_upgrade.py`：pre-manifest 升级未知、attempts/显式空清单分类、已完成旧行不改写、升级事务前后强杀、重复 revoke。
+- `integration/test_mysql_thread_deletion_capacity.py`：0/1/511/512/513 个 Run、513 跨批、批边界强杀、部分标记+缺失 Run 行、并发清理、分页守卫、标记缺失/范围外 Run 阻断。
+- `fixtures/thread_deletion_worker.py` 新增 `batch-crash`、`upgrade-crash`、`upgrade-committed`。
+
+
+## D-40 报告生成与终态（2026-10-27）
+
+- `contract/test_report_settlement.py`：预算结算封闭映射、非终态 VALIDATION_ERROR、现场数值、精确/不足 1 token、缺 usage、真实 Policy 文案。
+- `integration/test_mysql_report_policy.py`：真实 Policy/MySQL 结算，真实 ControlledLoop 两条预算分支。
+- `api/test_stream_disconnect_authority.py`：真实 uvicorn chunked SSE 断流后 GET /runs 权威状态。
+- `frontend/tests/unit/sse-stream.test.cjs`：共享 SSE 分类、原生/命名/不可解析终态、预算文案、草稿保护。
+- `contract/test_working_draft.py`：路线绑定/公交模式/时间重叠/位置粒度/原子 update/固定用途/合成重放。
+

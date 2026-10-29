@@ -138,6 +138,8 @@ async def sse_events(
                 raise item
             if item is None:
                 return
+            if not harness.is_thread_active(item.thread_id):
+                return  # revocation wins over already-queued frames
             yield _sse_frame(item)
             if item.type.value == "done":
                 return

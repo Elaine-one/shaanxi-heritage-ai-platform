@@ -283,14 +283,16 @@ class TestDevHeritageReadToolsWiring:
             assert QUERY_NEARBY_TOOL_NAME in catalog_names
             assert {"internet_search", "fetch_webpage"} <= catalog_names
             assert "read_thread_research" in catalog_names
+            assert "search_tools" in catalog_names
             assert {"read_working_draft", "edit_working_draft"} <= catalog_names
             # refresh_working_itinerary 与 prepare_travel_report 都按「旅行生成
             # 能力是否装配」门控：本用例未配工厂 → 两者都不许出现在目录里
             # （门控与提示词同源，见 test_refresh_rule_only_when_the_tool_is_assembled）。
             assert "refresh_working_itinerary" not in catalog_names
-            assert "prepare_travel_report" not in catalog_names
+            assert {"begin_report_task", "prepare_travel_report"} <= catalog_names
             # 同源：目录里有，执行器里也必须真的有。
             executor_names = set(captured["executor"].names())
+            assert "search_tools" in executor_names
             assert {QUERY_HERITAGE_TOOL_NAME, QUERY_NEARBY_TOOL_NAME} <= (
                 executor_names
             )
@@ -314,7 +316,7 @@ class TestDevHeritageReadToolsWiring:
         finally:
             asyncio.run(client.aclose())
 
-    def test_itinerary_refresh_is_registered_when_generation_is_assembled(
+    def test_direct_edit_replaces_private_refresh_when_travel_is_assembled(
         self, monkeypatch,
     ):
         """回归守卫：``refresh_working_itinerary`` 曾"实现了、测过、没注册"。
@@ -354,9 +356,10 @@ class TestDevHeritageReadToolsWiring:
                 for entry in captured["tool_catalog"].list_tools()
             }
             executor_names = set(captured["executor"].names())
-            assert "refresh_working_itinerary" in catalog_names
-            assert "refresh_working_itinerary" in executor_names
-            assert "prepare_travel_report" in catalog_names
+            assert "refresh_working_itinerary" not in catalog_names
+            assert "refresh_working_itinerary" not in executor_names
+            assert {"edit_working_draft", "begin_report_task", "prepare_travel_report"} <= catalog_names
+            assert {"edit_working_draft", "begin_report_task", "prepare_travel_report"} <= executor_names
         finally:
             import asyncio
 

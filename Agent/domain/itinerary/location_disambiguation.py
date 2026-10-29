@@ -33,6 +33,7 @@ __all__ = [
     "AmbiguityDecision",
     "LocationAmbiguityArbiter",
     "PLATFORM_DEFAULT_PROVINCE",
+    "city_of",
     "disambiguate_candidates",
     "is_province_name",
     "province_of",
@@ -98,6 +99,40 @@ def province_of(admin_region: str) -> str:
 
 
 _MUNICIPALITIES = frozenset({"北京市", "上海市", "天津市", "重庆市"})
+
+#: 地级行政区后缀（含自治州/盟/地区）。只用于解析 provider 的结构化
+#: ``admin_region``，不用于猜测自由文本地点名。
+_CITY_SUFFIXES = ("市", "自治州", "州", "盟", "地区")
+
+
+def city_of(admin_region: str) -> str | None:
+    """provider 行政区划串 → 地级市名（不含省级前缀）。
+
+    ``陕西省宝鸡市凤翔区`` → ``宝鸡市``；``宝鸡市`` → ``宝鸡市``；
+    ``北京市朝阳区`` → ``北京市``。省级串或不含地级单元时返回 ``None``，
+    调用方必须把该地点视为**归属未知**，不得按名称猜成同城/跨城。
+    跨省同名城市由 :func:`province_of` 另行提供省级前缀区分。
+    """
+    region = (admin_region or "").strip()
+    if not region:
+        return None
+    province = province_of(region)
+    rest = region[len(province):] if province and region.startswith(province) else region
+    if not rest:
+        if province in _MUNICIPALITIES or province.endswith(_CITY_SUFFIXES):
+            return province
+        return None
+    # 自治区/省之后的地级单元：取第一个地级后缀（避免把「自治州」拆成「州」）。
+    for suffix in _CITY_SUFFIXES:
+        index = rest.find(suffix)
+        if index > 0:
+            return rest[: index + len(suffix)]
+    if province.endswith(_CITY_SUFFIXES):
+        # 裸「宝鸡市凤翔区」：province_of 返回的其实是地级市本身。
+        return province
+    if province in _MUNICIPALITIES:
+        return province
+    return None
 
 
 def is_province_name(name: str) -> bool:

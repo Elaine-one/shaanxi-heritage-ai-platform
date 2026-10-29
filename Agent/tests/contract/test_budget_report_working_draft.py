@@ -21,8 +21,9 @@ def _copy_draft(draft, **changes):
 
 @pytest.fixture
 def composition():
+    draft_store = DraftStore(_draft())
     return Composition(SimpleNamespace(
-        plan_store=InMemoryPlanRepository(), planning_store=DraftStore(_draft()),
+        plan_store=InMemoryPlanRepository(requirements_reader=draft_store.get_by_thread), planning_store=draft_store,
         research_store=ResearchStore(),
     ))
 
@@ -40,7 +41,7 @@ async def test_add_many_edits_multiple_days_in_one_revision_and_reports_missing_
             # activities 自带的 day_index 落日，这个顶层值被忽略。
             "operation": "add_many", "expected_draft_version": 1, "day_index": 1,
             "activities": [
-                {"day_index": 2, "kind": "dining", "title": "午餐", "location": "西安"},
+                {"day_index": 2, "kind": "dining", "title": "午餐", "place": {"place_id": "西安", "name": "西安"}},
                 {"day_index": 4, "kind": "rest", "title": "休息日"},
             ],
         },
@@ -52,7 +53,7 @@ async def test_add_many_edits_multiple_days_in_one_revision_and_reports_missing_
     assert result.content["planned_day_indices"] == [2, 4]
     assert result.content["missing_day_indices"] == [1, 3]
     assert len(result.content["activity_ids"]) == 2
-    assert result.content["revision_id"]
+    assert result.content["working_revision_id"]
 
 
 @pytest.mark.asyncio
@@ -76,4 +77,4 @@ async def test_favorite_heritage_can_be_added_without_fabricated_query_record(co
     assert result.ok, result.error_message
     item = result.content["days"][0]["items"][0]
     assert item["heritage_id"] == "heritage-999"
-    assert item["source"] == "model"
+    assert item["provenance"]["source"] == "model"
