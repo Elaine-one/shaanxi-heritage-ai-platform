@@ -25,7 +25,12 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, AsyncIterator, Protocol, runtime_checkable
 
-from langgraph.errors import NodeCancelledError
+try:
+    from langgraph.errors import NodeCancelledError
+except ImportError:  # langgraph < 1.2：无该包装类型；兜底为永不抛出的空子类，
+    # 使合并 except 元组合法（空元组会 TypeError）且永不命中
+    class NodeCancelledError(Exception):
+        pass
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -759,7 +764,7 @@ class InMemoryHeritageHarness:
                 interaction=result.interaction,
                 terminal_payload=result.terminal_payload,
             )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, NodeCancelledError):
             self._finalize_run(
                 run_id, RunStatus.CANCELLED,
                 error=HarnessRuntimeError.from_error(

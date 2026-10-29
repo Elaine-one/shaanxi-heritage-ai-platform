@@ -30,7 +30,12 @@ from uuid import uuid4
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.errors import NodeCancelledError
+try:
+    from langgraph.errors import NodeCancelledError
+except ImportError:  # langgraph < 1.2：无该包装类型；兜底为永不抛出的空子类，
+    # 使合并 except 元组合法（空元组会 TypeError）且永不命中
+    class NodeCancelledError(Exception):
+        pass
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 
@@ -342,8 +347,11 @@ class ControlledLoop:
         except NodeCancelledError:
             # langgraph 1.2 起：节点内 asyncio.CancelledError 被包装为
             # NodeCancelledError（Exception 子类，1.0 时代裸 CancelledError
-            # 直穿到 harness 的 cooperative-cancel 分支）。语义不变：执行被
-            # 取消 → CANCELLED 终态（含外部 task.cancel 与协作取消）。
+            # 直穿到 harness 的 cooperative-cancel 分支）。语义保持 1.0 等价：
+            # 一律 CANCELLED 终态——该语义由既有契约测试
+            # test_no_unretrieved_task_exception 固化（无取消请求的模型内
+            # CancelledError 也落 CANCELLED）。如需区分"未请求取消"改判
+            # FAILED，属产品语义变更，另行拍板（P0-0 实施记录 §裁定）。
             self._projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.ERROR,
                 payload={"code": ErrorCode.RUN_CANCELLED.value, "message": "Run 已被取消"},

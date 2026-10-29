@@ -2,17 +2,18 @@
 # Agent 精确依赖锁文件（P0-0 产出，方案《Harness框架化改造-实施方案》§3.0）
 # 环境：conda langchain_v1（Python 3.11）；生成日期：2026-10-30
 # 用法：pip install -r Agent/requirements-lock.txt（全新环境可复现安装）
-# 注意：amap-mcp-server 0.1.11 钉死 mcp==1.8.1 与 langchain-mcp-adapters(>=1.9.2)
-#       无解三角，本锁文件取 mcp 1.27.2（Agent 进程内路径正确归属）；例外记录见
-#       logs/prestart-env-check.md。
 # =============================================================================
+# 依赖裁定（P0-0 阶段审核后）：以下三个包与本仓库无 import 关系（amap 客户端
+# 用官方 mcp SDK，见 Agent/infrastructure/travel/amap_mcp_client.py 文档串），且
+# amap-mcp-server 钉死 mcp==1.8.1 与本锁的 mcp 1.27.2 构成 ResolutionImpossible，
+# 故不进锁文件（开发机 langchain_v1 环境如需可单独安装）：
+#   amap-mcp-server==0.1.11 / mcp-server-baidu-maps==0.2.4 / langchain-mcp-adapters==0.3.0
 accelerate==1.13.0
 aiofiles==25.1.0
 aiohappyeyeballs==2.6.1
 aiohttp==3.13.3
 aiosignal==1.4.0
 aiosqlite==0.22.1
-amap-mcp-server==0.1.11
 amqp==5.3.1
 annotated-doc==0.0.4
 annotated-types==0.7.0
@@ -102,7 +103,6 @@ kombu==5.6.2
 kubernetes==35.0.0
 langchain==1.4.3
 langchain-core==1.6.7
-langchain-mcp-adapters==0.3.0
 langchain-openai==1.1.10
 langchain-protocol==0.0.20
 langgraph==1.2.14
@@ -121,7 +121,6 @@ markdown2==2.5.5
 MarkupSafe==3.0.3
 matplotlib==3.10.9
 mcp==1.27.2
-mcp-server-baidu-maps==0.2.4
 mdurl==0.1.2
 minio==7.2.20
 mmh3==5.2.1
@@ -148,7 +147,7 @@ opentelemetry-semantic-conventions==0.61b0
 orjson==3.11.7
 ormsgpack==1.12.2
 overrides==7.7.0
-packaging @ file:///C:/miniconda3/conda-bld/packaging_1761049096285/work
+packaging==25.0
 pandas==3.0.1
 pdfkit==1.0.0
 pdfminer.six==20251230

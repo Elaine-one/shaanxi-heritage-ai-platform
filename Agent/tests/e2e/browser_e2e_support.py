@@ -101,7 +101,9 @@ def build_fake_model():
 
     C71 起假模型**真实执行当前工具与报告契约**，不再只回固定文案：
 
-    - 规划消息：start_planning → update_draft（五必填 + interests）→ 终态；
+    - 规划消息：start_planning → update_draft（五必填 + interests）→
+      edit_working_draft（replace_days：出发地交通 + 首景点，v13 交付门要求
+      工作稿修订存在后报告卡才出现）→ 终态；
     - 报告动作消息（生成/更新攻略）：read_working_draft → edit_working_draft
       （replace_days）→ begin_report_task（带 supersedes_operation_id 重绑定
       服务端预建的操作——与真实模型同样从任务系统提示里解析操作 ID）→

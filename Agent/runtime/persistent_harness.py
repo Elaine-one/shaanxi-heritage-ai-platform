@@ -88,7 +88,12 @@ from datetime import datetime
 from functools import partial
 from typing import Any, AsyncIterator
 
-from langgraph.errors import NodeCancelledError
+try:
+    from langgraph.errors import NodeCancelledError
+except ImportError:  # langgraph < 1.2：无该包装类型；兜底为永不抛出的空子类，
+    # 使合并 except 元组合法（空元组会 TypeError）且永不命中
+    class NodeCancelledError(Exception):
+        pass
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -879,7 +884,7 @@ class PersistentHeritageHarness:
                     await self._execute_loop(run_id, point.get("initial_user_input", point["user_input"]),
                         execution_token=token, execution_context=execution_context,
                         restore_execution=True, execution_site=site, external_lease=True)
-                except asyncio.CancelledError:
+                except (asyncio.CancelledError, NodeCancelledError):
                     if token is not None:
                         self._finalize_run(run_id, RunStatus.CANCELLED, expected_execution_token=token,
                             error=HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="恢复处理已取消"))
@@ -896,7 +901,7 @@ class PersistentHeritageHarness:
                             self._settle_task(run_id, token)
                         finally:
                             self._release_execution_lease(run_id, token)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, NodeCancelledError):
             if not admission.done():
                 admission.set_exception(HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="恢复接管已取消"))
         except HarnessRuntimeError as error:
