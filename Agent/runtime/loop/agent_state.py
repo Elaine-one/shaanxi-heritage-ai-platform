@@ -1,0 +1,211 @@
+# -*- coding: utf-8 -*-
+"""T2A 执行内核的新状态 schema（``create_agent`` 承载的执行图）。
+
+设计依据：P0 spike 报告 §4 六条件与 §5 状态映射清单。
+
+- **messages 通道**沿用 ``AgentState`` 的 ``add_messages``，是 LC 侧的**结构
+  视图**（工具调用/结果配对、interrupt 载荷回填都靠它）；语义历史仍以
+  ``model_history`` 为唯一权威——模型输入由中间件从 state 的
+  ``model_history`` 装配，create_agent 以 ``system_prompt=None`` 运行
+  （单一 system 来源，P0-8）。
+- **41 个执行键**与旧 ``LoopGraphState`` 一一对应（迁移器 1:1 搬运，不丢
+  不造；契约测试锁定两集合相等，旧 schema 加键而新 schema 未跟会直接红）。
+- 其余通道维持 LangGraph 默认 LastValue：执行逻辑在中间件中顺序执行且每
+  次返回完整替换值（与旧图同型），无需额外 reducer；``messages`` 是唯一
+  带 reducer 的通道。
+- ``migration_version``/``migration_kind`` 仅由 checkpoint 迁移器写入，
+  标识现场来源（新执行现场无这两个键）；重复迁移据此幂等短路。
+
+序列化边界变化（相对旧图）：旧图状态只含 JSON 兼容值；新图 ``messages``
+通道持有 LC ``BaseMessage`` 对象，由 checkpointer 的 serde 处理；我们的 41
+个执行键仍全部保持 JSON 兼容（``initial_agent_state`` 与迁移器输出都不引入
+非 JSON 值）。
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+
+from langchain.agents.middleware.types import AgentState
+
+from Agent.core.contracts import utc_now
+
+# 避免循环依赖：经包内绝对路径引用（graph_loop 不 import 本模块）。
+from .model_history import decode_history_messages
+
+__all__ = [
+    "AgentLoopState",
+    "EXECUTION_STATE_KEYS",
+    "MIGRATION_VERSION",
+    "initial_agent_state",
+    "project_messages_from_history",
+]
+
+
+#: 迁移现场标记版本（迁移器输出；schema 变更时递增并同步迁移器）。
+MIGRATION_VERSION = 1
+
+
+class AgentLoopState(AgentState, total=False):
+    """执行图状态（checkpoint 持久化）。
+
+    LangGraph 会静默丢弃未声明键——新增状态字段必须同时声明在这里，且
+    ``test_agent_state_schema`` 会对照旧 ``LoopGraphState`` 防漂移。
+    """
+
+    # ── LC 结构视图（AgentState 原生） ──────────────────────────────────
+    # messages: Annotated[list[AnyMessage], add_messages]（继承自 AgentState）
+    # jump_to: EphemeralValue（继承，不落 checkpoint）
+
+    # ── 执行键（与旧 LoopGraphState 1:1；注释语义见旧 schema） ──────────
+    user_input: str
+    initial_user_input: str
+    pending_tool_results: list[dict[str, Any]]
+    prior_tool_calls: list[dict[str, Any]]
+    pending_calls: list[dict[str, Any]]
+    content_parts: list[str]
+    model_steps: int
+    model_step_limit: int
+    tool_rounds: int
+    tool_round_limit: int
+    total_tokens: int
+    conversation_context_checkpoint: dict[str, Any]
+    deadline: str
+    route: str
+    interaction: dict[str, Any] | None
+    suspended_at: str | None
+    interaction_count: int
+    interaction_history: list[dict[str, Any]]
+    model_history: list[dict[str, Any]]
+    silent_done_nudged: bool
+    segment_token_base: int
+    tool_failure_streaks: dict[str, int]
+    tool_failure_nudged: list[str]
+    task_policy_key: str
+    task_token_budget: int
+    task_output_tokens: int
+    task_completion_nudged: bool
+    task_finalizing: bool
+    pending_tool_content: str
+    pending_tool_continuation: dict[str, Any] | None
+    pending_interaction_content: str
+    tool_call_signatures: dict[str, int]
+    tool_signature_record_ids: dict[str, str]
+    no_progress_rounds: int
+    no_progress_nudged: list[str]
+    planning_active: bool
+    planning_has_revision: bool
+    terminal_payload: dict[str, Any]
+    stage_journal_version: int
+    execution_archive_version: int
+    execution_scope: dict[str, Any]
+    # ── 迁移标记（仅迁移器写入；新执行现场不含） ────────────────────────
+    migration_version: int
+    migration_kind: str
+
+
+_AGENT_STATE_OWN_KEYS = frozenset({
+    "messages", "jump_to", "structured_response",
+})
+
+#: 新图承载的全部执行键（= 旧 LoopGraphState 键集 + 迁移标记）。
+#: 迁移器与回执校验共用这一份清单，不手工复制。
+EXECUTION_STATE_KEYS: frozenset[str] = (
+    frozenset(AgentLoopState.__annotations__) - _AGENT_STATE_OWN_KEYS
+)
+
+
+def initial_agent_state(
+    *, user_input: str, deadline_seconds: int,
+    max_tool_rounds: int = 15, max_model_steps: int = 16,
+) -> dict[str, Any]:
+    """首次执行（非 resume）的初始状态（与旧 ``initial_state`` 同型）。
+
+    相对旧图的唯一差异：``messages`` 以首条 user 消息起步（LC 结构视图）；
+    其余执行键的初值逐字段一致（契约测试对照旧 ``initial_state`` 锁定）。
+    """
+    return {
+        "messages": [HumanMessage(content=user_input)],
+        "user_input": user_input,
+        "initial_user_input": user_input,
+        "pending_tool_results": [],
+        "prior_tool_calls": [],
+        "pending_calls": [],
+        "tool_failure_streaks": {},
+        "tool_failure_nudged": [],
+        "tool_call_signatures": {},
+        "tool_signature_record_ids": {},
+        "no_progress_rounds": 0,
+        "no_progress_nudged": [],
+        "planning_active": False,
+        "planning_has_revision": False,
+        "task_policy_key": "",
+        "task_completion_nudged": False,
+        "task_finalizing": False,
+        "content_parts": [],
+        "model_steps": 0,
+        "model_step_limit": max_model_steps,
+        "tool_rounds": 0,
+        "tool_round_limit": max_tool_rounds,
+        "total_tokens": 0,
+        "conversation_context_checkpoint": {},
+        "deadline": (
+            utc_now() + timedelta(seconds=deadline_seconds)
+        ).isoformat(),
+        "route": "",
+        "interaction": None,
+        "suspended_at": None,
+        "interaction_count": 0,
+        "interaction_history": [],
+        "model_history": [],
+    }
+
+
+def project_messages_from_history(
+    model_history: list[dict[str, Any]],
+) -> list[AnyMessage]:
+    """把语义历史（``model_history``）投影为 LC 结构视图。
+
+    映射与 provider 权威口径 ``decode_history_messages`` 同源（先经它校验
+    与映射，再转 LC 消息类型），保证结构视图不与语义历史漂移：
+
+    - ``assistant`` → ``AIMessage``；
+    - ``interaction`` → ``AIMessage``（正文）+ ``AIMessage``（提问）+
+      ``HumanMessage``（回答）；
+    - ``tool_exchange`` → ``AIMessage``（tool_calls）+ 每调用一条
+      ``ToolMessage``（严格按 tool_call_id 配对）；
+    - ``system_note`` → **跳过**：system 由 provider 从 ``model_history``
+      装配（单一来源，P0-8），LC 结构视图不重复携带，避免双 system。
+    """
+    messages: list[AnyMessage] = []
+    for envelope in decode_history_messages(model_history):
+        role = envelope.get("role")
+        if role == "assistant":
+            tool_calls = [
+                {
+                    "name": call["name"],
+                    "args": dict(call.get("arguments") or {}),
+                    "id": call["tool_call_id"],
+                }
+                for call in (envelope.get("tool_calls") or [])
+            ]
+            messages.append(AIMessage(
+                content=envelope.get("content") or "",
+                tool_calls=tool_calls,
+            ))
+        elif role == "user":
+            messages.append(HumanMessage(content=str(envelope.get("content") or "")))
+        elif role == "tool":
+            messages.append(ToolMessage(
+                content=str(envelope.get("content") or ""),
+                tool_call_id=str(envelope.get("tool_call_id") or ""),
+                name=str(envelope.get("tool_name") or ""),
+            ))
+        elif role == "system":
+            continue
+        else:  # decode_history_messages 只产出上述四类 role
+            raise ValueError(f"未知历史消息 role: {role!r}")
+    return messages
