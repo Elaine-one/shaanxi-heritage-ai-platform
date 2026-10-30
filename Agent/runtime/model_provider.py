@@ -184,6 +184,10 @@ class CanonicalLlmConfig:
     # T1-3：退避曲线调优（可选带界默认——只影响节奏，不是安全上限）
     retry_max_delay_seconds: float = 8.0
     retry_jitter: bool = True
+    # T1-6：模型级令牌桶限流（默认关；单进程语义，与 InMemoryRateLimiter 对齐）
+    rate_limit_enabled: bool = False
+    rate_limit_rps: float = 1.0
+    rate_limit_burst: int = 1
     # 流式开关（B07-C16）：可选键 ``LLM_STREAMING``，
     # 仅接受 "0"/"1"；缺省 "1"（流式增量是目标形态）。不属于模型主键——
     # 模型主键全缺时本键不独立触发 provider 构造。
@@ -300,6 +304,19 @@ def load_canonical_llm_config(
     retry_jitter_raw = str(source.get("LLM_RETRY_JITTER", "1")).strip()
     if retry_jitter_raw not in {"0", "1"}:
         raise CanonicalLlmConfigError("LLM_RETRY_JITTER 只能是 0 或 1")
+    rate_enabled_raw = str(source.get("AGENT_MODEL_RATE_LIMIT_ENABLED", "0")).strip()
+    if rate_enabled_raw not in {"0", "1"}:
+        raise CanonicalLlmConfigError("AGENT_MODEL_RATE_LIMIT_ENABLED 只能是 0 或 1")
+    try:
+        rate_rps = float(source.get("AGENT_MODEL_RATE_LIMIT_RPS", "1"))
+        rate_burst = int(source.get("AGENT_MODEL_RATE_LIMIT_BURST", "1"))
+    except (ValueError, TypeError) as exc:
+        raise CanonicalLlmConfigError(
+            "AGENT_MODEL_RATE_LIMIT_RPS/BURST 必须是数字"
+        ) from exc
+    if not math.isfinite(rate_rps) or rate_rps <= 0 or rate_burst < 1:
+        raise CanonicalLlmConfigError(
+            "AGENT_MODEL_RATE_LIMIT_RPS 必须为正数、BURST 必须 ≥1")
     try:
         temperature = float(source.get("LLM_TEMPERATURE", "0.7"))
         max_tokens = int(source.get("LLM_MAX_TOKENS", "4096"))
@@ -330,6 +347,9 @@ def load_canonical_llm_config(
         retry_backoff_seconds=backoff,
         retry_max_delay_seconds=retry_max_delay,
         retry_jitter=retry_jitter_raw == "1",
+        rate_limit_enabled=rate_enabled_raw == "1",
+        rate_limit_rps=rate_rps,
+        rate_limit_burst=rate_burst,
         streaming=streaming,
         temperature=temperature,
         max_tokens=max_tokens,
@@ -1360,6 +1380,7 @@ class ProviderRuntimeModel:
         retry_backoff_seconds: float = 1.0,
         retry_max_delay_seconds: float = 8.0,
         retry_jitter: bool = True,
+        rate_limiter=None,
         use_streaming: bool = False,
         context_window_tokens: int | None = None,
     ) -> None:
@@ -1373,6 +1394,9 @@ class ProviderRuntimeModel:
         self._retry_backoff_seconds = retry_backoff_seconds
         self._retry_max_delay_seconds = retry_max_delay_seconds
         self._retry_jitter = retry_jitter
+        # T1-6：可选模型级限流（None=不限流）。装配层决定是否注入；
+        # 单进程令牌桶，语义对齐 langchain InMemoryRateLimiter。
+        self._rate_limiter = rate_limiter
         self._use_streaming = use_streaming
         self._context_window_tokens = context_window_tokens
 
@@ -1698,6 +1722,17 @@ class ProviderRuntimeModel:
                                            thinking_sink, accounting, retry_key)
         return await self._complete_with_retries(call_request, accounting, retry_key)
 
+    async def _acquire_rate_slot(self) -> None:
+        """模型级限流（T1-6）：每次真实 provider 调用前取一个令牌。
+
+        未注入限流器时零开销；注入时由 ``InMemoryRateLimiter`` 的令牌桶
+        阻塞等待（单进程语义，跨进程限流不在本期范围）。取消穿透：等待
+        期间若 Run 被取消，``asyncio.CancelledError`` 原样向上传播。
+        """
+        if self._rate_limiter is None:
+            return
+        await self._rate_limiter.aacquire(blocking=True)
+
     def _retry_delay(self, exc: ModelProviderFailureError, attempt: int,
                      key: str) -> float:
         """重试前等待：供应方 ``Retry-After`` 优先，否则共享退避曲线。
@@ -1726,6 +1761,7 @@ class ProviderRuntimeModel:
             if accounting:
                 accounting.reserve()
             try:
+                await self._acquire_rate_slot()
                 result = await self._provider.complete(call_request)
                 if accounting:
                     accounting.settle(result.usage)
@@ -1760,6 +1796,7 @@ class ProviderRuntimeModel:
         retry_key: str = "provider",
     ) -> ModelCallResult:
         async def _events() -> AsyncIterator[Any]:
+            await self._acquire_rate_slot()
             async for event in self._provider.stream(call_request):
                 yield event
 
@@ -1949,11 +1986,24 @@ def build_canonical_production_model(
         temperature=config.temperature, max_tokens=config.max_tokens,
         enable_thinking=config.enable_thinking,
     )
+    # T1-6：仅在显式开启时构造令牌桶（默认关 = 零对象、零开销）。
+    rate_limiter = None
+    if config.rate_limit_enabled:
+        from langchain_core.rate_limiters import InMemoryRateLimiter
+
+        rate_limiter = InMemoryRateLimiter(
+            requests_per_second=config.rate_limit_rps,
+            check_every_n_seconds=0.05,
+            max_bucket_size=config.rate_limit_burst,
+        )
     return ProviderRuntimeModel(
         provider,
         tool_catalog=tool_catalog,
         max_retries=config.max_retries,
         retry_backoff_seconds=config.retry_backoff_seconds,
+        retry_max_delay_seconds=config.retry_max_delay_seconds,
+        retry_jitter=config.retry_jitter,
         use_streaming=config.streaming,
         context_window_tokens=config.context_window_tokens,
+        rate_limiter=rate_limiter,
     )
