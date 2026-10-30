@@ -42,8 +42,9 @@ class BaseStoreUserMemory(UserMemory):
 
     async def get_facts(self, user_id: str) -> list[UserMemoryFact]:
         try:
-            # limit 放宽到 500（BaseStore 上限之内）以降低截断概率；
-            # 真正的排序在下面按 created_at 做（避免"按插入序截断"的不确定性）。
+            # limit 放宽到 500 以降低截断概率。注意：>500 条时 store 侧仍是
+            # 按插入序截断**之后**才在这里按 created_at 排序——本适配器不
+            # 宣称"全局最新 500 条"，只保证返回集合内部有序。
             items = await self._store.asearch(self._namespace(user_id), limit=500)
         except Exception:  # noqa: BLE001 — store 不可用等于"没有可加载记忆"
             # 记忆是增强项：读取失败不得让 Run 失败（与既有 retrieval 降级
