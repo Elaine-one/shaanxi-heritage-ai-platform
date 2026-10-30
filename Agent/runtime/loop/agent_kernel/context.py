@@ -40,6 +40,8 @@ class KernelContext:
         # 或迁移现场经普通 invoke）时由门面填入；模型前钩子据此把答案回填
         # user_input。为 None 而现场有未消费交互 → fail-closed。
         self.resume_answer = resume_answer
+        # before_model 捕获的 context 阶段步号（作用域与回执键同源）。
+        self.context_stage_step: int = 0
         # wrap_model_call → 适配器 的当步请求槽（同节点内传递，不跨节点）。
         self.current_model_request: Any = None
         # wrap_model_call → after_model 的当步脱敏器槽（流式增量已用；

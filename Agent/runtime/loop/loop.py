@@ -231,13 +231,23 @@ class ControlledLoop:
             self._require_archive(snapshot, config)
             return False
         if values and isinstance(values.get("interaction"), Mapping):
+            # 归属与归档校验对三条路径统一前置（第二轮审核 P1：已迁移分支
+            # 不得绕过——归档缺失不得被无条件预同步隐式重建）。
+            self._require_scope(values, expected_scope, run_id)
+            self._require_archive(snapshot, config)
             if values.get("migration_version") is not None:
                 # 已迁移现场（答案未消费）：普通 invoke，模型前钩子消费答案。
                 return True
-            if "messages" not in values:
-                # 新图结构通道缺失 → 旧图 waiting 站点（interrupt 任务不跨图
-                # 可见，P0-9 实测）。经迁移器幂等收口（含归属/协议版本
-                # fail-closed 校验）。
+            # 旧图 waiting 站点判别（第二轮审核 P0 修正）：新图 aget_state 会
+            # 把旧 checkpoint 的 messages 物化为 []——可靠判据是"无待执行
+            # 节点且结构视图为空"（新图 waiting 实测 next=("tools",) 且
+            # messages 非空；旧现场 next=() 且 messages==[]）。
+            legacy_site = (
+                not tuple(getattr(snapshot, "next", None) or ())
+                and not values.get("messages")
+            )
+            if legacy_site:
+                # 经迁移器幂等收口（含归属/协议版本 fail-closed 校验）。
                 await self._migrate_if_legacy(config, run_id=run_id,
                                               expected_scope=expected_scope)
                 snapshot = await self._graph.aget_state(dict(config))
@@ -323,6 +333,28 @@ class ControlledLoop:
                 message="工具轮恢复要求显式执行回执站点")
         return await self._invoke(**arguments)
 
+    async def _migrate_legacy_site_if_needed(
+        self, config: Mapping[str, Any], snapshot: Any, *, run_id: str,
+        expected_scope,
+    ) -> Any:
+        """旧 mid-run 位点的迁移收口（生产恢复路径的唯一入口）。
+
+        判别：无待执行节点、结构视图为空、且带 pending_calls——旧图在
+        "模型已提交调用、工具轮未完成"处中断的现场。迁移后重读快照交回
+        调用方校验位点。非旧现场原样返回。"""
+        values = dict(getattr(snapshot, "values", None) or {})
+        legacy_mid_run = (
+            not tuple(getattr(snapshot, "next", None) or ())
+            and not values.get("messages")
+            and isinstance(values.get("pending_calls"), list)
+            and bool(values.get("pending_calls"))
+        )
+        if not legacy_mid_run:
+            return snapshot
+        await self._migrate_if_legacy(config, run_id=run_id,
+                                      expected_scope=expected_scope)
+        return await self._graph.aget_state(dict(config))
+
     async def inspect_recovery_site(self, *, run_id, thread_id, execution_site, require_tools=True, recover_execution=False):
         """Read only, under a held site lease; no lifecycle mutation or model call."""
         self._tool_journal.require_site(execution_site, run_id)
@@ -339,6 +371,10 @@ class ControlledLoop:
         if not values or values.get("execution_scope") != scope:
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行现场归属不匹配，不能接管")
+        # 旧 mid-run 现场先迁移再校验位点（生产入口接通，第二轮审核 P1）。
+        snapshot = await self._migrate_legacy_site_if_needed(
+            config, snapshot, run_id=run_id, expected_scope=scope)
+        values = dict(getattr(snapshot, "values", None) or {})
         if require_tools:
             self._require_archive(snapshot, config)
             self._validate_tool_site(snapshot, scope, allow_stages=recover_execution and
@@ -434,6 +470,8 @@ class ControlledLoop:
             if resume_answer is not None or restore_tool_round and restore_execution:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                     message="不能同时恢复交互和工具轮")
+            snapshot = await self._migrate_legacy_site_if_needed(
+                config, snapshot, run_id=run_id, expected_scope=scope)
             self._validate_tool_site(snapshot, scope, allow_stages=restore_execution and
                                      getattr(self._tool_journal, "stage_receipts", None) is not None)
             graph_input: Any = None

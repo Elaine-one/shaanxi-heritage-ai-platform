@@ -176,9 +176,9 @@ async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
 
         identity = stage_id(rt.tool_journal.namespace, (ctx.run_id, "context_step", step))
         events = rt.projector.list_after(ctx.run_id)
-    except Exception:  # noqa: BLE001 — 事件流不可读时按零保留
+        tokens, steps = stage_usage(events, identity)
+    except Exception:  # noqa: BLE001 — 事件流不可读/计量失败按零保留
         return
-    tokens, steps = stage_usage(events, identity)
     if tokens <= 0 and steps <= 0:
         return
     # 补差入账（与旧 retain_costs 同式）：账本已有部分不重复收取。
@@ -247,7 +247,20 @@ class AgentStepsMiddleware(AgentMiddleware):
             consumed = self._consume_ask_answer(working, ctx)
             updates.update(consumed)
             working.update(consumed)
-        prepared = await self._prepare_context(working, ctx)
+        try:
+            prepared = await self._prepare_context(working, ctx)
+        except BaseException:
+            # 结算已 drain 的审阅费用随节点失败会丢——从事件流补差回填
+            # （账本不清零，费用仍进 LoopResult）。
+            if ctx.rt.auxiliary is not None:
+                try:
+                    drained = (aux_before[0] - int(getattr(ctx.rt.auxiliary, "tokens", 0) or 0),
+                               aux_before[1] - int(getattr(ctx.rt.auxiliary, "model_steps", 0) or 0))
+                    if drained[0] > 0 or drained[1] > 0:
+                        ctx.rt.auxiliary.charge(drained[0], drained[1])
+                except Exception:  # noqa: BLE001 — 回填失败按零保留
+                    pass
+            raise
         updates.update(prepared)
         return updates or None
 
@@ -261,6 +274,11 @@ class AgentStepsMiddleware(AgentMiddleware):
         # await 边界 b（旧图语义）：工具执行返回后、任何可重放历史提交
         # 前重新检查取消——已执行的轮次不得被后续模型步读到。
         _check_cancelled(ctx)
+        # 结算把审阅辅助费用 drain 入 state；同节点后续失败（答案消费/
+        # 上下文准备）会使节点不提交——失败路径按事件补差回填账本。
+        aux_before = ((int(getattr(ctx.rt.auxiliary, "tokens", 0) or 0),
+                       int(getattr(ctx.rt.auxiliary, "model_steps", 0) or 0))
+                      if ctx.rt.auxiliary else (0, 0))
         rt = ctx.rt
         plan: dict[str, Any] = dict(working.get("batch_plan") or {})
         # messages 里的本轮 ToolMessage（委托执行的结果载体，结构化字段在
@@ -841,8 +859,11 @@ class AgentStepsMiddleware(AgentMiddleware):
         total_tokens = int(state.get("total_tokens", 0))
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
-        # 先保存并投影文本（流式已发增量则不重发）。
-        if view["content"] and (task is None or view["request_interaction"]):
+        # 先保存并投影文本（流式已发增量则不重发）。迁移投影的结构消息
+        # （heritage_projected）不再投影——旧 model_step 已投影过同文。
+        projected = bool(meta.get("heritage_projected"))
+        if (view["content"] and not projected
+                and (task is None or view["request_interaction"])):
             visible = ctx.visible if isinstance(ctx.visible, VisibleTextRedactor) else VisibleTextRedactor()
             if not view["streamed"]:
                 safe = visible.feed(view["content"])
@@ -913,7 +934,10 @@ class AgentStepsMiddleware(AgentMiddleware):
             _scope_stage(ctx, state, "tool_step", int(state.get("tool_rounds", 0)))
             rt = ctx.rt
             updates["pending_tool_content"] = str(view["content"] or "")
+            # 投影消息无响应侧续传标记：保留迁移来的旧现场续传元数据。
             continuation = view["continuation"]
+            if continuation is None and projected:
+                continuation = state.get("pending_tool_continuation")
             updates["pending_tool_continuation"] = _jsonable(continuation)
             updates["pending_calls"] = [
                 {"tool_call_id": call["tool_call_id"], "name": call["name"],

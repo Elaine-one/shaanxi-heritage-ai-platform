@@ -186,8 +186,10 @@ def transform_legacy_values(
     # 新恢复协议以「batch_plan 在场」为工具轮恢复点（迁移后 next 指向
     # before_model，委托中间件按计划消费，call 级回执保证恰好一次）。
     pending_calls = old_values.get("pending_calls")
-    if (not waiting and isinstance(pending_calls, list) and pending_calls
-            and all(isinstance(call, Mapping) for call in pending_calls)):
+    if (not waiting and isinstance(pending_calls, list) and pending_calls):
+        if not all(isinstance(call, Mapping) for call in pending_calls):
+            raise _checkpoint_failure(
+                "工具轮现场包含非映射调用条目，拒绝迁移（fail-closed）")
         plan: dict[str, Any] = {}
         projected_calls: list[dict[str, Any]] = []
         for call in pending_calls:
@@ -196,6 +198,13 @@ def transform_legacy_values(
                 raise _checkpoint_failure(
                     "工具轮现场包含缺身份的调用，拒绝迁移（fail-closed）",
                     index=len(projected_calls),
+                )
+            if str(call_id) in plan:
+                # 旧 tool_step 对重复调用标识同判（VALIDATION_ERROR 语义的
+                # 迁移侧等价物）——静默折叠会丢现场。
+                raise _checkpoint_failure(
+                    "工具轮现场包含重复调用标识，拒绝迁移（fail-closed）",
+                    tool_call_id=str(call_id),
                 )
             entry = {"tool_call_id": str(call_id), "name": str(name),
                      "arguments": dict(call.get("arguments") or {})}
@@ -209,11 +218,19 @@ def transform_legacy_values(
             # 与参数 1:1 来自旧现场。
             from langchain_core.messages import AIMessage
 
+            continuation = old_values.get("pending_tool_continuation")
             projected = AIMessage(
                 content=str(old_values.get("pending_tool_content") or ""),
                 tool_calls=[{"name": entry["name"], "args": entry["arguments"],
                              "id": entry["tool_call_id"]}
                             for entry in projected_calls],
+                # 结构投影标记：after_model 跳过正文再投影（旧 model_step 已
+                # 投影过 pending_tool_content）；续传元数据 1:1 来自旧 state。
+                response_metadata={
+                    "heritage_projected": True,
+                    **({"heritage_continuation": dict(continuation)}
+                       if isinstance(continuation, Mapping) else {}),
+                },
             )
             values["messages"] = list(values.get("messages") or []) + [projected]
     return values
