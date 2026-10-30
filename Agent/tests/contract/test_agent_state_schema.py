@@ -47,9 +47,9 @@ class TestSchemaParity:
         legacy_keys = set(LoopGraphState.__annotations__)
         assert set(LoopGraphState.__annotations__) <= EXECUTION_STATE_KEYS
         assert EXECUTION_STATE_KEYS - set(LoopGraphState.__annotations__) == {
-            "migration_version", "migration_kind",
+            "migration_version", "migration_kind", "batch_plan",
         }
-        # 41 个执行键一个不多一个不少（迁移标记除外）
+        # 41 个执行键一个不多一个不少（迁移标记 + 新内核批级通道除外）
         assert len(legacy_keys & EXECUTION_STATE_KEYS) == len(legacy_keys)
 
     def test_messages_channel_inherits_add_messages(self):

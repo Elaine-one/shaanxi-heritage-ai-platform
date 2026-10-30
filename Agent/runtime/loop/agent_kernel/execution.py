@@ -1,0 +1,267 @@
+# -*- coding: utf-8 -*-
+"""工具执行机制（旧 ``tool_step`` 的 journal 化执行体的内核搬迁）。
+
+承载与旧图逐条对应的机制：回执（tool_journal）begin/finish 与 unknown
+结果的 reconcile、权限 preflight、有界审阅网关注入、TOOL_CALL/TOOL_RESULT
+事件投影（prior 事件去重）、RAG sources 事件。批级**决策**（能力过滤、
+mutation_scope 互斥、收尾暂停、激活先行）在 ``steps.py`` 的 after_model；
+本模块只做"给定一个调用，journal 化执行并记录"。
+
+与旧图的**已登记偏差**：旧 tool_step 在启动并行批次前先 reconcile 整批的
+journal-unknown 调用；新形态下 reconcile 发生在各调用执行入口（并发委托），
+批内兄弟调用的启动顺序不再严格先于 reconcile——回执的 exactly-once 语义
+（unknown 不重调、fail-closed）不受影响，登记入档供审核核对。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, Mapping
+
+from Agent.core.contracts import ErrorCode, EventType, utc_now
+
+from Agent.runtime.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.model import ToolCallRequest
+from Agent.runtime.model_accounting import ModelUsageReceipts
+from Agent.runtime.review_gateway import BoundedReviewGateway
+from Agent.runtime.run_context import ExecutionHistoryReader
+from Agent.runtime.source_projection import (
+    RAG_SEARCH_TOOL_NAME,
+    emit_sources_event_from_tool_content,
+)
+from Agent.runtime.tool_journal import call_fingerprint, journal_error
+from Agent.runtime.tools import ToolResult
+
+from ..graph_loop import (
+    _deadline,
+    _segment_budget,
+    _tool_call_from_dict,
+    _tool_result_from_dict,
+    _tool_result_to_dict,
+    history_from_state,
+)
+
+__all__ = [
+    "build_tool_execution_context",
+    "execute_journaled_call",
+    "prior_round_usage",
+    "reconcile_journal_unknown",
+    "record_tool_result",
+    "rendered_tool_content",
+]
+
+
+def build_tool_execution_context(
+    ctx, state: Mapping[str, Any], *, deadline: datetime,
+) -> dict[str, Any]:
+    """构造单次工具执行的上下文（旧 tool_step 头部的等价物）。
+
+    含执行历史读取器、allowed_tools 注入与有界审阅网关（预算与主循环同源）。
+    """
+    rt = ctx.rt
+    tool_execution_context = dict(rt.execution_context or {})
+    reader_archive = rt.execution_archive if state.get("execution_archive_version") == 1 else None
+    tool_execution_context["_execution_history_reader"] = ExecutionHistoryReader(
+        [] if reader_archive is not None else history_from_state(
+            dict(state), decode_call=_tool_call_from_dict, decode_result=_tool_result_from_dict),
+        run_id=ctx.run_id, thread_id=ctx.thread_id, actor_user_id=rt.actor_user_id,
+        archive=reader_archive)
+    if rt.allowed_tools is not None:
+        tool_execution_context["_allowed_tool_names"] = list(rt.allowed_tools)
+    if rt.auxiliary is not None:
+        segment_used, token_budget = _segment_state(rt, state)
+        tool_execution_context["_bounded_review_gateway"] = BoundedReviewGateway(
+            model=rt.model, projector=rt.projector, ledger=rt.auxiliary,
+            run_id=ctx.run_id, thread_id=ctx.thread_id, actor_user_id=rt.actor_user_id,
+            remaining_tokens=token_budget - segment_used,
+            remaining_wall_clock_seconds=max(0.0, (deadline - utc_now()).total_seconds()),
+            is_cancelled=rt.is_cancelled)
+    return tool_execution_context
+
+
+def _segment_state(rt, state: Mapping[str, Any]) -> tuple[int, int]:
+    """（段内已用量，段预算）——任务段按全额（与旧图口径一致）。"""
+    total_tokens = int(state.get("total_tokens", 0))
+    segment_used = max(0, total_tokens - int(state.get("segment_token_base", 0)))
+    token_budget = int(state.get("task_token_budget")
+                       or _segment_budget(rt, state, None))
+    if state.get("task_policy_key"):
+        segment_used = total_tokens
+    return segment_used, token_budget
+
+
+def _check_cancelled(ctx) -> None:
+    if ctx.rt.is_cancelled():
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.RUN_CANCELLED, message="Run 已被取消", run_id=ctx.run_id)
+
+
+def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: set) -> None:
+    """TOOL_RESULT 事件投影（prior 去重 + RAG sources 派生，与旧图一致）。"""
+    if (EventType.TOOL_RESULT, result.tool_call_id) in emitted:
+        return
+    payload: dict[str, Any] = dict(
+        tool_call_id=result.tool_call_id, name=result.name, ok=result.ok,
+        duration_seconds=result.duration_seconds, attempt_count=result.attempt_count,
+        tool_round=round_index)
+    if result.reconciled:
+        payload["reconciled"] = True
+    if not result.ok:
+        payload.update(retryable=bool(result.retryable))
+        if result.error_code:
+            payload["error_code"] = result.error_code.value
+    ctx.rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
+        type=EventType.TOOL_RESULT, payload=payload, correlation_id=result.tool_call_id)
+    emitted.add((EventType.TOOL_RESULT, result.tool_call_id))
+    if result.ok and result.name == RAG_SEARCH_TOOL_NAME:
+        emit_sources_event_from_tool_content(ctx.rt.projector, run_id=ctx.run_id,
+            thread_id=ctx.thread_id, content=result.content)
+
+
+async def execute_journaled_call(
+    ctx, call: ToolCallRequest, *, state: Mapping[str, Any], round_index: int,
+    emitted: set, tool_execution_context: Mapping[str, Any], reuse_box: list[str] | None = None,
+) -> ToolResult:
+    """journal 化执行单个调用（旧 ``execute_journaled`` 的逐条对应）。
+
+    - preflight（权限/可用性）失败直接返回拒绝结果（不写回执）；
+    - 回执 begin 命中缓存 → 返回缓存结果并标记 reused（恢复路径的
+      "不是重新查询"语义）；
+    - 执行经既有 ``ToolExecutor.execute_one``（超时/重试/schema 校验全在
+      原实现），成功/失败都 finish 回执；
+    - 每次执行前检查取消。
+    """
+    rt = ctx.rt
+    _check_cancelled(ctx)
+    deadline = _deadline(state)
+    rejection = rt.executor.preflight(call, actor_user_id=rt.actor_user_id)
+    if rejection is not None:
+        record_tool_result(ctx, rejection, round_index=round_index, emitted=emitted)
+        return rejection
+    descriptor = rt.executor.get_descriptor(call.name)
+    key = (ctx.run_id, round_index, call.tool_call_id)
+    cached = None
+    if rt.tool_journal is not None:
+        fingerprint = call_fingerprint(run_id=ctx.run_id, thread_id=ctx.thread_id,
+            actor_user_id=rt.actor_user_id, round_index=round_index, call=call, descriptor=descriptor)
+        cached = await rt.tool_journal.begin(key, fingerprint=fingerprint,
+            attempt_id=rt.execution_attempt, recovery_safe=descriptor.recovery_safe
+            and descriptor.idempotent and descriptor.mutation_scope is None)
+    local_usage = AuxiliaryUsage()
+    try:
+        if cached is not None:
+            try:
+                if (set(cached) != {"result", "auxiliary_tokens", "auxiliary_steps"}
+                        or any(type(cached[k]) is not int or cached[k] < 0
+                               for k in ("auxiliary_tokens", "auxiliary_steps"))
+                        or type(cached["result"]["ok"]) is not bool):
+                    raise ValueError("invalid receipt")
+                result = _tool_result_from_dict(cached["result"])
+                if (result.tool_call_id, result.name) != (call.tool_call_id, call.name):
+                    raise ValueError("invalid result identity")
+            except (KeyError, TypeError, ValueError):
+                raise journal_error("tool_receipt_invalid") from None
+            if reuse_box is not None:
+                reuse_box.append(call.tool_call_id)
+            record_tool_result(ctx, result, round_index=round_index, emitted=emitted)
+            return result
+        context = dict(tool_execution_context)
+        if rt.auxiliary is not None:
+            segment_used, token_budget = _segment_state(rt, state)
+            context["_bounded_review_gateway"] = BoundedReviewGateway(
+                model=rt.model, projector=rt.projector, ledger=local_usage,
+                run_id=ctx.run_id, thread_id=ctx.thread_id, actor_user_id=rt.actor_user_id,
+                remaining_tokens=token_budget - segment_used - rt.auxiliary.tokens,
+                remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
+                is_cancelled=rt.is_cancelled,
+                usage_metadata={"tool_round": round_index, "tool_call_id": call.tool_call_id})
+        result = await rt.executor.execute_one(call, retry_limit=rt.limits.tool_retry_limit,
+            retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
+            retry_factor=float(rt.limits.tool_retry_factor),
+            retry_max_delay_seconds=float(rt.limits.tool_retry_max_delay_seconds),
+            actor_user_id=rt.actor_user_id, thread_id=ctx.thread_id, run_id=ctx.run_id,
+            execution_context=context, is_cancelled=rt.is_cancelled)
+        if rt.tool_journal is not None:
+            await rt.tool_journal.finish(key, fingerprint=fingerprint, attempt_id=rt.execution_attempt,
+                outcome={"result": _tool_result_to_dict(result), "auxiliary_tokens": local_usage.tokens,
+                         "auxiliary_steps": local_usage.model_steps})
+        record_tool_result(ctx, result, round_index=round_index, emitted=emitted)
+        return result
+    finally:
+        if rt.auxiliary is not None:
+            rt.auxiliary.charge(local_usage.tokens, local_usage.model_steps)
+
+
+async def reconcile_journal_unknown(
+    ctx, call: ToolCallRequest, *, state: Mapping[str, Any], round_index: int,
+    tool_execution_context: Mapping[str, Any], prior_usage: Mapping[str, tuple[int, int]],
+) -> None:
+    """journal-unknown 调用的 reconcile（旧 tool_step 批前对账的调用体）。
+
+    仅当调用不在 allowed 集合外（与旧图同判）且描述符满足
+    recovery_safe/idempotent/无 mutation_scope 时走恢复；resolve 失败原样
+    上抛（fail-closed，不伪造结果）。
+    """
+    rt = ctx.rt
+    descriptor = rt.executor.get_descriptor(call.name)
+    if descriptor is None:
+        return
+    key = (ctx.run_id, round_index, call.tool_call_id)
+    fingerprint = call_fingerprint(run_id=ctx.run_id, thread_id=ctx.thread_id,
+        actor_user_id=rt.actor_user_id, round_index=round_index, call=call, descriptor=descriptor)
+    try:
+        await rt.tool_journal.check(key, fingerprint=fingerprint, attempt_id=rt.execution_attempt,
+            recovery_safe=descriptor.recovery_safe and descriptor.idempotent and descriptor.mutation_scope is None)
+    except HarnessRuntimeError as error:
+        if ((error.error.details or {}).get("reason") != "tool_execution_outcome_unknown"
+                or rt.allowed_tools is not None and call.name not in rt.allowed_tools):
+            raise
+        _check_cancelled(ctx)
+        resolved = await rt.executor.reconcile_one(call, actor_user_id=rt.actor_user_id,
+            thread_id=ctx.thread_id, run_id=ctx.run_id, execution_context=dict(tool_execution_context),
+            is_cancelled=rt.is_cancelled,
+            timeout_seconds=max(0, (_deadline(state) - utc_now()).total_seconds()))
+        if resolved is None or not resolved.ok:
+            raise
+        _check_cancelled(ctx)
+        tokens, steps = prior_usage.get(call.tool_call_id, (0, 0))
+        await rt.tool_journal.resolve(key, fingerprint=fingerprint, attempt_id=rt.execution_attempt,
+            outcome={"result": _tool_result_to_dict(resolved), "auxiliary_tokens": tokens,
+                     "auxiliary_steps": steps})
+
+
+async def prior_round_usage(ctx, *, round_index: int, prior_events: list) -> dict[str, tuple[int, int]]:
+    """已付费先于可见：上一现场同轮的辅助用量并账（与旧图一致）。"""
+    rt = ctx.rt
+    prior_usage: dict[str, tuple[int, int]] = {}
+    if rt.tool_journal is None or rt.auxiliary is None:
+        return prior_usage
+    prior_usage.update(await rt.tool_journal.completed_usage(ctx.run_id, round_index))
+    receipts, invocations = {}, {}
+    for event in prior_events:
+        if event.type is not EventType.MODEL_USAGE or event.payload.get("tool_round") != round_index:
+            continue
+        value = dict(event.payload)
+        identity = value.get("tool_call_id")
+        value["phase"] = str(value.get("phase", "")).split(":")[-1]
+        receipts.setdefault(identity, ModelUsageReceipts()).record(value)
+        invocations.setdefault(identity, set()).add(value.get("auxiliary_invocation_id") or value["call_id"])
+    for identity, values in receipts.items():
+        saved = prior_usage.get(identity, (0, 0))
+        prior_usage[identity] = (max(saved[0], values.total_tokens), max(saved[1], len(invocations[identity])))
+    rt.auxiliary.charge(sum(v[0] for v in prior_usage.values()), sum(v[1] for v in prior_usage.values()))
+    return prior_usage
+
+
+def rendered_tool_content(result: ToolResult) -> str:
+    """工具结果 → 模型可见文本（与 ``decode_history_messages`` 同口径）。"""
+    if result.ok:
+        rendered = json.dumps(result.content, ensure_ascii=False, default=str)
+    else:
+        rendered = result.error_message or "工具执行失败"
+        if isinstance(result.details, dict):
+            rendered = f"{rendered}\n" + json.dumps(
+                dict(result.details), ensure_ascii=False, default=str)
+    return rendered

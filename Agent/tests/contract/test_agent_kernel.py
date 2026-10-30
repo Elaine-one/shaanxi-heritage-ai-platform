@@ -1,0 +1,331 @@
+# -*- coding: utf-8 -*-
+"""T2A 执行内核契约（create_agent 图 + 中间件组的端到端语义）。
+
+驱动方式：``build_agent_loop_graph`` 编译新图，``KernelContext`` 承载既有
+``LoopRuntimeContext``（FakeModel/ToolExecutor/projector 全部复用既有测试
+替身），``ainvoke(initial, config, context=ctx)`` 直接驱动。锁定：
+
+1. 纯文本完成：content_parts/model_history/terminal_payload/计数与旧图一致；
+2. 工具轮：批计划 → 委托执行 → 簿记结算（连败/签名/历史/计数）闭环；
+3. ask 挂起/恢复：interrupt 载荷精确、resume 不重调提问步（P0 门 2）、
+   交互事件只投影一次、答案进入下一模型步；
+4. 迁移现场恢复：state 带交互载荷、无 live interrupt 时经普通 invoke +
+   ctx.resume_answer 走同一条答案消费路径；
+5. fail-closed：无交互现场的 ask_user、无批计划的工具调用、脱离槽位的
+   适配器调用——全部 CHECKPOINT_FAILURE/VALIDATION_ERROR，绝不静默。
+
+全部使用确定性 fake model/tool，绝不调用真实模型或外部服务。
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from Agent.core.contracts import (
+    ErrorCode,
+    EventType,
+    InMemoryRuntimeEventStore,
+    for_testing,
+)
+from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.loop.agent_kernel import (
+    AgentStepsMiddleware,
+    AskInterceptMiddleware,
+    KernelContext,
+    ToolDelegateMiddleware,
+    build_agent_loop_graph,
+)
+from Agent.runtime.loop.agent_state import initial_agent_state
+from Agent.runtime.loop.agent_kernel.adapter import RuntimeModelChatAdapter
+
+from _runtime_fakes import FakeModel, make_tool, tool_call
+
+
+def _make_kernel(model, tools=None, *, run_id="r1", thread_id="t1",
+                 resume_answer=None, checkpointer=None):
+    store = InMemoryRuntimeEventStore()
+    projector = RuntimeEventProjector(store)
+    rt = _runtime(model, projector, tools or [])
+    ctx = KernelContext(rt=rt, run_id=run_id, thread_id=thread_id,
+                        resume_answer=resume_answer)
+    saver = checkpointer or InMemorySaver()
+    graph, adapter = build_agent_loop_graph(checkpointer=saver)
+    adapter.kernel = ctx
+    return graph, adapter, ctx, store
+
+
+def _runtime(model, projector, tools):
+    from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+
+    return LoopRuntimeContext(
+        model=model, executor=ToolExecutor(tools, default_timeout_seconds=10),
+        projector=projector, limits=for_testing(), is_cancelled=lambda: False,
+    )
+
+
+def _config(run_id="r1"):
+    return {"configurable": {"thread_id": f"ckpt:{run_id}"}}
+
+
+def _initial(user_input="帮我规划"):
+    return initial_agent_state(user_input=user_input, deadline_seconds=600)
+
+
+def _events(store, run_id="r1"):
+    return [e.type for e in store.list_events(run_id)]
+
+
+class TestTextOnlyRun:
+    def test_done_produces_content_and_terminal(self):
+        model = FakeModel([ModelResponse(content="已按西安安排", done=True, token_usage=4)])
+        graph, adapter, ctx, store = _make_kernel(model)
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert final["content_parts"] == ["已按西安安排"]
+        assert final["total_tokens"] == 4
+        assert final["model_steps"] == 1
+        assert final["terminal_payload"] == {}
+        assert final["model_history"] == [{"kind": "assistant", "content": "已按西安安排"}]
+        assert model.steps_taken == 1
+        # DONE 由门面在 COMPLETED 时投影（T2A-3 接线）；内核层以正文投影收尾
+        assert _events(store)[-1] is EventType.CONTENT_DELTA
+
+    def test_plain_reply_then_done_counts_two_steps(self):
+        model = FakeModel([
+            ModelResponse(content="我先看看条件", token_usage=2),
+            ModelResponse(content="完成", done=True, token_usage=3),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert final["model_steps"] == 2
+        assert final["total_tokens"] == 5
+        assert final["content_parts"] == ["我先看看条件", "完成"]
+        kinds = [entry["kind"] for entry in final["model_history"]]
+        assert kinds == ["assistant", "assistant"]
+
+
+class TestToolRound:
+    def test_tool_round_executes_and_settles(self):
+        executed = []
+
+        async def _weather(**kwargs):
+            executed.append(kwargs)
+            return {"city": "西安", "temp": 20}
+
+        model = FakeModel([
+            ModelResponse(content="", tool_calls=[tool_call("c1", "weather", city="西安")],
+                          token_usage=2),
+            ModelResponse(content="西安 20 度", done=True, token_usage=3),
+        ])
+        graph, adapter, ctx, store = _make_kernel(
+            model, tools=[make_tool("weather", _weather)])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert executed == [{"city": "西安"}]
+        assert final["tool_rounds"] == 1
+        assert final["model_steps"] == 2
+        assert final["total_tokens"] == 5
+        exchange = final["model_history"][0]
+        assert exchange["kind"] == "tool_exchange"
+        assert exchange["calls"][0]["tool_call_id"] == "c1"
+        assert exchange["results"][0]["ok"] is True
+        # 事件：TOOL_CALL/TOOL_RESULT 各一次 + 模型 usage + DONE
+        types = _events(store)
+        assert types.count(EventType.TOOL_CALL) == 1
+        assert types.count(EventType.TOOL_RESULT) == 1
+
+    def test_tool_failure_increments_streak_and_nudges_once(self):
+        async def _boom(**kwargs):
+            raise RuntimeError("服务不可用")
+
+        seen_notes = []
+
+        def _capture(req):
+            # 捕获每步请求里的连败提示（临时注：进 ModelRequest 不进 state）
+            seen_notes.append([
+                entry.get("content") for entry in (req.model_history or ())
+                if entry.get("kind") == "system_note" and "连续失败" in str(entry.get("content"))
+            ])
+
+        model = FakeModel([
+            ModelResponse(content="", tool_calls=[tool_call("c1", "boom")], token_usage=1),
+            ModelResponse(content="", tool_calls=[tool_call("c2", "boom")], token_usage=1),
+            ModelResponse(content="", tool_calls=[tool_call("c3", "boom")], token_usage=1),
+            ModelResponse(content="如实说明", done=True, token_usage=2),
+        ], on_step=_capture)
+        graph, adapter, ctx, store = _make_kernel(
+            model, tools=[make_tool("boom", _boom)])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert final["tool_failure_streaks"] == {"boom": 3}
+        # 第 1/2/3 步无提示（streak 未达 3）；第 4 步恰好一条；之后不再注入
+        assert seen_notes[0] == [] and seen_notes[1] == [] and seen_notes[2] == []
+        assert len(seen_notes[3]) == 1
+        assert final["tool_failure_nudged"] == ["boom"]
+
+
+class TestAskSuspendResume:
+    def test_suspend_resume_without_recalling_ask_step(self):
+        seen_inputs = []
+        model = FakeModel([
+            ModelResponse(content="想确认一下", request_interaction=True,
+                          interaction_prompt="玩几天？",
+                          interaction_options=["3", "5"], token_usage=3),
+            ModelResponse(content="按三天安排", done=True, token_usage=4),
+        ], on_step=lambda req: seen_inputs.append(req.user_input))
+        graph, adapter, ctx, store = _make_kernel(model)
+        first = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        # 挂起：interrupt 载荷是我们的事件字段；交互事件已投影一次
+        assert first.get("__interrupt__")
+        payload = first["__interrupt__"][0].value
+        assert payload["prompt"] == "玩几天？"
+        assert payload["options"] == ["3", "5"]
+        assert payload["interaction_id"]
+        assert _events(store).count(EventType.INTERACTION_REQUEST) == 1
+        assert model.steps_taken == 1
+
+        # resume：新 ctx 携带答案；提问步不重跑
+        ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                             resume_answer="3")
+        adapter.kernel = ctx2
+        second = asyncio.run(graph.ainvoke(Command(resume="3"), _config(), context=ctx2))
+        assert not second.get("__interrupt__")
+        assert second["content_parts"] == ["想确认一下", "按三天安排"]
+        assert model.steps_taken == 2
+        assert seen_inputs == ["帮我规划", "3"]
+        assert second["interaction_history"] == [{"prompt": "玩几天？", "answer": "3"}]
+        assert second["interaction"] is None
+        # 答案以 ToolMessage 回填（LC 配对）
+        tool_messages = [m for m in second["messages"] if getattr(m, "tool_call_id", None)]
+        assert any(m.content == "3" for m in tool_messages)
+        assert _events(store).count(EventType.INTERACTION_REQUEST) == 1
+
+    def test_resume_without_answer_fails_closed(self):
+        model = FakeModel([
+            ModelResponse(request_interaction=True, interaction_prompt="确认？"),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        # 门面缺答案（ctx.resume_answer=None）→ before_model fail-closed
+        ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx2
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            asyncio.run(graph.ainvoke(Command(resume="x"), _config(), context=ctx2))
+        assert exc_info.value.code is ErrorCode.CHECKPOINT_FAILURE
+
+    def test_migrated_site_resumes_via_plain_invoke(self):
+        """迁移现场：state 带交互载荷、无 live interrupt；普通 invoke +
+        ctx.resume_answer 走同一答案消费路径（不经过 Command(resume)）。"""
+        seen_inputs = []
+        model = FakeModel([
+            ModelResponse(content="按三天安排", done=True, token_usage=4),
+        ], on_step=lambda req: seen_inputs.append(req.user_input))
+        graph, adapter, ctx, store = _make_kernel(model)
+        seed = _initial()
+        seed["interaction"] = {
+            "interaction_id": "i-mig", "run_id": "r1", "thread_id": "t1",
+            "type": "clarification", "prompt": "玩几天？", "options": ["3", "5"],
+            "created_at": "2026-10-30T00:00:00+00:00", "expiry_at": None,
+            "multi_select": False, "allow_free_text": True, "field": "",
+        }
+        seed["suspended_at"] = "2026-10-30T00:00:00+00:00"
+        seed["pending_interaction_content"] = "想确认一下"
+        seed["interaction_count"] = 1
+        seed["deadline"] = "2026-10-30T00:10:00+00:00"
+        # 迁移器同款落位：aupdate_state 写入现场（不触发执行），再以
+        # ainvoke(None) 继续（无 live interrupt 的迁移现场恢复形态）。
+        # 注意：adapter.kernel 与 invoke 的 context 必须指向同一 ctx
+        # （门面单点保证；见 build_agent_loop_graph docstring）。
+        asyncio.run(graph.aupdate_state(_config(), seed))
+        ctx_mig = KernelContext(rt=ctx.rt, run_id="r1", thread_id="t1",
+                                resume_answer="3 天")
+        adapter.kernel = ctx_mig
+        final = asyncio.run(graph.ainvoke(None, _config(), context=ctx_mig))
+        assert final["content_parts"] == ["按三天安排"]
+        assert seen_inputs == ["3 天"]
+        assert final["interaction_history"] == [{"prompt": "玩几天？", "answer": "3 天"}]
+        assert final["interaction"] is None
+        assert final["suspended_at"] is None
+        # 墙钟顺延：deadline 在原值之后（挂起时长被扣除）
+        assert final["deadline"] > seed["deadline"]
+
+
+class TestFailClosed:
+    def test_ask_user_without_interaction_site_fails(self):
+        """P0 条件 4：占位工具 fail-closed——无交互现场的 ask_user 调用
+        报错而非静默完成。"""
+        class AskOnlyModel(FakeModel):
+            async def step(self, request):
+                # 绕过内核 ask 分支：直接给一条 ask_user tool_call
+                from Agent.runtime.model import ToolCallRequest as TCR
+
+                return ModelResponse(content="", tool_calls=[
+                    TCR(tool_call_id="ask-1", name="ask_user", arguments={})])
+
+        model = AskOnlyModel([])
+        graph, adapter, ctx, store = _make_kernel(model)
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert exc_info.value.code is ErrorCode.CHECKPOINT_FAILURE
+
+    def test_tool_call_without_batch_plan_fails(self):
+        """委托中间件的 fail-closed：无批计划的调用（重放错位/装配错误）
+        单元级驱动验证——绝不直接执行。"""
+        from types import SimpleNamespace
+
+        model = FakeModel([ModelResponse(content="ok", done=True)])
+        graph, adapter, ctx, store = _make_kernel(model)
+        delegate = ToolDelegateMiddleware()
+        request = SimpleNamespace(
+            tool_call={"name": "weather", "args": {}, "id": "c1"},
+            state={"messages": []},
+            runtime=SimpleNamespace(context=ctx),
+        )
+        async def _never(request):
+            raise AssertionError("handler 不应被调用")
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            asyncio.run(delegate.awrap_tool_call(request, _never))
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+
+    def test_adapter_without_kernel_request_fails(self):
+        model = FakeModel([ModelResponse(content="ok", done=True)])
+        graph, adapter, ctx, store = _make_kernel(model)
+        # 脱离 wrap_model_call 槽位直接调用适配器（kernel=None）→ fail-closed
+        adapter.kernel = None
+        import langchain_core.messages as lc_messages
+
+        with pytest.raises(HarnessRuntimeError):
+            asyncio.run(adapter._agenerate([lc_messages.HumanMessage(content="hi")]))
+
+
+class TestEventProjection:
+    def test_streamed_content_not_re_emitted(self):
+        """流式内容：sink 已发增量时 after_model 不重发整段。"""
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+
+        store = InMemoryRuntimeEventStore()
+        projector = RuntimeEventProjector(store)
+
+        class StreamingModel(FakeModel):
+            async def step(self, request):
+                response = await super().step(request)
+                if request.stream_sink is not None and response.content:
+                    request.stream_sink(response.content)
+                return ModelResponse(content=response.content, done=True,
+                                     token_usage=response.token_usage,
+                                     streamed=True)
+
+        rt = LoopRuntimeContext(
+            model=StreamingModel([ModelResponse(content="流式正文", done=True, token_usage=2)]),
+            executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=projector, limits=for_testing(), is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        deltas = [e for e in store.list_events("r1") if e.type is EventType.CONTENT_DELTA]
+        texts = "".join(str(e.payload.get("text") or "") for e in deltas)
+        assert texts == "流式正文"  # 只有流式增量，无整段重发
+        assert final["content_parts"] == ["流式正文"]

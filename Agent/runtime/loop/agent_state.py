@@ -105,6 +105,13 @@ class AgentLoopState(AgentState, total=False):
     # ── 迁移标记（仅迁移器写入；新执行现场不含） ────────────────────────
     migration_version: int
     migration_kind: str
+    # ── 新内核批级通道（旧图无对应；T2A 内核专用） ──────────────────────
+    # after_model（批规划）写入：call_id → 决策
+    # {"kind": "reject"|"activation"|"scheduled", ...}；工具节点消费，
+    # 下一模型步前的 before_model 结算后清空（在场即「未结算」的守卫）。
+    # 委托执行的结构化结果不另设通道：随 ToolMessage.artifact 走 messages
+    # 通道（add_messages 语义下无并发写冲突，且随 checkpoint 崩溃安全）。
+    batch_plan: dict[str, Any]
 
 
 _AGENT_STATE_OWN_KEYS = frozenset({
