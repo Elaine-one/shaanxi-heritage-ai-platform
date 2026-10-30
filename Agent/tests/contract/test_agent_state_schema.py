@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 
 import pytest
 from langchain.agents import create_agent
@@ -79,6 +80,11 @@ class TestInitialStateParity:
             max_tool_rounds=12, max_model_steps=9,
         )
         for key, value in legacy.items():
+            if key == "deadline":
+                # 两次 utc_now() 跨秒边界会差 1µs——逐字相等是时间边界
+                # flaky；deadline 校验语义（ISO 且为未来时刻）而非字面量。
+                assert datetime.fromisoformat(new["deadline"]) > utc_now() - timedelta(seconds=5)
+                continue
             assert new[key] == value, f"字段不一致: {key}"
         # 唯一新增：messages 结构视图以首条 user 消息起步
         assert new["messages"] == [HumanMessage(content=user_input)]

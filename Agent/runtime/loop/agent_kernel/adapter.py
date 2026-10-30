@@ -82,7 +82,18 @@ class RuntimeModelChatAdapter(BaseChatModel):
                 run_id=getattr(kernel, "run_id", None) if kernel else None,
             )
         request = kernel.current_model_request
-        response = await kernel.rt.model.step(request)
+        try:
+            response = await kernel.rt.model.step(request)
+        except asyncio.CancelledError:
+            # langchain agenerate 以 gather(return_exceptions=True) 收集结果，
+            # 裸 CancelledError 会变成"值"并在其回调路径上炸出
+            # AttributeError——取消必须转成类型化错误穿出（门面按
+            # RUN_CANCELLED 归一为 CANCELLED 终态，语义与 1.0 等价）。
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.RUN_CANCELLED,
+                message="Run 已被取消（cooperative）",
+                run_id=kernel.run_id,
+            ) from None
         # await 边界 a（旧图语义）：model.step 返回后立即重新检查取消——
         # 一旦取消标记已置位，任何完成态/交互投影都不得继续。
         self._check_cancelled()

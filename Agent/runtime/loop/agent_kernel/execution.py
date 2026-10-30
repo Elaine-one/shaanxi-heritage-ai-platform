@@ -15,6 +15,7 @@ journal-unknown 调用；新形态下 reconcile 发生在各调用执行入口�
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime
 from typing import Any, Mapping
@@ -34,6 +35,7 @@ from Agent.runtime.source_projection import (
 from Agent.runtime.tool_journal import call_fingerprint, journal_error
 from Agent.runtime.tools import ToolResult
 
+from Agent.runtime.execution_archive import ARCHIVE_VERSION, archive_error
 from ..graph_loop import (
     _deadline,
     _segment_budget,
@@ -46,10 +48,13 @@ from ..graph_loop import (
 __all__ = [
     "build_tool_execution_context",
     "execute_journaled_call",
+    "execute_scheduled_batch",
     "prior_round_usage",
     "reconcile_journal_unknown",
     "record_tool_result",
     "rendered_tool_content",
+    "resolve_archive",
+    "sync_execution_archive",
 ]
 
 
@@ -96,6 +101,45 @@ def _check_cancelled(ctx) -> None:
     if ctx.rt.is_cancelled():
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.RUN_CANCELLED, message="Run 已被取消", run_id=ctx.run_id)
+
+
+def resolve_archive(ctx, state: Mapping[str, Any]):
+    """按现场标记解析执行归档（旧 recorded_stage 的版本门 + 装配门）。"""
+    rt = ctx.rt
+    version = state.get("execution_archive_version")
+    if version is None:
+        return None
+    if type(version) is not int or version != ARCHIVE_VERSION:
+        raise archive_error("archive_invalid")
+    archive = rt.execution_archive
+    if archive is None:
+        raise archive_error("archive_unavailable")
+    return archive
+
+
+def sync_execution_archive(ctx, state: Mapping[str, Any], entries, *, deadline) -> int:
+    """归档同步（旧 ``sync_archive`` 的逐条对应：前缀冲突即 corruption、
+    提交后复查取消与时限；失败一律 archive_error，不静默降级）。
+
+    返回归档当前条数（供 ahead 检查）。"""
+    rt = ctx.rt
+    archive = resolve_archive(ctx, state)
+    if archive is None:
+        return 0
+    try:
+        head = archive.sync(run_id=ctx.run_id, thread_id=ctx.thread_id,
+            actor_user_id=rt.actor_user_id,
+            execution_token=(rt.execution_context or {}).get("_run_execution_token"),
+            entries=list(entries or []))
+        _check_cancelled(ctx)
+        if utc_now() > deadline:
+            raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED,
+                message="执行归档提交时已超过本轮时限，原记录及费用已保留")
+        return head.count
+    except HarnessRuntimeError:
+        raise
+    except Exception:
+        raise archive_error("archive_write_failed") from None
 
 
 def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: set) -> None:
@@ -232,8 +276,53 @@ async def reconcile_journal_unknown(
                      "auxiliary_steps": steps})
 
 
-async def prior_round_usage(ctx, *, round_index: int, prior_events: list) -> dict[str, tuple[int, int]]:
-    """已付费先于可见：上一现场同轮的辅助用量并账（与旧图一致）。"""
+async def execute_scheduled_batch(ctx, state, call_objs, *, round_index: int,
+                                  emitted: set, tool_execution_context: Mapping[str, Any],
+                                  prior_usage: Mapping[str, tuple[int, int]],
+                                  reuse_by_call: dict | None = None) -> dict:
+    """调度批**并行** journal 化执行（旧 tool_step 的逐条对应）。
+
+    - reconcile 整批的 journal-unknown 调用**先于**任何兄弟启动；
+    - 单个失败取消全部兄弟（不确定结果的调用不得假装未发生）；
+    - 事件投影在各 execute_journaled_call 内完成；prior 用量整轮一次性
+      入账（调用方保证只入一次）。
+
+    返回 ``{call_id: (ToolResult, reused: bool)}``。
+    """
+    rt = ctx.rt
+    if rt.tool_journal is not None:
+        for call in call_objs:
+            await reconcile_journal_unknown(ctx, call, state=dict(state),
+                round_index=round_index, tool_execution_context=tool_execution_context,
+                prior_usage=prior_usage)
+
+    async def _one(call: ToolCallRequest):
+        return await execute_journaled_call(ctx, call, state=dict(state),
+            round_index=round_index, emitted=emitted,
+            tool_execution_context=tool_execution_context,
+            reuse_box=None if reuse_by_call is None else
+            reuse_by_call.setdefault(call.tool_call_id, []))
+
+    children = [asyncio.create_task(_one(call)) for call in call_objs]
+    try:
+        results = await asyncio.gather(*children)
+    except BaseException:
+        for child in children:
+            child.cancel()
+        await asyncio.gather(*children, return_exceptions=True)
+        raise
+    return {call.tool_call_id: (result, bool(reuse_by_call.get(call.tool_call_id))
+                                if reuse_by_call is not None else False)
+            for call, result in zip(call_objs, results)}
+
+
+async def prior_round_usage(ctx, *, round_index: int, prior_events: list,
+                            charge: bool = True) -> dict[str, tuple[int, int]]:
+    """已付费先于可见：上一现场同轮的辅助用量并账（与旧图一致）。
+
+    ``charge=False`` 只计算不入账——恢复路径的委托按**调用**入账各自的
+    份额（整轮一次性入账会因逐调用重算而翻倍）。
+    """
     rt = ctx.rt
     prior_usage: dict[str, tuple[int, int]] = {}
     if rt.tool_journal is None or rt.auxiliary is None:
@@ -251,7 +340,8 @@ async def prior_round_usage(ctx, *, round_index: int, prior_events: list) -> dic
     for identity, values in receipts.items():
         saved = prior_usage.get(identity, (0, 0))
         prior_usage[identity] = (max(saved[0], values.total_tokens), max(saved[1], len(invocations[identity])))
-    rt.auxiliary.charge(sum(v[0] for v in prior_usage.values()), sum(v[1] for v in prior_usage.values()))
+    if charge:
+        rt.auxiliary.charge(sum(v[0] for v in prior_usage.values()), sum(v[1] for v in prior_usage.values()))
     return prior_usage
 
 

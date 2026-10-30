@@ -32,7 +32,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from Agent.core.contracts import (
     ErrorCode,
-    RunStatus,
+    InMemoryRuntimeEventStore,
     for_testing,
 )
 from Agent.runtime import (
@@ -108,15 +108,38 @@ def _scope(run_id: str, thread_id: str) -> dict:
                                 actor_user_id=None, journal=None))
 
 
-def _migrate(loop, *, run_id="r1", thread_id="t1", saver=None):
-    saver = saver or loop._checkpointer
-    legacy_graph = build_loop_graph(checkpointer=saver)
+def _make_legacy_site(model, *, run_id="r1", thread_id="t1",
+                      user_input="帮我规划", saver=None):
+    """直接驱动**旧图**生成旧格式现场（T2A 起门面已是新图，旧现场只能经
+    build_loop_graph 生成——与 P0-3 样本生成器同法）。"""
+    from Agent.runtime.loop.graph_loop import LoopRuntimeContext, initial_state
+
+    store = InMemoryRuntimeEventStore()
+    projector = RuntimeEventProjector(store)
+    rt = LoopRuntimeContext(model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+        projector=projector, limits=for_testing(), is_cancelled=lambda: False)
+    saver = saver or InMemorySaver()
+    legacy = build_loop_graph(checkpointer=saver)
+    initial = initial_state(user_input=user_input, deadline_seconds=600)
+    initial["execution_scope"] = _scope(run_id, thread_id)
+    config = _config(run_id)
+    config["configurable"] = {
+        **config["configurable"],
+        "heritage_runtime": rt,
+        "heritage_run_id": run_id,
+        "heritage_thread_id": thread_id,
+    }
+    final = asyncio.run(legacy.ainvoke(initial, config, durability="sync"))
+    return legacy, final, saver
+
+
+def _migrate_legacy(saver, *, run_id="r1", thread_id="t1", expected_scope=None):
     return asyncio.run(migrate_legacy_checkpoint(
-        legacy_graph=legacy_graph,
+        legacy_graph=build_loop_graph(checkpointer=saver),
         new_graph=_new_graph(saver),
         run_id=run_id,
         thread_id=thread_id,
-        expected_scope=_scope(run_id, thread_id),
+        expected_scope=expected_scope if expected_scope is not None else _scope(run_id, thread_id),
         config=_config(run_id),
     ))
 
@@ -130,12 +153,10 @@ class TestWaitingMigration:
                           interaction_allow_free_text=True,
                           token_usage=3),
         ])
-        loop = _make_loop(model)
-        result = asyncio.run(loop.run(
-            run_id="r1", thread_id="t1", user_input="帮我规划"))
-        assert result.status is RunStatus.WAITING_FOR_USER
+        _legacy, final, saver = _make_legacy_site(model)
+        assert final.get("__interrupt__")
 
-        outcome = _migrate(loop)
+        outcome = _migrate_legacy(saver)
         assert isinstance(outcome, MigrationOutcome)
         assert outcome.waiting is True
         assert outcome.kind == "waiting"
@@ -143,7 +164,7 @@ class TestWaitingMigration:
         assert outcome.interaction["options"] == ["3", "5"]
         assert outcome.interaction["interaction_id"]
 
-        snap = asyncio.run(_new_graph(loop._checkpointer).aget_state(_config("r1")))
+        snap = asyncio.run(_new_graph(saver).aget_state(_config("r1")))
         values = snap.values
         # 执行键 1:1 保留（挂起前恰好一个模型步）
         assert values["model_steps"] == 1
@@ -168,14 +189,14 @@ class TestWaitingMigration:
             ModelResponse(request_interaction=True,
                           interaction_prompt="确认？", token_usage=2),
         ])
-        loop = _make_loop(model)
-        asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="hi"))
-        _migrate(loop)
+        _legacy, final, saver = _make_legacy_site(model)
+        assert final.get("__interrupt__")
+        _migrate_legacy(saver)
 
-        snap = asyncio.run(_new_graph(loop._checkpointer).aget_state(_config("r1")))
-        # 迁移后现场在新图的待执行位姿是 model 节点（答案消费在生产门面的
-        # 模型前钩子里完成，T2A-2/3 接线）；关键是没有残留 interrupt 任务
-        # ——旧 interrupt 不跨图存活（单向性）。
+        snap = asyncio.run(_new_graph(saver).aget_state(_config("r1")))
+        # 迁移后现场在新图的循环入口待执行（裸 create_agent 无中间件 →
+        # 循环入口就是 model；生产内核则为 agent_steps.before_model）；
+        # 核心语义：没有残留 interrupt 任务——旧 interrupt 不跨图存活。
         assert snap.next == ("model",)
         assert not any(getattr(t, "interrupts", None) for t in (snap.tasks or ()))
 
@@ -184,11 +205,9 @@ class TestWaitingMigration:
             ModelResponse(request_interaction=True,
                           interaction_prompt="确认？", token_usage=2),
         ])
-        loop = _make_loop(model)
-        asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="hi"))
-
-        first = _migrate(loop)
-        second = _migrate(loop)
+        _legacy, final, saver = _make_legacy_site(model)
+        first = _migrate_legacy(saver)
+        second = _migrate_legacy(saver)
         assert second.waiting is True
         assert second.kind == "waiting"
         assert second.interaction == first.interaction
@@ -198,15 +217,13 @@ class TestWaitingMigration:
 class TestSettledAndMidRunMigration:
     def test_completed_site_migrates_as_settled(self):
         model = FakeModel([ModelResponse(content="完成", done=True, token_usage=5)])
-        loop = _make_loop(model)
-        result = asyncio.run(loop.run(
-            run_id="r1", thread_id="t1", user_input="hi"))
-        assert result.status is RunStatus.COMPLETED
+        _legacy, final, saver = _make_legacy_site(model)
+        assert not final.get("__interrupt__")
 
-        outcome = _migrate(loop)
+        outcome = _migrate_legacy(saver)
         assert outcome.waiting is False
         assert outcome.kind == "settled"
-        snap = asyncio.run(_new_graph(loop._checkpointer).aget_state(_config("r1")))
+        snap = asyncio.run(_new_graph(saver).aget_state(_config("r1")))
         values = snap.values
         assert values["content_parts"] == ["完成"]
         assert values["model_steps"] == 1
@@ -221,11 +238,8 @@ class TestSettledAndMidRunMigration:
     def test_mid_run_site_detected_with_legacy_next_node(self):
         """节点间中断现场（aupdate_state 构造，与既有耦合测试同手法）。"""
         model = FakeModel([ModelResponse(content="完成", done=True)])
-        loop = _make_loop(model)
-        asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="hi"))
-
-        legacy_graph = build_loop_graph(checkpointer=loop._checkpointer)
-        asyncio.run(legacy_graph.aupdate_state(
+        _legacy, final, saver = _make_legacy_site(model)
+        asyncio.run(_legacy.aupdate_state(
             _config("r1"),
             {"pending_calls": [{"tool_call_id": "c1", "name": "weather",
                                 "arguments": {"city": "西安"}}],
@@ -233,12 +247,15 @@ class TestSettledAndMidRunMigration:
              "execution_scope": _scope("r1", "t1")},
             as_node="tool_step",
         ))
-        outcome = _migrate(loop)
+        outcome = _migrate_legacy(saver)
         assert outcome.waiting is False
         assert outcome.kind == "mid_run"
         assert outcome.legacy_next_node == "context_step"
-        snap = asyncio.run(_new_graph(loop._checkpointer).aget_state(_config("r1")))
-        assert snap.values["pending_calls"][0]["tool_call_id"] == "c1"
+        snap = asyncio.run(_new_graph(saver).aget_state(_config("r1")))
+        # 旧 pending_calls 映射为新内核批计划（工具轮恢复点，见迁移器）
+        plan = snap.values["batch_plan"]
+        assert plan["c1"]["kind"] == "scheduled"
+        assert plan["c1"]["call"]["name"] == "weather"
         assert snap.values["tool_rounds"] == 1
 
 

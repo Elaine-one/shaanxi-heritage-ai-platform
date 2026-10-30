@@ -32,19 +32,40 @@ def kernel(journal, *, actor="owner"):
 
 
 async def seed_round(loop, journal, *, scope_change=None, expired=False, route="tools", pending_calls=()):
+    """播种一个工具轮恢复位点（T2A 新图形态）。
+
+    新协议位点 = 最后一条 AI 消息带 tool_calls + batch_plan 在 state；
+    ``aupdate_state(as_node="agent_steps.after_model")`` 让 next 经 after_model
+    钩子的路由落在 ``("tools",)``（执行待发生）。``route != "tools"`` 播种
+    非工具位点（等价旧 route="again" 的 wrong-phase 反例）。
+    """
     from datetime import timedelta
     from Agent.core.contracts import utc_now
     from Agent.runtime.checkpoint import checkpoint_thread_id
-    from Agent.runtime.loop.graph_loop import initial_state
-    state = initial_state(user_input="原始指令", deadline_seconds=300)
+    from Agent.runtime.loop.agent_state import initial_agent_state
+    from langchain_core.messages import AIMessage
+
+    state = initial_agent_state(user_input="原始指令", deadline_seconds=300)
     scope = dict(run_id="run", thread_id="thread", actor_user_id="owner", journal=journal.namespace)
     if scope_change:
         scope[scope_change] = "forged"
-    state.update(execution_scope=scope, route=route, model_steps=1, total_tokens=3, pending_calls=list(pending_calls))
+    state.update(execution_scope=scope, model_steps=1, total_tokens=3)
     if expired:
         state["deadline"] = (utc_now()-timedelta(seconds=1)).isoformat()
-    await loop._graph.aupdate_state({"configurable": {"thread_id": checkpoint_thread_id("run")}},
-                                  state, as_node="model_step")
+    calls = [dict(c) for c in pending_calls]
+    if route == "tools":
+        if not calls:
+            calls = [{"tool_call_id": "seed-1", "name": "noop", "arguments": {}}]
+        state["messages"] = [AIMessage(content="", tool_calls=[
+            {"name": str(c["name"]), "args": dict(c.get("arguments") or {}),
+             "id": str(c["tool_call_id"])} for c in calls])]
+        state["batch_plan"] = {
+            str(c["tool_call_id"]): {"kind": "scheduled",
+                "call": {"tool_call_id": str(c["tool_call_id"]), "name": str(c["name"]),
+                         "arguments": dict(c.get("arguments") or {})}}
+            for c in calls}
+    config = {"configurable": {"thread_id": checkpoint_thread_id("run")}}
+    await loop._graph.aupdate_state(config, state, as_node="agent_steps.after_model")
 
 
 @pytest.mark.parametrize("change", ["run_id", "thread_id", "actor_user_id", "journal", "expired", "phase"])

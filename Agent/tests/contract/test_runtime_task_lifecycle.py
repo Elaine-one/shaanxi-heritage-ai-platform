@@ -228,13 +228,10 @@ class TestTaskCancellationRace:
         handle = await harness.start_run(StartRunCommand(
             thread_id=tid, user_input="x", actor_user_id="u1",
         ))
-        # 等待 run 完成
-        for _ in range(50):
-            if (await harness.get_run(handle.run_id)).status in (
-                RunStatus.COMPLETED, RunStatus.FAILED,
-            ):
-                break
-            await asyncio.sleep(0.01)
+        # 直接等待执行 task 收敛（睡眠轮询在 pytest-asyncio/Windows 定时器
+        # 粒度下与任务调度相互饥饿，且本断言只关心终态后的幂等语义）。
+        task = harness._runs[handle.run_id].task
+        await asyncio.wait_for(task, timeout=10)
         snap = await harness.cancel_run(handle.run_id, "u1")
         assert snap.status is RunStatus.COMPLETED
 
@@ -393,14 +390,12 @@ class TestRecoveryCorruptionPropagation:
         ])
         harness, trepo, _ = _build_harness(model)
         tid = _seed_thread(trepo)
-        await harness.start_run(StartRunCommand(
+        handle = await harness.start_run(StartRunCommand(
             thread_id=tid, user_input="x", actor_user_id="u1",
         ))
-        for _ in range(50):
-            snap = await harness.recover_thread(tid, "u1")
-            if snap.recovery_state is not None:
-                break
-            await asyncio.sleep(0.01)
+        # 终态后 recovery_state 才保存；直接等执行 task 收敛（确定性）。
+        await asyncio.wait_for(harness._runs[handle.run_id].task, timeout=10)
+        snap = await harness.recover_thread(tid, "u1")
         assert snap.thread_id == tid
         assert snap.status is ThreadStatus.ACTIVE
         assert snap.recovery_state is not None
@@ -506,12 +501,10 @@ class TestCancelPriorityAfterNormalModelDone:
         ))
         run_ref["record"] = harness._runs[handle.run_id]  # 工具执行前绑定 RunRecord
 
-        # 等 run 结束（工具返回后取消标志已置 → 应 CANCELLED）
-        for _ in range(50):
-            snap = await harness.get_run(handle.run_id)
-            if snap.status in (RunStatus.COMPLETED, RunStatus.CANCELLED, RunStatus.FAILED):
-                break
-            await asyncio.sleep(0.01)
+        # 等 run 结束：直接等执行 task 收敛（确定性；睡眠轮询与任务调度
+        # 在 pytest-asyncio/Windows 定时器粒度下相互饥饿）。
+        await asyncio.wait_for(harness._runs[handle.run_id].task, timeout=10)
+        snap = await harness.get_run(handle.run_id)
         assert snap.status is RunStatus.CANCELLED, f"工具返回后取消应落 CANCELLED，实际 {snap.status}"
 
 

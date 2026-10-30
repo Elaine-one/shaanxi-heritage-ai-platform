@@ -181,6 +181,26 @@ def transform_legacy_values(
     values["messages"] = project_messages_from_history(history)
     values["migration_version"] = MIGRATION_VERSION
     values["migration_kind"] = "waiting" if waiting else "carried"
+    # 旧 mid-run 现场（模型已发出调用、工具轮未完成）：pending_calls 映射为
+    # 新内核的 batch_plan（全部 scheduled）——旧图的 `snapshot.next ==
+    # ("tool_step",)` 恢复位点在新图上不可见（旧 pending task 不跨图存活），
+    # 新恢复协议以「batch_plan 在场」为工具轮恢复点（迁移后 next 指向
+    # before_model，委托中间件按计划消费，call 级回执保证恰好一次）。
+    pending_calls = old_values.get("pending_calls")
+    if (not waiting and isinstance(pending_calls, list) and pending_calls
+            and all(isinstance(call, Mapping) for call in pending_calls)):
+        values["batch_plan"] = {
+            str(call.get("tool_call_id")): {
+                "kind": "scheduled",
+                "call": {
+                    "tool_call_id": str(call.get("tool_call_id")),
+                    "name": str(call.get("name")),
+                    "arguments": dict(call.get("arguments") or {}),
+                },
+            }
+            for call in pending_calls
+            if call.get("tool_call_id") and call.get("name")
+        }
     return values
 
 

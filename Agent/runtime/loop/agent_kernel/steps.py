@@ -30,6 +30,7 @@ nudge 标记由模型节点 Command 原子落账（强于旧图）；③ ``route
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 from typing import Any, Mapping
 
@@ -79,9 +80,11 @@ from .context import KernelContext
 from .execution import (
     build_tool_execution_context,
     execute_journaled_call,
+    execute_scheduled_batch,
     prior_round_usage,
     reconcile_journal_unknown,
     record_tool_result,
+    sync_execution_archive,
 )
 
 __all__ = ["AgentStepsMiddleware"]
@@ -147,6 +150,8 @@ class AgentStepsMiddleware(AgentMiddleware):
             call = _tool_call_from_dict(entry["call"])
             kind = entry.get("kind")
             if kind == "scheduled":
+                # 恢复/迁移位点：委托中间件顺序执行，结果随 ToolMessage
+                # artifact 回填（崩溃安全；批规划器执行的条目直接带 result）。
                 artifact = artifacts.get(call_id)
                 if not isinstance(artifact, Mapping) or not isinstance(
                         artifact.get("result"), Mapping):
@@ -158,7 +163,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 if artifact.get("reused"):
                     reused_calls.append(call_id)
             else:
-                rejected_ids.add(call_id)
+                if kind == "reject":
+                    rejected_ids.add(call_id)
                 result = _tool_result_from_dict(entry["result"])
             calls.append(call)
             results.append(result)
@@ -374,6 +380,14 @@ class AgentStepsMiddleware(AgentMiddleware):
         _check_limits(rt, run_id=ctx.run_id, model_steps=model_steps,
                       model_step_limit=model_step_limit, deadline=deadline,
                       total_tokens=int(state.get("total_tokens", 0)))
+        # 归档前置同步 + ahead 检查（旧 recorded_stage 对 durable 阶段的
+        # 语义：归档领先于状态即 corruption，先于模型调用拦截）。
+        archived = sync_execution_archive(ctx, state,
+                                          state.get("model_history") or [], deadline=deadline)
+        if archived > len(state.get("model_history") or []):
+            from Agent.runtime.execution_archive import archive_error
+
+            raise archive_error("archive_ahead")
         # 分段预算分级处置（旧 model_step 793-835）：>100% 在调模型之前
         # 体面落地；任务进行收尾预留提示；非任务 80% 提示收尾。
         total_tokens = int(state.get("total_tokens", 0))
@@ -508,6 +522,21 @@ class AgentStepsMiddleware(AgentMiddleware):
     # ──────────────────────────────────────────────────────────────────
 
     async def aafter_model(self, state, runtime):
+        """模型后投影/分支 + 归档尾同步。
+
+        尾同步对齐旧图每个 durable 阶段各同步一次的节奏（本步写入的
+        model_history 落归档；ask/tools 早退分支同步既有历史——幂等）。
+        """
+        updates = await self._after_model(state, runtime) or {}
+        ctx: KernelContext = runtime.context
+        history = updates.get("model_history")
+        if history is None:
+            history = state.get("model_history") or []
+        if history:
+            sync_execution_archive(ctx, state, history, deadline=_deadline(state))
+        return updates or None
+
+    async def _after_model(self, state, runtime):
         ctx: KernelContext = runtime.context
         rt = ctx.rt
         messages = state.get("messages") or []
@@ -518,19 +547,10 @@ class AgentStepsMiddleware(AgentMiddleware):
         meta = dict(last.response_metadata or {})
         task = _lookup_task(ctx)
         updates: dict[str, Any] = {}
-        model_steps = int(state.get("model_steps", 0)) + 1
-        total_tokens = int(state.get("total_tokens", 0)) + int(view["token_usage"])
-        if rt.auxiliary is not None:
-            aux_tokens, aux_steps = rt.auxiliary.drain()
-            total_tokens += aux_tokens
-            model_steps += aux_steps
-        if rt.pending_model_usage is not None:
-            rt.pending_model_usage.tokens = int(view["token_usage"])
-            rt.pending_model_usage.model_steps = 1
-        updates["model_steps"] = model_steps
-        updates["total_tokens"] = total_tokens
 
         # 短路终局（任务阻断 / 预算耗尽）：语义来自模型节点的 AIMessage。
+        # **不计数**——模型步没有被消费（与旧图两分支一致：计数在预算
+        # 检查与模型调用之后才递增）。
         if meta.get("heritage_note") is not None:
             _check_cancelled(ctx)
             note = str(meta.get("heritage_note") or "")
@@ -547,6 +567,19 @@ class AgentStepsMiddleware(AgentMiddleware):
                     execution_token=(rt.execution_context or {}).get("_run_execution_token"),
                     status="incomplete", error_code="RUN_LIMIT_EXCEEDED")
             return updates
+
+        # 正常模型步计数（await 边界 a 之后；短路分支不计数）。
+        model_steps = int(state.get("model_steps", 0)) + 1
+        total_tokens = int(state.get("total_tokens", 0)) + int(view["token_usage"])
+        if rt.auxiliary is not None:
+            aux_tokens, aux_steps = rt.auxiliary.drain()
+            total_tokens += aux_tokens
+            model_steps += aux_steps
+        if rt.pending_model_usage is not None:
+            rt.pending_model_usage.tokens = int(view["token_usage"])
+            rt.pending_model_usage.model_steps = 1
+        updates["model_steps"] = model_steps
+        updates["total_tokens"] = total_tokens
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。
@@ -797,6 +830,22 @@ class AgentStepsMiddleware(AgentMiddleware):
                 plan[call.tool_call_id] = {
                     "kind": "activation", "call": _tool_call_to_dict(call),
                     "result": _tool_result_to_dict(result)}
+        # 调度批**并行** journal 化执行（共享助手：reconcile 整批先于兄弟
+        # 启动；单个失败取消全部兄弟）。
+        scheduled = [call for call in call_objs
+                     if plan[call.tool_call_id]["kind"] == "scheduled"]
+        if scheduled:
+            reuse_by_call: dict = {}
+            batch_results = await execute_scheduled_batch(
+                ctx, state, scheduled, round_index=round_index, emitted=emitted,
+                tool_execution_context=tool_execution_context,
+                prior_usage=prior_usage, reuse_by_call=reuse_by_call)
+            for call in scheduled:
+                result, reused = batch_results[call.tool_call_id]
+                plan[call.tool_call_id] = {
+                    "kind": "executed", "call": _tool_call_to_dict(call),
+                    "result": _tool_result_to_dict(result),
+                    **({"reused": True} if reused else {})}
         # 被拒调用的事件投影（执行类事件已在 execute_journaled_call 内）。
         for call in call_objs:
             entry = plan[call.tool_call_id]

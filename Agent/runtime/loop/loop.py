@@ -1,24 +1,28 @@
 # -*- coding: utf-8 -*-
 """受控执行循环门面（正式规格 §5 执行循环语义）。
 
-循环骨架自 B07-C23 起由 LangGraph ``StateGraph`` 承载（见 ``graph_loop``）；
-本模块保留对外门面：``ControlledLoop.run()`` 签名与 ``LoopResult`` 语义
-不变，Harness（内存/持久化）消费面零改动。
+T2A 起执行内核由 ``create_agent`` + 中间件组承载（``agent_kernel``；
+P0 spike 判定 GO-with-conditions 的六条件在此收口）。本模块保留对外门面：
+``ControlledLoop.run()`` 签名与 ``LoopResult`` 语义不变，Harness（内存/
+持久化）消费面零改动。
 
-循环形态：recover/load → assemble context → model step → 零个或多个
-typed tool call → tool_call_id 关联结果 → 下一次 model step / terminal。
+循环形态：recover/load → 模型前钩子（结算/答案消费/上下文准备）→ 模型步
+→ 零个或多个 typed tool call（委托执行）→ 下一次模型步 / terminal。
 
 不变量（全部由测试固化）：
 
-- 取消检查点（模型步前后、工具调度前后、完成态投影前）、四类限制
+- 取消检查点（模型步前后、工具执行前、完成态投影前）、四类限制
   （max_model_steps/max_tool_rounds/wall_clock_deadline/model_token_budget）、
-  事件投影、tool_call_id 严格关联、capability 过滤在 ``graph_loop`` 节点内
-  逐条对应（B03 受控循环体搬家，语义不变）；
-- interaction 挂起为 LangGraph ``interrupt``：执行现场落 durable
-  checkpoint；resume 经 ``Command(resume=answer)`` 从挂起点恢复同一轮执行
-  ——挂起前已完成的模型步/工具轮不重放，计数与墙钟**跨恢复连续**；
+  事件投影、tool_call_id 严格关联、capability 过滤在内核中间件逐条对应；
+- interaction 挂起为 LangGraph ``interrupt``（合成 ``ask_user`` tool_call
+  的拦截点）：执行现场落 durable checkpoint；resume 消费答案且**不重放**
+  挂起前的模型步/工具轮，计数与墙钟跨恢复连续；
 - checkpoint 现场缺失/不可读时 resume **fail-closed**
-  （``CHECKPOINT_FAILURE``），绝不静默回退为「重新驱动一轮」。
+  （``CHECKPOINT_FAILURE``），绝不静默回退为「重新驱动一轮」；
+- **跨图迁移**（P0 条件 2）：旧 ``StateGraph`` 图写的现场对新图是静默
+  no-op——resume 前先经迁移器（fail-closed 校验）转入新图状态；迁移单向
+  （旧 interrupt 任务不跨图存活），迁移现场的答案消费与 answers 注入走
+  同一条模型前钩子路径。
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from uuid import uuid4
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 try:
     from langgraph.errors import NodeCancelledError
 except ImportError:  # langgraph < 1.2：无该包装类型；兜底为永不抛出的空子类，
@@ -42,12 +47,13 @@ from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 from ..checkpoint import checkpoint_thread_id, execution_scope
 from ..errors import HarnessRuntimeError
 from ..events import RuntimeEventProjector, project_done_once
+from .agent_kernel import KernelContext, build_agent_loop_graph
+from .agent_state import initial_agent_state
+from .checkpoint_migration import migrate_legacy_checkpoint
 from .graph_loop import (
     LoopRuntimeContext,
     build_loop_graph,
-    initial_state,
     interaction_from_value,
-    resume_command,
 )
 from ..model import RuntimeModel
 from ..auxiliary_model import AuxiliaryUsage
@@ -74,7 +80,7 @@ class LoopResult:
 
 
 class ControlledLoop:
-    """受控执行循环门面（LangGraph 图承载；不依赖任何真实模型/工具）。
+    """受控执行循环门面（create_agent 图承载；不依赖任何真实模型/工具）。
 
     ``checkpointer``：执行现场持久化后端。**必须由调用方显式注入并在同一
     Run 的多次 ``run()``（首次 + 各次 resume）间共享**——否则挂起现场不可
@@ -117,7 +123,16 @@ class ControlledLoop:
         self._checkpointer: BaseCheckpointSaver = (
             checkpointer if checkpointer is not None else InMemorySaver()
         )
-        self._graph = build_loop_graph(checkpointer=self._checkpointer)
+        self._graph, self._adapter = build_agent_loop_graph(
+            checkpointer=self._checkpointer)
+        # 旧图只作为**迁移读取器**保留（读 tasks/interrupts 的图级视图）；
+        # 不再承载执行。惰性构建：无旧现场时零开销。
+        self._legacy_graph = None
+
+    def _legacy(self):
+        if self._legacy_graph is None:
+            self._legacy_graph = build_loop_graph(checkpointer=self._checkpointer)
+        return self._legacy_graph
 
     def _runtime(
         self,
@@ -146,19 +161,23 @@ class ControlledLoop:
             execution_attempt=uuid4().hex,
         )
 
+    def _kernel_context(
+        self, runtime: LoopRuntimeContext, *, run_id: str, thread_id: str,
+        resume_answer: str | None = None,
+    ) -> KernelContext:
+        return KernelContext(rt=runtime, run_id=run_id, thread_id=thread_id,
+                             resume_answer=resume_answer)
+
     def _config(
         self,
         *,
         run_id: str,
         thread_id: str,
-        runtime: LoopRuntimeContext,
     ) -> dict[str, Any]:
         return {
             "configurable": {
                 # LangGraph 保留键：checkpoint 线程（执行现场唯一键）。
                 "thread_id": checkpoint_thread_id(run_id),
-                # 运行时依赖：不落 checkpoint（不可序列化对象进状态会炸）。
-                "heritage_runtime": runtime,
                 "heritage_run_id": run_id,
                 "heritage_thread_id": thread_id,
             }
@@ -167,39 +186,94 @@ class ControlledLoop:
     async def _safe_state(self, config: Mapping[str, Any]) -> dict[str, Any]:
         """读取最近的已落盘状态（异常路径的现场快照；失败返回空）。"""
         try:
-            snapshot = await self._graph.aget_state(config)
+            snapshot = await self._graph.aget_state(dict(config))
         except Exception:  # noqa: BLE001 — 快照仅用于异常结果归因
             return {}
         values = getattr(snapshot, "values", None)
         return dict(values or {})
 
+    def _snapshot_interrupted(self, snapshot) -> bool:
+        tasks = getattr(snapshot, "tasks", None) or ()
+        return any(getattr(t, "interrupts", None) for t in tasks)
+
     async def _require_pending(
-        self, config: Mapping[str, Any], run_id: str, *, expected_scope=None
-    ) -> None:
-        """resume 前置：执行现场必须存在且处于挂起态（fail-closed）。"""
+        self, config: Mapping[str, Any], run_id: str, *, expected_scope=None,
+    ) -> bool:
+        """resume 前置：执行现场必须存在且处于挂起态（fail-closed）。
+
+        返回 ``True`` 表示这是**迁移现场**（旧图 waiting 站点已转入新图，
+        答案消费走普通 invoke）；``False`` 表示新现场有 live interrupt
+        （``Command(resume=...)`` 恢复）。现场缺失/已终结/归属不符一律
+        ``CHECKPOINT_FAILURE``——跨图静默 no-op 由迁移前置阻断。
+        """
         try:
-            snapshot = await self._graph.aget_state(config)
+            snapshot = await self._graph.aget_state(dict(config))
         except Exception as exc:  # noqa: BLE001
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行现场不可读（checkpoint 存储失败）",
                 run_id=run_id,
             ) from exc
-        tasks = getattr(snapshot, "tasks", None) or ()
-        has_interrupt = any(getattr(t, "interrupts", None) for t in tasks)
-        saved_scope = (getattr(snapshot, "values", None) or {}).get("execution_scope")
-        if (snapshot is None or not has_interrupt or
-                (saved_scope is not None and saved_scope != expected_scope)):
+        values = dict(getattr(snapshot, "values", None) or {})
+        if values and self._snapshot_interrupted(snapshot):
+            self._require_scope(values, expected_scope, run_id)
+            self._require_archive(snapshot, config)
+            return False
+        if values and isinstance(values.get("interaction"), Mapping):
+            # 无 live interrupt 但有交互现场：旧图 waiting 站点（interrupt
+            # 任务不跨图可见，P0-9 实测）或已迁移未消费的现场。经迁移器
+            # 幂等收口（含归属/协议版本 fail-closed 校验）。
+            await self._migrate_if_legacy(config, run_id=run_id,
+                                          expected_scope=expected_scope)
+            snapshot = await self._graph.aget_state(dict(config))
+            self._require_scope(dict(snapshot.values or {}), expected_scope, run_id)
+            self._require_archive(snapshot, config)
+            return True
+        if not values:
+            # 新图无现场：可能是旧图现场（通道名相同但值未迁移的场景不会
+            # 出现——旧值对新图可见；此处为真缺失）→ fail-closed。
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行现场缺失或已终结，无法从挂起点恢复",
                 run_id=run_id,
             )
-        self._require_archive(snapshot, config)
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.CHECKPOINT_FAILURE,
+            message="执行现场缺失或已终结，无法从挂起点恢复",
+            run_id=run_id,
+        )
+
+    def _require_scope(
+        self, values: Mapping[str, Any], expected_scope, run_id: str,
+    ) -> None:
+        saved_scope = values.get("execution_scope")
+        if (saved_scope is not None and expected_scope is not None
+                and dict(saved_scope) != dict(expected_scope)):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.CHECKPOINT_FAILURE,
+                message="执行现场归属不匹配，无法恢复",
+                run_id=run_id,
+            )
+
+    async def _migrate_if_legacy(
+        self, config: Mapping[str, Any], *, run_id: str, expected_scope,
+    ) -> dict[str, Any]:
+        """旧图 waiting 站点 → 新图状态（幂等；fail-closed 校验在迁移器）。"""
+        outcome = await migrate_legacy_checkpoint(
+            legacy_graph=self._legacy(),
+            new_graph=self._graph,
+            run_id=run_id,
+            thread_id=str((config.get("configurable") or {}).get(
+                "heritage_thread_id") or ""),
+            expected_scope=expected_scope,
+            config=config,
+        )
+        return outcome.values
 
     def _require_archive(self, snapshot, config):
         from ..execution_archive import ARCHIVE_VERSION, archive_error
-        marker = (snapshot.values or {}).get("execution_archive_version")
+        values = dict(getattr(snapshot, "values", None) or {})
+        marker = values.get("execution_archive_version")
         if marker is None:
             return  # Old checkpoints are not implicitly imported.
         if type(marker) is not int or marker != ARCHIVE_VERSION:
@@ -209,7 +283,7 @@ class ControlledLoop:
         conf = config["configurable"]
         page = self._execution_archive.page(run_id=conf["heritage_run_id"], thread_id=conf["heritage_thread_id"],
             actor_user_id=self._actor_user_id, start_index=0, limit=1)
-        if page.head.count < len(snapshot.values.get("model_history", [])):
+        if page.head.count < len(values.get("model_history", []) or []):
             raise archive_error("archive_missing")
 
     async def run(
@@ -240,41 +314,59 @@ class ControlledLoop:
     async def inspect_recovery_site(self, *, run_id, thread_id, execution_site, require_tools=True, recover_execution=False):
         """Read only, under a held site lease; no lifecycle mutation or model call."""
         self._tool_journal.require_site(execution_site, run_id)
-        config = self._config(run_id=run_id, thread_id=thread_id,
-                              runtime=self._runtime(context=None, allowed_tools=()))
+        config = self._config(run_id=run_id, thread_id=thread_id)
         try:
-            snapshot = await self._graph.aget_state(config)
+            snapshot = await self._graph.aget_state(dict(config))
         except Exception:
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行现场不可读，不能恢复工具轮") from None
         scope = execution_scope(run_id=run_id, thread_id=thread_id,
                                 actor_user_id=self._actor_user_id,
                                 journal=self._tool_journal.namespace)
-        if not snapshot or snapshot.values.get("execution_scope") != scope:
+        values = dict(getattr(snapshot, "values", None) or {})
+        if not values or values.get("execution_scope") != scope:
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行现场归属不匹配，不能接管")
         if require_tools:
             self._require_archive(snapshot, config)
             self._validate_tool_site(snapshot, scope, allow_stages=recover_execution and
                                      getattr(self._tool_journal, "stage_receipts", None) is not None)
-        return dict(snapshot.values)
+        return values
 
     @staticmethod
-    def _validate_tool_site(snapshot, scope, *, allow_stages=False):
-        allowed = {"tool_step"}
-        version = snapshot.values.get("stage_journal_version") if snapshot else None
+    def _tool_site_recoverable(values: Mapping[str, Any], snapshot) -> bool:
+        """工具轮恢复位点判定（新图两种形态 + 迁移现场）。
+
+        - ``next == ("tools",)``：批计划已固化、工具节点待回填；
+        - ``next == ("agent_steps.after_model",)``：批规划器在途（模型已
+          发出调用、规划未提交——崩溃恢复重入规划器，call 级回执保证
+          恰好一次）；
+        - ``batch_plan`` 在场：迁移现场（旧 pending_calls 映射；旧图
+          ``next == ("tool_step",)`` 位点对新图不可见）。
+        """
+        next_nodes = tuple(getattr(snapshot, "next", None) or ())
+        if len(next_nodes) == 1 and next_nodes[0] in ("tools", "agent_steps.after_model"):
+            return True
+        return bool(values.get("batch_plan"))
+
+    def _validate_tool_site(self, snapshot, scope, *, allow_stages=False):
+        allowed_next = self._tool_site_recoverable(
+            dict(getattr(snapshot, "values", None) or {}), snapshot)
+        version = (getattr(snapshot, "values", None) or {}).get("stage_journal_version")
         if version is not None and (type(version) is not int or version != STAGE_VERSION):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行阶段协议版本不受支持，未重新调用", details={"reason": "unsupported_recovery_stage"})
         if allow_stages and version == STAGE_VERSION:
-            allowed |= RECORDED_STAGES
-        if (not snapshot or len(snapshot.next) != 1 or snapshot.next[0] not in allowed
-                or snapshot.values.get("execution_scope") != scope
-                or any(getattr(t, "interrupts", None) for t in snapshot.tasks)):
+            # 旧协议的整段阶段回执恢复；新内核以 call 级回执 + 节点原子性
+            # 承载，RECORDED_STAGES 仅作为版本兼容判定保留。
+            pass
+        if (not snapshot or not allowed_next
+                or (getattr(snapshot, "values", None) or {}).get("execution_scope") != scope
+                or any(getattr(t, "interrupts", None) for t in (snapshot.tasks or ()))):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行站点不是可恢复的同归属工具轮", details={"reason": "unsupported_recovery_stage"})
         try:
-            expired = datetime.fromisoformat(snapshot.values["deadline"]) <= utc_now()
+            expired = datetime.fromisoformat((getattr(snapshot, "values", None) or {})["deadline"]) <= utc_now()
         except (KeyError, TypeError, ValueError):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="原执行时限不合法，不能恢复工具轮") from None
@@ -299,22 +391,25 @@ class ControlledLoop:
 
         Args:
             recovery: 保留参数（B02 ``RecoveryState`` 边界；循环不使用）。
-            context: ContextAssembler 输出（B07-C4 起由 Harness 经
+            context: ContextAssembler 输出（由 Harness 经
                 ``context_binding`` 组装传入）。
             allowed_tools: 本次运行允许模型调用的工具名集合（``None``=
                 未接线不过滤）。
-            resume_answer: 非 ``None`` 时从该 Run 的挂起 checkpoint 恢复
-                （``Command(resume=answer)``），answer 作为下一模型步的
-                user_input；``None``=全新执行。
+            resume_answer: 非 ``None`` 时从该 Run 的挂起 checkpoint 恢复；
+                新现场经 ``Command(resume=answer)``，迁移现场经普通
+                invoke——答案都由内核的模型前钩子统一消费。
         """
         runtime = self._runtime(context=context, allowed_tools=allowed_tools)
-        config = self._config(run_id=run_id, thread_id=thread_id, runtime=runtime)
+        config = self._config(run_id=run_id, thread_id=thread_id)
         scope = execution_scope(run_id=run_id, thread_id=thread_id,
                                 actor_user_id=self._actor_user_id,
                                 journal=self._tool_journal.namespace if self._tool_journal else None)
+        kernel_ctx = self._kernel_context(runtime, run_id=run_id, thread_id=thread_id,
+                                          resume_answer=resume_answer)
+        self._adapter.kernel = kernel_ctx
         if restore_tool_round or restore_execution:
             try:
-                snapshot = await self._graph.aget_state(config)
+                snapshot = await self._graph.aget_state(dict(config))
             except Exception:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                     message="执行现场不可读，不能恢复工具轮") from None
@@ -323,9 +418,9 @@ class ControlledLoop:
                     message="不能同时恢复交互和工具轮")
             self._validate_tool_site(snapshot, scope, allow_stages=restore_execution and
                                      getattr(self._tool_journal, "stage_receipts", None) is not None)
-            graph_input = None
+            graph_input: Any = None
         elif resume_answer is None:
-            graph_input: Any = initial_state(
+            graph_input = initial_agent_state(
                 user_input=user_input,
                 deadline_seconds=self._limits.wall_clock_deadline_seconds,
                 max_tool_rounds=self._limits.max_tool_rounds,
@@ -337,21 +432,22 @@ class ControlledLoop:
             if self._execution_archive is not None:
                 graph_input["execution_archive_version"] = 1
         else:
-            await self._require_pending(config, run_id, expected_scope=scope)
-            graph_input = resume_command(resume_answer)
+            migrated = await self._require_pending(
+                config, run_id, expected_scope=scope)
+            graph_input = None if migrated else Command(resume=resume_answer)
 
         try:
             # Context preparation is its own transaction: its summary and cost
             # must reach durable storage before the next main model can start.
-            final = await self._graph.ainvoke(graph_input, config, durability="sync")
+            final = await self._graph.ainvoke(
+                graph_input, dict(config), context=kernel_ctx, durability="sync")
         except NodeCancelledError:
             # langgraph 1.2 起：节点内 asyncio.CancelledError 被包装为
             # NodeCancelledError（Exception 子类，1.0 时代裸 CancelledError
             # 直穿到 harness 的 cooperative-cancel 分支）。语义保持 1.0 等价：
             # 一律 CANCELLED 终态——该语义由既有契约测试
             # test_no_unretrieved_task_exception 固化（无取消请求的模型内
-            # CancelledError 也落 CANCELLED）。如需区分"未请求取消"改判
-            # FAILED，属产品语义变更，另行拍板（P0-0 实施记录 §裁定）。
+            # CancelledError 也落 CANCELLED；用户裁定 2026-10-30 维持）。
             self._projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.ERROR,
                 payload={"code": ErrorCode.RUN_CANCELLED.value, "message": "Run 已被取消"},
