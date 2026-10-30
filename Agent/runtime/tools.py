@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
-import hashlib
 import json
 from itertools import islice
 from dataclasses import dataclass
@@ -34,6 +33,7 @@ from Agent.core.contracts.immutable import unfreeze_json
 
 from .errors import HarnessRuntimeError
 from .model import ToolCallRequest
+from .retry import retry_delay_seconds  # noqa: F401 — 单一实现（T1-2），本模块再导出
 
 __all__ = [
     "AsyncTool",
@@ -117,24 +117,6 @@ class ToolResult:
     attempt_count: int = 0
     details: dict[str, Any] | None = None
     reconciled: bool = False
-
-
-def retry_delay_seconds(
-    attempt: int, *, initial: float, factor: float, max_delay: float,
-    key: str = "",
-) -> float:
-    """第 ``attempt`` 次重试前的等待时长（指数 + ±25% 确定性抖动 + 封顶）。
-
-    - 指数：``initial * factor ** (attempt - 1)``（attempt 从 1 起）；
-    - 抖动：按 ``(key, attempt)`` 哈希派生 0.75–1.25 倍，避免并发工具
-      同频重试（惊群）**且不依赖全局随机源**——同一工具调用每次都得到
-      相同序列，测试与回放可复现；
-    - 封顶：抖动**之后**再截断到 ``max_delay``——硬上界恰为配置值，
-      不会因抖动溢出（先封顶再抖动会让实际上界变成 1.25×max_delay）。
-    """
-    base = initial * (factor ** max(0, attempt - 1))
-    bucket = int(hashlib.sha256(f"{key}:{attempt}".encode()).hexdigest()[:8], 16) % 501
-    return min(max_delay, base * (0.75 + bucket / 1000))
 
 
 class ToolExecutor:

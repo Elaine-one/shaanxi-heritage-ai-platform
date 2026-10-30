@@ -181,6 +181,9 @@ class CanonicalLlmConfig:
     timeout_seconds: int
     max_retries: int
     retry_backoff_seconds: float
+    # T1-3：退避曲线调优（可选带界默认——只影响节奏，不是安全上限）
+    retry_max_delay_seconds: float = 8.0
+    retry_jitter: bool = True
     # 流式开关（B07-C16）：可选键 ``LLM_STREAMING``，
     # 仅接受 "0"/"1"；缺省 "1"（流式增量是目标形态）。不属于模型主键——
     # 模型主键全缺时本键不独立触发 provider 构造。
@@ -287,6 +290,17 @@ def load_canonical_llm_config(
             "LLM_RETRY_BACKOFF_SECONDS 必须为正数"
         )
     try:
+        retry_max_delay = float(source.get("LLM_RETRY_MAX_DELAY_SECONDS", "8"))
+    except (ValueError, TypeError) as exc:
+        raise CanonicalLlmConfigError(
+            "LLM_RETRY_MAX_DELAY_SECONDS 必须是正数字符串"
+        ) from exc
+    if not math.isfinite(retry_max_delay) or retry_max_delay <= 0:
+        raise CanonicalLlmConfigError("LLM_RETRY_MAX_DELAY_SECONDS 必须为正数")
+    retry_jitter_raw = str(source.get("LLM_RETRY_JITTER", "1")).strip()
+    if retry_jitter_raw not in {"0", "1"}:
+        raise CanonicalLlmConfigError("LLM_RETRY_JITTER 只能是 0 或 1")
+    try:
         temperature = float(source.get("LLM_TEMPERATURE", "0.7"))
         max_tokens = int(source.get("LLM_MAX_TOKENS", "4096"))
         window_raw = source.get("LLM_CONTEXT_WINDOW_TOKENS")
@@ -314,6 +328,8 @@ def load_canonical_llm_config(
         timeout_seconds=timeout_seconds,
         max_retries=max_retries,
         retry_backoff_seconds=backoff,
+        retry_max_delay_seconds=retry_max_delay,
+        retry_jitter=retry_jitter_raw == "1",
         streaming=streaming,
         temperature=temperature,
         max_tokens=max_tokens,
@@ -331,6 +347,7 @@ class ModelProviderFailureKind(str, Enum):
     UNAVAILABLE = "unavailable"                # 连接失败/5xx/429（可重试）
     TIMEOUT = "timeout"                        # 连接/读取超时（可重试）
     AUTH_FAILED = "auth_failed"                # 401/403（不可重试）
+    QUOTA_EXHAUSTED = "quota_exhausted"        # 402/结构化配额码（不可重试）
     REQUEST_REJECTED = "request_rejected"      # 其他 4xx（不可重试）
     MALFORMED_RESPONSE = "malformed_response"  # 畸形 JSON/结构/流帧（不可重试）
     USAGE_INVALID = "usage_invalid"            # 非法 usage（不可重试）
@@ -347,6 +364,7 @@ _KIND_ERROR_CODES: dict[ModelProviderFailureKind, ErrorCode] = {
     ModelProviderFailureKind.UNAVAILABLE: ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
     ModelProviderFailureKind.TIMEOUT: ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
     ModelProviderFailureKind.AUTH_FAILED: ErrorCode.MODEL_PROVIDER_REJECTED,
+    ModelProviderFailureKind.QUOTA_EXHAUSTED: ErrorCode.MODEL_PROVIDER_REJECTED,
     ModelProviderFailureKind.REQUEST_REJECTED: ErrorCode.MODEL_PROVIDER_REJECTED,
     ModelProviderFailureKind.MALFORMED_RESPONSE: ErrorCode.MODEL_PROVIDER_REJECTED,
     ModelProviderFailureKind.USAGE_INVALID: ErrorCode.MODEL_PROVIDER_REJECTED,
@@ -358,6 +376,7 @@ _KIND_MESSAGES: dict[ModelProviderFailureKind, str] = {
     ModelProviderFailureKind.UNAVAILABLE: "模型服务暂时不可用，请稍后重试",
     ModelProviderFailureKind.TIMEOUT: "模型服务响应超时，请稍后重试",
     ModelProviderFailureKind.AUTH_FAILED: "模型服务认证失败，已停止本次调用",
+    ModelProviderFailureKind.QUOTA_EXHAUSTED: "模型服务额度已用尽，请充值或更换账号后重试",
     ModelProviderFailureKind.REQUEST_REJECTED: "模型服务拒绝了本次请求",
     ModelProviderFailureKind.MALFORMED_RESPONSE: "模型服务返回了无法解析的响应",
     ModelProviderFailureKind.USAGE_INVALID: "模型服务返回了非法的用量统计",
@@ -378,9 +397,13 @@ class ModelProviderFailureError(HarnessRuntimeError):
         kind: ModelProviderFailureKind,
         *,
         retries_exhausted: bool = False,
+        retry_after_seconds: int | None = None,
     ) -> None:
         self.kind = kind
         self.retries_exhausted = retries_exhausted
+        # 供应方建议的等待秒数（T1-3）。只带数值：不含原始头/正文/URL，
+        # 不构成新的泄漏面；None = 未提供或非法。
+        self.retry_after_seconds = retry_after_seconds
         message = _KIND_MESSAGES[kind]
         if retries_exhausted:
             message += "（重试已耗尽）"
@@ -391,6 +414,56 @@ class ModelProviderFailureError(HarnessRuntimeError):
                 retryable=kind in _RETRYABLE_KINDS,
             )
         )
+
+
+#: 配额耗尽的**结构化**错误码 allow-list（T1-3）。
+#:
+#: 只登记厂商文档里明确表示"余额/配额不足"的码；状态码 402 本身已能判配额，
+#: 此处覆盖"以 400/429 返回但 code 表明配额"的厂商。**未登记的一律按状态码
+#: 归类**（fail-safe：不会把普通参数错误误判成配额）。新增厂商必须同时补
+#: ``test_provider_retry_after.py`` 的映射用例。
+_QUOTA_ERROR_CODES = frozenset({
+    "insufficient_quota",   # OpenAI 系
+    "quota_exceeded",       # 通用
+    "insufficient_balance", # 通用
+    "arrearage",            # DashScope（欠费）
+    "1113",                 # Zhipu（账户余额不足）
+})
+
+#: 错误码读取的大小上限：只读足以容纳 ``{"error":{"code":...}}`` 的前缀，
+#: 不把响应正文（可能含 prompt 回显）读进内存或日志。
+_ERROR_CODE_BODY_LIMIT = 4096
+
+
+async def _provider_error_code(response) -> str | None:
+    """有界读取 4xx 响应里的结构化 ``error.code``（只返回码，不保留正文）。"""
+    try:
+        raw = await response.aread()
+    except Exception:  # noqa: BLE001 — 读取失败等同无码
+        return None
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > _ERROR_CODE_BODY_LIMIT:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8", errors="strict"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, Mapping):
+        return None
+    error = data.get("error")
+    if not isinstance(error, Mapping):
+        return None
+    code = error.get("code", error.get("type"))
+    if isinstance(code, bool) or not isinstance(code, (str, int)):
+        return None
+    text = str(code).strip().lower()
+    return text or None
+
+
+def _classify_failure(status_code: int, provider_code: str | None) -> ModelProviderFailureKind:
+    """状态码 + 结构化码 → 封闭类别（配额 allow-list 优先于状态码）。"""
+    if provider_code is not None and provider_code in _QUOTA_ERROR_CODES:
+        return ModelProviderFailureKind.QUOTA_EXHAUSTED
+    return _kind_for_status(status_code)
 
 
 # ── 数据模型（递归不可变、JSON 安全） ───────────────────────────────────
@@ -741,9 +814,37 @@ class ModelProvider(Protocol):
 
 _HTTP_FAILURE_KIND_BY_STATUS = {
     401: ModelProviderFailureKind.AUTH_FAILED,
+    402: ModelProviderFailureKind.QUOTA_EXHAUSTED,  # Payment Required = 配额耗尽
     403: ModelProviderFailureKind.AUTH_FAILED,
     429: ModelProviderFailureKind.UNAVAILABLE,
 }
+
+#: 携带 ``Retry-After`` 才有意义的状态码（限流/暂时不可用）。
+_RETRY_AFTER_STATUSES = frozenset({429, 503})
+
+#: ``Retry-After`` 的接受上界（秒）。超界视为非法头，不采信。
+_RETRY_AFTER_MAX_SECONDS = 3600
+
+
+def _retry_after_seconds(response) -> int | None:
+    """从响应头解析 ``Retry-After`` 的**整数秒**；其余形态一律不采信。
+
+    只接受纯数字秒（HTTP-date 形态不解析——需要时钟与时区假设，收益低且
+    易错）。返回值仅数字，不携带原始头/正文，泄漏面不扩大。
+    """
+    try:
+        raw = response.headers.get("Retry-After")
+    except Exception:  # noqa: BLE001 — 头读取失败等同无头
+        return None
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text.isdigit():
+        return None
+    value = int(text)
+    if value < 0 or value > _RETRY_AFTER_MAX_SECONDS:
+        return None
+    return value
 
 
 def _kind_for_status(status_code: int) -> ModelProviderFailureKind:
@@ -876,8 +977,12 @@ class OpenAICompatibleTransport:
                 ModelProviderFailureKind.UNAVAILABLE
             ) from None
         if response.status_code >= 400:
+            provider_code = await _provider_error_code(response)
             raise ModelProviderFailureError(
-                _kind_for_status(response.status_code)
+                _classify_failure(response.status_code, provider_code),
+                retry_after_seconds=(
+                    _retry_after_seconds(response)
+                    if response.status_code in _RETRY_AFTER_STATUSES else None),
             ) from None
         try:
             data = response.json()
@@ -898,8 +1003,12 @@ class OpenAICompatibleTransport:
                 headers=self._headers(payload),
             ) as response:
                 if response.status_code >= 400:
+                    provider_code = await _provider_error_code(response)
                     raise ModelProviderFailureError(
-                        _kind_for_status(response.status_code)
+                        _classify_failure(response.status_code, provider_code),
+                        retry_after_seconds=(
+                            _retry_after_seconds(response)
+                            if response.status_code in _RETRY_AFTER_STATUSES else None),
                     ) from None
                 async for frame in self._iter_sse_frames(response):
                     yield frame
@@ -1249,6 +1358,8 @@ class ProviderRuntimeModel:
         tool_catalog: ToolCatalog | None = None,
         max_retries: int = 0,
         retry_backoff_seconds: float = 1.0,
+        retry_max_delay_seconds: float = 8.0,
+        retry_jitter: bool = True,
         use_streaming: bool = False,
         context_window_tokens: int | None = None,
     ) -> None:
@@ -1260,6 +1371,8 @@ class ProviderRuntimeModel:
         self._tool_catalog = tool_catalog
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
+        self._retry_max_delay_seconds = retry_max_delay_seconds
+        self._retry_jitter = retry_jitter
         self._use_streaming = use_streaming
         self._context_window_tokens = context_window_tokens
 
@@ -1508,13 +1621,15 @@ class ProviderRuntimeModel:
                 # 因此任何累计耗时都不得越过 loop 传入的截止点。
                 async with asyncio.timeout(float(remaining)):
                     result = await self._invoke(
-                        call_request, stream_sink, thinking_sink, accounting)
+                        call_request, stream_sink, thinking_sink, accounting,
+                        retry_key=request.run_id or "provider")
             except TimeoutError:
                 raise ModelProviderFailureError(
                     ModelProviderFailureKind.TIMEOUT
                 ) from None
         else:
-            result = await self._invoke(call_request, stream_sink, thinking_sink, accounting)
+            result = await self._invoke(call_request, stream_sink, thinking_sink,
+                                        accounting, retry_key=request.run_id or "provider")
         response = self._to_model_response(
             self._extract_ask_user(result), streamed=self._use_streaming
         )
@@ -1576,14 +1691,35 @@ class ProviderRuntimeModel:
         stream_sink: Callable[[str], None] | None = None,
         thinking_sink: Callable[[str], None] | None = None,
         accounting=None,
+        retry_key: str = "provider",
     ) -> ModelCallResult:
         if self._use_streaming:
             return await self._stream_call(call_request, stream_sink,
-                                           thinking_sink, accounting)
-        return await self._complete_with_retries(call_request, accounting)
+                                           thinking_sink, accounting, retry_key)
+        return await self._complete_with_retries(call_request, accounting, retry_key)
+
+    def _retry_delay(self, exc: ModelProviderFailureError, attempt: int,
+                     key: str) -> float:
+        """重试前等待：供应方 ``Retry-After`` 优先，否则共享退避曲线。
+
+        ``Retry-After`` 只在数值合法（1..3600 秒）时采信；其余情况按指数
+        退避（初始 ``LLM_RETRY_BACKOFF_SECONDS``、倍率 2、上限
+        ``LLM_RETRY_MAX_DELAY_SECONDS`` 默认 8 秒）+ 可选抖动。
+        """
+        from .retry import retry_delay_seconds
+
+        hinted = getattr(exc, "retry_after_seconds", None)
+        if isinstance(hinted, int) and hinted > 0:
+            return float(min(hinted, self._retry_max_delay_seconds))
+        return retry_delay_seconds(
+            attempt, initial=self._retry_backoff_seconds, factor=2.0,
+            max_delay=self._retry_max_delay_seconds, key=key,
+            jitter=self._retry_jitter,
+        )
 
     async def _complete_with_retries(
-        self, call_request: ModelCallRequest, accounting=None
+        self, call_request: ModelCallRequest, accounting=None,
+        retry_key: str = "provider",
     ) -> ModelCallResult:
         attempt = 0
         while True:
@@ -1606,10 +1742,9 @@ class ProviderRuntimeModel:
                             exc.kind, retries_exhausted=True
                         ) from exc
                     raise
+                delay = self._retry_delay(exc, attempt + 1, retry_key)
                 attempt += 1
-                await asyncio.sleep(
-                    self._retry_backoff_seconds * attempt
-                )
+                await asyncio.sleep(delay)
                 continue
             except BaseException:
                 if accounting:
@@ -1622,6 +1757,7 @@ class ProviderRuntimeModel:
         stream_sink: Callable[[str], None] | None = None,
         thinking_sink: Callable[[str], None] | None = None,
         accounting=None,
+        retry_key: str = "provider",
     ) -> ModelCallResult:
         async def _events() -> AsyncIterator[Any]:
             async for event in self._provider.stream(call_request):
@@ -1631,13 +1767,14 @@ class ProviderRuntimeModel:
         # 但已对外发出 delta 的尝试不得重试——delta 投影是外部可见
         # 副作用，重试会产生重复投影（B07-C16）。
         return await self._complete_with_retries_stream(
-            _events, stream_sink, thinking_sink, accounting)
+            _events, stream_sink, thinking_sink, accounting, retry_key)
 
     async def _complete_with_retries_stream(
         self, events_factory,
         on_text_delta: Callable[[str], None] | None = None,
         on_thinking_delta: Callable[[str], None] | None = None,
         accounting=None,
+        retry_key: str = "provider",
     ) -> ModelCallResult:
         attempt = 0
         while True:
@@ -1682,10 +1819,9 @@ class ProviderRuntimeModel:
                             exc.kind, retries_exhausted=True
                         ) from exc
                     raise
+                delay = self._retry_delay(exc, attempt + 1, retry_key)
                 attempt += 1
-                await asyncio.sleep(
-                    self._retry_backoff_seconds * attempt
-                )
+                await asyncio.sleep(delay)
             except BaseException:
                 if accounting:
                     accounting.unknown()

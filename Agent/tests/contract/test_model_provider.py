@@ -728,7 +728,11 @@ class TestRetryAndCancellation:
         assert excinfo.value.retries_exhausted is True
         assert excinfo.value.kind is ModelProviderFailureKind.UNAVAILABLE
         assert AlwaysUnavailable.calls == 3  # 首次 + 2 次重试
-        assert delays == [0.001, 0.002]  # backoff * attempt 线性退避
+        # T1-3：线性退避 → 指数退避 + ±25% 抖动（硬封顶 8s）。
+        # 抖动是确定性的（按 run_id+attempt 派生），因此这里断言包络而非精确值。
+        assert len(delays) == 2
+        assert 0.00075 <= delays[0] <= 0.00125, delays
+        assert 0.0015 <= delays[1] <= 0.0025, delays
 
     async def test_non_retryable_never_retried(self):
         class AuthFailed:
