@@ -226,6 +226,12 @@ class AgentStepsMiddleware(AgentMiddleware):
         # context 作用域与回执键必须同源（P2-6）。
         ctx.context_stage_step = int(state.get("model_steps", 0))
         _scope_stage(ctx, state, "context_step", ctx.context_stage_step)
+        # 结算把审阅辅助费用 drain 入 state；同节点后续失败（答案消费/
+        # 上下文准备）会使节点不提交——在结算**前**捕获账本基线，失败
+        # 路径按差额回填（P2-4 修正：此前捕获点位于结算之后，回填恒为零）。
+        aux_before = ((int(getattr(ctx.rt.auxiliary, "tokens", 0) or 0),
+                       int(getattr(ctx.rt.auxiliary, "model_steps", 0) or 0))
+                      if ctx.rt.auxiliary else (0, 0))
         working = dict(state)
         # 归档预同步（旧 context_step 每阶段的 sync 语义：**无条件**——
         # 空历史也要建 head，恢复路径的 _require_archive 才能通过；
@@ -274,11 +280,6 @@ class AgentStepsMiddleware(AgentMiddleware):
         # await 边界 b（旧图语义）：工具执行返回后、任何可重放历史提交
         # 前重新检查取消——已执行的轮次不得被后续模型步读到。
         _check_cancelled(ctx)
-        # 结算把审阅辅助费用 drain 入 state；同节点后续失败（答案消费/
-        # 上下文准备）会使节点不提交——失败路径按事件补差回填账本。
-        aux_before = ((int(getattr(ctx.rt.auxiliary, "tokens", 0) or 0),
-                       int(getattr(ctx.rt.auxiliary, "model_steps", 0) or 0))
-                      if ctx.rt.auxiliary else (0, 0))
         rt = ctx.rt
         plan: dict[str, Any] = dict(working.get("batch_plan") or {})
         # messages 里的本轮 ToolMessage（委托执行的结果载体，结构化字段在
