@@ -77,6 +77,7 @@ from Agent.core.contracts import (
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.loop.model_history import decode_history_messages
+from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现（T1-1），本模块再导出
 from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
 from Agent.runtime.tools import ToolResult
 from Agent.runtime.model_accounting import AttemptAccounting
@@ -751,22 +752,6 @@ def _kind_for_status(status_code: int) -> ModelProviderFailureKind:
     if 500 <= status_code <= 599:
         return ModelProviderFailureKind.UNAVAILABLE
     return ModelProviderFailureKind.REQUEST_REJECTED
-
-
-def estimate_wire_tokens(text: str) -> int:
-    """wire payload 的保守 token 估算（CJK/全角 1 token/字，其余 1/4 token/字符）。
-
-    不能用 UTF-8 字节数当 token：中文约 3 字节/字，实测同一请求字节口径
-    估算 50,163 而 provider 返回 prompt_tokens 12,854（约 4 倍），使 12 万
-    普通段预算在 2–3 步内就被预留门误判为 ``RUN_LIMIT_EXCEEDED``。字符
-    口径对中文模型略偏保守（真实分词常 <1 token/字），足以覆盖分词差异；
-    输出上限与固定安全余量另行相加。
-    """
-    if not text:
-        return 0
-    cjk = sum(1 for char in text if ord(char) >= 0x2E80)
-    other = len(text) - cjk
-    return cjk + ((other + 3) // 4 if other else 0)
 
 
 def serialize_chat_payload(request: ModelCallRequest) -> dict[str, Any]:

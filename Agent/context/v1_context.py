@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from Agent.runtime.token_estimation import estimate_text_tokens
 from Agent.core.contracts.context import (
     AssemblyBudget,
     ContextAssembler,
@@ -46,24 +47,16 @@ _PRIORITY: tuple[ContextSource, ...] = (
 )
 
 
-def _estimate_tokens(text: str) -> int:
-    """轻量 token 估算（中文字符 1 token，其他字符约 1/4 token）。"""
-    if not text:
-        return 0
-    chinese = sum(1 for ch in text if "一" <= ch <= "鿿")
-    return chinese + max(1, (len(text) - chinese) // 4)
-
-
 def _transcript_window(messages, token_limit):
     """按完整消息预算，不以旧回答的前缀覆盖最近用户纠正（D-24）。"""
     lines = [f"{m.role} (seq={m.sequence}, id={m.message_id}): {m.content}" for m in messages]
     text = "\n".join(lines)
-    if _estimate_tokens(text) <= token_limit:
+    if estimate_text_tokens(text) <= token_limit:
         return text, {"message_refs": [m.message_id for m in messages]}
     marker = "〔部分历史消息已省略，不代表用户取消这些要求〕"
-    if _estimate_tokens(marker) > token_limit:
+    if estimate_text_tokens(marker) > token_limit:
         marker = "已省略"
-    while _estimate_tokens(marker) > token_limit:
+    while estimate_text_tokens(marker) > token_limit:
         marker = marker[:-1]
     latest_user = next((i for i in range(len(messages) - 1, -1, -1)
                         if messages[i].role == "user"), None)
@@ -73,7 +66,7 @@ def _transcript_window(messages, token_limit):
     for index in priority:
         candidate = chosen | {index}
         rendered = "\n".join([marker, *(lines[i] for i in sorted(candidate))])
-        if _estimate_tokens(rendered) <= token_limit:
+        if estimate_text_tokens(rendered) <= token_limit:
             chosen.add(index)
     text = "\n".join([marker, *(lines[i] for i in sorted(chosen))])
     return text, {
@@ -208,7 +201,7 @@ class PriorityContextAssembler:
             if not text:
                 continue  # 无内容来源跳过，不计裁剪
             per_source = budget.per_source_tokens.get(source, budget.default_per_source)
-            tokens = _estimate_tokens(text)
+            tokens = estimate_text_tokens(text)
             if tokens > per_source:
                 # 按字符比例截断到预算（确定性；中文/ASCII 混合按估计比例）
                 ratio = per_source / max(tokens, 1)

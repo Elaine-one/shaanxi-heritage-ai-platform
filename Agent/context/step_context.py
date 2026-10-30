@@ -11,7 +11,7 @@ from dataclasses import replace
 from Agent.core.contracts import ContextOutput
 from Agent.core.contracts.context import ContextSource
 from Agent.core.contracts.immutable import unfreeze_json
-from Agent.context.v1_context import _estimate_tokens
+from Agent.runtime.token_estimation import estimate_text_tokens
 from Agent.runtime.loop.model_history import research_record_id, tool_call_signature
 from Agent.domain.research.projection import project_record, encoded
 from Agent.runtime.tool_catalog import discovered_tools
@@ -277,7 +277,7 @@ def assemble_step(request, guidance, *, project_execution=True):
         sections.insert(0, {"source": ContextSource.SYSTEM_INSTRUCTION, "text": guidance,
             "provenance": {"planning_draft": True}})
     context = ContextOutput(thread_id=request.context.thread_id, sections=sections,
-        total_tokens=sum(_estimate_tokens(section.get("text", "")) for section in sections),
+        total_tokens=sum(estimate_text_tokens(section.get("text", "")) for section in sections),
         trimmed_sources=list(request.context.trimmed_sources), dropped_sources=list(request.context.dropped_sources))
     history = (tuple(project_history(request.model_history)) if project_execution and request.model_history is not None
                else request.model_history)
