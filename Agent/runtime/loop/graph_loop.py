@@ -1239,6 +1239,8 @@ def build_loop_graph(
                         usage_metadata={"tool_round": round_index, "tool_call_id": call.tool_call_id})
                 result = await rt.executor.execute_one(call, retry_limit=retry_limit,
                     retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
+                    retry_factor=float(rt.limits.tool_retry_factor),
+                    retry_max_delay_seconds=float(rt.limits.tool_retry_max_delay_seconds),
                     actor_user_id=rt.actor_user_id, thread_id=thread_id, run_id=run_id,
                     execution_context=context, is_cancelled=rt.is_cancelled)
                 await rt.tool_journal.finish(key, fingerprint=fingerprint, attempt_id=rt.execution_attempt,
@@ -1334,6 +1336,8 @@ def build_loop_graph(
             exec_results = await rt.executor.execute_parallel(
                 scheduled,
                 retry_limit=rt.limits.tool_retry_limit,
+                retry_factor=float(rt.limits.tool_retry_factor),
+                retry_max_delay_seconds=float(rt.limits.tool_retry_max_delay_seconds),
                 retry_backoff_seconds=(
                     float(rt.limits.tool_retry_backoff_seconds)
                 ),

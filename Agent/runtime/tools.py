@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+import hashlib
 import json
 from itertools import islice
 from dataclasses import dataclass
@@ -118,6 +119,24 @@ class ToolResult:
     reconciled: bool = False
 
 
+def retry_delay_seconds(
+    attempt: int, *, initial: float, factor: float, max_delay: float,
+    key: str = "",
+) -> float:
+    """第 ``attempt`` 次重试前的等待时长（指数 + ±25% 确定性抖动 + 封顶）。
+
+    - 指数：``initial * factor ** (attempt - 1)``（attempt 从 1 起）；
+    - 抖动：按 ``(key, attempt)`` 哈希派生 0.75–1.25 倍，避免并发工具
+      同频重试（惊群）**且不依赖全局随机源**——同一工具调用每次都得到
+      相同序列，测试与回放可复现；
+    - 封顶：抖动**之后**再截断到 ``max_delay``——硬上界恰为配置值，
+      不会因抖动溢出（先封顶再抖动会让实际上界变成 1.25×max_delay）。
+    """
+    base = initial * (factor ** max(0, attempt - 1))
+    bucket = int(hashlib.sha256(f"{key}:{attempt}".encode()).hexdigest()[:8], 16) % 501
+    return min(max_delay, base * (0.75 + bucket / 1000))
+
+
 class ToolExecutor:
     """按 ``tool_call_id`` 关联结果的最小工具执行器（内存测试实现）。
 
@@ -130,10 +149,17 @@ class ToolExecutor:
         tools: list[AsyncTool],
         default_timeout_seconds: int,
         permission_provider: PermissionProvider | None = None,
+        *,
+        retry_factor: float = 2.0,
+        retry_max_delay_seconds: float = 60.0,
     ) -> None:
         self._tools: dict[str, AsyncTool] = {t.descriptor.name: t for t in tools}
         self._default_timeout = default_timeout_seconds
         self._permission_provider = permission_provider
+        if retry_factor <= 1.0 or retry_max_delay_seconds <= 0:
+            raise ValueError("retry_factor 必须 >1，retry_max_delay_seconds 必须 >0")
+        self._retry_factor = retry_factor
+        self._retry_max_delay = retry_max_delay_seconds
         # func 签名缓存（可注入形参集合）——构造期一次检测。
         self._injectables: dict[str, frozenset[str]] = {
             t.descriptor.name: _declared_injectables(t.func)
@@ -283,6 +309,8 @@ class ToolExecutor:
         timeout_seconds: int | None = None,
         retry_limit: int = 0,
         retry_backoff_seconds: float = 1.0,
+        retry_factor: float | None = None,
+        retry_max_delay_seconds: float | None = None,
         actor_user_id: str | None = None,
         thread_id: str | None = None,
         execution_context: Mapping[str, Any] | None = None,
@@ -301,6 +329,9 @@ class ToolExecutor:
         tool = self._tools[call.name]
         limit = retry_limit if tool.descriptor.retryable else 0
         backoff = retry_backoff_seconds
+        factor = retry_factor if retry_factor is not None else self._retry_factor
+        max_delay = (retry_max_delay_seconds if retry_max_delay_seconds is not None
+                     else self._retry_max_delay)
         timeout = timeout_seconds or tool.descriptor.timeout_seconds or self._default_timeout
 
         kwargs = self._arguments(call.arguments, self._injectable(tool), actor_user_id=actor_user_id,
@@ -310,7 +341,10 @@ class ToolExecutor:
         overall_started = time.perf_counter()
         for attempt in range(limit + 1):
             if attempt > 0:
-                await asyncio.sleep(backoff * attempt)
+                await asyncio.sleep(retry_delay_seconds(
+                    attempt, initial=backoff, factor=factor, max_delay=max_delay,
+                    key=call.tool_call_id or call.name,
+                ))
             try:
                 content = await asyncio.wait_for(tool.func(**kwargs), timeout=timeout)
                 return ToolResult(
@@ -351,6 +385,8 @@ class ToolExecutor:
         timeout_seconds: int | None = None,
         retry_limit: int = 0,
         retry_backoff_seconds: float = 1.0,
+        retry_factor: float | None = None,
+        retry_max_delay_seconds: float | None = None,
         actor_user_id: str | None = None,
         thread_id: str | None = None,
         execution_context: Mapping[str, Any] | None = None,
@@ -370,6 +406,8 @@ class ToolExecutor:
                     call, timeout_seconds=timeout_seconds,
                     retry_limit=retry_limit,
                     retry_backoff_seconds=retry_backoff_seconds,
+                    retry_factor=retry_factor,
+                    retry_max_delay_seconds=retry_max_delay_seconds,
                     actor_user_id=actor_user_id,
                     thread_id=thread_id,
                     execution_context=execution_context,

@@ -44,6 +44,13 @@ RUNTIME_LIMIT_ENV_KEYS: Final[dict[str, str]] = {
 }
 
 
+#: 可选调优键（缺失时用字段的有界默认值；提供了就必须合法）。
+RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
+    "AGENT_TOOL_RETRY_FACTOR": "tool_retry_factor",
+    "AGENT_TOOL_RETRY_MAX_DELAY_SECONDS": "tool_retry_max_delay_seconds",
+}
+
+
 class RuntimeLimitsError(ValueError):
     """运行时限制配置缺失或非法（禁止静默回退默认值）。"""
 
@@ -95,6 +102,12 @@ class RuntimeLimitsConfig(BaseModel):
     tool_timeout_seconds: int = Field(gt=0, description="单工具执行超时")
     tool_retry_limit: int = Field(gt=0, description="单工具最大重试次数")
     tool_retry_backoff_seconds: int = Field(gt=0, description="重试退避基数秒")
+    # 退避曲线的两个调优项（T1-2）。与上面的安全上限不同：**带界默认值**
+    # 而不是必填——它们只影响重试节奏，不影响"是否允许无限执行"；且缺省
+    # 值时行为是有限且确定的（2 倍指数、60 秒封顶），不存在"无限制默认"。
+    tool_retry_factor: float = Field(default=2.0, gt=1.0, description="指数退避倍率")
+    tool_retry_max_delay_seconds: float = Field(
+        default=60.0, gt=0, description="单次重试等待上限（秒）")
     event_retention_seconds: int = Field(
         gt=0,
         description=(
@@ -119,7 +132,7 @@ def load_runtime_limits(
             必须为正数：``0`` 在此处即失败（不留到 Run 首步才炸）。
     """
     source = os.environ if env is None else env
-    kwargs: dict[str, int] = {}
+    kwargs: dict[str, int | float] = {}
     for env_key, field_name in RUNTIME_LIMIT_ENV_KEYS.items():
         raw = source.get(env_key)
         if raw is None:
@@ -129,6 +142,17 @@ def load_runtime_limits(
         except ValueError as exc:
             raise RuntimeLimitsError(
                 f"{env_key} 必须是正整数字符串，收到: {raw!r}"
+            ) from exc
+    # 可选调优键（T1-2）：允许浮点；非法值同样 fail-closed，不静默回退。
+    for env_key, field_name in RUNTIME_LIMIT_TUNING_ENV_KEYS.items():
+        raw = source.get(env_key)
+        if raw is None:
+            continue  # 缺省 = 用字段自带的有界默认值
+        try:
+            kwargs[field_name] = float(raw)
+        except ValueError as exc:
+            raise RuntimeLimitsError(
+                f"{env_key} 必须是数字字符串，收到: {raw!r}"
             ) from exc
     try:
         config = RuntimeLimitsConfig(**kwargs)
@@ -168,5 +192,7 @@ def for_testing() -> RuntimeLimitsConfig:
         tool_timeout_seconds=30,
         tool_retry_limit=2,
         tool_retry_backoff_seconds=1,
+        tool_retry_factor=2.0,
+        tool_retry_max_delay_seconds=60.0,
         event_retention_seconds=3600,
     )
