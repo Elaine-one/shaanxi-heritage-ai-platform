@@ -309,8 +309,9 @@ def test_cancellation_during_tool_execution_does_not_commit_partial_round():
     ))
     assert result.status is RunStatus.CANCELLED
     assert len(captured) == 1  # 没有后续模型步读到未完成工具轮
-    runtime = loop._runtime(context=None, allowed_tools=None)
-    config = loop._config(run_id="run-cancel", thread_id="thread-cancel", runtime=runtime)
+    config = loop._config(run_id="run-cancel", thread_id="thread-cancel")
     state = asyncio.run(loop._safe_state(config))
     assert state.get("model_history") == []
-    assert [call["tool_call_id"] for call in state.get("pending_calls", [])] == ["cancel-1"]
+    # T2A：取消发生在工具节点执行前——批次尚未提交，调用留在批计划。
+    plan = state.get("batch_plan") or {}
+    assert [entry["call"]["tool_call_id"] for entry in plan.values()] == ["cancel-1"]

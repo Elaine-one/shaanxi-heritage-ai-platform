@@ -47,7 +47,6 @@ from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 from ..checkpoint import checkpoint_thread_id, execution_scope
 from ..errors import HarnessRuntimeError
 from ..events import RuntimeEventProjector, project_done_once
-from .agent_kernel import KernelContext, build_agent_loop_graph
 from .agent_state import initial_agent_state
 from .checkpoint_migration import migrate_legacy_checkpoint
 from .graph_loop import (
@@ -57,12 +56,22 @@ from .graph_loop import (
 )
 from ..model import RuntimeModel
 from ..auxiliary_model import AuxiliaryUsage
-from ..stage_journal import STAGE_VERSION, RECORDED_STAGES, STAGE_RECOVERY_REASONS
+from ..stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
 from ..execution_archive import ARCHIVE_REASONS
 from ..tools import ToolExecutor
 from ..types import InteractionRequest
 
 __all__ = ["LoopResult", "ControlledLoop"]
+
+
+def _kernel():
+    """内核惰性导入（反向边：model_provider → loop.model_history → 本包
+    __init__ → 本模块；若顶层急切导入 agent_kernel，其 execution 依赖
+    run_context → model_provider 会在首导入时形成环——与既有
+    ``complete_model_stage`` 惰性导出同一约束）。"""
+    from .agent_kernel import KernelContext, build_agent_loop_graph
+
+    return KernelContext, build_agent_loop_graph
 
 
 @dataclass(frozen=True)
@@ -123,6 +132,7 @@ class ControlledLoop:
         self._checkpointer: BaseCheckpointSaver = (
             checkpointer if checkpointer is not None else InMemorySaver()
         )
+        _KernelContext, build_agent_loop_graph = _kernel()
         self._graph, self._adapter = build_agent_loop_graph(
             checkpointer=self._checkpointer)
         # 旧图只作为**迁移读取器**保留（读 tasks/interrupts 的图级视图）；
@@ -164,7 +174,8 @@ class ControlledLoop:
     def _kernel_context(
         self, runtime: LoopRuntimeContext, *, run_id: str, thread_id: str,
         resume_answer: str | None = None,
-    ) -> KernelContext:
+    ):
+        KernelContext, _build = _kernel()
         return KernelContext(rt=runtime, run_id=run_id, thread_id=thread_id,
                              resume_answer=resume_answer)
 
@@ -334,39 +345,45 @@ class ControlledLoop:
         return values
 
     @staticmethod
-    def _tool_site_recoverable(values: Mapping[str, Any], snapshot) -> bool:
-        """工具轮恢复位点判定（新图两种形态 + 迁移现场）。
+    def _tool_site_recoverable(values: Mapping[str, Any], snapshot, *, allow_stages: bool = False) -> bool:
+        """工具轮/阶段恢复位点判定（新图三种形态 + 迁移现场）。
 
         - ``next == ("tools",)``：批计划已固化、工具节点待回填；
         - ``next == ("agent_steps.after_model",)``：批规划器在途（模型已
           发出调用、规划未提交——崩溃恢复重入规划器，call 级回执保证
           恰好一次）；
         - ``batch_plan`` 在场：迁移现场（旧 pending_calls 映射；旧图
-          ``next == ("tool_step",)`` 位点对新图不可见）。
+          ``next == ("tool_step",)`` 位点对新图不可见）；
+        - ``allow_stages``（restore_execution）：另允许模型前钩子位点
+          （模型步回执事务在途的恢复）。
         """
         next_nodes = tuple(getattr(snapshot, "next", None) or ())
-        if len(next_nodes) == 1 and next_nodes[0] in ("tools", "agent_steps.after_model"):
-            return True
+        if len(next_nodes) == 1:
+            if next_nodes[0] in ("tools", "agent_steps.after_model"):
+                return True
+            if allow_stages and next_nodes[0] in ("agent_steps.before_model", "model"):
+                # 模型步回执事务在途（before_model 待执行 / model 节点
+                # 中断）——restore_execution 的阶段恢复位点。
+                return True
         return bool(values.get("batch_plan"))
 
     def _validate_tool_site(self, snapshot, scope, *, allow_stages=False):
-        allowed_next = self._tool_site_recoverable(
-            dict(getattr(snapshot, "values", None) or {}), snapshot)
-        version = (getattr(snapshot, "values", None) or {}).get("stage_journal_version")
+        values = dict(getattr(snapshot, "values", None) or {})
+        version = values.get("stage_journal_version")
         if version is not None and (type(version) is not int or version != STAGE_VERSION):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行阶段协议版本不受支持，未重新调用", details={"reason": "unsupported_recovery_stage"})
-        if allow_stages and version == STAGE_VERSION:
-            # 旧协议的整段阶段回执恢复；新内核以 call 级回执 + 节点原子性
-            # 承载，RECORDED_STAGES 仅作为版本兼容判定保留。
-            pass
+        # 阶段恢复位点仅在协议版本确认时放宽（与旧图同语义）。
+        allowed_next = self._tool_site_recoverable(
+            values, snapshot,
+            allow_stages=(allow_stages and version == STAGE_VERSION))
         if (not snapshot or not allowed_next
-                or (getattr(snapshot, "values", None) or {}).get("execution_scope") != scope
+                or values.get("execution_scope") != scope
                 or any(getattr(t, "interrupts", None) for t in (snapshot.tasks or ()))):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行站点不是可恢复的同归属工具轮", details={"reason": "unsupported_recovery_stage"})
         try:
-            expired = datetime.fromisoformat((getattr(snapshot, "values", None) or {})["deadline"]) <= utc_now()
+            expired = datetime.fromisoformat(values["deadline"]) <= utc_now()
         except (KeyError, TypeError, ValueError):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="原执行时限不合法，不能恢复工具轮") from None

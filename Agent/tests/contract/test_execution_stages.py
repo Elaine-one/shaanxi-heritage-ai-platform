@@ -79,8 +79,9 @@ def test_stage_usage_is_net_per_attempt_and_logical_call():
 def test_error_after_model_response_keeps_costs_even_after_branching(monkeypatch, journal_enabled):
     from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing, EventType
     from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
-    from Agent.runtime.loop import graph_loop
-    monkeypatch.setattr(graph_loop, "_MAX_INTERACTIONS_PER_RUN", 0)
+    # T2A：交互轮数上限由内核承载（旧图常量已随迁移退役）。
+    from Agent.runtime.loop.agent_kernel import steps as kernel_steps
+    monkeypatch.setattr(kernel_steps, "_MAX_INTERACTIONS_PER_RUN", 0)
     class Model:
         async def step(self, request):
             request.budget.record(dict(phase="settled", call_id="paid", actual_tokens=7))
@@ -145,8 +146,9 @@ def test_legacy_or_unknown_model_phase_protocol_never_starts_a_new_call(version)
         await seed_round(loop, journal, route="again")
         if version is not None:
             from Agent.runtime.checkpoint import checkpoint_thread_id
+            # T2A：版本种子经 __start__ 写入（next 落在模型前钩子位点）。
             await loop._graph.aupdate_state({"configurable": {"thread_id": checkpoint_thread_id("run")}},
-                {"stage_journal_version": version}, as_node="model_step")
+                {"stage_journal_version": version}, as_node="__start__")
         with pytest.raises(HarnessRuntimeError):
             await loop.run(run_id="run", thread_id="thread", user_input="", restore_execution=True)
         assert not model.calls

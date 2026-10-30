@@ -108,6 +108,11 @@ def response_to_ai_message(response: Any) -> AIMessage:
     ``heritage_streamed`` / ``heritage_continuation`` / ``heritage_token_usage``
     / ``finish_reason``；ask 语义以合成 ``ask_user`` tool_call 表达。
     """
+    # provider 侧参数经 freeze_immutable_value 固化（嵌套 MappingProxyType/
+    # tuple）——AIMessage 进 checkpoint 序列化边界前必须深解冻为 JSON 兼容
+    # 形态，否则 serde 拒收（真机形态：嵌套 dict 参数的 mappingproxy）。
+    from Agent.core.contracts.immutable import unfreeze_json
+
     tool_calls: list[dict[str, Any]] = []
     if getattr(response, "request_interaction", False):
         # 合成 ask_user 调用；真实 tool_calls 丢弃（旧图 ask 分支优先，
@@ -127,7 +132,8 @@ def response_to_ai_message(response: Any) -> AIMessage:
         })
     else:
         tool_calls = [
-            {"name": call.name, "args": dict(call.arguments or {}),
+            {"name": call.name,
+             "args": unfreeze_json(dict(call.arguments or {})),
              "id": call.tool_call_id}
             for call in (getattr(response, "tool_calls", None) or [])
         ]

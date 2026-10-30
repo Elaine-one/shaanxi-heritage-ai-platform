@@ -213,19 +213,27 @@ async def seed_site(value, journal, state, *, change=None):
     from datetime import timedelta
     from Agent.core.contracts import utc_now
     from Agent.runtime.checkpoint import checkpoint_thread_id
-    from Agent.runtime.loop.graph_loop import initial_state
-    point = initial_state(user_input="初始指令", deadline_seconds=300)
+    from Agent.runtime.loop.agent_state import initial_agent_state
+    from langchain_core.messages import AIMessage
+    point = initial_agent_state(user_input="初始指令", deadline_seconds=300)
     scope = dict(run_id=state.run_id, thread_id=state.thread_id, actor_user_id=state.actor,
                  journal=journal.namespace)
     if change == "scope":
         scope["actor_user_id"] = "another-owner"
-    point.update(execution_scope=scope, route="again" if change == "phase" else "tools", model_steps=1)
+    point.update(execution_scope=scope, model_steps=1)
     if change == "expired":
         point["deadline"] = (utc_now()-timedelta(seconds=1)).isoformat()
+    if change != "phase":
+        # T2A 工具轮位点形态：批计划 + 带 tool_calls 的 AI 消息
+        # （as_node=after_model 钩子 → next=("tools",)）。
+        point["messages"] = [AIMessage(content="", tool_calls=[
+            {"name": "search", "args": {}, "id": "seed-1"}])]
+        point["batch_plan"] = {"seed-1": {"kind": "scheduled",
+            "call": {"tool_call_id": "seed-1", "name": "search", "arguments": {}}}}
     loop = value._make_loop(state.persistence.run_store.get(state.run_id),
                             checkpointer=await value._runtime_checkpointer())
     await loop._graph.aupdate_state({"configurable": {"thread_id": checkpoint_thread_id(state.run_id)}},
-                                    point, as_node="model_step")
+                                    point, as_node="agent_steps.after_model")
 
 
 @pytest.mark.parametrize("change,code", [("scope", ErrorCode.CHECKPOINT_FAILURE),

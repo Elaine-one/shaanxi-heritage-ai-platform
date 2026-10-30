@@ -86,6 +86,11 @@ class ToolDelegateMiddleware(AgentMiddleware):
         return self._tool_message(call_id, name, result)
 
     async def _run_recovery_batch(self, ctx, rt, state, plan):
+        # 恢复路径与规划器同作用域（tool_step 阶段身份）。
+        from .steps import _scope_stage
+
+        _scope_stage(ctx, state, "tool_step", int(state.get("tool_rounds", 0)))
+        rt = ctx.rt
         scheduled_ids = [cid for cid, e in plan.items()
                          if isinstance(e, Mapping) and e.get("kind") == "scheduled"]
         round_index = int(state.get("tool_rounds", 0))
