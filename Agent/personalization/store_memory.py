@@ -13,9 +13,12 @@ D-17 的后续删除语义，不在本适配器内伪造）。
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .protocols import UserMemory, UserMemoryFact
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = ["BaseStoreUserMemory"]
 
@@ -39,10 +42,14 @@ class BaseStoreUserMemory(UserMemory):
 
     async def get_facts(self, user_id: str) -> list[UserMemoryFact]:
         try:
-            items = await self._store.asearch(self._namespace(user_id), limit=200)
+            # limit 放宽到 500（BaseStore 上限之内）以降低截断概率；
+            # 真正的排序在下面按 created_at 做（避免"按插入序截断"的不确定性）。
+            items = await self._store.asearch(self._namespace(user_id), limit=500)
         except Exception:  # noqa: BLE001 — store 不可用等于"没有可加载记忆"
             # 记忆是增强项：读取失败不得让 Run 失败（与既有 retrieval 降级
-            # 语义一致），但也不伪造任何 fact。
+            # 语义一致），但**必须留痕**——否则后端配错会永久静默。
+            _LOG.warning("user memory store 不可读，本次按无记忆继续（user=%s）",
+                         user_id, exc_info=True)
             return []
         facts: list[UserMemoryFact] = []
         seen: set[str] = set()
@@ -53,6 +60,8 @@ class BaseStoreUserMemory(UserMemory):
             try:
                 fact = UserMemoryFact.model_validate(value)
             except Exception:  # noqa: BLE001 — 单条损坏跳过，不污染整批
+                _LOG.warning("user memory 条目损坏已跳过（fact_id=%r）",
+                             value.get("fact_id"), exc_info=True)
                 continue
             if fact.fact_id in seen:
                 continue

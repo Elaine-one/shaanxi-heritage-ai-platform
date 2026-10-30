@@ -46,7 +46,6 @@ from typing import Any, Awaitable
 
 from langgraph.store.memory import InMemoryStore
 
-from Agent.personalization.protocols import UserMemory
 from Agent.personalization.store_memory import BaseStoreUserMemory
 from Agent.core.contracts import (
     ContextAssembler,

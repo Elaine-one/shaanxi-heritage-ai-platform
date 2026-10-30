@@ -141,3 +141,21 @@ async def test_no_limiter_means_zero_overhead():
     model = ProviderRuntimeModel(_Provider(), max_retries=0)
     # 未注入限流器：_acquire_rate_slot 立即返回（无异常、无等待）
     await asyncio.wait_for(model._acquire_rate_slot(), timeout=0.5)
+
+
+def test_factory_injects_limiter_only_when_enabled():
+    """工厂级：ENABLED=1 必须真的注入 limiter（防装配漏传）。"""
+    from Agent.core.contracts import for_testing
+    from Agent.runtime.model_provider import build_canonical_production_model
+
+    limits = for_testing()
+    on = build_canonical_production_model(
+        {**BASE, "AGENT_MODEL_RATE_LIMIT_ENABLED": "1",
+         "AGENT_MODEL_RATE_LIMIT_RPS": "3", "AGENT_MODEL_RATE_LIMIT_BURST": "2"},
+        limits=limits, client=object(), tool_catalog=None,
+    )
+    assert on._rate_limiter is not None
+
+    off = build_canonical_production_model(BASE, limits=limits, client=object(),
+                                           tool_catalog=None)
+    assert off._rate_limiter is None

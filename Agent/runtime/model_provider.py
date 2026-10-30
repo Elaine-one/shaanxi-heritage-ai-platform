@@ -457,11 +457,20 @@ _ERROR_CODE_BODY_LIMIT = 4096
 
 async def _provider_error_code(response) -> str | None:
     """有界读取 4xx 响应里的结构化 ``error.code``（只返回码，不保留正文）。"""
+    # 增量读取并在超限时**停止**（不是先全读再判断）：错误体可能包含
+    # prompt 回显，既不该整包进内存，也不该进日志。
+    chunks: list[bytes] = []
+    total = 0
     try:
-        raw = await response.aread()
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > _ERROR_CODE_BODY_LIMIT:
+                return None
+            chunks.append(chunk)
     except Exception:  # noqa: BLE001 — 读取失败等同无码
         return None
-    if not isinstance(raw, (bytes, bytearray)) or len(raw) > _ERROR_CODE_BODY_LIMIT:
+    raw = b"".join(chunks)
+    if not isinstance(raw, (bytes, bytearray)):
         return None
     try:
         data = json.loads(raw.decode("utf-8", errors="strict"))
@@ -472,7 +481,11 @@ async def _provider_error_code(response) -> str | None:
     error = data.get("error")
     if not isinstance(error, Mapping):
         return None
-    code = error.get("code", error.get("type"))
+    code = error.get("code")
+    if code is None:
+        # 某些厂商把语义放在 type（如 OpenAI ``{"type":"insufficient_quota",
+        # "code":null}``）；仅在 code 缺失/null 时回退，不合并两个字段。
+        code = error.get("type")
     if isinstance(code, bool) or not isinstance(code, (str, int)):
         return None
     text = str(code).strip().lower()
@@ -859,7 +872,10 @@ def _retry_after_seconds(response) -> int | None:
     if not isinstance(raw, str):
         return None
     text = raw.strip()
-    if not text.isdigit():
+    # 必须 ASCII 十进制：``"²".isdigit()`` 为 True 但 ``int("²")`` 抛
+    # ValueError——那会让任意外部响应头突破"provider 失败一律固定文案"
+    # 的边界（审核 P1 实测）。
+    if not (text.isascii() and text.isdigit()):
         return None
     value = int(text)
     if value < 0 or value > _RETRY_AFTER_MAX_SECONDS:
@@ -1768,9 +1784,9 @@ class ProviderRuntimeModel:
             except ModelProviderFailureError as exc:
                 if accounting:
                     accounting.unknown()
-                # 可重试类别且有剩余次数 → **线性**退避后重试
-                # （``backoff * attempt``，见下方 sleep；此前注释误写"指数退避"，
-                # 与实现不符，已按实现订正）；
+                # 可重试类别且有剩余次数 → 退避后重试：供应方 Retry-After
+                # 优先，否则指数（initial×2^(n-1)）+ ±25% 确定性抖动 + 硬封顶
+                # （``_retry_delay`` / ``runtime/retry.py``，与工具重试同一实现）。
                 # CancelledError（取消）不在本 except 内，原样穿透。
                 if not exc.retryable or attempt >= self._max_retries:
                     if exc.retryable:
@@ -1917,7 +1933,8 @@ class ProviderRuntimeModel:
         调用方对失败自有降级路径（仲裁回落"如实呈现歧义"、叙述回落
         确定性呈现），本方法不吞异常。
         """
-        return await self._complete_with_retries(request)
+        return await self._complete_with_retries(
+            request, retry_key=request.run_id or "provider")
 
     def stream(self, request: ModelCallRequest):
         """流式单轮直通（B07-C21 叙述层：长输出的分块读取语义）。

@@ -119,6 +119,46 @@ def test_jitter_can_be_disabled():
     assert ProviderRuntimeModel._retry_delay(host, err, 2, "k") == 2.0
 
 
+def test_retry_curve_is_discriminative_without_jitter():
+    """可判别性：关抖动后 attempt=3 必须是 4.0（指数），线性会得 3.0。
+
+    审核指出原断言在 attempt 1/2 上线性与指数数值重合、无判别力；这条
+    钉死"指数"本身，防止回退到线性而测试仍绿。
+    """
+    host = _DelayHost(backoff=1.0, cap=8.0, jitter=False)
+    err = ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE)
+    assert ProviderRuntimeModel._retry_delay(host, err, 1, "k") == 1.0
+    assert ProviderRuntimeModel._retry_delay(host, err, 2, "k") == 2.0
+    assert ProviderRuntimeModel._retry_delay(host, err, 3, "k") == 4.0  # 线性会是 3.0
+    assert ProviderRuntimeModel._retry_delay(host, err, 4, "k") == 8.0  # 触顶
+
+
+def test_retry_after_rejects_non_ascii_digits():
+    """P1 回归：'²'.isdigit() 为 True 但 int() 会抛 ValueError。"""
+    assert _retry_after_seconds(_Response(429, {"Retry-After": "²"})) is None
+    assert _retry_after_seconds(_Response(429, {"Retry-After": "½"})) is None
+
+
+def test_quota_code_falls_back_to_type_when_code_is_null():
+    """OpenAI 形态：{"type":"insufficient_quota","code":null} 必须仍判配额。"""
+    import asyncio
+
+    from Agent.runtime.model_provider import _provider_error_code
+
+    class _Resp:
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        async def aiter_bytes(self):
+            yield self._payload
+
+    raw = b'{"error":{"message":"x","type":"insufficient_quota","code":null}}'
+    assert asyncio.run(_provider_error_code(_Resp(raw))) == "insufficient_quota"
+    # 超限错误体一律不解析（有界读取）
+    big = b'{"error":{"code":"insufficient_quota"}}' + b" " * 5000
+    assert asyncio.run(_provider_error_code(_Resp(big))) is None
+
+
 def test_quota_codes_are_lowercase_allow_list():
     """allow-list 必须是小写规范化后的码；新增厂商要同时补测试。"""
     assert _QUOTA_ERROR_CODES == frozenset({
