@@ -1,0 +1,69 @@
+# -*- coding: utf-8 -*-
+"""UserMemory 的 BaseStore 实现（T1-5）。
+
+为什么用 ``BaseStore`` 而不是自建持久化：lib 已提供 namespace 隔离、TTL、
+语义检索与多后端（InMemory/Postgres/Redis）。本适配器只把
+:class:`UserMemoryFact` 映射到 ``BaseStore`` 的 key-value 形状，**不改变
+``UserMemory`` 协议**——既有消费者（context_binding → memory_facts）与
+契约测试（``isinstance(x, UserMemory)``）都无需改动。
+
+Namespace 约定：``("users", user_id, "memory")``——按用户隔离，跨 Thread
+共享（长期记忆的定义），与 Thread 删除无关（fact 的 provenance 校验属
+D-17 的后续删除语义，不在本适配器内伪造）。
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from .protocols import UserMemory, UserMemoryFact
+
+__all__ = ["BaseStoreUserMemory"]
+
+
+class BaseStoreUserMemory(UserMemory):
+    """把 ``UserMemory`` 协议适配到 langgraph ``BaseStore``。
+
+    值以 ``model_dump(mode="json")`` 存储（可跨进程/跨后端序列化）；
+    读取时按 ``fact_id`` 去重并保持写入顺序（``list`` 顺序由 store 决定，
+    这里按 ``created_at`` 排序保证确定性）。
+    """
+
+    def __init__(self, store: Any) -> None:
+        if store is None:
+            raise ValueError("BaseStoreUserMemory 需要显式 BaseStore")
+        self._store = store
+
+    @staticmethod
+    def _namespace(user_id: str) -> tuple[str, str, str]:
+        return ("users", str(user_id), "memory")
+
+    async def get_facts(self, user_id: str) -> list[UserMemoryFact]:
+        try:
+            items = await self._store.asearch(self._namespace(user_id), limit=200)
+        except Exception:  # noqa: BLE001 — store 不可用等于"没有可加载记忆"
+            # 记忆是增强项：读取失败不得让 Run 失败（与既有 retrieval 降级
+            # 语义一致），但也不伪造任何 fact。
+            return []
+        facts: list[UserMemoryFact] = []
+        seen: set[str] = set()
+        for item in items:
+            value = getattr(item, "value", None)
+            if not isinstance(value, dict):
+                continue
+            try:
+                fact = UserMemoryFact.model_validate(value)
+            except Exception:  # noqa: BLE001 — 单条损坏跳过，不污染整批
+                continue
+            if fact.fact_id in seen:
+                continue
+            seen.add(fact.fact_id)
+            facts.append(fact)
+        facts.sort(key=lambda f: (f.created_at, f.fact_id))
+        return facts
+
+    async def put_fact(self, fact: UserMemoryFact) -> UserMemoryFact:
+        await self._store.aput(
+            self._namespace(fact.user_id), fact.fact_id,
+            fact.model_dump(mode="json"),
+        )
+        return fact

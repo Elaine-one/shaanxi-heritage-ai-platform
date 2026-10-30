@@ -60,6 +60,7 @@ __all__ = [
     "CONTEXT_WINDOW_MESSAGES",
     "build_context_request",
     "assemble_run_context",
+    "load_user_memory_facts",
     "retrieve_run_knowledge",
     "resolve_allowed_tools",
     "default_transcript_resolver",
@@ -173,6 +174,7 @@ def build_context_request(
     limits: RuntimeLimitsConfig,
     knowledge_evidence: Sequence[Any] = (),
     skill_loader: Any | None = None,
+    memory_facts: Sequence[Any] = (),
 ) -> ContextRequest:
     """构造 :class:`ContextRequest`（只放合法 canonical 引用）。
 
@@ -184,7 +186,10 @@ def build_context_request(
       （owner 与 Thread 一致的查询），跨 Thread/跨 owner 的 Plan 永不进入。
     - ``summary_reference``：bootstrap 只组装引用，不伪造正文；默认持久化
       接线由 ConversationContextModel 从摘要 owner 恢复真实摘要和未覆盖
-      原文，替换此处的历史启动切片。``memory_facts`` 未接线时留空。
+      原文，替换此处的历史启动切片。
+    - ``memory_facts``（T1-5）：由调用方**先异步取回**（``UserMemory.get_facts``）
+      再传入——本函数是同步组装器，不在此 await；未注入 user_memory 时传空，
+      绝不伪造 fact。
     - ``skill_catalogue``：注入 ``skill_loader`` 时渲染技能目录（各技能的
       name + description，§7.2 的 Level 1），常驻供**模型**选择技能；技能正文由
       模型经 ``load_skill`` 取回、由工具结果承载。未注入 → 空，不伪造。
@@ -239,11 +244,32 @@ def build_context_request(
             skill_catalogue=_skill_catalogue(skill_loader),
             budget=budget,
             knowledge_evidence=list(knowledge_evidence),
+            memory_facts=list(memory_facts),
         )
     except ValidationError as exc:
         # 引用经上方构造已保证合法；此处防御请求级 owner 不一致、
         # knowledge_evidence 契约收窄拒绝等（纵深防御）。
         raise _assembly_error() from exc
+
+
+async def load_user_memory_facts(
+    *, user_memory: Any | None, actor_user_id: str | None,
+) -> tuple[Any, ...]:
+    """取回用户长期记忆 fact（T1-5 的唯一读取入口）。
+
+    - 未装配 ``user_memory`` → 空（不伪造）；
+    - 缺执行身份 → 空（无主体就没有记忆）；
+    - store 读取异常 → 空：记忆是**增强项**，其故障不得让 Run 失败
+      （与知识检索的 KNOWLEDGE_DEGRADED 语义不同——检索是事实来源，
+      记忆只是偏好提示）。
+    """
+    if user_memory is None or not actor_user_id:
+        return ()
+    try:
+        facts = await user_memory.get_facts(actor_user_id)
+    except Exception:  # noqa: BLE001 — 增强项降级为"无记忆"
+        return ()
+    return tuple(facts or ())
 
 
 async def retrieve_run_knowledge(

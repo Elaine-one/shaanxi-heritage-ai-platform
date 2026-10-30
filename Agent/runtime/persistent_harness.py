@@ -119,6 +119,7 @@ from Agent.core.contracts.immutable import freeze_immutable_value
 from .context_binding import (
     assemble_run_context,
     build_context_request,
+    load_user_memory_facts,
     resolve_allowed_tools,
     retrieve_run_knowledge,
 )
@@ -689,6 +690,9 @@ class PersistentHeritageHarness:
             thread_id=thread_id,
             actor_user_id=actor_user_id,
         )
+        memory_facts = await load_user_memory_facts(
+            user_memory=self._deps.user_memory, actor_user_id=actor_user_id,
+        )
         request = build_context_request(
             thread_id=thread_id,
             actor_user_id=actor_user_id,
@@ -698,6 +702,7 @@ class PersistentHeritageHarness:
             limits=self._deps.require("limits"),
             knowledge_evidence=knowledge_evidence,
             skill_loader=self._deps.skill_loader,
+            memory_facts=memory_facts,
         )
         context = assemble_run_context(
             context_assembler=self._deps.require("context_assembler"),

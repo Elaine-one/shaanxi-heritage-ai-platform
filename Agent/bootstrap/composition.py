@@ -44,6 +44,10 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, Awaitable
 
+from langgraph.store.memory import InMemoryStore
+
+from Agent.personalization.protocols import UserMemory
+from Agent.personalization.store_memory import BaseStoreUserMemory
 from Agent.core.contracts import (
     ContextAssembler,
     HarnessDependencies,
@@ -441,6 +445,10 @@ def build_canonical_persistent_composition(
             knowledge_retrieval=knowledge_retrieval,
             profile_policy=profile_policy,
             skill_loader=skill_loader,
+            # T1-5：长期记忆落 BaseStore（namespace 按 user 隔离）。
+            # 当前用 InMemoryStore（进程内）；换 Postgres/Redis 后端只需换
+            # store 实现，协议与消费者不变。
+            user_memory=BaseStoreUserMemory(InMemoryStore()),
             task_policy=ReportTaskPolicy(report_service),
         )
         checkpoint_path = resolve_checkpoint_db(env)
