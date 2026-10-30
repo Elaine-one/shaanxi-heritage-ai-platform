@@ -1684,8 +1684,8 @@ class ProviderRuntimeModel:
         （C23 durable-interrupt 语义），因此该调用不能进 tool_step 历史。
         取第一个 ``ask_user``（提示词护栏约定一次只问一个）；参数非法
         （question 空 / options 超 6 项或含空项）时原样保留为普通工具
-        调用——tool_step 将返回「工具不存在」错误，模型可自我纠正，不
-        fail 整个 Run。
+        调用——T2A 起该调用在内核 fail-closed（CHECKPOINT_FAILURE，整个
+        Run 失败）；provider schema 过滤是第一道防线。
         """
         call = next(
             (c for c in result.tool_calls if c.name == _ASK_USER_TOOL_NAME),

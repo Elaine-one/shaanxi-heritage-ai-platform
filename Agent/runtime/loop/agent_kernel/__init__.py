@@ -15,8 +15,8 @@
 中间件顺序是**语义约束**：ask 拦截必须在工具委托之前（否则合成问答调用
 会到达委托并 fail-closed）。
 
-阶段回执（stage receipts）与工具轮恢复协议（节点名映射）属 P0 条件 5，
-在门面接线批次（T2A-3）落位，本包暂不包含。
+阶段回执（model_step/context_step 事务）与恢复位点判定（节点名映射）
+由本包与 ``loop.py`` 门面共同承载（P0 条件 5）。
 """
 
 from __future__ import annotations

@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """Harness 执行环子包。
 
-承载受控执行循环：``ControlledLoop`` 门面、LangGraph ``StateGraph`` 骨架
-（``graph_loop``）、Run 内消息历史投影（``model_history``）与单模型阶段
-执行器（``controlled_model_stage``）。
+承载受控执行循环：``ControlledLoop`` 门面（T2A 起内部由 ``create_agent``
+内核 ``agent_kernel`` 承载；``graph_loop`` 保留为旧 checkpoint 迁移读取器
+与历史投影语义来源）、Run 内消息历史投影（``model_history``）与单模型
+阶段执行器（``controlled_model_stage``）。
 
 边界：checkpoint、事件投影、模型协议与 provider、工具执行机制仍在上一级
 ``Agent.runtime``；本包不引入新的外部依赖，只组织既有机制。
@@ -13,6 +14,8 @@ from __future__ import annotations
 
 import importlib
 
+from .agent_state import AgentLoopState, initial_agent_state
+from .checkpoint_migration import migrate_legacy_checkpoint
 from .graph_loop import (
     LoopGraphState,
     LoopRuntimeContext,
@@ -35,6 +38,10 @@ __all__ = [
     # 门面
     "ControlledLoop",
     "LoopResult",
+    # T2A 新状态 schema 与迁移器
+    "AgentLoopState",
+    "initial_agent_state",
+    "migrate_legacy_checkpoint",
     # 图骨架
     "LoopGraphState",
     "LoopRuntimeContext",

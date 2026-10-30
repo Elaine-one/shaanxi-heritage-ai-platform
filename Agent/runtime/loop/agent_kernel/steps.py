@@ -29,9 +29,8 @@ nudge 标记由模型节点 Command 原子落账（强于旧图）；③ ``route
 
 from __future__ import annotations
 
-import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Mapping
 
 from langchain.agents.middleware import AgentMiddleware
@@ -161,10 +160,11 @@ def _scope_stage(ctx: KernelContext, state: Mapping[str, Any], node: str, step: 
         identity, node, rt.execution_attempt))
 
 
-def _retain_context_costs(ctx: KernelContext, step: int) -> None:
+async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
     """context 阶段异常的辅助成本保留（旧 retain_costs 的 context 分支）。
 
-    事件按阶段身份过滤（身份跨 attempt 稳定），补差入 auxiliary 账本。"""
+    事件按阶段身份过滤（身份跨 attempt 稳定），经 ``stage_usage`` 去重
+    计量（终态回执替换预扣、invocations 计步），补差入 auxiliary 账本。"""
     rt = ctx.rt
     if rt.auxiliary is None:
         return
@@ -172,24 +172,19 @@ def _retain_context_costs(ctx: KernelContext, step: int) -> None:
     if receipts_attr is None:
         return
     try:
-        from Agent.runtime.stage_journal import stage_id
+        from Agent.runtime.stage_journal import stage_id, stage_usage
 
         identity = stage_id(rt.tool_journal.namespace, (ctx.run_id, "context_step", step))
         events = rt.projector.list_after(ctx.run_id)
     except Exception:  # noqa: BLE001 — 事件流不可读时按零保留
         return
-    tokens = 0
-    for event in events:
-        if event.type is not EventType.MODEL_USAGE:
-            continue
-        if event.payload.get("execution_stage_id") != identity:
-            continue
-        tokens += int(event.payload.get("actual_tokens")
-                      or event.payload.get("reserved_tokens") or 0)
-    if tokens <= 0:
+    tokens, steps = stage_usage(events, identity)
+    if tokens <= 0 and steps <= 0:
         return
-    existing = int(getattr(rt.auxiliary, "tokens", 0) or 0)
-    rt.auxiliary.charge(max(0, tokens - existing), 0)
+    # 补差入账（与旧 retain_costs 同式）：账本已有部分不重复收取。
+    existing_tokens = int(getattr(rt.auxiliary, "tokens", 0) or 0)
+    existing_steps = int(getattr(rt.auxiliary, "model_steps", 0) or 0)
+    rt.auxiliary.charge(max(0, tokens - existing_tokens), max(0, steps - existing_steps))
 
 
 def _validate_stage_output(state: Mapping[str, Any], output: Mapping[str, Any],
@@ -227,18 +222,21 @@ class AgentStepsMiddleware(AgentMiddleware):
 
     async def abefore_model(self, state, runtime):
         ctx: KernelContext = runtime.context
-        _scope_stage(ctx, state, "context_step", int(state.get("model_steps", 0)))
+        # 阶段步号在结算前捕获：结算（审阅 aux 步并入）会改 model_steps，
+        # context 作用域与回执键必须同源（P2-6）。
+        ctx.context_stage_step = int(state.get("model_steps", 0))
+        _scope_stage(ctx, state, "context_step", ctx.context_stage_step)
         working = dict(state)
-        # 归档预同步（旧 context_step 每阶段的 sync 语义：先于阶段执行，
+        # 归档预同步（旧 context_step 每阶段的 sync 语义：**无条件**——
+        # 空历史也要建 head，恢复路径的 _require_archive 才能通过；
         # ahead 即 corruption 拦截）。
         history_now = working.get("model_history") or []
-        if history_now:
-            archived = sync_execution_archive(ctx, working, history_now,
-                                              deadline=_deadline(working))
-            if archived > len(history_now):
-                from Agent.runtime.execution_archive import archive_error
+        archived = sync_execution_archive(ctx, working, history_now,
+                                          deadline=_deadline(working))
+        if archived > len(history_now):
+            from Agent.runtime.execution_archive import archive_error
 
-                raise archive_error("archive_ahead")
+            raise archive_error("archive_ahead")
         updates: dict[str, Any] = {}
         if working.get("batch_plan"):
             settled = self._settle_tool_round(working, ctx)
@@ -445,7 +443,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         stage_version = working.get("stage_journal_version")
         receipt_key = None
         if stage_receipts is not None and stage_version == STAGE_VERSION:
-            receipt_key = (ctx.run_id, "context_step", int(working.get("model_steps", 0)))
+            receipt_key = (ctx.run_id, "context_step", ctx.context_stage_step)
             fingerprint = _digest_state(working)
             try:
                 cached = await stage_receipts.begin(
@@ -460,6 +458,11 @@ class AgentStepsMiddleware(AgentMiddleware):
 
                 output = unpack_output(dict(working), cached)
                 _validate_stage_output(dict(working), output, node="context_step")
+                # 旧 cached 分支同款：时限已到不重放阶段结果。
+                if _deadline(working) <= utc_now():
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+                        message="原执行时限已到，未重放阶段结果")
                 return output
         output = await self._run_prepare_context(working, ctx)
         if receipt_key is not None:
@@ -586,9 +589,33 @@ class AgentStepsMiddleware(AgentMiddleware):
                 await _retain_stage_costs(ctx, model_steps + 1)
                 raise
             if cached is not None:
-                replayed = _replay_ai_message(cached)
-                if replayed is not None:
-                    return replayed
+                # 旧 cached 分支同款：unpack 校验信封、validate 校验计数
+                # 单调/历史追加——损坏回执一律 stage_receipt_invalid，
+                # 绝不回落重调模型（P0 门 2 / exactly-once）；失败时保留
+                # 本步已发生成本（与 begin 失败同 containment）。
+                from Agent.runtime.stage_journal import stage_error, unpack_output
+
+                replay_state = dict(state)
+                try:
+                    output = unpack_output(replay_state, cached)
+                    _validate_stage_output(replay_state, output, node="model_step")
+                except HarnessRuntimeError:
+                    await _retain_stage_costs(ctx, model_steps + 1)
+                    raise
+                message = _replay_ai_message(output)
+                if message is None:
+                    await _retain_stage_costs(ctx, model_steps + 1)
+                    raise stage_error("stage_receipt_invalid")
+                from langchain.agents.middleware.types import ModelResponse
+
+                return ExtendedModelResponse(
+                    model_response=ModelResponse(result=[message]),
+                    command=Command(update={
+                        key: output[key] for key in
+                        ("model_steps", "total_tokens", "task_finalizing",
+                         "tool_failure_nudged", "no_progress_nudged")
+                        if key in output}),
+                )
             ctx.stage_receipt_pending = (receipt_key, fingerprint)
         else:
             ctx.stage_receipt_pending = None
@@ -643,15 +670,11 @@ class AgentStepsMiddleware(AgentMiddleware):
         # C71 §5：任务状态每步注入（临时注，不进持久历史）。
         request_notes = _current_task_note(task) + request_notes
 
-        main_receipts = ModelUsageReceipts()
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
 
         def record_model_usage(receipt):
-            if ":" not in str(receipt.get("phase", "")):
-                main_receipts.record(receipt)
-                if rt.pending_model_usage is not None:
-                    rt.pending_model_usage.tokens = main_receipts.total_tokens
-                    rt.pending_model_usage.model_steps = int(main_receipts.attempted)
+            # 只投影事件；计数由模型节点 Command 统一落账（P1-4）——异常
+            # 保留路径从事件流按 ModelUsageReceipts 语义补差。
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.MODEL_USAGE,
                 payload={**receipt, "model_step": model_steps + 1,
@@ -711,16 +734,43 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "heritage_done": True, "heritage_note": note,
                 "heritage_terminal": terminal,
                 "heritage_budget_exhausted": bool(task)})
-        # 阶段回执提交：finish 失败保留已发生成本并归一为
-        # stage_commit_failed（与旧 recorded_stage 同 containment 语义）。
+        # 模型步计数 + 任务政策 + nudge 标记：**随模型节点一次落账**（经
+        # ExtendedModelResponse 的 Command）——旧 model_step 在节点输出里
+        # 提交计数；after_model 失败不得丢持久计数（P1-4）。任务政策每步
+        # 刷新是旧 model_step 的既有语义（C71 §7：工具轮/审阅预算读这里
+        # 固化的额度，不重复查询 TaskPolicy）。
+        response_view = _pack_response(result)
+        usage = int(response_view["response_metadata"].get("heritage_token_usage") or 0)
+        aux_tokens, aux_steps = rt.auxiliary.drain() if rt.auxiliary else (0, 0)
+        model_step_update: dict[str, Any] = {
+            "model_steps": model_steps + 1 + aux_steps,
+            "total_tokens": int(state.get("total_tokens", 0)) + usage + aux_tokens,
+            "task_finalizing": finalizing,
+            "tool_failure_nudged": sorted(failure_nudged),
+            "no_progress_nudged": list(progress_nudged),
+        }
+        if task:
+            model_step_update.update({
+                "task_policy_key": task.key,
+                "deadline": deadline.isoformat(),
+                "model_step_limit": task.model_steps,
+                "tool_round_limit": _tool_round_limit(rt, state, task),
+                "task_token_budget": task.token_budget,
+                "task_output_tokens": task.output_tokens,
+            })
+        # 阶段回执提交：产出与 Command **同一份**状态增量 + 响应信封；
+        # finish 失败保留已发生成本并归一为 stage_commit_failed（与旧
+        # recorded_stage 同 containment 语义）。
         pending_receipt = getattr(ctx, "stage_receipt_pending", None)
         if pending_receipt is not None and stage_receipts is not None:
             receipt_key, fingerprint = pending_receipt
             try:
                 await stage_receipts.finish(receipt_key, fingerprint=fingerprint,
                     attempt_id=rt.execution_attempt,
-                    output={"version": STAGE_VERSION,
-                            "changes": {"response": {"value": _pack_response(result)}}})
+                    output=_pack_stage_output(state, {
+                        **model_step_update,
+                        "response": response_view,
+                    }))
             except HarnessRuntimeError:
                 await _retain_stage_costs(ctx, model_steps + 1)
                 raise
@@ -729,27 +779,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 from Agent.runtime.stage_journal import stage_error
 
                 raise stage_error("stage_commit_failed") from None
-        # nudge 标记 + 任务政策状态与模型节点**同检查点**落账（经
-        # ExtendedModelResponse 的 Command）。任务政策每步刷新是旧
-        # model_step 的既有语义（C71 §7：工具轮/审阅预算读这里固化的
-        # 额度，不重复查询 TaskPolicy）。
-        policy_updates = {
-            "task_finalizing": finalizing,
-            "tool_failure_nudged": sorted(failure_nudged),
-            "no_progress_nudged": list(progress_nudged),
-        }
-        if task:
-            policy_updates.update({
-                "task_policy_key": task.key,
-                "deadline": deadline.isoformat(),
-                "model_step_limit": task.model_steps,
-                "tool_round_limit": _tool_round_limit(rt, state, task),
-                "task_token_budget": task.token_budget,
-                "task_output_tokens": task.output_tokens,
-            })
         return ExtendedModelResponse(
             model_response=result,
-            command=Command(update=policy_updates),
+            command=Command(update=model_step_update),
         )
 
     # ──────────────────────────────────────────────────────────────────
@@ -803,18 +835,10 @@ class AgentStepsMiddleware(AgentMiddleware):
                     status="incomplete", error_code="RUN_LIMIT_EXCEEDED")
             return updates
 
-        # 正常模型步计数（await 边界 a 之后；短路分支不计数）。
-        model_steps = int(state.get("model_steps", 0)) + 1
-        total_tokens = int(state.get("total_tokens", 0)) + int(view["token_usage"])
-        if rt.auxiliary is not None:
-            aux_tokens, aux_steps = rt.auxiliary.drain()
-            total_tokens += aux_tokens
-            model_steps += aux_steps
-        if rt.pending_model_usage is not None:
-            rt.pending_model_usage.tokens = int(view["token_usage"])
-            rt.pending_model_usage.model_steps = 1
-        updates["model_steps"] = model_steps
-        updates["total_tokens"] = total_tokens
+        # 计数已随模型节点 Command 落账（P1-4）：此处只读。pending 账本
+        # 仅服务异常保留路径（节点未提交时的 drain 补偿），正常步不登记。
+        model_steps = int(state.get("model_steps", 0))
+        total_tokens = int(state.get("total_tokens", 0))
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。
@@ -896,11 +920,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                  "arguments": _jsonable(dict(call["arguments"]))}
                 for call in real_calls
             ]
-            # 规划期的预算视图并入本步已发生的用量（本步计数要等本节点
-            # 写回 state；旧图 tool_step 读到的 state 已含模型步用量）。
-            planning_state = dict(state)
-            planning_state["total_tokens"] = int(state.get("total_tokens", 0)) + int(view["token_usage"])
-            updates["batch_plan"] = await self._plan_tool_batch(planning_state, ctx, real_calls)
+            # 本步用量已随模型节点 Command 提交（先于 after_model/工具
+            # 节点），state 即规划期权威预算视图。
+            updates["batch_plan"] = await self._plan_tool_batch(state, ctx, real_calls)
             return updates
 
         if view["content"] or view["continuation"]:
@@ -1097,13 +1119,14 @@ class AgentStepsMiddleware(AgentMiddleware):
 
 
 # ── 模块级工具 ────────────────────────────────────────────────────────────
+# 护栏常量单一来源：从旧图模块导入（T2A 期旧模块仍承载历史投影；删除门
+# 完成后随迁至本包常量）。
 
-_TOOL_FAILURE_NUDGE_THRESHOLD = 3
-_MAX_TRACKED_SIGNATURES = 40
-_PLANNING_TOOL_NAMES = frozenset({
-    "start_planning", "update_draft", "read_working_draft",
-    "edit_working_draft", "refresh_working_itinerary",
-})
+from ..graph_loop import (  # noqa: E402
+    _MAX_TRACKED_SIGNATURES,
+    _PLANNING_TOOL_NAMES,
+    _TOOL_FAILURE_NUDGE_THRESHOLD,
+)
 
 
 def _answer_text(value: Any) -> str:
@@ -1113,6 +1136,15 @@ def _answer_text(value: Any) -> str:
     if isinstance(value, Mapping) and "answer" in value:
         return str(value["answer"])
     return "" if value is None else str(value)
+
+
+def _pack_stage_output(state: Mapping[str, Any], output: Mapping[str, Any]) -> dict[str, Any]:
+    """阶段产出 → 回执信封（``pack_output`` 增量 + 单值变更，统一经
+    seal 校验的 ``{"version", "changes"}`` 形态）。"""
+    from Agent.runtime.stage_journal import pack_output
+
+    packed = pack_output(dict(state), dict(output))
+    return packed
 
 
 def _digest_state(state: Mapping[str, Any]) -> str:
@@ -1152,15 +1184,11 @@ def _pack_response(result: Any) -> dict[str, Any]:
     }
 
 
-def _replay_ai_message(cached: Any) -> AIMessage | None:
-    """回执缓存 → 重放响应（不重调模型）；形态不合法返回 None（照常执行）。"""
-    if not isinstance(cached, Mapping):
+def _replay_ai_message(output: Mapping[str, Any]) -> AIMessage | None:
+    """回执产出（unpack 后）→ 重放响应；形态不合法返回 None。"""
+    if not isinstance(output, Mapping):
         return None
-    changes = cached.get("changes")
-    if not isinstance(changes, Mapping):
-        return None
-    entry = changes.get("response")
-    response = entry.get("value") if isinstance(entry, Mapping) else None
+    response = output.get("response")
     if not isinstance(response, Mapping):
         return None
     return AIMessage(

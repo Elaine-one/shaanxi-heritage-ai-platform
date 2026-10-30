@@ -399,14 +399,20 @@ class TestResumeRunConsistency:
                        headers=SessionIdentityProviderStub.headers("intruder"))
             run_a = r.json()["run_id"]
             inter_b = None
-            for _ in range(50):
-                snap = c.get(f"/api/v1/runs/{run_b}",
-                             headers=SessionIdentityProviderStub.headers("owner")).json()
-                if snap["status"] == "waiting_for_user" and snap["interaction_id"]:
-                    inter_b = snap["interaction_id"]
-                    break
+            run_a_waiting = False
+            for _ in range(100):
+                snap_b = c.get(f"/api/v1/runs/{run_b}",
+                               headers=SessionIdentityProviderStub.headers("owner")).json()
+                if not run_a_waiting:
+                    snap_a = c.get(f"/api/v1/runs/{run_a}",
+                                   headers=SessionIdentityProviderStub.headers("intruder")).json()
+                    run_a_waiting = (snap_a["status"] == "waiting_for_user")
+                if snap_b["status"] == "waiting_for_user" and snap_b["interaction_id"]:
+                    inter_b = snap_b["interaction_id"]
+                    if run_a_waiting:
+                        break
                 time.sleep(0.02)
-            assert inter_b is not None
+            assert inter_b is not None and run_a_waiting
             # intruder：Run A 路径 + owner 的 interaction B → 必须 403 THREAD_FORBIDDEN
             r = c.post(f"/api/v1/runs/{run_a}/interactions/{inter_b}/resume",
                        json={"answer": "是"},

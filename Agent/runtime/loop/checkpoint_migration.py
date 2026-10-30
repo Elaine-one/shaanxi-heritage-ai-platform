@@ -34,7 +34,6 @@ from Agent.core.contracts import ErrorCode
 from ..errors import HarnessRuntimeError
 from ..execution_archive import ARCHIVE_VERSION
 from ..stage_journal import STAGE_VERSION
-from ..types import InteractionRequest
 from .agent_state import EXECUTION_STATE_KEYS, MIGRATION_VERSION, project_messages_from_history
 from .graph_loop import LoopGraphState, interaction_from_value
 from .model_history import history_from_state
@@ -124,11 +123,11 @@ def transform_legacy_values(
         raise _checkpoint_failure("执行现场归属不匹配，拒绝迁移")
     _validate_protocol_versions(old_values)
 
-    raw_history = old_values.get("model_history")
-    if raw_history is None:
-        # 极旧现场：按旧运行时读路径物化 legacy 尾部（不伪造更早消息）。
-        # 注意剔除 ``model_history`` 键本身——``history_from_state`` 视
-        # 显式 None 为非法格式（键存在即校验），而旧现场语义是"键缺失"。
+    raw_history = old_values.get("model_history") if "model_history" in old_values else None
+    if raw_history is None and "model_history" not in old_values:
+        # 极旧现场（键缺失）：按旧运行时读路径物化 legacy 尾部（不伪造
+        # 更早消息）。显式 None 视为非法格式（与旧运行时 history_from_state
+        # 的"键存在即校验"一致）。
         from .graph_loop import _tool_call_from_dict, _tool_result_from_dict
 
         legacy_view = {
@@ -189,18 +188,34 @@ def transform_legacy_values(
     pending_calls = old_values.get("pending_calls")
     if (not waiting and isinstance(pending_calls, list) and pending_calls
             and all(isinstance(call, Mapping) for call in pending_calls)):
-        values["batch_plan"] = {
-            str(call.get("tool_call_id")): {
-                "kind": "scheduled",
-                "call": {
-                    "tool_call_id": str(call.get("tool_call_id")),
-                    "name": str(call.get("name")),
-                    "arguments": dict(call.get("arguments") or {}),
-                },
-            }
-            for call in pending_calls
-            if call.get("tool_call_id") and call.get("name")
-        }
+        plan: dict[str, Any] = {}
+        projected_calls: list[dict[str, Any]] = []
+        for call in pending_calls:
+            call_id, name = call.get("tool_call_id"), call.get("name")
+            if not call_id or not name:
+                raise _checkpoint_failure(
+                    "工具轮现场包含缺身份的调用，拒绝迁移（fail-closed）",
+                    index=len(projected_calls),
+                )
+            entry = {"tool_call_id": str(call_id), "name": str(name),
+                     "arguments": dict(call.get("arguments") or {})}
+            plan[str(call_id)] = {"kind": "scheduled", "call": entry}
+            projected_calls.append(entry)
+        if plan:
+            values["batch_plan"] = plan
+            # 结构投影：旧图的中断模型步只落了 pending_calls（AIMessage 不
+            # 在 checkpoint 里）；按真实调用数据重建结构视图，使恢复流程
+            # 经 after_model 路由进入工具节点消费批计划。非伪造：调用身份
+            # 与参数 1:1 来自旧现场。
+            from langchain_core.messages import AIMessage
+
+            projected = AIMessage(
+                content=str(old_values.get("pending_tool_content") or ""),
+                tool_calls=[{"name": entry["name"], "args": entry["arguments"],
+                             "id": entry["tool_call_id"]}
+                            for entry in projected_calls],
+            )
+            values["messages"] = list(values.get("messages") or []) + [projected]
     return values
 
 
@@ -257,7 +272,12 @@ async def migrate_legacy_checkpoint(
         old_values, waiting=waiting, expected_scope=expected_scope
     )
     try:
-        await new_graph.aupdate_state(dict(config), values)
+        # mid_run 现场（批计划已建）经 "model" 节点写入（两图通用名）：
+        # 其路由读取最后一条消息的 tool_calls → 恢复流程进入工具节点消费
+        # 批计划（生产图经 after_model 钩子路由；批执行由 call 级回执保证
+        # 恰好一次）。
+        as_node = "model" if values.get("batch_plan") else None
+        await new_graph.aupdate_state(dict(config), values, as_node=as_node)
     except Exception as exc:  # noqa: BLE001 — 写失败必须 fail-closed
         raise _checkpoint_failure("迁移现场写入失败（新图状态写入异常）") from exc
     return MigrationOutcome(

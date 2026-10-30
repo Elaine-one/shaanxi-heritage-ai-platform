@@ -231,21 +231,22 @@ class ControlledLoop:
             self._require_archive(snapshot, config)
             return False
         if values and isinstance(values.get("interaction"), Mapping):
-            # 无 live interrupt 但有交互现场：旧图 waiting 站点（interrupt
-            # 任务不跨图可见，P0-9 实测）或已迁移未消费的现场。经迁移器
-            # 幂等收口（含归属/协议版本 fail-closed 校验）。
-            await self._migrate_if_legacy(config, run_id=run_id,
-                                          expected_scope=expected_scope)
-            snapshot = await self._graph.aget_state(dict(config))
-            self._require_scope(dict(snapshot.values or {}), expected_scope, run_id)
-            self._require_archive(snapshot, config)
-            return True
-        if not values:
-            # 新图无现场：可能是旧图现场（通道名相同但值未迁移的场景不会
-            # 出现——旧值对新图可见；此处为真缺失）→ fail-closed。
+            if values.get("migration_version") is not None:
+                # 已迁移现场（答案未消费）：普通 invoke，模型前钩子消费答案。
+                return True
+            if "messages" not in values:
+                # 新图结构通道缺失 → 旧图 waiting 站点（interrupt 任务不跨图
+                # 可见，P0-9 实测）。经迁移器幂等收口（含归属/协议版本
+                # fail-closed 校验）。
+                await self._migrate_if_legacy(config, run_id=run_id,
+                                              expected_scope=expected_scope)
+                snapshot = await self._graph.aget_state(dict(config))
+                self._require_scope(dict(snapshot.values or {}), expected_scope, run_id)
+                self._require_archive(snapshot, config)
+                return True
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.CHECKPOINT_FAILURE,
-                message="执行现场缺失或已终结，无法从挂起点恢复",
+                message="挂起现场未闭合（缺少可消费的恢复入口）",
                 run_id=run_id,
             )
         raise HarnessRuntimeError.from_error(

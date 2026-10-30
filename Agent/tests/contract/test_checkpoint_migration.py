@@ -327,10 +327,13 @@ class TestTransformFailClosed:
 
     def test_legacy_tail_materialized_without_fabrication(self):
         """极旧现场（无 model_history 键）：按旧运行时同一 legacy 投影物化，
-        不推断更早消息。"""
+        不推断更早消息。显式 None 与旧运行时同判：非法（键存在即校验）。"""
+        with pytest.raises(HarnessRuntimeError):
+            transform_legacy_values(
+                {**self.BASE, "model_history": None}, waiting=False, expected_scope=None)
         values = transform_legacy_values(
-            {**self.BASE, "model_history": None,
-             "interaction_history": [{"prompt": "玩几天？", "answer": "3 天"}]},
+            {k: v for k, v in self.BASE.items() if k != "model_history"}
+            | {"interaction_history": [{"prompt": "玩几天？", "answer": "3 天"}]},
             waiting=False, expected_scope=None,
         )
         kinds = [entry["kind"] for entry in values["model_history"]]
@@ -386,3 +389,66 @@ class TestRealSamples:
             return outcome, dict(snap.values)
         finally:
             await cm.__aexit__(None, None, None)
+
+
+class TestMidRunEndToEndRecovery:
+    """旧 mid-run 现场迁移 → 生产内核恢复的端到端契约（审核 P1-5 补强）。
+
+    锁定：迁移写入后 next 落在工具消费路径；委托按批计划执行恰好一次；
+    结算（计数/历史/批计划清空）成立。
+    """
+
+    def test_mid_run_site_recovers_through_kernel(self):
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import AgentLoopState
+        from _runtime_fakes import make_tool
+
+        executed = []
+
+        async def weather(**kwargs):
+            executed.append(kwargs)
+            return {"temp": 20}
+
+        model = FakeModel([ModelResponse(content="完成", done=True, token_usage=4)])
+        saver = InMemorySaver()
+        _legacy, _final, saver = _make_legacy_site(
+            FakeModel([ModelResponse(content="完成", done=True)]), saver=saver)
+        legacy_graph = build_loop_graph(checkpointer=saver)
+        asyncio.run(legacy_graph.aupdate_state(
+            _config("r1"),
+            {"pending_calls": [{"tool_call_id": "c1", "name": "weather",
+                                "arguments": {"city": "西安"}}],
+             "pending_tool_content": "查一下天气",
+             "tool_rounds": 0,
+             "execution_scope": _scope("r1", "t1")},
+            as_node="tool_step",
+        ))
+        # 迁移：生产内核图 + 真实中间件组
+        kernel_graph, adapter = build_agent_loop_graph(checkpointer=saver)
+        outcome = asyncio.run(migrate_legacy_checkpoint(
+            legacy_graph=build_loop_graph(checkpointer=saver),
+            new_graph=kernel_graph,
+            run_id="r1", thread_id="t1",
+            expected_scope=_scope("r1", "t1"),
+            config=_config("r1"),
+        ))
+        assert outcome.kind == "mid_run"
+
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.core.contracts import InMemoryRuntimeEventStore
+
+        rt = LoopRuntimeContext(model=model,
+            executor=ToolExecutor([make_tool("weather", weather)], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        adapter.kernel = ctx
+        final = asyncio.run(kernel_graph.ainvoke(None, _config("r1"), context=ctx))
+        assert executed == [{"city": "西安"}]  # 恰好一次
+        assert final["tool_rounds"] == 1
+        assert final["batch_plan"] == {}
+        kinds = [entry["kind"] for entry in final["model_history"]]
+        # 前导 assistant 来自播种前的完成轮（真实历史保留）；恢复轮追加
+        # 工具交换与最终收尾。
+        assert kinds[0] == "assistant"
+        assert kinds[-2:] == ["tool_exchange", "assistant"]
