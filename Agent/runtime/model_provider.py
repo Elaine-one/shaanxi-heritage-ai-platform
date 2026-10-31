@@ -648,6 +648,9 @@ class ModelInteractionRequest:
     # 透传、不做词表校验——字段合法性、答案到受控值的映射由 api_v1/domain
     # 在写入草稿时收口（runtime 不依赖 domain）。
     field: str = ""
+    # T3 多问题批量：questions[]（空 = 单题旧形态）。每项为
+    # {id, prompt, options, multi_select, allow_free_text, field}。
+    questions: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1903,6 +1906,24 @@ class ProviderRuntimeModel:
         )
         if call is None:
             return result
+        batch = self._extract_ask_user_questions(call.arguments)
+        if batch is not None:
+            # T3：批量形态（一次中断 N 题）；顶层 prompt 由第一题派生，
+            # 旧消费者（SSE/Transcript 摘要）仍可读。
+            return ModelCallResult(
+                content=result.content,
+                reasoning_content=result.reasoning_content,
+                usage=result.usage,
+                finish_reason=result.finish_reason,
+                interaction=ModelInteractionRequest(
+                    prompt=str(batch[0]["prompt"]),
+                    options=tuple(batch[0].get("options") or ()),
+                    multi_select=bool(batch[0].get("multi_select")),
+                    allow_free_text=bool(batch[0].get("allow_free_text", True)),
+                    field=str(batch[0].get("field") or ""),
+                    questions=batch,
+                ),
+            )
         question = call.arguments.get("question")
         if not isinstance(question, str) or not question.strip():
             return result
@@ -1935,6 +1956,32 @@ class ProviderRuntimeModel:
                 field=field.strip() if isinstance(field, str) else "",
             ),
         )
+
+    @staticmethod
+    def _extract_ask_user_questions(arguments: Any) -> tuple[dict[str, Any], ...] | None:
+        """``ask_user`` 的 ``questions[]`` 归一化（T3）；无数组返回 None。
+
+        任何非法（未知字段/缺 id/空正文/重复 id/超每批上限/选项非法）→
+        返回 None（降级为单题路径；单题也非法则整条调用保留为普通工具
+        调用，由内核 fail-closed）。
+        """
+        from .interaction_batch import (
+            InteractionAnswersInvalid,
+            normalize_questions,
+        )
+
+        if not isinstance(arguments, dict):
+            return None
+        raw = arguments.get("questions")
+        if raw is None:
+            return None
+        try:
+            # 每批题数用契约默认值（8）；生产上限（AGENT_INTERACTION_MAX_
+            # QUESTIONS_PER_BATCH）由内核在挂起前按装配配置再校验一次。
+            specs = normalize_questions(raw)
+        except InteractionAnswersInvalid:
+            return None
+        return tuple(spec.to_payload() for spec in specs)
 
     async def _invoke(
         self, call_request: ModelCallRequest,
@@ -2105,6 +2152,9 @@ class ProviderRuntimeModel:
                 interaction_multi_select=result.interaction.multi_select,
                 interaction_allow_free_text=result.interaction.allow_free_text,
                 interaction_field=result.interaction.field,
+            # T3：批量题目透传（空元组=单题旧形态）。
+            interaction_questions=tuple(
+                dict(item) for item in result.interaction.questions),
                 done=False,
                 token_usage=token_usage,
                 streamed=streamed,

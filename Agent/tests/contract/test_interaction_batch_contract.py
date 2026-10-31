@@ -1,0 +1,222 @@
+# -*- coding: utf-8 -*-
+"""T3 多问题批量交互契约。
+
+锁定（方案 §6）：
+1. ``questions[]`` 字段冻结（``id/prompt/options/multi_select/allow_free_text
+   /field``）；未知字段/缺 id/空正文/重复 id/超每批上限 → 整批拒绝；
+2. 单题兼容：``questions`` 为空时合成 ``q1``（旧单题现场），**不是**默认作答；
+3. ``answer`` 与 ``answers`` 只能取一（互斥）；数量不符/未知 id/重复 id/
+   空答案 → 整批拒绝、同批可重试（不部分接受）；
+4. 答案顺序按**题目定义**重排（与提交顺序无关）；
+5. ``answer_hash`` 规范化（键排序/UTF-8/无空白）+ 幂等键可复现；
+6. 两道护栏：每批题数（默认 4）与每 Run 题数（默认 16）。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from Agent.runtime.interaction_batch import (
+    DEFAULT_MAX_QUESTIONS_PER_BATCH,
+    DEFAULT_MAX_QUESTIONS_PER_RUN,
+    InteractionAnswersInvalid,
+    QuestionSpec,
+    answer_hash,
+    answers_from_payload,
+    canonical_answers,
+    format_answers_for_model,
+    normalize_questions,
+    question_specs,
+)
+from Agent.runtime.types import InteractionRequest, ResumeInteractionCommand
+
+
+def _interaction(*questions, field=""):
+    return InteractionRequest.create(
+        run_id="r", thread_id="t", type="ask_user",
+        prompt=questions[0]["prompt"] if questions else "单题",
+        questions=questions, field=field)
+
+
+class TestQuestionSpec:
+    def test_frozen_fields_roundtrip(self):
+        spec = QuestionSpec(id="q1", prompt="从哪出发？", options=("西安", "宝鸡"),
+                            multi_select=False, allow_free_text=True,
+                            field="departure_location")
+        payload = spec.to_payload()
+        assert set(payload) == {"id", "prompt", "options", "multi_select",
+                                "allow_free_text", "field"}
+        assert payload["options"] == ["西安", "宝鸡"]
+
+    @pytest.mark.parametrize("kwargs", [
+        {"id": "", "prompt": "x"}, {"id": "q1", "prompt": "  "},
+        {"id": "x" * 65, "prompt": "x"},
+    ])
+    def test_invalid_spec_rejected(self, kwargs):
+        with pytest.raises(ValueError):
+            QuestionSpec(**kwargs)
+
+
+class TestNormalizeQuestions:
+    def test_valid_batch(self):
+        specs = normalize_questions([
+            {"id": "q1", "prompt": "出发地？", "options": ["西安"]},
+            {"id": "q2", "prompt": "天数？", "allow_free_text": True},
+        ])
+        assert [s.id for s in specs] == ["q1", "q2"]
+        assert specs[0].options == ("西安",)
+
+    def test_unknown_field_rejected(self):
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            normalize_questions([{"id": "q1", "prompt": "x", "camelCase": 1}])
+        assert exc.value.reason == "question_unknown_field"
+
+    def test_duplicate_id_rejected(self):
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            normalize_questions([{"id": "q1", "prompt": "a"},
+                                 {"id": "q1", "prompt": "b"}])
+        assert exc.value.reason == "question_id_duplicated"
+
+    def test_empty_rejected(self):
+        with pytest.raises(InteractionAnswersInvalid):
+            normalize_questions([])
+
+    def test_batch_limit(self):
+        many = [{"id": f"q{i}", "prompt": "x"} for i in range(5)]
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            normalize_questions(many, max_questions=4)
+        assert exc.value.reason == "questions_over_batch_limit"
+
+    def test_batch_limit_boundary(self):
+        four = [{"id": f"q{i}", "prompt": "x"} for i in range(4)]
+        assert len(normalize_questions(four, max_questions=4)) == 4
+
+
+class TestSingleQuestionCompat:
+    def test_legacy_interaction_synthesizes_single_question(self):
+        legacy = InteractionRequest.create(
+            run_id="r", thread_id="t", type="clarification",
+            prompt="从哪出发？", options=["西安"], field="departure_location")
+        specs = question_specs(legacy)
+        assert len(specs) == 1
+        assert specs[0].id == "q1"
+        assert specs[0].prompt == "从哪出发？"
+        assert specs[0].field == "departure_location"
+
+    def test_legacy_single_answer_still_works(self):
+        legacy = InteractionRequest.create(
+            run_id="r", thread_id="t", type="clarification", prompt="从哪出发？")
+        assert answers_from_payload(legacy, answer="西安") == (("q1", "西安"),)
+
+
+class TestAnswersPayload:
+    def test_answer_and_answers_mutually_exclusive(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction, answer="x",
+                                 answers=[{"id": "q1", "answer": "x"}])
+        assert exc.value.reason == "answer_and_answers_both_provided"
+
+    def test_neither_provided_rejected(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction)
+        assert exc.value.reason == "answer_missing"
+
+    def test_single_answer_for_multi_question_rejected(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"},
+                                   {"id": "q2", "prompt": "b"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction, answer="x")
+        assert exc.value.reason == "single_answer_for_multi_question"
+
+    def test_batch_answers_reordered_by_question_definition(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"},
+                                   {"id": "q2", "prompt": "b"})
+        pairs = answers_from_payload(interaction, answers=[
+            {"id": "q2", "answer": "B"}, {"id": "q1", "answer": "A"}])
+        assert pairs == (("q1", "A"), ("q2", "B"))
+
+    def test_count_mismatch_rejected(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"},
+                                   {"id": "q2", "prompt": "b"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction,
+                                 answers=[{"id": "q1", "answer": "A"}])
+        assert exc.value.reason == "answers_count_mismatch"
+
+    def test_unknown_id_rejected(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction,
+                                 answers=[{"id": "zzz", "answer": "A"}])
+        assert exc.value.reason == "answer_unknown_question"
+
+    def test_empty_answer_rejected(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction,
+                                 answers=[{"id": "q1", "answer": "   "}])
+        assert exc.value.reason == "answer_empty"
+
+    def test_extra_entry_fields_rejected(self):
+        interaction = _interaction({"id": "q1", "prompt": "a"})
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            answers_from_payload(interaction, answers=[
+                {"id": "q1", "answer": "A", "extra": 1}])
+        assert exc.value.reason == "answer_entry_fields_invalid"
+
+
+class TestAnswerHash:
+    def test_canonical_and_stable(self):
+        pairs = [("q1", "A"), ("q2", "B")]
+        assert answer_hash(pairs) == answer_hash(list(pairs))
+        assert canonical_answers(pairs) == [
+            {"id": "q1", "answer": "A"}, {"id": "q2", "answer": "B"}]
+
+    def test_order_sensitive_after_normalization(self):
+        # 门面先按题目定义重排，故不同提交顺序归一后 hash 相同
+        interaction = _interaction({"id": "q1", "prompt": "a"},
+                                   {"id": "q2", "prompt": "b"})
+        p1 = answers_from_payload(interaction, answers=[
+            {"id": "q1", "answer": "A"}, {"id": "q2", "answer": "B"}])
+        p2 = answers_from_payload(interaction, answers=[
+            {"id": "q2", "answer": "B"}, {"id": "q1", "answer": "A"}])
+        assert answer_hash(p1) == answer_hash(p2)
+
+    def test_different_answers_differ(self):
+        assert answer_hash([("q1", "A")]) != answer_hash([("q1", "B")])
+
+
+class TestRenderForModel:
+    def test_single_answer_plain(self):
+        assert format_answers_for_model([("q1", "西安")]) == "西安"
+
+    def test_multi_numbered(self):
+        assert format_answers_for_model([("q1", "A"), ("q2", "B")]) == "1. A\n2. B"
+
+
+class TestCommandContract:
+    def test_answers_payload_frozen(self):
+        command = ResumeInteractionCommand(
+            interaction_id="i", answers=[{"id": "q1", "answer": "A"}])
+        assert command.answers == ({"id": "q1", "answer": "A"},)
+        assert command.answer is None
+
+    def test_single_answer_still_supported(self):
+        command = ResumeInteractionCommand(interaction_id="i", answer="A",
+                                           actor_user_id="u")
+        assert command.answer == "A" and command.answers is None
+
+
+class TestGuards:
+    def test_defaults_match_plan(self):
+        assert DEFAULT_MAX_QUESTIONS_PER_BATCH == 4
+        assert DEFAULT_MAX_QUESTIONS_PER_RUN == 16
+
+    def test_limits_expose_both(self):
+        from Agent.core.contracts import for_testing
+
+        limits = for_testing()
+        assert limits.interaction_max_questions_per_batch == 4
+        assert limits.interaction_max_questions_per_run == 16

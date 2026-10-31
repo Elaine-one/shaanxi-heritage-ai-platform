@@ -489,11 +489,24 @@ async def resume_interaction(
     # 端点自持护栏（不只是依赖处理器内部降级）：resume 是主操作、草稿写入
     # 是增强，「写不进去」在任何实现下都不得升级为「对话恢复不了」——否则
     # 该保证就只是某一个 sink 实现的性质，而非本端点声明的契约。
+    # T3：批量形态的逐题答案（顺序无关，harness 按题目定义重排）。
+    answers_payload = (
+        tuple({"id": item.id, "answer": item.answer} for item in body.answers)
+        if body.answers is not None else None
+    )
     if deps.interaction_answer_sink is not None:
         try:
-            await deps.interaction_answer_sink(
-                deps.harness, run_id, body.answer, actor,
-            )
+            # 单题形态保持三参旧契约（既有 sink 实现/替身不受影响）；
+            # 批量形态才传 answers 关键字（组合根装配的 sink 支持）。
+            if answers_payload is None:
+                await deps.interaction_answer_sink(
+                    deps.harness, run_id, body.answer, actor,
+                )
+            else:
+                await deps.interaction_answer_sink(
+                    deps.harness, run_id, None, actor,
+                    answers=answers_payload,
+                )
         except Exception as exc:  # noqa: BLE001 - 降级：草稿未写入不阻断 resume
             _LOGGER.warning(
                 "交互答案落库失败（已降级，不阻断 resume）：run=%s err=%s",
@@ -502,6 +515,7 @@ async def resume_interaction(
     handle = await deps.harness.resume_interaction(ResumeInteractionCommand(
         interaction_id=interaction_id,
         answer=body.answer,
+        answers=answers_payload,
         actor_user_id=actor,
         execution_context=await planning_execution_context(deps, request, actor),
         run_id=run_id,  # B03 校验 interaction 所属 Run == 路径 run_id

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import Any, Mapping
 
 from Agent.core.contracts.immutable import freeze_immutable_value
@@ -74,19 +75,31 @@ class StartGenerationCommand:
 
 @dataclass(frozen=True)
 class ResumeInteractionCommand:
-    """恢复同一 pending interaction 的命令（§6：button value 或 free text）。"""
+    """恢复同一 pending interaction 的命令（§6：button value 或 free text）。
+
+    T3 批量形态：``answer``（单题旧形态）与 ``answers``（``[{id, answer}]``
+    批量新形态）**只能取一**——同时提供/都缺 → ``VALIDATION_ERROR``（由
+    调用方经 ``interaction_batch.answers_from_payload`` 判定，本类只承载）。
+    """
 
     interaction_id: str
-    answer: str
-    actor_user_id: str
+    answer: str | None = None
+    actor_user_id: str = ""
     run_id: str | None = None  # 冗余标识；恢复时以 interaction 绑定 run 为准
     metadata: dict[str, Any] = field(default_factory=dict)
     execution_context: Mapping[str, Any] = field(default_factory=dict)
+    #: 批量答案（与 ``answer`` 互斥）；元素形如 ``{"id": ..., "answer": ...}``。
+    answers: tuple[Mapping[str, Any], ...] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.execution_context, Mapping):
             raise TypeError('execution_context 必须为映射')
         object.__setattr__(self, 'execution_context', freeze_immutable_value(self.execution_context))
+        if self.answers is not None:
+            if not isinstance(self.answers, (list, tuple)):
+                raise TypeError('answers 必须是序列')
+            object.__setattr__(self, 'answers', tuple(
+                freeze_immutable_value(dict(item)) for item in self.answers))
 
 
 @dataclass(frozen=True)
@@ -113,6 +126,11 @@ class InteractionRequest:
     # ``run_store`` 的 JSON 列 ``asdict``/``**payload`` 双向兼容存量行
     # （旧行读出空串，语义=未声明，服务端据此不写草稿）。
     field: str = ""
+    # T3 批量题目（原始映射元组，形如
+    # {"id","prompt","options","multi_select","allow_free_text","field"}）。
+    # 空 = 旧单题现场（顶层字段即该题）；非空时顶层 prompt 由第一题派生，
+    # 旧消费者（SSE/Transcript 摘要）仍可读。序列化经 asdict/JSON 往返无损。
+    questions: tuple[Mapping[str, Any], ...] = ()
 
     @classmethod
     def create(
@@ -127,6 +145,7 @@ class InteractionRequest:
         multi_select: bool = False,
         allow_free_text: bool = True,
         field: str = "",
+        questions: Sequence[Mapping[str, Any]] = (),
     ) -> "InteractionRequest":
         return cls(
             interaction_id=new_interaction_id(),
@@ -139,6 +158,7 @@ class InteractionRequest:
             multi_select=multi_select,
             allow_free_text=allow_free_text,
             field=field,
+            questions=tuple(dict(item) for item in questions),
         )
 
 

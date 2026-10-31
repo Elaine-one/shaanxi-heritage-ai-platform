@@ -76,6 +76,10 @@ from ..graph_loop import (
 from ..model_history import research_record_id, tool_call_signature
 from .spill import apply_tool_spill
 from Agent.runtime.model_provider import ModelProviderFailureKind
+from Agent.runtime.interaction_batch import (
+    InteractionAnswersInvalid,
+    normalize_questions,
+)
 from Agent.runtime.middlewares.tool_promotion import (
     catalog_hash,
     deferred_tool_names,
@@ -1063,6 +1067,37 @@ class AgentStepsMiddleware(AgentMiddleware):
                     message=(f"达到单 Run 交互轮数上限 {_MAX_INTERACTIONS_PER_RUN}"),
                     run_id=ctx.run_id,
                 )
+            # T3：题目列表（空=单题旧形态）+ 两道护栏（每批/每 Run 题数）。
+            raw_questions = list(ask_args.get("questions") or [])
+            if raw_questions:
+                try:
+                    specs = normalize_questions(
+                        raw_questions,
+                        max_questions=int(getattr(
+                            rt.limits, "interaction_max_questions_per_batch", 4)))
+                except InteractionAnswersInvalid as error:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        message=f"提问参数不合法：{error.reason}",
+                        run_id=ctx.run_id,
+                        details={"reason": error.reason},
+                    ) from None
+                questions_payload = [spec.to_payload() for spec in specs]
+            else:
+                questions_payload = []
+            questions_before = int(state.get("question_count") or 0)
+            questions_after = questions_before + max(1, len(questions_payload))
+            run_limit = int(getattr(
+                rt.limits, "interaction_max_questions_per_run", 16))
+            if questions_after > run_limit:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_LIMIT_EXCEEDED,
+                    message=(f"达到单 Run 提问数上限 {run_limit}"
+                             "（AGENT_INTERACTION_MAX_QUESTIONS_PER_RUN）"),
+                    run_id=ctx.run_id,
+                    details={"limit_key": "AGENT_INTERACTION_MAX_QUESTIONS_PER_RUN",
+                             "limit": run_limit, "current": questions_before},
+                )
             interaction = InteractionRequest.create(
                 run_id=ctx.run_id, thread_id=ctx.thread_id, type="clarification",
                 prompt=str(ask_args.get("prompt") or "需要您确认"),
@@ -1070,6 +1105,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 multi_select=bool(ask_args.get("multi_select") or False),
                 allow_free_text=bool(ask_args.get("allow_free_text", True)),
                 field=str(ask_args.get("field") or ""),
+                questions=questions_payload,
             )
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.INTERACTION_REQUEST,
@@ -1080,10 +1116,13 @@ class AgentStepsMiddleware(AgentMiddleware):
                     "multi_select": interaction.multi_select,
                     "allow_free_text": interaction.allow_free_text,
                     "field": interaction.field,
+                    # T3：多题卡渲染载荷（空=单题，前端走旧卡）。
+                    "questions": [dict(item) for item in interaction.questions],
                 })
             updates["pending_interaction_content"] = str(view["content"] or "")
             updates["interaction"] = _interaction_to_dict(interaction)
             updates["interaction_count"] = interaction_count + 1
+            updates["question_count"] = questions_after
             updates["suspended_at"] = utc_now().isoformat()
             return updates
 

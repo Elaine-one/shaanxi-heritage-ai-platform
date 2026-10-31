@@ -87,6 +87,7 @@ import logging
 import uuid
 from datetime import datetime
 from functools import partial
+from collections.abc import Mapping
 from typing import Any, AsyncIterator
 
 try:
@@ -125,6 +126,7 @@ from .context_binding import (
     retrieve_run_knowledge,
 )
 from .checkpoint import open_sqlite_checkpointer
+from .interaction_batch import answer_hash, render_answer_for_model
 from .transcript_output import persist_failure_notice, persist_visible_output
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector
@@ -738,7 +740,9 @@ class PersistentHeritageHarness:
     async def _execute_loop(
         self, run_id: str, user_input: str, *, execution_token: str | None,
         execution_context: Any | None = None,
-        resume_answer: str | None = None, restore_tool_round=False, execution_site=None,
+        resume_answer: str | None = None,
+        resume_answers: "tuple[Mapping[str, Any], ...] | None" = None,
+        restore_tool_round=False, execution_site=None,
         restore_execution=False,
         external_lease=False,
     ) -> None:
@@ -795,7 +799,8 @@ class PersistentHeritageHarness:
                 recovery=recovery,
                 context=context,
                 allowed_tools=allowed_tools,
-                resume_answer=resume_answer, restore_tool_round=restore_tool_round,
+                resume_answer=resume_answer, resume_answers=resume_answers,
+                restore_tool_round=restore_tool_round,
                 restore_execution=restore_execution,
                 execution_site=execution_site,
             )
@@ -849,9 +854,14 @@ class PersistentHeritageHarness:
     async def _resume_loop(
         self, run_id: str, answer: str, *, execution_token: str | None,
         execution_context: Any | None = None,
+        answers: "tuple[Mapping[str, Any], ...] | None" = None,
     ) -> None:
         await self._execute_loop(run_id, answer, execution_token=execution_token,
-            execution_context=execution_context, resume_answer=answer)
+            execution_context=execution_context,
+            # 批量形态：answer 为渲染文本（Transcript 摘要），answers 为
+            # 配对载荷（门面据此校验并渲染下一模型步输入）。
+            resume_answer=None if answers is not None else answer,
+            resume_answers=answers)
 
     def _spawn(self, run_id: str, coro) -> None:
         self._ensure_open()
@@ -1390,6 +1400,14 @@ class PersistentHeritageHarness:
                 message="该交互不在等待恢复状态",
                 details={"interaction_id": command.interaction_id},
             )
+        # T3：答案先校验（数量/id 配对/互斥/上限）再准入——非法答案不得把
+        # Run 从 WAITING 推进（同批可重试）。
+        answer_pairs = self._validate_resume_answers(run, command)
+        # T3 幂等键 (interaction_id, answer_hash)：同批重复 resume（上一次
+        # 已成功准入）→ 返回当前 Run 状态，不重复落 Transcript。
+        if self._resume_already_applied(run, answer_pairs):
+            return RunHandle(run_id=run.run_id, thread_id=run.thread_id,
+                             status=run.status)
         execution_token = uuid.uuid4().hex
         advanced = self._run_store.acquire_resume(
             run.run_id, execution_token=execution_token
@@ -1412,19 +1430,25 @@ class PersistentHeritageHarness:
         # 之外，失败时回滚无法自动完成；与 start 路径「transcript 失败
         # 安全终态」对齐，失败即终止恢复并以 FAILED 收敛）。
         try:
-            self._transcript_repo.append(
-                TranscriptMessage(
-                    message_id=f"msg-{run.run_id}-r-{uuid.uuid4().hex[:8]}",
-                    thread_id=run.thread_id,
-                    sequence=self._transcript_repo.list_messages(
-                        run.thread_id
-                    ).__len__()
-                    + 1,
-                    role=MessageRole.USER,
-                    content=command.answer,
-                    run_id=run.run_id,
+            # T3：**每题一对**（provenance 带题 id 与幂等键），sequence 连续。
+            base_sequence = len(self._transcript_repo.list_messages(run.thread_id))
+            digest = answer_hash(answer_pairs)
+            for offset, (question_id, text) in enumerate(answer_pairs, 1):
+                self._transcript_repo.append(
+                    TranscriptMessage(
+                        message_id=(f"msg-{run.run_id}-r-"
+                                    f"{uuid.uuid4().hex[:8]}-{question_id}"),
+                        thread_id=run.thread_id,
+                        sequence=base_sequence + offset,
+                        role=MessageRole.USER,
+                        content=text,
+                        run_id=run.run_id,
+                        provenance={"kind": "interaction_answer",
+                                    "question_id": question_id,
+                                    "interaction_id": command.interaction_id,
+                                    "answer_hash": digest},
+                    )
                 )
-            )
         except Exception:
             # 与 start 路径同语义：Transcript 失败，Run 不得以无答案现场
             # 滞留——安全终态后原样抛出（resume 端点 5xx）。
@@ -1443,15 +1467,73 @@ class PersistentHeritageHarness:
         self._spawn(
             run.run_id,
             self._resume_loop(
-                run.run_id, command.answer,
+                run.run_id, render_answer_for_model(answer_pairs),
                 execution_token=execution_token,
                 execution_context=command.execution_context,
+                # 旧单题现场（interaction 无 questions）→ 走 answer 单值
+                # 通道（既有语义不变）；批量现场 → 传配对载荷由门面校验渲染。
+                answers=(tuple({"id": question_id, "answer": text}
+                               for question_id, text in answer_pairs)
+                         if getattr(run.interaction, "questions", ())
+                         else None),
             ),
         )
         return RunHandle(
             run_id=run.run_id, thread_id=run.thread_id,
             status=RunStatus.RUNNING,
         )
+
+    def _validate_resume_answers(self, run, command) -> tuple:
+        """T3：校验 resume 答案（互斥/数量/id 配对/上限），失败 VALIDATION_ERROR。
+
+        失败时 Run 仍保持 WAITING（本方法在 ``acquire_resume`` 之前调用）——
+        用户可修答案后重试同一批。
+        """
+        from .interaction_batch import (
+            InteractionAnswersInvalid,
+            answers_from_payload,
+        )
+
+        limits = self._deps.require("limits")
+        try:
+            return answers_from_payload(
+                run.interaction,
+                answer=command.answer, answers=command.answers,
+                max_questions=int(getattr(
+                    limits, "interaction_max_questions_per_batch", 4)))
+        except InteractionAnswersInvalid as error:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message=f"答案不合法：{error.reason}",
+                details={"reason": error.reason,
+                         "interaction_id": command.interaction_id},
+            ) from None
+
+    def _resume_already_applied(self, run, answer_pairs: tuple) -> bool:
+        """T3 幂等：同 (interaction_id, answer_hash) 已落 Transcript → 已应用。
+
+        以 Transcript 的答案行作为幂等凭据（不新增表）：上一次成功 resume 已
+        把答案落库，重复提交同一批直接返回当前 Run 状态，不重复写入。
+        """
+        from .interaction_batch import answer_hash
+
+        interaction = getattr(run, "interaction", None)
+        interaction_id = getattr(interaction, "interaction_id", None)
+        if interaction_id is None:
+            return False
+        digest = answer_hash(answer_pairs)
+        try:
+            messages = self._transcript_repo.list_messages(run.thread_id)
+        except Exception:  # noqa: BLE001 — 读取失败按未应用处理（保守重试）
+            return False
+        for message in messages:
+            provenance = getattr(message, "provenance", None) or {}
+            if (isinstance(provenance, Mapping)
+                    and provenance.get("kind") == "interaction_answer"
+                    and provenance.get("interaction_id") == interaction_id
+                    and provenance.get("answer_hash") == digest):
+                return True
+        return False
 
     async def cancel_run(self, run_id: str, actor_user_id: str) -> RunSnapshot:
         """幂等取消；terminal Run 不重新执行。

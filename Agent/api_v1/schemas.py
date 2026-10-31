@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from Agent.core.contracts import (
     ArtifactStatus,
@@ -306,10 +306,34 @@ class CancelRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class ResumeRequest(BaseModel):
+class ResumeAnswerItem(BaseModel):
+    """T3 批量答案的一项（字段冻结：id + answer）。"""
+
     model_config = ConfigDict(extra="forbid")
 
+    id: str = Field(min_length=1, max_length=64)
     answer: str = Field(min_length=1)
+
+
+class ResumeRequest(BaseModel):
+    """恢复交互：单题旧形态（``answer``）或批量新形态（``answers``）。
+
+    二者**只能取一**（同时提供或都不提供 → 422；语义级互斥的错误码由
+    harness 层出 VALIDATION_ERROR）。批量形态的元素数量/id 必须与挂起现场
+    的题目精确配对，任一不符整批拒绝、同批可重试。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str | None = Field(default=None, min_length=1)
+    answers: list[ResumeAnswerItem] | None = Field(default=None, min_length=1,
+                                                   max_length=16)
+
+    @model_validator(mode="after")
+    def _exclusive(self):
+        if (self.answer is None) == (self.answers is None):
+            raise ValueError("answer 与 answers 只能提供其一")
+        return self
 
 
 class CreateRevisionRequest(BaseModel):

@@ -369,6 +369,9 @@ def _interaction_to_dict(interaction: InteractionRequest) -> dict[str, Any]:
         "allow_free_text": interaction.allow_free_text,
         # B07-C28：模型自报的规划字段名（checkpoint 往返保留）。
         "field": interaction.field,
+        # T3：批量题目（空 = 旧单题现场；checkpoint 往返保留原始映射）。
+        "questions": [dict(item) for item in
+                      (getattr(interaction, "questions", ()) or ())],
     }
 
 
@@ -402,6 +405,9 @@ def interaction_from_value(value: Any) -> InteractionRequest:
         ),
         # 同上：旧现场无 ``field`` 键按「未声明」读出（空串）。
         field=str(value.get("field") or ""),
+        # T3：旧现场无 ``questions`` 键 → 空元组（单题兼容投影）。
+        questions=tuple(dict(item) for item in (value.get("questions") or ())
+                        if isinstance(item, Mapping)),
     )
 
 

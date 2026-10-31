@@ -64,6 +64,7 @@ from .context_binding import (
 )
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector, project_done_once
+from .interaction_batch import render_answer_for_model
 from .transcript_output import persist_failure_notice, persist_visible_output
 from .guard import ThreadRunGuard
 from .loop import ControlledLoop
@@ -713,17 +714,52 @@ class InMemoryHeritageHarness:
                 details={"interaction_id": command.interaction_id},
             )
 
+        # T3：答案先校验（互斥/数量/id 配对/上限）——非法答案不得改写状态。
+        pending_interaction = run.interaction
+        answer_pairs = self._validate_resume_answers(run, command)
         # 恢复同一 checkpointed Run：重建循环（同 Run、同 thread/checkpoint），
         # 将交互标记为已消费。后台 task 纳入同一生命周期管理。
         run.interaction = None
         run.machine.transition(RunStatus.RUNNING)
         run.updated_at = utc_now().isoformat()
-        task = asyncio.create_task(self._resume_loop(run.run_id, command.answer, command.execution_context))
+        task = asyncio.create_task(self._resume_loop(
+            run.run_id, render_answer_for_model(answer_pairs),
+            command.execution_context,
+            answers=(tuple({"id": question_id, "answer": text}
+                           for question_id, text in answer_pairs)
+                      if getattr(pending_interaction, "questions", ())
+                     else None)))
         run.task = task
         task.add_done_callback(partial(self._task_done_handler, run_id=run.run_id))
         return RunHandle(run_id=run.run_id, thread_id=run.thread_id, status=run.machine.current)
 
-    async def _resume_loop(self, run_id: str, answer: str, execution_context: Any | None = None) -> None:
+    def _validate_resume_answers(self, run, command) -> tuple:
+        """T3：校验 resume 答案（互斥/数量/id 配对/上限），失败 VALIDATION_ERROR。
+
+        失败时 Run 仍保持 WAITING（本方法在状态改写之前调用）。
+        """
+        from .interaction_batch import (
+            InteractionAnswersInvalid,
+            answers_from_payload,
+        )
+
+        limits = self._deps.require("limits")
+        try:
+            return answers_from_payload(
+                getattr(run, "interaction", None),
+                answer=command.answer, answers=command.answers,
+                max_questions=int(getattr(
+                    limits, "interaction_max_questions_per_batch", 4)))
+        except InteractionAnswersInvalid as error:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message=f"答案不合法：{error.reason}",
+                details={"reason": error.reason,
+                         "interaction_id": command.interaction_id},
+            ) from None
+
+    async def _resume_loop(self, run_id: str, answer: str, execution_context: Any | None = None,
+                           *, answers: Any = None) -> None:
         # B07-C23：从挂起 checkpoint 恢复同一轮执行（Command(resume=answer)）
         # ——挂起前已完成的模型步/工具轮不重放，计数与墙钟跨恢复连续；
         # 现场缺失由 loop 层 fail-closed（CHECKPOINT_FAILURE）。
@@ -756,10 +792,12 @@ class InMemoryHeritageHarness:
                 run_id=run_id,
                 thread_id=run.thread_id,
                 user_input=answer,
+                resume_answers=(tuple(answers) if answers is not None else None),
                 recovery=None,
                 context=context,
                 allowed_tools=allowed_tools,
-                resume_answer=answer,
+                # 批量形态：answer 是渲染文本摘要，真实校验/渲染在门面内完成。
+                resume_answer=None if answers is not None else answer,
             )
             self._finalize_run(
                 run_id,

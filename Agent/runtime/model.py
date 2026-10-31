@@ -149,6 +149,9 @@ class ModelResponse:
     # （如 "unavailable"/"timeout"；None=正常响应）。带默认值保证既有
     # 位置参数构造兼容；内核 model_step 检测到非 None → Run FAILED。
     degraded_error_code: str | None = None
+    # T3 多问题批量：questions[]（空元组=单题旧形态）。**尾部字段**——
+    # 保证既有位置参数构造（content..token_usage 及更早的新增字段）兼容。
+    interaction_questions: tuple[Any, ...] = ()
 
     def __post_init__(self):
         if self.continuation is not None:

@@ -58,7 +58,8 @@ def build_interaction_answer_sink(
     点不知情。
     """
 
-    async def _sink(harness: Any, run_id: str, answer: str, actor: str) -> None:
+    async def _sink(harness: Any, run_id: str, answer: str | None, actor: str,
+                    *, answers: Any = None) -> None:
         if planning_repo is None:
             return
         try:
@@ -67,6 +68,14 @@ def build_interaction_answer_sink(
             return
         interaction = getattr(snapshot, "interaction", None)
         if interaction is None:
+            return
+        if answers is not None:
+            # T3 批量：逐题按 field 回写，**一次 update_draft 原子多字段提交**
+            # （任一项解析/写入失败 → 整批不落，与 resume 的整批拒绝一致）。
+            _apply_batch_answers(planning_repo, interaction, answers, actor,
+                                 run_id=run_id)
+            return
+        if answer is None:
             return
         field = str(getattr(interaction, "field", "") or "")
         if not field:
@@ -103,3 +112,64 @@ def build_interaction_answer_sink(
             )
 
     return _sink
+
+
+def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
+                         actor: str, *, run_id: str) -> None:
+    """批量答案 → 一次原子多字段草稿提交（T3）。
+
+    只有带 ``field`` 的题目参与回写；任一 field 的答案解析失败即整批放弃
+    （不部分写入），失败降级与单题路径同语义（不阻断 resume）。
+    """
+    from Agent.runtime.interaction_batch import question_specs
+
+    try:
+        specs = {spec.id: spec for spec in question_specs(interaction)}
+    except Exception:  # noqa: BLE001 — 题目形态非法交回 harness 校验报错
+        return
+    entries: list[dict[str, Any]] = []
+    manual: Any = None
+    favorite: Any = None
+    for item in answers:
+        question_id = str(item.get("id") or "")
+        text = str(item.get("answer") or "")
+        spec = specs.get(question_id)
+        if spec is None or not spec.field:
+            continue
+        applied, value = resolve_field_answer(spec.field, text)
+        if not applied and spec.field != "selected_heritage_ids":
+            # 无法映射为受控值的自由文本：跳过该题（其余题目照常回写），
+            # 与单题路径"未识别则不写"一致。
+            continue
+        if spec.field == "selected_heritage_ids":
+            resolved = selection_entries(
+                planning_repo.get_by_thread(interaction.thread_id, actor),
+                interaction, text)
+            if resolved is None:
+                continue
+            fresh = planning_repo.get_by_thread(interaction.thread_id, actor)
+            if fresh is None:
+                continue
+            pairs = selection_entries(fresh, interaction, text)
+            if pairs is None:
+                continue
+            manual, favorite = pairs
+            continue
+        entries.append({"field": spec.field, "value": value,
+                        "source": _answer_source(interaction, text)})
+    if not entries and manual is None:
+        return
+    try:
+        draft = planning_repo.get_by_thread(interaction.thread_id, actor)
+        if draft is None:
+            return
+        updated = TravelPlanningCoordinator.apply_updates(
+            draft, entries,
+            manual_entries=manual or {}, favorite_entries=favorite or {},
+        )
+        planning_repo.update(updated, expected_version=draft.version)
+    except Exception as exc:  # noqa: BLE001 — 降级：草稿未写入不阻断 resume
+        _LOGGER.warning(
+            "批量答案落库失败（已降级，不阻断 resume）：run=%s fields=%d err=%s",
+            run_id, len(entries), type(exc).__name__,
+        )

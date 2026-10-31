@@ -61,6 +61,9 @@ RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_THREAD_MAX_TOOL_ROUNDS": "thread_max_tool_rounds",
     "AGENT_THREAD_MAX_INTERACTION_ROUNDS": "thread_max_interaction_rounds",
     "AGENT_THREAD_MAX_QUESTIONS": "thread_max_questions",
+    # T3 多问题批量 ask 两道护栏（每批题数 / 每 Run 题数）。
+    "AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH": "interaction_max_questions_per_batch",
+    "AGENT_INTERACTION_MAX_QUESTIONS_PER_RUN": "interaction_max_questions_per_run",
 }
 
 
@@ -154,6 +157,11 @@ class RuntimeLimitsConfig(BaseModel):
         default=0, ge=0, description="单个 Thread 累计问答轮数上限（0=不启用）")
     thread_max_questions: int = Field(
         default=0, ge=0, description="单个 Thread 累计提问数上限（0=不启用）")
+    # T3：多问题批量 ask 的两道护栏（对齐交接方案"每批 2–4 题"）。
+    interaction_max_questions_per_batch: int = Field(
+        default=4, ge=1, description="单次 ask_user 批次的题数上限（挂起前拦截）")
+    interaction_max_questions_per_run: int = Field(
+        default=16, ge=1, description="单个 Run 累计提问数上限（挂起前拦截）")
     event_retention_seconds: int = Field(
         gt=0,
         description=(

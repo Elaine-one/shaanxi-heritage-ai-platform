@@ -50,7 +50,7 @@ class TestSchemaParity:
         assert EXECUTION_STATE_KEYS - set(LoopGraphState.__annotations__) == {
             "migration_version", "migration_kind", "batch_plan",
             "loop_call_window", "loop_tool_freq", "loop_warning_pending",
-            "loop_recorded_round", "promoted_tools",
+            "loop_recorded_round", "promoted_tools", "question_count",
         }
         # 41 个执行键一个不多一个不少（迁移标记 + 新内核批级通道除外）
         assert len(legacy_keys & EXECUTION_STATE_KEYS) == len(legacy_keys)

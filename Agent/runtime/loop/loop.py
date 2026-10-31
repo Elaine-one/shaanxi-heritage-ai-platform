@@ -214,6 +214,35 @@ class ControlledLoop:
         values = getattr(snapshot, "values", None)
         return dict(values or {})
 
+    def _resolve_batch_answers(self, state: Mapping[str, Any],
+                               answers: "tuple[Mapping[str, Any], ...]",
+                               *, run_id: str) -> str:
+        """校验批量答案并渲染为下一模型步文本（fail-closed）。"""
+        from ..interaction_batch import (
+            InteractionAnswersInvalid,
+            answers_from_payload,
+            format_answers_for_model,
+        )
+
+        payload = state.get("interaction")
+        if not isinstance(payload, Mapping):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.CHECKPOINT_FAILURE,
+                message="挂起现场缺少交互载荷，无法校验批量答案",
+                run_id=run_id)
+        try:
+            pairs = answers_from_payload(
+                interaction_from_value(payload), answers=answers,
+                max_questions=self._limits.interaction_max_questions_per_batch)
+        except InteractionAnswersInvalid as error:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message=f"批量答案不合法：{error.reason}",
+                run_id=run_id,
+                details={"reason": error.reason},
+            ) from None
+        return format_answers_for_model(pairs)
+
     def _snapshot_interrupted(self, snapshot) -> bool:
         tasks = getattr(snapshot, "tasks", None) or ()
         return any(getattr(t, "interrupts", None) for t in tasks)
@@ -323,6 +352,7 @@ class ControlledLoop:
         self, *, run_id: str, thread_id: str, user_input: str,
         recovery: object | None = None, context: object | None = None,
         allowed_tools: tuple[str, ...] | None = None, resume_answer: str | None = None,
+        resume_answers: "tuple[Mapping[str, Any], ...] | None" = None,
         restore_tool_round: bool = False,
         restore_execution: bool = False,
         execution_site=None,
@@ -330,7 +360,8 @@ class ControlledLoop:
         """Execute or resume one Run; tool-only recovery requires an owned journal site."""
         arguments = dict(run_id=run_id, thread_id=thread_id, user_input=user_input,
             recovery=recovery, context=context, allowed_tools=allowed_tools,
-            resume_answer=resume_answer, restore_tool_round=restore_tool_round, restore_execution=restore_execution)
+            resume_answer=resume_answer, resume_answers=resume_answers,
+            restore_tool_round=restore_tool_round, restore_execution=restore_execution)
         if execution_site is not None:
             if self._tool_journal is None:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE, message="缺少执行回执站点")
@@ -449,6 +480,7 @@ class ControlledLoop:
         context: object | None = None,
         allowed_tools: tuple[str, ...] | None = None,
         resume_answer: str | None = None,
+        resume_answers: "tuple[Mapping[str, Any], ...] | None" = None,
         restore_tool_round: bool = False,
         restore_execution: bool = False,
     ) -> LoopResult:
@@ -463,7 +495,16 @@ class ControlledLoop:
             resume_answer: 非 ``None`` 时从该 Run 的挂起 checkpoint 恢复；
                 新现场经 ``Command(resume=answer)``，迁移现场经普通
                 invoke——答案都由内核的模型前钩子统一消费。
+            resume_answers: T3 批量答案（``[{id, answer}]``；与
+                ``resume_answer`` **互斥**）。挂起现场被校验（数量/id 配对
+                /上限）后渲染为单段文本喂下一模型步；校验失败 → 
+                ``VALIDATION_ERROR`` 且**现场保持挂起**（同批可重试）。
         """
+        if resume_answer is not None and resume_answers is not None:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="answer 与 answers 只能提供其一",
+                run_id=run_id)
         runtime = self._runtime(context=context, allowed_tools=allowed_tools)
         config = self._config(run_id=run_id, thread_id=thread_id)
         scope = execution_scope(run_id=run_id, thread_id=thread_id,
@@ -501,7 +542,15 @@ class ControlledLoop:
         else:
             migrated = await self._require_pending(
                 config, run_id, expected_scope=scope)
-            graph_input = None if migrated else Command(resume=resume_answer)
+            # T3：批量答案在**进入执行前**校验（数量/id 配对/上限/互斥）——
+            # 失败即 VALIDATION_ERROR 且现场保持挂起（同批可重试）；通过后
+            # 以渲染文本进入 Command(resume=...)，中间件与答案消费路径不变。
+            resume_value: Any = resume_answer
+            if resume_answers is not None:
+                resume_value = self._resolve_batch_answers(
+                    await self._safe_state(config), resume_answers, run_id=run_id)
+                kernel_ctx.resume_answer = resume_value
+            graph_input = None if migrated else Command(resume=resume_value)
 
         try:
             # Context preparation is its own transaction: its summary and cost

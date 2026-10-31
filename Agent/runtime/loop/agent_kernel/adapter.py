@@ -21,6 +21,7 @@ ask 语义：``request_interaction`` → **合成 ``ask_user`` tool_call**（P0-
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any, Sequence
 from uuid import uuid4
 
@@ -127,6 +128,10 @@ def response_to_ai_message(response: Any) -> AIMessage:
                 "multi_select": bool(
                     getattr(response, "interaction_multi_select", False)),
                 "field": getattr(response, "interaction_field", None) or "",
+                # T3：批量题目（空列表=单题旧形态）。
+                "questions": [dict(item) for item in
+                              (getattr(response, "interaction_questions", ()) or ())
+                              if isinstance(item, Mapping)],
             },
             "id": f"ask_user_{uuid4().hex[:12]}",
         })
