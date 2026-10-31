@@ -215,9 +215,11 @@ def e2e_env():
         def _on_response(response):
             try:
                 if "/api/" in urlparse(response.url).path:
-                    api_calls.append(
-                        (response.request.method, response.url, response.status)
-                    )
+                    # 第 4 项记录请求体（T3 批量答案需要断言 answers[] 载荷）
+                    api_calls.append((
+                        response.request.method, response.url, response.status,
+                        (response.request.post_data or "")[:4000] or None,
+                    ))
             except Exception:
                 pass
 
@@ -1695,3 +1697,164 @@ def test_compact_stream_loss_keeps_run_guard_and_cancel(e2e_env):
 
 
 
+
+
+def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
+    """T3 多问题批量 ask：浏览器端到端（方案 §6 门禁点名场景）。
+
+    覆盖：
+    1. 一次中断渲染 N 题（3 题：2 题可选+自由输入、1 题仅限选项）；
+    2. 逐题校验：缺答不提交并提示（禁止默认作答）；
+    3. **中途刷新**后仍重建为多题卡（T3 审核 P1-1 回归——刷新丢 questions
+       会退化为单题卡、用户按单题作答被整批拒绝形成永久不可答）；
+    4. 主输入框逐条回复（T3 审核 P1-2 回归——批量卡缺 answer() 会 TypeError）；
+    5. 统一提交 → 一次 resume 提交 answers[] → 终态正文。
+    """
+    context = e2e_env["context"]
+    api_calls = e2e_env["api_calls"]
+    call_start = len(api_calls)
+    console_errors = e2e_env["console_errors"]
+    page_errors = e2e_env["page_errors"]
+
+    results = []
+
+    def record(item, name, func):
+        try:
+            detail = func() or ""
+            results.append((item, name, True, detail))
+        except Exception as exc:  # noqa: BLE001 — 收集全部失败项后统一断言
+            results.append((item, name, False, f"{type(exc).__name__}: {exc}"))
+
+    def resume_posts():
+        return [c for c in api_calls[call_start:]
+                if c[0] == "POST" and "/resume" in urlparse(c[1]).path]
+
+    page = context.new_page()
+    _attach_observers(page, console_errors, page_errors)
+    try:
+        # ── 一 渲染 3 题 ──────────────────────────────────────────
+        def check_batch_renders():
+            goto_and_settle(page, WORKBENCH_URL, "#new-thread-button")
+            page.click("#new-thread-button")
+            page.wait_for_function(
+                "() => !document.querySelector('#message-input').disabled"
+                " && document.querySelectorAll('#transcript .message').length === 0",
+                timeout=30000)
+            page.fill("#message-input", "一次问三个问题")
+            page.click("#send-button")
+            page.wait_for_selector(".agent-question.is-batch", timeout=30000)
+            items = page.locator(".agent-batch-item")
+            assert items.count() == 3, f"应渲染 3 题（实际 {items.count()}）"
+            legends = [
+                items.nth(i).locator("legend").text_content() or ""
+                for i in range(items.count())
+            ]
+            assert "从哪出发" in legends[0] and "玩几天" in legends[1]
+            assert "偏好" in legends[2]
+            # 每题的选项与输入框按题目定义渲染
+            assert items.nth(0).locator(".agent-question-option").count() == 2
+            assert items.nth(1).locator(".agent-batch-input").count() == 1
+            # 第 3 题 allow_free_text=False：只有选项、无输入框
+            assert items.nth(2).locator(".agent-batch-input").count() == 0
+            return "3 题按定义渲染；仅限选项题无输入框"
+
+        record("T3-①", "批量卡渲染 N 题（选项/自由输入/仅选项）",
+               check_batch_renders)
+
+        # ── 二 逐题校验：缺答不提交 ────────────────────────────────
+        def check_missing_answer_blocked():
+            items = page.locator(".agent-batch-item")
+            # 只答第 1 题 → 点提交 → 应提示还有 2 题未答，且不发 resume
+            items.nth(0).locator(".agent-question-option").first.click()
+            page.locator(".agent-question.is-batch .agent-question-confirm").click()
+            page.wait_for_function(
+                "() => { const e = document.querySelector("
+                "'.agent-question.is-batch .agent-question-error');"
+                "return e && e.textContent.includes('未回答'); }",
+                timeout=10000)
+            assert len(resume_posts()) == 0, "缺答时不得提交"
+            return "缺答被拦并指明剩余题数；零 resume"
+
+        record("T3-②", "逐题校验：缺答不提交（禁止默认作答）",
+               check_missing_answer_blocked)
+
+        # ── 三 中途刷新：仍是多题卡（P1-1 回归） ────────────────────
+        def check_refresh_keeps_batch():
+            page.reload(wait_until="commit")
+            page.wait_for_function(
+                "() => document.documentElement.dataset.workbenchReady === '1'",
+                timeout=30000)
+            page.wait_for_selector(".agent-question", timeout=15000)
+            assert page.locator(".agent-question.is-batch").count() == 1, (
+                "刷新后退化为单题卡（T3 P1-1 回归：questions 未随 "
+                "pending_interaction 返回）")
+            assert page.locator(".agent-batch-item").count() == 3
+            return "刷新后仍为 3 题批量卡（runs/active 携带 questions）"
+
+        record("T3-③", "中途刷新：重建为多题卡（P1-1 回归）",
+               check_refresh_keeps_batch)
+
+        # ── 四 主输入框逐条回复（P1-2 回归） ────────────────────────
+        def check_main_input_fills_first_unanswered():
+            # 刷新后已答题目丢失（未提交）——用主输入框依次填两题，
+            # 若 mountBatch 缺 answer() 会在此抛 TypeError 且卡片无变化。
+            page.fill("#message-input", "4天")
+            page.click("#send-button")
+            page.wait_for_function(
+                """() => {
+                    const inputs = document.querySelectorAll(
+                        '.agent-batch-item .agent-batch-input');
+                    return Array.from(inputs).some(
+                        i => i.value && i.value.includes('4天'));
+                }""",
+                timeout=15000)
+            # 第二题已由主输入框填充；确认卡片仍在（未误提交）
+            assert page.locator(".agent-question.is-batch").count() == 1
+            assert len(resume_posts()) == 0, "逐条回复不应直接提交"
+            return "主输入框文本填入第一个未答题目；未误提交"
+
+        record("T3-④", "主输入框逐条回复（P1-2 回归）",
+               check_main_input_fills_first_unanswered)
+
+        # ── 五 统一提交 → answers[] → 终态 ─────────────────────────
+        def check_batch_submit():
+            items = page.locator(".agent-batch-item")
+            # 补齐三题：第 1 题选项、第 2 题直接填该题输入框、第 3 题选项。
+            # （主输入框在第 ④ 步填的是**第一个未答题**即第 1 题，故这里
+            # 显式覆盖第 1 题并单独填第 2 题，不依赖上一步的落点。）
+            items.nth(0).locator(".agent-question-option").first.click()
+            items.nth(1).locator(".agent-batch-input").fill("4天")
+            items.nth(2).locator(".agent-question-option").first.click()
+            page.locator(".agent-question.is-batch .agent-question-confirm").click()
+            page.wait_for_function(
+                """() => {
+                    const msgs = document.querySelectorAll(
+                        '#transcript .message.is-assistant .message-content');
+                    const last = msgs[msgs.length - 1];
+                    return last && last.textContent.includes('批量答案');
+                }""",
+                timeout=30000)
+            posts = resume_posts()
+            assert len(posts) == 1, f"应恰好 1 次 resume（实际 {len(posts)}）"
+            import json as _json
+
+            payload = _json.loads(posts[0][3] or "{}")
+            # 互斥在**顶层字段**：只允许 {"answers": [...]}，不得同时带
+            # 单题 "answer"（数组元素内部的 answer 键是正常结构）。
+            assert set(payload) == {"answers"}, (
+                f"批量提交顶层字段必须仅 answers（实际 {sorted(payload)}）")
+            assert len(payload["answers"]) == 3, payload
+            ids = [item["id"] for item in payload["answers"]]
+            assert ids == ["departure", "days", "style"], ids
+            return "统一提交 1 次 answers[]；终态正文正确"
+
+        record("T3-⑤", "统一提交：answers[] 互斥载荷 + 终态",
+               check_batch_submit)
+
+        failures = [item for item in results if not item[2]]
+        assert not failures, "批量卡 E2E 失败项：\n" + "\n".join(
+            f"  {item} {name}: {detail}" for item, name, _ok, detail in failures)
+        assert not console_errors, f"控制台错误：{console_errors[:3]}"
+        assert not page_errors, f"页面错误：{page_errors[:3]}"
+    finally:
+        page.close()

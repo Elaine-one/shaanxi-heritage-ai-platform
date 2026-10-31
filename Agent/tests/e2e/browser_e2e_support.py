@@ -118,6 +118,9 @@ def build_fake_model():
     from Agent.runtime.model import ModelResponse, ToolCallRequest
 
     _ASK_TRIGGER = "给我一个行程推荐"
+    # T3 批量提问触发（浏览器多题卡 E2E）：一次中断问 3 题。
+    _BATCH_ASK_TRIGGER = "一次问三个问题"
+    _BATCH_ANSWER_MARK = "批量答案已收到"
     _ASK_ANSWER = "西安市"
     _SLOW_TRIGGER = "断流测试：慢回答"
     _VERY_SLOW_TRIGGER = "断流测试：很慢回答"
@@ -308,6 +311,27 @@ def build_fake_model():
                     content="攻略已生成并自动保存，可在右侧查看或下载。",
                     done=True, token_usage=5)
 
+            if _BATCH_ASK_TRIGGER in text:
+                return ModelResponse(
+                    request_interaction=True,
+                    interaction_prompt="从哪出发？",
+                    interaction_field="departure_location",
+                    interaction_questions=(
+                        {"id": "departure", "prompt": "从哪出发？",
+                         "options": ["西安市", "宝鸡市"],
+                         "field": "departure_location"},
+                        {"id": "days", "prompt": "玩几天？"},
+                        {"id": "style", "prompt": "偏好哪种节奏？",
+                         "options": ["紧凑", "轻松"], "allow_free_text": False},
+                    ),
+                    token_usage=1,
+                )
+            if _BATCH_ANSWER_MARK in text or text.startswith("1. "):
+                return ModelResponse(
+                    content="好的，已按批量答案准备行程。",
+                    done=True,
+                    token_usage=1,
+                )
             if _ASK_TRIGGER in text:
                 return ModelResponse(
                     request_interaction=True,
