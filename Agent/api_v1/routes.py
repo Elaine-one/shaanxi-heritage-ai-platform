@@ -456,6 +456,10 @@ async def get_active_run(
             options=list(snapshot.interaction.options),
             multi_select=snapshot.interaction.multi_select,
             allow_free_text=snapshot.interaction.allow_free_text,
+            # T3：批量题目与 field 随挂起现场返回（刷新恢复重建多题卡）。
+            questions=[dict(item) for item in
+                       (getattr(snapshot.interaction, "questions", ()) or ())],
+            field=str(getattr(snapshot.interaction, "field", "") or ""),
         )
     return ThreadActiveRunResponse(
         run=None if snapshot is None else ActiveRunBrief(

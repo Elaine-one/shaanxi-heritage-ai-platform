@@ -1976,8 +1976,11 @@ class ProviderRuntimeModel:
         if raw is None:
             return None
         try:
-            # 每批题数用契约默认值（8）；生产上限（AGENT_INTERACTION_MAX_
-            # QUESTIONS_PER_BATCH）由内核在挂起前按装配配置再校验一次。
+            # 每批题数用契约默认值（4，与 DEFAULT_MAX_QUESTIONS_PER_BATCH
+            # 一致）；生产上限（AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH）
+            # 由内核在挂起前按装配配置再校验一次——provider 侧偏宽、内核侧
+            # 严格（P2-2 审核：装配上限大于 4 时 provider 会先把 5-8 题
+            # 降级为单题调用，属已知边界，登记于实施记录）。
             specs = normalize_questions(raw)
         except InteractionAnswersInvalid:
             return None

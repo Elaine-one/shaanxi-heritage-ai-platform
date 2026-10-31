@@ -118,8 +118,10 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
                          actor: str, *, run_id: str) -> None:
     """批量答案 → 一次原子多字段草稿提交（T3）。
 
-    只有带 ``field`` 的题目参与回写；任一 field 的答案解析失败即整批放弃
-    （不部分写入），失败降级与单题路径同语义（不阻断 resume）。
+    只有带 ``field`` 的题目参与回写。**解析粒度**：单题答案解析失败（无法
+    映射为受控值）→ 跳过该题、其余照常（与单题路径"未识别则不写"一致）；
+    **写入粒度**：一次 ``apply_updates`` + 一次 ``update(expected_version)``
+    ——写入失败整批不落（原子）。降级语义与单题路径同（不阻断 resume）。
     """
     from Agent.runtime.interaction_batch import question_specs
 

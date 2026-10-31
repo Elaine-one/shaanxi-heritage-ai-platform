@@ -519,7 +519,10 @@ class ControlledLoop:
             except Exception:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                     message="执行现场不可读，不能恢复工具轮") from None
-            if resume_answer is not None or restore_tool_round and restore_execution:
+            if (resume_answer is not None or resume_answers is not None
+                    or restore_tool_round and restore_execution):
+                # P2-7（审核）：批量答案同样不得与工具轮恢复混用（否则
+                # resume_answers 会被静默丢弃）。
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                     message="不能同时恢复交互和工具轮")
             snapshot = await self._migrate_legacy_site_if_needed(

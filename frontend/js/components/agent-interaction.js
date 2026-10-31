@@ -192,8 +192,32 @@
         avatar.innerHTML = '<i class="fa-solid fa-landmark"></i>';
         row.append(avatar, card);
         container.replaceChildren(row);
+        // P1-2（审核）：两页的 sendMessage 会调 pendingQuestion.answer(text)
+        // ——批量卡必须实现同名方法：把主输入框文本填给**第一个未答题目**
+        // （逐条回复语义），全部已答则提示后忽略。
+        function answer(text) {
+            const value = typeof text === 'string' ? text.trim() : '';
+            if (!value || busy || answered || disposed) return false;
+            const target = questions.find(function (question) {
+                return !(answers.get(question.id) || '').trim();
+            });
+            if (!target) {
+                errorNote.textContent = '所有题目都已填写，请点击「提交全部」';
+                return false;
+            }
+            answers.set(target.id, value);
+            const item = list.querySelector(
+                '[data-question-id="' + target.id + '"]');
+            const input = item && item.querySelector('.agent-batch-input');
+            if (input) input.value = value;
+            syncConfirm();
+            errorNote.textContent = '';
+            return true;
+        }
+
         return {
             submit: submit,
+            answer: answer,
             destroy: function () { disposed = true; if (row) row.remove(); }
         };
     }

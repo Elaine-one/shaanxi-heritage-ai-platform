@@ -220,3 +220,43 @@ class TestGuards:
         limits = for_testing()
         assert limits.interaction_max_questions_per_batch == 4
         assert limits.interaction_max_questions_per_run == 16
+
+
+class TestReviewP1P2Fixes:
+    """T3 审核整改（P1-1/P1-2/P2-3/P2-6）回归锁定。"""
+
+    def test_whitespace_variant_ids_are_duplicates(self):
+        """P2-3：查重用 strip 后 id——"a" 与 "a " 必须判重复。
+
+        未修时二者都通过、归一化后撞成同一 id，答案配对恒失败形成
+        "永久不可答"交互。
+        """
+        with pytest.raises(InteractionAnswersInvalid) as exc:
+            normalize_questions([{"id": "a", "prompt": "问1"},
+                                 {"id": "a ", "prompt": "问2"}])
+        assert exc.value.reason == "question_id_duplicated"
+
+    def test_falsy_options_are_rejected_not_zeroed(self):
+        """P2-6：options 为假值（""/0/False）不得静默当归零。"""
+        for bad in ("", 0, False):
+            with pytest.raises(InteractionAnswersInvalid) as exc:
+                normalize_questions([{"id": "q1", "prompt": "x",
+                                      "options": bad}])
+            assert exc.value.reason == "question_options_invalid"
+
+    def test_pending_interaction_brief_carries_questions_and_field(self):
+        """P1-1：刷新恢复载荷必须携带 questions/field（否则退化为单题卡、
+        用户按单题作答被整批拒绝 → 永久不可答）。"""
+        from Agent.api_v1.schemas import PendingInteractionBrief
+
+        import uuid
+
+        opaque = str(uuid.uuid4())
+        brief = PendingInteractionBrief(
+            interaction_id=opaque, run_id=str(uuid.uuid4()), prompt="从哪出发？",
+            questions=[{"id": "q1", "prompt": "从哪出发？"},
+                       {"id": "q2", "prompt": "几天？"}],
+            field="departure_location")
+        assert len(brief.questions) == 2
+        assert brief.questions[1]["prompt"] == "几天？"
+        assert brief.field == "departure_location"

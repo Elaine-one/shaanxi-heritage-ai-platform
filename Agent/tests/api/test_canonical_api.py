@@ -633,6 +633,51 @@ class TestActiveRunPendingInteraction:
         with TestClient(_build_app(model)) as c:
             scenario(c)
 
+    def test_batch_questions_survive_refresh_recovery(self):
+        """P1-1：批量题目必须随 runs/active 返回——刷新后重建多题卡。
+
+        未携带 questions 时前端退化为单题卡，用户按单题作答会被
+        answers_count_mismatch 整批拒绝 → 永久不可答。
+        """
+        from Agent.runtime import ModelResponse as MR
+
+        class BatchModel:
+            async def step(self, request):
+                return MR(
+                    request_interaction=True,
+                    interaction_prompt="从哪出发？",
+                    interaction_field="departure_location",
+                    interaction_questions=(
+                        {"id": "departure", "prompt": "从哪出发？",
+                         "options": ["西安", "宝鸡"],
+                         "field": "departure_location"},
+                        {"id": "days", "prompt": "玩几天？"},
+                    ),
+                    token_usage=1)
+
+        def scenario(c):
+            tid = _create_thread(c)
+            headers = SessionIdentityProviderStub.headers("u1")
+            r = c.post(f"/api/v1/threads/{tid}/runs",
+                       json={"user_input": "规划"}, headers=headers)
+            run_id = r.json()["run_id"]
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}", headers=headers).json()
+                if snap["status"] == "waiting_for_user":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未进入 waiting_for_user")
+            body = c.get(f"/api/v1/threads/{tid}/runs/active",
+                         headers=headers).json()
+            pending = body["run"]["pending_interaction"]
+            assert [item["id"] for item in pending["questions"]] == [
+                "departure", "days"]
+            assert pending["questions"][1]["prompt"] == "玩几天？"
+            assert pending["field"] == "departure_location"
+
+        self._run_with_interaction_model(BatchModel(), scenario)
+
     def test_waiting_run_projects_pending_interaction(self):
         from Agent.runtime import ModelResponse as MR
 

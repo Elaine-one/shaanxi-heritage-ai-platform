@@ -1406,8 +1406,12 @@ class PersistentHeritageHarness:
         # T3：答案先校验（数量/id 配对/互斥/上限）再准入——非法答案不得把
         # Run 从 WAITING 推进（同批可重试）。
         answer_pairs = self._validate_resume_answers(run, command)
-        # T3 幂等键 (interaction_id, answer_hash)：同批重复 resume（上一次
-        # 已成功准入）→ 返回当前 Run 状态，不重复落 Transcript。
+        # T3 重复提交防护（P2-1 审核修正后的如实语义）：**不重复落 Transcript
+        # 由 `acquire_resume` 的原子准入保证**（成功准入即清 pending
+        # interaction，重复提交得到 INTERACTION_NOT_FOUND / INVALID_RESUME）。
+        # 下面的答案行检查只覆盖一种现实中可达的窄场景——同一 interaction
+        # 在"准入成功但 Transcript 写入前"崩溃后重试（此时 pending 已清，
+        # 上方的 WAITING 检查会先拒绝，故实际是防御性代码，不承诺幂等 200）。
         if self._resume_already_applied(run, answer_pairs):
             return RunHandle(run_id=run.run_id, thread_id=run.thread_id,
                              status=run.status)

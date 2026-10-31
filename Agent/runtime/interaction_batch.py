@@ -136,14 +136,21 @@ def normalize_questions(
         prompt = value.get("prompt")
         if not isinstance(question_id, str) or not question_id.strip():
             raise InteractionAnswersInvalid("question_id_missing")
-        if question_id in seen:
+        # P2-3（审核）：查重用 **strip 后** 的 id —— 原始值查重会让
+        # ``"a"`` 与 ``"a "`` 同时通过、归一化后撞成同一 id，产生
+        # "永久不可答"的交互（答案配对恒失败）。
+        normalized_id = question_id.strip()
+        if normalized_id in seen:
             raise InteractionAnswersInvalid("question_id_duplicated",
-                                            detail=question_id)
-        seen.add(question_id)
+                                            detail=normalized_id)
+        seen.add(normalized_id)
         if not isinstance(prompt, str) or not prompt.strip():
             raise InteractionAnswersInvalid("question_prompt_missing",
                                             detail=question_id)
-        options = value.get("options") or ()
+        options = value.get("options")
+        if options is None:
+            options = ()
+        # P2-6：假值（""/0/False）不静默归零——非列表即拒（"选项非法"）。
         if not isinstance(options, (list, tuple)) or any(
                 not isinstance(option, str) or not option.strip()
                 for option in options):
@@ -160,7 +167,7 @@ def normalize_questions(
                                             detail=question_id)
         try:
             specs.append(QuestionSpec(
-                id=question_id.strip(), prompt=prompt.strip(),
+                id=normalized_id, prompt=prompt.strip(),
                 options=tuple(str(option).strip() for option in options),
                 multi_select=multi_select, allow_free_text=allow_free_text,
                 field=field.strip()))
@@ -274,7 +281,10 @@ def format_answers_for_model(pairs: Sequence[tuple[str, str]]) -> str:
     """批量答案 → 下一模型步可读文本（单题原样返回，多题编号列表）。
 
     题 id 只用于配对，正文只含答案；模型在下一步历史里能看到自己问过
-    什么（interaction 条目按题成对落库），编号即可对上。
+    什么（interaction 条目**每轮一对**——prompt=首题题干、answer=编号合并
+    文本；第 2..N 题题干不逐条进入 model_history，P2-4 审核已登记为
+    "interaction_history 逐对"的偏差：field 回写场景由草稿引导文本兜底，
+    无 field 的自由问答存在归因到首题的风险）。
     """
     values = [(str(question_id), str(answer)) for question_id, answer in pairs]
     if len(values) == 1:

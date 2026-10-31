@@ -200,6 +200,12 @@ class PendingInteractionBrief(BaseModel):
     options: list[str] = []
     multi_select: bool = False
     allow_free_text: bool = True
+    # T3：批量题目（空=单题旧形态）。**刷新恢复必须携带**——否则前端重建
+    # 时退化为单题卡，用户按单题作答会被 answers_count_mismatch 整批拒绝，
+    # 形成永久不可答（审核 P1-1）。
+    questions: list[dict[str, Any]] = []
+    # 规划字段名（单题卡按 field 回写草稿时需要）。
+    field: str = ""
 
     @field_validator("interaction_id")
     @classmethod
