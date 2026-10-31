@@ -461,6 +461,39 @@ class MySqlRunStore:
             )
             return cur.rowcount > 0
 
+    def list_retireable_runs(self, *, cutoff, limit: int) -> list[PersistedRun]:
+        """**只读**列候选自动退休 Run（T4-3）：terminal 且 updated_at < cutoff。
+
+        不触碰 waiting_for_user（合法停放可恢复）与在途 Run；按 updated_at
+        升序取前 ``limit`` 条（最老的先退休）。
+        """
+        if limit < 1:
+            return []
+        stamp = cutoff.isoformat() if hasattr(cutoff, "isoformat") else str(cutoff)
+        with self._pool.transaction() as cur:
+            cur.execute(
+                f"SELECT {_COLUMNS} FROM runs "
+                "WHERE status IN (%s, %s, %s) AND updated_at < %s "
+                "ORDER BY updated_at, run_id LIMIT %s",
+                (RunStatus.COMPLETED.value, RunStatus.FAILED.value,
+                 RunStatus.CANCELLED.value, stamp, int(limit)),
+            )
+            return [_row_to_run(row) for row in cur.fetchall()]
+
+    def list_inflight_runs(self) -> list[str]:
+        """**只读**列出 queued/running 的 run_id（T4-1 启动扫描 report 模式）。
+
+        不改变任何状态、不加锁、不触碰 waiting/terminal；按 created_at 排序
+        便于报告核对。
+        """
+        with self._pool.transaction() as cur:
+            cur.execute(
+                "SELECT run_id FROM runs WHERE status IN (%s, %s) "
+                "ORDER BY created_at, run_id",
+                (RunStatus.QUEUED.value, RunStatus.RUNNING.value),
+            )
+            return [str(row[0]) for row in cur.fetchall()]
+
     def fail_orphaned_executing(
         self, *, error_code: str, error_message: str
     ) -> list[str]:

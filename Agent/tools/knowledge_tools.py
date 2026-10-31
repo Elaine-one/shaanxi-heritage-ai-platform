@@ -59,7 +59,15 @@ def _knowledge_unavailable() -> HarnessRuntimeError:
     )
 
 
-def build_graph_tool(reader: Neo4jHeritageGraphReader) -> AsyncTool:
+def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> AsyncTool:
+    """构建图谱查询工具（T4-2：可注入熔断器 fast-fail）。
+
+    ``breaker`` 为 :class:`ProviderCircuitBreaker`（T2-3 同一状态机）：
+    连续失败达 ``AGENT_KG_BREAKER_THRESHOLD`` → open ``AGENT_KG_BREAKER_OPEN_SECONDS``
+    秒，open 期**不发起任何网络调用**、直接返回 ``KNOWLEDGE_DEGRADED``；
+    恢复窗口后半开单探针。参数错误（ValueError）不计入熔断——那不是
+    图谱不可达。
+    """
     descriptor = graph_descriptor()
 
     async def query_heritage_graph(mode: str, subject: str = "",
@@ -71,17 +79,27 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader) -> AsyncTool:
                 code=ErrorCode.VALIDATION_ERROR,
                 message="该查询需要有效 heritage_id（如 heritage-12）",
             )
+        if breaker is not None and not breaker.allow_probe():
+            # 断路 open（或半开探针已被占用）：零网络调用 fast-fail。
+            raise _knowledge_unavailable()
         try:
             rows = await asyncio.to_thread(
                 reader.query, mode=mode, subject=subject,
                 heritage_id=parsed_id, relation=relation, limit=limit,
             )
         except ValueError as exc:
+            # 参数错误：图谱可达，不熔断。
+            if breaker is not None:
+                breaker.record_success()
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message=str(exc),
             ) from None
         except Exception:
+            if breaker is not None:
+                breaker.record_failure("graph_unavailable")
             raise _knowledge_unavailable() from None
+        if breaker is not None:
+            breaker.record_success()
         return {"ok": True, "count": len(rows), "items": rows,
                 "source": "heritage_knowledge_graph"}
 
@@ -142,8 +160,9 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
     return AsyncTool(descriptor, search_heritage_knowledge)
 
 
-def build_graph_read_tools(reader: Neo4jHeritageGraphReader) -> KnowledgeReadTools:
-    tool = build_graph_tool(reader)
+def build_graph_read_tools(reader: Neo4jHeritageGraphReader, *,
+                           breaker=None) -> KnowledgeReadTools:
+    tool = build_graph_tool(reader, breaker=breaker)
     return KnowledgeReadTools((tool.descriptor,), (tool,))
 
 

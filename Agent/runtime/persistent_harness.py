@@ -1771,6 +1771,18 @@ class PersistentHeritageHarness:
 
     # ── 孤儿终态策略（显式调用） ────────────────────────────────────────
 
+    def list_retireable_runs(self, *, cutoff, limit: int):
+        """**只读**列候选自动退休 Run（T4-3；资格由既有退休路径再判）。"""
+        return self._run_store.list_retireable_runs(cutoff=cutoff, limit=limit)
+
+    def list_inflight_runs(self) -> list[str]:
+        """**只读**列在途 Run（T4-1 启动扫描 report 模式；不改任何状态）。"""
+        return self._run_store.list_inflight_runs()
+
+    def list_inflight_runs(self) -> list[str]:
+        """**只读**列在途 Run（T4-1 启动扫描 report 模式；不改任何状态）。"""
+        return self._run_store.list_inflight_runs()
+
     def fail_orphaned_executing_runs(self) -> list[str]:
         """孤儿终态与执行租约回收（重启恢复策略，显式调用）。
 

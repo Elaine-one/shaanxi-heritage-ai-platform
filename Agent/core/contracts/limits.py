@@ -64,6 +64,9 @@ RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     # T3 多问题批量 ask 两道护栏（每批题数 / 每 Run 题数）。
     "AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH": "interaction_max_questions_per_batch",
     "AGENT_INTERACTION_MAX_QUESTIONS_PER_RUN": "interaction_max_questions_per_run",
+    # T4-2 知识图谱熔断（语义同 T2-3 provider 熔断，独立阈值）。
+    "AGENT_KG_BREAKER_THRESHOLD": "kg_breaker_threshold",
+    "AGENT_KG_BREAKER_OPEN_SECONDS": "kg_breaker_open_seconds",
 }
 
 
@@ -162,6 +165,11 @@ class RuntimeLimitsConfig(BaseModel):
         default=4, ge=1, description="单次 ask_user 批次的题数上限（挂起前拦截）")
     interaction_max_questions_per_run: int = Field(
         default=16, ge=1, description="单个 Run 累计提问数上限（挂起前拦截）")
+    # T4-2：知识图谱断路器（连续失败阈值 / 开窗秒数）。
+    kg_breaker_threshold: int = Field(
+        default=3, ge=1, description="图谱连续失败熔断阈值")
+    kg_breaker_open_seconds: int = Field(
+        default=60, ge=1, description="图谱熔断开窗秒数")
     event_retention_seconds: int = Field(
         gt=0,
         description=(

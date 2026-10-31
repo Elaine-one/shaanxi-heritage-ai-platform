@@ -142,6 +142,9 @@ from Agent.tools.conversation_history import (
 from Agent.tools.execution_history import execution_history_descriptor, build_execution_history_reader
 from Agent.runtime.tools import ToolExecutor
 
+#: 活跃的自动退休调度器（dev_server 单实例语义；close 时统一停止）。
+_ACTIVE_AUTO_RETIREMENT: list = []
+
 __all__ = [
     "DevServerConfigError",
     "load_model_factory",
@@ -484,12 +487,35 @@ def _load_dev_heritage_read_tools(env: dict[str, str]) -> HeritageReadTools:
 
 
 def _load_dev_graph_read_tools(env: dict[str, str]) -> KnowledgeReadTools:
-    """Attach existing Neo4j heritage facts as an optional, read-only capability."""
+    """Attach existing Neo4j heritage facts as an optional, read-only capability.
+
+    T4-2：图谱查询带熔断（连续失败达阈值 → 开窗期零网络调用直接
+    KNOWLEDGE_DEGRADED；半开单探针）——Neo4j 不可达时不再让每个查询
+    都阻塞到超时。
+    """
     try:
         reader = load_graph_reader(env)
     except ValueError as exc:
         raise DevServerConfigError(str(exc)) from None
-    return build_graph_read_tools(reader) if reader is not None else KnowledgeReadTools()
+    if reader is None:
+        return KnowledgeReadTools()
+    from Agent.runtime.middlewares.error_resilience import ProviderCircuitBreaker
+
+    # 熔断两键独立解析（不借 load_runtime_limits —— 后者要求全套 Run 限制
+    # 配置存在，而图谱能力可单独装配；键名/默认值与 limits 字段一致）。
+    try:
+        threshold = int(str(env.get("AGENT_KG_BREAKER_THRESHOLD", "3")).strip())
+        open_seconds = int(str(
+            env.get("AGENT_KG_BREAKER_OPEN_SECONDS", "60")).strip())
+    except (TypeError, ValueError) as exc:
+        raise DevServerConfigError(
+            "AGENT_KG_BREAKER_THRESHOLD/OPEN_SECONDS 必须是整数") from exc
+    if threshold < 1 or open_seconds < 1:
+        raise DevServerConfigError(
+            "AGENT_KG_BREAKER_THRESHOLD/OPEN_SECONDS 必须是正整数")
+    breaker = ProviderCircuitBreaker(
+        threshold=threshold, recovery_seconds=float(open_seconds))
+    return build_graph_read_tools(reader, breaker=breaker)
 
 
 def _favorites_url_from_verify_url(verify_url: str) -> str:
@@ -625,6 +651,18 @@ def build_dev_composition(env: dict[str, str] | None = None):
         )
         planning_store_ref.append(composition.persistence.planning_store)
         composition_ref.append(composition)
+        # T4-1 启动扫描：装配完成、HTTP 就绪前。report（默认）只读并写报告，
+        # enforce 才按孤儿策略落终态——清理是不可逆动作，默认不自动执行。
+        from Agent.runtime.startup_reconcile import (
+            reconcile_startup,
+            resolve_startup_mode,
+        )
+
+        reconcile_startup(getattr(composition.deps, "harness", None),
+                          mode=resolve_startup_mode(env))
+        # T4-3 自动退休：同步装配入口无法启动异步调度（await outside
+        # async）——调度仅在异步入口（build_dev_composition_async）启动；
+        # 同步入口保持默认关语义（启用时须用异步入口）。
         app = create_app(composition.deps)
     except Exception:
         # 装配失败即释放已构造的资源（清理失败不掩盖原始装配异常）。
@@ -755,6 +793,13 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             )
         composition = build_canonical_persistent_composition(**composition_kwargs)
         planning_store_ref.append(composition.persistence.planning_store)
+        from Agent.runtime.startup_reconcile import (
+            reconcile_startup,
+            resolve_startup_mode,
+        )
+
+        reconcile_startup(getattr(composition.deps, "harness", None),
+                          mode=resolve_startup_mode(env))
         composition_ref.append(composition)
         app = create_app(composition.deps)
     except Exception:
@@ -819,6 +864,13 @@ async def close_dev_composition_async(composition, http_client) -> bool:
     正在传播的原始异常、不阻断其余清理项（stderr 一行类型名提示）。
     """
     complete = True
+    # T4-3：先停自动退休调度（后台任务不得跨装配存活）。
+    while _ACTIVE_AUTO_RETIREMENT:
+        scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
+        try:
+            await scheduler.stop()
+        except Exception:  # noqa: BLE001 — 停止失败不阻断其余清理
+            complete = False
     for name, action, timeout in (
         ("composition.close", lambda: _close_composition_async(composition),
          _DEV_COMPOSITION_CLOSE_TIMEOUT_SECONDS),

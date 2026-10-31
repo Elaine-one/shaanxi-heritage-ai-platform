@@ -657,6 +657,12 @@
             if (code === 'RUN_CANCELLED') return '已按您的请求取消本次生成。';
             if (code === 'PLANNING_CAPABILITY_UNAVAILABLE') return '候选行程生成能力未装配。';
             if (code === 'MODEL_PROVIDER_UNAVAILABLE') return '对话服务暂时不可用，请稍后重试。';
+            // T4-2：图谱断路期（open）工具直接返回该码——说明知识图谱暂时
+            // 不可达，对话本身仍可继续（其余能力不受影响）。
+            if (code === 'KNOWLEDGE_DEGRADED') {
+                return '知识图谱暂时不可查询，本次查询已跳过；可以继续对话，'
+                    + '稍后再问或换一种查法。';
+            }
             if (code === 'MODEL_PROVIDER_REJECTED') {
                 return '模型这一轮返回了无法执行的操作，已停止；已记录的条件不会丢，'
                     + '直接继续或换一种说法即可。';
