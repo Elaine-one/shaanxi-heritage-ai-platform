@@ -50,6 +50,7 @@ import asyncio
 import json
 import math
 import hashlib
+import time
 from Agent.core.llm_defaults import PROVIDER_DEFAULTS
 import os
 from dataclasses import dataclass, field, replace
@@ -1760,11 +1761,16 @@ class ProviderRuntimeModel:
           ``degraded_error_code`` 取最近失败类别；
         - 次模型失败按原语义抛出（降级通道自身的失败不二次包装）；
         - 非可降级类别（4xx 语义 = 服务可达）：重置熔断计数后原样抛出。
+        - **探针释放（组三审核 P1-1）**：半开探针被占用后，任何非 provider
+          失败（预算预扣不足、请求非法）都不会走到 record_* ——必须显式
+          放弃探针，否则 `_probe_taken` 永久为 True、状态永久 half_open，
+          此后全部流量 fast-fail 前进降级，进程级不可自愈。
         """
+        started = time.monotonic()
         if (self._breaker is not None and self._fallback_model is not None
                 and not self._breaker.allow_probe()):
             degraded_kind = self._breaker.last_failure_kind or "unavailable"
-            result = await self._fallback_model.step(request)
+            result = await self._degraded_call(request)
             return replace(result, degraded_error_code=str(degraded_kind))
         try:
             result = await self._step_primary(request)
@@ -1778,13 +1784,57 @@ class ProviderRuntimeModel:
                 self._breaker.record_failure(error.kind.value)
             if self._fallback_model is None:
                 raise
-            fallback = await self._fallback_model.step(request)
+            fallback = await self._degraded_call(
+                request,
+                # P2-1：主模型（含内部重试与退避）已消耗的时间必须从次模型
+                # 的超时窗口扣减——Run 的唯一 wall-clock 截止不能被降级放大。
+                elapsed=time.monotonic() - started,
+                # P2-2：主模型已记账的预留结转给次模型预算门（否则降级路径
+                # 的预扣门对剩余额度视而不见，可超额消费）。取一次预留的
+                # 保守估算（含输入估算 + 输出上限）——精确值在被放弃的
+                # AttemptAccounting 内部，不可跨调用读取。
+                carry_charged=self._reservation_estimate(request))
             return replace(fallback, degraded_error_code=error.kind.value)
+        except BaseException:
+            # P1-1：非 provider 异常退出探针——释放标记（不熔断：预算不足/
+            # 请求非法不是 provider 故障）。
+            if self._breaker is not None:
+                self._breaker.abandon_probe()
+            raise
         if self._breaker is not None:
             self._breaker.record_success()
         return result
 
-    async def _step_primary(self, request: ModelRequest) -> ModelResponse:
+    def _reservation_estimate(self, request: ModelRequest) -> int:
+        """主调用一次预留的保守估算（降级时结转给次模型预算门）。"""
+        if request.budget is None:
+            return 0
+        try:
+            return int(self.measure_input(request).input_tokens
+                       + request.budget.max_output_tokens)
+        except Exception:  # noqa: BLE001 — 估算失败不阻断降级
+            return 0
+
+    async def _degraded_call(
+        self, request: ModelRequest, *, elapsed: float = 0.0,
+        carry_charged: int = 0,
+    ) -> ModelResponse:
+        """降级/熔断 fast-fail 共用：按扣减后的窗口调用次模型。
+
+        次模型失败按原语义抛出（降级通道自身的失败不二次包装）。
+        """
+        shaped = request
+        remaining = request.remaining_wall_clock_seconds
+        if remaining is not None:
+            shaped = replace(shaped, remaining_wall_clock_seconds=max(
+                0.0, float(remaining) - max(0.0, float(elapsed))))
+        if carry_charged:
+            shaped = replace(shaped, carry_charged=int(carry_charged))
+        return await self._fallback_model.step(shaped)
+
+    async def _step_primary(
+        self, request: ModelRequest, *, carry_charged: int = 0,
+    ) -> ModelResponse:
         call_request = self._build_call_request(request)
         accounting = None
         if request.budget is not None:
@@ -1800,6 +1850,11 @@ class ProviderRuntimeModel:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_REJECTED,
                     message="本次完整模型输入超过配置窗口，请缩小上下文投影")
             accounting = AttemptAccounting(request.budget, input_estimate)
+            # P2-2：主模型失败结转的已记账预留计入本次预算门（conservative
+            # 下界：一次预留估算；计费本身仍以各回执为准，不双计）。
+            carry = int(getattr(request, "carry_charged", 0) or 0)
+            if carry > 0:
+                accounting.charged += carry
             call_request = replace(call_request, max_output_tokens=request.budget.max_output_tokens)
         remaining = request.remaining_wall_clock_seconds
         stream_sink = request.stream_sink
@@ -2194,6 +2249,9 @@ def build_canonical_production_model(
             retry_jitter=config.retry_jitter,
             use_streaming=config.streaming,
             context_window_tokens=config.context_window_tokens,
+            # P2-3：主次共享同一 transport/配额——限流器必须共用，否则
+            # 降级/熔断期恰在最需要限流时绕过令牌桶。
+            rate_limiter=rate_limiter,
         )
     return ProviderRuntimeModel(
         provider,

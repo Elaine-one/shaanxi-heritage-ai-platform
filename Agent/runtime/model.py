@@ -108,6 +108,12 @@ class ModelRequest:
     # last_settled_prompt_tokens 供压缩触发判定）。由 loop 维护并随请求
     # 传入；None=未接线（触发判定退回纯估算口径，兼容直接构造）。
     usage_receipts: Any | None = None
+    # T2-3 降级（组三审核 P2-2）：本次调用预算门需额外计入的**已记账预留**
+    # （主模型失败后结转给次模型）。0=无结转（既有行为）。
+    carry_charged: int = 0
+    # T2-3 降级（组三审核 P2-2）：本次调用预算门需额外计入的**已记账预留**
+    # （主模型失败后结转给次模型）。0=无结转（既有行为）。
+    carry_charged: int = 0
 
 
 @dataclass(frozen=True)

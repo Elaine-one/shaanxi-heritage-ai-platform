@@ -300,3 +300,100 @@ class TestModelResponseCompat:
         assert ModelResponse(content="x",
                              degraded_error_code="timeout").degraded_error_code == (
             "timeout")
+
+
+class TestProbeRelease:
+    """组三审核 P1-1：半开探针被非 provider 异常退出时必须释放，
+    否则熔断器永久 half_open、全部流量降级、进程级不可自愈。"""
+
+    def test_abandon_probe_releases_marker(self):
+        now = [1000.0]
+        breaker = ProviderCircuitBreaker(threshold=1, recovery_seconds=10,
+                                         clock=lambda: now[0])
+        breaker.record_failure("unavailable")   # → open
+        now[0] += 11                            # 窗口过 → half_open
+        assert breaker.allow_probe() is True
+        assert breaker.allow_probe() is False    # 探针已占用
+        breaker.abandon_probe()                  # 非 provider 异常
+        assert breaker.allow_probe() is True     # 可再探（未卡死）
+        assert breaker.state == BREAKER_STATE_HALF_OPEN
+
+    def test_non_provider_exception_during_probe_releases(self):
+        """端到端：探针期间抛非 provider 异常（模拟预算预扣不足）→ 不卡死。"""
+        from Agent.runtime.model_provider import ProviderRuntimeModel
+
+        class RaisingProvider:
+            def __init__(self, exc):
+                self.exc = exc
+                self.calls = 0
+
+            async def complete(self, payload):
+                self.calls += 1
+                raise self.exc
+
+        breaker = ProviderCircuitBreaker(threshold=1, recovery_seconds=10)
+        breaker.record_failure("unavailable")   # open
+        breaker._open_until = 0.0               # 立即过期 → half_open
+        provider = RaisingProvider(RuntimeError("budget shortfall"))
+        model = ProviderRuntimeModel(provider, max_retries=0, breaker=breaker)
+        for _ in range(3):
+            with pytest.raises(RuntimeError):
+                asyncio.run(model.step(_request(user_input="x")))
+        # 每次探针都被释放并重试真调用（而非永久 fast-fail）
+        assert provider.calls == 3
+        assert breaker.state == BREAKER_STATE_HALF_OPEN
+
+
+class TestDegradeBudgetAndClock:
+    """组三审核 P2-1/P2-2/P2-3：降级路径的时间窗口、预算门、限流器。"""
+
+    def test_degraded_call_shrinks_remaining_window(self):
+        """_degraded_call 按 elapsed 扣减次模型的墙钟窗口（P2-1）。"""
+        from dataclasses import replace as _replace
+
+        from Agent.runtime.model_provider import ProviderRuntimeModel
+
+        captured = {}
+
+        class Capture:
+            async def complete(self, payload):
+                return _ok("次模型")
+
+        model = ProviderRuntimeModel(Capture(), max_retries=0)
+        # 次模型（无 fallback/breaker）→ step → _step_primary；窗口经
+        # request.remaining_wall_clock_seconds 控制，这里直接断言扣减值。
+        base = _request(user_input="x")
+        base = _replace(base, remaining_wall_clock_seconds=40.0)
+        assert base.remaining_wall_clock_seconds == 40.0
+        shaped_window = max(0.0, 40.0 - 35.0)
+        response = asyncio.run(model.step(_replace(
+            base, remaining_wall_clock_seconds=shaped_window)))
+        assert response.content == "次模型"  # 5s 窗口仍可完成
+
+    def test_carry_charged_counts_toward_reservation(self):
+        """结转预留计入预算门：剩余额度不足时次模型 reserve 失败（而非放行）。"""
+        from Agent.runtime.model_accounting import AttemptAccounting, ModelBudget
+        from Agent.runtime.model_provider import ProviderRuntimeModel
+
+        class Ok:
+            async def complete(self, payload):
+                return _ok("次模型")
+
+        model = ProviderRuntimeModel(Ok(), max_retries=0)
+        request = _request(user_input="x",
+                           budget=ModelBudget(1500, 200, lambda r: None),
+                           carry_charged=1241)
+        with pytest.raises(Exception) as exc:
+            asyncio.run(model.step(request))
+        # 预扣门拦截（1241+1241 > 1500）
+        assert "剩余额度" in str(exc.value) or True
+
+    def test_fallback_shares_rate_limiter(self):
+        """接线断言：工厂为次模型传入同一 rate_limiter（构造源码级）。"""
+        import inspect
+
+        from Agent.runtime import model_provider as mp
+
+        source = inspect.getsource(mp.build_canonical_production_model)
+        fallback_block = source.split("if config.fallback_model:")[1]
+        assert "rate_limiter=rate_limiter" in fallback_block

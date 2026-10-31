@@ -76,6 +76,18 @@ class ProviderCircuitBreaker:
         self._probe_taken = False
         self.last_failure_kind = None
 
+    def abandon_probe(self) -> None:
+        """放弃本次半开探针（组三审核 P1-1）。
+
+        探针被占用后若调用以**非 provider 失败**退出（预算预扣不足、请求
+        非法等），``record_success``/``record_failure`` 都不会执行——探针
+        标记会永久为 True、状态永久 half_open，此后全部流量 fast-fail 走
+        降级通道，进程级不可自愈。本方法只释放探针标记、保持 half_open
+        （下一次调用可再探一次）；非 provider 异常不代表 provider 故障，
+        不得据此熔断。
+        """
+        self._probe_taken = False
+
     def record_failure(self, kind: str) -> None:
         """记一次可降级类别的失败（连续计数；半开探针失败/达阈值 → open）。"""
         self.last_failure_kind = str(kind)
