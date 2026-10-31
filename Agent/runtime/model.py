@@ -104,6 +104,10 @@ class ModelRequest:
     context_checkpoint: dict[str, Any] | None = None
     raw_history_length: int | None = None  # excludes ephemeral per-step control notes
     context_prepared: bool = False  # context_step committed before this main call
+    # T2-8①：本 Run 的用量收据（ModelUsageReceipts；只读其
+    # last_settled_prompt_tokens 供压缩触发判定）。由 loop 维护并随请求
+    # 传入；None=未接线（触发判定退回纯估算口径，兼容直接构造）。
+    usage_receipts: Any | None = None
 
 
 @dataclass(frozen=True)

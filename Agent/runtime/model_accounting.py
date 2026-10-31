@@ -21,8 +21,14 @@ class ModelBudget:
 
 class ModelUsageReceipts:
     """In-flight costs by attempt identity; terminal receipts replace reservations."""
+
     def __init__(self):
         self._calls = {}
+        # T2-8①：最近一次主模型 settled 回执的 prompt_tokens（provider 实际
+        # 口径）。exceeded 回执不携带 prompt_tokens，不更新本值；辅助调用
+        # 的回执 phase 带 purpose 前缀（``purpose:phase``），不进入本类——
+        # 与 prior_round_usage 先剥离前缀的约定一致，主/辅天然区分。
+        self._last_settled_prompt: int | None = None
 
     def record(self, value):
         key = value.get("call_id")
@@ -33,10 +39,19 @@ class ModelUsageReceipts:
             self._calls.setdefault(key, int(value.get("reserved_tokens") or 0))
         elif phase in {"settled", "exceeded"}:
             self._calls[key] = int(value.get("actual_tokens") or 0)
+            if phase == "settled":
+                prompt = value.get("prompt_tokens")
+                if type(prompt) is int and prompt > 0:
+                    self._last_settled_prompt = prompt
 
     @property
     def total_tokens(self):
         return sum(self._calls.values())
+
+    @property
+    def last_settled_prompt_tokens(self) -> int | None:
+        """provider 实际口径的最近一次主模型输入规模（None=尚无 settled）。"""
+        return self._last_settled_prompt
 
     @property
     def attempted(self):

@@ -98,6 +98,15 @@ from .execution import (
 __all__ = ["AgentStepsMiddleware"]
 
 
+def _record_usage(rt, receipt, *, run_id: str, thread_id: str, model_step: int) -> None:
+    """T2-8①：投影 MODEL_USAGE 事件 + 喂 Run 级收据（压缩触发的 provider
+    精确口径）。收据是事件的派生缓存；record 严格校验（与事件同源）。"""
+    rt.projector.emit(run_id=run_id, thread_id=thread_id,
+        type=EventType.MODEL_USAGE, payload={**receipt, "model_step": model_step})
+    if rt.usage_receipts is not None:
+        rt.usage_receipts.record(receipt)
+
+
 def _check_cancelled(ctx: KernelContext) -> None:
     if ctx.rt.is_cancelled():
         raise HarnessRuntimeError.from_error(
@@ -567,12 +576,13 @@ class AgentStepsMiddleware(AgentMiddleware):
             user_input=str(working.get("user_input") or ""),
             **_request_history_fields(working, _current_task_note(task)),
             context_checkpoint=checkpoint, auxiliary_usage=rt.auxiliary,
+            usage_receipts=rt.usage_receipts,
             remaining_model_steps=step_limit - steps, is_cancelled=rt.is_cancelled,
             context_event_sink=event, allowed_tools=rt.allowed_tools,
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
             budget=ModelBudget(remaining, task.output_tokens if task else 8192,
-                lambda receipt: rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                    type=EventType.MODEL_USAGE, payload={**receipt, "model_step": steps + 1})))
+                lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
+                    thread_id=ctx.thread_id, model_step=steps + 1)))
         await prepare(request)
         _check_cancelled(ctx)
         tokens, extra_steps = rt.auxiliary.drain() if rt.auxiliary else (0, 0)
@@ -735,6 +745,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 type=EventType.MODEL_USAGE,
                 payload={**receipt, "model_step": model_steps + 1,
                          "logical_call_id": logical_call_id})
+            # T2-8①：同回执喂 Run 级收据（压缩触发的 provider 精确口径）。
+            if rt.usage_receipts is not None:
+                rt.usage_receipts.record(receipt)
 
         visible = VisibleTextRedactor()
         ctx.visible = visible
@@ -769,6 +782,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             **_request_history_fields(state, request_notes),
             remaining_wall_clock_seconds=max(
                 0.0, (deadline - utc_now()).total_seconds()),
+            usage_receipts=rt.usage_receipts,
             allowed_tools=rt.allowed_tools,
             stream_sink=emit_stream_delta if task is None else None,
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),

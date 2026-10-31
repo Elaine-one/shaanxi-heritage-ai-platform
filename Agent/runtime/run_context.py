@@ -248,7 +248,17 @@ class RunContextManager:
         if footprint.window_tokens is None or ARCHIVE_READER not in (request.allowed_tools or ()):
             return projected
         size = estimate_wire_tokens(json.dumps(unfreeze_json(projected.model_history), ensure_ascii=False))
-        if size <= self.policy.history_tokens and footprint.input_tokens+footprint.output_tokens <= footprint.window_tokens*.75:
+        # T2-8①：provider usage 精确口径（与 conversation_context 同型）——
+        # 只读最近一次主模型 settled 回执的 prompt_tokens；reserved/unknown
+        # 预扣值不参与判定（避免过早触发），估算漏报由实际值兜底（避免过晚）。
+        last_prompt = getattr(getattr(request, "usage_receipts", None),
+                              "last_settled_prompt_tokens", None)
+        usage_pressured = (last_prompt is not None
+            and footprint.window_tokens is not None
+            and last_prompt > footprint.window_tokens*.75)
+        if (size <= self.policy.history_tokens
+                and footprint.input_tokens+footprint.output_tokens <= footprint.window_tokens*.75
+                and not usage_pressured):
             return projected
         previous = self._summary(request, entries, count)
         start = previous.through_entry if previous else 0

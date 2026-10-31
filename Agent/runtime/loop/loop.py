@@ -56,6 +56,7 @@ from .graph_loop import (
 )
 from ..model import RuntimeModel
 from ..auxiliary_model import AuxiliaryUsage
+from ..model_accounting import ModelUsageReceipts
 from ..stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
 from ..execution_archive import ARCHIVE_REASONS
 from ..tools import ToolExecutor
@@ -168,6 +169,8 @@ class ControlledLoop:
             # 计数不会重复收账（账本只在同一执行实例的工具轮内累计）。
             auxiliary=AuxiliaryUsage(),
             pending_model_usage=AuxiliaryUsage(),
+            # T2-8①：本 Run 用量收据（record 闭包喂入；随请求传上下文层）。
+            usage_receipts=ModelUsageReceipts(),
             tool_journal=self._tool_journal,
             execution_archive=self._execution_archive,
             execution_attempt=uuid4().hex,

@@ -150,6 +150,16 @@ class ConversationContextModel:
                 estimate_wire_tokens(json.dumps(_message_value(m), ensure_ascii=False)) for m in suffix)
             pressured = (footprint is not None and footprint.window_tokens is not None
                 and footprint.input_tokens + footprint.output_tokens > int(footprint.window_tokens * .75))
+            # T2-8①：provider usage 精确口径——估算漏报（估算输入 << 实际
+            # 输入）是过早/过晚触发的根因；provider 最近一次 settled 回执的
+            # prompt_tokens 是实际发生值，超同一压力线即视为受压。只读
+            # settled 相（reserved/unknown 预扣值不参与判定）。
+            last_prompt = getattr(getattr(request, "usage_receipts", None),
+                                  "last_settled_prompt_tokens", None)
+            usage_pressured = (last_prompt is not None and footprint is not None
+                and footprint.window_tokens is not None
+                and last_prompt > int(footprint.window_tokens * .75))
+            pressured = pressured or usage_pressured
             if history_size <= self._policy.history_tokens and not pressured and not force:
                 break
             # Transcript messages are labelled archive data, not native protocol
