@@ -201,6 +201,9 @@ class ThreadDeletionOwners:
     # T2-2：工具输出落盘外置 owner（目录树整体删除 + 文件计数证明）。
     # 文件系统 owner，不参与 MySQL 事务——与 recovery_store 同型的独立步。
     spill_store: object = None
+    # T5-1：运行期录制目录 owner（data/runtime/recordings/<thread>/；
+    # 冻结 fixture（tests/fixtures/replay）不在此范围，物理分离）。
+    recordings_root: object = None
 
 
 def _bounded(value):
@@ -253,6 +256,26 @@ def _site_totals(receipts):
 def _marker_unknown(receipts):
     return {"site_unknown_receipts"
             for item in receipts if not item.purge.counts_known}
+
+
+def _delete_tree(root, thread_id) -> dict:
+    """按 thread 删除目录树并复核不存在（fail-closed；同 SpillStore 语义）。"""
+    import shutil
+    from pathlib import Path as _Path
+
+    target = _Path(str(root)) / _safe_segment(str(thread_id))
+    if not target.exists():
+        return {"deleted": False, "files": 0}
+    files = sum(1 for _ in target.rglob("*") if _.is_file())
+    shutil.rmtree(target)
+    if target.exists():
+        raise OSError(f"录制目录删除未完成: {target}")
+    return {"deleted": True, "files": files}
+
+
+def _safe_segment(segment: str) -> str:
+    cleaned = "".join(ch for ch in segment if ch.isalnum() or ch in "-_")
+    return cleaned or "_"
 
 
 def _purged_entry(run_id, purge):
@@ -880,6 +903,17 @@ class ThreadDeletionCoordinator:
         except Exception:
             failed = True
             steps["recovery"] = _step(failed=True, reason="owner_cleanup_failed")
+        recordings_root = getattr(self._owners, "recordings_root", None)
+        if recordings_root is not None:
+            # T5-1：按 thread 目录整体删除 + 文件计数证明（同 spill 模式）。
+            try:
+                proof = _delete_tree(recordings_root, thread_id)
+                steps["recordings"] = _step(deleted=bool(proof.get("deleted")),
+                                            files=proof["files"])
+            except Exception:
+                failed = True
+                steps["recordings"] = _step(failed=True,
+                                            reason="owner_cleanup_failed")
         spill_store = getattr(self._owners, "spill_store", None)
         if spill_store is not None:
             # T2-2：落盘目录按 thread 整体删除 + 文件计数证明（删除前后

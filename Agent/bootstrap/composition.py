@@ -39,6 +39,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import logging
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -68,6 +69,12 @@ from Agent.runtime import default_context_assembler, default_transcript_resolver
 from Agent.runtime.conversation_context import ConversationContextModel
 from Agent.runtime.checkpoint import resolve_checkpoint_db
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.replay import (
+    JsonlRecording,
+    RecordingModel,
+    ReplayModel,
+    resolve_replay_mode,
+)
 from Agent.runtime.spill_store import DEFAULT_SPILL_ROOT, build_spill_store
 from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.harness import HeritageHarness
@@ -276,6 +283,15 @@ def build_canonical_deps_from_env(
     ``config``）；配置缺失/非法/建连失败抛 ``PersistenceConfigError``/
     ``PersistenceConnectionError``，绝不静默降级。
     """
+    # T5-1 录制回放（方案 §8.1）：**包装最内层模型**——外层
+    # PlanningStateModel/ConversationContextModel 的投影与 prepare_context
+    # 原样保留（不被绕过）。env 显式开启；生产默认关=零包装、零文件。
+    replay_mode, replay_path = resolve_replay_mode(env)
+    if replay_path is not None and replay_mode == "record":
+        model = RecordingModel(model, replay_path)
+    elif replay_path is not None and replay_mode == "replay":
+        model = ReplayModel(model, JsonlRecording(replay_path).read_all())
+
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations
@@ -495,6 +511,9 @@ def build_canonical_persistent_composition(
             thread_deletion_store=persistence.thread_deletion_store,
             report_store=persistence.report_store,
             spill_store=spill_store,
+            # T5-1：运行期录制目录（按 Thread 清理；默认未启用=None）
+            recordings_root=(Path("data/runtime/recordings")
+                             if replay_mode != "off" else None),
             generation_runner=None,  # C71: main Agent proposes activities directly
         )
     except Exception:

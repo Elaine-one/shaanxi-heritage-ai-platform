@@ -198,6 +198,7 @@ class PersistentHeritageHarness:
         thread_deletion_store=None,
         report_store=None,
         spill_store=None,
+        recordings_root=None,
         thread_deletion_deadline_seconds: float = 5.0,
     ) -> None:
         # fail-closed（B07-C4）：模型输入组装与能力筛选是 Run 必经契约，
@@ -222,6 +223,8 @@ class PersistentHeritageHarness:
         self._report_store = report_store
         # T2-2：spill owner（内核结算 + read_spill + 删除/退休清理共用）。
         self._spill_store = spill_store
+        # T5-1：运行期录制目录（按 Thread 清理；None=未接线）
+        self._recordings_root = recordings_root
         # T2-9：计数能力探测——run_store 是持久化协议（生产/内存替身共用
         # 接口），能力按签名/方法存在性判定，缺失时跳过（不破坏替身）。
         self._store_supports_counters = (
@@ -1724,7 +1727,9 @@ class PersistentHeritageHarness:
             event_store=self._deps.require("event_store"),
             archive=self._execution_archive, retirement_store=self._retirement_ledger,
             report_store=self._report_store, journal=self._tool_journal,
-            checkpoint_matches=matches, spill_store=self._spill_store)
+            checkpoint_matches=matches, spill_store=self._spill_store,
+            # T5-1：运行期录制按 Thread 清理（冻结 fixture 不含在内）。
+            recordings_root=getattr(self, "_recordings_root", None))
         return ThreadDeletionCoordinator(
             owners, deadline_seconds=self._thread_deletion_deadline_seconds)
 
