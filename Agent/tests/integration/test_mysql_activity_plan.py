@@ -65,14 +65,22 @@ def build(model, actor):
 
 
 def test_model_proposal_is_saved_and_http_rebuild_reads_same_fact_blocks(monkeypatch):
-    from Agent.orchestration.model_day_planner import ModelDayPlanner
-    from Agent.orchestration.route_focus_selector import RouteFocusSelector
     from Agent.orchestration.guide_builder import GuideBuilder
     from Agent.domain.itinerary import return_planning
+
     def forbidden(*args, **kwargs):
         raise AssertionError("C71 production called a retired private planning/report path")
-    monkeypatch.setattr(ModelDayPlanner, "arrange", forbidden)
-    monkeypatch.setattr(RouteFocusSelector, "select", forbidden)
+    # C71 退役的生成链路模块已物理删除（model_day_planner/route_focus_selector）
+    # ——源码级守卫：生产代码不得再 import 它们（比 monkeypatch 更强：删文件
+    # 后若有人误接回，import 会直接失败）。
+    import pathlib
+
+    agent_root = pathlib.Path(__file__).resolve().parents[2]
+    for retired in ("orchestration/model_day_planner.py",
+                    "orchestration/route_focus_selector.py"):
+        assert not (agent_root / retired).exists(), (
+            f"退役模块被重新引入：{retired}")
+
     monkeypatch.setattr(GuideBuilder, "build", forbidden)
     monkeypatch.setattr(return_planning, "attach_return", forbidden)
     actor = "c71-test-" + uuid4().hex

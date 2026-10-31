@@ -415,6 +415,14 @@ def build_canonical_persistent_composition(
         )
     if knowledge_retrieval is not None:
         require_production_knowledge_retrieval(knowledge_retrieval)
+    # T5-1 录制回放（方案 §8.1）：**包装最内层模型**——外层
+    # PlanningStateModel/ConversationContextModel 的投影与 prepare_context
+    # 原样保留。env 显式开启；生产默认关=零包装、零文件。
+    replay_mode, replay_path = resolve_replay_mode(env)
+    if replay_path is not None and replay_mode == "record":
+        model = RecordingModel(model, replay_path)
+    elif replay_path is not None and replay_mode == "replay":
+        model = ReplayModel(model, JsonlRecording(replay_path).read_all())
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations
