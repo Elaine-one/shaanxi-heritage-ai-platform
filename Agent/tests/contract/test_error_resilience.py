@@ -348,45 +348,75 @@ class TestDegradeBudgetAndClock:
     """组三审核 P2-1/P2-2/P2-3：降级路径的时间窗口、预算门、限流器。"""
 
     def test_degraded_call_shrinks_remaining_window(self):
-        """_degraded_call 按 elapsed 扣减次模型的墙钟窗口（P2-1）。"""
+        """P2-1：降级调用把主模型已耗时从次模型窗口扣减。
+
+        用捕获型次模型断言**真实传给次模型的** remaining 小于原始窗口、
+        且随主模型耗时缩短（此前用例自算扣减值、对逻辑零覆盖）。
+        """
         from dataclasses import replace as _replace
 
         from Agent.runtime.model_provider import ProviderRuntimeModel
 
-        captured = {}
+        captured: dict[str, float | None] = {}
 
-        class Capture:
+        class Capturing:
             async def complete(self, payload):
                 return _ok("次模型")
 
-        model = ProviderRuntimeModel(Capture(), max_retries=0)
-        # 次模型（无 fallback/breaker）→ step → _step_primary；窗口经
-        # request.remaining_wall_clock_seconds 控制，这里直接断言扣减值。
-        base = _request(user_input="x")
-        base = _replace(base, remaining_wall_clock_seconds=40.0)
-        assert base.remaining_wall_clock_seconds == 40.0
-        shaped_window = max(0.0, 40.0 - 35.0)
-        response = asyncio.run(model.step(_replace(
-            base, remaining_wall_clock_seconds=shaped_window)))
-        assert response.content == "次模型"  # 5s 窗口仍可完成
+        class CapturingModel(ProviderRuntimeModel):
+            async def step(self, request):
+                captured["remaining"] = request.remaining_wall_clock_seconds
+                return await super().step(request)
+
+        fallback = CapturingModel(Capturing(), max_retries=0)
+        model = ProviderRuntimeModel(Capturing(), max_retries=0,
+                                     fallback_model=fallback)
+        base = _replace(_request(user_input="x"),
+                        remaining_wall_clock_seconds=40.0)
+        # 主模型耗 35s → 次模型只见剩余 5s
+        asyncio.run(model._degraded_call(base, elapsed=35.0))
+        assert captured["remaining"] == pytest.approx(5.0)
+        # 主模型耗 10s → 30s（随耗时单调缩短）
+        asyncio.run(model._degraded_call(base, elapsed=10.0))
+        assert captured["remaining"] == pytest.approx(30.0)
+        # 无耗时 → 原窗口
+        asyncio.run(model._degraded_call(base, elapsed=0.0))
+        assert captured["remaining"] == pytest.approx(40.0)
+        # 超出窗口 → 钳到 0，次模型零网络调用即 TIMEOUT（不越 Run 截止）
+        with pytest.raises(ModelProviderFailureError) as exc:
+            asyncio.run(model._degraded_call(base, elapsed=60.0))
+        assert exc.value.kind is ModelProviderFailureKind.TIMEOUT
+        assert captured["remaining"] == 0.0
 
     def test_carry_charged_counts_toward_reservation(self):
-        """结转预留计入预算门：剩余额度不足时次模型 reserve 失败（而非放行）。"""
-        from Agent.runtime.model_accounting import AttemptAccounting, ModelBudget
+        """结转预留计入预算门：剩余额度不足时 reserve 被拦截（而非放行）。"""
+        from Agent.core.contracts import ErrorCode
+        from Agent.runtime.model_accounting import (
+            RESERVATION_SHORTFALL_MESSAGE,
+            ModelBudget,
+        )
         from Agent.runtime.model_provider import ProviderRuntimeModel
+        from Agent.runtime.errors import HarnessRuntimeError
 
         class Ok:
             async def complete(self, payload):
                 return _ok("次模型")
 
-        model = ProviderRuntimeModel(Ok(), max_retries=0)
+        # 预算门需要窗口配置（否则先撞"缺少窗口"校验）
+        model = ProviderRuntimeModel(Ok(), max_retries=0,
+                                     context_window_tokens=100000)
         request = _request(user_input="x",
                            budget=ModelBudget(1500, 200, lambda r: None),
                            carry_charged=1241)
-        with pytest.raises(Exception) as exc:
+        with pytest.raises(HarnessRuntimeError) as exc:
             asyncio.run(model.step(request))
-        # 预扣门拦截（1241+1241 > 1500）
-        assert "剩余额度" in str(exc.value) or True
+        # 预扣门拦截：carry(1241) + 本次预留 > 1500
+        assert exc.value.error.message == RESERVATION_SHORTFALL_MESSAGE
+        assert exc.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
+        # 对照：无结转时同一预算可放行（证明拦截来自 carry）
+        ok = asyncio.run(model.step(_request(
+            user_input="x", budget=ModelBudget(1500, 200, lambda r: None))))
+        assert ok.content == "次模型"
 
     def test_fallback_shares_rate_limiter(self):
         """接线断言：工厂为次模型传入同一 rate_limiter（构造源码级）。"""

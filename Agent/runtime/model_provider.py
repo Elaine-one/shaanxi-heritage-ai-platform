@@ -1832,9 +1832,7 @@ class ProviderRuntimeModel:
             shaped = replace(shaped, carry_charged=int(carry_charged))
         return await self._fallback_model.step(shaped)
 
-    async def _step_primary(
-        self, request: ModelRequest, *, carry_charged: int = 0,
-    ) -> ModelResponse:
+    async def _step_primary(self, request: ModelRequest) -> ModelResponse:
         call_request = self._build_call_request(request)
         accounting = None
         if request.budget is not None:
