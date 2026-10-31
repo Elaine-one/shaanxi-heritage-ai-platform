@@ -76,6 +76,13 @@ from ..graph_loop import (
 from ..model_history import research_record_id, tool_call_signature
 from .spill import apply_tool_spill
 from Agent.runtime.model_provider import ModelProviderFailureKind
+from Agent.runtime.middlewares.tool_promotion import (
+    catalog_hash,
+    deferred_tool_names,
+    merge_promotions,
+    promoted_names,
+    unproven_calls,
+)
 from Agent.runtime.middlewares.loop_detection import (
     LOOP_HARD_NOTE,
     WINDOW_SIZE,
@@ -431,7 +438,25 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "不能把旧天气或路线当成刚刚核实。恢复的call_id："
                 + json.dumps(identifiers, ensure_ascii=False)
                 + f"；共{len(reused_calls)}项。"))
+        # T2-5 工具目录晋升：本步可信发现（search_tools matches / load_skill
+        # tools）并入持久通道；目录 hash 变化时旧晋升整体作废（merge 内部
+        # 归一）。catalog 未装配时短路（兼容直接构造）。
+        catalog = getattr(rt, "tool_catalog", None)
+        if catalog is not None:
+            from Agent.runtime.tool_catalog import discovered_tools as _discovered
+
+            current_hash = catalog_hash(catalog)
+            merged = merge_promotions(
+                working.get("promoted_tools"), _discovered(history),
+                current_hash=current_hash)
+            if merged != dict(working.get("promoted_tools") or {}):
+                updates_promotion = {"promoted_tools": merged}
+            else:
+                updates_promotion = {}
+        else:
+            updates_promotion = {}
         updates: dict[str, Any] = {
+            **updates_promotion,
             "pending_tool_results": [_tool_result_to_dict(r) for r in results],
             "prior_tool_calls": [_tool_call_to_dict(c) for c in calls],
             "model_history": _jsonable(history),
@@ -1268,6 +1293,30 @@ class AgentStepsMiddleware(AgentMiddleware):
                             error_message=f"工具不可用: {call.name}",
                             error_code=ErrorCode.THREAD_FORBIDDEN, retryable=False)),
                     }
+        # T2-5 工具目录晋升：延迟披露工具未晋升（未经 search_tools/load_skill
+        # 确认可用，或目录已变化致旧晋升作废）→ 拒绝该调用（可修正，不终止
+        # Run）。常驻工具与非延迟工具不受影响；catalog 未装配时短路。
+        catalog = getattr(rt, "tool_catalog", None)
+        if catalog is not None:
+            current_hash = catalog_hash(catalog)
+            promoted = promoted_names(state.get("promoted_tools"),
+                                      current_hash=current_hash)
+            deferred = deferred_tool_names(catalog)
+            offenders = set(unproven_calls(calls, promoted=promoted,
+                                           deferred=deferred))
+            for call in call_objs:
+                if call.name not in offenders:
+                    continue
+                if plan[call.tool_call_id]["kind"] != "scheduled":
+                    continue
+                plan[call.tool_call_id] = {
+                    "kind": "reject", "call": _tool_call_to_dict(call),
+                    "result": _tool_result_to_dict(ToolResult(
+                        tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                        error_message=("该查询需先经检索确认可用：请先用 search_tools "
+                                       "确认该工具可用与参数，再发起查询。"),
+                        error_code=ErrorCode.VALIDATION_ERROR, retryable=False)),
+                }
         # mutation_scope 批级互斥 + 收尾暂停。
         scopes: dict[str, list[ToolCallRequest]] = {}
         for call in call_objs:

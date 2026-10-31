@@ -122,6 +122,11 @@ class AgentLoopState(AgentState, total=False):
     loop_warning_pending: str
     # 已记录指纹的轮次（幂等键：崩溃重入同轮不重复计数）
     loop_recorded_round: int
+    # ── 工具目录晋升（T2-5） ─────────────────────────────────────────────
+    # {"catalog_hash": str, "tools": [name, ...]}：已确认可用的延迟披露工具；
+    # 目录变化（catalog_hash 不符）时旧晋升整体作废（下一次并入时重置）。
+    # 未晋升的延迟工具调用 → VALIDATION_ERROR（先经 search_tools 确认可用）。
+    promoted_tools: dict[str, Any]
 
 
 _AGENT_STATE_OWN_KEYS = frozenset({
@@ -177,6 +182,7 @@ def initial_agent_state(
         "loop_tool_freq": {},
         "loop_warning_pending": "",
         "loop_recorded_round": -1,
+        "promoted_tools": {"catalog_hash": "", "tools": []},
         "interaction": None,
         "suspended_at": None,
         "interaction_count": 0,

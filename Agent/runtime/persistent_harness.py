@@ -669,6 +669,7 @@ class PersistentHeritageHarness:
             tool_journal=self._tool_journal,
             execution_archive=self._execution_archive,
             spill_store=self._spill_store,
+            tool_catalog=self._deps.require("tool_catalog"),
             defer_terminal=True,
         )
 
