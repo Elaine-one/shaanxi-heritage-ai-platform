@@ -48,6 +48,10 @@ RUNTIME_LIMIT_ENV_KEYS: Final[dict[str, str]] = {
 RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_TOOL_RETRY_FACTOR": "tool_retry_factor",
     "AGENT_TOOL_RETRY_MAX_DELAY_SECONDS": "tool_retry_max_delay_seconds",
+    "AGENT_LOOP_DETECT_WARN": "loop_detect_warn",
+    "AGENT_LOOP_DETECT_HARD": "loop_detect_hard",
+    "AGENT_LOOP_DETECT_FREQ_WARN": "loop_detect_freq_warn",
+    "AGENT_LOOP_DETECT_FREQ_HARD": "loop_detect_freq_hard",
 }
 
 
@@ -108,6 +112,14 @@ class RuntimeLimitsConfig(BaseModel):
     tool_retry_factor: float = Field(default=2.0, gt=1.0, description="指数退避倍率")
     tool_retry_max_delay_seconds: float = Field(
         default=60.0, gt=0, description="单次重试等待上限（秒）")
+    # 循环检测阈值（T2-1）。同上：带界默认值，不影响安全上限（步数/预算
+    # 仍在必填字段硬收口）；阈值可按工具覆盖（AGENT_LOOP_DETECT_OVERRIDES）。
+    loop_detect_warn: int = Field(default=3, ge=1, description="同一调用集警告阈值")
+    loop_detect_hard: int = Field(default=5, ge=1, description="同一调用集硬停阈值")
+    loop_detect_freq_warn: int = Field(default=30, ge=1, description="同工具频率警告阈值")
+    loop_detect_freq_hard: int = Field(default=50, ge=1, description="同工具频率硬停阈值")
+    loop_detect_overrides: str = Field(
+        default="", description="按工具阈值覆盖（JSON；fail-closed 解析）")
     event_retention_seconds: int = Field(
         gt=0,
         description=(

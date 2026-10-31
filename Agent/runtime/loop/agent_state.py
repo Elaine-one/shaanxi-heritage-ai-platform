@@ -112,6 +112,16 @@ class AgentLoopState(AgentState, total=False):
     # 委托执行的结构化结果不另设通道：随 ToolMessage.artifact 走 messages
     # 通道（add_messages 语义下无并发写冲突，且随 checkpoint 崩溃安全）。
     batch_plan: dict[str, Any]
+    # ── 循环检测（T2-1；状态入 checkpoint 持久通道——跨 resume 连续） ──
+    # 批指纹滑动窗口（最近 20 轮，FIFO）
+    loop_call_window: list[str]
+    # 工具名 → 全 Run 累计调用次数（频率层）
+    loop_tool_freq: dict[str, int]
+    # 待注入的循环警告（批规划期写入，wrap_model_call 消费后清空——
+    # 延迟注入与 deer-flow 同型：不破坏 tool_call/result 配对）
+    loop_warning_pending: str
+    # 已记录指纹的轮次（幂等键：崩溃重入同轮不重复计数）
+    loop_recorded_round: int
 
 
 _AGENT_STATE_OWN_KEYS = frozenset({
@@ -163,6 +173,10 @@ def initial_agent_state(
             utc_now() + timedelta(seconds=deadline_seconds)
         ).isoformat(),
         "route": "",
+        "loop_call_window": [],
+        "loop_tool_freq": {},
+        "loop_warning_pending": "",
+        "loop_recorded_round": -1,
         "interaction": None,
         "suspended_at": None,
         "interaction_count": 0,

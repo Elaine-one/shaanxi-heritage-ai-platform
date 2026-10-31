@@ -42,6 +42,8 @@ class KernelContext:
         self.resume_answer = resume_answer
         # before_model 捕获的 context 阶段步号（作用域与回执键同源）。
         self.context_stage_step: int = 0
+        # 循环检测警告的当步转移槽（before_model 从 state 转入，wrap 消费）。
+        self.loop_warning_note: str = ""
         # wrap_model_call → 适配器 的当步请求槽（同节点内传递，不跨节点）。
         self.current_model_request: Any = None
         # wrap_model_call → after_model 的当步脱敏器槽（流式增量已用；

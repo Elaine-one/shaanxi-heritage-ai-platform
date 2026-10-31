@@ -74,6 +74,13 @@ from ..graph_loop import (
     tool_exchange_entry,
 )
 from ..model_history import research_record_id, tool_call_signature
+from Agent.runtime.middlewares.loop_detection import (
+    LOOP_HARD_NOTE,
+    LoopDetectionConfig,
+    evaluate_loop,
+    extract_fingerprint,
+    parse_overrides,
+)
 from .adapter import ASK_USER_TOOL_NAME, response_view_from_message
 from .context import KernelContext
 from .execution import (
@@ -211,6 +218,21 @@ def _validate_stage_output(state: Mapping[str, Any], output: Mapping[str, Any],
             raise stage_error("stage_receipt_invalid")
 
 
+
+
+def _loop_config(rt) -> LoopDetectionConfig:
+    """循环检测配置（limits 字段；overrides fail-closed 解析，告警计数）。"""
+    overrides, _ignored = parse_overrides(
+        getattr(rt.limits, "loop_detect_overrides", "") or "")
+    return LoopDetectionConfig(
+        warn=int(getattr(rt.limits, "loop_detect_warn", 3)),
+        hard=int(getattr(rt.limits, "loop_detect_hard", 5)),
+        freq_warn=int(getattr(rt.limits, "loop_detect_freq_warn", 30)),
+        freq_hard=int(getattr(rt.limits, "loop_detect_freq_hard", 50)),
+        overrides=overrides,
+    )
+
+
 class AgentStepsMiddleware(AgentMiddleware):
     """执行步进（模型前结算/装配 + 模型后投影/分支）。"""
 
@@ -253,6 +275,12 @@ class AgentStepsMiddleware(AgentMiddleware):
             consumed = self._consume_ask_answer(working, ctx)
             updates.update(consumed)
             working.update(consumed)
+        # 循环警告转移：state → 当步 ctx 槽并清空（wrap 从 ctx 读；state
+        # 清空防后续每步重复注入）。
+        if working.get("loop_warning_pending"):
+            ctx.loop_warning_note = str(working["loop_warning_pending"])
+            updates["loop_warning_pending"] = ""
+            working["loop_warning_pending"] = ""
         try:
             prepared = await self._prepare_context(working, ctx)
         except BaseException:
@@ -671,6 +699,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "话收尾——确认已记录的条件，并告知用户可直接继续对话。")
         else:
             budget_nudge = None
+        # 循环检测延迟注入（T2-1，deer-flow 同型）：批规划期判定的警告
+        # 在下一次模型调用前进入请求级注——不破坏 tool_call/result 配对。
+        loop_pending = getattr(ctx, "loop_warning_note", "") or "" 
         # 工具失败止损 + 无进展研究（有界提示）。
         failure_streaks = dict(state.get("tool_failure_streaks") or {})
         failure_nudged = set(state.get("tool_failure_nudged") or [])
@@ -685,7 +716,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "信息继续；如果它决定结论，如实告诉用户该项暂时查不到。"))
             failure_nudged.add(tool_name)
         progress_notes, progress_nudged = _progress_notes(state, task)
-        request_notes = ([budget_nudge] if budget_nudge else []) + failure_notes + progress_notes
+        loop_note = [system_note_entry(loop_pending)] if loop_pending else []
+        request_notes = ([budget_nudge] if budget_nudge else []) + loop_note + failure_notes + progress_notes
         # C71 §5：任务状态每步注入（临时注，不进持久历史）。
         request_notes = _current_task_note(task) + request_notes
 
@@ -947,7 +979,29 @@ class AgentStepsMiddleware(AgentMiddleware):
             ]
             # 本步用量已随模型节点 Command 提交（先于 after_model/工具
             # 节点），state 即规划期权威预算视图。
-            updates["batch_plan"] = await self._plan_tool_batch(state, ctx, real_calls)
+            loop_updates = self._record_and_detect_loop(state, ctx, real_calls)
+            updates.update(loop_updates)
+            if not loop_updates.get("loop_hard_stop"):
+                updates["batch_plan"] = await self._plan_tool_batch(state, ctx, real_calls)
+                return updates
+            # 硬停：本批调度整体拒绝（不执行），模型基于已有结果收尾。
+            from Agent.runtime.stage_journal import digest as _dg
+
+            stop_note = str(loop_updates.pop("loop_hard_stop_message"))
+            updates.pop("loop_hard_stop", None)
+            plan: dict[str, Any] = {}
+            for call in real_calls:
+                plan[str(call["tool_call_id"])] = {
+                    "kind": "reject", "call": call,
+                    "result": _tool_result_to_dict(ToolResult(
+                        tool_call_id=str(call["tool_call_id"]), name=str(call["name"]),
+                        ok=False, error_message=stop_note,
+                        error_code=ErrorCode.PLAN_REVISION_CONFLICT, retryable=False)),
+                }
+            updates["batch_plan"] = plan
+            updates["content_parts"] = list(state.get("content_parts") or []) + [stop_note]
+            rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
+                type=EventType.CONTENT_DELTA, payload={"text": stop_note})
             return updates
 
         if view["content"] or view["continuation"]:
@@ -1011,6 +1065,40 @@ class AgentStepsMiddleware(AgentMiddleware):
         # route="again" 的等价物；jump_to="model" 的目的地是 before_model，
         # 上下文准备每步照跑——与旧图 route=again → context_step 一致）。
         updates["jump_to"] = "model"
+        return updates
+
+    def _record_and_detect_loop(self, state: Mapping[str, Any], ctx: KernelContext,
+                                calls: list[dict[str, Any]]) -> dict[str, Any]:
+        """批规划期的循环检测（T2-1）：记录本批指纹/频率并评估。
+
+        幂等键 ``loop_recorded_round``：崩溃重入同轮不重复计数。硬停时
+        返回 ``loop_hard_stop``/``loop_hard_stop_message``，调用方据此
+        拒绝整批调度。"""
+        rt = ctx.rt
+        round_index = int(state.get("tool_rounds", 0))
+        updates: dict[str, Any] = {}
+        window = list(state.get("loop_call_window") or [])
+        freq = dict(state.get("loop_tool_freq") or {})
+        already_recorded = int(state.get("loop_recorded_round", -1)) == round_index
+        if not already_recorded:
+            for call in calls:
+                name = str(call["name"])
+                fingerprint = extract_fingerprint(name, dict(call.get("arguments") or {}))
+                window.append(fingerprint)
+                freq[name] = int(freq.get(name, 0)) + 1
+            window = window[-20:]
+            updates["loop_call_window"] = window
+            updates["loop_tool_freq"] = freq
+            updates["loop_recorded_round"] = round_index
+        verdict = evaluate_loop(
+            window=window, tool_freq=freq, calls=calls,
+            config=_loop_config(rt),
+        )
+        if verdict.hard_stop_tool:
+            updates["loop_hard_stop"] = verdict.hard_stop_tool
+            updates["loop_hard_stop_message"] = verdict.hard_stop_message or LOOP_HARD_NOTE
+        elif verdict.warning:
+            updates["loop_warning_pending"] = verdict.warning
         return updates
 
     async def _plan_tool_batch(self, state: Mapping[str, Any], ctx: KernelContext,

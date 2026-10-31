@@ -1,0 +1,329 @@
+# -*- coding: utf-8 -*-
+"""循环检测契约（T2-1，借鉴 deer-flow loop_detection + dsh repeat-tool-reminder）。
+
+锁定：
+1. 指纹按真实工具 schema 取显著字段（lookup_travel_route origin+destination；
+   query_heritage 六键；edit_working_draft 操作+版本）——不同查询不折叠；
+2. 指纹层：同一调用集滑窗内恰达 warn(3) 触发一次警告、达 hard(5) 硬停；
+   窗口老化后不再累计；
+3. 频率层：同工具名恰达 freq_warn(30) 警告一次、达 freq_hard(50) 硬停；
+4. 编辑/报告更新类只警告不硬停（合法重试历史）；
+5. ``AGENT_LOOP_DETECT_OVERRIDES`` fail-closed：非法 JSON/未知工具名/负数/
+   hard<warn/非对象条目 → 忽略该条目并计数（E-3）；
+6. 内核集成：批规划期硬停拒绝整批调度（不执行工具），警告经请求级注在
+   下一次模型调用前进入（配对安全）；同轮崩溃重入不重复计数。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from Agent.runtime.loop.agent_kernel.steps import _loop_config
+from Agent.runtime.middlewares.loop_detection import (
+    LOOP_HARD_NOTE,
+    LOOP_WARN_NOTE,
+    LoopDetectionConfig,
+    evaluate_loop,
+    extract_fingerprint,
+    parse_overrides,
+)
+
+
+class TestFingerprint:
+    def test_travel_route_uses_origin_destination(self):
+        fp1 = extract_fingerprint("lookup_travel_route",
+                                  {"origin": "西安", "destination": "华山"})
+        fp2 = extract_fingerprint("lookup_travel_route",
+                                  {"origin": "西安", "destination": "华山"})
+        fp3 = extract_fingerprint("lookup_travel_route",
+                                  {"origin": "西安", "destination": "延安"})
+        assert fp1 == fp2
+        assert fp1 != fp3
+
+    def test_query_heritage_salient_six_fields(self):
+        fp1 = extract_fingerprint("query_heritage", {
+            "name": "皮影", "region": "西安", "limit": 5,
+            "session_meta": "噪声字段不进指纹"})
+        fp2 = extract_fingerprint("query_heritage", {
+            "name": "皮影", "region": "西安", "limit": 5})
+        assert fp1 == fp2
+        fp3 = extract_fingerprint("query_heritage", {"name": "皮影", "limit": 5})
+        assert fp1 != fp3  # region 参与指纹
+
+    def test_edit_draft_uses_operation_and_versions(self):
+        fp1 = extract_fingerprint("edit_working_draft", {
+            "operation": "update", "expected_draft_version": 3,
+            "expected_revision_id": "rev-9", "day_index": 2, "payload": {"x": 1}})
+        fp2 = extract_fingerprint("edit_working_draft", {
+            "operation": "update", "expected_draft_version": 4,
+            "expected_revision_id": "rev-10", "day_index": 2, "payload": {"x": 1}})
+        assert fp1 != fp2  # 版本推进区分合法重试
+
+    def test_generic_fallback_for_unknown_tool(self):
+        fp = extract_fingerprint("unknown_tool", {"query": "皮影历史"})
+        assert "unknown_tool" in fp and "皮影历史" in fp
+
+    def test_non_mapping_arguments_do_not_raise(self):
+        fp = extract_fingerprint("weird_tool", "raw-string-args")
+        assert fp.startswith("weird_tool")
+
+
+class TestEvaluate:
+    CONFIG = LoopDetectionConfig()
+
+    def _calls(self, name="query_heritage", **arguments):
+        return [{"name": name, "arguments": dict(arguments or {"name": "皮影"})}]
+
+    def test_identical_calls_warn_at_three_then_hard_at_five(self):
+        window: list[str] = []
+        freq: dict[str, int] = {}
+        verdicts = []
+        for _ in range(5):
+            for call in self._calls():  # 调用方先记录（内核同序）
+                window.append(extract_fingerprint(call["name"], call["arguments"]))
+                freq[call["name"]] = freq.get(call["name"], 0) + 1
+            verdict = evaluate_loop(window=window, tool_freq=freq,
+                                    calls=self._calls(), config=self.CONFIG)
+            verdicts.append(verdict)
+        assert verdicts[0].warning is None and verdicts[0].hard_stop_tool is None
+        assert verdicts[1].warning is None
+        assert verdicts[2].warning == LOOP_WARN_NOTE and verdicts[2].hard_stop_tool is None
+        assert verdicts[3].warning is None  # 恰达语义：只警告一次
+        assert verdicts[4].hard_stop_tool is not None
+
+    def test_window_aging_stops_accumulation(self):
+        # 2 次重复 → 插入 20 轮其他调用把窗口挤掉 → 再重复不累计为硬停
+        window: list[str] = []
+        freq: dict[str, int] = {}
+        for _ in range(2):
+            for call in self._calls():
+                window.append(extract_fingerprint(call["name"], call["arguments"]))
+            evaluate_loop(window=window, tool_freq=freq,
+                          calls=self._calls(), config=self.CONFIG)
+        filler = [{"name": "query_heritage", "arguments": {"name": f"项{i}"}} for i in range(20)]
+        for i in range(20):
+            window.append(extract_fingerprint("query_heritage", {"name": f"项{i}"}))
+            evaluate_loop(window=window, tool_freq=freq, calls=filler[:1], config=self.CONFIG)
+        verdict = evaluate_loop(window=window, tool_freq=freq,
+                                calls=self._calls(), config=self.CONFIG)
+        assert verdict.hard_stop_tool is None
+
+    def test_edit_tools_warn_only_never_hard_stop(self):
+        window: list[str] = []
+        freq: dict[str, int] = {}
+        verdict = None
+        for _ in range(6):
+            window.append(extract_fingerprint(
+                "edit_working_draft", {"operation": "update", "expected_draft_version": 9}))
+            verdict = evaluate_loop(window=window, tool_freq=freq,
+                                    calls=[{"name": "edit_working_draft", "arguments": {
+                                        "operation": "update", "expected_draft_version": 9}}],
+                                    config=self.CONFIG)
+        assert verdict is not None and verdict.hard_stop_tool is None
+
+    def test_frequency_layer_warn_at_30_hard_at_50(self):
+        window: list[str] = []
+        freq: dict[str, int] = {# 每次参数不同（跨参数变体），指纹层不命中
+        }
+        verdict_warn = verdict_hard = None
+        for i in range(50):
+            calls = [{"name": "query_heritage", "arguments": {"name": f"项{i}"}}]
+            window.append(extract_fingerprint("query_heritage", {"name": f"项{i}"}))
+            freq["query_heritage"] = freq.get("query_heritage", 0) + 1
+            verdict = evaluate_loop(window=window, tool_freq=freq, calls=calls,
+                                    config=self.CONFIG)
+            if verdict.warning and "30" in (verdict.warning or ""):
+                verdict_warn = verdict
+            if verdict.hard_stop_tool:
+                verdict_hard = verdict
+        assert verdict_warn is not None
+        assert verdict_hard is not None
+
+    def test_overrides_raise_thresholds(self):
+        config = LoopDetectionConfig(overrides={"query_heritage": {
+            "warn": 10, "hard": 20, "freq_warn": 100, "freq_hard": 200}})
+        window: list[str] = []
+        verdict = None
+        for _ in range(5):
+            window.append(extract_fingerprint("query_heritage", {"name": "皮影"}))
+            verdict = evaluate_loop(window=window, tool_freq={},
+                                    calls=self._calls(), config=config)
+        assert verdict.warning is None and verdict.hard_stop_tool is None
+
+
+class TestOverridesParsing:
+    def test_valid_overrides_parse(self):
+        raw = json.dumps({"query_heritage": {"warn": 6, "hard": 9}})
+        overrides, ignored = parse_overrides(raw)
+        assert ignored == 0
+        assert overrides["query_heritage"]["warn"] == 6
+
+    def test_invalid_json_ignored_with_count(self):
+        overrides, ignored = parse_overrides("{not json")
+        assert overrides == {} and ignored == 1
+
+    def test_non_object_ignored(self):
+        overrides, ignored = parse_overrides("[1,2]")
+        assert overrides == {} and ignored == 1
+
+    def test_unknown_tool_name_ignored(self):
+        overrides, ignored = parse_overrides(json.dumps(
+            {"nonexistent_tool": {"warn": 2}}))
+        assert overrides == {} and ignored == 1
+
+    def test_negative_and_bool_values_ignored(self):
+        overrides, ignored = parse_overrides(json.dumps(
+            {"query_heritage": {"warn": -1}}))
+        assert overrides == {} and ignored == 1
+        overrides, ignored = parse_overrides(json.dumps(
+            {"query_heritage": {"warn": True}}))
+        assert overrides == {} and ignored == 1
+
+    def test_hard_below_warn_ignored(self):
+        overrides, ignored = parse_overrides(json.dumps(
+            {"query_heritage": {"warn": 5, "hard": 3}}))
+        assert overrides == {} and ignored == 1
+
+    def test_empty_and_none_are_noop(self):
+        assert parse_overrides("") == ({}, 0)
+        assert parse_overrides(None) == ({}, 0)
+
+    def test_partial_keys_fall_back_to_defaults(self):
+        overrides, _ = parse_overrides(json.dumps(
+            {"query_heritage": {"warn": 6}}))
+        assert overrides["query_heritage"]["warn"] == 6
+        # 缺键不写入条目；生效阈值经 thresholds_for 回落全局默认
+        config = LoopDetectionConfig(overrides=overrides)
+        warn, hard, _fw, _fh = config.thresholds_for(("query_heritage",))
+        assert warn == 6 and hard == 5
+
+
+class TestKernelIntegration:
+    def _make_loop(self, model, tools):
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import (
+            InMemoryRuntimeEventStore,
+            for_testing,
+        )
+        from Agent.runtime import RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from _runtime_fakes import FakeModel
+
+        store = InMemoryRuntimeEventStore()
+        rt = LoopRuntimeContext(model=model,
+            executor=ToolExecutor(tools, default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=for_testing(),
+            is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        return graph, ctx, store
+
+    def test_hard_stop_rejects_batch_without_execution(self):
+        """同一指纹达硬停阈值：整批调度拒绝（工具零执行），模型收尾。"""
+        from Agent.core.contracts import RunStatus
+        from Agent.runtime import ModelResponse, ToolExecutor
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from _runtime_fakes import FakeModel, make_tool, tool_call
+
+        executed = []
+
+        async def search(**kwargs):
+            executed.append(kwargs)
+            return {"answer": "x"}
+
+        responses = [
+            ModelResponse(content="", tool_calls=[
+                tool_call(f"c{i}", "query_heritage", name_="皮影")], token_usage=1)
+            for i in range(5)
+        ]
+        responses.append(ModelResponse(content="基于已有结果收尾", done=True, token_usage=2))
+        model = FakeModel(responses)
+        graph, ctx, store = self._make_loop(
+            model, [make_tool("query_heritage", search)])
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="查", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+        # warn=3（第 3 批提醒）、第 4 批仍执行，第 5 批硬停零执行
+        assert len(executed) == 4
+        # 模型最终收到拒绝结果并收尾
+        assert final["content_parts"][-1] == "基于已有结果收尾"
+        assert final["tool_rounds"] >= 1
+
+    def test_warning_injected_before_next_model_call(self):
+        """恰达 warn：工具执行，下一次模型调用收到循环提醒（请求级注）。"""
+        from Agent.runtime import ModelResponse
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from _runtime_fakes import FakeModel, make_tool, tool_call
+
+        seen_notes = []
+
+        def _capture(req):
+            seen_notes.append([
+                e.get("content") for e in (req.model_history or ())
+                if e.get("kind") == "system_note" and "循环提醒" in str(e.get("content"))
+            ])
+
+        executed = []
+
+        async def search(**kwargs):
+            executed.append(kwargs)
+            return {"answer": "x"}
+
+        model = FakeModel([
+            ModelResponse(content="", tool_calls=[
+                tool_call("c1", "query_heritage", name_="皮影")], token_usage=1),
+            ModelResponse(content="", tool_calls=[
+                tool_call("c2", "query_heritage", name_="皮影")], token_usage=1),
+            ModelResponse(content="", tool_calls=[
+                tool_call("c3", "query_heritage", name_="皮影")], token_usage=1),
+            ModelResponse(content="完成", done=True, token_usage=1),
+        ], on_step=_capture)
+        graph, ctx, store = self._make_loop(model, [make_tool("query_heritage", search)])
+        asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="查", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+        assert len(executed) == 3
+        # 第 3 批恰达 warn=3 → 提醒进 pending → 第 4 步模型输入恰好一条
+        print("SEEN-NOTES:", seen_notes, flush=True)
+        assert all(notes == [] for notes in seen_notes[:3])
+        assert len(seen_notes[3]) == 1
+
+    def test_crash_reentry_does_not_double_count(self):
+        """崩溃重入同轮：loop_recorded_round 幂等键防重复计数。"""
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from _runtime_fakes import FakeModel
+
+        calls = [{"name": "query_heritage", "arguments": {"name": "皮影"}}]
+        model = FakeModel([])
+        rt = LoopRuntimeContext(model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=__import__("Agent.core.contracts", fromlist=["InMemoryRuntimeEventStore"]).InMemoryRuntimeEventStore(),
+            limits=__import__("Agent.core.contracts", fromlist=["for_testing"]).for_testing(),
+            is_cancelled=lambda: False)
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        ctx = KernelContext(rt=rt, run_id="r", thread_id="t")
+        state = initial_agent_state(user_input="x", deadline_seconds=60)
+        from Agent.runtime.loop.agent_kernel.steps import AgentStepsMiddleware
+
+        mw = AgentStepsMiddleware()
+        updates1 = mw._record_and_detect_loop(state, ctx, calls)
+        state.update(updates1)
+        updates2 = mw._record_and_detect_loop(state, ctx, calls)  # 同轮重入
+        assert updates1["loop_tool_freq"]["query_heritage"] == 1
+        assert "loop_tool_freq" not in updates2  # 幂等：不重复记录
+        assert updates2.get("loop_recorded_round", -1) == -1 or updates1["loop_recorded_round"] == updates2.get("loop_recorded_round", updates1["loop_recorded_round"])
+
+
+

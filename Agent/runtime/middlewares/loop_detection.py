@@ -1,0 +1,301 @@
+# -*- coding: utf-8 -*-
+"""循环检测（T2-1，借鉴 deer-flow ``loop_detection_middleware`` + dsh
+``repeat-tool-reminder``，按本项目方案 §5.2 重写）。
+
+与 deer-flow 的差异（方案裁定）：
+
+- **状态入 checkpoint 持久通道**（deer-flow 用进程内 dict + LRU——跨
+  resume 连续是本项目既有语义，进程内实现被 §5.0 否决）；
+- **指纹按真实工具 schema 定制**（deer-flow 用通用显著字段——我们的
+  检索/规划工具字段不同，通用化会把不同查询折叠成同一指纹）；
+- **阈值分工具类**：编辑/报告更新类只警告不硬停（合法重试历史 31+ 步），
+  检索类 warn≥3/hard≥5；频率层 30/50；可按工具覆盖
+  （``AGENT_LOOP_DETECT_OVERRIDES``，fail-closed 解析）；
+- **警告延迟注入**与 deer-flow 同型：下一次模型调用前以请求级注进入
+  （本项目经 model_history 的请求级 notes——不破坏 tool_call/result
+  配对，与 deer-flow 推迟 ``wrap_model_call`` 的理由一致）；
+- **硬停形态**：deer-flow 剥响应的 tool_calls；本内核批规划期直接拒绝
+  调度（与收尾暂停同型的拒绝结果，模型基于已有结果收尾）。
+
+dsh 分级（3/5/8）体现在检索类三档：warn(3) → 提醒；hard(5) → 拒绝调度；
+频率层硬停(50) 兜底跨参数变体。
+
+检测状态由内核批规划期写入（幂等键 ``loop_recorded_round``），评估为纯
+函数——本模块不持有任何进程内可变状态。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+__all__ = [
+    "LoopDetectionConfig",
+    "DetectionVerdict",
+    "extract_fingerprint",
+    "evaluate_loop",
+    "parse_overrides",
+    "LOOP_WARN_NOTE",
+    "LOOP_HARD_NOTE",
+    "LOOP_FREQ_WARN_NOTE",
+    "LOOP_FREQ_HARD_NOTE",
+]
+
+_LOG = logging.getLogger(__name__)
+
+#: 默认阈值（检索类 3/5；频率层 30/50；与方案 §5.2 T2-1 一致）。
+DEFAULT_WARN = 3
+DEFAULT_HARD = 5
+DEFAULT_FREQ_WARN = 30
+DEFAULT_FREQ_HARD = 50
+
+#: 滑动窗口大小（最近 N 轮工具调用集）。
+WINDOW_SIZE = 20
+
+#: 编辑/报告更新类：只警告不硬停（合法重试历史 31+ 步，真机依据
+#: 2026-10-24 run 24fe22df——edit 逐项修正每次带新版本号是合法循环）。
+WARN_ONLY_TOOLS = frozenset({
+    "edit_working_draft", "update_draft", "start_planning",
+    "refresh_working_itinerary", "begin_report_task",
+    "prepare_travel_report",
+})
+
+#: 指纹显著字段（按真实工具 schema 定制；缺省走通用字段 → 全参）。
+_SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
+    # 查询路线：origin+destination（真实 schema 只有这两键）
+    "lookup_travel_route": ("origin", "destination"),
+    # 遗产检索：编号/名称/类别/地区/关系/条数
+    "query_heritage": ("heritage_id", "name", "category", "region",
+                       "relation", "limit"),
+    # 图谱查询：模式/主体/起点/关系/条数
+    "query_heritage_graph": ("mode", "subject", "heritage_id",
+                             "relation", "limit"),
+    # 工作稿编辑：操作类型 + 期望版本/修订 + 日序（版本号天然区分重试）
+    "edit_working_draft": ("operation", "expected_draft_version",
+                           "expected_revision_id", "day_index"),
+    # 地点检索：城市/日序/类别/关键词
+    "lookup_day_nearby_places": ("city", "day_index", "category", "keyword"),
+    "lookup_travel_location": ("location", "keyword"),
+    # 知识检索：查询串
+    "search_heritage_knowledge": ("query", "limit"),
+    "search_tools": ("query",),
+}
+
+#: 通用显著字段（deer-flow 同款集合，适配本项目的通用查询键）。
+_GENERIC_SALIENT = ("query", "keyword", "q", "city", "name", "day_index",
+                    "url", "path", "pattern")
+
+
+@dataclass(frozen=True)
+class LoopDetectionConfig:
+    """循环检测阈值（解析自 ``AGENT_LOOP_DETECT_*``；缺省见模块常量）。"""
+
+    warn: int = DEFAULT_WARN
+    hard: int = DEFAULT_HARD
+    freq_warn: int = DEFAULT_FREQ_WARN
+    freq_hard: int = DEFAULT_FREQ_HARD
+    #: 工具名 → {warn, hard, freq_warn, freq_hard}（部分键缺省回落全局）。
+    overrides: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+
+    def thresholds_for(self, tool_names: tuple[str, ...]) -> tuple[int, int, int, int]:
+        """本批调用的生效阈值：任一工具命中覆盖则取覆盖值（缺键回落）。"""
+        warn, hard, freq_warn, freq_hard = self.warn, self.hard, self.freq_warn, self.freq_hard
+        for name in tool_names:
+            override = self.overrides.get(name)
+            if not override:
+                continue
+            warn = int(override.get("warn", warn))
+            hard = int(override.get("hard", hard))
+            freq_warn = int(override.get("freq_warn", freq_warn))
+            freq_hard = int(override.get("freq_hard", freq_hard))
+            break
+        return warn, hard, freq_warn, freq_hard
+
+
+def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
+    """解析 ``AGENT_LOOP_DETECT_OVERRIDES``（fail-closed）。
+
+    非法 JSON / 非对象 / 未知工具名（不在指纹表且不在白名单语义内）/ 负数
+    / hard < warn / 缺键 → **忽略该条目并告警计数**（E-3：解析 fail-closed
+    指拒绝非法值，不是拒绝整个配置）。返回 ``(overrides, ignored_count)``。
+    """
+    ignored = 0
+    if not raw or not raw.strip():
+        return {}, 0
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES 非法 JSON，已忽略（%d 字符）", len(raw))
+        return {}, 1
+    if not isinstance(parsed, dict):
+        _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES 不是对象，已忽略")
+        return {}, 1
+    overrides: dict[str, dict[str, int]] = {}
+    for name, value in parsed.items():
+        if not isinstance(name, str) or not name.strip():
+            ignored += 1
+            continue
+        if name not in _SALIENT_FIELDS and name not in WARN_ONLY_TOOLS:
+            # 未知工具名：拒绝该条目（防拼错键静默失效）
+            _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES 未知工具名 %r，条目已忽略", name)
+            ignored += 1
+            continue
+        if not isinstance(value, dict):
+            _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES[%s] 不是对象，条目已忽略", name)
+            ignored += 1
+            continue
+        entry: dict[str, int] = {}
+        valid = True
+        for key in ("warn", "hard", "freq_warn", "freq_hard"):
+            if key not in value:
+                continue
+            number = value[key]
+            if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+                _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES[%s].%s 非法（须为正整数），条目已忽略",
+                             name, key)
+                valid = False
+                break
+            entry[key] = number
+        if not valid:
+            ignored += 1
+            continue
+        # hard<warn 校验只在**双键显式**时执行——部分键条目的缺省回落发生在
+        # 生效期（thresholds_for），解析期无法可靠判定。
+        if "warn" in entry and "hard" in entry and entry["hard"] < entry["warn"]:
+            _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES[%s] hard<warn，条目已忽略", name)
+            ignored += 1
+            continue
+        if ("freq_warn" in entry and "freq_hard" in entry
+                and entry["freq_hard"] < entry["freq_warn"]):
+            _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES[%s] freq_hard<freq_warn，条目已忽略", name)
+            ignored += 1
+            continue
+        overrides[name] = entry
+    return overrides, ignored
+
+
+def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
+    """工具调用指纹：工具名 + 显著参数字段的稳定序列化。
+
+    按真实工具 schema 取显著字段（方案的定制提取器）；无显著命中时取
+    通用字段；仍无则全参哈希（与 deer-flow 的 fallback 同型）。参数非
+    映射（provider 序列化为字符串等）时降级为字符串指纹，不抛错。
+    """
+    if not isinstance(arguments, Mapping):
+        rendered = json.dumps(arguments, ensure_ascii=False, sort_keys=True,
+                              default=str) if arguments is not None else ""
+        return f"{tool_name}({rendered})"
+    salient = _SALIENT_FIELDS.get(tool_name)
+    picked: dict[str, Any] = {}
+    if salient:
+        picked = {key: arguments[key] for key in salient if arguments.get(key) is not None}
+    if not picked:
+        picked = {key: arguments[key] for key in _GENERIC_SALIENT
+                  if arguments.get(key) is not None}
+    if not picked:
+        picked = dict(arguments)
+    try:
+        rendered = json.dumps(picked, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        rendered = str(picked)
+    return f"{tool_name}({rendered})"
+
+
+@dataclass(frozen=True)
+class DetectionVerdict:
+    """一次批调用的循环检测结论。"""
+
+    #: 非空 = 需要注入的警告（下一次模型调用前进入请求级注）。
+    warning: str | None = None
+    #: 非空 = 命中硬停的工具名（调度批整体拒绝，模型基于已有结果收尾）。
+    hard_stop_tool: str | None = None
+    #: 硬停时给模型的可执行说明（拒绝结果正文）。
+    hard_stop_message: str | None = None
+
+
+LOOP_WARN_NOTE = (
+    "[循环提醒] 你已经用相同参数重复调用同一组工具。已有结果用 "
+    "read_thread_research 读取，不要把它当成未查；请基于已有资料推进，"
+    "或换一种查法/向用户澄清。"
+)
+LOOP_HARD_NOTE = (
+    "[循环已停止] 相同参数的重复调用已达安全上限，本批调用未执行。"
+    "请直接基于已收集的结果回答或推进工作稿；确需新信息时换一种查法，"
+    "或向用户澄清。"
+)
+LOOP_FREQ_WARN_NOTE = (
+    "[循环提醒] 工具 {tool_name} 已被调用 {count} 次（参数各异）。"
+    "请收敛检索面：优先使用已有结果推进，避免继续扩大查询。"
+)
+LOOP_FREQ_HARD_NOTE = (
+    "[循环已停止] 工具 {tool_name} 已被调用 {count} 次，超过该工具的"
+    "安全频率上限，本批调用未执行。请基于已有结果收尾。"
+)
+
+
+def evaluate_loop(
+    *,
+    window: list[str],
+    tool_freq: Mapping[str, int],
+    calls: list[Mapping[str, Any]],
+    config: LoopDetectionConfig,
+) -> DetectionVerdict:
+    """评估一批工具调用的循环结论（纯函数；状态由调用方持久化）。
+
+    两层（deer-flow 同型）：
+      1. **指纹层**：同一指纹在滑窗内出现次数 ≥ hard → 硬停；≥ warn 且
+         未警告过 → 警告；
+      2. **频率层**：同一工具名累计调用 ≥ freq_hard → 硬停；≥ freq_warn
+         且未警告过 → 警告。
+
+    编辑/报告更新类只警告不硬停（WARN_ONLY_TOOLS）——指纹层硬停仅在
+    本批**不含**只警告类工具时生效（混批从严拒绝会把合法编辑迭代连带
+    停掉，混批放宽则编辑类被检索类的硬停误伤；取"含编辑类即降级为
+    警告"的保守语义）。
+    """
+    if not calls:
+        return DetectionVerdict()
+    names = tuple(str(call.get("name") or "") for call in calls)
+    fingerprints = [extract_fingerprint(name, call.get("arguments") or {})
+                    for name, call in zip(names, calls)]
+    # 指纹层按"批"计（deer-flow 同型：同一调用集合的重复）
+    batch_fingerprint = extract_fingerprint(names[0], calls[0].get("arguments") or {}) \
+        if len(calls) == 1 else json.dumps(sorted(fingerprints), ensure_ascii=False)
+    recent = list(window[-WINDOW_SIZE:])
+    # 本批指纹已由调用方**先记录**进窗口（内核：记录 → 评估），此处纯
+    # 滑窗计数——再加 +1 会双计当前批，警告提前一步触发。
+    count = recent.count(batch_fingerprint)
+    warn, hard, freq_warn, freq_hard = config.thresholds_for(names)
+    warn_only_batch = any(name in WARN_ONLY_TOOLS for name in names)
+
+    if count >= hard and not warn_only_batch:
+        return DetectionVerdict(
+            warning=LOOP_HARD_NOTE, hard_stop_tool=names[0],
+            hard_stop_message=LOOP_HARD_NOTE,
+        )
+    if count == warn:
+        # 恰达阈值触发一次（计数随重复单调递增，== 即一次性语义——
+        # 免去进程内 warned 集合，状态全部可持久化）
+        return DetectionVerdict(warning=LOOP_WARN_NOTE)
+
+    # 频率层：本批各工具累计 +1 后评估（调用方持久化新计数）
+    for name, freq_count in ((name, int(tool_freq.get(name, 0)) + 1) for name in names):
+        o_warn, o_hard, o_freq_warn, o_freq_hard = config.thresholds_for((name,))
+        del o_warn, o_hard
+        if name in WARN_ONLY_TOOLS:
+            continue
+        if freq_count >= o_freq_hard:
+            return DetectionVerdict(
+                warning=LOOP_FREQ_HARD_NOTE.format(tool_name=name, count=freq_count),
+                hard_stop_tool=name,
+                hard_stop_message=LOOP_FREQ_HARD_NOTE.format(tool_name=name, count=freq_count),
+            )
+        if freq_count >= o_freq_warn and freq_count == o_freq_warn:
+            # 频率警告只在恰达阈值时发一次（无 already_warned 载体——
+            # 由"恰达"判定实现一次性）
+            return DetectionVerdict(
+                warning=LOOP_FREQ_WARN_NOTE.format(tool_name=name, count=freq_count),
+            )
+    return DetectionVerdict()
