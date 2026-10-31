@@ -105,7 +105,8 @@ def response_to_ai_message(response: Any) -> AIMessage:
 
     metadata 键（JSON 安全、随 checkpoint 持久化）：``heritage_done`` /
     ``heritage_streamed`` / ``heritage_continuation`` / ``heritage_token_usage``
-    / ``finish_reason``；ask 语义以合成 ``ask_user`` tool_call 表达。
+    / ``finish_reason`` / ``heritage_degraded_error_code``（T2-3 降级标记）；
+    ask 语义以合成 ``ask_user`` tool_call 表达。
     """
     # provider 侧参数经 freeze_immutable_value 固化（嵌套 MappingProxyType/
     # tuple）——AIMessage 进 checkpoint 序列化边界前必须深解冻为 JSON 兼容
@@ -152,6 +153,9 @@ def response_to_ai_message(response: Any) -> AIMessage:
             # 置位——模型自发幻觉的 ask_user 调用不带此标记，走普通工具
             # 路径被 executor 拒绝，绝不能凭空造出交互现场。
             "heritage_ask": bool(getattr(response, "request_interaction", False)),
+            # T2-3：降级标记随 checkpoint 持久（wrap_model_call 检测→FAILED）。
+            **({"heritage_degraded_error_code": str(response.degraded_error_code)}
+               if getattr(response, "degraded_error_code", None) else {}),
             **({"heritage_continuation": dict(continuation)}
                if continuation is not None else {}),
         },

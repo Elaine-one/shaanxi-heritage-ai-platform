@@ -142,6 +142,10 @@ class ModelResponse:
     # 供应方协议续传状态；不属于用户正文或业务工具参数。
     continuation: Mapping[str, Any] | None = field(default=None, repr=False)
     finish_reason: str | None = None
+    # T2-3 错误韧性：主模型不可用、降级（次）模型接管时的封闭失败类别值
+    # （如 "unavailable"/"timeout"；None=正常响应）。带默认值保证既有
+    # 位置参数构造兼容；内核 model_step 检测到非 None → Run FAILED。
+    degraded_error_code: str | None = None
 
     def __post_init__(self):
         if self.continuation is not None:

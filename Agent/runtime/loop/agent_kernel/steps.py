@@ -886,6 +886,19 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 刷新是旧 model_step 的既有语义（C71 §7：工具轮/审阅预算读这里
         # 固化的额度，不重复查询 TaskPolicy）。
         response_view = _pack_response(result)
+        # T2-3 降级终态：主模型不可用、次模型接管成功——降级响应**不冒充
+        # 正常结果**（方案 v4 裁定）：构造 MODEL_PROVIDER_UNAVAILABLE 走
+        # 既有唯一 FAILED 终结路径（失败通知 + 已产出正文保留），不新增
+        # 状态机。费用保留路径与超窗同 containment。
+        degraded_code = response_view["response_metadata"].get(
+            "heritage_degraded_error_code")
+        if degraded_code:
+            await _retain_stage_costs(ctx, model_steps + 1)
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
+                message="主模型服务不可用，降级响应未作为正常结果，Run 已停止",
+                run_id=ctx.run_id,
+                details={"degraded_error_code": str(degraded_code)})
         usage = int(response_view["response_metadata"].get("heritage_token_usage") or 0)
         aux_tokens, aux_steps = rt.auxiliary.drain() if rt.auxiliary else (0, 0)
         model_step_update: dict[str, Any] = {

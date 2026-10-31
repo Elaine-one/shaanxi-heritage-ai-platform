@@ -198,6 +198,11 @@ class CanonicalLlmConfig:
     # None=不传参数；True/False=显式 thinking.enabled/disabled。
     # 与公开思考投影 AGENT_STREAM_THINKING 独立。
     enable_thinking: bool | None = None
+    # T2-3 错误韧性：次模型（同 provider 同 base_url/key 换 model，跨厂商
+    # 明确不做）与熔断参数。fallback None=不启用降级。
+    fallback_model: str | None = None
+    breaker_threshold: int = 5
+    breaker_recovery_seconds: float = 60.0
 
 
 def _is_blank(value: Any) -> bool:
@@ -337,6 +342,22 @@ def load_canonical_llm_config(
                 f"{_STREAMING_ENV_KEY} 仅接受 \"0\" 或 \"1\""
             )
         streaming = value == "1"
+    # T2-3：LLM_FALLBACK_MODEL（空=不启用）与熔断参数（fail-closed）。
+    fallback_raw = str(source.get("LLM_FALLBACK_MODEL", "") or "").strip()
+    fallback_model = fallback_raw or None
+    if fallback_model == model:
+        raise CanonicalLlmConfigError("LLM_FALLBACK_MODEL 不得与 LLM_MODEL 相同")
+    try:
+        breaker_threshold = int(source.get("AGENT_LLM_BREAKER_THRESHOLD", "5"))
+        breaker_recovery = float(
+            source.get("AGENT_LLM_BREAKER_RECOVERY_SECONDS", "60"))
+    except (ValueError, TypeError) as exc:
+        raise CanonicalLlmConfigError(
+            "AGENT_LLM_BREAKER_THRESHOLD/RECOVERY_SECONDS 必须是数字"
+        ) from exc
+    if breaker_threshold < 1 or breaker_recovery <= 0:
+        raise CanonicalLlmConfigError(
+            "AGENT_LLM_BREAKER_THRESHOLD 须 ≥1、RECOVERY_SECONDS 须 >0")
     return CanonicalLlmConfig(
         provider=provider,
         base_url=base_url,
@@ -355,6 +376,9 @@ def load_canonical_llm_config(
         max_tokens=max_tokens,
         context_window_tokens=context_window,
         enable_thinking=_parse_enable_thinking(source),
+        fallback_model=fallback_model,
+        breaker_threshold=breaker_threshold,
+        breaker_recovery_seconds=breaker_recovery,
     )
 
 
@@ -376,6 +400,13 @@ class ModelProviderFailureKind(str, Enum):
 
 
 _RETRYABLE_KINDS = frozenset({
+    ModelProviderFailureKind.UNAVAILABLE,
+    ModelProviderFailureKind.TIMEOUT,
+})
+
+# T2-3：可降级类别（次模型接管面）——服务不可达/超时；请求被拒（4xx 语义）
+# 不降级（同一 base_url/key 下次模型大概率同样失败），配额/认证同由。
+_FALLBACK_ELIGIBLE_KINDS = frozenset({
     ModelProviderFailureKind.UNAVAILABLE,
     ModelProviderFailureKind.TIMEOUT,
 })
@@ -1419,6 +1450,8 @@ class ProviderRuntimeModel:
         rate_limiter=None,
         use_streaming: bool = False,
         context_window_tokens: int | None = None,
+        fallback_model: "ProviderRuntimeModel | None" = None,
+        breaker=None,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries 不得为负数")
@@ -1435,6 +1468,10 @@ class ProviderRuntimeModel:
         self._rate_limiter = rate_limiter
         self._use_streaming = use_streaming
         self._context_window_tokens = context_window_tokens
+        # T2-3：次模型与熔断器（None=不启用）。次模型自身不带 fallback/
+        # breaker（不级联）；熔断器只统计可降级类别。
+        self._fallback_model = fallback_model
+        self._breaker = breaker
 
     # ── 请求组装 ────────────────────────────────────────────────────────
 
@@ -1648,6 +1685,40 @@ class ProviderRuntimeModel:
             output_tokens=request.budget.max_output_tokens if request.budget else 0)
 
     async def step(self, request: ModelRequest) -> ModelResponse:
+        """模型步入口（T2-3 熔断 + 降级包裹）。
+
+        - closed：主模型照常；成功 → record_success；可降级类别失败 →
+          record_failure 并转次模型（响应带 ``degraded_error_code``，
+          **不抛异常**——降级答案由内核判定终态）；
+        - open 且窗口未过：主模型 fast-fail（零网络调用），直接次模型，
+          ``degraded_error_code`` 取最近失败类别；
+        - 次模型失败按原语义抛出（降级通道自身的失败不二次包装）；
+        - 非可降级类别（4xx 语义 = 服务可达）：重置熔断计数后原样抛出。
+        """
+        if (self._breaker is not None and self._fallback_model is not None
+                and not self._breaker.allow_probe()):
+            degraded_kind = self._breaker.last_failure_kind or "unavailable"
+            result = await self._fallback_model.step(request)
+            return replace(result, degraded_error_code=str(degraded_kind))
+        try:
+            result = await self._step_primary(request)
+        except ModelProviderFailureError as error:
+            if error.kind not in _FALLBACK_ELIGIBLE_KINDS:
+                if self._breaker is not None:
+                    # 4xx 语义：provider 可达（探针有效）——重置计数。
+                    self._breaker.record_success()
+                raise
+            if self._breaker is not None:
+                self._breaker.record_failure(error.kind.value)
+            if self._fallback_model is None:
+                raise
+            fallback = await self._fallback_model.step(request)
+            return replace(fallback, degraded_error_code=error.kind.value)
+        if self._breaker is not None:
+            self._breaker.record_success()
+        return result
+
+    async def _step_primary(self, request: ModelRequest) -> ModelResponse:
         call_request = self._build_call_request(request)
         accounting = None
         if request.budget is not None:
@@ -2033,6 +2104,31 @@ def build_canonical_production_model(
             check_every_n_seconds=0.05,
             max_bucket_size=config.rate_limit_burst,
         )
+    # T2-3：LLM_FALLBACK_MODEL 非空 → 同 transport（同 base_url/key/client，
+    # 仅换 model 名）构造次模型（自身不带 fallback/breaker，不级联）；熔断
+    # 器挂主模型（只统计可降级类别）。
+    from .middlewares.error_resilience import ProviderCircuitBreaker
+
+    breaker = ProviderCircuitBreaker(
+        threshold=config.breaker_threshold,
+        recovery_seconds=config.breaker_recovery_seconds)
+    fallback_model = None
+    if config.fallback_model:
+        fallback_provider = OpenAICompatibleProvider(
+            transport, model_name=config.fallback_model,
+            temperature=config.temperature, max_tokens=config.max_tokens,
+            enable_thinking=config.enable_thinking,
+        )
+        fallback_model = ProviderRuntimeModel(
+            fallback_provider,
+            tool_catalog=tool_catalog,
+            max_retries=config.max_retries,
+            retry_backoff_seconds=config.retry_backoff_seconds,
+            retry_max_delay_seconds=config.retry_max_delay_seconds,
+            retry_jitter=config.retry_jitter,
+            use_streaming=config.streaming,
+            context_window_tokens=config.context_window_tokens,
+        )
     return ProviderRuntimeModel(
         provider,
         tool_catalog=tool_catalog,
@@ -2043,4 +2139,6 @@ def build_canonical_production_model(
         use_streaming=config.streaming,
         context_window_tokens=config.context_window_tokens,
         rate_limiter=rate_limiter,
+        fallback_model=fallback_model,
+        breaker=breaker,
     )
