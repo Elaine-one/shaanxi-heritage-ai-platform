@@ -54,7 +54,8 @@ def test_quota_status_and_codes():
     assert _classify_failure(429, "insufficient_quota") is ModelProviderFailureKind.QUOTA_EXHAUSTED
     assert _classify_failure(400, "insufficient_quota") is ModelProviderFailureKind.QUOTA_EXHAUSTED
     # 未登记码不得误判（fail-safe）
-    for code in ("invalid_parameter", "context_length_exceeded", "rate_limit_exceeded", None, ""):
+    # T2-7：context_length_exceeded 已登记为专用超窗码（不再属于未登记）
+    for code in ("invalid_parameter", "rate_limit_exceeded", None, ""):
         assert _classify_failure(400, code) is ModelProviderFailureKind.REQUEST_REJECTED, code
     assert _classify_failure(429, "rate_limit_exceeded") is ModelProviderFailureKind.UNAVAILABLE
 

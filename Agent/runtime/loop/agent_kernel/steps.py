@@ -74,6 +74,7 @@ from ..graph_loop import (
     tool_exchange_entry,
 )
 from ..model_history import research_record_id, tool_call_signature
+from Agent.runtime.model_provider import ModelProviderFailureKind
 from Agent.runtime.middlewares.loop_detection import (
     LOOP_HARD_NOTE,
     LoopDetectionConfig,
@@ -781,13 +782,21 @@ class AgentStepsMiddleware(AgentMiddleware):
                 run_id=ctx.run_id,
                 details={"tool_call_ids": dangling[:8]},
             )
+        overflow_retried = False
+        prepare = getattr(rt.model, "prepare_context", None)
         try:
             result = await handler(request)
         except HarnessRuntimeError as error:
-            # 预扣不足不是"Run 已损坏"：体面收束并保留工作与旧报告（旧图
-            # model_step 894-920 的等价物）。
             if (error.code is not ErrorCode.RUN_LIMIT_EXCEEDED
                     or error.error.message != RESERVATION_SHORTFALL_MESSAGE):
+                # T2-7 压缩超窗恢复：provider 专用超窗码 → prepare_context(force)
+                # 压缩 → 重试一次（重试仍超窗则按原语义失败）。仅 provider
+                # 异常携带 kind——非 provider 错误（含预扣不足）不经此路径。
+                if hasattr(error, "kind") and error.kind is                         ModelProviderFailureKind.CONTEXT_OVERFLOW and not overflow_retried                         and callable(prepare):
+                    overflow_retried = True
+                    await prepare(our_request, force=True)
+                    ctx.current_model_request = our_request
+                    return await handler(request)
                 await _retain_stage_costs(ctx, model_steps + 1)
                 raise
             note = _budget_exhausted_note(task)

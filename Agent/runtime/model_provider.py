@@ -372,6 +372,7 @@ class ModelProviderFailureKind(str, Enum):
     MALFORMED_RESPONSE = "malformed_response"  # 畸形 JSON/结构/流帧（不可重试）
     USAGE_INVALID = "usage_invalid"            # 非法 usage（不可重试）
     TOOL_CALL_INVALID = "tool_call_invalid"    # 非法工具调用（不可重试）
+    CONTEXT_OVERFLOW = "context_overflow"      # 请求超出上下文窗口（内核压缩后重试一次）
 
 
 _RETRYABLE_KINDS = frozenset({
@@ -389,6 +390,7 @@ _KIND_ERROR_CODES: dict[ModelProviderFailureKind, ErrorCode] = {
     ModelProviderFailureKind.MALFORMED_RESPONSE: ErrorCode.MODEL_PROVIDER_REJECTED,
     ModelProviderFailureKind.USAGE_INVALID: ErrorCode.MODEL_PROVIDER_REJECTED,
     ModelProviderFailureKind.TOOL_CALL_INVALID: ErrorCode.MODEL_PROVIDER_REJECTED,
+    ModelProviderFailureKind.CONTEXT_OVERFLOW: ErrorCode.MODEL_PROVIDER_REJECTED,
 }
 
 # 类别 → 固定安全文案（不含 URL/密钥/状态码原文/响应正文/prompt）。
@@ -401,6 +403,7 @@ _KIND_MESSAGES: dict[ModelProviderFailureKind, str] = {
     ModelProviderFailureKind.MALFORMED_RESPONSE: "模型服务返回了无法解析的响应",
     ModelProviderFailureKind.USAGE_INVALID: "模型服务返回了非法的用量统计",
     ModelProviderFailureKind.TOOL_CALL_INVALID: "模型服务返回了非法的工具调用",
+    ModelProviderFailureKind.CONTEXT_OVERFLOW: "请求超出模型上下文窗口，已尝试压缩后重试",
 }
 
 
@@ -418,9 +421,11 @@ class ModelProviderFailureError(HarnessRuntimeError):
         *,
         retries_exhausted: bool = False,
         retry_after_seconds: int | None = None,
+        provider_error_code: str | None = None,
     ) -> None:
         self.kind = kind
         self.retries_exhausted = retries_exhausted
+        self.provider_error_code = provider_error_code
         # 供应方建议的等待秒数（T1-3）。只带数值：不含原始头/正文/URL，
         # 不构成新的泄漏面；None = 未提供或非法。
         self.retry_after_seconds = retry_after_seconds
@@ -492,10 +497,20 @@ async def _provider_error_code(response) -> str | None:
     return text or None
 
 
+#: 上下文超窗专用码 allow-list（每 provider 只登记其文档的专用码；
+#: 通用码如 invalid_parameter 一律不入表——防误判，T2-7）。
+_CONTEXT_OVERFLOW_CODES = frozenset({
+    "context_length_exceeded",   # openai
+    "context_length_exceeded_error",  # openai 兼容（部分网关）
+})
+
 def _classify_failure(status_code: int, provider_code: str | None) -> ModelProviderFailureKind:
     """状态码 + 结构化码 → 封闭类别（配额 allow-list 优先于状态码）。"""
     if provider_code is not None and provider_code in _QUOTA_ERROR_CODES:
         return ModelProviderFailureKind.QUOTA_EXHAUSTED
+    if (provider_code is not None and provider_code in _CONTEXT_OVERFLOW_CODES
+            and status_code == 400):
+        return ModelProviderFailureKind.CONTEXT_OVERFLOW
     return _kind_for_status(status_code)
 
 

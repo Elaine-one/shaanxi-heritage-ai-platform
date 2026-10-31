@@ -103,8 +103,9 @@ class ConversationContextModel:
             total_tokens=sum(estimate_wire_tokens(s["text"]) for s in sections))
         return replace(request, context=context)
 
-    async def prepare_context(self, request):
-        return await self._prepare(request, generate=True)
+    async def prepare_context(self, request, *, force: bool = False):
+        """T2-7：``force=True`` 绕过阈值直接压缩一轮（超窗恢复的重试前置）。"""
+        return await self._prepare(request, generate=True, force=force)
 
     async def step(self, request):
         if request.context_mode == "isolated":
@@ -112,7 +113,7 @@ class ConversationContextModel:
         projected = await self._prepare(request, generate=not request.context_prepared)
         return await self._inner.step(projected)
 
-    async def _prepare(self, request, *, generate):
+    async def _prepare(self, request, *, generate, force: bool = False):
         if not isinstance(request.context, ContextOutput):
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                                                  message="缺少合法上下文投影")
@@ -140,7 +141,7 @@ class ConversationContextModel:
         used, steps = 0, 0
         started = time.monotonic()
         projected = request
-        for _ in range(self._policy.max_chunks_per_step if generate else 0):
+        for _ in range((self._policy.max_chunks_per_step if generate else 0) + (1 if force else 0)):
             suffix = messages[head.through_sequence if head else 0:]
             projected = self._project(request, head, suffix)
             measure = getattr(self._inner, "measure_input", None)
@@ -149,7 +150,7 @@ class ConversationContextModel:
                 estimate_wire_tokens(json.dumps(_message_value(m), ensure_ascii=False)) for m in suffix)
             pressured = (footprint is not None and footprint.window_tokens is not None
                 and footprint.input_tokens + footprint.output_tokens > int(footprint.window_tokens * .75))
-            if history_size <= self._policy.history_tokens and not pressured:
+            if history_size <= self._policy.history_tokens and not pressured and not force:
                 break
             # Transcript messages are labelled archive data, not native protocol
             # envelopes. Retain whole messages; only model_history requires native
