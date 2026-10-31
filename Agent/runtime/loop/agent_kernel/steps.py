@@ -769,6 +769,18 @@ class AgentStepsMiddleware(AgentMiddleware):
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
         )
         ctx.current_model_request = our_request
+        # T2-6 悬空调用 fail-fast：模型步入口若有未闭合的工具调用（上一
+        # AIMessage(tool_calls) 之后没有配对的 ToolMessage），停止执行——
+        # 绝不把悬空现场喂回模型（正式规格：缺失/不完整必须 fail-closed，
+        # 不得伪造历史）。
+        dangling = _dangling_tool_call_ids(state)
+        if dangling:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="检测到未闭合的工具调用，已停止；请重试或新开对话",
+                run_id=ctx.run_id,
+                details={"tool_call_ids": dangling[:8]},
+            )
         try:
             result = await handler(request)
         except HarnessRuntimeError as error:
@@ -1259,6 +1271,28 @@ def _pack_stage_output(state: Mapping[str, Any], output: Mapping[str, Any]) -> d
     packed = pack_output(dict(state), dict(output))
     return packed
 
+
+
+
+def _dangling_tool_call_ids(state: Mapping[str, Any]) -> list[str]:
+    """最后一条带 tool_calls 的 AIMessage 之后缺失的 ToolMessage 配对。"""
+    messages = state.get("messages") or []
+    last_tool_ai = None
+    for message in messages:
+        if isinstance(message, AIMessage) and getattr(message, "tool_calls", None):
+            last_tool_ai = message
+    if last_tool_ai is None:
+        return []
+    answered: set[str] = set()
+    seen = False
+    for message in messages:
+        if message is last_tool_ai:
+            seen = True
+            continue
+        if seen and getattr(message, "tool_call_id", None) is not None:
+            answered.add(str(message.tool_call_id))
+    return [str(call.get("id") or "") for call in last_tool_ai.tool_calls
+            if str(call.get("id") or "") not in answered]
 
 def _digest_state(state: Mapping[str, Any]) -> str:
     """阶段指纹：旧 ``digest`` 的语义 + messages 通道的 LC 消息序列化。"""

@@ -326,4 +326,43 @@ class TestKernelIntegration:
         assert updates2.get("loop_recorded_round", -1) == -1 or updates1["loop_recorded_round"] == updates2.get("loop_recorded_round", updates1["loop_recorded_round"])
 
 
+class TestDanglingToolCallFailFast:
+    """T2-6：悬空工具调用在模型步入口 fail-fast（不喂回模型）。"""
 
+    def test_dangling_tool_calls_stop_run(self):
+        import pytest
+
+        from Agent.core.contracts import ErrorCode, InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from langchain_core.messages import AIMessage
+        from langgraph.checkpoint.memory import InMemorySaver
+        from _runtime_fakes import FakeModel
+
+        calls = []
+        model = FakeModel([ModelResponse(content="不应被调用", done=True)])
+        rt = LoopRuntimeContext(model=model,
+            executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False)
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        ctx = KernelContext(rt=rt, run_id="r-dang", thread_id="t-dang")
+        adapter.kernel = ctx
+        seed = initial_agent_state(user_input="x", deadline_seconds=300)
+        # 构造悬空现场：AIMessage 带 tool_calls，但没有 ToolMessage 跟随
+        seed["messages"] = [
+            AIMessage(content="", tool_calls=[
+                {"name": "search", "args": {}, "id": "dangling-1"}]),
+        ]
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            import asyncio
+
+            asyncio.run(graph.ainvoke(
+                seed, {"configurable": {"thread_id": "ckpt:r-dang"}},
+                context=ctx, durability="sync"))
+        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+        assert exc_info.value.error.details["tool_call_ids"] == ["dangling-1"]
+        assert calls == []  # 模型未被调用
