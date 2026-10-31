@@ -124,23 +124,27 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
     ])
     req = ModelRequest(thread_id="t1", run_id="r1", context=ctx, actor_user_id="u1")
     asyncio.run(wrapped.step(req))
-    assert "还没有" in seen[-1].context.sections[0]["text"]
+    assert "还没有" in _system_text(seen[-1])
     create(store, {"departure_location": "成都", "travel_days": 5,
                    "companion_count": 2, "travel_mode": "self_driving", "budget_range": "暂不确定"})
     asyncio.run(wrapped.step(req))
-    assert "至少一项偏好来源" in seen[-1].context.sections[0]["text"]
+    assert "至少一项偏好来源" in _system_text(seen[-1])
     asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
         {"interests": ["crafts"]}, actor_user_id="u1"))
     asyncio.run(wrapped.step(req))
     assert compute_readiness(store._draft).ready
-    assert "条件收集：主要条件已记录" in seen[-1].context.sections[0]["text"]
-    assert "不要求逐项勾选" in seen[-1].context.sections[0]["text"]
+    assert "条件收集：主要条件已记录" in _system_text(seen[-1])
+    assert "不要求逐项勾选" in _system_text(seen[-1])
     asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
         {}, actor_user_id="u1", selected_heritage_ids=["heritage-1"],
         execution_context=context()))
     asyncio.run(wrapped.step(req))
-    assert "条件收集：主要条件已记录" in seen[-1].context.sections[0]["text"]
-    assert len(seen[-1].context.sections) == 1
+    assert "条件收集：主要条件已记录" in _system_text(seen[-1])
+    # T2-4 分段形态：静态核 + 日期 reminder + guidance reminder（各一段）
+    assert len(seen[-1].context.sections) == 3
+    assert seen[-1].context.sections[0]["provenance"]["prompt_kind"] == "system_core"
+    assert all(section["provenance"]["prompt_kind"] == "dynamic_reminder"
+               for section in seen[-1].context.sections[1:])
     assert req.context.sections[0]["text"] == "old"
 
 
@@ -301,3 +305,18 @@ def test_report_action_preflight_rejects_empty_working_plan():
     assert error.value.code is ErrorCode.VALIDATION_ERROR
     assert error.value.error.details["reason"] == "report_source_empty"
     assert error.value.error.details["current_revision_id"] is None
+
+
+def _system_text(request) -> str:
+    """T2-4 后 system 提示分段（静态核 / reminder / 其余）：断言取全量连接。
+
+    分段是 provider 前缀缓存的计费形态（静态核逐字节稳定），不改变语义
+    可见性——测试按"整段 system 正文"断言，与分段形态解耦。
+    """
+    def _source_value(section):
+        source = section.get("source")
+        return str(getattr(source, "value", source))
+
+    return "\n".join(str(section.get("text") or "")
+                     for section in request.context.sections
+                     if _source_value(section) == "system_instruction")

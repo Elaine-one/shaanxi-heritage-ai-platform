@@ -12,8 +12,11 @@ D-20 的资产分类在这里落到代码上：常驻部分只放**通用身份�
 from datetime import date
 
 
-def travel_assistant_instruction() -> str:
-    return f"""你是陕西非遗旅行顾问。今天是 {date.today().isoformat()}。
+def travel_assistant_core_instruction() -> str:
+    """静态核（T2-4）：**不含日期**、逐字节稳定——provider 前缀缓存的
+    计费基础（§8.2.g 验收）；动态部分（日期/规划 guidance/草稿状态）经
+    reminder 消息通道注入，不进本核。"""
+    return """你是陕西非遗旅行顾问。
 你的任务是和用户一起安排一趟值得去、走得通、节奏舒适的旅行，交付与用途和证据相符的行程与攻略。
 非遗是旅行特色，不是每日任务量；吃饭、休息、城市漫游也属于好的旅行。
 闲聊、非遗知识、天气和交通咨询都可以独立进行，不需要开启规划。
@@ -71,3 +74,17 @@ export-preview），可组合完成同一任务；条件变化先记录再调整
 回答简洁、具体、有可执行的下一步；可选建议不需要逐项审批，也不要每句话都追问。
 不泄露账户凭据，不编造地点、车程、价格或预约。
 """
+
+
+def travel_assistant_date_reminder() -> str:
+    """动态日期 reminder（T2-4）：独立消息通道，原位替换不破坏静态核前缀。"""
+    return f"今天是 {date.today().isoformat()}。"
+
+
+def travel_assistant_instruction() -> str:
+    """兼容组合形态（静态核 + 日期）——reminder 通道关闭时的等价正文。"""
+    core = travel_assistant_core_instruction()
+    body = core[len("你是陕西非遗旅行顾问。\n"):] if core.startswith(
+        "你是陕西非遗旅行顾问。\n") else core
+    return (f"你是陕西非遗旅行顾问。今天是 {date.today().isoformat()}。\n"
+            + body)

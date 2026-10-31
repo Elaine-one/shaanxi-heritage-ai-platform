@@ -270,12 +270,19 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
     return projected
 
 
-def assemble_step(request, guidance, *, project_execution=True):
+def assemble_step(request, guidance, *, reminders=(), project_execution=True):
     sections = [dict(section) for section in request.context.sections
         if section.get("provenance", {}).get("planning_draft") is not True]
     if guidance:
         sections.insert(0, {"source": ContextSource.SYSTEM_INSTRUCTION, "text": guidance,
-            "provenance": {"planning_draft": True}})
+            "provenance": {"planning_draft": True, "prompt_kind": "system_core"}})
+    # T2-4 reminder 通道：稳定次序紧跟静态核（provider 前缀缓存覆盖到第一
+    # 个变化点；reminder 原位替换不破坏 core 前缀）。
+    for index, reminder in enumerate(reminders):
+        if reminder:
+            sections.insert(1 + index, {"source": ContextSource.SYSTEM_INSTRUCTION,
+                "text": str(reminder),
+                "provenance": {"planning_draft": True, "prompt_kind": "dynamic_reminder"}})
     context = ContextOutput(thread_id=request.context.thread_id, sections=sections,
         total_tokens=sum(estimate_text_tokens(section.get("text", "")) for section in sections),
         trimmed_sources=list(request.context.trimmed_sources), dropped_sources=list(request.context.dropped_sources))

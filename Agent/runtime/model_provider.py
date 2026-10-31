@@ -203,6 +203,8 @@ class CanonicalLlmConfig:
     fallback_model: str | None = None
     breaker_threshold: int = 5
     breaker_recovery_seconds: float = 60.0
+    # T2-4：静态提示 + reminder 分轨开关（默认开；关=单 system 消息旧形态）。
+    static_prompt_reminder: bool = True
 
 
 def _is_blank(value: Any) -> bool:
@@ -358,6 +360,9 @@ def load_canonical_llm_config(
     if breaker_threshold < 1 or breaker_recovery <= 0:
         raise CanonicalLlmConfigError(
             "AGENT_LLM_BREAKER_THRESHOLD 须 ≥1、RECOVERY_SECONDS 须 >0")
+    reminder_raw = str(source.get("AGENT_STATIC_PROMPT_REMINDER", "1")).strip()
+    if reminder_raw not in {"0", "1"}:
+        raise CanonicalLlmConfigError("AGENT_STATIC_PROMPT_REMINDER 只能是 0 或 1")
     return CanonicalLlmConfig(
         provider=provider,
         base_url=base_url,
@@ -379,6 +384,7 @@ def load_canonical_llm_config(
         fallback_model=fallback_model,
         breaker_threshold=breaker_threshold,
         breaker_recovery_seconds=breaker_recovery,
+        static_prompt_reminder=reminder_raw == "1",
     )
 
 
@@ -612,11 +618,17 @@ class ModelToolCall:
 
 @dataclass(frozen=True)
 class ModelTokenUsage:
-    """provider 用量聚合（非负整数；缺失时整个对象为 ``None``）。"""
+    """provider 用量聚合（非负整数；缺失时整个对象为 ``None``）。
+
+    ``cached_tokens``：provider 前缀缓存命中（T2-4/T5 8.2.g 计费对比口径）；
+    按 provider 白名单键读取（OpenAI ``prompt_tokens_details.cached_tokens``、
+    DashScope/千问 ``prompt_cache_hit_tokens``），provider 未回 → ``None``
+    （此时 T2-4 计费验收降级为"请求体 diff 为空 + 输入增量下降"）。"""
 
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+    cached_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1313,11 +1325,33 @@ class OpenAICompatibleProvider:
                     ModelProviderFailureKind.USAGE_INVALID
                 )
             values.append(value)
+        # T2-4：缓存命中按白名单键读取（可缺）；为负/非整数即 USAGE_INVALID。
+        cached: int | None = None
+        details = raw.get("prompt_tokens_details")
+        if isinstance(details, dict):
+            cached = self._cached_tokens_value(details.get("cached_tokens"))
+        if cached is None:
+            cached = self._cached_tokens_value(raw.get("prompt_cache_hit_tokens"))
+        if cached is not None and cached > values[0]:
+            raise ModelProviderFailureError(
+                ModelProviderFailureKind.USAGE_INVALID
+            )
         return ModelTokenUsage(
             prompt_tokens=values[0],
             completion_tokens=values[1],
             total_tokens=values[2],
+            cached_tokens=cached,
         )
+
+    @staticmethod
+    def _cached_tokens_value(raw: Any) -> int | None:
+        if raw is None:
+            return None
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            raise ModelProviderFailureError(
+                ModelProviderFailureKind.USAGE_INVALID
+            )
+        return raw
 
     def _parse_completion(self, raw: Any) -> ModelCallResult:
         if not isinstance(raw, dict):
@@ -1452,6 +1486,7 @@ class ProviderRuntimeModel:
         context_window_tokens: int | None = None,
         fallback_model: "ProviderRuntimeModel | None" = None,
         breaker=None,
+        static_prompt_reminder: bool = True,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries 不得为负数")
@@ -1472,8 +1507,36 @@ class ProviderRuntimeModel:
         # breaker（不级联）；熔断器只统计可降级类别。
         self._fallback_model = fallback_model
         self._breaker = breaker
+        # T2-4：静态提示 + reminder 分轨（AGENT_STATIC_PROMPT_REMINDER，
+        # 默认开；关=退回单 system 消息的既有形态）。
+        self._static_prompt_reminder = static_prompt_reminder
 
     # ── 请求组装 ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _split_system_messages(context: ContextOutput) -> list[ModelCallMessage]:
+        """T2-4 静态提示分轨：system_core 段为第一条 system 消息（逐字节
+        稳定——provider 前缀缓存的计费基础，§8.2.g），dynamic_reminder 段
+        各成一条、稳定次序紧随其后；其余段并入末条 system 消息（与既有
+        ordered_text 语义一致的动态尾部）。任一形态缺失时回退单消息。"""
+        core_texts = [str(section.get("text") or "") for section in context.sections
+                      if section.get("provenance", {}).get("prompt_kind") == "system_core"]
+        reminder_texts = [str(section.get("text") or "") for section in context.sections
+                          if section.get("provenance", {}).get("prompt_kind") == "dynamic_reminder"]
+        if not core_texts:
+            # 无静态核标记（旧装配/非规划入口）：退回单消息形态。
+            text = context.ordered_text
+            return [ModelCallMessage(role="system", content=text)] if text.strip() else []
+        messages = [ModelCallMessage(role="system", content="\n".join(core_texts))]
+        messages.extend(ModelCallMessage(role="system", content=text)
+                        for text in reminder_texts if text.strip())
+        rest_texts = [str(section.get("text") or "") for section in context.sections
+                      if section.get("provenance", {}).get("prompt_kind") not in
+                      {"system_core", "dynamic_reminder"}]
+        rest = "\n".join(text for text in rest_texts if text.strip())
+        if rest.strip():
+            messages.append(ModelCallMessage(role="system", content=rest))
+        return messages
 
     def _build_call_request(self, request: ModelRequest) -> ModelCallRequest:
         messages: list[ModelCallMessage] = []
@@ -1484,11 +1547,14 @@ class ProviderRuntimeModel:
                     code=ErrorCode.VALIDATION_ERROR,
                     message=_CONTEXT_INVALID_MESSAGE,
                 )
-            system_text = context.ordered_text
-            if system_text.strip():
-                messages.append(
-                    ModelCallMessage(role="system", content=system_text)
-                )
+            if self._static_prompt_reminder:
+                messages.extend(self._split_system_messages(context))
+            else:
+                system_text = context.ordered_text
+                if system_text.strip():
+                    messages.append(
+                        ModelCallMessage(role="system", content=system_text)
+                    )
         # 第一条用户消息：多轮时取**原始输入**（``user_input`` 已被 resume
         # 答案改写，不能再用它当首条）；单轮或直接调用时回退到 ``user_input``。
         first_user = request.initial_user_input or request.user_input
@@ -2141,4 +2207,5 @@ def build_canonical_production_model(
         rate_limiter=rate_limiter,
         fallback_model=fallback_model,
         breaker=breaker,
+        static_prompt_reminder=config.static_prompt_reminder,
     )

@@ -25,7 +25,15 @@ def test_weather_consultation_gets_advisor_instruction_without_draft():
     request = ModelRequest(run_id="r", thread_id="t", actor_user_id="u",
                            context=ContextOutput(thread_id="t", sections=[], total_tokens=0))
     asyncio.run(wrapper.step(request))
-    text = requests[0].context.sections[0]["text"]
+    # T2-4：system 提示分三段（静态核/日期 reminder/guidance reminder），
+    # 断言取全量 system 正文（分段是缓存计费形态，不改变可见性）。
+    def _source_value(section):
+        source = section.get("source")
+        return str(getattr(source, "value", source))
+
+    text = "\n".join(str(section.get("text") or "")
+                     for section in requests[0].context.sections
+                     if _source_value(section) == "system_instruction")
     assert "不需要开启规划" in text
     assert "天气查游览地点与对应行程日期" in text
     assert "可用工具不支持时坦诚说明" in text

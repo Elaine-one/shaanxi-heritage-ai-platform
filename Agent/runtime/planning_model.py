@@ -1,7 +1,10 @@
 """每个模型步骤刷新规划引导；草稿仓储仍是唯一权威状态。"""
 from Agent.core.contracts import ContextOutput, ErrorCode
 from .errors import HarnessRuntimeError
-from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+from Agent.prompts.travel_assistant_v1 import (
+    travel_assistant_core_instruction,
+    travel_assistant_date_reminder,
+)
 from Agent.context.step_context import assemble_step
 
 
@@ -19,8 +22,14 @@ class PlanningStateModel:
             return request
         try:
             guidance = self._guidance_provider(request.thread_id, request.actor_user_id)
-            guidance = travel_assistant_instruction() + "\n\n" + (guidance or "")
-            projected = assemble_step(request, guidance,
+            # T2-4：静态核与动态部分分离——core 段逐字节稳定（provider 前
+            # 缀缓存计费基础，§8.2.g）；日期与规划 guidance 走 reminder 通
+            # 道（独立 system 消息、稳定次序，原位替换不破坏静态核前缀）。
+            reminders = [travel_assistant_date_reminder()]
+            if guidance:
+                reminders.append(guidance)
+            projected = assemble_step(request, travel_assistant_core_instruction(),
+                reminders=reminders,
                 project_execution=not callable(getattr(self._inner, "prepare_context", None)))
         except Exception:
             raise HarnessRuntimeError.from_error(
