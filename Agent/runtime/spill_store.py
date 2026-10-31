@@ -106,21 +106,21 @@ class SpillStore:
             truncated = content[: self._fallback]
             return SpillResult(kind="truncated", content=truncated,
                                original_chars=original)
-        # 预览窗口钳制：内容介于 threshold 与 head+tail 之间时，head 已覆盖
-        # 全文，不得重复拼接尾部（会得到双份内容）。locator 必须嵌入预览
-        # 正文——模型只有从这里拿到 hex 才能调 read_spill 读回。omitted
-        # 钳非负（组二审核 P2-5：0<threshold<3000 且长度落在窗口之间时
-        # 不得出现"中间 -N 字符"）。
-        head = content[:PREVIEW_HEAD_CHARS]
+        # locator 必须嵌入预览正文——模型只有从这里拿到 hex 才能调
+        # read_spill 读回。窗口语义（组二审核 P2-5/P2-c）：原文 > head+tail
+        # 才切头尾窗（中段落盘、头尾不重叠）；中窗（threshold < 原文 ≤
+        # head+tail）给全文 + 读回指引——切尾窗会尾部重复、"中间 0 字符"
+        # 误导、预览反而长于原文。
         pointer = f'read_spill(locator="{locator}")'
-        if original > PREVIEW_HEAD_CHARS:
-            omitted = max(0, original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS)
+        if original > PREVIEW_HEAD_CHARS + PREVIEW_TAIL_CHARS:
+            head = content[:PREVIEW_HEAD_CHARS]
+            omitted = original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS
             middle = (f"\n\n[... 中间 {omitted} 字符已落盘，"
                       f"用 {pointer} 读取完整内容 ...]\n\n")
             tail = content[-PREVIEW_TAIL_CHARS:]
             preview = f"{head}{middle}{tail}"
         else:
-            preview = f"{head}\n\n[... 完整内容已落盘，用 {pointer} 读取 ...]\n"
+            preview = f"{content}\n\n[... 完整内容已落盘，用 {pointer} 读取 ...]\n"
         return SpillResult(kind="spilled", content=preview, locator=locator,
                            original_chars=original)
 

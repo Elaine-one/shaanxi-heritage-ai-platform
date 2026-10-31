@@ -149,3 +149,29 @@ class TestFailClosedCleanup:
         leftovers = [p.name for p in (store.root / "t-a" / "r1").iterdir()
                      if p.name.startswith(".")]
         assert leftovers == []
+
+
+class TestMidWindowPreview:
+    """组二审核 P2-5/P2-c：中窗（threshold < 原文 ≤ head+tail）给全文 +
+    读回指引，不切尾窗（无重复、无"中间 0 字符"、预览短于原文+指引）。"""
+
+    def test_mid_window_full_text_no_tail_duplication(self, tmp_path):
+        store = SpillStore(tmp_path / "spill", threshold_chars=2000,
+                           fallback_chars=30000)
+        body = "M" * 2500
+        result = store.spill(thread_id="t", run_id="r", content=body)
+        assert result.kind == "spilled"
+        assert result.content.count("M" * 100) >= 1
+        assert "中间 0 字符" not in result.content
+        # 全文恰出现一次（无尾部重复）
+        assert result.content.count(body) == 1
+        assert f'read_spill(locator="{result.locator}")' in result.content
+
+    def test_long_window_head_tail_no_overlap(self, tmp_path):
+        store = SpillStore(tmp_path / "spill", threshold_chars=2000,
+                           fallback_chars=30000)
+        body = "A" * 3000 + "B" * 9000 + "C" * 3000  # 15000 字符
+        result = store.spill(thread_id="t", run_id="r", content=body)
+        assert result.content.startswith("A" * 100)
+        assert result.content.endswith("C" * 100)
+        assert "中间 12000 字符已落盘" in result.content  # 15000-2000-1000

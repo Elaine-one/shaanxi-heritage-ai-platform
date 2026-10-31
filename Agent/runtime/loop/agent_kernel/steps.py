@@ -78,8 +78,10 @@ from .spill import apply_tool_spill
 from Agent.runtime.model_provider import ModelProviderFailureKind
 from Agent.runtime.middlewares.loop_detection import (
     LOOP_HARD_NOTE,
+    WINDOW_SIZE,
     LoopDetectionConfig,
     batch_fingerprint,
+    drop_invalid_overrides,
     evaluate_loop,
     parse_overrides,
 )
@@ -232,16 +234,19 @@ def _validate_stage_output(state: Mapping[str, Any], output: Mapping[str, Any],
 
 
 def _loop_config(rt) -> LoopDetectionConfig:
-    """循环检测配置（limits 字段；overrides fail-closed 解析，告警计数）。"""
+    """循环检测配置（limits 字段；overrides fail-closed 解析，告警计数）。
+
+    装配期做生效阈值对校验（组二审核 P2-a）：部分键覆盖经全局回落后
+    ``hard<warn`` 的条目整体忽略（解析期看不到回落对）。"""
     overrides, _ignored = parse_overrides(
         getattr(rt.limits, "loop_detect_overrides", "") or "")
-    return LoopDetectionConfig(
+    return drop_invalid_overrides(LoopDetectionConfig(
         warn=int(getattr(rt.limits, "loop_detect_warn", 3)),
         hard=int(getattr(rt.limits, "loop_detect_hard", 5)),
         freq_warn=int(getattr(rt.limits, "loop_detect_freq_warn", 30)),
         freq_hard=int(getattr(rt.limits, "loop_detect_freq_hard", 50)),
         overrides=overrides,
-    )
+    ))
 
 
 class AgentStepsMiddleware(AgentMiddleware):
@@ -259,6 +264,18 @@ class AgentStepsMiddleware(AgentMiddleware):
         # context 作用域与回执键必须同源（P2-6）。
         ctx.context_stage_step = int(state.get("model_steps", 0))
         _scope_stage(ctx, state, "context_step", ctx.context_stage_step)
+        # 组二审核 P2-d（第二轮复核）：收据是"每次执行"生命周期（resume
+        # 新建）——再水化必须在**首个上下文准备之前**（压缩触发的精确口
+        # 径消费点在 _prepare_context，晚于 wrap）；从事件流回填本 Run 已
+        # 有回执（best effort，保留窗外事件不追溯）。
+        if (ctx.rt.usage_receipts is not None
+                and not ctx.rt.usage_receipts.attempted):
+            try:
+                for event in ctx.rt.projector.list_after(ctx.run_id):
+                    if event.type is EventType.MODEL_USAGE:
+                        ctx.rt.usage_receipts.record(event.payload)
+            except Exception:  # noqa: BLE001 — 再水化失败回落纯估算口径
+                pass
         # 结算把审阅辅助费用 drain 入 state；同节点后续失败（答案消费/
         # 上下文准备）会使节点不提交——在结算**前**捕获账本基线，失败
         # 路径按差额回填（P2-4 修正：此前捕获点位于结算之后，回填恒为零）。
@@ -740,10 +757,14 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = _current_task_note(task) + request_notes
 
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
-        # 组二审核 P2-9：本次调用内"已预留但无终态回执"的费用（call_id →
-        # reserved_tokens）；成功账目的 charged 已含其自身预留，此处只补
-        # 被放弃尝试的差额。
+        # 组二审核 P2-9/P1-9：本调用内"已预留但无终态回执"的记账格
+        # （call_id → reserved_tokens）。**只补跨 handler 失败边界**：
+        # provider 返回的 token_usage = accounting.charged 已含其内部重试
+        # 的全部净成本（reserve 即入 charged），内核层不得再补——仅当本次
+        # handler 整体失败、其账目对象被放弃（超窗重试重建 accounting）时，
+        # 该格在进入重试前结转为 ``carried`` 并清零，随 Command 计入总量。
         abandoned: dict[str, int] = {}
+        carried = 0
 
         def record_model_usage(receipt):
             # 只投影事件；计数由模型节点 Command 统一落账（P1-4）——异常
@@ -804,16 +825,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             stream_sink=emit_stream_delta if task is None else None,
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
         )
-        # 组二审核 P2-14：收据是"每次执行"生命周期（resume 新建）——
-        # 首个模型步前从事件流再水化本 Run 已有回执（best effort，保留窗
-        # 外事件不追溯），使压缩触发的精确口径跨恢复连续。
-        if rt.usage_receipts is not None and not rt.usage_receipts.attempted:
-            try:
-                for event in rt.projector.list_after(ctx.run_id):
-                    if event.type is EventType.MODEL_USAGE:
-                        rt.usage_receipts.record(event.payload)
-            except Exception:  # noqa: BLE001 — 再水化失败回落纯估算口径
-                pass
         ctx.current_model_request = our_request
         # T2-6 悬空调用 fail-fast：模型步入口若有未闭合的工具调用（上一
         # AIMessage(tool_calls) 之后没有配对的 ToolMessage），停止执行——
@@ -841,8 +852,16 @@ class AgentStepsMiddleware(AgentMiddleware):
                 # 组二审核 P2-9：重试结果**落入统一记账装配**（此前
                 # `return await handler(request)` 直接返回，跳过 total_tokens
                 # /nudge/回执/警告清空——整个模型步账目在重试路径上丢失）。
-                if hasattr(error, "kind") and error.kind is                         ModelProviderFailureKind.CONTEXT_OVERFLOW and not overflow_retried                         and callable(prepare):
+                if (hasattr(error, "kind")
+                        and error.kind is ModelProviderFailureKind.CONTEXT_OVERFLOW
+                        and not overflow_retried and callable(prepare)):
                     overflow_retried = True
+                    # 组二审核 P1-9：失败 handler 的账目对象整体被放弃——
+                    # 其预留（含 provider 内部重试的历次 reserve）在此结转
+                    # 一次并清空；重试 handler 自身的 charged 已含其内部
+                    # 重试，不再补差。
+                    carried += sum(abandoned.values())
+                    abandoned.clear()
                     await prepare(our_request, force=True)
                     # 组二审核 P2-10：force 压缩写在本步请求的 checkpoint
                     # 副本上——随模型节点 Command 落账，防止下一步重做同
@@ -872,7 +891,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         model_step_update: dict[str, Any] = {
             "model_steps": model_steps + 1 + aux_steps,
             "total_tokens": int(state.get("total_tokens", 0)) + usage + aux_tokens
-                + sum(abandoned.values()),
+                + carried,
             "task_finalizing": finalizing,
             "tool_failure_nudged": sorted(failure_nudged),
             "no_progress_nudged": list(progress_nudged),
@@ -1171,7 +1190,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             for call in calls:
                 name = str(call["name"])
                 freq[name] = int(freq.get(name, 0)) + 1
-            window = [*window, batch_fingerprint(calls)][-20:]
+            window = [*window, batch_fingerprint(calls)][-WINDOW_SIZE:]
             updates["loop_call_window"] = window
             updates["loop_tool_freq"] = freq
             updates["loop_recorded_round"] = round_index

@@ -140,3 +140,38 @@ class TestDirectValidation:
         config = for_testing()
         with pytest.raises(ValidationError):
             config.max_model_steps = 99
+
+
+class TestLoopDetectStringKeyAndCrossField:
+    """组二审核 P1-6/P2-16/P2-b：overrides 环境链与基准阈值跨字段校验。"""
+
+    _REQUIRED = {
+        "AGENT_RUN_MAX_MODEL_STEPS": "35",
+        "AGENT_RUN_MAX_TOOL_ROUNDS": "15",
+        "AGENT_RUN_MAX_PLANNING_TOOL_ROUNDS": "30",
+        "AGENT_RUN_WALL_CLOCK_SECONDS": "300",
+        "AGENT_RUN_TOKEN_BUDGET": "128000",
+        "AGENT_RUN_TOOL_TIMEOUT_SECONDS": "30",
+        "AGENT_RUN_TOOL_RETRY_LIMIT": "2",
+        "AGENT_RUN_TOOL_RETRY_BACKOFF_SECONDS": "1",
+        "AGENT_RUN_EVENT_RETENTION_SECONDS": "3600",
+    }
+
+    def test_overrides_string_key_loads_verbatim(self):
+        import json
+
+        raw = json.dumps({"query_heritage": {"warn": 6, "hard": 9}})
+        config = load_runtime_limits({**self._REQUIRED,
+                                      "AGENT_LOOP_DETECT_OVERRIDES": raw})
+        assert config.loop_detect_overrides == raw  # 原样透传，不做数值解析
+
+    def test_hard_below_warn_fails_startup_with_typed_error(self):
+        with pytest.raises(RuntimeLimitsError):
+            load_runtime_limits({**self._REQUIRED,
+                                 "AGENT_LOOP_DETECT_HARD": "2"})
+
+    def test_spill_cross_field_fails_typed(self):
+        with pytest.raises(RuntimeLimitsError):
+            load_runtime_limits({**self._REQUIRED,
+                                 "AGENT_TOOL_SPILL_THRESHOLD_CHARS": "40000",
+                                 "AGENT_TOOL_SPILL_FALLBACK_CHARS": "30000"})

@@ -280,7 +280,9 @@ class ConversationContextModel:
         before_native = request.auxiliary_usage.tokens if request.auxiliary_usage else 0
         before_native_steps = request.auxiliary_usage.model_steps if request.auxiliary_usage else 0
         if generate:
-            projected = await self._run_context.prepare(projected)
+            # 组二审核 P2-e：force 贯通到 Run 层——超窗主因可能是
+            # model_history（run 层），其阈值不绕过则重试仍超窗。
+            projected = await self._run_context.prepare(projected, force=force)
         else:
             projected = self._run_context.project(projected)
         native_cost = (request.auxiliary_usage.tokens-before_native) if request.auxiliary_usage else 0

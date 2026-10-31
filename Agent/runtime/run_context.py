@@ -244,7 +244,7 @@ class RunContextManager:
         return replace(request, context=context, model_history=history,
             discovered_tool_names=tuple(sorted(set(request.discovered_tool_names) | set(discovered_tools(entries[:count])))))
 
-    async def prepare(self, request):
+    async def prepare(self, request, *, force: bool = False):
         def emit(**data):
             if request.context_event_sink:
                 request.context_event_sink({"scope": "run", **data})
@@ -266,7 +266,7 @@ class RunContextManager:
         usage_pressured = (last_prompt is not None
             and footprint.window_tokens is not None
             and last_prompt + footprint.output_tokens > footprint.window_tokens*.75)
-        if (size <= self.policy.history_tokens
+        if (not force and size <= self.policy.history_tokens
                 and footprint.input_tokens+footprint.output_tokens <= footprint.window_tokens*.75
                 and not usage_pressured):
             return projected

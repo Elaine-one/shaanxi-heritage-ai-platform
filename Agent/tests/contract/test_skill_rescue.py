@@ -192,10 +192,14 @@ class TestSkillRescue:
 
 
 class TestAbandonedReservationAccounting:
-    """组二审核 P2-9：超窗重试场景下，被放弃尝试的预留随模型节点 Command
-    计入 total_tokens（不双计成功账目自身的预留）。"""
+    """组二审核 P2-9/P1-9：模型步记账与 provider charged 口径闭合。
 
-    def test_overflow_retry_counts_abandoned_reservation(self):
+    provider 返回的 ``token_usage = accounting.charged`` 已含其内部重试的
+    全部净成本（reserve 即入 charged）——内核只在**跨 handler 失败边界**
+    （超窗重试重建 accounting）补差一次，不得对 provider 内部重试再补。
+    """
+
+    def test_provider_internal_retry_not_double_counted(self):
         import asyncio
         from types import SimpleNamespace
 
@@ -211,20 +215,78 @@ class TestAbandonedReservationAccounting:
             ModelProviderFailureError,
             ModelProviderFailureKind,
         )
-        from _runtime_fakes import FakeModel, make_tool, tool_call
+        from _runtime_fakes import FakeModel
 
-        calls = {"n": 0}
-
-        class ReservingModel(FakeModel):
-            """模拟 provider 记账行为：每步 reserve；首次步超窗失败（预留
-            被放弃），重试步 settle 成功。"""
+        class InternalRetryModel(FakeModel):
+            """provider 内部重试替身：同一步内 reserve→(瞬时失败)→reserve→
+            settle，返回 charged（与 ProviderRuntimeModel 同口径）。"""
 
             def measure_input(self, request):
                 return SimpleNamespace(input_tokens=100, window_tokens=8000,
                                        output_tokens=16)
 
+            async def step(self, request):
+                accounting = AttemptAccounting(request.budget, 100)
+                accounting.reserve()  # 尝试 A：预留 8292
+                try:
+                    raise ModelProviderFailureError(
+                        ModelProviderFailureKind.UNAVAILABLE)  # 瞬时失败
+                except ModelProviderFailureError:
+                    accounting = AttemptAccounting.__new__(AttemptAccounting)
+                    accounting.budget, accounting.input_estimate = request.budget, 100
+                    accounting.charged = 8292
+                    accounting.attempt = 1
+                    accounting.reserve()  # 尝试 B：charged = 16584
+                accounting.settle(SimpleNamespace(prompt_tokens=100,
+                    completion_tokens=3, total_tokens=103))
+                return ModelResponse(content="完成", done=True,
+                                     token_usage=accounting.charged)
+
+        model = InternalRetryModel([])
+        rt = LoopRuntimeContext(model=model,
+            executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r-int", thread_id="t-int")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="查", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r-int"}},
+            context=ctx, durability="sync"))
+        # charged = 8292(A) + 103(B) = 8395（净成本）；内核不得再补
+        # abandoned（A 的预留已含在 charged 内）。
+        assert final["total_tokens"] == 8395
+
+    def test_kernel_overflow_retry_carries_abandoned_once(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.model_accounting import AttemptAccounting
+        from Agent.runtime.model_provider import (
+            ModelProviderFailureError,
+            ModelProviderFailureKind,
+        )
+        from _runtime_fakes import FakeModel
+
+        calls = {"n": 0}
+        failed_reserve = 8292  # input 100 + max_output 8192
+
+        class OverflowRetryModel(FakeModel):
+            def measure_input(self, request):
+                return SimpleNamespace(input_tokens=100, window_tokens=8000,
+                                       output_tokens=16)
+
             async def prepare_context(self, request, *, force=False):
-                return None  # force 压缩替身：无消耗
+                request.context_checkpoint["force_compacted"] = True
+                return None
 
             async def step(self, request):
                 calls["n"] += 1
@@ -236,34 +298,27 @@ class TestAbandonedReservationAccounting:
                         provider_error_code="context_length_exceeded")
                 accounting.settle(SimpleNamespace(prompt_tokens=100,
                     completion_tokens=3, total_tokens=103))
-                return ModelResponse(content="完成", done=True, token_usage=3)
+                return ModelResponse(content="完成", done=True,
+                                     token_usage=accounting.charged)
 
-        async def probe(**kwargs):
-            return {"answer": "x"}
-
-        model = ReservingModel([
-            ModelResponse(content="", tool_calls=[
-                tool_call("c1", "probe")], token_usage=3),
-            ModelResponse(content="完成", done=True, token_usage=3),
-        ])
-        projector = RuntimeEventProjector(InMemoryRuntimeEventStore())
-        rt = LoopRuntimeContext(
-            model=model, executor=ToolExecutor(
-                [make_tool("probe", probe)], default_timeout_seconds=10),
-            projector=projector, limits=for_testing(),
-            is_cancelled=lambda: False)
-        ctx = KernelContext(rt=rt, run_id="r-acc", thread_id="t-acc")
+        model = OverflowRetryModel([])
+        rt = LoopRuntimeContext(model=model,
+            executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r-carry", thread_id="t-carry")
         graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
         adapter.kernel = ctx
         final = asyncio.run(graph.ainvoke(
             initial_agent_state(user_input="查", deadline_seconds=600),
-            {"configurable": {"thread_id": "ckpt:r-acc"}},
+            {"configurable": {"thread_id": "ckpt:r-carry"}},
             context=ctx, durability="sync"))
-        # 首步 reserve(input 100 + max_output 8192)=8292 被放弃（无终态
-        # 回执）→ 随 Command 计入；重试步 reserve + settle 103（终态回执 →
-        # 移出放弃格，不双计），响应 token_usage=3 经 heritage_token_usage
-        # 入总量。total = 3 + 8292 ——被放弃预留恰好补差一次、不双计。
-        assert final["total_tokens"] == 3 + 100 + 8192
+        # 首步账目对象被放弃：预留 8292 结转一次；重试步 charged=103。
+        # total = 8292 + 103（两步净成本），恰补一次不双计。
+        assert final["total_tokens"] == failed_reserve + 103
+        # 组二审核 P2-10：force 压缩的 checkpoint 随 Command 落账。
+        assert final["conversation_context_checkpoint"].get(
+            "force_compacted") is True
 
 
 class TestReceiptRehydrationShape:

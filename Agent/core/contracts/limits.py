@@ -217,12 +217,13 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
             and config.planning_token_budget <= 0):
         raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
     if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
-        raise ValueError("spill 硬截断上限不得小于落盘阈值")
+        raise RuntimeLimitsError("spill 硬截断上限不得小于落盘阈值")
     # 循环检测基准阈值同理（组二审核 P2-16）：hard < warn 会让首次重复
-    # 直接硬停，越过覆盖条目的校验直接作用于基准值。
+    # 直接硬停，越过覆盖条目的校验直接作用于基准值。抛 RuntimeLimitsError
+    # （组二审核 P2-b）：启动入口只捕它，裸 ValueError 会甩原始 traceback。
     if (config.loop_detect_hard < config.loop_detect_warn
             or config.loop_detect_freq_hard < config.loop_detect_freq_warn):
-        raise ValueError("循环检测 hard 阈值不得小于 warn 阈值")
+        raise RuntimeLimitsError("循环检测 hard 阈值不得小于 warn 阈值")
 
 
 def for_testing() -> RuntimeLimitsConfig:

@@ -463,3 +463,75 @@ class TestMultiCallBatch:
                 warnings.append((round, verdict.warning))
         assert len(warnings) == 1 and warnings[0][0] == 9  # 0 基第 10 轮
         assert "30" in warnings[0][1]
+
+
+class TestRound2Remediation:
+    """第二轮复核处置：P2-a 生效阈值对 / P1-5 内核级读取豁免 / P2-g 已知名。"""
+
+    def test_partial_override_hard_below_effective_warn_dropped(self):
+        from Agent.runtime.middlewares.loop_detection import drop_invalid_overrides
+
+        config = LoopDetectionConfig(overrides={
+            "query_heritage": {"hard": 1},          # 回落 warn=3 → (3,1) 非法
+            "query_heritage_graph": {"warn": 2, "hard": 4},  # 合法保留
+        })
+        sanitized = drop_invalid_overrides(config)
+        assert "query_heritage" not in sanitized.overrides
+        assert "query_heritage_graph" in sanitized.overrides
+        # 首次调用不再即硬停
+        verdict = evaluate_loop(window=[], tool_freq={}, calls=[
+            {"name": "query_heritage", "arguments": {"name": "皮影"}}],
+            config=sanitized)
+        assert verdict.hard_stop_tool is None
+
+    def test_kernel_read_tool_repeated_calls_never_hard_stop(self):
+        """组二审核 P1-5 内核级：read_working_draft 连续 6 次全部执行
+        （读-改-读是收尾预留的官方工作流，不得硬停）。"""
+        import asyncio
+
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from _runtime_fakes import FakeModel, make_tool, tool_call
+
+        executed = []
+
+        async def read_draft(**kwargs):
+            executed.append(kwargs)
+            return {"draft": "x"}
+
+        responses = [
+            ModelResponse(content="", tool_calls=[
+                tool_call(f"c{i}", "read_working_draft")], token_usage=1)
+            for i in range(6)
+        ]
+        responses.append(ModelResponse(content="完成", done=True, token_usage=2))
+        model = FakeModel(responses)
+        store = InMemoryRuntimeEventStore()
+        rt = LoopRuntimeContext(model=model,
+            executor=ToolExecutor([make_tool("read_working_draft", read_draft)],
+                                  default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=for_testing(),
+            is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r-read", thread_id="t-read")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="读", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r-read"}},
+            context=ctx, durability="sync"))
+        assert len(executed) == 6
+        assert final["content_parts"][-1] == "完成"
+
+    def test_weather_and_web_tools_are_configurable_names(self):
+        from Agent.runtime.middlewares.loop_detection import self_known
+
+        for name in ("lookup_travel_weather", "lookup_travel_transit",
+                     "query_nearby", "internet_search", "fetch_webpage",
+                     "read_report_conversation", "amap_maps_weather"):
+            assert self_known(name), name
+        assert not self_known("totally_bogus_tool")

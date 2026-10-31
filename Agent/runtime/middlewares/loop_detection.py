@@ -38,6 +38,7 @@ __all__ = [
     "batch_fingerprint",
     "evaluate_loop",
     "parse_overrides",
+    "self_known",
     "LOOP_WARN_NOTE",
     "LOOP_HARD_NOTE",
     "LOOP_FREQ_WARN_NOTE",
@@ -96,6 +97,14 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
 _GENERIC_SALIENT = ("query", "keyword", "q", "city", "name", "day_index",
                     "url", "path", "pattern")
 
+#: 其余真实工具名（组二审核 P2-g）：overrides 的"已知名"判定集合 = 指纹表
+#: ∪ 只警告类 ∪ 本集合；这些工具走通用显著字段提取（无定制指纹必要，
+#: 查询类字段已覆盖），但必须可被 AGENT_LOOP_DETECT_OVERRIDES 配置。
+_KNOWN_OVERRIDE_TOOLS = frozenset({
+    "lookup_travel_weather", "lookup_travel_transit", "query_nearby",
+    "internet_search", "fetch_webpage", "read_report_conversation",
+})
+
 
 @dataclass(frozen=True)
 class LoopDetectionConfig:
@@ -123,6 +132,38 @@ class LoopDetectionConfig:
         return warn, hard, freq_warn, freq_hard
 
 
+def drop_invalid_overrides(config: LoopDetectionConfig) -> LoopDetectionConfig:
+    """生效阈值对校验（组二审核 P2-a）：部分键覆盖经全局回落后的
+    ``hard≥warn``/``freq_hard≥freq_warn`` 校验——解析期只见条目自身、
+    看不到回落后的生效对（如 ``{"tool": {"hard": 1}}`` 经全局 warn=3
+    回落成 (3,1)，首次调用即硬停），违规条目在配置装配期整体忽略。"""
+    dropped = False
+    valid: dict[str, dict[str, int]] = {}
+    for name, entry in config.overrides.items():
+        warn = int(entry.get("warn", config.warn))
+        hard = int(entry.get("hard", config.hard))
+        freq_warn = int(entry.get("freq_warn", config.freq_warn))
+        freq_hard = int(entry.get("freq_hard", config.freq_hard))
+        if hard < warn or freq_hard < freq_warn:
+            _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES[%s] 生效阈值非法"
+                         "（hard=%s < warn=%s 或 freq_hard=%s < freq_warn=%s），"
+                         "条目已忽略", name, hard, warn, freq_hard, freq_warn)
+            dropped = True
+            continue
+        valid[name] = entry
+    if not dropped:
+        return config
+    return LoopDetectionConfig(warn=config.warn, hard=config.hard,
+                               freq_warn=config.freq_warn,
+                               freq_hard=config.freq_hard, overrides=valid)
+
+
+def self_known(name: str) -> bool:
+    """overrides 已知名判定：指纹表 ∪ 只警告类 ∪ 其余真实工具名 ∪ amap 前缀。"""
+    return (name in _SALIENT_FIELDS or name in WARN_ONLY_TOOLS
+            or name in _KNOWN_OVERRIDE_TOOLS or name.startswith("amap_maps_"))
+
+
 def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
     """解析 ``AGENT_LOOP_DETECT_OVERRIDES``（fail-closed）。
 
@@ -146,9 +187,9 @@ def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
         if not isinstance(name, str) or not name.strip():
             ignored += 1
             continue
-        if name not in _SALIENT_FIELDS and name not in WARN_ONLY_TOOLS:
+        if not self_known(name):
             # 未知工具名：拒绝该条目（防拼错键静默失效）。已知集合 =
-            # 指纹表 ∪ 只警告类（读取/无参工具可配置，组二审核 P1-5）。
+            # 指纹表 ∪ 只警告类 ∪ 其余真实工具名（组二审核 P1-5/P2-g）。
             _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES 未知工具名 %r，条目已忽略", name)
             ignored += 1
             continue
