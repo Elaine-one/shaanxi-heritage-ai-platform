@@ -817,6 +817,14 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         app = create_app(composition.deps)
     except Exception:
         # 装配失败即释放已构造的资源（清理失败不掩盖原始装配异常）。
+        # P2-1（T4 复核）：已启动的自动退休调度必须一并停止——否则它持有
+        # 已关闭的 harness 继续周期扫描，且注册表残留到下一次任意 close。
+        while _ACTIVE_AUTO_RETIREMENT:
+            scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
+            try:
+                await scheduler.stop()
+            except Exception:  # noqa: BLE001 — 停止失败不掩盖原始异常
+                pass
         try:
             if composition is not None:
                 await _close_composition_async(composition)
