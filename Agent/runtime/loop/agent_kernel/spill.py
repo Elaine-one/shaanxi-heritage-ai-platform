@@ -30,7 +30,19 @@ from Agent.runtime.tools import ToolResult
 
 from ..model_history import research_record_id
 
-__all__ = ["apply_tool_spill"]
+__all__ = ["apply_tool_spill", "SPILL_EXEMPT_TOOLS"]
+
+#: 读取类工具豁免（方案 §5.2 T2-2"读取类工具豁免"；组二审核 P0-1/P1-8）。
+#: 这些工具的结果是**读回/救援通道本身**或有界自管内容，二次 spill 会让
+#: 读回链路断裂（read_spill 的全文再被 spill 成新 locator）、技能正文脱离
+#: ``_skills`` 资产区（它只认 dict content）；豁免工具的体量由各自内部的
+#: 分页/预算语义自管（read_thread_research ≤12k、执行/对话历史分页 ≤11k、
+#: load_skill 正文由 RunContextPolicy.skill_tokens 统一收口）。
+SPILL_EXEMPT_TOOLS = frozenset({
+    "read_spill", "read_thread_research", "read_execution_history",
+    "read_conversation_history", "read_working_draft", "load_skill",
+    "get_favorites",
+})
 
 
 def _rendered(result: ToolResult) -> str:
@@ -55,10 +67,12 @@ def _record_preview(rendered: str, record_id: str) -> str:
 def apply_tool_spill(rt, ctx, results: list[ToolResult]) -> list[ToolResult]:
     """返回用于模型可见历史的工具结果列表（入参列表不动）。
 
-    只处理成功结果；超阈值时按 capture 顺序规则二选一：有 record_id →
-    引用 record_id 的预览（不落盘）；否则经 ``SpillStore`` 落盘（预览 +
-    locator）。``tool_exchange_entry`` 的其他消费方（签名统计、sources
-    事件、回执）已在执行期拿到全量结果，此处替换只影响模型视图。
+    只处理成功结果；读取类工具豁免（``SPILL_EXEMPT_TOOLS``）。超阈值时按
+    capture 顺序规则二选一：有 record_id → 引用 record_id 的预览（不落
+    盘；预览保留 dict 结构让 ``research_record_id`` 在后续结算中仍可取到
+    record_id——组二审核 P2-8 的链路保持）；否则经 ``SpillStore`` 落盘
+    （预览 + locator）。``tool_exchange_entry`` 的其他消费方（签名统计、
+    sources 事件、回执）已在执行期拿到全量结果，此处替换只影响模型视图。
     """
     store = getattr(rt, "spill_store", None)
     threshold = int(getattr(rt.limits, "tool_spill_threshold_chars", 0) or 0)
@@ -69,14 +83,20 @@ def apply_tool_spill(rt, ctx, results: list[ToolResult]) -> list[ToolResult]:
         if not result.ok or result.content is None:
             outgoing.append(result)
             continue
+        if result.name in SPILL_EXEMPT_TOOLS:
+            outgoing.append(result)
+            continue
         rendered = _rendered(result)
         if len(rendered) <= threshold:
             outgoing.append(result)
             continue
         record_id = research_record_id({"content": result.content})
         if record_id is not None:
-            outgoing.append(dataclasses.replace(
-                result, content=_record_preview(rendered, record_id)))
+            # dict 预览：record_id 保留在结构化字段（后续结算的
+            # research_record_id 与省略注依赖它），preview 承载可读正文。
+            outgoing.append(dataclasses.replace(result, content={
+                "record_id": record_id, "spilled": True,
+                "preview": _record_preview(rendered, record_id)}))
             continue
         spilled = store.spill(thread_id=ctx.thread_id, run_id=ctx.run_id,
                               content=rendered)

@@ -156,9 +156,10 @@ class ConversationContextModel:
             # settled 相（reserved/unknown 预扣值不参与判定）。
             last_prompt = getattr(getattr(request, "usage_receipts", None),
                                   "last_settled_prompt_tokens", None)
+            # 口径与估算分支同型（输入+输出预留 > window*0.75，组二审核 P2-13）。
             usage_pressured = (last_prompt is not None and footprint is not None
                 and footprint.window_tokens is not None
-                and last_prompt > int(footprint.window_tokens * .75))
+                and last_prompt + footprint.output_tokens > int(footprint.window_tokens * .75))
             pressured = pressured or usage_pressured
             if history_size <= self._policy.history_tokens and not pressured and not force:
                 break

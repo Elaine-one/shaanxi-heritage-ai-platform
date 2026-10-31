@@ -35,6 +35,7 @@ __all__ = [
     "LoopDetectionConfig",
     "DetectionVerdict",
     "extract_fingerprint",
+    "batch_fingerprint",
     "evaluate_loop",
     "parse_overrides",
     "LOOP_WARN_NOTE",
@@ -51,21 +52,29 @@ DEFAULT_HARD = 5
 DEFAULT_FREQ_WARN = 30
 DEFAULT_FREQ_HARD = 50
 
-#: 滑动窗口大小（最近 N 轮工具调用集）。
+#: 滑动窗口大小（最近 N **轮**的批指纹；窗口条目 = ``batch_fingerprint``，
+#: 组二审核 P1-4/P2-4：多调用批整体是一条指纹，20 = 20 轮）。
 WINDOW_SIZE = 20
 
 #: 编辑/报告更新类：只警告不硬停（合法重试历史 31+ 步，真机依据
 #: 2026-10-24 run 24fe22df——edit 逐项修正每次带新版本号是合法循环）。
+#: 读取/无参/资产类工具同列（组二审核 P1-5）：``read_working_draft``/
+#: ``get_favorites`` 无入参、指纹恒同，读-改-读是收尾预留的官方工作流；
+#: 其余为读取回/发现类——它们的"重复调用"是分页/救援语义，不是循环。
 WARN_ONLY_TOOLS = frozenset({
     "edit_working_draft", "update_draft", "start_planning",
     "refresh_working_itinerary", "begin_report_task",
     "prepare_travel_report",
+    "read_working_draft", "get_favorites",
+    "read_thread_research", "read_execution_history",
+    "read_conversation_history", "load_skill", "read_spill",
 })
 
 #: 指纹显著字段（按真实工具 schema 定制；缺省走通用字段 → 全参）。
 _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
-    # 查询路线：origin+destination（真实 schema 只有这两键）
-    "lookup_travel_route": ("origin", "destination"),
+    # 查询路线：两端 + 交通方式（真实 schema 含 transport_mode 枚举，
+    # 组二审核 P2-3——不同交通方式是合法的不同查询，不得折叠）
+    "lookup_travel_route": ("origin", "destination", "transport_mode"),
     # 遗产检索：编号/名称/类别/地区/关系/条数
     "query_heritage": ("heritage_id", "name", "category", "region",
                        "relation", "limit"),
@@ -138,7 +147,8 @@ def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
             ignored += 1
             continue
         if name not in _SALIENT_FIELDS and name not in WARN_ONLY_TOOLS:
-            # 未知工具名：拒绝该条目（防拼错键静默失效）
+            # 未知工具名：拒绝该条目（防拼错键静默失效）。已知集合 =
+            # 指纹表 ∪ 只警告类（读取/无参工具可配置，组二审核 P1-5）。
             _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES 未知工具名 %r，条目已忽略", name)
             ignored += 1
             continue
@@ -203,6 +213,23 @@ def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
     return f"{tool_name}({rendered})"
 
 
+def batch_fingerprint(calls: list[Mapping[str, Any]]) -> str:
+    """一个工具批的指纹（滑窗按"轮"存储，T2-1 组二审核 P1-4）。
+
+    单调用批 = 该调用的指纹；多调用批 = 逐调用指纹排序后的稳定 JSON。
+    内核记录侧与本函数必须同源（窗口语义 = 最近 20 **轮**的批指纹）。
+    """
+    if not calls:
+        return ""
+    if len(calls) == 1:
+        return extract_fingerprint(str(calls[0].get("name") or ""),
+                                   calls[0].get("arguments") or {})
+    fingerprints = [extract_fingerprint(str(call.get("name") or ""),
+                                        call.get("arguments") or {})
+                    for call in calls]
+    return json.dumps(sorted(fingerprints), ensure_ascii=False)
+
+
 @dataclass(frozen=True)
 class DetectionVerdict:
     """一次批调用的循环检测结论。"""
@@ -244,11 +271,17 @@ def evaluate_loop(
 ) -> DetectionVerdict:
     """评估一批工具调用的循环结论（纯函数；状态由调用方持久化）。
 
+    **调用契约（组二审核 P1-4/P2-1 修正）**：``window``/``tool_freq`` 是
+    **已含本批**的落账后状态（内核：记录 → 评估；崩溃重入幂等）。评估为
+    纯读——不得再对本批 +1（会双计，阈值整体提前一位）。
+
     两层（deer-flow 同型）：
-      1. **指纹层**：同一指纹在滑窗内出现次数 ≥ hard → 硬停；≥ warn 且
-         未警告过 → 警告；
-      2. **频率层**：同一工具名累计调用 ≥ freq_hard → 硬停；≥ freq_warn
-         且未警告过 → 警告。
+      1. **指纹层**：本批指纹在滑窗（最近 20 **轮**的批指纹）内出现次数
+         ≥ hard → 硬停；恰达 warn → 警告一次；
+      2. **频率层**：同工具名累计 ≥ freq_hard → 硬停；**跨越** freq_warn
+         → 警告一次（跨 越 判 定 对多调用同名批的跳变鲁棒——一次 +N
+         直接越过阈值也恰发一次，不会漏发；崩溃重入时 delta 重复扣减
+         仍还原同一跨 越 结论）。
 
     编辑/报告更新类只警告不硬停（WARN_ONLY_TOOLS）——指纹层硬停仅在
     本批**不含**只警告类工具时生效（混批从严拒绝会把合法编辑迭代连带
@@ -258,15 +291,8 @@ def evaluate_loop(
     if not calls:
         return DetectionVerdict()
     names = tuple(str(call.get("name") or "") for call in calls)
-    fingerprints = [extract_fingerprint(name, call.get("arguments") or {})
-                    for name, call in zip(names, calls)]
-    # 指纹层按"批"计（deer-flow 同型：同一调用集合的重复）
-    batch_fingerprint = extract_fingerprint(names[0], calls[0].get("arguments") or {}) \
-        if len(calls) == 1 else json.dumps(sorted(fingerprints), ensure_ascii=False)
     recent = list(window[-WINDOW_SIZE:])
-    # 本批指纹已由调用方**先记录**进窗口（内核：记录 → 评估），此处纯
-    # 滑窗计数——再加 +1 会双计当前批，警告提前一步触发。
-    count = recent.count(batch_fingerprint)
+    count = recent.count(batch_fingerprint(calls))
     warn, hard, freq_warn, freq_hard = config.thresholds_for(names)
     warn_only_batch = any(name in WARN_ONLY_TOOLS for name in names)
 
@@ -280,21 +306,24 @@ def evaluate_loop(
         # 免去进程内 warned 集合，状态全部可持久化）
         return DetectionVerdict(warning=LOOP_WARN_NOTE)
 
-    # 频率层：本批各工具累计 +1 后评估（调用方持久化新计数）
-    for name, freq_count in ((name, int(tool_freq.get(name, 0)) + 1) for name in names):
-        o_warn, o_hard, o_freq_warn, o_freq_hard = config.thresholds_for((name,))
-        del o_warn, o_hard
+    # 频率层：本批各工具的落账后累计（不再 +1），按"跨越阈值"判定一次性。
+    batch_delta: dict[str, int] = {}
+    for name in names:
+        batch_delta[name] = batch_delta.get(name, 0) + 1
+    for name in dict.fromkeys(names):
         if name in WARN_ONLY_TOOLS:
             continue
+        freq_count = int(tool_freq.get(name, 0))
+        previous = freq_count - batch_delta[name]
+        _o_warn, _o_hard, o_freq_warn, o_freq_hard = config.thresholds_for((name,))
         if freq_count >= o_freq_hard:
             return DetectionVerdict(
                 warning=LOOP_FREQ_HARD_NOTE.format(tool_name=name, count=freq_count),
                 hard_stop_tool=name,
                 hard_stop_message=LOOP_FREQ_HARD_NOTE.format(tool_name=name, count=freq_count),
             )
-        if freq_count >= o_freq_warn and freq_count == o_freq_warn:
-            # 频率警告只在恰达阈值时发一次（无 already_warned 载体——
-            # 由"恰达"判定实现一次性）
+        if previous < o_freq_warn <= freq_count:
+            # 跨越 freq_warn 发一次（恰达与跳变覆盖同一条件）
             return DetectionVerdict(
                 warning=LOOP_FREQ_WARN_NOTE.format(tool_name=name, count=freq_count),
             )

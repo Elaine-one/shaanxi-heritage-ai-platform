@@ -206,14 +206,23 @@ class RunContextManager:
         assets, manifest = self._skills(unfreeze_json(entries[:count]))
         tail = unfreeze_json(entries[summary.through_entry if summary else 0:])
         # Bodies are restored once as trusted assets, not duplicated in tool data.
+        # 组二审核 P1-8 收尾：只有正文**实际进入资产区**（manifest.active）的
+        # 技能才改写历史结果——预算外正文不谎报 manifest，保留在历史里可读
+        # （此前无条件改写会让超预算技能在资产区与历史两处同时消失）。
+        active_skills = {(m["name"], m["resource"])
+                         for m in manifest if m.get("active")}
         for entry in tail:
             if entry.get("kind") != "tool_exchange":
                 continue
             skill_ids = {c["tool_call_id"]: c for c in entry["calls"] if c["name"] == "load_skill"}
             for result in entry["results"]:
-                if result.get("ok") and result["tool_call_id"] in skill_ids:
+                if not (result.get("ok") and result["tool_call_id"] in skill_ids):
+                    continue
+                args = skill_ids[result["tool_call_id"]]["arguments"]
+                key = (args.get("name"), args.get("resource"))
+                if key in active_skills:
                     result["content"] = {"asset_in_context_manifest": True,
-                        "reload": skill_ids[result["tool_call_id"]]["arguments"]}
+                        "reload": args}
         sections = [unfreeze_json(s) for s in request.context.sections
                     if s.get("provenance", {}).get("kind") not in {"run_summary", "loaded_skills"}]
         if assets or manifest:
@@ -253,9 +262,10 @@ class RunContextManager:
         # 预扣值不参与判定（避免过早触发），估算漏报由实际值兜底（避免过晚）。
         last_prompt = getattr(getattr(request, "usage_receipts", None),
                               "last_settled_prompt_tokens", None)
+        # 口径与估算分支同型（输入+输出预留 > window*0.75，组二审核 P2-13）。
         usage_pressured = (last_prompt is not None
             and footprint.window_tokens is not None
-            and last_prompt > footprint.window_tokens*.75)
+            and last_prompt + footprint.output_tokens > footprint.window_tokens*.75)
         if (size <= self.policy.history_tokens
                 and footprint.input_tokens+footprint.output_tokens <= footprint.window_tokens*.75
                 and not usage_pressured):

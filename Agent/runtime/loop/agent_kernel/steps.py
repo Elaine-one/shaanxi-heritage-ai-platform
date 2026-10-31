@@ -79,8 +79,8 @@ from Agent.runtime.model_provider import ModelProviderFailureKind
 from Agent.runtime.middlewares.loop_detection import (
     LOOP_HARD_NOTE,
     LoopDetectionConfig,
+    batch_fingerprint,
     evaluate_loop,
-    extract_fingerprint,
     parse_overrides,
 )
 from .adapter import ASK_USER_TOOL_NAME, response_view_from_message
@@ -286,12 +286,11 @@ class AgentStepsMiddleware(AgentMiddleware):
             consumed = self._consume_ask_answer(working, ctx)
             updates.update(consumed)
             working.update(consumed)
-        # 循环警告转移：state → 当步 ctx 槽并清空（wrap 从 ctx 读；state
-        # 清空防后续每步重复注入）。
-        if working.get("loop_warning_pending"):
-            ctx.loop_warning_note = str(working["loop_warning_pending"])
-            updates["loop_warning_pending"] = ""
-            working["loop_warning_pending"] = ""
+        # 循环警告注入（组二审核 P1-3/P2-2 修正）：**不再经 ctx 槽转移**——
+        # ctx 槽不落 checkpoint，崩溃即丢且无法清空（每步重复注入）。改为
+        # wrap_model_call 直读 state 的 pending、随模型节点 Command 清空：
+        # 一次性语义由"读后即清"承载，崩溃窗口内 pending 持久保留（重放
+        # 后仍注入恰一次）。
         try:
             prepared = await self._prepare_context(working, ctx)
         except BaseException:
@@ -675,7 +674,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                     command=Command(update={
                         key: output[key] for key in
                         ("model_steps", "total_tokens", "task_finalizing",
-                         "tool_failure_nudged", "no_progress_nudged")
+                         "tool_failure_nudged", "no_progress_nudged",
+                         "loop_warning_pending",
+                         "conversation_context_checkpoint")
                         if key in output}),
                 )
             ctx.stage_receipt_pending = (receipt_key, fingerprint)
@@ -716,7 +717,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             budget_nudge = None
         # 循环检测延迟注入（T2-1，deer-flow 同型）：批规划期判定的警告
         # 在下一次模型调用前进入请求级注——不破坏 tool_call/result 配对。
-        loop_pending = getattr(ctx, "loop_warning_note", "") or "" 
+        # 直读 state（组二审核 P1-3/P2-2）：注入后随本节点 Command 清空，
+        # 崩溃窗口内 pending 持久保留（重放后仍恰注入一次）。
+        loop_pending = str(state.get("loop_warning_pending") or "")
         # 工具失败止损 + 无进展研究（有界提示）。
         failure_streaks = dict(state.get("tool_failure_streaks") or {})
         failure_nudged = set(state.get("tool_failure_nudged") or [])
@@ -737,6 +740,10 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = _current_task_note(task) + request_notes
 
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
+        # 组二审核 P2-9：本次调用内"已预留但无终态回执"的费用（call_id →
+        # reserved_tokens）；成功账目的 charged 已含其自身预留，此处只补
+        # 被放弃尝试的差额。
+        abandoned: dict[str, int] = {}
 
         def record_model_usage(receipt):
             # 只投影事件；计数由模型节点 Command 统一落账（P1-4）——异常
@@ -748,6 +755,16 @@ class AgentStepsMiddleware(AgentMiddleware):
             # T2-8①：同回执喂 Run 级收据（压缩触发的 provider 精确口径）。
             if rt.usage_receipts is not None:
                 rt.usage_receipts.record(receipt)
+            # 组二审核 P2-9：本调用内被放弃尝试的预留（超窗重试的首次失败
+            # /provider 未知用量）不进入重试账目的 charged——记录其预留，
+            # 随模型节点 Command 计入 total_tokens。
+            phase = receipt.get("phase")
+            call_id = receipt.get("call_id")
+            if isinstance(call_id, str) and call_id:
+                if phase in {"reserved", "unknown"}:
+                    abandoned.setdefault(call_id, int(receipt.get("reserved_tokens") or 0))
+                elif phase in {"settled", "exceeded"}:
+                    abandoned.pop(call_id, None)
 
         visible = VisibleTextRedactor()
         ctx.visible = visible
@@ -787,6 +804,16 @@ class AgentStepsMiddleware(AgentMiddleware):
             stream_sink=emit_stream_delta if task is None else None,
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
         )
+        # 组二审核 P2-14：收据是"每次执行"生命周期（resume 新建）——
+        # 首个模型步前从事件流再水化本 Run 已有回执（best effort，保留窗
+        # 外事件不追溯），使压缩触发的精确口径跨恢复连续。
+        if rt.usage_receipts is not None and not rt.usage_receipts.attempted:
+            try:
+                for event in rt.projector.list_after(ctx.run_id):
+                    if event.type is EventType.MODEL_USAGE:
+                        rt.usage_receipts.record(event.payload)
+            except Exception:  # noqa: BLE001 — 再水化失败回落纯估算口径
+                pass
         ctx.current_model_request = our_request
         # T2-6 悬空调用 fail-fast：模型步入口若有未闭合的工具调用（上一
         # AIMessage(tool_calls) 之后没有配对的 ToolMessage），停止执行——
@@ -801,6 +828,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 details={"tool_call_ids": dangling[:8]},
             )
         overflow_retried = False
+        overflow_checkpoint = None
         prepare = getattr(rt.model, "prepare_context", None)
         try:
             result = await handler(request)
@@ -810,20 +838,29 @@ class AgentStepsMiddleware(AgentMiddleware):
                 # T2-7 压缩超窗恢复：provider 专用超窗码 → prepare_context(force)
                 # 压缩 → 重试一次（重试仍超窗则按原语义失败）。仅 provider
                 # 异常携带 kind——非 provider 错误（含预扣不足）不经此路径。
+                # 组二审核 P2-9：重试结果**落入统一记账装配**（此前
+                # `return await handler(request)` 直接返回，跳过 total_tokens
+                # /nudge/回执/警告清空——整个模型步账目在重试路径上丢失）。
                 if hasattr(error, "kind") and error.kind is                         ModelProviderFailureKind.CONTEXT_OVERFLOW and not overflow_retried                         and callable(prepare):
                     overflow_retried = True
                     await prepare(our_request, force=True)
+                    # 组二审核 P2-10：force 压缩写在本步请求的 checkpoint
+                    # 副本上——随模型节点 Command 落账，防止下一步重做同
+                    # 一轮运行级压缩。
+                    overflow_checkpoint = our_request.context_checkpoint
                     ctx.current_model_request = our_request
-                    return await handler(request)
-                await _retain_stage_costs(ctx, model_steps + 1)
-                raise
-            note = _budget_exhausted_note(task)
-            terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
-                        if task else {})
-            return AIMessage(content=note, response_metadata={
-                "heritage_done": True, "heritage_note": note,
-                "heritage_terminal": terminal,
-                "heritage_budget_exhausted": bool(task)})
+                    result = await handler(request)
+                else:
+                    await _retain_stage_costs(ctx, model_steps + 1)
+                    raise
+            else:
+                note = _budget_exhausted_note(task)
+                terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
+                            if task else {})
+                return AIMessage(content=note, response_metadata={
+                    "heritage_done": True, "heritage_note": note,
+                    "heritage_terminal": terminal,
+                    "heritage_budget_exhausted": bool(task)})
         # 模型步计数 + 任务政策 + nudge 标记：**随模型节点一次落账**（经
         # ExtendedModelResponse 的 Command）——旧 model_step 在节点输出里
         # 提交计数；after_model 失败不得丢持久计数（P1-4）。任务政策每步
@@ -834,11 +871,19 @@ class AgentStepsMiddleware(AgentMiddleware):
         aux_tokens, aux_steps = rt.auxiliary.drain() if rt.auxiliary else (0, 0)
         model_step_update: dict[str, Any] = {
             "model_steps": model_steps + 1 + aux_steps,
-            "total_tokens": int(state.get("total_tokens", 0)) + usage + aux_tokens,
+            "total_tokens": int(state.get("total_tokens", 0)) + usage + aux_tokens
+                + sum(abandoned.values()),
             "task_finalizing": finalizing,
             "tool_failure_nudged": sorted(failure_nudged),
             "no_progress_nudged": list(progress_nudged),
         }
+        if loop_pending:
+            # 组二审核 P1-3：注入即消费（随模型节点一次清空）。
+            model_step_update["loop_warning_pending"] = ""
+        if overflow_retried and overflow_checkpoint is not None:
+            # 组二审核 P2-10：force 压缩的运行级摘要随本步落账。
+            model_step_update["conversation_context_checkpoint"] = _jsonable(
+                overflow_checkpoint)
         if task:
             model_step_update.update({
                 "task_policy_key": task.key,
@@ -1110,9 +1155,12 @@ class AgentStepsMiddleware(AgentMiddleware):
                                 calls: list[dict[str, Any]]) -> dict[str, Any]:
         """批规划期的循环检测（T2-1）：记录本批指纹/频率并评估。
 
-        幂等键 ``loop_recorded_round``：崩溃重入同轮不重复计数。硬停时
-        返回 ``loop_hard_stop``/``loop_hard_stop_message``，调用方据此
-        拒绝整批调度。"""
+        记录口径（组二审核 P1-4/P2-1 修正）：窗口按**轮**存批指纹
+        （``batch_fingerprint``，与评估侧同源）；频率按调用名 +1。评估在
+        落账后状态上进行（记录 → 评估；评估纯读不再 +1）——崩溃重入
+        （幂等键 ``loop_recorded_round``）时对同一落账后状态重评，结论
+        一致。硬停时返回 ``loop_hard_stop``/``loop_hard_stop_message``，
+        调用方据此拒绝整批调度。"""
         rt = ctx.rt
         round_index = int(state.get("tool_rounds", 0))
         updates: dict[str, Any] = {}
@@ -1122,10 +1170,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         if not already_recorded:
             for call in calls:
                 name = str(call["name"])
-                fingerprint = extract_fingerprint(name, dict(call.get("arguments") or {}))
-                window.append(fingerprint)
                 freq[name] = int(freq.get(name, 0)) + 1
-            window = window[-20:]
+            window = [*window, batch_fingerprint(calls)][-20:]
             updates["loop_call_window"] = window
             updates["loop_tool_freq"] = freq
             updates["loop_recorded_round"] = round_index

@@ -42,6 +42,11 @@ class TestFingerprint:
                                   {"origin": "西安", "destination": "延安"})
         assert fp1 == fp2
         assert fp1 != fp3
+        # 组二审核 P2-3：交通方式参与指纹（不同方式是合法的不同查询）
+        fp4 = extract_fingerprint("lookup_travel_route",
+                                  {"origin": "西安", "destination": "华山",
+                                   "transport_mode": "train"})
+        assert fp1 != fp4
 
     def test_query_heritage_salient_six_fields(self):
         fp1 = extract_fingerprint("query_heritage", {
@@ -174,6 +179,12 @@ class TestOverridesParsing:
             {"nonexistent_tool": {"warn": 2}}))
         assert overrides == {} and ignored == 1
 
+    def test_read_tools_are_configurable_known_names(self):
+        """组二审核 P1-5：读取/无参工具（WARN_ONLY 类）是已知名，可配置。"""
+        overrides, ignored = parse_overrides(json.dumps(
+            {"read_working_draft": {"warn": 8, "hard": 12}}))
+        assert ignored == 0 and overrides["read_working_draft"]["warn"] == 8
+
     def test_negative_and_bool_values_ignored(self):
         overrides, ignored = parse_overrides(json.dumps(
             {"query_heritage": {"warn": -1}}))
@@ -283,17 +294,20 @@ class TestKernelIntegration:
                 tool_call("c2", "query_heritage", name_="皮影")], token_usage=1),
             ModelResponse(content="", tool_calls=[
                 tool_call("c3", "query_heritage", name_="皮影")], token_usage=1),
+            ModelResponse(content="", tool_calls=[
+                tool_call("c4", "query_heritage", name_="皮影")], token_usage=1),
             ModelResponse(content="完成", done=True, token_usage=1),
         ], on_step=_capture)
         graph, ctx, store = self._make_loop(model, [make_tool("query_heritage", search)])
         asyncio.run(graph.ainvoke(
             initial_agent_state(user_input="查", deadline_seconds=600),
             {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
-        assert len(executed) == 3
-        # 第 3 批恰达 warn=3 → 提醒进 pending → 第 4 步模型输入恰好一条
-        print("SEEN-NOTES:", seen_notes, flush=True)
+        assert len(executed) == 4
+        # 第 3 批恰达 warn=3 → 第 4 步模型输入恰好一条；第 4 批执行后
+        # **不再重复注入**（组二审核 P1-3：警告一次性）
         assert all(notes == [] for notes in seen_notes[:3])
         assert len(seen_notes[3]) == 1
+        assert seen_notes[4] == []
 
     def test_crash_reentry_does_not_double_count(self):
         """崩溃重入同轮：loop_recorded_round 幂等键防重复计数。"""
@@ -365,4 +379,87 @@ class TestDanglingToolCallFailFast:
                 context=ctx, durability="sync"))
         assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
         assert exc_info.value.error.details["tool_call_ids"] == ["dangling-1"]
-        assert calls == []  # 模型未被调用
+        assert model.steps_taken == 0  # 组二审核 P2-18：模型确实零调用
+
+
+class TestMultiCallBatch:
+    """组二审核 P1-4：多调用批的指纹层与频率层契约。
+
+    窗口按"轮"存批指纹（batch_fingerprint 与评估侧同源）；本批同工具
+    跨越 freq_warn 的跳变鲁棒（恰发一次）。
+    """
+
+    def test_identical_pair_warns_at_three_rounds_and_hard_stops_at_five(self):
+        from Agent.runtime.middlewares.loop_detection import (
+            LOOP_HARD_NOTE,
+            LOOP_WARN_NOTE,
+            batch_fingerprint,
+        )
+
+        calls = [{"name": "query_heritage", "arguments": {"name": "皮影"}},
+                 {"name": "query_heritage", "arguments": {"name": "皮影"}}]
+        window: list[str] = []
+        freq: dict[str, int] = {}
+        verdicts = []
+        for _round in range(5):
+            for call in calls:
+                freq[call["name"]] = freq.get(call["name"], 0) + 1
+            window.append(batch_fingerprint(calls))
+            verdicts.append(evaluate_loop(window=window, tool_freq=freq,
+                                          calls=calls, config=LoopDetectionConfig()))
+        assert verdicts[0].warning is None and verdicts[0].hard_stop_tool is None
+        assert verdicts[1].warning is None
+        assert verdicts[2].warning == LOOP_WARN_NOTE
+        assert verdicts[3].warning is None  # 恰达一次性
+        assert verdicts[4].hard_stop_tool is not None
+
+    def test_kernel_multi_call_batch_reaches_hard_stop(self):
+        """内核：每轮 2 个相同调用，第 5 轮硬停整批拒绝（此前全程不触发）。"""
+        from Agent.core.contracts import RunStatus
+        from Agent.runtime import ModelResponse
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from _runtime_fakes import FakeModel, make_tool, tool_call
+
+        executed = []
+
+        async def search(**kwargs):
+            executed.append(kwargs)
+            return {"answer": "x"}
+
+        responses = [
+            ModelResponse(content="", tool_calls=[
+                tool_call(f"c{round}_{i}", "query_heritage", name_="皮影")
+                for i in range(2)], token_usage=1)
+            for round in range(5)
+        ]
+        responses.append(ModelResponse(content="收尾", done=True, token_usage=2))
+        model = FakeModel(responses)
+        graph, ctx, store = TestKernelIntegration()._make_loop(
+            model, [make_tool("query_heritage", search)])
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="查", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+        # 4 轮各 2 次 = 8 次执行；第 5 轮整批拒绝（零执行）
+        assert len(executed) == 8
+        assert final["content_parts"][-1] == "收尾"
+
+    def test_frequency_warn_crossing_fires_once_under_multi_call_jump(self):
+        from Agent.runtime.middlewares.loop_detection import batch_fingerprint
+
+        # 每轮 3 个同名调用、参数逐轮不同（指纹层不命中）：第 10 轮累计
+        # 30 跨越 freq_warn=30（恰发一次，跳变鲁棒）
+        window: list[str] = []
+        freq: dict[str, int] = {}
+        warnings = []
+        for round in range(12):
+            calls = [{"name": "query_heritage",
+                      "arguments": {"name": f"项{round}-{i}"}} for i in range(3)]
+            for _call in calls:
+                freq["query_heritage"] = freq.get("query_heritage", 0) + 1
+            window.append(batch_fingerprint(calls))
+            verdict = evaluate_loop(window=window, tool_freq=freq, calls=calls,
+                                    config=LoopDetectionConfig())
+            if verdict.warning:
+                warnings.append((round, verdict.warning))
+        assert len(warnings) == 1 and warnings[0][0] == 9  # 0 基第 10 轮
+        assert "30" in warnings[0][1]

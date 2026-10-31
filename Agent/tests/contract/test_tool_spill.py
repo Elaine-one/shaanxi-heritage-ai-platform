@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -84,9 +85,27 @@ class TestApplyToolSpill:
                      "blob": "Y" * 20000})
         outgoing = apply_tool_spill(_stub_rt(store), _stub_ctx(), [captured])
         preview = outgoing[0].content
-        assert isinstance(preview, str)
-        assert "rec-9f" in preview and "read_thread_research" in preview
+        assert isinstance(preview, dict)
+        # 组二审核 P2-8：record_id 保留在结构化字段，后续结算的
+        # research_record_id 链不断（省略注仍能引用回读凭据）
+        assert preview["record_id"] == "rec-9f"
+        assert "read_thread_research" in preview["preview"]
+        from Agent.runtime.loop.model_history import research_record_id
+        assert research_record_id({"content": preview}) == "rec-9f"
         assert not (store.root / "t1").exists()  # 不重复落盘
+
+    def test_read_tools_are_exempt(self, tmp_path):
+        """组二审核 P0-1：读取类工具豁免——读回通道本身不得被二次 spill。"""
+        store = _store(tmp_path)
+        from Agent.runtime.loop.agent_kernel.spill import SPILL_EXEMPT_TOOLS
+
+        assert {"read_spill", "read_thread_research", "load_skill",
+                "read_working_draft"} <= SPILL_EXEMPT_TOOLS
+        for name in ("read_spill", "load_skill"):
+            big = ToolResult(tool_call_id="c1", name=name, ok=True,
+                             content={"content": "X" * 20000})
+            assert apply_tool_spill(_stub_rt(store), _stub_ctx(), [big])[0] is big
+        assert not (store.root / "t1").exists()
 
     def test_disabled_threshold_or_missing_store_keeps_inline(self, tmp_path):
         big = ToolResult(tool_call_id="c1", name="t", ok=True,
@@ -191,7 +210,8 @@ class TestKernelSettlementMount:
         exchange = [entry for entry in final["model_history"]
                     if entry["kind"] == "tool_exchange"][0]
         preview = exchange["results"][0]["content"]
-        assert "rec-1" in preview and "read_thread_research" in preview
+        assert preview["record_id"] == "rec-1"
+        assert "read_thread_research" in preview["preview"]
         assert not (store.root / "t1").exists()
 
     def test_threshold_disabled_keeps_full_content(self, tmp_path):
@@ -202,3 +222,173 @@ class TestKernelSettlementMount:
                     if entry["kind"] == "tool_exchange"][0]
         assert exchange["results"][0]["content"] == {"blob": "X" * 20000}
         assert not (store.root / "t1").exists()
+
+
+class TestReadBackChain:
+    """组二审核 P0-1 端到端：spill → read_spill 读回 → 全文进模型视图、
+    文件数不增长（读回结果不再被二次 spill）。"""
+
+    def test_spill_then_read_back_returns_full_content_once(self, tmp_path):
+        store = _store(tmp_path)
+
+        async def probe(**kwargs):
+            return {"blob": "X" * 20000}
+
+        async def read_spill_tool(locator, **kwargs):
+            return await build_read_spill_tool(lambda: store).func(
+                locator, actor_user_id="u1", thread_id="t1", run_id="r1")
+
+        import re
+
+        class SpillAwareModel(FakeModel):
+            async def step(self, request):
+                exchange = [e for e in (request.model_history or ())
+                            if e.get("kind") == "tool_exchange"]
+                if not exchange:
+                    return ModelResponse(content="", tool_calls=[
+                        tool_call("c1", "probe")], token_usage=2)
+                if not any(r["name"] == "read_spill"
+                           for e in exchange for r in e["results"]):
+                    # 从落账预览里取真实 locator（模型的真实视角）
+                    text = json.dumps(exchange[-1]["results"][0]["content"],
+                                      ensure_ascii=False)
+                    match = re.search(r'locator=.{0,2}([0-9a-f]{64})', text)
+                    return ModelResponse(content="", tool_calls=[
+                        tool_call("c2", "read_spill", locator=match.group(1))],
+                        token_usage=2)
+                return ModelResponse(content="已读回", done=True, token_usage=3)
+
+        projector = RuntimeEventProjector(InMemoryRuntimeEventStore())
+        limits = for_testing()
+        rt = LoopRuntimeContext(
+            model=SpillAwareModel([]),
+            executor=ToolExecutor(
+                [make_tool("probe", probe), make_tool("read_spill", read_spill_tool)],
+                default_timeout_seconds=10),
+            projector=projector, limits=limits,
+            is_cancelled=lambda: False, spill_store=store)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="查", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}},
+            context=ctx, durability="sync"))
+        # 读回结果在模型视图里保留全文（read_spill 豁免，不再二次 spill）
+        exchange = [e for e in final["model_history"]
+                    if e["kind"] == "tool_exchange"]
+        read_back = [r for e in exchange for r in e["results"]
+                     if r["name"] == "read_spill"][0]
+        assert "X" * 20000 in json.dumps(read_back["content"], ensure_ascii=False)
+        # 落盘文件恰一个（读回不新增）
+        files = list((store.root / "t1" / "r1").glob("*.txt"))
+        assert len(files) == 1
+
+
+class TestStoreFactory:
+    """组二审核 P1-7：threshold=0 = 关闭 → 组合根不构造 store。"""
+
+    def test_zero_threshold_builds_none(self):
+        from Agent.core.contracts import for_testing as _ft
+        from Agent.runtime.spill_store import build_spill_store
+
+        limits = _ft().model_copy(update={"tool_spill_threshold_chars": 0})
+        assert build_spill_store("data/runtime/spill", limits) is None
+        limits_on = _ft()
+        store = build_spill_store("data/runtime/spill", limits_on)
+        assert store is not None and store._threshold == 12000
+
+
+class TestLoadSkillRescue:
+    """组二审核 P1-8：大技能正文经内核后仍被 _skills 资产区救援。"""
+
+    def test_large_skill_body_reaches_assets_not_spill(self, tmp_path):
+        store = _store(tmp_path)
+        body = "技能正文" * 1500  # 6k 字符（skill_tokens=8000 预算内）
+
+        async def load_skill_tool(**kwargs):
+            return {"body": body, "tools": ["weather"]}
+
+        from Agent.runtime import ToolCallRequest as _TCR
+
+        model = FakeModel([
+            ModelResponse(content="", tool_calls=[
+                _TCR(tool_call_id="c1", name="load_skill",
+                     arguments={"name": "export-preview"})], token_usage=2),
+            ModelResponse(content="完成", done=True, token_usage=3),
+        ])
+        projector = RuntimeEventProjector(InMemoryRuntimeEventStore())
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor(
+                [make_tool("load_skill", load_skill_tool)],
+                default_timeout_seconds=10),
+            projector=projector, limits=for_testing(),
+            is_cancelled=lambda: False, spill_store=store)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="做攻略", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}},
+            context=ctx, durability="sync"))
+        assert not (store.root / "t1").exists()  # 技能正文不落盘
+        # 经 RunContextManager 投影：资产区一份、历史零份重复
+        from Agent.runtime.model import ModelRequest
+        from Agent.core.contracts import ContextOutput
+        from Agent.runtime.run_context import RunContextManager
+
+        request = ModelRequest(thread_id="t1", run_id="r1", actor_user_id="u1",
+            context=ContextOutput(thread_id="t1", sections=[], total_tokens=0),
+            model_history=tuple(final["model_history"]),
+            raw_history_length=len(final["model_history"]),
+            context_checkpoint={}, allowed_tools=(),
+            auxiliary_usage=None, budget=None)
+        projection = RunContextManager(FakeModel([])).project(request)
+        assert body in projection.context.ordered_text
+        assert body not in str(projection.model_history)
+
+    def test_oversized_skill_body_stays_readable_in_history(self, tmp_path):
+        """组二审核 P1-8 收尾：预算外技能正文不落盘、不谎报 manifest、
+        保留在历史可读（无条件 stub 会让它在两处同时消失）。"""
+        store = _store(tmp_path)
+        body = "技能正文" * 4000  # 16k 字符（超出 skill_tokens=8000）
+
+        async def load_skill_tool(**kwargs):
+            return {"body": body, "tools": ["weather"]}
+
+        from Agent.runtime import ToolCallRequest as _TCR
+
+        model = FakeModel([
+            ModelResponse(content="", tool_calls=[
+                _TCR(tool_call_id="c1", name="load_skill",
+                     arguments={"name": "export-preview"})], token_usage=2),
+            ModelResponse(content="完成", done=True, token_usage=3),
+        ])
+        projector = RuntimeEventProjector(InMemoryRuntimeEventStore())
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor(
+                [make_tool("load_skill", load_skill_tool)],
+                default_timeout_seconds=10),
+            projector=projector, limits=for_testing(),
+            is_cancelled=lambda: False, spill_store=store)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="做攻略", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}},
+            context=ctx, durability="sync"))
+        assert not (store.root / "t1").exists()
+        assert body in str(final["model_history"])  # 历史可读
+        from Agent.runtime.model import ModelRequest
+        from Agent.core.contracts import ContextOutput
+        from Agent.runtime.run_context import RunContextManager
+
+        request = ModelRequest(thread_id="t1", run_id="r1", actor_user_id="u1",
+            context=ContextOutput(thread_id="t1", sections=[], total_tokens=0),
+            model_history=tuple(final["model_history"]),
+            raw_history_length=len(final["model_history"]),
+            context_checkpoint={}, allowed_tools=(),
+            auxiliary_usage=None, budget=None)
+        projection = RunContextManager(FakeModel([])).project(request)
+        assert "asset_in_context_manifest" not in str(projection.model_history)

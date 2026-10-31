@@ -68,7 +68,7 @@ from Agent.runtime import default_context_assembler, default_transcript_resolver
 from Agent.runtime.conversation_context import ConversationContextModel
 from Agent.runtime.checkpoint import resolve_checkpoint_db
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.spill_store import DEFAULT_SPILL_ROOT, SpillStore
+from Agent.runtime.spill_store import DEFAULT_SPILL_ROOT, build_spill_store
 from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.harness import HeritageHarness
 from Agent.runtime.model import RuntimeModel
@@ -459,12 +459,9 @@ def build_canonical_persistent_composition(
         async_closeables = (*async_closeables, tool_journal.aclose)
         # T2-2：工具输出落盘外置 owner——内核结算替换模型可见正文、
         # read_spill 读回、Thread 删除/Run 退休清理共用同一实例。阈值取自
-        # 运行时限制（0=关闭，结算层短路；store 在场无害）。
-        spill_store = SpillStore(
-            DEFAULT_SPILL_ROOT,
-            threshold_chars=deps_bundle.limits.tool_spill_threshold_chars,
-            fallback_chars=deps_bundle.limits.tool_spill_fallback_chars,
-        )
+        # 运行时限制；0=关闭（组二审核 P1-7：经工厂返回 None，不再把 0
+        # 喂给拒绝 0 阈值的 SpillStore 构造）。
+        spill_store = build_spill_store(DEFAULT_SPILL_ROOT, deps_bundle.limits)
         harness = PersistentHeritageHarness(
             deps=deps_bundle,
             run_store=persistence.run_store,

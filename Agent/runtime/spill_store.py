@@ -34,6 +34,7 @@ __all__ = [
     "PREVIEW_HEAD_CHARS",
     "PREVIEW_TAIL_CHARS",
     "DEFAULT_SPILL_ROOT",
+    "build_spill_store",
     "is_valid_locator",
 ]
 
@@ -99,10 +100,7 @@ class SpillStore:
             return SpillResult(kind="inline", content=content, original_chars=original)
         locator = _locator_for(content)
         try:
-            target = self._run_dir(thread_id, run_id) / f"{locator}.txt"
-            if not target.exists():  # 同名即同内容（hash 定位）——幂等跳过
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
+            self._write_atomic(thread_id, run_id, locator, content)
         except OSError:
             # 落盘失败降级硬截断（不抛——工具结果主链路不能因 spill 死）
             truncated = content[: self._fallback]
@@ -110,11 +108,13 @@ class SpillStore:
                                original_chars=original)
         # 预览窗口钳制：内容介于 threshold 与 head+tail 之间时，head 已覆盖
         # 全文，不得重复拼接尾部（会得到双份内容）。locator 必须嵌入预览
-        # 正文——模型只有从这里拿到 hex 才能调 read_spill 读回。
+        # 正文——模型只有从这里拿到 hex 才能调 read_spill 读回。omitted
+        # 钳非负（组二审核 P2-5：0<threshold<3000 且长度落在窗口之间时
+        # 不得出现"中间 -N 字符"）。
         head = content[:PREVIEW_HEAD_CHARS]
         pointer = f'read_spill(locator="{locator}")'
         if original > PREVIEW_HEAD_CHARS:
-            omitted = original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS
+            omitted = max(0, original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS)
             middle = (f"\n\n[... 中间 {omitted} 字符已落盘，"
                       f"用 {pointer} 读取完整内容 ...]\n\n")
             tail = content[-PREVIEW_TAIL_CHARS:]
@@ -124,36 +124,62 @@ class SpillStore:
         return SpillResult(kind="spilled", content=preview, locator=locator,
                            original_chars=original)
 
+    def _write_atomic(self, thread_id: str, run_id: str, locator: str,
+                      content: str) -> None:
+        """原子落盘（组二审核 P2-6：临时文件 + os.replace——进程中途被杀
+        不会留下半截文件被 exists 幂等跳过当作完整内容）。"""
+        import os
+
+        target = self._run_dir(thread_id, run_id) / f"{locator}.txt"
+        if target.exists():  # 同名即同内容（hash 定位）——幂等跳过
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f".{locator}.tmp")
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, target)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+
     # ── 读回 ─────────────────────────────────────────────────────────────
 
     def read(self, *, thread_id: str, run_id: str, locator: str) -> str | None:
-        """按 locator 读回完整内容；形态非法/不存在返回 None（fail-closed）。"""
+        """按 locator 读回完整内容；形态非法/不存在/内容与 locator 不符
+        （截断残留防御）返回 None（fail-closed）。"""
         if not _is_valid_locator(locator):
             return None
         target = self._run_dir(thread_id, run_id) / f"{locator}.txt"
         try:
-            return target.read_text(encoding="utf-8")
+            content = target.read_text(encoding="utf-8")
         except OSError:
             return None
+        # hash 自洽校验（组二审核 P2-6）：不完整/被篡改的内容不返回。
+        if _locator_for(content) != locator:
+            return None
+        return content
 
     # ── 清理（owner 清单扩展点） ─────────────────────────────────────────
 
     def delete_thread(self, thread_id: str) -> dict[str, Any]:
-        """Thread 删除：按目录整体删除 + 计数证明（删除前后文件数一致）。"""
-        target = self._thread_dir(thread_id)
-        if not target.exists():
-            return {"deleted": False, "files": 0}
-        files = sum(1 for _ in target.rglob("*.txt"))
-        shutil.rmtree(target, ignore_errors=True)
-        return {"deleted": True, "files": files}
+        """Thread 删除：按目录整体删除 + 计数证明。
+
+        fail-closed（组二审核 P1-2）：删除后复核目录不存在——部分失败
+        （句柄占用等）必须抛错让删除协调器阻塞完成，不得"报成功文件仍在"。
+        """
+        return self._delete_dir(self._thread_dir(thread_id))
 
     def delete_run(self, thread_id: str, run_id: str) -> dict[str, Any]:
         """退休：按 run_id 前缀删除（thread 目录内的 run 子目录）。"""
-        target = self._run_dir(thread_id, run_id)
+        return self._delete_dir(self._run_dir(thread_id, run_id))
+
+    def _delete_dir(self, target: Path) -> dict[str, Any]:
         if not target.exists():
             return {"deleted": False, "files": 0}
         files = sum(1 for _ in target.rglob("*.txt"))
-        shutil.rmtree(target, ignore_errors=True)
+        shutil.rmtree(target)
+        if target.exists():
+            raise OSError(f"spill 目录删除未完成: {target}")
         return {"deleted": True, "files": files}
 
     # ── 目录 ─────────────────────────────────────────────────────────────
@@ -169,3 +195,18 @@ def _safe_segment(segment: str) -> str:
     """目录段安全化：只允许字母数字与连字符/下划线（防路径穿越）。"""
     cleaned = "".join(ch for ch in segment if ch.isalnum() or ch in "-_")
     return cleaned or "_"
+
+
+def build_spill_store(root: str | Path, limits: Any) -> "SpillStore | None":
+    """组合根装配口（组二审核 P1-7）：threshold=0 = 关闭 → 返回 None。
+
+    :class:`SpillStore` 构造校验拒绝 0 阈值（fail-closed 语义保留给直接
+    构造者）；"0=关闭回内联"的开关在本工厂收口，内核侧 ``apply_tool_spill``
+    对 None/0 双重短路。
+    """
+    threshold = int(getattr(limits, "tool_spill_threshold_chars", 0) or 0)
+    if threshold <= 0:
+        return None
+    return SpillStore(root, threshold_chars=threshold,
+                      fallback_chars=int(
+                          getattr(limits, "tool_spill_fallback_chars", 30000)))

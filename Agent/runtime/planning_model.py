@@ -29,9 +29,13 @@ class PlanningStateModel:
             ) from None
         return projected
 
-    async def prepare_context(self, request):
+    async def prepare_context(self, request, *, force: bool = False):
+        # force 通道必须贯通（组二审核 P1-1）：T2-7 超窗恢复的
+        # ``prepare_context(force=True)`` 打在最外层 wrapper 上——不转发
+        # 会在生产装配下 TypeError，整条恢复路径不可达。
         prepare = getattr(self._inner, "prepare_context", None)
-        return await prepare(self._project(request)) if callable(prepare) else request
+        return (await prepare(self._project(request), force=force)
+                if callable(prepare) else request)
 
     async def step(self, request):
         return await self._inner.step(self._project(request))

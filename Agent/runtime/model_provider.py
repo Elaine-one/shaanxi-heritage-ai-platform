@@ -1034,6 +1034,9 @@ class OpenAICompatibleTransport:
                 retry_after_seconds=(
                     _retry_after_seconds(response)
                     if response.status_code in _RETRY_AFTER_STATUSES else None),
+                # 组二审核 P2-11：专用码随异常携带（只带码不带正文），
+                # 超窗恢复的 allow-list 命中依赖它可达。
+                provider_error_code=provider_code or None,
             ) from None
         try:
             data = response.json()
@@ -1060,6 +1063,8 @@ class OpenAICompatibleTransport:
                         retry_after_seconds=(
                             _retry_after_seconds(response)
                             if response.status_code in _RETRY_AFTER_STATUSES else None),
+                        # 组二审核 P2-11：专用码随异常携带（同 complete 路径）。
+                        provider_error_code=provider_code or None,
                     ) from None
                 async for frame in self._iter_sse_frames(response):
                     yield frame

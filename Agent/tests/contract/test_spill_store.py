@@ -117,3 +117,35 @@ class TestConfigValidation:
         # 预览 = 头部窗口 + 嵌入 locator 的读回指引（远短于原文量级）
         assert result.locator in result.content
         assert len(result.content) < 150 + 2 * 64 + 40
+
+
+class TestFailClosedCleanup:
+    """组二审核 P1-2/P2-6：真实 owner 的失败必须显式抛出、读回内容
+    与 locator 自洽。"""
+
+    def test_partial_delete_failure_raises_not_reports_success(self, store, monkeypatch):
+        store.spill(thread_id="t-x", run_id="r1", content="Z" * 20000)
+        import shutil as _shutil
+
+        def broken_rmtree(path, *args, **kwargs):
+            return  # 模拟句柄占用等部分失败：不删除
+
+        monkeypatch.setattr(_shutil, "rmtree", broken_rmtree)
+        with pytest.raises(OSError):
+            store.delete_thread("t-x")
+        # 目录仍在（未删除），协调器据此阻塞完成
+
+    def test_read_rejects_content_not_matching_locator(self, store, tmp_path):
+        store.spill(thread_id="t-h", run_id="r1", content="A" * 20000)
+        target = store.root / "t-h" / "r1"
+        files = list(target.glob("*.txt"))
+        # 模拟半截写入残留：内容与文件名（locator）不符
+        files[0].write_text("truncated", encoding="utf-8")
+        assert store.read(thread_id="t-h", run_id="r1",
+                          locator=files[0].stem) is None
+
+    def test_atomic_write_leaves_no_temp_files(self, store):
+        store.spill(thread_id="t-a", run_id="r1", content="B" * 20000)
+        leftovers = [p.name for p in (store.root / "t-a" / "r1").iterdir()
+                     if p.name.startswith(".")]
+        assert leftovers == []

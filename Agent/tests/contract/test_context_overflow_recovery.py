@@ -163,3 +163,57 @@ class TestKernelOverflowRetry:
             assert len(attempts) == 2  # 恰好一次重试，无无限循环
 
         asyncio.run(scenario())
+
+
+class TestProductionWrapperChain:
+    """组二审核 P1-1：force 通道必须贯通生产 wrapper（PlanningStateModel
+    → ConversationContextModel），否则超窗恢复在生产装配下 TypeError。"""
+
+    def test_planning_state_model_forwards_force(self):
+        import asyncio as _asyncio
+
+        from Agent.runtime import ModelResponse
+        from Agent.runtime.planning_model import PlanningStateModel
+        from _runtime_fakes import FakeModel
+
+        seen = []
+
+        class ForceAwareModel(FakeModel):
+            async def prepare_context(self, request, *, force=False):
+                seen.append(force)
+                return None
+
+        inner = ForceAwareModel([])
+        wrapper = PlanningStateModel(inner, lambda *a, **k: None)
+        # 传 isolated 模式请求：_project 原样返回，转发行为可被精确观察
+        request = _isolated_request()
+        _asyncio.run(wrapper.prepare_context(request, force=True))
+        assert seen == [True]
+
+    def test_conversation_context_model_accepts_force_channel(self):
+        """内核调用的最外层 prepare_context(force=True) 逐层贯通：
+        PlanningStateModel（本文件上例）→ ConversationContextModel（T2-7
+        既有契约）→ RunContextManager。任何一层断链都会在生产装配下
+        TypeError（组二审核 P1-1）。"""
+        import inspect
+
+        from Agent.runtime.conversation_context import ConversationContextModel
+        from Agent.runtime.planning_model import PlanningStateModel
+
+        assert "force" in inspect.signature(
+            PlanningStateModel.prepare_context).parameters
+        assert "force" in inspect.signature(
+            ConversationContextModel.prepare_context).parameters
+        assert inspect.signature(
+            ConversationContextModel.prepare_context).parameters["force"].default is False
+
+
+
+
+def _isolated_request():
+    from Agent.core.contracts import ContextOutput
+    from Agent.runtime.model import ModelRequest
+
+    return ModelRequest(thread_id="t", run_id="r", actor_user_id="owner",
+        context=ContextOutput(thread_id="t", sections=[], total_tokens=0),
+        context_mode="isolated")

@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 __all__ = [
     "RUNTIME_LIMIT_ENV_KEYS",
+    "RUNTIME_LIMIT_STRING_ENV_KEYS",
     "RuntimeLimitsConfig",
     "RuntimeLimitsError",
     "load_runtime_limits",
@@ -54,6 +55,14 @@ RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_LOOP_DETECT_FREQ_HARD": "loop_detect_freq_hard",
     "AGENT_TOOL_SPILL_THRESHOLD_CHARS": "tool_spill_threshold_chars",
     "AGENT_TOOL_SPILL_FALLBACK_CHARS": "tool_spill_fallback_chars",
+}
+
+
+#: 字符串型调优键（T2-1 组二审核 P1-6）：**不经 float 解析**、原样透传给
+#: 字段（合法性由字段消费方的 fail-closed 解析器负责，如
+#: ``parse_overrides``）；与数值键分表是加载器的分派依据。
+RUNTIME_LIMIT_STRING_ENV_KEYS: Final[dict[str, str]] = {
+    "AGENT_LOOP_DETECT_OVERRIDES": "loop_detect_overrides",
 }
 
 
@@ -176,6 +185,12 @@ def load_runtime_limits(
             raise RuntimeLimitsError(
                 f"{env_key} 必须是数字字符串，收到: {raw!r}"
             ) from exc
+    # 字符串型调优键（组二审核 P1-6）：原样透传，不做数值解析。
+    for env_key, field_name in RUNTIME_LIMIT_STRING_ENV_KEYS.items():
+        raw = source.get(env_key)
+        if raw is None:
+            continue
+        kwargs[field_name] = raw
     try:
         config = RuntimeLimitsConfig(**kwargs)
     except ValidationError as exc:
@@ -203,6 +218,11 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
         raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
     if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
         raise ValueError("spill 硬截断上限不得小于落盘阈值")
+    # 循环检测基准阈值同理（组二审核 P2-16）：hard < warn 会让首次重复
+    # 直接硬停，越过覆盖条目的校验直接作用于基准值。
+    if (config.loop_detect_hard < config.loop_detect_warn
+            or config.loop_detect_freq_hard < config.loop_detect_freq_warn):
+        raise ValueError("循环检测 hard 阈值不得小于 warn 阈值")
 
 
 def for_testing() -> RuntimeLimitsConfig:

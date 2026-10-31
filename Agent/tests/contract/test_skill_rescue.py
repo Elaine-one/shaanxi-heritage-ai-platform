@@ -189,3 +189,96 @@ class TestSkillRescue:
 
     def test_skill_budget_default_stays_8000(self):
         assert RunContextPolicy().skill_tokens == 8000
+
+
+class TestAbandonedReservationAccounting:
+    """组二审核 P2-9：超窗重试场景下，被放弃尝试的预留随模型节点 Command
+    计入 total_tokens（不双计成功账目自身的预留）。"""
+
+    def test_overflow_retry_counts_abandoned_reservation(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.model_accounting import AttemptAccounting
+        from Agent.runtime.model_provider import (
+            ModelProviderFailureError,
+            ModelProviderFailureKind,
+        )
+        from _runtime_fakes import FakeModel, make_tool, tool_call
+
+        calls = {"n": 0}
+
+        class ReservingModel(FakeModel):
+            """模拟 provider 记账行为：每步 reserve；首次步超窗失败（预留
+            被放弃），重试步 settle 成功。"""
+
+            def measure_input(self, request):
+                return SimpleNamespace(input_tokens=100, window_tokens=8000,
+                                       output_tokens=16)
+
+            async def prepare_context(self, request, *, force=False):
+                return None  # force 压缩替身：无消耗
+
+            async def step(self, request):
+                calls["n"] += 1
+                accounting = AttemptAccounting(request.budget, 100)
+                accounting.reserve()
+                if calls["n"] == 1:
+                    raise ModelProviderFailureError(
+                        ModelProviderFailureKind.CONTEXT_OVERFLOW,
+                        provider_error_code="context_length_exceeded")
+                accounting.settle(SimpleNamespace(prompt_tokens=100,
+                    completion_tokens=3, total_tokens=103))
+                return ModelResponse(content="完成", done=True, token_usage=3)
+
+        async def probe(**kwargs):
+            return {"answer": "x"}
+
+        model = ReservingModel([
+            ModelResponse(content="", tool_calls=[
+                tool_call("c1", "probe")], token_usage=3),
+            ModelResponse(content="完成", done=True, token_usage=3),
+        ])
+        projector = RuntimeEventProjector(InMemoryRuntimeEventStore())
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor(
+                [make_tool("probe", probe)], default_timeout_seconds=10),
+            projector=projector, limits=for_testing(),
+            is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r-acc", thread_id="t-acc")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="查", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r-acc"}},
+            context=ctx, durability="sync"))
+        # 首步 reserve(input 100 + max_output 8192)=8292 被放弃（无终态
+        # 回执）→ 随 Command 计入；重试步 reserve + settle 103（终态回执 →
+        # 移出放弃格，不双计），响应 token_usage=3 经 heritage_token_usage
+        # 入总量。total = 3 + 8292 ——被放弃预留恰好补差一次、不双计。
+        assert final["total_tokens"] == 3 + 100 + 8192
+
+
+class TestReceiptRehydrationShape:
+    """组二审核 P2-14：事件载荷形态可直接喂回收据（resume 后首个模型步
+    的再水化路径）。"""
+
+    def test_model_usage_event_payload_round_trips(self):
+        payload = {"phase": "settled", "call_id": "abc",
+                   "actual_tokens": 90000, "prompt_tokens": 89000,
+                   "completion_tokens": 1000, "model_step": 3}
+        receipts = ModelUsageReceipts()
+        receipts.record(payload)
+        assert receipts.last_settled_prompt_tokens == 89000
+        # 辅助回执（purpose 前缀相位）不入主口径
+        receipts.record({"phase": "run_compaction:settled", "call_id": "aux",
+                         "actual_tokens": 50000, "prompt_tokens": 49000,
+                         "completion_tokens": 1000})
+        assert receipts.last_settled_prompt_tokens == 89000
