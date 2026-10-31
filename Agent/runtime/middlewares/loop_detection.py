@@ -37,6 +37,7 @@ __all__ = [
     "extract_fingerprint",
     "batch_fingerprint",
     "evaluate_loop",
+    "drop_invalid_overrides",
     "parse_overrides",
     "self_known",
     "LOOP_WARN_NOTE",

@@ -107,6 +107,24 @@ class TestApplyToolSpill:
             assert apply_tool_spill(_stub_rt(store), _stub_ctx(), [big])[0] is big
         assert not (store.root / "t1").exists()
 
+    def test_capture_preview_mid_window_no_tail_duplication(self, tmp_path):
+        """组二第三轮 P2-3：capture 预览中窗（原文 ≤ head+tail）给全文 +
+        指引，不切尾窗（与 SpillStore 预览口径同型）。"""
+        from Agent.runtime.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
+
+        store = _store(tmp_path)
+        body = "R" * (PREVIEW_HEAD_CHARS + 500)  # 2500 字符（中窗）
+        captured = ToolResult(
+            tool_call_id="c1", name="query_heritage", ok=True,
+            content={"research_record_status": {"status": "persisted",
+                                                "record_id": "rec-mw"},
+                     "blob": body})
+        preview = apply_tool_spill(_stub_rt(store, threshold=2000),
+                                   _stub_ctx(), [captured])[0].content
+        assert isinstance(preview, dict)
+        assert preview["preview"].count(body) == 1  # 全文恰一次
+        assert "中间 0 字符" not in preview["preview"]
+
     def test_disabled_threshold_or_missing_store_keeps_inline(self, tmp_path):
         big = ToolResult(tool_call_id="c1", name="t", ok=True,
                          content={"blob": "X" * 20000})

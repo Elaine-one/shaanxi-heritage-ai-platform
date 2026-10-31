@@ -4,8 +4,9 @@ dsh ``packages/spill``，按方案 §5.2 T2-2 重写）。
 
 单条工具结果超过阈值（``AGENT_TOOL_SPILL_THRESHOLD_CHARS``，默认 12000
 字符）时：完整内容落盘（locator = SHA-256 完整 hex，杜绝碰撞），模型只见
-"头 2000 + 尾 1000 预览 + locator + 读回指引"；落盘失败降级为硬截断
-（``AGENT_TOOL_SPILL_FALLBACK_CHARS``，默认 30000）。
+预览 + locator + 读回指引——原文 > 头(2000)+尾(1000) 窗口时切头尾窗（中段
+落盘），中窗（threshold < 原文 ≤ 3000）给全文 + 指引；落盘失败降级为硬截
+断（``AGENT_TOOL_SPILL_FALLBACK_CHARS``，默认 30000）。
 
 **与 research_records 的顺序规则**（方案裁定）：已注册 capture 的只读工具，
 其大结果**不重复落盘**——spill 预览引用 capture 侧已有的 ``record_id``

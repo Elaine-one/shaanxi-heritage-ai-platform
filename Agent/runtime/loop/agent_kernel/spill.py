@@ -51,17 +51,20 @@ def _rendered(result: ToolResult) -> str:
 
 
 def _record_preview(rendered: str, record_id: str) -> str:
-    """capture 只读工具的预览：引用 research_records 已有的 record_id。"""
+    """capture 只读工具的预览：引用 research_records 已有的 record_id。
+
+    窗口语义与 ``SpillStore.spill`` 同型（组二第三轮 P2-3）：原文 >
+    head+tail 才切头尾窗；中窗给全文 + 指引（切尾窗会重复尾段）。"""
     original = len(rendered)
-    head = rendered[:PREVIEW_HEAD_CHARS]
     pointer = (f'用 read_thread_research(record_ids=["{record_id}"], '
                'view="text") 读取完整内容')
-    if original > PREVIEW_HEAD_CHARS:
-        omitted = max(0, original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS)
+    if original > PREVIEW_HEAD_CHARS + PREVIEW_TAIL_CHARS:
+        head = rendered[:PREVIEW_HEAD_CHARS]
+        omitted = original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS
         tail = rendered[-PREVIEW_TAIL_CHARS:]
         return (f"{head}\n\n[... 中间 {omitted} 字符已存入研究记录 "
                 f"{record_id}，{pointer} ...]\n\n{tail}")
-    return f"{head}\n\n[... 完整内容已存入研究记录 {record_id}，{pointer} ...]"
+    return f"{rendered}\n\n[... 完整内容已存入研究记录 {record_id}，{pointer} ...]"
 
 
 def apply_tool_spill(rt, ctx, results: list[ToolResult]) -> list[ToolResult]:
