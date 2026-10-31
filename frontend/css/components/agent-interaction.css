@@ -32,3 +32,12 @@
 .is-project-selection .agent-question-option span { display: block; color: #887a69; font-size: 12px; line-height: 1.5; }
 .is-project-selection .agent-question-option[aria-pressed="true"] { box-shadow: inset 3px 0 #bc2e2e; }
 .interaction-card-box:empty { display: none; }
+
+/* T3 多问题批量卡：N 题纵排、每题独立选项/自由输入、统一提交。 */
+.agent-question-batch { display: flex; flex-direction: column; gap: 14px; margin: 4px 0 12px; }
+.agent-batch-item { border: 1px solid #efe7dd; border-radius: 10px; padding: 10px 12px 12px; margin: 0; }
+.agent-batch-item legend { padding: 0 4px; font-size: 13px; font-weight: 500; color: #544b3c; }
+.agent-batch-item .agent-question-choices { margin-bottom: 8px; }
+.agent-batch-input { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #e6ded5; border-radius: 8px; background: #fff; color: #4b4335; font: inherit; font-size: 13px; }
+.agent-batch-input:focus-visible { outline: 2px solid #bc2e2e; outline-offset: 2px; }
+.agent-batch-input:disabled { opacity: .6; }

@@ -527,7 +527,7 @@ class ControlledLoop:
             self._validate_tool_site(snapshot, scope, allow_stages=restore_execution and
                                      getattr(self._tool_journal, "stage_receipts", None) is not None)
             graph_input: Any = None
-        elif resume_answer is None:
+        elif resume_answer is None and resume_answers is None:
             graph_input = initial_agent_state(
                 user_input=user_input,
                 deadline_seconds=self._limits.wall_clock_deadline_seconds,

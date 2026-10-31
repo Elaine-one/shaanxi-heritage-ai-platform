@@ -528,10 +528,13 @@
                 box.append(cardBox);
                 state.pendingQuestion = window.AgentInteraction.mount({
                     container: cardBox, payload,
-                    onSubmit: async (answer) => {
+                    onSubmit: async (answer, meta) => {
+                        // T3：批量形态发 answers[]，单题仍发 answer（互斥）。
+                        const body = meta && Array.isArray(meta.answers)
+                            ? { answers: meta.answers } : { answer };
                         await request('/runs/' + encodeURIComponent(runId)
                             + '/interactions/' + encodeURIComponent(payload.interaction_id)
-                            + '/resume', { method: 'POST', body: JSON.stringify({ answer }) });
+                            + '/resume', { method: 'POST', body: JSON.stringify(body) });
                     },
                     onStale: () => {
                         // 过期交互（重复点击/刷新竞态）：移除旧卡并提示同步。

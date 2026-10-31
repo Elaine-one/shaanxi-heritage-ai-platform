@@ -3,7 +3,202 @@
 
     // 两个聊天入口共用的 Agent 提问视图。自由文本由主输入框提交；
     // 此处只呈现模型提供的选项，答案始终恢复同一个 pending Run。
-    function mount({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel, onStale }) {
+    function mount(options) {
+        // T3 多问题批量卡：questions[] 非空即批量形态（单题仍走经典卡，
+        // 旧行为零变化）。批量卡逐题校验、统一提交、整批重试。
+        const questions = Array.isArray(options.payload?.questions)
+            ? options.payload.questions : [];
+        if (questions.length) return mountBatch(options, questions);
+        return mountSingle(options);
+    }
+
+    // ── 批量卡（T3） ───────────────────────────────────────────────────
+    function mountBatch({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel, onStale }, questions) {
+        const card = document.createElement('section');
+        card.className = 'agent-question is-batch';
+        card.setAttribute('aria-label', '助手的提问');
+        const prompt = document.createElement('p');
+        prompt.className = 'agent-question-prompt';
+        prompt.textContent = '还有 ' + questions.length + ' 件事想和你确认';
+        const list = document.createElement('div');
+        list.className = 'agent-question-batch';
+        const hint = document.createElement('p');
+        hint.className = 'agent-question-hint';
+        hint.textContent = '每题都需要回答；也可以直接在下方输入框逐条回复。';
+        const errorNote = document.createElement('p');
+        errorNote.className = 'agent-question-error';
+        errorNote.setAttribute('role', 'alert');
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.className = 'agent-question-confirm';
+        confirm.hidden = true;
+        let busy = false;
+        let answered = false;
+        let disposed = false;
+        const answers = new Map();
+        const controls = [];
+        let row = null;
+
+        function syncConfirm() {
+            let filled = 0;
+            questions.forEach(function (q) {
+                const text = (answers.get(q.id) || '').trim();
+                if (text) filled += 1;
+            });
+            confirm.hidden = filled === 0;
+            confirm.textContent = filled === questions.length
+                ? '提交全部' : '提交全部（' + filled + '/' + questions.length + '）';
+        }
+
+        function setBusy(value) {
+            busy = value;
+            controls.forEach(function (control) { control.disabled = value; });
+            confirm.disabled = value;
+            if (value) confirm.textContent = '正在提交…';
+            else syncConfirm();
+            if (onBusy) onBusy(value);
+        }
+
+        async function submit() {
+            if (busy || answered || disposed) return false;
+            const payloadAnswers = [];
+            const missing = [];
+            questions.forEach(function (question) {
+                const text = (answers.get(question.id) || '').trim();
+                if (!text) { missing.push(question.prompt); return; }
+                payloadAnswers.push({ id: question.id, answer: text });
+            });
+            if (missing.length) {
+                // 逐题校验：缺答不提交（禁止默认作答），提示具体缺哪题。
+                errorNote.textContent = '还有 ' + missing.length + ' 题未回答：' + missing[0];
+                return false;
+            }
+            setBusy(true);
+            errorNote.textContent = '';
+            try {
+                // 批量形态：onSubmit 第二参数携带配对答案；调用方按
+                // answers[] 发送（失败整批可重试，不清空已填内容）。
+                await onSubmit(null, { answers: payloadAnswers });
+                if (disposed) return false;
+                answered = true;
+                if (row) row.remove();
+                try {
+                    if (onAnswered) {
+                        onAnswered(payloadAnswers.map(function (item) {
+                            return item.answer;
+                        }).join('、'));
+                    }
+                } catch (error) { if (onError) onError(error); }
+                return true;
+            } catch (error) {
+                if (error && error.code === 'INTERACTION_NOT_FOUND' && !disposed) {
+                    disposed = true;
+                    if (row) row.remove();
+                    if (onStale) onStale();
+                    return false;
+                }
+                if (!disposed) {
+                    errorNote.textContent = (error && error.message)
+                        || '提交未成功，请整批重试';
+                    setBusy(false);
+                    if (onError) onError(error);
+                }
+                return false;
+            }
+        }
+
+        questions.forEach(function (question, index) {
+            const item = document.createElement('fieldset');
+            item.className = 'agent-batch-item';
+            item.dataset.questionId = String(question.id || ('q' + (index + 1)));
+            const legend = document.createElement('legend');
+            legend.textContent = (index + 1) + '. ' + (question.prompt || '');
+            item.append(legend);
+            const optionList = Array.isArray(question.options)
+                ? question.options.filter(function (value) {
+                    return typeof value === 'string' && value;
+                }) : [];
+            const multi = question.multi_select === true;
+            const picked = new Set();
+            if (optionList.length) {
+                const choices = document.createElement('div');
+                choices.className = 'agent-question-choices';
+                const buttons = [];
+                optionList.forEach(function (option) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'agent-question-option';
+                    button.textContent = option;
+                    if (multi) button.setAttribute('aria-pressed', 'false');
+                    button.addEventListener('click', function () {
+                        if (busy || answered || disposed) return;
+                        if (!multi) {
+                            picked.clear();
+                            picked.add(option);
+                            answers.set(question.id, option);
+                            buttons.forEach(function (item2) {
+                                item2.setAttribute('aria-pressed',
+                                    String(item2 === button));
+                            });
+                        } else {
+                            if (picked.has(option)) picked.delete(option);
+                            else picked.add(option);
+                            answers.set(question.id, Array.from(picked).join('、'));
+                            buttons.forEach(function (item2, at) {
+                                item2.setAttribute('aria-pressed',
+                                    String(picked.has(optionList[at])));
+                            });
+                        }
+                        syncConfirm();
+                    });
+                    buttons.push(button);
+                    controls.push(button);
+                    choices.append(button);
+                });
+                item.append(choices);
+            }
+            if (question.allow_free_text !== false) {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'agent-batch-input';
+                input.placeholder = '也可以直接输入这一题的答案';
+                input.addEventListener('input', function () {
+                    // 自由文本优先于选项（用户明确输入即以其为准）。
+                    answers.set(question.id, input.value);
+                    syncConfirm();
+                });
+                controls.push(input);
+                item.append(input);
+            }
+            list.append(item);
+        });
+
+        confirm.addEventListener('click', function () { submit(); });
+        card.append(prompt, list, confirm, hint, errorNote);
+        if (onCancel) {
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.className = 'agent-question-cancel';
+            cancel.textContent = '结束这次对话';
+            cancel.addEventListener('click', function () { if (!busy) onCancel(); });
+            card.append(cancel);
+            controls.push(cancel);
+        }
+        row = document.createElement('div');
+        row.className = 'agent-question-row';
+        const avatar = document.createElement('span');
+        avatar.className = 'agent-question-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.innerHTML = '<i class="fa-solid fa-landmark"></i>';
+        row.append(avatar, card);
+        container.replaceChildren(row);
+        return {
+            submit: submit,
+            destroy: function () { disposed = true; if (row) row.remove(); }
+        };
+    }
+
+    function mountSingle({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel, onStale }) {
         const card = document.createElement('section');
         card.className = 'agent-question';
         card.setAttribute('aria-label', '助手的提问');

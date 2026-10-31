@@ -1133,11 +1133,15 @@
         // ── B07-C22 二期：模型 ask_user 交互卡 ─────────────────────────
         // 提交答案：POST resume。成功前卡片保持待答（按钮禁用防双发），
         // 失败恢复可重试；成功后 onSubmitted 由调用方重建流式占位。
-        async function submitInteractionAnswer(runId, payload, answer) {
+        async function submitInteractionAnswer(runId, payload, answer, meta) {
+            // T3：批量形态（meta.answers）发 answers[]，单题仍发 answer——
+            // 两种载荷在服务端互斥校验，不混用。
+            const body = meta && Array.isArray(meta.answers)
+                ? { answers: meta.answers } : { answer };
             await canonicalRequest(
                 `/runs/${encodeURIComponent(runId)}/interactions/`
                 + `${encodeURIComponent(payload.interaction_id)}/resume`,
-                { method: 'POST', body: JSON.stringify({ answer }) },
+                { method: 'POST', body: JSON.stringify(body) },
             );
         }
 
@@ -1161,7 +1165,8 @@
             state.pendingQuestionKey = key;
         state.pendingQuestion = window.AgentInteraction.mount({
             container: elements.interactionCardBox, payload,
-            onSubmit: (answer) => submitInteractionAnswer(runId, payload, answer),
+            onSubmit: (answer, meta) => submitInteractionAnswer(
+                runId, payload, answer, meta),
             onBusy: (busy) => {
                 elements.input.disabled = busy || payload.allow_free_text === false;
                 // 挂起等答仍属于同一个在途 Run：提交答案时才转「等待」，
