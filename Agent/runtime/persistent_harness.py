@@ -193,6 +193,7 @@ class PersistentHeritageHarness:
         research_store=None,
         thread_deletion_store=None,
         report_store=None,
+        spill_store=None,
         thread_deletion_deadline_seconds: float = 5.0,
     ) -> None:
         # fail-closed（B07-C4）：模型输入组装与能力筛选是 Run 必经契约，
@@ -215,6 +216,8 @@ class PersistentHeritageHarness:
         self._research_store = research_store
         self._thread_deletion_store = thread_deletion_store
         self._report_store = report_store
+        # T2-2：spill owner（内核结算 + read_spill + 删除/退休清理共用）。
+        self._spill_store = spill_store
         self._thread_deletion_deadline_seconds = thread_deletion_deadline_seconds
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
         # 默认 False=思考增量不产生任何事件）。
@@ -665,6 +668,7 @@ class PersistentHeritageHarness:
             task_policy=self._deps.task_policy,
             tool_journal=self._tool_journal,
             execution_archive=self._execution_archive,
+            spill_store=self._spill_store,
             defer_terminal=True,
         )
 
@@ -1524,7 +1528,8 @@ class PersistentHeritageHarness:
             archive=self._execution_archive, site=SqliteRetirementSite(self._tool_journal),
             ledger=self._retirement_ledger, checkpoint_state=state,
             checkpoint_absent=absent, report_lookup=self._report_lookup,
-            report_open_lookup=self._report_open_lookup)
+            report_open_lookup=self._report_open_lookup,
+            spill_store=self._spill_store)
 
     async def retire_run(self, run_id: str, actor_user_id: str):
         """Owner-scoped, idempotent retirement of one terminal Run's site.
@@ -1575,7 +1580,7 @@ class PersistentHeritageHarness:
             event_store=self._deps.require("event_store"),
             archive=self._execution_archive, retirement_store=self._retirement_ledger,
             report_store=self._report_store, journal=self._tool_journal,
-            checkpoint_matches=matches)
+            checkpoint_matches=matches, spill_store=self._spill_store)
         return ThreadDeletionCoordinator(
             owners, deadline_seconds=self._thread_deletion_deadline_seconds)
 

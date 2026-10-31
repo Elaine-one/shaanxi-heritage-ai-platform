@@ -68,6 +68,7 @@ from Agent.runtime import default_context_assembler, default_transcript_resolver
 from Agent.runtime.conversation_context import ConversationContextModel
 from Agent.runtime.checkpoint import resolve_checkpoint_db
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.spill_store import DEFAULT_SPILL_ROOT, SpillStore
 from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.harness import HeritageHarness
 from Agent.runtime.model import RuntimeModel
@@ -199,6 +200,8 @@ class CanonicalComposition:
     closeables: tuple[Callable[[], None], ...] = ()
     async_closeables: tuple[Callable[[], Awaitable[None]], ...] = ()
     working_itinerary_runner: Any = None
+    #: T2-2：spill owner（read_spill 工具经组合根惰性解析取用）。
+    spill_store: Any = None
 
     def close(self) -> None:
         """释放组合根拥有的资源，始终尝试关闭连接池。
@@ -454,6 +457,14 @@ def build_canonical_persistent_composition(
         tool_journal = (SqliteToolExecutionJournal(checkpoint_path) if checkpoint_path
                         else InMemoryToolExecutionJournal())
         async_closeables = (*async_closeables, tool_journal.aclose)
+        # T2-2：工具输出落盘外置 owner——内核结算替换模型可见正文、
+        # read_spill 读回、Thread 删除/Run 退休清理共用同一实例。阈值取自
+        # 运行时限制（0=关闭，结算层短路；store 在场无害）。
+        spill_store = SpillStore(
+            DEFAULT_SPILL_ROOT,
+            threshold_chars=deps_bundle.limits.tool_spill_threshold_chars,
+            fallback_chars=deps_bundle.limits.tool_spill_fallback_chars,
+        )
         harness = PersistentHeritageHarness(
             deps=deps_bundle,
             run_store=persistence.run_store,
@@ -486,6 +497,7 @@ def build_canonical_persistent_composition(
             research_store=getattr(persistence, "research_store", None),
             thread_deletion_store=persistence.thread_deletion_store,
             report_store=persistence.report_store,
+            spill_store=spill_store,
             generation_runner=None,  # C71: main Agent proposes activities directly
         )
     except Exception:
@@ -529,4 +541,5 @@ def build_canonical_persistent_composition(
         closeables=closeables,
         async_closeables=async_closeables,
         working_itinerary_runner=None,
+        spill_store=spill_store,
     )

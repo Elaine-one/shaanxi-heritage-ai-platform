@@ -33,11 +33,16 @@ __all__ = [
     "SpillResult",
     "PREVIEW_HEAD_CHARS",
     "PREVIEW_TAIL_CHARS",
+    "DEFAULT_SPILL_ROOT",
+    "is_valid_locator",
 ]
 
 #: 预览窗口（deer-flow 同型：头 + 尾，保结构两端）
 PREVIEW_HEAD_CHARS = 2000
 PREVIEW_TAIL_CHARS = 1000
+
+#: 默认落盘根（方案 §5.2 T2-2 的目录布局；相对服务启动目录 Agent/）。
+DEFAULT_SPILL_ROOT = "data/runtime/spill"
 
 _LOCATOR_LENGTH = 64  # SHA-256 hex
 
@@ -49,6 +54,11 @@ def _locator_for(content: str) -> str:
 def _is_valid_locator(locator: str) -> bool:
     return (len(locator) == _LOCATOR_LENGTH
             and all(ch in "0123456789abcdef" for ch in locator))
+
+
+def is_valid_locator(locator: str) -> bool:
+    """locator 形态校验（``read_spill`` 读回侧的 fail-closed 前置）。"""
+    return isinstance(locator, str) and _is_valid_locator(locator)
 
 
 @dataclass(frozen=True)
@@ -99,21 +109,18 @@ class SpillStore:
             return SpillResult(kind="truncated", content=truncated,
                                original_chars=original)
         # 预览窗口钳制：内容介于 threshold 与 head+tail 之间时，head 已覆盖
-        # 全文，不得重复拼接尾部（会得到双份内容）。
+        # 全文，不得重复拼接尾部（会得到双份内容）。locator 必须嵌入预览
+        # 正文——模型只有从这里拿到 hex 才能调 read_spill 读回。
         head = content[:PREVIEW_HEAD_CHARS]
+        pointer = f'read_spill(locator="{locator}")'
         if original > PREVIEW_HEAD_CHARS:
             omitted = original - PREVIEW_HEAD_CHARS - PREVIEW_TAIL_CHARS
-            middle = (
-                "\n\n[... 中间 {omitted} 字符已落盘，"
-                "用 read_spill(locator) 读取完整内容 ...]\n\n"
-            )
+            middle = (f"\n\n[... 中间 {omitted} 字符已落盘，"
+                      f"用 {pointer} 读取完整内容 ...]\n\n")
             tail = content[-PREVIEW_TAIL_CHARS:]
             preview = f"{head}{middle}{tail}"
         else:
-            preview = (
-                f"{head}\n\n[... 完整内容已落盘，"
-                "用 read_spill(locator) 读取 ...]\n"
-            )
+            preview = f"{head}\n\n[... 完整内容已落盘，用 {pointer} 读取 ...]\n"
         return SpillResult(kind="spilled", content=preview, locator=locator,
                            original_chars=original)
 

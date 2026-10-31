@@ -236,7 +236,7 @@ def _run(run_id="run-1", *, status=RunStatus.COMPLETED, thread="t-1"):
 
 
 def _owners(*, runs=None, journal=None, reports=None, archive=None,
-            checkpoint_matches=None):
+            checkpoint_matches=None, spill_store=None):
     owners = ThreadDeletionOwners(
         deletion_store=DeletionStore(),
         run_store=RunStore(runs if runs is not None else [_run()]),
@@ -251,6 +251,7 @@ def _owners(*, runs=None, journal=None, reports=None, archive=None,
         report_store=reports or ReportStore(),
         journal=journal or Journal(),
         checkpoint_matches=checkpoint_matches,
+        spill_store=spill_store,
     )
     owners.deletion_store.run_store = owners.run_store
     return owners
@@ -546,3 +547,42 @@ def test_completion_error_keeps_run_rows_and_reports_blocked():
     assert result.blocked_reason == "owner_cleanup_failed"
     assert result.steps["runs"]["failed"] is True
     assert owners.run_store.get("run-1") is not None
+
+
+class SpillOwner:
+    """T2-2：落盘外置 owner 替身（delete_thread + 计数证明 / 可注入失败）。"""
+
+    def __init__(self, files=2, error=None):
+        self.files = files
+        self.error = error
+        self.threads = []
+
+    def delete_thread(self, thread_id):
+        if self.error is not None:
+            raise self.error
+        self.threads.append(thread_id)
+        return {"deleted": True, "files": self.files}
+
+
+def test_completed_deletion_includes_spill_owner_proof():
+    spill = SpillOwner(files=2)
+    result = _delete(_owners(spill_store=spill))
+    assert result.phase == "completed"
+    assert spill.threads == ["t-1"]
+    assert result.steps["spill"] == {"deleted": True, "files": 2}
+
+
+def test_spill_cleanup_failure_blocks_completion_fail_closed():
+    spill = SpillOwner(error=OSError("disk"))
+    result = _delete(_owners(spill_store=spill))
+    assert result.phase == "blocked"
+    assert result.blocked_reason == "owner_cleanup_failed"
+    assert result.steps["spill"]["failed"] is True
+    assert result.steps["spill"]["reason"] == "owner_cleanup_failed"
+    assert result.steps["runs"]["rows"] == 0
+
+
+def test_absent_spill_owner_keeps_legacy_steps_unchanged():
+    result = _delete(_owners())
+    assert result.phase == "completed"
+    assert "spill" not in result.steps

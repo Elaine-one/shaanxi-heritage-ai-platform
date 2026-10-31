@@ -52,7 +52,7 @@ RETIREMENT_REASONS = frozenset({
     "completion_proof_missing", "completion_receipt_invalid", "completion_mismatch",
     "report_open", "site_busy", "retirement_conflict", "proof_stale",
     "ledger_invalid", "site_unproven", "partial_site", "marker_invalid",
-    "site_mismatch", "retirement_store_failed",
+    "site_mismatch", "retirement_store_failed", "spill_cleanup_failed",
 })
 _TERMINAL = frozenset({RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED})
 _MAX_REPORT_OPERATIONS = 8
@@ -299,7 +299,7 @@ def _report_open(report_open_lookup, records, run_id, actor):
 class RunRetirementCoordinator:
     def __init__(self, *, run_store, thread_repo, transcript_repo, event_store, archive,
                  site, ledger, checkpoint_state, checkpoint_absent,
-                 report_lookup=None, report_open_lookup=None):
+                 report_lookup=None, report_open_lookup=None, spill_store=None):
         self._run_store = run_store
         self._thread_repo = thread_repo
         self._transcript_repo = transcript_repo
@@ -311,6 +311,9 @@ class RunRetirementCoordinator:
         self._checkpoint_absent = checkpoint_absent
         self._report_lookup = report_lookup
         self._report_open_lookup = report_open_lookup
+        # T2-2：落盘外置 owner——退休语义与执行现场一致（全量工具结果
+        # 原本就随站点消失，spill 文件不越界保留）；幂等，失败阻塞完成。
+        self._spill_store = spill_store
 
     # ── public ──────────────────────────────────────────────────────────
     async def retire(self, *, run_id, actor_user_id):
@@ -457,6 +460,15 @@ class RunRetirementCoordinator:
         return await self._complete(run, record, state.marker.counts)
 
     async def _complete(self, run, record, counts):
+        if self._spill_store is not None:
+            # T2-2：按 run 前缀删除落盘内容（幂等；失败不静默——重试路径
+            # 经 _complete_deleted 再次进入本步，目录已删即 noop）。
+            try:
+                self._spill_store.delete_run(run.thread_id, run.run_id)
+            except Exception:
+                raise retirement_error(
+                    "spill_cleanup_failed", stage="completing",
+                    message="落盘内容清理失败，未记为退休完成；请重试") from None
         try:
             completed = self._ledger.complete(
                 run_id=run.run_id, retirement_id=record.retirement_id,

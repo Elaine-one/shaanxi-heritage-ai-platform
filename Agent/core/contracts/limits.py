@@ -52,6 +52,8 @@ RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_LOOP_DETECT_HARD": "loop_detect_hard",
     "AGENT_LOOP_DETECT_FREQ_WARN": "loop_detect_freq_warn",
     "AGENT_LOOP_DETECT_FREQ_HARD": "loop_detect_freq_hard",
+    "AGENT_TOOL_SPILL_THRESHOLD_CHARS": "tool_spill_threshold_chars",
+    "AGENT_TOOL_SPILL_FALLBACK_CHARS": "tool_spill_fallback_chars",
 }
 
 
@@ -120,6 +122,14 @@ class RuntimeLimitsConfig(BaseModel):
     loop_detect_freq_hard: int = Field(default=50, ge=1, description="同工具频率硬停阈值")
     loop_detect_overrides: str = Field(
         default="", description="按工具阈值覆盖（JSON；fail-closed 解析）")
+    # 工具输出落盘外置阈值（T2-2）。threshold=0 表示关闭 spill（模型始终
+    # 见全量，"关配置即回内联"）；fallback 只在落盘失败降级硬截断时生效。
+    tool_spill_threshold_chars: int = Field(
+        default=12000, ge=0,
+        description="单条工具结果落盘阈值（字符）；0=关闭落盘外置")
+    tool_spill_fallback_chars: int = Field(
+        default=30000, ge=1,
+        description="落盘失败时硬截断上限（字符）；须 ≥ threshold")
     event_retention_seconds: int = Field(
         gt=0,
         description=(
@@ -191,6 +201,8 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
     if (config.planning_token_budget is not None
             and config.planning_token_budget <= 0):
         raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
+    if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
+        raise ValueError("spill 硬截断上限不得小于落盘阈值")
 
 
 def for_testing() -> RuntimeLimitsConfig:

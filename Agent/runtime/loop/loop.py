@@ -113,11 +113,13 @@ class ControlledLoop:
         tool_journal=None,
         defer_terminal: bool = False,
         execution_archive=None,
+        spill_store=None,
     ) -> None:
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
         self._expose_thinking = expose_thinking
         self._task_policy = task_policy
         self._tool_journal = tool_journal
+        self._spill_store = spill_store
         if execution_archive is not None and getattr(tool_journal, "stage_receipts", None) is None:
             raise ValueError("An execution archive requires explicit stage receipts")
         self._execution_archive = execution_archive
@@ -169,6 +171,7 @@ class ControlledLoop:
             tool_journal=self._tool_journal,
             execution_archive=self._execution_archive,
             execution_attempt=uuid4().hex,
+            spill_store=self._spill_store,
         )
 
     def _kernel_context(

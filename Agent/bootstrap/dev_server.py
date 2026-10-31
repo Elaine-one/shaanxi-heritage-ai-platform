@@ -123,6 +123,7 @@ from Agent.tools.report_preparation import report_descriptor, build_report_tool,
 from Agent.tools.research_records import (
     build_research_reader, capture_research_tool, research_descriptor,
 )
+from Agent.tools.spill_read import build_read_spill_descriptor, build_read_spill_tool
 from Agent.infrastructure.travel.heritage_query_source import (
     MySqlHeritageQuerySource,
 )
@@ -544,6 +545,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
               *travel_read.descriptors, *mcp_read.descriptors,
               *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(), conversation_history_descriptor(), execution_history_descriptor(),
+              build_read_spill_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
@@ -578,6 +580,11 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     build_research_reader(lambda: composition_ref[0]),
                     build_conversation_history_reader(lambda: composition_ref[0]),
                     build_execution_history_reader(),
+                    # T2-2 读回工具：组合根惰性解析（composition_ref 装配后
+                    # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
+                    build_read_spill_tool(
+                        lambda: getattr(composition_ref[0], "spill_store", None)
+                        if composition_ref else None),
                     build_load_skill_tool(skill_loader),
                     build_search_tools_tool(tool_catalog),
                     build_read_working_draft_tool(
@@ -673,6 +680,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
               *travel_read.descriptors, *mcp_read.descriptors,
               *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(), conversation_history_descriptor(), execution_history_descriptor(),
+              build_read_spill_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
@@ -705,6 +713,11 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     build_research_reader(lambda: composition_ref[0]),
                     build_conversation_history_reader(lambda: composition_ref[0]),
                     build_execution_history_reader(),
+                    # T2-2 读回工具：组合根惰性解析（composition_ref 装配后
+                    # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
+                    build_read_spill_tool(
+                        lambda: getattr(composition_ref[0], "spill_store", None)
+                        if composition_ref else None),
                     build_load_skill_tool(skill_loader),
                     build_search_tools_tool(tool_catalog),
                     build_read_working_draft_tool(

@@ -7,6 +7,7 @@ import pytest
 from Agent.core.contracts import (ErrorCode, EventType, InMemoryRuntimeEventStore,
                                   RunStatus, RuntimeEvent)
 from Agent.runtime.completion import encode_completion, reconcile_completion
+from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.events import RuntimeEventProjector
 from Agent.runtime.execution_archive import InMemoryExecutionArchive
 from Agent.runtime.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
@@ -107,7 +108,8 @@ class Rig:
         except Exception:
             return False
 
-    def coordinator(self, *, archive=None, site=None, ledger=None):
+    def coordinator(self, *, archive=None, site=None, ledger=None,
+                    spill_store=None):
         async def state(thread_id):
             return dict(self.state) if self.state is not None else None
 
@@ -122,7 +124,8 @@ class Rig:
             checkpoint_absent=absent,
             report_lookup=(lambda run_id, actor: self.reports),
             report_open_lookup=((lambda run_id, actor: self.report_open)
-                                if self.report_open is not None else None))
+                                if self.report_open is not None else None),
+            spill_store=spill_store)
 
     async def retire(self, **kwargs):
         return await self.coordinator(**kwargs).retire(run_id=RUN, actor_user_id=ACTOR)
@@ -443,3 +446,45 @@ def test_proof_contains_no_body_or_private_continuation():
     assert "最终回答" not in text and "private-thought" not in text
     assert proof["archive_entries"] == len(HISTORY)
     assert proof["output_present"] is True
+
+
+class SpillRun:
+    """T2-2：落盘外置 owner 替身（delete_run 幂等 / 可注入失败）。"""
+
+    def __init__(self, error=None):
+        self.error = error
+        self.deleted = []
+
+    def delete_run(self, thread_id, run_id):
+        if self.error is not None:
+            raise self.error
+        self.deleted.append((thread_id, run_id))
+        return {"deleted": True, "files": 1}
+
+
+def test_retirement_deletes_run_spill_prefix_before_completion():
+    spill = SpillRun()
+    rig = Rig()
+    result = asyncio.run(rig.coordinator(spill_store=spill)
+                         .retire(run_id=RUN, actor_user_id=ACTOR))
+    assert result.counts == SiteCounts(3, 1, 2, 1)
+    assert spill.deleted == [(THREAD, RUN)]
+    assert rig.ledger.get(RUN).phase == "retired"
+
+
+def test_retirement_spill_failure_blocks_completion_and_retries_clean():
+    spill = SpillRun(error=OSError("disk"))
+    rig = Rig()
+    coordinator = rig.coordinator(spill_store=spill)
+    try:
+        asyncio.run(coordinator.retire(run_id=RUN, actor_user_id=ACTOR))
+        raise AssertionError("首次退休应因 spill 清理失败被阻塞")
+    except HarnessRuntimeError as error:
+        assert error.error.details["reason"] == "spill_cleanup_failed"
+    assert rig.ledger.get(RUN).phase != "retired"
+    # 幂等重试：目录清理恢复后按标记路径完成，不再重删站点。
+    spill.error = None
+    result = asyncio.run(rig.coordinator(spill_store=spill)
+                         .retire(run_id=RUN, actor_user_id=ACTOR))
+    assert result.counts == SiteCounts(3, 1, 2, 1)
+    assert rig.ledger.get(RUN).phase == "retired"

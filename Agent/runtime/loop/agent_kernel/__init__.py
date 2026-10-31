@@ -28,6 +28,7 @@ from ..agent_state import AgentLoopState
 from .adapter import ASK_USER_TOOL_NAME, RuntimeModelChatAdapter, response_to_ai_message, response_view_from_message
 from .ask import AskInterceptMiddleware
 from .context import KernelContext
+from .spill import apply_tool_spill
 from .steps import AgentStepsMiddleware
 from .tools import ToolDelegateMiddleware
 
@@ -39,6 +40,7 @@ __all__ = [
     "AskInterceptMiddleware",
     "ToolDelegateMiddleware",
     "ASK_USER_TOOL_NAME",
+    "apply_tool_spill",
     "response_to_ai_message",
     "response_view_from_message",
 ]

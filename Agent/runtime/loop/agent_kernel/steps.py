@@ -74,6 +74,7 @@ from ..graph_loop import (
     tool_exchange_entry,
 )
 from ..model_history import research_record_id, tool_call_signature
+from .spill import apply_tool_spill
 from Agent.runtime.model_provider import ModelProviderFailureKind
 from Agent.runtime.middlewares.loop_detection import (
     LOOP_HARD_NOTE,
@@ -385,10 +386,13 @@ class AgentStepsMiddleware(AgentMiddleware):
             working, decode_call=_tool_call_from_dict,
             decode_result=_tool_result_from_dict,
         )
+        # T2-2 落盘外置：模型可见历史里超阈值结果替换为预览（capture 只读
+        # 工具引用 record_id、其余落盘 + read_spill 读回）；pending_tool_
+        # results 与回执保持全量——此处替换只影响模型视图。
         history.append(tool_exchange_entry(
             content=str(working.get("pending_tool_content") or ""),
             calls=calls,
-            results=results,
+            results=apply_tool_spill(rt, ctx, results),
             continuation=working.get("pending_tool_continuation"),
         ))
         if reused_calls:

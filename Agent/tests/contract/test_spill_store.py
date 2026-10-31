@@ -42,7 +42,8 @@ class TestSpill:
         # 预览含头尾
         assert result.content.startswith("A" * 100)
         assert result.content.endswith("C" * 100)
-        assert "read_spill(locator)" in result.content
+        # locator 必须嵌入预览正文（模型只有从这里拿到 hex 才能读回）
+        assert f'read_spill(locator="{result.locator}")' in result.content
         # 完整内容落盘
         back = store.read(thread_id="t1", run_id="r1", locator=result.locator)
         assert back == body
@@ -113,4 +114,6 @@ class TestConfigValidation:
         store = SpillStore(tmp_path, threshold_chars=100, fallback_chars=500)
         result = store.spill(thread_id="t", run_id="r", content="x" * 150)
         assert result.kind == "spilled"
-        assert len(result.content) < 150 + 64  # 预览远短于原文
+        # 预览 = 头部窗口 + 嵌入 locator 的读回指引（远短于原文量级）
+        assert result.locator in result.content
+        assert len(result.content) < 150 + 2 * 64 + 40

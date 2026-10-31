@@ -213,6 +213,9 @@ class LoopRuntimeContext:
     tool_journal: Any | None = None
     execution_archive: Any | None = None
     execution_attempt: str = ""
+    # T2-2：工具输出落盘外置 owner（结算期替换模型可见正文 + read_spill
+    # 读回 + 删除/退休清理共用同一实例）。None=未装配（spill 关闭）。
+    spill_store: Any | None = None
 
 
 # ── 序列化边界（图状态 ↔ 运行时对象） ────────────────────────────────────

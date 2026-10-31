@@ -197,6 +197,9 @@ class ThreadDeletionOwners:
     report_store: object
     journal: object
     checkpoint_matches: object = None
+    # T2-2：工具输出落盘外置 owner（目录树整体删除 + 文件计数证明）。
+    # 文件系统 owner，不参与 MySQL 事务——与 recovery_store 同型的独立步。
+    spill_store: object = None
 
 
 def _bounded(value):
@@ -859,6 +862,20 @@ class ThreadDeletionCoordinator:
         except Exception:
             failed = True
             steps["recovery"] = _step(failed=True, reason="owner_cleanup_failed")
+        spill_store = getattr(self._owners, "spill_store", None)
+        if spill_store is not None:
+            # T2-2：落盘目录按 thread 整体删除 + 文件计数证明（删除前后
+            # 一致沿既有 owner 证明模式）；失败按 fail-closed 阻塞完成，
+            # 重试幂等（目录已删 → deleted=False, files=0）。
+            try:
+                proof = spill_store.delete_thread(thread_id)
+                if not isinstance(proof, dict) or type(proof.get("files")) is not int:
+                    raise TypeError("spill owner must return a proof mapping")
+                steps["spill"] = _step(deleted=bool(proof.get("deleted")),
+                                       files=proof["files"])
+            except Exception:
+                failed = True
+                steps["spill"] = _step(failed=True, reason="owner_cleanup_failed")
         try:
             steps["reports"] = self._reports(thread_id)
         except Exception:
