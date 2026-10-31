@@ -502,6 +502,21 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             KEY idx_thread_deletion_runs_state (thread_id, state)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     """]),
+    # T2-9：跨 Thread 持久执行计数（任务卡）。四个计数四类上限（上限值为 0
+    # 表示不启用，见 AGENT_THREAD_MAX_*）；计数随 Run 终态在 transition 的
+    # 同一事务内累加（waiting 分支不结算——挂起→恢复不得重复累加）。
+    # 无 TTL：上限即护栏，开新会话即重置。
+    (37, ["""
+        CREATE TABLE IF NOT EXISTS thread_execution_counters (
+            thread_id VARCHAR(64) NOT NULL,
+            model_steps BIGINT NOT NULL DEFAULT 0,
+            tool_rounds BIGINT NOT NULL DEFAULT 0,
+            interaction_rounds BIGINT NOT NULL DEFAULT 0,
+            question_count BIGINT NOT NULL DEFAULT 0,
+            updated_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (thread_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    """]),
 ]
 
 # 列已存在兼容 guard：版本 → (表名, 列名)。

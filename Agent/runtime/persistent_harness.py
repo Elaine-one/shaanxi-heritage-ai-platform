@@ -82,6 +82,7 @@ limits + event_store）、``run_store``（Run 生命周期持久化 owner）、
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import uuid
 from datetime import datetime
@@ -135,6 +136,7 @@ from .run_lifecycle import (
     RUN_KIND_GENERATION,
     PersistedRun,
     RunLifecycleStore,
+    ThreadCounters,
 )
 from .states import RunStateMachine
 from .tools import PermissionProvider, ToolExecutor
@@ -218,6 +220,11 @@ class PersistentHeritageHarness:
         self._report_store = report_store
         # T2-2：spill owner（内核结算 + read_spill + 删除/退休清理共用）。
         self._spill_store = spill_store
+        # T2-9：计数能力探测——run_store 是持久化协议（生产/内存替身共用
+        # 接口），能力按签名/方法存在性判定，缺失时跳过（不破坏替身）。
+        self._store_supports_counters = (
+            "counters" in inspect.signature(self._run_store.transition).parameters
+            and callable(getattr(self._run_store, "thread_counters", None)))
         self._thread_deletion_deadline_seconds = thread_deletion_deadline_seconds
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
         # 默认 False=思考增量不产生任何事件）。
@@ -473,6 +480,7 @@ class PersistentHeritageHarness:
         expected_execution_token: str | None = None,
         terminal_payload: dict | None = None,
         failure_notice: bool = True,
+        counters: "ThreadCounters | None" = None,
     ) -> None:
         """唯一的状态终结路径（镜像 InMemory 语义）。
 
@@ -532,6 +540,12 @@ class PersistentHeritageHarness:
         if status is RunStatus.COMPLETED:
             extra["completion_event"] = encode_completion(terminal_payload)
 
+        # T2-9：终态在同一 MySQL 事务内结算 Thread 计数（waiting 不结算——
+        # 挂起→恢复不得重复累加；调用方对 WAITING 一律传 None 再由此处兜底）。
+        if status is RunStatus.WAITING_FOR_USER or not self._store_supports_counters:
+            counters = None
+        if counters is not None:
+            extra["counters"] = counters
         current = self._transition(
             run_id, expected=run.status, target=status, **extra
         )
@@ -793,6 +807,13 @@ class PersistentHeritageHarness:
                 interaction=result.interaction,
                 expected_execution_token=execution_token,
                 terminal_payload=result.terminal_payload,
+                # T2-9：LoopResult 既有字段 + 本 Run 问答轮数（question_count
+                # 在 T2 阶段等于 interaction_rounds——批量问题 T3 才引入）。
+                counters=ThreadCounters(
+                    model_steps=int(result.model_steps or 0),
+                    tool_rounds=int(result.tool_rounds or 0),
+                    interaction_rounds=int(result.interaction_count or 0),
+                    question_count=int(result.interaction_count or 0)),
             )
         except (asyncio.CancelledError, NodeCancelledError):
             # NodeCancelledError：langgraph 1.2 对节点内 CancelledError 的包装。
@@ -936,6 +957,42 @@ class PersistentHeritageHarness:
                 await self._release_cancelled_site(self._load_run(run_id))
             self._cleanup_local(run_id)
 
+    def _enforce_thread_counters(self, thread_id: str) -> None:
+        """跨 Thread 上限拦截（T2-9）：任一超限拒绝新 Run，给可执行文案。
+
+        ``AGENT_THREAD_MAX_*`` 全 0 = 不启用（零查询开销：先看配置）。
+        错误文案各自指明对应上限键与开新会话指引。
+        """
+        limits = self._deps.require("limits")
+        ceilings = (
+            ("model_steps", getattr(limits, "thread_max_model_steps", 0),
+             "模型步数", "AGENT_THREAD_MAX_MODEL_STEPS"),
+            ("tool_rounds", getattr(limits, "thread_max_tool_rounds", 0),
+             "工具轮数", "AGENT_THREAD_MAX_TOOL_ROUNDS"),
+            ("interaction_rounds", getattr(limits, "thread_max_interaction_rounds", 0),
+             "问答轮数", "AGENT_THREAD_MAX_INTERACTION_ROUNDS"),
+            ("question_count", getattr(limits, "thread_max_questions", 0),
+             "提问数", "AGENT_THREAD_MAX_QUESTIONS"),
+        )
+        if not any(ceiling > 0 for _field, ceiling, _label, _key in ceilings):
+            return  # 全 0：不启用（不查库）
+        reader = getattr(self._run_store, "thread_counters", None)
+        if not callable(reader):
+            return  # 内存/替身 store 无持久计数（不启用跨 Thread 上限）
+        counters = reader(thread_id)
+        if counters is None:
+            return
+        for field, ceiling, label, key in ceilings:
+            if ceiling > 0 and int(getattr(counters, field)) >= ceiling:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_LIMIT_EXCEEDED,
+                    message=(f"本会话累计{label}已达上限（{ceiling}）。"
+                             "请新建会话继续；新会话的计数从零开始。"),
+                    details={"limit_key": key, "limit": ceiling,
+                             "current": int(getattr(counters, field)),
+                             "thread_id": thread_id},
+                )
+
     async def start_run(self, command: StartRunCommand) -> RunHandle:
         """创建 canonical Run；校验 ownership、持久化 Run 行、占线程、启动循环。
 
@@ -945,6 +1002,10 @@ class PersistentHeritageHarness:
         原子写入；无 task 启动的失败路径显式释放自己的租约。
         """
         self._get_thread(command.thread_id, command.actor_user_id)
+        # T2-9：跨 Thread 持久计数上限（新 Run 创建时拦截；四键全 0=不启用）。
+        # 判定顺序：单 Run 上限先判（由 loop 内既有步数/轮数检查承担），
+        # 跨 Thread 在此判——同时超限时先命中的是本处（Run 尚未创建）。
+        self._enforce_thread_counters(command.thread_id)
 
         run_id = new_run_id()
         execution_token = uuid.uuid4().hex

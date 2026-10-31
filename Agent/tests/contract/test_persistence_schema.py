@@ -318,7 +318,7 @@ class TestMigrationPaths:
         alter_count = sum(
             1 for s in executed if s.upper().startswith("ALTER TABLE")
         )
-        assert create_count == 22  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail
+        assert create_count == 23  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
         assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger
 
     def test_historical_v1_upgrade_adds_column(self):
@@ -367,7 +367,7 @@ class TestMigrationPaths:
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
         # + v9 candidate_audit
-        assert len(executed) == 38  # D-34 archive + D-35 retirement + D-37/38/39 deletion ledger
+        assert len(executed) == 39  # D-34 archive + D-35 retirement + D-37/38/39 deletion ledger + T2-9 counters
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
         assert "ADD COLUMN EXECUTION_TOKEN" in executed[1].upper()
         assert any(stmt.upper().startswith("CREATE TABLE CANDIDATE_AUDIT") for stmt in executed)

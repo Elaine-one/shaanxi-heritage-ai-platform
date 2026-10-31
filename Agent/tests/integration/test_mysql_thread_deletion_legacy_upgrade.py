@@ -155,10 +155,12 @@ def test_upgrade_commit_then_coordinator_crash_keeps_unknown(state, tmp_path):
     resumed = _resume(root, env)
     assert resumed["phase"] == "completed"
     ledger = state.persistence.thread_deletion_store.get(state.thread_id)
+    # T2-9 追加 thread_counter_rows（owner 计数键集合扩展）
     assert ledger.unknown_counts == ("archive_entries", "archive_heads",
                                      "draft_rows", "events_deleted",
                                      "research_rows", "retirement_rows",
                                      "run_rows", "summary_rows",
+                                     "thread_counter_rows",
                                      "transcript_messages")
 
 

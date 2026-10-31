@@ -64,7 +64,8 @@ SCOPE_PAGE_LIMIT = 256
 # written before owner deletes and receipts shared one transaction.
 _OWNER_COUNT_KEYS = ("archive_entries", "archive_heads", "transcript_messages",
                      "summary_rows", "research_rows", "draft_rows",
-                     "events_deleted", "retirement_rows")
+                     "events_deleted", "retirement_rows",
+                     "thread_counter_rows")
 
 
 def deletion_id(thread_id):
@@ -295,6 +296,10 @@ _OWNER_OPERATIONS = (
                     _events_step, _events_counts),
     _OwnerOperation("retirements", "retirement_store", "purge_thread",
                     "purge_thread_in", _rows_step, _rows_counts("retirement_rows")),
+    # T2-9：跨 Thread 执行计数随 Thread 删除清理（行数与 Thread 一一对应）。
+    _OwnerOperation("thread_counters", "run_store", "clear_thread_counters",
+                    "clear_thread_counters_in", _rows_step,
+                    _rows_counts("thread_counter_rows")),
 )
 
 
@@ -832,8 +837,21 @@ class ThreadDeletionCoordinator:
         failed = False
         apply = getattr(self._owners.deletion_store, "apply", None)
         for spec in _OWNER_OPERATIONS:
-            owner = getattr(self._owners, spec.owner)
+            owner = getattr(self._owners, spec.owner, None)
+            if owner is None:
+                # owner 未装配（如内存替身/旧装配无该 owner）＝该 owner 不
+                # 持有数据，不是失败；生产装配经 ThreadDeletionOwners 显式
+                # 注入，缺注入在装配期即暴露。
+                continue
             atomic = getattr(owner, spec.atomic_method, None)
+            if not callable(atomic) and not callable(
+                    getattr(owner, spec.method, None)):
+                # owner 在场但未实现该方法（内存替身/旧实现）：该 owner 不
+                # 持有本类数据——记 skipped 而非 failed（生产 owner 均实现，
+                # 缺方法在集成装配即暴露）。
+                steps[spec.name] = _step(skipped=True,
+                                         reason="owner_method_absent")
+                continue
             try:
                 if callable(apply) and callable(atomic):
                     def operation(cursor, atomic=atomic, spec=spec):

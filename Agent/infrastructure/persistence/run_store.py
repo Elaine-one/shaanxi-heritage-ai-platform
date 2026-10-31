@@ -41,6 +41,7 @@ from Agent.runtime.run_lifecycle import (
     RUN_KIND_GENERATION,
     PersistedRun,
     RunLifecycleStore,
+    ThreadCounters,
 )
 from Agent.runtime.types import InteractionRequest
 
@@ -328,7 +329,11 @@ class MySqlRunStore:
         error_message: str | None = _UNSET,  # type: ignore[assignment]
         execution_token: str | None = None,
         completion_event: str | None = _UNSET,
+        counters: "ThreadCounters | None" = None,
     ) -> bool:
+        """状态转换（含终态）。``counters`` 非 None 时**同一事务内**累加
+        Thread 级执行计数（T2-9）——状态与计数不可分裂（转换失败则计数不落；
+        计数失败则状态回滚）。挂起分支传 None（不结算）。"""
         if expected_status.value in _TERMINAL:
             return False  # terminal 不可改写（不匹配任何合法转换）
         sets = ["status = %s", "updated_at = %s"]
@@ -360,7 +365,60 @@ class MySqlRunStore:
                 "WHERE run_id = %s AND status = %s" + fence,
                 params,
             )
-            return cur.rowcount > 0
+            if cur.rowcount <= 0:
+                return False
+            if counters is not None:
+                # T2-9：同事务累加（INSERT ... ON DUPLICATE KEY UPDATE 原子
+                # 递增；updated_at 同事务刷新）。thread_id 取本 Run 行——
+                # 不信任调用方传入的 thread（避免跨 Thread 串账）。
+                cur.execute(
+                    "SELECT thread_id FROM runs WHERE run_id = %s", (run_id,))
+                row = cur.fetchone()
+                if not row:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.RUN_NOT_FOUND,
+                        message="Run 不存在（计数结算无法定位 Thread）")
+                cur.execute(
+                    "INSERT INTO thread_execution_counters "
+                    "(thread_id, model_steps, tool_rounds, interaction_rounds, "
+                    " question_count, updated_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s) "
+                    "ON DUPLICATE KEY UPDATE "
+                    " model_steps = model_steps + VALUES(model_steps), "
+                    " tool_rounds = tool_rounds + VALUES(tool_rounds), "
+                    " interaction_rounds = interaction_rounds + VALUES(interaction_rounds), "
+                    " question_count = question_count + VALUES(question_count), "
+                    " updated_at = VALUES(updated_at)",
+                    (row[0], counters.model_steps, counters.tool_rounds,
+                     counters.interaction_rounds, counters.question_count,
+                     utc_now().isoformat()))
+            return True
+
+    def thread_counters(self, thread_id: str) -> ThreadCounters | None:
+        """读取 Thread 级执行计数（T2-9）；无行返回 None（从未结算）。"""
+        with self._pool.transaction() as cur:
+            cur.execute(
+                "SELECT model_steps, tool_rounds, interaction_rounds, "
+                "question_count FROM thread_execution_counters WHERE thread_id = %s",
+                (thread_id,))
+            row = cur.fetchone()
+        if not row:
+            return None
+        return ThreadCounters(model_steps=int(row[0]), tool_rounds=int(row[1]),
+                              interaction_rounds=int(row[2]),
+                              question_count=int(row[3]))
+
+    def clear_thread_counters(self, thread_id: str) -> int:
+        """Thread 删除时清理计数行（owner 清单）；返回删除行数。"""
+        with self._pool.transaction() as cur:
+            return self.clear_thread_counters_in(cur, thread_id)
+
+    def clear_thread_counters_in(self, cur, thread_id: str) -> int:
+        """同一删除在调用方事务内执行（删除回执与计数证明原子）。"""
+        cur.execute(
+            "DELETE FROM thread_execution_counters WHERE thread_id = %s",
+            (thread_id,))
+        return int(cur.rowcount or 0)
 
     def acquire_recovery(self, run_id: str, *, actor_user_id: str,
                          expected_token: str | None, execution_token: str) -> bool:

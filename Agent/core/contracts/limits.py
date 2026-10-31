@@ -55,6 +55,12 @@ RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_LOOP_DETECT_FREQ_HARD": "loop_detect_freq_hard",
     "AGENT_TOOL_SPILL_THRESHOLD_CHARS": "tool_spill_threshold_chars",
     "AGENT_TOOL_SPILL_FALLBACK_CHARS": "tool_spill_fallback_chars",
+    # T2-9 跨 Thread 持久计数上限（四类；全 0=不启用——这些是"会话总量
+    # 护栏"，不是 Run 安全上限，故允许 0 表示关闭）。
+    "AGENT_THREAD_MAX_MODEL_STEPS": "thread_max_model_steps",
+    "AGENT_THREAD_MAX_TOOL_ROUNDS": "thread_max_tool_rounds",
+    "AGENT_THREAD_MAX_INTERACTION_ROUNDS": "thread_max_interaction_rounds",
+    "AGENT_THREAD_MAX_QUESTIONS": "thread_max_questions",
 }
 
 
@@ -139,6 +145,15 @@ class RuntimeLimitsConfig(BaseModel):
     tool_spill_fallback_chars: int = Field(
         default=30000, ge=1,
         description="落盘失败时硬截断上限（字符）；须 ≥ threshold")
+    # T2-9：跨 Thread 持久执行计数上限（0=不启用；新 Run 创建时拦截）。
+    thread_max_model_steps: int = Field(
+        default=0, ge=0, description="单个 Thread 累计模型步数上限（0=不启用）")
+    thread_max_tool_rounds: int = Field(
+        default=0, ge=0, description="单个 Thread 累计工具轮数上限（0=不启用）")
+    thread_max_interaction_rounds: int = Field(
+        default=0, ge=0, description="单个 Thread 累计问答轮数上限（0=不启用）")
+    thread_max_questions: int = Field(
+        default=0, ge=0, description="单个 Thread 累计提问数上限（0=不启用）")
     event_retention_seconds: int = Field(
         gt=0,
         description=(

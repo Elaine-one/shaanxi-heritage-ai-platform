@@ -32,12 +32,37 @@ from typing import Protocol, runtime_checkable
 from Agent.core.contracts import RunStatus
 from Agent.runtime.types import InteractionRequest
 
-__all__ = ["PersistedRun", "RunLifecycleStore", "RUN_KIND_GENERATION"]
+__all__ = ["PersistedRun", "RunLifecycleStore", "RUN_KIND_GENERATION",
+           "ThreadCounters"]
 
 # Run 种类词表（v7 ``runs.run_kind``）：``None`` = 存量行/普通对话 Run；
 # ``generation`` = 旅行候选行程生成 Run（复用同一 Run 生命周期与状态机，
 # 不另造脱离 Run 的后台任务系统）。新增种类走显式词表扩展。
 RUN_KIND_GENERATION = "generation"
+
+
+@dataclass(frozen=True)
+class ThreadCounters:
+    """Run 终态时结算到 Thread 的四个执行计数（T2-9）。
+
+    ``model_steps``/``tool_rounds`` 取 LoopResult 既有字段；
+    ``interaction_rounds`` = 本 Run 已完成的问答轮数；
+    ``question_count`` = 本 Run 提出的问题数（T2 阶段恒等于
+    ``interaction_rounds``——批量问题 T3 才引入「一轮多问」）。
+    全部为非负整数；负值/非整数在构造期拒绝（fail-closed）。
+    """
+
+    model_steps: int = 0
+    tool_rounds: int = 0
+    interaction_rounds: int = 0
+    question_count: int = 0
+
+    def __post_init__(self) -> None:
+        for name in ("model_steps", "tool_rounds", "interaction_rounds",
+                     "question_count"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"ThreadCounters.{name} 必须是非负整数")
 
 
 @dataclass(frozen=True)
