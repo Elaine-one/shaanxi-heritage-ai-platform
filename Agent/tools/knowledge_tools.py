@@ -98,6 +98,15 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> Async
             if breaker is not None:
                 breaker.record_failure("graph_unavailable")
             raise _knowledge_unavailable() from None
+        except BaseException:
+            # P1-N1（T4 审核）：超时/取消（asyncio.timeout 抛 CancelledError，
+            # BaseException）不计为 provider 失败，但**必须释放半开探针**——
+            # 否则 _probe_taken 永久 True、断路器永久 half_open，此后全部查询
+            # fast-fail KNOWLEDGE_DEGRADED 且进程级不可自愈（与组三 P1-1
+            # provider 侧同型）。
+            if breaker is not None:
+                breaker.abandon_probe()
+            raise
         if breaker is not None:
             breaker.record_success()
         return {"ok": True, "count": len(rows), "items": rows,

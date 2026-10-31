@@ -1788,10 +1788,6 @@ class PersistentHeritageHarness:
         """**只读**列在途 Run（T4-1 启动扫描 report 模式；不改任何状态）。"""
         return self._run_store.list_inflight_runs()
 
-    def list_inflight_runs(self) -> list[str]:
-        """**只读**列在途 Run（T4-1 启动扫描 report 模式；不改任何状态）。"""
-        return self._run_store.list_inflight_runs()
-
     def fail_orphaned_executing_runs(self) -> list[str]:
         """孤儿终态与执行租约回收（重启恢复策略，显式调用）。
 

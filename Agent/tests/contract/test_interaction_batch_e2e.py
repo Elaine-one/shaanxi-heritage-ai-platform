@@ -197,3 +197,44 @@ class TestFacadeBatchResume:
                 run_id="r-b4", thread_id="t-b4", user_input="",
                 resume_answers=({"id": "bogus", "answer": "A"},)))
         assert exc.value.error.details["reason"] == "answer_unknown_question"
+
+
+class TestToolRoundRecoveryGuard:
+    """P2-7 / P2-N3（审核）：批量答案不得与工具轮恢复混用（否则静默丢弃）。"""
+
+    def test_resume_answers_with_restore_tool_round_rejected(self):
+        from Agent.runtime.loop.loop import ControlledLoop
+
+        loop = ControlledLoop(
+            model=FakeModel([]), executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False,
+            checkpointer=InMemorySaver())
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(loop.run(
+                run_id="r-guard", thread_id="t-guard", user_input="",
+                resume_answers=({"id": "q1", "answer": "A"},),
+                restore_tool_round=True, restore_execution=True))
+        # 两道门（run 外层"需显式执行回执站点" / _invoke 内"不能同时恢复
+        # 交互和工具轮"）都会拒绝——语义都是**不静默丢弃批量答案**。
+        assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
+        assert "工具轮" in exc.value.error.message
+
+    def test_mixed_recovery_hits_dedicated_guard_with_journal(self):
+        """带 tool_journal 时走到专门的混用护栏（而非站点缺失门）。"""
+        from Agent.runtime.loop.loop import ControlledLoop
+        from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
+
+        loop = ControlledLoop(
+            model=FakeModel([]), executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False,
+            checkpointer=InMemorySaver(),
+            tool_journal=InMemoryToolExecutionJournal())
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(loop.run(
+                run_id="r-guard2", thread_id="t-guard2", user_input="",
+                resume_answers=({"id": "q1", "answer": "A"},),
+                restore_tool_round=True, restore_execution=True))
+        assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
+        assert "不能同时恢复交互和工具轮" in exc.value.error.message

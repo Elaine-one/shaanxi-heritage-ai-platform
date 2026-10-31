@@ -170,3 +170,55 @@ class TestConfig:
         limits = load_runtime_limits(env)
         assert limits.kg_breaker_threshold == 5
         assert limits.kg_breaker_open_seconds == 120
+
+
+class TestProbeCancellationRelease:
+    """P1-N1（T4 审核）：超时/取消必须释放半开探针。
+
+    ToolExecutor 以 asyncio.timeout 包工具调用（图谱 descriptor 15s）；
+    挂起型不可达被取消时抛 CancelledError（BaseException），若不释放探针，
+    断路器永久 half_open、全部查询 fast-fail 且进程级不可自愈。
+    """
+
+    def test_cancelled_probe_releases_and_allows_next_probe(self):
+        now = [1000.0]
+        breaker = ProviderCircuitBreaker(threshold=1, recovery_seconds=30,
+                                         clock=lambda: now[0])
+        breaker.record_failure("graph_unavailable")   # → open
+        now[0] += 31                                  # → half_open
+
+        class HangingReader:
+            def query(self, **kwargs):
+                raise KeyboardInterrupt  # 模拟被取消（BaseException）
+
+        tool = build_graph_tool(HangingReader(), breaker=breaker)
+        with pytest.raises(KeyboardInterrupt):
+            # 工具内的 allow_probe() 占用半开探针，随后被取消退出
+            asyncio.run(tool.func(mode="region"))
+        # 探针已释放：可以再探，不会永久 fast-fail
+        assert breaker.state == BREAKER_STATE_HALF_OPEN
+        assert breaker.allow_probe() is True
+
+
+class TestAutoRetirementWiring:
+    """P0-N0（T4 审核）：自动退休必须在异步装配入口真正启动。"""
+
+    def test_dev_server_async_entry_starts_scheduler(self):
+        import inspect
+
+        from Agent.bootstrap import dev_server as ds
+
+        source = inspect.getsource(ds.build_dev_composition_async)
+        assert "AutoRetirementScheduler(" in source, "异步入口未构造调度器"
+        assert "await scheduler.start()" in source, "异步入口未启动调度"
+        assert "_ACTIVE_AUTO_RETIREMENT.append(scheduler)" in source, (
+            "异步入口未登记（close 无法停止）")
+
+    def test_close_stops_active_schedulers(self):
+        import inspect
+
+        from Agent.bootstrap import dev_server as ds
+
+        source = inspect.getsource(ds.close_dev_composition_async)
+        assert "_ACTIVE_AUTO_RETIREMENT" in source
+        assert "scheduler.stop()" in source or "await scheduler.stop()" in source

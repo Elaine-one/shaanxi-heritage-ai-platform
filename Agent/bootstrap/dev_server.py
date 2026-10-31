@@ -662,7 +662,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                           mode=resolve_startup_mode(env))
         # T4-3 自动退休：同步装配入口无法启动异步调度（await outside
         # async）——调度仅在异步入口（build_dev_composition_async）启动；
-        # 同步入口保持默认关语义（启用时须用异步入口）。
+        # 同步入口**不启动**（启用时须用异步入口）。
         app = create_app(composition.deps)
     except Exception:
         # 装配失败即释放已构造的资源（清理失败不掩盖原始装配异常）。
@@ -800,6 +800,19 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
 
         reconcile_startup(getattr(composition.deps, "harness", None),
                           mode=resolve_startup_mode(env))
+        # T4-3 自动退休（P0-N0 审核修正）：异步入口在这里**真正启动**调度
+        # ——此前只有全局注册表与 close 停止循环、从未 append，启用键是摆设。
+        from Agent.runtime.auto_retirement import (
+            AutoRetirementScheduler,
+            load_auto_retirement_config,
+        )
+
+        scheduler = AutoRetirementScheduler(
+            getattr(composition.deps, "harness", None),
+            load_auto_retirement_config(env))
+        if scheduler.enabled:
+            await scheduler.start()
+            _ACTIVE_AUTO_RETIREMENT.append(scheduler)
         composition_ref.append(composition)
         app = create_app(composition.deps)
     except Exception:

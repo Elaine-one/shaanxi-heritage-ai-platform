@@ -205,9 +205,24 @@
                 errorNote.textContent = '所有题目都已填写，请点击「提交全部」';
                 return false;
             }
+            // P2-N1（审核）：仅限选项的题不接受自由文本（与单题卡
+            // "请使用上面的选项回答" 对称）。
+            if (target.allow_free_text === false) {
+                const allowed = Array.isArray(target.options)
+                    ? target.options : [];
+                if (!allowed.includes(value)) {
+                    errorNote.textContent = '该题请使用上面的选项回答';
+                    return false;
+                }
+            }
             answers.set(target.id, value);
+            // P2-N2（审核）：id 由模型自报，可能含引号等字符——用
+            // CSS.escape 转义，避免选择器语法错误整卡失效。
+            const escaped = (window.CSS && window.CSS.escape)
+                ? window.CSS.escape(String(target.id))
+                : String(target.id).replace(/["\\]/g, '\\$&');
             const item = list.querySelector(
-                '[data-question-id="' + target.id + '"]');
+                '[data-question-id="' + escaped + '"]');
             const input = item && item.querySelector('.agent-batch-input');
             if (input) input.value = value;
             syncConfirm();
