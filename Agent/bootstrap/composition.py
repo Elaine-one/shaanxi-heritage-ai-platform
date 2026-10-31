@@ -81,15 +81,10 @@ from Agent.runtime.harness import HeritageHarness
 from Agent.runtime.model import RuntimeModel
 from Agent.runtime.persistent_harness import PersistentHeritageHarness
 
-from Agent.infrastructure.llm import (
-    ModelTextCompleter,
-)
-from Agent.infrastructure.travel.location_arbiter import ModelLocationArbiter
 from Agent.context.planning_aware import PlanningAwareContextAssembler
 from Agent.domain.planning_draft.planning import (
     compute_readiness,
     render_no_draft_guidance,
-    render_planning_guidance,
 )
 from Agent.orchestration.planning_interaction import build_interaction_answer_sink
 
@@ -283,14 +278,17 @@ def build_canonical_deps_from_env(
     ``config``）；配置缺失/非法/建连失败抛 ``PersistenceConfigError``/
     ``PersistenceConnectionError``，绝不静默降级。
     """
-    # T5-1 录制回放（方案 §8.1）：**包装最内层模型**——外层
-    # PlanningStateModel/ConversationContextModel 的投影与 prepare_context
-    # 原样保留（不被绕过）。env 显式开启；生产默认关=零包装、零文件。
-    replay_mode, replay_path = resolve_replay_mode(env)
-    if replay_path is not None and replay_mode == "record":
-        model = RecordingModel(model, replay_path)
-    elif replay_path is not None and replay_mode == "replay":
-        model = ReplayModel(model, JsonlRecording(replay_path).read_all())
+    # T5-1 录制回放（方案 §8.1）：本装配路径**不构造模型**（模型在调用方
+    # 预构造的 harness 里，此函数拿不到）——因此 record/replay 在此
+    # fail-closed 拒绝，避免"解析了却静默不生效"（P1-1 审核：此前这段
+    # 包装引用了不存在的局部 model，record/replay 下 UnboundLocalError）。
+    # 回放请走 build_canonical_persistent_composition（它在最内层包装）。
+    replay_mode, _replay_path = resolve_replay_mode(env)
+    if replay_mode != "off":
+        raise ValueError(
+            "build_canonical_deps_from_env 不支持 AGENT_REPLAY_MODE="
+            f"{replay_mode}（本路径不构造模型）；回放请使用 "
+            "build_canonical_persistent_composition")
 
     config = load_persistence_config(env)
     persistence = build_persistence_components(
