@@ -374,7 +374,45 @@
         // hidden reasoning」），前端没有可折叠的「思考过程」，被折叠的只能
         // 是用户要读的答案本身。当初加它是为了控制整页长度，而消息区已改为
         // 框内滚动，该理由不再成立。将来若做过程折叠，应落在 status/progress 层。
+        // 批量卡答案在权威 Transcript 里是"每题一条 user 消息"（provenance
+        // kind=interaction_answer + 同一 interaction_id）。现场提交时用合并文本
+        // 画一条气泡，刷新后若按逐条重建就会分裂成多条（用户看到的"抖动后变成
+        // 几个分开的"）。这里按 interaction_id 合并回一条，文本用「、」连接，
+        // 与现场提交时的拼接方式保持一致，节点得以复用而不是重建。
+        function mergeInteractionAnswers(messages) {
+            const groups = new Map();
+            messages.forEach((message) => {
+                const provenance = message.provenance;
+                if (provenance?.kind !== 'interaction_answer'
+                        || !provenance.interaction_id) return;
+                const key = String(provenance.interaction_id);
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(message);
+            });
+            if (!groups.size) return messages;
+            const emitted = new Set();
+            const merged = [];
+            messages.forEach((message) => {
+                const provenance = message.provenance;
+                if (provenance?.kind === 'interaction_answer'
+                        && provenance.interaction_id) {
+                    const key = String(provenance.interaction_id);
+                    if (emitted.has(key)) return;
+                    emitted.add(key);
+                    const text = groups.get(key)
+                        .map(item => String(item.content || '').trim())
+                        .filter(Boolean)
+                        .join('、');
+                    merged.push({ ...message, content: text });
+                    return;
+                }
+                merged.push(message);
+            });
+            return merged;
+        }
+
         function renderTranscript(messages) {
+            messages = mergeInteractionAnswers(messages);
             const existing = Array.from(elements.transcript.children);
             if (state.transcriptThreadId !== state.activeThreadId) {
                 elements.transcript.replaceChildren();
