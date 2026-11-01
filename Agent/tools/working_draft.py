@@ -241,9 +241,22 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
     async def edit(operation, expected_draft_version, expected_revision_id=None,
                    days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,
                    position=None, target_day_index=None, round_trip_required=None, *, actor_user_id=None, thread_id=None,
-                   run_id=None, is_cancelled=None, **fields):
+                   run_id=None, is_cancelled=None, execution_context=None, **fields):
         if not actor_user_id or not thread_id or not run_id or not callable(is_cancelled):
             raise _error(ErrorCode.VALIDATION_ERROR, "缺少可信的会话执行上下文")
+        # 报告任务进行中不允许改工作稿（真机 2026-11-02：报告 Run 内 edit 会让
+        # report_operation 被 superseded(source_changed)，模型重开报告再改再作废，
+        # 单会话因此烧掉 100 万 token 且零保存）。报告阶段只写 notes；缺条件
+        # 应在上一轮补齐，或结束本次报告后再改稿。
+        context = execution_context or {}
+        if context.get("report_action") or context.get("report_request_key"):
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                "报告任务进行中不能修改工作稿：请基于当前工作稿写报告；"
+                "若工作稿确实缺条件，先结束本次报告、补齐后再生成。",
+                details={"kind": "report_task_read_only",
+                         "next_step": "直接用 read_working_draft 的现有内容写 notes；"
+                                      "不要编辑工作稿，也不要重新 begin_report_task。"})
         _cancel(is_cancelled)
         persistence = resolver().persistence
         draft, plan, revision, current = working_snapshot(persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)

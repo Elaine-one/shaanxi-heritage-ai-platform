@@ -215,6 +215,25 @@ async def submit(composition, operation="add", *, revision=None, actor=ACTOR, ca
         }), actor_user_id=actor, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: cancelled)
 
 
+@pytest.mark.asyncio
+async def test_report_task_context_blocks_working_draft_edits(composition):
+    """报告任务进行中禁止改工作稿（真机 2026-11-02 报告零保存的根因之一）。
+
+    报告 Run 里改稿会让 report_operation 被 superseded(source_changed)，模型
+    重开报告再改再作废，单会话烧掉上百万 token 且一份都没保存。
+    """
+    result = await _executor(composition).execute_one(ToolCallRequest(
+        tool_call_id=str(uuid4()), name="edit_working_draft",
+        arguments={"operation": "add", "expected_draft_version": 1},
+        ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False,
+        execution_context={"report_action": {"purpose": "攻略"}})
+    assert not result.ok
+    assert result.error_code is ErrorCode.VALIDATION_ERROR
+    assert result.details["kind"] == "report_task_read_only"
+    assert "报告任务进行中" in result.error_message
+
+
 def saved(composition, result):
     return composition.persistence.plan_store.get_revision(result.content["working_revision_id"], ACTOR)
 
