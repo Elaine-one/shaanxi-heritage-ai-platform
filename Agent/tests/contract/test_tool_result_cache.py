@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """Run 内工具结果缓存（2026-11-01 真机：同一查询换写法重复查 3 次）。
 
-覆盖四个边界：
+覆盖边界（含审核 2026-11-02 的 P0/P1 回归点）：
 - 同一归一化查询只真正执行一次，第二次带 cache_hit；
-- 不同查询（换了关键词）各自执行；
-- 写工具永不缓存（编辑/报告每次都必须真实执行）；
-- 失败结果不缓存（transient 失败要能重试）。
+- 不同 Run 之间**不共享**（进程级执行器 + Run 维度键）；
+- 无 Run/Thread 上下文不缓存；
+- 不同查询（换关键词 / 跨城市同名 / 含市字真实地名）各自执行；
+- 写工具永不缓存；失败结果不缓存；
+- 同批并行里重复调用也只执行一次（fake 会真实让出事件循环）。
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 
 import pytest
@@ -26,10 +29,15 @@ class _Call:
 
 
 class _Inner:
-    def __init__(self) -> None:
+    """执行体替身；``delay`` 让出事件循环，复现真实 provider 的并发行为。"""
+
+    def __init__(self, delay: float = 0.0) -> None:
         self.calls: list[str] = []
+        self._delay = delay
 
     async def execute_one(self, call, **kwargs):
+        if self._delay:
+            await asyncio.sleep(self._delay)
         self.calls.append(getattr(call, "tool_call_id", ""))
         if getattr(call, "arguments", {}).get("force_fail"):
             return ToolResult(tool_call_id=call.tool_call_id, name=call.name,
@@ -43,16 +51,19 @@ class _Inner:
         return [await self.execute_one(call) for call in calls]
 
 
+RUN = {"run_id": "run-1", "thread_id": "thread-1"}
+
+
 @pytest.mark.asyncio
 async def test_same_query_different_wording_reuses_result():
     inner = _Inner()
     executor = CachingToolExecutor(inner)
-    first = await executor.execute_one(_Call("amap_maps_text_search",
-                                             {"city": "渭南", "keywords": "华阴老腔"}, "c1"))
-    second = await executor.execute_one(_Call("amap_maps_text_search",
-                                              {"city": "渭南市", "keywords": "华阴老腔"}, "c2"))
-    third = await executor.execute_one(_Call("amap_maps_text_search",
-                                             {"city": "渭南", "keywords": " 华阴 老腔 "}, "c3"))
+    first = await executor.execute_one(
+        _Call("amap_maps_text_search", {"city": "渭南", "keywords": "华阴老腔"}, "c1"), **RUN)
+    second = await executor.execute_one(
+        _Call("amap_maps_text_search", {"city": "渭南市", "keywords": "华阴老腔"}, "c2"), **RUN)
+    third = await executor.execute_one(
+        _Call("amap_maps_text_search", {"city": "渭南", "keywords": " 华阴 老腔 "}, "c3"), **RUN)
     assert inner.calls == ["c1"]          # 只真正执行一次
     assert executor.cache_hits == 2
     assert second.tool_call_id == "c2"    # 每次调用仍返回自己的 id
@@ -61,14 +72,44 @@ async def test_same_query_different_wording_reuses_result():
 
 
 @pytest.mark.asyncio
+async def test_cache_is_scoped_to_run():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(
+        _Call("query_heritage", {"name": "秦腔"}, "a1"),
+        run_id="run-1", thread_id="thread-1")
+    await executor.execute_one(
+        _Call("query_heritage", {"name": "秦腔"}, "a2"),
+        run_id="run-2", thread_id="thread-1")
+    # 第二个 Run 必须真实执行：否则会拿到上一个 Run 的 record_id / 过期天气
+    assert inner.calls == ["a1", "a2"]
+    assert executor.cache_hits == 0
+
+
+@pytest.mark.asyncio
+async def test_no_scope_means_no_cache():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(_Call("query_heritage", {"name": "秦腔"}, "n1"))
+    await executor.execute_one(_Call("query_heritage", {"name": "秦腔"}, "n2"))
+    assert inner.calls == ["n1", "n2"]
+
+
+@pytest.mark.asyncio
 async def test_different_query_is_not_cached():
     inner = _Inner()
     executor = CachingToolExecutor(inner)
-    await executor.execute_one(_Call("amap_maps_text_search",
-                                     {"keywords": "华阴老腔"}, "c1"))
-    await executor.execute_one(_Call("amap_maps_text_search",
-                                     {"keywords": "合阳提线木偶"}, "c2"))
-    assert inner.calls == ["c1", "c2"]
+    await executor.execute_one(
+        _Call("amap_maps_text_search", {"city": "延安", "keywords": "文化馆"}, "c1"), **RUN)
+    # 跨城市同名关键词是合法不同查询（7 城"文化馆"不能被折叠）
+    await executor.execute_one(
+        _Call("amap_maps_text_search", {"city": "西安", "keywords": "文化馆"}, "c2"), **RUN)
+    # 不同真实地点（含市/区/县字的地名不得被剥成同一指纹）
+    await executor.execute_one(
+        _Call("lookup_travel_location", {"place": "韩城市文庙"}, "c3"), **RUN)
+    await executor.execute_one(
+        _Call("lookup_travel_location", {"place": "泾阳县文庙"}, "c4"), **RUN)
+    assert inner.calls == ["c1", "c2", "c3", "c4"]
     assert executor.cache_hits == 0
 
 
@@ -76,9 +117,10 @@ async def test_different_query_is_not_cached():
 async def test_write_tools_are_never_cached():
     inner = _Inner()
     executor = CachingToolExecutor(inner)
-    call = _Call("edit_working_draft", {"operation": "update"}, "w1")
-    await executor.execute_one(call)
-    await executor.execute_one(_Call("edit_working_draft", {"operation": "update"}, "w2"))
+    await executor.execute_one(
+        _Call("edit_working_draft", {"operation": "update"}, "w1"), **RUN)
+    await executor.execute_one(
+        _Call("edit_working_draft", {"operation": "update"}, "w2"), **RUN)
     assert inner.calls == ["w1", "w2"]
 
 
@@ -86,29 +128,32 @@ async def test_write_tools_are_never_cached():
 async def test_failed_result_is_retried_not_cached():
     inner = _Inner()
     executor = CachingToolExecutor(inner)
-    failed = await executor.execute_one(_Call("amap_maps_text_search",
-                                              {"keywords": "华阴老腔", "force_fail": True}, "f1"))
+    failed = await executor.execute_one(
+        _Call("amap_maps_text_search", {"keywords": "华阴老腔", "force_fail": True}, "f1"), **RUN)
     assert failed.ok is False
-    retried = await executor.execute_one(_Call("amap_maps_text_search",
-                                               {"keywords": "华阴老腔", "force_fail": True}, "f2"))
+    retried = await executor.execute_one(
+        _Call("amap_maps_text_search", {"keywords": "华阴老腔", "force_fail": True}, "f2"), **RUN)
     assert retried.ok is False
     assert inner.calls == ["f1", "f2"]     # 失败没有进缓存
 
 
 @pytest.mark.asyncio
-async def test_parallel_batch_goes_through_cache():
-    inner = _Inner()
+async def test_parallel_batch_dedupes_same_query():
+    """同批重复调用只执行一次（fake 真实让出事件循环，复现并发 miss）。"""
+    inner = _Inner(delay=0.02)
     executor = CachingToolExecutor(inner)
     calls = [
         _Call("lookup_travel_route",
               {"origin": "渭南市华州区", "destination": "韩城古城",
                "transport_mode": "self_driving"}, "p1"),
         _Call("lookup_travel_route",
-              {"origin": "陕西省渭南市华州区",
-               "destination": "陕西省渭南市韩城市韩城古城",
+              {"origin": "陕西省渭南市华州区", "destination": "韩城古城",
                "transport_mode": "self_driving"}, "p2"),
+        _Call("lookup_travel_route",
+              {"origin": "渭南", "destination": "延安",
+               "transport_mode": "self_driving"}, "p3"),
     ]
-    results = await executor.execute_parallel(calls)
-    assert [item.tool_call_id for item in results] == ["p1", "p2"]
-    assert len(inner.calls) == 1
+    results = await executor.execute_parallel(calls, **RUN)
+    assert [item.tool_call_id for item in results] == ["p1", "p2", "p3"]
+    assert sorted(inner.calls) == ["p1", "p3"]   # p2 与 p1 同指纹 → 不重复执行
     assert executor.cache_hits == 1

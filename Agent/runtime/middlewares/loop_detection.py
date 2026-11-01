@@ -88,8 +88,8 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     # 工作稿编辑：操作类型 + 期望版本/修订 + 日序（版本号天然区分重试）
     "edit_working_draft": ("operation", "expected_draft_version",
                            "expected_revision_id", "day_index"),
-    # 地点检索：城市/日序/类别/关键词
-    "lookup_travel_location": ("location", "keyword"),
+    # 地点检索：真实入参是 place（travel_read_tools 的 schema），不是 location
+    "lookup_travel_location": ("place",),
     # 知识检索：查询串
     "search_heritage_knowledge": ("query", "limit"),
     "search_tools": ("query",),
@@ -110,7 +110,7 @@ _GENERIC_SALIENT = ("query", "keyword", "keywords", "q", "city", "name",
 #: 需要做地点归一化的字段：同一地点的"陕西省渭南市华州区 / 华州区 / 华州"
 #: 应视为同一查询（真机 2026-11-01：同一条路线两种写法各查一次）。
 _PLACE_FIELDS = frozenset({"city", "origin", "destination", "location",
-                           "address", "district", "region"})
+                           "place", "address", "district", "region"})
 #: 需要去空白的查询词字段（中文关键词里的空格是分词习惯，不是不同查询）。
 _QUERY_FIELDS = frozenset({"keywords", "keyword", "query", "q", "subject", "name"})
 
@@ -121,15 +121,15 @@ def _normalize_argument(key: str, value: Any) -> Any:
         return value
     text = unicodedata.normalize("NFKC", value).strip()
     if key in _PLACE_FIELDS:
+        # 只做两种**安全**归一化（审核 2026-11-02 P0：启发式剥离会把
+        # "韩城市文庙"/"泾阳县文庙"都剥成"文庙"，不同真实地点折叠成同一
+        # 指纹 → 缓存假命中返回错数据 + 假循环 hard-stop）：
+        #   1) 去开头"陕西省"/"陕西"（只在后面还有内容时）；
+        #   2) 去尾部"市"（渭南市→渭南；区/县保留）。
         for prefix in ("陕西省", "陕西"):
             if text.startswith(prefix) and len(text) > len(prefix):
                 text = text[len(prefix):]
-        # 去掉开头的行政区前缀链（陕西省渭南市韩城市韩城古城 → 韩城古城；
-        # 西安市雁塔区 → 雁塔区）。全是行政区名时保留原文，避免归一成空串。
-        stripped = re.sub(r"^(?:[^省市区县]{1,10}?[省市区县])+", "", text)
-        if stripped:
-            text = stripped
-        # 只去掉尾部"市"（渭南市→渭南）；区/县保留（华州区 ≠ 华州 有歧义）。
+                break
         if len(text) > 2 and text.endswith("市"):
             text = text[:-1]
     if key in _QUERY_FIELDS:

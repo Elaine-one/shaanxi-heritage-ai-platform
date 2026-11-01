@@ -1,22 +1,27 @@
 # -*- coding: utf-8 -*-
 """Run 内工具结果复用（tool result cache，借鉴主流 harness 的做法）。
 
-**解决的真机问题**（2026-11-01 单会话 48 次工具调用、token 预算 409,600 被耗尽）：
+**解决的真机问题**（2026-11-01 单会话 23 步、505k token，预算 409,600 被耗尽）：
 
-- 同一个 ``amap_maps_text_search`` 用「渭南 / 渭南市 / 不传 city」三种写法查
-  "华阴老腔"（3 次），同一路线用「华阴 / 陕西省渭南市华阴市」两种写法查（2 次）；
-- 指纹归一化（``loop_detection.extract_fingerprint``）解决"认不出是同一查询"，
-  本模块解决"认出来之后仍然重复花钱"：**同一次 Run 内，同一归一化查询直接复用
-  上一次结果**，不再打 provider、不再落第二条研究记录、不再把同样内容塞回上下文。
+- 同一个 ``amap_maps_text_search`` 用「渭南 / 渭南市」两种写法查 "华阴老腔"；
+- 同一段路线用「华州区 / 陕西省渭南市华州区」两种写法各查一次。
+
+指纹归一化（``loop_detection.extract_fingerprint``）解决"认不出是同一查询"，
+本模块解决"认出来之后仍然重复花钱"：同一查询在一次 Run 内直接复用上次结果。
+
+**生命周期（审核 2026-11-02 P0 修正）**：执行器在组合根创建一次、整个进程共用，
+缓存键必须带 Run 维度——否则第二个会话会拿到上一个会话的结果，``query_heritage``
+结果里还带着别人的 ``record_id``（证据链污染）、天气/网页结果跨天复用。没有
+Run/Thread 上下文的调用一律不缓存。
 
 边界（fail-safe）：
 
-- 只缓存**只读幂等**工具白名单；写工具（update_draft / edit_working_draft /
-  prepare_travel_report 等）永不缓存；
-- 只缓存成功结果；失败结果下次照常重试（真机：地图 transient 失败要能重试）；
-- 缓存键 = 工具名 + 归一化指纹（与循环检测同源），不做额外模糊匹配；
-- record/replay 模式**不启用**（回放要求每次都命中录制序列，缓存会打乱）；
-- 命中时返回结果副本并带 ``cache_hit`` 标记，模型能看出"这条是复用"。
+- 只缓存**只读幂等**工具白名单；写工具永不缓存；
+- 只缓存成功结果；失败结果下次照常重试；
+- 键 = (run_id|thread_id, 工具名, 归一化指纹)，与循环检测同源；
+- record/replay 模式不启用（回放要求每次命中录制序列）；
+- 同批并行里重复的调用会**等首批执行完再取缓存**（否则并发全 miss，动机场景零收益）；
+- 命中返回副本并带 ``cache_hit`` 标记（dict 结果）；缓存满时整体清空而不是拒写。
 """
 
 from __future__ import annotations
@@ -51,23 +56,34 @@ class CachingToolExecutor:
     def __init__(self, inner: Any, *, max_entries: int = _MAX_ENTRIES) -> None:
         self._inner = inner
         self._max_entries = max_entries
-        self._cache: dict[tuple[str, str], Any] = {}
+        self._cache: dict[tuple[str, str, str], Any] = {}
         self.cache_hits = 0
 
     @staticmethod
-    def _key(call: Any) -> tuple[str, str] | None:
+    def _scope(kwargs: dict[str, Any]) -> str:
+        """缓存作用域：Run（首选）或 Thread；都没有则不缓存。"""
+        run_id = str(kwargs.get("run_id") or "")
+        if run_id:
+            return f"run:{run_id}"
+        thread_id = str(kwargs.get("thread_id") or "")
+        return f"thread:{thread_id}" if thread_id else ""
+
+    def _key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
         name = str(getattr(call, "name", "") or "")
         if name not in CACHEABLE_TOOLS:
+            return None
+        scope = self._scope(kwargs)
+        if not scope:
             return None
         arguments = getattr(call, "arguments", None) or {}
         try:
             fingerprint = extract_fingerprint(name, arguments)
-        except Exception:  # noqa: BLE001 — 指纹异常时退化为"不缓存"，不影响执行
+        except Exception:  # noqa: BLE001 — 指纹异常退化为"不缓存"，不影响执行
             return None
-        return (name, fingerprint)
+        return (scope, name, fingerprint)
 
     async def execute_one(self, call: Any, **kwargs: Any):
-        key = self._key(call)
+        key = self._key(call, kwargs)
         if key is None:
             return await self._inner.execute_one(call, **kwargs)
         cached = self._cache.get(key)
@@ -75,26 +91,50 @@ class CachingToolExecutor:
             self.cache_hits += 1
             return self._mark_hit(cached, call)
         result = await self._inner.execute_one(call, **kwargs)
-        if bool(getattr(result, "ok", False)) and len(self._cache) < self._max_entries:
+        if bool(getattr(result, "ok", False)):
+            if len(self._cache) >= self._max_entries:
+                # 满则整体清空（FIFO 语义会淘汰热条目；清空简单且不会长期膨胀）。
+                self._cache.clear()
             self._cache[key] = result
         return result
 
     async def execute_parallel(self, calls: list[Any], **kwargs: Any):
-        """并行批次也走缓存（内层 execute_parallel 不会经过本包装器）。"""
+        """并行批次也走缓存，且**同批内重复调用只真正执行一次**。
+
+        内层 ``execute_parallel`` 不经过本包装器；若直接 gather 全部调用，
+        同批重复的调用会并发 miss（审核 2026-11-02 P1：动机场景就是单轮
+        22 次地图搜索，全部同批）。这里先把首次出现的调用并发执行，再把
+        同批重复的调用放到第二批（此时缓存已写入，直接命中）。
+        """
         if not calls:
             return []
         on_result = kwargs.pop("on_result", None)
+        seen: set[tuple[str, str, str]] = set()
+        unique: list[tuple[int, Any]] = []
+        repeated: list[tuple[int, Any]] = []
+        for index, call in enumerate(calls):
+            key = self._key(call, kwargs)
+            if key is not None and key in seen:
+                repeated.append((index, call))
+                continue
+            if key is not None:
+                seen.add(key)
+            unique.append((index, call))
+        results: dict[int, Any] = {}
 
-        async def _one(call: Any):
+        async def _one(index: int, call: Any) -> None:
             result = await self.execute_one(call, **kwargs)
             if on_result is not None:
                 on_result(result)
-            return result
+            results[index] = result
 
-        return list(await asyncio.gather(*(_one(call) for call in calls)))
+        await asyncio.gather(*(_one(index, call) for index, call in unique))
+        if repeated:
+            await asyncio.gather(*(_one(index, call) for index, call in repeated))
+        return [results[index] for index in range(len(calls))]
 
     def _mark_hit(self, cached: Any, call: Any):
-        """返回结果副本：改 tool_call_id 并标注缓存命中。"""
+        """返回结果副本：改 tool_call_id 并标注缓存命中（dict 结果才标注）。"""
         content = getattr(cached, "content", None)
         if isinstance(content, dict):
             content = copy.deepcopy(content)
@@ -103,7 +143,7 @@ class CachingToolExecutor:
         try:
             return replace(cached, tool_call_id=getattr(call, "tool_call_id", ""),
                            content=content)
-        except TypeError:  # 非 dataclass 结果：原样返回，放弃该次复用
+        except TypeError:  # 非 dataclass 结果：放弃复用，走真实执行由调用方决定
             return cached
 
     def __getattr__(self, name: str) -> Any:

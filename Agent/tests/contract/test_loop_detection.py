@@ -89,15 +89,35 @@ class TestFingerprint:
                                     {"city": "宝鸡", "keywords": "文化馆"})
         assert xian != baoji
 
-    def test_route_with_admin_prefix_matches_bare_name(self):
+    def test_route_prefix_normalization_is_conservative(self):
+        """只做安全归一化：去省级前缀 + 尾部"市"；不做启发式剥离。
+
+        审核 2026-11-02 P0：脱离谱前缀链会把"韩城市文庙"和"泾阳县文庙"
+        都剥成"文庙"（不同真实地点折叠 → 缓存假命中 + 假循环）。宁可
+        漏判重复（假阴性），也不能把不同地点判成同一个。
+        """
+        same = extract_fingerprint("lookup_travel_route", {
+            "origin": "陕西省渭南市华州区", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
         bare = extract_fingerprint("lookup_travel_route", {
             "origin": "渭南市华州区", "destination": "韩城古城",
             "transport_mode": "self_driving"})
-        prefixed = extract_fingerprint("lookup_travel_route", {
-            "origin": "陕西省渭南市华州区",
-            "destination": "陕西省渭南市韩城市韩城古城",
+        assert same == bare                      # 去"陕西省"前缀
+        city = extract_fingerprint("lookup_travel_route", {
+            "origin": "渭南市", "destination": "韩城古城",
             "transport_mode": "self_driving"})
-        assert bare == prefixed
+        bare_city = extract_fingerprint("lookup_travel_route", {
+            "origin": "渭南", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
+        assert city == bare_city                 # 去尾部"市"
+        # 不同真实地点（含市/区/县字）不得折叠
+        han = extract_fingerprint("lookup_travel_route", {
+            "origin": "韩城市文庙", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
+        jing = extract_fingerprint("lookup_travel_route", {
+            "origin": "泾阳县文庙", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
+        assert han != jing
         # 区/县不归一成裸名（华州区 ≠ 华州 有歧义）
         district = extract_fingerprint("lookup_travel_route", {
             "origin": "渭南市华州区", "destination": "韩城古城",
