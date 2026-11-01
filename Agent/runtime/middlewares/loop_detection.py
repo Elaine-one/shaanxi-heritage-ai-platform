@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -91,11 +93,48 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     # 知识检索：查询串
     "search_heritage_knowledge": ("query", "limit"),
     "search_tools": ("query",),
+    # 地图薄注册工具：真机 2026-11-01 单轮 22 次 text_search，同一个"华阴老腔"
+    # 换了 city 写法（渭南/渭南市）被当成新查询。city 必须**保留**（归一化后
+    # 去"市"）——不同城市的同名关键词（如 7 天行程查 7 个城市的"文化馆"）
+    # 是合法不同查询，丢掉 city 会把它们折叠成一次并触发 hard-stop。
+    "amap_maps_text_search": ("city", "keywords", "types"),
+    "amap_maps_around_search": ("location", "keywords", "types", "radius"),
+    "amap_maps_search_detail": ("id",),
 }
 
 #: 通用显著字段（deer-flow 同款集合，适配本项目的通用查询键）。
-_GENERIC_SALIENT = ("query", "keyword", "q", "city", "name", "day_index",
-                    "url", "path", "pattern")
+#: ``keywords`` 是 amap 薄注册工具的真实字段名，漏掉会让指纹退化成只剩 city。
+_GENERIC_SALIENT = ("query", "keyword", "keywords", "q", "city", "name",
+                    "day_index", "url", "path", "pattern")
+
+#: 需要做地点归一化的字段：同一地点的"陕西省渭南市华州区 / 华州区 / 华州"
+#: 应视为同一查询（真机 2026-11-01：同一条路线两种写法各查一次）。
+_PLACE_FIELDS = frozenset({"city", "origin", "destination", "location",
+                           "address", "district", "region"})
+#: 需要去空白的查询词字段（中文关键词里的空格是分词习惯，不是不同查询）。
+_QUERY_FIELDS = frozenset({"keywords", "keyword", "query", "q", "subject", "name"})
+
+
+def _normalize_argument(key: str, value: Any) -> Any:
+    """指纹用的参数归一化（只影响"是否同一查询"，不改工具入参）。"""
+    if not isinstance(value, str):
+        return value
+    text = unicodedata.normalize("NFKC", value).strip()
+    if key in _PLACE_FIELDS:
+        for prefix in ("陕西省", "陕西"):
+            if text.startswith(prefix) and len(text) > len(prefix):
+                text = text[len(prefix):]
+        # 去掉开头的行政区前缀链（陕西省渭南市韩城市韩城古城 → 韩城古城；
+        # 西安市雁塔区 → 雁塔区）。全是行政区名时保留原文，避免归一成空串。
+        stripped = re.sub(r"^(?:[^省市区县]{1,10}?[省市区县])+", "", text)
+        if stripped:
+            text = stripped
+        # 只去掉尾部"市"（渭南市→渭南）；区/县保留（华州区 ≠ 华州 有歧义）。
+        if len(text) > 2 and text.endswith("市"):
+            text = text[:-1]
+    if key in _QUERY_FIELDS:
+        text = re.sub(r"\s+", "", text)
+    return text
 
 #: 其余真实工具名（组二审核 P2-g）：overrides 的"已知名"判定集合 = 指纹表
 #: ∪ 只警告类 ∪ 本集合；这些工具走通用显著字段提取（无定制指纹必要，
@@ -247,6 +286,8 @@ def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
                   if arguments.get(key) is not None}
     if not picked:
         picked = dict(arguments)
+    picked = {key: _normalize_argument(key, value)
+              for key, value in picked.items()}
     try:
         rendered = json.dumps(picked, ensure_ascii=False, sort_keys=True, default=str)
     except (TypeError, ValueError):

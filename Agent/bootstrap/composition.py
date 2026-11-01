@@ -432,6 +432,12 @@ def build_canonical_persistent_composition(
         from Agent.runtime.replay import ReplayToolExecutor
         executor = ReplayToolExecutor(
             executor, JsonlRecording(replay_path).read_all())
+    else:
+        # Run 内结果复用（真机 2026-11-01：同一地图查询换三种写法查了 3 次，
+        # 48 次工具调用耗尽 409,600 token 预算）。record/replay 模式不启用：
+        # 回放要求每次都命中录制序列，缓存会打乱。
+        from Agent.runtime.tool_cache import CachingToolExecutor
+        executor = CachingToolExecutor(executor)
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations

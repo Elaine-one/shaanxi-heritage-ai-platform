@@ -67,6 +67,46 @@ class TestFingerprint:
             "expected_revision_id": "rev-10", "day_index": 2, "payload": {"x": 1}})
         assert fp1 != fp2  # 版本推进区分合法重试
 
+    def test_place_aliases_share_fingerprint(self):
+        """同一地点的不同写法必须是同一指纹（真机 2026-11-01 重复查询根因）。"""
+        variants = [
+            {"city": "渭南", "keywords": "华阴老腔"},
+            {"city": "渭南市", "keywords": "华阴老腔"},
+            {"city": "渭南", "keywords": " 华阴 老腔 "},
+        ]
+        fingerprints = {extract_fingerprint("amap_maps_text_search", args)
+                        for args in variants}
+        assert len(fingerprints) == 1, fingerprints
+        # 不同关键词仍是不同查询（不得误折叠）
+        other = extract_fingerprint("amap_maps_text_search",
+                                    {"city": "渭南", "keywords": "合阳提线木偶"})
+        assert other not in fingerprints
+        # 跨城市同名关键词是**合法不同查询**：7 天行程查 7 个城市的"文化馆"
+        # 不能被折叠成一次并触发 hard-stop。
+        xian = extract_fingerprint("amap_maps_text_search",
+                                   {"city": "西安", "keywords": "文化馆"})
+        baoji = extract_fingerprint("amap_maps_text_search",
+                                    {"city": "宝鸡", "keywords": "文化馆"})
+        assert xian != baoji
+
+    def test_route_with_admin_prefix_matches_bare_name(self):
+        bare = extract_fingerprint("lookup_travel_route", {
+            "origin": "渭南市华州区", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
+        prefixed = extract_fingerprint("lookup_travel_route", {
+            "origin": "陕西省渭南市华州区",
+            "destination": "陕西省渭南市韩城市韩城古城",
+            "transport_mode": "self_driving"})
+        assert bare == prefixed
+        # 区/县不归一成裸名（华州区 ≠ 华州 有歧义）
+        district = extract_fingerprint("lookup_travel_route", {
+            "origin": "渭南市华州区", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
+        county = extract_fingerprint("lookup_travel_route", {
+            "origin": "渭南市华州", "destination": "韩城古城",
+            "transport_mode": "self_driving"})
+        assert district != county
+
     def test_generic_fallback_for_unknown_tool(self):
         fp = extract_fingerprint("unknown_tool", {"query": "皮影历史"})
         assert "unknown_tool" in fp and "皮影历史" in fp
