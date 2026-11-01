@@ -727,6 +727,22 @@ def _date_covers(window, plan_date):
     return bool(start and end and start <= plan_date <= end)
 
 
+#: 具体天气现象（用于识别"把待确认天气写成已知事实"）。不包含"天气"这个词本身：
+#: "天气以室内为主"这类安排建议是允许的。
+_WEATHER_PHENOMENA = re.compile(r"雨|雪|晴|阴天|降温|大风|高温|寒潮|气温|℃|°C")
+#: 条件/不确定措辞：出现任一即视为"没有冒充已知"。
+_WEATHER_CONDITIONAL = re.compile(
+    r"若|如果|如遇|万一|以防|出发前|待确认|待核实|可能|预计|预报|以.{0,8}为准")
+
+
+def _claims_weather_as_fact(text: str) -> bool:
+    """insight/tips 是否把具体天气现象写成了陈述句。"""
+    value = str(text or "")
+    if not _WEATHER_PHENOMENA.search(value):
+        return False
+    return not _WEATHER_CONDITIONAL.search(value)
+
+
 def record_fact_status(claim, record, day, item):
     """``proof=record`` 的服务端核验：按记录字段取值，不解析模型措辞。
 
@@ -1239,6 +1255,10 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
         "detected_change": check.get("detected_change"),
         "related_activity_id": check.get("related_activity_id"),
         "related_title": check.get("related_title"),
+        # 结构化记录的时效状态（天气窗口是否超预报期）；下游用它判断文案
+        # 能不能把该事实写成陈述句。
+        "information_status": check.get("information_status"),
+        "needs_confirmation": bool(check.get("needs_confirmation")),
     } for check in audit["checks"]]
     # ── 服务端结构化证据（2026-11-01 v3）──────────────────────────────
     # 身份与天气不经过模型：按活动绑定记录取值，进入审阅与持久化（用户正文不渲染）。
@@ -1305,6 +1325,12 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                         "needs_confirmation": status == "needs_confirmation"})
                     claimed.add((day.day_index, "weather"))
                     break
+    # 超出可靠预报期的天气（needs_confirmation）只能在文案里写成条件句。
+    # 真机 2026-11-01：模型把"当天有毛毛雨"写进 tips，用户会据此带伞/改行程，
+    # 而系统侧明确标注该日期还未核实 —— 属于"把待确认事实写成已知"。
+    uncertain_weather_days = {
+        row["day_index"] for row in evidence
+        if row.get("basis") == "weather" and row.get("needs_confirmation")}
     days = []
     used_observations = set()
     for day in plan.days:
@@ -1312,6 +1338,15 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
         previous_end = None
         for item in day.items:
             note = note_map.get(item.activity_id)
+            if note and day.day_index in uncertain_weather_days:
+                for field_name, text in (("insight", note.insight),
+                                         ("tips", note.tips)):
+                    if _claims_weather_as_fact(text):
+                        raise ReportContentConflict(
+                            f"第 {day.day_index} 天天气超出可靠预报期，不能写成已知事实",
+                            field=field_name, activity_id=item.activity_id,
+                            next_step=("改成条件句（如「若遇雨改室内」）或「出发前再确认天气」；"
+                                       "不要把具体天气现象写成陈述句。"))
             facts = dict(activity_id=item.activity_id, kind=item.kind, title=item.title,
                          start_time=item.start_time, end_time=item.end_time,
                          planned_minutes=item.duration_minutes,

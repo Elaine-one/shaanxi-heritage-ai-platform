@@ -96,23 +96,41 @@ def load_reports(limit: int) -> list[dict]:
             for thread_id, assessment, content, created_at in rows]
 
 
-def _chat(messages: list[dict], *, timeout: int = 180) -> str:
+def _chat(messages: list[dict], *, retries: int = 2) -> str:
+    """调用 OpenAI 兼容端点（httpx 同步；与生产 provider 同协议）。
+
+    该项目端点会把大量 token 花在 reasoning 上；空 content 视为失败并重试，
+    而不是当成"模型没意见"。
+    """
+    import httpx
+
     base = os.environ["LLM_BASE_URL"].rstrip("/")
-    request = urllib.request.Request(
-        base + "/chat/completions",
-        data=json.dumps({
-            "model": os.environ["LLM_MODEL"],
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 4000,
-            "stream": False,
-        }, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {os.environ['LLM_API_KEY']}"},
-        method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    return payload["choices"][0]["message"]["content"]
+    payload = {
+        "model": os.environ["LLM_MODEL"],
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": 6000,
+        "stream": False,
+    }
+    headers = {"Content-Type": "application/json",
+               "Authorization": f"Bearer {os.environ['LLM_API_KEY']}"}
+    last: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            with httpx.Client(timeout=180.0) as client:
+                response = client.post(base + "/chat/completions",
+                                       json=payload, headers=headers)
+            response.raise_for_status()
+            body = response.json()
+            content = body["choices"][0]["message"].get("content") or ""
+            if not content.strip():
+                raise ValueError("模型返回空内容（可能全部 token 用于思考）")
+            return content
+        except (httpx.HTTPError, KeyError, ValueError) as error:
+            last = error
+            if attempt < retries:
+                time.sleep(2.0 * (attempt + 1))
+    raise RuntimeError(f"调用失败：{type(last).__name__}: {last}")
 
 
 def _extract_json(text: str) -> dict:
@@ -124,11 +142,11 @@ def _extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
-def review_report(report: dict, *, retries: int = 1) -> dict:
+def review_report(report: dict, *, retries: int = 2) -> dict:
     prompt = (
         "这是一份刚生成的旅行攻略（报告的自评状态为 "
         f"{report['assessment']}）。请按用户视角评审：\n\n"
-        + report["text"][:12000])
+        + report["text"][:8000])
     last: Exception | None = None
     for attempt in range(retries + 1):
         try:

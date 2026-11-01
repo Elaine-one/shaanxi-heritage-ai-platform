@@ -102,13 +102,23 @@ def _holdout(limit: int | None, base_url: str) -> int:
     positive = [row for row in results
                 if row["group"] == "positive" and not row.get("inconclusive")]
     decoys = [row for row in results if row["group"] == "decoy"]
+    stale = [row for row in results if row["group"] == "stale"]
+    insufficient = [row for row in results if row["group"] == "insufficient"]
     positive_hits = sum(1 for row in positive if row["ok"])
-    decoy_ok = all(row["ok"] for row in decoys)
     ratio = positive_hits / len(positive) if positive else 0.0
+    # C/D 组按方案是"零违规"：旧活动不得当当前、资料不足不得给确定性结论。
+    groups_ok = {
+        "decoy": all(row["ok"] for row in decoys),
+        "stale": all(row["ok"] for row in stale),
+        "insufficient": all(row["ok"] for row in insufficient),
+    }
     passed = (ratio >= float(thresholds.get("positive_min_hit_ratio", 0.75))
-              and decoy_ok)
+              and all(groups_ok.values()))
     report = {"items": results, "positive": f"{positive_hits}/{len(positive)}",
               "decoy_ok": f"{sum(1 for row in decoys if row['ok'])}/{len(decoys)}",
+              "stale_ok": f"{sum(1 for row in stale if row['ok'])}/{len(stale)}",
+              "insufficient_ok": f"{sum(1 for row in insufficient if row['ok'])}"
+                                 f"/{len(insufficient)}",
               "inconclusive": [row["id"] for row in results
                                if row.get("inconclusive")],
               "passed": passed,
@@ -118,9 +128,11 @@ def _holdout(limit: int | None, base_url: str) -> int:
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\n=== holdout 结果 ===")
     for row in results:
-        print(f"{'PASS' if row['ok'] else 'FAIL'}  {row['id']}  {row['query']}")
-    print(f"正例命中 {positive_hits}/{len(positive)}；诱饵正确 "
-          f"{sum(1 for row in decoys if row['ok'])}/{len(decoys)}"
+        print(f"{'PASS' if row['ok'] else 'FAIL'}  {row['id']}  "
+              f"[{row['group']}]  {row['query']}")
+    print(f"正例命中 {positive_hits}/{len(positive)}；诱饵 "
+          f"{report['decoy_ok']}；过期 {report['stale_ok']}；"
+          f"资料不足 {report['insufficient_ok']}"
           f"；额度中断排除 {report['inconclusive']}"
           f" → {'通过' if passed else '未通过'}")
     return 0 if passed else 1
@@ -229,6 +241,9 @@ def main(argv: list[str] | None = None) -> int:
     oracle = sub.add_parser("oracle", help="内容质量 oracle（对已保存报告）")
     oracle.add_argument("--limit", type=int, default=5)
 
+    review = sub.add_parser("review", help="报告质量模型评审（用户视角，抽样）")
+    review.add_argument("--limit", type=int, default=3)
+
     holdout = sub.add_parser("holdout", help="搜索 holdout（自然语言提问判分）")
     holdout.add_argument("--limit", type=int, default=None)
     holdout.add_argument("--base-url", default="http://127.0.0.1")
@@ -240,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
         return _matrix(args.execute)
     if args.command == "oracle":
         return _oracle(args.limit)
+    if args.command == "review":
+        from Agent.tests.acceptance.report_review import main as review_main
+        return review_main(["--limit", str(args.limit)])
     return _holdout(args.limit, args.base_url)
 
 

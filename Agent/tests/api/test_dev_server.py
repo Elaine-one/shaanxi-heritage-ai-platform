@@ -1009,6 +1009,7 @@ def test_sigint_with_real_anyio_mcp_lifecycle(monkeypatch, capsys):
 
 
 class TestCliSingleLoop:
+    @pytest.mark.slow
     def test_sigint_subprocess_closes_resources_and_exits(self):
         script = textwrap.dedent("""
             import asyncio, signal
@@ -1043,6 +1044,7 @@ class TestCliSingleLoop:
         assert "CLIENT_CLOSED" in result.stdout
         assert "MAIN_RETURNED" in result.stdout
 
+    @pytest.mark.slow
     def test_cli_watchdog_exits_70_for_cancellation_swallowing_cleanup(self):
         script = textwrap.dedent("""
             import asyncio, signal
@@ -1078,6 +1080,7 @@ class TestCliSingleLoop:
         assert result.returncode == dev_server._DEV_CLI_WATCHDOG_EXIT_CODE
         assert "异常退出码 70" in result.stderr
 
+    @pytest.mark.slow
     def test_cli_watchdog_bounds_non_daemon_thread_after_asyncio_run(self):
         script = textwrap.dedent("""
             import asyncio, signal, threading

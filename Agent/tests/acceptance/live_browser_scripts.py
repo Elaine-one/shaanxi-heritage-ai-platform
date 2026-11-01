@@ -557,11 +557,15 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
                 if "额度已用完" in reply:
                     state = _send(page, "继续", timeout=300.0)
                     reply = (state.get("lastAssistant") or "")
-                if item.get("group") == "decoy":
-                    hit = not any(_re.search(pattern, reply)
-                                  for pattern in item.get("forbid") or ())
-                else:
-                    hit = any(word in reply for word in item.get("expect_any") or ())
+                # 统一判分（A 正例 / B 相似实体 / C 过期 / D 资料不足）：
+                # - forbid 命中即失败（把错的说成对的）；
+                # - 给了 expect_any 就必须命中（正确归属或正确行为）。
+                # 旧实现按组各判一半，C/D 组"零违规"这一侧因此是空的。
+                forbid_hit = any(_re.search(pattern, reply)
+                                 for pattern in item.get("forbid") or ())
+                expect = item.get("expect_any") or ()
+                expect_hit = any(word in reply for word in expect) if expect else True
+                hit = (not forbid_hit) and expect_hit
                 results.append({"id": item["id"], "group": item.get("group"),
                                 "query": item["query"], "ok": hit,
                                 "reply": reply[:400]})

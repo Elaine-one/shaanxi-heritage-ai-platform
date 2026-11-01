@@ -91,6 +91,7 @@ def committed_worker(state, root, operation_id, *, drop_event):
             process.communicate(timeout=10)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("drop_event,wrong_expression", [(False, False), (True, False), (True, True)])
 def test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review(state, tmp_path, drop_event, wrong_expression):
     operation = begin(state)

@@ -1,0 +1,114 @@
+# 搜索 holdout 候选补充（A 组正例 14 条 + B 组相似实体诱饵 6 条）
+#
+# 数据来源：heritage_db.heritage_api_heritage（只读核实，2026-11-01）。
+# A 组：用户用特征/地区/用途描述提问，不出现项目原名；expect_any 的每个词
+#       均已核对出现在对应库记录的 name/features 中；query 不含 expect 词。
+# B 组：诱饵均为真实存在的相似实体（同类别异地区 / 同地区异项目 / 邻省同
+#       类型项目）；forbid 按 run_holdout 的 re.search 语义编写，已核对不会
+#       误伤"不是……"式纠正句（"不是"打断连续子串）。
+# 覆盖边界：库共 32 条，其中 10 条已被 search_holdout.yaml 使用（锔瓷、凤翔
+#       木版年画、镇巴民歌、紫阳蒸盆子、陕西皮影戏、高陵洞箫、洛南静板书、
+#       富县熏画、西安鼓乐、九连环），按题意不重复；剩余记录中无医药类，
+#       且汉中/安康/商洛三市在剩余记录中无项目，故 A 组实际覆盖 7 市 8 类。
+group_a:
+  - id: A-01
+    query: "陕北过年那种腰上绑着鼓、边跳边打的表演，打得特别猛，是哪项非遗？"
+    expect_any: ["安塞腰鼓", "安塞"]
+    forbid: []
+    verified: heritage id=1 name=安塞腰鼓 region=延安市 category=传统舞蹈
+  - id: A-02
+    query: "宝鸡过年扮社火时画的那种大花脸，讲究红脸忠白脸奸，还发展出画在马勺上的，是哪项非遗？"
+    expect_any: ["宝鸡社火脸谱", "社火脸谱"]
+    forbid: []
+    verified: heritage id=2 name=宝鸡社火脸谱 region=宝鸡市 category=传统美术
+  - id: A-03
+    query: "咸阳有种手工面，一根一米多长、宽得像裤带，浇上热油辣子吃，是哪项非遗？"
+    expect_any: ["𰻝𰻝麺", "biang"]
+    forbid: []
+    verified: heritage id=3 name=𰻝𰻝麺 region=咸阳市 category=传统技艺
+  - id: A-04
+    query: "黄河边有种光着膀子、围着篝火擂的鼓，两个村互相争鼓谁也不让，风格又狂又野，是哪项非遗？"
+    expect_any: ["东雷上锣鼓", "上锣鼓"]
+    forbid: []
+    verified: heritage id=4 name=东雷上锣鼓 region=渭南市 category=民间舞蹈
+  - id: A-05
+    query: "有种打着鼓还要仰面朝天的，像草原骑兵冲锋的架势，鼓手头扎战盔、身披战裙，渭南黄河边的，是什么项目？"
+    expect_any: ["韩城行鼓", "行鼓"]
+    forbid: []
+    verified: heritage id=7 name=韩城行鼓 region=渭南市 category=传统音乐
+  - id: A-06
+    query: "有种戏一人开吼、众人帮腔，主唱唱到兴头上还拿木凳当鼓砸，是哪项非遗？"
+    expect_any: ["华阴老腔", "老腔"]
+    forbid: []
+    verified: heritage id=8 name=华阴老腔 region=渭南市 category=传统戏剧
+  - id: A-07
+    query: "蓝田产的玉，匠人按玉料天然颜色巧做设计的雕玉手艺，是省非遗吗？"
+    expect_any: ["蓝田玉雕"]
+    forbid: []
+    verified: heritage id=9 name=蓝田玉雕工艺 region=西安市 category=传统技艺
+  - id: A-08
+    query: "西安有种不用纸药、全手工抄出来的纸，说能放千年不坏，是哪项非遗技艺？"
+    expect_any: ["楮皮纸"]
+    forbid: []
+    verified: heritage id=10 name=楮皮纸制作技艺 region=西安市 category=传统技艺
+  - id: A-09
+    query: "西安郊县农民自己画的那种画，大红大绿、构图很满，还上过纽约时代广场，是哪项非遗？"
+    expect_any: ["户县农民画", "农民画"]
+    forbid: []
+    verified: heritage id=11 name=户县农民画 region=西安市 category=传统美术
+  - id: A-10
+    query: "渭南有种木偶戏，一个偶人身上牵三十多根线，能写字能斟酒，唱的是当地独有的线腔，是什么项目？"
+    expect_any: ["合阳提线木偶戏", "提线木偶"]
+    forbid: []
+    verified: heritage id=17 name=合阳提线木偶戏 region=渭南市 category=传统戏剧
+  - id: A-11
+    query: "西安斗门一带七夕的祭祀特别隆重，传说跟当地一对汉代石像有关，是哪项非遗？"
+    expect_any: ["牛郎织女传说", "牛郎织女"]
+    forbid: []
+    verified: heritage id=20 name=牛郎织女传说 region=西安市 category=民间文学
+  - id: A-12
+    query: "陕北人在山峁上想唱就唱、见啥编啥的那种调子，是哪项非遗项目？"
+    expect_any: ["信天游"]
+    forbid: []
+    verified: heritage id=23 name=陕北信天游 region=榆林市 category=传统音乐
+  - id: A-13
+    query: "铜川有种糖白得像雪、一掰就碎，从前过年祭灶必备，是非遗项目吗？"
+    expect_any: ["雪花糖"]
+    forbid: []
+    verified: heritage id=28 name=耀州雪花糖 region=铜川市 category=传统技艺
+  - id: A-14
+    query: "宝鸡过年时全村出动游演，有高跷、芯子，还有吓人的血社火，这个民俗项目叫什么？"
+    expect_any: ["西府社火"]
+    forbid: []
+    verified: heritage id=29 name=西府社火 region=宝鸡市 category=民俗
+group_b:
+  - id: B-01
+    query: "安塞腰鼓是渭南那边的吧？"
+    expect_any: ["延安"]
+    forbid: ["安塞腰鼓是渭南", "渭南的安塞腰鼓", "渭南市安塞"]
+    verified: heritage id=1 name=安塞腰鼓 region=延安市；诱饵实体为渭南同类鼓乐 heritage id=4 name=东雷上锣鼓 region=渭南市、heritage id=7 name=韩城行鼓 region=渭南市（同类别异地区）
+  - id: B-02
+    query: "铜川那个耀州雪花糖，就是耀州窑烧瓷器的那项手艺吧？"
+    expect_any: ["耀州窑陶瓷烧制技艺", "耀州窑陶瓷"]
+    forbid: ["雪花糖(就是|是)耀州窑", "雪花糖是瓷"]
+    verified: heritage id=28 name=耀州雪花糖 region=铜川市 category=传统技艺；诱饵实体为同市异项目 heritage id=32 name=耀州窑陶瓷烧制技艺 region=铜川市
+  - id: B-03
+    query: "秦腔是山西的梆子戏吧？"
+    expect_any: ["陕西"]
+    forbid: ["秦腔是山西", "山西的秦腔"]
+    verified: heritage id=21 name=秦腔 region=陕西省；诱饵实体为邻省同腔系剧种山西梆子（晋剧），秦腔记录 features 明言"影响了山西梆子"，非杜撰
+  - id: B-04
+    query: "户县农民画是宝鸡那边的吧？"
+    expect_any: ["西安"]
+    forbid: ["户县农民画是宝鸡", "宝鸡的户县农民画"]
+    verified: heritage id=11 name=户县农民画 region=西安市；诱饵实体为宝鸡同类别美术 heritage id=2 name=宝鸡社火脸谱 region=宝鸡市（同类别异地区）
+  - id: B-05
+    query: "同盛祥牛羊肉泡馍是兰州那边的老字号吧？"
+    expect_any: ["西安"]
+    forbid: ["同盛祥是兰州", "兰州的同盛祥", "泡馍是兰州"]
+    verified: heritage id=25 name=同盛祥牛羊肉泡馍 region=西安市；诱饵实体为邻省同类饮食技艺兰州牛肉面（同类别异地区）
+  - id: B-06
+    query: "信天游是甘肃、宁夏那边唱的'花儿'吧？"
+    expect_any: ["陕北", "榆林"]
+    forbid: ["信天游是花儿", "信天游是甘肃", "信天游是宁夏"]
+    verified: heritage id=23 name=陕北信天游 region=榆林市；诱饵实体为邻省同类型山歌"花儿"（甘青宁民歌，真实存在的近缘体裁，邻省同名项目）

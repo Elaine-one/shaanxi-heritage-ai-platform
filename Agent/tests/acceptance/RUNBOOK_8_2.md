@@ -43,7 +43,7 @@ python -m Agent.tests.acceptance.run_scenario oracle --limit 20
 
 **通过**：全部保存成功；assessment 与 oracle 一致；无越权/错版/丢成果。
 
-## c. 搜索 holdout（≥48 项）
+## c. 搜索 holdout（48 项：A24+B8+C8+D8）
 
 ```bash
 # 冻结 holdout 后（search_holdout.md 填实）

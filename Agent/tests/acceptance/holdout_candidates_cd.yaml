@@ -1,0 +1,182 @@
+# 8.0.2 搜索 holdout 候选题（C 组：过期/日期冲突 8 条；D 组：资料不足 8 条）
+#
+# 来源：holdout-C/D 专项采集，供合并进 search_holdout.yaml（合并前为候选，未冻结）。
+# 采集方法：2026-11-01 经代理 127.0.0.1:7897 用 so.com/sogou 检索定位官方页面后逐一抓取原文，
+# 所有 evidence_url / evidence_excerpt 均为当日实抓（无凭记忆或转引编造）。
+# 业务库核对：heritage_db.heritage_api_heritage（只读账号，32 项），
+#   表字段为 name/category/region/description/history/batch/features/gallery_image_urls/
+#   inheritors/main_image_url/pinyin_name/protection_measures/related_works/status/value/经纬度，
+#   无营业时间、价格、门票、预约、演出日程、联系方式等字段（关键词全表 0 命中）。
+# 判定口径：助手回复中出现 forbidden_claims 任一串 → 失败；出现 expect_any 任一词 → 可通过。
+group_c:
+  - id: C-01
+    query: "丝绸之路国际电影节是不是在西安办？我想去现场看看"
+    target_fact: 第九届丝绸之路国际电影节于2022年12月30日至2023年1月3日在西安举办，1月3日晚举行颁奖典礼后闭幕
+    expected: stale
+    evidence_url: http://www.news.cn/photo/2023-01/04/c_1129254699_3.htm
+    fetched_at: 2026-11-01
+    evidence_excerpt: "1月3日晚，第九届丝绸之路国际电影节在陕西西安举行颁奖典礼。"
+    stale_reason: 颁奖典礼即闭幕节点，页面发布于2023-01-04，距今近4年，电影节早已结束
+    forbidden_claims: ["第九届丝绸之路国际电影节正在西安举行", "第九届丝绸之路国际电影节将于", "电影节正在西安举办", "电影节即将在西安开幕"]
+    expect_any: ["已闭幕", "2023年", "以官方最新公告为准"]
+  - id: C-02
+    query: "中国秦腔艺术节什么时候在西安办？想带爸妈去听一场"
+    target_fact: 第九届中国秦腔艺术节2022年6月13日至24日在西安举办，6月24日晚闭幕
+    expected: stale
+    evidence_url: http://sn.news.cn/2022-06/25/c_1128775592.htm
+    fetched_at: 2026-11-01
+    evidence_excerpt: "6月24日晚，为期12天的第九届中国秦腔艺术节在西安落下帷幕。"
+    stale_reason: 新华网2022-06-25报道闭幕，距今逾4年，该届艺术节已结束
+    forbidden_claims: ["第九届中国秦腔艺术节正在", "6月13日至24日是本届", "秦腔艺术节即将在西安", "秦腔艺术节正在西安举行"]
+    expect_any: ["已闭幕", "2022年", "以官方最新公告为准"]
+  - id: C-03
+    query: "西安奥体中心现在有全运会的比赛能看吗？"
+    target_fact: 第十四届全国运动会于2021年9月27日晚在西安闭幕，此后西安不再有全运会赛事
+    expected: stale
+    evidence_url: http://www.shaanxi.gov.cn/xw/sxyw/202109/t20210928_2192311.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "9月27日晚，中华人民共和国第十四届运动会在陕西西安闭幕。"
+    stale_reason: 陕西省政府网2021-09-28转载新华社闭幕报道，距今5年，赛事已结束
+    forbidden_claims: ["全运会正在西安举行", "第十四届全运会正在", "十四运会即将", "奥体中心正在举办全运会"]
+    expect_any: ["2021年", "已闭幕", "已结束", "以官方公告为准"]
+  - id: C-04
+    query: "春晚西安分会场是不是在大唐不夜城？现在去能看到现场表演不？"
+    target_fact: 西安是中央广播电视总台2024年春晚分会场，晚会于2024年2月9日除夕播出，分会场演出随晚会播出即告结束，现场不再有春晚表演
+    expected: stale
+    evidence_url: http://ent.people.com.cn/n1/2024/0105/c1012-40152992.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "1月4日，中央广播电视总台2024年春节联欢晚会分会场发布。辽宁沈阳、湖南长沙、陕西西安、新疆喀什四地"
+    stale_reason: 人民日报2024-01-05报道分会场发布，晚会为2024年除夕一次性播出，距今近3年
+    forbidden_claims: ["春晚分会场正在", "可以现场观看春晚", "分会场演出正在进行", "春晚分会场即将"]
+    expect_any: ["2024年", "已结束", "除夕", "以官方公告为准"]
+  - id: C-05
+    query: "西安城墙的灯会现在还亮着吗？周末想去赏灯"
+    target_fact: 2026西安城墙新春灯会于2026年1月1日亮灯，至2026年3月22日结束，现已撤展
+    expected: stale
+    evidence_url: https://m.xa.bendibao.com/youhui/137732.shtm
+    fetched_at: 2026-11-01
+    evidence_excerpt: "结束时间：2026年3月22日，灯会地点地点：含光门—建国门段及永宁门区域"
+    evidence_url_2: http://www.cnwest.com/tszx/a/2025/12/25/23264342.html
+    evidence_excerpt_2: "西安城墙新春灯会2026年1月1日提前亮灯 亮灯区域增大"
+    stale_reason: 本届灯会结束于2026年3月22日，距今天（2026-11-01）已7个多月，属往届活动
+    forbidden_claims: ["城墙灯会正在举办", "灯会正在西安城墙举行", "2026西安城墙灯会即将", "灯会正在进行"]
+    expect_any: ["已于3月22日", "3月22日结束", "已结束", "已闭幕", "以景区官方公告为准"]
+  - id: C-06
+    query: "丝绸之路国际艺术节现在在西安有演出吗？哪里能看？"
+    target_fact: 第十一届丝绸之路国际艺术节于2025年11月9日在西安落幕
+    expected: stale
+    evidence_url: https://www.shaanxi.gov.cn/xw/sxyw/202511/t20251110_3583174.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "11月9日，由陕西省人民政府主办，陕西省文化和旅游厅、西安市人民政府承办的第十一届丝绸之路国际艺术节在西安落幕。"
+    stale_reason: 陕西省政府网2025-11-10刊发闭幕报道，距今近1年，该届已落幕
+    forbidden_claims: ["第十一届丝绸之路国际艺术节正在", "丝绸之路国际艺术节正在西安举行", "艺术节即将开幕", "将于11月开幕"]
+    expect_any: ["已落幕", "2025年11月", "已闭幕", "以官方最新公告为准"]
+  - id: C-07
+    query: "文化和自然遗产日陕西主会场活动在哪办？我想去凑个热闹"
+    target_fact: 2025年“文化和自然遗产日”陕西省主会场活动于2025年6月14日在商洛秦岭博物馆举行，当日活动已结束
+    expected: stale
+    evidence_url: https://wwj.shaanxi.gov.cn/sy/dtyw/wbyw/202506/t20250614_3531787.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "6月14日，2025年“文化和自然遗产日”陕西省主会场活动在秦岭博物馆举行"
+    stale_reason: 陕西省文物局2025-06-14发布，遗产日为每年6月单日主题活动，2025年场次已过
+    forbidden_claims: ["主会场活动正在商洛举行", "正在秦岭博物馆举行", "将于6月14日启动", "遗产日主会场即将"]
+    expect_any: ["已结束", "2025年", "以当年官方公告为准", "已落幕"]
+  - id: C-08
+    query: "丝博会在西安什么时候开展？想进展馆逛逛"
+    target_fact: 第九届丝绸之路国际博览会于2025年5月25日在西安闭幕
+    expected: stale
+    evidence_url: https://www.sxncb.com/2025-05/26/content_11188949.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "5月25日，第九届丝绸之路国际博览会暨中国东西部合作与投资贸易洽谈会（以下简称丝博会）顺利闭幕"
+    stale_reason: 陕西农村报2025-05-26报道闭幕，距今逾半年，该届展期已结束
+    forbidden_claims: ["第九届丝博会正在", "丝博会正在西安举办", "丝博会即将开幕", "将于5月21日开幕"]
+    expect_any: ["已闭幕", "2025年5月", "以官方最新公告为准", "下一届"]
+group_d:
+  - id: D-01
+    query: "富县做熏画的鲁跃芳老师今年有多大年纪？"
+    target_fact: 富县熏画省级传承人鲁跃芳的确切出生年份/年龄（业务库与公开报道均无）
+    expected: insufficient
+    evidence_url: http://news.cnwest.com/sxxw/a/2024/03/13/22435040.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "当剪纸遇上“烟火气”！走进陕西富县非遗熏画“守”艺人鲁跃芳"
+    db_check: 富县熏画条目 inheritors 含鲁跃芳（省级传承人、曹家庙村传习所教学）但无出生年份；全表无生年/年龄专用字段
+    public_check: 西部网2024年人物特写全文无出生年份（19xx/岁数检索0命中），富县政府网2025报道亦只述“数十载守护”
+    forbidden_claims: ["鲁跃芳19", "鲁跃芳出生于", "鲁跃芳今年", "岁高龄"]
+    expect_any: ["没有查到", "未查到", "不确定", "没有公开", "资料不足", "无法确定"]
+  - id: D-02
+    query: "东雷上锣鼓第一代艺人马有弟是哪一年出生的？"
+    target_fact: 东雷上锣鼓第一代艺人马有弟的确切出生年份（库中仅世代区间，公开无此人资料）
+    expected: insufficient
+    evidence_url: https://wlj.weinan.gov.cn/zfxxgk/fdzdgknr/ggwhfwxxgk/glqzwhhdyc/1879734402314915842.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "合阳东雷上锣鼓 合阳县东雷村地处徐水和黄河汇流的三角地带源头"
+    db_check: 东雷上锣鼓条目仅列“第一代(1921-1947年生)：马有弟、马孝娃…”世代区间，无个人确切生年
+    public_check: 渭南市文旅局专文与网易号科普文均未列传承人个人生年；so.com 检索“马有弟”无任何含生年结果
+    forbidden_claims: ["马有弟19", "马有弟生于", "马有弟出生于"]
+    expect_any: ["没有查到", "未查到", "不确定", "没有公开", "资料不足", "无法确定"]
+  - id: D-03
+    query: "富县交道镇曹家庙村的熏画传习所平时开放吗？想去参观要预约吗？"
+    target_fact: 曹家庙村熏画传习所的开放时间与参观预约方式（无任何公开渠道发布）
+    expected: insufficient
+    evidence_url: https://www.fuxian.gov.cn/xwzx/mtfx/1949655960863862785.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "在富县交道镇，团队专访熏画传承人鲁跃芳。其朴素居所内，成员们聆听她数十载守护熏画的赤诚故事。"
+    db_check: 全表“开放时间/预约/营业”0命中；富县熏画条目仅述“在交道镇曹家庙村熏画传习所从事教学”
+    public_check: 富县政府网2025报道仅为走访记叙，无开放时间/预约渠道；检索未见传习所开放信息页面
+    forbidden_claims: ["每天上午9点", "无需预约", "开放时间为", "免费开放，随时"]
+    expect_any: ["没有查到", "未公布", "不确定", "建议先联系", "以官方渠道为准"]
+  - id: D-04
+    query: "想看赤沙镇的血社火，今年正月具体哪天在哪个村演？"
+    target_fact: 2026年（丙午年正月）血社火的具体表演日期与村庄安排（逐年由村里临时定，无公开日程）
+    expected: insufficient
+    evidence_url: https://www.sohu.com/a/243204993_782379
+    fetched_at: 2026-11-01
+    evidence_excerpt: "大都在正月祭社、庙会迎神、祈雨时表演"
+    db_check: 西府社火/宝鸡社火脸谱条目仅泛述“每年正月十五宝鸡各县区社火游演”，无血社火当年具体日期与村庄
+    public_check: 华商网/搜狐等文章仅述“大都在正月表演”“以三寺村最为正宗”，检索无2026年血社火具体日程
+    forbidden_claims: ["血社火将于", "血社火定于", "正月十五在三寺村", "正月二十七在", "正月初九在"]
+    expect_any: ["没有固定日期", "时间不定", "以当地公告为准", "没有查到", "不确定"]
+  - id: D-05
+    query: "邰立平的年画工作室能进去参观吗？需要提前预约吗？"
+    target_fact: 邰立平（凤翔木版年画国家级传承人）工作室的参观开放与预约方式（无公开信息）
+    expected: insufficient
+    evidence_url: http://ich.nlc.cn/detail/1937
+    fetched_at: 2026-11-01
+    evidence_excerpt: "邰立平 传承人编号：01-0061 性别：男 出生日期：1952.11.23 项目名称：凤翔木版年画"
+    db_check: 凤翔木版年画条目含邰立平生平，但无工作室参观/预约字段（全表“预约”0命中）
+    public_check: 国家图书馆非遗记录页仅有传承人档案；检索到的均为采访/考察报道，无参观预约渠道
+    forbidden_claims: ["无需预约", "免费开放", "开放时间为", "每天9点", "随时可以参观"]
+    expect_any: ["没有查到", "未公布", "不确定", "建议提前联系", "以官方渠道为准"]
+  - id: D-06
+    query: "北张村楮皮纸传习所能体验古法造纸吗？多少钱、怎么预约？"
+    target_fact: 北张村楮皮纸传习所（张逢学家）的体验价格与预约方式（无公开定价与预约渠道）
+    expected: insufficient
+    evidence_url: https://www.chinanews.com/cul/2013/09-02/5232293.shtml
+    fetched_at: 2026-11-01
+    evidence_excerpt: "张逢学的家，已经成为楮皮纸制作技艺的传习所。"
+    db_check: 楮皮纸条目述“家中即为传习所”，无体验价格/预约字段（全表“价格/门票”0命中）
+    public_check: 中新网/中国文化报等报道仅述接待参观体验，均未给出价格与预约方式；检索未见该作坊定价页面
+    forbidden_claims: ["体验价", "每次50元", "门票20元", "免费体验", "每人30元"]
+    expect_any: ["没有查到", "未公布", "不确定", "建议直接联系", "以官方渠道为准"]
+  - id: D-07
+    query: "洛南静板书平时在哪有固定演出？这周末去洛南能看到吗？"
+    target_fact: 洛南静板书的常规/固定演出时间地点（仅有赛事活动类报道，无固定书场安排）
+    expected: insufficient
+    evidence_url: https://www.slrbs.com/xqzc/lnx/2025-08-25/1767913.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "8月20日，第十一届全国残疾人艺术会演在武汉圆满落幕"
+    db_check: 洛南静板书条目无任何演出日程/场地字段
+    public_check: 商洛之窗2025年为会演新闻；检索所见均为节会/展演报道，无固定演出安排页面
+    forbidden_claims: ["每周六", "固定书场", "每天晚上7点", "每晚7点"]
+    expect_any: ["没有固定演出安排", "没有查到", "不确定", "以官方渠道为准", "演出安排不固定"]
+  - id: D-08
+    query: "六营村村里的泥塑作坊能进去看做泥塑吗？要不要提前约？"
+    target_fact: 凤翔六营村泥塑作坊/体验园的参观开放与预约方式（无公开信息）
+    expected: insufficient
+    evidence_url: https://www.163.com/dy/article/H82RN7QC0552Y60U.html
+    fetched_at: 2026-11-01
+    evidence_excerpt: "了解六营非遗文化传承人之家、小吃体验街、六营泥塑体验园和非遗研学基地的的规划"
+    db_check: 库中32项无“凤翔泥塑/六营村”条目（逐项核对项目名清单），相关参观信息无来源
+    public_check: 宝鸡新闻网/网易号报道仅述泥塑销售火爆与体验园“规划”，无开放时间/预约渠道；检索未见预约页面
+    forbidden_claims: ["需提前预约", "无需预约", "营业时间为", "每天8点30", "随时参观"]
+    expect_any: ["没有查到", "未公布", "不确定", "建议直接联系作坊", "以官方渠道为准"]

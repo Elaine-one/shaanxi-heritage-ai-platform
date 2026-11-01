@@ -39,6 +39,7 @@ def test_all_names_sorted_unique(module_path: str) -> None:
     assert len(names) == len(set(names)), f"{module_path}.__all__ 存在重复项"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("module_path", (
     "Agent.runtime.model_provider",
     "Agent.runtime.loop.controlled_model_stage",

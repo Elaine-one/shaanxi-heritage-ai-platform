@@ -56,6 +56,9 @@ python -m Agent.tests.acceptance.build_matrix_map --check
 | 3 | 前端单元 | `node --test frontend/tests/unit/*.test.cjs` | 全绿（基线 58） |
 | 4 | 前端语法 | `node --check frontend/js/pages/agent-workbench.js` 等 | 无输出 |
 | 5 | 矩阵映射同步 | `python -m Agent.tests.acceptance.build_matrix_map --check` | `matrix map 同步 OK` |
+| 5b | 矩阵逐条映射 | `python -m Agent.tests.acceptance.matrix_mapping_check` | 248 条全覆盖、0 问题 |
+| 5c | 报告模型评审 | `python -m Agent.tests.acceptance.run_scenario review --limit 3` | 五项打分 + P0/P1 清单 |
+| 5d | 6 画像体验 | `python -m Agent.tests.acceptance.user_personas` | 逐画像对话与截图进 `temp/live-browser/` |
 | 6 | 隔离审计 | 见下方 SQL | 计数为 0（无遗留测试数据） |
 | 7 | 配置清单 | 附录 B 全部键已在 `.env.example` | 逐项核对 |
 | 8 | 回退预案 | §0.8 基线固化结果 | 可执行 |

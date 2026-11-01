@@ -71,6 +71,7 @@ def _wait_server(server, timeout=10.0):
     assert server.started, "uvicorn did not start"
 
 
+@pytest.mark.slow
 def test_http_disconnect_does_not_cancel_the_run_and_status_is_authoritative():
     app, stub = _app()
     with socket.socket() as probe:

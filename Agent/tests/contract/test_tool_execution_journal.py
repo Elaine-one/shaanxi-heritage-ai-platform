@@ -311,6 +311,7 @@ def worker(root, *arguments):
     return [sys.executable, "-m", "Agent.tests.fixtures.tool_recovery_worker", "--root", str(root), *arguments]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("unknown_write,deny_write", [(False, False), (True, False), (False, True)])
 def test_kill_process_then_recover_without_duplicate_write_or_review(tmp_path, unknown_write, deny_write):
     flags = ["--unknown-write"] if unknown_write else []

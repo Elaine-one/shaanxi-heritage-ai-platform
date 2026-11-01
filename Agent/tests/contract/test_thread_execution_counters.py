@@ -82,16 +82,20 @@ class _FakeCounterStore:
 
 
 def _harness_with_store(store, *, limits=None):
-    """最小 PersistentHarness 替身：只装配上限拦截所需依赖。"""
-    from types import SimpleNamespace
+    """真实装配的 PersistentHarness：复用 test_persistent_harness._build_harness，
+    仅把 run_store 换成计数能力替身并（可选）覆盖上限配置。
 
-    from Agent.runtime.persistent_harness import PersistentHeritageHarness
+    ``__init__`` 的 fail-closed 校验（context_assembler/tool_catalog）与
+    计数能力探测（transition 签名 + thread_counters 方法）均按真实构造
+    路径执行，不再 ``object.__new__`` 绕过构造器。
+    """
+    from dataclasses import replace as _replace
 
-    harness = object.__new__(PersistentHeritageHarness)
-    harness._run_store = store
-    harness._deps = SimpleNamespace(
-        require=lambda name: limits if name == "limits" else None)
-    harness._store_supports_counters = True
+    from Agent.tests.contract.test_persistent_harness import _build_harness
+
+    harness, *_ = _build_harness(store=store)
+    if limits is not None:
+        harness._deps = _replace(harness._deps, limits=limits)
     return harness
 
 
@@ -164,13 +168,10 @@ class TestFinalizeSettlement:
 
         store = _FakeCounterStore()
         harness = _harness_with_store(store, limits=_limits())
-        harness._finalized = set()
-        harness._cleanup_local = lambda run_id: None
-        harness._touch_thread = lambda thread_id: None
-        harness._projector = None
-        harness._transcript_repo = _FakeTranscript()
-        harness._deps = type("D", (), {
-            "require": staticmethod(lambda name: _FakeEventStore())})()
+        # 计数替身 store 未实现 Run 存取契约（无 get；transition 返回
+        # bool 而非 PersistedRun 行），故仅替换 _load_run/_transition 这
+        # 两个 store 依赖点；harness 本体为真实装配（fail-closed 校验与
+        # 计数能力探测已按真实构造路径执行）。
         harness._load_run = lambda run_id: PersistedRun(
             run_id=run_id, thread_id="t", user_id="u", status=RunStatus.RUNNING,
             created_at="2026-01-01T00:00:00+00:00",
@@ -212,31 +213,6 @@ class TestFinalizeSettlement:
             status=RunStatus.FAILED, counters=ThreadCounters(model_steps=3))
         # 本替身支持能力 → 收到；下一例验证不支持时不传
         assert store.transitions[-1][2] is not None
-
-
-class _FakeTranscript:
-    """可见输出落库替身（append/list_messages 最小面）。"""
-
-    def __init__(self):
-        self.messages = []
-
-    def list_messages(self, thread_id):
-        return list(self.messages)
-
-    def append(self, message):
-        self.messages.append(message)
-        return message
-
-
-class _FakeEventStore:
-    def list_after(self, run_id, after_event_id=0):
-        return ()
-
-    def list_events(self, run_id, after_event_id=0):
-        return ()
-
-    def append(self, *a, **k):
-        return None
 
 
 def _terminal_run(status):

@@ -67,7 +67,7 @@ requires_bge = pytest.mark.skipif(
     not _MODEL_DIR.is_dir(), reason=f"本地 bge-small-zh 模型不存在: {_MODEL_DIR}"
 )
 
-pytestmark = [pytestmark, requires_bge]
+pytestmark = [pytestmark, pytest.mark.slow, requires_bge]
 
 _BGE_DIM = 512
 

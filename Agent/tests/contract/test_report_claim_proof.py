@@ -168,6 +168,24 @@ class TestStructuredRecordChannel:
         assert any(item.startswith("weather:2026-11-01") for item in check["verified"])
         assert "小雨" in check["excerpt"]
 
+    def test_uncertain_weather_written_as_fact_is_rejected(self):
+        """预报期外的天气不能在 insight/tips 里写成已知事实（真机 2026-11-01）。"""
+        claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
+                       claim="第一天有小雨")
+        notes = _notes(claim, insight="当天有毛毛雨，带把伞、穿防滑的鞋。")
+        with pytest.raises(ReportContentConflict) as error:
+            _document(notes, self._weather_record(status="needs_confirmation",
+                                                 summary="小雨"))
+        assert "超出可靠预报期" in str(error.value)
+
+    def test_uncertain_weather_conditional_wording_is_allowed(self):
+        claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
+                       claim="第一天可能下雨")
+        notes = _notes(claim, insight="若遇雨改室内，出发前再确认天气。")
+        document = _document(notes, self._weather_record(
+            status="needs_confirmation", summary="小雨"))
+        assert document["days"]
+
     def test_weather_window_not_covering_plan_date_is_rejected(self):
         claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
                        claim="第一天有小雨")
