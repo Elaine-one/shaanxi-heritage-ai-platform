@@ -105,6 +105,19 @@ def _db_metrics(thread_id: str) -> dict:
                            WHERE thread_id=%s AND status='saved'
                            ORDER BY created_at DESC LIMIT 1""", (thread_id,))
             row = cur.fetchone()
+            # 结构化预算判据（审核 2026-11-02 P1）：不能只靠用户可见文案。
+            # runs.error_code / report_operations 的 incomplete+budget_exhausted
+            # 才是权威终态；content_delta 文案只作兜底。
+            cur.execute("""SELECT status, reason_code FROM report_operations
+                           WHERE thread_id=%s ORDER BY created_at DESC LIMIT 5""",
+                        (thread_id,))
+            ops = cur.fetchall()
+            structured_exhausted = (
+                any(status == "incomplete" and reason == "budget_exhausted"
+                    for status, reason in ops)
+                or any(code == "RUN_LIMIT_EXCEEDED"
+                       for _rid, _status, code, _kind in
+                       [(r[0], r[1], r[2], None) for r in runs]))
     finally:
         conn.close()
     return {
@@ -112,7 +125,7 @@ def _db_metrics(thread_id: str) -> dict:
         "tool_calls": sum(tools.values()),
         "tool_mix": dict(sorted(tools.items(), key=lambda kv: -kv[1])[:6]),
         "tokens": tokens,
-        "budget_exhausted": exhausted,
+        "budget_exhausted": exhausted or structured_exhausted,
         "saved_report": row[0] if row else None,
     }
 
