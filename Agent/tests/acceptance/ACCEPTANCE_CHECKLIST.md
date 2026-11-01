@@ -34,8 +34,9 @@
 | 默认门禁 | `python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q` | 3765 passed / 2 skipped |
 | MySQL 集成 | `AGENT_DB_ENV_FILE=<绝对路径>/data/test-mysql-t1/test.env python -m pytest Agent/tests/integration -q` | 370 passed / 8 skipped |
 | 用户旅程（含报告） | `python -m Agent.tests.acceptance.run_scenario scenario --name report` | 12/12 |
+| 6 画像体验 | `python -m Agent.tests.acceptance.user_personas` | 6 个画像逐轮记录；首轮即弹 4 题卡、报告可保存 |
 | 用户旅程（含切后台/长会话） | `python -m Agent.tests.acceptance.run_scenario scenario --name report_extended` | 14/14 |
-| 搜索 holdout | `python -m Agent.tests.acceptance.run_scenario holdout` | **48 条**（A24+B8+C8+D8，保留集 36）；判定：正例命中 ≥75%、诱饵/过期/资料不足三组零违规 |
+| 搜索 holdout | `python -m Agent.tests.acceptance.run_scenario holdout [--group X]` | **48 条**（A24+B8+C8+D8，保留集 36）；2026-11-01 实测 A 23/24、B 8/8（判分修复后离线验算）、C 8/8、D 7/7（1 条额度中断排除） |
 | 内容 oracle（脚本硬门） | `python -m Agent.tests.acceptance.run_scenario oracle --limit 20` | 全部 PASS（C-01..C-07：结构/内部术语/钟点/待落实段/不出现内部证据区） |
 | 报告质量评审（模型） | `python -m Agent.tests.acceptance.run_scenario review --limit 3` | 用户视角五项打分 + P0/P1 问题清单；不阻断，但 P0/P1 进交付清单 |
 | 248 矩阵统计 | `python -m Agent.tests.acceptance.run_scenario matrix` | **248 条 = covered 17 / gap 12 / needs_review 219**（§1–§10 的 21 组，历史区不计入） |

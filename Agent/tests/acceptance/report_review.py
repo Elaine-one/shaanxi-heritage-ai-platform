@@ -63,7 +63,9 @@ _SYSTEM = """你是刚拿到一份旅行攻略的普通用户，不是开发者�
 
 
 def _plain_text(html: str) -> str:
-    text = re.sub(r"(?is)<(script|style).*?</>", "", html)
+    # 必须整段删除 script/style 的内容：旧写法 `.*?</>` 只吃到第一个 ">"，
+    # 把标签删了、CSS 正文留下来，评审模型会误判"正文开头露出 CSS"。
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", " ", html)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
