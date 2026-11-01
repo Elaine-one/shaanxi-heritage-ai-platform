@@ -41,7 +41,7 @@ metadata:
    老字号与非遗美食类关键词；地图检索不等于营业或预约核实，能力不可用要
    如实说明，不要用印象补。查项目身份与特色用 `query_heritage`，查当前演出/营业须进一步读原文。
 4. **提出统一活动**。**只有查到的项目才标 heritage**：`query_heritage` 返回过该项目（有 heritage_id）才用 `kind=heritage` 并绑定观察记录；资料库里没有的手艺/村落体验按 `poi` 安排（写清 place），不要为一个查不到的项目反复提交同一份提案。
-4. **提出统一活动**。用 `read_working_draft` 的实际版本和地点身份提交 `edit_working_draft` 的 days/items；由当前主 Agent 决定节奏、交通、住宿和留白。首次用 replace_days，局部修改用 add/add_many/update/remove/reorder/move。地点已知就复用其 place_id/name，实际地点变化写显式 transport；未知保留具体缺口，不能为绕过位置校验删空已知地点。允许倒数第二天返回、最后一天休息。
+4. **提出统一活动**。用 `read_working_draft` 的实际版本和地点身份提交 `edit_working_draft` 的 days/items；由当前主 Agent 决定节奏、交通、住宿和留白。首次用 replace_days **一次写好所有已确定的天**（`days` 数组可含多天），不要逐天多次提交；只有用户点名改某一天/某一项时才用 update。edit_working_draft 的返回已包含最新工作稿视图，**不要紧接着再 read_working_draft**；read_thread_research 同一份资料不要反复回读，记住 record_id 即可。地点已知就复用其 place_id/name，实际地点变化写显式 transport；未知保留具体缺口，不能为绕过位置校验删空已知地点。允许倒数第二天返回、最后一天休息。
 5. **对照草稿与目标**。把新查到的结果与最新工作稿、用户目标对照；发现矛盾就继续
    调查或问关键取舍，而不是宣布完成。需要时用 `read_working_draft` 看当前版本。
 
@@ -110,7 +110,7 @@ metadata:
 ### 活动提交边界
 
 - 始终使用最新 expected_revision_id 和 expected_draft_version；版本冲突先读最新状态，字段/来源拒绝按具体诊断修正。
-- 同一响应对同一工作稿只提交一次，多条新增合并 add_many。replace_days 仅替换明确列出的日；其他日保持。
+- 同一响应对同一工作稿只提交一次，多条新增合并 add_many；整段修订用 replace_days （可一次多天）而不是连续多次 update。replace_days 仅替换明确列出的日，其他日保持。
 - 交通必须声明 origin/destination/mode。路线估算只能绑定本会话真实 route_record_id，不能把模型数字提交为 provider 测量。
 - 手选/收藏非遗保留真实 heritage_id；普通 POI/餐饮/休息不能冒充非遗身份。查询得到的项目还必须把同一次 `query_heritage` 的 `research_record_status.record_id` 填进该活动的 `observation_ids`，只写 heritage_id 会被拒绝；工具错误会给出可用记录 ID，按提示补齐后重试。地点未知时留空并保留缺口。
 - 编辑成功只表示新工作版本已保存；要更新报告还需生成新的报告版本。报告目标形成后不能删改用户核心要求；工作稿变化后用 `begin_report_task` + supersedes_operation_id 重绑定。
