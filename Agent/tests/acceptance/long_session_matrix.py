@@ -82,7 +82,7 @@ def _db_metrics(thread_id: str) -> dict:
             for run_id, status, code in runs:
                 cur.execute("""SELECT payload FROM runtime_events
                                WHERE run_id=%s AND type='model_usage'
-                                 AND payload LIKE '%settled%'""", (run_id,))
+                                 AND payload LIKE '%%settled%%'""", (run_id,))
                 for (payload,) in cur.fetchall():
                     try:
                         tokens += int(json.loads(payload).get("actual_tokens") or 0)
@@ -98,7 +98,7 @@ def _db_metrics(thread_id: str) -> dict:
                         pass
                 cur.execute("""SELECT payload FROM runtime_events
                                WHERE run_id=%s AND type='content_delta'
-                                 AND payload LIKE '%额度已用完%'""", (run_id,))
+                                 AND payload LIKE '%%额度已用完%%'""", (run_id,))
                 if cur.fetchone():
                     exhausted = True
             cur.execute("""SELECT assessment FROM report_operations
@@ -245,7 +245,11 @@ def main(argv: list[str] | None = None) -> int:
     for spec in scenarios:
         print(f"=== {spec['id']} {spec['days']}天 {spec['origin']} "
               f"{spec['party']}人 {spec['mode']} 预算{spec['budget']} ===", flush=True)
-        record = run_scenario(spec, base_url=args.base_url)
+        try:
+            record = run_scenario(spec, base_url=args.base_url)
+        except Exception as error:  # noqa: BLE001 — 单会话失败不中断整批
+            print(f"  !! 会话失败：{type(error).__name__}: {error}", flush=True)
+            record = {**spec, "error": f"{type(error).__name__}: {error}"}
         output.append(record)
         for turn in record["turns"]:
             flag = "【弹卡】" if turn["question_card"] else ""
