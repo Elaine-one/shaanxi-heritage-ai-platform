@@ -59,7 +59,6 @@ def test_route_87_minutes_then_60_minute_visit_has_one_clock():
     [activity(start_time="24:00")],
     [activity(duration_minutes=True)],
     [activity(start_time="10:00"), activity(start_time="09:00")],
-    [activity("poi", place=place("乙城"))],
     [transport("乙城", "丙城")],
 ])
 def test_structural_counterexamples_are_rejected(items):
@@ -76,6 +75,11 @@ def test_unknown_place_is_not_claimed_as_known_and_rest_carries_known_position()
 
 
 def test_position_rejection_locates_all_gaps_instead_of_serial_guessing():
+    """硬冲突只剩**交通起点不符**；POI 换点按隐式移动推进（2026-11-01 放宽）。
+
+    真机：要求每个 POI 前补"从城市出发"的交通，一轮 7 处冲突、4 次提交
+    失败、工作稿落不了库。证据保证改为：声明的交通起点必须等于前一落点。
+    """
     with pytest.raises(ValidationError) as caught:
         parse([dict(day_index=1, items=[transport("错误起点", "乙城"),
             activity("poi", "参观", place=place("博物馆"))]),
@@ -83,12 +87,31 @@ def test_position_rejection_locates_all_gaps_instead_of_serial_guessing():
     error = caught.value.errors(include_input=False)[0]
     details = error["ctx"]["error"].details
     assert details["kind"] == "position_chain_conflict"
-    assert details["conflict_count"] == 3
+    assert details["conflict_count"] == 2
     conflicts = details["conflicts"]
-    assert [(item["day_index"], item["position"]) for item in conflicts] == [(1, 1), (1, 2), (2, 1)]
+    # (1,1) 起点错误；(2,1) 起点须是隐式移动后的落点「博物馆」
+    assert [(item["day_index"], item["position"]) for item in conflicts] == [(1, 1), (2, 1)]
     assert conflicts[0]["expected_place"] == place("甲城")
-    assert conflicts[1]["proposed_place"] == place("博物馆")
-    assert conflicts[2]["expected_place"] == place("博物馆")
+    assert conflicts[1]["expected_place"] == place("博物馆")
+
+
+def test_poi_place_changes_become_implicit_moves_not_conflicts():
+    plan = parse([dict(day_index=1, items=[
+        activity("poi", "甲", place=place("甲馆")),
+        activity("poi", "乙", place=place("乙馆")),
+    ])], departure=place("甲城"))
+    from Agent.domain.itinerary.activity_plan import analyze_position_chain
+    conflicts, count, implicit, omitted = analyze_position_chain(plan.days, plan.departure)
+    assert count == 0 and conflicts == []
+    assert [(row["position"], row["to"]["place_id"]) for row in implicit] == [
+        (1, "甲馆"), (2, "乙馆")]
+    assert omitted == 0
+    # 声明交通但起点不是隐式落点 → 仍硬拒
+    with pytest.raises(ValidationError):
+        parse([dict(day_index=1, items=[
+            activity("poi", "甲", place=place("甲馆")),
+            transport("甲城", "乙馆"),
+        ])], departure=place("甲城"))
 
 
 @pytest.mark.parametrize("payload", [

@@ -80,7 +80,9 @@ _FIELD_OPTION_MENU = "\n".join(
 
 _ASK_USER_DESCRIPTION = (
     "当你缺少继续推进所必需的信息（如出发地、行程天数、二选一的偏好）时，"
-    "向用户提出一个结构化问题。一次只问一个问题；用户对话里已经给出的"
+    "向用户提出结构化问题。**缺多个条件时用 questions 一次问 2-4 题**"
+    "（一次中断、用户逐题作答后统一提交，比反复追问省时）；只缺一个条件时"
+    "用 question。两种形态**二选一**，不要同时给。用户对话里已经给出的"
     "信息不得重复问。选项必须具体可点（如「西安市」「宝鸡市」，不是"
     "「A 地」）；开放问题给空 options 列表。多选题的答案将以「、」拼接"
     "返回给你。\n"
@@ -143,7 +145,37 @@ def build_ask_user_descriptor() -> ToolDescriptor:
             "properties": {
                 "question": {
                     "type": "string",
-                    "description": "问题文本，具体不空泛",
+                    "description": (
+                        "单题形态的问题文本（与 questions 二选一）。"
+                        "缺少多个条件时改用 questions 批量提问。"
+                    ),
+                },
+                "questions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "description": (
+                        "批量形态（与 question 二选一）：一次中断问 2-4 题，"
+                        "用户逐题作答后统一提交。每项字段与单题同义，"
+                        "但必须有唯一 id。"
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "minLength": 1, "maxLength": 64,
+                                   "description": "题目标识（本批内唯一）"},
+                            "prompt": {"type": "string", "minLength": 1,
+                                       "description": "该题正文"},
+                            "options": {"type": "array", "items": {"type": "string"},
+                                        "maxItems": 6},
+                            "multi_select": {"type": "boolean"},
+                            "allow_free_text": {"type": "boolean"},
+                            "field": {"type": "string",
+                                      "description": "该题对应的规划字段名（可选）"},
+                        },
+                        "required": ["id", "prompt"],
+                        "additionalProperties": False,
+                    },
                 },
                 "field": {
                     "type": "string",
@@ -168,7 +200,9 @@ def build_ask_user_descriptor() -> ToolDescriptor:
                     "description": "是否允许用户自定义输入",
                 },
             },
-            "required": ["question"],
+            # 二选一形态：question（单题）或 questions（批量）。
+            # provider 侧对"都没有/都非法"保留为普通工具调用，内核 fail-closed。
+            "required": [],
         },
         # ask_user 在 transport 层拦截，永不执行；timeout 仅为契约必填项。
         timeout_seconds=5,

@@ -347,7 +347,7 @@ def _load_dev_model_and_verify_url(
         "search_heritage_knowledge", "lookup_travel_location",
         "lookup_travel_weather", "lookup_travel_places",
         "lookup_travel_route", "lookup_travel_transit",
-        "lookup_day_nearby_places", "internet_search", "fetch_webpage",
+        "internet_search", "fetch_webpage",
     })
     tool_catalog = StaticToolCatalog([
         build_ask_user_descriptor(),

@@ -258,7 +258,10 @@ class TestToolDescriptors:
     def test_ask_user_descriptor_shape(self):
         d = build_ask_user_descriptor()
         assert d.name == ASK_USER_TOOL_NAME
-        assert d.input_schema["required"] == ["question"]
+        # T3 二选一形态（question 单题 / questions 批量）——见
+        # TestAskUserBatchSchema：批量能力必须在 schema 中可见。
+        assert d.input_schema["required"] == []
+        assert "questions" in d.input_schema["properties"]
         assert d.input_schema["properties"]["options"]["maxItems"] == 6
 
     def test_ask_user_declares_optional_field(self):
@@ -267,7 +270,7 @@ class TestToolDescriptors:
         才能与服务端反查词表对齐。"""
         d = build_ask_user_descriptor()
         assert "field" in d.input_schema["properties"]
-        assert d.input_schema["required"] == ["question"]
+        assert d.input_schema["required"] == []  # T3 二选一形态（见上）
         description = d.description
         for field in ("travel_mode", "departure_location", "travel_days"):
             assert field in description
@@ -294,3 +297,38 @@ class TestToolDescriptors:
         assert set(d.input_schema["properties"]) == {"fields"}
         assert "required" not in d.input_schema
         assert d.idempotent is True
+
+
+class TestAskUserBatchSchema:
+    """T3 批量提问必须在**工具 schema** 中可见（浏览器真机验收抓到的缺口）。
+
+    浏览器真实多轮发现：T3 协议/后端/前端全部实现，但 ``ask_user`` 的
+    input_schema 只有 ``question``、描述还写着"一次只问一个问题"——模型
+    永远不知道能一次问多题，批量能力**生产不可达**（"实现了没接上"第三例）。
+    """
+
+    def test_schema_exposes_questions_array(self):
+        from Agent.tools.agent_tools import build_ask_user_descriptor
+
+        descriptor = build_ask_user_descriptor()
+        properties = descriptor.input_schema["properties"]
+        assert "questions" in properties, "ask_user schema 必须暴露 questions"
+        items = properties["questions"]["items"]
+        assert set(items["required"]) == {"id", "prompt"}
+        assert set(items["properties"]) == {
+            "id", "prompt", "options", "multi_select", "allow_free_text", "field"}
+        assert properties["questions"]["maxItems"] == 4
+
+    def test_question_no_longer_required_alone(self):
+        """二选一：question 不再强制（否则批量形态无法通过 schema 约束）。"""
+        from Agent.tools.agent_tools import build_ask_user_descriptor
+
+        assert build_ask_user_descriptor().input_schema["required"] == []
+
+    def test_description_no_longer_forbids_multi(self):
+        """描述不得再写"一次只问一个问题"（与实现直接矛盾）。"""
+        from Agent.tools.agent_tools import build_ask_user_descriptor
+
+        description = build_ask_user_descriptor().description
+        assert "一次只问一个问题" not in description
+        assert "questions" in description

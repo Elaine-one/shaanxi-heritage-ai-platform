@@ -65,7 +65,7 @@ WINDOW_SIZE = 20
 #: 其余为读取回/发现类——它们的"重复调用"是分页/救援语义，不是循环。
 WARN_ONLY_TOOLS = frozenset({
     "edit_working_draft", "update_draft", "start_planning",
-    "refresh_working_itinerary", "begin_report_task",
+    "begin_report_task",
     "prepare_travel_report",
     "read_working_draft", "get_favorites",
     "read_thread_research", "read_execution_history",
@@ -87,7 +87,6 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     "edit_working_draft": ("operation", "expected_draft_version",
                            "expected_revision_id", "day_index"),
     # 地点检索：城市/日序/类别/关键词
-    "lookup_day_nearby_places": ("city", "day_index", "category", "keyword"),
     "lookup_travel_location": ("location", "keyword"),
     # 知识检索：查询串
     "search_heritage_knowledge": ("query", "limit"),
@@ -103,7 +102,7 @@ _GENERIC_SALIENT = ("query", "keyword", "q", "city", "name", "day_index",
 #: 查询类字段已覆盖），但必须可被 AGENT_LOOP_DETECT_OVERRIDES 配置。
 _KNOWN_OVERRIDE_TOOLS = frozenset({
     "lookup_travel_weather", "lookup_travel_transit", "query_nearby",
-    "internet_search", "fetch_webpage", "read_report_conversation",
+    "internet_search", "fetch_webpage",
 })
 
 

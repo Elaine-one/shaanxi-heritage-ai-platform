@@ -120,7 +120,20 @@ class PlaceScope:
         for key in (self._key(place), self._identity_key(place)):
             if key and key in self.regions:
                 return self.regions[key]
-        return None
+        # 语义回退：provider 常带省市前缀/别名（"西安北站" vs
+        # "陕西省西安市碑林区西安北站"），逐字键查不到时按同一地点判定；
+        # 命中多个不同归属时仍返回 None（不制造确定性）。
+        name = self._key(place)
+        if not name:
+            return None
+        from Agent.domain.itinerary.place_identity import same_route_place
+        # 只允许"provider 键更长/以计划名结尾"的方向：反向包含会把
+        # 「西安市内酒店」误配到「西安市」，等于替用户猜归属。
+        matched = [region for key, region in self.regions.items()
+                   if same_route_place(key, name)
+                   and (len(str(key)) >= len(name) or str(key).endswith(name))]
+        cities = {region.city for region in matched}
+        return matched[0] if len(matched) == 1 and len(cities) == 1 else None
 
     def _departure_region(self, departure: Place | None) -> tuple[str | None, str]:
         city, province = self.departure_city, self.departure_province

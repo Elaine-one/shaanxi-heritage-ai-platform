@@ -1,6 +1,10 @@
 """Owner-scoped read model for immutable working revisions (C71)."""
 from Agent.core.contracts import ErrorCode
-from Agent.domain.itinerary.activity_plan import ActivityPlan, Place
+from Agent.domain.itinerary.activity_plan import (
+    ActivityPlan,
+    Place,
+    analyze_position_chain,
+)
 from Agent.domain.planning_draft.planning import compute_readiness, planning_missing_labels
 from Agent.runtime import HarnessRuntimeError
 
@@ -59,6 +63,15 @@ def delivery_status(draft, revision, itinerary) -> dict:
             "message": "行程工作稿还没有任何活动，不能生成攻略。",
             "next_step": "先在对话中补充至少一个行程日与活动，再生成攻略。",
         })
+    elif (itinerary.requirements_version is not None
+          and itinerary.requirements_version != draft.version):
+        # 需求更新后工作稿还没按最新条件重新提交：报告 owner 会拒绝
+        # （PLANNING_DRAFT_CONFLICT）。前端必须据此隐藏生成入口，否则点了必失败。
+        blockers.append({
+            "code": "requirements_changed",
+            "message": "条件已更新，工作稿尚未按最新条件重新校验。",
+            "next_step": "先按最新条件重新提交工作稿（edit_working_draft），再生成攻略。",
+        })
     return {
         "can_generate_report": not blockers,
         "phase": "candidate" if not blockers else "collecting",
@@ -95,8 +108,11 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
         return_fact = itinerary.return_fact(place_scope)
         findings = [x.model_dump() for x in itinerary.findings(return_fact=return_fact)]
         return_day = return_fact.day_index
+        _, _, implicit_moves, omitted_implicit = analyze_position_chain(
+            itinerary.days, itinerary.departure)
     else:
         findings, return_day = [], None
+        implicit_moves, omitted_implicit = [], 0
     return {
         "stage": "working_draft" if revision else "empty_working_draft",
         "draft_id": draft.draft_id, "requirements_version": draft.version,
@@ -105,6 +121,10 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
         "schema_version": 10, "days": itinerary.to_payload()["days"] if itinerary else [],
         "departure": departure.model_dump() if departure else None,
         "findings": findings,
+        # 隐式移动（非交通活动的地点变化，按顺序停留推进落点）：派生视图，
+        # 不进 ActivityPlan payload；仅提示模型"这段移动没有显式交通"。
+        "implicit_moves": implicit_moves,
+        "omitted_implicit_moves": omitted_implicit,
         "positions": list(itinerary.position_chain()) if itinerary else [],
         "return_day": return_day,
         "latest_report_id": plan.latest_report_id if plan else None,

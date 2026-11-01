@@ -283,13 +283,37 @@ def derive_plan_diff(baseline_plan, current_plan):
             "counts": counts, "diff_truncated": truncated}
 
 
-def _project_observation(row, quote, cited_by):
-    """Per-tool evidence projection; never assumes every result is webpage text."""
+def _project_observation(row, quote, cited_by, proofs=()):
+    """Per-tool evidence projection; never assumes every result is webpage text.
+
+    ``proofs`` 是引用该记录的证明通道：``record`` 表示结构化事实已由服务端
+    核验（天气窗口/非遗身份），这类记录没有 quote 也**不算**证据缺口。
+    """
+    structured = "record" in set(proofs or ())
     base = {"record_id": None, "tool_name": row.get("tool_name"),
             "queried_at": row.get("queried_at"), "query": row.get("query"),
             "cited_by": cited_by, "quote": quote, "quote_matched": False,
+            "proof": "record" if structured else "quote",
             "kind": "generic", "excerpt": ""}
     payload = _unwrapped_result(row)
+    if isinstance(payload, dict) and isinstance(payload.get("windows"), list):
+        windows = [window for window in payload["windows"] if isinstance(window, dict)]
+        base.update(kind="weather",
+                    windows=[{key: window.get(key) for key in
+                              ("date_start", "date_end", "summary", "information_status")}
+                             for window in windows[:7]],
+                    location=payload.get("location"))
+        if structured:
+            base["quote_matched"] = True  # 服务端核验即证明，无需 quote
+            base["excerpt"] = "；".join(
+                f"{window.get('date_start')}~{window.get('date_end')} "
+                f"{window.get('summary') or '（不可用）'}"
+                f"（{window.get('information_status')}）" for window in windows[:3])
+        elif quote:
+            text = compact_json(payload)
+            base["quote_matched"] = quote in text
+            base["note"] = ("引用原文未出现在天气记录中" if not base["quote_matched"] else "")
+        return base
     if isinstance(payload, dict) and isinstance(payload.get("items"), list):
         items = [item for item in payload["items"] if isinstance(item, dict)]
         identities = [{key: item[key] for key in
@@ -307,6 +331,15 @@ def _project_observation(row, quote, cited_by):
                 matched = {"heritage_id": item.get("heritage_id"), "name": item.get("name"),
                            "field": field, "excerpt": _window(body, quote)}
                 break
+        if structured and not matched:
+            base.update(kind="heritage_items", items=identities, matched_item=None,
+                        quote_matched=True,
+                        excerpt="〔资料库身份字段〕" + " | ".join(
+                            " · ".join(f"{key}={item[key]}" for key in
+                                       ("name", "level", "batch", "category", "region")
+                                       if item.get(key))
+                            for item in items[:3]))
+            return base
         base.update(kind="heritage_items", items=identities, matched_item=matched,
                     quote_matched=bool(matched))
         if matched:
@@ -318,6 +351,10 @@ def _project_observation(row, quote, cited_by):
     if isinstance(payload, dict) and isinstance(payload.get("text"), str):
         text = payload["text"]
         base.update(kind="text", text_characters=len(text), url=payload.get("url"))
+        if structured:
+            base.update(quote_matched=True,
+                        excerpt=f"〔外部资料〕{text[:400]}")
+            return base
         if quote and quote in text:
             base.update(quote_matched=True, excerpt=f"〔外部资料〕{_window(text, quote)}")
         else:
@@ -351,6 +388,7 @@ def _evidence_summary(cited):
                                 and item.get("kind") != "empty_result"],
             "quote_missing": [item["record_id"] for item in cited
                               if not item.get("quote")
+                              and item.get("proof") != "record"
                               and item.get("kind") != "empty_result"],
             "empty_results": [item["record_id"] for item in cited
                               if item.get("kind") == "empty_result"]}
@@ -508,8 +546,14 @@ def build_review_input(plan, goal, notes, observations, snapshot, user_request_t
                                      for note in notes.activity_notes],
                   "checklist": [{"action": item.action, "channel": item.channel,
                                  "days_before": item.days_before} for item in notes.checklist]}
+    # 引用通道：quote=自由文本逐字；record=结构化事实（服务端核验，无 quote）。
     quotes = {claim.record_id: claim.quote for claim in notes.core_evidence
               if claim.record_id}
+    channels = {}
+    for claim in notes.core_evidence:
+        if not claim.record_id:
+            continue
+        channels.setdefault(claim.record_id, set()).add(claim.proof)
     activity_refs, claim_refs = {}, {}
     for day in plan.days:
         for item in day.items:
@@ -523,7 +567,8 @@ def build_review_input(plan, goal, notes, observations, snapshot, user_request_t
             0 if claim_refs.get(value) else 1, 0 if activity_refs.get(value) else 1, value)):
         row = _project_observation(observations[key], quotes.get(key), {
             "activities": activity_refs.get(key, [])[:5],
-            "core_requirements": claim_refs.get(key, [])[:5]})
+            "core_requirements": claim_refs.get(key, [])[:5]},
+            proofs=channels.get(key, set()))
         row["record_id"] = key
         cited.append(row)
     coverage = {"complete": True, "truncated": [], "compacted": [], "dropped": {}}
@@ -559,22 +604,28 @@ def build_review_input(plan, goal, notes, observations, snapshot, user_request_t
                     "evidence_policy": {
                         "structured_proof": ["return", "date", "schedule", "transport",
                                              "include_heritage"],
-                        "quote_proof": ["heritage_identity", "knowledge", "performance",
-                                        "opening", "ticket_price", "weather", "external_fact"],
+                        # 2026-11-01 v3：身份/天气走 record（服务端按记录字段核验），
+                        # 不再要求模型逐字复述；自由文本仍要求 quote。
+                        "record_proof": ["heritage_identity", "weather"],
+                        "quote_proof": ["knowledge", "performance", "opening",
+                                        "ticket_price", "external_fact"],
                         "baseline_proves_change": True,
-                        # 封闭表：主张类型决定唯一合法的证明来源。
+                        # 封闭表：主张类型决定允许的证明来源。
                         "claim_proof_matrix": {
                             "activity_fact": ["plan_date", "plan_time", "plan_schedule",
                                               "plan_transport", "plan_return"],
                             "baseline": ["activity_change"],
+                            "record": ["heritage_identity", "weather"],
                             "quote": ["heritage_identity", "knowledge", "performance",
                                       "opening", "ticket_price", "weather", "external_fact"],
                         },
                         "claim_proof": {
                             "quote": "原文已按项目/字段匹配；仍需判断原文是否支持具体主张",
                             "baseline": "由服务端版本差异证明，不需要外部原文",
+                            "record": ("服务端已从记录取值核验（天气窗口覆盖/非遗身份字段），"
+                                       "模型没有复述值；核对叙述与 verified/excerpt 是否一致即可"),
                             "activity_fact": ("只证明工作稿中的计划事实（verified 列出的字段），"
-                                              "不证明外部现实；开放/演出/票价/天气必须有 quote"),
+                                              "不证明外部现实；开放/演出/票价等自由文本事实必须有 quote"),
                         },
                         "rules": [
                             "日期、时间、交通连续性、返程由 activity_facts/return_fact 证明，"
@@ -582,8 +633,9 @@ def build_review_input(plan, goal, notes, observations, snapshot, user_request_t
                             "本次删除/修改由 baseline.diff 证明；diff 中的对象可以是上一版已删除、"
                             "当前稿已不存在的活动，不得据此判为“活动不存在”或“从未发生”；"
                             "也不得用版本差异证明某场演出真实存在。",
-                            "非遗身份、知识性描述、演出/开放/票价/天气必须由 record_id 的"
-                            "真实原文支持；引用合法但不支持具体主张仍应记为 gap 或 contradiction。",
+                            "非遗身份、天气由 record 通道按记录字段核验（proof=record，"
+                            "无 quote）；知识性描述、演出/开放/票价必须有 record_id 的逐字原文；"
+                            "引用合法但不支持具体主张仍应记为 gap 或 contradiction。",
                             "activity_fact 证据的 verified 字段列出服务端实际核对过的计划字段，"
                             "不代表整句主张已获证明；表达里出现未经原文支持的外部事实，"
                             "即使有 activity_fact 证据也要记为 contradiction。",
@@ -859,6 +911,27 @@ def apply_review_outcome(assessment, outcome, core_count=None, *, coverage_compl
     return assessment
 
 
+#: 报告表达结构版本。v2（2026-11-01）：证据增加结构化通道（proof=record）。
+#: 读回时必须先看版本：高于本版本或无法解析时给出显式 reason，不再靠
+#: pydantic 异常静默降级成 preservation=unavailable（对抗审核 P0-1）。
+EXPRESSION_VERSION = 2
+
+
+def _read_expression(metadata, *, unavailable_status):
+    """按版本读旧表达；返回 ``(notes, reason)``，reason 为空表示可读。"""
+    stored = (metadata or {}).get("expression")
+    if not stored:
+        return None, "expression_missing"
+    version = (metadata or {}).get("expression_version")
+    if isinstance(version, int) and version > EXPRESSION_VERSION:
+        return None, "expression_version_unsupported"
+    try:
+        return (ReportNotes.model_validate_json(
+            json.dumps(unfreeze_json(stored), ensure_ascii=False)), "")
+    except Exception:  # noqa: BLE001 — 解析失败如实标注，不猜内容
+        return None, unavailable_status
+
+
 class ReportDeliveryService:
     def __init__(self, persistence, *, today=date.today, renderer=render_activity_report,
                  place_resolver=None):
@@ -901,15 +974,12 @@ class ReportDeliveryService:
             return {"artifact_id": artifact_id, "available": False,
                     "reason": "baseline_artifact_not_owned"}
         metadata = artifact.metadata or {}
-        import sys as _sys
-        notes = None
-        if metadata.get("expression"):
-            try:
-                notes = ReportNotes.model_validate_json(
-                    json.dumps(unfreeze_json(metadata["expression"]), ensure_ascii=False))
-            except Exception:  # noqa: BLE001 — 旧结构读不出时不猜内容
-                notes = None
-        return previous_report_projection(artifact_id, metadata, notes)
+        notes, reason = _read_expression(metadata, unavailable_status="expression_unreadable")
+        projection = previous_report_projection(artifact_id, metadata, notes)
+        if reason and not notes:
+            projection["available"] = False
+            projection["reason"] = reason
+        return projection
 
     def _operation_view(self, operation, actor):
         view = public_operation(operation)
@@ -1154,16 +1224,11 @@ class ReportDeliveryService:
             return {**base, "reason": "baseline_revision_missing"}, None
         baseline_plan = ActivityPlan.from_payload(revision.payload)
         difference = derive_plan_diff(baseline_plan, plan)
-        baseline_notes = None
-        stored = metadata.get("expression")
-        if stored:
-            try:
-                baseline_notes = ReportNotes.model_validate_json(
-                    json.dumps(unfreeze_json(stored), ensure_ascii=False))
-            except Exception:  # noqa: BLE001 — 旧表达结构无法核对时如实标记，不猜内容
-                baseline_notes = None
+        baseline_notes, expression_reason = _read_expression(
+            metadata, unavailable_status="expression_unreadable")
         return ({**base, "available": True,
                  "report_version": metadata.get("report_version"),
+                 "expression_reason": expression_reason or None,
                  "source_revision_id": source_revision_id,
                  "derived_from": "server_artifact_and_working_revision",
                  "expression_available": baseline_notes is not None,
@@ -1266,7 +1331,7 @@ class ReportDeliveryService:
         review_summary = {**accepted, "conflicts_blocked": accepted["conflicts_blocked"]}
         result = self.operations.publish(operation_id=operation["operation_id"], actor=actor, run_id=run_id,
             execution_token=execution_token, content=content, metadata={"template_version": TEMPLATE_VERSION,
-                "expression_version": 1, "title": package["notes"].title,
+                "expression_version": EXPRESSION_VERSION, "title": package["notes"].title,
                 "expression_sha256": expression_sha256,
                 # 版本化更新边界：被审阅并通过的表达随 Artifact 保存，供下一次
                 # 更新核对“未变内容是否保留”，不再从旧 HTML 反推。

@@ -17,9 +17,7 @@ from ..tools import ToolResult
 
 __all__ = [
     "assistant_entry",
-    "compact_history_entries",
     "decode_history_messages",
-    "history_chars",
     "history_from_state",
     "interaction_entry",
     "legacy_entries",
@@ -200,46 +198,6 @@ def assistant_entry(content: str, *, continuation=None) -> dict[str, Any]:
 def system_note_entry(content: str) -> dict[str, Any]:
     """循环护栏的系统提示（静默收尾护栏专用；投影为带标签 user 消息）。"""
     return {"kind": "system_note", "content": str(content)}
-
-
-def history_chars(entries: Sequence[Mapping[str, Any]]) -> int:
-    """历史体量估算（JSON 字符数；token 与中文占比相关，仅作触发阈值）。"""
-    return sum(
-        len(json.dumps(entry, ensure_ascii=False, default=str))
-        for entry in entries
-    )
-
-
-def compact_history_entries(
-    entries: Sequence[Mapping[str, Any]], *,
-    keep_recent_tool_exchanges: int = 4,
-) -> list[dict[str, Any]]:
-    """把较老的工具轮压缩为可见叙述（确定性规则，不编造任何事实）。
-
-    工具轮的调用/结果 JSON 只服务当轮决策——其产出已体现在紧随其后的
-    可见回答与草稿更新里，留档意义随轮次老化递减，而每步重读它们正是
-    输入雪球的主因（2026-10-18 二次分析：失败 run 每步增量 8K→40K）。
-    规则（对模型决策无损）：
-
-    - interaction / assistant / system_note 条目原样保留（会话主干）；
-    - 从最新往回保留最近 ``keep_recent_tool_exchanges`` 轮完整信封；
-    - 更早的工具轮：非空 content 转为 assistant 条目（模型当时说的话
-      用户已看到，叙述留档），空 content 直接省略。
-    """
-    tool_indexes = [
-        index for index, entry in enumerate(entries)
-        if entry.get("kind") == "tool_exchange"
-    ]
-    keep = set(tool_indexes[-keep_recent_tool_exchanges:])
-    compacted: list[dict[str, Any]] = []
-    for index, entry in enumerate(entries):
-        if index in keep or entry.get("kind") != "tool_exchange":
-            compacted.append(dict(entry))
-            continue
-        content = str(entry.get("content") or "")
-        if content:
-            compacted.append(assistant_entry(content))
-    return compacted
 
 
 def interaction_entry(

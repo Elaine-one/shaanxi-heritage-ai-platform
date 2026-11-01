@@ -98,13 +98,23 @@ def _record_evidence(row):
         return [(name, region) for name, region in evidence if name]
     if tool_name == "lookup_travel_weather":
         query_text = str(query.get("place") or "").strip()
-        admin_region = result.get("admin_region")
-        if query_text and isinstance(admin_region, str):
+        # 真实天气 payload 的归属在 result["location"]（admin_region/name）；
+        # 旧代码读顶层 admin_region/location_name，是永远取不到的死分支。
+        location = result.get("location") if isinstance(result.get("location"), dict) else {}
+        admin_region = location.get("admin_region") or result.get("admin_region")
+        location_name = str(location.get("name") or result.get("location_name") or "")
+        if isinstance(admin_region, str) and admin_region.strip():
             region = _region(admin_region, source="provider_weather", record_id=record_id,
                              queried_at=queried_at, raw_text=query_text,
-                             resolved_name=str(result.get("location_name") or ""))
+                             resolved_name=location_name)
             if region is not None:
-                evidence.append((query_text, region))
+                if query_text:
+                    evidence.append((query_text, region))
+                if location_name:
+                    evidence.append((location_name, region))
+                raw_text = str(location.get("raw_text") or "").strip()
+                if raw_text:
+                    evidence.append((raw_text, region))
         return evidence
     return []
 

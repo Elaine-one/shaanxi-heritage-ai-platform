@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, timedelta
 import json
+import re
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import Activity, ActivityPlan, Place, PositionChainConflict
+from Agent.domain.itinerary.place_identity import same_route_place
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -73,12 +75,13 @@ def edit_working_draft_descriptor():
         "heritage 活动的 heritage_id 只能来自手选/收藏，或 observation_ids 中至少一条本会话真实 "
         "query_heritage 记录（该记录结果包含同一 heritage_id）；查询项目只写编号、不填 observation_ids "
         "会被拒绝——把查询返回的 research_record_status.record_id 填入该活动的 observation_ids 再提交。"
+        "**资料库没有的项目不要标成 heritage**：只有 query_heritage 实际返回了该项目（拿到 heritage_id）才用 kind=heritage；库外的手艺/作坊/村落实地体验按 poi（或 optional/rest）安排并写 place，不要为一个查不到的项目反复重试。"
         "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
         "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
         "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
         "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
         "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
-        "每天首个活动若地点与上一日结束地点不同，必须先加显式交通活动；"
+        "交通活动的 origin 必须等于前一落点（非交通活动的地点变化按顺序停留推进，可不必补交通）；"
         "行政区/城市名不是具体活动地点，不能替代 POI 的 place_id/name。"),
         input_schema={"type": "object", "$defs": schema.get("$defs", {}), "properties": {
             **properties,
@@ -164,32 +167,6 @@ def _heritage_source_error(item, *, day_index, position, available, provided):
     raise _error(ErrorCode.VALIDATION_ERROR, message, details=details)
 
 
-def _route_core(value) -> str:
-    """去空白与行政区后缀，保留可比较的地点核心名。"""
-    text = "".join(str(value or "").split())
-    if len(text) > 2 and text[-1] in "市区县":
-        text = text[:-1]
-    return text
-
-
-def _same_route_place(recorded, expected) -> bool:
-    """路线记录与活动的同一地点：provider 常带省/市前缀，活动用自然名。
-
-    逐字相等会把「陕西省咸阳市」与「咸阳市」、「陕西省渭南市韩城市韩城
-    古城」与「韩城古城」判成不同地点，导致合法工作稿永远无法落库。这里按
-    去后缀后的「短名是长名后缀」做地点身份归一；短名至少 2 字，避免
-    「市/区」等泛化。
-    """
-    left = _route_core(recorded)
-    right = _route_core(expected)
-    if not left or not right:
-        return False
-    if left == right:
-        return True
-    short, long = (left, right) if len(left) <= len(right) else (right, left)
-    return len(short) >= 2 and long.endswith(short)
-
-
 def _validate_observations(persistence, draft, actor, item, *, day_index=None, position=None):
     store = persistence.research_store
     try:
@@ -231,8 +208,8 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                     "destination": query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
         if (not record or record["tool_name"] != "lookup_travel_route"
-                or not _same_route_place(recorded["origin"], expected["origin"])
-                or not _same_route_place(recorded["destination"], expected["destination"])
+                or not same_route_place(recorded["origin"], expected["origin"])
+                or not same_route_place(recorded["destination"], expected["destination"])
                 or recorded["transport_mode"] != expected["transport_mode"]):
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
@@ -364,7 +341,7 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                     reason = "heritage_id_missing"
                 else:
                     next_step = ("按活动字段修正后重试；时间重叠调整 start_time/duration；"
-                                 "地点变化先补显式交通，不能只改名称。这次编辑没有产生工作稿；"
+                                 "交通活动起点要等于前一落点，不能只改名称。这次编辑没有产生工作稿；"
                                  "修正后必须再次调用 edit_working_draft 落稿。")
                     reason = "activity_validation"
                 raise _error(ErrorCode.VALIDATION_ERROR,
@@ -450,7 +427,7 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                                          "reason": error["msg"][:300]}
                                         for error in errors[:8]],
                          "more_violations": len(errors) > 8,
-                         "next_step": "按字段路径修正；时间重叠调整 start_time/duration；地点变化先补显式交通。"}) from None
+                         "next_step": "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；交通活动起点须等于前一落点。"}) from None
         except (ValueError, KeyError, TypeError):
             raise _error(
                 ErrorCode.VALIDATION_ERROR, "活动结构、时间或地点链冲突，请检查提案",
@@ -458,7 +435,7 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                     "kind": "activity_validation",
                     "next_step": (
                         "按活动字段修正后重试；时间重叠调整 start_time/duration；"
-                        "地点变化先补显式交通。这次编辑没有产生工作稿；修正后必须再次调用 "
+                        "交通活动起点须等于前一落点。这次编辑没有产生工作稿；修正后必须再次调用 "
                         "edit_working_draft 落稿。"),
                 }) from None
         protected = {pref.heritage_id for pref in draft.manual_preferences}

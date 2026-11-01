@@ -532,6 +532,6 @@ class TestRound2Remediation:
 
         for name in ("lookup_travel_weather", "lookup_travel_transit",
                      "query_nearby", "internet_search", "fetch_webpage",
-                     "read_report_conversation", "amap_maps_weather"):
+                     "amap_maps_weather"):
             assert self_known(name), name
         assert not self_known("totally_bogus_tool")

@@ -103,7 +103,9 @@ class TestTextOnlyRun:
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
         assert final["model_steps"] == 2
         assert final["total_tokens"] == 5
-        assert final["content_parts"] == ["我先看看条件", "完成"]
+        # 「我先看看条件」是开头过程叙述：出口守卫整段丢弃，且不留空串
+        # （真机 2026-10-31 用户反馈：正文里的"我先读取…"属于内部过程）。
+        assert final["content_parts"] == ["完成"]
         kinds = [entry["kind"] for entry in final["model_history"]]
         assert kinds == ["assistant", "assistant"]
 
@@ -254,15 +256,21 @@ class TestAskSuspendResume:
 
 class TestFailClosed:
     def test_ask_user_without_interaction_site_fails(self):
-        """P0 条件 4：占位工具 fail-closed——无交互现场的 ask_user 调用
-        报错而非静默完成。"""
+        """P0 条件 4：**合成** ask_user 调用缺交互现场 = 内核装配错误 → fail-closed。
+
+        （模型**自主**调用的 ask_user 不走此路：provider 未识别为合法交互时
+        以可修正工具错误返回，见 ``TestDirectAskUserIsCorrectable``——
+        真机 2026-10-31 教训：模型想一次问 4 题、参数不合规，整 Run 失败
+        对用户不可接受。）
+        """
         class AskOnlyModel(FakeModel):
             async def step(self, request):
-                # 绕过内核 ask 分支：直接给一条 ask_user tool_call
+                # 合成形态的 id 前缀（adapter 生成 ask_user_<hex>）
                 from Agent.runtime.model import ToolCallRequest as TCR
 
                 return ModelResponse(content="", tool_calls=[
-                    TCR(tool_call_id="ask-1", name="ask_user", arguments={})])
+                    TCR(tool_call_id="ask_user_deadbeef", name="ask_user",
+                        arguments={})])
 
         model = AskOnlyModel([])
         graph, adapter, ctx, store = _make_kernel(model)
@@ -329,3 +337,67 @@ class TestEventProjection:
         texts = "".join(str(e.payload.get("text") or "") for e in deltas)
         assert texts == "流式正文"  # 只有流式增量，无整段重发
         assert final["content_parts"] == ["流式正文"]
+
+
+class TestDirectAskUserIsCorrectable:
+    """真机 2026-10-31：模型**自主**调用 ask_user（provider 未识别为合法交互）
+    时不得让整个 Run 失败——以工具错误返回让模型修正参数。
+
+    合成调用（adapter 生成 id 前缀 ``ask_user_``）缺现场才是内核装配错误。
+    """
+
+    @staticmethod
+    def _run(*, call_id: str, arguments: dict, run_id: str):
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.model import ToolCallRequest as TCR
+        from _runtime_fakes import FakeModel
+
+        class AskThenDone(FakeModel):
+            async def step(self, request):
+                if not request.pending_tool_results:
+                    return ModelResponse(content="", tool_calls=[
+                        TCR(tool_call_id=call_id, name="ask_user",
+                            arguments=dict(arguments))])
+                return ModelResponse(content="好的", done=True, token_usage=1)
+
+        rt = LoopRuntimeContext(
+            model=AskThenDone([]), executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id=run_id, thread_id="t-ask-direct")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        return asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="x", deadline_seconds=300),
+            {"configurable": {"thread_id": f"ckpt:{run_id}"}},
+            context=ctx, durability="sync"))
+
+    def test_model_initiated_ask_user_returns_correctable_error(self):
+        """模型直调（call_ 前缀、无 interaction 现场）→ 工具错误，Run 继续。"""
+        final = self._run(
+            call_id="call_00_direct",
+            arguments={"questions": [{"prompt": "缺 id"}]},
+            run_id="r-ask-direct")
+        assert final["content_parts"][-1] == "好的"
+        tool_messages = [m for m in final["messages"]
+                         if type(m).__name__ == "ToolMessage"]
+        assert tool_messages, "模型直调 ask_user 必须收到工具错误结果"
+        content = str(tool_messages[-1].content)
+        assert "参数未通过校验" in content and "questions" in content
+
+    def test_synthetic_ask_user_without_site_still_fails_closed(self):
+        """合成调用（ask_user_ 前缀）缺现场 = 真装配错误 → CHECKPOINT_FAILURE。"""
+        import pytest as _pytest
+
+        from Agent.runtime.errors import HarnessRuntimeError
+
+        with _pytest.raises(HarnessRuntimeError) as exc:
+            self._run(call_id="ask_user_abc123", arguments={"prompt": "x"},
+                      run_id="r-ask-synth")
+        assert "内核装配错误" in exc.value.error.message

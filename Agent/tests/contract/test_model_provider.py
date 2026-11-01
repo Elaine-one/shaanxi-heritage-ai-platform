@@ -633,6 +633,9 @@ class TestCompletionAndFailures:
         assert failure.error.retryable == (failure.kind in (
             ModelProviderFailureKind.UNAVAILABLE,
             ModelProviderFailureKind.TIMEOUT,
+            # 2026-11-01：畸形/截断 tool_call 允许有界重采样（报告大 payload
+            # 的真机故障）；重试上限仍由 LLM_MAX_RETRIES 约束。
+            ModelProviderFailureKind.TOOL_CALL_INVALID,
         ))
 
     def test_http_status_mapping_for_provider_codes(self):
@@ -1683,6 +1686,69 @@ class TestProviderRuntimeModelAdapter:
         model = ProviderRuntimeModel(provider)
         response = await model.step(self._model_request())
         assert response.request_interaction is False
+
+    # ── T3 批量形态（真实参数容器：ModelToolCall 冻结成 mappingproxy） ──
+
+    async def test_ask_user_batch_questions_become_interaction(self):
+        """批量题在**生产参数形态**下必须被识别为交互。
+
+        回归（真机 2026-10-31）：``ModelToolCall.__post_init__`` 把 arguments
+        冻结成 ``mappingproxy``，解析器旧判定 ``isinstance(arguments, dict)``
+        恒为 False → 合法 4 题批量卡被降级成普通工具调用 → 内核回"参数
+        不合法" → 模型误判"提问卡不可用"，全程改用正文列问题。这里用
+        ``ModelToolCall`` 构造（而非直接传 dict）锁住真实形态。
+        """
+        batch = [
+            {"id": "departure", "prompt": "你从哪座城市出发？",
+             "field": "departure_location", "options": ["西安市", "宝鸡市"],
+             "allow_free_text": True},
+            {"id": "days", "prompt": "打算玩几天？", "field": "travel_days",
+             "options": ["3", "4", "5", "6"]},
+            {"id": "mode", "prompt": "在陕西境内怎么走？",
+             "field": "travel_mode", "options": ["公共交通", "自驾", "包车"]},
+            {"id": "group", "prompt": "几个人一起？",
+             "field": "companion_group", "options": ["一个人", "两人同行"]},
+        ]
+        call = ModelToolCall(tool_call_id="c1", name="ask_user",
+                             arguments={"questions": batch})
+        assert not isinstance(call.arguments, dict)  # 生产形态：冻结映射
+        provider = ScriptedProvider([ModelCallResult(tool_calls=(call,))])
+        model = ProviderRuntimeModel(provider)
+        response = await model.step(self._model_request())
+        assert response.request_interaction is True
+        assert [item["id"] for item in response.interaction_questions] == [
+            "departure", "days", "mode", "group"]
+        # 顶层 prompt 由第一题派生（旧消费者兼容）。
+        assert response.interaction_prompt == "你从哪座城市出发？"
+        assert response.interaction_field == "departure_location"
+        assert response.tool_calls == []
+
+    async def test_ask_user_batch_limit_follows_configured_limit(self):
+        """批量上限与内核同源：装配上限调到 6 时，6 题批量不得被 provider
+        侧固定值 4 挡掉（否则模型收到"参数不合法"，永远无法修正）。"""
+        six = [{"id": f"q{index}", "prompt": f"问题{index}"} for index in range(6)]
+        provider = ScriptedProvider([ModelCallResult(
+            tool_calls=(ModelToolCall(tool_call_id="c1", name="ask_user",
+                                      arguments={"questions": six}),),
+        )])
+        model = ProviderRuntimeModel(provider, max_questions_per_batch=6)
+        response = await model.step(self._model_request())
+        assert response.request_interaction is True
+        assert len(response.interaction_questions) == 6
+
+    async def test_ask_user_batch_invalid_item_degrades_to_tool_call(self):
+        # 题项含未知字段：整批拒绝（不猜），无单题 question 时保留为普通
+        # 工具调用，由内核回可修正工具错误。
+        provider = ScriptedProvider([ModelCallResult(
+            tool_calls=(ModelToolCall(
+                tool_call_id="c1", name="ask_user",
+                arguments={"questions": [{"id": "a", "prompt": "p", "bogus": 1}]},
+            ),),
+        )])
+        model = ProviderRuntimeModel(provider)
+        response = await model.step(self._model_request())
+        assert response.request_interaction is False
+        assert len(response.tool_calls) == 1
 
     async def test_ask_user_takes_priority_over_other_tool_calls(self):
         # 与其他工具调用并存时 ask_user 优先（挂起问询先于执行）；其余

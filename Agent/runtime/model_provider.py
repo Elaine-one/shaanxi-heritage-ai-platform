@@ -47,9 +47,11 @@ owner 边界：本模块不保存 Thread/Transcript/Recovery/Plan/Artifact/Knowl
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import json
 import math
 import hashlib
+import logging
 import time
 from Agent.core.llm_defaults import PROVIDER_DEFAULTS
 import os
@@ -409,6 +411,10 @@ class ModelProviderFailureKind(str, Enum):
 _RETRYABLE_KINDS = frozenset({
     ModelProviderFailureKind.UNAVAILABLE,
     ModelProviderFailureKind.TIMEOUT,
+    # 非法工具调用（2026-11-01 真机）：报告 notes 体量大时 provider 偶发返回
+    # 截断/畸形 tool_call，同一请求重采样通常即可拿到合法调用。重试次数仍由
+    # ``LLM_MAX_RETRIES`` 有界约束；畸形内容不会被执行（解析失败即到此）。
+    ModelProviderFailureKind.TOOL_CALL_INVALID,
 })
 
 # T2-3：可降级类别（次模型接管面）——服务不可达/超时；请求被拒（4xx 语义）
@@ -1491,6 +1497,7 @@ class ProviderRuntimeModel:
         fallback_model: "ProviderRuntimeModel | None" = None,
         breaker=None,
         static_prompt_reminder: bool = True,
+        max_questions_per_batch: int = 4,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries 不得为负数")
@@ -1514,6 +1521,10 @@ class ProviderRuntimeModel:
         # T2-4：静态提示 + reminder 分轨（AGENT_STATIC_PROMPT_REMINDER，
         # 默认开；关=退回单 system 消息的既有形态）。
         self._static_prompt_reminder = static_prompt_reminder
+        # T3：批量提问每批上限与内核同源（装配层注入 limits 值），避免
+        # provider 侧固定 4 与 AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH
+        # 脱节导致"5-8 题永远过不了 provider"的不可赢循环。
+        self._max_questions_per_batch = max_questions_per_batch
 
     # ── 请求组装 ────────────────────────────────────────────────────────
 
@@ -1906,7 +1917,8 @@ class ProviderRuntimeModel:
         )
         if call is None:
             return result
-        batch = self._extract_ask_user_questions(call.arguments)
+        batch = self._extract_ask_user_questions(
+            call.arguments, max_questions=self._max_questions_per_batch)
         if batch is not None:
             # T3：批量形态（一次中断 N 题）；顶层 prompt 由第一题派生，
             # 旧消费者（SSE/Transcript 摘要）仍可读。
@@ -1958,19 +1970,28 @@ class ProviderRuntimeModel:
         )
 
     @staticmethod
-    def _extract_ask_user_questions(arguments: Any) -> tuple[dict[str, Any], ...] | None:
+    def _extract_ask_user_questions(
+        arguments: Any, *, max_questions: int = 4,
+    ) -> tuple[dict[str, Any], ...] | None:
         """``ask_user`` 的 ``questions[]`` 归一化（T3）；无数组返回 None。
 
         任何非法（未知字段/缺 id/空正文/重复 id/超每批上限/选项非法）→
         返回 None（降级为单题路径；单题也非法则整条调用保留为普通工具
         调用，由内核 fail-closed）。
+
+        ``arguments`` 的类型判定必须是 ``Mapping`` 而非 ``dict``：
+        :class:`ModelToolCall` 在 ``__post_init__`` 里把参数
+        ``freeze_immutable_value`` 成 ``mappingproxy``（生产恒为此形态），
+        用 ``isinstance(..., dict)`` 会让批量形态**永远**解析失败、退化为
+        普通工具调用（真机 2026-10-31：模型发出合法 4 题批量卡被拒，随后
+        误判"提问卡不可用"，全程改用正文列问题）。
         """
         from .interaction_batch import (
             InteractionAnswersInvalid,
             normalize_questions,
         )
 
-        if not isinstance(arguments, dict):
+        if not isinstance(arguments, Mapping):
             return None
         raw = arguments.get("questions")
         if raw is None:
@@ -1981,8 +2002,18 @@ class ProviderRuntimeModel:
             # 由内核在挂起前按装配配置再校验一次——provider 侧偏宽、内核侧
             # 严格（P2-2 审核：装配上限大于 4 时 provider 会先把 5-8 题
             # 降级为单题调用，属已知边界，登记于实施记录）。
-            specs = normalize_questions(raw)
-        except InteractionAnswersInvalid:
+            specs = normalize_questions(raw, max_questions=max_questions)
+        except InteractionAnswersInvalid as error:
+            # 诊断：非法 questions 会被降级为"普通工具调用"，最终由内核
+            # fail-closed（Run 失败）——必须留下可定位的结构摘要（题数/键集/
+            # 原因，不含正文），否则生产上无法诊断模型为何被拒。
+            _LOG.warning(
+                "ask_user questions 归一化失败（reason=%s，题数=%s，"
+                "首题键=%s）——已降级为普通调用",
+                error.reason,
+                len(raw) if isinstance(raw, (list, tuple)) else "非数组",
+                sorted(raw[0]) if isinstance(raw, (list, tuple)) and raw
+                and isinstance(raw[0], Mapping) else "非对象")
             return None
         return tuple(spec.to_payload() for spec in specs)
 
@@ -2217,6 +2248,8 @@ class ProviderRuntimeModel:
 
 # ── 显式生产构造入口 ────────────────────────────────────────────────────
 
+_LOG = logging.getLogger(__name__)
+
 _MISSING_CONFIG_MESSAGE = (
     "canonical 模型 provider 未配置（LLM_* 全缺）；"
     "生产装配必须显式调用本工厂并提供完整配置"
@@ -2294,6 +2327,8 @@ def build_canonical_production_model(
         fallback_model = ProviderRuntimeModel(
             fallback_provider,
             tool_catalog=tool_catalog,
+            max_questions_per_batch=int(getattr(
+                limits, "interaction_max_questions_per_batch", 4)),
             max_retries=config.max_retries,
             retry_backoff_seconds=config.retry_backoff_seconds,
             retry_max_delay_seconds=config.retry_max_delay_seconds,
@@ -2307,6 +2342,8 @@ def build_canonical_production_model(
     return ProviderRuntimeModel(
         provider,
         tool_catalog=tool_catalog,
+        max_questions_per_batch=int(getattr(
+            limits, "interaction_max_questions_per_batch", 4)),
         max_retries=config.max_retries,
         retry_backoff_seconds=config.retry_backoff_seconds,
         retry_max_delay_seconds=config.retry_max_delay_seconds,

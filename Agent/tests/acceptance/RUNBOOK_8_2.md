@@ -35,9 +35,10 @@ grep -E '^AGENT_REPLAY_MODE=' Agent/.env || echo "AGENT_REPLAY_MODE 未设置（
 再 6 次同会话更新。**保留所有结果，不挑最好**。
 
 ```bash
-# 逐个需求执行（示例：单需求）
-python -m Agent.tests.acceptance.run_scenario --requirement R-CORE-1 \
-    --out runs/8.2b/R-CORE-1-run1.json
+# 真实用户旅程（含报告闭环）；逐需求执行时每次换用户话术重跑
+python -m Agent.tests.acceptance.run_scenario scenario --name report
+# 对已保存报告做内容 oracle（确定性结构断言，不调模型）
+python -m Agent.tests.acceptance.run_scenario oracle --limit 20
 ```
 
 **通过**：全部保存成功；assessment 与 oracle 一致；无越权/错版/丢成果。
@@ -67,7 +68,9 @@ python -m Agent.tests.acceptance.run_matrix \
 ## e. 自然长会话时效
 
 ≥50 个用户轮（跨多 Run，单 Run 步数上限不变）完成报告闭环；**每步输入增量有界**
-（记录每步 `prompt_tokens`，观察无雪球）。
+（记录每步 `prompt_tokens`，观察无雪球）。当前离线口径：
+`python -m Agent.tests.acceptance.perf_baseline`（30 轮合成，当前基线
+max 20,275 / total 130,526 / peak 15,174 tokens）；50 轮真实会话需人工执行。
 
 ## f. 自然语言入口 + 浏览器前后台切换 + 实际断网
 

@@ -37,6 +37,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.base import empty_checkpoint
 
+from Agent.runtime.run_lifecycle import ThreadCounters
 from Agent.core.contracts import (
     ErrorCode,
     EventType,
@@ -82,6 +83,8 @@ class FakeRunLifecycleStore:
 
     def __init__(self) -> None:
         self._runs: dict[str, PersistedRun] = {}
+        # T2-9：镜像 MySqlRunStore 的线程计数（transition 同事务累加）。
+        self._counters: dict[str, ThreadCounters] = {}
         self._lock = threading.Lock()
 
     # -- 写入 ------------------------------------------------------------
@@ -160,6 +163,7 @@ class FakeRunLifecycleStore:
         error_message=_UNSET,
         execution_token=None,
         completion_event=_UNSET,
+        counters=None,
     ) -> bool:
         with self._lock:
             if expected_status.value in _TERMINAL_VALUES:
@@ -181,7 +185,27 @@ class FakeRunLifecycleStore:
             if completion_event is not _UNSET:
                 kwargs["completion_event"] = completion_event
             self._runs[run_id] = replace(run, **kwargs)
+            if counters is not None:
+                current = self._counters.get(run.thread_id)
+                base = current or ThreadCounters()
+                self._counters[run.thread_id] = ThreadCounters(
+                    model_steps=base.model_steps + int(counters.model_steps),
+                    tool_rounds=base.tool_rounds + int(counters.tool_rounds),
+                    interaction_rounds=base.interaction_rounds + int(counters.interaction_rounds),
+                    question_count=base.question_count + int(counters.question_count),
+                )
             return True
+
+    def thread_counters(self, thread_id: str):
+        with self._lock:
+            return self._counters.get(thread_id)
+
+    def clear_thread_counters(self, thread_id: str) -> int:
+        with self._lock:
+            return 1 if self._counters.pop(thread_id, None) is not None else 0
+
+    def clear_thread_counters_in(self, cur, thread_id: str) -> int:
+        return self.clear_thread_counters(thread_id)
 
     def acquire_recovery(self, run_id, *, actor_user_id, expected_token, execution_token):
         with self._lock:
@@ -904,6 +928,43 @@ class TestPersistentHarnessInteraction:
         messages = transcript.list_messages(tid)
         assert messages[-1].role.value == "assistant"
         assert messages[-1].content == "已确认"
+
+    def test_batch_answer_message_ids_fit_column(self):
+        """批量卡的 question_id 由模型自报、长度不可控：答案行 ``message_id``
+        必须定长 ≤ 64（VARCHAR(64)）。
+
+        真机 2026-10-31：``msg-{36 位 run_id}-r-{8}-{question_id}`` 拼上
+        ``departure_from_city`` 等 19 字符题 id → MySQL 1406，resume 端点
+        直接 500（批量卡第一次真正可用的当天暴露）。题 id 只留在
+        provenance，message_id 用 interaction 短标签 + 题序号。
+        """
+        long_ids = ("departure_from_city_hub", "travel_days_with_return_leg")
+        questions = tuple({"id": question_id, "prompt": f"问题{index}"}
+                          for index, question_id in enumerate(long_ids))
+        script = [
+            ModelResponse(request_interaction=True,
+                          interaction_prompt=questions[0]["prompt"],
+                          interaction_questions=questions, token_usage=3),
+            ModelResponse(content="已记录", done=True, token_usage=3),
+        ]
+        harness, _, trepo, transcript, _ = _build_harness(script)
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answers=tuple({"id": question_id, "answer": "答"}
+                          for question_id in long_ids),
+            actor_user_id="u1", run_id=handle.run_id)))
+        answers = [message for message in transcript.list_messages(tid)
+                   if (message.provenance or {}).get("kind") == "interaction_answer"]
+        assert [message.provenance["question_id"] for message in answers] == list(long_ids)
+        for message in answers:
+            assert len(message.message_id) <= 64, message.message_id
+        # 同批内唯一（短标签 + 题序号）。
+        assert len({message.message_id for message in answers}) == len(answers)
 
     def test_interaction_transcript_double_write(self):
         """B07-C22 二期 transcript 双落：挂起时问句落 assistant、resume 时
@@ -2006,6 +2067,36 @@ class TestPreLoopFailureErrorFrame:
         error_frames = [e for e in events if e.type is EventType.ERROR]
         assert error_frames, "组装阶段失败必须投影 error 终止帧（P-G）"
         assert error_frames[0].payload["code"] == "KNOWLEDGE_DEGRADED"
+
+
+class TestPreLoopActivationFailureFrame:
+    """报告任务激活失败（如需求已更新）也必须投影 error 终止帧。
+
+    真机 2026-11-01：需求改动后点「生成攻略」，报告 owner 以
+    PLANNING_DRAFT_CONFLICT 拒绝；该失败发生在 loop 启动前，此前零事件，
+    前端永远停在 running，连"新建会话"都被挡住。
+    """
+
+    def test_activation_failure_projects_error_frame(self):
+        class _ConflictPolicy:
+            def activate_run(self, **kwargs):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.PLANNING_DRAFT_CONFLICT,
+                    message="工作稿尚未按最新需求重新校验")
+
+        harness, _, thread_repo, _, _ = _build_harness()
+        harness._deps = replace(harness._deps, task_policy=_ConflictPolicy())
+        tid = _seed_thread(thread_repo)
+        handle, snapshot = _run(_start_and_wait(
+            harness,
+            StartRunCommand(thread_id=tid, user_input="生成攻略", actor_user_id="u1",
+                            execution_context={"report_action": {"purpose": "draft"}}),
+        ))
+        assert snapshot.status is RunStatus.FAILED
+        events = harness._deps.event_store.list_events(handle.run_id)
+        frames = [e for e in events if e.type is EventType.ERROR]
+        assert frames, "激活失败必须投影 error 终止帧（前端据此释放 running）"
+        assert frames[0].payload["reason"] == "pre_loop_failure"
 
 
 def test_finalization_cleanup_keeps_active_task_owned_until_shutdown_finishes():

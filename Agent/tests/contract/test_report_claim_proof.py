@@ -134,6 +134,96 @@ def _document(notes, observations=None, *, plan=None, baseline=None):
                                  claim_audit=audit)
 
 
+class TestStructuredRecordChannel:
+    """2026-11-01 v3：天气/非遗身份由服务端按记录字段核验（proof=record）。
+
+    真机背景：天气是 `{date_start, summary}` 两个并列字段，非遗身份是独立
+    字段；要求模型逐字复述必然漂移（quote_unmatched 主因），且跨字段主张
+    不可能成为任何单字段子串。
+    """
+
+    @staticmethod
+    def _weather_record(*, start="2026-11-01", end="2026-11-01",
+                        summary="小雨，最高 18.2°C，最低 6.8°C",
+                        status="available", record_id="rec-w"):
+        return {record_id: {"record_id": record_id, "tool_name": "lookup_travel_weather",
+                            "queried_at": "2026-10-28T10:00:00+00:00",
+                            "query": {"place": "宝鸡市"},
+                            "result": {"result": {
+                                "capability": {"state": "available"},
+                                "windows": [{"date_start": start, "date_end": end,
+                                             "summary": summary,
+                                             "information_status": status}],
+                                "location": {"name": "宝鸡市"}}}}}
+
+    def test_weather_window_covering_plan_date_passes_without_quote(self):
+        claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
+                       claim="第一天有小雨")
+        audit = _audit(_notes(claim, insight="雨天路滑，放慢节奏。"),
+                       self._weather_record())
+        assert audit["errors"] == []
+        check = audit["checks"][0]
+        assert check["status"] == "ok_structured"
+        assert check["proof"] == "record"
+        assert any(item.startswith("weather:2026-11-01") for item in check["verified"])
+        assert "小雨" in check["excerpt"]
+
+    def test_weather_window_not_covering_plan_date_is_rejected(self):
+        claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
+                       claim="第一天有小雨")
+        audit = _audit(_notes(claim, insight="雨天路滑。"),
+                       self._weather_record(start="2026-11-05", end="2026-11-05"))
+        assert audit["errors"] and audit["errors"][0]["status"] == "weather_window_missing"
+
+    def test_weather_beyond_forecast_is_marked_needs_confirmation(self):
+        claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
+                       claim="第一天晴")
+        audit = _audit(_notes(claim, insight="天气不错。"),
+                       self._weather_record(summary="", status="needs_confirmation"))
+        # needs_confirmation 且无摘要 → 不可用，不能当作已核实事实
+        assert audit["errors"] and audit["errors"][0]["status"] == "weather_unavailable"
+
+    def test_heritage_identity_from_record_fields_passes(self):
+        claim = _claim(proof="record", basis="heritage_identity", quote="",
+                       record_id="rec-h", claim="社火脸谱是国家级非遗")
+        observations = {"rec-h": {"record_id": "rec-h", "tool_name": "query_heritage",
+                                  "queried_at": "2026-10-28T10:00:00+00:00",
+                                  "query": {"heritage_id": "heritage-9"},
+                                  "result": {"items": [{
+                                      "heritage_id": "heritage-9", "name": "社火脸谱",
+                                      "level": "国家级", "batch": "第一批",
+                                      "category": "传统美术", "region": "宝鸡市"}]}}}
+        audit = _audit(_notes(claim), observations)
+        assert audit["errors"] == []
+        check = audit["checks"][0]
+        assert check["status"] == "ok_structured"
+        assert any("level=国家级" in item for item in check["verified"])
+        assert "国家级" in check["excerpt"]
+
+    def test_record_proof_for_free_text_basis_is_rejected_by_schema(self):
+        with pytest.raises(ValidationError):
+            _claim(proof="record", basis="knowledge", quote="", record_id="rec-h")
+
+
+class TestApproximateQuoteLocator:
+    """B 通道：自由文本归一化/近似定位（不是裸子串）。"""
+
+    def test_whitespace_and_fullwidth_differences_still_match(self):
+        claim = _claim(quote="11月1日有小雨", claim="当天有雨")
+        observations = _web_record("11 月 1 日 有小雨，气温 18℃。",
+                                   tool_name="fetch_webpage")
+        audit = _audit(_notes(claim, insight="当天可能下雨。"), observations)
+        assert audit["errors"] == []
+
+    def test_long_common_fragment_matches_but_tiny_fragment_does_not(self):
+        from Agent.domain.plan_artifacts.report_document import _approx_quote
+        text = "《长恨歌》每晚 20:10 开演，演出时长约 70 分钟。"
+        # 词序/助词变化但公共片段够长 → 近似命中
+        assert _approx_quote(text, "长恨歌每晚20:10开演")
+        # 与原文不连续、公共片段只有 3 字 → 不通过（防"两字片段绕过"）
+        assert _approx_quote(text, "长恨歌开演时长") == ""
+
+
 class TestClosedProofMatrix:
     """schema 层：主张类型与证明来源的合法组合是封闭表，不存在 other 逃逸。"""
 

@@ -104,6 +104,21 @@ def _evidence_section(document, e):
                 f"结论类型：{e(basis)}" if basis else "") if value)
             rows.append(f'<li>{header}<blockquote>{e(excerpt)}</blockquote>'
                         f'<p class="muted">{meta}</p></li>')
+        elif proof == "record":
+            # 结构化记录事实：服务端已按记录字段核验（天气窗口/非遗身份）。
+            excerpt = claim.get("excerpt") or ""
+            source = claim.get("source") or "资料库"
+            record = claim.get("record_id")
+            status = claim.get("information_status")
+            needs_confirm = bool(claim.get("needs_confirmation"))
+            meta_bits = [f"依据：{e(source)}", f"记录：{e(record)}" if record else "",
+                         f"结论类型：{e(basis)}" if basis else "",
+                         "状态：待确认" if needs_confirm
+                         else (f"状态：{e(status)}" if status else "")]
+            meta = " · ".join(value for value in meta_bits if value)
+            note = ("；该日期超出可靠预报期，只能作为待确认参考" if needs_confirm else "")
+            rows.append(f'<li>{header}<blockquote>{e(excerpt)}</blockquote>'
+                        f'<p class="muted">{meta}{e(note)}</p></li>')
         elif proof == "baseline":
             detected = claim.get("detected_change") or claim.get("change")
             label = _CHANGE_TEXT.get(detected, "已变更")

@@ -21,6 +21,7 @@ ask 语义：``request_interaction`` → **合成 ``ask_user`` tool_call**（P0-
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from typing import Any, Sequence
 from uuid import uuid4
@@ -39,6 +40,22 @@ __all__ = ["ASK_USER_TOOL_NAME", "RuntimeModelChatAdapter"]
 
 #: 合成问答工具名（占位工具在内核中以 fail-closed 拦截，绝无真实执行）。
 ASK_USER_TOOL_NAME = "ask_user"
+
+_LOG = logging.getLogger(__name__)
+
+
+def _warn_dropped_questions(items: Sequence[Any]) -> list[dict[str, Any]]:
+    """批量题里有非 Mapping 项：丢弃并留 warning（不静默少题）。
+
+    正常不可达（provider 侧 ``normalize_questions`` 已归一化）；留这条是为了
+    将来上游变更时能立刻定位，而不是"题数悄悄变少"。
+    """
+    kept = [dict(item) for item in items if isinstance(item, Mapping)]
+    _LOG.warning(
+        "ask_user 批量题存在非对象项，已丢弃（保留 %d/%d 题）",
+        len(kept), len(items),
+    )
+    return kept
 
 
 class RuntimeModelChatAdapter(BaseChatModel):
@@ -129,9 +146,16 @@ def response_to_ai_message(response: Any) -> AIMessage:
                     getattr(response, "interaction_multi_select", False)),
                 "field": getattr(response, "interaction_field", None) or "",
                 # T3：批量题目（空列表=单题旧形态）。
-                "questions": [dict(item) for item in
-                              (getattr(response, "interaction_questions", ()) or ())
-                              if isinstance(item, Mapping)],
+                # 非 Mapping 项静默丢弃会让"题数悄悄变少"（对抗审核 P2-2）：
+                # provider 侧已归一化、正常不可达，仍留 warning 便于定位。
+                "questions": [
+                    dict(item) for item in
+                    (getattr(response, "interaction_questions", ()) or ())
+                    if isinstance(item, Mapping)
+                ] if all(isinstance(item, Mapping) for item in
+                         (getattr(response, "interaction_questions", ()) or ()))
+                else _warn_dropped_questions(
+                    getattr(response, "interaction_questions", ()) or ()),
             },
             "id": f"ask_user_{uuid4().hex[:12]}",
         })

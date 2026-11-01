@@ -292,8 +292,13 @@
             if (entry && (!runId || entry.activeRunId === runId)) {
                 window.C71Session.endRun(entry);
             }
+            // 交互作答后本地已清 activeRunId，随后 resume 的终态帧带的是同一个
+            // runId：严格匹配会漏掉收尾，发送键永久停在「停止」（真机
+            // 2026-11-01：答完卡后 running=false 但 sendMode=stop，用户再也发不出去。
+            // 本地已无在途 Run（activeRunId 为空）时同样视为本线程收尾。
             if (state.activeThreadId === threadId
-                    && (!runId || state.activeRunId === runId)) {
+                    && (!runId || state.activeRunId === runId
+                        || state.activeRunId == null)) {
                 state.running = false;
                 state.activeRunId = null;
                 state.executionState = null;
@@ -406,7 +411,16 @@
                 node.removeAttribute('id');
                 return node;
             });
-            existing.filter(node => !ordered.includes(node) && node.isConnected).forEach(node => ordered.push(node));
+            existing.filter(node => !ordered.includes(node) && node.isConnected)
+                .forEach(node => {
+                    // 现场交互答案气泡在权威 Transcript 里没有对应行（批量卡是
+                    // 逐题多行）——直接丢弃，不能追加到末尾制造错序。
+                    if (node.dataset.liveOnly === '1') {
+                        node.remove();
+                        return;
+                    }
+                    ordered.push(node);
+                });
             ordered.forEach((node, index) => {
                 const current = elements.transcript.children[index] || null;
                 if (current !== node) elements.transcript.insertBefore(node, current);
@@ -536,8 +550,21 @@
             const delivery = options.delivery || null;
             const canGenerate = !!(delivery && delivery.can_generate_report);
             box.replaceChildren();
-            // 后端是唯一判定：没有「可生成」资格时不出现红色生成入口。
-            if (!model && !canGenerate) { box.hidden = true; return; }
+            // 后端是唯一判定：没有「可生成」资格时不出现生成入口；但若有
+            // 明确的阻塞原因（如需求已更新、工作稿需重校验），要显示原因，
+            // 否则用户看不到卡片、也不知道为什么不能生成。
+            if (!model && !canGenerate) {
+                const blockers = delivery?.blockers || [];
+                if (!blockers.length) { box.hidden = true; return; }
+                box.hidden = false;
+                box.replaceChildren();
+                const blocked = document.createElement('p');
+                blocked.className = 'c71-report-blocker';
+                blocked.textContent = blockers[0].message
+                    + (blockers[0].next_step ? `（${blockers[0].next_step}）` : '');
+                box.append(blocked);
+                return;
+            }
             box.hidden = false;
             const headline = document.createElement('p');
             headline.className = 'c71-report-headline';
@@ -809,7 +836,12 @@
            这只是把用户刚敲的原文显示出来，不伪造任何服务端事实：跑完的
            loadTranscript 用 Transcript 真相整体替换它；POST 失败时同样被
            替换掉——服务端没落这条消息，界面就不会留它。 */
-        function appendPendingUserMessage(text) {
+        // liveOnly=true：交互卡作答的**现场**气泡。批量卡的现场气泡是一行
+        // 合并文本（「西安市、3、自驾、一个人」），而权威 Transcript 是逐题
+        // 一行——两者 key 不匹配，renderTranscript 会把现场节点当"多余节点"
+        // 追加到末尾，对话顺序错乱（真机 2026-10-31）。权威 Transcript 渲染
+        // 时这类节点必须丢弃，由逐题行在原位重建。
+        function appendPendingUserMessage(text, { liveOnly = false } = {}) {
             const node = messageElement({
                 role: 'user',
                 content: text,
@@ -818,6 +850,7 @@
             node.classList.add('is-pending');
             node.dataset.transcriptRole = 'user';
             node.dataset.transcriptContent = text;
+            if (liveOnly) node.dataset.liveOnly = '1';
             elements.transcript.append(node);
             elements.welcome.hidden = true;
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
@@ -1222,7 +1255,7 @@
                             elements.transcript.append(question);
                         }
                     }
-                    appendPendingUserMessage(answer);
+                    appendPendingUserMessage(answer, { liveOnly: true });
                     callbacks.onAnswered?.(answer);
                     window.HeritagePlanningDraft?.sync(state.activeThreadId).catch(showCanonicalError);
                 },

@@ -4,11 +4,13 @@ from __future__ import annotations
 from datetime import date, timedelta
 import math
 import re
+import unicodedata
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
 from Agent.core.contracts.immutable import compact_json
+from Agent.domain.itinerary.place_identity import same_route_place
 from Agent.domain.itinerary.activity_plan import ActivityPlan, Value
 
 
@@ -37,7 +39,7 @@ class ChecklistItem(Value):
     days_before: int = Field(default=0, ge=0, le=365)
 
 
-ClaimProof = Literal["quote", "baseline", "activity_fact"]
+ClaimProof = Literal["quote", "baseline", "activity_fact", "record"]
 ClaimBasis = Literal[
     "plan_date", "plan_time", "plan_schedule", "plan_transport", "plan_return",
     "activity_change",
@@ -50,11 +52,18 @@ PLAN_FACT_BASES = frozenset({"plan_date", "plan_time", "plan_schedule",
                              "plan_transport", "plan_return"})
 EXTERNAL_FACT_BASES = frozenset({"heritage_identity", "knowledge", "performance",
                                  "opening", "ticket_price", "weather", "external_fact"})
-#: 封闭表：主张类型 → 唯一允许的证明来源。没有 other/兜底分支。
+#: 结构化记录事实：服务端按记录字段核验，模型只给 record_id，**不复述值**。
+#: 2026-11-01 裁定：天气窗口/非遗身份是记录里的并列结构化字段，让模型逐字
+#: 复述必然漂移（真机 quote_unmatched 的主因）；这两类改由服务端取值核验。
+RECORD_FACT_BASES = frozenset({"weather", "heritage_identity"})
+#: 封闭表：主张类型 → 允许的证明来源。没有 other/兜底分支。
+#: 结构化记录可按 basis 用 ``record``（服务端核验）或旧 ``quote``（兼容已存
+#: 报告）；自由文本仍只允许 ``quote``。
 CLAIM_PROOF_MATRIX = {
     **{basis: frozenset({"activity_fact"}) for basis in PLAN_FACT_BASES},
     "activity_change": frozenset({"baseline"}),
-    **{basis: frozenset({"quote"}) for basis in EXTERNAL_FACT_BASES},
+    **{basis: frozenset({"record", "quote"}) if basis in RECORD_FACT_BASES
+       else frozenset({"quote"}) for basis in EXTERNAL_FACT_BASES},
 }
 #: 只有这些主张的原文必须同时含计划日期、活动名称与计划时刻。
 _DATE_BOUND_BASES = frozenset({"performance", "opening"})
@@ -80,11 +89,13 @@ class ClaimSupport(Value):
     claim: str = Field(default="", max_length=300, description="这条证据支持的具体结论（一句话）")
     proof: ClaimProof = Field(default="quote", description=(
         "quote=原文证据；baseline=本次版本变更（服务端按基线差异核对）；"
-        "activity_fact=工作稿计划事实（计划日期/时刻/安排/交通/返程）。"))
+        "activity_fact=工作稿计划事实（计划日期/时刻/安排/交通/返程）；"
+        "record=结构化记录事实（天气窗口/非遗身份：只给 record_id，服务端取值核验）。"))
     basis: ClaimBasis = Field(default="knowledge", description=(
         "主张类型：plan_date/plan_time/plan_schedule/plan_transport/plan_return（只配 "
-        "activity_fact）；activity_change（只配 baseline）；heritage_identity/knowledge/"
-        "performance/opening/ticket_price/weather/external_fact（只配 quote）。"))
+        "activity_fact）；activity_change（只配 baseline）；heritage_identity/weather（可配 "
+        "record：只给 record_id，服务端按记录取值核验，不要复述）；knowledge/performance/"
+        "opening/ticket_price/external_fact（只配 quote）。"))
     change: ClaimChange | None = Field(default=None, description=(
         "proof=baseline 时必填：removed/added/modified/moved/replaced，必须与服务端基线差异一致。"))
     related_activity_id: str = Field(default="", max_length=100, description=(
@@ -102,6 +113,14 @@ class ClaimSupport(Value):
         if self.proof == "quote":
             if not self.record_id.strip() or not self.quote.strip():
                 raise ValueError("quote 证据必须提供 record_id 与逐字原文 quote")
+        elif self.proof == "record":
+            # 结构化记录事实：只给 record_id，服务端按记录字段核验；quote 必须
+            # 留空（模型不复述值）。天气窗口/非遗身份是并列字段，逐字复述必然漂移。
+            if not self.record_id.strip():
+                raise ValueError("record 证据必须提供 record_id（服务端按记录字段核验）")
+            if self.quote.strip():
+                raise ValueError(
+                    "record 证据不要填写 quote：等级/批次/天气等由服务端从记录取值渲染")
         elif self.record_id.strip() or self.quote.strip():
             raise ValueError("baseline/activity_fact 证据不填写 record_id 或 quote")
         if self.proof == "baseline":
@@ -223,6 +242,50 @@ def unwrapped_result(row):
     return result if isinstance(result, (dict, list)) else {}
 
 
+#: 自由文本事实的近似定位阈值：归一化后仍不连续时，允许"最长公共子串 ≥ 8 字"
+#: 视为同一片段（真机：网页"11月1日 小雨" vs 模型引"11月1日有小雨"）。低于
+#: 阈值不通过——否则两字片段可以绕过"必须能定位"的防伪造底线。
+_APPROX_MIN_CHARS = 8
+
+
+def _normalized_text(value) -> str:
+    """匹配用归一化：NFKC（全半角）+ 去空白 + 统一引号/破折号。"""
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    for source, target in (("‘", "'"), ("’", "'"), ("“", '"'),
+                           ("”", '"'), ("—", "-"), ("–", "-")):
+        text = text.replace(source, target)
+    return re.sub(r"\s+", "", text)
+
+
+def _longest_common_substring(left: str, right: str) -> str:
+    best_start, best_len = 0, 0
+    previous = [0] * (len(right) + 1)
+    for i in range(1, len(left) + 1):
+        current = [0] * (len(right) + 1)
+        for j in range(1, len(right) + 1):
+            if left[i - 1] == right[j - 1]:
+                current[j] = previous[j - 1] + 1
+                if current[j] > best_len:
+                    best_len, best_start = current[j], i - current[j]
+        previous = current
+    return left[best_start:best_start + best_len]
+
+
+def _approx_quote(text: str, quote: str) -> str:
+    """归一化/最长公共子串定位；返回命中的原文片段（空=定位不到）。"""
+    if not text or not quote:
+        return ""
+    if quote in text:
+        return quote
+    compact_text, compact_quote = _normalized_text(text), _normalized_text(quote)
+    if compact_quote and compact_quote in compact_text:
+        return quote  # 仅排版差异：按原 quote 记录
+    common = _longest_common_substring(compact_quote, compact_text)
+    if len(common) >= _APPROX_MIN_CHARS:
+        return common
+    return ""
+
+
 def _quote_value(value, quote):
     if not isinstance(value, str) or not quote:
         return -1
@@ -283,6 +346,16 @@ def _match_quote(record, quote, item):
                         "heritage_id": candidate.get("heritage_id"),
                         "item_name": candidate.get("name"),
                         "excerpt": quote_window(candidate[field], quote)}
+            # 自由文本近似定位：NFKC/去空白后包含，或最长公共子串 ≥ 8 字。
+            for key, value in candidate.items():
+                if not isinstance(value, str) or not value:
+                    continue
+                approx = _approx_quote(value, quote)
+                if approx:
+                    return {"status": "matched", "field": key, "match_kind": "approx",
+                            "heritage_id": candidate.get("heritage_id"),
+                            "item_name": candidate.get("name"),
+                            "excerpt": quote_window(value, approx)}
         if target:
             # 原文属于同一记录里的另一个项目：不是“没匹配”，而是引错项目。
             for candidate in items:
@@ -300,6 +373,10 @@ def _match_quote(record, quote, item):
         text = payload["text"]
         if quote and quote in text:
             return {"status": "matched", "field": "text", "excerpt": quote_window(text, quote)}
+        approx = _approx_quote(text, quote)
+        if approx:
+            return {"status": "matched", "field": "text", "match_kind": "approx",
+                    "excerpt": quote_window(text, approx)}
         return {"status": "quote_unmatched", "reason": "引用原文未出现在网页正文"}
     serialized = compact_json(payload)
     if quote and quote in serialized:
@@ -359,7 +436,13 @@ def plan_fact_status(claim, day, item, return_fact):
     if basis == "plan_return":
         if return_fact is None or return_fact.status != "known":
             status = return_fact.status if return_fact is not None else "unknown"
-            return "plan_fact_missing", f"工作稿返程事实为 {status}，无法证明返程安排", []
+            hint = {
+                "unclosed": "最后一天没有回到出发地的交通",
+                "absent": "工作稿没有返程交通",
+                "ambiguous": "返程日落点跨城市、归属未核实",
+            }.get(status, "返程事实未知")
+            return ("plan_fact_missing",
+                    f"返程未闭环（{hint}；status={status}）", [])
         if return_fact.activity_id:
             matched = return_fact.activity_id == item.activity_id
         else:
@@ -627,6 +710,76 @@ def audit_requirement_bindings(plan, notes: ReportNotes, baseline=None, *, claim
                               if row["status"] == "ok"}}
 
 
+def _date_covers(window, plan_date):
+    start = str(window.get("date_start") or "")
+    end = str(window.get("date_end") or start)
+    return bool(start and end and start <= plan_date <= end)
+
+
+def record_fact_status(claim, record, day, item):
+    """``proof=record`` 的服务端核验：按记录字段取值，不解析模型措辞。
+
+    - 天气：记录是 ``windows[]``（date_start/date_end/summary/information_status）。
+      只判"窗口覆盖计划日期 + 有可用摘要"，**先看 information_status**：超预报期
+      的 ``needs_confirmation`` 渲染为待确认，不当成已核实事实（新假阳性通道）。
+    - 非遗身份：按活动绑定的 heritage_id 在同一记录的 items 里取值
+      （name/level/batch/category/region），多字段并列返回。
+
+    返回 ``(status, reason, verified, extra)``；``status == "ok_structured"`` 表示通过。
+    """
+    tool_name = str((record or {}).get("tool_name") or (record or {}).get("source") or "")
+    payload = unwrapped_result(record)
+    if claim.basis == "weather":
+        if tool_name != "lookup_travel_weather":
+            return "wrong_source", "天气主张必须引用本会话真实的天气查询记录", [], {}
+        if day is None or not day.plan_date:
+            return "plan_date_missing", "活动没有计划日期，无法核验天气窗口", [], {}
+        windows = payload.get("windows") if isinstance(payload, dict) else None
+        if not isinstance(windows, list) or not windows:
+            return "weather_window_missing", "天气记录没有可用窗口", [], {}
+        for window in windows:
+            if not isinstance(window, dict) or not _date_covers(window, day.plan_date):
+                continue
+            status = str(window.get("information_status") or "available")
+            summary = str(window.get("summary") or "")
+            if status == "unavailable" or not summary.strip():
+                return ("weather_unavailable",
+                        "该日期天气记录不可用（超预报期或能力不可用）", [], {})
+            verified = [f"weather:{day.plan_date}:{status}",
+                        f"window:{window.get('date_start')}~{window.get('date_end')}"]
+            return "ok_structured", "weather_window_covers_plan_date", verified, {
+                "field": "weather_window",
+                "excerpt": summary[:200],
+                "source": "天气记录",
+                "information_status": status,
+                "needs_confirmation": status == "needs_confirmation",
+            }
+        return "weather_window_missing", "天气记录没有覆盖该活动日期的窗口", [], {}
+    if claim.basis == "heritage_identity":
+        if item is None or item.kind != "heritage" or not item.heritage_id:
+            return ("heritage_identity_unbound",
+                    "该活动不是非遗项目活动（缺少 heritage_id），不能主张项目身份", [], {})
+        if tool_name != "query_heritage":
+            return "wrong_source", "非遗身份必须引用本会话真实的 query_heritage 记录", [], {}
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return "items_missing", "记录没有结构化项目列表", [], {}
+        for candidate in items:
+            if isinstance(candidate, dict) and candidate.get("heritage_id") == item.heritage_id:
+                fields = [f"{key}={candidate[key]}" for key in
+                          ("name", "level", "batch", "category", "region")
+                          if isinstance(candidate.get(key), str) and candidate[key].strip()]
+                return "ok_structured", "heritage_identity_fields", (
+                    [f"heritage_identity:{item.heritage_id}"] + fields), {
+                    "field": "identity",
+                    "excerpt": " · ".join(fields)[:200],
+                    "source": "资料库",
+                    "heritage_id": item.heritage_id,
+                }
+        return "wrong_project", "该记录不含此活动的非遗项目", [], {}
+    return "record_basis_unsupported", "该主张类型不支持 record 证明", [], {}
+
+
 def audit_claims(plan, notes: ReportNotes, observations: dict, *, baseline=None,
                  core_count=None, return_fact=None) -> dict:
     """确定性引用审计：对象域、字段、项目身份与结构化证明来源。
@@ -728,6 +881,18 @@ def audit_claims(plan, notes: ReportNotes, observations: dict, *, baseline=None,
                 check.update({"status": "ok_structured", "verified": verified,
                               "source": "行程计划事实",
                               "reason": "structured_plan_fact"})
+        elif claim.proof == "record":
+            record = observations.get(claim.record_id) if claim.record_id else None
+            if record is None:
+                fail("record_missing", "引用记录不存在或不属于当前会话")
+            else:
+                status, reason, verified, extra = record_fact_status(
+                    claim, record, day, item)
+                if status != "ok_structured":
+                    fail(status, reason)
+                else:
+                    check.update({**extra, "status": "ok_structured",
+                                  "verified": verified, "reason": "structured_record_fact"})
         else:
             record = observations.get(claim.record_id) if claim.record_id else None
             if record is None:
@@ -755,8 +920,12 @@ def audit_claims(plan, notes: ReportNotes, observations: dict, *, baseline=None,
         if check["status"] not in {"matched", "ok_structured"}:
             errors.append(check)
 
+    # 非遗说明的"可核对依据"：逐字 quote 或服务端身份核验（record）都算。
     quoted_activities = {check["activity_id"] for check in checks
-                         if check["status"] == "matched" and check["proof"] == "quote"}
+                         if (check["status"] == "matched" and check["proof"] == "quote")
+                         or (check["status"] == "ok_structured"
+                             and check["proof"] == "record"
+                             and check["basis"] == "heritage_identity")}
     without_evidence = []
     for day in plan.days:
         for item in day.items:
@@ -812,14 +981,23 @@ def audit_update_preservation(baseline_notes, notes: ReportNotes, plan, diff, *,
     identity_changed = {key for key, fields in changed_fields.items()
                         if fields & {"kind", "heritage_id"}}
     affected = removed | added | set(changed_fields)
-    baseline_quotes = {}
+    # 证据保留统计按**通道**算：text(quote) 与结构化 record（天气/身份）
+    # 都算"这条活动有可核对依据"。只认 proof=="quote" 会让改用 record
+    # 通道的更新报告被误判 unchanged_evidence_dropped（对抗审核 P0-2）。
+    def _evidence_key(item):
+        if item.proof == "quote":
+            return ("quote", item.record_id)
+        if item.proof == "record":
+            return ("record", item.record_id, item.basis)
+        return None
+
+    baseline_quotes, new_quotes = {}, {}
     for check in baseline_notes.core_evidence:
-        if check.proof == "quote":
+        if _evidence_key(check) is not None:
             baseline_quotes.setdefault(check.activity_id, 0)
             baseline_quotes[check.activity_id] += 1
-    new_quotes = {}
     for claim in notes.core_evidence:
-        if claim.proof == "quote":
+        if _evidence_key(claim) is not None:
             new_quotes[claim.activity_id] = new_quotes.get(claim.activity_id, 0) + 1
 
     def locate(activity_id):
@@ -912,6 +1090,29 @@ def audit_update_preservation(baseline_notes, notes: ReportNotes, plan, diff, *,
             "retired": retired_rows, "errors": errors}
 
 
+def _evidence_next_step(status):
+    """证据失败的可执行下一步：计划事实类指回工作稿，引用类才讲 quote。
+
+    真机 2026-11-01：返程未闭环时报错仍让模型"补 quote"，方向错误，模型
+    重绑定两次后放弃。计划事实缺失只能靠 edit_working_draft 修。
+    """
+    if status in {"plan_fact_missing", "plan_fact_mismatch"}:
+        return ("计划事实不成立：先按当前工作稿核对日期/时刻/交通/返程。返程未闭环时在第 N 天"
+                "补一条 origin=最后一站、destination=出发地的交通活动；交通时长不足时按实测"
+                "（返回 details 里的 measured_minutes）延长 duration_minutes；改完重新提交工作稿"
+                "并传最新 expected_revision_id 重绑定来源。计划事实不需要 quote。")
+    if status in {"record_missing", "record_fact_unsupported", "wrong_source",
+                  "weather_window_missing", "weather_unavailable",
+                  "heritage_identity_unbound", "wrong_project"}:
+        return ("结构化事实不成立：核对 record_id 是否来自本会话真实查询、是否覆盖该活动"
+                "（天气要覆盖活动日期；非遗身份要同一 heritage_id）。库外体验改用 poi，"
+                "不要标 heritage；没有可用记录时删除该主张。")
+    return ("逐条核对 core_evidence：quote 必须逐字来自 record_id 的真实返回且属于同一项目/活动；"
+            "需要全文时用 read_thread_research(record_ids=[...], view=\"text\")。"
+            "无法取得原文时删除无依据细节；计划事实用 proof=activity_fact+basis=plan_*，"
+            "版本变更用 proof=baseline+change=*，自由文本外部事实（开放/演出/票价/知识）必须有 quote。")
+
+
 def build_report_document(revision, notes: ReportNotes, *, observations: dict, today: date,
                           return_fact=None, claim_audit=None, core_count=None,
                           preservation=None, baseline=None, baseline_notes=None) -> dict:
@@ -938,11 +1139,7 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
             f"报告证据引用不成立（{first['status']}）：{first.get('reason') or '引用与主张不匹配'}",
             field="core_evidence", activity_id=first.get("activity_id"),
             record_id=first.get("record_id"),
-            next_step=("逐条核对 core_evidence：quote 必须逐字来自 record_id 的真实返回且属于"
-                       "同一项目/活动；需要全文时用 read_thread_research(record_ids=[...], "
-                       "view=\"text\")。无法取得原文时删除无依据细节；计划事实用 "
-                       "proof=activity_fact+basis=plan_*，版本变更用 proof=baseline+change=*，"
-                       "外部事实（开放/演出/票价/天气/非遗知识）必须有 quote。"))
+            next_step=_evidence_next_step(first["status"]))
         error.details.update(evidence_status=first["status"],
                              claim_index=first["claim_index"],
                              activity_index=first.get("activity_title"),
@@ -982,16 +1179,10 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                              binding=first,
                              next_step=next_step)
         raise error
-    if audit["summary"]["heritage_notes_without_evidence"]:
-        missing = audit["summary"]["heritage_notes_without_evidence"]
-        error = ReportContentConflict(
-            f"非遗活动说明缺少可核对原文：{', '.join(missing[:5])}",
-            field="core_evidence", activity_id=missing[0],
-            next_step=("为这些非遗活动的 insight 各提供至少一条 proof=quote 的 core_evidence"
-                       "（record_id 来自本会话 query_heritage，quote 逐字取自该记录），"
-                       "或删除没有原文支持的细节、只保留建议。"))
-        error.details.update(activity_ids=missing[:20])
-        raise error
+    # 2026-11-01 v3：非遗身份不再要求模型提交 quote——活动绑定 heritage_id +
+    # observation_ids 已由工作稿校验，报告直接按记录字段渲染身份（见下方
+    # 服务端证据行）。旧硬门要求每个 insight 配 quote，是 quote_unmatched 的
+    # 主要来源，已移除；知识性长文仍按 quote 通道校验。
     if preservation and preservation.get("errors"):
         first = preservation["errors"][0]
         lost = [row for row in preservation["errors"]
@@ -1038,6 +1229,71 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
         "related_activity_id": check.get("related_activity_id"),
         "related_title": check.get("related_title"),
     } for check in audit["checks"]]
+    # ── 服务端结构化证据（2026-11-01 v3）──────────────────────────────
+    # 身份与天气不经过模型：按活动绑定记录取值，直接进"资料依据"。
+    # 模型提交的同类 record 断言优先（去重），保证同一活动只有一行。
+    claimed = {(row["activity_id"], row["basis"]) for row in evidence
+               if row.get("proof") == "record"}
+    for day in plan.days:
+        for item in day.items:
+            for record_id in item.observation_ids:
+                record = observations.get(record_id)
+                if record is None:
+                    continue
+                tool = str(record.get("tool_name") or "")
+                payload = unwrapped_result(record)
+                if (tool == "query_heritage" and item.kind == "heritage"
+                        and item.heritage_id
+                        and (item.activity_id, "heritage_identity") not in claimed):
+                    items = payload.get("items") if isinstance(payload, dict) else None
+                    match = next((value for value in items or ()
+                                  if isinstance(value, dict)
+                                  and value.get("heritage_id") == item.heritage_id), None)
+                    if match is None:
+                        continue
+                    fields = [f"{key}={match[key]}" for key in
+                              ("name", "level", "batch", "category", "region")
+                              if isinstance(match.get(key), str) and match[key].strip()]
+                    evidence.append({
+                        "index": None, "claim": item.title, "activity_id": item.activity_id,
+                        "activity_title": item.title, "day_index": day.day_index,
+                        "proof": "record", "basis": "heritage_identity",
+                        "scope": "external", "status": "ok_structured",
+                        "record_id": record_id, "source": "资料库", "field": "identity",
+                        "heritage_id": item.heritage_id, "quote": "",
+                        "excerpt": " · ".join(fields)[:400],
+                        "verified": [f"heritage_identity:{item.heritage_id}"],
+                        "change": None, "detected_change": None,
+                        "related_activity_id": None, "related_title": None})
+                    claimed.add((item.activity_id, "heritage_identity"))
+                if (tool == "lookup_travel_weather"
+                        and day.plan_date
+                        and (day.day_index, "weather") not in claimed):
+                    windows = payload.get("windows") if isinstance(payload, dict) else None
+                    window = next((value for value in windows or ()
+                                   if isinstance(value, dict)
+                                   and _date_covers(value, day.plan_date)), None)
+                    if window is None:
+                        continue
+                    status = str(window.get("information_status") or "available")
+                    summary = str(window.get("summary") or "")
+                    if status == "unavailable" or not summary.strip():
+                        continue
+                    evidence.append({
+                        "index": None, "claim": f"{day.plan_date} 天气", "activity_id": None,
+                        "activity_title": None, "day_index": day.day_index,
+                        "proof": "record", "basis": "weather",
+                        "scope": "external", "status": "ok_structured",
+                        "record_id": record_id, "source": "天气记录",
+                        "field": "weather_window", "heritage_id": None, "quote": "",
+                        "excerpt": summary[:400],
+                        "verified": [f"weather:{day.plan_date}:{status}"],
+                        "change": None, "detected_change": None,
+                        "related_activity_id": None, "related_title": None,
+                        "information_status": status,
+                        "needs_confirmation": status == "needs_confirmation"})
+                    claimed.add((day.day_index, "weather"))
+                    break
     days = []
     used_observations = set()
     for day in plan.days:
@@ -1061,7 +1317,11 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                         activity_id=item.activity_id, record_id=item.route_record_id,
                         next_step="用 read_thread_research 核对本会话真实路线记录，再修正活动绑定。")
                 query = record["query"]
-                if query.get("origin") != item.origin.name or query.get("destination") != item.destination.name:
+                # 与工作稿侧同一个语义判定（行政区前缀/别名/分支守卫）：逐字相等
+                # 会让"编辑能通过的合法工作稿，报告永远发不出去"（真机 2026-11-01）。
+                if (not same_route_place(query.get("origin"), item.origin.name)
+                        or not same_route_place(query.get("destination"),
+                                                item.destination.name)):
                     raise ReportContentConflict("路线观察与活动两端不一致", field="route_record_id",
                         activity_id=item.activity_id, record_id=item.route_record_id,
                         next_step="查询当前起终点的真实路线，更新活动绑定，再重绑定报告来源。")
@@ -1073,9 +1333,12 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                             activity_id=item.activity_id, record_id=item.route_record_id,
                             next_step="该路线观察没有有效测量；重新查询，不把异常数值作为交通依据。")
                 if measured is not None and item.duration_minutes is not None and measured > item.duration_minutes:
-                    raise ReportContentConflict("计划交通时长小于已绑定的实际路线估算", field="duration_minutes",
+                    raise ReportContentConflict(
+                        f"计划交通时长 {item.duration_minutes} 分钟小于已绑定实测 "
+                        f"{int(math.ceil(measured))} 分钟", field="duration_minutes",
                         activity_id=item.activity_id, record_id=item.route_record_id,
-                        next_step="用 edit_working_draft 按真实路线估算延长交通并调整后续活动，再重绑定来源。")
+                        next_step=(f"用 edit_working_draft 把该交通 duration_minutes 改为 ≥"
+                                   f"{int(math.ceil(measured))} 分钟，并顺延后续活动，再重绑定来源。"))
                 if item.start_minute is not None and measured is not None and item.duration_minutes is None:
                     end = item.start_minute + math.ceil(measured)
                     if end > 1440:

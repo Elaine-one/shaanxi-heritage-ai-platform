@@ -89,6 +89,10 @@ class LoopResult:
     terminal_payload: dict | None = None
     #: 本 Run 已完成的问答轮数（T2-9 跨 Thread 计数的结算来源之一）。
     interaction_count: int = 0
+    #: 本 Run 已提出的**问题数**（批量卡按题计；T3 起与批数不同）。
+    #: T2-9 的 ``AGENT_THREAD_MAX_QUESTIONS`` 必须按题数结算——此前用
+    #: interaction_count 顶替，多题批上限语义被低估（审核 2026-11-01）。
+    question_count: int = 0
 
 
 class ControlledLoop:
@@ -586,6 +590,7 @@ class ControlledLoop:
                 tool_rounds=int(state.get("tool_rounds", 0)),
                 total_tokens=int(state.get("total_tokens", 0)) + aux_tokens + main_tokens,
                 interaction_count=int(state.get("interaction_count", 0)),
+                question_count=int(state.get("question_count", 0)),
             )
         except HarnessRuntimeError as exc:
             # 取消/限制耗尽：归一化 terminal error，并发出 error 事件。
@@ -614,6 +619,7 @@ class ControlledLoop:
                 tool_rounds=int(state.get("tool_rounds", 0)),
                 total_tokens=int(state.get("total_tokens", 0)) + aux_tokens + main_tokens,
                 interaction_count=int(state.get("interaction_count", 0)),
+                question_count=int(state.get("question_count", 0)),
             )
 
         content = "".join(final.get("content_parts") or [])
@@ -622,6 +628,7 @@ class ControlledLoop:
             "tool_rounds": int(final.get("tool_rounds", 0)),
             "total_tokens": int(final.get("total_tokens", 0)),
             "interaction_count": int(final.get("interaction_count", 0)),
+            "question_count": int(final.get("question_count", 0)),
         }
         interrupts = final.get("__interrupt__")
         if interrupts:

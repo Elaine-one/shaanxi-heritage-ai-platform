@@ -1053,7 +1053,12 @@ class AgentStepsMiddleware(AgentMiddleware):
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                     type=EventType.CONTENT_DELTA, payload={"text": tail})
             visible_content = visible.text or redact_visible_text(view["content"])
-            updates["content_parts"] = list(state.get("content_parts") or []) + [visible_content]
+            # 整段都是开头过程叙述（如「我先看看条件」）时守卫会丢掉全部
+            # 正文——不能往 content_parts 塞空串，否则 Transcript 里多一条
+            # 空白气泡。
+            if visible_content:
+                updates["content_parts"] = (
+                    list(state.get("content_parts") or []) + [visible_content])
 
         # 交互请求：暂停等待 resume（ask 分支优先于工具分支，与旧图一致）。
         if view["request_interaction"]:

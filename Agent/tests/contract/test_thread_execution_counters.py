@@ -268,3 +268,64 @@ class TestSchemaMigration:
         for column in ("model_steps", "tool_rounds", "interaction_rounds",
                        "question_count"):
             assert column in statement
+
+
+class TestStartRunEnforcementWiring:
+    """真实装配：``start_run`` 路径确实执行跨 Thread 上限拦截。
+
+    审核发现（2026-11-01）：此前只有 `object.__new__` 绕过 `__init__` 的
+    私有方法单测，``_enforce_thread_counters`` 在 start 路径的接线
+    （persistent_harness.py:1043）**从未经真实装配验证** —— 改坏接线测试
+    仍全绿。这里用真实 ``PersistentHeritageHarness`` + 支持计数的替身 store
+    （语义由 MySQL 集成门交叉验证）驱动两轮 start_run。
+    """
+
+    def test_second_run_rejected_after_model_step_ceiling(self):
+        from dataclasses import replace as _replace
+
+        from Agent.core.contracts import for_testing
+        from Agent.runtime.types import StartRunCommand
+        from Agent.tests.contract.test_persistent_harness import (
+            _build_harness, _run, _seed_thread, _start_and_wait,
+        )
+
+        harness, store, thread_repo, _, _ = _build_harness()
+        harness._deps = _replace(
+            harness._deps,
+            limits=for_testing().model_copy(
+                update={"thread_max_model_steps": 1}))
+        thread_id = _seed_thread(thread_repo)
+        _, snapshot = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=thread_id, user_input="你好", actor_user_id="u1")))
+        counters = store.thread_counters(thread_id)
+        assert counters is not None and counters.model_steps >= 1
+
+        with pytest.raises(HarnessRuntimeError) as exc:
+            _run(harness.start_run(StartRunCommand(
+                thread_id=thread_id, user_input="再来一次", actor_user_id="u1")))
+        assert exc.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
+        assert exc.value.error.details["limit_key"] == "AGENT_THREAD_MAX_MODEL_STEPS"
+        assert exc.value.error.details["current"] >= 1
+
+    def test_waiting_run_does_not_settle_counters(self):
+        """挂起→恢复只结算一次：waiting 终态不得累加。"""
+        from dataclasses import replace as _replace
+
+        from Agent.core.contracts import for_testing
+        from Agent.runtime.types import StartRunCommand
+        from Agent.tests.contract.test_persistent_harness import (
+            _build_harness, _interaction_script, _run, _seed_thread,
+            _start_and_wait_status,
+        )
+        from Agent.core.contracts import RunStatus
+
+        harness, store, thread_repo, _, _ = _build_harness(_interaction_script())
+        harness._deps = _replace(
+            harness._deps,
+            limits=for_testing().model_copy(
+                update={"thread_max_model_steps": 1}))
+        thread_id = _seed_thread(thread_repo)
+        _run(_start_and_wait_status(harness, StartRunCommand(
+            thread_id=thread_id, user_input="帮我规划", actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        assert store.thread_counters(thread_id) is None

@@ -119,7 +119,9 @@ class _ForbiddenHarness:
 
     def __init__(self, **kwargs) -> None:
         self.model = kwargs.get("model")
+        self.executor = kwargs.get("executor")
         self.recordings_root = kwargs.get("recordings_root")
+        self.generation_runner = kwargs.get("generation_runner")
 
     async def aclose(self) -> None:  # pragma: no cover
         return None
@@ -144,6 +146,8 @@ class TestPersistentCompositionReplayWiring:
         chain = _model_chain(harness)
         assert "RecordingModel" not in chain and "ReplayModel" not in chain
         assert harness.recordings_root is None
+        assert type(harness.executor).__name__ not in {
+            "RecordingToolExecutor", "ReplayToolExecutor"}
         # 投影层恒在（8.1：包装最内层、不被绕过）
         assert chain[:2] == ["PlanningStateModel", "ConversationContextModel"]
 
@@ -159,6 +163,8 @@ class TestPersistentCompositionReplayWiring:
         assert chain[1] == "ConversationContextModel"
         assert chain[2] == "RecordingModel"  # 第三层 = 最内层包装
         assert harness.recordings_root is not None
+        # 工具边界同点录制（此前无注入点、生产不可达）
+        assert type(harness.executor).__name__ == "RecordingToolExecutor"
 
     def test_replay_mode_wraps_innermost(self, monkeypatch, tmp_path):
         path = tmp_path / "rec.jsonl"
@@ -169,6 +175,7 @@ class TestPersistentCompositionReplayWiring:
             tmp_path=tmp_path)
         chain = _model_chain(composition.deps.harness)
         assert chain[2] == "ReplayModel"
+        assert type(composition.deps.harness.executor).__name__ == "ReplayToolExecutor"
 
     def test_invalid_replay_mode_fails_closed(self, monkeypatch, tmp_path):
         with pytest.raises(ValueError):
@@ -201,3 +208,17 @@ class TestRetiredModulesGuard:
         agent_root = Path(comp.__file__).resolve().parents[1]
         assert not (agent_root / relative).exists(), (
             f"退役模块被重新引入：{relative}")
+
+
+class TestGenerationRunnerRetirement:
+    """C71 决策锁：独立生成链路退役，组合根必须显式传 None。
+
+    该链路（TravelGenerationRunner/GuideBuilder/planning 启动端点）已零生产
+    引用，对应 49+7 个测试此前全绿在不可达代码上（独立审核 2026-11-01）。
+    这里用装配断言把"退役"钉住：半恢复（有人接回 runner 或 guide_builder）
+    会立刻被这条断言拦住。
+    """
+
+    def test_persistent_composition_passes_no_generation_runner(self, monkeypatch, tmp_path):
+        composition = _build_persistent(monkeypatch, env={}, tmp_path=tmp_path)
+        assert composition.deps.harness.generation_runner is None

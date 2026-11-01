@@ -421,6 +421,17 @@ def build_canonical_persistent_composition(
         model = RecordingModel(model, replay_path)
     elif replay_path is not None and replay_mode == "replay":
         model = ReplayModel(model, JsonlRecording(replay_path).read_all())
+    # 工具边界同点包装（方案 §8.1「注入点=组合根回放模式装配处」）：
+    # RecordingToolExecutor 追加写同一 JSONL（kind=tool），ReplayToolExecutor
+    # 只读走 fixture、写工具仍真实执行。此前类与契约测试齐备但无注入点，
+    # 生产不可达（独立审核 2026-11-01）。
+    if replay_path is not None and replay_mode == "record":
+        from Agent.runtime.replay import RecordingToolExecutor
+        executor = RecordingToolExecutor(executor, replay_path)
+    elif replay_path is not None and replay_mode == "replay":
+        from Agent.runtime.replay import ReplayToolExecutor
+        executor = ReplayToolExecutor(
+            executor, JsonlRecording(replay_path).read_all())
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations

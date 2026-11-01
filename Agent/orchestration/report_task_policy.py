@@ -103,12 +103,16 @@ class ReportTaskPolicy:
                 "活动类型或非遗项目变化（如 heritage 改成 rest）时旧说明失效，不能照抄。")
         if operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
             pending_instruction += (
-                " 生成报告时，非遗身份/知识性说明必须用 core_evidence 提供本会话真实记录"
-                "（query_heritage 的 record_id）的逐字 quote；模型摘要被截断时用 "
-                "read_thread_research(record_ids=[...], view=\"text\") 读全文；"
+                " 生成报告时，天气用 proof=record+basis=weather、非遗身份用 "
+                "proof=record+basis=heritage_identity：只给本会话真实记录的 record_id，"
+                "**不要写 quote**，服务端按窗口/身份字段核验并渲染；知识性描述等自由文本仍用 "
+                "proof=quote 的逐字原文（模型摘要被截断时用 "
+                "read_thread_research(record_ids=[...], view=\"text\") 读全文）；"
                 "本次删除/修改用 proof=baseline 并声明 change=removed|added|modified|moved|replaced"
                 "（被删除的活动不需要在 current 工作稿里）；计划日期/时刻/安排/交通/返程用 "
-                "proof=activity_fact + basis=plan_*；开放/演出/票价/天气/非遗知识只能用 proof=quote；"
+                "proof=activity_fact + basis=plan_*；开放/演出/票价/知识性描述只能用 proof=quote；"
+                " 报告阶段以复用为主：本会话研究记录已保存，先用 read_thread_research 的"
+                "项目摘要核对，**不要逐页翻全部记录**；确有缺口最多补读 2 次。"
                 "不要用 activity_fact 证明“场馆已开放”“演出已确认”这类外部事实；"
                 "没有原文就删除无依据细节或只写建议，不要伪造或模糊匹配引用。")
         repair = review_repair_feedback(operation) if operation else None

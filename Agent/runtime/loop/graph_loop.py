@@ -1,6 +1,16 @@
 # -*- coding: utf-8 -*-
 """受控执行图：LangGraph ``StateGraph`` 承载正式规格 §5 执行循环（B07-C23）。
 
+.. deprecated:: T2A（2026-11-01）
+   **本模块不再是执行路径**：生产内核已迁 ``agent_kernel``（``create_agent``
+   承载，见 ``loop.py`` 的 ``ControlledLoop``）。本图仅作**迁移读取器**保留：
+   读取旧 Thread 的 legacy checkpoint（``checkpoint_migration``）。其内联的
+   失败止损/签位计数已被 ``runtime/middlewares/loop_detection.py`` 与 T2-9
+   持久计数取代；§9「删除期」在 T5 8.2 验收完成后执行（见完成度对照）。
+   仅以下纯函数仍被内核复用：``_segment_budget`` / ``_tool_round_limit`` /
+   ``_budget_exhausted_note`` / ``_progress_notes`` —— 清理时须先内联到内核。
+
+
 形态（与 B03 受控 while 循环逐条对应）：
 
     START → context_step → model_step ─┬─ interaction → ask_user → context_step

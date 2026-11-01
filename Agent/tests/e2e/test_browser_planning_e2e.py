@@ -1846,7 +1846,37 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert len(payload["answers"]) == 3, payload
             ids = [item["id"] for item in payload["answers"]]
             assert ids == ["departure", "days", "style"], ids
-            return "统一提交 1 次 answers[]；终态正文正确"
+            # 顺序回归（真机 2026-10-31）：现场只插一条合并答案气泡，而权威
+            # Transcript 是逐题一行 → key 不匹配 → 被当"多余节点"追加到末尾，
+            # 用户看到答案跑到助手回复下面。这里断言逐题气泡按序出现在最终
+            # 回复之前，且没有合并气泡。
+            nodes = page.evaluate(
+                """() => Array.from(
+                    document.querySelectorAll('#transcript .message')).map(
+                    node => ({
+                        role: node.classList.contains('is-user')
+                            ? 'user' : 'assistant',
+                        text: (node.querySelector('.message-content')
+                            || {}).textContent || '',
+                    }))""")
+            user_texts = [item["text"] for item in nodes if item["role"] == "user"]
+            for answer in ("西安市", "4天", "紧凑"):
+                assert any(answer == text.strip() for text in user_texts), (
+                    f"答案 {answer} 未作为独立气泡出现：{user_texts}")
+            assert not any("、" in text and "4天" in text for text in user_texts), (
+                f"出现合并答案气泡（顺序缺陷回归）：{user_texts}")
+            last_assistant = max(
+                index for index, item in enumerate(nodes)
+                if item["role"] == "assistant")
+            answer_indexes = [
+                index for index, item in enumerate(nodes)
+                if item["role"] == "user" and item["text"].strip() in {
+                    "西安市", "4天", "紧凑"}
+            ]
+            assert answer_indexes and max(answer_indexes) < last_assistant, (
+                "逐题答案必须出现在最终回复之前（对话顺序）："
+                f"{[(i, n['role'], n['text'][:12]) for i, n in enumerate(nodes)]}")
+            return "统一提交 1 次 answers[]；逐题气泡按序；终态正文正确"
 
         record("T3-⑤", "统一提交：answers[] 互斥载荷 + 终态",
                check_batch_submit)

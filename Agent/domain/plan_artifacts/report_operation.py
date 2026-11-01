@@ -102,6 +102,14 @@ def classify_review_outcome(outcome):
     ``kind`` 缺失/未知一律按 contradiction（保守），因此旧形状或合成调用
     不能把明确矛盾写成可保存的覆盖缺口。缺口只封顶 assessment，不阻断保存；
     contradiction 无论 verdict 写 ok/insufficient 都阻断发布。
+
+    **证据类例外（2026-11-01 产品裁定）**：``aspect == "evidence"`` 一律按
+    覆盖缺口处理，即使审阅方声明为 contradiction。理由：证据类意见多是
+    "某句表述未被逐字引文覆盖"，属可保存的不完整而非事实矛盾；真机上一份
+    正常攻略因两条此类意见耗尽修正机会，整份报告不保存。**硬校验不放松**：
+    ``compose`` 阶段的 quote 必须逐字来自真实记录（quote_unmatched /
+    wrong_project 仍拒绝），编造原文依然无法发布；保存后的评估会如实标注
+    未逐条核实，报告卡据此提示。
     """
     data = outcome if isinstance(outcome, Mapping) else {}
     raw_status = data.get("status")
@@ -111,9 +119,14 @@ def classify_review_outcome(outcome):
         if normalized is None:
             continue
         kind = normalized.pop("kind", None)
+        if normalized["aspect"] == "evidence":
+            # 证据类：不阻断发布（保留原声明严重度供台账追溯）。
+            if kind == "contradiction":
+                normalized["declared_kind"] = "contradiction"
+            kind = "gap"
         if kind is None:
             # 未声明严重度时只按封闭 aspect 归类：coverage 明确是覆盖不足；
-            # 其余（含 evidence）保守按确定矛盾，绝不让可能的冲突默认通过。
+            # 其余（含 evidence 以外的）保守按确定矛盾，绝不让可能的冲突默认通过。
             kind = "gap" if normalized["aspect"] == "coverage" else "contradiction"
         if kind == "gap" and normalized["aspect"] in REVIEW_GAP_ASPECTS:
             normalized["kind"] = "gap"
@@ -124,13 +137,17 @@ def classify_review_outcome(outcome):
             if normalized["aspect"] not in REVIEW_CONTRADICTION_ASPECTS:
                 normalized["aspect"] = "unknown"
             contradictions.append(normalized)
-    if raw_status == "conflict" and not contradictions:
+    if raw_status == "conflict" and not contradictions and not gaps:
+        # 只写 conflict 却没有任何明细：保守补一条矛盾（防合成调用借空冲突放行）。
+        # 已有证据缺口明细时不再补——证据类已按产品裁定降级为可保存缺口。
         contradictions = [{"kind": "contradiction", "aspect": "unknown",
                            "detail": "审阅发现冲突", "activity_id": None}]
     status = raw_status if raw_status in REVIEW_DECISIONS else "unavailable"
     if contradictions:
         status = "conflict"
-    elif status == "ok" and gaps:
+    elif gaps and status in {"ok", "conflict"}:
+        # 只有缺口（含按裁定降级的证据类意见）时封顶为 insufficient：
+        # 可保存但不允许标记 complete。
         status = "insufficient"
     reason = str(data.get("reason") or "")[:64]
     return {"status": status, "contradictions": contradictions, "gaps": gaps,

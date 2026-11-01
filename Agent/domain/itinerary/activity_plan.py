@@ -16,7 +16,9 @@ class PositionChainConflict(ValueError):
     def __init__(self, count, conflicts):
         self.details = {"kind": "position_chain_conflict", "conflict_count": count,
                         "conflicts": conflicts, "omitted_conflicts": count - len(conflicts)}
-        super().__init__(f"位置链有 {count} 处冲突：交通起点须等于前一落点，地点改变需要显式交通活动")
+        super().__init__(
+            f"位置链有 {count} 处冲突：交通活动的起点必须等于前一落点"
+            "（非交通活动的地点变化按顺序停留推进，不再要求补交通）")
 
 
 class Value(BaseModel):
@@ -85,7 +87,7 @@ class Activity(Value):
     @model_validator(mode="after")
     def valid_activity(self):
         if self.kind == "heritage" and not self.heritage_id:
-            raise ValueError("非遗活动需要真实项目引用")
+            raise ValueError("非遗活动需要真实项目引用（只有 query_heritage 返回过的项目才能标 heritage；库外体验请用 poi）")
         if self.kind != "heritage" and self.heritage_id is not None:
             raise ValueError("非遗身份只能用于非遗活动")
         if self.kind == "transport":
@@ -149,8 +151,8 @@ class Day(Value):
                     raise ValueError(
                         f"活动时间重叠：第 {self.day_index} 天第 {index} 个活动"
                         f"「{activity.title}」{activity.start_time} 与前一个活动"
-                        f"「{latest_title}」结束 {end_text} 重叠；请调整 start_time/"
-                        f"duration，或把移动拆成显式交通活动")
+                        f"「{latest_title}」结束 {end_text} 重叠；请把 start_time "
+                        f"改为 {end_text}（或之后），或缩短前一活动时长")
                 last_start, previous_title = start, activity.title
             if activity.end_minute is not None:
                 latest_end, latest_title = activity.end_minute, activity.title
@@ -162,6 +164,61 @@ class Finding(Value):
     day_index: int | None = None
     activity_id: str | None = None
     message: str
+
+
+_IMPLICIT_MOVE_LIMIT = 20
+
+
+def analyze_position_chain(days, departure):
+    """位置链分析：硬冲突（交通起点不符）与隐式移动分开返回。
+
+    **硬冲突只保留交通活动**：已声明的交通起点必须等于前一落点，否则路线
+    测量会绑错路段。非交通活动的地点变化不再报错——它按"顺序停留"推进
+    落点，并作为 **隐式移动** 供模型/视图提示（真机 2026-11-01：要求每个
+    POI 前补一条"从城市出发"的交通，导致一轮 7 处冲突、4 次提交失败、
+    工作稿永远落不了库）。
+
+    返回 ``(conflicts, conflict_count, implicit_moves, omitted_implicit)``。
+    纯函数、不写模型字段：隐式移动是派生视图，不能进 ``ActivityPlan``
+    payload（schema_version 冻结、旧代码回滚读不了新键）。
+    """
+    current = departure
+    conflicts, conflict_count = [], 0
+    implicit_moves, implicit_count = [], 0
+    for day in days:
+        for position, item in enumerate(day.items, start=1):
+            if item.kind == "transport":
+                origin = item.origin
+                if (current is not None and origin is not None
+                        and current.place_id != origin.place_id):
+                    conflict_count += 1
+                    if len(conflicts) < 20:
+                        conflicts.append({
+                            "day_index": day.day_index, "position": position,
+                            "activity_id": item.activity_id, "title": item.title,
+                            "kind": "origin_mismatch",
+                            "expected_place": current.model_dump(),
+                            "proposed_place": origin.model_dump(),
+                            "next_step": (
+                                "把这条交通的 origin 改成 expected_place（前一个落点，"
+                                "含隐式移动后的落点）；需要从别处出发时，先在该活动"
+                                "之前按顺序补一条起点正确的交通。")})
+                current = item.destination
+                continue
+            place = item.place
+            if place is not None:
+                if current is not None and current.place_id != place.place_id:
+                    implicit_count += 1
+                    if len(implicit_moves) < _IMPLICIT_MOVE_LIMIT:
+                        implicit_moves.append({
+                            "day_index": day.day_index, "position": position,
+                            "activity_id": item.activity_id, "title": item.title,
+                            "from": current.model_dump(), "to": place.model_dump()})
+                current = place
+            elif item.kind not in {"rest", "lodging", "optional"}:
+                current = None
+    omitted = max(0, implicit_count - len(implicit_moves))
+    return conflicts, conflict_count, implicit_moves, omitted
 
 
 class ActivityPlan(Value):
@@ -204,28 +261,10 @@ class ActivityPlan(Value):
                     raise ValueError("日期与出发日、日序冲突")
         # Known positions are continuous even across empty/rest days. Unknown
         # activity positions invalidate certainty until an explicit arrival.
-        current = self.departure
-        conflicts, conflict_count = [], 0
-        for day in self.days:
-            for position, item in enumerate(day.items, start=1):
-                proposed = item.origin if item.kind == "transport" else item.place
-                if current is not None and proposed is not None and current.place_id != proposed.place_id:
-                    conflict_count += 1
-                    if len(conflicts) < 20:
-                        conflicts.append({"day_index": day.day_index, "position": position,
-                            "activity_id": item.activity_id, "title": item.title,
-                            "kind": "origin_mismatch" if item.kind == "transport" else "transport_missing",
-                            "expected_place": current.model_dump(), "proposed_place": proposed.model_dump(),
-                            "next_step": ("同一地点复用 expected_place 的 place_id；不同地点须在"
-                                          "此前显式补交通活动（origin=前一落点, destination=新落点, "
-                                          "mode=...），不能只改名称；行政区/城市名不是具体活动地点，"
-                                          "不能替代 POI 的 place_id/name。")})
-                if item.kind == "transport":
-                    current = item.destination
-                elif item.place is not None:
-                    current = item.place
-                elif item.kind not in {"rest", "lodging", "optional"}:
-                    current = None
+        # 硬冲突只校验**已声明的交通起点**；非交通地点变化按隐式移动推进
+        # （见 analyze_position_chain 的说明）。
+        conflicts, conflict_count, _implicit, _omitted = analyze_position_chain(
+            self.days, self.departure)
         if conflict_count:
             raise PositionChainConflict(conflict_count, conflicts)
         return self

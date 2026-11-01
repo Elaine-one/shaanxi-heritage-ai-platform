@@ -83,7 +83,6 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
     "query_heritage_graph",
     "search_heritage_knowledge",
     "lookup_travel_route",
-    "lookup_day_nearby_places",
     "read_thread_research",
     "read_execution_history",
     "search_tools",
@@ -102,7 +101,7 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
 
 #: 显式写工具（三重排除之一；任一命中即写，优先于白名单）。
 EXPLICIT_WRITE_TOOLS = frozenset({
-    "update_draft", "start_planning", "refresh_working_itinerary",
+    "update_draft", "start_planning",
     "begin_report_task", "prepare_travel_report", "edit_working_draft",
 })
 

@@ -25,6 +25,30 @@ ACTOR = str(uuid4())
 THREAD = str(uuid4())
 
 
+def test_record_channel_evidence_counts_as_preserved():
+    """2026-11-01 v3：改用 record 通道（天气/身份）的更新不得被判“证据被丢弃”。
+
+    旧实现只认 `proof=="quote"`；证据换成服务端核验的 record 后计数归零，
+    更新报告会直接 `unchanged_evidence_dropped` 拒绝保存（对抗审核 P0-2）。
+    """
+    baseline = _baseline_notes()
+    # 同一活动把身份证据从 quote 改为 record（服务端核验），说明文本未变。
+    claims = tuple(
+        ClaimSupport(core_index=0, activity_id=key, record_id=f"rec-{key}",
+                     claim=f"{title}的工艺特征",
+                     proof="record", basis="heritage_identity")
+        for key, title in (("h1", "社火脸谱"), ("h2", "凤翔木版年画"), ("h3", "西秦刺绣")))
+    notes = _new_notes(notes=[
+        ActivityNote(activity_id="h1", insight="脸谱口诀讲究红忠白奸。", tips="提前到场。"),
+        ActivityNote(activity_id="h2", insight="套色印刷题材多为门神。", tips="带相机。"),
+        ActivityNote(activity_id="h3", insight="西秦刺绣以平绣与锁绣见长。", tips="可预约体验。"),
+    ], claims=claims)
+    result = audit_update_preservation(
+        baseline, notes, _current_plan(), _diff(), is_update=True)
+    assert result["errors"] == [], result["errors"]
+    assert len(result["preserved_evidence"]) == 3
+
+
 def test_previous_report_projection_reports_partial_field_truncation():
     notes = ReportNotes(title="攻略", activity_notes=tuple(
         ActivityNote(activity_id=f"a{i}", tips="提示" * 340) for i in range(8)))

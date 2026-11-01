@@ -44,7 +44,7 @@ python -m Agent.tests.acceptance.build_matrix_map --check
 
 | # | 项 | 命令/证据 | 通过标准 |
 |---|---|---|---|
-| 1 | 默认门 | `python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q` | 全绿（当前基线 3858 passed / 2 skipped） |
+| 1 | 默认门 | `python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q` | 全绿（当前基线 3862 passed / 2 skipped，2026-11-01 实测） |
 | 2 | MySQL 集成门 | `AGENT_DB_ENV_FILE=<绝对路径>/data/test-mysql-t1/test.env python -m pytest Agent/tests/integration -q` | 全绿（基线 370/8） |
 | 3 | 前端单元 | `node --test frontend/tests/unit/*.test.cjs` | 全绿（基线 58） |
 | 4 | 前端语法 | `node --check frontend/js/pages/agent-workbench.js` 等 | 无输出 |
@@ -52,6 +52,7 @@ python -m Agent.tests.acceptance.build_matrix_map --check
 | 6 | 隔离审计 | 见下方 SQL | 计数为 0（无遗留测试数据） |
 | 7 | 配置清单 | 附录 B 全部键已在 `.env.example` | 逐项核对 |
 | 8 | 回退预案 | §0.8 基线固化结果 | 可执行 |
+| 9 | 真实用户旅程（可选，非 CI） | `python -m Agent.tests.acceptance.live_browser_journey [--with-report]` | 知识问答不误判出行；出行意图弹批量卡；逐题作答；刷新/断网恢复；新建对话隔离 |
 
 隔离审计（在**测试库**执行，不连业务库）：
 

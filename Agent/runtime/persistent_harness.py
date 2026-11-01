@@ -751,6 +751,11 @@ class PersistentHeritageHarness:
     ) -> None:
         run = self._load_run(run_id)
         execution_context = {**dict(execution_context or {}), "_run_execution_token": execution_token}
+        # 循环是否真正启动：启动前的失败（报告任务激活冲突、组装异常）必须由
+        # 这里补 error 终止帧，否则 SSE 消费者永远停在"正在回复…"（真机
+        # 2026-11-01：需求变更后点生成攻略失败，前端卡 running，后续新建会话
+        # 被"仍有一条正在执行的回复"挡住）。
+        loop_started = False
         try:
             # C71 §6：UI 报告动作由服务端在首个模型步之前直接建操作——
             # 不靠前端注入"保存"文字，也不靠模型迟到激活。运行时只调用
@@ -792,10 +797,12 @@ class PersistentHeritageHarness:
                 thread_id=run.thread_id,
                 evidence=knowledge_evidence,
             )
-            result = await self._make_loop(
+            loop = self._make_loop(
                 run, checkpointer=await self._runtime_checkpointer(),
                 execution_context=execution_context,
-            ).run(
+            )
+            loop_started = True
+            result = await loop.run(
                 run_id=run_id,
                 thread_id=run.thread_id,
                 user_input=user_input,
@@ -821,7 +828,9 @@ class PersistentHeritageHarness:
                     model_steps=int(result.model_steps or 0),
                     tool_rounds=int(result.tool_rounds or 0),
                     interaction_rounds=int(result.interaction_count or 0),
-                    question_count=int(result.interaction_count or 0)),
+                    # 题数按题计（批量卡 N 题 > 1 轮）；此前用批数顶替，
+                    # 跨 Thread 的题数护栏被低估（审核 2026-11-01）。
+                    question_count=int(getattr(result, "question_count", 0) or 0)),
             )
         except (asyncio.CancelledError, NodeCancelledError):
             # NodeCancelledError：langgraph 1.2 对节点内 CancelledError 的包装。
@@ -834,15 +843,28 @@ class PersistentHeritageHarness:
                 ),
             )
         except HarnessRuntimeError as exc:
+            if not loop_started:
+                self._projector.emit(
+                    run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
+                    payload={"code": exc.code.value,
+                             "message": exc.error.message,
+                             "reason": "pre_loop_failure"})
             self._finalize_run(run_id, RunStatus.FAILED, error=exc, expected_execution_token=execution_token)
         except Exception as exc:  # noqa: BLE001 — 兜底归一化，不产生未处理 Task 异常
+            error = HarnessRuntimeError.from_error(
+                code=ErrorCode.TOOL_ERROR,
+                message=f"Run 执行异常: {type(exc).__name__}: {exc}",
+                run_id=run_id,
+            )
+            if not loop_started:
+                self._projector.emit(
+                    run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
+                    payload={"code": error.code.value,
+                             "message": error.error.message,
+                             "reason": "pre_loop_failure"})
             self._finalize_run(
                 run_id, RunStatus.FAILED, expected_execution_token=execution_token,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.TOOL_ERROR,
-                    message=f"Run 执行异常: {type(exc).__name__}: {exc}",
-                    run_id=run_id,
-                ),
+                error=error,
             )
         finally:
             # 执行租约释放（持有者唯一释放点）：task 生命周期的全部出口
@@ -1438,13 +1460,19 @@ class PersistentHeritageHarness:
         # 安全终态」对齐，失败即终止恢复并以 FAILED 收敛）。
         try:
             # T3：**每题一对**（provenance 带题 id 与幂等键），sequence 连续。
+            # message_id 只能用**定长/短标签**：``transcript_messages.message_id``
+            # 是 VARCHAR(64)，而 ``msg-{36 位 run_id}-r-{8}-`` 已占 52 字符——
+            # 拼上模型自报的 question_id（真机出现过 ``departure_from_city``
+            # 等 19 字符）会溢出 1406，resume 直接 500（批量卡首次真正可用后
+            # 的 2026-10-31 真机故障）。题 id 只留在 provenance，message_id
+            # 用 interaction 短标签 + 题序号保证同 Run 内唯一且确定。
             base_sequence = len(self._transcript_repo.list_messages(run.thread_id))
             digest = answer_hash(answer_pairs)
+            resume_tag = str(command.interaction_id)[:8]
             for offset, (question_id, text) in enumerate(answer_pairs, 1):
                 self._transcript_repo.append(
                     TranscriptMessage(
-                        message_id=(f"msg-{run.run_id}-r-"
-                                    f"{uuid.uuid4().hex[:8]}-{question_id}"),
+                        message_id=(f"msg-{run.run_id}-r-{resume_tag}-{offset}"),
                         thread_id=run.thread_id,
                         sequence=base_sequence + offset,
                         role=MessageRole.USER,

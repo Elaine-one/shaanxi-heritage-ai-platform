@@ -1372,7 +1372,9 @@ class TestFakeItineraryPlannerAndRenderer:
 _DOMAIN_DIR = Path(__import__("Agent.domain", fromlist=[""]).__file__).parent
 _ALLOWED_IMPORT_ROOTS = frozenset(
     {"__future__", "threading", "uuid", "re", "math", "datetime", "enum",
-     "dataclasses", "typing", "pydantic", "Agent", "json"}  # C71 strict JSON/immutable snapshot serialization
+     "dataclasses", "typing", "pydantic", "Agent", "json",
+     # 证据匹配的 NFKC 归一化（stdlib、纯函数；只做全角/兼容字符归并）
+     "unicodedata"}  # C71 strict JSON/immutable snapshot serialization
 )
 _FORBIDDEN_IMPORT_ROOTS = frozenset(
     {"os", "sys", "subprocess", "httpx", "requests", "aiohttp", "urllib",

@@ -126,7 +126,8 @@ def test_internal_vocabulary_is_redacted_in_transcript_and_events():
     async def scenario():
         harness, _, threads, transcript, _ = _build_harness([
             ModelResponse(
-                content="我会先读取工作稿和技能说明，再把行程写入工作稿。",
+                # 首句是正常内容（不被当叙述丢弃），内部词汇在后面照常替换。
+                content="三条主线如下。我会读取工作稿和技能说明，再把行程写入工作稿。",
                 done=True, token_usage=1,
             ),
         ])

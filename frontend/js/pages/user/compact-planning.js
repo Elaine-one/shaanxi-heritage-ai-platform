@@ -115,13 +115,16 @@
     // assistant 正文与 agent-workbench.js 同一信任级别（canonical Transcript）
     // 与同一渲染守卫：marked 结果必经 Sanitizer 白名单净化（Sanitizer 缺失
     // 时降级纯文本），不做无守卫的 innerHTML（B07-C18 D-2）。
-    function add(role, text, isPending) {
+    function add(role, text, isPending, liveOnly = false) {
         const box = $('planning-compact-messages');
         box.querySelector('.planning-compact-empty')?.remove();
         const { row, bubble } = buildRow(role);
         // 乐观回声标记（B07-C22 §4.5）：本地先显示、尚未经 Transcript 校准
         // 的用户消息，与工作台 .is-pending 同语义（样式降透明度）。
         if (isPending) row.classList.add('is-pending');
+        // 交互卡作答的现场气泡（批量卡是合并文本，权威 Transcript 逐题一行）：
+        // 权威渲染时丢弃，不能追加到末尾制造错序（与工作台 live-only 同型）。
+        if (liveOnly) row.dataset.liveOnly = '1';
         row.dataset.transcriptRole = role;
         row.dataset.transcriptContent = text || '';
         // assistant 正文与 agent-workbench.js 同一渲染管线（P4：
@@ -561,7 +564,7 @@
                             box.lastElementChild.classList.add('is-question');
                             box.lastElementChild.dataset.interactionId = String(payload.interaction_id);
                         }
-                        add('user', answer, true);
+                        add('user', answer, true, true);
                         ({ row, bubble } = buildRow('assistant'));
                         row.id = 'planning-compact-streaming';
                         row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
@@ -781,7 +784,11 @@
             node.classList.toggle('is-question', isQuestion);
             return node;
         });
-        existing.filter(node => !ordered.includes(node) && node.isConnected).forEach(node => ordered.push(node));
+        existing.filter(node => !ordered.includes(node) && node.isConnected)
+            .forEach(node => {
+                if (node.dataset.liveOnly === '1') { node.remove(); return; }
+                ordered.push(node);
+            });
         ordered.forEach((node, index) => {
             const current = box.children[index] || null;
             if (current !== node) box.insertBefore(node, current);

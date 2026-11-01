@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from Agent.domain.itinerary.working_plan import delivery_status
 from Agent.tools.working_draft import (
     build_edit_working_draft_tool, build_read_working_draft_tool,
 )
@@ -74,14 +75,15 @@ def test_location_failure_reaches_model_with_actionable_positions_and_no_write(c
          {"kind": "poi", "title": "博物馆", "place": place("博物馆")}]},
         {"day_index": 2, "items": [transport("华阴", "西安")]}]))
     assert not result.ok and result.details["kind"] == "position_chain_conflict"
-    assert result.details["conflict_count"] == 3
-    assert [(row["day_index"], row["position"]) for row in result.details["conflicts"]] == [(1, 1), (1, 2), (2, 1)]
+    # 硬冲突只剩交通起点不符（POI 换点改为隐式移动，2026-11-01 放宽）
+    assert result.details["conflict_count"] == 2
+    assert [(row["day_index"], row["position"]) for row in result.details["conflicts"]] == [(1, 1), (2, 1)]
     from Agent.runtime.loop.model_history import decode_history_messages, tool_exchange_entry
     native = tool_exchange_entry(content="", calls=[ToolCallRequest(result.tool_call_id,
         "edit_working_draft", {})], results=[result])
     rendered = decode_history_messages([native])[-1]["content"]
     assert "expected_place" in rendered and "博物馆" in rendered and "next_step" in rendered
-    assert "行政区" in rendered and "POI" in rendered
+    assert "前一落点" in rendered
     assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
 
 
@@ -228,6 +230,72 @@ def copy_draft(draft, **fields):
 def transport(origin="西安", destination="华阴", **fields):
     return {"kind": "transport", "title": "跨城交通", "origin": place(origin),
             "destination": place(destination), "mode": "driving", **fields}
+
+
+@pytest.mark.asyncio
+async def test_city_poi_sequence_saves_and_reports_implicit_moves(composition):
+    """真机 2026-11-01 主诉：市内多个 POI 不补交通也能落稿。
+
+    放宽前每个 POI 前都必须有一条"从城市出发"的交通活动，一轮 7 处冲突、
+    4 次提交失败、工作稿永远为空 → 报告入口不出现。放宽后：保存成功，
+    `read_working_draft` 返回 implicit_moves 供模型自查；声明的交通若起点
+    不是隐式落点仍硬拒（另有用例）。
+    """
+    accepted = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "易俗社文化街区", "place": place("易俗社文化街区")},
+            {"kind": "dining", "title": "午餐", "place": place("永兴坊")},
+        ]},
+    ])
+    assert accepted.ok, accepted.error_message
+    read = await _executor(composition).execute_one(
+        ToolCallRequest(tool_call_id="read", name="read_working_draft", arguments={}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=str(uuid4()))
+    assert read.ok
+    assert [row["to"]["name"] for row in read.content["implicit_moves"]] == [
+        "易俗社文化街区", "永兴坊"]
+    assert read.content["omitted_implicit_moves"] == 0
+    assert read.content["delivery"]["can_generate_report"] is True
+
+
+@pytest.mark.asyncio
+async def test_requirements_change_blocks_report_until_draft_resubmitted(composition):
+    """需求更新后工作稿未重校验 → 交付资格必须为 False（真机 2026-11-01）。
+
+    报告 owner 会以 PLANNING_DRAFT_CONFLICT 拒绝；若前端仍显示「生成攻略」，
+    用户点了必失败且看不到原因。资格判定必须与 owner 门槛一致。
+    """
+    accepted = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "易俗社文化街区", "place": place()},
+        ]},
+    ])
+    assert accepted.ok, accepted.error_message
+    revision = saved(composition, accepted)
+    draft = composition.persistence.planning_store.draft
+    bumped = copy_draft(draft, version=draft.version + 1)
+    plan = ActivityPlan.from_payload(revision.payload)
+    status = delivery_status(bumped, revision, plan)
+    assert status["can_generate_report"] is False
+    assert status["blockers"][0]["code"] == "requirements_changed"
+    # 需求版本一致时恢复可生成
+    assert delivery_status(draft, revision, plan)["can_generate_report"] is True
+
+
+@pytest.mark.asyncio
+async def test_transport_after_implicit_move_must_start_at_last_stop(composition):
+    """声明交通的起点必须是隐式移动后的落点（证据链：不能把 A 段数据安到 B 段）。"""
+    denied = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "易俗社文化街区", "place": place("易俗社文化街区")},
+            transport("西安", "永兴坊"),
+        ]},
+    ])
+    assert not denied.ok and denied.details["kind"] == "position_chain_conflict"
+    assert denied.details["conflict_count"] == 1
+    conflict = denied.details["conflicts"][0]
+    assert conflict["expected_place"]["name"] == "易俗社文化街区"
+    assert conflict["proposed_place"]["name"] == "西安"
 
 
 @pytest.mark.asyncio
@@ -484,6 +552,35 @@ async def test_route_provider_admin_prefix_is_the_same_place(composition):
     assert accepted.ok, accepted.error_message
     item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
     assert item.route_record_id == key
+
+
+def test_route_same_place_with_different_natural_names_is_accepted():
+    """同一地点的不同叫法必须认（真机 2026-10-31 的两次硬拒原文）。
+
+    provider 记 `西安易俗社` / `陕西省西安市碑林区城墙`，活动写
+    `易俗社文化街区` / `西安城墙`——逐字比较会判不同，模型只能反复重排，
+    一轮 4 次 edit 失败 + 8 次路线重查，烧掉 46 万 token 后"额度用完"。
+    """
+    from Agent.domain.itinerary.place_identity import same_route_place
+
+    assert same_route_place("西安易俗社", "易俗社文化街区") is True
+    assert same_route_place("陕西省西安市碑林区城墙", "西安城墙") is True
+    assert same_route_place("陕西省渭南市韩城市韩城古城", "韩城古城") is True
+
+
+def test_route_place_identity_rejects_city_versus_its_station():
+    """放宽边界：城市名与其车站/不同景点仍判不同（不能把市内数字安到别处）。"""
+    from Agent.domain.itinerary.place_identity import same_route_place
+
+    assert same_route_place("西安", "西安北站") is False
+    assert same_route_place("钟楼", "鼓楼") is False
+    assert same_route_place("华清宫", "华清池") is False
+    assert same_route_place("咸阳市", "咸阳") is True
+    # 同园区分支/不同门：路线数据不能跨段复用（对抗审核 P1-2）
+    assert same_route_place("大雁塔南广场", "大雁塔北广场") is False
+    assert same_route_place("陕西历史博物馆", "陕西历史博物馆(秦汉馆)") is False
+    assert same_route_place("西安城墙(朝阳门)", "西安城墙(永宁门)") is False
+    assert same_route_place("西安城墙(永宁门)", "西安城墙(永宁门)") is True
 
 
 @pytest.mark.asyncio

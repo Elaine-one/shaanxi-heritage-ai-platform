@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""模型辅助 adapter 契约测试（B07-C21）——ModelTextCompleter /
-ModelLocationArbiter / ModelItineraryNarrator。
+"""模型辅助 adapter 契约测试（B07-C21）——ModelTextCompleter / ModelItineraryNarrator。
 
 这些 adapter 的共同边界：
 
@@ -28,7 +27,6 @@ from Agent.infrastructure.llm import (
     ModelStreamTextCompleter,
     ModelTextCompleter,
 )
-from Agent.infrastructure.travel.location_arbiter import ModelLocationArbiter
 from Agent.runtime.model_provider import ModelCallResult
 from _travel_planning_fakes import make_itinerary, make_location
 
@@ -147,82 +145,6 @@ class TestModelStreamTextCompleter:
         provider = StreamingFakeProvider(error=RuntimeError("上游失败"))
         with pytest.raises(RuntimeError):
             asyncio.run(ModelStreamTextCompleter(provider)("问题"))
-
-
-# ── ModelLocationArbiter ──────────────────────────────────────────────────
-
-def _xian_candidates():
-    return (
-        LocationRef(
-            raw_text="西安", name="西安市", longitude="108.94",
-            latitude="34.34", admin_region="陕西省西安市",
-            precision=LocationPrecision.EXACT, source=LocationSource.PROVIDER,
-        ),
-        LocationRef(
-            raw_text="西安", name="西安区", longitude="129.6",
-            latitude="44.58", admin_region="黑龙江省牡丹江市西安区",
-            precision=LocationPrecision.EXACT, source=LocationSource.PROVIDER,
-        ),
-    )
-
-
-class TestModelLocationArbiter:
-
-    def test_selects_index_within_candidates(self):
-        complete = FakeComplete(json.dumps({"index": 0, "reason": "地级市"}))
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates(),
-            context={"raw_text": "西安", "province_hint": "陕西省"},
-        ))
-        assert index == 0
-        # prompt 携带候选与上下文（模型只在该范围内做选择）。
-        assert "陕西省西安市" in complete.prompts[0]
-        assert "黑龙江省牡丹江市西安区" in complete.prompts[0]
-        assert "陕西省" in complete.prompts[0]
-        assert complete.systems[0]
-
-    def test_single_candidate_skips_model(self):
-        complete = FakeComplete(json.dumps({"index": 0, "reason": "r"}))
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates()[:1], context={"raw_text": "西安"},
-        ))
-        assert index is None
-        assert complete.prompts == []  # 无歧义不发起模型调用
-
-    def test_sentinel_minus_one_is_no_decision(self):
-        complete = FakeComplete(json.dumps({"index": -1, "reason": "无法判断"}))
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates(), context={},
-        ))
-        assert index is None
-
-    def test_out_of_range_index_rejected(self):
-        complete = FakeComplete(json.dumps({"index": 5, "reason": "r"}))
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates(), context={},
-        ))
-        assert index is None
-
-    def test_non_json_output_rejected(self):
-        complete = FakeComplete("我认为是第一个")
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates(), context={},
-        ))
-        assert index is None
-
-    def test_model_failure_degrades_to_none(self):
-        complete = FakeComplete(error=RuntimeError("超时"))
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates(), context={},
-        ))
-        assert index is None
-
-    def test_non_integer_index_rejected(self):
-        complete = FakeComplete(json.dumps({"index": "0", "reason": "r"}))
-        index = asyncio.run(ModelLocationArbiter(complete).choose_candidate(
-            _xian_candidates(), context={},
-        ))
-        assert index is None
 
 
 # ── ModelItineraryNarrator ────────────────────────────────────────────────

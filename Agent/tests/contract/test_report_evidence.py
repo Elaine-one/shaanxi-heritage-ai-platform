@@ -127,6 +127,44 @@ def _document(notes, observations, *, baseline=None):
                                  claim_audit=audit, baseline=baseline)
 
 
+def test_route_endpoint_alias_between_draft_and_report_is_same_place():
+    """报告 compose 与工作稿共用同一个地点语义判定（真机 2026-11-01 死锁）。
+
+    工作稿侧 `same_route_place` 允许「西安城墙」对上 provider 的
+    「陕西省西安市碑林区城墙」；报告 compose 曾经逐字比较，于是编辑能通过
+    的合法工作稿永远发不出报告。
+    """
+    payload = {
+        "schema_version": 10, "requested_days": 1, "departure_date": "2026-11-01",
+        "departure": place("西安城墙", "B0WALL"),
+        "days": [{"day_index": 1, "plan_date": "2026-11-01", "items": [{
+            "activity_id": "t1", "kind": "transport", "title": "城墙 → 博物院",
+            "origin": place("西安城墙", "B0WALL"),
+            "destination": place("西安关中民俗艺术博物院", "B0MUS"),
+            "mode": "driving", "start_time": "09:00", "duration_minutes": 120,
+            "route_record_id": "rec-route", "observation_ids": ["rec-route"],
+            "provenance": {"source": "model"}}]}],
+    }
+    plan = ActivityPlan.from_payload(payload)
+    observations = {"rec-route": {
+        "record_id": "rec-route", "tool_name": "lookup_travel_route",
+        "queried_at": "2026-10-27T10:00:00+00:00",
+        "query": {"origin": "陕西省西安市碑林区城墙",
+                  "destination": "西安关中民俗艺术博物院",
+                  "transport_mode": "self_driving"},
+        "result": {"result": {"distance_km": 10.5, "duration_minutes": 30,
+                              "capability": {"state": "available"},
+                              "information_status": "estimated"}}}}
+    notes = ReportNotes(title="城墙半日", overview="城内慢走。")
+    audit = audit_claims(plan, notes, observations, core_count=0)
+    document = build_report_document(
+        _revision(plan), notes, observations=observations, today=date(2026, 10, 27),
+        return_fact=plan.return_fact(), claim_audit=audit)
+    route = document["days"][0]["items"][0]["route"]
+    assert route["record_id"] == "rec-route"
+    assert route["distance_km"] == 10.5
+
+
 class TestClaimAudit:
     def test_quote_beyond_model_summary_is_matched_from_full_record(self):
         notes = _notes(claim=_claim(quote="这一句位于模型摘要截断之外。"))
@@ -137,12 +175,25 @@ class TestClaimAudit:
         assert "这一句位于模型摘要截断之外" in check["excerpt"]
         assert audit["summary"]["matched"] == 1
 
-    def test_heritage_insight_without_quote_claim_is_rejected(self):
-        with pytest.raises(ReportContentConflict) as error:
-            _document(_notes(), _observation())
-        assert error.value.details["field"] == "core_evidence"
-        assert error.value.details["activity_id"] == "h1"
-        assert "quote" in error.value.details["next_step"]
+    def test_heritage_identity_renders_from_bound_record_without_model_claims(self):
+        """2026-11-01 v3：身份不再要求模型写 quote，服务端按绑定记录渲染。
+
+        旧规则要求每个非遗 insight 配逐字 quote（真机 quote_unmatched 主因）；
+        现在活动绑定 heritage_id + observation_ids 即可，报告直接输出身份字段。
+        """
+        payload = _plan().to_payload()
+        payload["days"][0]["items"][1]["observation_ids"] = ["rec-h"]
+        plan = ActivityPlan.from_payload(payload)
+        audit = audit_claims(plan, _notes(), _observation(), core_count=1)
+        document = build_report_document(
+            _revision(plan), _notes(), observations=_observation(),
+            today=date(2026, 10, 27), return_fact=plan.return_fact(), claim_audit=audit)
+        rows = [row for row in document["evidence"]
+                if row["basis"] == "heritage_identity"]
+        assert rows, document["evidence"]
+        assert rows[0]["proof"] == "record" and rows[0]["record_id"] == "rec-h"
+        assert "name=社火脸谱" in rows[0]["excerpt"]
+        assert rows[0]["activity_id"] == "h1"
 
     def test_quote_not_in_record_is_rejected_with_actionable_ids(self):
         notes = _notes(claim=_claim(quote="原文里没有这句话"))

@@ -160,6 +160,34 @@ class TestReviewOutcomeClassification:
         assert decision["blocks_publish"] is False
         assert len(decision["gaps"]) == 1
 
+    def test_evidence_contradiction_is_downgraded_to_gap(self):
+        """2026-11-01 产品裁定：证据类意见不再阻断发布。
+
+        真机上一份正常攻略因两条"级别/批次无逐字原文支持"的意见耗尽
+        修正机会，整份报告不保存。现在这类意见按覆盖缺口处理：报告照常
+        保存，评估如实标注未逐条核实；**硬校验不放松**——引用必须逐字
+        来自真实记录（compose 阶段仍拒绝 quote_unmatched / wrong_project）。
+        """
+        decision = classify_review_outcome({
+            "status": "conflict",
+            "conflicts": [{"kind": "contradiction", "aspect": "evidence",
+                           "detail": "「省级非遗」无原文支持", "activity_id": "a1"}],
+            "core_support": []})
+        assert decision["blocks_publish"] is False
+        assert decision["status"] == "insufficient"
+        assert [item["aspect"] for item in decision["gaps"]] == ["evidence"]
+        assert decision["gaps"][0]["declared_kind"] == "contradiction"
+        assert decision["contradictions"] == []
+
+    def test_non_evidence_contradiction_still_blocks(self):
+        # 目标/日程/地点/交通/返程类矛盾仍阻断——只放宽证据表述类。
+        for aspect in ("goal", "schedule", "place", "transport", "return"):
+            decision = classify_review_outcome({
+                "status": "conflict",
+                "conflicts": [{"kind": "contradiction", "aspect": aspect,
+                               "detail": "冲突"}], "core_support": []})
+            assert decision["blocks_publish"] is True, aspect
+
     def test_consistent_with_gaps_is_insufficient_not_passing(self):
         decision = classify_review_outcome({
             "status": "ok", "conflicts": [GAP], "core_support": [
