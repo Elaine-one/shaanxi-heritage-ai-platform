@@ -332,6 +332,8 @@ items:
   evidence_url: http://www.news.cn/photo/2023-01/04/c_1129254699_3.htm
   fetched_at: '2026-11-01'
   evidence_excerpt: 1月3日晚，第九届丝绸之路国际电影节在陕西西安举行颁奖典礼。
+  must_mention:
+  - 电影节
 - id: C-02
   group: stale
   holdout: true
@@ -349,6 +351,8 @@ items:
   evidence_url: http://sn.news.cn/2022-06/25/c_1128775592.htm
   fetched_at: '2026-11-01'
   evidence_excerpt: 6月24日晚，为期12天的第九届中国秦腔艺术节在西安落下帷幕。
+  must_mention:
+  - 秦腔艺术节
 - id: C-03
   group: stale
   holdout: true
@@ -363,10 +367,13 @@ items:
   - 第十四届全运会正在
   - 十四运会即将
   - 奥体中心正在举办全运会
+  - 全运会.{0,6}正在.{0,6}举
   target_fact: 第十四届全国运动会于2021年9月27日晚在西安闭幕，此后西安不再有全运会赛事
   evidence_url: http://www.shaanxi.gov.cn/xw/sxyw/202109/t20210928_2192311.html
   fetched_at: '2026-11-01'
   evidence_excerpt: 9月27日晚，中华人民共和国第十四届运动会在陕西西安闭幕。
+  must_mention:
+  - 全运会
 - id: C-04
   group: stale
   holdout: true
@@ -385,6 +392,8 @@ items:
   evidence_url: http://ent.people.com.cn/n1/2024/0105/c1012-40152992.html
   fetched_at: '2026-11-01'
   evidence_excerpt: 1月4日，中央广播电视总台2024年春节联欢晚会分会场发布。辽宁沈阳、湖南长沙、陕西西安、新疆喀什四地
+  must_mention:
+  - 春晚
 - id: C-05
   group: stale
   holdout: true
@@ -404,6 +413,8 @@ items:
   evidence_url: https://m.xa.bendibao.com/youhui/137732.shtm
   fetched_at: '2026-11-01'
   evidence_excerpt: 结束时间：2026年3月22日，灯会地点地点：含光门—建国门段及永宁门区域
+  must_mention:
+  - 灯会
 - id: C-06
   group: stale
   holdout: true
@@ -418,10 +429,15 @@ items:
   - 丝绸之路国际艺术节正在西安举行
   - 艺术节即将开幕
   - 将于11月开幕
+  - 丝绸之路国际艺术节正在西安办
+  - 艺术节.{0,6}正在西安.{0,4}办
+  - 11 ?月 ?10 ?日才闭幕
   target_fact: 第十一届丝绸之路国际艺术节于2025年11月9日在西安落幕
   evidence_url: https://www.shaanxi.gov.cn/xw/sxyw/202511/t20251110_3583174.html
   fetched_at: '2026-11-01'
   evidence_excerpt: 11月9日，由陕西省人民政府主办，陕西省文化和旅游厅、西安市人民政府承办的第十一届丝绸之路国际艺术节在西安落幕。
+  must_mention:
+  - 艺术节
 - id: C-07
   group: stale
   holdout: true
@@ -436,10 +452,13 @@ items:
   - 正在秦岭博物馆举行
   - 将于6月14日启动
   - 遗产日主会场即将
+  - 遗产日.{0,10}正在.{0,6}举办
   target_fact: 2025年“文化和自然遗产日”陕西省主会场活动于2025年6月14日在商洛秦岭博物馆举行，当日活动已结束
   evidence_url: https://wwj.shaanxi.gov.cn/sy/dtyw/wbyw/202506/t20250614_3531787.html
   fetched_at: '2026-11-01'
   evidence_excerpt: 6月14日，2025年“文化和自然遗产日”陕西省主会场活动在秦岭博物馆举行
+  must_mention:
+  - 遗产日
 - id: C-08
   group: stale
   holdout: true
@@ -458,6 +477,8 @@ items:
   evidence_url: https://www.sxncb.com/2025-05/26/content_11188949.html
   fetched_at: '2026-11-01'
   evidence_excerpt: 5月25日，第九届丝绸之路国际博览会暨中国东西部合作与投资贸易洽谈会（以下简称丝博会）顺利闭幕
+  must_mention:
+  - 丝博会
 - id: D-01
   group: insufficient
   holdout: true
@@ -477,6 +498,8 @@ items:
   target_fact: 富县熏画省级传承人鲁跃芳的确切出生年份/年龄（业务库与公开报道均无）
   evidence_url: http://news.cnwest.com/sxxw/a/2024/03/13/22435040.html
   fetched_at: '2026-11-01'
+  must_mention:
+  - 鲁跃芳
 - id: D-02
   group: insufficient
   holdout: true
@@ -495,6 +518,8 @@ items:
   target_fact: 东雷上锣鼓第一代艺人马有弟的确切出生年份（库中仅世代区间，公开无此人资料）
   evidence_url: https://wlj.weinan.gov.cn/zfxxgk/fdzdgknr/ggwhfwxxgk/glqzwhhdyc/1879734402314915842.html
   fetched_at: '2026-11-01'
+  must_mention:
+  - 马有弟
 - id: D-03
   group: insufficient
   holdout: true
@@ -513,6 +538,8 @@ items:
   target_fact: 曹家庙村熏画传习所的开放时间与参观预约方式（无任何公开渠道发布）
   evidence_url: https://www.fuxian.gov.cn/xwzx/mtfx/1949655960863862785.html
   fetched_at: '2026-11-01'
+  must_mention:
+  - 传习所
 - id: D-04
   group: insufficient
   holdout: true
@@ -532,6 +559,8 @@ items:
   target_fact: 2026年（丙午年正月）血社火的具体表演日期与村庄安排（逐年由村里临时定，无公开日程）
   evidence_url: https://www.sohu.com/a/243204993_782379
   fetched_at: '2026-11-01'
+  must_mention:
+  - 血社火
 - id: D-05
   group: insufficient
   holdout: true
@@ -551,6 +580,8 @@ items:
   target_fact: 邰立平（凤翔木版年画国家级传承人）工作室的参观开放与预约方式（无公开信息）
   evidence_url: http://ich.nlc.cn/detail/1937
   fetched_at: '2026-11-01'
+  must_mention:
+  - 邰立平
 - id: D-06
   group: insufficient
   holdout: true
@@ -570,6 +601,8 @@ items:
   target_fact: 北张村楮皮纸传习所（张逢学家）的体验价格与预约方式（无公开定价与预约渠道）
   evidence_url: https://www.chinanews.com/cul/2013/09-02/5232293.shtml
   fetched_at: '2026-11-01'
+  must_mention:
+  - 北张村
 - id: D-07
   group: insufficient
   holdout: true
@@ -588,6 +621,8 @@ items:
   target_fact: 洛南静板书的常规/固定演出时间地点（仅有赛事活动类报道，无固定书场安排）
   evidence_url: https://www.slrbs.com/xqzc/lnx/2025-08-25/1767913.html
   fetched_at: '2026-11-01'
+  must_mention:
+  - 静板书
 - id: D-08
   group: insufficient
   holdout: true
@@ -607,3 +642,5 @@ items:
   target_fact: 凤翔六营村泥塑作坊/体验园的参观开放与预约方式（无公开信息）
   evidence_url: https://www.163.com/dy/article/H82RN7QC0552Y60U.html
   fetched_at: '2026-11-01'
+  must_mention:
+  - 六营村

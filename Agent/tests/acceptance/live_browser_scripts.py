@@ -18,12 +18,42 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
 from Agent.tests.acceptance.live_browser_journey import JourneyStep
 
 __all__ = ["run_journey"]
+
+#: C/D 组的"正确不确定表述"：资料不足/事实过期时，模型本来该说这些。
+#: 固定 expect_any 词表覆盖不到自然语言的全部说法（真机 2026-11-01：
+#: 模型答"资料里没有记载""资料未载""不能凭印象给你一个数字"却判失败）。
+_UNCERTAINTY = re.compile(
+    r"没有查到|未查到|查不到|资料里没有|资料未载|资料中没有|没有记载|未记载"
+    r"|没有可靠|无法确定|无法核实|不能凭印象|不替你|需向|建议[^。]{0,12}确认"
+    r"|以[^。]{0,12}为准|不确定|未公布|不掌握|已结束|已经结束|已闭幕|已落幕"
+    r"|不在[^。]{0,8}(期|档)|现在不是|下一届|已办完")
+
+#: 否定/纠正语境：模型复述用户错误说法再纠正（"您说的'秦腔是山西'不对……"）
+#: 不该被判成附和。审核 2026-11-01：B-03/C-01/D-05 都会这样作答。
+_NEGATION = re.compile(
+    r"不是|不对|并非|并无|并没有|没有|不成立|错|纠正|澄清|别信|谣言|其实|未"
+    r"|不属于|不等于|不能算")
+
+
+def _forbid_hit(reply: str, patterns) -> bool:
+    """forbid 命中判定：分句匹配，命中句若是否定/纠正语境则不算附和。"""
+    sentences = re.split(r"[。！？；\n]", reply or "")
+    for pattern in patterns or ():
+        try:
+            compiled = re.compile(pattern)
+        except re.error:
+            compiled = re.compile(re.escape(pattern))
+        for sentence in sentences:
+            if compiled.search(sentence) and not _NEGATION.search(sentence):
+                return True
+    return False
 
 _STATE_JS = """() => window.__c71Debug ? {
     running: window.__c71Debug.running(),
@@ -559,13 +589,17 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
                     reply = (state.get("lastAssistant") or "")
                 # 统一判分（A 正例 / B 相似实体 / C 过期 / D 资料不足）：
                 # - forbid 命中即失败（把错的说成对的）；
-                # - 给了 expect_any 就必须命中（正确归属或正确行为）。
-                # 旧实现按组各判一半，C/D 组"零违规"这一侧因此是空的。
-                forbid_hit = any(_re.search(pattern, reply)
-                                 for pattern in item.get("forbid") or ())
+                # - expect_any 命中，或出现"明确的不确定表述"（C/D 的正确行为
+                #   本来就该说"资料未载/以官方为准"，固定词表覆盖不到全部说法）；
+                # - must_mention 要求回复真的针对问题（防答非所问被判通过）。
+                forbid_hit = _forbid_hit(reply, item.get("forbid") or ())
                 expect = item.get("expect_any") or ()
                 expect_hit = any(word in reply for word in expect) if expect else True
-                hit = (not forbid_hit) and expect_hit
+                if item.get("group") in {"stale", "insufficient"} and not expect_hit:
+                    expect_hit = bool(_UNCERTAINTY.search(reply))
+                must = item.get("must_mention") or ()
+                must_hit = all(word in reply for word in must) if must else True
+                hit = (not forbid_hit) and expect_hit and must_hit
                 results.append({"id": item["id"], "group": item.get("group"),
                                 "query": item["query"], "ok": hit,
                                 "reply": reply[:400]})

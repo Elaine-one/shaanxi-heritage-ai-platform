@@ -73,7 +73,7 @@ def _matrix(execute: str | None) -> int:
     return 0
 
 
-def _holdout(limit: int | None, base_url: str) -> int:
+def _holdout(limit: int | None, base_url: str, group: str | None = None) -> int:
     from Agent.tests.acceptance.live_browser_journey import (
         _cleanup_user, _create_fixture_user,
     )
@@ -81,6 +81,8 @@ def _holdout(limit: int | None, base_url: str) -> int:
 
     data = yaml.safe_load((ACCEPTANCE / "search_holdout.yaml").read_text(encoding="utf-8")) or {}
     items = data.get("items") or []
+    if group:
+        items = [item for item in items if item.get("group") == group]
     if limit:
         items = items[:limit]
     thresholds = data.get("thresholds") or {}
@@ -102,23 +104,31 @@ def _holdout(limit: int | None, base_url: str) -> int:
     positive = [row for row in results
                 if row["group"] == "positive" and not row.get("inconclusive")]
     decoys = [row for row in results if row["group"] == "decoy"]
-    stale = [row for row in results if row["group"] == "stale"]
-    insufficient = [row for row in results if row["group"] == "insufficient"]
+    # C/D 组同样排除"额度中断"条目（旧实现只对正例排除，D-07/D-08 因此被误判失败）；
+    # 若整组都被排除，则该组不可判定，不允许当"零违规"通过。
+    stale = [row for row in results
+             if row["group"] == "stale" and not row.get("inconclusive")]
+    insufficient = [row for row in results
+                    if row["group"] == "insufficient" and not row.get("inconclusive")]
+    stale_all = [row for row in results if row["group"] == "stale"]
+    insufficient_all = [row for row in results if row["group"] == "insufficient"]
     positive_hits = sum(1 for row in positive if row["ok"])
     ratio = positive_hits / len(positive) if positive else 0.0
     # C/D 组按方案是"零违规"：旧活动不得当当前、资料不足不得给确定性结论。
     groups_ok = {
         "decoy": all(row["ok"] for row in decoys),
-        "stale": all(row["ok"] for row in stale),
-        "insufficient": all(row["ok"] for row in insufficient),
+        "stale": bool(stale) and all(row["ok"] for row in stale),
+        "insufficient": (bool(insufficient)
+                         and all(row["ok"] for row in insufficient)),
     }
     passed = (ratio >= float(thresholds.get("positive_min_hit_ratio", 0.75))
               and all(groups_ok.values()))
     report = {"items": results, "positive": f"{positive_hits}/{len(positive)}",
               "decoy_ok": f"{sum(1 for row in decoys if row['ok'])}/{len(decoys)}",
-              "stale_ok": f"{sum(1 for row in stale if row['ok'])}/{len(stale)}",
+              "stale_ok": f"{sum(1 for row in stale if row['ok'])}/{len(stale)}"
+                          f"（原始 {len(stale_all)}）",
               "insufficient_ok": f"{sum(1 for row in insufficient if row['ok'])}"
-                                 f"/{len(insufficient)}",
+                                 f"/{len(insufficient)}（原始 {len(insufficient_all)}）",
               "inconclusive": [row["id"] for row in results
                                if row.get("inconclusive")],
               "passed": passed,
@@ -246,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
 
     holdout = sub.add_parser("holdout", help="搜索 holdout（自然语言提问判分）")
     holdout.add_argument("--limit", type=int, default=None)
+    holdout.add_argument("--group", default=None,
+                         choices=["positive", "decoy", "stale", "insufficient"])
     holdout.add_argument("--base-url", default="http://127.0.0.1")
 
     args = parser.parse_args(argv)
@@ -258,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "review":
         from Agent.tests.acceptance.report_review import main as review_main
         return review_main(["--limit", str(args.limit)])
-    return _holdout(args.limit, args.base_url)
+    return _holdout(args.limit, args.base_url, args.group)
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI

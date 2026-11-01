@@ -16,12 +16,21 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 
 from Agent.domain.plan_artifacts.report_document import _match_quote, unwrapped_result
 from Agent.domain.research.projection import project_record
 from Agent.orchestration.report_delivery import _project_observation
 from Agent.tools.knowledge_tools import build_graph_tool
+
+
+def test_truncated_record_reports_truncation_not_missing_quote():
+    """超限记录里的引用失败要归因为"没保存全文"，不是"原文里没有"。"""
+    record = {"record_id": "rec-big2", "tool_name": "fetch_webpage",
+              "result": {"truncated_at_source": True, "original_characters": 250000}}
+    item = type("Item", (), {"heritage_id": None, "kind": "poi"})()
+    outcome = _match_quote(record, "任意一句话", item)
+    assert outcome["status"] == "record_truncated"
+    assert "更窄" in outcome["reason"]
 
 
 class _GraphReader:

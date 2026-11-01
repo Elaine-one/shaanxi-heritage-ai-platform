@@ -85,4 +85,4 @@ footer{{font-size:12px;overflow-wrap:anywhere}}@media(max-width:600px){{main{{pa
 <p>{e(document["overview"])}</p>{return_line}<p class="muted">活动时间、驻留和交通安排为计划建议；预约与演出以有效来源确认为准。</p></header>
 {"".join(body)}<section><h2>出发前</h2><ul>{checklist or "<li>按实际出发日期核对预约及交通。</li>"}</ul></section>
 <section><h2>待落实事项</h2><ul>{findings or "<li>请关注临时变更。</li>"}</ul></section>
-<footer><p>{e(_DISCLAIMER)}</p>行程版本 {e(document["source_revision_id"])} · 模板 {TEMPLATE_VERSION}</footer></main></body></html>'''
+<footer><p>{e(_DISCLAIMER)}</p></footer></main></body></html>'''

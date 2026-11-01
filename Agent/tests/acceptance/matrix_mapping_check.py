@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -75,8 +76,17 @@ def check() -> dict:
                     problems.append(f"{entry_id}: carrier={carrier} 但缺 target")
                 elif not (ROOT / target).exists():
                     problems.append(f"{entry_id}: target 不存在 {target}")
-            if current == "covered" and not (item.get("evidence") or "").strip():
-                problems.append(f"{entry_id}: current=covered 但缺 evidence")
+            if current == "covered":
+                evidence = (item.get("evidence") or "").strip()
+                if not evidence:
+                    problems.append(f"{entry_id}: current=covered 但缺 evidence")
+                elif not re.search(
+                        r"test_[a-z0-9_]+|步骤|scenario|--name|Test[A-Z]"
+                        r"|\.test\.(js|cjs|py)|pytest|passed", evidence):
+                    # 防"evidence: 待补充"这类空证据通过（审核 2026-11-01 P2）。
+                    problems.append(f"{entry_id}: evidence 未指向具体用例/步骤：{evidence[:40]}")
+            if carrier == "manual" and not (item.get("note") or "").strip():
+                problems.append(f"{entry_id}: carrier=manual 但缺 note（写清抽检方式）")
             rows.append({"id": entry_id, "group": entry_id.split("-")[0],
                          "carrier": carrier, "target": target,
                          "current": current, "note": item.get("note", "")})

@@ -327,8 +327,25 @@ def _source_label(record):
     return "研究记录"
 
 
+def _is_truncated_at_source(record) -> bool:
+    """记录是否是"超过保存上限、只留了截断标记"的状态。"""
+    result = record.get("result") if isinstance(record, dict) else None
+    if not isinstance(result, dict):
+        return False
+    if result.get("truncated_at_source") is True:
+        return True
+    full = result.get("full_result")
+    return isinstance(full, dict) and full.get("truncated_at_source") is True
+
+
 def _match_quote(record, quote, item):
     """原文匹配：列表型结果按项目身份/字段，网页按正文，其余按结构。"""
+    if _is_truncated_at_source(record):
+        # 归因必须准确：这不是"原文里没有这句话"，而是结果太大没保存全文。
+        # 否则模型会去删主张/换措辞，而不是用更窄条件重查。
+        return {"status": "record_truncated",
+                "reason": ("该记录超过保存上限，只保留了摘要字段，不能当作原文引用；"
+                           "请用更窄的条件重新查询后再引用")}
     payload = unwrapped_result(record)
     tool_name = record.get("tool_name") or record.get("source")
     # 只有 query_heritage 的结果承载"项目身份绑定"语义；query_nearby 的
@@ -733,12 +750,18 @@ _WEATHER_PHENOMENA = re.compile(r"雨|雪|晴|阴天|降温|大风|高温|寒潮
 #: 条件/不确定措辞：出现任一即视为"没有冒充已知"。
 _WEATHER_CONDITIONAL = re.compile(
     r"若|如果|如遇|万一|以防|出发前|待确认|待核实|可能|预计|预报|以.{0,8}为准")
+#: 时间/温度语境：只有和具体天气现象同句出现，才说明是在描述**当天**的天气。
+#: 审核 2026-11-01：缺少这一层会把"雨岔大峡谷"（地名）、"关中秋季多雨"（气候常识）、
+#: "晴天适合户外拍照"这类合法文案误拒——而 needs_confirmation 是出行日期的常态。
+_WEATHER_TENSE = re.compile(r"当天|今天|今日|明天|明日|那天|当日|气温|最高|最低|℃|°C|度")
 
 
 def _claims_weather_as_fact(text: str) -> bool:
-    """insight/tips 是否把具体天气现象写成了陈述句。"""
+    """insight/tips 是否把具体天气现象写成了"当天已知"的陈述句。"""
     value = str(text or "")
     if not _WEATHER_PHENOMENA.search(value):
+        return False
+    if not _WEATHER_TENSE.search(value):
         return False
     return not _WEATHER_CONDITIONAL.search(value)
 

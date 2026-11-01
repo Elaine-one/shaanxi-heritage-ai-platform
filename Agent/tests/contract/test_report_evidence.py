@@ -346,6 +346,8 @@ class TestFinalReportCitations:
         assert "黑直青勇" not in html      # 引文独有片段不再进正文
         assert "rec-h" not in html
         assert "记录：" not in html and "结论类型：" not in html
+        assert "模板 activity-report" not in html   # 内部模板号不进正文
+        assert document["source_revision_id"] not in html
         assert "以上内容由 AI 生成，仅供参考" in html
         # 正常用户内容（活动看点/建议）仍在。
         assert "建议" in html and "看点" in html

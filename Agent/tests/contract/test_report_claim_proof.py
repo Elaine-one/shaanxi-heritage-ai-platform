@@ -186,6 +186,19 @@ class TestStructuredRecordChannel:
             status="needs_confirmation", summary="小雨"))
         assert document["days"]
 
+    def test_weather_check_does_not_fire_on_place_names_or_climate(self):
+        """地名/气候常识不是"当天天气事实"（审核 2026-11-01 P1 误杀）。"""
+        claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
+                       claim="第一天天气待确认")
+        for insight in ("雨岔大峡谷的峡谷地貌独特，值得慢慢走。",
+                        "关中秋季多雨，带件外套更稳妥。",
+                        "晴天适合户外拍照，阴天光线更柔和。",
+                        "雨天路滑，放慢节奏。"):
+            notes = _notes(claim, insight=insight)
+            document = _document(notes, self._weather_record(
+                status="needs_confirmation", summary="小雨"))
+            assert document["days"], insight
+
     def test_weather_window_not_covering_plan_date_is_rejected(self):
         claim = _claim(proof="record", basis="weather", quote="", record_id="rec-w",
                        claim="第一天有小雨")
