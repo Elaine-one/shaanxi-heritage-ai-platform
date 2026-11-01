@@ -169,7 +169,7 @@ def run_scenario(spec: dict, *, base_url: str) -> dict:
             })
             if thread_id is None:
                 thread_id = page.evaluate(
-                    "() => (window.__workbenchDebug?.state?.activeThreadId) || null")
+                    "() => (window.__c71Debug?.activeThreadId?.()) || null")
         record["thread_id"] = thread_id
         record["screenshot"] = _shot(page, EVIDENCE, f"matrix-{spec['id']}-final")
         if spec.get("report"):
@@ -202,10 +202,13 @@ def _try_report(page, scenario_id: str) -> dict:
             " || t.includes('未完成保存') || t.includes('额度已用完')"
             " || t.includes('待落实') || t.includes('不足'); }", timeout=900000)
         body = page.inner_text("body")
-        if "查看攻略" in body or "下载" in body:
+        # 顺序很重要：「本次攻略未完成保存」里可能同时出现"下载"之类的字眼，
+        # 必须先判失败态，再判成功态（S01 真机把未保存误判成 saved）。
+        if "未完成保存" in body or "额度已用完" in body:
+            result["state"] = ("budget_exhausted" if "额度已用完" in body
+                               else "blocked")
+        elif "查看攻略" in body or "下载" in body:
             result["state"] = "saved"
-        elif "额度已用完" in body:
-            result["state"] = "budget_exhausted"
         else:
             result["state"] = "blocked"
         result["text"] = page.inner_text(".c71-report-card")[:400]
