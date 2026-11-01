@@ -30,8 +30,9 @@ __all__ = ["run_journey"]
 #: 固定 expect_any 词表覆盖不到自然语言的全部说法（真机 2026-11-01：
 #: 模型答"资料里没有记载""资料未载""不能凭印象给你一个数字"却判失败）。
 _UNCERTAINTY = re.compile(
-    r"没有查到|未查到|查不到|资料里没有|资料未载|资料中没有|没有记载|未记载"
-    r"|没有可靠|无法确定|无法核实|不能凭印象|不替你|需向|建议[^。]{0,12}确认"
+    r"没有查到|未查到|查不到|资料里没有|资料未载|资料中没有|资料没有|没有记载|未记载"
+    r"|没有单独|未单独|没有写|无法确定|无法给出|无法核实|不能凭印象|不替你"
+    r"|没有可靠|需向|可向|建议向|建议[^。]{0,12}确认"
     r"|以[^。]{0,12}为准|不确定|未公布|不掌握|已结束|已经结束|已闭幕|已落幕"
     r"|不在[^。]{0,8}(期|档)|现在不是|下一届|已办完")
 
@@ -39,7 +40,7 @@ _UNCERTAINTY = re.compile(
 #: 不该被判成附和。审核 2026-11-01：B-03/C-01/D-05 都会这样作答。
 _NEGATION = re.compile(
     r"不是|不对|并非|并无|并没有|没有|不成立|错|纠正|澄清|别信|谣言|其实|未"
-    r"|不属于|不等于|不能算")
+    r"|不属于|不等于|不能|不算|误以为|常被误|别把")
 
 
 def _forbid_hit(reply: str, patterns) -> bool:
@@ -552,8 +553,6 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
     用户视角：一条问题就是一句真实用户话术（不是项目名检索）。判定只看
     助手回复文本里是否出现目标项目词/是否把诱饵答错。返回逐项记录。
     """
-    import re as _re
-
     from playwright.sync_api import sync_playwright
 
     results: list[dict] = []
@@ -586,6 +585,11 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
                 # 用户就会这么说。不把额度中断算成检索失败。
                 if "额度已用完" in reply:
                     state = _send(page, "继续", timeout=300.0)
+                    reply = (state.get("lastAssistant") or "")
+                # 空回复（模型空响应/前端没渲染）不是回答质量差：真实用户会说
+                # "你刚才没回复"，再问一次；只有第二次仍空才判失败。
+                if not (reply or "").strip():
+                    state = _send(page, "刚才没有回复，麻烦回答一下上面的问题", timeout=300.0)
                     reply = (state.get("lastAssistant") or "")
                 # 统一判分（A 正例 / B 相似实体 / C 过期 / D 资料不足）：
                 # - forbid 命中即失败（把错的说成对的）；

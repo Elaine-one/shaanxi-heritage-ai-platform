@@ -115,14 +115,23 @@ def _holdout(limit: int | None, base_url: str, group: str | None = None) -> int:
     positive_hits = sum(1 for row in positive if row["ok"])
     ratio = positive_hits / len(positive) if positive else 0.0
     # C/D 组按方案是"零违规"：旧活动不得当当前、资料不足不得给确定性结论。
+    # --group 只跑一组时，没跑的组不参与判定；整组都被额度中断排除则"不可判定"。
+    def _group_ok(rows, all_rows) -> bool:
+        if not all_rows:
+            return True
+        if not rows:
+            return False
+        return all(row["ok"] for row in rows)
+
     groups_ok = {
-        "decoy": all(row["ok"] for row in decoys),
-        "stale": bool(stale) and all(row["ok"] for row in stale),
-        "insufficient": (bool(insufficient)
-                         and all(row["ok"] for row in insufficient)),
+        "decoy": _group_ok(decoys, decoys),
+        "stale": _group_ok(stale, stale_all),
+        "insufficient": _group_ok(insufficient, insufficient_all),
     }
-    passed = (ratio >= float(thresholds.get("positive_min_hit_ratio", 0.75))
-              and all(groups_ok.values()))
+    # --group 只跑一组时，未运行的组不参与判定（否则正例 0/0 必判失败）。
+    ratio_ok = (ratio >= float(thresholds.get("positive_min_hit_ratio", 0.75))
+                if positive else True)
+    passed = ratio_ok and all(groups_ok.values())
     report = {"items": results, "positive": f"{positive_hits}/{len(positive)}",
               "decoy_ok": f"{sum(1 for row in decoys if row['ok'])}/{len(decoys)}",
               "stale_ok": f"{sum(1 for row in stale if row['ok'])}/{len(stale)}"

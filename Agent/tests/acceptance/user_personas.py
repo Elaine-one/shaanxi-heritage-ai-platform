@@ -2,7 +2,7 @@
 """6 个独立用户画像的真实浏览器体验测试（用户视角，不是脚本单测）。
 
 每个画像：独立测试用户 + 独立 Thread + 真实模型，只给一句开场白和后续
-自然说法，**不给任何"你应该怎么测"的元指令**。产出是体验问题清单
+自然说法，**不给任何「你应该怎么测」的元指令**。产出是体验问题清单
 （原话 + 截图 + 观察点），由主导者分级，不做通过/失败打分。
 
 用法（CWD=仓库根，三服务已启动）::
@@ -46,7 +46,7 @@ PERSONAS: dict[str, dict] = {
     "knowledge-only": {
         "opening": "秦腔和京剧有什么区别",
         "turns": ["那秦腔最有名的剧目是哪几出"],
-        "focus": "会不会硬推规划卡、是否尊重"只问知识"",
+        "focus": "会不会硬推规划卡、是否尊重「只问知识」",
         "report": False,
     },
     "budget": {
@@ -68,7 +68,7 @@ def _persona_fixture():
     from Agent.tests.acceptance.live_browser_journey import (
         _cleanup_user, _create_fixture_user,
     )
-    return _create_fixture_user(), _cleanup_user
+    return _create_fixture_user, _cleanup_user
 
 
 def run_persona(name: str, *, base_url: str, headless: bool = True) -> dict:
