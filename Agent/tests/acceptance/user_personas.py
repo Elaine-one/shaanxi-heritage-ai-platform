@@ -141,8 +141,16 @@ def _try_report(page, name: str) -> dict:
         page.wait_for_function(
             "() => { const t = document.body.innerText;"
             " return t.includes('查看攻略') || t.includes('下载')"
-            " || t.includes('待落实') || t.includes('不足'); }", timeout=600000)
-        result["state"] = "saved" if "查看攻略" in page.inner_text("body") else "blocked"
+            " || t.includes('待落实') || t.includes('不足')"
+            " || t.includes('未完成保存') || t.includes('额度已用完'); }",
+            timeout=600000)
+        body = page.inner_text("body")
+        if "查看攻略" in body or "下载" in body:
+            result["state"] = "saved"
+        elif "额度已用完" in body:
+            result["state"] = "budget_exhausted"
+        else:
+            result["state"] = "blocked"
         result["text"] = page.inner_text(".c71-report-card")[:800]
     except Exception as error:  # noqa: BLE001 — 体验测试记录而非抛出
         result["error"] = f"{type(error).__name__}: {error}"
@@ -169,8 +177,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"        助手：{turn['assistant'][:220]}")
         if "report" in record:
             print(f"  报告：{json.dumps(record['report'], ensure_ascii=False)[:300]}")
-    target = EVIDENCE / "user-personas.json"
+    # 按画像分文件，避免多次单跑互相覆盖（6 个画像分 6 次跑时尤其明显）。
+    suffix = "-".join(names) if len(names) <= 3 else "all"
+    target = EVIDENCE / f"user-personas-{suffix}.json"
+    merged = EVIDENCE / "user-personas.json"
+    existing = []
+    if merged.exists():
+        try:
+            existing = [row for row in json.loads(merged.read_text(encoding="utf-8"))
+                        if row.get("persona") not in {r["persona"] for r in output}]
+        except (ValueError, TypeError):
+            existing = []
     target.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
+    merged.write_text(json.dumps(existing + output, ensure_ascii=False, indent=2),
+                      encoding="utf-8")
     print(f"\n明细：{target}")
     return 0
 
