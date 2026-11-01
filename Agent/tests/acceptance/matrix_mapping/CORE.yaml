@@ -1,0 +1,87 @@
+group: CORE
+carrier_default: contract
+entries:
+  - id: CORE-01
+    carrier: contract
+    target: Agent/tests/contract/test_tool_catalog_surface.py
+    assertion: 完整/最小/缺单能力装配下目录、执行器、允许集同源，无幽灵工具；ask_user 为唯一 transport 拦截例外
+    current: covered
+    evidence: Agent/tests/unit/test_travel_read_tools.py::test_catalog_and_executor_same_source；test_absent_capabilities_not_advertised；Agent/tests/contract/test_tool_catalog_surface.py::test_duplicate_names_rejected；test_unknown_tool_returns_none
+    note: heritage 只读束同名同源由 test_heritage_tools.py::TestHeritageReadToolsBundle::test_descriptors_and_tools_share_the_same_names 承接
+  - id: CORE-02
+    carrier: contract
+    target: Agent/tests/contract/test_tool_boundary.py
+    assertion: 全部 schema 约束先于 provider 且不静默纠正，嵌套字段可定位且不回显值；不只检查 required
+    current: covered
+    evidence: Agent/tests/contract/test_tool_boundary.py::test_all_schema_constraints_precede_provider_and_never_coerce；test_schema_rejection_locates_nested_fields_without_echoing_values；test_schema_cannot_fetch_external_references_during_execution；Agent/tests/contract/test_runtime_tools.py::TestToolExecutorBasics::test_input_required_field_validation
+    note: bool 代整数等类型边界在参数化 changes 用例内覆盖
+  - id: CORE-03
+    carrier: contract
+    target: Agent/tests/contract/test_runtime_tools.py
+    assertion: 固定输入下调用参数/次数与返回口径准确，结果按 call_id 关联，身份参数由执行器注入
+    current: covered
+    evidence: Agent/tests/contract/test_runtime_tools.py::TestToolExecutorBasics::test_success_returns_associated_result；TestExecutionContextInjection::test_declared_params_are_injected
+    note: 下游请求形状由 contract/test_amap_mcp_adapter.py::TestDistanceRequestShape、test_travel_provider_adapters.py::TestAmapTransitAdapter::test_request_params_carry_coords_regions_and_path 承接
+  - id: CORE-04
+    carrier: contract
+    target: Agent/tests/contract/test_runtime_tools.py
+    assertion: 空结果/部分结果/未装配/provider unavailable 四类含义可辨；空结果不推断实体不存在
+    current: covered
+    evidence: Agent/tests/contract/test_runtime_tools.py::TestToolExecutorBasics::test_unavailable_tool_returns_retryable_error；Agent/tests/contract/test_heritage_tools.py::TestQueryHeritage::test_empty_result_is_success_not_error；Agent/tests/contract/test_knowledge_capability.py::TestRagToolReadsRetrievalFromCanonicalDeps::test_tool_reports_degraded_when_retrieval_absent
+    note: 部分结果占位由 test_amap_mcp_adapter.py::TestAmapGeocodingAdapter::test_missing_result_becomes_unavailable_placeholder 承接
+  - id: CORE-05
+    carrier: contract
+    target: Agent/tests/contract/test_runtime_tools.py
+    assertion: 超时/可重试/不可重试分类正确，重试受上限约束，错误信息安全
+    current: covered
+    evidence: Agent/tests/contract/test_runtime_tools.py::TestToolTimeoutAndRetry::test_timeout_produces_error；test_retryable_tool_exhausts_returns_failure；test_non_retryable_tool_single_attempt
+    note: 退避上限由 test_tool_retry_backoff.py::test_hard_cap_is_exactly_the_configured_value 承接；真实 429 见 LIVE 记录（2026-10-24 ark）
+  - id: CORE-06
+    carrier: contract
+    target: Agent/tests/contract/test_runtime_tools.py
+    assertion: 同批并行乱序不串线、失败保身份；重复 call_id 在执行前拒绝或按定稿契约去重
+    current: partial
+    evidence: ""
+    note: 乱序/失败保身份（TestParallelCorrelation::test_parallel_mixed_failure_keeps_identity）与按序汇合（test_tool_boundary.py::test_parallel_results_are_persisted_when_ready_and_joined_in_original_native_id_order）、乱序配对（test_tool_conversation_history.py::test_parallel_out_of_order_results_remain_paired_by_call_id）已覆盖；重复 call_id 执行前拒绝无直接用例，仅 journal 回执重放冲突部分承接（test_tool_execution_journal.py::test_receipt_replay_conflict_unknown_and_stale_completion），需补显式重复 ID 用例
+  - id: CORE-07
+    carrier: contract
+    target: Agent/tests/contract/test_tool_conversation_history.py
+    assertion: 调用前/await 中/返回后取消均穿透且释放资源；不提交部分写入，取消不伪装成 provider 错误
+    current: covered
+    evidence: Agent/tests/contract/test_tool_conversation_history.py::test_cancellation_during_tool_execution_does_not_commit_partial_round；Agent/tests/contract/test_langgraph_loop.py::TestCancellationThroughGraph::test_cancel_before_first_step_wins；test_cancel_after_suspend_wins_over_resume；Agent/tests/unit/test_travel_read_tools.py::test_cancellation_not_mapped_to_provider_failure
+    note: 资源释放由 test_travel_provider_adapters.py::TestAmapTransitAdapter::test_aclose_idempotent_and_keeps_external_client 承接
+  - id: CORE-08
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 只读/失败调用对工作稿零写入，研究记录可新增；预览只读不提交
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_location_failure_reaches_model_with_actionable_positions_and_no_write；test_cancel_and_wrong_owner_leave_blank_draft_unmodified；Agent/tests/api/test_report_workflow.py::test_preview_is_read_only_escaped_and_not_committed
+    note: 只读重放白名单由 contract/test_replay_tool_executor.py::TestReadOnlyReplay 承接
+  - id: CORE-09
+    carrier: contract
+    target: Agent/tests/contract/test_runtime_tools.py
+    assertion: 模型参数不能覆盖注入身份，伪造 actor/越权 owner 在执行与持久化边界拒绝
+    current: covered
+    evidence: Agent/tests/contract/test_runtime_tools.py::TestExecutionContextInjection::test_model_arguments_cannot_override_injected_identity；Agent/tests/contract/test_agent_tools.py::TestUpdateDraftTool::test_owner_boundary_rejects_foreign_actor；Agent/tests/contract/test_planning_agent_state.py::test_forged_identity_arguments_are_rejected_and_tool_never_runs
+    note: 跨线程证据隔离由 test_b04_third_round.py::TestThreadOwnerIsolation 承接
+  - id: CORE-10
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_thin_tools.py
+    assertion: 超大结果截断有界不透传、上游失败隐藏密钥、大结果落 spill 保留 locator、错误文本不含凭据
+    current: covered
+    evidence: Agent/tests/contract/test_amap_mcp_thin_tools.py::test_oversized_result_is_truncated_not_passed_through；test_upstream_failure_keeps_fixed_contract_and_hides_secret；Agent/tests/contract/test_tool_spill.py::TestApplyToolSpill::test_large_success_result_is_spilled_with_locator；Agent/tests/unit/test_travel_read_tools.py::test_upstream_secret_not_exposed
+    note: 凭据哨兵由 test_heritage_query_source.py::test_error_text_never_contains_credentials 承接
+  - id: CORE-11
+    carrier: contract
+    target: Agent/tests/contract/test_replay_tool_executor.py
+    assertion: 只读重放口径一致不重复真实调用；写侧同 Thread 幂等、保存唯一收尾、CAS 过期拒绝
+    current: covered
+    evidence: Agent/tests/contract/test_replay_tool_executor.py::TestReadOnlyReplay::test_read_tool_returns_recorded_result_without_real_call；Agent/tests/contract/test_agent_tools.py::TestStartPlanningTool::test_idempotent_per_thread；Agent/tests/api/test_report_workflow.py::test_save_is_one_final_action_and_cannot_repeat
+    note: 重放与真实执行边界由 TestWriteTripleExclusion、TestAllowlistSemantics 承接
+  - id: CORE-12
+    carrier: contract
+    target: Agent/tests/contract/test_tool_execution_journal.py
+    assertion: 执行记录含 scope/参数/契约指纹与真实耗时，失败计费不丢，无内部思考正文外泄
+    current: covered
+    evidence: Agent/tests/contract/test_tool_execution_journal.py::test_fingerprint_covers_scope_call_parameters_and_tool_contract；Agent/tests/contract/test_tool_boundary.py::test_failed_attempt_has_real_duration_and_does_not_echo_exception_secrets；Agent/tests/contract/test_execution_stages.py::test_stage_usage_is_net_per_attempt_and_logical_call
+    note: 回执持久化与强杀恢复由同文件 test_kill_process_then_recover_without_duplicate_write_or_review 承接

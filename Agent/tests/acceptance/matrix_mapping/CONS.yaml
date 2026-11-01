@@ -1,0 +1,121 @@
+# CONS（§5.1 行程与报告一致性，16 条）映射 —— 矩阵映射-C，2026-11-01
+group: CONS
+carrier_default: contract
+entries:
+  - id: CONS-01
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 主 Agent 以结构化 activity/transport 提案直接入稿（含首日移动与中间返程），不需旧 theme→后处理转换，旧只写主题的输入被明确反馈而非伪造移动。
+    current: partial
+    note: 结构化提案链路已测（test_city_poi_sequence_saves_and_reports_implicit_moves、test_transport_after_implicit_move_must_start_at_last_stop）；但旧 stop_ids/theme 引擎测试仍在默认门（contract/test_travel_planner_engine.py:1120 输入仍用 stop_ids+theme），生产旧路径退役未完成，「旧只写主题输入明确反馈」无用例。
+
+  - id: CONS-02
+    carrier: contract
+    target: Agent/tests/contract/test_activity_plan.py
+    assertion: F-A 第六日返程、第七日休息：return_day=6 且位置链终点回出发城，第七日 rest 不后移返程、无 return_missing，payload 无 stops/blocks/legs 旧键。
+    current: covered
+    evidence: Agent/tests/contract/test_activity_plan.py::test_seventh_day_rest_does_not_move_sixth_day_return
+
+  - id: CONS-03
+    carrier: contract
+    target: Agent/tests/contract/test_return_facts.py
+    assertion: 显式中间日返程、同日往返、单向不返程分别按用户约束判定（return_day / unclosed / not_required），缺返程交通不虚构，不凭总天数重写。
+    current: covered
+    evidence: Agent/tests/contract/test_return_facts.py::test_same_day_round_trip_is_the_return_of_that_day、test_one_way_trip_is_unclosed_not_a_return、test_missing_return_transport_is_not_invented、test_leaving_again_after_return_updates_the_final_return
+    note: 中间日返程不被市内交通后移由 contract/test_activity_plan.py::test_return_day_is_not_moved_by_intra_city_trips_after_arriving_home 覆盖。
+
+  - id: CONS-04
+    carrier: contract
+    target: Agent/tests/contract/test_activity_plan.py
+    assertion: F-B 时间加法正确：09:30 出发交通 87 分钟到达 10:57、活动 60 分钟结束 11:57，单一时钟无重叠；报告叙述不得引入工作稿不支持的出发/观演时刻。
+    current: covered
+    evidence: Agent/tests/contract/test_activity_plan.py::test_route_87_minutes_then_60_minute_visit_has_one_clock
+    note: 报告侧由 contract/test_report_claim_proof.py::TestClosedProofMatrix::test_plan_time_claim_on_untimed_activity_is_rejected 保证叙述时刻必须有工作稿支持。
+
+  - id: CONS-05
+    carrier: contract
+    target: Agent/tests/contract/test_activity_plan.py
+    assertion: 逐日位置链衔接、声明的交通起点必须等于前一落点否则硬拒并定位全部缺口；未知落点标 place_unknown 不冒充已知；日终同城酒店不算再次离城、未知酒店区域不判同城/跨城。
+    current: covered
+    evidence: Agent/tests/contract/test_activity_plan.py::test_position_rejection_locates_all_gaps_instead_of_serial_guessing + Agent/tests/contract/test_return_facts.py::test_unknown_hotel_region_is_not_treated_as_same_or_different_city、test_day_can_end_at_same_city_hotel_without_becoming_a_new_departure
+
+  - id: CONS-06
+    carrier: contract
+    target: Agent/tests/contract/test_day_allocation.py
+    assertion: 空白日/休息日/天气备用可合法留白，不靠添加项目或虚构时间块通过验收。
+    current: partial
+    note: 留白与天气 pending 在旧分配引擎用例（test_flexible_days_do_not_require_extra_projects_or_fake_time_blocks、contract/test_travel_planner_engine.py::test_weather_provider_missing_adds_pending_item、test_flexible_days_have_weather_reference_without_extra_stops）中覆盖；新 ActivityPlan 主链接受 rest 日但「空白日合法留白、不被补项」无直接新链用例。
+
+  - id: CONS-07
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 只改某日地点/顺序仅使相邻路段 route 关联失效、其他日原样；只改介绍文案不清除无关路线。
+    current: partial
+    note: 前半已测：test_route_reference_must_match_endpoints_and_invalidates_only_changed_transport（:336，断言 days[1] 原样、route_record_id 清空）；「只改介绍文案不清除路线」无直接断言——test_user_selected_identity_protection_and_trusted_removal:378 仅断言 description 更新成功，未断言路线字段保留。
+
+  - id: CONS-08
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 修改后重新关联 route record：owner、工具种类、方向、endpoints、模式全部相符才采用数值；同名异地/城市对站点/不同终点拒绝，同地异名接受，不匹配时给期望值与记录值。
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_route_reference_must_match_endpoints_and_invalidates_only_changed_transport、test_route_mode_mismatch_reports_expected_and_recorded_values、test_route_different_destination_is_still_rejected、test_route_same_place_with_different_natural_names_is_accepted、test_route_place_identity_rejects_city_versus_its_station
+
+  - id: CONS-09
+    carrier: contract
+    target: Agent/tests/contract/test_place_scope.py
+    assertion: 模型自填坐标/车程/票务等 provider 事实不被采信：地点归属只读 provider 记录，非 provider/冲突/不可用分别记 unknown/ambiguous；返程距离失败时不伪造。
+    current: covered
+    evidence: Agent/tests/contract/test_place_scope.py::test_unavailable_or_non_provider_results_are_unknown、test_conflicting_regions_for_same_name_are_ambiguous_not_picked + Agent/tests/contract/test_return_planning.py::test_return_provider_failure_does_not_leak_or_fabricate_distance
+    note: 伪造删除/自报证据由 contract/test_report_claim_proof.py::TestBaselineObjectDomain::test_forged_deletion_of_unchanged_activity_is_rejected、TestStructuredRecordChannel::test_record_proof_for_free_text_basis_is_rejected_by_schema 拦截。
+
+  - id: CONS-10
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 手选核心项目不可被模型暗删或改类别（remove/改 kind 拒绝）；收藏项目无需查询证据即可写入、可取舍。
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_user_selected_identity_protection_and_trusted_removal、test_favorite_heritage_still_writes_without_query_evidence
+
+  - id: CONS-11
+    carrier: contract
+    target: Agent/tests/contract/test_report_claim_proof.py
+    assertion: 天气记录日期窗口必须覆盖 plan_date，预报期外标 needs_confirmation，错配拒绝；缺天气记 pending 不使合法工作稿失败；不用出发地天气代目的地。
+    current: covered
+    evidence: Agent/tests/contract/test_report_claim_proof.py::TestStructuredRecordChannel::test_weather_window_not_covering_plan_date_is_rejected、test_weather_beyond_forecast_is_marked_needs_confirmation
+    note: 跨 Run 陈旧天气不误用由 integration/test_mysql_report_contract_recovery.py::test_cross_run_research_is_reused_but_stale_weather_is_refreshed 覆盖；目的地（非出发地）天气由 contract/test_travel_planner_engine.py::test_weather_queried_at_destination_not_origin 覆盖。
+
+  - id: CONS-12
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 无 heritage_id 的普通 POI/餐饮/住宿/休息活动可合法编辑保存且快照可读；非遗产活动不得携带 heritage_id，遗产转 rest 清除遗产身份。
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_city_poi_sequence_saves_and_reports_implicit_moves、test_converting_heritage_to_rest_drops_heritage_identity、test_new_non_heritage_activity_cannot_carry_heritage_id
+
+  - id: CONS-13
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 同一版本在工具摘要/API 快照/HTML/下载四面读取一致：活动、顺序、时间、事实来源一致，无旧 stops/blocks 回退。
+    current: partial
+    note: 下载=所选版本、刷新/旧版可访问由 e2e journey（test_browser_planning_full_journey:303、test_report_download_is_the_report_not_the_current_view:906）与 integration/test_mysql_report_delivery.py::test_first_generation_update_download_and_refresh_use_saved_artifact_without_manual_confirmation 覆盖；「无 stops/blocks 旧键」由 contract/test_activity_plan.py:42 的 payload 键封闭断言兜住；但四面同版本对拍无单一用例，工具摘要面仅有 test_blank_draft_cross_run_read_has_one_working_snapshot。
+
+  - id: CONS-14
+    carrier: contract
+    target: Agent/tests/contract/test_report_claim_proof.py
+    assertion: 叙述声明的日期/地点/返程必须由工作稿结构或 provider 记录证明（claim proof 封闭矩阵），矛盾进审阅 conflict 阻断发布；独立目标覆盖判定缺口，不靠第二个模型判「看起来一致」。
+    current: covered
+    evidence: Agent/tests/contract/test_report_claim_proof.py::TestClosedProofMatrix::test_plan_return_claim_must_match_the_return_fact + Agent/tests/contract/test_report_review.py::TestClosedConflictContract::test_contradiction_wins_over_insufficient_verdict
+    note: 独立目标覆盖由 integration/test_mysql_report_policy.py::test_review_ok_with_full_day_coverage_reaches_complete、test_review_unsupported_core_requirement_saves_honest_partial 判定。
+
+  - id: CONS-15
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 时间跨午夜（23:30+120 分钟）、逆序、活动重叠、非法值（24:00、bool 时长）确定性拒绝且报错含日/活动/时刻，不静默截断或挪天。
+    current: partial
+    note: 重叠/逆序/跨午夜已测：test_time_overlap_reports_the_day_activity_and_times_without_a_revision、contract/test_activity_plan.py::test_structural_counterexamples_are_rejected（参数化含 23:30+120、24:00、逆序）、test_out_of_order_time_error_names_previous_activity_and_start；「重复 activity identity」无用例（grep 无命中）。
+
+  - id: CONS-16
+    carrier: contract
+    target: Agent/tests/contract/test_itinerary_quality.py
+    assertion: 按 C69：缺距离/时长/不可用为可修复事实缺口，不阻断 accept/finalize；陈旧或矛盾路线事实硬拦；空行程「无有效行程」硬拦；工具 ready 谓词与接受门同一判据，不伪造总体确认。
+    current: covered
+    evidence: Agent/tests/contract/test_itinerary_quality.py::test_route_gap_is_repairable_and_does_not_block_either_action、test_ready_predicate_agrees_with_the_accept_gate、test_stale_route_fact_is_rejected_until_requeried
+    note: 「不能伪造总体确认」由 integration/test_mysql_report_policy.py::test_contradictory_verdict_with_conflicts_blocks_publish 兜住。

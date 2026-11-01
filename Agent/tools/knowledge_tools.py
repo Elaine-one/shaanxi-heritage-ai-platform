@@ -109,7 +109,17 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> Async
             raise
         if breaker is not None:
             breaker.record_success()
-        return {"ok": True, "count": len(rows), "items": rows,
+        # 图谱行身份键是 `id`（Neo4j 查询 `h.id AS id`），而报告/评审侧统一按
+        # `heritage_id`（形如 heritage-12）读。这里在工具出口标准化，避免
+        # "消费方读的键工具不产出"：引用图谱记录的证据会恒判 wrong_project，
+        # 且审阅投影的 identities 永远缺 heritage_id。
+        items = []
+        for row in rows:
+            item = dict(row) if isinstance(row, dict) else {"value": row}
+            if item.get("heritage_id") is None and item.get("id") is not None:
+                item["heritage_id"] = f"heritage-{item['id']}"
+            items.append(item)
+        return {"ok": True, "count": len(items), "items": items,
                 "source": "heritage_knowledge_graph"}
 
     return AsyncTool(descriptor, query_heritage_graph)

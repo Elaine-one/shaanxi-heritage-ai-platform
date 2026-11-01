@@ -1,0 +1,60 @@
+# EVID 研究证据（源文档 §4.3，8 条）
+# 2026-11-01 人工映射；判定纪律见同目录 README.md。
+group: EVID
+carrier_default: contract
+entries:
+  - id: EVID-01
+    carrier: contract
+    target: Agent/tests/contract/test_working_activity_research.py
+    assertion: "同 Run 与跨 Run 读回的记录 tool/source/query/time/result 字段对应真实调用结果"
+    current: covered
+    evidence: "contract/test_working_activity_research.py::test_read_tool_result_persists_and_is_available_in_later_run_by_owner（RUN1 写入、RUN2 读回 run_id/source/queried_at/query/result 全字段）"
+    note: ""
+  - id: EVID-02
+    carrier: contract
+    target: Agent/tests/contract/test_working_activity_research.py
+    assertion: "owner A/B 与 Thread A/B 严格隔离，伪造 owner 的读取被拒且不泄露存在性"
+    current: covered
+    evidence: "contract/test_working_activity_research.py::test_read_tool_result_persists_and_is_available_in_later_run_by_owner（换 owner → THREAD_FORBIDDEN）；::test_mysql_research_store_owner_scope_time_source_and_selected_record_validation"
+    note: ""
+  - id: EVID-03
+    carrier: contract
+    target: Agent/tests/contract/test_working_activity_research.py
+    assertion: "按 record_ids/来源/日期定位目标证据（不只能读最新若干条），顺序与分页无漏重"
+    current: partial
+    note: "record_ids 精确回放已测（::test_elided_history_note_exposes_complete_record_ids_the_reader_can_open、test_step_context.py::test_multi_record_batch_cites_each_complete_id）；reader 的 tool_name/query_text/target_date 过滤与全量分页无漏重无用例"
+  - id: EVID-04
+    carrier: contract
+    target: Agent/tests/contract/test_working_activity_research.py
+    assertion: "万字正文/图片 URL/跑题页面混合时阅读投影有界且省略可知，原始记录完整留存"
+    current: covered
+    evidence: "contract/test_working_activity_research.py::test_truncated_provider_payload_is_persisted_but_not_shown_to_the_model（full_result 落库且投影省略）；contract/test_research_projection.py::test_poi_images_never_consume_model_projection_but_stay_in_raw_record；::test_large_generic_result_is_labelled_as_an_excerpt_not_a_complete_json_answer"
+    note: ""
+  - id: EVID-05
+    carrier: contract
+    target: Agent/tests/contract/test_working_activity_research.py
+    assertion: "存储失败但工具已有 live 结果时返回 not_persisted 定稿状态，不丢 live 结果且不谎称可跨 Run 恢复"
+    current: covered
+    evidence: "contract/test_working_activity_research.py::test_capture_store_failure_keeps_live_result_and_reports_not_persisted（status=not_persisted、reason=research_store_unavailable、内部错误不外泄）"
+    note: ""
+  - id: EVID-06
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_contract_recovery.py
+    assertion: "未变事实跨 Run 复用，地点/日期改变的受影响事实失效并重新核实"
+    current: covered
+    evidence: "integration/test_mysql_report_contract_recovery.py::test_cross_run_research_is_reused_but_stale_weather_is_refreshed（旧 heritage 记录复用绑定、旧日期天气不误用、新日期重新查询，2026-10-25 登记通过）"
+    note: "真实供应方行为待 LIVE-04/06，本条为受控 provider"
+  - id: EVID-07
+    carrier: contract
+    target: Agent/tests/contract/test_report_evidence.py
+    assertion: "引用不存在或他人的记录不认作真实证据，保存被拒并给可执行指引；持久化结果不自动等于事实已核实"
+    current: covered
+    evidence: "contract/test_report_evidence.py::test_quote_not_in_record_is_rejected_with_actionable_ids；::test_quote_from_another_project_is_wrong_project；::test_empty_result_is_distinct_from_unmatched_quote"
+    note: "后半句（持久化≠已核实）由 ClaimSupport proof 必须命中原文承载（RG-46 系列同文件）"
+  - id: EVID-08
+    carrier: contract
+    target: Agent/tests/contract/test_context_assembly.py
+    assertion: "超大历史研究/对话经 ContextAssembler 后输入受同一预算治理，最新用户更正与证据引用不被破坏"
+    current: covered
+    evidence: "contract/test_context_assembly.py::test_total_budget_drops_low_priority_sources；::test_old_long_answer_cannot_remove_the_latest_user_correction；contract/test_step_context.py::test_first_large_live_query_is_bounded_before_it_can_flood_the_next_step"
+    note: "跨 8 条以上的摘要/回读尚未实现（ACT-26 登记），属功能缺口而非本条预算治理断言"

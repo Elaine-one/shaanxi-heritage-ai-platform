@@ -334,23 +334,33 @@ class TestReviewInputEvidence:
 
 
 class TestFinalReportCitations:
-    def test_html_contains_citations_and_separates_suggestions(self):
-        notes = _notes(claim=_claim(quote="脸谱口诀讲究红忠白奸、黑直青勇"))
+    def test_html_keeps_suggestions_but_hides_internal_evidence(self):
+        """用户可见报告只留行程与建议；内部证据不进正文（模板 v3 起）。"""
+        quote = "脸谱口诀讲究红忠白奸、黑直青勇"
+        notes = _notes(claim=_claim(quote=quote))
         document = _document(notes, _observation())
+        # 证据仍由域层产出（可追溯），只是渲染层不再展示。
+        assert document["evidence"]
         html = render_activity_report(document, assessment="partial")
-        assert "资料依据" in html
-        assert "脸谱口诀讲究红忠白奸" in html
-        assert "rec-h" in html
+        assert "资料依据" not in html
+        assert "黑直青勇" not in html      # 引文独有片段不再进正文
+        assert "rec-h" not in html
+        assert "记录：" not in html and "结论类型：" not in html
+        assert "以上内容由 AI 生成，仅供参考" in html
+        # 正常用户内容（活动看点/建议）仍在。
         assert "建议" in html and "看点" in html
+        assert "脸谱口诀讲究红忠白奸" in html
         assert "返程" in html and "第 2 天" in html
 
-    def test_html_escapes_untrusted_quote(self):
-        notes = _notes(claim=_claim(quote="<script>alert(1)</script>"))
+    def test_html_escapes_untrusted_text_in_visible_fields(self):
+        """引文不再渲染后，XSS 风险面收缩到正文仍渲染的字段（看点/建议）。"""
+        notes = _notes(insight="<script>alert(2)</script>",
+                       claim=_claim(quote="<script>alert(1)</script>"))
         document = _document(notes, _observation(
             full_items=[{"heritage_id": "heritage-9", "name": "社火脸谱",
                          "introduction": "资料 <script>alert(1)</script> 结束"}]))
         html = render_activity_report(document, assessment="partial")
-        assert "<script>alert(1)</script>" not in html
+        assert "<script>" not in html
         assert "&lt;script&gt;" in html
 
 

@@ -1,0 +1,57 @@
+# ERR 错误（源文档 §4.4，8 条）
+# 2026-11-01 人工映射；判定纪律见同目录 README.md。
+group: ERR
+carrier_default: contract
+entries:
+  - id: ERR-01
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_thin_tools.py
+    assertion: "每个 MCP 工具的 capability 固定绑定各自工具，注册顺序置换与末尾非白名单条目不改变绑定（不变成 None/其他能力）"
+    current: partial
+    note: "白名单拦截（::test_allowlist_gates_registration 含末尾未知工具）与单工具 capability 绑定已测（test_tool_boundary.py::test_map_errors_preserve_original_domain_error_and_bind_the_correct_capability、::test_handler_uses_remote_name_and_grouped_capability）；逐工具轮流报错+注册顺序置换无用例"
+  - id: ERR-02
+    carrier: contract
+    target: Agent/tests/contract/test_tool_boundary.py
+    assertion: "client 已抛的 HarnessRuntimeError 原样穿透，code/message/retryable/安全 details 保留，不二次错误包装"
+    current: covered
+    evidence: "contract/test_tool_boundary.py::test_map_errors_preserve_original_domain_error_and_bind_the_correct_capability（typed 分支断言 caught.value is original 且 retryable 不变）"
+    note: ""
+  - id: ERR-03
+    carrier: contract
+    target: Agent/tests/contract/test_tool_boundary.py
+    assertion: "参数错/空 POI/isError/超时/取消逐个注入互不混淆，实际上游错误不归为校验错误"
+    current: partial
+    note: "参数错先于 provider（::test_all_schema_constraints_precede_provider_and_never_coerce）、上游错误→能力失败（::test_map_errors…）、超时/取消在模型层（test_model_provider.py::test_timeout_maps_to_timeout_kind、::test_cancellation_propagates_unchanged）已测；isError 与空 POI 注入无用例（实现归一为能力失败）"
+  - id: ERR-04
+    carrier: contract
+    target: Agent/tests/contract/test_model_provider.py
+    assertion: "429 可重试与永久拒绝分类正确，重试为单一有界计划（退避上限+剩余时间封顶），各层重试配置不相乘"
+    current: partial
+    note: "分类与有界已测（::test_http_status_failure_matrix、::test_retries_exhausted_marks_error、::test_non_retryable_never_retried、::test_remaining_wall_clock_bounds_full_retry_chain、test_tool_retry_backoff.py::test_hard_cap_is_exactly_the_configured_value）；多层配置相乘的对抗无用例"
+  - id: ERR-05
+    carrier: contract
+    target: Agent/tests/api/test_error_redaction.py
+    assertion: "异常文本含凭据/SQL/完整 URL 哨兵时，API 422/404/409、SSE 事件与工具结果只保留安全分类，不泄哨兵"
+    current: covered
+    evidence: "api/test_error_redaction.py::TestValidationInputNotEchoed 等共 12 项（sentinel 不回显）；api/test_canonical_sse.py::test_error_event_does_not_leak_internal；contract/test_model_provider.py::test_no_url_or_body_leak_in_error_messages；contract/test_tool_boundary.py::test_failed_attempt_has_real_duration_and_does_not_echo_exception_secrets"
+    note: "普通服务端日志的哨兵检查无独立用例"
+  - id: ERR-06
+    carrier: contract
+    target: Agent/tests/contract/test_tool_boundary.py
+    assertion: "同批成功/失败交错时每个 call_id 的结果独立持久化可还原，错身份回执被拒且不覆盖他人结果"
+    current: covered
+    evidence: "contract/test_tool_boundary.py::test_parallel_results_are_persisted_when_ready_and_joined_in_original_native_id_order；contract/test_tool_execution_journal.py::test_receipt_replay_conflict_unknown_and_stale_completion（attempt/fingerprint 错配 → tool_receipt_identity_mismatch）"
+    note: ""
+  - id: ERR-07
+    carrier: contract
+    target: Agent/tests/contract/test_model_provider.py
+    assertion: "provider 非法结构/内部异常归 provider 失败类（如 MALFORMED_RESPONSE），不被笼统归为请修正参数（VALIDATION_ERROR 只属用户参数错）"
+    current: covered
+    evidence: "contract/test_model_provider.py::test_non_json_response_is_malformed；::test_empty_choices_is_malformed；contract/test_tool_boundary.py::test_all_schema_constraints_precede_provider_and_never_coerce（用户参数错才 VALIDATION_ERROR 且先于 provider）"
+    note: ""
+  - id: ERR-08
+    carrier: contract
+    target: Agent/tests/contract/test_errors.py
+    assertion: "同一失败在 HTTP/SSE/模型可见结果/持久化读取四面采用一致错误语义与可恢复建议"
+    current: partial
+    note: "code→HTTP 映射（::test_mapping_table）、API payload 形状（test_error_redaction.py::test_error_payload_shape_unchanged）、SSE 错误帧安全（test_canonical_sse.py::test_error_event_does_not_leak_internal）各自已测；同一失败贯四面的一致性无用例"

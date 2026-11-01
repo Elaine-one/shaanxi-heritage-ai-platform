@@ -323,7 +323,8 @@ class TestConsumersAgree:
         claimed = [row for row in review["claim_audit"]["checks"] if row["proof"] == "baseline"]
         assert claimed and claimed[0]["activity_id"] == A
         html = render_activity_report(document, assessment=assessment)
-        assert "社火脸谱观摩" in html and "已移除" in html
+        # 变更证据留在文档/审阅（上面已断言）；用户可见正文不再渲染证据区。
+        assert "资料依据" not in html and "已移除" not in html
 
     def test_unbound_requirement_caps_assessment_instead_of_claiming_success(self):
         plan, base = plan_v2(), baseline_removed_a()

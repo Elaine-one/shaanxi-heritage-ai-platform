@@ -1,0 +1,115 @@
+group: ARCH
+carrier_default: architecture
+entries:
+  - id: ARCH-01
+    carrier: architecture
+    target: Agent/tests/contract/test_capability_contracts.py
+    assertion: 从完整生产入口只存在一条自主执行主线；工具内部无 ControlledLoop/私有 executor；无旧栈 import
+    current: partial
+    evidence: ""
+    note: 已有静态门：test_capability_contracts.py::TestNoLegacyImport::test_new_modules_do_not_import_legacy、test_composition_replay_wiring.py::TestRetiredModulesGuard::test_retired_module_absent、TestGenerationRunnerRetirement::test_persistent_composition_passes_no_generation_runner；缺"从生产组合根枚举全部 loop/executor 实例"的行为探针，应加装配级断言：组合根仅注入一条执行主线，工具构造函数不得创建 loop/executor
+  - id: ARCH-02
+    carrier: architecture
+    target: Agent/tests/contract/test_report_review.py
+    assertion: 保存不驱动 APPROVED/CONFIRMED、不推进工作版本；核心缺口/缺失审阅不得映射为完成
+    current: covered
+    evidence: Agent/tests/contract/test_report_review.py::TestAssessmentMapping::test_missing_or_insufficient_never_completes；Agent/tests/api/test_report_workflow.py::test_publication_preserves_itinerary_facts_and_does_not_save；Agent/tests/integration/test_mysql_report_policy.py::test_review_conflict_blocks_publish_and_allows_exactly_one_bounded_fix
+    note: 工作版本无审批态写入由 contract/test_activity_plan.py::test_working_revisions_are_immutable_cas_without_approval 承接
+  - id: ARCH-03
+    carrier: architecture
+    target: Agent/tests/contract/test_activity_plan.py
+    assertion: 首日移动/中途返程/休息驻留以结构化活动提案表达，不能只写 theme；不依赖旧 stop_ids 分日协议
+    current: partial
+    evidence: ""
+    note: 结构化提案与位置/返程行为已有测试（test_working_draft.py::test_c71_structurally_invalid_activity_proposal_has_no_revision、test_return_planning.py::test_return_same_day_is_an_ordered_item_and_renders_from_items、test_activity_plan.py::test_seventh_day_rest_does_not_move_sixth_day_return）；"退出 stop_ids/theme 协议"无哨兵断言——test_travel_planner_engine.py 分日桩仍以 stop_ids/theme 形状进 parse_day_plan，应加 fail-if-called/装配级断言
+  - id: ARCH-04
+    carrier: architecture
+    target: Agent/tests/contract/test_day_allocation.py
+    assertion: 旧分日/固定末日补排路径不可达且正常规划不触发（fail-if-called）；灵活日/返程日行为反例保持
+    current: partial
+    evidence: ""
+    note: 固定末日/返程不被挪动已有行为反例（test_activity_plan.py::test_seventh_day_rest_does_not_move_sixth_day_return、test_day_allocation.py::test_flexible_days_do_not_hide_missing_return、test_return_planning.py::test_return_does_not_reserve_a_day_and_old_dev_payload_is_not_compatible）；fail-if-called 哨兵未安装，应加源码级/装配级断言锁旧补排函数在生产组合根不可达
+  - id: ARCH-05
+    carrier: architecture
+    target: Agent/tests/contract/test_activity_report_document.py
+    assertion: 报告表达式不得引入第二时钟，事实时间不从叙述改写；叙述不能支配/引入第二份日程
+    current: covered
+    evidence: Agent/tests/contract/test_activity_report_document.py::test_report_fact_times_are_not_rewritten_and_untrusted_prose_is_escaped；test_expression_cannot_introduce_another_clock；Agent/tests/contract/test_itinerary_narrator.py::TestModelItineraryNarrator::test_unknown_day_and_stop_entries_dropped
+    note: 叙述仅装饰且无第二次模型调用由 test_partial_daily_narration_is_usable_without_second_model_call 承接
+  - id: ARCH-06
+    carrier: architecture
+    target: Agent/tests/contract/test_plan_revision.py
+    assertion: 工作版本 payload 递归不可变；报告独立版号；保存/叙述变动不推进工作版本、旧稿不丢弃
+    current: covered
+    evidence: Agent/tests/contract/test_plan_revision.py::TestRevisionImmutability::test_payload_recursive_immutable；Agent/tests/api/test_report_workflow.py::test_publication_preserves_itinerary_facts_and_does_not_save；Agent/tests/contract/test_working_draft.py::test_report_pointer_never_changes_when_editing_and_old_working_is_not_discarded
+    note: 历史 immutable 由 TestRevisionStateMachine::test_discard_does_not_touch_committed 承接
+  - id: ARCH-07
+    carrier: architecture
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 过期 revision/陈旧操作被 CAS 稳定拒绝，不混用快照；迟到包在修复配额耗尽后不能发布
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision；Agent/tests/integration/test_mysql_report_policy.py::test_late_package_cannot_publish_after_repair_allowance_exhausted；test_rebase_retains_feedback_but_does_not_apply_old_fingerprint_to_new_source
+    note: 旧父 CAS 由 test_conversation_context.py::test_compare_exchange_rejects_stale_parent_and_keeps_new_head 承接
+  - id: ARCH-08
+    carrier: contract
+    target: Agent/tests/contract/test_tool_execution_journal.py
+    assertion: 强杀后恢复不重复写/重复审阅、未知写入停止、租约/站点 fencing 拒绝旧写
+    current: covered
+    evidence: Agent/tests/contract/test_tool_execution_journal.py::test_kill_process_then_recover_without_duplicate_write_or_review；test_two_site_instances_cannot_execute_same_run_concurrently；Agent/tests/integration/test_candidate_transitions.py::test_r8_concurrent_artifact_request_and_finalize_converge；Agent/tests/integration/test_mysql_stage_recovery.py（6 类强杀接管）
+    note: 终态结算同域 fence 由 integration/test_mysql_report_policy.py::test_terminal_run_settles_open_operation_with_same_execution_fence 承接
+  - id: ARCH-09
+    carrier: architecture
+    target: Agent/tests/contract/test_frontend_planning_surface.py
+    assertion: 两入口经共享状态控制器产生相同行为；每 Thread 草稿隔离；布局页面不复制状态机
+    current: partial
+    evidence: ""
+    note: 共享控制器行为有 Node 行为测试（frontend/tests/unit/report-session.test.cjs：per-Thread 隔离、统一提交守卫、事件去重 12 项）与表面契约（本文件 test_c18_dual_entry_thread_continuity 等）；"两入口经历相同事件序列"的系统级参数化对拍未成矩阵，e2e journey 仅覆盖部分序列，应补参数化对拍用例
+  - id: ARCH-10
+    carrier: architecture
+    target: Agent/tests/api/test_report_workflow.py
+    assertion: 旧生产注册和调用路径消失（404/模块缺席），无永久别名链；退役能力由目标测试承接
+    current: partial
+    evidence: ""
+    note: 已有门：本文件 test_manual_preview_and_one_save_chain_is_retired（report-preview/report/save 404）、test_composition_replay_wiring.py::TestRetiredModulesGuard::test_retired_module_absent；candidate/discard、resolve、POST revisions 等旧写入口仍未退役（实施记录 2026-10-25 §5：路由与 35 处测试引用仍在，测试迁移未完成）
+  - id: ARCH-11
+    carrier: architecture
+    target: Agent/tests/contract/test_model_accounting.py
+    assertion: 主循环/审阅/辅助调用并入同一 Run 账本，失败预留计费不丢，阶段不私开额度
+    current: covered
+    evidence: Agent/tests/contract/test_report_review.py::TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context；TestFailureAccounting::test_provider_failure_reservations_are_charged_not_dropped；Agent/tests/contract/test_model_accounting.py（预留/窗口/预算同口径，含真实 ark prompt_tokens 对拍 18 项）
+    note: 辅助网关 deadline/预留由 test_report_review.py::TestBoundedGateway 承接；真实多步预算行为仍未验收（LIVE-06）
+  - id: ARCH-12
+    carrier: architecture
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 模型提案不能标记为用户事实；用户选定 purpose 不可被改写；自由文本保留用户来源
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_model_cannot_mark_proposal_as_user_fact_or_submit_unknown_heritage；Agent/tests/integration/test_mysql_report_policy.py::test_pending_goal_cannot_change_user_selected_purpose；test_purpose_change_reports_the_user_fixed_value；Agent/tests/contract/test_planning_interaction.py::TestPlanningAnswerSink::test_free_text_field_keeps_user_input_source
+    note: 明确要求/默认值可辨由 test_working_activity_research.py::test_query_heritage_capture_names_the_observation_field_and_record_id 及初始条件记录承接
+  - id: ARCH-13
+    carrier: architecture
+    target: Agent/tests/integration/test_mysql_report_policy.py
+    assertion: 核心未落实只能 saved+partial 不靠免责声明；意向稿不强加可执行核验；审阅缺失封顶 complete
+    current: covered
+    evidence: Agent/tests/integration/test_mysql_report_policy.py::test_review_unsupported_core_requirement_saves_honest_partial；test_pending_executable_goal_can_be_formed_but_cannot_stay_empty；test_review_unavailable_caps_complete_but_ok_allows_complete
+    note: 矛盾阻断优先于降级由 test_contradictory_verdict_with_conflicts_blocks_publish 承接
+  - id: ARCH-14
+    carrier: architecture
+    target: Agent/tests/contract/test_legacy_conversion.py
+    assertion: 旧 payload 显式转换受控（v9→v10 非法拒绝）、迁移幂等受限、回退限制有实证、旧正文不批量改写
+    current: partial
+    evidence: ""
+    note: 已有 v9→v10 显式转换 5 项（本文件：缺交通与未知方式拒绝、非 v9 拒绝）与迁移守卫（test_persistence_schema.py 只放行精确 TEXT→MEDIUMTEXT 扩容）、旧 legacy confirmed fail-closed（integration/test_candidate_transitions.py::TestLegacyConfirmedDataFailClosed）；"空库与旧历史库各跑最小纵切"未参数化成矩阵，用户真实 v9 数据未执行转换
+  - id: ARCH-15
+    carrier: manual
+    target: ""
+    assertion: 所有候选供应方跑题/主 Agent 全放弃时，安全处理可过负例但正例能力分数失败，整体不验收
+    current: manual
+    evidence: ""
+    note: 这是整体验收判定纪律，无单一自动化载体；候选全 blocked 的安全一侧由 test_travel_planner_engine.py::test_all_projects_blocked_yields_blocked_candidate 覆盖，正例能力分数须按 QUALITY 绝对门与 LIVE 记分人工判读（签收规则 4：任一失败不以其余用例数量抵消）
+  - id: ARCH-16
+    carrier: manual
+    target: ""
+    assertion: 修复时只改提示词/增额度/加 fallback 不得通过；历史反例与旧路径退出门必须继续报错，须结构替换
+    current: manual
+    evidence: ""
+    note: 修复过程纪律门，无法用单一测试表达；应登记为签收流程步骤：历史反例回归 + 旧路径退出门（ARCH-10 的 404/模块缺席门、fail-if-called 哨兵）在修复 diff 下必须保持可失败，当前无自动化载体

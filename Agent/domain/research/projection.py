@@ -81,10 +81,18 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary"):
     raw = unfreeze_json(row)
     omitted = set()
     raw_result = raw.get("result")
-    full_text = (raw_result.get("full_result")
-                 if isinstance(raw_result, dict) and isinstance(raw_result.get("full_result"), (dict, list))
-                 else None)
+    raw_full = (raw_result.get("full_result")
+                if isinstance(raw_result, dict) and isinstance(raw_result.get("full_result"), (dict, list))
+                else None)
+    # 超限结果在持久化处被替换为截断标记（不是原文）。标记当原文用会让
+    # view="text" 返回一段标记 JSON，且引用匹配把它当"完整原文"。
+    source_truncated = (isinstance(raw_full, dict)
+                        and raw_full.get("truncated_at_source") is True)
+    full_text = None if source_truncated else raw_full
     result = _without_images(raw_result, omitted)
+    if source_truncated and isinstance(result, dict) and "full_result" in result:
+        # 标记不是内容：不向模型暴露 full_result 键，避免被当成可用原文。
+        result = {key: value for key, value in result.items() if key != "full_result"}
     output_view = view
     view = {key: raw[key] for key in ("record_id", "run_id", "queried_at", "query") if key in raw}
     view["source"] = raw.get("source", raw.get("tool_name"))
@@ -93,11 +101,24 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary"):
         if identities:
             view["heritage_ids"] = identities[:20]
     view["result"] = result
+    if source_truncated:
+        view["projection"] = {
+            "source_truncated": True,
+            "note": ("原始结果超过保存上限，只保留了摘要字段；"
+                     "不能当作原文引用，需要原文请重新查询更窄的条件"),
+        }
     if omitted:
-        view["projection"] = {"omitted_fields": sorted(omitted), "truncated": True}
+        view["projection"] = {"omitted_fields": sorted(omitted), "truncated": True,
+                              **({"source_truncated": True} if source_truncated else {})}
         if full_text is not None:
             view["projection"]["full_text_available"] = True
     if not text_offset and output_view != "text" and len(encoded(view)) <= character_limit:
+        return view
+    if source_truncated:
+        # 没有可续读的原文：直接说明，不把标记分页成"正文"。
+        view["result"] = {"note": "原始结果超过保存上限，只保留了摘要字段；"
+                                  "不能当作原文引用，需要原文请重新查询更窄的条件"}
+        view["projection"] = {"source_truncated": True, "truncated": True}
         return view
     if len(encoded(view.get("query"))) > 400:
         view["query"] = {"excerpt": encoded(view["query"])[:300], "truncated": True}

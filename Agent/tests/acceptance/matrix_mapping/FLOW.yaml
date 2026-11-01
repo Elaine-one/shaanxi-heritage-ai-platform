@@ -1,0 +1,89 @@
+# FLOW 组映射（源：攻略交付与工具可靠性-测试矩阵.md §9.1，12 条）
+# 映射日期：2026-11-01。判定纪律见同目录 README.md。
+group: FLOW
+carrier_default: journey
+entries:
+  - id: FLOW-01
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 问非遗→表达出行→补条件→试排→生成一次完成自动保存；查看入口和下载可用；不重复追问已给条件
+    current: covered
+    evidence: run_scenario scenario --name report（live_browser_scripts.run_journey 步骤②③④⑤⑧⑨，含报告闭环「生成攻略」入口与保存判定 :374-452）；确定性同构旅程 e2e test_browser_planning_full_journey 全程通过（e2e 门 8 passed 记录）；2026-11-01 真机实跑留档 temp/live-browser/oracle-report.json（已 saved 报告可被 oracle 读取）
+    note: 真机旅程 2026-11-01 仍在修时序问题（脚本内注释），完整真机绿程未单独签收；e2e 同构旅程已固化通过
+  - id: FLOW-02
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 复合条件与后续更正（天数/日期）被权威工作稿与最终报告采纳，默认值可辨
+    current: partial
+    evidence: scenario --name extended 步骤⑭连续 6 轮后上下文记得出发地/预算（:153-174）；步骤④补充条件（:269-283）
+    note: 缺「更正值 vs 默认值」专项步骤断言；需求快照采纳更正在 integration/test_mysql_report_contract_recovery.py::test_cross_run_research_is_reused_but_stale_weather_is_refreshed 有离线对应
+  - id: FLOW-03
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 七日 F-A+F-B+合法留白的报告与行程完全一致（首日移动、次日交通、提前返程、休息日、叙述时刻不重叠）
+    current: partial
+    evidence: run_scenario oracle（content_oracle.yaml C-02 days_have_items、C-06 overview_no_clock）已对真机 saved 报告实跑（temp/live-browser/oracle-report.json，assessment=partial）
+    note: F-A/F-B 逐项一致性（返程日、到达 10:57/结束 11:57 等）由 contract/test_day_allocation.py、test_itinerary_narrator.py 与 integration/test_mysql_report_contract_recovery.py 离线承载；journey/oracle 未逐条断言
+  - id: FLOW-04
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 搜索跑题、地图部分空、排期无来源、天气可用的组合下有界继续，保存诚实建议或明确需讨论，不声称查实排期
+    current: missing
+    evidence: 无
+    note: journey/e2e 均无故障注入步骤；离线反例分散在 SEARCH/FETCH 契约套件与 e2e 步骤②（跑题问答不弹规划卡），组合旅程载体未建
+  - id: FLOW-05
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 地图 transient 错误正确重试/降级反馈，永久失败无参数错误螺旋
+    current: missing
+    evidence: 无
+    note: 真实旅程无地图故障注入；contract/test_error_resilience.py、test_amap_mcp_client.py 为离线替身覆盖
+  - id: FLOW-06
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 完成前接近预算上限/表达输出截断时有界修复或未完成反馈，已写用户条件和旧报告保留
+    current: partial
+    evidence: e2e journey 更新失败保留 v2 + last_saved（test_browser_planning_e2e.py:533-545）；journey 步骤⑨断言「未完成保存」文案（live_browser_scripts.py:426-444）
+    note: 预算上限收尾/截断注入的专用旅程未建；离线行为由 contract/test_task_policy.py（BUD-05/06）与 test_step_context.py 截断项承载
+  - id: FLOW-07
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 首次保存→局部修改→新版本→历史查看：latest/历史/正文/会话关联一致，已保存状态可继续编辑
+    current: covered
+    evidence: e2e test_browser_planning_full_journey v1 自动保存→v2 更新→versions==[2,1]→下载指向 v2→失败保留 v2（:462-545）；journey 步骤⑨+⑥真机找回
+    note: —
+  - id: FLOW-08
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 更新失败、取消、CAS 冲突时旧成果和输入保留，真实原因可见，重试不重复写
+    current: partial
+    evidence: 失败/取消有 e2e（test_workbench_stream_loss cancel 打原 Run :1455-1456；更新失败保留 v2 :533-545）；journey 步骤⑨未完成文案
+    note: CAS 冲突（F-E 保存竞态）无旅程注入，由 integration/test_mysql_report_policy.py 与 test_candidate_transitions.py 离线承载
+  - id: FLOW-09
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 生成中关闭页面/重连/保存后丢响应：成果找回、无二次生成/保存、活动任务真实可见
+    current: covered
+    evidence: e2e test_browser_planning_full_journey 刷新找回入口（:490-494）+ test_first_load_and_explicit_refresh_recovery（:740-768）+ workbench loss 系列无第二 POST（:1444-1446）；journey 步骤⑥真机刷新恢复
+    note: —
+  - id: FLOW-10
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 隔离服务重建（等待提问/写作中/提交后三态）按持久状态恢复或报告受限，已保存数据不丢，无永久占用
+    current: missing
+    evidence: 无
+    note: run_scenario/e2e 无服务重建场景；离线对应为 integration/test_mysql_stage_recovery.py、test_mysql_completion_projection.py、contract/test_checkpoint_resume.py
+  - id: FLOW-11
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 两入口完成生成、工作中写下一条、交互卡回复：输入/发送/停止/恢复均正确，界面无内部术语
+    current: covered
+    evidence: 完整入口 test_workbench_stream_loss_keeps_run_guard_stop_and_draft（:1416-1456）；简略入口 test_compact_stream_loss_keeps_run_guard_and_cancel（:1656-1691）+ test_compact_agent_question_free_text_retry_and_refresh（:564-615）+ 批量卡（:1702-1888）；固定文案词表 test_c16_fixed_copy_vocabulary_present（两入口）
+    note: FLOW 组默认 journey；本条按两入口确定性断言归 e2e（run_scenario 场景不含简略入口页）
+  - id: FLOW-12
+    carrier: journey
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 历史已有报告、其他用户同时使用、无关知识问答：用户数据隔离、旧报告不变、普通咨询不误启动规划/报告
+    current: partial
+    evidence: journey 步骤②非遗知识问答不弹规划卡（:233-245）+ 步骤⑩⑪新会话隔离（:454-489）；跨 owner/Thread 不可读写由 integration/test_mysql_persistence.py::test_get_messages_by_ids_cross_thread_not_reachable 与 e2e _assert_no_residue（:121）承载
+    note: 「其他用户并发使用」无并发旅程载体

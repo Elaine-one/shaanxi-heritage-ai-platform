@@ -236,9 +236,15 @@ def unwrapped_result(row):
     if isinstance(result, dict) and "result" in result:
         result = result["result"]
     if isinstance(result, dict) and isinstance(result.get("full_result"), (dict, list)):
+        full = result["full_result"]
+        # 超大结果（>200KB）在持久化处被替换为截断标记而不是内容：
+        # {"truncated_at_source": True, ...}。它**不是**可引用的原文——
+        # 若当内容返回，身份/天气/quote/正文续读会全部静默落空。
+        if isinstance(full, dict) and full.get("truncated_at_source") is True:
+            return {}
         # 引用匹配使用研究 owner 保存的完整原文；模型摘要的 160 字截断
         # 不代表原文缺失。
-        return result["full_result"]
+        return full
     return result if isinstance(result, (dict, list)) else {}
 
 
@@ -324,7 +330,12 @@ def _source_label(record):
 def _match_quote(record, quote, item):
     """原文匹配：列表型结果按项目身份/字段，网页按正文，其余按结构。"""
     payload = unwrapped_result(record)
-    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+    tool_name = record.get("tool_name") or record.get("source")
+    # 只有 query_heritage 的结果承载"项目身份绑定"语义；query_nearby 的
+    # items 形状相同（也含 heritage_id），但语义是"地点附近的候选"，
+    # 按身份语义拒绝会误报 project_unbound。
+    if tool_name == "query_heritage" and isinstance(payload, dict) \
+            and isinstance(payload.get("items"), list):
         items = [value for value in payload["items"] if isinstance(value, dict)]
         if not items:
             return {"status": "empty_result", "reason": "查询返回 0 条项目"}
@@ -1230,7 +1241,7 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
         "related_title": check.get("related_title"),
     } for check in audit["checks"]]
     # ── 服务端结构化证据（2026-11-01 v3）──────────────────────────────
-    # 身份与天气不经过模型：按活动绑定记录取值，直接进"资料依据"。
+    # 身份与天气不经过模型：按活动绑定记录取值，进入审阅与持久化（用户正文不渲染）。
     # 模型提交的同类 record 断言优先（去重），保证同一活动只有一行。
     claimed = {(row["activity_id"], row["basis"]) for row in evidence
                if row.get("proof") == "record"}

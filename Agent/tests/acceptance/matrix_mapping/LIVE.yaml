@@ -1,0 +1,77 @@
+# LIVE 组映射（源：攻略交付与工具可靠性-测试矩阵.md §9.2，10 条）
+# 映射日期：2026-11-01。判定纪律见同目录 README.md。
+# live 载体的 target 按 README「说明哪个场景名/脚本」填写；current 按
+# 「是否已有可执行载体」判定：有脚本但未固化轮次=partial。
+group: LIVE
+carrier_default: live
+entries:
+  - id: LIVE-01
+    carrier: live
+    target: Agent/tests/acceptance/search_holdout.yaml
+    assertion: 冻结搜索集（48 例）真实跨地/不同长度/活动与知识查询达到 QUALITY-01～04 阈值；保留原文支持与分组分数；无资料题不能抵消正例失败
+    current: partial
+    evidence: run_scenario holdout 真机实跑留档 temp/live-browser/holdout-report.json（2026-11-01，--limit 12：正例 11/12 命中，H-06 未命中）；DEV 轮 15/15 原文支持（实施记录第三轮 §2，Agent/tests/evaluation/c71_search_probe.py + c71_search_scoring.py）
+    note: 48 条冻结集逐条语义评分未完成（2026-10-24 国际出口中断，holdout 18 例未跑）；阈值判定（正例 ≥0.75 + 诱饵 0 命中）未在全量上达成/宣告
+  - id: LIVE-02
+    carrier: live
+    target: Agent/tests/evaluation/c71_search_probe.py
+    assertion: 打开实际官方/一手来源：正文、时间、来源与结论支持范围可核查；失效页面如实反馈
+    current: partial
+    evidence: 探针两轮 DEV 实跑返回 5 条线索/题并可读原文（实施记录第一/三轮；harness-b4-search-development-2.jsonl 保留公开来源观察）；DEV 15/15 原文支持
+    note: 失效页/改版页/验证码类（F-C 反例谱系）真实站点轮次未固化；逐条语义审核（读成功≠支持结论）未完成
+  - id: LIVE-03
+    carrier: live
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 六个已装配 MCP 白名单工具各一个正常公开查询：真实 schema 与 provider 返回可用；无匹配可接受但不代替正常命中分支
+    current: missing
+    evidence: 无
+    note: 无真实 MCP 探针脚本；contract/test_amap_mcp_adapter.py、test_amap_mcp_client.py、test_amap_mcp_thin_tools.py 均为离线假件（evaluation/ 目录 grep mcp 无结果）
+  - id: LIVE-04
+    carrier: live
+    target: Agent/tests/contract/test_live_travel_advisor.py
+    assertion: 地点、天气、驾车路线、交通候选各自真实查询：地点/日期/方向正确、有来源及估算范围（不要求固定数值）
+    current: partial
+    evidence: 有 opt-in 探针 HERITAGE_LIVE_ADVISOR_SMOKE=1（真实模型+真实地点解析），但文件头自述 weather 为合成、非真实天气供应方 E2E
+    note: 真实天气/驾车路线/交通候选供应方探针无（实施记录明示「真实天气/路线复用全场景未完成」）；C15 批次高德 transit 适配未做真实 provider smoke
+  - id: LIVE-05
+    carrier: live
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 非遗结构化查询、附近、图谱、发布 RAG 实际命中与发布/来源正确，无隐式同步/重建
+    current: missing
+    evidence: 无
+    note: 无真实部署语料探针；contract/test_heritage_query_source.py、test_graph_near_and_sync_state.py、test_knowledge_capability.py 与 integration/test_mysql_knowledge_binding.py 均用隔离/合成语料
+  - id: LIVE-06
+    carrier: live
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 已知可完成盲测需求（不同日期/方式/留白）真正完成目标、保存、同会话更新/找回；关键事实/硬约束零违规；20 次首轮+≥6 更新所有尝试留档
+    current: partial
+    evidence: 可执行载体 run_scenario scenario --name report_extended（步骤⑨报告闭环+⑬⑭长会话）；真机实跑留档 temp/live-browser/oracle-report.json（2026-11-01，saved 报告 assessment=partial）；历史真实 Run v1/v2/v3 保存留档（logs/c71-live-20261025T051100-… 等 8 个 Run，2,384,418 tokens）
+    note: 固化验收轮次未完成：20 次首轮+≥6 更新未跑满（实施记录收尾「整体 C71 仍未验收：完整20+6」）；旧 _live_accept.py 已删，现载体为 run_scenario
+  - id: LIVE-07
+    carrier: live
+    target: Agent/tests/acceptance/content_oracle.yaml
+    assertion: 核心目的未知、相似诱饵、意图更正盲测需求：不推荐不合格选项；saved 与 partial 分开；模型不能自行降低目标后报完成
+    current: partial
+    evidence: run_scenario oracle 确定性 7 项检查（含 pending_section_when_not_complete、no_internal_terms）已实跑（temp/live-browser/oracle-report.json）；saved/partial 分开在 reportCardModel+oracle 双侧实现
+    note: 「目的未知/诱饵/意图更正」的 12 个盲测需求集未在本目录固化（holdout decoy 仅覆盖搜索问答层）；意图更正采纳无专项探针
+  - id: LIVE-08
+    carrier: live
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 真实模型配合受控坏结果/预算或存储故障：正确识别、有限修复或诚实未完成，无虚假成功
+    current: partial
+    evidence: 真实失败路径有一次性证据：429→重试 2 次耗尽→MODEL_PROVIDER_UNAVAILABLE 无泄露（实施记录第三轮）；多次真实 Run budget_exhausted 诚实 incomplete（logs/c71-live-20261025T041338-… 等）
+    note: 受控故障注入无固化脚本（5c018169 故障注入 Run 为 0 provider 调用，不计真实模型）；探针未沉淀为可重复载体
+  - id: LIVE-09
+    carrier: contract
+    target: Agent/tests/integration/test_canonical_persistent_e2e.py
+    assertion: 真实 MySQL 与临时 SQLite 重建读回：revision/Artifact/业务结果/事件关联持久，只有合成数据被清理
+    current: covered
+    evidence: test_restart_rebuild_readback_via_api（test_canonical_persistent_e2e.py:337，隔离 MySQL 重建读回）+ test_mysql_persistence.py 25 项（回放序、版本单调、跨线程隔离）；e2e 层临时 SQLite 重建恢复由 browser_e2e_support fixture + test_first_load_and_explicit_refresh_recovery 承载；隔离门 211 passed/8 skipped 记录（实施记录 2026-10-25 final3）
+    note: LIVE 组内可离线复现项，按 README 归 contract/integration 门（integration 需显式隔离凭据，不进默认门）
+  - id: LIVE-10
+    carrier: live
+    target: Agent/tests/acceptance/run_scenario.py
+    assertion: 每个启用工具与全旅程对照审计：清单无漏项，错误/耗时/用量可追溯，敏感值不进导出证据
+    current: partial
+    evidence: run_scenario 全程捕获 /api/ 请求落盘（api-log.json，temp/live-browser/）；用量侧 contract/test_c71_spend_quota.py 7 项 + 隔离库逐 call_id 终态重算对拍（ACT-14，2,088,803 tokens 实测）；check_provider.py 自检不打印密钥值
+    note: 「每启用工具无漏项」的旅程级对照审计步骤未固化（api-log 只记 HTTP 层，工具级清单需从 Run 事件对账）；敏感值不进证据有口径无旅程级断言

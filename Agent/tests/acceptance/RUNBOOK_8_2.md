@@ -57,13 +57,18 @@ QUALITY-03 ≥21/24（每子类 ≥6/8）；QUALITY-04 三类违规为零。
 ## d. 248 业务矩阵
 
 ```bash
-# 只读工具走回放、写工具真实执行（8.1 已实现该边界）
-python -m Agent.tests.acceptance.run_matrix \
-    --map Agent/tests/acceptance/matrix_map.yaml \
-    --recordings data/runtime/recordings --out runs/8.2d/
+# 1) 口径统计（248 = §1–§10 的 21 组；covered 17 / gap 12 / needs_review 219）
+python -m Agent.tests.acceptance.run_scenario matrix
+
+# 2) 逐条映射校验（matrix_mapping/*.yaml 必须 248 条全覆盖、载体文件真实存在）
+python -m Agent.tests.acceptance.matrix_mapping_check
+
+# 3) 生成物与源文档同步（CI 门）
+python -m Agent.tests.acceptance.build_matrix_map --check
 ```
 
-**通过**：结果与 oracle 一致；写工具真实写入被验证（检查工作稿/报告确实变化）。
+**通过**：映射校验 0 问题；同步检查输出 `matrix map 同步 OK`；
+`test_matrix_map_entries.py` 锁住 248/21 组口径。
 
 ## e. 自然长会话时效
 

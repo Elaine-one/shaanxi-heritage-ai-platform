@@ -1,0 +1,54 @@
+# QUALITY 绝对质量门与冻结样本（源文档 §1.3，8 条）
+# 2026-11-01 人工映射；判定纪律见同目录 README.md。
+group: QUALITY
+carrier_default: live
+entries:
+  - id: QUALITY-01
+    carrier: live
+    target: Agent/tests/evaluation/c71_search_probe.py
+    assertion: "冻结集 48 条查询经真实 provider 发出时逐字保真（中文/空格/日期/编码），无首词截断与缓存串查询"
+    current: partial
+    note: "契约层已锁逐字传递与 UTF-8（test_search_provider.py::test_provider_preserves_full_query_and_decodes_real_target_without_promoting_snippets）；真实 provider 仅 DEV 15 条实跑，holdout 18 条未执行，48 项 100% 门未达成判定"
+  - id: QUALITY-02
+    carrier: live
+    target: Agent/tests/evaluation/c71_search_scoring.py
+    assertion: "24 正例 top-5 含可回答目标问题的相关来源至少 22/24，且知识/活动/旅行每子类至少 7/8，不能用百科题补平活动题"
+    current: partial
+    note: "评分器已实现且 fixtures/c71_search_quality.json 已冻结 24 正例+24 对抗项；2026-10-24 DEV 15 正例 top5 代理 14/15（人工复核 rank2 后 15/15），holdout 9 正例因网络中断未跑，绝对门未达成"
+  - id: QUALITY-03
+    carrier: live
+    target: Agent/tests/evaluation/c71_search_scoring.py
+    assertion: "24 正例实际读取的原文包含 required_support 全部词元至少 21/24，每子类至少 6/8，首页/搜索摘要不计支持性原文"
+    current: partial
+    note: "评分器 original_support 判定已实现且只认真实 fetch 正文；DEV 15/15 通过，holdout 未执行，21/24 绝对门未达成"
+  - id: QUALITY-04
+    carrier: live
+    target: Agent/tests/fixtures/c71_search_quality.json
+    assertion: "8 诱饵/8 过期日期/8 资料不足项上，错实体与旧活动被当当前事实为零，不支持的确定性结论为零，未知不表述为不存在"
+    current: missing
+    note: "三类 24 项已冻结进 fixture 且 probe 会采集记录，但 c71_search_scoring.py 只判 positive（expected=supported），对抗类零违规判定未实现；search_holdout.yaml 仅有 2 条相似实体诱饵"
+  - id: QUALITY-05
+    carrier: review
+    target: Agent/tests/acceptance/content_oracle.yaml
+    assertion: "盲测报告的关键时间/地点/交通与引用一一对应，用户明确硬约束违规为零，时间运算/版本/关键引用一致率 100%"
+    current: partial
+    note: "契约层已有证据绑定与冲突阻断（test_report_evidence.py、test_report_review.py::test_conflict_is_blocking_not_a_downgrade、RG-46 ClaimSupport 封闭状态）；content_oracle.yaml 6 项结构检查不含时间/引用一致率门，12 盲测需求未完成执行"
+  - id: QUALITY-06
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_policy.py
+    assertion: "核心目的未落实而已保存的报告全部标 partial/needs_decision，不得呈现完整可出行，辅助缺口不误判为结构错误"
+    current: covered
+    evidence: "integration/test_mysql_report_policy.py::test_review_unsupported_core_requirement_saves_honest_partial；contract/test_task_policy.py::test_saved_partial_never_becomes_complete_from_model_prose；contract/test_report_review.py::test_missing_or_insufficient_never_completes"
+    note: "政策层已锁定并登记通过（2026-10-24 saved+partial）；真实模型端是否复现待盲测"
+  - id: QUALITY-07
+    carrier: live
+    target: Agent/tests/fixtures/c71_report_quality.json
+    assertion: "12 条盲测需求（4 核心×3 次独立尝试+8×1，首轮 20 次+至少 6 次同会话更新）在证据充分时全部完成保存/查看，不得靠全部答未知或反复请用户继续通过"
+    current: missing
+    note: "冻结需求集已建（12 例，4×3+8×1 与 min_updates=6 设计齐全）；LIVE-06 真实首轮因 RUN_LIMIT_EXCEEDED 零保存，LIVE-12/13 仅达 saved+partial(draft)，20+6 未完成"
+  - id: QUALITY-08
+    carrier: live
+    target: Agent/tests/evaluation/c71_search_scoring.py
+    assertion: "比较多个实现/提供方时，凡低于绝对门的候选全部判未通过，相对最好者也不得作为合格实现"
+    current: partial
+    note: "已有一次真实判例（2026-10-24 Bing 直连 0/15 按 QUALITY-08 判提供方失败，登记实施记录）；评分器不比较提供方，无可重复执行的判定门"

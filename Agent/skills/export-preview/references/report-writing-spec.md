@@ -16,9 +16,9 @@
 
 **天气与身份走"系统核验"，你不复述值**（2026-11-01 v3）：
 
-- 天气：用 `proof=record` + `basis=weather` + 本会话真实 `lookup_travel_weather` 的 `record_id`，**不要写 quote**。系统会按记录的 `windows` 核验该活动日期是否被覆盖，并把天气摘要与"已核实/待确认"状态直接渲染进资料依据；你只在 insight/tips 里写怎么安排（如"若遇雨改室内"）。
-- 非遗身份：用 `proof=record` + `basis=heritage_identity` + 本会话 `query_heritage` 的 `record_id`，**不要写 quote**。级别/批次/类别/地区由系统按记录的同一 `heritage_id` 字段渲染。
-- 叙述里不要另写与渲染值不同的说法（例如系统渲染"国家级"，就不要写"省级"）；没有记录覆盖的天气不要写成陈述句。
+- 天气：用 `proof=record` + `basis=weather` + 本会话真实 `lookup_travel_weather` 的 `record_id`，**不要写 quote**。系统会按记录的 `windows` 核验该活动日期是否被覆盖（核验结果只进内部审阅与数据库，不出现在用户正文）；你只在 insight/tips 里写怎么安排（如"若遇雨改室内"），未核实的不要写成陈述句。
+- 非遗身份：用 `proof=record` + `basis=heritage_identity` + 本会话 `query_heritage` 的 `record_id`，**不要写 quote**。系统按记录的同一 `heritage_id` 字段核验级别/批次/类别/地区（供内部追溯，不渲染到用户正文）。
+- 叙述里不要另写与记录核验值不同的说法（例如记录是"国家级"，就不要写"省级"）；没有记录覆盖的天气不要写成陈述句。
 - 知识性长文（introduction/features 等）与演出/开放/票价仍用 `proof=quote` 逐字原文。
 
 住宿、休息和自由探索是正常活动。天数包含真实去返交通，可以倒数第二天回到出发地、最后一天休息；没有固定体验不必硬塞景点。预算估算须有依据，不能仅凭预算档位声称总价满足要求。结构冲突先修工作稿，不能仅在报告文字里纠正。
@@ -27,8 +27,8 @@
 
 逐句扫一遍 notes，按证据通道自检：
 
-- **级别/批次/类别/地区**：不要自己写；确认活动的 `heritage_id` 有对应 `query_heritage` 记录，系统会渲染；
-- **天气**：不要自己写具体现象；确认该日期有 `lookup_travel_weather` 记录（`proof=record`），系统会按窗口核验并标注待确认；
+- **级别/批次/类别/地区**：不要自己写；确认活动的 `heritage_id` 有对应 `query_heritage` 记录，系统会按记录核验；
+- **天气**：不要自己写具体现象；确认该日期有 `lookup_travel_weather` 记录（`proof=record`），系统按窗口核验；预报期外请在 tips 写"出发前再确认"；
 - 含**数字**（项目数量、尺寸、车程、票价、场次）：数字必须逐字出现在 `proof=quote` 的引文里（车程/距离由路线记录渲染，不要自己写）；
 - 含**并列比较**：「四大年画之一」「与 X 齐名」——原文没有这句话就不写。
 

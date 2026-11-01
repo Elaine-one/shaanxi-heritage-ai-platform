@@ -1,0 +1,71 @@
+# EDIT 组（§7.2，R16；C/K/I）逐条映射
+# 2026-11-01 由矩阵映射-D 依据源文档《攻略交付与工具可靠性-测试矩阵》§7.2 编写。
+# 状态依据：逐文件 grep 用例名并核对断言体，未运行 pytest。
+# 集成层用例需隔离 MySQL（requires_mysql）。
+
+group: EDIT
+carrier_default: contract
+entries:
+  - id: EDIT-01
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 已保存报告后只改一个活动/日期：在 working revision 上 CAS 产生新工作版本（based_on 链），旧报告指针不变，不借审批终态重开稿。
+    current: covered
+    evidence: test_working_draft.py::test_report_pointer_never_changes_when_editing_and_old_working_is_not_discarded（latest_report_id 保留、candidate/committed 均为 None、旧 working 保持 WORKING、新版本 based_on==old）；test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision（CAS 产生新版本、他日内容与旧 revision 不可变）；contract/test_activity_plan.py::test_working_revisions_are_immutable_cas_without_approval。
+    note: —
+
+  - id: EDIT-02
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_contract_recovery.py
+    assertion: 连续几次局部修改后生成：全部累积修改进入新报告，不回退早期候选/版本。
+    current: partial
+    evidence: test_mysql_report_contract_recovery.py::test_typed_action_d1_d2_recovery_saves_v1_then_v2_and_retains_v2_on_failure（一次更正→v2 含修订正文、versions==[2,1]、v1 保留）；contract/test_working_draft.py::test_synthetic_replay_of_the_real_edit_failures_converges（连续 4 次编辑收敛、旧 revision 保留，但该用例不生成报告）。
+    note: 缺「≥3 次连续局部编辑后生成的报告包含全部累积修改、早期候选不复活」的直接用例。需隔离 MySQL。
+
+  - id: EDIT-03
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_operations.py
+    assertion: 同一 working revision 再次明确更新表达 → 独立报告版本（report_version 递增），不新增行程 revision，不需要无意义「先修改」。
+    current: covered
+    evidence: test_mysql_report_operations.py::test_same_source_can_have_two_report_versions_without_modifying_working_revision（两份报告版本、list_revisions==1、working_revision 与需求版本均不变）。
+    note: 需隔离 MySQL。
+
+  - id: EDIT-04
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 保存后用户更正条件但暂不更新报告：工作稿标有修改（交付资格变为不可生成且原因可辨）、旧报告仍可查看、普通编辑/消息不触发长报告。
+    current: partial
+    evidence: test_working_draft.py::test_requirements_change_blocks_report_until_draft_resubmitted（blockers[0].code==requirements_changed、版本一致恢复可生成）；test_working_draft.py::test_report_pointer_never_changes_when_editing_and_old_working_is_not_discarded（编辑期间 latest_report_id 不变=旧报告可看）；e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（普通非遗问答仅 1 次 POST /runs、草稿版本不变、无自动生成）。
+    note: 「编辑动作不建 ReportOperation」无直接断言；普通消息不触发长报告由 journey 间接支撑。
+
+  - id: EDIT-05
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 工作版本编辑失败/取消/版本冲突：无静默覆盖，已有报告可用；未提交则原工作版本保留且错误可定位。
+    current: covered
+    evidence: test_working_draft.py::test_failed_update_leaves_the_previous_revision_untouched；test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision（过期 revision → PLAN_REVISION_CONFLICT、working 指针仍指新版本）；test_working_draft.py::test_cancel_and_wrong_owner_leave_blank_draft_unmodified（取消/错 owner 零写入）；test_working_draft.py::test_report_pointer_never_changes_when_editing_and_old_working_is_not_discarded（已有报告 latest_report_id 保留）。
+    note: —
+
+  - id: EDIT-06
+    carrier: contract
+    target: Agent/tests/integration/test_candidate_transitions.py
+    assertion: 两次编辑、编辑与保存并发：状态/版本单一推进，无丢更新。
+    current: partial
+    evidence: test_candidate_transitions.py::TestFinalizeReportLinkage::test_r8_concurrent_artifact_request_and_finalize_converge（artifact request vs finalize 并发收敛、终态恰一行 ready）；test_candidate_transitions.py::TestAcceptAtomicity::test_concurrent_accept_exactly_one_wins / TestFinalizeAtomicity::test_concurrent_finalize_exactly_one_wins（Barrier 并发一胜一冲突）。
+    note: 并发用例全部位于旧 candidate/finalize 写链；目标 edit_working_draft 链的「两条并发编辑」无 Barrier 级用例（仅串行 CAS 冲突：test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision）。需隔离 MySQL。
+
+  - id: EDIT-07
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 手选主线：用户可信修改（含撤销/替换）生效；模型擅自替换/删除手选项目被拒绝；越权引用他项目/他 owner 资源拒绝且无半份版本。
+    current: covered
+    evidence: test_working_draft.py::test_user_selected_identity_protection_and_trusted_removal（remove/update 拒绝手选项、用户清除手选后可删）；test_working_draft.py::test_model_cannot_mark_proposal_as_user_fact_or_submit_unknown_heritage；test_working_draft.py::test_heritage_reference_from_another_project_is_rejected_with_specific_reason；test_working_draft.py::test_heritage_reference_from_another_owner_or_thread_is_rejected_without_partial_revision。
+    note: —
+
+  - id: EDIT-08
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_operations.py
+    assertion: 从旧历史版本上下文发起更新：base 按服务端定稿规则（expected_latest_report / expected_revision）显式判定，过期 base 稳定冲突，不把旧查看上下文覆盖到 latest。
+    current: partial
+    evidence: test_mysql_report_operations.py::test_stale_source_is_never_promoted_and_superseded_state_commits；test_mysql_report_operations.py::test_same_key_with_changed_input_conflicts_and_foreign_owner_cannot_read（错误 expected_latest_report → PLAN_REVISION_CONFLICT）；integration/test_mysql_report_listing.py::test_report_versions_history_marks_legacy_and_latest（历史版本可读、is_latest 标记明确）。
+    note: 「从旧历史版本查看后点更新」的页面侧 base 选择行为无浏览器断言（UI-17 范畴）；服务端 CAS 拒绝已覆盖。需隔离 MySQL。

@@ -368,8 +368,10 @@ class TestBaselineObjectDomain:
         document = _document(notes, {}, plan=plan, baseline=_diff(removed=("h1",)))
         evidence = document["evidence"][0]
         assert evidence["activity_title"] == "社火脸谱观摩"
+        assert evidence.get("change") == "removed" or evidence.get("detected_change") == "removed"
         html = render_activity_report(document, assessment="partial")
-        assert "社火脸谱观摩" in html and "已移除" in html
+        # 变更记录仍进文档/审阅；用户可见正文不再渲染内部证据区。
+        assert "资料依据" not in html and "已移除" not in html
 
     def test_removed_activity_without_baseline_is_rejected(self):
         plan = _plan(include_h1=False)

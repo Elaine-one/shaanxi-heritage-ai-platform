@@ -142,7 +142,7 @@ def _oracle(limit: int) -> int:
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT o.thread_id, o.assessment, a.content
+                """SELECT o.thread_id, o.assessment, a.content, a.metadata
                    FROM report_operations o
                    JOIN artifacts a ON a.artifact_id = o.result_artifact_id
                    WHERE o.status = 'saved' ORDER BY o.created_at DESC LIMIT %s""",
@@ -154,20 +154,33 @@ def _oracle(limit: int) -> int:
         encoding="utf-8")) or {}
     checks = rules.get("checks") or []
     reports = []
-    for thread_id, assessment, content in rows:
-        text = re.sub(r"(?is)<(script|style).*?</>", "", content)
+    for thread_id, assessment, content, metadata in rows:
+        text = re.sub(r"(?is)<(script|style).*?</>", "", content)
         text = re.sub(r"<[^>]+>", " ", text)
         text = re.sub(r"\s+", " ", text)
+        meta = json.loads(metadata) if metadata else {}
+        template_version = str(meta.get("template_version") or "")
+        version_number = int(re.sub(r"\D", "", template_version) or 0)
+        evidence_binding = meta.get("evidence_binding") or []
         results = []
         for check in checks:
             rule = check.get("rule")
+            min_version = check.get("min_template_version")
+            if min_version is not None and version_number < int(min_version):
+                # 旧模板报告按历史原样保留：该条不适用（不计失败）。
+                results.append({"id": check.get("id"), "name": check.get("name"),
+                                "rule": rule, "ok": True, "skipped": True})
+                continue
             if rule == "html_has_title_and_overview":
                 ok = bool(re.search(r"<h1", content)) and len(text) > 200
             elif rule == "days_have_items":
                 days = len(re.findall(r"第\s*\d+\s*天", text))
                 ok = days >= 1 and ("<h3" in content or "<li" in content)
-            elif rule == "evidence_section_non_empty":
-                ok = ("资料依据" in text) and ("依据：" in text)
+            elif rule == "db_evidence_binding_present":
+                ok = bool(evidence_binding)
+            elif rule == "no_internal_evidence_section":
+                ok = not any(term in text for term in
+                             ("资料依据", "结论类型：", "依据：资料库", "记录："))
             elif rule == "no_internal_terms":
                 ok = not any(term in text for term in
                              ("技能", "工作稿", "草稿", "工具调用", "模型"))
@@ -184,6 +197,7 @@ def _oracle(limit: int) -> int:
             results.append({"id": check.get("id"), "name": check.get("name"),
                             "rule": rule, "ok": ok})
         reports.append({"thread_id": thread_id, "assessment": assessment,
+                        "template_version": template_version,
                         "checks": results,
                         "passed": all(item["ok"] for item in results)})
     EVIDENCE.mkdir(parents=True, exist_ok=True)

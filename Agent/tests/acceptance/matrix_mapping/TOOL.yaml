@@ -1,0 +1,206 @@
+group: TOOL
+carrier_default: contract
+entries:
+  - id: TOOL-01
+    carrier: contract
+    target: Agent/tests/contract/test_web_research_tools.py
+    assertion: 中文查询与 count 逐字传递且校验先于网络；结果只标 leads，不得输出"已核实"
+    current: covered
+    evidence: Agent/tests/contract/test_web_research_tools.py::test_search_uses_fixed_provider_endpoint_and_returns_unverified_sources；test_search_rejects_bad_query_and_count_before_network
+    note: 验证码/改版/零命中/重复链接等页面样本归 SEARCH 组，此文件只锁工具主口径
+  - id: TOOL-02
+    carrier: contract
+    target: Agent/tests/contract/test_web_research_tools.py
+    assertion: 正文提取、编码、跳转重验、内网/凭据 URL 发请求前拒绝、指令隔离；超上限截断可见不假完整
+    current: partial
+    evidence: ""
+    note: 已覆盖内网阻断/GBK/跳转重验/指令隔离（test_fetch_rejects_unsafe_urls_before_network、test_fetch_decodes_gbk_page_declared_only_in_meta 等）与连接钉扎（contract/test_public_fetch_connection.py）；超响应体上限与压缩膨胀的截断可见性无用例，需补
+  - id: TOOL-03
+    carrier: contract
+    target: Agent/tests/contract/test_heritage_tools.py
+    assertion: id/名称/关系筛选、稳定身份、截断字段；空结果为成功而非错误；仅只读 allow-list
+    current: covered
+    evidence: Agent/tests/contract/test_heritage_tools.py::TestQueryHeritage::test_empty_result_is_success_not_error；test_relation_same_region_clears_seed_identity_filters；test_capability_absent_is_structured_error
+    note: SQL 形状、列漂移 fail-closed 与凭据不泄露由 contract/test_heritage_query_source.py 承接
+  - id: TOOL-04
+    carrier: contract
+    target: Agent/tests/contract/test_heritage_tools.py
+    assertion: 种子缺坐标拒绝算距离、种子不存在诚实空、限量/半径边界、结构化错误
+    current: covered
+    evidence: Agent/tests/contract/test_heritage_tools.py::TestQueryNearby::test_seed_without_coords_refuses_distance；test_seed_not_found_is_honest_empty；test_max_distance_filters；test_invalid_max_distance_rejected
+    note: 直线口径不冒充路网由 test_amap_mcp_adapter.py::TestDistanceSemantics（straight_line_can_never_be_confirmed）侧面保证
+  - id: TOOL-05
+    carrier: contract
+    target: Agent/tests/contract/test_knowledge_asset_tools.py
+    assertion: 只跑受允许的参数化查询、坏查询连接前拒绝（不接受任意 Cypher）、失败安全不破坏同步
+    current: covered
+    evidence: Agent/tests/contract/test_knowledge_asset_tools.py::test_graph_reader_rejects_unbounded_or_unknown_query_before_connecting；test_graph_tool_validates_heritage_ids_and_passes_related_query；test_graph_reader_failure_is_safe_and_sync_is_non_destructive
+    note: Neo4j 不可达/配置 all-or-none 由 test_graph_tool_configuration_is_all_or_none 承接
+  - id: TOOL-06
+    carrier: contract
+    target: Agent/tests/contract/test_knowledge_binding.py
+    assertion: 零命中继续、retriever 异常 fail-closed、未装配降级不静默、evidence 带来源
+    current: covered
+    evidence: Agent/tests/contract/test_knowledge_binding.py::TestRetrieveRunKnowledgeThreeStates::test_state3_zero_hits_continue；test_state2_retriever_exception_fail_closed；Agent/tests/contract/test_knowledge_capability.py::TestRagToolReadsRetrievalFromCanonicalDeps::test_tool_reports_degraded_when_retrieval_absent
+    note: 跨 owner/Thread 隔离归 EVID 组；api 层入口由 Agent/tests/api/test_knowledge_api.py 承接
+  - id: TOOL-07
+    carrier: contract
+    target: Agent/tests/unit/test_travel_read_tools.py
+    assertion: 城市/同名地点/多候选/无坐标/不存在；不能自行挑精确点；原查询与解析位置可追溯
+    current: missing
+    evidence: ""
+    note: 需新增独立工具契约测试；域层多候选/不可解析语义由 contract/test_travel_planning_contracts.py::TestLocationResolution 与 contract/test_travel_planner_engine.py::test_ambiguous_resolution_never_autoselects 覆盖但非工具契约；matrix_map 引用的 contract/test_location_disambiguation.py 已随退役模块删除（已核实不存在）
+  - id: TOOL-08
+    carrier: contract
+    target: Agent/tests/unit/test_travel_read_tools.py
+    assertion: 查询地点和日期范围、窗口非法不查询；目的地天气不得用出发地代替
+    current: covered
+    evidence: Agent/tests/unit/test_travel_read_tools.py::test_weather_without_draft_uses_provider_dates；test_invalid_window_does_not_query_weather；Agent/tests/contract/test_travel_planner_engine.py::test_weather_queried_at_destination_not_origin
+    note: provider 适配器形状与部分缺值由 contract/test_travel_provider_adapters.py::TestOpenMeteoWeatherAdapter 承接
+  - id: TOOL-09
+    carrier: contract
+    target: Agent/tests/unit/test_travel_read_tools.py
+    assertion: 两端解析、方向不对称、歧义起点不自行挑选也不查询、上游密钥不泄露
+    current: covered
+    evidence: Agent/tests/unit/test_travel_read_tools.py::test_route_resolves_both_endpoints；test_ambiguous_origin_does_not_choose_or_query_route；test_upstream_secret_not_exposed
+    note: 部分无时长降级为估算由 contract/test_amap_mcp_adapter.py::TestDistanceSemantics::test_missing_duration_degrades_to_estimated 承接
+  - id: TOOL-10
+    carrier: contract
+    target: Agent/tests/contract/test_travel_provider_adapters.py
+    assertion: 可达/无方案/多方案确定性、接口缺席不查询、上游失败/超时/取消分类正确
+    current: covered
+    evidence: Agent/tests/contract/test_travel_provider_adapters.py::TestAmapTransitAdapter::test_no_transits_yields_explicit_unreachable_option；test_shortest_plan_wins_per_mode_deterministically；test_cancelled_error_propagates；Agent/tests/contract/test_travel_planner_engine.py::test_transit_absent_no_query_no_pending_shape_unchanged
+    note: 两端歧义由地点解析层承接（contract/test_place_scope.py）；不编票价/余票由字段投影测试侧面保证，无显式反例
+  - id: TOOL-11
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_thin_tools.py
+    assertion: 真实远端 schema 透传、无结果占位、上游拒绝绑定 geocoding 能力且不二次包装
+    current: covered
+    evidence: Agent/tests/contract/test_amap_mcp_adapter.py::TestAmapGeocodingAdapter::test_missing_result_becomes_unavailable_placeholder；Agent/tests/contract/test_tool_boundary.py::test_map_errors_preserve_original_domain_error_and_bind_the_correct_capability（capability=geocoding）
+    note: 薄工具注册/截断/密钥隐藏由 test_amap_mcp_thin_tools.py::test_handler_uses_remote_name_and_grouped_capability、test_upstream_failure_keeps_fixed_contract_and_hides_secret 承接
+  - id: TOOL-12
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_adapter.py
+    assertion: 步行模式映射正确、参数方向防调换、空路线不调用、route 能力不变成 poi
+    current: covered
+    evidence: Agent/tests/contract/test_amap_mcp_adapter.py::TestTransportModeMapping::test_known_modes_map_to_type_and_kind（walking_transfer→walking）；TestDistanceRequestShape::test_arguments_are_swapped；test_capability_is_the_distance_capability
+    note: 薄工具层错误绑定用 maps_direction_walking 参数化（test_tool_boundary.py）
+  - id: TOOL-13
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_adapter.py
+    assertion: 骑行两端、不可达/部分结果、取消；与步行/驾车口径不混用
+    current: partial
+    evidence: ""
+    note: 骑行不在 KNOWN_TRANSPORT_MODES 距离映射中，薄工具层由通用 spec 用例覆盖（spec 以 maps_regeocode/walking 参数化）；骑行专属不可达/部分结果/取消无用例，需新增独立工具契约测试
+  - id: TOOL-14
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_adapter.py
+    assertion: 附近分类与半径参数校验、空 POI 可用无命中、缺 pois 列表 fail-closed（空结果与失败分开）
+    current: covered
+    evidence: Agent/tests/contract/test_amap_mcp_adapter.py::TestPoiRequestShape::test_around_search_validates_radius；Agent/tests/contract/test_amap_mcp_adapter.py::TestPoiSearchMapping::test_empty_pois_is_usable_with_no_hits；test_missing_pois_list_fails_closed
+    note: isError 与上游失败分类由 test_tool_boundary.py 的能力绑定参数覆盖
+  - id: TOOL-15
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_adapter.py
+    assertion: 关键词+城市参数正确、缺关键词拒绝、limit 边界、解析样本字段投影不越界
+    current: covered
+    evidence: Agent/tests/contract/test_amap_mcp_adapter.py::TestPoiRequestShape::test_keyword_search_arguments；test_keyword_search_without_city_omits_citylimit；test_search_validates_limit；TestPoiSearchMapping::test_real_search_sample_is_parsed
+    note: 注册顺序置换时 capability 固定绑定由 test_tool_boundary.py::test_map_errors_preserve_original_domain_error_and_bind_the_correct_capability（含 unknown-last-item）承接 ERR-01
+  - id: TOOL-16
+    carrier: contract
+    target: Agent/tests/contract/test_amap_mcp_adapter.py
+    assertion: 详情只透出实际提供的事实（坐标来源）、范围外字段不入契约、未知 ID 可用无命中
+    current: covered
+    evidence: Agent/tests/contract/test_amap_mcp_adapter.py::TestPoiDetailMapping::test_out_of_scope_fields_never_reach_the_contract；test_unknown_id_returns_usable_capability_with_no_hit；test_detail_is_where_coordinates_come_from
+    note: 不推出场次/预约由范围外字段剔除断言承接
+  - id: TOOL-17
+    carrier: contract
+    target: Agent/tests/contract/test_planning_agent_state.py
+    assertion: 不可用/跨身份收藏不得创建、私有条目过滤、bridge 失败显式化、空收藏正常
+    current: covered
+    evidence: Agent/tests/contract/test_planning_agent_state.py::test_unavailable_or_cross_actor_favorites_cannot_create；test_authenticated_snapshot_filters_private_entries_and_failure_is_explicit；Agent/tests/api/test_django_favorites_provider.py::test_mismatched_user_fail_closed；test_empty_favorites_is_normal
+    note: matrix_map 记 test_agent_tools.py 为证据，实际 get_favorites 用例在上述两文件（已核实）
+  - id: TOOL-18
+    carrier: contract
+    target: Agent/tests/contract/test_skills_wiring.py
+    assertion: 正文/登记资源按名返回、缺技能报目录自纠、资源读取限技能目录、loader 缺席无目录、只读
+    current: covered
+    evidence: Agent/tests/contract/test_skills_wiring.py::test_returns_the_body_by_name；test_unregistered_resource_is_rejected；test_resource_read_is_confined_to_the_skill_directory；test_missing_loader_means_no_catalogue；test_tool_is_read_only
+    note: 重启后正文更新无直接用例；路径穿越由资源目录限制断言承接
+  - id: TOOL-19
+    carrier: contract
+    target: Agent/tests/contract/test_tool_catalog_surface.py
+    assertion: 中文多词用途可命中延迟工具、按名返回 schema、无匹配空列表、目录缺失 fail-closed、查询不执行工具
+    current: covered
+    evidence: Agent/tests/contract/test_tool_catalog_surface.py::TestSearchToolsTool::test_multi_word_purpose_query_finds_deferred_tools；test_returns_matching_schema；test_no_match_returns_empty_list；test_absent_catalog_fails_closed
+    note: matrix_map 记 gap 系源表提示词未指名文件，实际已覆盖（已核实）
+  - id: TOOL-20
+    carrier: contract
+    target: Agent/tests/contract/test_working_activity_research.py
+    assertion: 记录按 owner 落库且跨 Run 可读、截断载荷留库不投影、省略注暴露完整可读 record_id
+    current: covered
+    evidence: Agent/tests/contract/test_working_activity_research.py::test_read_tool_result_persists_and_is_available_in_later_run_by_owner；test_truncated_provider_payload_is_persisted_but_not_shown_to_the_model；test_elided_history_note_exposes_complete_record_ids_the_reader_can_open
+    note: 分页/来源/日期筛选与跨 owner 拒绝由 test_step_context.py 与 MySQL 纵切承接（CTX/EDIT-09 行）
+  - id: TOOL-21
+    carrier: contract
+    target: Agent/tests/contract/test_agent_tools.py
+    assertion: 建/读/注入身份、同 Thread 幂等不覆盖已有草稿、字段缺失拒绝零写入
+    current: covered
+    evidence: Agent/tests/contract/test_agent_tools.py::TestStartPlanningTool::test_creates_empty_draft_for_thread；test_idempotent_per_thread；test_executor_injects_thread_and_actor；test_missing_identity_or_thread_rejected
+    note: 「不因普通咨询建稿」由 contract/test_canonical_composition.py::test_no_draft_yields_start_planning_guidance 侧面承接
+  - id: TOOL-22
+    carrier: contract
+    target: Agent/tests/contract/test_agent_tools.py
+    assertion: owner 边界拒绝、域规则拒绝非法值、畸形参数稳定报错、执行器注入 actor
+    current: covered
+    evidence: Agent/tests/contract/test_agent_tools.py::TestUpdateDraftTool::test_owner_boundary_rejects_foreign_actor；test_invalid_field_value_rejected_by_domain_rules；test_malformed_arguments_rejected；Agent/tests/contract/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision（CAS 过期版本）
+    note: 候选/保存后更新与无静默丢字段由 test_working_draft.py 组合级用例承接
+  - id: TOOL-23
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 空白稿跨 Run 只有一份工作快照、读取引用与权威版本一致
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_blank_draft_cross_run_read_has_one_working_snapshot
+    note: 无稿/候选/已保存后各态由 test_planning_agent_state.py::test_authoritative_working_view_keeps_favorite_identity_after_tool_history_expires 及工作稿组合用例承接
+  - id: TOOL-24
+    carrier: contract
+    target: Agent/tests/contract/test_working_draft.py
+    assertion: 手选保护与可信移除、失败不动前一版本、路线引用须匹配端点且只失效受影响交通
+    current: covered
+    evidence: Agent/tests/contract/test_working_draft.py::test_user_selected_identity_protection_and_trusted_removal；test_failed_update_leaves_the_previous_revision_untouched；test_route_reference_must_match_endpoints_and_invalidates_only_changed_transport；Agent/tests/contract/test_budget_report_working_draft.py::test_add_many_edits_multiple_days_in_one_revision_and_reports_missing_days
+    note: 批量活动/按 activity_id 增删由 test_update_by_activity_id_infers_day_and_changes_only_that_activity 等承接
+  - id: TOOL-25
+    carrier: contract
+    target: Agent/tests/contract/test_day_allocation.py
+    assertion: 主 Agent 活动提案/交通反馈/失败取消/CAS 进排程；生产不走 stop_ids/theme 契约及固定末日补排
+    current: partial
+    evidence: ""
+    note: 排程行为（取消检查、灵活日留白、返程缺失不隐藏、短缺保留前缀）由 test_day_allocation.py 7 项与 test_travel_planner_engine.py 覆盖，装配注册由 contract/test_canonical_composition.py::test_refresh_rule_only_when_the_tool_is_assembled 锁定；matrix_map 引用的 contract/test_working_itinerary.py 不存在（已核实）；"生产不走 stop_ids/theme"哨兵缺失——引擎分日桩仍以 stop_ids/theme 形状进 parse_day_plan
+  - id: TOOL-26
+    carrier: contract
+    target: Agent/tests/api/test_report_workflow.py
+    assertion: 操作先持久化、保存为唯一收尾动作且版本绑定、写点失败整体回滚、旧链 404 退役、委托同 Run 无私有研究
+    current: covered
+    evidence: Agent/tests/api/test_report_workflow.py::test_save_is_one_final_action_and_cannot_repeat；test_second_store_failure_rolls_back_every_plan_change；test_report_tool_delegates_delivery_to_same_run_without_private_research；test_manual_preview_and_one_save_chain_is_retired；Agent/tests/integration/test_report_workflow_mysql.py::test_mysql_parallel_save_has_exactly_one_success
+    note: saved 必须有 Artifact 且质量独立由 integration/test_mysql_report_policy.py 审阅门承接
+  - id: TOOL-27
+    carrier: contract
+    target: Agent/tests/contract/test_planning_interaction.py
+    assertion: ask_user 由 transport 拦截为交互不进工具调度、缺现场 fail-closed、声明字段按受控值落库、未知字段不写
+    current: covered
+    evidence: Agent/tests/contract/test_model_provider.py::test_ask_user_tool_call_becomes_interaction（不进工具调度）；Agent/tests/contract/test_agent_kernel.py::test_ask_user_without_interaction_site_fails；Agent/tests/contract/test_planning_interaction.py::TestPlanningAnswerSink::test_declared_enum_field_is_written_as_controlled_value；test_unknown_field_writes_nothing
+    note: 刷新/重复 resume 由 contract/test_checkpoint_resume.py::TestSqliteBackendDurability::test_resume_after_reopen_and_new_event_loop 与 test_langgraph_loop.py::TestResumeFailClosed 承接
+  - id: TOOL-28
+    carrier: contract
+    target: Agent/tests/contract/test_conversation_context.py
+    assertion: 当前 owner 精确分页不先全量拉取、更正优先保持原文、越权拒绝、无报告专属组装/第二裁剪策略
+    current: covered
+    evidence: Agent/tests/contract/test_conversation_context.py::test_reader_pages_original_messages_and_long_body_without_skipping；test_cross_owner_fails_before_summary_or_model；test_latest_correction_stays_raw_and_is_not_replaced_by_old_summary；test_isolated_review_is_not_reassembled_or_compacted
+    note: 旧工具 read_report_conversation 已从源码删除（全仓 grep 无引用，已核实），能力并入统一上下文读取，编号随能力保留
+  - id: TOOL-29
+    carrier: contract
+    target: Agent/tests/contract/test_heritage_tools.py
+    assertion: 有锚点/空日/首日/已返程日、餐饮/住宿/非法分类、推导地点明确标识、未驻留不冒充已入住
+    current: missing
+    evidence: ""
+    note: 需新增独立工具契约测试或登记退役承接结论；lookup_day_nearby_places 与 test_guide_builder.py 均已删除（全仓 grep 无引用，已核实），按日查询未在主循环形成同源契约测试

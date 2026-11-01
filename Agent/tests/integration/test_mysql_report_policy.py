@@ -1184,8 +1184,10 @@ def test_true_deletion_is_proven_by_the_baseline_object_domain(state):
     assert saved["saved"] is True
     artifact = state.persistence.artifact_store.get(saved["artifact_id"], state.actor)
     assert artifact.metadata["review"]["update"]["preservation"] == "enforced"
+    # 证据随 metadata 持久化（preservation/evidence_binding），正文不再渲染内部证据区。
+    assert artifact.metadata.get("evidence_binding") is not None
     content = state.persistence.artifact_store.get_content(saved["artifact_id"], state.actor)[1]
-    assert "下午机动" in content and "已移除" in content
+    assert "资料依据" not in content and "已移除" not in content
 
 
 def test_forged_deletion_of_a_present_activity_is_rejected(state):

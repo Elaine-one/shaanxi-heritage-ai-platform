@@ -522,6 +522,26 @@ async def test_public_transit_route_uses_the_provider_mode_name(composition):
 
 
 @pytest.mark.asyncio
+async def test_walking_route_binding_skips_mode_comparison(composition):
+    """步行/骑行/铁路/航班没有可绑定的路线测量：只核对起终点，不比较 mode。
+
+    lookup_travel_route 只产出 self_driving / public_transport（provider 契约），
+    活动侧允许 walking 等自然名。旧实现把 walking 原样去比 recorded mode，
+    这些分支恒 mismatch → 用户提交必然被拒。
+    """
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"}}})
+    accepted = await submit(composition, "add", day_index=1,
+        **transport(route_record_id=key, observation_ids=[key], mode="walking"))
+    assert accepted.ok, accepted.error_message
+    item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
+    assert item.mode == "walking" and item.route_record_id == key
+
+
+@pytest.mark.asyncio
 async def test_route_mode_mismatch_reports_expected_and_recorded_values(composition):
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,

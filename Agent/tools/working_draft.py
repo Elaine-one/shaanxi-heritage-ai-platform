@@ -195,14 +195,14 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
     if item.route_record_id:
         record = store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=item.route_record_id)
         query = record["query"] if record else {}
-        # lookup_travel_route only accepts these two provider modes; the
-        # unified activity uses driving/public_transit names.
-        mode = {"driving": "self_driving", "self_driving": "self_driving",
-                "public_transit": "public_transport", "public_transport": "public_transport",
-                "walking": "walking", "bicycling": "bicycling",
-                "rail": "rail", "flight": "flight"}[item.mode]
+        # lookup_travel_route 只接受 self_driving / public_transport 两种
+        # provider 模式（travel_read_tools 的契约）；活动侧用 driving /
+        # public_transit 等自然名。步行/骑行/铁路/航班**没有**可绑定的路线测量，
+        # 因此只核对起终点、不做模式比较——否则这些分支恒 mismatch。
+        expected_mode = {"driving": "self_driving",
+                         "public_transit": "public_transport"}.get(item.mode)
         expected = {"origin": item.origin.name, "destination": item.destination.name,
-                    "transport_mode": mode}
+                    "transport_mode": expected_mode or item.mode}
         recorded = {"tool_name": record["tool_name"] if record else None,
                     "origin": query.get("origin"),
                     "destination": query.get("destination"),
@@ -210,7 +210,8 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
         if (not record or record["tool_name"] != "lookup_travel_route"
                 or not same_route_place(recorded["origin"], expected["origin"])
                 or not same_route_place(recorded["destination"], expected["destination"])
-                or recorded["transport_mode"] != expected["transport_mode"]):
+                or (expected_mode is not None
+                    and recorded["transport_mode"] != expected_mode)):
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
                 "路线观察与当前交通起终点、方式不一致：" + str(recorded),

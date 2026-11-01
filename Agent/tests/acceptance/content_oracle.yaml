@@ -1,9 +1,15 @@
-# 8.0.3 内容质量 oracle（可执行最小集，草案待冻结）
+# 8.0.3 内容质量 oracle（硬门，确定性断言；不调用模型）
 #
 # 判定对象：已保存报告（report_operations.status=saved 的 artifact）。
-# 判定方式：确定性文本/结构断言（不调用模型），逐条 pass/fail。
+# 分工（2026-11-01 定）：本文件只放**脚本能确定判**的硬缺陷；"这份攻略好不好用"
+# 由 report_review.py 的模型评审打分，两者不互相替代。
+#
+# 证据可见性变更（2026-11-01）：用户可见报告不再渲染「资料依据」内部证据区
+# （模板 activity-report-3 起）。证据仍随 artifact metadata 的 evidence_binding
+# 持久化（C-03 查库），报告正文则要求**不再出现**内部证据区（C-07）。
+# C-07 只对 template_version >= 3 生效；旧报告按历史原样保留，跳过不判失败。
 version: 1
-status: draft
+status: frozen
 checks:
   - id: C-01
     name: 有标题与概览
@@ -12,8 +18,8 @@ checks:
     name: 至少一个行程日且每天有活动
     rule: days_have_items
   - id: C-03
-    name: 资料依据区非空（record/quote/baseline 至少一条）
-    rule: evidence_section_non_empty
+    name: 证据仍随 artifact 持久化（用户不可见，但可追溯）
+    rule: db_evidence_binding_present
   - id: C-04
     name: 用户可见文本不含内部术语（技能/工作稿/草稿/工具调用/模型）
     rule: no_internal_terms
@@ -23,3 +29,7 @@ checks:
   - id: C-06
     name: partial/needs_decision 报告必须出现待落实/需确认段
     rule: pending_section_when_not_complete
+  - id: C-07
+    name: 报告正文不出现内部证据区（资料依据/记录编号/结论类型）
+    rule: no_internal_evidence_section
+    min_template_version: 3

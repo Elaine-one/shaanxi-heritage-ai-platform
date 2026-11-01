@@ -19,19 +19,26 @@
 python -m Agent.tests.acceptance.build_matrix_map --check
 ```
 
-## 8.0.1 现状（本机实跑）
+## 8.0.1 现状（本机实跑，2026-11-01 口径修正）
 
 | 指标 | 数值 |
 |---|---|
-| 源文档可解析条目 | 203 |
-| 已有测试起点（covered） | 21 |
-| 测试文件缺失（gap） | 8 |
-| 源表无测试起点列（needs_review） | 174 |
+| 规格章节条目（§1–§10，21 组） | **248** |
+| 已有测试起点（covered） | 17 |
+| 测试文件缺失（gap） | 12 |
+| 源表无测试起点列（needs_review） | **219** |
 | 显式无对应场景（no_scenario） | 0 |
 
-**如实结论**：源矩阵 203 条中，仅 TOOL 行的"现有测试起点"列可自动对齐（21 条命中、8 条文件缺失）；
-其余 174 条（SEARCH/FETCH/EVID/ERR/CONS/REPORT/BUD/STAGE/OUT/OBS/SAVE/EDIT/API/CORE/ARCH/QUALITY）
-源表只给"操作/预期"两列，**必须人工映射**到现有测试后才能判定覆盖——脚本不猜、不凑数。
+**口径修正**：旧版生成器只认 17 个前缀，漏掉 UI(20)/FLOW(12)/LIVE(10)/REG(7) 共 49 条，
+又把 §11 之后历史执行记录里复用的 `STAGE-01..04` 当成规格条目（其中 4 条含测试文件，
+被误算成 covered），因此旧数为 203/21/8/174。现口径：
+
+- 只统计源文档**规格章节 §1–§10** 的 21 个分组，逐组相加恰为 248（与方案一致）；
+- 历史区（§11 之后）编号属执行记录，不计入；重复编号涨为硬错误（fail-closed）；
+- 复核基准写死在 `Agent/tests/contract/test_matrix_map_entries.py`，口径再跑偏会直接红。
+
+**映射层**：`matrix_mapping/*.yaml` 是逐条人工映射（248 条全覆盖才通过），
+校验命令 `python -m Agent.tests.acceptance.matrix_mapping_check`。
 
 ## 冻结流程
 

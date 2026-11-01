@@ -24,7 +24,8 @@
 8. **新建对话**：右侧历史出现第二个会话，正文为空；在新会话里再问一句出行意图，应同样弹卡。
 
 **预期现象**：报告结果可能是「部分安排待落实」（partial）——这是如实标注，不是失败；
-报告里「资料依据」应有天气/项目身份的结构化行。
+报告正文不应出现「资料依据」这类内部证据区，底部只有一句 AI 声明；
+证据仍在后台数据库里（可追溯），用户看不到。
 
 ## 二、命令行验收（我跑或你跑都一样）
 
@@ -36,19 +37,19 @@
 | 用户旅程（含切后台/长会话） | `python -m Agent.tests.acceptance.run_scenario scenario --name report_extended` | 14/14 |
 | 搜索 holdout | `python -m Agent.tests.acceptance.run_scenario holdout` | 2026-11-01 实测 正例 9/10、诱饵 2/2、额度中断 0 → 通过（H-06 见"已知限制"） |
 | 内容 oracle | `python -m Agent.tests.acceptance.run_scenario oracle --limit 20` | 2026-11-01 实测 6/6 PASS（含 partial/needs_decision） |
-| 248 矩阵统计 | `python -m Agent.tests.acceptance.run_scenario matrix` | covered 21 / gap 8 / needs_review 174（映射需人工） |
+| 248 矩阵统计 | `python -m Agent.tests.acceptance.run_scenario matrix` | **248 条 = covered 17 / gap 12 / needs_review 219**（§1–§10 的 21 组，历史区不计入） |
+| 矩阵逐条映射 | `python -m Agent.tests.acceptance.matrix_mapping_check` | 248 条全覆盖、载体文件存在、0 问题 |
 | 性能基线 | `python -m Agent.tests.acceptance.perf_baseline` | max 20,275 / total 130,526 / peak 15,174 |
 | 回放离线（可选） | 用 `AGENT_REPLAY_MODE=replay AGENT_REPLAY_PATH=Agent/tests/fixtures/replay/smoke.jsonl` 启动后跑 `scenario --name quick` | 3/3，且 provider 可指向死端口 |
 
-## 三、需要你拍板的事项（8.0 冻结评审）
+## 三、冻结评审结论（2026-11-01 已拍板）
 
-1. **248 矩阵**：`MATRIX_GAPS.md` 里 174 条 needs_review 是否接受"人工映射另估"；
-   脚本不猜、不凑数。
-2. **搜索 holdout**：`search_holdout.yaml` 现有 12 条（10 正例 + 2 诱饵）作为最小可执行集，
-   是否够冻结；方案原口径 ≥48 条，需要扩到 48 时我按同一格式继续加。
-3. **内容 oracle**：`content_oracle.yaml` 的 6 条确定性判定是否够作为冻结基线。
-4. **根目录调试脚本**：8 个 `_*.py`（`git ls-files "_*.py"`）请裁定"删除/保留"，
-   我按你的结论处理（删除不影响门禁，它们不在任何测试收集路径里）。
+1. **248 矩阵**：接受"人工映射另估"，按**中档**执行——能自动化的接进门禁，接不上的
+   归 holdout / 报告评审 / 真实浏览器旅程三类载体，确实测不了的如实标 `manual`。
+2. **搜索 holdout**：扩到 **48**（A 24 正例 + B 8 诱饵 + C 8 过期 + D 8 资料不足，
+   16 条保留集由子智能体出题、我不参与调试）。
+3. **内容 oracle**：脚本 6 条保留作硬门，另加**模型评审**（用户视角打分）。
+4. **根目录 8 个 `_*.py`**：已删除。
 
 ## 四、本次实测产物（可直接打开）
 

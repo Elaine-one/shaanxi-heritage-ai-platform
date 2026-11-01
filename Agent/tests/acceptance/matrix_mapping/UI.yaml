@@ -1,0 +1,145 @@
+# UI 组映射（源：攻略交付与工具可靠性-测试矩阵.md §8，20 条）
+# 映射日期：2026-11-01。判定纪律见同目录 README.md。
+group: UI
+carrier_default: e2e
+entries:
+  - id: UI-01
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 真实生产 frontend/pages/agent-workbench.html 挂载（workbenchReady=1），候选与报告卡从服务端 bootstrap 找回并可操作，无需手写补容器才能通过
+    current: covered
+    evidence: test_browser_planning_full_journey（goto WORKBENCH_URL=/pages/agent-workbench.html + workbenchReady 等待 + 报告卡按钮出现）；e2e 门 8 passed 实跑记录（实施记录第三轮/第四轮，logs/gate-browser-final.log）
+    note: 真机同口径为 Agent/tests/acceptance/live_browser_scripts.py 步骤①（run_scenario scenario --name full）
+  - id: UI-02
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 按钮生成与文字生成保存后出现同样卡片、右栏查看入口和版本号；生成走自动保存，无最终保存按钮
+    current: covered
+    evidence: test_browser_planning_full_journey 断言 headline「已保存·第 1 版」+「查看攻略/更新攻略」入口 + download=1 链接 + 无「最终保存攻略」按钮（test_browser_planning_e2e.py:477-489）
+    note: 按钮生成（typed action）已断言；「文字生成」同路径由 test_report_workflow_surface.py 锁定无 /report/save POST
+  - id: UI-03
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 只查看/重复查看不调用模型（无新增 POST /runs、无 /proposals）、草稿版本不变、有草稿仍可正常问答
+    current: covered
+    evidence: test_browser_planning_full_journey：查看后无 proposals 调用、fetch_draft version 不变、皮影问答正常回复（:420-434）；generate_calls==1（:483）
+    note: live 脚本步骤⑩⑪验证新会话同口径
+  - id: UI-04
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 首次生成成功后刷新/关闭重入，报告卡与服务端状态找回，无重复生成
+    current: covered
+    evidence: test_browser_planning_full_journey 生成后 reload 找回「生成攻略」入口（:490-494）；test_first_load_and_explicit_refresh_recovery（:740-768）首载与显式刷新分离
+    note: 真机步骤⑥（刷新后历史仍在且可继续）
+  - id: UI-05
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 更新中/成功/失败状态分别展示；saved 与目标达成状态（assessment/review 缺口）分开，不把缺口藏进正文；失败时旧报告仍可用
+    current: covered
+    evidence: test_browser_planning_full_journey 更新成功 v2、第三次更新失败后 headline「未完成保存」+ last_saved.report_version==2（:497-545）；frontend/tests/unit/report-session.test.cjs::「report card separates saved state from assessment」与「saved card cannot hide review gaps or unavailable review behind success」
+    note: reportCardModel/reviewTextFor（frontend/js/shared/report-session.js:175-222）
+  - id: UI-06
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 权威未完成状态可见（incomplete/saved=false 指回最新成功版本），不显示虚假已保存卡
+    current: covered
+    evidence: test_browser_planning_full_journey 失败态断言 latest2.status==incomplete 且 saved is False（:544-545）；live_browser_scripts.py run_journey 步骤⑨对「未完成保存/尚未生成」文案直接判失败（:426-444）
+    note: 表面契约 test_frontend_planning_surface.py::test_c71_manual_save_flow_is_retired_and_report_card_present 防回退
+  - id: UI-07
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 所有启用工具与未知工具共用语义进度（progressLabel 映射），无「调用工具/加载技能/知识图谱」等实现文案，无假百分比
+    current: covered
+    evidence: frontend/tests/unit/report-session.test.cjs:147「progress phrases use user semantics without internal names」；contract/test_frontend_planning_surface.py::test_c16_fixed_copy_vocabulary_present + test_c16_no_fake_progress_percent_in_stream_consumers；e2e 终态 reconcile 断言 notice 不含「失败」乱报（:1464-1524）
+    note: report-session.js progressLabel（:147-161）覆盖未知工具默认「正在准备回复…」
+  - id: UI-08
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 输入区聚焦可输入/发送/停止；查看、更新、下载层次清楚；报告卡在会话列不遮输入区；无最终保存按钮
+    current: covered
+    evidence: test_browser_planning_full_journey 卡片在会话列断言（composer-annex 排除 :413-415）+ 桌面/窄屏布局卡不压输入区（:548-556）；test_workbench_stream_loss 运行中输入可编辑、停止可用、title=停止生成（:1434-1438）；test_report_workflow_surface.py 无最终保存/预览按钮
+    note: —
+  - id: UI-09
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 运行期间键盘输入、中文输入法合成、粘贴、多行、maxlength=4000 长度计数均可正常编辑且不被 streaming 重画/自动聚焦覆盖
+    current: partial
+    evidence: 运行中可编辑已有断言（test_workbench_stream_loss :1436「回复期间输入必须仍可编辑」+ report-session canEdit 单测）
+    note: 缺中文输入法合成事件、粘贴、多行与长度计数边界载体（textarea maxlength=4000 在 frontend/pages/agent-workbench.html:171，无任何测试触达）
+  - id: UI-10
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 运行中 Enter/组合键/点击发送/快速双击均被统一守卫拦截：无第二 Run、输入不丢
+    current: partial
+    evidence: 统一守卫有单测（report-session.test.cjs:134「unified submit guard prevents double submit and second run」）；点击发送路径有 e2e（断流期间尝试发送：草稿保留、POST /runs 数不变 :1444-1446）
+    note: Enter 提交、组合键、快速双击三条触发路径无专项断言
+  - id: UI-11
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 回复完成/失败/取消后解除可发送状态但不自动提交，已写草稿原样保留
+    current: covered
+    evidence: test_workbench_stream_loss_keeps_run_guard_stop_and_draft（草稿「断流后的下一条草稿」保留 + 无第二 POST + 停止打原 Run cancel :1416-1456）；test_workbench_terminal_during_loss_reconciles_transcript（终态后 sendTitle=发送、输入可编辑、不自动提交 :1464-1483）
+    note: —
+  - id: UI-12
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 停止按钮与发送可用性依据服务端真实 Run 状态（running/waiting/unverified/终态），无提前并发
+    current: covered
+    evidence: report-session.test.cjs:37/71/92（unverified 保持守卫、复检不谎报 running、waiting 可切换）；e2e test_workbench_unknown_status_keeps_guard_then_refresh_reconciles（:1491-1524）+ test_workbench_terminal_during_loss_reconciles_transcript（:1464-1483）
+    note: —
+  - id: UI-13
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: WAITING_FOR_USER 选项卡/自由回答/批量卡正确 resume 同一 Run（恰 1 次 resume、不新建普通 Run），重复提交被拦；断网重试恢复同一 interaction
+    current: covered
+    evidence: test_browser_interaction_suspend_resume（resume_posts==1、卡消、不新建 Run :1035-1167）；test_compact_agent_question_free_text_retry_and_refresh（503 失败重试恢复同一 interaction，resumes==[503,200] :564-615）；test_browser_batch_questions_render_refresh_and_submit（缺答不提交 :1775、逐条回复不提交 :1812、恰 1 次 resume :1838）
+    note: —
+  - id: UI-14
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 先写下一条草稿后出现交互卡/报告回调：文本不被覆盖，回答走 resume 而非普通发送
+    current: covered
+    evidence: test_workbench_waiting_during_loss_restores_original_interaction（草稿「回答前先留一句草稿」保留 + resume 恰 1 次 + 不新建 Run :1532-1601）
+    note: 回答模式与草稿区分由 report-session waiting/canSend 单测（:57-68）补充
+  - id: UI-15
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 每 Thread 草稿隔离，切走再切回不丢；旧请求迟到不覆盖新页面状态
+    current: covered
+    evidence: frontend/tests/unit/report-session.test.cjs:7「per-thread draft is isolated and never overwritten by callbacks」+ :119「run lifecycle is per Thread; A unverified never unlocks B or resets A」；e2e test_workbench_switch_away_from_unverified_then_return_recovers（:1609-1648）
+    note: —
+  - id: UI-16
+    carrier: contract
+    target: Agent/tests/contract/frontend_sse_replay_behavior.test.js
+    assertion: SSE 重连不重复正文（replay 偏移跳过已持久化前缀）、重复帧去重、历史加载与流重叠不产生重复卡/清空输入
+    current: covered
+    evidence: frontend_sse_replay_behavior.test.js 2 项（resumed SSE skips persisted prefix by code point / replay offset from provenance）；frontend/tests/unit/sse-stream.test.cjs 6 项（native/named 错误分类、transient 重连、malformed 终帧 reconcile）；report-session.test.cjs:209 event tracker 去重
+    note: e2e 层 test_workbench_*_loss 系列验证终态回读校准
+  - id: UI-17
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 同 Plan 版本列表新旧有序（latest 清楚），历史版本可访问，从历史返回不覆盖最新上下文
+    current: covered
+    evidence: test_browser_planning_full_journey 更新后 versions==[2,1] 且下载入口指向 v2 artifact、刷新后 headline 从「第 1 版」→「第 2 版」（:490-537）
+    note: 失败更新不产生新版本同段断言（versions_after==[2,1]）
+  - id: UI-18
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 下载得到保存正文而非宿主页（折叠态归位、含样式与脚本引用）；下载失败/会话过期有可理解反馈
+    current: partial
+    evidence: 成功路径 covered：test_report_download_is_the_report_not_the_current_view（:906-1024，下载件折叠按钮/文案/逐日行程断言）+ journey 下载 href 指向 v2 artifact（:515-521）+ test_report_csp_allows_own_script_and_blocks_injected（:773-893）
+    note: 下载失败与会话过期分支无载体（前端 report-download.js 无对应断言）
+  - id: UI-19
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 窄屏/宽屏控件可见可达、输入区不被挤出；长标题/长攻略、键盘导航、打印样式合理
+    current: partial
+    evidence: 桌面/窄屏（1440/390）布局断言 covered（test_browser_planning_full_journey :548-556 卡不遮输入区 + 按钮可见）；长回答折叠有 e2e 与 CSS 断言（B07-C18 D-7）
+    note: 长标题/长攻略溢出、键盘导航（焦点序/禁用态）、打印样式无载体
+  - id: UI-20
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 两页面经共享控制器 report-session.js 处理错误/无稿/缺组件/部分失败：资源状态不依赖 DOM，恢复规则只写一份，页面只做布局适配
+    current: covered
+    evidence: frontend/pages/agent-workbench.html 与 profile.html 均挂载 ../js/shared/report-session.js；report-session.test.cjs 12 项行为单测；contract/test_frontend_planning_surface.py::test_c18_dual_entry_thread_continuity + test_c19_profile_entry_is_pure_conversation + test_c19_workbench_is_standalone_full_page；e2e compact 系列（:564/:1656）验证简略入口同规则
+    note: —

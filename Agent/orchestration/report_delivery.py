@@ -364,9 +364,21 @@ def _project_observation(row, quote, cited_by, proofs=()):
         return base
     if isinstance(payload, dict) and any(key in payload for key in
             ("distance_km", "duration_minutes", "information_status")):
+        # 路线记录的两端在 `endpoints` 下（lookup_travel_route 的输出契约）；
+        # 顶层只有距离/时长/状态。这里显式取 endpoints，并兼容早期把两端
+        # 写在顶层的记录——否则审阅投影的 route 证据永远缺起终点。
         route = {key: payload.get(key) for key in
-                 ("origin", "destination", "distance_km", "duration_minutes",
-                  "information_status") if key in payload}
+                 ("distance_km", "duration_minutes", "information_status")
+                 if key in payload}
+        endpoints = payload.get("endpoints")
+        if isinstance(endpoints, dict):
+            for key in ("origin", "destination"):
+                if key in endpoints:
+                    route[key] = endpoints[key]
+        else:
+            for key in ("origin", "destination"):
+                if key in payload:
+                    route[key] = payload[key]
         base.update(kind="route", route=route,
                     quote_matched=bool(quote and quote in compact_json(payload)))
         return base

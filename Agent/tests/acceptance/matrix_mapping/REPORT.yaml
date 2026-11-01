@@ -1,0 +1,77 @@
+# REPORT（§5.2 报告校验与渲染，10 条）映射 —— 矩阵映射-C，2026-11-01
+group: REPORT
+carrier_default: contract
+entries:
+  - id: REPORT-01
+    carrier: contract
+    target: Agent/tests/contract/test_activity_report_document.py
+    assertion: 非空但缺核心内容/未知日或项目/叙述夹带第二时钟/provider 路线时间与活动时刻重叠，均被确定性拒绝且诊断定位字段与活动、给 next_step，不宣告报告就绪。
+    current: covered
+    evidence: Agent/tests/contract/test_activity_report_document.py::test_unknown_activity_reference_is_rejected、test_expression_cannot_introduce_another_clock、test_clock_in_activity_expression_identifies_the_field_and_activity_to_repair、test_provider_route_time_conflict_is_rejected_even_without_planned_duration
+    note: 非法/截断 JSON 的审阅输入不通过由 contract/test_report_review.py::TestBoundedGateway::test_truncated_but_valid_json_is_unavailable_and_still_charged 覆盖。
+
+  - id: REPORT-02
+    carrier: contract
+    target: Agent/tests/contract/test_report_renderer.py
+    assertion: renderer 只接受 COMMITTED revision（非提交态拒绝、PDF 格式 fail-closed）；事实（时刻/路线）由 renderer 从结构直接读取，表达文本不得引入新时钟或改写数值，无自由文本日程副本覆盖。
+    current: covered
+    evidence: Agent/tests/contract/test_report_renderer.py::test_r1_rejects_non_committed_revision + Agent/tests/contract/test_activity_report_document.py::test_report_fact_times_are_not_rewritten_and_untrusted_prose_is_escaped、test_expression_cannot_introduce_another_clock
+
+  - id: REPORT-03
+    carrier: contract
+    target: Agent/tests/contract/test_report_claim_proof.py
+    assertion: 演出/开放类 claim 需原文含日期+名称+时刻、票价需价格、天气需记录；证据不足保留线索/needs_confirmation，不表述已预约或当天确定有演出，POI 页不代替场次证据。
+    current: covered
+    evidence: Agent/tests/contract/test_report_claim_proof.py::TestQuoteObjectBinding::test_opening_claim_requires_date_title_and_time_in_quote、test_price_claim_requires_a_price_in_the_quote + Agent/tests/contract/test_report_evidence.py::TestClaimAudit::test_performance_claim_requires_date_and_title_in_quote、test_empty_result_is_distinct_from_unmatched_quote
+    note: 渲染层将移除：报告「资料依据」章节（contract/test_report_evidence.py::TestFinalReportCitations::test_html_contains_citations_and_separates_suggestions 现断言其用户可见）即将删除，用户可见内容不再展示内部证据；涉及该章节可见性的判定需改为查数据库证据（claim/claim_audit 记录）。
+
+  - id: REPORT-04
+    carrier: contract
+    target: Agent/tests/contract/test_activity_report_document.py
+    assertion: 长核实渠道全文进入清单渲染不截断；超长叙述字段有界裁剪且不产生半句话语义。
+    current: covered
+    evidence: Agent/tests/contract/test_activity_report_document.py::test_checklist_deadline_is_executable_and_channel_is_not_truncated（渠道全文断言进入 HTML）+ Agent/tests/contract/test_itinerary_narrator.py::test_long_fields_clipped、test_suggestion_fields_clipped
+    note: 清单渠道属准备清单章节，不随「资料依据」章节移除；若展示位置后续调整，判定需同步改为查数据库证据。
+
+  - id: REPORT-05
+    carrier: contract
+    target: Agent/tests/contract/test_activity_report_document.py
+    assertion: F-F 清单期限：明天出发、十天后出发、跨月、跨年时 due_date=出发日-7 天可执行，紧急准备归入现在/出发前。
+    current: covered
+    evidence: Agent/tests/contract/test_activity_report_document.py::test_checklist_deadline_is_executable_and_channel_is_not_truncated（参数化 2026-10-25/2026-11-03/2027-01-02 → due 2026-10-24/2026-10-27/2026-12-26）
+
+  - id: REPORT-06
+    carrier: contract
+    target: Agent/tests/contract/test_report_renderer.py
+    assertion: 房间数/夜数/人数/估算公式的数学范围一致，估算不得表述为报价或已保证预算，缺价格显式标注。
+    current: missing
+    note: 渲染层仅有「以上为估算区间，不是报价」类文案与假设字段转义（test_report_renderer.py:811、test_suggestion_sections_render_in_order），无房间数/夜数/人数/缺价格的数学口径用例。
+
+  - id: REPORT-07
+    carrier: contract
+    target: Agent/tests/integration/test_candidate_transitions.py
+    assertion: 渲染失败/存储故障时 commit 与 artifact 全回滚零残留，不留已提交无正文的半状态，旧 revision 与 draft 原样可读回。
+    current: covered
+    evidence: Agent/tests/integration/test_candidate_transitions.py::test_r4_render_failure_rolls_back_commit_and_artifact + Agent/tests/api/test_report_workflow.py::test_second_store_failure_rolls_back_every_plan_change
+
+  - id: REPORT-08
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 下载 HTML 得到报告正文而非当前页面视图；报告无外链/站内相对资源（无 http(s) 引用、无 img/lightbox），离线打开不破图。
+    current: covered
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_report_download_is_the_report_not_the_current_view + Agent/tests/contract/test_report_renderer.py::test_report_carries_no_external_reference、test_report_renders_no_img_and_no_lightbox
+
+  - id: REPORT-09
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: XSS/注入文本全转义；报告脚本仅为固定常量且 CSP hash 绑定、禁止 storage/network；浏览器 CSP 放行自身脚本、阻断注入脚本，授权不放宽。
+    current: covered
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_report_csp_allows_own_script_and_blocks_injected + Agent/tests/contract/test_report_renderer.py::test_r2_full_field_injection_is_escaped、test_report_script_csp_source_is_hash_of_the_constant、test_report_script_touches_no_storage_or_network
+    note: 另有 e2e/test_browser_planning_e2e.py::test_browser_rendering_safety 与 contract/test_report_evidence.py::TestFinalReportCitations::test_html_escapes_untrusted_quote（引文转义；该断言所在「资料依据」章节渲染层将移除，转义判定需改为查数据库证据后在新位置保留）。
+
+  - id: REPORT-10
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: 空白/无数据段不硬凑（空段省略、空内容拒绝渲染）；超长内容可读；桌面/窄屏报告卡不覆盖输入区；保存、预览和下载版本相同。
+    current: partial
+    note: 空段省略与空白拒绝由 contract/test_report_renderer.py::test_r3_rendered_report_rejects_empty_content、test_render_blocked_candidate_omits_empty_sections、test_empty_narration_omits_all_narration_sections 覆盖；桌面/窄屏视口断言在 e2e journey（test_browser_planning_e2e.py:549-557）；「打印」场景无用例。

@@ -1,0 +1,60 @@
+# OUT（§6.3 业务结果与终态，8 条）映射 —— 矩阵映射-C，2026-11-01
+group: OUT
+carrier_default: contract
+entries:
+  - id: OUT-01
+    carrier: contract
+    target: Agent/tests/contract/test_report_settlement.py
+    assertion: 模型正常结束但没制作报告：任务以真实未完成收尾（先一次有界 nudge 再如实 summary），Run 可 completed 而报告业务结果为未完成；无报告指针不编造旧报告摘要，UI 不显示已保存。
+    current: covered
+    evidence: Agent/tests/contract/test_task_policy.py::test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary + Agent/tests/contract/test_report_settlement.py::test_summary_does_not_invent_an_old_report_without_a_pointer、test_no_report_operation_yields_no_report_summary
+
+  - id: OUT-02
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_policy.py
+    assertion: ready Artifact 已存、引用正确且目标覆盖通过：审阅 ok+全天覆盖则 saved 与 complete 同时成立；核心缺口仍在时只能 saved+partial/needs_decision，不得 complete。
+    current: covered
+    evidence: Agent/tests/integration/test_mysql_report_policy.py::test_review_ok_with_full_day_coverage_reaches_complete、test_review_unsupported_core_requirement_saves_honest_partial、test_review_unavailable_caps_complete_but_ok_allows_complete
+
+  - id: OUT-03
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_policy.py
+    assertion: 模型称成功但无 Artifact/引用不存在：生产 harness 压制虚假成功投影并按领域契约关闭 open 操作；非终态结算与未知 incomplete 结算被拒，给准确未完成反馈。
+    current: covered
+    evidence: Agent/tests/integration/test_mysql_report_policy.py::test_production_harness_suppresses_false_success_and_closes_open_operation + Agent/tests/contract/test_report_settlement.py::test_non_terminal_run_status_is_validation_not_checkpoint_failure、test_real_policy_rejects_an_unknown_incomplete_settlement
+
+  - id: OUT-04
+    carrier: contract
+    target: Agent/tests/integration/test_mysql_report_policy.py
+    assertion: 核心场次全未知与仅辅助信息未知的两份合法报告均可保存：前者明确核心目的未落实（saved+partial），后者不无故降低实际已达成目标；评估独立于免责声明，不伪造用户确认。
+    current: covered
+    evidence: Agent/tests/integration/test_mysql_report_policy.py::test_review_unsupported_core_requirement_saves_honest_partial + Agent/tests/contract/test_task_policy.py::test_saved_partial_never_becomes_complete_from_model_prose + Agent/tests/contract/test_report_review.py::TestAssessmentMapping::test_missing_or_insufficient_never_completes
+
+  - id: OUT-05
+    carrier: contract
+    target: Agent/tests/contract/test_task_policy.py
+    assertion: 空/部分内容即使 transport ok=true 也不推断报告可用：空报告 VALIDATION_ERROR 不建交付；saved partial 不因模型 prose 变 complete；预算收尾 incomplete 如实呈现。
+    current: covered
+    evidence: Agent/tests/contract/test_task_policy.py::test_saved_partial_never_becomes_complete_from_model_prose + Agent/tests/api/test_report_workflow.py::test_report_tool_delegates_delivery_to_same_run_without_private_research（empty 分支抛 VALIDATION_ERROR） + Agent/tests/contract/test_report_settlement.py::test_budget_incomplete_settlement_maps_to_budget_exhausted
+
+  - id: OUT-06
+    carrier: contract
+    target: Agent/tests/contract/test_report_settlement.py
+    assertion: 预算结束、查询失败、需用户决定、取消分别发生时分类和下一步清楚：终态映射严格（unknown 不冒充 provider_failed），孤儿与正常终止同契约，结算持久化后刷新可见。
+    current: covered
+    evidence: Agent/tests/contract/test_report_settlement.py::test_terminal_mapping_remains_strict、test_budget_incomplete_settlement_maps_to_budget_exhausted + Agent/tests/integration/test_mysql_report_policy.py::test_budget_exhausted_settles_incomplete_with_budget_reason、test_unknown_execution_is_not_mislabeled_as_provider_failure、test_live_and_orphan_report_termination_use_same_domain_contract
+    note: 需用户决定（needs_decision）评估口径见 contract/test_report_review.py::TestAssessmentMapping。
+
+  - id: OUT-07
+    carrier: contract
+    target: Agent/tests/api/test_stream_disconnect_authority.py
+    assertion: 已保存后网络断开或取消到达：以提交事实为准，GET /runs 权威收敛 completed，恢复后不二次发布/不重复审阅，成果可读不显示丢失。
+    current: covered
+    evidence: Agent/tests/api/test_stream_disconnect_authority.py（真实 uvicorn chunked SSE 首帧后断开，权威 completed）+ Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review
+
+  - id: OUT-08
+    carrier: e2e
+    target: Agent/tests/e2e/test_browser_planning_e2e.py
+    assertion: Transcript、状态查询、事件回放、报告卡同看结果：done 帧跟随正文/Run 提交，断流后按权威核对恢复，无重复成功卡或正文消失。
+    current: covered
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_terminal_during_loss_reconciles_transcript、test_workbench_unknown_status_keeps_guard_then_refresh_reconciles + Agent/tests/contract/test_completion_projection.py::test_generation_done_follows_transcript_and_run_commit、test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload
