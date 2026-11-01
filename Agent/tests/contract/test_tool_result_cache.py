@@ -73,13 +73,14 @@ async def test_same_query_different_wording_reuses_result():
 
 @pytest.mark.asyncio
 async def test_cache_is_scoped_to_run():
+    """时效工具（天气/路线/网页）跨 Run 必须重新查，不能拿过期结果。"""
     inner = _Inner()
     executor = CachingToolExecutor(inner)
     await executor.execute_one(
-        _Call("query_heritage", {"name": "秦腔"}, "a1"),
+        _Call("lookup_travel_weather", {"place": "延安"}, "a1"),
         run_id="run-1", thread_id="thread-1")
     await executor.execute_one(
-        _Call("query_heritage", {"name": "秦腔"}, "a2"),
+        _Call("lookup_travel_weather", {"place": "延安"}, "a2"),
         run_id="run-2", thread_id="thread-1")
     # 第二个 Run 必须真实执行：否则会拿到上一个 Run 的 record_id / 过期天气
     assert inner.calls == ["a1", "a2"]
@@ -157,3 +158,25 @@ async def test_parallel_batch_dedupes_same_query():
     assert [item.tool_call_id for item in results] == ["p1", "p2", "p3"]
     assert sorted(inner.calls) == ["p1", "p3"]   # p2 与 p1 同指纹 → 不重复执行
     assert executor.cache_hits == 1
+
+
+@pytest.mark.asyncio
+async def test_static_tools_are_thread_scoped():
+    """技能/非遗库跨 Run 复用（同 Thread），时效工具仍按 Run 隔离。
+
+    真机 2026-11-02：5 天行程 7 个 Run 里 load_skill 读了 8 次、同一批项目
+    query_heritage 查了 5 次——这些内容不随时间变化，没必要每个 Run 重买。
+    """
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(_Call("load_skill", {"name": "travel-planning"}, "s1"),
+                               run_id="run-1", thread_id="thread-1")
+    await executor.execute_one(_Call("load_skill", {"name": "travel-planning"}, "s2"),
+                               run_id="run-2", thread_id="thread-1")
+    assert inner.calls == ["s1"]              # 第二个 Run 直接复用
+    # 时效工具不跨 Run 复用
+    await executor.execute_one(_Call("lookup_travel_weather", {"place": "延安"}, "w1"),
+                               run_id="run-1", thread_id="thread-1")
+    await executor.execute_one(_Call("lookup_travel_weather", {"place": "延安"}, "w2"),
+                               run_id="run-2", thread_id="thread-1")
+    assert inner.calls == ["s1", "w1", "w2"]

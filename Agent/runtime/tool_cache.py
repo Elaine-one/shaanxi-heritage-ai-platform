@@ -39,11 +39,23 @@ __all__ = ["CachingToolExecutor", "CACHEABLE_TOOLS"]
 CACHEABLE_TOOLS = frozenset({
     "query_heritage", "query_nearby", "query_heritage_graph",
     "search_heritage_knowledge", "search_tools", "load_skill",
+    "get_favorites",
     "lookup_travel_location", "lookup_travel_weather",
     "lookup_travel_route", "lookup_travel_transit",
     "amap_maps_text_search", "amap_maps_around_search",
     "amap_maps_search_detail",
     "internet_search", "fetch_webpage",
+})
+
+#: 跨 Run 也安全的**静态只读**工具：技能正文、工具目录、非遗库、用户收藏。
+#:
+#: 真机 2026-11-02（S02，5 天行程 7 个 Run、107 次工具、235 万 token）：
+#: 多轮对话里每一轮修订都重新 ``load_skill``（8 次）、重查同一批项目
+#: （query_heritage 5 次）——这些内容不随时间变化，按 Thread 作用域复用即可，
+#: 没必要每个 Run 重买一遍。时效类（天气/路线/地图/网页）仍按 Run 隔离。
+THREAD_SCOPED_TOOLS = frozenset({
+    "load_skill", "search_tools", "query_heritage",
+    "query_heritage_graph", "search_heritage_knowledge", "get_favorites",
 })
 
 #: 缓存上限（防御无界增长；规划 Run 的工具调用上限远小于此）。
@@ -60,19 +72,21 @@ class CachingToolExecutor:
         self.cache_hits = 0
 
     @staticmethod
-    def _scope(kwargs: dict[str, Any]) -> str:
-        """缓存作用域：Run（首选）或 Thread；都没有则不缓存。"""
+    def _scope(tool_name: str, kwargs: dict[str, Any]) -> str:
+        """缓存作用域：静态只读工具用 Thread，时效工具用 Run。"""
         run_id = str(kwargs.get("run_id") or "")
+        thread_id = str(kwargs.get("thread_id") or "")
+        if tool_name in THREAD_SCOPED_TOOLS and thread_id:
+            return f"thread:{thread_id}"
         if run_id:
             return f"run:{run_id}"
-        thread_id = str(kwargs.get("thread_id") or "")
         return f"thread:{thread_id}" if thread_id else ""
 
     def _key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
         name = str(getattr(call, "name", "") or "")
         if name not in CACHEABLE_TOOLS:
             return None
-        scope = self._scope(kwargs)
+        scope = self._scope(name, kwargs)
         if not scope:
             return None
         arguments = getattr(call, "arguments", None) or {}
