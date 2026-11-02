@@ -1194,11 +1194,14 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                              claim_index=first["claim_index"],
                              activity_index=first.get("activity_title"),
                              detected_change=first.get("detected_change"),
-                             verified=list(first.get("verified") or ())[:8],
+                             # project_unbound/wrong_project 的自修需要"可用清单"：
+                             # 把同记录里的其他项目 id 透传给模型，一次改对
+                             # （真机 S02：project_unbound 重试 5 次全引错项目）。
                              available_heritage_ids=first.get("available_heritage_ids"),
+                             matched_heritage_id=first.get("matched_heritage_id"),
+                             verified=list(first.get("verified") or ())[:8],
                              available_fields=first.get("available_fields"),
                              # 原文命中了同一次查询里的另一个项目：说清它属于谁。
-                             matched_heritage_id=first.get("matched_heritage_id"),
                              matched_item_name=first.get("item_name"),
                              previous_quote=_previous_quote(baseline_notes,
                                                             first.get("activity_id")))
