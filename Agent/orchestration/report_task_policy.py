@@ -1,7 +1,10 @@
 """Report business policy; the generic runtime never inspects report tool names."""
 import json
+import logging
 
 from Agent.runtime.task_policy import TaskContract
+
+_LOG = logging.getLogger(__name__)
 from Agent.domain.plan_artifacts.report_operation import (
     review_repair_feedback, settlement_operation_outcome)
 
@@ -61,9 +64,12 @@ class ReportTaskPolicy:
         if research_store is None:
             return ""
         try:
+            # store 上限 20（research_store.py 校验 1..20）；超限会 ValueError
+            # 被下面的 except 吞掉 → digest 恒空（对抗审核 2026-11-03 P1-12）。
             rows = research_store.list_for_thread(
-                thread_id=thread_id, actor_user_id=actor_user_id, limit=60)
-        except Exception:  # noqa: BLE001 — 摘要失败不阻断任务
+                thread_id=thread_id, actor_user_id=actor_user_id, limit=20)
+        except Exception as error:  # noqa: BLE001 — 摘要失败不阻断任务
+            _LOG.warning("research digest skipped: %s", type(error).__name__)
             return ""
         if not rows:
             return ""

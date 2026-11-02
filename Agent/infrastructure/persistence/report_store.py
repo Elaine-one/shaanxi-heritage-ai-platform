@@ -539,6 +539,28 @@ class MySqlReportStore:
                            (status, reason_code, utc_now().isoformat(), operation_id))
         return self.get(operation_id, actor)
 
+    def record_draft_issue(self, operation_id, *, actor, run_id, execution_token):
+        """工作稿缺陷类 prepare 失败计数（P0-1 修复：跨工具轮持久化）。
+
+        旧实现把计数写进 execution_context 拷贝——每工具轮两层 dict 拷贝后
+        随调用结束丢弃，"2 次终止"在生产路径不可达（对抗审核 2026-11-03
+        P0-1，可执行复现 guard_fired=False）。计数入操作台账 review_state。
+        """
+        scope = self.get(operation_id, actor)
+        with self._pool.transaction() as cursor:
+            self._lock_active_thread(cursor, scope["thread_id"], actor)
+            self._run(cursor, run_id, execution_token, scope["thread_id"], actor)
+            operation = self._operation(cursor, operation_id, actor, lock=True)
+            if operation["status"] != "open" or operation["run_id"] != run_id or operation["execution_token"] != execution_token:
+                raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "报告执行尝试已失效")
+            state = operation["review_state"] or {}
+            issues = int(state.get("draft_issue_failures", 0)) + 1
+            cursor.execute(
+                "UPDATE report_operations SET review_state=%s,updated_at=%s WHERE operation_id=%s",
+                (_dump({**state, "draft_issue_failures": issues}),
+                 utc_now().isoformat(), operation_id))
+            return issues
+
     def record_review_conflict(self, operation_id, *, actor, run_id, execution_token, conflicts,
                                expression_sha256=None, review_id=None, baseline_artifact_id=None):
         """持久累计一次审阅冲突；上限内返回新计数，超限拒绝再计。

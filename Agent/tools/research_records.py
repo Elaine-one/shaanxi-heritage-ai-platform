@@ -23,7 +23,9 @@ def research_descriptor():
             "target_date": {"type": "string", "format": "date"},
             "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
             "text_offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
-            "view": {"type": "string", "enum": ["summary", "text"]},
+            "fields": {"type": "string", "maxLength": 200,
+            "description": "view=fields 时要取的字段名（逗号分隔，如 introduction,features）；先用 view=summary 看记录字段"},
+            "view": {"type": "string", "enum": ["summary", "text", "fields"]},
         }, "additionalProperties": False},
         timeout_seconds=10, idempotent=True, finalization=True, recovery_safe=True,
     )
@@ -58,8 +60,10 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             actor_user_id=actor_user_id, limit=min(20, limit + 1), tool_name=tool_name, **filters)
         records = []
         for row in rows[:limit]:
+            # P1-8：fields 输出曾被默认 2000 总截断（per_field 3000 永远达不到）
             projected = project_record(row, text_offset=text_offset, view=view,
-                                       fields=fields)
+                                       fields=fields,
+                                       character_limit=12000 if view == "fields" else 2000)
             if len(encoded({"records": [*records, projected], "applied_filters": filters})) > 11600:
                 break
             records.append(projected)

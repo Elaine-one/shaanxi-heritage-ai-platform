@@ -34,10 +34,16 @@ def _service(compose_error: HarnessRuntimeError | None):
     calls = []
 
     class _Ops:
-        pass
+        _issues = 0
+
+        @staticmethod
+        def record_draft_issue(operation_id, *, actor, run_id, execution_token):
+            _Service._issues += 1
+            return _Service._issues
 
     class _Service:
         place_resolver = None
+        _issues = 0
 
         def compose(self, **kwargs):
             calls.append(kwargs.get("notes"))
@@ -162,7 +168,15 @@ async def test_report_content_conflict_path_also_counts():
 
     class _Service2:
         place_resolver = None
-        operations = None
+        _issues = 0
+
+        class _Ops:
+            @staticmethod
+            def record_draft_issue(operation_id, *, actor, run_id, execution_token):
+                _Service2._issues += 1
+                return _Service2._issues
+
+        operations = _Ops()
 
         def compose(self, **kwargs):
             raise ReportContentConflict(

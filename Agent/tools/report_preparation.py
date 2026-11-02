@@ -138,14 +138,24 @@ def _is_draft_issue(message: str) -> bool:
     return any(marker in message for marker in _DRAFT_ISSUE_MARKERS)
 
 
-def _guard_draft_issue(error: HarnessRuntimeError, execution_context: dict) -> None:
-    """工作稿缺陷类失败在同一 Run 内出现 2 次即终止（避免无意义重试）。"""
+def _guard_draft_issue(error: HarnessRuntimeError, *, service, operation_id,
+                       actor, run_id, execution_token) -> None:
+    """工作稿缺陷类失败在同一 Run 内出现 2 次即终止（P0-1：计数持久化到台账）。
+
+    旧实现把计数写进 execution_context——生产内核每工具轮两次 dict 拷贝，
+    计数随调用结束丢弃（对抗审核 2026-11-03 P0-1 可执行复现 guard_fired=False）。
+    现走 operations.record_draft_issue 入操作台账 review_state，跨工具轮存活。
+    记账失败时透传原错误（不因 DB 抖动终止报告）。
+    """
     message = str(error)
     if not _is_draft_issue(message):
         return
-    context = execution_context if isinstance(execution_context, dict) else {}
-    count = int(context.get("_prepare_draft_issue_failures", 0)) + 1
-    context["_prepare_draft_issue_failures"] = count
+    operations = getattr(service, "operations", None)
+    record = getattr(operations, "record_draft_issue", None)
+    if not callable(record):
+        return
+    count = int(record(operation_id, actor=actor, run_id=run_id,
+                       execution_token=execution_token))
     if count < 2:
         return
     raise HarnessRuntimeError.from_error(
@@ -176,16 +186,22 @@ def build_report_tool(resolver):
                 run_id=run_id, execution_token=token, notes=unfreeze_json(notes), is_cancelled=is_cancelled)
         except ValidationError as exc:
             rejection = _schema_rejection(exc, "报告解释结构或引用不合法")
-            _guard_draft_issue(rejection, execution_context)
+            _guard_draft_issue(rejection, service=service, operation_id=operation_id,
+                               actor=actor_user_id, run_id=run_id,
+                               execution_token=token)
             raise rejection from None
         except ReportContentConflict as exc:
             # 内容冲突本体（ValueError 子类）：真机 2026-11-02 第 3 次验证
             # 4 次 plan_fact_missing(absent) 全部经此路径冒出——之前的
             # except HarnessRuntimeError 根本接不到它，guard 是死代码。
-            _guard_draft_issue(exc, execution_context)
+            _guard_draft_issue(exc, service=service, operation_id=operation_id,
+                               actor=actor_user_id, run_id=run_id,
+                               execution_token=token)
             raise _error(ErrorCode.VALIDATION_ERROR, str(exc)) from None
         except HarnessRuntimeError as exc:
-            _guard_draft_issue(exc, execution_context)
+            _guard_draft_issue(exc, service=service, operation_id=operation_id,
+                               actor=actor_user_id, run_id=run_id,
+                               execution_token=token)
             raise
         # C71 §7：发布前一次有界独立审阅。网关由运行时注入（同一 Model、
         # 同一账本）；缺失时服务按"审阅不可用"封顶 assessment，不得 complete。
