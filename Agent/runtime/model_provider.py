@@ -1057,6 +1057,8 @@ class OpenAICompatibleTransport:
         }
         endpoint = urlsplit(self._base_url)
         if endpoint.hostname == "opencode.ai" and endpoint.path == "/zen/go/v1":
+            # payload 是 OpenAICompatibleProvider 包好的 _ModelHttpPayload（按
+            # thread_id 派生 64 位哈希）；缺 session 必须 fail-closed、不发网络请求。
             session = getattr(payload, "session_id", None)
             if not isinstance(session, str) or not session:
                 raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
