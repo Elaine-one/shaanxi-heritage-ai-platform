@@ -11,6 +11,18 @@ def _retained(operation):
     return "工作稿已保留；本次尚未生成可下载的报告。"
 
 
+#: 报告阶段允许暴露的工具（根治"报告里改稿/查地图"）。
+#: 真机 2026-11-02：报告 Run 与规划轮同一套工具 → 模型改工作稿使操作
+#: superseded(source_changed)、逐页回读研究记录，单会话烧掉上百万 token。
+#: 报告只渲染工作稿：读工作稿/研究、写报告；不含任何编辑、规划、检索工具。
+REPORT_STAGE_TOOLS = (
+    "begin_report_task", "prepare_travel_report",
+    "read_working_draft", "read_thread_research", "read_spill",
+    "load_skill", "search_tools", "fetch_webpage",
+    "read_execution_history", "ask_user",
+)
+
+
 class ReportTaskPolicy:
     def __init__(self, service):
         self.service = service
@@ -131,7 +143,11 @@ class ReportTaskPolicy:
         model_repair = ({key: repair[key] for key in (
             "source", "conflicts_seen", "remaining_repairs", "exhausted",
             "diagnostics_apply_to_current_revision", "issues")} if repair else None)
-        return TaskContract(key="report", token_budget=400000, model_steps=35, tool_rounds=30,
+        return TaskContract(key="report",
+            # 真机实测（逐页回读版）报告轮 36-46 万；旧值 400000 必然触顶。
+            # 工具面收窄后实测 14.5 万，这里留足余量覆盖长行程与审阅重试。
+            token_budget=600000, model_steps=35, tool_rounds=30,
+            allowed_tools=REPORT_STAGE_TOOLS,
             wall_seconds=900,
             # C71 §7 要求审阅接入后重定收尾预留（不得沿用未经核对的 24,000）。
             # 本值按实现期上限推导：主收尾步（有界上下文 + 8,192 输出）+

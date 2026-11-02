@@ -165,6 +165,20 @@ async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
     rt.pending_model_usage.charge(max(0, tokens - existing_tokens), max(0, 1 - existing_steps))
 
 
+def _stage_allowed_tools(rt, task):
+    """任务阶段工具面：任务白名单与运行期可用集取交集。
+
+    ``allowed_tools=None`` 表示"不限制"，``()`` 表示"一个都不许"——两者语义
+    不同，不能把 None 归一成空元组（审核前车：会让测试与无目录装配全禁工具）。
+    """
+    allowed = getattr(rt, "allowed_tools", None)
+    stage = tuple(getattr(task, "allowed_tools", ()) or ()) if task is not None else ()
+    if not stage or allowed is None:
+        return allowed
+    narrowed = tuple(name for name in allowed if name in stage)
+    return narrowed or allowed
+
+
 def _lookup_task(ctx: KernelContext):
     rt = ctx.rt
     if rt.task_policy is None:
@@ -623,7 +637,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             context_checkpoint=checkpoint, auxiliary_usage=rt.auxiliary,
             usage_receipts=rt.usage_receipts,
             remaining_model_steps=step_limit - steps, is_cancelled=rt.is_cancelled,
-            context_event_sink=event, allowed_tools=rt.allowed_tools,
+            context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
             budget=ModelBudget(remaining, task.output_tokens if task else 8192,
                 lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
@@ -850,7 +864,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             remaining_wall_clock_seconds=max(
                 0.0, (deadline - utc_now()).total_seconds()),
             usage_receipts=rt.usage_receipts,
-            allowed_tools=rt.allowed_tools,
+            allowed_tools=_stage_allowed_tools(rt, task),
             stream_sink=emit_stream_delta if task is None else None,
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
         )

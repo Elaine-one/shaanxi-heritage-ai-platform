@@ -22,6 +22,10 @@ class TaskContract:
     summary: str = ""
     operation_id: str | None = None
     input_state: Mapping[str, Any] | None = None
+    #: 本任务阶段允许暴露给模型的工具名（空 = 不额外收窄）。
+    #: 真机 2026-11-02：报告任务与规划轮拿到同一套工具，模型在报告里改稿/查地图，
+    #: 触发 superseded 循环与 40 万 token 空转。阶段工具面必须由任务声明。
+    allowed_tools: tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.input_state is not None:

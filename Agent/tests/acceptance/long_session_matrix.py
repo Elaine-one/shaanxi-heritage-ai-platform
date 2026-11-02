@@ -168,11 +168,11 @@ def run_scenario(spec: dict, *, base_url: str) -> dict:
         ]
         for index, text in enumerate(turns, 1):
             started = time.time()
-            state = _send(page, text, timeout=420.0)
+            state = _send(page, text, timeout=600.0)
             card = _answer_question_if_any(page)
             reply = (state.get("lastAssistant") or "")
             if "额度已用完" in reply:
-                state = _send(page, "继续", timeout=420.0)
+                state = _send(page, "继续", timeout=600.0)
                 reply = (state.get("lastAssistant") or "")
             record["turns"].append({
                 "turn": index, "user": text,
