@@ -1,4 +1,6 @@
 """Report business policy; the generic runtime never inspects report tool names."""
+import json
+
 from Agent.runtime.task_policy import TaskContract
 from Agent.domain.plan_artifacts.report_operation import (
     review_repair_feedback, settlement_operation_outcome)
@@ -46,6 +48,38 @@ class ReportTaskPolicy:
             # D2：UI 只声明用途时，任务先激活、目标留给模型首次声明形成；
             # UI 已携带用户核心要求时视为用户已形成，直接冻结。
             goal_pending=not core_requirements)
+
+    def _research_digest(self, thread_id, actor_user_id) -> str:
+        """本会话已查资料摘要（B2b）：注入任务注记，消除跨 Run 重查。
+
+        真机 2026-11-02（S01）：跨 Run 重查 28 次——模型不知道"这些已经查过"。
+        这里一次性给出条数与查询词，让模型引用前先核对 record_id。
+        只读、有界（最多 60 条 / 每词 60 字符），查询失败不阻断报告任务。
+        """
+        research_store = getattr(getattr(self.service, "persistence", None),
+                                 "research_store", None)
+        if research_store is None:
+            return ""
+        try:
+            rows = research_store.list_for_thread(
+                thread_id=thread_id, actor_user_id=actor_user_id, limit=60)
+        except Exception:  # noqa: BLE001 — 摘要失败不阻断任务
+            return ""
+        if not rows:
+            return ""
+        terms = []
+        for row in rows:
+            query = row.get("query")
+            text = query.strip() if isinstance(query, str) else json.dumps(
+                query, ensure_ascii=False) if query else ""
+            if text:
+                terms.append(text[:60])
+        if not terms:
+            return ""
+        shown = "；".join(dict.fromkeys(terms).keys())[:600]
+        return (f"本会话已查资料 {len(rows)} 条（{shown}）。引用前先用 "
+                "read_thread_research(view=summary) 核对 record_id，"
+                "不要凭印象重新查询同一内容。")
 
     def current(self, *, run_id, thread_id, actor_user_id, execution_context=None):
         operation = self.service.operations.latest_for_run(run_id, actor_user_id)
@@ -143,6 +177,9 @@ class ReportTaskPolicy:
         model_repair = ({key: repair[key] for key in (
             "source", "conflicts_seen", "remaining_repairs", "exhausted",
             "diagnostics_apply_to_current_revision", "issues")} if repair else None)
+        digest = self._research_digest(thread_id, actor_user_id)
+        if digest:
+            pending_instruction += " " + digest
         return TaskContract(key="report",
             # 真机实测（逐页回读版）报告轮 36-46 万；旧值 400000 必然触顶。
             # 工具面收窄后实测 14.5 万，这里留足余量覆盖长行程与审阅重试。
