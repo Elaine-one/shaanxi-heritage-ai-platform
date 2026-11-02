@@ -147,3 +147,42 @@ def test_fields_view_requires_single_record_via_tool():
         asyncio.run(tool.func(view="fields", fields="introduction",
                               record_ids=[], actor_user_id="u", thread_id="t"))
     assert "单个记录" in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_report_content_conflict_path_also_counts():
+    """ReportContentConflict（ValueError 子类）也必须进 guard。
+
+    真机 2026-11-02 第 3 次验证：4 次 plan_fact_missing(absent) 全部经
+    ReportContentConflict 冒出，except HarnessRuntimeError 接不到 → guard
+    是死代码 → 4 次重试烧 56 万 token。
+    """
+    from Agent.domain.plan_artifacts.report_document import ReportContentConflict
+    resolver, calls = _service(None)
+
+    class _Service2:
+        place_resolver = None
+        operations = None
+
+        def compose(self, **kwargs):
+            raise ReportContentConflict(
+                "报告证据引用不成立（plan_fact_missing）：返程未闭环"
+                "（工作稿没有返程交通；status=absent）",
+                field="core_evidence",
+                next_step="补一条从最后一站返回出发地的交通活动。")
+
+        def publish_prepared(self, *args, **kwargs):
+            return {"saved": True}
+
+    resolver2 = lambda: SimpleNamespace(  # noqa: E731
+        deps=SimpleNamespace(report_service=_Service2()))
+    context = _context()
+    for attempt in range(1, 4):
+        with pytest.raises(HarnessRuntimeError) as error:
+            await _prepare(resolver2, {"title": "行程"}, context)
+        if attempt < 2:
+            assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+        else:
+            assert error.value.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
+            assert error.value.error.details["kind"] == "report_draft_issue"
+    assert len(calls) == 0

@@ -7,6 +7,7 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.plan_artifacts.report_document import ReportNotes
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
+from Agent.domain.plan_artifacts.report_document import ReportContentConflict
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool, ProvenToolOutcome
 from Agent.runtime.auxiliary_model import AUXILIARY_MAX_SECONDS, AUXILIARY_PUBLISH_GRACE_SECONDS
@@ -96,6 +97,10 @@ def report_descriptor():
         idempotent=True, mutation_scope="report", finalization=True)
 
 
+def _error(code, message, *, details=None):
+    return HarnessRuntimeError.from_error(code=code, message=message, details=details)
+
+
 def _trusted(resolver, actor, thread, run, context, cancelled):
     if not actor or not thread or not run or not callable(cancelled) or not context or not context.get("_run_execution_token"):
         raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message="缺少可信的报告执行上下文")
@@ -173,10 +178,13 @@ def build_report_tool(resolver):
             rejection = _schema_rejection(exc, "报告解释结构或引用不合法")
             _guard_draft_issue(rejection, execution_context)
             raise rejection from None
+        except ReportContentConflict as exc:
+            # 内容冲突本体（ValueError 子类）：真机 2026-11-02 第 3 次验证
+            # 4 次 plan_fact_missing(absent) 全部经此路径冒出——之前的
+            # except HarnessRuntimeError 根本接不到它，guard 是死代码。
+            _guard_draft_issue(exc, execution_context)
+            raise _error(ErrorCode.VALIDATION_ERROR, str(exc)) from None
         except HarnessRuntimeError as exc:
-            # 内容冲突（ReportContentConflict 归一化后走这里）：消息里出现
-            # 工作稿缺陷标记时同样计数终止——报告阶段禁改稿，这类问题模型
-            # 重试必然失败（真机 17 次重试、305 万 token、0 保存）。
             _guard_draft_issue(exc, execution_context)
             raise
         # C71 §7：发布前一次有界独立审阅。网关由运行时注入（同一 Model、
