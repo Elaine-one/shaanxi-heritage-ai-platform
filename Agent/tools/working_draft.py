@@ -249,7 +249,23 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         # 单会话因此烧掉 100 万 token 且零保存）。报告阶段只写 notes；缺条件
         # 应在上一轮补齐，或结束本次报告后再改稿。
         context = execution_context or {}
-        if context.get("report_action") or context.get("report_request_key"):
+        report_active = bool(context.get("report_action")
+                             or context.get("report_request_key"))
+        if not report_active:
+            # UI 触发之外，模型也可能自主 begin_report_task（真机 2026-11-02：
+            # 同一 Run 内 3 次 begin + 报告期改稿 → 操作 superseded 循环）。
+            # 以**该会话是否存在 open 报告操作**为准，覆盖所有入口。
+            composition = resolver()
+            deps = getattr(composition, "deps", None) or composition
+            report_service = getattr(deps, "report_service", None)
+            operations = getattr(report_service, "operations", None)
+            if operations is not None:
+                try:
+                    latest = operations.latest_for_thread(thread_id, actor_user_id)
+                except Exception:  # noqa: BLE001 — 查询失败不阻断正常编辑
+                    latest = None
+                report_active = bool(latest and latest.get("status") == "open")
+        if report_active:
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
                 "报告任务进行中不能修改工作稿：请基于当前工作稿写报告；"
