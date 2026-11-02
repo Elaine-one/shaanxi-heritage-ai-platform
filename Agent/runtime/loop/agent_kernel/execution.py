@@ -156,6 +156,12 @@ def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: se
         payload.update(retryable=bool(result.retryable))
         if result.error_code:
             payload["error_code"] = result.error_code.value
+        # 失败原因必须可诊断：真机 2026-11-02 报告 Run 连续 5 次
+        # prepare_travel_report VALIDATION_ERROR，事件里只有 code、没有消息，
+        # 事后无法判断是内容冲突还是结构不合法。截断 300 字，不落全文。
+        message = getattr(result, "error_message", None)
+        if isinstance(message, str) and message:
+            payload["error_message"] = message[:300]
     ctx.rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
         type=EventType.TOOL_RESULT, payload=payload, correlation_id=result.tool_call_id)
     emitted.add((EventType.TOOL_RESULT, result.tool_call_id))
