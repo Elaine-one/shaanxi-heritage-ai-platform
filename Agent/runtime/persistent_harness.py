@@ -117,6 +117,7 @@ from Agent.threads import (
 )
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
+from Agent.runtime.research_digest import build_research_digest
 
 from .context_binding import (
     assemble_run_context,
@@ -206,6 +207,12 @@ class PersistentHeritageHarness:
         deps.require("context_assembler")
         deps.require("tool_catalog")
         self._deps = deps
+        # C-a：已查资料摘要提供者（从 deps.research_store 构造；None 安全）。
+        self._research_digest_provider = (
+            (lambda thread_id, actor_user_id: build_research_digest(
+                getattr(self._deps, "research_store", None),
+                thread_id, actor_user_id))
+            if getattr(deps, "research_store", None) is not None else None)
         self._run_store = run_store
         self._thread_repo = thread_repo
         self._transcript_repo = transcript_repo
@@ -689,6 +696,7 @@ class PersistentHeritageHarness:
             execution_archive=self._execution_archive,
             spill_store=self._spill_store,
             tool_catalog=self._deps.require("tool_catalog"),
+            research_digest_provider=self._research_digest_provider,
             defer_terminal=True,
         )
 

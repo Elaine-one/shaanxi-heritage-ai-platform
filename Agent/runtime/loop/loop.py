@@ -122,6 +122,7 @@ class ControlledLoop:
         execution_archive=None,
         spill_store=None,
         tool_catalog=None,
+        research_digest_provider=None,
     ) -> None:
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
         self._expose_thinking = expose_thinking
@@ -129,6 +130,9 @@ class ControlledLoop:
         self._tool_journal = tool_journal
         self._spill_store = spill_store
         self._tool_catalog = tool_catalog
+        # C-a：本会话已查资料摘要的提供者 (thread_id, actor) -> str | None；
+        # 运行期在前 3 个模型步注入请求级注记，消除跨 Run 重查。
+        self._research_digest_provider = research_digest_provider
         if execution_archive is not None and getattr(tool_journal, "stage_receipts", None) is None:
             raise ValueError("An execution archive requires explicit stage receipts")
         self._execution_archive = execution_archive

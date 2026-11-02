@@ -37,6 +37,10 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
+import logging
+
+_LOG = logging.getLogger(__name__)
+
 from Agent.core.contracts import ErrorCode, EventType, utc_now
 
 from Agent.runtime.errors import HarnessRuntimeError
@@ -163,6 +167,23 @@ async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
     existing_tokens = int(getattr(rt.pending_model_usage, "tokens", 0) or 0)
     existing_steps = int(getattr(rt.pending_model_usage, "model_steps", 0) or 0)
     rt.pending_model_usage.charge(max(0, tokens - existing_tokens), max(0, 1 - existing_steps))
+
+
+def _research_digest_note(rt, thread_id):
+    """本会话已查资料摘要（前 3 个模型步注入；provider 结果缓存在 rt）。"""
+    provider = getattr(rt, "research_digest_provider", None)
+    if provider is None:
+        return None
+    cache_key = "_research_digest_cache"
+    cached = getattr(rt, cache_key, None)
+    if cached is None:
+        try:
+            cached = provider(thread_id, rt.actor_user_id)
+        except Exception as error:  # noqa: BLE001 — 摘要失败不阻断
+            _LOG.warning("research digest provider failed: %s", type(error).__name__)
+            cached = None
+        object.__setattr__(rt, cache_key, cached)
+    return cached
 
 
 def _stage_allowed_tools(rt, task):
@@ -798,6 +819,14 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = ([budget_nudge] if budget_nudge else []) + loop_note + failure_notes + progress_notes
         # C71 §5：任务状态每步注入（临时注，不进持久历史）。
         request_notes = _current_task_note(task) + request_notes
+        # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
+        # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
+        if steps <= 3:
+            digest_note = _research_digest_note(rt, ctx.thread_id)
+        else:
+            digest_note = None
+        if digest_note:
+            request_notes.append(digest_note)
 
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
         # 组二审核 P2-9/P1-9：本调用内"已预留但无终态回执"的记账格
