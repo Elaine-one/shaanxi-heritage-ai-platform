@@ -121,6 +121,38 @@ def build_report_task_tool(resolver):
     return AsyncTool(report_task_descriptor(), begin)
 
 
+#: 工作稿缺陷类错误的识别词：这类问题报告阶段改不了（禁改稿），重试只会
+#: 烧额度（真机 2026-11-02：同一 Run 内 17 次 prepare、305 万 token、0 保存）。
+_DRAFT_ISSUE_MARKERS = (
+    "返程未闭环", "plan_fact_missing", "status=ambiguous",
+    "归属未核实", "工作稿已变化",
+)
+
+
+def _is_draft_issue(message: str) -> bool:
+    return any(marker in message for marker in _DRAFT_ISSUE_MARKERS)
+
+
+def _guard_draft_issue(error: HarnessRuntimeError, execution_context: dict) -> None:
+    """工作稿缺陷类失败在同一 Run 内出现 2 次即终止（避免无意义重试）。"""
+    message = str(error)
+    if not _is_draft_issue(message):
+        return
+    context = execution_context if isinstance(execution_context, dict) else {}
+    count = int(context.get("_prepare_draft_issue_failures", 0)) + 1
+    context["_prepare_draft_issue_failures"] = count
+    if count < 2:
+        return
+    raise HarnessRuntimeError.from_error(
+        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+        message=("工作稿存在报告无法绕过的缺口（"
+                 + message.split("：", 1)[-1][:200] +
+                 "）。已停止重试以免浪费额度：请修正工作稿"
+                 "（返程/地点归属）后重新生成攻略。"),
+        details={"kind": "report_draft_issue",
+                 "next_step": "修正工作稿中的返程与地点归属后，重新点「生成攻略」。"})
+
+
 def build_report_tool(resolver):
     async def prepare(operation_id, notes, *, actor_user_id=None, thread_id=None, run_id=None,
                       execution_context=None, is_cancelled=None):
@@ -138,7 +170,15 @@ def build_report_tool(resolver):
             package = service.compose(operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
                 run_id=run_id, execution_token=token, notes=unfreeze_json(notes), is_cancelled=is_cancelled)
         except ValidationError as exc:
-            raise _schema_rejection(exc, "报告解释结构或引用不合法") from None
+            rejection = _schema_rejection(exc, "报告解释结构或引用不合法")
+            _guard_draft_issue(rejection, execution_context)
+            raise rejection from None
+        except HarnessRuntimeError as exc:
+            # 内容冲突（ReportContentConflict 归一化后走这里）：消息里出现
+            # 工作稿缺陷标记时同样计数终止——报告阶段禁改稿，这类问题模型
+            # 重试必然失败（真机 17 次重试、305 万 token、0 保存）。
+            _guard_draft_issue(exc, execution_context)
+            raise
         # C71 §7：发布前一次有界独立审阅。网关由运行时注入（同一 Model、
         # 同一账本）；缺失时服务按"审阅不可用"封顶 assessment，不得 complete。
         gateway = execution_context.get("_bounded_review_gateway")
