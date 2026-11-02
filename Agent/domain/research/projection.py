@@ -77,7 +77,14 @@ def _heritage_summary(view, result, character_limit, omitted, *, full_text_avail
     return summary if len(encoded(summary)) <= character_limit else None
 
 
-def project_record(row, *, character_limit=2000, text_offset=0, view="summary"):
+def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
+                   fields=None):
+    """``view="fields"`` + ``fields`` 参数（B2a）：按字段一次性取全文。
+
+    真机 2026-11-02（B1）：报告 Run 用 view="text" 分页读同一条记录 9 轮
+    ≈195k token。fields 模式直接返回指定字段的全文（各截 3000 字符），
+    模型 2-3 次调用拿到需要的原文，替代 9 轮 offset 翻页。
+    """
     raw = unfreeze_json(row)
     omitted = set()
     raw_result = raw.get("result")
@@ -112,6 +119,33 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary"):
                               **({"source_truncated": True} if source_truncated else {})}
         if full_text is not None:
             view["projection"]["full_text_available"] = True
+    if output_view == "fields" and fields:
+        # 精确字段全文：先看 summary 的 available_fields，再按名取，不翻页。
+        wanted = tuple(dict.fromkeys(
+            name.strip() for name in str(fields).split(",") if name.strip()))
+        collected: dict[str, str] = {}
+
+        def _collect(obj):
+            if isinstance(obj, dict):
+                for key, value in obj.items():
+                    if key in wanted and isinstance(value, str) and value.strip():
+                        collected.setdefault(key, value)
+                    elif isinstance(value, (dict, list)):
+                        _collect(value)
+            elif isinstance(obj, list):
+                for item in obj:
+                    _collect(item)
+
+        _collect(raw_full if full_text is not None else result)
+        text = "\n\n".join(f"【{key}】\n{value[:3000]}"
+                           for key, value in collected.items())
+        view["result"] = {"fields": sorted(collected),
+                          "text": text[:max(1000, character_limit)],
+                          "missing_fields": [name for name in wanted
+                                             if name not in collected]}
+        view["projection"] = {"view": "fields", "truncated": True,
+                              "per_field_limit": 3000}
+        return view
     if not text_offset and output_view != "text" and len(encoded(view)) <= character_limit:
         return view
     if source_truncated:

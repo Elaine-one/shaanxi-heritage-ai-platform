@@ -31,13 +31,16 @@ def research_descriptor():
 
 def build_research_reader(composition_resolver: Callable) -> AsyncTool:
     async def read(limit=5, tool_name=None, record_ids=None, query_text=None, target_date=None,
-                   offset=0, text_offset=0, view="summary", *, actor_user_id=None, thread_id=None):
+                   offset=0, text_offset=0, view="summary", fields=None, *,
+                   actor_user_id=None, thread_id=None):
         if not actor_user_id or not thread_id:
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                                                   message="缺少可信的会话执行上下文")
         persistence = composition_resolver().persistence
-        if (text_offset or view == "text") and (not record_ids or len(record_ids) != 1):
-            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message="正文续读必须指定单个记录")
+        if (text_offset or view in {"text", "fields"}) and (not record_ids or len(record_ids) != 1):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
+                message="正文续读与 fields 读取必须指定单个记录"
+                        "（先 view=summary 找到 record_id，再精确取该记录的 fields）")
         filters = {key: value for key, value in dict(record_ids=record_ids, query_text=query_text,
             target_date=target_date, offset=offset).items() if value}
         if not record_ids and query_text is None and tool_name is None:
@@ -55,7 +58,8 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             actor_user_id=actor_user_id, limit=min(20, limit + 1), tool_name=tool_name, **filters)
         records = []
         for row in rows[:limit]:
-            projected = project_record(row, text_offset=text_offset, view=view)
+            projected = project_record(row, text_offset=text_offset, view=view,
+                                       fields=fields)
             if len(encoded({"records": [*records, projected], "applied_filters": filters})) > 11600:
                 break
             records.append(projected)

@@ -102,3 +102,48 @@ async def test_success_path_is_unaffected():
     result = await _prepare(resolver, {"title": "行程", "overview": "测试"})
     assert result["saved"] is True
     assert len(calls) == 1
+
+
+# ── B2a：read_thread_research 的 fields 精确读取（消 9 轮分页回读）──────
+
+def _record_row():
+    return {
+        "record_id": "rec-fields", "run_id": "r1", "queried_at": "2026-11-02T00:00:00Z",
+        "query": {"name": "陕西皮影戏"},
+        "source": "query_heritage",
+        "result": {"ok": True, "items": [{"heritage_id": "heritage-7",
+            "name": "陕西皮影戏",
+            "introduction": "皮影以秦川黄牛皮为材，经刮皮、磨薄、雕刻等 24 道工序制成。" * 30,
+            "features": "推皮走刀；碗碗腔托影；影人 33 厘米、11 处关节。",
+            "region": "渭南市"}]},
+    }
+
+
+def test_fields_view_returns_requested_fields_without_pagination():
+    from Agent.domain.research.projection import project_record
+    view = project_record(_record_row(), view="fields",
+                          fields="introduction,features", character_limit=8000)
+    text = view["result"]["text"]
+    assert "【introduction】" in text and "【features】" in text
+    assert "24 道工序" in text
+    assert view["projection"]["view"] == "fields"
+    assert view["result"]["missing_fields"] == []
+
+
+def test_fields_view_reports_missing_fields():
+    from Agent.domain.research.projection import project_record
+    view = project_record(_record_row(), view="fields",
+                          fields="introduction,history", character_limit=8000)
+    assert view["result"]["fields"] == ["introduction"]
+    assert view["result"]["missing_fields"] == ["history"]
+
+
+def test_fields_view_requires_single_record_via_tool():
+    from types import SimpleNamespace
+    from Agent.tools.research_records import build_research_reader
+    tool = build_research_reader(lambda: SimpleNamespace(persistence=None))
+    import asyncio
+    with pytest.raises(Exception) as error:
+        asyncio.run(tool.func(view="fields", fields="introduction",
+                              record_ids=[], actor_user_id="u", thread_id="t"))
+    assert "单个记录" in str(error.value)
