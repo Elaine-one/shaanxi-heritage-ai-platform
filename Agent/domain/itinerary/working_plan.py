@@ -72,6 +72,27 @@ def delivery_status(draft, revision, itinerary) -> dict:
             "message": "条件已更新，工作稿尚未按最新条件重新校验。",
             "next_step": "先按最新条件重新提交工作稿（edit_working_draft），再生成攻略。",
         })
+    # 返程未闭环/归属未核实：**advisory 而非 blocker**。真机 city_poi_sequence
+    # 场景证明此类行程可以 partial 保存；但 S02 显示当用户核心主张引用返程
+    # 事实时会 plan_fact_missing 连环失败。提示在前，失败时由
+    # _guard_draft_issue 终止并给出同一句缺口（两层配合，都不静默）。
+    return_advisory = None
+    if itinerary is not None and revision is not None:
+        fact = itinerary.return_fact()
+        if fact is not None and fact.status in {"unclosed", "ambiguous"}:
+            return_advisory = {
+                "code": "return_unclosed",
+                "message": "返程还没有闭环（部分日期的地点归属未核实，或最后一天没有回到出发地）；"
+                           "报告可能只保存为 partial，或因引用返程事实而保存失败。",
+                "next_step": "在对话中补一条从最后一站返回出发地的交通活动，或明确最后一天休息。",
+            }
+    advisories = [{
+        "code": "requirement_missing",
+        "label": label,
+        "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
+    } for label in missing]
+    if return_advisory is not None:
+        advisories.append(return_advisory)
     return {
         "can_generate_report": not blockers,
         "phase": "candidate" if not blockers else "collecting",
@@ -82,11 +103,7 @@ def delivery_status(draft, revision, itinerary) -> dict:
         "readiness_ready": readiness.ready,
         "missing_labels": missing,
         "blockers": blockers,
-        "advisories": [{
-            "code": "requirement_missing",
-            "label": label,
-            "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
-        } for label in missing],
+        "advisories": advisories,
     }
 
 

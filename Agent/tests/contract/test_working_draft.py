@@ -302,6 +302,32 @@ async def test_requirements_change_blocks_report_until_draft_resubmitted(composi
 
 
 @pytest.mark.asyncio
+async def test_return_unclosed_is_report_blocker_before_generation(composition):
+    """返程未闭环必须在生成入口预检（真机 2026-11-02 S02）。
+
+    返程 ambiguous 会让报告 owner plan_fact_missing 拒绝；此前该缺口只在
+    报告 Run 内暴露 → 17 次重试、305 万 token、0 保存。A3 预检把它提前。
+    """
+    accepted = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "宝鸡")]},
+        {"day_index": 2, "items": [
+            {"kind": "rest", "title": "住宿宝鸡", "place": place("宝鸡市")},
+        ]},
+    ])
+    assert accepted.ok, accepted.error_message
+    revision = saved(composition, accepted)
+    draft = composition.persistence.planning_store.draft
+    plan = ActivityPlan.from_payload(revision.payload)
+    status = delivery_status(draft, revision, plan)
+    # advisory 而非 blocker：city_poi_sequence 场景证明返程未闭环可 partial 保存，
+    # 硬阻断会误伤；生成失败时由 _guard_draft_issue 终止（两层配合）。
+    assert status["can_generate_report"] is True
+    codes = [item["code"] for item in status["advisories"]]
+    assert "return_unclosed" in codes
+    assert "出发地" in status["advisories"][-1]["next_step"]
+
+
+@pytest.mark.asyncio
 async def test_transport_after_implicit_move_must_start_at_last_stop(composition):
     """声明交通的起点必须是隐式移动后的落点（证据链：不能把 A 段数据安到 B 段）。"""
     denied = await submit(composition, operation="replace_days", days=[
