@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  !! 会话失败：{type(error).__name__}: {error}", flush=True)
             record = {**spec, "error": f"{type(error).__name__}: {error}"}
         output.append(record)
-        for turn in record["turns"]:
+        for turn in record.get("turns") or []:
             flag = "【弹卡】" if turn["question_card"] else ""
             print(f"  第{turn['turn']}轮 {turn['seconds']}s {flag} "
                   f"用户：{turn['user'][:40]}", flush=True)

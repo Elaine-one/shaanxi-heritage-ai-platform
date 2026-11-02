@@ -821,7 +821,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = _current_task_note(task) + request_notes
         # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
         # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
-        if steps <= 3:
+        if int(state.get("model_steps", 0)) <= 3:
             digest_note = _research_digest_note(rt, ctx.thread_id)
         else:
             digest_note = None
