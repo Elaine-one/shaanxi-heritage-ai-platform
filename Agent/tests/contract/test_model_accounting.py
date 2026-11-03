@@ -139,3 +139,15 @@ def test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed(cancel):
     assert result.status.value == ("cancelled" if cancel else "failed")
     assert result.total_tokens == (40 if cancel else 900)
     assert result.model_steps == 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_settled_receipt_records_cached_tokens(stream):
+    """E3：缓存命中必须随用量落库，否则无法区分重复注入与计费输入。"""
+    provider = Provider([ModelCallResult(
+        content="完成", usage=ModelTokenUsage(20, 5, 25, cached_tokens=9))])
+    model, request, receipts = execute(provider, stream=stream)
+    asyncio.run(model.step(request))
+    settled = [row for row in receipts if row["phase"] == "settled"][-1]
+    assert settled["prompt_tokens"] == 20
+    assert settled["cached_tokens"] == 9

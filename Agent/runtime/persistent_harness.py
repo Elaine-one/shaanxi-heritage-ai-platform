@@ -207,12 +207,14 @@ class PersistentHeritageHarness:
         deps.require("context_assembler")
         deps.require("tool_catalog")
         self._deps = deps
-        # C-a：已查资料摘要提供者（从 deps.research_store 构造；None 安全）。
+        # C-a：已查资料摘要提供者。store 由组合根通过构造函数显式传入；
+        # 旧实现读 ``self._deps.research_store``（HarnessDependencies 没有该
+        # 字段）导致 provider 恒为 None，规划侧摘要从未生效（E3 修复）。
+        self._research_store = research_store
         self._research_digest_provider = (
             (lambda thread_id, actor_user_id: build_research_digest(
-                getattr(self._deps, "research_store", None),
-                thread_id, actor_user_id))
-            if getattr(deps, "research_store", None) is not None else None)
+                self._research_store, thread_id, actor_user_id))
+            if research_store is not None else None)
         self._run_store = run_store
         self._thread_repo = thread_repo
         self._transcript_repo = transcript_repo

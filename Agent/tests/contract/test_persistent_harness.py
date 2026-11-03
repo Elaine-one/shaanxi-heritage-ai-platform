@@ -32,6 +32,7 @@ import asyncio
 import threading
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
@@ -327,7 +328,7 @@ class SlowFakeModel(FakeModel):
 def _build_harness(
     model_script=None, *, store: FakeRunLifecycleStore | None = None,
     model=None, generation_runner=None, checkpointer=None, checkpoint_db=None,
-    knowledge_retrieval=None,
+    knowledge_retrieval=None, research_store=None,
 ):
     store = store if store is not None else FakeRunLifecycleStore()
     thread_repo = InMemoryThreadRepository()
@@ -357,6 +358,7 @@ def _build_harness(
         generation_runner=generation_runner,
         checkpointer=checkpointer,
         checkpoint_db=checkpoint_db,
+        research_store=research_store,
     )
     return harness, store, thread_repo, transcript_repo, recovery_store
 
@@ -2122,3 +2124,15 @@ def test_finalization_cleanup_keeps_active_task_owned_until_shutdown_finishes():
         await harness.aclose()
         assert stopped == [True] and "managed" not in harness._tasks
     _run(scenario())
+
+
+
+def test_research_digest_provider_wires_from_constructor_store():
+    """E3：规划侧 digest 曾因读 deps.research_store（不存在）恒为 None。"""
+    harness, *_ = _build_harness(research_store=SimpleNamespace())
+    assert harness._research_digest_provider is not None
+
+
+def test_research_digest_provider_absent_without_store():
+    harness, *_ = _build_harness()
+    assert harness._research_digest_provider is None
