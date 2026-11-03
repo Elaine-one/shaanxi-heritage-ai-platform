@@ -76,6 +76,11 @@ def build_tool_execution_context(
     """
     rt = ctx.rt
     tool_execution_context = dict(rt.execution_context or {})
+    # 本轮用户原话（run 级、不持久化）：报告工具用它判断"用户是否明确要求生成"，
+    # 避免模型在"帮我安排一下"这类规划请求里自行启动报告（E1）。
+    user_input = state.get("user_input") or state.get("initial_user_input")
+    if isinstance(user_input, str) and user_input.strip():
+        tool_execution_context["_user_input"] = user_input
     reader_archive = rt.execution_archive if state.get("execution_archive_version") == 1 else None
     tool_execution_context["_execution_history_reader"] = ExecutionHistoryReader(
         [] if reader_archive is not None else history_from_state(

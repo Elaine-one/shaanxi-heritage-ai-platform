@@ -63,7 +63,9 @@ def _service(compose_error: HarnessRuntimeError | None):
 
 
 def _context():
-    return {"_run_execution_token": "tok", "_bounded_review_gateway": None}
+    # 生产报告 Run：UI 报告卡带 report_action；模型驱动的报告带明确用户请求。
+    return {"_run_execution_token": "tok", "_bounded_review_gateway": None,
+            "_user_input": "帮我生成攻略"}
 
 
 def _prepare(resolver, notes, context=None):

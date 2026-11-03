@@ -1,6 +1,7 @@
 """Activate and publish a report inside the existing autonomous Run."""
 import logging
-from typing import Mapping
+import re
+from typing import Any, Mapping
 
 from pydantic import ValidationError
 
@@ -16,6 +17,51 @@ from Agent.runtime.auxiliary_model import AUXILIARY_MAX_SECONDS, AUXILIARY_PUBLI
 REPORT_TOOL = "prepare_travel_report"
 REPORT_TASK_TOOL = "begin_report_task"
 _LOG = logging.getLogger(__name__)
+
+#: 报告只允许由**报告卡**或**明确的生成请求**触发。
+#: 这是工具授权边界，不是提示词纪律：规划轮里的"帮我安排一下/规划/看看"
+#: 不能满足它，模型即使调用 begin_report_task 也会被拒绝（E1）。
+_REPORT_NOUN = r"(攻略|报告|行程单|路书)"
+_REPORT_VERB = r"(生成|制作|做|出|更新|重新生成|整理成|导成|来一份|给我一份|要一份)"
+_REPORT_NEGATIVE = re.compile(r"(不要|不用|别|先不|暂时不|不需要).{0,6}(生成|制作|做|出|更新)")
+_REPORT_QUESTION = re.compile(r"(怎么|如何|为什么|能不能|可不可以|可以吗|是否|要不要|吗|呢)")
+_REPORT_REQUEST = re.compile(
+    rf"(?:{_REPORT_VERB}.{{0,8}}{_REPORT_NOUN}"
+    rf"|{_REPORT_NOUN}.{{0,8}}{_REPORT_VERB}"
+    rf"|(?:帮我|给我|我要|我想要).{{0,10}}{_REPORT_NOUN})")
+
+
+def explicit_report_request(text: str) -> bool:
+    """用户原话是否是明确的报告生成请求（保守判定，宁漏不误）。
+
+    允许："帮我生成攻略" / "给我出一份行程单" / "更新一下攻略"。
+    不允许："帮我安排一下" / "怎么生成攻略" / "不要生成攻略" / "继续"。
+    问句只有在带"帮我/给我/我要/我想要"时才当作请求（"能帮我生成攻略吗"）。
+    """
+    text = str(text or "").strip()
+    if not text or _REPORT_NEGATIVE.search(text):
+        return False
+    if not _REPORT_REQUEST.search(text):
+        return False
+    if _REPORT_QUESTION.search(text) and not re.search(
+            r"(帮我|给我|我要|我想要)", text):
+        return False
+    return True
+
+
+def _report_intent_allowed(execution_context: Mapping[str, Any] | None) -> bool:
+    context = execution_context or {}
+    return bool(context.get("report_action")) or explicit_report_request(
+        str(context.get("_user_input") or ""))
+
+
+def _report_intent_required() -> HarnessRuntimeError:
+    return HarnessRuntimeError.from_error(
+        code=ErrorCode.VALIDATION_ERROR,
+        message="报告任务只能由报告卡或明确的生成请求发起；当前请求是规划/讨论，请先完成行程。",
+        details={"kind": "report_intent_required",
+                 "next_step": "需要生成攻略时，请点击报告卡上的「生成攻略」，"
+                              "或明确说“生成攻略/更新报告”。"})
 
 
 def _schema_rejection(exc, message):
@@ -118,6 +164,8 @@ def build_report_task_tool(resolver):
     async def begin(expected_revision_id, expected_draft_version, purpose, core_requirements=(), supersedes_operation_id=None, *,
                     actor_user_id=None, thread_id=None, run_id=None, execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
+        if not _report_intent_allowed(execution_context):
+            raise _report_intent_required()
         try:
             return service.activate(actor=actor_user_id, thread_id=thread_id, run_id=run_id, execution_token=token,
                 expected_revision_id=expected_revision_id, expected_requirements_version=expected_draft_version,
@@ -203,6 +251,8 @@ def build_report_tool(resolver):
     async def prepare(operation_id, notes, *, actor_user_id=None, thread_id=None, run_id=None,
                       execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
+        if not _report_intent_allowed(execution_context):
+            raise _report_intent_required()
         # 报告生成前用既有 geocoding 补核实计划地点；失败只留下未知，不阻断
         # 审阅/保存，也不让模型自报 city 字段成为归属依据。
         if getattr(service, "place_resolver", None) is not None:
