@@ -294,6 +294,47 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         raw["requested_days"], raw["departure_date"] = requested_days, departure_date
         by_day = {day["day_index"]: day for day in raw["days"]}
         existing = {item.activity_id: item for day in current.days for item in day.items}
+
+        def locate_activity(requested_id, requested_day, requested_title):
+            """按 ID 精确定位；ID 失效时按"日 + 标题"唯一匹配，绝不猜。
+
+            编辑失败的真实形态：模型用编辑前的 activity_id，或把标题当 ID。
+            唯一匹配才自动采用；多义返回候选，让模型确认，避免误编辑。
+            """
+            if requested_id:
+                for day in current.days:
+                    for item in day.items:
+                        if item.activity_id == requested_id:
+                            return day.day_index, item.activity_id, []
+                # 模型可能把标题塞进 activity_id：按标题尝试。
+                if requested_title is None:
+                    requested_title = requested_id
+            matches = []
+            if requested_title:
+                for day in current.days:
+                    if requested_day is not None and day.day_index != requested_day:
+                        continue
+                    for item in day.items:
+                        if item.title == requested_title:
+                            matches.append((day.day_index, item.activity_id))
+            if len(matches) == 1:
+                return matches[0][0], matches[0][1], []
+            return None, None, matches
+
+        if operation in {"update", "remove", "move"}:
+            requested_title = (fields or {}).get("title") if operation == "update" else None
+            located_day, located_id, candidates = locate_activity(
+                activity_id, day_index, requested_title)
+            if located_id:
+                day_index, activity_id = located_day, located_id
+            elif candidates:
+                raise _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    "目标活动不唯一，不能自动定位；请用 activity_id 指定",
+                    details={"kind": "activity_ambiguous",
+                             "candidates": [{"day_index": day, "activity_id": item}
+                                            for day, item in candidates[:8]],
+                             "next_step": "从 read_working_draft 选择唯一 activity_id。"})
         # activity_id 全稿唯一：按 ID 更新/删除/移动时不必再让模型猜所属日序；
         # 真实会话曾因缺 day_index 得到“目标日期不合法”并连续失败。
         if operation in {"update", "remove", "move"} and day_index is None and activity_id:
@@ -326,11 +367,24 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                 if old is None:
                     raise _error(ErrorCode.VALIDATION_ERROR, "活动引用不存在")
             data = old.model_dump(mode="json") if old else dict(activity_id=str(uuid4()), provenance={"source": "model"})
-            if old and any(key in value and value[key] != data.get(key) for key in ("origin", "destination", "mode")):
-                stale = data.get("route_record_id")
+            old_route = data.get("route_record_id")
+            endpoints_changed = bool(old) and any(
+                key in value and value[key] != data.get(key)
+                for key in ("origin", "destination", "mode"))
+            if endpoints_changed:
+                # 端点/方式变了，旧路线测量不再适用：先清掉旧绑定。
                 data["route_record_id"] = None
-                data["observation_ids"] = [key for key in data.get("observation_ids", []) if key != stale]
+                data["observation_ids"] = [
+                    key for key in data.get("observation_ids", []) if key != old_route]
             data.update(value)
+            if endpoints_changed and old_route and data.get("route_record_id") == old_route:
+                # 关键修复（E2）：模型经常在改端点后继续携带旧 route_record_id；
+                # 上面的清理会被 data.update(value) 重新写回，随后在路线校验处
+                # 报"起终点不一致"，模型再改端点就撞位置链，形成死循环。
+                # 旧路线必须真正丢弃；新路线（与旧 ID 不同）保留，交给后续校验。
+                data["route_record_id"] = None
+                data["observation_ids"] = [
+                    key for key in data.get("observation_ids", []) if key != old_route]
             if data.get("kind") != "heritage" and data.get("heritage_id"):
                 if old is None:
                     raise _error(ErrorCode.VALIDATION_ERROR,
@@ -343,18 +397,14 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                 data["heritage_id"] = None
                 data["observation_ids"] = []
             route_id = data.get("route_record_id")
-            if route_id and route_id not in (data.get("observation_ids") or ()):
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"路线引用 {route_id} 必须同时加入该交通活动的 observation_ids",
-                    details={
-                        "kind": "route_observation_binding",
-                        "activity": {"day_index": day_index, "position": position,
-                                     "title": data.get("title"), "route_record_id": route_id},
-                        "observation_ids": list(data.get("observation_ids") or ()),
-                        "next_step": ("把同一条 lookup_travel_route 记录 ID 同时填入 "
-                                      "route_record_id 和 observation_ids 后重试。"),
-                    })
+            if route_id:
+                # E2：route_record_id 本身就是"该交通引用了哪条真实路线记录"；
+                # 要求模型再手工抄进 observation_ids 是重复劳动。自动并入，
+                # 后续 _validate_observations 仍会校验归属/记录类型/端点匹配。
+                observation_ids = list(data.get("observation_ids") or ())
+                if route_id not in observation_ids:
+                    observation_ids.append(route_id)
+                data["observation_ids"] = observation_ids
             try:
                 parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
             except ValidationError as exc:

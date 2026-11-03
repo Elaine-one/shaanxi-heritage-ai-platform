@@ -388,15 +388,29 @@ async def test_route_reference_must_match_endpoints_and_invalidates_only_changed
     assert first.ok, first.error_message
     before = saved(composition, first)
     identity = first.content["days"][0]["items"][0]["activity_id"]
-    wrong = await submit(composition, "update", revision=before.revision_id, day_index=1, activity_id=identity,
+    # E2：端点变化后模型仍携带旧 route_record_id。旧路线必须被确定性清掉，
+    # 不能把"改起点就撞位置链、改回起点就撞路线"的循环留给模型。
+    stale = await submit(composition, "update", revision=before.revision_id, day_index=1, activity_id=identity,
                          destination=place("韩城"), route_record_id=key, observation_ids=[key])
-    assert not wrong.ok and wrong.error_code is ErrorCode.VALIDATION_ERROR
-    changed = await submit(composition, "update", revision=before.revision_id, day_index=1, activity_id=identity, destination=place("韩城"))
-    assert changed.ok, changed.error_message
-    plan = ActivityPlan.from_payload(saved(composition, changed).payload)
+    assert stale.ok, stale.error_message
+    plan = ActivityPlan.from_payload(saved(composition, stale).payload)
     assert plan.days[0].items[0].route_record_id is None
     assert key not in plan.days[0].items[0].observation_ids
     assert plan.days[1] == ActivityPlan.from_payload(before.payload).days[1]
+
+
+@pytest.mark.asyncio
+async def test_route_mismatch_with_a_different_record_is_still_rejected(composition):
+    """E2 只清"同一个旧路线"；模型换一条不匹配的新路线仍必须拒绝。"""
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "渭南", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"}, "duration_minutes": 50}})
+    denied = await submit(composition, "add", day_index=1,
+        **transport(destination="华阴", route_record_id=key, observation_ids=[key]))
+    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+    assert denied.details["kind"] == "route_observation_mismatch"
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
 
 
 @pytest.mark.asyncio
@@ -537,19 +551,19 @@ async def test_favorite_heritage_still_writes_without_query_evidence(composition
     assert plan.days[0].items[0].heritage_id == "heritage-2"
 
 @pytest.mark.asyncio
-async def test_route_record_without_observation_ids_reports_the_binding_step(composition):
+async def test_route_record_without_observation_ids_is_auto_bound(composition):
+    """E2：route_record_id 已说明"用了哪条记录"，不再要求模型手工抄一遍。"""
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
         query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
         result={"result": {"capability": {"state": "available"}, "duration_minutes": 87}})
-    denied = await submit(composition, "add", day_index=1,
+    accepted = await submit(composition, "add", day_index=1,
         **transport(route_record_id=key))
-    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
-    assert denied.details["kind"] == "route_observation_binding"
-    assert key in denied.error_message
-    assert "observation_ids" in denied.details["next_step"]
-    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
+    assert accepted.ok, accepted.error_message
+    item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
+    assert item.route_record_id == key
+    assert key in item.observation_ids
 
 
 @pytest.mark.asyncio
@@ -721,7 +735,9 @@ async def test_synthetic_replay_of_the_real_edit_failures_converges(composition)
         result={"result": {"capability": {"state": "available"}, "duration_minutes": 130}})
     binding = await submit(composition, "add", revision=revision.revision_id, day_index=1,
         **transport(route_record_id=route))
-    assert not binding.ok and binding.details["kind"] == "route_observation_binding"
+    # E2：route_record_id 自动并入 observation_ids 后，真正的错误是路线不匹配
+    # （记录是 public_transport，活动是 driving），不再停在手工绑定提示上。
+    assert not binding.ok and binding.details["kind"] == "route_observation_mismatch"
     moved = await submit(composition, "add", revision=revision.revision_id, day_index=1,
         **transport(destination="华阴", route_record_id=route, observation_ids=[route],
                     mode="public_transit"))
@@ -815,3 +831,42 @@ async def test_new_non_heritage_activity_cannot_carry_heritage_id(composition):
     assert not result.ok
     assert result.details["field"] == "heritage_id"
     assert "heritage" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_update_locates_activity_by_unique_title_when_id_is_stale(composition):
+    """E2：模型用标题/旧 ID 时，唯一匹配可自动定位；不得误编辑。"""
+    accepted = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "社火博物馆", "place": place("社火博物馆"),
+             "start_time": "10:00", "duration_minutes": 60},
+            {"kind": "rest", "title": "午后休息", "start_time": "14:00", "duration_minutes": 60},
+        ]},
+    ])
+    assert accepted.ok, accepted.error_message
+    before = saved(composition, accepted)
+    changed = await submit(composition, "update", revision=before.revision_id,
+                           activity_id="社火博物馆", start_time="11:00")
+    assert changed.ok, changed.error_message
+    plan = ActivityPlan.from_payload(saved(composition, changed).payload)
+    first = plan.days[0].items[0]
+    assert first.start_time == "11:00" and first.title == "社火博物馆"
+    assert plan.days[0].items[1].title == "午后休息"
+
+
+@pytest.mark.asyncio
+async def test_update_refuses_ambiguous_title_instead_of_guessing(composition):
+    accepted = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": "休息"}]},
+        {"day_index": 2, "items": [{"kind": "rest", "title": "休息"}]},
+    ])
+    assert accepted.ok, accepted.error_message
+    before = saved(composition, accepted)
+    denied = await submit(composition, "update", revision=before.revision_id,
+                          activity_id="休息", start_time="11:00")
+    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+    assert denied.details["kind"] == "activity_ambiguous"
+    assert len(denied.details["candidates"]) == 2
+    after = composition.persistence.plan_store.get_plan(
+        composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0].plan_id, ACTOR)
+    assert after.working_revision_id == before.revision_id
