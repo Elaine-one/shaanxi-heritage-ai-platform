@@ -191,13 +191,43 @@ def _stage_allowed_tools(rt, task):
 
     ``allowed_tools=None`` 表示"不限制"，``()`` 表示"一个都不许"——两者语义
     不同，不能把 None 归一成空元组（审核前车：会让测试与无目录装配全禁工具）。
+
+    阶段白名单是**收窄**，不是提示：交集为空必须 fail-closed（返回空元组，
+    调用方拒绝全部工具），不能回退到运行期全量集。旧实现
+    ``narrowed or allowed`` 在工具改名/目录裁剪时会让整段收窄静默消失，
+    模型拿到全量工具（2026-11-03 契约审计 P0）。
     """
     allowed = getattr(rt, "allowed_tools", None)
     stage = tuple(getattr(task, "allowed_tools", ()) or ()) if task is not None else ()
-    if not stage or allowed is None:
+    if not stage:
         return allowed
-    narrowed = tuple(name for name in allowed if name in stage)
-    return narrowed or allowed
+    if allowed is None:
+        # 运行期不限制时，阶段白名单就是唯一限制（不能因为 None 而放行全量）。
+        return stage
+    return tuple(name for name in allowed if name in stage)
+
+
+def _reject_disallowed_calls(calls, effective_tools):
+    """把阶段外的已调度调用改写成 reject 结果（planner 与恢复批次共用）。
+
+    恢复批次的 ``kind=scheduled`` 条目来自旧 checkpoint，不会再走 planner；
+    只把阶段集传给执行上下文而不做 reject，会让旧现场的 ``update_draft``
+    直接到达 executor（对抗审核已复现）。执行门必须与规划器同源。
+    """
+    if effective_tools is None:
+        return {}
+    allowed = set(effective_tools)
+    return {
+        call.tool_call_id: {
+            "kind": "reject",
+            "call": _tool_call_to_dict(call),
+            "result": _tool_result_to_dict(ToolResult(
+                tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                error_message=f"工具不可用: {call.name}",
+                error_code=ErrorCode.THREAD_FORBIDDEN, retryable=False)),
+        }
+        for call in calls if call.name not in allowed
+    }
 
 
 def _lookup_task(ctx: KernelContext):
@@ -412,6 +442,20 @@ class AgentStepsMiddleware(AgentMiddleware):
                 result = _tool_result_from_dict(entry["result"])
             calls.append(call)
             results.append(result)
+
+        # fatal 工具错误（如报告工作稿缺口）：工具层已把异常转成 ToolResult，
+        # 旧行为是模型继续重试、最终按预算耗尽结算（语义错误）。带
+        # details.fatal=True 的结果在此终止 Run，由结算映射落到真实原因。
+        fatal = next((result for result in results
+                      if not result.ok and (result.details or {}).get("fatal") is True),
+                     None)
+        if fatal is not None:
+            raise HarnessRuntimeError.from_error(
+                code=fatal.error_code or ErrorCode.TOOL_ERROR,
+                message=fatal.error_message or "工具执行失败",
+                details={**(fatal.details or {}), "fatal_tool_error": True},
+                run_id=ctx.run_id,
+                correlation_id=fatal.tool_call_id)
 
         # 连续失败计数：一次失败 +1，成功清零（含被拒调用——与旧图一致）。
         streaks = dict(working.get("tool_failure_streaks") or {})
@@ -783,10 +827,19 @@ class AgentStepsMiddleware(AgentMiddleware):
             or model_step_limit - model_steps <= task.reserve_steps
             or (deadline - utc_now()).total_seconds() <= task.reserve_seconds))
         if finalizing:
+            # 阶段感知：报告任务禁改稿，收尾注记不能教被禁工具（契约审计 2026-11-03 P0）。
+            # 以 TaskContract 自己的工具面为唯一判据，不按任务名硬编码。
+            can_edit = not (task and task.allowed_tools
+                            and "edit_working_draft" not in task.allowed_tools)
+            edit_step = (
+                "用 edit_working_draft 的 update 逐项修正具体冲突（每次只改一处，失败按返回的 "
+                "next_step 修正一次，不重建整天、不重新研究）"
+                if can_edit else
+                "按 repair_feedback 只修正 notes 表达（本阶段不能修改工作稿；"
+                "工作稿缺口如实标注并结束本次报告）")
             budget_nudge = system_note_entry(
                 "进入收尾预留：停止非关键研究和拓展，只做三件事——读取当前工作稿；"
-                "用 edit_working_draft 的 update 逐项修正具体冲突（每次只改一处，失败按返回的 "
-                "next_step 修正一次，不重建整天、不重新研究）；调用 prepare_travel_report 生成保存。"
+                + edit_step + "；调用 prepare_travel_report 生成保存。"
                 "来源确实变化时才用 begin_report_task + supersedes_operation_id 重绑定，保持 "
                 "purpose/core_requirements 不变。不能把未完成任务说成成功；辅助未知可如实标注，"
                 "核心缺口必须保留。")
@@ -1210,7 +1263,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             loop_updates = self._record_and_detect_loop(state, ctx, real_calls)
             updates.update(loop_updates)
             if not loop_updates.get("loop_hard_stop"):
-                updates["batch_plan"] = await self._plan_tool_batch(state, ctx, real_calls)
+                updates["batch_plan"] = await self._plan_tool_batch(state, ctx, real_calls, task)
                 return updates
             # 硬停：本批调度整体拒绝（不执行），模型基于已有结果收尾。
             from Agent.runtime.stage_journal import digest as _dg
@@ -1331,10 +1384,15 @@ class AgentStepsMiddleware(AgentMiddleware):
         return updates
 
     async def _plan_tool_batch(self, state: Mapping[str, Any], ctx: KernelContext,
-                               calls: list[dict[str, Any]]) -> dict[str, Any]:
+                               calls: list[dict[str, Any]], task=None) -> dict[str, Any]:
         """批级决策（旧 tool_step 批处理段的等价物；激活先行串行执行）。"""
         rt = ctx.rt
         round_index = int(state.get("tool_rounds", 0))
+        # 阶段工具面是**唯一**执行权威：schema 披露与执行门必须用同一个集合。
+        # 旧实现执行门取 rt.allowed_tools（运行期全量），报告阶段模型仍可执行
+        # update_draft/start_planning（只是看不见）——白名单形同虚设。
+        # task 由 after_model 传入：不再每轮重复查库（含 digest 读取）。
+        effective_tools = _stage_allowed_tools(rt, task)
         call_objs = [
             ToolCallRequest(tool_call_id=str(call["tool_call_id"]),
                             name=str(call["name"]),
@@ -1357,7 +1415,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 payload={"tool_call_id": call.tool_call_id, "name": call.name,
                          "tool_round": round_index},
                 correlation_id=call.tool_call_id)
-        tool_execution_context = build_tool_execution_context(ctx, state, deadline=_deadline(state))
+        tool_execution_context = build_tool_execution_context(
+            ctx, state, deadline=_deadline(state),
+            allowed_tool_names=effective_tools)
         if rt.tool_journal is not None:
             for call in call_objs:
                 await reconcile_journal_unknown(ctx, call, state=dict(state),
@@ -1367,19 +1427,10 @@ class AgentStepsMiddleware(AgentMiddleware):
         plan: dict[str, Any] = {}
         for call in call_objs:
             plan[call.tool_call_id] = {"kind": "scheduled", "call": _tool_call_to_dict(call)}
-        # capability 策略（B07-C4）：不在 allowed 集合的调用不到达 executor。
-        allowed_names = set(rt.allowed_tools) if rt.allowed_tools is not None else None
-        if allowed_names is not None:
-            for call in call_objs:
-                if call.name not in allowed_names:
-                    plan[call.tool_call_id] = {
-                        "kind": "reject",
-                        "call": _tool_call_to_dict(call),
-                        "result": _tool_result_to_dict(ToolResult(
-                            tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                            error_message=f"工具不可用: {call.name}",
-                            error_code=ErrorCode.THREAD_FORBIDDEN, retryable=False)),
-                    }
+        # capability 策略（B07-C4）：不在阶段允许集合的调用不到达 executor。
+        # 必须用 effective_tools（阶段交集），不能用 rt.allowed_tools（运行期
+        # 全量）——否则报告阶段可执行白名单外的 update_draft/start_planning。
+        plan.update(_reject_disallowed_calls(call_objs, effective_tools))
         # T2-5 工具目录晋升：延迟披露工具未晋升（未经 search_tools/load_skill
         # 确认可用，或目录已变化致旧晋升作废）→ 拒绝该调用（可修正，不终止
         # Run）。常驻工具与非延迟工具不受影响；catalog 未装配时短路。

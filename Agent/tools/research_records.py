@@ -14,7 +14,7 @@ RESEARCH_TOOL = "read_thread_research"
 def research_descriptor():
     return ToolDescriptor(
         name=RESEARCH_TOOL,
-        description="读取本会话真实研究。默认给可用的有界资料视图，非遗查询保留各项目编号/名称/地区；可按记录、工具、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。summary 的 truncated_fields 只表示模型视图截断，不代表原文缺失：需要完整原文或跨过 160 字截断时，指定单个 record_id、view=text、text_offset 续读；next_offset 只表示还有其他记录，与正文 next_text_offset 不同。",
+        description="读取本会话真实研究。默认给可用的有界资料视图，非遗查询保留各项目编号/名称/地区；可按记录、工具、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。summary 的 truncated_fields 只表示模型视图截断，不代表原文缺失：需要完整原文时，对**单条** record_id 用 view=\"fields\"+fields 一次取字段全文（先看 projection.available_fields 的字段名），或 view=\"text\"+text_offset 续读单条正文；不要对多份记录循环分页。next_offset 只表示还有其他记录，与正文 next_text_offset 不同。",
         input_schema={"type": "object", "properties": {
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -143,8 +143,9 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                                              "inheritors", "protection"],
                             "quote_hint": ("quote 必须逐字来自该记录中同一项目的字段；"
                                            "模型视图截断时用 read_thread_research("
-                                           "record_ids=[...], view=\"text\") 读完整原文，"
-                                           "不要改写、拼接或跨项目引用。"),
+                                           "record_ids=[\"<单条记录>\"], view=\"fields\", "
+                                           "fields=\"introduction,features\") 对单条记录"
+                                           "一次取字段全文，不要改写、拼接或跨项目引用。"),
                             "note": "把该记录写入引用这些项目的 heritage 活动的 observation_ids",
                         }
                 return captured

@@ -5,6 +5,7 @@ allowed-tools:
   - update_draft
   - edit_working_draft
   - read_working_draft
+  - query_heritage
   - lookup_travel_location
   - lookup_travel_route
   - ask_user
@@ -13,6 +14,8 @@ metadata:
 ---
 
 # 行程修订
+
+**阶段边界**：若当前任务注记已有 `operation_id`（报告任务进行中），本技能只读——不要调用 `update_draft`/`edit_working_draft`；需要改稿时按 export-preview 的阶段边界结束本次报告，回到对话处理。
 
 1. 先用 `read_working_draft` 读取实际版本，确认改哪天、哪个活动。条件变更用 `update_draft` 记录，活动变更用 `edit_working_draft`；不调用私有重算助手。
 2. 以最新 expected_revision_id 和 expected_draft_version 提交。replace_days 仅用于首次或整日重排；修正单条活动优先用 update 并只传变化字段，不要为改一处重建整天。编辑失败不会修改当前工作版本；成功返回新的 revision_id。同一响应对同一工作稿只提交一次，多个新增合并 add_many。查询得到的非遗项目必须把对应 `query_heritage` 的 `research_record_status.record_id` 填入 `observation_ids`；工具拒绝时按返回的活动位置/记录 ID 补齐，不要只改名称或换用其他项目记录。

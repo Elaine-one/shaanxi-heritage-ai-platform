@@ -37,6 +37,7 @@ from .execution import (
     build_tool_execution_context,
     execute_scheduled_batch,
     prior_round_usage,
+    reconcile_journal_unknown,
     rendered_tool_content,
 )
 
@@ -87,10 +88,16 @@ class ToolDelegateMiddleware(AgentMiddleware):
 
     async def _run_recovery_batch(self, ctx, rt, state, plan):
         # 恢复路径与规划器同作用域（tool_step 阶段身份）。
-        from .steps import _scope_stage
+        from .steps import (
+            _lookup_task, _reject_disallowed_calls, _scope_stage,
+            _stage_allowed_tools,
+        )
 
         _scope_stage(ctx, state, "tool_step", int(state.get("tool_rounds", 0)))
         rt = ctx.rt
+        # 恢复批次同样受阶段工具面约束（与 _plan_tool_batch 同源）：
+        # 不仅传执行上下文，还要把阶段外调用改写成 reject 结果。
+        effective_tools = _stage_allowed_tools(rt, _lookup_task(ctx))
         scheduled_ids = [cid for cid, e in plan.items()
                          if isinstance(e, Mapping) and e.get("kind") == "scheduled"]
         round_index = int(state.get("tool_rounds", 0))
@@ -105,12 +112,32 @@ class ToolDelegateMiddleware(AgentMiddleware):
                             arguments=dict(plan[cid]["call"].get("arguments") or {}))
             for cid in scheduled_ids
         ]
+        tool_execution_context = build_tool_execution_context(
+            ctx, state, deadline=_deadline(state),
+            allowed_tool_names=effective_tools)
+        # journal-unknown 对账必须先于能力拒绝：一条越权的写调用可能已经执行过，
+        # 直接 reject 会把 unknown 结果掩盖成普通工具错误（与 planner 同序）。
+        if rt.tool_journal is not None:
+            for call in call_objs:
+                await reconcile_journal_unknown(
+                    ctx, call, state=dict(state), round_index=round_index,
+                    tool_execution_context=tool_execution_context,
+                    prior_usage=prior_usage)
+        # 阶段外调用改写为 reject（与 planner 同源）；被拒调用也要有结果，
+        # 否则委托层按 call_id 取结果会 KeyError。
+        rejections = _reject_disallowed_calls(call_objs, effective_tools)
+        if rejections:
+            plan = {**plan, **rejections}
+            scheduled_ids = [cid for cid, e in plan.items()
+                             if isinstance(e, Mapping) and e.get("kind") == "scheduled"]
+            call_objs = [call for call in call_objs if call.tool_call_id in scheduled_ids]
         reuse_by_call: dict = {}
         results = await execute_scheduled_batch(
             ctx, state, call_objs, round_index=round_index, emitted=emitted,
-            tool_execution_context=build_tool_execution_context(
-                ctx, state, deadline=_deadline(state)),
+            tool_execution_context=tool_execution_context,
             prior_usage=prior_usage, reuse_by_call=reuse_by_call)
+        for call_id, entry in rejections.items():
+            results[call_id] = (_tool_result_from_dict(entry["result"]), False)
         return results, reuse_by_call
 
     @staticmethod

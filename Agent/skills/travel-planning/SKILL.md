@@ -21,6 +21,8 @@ metadata:
 
 # 行程规划
 
+**阶段边界**：若当前任务注记已有 `operation_id`（报告任务进行中），本技能只读——不要编辑工作稿或记录条件；需要改稿时按 export-preview 的阶段边界结束本次报告，回到对话处理。
+
 ## 何时使用
 
 用户表达出行意愿、或正在讨论出发地/天数/出行方式/同行人数/预算时。用户只是
@@ -95,7 +97,8 @@ metadata:
 - 缺少关键条件时用 `ask_user` 提问，优先问最影响建议的问题；**缺多个条件时用
   `questions` 一次问 2-4 题**（一次中断、用户统一提交，避免反复追问；每题可带自己的
   选项与 field），只缺一个时用 `question`；字段问题声明 `field`，
-  其余用对话解释。无歧义单字段答案可能自动写入，复合回答仍用 `update_draft` 核对。
+  其余用对话解释。无歧义单字段答案可能自动写入，复合回答用 `update_draft` 一次记录，
+  以其返回的 summary/missing 核对，不要再读一遍工作稿。
 - 提问卡承载实际问题，正文只在需要时说明取舍；信息足够就继续执行。澄清次数由关键缺口决定，不为凑齐表单追问，也不在正文列出待问问题后悬置回合。
 - 可用 `get_favorites` 获取真实收藏；用户想挑选时提供项目多选卡：
   `field=selected_heritage_ids`、`multi_select=true`，选项使用真实
@@ -110,7 +113,9 @@ metadata:
 ### 活动提交边界
 
 - 始终使用最新 expected_revision_id 和 expected_draft_version；版本冲突先读最新状态，字段/来源拒绝按具体诊断修正。
-- 同一响应对同一工作稿只提交一次，多条新增合并 add_many；整段修订用 replace_days （可一次多天）而不是连续多次 update。replace_days 仅替换明确列出的日，其他日保持。
+- 同一响应对同一工作稿只提交一次，多条新增合并 add_many；操作类型按
+  `edit_working_draft` 的工具说明选择（首次/整日提案与单条修正的边界以工具说明为准），
+  不要为改一处重建整日。
 - 交通必须声明 origin/destination/mode。路线估算只能绑定本会话真实 route_record_id，不能把模型数字提交为 provider 测量。
 - 手选/收藏非遗保留真实 heritage_id；普通 POI/餐饮/休息不能冒充非遗身份。查询得到的项目还必须把同一次 `query_heritage` 的 `research_record_status.record_id` 填进该活动的 `observation_ids`，只写 heritage_id 会被拒绝；工具错误会给出可用记录 ID，按提示补齐后重试。地点未知时留空并保留缺口。
 - 编辑成功只表示新工作版本已保存；要更新报告还需生成新的报告版本。报告目标形成后不能删改用户核心要求；工作稿变化后用 `begin_report_task` + supersedes_operation_id 重绑定。

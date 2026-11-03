@@ -1174,11 +1174,11 @@ def render_planning_guidance(
             f"建议补充（不阻塞）：{'、'.join(missing)}。不要为了补齐字段而阻塞用户；"
             "可按默认值/合理假设先形成工作稿，预算等未定项在报告中如实标注。")
     else:
-        lines.append("当前统一工作稿可从空白开始；用 read_working_draft 查看，用 edit_working_draft 局部添加、改动、移动或排序，不重排未指定日期。路线距离/时长需查询后关联，活动顺序与建议时间可由模型安排。")
+        lines.append("当前统一工作稿可从空白开始；规划阶段用 read_working_draft 查看、用 edit_working_draft 局部添加、改动、移动或排序，不重排未指定日期（报告任务内不改稿）。路线距离/时长需查询后关联，活动顺序与建议时间可由模型安排。")
     lines.append(
-        "生成报告的前提是工作稿至少有一个行程日与活动；没有活动时先用 "
-        "edit_working_draft 形成工作稿，再 begin_report_task。报告任务只做表达、"
-        "审阅和保存，不在报告任务里重新排行程。")
+        "生成报告的前提是工作稿至少有一个行程日与活动；没有活动时先按规划技能形成工作稿，"
+        "再 begin_report_task。报告任务只做表达、审阅和保存，不在报告任务里重新排行程，"
+        "也不能在报告任务里改稿。")
     lines.append(_UI_AFFORDANCE_BLOCK)
     preferences = tuple(draft.manual_preferences) + tuple(draft.favorite_preferences)
     if preferences:

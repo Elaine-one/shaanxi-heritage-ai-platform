@@ -41,6 +41,9 @@ def terminal_operation_outcome(run_status, error_code=None, *, review_exhausted=
                      "status": str(run_status)[:32]})
     if error_code == "RUN_LIMIT_EXCEEDED":
         return "incomplete", "budget_exhausted"
+    if error_code == "REPORT_DRAFT_INVALID":
+        # 工作稿事实缺口：不是预算问题，也不是 provider 故障；用户改稿后可重试。
+        return "incomplete", "invalid_report"
     if error_code == "CHECKPOINT_FAILURE":
         return "failed", "execution_recovery_required"
     if run_status == "failed":

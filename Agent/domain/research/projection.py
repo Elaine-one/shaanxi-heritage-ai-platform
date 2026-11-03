@@ -52,6 +52,13 @@ def _heritage_summary(view, result, character_limit, omitted, *, full_text_avail
     if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
         return None
     original_items = [item for item in payload["items"] if isinstance(item, dict)]
+    # 可请求的字段名（view="fields" 的合法输入）：模型不必猜字段名。
+    # 不截断：14 个字段名约 179 字符；截断会把 name/region 排除，误导模型
+    # 以为这些字段不可读（它们实际仍可传名读取）。
+    available_fields = sorted({
+        key for item in original_items for key, value in item.items()
+        if isinstance(value, str) and value.strip()
+        and key.lower() not in _PRIVATE_FIELDS})
     identity_fields = ("heritage_id", "name", "category", "region", "level", "batch")
     for text_limit in (120, 60, 0):
         items = []
@@ -63,7 +70,8 @@ def _heritage_summary(view, result, character_limit, omitted, *, full_text_avail
             items.append(compact)
         summary = {**view, "result": {"items": items, "count": payload.get("count", len(original_items))},
                    "projection": {"view": "summary", "truncated": True,
-                       "omitted_fields": sorted(omitted), "detail_view": "text",
+                       "omitted_fields": sorted(omitted), "detail_view": "fields",
+                       "available_fields": available_fields,
                        "detail_text_offset": 0, "omitted_items": 0,
                        "full_text_available": full_text_available}}
         if "ok" in payload:

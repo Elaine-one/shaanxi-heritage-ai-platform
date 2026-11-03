@@ -17,7 +17,8 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan, Value
 class ReportContentConflict(ValueError):
     """可修复的领域拒绝；诊断只定位字段，不携带报告/观察全文。"""
 
-    def __init__(self, message, *, field, next_step, activity_id=None, record_id=None):
+    def __init__(self, message, *, field, next_step, activity_id=None, record_id=None,
+                 draft_issue=False):
         super().__init__(message)
         self.details = {"kind": "report_content_conflict", "field": field,
                         "next_step": next_step}
@@ -25,6 +26,10 @@ class ReportContentConflict(ValueError):
             self.details["activity_id"] = activity_id
         if record_id is not None:
             self.details["record_id"] = record_id
+        #: 计划事实冲突（日期/时刻/交通/返程/路线测量）：报告阶段改不了工作稿，
+        #: 必须交给同一 Run 的 draft-issue 守卫计数并终止，而不是让模型反复重试。
+        if draft_issue:
+            self.details["draft_issue"] = True
 
 
 class ActivityNote(Value):
@@ -1158,7 +1163,7 @@ def _evidence_next_step(status):
                 "（天气要覆盖活动日期；非遗身份要同一 heritage_id）。库外体验改用 poi，"
                 "不要标 heritage；没有可用记录时删除该主张。")
     return ("逐条核对 core_evidence：quote 必须逐字来自 record_id 的真实返回且属于同一项目/活动；"
-            "需要全文时用 read_thread_research(record_ids=[...], view=\"text\")。"
+            "需要全文时用 read_thread_research(record_ids=['单条记录'], view=\"fields\")。"
             "无法取得原文时删除无依据细节；计划事实用 proof=activity_fact+basis=plan_*，"
             "版本变更用 proof=baseline+change=*，自由文本外部事实（开放/演出/票价/知识）必须有 quote。")
 
@@ -1169,7 +1174,7 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
     plan = ActivityPlan.from_payload(revision.payload)
     if not any(day.items for day in plan.days):
         raise ReportContentConflict("尚无有效行程，不能生成报告", field="days.items",
-            next_step="先用 edit_working_draft 提交统一活动，再重绑定报告来源。")
+            next_step="先按规划技能形成工作稿，再重绑定报告来源。", draft_issue=True)
     known = {item.activity_id for day in plan.days for item in day.items}
     note_map = {item.activity_id: item for item in notes.activity_notes}
     if len(note_map) != len(notes.activity_notes) or not set(note_map) <= known:
@@ -1180,7 +1185,7 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
             if re.search(r"\d{1,2}[:：]\d{2}", getattr(note, field)):
                 raise ReportContentConflict("具体时刻只能由统一活动事实渲染",
                     field=f"activity_notes.{index}.{field}", activity_id=note.activity_id,
-                    next_step="解释只保留看点和建议；需要调整时刻时用 edit_working_draft 修改活动并重绑定来源。")
+                    next_step="解释只保留看点和建议；具体时刻由活动字段承载，不要写进 insight/tips。")
     audit = claim_audit if claim_audit is not None else audit_claims(
         plan, notes, observations, core_count=core_count)
     if audit["errors"]:
@@ -1387,7 +1392,8 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                 if record is None or record.get("tool_name") != "lookup_travel_route":
                     raise ReportContentConflict("报告缺少绑定路线观察", field="route_record_id",
                         activity_id=item.activity_id, record_id=item.route_record_id,
-                        next_step="用 read_thread_research 核对本会话真实路线记录，再修正活动绑定。")
+                        next_step="用 read_thread_research 核对本会话真实路线记录，再修正活动绑定。",
+                        draft_issue=True)
                 query = record["query"]
                 # 与工作稿侧同一个语义判定（行政区前缀/别名/分支守卫）：逐字相等
                 # 会让"编辑能通过的合法工作稿，报告永远发不出去"（真机 2026-11-01）。
@@ -1396,27 +1402,29 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
                                                 item.destination.name)):
                     raise ReportContentConflict("路线观察与活动两端不一致", field="route_record_id",
                         activity_id=item.activity_id, record_id=item.route_record_id,
-                        next_step="查询当前起终点的真实路线，更新活动绑定，再重绑定报告来源。")
+                        next_step="核对当前起终点的真实路线与活动绑定。", draft_issue=True)
                 data = record["result"].get("result", {})
                 distance, measured = data.get("distance_km"), data.get("duration_minutes")
                 for value in (distance, measured):
                     if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0):
                         raise ReportContentConflict("路线测量结构不合法", field="route_record_id",
                             activity_id=item.activity_id, record_id=item.route_record_id,
-                            next_step="该路线观察没有有效测量；重新查询，不把异常数值作为交通依据。")
+                            next_step="该路线观察没有有效测量；不把异常数值作为交通依据。",
+                            draft_issue=True)
                 if measured is not None and item.duration_minutes is not None and measured > item.duration_minutes:
                     raise ReportContentConflict(
                         f"计划交通时长 {item.duration_minutes} 分钟小于已绑定实测 "
                         f"{int(math.ceil(measured))} 分钟", field="duration_minutes",
                         activity_id=item.activity_id, record_id=item.route_record_id,
-                        next_step=(f"用 edit_working_draft 把该交通 duration_minutes 改为 ≥"
-                                   f"{int(math.ceil(measured))} 分钟，并顺延后续活动，再重绑定来源。"))
+                        next_step=(f"该交通 duration_minutes 需 ≥{int(math.ceil(measured))} 分钟，"
+                                   "并顺延后续活动。"),
+                        draft_issue=True)
                 if item.start_minute is not None and measured is not None and item.duration_minutes is None:
                     end = item.start_minute + math.ceil(measured)
                     if end > 1440:
                         raise ReportContentConflict("路线估算跨过午夜，需要拆分活动", field="start_time",
                             activity_id=item.activity_id, record_id=item.route_record_id,
-                            next_step="用 edit_working_draft 把跨日交通拆成对应日期的活动，再重绑定来源。")
+                            next_step="跨日交通需要拆成对应日期的活动。", draft_issue=True)
                     facts["end_time"] = f"{int(end) // 60:02d}:{int(end) % 60:02d}"
                 facts["route"] = dict(record_id=item.route_record_id, distance_km=distance,
                                       measured_minutes=measured, queried_at=record["queried_at"],
@@ -1424,7 +1432,7 @@ def build_report_document(revision, notes: ReportNotes, *, observations: dict, t
             if item.start_minute is not None and previous_end is not None and item.start_minute < previous_end:
                 raise ReportContentConflict("路线观察对应的到达时间与下一活动重叠", field="start_time",
                     activity_id=item.activity_id,
-                    next_step="用 edit_working_draft 调整该活动及后续活动，预留实际交通时间后重绑定来源。")
+                    next_step="该活动及后续活动需要预留实际交通时间。", draft_issue=True)
             if end is not None:
                 previous_end = end
             used_observations.update(item.observation_ids)

@@ -405,5 +405,7 @@ async def test_query_heritage_capture_names_the_observation_field_and_record_id(
     assert binding["heritage_ids"] == ["heritage-19"]
     assert binding["items"][0]["heritage_id"] == "heritage-19"
     assert "introduction" in binding["quote_fields"]
-    assert "view=\"text\"" in binding["quote_hint"]
+    # 2026-11-03：全文读取统一为单条 view="fields" 一次取，不再教 view="text" 分页。
+    assert "view=\"fields\"" in binding["quote_hint"]
+    assert "单条" in binding["quote_hint"]
     assert binding["note"] == "把该记录写入引用这些项目的 heritage 活动的 observation_ids"

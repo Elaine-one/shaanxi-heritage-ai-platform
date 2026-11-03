@@ -70,7 +70,7 @@ def delivery_status(draft, revision, itinerary) -> dict:
         blockers.append({
             "code": "requirements_changed",
             "message": "条件已更新，工作稿尚未按最新条件重新校验。",
-            "next_step": "先按最新条件重新提交工作稿（edit_working_draft），再生成攻略。",
+            "next_step": "先按最新条件重新提交工作稿，再生成攻略。",
         })
     # 返程未闭环/归属未核实：**advisory 而非 blocker**。真机 city_poi_sequence
     # 场景证明此类行程可以 partial 保存；但 S02 显示当用户核心主张引用返程

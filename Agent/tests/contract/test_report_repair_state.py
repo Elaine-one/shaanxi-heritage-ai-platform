@@ -98,4 +98,5 @@ def test_update_task_tells_model_not_to_reask_a_stated_change():
         operations=SimpleNamespace(latest_for_run=lambda *args: row)))
     task = policy.current(run_id="run", thread_id="thread", actor_user_id="owner")
     assert "不要为同一改动再发起交互" in task.pending_instruction
-    assert "最小改动" in task.pending_instruction
+    # 去具体题面（O3）：不再以"如自由休息"举例，改为按用户点名的改动落实。
+    assert "按用户点名的改动" in task.pending_instruction

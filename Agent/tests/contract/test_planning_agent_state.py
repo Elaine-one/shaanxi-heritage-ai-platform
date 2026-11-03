@@ -190,18 +190,25 @@ def test_authenticated_snapshot_filters_private_entries_and_failure_is_explicit(
 
 
 def test_guidance_builds_working_plan_before_report_declaration():
-    """C71 交付顺序：没有非空工作稿不能激活报告；预算等建议项不阻塞。"""
+    """每步 guidance 只承载状态；工作流指令归核心指令/技能（单一来源）。
+
+    旧 guidance 写死"先用 edit_working_draft 形成工作稿"——在报告任务里与
+    阶段工具面直接矛盾（契约审计 2026-11-03 C1）。工作流规则已移回核心指令
+    与 export-preview 技能；guidance 只保留状态与交付边界。
+    """
     store = FakeDraftStore()
     create(store, {"departure_location": "西安", "travel_days": 7})
     store.get_by_thread = lambda thread, actor: store._draft if actor == "u1" else None
     text = _planning_guidance_provider(store)("t1", "u1")
-    assert "先用 read_working_draft 检查工作稿" in text
-    assert "没有行程活动时先用 edit_working_draft 形成" in text
-    assert "再 begin_report_task" in text
-    assert "不在报告任务里排行程" in text
+    assert "当前草稿编号" in text
+    assert "当前需求版本" in text
+    assert "报告只渲染工作稿" in text
     assert "不阻塞" in text
-    # 仍然是条件式建议：普通咨询/无关问答不能被改写成必须报告。
-    assert "若用户本轮明确要求生成或更新攻略" in text
+    # guidance 不再给出与阶段相关的工具步骤（由技能按当前工具面承担）。
+    assert "edit_working_draft" not in text
+    assert "read_working_draft" not in text
+    from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
+    assert "先形成至少一个行程日与活动" in travel_assistant_core_instruction()
 
 
 def test_working_view_uses_verified_place_scope_for_return_day():

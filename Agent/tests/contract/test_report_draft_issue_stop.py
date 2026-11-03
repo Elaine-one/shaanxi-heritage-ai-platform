@@ -25,9 +25,9 @@ from Agent.runtime import HarnessRuntimeError
 from Agent.tools.report_preparation import build_report_tool
 
 
-def _service_error(message: str) -> HarnessRuntimeError:
+def _service_error(message: str, details: dict | None = None) -> HarnessRuntimeError:
     return HarnessRuntimeError.from_error(
-        code=ErrorCode.VALIDATION_ERROR, message=message)
+        code=ErrorCode.VALIDATION_ERROR, message=message, details=details)
 
 
 def _service(compose_error: HarnessRuntimeError | None):
@@ -75,19 +75,42 @@ def _prepare(resolver, notes, context=None):
 
 @pytest.mark.asyncio
 async def test_draft_issue_fails_twice_then_terminates():
+    # 生产契约：领域冲突的 details 带 evidence_status；guard 只认结构化字段。
     resolver, _ = _service(_service_error(
         "报告证据引用不成立（plan_fact_missing）：返程未闭环"
-        "（返程日落点跨城市、归属未核实；status=ambiguous）"))
+        "（返程日落点跨城市、归属未核实；status=ambiguous）",
+        {"evidence_status": "plan_fact_missing", "activity_id": "a-1"}))
     notes = {"title": "行程", "overview": "测试"}
     context = _context()  # 生产语义：同一 Run 共享同一 execution_context 对象
     with pytest.raises(HarnessRuntimeError) as first:
         await _prepare(resolver, notes, context)
     assert first.value.error.code is ErrorCode.VALIDATION_ERROR  # 第一次原样透传
+    assert first.value.error.details["stage"] == "report"
+    assert "不能修改工作稿" in first.value.error.details["next_step"]
     with pytest.raises(HarnessRuntimeError) as second:
         await _prepare(resolver, notes, context)
-    assert second.value.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
+    # 业务缺陷终止：不再伪装成预算耗尽（RUN_LIMIT_EXCEEDED）。
+    assert second.value.error.code is ErrorCode.REPORT_DRAFT_INVALID
     assert second.value.error.details["kind"] == "report_draft_issue"
-    assert "修正工作稿" in str(second.value)
+    assert second.value.error.details["fatal"] is True
+    assert second.value.error.details["evidence_status"] == "plan_fact_missing"
+    assert "本次报告已终止" in str(second.value)
+
+
+@pytest.mark.asyncio
+async def test_message_only_error_is_not_a_draft_issue():
+    """旧文案不再触发 guard：分类以 details 为准，不靠中文子串。
+
+    文案一改 guard 就静默失效，是审计点名的脆弱契约；只有服务端携带
+    evidence_status/return_status 才计数。
+    """
+    resolver, calls = _service(_service_error(
+        "报告证据引用不成立（plan_fact_missing）：返程未闭环"))
+    for _ in range(3):
+        with pytest.raises(HarnessRuntimeError) as error:
+            await _prepare(resolver, {"title": "行程", "overview": "测试"})
+        assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+    assert len(calls) == 3
 
 
 @pytest.mark.asyncio
@@ -179,11 +202,16 @@ async def test_report_content_conflict_path_also_counts():
         operations = _Ops()
 
         def compose(self, **kwargs):
-            raise ReportContentConflict(
+            # 生产契约：build_report_document 在构造后 update evidence_status；
+            # 这里照实携带，分类不依赖文案。
+            error = ReportContentConflict(
                 "报告证据引用不成立（plan_fact_missing）：返程未闭环"
                 "（工作稿没有返程交通；status=absent）",
                 field="core_evidence",
                 next_step="补一条从最后一站返回出发地的交通活动。")
+            error.details.update(evidence_status="plan_fact_missing",
+                                 activity_id="a-1")
+            raise error
 
         def publish_prepared(self, *args, **kwargs):
             return {"saved": True}
@@ -197,6 +225,6 @@ async def test_report_content_conflict_path_also_counts():
         if attempt < 2:
             assert error.value.error.code is ErrorCode.VALIDATION_ERROR
         else:
-            assert error.value.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
+            assert error.value.error.code is ErrorCode.REPORT_DRAFT_INVALID
             assert error.value.error.details["kind"] == "report_draft_issue"
     assert len(calls) == 0

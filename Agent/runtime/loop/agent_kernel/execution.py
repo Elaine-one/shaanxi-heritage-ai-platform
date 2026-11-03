@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from Agent.core.contracts import ErrorCode, EventType, utc_now
 
@@ -58,12 +58,21 @@ __all__ = [
 ]
 
 
+_UNSET = object()
+
+
 def build_tool_execution_context(
     ctx, state: Mapping[str, Any], *, deadline: datetime,
+    allowed_tool_names: Sequence[str] | None | object = _UNSET,
 ) -> dict[str, Any]:
     """构造单次工具执行的上下文（旧 tool_step 头部的等价物）。
 
     含执行历史读取器、allowed_tools 注入与有界审阅网关（预算与主循环同源）。
+
+    ``allowed_tool_names`` 是**阶段有效工具面**（``_stage_allowed_tools`` 的
+    结果）。旧实现固定取 ``rt.allowed_tools``（运行期全量），导致
+    ``search_tools`` 在报告阶段仍披露并晋升白名单外工具（契约审计 P0）。
+    未传时保持旧行为（兼容非阶段调用点）。
     """
     rt = ctx.rt
     tool_execution_context = dict(rt.execution_context or {})
@@ -73,8 +82,10 @@ def build_tool_execution_context(
             dict(state), decode_call=_tool_call_from_dict, decode_result=_tool_result_from_dict),
         run_id=ctx.run_id, thread_id=ctx.thread_id, actor_user_id=rt.actor_user_id,
         archive=reader_archive)
-    if rt.allowed_tools is not None:
-        tool_execution_context["_allowed_tool_names"] = list(rt.allowed_tools)
+    effective = (getattr(rt, "allowed_tools", None)
+                 if allowed_tool_names is _UNSET else allowed_tool_names)
+    if effective is not None:
+        tool_execution_context["_allowed_tool_names"] = list(effective)
     if rt.auxiliary is not None:
         segment_used, token_budget = _segment_state(rt, state)
         tool_execution_context["_bounded_review_gateway"] = BoundedReviewGateway(

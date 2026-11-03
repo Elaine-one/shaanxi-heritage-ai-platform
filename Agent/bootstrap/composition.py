@@ -110,10 +110,10 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
         missing = planning_missing_labels(readiness)
         if missing:
             lines.append("建议补充（不阻塞）：" + "、".join(missing))
-        # C71 交付顺序：报告激活要求非空工作稿；不能在报告任务里先排行程。
-        lines.append("若用户本轮明确要求生成或更新攻略：先用 read_working_draft 检查工作稿；"
-                     "没有行程活动时先用 edit_working_draft 形成至少一个行程日与活动，"
-                     "再 begin_report_task。报告只渲染工作稿，不在报告任务里排行程；"
+        # C71 交付顺序：报告与工作稿是两件事；具体工具步骤由技能承担。
+        # 旧实现把"先用 edit_working_draft"写进每步引导，在报告任务里与
+        # 阶段工具面直接矛盾（契约审计 2026-11-03 C1）。
+        lines.append("报告只渲染工作稿，不在报告任务里排行程；"
                      "预算/偏好等建议项未定不阻塞，报告中如实标注。")
         if plan_store is not None:
             from Agent.domain.itinerary.working_plan import working_snapshot, working_view
@@ -132,7 +132,8 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                 lines.append("旧工作稿需显式转换；不要重排或覆盖历史。")
             else:
                 lines.append("权威工作稿：" + json.dumps(view, ensure_ascii=False))
-        lines.append("直接通过 edit_working_draft 提出统一活动，先核验时间和位置链。生成报告使用独立操作并自动保存；已保存不等于核心安排已落实。")
+        lines.append("活动写入与报告是两件事：活动按 travel-planning 形成；"
+                     "报告使用独立操作并自动保存，已保存不等于核心安排已落实。")
         return "\n".join(lines)
     return provider
 

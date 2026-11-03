@@ -64,6 +64,8 @@ _HTTP_STATUS_MAP: Final[dict[ErrorCode, int]] = {
     # 409 与 RUN_CANCELLED/RUN_ALREADY_FINISHED 同族：Run 未产出可用结果，
     # 调用方不应原样重试（需先调大预算或缩短输入）。
     ErrorCode.RUN_LIMIT_EXCEEDED: 409,
+    # 业务缺陷终止（报告工作稿缺口）：不重试，用户改稿后重新生成。
+    ErrorCode.REPORT_DRAFT_INVALID: 409,
     ErrorCode.INTERACTION_NOT_FOUND: 404,
     ErrorCode.INTERACTION_EXPIRED: 410,
     ErrorCode.INVALID_RESUME: 409,

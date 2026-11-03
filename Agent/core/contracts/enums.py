@@ -57,7 +57,7 @@ class EventType(str, Enum):
 
 
 class ErrorCode(str, Enum):
-    """Harness Error Contract 的必需错误码（正式规格 §8 + §8.1/§8.2/§8.3 扩展，共 25 个）。
+    """Harness Error Contract 的必需错误码（正式规格 §8 + §8.1/§8.2/§8.3 扩展，共 26 个）。
 
     §8.1（B07-C1）新增认证边界三码：``UNAUTHENTICATED``（session 缺失/无效统一
     认证失败）、``CSRF_FAILURE``（unsafe 方法 Django CSRF 校验失败）、
@@ -86,6 +86,10 @@ class ErrorCode(str, Enum):
     #: "运行已结束"，而实际是预算耗尽——两者对调用方的含义完全不同
     #: （前者无需重试，后者应调大预算或缩短输入）。
     RUN_LIMIT_EXCEEDED = "RUN_LIMIT_EXCEEDED"
+    #: 报告工作稿存在本阶段无法修复的事实缺口（日期/时刻/交通/返程/路线测量）。
+    #: 与 ``RUN_LIMIT_EXCEEDED`` 分开：前者是预算耗尽，本码是业务缺陷终止
+    #: （结算为 incomplete/invalid_report，提示用户改稿后重新生成）。
+    REPORT_DRAFT_INVALID = "REPORT_DRAFT_INVALID"
     INTERACTION_NOT_FOUND = "INTERACTION_NOT_FOUND"
     INTERACTION_EXPIRED = "INTERACTION_EXPIRED"
     INVALID_RESUME = "INVALID_RESUME"

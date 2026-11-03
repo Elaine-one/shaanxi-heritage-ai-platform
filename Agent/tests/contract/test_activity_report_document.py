@@ -53,7 +53,8 @@ def test_clock_in_activity_expression_identifies_the_field_and_activity_to_repai
     issue = caught.value.details
     assert issue["field"] == "activity_notes.0.tips"
     assert issue["activity_id"] == activity_id
-    assert "edit_working_draft" in issue["next_step"]
+    # 2026-11-03：报告阶段不能改稿，next_step 不再教 edit，只要求把时刻移出表达。
+    assert "具体时刻由活动字段承载" in issue["next_step"]
     assert "建议09:30出发" not in str(issue), "诊断不复制输入全文"
 
 

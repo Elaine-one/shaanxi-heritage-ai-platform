@@ -79,6 +79,36 @@ def test_large_heritage_query_is_a_structured_index_of_all_projects_not_partial_
     assert len(encoded(result)) <= 2000 and raw == original
 
 
+def test_summary_exposes_available_fields_for_one_shot_field_reads():
+    """技能让模型先看 summary 的 available_fields 再按名取全文（B2a）。
+
+    该字段必须由投影真实产出；否则模型只能猜字段名，view="fields" 会
+    静默返回 missing_fields。图片等私有大字段不得出现在清单里。
+    """
+    raw = record({"ok": True, "count": 1, "items": [
+        {"heritage_id": "heritage-19", "name": "项目", "region": "宝鸡市",
+         "introduction": "介绍" * 2000, "features": "特点" * 2000,
+         "photos": ["https://example.org/photo.jpg"]},
+    ]})
+    raw["source"] = "query_heritage"
+    projection = project_record(raw)["projection"]
+    assert projection["available_fields"] == [
+        "features", "heritage_id", "introduction", "name", "region"]
+    assert "photos" not in projection["available_fields"]
+
+
+def test_summary_available_fields_keeps_all_readable_fields():
+    """不截断：截断会把 name/region 等排除，误导模型认为不可读。"""
+    item = {"heritage_id": "heritage-19", "name": "项目", "region": "宝鸡市",
+            "introduction": "介绍" * 1200}
+    item.update({f"field{index}": f"内容{index}" for index in range(8)})
+    raw = record({"ok": True, "count": 1, "items": [item]})
+    raw["source"] = "query_heritage"
+    projection = project_record(raw)["projection"]
+    assert len(projection["available_fields"]) == 12
+    assert {"name", "region", "heritage_id"} <= set(projection["available_fields"])
+
+
 def test_nested_webpage_can_be_read_as_text_instead_of_json_fragments():
     text = "原始网页正文与联系方式。" * 400
     raw = record({"ok": True, "result": {"text": text, "url": "https://example.org/primary"}})

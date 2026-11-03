@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from Agent.orchestration.report_task_policy import REPORT_STAGE_TOOLS
 from Agent.runtime.loop.agent_kernel.steps import _stage_allowed_tools
 
@@ -46,16 +48,96 @@ def test_unknown_task_or_open_whitelist_keeps_runtime_set():
     assert _stage_allowed_tools(rt, None) == ("a", "b")
     # 任务没声明白名单：不额外收窄
     assert _stage_allowed_tools(rt, SimpleNamespace(allowed_tools=())) == ("a", "b")
-    # None 表示"不限制"，不能被归一成空元组
+    # 运行期不限制（None）但任务声明白名单：阶段白名单就是唯一限制
     rt_none = SimpleNamespace(allowed_tools=None)
-    assert _stage_allowed_tools(rt_none, SimpleNamespace(allowed_tools=REPORT_STAGE_TOOLS)) is None
+    assert _stage_allowed_tools(
+        rt_none, SimpleNamespace(allowed_tools=REPORT_STAGE_TOOLS)
+    ) == REPORT_STAGE_TOOLS
 
 
-def test_empty_intersection_falls_back_to_runtime_set():
-    """白名单与目录完全不重合时回退（避免模型一个工具都看不到）。"""
+def test_empty_intersection_fails_closed():
+    """白名单与运行期完全不重合时返回空集（零工具），不得回退全量。
+
+    旧实现 ``narrowed or allowed`` 会在工具改名/目录裁剪时静默取消整段
+    收窄，让模型拿到运行期全量工具（契约审计 2026-11-03 P0）。
+    """
     rt = SimpleNamespace(allowed_tools=("only_tool",))
     task = SimpleNamespace(allowed_tools=("prepare_travel_report",))
-    assert _stage_allowed_tools(rt, task) == ("only_tool",)
+    assert _stage_allowed_tools(rt, task) == ()
+
+
+def test_stage_whitelist_blocks_execution_not_just_schema():
+    """回归：执行门必须用阶段交集，不能只收窄 schema。
+
+    旧实现 ``_plan_tool_batch`` 用 ``rt.allowed_tools``（运行期全量）做执行
+    门，报告阶段调用白名单外的 ``update_draft`` 会照常执行（只是模型看不到
+    schema）；``search_tools`` 也按运行期集披露。这里用真实内核装配路径
+    断言：模型强行发出 ``update_draft`` 时 executor 不得被调用。
+    """
+    import asyncio
+    import json
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from Agent.core.contracts import EventType, InMemoryRuntimeEventStore, for_testing
+    from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+    from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+    from Agent.runtime.loop.agent_state import initial_agent_state
+    from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+    from Agent.runtime.task_policy import TaskContract
+    from _runtime_fakes import FakeModel, make_tool, tool_call
+
+    executed: list[dict] = []
+
+    async def _update(**kwargs):
+        executed.append(kwargs)
+        return {"ok": True}
+
+    async def _read(**kwargs):
+        return {"ok": True}
+
+    class _Policy:
+        def __init__(self, task):
+            self._task = task
+
+        def current(self, **kwargs):
+            return self._task
+
+    task = TaskContract(
+        key="report", token_budget=100_000, model_steps=10, tool_rounds=5,
+        wall_seconds=600, reserve_tokens=1000, reserve_steps=1,
+        reserve_seconds=10, output_tokens=1024, pending_instruction="",
+        allowed_tools=("read_working_draft",))
+
+    model = FakeModel([
+        ModelResponse(content="", tool_calls=[tool_call("c1", "update_draft")],
+                      token_usage=1),
+        ModelResponse(content="不改稿，如实说明缺口", done=True, token_usage=1),
+        ModelResponse(content="结束", done=True, token_usage=1),
+    ])
+    store = InMemoryRuntimeEventStore()
+    projector = RuntimeEventProjector(store)
+    rt = LoopRuntimeContext(
+        model=model,
+        executor=ToolExecutor([make_tool("update_draft", _update),
+                               make_tool("read_working_draft", _read)],
+                              default_timeout_seconds=10),
+        projector=projector, limits=for_testing(), is_cancelled=lambda: False,
+        allowed_tools=("update_draft", "read_working_draft"),
+        task_policy=_Policy(task),
+    )
+    ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+    graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+    adapter.kernel = ctx
+    asyncio.run(graph.ainvoke(
+        initial_agent_state(user_input="生成攻略", deadline_seconds=600),
+        {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+
+    assert executed == [], "阶段白名单外的工具不得到达 executor"
+    results = [event.payload for event in store.list_events("r1")
+               if event.type is EventType.TOOL_RESULT]
+    assert any("工具不可用: update_draft" in json.dumps(payload, ensure_ascii=False)
+               for payload in results)
 
 
 # ── B2b：任务注记注入"本会话已查资料摘要"（消 28 次跨 Run 重查）────────
@@ -80,6 +162,73 @@ def _policy_with(rows):
 
 def _context_with_action():
     return {"report_action": {"purpose": "draft"}}
+
+
+def test_fatal_tool_error_stops_the_run():
+    """带 details.fatal 的工具错误必须终止 Run，而不是让模型继续重试。
+
+    旧行为：`_guard_draft_issue` 抛 RUN_LIMIT_EXCEEDED，工具层转成
+    ToolResult，内核无消费点 → 模型继续提交，最终按 budget_exhausted 结算
+    （真机 draft_issue_failures=4 仍在重试）。
+    """
+    import asyncio
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from Agent.core.contracts import ErrorCode, InMemoryRuntimeEventStore, for_testing
+    from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+    from Agent.runtime.loop.agent_state import initial_agent_state
+    from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+    from _runtime_fakes import FakeModel, make_tool, tool_call
+
+    async def _fatal(**kwargs):
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.REPORT_DRAFT_INVALID,
+            message="工作稿存在报告无法绕过的缺口",
+            details={"kind": "report_draft_issue", "fatal": True})
+
+    model = FakeModel([
+        ModelResponse(content="", tool_calls=[tool_call("c1", "prepare_travel_report")],
+                      token_usage=1),
+        ModelResponse(content="继续重试", done=True, token_usage=1),
+    ])
+    store = InMemoryRuntimeEventStore()
+    projector = RuntimeEventProjector(store)
+    rt = LoopRuntimeContext(
+        model=model,
+        executor=ToolExecutor([make_tool("prepare_travel_report", _fatal)],
+                              default_timeout_seconds=10),
+        projector=projector, limits=for_testing(), is_cancelled=lambda: False,
+    )
+    ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+    graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+    adapter.kernel = ctx
+    with pytest.raises(HarnessRuntimeError) as caught:
+        asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="生成攻略", deadline_seconds=600),
+            {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+    assert caught.value.error.code is ErrorCode.REPORT_DRAFT_INVALID
+    assert caught.value.error.details["fatal_tool_error"] is True
+    assert model.steps_taken == 1, "fatal 后不得再进入下一次模型调用"
+
+
+def test_recovery_reject_helper_marks_stage_foreign_calls():
+    """恢复批次的 scheduled 调用与 planner 共用同一拒绝规则（P1-1 回归）。"""
+    from Agent.runtime.loop.agent_kernel.steps import _reject_disallowed_calls
+    from Agent.runtime.model import ToolCallRequest
+
+    calls = [ToolCallRequest("c1", "update_draft", {}),
+             ToolCallRequest("c2", "read_working_draft", {})]
+    rejections = _reject_disallowed_calls(calls, ("read_working_draft",))
+    assert set(rejections) == {"c1"}
+    assert rejections["c1"]["kind"] == "reject"
+    assert rejections["c1"]["result"]["error_code"] == "THREAD_FORBIDDEN"
+    assert "工具不可用" in rejections["c1"]["result"]["error_message"]
+    # 运行期不限制时（None）不做额外拒绝；空阶段集=零工具，全部拒绝（fail-closed）。
+    assert _reject_disallowed_calls(calls, None) == {}
+    assert set(_reject_disallowed_calls(calls, ())) == {"c1", "c2"}
 
 
 def test_research_digest_lists_terms_and_count():

@@ -30,14 +30,15 @@ class TestErrorCodeVocabulary:
         "MODEL_PROVIDER_UNAVAILABLE", "MODEL_PROVIDER_REJECTED",
         "PLANNING_DRAFT_NOT_FOUND", "PLANNING_DRAFT_CONFLICT",
         "PLANNING_CAPABILITY_UNAVAILABLE", "RETIREMENT_REFUSED",
+        "REPORT_DRAFT_INVALID",
     }
 
     def test_vocabulary_exact_match(self):
         assert {c.value for c in ErrorCode} == self.EXPECTED
 
     def test_vocabulary_count(self):
-        # 2026-10-27 起 25 个（D-35 新增 RETIREMENT_REFUSED）；与规格 §8 同源
-        assert len(ErrorCode) == 25
+        # 2026-11-03 起 26 个（新增 REPORT_DRAFT_INVALID：报告工作稿缺口终止）；与规格 §8 同源
+        assert len(ErrorCode) == 26
 
 
 class TestHarnessErrorModel:

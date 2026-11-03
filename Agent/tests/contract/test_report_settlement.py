@@ -20,6 +20,12 @@ def test_budget_incomplete_settlement_maps_to_budget_exhausted():
         "incomplete", "budget_exhausted")
 
 
+def test_draft_invalid_settlement_maps_to_invalid_report():
+    """工作稿事实缺口不是预算耗尽：终止码必须落到 invalid_report。"""
+    assert terminal_operation_outcome("failed", "REPORT_DRAFT_INVALID") == (
+        "incomplete", "invalid_report")
+
+
 def test_incomplete_without_budget_reason_is_rejected():
     with pytest.raises(HarnessRuntimeError) as error:
         settlement_operation_outcome("incomplete", None)

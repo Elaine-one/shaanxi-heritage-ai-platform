@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus
 from Agent.runtime.transcript_output import (
-    persist_failure_notice, persist_visible_output,
+    failure_notice_text, persist_failure_notice, persist_visible_output,
 )
 from Agent.threads import InMemoryTranscriptRepository
 from Agent.runtime import HarnessRuntimeError, ModelResponse
@@ -12,6 +12,13 @@ from Agent.runtime.types import StartRunCommand, ResumeInteractionCommand
 from test_persistent_harness import (
     _build_harness, _seed_thread, _start_and_wait_status, _resume_and_wait,
 )
+
+
+def test_report_draft_invalid_failure_notice_is_specific():
+    """新增终止码必须有面向用户的固定文案，不能回退到裸错误码。"""
+    text = failure_notice_text("REPORT_DRAFT_INVALID")
+    assert "修改工作稿后重新生成" in text
+    assert "REPORT_DRAFT_INVALID" not in text
 
 
 def test_interaction_body_and_answer_survive_resume_without_duplicate():

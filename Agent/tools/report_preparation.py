@@ -1,5 +1,6 @@
 """Activate and publish a report inside the existing autonomous Run."""
 import logging
+from typing import Mapping
 
 from pydantic import ValidationError
 
@@ -33,7 +34,8 @@ def report_task_descriptor():
     goal = ReportGoal.model_json_schema()
     return ToolDescriptor(name=REPORT_TASK_TOOL, description=(
         "用户明确要求生成或更新攻略时，先读取当前工作稿、真实用户消息与需求快照；"
-        "工作稿至少有一个行程日与活动后才能激活报告操作，没有活动时先用 edit_working_draft 形成工作稿。"
+        "工作稿至少有一个行程日与活动后才能激活报告操作；没有活动时先按规划技能形成工作稿"
+        "（报告任务内不能改稿），再激活本次报告。"
         "若当前任务投影已有 UI 预建操作（operation_id/goal.purpose），必须复用该 purpose，"
         "不得按自己的判断改换；只有没有预建操作时，才按用户原话声明意向稿 draft 或可执行安排 executable。"
         "声明不可偷换的核心要求；用户明确给出第 N 天返回或第 N 天某安排时，"
@@ -69,7 +71,7 @@ def report_descriptor():
         "这类结构化事实只给 record_id，**不要写 quote**，服务端会按记录窗口/身份字段核验并渲染值；"
         "proof=quote 只用于自由文本事实（知识性描述/演出场次/场馆开放/票价），quote 必须逐字"
         "来自 record_id 的真实返回且属于同一项目；模型摘要截断时用 "
-        "read_thread_research(record_ids=[...], view=\"text\") 读全文，不得改写、拼接或跨项目引用。"
+        "read_thread_research(record_ids=['单条记录'], view=\"fields\") 一次取字段全文，不得改写、拼接或跨项目引用。"
         "proof=activity_fact 只证明工作稿的计划事实，basis 只能是 plan_date/plan_time/"
         "plan_schedule/plan_transport/plan_return；它不能证明“场馆已开放/演出已确认”这类外部现实。"
         "proof=baseline 用于本次版本变更，同时声明 change=removed|added|modified|moved|replaced；"
@@ -126,19 +128,42 @@ def build_report_task_tool(resolver):
     return AsyncTool(report_task_descriptor(), begin)
 
 
-#: 工作稿缺陷类错误的识别词：这类问题报告阶段改不了（禁改稿），重试只会
-#: 烧额度（真机 2026-11-02：同一 Run 内 17 次 prepare、305 万 token、0 保存）。
-_DRAFT_ISSUE_MARKERS = (
-    "返程未闭环", "plan_fact_missing", "status=ambiguous",
-    "归属未核实", "工作稿已变化",
-)
+#: 工作稿缺陷类错误的识别：以**结构化 details** 为准，不再匹配中文文案。
+#: 旧实现靠 `str(error)` 子串（"返程未闭环"/"plan_fact_missing"…），文案一改
+#: guard 就静默失效（契约审计 2026-11-03 P2；历史上已因文案变更多次修补）。
+_DRAFT_ISSUE_STATUSES = frozenset({
+    "plan_fact_missing", "plan_fact_mismatch",
+    "return_unclosed", "return_ambiguous", "return_absent",
+})
+
+#: 报告阶段唯一可行的下一步：本阶段不能改稿，缺口只能交还用户。
+_REPORT_STAGE_NEXT_STEP = (
+    "报告阶段不能修改工作稿：如实标注该缺口并结束本次报告；"
+    "需要补事实时，告知用户回到对话中修改工作稿后再重新生成。")
 
 
-def _is_draft_issue(message: str) -> bool:
-    return any(marker in message for marker in _DRAFT_ISSUE_MARKERS)
+def _error_details(error) -> dict:
+    """同时接受 HarnessRuntimeError（.error.details）与领域冲突（.details）。"""
+    details = getattr(error, "details", None)
+    if isinstance(details, Mapping):
+        return dict(details)
+    inner = getattr(error, "error", None)
+    details = getattr(inner, "details", None)
+    return dict(details) if isinstance(details, Mapping) else {}
 
 
-def _guard_draft_issue(error: HarnessRuntimeError, *, service, operation_id,
+def _is_draft_issue(error) -> bool:
+    details = _error_details(error)
+    if details.get("kind") == "report_draft_issue" or details.get("draft_issue") is True:
+        return True
+    if details.get("evidence_status") in _DRAFT_ISSUE_STATUSES:
+        return True
+    # 目标级返程门（verify_goal_against_plan）：任何返程状态不符都是工作稿事实问题，
+    # 报告阶段改不了（known 但日期不符、not_required 等也在此列）。
+    return details.get("field") == "activity_facts.return_day"
+
+
+def _guard_draft_issue(error, *, service, operation_id,
                        actor, run_id, execution_token) -> None:
     """工作稿缺陷类失败在同一 Run 内出现 2 次即终止（P0-1：计数持久化到台账）。
 
@@ -147,8 +172,8 @@ def _guard_draft_issue(error: HarnessRuntimeError, *, service, operation_id,
     现走 operations.record_draft_issue 入操作台账 review_state，跨工具轮存活。
     记账失败时透传原错误（不因 DB 抖动终止报告）。
     """
-    message = str(error)
-    if not _is_draft_issue(message):
+    details = _error_details(error)
+    if not _is_draft_issue(error):
         return
     operations = getattr(service, "operations", None)
     record = getattr(operations, "record_draft_issue", None)
@@ -158,14 +183,20 @@ def _guard_draft_issue(error: HarnessRuntimeError, *, service, operation_id,
                        execution_token=execution_token))
     if count < 2:
         return
+    message = str(error)
     raise HarnessRuntimeError.from_error(
-        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+        code=ErrorCode.REPORT_DRAFT_INVALID,
         message=("工作稿存在报告无法绕过的缺口（"
                  + message.split("：", 1)[-1][:200] +
-                 "）。已停止重试以免浪费额度：请修正工作稿"
-                 "（返程/地点归属）后重新生成攻略。"),
-        details={"kind": "report_draft_issue",
-                 "next_step": "修正工作稿中的返程与地点归属后，重新点「生成攻略」。"})
+                 "）。本次报告已终止：请修正工作稿中的日期/时刻/交通/返程等事实"
+                 "后重新生成攻略。"),
+        details={"kind": "report_draft_issue", "fatal": True,
+                 "next_step": "修正工作稿中的对应事实后，重新点「生成攻略」。",
+                 # 结构化缺口：文案变了也不影响识别；UI/诊断可直接定位。
+                 "evidence_status": details.get("evidence_status"),
+                 "return_status": details.get("return_status"),
+                 "activity_id": details.get("activity_id"),
+                 "ambiguous_days": (details.get("ambiguous_days") or [])[:8]})
 
 
 def build_report_tool(resolver):
@@ -194,14 +225,30 @@ def build_report_tool(resolver):
             # 内容冲突本体（ValueError 子类）：真机 2026-11-02 第 3 次验证
             # 4 次 plan_fact_missing(absent) 全部经此路径冒出——之前的
             # except HarnessRuntimeError 根本接不到它，guard 是死代码。
+            # 细节（evidence_status/activity_id/可用记录）必须透传：旧实现
+            # 只抛 str(exc)，模型拿不到可执行的定位信息（契约审计 P1）。
+            details = {**exc.details, "stage": "report"}
+            if _is_draft_issue(exc):
+                details["next_step"] = _REPORT_STAGE_NEXT_STEP
             _guard_draft_issue(exc, service=service, operation_id=operation_id,
                                actor=actor_user_id, run_id=run_id,
                                execution_token=token)
-            raise _error(ErrorCode.VALIDATION_ERROR, str(exc)) from None
+            raise _error(ErrorCode.VALIDATION_ERROR, str(exc),
+                         details=details) from None
         except HarnessRuntimeError as exc:
             _guard_draft_issue(exc, service=service, operation_id=operation_id,
                                actor=actor_user_id, run_id=run_id,
                                execution_token=token)
+            if _is_draft_issue(exc):
+                # 报告阶段不能改稿：领域层通用的"先修工作稿"在这里不可执行。
+                raise HarnessRuntimeError.from_error(
+                    code=exc.error.code, message=exc.error.message,
+                    retryable=exc.error.retryable,
+                    run_id=exc.error.run_id,
+                    correlation_id=exc.error.correlation_id,
+                    details={**(exc.error.details or {}),
+                             "next_step": _REPORT_STAGE_NEXT_STEP,
+                             "stage": "report"}) from None
             raise
         # C71 §7：发布前一次有界独立审阅。网关由运行时注入（同一 Model、
         # 同一账本）；缺失时服务按"审阅不可用"封顶 assessment，不得 complete。
