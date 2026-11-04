@@ -17,8 +17,8 @@
 
   var ASSESSMENT_TEXT = {
     complete: '攻略已生成并保存，可查看或下载。',
-    partial: '攻略已保存，部分核心安排仍待核实，详见报告中的待办。',
-    needs_decision: '攻略已保存，核心安排仍需要你选择或补充条件。',
+    partial: '当前为已保存预览：部分核心安排仍待落实，详见报告中的待办。',
+    needs_decision: '当前为待确认预览：核心安排仍需你选择或补充条件，确认后重新生成最终攻略。',
   };
 
   function createSessionState() {

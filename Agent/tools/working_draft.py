@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import Activity, ActivityPlan, Place, PositionChainConflict
-from Agent.domain.itinerary.place_identity import same_route_place
+from Agent.domain.itinerary.place_identity import same_route_endpoint, same_route_place
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -208,8 +208,8 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                     "destination": query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
         if (not record or record["tool_name"] != "lookup_travel_route"
-                or not same_route_place(recorded["origin"], expected["origin"])
-                or not same_route_place(recorded["destination"], expected["destination"])
+                or not same_route_endpoint(recorded["origin"], expected["origin"])
+                or not same_route_endpoint(recorded["destination"], expected["destination"])
                 or (expected_mode is not None
                     and recorded["transport_mode"] != expected_mode)):
             raise _error(

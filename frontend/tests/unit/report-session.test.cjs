@@ -180,7 +180,7 @@ test('report card separates saved state from assessment and builds stable urls',
   assert.ok(saved.headline.includes('第 3 版'));
   assert.strictEqual(saved.contentUrl, '/api/v1/artifacts/a-1/content');
   assert.strictEqual(saved.downloadUrl, '/api/v1/artifacts/a-1/content?download=1');
-  assert.match(saved.assessmentText, /待核实/);
+  assert.match(saved.assessmentText, /待落实/);
 
   const running = session.reportCardModel({ operation_id: 'op-2', status: 'open',
     run: { run_id: 'r2', status: 'running' } });
@@ -226,7 +226,7 @@ test('saved card cannot hide review gaps or unavailable review behind success', 
   });
   assert.strictEqual(gapped.saved, true);
   assert.match(gapped.headline, /第 4 版/);
-  assert.match(gapped.assessmentText, /待核实/);
+  assert.match(gapped.assessmentText, /待落实/);
   assert.match(gapped.reviewText, /审阅/);
   assert.match(gapped.reviewText, /引用原文未命中/);
 

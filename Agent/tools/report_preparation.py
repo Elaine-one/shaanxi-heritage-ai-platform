@@ -104,13 +104,16 @@ def simplified_report_descriptor():
         "已经改好，也不得把用户要求的新事实写成既定安排。"
         "只写用户明确给出的数量；不要推断车辆数、座位数、门票张数等未明确条件，"
         "需要时省略或写“待定”。"
-        "研究读取以复用为主：begin 成功后先用 read_thread_research(view=summary, limit=20) "
-        "取一次最近记录；不要用重叠 offset 翻页，只对明确缺口做一次 query_text 或单条 "
-        "record_id 读取。"
-        "服务端发现冻结行程与资料冲突时会在页面标红；正文必须如实说明冲突和需要用户"
-        "决定的取舍，不能把调整后的时间写成既定安排，也不能自行改动工作稿。"
+        "研究读取以复用为主：begin 成功后先用 read_thread_research(view=index, limit=20) "
+        "取目录；next_offset 非空时按该值继续，再用 record_ids 取需要的 summary/fields，不要用重叠 offset。需要具体主题时用 "
+        "targets/query_text/tool_name 精确查。报告阶段允许使用地图、互联网、RAG、图谱等"
+        "只读研究工具补查；先把能查到的地址、开放时间、酒店候选和路线写进正文，"
+        "只有确实需要预约、实时价格或场次确认的信息才放进“出发前确认”。"
+        "服务端发现冻结行程与资料冲突时会在页面标红；核心项目的冲突要如实说明并请用户"
+        "决定，可选项目只需提示可跳过或按开放时段自行调整，不要写成阻断主行程。"
+        "不能把调整后的时间写成既定安排，也不能自行改动工作稿。"
         "不输出证据 JSON、内部编号、工具名或英文枚举值。"
-        "失败时旧报告保留；只有返回 saved=true 才能说已保存。"),
+        "失败时旧报告保留；只有返回 saved=true 才能说已保存。saved=true 只表示版本已保存：assessment=partial/needs_decision 时是预览，不是最终攻略，不能称已完成或最终可执行。"),
         input_schema={"type": "object", "properties": {
             "operation_id": {"type": "string"},
             "title": {"type": "string", "minLength": 1, "maxLength": 120},

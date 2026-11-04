@@ -178,6 +178,16 @@ def test_no_report_operation_yields_no_report_summary():
     assert ReportTaskPolicy(_Service(_Operations(None))).current(
         run_id="r-1", thread_id="t-1", actor_user_id="u-1") is None
 
+
+def test_saved_operation_exposes_artifact_and_source_to_failure_guard():
+    contract = ReportTaskPolicy(_Service(_Operations(_operation(
+        status="saved", assessment="complete",
+        result_artifact_id="artifact-1")))).current(
+            run_id="r-1", thread_id="t-1", actor_user_id="u-1")
+    assert contract.status == "complete"
+    assert contract.input_state["source_revision_id"] == "rev-1"
+    assert contract.input_state["result_artifact_id"] == "artifact-1"
+
 def test_task_projection_states_the_user_fixed_purpose():
     contract = ReportTaskPolicy(_Service(_Operations(_operation(
         goal={"purpose": "draft", "source_message_id": "m-1", "core_requirements": []},

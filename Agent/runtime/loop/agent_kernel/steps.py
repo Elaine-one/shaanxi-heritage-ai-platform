@@ -52,7 +52,7 @@ from Agent.runtime.model_accounting import (
 )
 from Agent.runtime.stage_journal import STAGE_VERSION, digest
 from Agent.runtime.tools import ToolResult
-from Agent.runtime.task_policy import task_terminal_content
+from Agent.runtime.task_policy import task_saved_before_provider_failure, task_terminal_content
 from Agent.runtime.visible_text import VisibleTextRedactor, redact_visible_text
 from Agent.runtime.types import InteractionRequest
 from ..graph_loop import (
@@ -995,6 +995,23 @@ class AgentStepsMiddleware(AgentMiddleware):
                     overflow_checkpoint = our_request.context_checkpoint
                     ctx.current_model_request = our_request
                     result = await handler(request)
+                elif task_saved_before_provider_failure(
+                        task, error,
+                        has_pending_work=bool(state.get("pending_calls")
+                                              or state.get("batch_plan"))):
+                    # 报告已持久化且没有待执行工具/待结算批次；provider
+                    # 失败只发生在最后的非必要回复阶段。保留已发生成本，
+                    # 用任务摘要作为终态可见正文；其他失败仍走原失败路径。
+                    await _retain_stage_costs(ctx, model_steps + 1)
+                    note = task_terminal_content(task, "")
+                    return AIMessage(content=note, response_metadata={
+                        "heritage_done": True, "heritage_note": note,
+                        "heritage_terminal": {
+                            "operation_id": task.operation_id,
+                            "business_outcome": task.status,
+                            "assessment": task.status,
+                        },
+                    })
                 else:
                     await _retain_stage_costs(ctx, model_steps + 1)
                     raise

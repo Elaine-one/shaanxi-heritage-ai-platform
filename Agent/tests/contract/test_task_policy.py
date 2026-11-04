@@ -22,7 +22,9 @@ class FakeModel(BaseFakeModel):
 def contract(**overrides):
     return replace(TaskContract(key="test-task", token_budget=500, model_steps=12, tool_rounds=10,
         wall_seconds=900, reserve_tokens=50, reserve_steps=2, reserve_seconds=60,
-        output_tokens=50, pending_instruction="请完成发布", summary="尚未保存"), **overrides)
+        output_tokens=50, pending_instruction="请完成发布", summary="尚未保存",
+        operation_id="op-test", input_state={"source_revision_id": "rev-test",
+        "result_artifact_id": "artifact-test"}), **overrides)
 
 
 class Policy:
@@ -96,7 +98,7 @@ def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
     # C71：任务状态每步注入（请求尾部的激活注），持久历史中是完成提示
     # （一次 nudge）——两者文本同源但角色不同：激活注是临时投影，
     # nudge 是 checkpoint 内的可重放历史。
-    assert model.requests[1].model_history[-1]["content"].endswith("请完成发布")
+    assert "请完成发布" in model.requests[1].model_history[-1]["content"]
     assert any(entry.get("content") == "请完成发布"
                for entry in model.requests[1].model_history)
     assert [e.payload.get("text") for e in events.list_events("run") if e.type is EventType.CONTENT_DELTA] == ["尚未保存"]
@@ -484,3 +486,70 @@ def test_task_terminal_content_preserves_model_explanation():
         reserve_seconds=0, output_tokens=1, pending_instruction="",
         status="complete", summary="攻略已生成并保存。")
     assert task_terminal_content(saved, "攻略已保存。") == "攻略已生成并保存。"
+
+
+def test_provider_failure_after_saved_task_keeps_business_outcome():
+    from types import SimpleNamespace
+
+    from Agent.core.contracts import ErrorCode
+    from Agent.runtime.task_policy import (
+        TaskContract, task_saved_before_provider_failure,
+    )
+
+    saved = TaskContract(
+        key="report", token_budget=1, model_steps=1, tool_rounds=1,
+        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
+        reserve_seconds=0, output_tokens=1, pending_instruction="",
+        operation_id="op-1", input_state={"source_revision_id": "rev-1",
+        "result_artifact_id": "artifact-1"},
+        status="complete", summary="攻略已生成并保存。")
+    pending = TaskContract(
+        key="report", token_budget=1, model_steps=1, tool_rounds=1,
+        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
+        reserve_seconds=0, output_tokens=1, pending_instruction="",
+        operation_id="op-1", input_state={"source_revision_id": "rev-1",
+        "result_artifact_id": "artifact-1"},
+        status="pending", summary="尚未保存。")
+    unavailable = SimpleNamespace(code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE)
+    assert task_saved_before_provider_failure(saved, unavailable) is True
+    assert task_saved_before_provider_failure(pending, unavailable) is False
+    assert task_saved_before_provider_failure(saved, SimpleNamespace(
+        code=ErrorCode.RUN_LIMIT_EXCEEDED)) is False
+    assert task_saved_before_provider_failure(
+        replace(saved, operation_id=None), unavailable) is False
+    assert task_saved_before_provider_failure(
+        replace(saved, input_state={"source_revision_id": ""}), unavailable) is False
+    assert task_saved_before_provider_failure(
+        replace(saved, input_state={"source_revision_id": "rev-1",
+                                  "result_artifact_id": ""}), unavailable) is False
+    assert task_saved_before_provider_failure(
+        saved, unavailable, has_pending_work=True) is False
+
+
+def test_provider_failure_after_report_save_does_not_fail_the_run():
+    from Agent.runtime import HarnessRuntimeError
+
+    class FailAfterSave(FakeModel):
+        async def step(self, request):
+            if self.steps_taken >= 1:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
+                    message="模型服务暂时不可用")
+            return await super().step(request)
+
+    policy = Policy(contract())
+
+    async def publish():
+        policy.value = contract(status="complete", summary="攻略已生成并保存。")
+
+    tool = make_tool("publish", publish)
+    tool = replace(tool, descriptor=tool.descriptor.model_copy(
+        update={"finalization": True}))
+    model = FailAfterSave([
+        ModelResponse(tool_calls=[tool_call("c", "publish")], token_usage=10),
+    ])
+    loop, _ = build_loop(model, policy, [tool])
+    result = run(loop)
+    assert result.status is RunStatus.COMPLETED
+    assert result.content == "攻略已生成并保存。"
+    assert result.terminal_payload["business_outcome"] == "complete"

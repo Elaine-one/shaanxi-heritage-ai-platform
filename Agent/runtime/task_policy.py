@@ -35,6 +35,32 @@ class TaskContract:
 
 _UNSAFE_SUCCESS_CLAIM = re.compile(r"(已保存|已经保存|已生成|已经生成|已更新|已经更新|已完成|已经完成|可以下载|可下载)")
 _REFUSAL_MARKER = re.compile(r"(未保存|不能|不保存|无法|需要先|回规划对话|工作稿)")
+SAVED_TASK_STATUSES = frozenset({"complete", "partial", "needs_decision"})
+
+
+def task_saved_before_provider_failure(
+        task: TaskContract | None, error: Exception, *,
+        has_pending_work: bool = False) -> bool:
+    """保存成功后的模型服务故障，才允许沿用已保存业务结果。
+
+    仅靠“task 状态是 complete”不够：必须是报告操作已有 operation_id 和
+    来源 revision（publish 已按该来源做 CAS），且没有待执行工具/待结算
+    批次（失败只发生在最后的非必要回复阶段）。其他错误、来源缺失或仍有
+    必要工作时一律按真实失败处理。
+    """
+    if task is None or task.status not in SAVED_TASK_STATUSES:
+        return False
+    if has_pending_work or not task.operation_id:
+        return False
+    source_revision_id = (task.input_state or {}).get("source_revision_id")
+    artifact_id = (task.input_state or {}).get("result_artifact_id")
+    if not source_revision_id or not artifact_id:
+        return False
+    code = getattr(getattr(error, "code", None), "value", None)
+    if code is None:
+        code = str(getattr(error, "code", "") or "")
+    return code == "MODEL_PROVIDER_UNAVAILABLE"
+
 
 
 def task_terminal_content(task: TaskContract, model_content: str) -> str:

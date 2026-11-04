@@ -85,6 +85,49 @@ def _heritage_summary(view, result, character_limit, omitted, *, full_text_avail
     return summary if len(encoded(summary)) <= character_limit else None
 
 
+def _payload(result):
+    if isinstance(result, dict) and isinstance(result.get("result"), dict):
+        return result["result"]
+    return result
+
+
+def _index_summary(source, result):
+    """目录视图：只给“这条记录能回答什么”，不返回正文。"""
+    payload = _payload(result)
+    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        items = [item for item in payload["items"] if isinstance(item, dict)]
+        return {"count": payload.get("count", len(items)),
+                "items": [{key: item.get(key) for key in
+                           ("heritage_id", "name", "category", "region", "level", "batch")
+                           if item.get(key)} for item in items[:10]]}
+    if source == "amap_maps_search_detail" and isinstance(payload, dict):
+        return {key: payload.get(key) for key in
+                ("name", "address", "open_time", "opentime2", "cost", "rating")
+                if payload.get(key)}
+    if source == "amap_maps_text_search" and isinstance(payload, dict):
+        pois = [item for item in (payload.get("pois") or []) if isinstance(item, dict)]
+        return {"count": len(pois),
+                "pois": [{"name": item.get("name"), "address": item.get("address")}
+                         for item in pois[:10]]}
+    if source == "lookup_travel_route" and isinstance(payload, dict):
+        return {key: payload.get(key) for key in
+                ("origin", "destination", "distance_km", "duration_minutes",
+                 "transport_mode", "information_status")
+                if payload.get(key) is not None}
+    if source == "lookup_travel_weather" and isinstance(payload, dict):
+        windows = [row for row in (payload.get("windows") or []) if isinstance(row, dict)]
+        return {"location": payload.get("location"),
+                "windows": [{key: row.get(key) for key in
+                             ("date_start", "date_end", "summary", "information_status")
+                             if row.get(key)} for row in windows[:7]]}
+    if source == "fetch_webpage" and isinstance(payload, dict):
+        return {"url": payload.get("url"), "title": payload.get("title"),
+                "text_characters": len(str(payload.get("text") or ""))}
+    text = encoded(payload)
+    return {"keys": sorted(payload.keys())[:12] if isinstance(payload, dict) else [],
+            "excerpt": text[:180]}
+
+
 def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
                    fields=None):
     """``view="fields"`` + ``fields`` 参数（B2a）：按字段一次性取全文。
@@ -111,6 +154,15 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     output_view = view
     view = {key: raw[key] for key in ("record_id", "run_id", "queried_at", "query") if key in raw}
     view["source"] = raw.get("source", raw.get("tool_name"))
+    if output_view == "index":
+        query = view.get("query")
+        if len(encoded(query)) > 240:
+            query = {"excerpt": encoded(query)[:220], "truncated": True}
+        view["query"] = query
+        view["result_summary"] = _index_summary(view["source"], result)
+        view["projection"] = {"view": "index", "detail_views": ["summary", "fields"],
+                              "note": "目录只给定位信息；按 record_id 读取正文"}
+        return view
     if view["source"] == "query_heritage":
         identities = heritage_ids(result)
         if identities:

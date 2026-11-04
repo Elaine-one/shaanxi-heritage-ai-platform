@@ -20,10 +20,53 @@ def _retained(operation):
 REPORT_STAGE_TOOLS = (
     "begin_report_task", "save_travel_report",
     "read_working_draft", "read_thread_research", "read_spill",
-    "query_heritage", "lookup_travel_route", "lookup_travel_weather",
+    "query_heritage", "query_heritage_graph", "query_nearby",
+    "lookup_travel_route", "lookup_travel_weather",
+    "lookup_travel_location", "lookup_travel_transit",
+    "amap_maps_text_search", "amap_maps_search_detail",
+    "amap_maps_around_search", "internet_search",
     "search_heritage_knowledge", "load_skill", "search_tools",
     "fetch_webpage", "read_execution_history", "ask_user",
 )
+
+
+def _trip_facts_text(facts) -> str:
+    if not facts:
+        return ""
+    nights = facts.get("nights") or {}
+    lodging = facts.get("lodging") or {}
+    route = facts.get("route") or {}
+    parts = [f"{facts.get('day_count')} 天"]
+    if nights.get("value") is not None:
+        prefix = "" if nights.get("status") == "confirmed" else "预计 "
+        parts.append(f"{prefix}{nights['value']} 晚")
+    else:
+        parts.append("住宿晚数未确认")
+    if lodging.get("status") == "confirmed":
+        parts.append("住宿已确认：" + "、".join(
+            f"{row['city']}{row['nights']}晚" for row in lodging.get("by_city") or []))
+    elif lodging.get("status") == "unconfirmed":
+        parts.append("住宿夜次未在工作稿锁定，不要写成已确定的城市分布")
+    if route.get("status") == "complete":
+        parts.append(f"路线 {route.get('provider_verified_count', route.get('verified_count'))} 段均已由真实地图服务验证，"
+                     f"合计约 {route.get('provider_total_km', route.get('verified_total_km'))} 公里")
+    elif route.get("status") == "synthetic_only":
+        parts.append(f"路线数据为测试构造，合计约 {route.get('synthetic_total_km')} 公里，"
+                     "未调用真实地图服务，不能写成已验证或已核验")
+    elif route.get("status") == "unverified_source":
+        parts.append("路线记录来源不明，未核实，不能写成已验证")
+    elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
+        unverified = route.get("unverified") or []
+        parts.append(f"路线仅 {route.get('provider_verified_count', route.get('verified_count'))} 段由真实服务验证，"
+                     f"合计约 {route.get('provider_total_km', route.get('verified_total_km'))} 公里；"
+                     f"{len(unverified)} 段未验证，不能写成全程总里程")
+        if route.get("synthetic_count"):
+            parts.append(f"另有 {route.get('synthetic_count')} 段为测试构造，不能写成真实核验")
+        if unverified:
+            parts.append("未验证段：" + "；".join(
+                f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
+                for row in unverified[:5]))
+    return " 服务端行程事实（只读，正文必须原样使用，不要自行加减或估算）：" + "；".join(parts) + "。"
 
 
 class ReportTaskPolicy:
@@ -117,9 +160,9 @@ class ReportTaskPolicy:
         if operation:
             if operation["status"] == "saved":
                 status = operation["assessment"]
-                summary = {"complete": "攻略已生成并保存，可查看或下载。",
-                           "partial": "攻略已保存，部分核心安排仍待核实，请查看报告中的待办。",
-                           "needs_decision": "攻略已保存，核心安排仍需你选择或补充条件。"}[status]
+                summary = {"complete": "攻略已生成并保存，可作为最终攻略使用。",
+                           "partial": "当前为已保存预览：部分核心安排仍待落实，请查看报告中的待办。",
+                           "needs_decision": "当前为待确认预览：核心安排仍需你选择；确认后重新生成最终攻略。"}[status]
             elif operation["status"] != "open":
                 status = "failed"
                 summary = "本次攻略未完成保存。" + _retained(operation)
@@ -150,25 +193,40 @@ class ReportTaskPolicy:
         if operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
             pending_instruction += (
                 " 生成攻略时先用 read_working_draft 核对活动与时间；再用 "
-                "read_thread_research(view=summary, limit=20) 取一次最近记录，"
-                "不要用重叠 offset 翻页，只对明确缺口做一次 query_text 或单条 record_id 读取。"
+                "read_thread_research(view=index, limit=20) 取目录，"
+                "next_offset 非空时按该值继续；再用 record_ids 取需要的 summary/fields，"
+                "不要用重叠 offset。需要具体主题时用 targets/query_text/tool_name 精确查；报告阶段允许使用地图、"
+                "互联网、RAG、图谱等只读研究工具补查。先把能查到的地址、开放时间、"
+                "酒店候选和路线写进正文；只有确实需要预约、实时价格或场次确认的信息才放进"
+                "“出发前确认”，不要把已有资料也写成待核实。"
+                "演出/剧场类活动必须区分场馆营业时间与演出场次：先用地图、官网、票务或"
+                "互联网工具查当日排期；只有查到与行程日期一致的具体开演/场次时间，才算已确认；"
+                "只提到“有排期/有演出”或只有场馆营业时间都不算，工作稿时间只能写成建议，"
+                "并说明以官方排期为准，不得把营业时间当成演出时间，也不得写成已确认场次。"
                 "把完整内容通过 save_travel_report(operation_id, title, content) 保存。"
                 "只写用户明确给出的数量；不要推断车辆数、座位数、门票张数等未明确条件。"
                 "content 用 Markdown，包含 `## 总览`、`### 第 1 天` 到 `### 第 N 天`、"
-                "`## 住宿与预算`、`## 出发前清单`、`## 待核实`；逐日部分只写解说、看点、"
+                "`## 住宿与预算`、`## 出发前清单`、`## 出发前确认`；逐日部分只写解说、看点、"
                 "建议和取舍，具体时间/地点/交通由服务端渲染，不要另写时间表。"
-                "资料没有明确覆盖的价格、开放时间、预约、场次等写“待核实”，不要编造。"
+                "只有资料没有明确覆盖且只读工具也查不到的价格、预约、场次才写“待核实”；已有资料写事实，不要编造。"
                 "服务端发现冻结行程冲突时只做标记，正文要如实说明并请用户决定，"
                 "不能自行改时间或把调整后的时间写成既定安排。")
             conflicts = (self.service.current_report_conflicts(operation)
                          if hasattr(self.service, "current_report_conflicts") else [])
             if conflicts:
+                core = [row for row in conflicts if not row.get("optional")]
+                optional = [row for row in conflicts if row.get("optional")]
                 pending_instruction += (
                     " 服务端已检测到以下冻结行程冲突，必须在对应日解说里逐条写明："
-                    "原安排时间、资料开放时段、调整后会与什么重叠、需要用户决定调整或取消。"
-                    "不能忽略，也不能把调整后的时间写成已定安排："
-                    + "；".join(f"第 {row['day']} 天「{row['activity_title']}」："
-                                f"{row['message']}" for row in conflicts[:5]))
+                    "原安排时间、资料开放时段、调整后会与什么重叠。"
+                    "核心项目的冲突需要用户决定；可选项目只需提示可跳过或按开放时段自行调整，"
+                    "不要把它写成阻断主行程。不能忽略，也不能把调整后的时间写成已定安排："
+                    + "；".join(f"第 {row['day']} 天「{row['activity_title']}」"
+                                f"{'（可选）' if row.get('optional') else '（核心）'}：{row['message']}"
+                                for row in (core + optional)[:5]))
+            facts = (self.service.current_trip_facts(operation)
+                     if hasattr(self.service, "current_trip_facts") else None)
+            pending_instruction += _trip_facts_text(facts)
         digest = self._research_digest(thread_id, actor_user_id)
         if digest:
             pending_instruction += " " + digest
@@ -181,7 +239,8 @@ class ReportTaskPolicy:
             pending_instruction=pending_instruction,
             status=status, summary=summary, operation_id=operation["operation_id"] if operation else None,
             input_state={**{key: operation[key] for key in (
-                "operation_id", "goal_state", "goal", "source_revision_id", "requirements_version")}}
+                "operation_id", "goal_state", "goal", "source_revision_id", "requirements_version")},
+                "result_artifact_id": operation.get("result_artifact_id")}
                 if operation else None)
 
     def settle(self, *, run_id, actor_user_id, execution_token, status, error_code=None):

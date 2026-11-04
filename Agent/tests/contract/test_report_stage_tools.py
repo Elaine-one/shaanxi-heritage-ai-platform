@@ -22,9 +22,6 @@ from Agent.runtime.loop.agent_kernel.steps import _stage_allowed_tools
 def test_report_stage_excludes_editing_planning_and_research_tools():
     forbidden = {
         "edit_working_draft", "update_draft", "start_planning",
-        "query_nearby", "query_heritage_graph", "lookup_travel_location",
-        "lookup_travel_transit", "amap_maps_text_search",
-        "amap_maps_around_search", "amap_maps_search_detail", "internet_search",
         "prepare_travel_report",
     }
     assert forbidden.isdisjoint(REPORT_STAGE_TOOLS)
@@ -32,7 +29,9 @@ def test_report_stage_excludes_editing_planning_and_research_tools():
     assert {"begin_report_task", "save_travel_report",
             "read_working_draft", "read_thread_research",
             "query_heritage", "lookup_travel_route",
-            "lookup_travel_weather"} <= set(REPORT_STAGE_TOOLS)
+            "lookup_travel_weather", "amap_maps_search_detail",
+            "amap_maps_text_search", "internet_search",
+            "query_heritage_graph", "lookup_travel_location"} <= set(REPORT_STAGE_TOOLS)
 
 
 def test_stage_tools_intersect_runtime_catalog():

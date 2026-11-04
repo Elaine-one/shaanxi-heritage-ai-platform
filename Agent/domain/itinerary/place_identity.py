@@ -143,3 +143,31 @@ def same_route_place(recorded, expected) -> bool:
 
 # 兼容旧名：工作稿与既有测试沿用私有名。
 _same_route_place = same_route_place
+
+
+
+def _admin_route_parts(value):
+    text = str(value or "").strip()
+    if text.startswith("陕西省"):
+        text = text[3:]
+    if "市" not in text:
+        return text, ""
+    city, rest = text.split("市", 1)
+    return city + "市", rest.strip()
+
+
+def same_route_endpoint(recorded, expected) -> bool:
+    """路线端点判定：语义同一地点，且不能把同市不同区/县当成同一点。
+
+    ``same_route_place`` 的模糊匹配适合 POI 别名，但“宝鸡市陈仓区”和
+    “宝鸡市陇县”会因共享“宝鸡市”被判为同地，导致反向路线进入已验证里程。
+    这里在同一判定的基础上，对同市不同下级行政区做显式拒绝。
+    """
+    if not same_route_place(recorded, expected):
+        return False
+    left_city, left_rest = _admin_route_parts(recorded)
+    right_city, right_rest = _admin_route_parts(expected)
+    if left_city == right_city and left_rest and right_rest:
+        if left_rest != right_rest and left_rest not in right_rest and right_rest not in left_rest:
+            return False
+    return True

@@ -310,7 +310,7 @@ def build_fake_model():
 住城区经济型酒店，预算按实际发生为准。
 ## 出发前清单
 提前确认体验点接待与天气。
-## 待核实
+## 出发前确认
 具体开放时间与体验收费待核实。"""
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "rep-save", "save_travel_report", {

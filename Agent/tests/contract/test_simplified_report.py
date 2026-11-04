@@ -92,10 +92,11 @@ def test_parse_commentary_requires_overview_and_all_days():
         parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=2)
     sections = parse_commentary(
         "## 总览\n概述\n### 第 1 天\n第一天\n## 住宿与预算\n预算\n"
-        "## 出发前清单\n清单\n## 待核实\n待核实", required_days=1)
+        "## 出发前清单\n清单\n## 出发前确认\n出发前确认", required_days=1)
     assert sections.overview == "概述"
     assert sections.day_notes[1] == "第一天"
     assert sections.budget == "预算"
+    assert sections.uncertain == "出发前确认"
 
 
 def test_render_escapes_model_html_and_fills_template():
@@ -111,6 +112,130 @@ def test_render_escapes_model_html_and_fills_template():
     assert "{{" not in html
     assert "已保存" in html
     assert 'class="day"' in html
+
+
+def test_performance_opening_hours_are_not_presented_as_showtime():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "amap_maps_search_detail",
+        "result": {"name": "易俗大剧院", "open_time": "10:30-23:00"},
+    }]
+    days = build_report_days(payload, records)
+    shown = days[0]["items"][0]
+    assert shown["warning"] == ""
+    assert shown["time_label"] == "建议"
+    assert "演出场次未确认" in shown["schedule_note"]
+    assert "营业时间" in shown["schedule_note"]
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_report_html(days, sections, title="标题", meta="", assessment="complete")
+    assert "建议 14:00–16:00" in html
+    assert "演出场次未确认" in html
+
+
+def test_performance_with_explicit_schedule_is_not_downgraded():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "internet_search",
+        "result": {"name": "易俗大剧院", "content": "11 月 4 日演出场次 14:00 开演"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == ""
+    assert days[0]["items"][0]["schedule_note"] == ""
+
+
+def test_generic_schedule_mention_is_still_a_suggestion():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "internet_search",
+        "result": {"name": "易俗大剧院", "content": "近期有演出，具体场次以现场为准"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == "建议"
+    assert "演出场次未确认" in days[0]["items"][0]["schedule_note"]
+
+
+def test_schedule_for_a_different_date_is_still_a_suggestion():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "internet_search",
+        "result": {"name": "易俗大剧院", "content": "11 月 5 日演出场次 14:00 开演"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == "建议"
+    assert "演出场次未确认" in days[0]["items"][0]["schedule_note"]
+
+
+def test_opening_range_on_the_same_date_is_not_a_showtime():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "internet_search",
+        "result": {"name": "易俗大剧院", "content": "11 月 4 日开放 10:30-23:00"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == "建议"
+    assert "演出场次未确认" in days[0]["items"][0]["schedule_note"]
+
+
+def test_optional_performance_without_showtime_moves_to_alternatives():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "optional"
+    item["title"] = "陕西省戏曲研究院剧场看秦腔"
+    item["place"] = {"name": "陕西省戏曲研究院剧场", "place_id": "p3"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "amap_maps_search_detail",
+        "result": {"name": "陕西省戏曲研究院剧场", "open_time": "09:00-22:00"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"] == []
+    assert days[0]["inactive_items"][0]["time_label"] == "建议"
+    assert "演出场次未确认" in days[0]["inactive_items"][0]["schedule_note"]
+
+
+def test_museum_with_listening_wording_is_not_treated_as_performance():
+    payload = _payload(start="14:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["title"] = "中国秦腔艺术博物馆：先看懂秦腔再听戏"
+    item["place"] = {"name": "中国秦腔艺术博物馆", "place_id": "p4"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "amap_maps_search_detail",
+        "result": {"name": "中国秦腔艺术博物馆", "open_time": "10:00-18:00"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == ""
+    assert days[0]["items"][0]["schedule_note"] == ""
 
 
 def test_save_simplified_does_not_report_success_when_publish_is_superseded():
@@ -243,3 +368,265 @@ def test_save_rejects_itinerary_change_when_source_revision_is_unchanged():
     assert error.value.error.code is ErrorCode.VALIDATION_ERROR
     assert error.value.error.details["kind"] == "report_requires_work_draft_update"
     assert published == []
+
+
+def test_optional_opening_conflict_moves_to_alternatives_not_timeline():
+    payload = _payload(start="13:00", duration=75, heritage=False)
+    payload["days"][0]["items"][0]["kind"] = "optional"
+    plan = ActivityPlan.from_payload(payload)
+    days = build_report_days(payload, _records())
+    assert days[0]["items"] == []
+    inactive = days[0]["inactive_items"]
+    assert len(inactive) == 1
+    assert inactive[0]["optional"] is True
+    assert "可选项目" in inactive[0]["warning"]
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_report_html(days, sections, title="标题", meta="", assessment="complete")
+    assert "备选建议" in html
+    assert "不排入正式时间线" in html
+    assert "不执行" not in html
+    assessment, details = assess_report(plan, days)
+    assert assessment == "complete"
+    assert details["optional_conflicts"]
+    assert details["reason"] == "core_requirements_satisfied"
+
+
+def test_unstructured_other_core_requirement_is_advisory_not_blocking():
+    payload = _payload(start="14:00", duration=30)
+    plan = ActivityPlan.from_payload(payload)
+    days = build_report_days(payload, _records())
+    goal = ReportGoal(purpose="draft", source_message_id="msg-u",
+                      core_requirements=(CoreRequirement(
+                          statement="4 人同行、住宿从简", kind="other"),))
+    assessment, details = assess_report(plan, days, goal)
+    assert assessment == "complete"
+    assert details["advisories"] == ["4 人同行、住宿从简"]
+
+
+def _trip_payload(*, reverse_day4=False, lodging=False):
+    pairs = [("咸阳市", "宝鸡市凤翔区"), ("宝鸡市凤翔区", "宝鸡市陈仓区"),
+             ("宝鸡市陈仓区", "宝鸡市陇县"), ("宝鸡市陇县", "宝鸡市陈仓区"),
+             ("宝鸡市陈仓区", "咸阳市")]
+    distances = [100, 50, 50, 50, 100]
+    days, records = [], []
+    for index, (origin, destination) in enumerate(pairs, 1):
+        route_id = "r3" if reverse_day4 and index == 4 else f"r{index}"
+        items = [{
+            "activity_id": f"a{index}", "kind": "transport",
+            "title": f"{origin}→{destination}", "provenance": {"source": "model"},
+            "start_time": "09:00", "duration_minutes": 60,
+            "origin": {"name": origin, "place_id": origin},
+            "destination": {"name": destination, "place_id": destination},
+            "mode": "driving", "route_record_id": route_id,
+            "observation_ids": [route_id], "place": None, "heritage_id": None,
+        }]
+        if lodging and index <= 4:
+            items.append({
+                "activity_id": f"l{index}", "kind": "lodging", "title": "住宿",
+                "provenance": {"source": "model"}, "start_time": "20:00",
+                "place": {"name": destination, "place_id": destination},
+                "observation_ids": [], "route_record_id": None, "heritage_id": None,
+            })
+        days.append({"day_index": index, "plan_date": f"2026-11-0{index}", "items": items})
+        records.append({
+            "record_id": f"r{index}", "run_id": "run-provider-1",
+            "provider_verified": True,
+            "source": "lookup_travel_route",
+            "query": {"origin": origin, "destination": destination,
+                      "transport_mode": "self_driving"},
+            "result": {"result": {"capability": {"state": "available"},
+                                  "distance_km": distances[index - 1],
+                                  "duration_minutes": 60 if index in (1, 5) else 30,
+                                  "transport_mode": "self_driving",
+                                  "information_status": "estimated"}},
+        })
+    return {"schema_version": 10, "requested_days": 5,
+            "departure": {"name": "咸阳市", "place_id": "咸阳市"},
+            "days": days}, records
+
+
+def test_trip_facts_distinguishes_estimated_nights_and_unconfirmed_lodging():
+    from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
+    payload, records = _trip_payload()
+    facts = build_trip_facts(payload, records)
+    assert facts["nights"] == {"value": 4, "status": "estimated_from_return"}
+    assert facts["lodging"]["status"] == "unconfirmed"
+    assert facts["lodging"]["by_city"] == []
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["verified_total_km"] == 350.0
+    meta = build_report_meta(payload, {}, facts)
+    assert "预计 4 晚" in meta and "路线约 350 公里" in meta
+
+
+def test_trip_facts_excludes_reversed_route_from_verified_total():
+    from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
+    payload, records = _trip_payload(reverse_day4=True)
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "partial"
+    assert facts["route"]["verified_total_km"] == 300.0
+    assert facts["route"]["unverified"][0]["reason"] == "route_record_direction_mismatch"
+    meta = build_report_meta(payload, {}, facts)
+    assert "已验证路线约 300 公里" in meta and "1 段待重绑" in meta
+    assert "路线约 350 公里" not in meta
+
+
+def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
+    from Agent.orchestration.simplified_report import (
+        assess_report, build_report_days, build_report_meta, build_trip_facts,
+    )
+    payload, records = _trip_payload()
+    for record in records:
+        record["run_id"] = "seed"
+        record.pop("provider_verified", None)
+    plan = ActivityPlan.from_payload(payload)
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "synthetic_only"
+    assert facts["route"]["synthetic_count"] == 5
+    assert facts["route"]["provider_verified_count"] == 0
+    meta = build_report_meta(payload, {}, facts)
+    assert "测试构造路线" in meta and "未调用真实地图服务" in meta
+    assert "已验证" not in meta
+    days = build_report_days(payload, records, facts=facts)
+    assert "测试构造路线" in days[0]["items"][0]["route"]
+    assessment, details = assess_report(plan, days, facts=facts)
+    assert assessment == "partial"
+    assert details["reason"] == "route_facts_unverified_source"
+
+
+def test_plain_run_id_without_execution_evidence_is_not_provider():
+    from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
+    payload, records = _trip_payload()
+    for record in records:
+        record["run_id"] = "6a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d"
+        record.pop("provider_verified", None)
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "unverified_source"
+    assert facts["route"]["provider_verified_count"] == 0
+    assert "路线来源未核实" in build_report_meta(payload, {}, facts)
+    days = build_report_days(payload, records, facts=facts)
+    assert "来源未核实" in days[0]["items"][0]["route"]
+
+
+def test_execution_events_can_verify_research_provider_source():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from Agent.core.contracts import EventType
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+
+    base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
+
+    def event(kind, payload, offset):
+        return SimpleNamespace(type=kind, payload=payload, timestamp=base + timedelta(seconds=offset))
+
+    service = ReportDeliveryService(SimpleNamespace(report_store=SimpleNamespace(),
+        event_store=SimpleNamespace(list_events=lambda run_id: [
+            event(EventType.TOOL_CALL, {"name": "lookup_travel_route"}, 0.005),
+            event(EventType.TOOL_RESULT, {"name": "lookup_travel_route", "ok": True,
+                                          "tool_call_id": "call-1"}, 0.010),
+        ])))
+    records = [
+        {"run_id": "run-1", "source": "lookup_travel_route",
+         "queried_at": base.isoformat()},
+        {"run_id": "run-1", "source": "amap_maps_search_detail",
+         "queried_at": base.isoformat()},
+    ]
+    service._verify_provider_records(records)
+    assert records[0]["provider_verified"] is True
+    assert records[0]["provider_tool_call_id"] == "call-1"
+    assert records[1]["provider_verified"] is False
+    assert records[1]["provider_tool_call_id"] is None
+
+
+def test_same_tool_records_pair_to_distinct_tool_call_ids():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from Agent.core.contracts import EventType
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+
+    base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
+
+    def result(call_id, offset):
+        return SimpleNamespace(
+            type=EventType.TOOL_RESULT,
+            payload={"name": "lookup_travel_route", "ok": True,
+                     "tool_call_id": call_id},
+            timestamp=base + timedelta(seconds=offset),
+        )
+
+    service = ReportDeliveryService(SimpleNamespace(report_store=SimpleNamespace(),
+        event_store=SimpleNamespace(list_events=lambda run_id: [
+            result("call-1", 0.003), result("call-2", 0.015),
+        ])))
+    records = [
+        {"run_id": "run-1", "source": "lookup_travel_route",
+         "queried_at": base.isoformat()},
+        {"run_id": "run-1", "source": "lookup_travel_route",
+         "queried_at": (base + timedelta(seconds=0.01)).isoformat()},
+    ]
+    service._verify_provider_records(records)
+    assert [row["provider_tool_call_id"] for row in records] == ["call-1", "call-2"]
+
+
+def test_ambiguous_same_tool_events_are_not_claimed_as_verified():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from Agent.core.contracts import EventType
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+
+    base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
+    event = SimpleNamespace(
+        type=EventType.TOOL_RESULT,
+        payload={"name": "lookup_travel_route", "ok": True, "tool_call_id": "call-x"},
+        timestamp=base + timedelta(seconds=0.01),
+    )
+    service = ReportDeliveryService(SimpleNamespace(report_store=SimpleNamespace(),
+        event_store=SimpleNamespace(list_events=lambda run_id: [event, event])))
+    records = [{"run_id": "run-1", "source": "lookup_travel_route",
+                "queried_at": base.isoformat()}]
+    service._verify_provider_records(records)
+    assert records[0]["provider_verified"] is False
+    assert records[0]["provider_tool_call_id"] is None
+
+
+def test_trip_facts_confirms_lodging_only_from_explicit_lodging_activities():
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload, records = _trip_payload(lodging=True)
+    facts = build_trip_facts(payload, records)
+    assert facts["lodging"]["status"] == "confirmed"
+    assert facts["lodging"]["confirmed_nights"] == 4
+    assert {row["city"]: row["nights"] for row in facts["lodging"]["by_city"]} == {
+        "宝鸡市凤翔区": 1, "宝鸡市陈仓区": 2, "宝鸡市陇县": 1}
+
+
+def test_route_verification_failure_makes_report_partial_not_needs_decision():
+    from Agent.orchestration.simplified_report import (
+        assess_report, build_report_days, build_trip_facts,
+    )
+    payload, records = _trip_payload(reverse_day4=True)
+    plan = ActivityPlan.from_payload(payload)
+    facts = build_trip_facts(payload, records)
+    days = build_report_days(payload, records, facts=facts)
+    assert days[3]["items"][0]["executable"] is False
+    assessment, details = assess_report(plan, days, facts=facts)
+    assert assessment == "partial"
+    assert details["reason"] == "route_facts_incomplete"
+
+
+def test_missing_route_measurement_is_not_marked_unexecutable():
+    from Agent.orchestration.simplified_report import (
+        assess_report, build_report_days, build_trip_facts,
+    )
+    payload, records = _trip_payload()
+    records = [record for record in records if record["record_id"] != "r1"]
+    plan = ActivityPlan.from_payload(payload)
+    facts = build_trip_facts(payload, records)
+    days = build_report_days(payload, records, facts=facts)
+    assert days[0]["items"][0]["executable"] is True
+    assert "路线尚未测量" in days[0]["items"][0]["route"]
+    assert days[0]["items"][0]["warning"] == ""
+    assessment, details = assess_report(plan, days, facts=facts)
+    assert assessment == "partial"
+    assert details["reason"] == "route_facts_incomplete"

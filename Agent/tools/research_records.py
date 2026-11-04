@@ -1,5 +1,6 @@
 """Capture actual read-tool results and expose owner-scoped cross-Run lookup."""
 import json
+import re
 from collections.abc import Callable
 from inspect import signature
 
@@ -14,26 +15,31 @@ RESEARCH_TOOL = "read_thread_research"
 def research_descriptor():
     return ToolDescriptor(
         name=RESEARCH_TOOL,
-        description="读取本会话真实研究。默认给可用的有界资料视图，非遗查询保留各项目编号/名称/地区；可按记录、工具、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。summary 的 truncated_fields 只表示模型视图截断，不代表原文缺失：需要完整原文时，对**单条** record_id 用 view=\"fields\"+fields 一次取字段全文（先看 projection.available_fields 的字段名），或 view=\"text\"+text_offset 续读单条正文；不要对多份记录循环分页。next_offset 只表示还有其他记录，与正文 next_text_offset 不同。",
+        description="读取本会话真实研究。默认按时间倒序返回最近记录，**不按出发地/日期隐藏过滤**；先 view=\"index\" 看目录，再按 record_ids 取正文；可按工具、记录、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。关键词可用空格/逗号分隔，按任一关键词匹配（OR）；需要精确范围时用 targets/tool_name/record_ids。next_offset 非空时按该值继续读取下一页，不要用重叠 offset；next_offset=null 才表示没有更多匹配记录。需要完整原文时，对**单条** record_id 用 view=\"fields\"+fields 一次取字段全文（先看 projection.available_fields 的字段名），或 view=\"text\"+text_offset 续读单条正文。",
         input_schema={"type": "object", "properties": {
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
             "record_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 20, "uniqueItems": True},
-            "query_text": {"type": "string", "maxLength": 200},
+            "query_text": {"type": "string", "maxLength": 200,
+                "description": "空格/逗号分隔的关键词；按任一关键词匹配"},
+            "targets": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 300},
+                "minItems": 1, "maxItems": 8, "uniqueItems": True,
+                "description": "显式多关键词 OR 过滤；与 query_text 合并"},
             "target_date": {"type": "string", "format": "date"},
             "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
             "text_offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
             "fields": {"type": "string", "maxLength": 200,
             "description": "view=fields 时要取的字段名（逗号分隔，如 introduction,features）；先用 view=summary 看记录字段"},
-            "view": {"type": "string", "enum": ["summary", "text", "fields"]},
+            "view": {"type": "string", "enum": ["index", "summary", "text", "fields"],
+                "description": "index=轻量目录（record_id/工具/查询/短摘要）；先用 index 发现，再用 record_ids 取 summary/fields"},
         }, "additionalProperties": False},
         timeout_seconds=10, idempotent=True, finalization=True, recovery_safe=True,
     )
 
 
 def build_research_reader(composition_resolver: Callable) -> AsyncTool:
-    async def read(limit=5, tool_name=None, record_ids=None, query_text=None, target_date=None,
-                   offset=0, text_offset=0, view="summary", fields=None, *,
+    async def read(limit=20, tool_name=None, record_ids=None, query_text=None, targets=None,
+                   target_date=None, offset=0, text_offset=0, view="summary", fields=None, *,
                    actor_user_id=None, thread_id=None):
         if not actor_user_id or not thread_id:
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
@@ -43,19 +49,18 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                 message="正文续读与 fields 读取必须指定单个记录"
                         "（先 view=summary 找到 record_id，再精确取该记录的 fields）")
-        filters = {key: value for key, value in dict(record_ids=record_ids, query_text=query_text,
+        terms = []
+        for value in (targets or ())[:8]:
+            text = str(value or "").strip()
+            if text:
+                terms.append(text)
+        if query_text:
+            terms.extend(part for part in re.split(r"[\s,，、|]+", str(query_text)) if part)
+        terms = tuple(dict.fromkeys(terms))[:8]
+        filters = {key: value for key, value in dict(record_ids=record_ids,
             target_date=target_date, offset=offset).items() if value}
-        if not record_ids and query_text is None and tool_name is None:
-            planning_store = getattr(persistence, "planning_store", None)
-            draft = planning_store.get_by_thread(thread_id, actor_user_id) if planning_store is not None else None
-            requirements = getattr(draft, "requirements", None)
-            targets = [getattr(pref, "name", "") for pref in getattr(draft, "manual_preferences", ())]
-            if requirements:
-                targets.append(requirements.value_of("departure_location") or "")
-                if target_date is None and requirements.value_of("plan_date"):
-                    filters["target_date"] = requirements.value_of("plan_date")
-            if any(targets):
-                filters["targets"] = tuple(dict.fromkeys(value for value in targets if value))[:8]
+        if terms:
+            filters["targets"] = terms
         rows = persistence.research_store.list_for_thread(thread_id=thread_id,
             actor_user_id=actor_user_id, limit=min(20, limit + 1), tool_name=tool_name, **filters)
         records = []
@@ -72,10 +77,12 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             probe_filters = {**filters, "offset": offset + len(records)}
             has_more = bool(persistence.research_store.list_for_thread(thread_id=thread_id,
                 actor_user_id=actor_user_id, limit=1, tool_name=tool_name, **probe_filters))
+        next_offset = offset + len(records) if has_more else None
         return {"records": records, "applied_filters": filters,
-            "next_offset": offset + len(records) if has_more else None,
+            "next_offset": next_offset,
             "projection": {"max_record_characters": 2000, "max_total_characters": 12000,
-                "full_observations_preserved": True, "dated_query_filter_does_not_verify_claims": True}}
+                "full_observations_preserved": True,
+                "pagination": "next_offset 非空时按该值继续；null 表示没有更多匹配记录"}}
     return AsyncTool(research_descriptor(), read)
 
 

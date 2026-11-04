@@ -23,7 +23,7 @@ def reader(state):
     return build_research_reader(lambda: SimpleNamespace(persistence=state.persistence)).func
 
 
-def test_filters_defaults_pagination_and_full_observation_preservation(state):
+def test_default_is_unfiltered_and_explicit_filters_paginate_without_hiding(state):
     draft = state.persistence.planning_store.get_by_thread(state.thread_id, state.actor)
     requirements = draft.requirements.with_update("departure_location", "西安", "user_input").with_update("plan_date", "2026-10-25", "user_input")
     fields = {name: getattr(draft, name) for name in draft.__slots__}
@@ -35,9 +35,14 @@ def test_filters_defaults_pagination_and_full_observation_preservation(state):
     page = add(state, "fetch_webpage", {"url": "https://example.org/primary"}, {"url": "https://example.org/primary", "text": original_text})
     call = reader(state)
     result = asyncio.run(call(actor_user_id=state.actor, thread_id=state.thread_id))
-    assert {record["record_id"] for record in result["records"]} == {current, page}
-    assert result["applied_filters"]["targets"] == ("西安",)
-    assert old not in encoded(result) and elsewhere not in encoded(result)
+    returned = {record["record_id"] for record in result["records"]}
+    assert {current, old, elsewhere, page} <= returned
+    assert "targets" not in result["applied_filters"]
+    explicit = asyncio.run(call(query_text="西安 成都", actor_user_id=state.actor,
+                                thread_id=state.thread_id))
+    assert explicit["applied_filters"]["targets"] == ("西安", "成都")
+    assert current in {record["record_id"] for record in explicit["records"]}
+    assert elsewhere in {record["record_id"] for record in explicit["records"]}
     assert len(encoded(result)) <= 12000 and all(len(encoded(record)) <= 2000 for record in result["records"])
     first = asyncio.run(call(record_ids=[page], actor_user_id=state.actor, thread_id=state.thread_id))
     offset = first["records"][0]["projection"]["next_text_offset"]

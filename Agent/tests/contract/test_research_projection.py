@@ -137,3 +137,22 @@ def test_heritage_details_remain_explicitly_readable_from_the_start():
         if offset is None:
             break
     assert __import__("json").loads(recovered) == payload
+
+
+def test_index_view_is_a_compact_directory_not_full_text():
+    raw = record({"text": "正文" * 3000, "url": "https://example.org/primary"})
+    result = project_record(raw, view="index")
+    assert result["record_id"] == raw["record_id"]
+    assert result["source"] == "fetch_webpage"
+    assert "正文正文" not in encoded(result)
+    assert result["result_summary"]["text_characters"] == 6000
+    assert len(encoded(result)) <= 2000
+
+
+def test_index_view_keeps_amap_open_hours_for_discovery():
+    raw = record({"name": "社火博物馆", "address": "人民街",
+                  "open_time": "08:30-12:00 14:00-18:00"})
+    raw["source"] = "amap_maps_search_detail"
+    result = project_record(raw, view="index")
+    assert result["result_summary"]["name"] == "社火博物馆"
+    assert "08:30-12:00" in result["result_summary"]["open_time"]

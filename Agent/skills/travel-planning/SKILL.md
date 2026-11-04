@@ -119,6 +119,7 @@ metadata:
 - 交通必须声明 origin/destination/mode。路线估算只能绑定本会话真实 route_record_id，不能把模型数字提交为 provider 测量。
 - 手选/收藏非遗保留真实 heritage_id；普通 POI/餐饮/休息不能冒充非遗身份。查询得到的项目还必须把同一次 `query_heritage` 的 `research_record_status.record_id` 填进该活动的 `observation_ids`，只写 heritage_id 会被拒绝；工具错误会给出可用记录 ID，按提示补齐后重试。地点未知时留空并保留缺口。
 - 编辑成功只表示新工作版本已保存；要更新报告还需生成新的报告版本。报告目标形成后不能删改用户核心要求；工作稿变化后用 `begin_report_task` + supersedes_operation_id 重绑定。
+- 生成报告前先核对核心活动的开放时间/路线；发现核心冲突时用 `ask_user` 让用户选择，再用 `edit_working_draft` 落实。可选项目冲突只需提示可跳过或调整，不必阻断整个报告。
 
 ## 无草稿时的引导
 

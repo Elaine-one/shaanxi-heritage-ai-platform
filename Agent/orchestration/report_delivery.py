@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+from datetime import datetime, timezone
 
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
@@ -15,6 +16,7 @@ from Agent.orchestration.simplified_report import (
     assess_report as assess_simplified_report,
     build_report_days as build_simplified_days,
     build_report_meta as build_simplified_meta,
+    build_trip_facts as build_simplified_trip_facts,
     parse_commentary as parse_simplified_commentary,
     render_report_html as render_simplified_report,
 )
@@ -48,6 +50,17 @@ def itinerary_change_requested(text) -> bool:
 
 def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
+
+
+def _utc_time(value):
+    """研究时间/事件时间统一为 UTC；格式不合法返回 None。"""
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 class ReportDeliveryService:
@@ -195,7 +208,86 @@ class ReportDeliveryService:
                 offset += 20
         except Exception as exc:  # noqa: BLE001 — 研究读取失败不伪造研究结论
             _LOG.warning("simplified report research read skipped (%s)", type(exc).__name__)
+        return self._verify_provider_records(records)
+
+    def _verify_provider_records(self, records):
+        """把研究记录对到具体 ``tool_call_id``，不能只看 run_id + 工具名。
+
+        ``capture_research_tool`` 在工具结果返回后立即落研究记录；执行事件
+        流里的成功 ``TOOL_RESULT`` 带有具体 tool_call_id。这里按同一
+        run_id/工具、记录时间与事件时间的先后顺序做一对一配对；记录时间
+        缺失、事件不足、时间窗口不匹配或存在近似并列时，一律保持未核实。
+        这是复用现有执行留痕，不新增来源存储。
+        """
+        if not records:
+            return records
+        event_store = getattr(self.persistence, "event_store", None)
+        successful: dict[str, list[tuple[datetime, str, str]]] = {}
+        if event_store is not None:
+            run_ids = {str(row.get("run_id")) for row in records if row.get("run_id")}
+            for run_id in run_ids:
+                try:
+                    events = event_store.list_events(run_id)
+                except Exception:  # noqa: BLE001 — 事件缺失只降级来源
+                    continue
+                for event in events:
+                    if event.type is not EventType.TOOL_RESULT:
+                        continue
+                    payload = event.payload or {}
+                    call_id = str(payload.get("tool_call_id") or "")
+                    name = str(payload.get("name") or "")
+                    event_at = _utc_time(event.timestamp)
+                    if (payload.get("ok") is not True or not call_id or not name
+                            or payload.get("reconciled") is True or event_at is None):
+                        continue
+                    successful.setdefault(run_id, []).append((event_at, call_id, name))
+        groups: dict[tuple[str, str], list[dict]] = {}
+        for row in records:
+            run_id = str(row.get("run_id") or "")
+            source = str(row.get("source") or row.get("tool_name") or "")
+            if run_id and source:
+                groups.setdefault((run_id, source), []).append(row)
+        for (run_id, source), rows in groups.items():
+            candidates = [item for item in successful.get(run_id, ())
+                          if item[2] == source]
+            used: set[str] = set()
+            for row in sorted(rows, key=lambda item: str(item.get("queried_at") or "")):
+                record_at = _utc_time(row.get("queried_at"))
+                if record_at is None:
+                    continue
+                choices = []
+                for event_at, call_id, _name in candidates:
+                    if call_id in used:
+                        continue
+                    delta = (event_at - record_at).total_seconds()
+                    if -1.0 <= delta <= 5.0:
+                        choices.append((abs(delta), call_id))
+                if not choices:
+                    continue
+                choices.sort()
+                if len(choices) > 1 and choices[1][0] - choices[0][0] < 0.0005:
+                    continue  # 同一批次两个同工具结果无法唯一对应
+                used.add(choices[0][1])
+                row["provider_verified"] = True
+                row["provider_tool_call_id"] = choices[0][1]
+        for row in records:
+            row.setdefault("provider_verified", False)
+            row.setdefault("provider_tool_call_id", None)
         return records
+
+    def current_trip_facts(self, operation):
+        """报告写作/渲染共用的只读聚合事实；失败返回 None，不伪造。"""
+        if not operation or operation.get("status") != "open":
+            return None
+        try:
+            revision = self.persistence.plan_store.get_revision(
+                operation["source_revision_id"], operation["owner_user_id"])
+            return build_simplified_trip_facts(
+                revision.payload,
+                self._research_records(operation["thread_id"], operation["owner_user_id"]))
+        except Exception as exc:  # noqa: BLE001 — 聚合失败不阻断任务
+            _LOG.warning("trip facts skipped (%s)", type(exc).__name__)
+            return None
 
     def current_report_conflicts(self, operation):
         """报告写作前可见的冻结行程冲突；失败只返回空，不阻断报告任务。"""
@@ -204,12 +296,14 @@ class ReportDeliveryService:
         try:
             revision = self.persistence.plan_store.get_revision(
                 operation["source_revision_id"], operation["owner_user_id"])
-            days = build_simplified_days(
-                revision.payload,
-                self._research_records(operation["thread_id"], operation["owner_user_id"]))
+            records = self._research_records(operation["thread_id"], operation["owner_user_id"])
+            facts = build_simplified_trip_facts(revision.payload, records)
+            days = build_simplified_days(revision.payload, records, facts=facts)
             return [{"day": day["day"], "activity_title": item["title"],
-                     "message": item["warning"]}
-                    for day in days for item in day["items"] if item["warning"]]
+                     "message": item["opening_warning"], "optional": bool(item.get("optional"))}
+                    for day in days
+                    for item in (*day["items"], *day.get("inactive_items", ()))
+                    if item.get("opening_warning")]
         except Exception as exc:  # noqa: BLE001 — 冲突提示失败不阻断任务
             _LOG.warning("report conflict digest skipped (%s)", type(exc).__name__)
             return []
@@ -272,14 +366,15 @@ class ReportDeliveryService:
             raise _error(ErrorCode.VALIDATION_ERROR, str(exc), details={
                 "kind": "report_content_structure",
                 "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿与预算`、"
-                             "`## 出发前清单`、`## 待核实` 的章节结构补齐后重试。"}) from None
+                             "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
         research = self._research_records(thread_id, actor)
-        days = build_simplified_days(plan_payload, research)
-        assessment, assessment_details = assess_simplified_report(plan, days, goal)
+        facts = build_simplified_trip_facts(plan_payload, research)
+        days = build_simplified_days(plan_payload, research, facts=facts)
+        assessment, assessment_details = assess_simplified_report(plan, days, goal, facts=facts)
         requirements = (operation.get("requirements_snapshot") or {}).get("requirements")
         html = render_simplified_report(
             days, sections, title=clean_title,
-            meta=build_simplified_meta(plan_payload, requirements),
+            meta=build_simplified_meta(plan_payload, requirements, facts=facts),
             assessment=assessment)
         if callable(is_cancelled) and is_cancelled():
             raise _error(ErrorCode.RUN_CANCELLED, "报告生成已取消")
@@ -289,6 +384,15 @@ class ReportDeliveryService:
             metadata={"title": clean_title,
                       "template_version": SIMPLIFIED_TEMPLATE_VERSION,
                       "generator": "simplified-hybrid",
+                      "fact_provenance": {
+                          "route_status": (facts.get("route") or {}).get("status"),
+                          "route_provider_verified_count":
+                              (facts.get("route") or {}).get("provider_verified_count", 0),
+                          "route_synthetic_count":
+                              (facts.get("route") or {}).get("synthetic_count", 0),
+                          "route_unknown_count":
+                              (facts.get("route") or {}).get("unknown_count", 0),
+                      },
                       "content_sha256": hashlib.sha256(html.encode("utf-8")).hexdigest()},
             assessment=assessment)
         if result["status"] != "saved":
@@ -298,7 +402,7 @@ class ReportDeliveryService:
         self._project_saved(result)
         response = self.result(result)
         response.update(assessment_details=assessment_details,
-                        generator="simplified-hybrid")
+                        trip_facts=facts, generator="simplified-hybrid")
         return response
 
     def _project_saved(self, operation, *, reconciled=False):
