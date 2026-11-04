@@ -21,9 +21,9 @@ _REPORT_VERB = r"(生成|制作|做|出|更新|重新生成|整理成|导成|来
 _REPORT_NEGATIVE = re.compile(r"(不要|不用|别|先不|暂时不|不需要).{0,6}(生成|制作|做|出|更新)")
 _REPORT_QUESTION = re.compile(r"(怎么|如何|为什么|能不能|可不可以|可以吗|是否|要不要|吗|呢)")
 _REPORT_REQUEST = re.compile(
-    rf"(?:{_REPORT_VERB}.{{0,8}}{_REPORT_NOUN}"
-    rf"|{_REPORT_NOUN}.{{0,8}}{_REPORT_VERB}"
-    rf"|(?:帮我|给我|我要|我想要).{{0,10}}{_REPORT_NOUN})")
+    rf"(?:{_REPORT_VERB}.{{0,24}}{_REPORT_NOUN}"
+    rf"|{_REPORT_NOUN}.{{0,24}}{_REPORT_VERB}"
+    rf"|(?:帮我|给我|我要|我想要).{{0,24}}{_REPORT_NOUN})")
 
 
 def explicit_report_request(text: str) -> bool:

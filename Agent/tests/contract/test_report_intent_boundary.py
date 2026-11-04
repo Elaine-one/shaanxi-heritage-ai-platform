@@ -24,6 +24,7 @@ from Agent.tools.report_preparation import (
     ("不要生成攻略", False),
     ("需要攻略吗", False),
     ("帮我生成攻略", True),
+    ("帮我生成一份 5 天非遗自驾攻略，能直接照着走。", True),
     ("给我出一份行程单", True),
     ("更新一下攻略", True),
     ("能帮我生成攻略吗", True),
