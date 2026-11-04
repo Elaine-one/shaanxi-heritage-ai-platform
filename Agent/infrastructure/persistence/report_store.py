@@ -9,8 +9,8 @@ from uuid import uuid4
 from Agent.core.contracts import ErrorCode, utc_now
 from Agent.core.contracts.identities import new_report_operation_id
 from Agent.domain.itinerary.activity_plan import ActivityPlan
-from Agent.domain.plan_artifacts.report_operation import (ReportGoal, MAX_REVIEW_CONFLICTS, bounded_review_issues,
-    REPORT_TERMINATION_REASONS, terminal_operation_outcome, review_repair_feedback)
+from Agent.domain.plan_artifacts.report_operation import (
+    ReportGoal, REPORT_TERMINATION_REASONS, terminal_operation_outcome)
 from Agent.runtime import HarnessRuntimeError
 
 _FIELDS = ("operation_id", "owner_user_id", "thread_id", "plan_id", "request_key",
@@ -183,8 +183,7 @@ class MySqlReportStore:
                 operation = self._operation(cursor, operation_id, actor, lock=True)
                 if operation["status"] != "open":
                     continue
-                status, reason = terminal_operation_outcome(run[0], run[2],
-                    review_exhausted=review_repair_feedback(operation)["exhausted"])
+                status, reason = terminal_operation_outcome(run[0], run[2])
                 cursor.execute("UPDATE report_operations SET status=%s,reason_code=%s,updated_at=%s WHERE operation_id=%s",
                     (status, reason, utc_now().isoformat(), operation_id))
                 affected.append(operation_id)
@@ -323,17 +322,6 @@ class MySqlReportStore:
             if supersedes_operation_id and parent["status"] == "open":
                 cursor.execute("UPDATE report_operations SET status='superseded',reason_code='source_changed',updated_at=%s WHERE operation_id=%s",
                                (now, supersedes_operation_id))
-            # C71 §7：rebase 是同一请求的来源重绑定，不是新的修正授权——
-            # 继承父操作的审阅冲突计数，防止"改一个字→rebase→重获两次修正"
-            # 的绕过路径。全新用户请求（无 supersedes）才从零计数。
-            parent_state = parent.get("review_state") if supersedes_operation_id else None
-            if parent_state and int(parent_state.get("conflicts", 0) or 0) > 0:
-                # 新操作还没有自己的已接受审阅；历史解决标记随历史保留。
-                inherited = {**parent_state, "accepted": None}
-                inherited["history"] = self._history(parent_state)
-                cursor.execute("UPDATE report_operations SET review_state=%s WHERE operation_id=%s",
-                               (_dump(inherited), result["operation_id"]))
-                result["review_state"] = inherited
             return result
 
     def form_goal(self, operation_id, *, actor, run_id, execution_token, purpose, core_requirements=()):
@@ -414,22 +402,8 @@ class MySqlReportStore:
                     "input_fingerprint": fingerprint, "execution_token": execution_token,
                     "updated_at": now}
 
-    @staticmethod
-    def _history(state):
-        """Legacy single-diagnosis states become one open history entry."""
-        entries = state.get("history")
-        if isinstance(entries, list):
-            return [dict(entry) for entry in entries if isinstance(entry, dict)][-8:]
-        if any(state.get(key) for key in ("issues", "source_revision_id", "expression_sha256")):
-            return [{"review_id": None, "at": state.get("at"),
-                     "source_revision_id": state.get("source_revision_id"),
-                     "expression_sha256": state.get("expression_sha256"),
-                     "baseline_artifact_id": state.get("baseline_artifact_id"),
-                     "issues": state.get("issues"), "resolution": "open"}]
-        return []
-
-    def publish(self, *, operation_id, actor, run_id, execution_token, content, metadata, assessment,
-                review=None):
+    def publish(self, *, operation_id, actor, run_id, execution_token, content, metadata,
+                assessment):
         if not isinstance(content, str) or not content.strip() or assessment not in {"complete", "partial", "needs_decision"}:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文或业务评估不合法")
         # Read scope without a lock; all mutating checks are repeated under the
@@ -451,8 +425,6 @@ class MySqlReportStore:
                 return operation
             if operation["status"] != "open":
                 raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "报告操作或执行尝试已失效")
-            if int((operation.get("review_state") or {}).get("conflicts", 0)) >= MAX_REVIEW_CONFLICTS:
-                raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "报告一致性审阅的修正机会已用尽，不能发布迟到的交付包")
             if operation["goal_state"] != "formed":
                 raise _error(ErrorCode.VALIDATION_ERROR,
                     "报告目标尚未形成，不能发布；先调用 begin_report_task 声明核心目标")
@@ -474,37 +446,12 @@ class MySqlReportStore:
                            "VALUES (%s,%s,%s,%s,%s,'html','ready','{}',%s,NULL,%s,%s,%s,%s,%s)",
                            (artifact_id, operation["source_revision_id"], operation["plan_id"], operation["thread_id"], actor,
                             _dump(bound_metadata), now, now, content, operation_id, version))
-            review_state = operation.get("review_state") or {}
-            if review:
-                # D-41：历史诊断只被后续**有效**审阅标记解决，且不删除。
-                history = self._history(review_state)
-                for entry in history:
-                    if entry.get("resolution") not in (None, "open"):
-                        continue
-                    same_object = (
-                        entry.get("source_revision_id") == operation["source_revision_id"]
-                        and entry.get("expression_sha256") == review.get("reviewed_expression_sha256"))
-                    if review.get("status") == "unavailable":
-                        resolution = "review_unavailable"
-                    elif same_object:
-                        # 同一被诊断对象仍被保存：不能声称已解决。
-                        resolution = "open"
-                    elif review.get("status") == "ok":
-                        resolution = "reviewed_consistent"
-                    else:
-                        resolution = "reviewed_insufficient"
-                    if resolution != "open":
-                        entry.update(resolution=resolution, resolved_by_artifact_id=artifact_id,
-                                     resolved_at=now)
-                review_state = {"conflicts": int(review_state.get("conflicts", 0) or 0),
-                                "aspects": list(review_state.get("aspects") or []),
-                                "history": history, "accepted": review}
             cursor.execute("UPDATE report_operations SET status='saved',assessment=%s,result_artifact_id=%s,"
-                           "review_state=%s,updated_at=%s WHERE operation_id=%s",
-                           (assessment, artifact_id, _dump(review_state), now, operation_id))
+                           "updated_at=%s WHERE operation_id=%s",
+                           (assessment, artifact_id, now, operation_id))
             cursor.execute("UPDATE plans SET latest_report_id=%s WHERE plan_id=%s", (artifact_id, operation["plan_id"]))
-            return {**operation, "status": "saved", "assessment": assessment, "result_artifact_id": artifact_id,
-                    "review_state": review_state, "updated_at": now}
+            return {**operation, "status": "saved", "assessment": assessment,
+                    "result_artifact_id": artifact_id, "updated_at": now}
 
     def bind_attempt(self, operation_id, *, actor, run_id, execution_token, allow_terminal=False):
         scope = self.get(operation_id, actor)
@@ -538,61 +485,6 @@ class MySqlReportStore:
             cursor.execute("UPDATE report_operations SET status=%s,reason_code=%s,updated_at=%s WHERE operation_id=%s",
                            (status, reason_code, utc_now().isoformat(), operation_id))
         return self.get(operation_id, actor)
-
-    def record_draft_issue(self, operation_id, *, actor, run_id, execution_token):
-        """工作稿缺陷类 prepare 失败计数（P0-1 修复：跨工具轮持久化）。
-
-        旧实现把计数写进 execution_context 拷贝——每工具轮两层 dict 拷贝后
-        随调用结束丢弃，"2 次终止"在生产路径不可达（对抗审核 2026-11-03
-        P0-1，可执行复现 guard_fired=False）。计数入操作台账 review_state。
-        """
-        scope = self.get(operation_id, actor)
-        with self._pool.transaction() as cursor:
-            self._lock_active_thread(cursor, scope["thread_id"], actor)
-            self._run(cursor, run_id, execution_token, scope["thread_id"], actor)
-            operation = self._operation(cursor, operation_id, actor, lock=True)
-            if operation["status"] != "open" or operation["run_id"] != run_id or operation["execution_token"] != execution_token:
-                raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "报告执行尝试已失效")
-            state = operation["review_state"] or {}
-            issues = int(state.get("draft_issue_failures", 0)) + 1
-            cursor.execute(
-                "UPDATE report_operations SET review_state=%s,updated_at=%s WHERE operation_id=%s",
-                (_dump({**state, "draft_issue_failures": issues}),
-                 utc_now().isoformat(), operation_id))
-            return issues
-
-    def record_review_conflict(self, operation_id, *, actor, run_id, execution_token, conflicts,
-                               expression_sha256=None, review_id=None, baseline_artifact_id=None):
-        """持久累计一次审阅冲突；上限内返回新计数，超限拒绝再计。
-
-        冲突追加到 history（含审阅对象与解决状态），不覆盖、不删除历史；
-        同一 owner 的有界纠错状态，不复制完整审阅或表达，不充当事实/授权。
-        """
-        issues = bounded_review_issues(conflicts)
-        aspects = list(dict.fromkeys(item["aspect"] for item in issues))
-        scope = self.get(operation_id, actor)
-        with self._pool.transaction() as cursor:
-            self._lock_active_thread(cursor, scope["thread_id"], actor)
-            self._run(cursor, run_id, execution_token, scope["thread_id"], actor)
-            operation = self._operation(cursor, operation_id, actor, lock=True)
-            if operation["status"] != "open" or operation["run_id"] != run_id or operation["execution_token"] != execution_token:
-                raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "报告执行尝试已失效")
-            state = operation["review_state"] or {}
-            conflicts_seen = int(state.get("conflicts", 0))
-            if conflicts_seen >= MAX_REVIEW_CONFLICTS:
-                return conflicts_seen
-            conflicts_seen += 1
-            history = self._history(state)
-            history.append({"review_id": review_id or str(uuid4()), "at": utc_now().isoformat(),
-                            "source_revision_id": operation["source_revision_id"],
-                            "expression_sha256": expression_sha256,
-                            "baseline_artifact_id": baseline_artifact_id,
-                            "issues": issues, "resolution": "open"})
-            cursor.execute("UPDATE report_operations SET review_state=%s,updated_at=%s WHERE operation_id=%s",
-                           (_dump({"conflicts": conflicts_seen, "aspects": aspects,
-                               "history": history[-8:], "accepted": state.get("accepted")}),
-                            utc_now().isoformat(), operation_id))
-            return conflicts_seen
 
     # ── C71 报告读取面：每 Plan 最新报告列表与版本历史 ────────────────────
     # 读取以 plans.latest_report_id 为唯一入口（新写链保存即推进该指针），

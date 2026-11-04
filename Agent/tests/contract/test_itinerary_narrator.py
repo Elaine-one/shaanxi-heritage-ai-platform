@@ -160,7 +160,7 @@ class TestModelItineraryNarrator:
         # 骨架含项目事实（模型看到什么才能写什么）
         prompt = completer.prompts[0]
         assert "安塞腰鼓" in prompt and "壶口瀑布" in prompt
-        assert "硬约束" in prompt
+        assert "事实与冲突" in prompt
 
     def test_unknown_day_and_stop_entries_dropped(self):
         reply = _VALID_REPLY.replace(

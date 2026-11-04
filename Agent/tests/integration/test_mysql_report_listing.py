@@ -107,7 +107,7 @@ def listing():
 
 
 def _composition(state):
-    from Agent.tests.integration.test_mysql_activity_plan import build
+    from Agent.tests.integration._report_composition import build
     identity = SessionIdentityProviderStub()
     identity.add_user(state["actor"])
     composition = build(_NoModel(), state["actor"])
@@ -220,6 +220,7 @@ def test_report_versions_history_marks_legacy_and_latest(listing):
             assert [row["legacy_unassessed"] for row in reports] == [False, True]
             assert reports[1]["report_version"] is None and reports[1]["assessment"] is None
             assert reports[0]["is_latest"] is True and reports[0]["report_version"] == 1
+            assert reports[0]["report_outdated"] is False and reports[1]["report_outdated"] is False
             # 下载：attachment + RFC5987 中文文件名；正文仍是保存的 HTML
             download = client.get(reports[0]["content_url"], headers=_headers(listing["actor"]),
                                   params={"download": "1"})

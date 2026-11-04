@@ -181,8 +181,8 @@ class TestSkillAuthoring:
             "知识技能未写明 ==关键内容== 重点标记")
         # 2026-10-19 真机：模型因演出场次未核实而连续两轮跳过制作。
         report = loader.load("export-preview")
-        assert "begin_report_task" in report.body and "prepare_travel_report" in report.body
-        assert "允许保存 partial" in loader.read_resource("export-preview", "references/report-writing-spec.md")
+        assert "begin_report_task" in report.body and "save_travel_report" in report.body
+        assert "待核实" in loader.read_resource("export-preview", "references/report-writing-spec.md")
         assert "自动保存" in report.body and "assessment" in report.body
 
 
@@ -255,7 +255,7 @@ class TestLoadSkillTool:
         result = asyncio.run(tool.func(
             name="export-preview", resource="references/report-writing-spec.md",
         ))
-        assert "事实与建议的边界" in result["content"]
+        assert "事实与冲突" in result["content"]
 
     def test_unknown_skill_reports_the_catalogue_for_self_correction(self):
         with pytest.raises(HarnessRuntimeError) as exc:
@@ -448,7 +448,7 @@ class TestCorePromptSplit:
 
         core = travel_assistant_instruction()
         for tool_name in ("refresh_working_itinerary", "prepare_travel_report",
-                          "edit_working_draft"):
+                          "save_travel_report", "edit_working_draft"):
             assert tool_name not in core, (
                 f"工作流 SOP 又写回了常驻提示词（{tool_name}）——"
                 "按 D-20 它属于按需加载的技能"

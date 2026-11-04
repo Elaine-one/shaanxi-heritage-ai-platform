@@ -21,7 +21,7 @@ metadata:
 
 # 行程规划
 
-**阶段边界**：若当前任务注记已有 `operation_id`（报告任务进行中），本技能只读——不要编辑工作稿或记录条件；需要改稿时按 export-preview 的阶段边界结束本次报告，回到对话处理。**规划轮不要调用 `begin_report_task`/`prepare_travel_report`**：报告只从报告卡或用户明确的"生成攻略/报告"请求开始。
+**阶段边界**：若当前任务注记已有 `operation_id`（报告任务进行中），本技能只读——不要编辑工作稿或记录条件；需要改稿时按 export-preview 的阶段边界结束本次报告，回到对话处理。**规划轮不要调用 `begin_report_task`/`save_travel_report`**：报告只从报告卡或用户明确的"生成攻略/报告"请求开始。
 
 ## 何时使用
 

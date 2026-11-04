@@ -49,8 +49,6 @@ async def work(root, *, restore, unknown_write=False, output="result.json", deny
     class Model:
         async def step(self, request):
             calls.append(request.context_mode)
-            if request.context_mode == "isolated":
-                return ModelResponse(content='{"verdict":"consistent","conflicts":[],"core_support":[]}', token_usage=11)
             if request.pending_tool_results:
                 assert request.pending_tool_results[0].tool_call_id == "write"
                 if deny_write:
@@ -71,8 +69,6 @@ async def work(root, *, restore, unknown_write=False, output="result.json", deny
         if unknown_write:
             ready.write_text("unknown_write", encoding="utf-8")
             await asyncio.Event().wait()
-        review = await execution_context["_bounded_review_gateway"].review({})
-        assert review["status"] == "ok"
         return {"committed_counter": value+1}
 
     async def read():

@@ -349,8 +349,8 @@ def test_kill_process_then_recover_without_duplicate_write_or_review(tmp_path, u
             assert evidence["calls"] == []
         else:
             assert evidence["status"] == "completed"
-            assert evidence["model_steps"] == 3 and evidence["tool_rounds"] == 1
-            assert evidence["total_tokens"] == 21  # main3 + cached review11 + final main7
+            assert evidence["model_steps"] == 2 and evidence["tool_rounds"] == 1
+            assert evidence["total_tokens"] == 10  # main3 + final main7（审阅已移除）
             assert evidence["calls"] == ["conversation"]
     finally:
         if process.poll() is None:

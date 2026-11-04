@@ -5,8 +5,7 @@ import logging
 from Agent.runtime.task_policy import TaskContract
 
 _LOG = logging.getLogger(__name__)
-from Agent.domain.plan_artifacts.report_operation import (
-    review_repair_feedback, settlement_operation_outcome)
+from Agent.domain.plan_artifacts.report_operation import settlement_operation_outcome
 
 
 def _retained(operation):
@@ -16,15 +15,14 @@ def _retained(operation):
     return "工作稿已保留；本次尚未生成可下载的报告。"
 
 
-#: 报告阶段允许暴露的工具（根治"报告里改稿/查地图"）。
-#: 真机 2026-11-02：报告 Run 与规划轮同一套工具 → 模型改工作稿使操作
-#: superseded(source_changed)、逐页回读研究记录，单会话烧掉上百万 token。
-#: 报告只渲染工作稿：读工作稿/研究、写报告；不含任何编辑、规划、检索工具。
+#: 报告阶段允许暴露的工具（根治"报告里改稿/反复全量检索"）。
+#: 保留工作稿/研究只读与少量补查能力；不含编辑、规划工具。
 REPORT_STAGE_TOOLS = (
-    "begin_report_task", "prepare_travel_report",
+    "begin_report_task", "save_travel_report",
     "read_working_draft", "read_thread_research", "read_spill",
-    "load_skill", "search_tools", "fetch_webpage",
-    "read_execution_history", "ask_user",
+    "query_heritage", "lookup_travel_route", "lookup_travel_weather",
+    "search_heritage_knowledge", "load_skill", "search_tools",
+    "fetch_webpage", "read_execution_history", "ask_user",
 )
 
 
@@ -108,13 +106,13 @@ class ReportTaskPolicy:
                 "core_requirements；形成后目标冻结，不能删改用户要求。若工作稿在激活后已变化，"
                 "不传空目标的静默替换——用当前 expected_revision_id/expected_draft_version 并传 "
                 f"supersedes_operation_id={operation['operation_id']} 重新绑定并形成目标。"
-                "随后以 begin_report_task 返回的最新 operation_id 调用生成保存能力。"
+                "begin_report_task 成功后直接使用返回的 operation_id 调用 save_travel_report，不要重复 begin 或改写已形成目标。"
                 "不能以空目标直接发布。")
         else:
             pending_instruction = (
                 "本次报告任务已激活但核心目标尚未形成：读取当前工作稿与真实用户消息/需求快照，"
                 "先调用 begin_report_task 声明 purpose 与 core_requirements；形成后目标冻结。"
-                "随后以 begin_report_task 返回的最新 operation_id 完成校验并调用生成保存能力。"
+                "begin_report_task 成功后直接使用返回的 operation_id 调用 save_travel_report，不要重复 begin 或改写已形成目标。"
                 "不能只在对话中宣称完成；无法落实时准确说明缺口。")
         if operation:
             if operation["status"] == "saved":
@@ -135,75 +133,55 @@ class ReportTaskPolicy:
                     + (f"，用途已固定为 {purpose}" if purpose else "") +
                     "）：读取当前工作稿，若活动或需求已修改，先用 begin_report_task 传 "
                     "supersedes_operation_id 显式重新绑定并保持 purpose/核心目标一致；"
-                    "随后以 begin_report_task 返回的最新 operation_id 调用生成保存能力。"
+                    "随后以 begin_report_task 返回的最新 operation_id 调用 save_travel_report。"
                     "不能只在对话中宣称完成；无法落实时准确说明缺口。")
             else:
                 summary = ("报告任务已激活，核心目标待整理；尚未保存。"
                            + _retained(operation))
         if operation and operation.get("expected_latest_report_id"):
-            # 明确更新请求：用户已说明改动对象；不要为同一改动再发起交互，
-            # 缺少细节时按最小改动落实并如实说明（真实更新曾因无关追问耗尽额度）。
+            # 明确更新请求：报告阶段只能改解说；改行程事实必须先回规划链路。
             pending_instruction += (
-                " 本次是对已保存报告的明确更新：用户已在请求中说明改动对象；"
-                "不要为同一改动再发起交互，缺少细节时按用户点名的改动落实并在报告中说明。"
-                " 上一版被审阅的表达与引用在 begin_report_task 返回的 previous_report 里："
-                "未受本次改动影响的活动必须沿用其 insight/tips 与同一批 quote 证据——"
-                "quote 要逐字复制 previous_report 里同一 activity 的原文，不要改用同一次查询里"
-                "其他项目的原文；"
-                "只有活动事实、来源时效、用户目标或相关依赖变化时才重写或失效。"
-                "确实要删除上一版说明或依据时，在 notes.retired 中逐条写 "
-                "activity_id/field(insight|tips|evidence)/reason，审阅会判断理由是否成立；"
-                "活动类型或非遗身份变化时旧说明失效，不能照抄。")
+                " 本次是对已保存报告的明确更新。报告阶段只能更新解说、结构和表达，"
+                "不能修改工作稿里的价格、时间、地点、交通、活动或顺序。"
+                "如果用户要求改这些行程事实：不要保存新版，先用一句话说明需要回到规划对话"
+                "修改工作稿，等 revision 更新后再重新生成；不得在正文里声称已经改好。"
+                "只有纯内容改写（不动行程事实）才直接保存新版；未变化的行程事实由服务端渲染，"
+                "不要重写逐日时间表。")
         if operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
             pending_instruction += (
-                " 生成报告时，天气用 proof=record+basis=weather、非遗身份用 "
-                "proof=record+basis=heritage_identity：只给本会话真实记录的 record_id，"
-                "**不要写 quote**，服务端按窗口/身份字段核验并渲染；知识性描述等自由文本仍用 "
-                "proof=quote 的逐字原文（模型摘要被截断时用 "
-                "read_thread_research(record_ids=['单条记录'], view=\"fields\") 一次取字段全文）；"
-                "本次删除/修改用 proof=baseline 并声明 change=removed|added|modified|moved|replaced"
-                "（被删除的活动不需要在 current 工作稿里）；计划日期/时刻/安排/交通/返程用 "
-                "proof=activity_fact + basis=plan_*；开放/演出/票价/知识性描述只能用 proof=quote；"
-                " 报告阶段以复用为主：本会话研究记录已保存，先用 read_thread_research 的"
-                "项目摘要核对，**不要逐页翻全部记录**；确有缺口再按单条记录取一次全文，"
-                "不要用 activity_fact 证明“场馆已开放”“演出已确认”这类外部事实；"
-                "没有原文就删除无依据细节或只写建议，不要伪造或模糊匹配引用。")
-        repair = review_repair_feedback(operation) if operation else None
-        if operation and operation["status"] == "open" and repair["conflicts_seen"]:
-            if repair["exhausted"]:
-                status = "blocked"
-                summary = ("这次攻略未完成保存：报告说明与行程安排仍有冲突。"
-                           + _retained(operation))
-            else:
+                " 生成攻略时先用 read_working_draft 核对活动与时间；再用 "
+                "read_thread_research(view=summary, limit=20) 取一次最近记录，"
+                "不要用重叠 offset 翻页，只对明确缺口做一次 query_text 或单条 record_id 读取。"
+                "把完整内容通过 save_travel_report(operation_id, title, content) 保存。"
+                "只写用户明确给出的数量；不要推断车辆数、座位数、门票张数等未明确条件。"
+                "content 用 Markdown，包含 `## 总览`、`### 第 1 天` 到 `### 第 N 天`、"
+                "`## 住宿与预算`、`## 出发前清单`、`## 待核实`；逐日部分只写解说、看点、"
+                "建议和取舍，具体时间/地点/交通由服务端渲染，不要另写时间表。"
+                "资料没有明确覆盖的价格、开放时间、预约、场次等写“待核实”，不要编造。"
+                "服务端发现冻结行程冲突时只做标记，正文要如实说明并请用户决定，"
+                "不能自行改时间或把调整后的时间写成既定安排。")
+            conflicts = (self.service.current_report_conflicts(operation)
+                         if hasattr(self.service, "current_report_conflicts") else [])
+            if conflicts:
                 pending_instruction += (
-                    " 审阅发现的冲突见当前任务 repair_feedback；这是待核对的诊断，不是用户授权或新的事实。"
-                    "对照冻结目标和统一活动逐项核验：表达有误时修正对应 notes；冲突来自工作稿时，"
-                    "报告阶段不能改稿——如实说明缺口并结束本次报告，让用户回到对话修改后再重新生成。"
-                    "保留原用户目标，完成一次修正后再提交；同一被拒绝表达不会重复审阅。")
-        # 模型只看到当前仍适用的诊断；历史条目保留在操作与 API 投影中，
-        # 不能把已解决/已重绑定的旧问题当成当前事实再次“修正”。
-        model_repair = ({key: repair[key] for key in (
-            "source", "conflicts_seen", "remaining_repairs", "exhausted",
-            "diagnostics_apply_to_current_revision", "issues")} if repair else None)
+                    " 服务端已检测到以下冻结行程冲突，必须在对应日解说里逐条写明："
+                    "原安排时间、资料开放时段、调整后会与什么重叠、需要用户决定调整或取消。"
+                    "不能忽略，也不能把调整后的时间写成已定安排："
+                    + "；".join(f"第 {row['day']} 天「{row['activity_title']}」："
+                                f"{row['message']}" for row in conflicts[:5]))
         digest = self._research_digest(thread_id, actor_user_id)
         if digest:
             pending_instruction += " " + digest
         return TaskContract(key="report",
-            # 真机实测（逐页回读版）报告轮 36-46 万；旧值 400000 必然触顶。
-            # 工具面收窄后实测 14.5 万，这里留足余量覆盖长行程与审阅重试。
+            # 融合版实测：单次生成约 5–12 步；保留余量覆盖补查与一次结构修正。
             token_budget=600000, model_steps=35, tool_rounds=30,
             allowed_tools=REPORT_STAGE_TOOLS,
             wall_seconds=900,
-            # C71 §7 要求审阅接入后重定收尾预留（不得沿用未经核对的 24,000）。
-            # 本值按实现期上限推导：主收尾步（有界上下文 + 8,192 输出）+
-            # 审阅调用（输入 ≤24,000 UTF-8 字节 + 1,024 + 8,192 completion）+
-            # provider 重试余量；真实模型用量仍需 B6 实测登记。
             reserve_tokens=64000, reserve_steps=3, reserve_seconds=90, output_tokens=8192,
             pending_instruction=pending_instruction,
             status=status, summary=summary, operation_id=operation["operation_id"] if operation else None,
             input_state={**{key: operation[key] for key in (
-                "operation_id", "goal_state", "goal", "source_revision_id", "requirements_version")},
-                **({"repair_feedback": model_repair} if repair["conflicts_seen"] else {})}
+                "operation_id", "goal_state", "goal", "source_revision_id", "requirements_version")}}
                 if operation else None)
 
     def settle(self, *, run_id, actor_user_id, execution_token, status, error_code=None):
@@ -214,8 +192,7 @@ class ReportTaskPolicy:
             return
         # Validate the closed settlement mapping before writing the execution
         # fence: an invalid status must not mutate the operation's token.
-        final, reason = settlement_operation_outcome(status, error_code,
-            review_exhausted=review_repair_feedback(operation)["exhausted"])
+        final, reason = settlement_operation_outcome(status, error_code)
         self.service.operations.bind_attempt(operation["operation_id"], actor=actor_user_id,
             run_id=run_id, execution_token=execution_token, allow_terminal=True)
         self.service.operations.finish(operation["operation_id"], actor=actor_user_id, run_id=run_id,

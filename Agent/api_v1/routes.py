@@ -642,7 +642,9 @@ async def list_plan_reports(
     reports = [PlanningReportVersionResponse(
         artifact_id=row["artifact_id"], source_revision_id=row["source_revision_id"],
         report_version=row["report_version"], assessment=row["assessment"],
-        legacy_unassessed=row["legacy_unassessed"], created_at=row["created_at"],
+        legacy_unassessed=row["legacy_unassessed"],
+        report_outdated=row["source_revision_id"] != plan.working_revision_id,
+        created_at=row["created_at"],
         title=(row["metadata"] or {}).get("title"),
         is_latest=row["artifact_id"] == plan.latest_report_id,
         content_url=f"/api/v1/artifacts/{row['artifact_id']}/content",

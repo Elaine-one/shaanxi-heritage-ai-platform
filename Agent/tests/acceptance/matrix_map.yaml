@@ -407,7 +407,7 @@ items:
     test_files:
       - "Agent/tests/api/test_report_workflow.py"
       - "Agent/tests/integration/test_report_workflow_mysql.py"
-    status: "covered"
+    status: "gap"
   - id: "TOOL-27"
     subject: "`ask_user`，transport 拦截"
     assertion: "选项/自由回答/复合更正；非法参数不挂起；刷新/重复 resume/执行中输入；字段承诺与实际落库一致"

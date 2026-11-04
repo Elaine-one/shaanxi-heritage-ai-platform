@@ -26,7 +26,6 @@ from Agent.runtime.auxiliary_model import AuxiliaryUsage
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ToolCallRequest
 from Agent.runtime.model_accounting import ModelUsageReceipts
-from Agent.runtime.review_gateway import BoundedReviewGateway
 from Agent.runtime.run_context import ExecutionHistoryReader
 from Agent.runtime.source_projection import (
     RAG_SEARCH_TOOL_NAME,
@@ -91,14 +90,6 @@ def build_tool_execution_context(
                  if allowed_tool_names is _UNSET else allowed_tool_names)
     if effective is not None:
         tool_execution_context["_allowed_tool_names"] = list(effective)
-    if rt.auxiliary is not None:
-        segment_used, token_budget = _segment_state(rt, state)
-        tool_execution_context["_bounded_review_gateway"] = BoundedReviewGateway(
-            model=rt.model, projector=rt.projector, ledger=rt.auxiliary,
-            run_id=ctx.run_id, thread_id=ctx.thread_id, actor_user_id=rt.actor_user_id,
-            remaining_tokens=token_budget - segment_used,
-            remaining_wall_clock_seconds=max(0.0, (deadline - utc_now()).total_seconds()),
-            is_cancelled=rt.is_cancelled)
     return tool_execution_context
 
 
@@ -173,7 +164,7 @@ def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: se
         if result.error_code:
             payload["error_code"] = result.error_code.value
         # 失败原因必须可诊断：真机 2026-11-02 报告 Run 连续 5 次
-        # prepare_travel_report VALIDATION_ERROR，事件里只有 code、没有消息，
+        # 报告保存工具 VALIDATION_ERROR，事件里只有 code、没有消息，
         # 事后无法判断是内容冲突还是结构不合法。截断 300 字，不落全文。
         message = getattr(result, "error_message", None)
         if isinstance(message, str) and message:
@@ -234,15 +225,6 @@ async def execute_journaled_call(
             record_tool_result(ctx, result, round_index=round_index, emitted=emitted)
             return result
         context = dict(tool_execution_context)
-        if rt.auxiliary is not None:
-            segment_used, token_budget = _segment_state(rt, state)
-            context["_bounded_review_gateway"] = BoundedReviewGateway(
-                model=rt.model, projector=rt.projector, ledger=local_usage,
-                run_id=ctx.run_id, thread_id=ctx.thread_id, actor_user_id=rt.actor_user_id,
-                remaining_tokens=token_budget - segment_used - rt.auxiliary.tokens,
-                remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
-                is_cancelled=rt.is_cancelled,
-                usage_metadata={"tool_round": round_index, "tool_call_id": call.tool_call_id})
         result = await rt.executor.execute_one(call, retry_limit=rt.limits.tool_retry_limit,
             retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
             retry_factor=float(rt.limits.tool_retry_factor),

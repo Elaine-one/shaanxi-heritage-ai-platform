@@ -1,8 +1,8 @@
 # 248 业务矩阵缺口清单（8.0.1 自动生成）
 
 - 规格章节条目（§1–§10，21 组）：**248**
-- 已有测试起点（covered）：**17**
-- **缺口（gap）：12**
+- 已有测试起点（covered）：**16**
+- **缺口（gap）：13**
 - 待人工映射（needs_review，源表无测试起点列）：219
 - 源文档声明无对应场景（no_scenario）：0
 
@@ -17,7 +17,7 @@
 | QUALITY | 8 | 0 | 0 | 8 | 0 |
 | ARCH | 16 | 0 | 0 | 16 | 0 |
 | CORE | 12 | 0 | 0 | 12 | 0 |
-| TOOL | 29 | 17 | 12 | 0 | 0 |
+| TOOL | 29 | 16 | 13 | 0 | 0 |
 | SEARCH | 12 | 0 | 0 | 12 | 0 |
 | FETCH | 8 | 0 | 0 | 8 | 0 |
 | EVID | 8 | 0 | 0 | 8 | 0 |
@@ -312,6 +312,12 @@
 - 对象：`refresh_working_itinerary` 的排程能力，目标替换旧重型工具路径
 - 判定：主 Agent 活动提案、实际交通反馈、失败/取消、CAS；生产不走 stop_ids/theme 契约及固定末日补排
 - 源文档测试起点：`contract/test_working_itinerary.py`、`contract/test_day_allocation.py`；ARCH
+- 处理：确认测试文件是否存在（源列解析不到文件）
+
+### TOOL-26（gap）
+- 对象：`prepare_travel_report` 的制作能力，目标为操作激活/原子发布命令
+- 判定：操作在补查前持久化；来源快照、缺口、冲突、写作/保存失败/取消/重放；saved 必须有 Artifact 且质量独立
+- 源文档测试起点：`api/test_report_workflow.py`、`integration/test_report_workflow_mysql.py`
 - 处理：确认测试文件是否存在（源列解析不到文件）
 
 ### TOOL-28（gap）

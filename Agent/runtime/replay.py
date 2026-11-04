@@ -102,7 +102,7 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
 #: 显式写工具（三重排除之一；任一命中即写，优先于白名单）。
 EXPLICIT_WRITE_TOOLS = frozenset({
     "update_draft", "start_planning",
-    "begin_report_task", "prepare_travel_report", "edit_working_draft",
+    "begin_report_task", "save_travel_report", "edit_working_draft",
 })
 
 #: 录制落盘根（运行时，按 thread；随 Thread 删除清理）。

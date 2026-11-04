@@ -107,7 +107,7 @@ def build_fake_model():
     - 报告动作消息（生成/更新攻略）：read_working_draft → edit_working_draft
       （replace_days）→ begin_report_task（带 supersedes_operation_id 重绑定
       服务端预建的操作——与真实模型同样从任务系统提示里解析操作 ID）→
-      prepare_travel_report（自动保存）；独立审阅网关回调返回封闭 verdict；
+      save_travel_report（模型写完整解说，服务端渲染并自动保存）；
     - 同一会话**第二次**更新请求：如实结束（业务未完成），用于验证旧报告
       保留与 honest incomplete；
     - 「给我一个行程推荐」触发 ask_user 交互（B07-C22 语义保留）。
@@ -298,11 +298,24 @@ def build_fake_model():
                 if step == 3:
                     begin = request.pending_tool_results[-1]
                     assert begin.ok, begin.error_message
+                    content = """## 总览
+以传统技艺为主线的三日行程。
+### 第 1 天
+第一天安排非遗体验与城区慢走。
+### 第 2 天
+第二天继续手作体验，下午留白。
+### 第 3 天
+第三天返程，上午整理伴手礼。
+## 住宿与预算
+住城区经济型酒店，预算按实际发生为准。
+## 出发前清单
+提前确认体验点接待与天气。
+## 待核实
+具体开放时间与体验收费待核实。"""
                     return ModelResponse(tool_calls=[ToolCallRequest(
-                        "rep-save", "prepare_travel_report", {
+                        "rep-save", "save_travel_report", {
                             "operation_id": begin.content["operation_id"],
-                            "notes": {"title": "非遗三日攻略",
-                                      "overview": "以传统技艺为主线的行程安排。"},
+                            "title": "非遗三日攻略", "content": content,
                         })], token_usage=5)
                 saved = request.pending_tool_results[-1]
                 assert saved.ok, saved.error_message

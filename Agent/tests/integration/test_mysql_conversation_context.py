@@ -14,7 +14,7 @@ from Agent.infrastructure.persistence.conversation_summary_store import MySqlCon
 from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
 from Agent.runtime.model import ModelRequest, ModelResponse
 from Agent.runtime.model_accounting import ModelBudget
-from Agent.runtime.review_gateway import AuxiliaryUsage
+from Agent.runtime.auxiliary_model import AuxiliaryUsage
 from Agent.threads.models import TranscriptMessage
 from Agent.threads.context_checkpoint import transcript_digest
 from Agent.tools.conversation_history import build_conversation_history_reader

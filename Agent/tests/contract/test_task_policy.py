@@ -169,8 +169,7 @@ def test_reserve_refuses_expansion_but_permits_publish():
     assert run(loop).content == "已保存" and called == ["publish"]
     note = model.requests[0].model_history[-1]["content"]
     assert "收尾预留" in note
-    assert "update" in note and "prepare_travel_report" in note
-    assert "不重建整天" in note
+    assert "save_travel_report" in note
 
 
 def test_activation_failure_prevents_same_batch_research():
@@ -465,3 +464,23 @@ def test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete():
     assert policy.settled[-1]["status"] == "incomplete"
     assert policy.settled[-1]["error_code"] == "RUN_LIMIT_EXCEEDED"
     assert any(event.type is EventType.DONE for event in events.list_events("run"))
+
+
+def test_task_terminal_content_preserves_model_explanation():
+    from Agent.runtime.task_policy import TaskContract, task_terminal_content
+
+    pending = TaskContract(
+        key="report", token_budget=1, model_steps=1, tool_rounds=1,
+        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
+        reserve_seconds=0, output_tokens=1, pending_instruction="",
+        status="pending", summary="报告任务已激活；尚未保存。")
+    assert task_terminal_content(pending, "报告阶段不能改工作稿。") == (
+        "报告阶段不能改工作稿。\n\n报告任务已激活；尚未保存。")
+    assert task_terminal_content(pending, "") == "报告任务已激活；尚未保存。"
+    assert task_terminal_content(pending, "已经保存好了") == "报告任务已激活；尚未保存。"
+    saved = TaskContract(
+        key="report", token_budget=1, model_steps=1, tool_rounds=1,
+        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
+        reserve_seconds=0, output_tokens=1, pending_instruction="",
+        status="complete", summary="攻略已生成并保存。")
+    assert task_terminal_content(saved, "攻略已保存。") == "攻略已生成并保存。"

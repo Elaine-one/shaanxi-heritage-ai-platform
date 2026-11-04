@@ -119,7 +119,10 @@ def _working_place_scope_provider(composition_ref):
             getattr(persistence, "research_store", None),
             thread_id=thread_id, actor_user_id=actor_user_id, plan=plan)
     return provide
-from Agent.tools.report_preparation import report_descriptor, build_report_tool, report_task_descriptor, build_report_task_tool
+from Agent.tools.report_preparation import (
+    build_report_task_tool, build_simplified_report_tool,
+    report_task_descriptor, simplified_report_descriptor,
+)
 from Agent.tools.research_records import (
     build_research_reader, capture_research_tool, research_descriptor,
 )
@@ -575,7 +578,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
-              report_task_descriptor(), report_descriptor()),
+              report_task_descriptor(), simplified_report_descriptor()),
     )
     _assert_no_running_loop()  # 零资源 fail-closed（见 docstring）
     # 客户端显式注入（身份提供方不持有全局连接）；超时与 provider 默认一致。
@@ -620,7 +623,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref)),
                     build_report_task_tool(lambda: composition_ref[0]),
-                    build_report_tool(lambda: composition_ref[0]),
+                    build_simplified_report_tool(lambda: composition_ref[0]),
                 ],
                 default_timeout_seconds=10,
             ),
@@ -722,7 +725,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
               edit_working_draft_descriptor(),
-              report_task_descriptor(), report_descriptor()),
+              report_task_descriptor(), simplified_report_descriptor()),
     )
     http_client = httpx.AsyncClient(timeout=5.0)
     composition = None
@@ -765,7 +768,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref)),
                     build_report_task_tool(lambda: composition_ref[0]),
-                    build_report_tool(lambda: composition_ref[0]),
+                    build_simplified_report_tool(lambda: composition_ref[0]),
                 ],
                 default_timeout_seconds=10,
             ),

@@ -1,4 +1,5 @@
 """Domain-neutral task limits and authoritative completion, injected by composition."""
+import re
 from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any
@@ -30,6 +31,31 @@ class TaskContract:
     def __post_init__(self):
         if self.input_state is not None:
             object.__setattr__(self, "input_state", freeze_immutable_value(dict(self.input_state)))
+
+
+_UNSAFE_SUCCESS_CLAIM = re.compile(r"(已保存|已经保存|已生成|已经生成|已更新|已经更新|已完成|已经完成|可以下载|可下载)")
+_REFUSAL_MARKER = re.compile(r"(未保存|不能|不保存|无法|需要先|回规划对话|工作稿)")
+
+
+def task_terminal_content(task: TaskContract, model_content: str) -> str:
+    """报告任务的终态可见正文：保留模型最后解释，再补任务状态摘要。
+
+    旧实现无条件用 task.summary 覆盖模型最后一条回复，报告-only 改价被拒后
+    刷新会话只能看到通用摘要。保存态仍以任务摘要为状态权威；未保存/失败态
+    只有在模型正文不含成功宣言时才保留解释，并追加摘要，避免把模型自称
+    “已保存”当成事实。
+    """
+    summary = str(task.summary or "").strip()
+    if task.status in {"complete", "partial", "needs_decision"}:
+        return summary
+    visible = str(model_content or "").strip()
+    if not visible:
+        return summary
+    if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
+        return summary
+    if summary and summary not in visible:
+        return f"{visible}\n\n{summary}"
+    return visible
 
 
 class TaskPolicy(Protocol):

@@ -67,11 +67,11 @@ from ..model import ModelRequest, RuntimeModel, ToolCallRequest
 from ..model_accounting import ModelBudget, ModelUsageReceipts, RESERVATION_SHORTFALL_MESSAGE
 from ..stage_journal import STAGE_VERSION, digest, stage_id, stage_error, stage_usage, pack_output, unpack_output
 from ..auxiliary_model import AuxiliaryUsage
-from ..review_gateway import BoundedReviewGateway
 from ..source_projection import (
     RAG_SEARCH_TOOL_NAME,
     emit_sources_event_from_tool_content,
 )
+from ..task_policy import task_terminal_content
 from ..visible_text import VisibleTextRedactor, redact_visible_text
 
 from .model_history import (
@@ -850,7 +850,7 @@ def build_loop_graph(
             budget_nudge = system_note_entry(
                 "进入收尾预留：停止非关键研究和拓展，只做三件事——读取当前工作稿；"
                 "用 edit_working_draft 的 update 逐项修正具体冲突（每次只改一处，失败按返回的 "
-                "next_step 修正一次，不重建整天、不重新研究）；调用 prepare_travel_report 生成保存。"
+                "next_step 修正一次，不重建整天、不重新研究）；调用 save_travel_report 保存完整攻略。"
                 "来源确实变化时才用 begin_report_task + supersedes_operation_id 重绑定，保持 "
                 "purpose/core_requirements 不变。不能把未完成任务说成成功；辅助未知可如实标注，"
                 "核心缺口必须保留。")
@@ -1074,8 +1074,10 @@ def build_loop_graph(
                         history.append(assistant_entry(response.content, continuation=response.continuation))
                     history.append(system_note_entry(task.pending_instruction))
                     return {**base, "model_history": _jsonable(history), "task_completion_nudged": True, "route": "again"}
-                emit_note_delta(task.summary)
-                content_parts.append(task.summary)
+                final_text = task_terminal_content(
+                    task, redact_visible_text(response.content))
+                emit_note_delta(final_text)
+                content_parts.append(final_text)
                 terminal_payload = {"operation_id": task.operation_id,
                         "business_outcome": "incomplete" if task.status == "pending" else task.status,
                         **({"assessment": task.status} if task.status in {"complete", "partial", "needs_decision"} else {})}
@@ -1134,12 +1136,6 @@ def build_loop_graph(
             if state.get("task_policy_key"):
                 segment_used = total_tokens
             deadline = _deadline(state)
-            tool_execution_context["_bounded_review_gateway"] = BoundedReviewGateway(
-                model=rt.model, projector=rt.projector, ledger=rt.auxiliary,
-                run_id=run_id, thread_id=thread_id, actor_user_id=rt.actor_user_id,
-                remaining_tokens=token_budget - segment_used,
-                remaining_wall_clock_seconds=max(0.0, (deadline - utc_now()).total_seconds()),
-                is_cancelled=rt.is_cancelled)
 
         round_index = int(state.get("tool_rounds", 0))
         reused_calls = []
@@ -1254,14 +1250,6 @@ def build_loop_graph(
                     reused_calls.append(call.tool_call_id)
                     return result
                 context = dict(tool_execution_context)
-                if rt.auxiliary is not None:
-                    context["_bounded_review_gateway"] = BoundedReviewGateway(
-                        model=rt.model, projector=rt.projector, ledger=local_usage,
-                        run_id=run_id, thread_id=thread_id, actor_user_id=rt.actor_user_id,
-                        remaining_tokens=token_budget-segment_used-rt.auxiliary.tokens,
-                        remaining_wall_clock_seconds=max(0, (deadline-utc_now()).total_seconds()),
-                        is_cancelled=rt.is_cancelled,
-                        usage_metadata={"tool_round": round_index, "tool_call_id": call.tool_call_id})
                 result = await rt.executor.execute_one(call, retry_limit=retry_limit,
                     retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
                     retry_factor=float(rt.limits.tool_retry_factor),

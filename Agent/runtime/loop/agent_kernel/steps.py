@@ -52,6 +52,7 @@ from Agent.runtime.model_accounting import (
 )
 from Agent.runtime.stage_journal import STAGE_VERSION, digest
 from Agent.runtime.tools import ToolResult
+from Agent.runtime.task_policy import task_terminal_content
 from Agent.runtime.visible_text import VisibleTextRedactor, redact_visible_text
 from Agent.runtime.types import InteractionRequest
 from ..graph_loop import (
@@ -839,7 +840,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "工作稿缺口如实标注并结束本次报告）")
             budget_nudge = system_note_entry(
                 "进入收尾预留：停止非关键研究和拓展，只做三件事——读取当前工作稿；"
-                + edit_step + "；调用 prepare_travel_report 生成保存。"
+                + edit_step + "；调用 save_travel_report 保存完整攻略。"
                 "来源确实变化时才用 begin_report_task + supersedes_operation_id 重绑定，保持 "
                 "purpose/core_requirements 不变。不能把未完成任务说成成功；辅助未知可如实标注，"
                 "核心缺口必须保留。")
@@ -1314,10 +1315,11 @@ class AgentStepsMiddleware(AgentMiddleware):
                     updates["task_completion_nudged"] = True
                     updates["jump_to"] = "model"
                     return updates
+                final_text = task_terminal_content(
+                    task, redact_visible_text(view["content"]))
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                    type=EventType.CONTENT_DELTA,
-                    payload={"text": redact_visible_text(task.summary)})
-                updates["content_parts"] = list(state.get("content_parts") or []) + [task.summary]
+                    type=EventType.CONTENT_DELTA, payload={"text": final_text})
+                updates["content_parts"] = list(state.get("content_parts") or []) + [final_text]
                 updates["terminal_payload"] = {"operation_id": task.operation_id,
                         "business_outcome": "incomplete" if task.status == "pending" else task.status,
                         **({"assessment": task.status} if task.status in {"complete", "partial", "needs_decision"} else {})}

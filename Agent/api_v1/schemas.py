@@ -918,6 +918,7 @@ class PlanningReportVersionResponse(BaseModel):
     report_version: int | None = None
     assessment: str | None = None
     legacy_unassessed: bool = False
+    report_outdated: bool = False
     created_at: str
     title: str | None = None
     is_latest: bool = False

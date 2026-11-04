@@ -1,30 +1,40 @@
 ---
 name: export-preview
-description: 将当前统一行程生成攻略并自动保存版本；主循环完成研究和表达，依据真实保存结果交付。
+description: 将当前统一行程生成攻略并自动保存版本；主循环读取工作稿与研究，模型写完整解说，服务端渲染事实并保存。
 allowed-tools:
   - begin_report_task
-  - prepare_travel_report
+  - save_travel_report
   - read_working_draft
   - read_thread_research
+  - query_heritage
+  - lookup_travel_route
+  - lookup_travel_weather
+  - search_heritage_knowledge
   - search_tools
   - fetch_webpage
   - load_skill
 metadata:
-  version: 4.3.0
+  version: 5.0.0
 ---
 
 # 攻略生成与更新
 
-用户要求攻略、报告或行程单时使用。查看已有报告只读取入口，不触发生成。
+用户明确要求攻略、报告或行程单时使用；查看已有报告只读入口，不触发生成。
 
-**阶段边界**：报告任务一旦激活（任务注记给出 operation_id），本阶段**只读工作稿与研究记录、写 notes、保存报告**——不编辑工作稿、不查地图/知识库、不改冻结目标。活动与事实由规划阶段形成；本阶段发现缺活动或事实不成立时，如实标注缺口并结束本次报告，告知用户回到对话修改后重新生成。
+**阶段边界**：报告任务一旦激活（任务注记给出 operation_id），本阶段只读工作稿与研究记录、补查必要事实、写完整解说并保存——不编辑工作稿、不重新排行程、不改冻结目标。工作稿本身有缺口时，如实说明并结束本次报告，让用户回到对话修改后重新生成。
 
-1. 读取当前需求版本和工作版本，确认工作稿至少有一个行程日与活动。工作稿为空且当前 Run **尚未激活**报告任务时，先按 `travel-planning` 形成工作稿，再回到本流程；已激活时不要调用编辑工具，按阶段边界处理。调用 `begin_report_task` 声明 draft（意向建议）或 executable（要落实核心安排）：核心要求必须来自当前用户目标与需求快照，不能因为查不到而降低用途或删掉用户要求；没有额外核心要求时显式传 `core_requirements=[]`。UI 卡片可能已预建操作但目标尚未形成，第一次声明会一次性形成并冻结目标。
-2. 只补查影响本次交付的缺口。`read_working_draft` 里每个活动已带 `observation_ids`，直接按这些 record_id 引用即可；确实需要原文时用 `read_thread_research(record_ids=["<单条记录>"], view="fields", fields="introduction,features")` **对单条记录一次按字段取全文**（非遗查询的 summary 会给出 `projection.available_fields`；其他记录直接看返回字段名）；不要对多份记录循环分页、不要反复换关键词找同一批资料。**本阶段不刷新地图/天气/知识库事实**（工具面不含这些能力）：发现资料过期或与工作稿不符时，如实标注缺口并结束本次报告，由用户在对话中补充后再生成。`search_tools` 只发现能力，返回 schema 不等于已查到事实。联网搜索只提供线索，具体日期/场次须 `fetch_webpage` 读取原文；政府首页和 POI 不证明演出存在。已有资料足以提出意向安排时直接提交 notes，未知保留为具体缺口；用途要求落实的核心条件仍须证据支持或向用户说明取舍，不用扩大查询掩盖缺口。
-3. 报告只引用工作稿现有活动，不新建或改写活动。活动的时间、地点、交通、非遗身份与观察记录由规划阶段写入（见 `travel-planning`）；本阶段只按活动 ID 引用，不另造一套文字时间表，也不把手选项目、默认值或建议说成用户决定。
-4. 工作稿或需求在报告任务开始**前**有变化时，重新调用 `begin_report_task`，传最新 expected_revision_id / expected_draft_version、原 operation_id 作为 supersedes_operation_id。若 TaskContract 已给出 operation_id/goal.purpose，必须使用同一 purpose；直接复用冻结的 purpose/core_requirements，不重新措辞。重新绑定只更换来源，不能重置 Run 预算或审阅修正次数。版本冲突时读最新状态再绑定；字段拒绝按返回位置修正。
-5. 首次提交表达前用 `load_skill(name="export-preview", resource="references/report-writing-spec.md")` 读取[撰写规格](references/report-writing-spec.md)，再提交 `prepare_travel_report(operation_id, notes)`。HTML 由模板渲染，notes 只解释现有事实；具体钟点由活动字段承载，insight/tips 不另写时间表。requirement_bindings 按冻结目标 core_index 对应实际 activity_id，core_evidence 引用本会话真实记录：天气/非遗身份用 proof=record 只给 record_id（系统按记录核验，不写 quote；核验结果仅供内部追溯，不会出现在用户正文）；知识性长文与演出/开放/票价用 proof=quote 逐字原文。没有证据就不伪造。
-6. 审阅拒绝时，核对当前任务的 `repair_feedback`，按[撰写规格中的审阅纠错](references/report-writing-spec.md#审阅纠错)修正具体问题。剩余次数和诊断从报告操作恢复，不靠记忆重猜；诊断是校验线索，用户目标仍以冻结目标和原消息为准。
-7. 以返回的 saved / assessment / content_url 为准。成功自动保存新版本；partial 明确“已保存，核心安排待核实”，needs_decision 指出具体取舍。失败保留旧报告，不能宣称已生成、要求另点保存或把反复输入“继续”当正常流程。
+1. 读取当前需求版本和工作版本，确认工作稿至少有一个行程日与活动。工作稿为空且当前 Run 尚未激活报告任务时，先按 `travel-planning` 形成工作稿；已激活时不要调用编辑工具。
+2. 调用 `begin_report_task` 声明 draft（意向建议）或 executable（要落实核心安排）。核心要求必须来自当前用户目标与需求快照，不能因为查不到而降低用途或删掉用户要求；只写行程目标，不要把“不要写车辆数量/文风/格式”等写作要求塞进 `core_requirements`。没有额外核心要求时显式传 `core_requirements=[]`。UI 卡片可能已预建操作但目标尚未形成，第一次声明会一次性形成并冻结目标。**begin_report_task 只调用一次**：成功后直接使用返回的 operation_id，不要重复 begin 或改写核心要求。
+3. 先用 `read_working_draft` 核对活动、时间、地点和 `observation_ids`，再用 `read_thread_research(view="summary", limit=20)` **取一次最近记录**复用本会话资料。不要用 `offset=4` 这类重叠分页翻页；`next_offset` 只在你确实需要更早记录时使用。只有影响本次交付的缺口才补查：需要项目原文时按单条记录一次取 `view="fields"`；需要天气/路线/开放信息时用对应只读工具。不要逐页回翻全部记录，也不要重复查询已有结论。
+4. 由你写一份完整、可阅读的攻略 Markdown，包含：
+   - `## 总览`：路线、主题、节奏、预算口径和关键取舍；
+   - `### 第 1 天` 到 `### 第 N 天`：每天只写解说、看点、建议、理由和备选，不另写时间表；
+   - `## 住宿与预算`：住宿口径、预算框架和不确定项；
+   - `## 出发前清单`：预约、车辆、衣物、证件等可执行事项；
+   - `## 待核实`：资料没有明确覆盖的价格、开放时间、预约方式等。
+
+   逐日的具体时间、地点、交通、路线测量和开放时间冲突由服务端按工作稿事实渲染。你不得新增、删除、调换活动、改写时间或改写价格；只解释现有安排。只写用户明确给出的数量，不要推断车辆数、座位数、门票张数等未明确条件。资料没有明确覆盖的内容写“待核实”，不要编造数字、店名、电话或预约结果。
+5. 调用 `save_travel_report(operation_id, title, content)` 保存。若用户要求修改价格、时间、地点、交通、活动或顺序，**报告阶段不能做**：不要保存新版，先说明需要回到规划对话修改工作稿，等 revision 更新后再生成；不得在正文里声称已经改好。服务端会把冻结行程与资料中的开放时间冲突标在页面上；正文必须如实说明冲突和需要用户决定的取舍（例如“改到开放时段会与后续休息重叠”），不能把调整后的时间写成既定安排，也不能自行改动工作稿。
+6. 以返回的 `saved` / `assessment` / `content_url` 为准。成功会自动保存新版本；`partial` 说明“已保存，部分核心安排待核实”，`needs_decision` 指出具体取舍。失败时旧报告保留，不能宣称已生成、要求另点保存或把反复输入“继续”当正常流程。
 
 同一次请求的重试返回原操作；用户明确要求新的更新才创建新的请求。正文只向用户说明成果、重要缺口和可选动作，不展示工具名、技能、版本 UUID 或内部执行过程。

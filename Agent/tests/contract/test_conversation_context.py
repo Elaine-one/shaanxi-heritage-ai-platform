@@ -11,7 +11,7 @@ from Agent.core.contracts import ContextOutput, ErrorCode
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ModelRequest, ModelResponse
 from Agent.runtime.model_accounting import ModelBudget
-from Agent.runtime.review_gateway import AuxiliaryUsage
+from Agent.runtime.auxiliary_model import AuxiliaryUsage
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.threads.memory_repository import InMemoryThreadRepository, InMemoryTranscriptRepository
 from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore

@@ -96,7 +96,7 @@ class RuntimeLimitsConfig(BaseModel):
     ``planning_token_budget`` 是本类唯一的**可选**字段：普通对话段用
     ``model_token_budget``；一旦该 Run 出现规划/攻略工具调用
     （start_planning / update_draft / refresh_working_itinerary /
-    prepare_travel_report），本段改用更高预算，避免普通问答被长任务的
+    报告保存工具），本段改用更高预算，避免普通问答被长任务的
     高额度"惯坏"，也避免长任务被问答额度砍断。缺省 ``None`` = 沿用
     ``model_token_budget``（向后兼容既有部署）。
 

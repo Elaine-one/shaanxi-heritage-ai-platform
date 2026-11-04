@@ -12,7 +12,7 @@ import pytest
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import HarnessRuntimeError
 from Agent.tools.report_preparation import (
-    build_report_task_tool, build_report_tool, explicit_report_request,
+    build_report_task_tool, build_simplified_report_tool, explicit_report_request,
 )
 
 
@@ -37,15 +37,15 @@ def _service():
     class _Service:
         def __init__(self):
             self.activated = []
-            self.composed = 0
+            self.saved = 0
 
         def activate(self, **kwargs):
             self.activated.append(kwargs)
             return {"operation_id": "op-1"}
 
-        def compose(self, **kwargs):
-            self.composed += 1
-            raise RuntimeError("compose-called")
+        def save_simplified(self, **kwargs):
+            self.saved += 1
+            return {"saved": True, "operation_id": kwargs.get("operation_id")}
 
     service = _Service()
     resolver = lambda: SimpleNamespace(  # noqa: E731 — 测试替身
@@ -105,25 +105,25 @@ async def test_report_card_action_can_start_report():
 
 
 @pytest.mark.asyncio
-async def test_prepare_is_also_blocked_without_report_intent():
+async def test_save_is_also_blocked_without_report_intent():
     service, resolver = _service()
-    tool = build_report_tool(resolver)
+    tool = build_simplified_report_tool(resolver)
     with pytest.raises(HarnessRuntimeError) as error:
         await tool.func(
-            "op-1", {"title": "行程"}, actor_user_id="u1", thread_id="t1",
+            "op-1", "行程", "## 总览\n测试", actor_user_id="u1", thread_id="t1",
             run_id="r1", execution_context=_context("帮我安排一下"),
             is_cancelled=lambda: False)
     assert error.value.error.details["kind"] == "report_intent_required"
-    assert service.composed == 0
+    assert service.saved == 0
 
 
 @pytest.mark.asyncio
-async def test_prepare_passes_guard_with_explicit_request():
+async def test_save_passes_guard_with_explicit_request():
     service, resolver = _service()
-    tool = build_report_tool(resolver)
-    with pytest.raises(RuntimeError, match="compose-called"):
-        await tool.func(
-            "op-1", {"title": "行程"}, actor_user_id="u1", thread_id="t1",
-            run_id="r1", execution_context=_context("帮我生成攻略"),
-            is_cancelled=lambda: False)
-    assert service.composed == 1
+    tool = build_simplified_report_tool(resolver)
+    result = await tool.func(
+        "op-1", "行程", "## 总览\n测试", actor_user_id="u1", thread_id="t1",
+        run_id="r1", execution_context=_context("帮我生成攻略"),
+        is_cancelled=lambda: False)
+    assert result["saved"] is True
+    assert service.saved == 1

@@ -459,8 +459,7 @@ def build_canonical_persistent_composition(
                 raise ValueError("知识检索工厂不得返回 None")
             require_production_knowledge_retrieval(knowledge_retrieval)
             closeables = (close_retrieval,)
-        report_service = ReportDeliveryService(
-            persistence, place_resolver=getattr(travel_generation, "geocoding", None))
+        report_service = ReportDeliveryService(persistence)
         deps_bundle = HarnessDependencies(
             limits=load_runtime_limits(env),
             event_store=persistence.event_store,

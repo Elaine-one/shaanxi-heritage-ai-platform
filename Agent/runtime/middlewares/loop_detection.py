@@ -68,7 +68,7 @@ WINDOW_SIZE = 20
 WARN_ONLY_TOOLS = frozenset({
     "edit_working_draft", "update_draft", "start_planning",
     "begin_report_task",
-    "prepare_travel_report",
+    "save_travel_report",
     "read_working_draft", "get_favorites",
     "read_thread_research", "read_execution_history",
     "read_conversation_history", "load_skill", "read_spill",

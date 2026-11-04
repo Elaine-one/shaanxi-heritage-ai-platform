@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{{title}}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f3e9;color:#302a24;
+font:16px/1.8 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:36px 22px 64px}
+.hero{border-top:6px solid #a52b31;padding:24px 0 20px}
+h1{font-size:32px;line-height:1.35;margin:8px 0 10px}
+.meta{color:#756958;font-size:14px}.status{display:inline-block;color:#8e3d34;background:#f2e8d8;
+border-radius:999px;padding:2px 12px;font-size:13px;margin-bottom:6px}
+.overview{background:#fffdf8;border:1px solid #e5daca;border-radius:12px;padding:22px 26px;margin:20px 0 30px}
+h2{font-size:24px;margin:36px 0 14px;border-bottom:1px solid #e5daca;padding-bottom:8px}
+.day{background:#fffdf8;border:1px solid #e5daca;border-radius:14px;padding:22px 24px;margin:20px 0}
+.day header{border-bottom:1px solid #eee5d9;padding-bottom:12px;margin-bottom:14px}
+.day h3{font-size:22px;margin:0}.date{color:#8e3d34;font-size:14px;margin-left:10px}
+.theme{color:#756958;font-size:14px;margin:6px 0 0}
+.timeline{list-style:none;padding:0;margin:0}.timeline li{display:flex;gap:18px;
+border-top:1px solid #eee5d9;padding:16px 0}.timeline li:first-child{border-top:0;padding-top:0}
+time{flex:0 0 92px;color:#8e3d34;font-size:14px;font-weight:600}
+.timeline h4{font-size:18px;margin:0 0 4px}.place{color:#5f5142;margin:2px 0}
+.badge{display:inline-block;font-size:12px;font-weight:400;color:#8e3d34;background:#f2e8d8;
+border-radius:999px;padding:1px 8px;margin-right:8px;vertical-align:1px}
+.muted{color:#756958;font-size:13px;margin:4px 0}.warn{color:#9b2c2c;background:#fff1f0;
+border-left:3px solid #a52b31;padding:6px 10px;font-size:13px;margin:6px 0}
+.note{margin-top:18px;padding-top:14px;border-top:1px dashed #e5daca}
+.note h4{font-size:17px;margin:16px 0 6px}.note ul{padding-left:22px}
+table{width:100%;border-collapse:collapse;margin:12px 0;background:#fffdf8}
+th,td{border:1px solid #e5daca;padding:8px 10px;text-align:left;vertical-align:top}
+th{background:#f2e8d8}blockquote{margin:12px 0;padding:10px 14px;border-left:4px solid #a52b31;background:#fff8ee}
+footer{margin-top:46px;padding-top:16px;border-top:1px solid #e5daca;color:#756958;font-size:13px}
+@media (max-width:640px){.timeline li{display:block}time{display:block;margin-bottom:6px}}
+@media print{body{background:#fff}main{max-width:none;padding:0}.day{break-inside:avoid}}
+</style></head><body><main><header class="hero"><p class="meta">陕西非遗旅行顾问</p>
+<span class="status">{{status}}</span><h1>{{title}}</h1><p class="meta">{{meta}}</p></header>
+<div class="overview">{{overview}}</div>
+<h2>逐日安排</h2>
+{{days}}
+<h2>住宿与预算</h2>{{budget}}
+<h2>出发前清单</h2>{{checklist}}
+<h2>待核实事项</h2>{{uncertain}}
+<footer>以上内容由 AI 生成，仅供参考；出行前请以官方渠道的最新信息为准。行程时间与顺序取自工作稿；发现冲突时报告只做标记和建议，不会自行改动工作稿。</footer>
+</main></body></html>

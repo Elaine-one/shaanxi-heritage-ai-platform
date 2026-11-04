@@ -737,9 +737,9 @@ def test_report_prompt_keeps_discretion_without_length_quotas():
     prompt = build_report_prompt('{"note":"保留原始数据"}')
     assert '{"note":"保留原始数据"}' in prompt
     assert "不必凑字数" in prompt
-    assert "没有有用建议就返回空数组" in prompt
-    assert "免责话术不能为编造背书" in prompt
-    assert "不要堆「未核实」" in prompt
+    assert "没有有用内容就返回空内容" in prompt
+    assert "免责声明不能替编造背书" in prompt
+    assert "不要堆砌「待核实」" in prompt
     assert "80–200" not in prompt
 
 

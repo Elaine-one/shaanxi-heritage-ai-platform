@@ -775,12 +775,12 @@ class TestPlanningTokenBudget:
 
     def test_tool_name_alone_cannot_switch_budget(self):
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("c1", "prepare_travel_report")],
+            ModelResponse(tool_calls=[tool_call("c1", "save_travel_report")],
                           token_usage=120),
             ModelResponse(content="攻略已生成。", done=True, token_usage=100),
         ])
         loop, _store = _make_loop(
-            model, [make_tool("prepare_travel_report", self._report)],
+            model, [make_tool("save_travel_report", self._report)],
             limits=self._limits(100, 300))
         result = asyncio.run(
             loop.run(run_id="r1", thread_id="t1", user_input="x"))
@@ -793,12 +793,12 @@ class TestPlanningTokenBudget:
 
     def test_same_run_without_planning_budget_stops_at_base(self):
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("c1", "prepare_travel_report")],
+            ModelResponse(tool_calls=[tool_call("c1", "save_travel_report")],
                           token_usage=120),
             ModelResponse(content="攻略已生成。", done=True, token_usage=100),
         ])
         loop, _store = _make_loop(
-            model, [make_tool("prepare_travel_report", self._report)],
+            model, [make_tool("save_travel_report", self._report)],
             limits=self._limits(100, None))
         result = asyncio.run(
             loop.run(run_id="r1", thread_id="t1", user_input="x"))

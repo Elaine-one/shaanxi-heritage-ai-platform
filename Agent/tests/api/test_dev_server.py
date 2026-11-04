@@ -285,11 +285,11 @@ class TestDevHeritageReadToolsWiring:
             assert "read_thread_research" in catalog_names
             assert "search_tools" in catalog_names
             assert {"read_working_draft", "edit_working_draft"} <= catalog_names
-            # refresh_working_itinerary 与 prepare_travel_report 都按「旅行生成
+            # refresh_working_itinerary 与报告保存工具都按「旅行生成
             # 能力是否装配」门控：本用例未配工厂 → 两者都不许出现在目录里
             # （门控与提示词同源，见 test_refresh_rule_only_when_the_tool_is_assembled）。
             assert "refresh_working_itinerary" not in catalog_names
-            assert {"begin_report_task", "prepare_travel_report"} <= catalog_names
+            assert {"begin_report_task", "save_travel_report"} <= catalog_names
             # 同源：目录里有，执行器里也必须真的有。
             executor_names = set(captured["executor"].names())
             assert "search_tools" in executor_names
@@ -324,7 +324,7 @@ class TestDevHeritageReadToolsWiring:
         C49 把它写成模型面工具（"不必要求用户点击开始生成"），但两个装配点
         都只注册了 read/edit_working_draft，导致模型侧"对话内重算"不可达。
         本用例在**配了旅行生成工厂**的前提下要求它同时出现在目录与执行器里
-        （与 ``prepare_travel_report`` 的门控一致）。
+        （与报告保存工具的门控一致）。
         """
         captured = {}
         monkeypatch.setattr(
@@ -358,8 +358,8 @@ class TestDevHeritageReadToolsWiring:
             executor_names = set(captured["executor"].names())
             assert "refresh_working_itinerary" not in catalog_names
             assert "refresh_working_itinerary" not in executor_names
-            assert {"edit_working_draft", "begin_report_task", "prepare_travel_report"} <= catalog_names
-            assert {"edit_working_draft", "begin_report_task", "prepare_travel_report"} <= executor_names
+            assert {"edit_working_draft", "begin_report_task", "save_travel_report"} <= catalog_names
+            assert {"edit_working_draft", "begin_report_task", "save_travel_report"} <= executor_names
         finally:
             import asyncio
 
