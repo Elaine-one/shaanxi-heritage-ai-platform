@@ -1037,7 +1037,8 @@ class TestCliSingleLoop:
             # Canonical package import takes ~15s in the full Windows Conda
             # environment. Keep startup outside the shutdown assertion's
             # effective watchdog (0.25s), but allow realistic cold import time.
-            [sys.executable, "-c", script], capture_output=True, text=True, timeout=45,
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=45,
         )
         assert result.returncode == 0, result.stderr
         assert "COMPOSITION_CLOSED" in result.stdout
@@ -1075,7 +1076,8 @@ class TestCliSingleLoop:
             dev_server.main(cli_shutdown_guard=True)
         """)
         result = subprocess.run(
-            [sys.executable, "-c", script], capture_output=True, text=True, timeout=45,
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=45,
         )
         assert result.returncode == dev_server._DEV_CLI_WATCHDOG_EXIT_CODE
         assert "异常退出码 70" in result.stderr
@@ -1104,7 +1106,8 @@ class TestCliSingleLoop:
             dev_server.main(cli_shutdown_guard=True)
         """)
         result = subprocess.run(
-            [sys.executable, "-c", script], capture_output=True, text=True, timeout=45,
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=45,
         )
         assert result.returncode == dev_server._DEV_CLI_WATCHDOG_EXIT_CODE
         assert "异常退出码 70" in result.stderr
