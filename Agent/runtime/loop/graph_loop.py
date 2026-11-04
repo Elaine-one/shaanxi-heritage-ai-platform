@@ -866,10 +866,17 @@ def build_loop_graph(
             count = int(streak)
             if count < _TOOL_FAILURE_NUDGE_THRESHOLD or tool_name in failure_nudged:
                 continue
-            failure_notes.append(system_note_entry(
-                f"工具 {tool_name} 已连续失败 {count} 次，应根据返回的错误类型判断原因。"
-                "不要继续并行或立即重试它：改用其他工具、换一种查法，或基于已有"
-                "信息继续；如果它决定结论，如实告诉用户该项暂时查不到。"))
+            descriptor = rt.executor.get_descriptor(tool_name)
+            if descriptor is not None and descriptor.mutation_scope:
+                failure_notes.append(system_note_entry(
+                    f"写入工具 {tool_name} 已连续失败 {count} 次。不要改用其他写入工具，"
+                    "也不要重发整份草稿/全量提案；只按返回的字段、活动位置和错误类型修一处。"
+                    "若整日或整稿被拒，先提交能通过的部分，再单独提交修正后的失败部分。"))
+            else:
+                failure_notes.append(system_note_entry(
+                    f"工具 {tool_name} 已连续失败 {count} 次，应根据返回的错误类型判断原因。"
+                    "不要继续并行或立即重试它：改用其他工具、换一种查法，或基于已有"
+                    "信息继续；如果它决定结论，如实告诉用户该项暂时查不到。"))
             failure_nudged.add(tool_name)
         progress_notes, progress_nudged = _progress_notes(state, task)
         request_notes = ([budget_nudge] if budget_nudge else []) + failure_notes + progress_notes

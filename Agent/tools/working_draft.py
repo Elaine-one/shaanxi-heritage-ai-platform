@@ -11,7 +11,9 @@ from pydantic import ValidationError
 
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
-from Agent.domain.itinerary.activity_plan import Activity, ActivityPlan, Place, PositionChainConflict
+from Agent.domain.itinerary.activity_plan import (
+    Activity, ActivityPlan, Place, PlaceIdentityConflict, PositionChainConflict,
+)
 from Agent.domain.itinerary.place_identity import same_route_endpoint, same_route_place
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
@@ -79,10 +81,13 @@ def edit_working_draft_descriptor():
         "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
         "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
         "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
+        "replace_days 被校验拒绝时不要重发同一份全稿：先单独提交能通过的天，再只修失败日。"
         "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
         "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
         "交通活动的 origin 必须等于前一落点（非交通活动的地点变化按顺序停留推进，可不必补交通）；"
-        "行政区/城市名不是具体活动地点，不能替代 POI 的 place_id/name。"),
+        "rest/lodging 无 place 不改变落点；住宿未定时不要编造酒店 POI，可用已知城市/区域名作为"
+        "rest/lodging 的 place，或保持无 place 并把下一条交通起点写成前一落点。"
+        "行政区/城市名不能替代具体景点/餐饮 POI 的 place_id/name。"),
         input_schema={"type": "object", "$defs": schema.get("$defs", {}), "properties": {
             **properties,
             "operation": {"type": "string", "enum": ["replace_days", "add", "add_many", "update", "remove", "reorder", "move"]},
@@ -498,16 +503,27 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                                    if isinstance(error.get("ctx", {}).get("error"), PositionChainConflict)), None)
             if position_error:
                 raise _error(ErrorCode.VALIDATION_ERROR, str(position_error), details=position_error.details) from None
+            identity_error = next((error.get("ctx", {}).get("error") for error in errors
+                                   if isinstance(error.get("ctx", {}).get("error"), PlaceIdentityConflict)), None)
+            if identity_error:
+                raise _error(ErrorCode.VALIDATION_ERROR, str(identity_error),
+                             details=identity_error.details) from None
             messages = "; ".join(error["msg"] for error in errors[:4])
+            failed_operation = "replace_days" if days else "activity_update"
             raise _error(
                 ErrorCode.VALIDATION_ERROR, "活动提案不合法：" + messages,
                 details={"kind": "activity_validation",
+                         "operation": failed_operation,
                          "violations": [{"path": [part if isinstance(part, int) else str(part)[:80]
                                                   for part in error["loc"][:8]],
                                          "reason": error["msg"][:300]}
                                         for error in errors[:8]],
                          "more_violations": len(errors) > 8,
-                         "next_step": "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；交通活动起点须等于前一落点。"}) from None
+                         "next_step": (
+                             "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；"
+                             "交通活动起点须等于前一落点。本次未保存草稿：不要重发同一份全稿；"
+                             "只修错误字段/活动，优先 update/add_many；若 replace_days 涉及多天且"
+                             "只有一天失败，先单独提交能通过的那一天，再提交修正后的失败日。")}) from None
         except (ValueError, KeyError, TypeError):
             raise _error(
                 ErrorCode.VALIDATION_ERROR, "活动结构、时间或地点链冲突，请检查提案",

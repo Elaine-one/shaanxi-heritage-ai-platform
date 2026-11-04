@@ -91,6 +91,18 @@ def delivery_status(draft, revision, itinerary) -> dict:
         "label": label,
         "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
     } for label in missing]
+    requested_days = itinerary.requested_days if itinerary is not None else None
+    if requested_days is None and itinerary is not None:
+        value = draft.requirements.value_of("travel_days")
+        requested_days = value if isinstance(value, int) and not isinstance(value, bool) else None
+    if requested_days and set(range(1, requested_days + 1)) - set(day_indices):
+        planned = "、".join(str(index) for index in day_indices) or "无"
+        advisories.append({
+            "code": "requested_days_incomplete",
+            "message": f"用户要求 {requested_days} 天，当前有活动的日期为第 {planned} 天；"
+                       "可以生成预览，但不能视为完整规划。",
+            "next_step": "补齐缺失日期并重新提交工作稿后再生成最终攻略。",
+        })
     if return_advisory is not None:
         advisories.append(return_advisory)
     return {
@@ -116,6 +128,8 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
     身份假设，并由 findings 显式标注未核实。
     """
     count = draft.requirements.value_of("travel_days")
+    if (not isinstance(count, int) or isinstance(count, bool)) and itinerary is not None:
+        count = itinerary.requested_days
     requested = list(range(1, count + 1)) if isinstance(count, int) and not isinstance(count, bool) else []
     planned = [day.day_index for day in itinerary.days if day.items] if itinerary else []
     departure_name = draft.requirements.value_of("departure_location")

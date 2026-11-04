@@ -15,10 +15,43 @@ class PositionChainConflict(ValueError):
     """结构化领域诊断；保持标准异常，不让领域依赖校验器内部实现。"""
     def __init__(self, count, conflicts):
         self.details = {"kind": "position_chain_conflict", "conflict_count": count,
-                        "conflicts": conflicts, "omitted_conflicts": count - len(conflicts)}
+                        "conflicts": conflicts, "omitted_conflicts": count - len(conflicts),
+                        "next_step": (
+                            "只改冲突的那条交通或前一项地点：交通 origin 必须等于前一落点；"
+                            "rest/lodging 无 place 不会改变落点。住宿未定时不要编造酒店 POI；"
+                            "可用已知城市/区域名作为 rest/lodging 的 place，或保持该项无 place，"
+                            "把下一条交通的 origin 写成前一落点。不要重发整份行程，先局部修正。")}
+        first = conflicts[0] if conflicts else None
+        detail = ""
+        if isinstance(first, dict):
+            expected = (first.get("expected_place") or {}).get("name")
+            proposed = (first.get("proposed_place") or {}).get("name")
+            if expected or proposed:
+                detail = (f"；第 {first.get('day_index')} 天「{first.get('title')}」"
+                          f"起点是「{proposed or '未填'}」，前一落点是「{expected or '未知'}」")
         super().__init__(
-            f"位置链有 {count} 处冲突：交通活动的起点必须等于前一落点"
+            f"位置链有 {count} 处冲突{detail}：交通活动的起点必须等于前一落点"
             "（非交通活动的地点变化按顺序停留推进，不再要求补交通）")
+
+
+class PlaceIdentityConflict(ValueError):
+    """同一 place_id 被写成两个不同地点名称。"""
+    def __init__(self, place_id, names, conflicts=None):
+        conflict_rows = list(conflicts or ())
+        self.details = {
+            "kind": "place_identity_conflict",
+            "place_id": place_id,
+            "names": list(names)[:4],
+            "conflict_count": len(conflict_rows) or 1,
+            "conflicts": conflict_rows[:8],
+            "next_step": (
+                "同一 place_id 只能对应一个名称。两个地点不同就使用各自的真实 place_id；"
+                "同一地点则统一名称。不要把一个 POI 的 place_id 复用到另一个地点。"
+                "一次修正所有列出的冲突活动，不要重发整份行程。"),
+        }
+        super().__init__(
+            f"地点身份 {place_id} 同时指向「{'」「'.join(list(names)[:4])}」；"
+            "同一 place_id 只能对应一个名称")
 
 
 class Value(BaseModel):
@@ -237,10 +270,24 @@ class ActivityPlan(Value):
         if self.departure is not None:
             places.append(self.departure)
         names = {}
+        identity_conflicts = []
         for place in places:
-            if place.place_id in names and names[place.place_id] != place.name:
-                raise ValueError("相同地点身份不能指向不同名称")
+            if place.place_id in names:
+                if names[place.place_id] != place.name:
+                    row = next((item for item in identity_conflicts
+                                if item["place_id"] == place.place_id), None)
+                    if row is None:
+                        row = {"place_id": place.place_id,
+                               "names": [names[place.place_id]]}
+                        identity_conflicts.append(row)
+                    if place.name not in row["names"]:
+                        row["names"].append(place.name)
+                continue
             names[place.place_id] = place.name
+        if identity_conflicts:
+            first = identity_conflicts[0]
+            raise PlaceIdentityConflict(first["place_id"], first["names"],
+                                        identity_conflicts)
         indices = [day.day_index for day in self.days]
         if indices != sorted(set(indices)):
             raise ValueError("行程日必须唯一且按日序排列")

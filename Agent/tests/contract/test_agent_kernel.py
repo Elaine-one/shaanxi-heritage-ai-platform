@@ -167,6 +167,35 @@ class TestToolRound:
         assert len(seen_notes[3]) == 1
         assert final["tool_failure_nudged"] == ["boom"]
 
+    def test_write_tool_failure_nudge_prefers_local_fix_over_full_resubmit(self):
+        from dataclasses import replace
+
+        async def _boom(**kwargs):
+            raise RuntimeError("提案被拒")
+
+        seen_notes = []
+
+        def _capture(req):
+            seen_notes.extend(
+                entry.get("content") for entry in (req.model_history or ())
+                if entry.get("kind") == "system_note"
+                and "连续失败" in str(entry.get("content")))
+
+        model = FakeModel([
+            ModelResponse(content="", tool_calls=[tool_call(f"c{i}", "edit")], token_usage=1)
+            for i in range(3)
+        ] + [ModelResponse(content="按错误局部修正", done=True, token_usage=1)],
+            on_step=_capture)
+        tool = make_tool("edit", _boom)
+        tool = replace(tool, descriptor=tool.descriptor.model_copy(
+            update={"mutation_scope": "working_plan"}))
+        graph, adapter, ctx, store = _make_kernel(model, tools=[tool])
+        asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert len(seen_notes) == 1
+        assert "不要改用其他写入工具" in seen_notes[0]
+        assert "不要重发整份草稿" in seen_notes[0]
+        assert "先提交能通过的部分" in seen_notes[0]
+
 
 class TestAskSuspendResume:
     def test_suspend_resume_without_recalling_ask_step(self):

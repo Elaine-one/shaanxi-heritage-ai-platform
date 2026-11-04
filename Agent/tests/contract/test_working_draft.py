@@ -87,6 +87,54 @@ def test_location_failure_reaches_model_with_actionable_positions_and_no_write(c
     assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
 
 
+def test_position_chain_error_names_previous_and_proposed_places(composition):
+    result = asyncio.run(submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴"),
+                                   {"kind": "rest", "title": "地铁回住处"}]},
+        {"day_index": 2, "items": [transport("西安", "渭南")]}]))
+    assert not result.ok and result.details["kind"] == "position_chain_conflict"
+    assert "华阴" in result.error_message and "西安" in result.error_message
+    assert "rest/lodging" in result.details["next_step"]
+    assert "不要重发整份行程" in result.details["next_step"]
+
+
+def test_unknown_lodging_can_use_city_name_without_fake_hotel_poi(composition):
+    accepted = asyncio.run(submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            transport("西安", "华阴"),
+            {"kind": "rest", "title": "回住处（酒店待定）",
+             "place": {"place_id": "西安市", "name": "西安市"}},
+        ]},
+        {"day_index": 2, "items": [transport("西安市", "渭南")]}]))
+    assert accepted.ok, accepted.error_message
+
+
+def test_unknown_lodging_without_place_keeps_previous_location(composition):
+    accepted = asyncio.run(submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            transport("西安", "华阴"),
+            {"kind": "rest", "title": "回住处（酒店待定）"},
+        ]},
+        {"day_index": 2, "items": [transport("华阴", "渭南")]}]))
+    assert accepted.ok, accepted.error_message
+
+
+def test_place_identity_conflict_reports_id_and_names(composition):
+    result = asyncio.run(submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "北院门",
+             "place": {"place_id": "p-shared", "name": "北院门"}},
+            {"kind": "poi", "title": "东影社",
+             "place": {"place_id": "p-shared", "name": "东影社"}},
+        ]}]))
+    assert not result.ok
+    assert result.details["kind"] == "place_identity_conflict"
+    assert result.details["place_id"] == "p-shared"
+    assert "北院门" in result.error_message and "东影社" in result.error_message
+    assert "不要重发整份行程" in result.details["next_step"]
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
+
+
 def _draft(status=PlanningDraftStatus.COLLECTING, version=1, manual=()):
     return PlanningDraft(
         draft_id=str(uuid4()), thread_id=THREAD, actor_user_id=ACTOR,
@@ -325,6 +373,33 @@ async def test_return_unclosed_is_report_blocker_before_generation(composition):
     codes = [item["code"] for item in status["advisories"]]
     assert "return_unclosed" in codes
     assert "出发地" in status["advisories"][-1]["next_step"]
+
+
+def test_requested_days_incomplete_is_visible_as_advisory(composition):
+    payload = {
+        "schema_version": 10, "requested_days": 2,
+        "days": [{"day_index": 2, "items": [
+            {"activity_id": "a2", "kind": "rest", "title": "只排了第二天",
+             "provenance": {"source": "model"}},
+        ]}],
+    }
+    plan = ActivityPlan.from_payload(payload)
+    draft = composition.persistence.planning_store.draft
+    revision = SimpleNamespace(revision_id="rev-partial", payload=payload)
+    status = delivery_status(draft, revision, plan)
+    assert status["can_generate_report"] is True
+    codes = [item["code"] for item in status["advisories"]]
+    assert "requested_days_incomplete" in codes
+    row = next(item for item in status["advisories"]
+               if item["code"] == "requested_days_incomplete")
+    assert "不能视为完整规划" in row["message"]
+    assert "第 2 天" in row["message"]
+    from Agent.domain.itinerary.working_plan import working_view
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan)
+    assert view["missing_day_indices"] == [1]
+    assert "requested_days_incomplete" in [
+        item["code"] for item in view["delivery"]["advisories"]]
 
 
 @pytest.mark.asyncio
