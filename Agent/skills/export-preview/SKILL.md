@@ -48,4 +48,4 @@ metadata:
 
 同一次请求的重试返回原操作；用户明确要求新的更新才创建新的请求。正文只向用户说明成果、重要缺口和可选动作，不展示工具名、技能、版本 UUID 或内部执行过程。
 
-**风格参考**：默认按 `references/report-writing-spec.md` 写内容，HTML 仍由专业手册模板渲染。只有用户明确要求“旅行杂志风”且当前只是设计原型/评审时，才读取 `references/travel-magazine-style.md`；该参考只指导原型排版，正式报告链路尚未接入风格选择，不要保存或宣称已生成杂志风正式报告。
+**风格参考**：默认按 `references/report-writing-spec.md` 写内容，HTML 仍由服务端按 `style` 选择模板渲染。用户明确要求“旅行杂志风”时，读取 `references/travel-magazine-style.md` 并在 `begin_report_task` 传 `style=travel-magazine`；正式链路会按该字段保存杂志风版本。不要替用户改写或混用风格，也不要在正文里解释内部风格字段。

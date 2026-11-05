@@ -28,7 +28,6 @@ MAGAZINE_TEMPLATE_PATH = (
     Path(__file__).resolve().parents[1]
     / "infrastructure" / "rendering" / "templates" / "magazine_report.html"
 )
-_P_TAG = re.compile(r"<p>.*?</p>", re.S)
 
 
 def _esc(value) -> str:
@@ -36,12 +35,12 @@ def _esc(value) -> str:
 
 
 def _split_overview(markdown: str) -> tuple[str, str]:
-    """把总览拆成导语和正文；没有第二段时正文留空，不编造内容。"""
+    """把总览拆成导语和正文；只拆第一个顶层段落，其余 HTML 原样保留。"""
     html = _public_markdown(markdown)
-    parts = _P_TAG.findall(html)
-    if not parts:
-        return html, ""
-    return parts[0], "".join(parts[1:])
+    match = re.match(r"\s*<p>.*?</p>", html, re.S)
+    if not match:
+        return "", html
+    return match.group(0).strip(), html[match.end():].lstrip()
 
 
 def _amount_parts(total: str) -> tuple[str, str]:
@@ -51,13 +50,17 @@ def _amount_parts(total: str) -> tuple[str, str]:
     return match.group(1), match.group(2).strip()
 
 
+def _item_time(item: dict) -> str:
+    """正式时间线完整保留开始/结束时间与“建议”标记。"""
+    label = f"{_esc(item.get('time_label'))} " if item.get("time_label") else ""
+    end = f"–{_esc(item.get('end_time'))}" if item.get("end_time") else ""
+    return f"{label}{_esc(item.get('time'))}{end}"
+
+
 def _item_notes(item: dict, *, inactive: bool) -> str:
     notes = []
     if inactive:
-        end = f"–{_esc(item.get('end_time'))}" if item.get("end_time") else ""
-        label = f"{_esc(item.get('time_label'))} " if item.get("time_label") else ""
-        notes.append(f"原计划时间：{label}{_esc(item.get('time'))}{end}"
-                     "（不排入正式时间线）")
+        notes.append("不排入正式时间线")
     for key in ("route", "schedule_note", "warning"):
         value = _public_text(item.get(key))
         if value:
@@ -73,7 +76,7 @@ def _item_html(item: dict, *, inactive: bool = False) -> str:
     place = f'<span class="item-place">{_esc(item.get("place"))}</span>' if item.get("place") else ""
     return (
         '<li class="day-item">'
-        f'<span class="item-time">{_esc(item.get("time"))}</span>'
+        f'<span class="item-time">{_item_time(item)}</span>'
         '<div class="item-body">'
         f'{badge}<h4>{title}</h4>'
         f'{place}{_item_notes(item, inactive=inactive)}</div></li>')
@@ -170,6 +173,7 @@ def render_magazine_report_html(days: list[dict], sections, *,
         "{{status}}": _esc(_ASSESSMENT_LABELS.get(assessment, assessment)),
         "{{cover_meta}}": _cover_meta(requirements, days),
         "{{cover_route}}": _esc(route_deck),
+        "{{cover_day_count}}": _esc(str(len(days))),
         "{{cover_art}}": _route_map_svg(days),
         "{{overview_first}}": overview_first,
         "{{overview_rest}}": overview_rest,

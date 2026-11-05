@@ -765,6 +765,40 @@ def test_magazine_renderer_keeps_alternatives_and_schedule_note():
     assert "备选" in html
 
 
+def test_magazine_renderer_uses_generic_copy_and_full_schedule():
+    from Agent.orchestration.magazine_report import render_magazine_report_html
+
+    days = [{
+        "day": 1, "date": "2026-11-06", "theme": "首日主题",
+        "items": [{"kind": "heritage", "kind_cn": "非遗体验", "title": "体验",
+                   "place": "博物馆", "time": "09:00", "time_label": "建议",
+                   "end_time": "11:30", "route": "", "warning": "",
+                   "schedule_note": "", "optional": False, "executable": True}],
+        "inactive_items": [],
+    }]
+    sections = parse_commentary(
+        "## 总览\n第一段导语。\n\n- 路线取舍\n\n> 引用说明\n### 第 1 天\n内容\n"
+        "## 住宿\n住宿。\n## 预算\n预算。\n## 出发前清单\n清单。\n"
+        "## 出发前确认\n确认。", required_days=1)
+    html = render_magazine_report_html(
+        days, sections, title="标题", meta="", assessment="partial")
+    assert "建议 09:00–11:30" in html
+    assert "路线取舍" in html and "<ul>" in html
+    assert "引用说明" in html and "<blockquote>" in html
+    for sample in ("渭南东北角", "一路向东", "ISSUE 04", "AUTUMN 2026",
+                   "SHAANXI FIELD NOTES", "四个"):
+        assert sample not in html
+
+
+def test_magazine_overview_split_preserves_non_paragraph_blocks():
+    from Agent.orchestration.magazine_report import _split_overview
+
+    first, rest = _split_overview("第一段导语。\n\n- 路线取舍\n\n> 引用说明")
+    assert "第一段导语" in first
+    assert "<ul>" in rest and "路线取舍" in rest
+    assert "<blockquote>" in rest and "引用说明" in rest
+
+
 def test_save_simplified_uses_magazine_renderer_and_records_style():
     from types import SimpleNamespace
 
