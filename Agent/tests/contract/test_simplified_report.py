@@ -15,7 +15,6 @@ from Agent.orchestration.professional_report import (
 )
 from Agent.orchestration.simplified_report import (
     assess_report, build_report_days, build_trip_facts, parse_commentary,
-    render_report_html,
 )
 
 
@@ -113,9 +112,9 @@ def test_render_escapes_model_html_and_fills_template():
     sections = parse_commentary(
         "## 总览\n<script>alert(1)</script>概述\n### 第 1 天\n内容",
         required_days=1)
-    html = render_report_html(days, sections, title="<b>标题</b>",
-                              meta="副标题", assessment="complete")
-    assert "<script>" not in html
+    html = render_professional_report_html(days, sections, title="<b>标题</b>",
+                                           meta="副标题", assessment="complete")
+    assert "<script>alert" not in html
     assert "&lt;script&gt;" in html
     assert "{{" not in html
     assert "已保存" in html
@@ -141,7 +140,7 @@ def test_performance_opening_hours_are_not_presented_as_showtime():
     assert "演出场次未确认" in shown["schedule_note"]
     assert "营业时间" in shown["schedule_note"]
     sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
-    html = render_report_html(days, sections, title="标题", meta="", assessment="complete")
+    html = render_professional_report_html(days, sections, title="标题", meta="", assessment="complete")
     assert "建议 14:00–16:00" in html
     assert "演出场次未确认" in html
 
@@ -389,7 +388,7 @@ def test_optional_opening_conflict_moves_to_alternatives_not_timeline():
     assert inactive[0]["optional"] is True
     assert "可选项目" in inactive[0]["warning"]
     sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
-    html = render_report_html(days, sections, title="标题", meta="", assessment="complete")
+    html = render_professional_report_html(days, sections, title="标题", meta="", assessment="complete")
     assert "备选建议" in html
     assert "不排入正式时间线" in html
     assert "不执行" not in html
@@ -687,7 +686,7 @@ def test_professional_template_keeps_alternative_and_schedule_status():
     assert "预览 · 需要先确认" in html
 
 
-def test_professional_template_is_self_contained_and_old_template_stays():
+def test_professional_template_is_self_contained_and_retired_template_is_gone():
     assert PROFESSIONAL_TEMPLATE_PATH.exists()
     assert PROFESSIONAL_TEMPLATE_VERSION == "professional-handbook-1"
     template = PROFESSIONAL_TEMPLATE_PATH.read_text(encoding="utf-8")
@@ -695,8 +694,7 @@ def test_professional_template_is_self_contained_and_old_template_stays():
     assert "{{script}}" in template
     assert "</script" not in PROFESSIONAL_REPORT_SCRIPT
     assert professional_report_script_csp_source().startswith("'sha256-")
-    from Agent.orchestration.simplified_report import TEMPLATE_PATH
-    assert TEMPLATE_PATH.exists()
+    assert not (PROFESSIONAL_TEMPLATE_PATH.parent / "simplified_report.html").exists()
 
 
 def test_lodging_and_budget_are_parsed_and_placed_separately():

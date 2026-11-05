@@ -2,7 +2,7 @@
 """专业旅行手册默认模板的展示层映射。
 
 只消费现有 ``build_report_days`` / ``ReportSections`` / TripFacts 数据，
-不新增报告协议；旧版 ``render_report_html`` 与模板仍保留为回退。
+不新增报告协议；旅行杂志风由同数据的 ``magazine_report`` 承载。
 """
 from __future__ import annotations
 

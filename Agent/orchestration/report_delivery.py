@@ -25,7 +25,6 @@ from Agent.orchestration.simplified_report import (
     build_report_meta as build_simplified_meta,
     build_trip_facts as build_simplified_trip_facts,
     parse_commentary as parse_simplified_commentary,
-    render_report_html as render_simplified_report,
 )
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.events import RuntimeEventProjector

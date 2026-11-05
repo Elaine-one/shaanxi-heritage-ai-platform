@@ -6,16 +6,14 @@
   Markdown 解说，按现有三态语义判定 assessment，再交给 ``MySqlReportStore``
   发布。保存/版本/来源绑定仍由现有 ReportOperation 与 Artifact 负责。
 - 不引入 ReportNotes、逐句证据 JSON、独立审阅或新的状态机。
-- HTML/CSS 只在模板文件里；未来 Skill 提供设计规范/模板时替换模板路径即可，
-  本模块不实现模板管理系统。
+- 本模块不再承载展示层；HTML/CSS 由 ``professional_report`` 与
+  ``magazine_report`` 按报告目标 style 渲染。
 """
 from __future__ import annotations
 
-import html as html_lib
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 import markdown
 
@@ -23,10 +21,6 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.place_identity import same_route_endpoint
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
-
-TEMPLATE_VERSION = "simplified-1"
-TEMPLATE_PATH = (Path(__file__).resolve().parents[1]
-                 / "infrastructure" / "rendering" / "templates" / "simplified_report.html")
 
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
             "poi": "地点", "rest": "休息", "optional": "可选", "lodging": "住宿"}
@@ -660,67 +654,3 @@ def _markdown_html(text: str) -> str:
     rendered = _IMG_TAG.sub("", rendered)
     return _UNSAFE_URL.sub(r'\1="about:blank"', rendered)
 
-
-def render_report_html(days: list[dict], sections: ReportSections, *, title: str,
-                       meta: str, assessment: str,
-                       template_path: Path | str | None = None) -> str:
-    """展示层：所有 CSS/布局在模板；此处只把数据填入占位符。"""
-    def esc(value) -> str:
-        return html_lib.escape(str(value or ""), quote=True)
-
-    def item_html(item: dict, *, inactive: bool = False) -> str:
-        badge = f'<span class="badge">{esc(item["kind_cn"])}</span>' if item["kind_cn"] else ""
-        executable = bool(item.get("executable", True))
-        if inactive:
-            badge += '<span class="badge off">备选</span>'
-        elif not executable:
-            badge += '<span class="badge off">不执行</span>'
-        warn_class = "warn optional" if item.get("optional") else "warn"
-        warning = f'<p class="{warn_class}">{esc(item["warning"])}</p>' if item["warning"] else ""
-        schedule = (f'<p class="muted schedule">{esc(item["schedule_note"])}</p>'
-                    if item.get("schedule_note") else "")
-        route = f'<p class="muted">{esc(item["route"])}</p>' if item["route"] else ""
-        end = f"–{esc(item['end_time'])}" if item["end_time"] else ""
-        label = f'{esc(item["time_label"])} ' if item.get("time_label") else ""
-        if inactive:
-            return (f'<li class="alternative"><div><h4>{badge}{esc(item["title"])}</h4>'
-                    f'<p class="place">{esc(item["place"])}</p>'
-                    f'<p class="muted">原计划时间：{label}{esc(item["time"])}{end}'
-                    "（不排入正式时间线）</p>"
-                    f'{route}{schedule}{warning}</div></li>')
-        li_class = ' class="not-executable"' if not executable else ""
-        return (f'<li{li_class}><time>{label}{esc(item["time"])}{end}</time>'
-                f'<div><h4>{badge}{esc(item["title"])}</h4>'
-                f'<p class="place">{esc(item["place"])}</p>{route}{schedule}{warning}</div></li>')
-
-    cards = []
-    for day in days:
-        rows = [item_html(item) for item in day["items"]]
-        inactive = [item_html(item, inactive=True)
-                    for item in day.get("inactive_items", ())]
-        alternatives = (
-            '<div class="alternatives"><h4>备选建议</h4>'
-            '<p class="muted">以下项目与冻结行程或资料时段冲突，未排入正式时间线；'
-            '是否调整、改期或跳过由你决定。</p>'
-            f'<ul>{"".join(inactive)}</ul></div>' if inactive else "")
-        cards.append(
-            f'<section class="day"><header><h3>第 {esc(day["day"])} 天</h3>'
-            f'<span class="date">{esc(day["date"] or "日期待定")}</span>'
-            f'<p class="theme">{esc(day["theme"])}</p></header>'
-            f'<ol class="timeline">{"".join(rows)}</ol>{alternatives}'
-            f'<div class="note">{_markdown_html(sections.day_notes.get(day["day"], ""))}</div></section>')
-    replacements = {
-        "{{status}}": esc(_ASSESSMENT_LABELS.get(assessment, assessment)),
-        "{{title}}": esc(title),
-        "{{meta}}": esc(meta),
-        "{{overview}}": _markdown_html(sections.overview),
-        "{{days}}": "".join(cards),
-        "{{budget}}": _markdown_html(sections.budget),
-        "{{checklist}}": _markdown_html(sections.checklist),
-        "{{uncertain}}": _markdown_html(sections.uncertain),
-    }
-    path = Path(template_path) if template_path is not None else TEMPLATE_PATH
-    html = path.read_text(encoding="utf-8")
-    for key, value in replacements.items():
-        html = html.replace(key, value)
-    return html
