@@ -59,11 +59,14 @@ class ReportGoal(Value):
     purpose: Literal["draft", "executable"]
     source_message_id: str = Field(min_length=1, max_length=128)
     core_requirements: tuple[CoreRequirement, ...] = ()
+    style: Literal["professional-handbook", "travel-magazine"] = "professional-handbook"
 
 
 def public_operation(record: dict) -> dict:
     """An allowlist projection; execution tokens and goal provenance stay private."""
-    return {key: record[key] for key in (
+    result = {key: record[key] for key in (
         "operation_id", "thread_id", "plan_id", "source_revision_id", "requirements_version",
         "status", "assessment", "result_artifact_id", "reason_code", "run_id", "created_at",
         "updated_at")}
+    result["style"] = (record.get("goal") or {}).get("style") or "professional-handbook"
+    return result

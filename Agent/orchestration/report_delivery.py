@@ -11,6 +11,10 @@ from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
 from Agent.domain.plan_artifacts.report_operation import ReportGoal, public_operation
+from Agent.orchestration.magazine_report import (
+    MAGAZINE_TEMPLATE_VERSION,
+    render_magazine_report_html,
+)
 from Agent.orchestration.professional_report import (
     PROFESSIONAL_TEMPLATE_VERSION,
     render_professional_report_html,
@@ -82,8 +86,15 @@ class ReportDeliveryService:
 
     def activate(self, *, actor, thread_id, run_id, execution_token, expected_revision_id,
                  expected_requirements_version, purpose, core_requirements=(), request_key=None,
-                 supersedes_operation_id=None, goal_pending=False):
+                 supersedes_operation_id=None, goal_pending=False, style=None):
         source_message_id = f"msg-{run_id}-u"
+
+        def _goal(style_value):
+            return ReportGoal.model_validate_json(json.dumps(dict(
+                purpose=purpose, source_message_id=source_message_id,
+                core_requirements=list(core_requirements),
+                style=style_value or "professional-handbook"), ensure_ascii=False))
+
         parent = None
         if supersedes_operation_id:
             parent = self.operations.get(supersedes_operation_id, actor)
@@ -94,8 +105,7 @@ class ReportDeliveryService:
             if (not core_requirements and parent.get("goal_state") == "formed"
                     and purpose == (parent.get("goal") or {}).get("purpose")):
                 core_requirements = list((parent.get("goal") or {}).get("core_requirements") or ())
-        goal = ReportGoal.model_validate_json(json.dumps(dict(purpose=purpose,
-            source_message_id=source_message_id, core_requirements=list(core_requirements)), ensure_ascii=False))
+        goal = _goal(style or (parent.get("goal") or {}).get("style") if parent else style)
         goal_dump = goal.model_dump(mode="json", exclude_none=True)
         request_key = request_key or f"message:{source_message_id}:report"
         if supersedes_operation_id:
@@ -114,6 +124,10 @@ class ReportDeliveryService:
             request_key = "rebase:" + hashlib.sha256(json.dumps([request_key, expected_revision_id,
                 expected_requirements_version], separators=(",", ":")).encode()).hexdigest()
         existing = self.operations.find_request(thread_id, actor, request_key)
+        if existing and style is None:
+            # 同一请求重试时允许省略风格：沿用已形成/预激活的风格，不当作改写。
+            goal = _goal((existing.get("goal") or {}).get("style"))
+            goal_dump = goal.model_dump(mode="json", exclude_none=True)
         if existing:
             source_changed = (
                 (expected_revision_id is not None and existing["source_revision_id"] != expected_revision_id)
@@ -153,7 +167,8 @@ class ReportDeliveryService:
                              "next_step": "用错误中的当前 revision/版本原样重试，并传 supersedes_operation_id。"})
             formed = self.operations.form_goal(existing["operation_id"], actor=actor,
                 run_id=run_id, execution_token=execution_token, purpose=purpose,
-                core_requirements=core_requirements)
+                core_requirements=core_requirements,
+                style=style or (existing.get("goal") or {}).get("style"))
             return self._operation_view(formed)
         draft, plan, revision, itinerary = working_snapshot(self.persistence.planning_store,
             self.persistence.plan_store, thread_id, actor)
@@ -375,17 +390,27 @@ class ReportDeliveryService:
         days = build_simplified_days(plan_payload, research, facts=facts)
         assessment, assessment_details = assess_simplified_report(plan, days, goal, facts=facts)
         requirements = (operation.get("requirements_snapshot") or {}).get("requirements")
-        html = render_professional_report_html(
-            days, sections, title=clean_title,
-            meta=build_simplified_meta(plan_payload, requirements, facts=facts),
-            assessment=assessment, facts=facts, requirements=requirements)
+        style = goal.style or "professional-handbook"
+        if style == "travel-magazine":
+            html = render_magazine_report_html(
+                days, sections, title=clean_title,
+                meta=build_simplified_meta(plan_payload, requirements, facts=facts),
+                assessment=assessment, facts=facts, requirements=requirements)
+            template_version = MAGAZINE_TEMPLATE_VERSION
+        else:
+            html = render_professional_report_html(
+                days, sections, title=clean_title,
+                meta=build_simplified_meta(plan_payload, requirements, facts=facts),
+                assessment=assessment, facts=facts, requirements=requirements)
+            template_version = PROFESSIONAL_TEMPLATE_VERSION
         if callable(is_cancelled) and is_cancelled():
             raise _error(ErrorCode.RUN_CANCELLED, "报告生成已取消")
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
             metadata={"title": clean_title,
-                      "template_version": PROFESSIONAL_TEMPLATE_VERSION,
+                      "style": style,
+                      "template_version": template_version,
                       "generator": "simplified-hybrid",
                       "fact_provenance": {
                           "route_status": (facts.get("route") or {}).get("status"),

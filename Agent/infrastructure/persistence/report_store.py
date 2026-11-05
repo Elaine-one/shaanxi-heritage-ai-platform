@@ -324,7 +324,7 @@ class MySqlReportStore:
                                (now, supersedes_operation_id))
             return result
 
-    def form_goal(self, operation_id, *, actor, run_id, execution_token, purpose, core_requirements=()):
+    def form_goal(self, operation_id, *, actor, run_id, execution_token, purpose, core_requirements=(), style=None):
         """把 UI 预激活的 pending 目标一次性形成并冻结。
 
         只允许同一 Run/执行尝试、同一来源指针与需求版本。工作稿在激活后
@@ -342,7 +342,9 @@ class MySqlReportStore:
         try:
             goal = ReportGoal.model_validate_json(json.dumps(dict(
                 purpose=purpose, source_message_id=current_goal["source_message_id"],
-                core_requirements=payload), ensure_ascii=False))
+                core_requirements=payload,
+                style=style or current_goal.get("style") or "professional-handbook"),
+                ensure_ascii=False))
         except ValueError:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告目标契约不合法") from None
         if purpose == "executable" and not goal.core_requirements:

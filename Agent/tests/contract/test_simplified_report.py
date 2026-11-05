@@ -730,3 +730,104 @@ def test_report_summaries_do_not_claim_verified_route_or_all_lodging():
     assert "路线尚未核验" in html
     assert "已核验路线 0 段" not in html
     assert "以下为区域建议" in html
+
+
+def test_magazine_renderer_keeps_alternatives_and_schedule_note():
+    from Agent.orchestration.magazine_report import render_magazine_report_html
+
+    days = [{
+        "day": 1, "date": "2026-11-06", "theme": "古城慢逛",
+        "items": [{"kind": "poi", "kind_cn": "地点", "title": "古城慢逛",
+                   "place": "韩城古城", "time": "灵活", "time_label": "",
+                   "end_time": "", "route": "", "warning": "",
+                   "schedule_note": "", "optional": False, "executable": True}],
+        "inactive_items": [],
+    }, {
+        "day": 2, "date": "2026-11-07", "theme": "党家村与司马迁祠",
+        "items": [],
+        "inactive_items": [{"kind": "optional", "kind_cn": "可选",
+                            "title": "木偶戏若前一天未看成",
+                            "place": "合阳县", "time": "灵活", "time_label": "建议",
+                            "end_time": "", "route": "路线尚未测量",
+                            "warning": "", "optional": True, "executable": False,
+                            "schedule_note": "演出场次未确认：以剧场官方排期为准"}],
+    }]
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容\n### 第 2 天\n内容\n"
+        "## 住宿\n住宿待定。\n## 预算\n预算框架。\n## 出发前清单\n检查证件。\n"
+        "## 出发前确认\n确认场次。", required_days=2)
+    html = render_magazine_report_html(
+        days, sections, title="标题", meta="", assessment="partial")
+    assert "如果计划变了" in html
+    assert "木偶戏若前一天未看成" in html
+    assert "演出场次未确认" in html
+    assert "路线尚未测量" in html
+    assert "备选" in html
+
+
+def test_save_simplified_uses_magazine_renderer_and_records_style():
+    from types import SimpleNamespace
+
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+
+    payload = _payload(start="14:00", duration=30)
+    goal = ReportGoal(purpose="executable", source_message_id="msg-u",
+                      core_requirements=(CoreRequirement(statement="核心要求",
+                                                         kind="include_heritage"),),
+                      style="travel-magazine").model_dump(mode="json")
+    operation = {
+        "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
+        "source_revision_id": "rev-1", "requirements_version": 1,
+        "goal_state": "formed", "status": "open", "run_id": "run-1",
+        "execution_token": "tok", "owner_user_id": "u-1", "goal": goal,
+        "requirements_snapshot": {"requirements": {}},
+    }
+    published = []
+
+    class _Ops:
+        def get(self, operation_id, actor):
+            return operation
+
+        def publish(self, **kwargs):
+            published.append(kwargs)
+            raise RuntimeError("stop-before-projection")
+
+    persistence = SimpleNamespace(
+        report_store=_Ops(),
+        plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
+        research_store=SimpleNamespace(list_for_thread=lambda **kwargs: []),
+        artifact_store=SimpleNamespace(), event_store=SimpleNamespace())
+    service = ReportDeliveryService(persistence)
+    with pytest.raises(RuntimeError, match="stop-before-projection"):
+        service.save_simplified(
+            operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
+            execution_token="tok", title="标题",
+            content="## 总览\n概述\n### 第 1 天\n内容",
+            is_cancelled=lambda: False)
+    assert published[0]["metadata"]["style"] == "travel-magazine"
+    assert published[0]["metadata"]["template_version"] == "travel-magazine-1"
+
+
+def test_report_goal_style_defaults_to_professional_handbook():
+    assert ReportGoal(purpose="draft", source_message_id="msg-u").style == "professional-handbook"
+
+
+def test_begin_report_task_descriptor_exposes_style():
+    from Agent.tools.report_preparation import report_task_descriptor
+
+    properties = report_task_descriptor().input_schema["properties"]
+    assert set(properties["style"].get("enum") or ()) == {
+        "professional-handbook", "travel-magazine"}
+
+
+def test_public_operation_projects_style():
+    from Agent.domain.plan_artifacts.report_operation import public_operation
+
+    record = {
+        "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
+        "source_revision_id": "rev-1", "requirements_version": 1,
+        "status": "saved", "assessment": "partial", "result_artifact_id": "art-1",
+        "reason_code": None, "run_id": "run-1", "created_at": "now",
+        "updated_at": "now", "goal": {"style": "travel-magazine"},
+    }
+    assert public_operation(record)["style"] == "travel-magazine"

@@ -69,6 +69,8 @@ def report_task_descriptor():
         "不得按自己的判断改换；只有没有预建操作时，才按用户原话声明意向稿 draft 或可执行安排 executable。"
         "声明不可偷换的核心要求；core_requirements 只写用户明确的行程目标，不要把“不要写车辆数量/文风/格式”等写作要求写进核心要求。用户明确给出第 N 天返回或第 N 天某安排时，"
         "kind=return/date 的核心要求同时填 day_index=N；用户没有明确天数时留空，不得猜测。"
+        "style 只在用户明确指定报告版式时填写：说“旅行杂志风/杂志感”传 travel-magazine；默认 professional-handbook，不要把文风、口吻或排版偏好塞进 core_requirements。"
+        "同一请求重试时如用户没有重新指定风格，保持原 style，不要改写。"
         "没有额外核心要求时必须显式传 core_requirements=[]，不能靠省略制造空目标。"
         "UI 已预建操作但目标尚未形成时，第一次调用会一次性形成并冻结目标；之后不能删改用户要求。"
         "有工作稿时必须传当前 expected_revision_id；空工作稿不能激活，也不能把报告任务当排程阶段。"
@@ -82,6 +84,7 @@ def report_task_descriptor():
             "expected_draft_version": {"type": "integer", "minimum": 1},
             "purpose": goal["properties"]["purpose"],
             "core_requirements": goal["properties"]["core_requirements"],
+            "style": goal["properties"]["style"],
         }, "required": ["expected_revision_id", "expected_draft_version", "purpose"],
             "additionalProperties": False},
         timeout_seconds=15, idempotent=True, task_activation=True,
@@ -139,7 +142,7 @@ def _trusted(resolver, actor, thread, run, context, cancelled):
 
 
 def build_report_task_tool(resolver):
-    async def begin(expected_revision_id, expected_draft_version, purpose, core_requirements=(), supersedes_operation_id=None, *,
+    async def begin(expected_revision_id, expected_draft_version, purpose, core_requirements=(), supersedes_operation_id=None, style=None, *,
                     actor_user_id=None, thread_id=None, run_id=None, execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
         if not _report_intent_allowed(execution_context):
@@ -148,7 +151,8 @@ def build_report_task_tool(resolver):
             return service.activate(actor=actor_user_id, thread_id=thread_id, run_id=run_id, execution_token=token,
                 expected_revision_id=expected_revision_id, expected_requirements_version=expected_draft_version,
                 purpose=purpose, core_requirements=unfreeze_json(core_requirements),
-                request_key=execution_context.get("report_request_key"), supersedes_operation_id=supersedes_operation_id)
+                request_key=execution_context.get("report_request_key"), supersedes_operation_id=supersedes_operation_id,
+                style=style)
         except ValueError as exc:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="报告目标契约不合法",

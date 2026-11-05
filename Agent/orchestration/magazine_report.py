@@ -1,0 +1,195 @@
+# -*- coding: utf-8 -*-
+"""旅行杂志风正式渲染器：只做展示层映射，共用报告数据与评估结果。
+
+与专业手册同源：输入是 ``build_report_days`` / ``ReportSections`` / TripFacts，
+不反向解析任何已渲染 HTML，也不改变事实、assessment 或版本交付。
+"""
+from __future__ import annotations
+
+import html as html_lib
+import re
+from pathlib import Path
+
+from Agent.orchestration.professional_report import (
+    _ASSESSMENT_LABELS,
+    _budget_total,
+    _cover_meta,
+    _day_primary,
+    _day_stops,
+    _lodging_summary,
+    _public_markdown,
+    _public_text,
+    _route_map_svg,
+    _route_summary,
+)
+
+MAGAZINE_TEMPLATE_VERSION = "travel-magazine-1"
+MAGAZINE_TEMPLATE_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "infrastructure" / "rendering" / "templates" / "magazine_report.html"
+)
+_P_TAG = re.compile(r"<p>.*?</p>", re.S)
+
+
+def _esc(value) -> str:
+    return html_lib.escape(str(value or ""), quote=True)
+
+
+def _split_overview(markdown: str) -> tuple[str, str]:
+    """把总览拆成导语和正文；没有第二段时正文留空，不编造内容。"""
+    html = _public_markdown(markdown)
+    parts = _P_TAG.findall(html)
+    if not parts:
+        return html, ""
+    return parts[0], "".join(parts[1:])
+
+
+def _amount_parts(total: str) -> tuple[str, str]:
+    match = re.match(r"^([0-9][0-9,]*)(.*)$", str(total or "").strip())
+    if not match:
+        return str(total or ""), ""
+    return match.group(1), match.group(2).strip()
+
+
+def _item_notes(item: dict, *, inactive: bool) -> str:
+    notes = []
+    if inactive:
+        end = f"–{_esc(item.get('end_time'))}" if item.get("end_time") else ""
+        label = f"{_esc(item.get('time_label'))} " if item.get("time_label") else ""
+        notes.append(f"原计划时间：{label}{_esc(item.get('time'))}{end}"
+                     "（不排入正式时间线）")
+    for key in ("route", "schedule_note", "warning"):
+        value = _public_text(item.get(key))
+        if value:
+            notes.append(_esc(value))
+    return "".join(f'<span class="item-note">{note}</span>' for note in notes)
+
+
+def _item_html(item: dict, *, inactive: bool = False) -> str:
+    badge = f'<span class="item-kind">{_esc(item.get("kind_cn"))}</span>' if item.get("kind_cn") else ""
+    if inactive:
+        badge += '<span class="item-kind">备选</span>'
+    title = _esc(item.get("title"))
+    place = f'<span class="item-place">{_esc(item.get("place"))}</span>' if item.get("place") else ""
+    return (
+        '<li class="day-item">'
+        f'<span class="item-time">{_esc(item.get("time"))}</span>'
+        '<div class="item-body">'
+        f'{badge}<h4>{title}</h4>'
+        f'{place}{_item_notes(item, inactive=inactive)}</div></li>')
+
+
+def _day_html(day: dict, sections) -> str:
+    items = "".join(_item_html(item) for item in day.get("items") or ())
+    inactive_items = "".join(
+        _item_html(item, inactive=True) for item in day.get("inactive_items") or ())
+    alternatives = ""
+    if inactive_items:
+        alternatives = (
+            '<aside class="alternatives"><h3>如果计划变了</h3>'
+            '<p>以下项目未排入正式时间线；是否调整、改期或跳过由你决定。</p>'
+            f'<ul>{inactive_items}</ul></aside>')
+    note = _public_markdown(sections.day_notes.get(day.get("day"), ""))
+    stops = _day_stops(day)
+    return (
+        f'<section class="day-section" id="day{_esc(day.get("day"))}">'
+        '<div class="shell">'
+        '<div class="day-head">'
+        f'<div class="day-number">{_esc(str(day.get("day")).zfill(2))}</div>'
+        '<div class="day-title">'
+        f'<p class="eyebrow">DAY {_esc(day.get("day"))} / {_esc(day.get("date") or "日期待定")}</p>'
+        f'<h2>{_esc(day.get("theme") or "")}</h2>'
+        f'<p class="day-route">{_esc(" → ".join(stops))}</p>'
+        '</div></div>'
+        '<div class="day-grid"><div class="day-schedule">'
+        '<h3>当天动线</h3><ol>'
+        f'{items}</ol></div>'
+        '<article class="day-note"><h3>现场笔记</h3>'
+        f'{note}</article></div>'
+        f'{alternatives}</div></section>')
+
+
+def _route_rows_html(days: list[dict]) -> str:
+    rows = []
+    for day in days:
+        stops = _day_stops(day)
+        detail = " → ".join(stops[1:3]) if len(stops) > 1 else str(day.get("theme") or "")
+        rows.append(
+            '<div class="route-row">'
+            f'<span class="route-row-date">DAY {_esc(str(day.get("day")).zfill(2))} · '
+            f'{_esc(day.get("date") or "日期待定")}</span>'
+            f'<strong>{_esc(day.get("theme") or "")}</strong>'
+            f'<span>{_esc(detail)}</span></div>')
+    return "".join(rows)
+
+
+def _practical_html(days: list[dict], facts, sections) -> str:
+    route_map = _route_map_svg(days)
+    return (
+        '<div class="service-grid">'
+        '<div class="service-card">'
+        '<h3>怎么走</h3>'
+        f'<p>{_route_summary(facts)}</p>'
+        f'<figure class="route-map">{route_map}</figure>'
+        '</div>'
+        '<div class="service-card">'
+        '<h3>住哪里</h3>'
+        f'<p>{_lodging_summary(facts)}</p>'
+        f'{_public_markdown(sections.lodging)}'
+        '</div></div>')
+
+
+def _prepare_html(sections) -> str:
+    checklist = _public_markdown(sections.checklist)
+    uncertain = _public_markdown(sections.uncertain)
+    columns = []
+    if checklist.strip():
+        columns.append('<div class="note-card"><h3>固定行前动作</h3>'
+                       f'<div class="note-body">{checklist}</div></div>')
+    if uncertain.strip():
+        columns.append('<div class="note-card"><h3>需要确认的事项</h3>'
+                       f'<div class="note-body">{uncertain}</div></div>')
+    if not columns:
+        columns.append('<div class="note-card"><h3>行前准备</h3><div class="note-body">'
+                       '<p>当前行程没有额外固定动作；出发前请核对预约、票价与天气。</p></div></div>')
+    return f'<div class="prepare-grid">{"".join(columns)}</div>'
+
+
+def render_magazine_report_html(days: list[dict], sections, *,
+                                title: str, meta: str, assessment: str,
+                                facts=None, requirements=None,
+                                template_path: Path | str | None = None) -> str:
+    """旅行杂志风正式渲染；只做展示层映射，不改变事实或评估。"""
+    overview_first, overview_rest = _split_overview(sections.overview)
+    amount, suffix = _amount_parts(_budget_total(requirements))
+    day_titles = " / ".join(str(day.get("theme") or "") for day in days)
+    route_deck = " · ".join(dict.fromkeys(_day_primary(day) for day in days))
+    replacements = {
+        "{{title}}": _esc(title),
+        "{{subtitle}}": _esc(meta or "根据当前行程整理的旅行杂志；预约、票价与天气以官方渠道为准。"),
+        "{{status}}": _esc(_ASSESSMENT_LABELS.get(assessment, assessment)),
+        "{{cover_meta}}": _cover_meta(requirements, days),
+        "{{cover_route}}": _esc(route_deck),
+        "{{cover_art}}": _route_map_svg(days),
+        "{{overview_first}}": overview_first,
+        "{{overview_rest}}": overview_rest,
+        "{{route_summary}}": _esc(_route_summary(facts)),
+        "{{day_titles}}": _esc(day_titles),
+        "{{day_count}}": _esc(str(len(days))),
+        "{{budget_total}}": _esc(_budget_total(requirements)),
+        "{{route_map}}": _route_map_svg(days),
+        "{{route_rows}}": _route_rows_html(days),
+        "{{days}}": "".join(_day_html(day, sections) for day in days),
+        "{{practical}}": _practical_html(days, facts, sections),
+        "{{budget_amount}}": _esc(amount),
+        "{{budget_suffix}}": _esc(suffix),
+        "{{budget_note}}": _esc("预算只用于判断档位与取舍，不作为已发生的花费。"),
+        "{{budget}}": _public_markdown(sections.budget),
+        "{{prepare}}": _prepare_html(sections),
+        "{{footer_note}}": _esc("根据当前行程整理；预约、票价与天气以官方渠道为准。"),
+    }
+    path = Path(template_path) if template_path is not None else MAGAZINE_TEMPLATE_PATH
+    html = path.read_text(encoding="utf-8")
+    for key, value in replacements.items():
+        html = html.replace(key, value)
+    return html
