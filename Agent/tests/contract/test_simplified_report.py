@@ -6,8 +6,16 @@ import pytest
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import CoreRequirement, ReportGoal
+from Agent.orchestration.professional_report import (
+    PROFESSIONAL_REPORT_SCRIPT,
+    PROFESSIONAL_TEMPLATE_PATH,
+    PROFESSIONAL_TEMPLATE_VERSION,
+    professional_report_script_csp_source,
+    render_professional_report_html,
+)
 from Agent.orchestration.simplified_report import (
-    assess_report, build_report_days, parse_commentary, render_report_html,
+    assess_report, build_report_days, build_trip_facts, parse_commentary,
+    render_report_html,
 )
 
 
@@ -630,3 +638,62 @@ def test_missing_route_measurement_is_not_marked_unexecutable():
     assessment, details = assess_report(plan, days, facts=facts)
     assert assessment == "partial"
     assert details["reason"] == "route_facts_incomplete"
+
+
+def test_professional_template_maps_dynamic_days_facts_and_status():
+    payload, records = _trip_payload(reverse_day4=True)
+    for record in records:
+        record["provider_verified"] = True
+    facts = build_trip_facts(payload, records)
+    days = build_report_days(payload, records, facts=facts)
+    sections = parse_commentary(
+        "## 总览\n这是五天行程。\n### 第 1 天\n第一天\n### 第 2 天\n第二天\n"
+        "### 第 3 天\n第三天\n### 第 4 天\n第四天\n### 第 5 天\n第五天\n"
+        "## 住宿与预算\n住宿待定。\n## 出发前清单\n检查证件。\n"
+        "## 出发前确认\n确认路线。", required_days=5)
+    html = render_professional_report_html(
+        days, sections, title="<b>五天路线</b>", meta="5 天 · 2 人 · 自驾",
+        assessment="partial", facts=facts,
+        requirements={"travel_mode": {"value": "self_driving"},
+                      "companion_count": {"value": 2}})
+    assert "{{" not in html
+    assert "&lt;b&gt;" in html
+    assert "最终" not in html
+    assert "预览 · 部分安排待补齐" in html
+    assert "已核验路线 4 段" in html
+    assert "另有 1 段尚未测量" in html
+    assert "路线为编辑示意" in html
+    assert "DAY 05" in html and "DAY 01" in html
+    assert "第 5 天" not in html
+    assert "尚未选定具体酒店" in html
+    assert "固定行前动作" in html
+    assert "需要确认的事项" in html
+    assert "路线记录与活动起终点/方向不匹配" in html
+    assert "路线估算" in html
+    assert "<script>alert" not in html
+    assert "http://" not in html and "https://" not in html
+
+
+def test_professional_template_keeps_alternative_and_schedule_status():
+    payload = _payload(start="13:00", duration=75, heritage=False)
+    payload["days"][0]["items"][0]["kind"] = "optional"
+    records = _records()
+    days = build_report_days(payload, records)
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="needs_decision")
+    assert "备选建议" in html
+    assert "不排入正式时间线" in html
+    assert "预览 · 需要先确认" in html
+
+
+def test_professional_template_is_self_contained_and_old_template_stays():
+    assert PROFESSIONAL_TEMPLATE_PATH.exists()
+    assert PROFESSIONAL_TEMPLATE_VERSION == "professional-handbook-1"
+    template = PROFESSIONAL_TEMPLATE_PATH.read_text(encoding="utf-8")
+    assert "http://" not in template and "https://" not in template
+    assert "{{script}}" in template
+    assert "</script" not in PROFESSIONAL_REPORT_SCRIPT
+    assert professional_report_script_csp_source().startswith("'sha256-")
+    from Agent.orchestration.simplified_report import TEMPLATE_PATH
+    assert TEMPLATE_PATH.exists()

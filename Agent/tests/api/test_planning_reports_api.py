@@ -48,6 +48,9 @@ from Agent.runtime import HarnessRuntimeError
 from Agent.infrastructure.rendering.html_report_renderer import (
     report_script_csp_source,
 )
+from Agent.orchestration.professional_report import (
+    professional_report_script_csp_source,
+)
 from Agent.threads import ThreadMetadata
 from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 
@@ -382,7 +385,8 @@ class TestReportContentEndpoint:
             csp = r.headers["content-security-policy"]
             assert csp == (
                 "default-src 'none'; style-src 'unsafe-inline'; "
-                "script-src " + report_script_csp_source()
+                "script-src " + report_script_csp_source() + " "
+                + professional_report_script_csp_source()
             )
             assert "img-src" not in csp
             assert "'unsafe-inline'" not in csp.split("script-src")[1]

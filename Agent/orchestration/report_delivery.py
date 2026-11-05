@@ -11,8 +11,11 @@ from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
 from Agent.domain.plan_artifacts.report_operation import ReportGoal, public_operation
+from Agent.orchestration.professional_report import (
+    PROFESSIONAL_TEMPLATE_VERSION,
+    render_professional_report_html,
+)
 from Agent.orchestration.simplified_report import (
-    TEMPLATE_VERSION as SIMPLIFIED_TEMPLATE_VERSION,
     assess_report as assess_simplified_report,
     build_report_days as build_simplified_days,
     build_report_meta as build_simplified_meta,
@@ -372,17 +375,17 @@ class ReportDeliveryService:
         days = build_simplified_days(plan_payload, research, facts=facts)
         assessment, assessment_details = assess_simplified_report(plan, days, goal, facts=facts)
         requirements = (operation.get("requirements_snapshot") or {}).get("requirements")
-        html = render_simplified_report(
+        html = render_professional_report_html(
             days, sections, title=clean_title,
             meta=build_simplified_meta(plan_payload, requirements, facts=facts),
-            assessment=assessment)
+            assessment=assessment, facts=facts, requirements=requirements)
         if callable(is_cancelled) and is_cancelled():
             raise _error(ErrorCode.RUN_CANCELLED, "报告生成已取消")
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
             metadata={"title": clean_title,
-                      "template_version": SIMPLIFIED_TEMPLATE_VERSION,
+                      "template_version": PROFESSIONAL_TEMPLATE_VERSION,
                       "generator": "simplified-hybrid",
                       "fact_provenance": {
                           "route_status": (facts.get("route") or {}).get("status"),

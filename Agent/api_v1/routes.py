@@ -36,6 +36,9 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.infrastructure.rendering.html_report_renderer import (
     report_script_csp_source,
 )
+from Agent.orchestration.professional_report import (
+    professional_report_script_csp_source,
+)
 from Agent.runtime import (
     HarnessRuntimeError,
     ResumeInteractionCommand,
@@ -880,7 +883,8 @@ def _report_csp() -> str:
     """
     return (
         "default-src 'none'; style-src 'unsafe-inline'; "
-        "script-src " + report_script_csp_source()
+        "script-src " + report_script_csp_source() + " "
+        + professional_report_script_csp_source()
     )
 
 
