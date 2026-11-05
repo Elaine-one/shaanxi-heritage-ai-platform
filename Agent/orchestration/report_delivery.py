@@ -368,7 +368,7 @@ class ReportDeliveryService:
         except ValueError as exc:
             raise _error(ErrorCode.VALIDATION_ERROR, str(exc), details={
                 "kind": "report_content_structure",
-                "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿与预算`、"
+                "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿`、`## 预算`、"
                              "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
         research = self._research_records(thread_id, actor)
         facts = build_simplified_trip_facts(plan_payload, research)

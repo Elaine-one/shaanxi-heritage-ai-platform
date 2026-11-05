@@ -697,3 +697,36 @@ def test_professional_template_is_self_contained_and_old_template_stays():
     assert professional_report_script_csp_source().startswith("'sha256-")
     from Agent.orchestration.simplified_report import TEMPLATE_PATH
     assert TEMPLATE_PATH.exists()
+
+
+def test_lodging_and_budget_are_parsed_and_placed_separately():
+    payload = _payload(requested_days=1)
+    days = build_report_days(payload, _records())
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容\n## 住宿\n建议住钟楼一带，未预订。\n"
+        "## 预算\n预算框架 1000 元，不含住宿。", required_days=1)
+    assert sections.lodging == "建议住钟楼一带，未预订。"
+    assert "1000 元" in sections.budget and "钟楼" not in sections.budget
+    html = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="complete")
+    practical = html[html.index('id="practical"'):html.index('id="budget"')]
+    budget = html[html.index('id="budget"'):html.index('id="prepare"')]
+    assert "建议住钟楼一带" in practical
+    assert "建议住钟楼一带" not in budget
+    assert "1000 元" in budget
+
+
+def test_report_summaries_do_not_claim_verified_route_or_all_lodging():
+    payload = _payload(requested_days=1)
+    days = build_report_days(payload, _records())
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    facts = {
+        "route": {"status": "unavailable", "provider_verified_count": 0,
+                  "unverified": [{"day": 1, "title": "前往党家村"}]},
+        "lodging": {"status": "partial"},
+    }
+    html = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="partial", facts=facts)
+    assert "路线尚未核验" in html
+    assert "已核验路线 0 段" not in html
+    assert "以下为区域建议" in html

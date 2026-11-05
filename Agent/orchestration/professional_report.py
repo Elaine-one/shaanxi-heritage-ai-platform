@@ -142,8 +142,11 @@ def _route_summary(facts) -> str:
         return (f"全程路线已核验：{provider_count} 段，约 {provider_km:g} 公里。"
                 "出发前仍建议用地图应用确认实时路况。")
     if status in {"partial", "unavailable", "mixed_provenance"}:
-        text = (f"已核验路线 {provider_count} 段，约 {provider_km:g} 公里；"
-                f"另有 {len(unverified)} 段尚未测量，不计入总里程。")
+        if provider_count:
+            text = (f"已核验路线 {provider_count} 段，约 {provider_km:g} 公里；"
+                    f"另有 {len(unverified)} 段尚未测量，不计入总里程。")
+        else:
+            text = f"路线尚未核验：{len(unverified)} 段未测量，不计入总里程。"
         if unverified:
             sample = "；".join(
                 f"第 {row.get('day')} 天「{row.get('title')}」" for row in unverified[:3])
@@ -167,7 +170,7 @@ def _lodging_summary(facts) -> str:
             for row in lodging.get("by_city") or [])
         return f"行程中已列入住宿：{rows}；是否已预订请以订单为准。"
     if status == "partial":
-        return "行程中已列入部分住宿夜次；未列出的部分请按实际预订核实。"
+        return "行程中已列入部分住宿夜次；以下为区域建议，未列入行程的夜次请按实际预订核实。"
     return "尚未选定具体酒店。本手册只给区域建议，不代订、不报价。"
 
 
@@ -236,7 +239,8 @@ def _handbook_day_html(day: dict, sections: ReportSections) -> str:
         f'{reading}</div></article>')
 
 
-def _practical_html(days: list[dict], facts) -> str:
+def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
+    lodging_html = _public_markdown(sections.lodging)
     return (
         '<div class="practical-grid">'
         '<div class="practical-block"><h3>怎么走</h3>'
@@ -246,6 +250,7 @@ def _practical_html(days: list[dict], facts) -> str:
         '</figure></div>'
         '<div class="practical-block"><h3>住哪里</h3>'
         f'<p>{_lodging_summary(facts)}</p>'
+        f'{lodging_html}'
         '</div></div>')
 
 
@@ -305,7 +310,7 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
         "{{overview}}": _public_markdown(sections.overview),
         "{{route_line}}": _route_line_html(days),
         "{{days}}": days_html,
-        "{{practical}}": _practical_html(days, facts),
+        "{{practical}}": _practical_html(days, facts, sections),
         "{{budget}}": _public_markdown(sections.budget),
         "{{budget_total}}": esc(_budget_total(requirements)),
         "{{budget_note}}": esc("预算只用于判断档位与取舍，不作为已发生的花费。"),

@@ -76,6 +76,7 @@ class ReportSections:
     overview: str
     day_notes: dict[int, str]
     budget: str = ""
+    lodging: str = ""
     checklist: str = ""
     uncertain: str = ""
 
@@ -538,7 +539,8 @@ def parse_commentary(markdown_text: str, *, required_days: int) -> ReportSection
     text = re.sub(r"^\s*#\s+.*?\n+", "", text, count=1)
     if not text:
         raise ValueError("报告正文为空")
-    buckets: dict[str, list[str]] = {"overview": [], "budget": [], "checklist": [], "uncertain": []}
+    buckets: dict[str, list[str]] = {
+        "overview": [], "budget": [], "lodging": [], "checklist": [], "uncertain": []}
     day_buffers: dict[int, list[str]] = {}
     preamble: list[str] = []
     current: tuple[str, int | None] | None = None
@@ -563,7 +565,12 @@ def parse_commentary(markdown_text: str, *, required_days: int) -> ReportSection
                 current = ("day", int(day_match.group(1)))
             elif "总览" in title:
                 current = ("overview", None)
-            elif "住宿" in title or "预算" in title:
+            elif "住宿" in title and "预算" in title:
+                # 旧格式兼容：合并章节仍进预算区，不猜测哪一段是住宿。
+                current = ("budget", None)
+            elif "住宿" in title:
+                current = ("lodging", None)
+            elif "预算" in title:
                 current = ("budget", None)
             elif "出发前确认" in title or "待核实" in title or "不确定" in title:
                 current = ("uncertain", None)
@@ -589,6 +596,7 @@ def parse_commentary(markdown_text: str, *, required_days: int) -> ReportSection
         overview=overview,
         day_notes={index: day_notes[index] for index in range(1, required_days + 1)},
         budget="\n".join(buckets["budget"]).strip(),
+        lodging="\n".join(buckets["lodging"]).strip(),
         checklist="\n".join(buckets["checklist"]).strip(),
         uncertain="\n".join(buckets["uncertain"]).strip(),
     )
