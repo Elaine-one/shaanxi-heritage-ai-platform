@@ -1183,3 +1183,41 @@ class TestImmutability:
             "heritage_id", "name", "category", "region", "image_ref",
             "priority", "position",
         }
+
+
+class TestCriticalConditionGuidance:
+    """关键条件先确认（真机 2026-11-07，c272829f 关键澄清过晚）。
+
+    缺出发地/天数/交通时 guidance 必须先要求确认；人数/预算等软条件保持
+    不阻塞；用户回答后 guidance 使用实际值而非假定方案。
+    """
+
+    def test_missing_critical_fields_require_confirmation_first(self):
+        draft = _draft(favorites=[_entry()])  # 五字段全缺
+        text = render_planning_guidance(draft, compute_readiness(draft))
+        assert "关键条件未确认" in text
+        assert "出发地" in text and "出行方式" in text and "行程天数" in text
+        assert "先" in text and "ask_user" in text
+        assert "不要批量查询具体路线" in text
+        assert "不要先提交完整行程" in text
+
+    def test_only_soft_fields_missing_stay_non_blocking(self):
+        # 只填关键字段（出发地/天数/交通），人数与预算（软条件）留空
+        from Agent.domain.planning_draft.planning import apply_field_updates
+        soft_draft = apply_field_updates(
+            _draft(favorites=[_entry()]),
+            [{"field": "departure_location", "value": "西安市区", "source": "user_input"},
+             {"field": "travel_days", "value": 3, "source": "user_input"},
+             {"field": "travel_mode", "value": "self_driving", "source": "choice_card"}],
+            manual_entries=None, favorite_entries=None,
+        )
+        text = render_planning_guidance(soft_draft, compute_readiness(soft_draft))
+        assert "关键条件未确认" not in text
+        assert "建议补充（不阻塞）" in text
+        assert "同行人数" in text and "全程总预算范围" in text
+
+    def test_answered_values_reach_guidance_not_assumptions(self):
+        draft = _apply(_draft(favorites=[_entry()]))
+        text = render_planning_guidance(draft, compute_readiness(draft))
+        assert "西安市区" in text  # 用户实际回答
+        assert "关键条件未确认" not in text

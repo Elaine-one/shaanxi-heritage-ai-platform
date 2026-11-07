@@ -58,6 +58,7 @@ __all__ = [
     "validate_status_transition",
     "validate_selection_input",
     "compute_readiness",
+    "critical_missing_labels",
     "ready_or_collecting",
     "rebuild_preference_snapshot",
     "build_choice_cards",
@@ -289,6 +290,20 @@ _REQUIRED_FIELD_NAMES: tuple[str, ...] = (
     "departure_location", "travel_days", "travel_mode", "companion_count",
     "budget_range",
 )
+
+#: 决定**具体路线与排程**的关键条件（真机 2026-11-07：c272829f 在问出发地/
+#: 交通之前先做了 7 次路线查询与 2 次完整行程提交，全部基于假定值；用户答案
+#: 随后推翻假定，工具轮被烧完且未落稿）。缺失时必须先确认，不能用默认假设
+#: 批量测路线或先交完整稿；人数/预算等软条件不阻塞。
+_CRITICAL_ROUTE_FIELDS: tuple[str, ...] = (
+    "departure_location", "travel_days", "travel_mode",
+)
+
+
+def critical_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
+    """缺失的**关键**条件标签（出发地/天数/出行方式）；其余按软条件处理。"""
+    return tuple(label for label in readiness.missing_labels
+                 if label in {FIELD_LABELS[field] for field in _CRITICAL_ROUTE_FIELDS})
 
 #: 摘要行顺序（含非必填字段）：非必填字段一旦有值仍应出现在摘要里，
 #: 不因「不再前置提问」而从摘要中消失。
@@ -1169,11 +1184,20 @@ def render_planning_guidance(
         lines.extend(f"- {line}" for line in readiness.summary_lines)
     lines.append("条件收集：" + ("主要条件已记录" if readiness.ready else "仍有建议补充项"))
     missing = planning_missing_labels(readiness)
-    if missing:
+    critical = critical_missing_labels(readiness)
+    if critical:
+        # 真机 2026-11-07：这些条件决定具体路线与排程，晚问会先做出假定
+        # 方案（批量测路线/提交完整行程），随后被用户答案推翻并烧完工具轮。
         lines.append(
-            f"建议补充（不阻塞）：{'、'.join(missing)}。不要为了补齐字段而阻塞用户；"
-            "可按默认值/合理假设先形成工作稿，预算等未定项在报告中如实标注。")
-    else:
+            f"关键条件未确认（影响具体路线与排程）：{'、'.join(critical)}。"
+            "先用 ask_user 向用户确认；得到回答前不要批量查询具体路线/天气/地点，"
+            "也不要先提交完整行程——不要用假定值排好行程再等用户纠正。")
+    soft_missing = [label for label in missing if label not in critical]
+    if soft_missing:
+        lines.append(
+            f"建议补充（不阻塞）：{'、'.join(soft_missing)}。不要为了补齐字段而阻塞用户；"
+            "可按合理假设先形成工作稿，预算等未定项在报告中如实标注。")
+    if not missing:
         lines.append("当前统一工作稿可从空白开始；规划阶段用 read_working_draft 查看、用 edit_working_draft 局部添加、改动、移动或排序，不重排未指定日期（报告任务内不改稿）。路线距离/时长需查询后关联，活动顺序与建议时间可由模型安排。")
     lines.append(
         "生成报告的前提是工作稿至少有一个行程日与活动；没有活动时先按规划技能形成工作稿，"

@@ -100,16 +100,28 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
             return render_no_draft_guidance()
         import json
         readiness = compute_readiness(draft)
-        from Agent.domain.planning_draft.planning import planning_missing_labels
         lines = ["当前草稿编号（update_draft 的 draft_id）：" + draft.draft_id,
                  "当前需求版本：" + str(draft.version),
                  "需求（保留字段来源）：" + json.dumps(draft.requirements.as_storage_dict(), ensure_ascii=False),
                  "手选项目必须保留：" + ", ".join(item.heritage_id for item in draft.manual_preferences)]
         lines.extend(readiness.summary_lines)
         lines.append("条件收集：" + ("主要条件已记录" if readiness.ready else "仍有建议补充项"))
+        from Agent.domain.planning_draft.planning import (
+            critical_missing_labels, planning_missing_labels,
+        )
         missing = planning_missing_labels(readiness)
-        if missing:
-            lines.append("建议补充（不阻塞）：" + "、".join(missing))
+        critical = critical_missing_labels(readiness)
+        if critical:
+            # 真机 2026-11-07：关键条件（出发地/天数/交通）决定具体路线与
+            # 排程，晚问会先做出假定方案再被用户答案推翻（c272829f 在问这些
+            # 条件前已完成 7 次路线查询与 2 次整稿提交）。
+            lines.append(
+                "关键条件未确认（影响具体路线与排程）：" + "、".join(critical)
+                + "。先用 ask_user 向用户确认；得到回答前不要批量查询具体路线/"
+                  "天气/地点，也不要先提交完整行程。")
+        soft_missing = [label for label in missing if label not in critical]
+        if soft_missing:
+            lines.append("建议补充（不阻塞）：" + "、".join(soft_missing))
         # C71 交付顺序：报告与工作稿是两件事；具体工具步骤由技能承担。
         # 旧实现把"先用 edit_working_draft"写进每步引导，在报告任务里与
         # 阶段工具面直接矛盾（契约审计 2026-11-03 C1）。
