@@ -677,6 +677,28 @@ class PersistentHeritageHarness:
                     )
         return self._checkpointer
 
+    def _planning_in_progress(self, thread_id: str, actor_user_id: str) -> bool:
+        """规划进行中未落稿：本 Run 以规划段预算启动（真机 2026-11-07）。
+
+        start_planning 建立需求草稿后，规划前的必要研究（query_heritage/
+        天气/路线）发生在 planning_active 置位之前，且 Run 死亡（provider
+        失败/预算收尾）后「继续」的新 Run 丢掉该状态——必要研究被锁在
+        普通对话段预算里烧干，永远到不了首次落稿。服务端信号取仓储状态
+        而非提示词：需求草稿存在且工作稿 revision 尚未落库 = 规划对话的
+        精确中间态；已有工作稿的 thread（含普通问答）不在此列，不误升档。
+        """
+        planning_store, plan_repo = self._planning_store, self._plan_repo
+        if planning_store is None or plan_repo is None:
+            return False
+        try:
+            if planning_store.get_by_thread(thread_id, actor_user_id) is None:
+                return False
+            return not any(
+                plan.working_revision_id
+                for plan in plan_repo.list_plans_by_thread(thread_id, actor_user_id))
+        except Exception:  # noqa: BLE001 — 状态探测失败按普通段执行，不阻断启动
+            return False
+
     def _make_loop(
         self, run: PersistedRun, *, checkpointer: BaseCheckpointSaver,
         execution_context: Any | None = None
@@ -827,6 +849,8 @@ class PersistentHeritageHarness:
                 recovery=recovery,
                 context=context,
                 allowed_tools=allowed_tools,
+                planning_active=self._planning_in_progress(
+                    run.thread_id, run.user_id),
                 resume_answer=resume_answer, resume_answers=resume_answers,
                 restore_tool_round=restore_tool_round,
                 restore_execution=restore_execution,

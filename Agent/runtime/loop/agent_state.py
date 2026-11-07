@@ -145,11 +145,15 @@ EXECUTION_STATE_KEYS: frozenset[str] = (
 def initial_agent_state(
     *, user_input: str, deadline_seconds: int,
     max_tool_rounds: int = 15, max_model_steps: int = 16,
+    planning_active: bool = False,
 ) -> dict[str, Any]:
     """首次执行（非 resume）的初始状态（与旧 ``initial_state`` 同型）。
 
     相对旧图的唯一差异：``messages`` 以首条 user 消息起步（LC 结构视图）；
     其余执行键的初值逐字段一致（契约测试对照旧 ``initial_state`` 锁定）。
+
+    ``planning_active``：组装方按仓储状态预置（需求草稿已建、工作稿未落）
+    ——规划前的必要研究直接用规划段预算，不靠模型先调规划工具。
     """
     return {
         "messages": [HumanMessage(content=user_input)],
@@ -164,7 +168,7 @@ def initial_agent_state(
         "tool_signature_record_ids": {},
         "no_progress_rounds": 0,
         "no_progress_nudged": [],
-        "planning_active": False,
+        "planning_active": bool(planning_active),
         "planning_has_revision": False,
         "task_policy_key": "",
         "task_completion_nudged": False,

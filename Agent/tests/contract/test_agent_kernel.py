@@ -286,6 +286,57 @@ class TestAskSuspendResume:
         assert second["content_parts"][-1] == "已按答案落实"
         assert second["suspended_at"] is None
 
+    def test_resume_note_stays_light_for_non_planning_ask(self):
+        """咨询类 Ask 恢复只保留防重复研究一句（不引导建稿/改稿）。
+
+        Ask 也用于咨询、报告澄清——挂起前没有规划活动时，恢复注记不得把
+        对话引导成 read_working_draft/start_planning（真机 2026-11-07 复核）。
+        """
+        model = FakeModel([
+            ModelResponse(content="想先确认方向", request_interaction=True,
+                          interaction_prompt="想了解哪方面？",
+                          interaction_options=["历史", "技艺"]),
+            ModelResponse(content="按你的选择介绍", done=True, token_usage=4),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        asyncio.run(graph.ainvoke(_initial("讲讲皮影"), _config(), context=ctx))
+        ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                             resume_answer="历史")
+        adapter.kernel = ctx2
+        final = asyncio.run(graph.ainvoke(Command(resume="历史"), _config(), context=ctx2))
+        notes = [entry for entry in final["model_history"]
+                 if entry.get("kind") == "system_note"]
+        assert len(notes) == 1
+        assert "start_planning" not in notes[0]["content"]
+        assert "read_working_draft" not in notes[0]["content"]
+        assert "read_thread_research" in notes[0]["content"]
+
+    def test_resume_note_guides_planning_when_active(self):
+        """规划中 Ask 恢复注入完整引导（读稿或建稿）。"""
+        async def start_planning(**kwargs):
+            return {"ok": True}
+
+        model = FakeModel([
+            ModelResponse(content="先建规划", tool_calls=[
+                tool_call("p1", "start_planning", days=2)]),
+            ModelResponse(content="想先确认条件", request_interaction=True,
+                          interaction_prompt="从哪出发？",
+                          interaction_options=["西安市", "宝鸡市"]),
+            ModelResponse(content="按条件排稿", done=True, token_usage=4),
+        ])
+        graph, adapter, ctx, store = _make_kernel(
+            model, tools=[make_tool("start_planning", start_planning)])
+        asyncio.run(graph.ainvoke(_initial("安排两天行程"), _config(), context=ctx))
+        ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                             resume_answer="西安市")
+        adapter.kernel = ctx2
+        final = asyncio.run(graph.ainvoke(Command(resume="西安市"), _config(), context=ctx2))
+        notes = [entry for entry in final["model_history"]
+                 if entry.get("kind") == "system_note"]
+        assert len(notes) == 1
+        assert "start_planning" in notes[0]["content"]
+        assert "read_working_draft" in notes[0]["content"]
+
     def test_migrated_site_resumes_via_plain_invoke(self):
         """迁移现场：state 带交互载荷、无 live interrupt；普通 invoke +
         ctx.resume_answer 走同一答案消费路径（不经过 Command(resume)）。"""

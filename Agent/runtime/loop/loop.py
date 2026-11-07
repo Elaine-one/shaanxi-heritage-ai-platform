@@ -363,13 +363,19 @@ class ControlledLoop:
         resume_answers: "tuple[Mapping[str, Any], ...] | None" = None,
         restore_tool_round: bool = False,
         restore_execution: bool = False,
+        planning_active: bool = False,
         execution_site=None,
     ) -> LoopResult:
-        """Execute or resume one Run; tool-only recovery requires an owned journal site."""
+        """Execute or resume one Run; tool-only recovery requires an owned journal site.
+
+        ``planning_active``：组装方按仓储状态预置规划段预算（需求草稿已建、
+        工作稿未落）；resume/恢复路径不经过 initial state，该参数自然无效。
+        """
         arguments = dict(run_id=run_id, thread_id=thread_id, user_input=user_input,
             recovery=recovery, context=context, allowed_tools=allowed_tools,
             resume_answer=resume_answer, resume_answers=resume_answers,
-            restore_tool_round=restore_tool_round, restore_execution=restore_execution)
+            restore_tool_round=restore_tool_round, restore_execution=restore_execution,
+            planning_active=planning_active)
         if execution_site is not None:
             if self._tool_journal is None:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE, message="缺少执行回执站点")
@@ -491,6 +497,7 @@ class ControlledLoop:
         resume_answers: "tuple[Mapping[str, Any], ...] | None" = None,
         restore_tool_round: bool = False,
         restore_execution: bool = False,
+        planning_active: bool = False,
     ) -> LoopResult:
         """执行有界循环，返回 terminal 结果。
 
@@ -544,6 +551,7 @@ class ControlledLoop:
                 deadline_seconds=self._limits.wall_clock_deadline_seconds,
                 max_tool_rounds=self._limits.max_tool_rounds,
                 max_model_steps=self._limits.max_model_steps,
+                planning_active=planning_active,
             )
             graph_input["execution_scope"] = scope
             if getattr(self._tool_journal, "stage_receipts", None) is not None:

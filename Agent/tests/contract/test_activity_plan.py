@@ -115,13 +115,14 @@ def test_poi_place_changes_become_implicit_moves_not_conflicts():
 
 
 def test_district_and_prefecture_city_are_the_same_position():
-    """区县与所属地级市是同一落点（真机 2026-11-07）。
+    """行政区上下级是同一落点；其余前缀巧合不放宽（真机 2026-11-07 复核）。
 
-    前一晚住"宝鸡市凤翔区"、次日交通写"宝鸡市"出发：区县与所属地级市在
-    行程语义上是同一落点（城际交通按市级描述是正常写法）。严格 place_id
-    比较会让模型在两个写法之间来回横跳、整份修改永远提交不了。
-    方向无关：起点写市、落点是区，或反之都放宽；真不同点仍硬拒。
+    放宽只认「行政区包含」：短名是长名前缀**且**剩余部分是行政区名
+    （以区/县/市/旗等后缀结尾）。地点名前缀巧合（西安站/西安站北广场）、
+    ID 前缀巧合（poi-1/poi-10）、同城不同地点（西安市/西安市钟楼）都是
+    不同语义，硬冲突保留。
     """
+    # 行政区上下级：区县 vs 所属地级市，方向无关
     plan = parse([dict(day_index=1, items=[
         transport("西安市", "宝鸡市凤翔区"),
         activity("lodging", place=place("宝鸡市凤翔区")),
@@ -131,13 +132,38 @@ def test_district_and_prefecture_city_are_the_same_position():
     from Agent.domain.itinerary.activity_plan import analyze_position_chain
     conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
     assert count == 0 and conflicts == []
-    # 反向：起点写区县、前一落点是地级市 → 同样放宽
     plan = parse([dict(day_index=1, items=[
         transport("宝鸡市", "渭南市华阴市"),
     ])], departure=place("宝鸡市凤翔区"))
     conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
     assert count == 0 and conflicts == []
-    # 真不同点不受放宽影响（宝鸡市 vs 渭南市华阴市 无包含关系）→ 仍硬拒
+    # 省级 → 市级同样是行政区包含
+    plan = parse([dict(day_index=1, items=[
+        transport("陕西省西安市", "渭南市"),
+    ])], departure=place("陕西省"))
+    conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
+    assert count == 0 and conflicts == []
+
+
+@pytest.mark.parametrize("departure,origin", [
+    # 站点与其广场/出入口：地点名前缀巧合，不是行政区
+    ("西安站", "西安站北广场"),
+    # ID 前缀巧合：剩余部分 "0" 不是行政区名
+    ("poi-1", "poi-10"),
+    # 同城不同地点：剩余部分 "钟楼" 不是行政区名
+    ("西安市", "西安市钟楼"),
+    # 同级不同区县：互不为前缀，本就不适用
+    ("宝鸡市凤翔区", "宝鸡市陈仓区"),
+])
+def test_prefix_coincidences_are_not_administrative_containment(departure, origin):
+    """非行政区的前缀关系不得放宽位置链硬冲突。"""
+    with pytest.raises(ValidationError):
+        parse([dict(day_index=1, items=[transport(origin, "乙城")])],
+              departure=place(departure))
+
+
+def test_real_distinct_cities_are_still_rejected():
+    """真不同点不受放宽影响。"""
     with pytest.raises(ValidationError):
         parse([dict(day_index=1, items=[transport("宝鸡市", "渭南市华阴市")])],
               departure=place("渭南市华阴市"))
