@@ -329,7 +329,7 @@ def _build_harness(
     model_script=None, *, store: FakeRunLifecycleStore | None = None,
     model=None, generation_runner=None, checkpointer=None, checkpoint_db=None,
     knowledge_retrieval=None, research_store=None,
-    planning_store=None, plan_repo=None, limits=None,
+    planning_store=None, plan_repo=None, limits=None, tool_catalog=None,
 ):
     store = store if store is not None else FakeRunLifecycleStore()
     thread_repo = InMemoryThreadRepository()
@@ -338,7 +338,7 @@ def _build_harness(
     deps = HarnessDependencies(
         limits=limits if limits is not None else for_testing(),
         event_store=InMemoryRuntimeEventStore(),
-        tool_catalog=StaticToolCatalog(),
+        tool_catalog=tool_catalog if tool_catalog is not None else StaticToolCatalog(),
         context_assembler=default_context_assembler(
             transcript_resolver=default_transcript_resolver(
                 thread_repo=thread_repo, transcript_repo=transcript_repo,
@@ -2170,6 +2170,99 @@ def test_research_digest_provider_wires_from_constructor_store():
     """E3：规划侧 digest 曾因读 deps.research_store（不存在）恒为 None。"""
     harness, *_ = _build_harness(research_store=SimpleNamespace())
     assert harness._research_digest_provider is not None
+
+
+def test_ask_resume_tool_surface_through_harness():
+    """Ask 恢复入口的实际工具面（真机 2026-11-07 复核）。
+
+    经 Harness 挂起→恢复现场，捕获恢复后模型请求的真实 allowed_tools：
+    - 普通规划 Ask 回答：报告工具被移除，规划/编辑能力保留；
+    - 报告任务 Ask 回答（TaskContract 存在）：报告工具保留（任务面不被剥离）。
+    不直接调用过滤辅助函数。
+    """
+    from Agent.core.contracts import ToolDescriptor
+    from Agent.runtime.task_policy import TaskContract
+
+    def _descriptor(name):
+        return ToolDescriptor(name=name, description=f"{name} tool",
+                              input_schema={"type": "object", "properties": {}},
+                              timeout_seconds=30)
+
+    catalog = StaticToolCatalog([
+        _descriptor("ask_user"), _descriptor("edit_working_draft"),
+        _descriptor("update_draft"), _descriptor("read_working_draft"),
+        _descriptor("begin_report_task"), _descriptor("save_travel_report"),
+    ])
+
+    def _ask_then_done(captured):
+        return FakeModel([
+            ModelResponse(content="先确认一下", request_interaction=True,
+                          interaction_prompt="从哪出发？",
+                          interaction_options=["西安市", "宝鸡市"]),
+            ModelResponse(content="已按条件继续", done=True, token_usage=4),
+        ], on_step=lambda request: captured.append(
+            tuple(request.allowed_tools or ())))
+
+    # 场景 A：普通规划 Ask 恢复（无任务、无报告意图）
+    captured = []
+    harness, _store, trepo, _transcript, _recovery = _build_harness(
+        model=_ask_then_done(captured), tool_catalog=catalog)
+    tid = _seed_thread(trepo)
+    handle, waiting = _run(_start_and_wait_status(
+        harness, StartRunCommand(thread_id=tid, user_input="帮我规划两天行程",
+                                 actor_user_id="u1"),
+        RunStatus.WAITING_FOR_USER))
+    assert waiting.interaction is not None
+    _run(_resume_and_wait(harness, ResumeInteractionCommand(
+        interaction_id=waiting.interaction.interaction_id,
+        answer="西安市", actor_user_id="u1", run_id=handle.run_id)))
+    resumed_tools = captured[-1]
+    assert "begin_report_task" not in resumed_tools
+    assert "save_travel_report" not in resumed_tools
+    for needed in ("ask_user", "edit_working_draft", "update_draft",
+                   "read_working_draft"):
+        assert needed in resumed_tools, needed
+    _run(harness.aclose())
+
+    # 场景 B：报告任务 Ask 恢复（TaskContract 存在 → 报告工具保留）
+    captured = []
+    task = TaskContract(
+        key="report", token_budget=600_000, model_steps=30, tool_rounds=15,
+        wall_seconds=450, reserve_tokens=64_000, reserve_steps=3,
+        reserve_seconds=90, output_tokens=8192,
+        pending_instruction="报告任务进行中", status="pending",
+        allowed_tools=("begin_report_task", "save_travel_report",
+                       "read_working_draft"))
+
+    class _TaskPolicy:
+        def current(self, **kwargs):
+            return task
+
+        def settle(self, **kwargs):
+            return None
+
+        def recover(self):
+            return []
+
+        def activate_run(self, **kwargs):
+            return None
+
+    harness, _store, trepo, _transcript, _recovery = _build_harness(
+        model=_ask_then_done(captured), tool_catalog=catalog)
+    object.__setattr__(harness._deps, "task_policy", _TaskPolicy())
+    tid = _seed_thread(trepo)
+    handle, waiting = _run(_start_and_wait_status(
+        harness, StartRunCommand(thread_id=tid, user_input="继续写攻略",
+                                 actor_user_id="u1"),
+        RunStatus.WAITING_FOR_USER))
+    assert waiting.interaction is not None
+    _run(_resume_and_wait(harness, ResumeInteractionCommand(
+        interaction_id=waiting.interaction.interaction_id,
+        answer="按当前稿继续", actor_user_id="u1", run_id=handle.run_id)))
+    resumed_tools = captured[-1]
+    assert "begin_report_task" in resumed_tools
+    assert "save_travel_report" in resumed_tools
+    _run(harness.aclose())
 
 
 def test_tool_surface_narrows_report_tools_without_intent():
