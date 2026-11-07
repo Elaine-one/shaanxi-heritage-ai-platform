@@ -1032,6 +1032,42 @@ class TestPersistentHarnessInteraction:
             ("user", "答二"), ("assistant", "完成"),
         ]
 
+    def test_interaction_question_provenance_keeps_form_shape(self):
+        """刷新后的历史 Ask 要能展开原问题/选项：持久化 provenance 保留
+        question payload，不重建提交状态。"""
+        questions = (
+            {"id": "mountain", "prompt": "想爬哪座山？", "options": ["山 A", "山 B"],
+             "multi_select": False, "allow_free_text": True},
+            {"id": "day", "prompt": "哪一天？", "options": ["第 4 天"],
+             "multi_select": False, "allow_free_text": True},
+        )
+        script = [ModelResponse(request_interaction=True,
+                                interaction_prompt=questions[0]["prompt"],
+                                interaction_options=["山 A", "山 B"],
+                                interaction_questions=questions, token_usage=1),
+                  ModelResponse(content="完成", done=True, token_usage=1)]
+        harness, _, trepo, transcript, _ = _build_harness(script)
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answers=tuple({"id": item["id"], "answer": "答"}
+                          for item in questions),
+            actor_user_id="u1", run_id=handle.run_id)))
+        question = next(message for message in transcript.list_messages(tid)
+                        if (message.provenance or {}).get("kind")
+                        == "interaction_question")
+        provenance = question.provenance
+        assert provenance["interaction_id"] == snapshot.interaction.interaction_id
+        assert provenance["prompt"] == "想爬哪座山？"
+        assert provenance["options"] == ("山 A", "山 B")
+        assert [item["id"] for item in provenance["questions"]] == ["mountain", "day"]
+        assert provenance["multi_select"] is False
+        assert provenance["allow_free_text"] is True
+
     def test_cross_instance_resume_executes_minimal_resume(self):
         """最小 resume 跨实例：resume 只依赖持久化 Run 行 + 共享执行现场
         （checkpoint 站点），不依赖原实例的进程内 task/pending 状态。"""

@@ -453,6 +453,31 @@ async def test_local_update_keeps_other_day_and_rejects_stale_revision(compositi
 
 
 @pytest.mark.asyncio
+async def test_successful_edit_returns_change_summary_for_final_reply(composition):
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "transport", "title": "西安 → 凤翔", "origin": place("西安"),
+             "destination": place("宝鸡市凤翔区"), "mode": "public_transit",
+             "start_time": "08:30", "duration_minutes": 195},
+        ]},
+    ])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    identity = first.content["days"][0]["items"][0]["activity_id"]
+    second = await submit(composition, "update", revision=revision.revision_id,
+                          day_index=1, activity_id=identity,
+                          start_time="09:30", duration_minutes=180)
+    assert second.ok, second.error_message
+    summary = second.content["change_summary"]
+    assert summary["operation"] == "update"
+    assert summary["working_revision_id"] == saved(composition, second).revision_id
+    assert summary["day_index"] == 1
+    assert summary["start_time"] == "09:30"
+    assert summary["changed_fields"]["start_time"] == {"old": "08:30", "new": "09:30"}
+    assert summary["changed_fields"]["duration_minutes"] == {"old": 195, "new": 180}
+
+
+@pytest.mark.asyncio
 async def test_route_reference_must_match_endpoints_and_invalidates_only_changed_transport(composition):
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="lookup_travel_route",

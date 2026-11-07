@@ -332,16 +332,27 @@
             }
         }
 
-        function messageElement(message) {
+        function messageListNearBottom() {
+            const list = elements.messageList;
+            return list.scrollHeight - list.scrollTop - list.clientHeight < 96;
+        }
+
+        /* 只在用户本来就贴近底部时跟随新内容；用户上翻阅读时不抢滚动。 */
+        function scrollMessagesToBottom() {
+            if (!messageListNearBottom()) return;
+            elements.messageList.scrollTop = elements.messageList.scrollHeight;
+        }
+
+        function messageElement(message, { answered = false } = {}) {
             const role = String(message.role || 'assistant').toLowerCase();
             const isUser = role === 'user';
             const wrapper = document.createElement('article');
             wrapper.className = `message ${isUser ? 'is-user' : 'is-assistant'}`;
             // P4 真机修正：交互提问行给"提问面板"形态——裸文本提问与实心
             // 用户气泡对比显得飘（用户实测"显示效果不好"）。
-            if (!isUser && message.provenance?.kind === 'interaction_question') {
-                wrapper.classList.add('is-question');
-            }
+            const isInteractionQuestion = !isUser
+                && message.provenance?.kind === 'interaction_question';
+            if (isInteractionQuestion) wrapper.classList.add('is-question');
             const avatar = document.createElement('span');
             avatar.className = `message-avatar is-${isUser ? 'user' : 'assistant'}`;
             avatar.setAttribute('aria-hidden', 'true');
@@ -353,7 +364,54 @@
             const content = document.createElement('div');
             content.className = 'message-content';
             const rawContent = message.content || '（无文本内容）';
-            if (!isUser && window.AssistantMarkdown) {
+            if (isInteractionQuestion) {
+                /* 未答 Ask 展开；答后刷新折叠为“问题 + 可展开原表单”。
+                   原选项来自持久化 provenance，不重建可提交状态。 */
+                const details = document.createElement('details');
+                details.className = 'interaction-history';
+                details.open = !answered;
+                const summary = document.createElement('summary');
+                summary.textContent = answered ? `已回答 · ${rawContent}` : `请回答 · ${rawContent}`;
+                const bodyText = document.createElement('div');
+                bodyText.className = 'interaction-history-body';
+                const questions = Array.isArray(message.provenance?.questions)
+                    ? message.provenance.questions.filter(item => item && typeof item === 'object')
+                    : [];
+                const options = Array.isArray(message.provenance?.options)
+                    ? message.provenance.options.filter(value => typeof value === 'string' && value)
+                    : [];
+                if (questions.length) {
+                    const list = document.createElement('ul');
+                    questions.forEach(question => {
+                        const item = document.createElement('li');
+                        item.textContent = question.prompt || '（未提供问题）';
+                        const choices = Array.isArray(question.options)
+                            ? question.options.filter(value => typeof value === 'string' && value)
+                            : [];
+                        if (choices.length) {
+                            const optionList = document.createElement('ul');
+                            choices.forEach(choice => {
+                                const li = document.createElement('li');
+                                li.textContent = choice;
+                                optionList.append(li);
+                            });
+                            item.append(optionList);
+                        }
+                        list.append(item);
+                    });
+                    bodyText.append(list);
+                } else if (options.length) {
+                    const optionList = document.createElement('ul');
+                    options.forEach(option => {
+                        const li = document.createElement('li');
+                        li.textContent = option;
+                        optionList.append(li);
+                    });
+                    bodyText.append(optionList);
+                }
+                details.append(summary, bodyText);
+                content.append(details);
+            } else if (!isUser && window.AssistantMarkdown) {
                 // P4：统一渲染管线（中文修复 + 受控块组件 + marked + 白名单
                 // 净化；依赖缺失时管线内部降级纯文本，不裸奔，B07-C18 D-2）。
                 window.AssistantMarkdown.paint(content, rawContent, { final: true });
@@ -395,6 +453,12 @@
                 state.transcriptThreadId = state.activeThreadId;
             }
             rememberTranscriptOutputEnds(messages);
+            // 已答 interaction id：刷新后把历史 Ask 折叠；未答仍保持展开。
+            const answeredInteractionIds = new Set((messages || []).flatMap(message => {
+                const provenance = message?.provenance || {};
+                return provenance.kind === 'interaction_answer'
+                    && provenance.interaction_id ? [String(provenance.interaction_id)] : [];
+            }));
             const queues = new Map();
             existing.forEach((node) => {
                 const key = `${node.dataset.transcriptRole || ''}\u0000${node.dataset.transcriptContent || ''}`;
@@ -412,7 +476,11 @@
                 const role = String(message.role || 'assistant').toLowerCase();
                 const content = message.content || '（无文本内容）';
                 const key = `${role}\u0000${content}`;
-                const node = queues.get(key)?.shift() || messageElement(message);
+                const node = queues.get(key)?.shift() || messageElement(message, {
+                    answered: message.role === 'assistant'
+                        && message.provenance?.kind === 'interaction_question'
+                        && answeredInteractionIds.has(String(message.provenance.interaction_id || '')),
+                });
                 node.dataset.transcriptRole = role;
                 node.dataset.transcriptContent = content;
                 const isQuestion = message.provenance?.kind === 'interaction_question';
@@ -421,6 +489,10 @@
                 node.classList.toggle('is-question', isQuestion);
                 node.classList.remove('is-pending', 'is-streaming');
                 node.removeAttribute('id');
+                // Transcript 回读复用流式节点时，必须清掉所有进行中 UI；
+                // 否则 Run 已结束后仍残留“正在回复…”/工具活动行。
+                node.querySelectorAll('.streaming-hint, .activity-row').forEach(
+                    element => element.remove());
                 return node;
             });
             existing.filter(node => !ordered.includes(node) && node.isConnected)
@@ -869,7 +941,7 @@
             if (liveOnly) node.dataset.liveOnly = '1';
             elements.transcript.append(node);
             elements.welcome.hidden = true;
-            elements.messageList.scrollTop = elements.messageList.scrollHeight;
+            scrollMessagesToBottom();
         }
 
         // ── B07-D22/P3：过程折叠行（对齐 deepseek-harness）─────────────
@@ -977,7 +1049,7 @@
             wrapper.append(avatar, body);
             elements.transcript.append(wrapper);
             elements.welcome.hidden = true;
-            elements.messageList.scrollTop = elements.messageList.scrollHeight;
+            scrollMessagesToBottom();
             return {
                 content, hint, sourcesBox, raw: '',
                 thinkingRow: thinking.row, thinkingPreview: thinking.preview,
@@ -1014,6 +1086,19 @@
 
         function removeStreamingBubble() {
             document.getElementById('streaming-message')?.remove();
+        }
+
+        /* 终态后的加载残留清理：Transcript 可能不含流式气泡（失败轮无
+           assistant 正文，或现有节点 key 不匹配），只依赖回读复用会留下
+           “正在回复…”。终态时统一清掉所有进行中 UI。 */
+        function clearStreamingIndicators() {
+            elements.transcript.querySelectorAll('.streaming-hint, .activity-row')
+                .forEach(element => element.remove());
+            elements.transcript.querySelectorAll('.message.is-streaming')
+                .forEach(node => {
+                    node.classList.remove('is-streaming');
+                    node.removeAttribute('id');
+                });
         }
 
         function preserveStreamingBubble(bubble) {
@@ -1263,8 +1348,13 @@
                                 provenance: {
                                     kind: 'interaction_question',
                                     interaction_id: payload.interaction_id,
+                                    prompt: payload.prompt || payload.question || payload.text,
+                                    options: payload.options || [],
+                                    questions: payload.questions || [],
+                                    multi_select: payload.multi_select,
+                                    allow_free_text: payload.allow_free_text,
                                 },
-                            });
+                            }, { answered: true });
                             question.dataset.transcriptRole = 'assistant';
                             question.dataset.transcriptContent = questionText;
                             question.dataset.interactionId = String(payload.interaction_id);
@@ -1315,7 +1405,7 @@
                         // 双提示并存合并（真机反馈 2026-10-17）：活动行在场时
                         // 收起"正在回复…"占位——同一时刻只保留一个进行中信号。
                         bubble.hint.style.display = 'none';
-                        elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                        scrollMessagesToBottom();
                     },
                     onReportSaved: () => {
                         refreshReportCard();
@@ -1344,7 +1434,7 @@
                         lastSources = sources;
                         if (!bubble) return;
                         bubble.sourcesBox.replaceChildren(...renderSourceChips(sources));
-                        elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                        scrollMessagesToBottom();
                     },
                     onThinkingDelta: (payload) => {
                         // B07-D22/P3：思考流式增量（AGENT_STREAM_THINKING=true
@@ -1360,7 +1450,7 @@
                         }
                         setThinkingPreview(bubble, firstLineOfLastParagraph(thinkingText));
                         bubble.thinkingBody.textContent = thinkingText;
-                        elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                        scrollMessagesToBottom();
                     },
                     onDelta: (payload) => {
                         if (bubble && typeof payload.text === 'string' && payload.text) {
@@ -1375,7 +1465,7 @@
                             const node = bubble.content.closest('.message');
                             if (node) node.dataset.transcriptContent = bubble.raw;
                             renderStreamMarkdown(bubble.content, bubble.raw);
-                            elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                            scrollMessagesToBottom();
                         }
                     },
                     onInteraction: (payload) => {
@@ -1618,6 +1708,7 @@
                         hint: currentBubble?.querySelector('.streaming-hint'),
                     });
                 }
+                clearStreamingIndicators();
                 insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
                 insertSettledSources(outcome.sources);
                 return;
@@ -1633,6 +1724,7 @@
                 removeStreamingBubble();
             }
             await loadTranscriptAfterTerminal(threadId, { hadStreamed });
+            clearStreamingIndicators();
             insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
             insertSettledSources(outcome.sources);
             await loadThreads();
@@ -1664,6 +1756,7 @@
                 setStopAction(false);
                 if (hadGuard) {
                     try { await loadTranscript(threadId); } catch (_) { /* 保留现状 */ }
+                    clearStreamingIndicators();
                     refreshReportCard();
                 }
                 return;

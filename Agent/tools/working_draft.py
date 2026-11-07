@@ -81,6 +81,8 @@ def edit_working_draft_descriptor():
         "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
         "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
         "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
+        "成功结果包含 change_summary（operation/day_index/changed_fields/working_revision_id）。"
+        "最终回复必须引用这份实际落稿摘要，不要把“想改”说成“已改”，也不要复述未提交的字段。"
         "replace_days 被校验拒绝时不要重发同一份全稿：先单独提交能通过的天，再只修失败日。"
         "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
         "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
@@ -559,7 +561,49 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         scope = (place_scope_provider(
             thread_id=thread_id, actor_user_id=actor_user_id, plan=updated)
             if place_scope_provider is not None else None)
+        # 成功落稿摘要：让最终回复以工具结果为准，避免模型把“想改”说成“已改”。
+        change_summary: dict = {
+            "operation": operation,
+            "working_revision_id": new_revision.revision_id,
+        }
+        if operation == "update":
+            old_item = existing[activity_id].model_dump(mode="json")
+            new_item = next(
+                (item.model_dump(mode="json") for day in updated.days for item in day.items
+                 if item.activity_id == activity_id), {})
+            compared_fields = ("kind", "title", "start_time", "duration_minutes",
+                               "origin", "destination", "mode")
+            changed_fields = {
+                key: {"old": old_item.get(key), "new": new_item.get(key)}
+                for key in compared_fields if old_item.get(key) != new_item.get(key)
+            }
+            change_summary.update({
+                "day_index": day_index,
+                "activity_id": activity_id,
+                "title": new_item.get("title"),
+                "start_time": new_item.get("start_time"),
+                "duration_minutes": new_item.get("duration_minutes"),
+                "changed_fields": changed_fields,
+            })
+        elif operation == "remove":
+            removed_item = existing[activity_id].model_dump(mode="json")
+            change_summary.update({
+                "day_index": day_index,
+                "activity_id": activity_id,
+                "title": removed_item.get("title"),
+                "start_time": removed_item.get("start_time"),
+            })
+        elif operation == "move":
+            change_summary.update({
+                "day_index": day_index,
+                "activity_id": activity_id,
+                "target_day_index": target_day_index,
+                "position": position,
+            })
+        elif added_ids:
+            change_summary["added_activity_ids"] = added_ids
         return {**working_view(draft, plan, new_revision, updated, place_scope=scope),
-                "activity_ids": added_ids}
+                "activity_ids": added_ids,
+                "change_summary": change_summary}
 
     return AsyncTool(edit_working_draft_descriptor(), edit)

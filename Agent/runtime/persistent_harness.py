@@ -610,7 +610,15 @@ class PersistentHeritageHarness:
                         content=interaction.prompt,
                         run_id=run_id,
                         provenance={"kind": "interaction_question",
-                                    "interaction_id": interaction.interaction_id},
+                                    "interaction_id": interaction.interaction_id,
+                                    "prompt": interaction.prompt,
+                                    "options": list(interaction.options),
+                                    "questions": [
+                                        dict(item) for item in
+                                        (getattr(interaction, "questions", ()) or ())
+                                    ],
+                                    "multi_select": interaction.multi_select,
+                                    "allow_free_text": interaction.allow_free_text},
                     )
                 )
             return  # pending interaction 继续占用线程

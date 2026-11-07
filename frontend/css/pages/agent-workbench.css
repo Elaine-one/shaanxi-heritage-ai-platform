@@ -471,7 +471,23 @@ body.is-resizing * {
 .message.is-user .message-meta { text-align: right; }
 /* C16 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */
 .message.is-streaming .message-content { min-height: 38px; }
-.streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #a89a7d; font-size: 13px; }
+.streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #a89a7d; font-size: 13px; min-height: 22px; }
+/* 历史 Ask：答后折叠为“问题 + 可展开原表单”；仅展示，不重建提交入口。 */
+.interaction-history { margin: 0; }
+.interaction-history > summary {
+    display: flex; align-items: center; gap: 8px; min-height: 24px;
+    color: #5d5240; cursor: pointer; user-select: none; list-style: none;
+}
+.interaction-history > summary::-webkit-details-marker { display: none; }
+.interaction-history > summary::marker { content: ""; }
+.interaction-history > summary::after {
+    content: "\f078"; font-family: "Font Awesome 6 Free"; font-weight: 900;
+    font-size: 10px; color: #b08d4f; margin-left: auto;
+}
+.interaction-history[open] > summary::after { content: "\f077"; }
+.interaction-history-body { padding: 6px 0 0 2px; color: #6b5d3f; font-size: 13px; line-height: 1.65; }
+.interaction-history-body ul { margin: 4px 0 0; padding-left: 18px; }
+.interaction-history-body li { margin: 2px 0; }
 .sources-box:empty { display: none; }
 /* ── 过程折叠行（B07-D22/P3，对齐 deepseek-harness）──
    26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠；
