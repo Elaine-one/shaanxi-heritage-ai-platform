@@ -329,13 +329,14 @@ def _build_harness(
     model_script=None, *, store: FakeRunLifecycleStore | None = None,
     model=None, generation_runner=None, checkpointer=None, checkpoint_db=None,
     knowledge_retrieval=None, research_store=None,
+    planning_store=None, plan_repo=None, limits=None,
 ):
     store = store if store is not None else FakeRunLifecycleStore()
     thread_repo = InMemoryThreadRepository()
     transcript_repo = InMemoryTranscriptRepository()
     recovery_store = MemoryRecoveryStore()
     deps = HarnessDependencies(
-        limits=for_testing(),
+        limits=limits if limits is not None else for_testing(),
         event_store=InMemoryRuntimeEventStore(),
         tool_catalog=StaticToolCatalog(),
         context_assembler=default_context_assembler(
@@ -359,6 +360,8 @@ def _build_harness(
         checkpointer=checkpointer,
         checkpoint_db=checkpoint_db,
         research_store=research_store,
+        planning_store=planning_store,
+        plan_repo=plan_repo,
     )
     return harness, store, thread_repo, transcript_repo, recovery_store
 
@@ -2169,72 +2172,67 @@ def test_research_digest_provider_wires_from_constructor_store():
     assert harness._research_digest_provider is not None
 
 
-def test_planning_in_progress_by_repo_state():
-    """预算预置的请求边界（真机 2026-11-07 复核）。
+def test_planning_in_progress_requires_explicit_continue_request():
+    """预算档位请求边界：从 Harness 入口 + 受控模型捕获实际预算（真机 2026-11-07）。
 
-    预置 = 「需求草稿存在 + 工作稿 revision 未落」且**上一 Run 以预算收尾
-    结束**（恢复上下文）。同上会话里的普通知识提问（上一 Run 正常完成）
-    不升档；已有工作稿、无草稿、状态探测失败都不升。
+    三场景都必须经过实际判定链路（RunCreateRequest → execution_context →
+    _planning_in_progress → initial state → _segment_budget），不手工指定
+    planning_active；仓储与恢复数据保持对应现场——知识问题场景**保持
+    预算耗尽现场**，不改成"正常完成"。
+
+    - 预算耗尽现场 + 显式继续 → 规划段（819200）；
+    - 同一预算耗尽现场 + 转问知识（无显式继续）→ 普通段（128000）；
+    - provider 失败留下未完成规划 + 显式继续 → 规划段（819200）。
     """
-    harness, _store, _thread_repo, _transcript_repo, _recovery = _build_harness()
+    from types import SimpleNamespace
 
-    class _DraftStore:
-        def __init__(self, draft):
-            self._draft = draft
+    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+    from Agent.runtime import ModelResponse
+    from Agent.threads.recovery import RecoveryState
 
+    class _DraftByThread:
         def get_by_thread(self, thread_id, actor_user_id):
-            return self._draft
+            return SimpleNamespace(draft_id="d1", thread_id=thread_id,
+                                   actor_user_id=actor_user_id, version=1)
 
-    class _PlanRepo:
-        def __init__(self, plans):
-            self._plans = plans
+    def _preset_budget(*, budget_exhausted, user_input, planning_continue):
+        seen = []
+        model = FakeModel(
+            [ModelResponse(content="收到", done=True, token_usage=4)],
+            on_step=lambda request: seen.append(request.budget.remaining_tokens))
+        limits = for_testing().model_copy(update={"planning_token_budget": 819200})
+        harness, _store, thread_repo, _transcript, recovery_store = _build_harness(
+            model=model, planning_store=_DraftByThread(),
+            plan_repo=InMemoryPlanRepository(), limits=limits)
+        tid = _seed_thread(thread_repo, user_id="u1")
+        recovery_store.save(tid, RecoveryState(
+            thread_id=tid,
+            run_coordination={
+                "run_id": "r0",
+                "status": "completed" if budget_exhausted else "failed",
+                "budget_exhausted": budget_exhausted,
+            }))
+        context = {"planning_continue": True} if planning_continue else {}
 
-        def list_plans_by_thread(self, thread_id, actor_user_id):
-            return self._plans
+        async def scenario():
+            handle, snapshot = await _start_and_wait(harness, StartRunCommand(
+                thread_id=tid, user_input=user_input, actor_user_id="u1",
+                execution_context=context))
+            await harness.aclose()
+            assert snapshot.status is RunStatus.COMPLETED
+        _run(scenario())
+        return seen
 
-    class _Recovery:
-        def __init__(self, budget_exhausted):
-            self.run_coordination = {"run_id": "r0", "status": "completed",
-                                     "budget_exhausted": budget_exhausted}
-
-        def load(self, thread_id):
-            return self
-
-    draft = SimpleNamespace()
-    working_plan = SimpleNamespace(working_revision_id="rev-1")
-    open_plan = SimpleNamespace(working_revision_id=None)
-
-    harness._planning_store = _DraftStore(draft)
-    harness._plan_repo = _PlanRepo([])
-
-    # 继续未完成规划：草稿在、无工作稿、上一 Run 预算收尾 → 升档
-    harness._recovery_store = _Recovery(True)
-    assert harness._planning_in_progress("t-1", "u1") is True
-
-    # 同一会话转问普通知识：上一 Run 正常完成（无预算收尾）→ 不升档
-    harness._recovery_store = _Recovery(False)
-    assert harness._planning_in_progress("t-1", "u1") is False
-
-    # 已有工作稿：即使上一 Run 预算收尾也不升（普通问答不误升）
-    harness._recovery_store = _Recovery(True)
-    harness._plan_repo = _PlanRepo([working_plan])
-    assert harness._planning_in_progress("t-1", "u1") is False
-
-    # plan 行存在但工作稿未落 + 预算收尾 → 升档
-    harness._plan_repo = _PlanRepo([open_plan])
-    assert harness._planning_in_progress("t-1", "u1") is True
-
-    # 无草稿 → 不升
-    harness._planning_store = _DraftStore(None)
-    assert harness._planning_in_progress("t-1", "u1") is False
-
-    # 探测失败按普通段
-    class _Broken:
-        def get_by_thread(self, thread_id, actor_user_id):
-            raise RuntimeError("db down")
-
-    harness._planning_store = _Broken()
-    assert harness._planning_in_progress("t-1", "u1") is False
+    # 同一预算耗尽现场：显式继续规划 → 规划段
+    assert _preset_budget(budget_exhausted=True, user_input="继续",
+                          planning_continue=True) == [819200]
+    # 同一预算耗尽现场：转问普通知识（无显式继续）→ 普通段
+    assert _preset_budget(budget_exhausted=True,
+                          user_input="皮影戏的影偶一般用什么材料制作？",
+                          planning_continue=False) == [128000]
+    # provider 失败留下未完成规划：显式继续 → 规划段
+    assert _preset_budget(budget_exhausted=False, user_input="继续",
+                          planning_continue=True) == [819200]
 
 
 def test_research_digest_provider_absent_without_store():

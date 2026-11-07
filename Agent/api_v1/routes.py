@@ -309,6 +309,10 @@ async def create_run(
     execution_context = await planning_execution_context(deps, request, actor)
     if body.report_action is not None:
         execution_context.update(_report_action_context(deps, thread_id, actor, body.report_action))
+    if body.planning_continue:
+        # 显式继续声明：只有前端在未完成规划现场的动作才置位；自由文本
+        # "继续"不推断意图（真机 2026-11-07）。
+        execution_context["planning_continue"] = True
     handle = await deps.harness.start_run(StartRunCommand(
         thread_id=thread_id,
         user_input=body.user_input,

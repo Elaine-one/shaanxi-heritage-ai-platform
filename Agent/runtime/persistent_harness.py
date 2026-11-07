@@ -681,31 +681,27 @@ class PersistentHeritageHarness:
                     )
         return self._checkpointer
 
-    def _planning_in_progress(self, thread_id: str, actor_user_id: str) -> bool:
-        """规划进行中且上次因预算中断：本 Run 以规划段预算启动（真机 2026-11-07）。
+    def _planning_in_progress(
+        self, thread_id: str, actor_user_id: str, execution_context=None
+    ) -> bool:
+        """未完成规划且本轮显式声明继续：本 Run 以规划段预算启动（真机 2026-11-07）。
 
-        start_planning 建立需求草稿后，规划前的必要研究（query_heritage/
-        天气/路线）发生在 planning_active 置位之前，且 Run 死亡后「继续」
-        的新 Run 丢掉该状态——必要研究被锁在普通对话段预算里烧干，永远
-        到不了首次落稿。
-
-        判定由**仓储状态 + 恢复上下文**共同构成，不是意图分类：
-        - 需求草稿存在且工作稿 revision 未落（规划对话的精确中间态）；
-        - 且**上一个 Run 以预算收尾结束**（系统明确提示过"回复继续"）——
-          此时用户的新输入才是在继续未完成规划；上一次正常完成的会话里
-          转问普通知识不升档。已有工作稿的 thread（含普通问答）不在此列。
+        「存在未完成规划」（需求草稿在、工作稿 revision 未落）只是**历史
+        事实**，不能代表本轮用户意图——上轮预算收尾后用户可能转问知识，
+        上轮 provider 失败后用户也可能明确继续。本判定要求两个条件同时
+        成立：
+        - 仓储状态：规划对话的未完成中间态；
+        - 本轮请求：``execution_context["planning_continue"]`` 显式声明
+          （由 Run 创建入口携带，前端在未完成规划现场的显式继续动作）。
+        自由文本"继续"不置位——没有结构化信号时不推断意图，普通问答走
+        普通对话段。
         """
         planning_store, plan_repo = self._planning_store, self._plan_repo
         if planning_store is None or plan_repo is None:
             return False
-        recovery_store = self._recovery_store
-        if recovery_store is None:
+        if not (execution_context or {}).get("planning_continue"):
             return False
         try:
-            recovery = recovery_store.load(thread_id)
-            coordination = getattr(recovery, "run_coordination", None) or {}
-            if not isinstance(coordination, dict) or not coordination.get("budget_exhausted"):
-                return False
             if planning_store.get_by_thread(thread_id, actor_user_id) is None:
                 return False
             return not any(
@@ -865,7 +861,7 @@ class PersistentHeritageHarness:
                 context=context,
                 allowed_tools=allowed_tools,
                 planning_active=self._planning_in_progress(
-                    run.thread_id, run.user_id),
+                    run.thread_id, run.user_id, execution_context),
                 resume_answer=resume_answer, resume_answers=resume_answers,
                 restore_tool_round=restore_tool_round,
                 restore_execution=restore_execution,
