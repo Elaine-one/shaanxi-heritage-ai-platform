@@ -1,0 +1,428 @@
+/* 统一 Ask 交互规则（真实生产模块 components/agent-interaction.js）。
+ *
+ * 2026-11-08 阅读与交互统一：单选不自动提交、同一项再点保持、点他项替换；
+ * 多选再点取消；"自己填写"是每题显式入口；进度、按钮状态和实际提交值
+ * 必须由同一份选择状态生成（不许出现"界面显示 A、提交 B"）。
+ *
+ * 测试在 Node 内置运行器下跑真实组件，用手写的最小 DOM 隔离浏览器；
+ * 不启动服务、不访问网络或业务数据库。
+ */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function makeDom() {
+    class Element {
+        constructor(tag) {
+            this.tagName = String(tag).toUpperCase();
+            this.children = [];
+            this.parent = null;
+            this.attributes = {};
+            this.dataset = {};
+            this.listeners = {};
+            this.textContent = '';
+            this.innerHTML = '';
+            this.className = '';
+            this.hidden = false;
+            this.disabled = false;
+            this.value = '';
+            this.type = '';
+            this.placeholder = '';
+            const self = this;
+            this.classList = {
+                add() {
+                    const set = new Set(self._classes());
+                    Array.prototype.forEach.call(arguments, name => set.add(name));
+                    self.className = Array.from(set).join(' ');
+                },
+                remove() {
+                    const set = new Set(self._classes());
+                    Array.prototype.forEach.call(arguments, name => set.delete(name));
+                    self.className = Array.from(set).join(' ');
+                },
+                contains(name) {
+                    return self._classes().indexOf(name) !== -1;
+                },
+                toggle(name, force) {
+                    const on = force === undefined ? !self.classList.contains(name) : Boolean(force);
+                    if (on) self.classList.add(name);
+                    else self.classList.remove(name);
+                    return on;
+                },
+            };
+        }
+
+        _classes() {
+            return String(this.className || '').split(/\s+/).filter(Boolean);
+        }
+
+        append() {
+            Array.prototype.forEach.call(arguments, node => {
+                if (typeof node === 'string') {
+                    this.textContent += node;
+                    return;
+                }
+                node.parent = this;
+                this.children.push(node);
+            });
+        }
+
+        replaceChildren() {
+            this.children.forEach(child => { child.parent = null; });
+            this.children = [];
+            this.append.apply(this, arguments);
+        }
+
+        setAttribute(name, value) {
+            this.attributes[name] = String(value);
+        }
+
+        getAttribute(name) {
+            return Object.prototype.hasOwnProperty.call(this.attributes, name)
+                ? this.attributes[name] : null;
+        }
+
+        addEventListener(type, handler) {
+            if (!this.listeners[type]) this.listeners[type] = [];
+            this.listeners[type].push(handler);
+        }
+
+        dispatch(type, event) {
+            (this.listeners[type] || []).forEach(handler => handler(event || { type }));
+        }
+
+        focus() {
+            this.focused = true;
+        }
+
+        remove() {
+            this.removed = true;
+            if (!this.parent) return;
+            this.parent.children = this.parent.children.filter(child => child !== this);
+            this.parent = null;
+        }
+    }
+    return { document: { createElement: tag => new Element(tag) } };
+}
+
+function loadComponent() {
+    const dom = makeDom();
+    const context = vm.createContext({
+        document: dom.document,
+        window: {},
+        console: { error() {} },
+    });
+    vm.runInContext(
+        fs.readFileSync(path.join(__dirname, '../../js/components/agent-interaction.js'), 'utf8'),
+        context,
+    );
+    return context.window.AgentInteraction;
+}
+
+const interaction = loadComponent();
+
+function all(root, predicate) {
+    const found = [];
+    (function walk(node) {
+        if (predicate(node)) found.push(node);
+        (node.children || []).forEach(walk);
+    }(root));
+    return found;
+}
+
+function byClass(root, name, index = 0) {
+    return all(root, node => node.classList.contains(name))[index] || null;
+}
+
+function mount(payload, extra = {}) {
+    // 组件只用 replaceChildren 写入，容器本身不需要 document 归属。
+    const container = makeDom().document.createElement('div');
+    const calls = [];
+    const events = [];
+    const handle = interaction.mount(Object.assign({
+        container,
+        payload,
+        onSubmit: async (...args) => { calls.push(args); },
+        onAnswered: answer => events.push(['answered', answer]),
+        onStale: () => events.push(['stale']),
+        onError: error => events.push(['error', error && error.message]),
+        onBusy: busy => events.push(['busy', busy]),
+    }, extra));
+    return { container, calls, events, handle };
+}
+
+const single = (extra = {}) => Object.assign({
+    prompt: '从哪里出发？',
+    field: 'departure_location',
+    options: ['西安', '咸阳', '宝鸡'],
+    multi_select: false,
+    allow_free_text: true,
+}, extra);
+
+const batch = () => ({
+    prompt: '还有 2 件事想和你确认',
+    questions: [
+        {
+            id: 'days', prompt: '玩几天？', options: ['3 天', '5 天'],
+            multi_select: false, allow_free_text: true,
+        },
+        {
+            id: 'mode', prompt: '怎么出行？', options: ['自驾', '公共交通'],
+            multi_select: false, allow_free_text: true,
+        },
+    ],
+    allow_free_text: true,
+});
+
+function options(container) {
+    return all(container, node => node.classList.contains('agent-question-option'));
+}
+
+function progressText(container) {
+    return byClass(container, 'agent-question-progress').textContent;
+}
+
+function errorText(container) {
+    return byClass(container, 'agent-question-error').textContent;
+}
+
+test('单选：点击只选中不提交；同一项再点保持；点他项替换；确认后提交最后一项', async () => {
+    const ctx = mount(single());
+    const [xian, xianyang, baoji] = options(ctx.container);
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+
+    xian.dispatch('click');
+    assert.deepStrictEqual(ctx.calls, [], '选中选项本身不自动提交');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(confirm.disabled, false);
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+
+    xian.dispatch('click');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'true', '再点同一项保持选中');
+
+    baoji.dispatch('click');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(baoji.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'false');
+
+    await ctx.handle.submit();
+    assert.deepStrictEqual(ctx.calls, [['宝鸡']], '提交值与界面选中项一致');
+    assert.strictEqual(ctx.container.children.length, 0, '提交成功后卡片收起');
+});
+
+test('单选：未选择时确认不可提交，缺答提示不伪装成已发送', async () => {
+    const ctx = mount(single());
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+    assert.strictEqual(confirm.disabled, true);
+
+    confirm.dispatch('click');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepStrictEqual(ctx.calls, []);
+    assert.match(errorText(ctx.container), /还有 1 题未回答/);
+});
+
+test('多选：标注可多选；再次点击取消；提交值为取消后的集合', async () => {
+    const ctx = mount(single({ multi_select: true, prompt: '想去哪些项目？' }));
+    assert.ok(byClass(ctx.container, 'agent-question-multi-tag'), '多选卡应有"可多选"标注');
+    const [xian, xianyang, baoji] = options(ctx.container);
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+
+    xian.dispatch('click');
+    xianyang.dispatch('click');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    xian.dispatch('click');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '再次点击取消');
+    assert.strictEqual(confirm.disabled, false);
+
+    xianyang.dispatch('click');
+    assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(confirm.disabled, true, '全部取消后回到不可提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/1');
+
+    xian.dispatch('click');
+    baoji.dispatch('click');
+    await ctx.handle.submit();
+    assert.deepStrictEqual(ctx.calls, [['西安、宝鸡']]);
+});
+
+test('批量：进度独立于主按钮，必答未齐禁用，提交按题配对 answers[]', async () => {
+    const ctx = mount(batch());
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/2');
+    assert.strictEqual(confirm.disabled, true);
+
+    const buttons = options(ctx.container);
+    buttons[0].dispatch('click'); // 第一题 3 天
+    assert.strictEqual(progressText(ctx.container), '已填写 1/2');
+    assert.strictEqual(confirm.disabled, true, '第二题未答不能提交');
+    assert.strictEqual(confirm.textContent, '确认并继续');
+
+    buttons[2].dispatch('click'); // 第二题 自驾
+    assert.strictEqual(progressText(ctx.container), '已填写 2/2，可以提交');
+    assert.strictEqual(confirm.disabled, false);
+
+    await ctx.handle.submit();
+    // vm 沙箱创建的对象与测试文件不同源，按序列化后的结构比较。
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.calls)), [[null, {
+        answers: [
+            { id: 'days', answer: '3 天' },
+            { id: 'mode', answer: '自驾' },
+        ],
+    }]]);
+});
+
+test('自己填写：默认不出现输入框，激活后才显示；提交自定义文本', async () => {
+    const ctx = mount(single());
+    const toggle = byClass(ctx.container, 'agent-question-custom-toggle');
+    const wrap = byClass(ctx.container, 'agent-question-custom');
+    const input = byClass(ctx.container, 'agent-question-custom-input');
+    assert.strictEqual(wrap.hidden, true, '每题不再常驻空输入框');
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false');
+
+    toggle.dispatch('click');
+    assert.strictEqual(wrap.hidden, false);
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/1', '只打开输入框不算已填写');
+
+    input.value = '从渭南出发';
+    input.dispatch('input');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+
+    await ctx.handle.submit();
+    assert.deepStrictEqual(ctx.calls, [['从渭南出发']]);
+});
+
+test('预设与自定义互斥：先选预设再填写，或先填写再选预设，提交值随之同步', async () => {
+    const ctx = mount(single());
+    const [xian] = options(ctx.container);
+    const toggle = byClass(ctx.container, 'agent-question-custom-toggle');
+    const wrap = byClass(ctx.container, 'agent-question-custom');
+    const input = byClass(ctx.container, 'agent-question-custom-input');
+
+    xian.dispatch('click');
+    toggle.dispatch('click');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '切到自己填写会清掉预设选中');
+    input.value = '汉中';
+    input.dispatch('input');
+
+    xian.dispatch('click');
+    assert.strictEqual(wrap.hidden, true, '切回预设会收起并清空自定义输入');
+    assert.strictEqual(input.value, '');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+
+    await ctx.handle.submit();
+    assert.deepStrictEqual(ctx.calls, [['西安']], '提交值是当前界面显示的预设项');
+});
+
+test('清空自定义文本：计数回落、确认禁用，不会提交空答案', async () => {
+    const ctx = mount(single());
+    const toggle = byClass(ctx.container, 'agent-question-custom-toggle');
+    const input = byClass(ctx.container, 'agent-question-custom-input');
+    toggle.dispatch('click');
+    input.value = '汉中';
+    input.dispatch('input');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+
+    input.value = '   ';
+    input.dispatch('input');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/1');
+    assert.strictEqual(byClass(ctx.container, 'agent-question-confirm').disabled, true);
+
+    await ctx.handle.submit();
+    assert.deepStrictEqual(ctx.calls, []);
+});
+
+test('仅选项题：主输入框自由文本被拒绝，命中选项时按选项选中', () => {
+    const ctx = mount({
+        prompt: '怎么出行？',
+        questions: [{
+            id: 'mode', prompt: '怎么出行？',
+            options: ['自驾', '公共交通', '咸阳'],
+            multi_select: false, allow_free_text: false,
+        }],
+        allow_free_text: false,
+    });
+
+    assert.strictEqual(ctx.handle.answer('包车'), false);
+    assert.match(errorText(ctx.container), /请使用上面的选项回答/);
+    assert.strictEqual(progressText(ctx.container), '已填写 0/1');
+
+    assert.strictEqual(ctx.handle.answer('咸阳'), true);
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    const xianyang = options(ctx.container)[2];
+    assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'true');
+    assert.deepStrictEqual(ctx.calls, [], '批量卡由确认键统一提交');
+});
+
+test('单选题卡：主输入框发送即提交（两页 sendMessage 的既有语义）', async () => {
+    const ctx = mount(single());
+    const answered = ctx.handle.answer('渭南');
+    assert.ok(answered && typeof answered.then === 'function', '返回 Promise 供两页 await');
+    assert.strictEqual(await answered, true);
+    assert.deepStrictEqual(ctx.calls, [['渭南']]);
+    assert.strictEqual(ctx.container.children.length, 0);
+});
+
+test('主输入逐题回复：填入第一道未答题，全部填完后提示改用确认按钮', () => {
+    const ctx = mount(batch());
+    assert.strictEqual(ctx.handle.answer('3 天'), true);
+    assert.strictEqual(progressText(ctx.container), '已填写 1/2');
+    assert.strictEqual(ctx.handle.answer('自驾'), true);
+    assert.strictEqual(progressText(ctx.container), '已填写 2/2，可以提交');
+    assert.strictEqual(ctx.handle.answer('随便'), false);
+    assert.match(errorText(ctx.container), /点「确认并继续」/);
+});
+
+test('提交中：按钮显示进度、控件禁用；成功后触发 onAnswered 并收起', async () => {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const ctx = mount(single(), { onSubmit: () => pending });
+    options(ctx.container)[0].dispatch('click');
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+
+    const submitting = ctx.handle.submit();
+    assert.strictEqual(confirm.textContent, '正在提交…');
+    assert.strictEqual(confirm.disabled, true);
+    assert.ok(options(ctx.container)[0].disabled, '提交中选项被禁用');
+    assert.deepStrictEqual(ctx.events.filter(item => item[0] === 'busy').pop(), ['busy', true]);
+
+    release();
+    await submitting;
+    assert.deepStrictEqual(ctx.events.filter(item => item[0] === 'answered'), [['answered', '西安']]);
+    assert.strictEqual(ctx.container.children.length, 0);
+});
+
+test('过期交互：卡片移除并交给 onStale 重新同步，不当作可重试错误', async () => {
+    const stale = Object.assign(new Error('interaction 已消费'), { code: 'INTERACTION_NOT_FOUND' });
+    const ctx = mount(single(), { onSubmit: async () => { throw stale; } });
+    options(ctx.container)[0].dispatch('click');
+
+    assert.strictEqual(await ctx.handle.submit(), false);
+    assert.strictEqual(ctx.container.children.length, 0);
+    assert.deepStrictEqual(ctx.events.filter(item => item[0] === 'stale'), [['stale']]);
+    assert.strictEqual(byClass(ctx.container, 'agent-question-error'), null, '过期卡不留错误提示');
+});
+
+test('收藏项目选择：多选下「按我的收藏推荐」与具体项目互斥', async () => {
+    const ctx = mount(single({
+        field: 'selected_heritage_ids',
+        prompt: '想去看哪些项目？',
+        multi_select: true,
+        options: ['凤翔木版年画 · 传统美术 · 宝鸡', '耀州窑陶瓷 · 传统技艺 · 铜川', '按我的收藏推荐'],
+    }));
+    assert.ok(byClass(ctx.container, 'is-project-selection'), '沿用项目卡布局类');
+    const [wood, kiln, favorite] = options(ctx.container);
+
+    favorite.dispatch('click');
+    wood.dispatch('click');
+    assert.strictEqual(favorite.getAttribute('aria-pressed'), 'false', '选了具体项目就放弃默认推荐');
+    assert.strictEqual(wood.getAttribute('aria-pressed'), 'true');
+
+    favorite.dispatch('click');
+    await ctx.handle.submit();
+    assert.deepStrictEqual(ctx.calls, [['按我的收藏推荐']], '选默认推荐时不混入具体项目');
+});

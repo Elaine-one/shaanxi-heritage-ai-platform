@@ -119,7 +119,8 @@ def _page_has(page, needle: str) -> bool:
 
 
 def _answer_question_if_any(page, *, default="西安市"):
-    """若出现提问卡则作答（单选点第一个选项；批量卡逐题填）；返回是否作答。"""
+    """若出现提问卡则作答（单选选第一个选项并确认；批量卡逐题填后统一确认）；
+    返回是否作答。"""
     state = _state(page)
     if not state:
         return False
@@ -134,14 +135,17 @@ def _answer_question_if_any(page, *, default="西安市"):
             item = items.nth(index)
             if item.locator(".agent-question-option").count():
                 item.locator(".agent-question-option").first.click()
-            elif item.locator(".agent-batch-input").count():
-                item.locator(".agent-batch-input").fill(default)
+            elif item.locator(".agent-question-custom-toggle").count():
+                item.locator(".agent-question-custom-toggle").click()
+                item.locator(".agent-question-custom-input").fill(default)
         page.locator(".agent-question.is-batch .agent-question-confirm").click()
         _wait_idle(page)
         return True
     if state["question"]:
         if page.locator(".agent-question-option").count():
             page.locator(".agent-question-option").first.click()
+            # 2026-11-08 统一交互：点选不自动提交，需「确认并继续」。
+            page.locator(".agent-question-confirm").click()
         else:
             page.fill("#message-input", default)
             page.click("#send-button")

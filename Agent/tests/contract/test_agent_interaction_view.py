@@ -14,15 +14,43 @@ def test_question_submission_retry_dedup_disposal_and_safety():
     script = r'''
 const assert = require('node:assert/strict');
 class Element {
-  constructor(tag) { this.tagName=tag; this.children=[]; this.listeners={}; this.attrs={}; this.classList={add:()=>{}}; }
-  append(...children) { this.children.push(...children); }
+  constructor(tag) {
+    this.tagName=tag; this.children=[]; this.listeners={}; this.attrs={};
+    this.dataset={}; this.classes=new Set(); this.textContent='';
+    this.innerHTML=''; this.hidden=false; this.disabled=false; this.value='';
+    this.className='';
+    this.classList={
+      add:(...names)=>names.forEach(name=>this.classes.add(name)),
+      remove:(...names)=>names.forEach(name=>this.classes.delete(name)),
+      contains:name=>this.classes.has(name)
+        || String(this.className||'').split(/\s+/).indexOf(name)!==-1,
+      toggle:(name,force)=>{
+        const on=force===undefined? !this.classList.contains(name): Boolean(force);
+        if (on) this.classes.add(name); else this.classes.delete(name);
+        return on;
+      },
+    };
+  }
+  append(...children) {
+    children.forEach(child=>{
+      if (typeof child==='string') { this.textContent+=child; return; }
+      this.children.push(child);
+    });
+  }
   replaceChildren(...children) { this.children=children; }
   setAttribute(k,v) { this.attrs[k]=v; }
   addEventListener(k,v) { this.listeners[k]=v; }
   remove() { this.removed=true; }
+  focus() {}
 }
 global.window={}; global.document={createElement: tag => new Element(tag)};
 require(process.argv[1]);
+const walk=(node,predicate,out=[])=>{
+  if (predicate(node)) out.push(node);
+  node.children.forEach(child=>walk(child,predicate,out));
+  return out;
+};
+const byClass=(root,name)=>walk(root,node=>node.classList.contains(name));
 (async () => {
   const container=new Element('div'); let calls=0, answered=0, release;
   const payload={prompt:'<script>unsafe()</script>', options:['自驾','公共交通']};
@@ -33,6 +61,7 @@ require(process.argv[1]);
   const row=container.children[0];
   assert.equal(row.children[0].className,'agent-question-avatar');
   const card=row.children[1];
+  // 提问只以 textContent 呈现，不解析 HTML（<script> 原样显示）。
   assert.equal(card.children[0].textContent,payload.prompt);
   assert.equal(card.children.filter(n => n.tagName==='input').length,0);
   const first=widget.answer('西安');
@@ -63,7 +92,8 @@ require(process.argv[1]);
     allow_free_text:false,options:['皮影戏 · 戏剧 · 西安','剪纸 · 美术 · 延安','按我的收藏推荐']};
   let submitted;
   window.AgentInteraction.mount({container,payload:projectPayload,onSubmit:async text=>submitted=text});
-  const project=container.children[0].children[1], choices=project.children[1].children;
+  const choices=byClass(container,'agent-question-option');
+  // 项目选项是"名称 + 详情"两行结构；名称仍是 textContent，不拼接 HTML。
   assert.equal(choices[0].children[0].textContent,'皮影戏');
   choices[0].listeners.click(); choices[1].listeners.click();
   assert.equal(choices[0].attrs['aria-pressed'],'true');
@@ -71,7 +101,7 @@ require(process.argv[1]);
   choices[2].listeners.click();
   assert.equal(choices[0].attrs['aria-pressed'],'false');
   assert.equal(choices[1].attrs['aria-pressed'],'false');
-  project.children[2].listeners.click();
+  byClass(container,'agent-question-confirm')[0].listeners.click();
   await Promise.resolve();
   assert.equal(submitted,'按我的收藏推荐');
 })().catch(error=>{console.error(error);process.exitCode=1;});

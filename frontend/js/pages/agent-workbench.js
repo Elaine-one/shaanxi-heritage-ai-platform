@@ -353,6 +353,8 @@
             const isInteractionQuestion = !isUser
                 && message.provenance?.kind === 'interaction_question';
             if (isInteractionQuestion) wrapper.classList.add('is-question');
+            // 已回答的 Ask 收为轻量历史：去掉提问面板底色与边框。
+            if (isInteractionQuestion && answered) wrapper.classList.add('is-answered');
             const avatar = document.createElement('span');
             avatar.className = `message-avatar is-${isUser ? 'user' : 'assistant'}`;
             avatar.setAttribute('aria-hidden', 'true');
@@ -389,41 +391,70 @@
                 const options = Array.isArray(message.provenance?.options)
                     ? message.provenance.options.filter(value => typeof value === 'string' && value)
                     : [];
-                if (questions.length) {
+                if (!answered) {
+                    /* 未答 Ask：历史卡只展示问题（操作在下方现场卡），
+                       避免同一题出现两份选项、重复装饰。 */
                     const list = document.createElement('ul');
-                    questions.forEach(question => {
+                    list.className = 'interaction-history-prompts';
+                    const prompts = questions.length
+                        ? questions.map(question => question.prompt || '（未提供问题）')
+                        : [rawContent];
+                    prompts.forEach(promptText => {
                         const item = document.createElement('li');
-                        item.textContent = question.prompt || '（未提供问题）';
-                        const choices = Array.isArray(question.options)
-                            ? question.options.filter(value => typeof value === 'string' && value)
-                            : [];
-                        if (choices.length) {
-                            const optionList = document.createElement('ul');
-                            choices.forEach(choice => {
-                                const li = document.createElement('li');
-                                li.textContent = choice;
-                                optionList.append(li);
-                            });
-                            item.append(optionList);
-                        }
+                        item.textContent = promptText;
                         list.append(item);
                     });
                     bodyText.append(list);
-                } else if (options.length) {
-                    const optionList = document.createElement('ul');
-                    options.forEach(option => {
-                        const li = document.createElement('li');
-                        li.textContent = option;
-                        optionList.append(li);
-                    });
-                    bodyText.append(optionList);
                 } else {
-                    /* 旧会话在表单形态持久化之前生成，provenance 只有提问
-                       文本；空表体像加载失败，给出明确说明（本轮 2026-11-07）。 */
-                    const note = document.createElement('p');
-                    note.className = 'interaction-history-note';
-                    note.textContent = '旧记录未保存完整选项，仅保留提问原文；当时的选择见对话记录。';
-                    bodyText.append(note);
+                    /* 已答 Ask：展开先看"问题与实际回答"；原选项折叠在
+                       内层 details，按需查看（真机 2026-11-08 阅读调整）。 */
+                    if (answerSummary) {
+                        const answer = document.createElement('p');
+                        answer.className = 'interaction-history-answer-line';
+                        answer.textContent = '你的回答：' + answerSummary;
+                        bodyText.append(answer);
+                    }
+                    if (questions.length) {
+                        const list = document.createElement('ul');
+                        list.className = 'interaction-history-prompts';
+                        questions.forEach(question => {
+                            const item = document.createElement('li');
+                            item.textContent = question.prompt || '（未提供问题）';
+                            list.append(item);
+                        });
+                        bodyText.append(list);
+                    }
+                    const originals = [];
+                    if (questions.length) {
+                        questions.forEach(question => {
+                            const choices = Array.isArray(question.options)
+                                ? question.options.filter(value => typeof value === 'string' && value)
+                                : [];
+                            choices.forEach(choice => originals.push(choice));
+                        });
+                    } else {
+                        options.forEach(option => originals.push(option));
+                    }
+                    if (originals.length) {
+                        const more = document.createElement('details');
+                        more.className = 'interaction-history-originals';
+                        const moreSummary = document.createElement('summary');
+                        moreSummary.textContent = '查看原选项';
+                        const optionList = document.createElement('ul');
+                        originals.forEach(option => {
+                            const li = document.createElement('li');
+                            li.textContent = option;
+                            optionList.append(li);
+                        });
+                        more.append(moreSummary, optionList);
+                        bodyText.append(more);
+                    } else if (!questions.length) {
+                        /* 旧会话在表单形态持久化之前生成：明确说明，不留空表体。 */
+                        const note = document.createElement('p');
+                        note.className = 'interaction-history-note';
+                        note.textContent = '旧记录未保存完整选项，仅保留提问原文；当时的选择见对话记录。';
+                        bodyText.append(note);
+                    }
                 }
                 details.append(summary, bodyText);
                 content.append(details);
@@ -551,7 +582,10 @@
                 button.dataset.threadId = thread.thread_id;
                 const title = document.createElement('span');
                 title.className = 'thread-item-title';
-                title.textContent = '非遗对话';
+                // 首条用户消息的简短摘要（服务端从既有 Transcript 投影）；
+                // 旧会话/空会话回退到通用名称（不请求模型命名）。
+                title.textContent = (thread.title && String(thread.title).trim()) || '非遗对话';
+                title.title = title.textContent;
                 const time = document.createElement('time');
                 time.className = 'thread-item-time';
                 time.textContent = formatTime(thread.updated_at);

@@ -1121,9 +1121,15 @@ def test_browser_interaction_suspend_resume(e2e_env):
         record("㉔", "挂起中刷新：交互卡重建、现场不丢（C22 二期）",
                check_refresh_rebuilds_card)
 
-        # ── 三 点选答：resume 提交 → 恢复流 → 终态正文 ───────────────
+        # ── 三 点选答：选中后确认提交 → resume 恢复流 → 终态正文 ───────
         def check_click_answer_resumes():
+            # 2026-11-08 统一交互：点选只改变选中态，不自动提交；
+            # 「确认并继续」才发 resume。
             page.locator(".agent-question-option").first.click()
+            confirm = page.locator(".agent-question-confirm")
+            assert confirm.is_enabled(), "选中选项后确认键应可用"
+            assert len(resume_posts()) == 0, "点选本身不得提交"
+            confirm.click()
             page.wait_for_function(
                 """() => {
                     const msgs = document.querySelectorAll(
@@ -1134,9 +1140,9 @@ def test_browser_interaction_suspend_resume(e2e_env):
                 timeout=30000,
             )
             assert len(resume_posts()) == 1, (
-                f"点选答应恰好 1 次 resume 提交（实际 {len(resume_posts())}）"
+                f"点选后确认应恰好 1 次 resume 提交（实际 {len(resume_posts())}）"
             )
-            # 终态收尾：交互卡随 done 清除（点选后先呈已答态、终态后收起，
+            # 终态收尾：交互卡随 done 清除（提交后先呈已答态、终态后收起，
             # 已答历史由 Transcript 承载——此为前端设计语义）。
             assert page.locator(".agent-question").count() == 0, (
                 "终态后交互卡应收尾清除"
@@ -1145,9 +1151,9 @@ def test_browser_interaction_suspend_resume(e2e_env):
                 "#transcript .message.is-streaming").count() == 0, (
                 "终态后不应残留流式节点"
             )
-            return "点选即答 1 次 resume；恢复流终态正文回显选项；卡片随终态收起"
+            return "点选不自动提交，确认后 1 次 resume；恢复流终态正文回显选项"
 
-        record("㉕", "用户点选答：resume 恢复流到终态（C22 二期）",
+        record("㉕", "用户点选答：确认提交后 resume 恢复流到终态（C22 二期）",
                check_click_answer_resumes)
 
         # ── 四 console/page 错误为零 ─────────────────────────────────
@@ -1569,6 +1575,9 @@ def test_workbench_waiting_during_loss_restores_original_interaction(e2e_env):
         page.fill("#message-input", "回答前先留一句草稿")
         start = len(api_calls)
         page.locator(".agent-question-option").nth(0).click()
+        # 2026-11-08 统一交互：点选不自动提交，需点「确认并继续」。
+        assert not _resume_posts(api_calls, start), "点选本身不得提交"
+        page.locator(".agent-question-confirm").click()
         # 答案只投递一次：resume 只允许一条，且不能新建普通 Run。
         # 注意用 page.wait_for_timeout 轮询：同步 Playwright 只在调用其 API
         # 时派发响应事件，纯 time.sleep 期间收集不到新请求。
@@ -1751,31 +1760,34 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             ]
             assert "从哪出发" in legends[0] and "玩几天" in legends[1]
             assert "偏好" in legends[2]
-            # 每题的选项与输入框按题目定义渲染
+            # 每题的选项与输入入口按题目定义渲染（2026-11-08：自由输入
+            # 改为每题显式的「自己填写」入口，输入框默认隐藏）。
             assert items.nth(0).locator(".agent-question-option").count() == 2
-            assert items.nth(1).locator(".agent-batch-input").count() == 1
-            # 第 3 题 allow_free_text=False：只有选项、无输入框
-            assert items.nth(2).locator(".agent-batch-input").count() == 0
-            return "3 题按定义渲染；仅限选项题无输入框"
+            assert items.nth(1).locator(".agent-question-custom-toggle").count() == 1
+            assert items.nth(1).locator(".agent-question-custom-input").count() == 1
+            assert items.nth(1).locator(".agent-question-custom").is_hidden()
+            # 第 3 题 allow_free_text=False：只有选项、无「自己填写」入口
+            assert items.nth(2).locator(".agent-question-custom-toggle").count() == 0
+            return "3 题按定义渲染；仅限选项题无自由输入入口"
 
-        record("T3-①", "批量卡渲染 N 题（选项/自由输入/仅选项）",
+        record("T3-①", "批量卡渲染 N 题（选项/自由输入入口/仅选项）",
                check_batch_renders)
 
-        # ── 二 逐题校验：缺答不提交 ────────────────────────────────
+        # ── 二 逐题校验：缺答不能提交 ──────────────────────────────
         def check_missing_answer_blocked():
             items = page.locator(".agent-batch-item")
-            # 只答第 1 题 → 点提交 → 应提示还有 2 题未答，且不发 resume
+            # 只答第 1 题 → 确认键必须禁用，且不发 resume
             items.nth(0).locator(".agent-question-option").first.click()
-            page.locator(".agent-question.is-batch .agent-question-confirm").click()
-            page.wait_for_function(
-                "() => { const e = document.querySelector("
-                "'.agent-question.is-batch .agent-question-error');"
-                "return e && e.textContent.includes('未回答'); }",
-                timeout=10000)
+            confirm = page.locator(
+                ".agent-question.is-batch .agent-question-confirm")
+            assert not confirm.is_enabled(), "缺答时「确认并继续」必须禁用"
             assert len(resume_posts()) == 0, "缺答时不得提交"
-            return "缺答被拦并指明剩余题数；零 resume"
+            progress = page.locator(
+                ".agent-question.is-batch .agent-question-progress").text_content()
+            assert "1/3" in (progress or ""), progress
+            return "缺答时确认键禁用、进度 1/3；零 resume"
 
-        record("T3-②", "逐题校验：缺答不提交（禁止默认作答）",
+        record("T3-②", "逐题校验：缺答不可提交（禁止默认作答）",
                check_missing_answer_blocked)
 
         # ── 三 中途刷新：仍是多题卡（P1-1 回归） ────────────────────
@@ -1797,21 +1809,21 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         # ── 四 主输入框逐条回复（P1-2 回归） ────────────────────────
         def check_main_input_fills_first_unanswered():
             # 刷新后已答题目丢失（未提交）——用主输入框依次填两题，
-            # 若 mountBatch 缺 answer() 会在此抛 TypeError 且卡片无变化。
+            # 若组件缺 answer() 会在此抛 TypeError 且卡片无变化。
             page.fill("#message-input", "4天")
             page.click("#send-button")
             page.wait_for_function(
                 """() => {
                     const inputs = document.querySelectorAll(
-                        '.agent-batch-item .agent-batch-input');
+                        '.agent-batch-item .agent-question-custom-input');
                     return Array.from(inputs).some(
                         i => i.value && i.value.includes('4天'));
                 }""",
                 timeout=15000)
-            # 第二题已由主输入框填充；确认卡片仍在（未误提交）
+            # 批量卡由主输入框逐题填充；卡片仍在（未误提交）
             assert page.locator(".agent-question.is-batch").count() == 1
             assert len(resume_posts()) == 0, "逐条回复不应直接提交"
-            return "主输入框文本填入第一个未答题目；未误提交"
+            return "主输入框文本填入第一个未答题目（自己填写入口展开）；未误提交"
 
         record("T3-④", "主输入框逐条回复（P1-2 回归）",
                check_main_input_fills_first_unanswered)
@@ -1819,11 +1831,12 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         # ── 五 统一提交 → answers[] → 终态 ─────────────────────────
         def check_batch_submit():
             items = page.locator(".agent-batch-item")
-            # 补齐三题：第 1 题选项、第 2 题直接填该题输入框、第 3 题选项。
+            # 补齐三题：第 1 题选项、第 2 题「自己填写」、第 3 题选项。
             # （主输入框在第 ④ 步填的是**第一个未答题**即第 1 题，故这里
             # 显式覆盖第 1 题并单独填第 2 题，不依赖上一步的落点。）
             items.nth(0).locator(".agent-question-option").first.click()
-            items.nth(1).locator(".agent-batch-input").fill("4天")
+            items.nth(1).locator(".agent-question-custom-toggle").click()
+            items.nth(1).locator(".agent-question-custom-input").fill("4天")
             items.nth(2).locator(".agent-question-option").first.click()
             page.locator(".agent-question.is-batch .agent-question-confirm").click()
             page.wait_for_function(
@@ -1846,10 +1859,9 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert len(payload["answers"]) == 3, payload
             ids = [item["id"] for item in payload["answers"]]
             assert ids == ["departure", "days", "style"], ids
-            # 顺序回归（真机 2026-10-31）：现场只插一条合并答案气泡，而权威
-            # Transcript 是逐题一行 → key 不匹配 → 被当"多余节点"追加到末尾，
-            # 用户看到答案跑到助手回复下面。这里断言逐题气泡按序出现在最终
-            # 回复之前，且没有合并气泡。
+            # 顺序与合并（真机 2026-10-31/11-01）：权威 Transcript 是逐题
+            # 一行，展示层按 transcript-merge 合并成一条「、」连接的气泡
+            # （避免刷新后答案散开）；合并气泡必须出现在最终回复之前。
             nodes = page.evaluate(
                 """() => Array.from(
                     document.querySelectorAll('#transcript .message')).map(
@@ -1860,23 +1872,23 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
                             || {}).textContent || '',
                     }))""")
             user_texts = [item["text"] for item in nodes if item["role"] == "user"]
-            for answer in ("西安市", "4天", "紧凑"):
-                assert any(answer == text.strip() for text in user_texts), (
-                    f"答案 {answer} 未作为独立气泡出现：{user_texts}")
-            assert not any("、" in text and "4天" in text for text in user_texts), (
-                f"出现合并答案气泡（顺序缺陷回归）：{user_texts}")
+            merged = "西安市、4天、紧凑"
+            assert any(text.strip() == merged for text in user_texts), (
+                f"合并答案气泡缺失：{user_texts}")
+            assert not any(text.strip() in {"西安市", "4天", "紧凑"}
+                           for text in user_texts), (
+                f"刷新后答案散成多条（transcript-merge 回归）：{user_texts}")
             last_assistant = max(
                 index for index, item in enumerate(nodes)
                 if item["role"] == "assistant")
             answer_indexes = [
                 index for index, item in enumerate(nodes)
-                if item["role"] == "user" and item["text"].strip() in {
-                    "西安市", "4天", "紧凑"}
+                if item["role"] == "user" and item["text"].strip() == merged
             ]
             assert answer_indexes and max(answer_indexes) < last_assistant, (
-                "逐题答案必须出现在最终回复之前（对话顺序）："
+                "合并答案必须出现在最终回复之前（对话顺序）："
                 f"{[(i, n['role'], n['text'][:12]) for i, n in enumerate(nodes)]}")
-            return "统一提交 1 次 answers[]；逐题气泡按序；终态正文正确"
+            return "统一提交 1 次 answers[]；答案合并气泡位于最终回复之前；终态正文正确"
 
         record("T3-⑤", "统一提交：answers[] 互斥载荷 + 终态",
                check_batch_submit)
