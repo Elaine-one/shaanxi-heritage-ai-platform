@@ -610,14 +610,17 @@ class AgentStepsMiddleware(AgentMiddleware):
         ))
         # 恢复现场引导（真机 2026-11-07）：Ask 恢复后的第一个模型步若直接
         # 发起检索，既看不到当前工作稿（修改无从下手、碎查询逐个烧预算），
-        # 也拿不到规划段预算（read_working_draft 才置 planning_active）。
-        # 注入一条持久历史注记，把第一步引到"读稿 → 改稿"，已查资料复用
-        # 研究记录而不是重查。
+        # 也拿不到规划段预算（read_working_draft/start_planning 才置
+        # planning_active）。注入一条持久历史注记：有稿先读稿再改；没稿
+        # （恢复的是需求澄清）直接 start_planning 按已确认条件排稿——两条
+        # 路都不允许"先做长时间研究"，已查资料用 read_thread_research 复用。
         history.append(system_note_entry(
-            "已从中断恢复。若用户要求修改行程：先用 read_working_draft 确认"
-            "当前版本与要改的活动，再按返回的 expected_revision_id 逐项提交"
-            "修改；本会话已查过的资料用 read_thread_research 复用，不要"
-            "重新查询同一内容。"))
+            "已从中断恢复。用户已回答澄清问题，接下来直接完成任务，不要再"
+            "重复研究：若会话已有工作稿，先用 read_working_draft 确认当前"
+            "版本与要改的活动，再按返回的 expected_revision_id 逐项提交修改；"
+            "若还没有工作稿，立即用 start_planning 建立规划并按已确认条件"
+            "排稿。已查过的资料用 read_thread_research 复用，不要重新查询"
+            "同一内容。"))
         return {
             "user_input": answer_text,
             "interaction_history": qa_history,
