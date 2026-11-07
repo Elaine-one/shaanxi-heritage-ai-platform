@@ -484,10 +484,12 @@ body.is-resizing * {
     content: "\f078"; font-family: "Font Awesome 6 Free"; font-weight: 900;
     font-size: 10px; color: #b08d4f; margin-left: auto;
 }
+.interaction-history-answer { font-size: 12px; color: #a08c5f; }
 .interaction-history[open] > summary::after { content: "\f077"; }
 .interaction-history-body { padding: 6px 0 0 2px; color: #6b5d3f; font-size: 13px; line-height: 1.65; }
 .interaction-history-body ul { margin: 4px 0 0; padding-left: 18px; }
 .interaction-history-body li { margin: 2px 0; }
+.interaction-history-note { margin: 4px 0 0; font-size: 12px; color: #a08c5f; }
 .sources-box:empty { display: none; }
 /* ── 过程折叠行（B07-D22/P3，对齐 deepseek-harness）──
    26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠；
@@ -524,7 +526,9 @@ body.is-resizing * {
 }
 .thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
 /* 工具活动行（P3）：与思考行同高度的进行中提示，有在途工具调用时显示。 */
-.activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
+.activity-row { display: flex; align-items: center; gap: 8px; min-height: 22px; color: #9a8d73; font-size: 13px; }
+/* 与 .streaming-hint 同高（22px）：工具调用↔结果交替切换两个信号时高度
+   不跳动（真机 2026-11-07：66px↔70px 反复变化即抖动来源）。 */
 
 /* ── B07-D22/P4：参考来源 chips（修订 P3 折叠行：底部一行小胶囊）── */
 .sources-box { display: flex; flex-wrap: wrap; gap: 8px; }

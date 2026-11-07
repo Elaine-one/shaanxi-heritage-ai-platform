@@ -343,7 +343,7 @@
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
         }
 
-        function messageElement(message, { answered = false } = {}) {
+        function messageElement(message, { answered = false, answerSummary = '' } = {}) {
             const role = String(message.role || 'assistant').toLowerCase();
             const isUser = role === 'user';
             const wrapper = document.createElement('article');
@@ -372,6 +372,15 @@
                 details.open = !answered;
                 const summary = document.createElement('summary');
                 summary.textContent = answered ? `已回答 · ${rawContent}` : `请回答 · ${rawContent}`;
+                if (answered && answerSummary) {
+                    /* 答案摘要直接可见（本轮 2026-11-07）：折叠态不必展开
+                       就能对上当时选了什么；多题答案合并文本压成一行。 */
+                    const short = answerSummary.replace(/\s+/g, ' ').trim();
+                    const answerLine = document.createElement('span');
+                    answerLine.className = 'interaction-history-answer';
+                    answerLine.textContent = `回答：${short.length > 60 ? `${short.slice(0, 60)}…` : short}`;
+                    summary.append(answerLine);
+                }
                 const bodyText = document.createElement('div');
                 bodyText.className = 'interaction-history-body';
                 const questions = Array.isArray(message.provenance?.questions)
@@ -408,6 +417,13 @@
                         optionList.append(li);
                     });
                     bodyText.append(optionList);
+                } else {
+                    /* 旧会话在表单形态持久化之前生成，provenance 只有提问
+                       文本；空表体像加载失败，给出明确说明（本轮 2026-11-07）。 */
+                    const note = document.createElement('p');
+                    note.className = 'interaction-history-note';
+                    note.textContent = '旧记录未保存完整选项，仅保留提问原文；当时的选择见对话记录。';
+                    bodyText.append(note);
                 }
                 details.append(summary, bodyText);
                 content.append(details);
@@ -453,12 +469,18 @@
                 state.transcriptThreadId = state.activeThreadId;
             }
             rememberTranscriptOutputEnds(messages);
-            // 已答 interaction id：刷新后把历史 Ask 折叠；未答仍保持展开。
-            const answeredInteractionIds = new Set((messages || []).flatMap(message => {
+            // 已答 interaction id → 答案摘要：刷新后把历史 Ask 折叠为
+            // “已回答 · 问题 + 回答摘要”，未答仍保持展开。
+            const answeredSummaries = new Map();
+            (messages || []).forEach(message => {
                 const provenance = message?.provenance || {};
-                return provenance.kind === 'interaction_answer'
-                    && provenance.interaction_id ? [String(provenance.interaction_id)] : [];
-            }));
+                if (provenance.kind !== 'interaction_answer' || !provenance.interaction_id) return;
+                const id = String(provenance.interaction_id);
+                const text = String(message.content || '').trim();
+                if (!text) return;
+                answeredSummaries.set(id,
+                    answeredSummaries.has(id) ? `${answeredSummaries.get(id)}；${text}` : text);
+            });
             const queues = new Map();
             existing.forEach((node) => {
                 const key = `${node.dataset.transcriptRole || ''}\u0000${node.dataset.transcriptContent || ''}`;
@@ -479,7 +501,8 @@
                 const node = queues.get(key)?.shift() || messageElement(message, {
                     answered: message.role === 'assistant'
                         && message.provenance?.kind === 'interaction_question'
-                        && answeredInteractionIds.has(String(message.provenance.interaction_id || '')),
+                        && answeredSummaries.has(String(message.provenance.interaction_id || '')),
+                    answerSummary: answeredSummaries.get(String(message.provenance?.interaction_id || '')) || '',
                 });
                 node.dataset.transcriptRole = role;
                 node.dataset.transcriptContent = content;
@@ -1354,7 +1377,8 @@
                                     multi_select: payload.multi_select,
                                     allow_free_text: payload.allow_free_text,
                                 },
-                            }, { answered: true });
+                            }, { answered: true,
+                                 answerSummary: typeof answer === 'string' ? answer : JSON.stringify(answer) });
                             question.dataset.transcriptRole = 'assistant';
                             question.dataset.transcriptContent = questionText;
                             question.dataset.interactionId = String(payload.interaction_id);
