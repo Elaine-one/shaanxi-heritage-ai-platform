@@ -263,33 +263,46 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         """
         if reader is None:
             return None
-        start = 0
+        from Agent.runtime.run_context import iter_history_entries
         try:
-            for _ in range(8):
-                page = reader.read(run_id=run_id, thread_id=thread_id,
-                                   actor_user_id=actor_user_id,
-                                   start_index=start, text_offset=0, limit=10)
-                for row in page.get("entries") or []:
-                    try:
-                        body = json.loads(row.get("text") or "{}")
-                    except (TypeError, ValueError):
+            for _index, body in iter_history_entries(
+                    reader, run_id=run_id, thread_id=thread_id,
+                    actor_user_id=actor_user_id):
+                if not isinstance(body, dict):
+                    continue
+                for call, result in zip(body.get("calls") or [],
+                                        body.get("results") or []):
+                    if call.get("name") != "read_working_draft":
                         continue
-                    for call, result in zip(body.get("calls") or [],
-                                            body.get("results") or []):
-                        if call.get("name") != "read_working_draft":
-                            continue
-                        if not result.get("ok"):
-                            continue
-                        content = result.get("content") or {}
-                        revision = content.get("working_revision_id") if isinstance(content, dict) else None
-                        if isinstance(revision, str) and revision:
-                            return revision
-                if page.get("next_start_index") is None:
-                    break
-                start = int(page["next_start_index"])
+                    if not result.get("ok"):
+                        continue
+                    content = result.get("content") or {}
+                    revision = content.get("working_revision_id") if isinstance(content, dict) else None
+                    if isinstance(revision, str) and revision:
+                        return revision
         except Exception:  # noqa: BLE001 — 归档读取失败不阻断编辑
             return None
         return None
+
+    @staticmethod
+    def _title_affinity(old_title, new_title):
+        """标题是否有足够共同证据（同 kind 同顺序单独不足以证明同一活动）。
+
+        真机 2026-11-08 复核：整日重建后活动 id 全部变化，若仅按"同 kind
+        第 N 个"配对，两个不同活动可能被当成同一活动并给出错误的时长
+        变化结论。这里要求标题相同/包含，或存在 ≥3 字公共子串。
+        """
+        a = str(old_title or "")
+        b = str(new_title or "")
+        if not a or not b:
+            return False
+        if a == b or a in b or b in a:
+            return True
+        for size in range(min(8, len(a), len(b)), 2, -1):
+            for index in range(len(a) - size + 1):
+                if a[index:index + size] in b:
+                    return True
+        return False
 
     def _plan_diff(baseline_payload, final_plan):
         """用户请求开始时的稿 vs 最终稿的差异（day 级 + 活动级）。
@@ -309,11 +322,17 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         new_days = {day.day_index: [item.model_dump(mode="json") for item in day.items]
                     for day in final_plan.days}
 
+        def _content(items):
+            # 活动 id 会随整日重建而变化；ID 不同但内容相同不算用户可见变化。
+            return [{key: value for key, value in item.items() if key != "activity_id"}
+                    for item in items]
+
         def same_day(left, right):
-            return (json.dumps(left, sort_keys=True, ensure_ascii=False)
-                    == json.dumps(right, sort_keys=True, ensure_ascii=False))
+            return (json.dumps(_content(left), sort_keys=True, ensure_ascii=False)
+                    == json.dumps(_content(right), sort_keys=True, ensure_ascii=False))
 
         unchanged_days, changed_days, activities = [], [], []
+        unreliable = 0
         for day_index in sorted(new_days):
             old_items, new_items = old_days.get(day_index, []), new_days[day_index]
             if same_day(old_items, new_items):
@@ -341,7 +360,15 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
             replacements = {}
             for item in remaining_new:
                 bucket = buckets.get(item.get("kind"))
-                replacements[id(item)] = bucket.pop(0) if bucket else None
+                if not bucket:
+                    replacements[id(item)] = None
+                    continue
+                if _title_affinity(bucket[0].get("title"), item.get("title")):
+                    replacements[id(item)] = bucket.pop(0)
+                else:
+                    # 同 kind 但标题无共同证据：不配对，按新增/删除如实列出
+                    replacements[id(item)] = None
+                    unreliable += 1
             leftover = [item for bucket in buckets.values() for item in bucket]
             for old_item, new_item in pairs:
                 if old_item is None:
@@ -362,8 +389,13 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                 activities.append({"day_index": day_index,
                                    "title": old_item.get("title"),
                                    "change": "removed"})
-        return {"changed_days": changed_days, "unchanged_days": unchanged_days,
-                "changed_activities": activities}
+        result = {"changed_days": changed_days, "unchanged_days": unchanged_days,
+                  "changed_activities": activities}
+        if unreliable:
+            result["pairing_note"] = (
+                f"{unreliable} 个同类别活动无法可靠配对（标题无共同证据），"
+                "已按新增/删除列出；不要据此断言这些活动的时长或时间变化。")
+        return result
 
     async def edit(operation, expected_draft_version, expected_revision_id=None,
                    days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,

@@ -47,31 +47,24 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
         持久化；读不到就按 0 处理（不阻断）。
         """
         best = 0
-        start = 0
+        from Agent.runtime.run_context import iter_history_entries
         try:
-            for _ in range(8):  # 归档上限 80 条，超出按已读保守处理
-                page = reader.read(run_id=run_id, thread_id=thread_id,
-                                   actor_user_id=actor_user_id,
-                                   start_index=start, text_offset=0, limit=10)
-                for row in page.get("entries") or []:
+            for _index, body in iter_history_entries(
+                    reader, run_id=run_id, thread_id=thread_id,
+                    actor_user_id=actor_user_id):
+                if not isinstance(body, dict):
+                    continue
+                for call in body.get("calls") or []:
+                    if call.get("name") != "read_thread_research":
+                        continue
+                    arguments = call.get("arguments") or {}
+                    ids = arguments.get("record_ids")
+                    if not isinstance(ids, list) or ids != [record_id]:
+                        continue
                     try:
-                        body = json.loads(row.get("text") or "{}")
+                        best = max(best, int(arguments.get("text_offset") or 0))
                     except (TypeError, ValueError):
                         continue
-                    for call in body.get("calls") or []:
-                        if call.get("name") != "read_thread_research":
-                            continue
-                        arguments = call.get("arguments") or {}
-                        ids = arguments.get("record_ids")
-                        if not isinstance(ids, list) or ids != [record_id]:
-                            continue
-                        try:
-                            best = max(best, int(arguments.get("text_offset") or 0))
-                        except (TypeError, ValueError):
-                            continue
-                if page.get("next_start_index") is None:
-                    break
-                start = int(page["next_start_index"])
         except Exception:  # noqa: BLE001 — 归档读取失败不阻断正文读取
             return 0
         return best

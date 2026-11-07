@@ -83,7 +83,6 @@ class ExecutionHistoryReader:
         self._entries = tuple(unfreeze_json(entries)) if archive is None else ()
         self._scope = (run_id, thread_id, actor_user_id)
         self._archive = archive
-
     def read(self, *, run_id, thread_id, actor_user_id, start_index=0, text_offset=0, limit=3):
         if not actor_user_id or (run_id, thread_id, actor_user_id) != self._scope:
             raise HarnessRuntimeError.from_error(code=ErrorCode.THREAD_FORBIDDEN, message="无权读取该执行归档")
@@ -344,3 +343,54 @@ class RunContextManager:
         request.context_checkpoint["blocked_run_digest"] = digest
         emit(stage="rejected", through_entry=through, reason=reason)
         return projected
+
+
+def iter_history_entries(reader, *, run_id, thread_id, actor_user_id,
+                         max_entries: int = 80,
+                         max_chars_per_entry: int = 12000):
+    """逐条读取执行归档并解析 JSON（跨段拼接；有界，防无限扫描）。
+
+    ``ExecutionHistoryReader.read`` 每条最多返回 2,000 字符；超过时必须按
+    ``next_text_offset`` 续读同一段再解析——否则 JSON 被截断，调用参数与
+    结果都解析不出来（真机 2026-11-08：基线/已读进度的消费方都只读一次，
+    长条目解析失败）。上限只防失控，不改变内容。
+    """
+    import json
+
+    start, seen = 0, 0
+    while seen < max_entries:
+        page = reader.read(run_id=run_id, thread_id=thread_id,
+                           actor_user_id=actor_user_id,
+                           start_index=start, text_offset=0, limit=1)
+        rows = page.get("entries") or []
+        if not rows:
+            return
+        row = rows[0]
+        entry_index = int(row.get("entry_index") if row.get("entry_index") is not None else start)
+        chunks = [str(row.get("text") or "")]
+        chars = len(chunks[0])
+        # 续读判定：只有 next_start_index 仍指向**本条**时 next_text_offset
+        # 才是正文续读位置；指向下一条时该偏移是 0（完整条目也返回 0），
+        # 误把它当续读会反复读同一段并拼出无效 JSON。
+        next_index = page.get("next_start_index")
+        next_offset = page.get("next_text_offset")
+        while (next_index is not None and int(next_index) == entry_index
+               and next_offset is not None and chars < max_chars_per_entry):
+            page = reader.read(run_id=run_id, thread_id=thread_id,
+                               actor_user_id=actor_user_id,
+                               start_index=entry_index,
+                               text_offset=int(next_offset), limit=1)
+            next_rows = page.get("entries") or []
+            piece = str(next_rows[0].get("text") or "") if next_rows else ""
+            if not piece:
+                break
+            chunks.append(piece)
+            chars += len(piece)
+            next_index = page.get("next_start_index")
+            next_offset = page.get("next_text_offset")
+        try:
+            yield entry_index, json.loads("".join(chunks))
+        except (TypeError, ValueError):
+            yield entry_index, None
+        seen += 1
+        start = entry_index + 1

@@ -480,6 +480,8 @@ async def test_successful_edit_returns_change_summary_for_final_reply(compositio
     # 不可被历史失败覆盖的表述。
     assert "已保存" in summary["saved_statement"]
     assert "此前失败的尝试不改变" in summary["saved_statement"]
+    # 归档缺失（无 execution_context）时不得宣称已获得整轮差异
+    assert "since_run_start" not in summary
 
 
 @pytest.mark.asyncio
@@ -1112,3 +1114,93 @@ async def test_change_summary_reports_whole_run_against_baseline(composition):
               and row["changed_fields"].get("duration_minutes")]
     assert walked, summary
     assert walked[0]["changed_fields"]["duration_minutes"] == {"old": 240, "new": 90}
+
+
+def test_iter_history_entries_reads_truncated_entry_across_segments():
+    """归档条目 >2,000 字符时按 next_text_offset 续读后解析（真机 2026-11-08）。
+
+    真实 ExecutionHistoryReader 单条最多返回 2,000 字符；消费方只读一次会
+    拿到截断 JSON（解析失败、基线/已读进度丢失）。这里用真实 reader 与
+    超长条目验证跨段拼接，同时确认读取有界。
+    """
+    from Agent.runtime.run_context import ExecutionHistoryReader, iter_history_entries
+
+    big = {"calls": [{"name": "read_working_draft", "arguments": {}}],
+           "results": [{"ok": True, "content": {
+               "working_revision_id": "rev-abc",
+               "pad": "x" * 8000}}]}
+    assert len(json.dumps(big, ensure_ascii=False)) > 8000
+    reader = ExecutionHistoryReader([big], run_id="r1", thread_id="t1",
+                                     actor_user_id="u1")
+    bodies = [body for _index, body in iter_history_entries(
+        reader, run_id="r1", thread_id="t1", actor_user_id="u1")]
+    assert len(bodies) == 1
+    assert bodies[0]["results"][0]["content"]["working_revision_id"] == "rev-abc"
+    assert len(bodies[0]["results"][0]["content"]["pad"]) == 8000
+    # 有界读取：条目数上限生效（3 条只取 2 条）
+    reader3 = ExecutionHistoryReader([big, big, big], run_id="r1", thread_id="t1",
+                                     actor_user_id="u1")
+    limited = list(iter_history_entries(
+        reader3, run_id="r1", thread_id="t1", actor_user_id="u1", max_entries=2))
+    assert len(limited) == 2
+
+
+@pytest.mark.asyncio
+async def test_unreliable_kind_pairing_reports_added_removed_not_duration(composition):
+    """同 kind 同顺序不足以证明同一活动（真机 2026-11-08）。
+
+    baseline day2 的 poi「甲馆参观」与最终稿的 poi「乙园体验」标题无共同
+    证据：不得配对成"时长变化"，应如实列为删除+新增并给出 pairing_note。
+    """
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "甲馆参观", "start_time": "09:00",
+             "duration_minutes": 120},
+        ]},
+        {"day_index": 2, "items": [
+            {"kind": "poi", "title": "乙园体验", "start_time": "14:00",
+             "duration_minutes": 90},
+        ]},
+    ])
+    assert first.ok, first.error_message
+    baseline = saved(composition, first).revision_id
+
+    class _Reader:
+        def read(self, **kwargs):
+            body = {"calls": [{"name": "read_working_draft", "arguments": {}}],
+                    "results": [{"ok": True, "content": {
+                        "working_revision_id": baseline}}]}
+            return {"entries": [{"text": json.dumps(body, ensure_ascii=False)}],
+                    "total_entries": 1, "next_start_index": None}
+
+    tool = build_edit_working_draft_tool(lambda: composition)
+
+    async def edit(**arguments):
+        return await tool.func(
+            expected_draft_version=composition.persistence.planning_store.draft.version,
+            actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+            is_cancelled=lambda: False,
+            execution_context={"_execution_history_reader": _Reader()},
+            **arguments)
+
+    # 把 day2 的「乙园体验」替换成另一个活动（标题无共同证据）
+    updated_days = [
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "甲馆参观", "start_time": "09:00",
+             "duration_minutes": 120},
+        ]},
+        {"day_index": 2, "items": [
+            {"kind": "poi", "title": "丙山登顶", "start_time": "08:00",
+             "duration_minutes": 240},
+        ]},
+    ]
+    result = await edit(operation="replace_days", expected_revision_id=baseline,
+                        days=updated_days)
+    summary = result["change_summary"]["since_run_start"]
+    assert summary["changed_days"] == [2]
+    changes = {(row["change"], row["title"]) for row in summary["changed_activities"]}
+    assert ("added", "丙山登顶") in changes
+    assert ("removed", "乙园体验") in changes
+    assert not any("duration_minutes" in (row.get("changed_fields") or {})
+                   for row in summary["changed_activities"])
+    assert "pairing_note" in summary
