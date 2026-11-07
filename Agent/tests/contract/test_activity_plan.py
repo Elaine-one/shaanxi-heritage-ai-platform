@@ -114,56 +114,40 @@ def test_poi_place_changes_become_implicit_moves_not_conflicts():
         ])], departure=place("甲城"))
 
 
-def test_district_and_prefecture_city_are_the_same_position():
-    """行政区上下级是同一落点；其余前缀巧合不放宽（真机 2026-11-07 复核）。
-
-    放宽只认「行政区包含」：短名是长名前缀**且**剩余部分是行政区名
-    （以区/县/市/旗等后缀结尾）。地点名前缀巧合（西安站/西安站北广场）、
-    ID 前缀巧合（poi-1/poi-10）、同城不同地点（西安市/西安市钟楼）都是
-    不同语义，硬冲突保留。
-    """
-    # 行政区上下级：区县 vs 所属地级市，方向无关
-    plan = parse([dict(day_index=1, items=[
-        transport("西安市", "宝鸡市凤翔区"),
-        activity("lodging", place=place("宝鸡市凤翔区")),
-    ]), dict(day_index=2, items=[
-        transport("宝鸡市", "渭南市华阴市"),
-    ])], departure=place("西安市"))
-    from Agent.domain.itinerary.activity_plan import analyze_position_chain
-    conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
-    assert count == 0 and conflicts == []
-    plan = parse([dict(day_index=1, items=[
-        transport("宝鸡市", "渭南市华阴市"),
-    ])], departure=place("宝鸡市凤翔区"))
-    conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
-    assert count == 0 and conflicts == []
-    # 省级 → 市级同样是行政区包含
-    plan = parse([dict(day_index=1, items=[
-        transport("陕西省西安市", "渭南市"),
-    ])], departure=place("陕西省"))
-    conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
-    assert count == 0 and conflicts == []
-
-
 @pytest.mark.parametrize("departure,origin", [
-    # 站点与其广场/出入口：地点名前缀巧合，不是行政区
+    # 行政区层级不同的写法（区县名 vs 地级市名）：字符串无法证明是同一
+    # 落点（行政区包含/同一地点/同城不同地点是不同语义），不得推断同点；
+    # 模型按 expected_place 逐字一致地改写即可通过
+    ("宝鸡市凤翔区", "宝鸡市"),
+    ("宝鸡市", "宝鸡市凤翔区"),
+    # 站点与其分支/区域：地点名前缀巧合
+    ("西安站", "西安站东区"),
     ("西安站", "西安站北广场"),
-    # ID 前缀巧合：剩余部分 "0" 不是行政区名
+    # ID 前缀巧合
     ("poi-1", "poi-10"),
-    # 同城不同地点：剩余部分 "钟楼" 不是行政区名
+    # 同城不同地点（含"景区"等 POI 通名）：以"区"结尾不构成行政区依据
+    ("西安市", "西安市钟楼景区"),
     ("西安市", "西安市钟楼"),
-    # 同级不同区县：互不为前缀，本就不适用
+    # 同级不同区县
     ("宝鸡市凤翔区", "宝鸡市陈仓区"),
+    # 真不同城市
+    ("渭南市华阴市", "宝鸡市"),
 ])
-def test_prefix_coincidences_are_not_administrative_containment(departure, origin):
-    """非行政区的前缀关系不得放宽位置链硬冲突。"""
+def test_place_id_writes_must_match_exactly(departure, origin):
+    """位置链落点判定只认 place_id 逐字一致（真机 2026-11-07 复核）。
+
+    此前的行政区包含放行（前缀+行政区后缀结构）仍有边界漏洞：
+    "西安站/西安站东区"、"西安市/西安市钟楼景区"都会以"区"结尾误判同点；
+    且纯字符串无法区分"凤翔区"（行政区）与"钟楼景区"（POI 通名）——
+    没有足够依据时不得推断为同一点，落点链回到逐字一致。
+    """
     with pytest.raises(ValidationError):
         parse([dict(day_index=1, items=[transport(origin, "乙城")])],
               departure=place(departure))
 
 
 def test_real_distinct_cities_are_still_rejected():
-    """真不同点不受放宽影响。"""
+    """真不同城市保持硬冲突。"""
     with pytest.raises(ValidationError):
         parse([dict(day_index=1, items=[transport("宝鸡市", "渭南市华阴市")])],
               departure=place("渭南市华阴市"))

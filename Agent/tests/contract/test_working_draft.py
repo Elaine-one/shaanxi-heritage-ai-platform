@@ -475,6 +475,11 @@ async def test_successful_edit_returns_change_summary_for_final_reply(compositio
     assert summary["start_time"] == "09:30"
     assert summary["changed_fields"]["start_time"] == {"old": "08:30", "new": "09:30"}
     assert summary["changed_fields"]["duration_minutes"] == {"old": 195, "new": 180}
+    # 保存状态权威表述（真机 2026-11-07 复核）：先失败后成功时，模型曾把
+    # 早期失败当成最终状态、把已落稿说成"未保存成功"——成功回执必须携带
+    # 不可被历史失败覆盖的表述。
+    assert "已保存" in summary["saved_statement"]
+    assert "此前失败的尝试不改变" in summary["saved_statement"]
 
 
 @pytest.mark.asyncio

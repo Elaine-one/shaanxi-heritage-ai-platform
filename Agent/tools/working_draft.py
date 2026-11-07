@@ -81,8 +81,13 @@ def edit_working_draft_descriptor():
         "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
         "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
         "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
-        "成功结果包含 change_summary（operation/day_index/changed_fields/working_revision_id）。"
-        "最终回复必须引用这份实际落稿摘要，不要把“想改”说成“已改”，也不要复述未提交的字段。"
+        "成功结果包含 change_summary（operation/day_index/changed_fields/working_revision_id/saved_statement）。"
+        "同一轮里多次提交时，保存状态以**最后一次成功回执**为准：成功一次即已保存，"
+        "更早的失败不能否定其后的成功；失败回执只说明那一次提交未落稿。"
+        "最终回复必须分层描述：①用户目标是否全部完成；②哪些修改已保存（按最后成功回执的"
+        " change_summary/working_revision_id）；③哪些尝试失败、哪些内容仍未完成。"
+        "不确定当前稿内容时先 read_working_draft 回读，不要凭失败印象断言保存状态。"
+        "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。"
         "replace_days 被校验拒绝时不要重发同一份全稿：先单独提交能通过的天，再只修失败日。"
         "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
         "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
@@ -562,9 +567,15 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
             thread_id=thread_id, actor_user_id=actor_user_id, plan=updated)
             if place_scope_provider is not None else None)
         # 成功落稿摘要：让最终回复以工具结果为准，避免模型把“想改”说成“已改”。
+        # saved_statement 是权威保存状态（真机 2026-11-07 复核）：同一 Run 内
+        # 多次提交时，模型曾把早前失败序列当成最终状态、把已落稿说成"未保存
+        # 成功"——成功回执必须携带不可被历史失败覆盖的表述。
         change_summary: dict = {
             "operation": operation,
             "working_revision_id": new_revision.revision_id,
+            "saved_statement": (
+                "本次提交已保存，工作稿当前版本即此内容；此前失败的尝试不改变"
+                "本结论，最终回复对保存状态的描述以本回执为准。"),
         }
         if operation == "update":
             old_item = existing[activity_id].model_dump(mode="json")

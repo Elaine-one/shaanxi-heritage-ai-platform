@@ -5,7 +5,6 @@ proposals. Position and return-day projections are derived from this sequence.
 """
 from __future__ import annotations
 
-import re
 from datetime import date, timedelta
 from typing import Literal
 
@@ -202,29 +201,6 @@ class Finding(Value):
 
 _IMPLICIT_MOVE_LIMIT = 20
 
-#: 行政区下级的名称结构：剩余部分必须是「行政区名 + 行政后缀」。
-#: 真机 2026-11-07 复核：place_id 的裸 startswith 无边界——`poi-1`/`poi-10`
-#: 与 `西安站`/`西安站北广场` 都会误判同点。行政区包含（宝鸡市 ⊂ 宝鸡市
-#: 凤翔区）、同一地点、同城不同地点（西安市 vs 西安市钟楼）是三种语义，
-#: 位置链硬冲突只放宽第一种；后缀结构验证把后两种挡回去。
-_ADMIN_DISTRICT_TAIL = re.compile(
-    r"[^省市县区镇乡旗盟]{1,8}(?:自治州|自治区|特别行政区|林区|矿区|地区|区|县|市|旗|盟|镇|乡)$")
-
-
-def _admin_containment(expected, proposed) -> bool:
-    """两地是否行政区上下级（短名是长名的上级前缀，方向无关）。
-
-    与 ``place_identity.same_route_place`` 分工：那里是 POI 别名/分支语义
-    （大雁塔南/北广场判不同），这里只认行政区层级——剩余部分必须是行政区
-    名（以行政区后缀结尾），`北广场`/`0`（poi-10 去掉 poi-1）都不是。
-    """
-    shorter, longer = sorted(
-        (str(expected.place_id), str(proposed.place_id)), key=len)
-    if not shorter or not longer.startswith(shorter):
-        return False
-    rest = longer[len(shorter):]
-    return bool(_ADMIN_DISTRICT_TAIL.fullmatch(rest))
-
 
 def analyze_position_chain(days, departure):
     """位置链分析：硬冲突（交通起点不符）与隐式移动分开返回。
@@ -247,8 +223,7 @@ def analyze_position_chain(days, departure):
             if item.kind == "transport":
                 origin = item.origin
                 if (current is not None and origin is not None
-                        and current.place_id != origin.place_id
-                        and not _admin_containment(current, origin)):
+                        and current.place_id != origin.place_id):
                     conflict_count += 1
                     if len(conflicts) < 20:
                         conflicts.append({
@@ -259,8 +234,9 @@ def analyze_position_chain(days, departure):
                             "proposed_place": origin.model_dump(),
                             "next_step": (
                                 "把这条交通的 origin 改成 expected_place（前一个落点，"
-                                "含隐式移动后的落点）；需要从别处出发时，先在该活动"
-                                "之前按顺序补一条起点正确的交通。")})
+                                "含隐式移动后的落点），place_id 逐字一致，不要换行政区"
+                                "层级写法（如 区县名 ↔ 地级市名）；需要从别处出发时，"
+                                "先在该活动之前按顺序补一条起点正确的交通。")})
                 current = item.destination
                 continue
             place = item.place
