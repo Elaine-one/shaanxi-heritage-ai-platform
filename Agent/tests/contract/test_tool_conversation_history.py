@@ -244,8 +244,11 @@ def test_three_round_history_survives_sqlite_checkpoint_and_new_graph(tmp_path):
     resumed = asyncio.run(second_leg())
     assert resumed.status is RunStatus.COMPLETED
     entries = captured[0].model_history
+    # 恢复注记（真机 2026-11-07）：resume 消费在 interaction 之后追加一条
+    # system_note，引导"先读工作稿、复用研究记录"——防止恢复 Run 盲查。
     assert [entry["kind"] for entry in entries] == [
         "tool_exchange", "tool_exchange", "tool_exchange", "interaction",
+        "system_note",
     ]
     assert [entry["calls"][0]["tool_call_id"] for entry in entries[:3]] == ["c1", "c2", "c3"]
     assert [entry["content"] for entry in entries[:3]] == ["阶段甲", "阶段乙", "阶段丙"]

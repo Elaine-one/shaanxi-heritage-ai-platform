@@ -2172,3 +2172,33 @@ def test_research_digest_provider_wires_from_constructor_store():
 def test_research_digest_provider_absent_without_store():
     harness, *_ = _build_harness()
     assert harness._research_digest_provider is None
+
+
+def test_research_digest_formats_route_queries_as_readable_terms():
+    """dict 查询按工具语义抽端点，不再 JSON dump 碎片（真机 2026-11-07）。
+
+    恢复 Run 重查同批路线的直接原因之一：digest 把
+    ``{"origin": "太平国家森林公园", "destination": ...}`` 整体 dump 截
+    60 字符，模型看到的是 JSON 碎片，识别不出"太平→西安已查过"。
+    """
+    from Agent.runtime.research_digest import build_research_digest
+
+    class _Store:
+        def list_for_thread(self, **kwargs):
+            return [
+                {"source": "lookup_travel_route",
+                 "query": {"origin": "太平国家森林公园", "destination": "西安市",
+                           "transport_mode": "self_driving"}},
+                {"source": "lookup_travel_location",
+                 "query": {"place": "太平国家森林公园"}},
+                {"source": "query_heritage", "query": "华阴老腔"},
+            ]
+
+    text = build_research_digest(_Store(), "t-1", "u1")
+    assert text is not None
+    assert "太平国家森林公园→西安市" in text
+    assert "太平国家森林公园（lookup_travel_location）" in text
+    assert "华阴老腔" in text
+    # JSON 碎片形态不再出现（origin/destination 键名泄漏）
+    assert '{"origin"' not in text
+    assert '"transport_mode"' not in text

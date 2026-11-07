@@ -114,6 +114,35 @@ def test_poi_place_changes_become_implicit_moves_not_conflicts():
         ])], departure=place("甲城"))
 
 
+def test_district_and_prefecture_city_are_the_same_position():
+    """区县与所属地级市是同一落点（真机 2026-11-07）。
+
+    前一晚住"宝鸡市凤翔区"、次日交通写"宝鸡市"出发：区县与所属地级市在
+    行程语义上是同一落点（城际交通按市级描述是正常写法）。严格 place_id
+    比较会让模型在两个写法之间来回横跳、整份修改永远提交不了。
+    方向无关：起点写市、落点是区，或反之都放宽；真不同点仍硬拒。
+    """
+    plan = parse([dict(day_index=1, items=[
+        transport("西安市", "宝鸡市凤翔区"),
+        activity("lodging", place=place("宝鸡市凤翔区")),
+    ]), dict(day_index=2, items=[
+        transport("宝鸡市", "渭南市华阴市"),
+    ])], departure=place("西安市"))
+    from Agent.domain.itinerary.activity_plan import analyze_position_chain
+    conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
+    assert count == 0 and conflicts == []
+    # 反向：起点写区县、前一落点是地级市 → 同样放宽
+    plan = parse([dict(day_index=1, items=[
+        transport("宝鸡市", "渭南市华阴市"),
+    ])], departure=place("宝鸡市凤翔区"))
+    conflicts, count, _implicit, _omitted = analyze_position_chain(plan.days, plan.departure)
+    assert count == 0 and conflicts == []
+    # 真不同点不受放宽影响（宝鸡市 vs 渭南市华阴市 无包含关系）→ 仍硬拒
+    with pytest.raises(ValidationError):
+        parse([dict(day_index=1, items=[transport("宝鸡市", "渭南市华阴市")])],
+              departure=place("渭南市华阴市"))
+
+
 @pytest.mark.parametrize("payload", [
     dict(days=[dict(day_index=1, plan_date="2026-12-31"), dict(day_index=2, plan_date="2026-12-31")]),
     dict(days=[dict(day_index=2), dict(day_index=1)]),

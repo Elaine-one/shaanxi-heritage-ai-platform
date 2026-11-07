@@ -30,7 +30,7 @@ nudge 标记由模型节点 Command 原子落账（强于旧图）；③ ``route
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Mapping
 
 from langchain.agents.middleware import AgentMiddleware
@@ -363,9 +363,15 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 归档预同步（旧 context_step 每阶段的 sync 语义：**无条件**——
         # 空历史也要建 head，恢复路径的 _require_archive 才能通过；
         # ahead 即 corruption 拦截）。
+        # deadline 必须扣掉交互挂起时长（_extend_deadline_over_pause）：
+        # 预同步发生在 resume 答案消费**之前**，working 里的 deadline 仍是
+        # 挂起前写入的值——真机 2026-11-07：挂起超过 wall_clock 的 Ask 在
+        # 恢复第一钩子就报"执行归档提交时已超过本轮时限"，延长逻辑本身
+        # （_consume_ask_answer）根本没机会执行。
         history_now = working.get("model_history") or []
         archived = sync_execution_archive(ctx, working, history_now,
-                                          deadline=_deadline(working))
+                                          deadline=datetime.fromisoformat(
+                                              _extend_deadline_over_pause(working)))
         if archived > len(history_now):
             from Agent.runtime.execution_archive import archive_error
 
@@ -602,6 +608,16 @@ class AgentStepsMiddleware(AgentMiddleware):
             prompt=str(payload.get("prompt") or ""),
             answer=answer_text,
         ))
+        # 恢复现场引导（真机 2026-11-07）：Ask 恢复后的第一个模型步若直接
+        # 发起检索，既看不到当前工作稿（修改无从下手、碎查询逐个烧预算），
+        # 也拿不到规划段预算（read_working_draft 才置 planning_active）。
+        # 注入一条持久历史注记，把第一步引到"读稿 → 改稿"，已查资料复用
+        # 研究记录而不是重查。
+        history.append(system_note_entry(
+            "已从中断恢复。若用户要求修改行程：先用 read_working_draft 确认"
+            "当前版本与要改的活动，再按返回的 expected_revision_id 逐项提交"
+            "修改；本会话已查过的资料用 read_thread_research 复用，不要"
+            "重新查询同一内容。"))
         return {
             "user_input": answer_text,
             "interaction_history": qa_history,

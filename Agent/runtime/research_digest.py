@@ -19,6 +19,43 @@ __all__ = ["build_research_digest"]
 
 _LOG = logging.getLogger(__name__)
 
+#: dict 查询按工具语义抽取的可读字段优先级。真机 2026-11-07：digest 把
+#: ``{"origin": "太平国家森林公园", "destination": ...}`` 整体 JSON dump
+#: 再截 60 字符，模型看到的是碎片（``{"origin": "太平国家森林公园", "de…``），
+#: 无法识别"太平→西安路线已查过"，恢复 Run 里逐字重查同批路线。
+#: 抽关键端点拼成 ``origin→destination`` 才是模型能对上的形态。
+_QUERY_FIELDS = (
+    ("origin", "destination"),  # 路线：起点→终点
+    ("keywords",),              # 地图检索
+    ("place",),                 # 地点详情
+    ("name", "limit"),
+    ("query",),
+)
+
+
+def _query_text(row) -> str:
+    tool = str(row.get("source") or row.get("tool_name") or "")
+    query = row.get("query")
+    if isinstance(query, str):
+        return query.strip()
+    if not isinstance(query, dict):
+        if query is None:
+            return ""
+        try:
+            return json.dumps(query, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return str(query)
+    for fields in _QUERY_FIELDS:
+        values = [str(query[key]) for key in fields
+                  if query.get(key) not in (None, "")]
+        if values:
+            text = "→".join(values)
+            return f"{text}（{tool}）" if tool else text
+    try:
+        return json.dumps(query, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(query)
+
 
 def build_research_digest(research_store, thread_id: str, actor_user_id: str,
                           *, limit: int = 20, max_chars: int = 600) -> str | None:
@@ -35,21 +72,15 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
         return None
     terms = []
     for row in rows:
-        query = row.get("query")
-        if isinstance(query, str):
-            text = query.strip()
-        elif query is not None:
-            try:
-                text = json.dumps(query, ensure_ascii=False)
-            except (TypeError, ValueError):
-                text = str(query)
-        else:
-            text = ""
+        text = _query_text(row)[:60]
         if text:
-            terms.append(text[:60])
+            terms.append(text)
     if not terms:
         return None
     shown = "；".join(dict.fromkeys(terms).keys())[:max_chars]
     return (f"本会话已查资料 {len(rows)} 条（{shown}）。引用前先用 "
             "read_thread_research(view=summary) 核对 record_id，"
-            "不要凭印象重新查询同一内容。")
+            "不要凭印象重新查询同一内容。若用户要求修改行程：先用 "
+            "read_working_draft 读取当前版本与要改的活动，再按返回的 "
+            "expected_revision_id 逐项提交修改——恢复/继续场景不要带着"
+            "模糊记忆直接发起检索或改稿。")

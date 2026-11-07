@@ -202,6 +202,22 @@ class Finding(Value):
 _IMPLICIT_MOVE_LIMIT = 20
 
 
+def _same_or_contained(expected, proposed) -> bool:
+    """两地是否同一落点或行政区包含关系（真机 2026-11-07）。
+
+    严格 place_id 比较把"前一晚住凤翔城区（宝鸡市凤翔区）+ 次日写宝鸡市
+    出发"判成冲突——区县与所属地级市在行程语义上是同一落点（城际交通
+    按市级描述是正常写法），模型在两个写法之间来回横跳永远改不齐。
+    中文行政区划命名是前缀包含关系（宝鸡市凤翔区 以 宝鸡市 开头），
+    按此放宽硬冲突判定；方向无关（起点写市、落点是区，或反之都放宽）。
+    """
+    if expected.place_id == proposed.place_id:
+        return True
+    return (bool(expected.place_id) and bool(proposed.place_id)
+            and (str(proposed.place_id).startswith(str(expected.place_id))
+                 or str(expected.place_id).startswith(str(proposed.place_id))))
+
+
 def analyze_position_chain(days, departure):
     """位置链分析：硬冲突（交通起点不符）与隐式移动分开返回。
 
@@ -223,7 +239,7 @@ def analyze_position_chain(days, departure):
             if item.kind == "transport":
                 origin = item.origin
                 if (current is not None and origin is not None
-                        and current.place_id != origin.place_id):
+                        and not _same_or_contained(current, origin)):
                     conflict_count += 1
                     if len(conflicts) < 20:
                         conflicts.append({

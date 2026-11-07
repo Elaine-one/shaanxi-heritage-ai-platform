@@ -246,6 +246,46 @@ class TestAskSuspendResume:
             asyncio.run(graph.ainvoke(Command(resume="x"), _config(), context=ctx2))
         assert exc_info.value.code is ErrorCode.CHECKPOINT_FAILURE
 
+    def test_resume_after_long_pause_passes_archive_deadline_check(self):
+        """挂起超过墙钟的 Ask 恢复不得被旧 deadline 拦在归档预同步（真机 2026-11-07）。
+
+        预同步发生在答案消费（deadline 延长）**之前**，此前用未延长的
+        deadline 检查——挂起时长超过 wall_clock 的恢复必然报"执行归档
+        提交时已超过本轮时限"，延长逻辑根本没机会执行。修复后预同步用
+        ``_extend_deadline_over_pause``：把挂起时长加回再检查。
+        """
+        from Agent.core.contracts import utc_now
+
+        class _Head:
+            count = 0
+
+        class _Archive:
+            def sync(self, **kwargs):
+                return _Head()
+
+        model = FakeModel([
+            ModelResponse(request_interaction=True, interaction_prompt="确认？"),
+            ModelResponse(content="已按答案落实", done=True, token_usage=4),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        # LoopRuntimeContext 是 frozen dataclass：装配桩用 object.__setattr__
+        object.__setattr__(ctx.rt, "execution_archive", _Archive())
+        first = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert first.get("__interrupt__")
+        # 模拟真实长挂起：挂起 60 分钟、deadline 已过期 30 分钟——
+        # 扣除挂起时长后 deadline = 过期点 + 60min ≈ now+30min，应放行
+        from datetime import timedelta
+        asyncio.run(graph.aupdate_state(_config(), {
+            "deadline": (utc_now() - timedelta(minutes=30)).isoformat(),
+            "suspended_at": (utc_now() - timedelta(minutes=60)).isoformat(),
+            "execution_archive_version": 1}))
+        ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                             resume_answer="确认")
+        adapter.kernel = ctx2
+        second = asyncio.run(graph.ainvoke(Command(resume="确认"), _config(), context=ctx2))
+        assert second["content_parts"][-1] == "已按答案落实"
+        assert second["suspended_at"] is None
+
     def test_migrated_site_resumes_via_plain_invoke(self):
         """迁移现场：state 带交互载荷、无 live interrupt；普通 invoke +
         ctx.resume_answer 走同一答案消费路径（不经过 Command(resume)）。"""
