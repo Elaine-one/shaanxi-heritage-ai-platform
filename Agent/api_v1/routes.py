@@ -241,12 +241,29 @@ async def list_threads(
     metas, next_cursor = deps.thread_repo.list_page(
         actor, limit=limit, cursor=cursor
     )
+
+    def _session_title(thread_id: str) -> str | None:
+        """首条用户消息的简短摘要（只读开头一页，不请求模型命名）。"""
+        try:
+            messages = deps.transcript_repo.read_page(
+                thread_id, start_sequence=1, limit=2
+            )
+        except Exception:  # noqa: BLE001 — 标题失败不影响列表
+            return None
+        for message in messages:
+            if getattr(message.role, "value", None) != "user":
+                continue
+            text = " ".join(str(message.content or "").split())
+            return text[:24] or None
+        return None
+
     return ThreadListResponse(
         threads=[
             ThreadResponse(
                 thread_id=m.thread_id, user_id=m.user_id,
                 status=m.status, created_at=m.created_at.isoformat(),
                 updated_at=m.updated_at.isoformat(),
+                title=_session_title(m.thread_id),
             )
             for m in metas
         ],

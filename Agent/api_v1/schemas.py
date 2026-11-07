@@ -82,6 +82,9 @@ class ThreadResponse(BaseModel):
     status: ThreadStatus
     created_at: str
     updated_at: str
+    #: 会话列表的辨识摘要：首条用户消息截断（来自既有 Transcript，不额外
+    #: 请求模型命名；无消息时为 None，前端回退到通用名称）。
+    title: str | None = None
 
     @field_validator("thread_id")
     @classmethod

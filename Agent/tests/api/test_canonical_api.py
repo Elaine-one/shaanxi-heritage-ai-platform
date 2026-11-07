@@ -884,6 +884,33 @@ class TestThreadList:
                        if t["thread_id"] == meta.thread_id)
             assert row["updated_at"] == meta.updated_at.isoformat()
 
+    def test_list_threads_title_is_first_user_message_short_summary(self):
+        """会话列表标题来自既有 Transcript 首条用户消息（24 字摘要）。"""
+        app, trepo = _build_app_and_repo()
+        meta = self._seed(trepo, "u1", updated_at=utc_now())
+        _append_message(
+            app.state.deps, meta.thread_id, 1,
+            content="  帮我规划  西安三日非遗行程，重点看皮影戏和木版年画  ",
+        )
+        _append_message(
+            app.state.deps, meta.thread_id, 2,
+            role="assistant", content="好的，我先确认出发地。",
+        )
+        empty = self._seed(trepo, "u1", updated_at=utc_now())
+        with TestClient(app) as c:
+            rows = {
+                t["thread_id"]: t
+                for t in c.get(
+                    "/api/v1/threads",
+                    headers=SessionIdentityProviderStub.headers("u1"),
+                ).json()["threads"]
+            }
+        # 连续空白压成一个空格后截断 24 字；不请求模型命名。
+        assert rows[meta.thread_id]["title"] == (
+            "帮我规划 西安三日非遗行程，重点看皮影戏和木版年"
+        )
+        assert rows[empty.thread_id]["title"] is None
+
     def test_list_threads_pagination_walk_no_duplicate_no_miss(self, client):
         app, trepo = _build_app_and_repo()
         t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
