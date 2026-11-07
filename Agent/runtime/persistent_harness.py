@@ -118,6 +118,7 @@ from Agent.threads import (
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
 from Agent.runtime.research_digest import build_research_digest
+from Agent.runtime.report_intent import REPORT_TOOL_NAMES, report_intent_allowed
 
 from .context_binding import (
     assemble_run_context,
@@ -710,6 +711,37 @@ class PersistentHeritageHarness:
         except Exception:  # noqa: BLE001 — 状态探测失败按普通段执行，不阻断启动
             return False
 
+    def _narrow_tool_surface(self, allowed_tools, *, user_input, execution_context,
+                             run_id, thread_id, actor_user_id):
+        """按报告意图收窄工具面（真机 2026-11-07）。
+
+        报告工具（begin_report_task/save_travel_report）的执行门控本来就
+        要求报告卡动作或显式生成请求——没有意图的 Run 里它们**不可调用**，
+        但 schema 仍常驻每步输入（wire 口径 1,816 tokens/步）。这里让工具
+        可见性与可调用性同源：无报告意图时不暴露这两个工具，也不改任何
+        工具的权限/业务语义。报告意图的 Run（报告卡/显式请求）照常完整
+        暴露，无新增"工具发现"步骤。报告任务进行中（TaskContract 存在）
+        不过滤——任务面已由 TaskContract 收窄，恢复/继续轮不能被剥离。
+        """
+        if allowed_tools is None:
+            return None
+        context = dict(execution_context or {})
+        if report_intent_allowed(
+                {"report_action": context.get("report_action"),
+                 "_user_input": str(user_input or "")}):
+            return allowed_tools
+        policy = self._deps.task_policy
+        if policy is not None:
+            try:
+                if policy.current(run_id=run_id, thread_id=thread_id,
+                                  actor_user_id=actor_user_id,
+                                  execution_context=context) is not None:
+                    return allowed_tools
+            except Exception:  # noqa: BLE001 — 探测失败按无任务处理（保守过滤）
+                pass
+        return tuple(
+            name for name in allowed_tools if name not in REPORT_TOOL_NAMES)
+
     def _make_loop(
         self, run: PersistedRun, *, checkpointer: BaseCheckpointSaver,
         execution_context: Any | None = None
@@ -859,7 +891,10 @@ class PersistentHeritageHarness:
                 user_input=user_input,
                 recovery=recovery,
                 context=context,
-                allowed_tools=allowed_tools,
+                allowed_tools=self._narrow_tool_surface(
+                    allowed_tools, user_input=user_input,
+                    execution_context=execution_context, run_id=run_id,
+                    thread_id=run.thread_id, actor_user_id=run.user_id),
                 planning_active=self._planning_in_progress(
                     run.thread_id, run.user_id, execution_context),
                 resume_answer=resume_answer, resume_answers=resume_answers,

@@ -2172,6 +2172,55 @@ def test_research_digest_provider_wires_from_constructor_store():
     assert harness._research_digest_provider is not None
 
 
+def test_tool_surface_narrows_report_tools_without_intent():
+    """无报告意图的 Run 不下发报告工具；报告意图/报告任务照常（真机 2026-11-07）。
+
+    报告工具的执行门控本来就要求报告卡或显式生成请求——不可调用的工具
+    每步白占 schema（wire 口径 1,816 tokens）。收窄后工具可见性与可调用性
+    同源；不新增工具发现步骤。
+    """
+    harness, _store, _thread_repo, _transcript, _recovery = _build_harness()
+    tools = ("ask_user", "edit_working_draft", "begin_report_task",
+             "save_travel_report", "update_draft")
+
+    # 普通规划/知识请求：两个报告工具被移除，其余保留
+    narrowed = harness._narrow_tool_surface(
+        tools, user_input="帮我安排两天行程", execution_context={},
+        run_id="r1", thread_id="t1", actor_user_id="u1")
+    assert narrowed == ("ask_user", "edit_working_draft", "update_draft")
+
+    # 显式生成请求：完整保留
+    explicit = harness._narrow_tool_surface(
+        tools, user_input="帮我生成攻略", execution_context={},
+        run_id="r1", thread_id="t1", actor_user_id="u1")
+    assert explicit == tools
+
+    # 报告卡动作：完整保留
+    action = harness._narrow_tool_surface(
+        tools, user_input="继续", execution_context={"report_action": {"x": 1}},
+        run_id="r1", thread_id="t1", actor_user_id="u1")
+    assert action == tools
+
+    # 报告任务进行中（TaskContract 存在）：完整保留——恢复/继续轮不能被剥离
+    class _Policy:
+        def current(self, **kwargs):
+            return SimpleNamespace()
+    object.__setattr__(harness._deps, "task_policy", _Policy())
+    in_task = harness._narrow_tool_surface(
+        tools, user_input="继续", execution_context={},
+        run_id="r1", thread_id="t1", actor_user_id="u1")
+    assert in_task == tools
+
+    # 无收窄面（None=不限）时保持 None
+    assert harness._narrow_tool_surface(
+        None, user_input="继续", execution_context={},
+        run_id="r1", thread_id="t1", actor_user_id="u1") is None
+
+
+def _unused_placeholder():  # pragma: no cover
+    pass
+
+
 def test_planning_in_progress_requires_explicit_continue_request():
     """预算档位请求边界：从 Harness 入口 + 受控模型捕获实际预算（真机 2026-11-07）。
 
