@@ -38,9 +38,48 @@ def research_descriptor():
 
 
 def build_research_reader(composition_resolver: Callable) -> AsyncTool:
+    def _previous_text_offset(reader, *, run_id, thread_id, actor_user_id, record_id) -> int:
+        """本 Run 执行归档里该记录已读到的最大 text_offset（真机 2026-11-07）。
+
+        模型曾在同一条 19.7k 字符记录上逐页读到 9,286/18,060 后回到
+        text_offset=0 重读——正文分页进度在 projection 里，但回退检测需要
+        服务端事实。只读当前 Run 的执行归档（既有 capability），不新增
+        持久化；读不到就按 0 处理（不阻断）。
+        """
+        best = 0
+        start = 0
+        try:
+            for _ in range(8):  # 归档上限 80 条，超出按已读保守处理
+                page = reader.read(run_id=run_id, thread_id=thread_id,
+                                   actor_user_id=actor_user_id,
+                                   start_index=start, text_offset=0, limit=10)
+                for row in page.get("entries") or []:
+                    try:
+                        body = json.loads(row.get("text") or "{}")
+                    except (TypeError, ValueError):
+                        continue
+                    for call in body.get("calls") or []:
+                        if call.get("name") != "read_thread_research":
+                            continue
+                        arguments = call.get("arguments") or {}
+                        ids = arguments.get("record_ids")
+                        if not isinstance(ids, list) or ids != [record_id]:
+                            continue
+                        try:
+                            best = max(best, int(arguments.get("text_offset") or 0))
+                        except (TypeError, ValueError):
+                            continue
+                if page.get("next_start_index") is None:
+                    break
+                start = int(page["next_start_index"])
+        except Exception:  # noqa: BLE001 — 归档读取失败不阻断正文读取
+            return 0
+        return best
+
     async def read(limit=20, tool_name=None, record_ids=None, query_text=None, targets=None,
                    target_date=None, offset=0, text_offset=0, view="summary", fields=None, *,
-                   actor_user_id=None, thread_id=None):
+                   actor_user_id=None, thread_id=None, run_id=None,
+                   execution_context=None):
         if not actor_user_id or not thread_id:
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                                                   message="缺少可信的会话执行上下文")
@@ -78,11 +117,25 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             has_more = bool(persistence.research_store.list_for_thread(thread_id=thread_id,
                 actor_user_id=actor_user_id, limit=1, tool_name=tool_name, **probe_filters))
         next_offset = offset + len(records) if has_more else None
-        return {"records": records, "applied_filters": filters,
+        result = {"records": records, "applied_filters": filters,
             "next_offset": next_offset,
             "projection": {"max_record_characters": 2000, "max_total_characters": 12000,
                 "full_observations_preserved": True,
                 "pagination": "next_offset 非空时按该值继续；null 表示没有更多匹配记录"}}
+        # 回退检测（真机 2026-11-07）：同一条记录此前已读到 N 字符、本次又
+        # 从 text_offset=0 开始——正常分页（offset>0）不查也不拦；这里只给
+        # 明确提示，让模型知道已读位置，避免重复读近 20k 字符。
+        if view == "text" and text_offset == 0 and record_ids:
+            reader = (execution_context or {}).get("_execution_history_reader")
+            if reader is not None:
+                previous = _previous_text_offset(
+                    reader, run_id=run_id, thread_id=thread_id,
+                    actor_user_id=actor_user_id, record_id=record_ids[0])
+                if previous > 0:
+                    result["resume_hint"] = (
+                        f"该记录此前已读到 {previous} 字符；本次从 0 重读会重复已读内容，"
+                        f"续读请用 text_offset={previous}。")
+        return result
     return AsyncTool(research_descriptor(), read)
 
 
@@ -96,10 +149,11 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
     parameters = signature(original).parameters
 
     async def captured(*, actor_user_id=None, thread_id=None, run_id=None,
-                       is_cancelled=None, **kwargs):
+                       is_cancelled=None, execution_context=None, **kwargs):
         forwarded = dict(kwargs)
         for name, value in (("actor_user_id", actor_user_id), ("thread_id", thread_id),
-                            ("run_id", run_id), ("is_cancelled", is_cancelled)):
+                            ("run_id", run_id), ("is_cancelled", is_cancelled),
+                            ("execution_context", execution_context)):
             if name in parameters:
                 forwarded[name] = value
         result = await original(**forwarded)

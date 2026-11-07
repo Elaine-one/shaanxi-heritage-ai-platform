@@ -23,8 +23,15 @@ def test_large_page_can_be_read_completely_in_bounded_non_overlapping_pages():
         assert len(encoded(page)) <= 2000
         recovered += page["result"]["text"]
         next_offset = page["projection"]["next_text_offset"]
+        # 分页进度的人类可读提示（真机 2026-11-07）：说明本页范围与总数，
+        # 末尾明确"不要继续翻页"；续读页说明"不要回到 0 重读"。
+        note = page["projection"]["pagination_note"]
+        assert str(offset) in note and str(len(text)) in note
         if next_offset is None:
+            assert "已到末尾" in note
             break
+        assert "不要回到 0 重读" in note
+        assert str(next_offset) in note
         assert next_offset > offset
         offset = next_offset
     assert recovered == text and raw == original and len(pages) > 2

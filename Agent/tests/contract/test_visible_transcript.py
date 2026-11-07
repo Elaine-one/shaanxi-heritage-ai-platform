@@ -174,6 +174,11 @@ def test_failure_notice_is_one_fixed_system_message():
         "error_code": "RUN_LIMIT_EXCEEDED",
     }
     assert "单次执行上限" in messages[0].content
+    # 真机 2026-11-07：旧文案"最后一条输入未生效"被需求保存事实否定；
+    # "新开对话继续"会让用户失去当前上下文，均移除。
+    assert "最后一条输入未生效" not in messages[0].content
+    assert "新开对话" not in messages[0].content
+    assert "任务尚未完成" in messages[0].content
 
 
 def test_failed_run_leaves_a_failure_notice_in_transcript():

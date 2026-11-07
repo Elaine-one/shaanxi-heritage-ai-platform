@@ -5,8 +5,9 @@ from .visible_text import redact_visible_text
 
 _FAILURE_NOTICES = {
     "RUN_LIMIT_EXCEEDED": (
-        "本次运行因达到单次执行上限而停止，最后一条输入未生效；"
-        "已记录的内容不会丢失，可新开对话继续。"
+        "本次运行达到单次执行上限（步数/工具轮/时长），任务尚未完成；"
+        "已保存内容以当前需求草稿、工作稿和报告卡的实际状态为准，"
+        "未保存的修改需要继续处理。"
     ),
     "MODEL_PROVIDER_REJECTED": (
         "本次运行因模型服务拒绝而停止；已记录的内容不会丢失，可稍后重新发起。"

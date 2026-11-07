@@ -229,11 +229,21 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     while True:
         excerpt = text[text_offset:text_offset + available]
         next_offset = text_offset + len(excerpt)
+        end_inclusive = text_offset + len(excerpt)
         view["result"] = ({"url": page.get("url", ""), "text": excerpt} if is_page and len(page.get("url", "")) <= 300
             else {"excerpt": excerpt, "excerpt_format": "partial_json"})
         view["projection"] = dict(truncated=True, omitted_fields=sorted(omitted), text_offset=text_offset,
             next_text_offset=next_offset if next_offset < len(text) else None, total_text_characters=len(text),
-            text_source="full_result" if full_text is not None else "model_projection")
+            text_source="full_result" if full_text is not None else "model_projection",
+            # 分页进度的人类可读提示（真机 2026-11-07：模型在同一条记录上
+            # 逐页读 15+ 轮，两次在接近末尾时回到 text_offset=0 重读——
+            # projection 里的数字存在但不够醒目）。next_text_offset=null
+            # 即到末尾；不要回到 0 重读已读部分。
+            pagination_note=(
+                f"本页正文 {text_offset}–{end_inclusive} 字符，共 {len(text)} 字符；"
+                + ("已到末尾，不要继续翻页。"
+                   if end_inclusive >= len(text) else
+                   f"续读请用 text_offset={end_inclusive}（不要回到 0 重读已读部分）。")))
         excess = len(encoded(view)) - character_limit
         if excess <= 0:
             return view

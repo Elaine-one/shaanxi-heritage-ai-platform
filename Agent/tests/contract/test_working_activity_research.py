@@ -409,3 +409,56 @@ async def test_query_heritage_capture_names_the_observation_field_and_record_id(
     assert "view=\"fields\"" in binding["quote_hint"]
     assert "单条" in binding["quote_hint"]
     assert binding["note"] == "把该记录写入引用这些项目的 heritage 活动的 observation_ids"
+
+
+@pytest.mark.asyncio
+async def test_research_text_reentry_reports_previous_read_offset():
+    """回到 text_offset=0 时提示已读位置；正常分页不提示（真机 2026-11-07）。
+
+    归档证据：模型在同一条 19.7k 字符记录上读到 9,286/18,060 后回到 0
+    重读。回退检测只读当前 Run 的执行归档（既有 capability），不阻断读取，
+    正常递增分页不受影响。
+    """
+    composition, _ = _composition()
+    resolver = lambda: composition
+
+    async def query(place):
+        return {"queried_at": "provider-time", "result": {"text": "长正文" * 600}}
+
+    query_tool = AsyncTool(ToolDescriptor(name="lookup_travel_weather", description="read",
+                                           input_schema={"type": "object", "properties": {"place": {"type": "string"}},
+                                                         "required": ["place"]},
+                                           timeout_seconds=3, idempotent=True), query)
+    executor = ToolExecutor([capture_research_tool(query_tool, resolver),
+                             build_research_reader(resolver)], default_timeout_seconds=3)
+    first = await executor.execute_one(ToolCallRequest(tool_call_id="call-1",
+                                                       name="lookup_travel_weather",
+                                                       arguments={"place": "西安"}),
+                                       actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1)
+    record_id = first.content["research_record_status"]["record_id"]
+
+    class _Reader:
+        def read(self, **kwargs):
+            return {"entries": [{"text": json.dumps({"calls": [{
+                "name": "read_thread_research",
+                "arguments": {"record_ids": [record_id], "text_offset": 9286}}]})}],
+                "total_entries": 1, "next_start_index": None}
+
+    # 回退到 0：给出已读提示
+    reentry = await executor.execute_one(
+        ToolCallRequest(tool_call_id="call-2", name="read_thread_research",
+                        arguments={"record_ids": [record_id], "view": "text",
+                                   "text_offset": 0}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2,
+        execution_context={"_execution_history_reader": _Reader()})
+    assert reentry.ok, reentry.error_message
+    assert "9286" in reentry.content["resume_hint"]
+
+    # 正常分页（offset>0）：不触发回退检测
+    forward = await executor.execute_one(
+        ToolCallRequest(tool_call_id="call-3", name="read_thread_research",
+                        arguments={"record_ids": [record_id], "view": "text",
+                                   "text_offset": 1290}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2,
+        execution_context={"_execution_history_reader": _Reader()})
+    assert forward.ok and "resume_hint" not in forward.content
