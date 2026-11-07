@@ -51,6 +51,8 @@ class TestSchemaParity:
             "migration_version", "migration_kind", "batch_plan",
             "loop_call_window", "loop_tool_freq", "loop_warning_pending",
             "loop_recorded_round", "promoted_tools", "question_count",
+            # 预算中断标记（恢复上下文来源；旧图无此键，随内核新增）
+            "budget_exhausted",
         }
         # 41 个执行键一个不多一个不少（迁移标记 + 新内核批级通道除外）
         assert len(legacy_keys & EXECUTION_STATE_KEYS) == len(legacy_keys)

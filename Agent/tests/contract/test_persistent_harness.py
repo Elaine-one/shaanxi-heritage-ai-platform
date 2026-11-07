@@ -2172,9 +2172,9 @@ def test_research_digest_provider_wires_from_constructor_store():
 def test_planning_in_progress_by_repo_state():
     """预算预置的请求边界（真机 2026-11-07 复核）。
 
-    「需求草稿存在 + 工作稿 revision 未落」= 规划对话的精确中间态，只有
-    这个状态升规划档；已有工作稿（含普通问答）、无草稿、状态探测失败
-    都不升——预算档位不改变模型行为，但也不该覆盖不该覆盖的 Run。
+    预置 = 「需求草稿存在 + 工作稿 revision 未落」且**上一 Run 以预算收尾
+    结束**（恢复上下文）。同上会话里的普通知识提问（上一 Run 正常完成）
+    不升档；已有工作稿、无草稿、状态探测失败都不升。
     """
     harness, _store, _thread_repo, _transcript_repo, _recovery = _build_harness()
 
@@ -2192,29 +2192,49 @@ def test_planning_in_progress_by_repo_state():
         def list_plans_by_thread(self, thread_id, actor_user_id):
             return self._plans
 
+    class _Recovery:
+        def __init__(self, budget_exhausted):
+            self.run_coordination = {"run_id": "r0", "status": "completed",
+                                     "budget_exhausted": budget_exhausted}
+
+        def load(self, thread_id):
+            return self
+
     draft = SimpleNamespace()
     working_plan = SimpleNamespace(working_revision_id="rev-1")
     open_plan = SimpleNamespace(working_revision_id=None)
 
     harness._planning_store = _DraftStore(draft)
     harness._plan_repo = _PlanRepo([])
-    assert harness._planning_in_progress("t-1", "u1") is True  # 有草稿、无工作稿
 
+    # 继续未完成规划：草稿在、无工作稿、上一 Run 预算收尾 → 升档
+    harness._recovery_store = _Recovery(True)
+    assert harness._planning_in_progress("t-1", "u1") is True
+
+    # 同一会话转问普通知识：上一 Run 正常完成（无预算收尾）→ 不升档
+    harness._recovery_store = _Recovery(False)
+    assert harness._planning_in_progress("t-1", "u1") is False
+
+    # 已有工作稿：即使上一 Run 预算收尾也不升（普通问答不误升）
+    harness._recovery_store = _Recovery(True)
     harness._plan_repo = _PlanRepo([working_plan])
-    assert harness._planning_in_progress("t-1", "u1") is False  # 已有工作稿
+    assert harness._planning_in_progress("t-1", "u1") is False
 
+    # plan 行存在但工作稿未落 + 预算收尾 → 升档
     harness._plan_repo = _PlanRepo([open_plan])
-    assert harness._planning_in_progress("t-1", "u1") is True  # plan 行存在但工作稿未落
+    assert harness._planning_in_progress("t-1", "u1") is True
 
+    # 无草稿 → 不升
     harness._planning_store = _DraftStore(None)
-    assert harness._planning_in_progress("t-1", "u1") is False  # 无草稿
+    assert harness._planning_in_progress("t-1", "u1") is False
 
+    # 探测失败按普通段
     class _Broken:
         def get_by_thread(self, thread_id, actor_user_id):
             raise RuntimeError("db down")
 
     harness._planning_store = _Broken()
-    assert harness._planning_in_progress("t-1", "u1") is False  # 探测失败按普通段
+    assert harness._planning_in_progress("t-1", "u1") is False
 
 
 def test_research_digest_provider_absent_without_store():

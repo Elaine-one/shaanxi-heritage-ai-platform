@@ -80,6 +80,82 @@ def _events(store, run_id="r1"):
     return [e.type for e in store.list_events(run_id)]
 
 
+class TestPlanningBudgetAtModelCallBoundary:
+    """预算档位分段验证（真机 2026-11-07 复核）。
+
+    用受控模型桩在**模型调用边界**读取实际 budget：同一未完成规划会话的
+    两种请求，预置规划档只在「上一 Run 预算收尾后的继续」生效；转问普通
+    知识的 Run 走普通对话段——不能只验证辅助函数返回值或是否建稿。
+    """
+
+    @staticmethod
+    def _run_state(state, model):
+        from Agent.core.contracts import for_testing
+        from Agent.runtime import RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+
+        store = InMemoryRuntimeEventStore()
+        limits = for_testing().model_copy(update={"planning_token_budget": 819200})
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=limits,
+            is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        return asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+    def test_continue_after_budget_exhaustion_uses_planning_segment(self):
+        seen = []
+        model = FakeModel(
+            [ModelResponse(content="继续落实", done=True, token_usage=4)],
+            on_step=lambda request: seen.append(request.budget.remaining_tokens))
+        final = self._run_state(initial_agent_state(
+            user_input="继续", deadline_seconds=600, planning_active=True), model)
+        assert final["planning_active"] is True
+        assert seen == [819200]  # 规划段预算
+
+    def test_knowledge_question_uses_ordinary_segment(self):
+        seen = []
+        model = FakeModel(
+            [ModelResponse(content="影偶多用牛皮", done=True, token_usage=4)],
+            on_step=lambda request: seen.append(request.budget.remaining_tokens))
+        final = self._run_state(initial_agent_state(
+            user_input="皮影戏的影偶一般用什么材料制作？",
+            deadline_seconds=600), model)
+        assert final["planning_active"] is False
+        assert seen == [128000]  # 普通对话段预算（for_testing 默认）
+
+    def test_budget_exhausted_flag_reaches_state(self):
+        """预算收尾在 state 留 budget_exhausted 标记（恢复上下文来源）。
+
+        标记随 RecoveryState 落库，下一次「继续」据此恢复规划段预算——
+        这是「继续规划 vs 转问知识」区分的唯一数据源。
+        """
+        from Agent.core.contracts import for_testing
+        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+
+        model = FakeModel([
+            ModelResponse(content="先看看", token_usage=4),
+            ModelResponse(content="不应被调用", done=True, token_usage=2),
+        ])
+        store = InMemoryRuntimeEventStore()
+        limits = for_testing().model_copy(update={"model_token_budget": 1})
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=limits,
+            is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="继续", deadline_seconds=600),
+            _config(), context=ctx))
+        assert final["budget_exhausted"] is True
+        assert final["content_parts"][-1].startswith("（系统：本轮处理额度已用完")
+
+
 class TestTextOnlyRun:
     def test_done_produces_content_and_terminal(self):
         model = FakeModel([ModelResponse(content="已按西安安排", done=True, token_usage=4)])

@@ -495,6 +495,7 @@ class PersistentHeritageHarness:
         terminal_payload: dict | None = None,
         failure_notice: bool = True,
         counters: "ThreadCounters | None" = None,
+        budget_exhausted: bool = False,
     ) -> None:
         """唯一的状态终结路径（镜像 InMemory 语义）。
 
@@ -624,6 +625,8 @@ class PersistentHeritageHarness:
             return  # pending interaction 继续占用线程
 
         # terminal：保存 Recovery State（仅 continuation 字段，不含完整 Transcript）。
+        # budget_exhausted 是恢复上下文信号：下一次「继续」Run 据此恢复规划段
+        # 预算（仓储状态无法区分"继续规划"与"转问知识"）。
         recovery_state = RecoveryState(
             thread_id=run.thread_id,
             checkpoint_version=f"mysql-{run_id}",
@@ -632,7 +635,8 @@ class PersistentHeritageHarness:
                 for m in self._transcript_repo.list_messages(run.thread_id)
             ][-8:],
             pending_interaction_id=None,
-            run_coordination={"run_id": run_id, "status": status.value},
+            run_coordination={"run_id": run_id, "status": status.value,
+                              "budget_exhausted": bool(budget_exhausted)},
         )
         self._recovery_store.save(run.thread_id, recovery_state)
 
@@ -678,19 +682,30 @@ class PersistentHeritageHarness:
         return self._checkpointer
 
     def _planning_in_progress(self, thread_id: str, actor_user_id: str) -> bool:
-        """规划进行中未落稿：本 Run 以规划段预算启动（真机 2026-11-07）。
+        """规划进行中且上次因预算中断：本 Run 以规划段预算启动（真机 2026-11-07）。
 
         start_planning 建立需求草稿后，规划前的必要研究（query_heritage/
-        天气/路线）发生在 planning_active 置位之前，且 Run 死亡（provider
-        失败/预算收尾）后「继续」的新 Run 丢掉该状态——必要研究被锁在
-        普通对话段预算里烧干，永远到不了首次落稿。服务端信号取仓储状态
-        而非提示词：需求草稿存在且工作稿 revision 尚未落库 = 规划对话的
-        精确中间态；已有工作稿的 thread（含普通问答）不在此列，不误升档。
+        天气/路线）发生在 planning_active 置位之前，且 Run 死亡后「继续」
+        的新 Run 丢掉该状态——必要研究被锁在普通对话段预算里烧干，永远
+        到不了首次落稿。
+
+        判定由**仓储状态 + 恢复上下文**共同构成，不是意图分类：
+        - 需求草稿存在且工作稿 revision 未落（规划对话的精确中间态）；
+        - 且**上一个 Run 以预算收尾结束**（系统明确提示过"回复继续"）——
+          此时用户的新输入才是在继续未完成规划；上一次正常完成的会话里
+          转问普通知识不升档。已有工作稿的 thread（含普通问答）不在此列。
         """
         planning_store, plan_repo = self._planning_store, self._plan_repo
         if planning_store is None or plan_repo is None:
             return False
+        recovery_store = self._recovery_store
+        if recovery_store is None:
+            return False
         try:
+            recovery = recovery_store.load(thread_id)
+            coordination = getattr(recovery, "run_coordination", None) or {}
+            if not isinstance(coordination, dict) or not coordination.get("budget_exhausted"):
+                return False
             if planning_store.get_by_thread(thread_id, actor_user_id) is None:
                 return False
             return not any(
@@ -864,6 +879,7 @@ class PersistentHeritageHarness:
                 interaction=result.interaction,
                 expected_execution_token=execution_token,
                 terminal_payload=result.terminal_payload,
+                budget_exhausted=bool(getattr(result, "budget_exhausted", False)),
                 # T2-9：LoopResult 既有字段 + 本 Run 问答轮数（question_count
                 # 在 T2 阶段等于 interaction_rounds——批量问题 T3 才引入）。
                 counters=ThreadCounters(

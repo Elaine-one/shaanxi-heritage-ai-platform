@@ -975,3 +975,78 @@ async def test_update_refuses_ambiguous_title_instead_of_guessing(composition):
     after = composition.persistence.plan_store.get_plan(
         composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0].plan_id, ACTOR)
     assert after.working_revision_id == before.revision_id
+
+
+@pytest.mark.asyncio
+async def test_fail_then_success_keeps_saved_revision_and_success_receipt(composition):
+    """先失败后成功：成功落稿保留，成功回执对收尾可见（真机 2026-11-07 复核）。
+
+    同一轮里多次提交时，保存状态以最后一次成功回执为准——早前的失败
+    （这里用与已有时段重叠的 edit）不改变其后成功的结果，成功回执带
+    saved_statement 供模型分层收尾。
+    """
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "transport", "title": "西安 → 凤翔", "origin": place("西安"),
+             "destination": place("宝鸡市凤翔区"), "mode": "public_transit",
+             "start_time": "08:30", "duration_minutes": 195},
+            {"kind": "dining", "title": "凤翔午饭", "start_time": "12:40", "duration_minutes": 60},
+        ]},
+    ])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    identity = first.content["days"][0]["items"][0]["activity_id"]
+    # 失败尝试：把交通开始时间改到与午饭重叠（12:40 前未结束）
+    failed = await submit(composition, "update", revision=revision.revision_id,
+                          day_index=1, activity_id=identity,
+                          start_time="11:30", duration_minutes=195)
+    assert not failed.ok
+    # 成功尝试：合法时间
+    success = await submit(composition, "update", revision=revision.revision_id,
+                           day_index=1, activity_id=identity,
+                           start_time="09:30", duration_minutes=180)
+    assert success.ok, success.error_message
+    summary = success.content["change_summary"]
+    assert "已保存" in summary["saved_statement"]
+    # 成功落稿仍在：工作稿指向新 revision，内容为 09:30
+    saved_revision = saved(composition, success)
+    plan = composition.persistence.plan_store.get_plan(saved_revision.plan_id, ACTOR)
+    assert plan.working_revision_id == saved_revision.revision_id
+    assert saved_revision.payload["days"][0]["items"][0]["start_time"] == "09:30"
+    # 失败尝试没有留下 revision（历史里只有最初成功 + 最后成功）
+    revisions = composition.persistence.plan_store.list_revisions(
+        saved_revision.plan_id, ACTOR)
+    assert len(revisions) == 2
+
+
+@pytest.mark.asyncio
+async def test_success_then_failure_keeps_saved_revision(composition):
+    """先成功后失败：后续失败不把已保存的落稿回滚（真机 2026-11-07 复核）。"""
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "transport", "title": "西安 → 凤翔", "origin": place("西安"),
+             "destination": place("宝鸡市凤翔区"), "mode": "public_transit",
+             "start_time": "08:30", "duration_minutes": 195},
+            {"kind": "dining", "title": "凤翔午饭", "start_time": "12:40", "duration_minutes": 60},
+        ]},
+    ])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    identity = first.content["days"][0]["items"][0]["activity_id"]
+    # 成功：09:30 出发
+    success = await submit(composition, "update", revision=revision.revision_id,
+                           day_index=1, activity_id=identity,
+                           start_time="09:30", duration_minutes=180)
+    assert success.ok, success.error_message
+    saved_revision = saved(composition, success)
+    # 后续失败尝试（起点与前一落点不符）
+    failed = await submit(composition, "update", revision=saved_revision.revision_id,
+                          day_index=1, activity_id=identity,
+                          origin=place("咸阳市"))
+    assert not failed.ok
+    # 工作稿仍指向成功落稿，内容不变
+    plan = composition.persistence.plan_store.get_plan(saved_revision.plan_id, ACTOR)
+    assert plan.working_revision_id == saved_revision.revision_id
+    current = composition.persistence.plan_store.get_revision(
+        plan.working_revision_id, ACTOR)
+    assert current.payload["days"][0]["items"][0]["start_time"] == "09:30"

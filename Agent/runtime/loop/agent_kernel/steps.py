@@ -848,7 +848,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             return AIMessage(content=note, response_metadata={
                 "heritage_done": True, "heritage_note": note,
                 "heritage_terminal": terminal,
-                "heritage_budget_exhausted": bool(task)})
+                # 无任务预算收尾同样是"预算中断"（≠业务完成）：标记随
+                # state 落库，下一次「继续」据此恢复规划段预算。
+                "heritage_budget_exhausted": True})
         finalizing = bool(task and (
             token_budget - total_tokens <= task.reserve_tokens
             or model_step_limit - model_steps <= task.reserve_steps
@@ -1055,7 +1057,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 return AIMessage(content=note, response_metadata={
                     "heritage_done": True, "heritage_note": note,
                     "heritage_terminal": terminal,
-                    "heritage_budget_exhausted": bool(task)})
+                    # 预留不足的体面收尾同样是预算中断（≠业务完成）。
+                    "heritage_budget_exhausted": True})
         # 模型步计数 + 任务政策 + nudge 标记：**随模型节点一次落账**（经
         # ExtendedModelResponse 的 Command）——旧 model_step 在节点输出里
         # 提交计数；after_model 失败不得丢持久计数（P1-4）。任务政策每步
@@ -1170,6 +1173,11 @@ class AgentStepsMiddleware(AgentMiddleware):
             updates["content_parts"] = content_parts
             if meta.get("heritage_terminal") is not None:
                 updates["terminal_payload"] = dict(meta["heritage_terminal"])
+            # 预算中断标记（任何任务的预算收尾；≠业务完成）：随 state 落库，
+            # 门面投影到 LoopResult → RecoveryState，「继续」Run 据此恢复
+            # 规划段预算；正常完成/任务阻断不带此标记。
+            if meta.get("heritage_budget_exhausted"):
+                updates["budget_exhausted"] = True
             # 预算耗尽分支做业务结算（incomplete）；任务阻断分支不做——
             # 阻断是权威业务停止，非预算事件（与旧图两分支语义一致）。
             if task and meta.get("heritage_budget_exhausted"):

@@ -87,6 +87,9 @@ class LoopResult:
     tool_rounds: int = 0
     total_tokens: int = 0
     terminal_payload: dict | None = None
+    #: 本 Run 以预算收尾结束（≠业务完成）；随 RecoveryState 落库，下一次
+    #: 「继续」据此恢复规划段预算（真机 2026-11-07）。
+    budget_exhausted: bool = False
     #: 本 Run 已完成的问答轮数（T2-9 跨 Thread 计数的结算来源之一）。
     interaction_count: int = 0
     #: 本 Run 已提出的**问题数**（批量卡按题计；T3 起与批数不同）。
@@ -655,4 +658,5 @@ class ControlledLoop:
         terminal = dict(final.get("terminal_payload") or {})
         if not self._defer_terminal:
             project_done_once(self._projector, run_id=run_id, thread_id=thread_id, payload=terminal)
-        return LoopResult(status=RunStatus.COMPLETED, content=content, terminal_payload=terminal, **counters)
+        return LoopResult(status=RunStatus.COMPLETED, content=content, terminal_payload=terminal,
+                          budget_exhausted=bool(final.get("budget_exhausted")), **counters)

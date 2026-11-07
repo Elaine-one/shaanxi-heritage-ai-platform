@@ -98,6 +98,11 @@ class AgentLoopState(AgentState, total=False):
     no_progress_nudged: list[str]
     planning_active: bool
     planning_has_revision: bool
+    #: 本 Run 以预算收尾话术结束（≠业务完成）。由预算耗尽分支写入，门面
+    #: 投影到 LoopResult 并随 RecoveryState 落库——下一次「继续」据此判断
+    #: 是否恢复规划段预算（真机 2026-11-07：仓储状态无法区分继续规划与
+    #: 转问知识，恢复上下文可以）。
+    budget_exhausted: bool
     terminal_payload: dict[str, Any]
     stage_journal_version: int
     execution_archive_version: int
@@ -170,6 +175,7 @@ def initial_agent_state(
         "no_progress_nudged": [],
         "planning_active": bool(planning_active),
         "planning_has_revision": False,
+        "budget_exhausted": False,
         "task_policy_key": "",
         "task_completion_nudged": False,
         "task_finalizing": False,
