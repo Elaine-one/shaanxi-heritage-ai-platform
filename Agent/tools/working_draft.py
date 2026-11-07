@@ -86,6 +86,9 @@ def edit_working_draft_descriptor():
         "更早的失败不能否定其后的成功；失败回执只说明那一次提交未落稿。"
         "最终回复必须分层描述：①用户目标是否全部完成；②哪些修改已保存（按最后成功回执的"
         " change_summary/working_revision_id）；③哪些尝试失败、哪些内容仍未完成。"
+        "**变化描述必须以 change_summary.since_run_start 为基准（用户请求开始时的工作稿），"
+        "不要只引用最后一次提交的差异**：例如多次调整后总变化是“4 小时→1.5 小时”，"
+        "不能因中间某次差 30 分钟就概括为“只少 30 分钟，其余不变”。"
         "不确定当前稿内容时先 read_working_draft 回读，不要凭失败印象断言保存状态。"
         "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。"
         "replace_days 被校验拒绝时不要重发同一份全稿：先单独提交能通过的天，再只修失败日。"
@@ -250,6 +253,118 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
 
 
 def build_edit_working_draft_tool(resolver, place_scope_provider=None):
+    def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
+        """本 Run 最早的 read_working_draft 返回的 working_revision_id。
+
+        用户请求开始时的基线（真机 2026-11-08）：同一 Run 内模型可能提交
+        多次，只引用最后一次的 change_summary 会把"4 小时→1.5 小时"说成
+        "只少 30 分钟"（30 分钟是与用户不可见的中间版本比）。基线来自既有
+        执行归档里第一次读稿回执，不新增持久化。
+        """
+        if reader is None:
+            return None
+        start = 0
+        try:
+            for _ in range(8):
+                page = reader.read(run_id=run_id, thread_id=thread_id,
+                                   actor_user_id=actor_user_id,
+                                   start_index=start, text_offset=0, limit=10)
+                for row in page.get("entries") or []:
+                    try:
+                        body = json.loads(row.get("text") or "{}")
+                    except (TypeError, ValueError):
+                        continue
+                    for call, result in zip(body.get("calls") or [],
+                                            body.get("results") or []):
+                        if call.get("name") != "read_working_draft":
+                            continue
+                        if not result.get("ok"):
+                            continue
+                        content = result.get("content") or {}
+                        revision = content.get("working_revision_id") if isinstance(content, dict) else None
+                        if isinstance(revision, str) and revision:
+                            return revision
+                if page.get("next_start_index") is None:
+                    break
+                start = int(page["next_start_index"])
+        except Exception:  # noqa: BLE001 — 归档读取失败不阻断编辑
+            return None
+        return None
+
+    def _plan_diff(baseline_payload, final_plan):
+        """用户请求开始时的稿 vs 最终稿的差异（day 级 + 活动级）。
+
+        版本链里活动 id 会随整日重建而变化（真机 2026-11-08：同一活动在
+        replace_days 后换了 activity_id），只按 id 对比会把"时间/时长调整"
+        误判成"删除+新增"。匹配顺序：先按 activity_id，再按同一天内
+        同 kind 的先后配对；仍未配对的是新增/删除。整天完全一致的天
+        直接列入 unchanged_days，供"其余天不变"的表述使用。
+        """
+        from Agent.core.contracts.immutable import unfreeze_json
+        baseline_payload = unfreeze_json(baseline_payload) or {}
+        fields = ("kind", "title", "start_time", "duration_minutes",
+                  "origin", "destination", "mode", "place")
+        old_days = {day.get("day_index"): list(day.get("items") or [])
+                    for day in baseline_payload.get("days") or []}
+        new_days = {day.day_index: [item.model_dump(mode="json") for item in day.items]
+                    for day in final_plan.days}
+
+        def same_day(left, right):
+            return (json.dumps(left, sort_keys=True, ensure_ascii=False)
+                    == json.dumps(right, sort_keys=True, ensure_ascii=False))
+
+        unchanged_days, changed_days, activities = [], [], []
+        for day_index in sorted(new_days):
+            old_items, new_items = old_days.get(day_index, []), new_days[day_index]
+            if same_day(old_items, new_items):
+                unchanged_days.append(day_index)
+                continue
+            changed_days.append(day_index)
+            old_by_id = {item.get("activity_id"): item for item in old_items
+                         if item.get("activity_id")}
+            used_old = set()
+            pairs = []
+            for item in new_items:
+                aid = item.get("activity_id")
+                if aid in old_by_id:
+                    pairs.append((old_by_id[aid], item))
+                    used_old.add(aid)
+                else:
+                    pairs.append((None, item))
+            # 未按 id 配对的新活动，按同 kind 的先后顺序找老活动配对
+            remaining_new = [item for old, item in pairs if old is None]
+            remaining_old = [item for item in old_items
+                             if item.get("activity_id") not in used_old]
+            buckets = {}
+            for item in remaining_old:
+                buckets.setdefault(item.get("kind"), []).append(item)
+            replacements = {}
+            for item in remaining_new:
+                bucket = buckets.get(item.get("kind"))
+                replacements[id(item)] = bucket.pop(0) if bucket else None
+            leftover = [item for bucket in buckets.values() for item in bucket]
+            for old_item, new_item in pairs:
+                if old_item is None:
+                    old_item = replacements.get(id(new_item))
+                if old_item is None:
+                    activities.append({"day_index": day_index,
+                                       "title": new_item.get("title"),
+                                       "change": "added"})
+                    continue
+                diff = {key: {"old": old_item.get(key), "new": new_item.get(key)}
+                        for key in fields if old_item.get(key) != new_item.get(key)}
+                if diff:
+                    activities.append({"day_index": day_index,
+                                       "title": new_item.get("title"),
+                                       "change": "modified",
+                                       "changed_fields": diff})
+            for old_item in leftover:
+                activities.append({"day_index": day_index,
+                                   "title": old_item.get("title"),
+                                   "change": "removed"})
+        return {"changed_days": changed_days, "unchanged_days": unchanged_days,
+                "changed_activities": activities}
+
     async def edit(operation, expected_draft_version, expected_revision_id=None,
                    days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,
                    position=None, target_day_index=None, round_trip_required=None, *, actor_user_id=None, thread_id=None,
@@ -613,6 +728,29 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
             })
         elif added_ids:
             change_summary["added_activity_ids"] = added_ids
+        # 整轮变化（相对用户请求开始时的稿）：模型多次提交时，最终回复必须
+        # 按本段总结，不能只引用最后一次提交（真机 2026-11-08："4 小时→1.5
+        # 小时"被说成"只少 30 分钟，其余不变"，因为基准取了不可见的中间版本）。
+        reader = (execution_context or {}).get("_execution_history_reader")
+        baseline_revision_id = _baseline_revision(
+            reader, run_id=run_id, thread_id=thread_id,
+            actor_user_id=actor_user_id)
+        if (baseline_revision_id
+                and baseline_revision_id != new_revision.revision_id):
+            try:
+                baseline_revision = persistence.plan_store.get_revision(
+                    baseline_revision_id, actor_user_id)
+                if baseline_revision is not None:
+                    diff = _plan_diff(baseline_revision.payload or {}, updated)
+                    change_summary["since_run_start"] = {
+                        "baseline_revision_id": baseline_revision_id,
+                        **diff,
+                        "note": ("本次回复描述的变化以本段为准：基线是用户请求开始时"
+                                 "的工作稿，不是上一次提交；unchanged_days 可直接"
+                                 "表述为“其余天保持不变”。"),
+                    }
+            except Exception:  # noqa: BLE001 — 基线加载失败不阻断保存
+                pass
         return {**working_view(draft, plan, new_revision, updated, place_scope=scope),
                 "activity_ids": added_ids,
                 "change_summary": change_summary}

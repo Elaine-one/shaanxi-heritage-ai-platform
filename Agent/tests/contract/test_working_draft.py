@@ -1050,3 +1050,65 @@ async def test_success_then_failure_keeps_saved_revision(composition):
     current = composition.persistence.plan_store.get_revision(
         plan.working_revision_id, ACTOR)
     assert current.payload["days"][0]["items"][0]["start_time"] == "09:30"
+
+
+@pytest.mark.asyncio
+async def test_change_summary_reports_whole_run_against_baseline(composition):
+    """整轮变化以"请求开始时的工作稿"为基准（真机 2026-11-08）。
+
+    同一 Run 多次提交（徒步 240→150→90 分钟）时，最后一次回执的
+    since_run_start 必须对比基线（240）而不是上一次提交（150）——
+    否则回复会把"4 小时→1.5 小时"说成"只少 30 分钟"。
+    """
+    import json as _json
+
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "transport", "title": "西安 → 凤翔", "origin": place("西安"),
+             "destination": place("宝鸡市凤翔区"), "mode": "public_transit",
+             "start_time": "08:30", "duration_minutes": 195},
+        ]},
+        {"day_index": 2, "items": [
+            {"kind": "poi", "title": "太平国家森林公园徒步（轻松版）",
+             "start_time": "09:30", "duration_minutes": 240},
+        ]},
+    ])
+    assert first.ok, first.error_message
+    baseline = saved(composition, first).revision_id
+    identity = first.content["days"][1]["items"][0]["activity_id"]
+
+    class _Reader:
+        def read(self, **kwargs):
+            body = {"calls": [{"name": "read_working_draft",
+                               "arguments": {}}],
+                    "results": [{"ok": True, "content": {
+                        "working_revision_id": baseline}}]}
+            return {"entries": [{"text": _json.dumps(body, ensure_ascii=False)}],
+                    "total_entries": 1, "next_start_index": None}
+
+    context = {"_execution_history_reader": _Reader()}
+
+    tool = build_edit_working_draft_tool(lambda: composition)
+
+    async def edit(**arguments):
+        return await tool.func(
+            expected_draft_version=composition.persistence.planning_store.draft.version,
+            actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+            is_cancelled=lambda: False, execution_context=context, **arguments)
+
+    second = await edit(operation="update", expected_revision_id=baseline,
+                        day_index=2, activity_id=identity, duration_minutes=150)
+    assert second["change_summary"]["working_revision_id"]
+    step2 = second["change_summary"]["working_revision_id"]
+    # 第二次提交（模型视角：只改 90）——回执必须给出 240→90 的整轮差异
+    third = await edit(operation="update", expected_revision_id=step2,
+                       day_index=2, activity_id=identity, duration_minutes=90)
+    summary = third["change_summary"]["since_run_start"]
+    assert summary["baseline_revision_id"] == baseline
+    assert summary["changed_days"] == [2]
+    assert summary["unchanged_days"] == [1]
+    walked = [row for row in summary["changed_activities"]
+              if row["change"] == "modified"
+              and row["changed_fields"].get("duration_minutes")]
+    assert walked, summary
+    assert walked[0]["changed_fields"]["duration_minutes"] == {"old": 240, "new": 90}
