@@ -545,13 +545,24 @@ def test_browser_planning_full_journey(e2e_env):
         assert latest2["last_saved"]["report_version"] == 2, (
             "失败后服务端必须指回最新成功版本")
         # ── 布局（桌面/窄屏）：卡片在会话列内不遮输入区。
+        # 2026-11-08 粘性输入框后，视口坐标随滚动变化（内容从贴底输入框
+        # 下方滚过是设计行为），断言改为布局语义：文档流上输入区在报告卡
+        # 之后，且窄屏输入框粘底可达。
         for width in (1440, 390):
             page.set_viewport_size({"width": width, "height": 900})
-            card_box = page.locator('#c71-report-card').bounding_box()
-            input_box = page.locator('#message-form').bounding_box()
-            assert card_box and input_box
-            assert card_box["y"] + card_box["height"] <= input_box["y"] + 2, (
-                f"报告卡不得覆盖输入区（width={width}）")
+            assert page.evaluate(
+                """() => {
+                    const card = document.getElementById('c71-report-card');
+                    const form = document.getElementById('message-form');
+                    return Boolean(card && form && (card.compareDocumentPosition(form)
+                        & Node.DOCUMENT_POSITION_FOLLOWING));
+                }"""), f"输入区必须位于报告卡之后（width={width}）"
+            if width <= 820:
+                assert page.evaluate(
+                    "() => { const r = document.getElementById('message-form')"
+                    ".getBoundingClientRect();"
+                    " return Math.abs(r.bottom - window.innerHeight) < 4; }"), (
+                    f"窄屏粘性输入框必须贴底可达（width={width}）")
             # 更新失败态下按钮文案是「生成攻略」（saved=false）——两态都应有可用动作。
             assert page.locator('#c71-report-card :is(button, a)').first.is_visible()
         page.set_viewport_size({"width": 1440, "height": 900})
@@ -1760,15 +1771,16 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             ]
             assert "从哪出发" in legends[0] and "玩几天" in legends[1]
             assert "偏好" in legends[2]
-            # 每题的选项与输入入口按题目定义渲染（2026-11-08：自由输入
-            # 改为每题显式的「自己填写」入口，输入框默认隐藏）。
+            # 每题的选项与输入入口按题目定义渲染（2026-11-08：自定义填写
+            # 是同组的「其他：[输入框]」选项，输入框直接可见）。
             assert items.nth(0).locator(".agent-question-option").count() == 2
-            assert items.nth(1).locator(".agent-question-custom-toggle").count() == 1
+            assert items.nth(1).locator(".agent-question-custom-chip").count() == 1
             assert items.nth(1).locator(".agent-question-custom-input").count() == 1
-            assert items.nth(1).locator(".agent-question-custom").is_hidden()
-            # 第 3 题 allow_free_text=False：只有选项、无「自己填写」入口
-            assert items.nth(2).locator(".agent-question-custom-toggle").count() == 0
-            return "3 题按定义渲染；仅限选项题无自由输入入口"
+            assert items.nth(1).locator(".agent-question-custom-input").is_visible()
+            # 第 3 题 allow_free_text=False：只有选项、无「其他」入口
+            assert items.nth(2).locator(".agent-question-custom-chip").count() == 0
+            assert items.nth(2).locator(".agent-question-custom-input").count() == 0
+            return "3 题按定义渲染；仅限选项题无「其他」入口"
 
         record("T3-①", "批量卡渲染 N 题（选项/自由输入入口/仅选项）",
                check_batch_renders)
@@ -1835,7 +1847,6 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             # （主输入框在第 ④ 步填的是**第一个未答题**即第 1 题，故这里
             # 显式覆盖第 1 题并单独填第 2 题，不依赖上一步的落点。）
             items.nth(0).locator(".agent-question-option").first.click()
-            items.nth(1).locator(".agent-question-custom-toggle").click()
             items.nth(1).locator(".agent-question-custom-input").fill("4天")
             items.nth(2).locator(".agent-question-option").first.click()
             page.locator(".agent-question.is-batch .agent-question-confirm").click()

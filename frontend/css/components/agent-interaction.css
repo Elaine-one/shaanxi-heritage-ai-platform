@@ -67,16 +67,36 @@
 .agent-question-option[aria-pressed="true"] {
     border-color: #bc2e2e; color: #8f2323; background: #fdf1ee;
 }
-.agent-question-custom-toggle {
-    align-self: flex-start; margin-top: 6px; padding: 2px 0;
-    border: 0; color: #8a6d2f; background: transparent;
-    font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline;
+/* 「其他：[输入框]」与预设选项同组同层级（2026-11-08）：不再用单独的
+   链接展开输入框；chip 与预设选项共用一套选中/悬停视觉。 */
+.agent-question-custom-item {
+    display: inline-flex; flex-wrap: wrap; align-items: center;
+    gap: 6px; flex: 0 1 auto; min-width: 180px;
 }
-.agent-question-custom { margin-top: 6px; }
+.agent-question-custom-chip {
+    padding: 5px 11px; border: 1px solid #e0d4ba; border-radius: 999px;
+    color: #4a4234; background: #fffdf7; font: inherit; font-size: 13px;
+    line-height: 1.6; cursor: pointer;
+}
 .agent-question-custom-input {
-    width: 100%; box-sizing: border-box; padding: 7px 10px;
-    border: 1px solid #e0d4ba; border-radius: 8px;
-    color: #3c3629; background: #fffdf7; font: inherit; font-size: 14px;
+    flex: 1 1 130px; min-width: 120px; max-width: 240px; box-sizing: border-box;
+    padding: 5px 10px; border: 1px solid #e0d4ba; border-radius: 8px;
+    color: #3c3629; background: #fffdf7; font: inherit; font-size: 13px;
+}
+.agent-question-custom-chip:hover { border-color: #c9a75c; }
+.agent-question-custom-chip[aria-pressed="true"] {
+    border-color: #bc2e2e; color: #8f2323; background: #fdf1ee;
+}
+.agent-question-custom-item.is-active .agent-question-custom-input {
+    border-color: #bc2e2e;
+}
+.agent-question-custom-chip:focus-visible,
+.agent-question-custom-input:focus-visible {
+    outline: 2px solid #bc2e2e; outline-offset: 2px;
+}
+@media (max-width: 520px) {
+    .agent-question-custom-item { flex: 1 1 100%; min-width: 0; }
+    .agent-question-custom-input { flex: 1 1 120px; max-width: none; }
 }
 .agent-question-confirm {
     align-self: flex-start; margin-top: 0; padding: 8px 18px;

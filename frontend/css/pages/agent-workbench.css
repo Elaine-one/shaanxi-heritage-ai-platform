@@ -490,8 +490,11 @@ body.is-resizing * {
 .ask-lookup-item { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed #eadfc8; }
 .ask-lookup-item:first-of-type { border-top: 0; }
 .ask-lookup-question { margin: 0 0 2px; font-size: 13px; font-weight: 700; color: #4a4234; }
-.ask-lookup-options { margin: 2px 0; padding-left: 18px; font-size: 12.5px; color: #8a7d63; }
-.ask-lookup-options li { margin: 1px 0; }
+/* 选中项直接在原选项上标记（✓ + 适度加粗）；未选项保持正常可读。 */
+.ask-lookup-options { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.ask-lookup-options li { margin: 0; color: #5d5240; font-size: 13px; line-height: 1.7; }
+.ask-lookup-options li.is-picked { color: #2b2620; font-weight: 600; }
+/* 仅"无法可靠还原"的旧记录回退用：保留原始回答文本。 */
 .ask-lookup-answer { margin: 3px 0 0; font-size: 13px; color: #3c3629; }
 .sources-box:empty { display: none; }
 /* ── 过程折叠行（B07-D22/P3，对齐 deepseek-harness）──

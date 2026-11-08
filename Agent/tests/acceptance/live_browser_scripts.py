@@ -135,8 +135,8 @@ def _answer_question_if_any(page, *, default="西安市"):
             item = items.nth(index)
             if item.locator(".agent-question-option").count():
                 item.locator(".agent-question-option").first.click()
-            elif item.locator(".agent-question-custom-toggle").count():
-                item.locator(".agent-question-custom-toggle").click()
+            elif item.locator(".agent-question-custom-input").count():
+                # 2026-11-08：「其他：输入框」直接可见，填入即选中该组。
                 item.locator(".agent-question-custom-input").fill(default)
         page.locator(".agent-question.is-batch .agent-question-confirm").click()
         _wait_idle(page)

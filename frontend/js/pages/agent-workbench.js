@@ -347,8 +347,10 @@
 
         /* 问答原貌（按需查看）：用持久化 provenance 逐题对应——
            interaction_question.questions[].id ↔ interaction_answer.question_id，
-           不按答案文本猜字段。旧会话（无 questions[]）退化为单块
-           “选项 + 当时那条回答”。 */
+           不按答案文本猜字段。选中项直接标在原选项上（✓ + 加粗），
+           自定义答案是同组的「其他：原文」；只有**无法可靠还原**的记录
+           （如多选连接文本存在编码歧义）才保留"你的回答：…"原文行，
+           不伪造勾选。历史只读，展开内容没有任何可点击改变答案的入口。 */
         function buildAskLookup(message, answers, fallbackAnswer) {
             const provenance = message.provenance || {};
             const questions = Array.isArray(provenance.questions)
@@ -357,6 +359,7 @@
             const options = Array.isArray(provenance.options)
                 ? provenance.options.filter(value => typeof value === 'string' && value)
                 : [];
+            const resolve = window.C71AskReview?.resolveSelections;
             const pick = questionId => (answers instanceof Map
                 ? (answers.get(String(questionId ?? '')) || '') : '');
             const items = questions.length
@@ -365,9 +368,11 @@
                     options: Array.isArray(question.options)
                         ? question.options.filter(value => typeof value === 'string' && value)
                         : [],
+                    multiSelect: question.multi_select === true,
                     answer: pick(question.id),
                 }))
-                : [{ prompt: '', options, answer: fallbackAnswer || '' }];
+                : [{ prompt: '', options, multiSelect: provenance.multi_select === true,
+                     answer: fallbackAnswer || '' }];
             if (!items.some(item => item.options.length || item.answer)) return null;
             const details = document.createElement('details');
             details.className = 'ask-lookup';
@@ -384,17 +389,36 @@
                         ? `${index + 1}. ${item.prompt}` : item.prompt;
                     block.append(question);
                 }
+                const resolved = resolve
+                    ? resolve(item.options, item.multiSelect, item.answer)
+                    : { kind: 'raw', selected: [], extra: item.answer || '' };
                 if (item.options.length) {
                     const list = document.createElement('ul');
                     list.className = 'ask-lookup-options';
+                    const picked = new Set(resolved.selected || []);
                     item.options.forEach(option => {
                         const li = document.createElement('li');
-                        li.textContent = option;
+                        const isPicked = picked.has(option);
+                        li.textContent = isPicked ? `✓ ${option}` : option;
+                        if (isPicked) li.className = 'is-picked';
                         list.append(li);
                     });
+                    if (resolved.extra) {
+                        const li = document.createElement('li');
+                        li.className = 'is-picked';
+                        li.textContent = `✓ 其他：${resolved.extra}`;
+                        list.append(li);
+                    }
                     block.append(list);
-                }
-                if (item.answer) {
+                    // 编码歧义等无法可靠还原的记录：如实保留原始回答。
+                    if (resolved.kind === 'raw') {
+                        const raw = document.createElement('p');
+                        raw.className = 'ask-lookup-answer';
+                        raw.textContent = `你的回答：${resolved.extra || item.answer}`;
+                        block.append(raw);
+                    }
+                } else if (item.answer) {
+                    // 旧记录没有存选项：保留原始回答文本。
                     const answer = document.createElement('p');
                     answer.className = 'ask-lookup-answer';
                     answer.textContent = `你的回答：${item.answer}`;

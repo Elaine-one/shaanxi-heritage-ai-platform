@@ -274,43 +274,60 @@ test('批量：进度独立于主按钮，必答未齐禁用，提交按题配�
     }]]);
 });
 
-test('自己填写：默认不出现输入框，激活后才显示；提交自定义文本', async () => {
+test('其他：与预设选项同组、输入框直接可见；输入即选中、提交自定义原文', async () => {
     const ctx = mount(single());
-    const toggle = byClass(ctx.container, 'agent-question-custom-toggle');
-    const wrap = byClass(ctx.container, 'agent-question-custom');
+    const chip = byClass(ctx.container, 'agent-question-custom-chip');
     const input = byClass(ctx.container, 'agent-question-custom-input');
-    assert.strictEqual(wrap.hidden, true, '每题不再常驻空输入框');
-    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false');
-
-    toggle.dispatch('click');
-    assert.strictEqual(wrap.hidden, false);
-    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true');
-    assert.strictEqual(progressText(ctx.container), '已填写 0/1', '只打开输入框不算已填写');
+    assert.ok(chip && input, '「其他：输入框」应与预设选项同组直接可见');
+    assert.strictEqual(chip.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/1', '只出现输入框不算已填写');
 
     input.value = '从渭南出发';
     input.dispatch('input');
+    assert.strictEqual(chip.getAttribute('aria-pressed'), 'true', '输入即选中「其他」');
     assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
 
     await ctx.handle.submit();
-    assert.deepStrictEqual(ctx.calls, [['从渭南出发']]);
+    assert.deepStrictEqual(ctx.calls, [['从渭南出发']], '提交值是输入的原文');
 });
 
-test('预设与自定义互斥：先选预设再填写，或先填写再选预设，提交值随之同步', async () => {
+test('其他 chip：单选重复点击保持选中，多选再次点击取消', () => {
+    const singleCtx = mount(single());
+    singleCtx.handle; // 挂载
+    const singleChip = byClass(singleCtx.container, 'agent-question-custom-chip');
+    const singleInput = byClass(singleCtx.container, 'agent-question-custom-input');
+    singleInput.value = '汉中';
+    singleInput.dispatch('input');
+    singleChip.dispatch('click');
+    assert.strictEqual(singleChip.getAttribute('aria-pressed'), 'true', '单选重复点击不取消');
+    assert.strictEqual(progressText(singleCtx.container), '已填写 1/1，可以提交');
+
+    const multiCtx = mount(single({ multi_select: true, prompt: '想去哪些项目？' }));
+    const multiChip = byClass(multiCtx.container, 'agent-question-custom-chip');
+    const multiInput = byClass(multiCtx.container, 'agent-question-custom-input');
+    multiInput.value = '特殊安排';
+    multiInput.dispatch('input');
+    assert.strictEqual(multiChip.getAttribute('aria-pressed'), 'true');
+    multiChip.dispatch('click');
+    assert.strictEqual(multiChip.getAttribute('aria-pressed'), 'false', '多选再次点击取消');
+    assert.strictEqual(multiInput.value, '');
+    assert.strictEqual(progressText(multiCtx.container), '已填写 0/1');
+});
+
+test('预设与自定义互斥：先选预设再输入，或输入后点预设，界面/计数/提交值一致', async () => {
     const ctx = mount(single());
     const [xian] = options(ctx.container);
-    const toggle = byClass(ctx.container, 'agent-question-custom-toggle');
-    const wrap = byClass(ctx.container, 'agent-question-custom');
+    const chip = byClass(ctx.container, 'agent-question-custom-chip');
     const input = byClass(ctx.container, 'agent-question-custom-input');
 
     xian.dispatch('click');
-    toggle.dispatch('click');
-    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '切到自己填写会清掉预设选中');
-    input.value = '汉中';
+    input.value = '汉中市';
     input.dispatch('input');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '输入自定义会取消预设选中');
 
     xian.dispatch('click');
-    assert.strictEqual(wrap.hidden, true, '切回预设会收起并清空自定义输入');
-    assert.strictEqual(input.value, '');
+    assert.strictEqual(input.value, '', '切回预设会清空自定义输入');
+    assert.strictEqual(chip.getAttribute('aria-pressed'), 'false');
     assert.strictEqual(xian.getAttribute('aria-pressed'), 'true');
     assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
 
@@ -320,9 +337,7 @@ test('预设与自定义互斥：先选预设再填写，或先填写再选预�
 
 test('清空自定义文本：计数回落、确认禁用，不会提交空答案', async () => {
     const ctx = mount(single());
-    const toggle = byClass(ctx.container, 'agent-question-custom-toggle');
     const input = byClass(ctx.container, 'agent-question-custom-input');
-    toggle.dispatch('click');
     input.value = '汉中';
     input.dispatch('input');
     assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');

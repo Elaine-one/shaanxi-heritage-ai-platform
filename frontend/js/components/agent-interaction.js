@@ -5,7 +5,8 @@
        统一规则（2026-11-08）：
        - 单选：点击选中、再点保持、点他项替换；不自动提交。
        - 多选：再次点击取消，题目标注"可多选"。
-       - 自己填写：每题一个显式入口，激活后才出现输入框；与预设选项互斥。
+       - 自定义填写："其他：[输入框]"与预设选项同组同层级、输入框直接
+         可见；输入即选中"其他"，选预设取消"其他"，清空文字不算已填写。
        - 每题状态只有一个来源（selection），界面、完成计数和提交值都由它
          生成，切换/清空时同步清理，杜绝"界面显示 A，实际提交 B"。
        - 批量提交：进度独立展示，主按钮"确认并继续"，必答未齐时禁用。 */
@@ -55,7 +56,7 @@
         hint.className = 'agent-question-hint';
         hint.textContent = projectSelection
             ? '可选择想去的项目（标注「可多选」的题再次点击可取消），也可选「按我的收藏推荐」交给助手。'
-            : '选择或自己填写后，点「确认并继续」提交。';
+            : '选择选项或在「其他」里填写，点「确认并继续」提交。';
 
         const errorNote = document.createElement('p');
         errorNote.className = 'agent-question-error';
@@ -90,23 +91,23 @@
             if (!busy && !answered) confirm.textContent = '确认并继续';
             rows.forEach(function (row) {
                 row.item.classList.toggle('is-answered', Boolean(selectionAnswer(row)));
-                row.customButton?.setAttribute('aria-expanded',
+                // 「其他」与预设选项同一选中语义：aria-pressed / checkbox。
+                row.customChip?.setAttribute('aria-pressed',
                     String(row.selection.mode === 'custom'));
+                row.customItem?.classList.toggle('is-active',
+                    row.selection.mode === 'custom');
             });
         }
 
         function clearCustom(row) {
             row.selection.text = '';
             if (row.selection.mode === 'custom') row.selection.mode = null;
-            if (row.input) {
-                row.input.value = '';
-                row.inputWrap.hidden = true;
-            }
+            if (row.input) row.input.value = '';
         }
 
         function pickOption(row, option) {
             if (busy || answered || disposed) return;
-            // 预设选项：清空自定义输入（界面与提交值同时回到选项）。
+            // 预设选项：取消自定义选择并清空输入（界面与提交值同时回到选项）。
             clearCustom(row);
             if (row.multi) {
                 // 收藏项目多选：「按我的收藏推荐」与具体项目互斥。
@@ -129,25 +130,23 @@
             syncState();
         }
 
-        function toggleCustom(row) {
+        /* 「其他」是同组的一个选项（2026-11-08）：点击即选中并聚焦输入框；
+           单选重复点击保持选中（与预设选项同一规则），多选再次点击取消。 */
+        function pickCustom(row) {
             if (busy || answered || disposed) return;
-            if (row.selection.mode === 'custom') {
-                // 关闭自己填写：清空并回到未答（选项此前已清空）。
-                row.selection.mode = null;
-                row.selection.text = '';
-                row.input.value = '';
-                row.inputWrap.hidden = true;
-            } else {
-                row.selection.mode = 'custom';
-                row.selection.options.clear();
-                row.optionButtons.forEach(function (item) {
-                    item.setAttribute('aria-pressed', 'false');
-                });
-                row.inputWrap.hidden = false;
-                row.input.value = row.selection.text || '';
-                row.input.focus();
+            if (row.multi && row.selection.mode === 'custom') {
+                clearCustom(row);
+                syncState();
+                return;
             }
+            row.selection.options.clear();
+            row.optionButtons.forEach(function (item) {
+                item.setAttribute('aria-pressed', 'false');
+            });
+            row.selection.mode = 'custom';
+            errorNote.textContent = '';
             syncState();
+            row.input.focus();
         }
 
         function buildRow(question, index, parent) {
@@ -169,11 +168,14 @@
                 multi: question.multi_select === true,
                 selection: { mode: null, options: new Set(), text: '' },
                 optionButtons: [],
-                customButton: null,
+                customChip: null,
+                customItem: null,
                 input: null,
-                inputWrap: null,
             };
-            if (optionList.length) {
+            const freeTextAllowed = question.allow_free_text !== false;
+            if (optionList.length || freeTextAllowed) {
+                // 预设选项与「其他」同组同层级（2026-11-08）：
+                // 其他：[输入框] 直接可见，不再是单独展开的链接。
                 const choices = document.createElement('div');
                 choices.className = 'agent-question-choices';
                 if (row.multi) {
@@ -202,37 +204,48 @@
                     controls.push(button);
                     choices.append(button);
                 });
+                if (freeTextAllowed) {
+                    const customItem = document.createElement('span');
+                    customItem.className = 'agent-question-custom-item';
+                    const chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'agent-question-custom-chip';
+                    chip.textContent = '其他：';
+                    chip.setAttribute('aria-pressed', 'false');
+                    if (row.multi) chip.setAttribute('role', 'checkbox');
+                    chip.addEventListener('click', function () { pickCustom(row); });
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.className = 'agent-question-custom-input';
+                    input.placeholder = '输入你的答案';
+                    input.setAttribute('aria-label', '其他：填写你自己的答案');
+                    input.addEventListener('input', function () {
+                        if (busy || answered || disposed) return;
+                        if (input.value.trim()) {
+                            // 输入即选中「其他」：预设选择同时取消（互斥）。
+                            if (row.selection.options.size) {
+                                row.selection.options.clear();
+                                row.optionButtons.forEach(function (button) {
+                                    button.setAttribute('aria-pressed', 'false');
+                                });
+                            }
+                            row.selection.mode = 'custom';
+                        } else if (row.selection.mode === 'custom') {
+                            // 清空文字即视为未答，计数和按钮同步回落。
+                            row.selection.mode = null;
+                        }
+                        row.selection.text = input.value;
+                        errorNote.textContent = '';
+                        syncState();
+                    });
+                    customItem.append(chip, input);
+                    row.customChip = chip;
+                    row.customItem = customItem;
+                    row.input = input;
+                    controls.push(chip, input);
+                    choices.append(customItem);
+                }
                 item.append(choices);
-            }
-            if (question.allow_free_text !== false) {
-                const custom = document.createElement('button');
-                custom.type = 'button';
-                custom.className = 'agent-question-custom-toggle';
-                custom.textContent = '自己填写';
-                custom.setAttribute('aria-expanded', 'false');
-                custom.addEventListener('click', function () { toggleCustom(row); });
-                const wrap = document.createElement('div');
-                wrap.className = 'agent-question-custom';
-                wrap.hidden = true;
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.className = 'agent-question-custom-input';
-                input.placeholder = '输入你自己的答案';
-                input.addEventListener('input', function () {
-                    if (busy || answered || disposed) return;
-                    if (row.selection.mode !== 'custom') row.selection.mode = 'custom';
-                    row.selection.text = input.value;
-                    // 清空文字即视为未答，计数和按钮同步回落。
-                    if (!input.value.trim()) row.selection.mode = null;
-                    errorNote.textContent = '';
-                    syncState();
-                });
-                wrap.append(input);
-                row.customButton = custom;
-                row.inputWrap = wrap;
-                row.input = input;
-                controls.push(custom, input);
-                item.append(custom, wrap);
             }
             rows.push(row);
             parent.append(item);
@@ -351,10 +364,7 @@
                 target.optionButtons.forEach(function (item) {
                     item.setAttribute('aria-pressed', 'false');
                 });
-                if (target.input) {
-                    target.inputWrap.hidden = false;
-                    target.input.value = value;
-                }
+                if (target.input) target.input.value = value;
             }
             errorNote.textContent = '';
             syncState();
