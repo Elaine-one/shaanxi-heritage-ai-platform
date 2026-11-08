@@ -30,6 +30,7 @@ FRONTEND = REPO_ROOT / "frontend"
 PLANNING_JS = FRONTEND / "js" / "pages" / "planning-draft.js"
 WORKBENCH_JS = FRONTEND / "js" / "pages" / "agent-workbench.js"
 COMPACT_JS = FRONTEND / "js" / "pages" / "user" / "compact-planning.js"
+NOTICE_COPY_JS = FRONTEND / "js" / "shared" / "notice-copy.js"
 WORKBENCH_HTML = FRONTEND / "pages" / "agent-workbench.html"
 PROFILE_HTML = FRONTEND / "pages" / "profile.html"
 PLANNING_CSS = FRONTEND / "css" / "pages" / "planning-draft.css"
@@ -224,19 +225,35 @@ def test_c16_no_fake_progress_percent_in_stream_consumers():
 
 
 def test_c16_fixed_copy_vocabulary_present():
-    """D-6 固定文案词表存在（不泄露内部，按码映射）。"""
+    """D-6 固定文案词表存在（不泄露内部，按码映射）。
+
+    2026-11-08 阅读统一：终态失败/限制文案收敛到 shared/notice-copy.js
+    唯一来源（两页委托调用），页面内不再各留一份副本；本用例改为断言
+    "页面委托 + 共享模块持有全部终态码文案"。
+    """
     workbench = _read(WORKBENCH_JS)
     # B07-C19.1 #6：工作台的取消与发送合并成同一颗钮，该按钮的用户可见
     # 文案由「取消生成」变为「停止生成」（title/aria-label）；「取消生成」
     # 在工作台只剩规划面板那个按钮，文案在 HTML 不在本 JS 里。
-    for copy in ("已按您的请求取消本次生成", "正在取消…", "正在回复…",
+    for copy in ("正在取消…", "正在回复…",
                  "连接中断，正在重连…", "请先登录后再使用智能规划",
-                 "候选行程生成能力未装配", "停止生成"):
+                 "停止生成"):
         assert copy in workbench, f"agent-workbench.js 缺固定文案：{copy}"
     compact = _read(COMPACT_JS)
-    for copy in ("已按您的请求取消本次生成", "正在取消…", "正在回复…",
-                 "候选行程生成能力未装配", "取消生成"):
+    for copy in ("正在取消…", "正在回复…", "取消生成"):
         assert copy in compact, f"compact-planning.js 缺固定文案：{copy}"
+    notice = _read(NOTICE_COPY_JS)
+    for code in ("RUN_CANCELLED", "PLANNING_CAPABILITY_UNAVAILABLE",
+                 "MODEL_PROVIDER_UNAVAILABLE", "KNOWLEDGE_DEGRADED",
+                 "MODEL_PROVIDER_REJECTED", "REPORT_DRAFT_INVALID",
+                 "RUN_LIMIT_EXCEEDED", "RUN_FAILED"):
+        assert f"{code}:" in notice, f"notice-copy.js 缺终态码文案：{code}"
+    for copy in ("已按你的请求取消本次处理", "生成候选行程的能力还没就绪",
+                 "执行上限"):
+        assert copy in notice, f"notice-copy.js 缺固定文案：{copy}"
+    for relative in (WORKBENCH_JS, COMPACT_JS):
+        assert "C71NoticeCopy" in _read(relative), (
+            f"{relative} 应委托 shared/notice-copy.js 的文案源")
 
 
 def test_c16_streaming_bubble_markup_and_styles_aligned():

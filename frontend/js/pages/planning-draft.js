@@ -109,7 +109,10 @@
             if (response.status === 200 || response.status === 201) return response.json();
             var safeMessage = '请求未能完成，请稍后重试。';
             return response.json().catch(function () { return null; }).then(function (payload) {
-                if (payload && typeof payload.message === 'string' && payload.message.length <= 120) {
+                /* 未知/内部异常正文不回显：共享模块把关，内部名词换兜底。 */
+                if (window.C71NoticeCopy) {
+                    safeMessage = window.C71NoticeCopy.fromPayload(payload);
+                } else if (payload && typeof payload.message === 'string' && payload.message.length <= 120) {
                     safeMessage = payload.message;
                 }
                 var error = new Error(safeMessage);
@@ -374,7 +377,7 @@
                     gap.appendChild(el('p', 'ph-plan-snapshot-gap-title',
                         '还不能生成报告'));
                     var row = el('div', 'ph-plan-missing-row');
-                    (blockers.length ? blockers : ['还没有行程工作稿']).forEach(function (label) {
+                    (blockers.length ? blockers : ['还没有当前行程']).forEach(function (label) {
                         row.appendChild(el('span', 'ph-plan-missing-item', label));
                     });
                     gap.appendChild(row);
@@ -395,7 +398,7 @@
                     /* 交付资格未加载时的兜底：只建议，不宣称“不能生成”。 */
                     var missing = state.readiness.missing_labels.length
                         ? state.readiness.missing_labels
-                        : ['至少一项偏好来源'];
+                        : ['出行偏好'];
                     var soft = el('div', 'ph-plan-snapshot-gap');
                     soft.appendChild(el('p', 'ph-plan-snapshot-gap-title',
                         '建议补充（不阻塞报告）'));
@@ -1239,7 +1242,7 @@
         function onStart() {
             if (!state.draft || !state.candidate || state.starting) return;
             if (!(state.candidate.days || []).length) {
-                setStatus('先通过 edit_working_draft 添加至少一个行程日与活动，再制作攻略。', true); return;
+                setStatus('先在行程里加上至少一天的安排，再生成攻略。', true); return;
             }
             if (!_globalReportRequests.length) {
                 setStatus('对话入口未加载，请刷新页面后重试。', true); return;
@@ -1252,7 +1255,7 @@
             Promise.resolve().then(function () {
                 return _globalReportRequests[0]({
                     threadId: state.draft.thread_id,
-                    text: '请按当前行程工作稿生成或更新攻略，完成必要核对后自动保存。',
+                    text: '帮我生成攻略',
                 });
             }).then(function () {
                 if (state.draft?.thread_id !== reportThread) return;

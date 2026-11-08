@@ -177,18 +177,19 @@ test('compact entry uses the shared classifier and reconciles transport loss', (
 });
 
 test('budget copy never claims the saved user input did not take effect', () => {
-  const cases = [
-    ['frontend/js/pages/agent-workbench.js', 'errorCopy'],
-    ['frontend/js/pages/user/compact-planning.js', 'statusCopy'],
-  ];
-  for (const [relative, name] of cases) {
+  // 2026-11-08 阅读统一：两页文案收敛到 shared/notice-copy.js 唯一来源，
+  // 页面只做委托；预算文案的语义断言落在共享模块上。
+  for (const relative of ['frontend/js/pages/agent-workbench.js',
+    'frontend/js/pages/user/compact-planning.js']) {
     const source = fs.readFileSync(path.join(root, relative), 'utf8');
-    const code = extractFunction(source, name);
-    const copy = vm.runInNewContext(`(${code})`, {})('RUN_LIMIT_EXCEEDED');
-    assert.doesNotMatch(copy, /未生效/);
-    assert.match(copy, /保留/);
-    assert.doesNotMatch(copy, /成功/);
+    assert.match(source, /C71NoticeCopy/, relative);
   }
+  const copy = require('../../js/shared/notice-copy.js');
+  const budget = copy.statusCopy('RUN_LIMIT_EXCEEDED');
+  assert.doesNotMatch(budget, /未生效/);
+  assert.match(budget, /保留/);
+  assert.doesNotMatch(budget, /成功/);
+  assert.doesNotMatch(budget, /预算/);
 });
 
 test('retry text never overwrites a draft typed while the Run was active', () => {

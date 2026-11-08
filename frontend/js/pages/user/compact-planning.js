@@ -75,7 +75,14 @@
         const headers = new Headers(options.headers || {});
         if (options.body) { headers.set('Content-Type', 'application/json'); headers.set('X-CSRFToken', await csrf()); }
         const r = await fetch(api + path, { ...options, headers, credentials: 'include' });
-        if (!r.ok) { let p = {}; try { p = await r.json(); } catch (_) {} const e = new Error(p.message || '请求未完成'); e.code = p.code; throw e; }
+        if (!r.ok) {
+            let p = {}; try { p = await r.json(); } catch (_) {}
+            // 未知/内部异常正文不回显（shared/notice-copy.js 统一把关）。
+            const e = new Error(window.C71NoticeCopy
+                ? window.C71NoticeCopy.fromPayload(p) : '请求未完成');
+            e.code = p.code;
+            throw e;
+        }
         return r;
     }
 
@@ -250,29 +257,11 @@
     }
 
     function statusCopy(code) {
-        if (code === 'RUN_CANCELLED') return '已按您的请求取消本次生成';
-        if (code === 'PLANNING_CAPABILITY_UNAVAILABLE') return '候选行程生成能力未装配';
-        if (code === 'MODEL_PROVIDER_UNAVAILABLE') return '对话服务暂时不可用，请稍后重试';
-        // T4-2：图谱断路期降级文案（对话可继续，仅该查询跳过）。
-        if (code === 'KNOWLEDGE_DEGRADED') {
-            return '知识图谱暂时不可查询，本次查询已跳过；可稍后再问或换一种查法';
-        }
-        if (code === 'MODEL_PROVIDER_REJECTED') {
-            return '模型这一轮返回了无法执行的操作，已停止；已记录的条件不会丢，'
-                + '直接继续或换一种说法即可';
-        }
-        if (code === 'REPORT_DRAFT_INVALID') {
-            return '本次攻略未生成：工作稿存在事实缺口（日期/时刻/交通/返程等），'
-                + '报告阶段不能改稿；请修改工作稿后重新生成';
-        }
-        if (code === 'RUN_LIMIT_EXCEEDED') {
-            return '本轮处理预算已用完，执行已停止；已记录的需求和工作稿会保留。'
-                + '本次未生成保存的报告';
-        }
-        if (code === 'RUN_FAILED') {
-            return '本次生成未完成；工作稿和已保存内容会保留，请查看实际状态后重试';
-        }
-        return '对话暂时无法继续，请稍后重试';
+        // 两页共用的唯一文案源（shared/notice-copy.js）：失败说明讲
+        // "停了/什么还在/下一步"，不出现执行轮次、预算、内部对象名。
+        return window.C71NoticeCopy
+            ? window.C71NoticeCopy.statusCopy(code)
+            : '对话暂时无法继续，请稍后重试';
     }
     // Python output_end counts Unicode code points; Array.from mirrors that
     // when trimming replay deltas split across multiple SSE frames.
@@ -1045,8 +1034,9 @@
                         }
                     }
                 } else if (state.threadId === runThreadId) {
-                    add('assistant', err.message);
-                    $('planning-compact-status').textContent = '发送失败，请重试';
+                    // 失败是产品通知，不冒充助手正文（2026-11-08 阅读统一）：
+                    // 简短说明进状态行，不再往对话流里插一条"助手"气泡。
+                    $('planning-compact-status').textContent = err.message || '发送失败，请重试';
                 }
             } finally {
                 window.C71Session.endSend(sessionEntry);

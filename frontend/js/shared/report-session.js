@@ -17,9 +17,20 @@
 
   var ASSESSMENT_TEXT = {
     complete: '攻略已生成并保存，可查看或下载。',
-    partial: '当前为已保存预览：部分核心安排仍待落实，详见报告中的待办。',
-    needs_decision: '当前为待确认预览：核心安排仍需你选择或补充条件，确认后重新生成最终攻略。',
+    partial: '攻略已保存；其中未核实的安排在报告里逐条标注了「待核实」。',
+    needs_decision: '攻略还未保存：需要你先确认几项核心安排，再重新生成。',
   };
+
+  /* 已保存 ≠ 没有待确认：pending_count 来自行程 findings（服务端与
+     /plans 列表同一口径），有多少说多少，不用"已保存预览"这类组合词。 */
+  function assessmentTextFor(assessment, pendingCount) {
+    if (assessment === 'partial'
+        && Number.isInteger(pendingCount) && pendingCount > 0) {
+      return '攻略已保存；其中 ' + pendingCount
+        + ' 项安排还需要核实或确认（报告里已逐条标注）。';
+    }
+    return ASSESSMENT_TEXT[assessment] || '';
+  }
 
   function createSessionState() {
     return { threads: {} };
@@ -202,7 +213,8 @@
       operationId: latest.operation_id,
       saved: saved,
       assessment: saved ? (latest.assessment || null) : (lastSaved ? lastSaved.assessment : null),
-      assessmentText: saved ? (ASSESSMENT_TEXT[latest.assessment] || '') : '',
+      pendingCount: saved && Number.isInteger(latest.pending_count) ? latest.pending_count : null,
+      assessmentText: saved ? assessmentTextFor(latest.assessment, latest.pending_count) : '',
       review: review,
       reviewText: reviewTextFor(review),
       reportVersion: saved ? (latest.report_version || null) : (lastSaved ? lastSaved.report_version : null),

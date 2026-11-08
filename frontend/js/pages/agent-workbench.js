@@ -66,8 +66,10 @@
         if (!response.ok) {
             let payload = null;
             try { payload = await response.json(); } catch (_) { /* fixed safe message below */ }
-            const safeMessage = typeof payload?.message === 'string' && payload.message.length <= 120
-                ? payload.message : '请求未能完成，请稍后重试。';
+            // 未知/内部异常正文不回显（shared/notice-copy.js 统一把关）。
+            const safeMessage = window.C71NoticeCopy
+                ? window.C71NoticeCopy.fromPayload(payload)
+                : '请求未能完成，请稍后重试。';
             throw new CanonicalRequestError(safeMessage, response.status, payload?.code || 'REQUEST_FAILED');
         }
         return response;
@@ -343,18 +345,76 @@
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
         }
 
-        function messageElement(message, { answered = false, answerSummary = '' } = {}) {
+        /* 问答原貌（按需查看）：用持久化 provenance 逐题对应——
+           interaction_question.questions[].id ↔ interaction_answer.question_id，
+           不按答案文本猜字段。旧会话（无 questions[]）退化为单块
+           “选项 + 当时那条回答”。 */
+        function buildAskLookup(message, answers, fallbackAnswer) {
+            const provenance = message.provenance || {};
+            const questions = Array.isArray(provenance.questions)
+                ? provenance.questions.filter(item => item && typeof item === 'object')
+                : [];
+            const options = Array.isArray(provenance.options)
+                ? provenance.options.filter(value => typeof value === 'string' && value)
+                : [];
+            const pick = questionId => (answers instanceof Map
+                ? (answers.get(String(questionId ?? '')) || '') : '');
+            const items = questions.length
+                ? questions.map((question, index) => ({
+                    prompt: question.prompt || `第 ${index + 1} 题`,
+                    options: Array.isArray(question.options)
+                        ? question.options.filter(value => typeof value === 'string' && value)
+                        : [],
+                    answer: pick(question.id),
+                }))
+                : [{ prompt: '', options, answer: fallbackAnswer || '' }];
+            if (!items.some(item => item.options.length || item.answer)) return null;
+            const details = document.createElement('details');
+            details.className = 'ask-lookup';
+            const summary = document.createElement('summary');
+            summary.textContent = '查看当时的问题与选项';
+            details.append(summary);
+            items.forEach((item, index) => {
+                const block = document.createElement('div');
+                block.className = 'ask-lookup-item';
+                if (item.prompt) {
+                    const question = document.createElement('p');
+                    question.className = 'ask-lookup-question';
+                    question.textContent = questions.length
+                        ? `${index + 1}. ${item.prompt}` : item.prompt;
+                    block.append(question);
+                }
+                if (item.options.length) {
+                    const list = document.createElement('ul');
+                    list.className = 'ask-lookup-options';
+                    item.options.forEach(option => {
+                        const li = document.createElement('li');
+                        li.textContent = option;
+                        list.append(li);
+                    });
+                    block.append(list);
+                }
+                if (item.answer) {
+                    const answer = document.createElement('p');
+                    answer.className = 'ask-lookup-answer';
+                    answer.textContent = `你的回答：${item.answer}`;
+                    block.append(answer);
+                }
+                details.append(block);
+            });
+            return details;
+        }
+
+        function messageElement(message, { answered = false, answers = null, fallbackAnswer = '' } = {}) {
             const role = String(message.role || 'assistant').toLowerCase();
             const isUser = role === 'user';
+            // 终态失败/限制通知是 system 消息：以“系统通知”形态呈现，
+            // 不冒充助手正文（2026-11-08 阅读统一）。
+            const isNotice = role === 'system';
             const wrapper = document.createElement('article');
-            wrapper.className = `message ${isUser ? 'is-user' : 'is-assistant'}`;
-            // P4 真机修正：交互提问行给"提问面板"形态——裸文本提问与实心
-            // 用户气泡对比显得飘（用户实测"显示效果不好"）。
-            const isInteractionQuestion = !isUser
+            wrapper.className = `message ${isUser ? 'is-user' : isNotice ? 'is-notice' : 'is-assistant'}`;
+            const isInteractionQuestion = !isUser && !isNotice
                 && message.provenance?.kind === 'interaction_question';
-            if (isInteractionQuestion) wrapper.classList.add('is-question');
-            // 已回答的 Ask 收为轻量历史：去掉提问面板底色与边框。
-            if (isInteractionQuestion && answered) wrapper.classList.add('is-answered');
             const avatar = document.createElement('span');
             avatar.className = `message-avatar is-${isUser ? 'user' : 'assistant'}`;
             avatar.setAttribute('aria-hidden', 'true');
@@ -366,98 +426,17 @@
             const content = document.createElement('div');
             content.className = 'message-content';
             const rawContent = message.content || '（无文本内容）';
-            if (isInteractionQuestion) {
-                /* 未答 Ask 展开；答后刷新折叠为“问题 + 可展开原表单”。
-                   原选项来自持久化 provenance，不重建可提交状态。 */
-                const details = document.createElement('details');
-                details.className = 'interaction-history';
-                details.open = !answered;
-                const summary = document.createElement('summary');
-                summary.textContent = answered ? `已回答 · ${rawContent}` : `请回答 · ${rawContent}`;
-                if (answered && answerSummary) {
-                    /* 答案摘要直接可见（本轮 2026-11-07）：折叠态不必展开
-                       就能对上当时选了什么；多题答案合并文本压成一行。 */
-                    const short = answerSummary.replace(/\s+/g, ' ').trim();
-                    const answerLine = document.createElement('span');
-                    answerLine.className = 'interaction-history-answer';
-                    answerLine.textContent = `回答：${short.length > 60 ? `${short.slice(0, 60)}…` : short}`;
-                    summary.append(answerLine);
+            if (isNotice) {
+                // 通知只传达结论，不参与正文排版。
+                content.textContent = rawContent;
+            } else if (isInteractionQuestion) {
+                /* 自然问答：提问就是一条普通助手消息。回答后不重复答案，
+                   原问题与选项收进“查看当时的问题与选项”按需展开。 */
+                content.textContent = rawContent;
+                if (answered) {
+                    const lookup = buildAskLookup(message, answers, fallbackAnswer);
+                    if (lookup) content.append(lookup);
                 }
-                const bodyText = document.createElement('div');
-                bodyText.className = 'interaction-history-body';
-                const questions = Array.isArray(message.provenance?.questions)
-                    ? message.provenance.questions.filter(item => item && typeof item === 'object')
-                    : [];
-                const options = Array.isArray(message.provenance?.options)
-                    ? message.provenance.options.filter(value => typeof value === 'string' && value)
-                    : [];
-                if (!answered) {
-                    /* 未答 Ask：历史卡只展示问题（操作在下方现场卡），
-                       避免同一题出现两份选项、重复装饰。 */
-                    const list = document.createElement('ul');
-                    list.className = 'interaction-history-prompts';
-                    const prompts = questions.length
-                        ? questions.map(question => question.prompt || '（未提供问题）')
-                        : [rawContent];
-                    prompts.forEach(promptText => {
-                        const item = document.createElement('li');
-                        item.textContent = promptText;
-                        list.append(item);
-                    });
-                    bodyText.append(list);
-                } else {
-                    /* 已答 Ask：展开先看"问题与实际回答"；原选项折叠在
-                       内层 details，按需查看（真机 2026-11-08 阅读调整）。 */
-                    if (answerSummary) {
-                        const answer = document.createElement('p');
-                        answer.className = 'interaction-history-answer-line';
-                        answer.textContent = '你的回答：' + answerSummary;
-                        bodyText.append(answer);
-                    }
-                    if (questions.length) {
-                        const list = document.createElement('ul');
-                        list.className = 'interaction-history-prompts';
-                        questions.forEach(question => {
-                            const item = document.createElement('li');
-                            item.textContent = question.prompt || '（未提供问题）';
-                            list.append(item);
-                        });
-                        bodyText.append(list);
-                    }
-                    const originals = [];
-                    if (questions.length) {
-                        questions.forEach(question => {
-                            const choices = Array.isArray(question.options)
-                                ? question.options.filter(value => typeof value === 'string' && value)
-                                : [];
-                            choices.forEach(choice => originals.push(choice));
-                        });
-                    } else {
-                        options.forEach(option => originals.push(option));
-                    }
-                    if (originals.length) {
-                        const more = document.createElement('details');
-                        more.className = 'interaction-history-originals';
-                        const moreSummary = document.createElement('summary');
-                        moreSummary.textContent = '查看原选项';
-                        const optionList = document.createElement('ul');
-                        originals.forEach(option => {
-                            const li = document.createElement('li');
-                            li.textContent = option;
-                            optionList.append(li);
-                        });
-                        more.append(moreSummary, optionList);
-                        bodyText.append(more);
-                    } else if (!questions.length) {
-                        /* 旧会话在表单形态持久化之前生成：明确说明，不留空表体。 */
-                        const note = document.createElement('p');
-                        note.className = 'interaction-history-note';
-                        note.textContent = '旧记录未保存完整选项，仅保留提问原文；当时的选择见对话记录。';
-                        bodyText.append(note);
-                    }
-                }
-                details.append(summary, bodyText);
-                content.append(details);
             } else if (!isUser && window.AssistantMarkdown) {
                 // P4：统一渲染管线（中文修复 + 受控块组件 + marked + 白名单
                 // 净化；依赖缺失时管线内部降级纯文本，不裸奔，B07-C18 D-2）。
@@ -467,7 +446,10 @@
             }
             const meta = document.createElement('time');
             meta.className = 'message-meta';
-            meta.textContent = isUser ? `你 · ${formatTime(message.created_at)}` : `非遗助手 · ${formatTime(message.created_at)}`;
+            meta.textContent = isUser
+                ? `你 · ${formatTime(message.created_at)}`
+                : isNotice ? `系统通知 · ${formatTime(message.created_at)}`
+                    : `非遗助手 · ${formatTime(message.created_at)}`;
             body.append(content, meta);
             wrapper.append(avatar, body);
             return wrapper;
@@ -500,17 +482,22 @@
                 state.transcriptThreadId = state.activeThreadId;
             }
             rememberTranscriptOutputEnds(messages);
-            // 已答 interaction id → 答案摘要：刷新后把历史 Ask 折叠为
-            // “已回答 · 问题 + 回答摘要”，未答仍保持展开。
-            const answeredSummaries = new Map();
+            // 已答 interaction id → 每题答案（question_id 直接对应持久化
+            // provenance，不按答案文本猜字段）。刷新后提问按自然问答呈现：
+            // 提问一条普通助手消息 + 用户答案气泡，原选项按需查看。
+            const answersByInteraction = new Map();
             (messages || []).forEach(message => {
                 const provenance = message?.provenance || {};
                 if (provenance.kind !== 'interaction_answer' || !provenance.interaction_id) return;
                 const id = String(provenance.interaction_id);
                 const text = String(message.content || '').trim();
                 if (!text) return;
-                answeredSummaries.set(id,
-                    answeredSummaries.has(id) ? `${answeredSummaries.get(id)}；${text}` : text);
+                if (!answersByInteraction.has(id)) {
+                    answersByInteraction.set(id, new Map());
+                }
+                const byQuestion = answersByInteraction.get(id);
+                const questionKey = String(provenance.question_id ?? '');
+                if (!byQuestion.has(questionKey)) byQuestion.set(questionKey, text);
             });
             const queues = new Map();
             existing.forEach((node) => {
@@ -529,12 +516,21 @@
                 const role = String(message.role || 'assistant').toLowerCase();
                 const content = message.content || '（无文本内容）';
                 const key = `${role}\u0000${content}`;
-                const node = queues.get(key)?.shift() || messageElement(message, {
-                    answered: message.role === 'assistant'
+                const node = queues.get(key)?.shift() || (() => {
+                    const byInteraction = message.role === 'assistant'
+                        ? answersByInteraction.get(
+                            String(message.provenance?.interaction_id || '')) : null;
+                    const answered = message.role === 'assistant'
                         && message.provenance?.kind === 'interaction_question'
-                        && answeredSummaries.has(String(message.provenance.interaction_id || '')),
-                    answerSummary: answeredSummaries.get(String(message.provenance?.interaction_id || '')) || '',
-                });
+                        && Boolean(byInteraction && byInteraction.size);
+                    const fallbackAnswer = byInteraction
+                        ? ([...byInteraction.values()][0] || '') : '';
+                    return messageElement(message, {
+                        answered,
+                        answers: byInteraction,
+                        fallbackAnswer,
+                    });
+                })();
                 node.dataset.transcriptRole = role;
                 node.dataset.transcriptContent = content;
                 const isQuestion = message.provenance?.kind === 'interaction_question';
@@ -715,11 +711,19 @@
                 // 有工作稿、尚无报告：唯一显式生成入口（typed action）。
                 headline.textContent = '行程工作稿已就绪，可以生成攻略。';
                 if (delivery?.advisories?.length) {
-                    const advisory = document.createElement('p');
-                    advisory.className = 'c71-report-advisory';
-                    advisory.textContent = '报告会如实标注：'
-                        + delivery.advisories.map(item => item.label).slice(0, 3).join('、') + '。';
-                    box.append(advisory);
+                    // advisory 可能没有展示名（如返程未闭环只有 code）：
+                    // 有名字用名字，没名字给一句可读的说明，不出现 undefined。
+                    const labels = delivery.advisories
+                        .map(item => item.label
+                            || (item.code === 'return_unclosed' ? '返程安排' : ''))
+                        .filter(Boolean);
+                    if (labels.length) {
+                        const advisory = document.createElement('p');
+                        advisory.className = 'c71-report-advisory';
+                        advisory.textContent = '报告会如实标注：'
+                            + labels.slice(0, 3).join('、') + '。';
+                        box.append(advisory);
+                    }
                 }
                 const generate = document.createElement('button');
                 generate.type = 'button';
@@ -727,7 +731,9 @@
                 generate.textContent = '生成攻略';
                 generate.disabled = state.running;
                 generate.addEventListener('click', () => {
-                    sendMessage('请按当前工作稿生成或更新攻略，完成必要核对后自动保存。', {
+                    // 对话里呈现的是用户自己的动作；机器任务说明走结构化
+                    // report_action，不再代发一段内部流程描述。
+                    sendMessage('帮我生成攻略', {
                         reportAction: { purpose: 'draft' },
                     });
                 });
@@ -782,7 +788,7 @@
                 update.textContent = model.saved ? '更新攻略' : '生成攻略';
                 update.disabled = state.running;
                 update.addEventListener('click', () => {
-                    sendMessage('请按当前工作稿生成或更新攻略，完成必要核对后自动保存。', {
+                    sendMessage(model.saved ? '根据最新行程更新攻略' : '帮我生成攻略', {
                         reportAction: { purpose: 'draft' },
                     });
                 });
@@ -822,32 +828,11 @@
 
         // D-6 固定文案词表：按错误码映射，不透传内部细节。
         function errorCopy(code) {
-            if (code === 'RUN_CANCELLED') return '已按您的请求取消本次生成。';
-            if (code === 'PLANNING_CAPABILITY_UNAVAILABLE') return '候选行程生成能力未装配。';
-            if (code === 'MODEL_PROVIDER_UNAVAILABLE') return '对话服务暂时不可用，请稍后重试。';
-            // T4-2：图谱断路期（open）工具直接返回该码——说明知识图谱暂时
-            // 不可达，对话本身仍可继续（其余能力不受影响）。
-            if (code === 'KNOWLEDGE_DEGRADED') {
-                return '知识图谱暂时不可查询，本次查询已跳过；可以继续对话，'
-                    + '稍后再问或换一种查法。';
-            }
-            if (code === 'MODEL_PROVIDER_REJECTED') {
-                return '模型这一轮返回了无法执行的操作，已停止；已记录的条件不会丢，'
-                    + '直接继续或换一种说法即可。';
-            }
-            if (code === 'REPORT_DRAFT_INVALID') {
-                return '本次攻略未生成：工作稿存在事实缺口（日期/时刻/交通/返程等），'
-                    + '报告阶段不能改稿。请修改工作稿后重新生成；已记录内容不会丢失。';
-            }
-            if (code === 'RUN_LIMIT_EXCEEDED') {
-                return '本轮处理预算已用完，执行已停止；已记录的需求和工作稿会保留。'
-                    + '本次未生成保存的报告，可查看报告卡后继续。';
-            }
-            if (code === 'RUN_FAILED') {
-                return '本次生成未完成；工作稿和已保存内容会保留。'
-                    + '请查看报告卡的实际状态后重试。';
-            }
-            return '对话暂时无法继续，请稍后重试。';
+            // 两页共用的唯一文案源（shared/notice-copy.js）：失败说明讲
+            // "停了/什么还在/下一步"，不出现执行轮次、预算、内部对象名。
+            return window.C71NoticeCopy
+                ? window.C71NoticeCopy.statusCopy(code)
+                : '对话暂时无法继续，请稍后重试。';
         }
 
         /* Run 真正在跑（拿到 run_id）时才把发送键切成「停止」；此前一律
@@ -1381,7 +1366,7 @@
                         dismissInteractionCard();
                         recoverActiveRun(state.activeThreadId);
                     },
-            onAnswered: (answer) => {
+            onAnswered: (answer, meta) => {
                     state.answeredQuestions.add(key);
                     state.pendingQuestionKey = null;
                     state.pendingQuestion = null;
@@ -1391,6 +1376,11 @@
                     elements.input.disabled = false;
                     setStopAction(true);
                     const questionText = payload.question || payload.prompt || payload.text;
+                    // 批量卡携带逐题配对（{id, answer}），现场“查看当时的问题”
+                    // 与刷新后的 question_id 关联同形；单题答案只有一条。
+                    const liveAnswers = meta && Array.isArray(meta.answers) && payload.questions?.length
+                        ? new Map(meta.answers.map(item => [String(item.id), String(item.answer || '')]))
+                        : null;
                     if (questionText) {
                         const alreadyPresent = Array.from(elements.transcript.children).some(node =>
                             node.dataset.interactionId === String(payload.interaction_id));
@@ -1399,9 +1389,8 @@
                                 role: 'assistant', content: questionText,
                                 created_at: new Date().toISOString(),
                                 // 现场渲染必须与刷新后的 Transcript 同形：持久化
-                                // 的提问带 interaction_question，靠它得到提问面板
-                                // 样式；现场若丢 provenance，用户会先看到普通
-                                // 文本，刷新后才“变正常”。
+                                // 的提问带 interaction_question；回答后提问是普通
+                                // 助手消息 + 按需展开的原题查看。
                                 provenance: {
                                     kind: 'interaction_question',
                                     interaction_id: payload.interaction_id,
@@ -1412,7 +1401,8 @@
                                     allow_free_text: payload.allow_free_text,
                                 },
                             }, { answered: true,
-                                 answerSummary: typeof answer === 'string' ? answer : JSON.stringify(answer) });
+                                 answers: liveAnswers,
+                                 fallbackAnswer: liveAnswers ? '' : (typeof answer === 'string' ? answer : '') });
                             question.dataset.transcriptRole = 'assistant';
                             question.dataset.transcriptContent = questionText;
                             question.dataset.interactionId = String(payload.interaction_id);

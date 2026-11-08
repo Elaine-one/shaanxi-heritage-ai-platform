@@ -459,38 +459,40 @@ body.is-resizing * {
 .message-content > :first-child { margin-top: 0; }
 .message-content > :last-child { margin-bottom: 0; }
 .message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; text-align: center; }
-/* P4：交互提问行——轻面板形态，读作"助手在问你"而非裸文本。 */
-.message.is-question .message-content {
-    padding: 10px 14px;
-    border: 1px solid rgba(212, 185, 106, 0.55);
-    border-left: 3px solid var(--shaanxi-red);
-    border-radius: 0 9px 9px 9px;
-    background: #fff8ec;
-}
+/* 2026-11-08 阅读统一：提问就是一条普通助手消息（自然问答）；
+   is-question 仅保留为语义标记，不再有面板特形。 */
 .message-meta { display: block; margin-top: 5px; color: #9a8d73; font-size: 11px; }
 .message.is-user .message-meta { text-align: right; }
 /* C16 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */
 .message.is-streaming .message-content { min-height: 38px; }
 .streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #a89a7d; font-size: 13px; min-height: 22px; }
-/* 历史 Ask：答后折叠为“问题 + 可展开原表单”；仅展示，不重建提交入口。 */
-.interaction-history { margin: 0; }
-.interaction-history > summary {
-    display: flex; align-items: center; gap: 8px; min-height: 24px;
-    flex-wrap: wrap;
-    color: #5d5240; cursor: pointer; user-select: none; list-style: none;
+/* 终态失败/限制通知：系统通知形态，不冒充助手正文。 */
+.message.is-notice .message-avatar { background-color: #9a8d73; }
+.message.is-notice .message-content {
+    padding: 9px 13px; border: 1px solid #e3d9c4; border-radius: 9px;
+    color: #6b6250; background: #f7f2e7; font-size: 13.5px; line-height: 1.7;
 }
-.interaction-history > summary::-webkit-details-marker { display: none; }
-.interaction-history > summary::marker { content: ""; }
-.interaction-history > summary::after {
+/* 问答原貌按需查看：轻量折叠，逐题对应（question_id 关联）。 */
+.ask-lookup { margin-top: 6px; }
+.ask-lookup > summary {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 24px;
+    color: #8a6d2f; cursor: pointer; user-select: none; list-style: none;
+    font-size: 12.5px;
+}
+.ask-lookup > summary::-webkit-details-marker { display: none; }
+.ask-lookup > summary::marker { content: ""; }
+.ask-lookup > summary::before {
     content: "\f078"; font-family: "Font Awesome 6 Free"; font-weight: 900;
-    font-size: 10px; color: #b08d4f; margin-left: auto;
+    font-size: 10px; color: #b08d4f;
 }
-.interaction-history-answer { flex: 1 1 100%; font-size: 12px; color: #a08c5f; }
-.interaction-history[open] > summary::after { content: "\f077"; }
-.interaction-history-body { padding: 6px 0 0 2px; color: #6b5d3f; font-size: 13px; line-height: 1.65; }
-.interaction-history-body ul { margin: 4px 0 0; padding-left: 18px; }
-.interaction-history-body li { margin: 2px 0; }
-.interaction-history-note { margin: 4px 0 0; font-size: 12px; color: #a08c5f; }
+.ask-lookup[open] > summary::before { content: "\f077"; }
+.ask-lookup > summary:focus-visible { outline: 2px solid #c9a75c; outline-offset: 2px; }
+.ask-lookup-item { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed #eadfc8; }
+.ask-lookup-item:first-of-type { border-top: 0; }
+.ask-lookup-question { margin: 0 0 2px; font-size: 13px; font-weight: 700; color: #4a4234; }
+.ask-lookup-options { margin: 2px 0; padding-left: 18px; font-size: 12.5px; color: #8a7d63; }
+.ask-lookup-options li { margin: 1px 0; }
+.ask-lookup-answer { margin: 3px 0 0; font-size: 13px; color: #3c3629; }
 .sources-box:empty { display: none; }
 /* ── 过程折叠行（B07-D22/P3，对齐 deepseek-harness）──
    26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠；
@@ -684,12 +686,25 @@ body.is-resizing * {
     }
     .conversation-panel, .message-list, .message-body, .message-content { min-width: 0; }
     .message-content { overflow-wrap: anywhere; }
+    /* 2026-11-08 手机可达性：粘性输入框要求滚动容器是视口——桌面用的
+       overflow:hidden 裁切层会截断 sticky 的包含块，窄屏放开（横向溢出
+       由 minmax(0,1fr)+min-width:0+overflow-wrap 保证，不回退）。 */
+    .agent-workbench { overflow: visible; }
     .thread-item { min-width: 150px; }
     .workbench-sidebar-body { gap: 8px; }
-    .workbench-report-panel {
-        min-height: 72dvh;
-        border-left: 0;
-        border-top: 1px solid rgba(212, 185, 106, 0.45);
+    /* 2026-11-08 手机可达性：报告打开后是明确的阅读层——整屏覆盖、
+       自身滚动；关闭即回到对话原位，输入内容不受影响（fixed 不动
+       页面滚动位置）。 */
+    .agent-workbench.is-report-open .workbench-report-panel {
+        position: fixed;
+        inset: 0;
+        z-index: 70;
+        width: 100%;
+        min-height: 0;
+        border: 0;
+        background: #fffdf7;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
     }
     /* 单栏布局下面板是纵向堆叠的，「左右拖宽」没有对应维度——把手留着
        会让人拖了个寂寞（拖动只改一个 CSS 变量，视觉上毫无反应）。 */
@@ -706,7 +721,16 @@ body.is-resizing * {
     /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
     .conversation-notice { margin: 12px 16px 0; }
     .composer-annex { margin: 0 12px; }
-    .message-composer { margin: 0 12px 12px; }
+    .message-composer {
+        /* 长会话中输入框始终可到达：粘在视口底部（页面滚动容器内）。
+           背景不透明，内容从其下滚过时不会透出。 */
+        position: sticky;
+        bottom: 0;
+        z-index: 30;
+        margin: 0 12px 0;
+        padding: 8px 0 10px;
+        background: linear-gradient(to top, #fdfaf2 82%, rgba(253, 250, 242, 0));
+    }
     .composer-footer p { display: none; }
     .composer-footer { justify-content: flex-end; }
 }
@@ -796,34 +820,13 @@ body.is-resizing * {
 .message-content h1, .message-content h2 { font-size: 23px; }
 .message-content h3 { border-left: 0; padding-left: 0; font-size: 18px; }
 .message-content h4 { font-size: 16px; }
-/* 交互提问行：去掉红竖线，仅保留淡边框区分。 */
-.message.is-question .message-content {
-    border-left: 1px solid rgba(212, 185, 106, 0.55);
-}
 /* 连接状态降为次要信息；失败/待处理仍用原红色强调。 */
 .connection-state[data-state="ready"] {
     color: #8a8272; background: transparent; font-weight: 400; font-size: 11px;
 }
-/* 已答 Ask 轻量：去掉提问面板底色/边框；答案只在折叠摘要里显示，
-   展开后由正文的“你的回答 + 问题 + 原选项”承载，避免同一答案出现两次。 */
-.message.is-question.is-answered .message-content {
-    padding: 0;
-    border: 0;
-    background: transparent;
-}
-.interaction-history[open] > summary .interaction-history-answer { display: none; }
-.interaction-history { border: 0; background: transparent; }
-.interaction-history > summary { font-size: 13.5px; color: #6b6250; }
-.interaction-history[open] > summary { margin-bottom: 4px; }
-.interaction-history-body { font-size: 13px; }
-.interaction-history-prompts { margin: 4px 0; padding-left: 18px; color: #6b6250; }
-.interaction-history-answer-line { margin: 6px 0; color: #3c3629; }
-.interaction-history-originals { margin-top: 6px; }
-.interaction-history-originals > summary { cursor: pointer; color: #9a8d73; font-size: 12px; }
-.interaction-history-originals ul { margin: 4px 0 0; padding-left: 18px; }
 
 /* Ask 交互卡的组件样式在两页共用的 components/agent-interaction.css；
-   本文件只保留消息流/历史卡的阅读排版。 */
+   本文件只保留消息流的阅读排版与移动端可达性。 */
 @media (max-width: 820px) {
     .message-list { padding: 14px 14px; }
     .message-content { font-size: 16px; line-height: 1.7; }

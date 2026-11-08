@@ -271,9 +271,12 @@
                 row.remove();
                 try {
                     if (onAnswered) {
+                        // 第二参数携带逐题配对（{id, answer}），页面现场渲染
+                        // “查看当时的问题”与刷新后的 question_id 关联同形。
                         onAnswered(isBatch
                             ? payloadAnswers.map(function (item) { return item.answer; }).join('、')
-                            : payloadAnswers[0].answer);
+                            : payloadAnswers[0].answer,
+                            { answers: payloadAnswers });
                     }
                 } catch (error) { if (onError) onError(error); }
                 return true;
