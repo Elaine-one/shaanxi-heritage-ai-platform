@@ -72,9 +72,30 @@
             const selection = row.selection;
             if (selection.mode === 'custom') return selection.text.trim();
             if (selection.mode === 'option' && selection.options.size) {
-                return Array.from(selection.options).join('、');
+                // 确定性编码顺序：按题目原选项顺序拼接，与回看还原
+                // （ask-review 按同一顺序枚举子集）严格可逆——不用点击
+                // 顺序，否则"先选木版年画再选皮影戏"的记录回看会认不出
+                // （2026-11-08 顺序不一致缺陷）。
+                const ordered = (Array.isArray(row.question.options)
+                    ? row.question.options : [])
+                    .filter(option => selection.options.has(option));
+                return ordered.join('、');
             }
             return '';
+        }
+
+        /* 选中状态属性与角色一一对应（2026-11-08 可访问状态修复）：
+           role=checkbox → aria-checked；toggle button → aria-pressed。
+           不再用 checkbox 角色混挂 aria-pressed。 */
+        function setPickedState(element, picked) {
+            if (!element) return;
+            if (element.getAttribute('role') === 'checkbox') {
+                element.removeAttribute('aria-pressed');
+                element.setAttribute('aria-checked', String(Boolean(picked)));
+            } else {
+                element.removeAttribute('aria-checked');
+                element.setAttribute('aria-pressed', String(Boolean(picked)));
+            }
         }
 
         function answeredCount() {
@@ -91,9 +112,8 @@
             if (!busy && !answered) confirm.textContent = '确认并继续';
             rows.forEach(function (row) {
                 row.item.classList.toggle('is-answered', Boolean(selectionAnswer(row)));
-                // 「其他」与预设选项同一选中语义：aria-pressed / checkbox。
-                row.customChip?.setAttribute('aria-pressed',
-                    String(row.selection.mode === 'custom'));
+                // 「其他」与预设选项同一选中语义（角色决定状态属性）。
+                setPickedState(row.customChip, row.selection.mode === 'custom');
                 row.customItem?.classList.toggle('is-active',
                     row.selection.mode === 'custom');
             });
@@ -123,8 +143,7 @@
             }
             row.selection.mode = row.selection.options.size ? 'option' : null;
             row.optionButtons.forEach(function (item) {
-                item.setAttribute('aria-pressed',
-                    String(row.selection.options.has(item.dataset.option)));
+                setPickedState(item, row.selection.options.has(item.dataset.option));
             });
             errorNote.textContent = '';
             syncState();
@@ -141,7 +160,7 @@
             }
             row.selection.options.clear();
             row.optionButtons.forEach(function (item) {
-                item.setAttribute('aria-pressed', 'false');
+                setPickedState(item, false);
             });
             row.selection.mode = 'custom';
             errorNote.textContent = '';
@@ -197,8 +216,8 @@
                         button.append(title, detail);
                     } else button.textContent = option;
                     button.dataset.option = option;
-                    button.setAttribute('aria-pressed', 'false');
                     if (row.multi) button.setAttribute('role', 'checkbox');
+                    setPickedState(button, false);
                     button.addEventListener('click', function () { pickOption(row, option); });
                     row.optionButtons.push(button);
                     controls.push(button);
@@ -211,8 +230,8 @@
                     chip.type = 'button';
                     chip.className = 'agent-question-custom-chip';
                     chip.textContent = '其他：';
-                    chip.setAttribute('aria-pressed', 'false');
                     if (row.multi) chip.setAttribute('role', 'checkbox');
+                    setPickedState(chip, false);
                     chip.addEventListener('click', function () { pickCustom(row); });
                     const input = document.createElement('input');
                     input.type = 'text';
@@ -226,7 +245,7 @@
                             if (row.selection.options.size) {
                                 row.selection.options.clear();
                                 row.optionButtons.forEach(function (button) {
-                                    button.setAttribute('aria-pressed', 'false');
+                                    setPickedState(button, false);
                                 });
                             }
                             row.selection.mode = 'custom';
@@ -355,14 +374,14 @@
                 target.selection.options = new Set([value]);
                 target.selection.text = '';
                 target.optionButtons.forEach(function (item) {
-                    item.setAttribute('aria-pressed', String(item.dataset.option === value));
+                    setPickedState(item, item.dataset.option === value);
                 });
             } else {
                 target.selection.mode = 'custom';
                 target.selection.options.clear();
                 target.selection.text = value;
                 target.optionButtons.forEach(function (item) {
-                    item.setAttribute('aria-pressed', 'false');
+                    setPickedState(item, false);
                 });
                 if (target.input) target.input.value = value;
             }

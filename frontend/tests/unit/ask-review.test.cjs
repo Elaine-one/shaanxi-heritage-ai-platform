@@ -39,10 +39,15 @@ test('多选：编码歧义时保留原始回答，不伪造勾选', () => {
         { kind: 'raw', selected: [], extra: 'A、B' });
 });
 
-test('多选：零匹配视为自定义答案，原文保留', () => {
+test('多选：零匹配保留原文（历史点击顺序/自定义文本无法区分，不认定其他）', () => {
+    // 旧组件按点击顺序保存：连接文本与原选项顺序枚举不一致 → 无法唯一还原。
+    assert.deepStrictEqual(
+        review.resolveSelections(['皮影戏', '木版年画'], true, '木版年画、皮影戏'),
+        { kind: 'raw', selected: [], extra: '木版年画、皮影戏' });
+    // 自定义文本同样保留原文，不伪造勾选。
     assert.deepStrictEqual(
         review.resolveSelections(['紧凑', '轻松'], true, '上午紧凑下午轻松'),
-        { kind: 'resolved', selected: [], extra: '上午紧凑下午轻松' });
+        { kind: 'raw', selected: [], extra: '上午紧凑下午轻松' });
 });
 
 test('空答案不产生勾选，超长子选项数退回原文', () => {

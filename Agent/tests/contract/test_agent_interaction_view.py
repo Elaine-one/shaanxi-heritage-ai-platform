@@ -39,6 +39,8 @@ class Element {
   }
   replaceChildren(...children) { this.children=children; }
   setAttribute(k,v) { this.attrs[k]=v; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs,k)? this.attrs[k]: null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(k,v) { this.listeners[k]=v; }
   remove() { this.removed=true; }
   focus() {}
@@ -96,11 +98,13 @@ const byClass=(root,name)=>walk(root,node=>node.classList.contains(name));
   // 项目选项是"名称 + 详情"两行结构；名称仍是 textContent，不拼接 HTML。
   assert.equal(choices[0].children[0].textContent,'皮影戏');
   choices[0].listeners.click(); choices[1].listeners.click();
-  assert.equal(choices[0].attrs['aria-pressed'],'true');
-  assert.equal(choices[1].attrs['aria-pressed'],'true');
+  // 多选控件是 checkbox 语义：状态同步 aria-checked（不再混用 aria-pressed）。
+  assert.equal(choices[0].attrs['aria-checked'],'true');
+  assert.equal(choices[1].attrs['aria-checked'],'true');
+  assert.equal(choices[0].attrs['aria-pressed'], undefined);
   choices[2].listeners.click();
-  assert.equal(choices[0].attrs['aria-pressed'],'false');
-  assert.equal(choices[1].attrs['aria-pressed'],'false');
+  assert.equal(choices[0].attrs['aria-checked'],'false');
+  assert.equal(choices[1].attrs['aria-checked'],'false');
   byClass(container,'agent-question-confirm')[0].listeners.click();
   await Promise.resolve();
   assert.equal(submitted,'按我的收藏推荐');

@@ -13,6 +13,14 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const review = require('../../js/shared/ask-review.js');
+
+// 选中状态属性与角色一一对应（checkbox→aria-checked，toggle→aria-pressed）。
+function pickedState(element) {
+    return element.getAttribute('role') === 'checkbox'
+        ? (element.getAttribute('aria-checked') || 'false')
+        : (element.getAttribute('aria-pressed') || 'false');
+}
 
 function makeDom() {
     class Element {
@@ -83,6 +91,10 @@ function makeDom() {
         getAttribute(name) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name)
                 ? this.attributes[name] : null;
+        }
+
+        removeAttribute(name) {
+            delete this.attributes[name];
         }
 
         addEventListener(type, handler) {
@@ -234,11 +246,12 @@ test('多选：标注可多选；再次点击取消；提交值为取消后的�
     xianyang.dispatch('click');
     assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
     xian.dispatch('click');
-    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '再次点击取消');
+    assert.strictEqual(pickedState(xian), 'false', '再次点击取消');
+    assert.strictEqual(xian.getAttribute('aria-checked'), 'false', 'checkbox 角色同步 aria-checked');
     assert.strictEqual(confirm.disabled, false);
 
     xianyang.dispatch('click');
-    assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(pickedState(xianyang), 'false');
     assert.strictEqual(confirm.disabled, true, '全部取消后回到不可提交');
     assert.strictEqual(progressText(ctx.container), '已填写 0/1');
 
@@ -305,11 +318,14 @@ test('其他 chip：单选重复点击保持选中，多选再次点击取消', 
     const multiCtx = mount(single({ multi_select: true, prompt: '想去哪些项目？' }));
     const multiChip = byClass(multiCtx.container, 'agent-question-custom-chip');
     const multiInput = byClass(multiCtx.container, 'agent-question-custom-input');
+    assert.strictEqual(multiChip.getAttribute('role'), 'checkbox', '多选「其他」是 checkbox 语义');
     multiInput.value = '特殊安排';
     multiInput.dispatch('input');
-    assert.strictEqual(multiChip.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(pickedState(multiChip), 'true');
+    assert.strictEqual(multiChip.getAttribute('aria-checked'), 'true');
     multiChip.dispatch('click');
-    assert.strictEqual(multiChip.getAttribute('aria-pressed'), 'false', '多选再次点击取消');
+    assert.strictEqual(pickedState(multiChip), 'false', '多选再次点击取消');
+    assert.strictEqual(multiChip.getAttribute('aria-checked'), 'false');
     assert.strictEqual(multiInput.value, '');
     assert.strictEqual(progressText(multiCtx.container), '已填写 0/1');
 });
@@ -434,10 +450,55 @@ test('收藏项目选择：多选下「按我的收藏推荐」与具体项目�
 
     favorite.dispatch('click');
     wood.dispatch('click');
-    assert.strictEqual(favorite.getAttribute('aria-pressed'), 'false', '选了具体项目就放弃默认推荐');
-    assert.strictEqual(wood.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(pickedState(favorite), 'false', '选了具体项目就放弃默认推荐');
+    assert.strictEqual(pickedState(wood), 'true');
+    assert.strictEqual(wood.getAttribute('aria-checked'), 'true');
 
     favorite.dispatch('click');
     await ctx.handle.submit();
     assert.deepStrictEqual(ctx.calls, [['按我的收藏推荐']], '选默认推荐时不混入具体项目');
+});
+
+test('多选顺序一致性：正/反/取消重选经真实组件提交，保存的答案回看还原出同一选中项', async () => {
+    // 用户复现的缺陷：组件按 Set 点击顺序拼接（先选木版年画再选皮影戏
+    // → "木版年画、皮影戏"），回看却按原选项顺序枚举 → 认不出。
+    // 修复后组件按题目原选项顺序确定性编码，三种操作序列必须得到
+    // 同一提交文本与同一回看选中项。
+    const scenario = async (clicks) => {
+        const ctx = mount(single({
+            multi_select: true,
+            prompt: '想看哪些项目？',
+            options: ['皮影戏', '木版年画'],
+        }));
+        for (const option of clicks) {
+            options(ctx.container).find(b => b.dataset.option === option).dispatch('click');
+        }
+        await ctx.handle.submit();
+        assert.strictEqual(ctx.calls.length, 1, '三种序列都应成功提交一次');
+        return ctx.calls[0][0];
+    };
+    const forward = await scenario(['皮影戏', '木版年画']);
+    const backward = await scenario(['木版年画', '皮影戏']);
+    const cancelReselect = await scenario(['皮影戏', '皮影戏', '木版年画', '皮影戏']);
+    // 确定性编码：提交文本与点击顺序无关。
+    assert.strictEqual(forward, '皮影戏、木版年画', forward);
+    assert.strictEqual(backward, '皮影戏、木版年画', `反向选择也按原选项顺序编码（实际 ${backward}）`);
+    assert.strictEqual(cancelReselect, '皮影戏、木版年画', `取消后重选同样编码（实际 ${cancelReselect}）`);
+    // 保存的答案经回看还原：三种操作得到同一选中项。
+    const opts = ['皮影戏', '木版年画'];
+    const expected = { kind: 'resolved', selected: ['皮影戏', '木版年画'], extra: '' };
+    assert.deepStrictEqual(review.resolveSelections(opts, true, forward), expected);
+    assert.deepStrictEqual(review.resolveSelections(opts, true, backward), expected,
+        '历史点击顺序文本之外，新编码必须能还原');
+    assert.deepStrictEqual(review.resolveSelections(opts, true, cancelReselect), expected);
+});
+
+test('多选历史记录无法可靠还原时保留原文，不认定为自定义输入', () => {
+    const opts = ['皮影戏', '木版年画'];
+    // 旧组件按点击顺序保存的记录：还原不出唯一子集 → 原文保留。
+    assert.deepStrictEqual(review.resolveSelections(opts, true, '木版年画、皮影戏'),
+        { kind: 'raw', selected: [], extra: '木版年画、皮影戏' });
+    // 自定义文本同样保留原文（无法与历史顺序区分，不伪造勾选）。
+    assert.deepStrictEqual(review.resolveSelections(opts, true, '上午紧凑下午轻松'),
+        { kind: 'raw', selected: [], extra: '上午紧凑下午轻松' });
 });

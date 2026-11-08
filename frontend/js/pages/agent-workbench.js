@@ -403,7 +403,8 @@
                         if (isPicked) li.className = 'is-picked';
                         list.append(li);
                     });
-                    if (resolved.extra) {
+                    if (resolved.kind === 'resolved' && resolved.extra) {
+                        // 自定义答案（仅单选判定可靠）在同组位置显示原文。
                         const li = document.createElement('li');
                         li.className = 'is-picked';
                         li.textContent = `✓ 其他：${resolved.extra}`;
