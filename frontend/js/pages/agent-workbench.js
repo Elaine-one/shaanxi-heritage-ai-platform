@@ -725,7 +725,7 @@
             actions.className = 'c71-report-actions';
             if (!model) {
                 // 有工作稿、尚无报告：唯一显式生成入口（typed action）。
-                headline.textContent = '行程工作稿已就绪，可以生成攻略。';
+                headline.textContent = '当前行程已就绪，可以生成攻略。';
                 if (delivery?.advisories?.length) {
                     // advisory 可能没有展示名（如返程未闭环只有 code）：
                     // 有名字用名字，没名字给一句可读的说明，不出现 undefined。
@@ -757,7 +757,7 @@
                 box.append(headline, actions);
                 return;
             }
-            headline.textContent = model.outdated ? `${model.headline}（工作稿已有修改）` : model.headline;
+            headline.textContent = model.outdated ? `${model.headline}（当前行程已有修改）` : model.headline;
             box.append(headline);
             if (!canGenerate && delivery?.blockers?.length) {
                 const blocker = delivery.blockers[0];
