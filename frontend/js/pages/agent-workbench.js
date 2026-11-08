@@ -497,8 +497,14 @@
                 : messages;
         }
 
-        function renderTranscript(messages) {
-            messages = mergeInteractionAnswers(messages);
+        function renderTranscript(rawMessages) {
+            // 逐题答案映射取自**合并前**的原始消息（共享模块，Node 可测）：
+            // 展示合并只保留首条 question_id，合并后建映射会把合并文本
+            // 全挂到第一题（真机 2026-11-08）。
+            const answersByInteraction = window.C71TranscriptMerge
+                ? window.C71TranscriptMerge.collectAnswersByQuestion(rawMessages)
+                : new Map();
+            const messages = mergeInteractionAnswers(rawMessages);
             const existing = Array.from(elements.transcript.children);
             if (state.transcriptThreadId !== state.activeThreadId) {
                 elements.transcript.replaceChildren();
@@ -507,23 +513,8 @@
                 state.transcriptThreadId = state.activeThreadId;
             }
             rememberTranscriptOutputEnds(messages);
-            // 已答 interaction id → 每题答案（question_id 直接对应持久化
-            // provenance，不按答案文本猜字段）。刷新后提问按自然问答呈现：
-            // 提问一条普通助手消息 + 用户答案气泡，原选项按需查看。
-            const answersByInteraction = new Map();
-            (messages || []).forEach(message => {
-                const provenance = message?.provenance || {};
-                if (provenance.kind !== 'interaction_answer' || !provenance.interaction_id) return;
-                const id = String(provenance.interaction_id);
-                const text = String(message.content || '').trim();
-                if (!text) return;
-                if (!answersByInteraction.has(id)) {
-                    answersByInteraction.set(id, new Map());
-                }
-                const byQuestion = answersByInteraction.get(id);
-                const questionKey = String(provenance.question_id ?? '');
-                if (!byQuestion.has(questionKey)) byQuestion.set(questionKey, text);
-            });
+            // 刷新后提问按自然问答呈现：提问一条普通助手消息 + 用户答案
+            // 气泡，原选项按需查看。
             const queues = new Map();
             existing.forEach((node) => {
                 const key = `${node.dataset.transcriptRole || ''}\u0000${node.dataset.transcriptContent || ''}`;

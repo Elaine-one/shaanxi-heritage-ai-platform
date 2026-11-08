@@ -55,5 +55,32 @@
     return merged;
   }
 
-  return { mergeInteractionAnswers: mergeInteractionAnswers };
+  /* 逐题答案映射（2026-11-08 回归锁）：interaction_id → Map(question_id
+   * → 答案文本）。**必须作用于合并前的原始消息**——展示合并把同一次
+   * 交互的逐题答案折成一条、只保留首条 question_id，合并后建映射会把
+   * 整段合并文本挂到第一题上（真机复现）。工作台回看勾选用它按
+   * question_id 对回 interaction_question.questions[].id。 */
+  function collectAnswersByQuestion(messages) {
+    var map = new Map();
+    if (!Array.isArray(messages)) return map;
+    messages.forEach(function (message) {
+      var provenance = message && message.provenance;
+      if (!provenance || provenance.kind !== 'interaction_answer') return;
+      var interactionId = provenance.interaction_id;
+      if (interactionId === undefined || interactionId === null || interactionId === '') return;
+      var text = String(message.content || '').trim();
+      if (!text) return;
+      var key = String(interactionId);
+      if (!map.has(key)) map.set(key, new Map());
+      var byQuestion = map.get(key);
+      var questionKey = String(provenance.question_id ?? '');
+      if (!byQuestion.has(questionKey)) byQuestion.set(questionKey, text);
+    });
+    return map;
+  }
+
+  return {
+    mergeInteractionAnswers: mergeInteractionAnswers,
+    collectAnswersByQuestion: collectAnswersByQuestion,
+  };
 }));

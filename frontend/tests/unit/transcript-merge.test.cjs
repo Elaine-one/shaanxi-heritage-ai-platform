@@ -82,3 +82,29 @@ test('重复调用幂等：对已合并结果再合并不变', () => {
   const twice = merge.mergeInteractionAnswers(once);
   assert.strictEqual(twice[0].content, 'A、B');
 });
+
+test('逐题答案映射作用于合并前消息：question_id 逐题可查', () => {
+  // 回归锁（真机 2026-11-08）：合并展示只保留首条 question_id，若在
+  // 合并后的消息上建映射，四题答案会全部挂到第一题。
+  const raw = [
+    answer('i-1', '西安市'),
+    answer('i-1', '一个星期'),
+    answer('i-1', '紧凑'),
+  ].map((m, i) => Object.assign(m, {
+    provenance: { kind: 'interaction_answer', interaction_id: 'i-1',
+                  question_id: ['departure', 'days', 'style'][i] },
+  }));
+  const byQuestion = merge.collectAnswersByQuestion(raw);
+  assert.strictEqual(byQuestion.get('i-1').get('departure'), '西安市');
+  assert.strictEqual(byQuestion.get('i-1').get('days'), '一个星期');
+  assert.strictEqual(byQuestion.get('i-1').get('style'), '紧凑');
+  // 对照：在合并后的消息上建映射只会拿到首条 question_id。
+  const merged = merge.mergeInteractionAnswers(raw);
+  assert.strictEqual(merged.length, 1);
+  assert.strictEqual(merged[0].provenance.question_id, 'departure');
+  assert.notStrictEqual(merged[0].provenance.question_id, 'style');
+  // 无 question_id 的旧记录按空键聚合，不丢答案。
+  const legacy = [answer('i-2', '西安市')];
+  assert.strictEqual(
+    merge.collectAnswersByQuestion(legacy).get('i-2').get(''), '西安市');
+});

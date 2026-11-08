@@ -1904,6 +1904,38 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         record("T3-⑤", "统一提交：answers[] 互斥载荷 + 终态",
                check_batch_submit)
 
+        # ── 六 刷新后回看逐题勾选（2026-11-08 回归锁：合并展示不得把
+        #    逐题答案挤到第一题的"其他"里） ─────────────────────────
+        def check_refresh_lookup_marks():
+            page.reload(wait_until="commit")
+            page.wait_for_function(
+                "() => document.documentElement.dataset.workbenchReady === '1'",
+                timeout=30000)
+            page.wait_for_selector(".ask-lookup", timeout=20000)
+            marks = page.evaluate(
+                """() => Array.from(
+                    document.querySelectorAll('.ask-lookup-item')).map(
+                    item => ({
+                        question: (item.querySelector(
+                            '.ask-lookup-question') || {}).textContent || '',
+                        picked: Array.from(
+                            item.querySelectorAll('li.is-picked')).map(
+                            li => li.textContent),
+                    }))""")
+            by_question = {row["question"]: row["picked"] for row in marks}
+            assert any("✓ 西安市" in picked
+                       for picked in by_question.values()), marks
+            assert any("✓ 紧凑" in picked
+                       for picked in by_question.values()), marks
+            joined = " ".join(p for row in marks for p in row["picked"])
+            assert "4天" not in joined and "西安市、公共交通" not in joined, (
+                f"自由文本/合并文本不得变成勾选项：{marks}")
+            return "刷新后逐题勾选正确；合并文本未挤占逐题映射"
+
+        record("T3-⑥", "刷新后回看逐题勾选（question_id 映射回归锁）",
+               check_refresh_lookup_marks)
+
+
         failures = [item for item in results if not item[2]]
         assert not failures, "批量卡 E2E 失败项：\n" + "\n".join(
             f"  {item} {name}: {detail}" for item, name, _ok, detail in failures)
