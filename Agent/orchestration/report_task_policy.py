@@ -10,9 +10,10 @@ from Agent.domain.plan_artifacts.report_operation import settlement_operation_ou
 
 def _retained(operation):
     """Old-report copy follows the persisted pointer, never a fixed claim."""
+    # 2026-11-08 阅读统一：对游客说"当前行程/上一份攻略"。
     if operation and operation.get("expected_latest_report_id"):
-        return "工作稿已保留；上一份报告仍可查看。"
-    return "工作稿已保留；本次尚未生成可下载的报告。"
+        return "当前行程已保留；上一份攻略仍可查看。"
+    return "当前行程已保留；这次没有生成可下载的攻略。"
 
 
 #: 报告阶段允许暴露的工具（根治"报告里改稿/反复全量检索"）。
@@ -136,7 +137,7 @@ class ReportTaskPolicy:
             return None
         if operation and operation["thread_id"] != thread_id:
             raise ValueError("report task scope mismatch")
-        status, summary = "pending", "攻略尚未保存。已保留当前工作稿。"
+        status, summary = "pending", "攻略还未保存。当前行程已保留。"
         if operation:
             purpose = (operation.get("goal") or {}).get("purpose")
             purpose_rule = (f"本次报告用途已由用户操作固定为 {purpose}；调用 begin_report_task 时"
@@ -160,17 +161,20 @@ class ReportTaskPolicy:
         if operation:
             if operation["status"] == "saved":
                 status = operation["assessment"]
+                # 2026-11-08 阅读统一：区分"已保存"与"还有待确认事项"，
+                # 不再用"已保存预览/待确认预览"这类内部组合词。
                 summary = {"complete": "攻略已生成并保存，可作为最终攻略使用。",
-                           "partial": "当前为已保存预览：部分核心安排仍待落实，请查看报告中的待办。",
-                           "needs_decision": "当前为待确认预览：核心安排仍需你选择；确认后重新生成最终攻略。"}[status]
+                           "partial": "攻略已保存；其中部分安排还需要核实或确认，"
+                                      "报告里已逐条标注。",
+                           "needs_decision": "攻略还未保存：需要你先确认几项核心安排，"
+                                             "再重新生成。"}[status]
             elif operation["status"] != "open":
                 status = "failed"
                 summary = "本次攻略未完成保存。" + _retained(operation)
             elif operation["goal_state"] == "formed":
                 purpose = (operation.get("goal") or {}).get("purpose")
-                summary = ("报告任务已激活"
-                           + (f"（用途 {purpose}）" if purpose else "")
-                           + "，核心目标已形成；尚未保存。" + _retained(operation))
+                summary = ("这次攻略还没保存：内容与核对要求已经就绪，继续完成保存即可。"
+                           + _retained(operation))
                 pending_instruction = (
                     f"本次报告任务尚未交付（操作 {operation['operation_id']}"
                     + (f"，用途已固定为 {purpose}" if purpose else "") +
@@ -179,8 +183,7 @@ class ReportTaskPolicy:
                     "随后以 begin_report_task 返回的最新 operation_id 调用 save_travel_report。"
                     "不能只在对话中宣称完成；无法落实时准确说明缺口。")
             else:
-                summary = ("报告任务已激活，核心目标待整理；尚未保存。"
-                           + _retained(operation))
+                summary = "这次攻略还没保存：先确定要生成的版本，再继续。"
         if operation and operation.get("expected_latest_report_id"):
             # 明确更新请求：报告阶段只能改解说；改行程事实必须先回规划链路。
             pending_instruction += (

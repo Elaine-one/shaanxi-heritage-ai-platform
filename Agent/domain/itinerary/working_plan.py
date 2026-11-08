@@ -51,17 +51,19 @@ def delivery_status(draft, revision, itinerary) -> dict:
         day_indices = [day.day_index for day in itinerary.days if day.items]
         item_count = sum(len(day.items) for day in itinerary.days)
     blockers = []
+    # 2026-11-08 阅读统一：blocker 文案写给游客——用"当前行程"而非内部
+    # 对象名；诊断定位仍由 code 承担。
     if revision is None or itinerary is None:
         blockers.append({
             "code": "working_revision_missing",
-            "message": "还没有行程工作稿，不能生成攻略。",
-            "next_step": "先在对话中排好行程（至少一个行程日与活动），再生成攻略。",
+            "message": "还没有当前行程，不能生成攻略。",
+            "next_step": "先在对话中排好行程（至少一天的安排），再生成攻略。",
         })
     elif not day_indices:
         blockers.append({
             "code": "itinerary_empty",
-            "message": "行程工作稿还没有任何活动，不能生成攻略。",
-            "next_step": "先在对话中补充至少一个行程日与活动，再生成攻略。",
+            "message": "当前行程还没有任何活动，不能生成攻略。",
+            "next_step": "先在对话中补充至少一天的安排，再生成攻略。",
         })
     elif (itinerary.requirements_version is not None
           and itinerary.requirements_version != draft.version):
@@ -69,8 +71,8 @@ def delivery_status(draft, revision, itinerary) -> dict:
         # （PLANNING_DRAFT_CONFLICT）。前端必须据此隐藏生成入口，否则点了必失败。
         blockers.append({
             "code": "requirements_changed",
-            "message": "条件已更新，工作稿尚未按最新条件重新校验。",
-            "next_step": "先按最新条件重新提交工作稿，再生成攻略。",
+            "message": "条件已更新，当前行程还没按最新条件重新核对。",
+            "next_step": "先按最新条件重新核对行程，再生成攻略。",
         })
     # 返程未闭环/归属未核实：**advisory 而非 blocker**。真机 city_poi_sequence
     # 场景证明此类行程可以 partial 保存；但 S02 显示当用户核心主张引用返程

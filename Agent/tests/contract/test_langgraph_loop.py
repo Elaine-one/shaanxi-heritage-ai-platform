@@ -673,7 +673,7 @@ class TestSegmentBudget:
         # 落地（completed + 系统说明），不 failed、用户输入不蒸发。
         assert second.status is RunStatus.COMPLETED
         assert "第二步" in second.content
-        assert "本轮处理额度已用完" in second.content
+        assert "这次处理到执行上限" in second.content
 
     def test_wrapup_note_injected_past_eighty_percent(self):
         requests = []
@@ -788,7 +788,7 @@ class TestPlanningTokenBudget:
         # C71 retires name-based classification. The positive policy-injection
         # and early-activation cases live in test_task_policy.py.
         assert "攻略已生成" not in result.content
-        assert "本轮处理额度已用完" in result.content
+        assert "这次处理到执行上限" in result.content
         assert model.steps_taken == 1
 
     def test_same_run_without_planning_budget_stops_at_base(self):
@@ -803,7 +803,7 @@ class TestPlanningTokenBudget:
         result = asyncio.run(
             loop.run(run_id="r1", thread_id="t1", user_input="x"))
         assert result.status is RunStatus.COMPLETED
-        assert "本轮处理额度已用完" in result.content
+        assert "这次处理到执行上限" in result.content
 
 
 class TestLegacyWaitingMigrationViaFacade:

@@ -1114,7 +1114,7 @@ class TestGuidanceAndStartGate:
         assert details["missing_fields"] == list(REQUIRED_FIELD_NAMES) + [
             "preference_source"
         ]
-        assert "偏好来源" in details["missing_labels"]
+        assert "出行偏好" in details["missing_labels"]
 
     def test_start_gate_ready_returns_readiness(self):
         draft = _draft(favorites=[_entry()], selected=["heritage-1"])

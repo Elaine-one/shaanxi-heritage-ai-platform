@@ -204,7 +204,7 @@ class TestStartPlanningTool:
         assert out["missing"] == [
             FIELD_LABELS["departure_location"], FIELD_LABELS["travel_days"],
             FIELD_LABELS["travel_mode"], FIELD_LABELS["companion_count"], FIELD_LABELS["budget_range"],
-            "至少一项偏好来源",
+            "出行偏好",
         ]
         # 线程归属来自执行上下文（非模型参数）。
         assert store._draft.thread_id == "t1"

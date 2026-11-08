@@ -693,7 +693,7 @@ class InMemoryHeritageHarness:
         if command.run_id is not None and command.run_id != run.run_id:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.INVALID_RESUME,
-                message="interaction 不属于命令指定的 Run",
+                message="这个问题与当前任务不匹配，请刷新后重试。",
                 details={"interaction_id": command.interaction_id,
                          "command_run_id": command.run_id},
             )
@@ -703,7 +703,7 @@ class InMemoryHeritageHarness:
         if run.interaction is not None and interaction_expired(run.interaction):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.INTERACTION_EXPIRED,
-                message="待处理交互已过期",
+                message="这个问题已经过期或已在别处回答，请刷新后重试。",
                 details={"interaction_id": command.interaction_id},
             )
         # 4. 仅 owner 与路径 Run 均一致后，校验 WAITING 状态并创建恢复 task。

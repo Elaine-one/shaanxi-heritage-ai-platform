@@ -148,7 +148,7 @@ def test_resume_keeps_total_budget_and_does_not_repeat_completed_tools():
     second = run(loop, resume_answer="A")
     assert second.total_tokens == 210 and model.steps_taken == 2 and seen == [1]
     assert policy.settled[-1]["error_code"] == "RUN_LIMIT_EXCEEDED"
-    assert "额度已用完" in second.content
+    assert "执行上限" in second.content
 
 
 def test_reserve_refuses_expansion_but_permits_publish():
@@ -459,7 +459,7 @@ def test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete():
     result = run(loop)
     # 体面收束：不把"单次预扣失败"升级成 Run 失败；用户看到可继续的说明。
     assert result.status is RunStatus.COMPLETED
-    assert "额度已用完" in result.content
+    assert "执行上限" in result.content
     assert "未生效" not in result.content
     assert "上一份报告" not in result.content
     assert model.steps_taken == 0

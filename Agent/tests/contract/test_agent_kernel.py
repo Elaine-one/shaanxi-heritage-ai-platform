@@ -153,7 +153,7 @@ class TestPlanningBudgetAtModelCallBoundary:
             initial_agent_state(user_input="继续", deadline_seconds=600),
             _config(), context=ctx))
         assert final["budget_exhausted"] is True
-        assert final["content_parts"][-1].startswith("（系统：本轮处理额度已用完")
+        assert final["content_parts"][-1].startswith("（系统：这次处理到执行上限")
 
 
 class TestTextOnlyRun:

@@ -437,7 +437,7 @@ def run_journey(*, base_url: str, session_key: str, evidence_dir: Path,
                     # 而不是干等一个不存在的按钮。
                     needs_plan = ("重新校验" in card_text
                                   or "重新提交工作稿" in card_text
-                                  or "还没有行程工作稿" in card_text
+                                  or "还没有当前行程" in card_text
                                   or "没有任何活动" in card_text)
                     if not nudged_plan and needs_plan:
                         nudged_plan = True
@@ -587,7 +587,7 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
                 reply = (state.get("lastAssistant") or "")
                 # 真实用户行为：预算提示明确写着"回复「继续」即可接着处理"，
                 # 用户就会这么说。不把额度中断算成检索失败。
-                if "额度已用完" in reply:
+                if "额度已用完" in reply or "执行上限" in reply:
                     state = _send(page, "继续", timeout=300.0)
                     reply = (state.get("lastAssistant") or "")
                 # 空回复（模型空响应/前端没渲染）不是回答质量差：真实用户会说

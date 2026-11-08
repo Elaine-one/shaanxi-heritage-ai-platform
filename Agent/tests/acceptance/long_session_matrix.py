@@ -98,7 +98,7 @@ def _db_metrics(thread_id: str) -> dict:
                         pass
                 cur.execute("""SELECT payload FROM runtime_events
                                WHERE run_id=%s AND type='content_delta'
-                                 AND payload LIKE '%%额度已用完%%'""", (run_id,))
+                                 AND (payload LIKE '%%额度已用完%%' OR payload LIKE '%%执行上限%%')""", (run_id,))
                 if cur.fetchone():
                     exhausted = True
             cur.execute("""SELECT assessment FROM report_operations
@@ -171,7 +171,7 @@ def run_scenario(spec: dict, *, base_url: str) -> dict:
             state = _send(page, text, timeout=600.0)
             card = _answer_question_if_any(page)
             reply = (state.get("lastAssistant") or "")
-            if "额度已用完" in reply:
+            if "额度已用完" in reply or "执行上限" in reply:
                 state = _send(page, "继续", timeout=600.0)
                 reply = (state.get("lastAssistant") or "")
             record["turns"].append({
@@ -212,7 +212,8 @@ def _try_report(page, scenario_id: str) -> dict:
         page.wait_for_function(
             "() => { const t = document.body.innerText;"
             " return t.includes('查看攻略') || t.includes('下载')"
-            " || t.includes('未完成保存') || t.includes('额度已用完')"
+            " || t.includes('未完成保存') || t.includes('额度已用完')
+            || t.includes('执行上限')"
             " || t.includes('待落实') || t.includes('不足'); }", timeout=900000)
         body = page.inner_text("body")
         # 以**报告卡当前状态**为准：页面正文里可能同时留有历史的"额度已用完"
@@ -221,7 +222,7 @@ def _try_report(page, scenario_id: str) -> dict:
             result["state"] = "saved"
         elif "未完成保存" in body:
             result["state"] = "blocked"
-        elif "额度已用完" in body:
+        elif "额度已用完" in body or "执行上限" in body:
             result["state"] = "budget_exhausted"
         else:
             result["state"] = "blocked"

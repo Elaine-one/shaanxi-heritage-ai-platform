@@ -86,12 +86,12 @@ def test_compound_answer_is_one_atomic_update_and_selection_is_controlled():
 def test_no_preference_never_announces_ready():
     store = FakeDraftStore()
     result = create(store, {"departure_location": "成都", "travel_days": 5})
-    assert not result["ready"] and "至少一项偏好来源" in result["missing"]
+    assert not result["ready"] and "出行偏好" in result["missing"]
     text = render_planning_guidance(store._draft, compute_readiness(store._draft))
     assert "条件收集：仍有建议补充项" in text
     assert "建议补充（不阻塞）" in text
     assert "必需条件已齐备。" not in text
-    assert "至少一项偏好来源" in text
+    assert "出行偏好" in text
     assert resolve_field_answer("companion_count", "两个人自驾") == (False, None)
     # 工作流 SOP 已移交技能；domain 只留状态事实
     # 注意："复合"出现在 _GUIDANCE_HEADER（"结合当前对话"），"update_draft"
@@ -128,7 +128,7 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
     create(store, {"departure_location": "成都", "travel_days": 5,
                    "companion_count": 2, "travel_mode": "self_driving", "budget_range": "暂不确定"})
     asyncio.run(wrapped.step(req))
-    assert "至少一项偏好来源" in _system_text(seen[-1])
+    assert "出行偏好" in _system_text(seen[-1])
     asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
         {"interests": ["crafts"]}, actor_user_id="u1"))
     asyncio.run(wrapped.step(req))

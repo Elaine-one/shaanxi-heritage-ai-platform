@@ -3,34 +3,38 @@ from Agent.core.contracts import EventType, RunStatus
 from Agent.threads.models import MessageRole, TranscriptMessage
 from .visible_text import redact_visible_text
 
+# 2026-11-08 阅读统一：通知只讲游客能理解的话——停了、什么还在、下一步；
+# 执行轮次、模型错误码、内部对象名留在诊断记录，不进用户可见文案。
 _FAILURE_NOTICES = {
     "RUN_LIMIT_EXCEEDED": (
-        "本次运行达到单次执行上限（步数/工具轮/时长），任务尚未完成；"
-        "已保存内容以当前需求草稿、工作稿和报告卡的实际状态为准，"
-        "未保存的修改需要继续处理。"
+        "这次处理到单次任务的执行上限就停了，还没有完成；"
+        "已经保存的内容都在页面上，未完成的修改需要继续处理。"
     ),
     "MODEL_PROVIDER_REJECTED": (
-        "本次运行因模型服务拒绝而停止；已记录的内容不会丢失，可稍后重新发起。"
+        "这次处理因对话服务暂时无法响应而停止；"
+        "已记录的内容不会丢失，稍后可以重新发起。"
     ),
     "MODEL_PROVIDER_UNAVAILABLE": (
-        "本次运行因模型服务不可用而停止；已记录的内容不会丢失，可稍后重新发起。"
+        "这次处理因对话服务暂时不可用而停止；"
+        "已记录的内容不会丢失，稍后可以重新发起。"
     ),
     "CHECKPOINT_FAILURE": (
-        "本次运行未能恢复执行现场；已记录的内容不会丢失，可重新发起。"
+        "这次处理没有完成：无法从中断处继续；"
+        "已记录的内容不会丢失，可以重新发起。"
     ),
     "REPORT_DRAFT_INVALID": (
-        "本次攻略未生成：工作稿存在报告阶段无法修复的事实缺口（日期/时刻/交通/返程等）。"
-        "请修改工作稿后重新生成；已记录的内容不会丢失。"
+        "这份攻略没有生成：行程里还有报告阶段无法补齐的信息缺口"
+        "（日期、时间、交通或返程等）。请先补充行程再重新生成；"
+        "已记录的内容不会丢失。"
     ),
 }
-_FAILURE_FALLBACK = "本次运行未能完成（{code}）；已记录的内容不会丢失，可重新发起。"
+_FAILURE_FALLBACK = "这次处理没有完成；已记录的内容不会丢失，可以重新发起。"
 
 
 def failure_notice_text(error_code: str | None) -> str:
-    """失败通知只使用固定文案与公开错误码，不回显内部异常消息。"""
+    """失败通知只使用固定文案，不回显错误码或内部异常消息。"""
     code = str(error_code or "").strip()
-    return _FAILURE_NOTICES.get(code) or _FAILURE_FALLBACK.format(
-        code=code or "未提供错误码")
+    return _FAILURE_NOTICES.get(code, _FAILURE_FALLBACK)
 
 
 def persist_failure_notice(*, transcript, run, status: RunStatus,

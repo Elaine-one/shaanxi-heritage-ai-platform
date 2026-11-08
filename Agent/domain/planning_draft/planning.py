@@ -973,7 +973,7 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
             f"另有 {len(draft.favorite_preferences)} 项收藏将作为偏好参考"
         )
     if not has_preference_source:
-        summary_lines.append("还没有任何偏好来源：可勾选收藏或说明感兴趣的主题")
+        summary_lines.append("还没有出行偏好：可以勾选收藏，或直接说你感兴趣的主题")
     if not draft.manual_preferences and has_preference_source:
         summary_lines.append("未指定必去项目：可按偏好推荐安排，不要求逐项勾选")
 
@@ -1167,7 +1167,7 @@ def render_no_draft_guidance() -> str:
 
 def planning_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
     labels = tuple(readiness.missing_labels)
-    return labels if readiness.has_preference_source else labels + ('至少一项偏好来源',)
+    return labels if readiness.has_preference_source else labels + ('出行偏好',)
 
 
 def render_planning_guidance(
@@ -1231,7 +1231,7 @@ def assert_start_allowed(draft: PlanningDraft) -> PlanningReadiness:
             details["missing_fields"] = list(readiness.missing_fields) + [
                 "preference_source",
             ]
-            details["missing_labels"] = list(readiness.missing_labels) + ["偏好来源"]
+            details["missing_labels"] = list(readiness.missing_labels) + ["出行偏好"]
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR,
             message="规划信息尚未齐备，暂时无法开始生成路线",
