@@ -104,10 +104,12 @@ def build_fake_model():
     - 规划消息：start_planning → update_draft（五必填 + interests）→
       edit_working_draft（replace_days：出发地交通 + 首景点，v13 交付门要求
       工作稿修订存在后报告卡才出现）→ 终态；
-    - 报告动作消息（生成/更新攻略）：read_working_draft → edit_working_draft
-      （replace_days）→ begin_report_task（带 supersedes_operation_id 重绑定
-      服务端预建的操作——与真实模型同样从任务系统提示里解析操作 ID）→
-      save_travel_report（模型写完整解说，服务端渲染并自动保存）；
+    - 报告动作消息（生成/更新攻略）：read_working_draft →
+      begin_report_task（带 supersedes_operation_id 重绑定服务端预建的
+      操作——与真实模型同样从任务系统提示里解析操作 ID）→
+      save_travel_report（模型写完整解说，服务端渲染并自动保存）。
+      报告阶段禁改稿（2026-11-08 契约对齐）：假模型不再在报告 Run 里
+      调 edit_working_draft；v2 更新走"同一 revision 重生成"。
     - 同一会话**第二次**更新请求：如实结束（业务未完成），用于验证旧报告
       保留与 honest incomplete；
     - 「给我一个行程推荐」触发 ask_user 交互（B07-C22 语义保留）。
@@ -125,7 +127,9 @@ def build_fake_model():
     _SLOW_TRIGGER = "断流测试：慢回答"
     _VERY_SLOW_TRIGGER = "断流测试：很慢回答"
     _FAST_TRIGGER = "断流测试：快回答"
-    _REPORT_TRIGGER = "生成或更新攻略"
+    # 2026-11-08 报告卡按钮的代发消息已改成用户话术（帮我生成攻略 /
+    # 根据最新行程更新攻略），假模型触发词同步放宽为两个动作词。
+    _REPORT_TRIGGER = "生成攻略"
     _PLANNING_TRIGGER = "我从西安出发，玩三天，自驾，喜欢传统技艺"
     _OP_ID_PATTERN = _re.compile(r"操作 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
@@ -238,7 +242,7 @@ def build_fake_model():
                 return ModelResponse(content="已记录你的条件，行程工作稿可以开始准备了。",
                                      done=True, token_usage=1)
 
-            if _REPORT_TRIGGER in text:
+            if _REPORT_TRIGGER in text or "更新攻略" in text:
                 if request.run_id not in self.report_runs_seen:
                     self.report_runs_seen[request.run_id] = True
                     self.report_run_attempts[request.thread_id] = (
@@ -255,6 +259,11 @@ def build_fake_model():
                     return ModelResponse(
                         content="本次未能完成更新；上一份攻略仍可查看。",
                         done=True, token_usage=5)
+                # 2026-11-08 契约对齐：报告阶段工具面按设计**禁改稿**
+                # （REPORT_STAGE_TOOLS 不含 edit_working_draft）。假模型旧
+                # 脚本在报告 Run 里改工作稿，真机/门禁会出现"工具不可用"
+                # ——这是测试脚本与生产契约的冲突，修脚本而非放宽权限。
+                # v2 更新改为"同一 revision 重生成"（纯内容改写，合法路径）。
                 if step == 0:
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "rep-read", "read_working_draft", {})], token_usage=5)
@@ -262,26 +271,6 @@ def build_fake_model():
                     read = request.pending_tool_results[-1]
                     assert read.ok, read.error_message
                     view = read.content
-                    return ModelResponse(tool_calls=[ToolCallRequest(
-                        "rep-edit", "edit_working_draft", {
-                            "operation": "replace_days",
-                            "expected_draft_version": view["requirements_version"],
-                            "expected_revision_id": view["working_revision_id"],
-                            "days": [
-                                {"day_index": 1, "items": [
-                                    {"kind": "heritage", "heritage_id": "heritage-1",
-                                     "title": "安塞腰鼓"}]},
-                                {"day_index": 2, "items": [
-                                    {"kind": "heritage", "heritage_id": "heritage-2",
-                                     "title": "临潼皮影戏"}]},
-                                {"day_index": 3, "items": [
-                                    {"kind": "rest", "title": "机动休息日"}]},
-                            ],
-                        })], token_usage=5)
-                if step == 2:
-                    edit = request.pending_tool_results[-1]
-                    assert edit.ok, edit.error_message
-                    view = edit.content
                     # 服务端已预建操作（typed action）时显式 rebase 绑定；
                     # 无预建操作（纯文字声明）时不传 supersedes（与真实模型
                     # 同一契约：该参数类型为 string，缺省即首次声明）。
@@ -295,7 +284,7 @@ def build_fake_model():
                         arguments["supersedes_operation_id"] = operation_id
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "rep-begin", "begin_report_task", arguments)], token_usage=5)
-                if step == 3:
+                if step == 2:
                     begin = request.pending_tool_results[-1]
                     assert begin.ok, begin.error_message
                     content = """## 总览
