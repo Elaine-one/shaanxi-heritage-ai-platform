@@ -195,3 +195,145 @@ class TestPlanningAnswerSink:
         sink = build_interaction_answer_sink(store)
         asyncio.run(sink(_Harness(None), "r1", "自驾", _ACTOR))
         assert store.writes == []
+
+def _batch_interaction(questions):
+    """批量现场：顶层 options 为空（与真实批量载荷一致，题目各自带 options）。"""
+    return InteractionRequest.create(
+        run_id="r1", thread_id=_THREAD, type="clarification",
+        prompt=questions[0]["prompt"], questions=tuple(questions),
+    )
+
+
+class TestBatchSelectionByQuestionOptions:
+    """2026-11-08 缺口：批量项目题必须按**本题 options** 校验并落草稿。
+
+    此前 ``_apply_batch_answers`` 用顶层 ``interaction.options``（批量为空）
+    校验，合法选择全部被判非法后静默跳过——响应成功、草稿没写。
+    """
+
+    label = "陕西皮影戏 · 传统戏剧 · 陕西"
+
+    def _questions(self):
+        return [
+            {"id": "items", "prompt": "想看哪些项目？",
+             "field": "selected_heritage_ids", "multi_select": True,
+             "allow_free_text": False,
+             "options": [self.label, "按我的收藏推荐"]},
+            {"id": "mode", "prompt": "怎么走？",
+             "field": "travel_mode", "options": ["自驾", "公共交通"]},
+            {"id": "days", "prompt": "玩几天？", "field": "travel_days"},
+        ]
+
+    def _run(self, store, answers):
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction(self._questions())
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR,
+                         answers=tuple(answers)))
+
+    def test_batch_project_answer_writes_manual_preference(self):
+        store = _Store(_draft())
+        self._run(store, [
+            {"id": "items", "answer": self.label},
+            {"id": "mode", "answer": "自驾"},
+            {"id": "days", "answer": "5"},
+        ])
+        assert len(store.writes) == 1
+        updated = store.writes[0][0]
+        assert [entry.heritage_id for entry in updated.manual_preferences] == ["heritage-1"]
+        assert updated.favorite_preferences == ()
+        entries = updated.requirements.entries
+        assert entries["travel_mode"]["value"] == "self_driving"
+        assert entries["travel_days"]["value"] == 5
+
+    def test_batch_favorites_default_writes_reference_only(self):
+        store = _Store(_draft())
+        self._run(store, [
+            {"id": "items", "answer": "按我的收藏推荐"},
+            {"id": "mode", "answer": "公共交通"},
+        ])
+        updated = store.writes[0][0]
+        assert updated.manual_preferences == ()
+        assert [entry.heritage_id for entry in updated.favorite_preferences] == [
+            "heritage-1"]
+
+    def test_batch_mixed_default_and_selection_rejected_without_write(self):
+        store = _Store(_draft())
+        self._run(store, [
+            {"id": "items", "answer": self.label + "、按我的收藏推荐"},
+        ])
+        assert store.writes == []
+
+    def test_batch_unknown_project_rejected_without_write(self):
+        store = _Store(_draft())
+        self._run(store, [{"id": "items", "answer": "编造项目"}])
+        assert store.writes == []
+
+    def test_batch_project_options_do_not_leak_across_questions(self):
+        """另一题的选项不能当作项目题的有效选择（按题校验，不混用）。"""
+        store = _Store(_draft())
+        self._run(store, [{"id": "items", "answer": "自驾"}])
+        assert store.writes == []
+
+
+class TestValidatorRejectsInvalidSelectionBeforeResume:
+    """校验器：非法/互斥冲突在消费答案前抛 VALIDATION_ERROR（422 反馈）。"""
+
+    label = "陕西皮影戏 · 传统戏剧 · 陕西"
+
+    def _validator(self, store):
+        from Agent.orchestration.planning_interaction import (
+            build_interaction_answer_validator,
+        )
+
+        return build_interaction_answer_validator(store)
+
+    def _validate(self, store, answers):
+        from Agent.core.contracts import HarnessRuntimeError
+
+        validator = self._validator(store)
+        try:
+            asyncio.run(validator(_Harness(_batch_interaction([
+                {"id": "items", "prompt": "想看哪些项目？",
+                 "field": "selected_heritage_ids", "multi_select": True,
+                 "allow_free_text": False,
+                 "options": [self.label, "按我的收藏推荐"]},
+                {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+                 "options": ["自驾", "公共交通"]},
+            ])), "r1", None, _ACTOR, answers=tuple(answers)))
+        except HarnessRuntimeError as error:
+            return error
+        return None
+
+    def test_valid_project_answer_passes(self):
+        assert self._validate(_Store(_draft()), [
+            {"id": "items", "answer": self.label},
+            {"id": "mode", "answer": "自驾"},
+        ]) is None
+
+    def test_favorites_default_passes(self):
+        assert self._validate(_Store(_draft()), [
+            {"id": "items", "answer": "按我的收藏推荐"},
+        ]) is None
+
+    def test_unknown_project_rejected(self):
+        error = self._validate(_Store(_draft()), [{"id": "items", "answer": "编造项目"}])
+        assert error is not None
+        assert error.error.code.value == "VALIDATION_ERROR"
+        assert "收藏项目选择无法识别" in error.error.message
+
+    def test_mixed_default_and_selection_rejected(self):
+        error = self._validate(_Store(_draft()), [
+            {"id": "items", "answer": self.label + "、按我的收藏推荐"},
+        ])
+        assert error is not None
+        assert error.error.code.value == "VALIDATION_ERROR"
+
+    def test_validator_store_failure_does_not_block_resume(self):
+        class _BrokenReadStore:
+            def get_by_thread(self, thread_id, actor):
+                raise RuntimeError("read failure")
+
+        error = self._validate(_BrokenReadStore(), [
+            {"id": "items", "answer": "编造项目"},
+        ])
+        assert error is None  # 校验器自身故障不阻断 resume（降级契约）

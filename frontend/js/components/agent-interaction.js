@@ -22,18 +22,21 @@
                 options: payload.options,
                 multi_select: payload.multi_select,
                 allow_free_text: payload.allow_free_text,
+                // 单题兼容：顶层 field 归一化到题上，逐题判定才能生效。
+                field: payload.field,
             }];
         return mountCard(options, questions, batch.length > 0);
     }
 
     function mountCard({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel, onStale }, questions, isBatch) {
-        // 收藏项目选择（单题）：选项是"项目 · 详情"，另有"按我的收藏推荐"特殊项。
-        const projectSelection = !isBatch && payload.field === 'selected_heritage_ids';
+        // 收藏项目选择：按**每题自己的 field** 判定（2026-11-08 批量缺口：
+        // 此前只看顶层、只支持单题，批量内的项目题丢布局与收藏互斥）。
+        const isProjectQuestion = question => question
+            && question.field === 'selected_heritage_ids';
+        const hasProjectQuestion = questions.some(isProjectQuestion);
         const favoriteDefault = '按我的收藏推荐';
         const card = document.createElement('section');
         card.className = 'agent-question' + (isBatch ? ' is-batch' : '');
-        // 收藏项目选择的选项是"项目 · 详情"两行结构，沿用既有布局类。
-        if (projectSelection) card.classList.add('is-project-selection');
         card.setAttribute('aria-label', '助手的提问');
 
         const prompt = document.createElement('p');
@@ -54,7 +57,7 @@
 
         const hint = document.createElement('p');
         hint.className = 'agent-question-hint';
-        hint.textContent = projectSelection
+        hint.textContent = hasProjectQuestion
             ? '可选择想去的项目（标注「可多选」的题再次点击可取消），也可选「按我的收藏推荐」交给助手。'
             : '选择选项或在「其他」里填写，点「确认并继续」提交。';
 
@@ -132,7 +135,7 @@
             if (row.multi) {
                 // 收藏项目多选：「按我的收藏推荐」与具体项目互斥；
                 // 多选统一规则下再次点击可取消（含收藏推荐项）。
-                if (projectSelection) {
+                if (row.projectSelection) {
                     if (option === favoriteDefault) {
                         if (row.selection.options.has(option)) {
                             row.selection.options.clear();  // 再次点击取消
@@ -197,12 +200,15 @@
                 item: item,
                 question: question,
                 multi: question.multi_select === true,
+                // 收藏项目题按题启用项目展示与收藏互斥（批量内同样生效）。
+                projectSelection: isProjectQuestion(question),
                 selection: { mode: null, options: new Set(), text: '' },
                 optionButtons: [],
                 customChip: null,
                 customItem: null,
                 input: null,
             };
+            if (row.projectSelection) item.classList.add('is-project-selection');
             const freeTextAllowed = question.allow_free_text !== false;
             if (optionList.length || freeTextAllowed) {
                 // 预设选项与「其他」同组同层级（2026-11-08）：
@@ -219,7 +225,7 @@
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'agent-question-option';
-                    if (projectSelection && option.includes(' · ')) {
+                    if (row.projectSelection && option.includes(' · ')) {
                         const parts = option.split(' · ');
                         const title = document.createElement('strong');
                         title.textContent = parts[0];

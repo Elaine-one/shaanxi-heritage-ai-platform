@@ -30,12 +30,73 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable
 
+from Agent.core.contracts import ErrorCode, HarnessRuntimeError
 from Agent.domain.planning_draft.planning import TravelPlanningCoordinator, resolve_field_answer
 from Agent.domain.planning_draft.heritage_selection import selection_entries
 
-__all__ = ["build_interaction_answer_sink"]
+__all__ = ["build_interaction_answer_sink", "build_interaction_answer_validator"]
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def build_interaction_answer_validator(
+    planning_repo: Any,
+) -> Callable[..., Awaitable[None]]:
+    """resume **之前**的项目卡答案语义校验（2026-11-08）。
+
+    与 sink 的降级契约分工明确：sink 的"写不进去"不阻断 resume（主操作
+    优先）；而"答案本身非法/互斥冲突"必须在消费答案之前显式拒绝，否则
+    会静默当成成功（项目没落库、对话却继续）。本校验器只对
+    ``field=selected_heritage_ids`` 的答案做判定，抛
+    ``HarnessRuntimeError(VALIDATION_ERROR)`` → 端点 422，Run 保持挂起
+    可重试；校验器自身故障（存储不可用等）不阻断 resume。
+    """
+
+    async def _validate(harness: Any, run_id: str, answer: str | None, actor: str,
+                        *, answers: Any = None) -> None:
+        if planning_repo is None:
+            return
+        try:
+            snapshot = await harness.get_run(run_id)
+            interaction = getattr(snapshot, "interaction", None)
+            if interaction is None:
+                return
+            draft = planning_repo.get_by_thread(interaction.thread_id, actor)
+            if draft is None:
+                return
+            pairs: list[tuple[tuple[str, ...], str]] = []
+            if answers is not None:
+                from Agent.runtime.interaction_batch import question_specs
+
+                specs = {spec.id: spec for spec in question_specs(interaction)}
+                for item in answers:
+                    question_id = str(item.get("id") or "")
+                    text = str(item.get("answer") or "")
+                    spec = specs.get(question_id)
+                    if spec is not None and spec.field == "selected_heritage_ids" and text:
+                        pairs.append((tuple(spec.options), text))
+            else:
+                field = str(getattr(interaction, "field", "") or "")
+                if field == "selected_heritage_ids" and answer:
+                    pairs.append((tuple(getattr(interaction, "options", ()) or ()),
+                                  str(answer)))
+            for options, text in pairs:
+                if selection_entries(draft, interaction, text,
+                                     options=options) is None:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        message=("收藏项目选择无法识别：可能包含未知项目、重复项，"
+                                 "或同时选择了具体项目和「按我的收藏推荐」。"
+                                 "请重新选择后再提交。"),
+                        details={"kind": "heritage_selection_invalid"},
+                    )
+        except HarnessRuntimeError:
+            raise
+        except Exception:  # noqa: BLE001 — 校验器自身故障不阻断 resume
+            _LOGGER.warning(
+                "交互答案校验跳过（校验器故障，不阻断 resume）：run=%s", run_id)
+
+    return _validate
 
 
 def _answer_source(interaction: Any, answer: str) -> str:
@@ -144,15 +205,13 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
             # 与单题路径"未识别则不写"一致。
             continue
         if spec.field == "selected_heritage_ids":
-            resolved = selection_entries(
-                planning_repo.get_by_thread(interaction.thread_id, actor),
-                interaction, text)
-            if resolved is None:
+            draft = planning_repo.get_by_thread(interaction.thread_id, actor)
+            if draft is None:
                 continue
-            fresh = planning_repo.get_by_thread(interaction.thread_id, actor)
-            if fresh is None:
-                continue
-            pairs = selection_entries(fresh, interaction, text)
+            # 按**本题**的 options 校验（批量题各自携带 options；顶层
+            # options 为空，用顶层会把合法选择全判非法——2026-11-08 缺口）。
+            pairs = selection_entries(draft, interaction, text,
+                                      options=tuple(spec.options))
             if pairs is None:
                 continue
             manual, favorite = pairs

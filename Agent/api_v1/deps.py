@@ -71,6 +71,10 @@ class CanonicalDeps:
     # 向后兼容——未装配时 resume 端点跳过该步，草稿写入回退为模型自行
     # 调用 update_draft（即此前行为，不会更差）。
     interaction_answer_sink: Any = None
+    # 项目卡答案的 resume 前语义校验器（2026-11-08）。签名
+    # ``async (harness, run_id, answer, actor, *, answers=None) -> None``；
+    # 非法/互斥冲突抛 HarnessRuntimeError(VALIDATION_ERROR)，Run 保持挂起。
+    interaction_answer_validator: Any = None
     # 已发布知识语料检索器（B07-C17）。同一实例也注入 HarnessDependencies
     # （供 Run 期上下文组装）：**工具层从本字段读**（RAG 工具的
     # ``search_heritage_knowledge`` 经此取检索器），harness 从自己的依赖包读。

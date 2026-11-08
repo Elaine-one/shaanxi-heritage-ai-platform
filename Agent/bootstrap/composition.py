@@ -86,7 +86,10 @@ from Agent.domain.planning_draft.planning import (
     compute_readiness,
     render_no_draft_guidance,
 )
-from Agent.orchestration.planning_interaction import build_interaction_answer_sink
+from Agent.orchestration.planning_interaction import (
+    build_interaction_answer_sink,
+    build_interaction_answer_validator,
+)
 
 
 def _planning_guidance_provider(planning_store, plan_store=None, *,
@@ -322,6 +325,9 @@ def build_canonical_deps_from_env(
             persistence.planning_store,
         ),
         candidate_audit=MySqlCandidateAuditStore(persistence.pool),
+        interaction_answer_validator=build_interaction_answer_validator(
+            persistence.planning_store,
+        ),
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
         ),

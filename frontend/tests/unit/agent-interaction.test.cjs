@@ -149,6 +149,14 @@ function byClass(root, name, index = 0) {
     return all(root, node => node.classList.contains(name))[index] || null;
 }
 
+function byQuestionId(root, questionId) {
+    return all(root, node => node.dataset && node.dataset.questionId === questionId)[0] || null;
+}
+
+function optionsIn(root) {
+    return all(root, node => node.classList.contains('agent-question-option'));
+}
+
 function mount(payload, extra = {}) {
     // 组件只用 replaceChildren 写入，容器本身不需要 document 归属。
     const container = makeDom().document.createElement('div');
@@ -501,4 +509,66 @@ test('多选历史记录无法可靠还原时保留原文，不认定为自定�
     // 自定义文本同样保留原文（无法与历史顺序区分，不伪造勾选）。
     assert.deepStrictEqual(review.resolveSelections(opts, true, '上午紧凑下午轻松'),
         { kind: 'raw', selected: [], extra: '上午紧凑下午轻松' });
+});
+
+test('批量卡内项目题按题启用：项目布局、收藏互斥与普通题互不干扰', async () => {
+    // 2026-11-08 缺口：项目判定只看顶层单题——批量内 field 为
+    // selected_heritage_ids 的题丢了项目布局与收藏互斥。
+    const ctx = mount({
+        prompt: '还有 2 件事想和你确认',
+        allow_free_text: true,
+        questions: [
+            {
+                id: 'items', prompt: '想看哪些项目？', field: 'selected_heritage_ids',
+                multi_select: true, allow_free_text: false,
+                options: ['陕西皮影戏 · 传统戏剧 · 陕西', '凤翔泥塑 · 传统美术 · 宝鸡', '按我的收藏推荐'],
+            },
+            {
+                id: 'mode', prompt: '怎么走？', field: 'travel_mode',
+                multi_select: false, allow_free_text: true,
+                options: ['自驾', '公共交通'],
+            },
+        ],
+    });
+    const projectRow = byQuestionId(ctx.container, 'items');
+    assert.ok(projectRow.classList.contains('is-project-selection'), '项目题按题加布局类');
+    assert.ok(!byQuestionId(ctx.container, 'mode')
+        .classList.contains('is-project-selection'), '普通题不继承项目布局');
+
+    const projectButtons = optionsIn(projectRow);
+    projectButtons[0].dispatch('click');
+    projectButtons[1].dispatch('click');
+    assert.deepStrictEqual(
+        [pickedState(projectButtons[0]), pickedState(projectButtons[1])], ['true', 'true'],
+        '项目题可多选');
+    projectButtons[2].dispatch('click');  // 按我的收藏推荐
+    assert.deepStrictEqual(
+        [pickedState(projectButtons[0]), pickedState(projectButtons[1]),
+         pickedState(projectButtons[2])], ['false', 'false', 'true'],
+        '收藏推荐与具体项目互斥');
+    projectButtons[2].dispatch('click');  // 再次点击取消
+    assert.strictEqual(pickedState(projectButtons[2]), 'false', '收藏推荐再次点击取消');
+    projectButtons[0].dispatch('click');
+
+    const modeRow = byQuestionId(ctx.container, 'mode');
+    optionsIn(modeRow).find(button => button.dataset.option === '自驾').dispatch('click');
+
+    await ctx.handle.submit();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.calls)), [[null, {
+        answers: [
+            { id: 'items', answer: '陕西皮影戏 · 传统戏剧 · 陕西' },
+            { id: 'mode', answer: '自驾' },
+        ],
+    }]]);
+});
+
+test('批量卡内项目题：单题卡顶层 field 判定保持兼容', () => {
+    const ctx = mount(single({
+        field: 'selected_heritage_ids',
+        prompt: '想去看哪些项目？',
+        multi_select: true,
+        options: ['陕西皮影戏 · 传统戏剧 · 陕西', '按我的收藏推荐'],
+    }));
+    const item = byClass(ctx.container, 'agent-question-single-item');
+    assert.ok(item.classList.contains('is-project-selection'), '单题项目卡兼容');
 });

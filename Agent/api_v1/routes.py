@@ -522,6 +522,22 @@ async def resume_interaction(
         tuple({"id": item.id, "answer": item.answer} for item in body.answers)
         if body.answers is not None else None
     )
+    # 项目卡答案的语义校验（2026-11-08）：非法/互斥冲突必须在消费答案前
+    # 拒绝（422，Run 保持挂起可重试）——不能静默当成功；校验器自身故障
+    # 仍按降级契约不阻断 resume。
+    if deps.interaction_answer_validator is not None:
+        try:
+            await deps.interaction_answer_validator(
+                deps.harness, run_id, body.answer, actor,
+                answers=answers_payload,
+            )
+        except HarnessRuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 校验器故障不阻断 resume
+            _LOGGER.warning(
+                "交互答案校验跳过（校验器故障，不阻断 resume）：run=%s err=%s",
+                run_id, type(exc).__name__,
+            )
     if deps.interaction_answer_sink is not None:
         try:
             # 单题形态保持三参旧契约（既有 sink 实现/替身不受影响）；
