@@ -123,22 +123,34 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
     if operation["run_id"]:
         run = await deps.harness.get_run(operation["run_id"])
         result["run"] = {"run_id": run.run_id, "status": run.status.value}
+    if False and operation["status"] == "saved":
+        # 待确认事项数量来自行程本身（与 /plans 列表同一口径 findings()），
+        # 卡片据此区分"已保存"与"还有待确认事项"，不再用笼统组合词。
+        try:
+            from Agent.domain.itinerary.activity_plan import ActivityPlan
+
+            revision = deps.plan_repo.get_revision(
+                operation["source_revision_id"], actor)
+            result["pending_count"] = len(
+                ActivityPlan.from_payload(revision.payload).findings())
+        except Exception:  # noqa: BLE001 — 历史/损坏 payload 不伪造数量
+            result["pending_count"] = None
     if operation["status"] != "saved":
         # C71 §7：更新失败/未完成时，最新**成功**报告的入口仍可恢复——
         # 前端不猜测、不翻历史列表，服务端单点给出 last_saved 摘要。
+        # 独立审阅已退役（review 投影随之删除）：此前这里 import 已不存在的
+        # public_review，导致"更新失败后旧报告入口"整条路径 500（真机
+        # 2026-11-08 E2E 复现）；review 字段一并移除，前端按可选处理。
         plan = deps.plan_repo.get_plan(operation["plan_id"], actor)
         if plan is not None and plan.latest_report_id:
             artifact = deps.artifact_service.get(plan.latest_report_id, actor)
             if artifact is not None:
                 metadata = artifact.metadata or {}
-                from Agent.orchestration.report_delivery import public_review
-
                 result["last_saved"] = {
                     "artifact_id": artifact.artifact_id,
                     "report_version": metadata.get("report_version"),
                     "assessment": metadata.get("assessment"),
                     "content_url": f"/api/v1/artifacts/{artifact.artifact_id}/content",
-                    "review": public_review(metadata),
                 }
     return result
 
