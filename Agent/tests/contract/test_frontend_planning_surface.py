@@ -254,6 +254,9 @@ def test_c16_fixed_copy_vocabulary_present():
     for relative in (WORKBENCH_JS, COMPACT_JS):
         assert "C71NoticeCopy" in _read(relative), (
             f"{relative} 应委托 shared/notice-copy.js 的文案源")
+        # 页面不得私藏旧取消文案副本（统一为"本次处理"，共享模块口径）。
+        assert "已按您的请求取消本次生成" not in _read(relative), (
+            f"{relative} 仍有旧取消文案副本")
 
 
 def test_c16_streaming_bubble_markup_and_styles_aligned():

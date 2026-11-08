@@ -212,8 +212,8 @@ def _try_report(page, scenario_id: str) -> dict:
         page.wait_for_function(
             "() => { const t = document.body.innerText;"
             " return t.includes('查看攻略') || t.includes('下载')"
-            " || t.includes('未完成保存') || t.includes('额度已用完')
-            || t.includes('执行上限')"
+            " || t.includes('未完成保存') || t.includes('额度已用完')"
+            " || t.includes('执行上限')"
             " || t.includes('待落实') || t.includes('不足'); }", timeout=900000)
         body = page.inner_text("body")
         # 以**报告卡当前状态**为准：页面正文里可能同时留有历史的"额度已用完"

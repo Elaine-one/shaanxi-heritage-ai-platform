@@ -17,8 +17,10 @@
 
   var ASSESSMENT_TEXT = {
     complete: '攻略已生成并保存，可查看或下载。',
-    partial: '攻略已保存；其中未核实的安排在报告里逐条标注了「待核实」。',
-    needs_decision: '攻略还未保存：需要你先确认几项核心安排，再重新生成。',
+    // partial/needs_decision 都可能以 saved 落库，措辞与"攻略已保存"一致；
+    // partial 不承诺"报告里逐条标注"（部分类别只有状态条）。
+    partial: '攻略已保存；其中部分安排还需要核实或确认。',
+    needs_decision: '攻略已保存（待确认版）：还需要你确认几项核心安排，再生成最终版。',
   };
 
   /* 已保存 ≠ 没有待确认：pending_count 来自行程 findings（服务端与

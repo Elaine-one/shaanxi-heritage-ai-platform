@@ -131,8 +131,10 @@ class TestCeilingEnforcement:
             details = exc.value.error.details
             assert details["limit_key"] == key
             assert details["current"] == 2 and details["limit"] == 2
-            assert label in exc.value.error.message
-            assert "新建会话" in exc.value.error.message
+            # 2026-11-08 措辞收口：内部计数名移入 details，不进用户文案。
+            assert exc.value.error.details["label"] == label
+            assert label not in exc.value.error.message, label
+            assert "新开一个会话" in exc.value.error.message
 
     def test_below_ceiling_passes(self):
         store = _FakeCounterStore(ThreadCounters(model_steps=1))

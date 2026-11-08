@@ -123,7 +123,7 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
     if operation["run_id"]:
         run = await deps.harness.get_run(operation["run_id"])
         result["run"] = {"run_id": run.run_id, "status": run.status.value}
-    if False and operation["status"] == "saved":
+    if operation["status"] == "saved":
         # 待确认事项数量来自行程本身（与 /plans 列表同一口径 findings()），
         # 卡片据此区分"已保存"与"还有待确认事项"，不再用笼统组合词。
         try:

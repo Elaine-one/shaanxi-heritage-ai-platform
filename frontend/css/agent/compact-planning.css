@@ -104,6 +104,19 @@
     border-radius: 0 12px 12px 12px;
     background: #fff8ec;
 }
+/* 终态失败/限制通知：系统通知灰卡（与工作台同语言，2026-11-08）。 */
+.planning-compact-row.is-notice .planning-compact-avatar { background-color: #9a8d73; }
+.planning-compact-row.is-notice .planning-compact-message.assistant {
+    padding: 9px 13px;
+    border: 1px solid #e3d9c4;
+    border-left: 0;
+    border-radius: 9px;
+    background: #f7f2e7;
+    color: #6b6250;
+    font-size: 13.5px;
+    line-height: 1.7;
+}
+
 /* P4 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
 .planning-compact-message.assistant { color: #3c3629; line-height: 1.85; font-size: 15px; }
 .planning-compact-message.assistant h1, .planning-compact-message.assistant h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }

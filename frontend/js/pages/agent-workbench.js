@@ -1398,24 +1398,36 @@
                         ? new Map(meta.answers.map(item => [String(item.id), String(item.answer || '')]))
                         : null;
                     if (questionText) {
-                        const alreadyPresent = Array.from(elements.transcript.children).some(node =>
+                        const existingQuestion = Array.from(elements.transcript.children).find(node =>
                             node.dataset.interactionId === String(payload.interaction_id));
-                        if (!alreadyPresent) {
+                        const provenance = {
+                            kind: 'interaction_question',
+                            interaction_id: payload.interaction_id,
+                            prompt: payload.prompt || payload.question || payload.text,
+                            options: payload.options || [],
+                            questions: payload.questions || [],
+                            multi_select: payload.multi_select,
+                            allow_free_text: payload.allow_free_text,
+                        };
+                        if (existingQuestion) {
+                            // 挂起中刷新/重进会话：提问节点已由 Transcript 渲染
+                            // （当时未答、纯文本）。现场作答后必须**就地补挂**
+                            // 逐题回看，否则"查看当时的问题"要等下次硬刷新才
+                            // 出现——现场与刷新不同源（集成审查 2026-11-08）。
+                            const lookup = buildAskLookup(
+                                { provenance }, liveAnswers,
+                                liveAnswers ? '' : (typeof answer === 'string' ? answer : ''));
+                            if (lookup) {
+                                existingQuestion.querySelector('.message-content')?.append(lookup);
+                            }
+                        } else {
                             const question = messageElement({
                                 role: 'assistant', content: questionText,
                                 created_at: new Date().toISOString(),
                                 // 现场渲染必须与刷新后的 Transcript 同形：持久化
                                 // 的提问带 interaction_question；回答后提问是普通
                                 // 助手消息 + 按需展开的原题查看。
-                                provenance: {
-                                    kind: 'interaction_question',
-                                    interaction_id: payload.interaction_id,
-                                    prompt: payload.prompt || payload.question || payload.text,
-                                    options: payload.options || [],
-                                    questions: payload.questions || [],
-                                    multi_select: payload.multi_select,
-                                    allow_free_text: payload.allow_free_text,
-                                },
+                                provenance,
                             }, { answered: true,
                                  answers: liveAnswers,
                                  fallbackAnswer: liveAnswers ? '' : (typeof answer === 'string' ? answer : '') });
@@ -2444,7 +2456,7 @@
         // 下方，「下方」在桌面端是错的、「右侧」在窄屏是错的。
         window.HeritagePlanningDraft?.onGenerationTerminal?.((info) => {
             if (info.kind === 'done') setNotice('候选行程已生成，请在「规划快照」中查看与确认。');
-            else if (info.kind === 'cancelled') setNotice('已按您的请求取消本次生成。');
+            else if (info.kind === 'cancelled') setNotice('已按你的请求取消本次处理。');
             else if (info.kind === 'blocked') setNotice('路线未通过质量校验，诊断已保留。请继续和助手讨论调整，再重新生成。', true);
             else setNotice('候选行程生成未完成，可调整规划后重新生成。', true);
         });

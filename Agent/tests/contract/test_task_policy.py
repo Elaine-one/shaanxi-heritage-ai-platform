@@ -461,7 +461,8 @@ def test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete():
     assert result.status is RunStatus.COMPLETED
     assert "执行上限" in result.content
     assert "未生效" not in result.content
-    assert "上一份报告" not in result.content
+    # 负向守卫按新措辞（报告→攻略）收紧：不得宣称旧版可看。
+    assert "仍可查看" not in result.content
     assert model.steps_taken == 0
     assert policy.settled[-1]["status"] == "incomplete"
     assert policy.settled[-1]["error_code"] == "RUN_LIMIT_EXCEEDED"

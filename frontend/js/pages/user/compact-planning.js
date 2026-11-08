@@ -74,7 +74,13 @@
     async function request(path, options = {}) {
         const headers = new Headers(options.headers || {});
         if (options.body) { headers.set('Content-Type', 'application/json'); headers.set('X-CSRFToken', await csrf()); }
-        const r = await fetch(api + path, { ...options, headers, credentials: 'include' });
+        let r;
+        try {
+            r = await fetch(api + path, { ...options, headers, credentials: 'include' });
+        } catch (_) {
+            // 与工作台同口径：网络中断给中文兜底。
+            throw new Error('新版对话服务暂不可达，请稍后重试。');
+        }
         if (!r.ok) {
             let p = {}; try { p = await r.json(); } catch (_) {}
             // 未知/内部异常正文不回显（shared/notice-copy.js 统一把关）。
@@ -742,7 +748,11 @@
         const tr = await request(`/threads/${threadId}/transcript?after=0&limit=200`);
         const data = await tr.json();
         const box = $('planning-compact-messages');
-        const messages = data.items || data.messages || [];
+        // 与工作台同源（2026-11-08）：展示合并防止批量答案刷新后散开。
+        const rawMessages = data.items || data.messages || [];
+        const messages = window.C71TranscriptMerge
+            ? window.C71TranscriptMerge.mergeInteractionAnswers(rawMessages)
+            : rawMessages;
         let existing = Array.from(box.children);
         if (transcriptThreadId !== threadId) {
             box.replaceChildren(); existing = []; transcriptThreadId = threadId;
@@ -767,7 +777,11 @@
                 node = built.row;
                 const bubble = built.bubble;
                 node.dataset.transcriptRole = role; node.dataset.transcriptContent = content;
-                if (role === 'assistant' && window.AssistantMarkdown) {
+                if (m.role === 'system') {
+                    // 失败/限制通知：灰卡通知，不参与助手正文排版。
+                    node.classList.add('is-notice');
+                    bubble.textContent = content;
+                } else if (role === 'assistant' && window.AssistantMarkdown) {
                     window.AssistantMarkdown.paint(bubble, content, { final: true });
                 } else bubble.textContent = content;
             }

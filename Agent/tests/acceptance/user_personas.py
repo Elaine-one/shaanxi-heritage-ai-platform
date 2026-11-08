@@ -104,8 +104,8 @@ def run_persona(name: str, *, base_url: str, headless: bool = True) -> dict:
             state = _send(page, text, timeout=300.0)
             card = _answer_question_if_any(page)
             # 真实用户：看到"回复继续"就继续，不算异常。
-            if "额度已用完" in (state.get("lastAssistant") or "")
-                    or "执行上限" in (state.get("lastAssistant") or ""):
+            if ("额度已用完" in (state.get("lastAssistant") or "")
+                    or "执行上限" in (state.get("lastAssistant") or "")):
                 state = _send(page, "继续", timeout=300.0)
             record["turns"].append({
                 "turn": index, "user": text,
@@ -143,8 +143,8 @@ def _try_report(page, name: str) -> dict:
             "() => { const t = document.body.innerText;"
             " return t.includes('查看攻略') || t.includes('下载')"
             " || t.includes('待落实') || t.includes('不足')"
-            " || t.includes('未完成保存') || t.includes('额度已用完')
-            || t.includes('执行上限'); }",
+            " || t.includes('未完成保存') || t.includes('额度已用完')"
+            " || t.includes('执行上限'); }",
             timeout=600000)
         body = page.inner_text("body")
         if "查看攻略" in body or "下载" in body:

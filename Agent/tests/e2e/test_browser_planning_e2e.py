@@ -545,9 +545,9 @@ def test_browser_planning_full_journey(e2e_env):
         assert latest2["last_saved"]["report_version"] == 2, (
             "失败后服务端必须指回最新成功版本")
         # ── 布局（桌面/窄屏）：卡片在会话列内不遮输入区。
-        # 2026-11-08 粘性输入框后，视口坐标随滚动变化（内容从贴底输入框
-        # 下方滚过是设计行为），断言改为布局语义：文档流上输入区在报告卡
-        # 之后，且窄屏输入框粘底可达。
+        # 1440：桌面无粘性输入框，恢复坐标断言（report card 底边不得越过
+        # 输入区顶边）。390：粘性输入框后视口坐标随滚动变化（内容从贴底
+        # 输入框下方滚过是设计行为），用文档顺序 + 贴底可达表达同一约束。
         for width in (1440, 390):
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate(
@@ -563,6 +563,12 @@ def test_browser_planning_full_journey(e2e_env):
                     ".getBoundingClientRect();"
                     " return Math.abs(r.bottom - window.innerHeight) < 4; }"), (
                     f"窄屏粘性输入框必须贴底可达（width={width}）")
+            else:
+                card_box = page.locator('#c71-report-card').bounding_box()
+                input_box = page.locator('#message-form').bounding_box()
+                assert card_box and input_box
+                assert card_box["y"] + card_box["height"] <= input_box["y"] + 2, (
+                    f"报告卡不得覆盖输入区（width={width}）")
             # 更新失败态下按钮文案是「生成攻略」（saved=false）——两态都应有可用动作。
             assert page.locator('#c71-report-card :is(button, a)').first.is_visible()
         page.set_viewport_size({"width": 1440, "height": 900})
@@ -1922,14 +1928,17 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
                             item.querySelectorAll('li.is-picked')).map(
                             li => li.textContent),
                     }))""")
+            # 按题断言（不是跨题 any）：出发题勾西安市、节奏题勾紧凑；
+            # 自由文本（4天）不得变成勾选项。
             by_question = {row["question"]: row["picked"] for row in marks}
-            assert any("✓ 西安市" in picked
-                       for picked in by_question.values()), marks
-            assert any("✓ 紧凑" in picked
-                       for picked in by_question.values()), marks
+            departure = next(p for q, p in by_question.items() if "从哪出发" in q)
+            style = next(p for q, p in by_question.items() if "偏好" in q or "节奏" in q)
+            assert "✓ 西安市" in departure, (departure, marks)
+            assert "✓ 紧凑" in style, (style, marks)
             joined = " ".join(p for row in marks for p in row["picked"])
-            assert "4天" not in joined and "西安市、公共交通" not in joined, (
-                f"自由文本/合并文本不得变成勾选项：{marks}")
+            assert "4天" not in joined, f"自由文本不得变成勾选项：{marks}"
+            assert not any("、" in p for p in joined.split(" ")), (
+                f"合并文本不得成为单个勾选项：{marks}")
             return "刷新后逐题勾选正确；合并文本未挤占逐题映射"
 
         record("T3-⑥", "刷新后回看逐题勾选（question_id 映射回归锁）",

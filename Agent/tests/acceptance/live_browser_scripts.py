@@ -435,7 +435,9 @@ def run_journey(*, base_url: str, session_key: str, evidence_dir: Path,
                         " || {}).innerText || ''")
                     # 需求更新后工作稿未重校验：真实用户会说"先按最新条件重排"，
                     # 而不是干等一个不存在的按钮。
-                    needs_plan = ("重新校验" in card_text
+                    # 2026-11-08：requirements_changed 文案改为"重新核对"。
+                    needs_plan = ("重新核对" in card_text
+                                  or "重新校验" in card_text
                                   or "重新提交工作稿" in card_text
                                   or "还没有当前行程" in card_text
                                   or "没有任何活动" in card_text)

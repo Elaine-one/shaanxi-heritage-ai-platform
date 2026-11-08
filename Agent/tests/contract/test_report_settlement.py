@@ -166,12 +166,14 @@ def _summary(operation):
 @pytest.mark.parametrize("status", ["open", "failed", "cancelled", "incomplete"])
 def test_summary_does_not_invent_an_old_report_without_a_pointer(status):
     summary = _summary(_operation(status=status))
-    assert "上一份报告" not in summary
+    # 2026-11-08 措辞：报告→攻略。负向守卫锁"无指针不得宣称旧报告可看"。
+    assert "上一份攻略仍可查看" not in summary
+    assert "上一份报告仍可查看" not in summary
 
 
 def test_summary_mentions_old_report_only_when_the_pointer_exists():
     summary = _summary(_operation(expected_latest_report_id="artifact-old"))
-    assert "上一份报告仍可查看" in summary
+    assert "上一份攻略仍可查看" in summary
 
 
 def test_no_report_operation_yields_no_report_summary():

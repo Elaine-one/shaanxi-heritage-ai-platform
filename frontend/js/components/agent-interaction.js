@@ -130,13 +130,25 @@
             // 预设选项：取消自定义选择并清空输入（界面与提交值同时回到选项）。
             clearCustom(row);
             if (row.multi) {
-                // 收藏项目多选：「按我的收藏推荐」与具体项目互斥。
+                // 收藏项目多选：「按我的收藏推荐」与具体项目互斥；
+                // 多选统一规则下再次点击可取消（含收藏推荐项）。
                 if (projectSelection) {
-                    if (option === favoriteDefault) row.selection.options.clear();
-                    else row.selection.options.delete(favoriteDefault);
-                }
-                if (row.selection.options.has(option)) row.selection.options.delete(option);
-                else row.selection.options.add(option);
+                    if (option === favoriteDefault) {
+                        if (row.selection.options.has(option)) {
+                            row.selection.options.clear();  // 再次点击取消
+                        } else {
+                            // 收藏推荐与具体项目互斥：选中它先清空逐项选择。
+                            row.selection.options.clear();
+                            row.selection.options.add(option);
+                        }
+                    } else {
+                        row.selection.options.delete(favoriteDefault);
+                        if (row.selection.options.has(option)) row.selection.options.delete(option);
+                        else row.selection.options.add(option);
+                    }
+                } else if (row.selection.options.has(option)) {
+                    row.selection.options.delete(option);
+                } else row.selection.options.add(option);
             } else {
                 row.selection.options.clear();
                 row.selection.options.add(option);

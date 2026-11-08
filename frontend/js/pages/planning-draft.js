@@ -1030,7 +1030,7 @@
                    （≤820px）时那块面板落在对话**下方**——「下方」在桌面端
                    就是错的，「右侧」在窄屏是错的，只有面板名两边都成立。 */
                 done: '候选行程已生成，请在「规划快照」中核对。',
-                cancelled: '已按您的请求取消本次生成。',
+                cancelled: '已按你的请求取消本次处理。',
                 failed: '候选行程生成未完成，可调整规划后重新生成。',
             };
             setStatus(messages[kind] || messages.failed, kind === 'failed');
@@ -1038,7 +1038,7 @@
                 var actualKind = kind === 'done' && state.candidate
                     && !state.candidate.days.length
                     ? 'blocked' : kind;
-                if (actualKind === 'blocked') setStatus('工作稿尚无行程日；可直接继续编辑。', false);
+                if (actualKind === 'blocked') setStatus('当前行程还没有活动；可直接继续编辑。', false);
                 notifyGenerationTerminal(actualKind, code);
             });
         }

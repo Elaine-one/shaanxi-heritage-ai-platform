@@ -163,11 +163,13 @@ class ReportTaskPolicy:
                 status = operation["assessment"]
                 # 2026-11-08 阅读统一：区分"已保存"与"还有待确认事项"，
                 # 不再用"已保存预览/待确认预览"这类内部组合词。
+                # needs_decision 也会以 saved 落库（预览语义），措辞必须与
+                # 卡片"攻略已保存"一致，不得写"还未保存"；partial 不承诺
+                # "报告里已逐条标注"（缺日/核心未验证类 partial 只有状态条）。
                 summary = {"complete": "攻略已生成并保存，可作为最终攻略使用。",
-                           "partial": "攻略已保存；其中部分安排还需要核实或确认，"
-                                      "报告里已逐条标注。",
-                           "needs_decision": "攻略还未保存：需要你先确认几项核心安排，"
-                                             "再重新生成。"}[status]
+                           "partial": "攻略已保存；其中部分安排还需要核实或确认。",
+                           "needs_decision": "攻略已保存（待确认版）：还需要你确认"
+                                             "几项核心安排，再生成最终版。"}[status]
             elif operation["status"] != "open":
                 status = "failed"
                 summary = "本次攻略未完成保存。" + _retained(operation)
@@ -183,7 +185,8 @@ class ReportTaskPolicy:
                     "随后以 begin_report_task 返回的最新 operation_id 调用 save_travel_report。"
                     "不能只在对话中宣称完成；无法落实时准确说明缺口。")
             else:
-                summary = "这次攻略还没保存：先确定要生成的版本，再继续。"
+                summary = ("这次攻略还没保存：需要继续完成生成；"
+                           + _retained(operation))
         if operation and operation.get("expected_latest_report_id"):
             # 明确更新请求：报告阶段只能改解说；改行程事实必须先回规划链路。
             pending_instruction += (

@@ -182,7 +182,7 @@ test('report card separates saved state from assessment and builds stable urls',
   assert.strictEqual(saved.downloadUrl, '/api/v1/artifacts/a-1/content?download=1');
   // 2026-11-08 阅读统一：不再用"已保存预览/待落实"组合词；
   // 有 pending_count 就说具体数量，没有就如实指向报告内标注。
-  assert.match(saved.assessmentText, /待核实/);
+  assert.match(saved.assessmentText, /还需要核实或确认/);
   assert.ok(!saved.assessmentText.includes('预览'));
   const counted = session.reportCardModel({
     operation_id: 'op-1c', status: 'saved', assessment: 'partial',
@@ -236,7 +236,7 @@ test('saved card cannot hide review gaps or unavailable review behind success', 
   });
   assert.strictEqual(gapped.saved, true);
   assert.match(gapped.headline, /第 4 版/);
-  assert.match(gapped.assessmentText, /待核实/);
+  assert.match(gapped.assessmentText, /还需要核实或确认/);
   assert.match(gapped.reviewText, /审阅/);
   assert.match(gapped.reviewText, /引用原文未命中/);
 

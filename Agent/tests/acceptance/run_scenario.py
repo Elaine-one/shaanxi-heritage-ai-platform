@@ -96,7 +96,8 @@ def _holdout(limit: int | None, base_url: str, group: str | None = None) -> int:
             _cleanup_user(fixture)
         except Exception as error:  # noqa: BLE001 — 清理失败不吞结果
             print(f"清理失败（user_id={fixture['user_id']}）：{error}")
-    negative_phrases = ("额度已用完", "额度", "系统：本轮处理", "尚未完成")
+    negative_phrases = ("额度已用完", "额度", "系统：本轮处理", "尚未完成",
+                        "执行上限", "系统：这次处理")
     for row in results:
         if not row.get("ok") and any(word in (row.get("reply") or "")
                                      for word in negative_phrases):

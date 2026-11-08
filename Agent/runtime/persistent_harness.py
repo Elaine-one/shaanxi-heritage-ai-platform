@@ -1110,9 +1110,11 @@ class PersistentHeritageHarness:
             if ceiling > 0 and int(getattr(counters, field)) >= ceiling:
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.RUN_LIMIT_EXCEEDED,
-                    message=(f"本会话累计{label}已达上限（{ceiling}）。"
-                             "请新建会话继续；新会话的计数从零开始。"),
-                    details={"limit_key": key, "limit": ceiling,
+                    # 2026-11-08 措辞收口：内部计数名（模型步数/问答轮数）
+                    # 不进用户文案，label 移入 details 供诊断。
+                    message=("这个账号在本会话的累计处理量已达上限。"
+                             "请新开一个会话继续；新会话的计数从零开始。"),
+                    details={"limit_key": key, "label": label, "limit": ceiling,
                              "current": int(getattr(counters, field)),
                              "thread_id": thread_id},
                 )
