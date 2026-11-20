@@ -214,9 +214,16 @@
     function syncOpenFull() {
         const link = $('planning-open-full');
         if (!link) return;
-        link.href = state.threadId
-            ? `agent-workbench.html?thread=${encodeURIComponent(state.threadId)}`
-            : 'agent-workbench.html';
+        if (state.threadId) {
+            // 2026-11-08 入口语义：已有对话进入完整工作台=接续此对话。
+            link.href = `agent-workbench.html?thread=${encodeURIComponent(state.threadId)}`;
+            link.title = '在完整工作台继续此对话';
+            link.setAttribute('aria-label', '在完整工作台继续此对话');
+        } else {
+            link.href = 'agent-workbench.html';
+            link.title = '打开完整工作台（开始新会话）';
+            link.setAttribute('aria-label', '打开完整工作台（开始新会话）');
+        }
     }
 
     // 切换会话：生成中不允许切走（在途 Run 的终态会落到错误的会话上）。

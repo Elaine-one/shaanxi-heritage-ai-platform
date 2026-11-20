@@ -301,11 +301,13 @@ body.is-resizing * {
    离正文约 2000px，卡片与消息也全挤在左上角，右侧留一大片空白。主流对话
    界面（Claude / ChatGPT / Gemini）都用一条 ~768px 的居中列，本页取
    860px（中文正文更吃宽度）。
-   --wb-gutter 是「把内容挤到 860px 所需的左右留白」，由 100% 反算，
-   三个块共用同一公式才能严格对齐；窄屏由 max(18px, ...) 兜底。 */
+   2026-11-08 宽度统一（借鉴 dsh ConversationRoot）：**面板是宽度唯一
+   负责层**——正文、Ask、通知、报告卡、固定层与输入框共享
+   --wb-content-width 一条基准；滚动区只留固定内边距，各内容块以
+   width+auto margin 居中，不再用"反算 gutter"与"max-width"两套计算
+   叠加（旧 860 gutter 与 900 列叠加曾把正文挤到 ~612px）。 */
 .conversation-panel {
-    --wb-column: 860px;
-    --wb-gutter: max(18px, calc((100% - var(--wb-column)) / 2));
+    --wb-content-width: min(calc(100% - 36px), 900px);
     display: flex; min-width: 0; min-height: 0; flex-direction: column; background: rgba(255, 255, 255, .94);
 }
 /* 显式底色：不再借站点 header{} 的陕西红顶栏（D-2 明确不要顶部红头）。 */
@@ -330,16 +332,18 @@ body.is-resizing * {
 }
 .report-panel-toggle:hover { color: var(--shaanxi-red); border-color: #d9b9ac; background: #fff6f4; }
 .report-panel-toggle[aria-expanded="true"] { color: var(--shaanxi-red); border-color: #d9b9ac; background: #fdeeeb; }
-.conversation-notice { flex: 0 0 auto; margin: 14px var(--wb-gutter) 0; padding: 10px 13px; border-left: 3px solid var(--dark-gold); border-radius: 4px; color: #765a2e; background: #fff9ea; font-size: 13px; line-height: 1.55; }
+.conversation-notice { flex: 0 0 auto; width: var(--wb-content-width); margin: 14px auto 0; padding: 10px 13px; border-left: 3px solid var(--dark-gold); border-radius: 4px; color: #765a2e; background: #fff9ea; font-size: 13px; line-height: 1.55; }
 .conversation-notice.is-error { border-left-color: var(--shaanxi-red); color: #8b2b2b; background: #fff1ef; }
 
-.message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px var(--wb-gutter); }
+/* dsh 式：滚动区全宽（full-bleed），只有固定内边距；内容列由子块按
+   --wb-content-width 居中，滚动条不参与宽度计算。 */
+.message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px 18px; }
 .transcript { display: flex; flex-direction: column; gap: 12px; }
 
 /* ── 输入框上方固定层（B07-C22 §4.3）────────────────────────
    生成状态条、建议确认卡、常驻规划入口、动作按钮条与一问一答卡片
    统一固定在 message-list 与 composer 之间：与输入框同一 860px 列
-   （--wb-gutter 对齐）、贴输入框上方，不随消息流滚动——原先问答卡
+   （与输入框同一内容列对齐）、贴输入框上方，不随消息流滚动——原先问答卡
    落在消息流内，长对话里会随消息滚出视野。内容超高时层内自滚
    （上限 420px 与右栏快照的滚动口径同档，一屏内不同时滚两个深容器）。 */
 .composer-annex {
@@ -349,7 +353,8 @@ body.is-resizing * {
     flex-direction: column;
     gap: 8px;
     overflow-y: auto;
-    margin: 0 var(--wb-gutter);
+    width: var(--wb-content-width);
+    margin: 0 auto;
     padding: 2px;
 }
 .composer-annex > .ph-plan-status:empty,
@@ -421,7 +426,7 @@ body.is-resizing * {
 .start-planning-button:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
 .start-planning-button[hidden] { display: none; }
 
-.message { display: flex; max-width: min(760px, 88%); gap: 10px; align-items: flex-start; }
+.message { display: flex; max-width: 100%; gap: 10px; align-items: flex-start; }
 .message.is-user { align-self: flex-end; flex-direction: row-reverse; }
 /* 用户气泡按内容收缩：原先 .message-body 的 flex:1 1 auto 会让气泡无论
    长短都顶到 760px 上限，短句留白、长指令铺满半屏（真机 2026-10-19）。
@@ -558,7 +563,7 @@ body.is-resizing * {
    .planning-bar 及其 20 余条规则随之删除，草稿摘要/缺口/候选明细只在
    #report-panel-snapshot 呈现一处。 */
 
-.message-composer { flex: 0 0 auto; margin: 0 var(--wb-gutter) 14px; }
+.message-composer { flex: 0 0 auto; width: var(--wb-content-width); margin: 0 auto 14px; }
 /* 圆角输入容器：单行起、随输入增高，到上限后容器内滚动（上限见下面
    textarea 的 max-height，与 agent-workbench.js 的 INPUT_MAX_HEIGHT 一致）；
    发送键是容器内右下角的小圆钮。与个人中心简略对话同一套口径。 */
@@ -716,14 +721,18 @@ body.is-resizing * {
     .thread-list { display: flex; gap: 7px; min-height: 0; max-height: 72px; overflow-x: auto; overflow-y: hidden; }
     .thread-item { min-width: 170px; }
     .report-panel-list .ph-reports-list { max-height: 190px; }
-    .conversation-panel { min-height: 0; }
+    .conversation-panel {
+        min-height: 0;
+        /* 窄屏内容列与粘性输入框同一基准：两侧 12px。 */
+        --wb-content-width: calc(100% - 24px);
+    }
     .conversation-header { padding: 16px 18px 13px; }
     .conversation-header h1 { font-size: 19px; }
     .connection-state { font-size: 11px; }
-    .message-list { min-height: 58dvh; padding: 16px; }
+    .message-list { min-height: 58dvh; padding: 16px 12px; }
     /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
-    .conversation-notice { margin: 12px 16px 0; }
-    .composer-annex { margin: 0 12px; }
+    .conversation-notice { margin: 12px auto 0; }
+    .composer-annex { margin: 0 auto; }
     .message-composer {
         /* 长会话中输入框始终可到达：粘在视口底部（页面滚动容器内）。
            背景不透明，内容从其下滚过时不会透出。 */
@@ -809,9 +818,7 @@ body.is-resizing * {
 }
 
 /* ── 2026-11-08 阅读排版统一：三级层次、低强调气泡、稳定内容列 ── */
-/* 桌面对话与输入框共用同一内容列，宽度稳定不随内容变化。 */
-.message-list { max-width: 900px; width: 100%; margin-inline: auto; }
-.message-composer { max-width: 900px; width: 100%; margin-inline: auto; }
+/* 内容列宽度由 .conversation-panel 的 --wb-content-width 统一负责。 */
 .message.is-user .message-content {
     border-color: #e7dcc6;
     color: #3c3629;
@@ -831,7 +838,7 @@ body.is-resizing * {
 /* Ask 交互卡的组件样式在两页共用的 components/agent-interaction.css；
    本文件只保留消息流的阅读排版与移动端可达性。 */
 @media (max-width: 820px) {
-    .message-list { padding: 14px 14px; }
+    /* padding 由 ≤820 主块统一（12px 侧边距与粘性输入框同基准）。 */
     .message-content { font-size: 16px; line-height: 1.7; }
     .message.is-user .message-content { font-size: 15px; }
 }

@@ -2468,28 +2468,18 @@
                 // 让位，否则它会在稍后把 URL/activeThreadId 覆盖回旧线程。
                 if (state.activeThreadId) return;
                 const requested = new URL(window.location.href).searchParams.get('thread');
+                // 入口语义（2026-11-08 用户裁定）：
+                // - 显式 ?thread=（且确实存在）→ 打开该会话（刷新恢复同路径）；
+                // - 未指定 → **新会话空态**，不自动选中最近或待回答的旧会话；
+                //   旧任务（含挂起交互）保留在历史列表里，点选历史即恢复。
+                // 空态不立即创建数据库会话——首次发送时由 sendMessage 的
+                // createThread 兜底；初始化异步返回不会覆盖刚选定的会话
+                //（下方两处 activeThreadId 守卫）。
                 let initialThread = state.threads.some((thread) => thread.thread_id === requested) ? requested : null;
-                if (!initialThread) {
-                    // C71 §7：默认选中优先「有挂起交互/在途运行的线程」——
-                    // 用户误退出后重新进入，恢复入口必须在打开页面时可见，
-                    // 而不是要求用户去历史列表里猜。最近 3 个线程查
-                    // runs/active；命中 waiting 即选中（服务端唯一真相）。
-                    for (const thread of state.threads.slice(0, 3)) {
-                        try {
-                            const response = await canonicalRequest(
-                                `/threads/${encodeURIComponent(thread.thread_id)}/runs/active`);
-                            const active = (await response.json())?.run;
-                            if (active && active.status === 'waiting_for_user') {
-                                initialThread = thread.thread_id;
-                                break;
-                            }
-                        } catch (_) { /* 单线程探测失败不阻塞初始化 */ }
-                    }
-                    initialThread = initialThread || state.threads[0]?.thread_id;
-                }
                 if (state.activeThreadId) return;
                 if (initialThread) await selectThread(initialThread);
                 else {
+                    if (requested) updateUrl(null); // URL 带了已失效的 thread：清掉，避免"URL 有会话、页面是空态"
                     renderTranscript([]);
                     window.HeritagePlanningDraft?.sync(null);
                 }
