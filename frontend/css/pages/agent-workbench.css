@@ -335,9 +335,11 @@ body.is-resizing * {
 .conversation-notice { flex: 0 0 auto; width: var(--wb-content-width); margin: 14px auto 0; padding: 10px 13px; border-left: 3px solid var(--dark-gold); border-radius: 4px; color: #765a2e; background: #fff9ea; font-size: 13px; line-height: 1.55; }
 .conversation-notice.is-error { border-left-color: var(--shaanxi-red); color: #8b2b2b; background: #fff1ef; }
 
-/* dsh 式：滚动区全宽（full-bleed），只有固定内边距；内容列由子块按
-   --wb-content-width 居中，滚动条不参与宽度计算。 */
-.message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px 18px; }
+/* dsh 式（ChatView.module.css）：滚动区全宽（左右 padding 0），内容列
+   由子元素 max-width + auto margin 居中（与输入框同一基准轴）。
+   --wb-content-width 的 36px 间隙由变量本身提供（100%-36px）。 */
+.message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px 0; }
+.message-list > * { max-width: var(--wb-content-width); width: 100%; margin-inline: auto; }
 .transcript { display: flex; flex-direction: column; gap: 12px; }
 
 /* ── 输入框上方固定层（B07-C22 §4.3）────────────────────────
@@ -729,7 +731,7 @@ body.is-resizing * {
     .conversation-header { padding: 16px 18px 13px; }
     .conversation-header h1 { font-size: 19px; }
     .connection-state { font-size: 11px; }
-    .message-list { min-height: 58dvh; padding: 16px 12px; }
+    .message-list { min-height: 58dvh; padding: 16px 0; }
     /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
     .conversation-notice { margin: 12px auto 0; }
     .composer-annex { margin: 0 auto; }
@@ -739,7 +741,7 @@ body.is-resizing * {
         position: sticky;
         bottom: 0;
         z-index: 30;
-        margin: 0 12px 0;
+        margin: 0 auto 0;
         padding: 8px 0 10px;
         background: linear-gradient(to top, #fdfaf2 82%, rgba(253, 250, 242, 0));
     }
