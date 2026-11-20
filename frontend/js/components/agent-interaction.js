@@ -153,8 +153,9 @@
                     row.selection.options.delete(option);
                 } else row.selection.options.add(option);
             } else {
-                row.selection.options.clear();
-                row.selection.options.add(option);
+                // 2026-11-08 用户裁定：单选再点同一项取消（不再"保持"）。
+                if (row.selection.options.has(option)) row.selection.options.delete(option);
+                else row.selection.options.add(option);
             }
             row.selection.mode = row.selection.options.size ? 'option' : null;
             row.optionButtons.forEach(function (item) {

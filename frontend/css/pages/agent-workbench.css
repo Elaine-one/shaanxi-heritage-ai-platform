@@ -262,10 +262,11 @@ body.is-resizing * {
 .icon-button:hover { color: var(--shaanxi-red); background: rgba(193, 48, 48, .08); }
 .thread-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; padding: 0 3px; }
 .thread-placeholder, .thread-empty { padding: 18px 12px; color: #857860; font-size: 13px; line-height: 1.65; text-align: center; }
-.thread-item { display: block; width: 100%; margin: 0 0 5px; padding: 9px 10px; border: 1px solid transparent; border-radius: 6px; color: #433d33; background: transparent; cursor: pointer; text-align: left; }
-.thread-item:hover { background: rgba(255, 255, 255, .75); border-color: rgba(212, 185, 106, .45); }
-.thread-item.is-active { background: rgba(193, 48, 48, .09); border-color: rgba(193, 48, 48, .25); }
-.thread-item-title { display: block; overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.thread-item { display: block; width: 100%; margin: 0 0 3px; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; color: #3c3629; background: transparent; cursor: pointer; text-align: left; }
+.thread-item:hover { background: rgba(255, 253, 248, .85); border-color: rgba(212, 185, 106, .4); }
+.thread-item.is-active { background: rgba(193, 48, 48, .08); border-color: rgba(193, 48, 48, .3); font-weight: 600; }
+.thread-item.is-active .thread-item-title { font-weight: 600; }
+.thread-item-title { display: block; overflow: hidden; font-size: 13.5px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
 .thread-item-time { display: block; margin-top: 5px; color: #907f60; font-size: 11px; }
 
 /* ── 侧栏收起态（B07-C19.1 #3）─────────────────────────────
@@ -768,10 +769,13 @@ body.is-resizing * {
 /* ── C71 报告卡（composer-annex 内）：查看/更新/下载层次清楚，
    不在输入框区域堆按钮；保存状态与目标达成评估分行呈现。 ── */
 .c71-report-card {
+    max-width: var(--wb-content-width);
+    width: 100%;
+    margin-inline: auto;
     border: 1px solid var(--ph-border, #e5e0d5);
     border-radius: 12px;
     padding: 10px 14px;
-    margin: 0 0 8px;
+    margin-block: 0 8px;
     background: var(--ph-surface, #fffdf8);
 }
 .c71-report-card[hidden] { display: none; }

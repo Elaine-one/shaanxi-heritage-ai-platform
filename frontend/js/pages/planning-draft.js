@@ -7,7 +7,7 @@
  *
  * 草稿真相在服务端：收藏经 Django session 认证的 allow-list bridge 读取；
  * 用户作答提交受控值，服务端返回的 readiness/摘要/卡片整体重绘。
- * C50：对话工具维护真实行程工作稿；「生成 HTML 攻略」交给当前聊天
+ * C50：对话工具维护真实行程工作稿；「生成 旅行攻略」交给当前聊天
  * C71：生成成功后自动保存并推进版本；旧的二段式保存链已退役。
  * 恢复/取消观察器仍保留，供刷新时恢复迁移前的在途任务，不是新按钮入口。
  *
@@ -61,7 +61,7 @@
     };
     var CANDIDATE_BANNERS = {
         candidate_ready: {
-            text: '行程工作稿会随讨论更新。可以继续调整，完善后制作 HTML 攻略。',
+            text: '行程工作稿会随讨论更新。可以继续调整，完善后制作 旅行攻略。',
             className: '',
         },
         failed: {
@@ -1295,7 +1295,8 @@
                 var drafts = payload.drafts || [];
                 var summary = state.threadId
                     ? drafts.find(function (d) { return d.thread_id === state.threadId; })
-                    : drafts[0];
+                    // 2026-11-08 入口语义：无指定会话 → 新会话空态。
+                    : null;
                 if (summary) {
                     state.threadId = summary.thread_id;
                     return request('/planning/drafts/' + encodeURIComponent(summary.draft_id))

@@ -60,7 +60,7 @@
                 credentials: 'include',
             });
         } catch (_) {
-            throw new CanonicalRequestError('新版对话服务暂不可达，请稍后重试。', 0, 'NETWORK_UNAVAILABLE');
+            throw new CanonicalRequestError('暂时无法连接，请稍后重试，请稍后重试。', 0, 'NETWORK_UNAVAILABLE');
         }
 
         if (!response.ok) {
@@ -613,7 +613,7 @@
             const payload = await response.json();
             state.threads = Array.isArray(payload.threads) ? payload.threads : [];
             renderThreads();
-            setConnection('ready', '新版服务已连接');
+            setConnection('ready', '已连接');
         }
 
         async function loadTranscript(threadId) {
@@ -752,6 +752,8 @@
                     sendMessage('帮我生成攻略', {
                         reportAction: { purpose: 'draft' },
                     });
+                    // 立即刷新卡片到"生成中"状态，阻止重复点击。
+                    setTimeout(() => refreshReportCard(), 500);
                 });
                 actions.append(generate);
                 box.append(headline, actions);
@@ -807,6 +809,7 @@
                     sendMessage(model.saved ? '根据最新行程更新攻略' : '帮我生成攻略', {
                         reportAction: { purpose: 'draft' },
                     });
+                    setTimeout(() => refreshReportCard(), 500);
                 });
                 actions.append(update);
             }
@@ -816,6 +819,10 @@
         async function createThread() {
             // 在途去重：按钮点击与"立即发送"并发时只建一个 Thread——
             // 否则一次误操作产生两个空会话（真机可见的产品缺陷）。
+            // 连续点击新建：已在无消息的新会话里时不重复创建。
+            if (state.activeThreadId && !document.querySelector('#transcript .message')
+                && !window.C71Session.stateFor(c71.state, state.activeThreadId).running)
+                return state.activeThreadId;
             if (state.creatingThreadPromise) return state.creatingThreadPromise;
             state.creatingThreadPromise = (async () => {
                 try {
@@ -2490,8 +2497,8 @@
                 message.className = 'thread-empty';
                 const requiresLogin = showCanonicalError(error);
                 message.textContent = requiresLogin
-                    ? '请先登录后查看你的新版对话历史。'
-                    : '新版对话服务尚未连接。待部署入口接通后，可在这里查看历史对话。';
+                    ? '登录后可查看历史对话。'
+                    : '暂时无法连接。待部署入口接通后，可在这里查看历史对话。';
                 elements.threadList.append(message);
                 if (!requiresLogin) setConnection('error', '服务尚未连接');
                 // 面板显示自身错误态（收藏/草稿读取失败文案），避免打开后全空白。

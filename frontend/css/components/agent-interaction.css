@@ -19,7 +19,7 @@
 .agent-question button { font: inherit; font-size: 13px; cursor: pointer; }
 .agent-question-option { padding: 8px 14px; border: 1px solid #e6ded5; border-radius: 9px; background: #fff; color: #544b3c; }
 .agent-question-option:hover, .agent-question-option[aria-pressed="true"], .agent-question-option[aria-checked="true"] { border-color: #bc2e2e; background: #fff5f2; color: #a62727; }
-.agent-question button:focus-visible { outline: 2px solid #bc2e2e; outline-offset: 3px; }
+.agent-question button:focus-visible { outline: 2px solid #c9a75c; outline-offset: 2px; }
 .agent-question button:disabled { opacity: .5; cursor: wait; }
 .agent-question-confirm { margin-top: 10px; padding: 7px 12px; border: 0; border-radius: 8px; background: #bc2e2e; color: #fff; }
 .agent-question-confirm[hidden] { display: none; }
@@ -52,7 +52,7 @@
 .agent-batch-item { margin: 0; padding: 0; border: 0; }
 .agent-batch-item > legend { padding: 0; font-size: 14px; font-weight: 700; color: #2b2620; }
 .agent-question-single-item { display: flex; flex-direction: column; gap: 8px; }
-.agent-question-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+.agent-question-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: flex-start; max-width: 100%; }
 .agent-question-multi-tag {
     padding: 1px 6px; border-radius: 999px; font-size: 11px;
     color: #8a6d2f; background: #f6efdd;

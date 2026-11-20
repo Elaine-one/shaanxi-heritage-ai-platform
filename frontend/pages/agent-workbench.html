@@ -9,7 +9,7 @@
          的 main/header 元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
     <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261016-p9">
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20260919-c20">
-    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261108-ask11">
+    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261108-ask12">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p15">
     <!-- 图标字体非阻塞加载：受限网络下 CDN 挂起不再阻塞渲染与脚本执行
          （真机教训：cdnjs 挂起导致页面停在 interactive、点击永久不稳定）。 -->
@@ -31,7 +31,7 @@
     <script src="../js/pages/planning-draft.js?v=20261108-ask7" defer></script>
     <script src="../js/pages/planning-reports.js?v=20261029-c71b" defer></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261108-ask4">
-    <script src="../js/components/agent-interaction.js?v=20261108-ask9" defer></script>
+    <script src="../js/components/agent-interaction.js?v=20261108-ask12" defer></script>
 </head>
 <body class="workbench-body">
     <!-- B07-C19 D-2：工作台是独立整页——不承载站点 header/nav/footer，
@@ -78,7 +78,7 @@
                     </button>
                 </div>
                 <div id="thread-list" class="thread-list" aria-live="polite">
-                    <div class="thread-placeholder">正在连接新版对话服务…</div>
+                    <div class="thread-placeholder">正在连接…</div>
                 </div>
                 <!-- 我的规划已迁至右侧整幅面板（B07-C20）：侧栏过窄，
                      420px 高的内嵌预览读不了正文；报告改在右侧以整幅
@@ -181,7 +181,7 @@
                     </button>
                 </div>
                 <div class="composer-footer">
-                    <p><i class="fa-solid fa-shield-heart"></i> 对话会保存在你的新版对话历史中</p>
+                    <p><i class="fa-solid fa-shield-heart"></i> 对话自动保存</p>
                     <span id="input-count">0 / 4000</span>
                 </div>
             </form>

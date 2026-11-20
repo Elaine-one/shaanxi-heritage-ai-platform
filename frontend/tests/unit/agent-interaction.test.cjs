@@ -209,7 +209,7 @@ function errorText(container) {
     return byClass(container, 'agent-question-error').textContent;
 }
 
-test('单选：点击只选中不提交；同一项再点保持；点他项替换；确认后提交最后一项', async () => {
+test('单选：点击选中不提交；再点同一项取消；点他项替换；确认后提交', async () => {
     const ctx = mount(single());
     const [xian, xianyang, baoji] = options(ctx.container);
     const confirm = byClass(ctx.container, 'agent-question-confirm');
@@ -221,10 +221,11 @@ test('单选：点击只选中不提交；同一项再点保持；点他项替�
     assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
 
     xian.dispatch('click');
-    assert.strictEqual(xian.getAttribute('aria-pressed'), 'true', '再点同一项保持选中');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '再点同一项取消');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/1', '取消后进度回落');
+    assert.strictEqual(confirm.disabled, true, '取消后确认禁用');
 
     baoji.dispatch('click');
-    assert.strictEqual(xian.getAttribute('aria-pressed'), 'false');
     assert.strictEqual(baoji.getAttribute('aria-pressed'), 'true');
     assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'false');
 

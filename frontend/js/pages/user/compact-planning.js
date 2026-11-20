@@ -79,7 +79,7 @@
             r = await fetch(api + path, { ...options, headers, credentials: 'include' });
         } catch (_) {
             // 与工作台同口径：网络中断给中文兜底。
-            throw new Error('新版对话服务暂不可达，请稍后重试。');
+            throw new Error('暂时无法连接，请稍后重试，请稍后重试。');
         }
         if (!r.ok) {
             let p = {}; try { p = await r.json(); } catch (_) {}
@@ -162,7 +162,7 @@
             + '以及值得一看的展演与去处。对话会自动保存，之后可从左侧历史里找回。';
         const tip = document.createElement('p');
         tip.className = 'planning-compact-empty-tip';
-        tip.textContent = '要安排完整行程、把路线与预算整理成一份能带出门的 HTML 攻略，'
+        tip.textContent = '要安排完整行程、把路线与预算整理成一份能带出门的 旅行攻略，'
             + '点右上角 ↗ 进入完整工作台。';
         node.append(title, intro, tip);
         return node;
@@ -242,7 +242,7 @@
         try {
             await renderTranscript(threadId);
             await state.recoverActive?.();
-            $('planning-compact-status').textContent = '对话会保存到新版对话历史';
+            $('planning-compact-status').textContent = '对话自动保存';
         } catch (_) {
             $('planning-compact-status').textContent = '这段对话暂时打不开';
         }
@@ -264,7 +264,7 @@
         renderThreads();
         syncOpenFull();
         $('planning-compact-messages').replaceChildren(emptyStateNode());
-        $('planning-compact-status').textContent = '对话会保存到新版对话历史';
+        $('planning-compact-status').textContent = '对话自动保存';
         autosizeInput();
         if (focus) $('planning-compact-input')?.focus();
     }
@@ -394,7 +394,7 @@
             state.setSendBusy?.(false);
             try { await renderTranscript(threadId); } catch (_) { /* 保留位置 */ }
             $('planning-compact-status').textContent = kind === 'completed'
-                ? '对话会保存到新版对话历史'
+                ? '对话自动保存'
                 : statusCopy(kind === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED');
             return kind;
         }
@@ -973,7 +973,7 @@
                 setSendBusy(false);
                 if (state.threadId === threadId) {
                     const code = await settleRun(outcome, threadId);
-                    $('planning-compact-status').textContent = code ? statusCopy(code) : '对话会保存到新版对话历史';
+                    $('planning-compact-status').textContent = code ? statusCopy(code) : '对话自动保存';
                 }
             } catch (err) {
                 const still = err?.code === 'STREAM_LOST_RUNNING'
@@ -1033,7 +1033,7 @@
                 const result = await send(text);
                 const code = result?.code;
                 if (state.threadId === (result?.threadId || state.threadId)) {
-                    $('planning-compact-status').textContent = code ? statusCopy(code) : '对话会保存到新版对话历史';
+                    $('planning-compact-status').textContent = code ? statusCopy(code) : '对话自动保存';
                 }
             } catch (err) {
                 document.getElementById('planning-compact-streaming')?.remove();
