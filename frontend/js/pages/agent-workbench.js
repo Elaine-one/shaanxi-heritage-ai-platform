@@ -140,6 +140,7 @@
             // 避免恢复失败后自己再触发恢复而无限重试。
             reconciling: false,
             answeredQuestions: new Set(), pendingQuestionKey: null,
+            snapshotAutoOpenedFor: new Set(),
             // 发送键形态：'send'（↑ 发送）/ 'waiting'（请求在途、尚无
             // run_id）/ 'stop'（Run 在跑，■ 停止）。见 setSendMode。
             sendMode: 'send',
@@ -587,7 +588,14 @@
                 elements.threadList.append(empty);
                 return;
             }
-            state.threads.forEach((thread) => {
+            // 置顶排序（2026-11-08）：置顶项集中显示在最前面。
+        var sorted = state.threads.slice().sort(function (a, b) {
+            var pa = localStorage.getItem('thread-pinned-' + a.thread_id) === '1' ? 1 : 0;
+            var pb = localStorage.getItem('thread-pinned-' + b.thread_id) === '1' ? 1 : 0;
+            if (pa !== pb) return pb - pa;
+            return 0; // 保持原有顺序
+        });
+        sorted.forEach((thread) => {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = `thread-item${thread.thread_id === state.activeThreadId ? ' is-active' : ''}`;
@@ -598,11 +606,53 @@
                 // 旧会话/空会话回退到通用名称（不请求模型命名）。
                 title.textContent = (thread.title && String(thread.title).trim()) || '非遗对话';
                 title.title = title.textContent;
+                // 侧栏状态标记（2026-11-08）：处理中/待回答。
+                var sessionState = window.C71Session
+                    ? window.C71Session.stateFor(c71.state, thread.thread_id) : null;
+                var statusLabel = window.C71Session
+                    ? window.C71Session.entryStatusLabel(sessionState) : null;
+                if (statusLabel) {
+                    var badge = document.createElement('span');
+                    badge.className = 'thread-item-status';
+                    badge.textContent = statusLabel;
+                    button.append(badge);
+                }
                 const time = document.createElement('time');
                 time.className = 'thread-item-time';
                 time.textContent = formatTime(thread.updated_at);
-                button.append(title, time);
+                button.append(title, badge, time);
                 button.addEventListener('click', () => selectThread(thread.thread_id));
+                // 重命名 + 置顶（2026-11-08，localStorage 持久化）
+                var isPinned = localStorage.getItem('thread-pinned-' + thread.thread_id) === '1';
+                var customTitle = localStorage.getItem('thread-title-' + thread.thread_id);
+                if (customTitle) title.textContent = customTitle;
+                if (isPinned) {
+                    var pin = document.createElement('span');
+                    pin.className = 'thread-item-pin';
+                    pin.textContent = '📌';
+                    button.prepend(pin);
+                }
+                var menu = document.createElement('span');
+                menu.className = 'thread-item-menu';
+                menu.innerHTML = '<button class="thread-menu-btn" data-action="rename" title="重命名">✏️</button>'
+                    + '<button class="thread-menu-btn" data-action="pin" title="' + (isPinned ? '取消置顶' : '置顶') + '">📌</button>';
+                menu.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    var action = e.target.dataset.action;
+                    if (action === 'rename') {
+                        var current = title.textContent;
+                        var newName = prompt('重命名对话', current);
+                        if (newName && newName.trim()) {
+                            localStorage.setItem('thread-title-' + thread.thread_id, newName.trim());
+                            renderThreads();
+                        }
+                    } else if (action === 'pin') {
+                        if (isPinned) localStorage.removeItem('thread-pinned-' + thread.thread_id);
+                        else localStorage.setItem('thread-pinned-' + thread.thread_id, '1');
+                        renderThreads();
+                    }
+                });
+                button.append(menu);
                 elements.threadList.append(button);
             });
         }
@@ -684,11 +734,25 @@
             } catch (_) {
                 latest = null; // 读取失败不伪造卡片状态
             }
+            var workingRevisionId = null;
+            var hasItems = false;
             try {
                 const response = await canonicalRequest(
                     `/threads/${encodeURIComponent(threadId)}/working-plan`);
                 const workingPlan = await response.json();
                 delivery = workingPlan?.delivery || null;
+                workingRevisionId = workingPlan?.revision_id || null;
+                // 行程首次可用 → 主动展开规划快照（每个 Thread 只弹一次；
+                // 用户手动关闭后不再自动弹，刷新/轮询不反复打开）。
+                var days = workingPlan?.itinerary?.days || [];
+                hasItems = days.some(function (d) {
+                    return (d.items || []).length > 0;
+                });
+                if (hasItems && !elements.root.classList.contains('is-report-open')
+                    && !state.snapshotAutoOpenedFor.has(threadId)) {
+                    state.snapshotAutoOpenedFor.add(threadId);
+                    setReportPanelOpen(true);
+                }
             } catch (_) {
                 delivery = null;
             }
@@ -700,6 +764,12 @@
             const box = elements.reportCard;
             if (!box) return;
             const model = window.C71Session.reportCardModel(latest);
+            // 行程修改检测（2026-11-08）：saved 报告的 source_revision_id
+            // 与当前 working revision 不同 → 报告基于旧行程。
+            if (model && model.saved && latest.source_revision_id
+                && workingRevisionId && workingRevisionId !== latest.source_revision_id) {
+                window.C71Session.markOutdated(model, true);
+            }
             const delivery = options.delivery || null;
             const canGenerate = !!(delivery && delivery.can_generate_report);
             box.replaceChildren();

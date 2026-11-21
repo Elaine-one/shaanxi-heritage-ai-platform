@@ -266,6 +266,18 @@ body.is-resizing * {
 .thread-item:hover { background: rgba(255, 253, 248, .85); border-color: rgba(212, 185, 106, .4); }
 .thread-item.is-active { background: rgba(193, 48, 48, .08); border-color: rgba(193, 48, 48, .3); font-weight: 600; }
 .thread-item.is-active .thread-item-title { font-weight: 600; }
+.thread-item-status {
+    display: inline-block; margin-left: 4px; padding: 1px 6px;
+    border-radius: 999px; font-size: 10px; font-weight: 600;
+    color: #1c7145; background: #e5f3e9;
+}
+.thread-item.is-active .thread-item-status { color: #a62727; background: #fdf1ee; }
+.thread-item-menu { display: none; position: absolute; right: 6px; top: 6px; gap: 2px; }
+.thread-item { position: relative; }
+.thread-item:hover .thread-item-menu { display: inline-flex; }
+.thread-menu-btn { padding: 1px 3px; border: 0; background: transparent; font-size: 12px; cursor: pointer; opacity: .6; }
+.thread-menu-btn:hover { opacity: 1; }
+.thread-item-pin { margin-right: 4px; font-size: 11px; }
 .thread-item-title { display: block; overflow: hidden; font-size: 13.5px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
 .thread-item-time { display: block; margin-top: 5px; color: #907f60; font-size: 11px; }
 
@@ -746,7 +758,14 @@ body.is-resizing * {
         padding: 8px 0 10px;
         background: linear-gradient(to top, #fdfaf2 82%, rgba(253, 250, 242, 0));
     }
-    .composer-footer p { display: none; }
+    .composer-footer p {
+    display: none;
+    /* 2026-11-08：字数接近上限时由 JS 移除 display:none 显示提示。 */
+}
+.composer-footer .composer-save-hint {
+    display: block !important;
+    color: #b3a78f; font-size: 11px;
+}
     .composer-footer { justify-content: flex-end; }
 }
 

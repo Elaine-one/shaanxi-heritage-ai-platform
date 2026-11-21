@@ -43,7 +43,8 @@ test('run lifecycle keeps the guard while a subscription is unverified', () => {
   assert.strictEqual(entry.executionState, 'running');
   assert.strictEqual(session.canSend(entry), false);
   assert.strictEqual(session.canStop(entry), true);
-  assert.strictEqual(session.canSwitch(entry), false);
+  // 2026-11-08：运行中允许切走（服务端 Run 继续处理），不再锁住切换。
+  assert.strictEqual(session.canSwitch(entry), true);
 
   session.markRunUnverified(entry);
   assert.strictEqual(entry.running, true);
@@ -86,7 +87,7 @@ test('re-checking an unverified run does not claim it is running again', () => {
   // 订阅真正打开才算恢复连通。
   session.markRunRunning(entry, 'run-7');
   assert.strictEqual(entry.executionState, 'running');
-  assert.strictEqual(session.canSwitch(entry), false);
+  assert.strictEqual(session.canSwitch(entry), true);
 });
 
 test('reclaiming a waiting run keeps the answerable state', () => {

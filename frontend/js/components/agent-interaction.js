@@ -363,7 +363,7 @@
             const cancel = document.createElement('button');
             cancel.type = 'button';
             cancel.className = 'agent-question-cancel';
-            cancel.textContent = '结束这次对话';
+            cancel.textContent = '停止本次处理';
             cancel.addEventListener('click', function () { if (!busy) onCancel(); });
             card.append(cancel);
             controls.push(cancel);
