@@ -8,7 +8,7 @@
     <link rel="shortcut icon" href="/static/common/favicon.ico">
     <!-- Font Awesome 图标库 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css">
+    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261203-map11">
     <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="/css/components/modal.css">
     <link rel="stylesheet" href="/css/components/notification.css">
@@ -246,9 +246,16 @@
     <main class="map-main">
         <div class="map-container">
             <div class="map-sidebar">
+                <div class="sidebar-heading">
+                    <h2>非遗项目</h2>
+                    <span class="project-count" role="status" aria-live="polite">加载中</span>
+                    <button id="refresh-map" type="button" class="map-refresh-btn" aria-label="刷新地图" title="刷新地图"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
+                    <button type="button" class="sidebar-toggle" aria-expanded="false" aria-controls="map-sidebar-content">浏览项目 <i class="fa-solid fa-angle-up" aria-hidden="true"></i></button>
+                </div>
+                <div class="sidebar-content" id="map-sidebar-content">
                 <div class="filter-section">
                     <div class="filter-group">
-                        <label for="map-level-filter">级别筛选：</label>
+                        <label for="map-level-filter">名录级别</label>
                         <select id="map-level-filter">
                             <option value="全部">全部</option>
                             <option value="国家级">国家级</option>
@@ -259,7 +266,7 @@
                     </div>
                     
                     <div class="filter-group">
-                        <label for="map-category-filter">类别筛选：</label>
+                        <label for="map-category-filter">项目类别</label>
                         <select id="map-category-filter">
                             <option value="全部">全部</option>
                             <option value="传统戏剧">传统戏剧</option>
@@ -276,28 +283,27 @@
                 </div>
                 
                 <div class="filtered-projects">
-                    <h4>项目清单</h4>
-                    <div class="project-list" id="filtered-project-list">
-                        <div class="project-empty">请选择筛选条件</div>
-                    </div>
-                    <div class="project-count"></div>
-                </div>
-                
-                <div class="heritage-preview" id="heritage-preview">
-                    <h3>项目预览</h3>
-                    <div class="preview-content">
-                        <p class="preview-placeholder">点击地图上的标记查看非遗项目详情</p>
+                    <div class="project-list" id="filtered-project-list" aria-busy="true">
+                        <div class="project-loading" role="status">正在加载项目…</div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
                     </div>
                 </div>
                 
-                <div class="map-refresh-container">
-                <button id="refresh-map" class="map-refresh-btn">
-                        刷新地图显示
-                    </button>
+                <div class="heritage-preview" id="heritage-preview" hidden>
+                    <button type="button" class="preview-close" aria-label="关闭项目预览">×</button>
+                    <div class="preview-content"></div>
+                </div>
+                
                 </div>
             </div>
             
-            <div id="baidu-map" class="map-view"></div>
+            <div class="map-stage">
+                <div id="baidu-map" class="map-view"></div>
+            </div>
         </div>
     </main>
     
@@ -342,13 +348,13 @@
     <script src="../js/pages/heritage/heritage-filters.js" defer></script>
     
     <!-- 地图核心功能 -->
-    <script src="/js/pages/heritage/heritage-map.js" defer></script>
+    <script src="/js/pages/heritage/heritage-map.js?v=20261203-map11" defer></script>
     
     <!-- 地图工具栏 -->
-    <script src="/js/pages/heritage/heritage-map-toolbar.js" defer></script>
+    <script src="/js/pages/heritage/heritage-map-toolbar.js?v=20261203-map11" defer></script>
     
     <!-- 侧边栏功能 -->
-    <script src="/js/pages/heritage/heritage-map-sidebar.js" defer></script>
+    <script src="/js/pages/heritage/heritage-map-sidebar.js?v=20261203-map11" defer></script>
     
     <!-- 应用初始化脚本 (逻辑已移至新的地图加载回调中) -->
     

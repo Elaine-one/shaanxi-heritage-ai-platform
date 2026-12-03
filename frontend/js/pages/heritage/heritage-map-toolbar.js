@@ -20,15 +20,15 @@
             .map-toolbar {
                 position: absolute;
                 right: 10px;
-                bottom: 80px;
+                bottom: 44px;
                 display: flex;
                 flex-direction: column;
-                gap: 8px;
+                gap: 4px;
                 background: rgba(255, 255, 255, 0.95);
-                border-radius: 8px;
-                padding: 8px;
-                box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
-                border: 1px solid #ddd;
+                border-radius: 4px;
+                padding: 4px;
+                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+                border: 1px solid #e5e1da;
                 z-index: 1000;
             }
             .toolbar-btn {
@@ -36,21 +36,19 @@
                 flex-direction: column;
                 align-items: center;
                 justify-content: center;
-                width: 50px;
-                height: 50px;
-                border-radius: 8px;
+                width: 44px;
+                height: 44px;
+                border-radius: 3px;
                 cursor: pointer;
-                transition: all 0.3s ease;
+                transition: background-color 0.15s;
                 color: #666;
                 font-size: 12px;
                 background: transparent;
                 border: none;
             }
             .toolbar-btn:hover {
-                background: linear-gradient(135deg, #C1302E 0%, #E83B36 100%);
-                color: white;
-                transform: scale(1.05);
-                box-shadow: 0 3px 10px rgba(193, 48, 46, 0.3);
+                background: #f2e9df;
+                color: #78382f;
             }
             .toolbar-btn i {
                 font-size: 18px;
@@ -60,11 +58,17 @@
                 font-size: 11px;
             }
             .toolbar-btn.active {
-                background: linear-gradient(135deg, #C1302E 0%, #E83B36 100%);
-                color: white;
+                background: #f2e9df;
+                color: #78382f;
             }
             .toolbar-btn:active {
-                transform: scale(0.95);
+                background: #e8ddd1;
+            }
+            @media (max-height: 550px) {
+                .map-toolbar { flex-direction: row; right: 10px; bottom: 36px; gap: 2px; }
+            }
+            @media (max-width: 760px) {
+                .map-toolbar { flex-direction: row; right: 12px; bottom: 144px; gap: 2px; }
             }
         `;
         document.head.appendChild(style);
@@ -206,7 +210,7 @@
         // 全屏功能
         const fullscreenBtn = div.querySelector('#btn-fullscreen');
         fullscreenBtn.addEventListener('click', function() {
-            const mapContainer = document.getElementById('baidu-map');
+            const mapContainer = document.querySelector('.map-stage');
             
             if (!document.fullscreenElement) {
                 mapContainer.requestFullscreen().then(() => {

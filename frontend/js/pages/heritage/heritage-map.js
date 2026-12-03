@@ -6,11 +6,66 @@ let markers = []; // 地图标记数组
 let markerClusterer = null; // 点聚合管理实例
 let currentHighlightedMarker = null; // 当前高亮的标记
 
+let markerLabel = null;
+let mapTypeControl = null;
+let mapScaleControl = null;
+
+function positionMapControls() {
+    if (!map || !mapTypeControl) return;
+    const sidebar = document.querySelector('.map-sidebar');
+    const stage = document.querySelector('.map-stage');
+    const compact = window.matchMedia('(max-width: 760px)').matches;
+    const left = compact || document.fullscreenElement ? 16 :
+        Math.round(sidebar.getBoundingClientRect().right - stage.getBoundingClientRect().left + 12);
+    mapTypeControl.setOffset(new window.BMap.Size(left, 16));
+    if (mapScaleControl) mapScaleControl.setOffset(new window.BMap.Size(left, 12));
+}
+window.addEventListener('resize', positionMapControls);
+document.addEventListener('fullscreenchange', positionMapControls);
+
+function mapMarkerIcon(selected = false, approximate = false) {
+    const size = selected ? 32 : approximate ? 22 : 27;
+    return new window.BMap.Icon(
+        selected ? '/static/images/marker-highlight.png' : '/static/images/marker.png',
+        new window.BMap.Size(size, size), {
+            imageSize: new window.BMap.Size(size, size),
+            anchor: new window.BMap.Size(size / 2, size)
+        });
+}
+
+function clearMarkerLabel() {
+    if (markerLabel) map.removeOverlay(markerLabel);
+    markerLabel = null;
+}
+
+function showMarkerLabel(marker) {
+    clearMarkerLabel();
+    const content = document.createElement('span');
+    content.textContent = marker.customData.name;
+    markerLabel = new window.BMap.Label(content.outerHTML, {
+        position: marker.getPosition(),
+        offset: new window.BMap.Size(15, -34)
+    });
+    markerLabel.setStyle({
+        color: '#4f4333',
+        fontSize: '13px',
+        lineHeight: '1.5',
+        backgroundColor: '#fffdf8',
+        border: '1px solid #d5c6ad',
+        borderRadius: '5px',
+        padding: '5px 9px',
+        boxShadow: '0 2px 8px rgba(50, 38, 20, .12)',
+        whiteSpace: 'nowrap',
+        zIndex: 10000
+    });
+    map.addOverlay(markerLabel);
+}
+
 /**
  * 高亮显示标记
  * @param {BMap.Marker} marker 要高亮的标记
  */
-function highlightMarker(marker) {
+function highlightMarker(marker, zoom) {
     // 如果有之前高亮的标记，先取消高亮
     if (currentHighlightedMarker && currentHighlightedMarker !== marker) {
         // 重置高亮状态
@@ -19,68 +74,34 @@ function highlightMarker(marker) {
         // 恢复原始图标大小和颜色
         try {
             // 恢复默认图标
-            const defaultIcon = new window.BMap.Icon(
-                '/static/images/marker.png',
-                new window.BMap.Size(26, 26),
-                {
-                    imageSize: new window.BMap.Size(26, 26),
-                    anchor: new window.BMap.Size(13, 26)
-                }
-            );
+            const defaultIcon = mapMarkerIcon(false, currentHighlightedMarker.customData?.isDefaultLocation);
             currentHighlightedMarker.setIcon(defaultIcon);
         } catch (e) {
             console.warn('恢复标记图标时出错:', e);
         }
         
-        // 隐藏标签
-        const prevLabel = currentHighlightedMarker.getLabel();
-        if (prevLabel) {
-            prevLabel.setStyle({
-                display: 'none'
-            });
+        if (markerClusterer && markers.includes(currentHighlightedMarker)) {
+            markerClusterer.addMarker(currentHighlightedMarker);
         }
     }
     
     // 设置当前标记为高亮
     currentHighlightedMarker = marker;
     marker.isHighlighted = true;
+    if (markerClusterer) markerClusterer.removeMarker(marker);
+    map.addOverlay(marker);
     
     try {
         // 设置高亮图标
-        const highlightIcon = new window.BMap.Icon(
-            '/static/images/marker-highlight.png',
-            new window.BMap.Size(32, 32),
-            {
-                imageSize: new window.BMap.Size(32, 32),
-                anchor: new window.BMap.Size(16, 32)
-            }
-        );
+        const highlightIcon = mapMarkerIcon(true);
         marker.setIcon(highlightIcon);
     } catch (e) {
         console.warn('设置高亮图标时出错:', e);
     }
     
-    // 确保标签显示 - 使用文化主题样式
-    const label = marker.getLabel();
-    if (label) {
-        label.setStyle({
-            display: 'block',
-            color: '#8B4513',
-            fontSize: '14px',
-            fontWeight: '600',
-            fontFamily: '"Microsoft YaHei", "SimHei", sans-serif',
-            backgroundColor: 'rgba(255, 248, 240, 1)',
-            border: '2px solid #C1302E',
-            borderRadius: '8px',
-            padding: '5px 12px',
-            boxShadow: '0 4px 15px rgba(193, 48, 46, 0.35)',
-            textShadow: '0 1px 1px rgba(255, 255, 255, 0.5)',
-            zIndex: 10000
-        });
-    }
-    
-    // 将地图中心点移动到标记位置
-    map.panTo(marker.getPosition());
+    showMarkerLabel(marker);
+    if (zoom !== undefined) map.centerAndZoom(marker.getPosition(), zoom);
+
 }
 
 /**
@@ -99,6 +120,7 @@ function showHeritagePreview(item) {
  * @param {string} message 错误信息
  */
 function showMapError(message) {
+    window.showMapListState?.('error');
     const mapContainer = document.getElementById('baidu-map');
     if (mapContainer) {
         mapContainer.innerHTML = `<div class="map-error">
@@ -114,6 +136,14 @@ function showMapError(message) {
  * 地图核心功能
  */
 window.MapCore = {
+    getMarkers: function() { return markers; },
+
+    selectProject: function(item) {
+        const marker = markers.find(marker => String(marker.customData.id) === String(item.id));
+        if (!marker) return false;
+        highlightMarker(marker, item.isDefaultLocation ? 11 : 14);
+        return true;
+    },
     /**
      * 初始化地图
      */
@@ -202,6 +232,7 @@ window.MapCore = {
                     }
                 } else {
                     console.warn('[MapCore.initWithMap] No heritage data loaded or data is empty.');
+                    window.showMapListState?.('error');
                     const mapContainer = document.getElementById('baidu-map');
                     if (mapContainer) {
                         const infoDiv = document.createElement('div');
@@ -217,6 +248,7 @@ window.MapCore = {
                 }
             } catch (dataError) {
                 console.error('[MapCore.initWithMap] Failed to load heritage data:', dataError);
+                window.showMapListState?.('error');
                 const mapContainer = document.getElementById('baidu-map');
                 if (mapContainer) {
                     const errorDiv = document.createElement('div');
@@ -245,6 +277,7 @@ window.MapCore = {
      * 用于数据加载失败后的重试
      */
     reloadData: async function() {
+        window.showMapListState?.('loading');
         // 移除现有的错误提示
         const mapContainer = document.getElementById('baidu-map');
         if (mapContainer) {
@@ -288,6 +321,7 @@ window.MapCore = {
             }
         } catch (error) {
             console.error('重新加载非遗数据失败:', error);
+            window.showMapListState?.('error');
             
             // 显示错误信息
             if (mapContainer) {
@@ -312,6 +346,8 @@ window.MapCore = {
      * @param {Array} data 非遗项目数据数组
      */
     addMarkers: function(data) {
+        currentHighlightedMarker = null;
+        clearMarkerLabel();
         // 清除现有标记
         if (markers.length > 0) {
             markers.forEach(marker => {
@@ -349,30 +385,8 @@ window.MapCore = {
                 if (!isNaN(lat) && !isNaN(lng)) {
                     const point = new window.BMap.Point(lng, lat);
                     
-                    // 创建图标 - 为默认坐标的项目使用不同的图标
-                    let iconUrl = '/static/images/marker.png'; // 标准图标路径
-                    let iconSize = new window.BMap.Size(26, 26);
-                    let imageSize = new window.BMap.Size(26, 26);
-                    let anchor = new window.BMap.Size(13, 26);
-                    
-                    // 为默认坐标的项目使用不同的图标设置
-                    if (item.isDefaultLocation) {
-                        // 默认位置使用相同图标但尺寸更小
-                        iconSize = new window.BMap.Size(20, 20);
-                        imageSize = new window.BMap.Size(20, 20);
-                        anchor = new window.BMap.Size(10, 20);
-                    }
-                    
-                    // 创建图标对象
-                    let icon = new window.BMap.Icon(
-                        iconUrl,
-                        iconSize,
-                        {
-                            imageSize: imageSize,
-                            anchor: anchor
-                        }
-                    );
-                    
+                    const icon = mapMarkerIcon(false, item.isDefaultLocation);
+
                     // 创建标记
                     const marker = icon ? 
                         new window.BMap.Marker(point, { icon: icon }) : 
@@ -381,60 +395,19 @@ window.MapCore = {
                     // 保存项目数据到标记对象，用于点击时显示详情
                     marker.customData = item;
                     
-                    // 创建标签
-                    const label = new window.BMap.Label(item.name, {
-                        offset: new window.BMap.Size(20, -10),
-                        enableMassClear: true
-                    });
-                    
-                    // 设置标签样式 - 非遗文化主题
-                    label.setStyle({
-                        display: 'none',
-                        color: '#8B4513',
-                        fontSize: '13px',
-                        fontWeight: '500',
-                        fontFamily: '"Microsoft YaHei", "SimHei", sans-serif',
-                        backgroundColor: 'rgba(255, 248, 240, 0.95)',
-                        border: '2px solid #C1302E',
-                        borderRadius: '8px',
-                        padding: '4px 10px',
-                        boxShadow: '0 3px 10px rgba(193, 48, 46, 0.25)',
-                        textShadow: '0 1px 1px rgba(255, 255, 255, 0.5)'
-                    });
-                    
-                    // 添加标签到标记
-                    marker.setLabel(label);
-                    
-                    // 添加点击事件
+                    marker.setTitle(item.name);
                     marker.addEventListener('click', function() {
                         highlightMarker(this);
                         showHeritagePreview(item);
                     });
-                    
-                    // 添加鼠标悬停事件
                     marker.addEventListener('mouseover', function() {
-                        if (!this.isHighlighted) {
-                            const label = this.getLabel();
-                            if (label) {
-                                label.setStyle({
-                                    display: 'block'
-                                });
-                            }
-                        }
+                        showMarkerLabel(this);
                     });
-                    
-                    // 添加鼠标离开事件
                     marker.addEventListener('mouseout', function() {
-                        if (!this.isHighlighted) {
-                            const label = this.getLabel();
-                            if (label) {
-                                label.setStyle({
-                                    display: 'none'
-                                });
-                            }
-                        }
+                        if (currentHighlightedMarker) showMarkerLabel(currentHighlightedMarker);
+                        else clearMarkerLabel();
                     });
-                    
+
                     markers.push(marker);
                     map.addOverlay(marker);
                     validMarkersCount++;
@@ -519,14 +492,16 @@ window.MapCore = {
         map.addControl(navControl);
         
         // 添加比例尺控件
-        map.addControl(new window.BMap.ScaleControl());
+        mapScaleControl = new window.BMap.ScaleControl();
+        map.addControl(mapScaleControl);
         
         // 添加地图类型控件
-        const mapTypeControl = new window.BMap.MapTypeControl({
+        mapTypeControl = new window.BMap.MapTypeControl({
             mapTypes: [window.BMAP_NORMAL_MAP, window.BMAP_HYBRID_MAP],
             anchor: window.BMAP_ANCHOR_TOP_LEFT
         });
         map.addControl(mapTypeControl);
+        positionMapControls();
         
         // 启用滚轮缩放
         map.enableScrollWheelZoom(true);

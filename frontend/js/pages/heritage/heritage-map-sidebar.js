@@ -5,6 +5,52 @@
 
 // 全局变量
 let collections = []; // 收藏的项目
+const compactMapViewport = window.matchMedia('(max-width: 760px)');
+const mapLoadingMarkup = document.getElementById('filtered-project-list').innerHTML;
+
+window.showMapListState = function(state) {
+    const list = document.getElementById('filtered-project-list');
+    list.setAttribute('aria-busy', String(state === 'loading'));
+    document.querySelector('.project-count').textContent = state === 'loading' ? '加载中' : '暂不可用';
+    list.innerHTML = state === 'loading' ? mapLoadingMarkup :
+        '<div class="project-empty"><p>项目暂时未能加载</p><button type="button" class="project-retry">重新加载</button></div>';
+    list.querySelector('.project-retry')?.addEventListener('click', () => window.MapCore.reloadData());
+};
+
+function positionProjectPreview() {
+    const preview = document.getElementById('heritage-preview');
+    const container = document.querySelector(compactMapViewport.matches ? '.sidebar-content' : '.map-stage');
+    container.appendChild(preview);
+    setSidebarExpanded(compactMapViewport.matches && !preview.hidden);
+}
+
+function setSidebarExpanded(expanded) {
+    document.querySelector('.map-sidebar').classList.toggle('is-expanded', expanded);
+    const toggle = document.querySelector('.sidebar-toggle');
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.innerHTML = `${expanded ? '收起面板' : '浏览项目'} <i class="fa-solid fa-angle-${expanded ? 'down' : 'up'}" aria-hidden="true"></i>`;
+}
+
+document.querySelector('.sidebar-toggle').addEventListener('click', function() {
+    setSidebarExpanded(this.getAttribute('aria-expanded') !== 'true');
+});
+document.querySelector('.preview-close').addEventListener('click', function() {
+    document.getElementById('heritage-preview').hidden = true;
+});
+positionProjectPreview();
+compactMapViewport.addEventListener('change', positionProjectPreview);
+
+function mapLevelStars(level) {
+    const count = { '国家级': 5, '省级': 4, '市级': 3, '县级': 2 }[level];
+    if (!count) return '';
+    return `<span class="project-stars" role="img" aria-label="${escapeMapText(level)}名录" title="${escapeMapText(level)}名录"><span aria-hidden="true">${'★'.repeat(count)}</span></span>`;
+}
+
+function escapeMapText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+}
 
 /**
  * 初始化左侧栏
@@ -70,6 +116,13 @@ window.updateFilteredProjectList = function(items) {
     
     // 清空列表
     listContainer.innerHTML = '';
+    listContainer.setAttribute('aria-busy', 'false');
+    const countElement = document.querySelector('.project-count');
+    if (countElement) countElement.textContent = `${Array.isArray(items) ? items.length : 0} 项`;
+    const preview = document.getElementById('heritage-preview');
+    if (!Array.isArray(items) || !items.some(item => String(item.id) === preview.dataset.projectId)) {
+        preview.hidden = true;
+    }
     
     // 如果items不是数组或为空，显示提示
     if (!Array.isArray(items) || items.length === 0) {
@@ -104,28 +157,24 @@ window.updateFilteredProjectList = function(items) {
         sortedItems.forEach(item => {
             if (!item) return;
             
-            const projectItem = document.createElement('div');
+            const projectItem = document.createElement('button');
+            projectItem.type = 'button';
             projectItem.className = 'project-item';
+            const selected = String(item.id) === preview.dataset.projectId;
+            projectItem.classList.toggle('active', selected);
+            projectItem.setAttribute('aria-pressed', String(selected));
             projectItem.dataset.id = item.id || 0;
-            
-            // 获取星级显示
-            let stars = '';
-            let levelClass = '';
-            
-            const starMap = {
-                '国家级': { stars: 5, cls: 'level-national' },
-                '省级': { stars: 4, cls: 'level-provincial' },
-                '市级': { stars: 3, cls: 'level-city' },
-                '县级': { stars: 2, cls: 'level-county' },
-            };
-            const mapping = starMap[item.level] || { stars: 1, cls: 'level-other' };
-            stars = '<i class="fa-solid fa-star"></i>'.repeat(mapping.stars);
-            levelClass = mapping.cls;
             
             // 设置项目内容
             projectItem.innerHTML = `
-                <span class="project-name">${item.name || '未命名项目'}</span>
-                <span class="project-stars ${levelClass}">${stars}</span>
+                <span class="project-row-title">
+                    <span class="project-name">${escapeMapText(item.name || '未命名项目')}</span>
+                    ${item.level ? `<span class="project-level">${escapeMapText(item.level)}</span>` : ''}
+                </span>
+                <span class="project-row-bottom">
+                    <span class="project-row-meta">${[item.category, item.region].filter(Boolean).map(escapeMapText).join(' · ')}</span>
+                    ${mapLevelStars(item.level)}
+                </span>
             `;
             
             // 添加点击事件，定位到地图标记
@@ -133,84 +182,18 @@ window.updateFilteredProjectList = function(items) {
                 // 移除其他项目的活动状态
                 document.querySelectorAll('.project-item').forEach(item => {
                     item.classList.remove('active');
+                    item.setAttribute('aria-pressed', 'false');
                 });
                 
                 // 添加当前项目的活动状态
                 this.classList.add('active');
+                this.setAttribute('aria-pressed', 'true');
                 
-                // 安全地获取项目ID
-                const itemId = parseInt(this.dataset.id) || 0;
-                
-                // 优先使用项目本身的坐标数据
-                if (item?.lat && item?.lng && window.map) {
-                    try {
-                        // 使用BMap定位到指定位置
-                        if (typeof window.BMap !== 'undefined') {
-                            const point = new window.BMap.Point(item.lng, item.lat);
-                            if (window.map && typeof window.map.panTo === 'function') {
-                                window.map.panTo(point);
-                                window.map.setZoom(15);
-                                
-                                // 如果有标记管理功能，高亮对应标记
-                                if (window.MapCore && typeof window.MapCore.highlightMarker === 'function') {
-                                    window.MapCore.highlightMarker(item.id);
-                                }
-                                
-                                console.log(`地图已定位到: ${item.name} (${item.lng}, ${item.lat})`);
-                            } else {
-                                console.warn('地图实例不可用，无法定位');
-                            }
-                        } else {
-                            console.error('BMap未定义，无法创建地图点');
-                        }
-                        
-                        // 显示预览信息
-                        if (typeof window.showHeritagePreview === 'function') {
-                            window.showHeritagePreview(item);
-                        }
-                        return;
-                    } catch (e) {
-                        console.error('地图定位失败:', e);
-                    }
-                }
-                
-                // 备选方案：在marker数组中查找
-                if (window.markers && Array.isArray(window.markers)) {
-                    // 在marker数据结构中查找
-                    const markerInfo = window.markers.find(m => m?.item && m.item.id === itemId);
-                    if (markerInfo?.marker) {
-                        try {
-                            // 定位到标记
-                            window.map.panTo(markerInfo.marker.getPosition());
-                            
-                            // 触发标记点击事件，显示预览
-                            setTimeout(() => {
-                                // 显示预览信息
-                                if (typeof window.showHeritagePreview === 'function') {
-                                    window.showHeritagePreview(item);
-                                }
-                            }, 300);
-                        } catch (e) {
-                            console.error('标记定位失败:', e);
-                            // 直接显示预览信息作为备选方案
-                            if (typeof window.showHeritagePreview === 'function') {
-                                window.showHeritagePreview(item);
-                            }
-                        }
-                    } else {
-                        console.warn('未找到项目对应的标记点');
-                        // 仍然显示预览信息
-                        if (typeof window.showHeritagePreview === 'function') {
-                            window.showHeritagePreview(item);
-                        }
-                    }
-                } else {
-                    console.warn('标记数组不可用，无法定位');
-                    // 仍然显示预览信息
-                    if (typeof window.showHeritagePreview === 'function') {
-                        window.showHeritagePreview(item);
-                    }
-                }
+                const positioned = window.MapCore?.selectProject(item);
+                window.showHeritagePreview(item);
+                const notice = document.querySelector('.preview-location-notice');
+                if (notice) notice.hidden = Boolean(positioned);
+
             });
             
             // 添加到列表
@@ -218,10 +201,6 @@ window.updateFilteredProjectList = function(items) {
         });
         
         // 添加项目数量统计
-        const countElement = document.querySelector('.project-count');
-        if (countElement) {
-            countElement.textContent = `共找到 ${sortedItems.length} 个项目`;
-        }
         
     } catch (error) {
         console.error('更新项目清单失败:', error);
@@ -622,65 +601,51 @@ window.showHeritagePreview = function(item) {
     
     const previewContent = previewContainer.querySelector('.preview-content');
     if (!previewContent) return;
+    const changed = previewContainer.hidden || previewContainer.dataset.projectId !== String(item.id);
     
-    // 获取项目级别对应的星级显示
-    let stars = '';
-    let levelClass = '';
-    
-    switch (item.level) {
-        case '国家级': 
-            stars = '★★★★★'; 
-            levelClass = 'level-national';
-            break;
-        case '省级': 
-            stars = '★★★★'; 
-            levelClass = 'level-provincial';
-            break;
-        case '市级': 
-            stars = '★★★'; 
-            levelClass = 'level-city';
-            break;
-        case '县级': 
-            stars = '★★'; 
-            levelClass = 'level-county';
-            break;
-        default: 
-            stars = '★'; 
-            levelClass = 'level-other';
-            break;
-    }
+    document.querySelectorAll('.project-item').forEach(row => {
+        const selected = row.dataset.id === String(item.id);
+        row.classList.toggle('active', selected);
+        row.setAttribute('aria-pressed', String(selected));
+        if (selected) row.scrollIntoView({ block: 'nearest' });
+    });
+    const description = item.description || '';
+    const imageUrl = window.heritageImages.getMainImageUrl(item);
     
     // 构建预览HTML - 紧凑布局，移除图片显示
     const previewHTML = `
         <div class="preview-card">
+            <div class="preview-image-frame">
+                <img class="preview-image" src="${escapeMapText(imageUrl)}" alt="${escapeMapText(item.name || '非遗项目')}图片" decoding="async">
+                <span class="preview-image-state">图片加载中…</span>
+            </div>
             <div class="preview-info">
                 <div class="preview-title">
-                    ${item.name || '未命名项目'}
-                    <span class="preview-stars ${levelClass}">${stars}</span>
+                    ${escapeMapText(item.name || '未命名项目')}
                 </div>
                 
+                <div class="preview-level-stars">${mapLevelStars(item.level)}<span>${escapeMapText(item.level || '未标注级别')}名录</span></div>
                 <div class="preview-meta">
                     <div class="preview-meta-item">
                         <span class="preview-meta-label">类别：</span>
                         <span class="preview-meta-value">
-                            <span class="preview-category ${levelClass}">${item.category || '未分类'}</span>
+                            ${escapeMapText(item.category || '未分类')}
                         </span>
                     </div>
                     
                     <div class="preview-meta-item">
                         <span class="preview-meta-label">地区：</span>
-                        <span class="preview-meta-value">${item.region || '未知地区'}</span>
+                        <span class="preview-meta-value">${escapeMapText(item.region || '未知地区')}</span>
                     </div>
                     
-                    <div class="preview-meta-item">
-                        <span class="preview-meta-label">描述：</span>
-                        <span class="preview-meta-value">${item.description ? item.description.substring(0, 80) + '...' : '暂无描述'}</span>
-                    </div>
+
                 </div>
+                <p class="preview-desc">${escapeMapText(description.length > 100 ? description.slice(0, 100) + '…' : description || '暂无介绍')}</p>
                 
+                <p class="preview-location-notice" hidden>该项目暂未提供可用坐标。</p>
                 <div class="preview-actions">
-                    <a href="heritage-detail.html?id=${item.id}" class="detail-btn" target="_blank">查看详情</a>
-                    <button class="collect-btn" data-id="${item.id}" title="收藏此项目"><i class="fa-regular fa-heart"></i></button>
+                    <a href="heritage-detail.html?id=${encodeURIComponent(item.id)}" class="detail-btn" target="_blank" rel="noopener">查看详情</a>
+                    <button class="collect-btn" data-id="${escapeMapText(item.id)}" title="收藏此项目"><i class="fa-regular fa-heart"></i></button>
                 </div>
             </div>
         </div>
@@ -688,6 +653,30 @@ window.showHeritagePreview = function(item) {
     
     // 更新预览内容
     previewContent.innerHTML = previewHTML;
+    previewContainer.dataset.projectId = String(item.id);
+    previewContainer.hidden = false;
+    if (compactMapViewport.matches) setSidebarExpanded(true);
+    if (changed && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        previewContainer.getAnimations?.().forEach(animation => animation.cancel());
+        previewContainer.animate?.([
+            { opacity: 0.35, transform: 'translateY(8px)' },
+            { opacity: 1, transform: 'translateY(0)' }
+        ], { duration: 190, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
+    const image = previewContent.querySelector('.preview-image');
+    const imageState = previewContent.querySelector('.preview-image-state');
+    const settleImage = () => {
+        const loaded = image.naturalWidth > 0;
+        image.hidden = !loaded;
+        image.classList.toggle('is-loaded', loaded);
+        imageState.hidden = loaded;
+        imageState.textContent = loaded ? '' : '暂无可用图片';
+    };
+    if (image) {
+        image.addEventListener('load', settleImage);
+        image.addEventListener('error', settleImage);
+        if (image.complete) settleImage();
+    }
     
     // 更新收藏按钮状态
     const collectBtn = previewContent.querySelector('.collect-btn');
