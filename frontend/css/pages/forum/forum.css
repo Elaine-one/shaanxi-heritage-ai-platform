@@ -1,4 +1,5 @@
-/* 论坛页面样式 - 现代化设计 */
+/* 论坛：稳定的内容列和轻量操作区。 */
+html { scrollbar-gutter: stable; }
 :root {
     --shaanxi-red: #BC2E24;
     --shaanxi-dark-red: #8B1E1E;
@@ -49,126 +50,80 @@
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-/* 页面标题区域 */
-.page-header {
-    background: linear-gradient(135deg, var(--shaanxi-red) 0%, var(--shaanxi-dark-red) 100%);
-    color: white;
-    padding: 0.6rem 0 0.5rem;
-    text-align: center;
-    position: relative;
-    overflow: hidden;
-    width: 100%;
-}
-
-.page-header .container {
-    width: 100%;
-    margin: 0;
-    padding: 0 2rem;
-}
-
-.page-header::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><pattern id="grain" width="100" height="100" patternUnits="userSpaceOnUse"><circle cx="50" cy="50" r="1" fill="%23ffffff" opacity="0.1"/></pattern></defs><rect width="100" height="100" fill="url(%23grain)"/></svg>') repeat;
-    opacity: 0.3;
-}
-
-.page-header::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 4px;
-    background: linear-gradient(90deg, var(--shaanxi-gold), var(--shaanxi-red), var(--shaanxi-gold));
-}
-
-.page-title {
-    font-size: 2.5rem;
-    font-weight: 700;
-    margin-bottom: 1rem;
-    position: relative;
-    z-index: 1;
-    text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
-}
-
-.page-title i {
-    margin-right: 1rem;
-    color: var(--shaanxi-gold);
-    text-shadow: none;
-}
-
-.page-subtitle {
-    font-size: 1rem;
-    opacity: 0.95;
-    position: relative;
-    z-index: 1;
-    text-shadow: 1px 1px 2px rgba(0,0,0,0.3);
-    margin: 0;
-}
-
 /* 主内容区域 */
 .main-content {
-    max-width: 2200px;
+    width: 100%;
+    max-width: none;
+    padding: 0 0 40px;
+    align-items: stretch;
+    justify-content: flex-start;
     margin: 0 auto;
-    background-color: rgba(255, 255, 255, 0.95);
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
-    border: 1px solid rgba(193, 48, 48, 0.1);
-    border-top: none;
+    background-color: #faf7f0;
 }
 
 /* 论坛容器 - 现代化布局 */
 .forum-container {
-    max-width: 100%;
+    width: 100%;
+    max-width: 1440px;
     margin: 0 auto;
-    padding: 2rem 2.5rem;
+    padding: 24px;
     display: grid;
-    grid-template-columns: 1fr 380px;
-    gap: 32px;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 24px;
     align-items: start;
     min-height: calc(100vh - 200px);
 }
 
 /* 主栏样式 - 卡片式设计 */
 .main-column {
+    min-width: 0;
     background: var(--bg-primary);
     border-radius: var(--radius-medium);
-    box-shadow: var(--shadow-light);
+    box-shadow: 0 2px 8px rgb(50 37 22 / 3%);
     overflow: hidden;
     border: 1px solid var(--border-light);
+    border-top: 3px solid #ad3f33;
 }
+.forum-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px 14px;
+    background: #fffdf9;
+}
+.forum-heading-copy { min-width: 0; }
+.forum-heading h1 { color: #9d352b; font-size: 22px; line-height: 1.4; font-weight: 600; margin: 0; }
+.forum-heading h1 i { color: #b08b4c; font-size: 18px; margin-right: 6px; }
+.forum-heading p { color: #968674; font-size: 12px; line-height: 1.6; margin-top: 3px; }
 
 /* 功能控制区 - 现代化设计 */
 .forum-controls {
-    background: var(--bg-secondary);
-    padding: 28px 32px;
+    background: #fff;
+    padding: 0 20px;
     border-bottom: 1px solid var(--border-light);
-    backdrop-filter: blur(10px);
 }
+.forum-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 
 /* 排序选项卡 - 现代化设计 */
 .sort-tabs {
     display: flex;
-    gap: 8px;
-    margin-bottom: 24px;
-    background: var(--bg-tertiary);
-    padding: 8px;
-    border-radius: var(--radius-medium);
+    gap: 22px;
+    min-width: 0;
+    background: transparent;
     position: relative;
 }
 
 .sort-tab {
     background: transparent;
     border: none;
-    padding: 16px 24px;
-    border-radius: var(--radius-small);
+    padding: 17px 0 15px;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    font-size: 18px;
+    transition: color .15s, border-color .15s;
+    font-size: 14px;
+    white-space: nowrap;
     font-weight: 500;
     color: var(--text-secondary);
     position: relative;
@@ -176,68 +131,65 @@
 }
 
 .sort-tab:hover {
-    background: var(--hover-bg);
-    color: var(--text-primary);
+    color: var(--shaanxi-red);
 }
 
 .sort-tab.active {
-    background: var(--bg-primary);
     color: var(--shaanxi-red);
-    box-shadow: var(--shadow-light);
-    font-weight: 600;
+    border-bottom-color: var(--shaanxi-red);
 }
 
 /* 筛选和搜索区 - 现代化设计 */
 .filter-search {
-    display: flex;
-    gap: 16px;
+    display: grid;
+    grid-template-columns: 126px minmax(140px, 220px);
+    gap: 8px;
+    min-width: 0;
+    margin-block: 8px;
     align-items: center;
-    flex-wrap: wrap;
 }
 
 .tag-filter {
-    padding: 10px 14px;
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-small);
+    padding: 9px 12px;
+    width: 100%;
+    min-width: 0;
+    height: 34px;
+    border: 1px solid #ded7cb;
+    border-radius: 6px;
     background: var(--bg-primary);
-    min-width: 140px;
-    font-size: 14px;
+    font-size: 13px;
     color: var(--text-primary);
-    transition: all 0.2s ease;
+    transition: border-color .15s;
 }
 
 .tag-filter:focus {
     outline: none;
     border-color: var(--shaanxi-red);
-    box-shadow: 0 0 0 3px rgba(188, 46, 36, 0.1);
 }
 
 .search-box {
     display: flex;
-    flex: 1;
-    max-width: 320px;
+    min-width: 0;
+    height: 34px;
     position: relative;
-    border-radius: var(--radius-small);
+    border: 1px solid #ded7cb;
+    border-radius: 6px;
     overflow: hidden;
-    box-shadow: var(--shadow-light);
 }
+.search-box:focus-within { border-color: #aa8052; }
 
 .search-box input {
     flex: 1;
-    padding: 10px 16px;
-    border: 1px solid var(--border-medium);
-    border-right: none;
-    border-radius: var(--radius-small) 0 0 var(--radius-small);
-    font-size: 14px;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 0;
+    font-size: 13px;
     background: var(--bg-primary);
     color: var(--text-primary);
-    transition: all 0.2s ease;
 }
 
 .search-box input:focus {
     outline: none;
-    border-color: var(--shaanxi-red);
-    box-shadow: 0 0 0 3px rgba(188, 46, 36, 0.1);
 }
 
 .search-box input::placeholder {
@@ -245,13 +197,13 @@
 }
 
 .search-btn {
-    background: var(--shaanxi-red);
-    color: white;
-    border: 1px solid var(--shaanxi-red);
-    padding: 10px 16px;
-    border-radius: 0 var(--radius-small) var(--radius-small) 0;
+    background: #fff;
+    color: #897760;
+    border: 0;
+    width: 42px;
+    flex-shrink: 0;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background-color .15s, color .15s;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -259,24 +211,24 @@
 }
 
 .search-btn:hover {
-    background: var(--shaanxi-dark-red);
-    transform: translateY(-1px);
+    background: #f5eee3;
+    color: #993e30;
 }
 
 /* 发布新帖按钮 - 现代化设计 */
 .new-post-btn {
-    background: linear-gradient(135deg, var(--shaanxi-red) 0%, var(--shaanxi-dark-red) 100%);
+    background: #af3e32;
     color: white;
     border: none;
-    padding: 16px 24px;
-    margin: 24px 32px;
-    border-radius: var(--radius-medium);
-    font-size: 16px;
-    font-weight: 600;
+    padding: 9px 14px;
+    margin: 0;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    flex-shrink: 0;
     cursor: pointer;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    box-shadow: var(--shadow-medium);
-    width: calc(100% - 64px);
+    transition: background-color .15s;
+    white-space: nowrap;
     position: relative;
     overflow: hidden;
     display: flex;
@@ -286,7 +238,7 @@
 }
 
 .new-post-btn::before {
-    content: '';
+    content: none;
     position: absolute;
     top: 0;
     left: -100%;
@@ -301,17 +253,15 @@
 }
 
 .new-post-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-heavy);
+    background: #913328;
 }
 
 .new-post-btn:active {
-    transform: translateY(0);
-    box-shadow: var(--shadow-light);
+    background: #7e2d24;
 }
 
 .new-post-btn i {
-    font-size: 18px;
+    font-size: 12px;
 }
 
 /* 帖子列表 - 现代化卡片设计 */
@@ -319,23 +269,77 @@
     padding: 0;
     background: var(--bg-primary);
 }
+.forum-empty { padding: 56px 24px; color: #918575; text-align: center; font-size: 14px; line-height: 1.7; }
+.no-data { color: #918575; font-size: 13px; line-height: 1.7; }
+.pagination-info:empty { display: none; }
+
+/* 主页通知采用轻提示，错误仍保留清楚的语义颜色。 */
+.forum-page #notification-container { top: 16px; right: 16px; left: auto; gap: 8px; width: min(340px, calc(100vw - 32px)); }
+.forum-page #notification-container .notification {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    padding: 12px 14px;
+    background: #fffdfa;
+    border: 1px solid #e5ddcf;
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgb(48 35 19 / 12%);
+    animation: forum-notice-in .16s ease-out;
+}
+.forum-page .notification .notification-text { color: #514739; font-size: 14px; font-weight: 400; }
+.forum-page .notification .notification-close { color: #9b8a75; }
+.forum-page .notification.success .notification-icon { color: #427356; background: #eaf3ec; }
+.forum-page .notification.error .notification-icon { color: #b34434; background: #faeae4; }
+.forum-page .notification.warning .notification-icon { color: #a07832; background: #f8efd9; }
+.forum-page .notification.info .notification-icon { color: #617484; background: #edf1f4; }
+@keyframes forum-notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* 编辑弹窗只在论坛主页使用此套轻量外观。 */
+.forum-page .post-editor-overlay { background: rgb(34 28 21 / 40%); }
+.forum-page .post-editor-container { width: min(760px, calc(100% - 32px)); max-height: 90dvh; border-radius: 12px; box-shadow: 0 16px 56px rgb(30 23 16 / 22%); }
+.forum-page .post-editor-header { padding: 16px 22px; background: #fbf7ef; color: #463b2d; border-bottom: 1px solid #e7ddcb; }
+.forum-page .post-editor-header h2 { font-size: 19px; }
+.forum-page .post-editor-header .header-left i { color: #ad8750; font-size: 18px; }
+.forum-page .post-editor-header .close-btn { background: transparent; color: #978770; border: 0; border-radius: 6px; }
+.forum-page .post-editor-header .close-btn:hover { background: #eee6d8; transform: none; }
+.forum-page .post-editor-body { min-height: 0; padding: 22px; scrollbar-width: thin; scrollbar-color: #c9bdab transparent; }
+.forum-page .post-editor-form { gap: 22px; }
+.forum-page .post-editor-form .form-section { padding: 0; border: 0; background: transparent; border-radius: 0; }
+.forum-page .post-editor-form .form-group { margin-bottom: 0; }
+.forum-page .post-editor-form .section-title { margin-bottom: 10px; color: #554a3c; font-size: 14px; gap: 8px; }
+.forum-page .post-editor-form .section-title i { color: #a68b62; font-size: 14px; }
+.forum-page .post-editor-form .required-badge { color: #9d8053; background: #f5eddd; border-radius: 4px; font-weight: 400; }
+.forum-page .post-editor-form .form-input,
+.forum-page .post-editor-form .tag-dropdown-header { border: 1px solid #ded5c5; border-radius: 6px; background: #fff; padding: 10px 12px; font-size: 14px; }
+.forum-page .post-editor-form .input-hint { font-size: 12px; color: #9d9180; }
+.forum-page .post-editor-form .char-counter { color: #a08a6e; }
+.forum-page .post-editor-form .editor-wrapper { border: 1px solid #ded5c5; border-radius: 6px; overflow: hidden; }
+.forum-page .post-editor-form .ql-toolbar { background: #faf7f0; border: 0; border-bottom: 1px solid #e7dfd0; padding: 9px; }
+.forum-page .post-editor-form .ql-container { border: 0; min-height: 160px; font-size: 15px; }
+.forum-page .post-editor-form .optional-section { border-top: 1px solid #eee7db; padding-top: 14px; }
+.forum-page .post-editor-footer { padding: 14px 22px; background: #faf8f3; border-color: #e7dfd0; gap: 12px; }
+.forum-page .post-editor-footer .btn { border-radius: 6px; font-size: 14px; padding: 10px 16px; }
+.forum-page .post-editor-footer .btn-primary { background: #ac3b30; }
+.forum-page .post-editor-footer .btn-primary:hover { transform: none; box-shadow: none; background: #913127; }
+.forum-page .post-editor-footer .btn-secondary { background: #eee7db; color: #7d694c; }
+.forum-page .post-editor-footer .btn-outline { border: 1px solid #dcd1bf; background: #fff; color: #85735b; }
 
 .post-item {
-    display: flex;
-    padding: 32px 40px;
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 18px;
+    padding: 28px 24px;
     border-bottom: 1px solid var(--border-light);
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: background-color .15s;
     cursor: pointer;
     position: relative;
     background: var(--bg-primary);
-    min-height: 120px;
+    min-height: 132px;
 }
 
 .post-item:hover {
-    background: var(--hover-bg);
-    transform: translateX(4px);
-    border-left: 3px solid var(--shaanxi-red);
-    padding-left: 37px;
+    background: #fdfaf5;
 }
 
 .post-item:last-child {
@@ -346,12 +350,13 @@
 
 /* 帖子状态标识 */
 .post-status {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
     display: flex;
     gap: 0.25rem;
+    flex-shrink: 0;
 }
+.post-status:empty { display: none; }
+.post-heading { display: flex; align-items: baseline; gap: 8px; }
+.post-details { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
 
 .status-badge {
     padding: 0.2rem 0.5rem;
@@ -383,10 +388,10 @@
 
 /* 帖子头像 - 现代化设计 */
 .post-avatar {
-    width: 72px;
-    height: 72px;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
-    margin-right: 24px;
+    margin-right: 0;
     flex-shrink: 0;
     background: linear-gradient(135deg, var(--shaanxi-red), var(--shaanxi-gold));
     display: flex;
@@ -396,7 +401,7 @@
     color: white;
     cursor: pointer;
     transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    box-shadow: var(--shadow-light);
+    box-shadow: none;
     position: relative;
     overflow: hidden;
 }
@@ -438,10 +443,12 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 12px 0;
+    padding: 0;
 }
 
 .post-title {
+    flex: 1;
+    min-width: 0;
     font-size: 20px;
     font-weight: 600;
     color: var(--text-primary);
@@ -455,6 +462,7 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
 }
 
 .post-title:hover {
@@ -465,7 +473,8 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    font-size: 14px;
+    font-size: 13px;
+    flex-wrap: wrap;
     color: var(--text-secondary);
     margin: 0;
 }
@@ -493,32 +502,31 @@
 
 /* 关注按钮样式 */
 .follow-btn {
-    padding: 4px 12px;
-    background: var(--shaanxi-red);
-    color: white;
-    border: none;
-    border-radius: 16px;
+    padding: 3px 10px;
+    background: #fff;
+    color: #aa4b3d;
+    border: 1px solid #e7cfc6;
+    border-radius: 4px;
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
     transition: all 0.2s ease;
-    margin-left: 12px;
+    margin-left: 0;
     white-space: nowrap;
 }
 
 .follow-btn:hover {
-    background: var(--shaanxi-dark-red);
-    transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(188, 46, 36, 0.3);
+    background: #fbf0ea;
 }
 
 .follow-btn.following {
-    background: var(--shaanxi-gray);
-    color: white;
+    background: #f3f1ed;
+    color: #847b6e;
+    border-color: #e2dcd1;
 }
 
 .follow-btn.following:hover {
-    background: #555;
+    background: #eae4da;
 }
 
 .follow-btn:disabled {
@@ -547,8 +555,11 @@
 /* 帖子统计数据 - 现代化设计 */
 .post-stats {
     display: flex;
-    gap: 16px;
-    font-size: 14px;
+    gap: 12px;
+    align-self: center;
+    justify-content: flex-end;
+    min-width: 116px;
+    font-size: 13px;
     color: var(--text-secondary);
     margin: 0;
 }
@@ -559,6 +570,8 @@
     gap: 4px;
     padding: 2px 0;
     transition: color 0.2s ease;
+    width: auto;
+    margin-bottom: 0;
 }
 
 .stat-item:hover {
@@ -584,25 +597,22 @@
 }
 
 .post-tag {
-    background: white;
-    color: var(--shaanxi-red);
-    padding: 4px 10px;
-    border-radius: 12px;
+    background: #f8f4ed;
+    color: #8d7453;
+    padding: 4px 8px;
+    border-radius: 4px;
     font-size: 12px;
     font-weight: 500;
     text-decoration: none;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    border: 1px solid var(--shaanxi-red);
+    transition: background-color .15s, color .15s;
+    border: 1px solid #e8dfcf;
     line-height: 1;
-    box-shadow: 0 1px 3px rgba(188, 46, 36, 0.1);
 }
 
 .post-tag:hover {
     background: var(--shaanxi-red);
     color: white;
     border-color: var(--shaanxi-red);
-    transform: translateY(-1px);
-    box-shadow: 0 2px 6px rgba(188, 46, 36, 0.2);
 }
 
 /* 快速操作按钮 */
@@ -706,137 +716,40 @@
 
 
 
-/* 大屏幕优化 - 1400px以上 */
-@media (min-width: 1400px) {
-    .forum-container {
-        max-width: 95%;
-        margin: 0 auto;
-        grid-template-columns: 7fr 3fr;
-        padding: 2rem 3rem;
-        gap: 40px;
-    }
-    
-    /* 帖子内容区域在大屏幕上更宽敞 */
-    .post-content {
-        gap: 24px;
-    }
-    
-    .post-title {
-        font-size: 36px;
-    }
-    
-    .post-meta {
-        font-size: 20px;
-    }
-    
-    .last-reply {
-        font-size: 20px;
-    }
-    
-    .post-stats {
-        font-size: 20px;
-    }
-}
-
-/* 超大屏幕优化 - 1800px以上 */
-@media (min-width: 1800px) {
-    .forum-container {
-        max-width: 90%;
-        grid-template-columns: 8fr 2fr;
-        padding: 2rem 4rem;
-    }
-    
-    /* 主内容区在超大屏幕上充分利用空间 */
-    .main-column {
-        max-width: 100%;
-    }
-    
-    .new-post-btn {
-        margin: 32px 48px;
-        width: calc(100% - 96px);
-    }
-    
-    .post-item {
-        padding: 32px 48px;
-    }
-    
-    .post-item:hover {
-        padding-left: 45px;
-    }
-}
-
-/* 响应式设计 - 1024px以下 */
-@media (max-width: 1024px) {
-    .forum-container {
-        max-width: 100%;
-        grid-template-columns: 1fr;
-        gap: 1rem;
-        padding: 0 15px;
-    }
-    
-    .sidebar {
-        order: -1;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: 1rem;
-    }
-}
-
-@media (max-width: 768px) {
-    .forum-container {
-        padding: 0 10px;
-        margin: 0.5rem auto 0;
-    }
-    
-    .post-item {
-        padding: 0.75rem 1rem;
-    }
-    
-    .post-avatar {
-        width: 40px;
-        height: 40px;
-        margin-right: 0.75rem;
-    }
-    
-    .sidebar {
-        grid-template-columns: 1fr;
-    }
-}
-
 /* 侧边栏 - 现代化设计 */
 .sidebar {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 16px;
+    min-width: 0;
 }
 
 .sidebar-section {
     background: var(--bg-primary);
     border-radius: var(--radius-medium);
-    box-shadow: var(--shadow-light);
+    box-shadow: none;
     overflow: hidden;
     border: 1px solid var(--border-light);
-    transition: all 0.3s ease;
 }
 
 .sidebar-section:hover {
-    box-shadow: var(--shadow-medium);
-    transform: translateY(-2px);
+    border-color: #d8cdbb;
 }
 
 .sidebar-section h3 {
-    background: linear-gradient(135deg, var(--shaanxi-red) 0%, var(--shaanxi-dark-red) 100%);
-    color: white;
-    padding: 24px 28px;
+    background: #a6382e;
+    color: #fff;
+    padding: 13px 18px;
+    border-bottom: 1px solid #9a3027;
     margin: 0;
-    font-size: 20px;
+    font-size: 14px;
     font-weight: 600;
     position: relative;
     overflow: hidden;
 }
 
 .sidebar-section h3::before {
-    content: '';
+    content: none;
     position: absolute;
     top: 0;
     left: 0;
@@ -853,13 +766,13 @@
 
 .sidebar-section h3 i {
     margin-right: 8px;
-    color: var(--shaanxi-gold);
+    color: #e1bf74;
     font-size: 14px;
 }
 
 /* 置顶公告 - 现代化设计 */
 .announcement-list {
-    padding: 24px;
+    padding: 16px 18px;
 }
 
 .announcement-item {
@@ -873,10 +786,7 @@
 }
 
 .announcement-item:hover {
-    background: var(--hover-bg);
-    margin: 0 -24px;
-    padding: 16px 24px;
-    border-radius: var(--radius-small);
+    background: #fdfaf5;
 }
 
 .announcement-item a {
@@ -885,7 +795,7 @@
     font-weight: 500;
     display: block;
     margin-bottom: 6px;
-    font-size: 18px;
+    font-size: 14px;
     line-height: 1.4;
     transition: color 0.2s ease;
 }
@@ -895,35 +805,34 @@
 }
 
 .announcement-date {
-    font-size: 14px;
+    font-size: 12px;
     color: var(--text-muted);
 }
 
 /* 热门标签云 - 现代化设计 */
 .tags {
-    padding: 24px;
+    padding: 16px 18px;
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
 }
 
 .tag-item {
-    background: white;
-    color: var(--shaanxi-red);
-    padding: 10px 18px;
-    border-radius: var(--radius-large);
-    font-size: 16px;
-    font-weight: 600;
+    background: #f8f3e9;
+    color: #886b43;
+    padding: 6px 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 400;
     text-decoration: none;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    border: 2px solid var(--shaanxi-red);
+    transition: background-color .15s, color .15s;
+    border: 1px solid #e8decb;
     position: relative;
     overflow: hidden;
-    box-shadow: 0 2px 8px rgba(188, 46, 36, 0.15);
 }
 
 .tag-item::before {
-    content: '';
+    content: none;
     position: absolute;
     top: 0;
     left: -100%;
@@ -941,8 +850,6 @@
     background: var(--shaanxi-red);
     color: white;
     border-color: var(--shaanxi-red);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(188, 46, 36, 0.3);
 }
 
 
@@ -968,9 +875,6 @@
 
 .ranking-item:hover {
     background: var(--hover-bg);
-    margin: 0 -16px;
-    padding: 12px 16px;
-    transform: translateX(2px);
 }
 
 .ranking-number {
@@ -1057,9 +961,6 @@
 .rules-content li:hover {
     color: var(--text-primary);
     background: var(--hover-bg);
-    margin: 0 -20px;
-    padding: 12px 44px 12px 44px;
-    border-radius: var(--radius-small);
 }
 
 .rules-content li::before {
@@ -1470,47 +1371,75 @@
     }
 }
 
-/* 响应式设计 */
+/* 使用原生选择语义，展开菜单与论坛暖色界面保持一致。 */
+.sort-tab:focus-visible, .new-post-btn:focus-visible, .search-btn:focus-visible {
+    outline: 2px solid #b18c50;
+    outline-offset: 3px;
+}
+@supports (appearance: base-select) {
+    .tag-filter, .tag-filter::picker(select) { appearance: base-select; }
+    .tag-filter { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+    .tag-filter::picker-icon { color: #9d8968; font-size: 12px; }
+    .tag-filter::picker(select) {
+        margin-top: 6px;
+        padding: 5px;
+        border: 1px solid #ded2bd;
+        border-radius: 8px;
+        background: #fffdfa;
+        box-shadow: 0 6px 20px rgb(52 40 22 / 12%);
+        max-height: min(320px, 45dvh);
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #c9bdab transparent;
+    }
+    .tag-filter option { padding: 9px 10px; border-radius: 4px; font-size: 14px; color: #5e5140; }
+    .tag-filter option:checked { background: #f1e8d7; color: #8e642f; }
+    .tag-filter option:hover, .tag-filter option:focus { background: #f6f0e6; outline: none; }
+    .tag-filter option::checkmark { color: #9c7744; }
+}
+
+/* 平板和手机先展示帖子，辅助信息排在列表之后。 */
+@media (max-width: 1100px) {
+    .header-right .date { display: none; }
+    .main-nav { gap: 8px; }
+    .main-nav li a { padding-inline: 12px; font-size: 15px; white-space: nowrap; }
+    .forum-container { grid-template-columns: minmax(0, 1fr) 260px; gap: 18px; padding: 20px; }
+    .sort-tabs { gap: 16px; }
+    .forum-controls { padding-inline: 16px; }
+    .forum-toolbar { flex-wrap: wrap; gap: 0 12px; }
+    .filter-search { flex: 1; grid-template-columns: 116px minmax(140px, 1fr); }
+    .post-item { grid-template-columns: 36px minmax(0, 1fr); gap: 10px 12px; padding: 18px 16px; }
+    .post-avatar { width: 36px; height: 36px; }
+    .post-stats { grid-column: 2; justify-content: flex-start; min-width: 0; }
+}
 @media (max-width: 768px) {
+    header { padding: 10px 14px; gap: 12px; }
+    .logo-container { min-width: 0; }
+    .logo-container h1 { font-size: 14px; line-height: 1.5; }
+    .header-right { flex-shrink: 0; }
+    .header-right .search-icon, .header-right .refresh-icon { display: none; }
+    nav { overflow-x: auto; scrollbar-width: none; }
+    .main-nav { width: max-content; justify-content: flex-start; margin: 0; padding: 0 6px; gap: 0; }
+    .main-nav li { flex-shrink: 0; }
+    .main-nav li a { padding: 12px 14px; font-size: 14px; }
     .forum-container {
-        grid-template-columns: 1fr;
-        gap: 1rem;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+        padding: 20px 12px;
     }
-    
-    .sidebar {
-        order: -1;
-    }
-    
-    .filter-search {
-        flex-direction: column;
-        gap: 0.5rem;
-    }
-    
-    .search-box {
-        max-width: none;
-    }
-    
-    .post-item {
-        padding: 1rem;
-    }
-    
-    .post-avatar {
-        width: 40px;
-        height: 40px;
-    }
-    
-    .post-title {
-        font-size: 1.1rem;
-    }
-    
-    .post-meta {
-        flex-direction: column;
-        gap: 0.25rem;
-    }
-    
-    .post-stats {
-        flex-wrap: wrap;
-    }
+    .sidebar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .forum-heading { padding: 16px; gap: 12px; }
+    .forum-heading h1 { font-size: 20px; }
+    .forum-heading p { font-size: 11px; }
+    .forum-toolbar { gap: 0; }
+    .sort-tabs { width: 100%; justify-content: space-between; gap: 12px; }
+    .sort-tab { font-size: 13px; padding: 14px 0 12px; }
+    .new-post-btn { margin-left: auto; }
+    .filter-search { width: 100%; flex: auto; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; margin: 2px 0 12px; }
+    .post-avatar { margin: 0; }
+    .post-title { font-size: 16px; }
+    .post-meta { gap: 6px 10px; }
+    .post-stats { flex-wrap: wrap; }
     
     .modal-content {
         width: 95%;
@@ -1523,4 +1452,16 @@
         width: 45px;
         height: 45px;
     }
+}
+@media (max-width: 420px) {
+    .sidebar { grid-template-columns: minmax(0, 1fr); }
+    .load-more-container { padding: 20px 16px; }
+    .forum-page .post-editor-container { width: calc(100% - 20px); max-height: calc(100dvh - 24px); }
+    .forum-page .post-editor-body { padding: 16px; }
+    .forum-page .post-editor-footer { padding: 12px; }
+    .forum-page .post-editor-footer .btn { padding: 9px 11px; font-size: 12px; gap: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .sort-tab, .new-post-btn, .post-item, .tag-item { transition: none; }
+    .forum-page #notification-container .notification, .forum-page .post-editor-container { animation: none; }
 }

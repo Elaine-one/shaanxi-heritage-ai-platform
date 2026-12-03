@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>非遗论坛 - 陕西非物质文化遗产保护平台</title>
     <link rel="stylesheet" href="../css/base/common.css">
-    <link rel="stylesheet" href="../css/pages/forum/forum.css?v=2">
+    <link rel="stylesheet" href="../css/pages/forum/forum.css?v=20261203-forum5">
     <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="../css/components/modal.css">
     <link rel="stylesheet" href="../css/components/notification.css">
@@ -21,13 +21,13 @@
     <script src="../js/core/sanitizer.js" defer></script>
     <script src="../js/core/auth-redirect.js" defer></script>
     <script src="../js/components/modal-manager.js" defer></script>
-    <script src="../js/components/notification-manager.js" defer></script>
+    <script src="../js/components/notification-manager.js?v=20261203-forum6" defer></script>
     <script src="../js/components/login-modal.js" defer></script>
     <script src="../js/core/auth.js" defer></script>
-    <script src="../js/api/forum-api.js" defer></script>
+    <script src="../js/api/forum-api.js?v=20261203-forum3" defer></script>
     <script src="../js/api/user-profile-api.js" defer></script>
 </head>
-<body>
+<body class="forum-page">
     <header>
         <div class="logo-container">
             <h1>陕西非物质文化遗产 · 民间文化展示平台</h1>
@@ -56,48 +56,40 @@
 
     <!-- 主要内容 -->
     <main class="main-content">
-        <!-- 页面标题 -->
-        <section class="page-header">
-            <div class="container">
-                <h1 class="page-title">
-                    <i class="fas fa-comments"></i>
-                    非遗论坛
-                </h1>
-                <p class="page-subtitle">分享交流非物质文化遗产的传承与保护</p>
-            </div>
-        </section>
-
         <!-- 论坛主体内容 -->
         <div class="forum-container">
             <!-- 主栏：帖子列表 -->
             <div class="main-column">
+                <div class="forum-heading">
+                    <div class="forum-heading-copy">
+                        <h1><i class="fas fa-comments" aria-hidden="true"></i> 非遗论坛</h1>
+                        <p>聊非遗见闻，分享传承故事</p>
+                    </div>
+                    <button class="new-post-btn" id="newPostBtn" aria-label="发布新帖">
+                        <i class="fas fa-plus" aria-hidden="true"></i> 发布新帖
+                    </button>
+                </div>
                 <!-- 功能区 -->
                 <div class="forum-controls">
-                    <!-- 排序选项卡 -->
-                    <div class="sort-tabs">
-                        <button class="sort-tab active" data-sort="latest_reply" aria-label="按最新回复排序">最新回复</button>
-                        <button class="sort-tab" data-sort="latest_post" aria-label="按最新发布排序">最新发布</button>
-                        <button class="sort-tab" data-sort="hot" aria-label="按热度排序">最热</button>
-                        <button class="sort-tab" data-sort="featured" aria-label="精华帖子">精华</button>
-                    </div>
-                    
-                    <!-- 筛选和搜索 -->
-                    <div class="filter-search">
-                        <select class="tag-filter" id="tagFilter" aria-label="选择标签过滤">
-                            <option value="">全部标签</option>
-                        </select>
-                        <div class="search-box">
-                            <input type="text" id="searchInput" placeholder="搜索帖子标题或内容...">
-                            <button class="search-btn" aria-label="搜索"><i class="fas fa-search"></i></button>
+                    <div class="forum-toolbar">
+                        <div class="sort-tabs" role="group" aria-label="帖子排序">
+                            <button class="sort-tab active" data-sort="latest_reply" aria-pressed="true" aria-label="按最新回复排序">最新回复</button>
+                            <button class="sort-tab" data-sort="latest_post" aria-pressed="false" aria-label="按最新发布排序">最新发布</button>
+                            <button class="sort-tab" data-sort="hot" aria-pressed="false" aria-label="按热度排序">最热</button>
+                            <button class="sort-tab" data-sort="featured" aria-pressed="false" aria-label="精华帖子">精华</button>
+                        </div>
+                        <!-- 筛选和搜索 -->
+                        <div class="filter-search">
+                            <select class="tag-filter" id="tagFilter" aria-label="选择标签过滤">
+                                <option value="">全部标签</option>
+                            </select>
+                            <div class="search-box">
+                                <input type="search" id="searchInput" aria-label="搜索帖子" placeholder="搜索帖子">
+                                <button class="search-btn" aria-label="搜索"><i class="fas fa-search"></i></button>
+                            </div>
                         </div>
                     </div>
                 </div>
-
-                <!-- 发布新帖按钮 -->
-                <button class="new-post-btn" id="newPostBtn" aria-label="发布新帖">
-                    <i class="fas fa-plus"></i>
-                    发布新帖
-                </button>
 
                 <!-- 帖子列表 -->
                 <div class="post-list" id="postList">
@@ -187,9 +179,9 @@
     <!-- 日期时间工具模块 -->
     <script src="../js/utils/date-utils.js" defer></script>
     <!-- 帖子发布编辑器组件 -->
-    <script src="../js/components/post-editor.js" defer></script>
+    <script src="../js/components/post-editor.js?v=20261203-forum3" defer></script>
     <!-- 论坛JavaScript -->
-    <script src="../js/pages/forum/forum.js?v=6" defer></script>
+    <script src="../js/pages/forum/forum.js?v=20261203-forum6" defer></script>
     <script src="../lib/maxkb_embed.js" defer></script>
 </body>
 </html>

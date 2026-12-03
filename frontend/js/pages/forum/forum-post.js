@@ -293,6 +293,8 @@ class ForumPostManager {
     }
     
     renderAuthorCard(author) {
+        const profileLink = document.getElementById('authorProfileLink');
+        if (profileLink) profileLink.href = `/pages/profile.html?user=${encodeURIComponent(author.id)}`;
         // 渲染作者头像
         const profileAvatar = document.getElementById('authorProfileAvatar');
         if (profileAvatar) {
@@ -348,14 +350,14 @@ class ForumPostManager {
         });
         
         // 加载作者更多帖子
-        this.loadAuthorMorePosts(author.id);
+        this.loadAuthorMorePosts(author.username);
     }
     
-    async loadAuthorMorePosts(authorId) {
+    async loadAuthorMorePosts(authorName) {
         try {
             // 调用真实API获取作者的其他帖子
-            const response = await forumAPI.getUserPosts(authorId, { page_size: 5 });
-            const authorPosts = response.results || [];
+            const response = await forumAPI.getPosts({ author: authorName, page_size: 6 });
+            const authorPosts = (response.results || []).filter(post => String(post.id) !== String(this.postId)).slice(0, 5);
             
             const morePostsList = document.getElementById('morePostsList');
             

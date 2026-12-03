@@ -109,6 +109,15 @@ const NotificationManager = {
      */
     show(type, message, options = {}) {
         const container = this.createContainer();
+        // 同一类连续操作只保留最新反馈，不影响其他错误或提醒。
+        if (options.key) {
+            Array.from(container.children).forEach(notification => {
+                if (notification.dataset.noticeKey === options.key) {
+                    this.notifications = this.notifications.filter(id => id !== notification.dataset.id);
+                    notification.remove();
+                }
+            });
+        }
         
         if (this.notifications.length >= this.maxNotifications) {
             this.removeNotification(this.notifications[0]);
@@ -118,6 +127,7 @@ const NotificationManager = {
         const { duration = this.defaultDuration } = options;
         
         const { element, id } = this.createNotification(type, message, options);
+        if (options.key) element.dataset.noticeKey = options.key;
         
         // 添加进度条
         if (duration > 0) {

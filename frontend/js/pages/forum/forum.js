@@ -27,7 +27,7 @@ class ForumManager {
         // 排序选项卡
         document.querySelectorAll('.sort-tab').forEach(tab => {
             tab.addEventListener('click', (e) => {
-                this.handleSortChange(e.target.dataset.sort);
+                this.handleSortChange(e.currentTarget.dataset.sort);
             });
         });
         
@@ -81,6 +81,7 @@ class ForumManager {
             };
             
             const response = await forumAPI.getPosts(params);
+            this.hasMorePosts = !!response.next;
             
             if (reset) {
                 this.currentPage = 1;
@@ -89,7 +90,6 @@ class ForumManager {
                 this.renderPosts(response.results, false);
             }
             
-            this.hasMorePosts = !!response.next;
             this.updatePaginationInfo(response);
             
         } catch (error) {
@@ -106,6 +106,9 @@ class ForumManager {
         
         if (reset) {
             postList.innerHTML = '';
+        }
+        if (posts.length === 0 && !postList.querySelector('.post-item')) {
+            postList.innerHTML = '<div class="forum-empty" role="status">暂无符合条件的帖子，可更换标签或搜索词。</div>';
         }
         
         posts.forEach(post => {
@@ -132,7 +135,7 @@ class ForumManager {
         
         // 标签
         const tags = post.tags.map(tag => 
-            `<a href="#" class="post-tag" data-tag="${JSON.stringify(tag)}">${tag.name}</a>`
+            `<a href="#" class="post-tag">${tag.name}</a>`
         ).join('');
         
         // 最后回复信息
@@ -147,7 +150,6 @@ class ForumManager {
         const actions = '';
         
         postDiv.innerHTML = `
-            <div class="post-status">${statusBadges}</div>
             <div class="post-avatar" onclick="window.location.href='/pages/profile.html?user=${post.author.id || ''}'">
                 ${post.author.avatar ? 
                     `<img src="${post.author.avatar}" alt="${post.author.username}">` :
@@ -155,39 +157,45 @@ class ForumManager {
                 }
             </div>
             <div class="post-content">
+                <div class="post-heading">
                 <a href="/pages/forum-post.html?id=${post.id || ''}" class="post-title" target="_blank">
                     ${post.title}
                 </a>
+                    <div class="post-status">${statusBadges}</div>
+                </div>
+                <div class="post-details">
                 <div class="post-meta">
                     <a href="/pages/profile.html?user=${post.author.id || ''}" class="post-author">${post.author.username}</a>
                     <span class="post-time">${this.formatDateTime(post.created_at)}</span>
-                    <button class="follow-btn hidden" data-user-id="${post.author.id || ''}">关注</button>
+                    <button class="follow-btn hidden" data-user-id="${post.author.id || ''}" aria-live="polite">关注</button>
+                </div>
+                    <div class="post-tags">${tags}</div>
                 </div>
                 ${lastReply}
-                <div class="post-stats">
-                    <div class="stat-item">
-                        <i class="fas fa-comment"></i>
+            </div>
+                <div class="post-stats" aria-label="帖子互动数据">
+                    <div class="stat-item" aria-label="${post.comment_count} 条回复" title="回复">
+                        <i class="fas fa-comment" aria-hidden="true"></i>
                         <span>${post.comment_count}</span>
                     </div>
-                    <div class="stat-item">
-                        <i class="fas fa-eye"></i>
+                    <div class="stat-item" aria-label="${post.view_count} 次浏览" title="浏览">
+                        <i class="fas fa-eye" aria-hidden="true"></i>
                         <span>${post.view_count}</span>
                     </div>
-                    <div class="stat-item">
-                        <i class="fas fa-heart"></i>
+                    <div class="stat-item" aria-label="${post.like_count} 次喜欢" title="喜欢">
+                        <i class="fas fa-heart" aria-hidden="true"></i>
                         <span>${post.like_count}</span>
                     </div>
                 </div>
-                <div class="post-tags">${tags}</div>
-            </div>
             ${actions}
         `;
         
         // 绑定标签点击事件
-        postDiv.querySelectorAll('.post-tag').forEach(tagEl => {
+        postDiv.querySelectorAll('.post-tag').forEach((tagEl, index) => {
+            tagEl.dataset.tag = post.tags[index].name;
             tagEl.addEventListener('click', (e) => {
                 e.preventDefault();
-                this.handleTagFilter(e.target.dataset.tag);
+                this.handleTagFilter(e.currentTarget.dataset.tag);
             });
         });
         
@@ -315,7 +323,7 @@ class ForumManager {
         }
         
         container.innerHTML = tags.map(tag => `
-            <a href="#" class="tag-item" data-tag="${tag.name}" style="background-color: ${tag.color}20; border-color: ${tag.color};">
+            <a href="#" class="tag-item" data-tag="${tag.name}">
                 ${tag.name}
             </a>
         `).join('');
@@ -386,7 +394,11 @@ class ForumManager {
     
     renderActiveUsers(users) {
         const container = document.getElementById('activeUsers');
-        if (!container || !users.length) return;
+        if (!container) return;
+        if (!users.length) {
+            container.innerHTML = '<p class="no-data">本周暂无活跃记录</p>';
+            return;
+        }
         
         container.innerHTML = users.slice(0, 10).map((user, index) => `
             <div class="ranking-item">
@@ -405,6 +417,7 @@ class ForumManager {
         // 更新选中状态
         document.querySelectorAll('.sort-tab').forEach(tab => {
             tab.classList.toggle('active', tab.dataset.sort === sort);
+            tab.setAttribute('aria-pressed', String(tab.dataset.sort === sort));
         });
         
         this.currentSort = sort;
@@ -433,23 +446,34 @@ class ForumManager {
     }
     
     async showNewPostModal() {
-        // 检查登录状态
-        if (!(await this.isLoggedIn())) {
-            this.showLoginModal();
-            return;
+        if (this.openingEditor) return;
+        this.openingEditor = true;
+        const button = document.getElementById('newPostBtn');
+        const originalLabel = button.innerHTML;
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = '正在打开…';
+        try {
+            if (!(await this.isLoggedIn())) {
+                this.showLoginModal();
+                return;
+            }
+            if (!this.postEditor) {
+                this.postEditor = new PostEditor({
+                    mode: 'create',
+                    onPostCreated: () => this.loadPosts(true)
+                });
+            }
+            await this.postEditor.show();
+        } catch (error) {
+            console.error('打开发帖编辑器失败:', error);
+            this.showError('编辑器暂时无法打开，请稍后重试');
+        } finally {
+            this.openingEditor = false;
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            button.innerHTML = originalLabel;
         }
-        
-        // 初始化发布编辑器
-        if (!this.postEditor) {
-            this.postEditor = new PostEditor({
-                mode: 'create',
-                onPostCreated: () => {
-                    this.loadPosts(true);
-                }
-            });
-        }
-        
-        this.postEditor.show();
     }
     
     showLoginModal() {
@@ -508,7 +532,11 @@ class ForumManager {
     
     updatePaginationInfo(response) {
         const info = document.getElementById('paginationInfo');
-        if (info && response.count) {
+        if (info) {
+            if (!response.count) {
+                info.textContent = '';
+                return;
+            }
             const start = (this.currentPage - 1) * 10 + 1;
             const end = Math.min(this.currentPage * 10, response.count);
             info.textContent = `显示 ${start}-${end} 条，共 ${response.count} 条`;
@@ -604,9 +632,9 @@ class ForumManager {
         }
     }
     
-    showSuccess(message) {
+    showSuccess(message, options = {}) {
         if (typeof NotificationManager !== 'undefined') {
-            NotificationManager.success(message);
+            NotificationManager.success(message, options);
         } else {
             alert('成功: ' + message);
         }
@@ -652,7 +680,6 @@ class ForumManager {
         
         try {
             const isCurrentlyFollowing = button.classList.contains('following');
-            const originalText = button.textContent;
             
             // 设置加载状态
             button.disabled = true;
@@ -665,10 +692,9 @@ class ForumManager {
             button.textContent = result.is_following ? '已关注' : '关注';
             button.classList.toggle('following', result.is_following);
             
-            // 显示成功通知
-            this.showSuccess(
-                result.is_following ? '关注成功！' : '取消关注成功！'
-            );
+            this.showSuccess(result.is_following ? '已关注' : '已取消关注', {
+                key: 'forum-follow', duration: 2400
+            });
 
         } catch (error) {
             console.error('关注操作失败:', error);

@@ -54,13 +54,13 @@ class PostEditor {
         const modalHTML = `
             <div class="post-editor-modal" id="${modalId}">
                 <div class="post-editor-overlay"></div>
-                <div class="post-editor-container">
+                <div class="post-editor-container" role="dialog" aria-modal="true" aria-labelledby="${modalId}Title">
                     <div class="post-editor-header">
                         <div class="header-left">
                             <i class="fas fa-edit"></i>
-                            <h2>${this.options.mode === 'create' ? '发布新帖' : '编辑帖子'}</h2>
+                            <h2 id="${modalId}Title">${this.options.mode === 'create' ? '发布新帖' : '编辑帖子'}</h2>
                         </div>
-                        <button class="close-btn" type="button">
+                        <button class="close-btn" type="button" aria-label="关闭发帖编辑器">
                             <i class="fas fa-times"></i>
                         </button>
                     </div>
@@ -77,6 +77,7 @@ class PostEditor {
                                         type="text" 
                                         id="postTitle" 
                                         name="title" 
+                                        aria-label="帖子标题"
                                         class="form-input title-input"
                                         placeholder="请输入一个吸引人的标题..."
                                         maxlength="100"
@@ -319,6 +320,10 @@ class PostEditor {
             textarea.addEventListener('input', (e) => {
                 this.editor.root.innerHTML = e.target.value;
             });
+            if (this._readyResolve) {
+                this._readyResolve();
+                this._readyResolve = null;
+            }
         }
     }
     
@@ -545,7 +550,8 @@ class PostEditor {
         }
     }
     
-    show() {
+    async show() {
+        await this.ready;
         if (this.modal) {
             this.modal.classList.add('show');
             document.body.style.overflow = 'hidden';
@@ -559,6 +565,7 @@ class PostEditor {
                     }
                 }, 100);
             }
+            this.modal.querySelector('#postTitle')?.focus();
         }
     }
     

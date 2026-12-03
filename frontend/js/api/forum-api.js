@@ -6,9 +6,10 @@ const forumAPI = {
         const queryParams = new URLSearchParams();
         
         // 添加查询参数
-        if (params.sort) queryParams.append('sort', params.sort);
+        if (params.sort) queryParams.append('sort', { latest_reply: 'replies', latest_post: 'latest' }[params.sort] || params.sort);
         if (params.tag) queryParams.append('tag', params.tag);
-        if (params.search) queryParams.append('search', params.search);
+        if (params.author) queryParams.append('author', params.author);
+        if (params.search) queryParams.append('q', params.search);
         if (params.page) queryParams.append('page', params.page);
         if (params.page_size) queryParams.append('page_size', params.page_size);
         

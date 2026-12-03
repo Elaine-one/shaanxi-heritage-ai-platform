@@ -6,9 +6,8 @@
     <title>帖子详情 - 非遗传承网</title>
     <meta name="description" content="非遗传承网论坛帖子详情页">
     <link rel="stylesheet" href="../css/base/common.css">
-    <link rel="stylesheet" href="../css/pages/forum/forum.css">
-    <link rel="stylesheet" href="../css/pages/forum/forum-post-optimized.css?v=6">
-    <link rel="stylesheet" href="../css/pages/forum/forum-post-header.css">
+    <link rel="stylesheet" href="../css/pages/forum/forum-post-optimized.css?v=20261203-detail3">
+    <link rel="stylesheet" href="../css/pages/forum/forum-post-header.css?v=20261203-detail3">
     <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="../css/components/modal.css">
     <!-- Quill富文本编辑器样式 -->
@@ -21,369 +20,8 @@
     <!-- 通知样式必须最后加载，确保不被其他CSS覆盖 -->
     <link rel="stylesheet" href="../css/components/notification.css?v=7">
     
-    <style>
-        /* 增强动画效果 */
-        .fade-in {
-            animation: fadeIn 0.6s ease-in-out;
-        }
-        
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        
-        /* 头部导航增强动画 - 重新设计 */
-        .header {
-            background: linear-gradient(135deg, #c93838 0%, #a62c2c 100%);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
-            position: sticky;
-            top: 0;
-            z-index: 1000;
-            backdrop-filter: blur(10px);
-            transition: all 0.3s ease;
-            height: auto;
-            min-height: 70px;
-            overflow: visible;
-            width: 100%;
-            box-sizing: border-box;
-        }
-        
-        .header:hover {
-            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.15);
-        }
-        
-        .header-container {
-            max-width: 1200px;
-            margin: 0 auto;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 0 2rem;
-            height: 70px;
-            width: 100%;
-            box-sizing: border-box;
-        }
-        
-        /* 确保header在不同屏幕尺寸下正常显示 */
-        @media (max-width: 1200px) {
-            .header-container {
-                max-width: 100%;
-                padding: 0 1.5rem;
-            }
-        }
-        
-        @media (max-width: 768px) {
-            .header-container {
-                padding: 0 1rem;
-                height: 60px;
-            }
-            
-            .header {
-                min-height: 60px;
-            }
-        }
-        
-        @media (max-width: 480px) {
-            .header-container {
-                padding: 0 0.5rem;
-                height: 55px;
-            }
-            
-            .header {
-                min-height: 55px;
-            }
-        }
-        
-        /* 修复顶部内容遮挡问题 */
-        main.main-content {
-            margin-top: 0 !important;
-            padding-top: 0 !important;
-            position: relative;
-            z-index: 1;
-        }
-        
-        /* 确保帖子内容不会被header遮挡 */
-        .post-detail-page {
-            margin-top: 0 !important;
-            padding-top: 0 !important;
-            position: relative;
-            z-index: 1;
-        }
-        
-        /* 优化帖子详情页容器宽度，充分利用屏幕宽度 */
-        main.main-content .container {
-            max-width: 100% !important;
-            margin: 0 !important;
-            padding: 0 1rem;
-        }
-        
-        /* Logo区域 */
-        .logo {
-            flex-shrink: 0;
-        }
-        
-        .logo a {
-            display: flex;
-            align-items: center;
-            text-decoration: none;
-            color: white;
-            font-size: 1.5rem;
-            font-weight: bold;
-            transition: transform 0.3s ease;
-        }
-        
-        .logo a:hover {
-            transform: scale(1.05);
-        }
-        
-        .logo img {
-            height: 40px;
-            width: auto;
-            margin-right: 0.5rem;
-        }
-        
-        .logo span {
-            font-size: 1.4rem;
-            font-weight: 600;
-            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
-        }
-        
-        /* 导航菜单 */
-        .nav {
-            display: flex;
-            gap: 2rem;
-            align-items: center;
-            flex: 1;
-            justify-content: center;
-        }
-        
-        .nav a {
-            color: rgba(255, 255, 255, 0.9);
-            text-decoration: none;
-            font-size: 1rem;
-            font-weight: 500;
-            padding: 0.5rem 1rem;
-            border-radius: 25px;
-            transition: all 0.3s ease;
-            position: relative;
-            white-space: nowrap;
-        }
-        
-        .nav a:hover {
-            color: white;
-            background-color: rgba(255, 255, 255, 0.1);
-            transform: translateY(-2px);
-        }
-        
-        .nav a.active {
-            color: white;
-            background-color: rgba(255, 255, 255, 0.2);
-            font-weight: 600;
-        }
-        
-        .nav a.active::after {
-            content: '';
-            position: absolute;
-            bottom: -5px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 20px;
-            height: 2px;
-            background-color: #ffd700;
-            border-radius: 1px;
-        }
-        
-        /* 用户操作区 */
-        .user-actions {
-            flex-shrink: 0;
-            display: flex;
-            align-items: center;
-            gap: 1rem;
-        }
-        
-        .user-icon {
-            cursor: pointer;
-            transition: transform 0.3s ease;
-            font-weight: 600;
-            font-size: 0.9rem;
-        }
-        
-        .user-icon:hover {
-            transform: scale(1.1);
-        }
-        
-        /* 面包屑导航重新设计 */
-        .breadcrumb {
-            background: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(248, 249, 250, 0.9));
-            border-radius: 12px;
-            padding: 1rem 2rem;
-            margin: 1rem 0 2rem;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
-            font-size: 0.9rem;
-            backdrop-filter: blur(8px);
-            border: 1px solid rgba(255, 255, 255, 0.6);
-            position: relative;
-            overflow: hidden;
-        }
-        
-        .breadcrumb::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: linear-gradient(45deg, transparent, rgba(201, 56, 56, 0.05), transparent);
-            pointer-events: none;
-        }
-        
-        .breadcrumb a {
-            color: #c93838;
-            text-decoration: none;
-            transition: all 0.3s ease;
-            padding: 0.25rem 0.5rem;
-            border-radius: 6px;
-            font-weight: 500;
-            position: relative;
-            z-index: 1;
-        }
-        
-        .breadcrumb a:hover {
-            color: #a62c2c;
-            background-color: rgba(201, 56, 56, 0.1);
-            transform: translateY(-1px);
-        }
-        
-        .breadcrumb .separator {
-            color: #999;
-            font-size: 0.8rem;
-            margin: 0 0.25rem;
-            position: relative;
-            z-index: 1;
-        }
-        
-        .breadcrumb .current {
-            color: #333;
-            font-weight: 600;
-            background-color: rgba(201, 56, 56, 0.05);
-            padding: 0.25rem 0.5rem;
-            border-radius: 6px;
-            position: relative;
-            z-index: 1;
-        }
-        
-        /* 返回按钮重新设计 */
-        .back-to-forum-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            padding: 0.75rem 1.5rem;
-            background: linear-gradient(135deg, #fff, #f8f9fa);
-            border: 2px solid #c93838;
-            border-radius: 25px;
-            color: #c93838;
-            font-weight: 600;
-            font-size: 0.95rem;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
-            position: relative;
-            overflow: hidden;
-        }
-        
-        .back-to-forum-btn:hover {
-            background: linear-gradient(135deg, #f8f9fa, #e9ecef);
-            color: #a62c2c;
-            border-color: #a62c2c;
-            transform: translateY(-2px);
-            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
-        }
-        
-        .back-to-forum-btn:active {
-            transform: translateY(0);
-        }
-        
-        /* 响应式设计 */
-        @media (max-width: 768px) {
-            .header-container {
-                padding: 0 1rem;
-                height: 60px;
-            }
-            
-            .logo span {
-                font-size: 1.2rem;
-            }
-            
-            .nav {
-                display: none; /* 移动端使用汉堡菜单 */
-            }
-            
-            .user-actions {
-                gap: 0.5rem;
-            }
-            
-            .breadcrumb {
-                padding: 0.8rem 1.5rem;
-                margin: 0.5rem 0 1.5rem;
-                font-size: 0.85rem;
-            }
-            
-            .back-to-forum-btn {
-                padding: 0.6rem 1.2rem;
-                font-size: 0.9rem;
-            }
-        }
-        
-        @media (max-width: 480px) {
-            .header-container {
-                padding: 0 0.5rem;
-                height: 55px;
-            }
-            
-            .logo span {
-                font-size: 1.1rem;
-            }
-            
-            .breadcrumb {
-                padding: 0.6rem 1rem;
-                font-size: 0.8rem;
-            }
-            
-            .back-to-forum-btn {
-                padding: 0.5rem 1rem;
-                font-size: 0.85rem;
-            }
-        }
-        
-        /* 增强悬停动画 */
-        .nav a {
-            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-        }
-        
-        .nav a:hover {
-            transform: translateY(-3px);
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
-        }
-        
-        .logo a {
-            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-        }
-        
-        .logo a:hover {
-            transform: scale(1.05) rotate(-1deg);
-        }
-        
-        .user-icon {
-            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-        }
-        
-        .user-icon:hover {
-            transform: scale(1.1) rotate(5deg);
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-        }
-    </style>
 </head>
-<body>
+<body class="forum-detail-page">
     <!-- 头部导航 -->
     <header>
         <div class="logo-container">
@@ -416,17 +54,17 @@
         <div class="container">
             <!-- 面包屑导航和返回按钮 -->
             <div class="post-navigation">
-                <nav class="breadcrumb">
+                <nav class="breadcrumb" aria-label="当前位置">
                     <a href="../index.html">首页</a>
                     <span class="separator">/</span>
                     <a href="forum.html">非遗论坛</a>
                     <span class="separator">/</span>
-                    <span class="current">帖子详情</span>
+                    <span class="current" aria-current="page">帖子详情</span>
                 </nav>
-                <button class="back-to-forum-btn" onclick="window.location.href='forum.html'">
-                    <i class="fas fa-arrow-left"></i>
+                <a class="back-to-forum-btn" href="forum.html">
+                    <i class="fas fa-arrow-left" aria-hidden="true"></i>
                     返回论坛
-                </button>
+                </a>
             </div>
 
             <!-- 帖子详情页面 -->
@@ -455,33 +93,31 @@
 
                             <!-- 帖子内容（动态加载） -->
                             <div class="post-content-wrapper" id="postContentWrapper" style="display: none;">
-                                <!-- 帖子头部 -->
-                                <header class="post-header">
-                                    <div class="header-decoration"></div>
-                                    <div class="author-info">
-                                        <div class="author-avatar" id="authorAvatar">
-                                            <!-- 头像将通过JS动态加载 -->
-                                        </div>
-                                        <div class="author-details">
-                                            <h2 class="author-name" id="authorName">用户名</h2>
-                                            <div class="author-meta">
-                                                <span class="author-level" id="authorLevel">Lv.1</span>
-                                                <span class="post-time" id="postTime">2024-01-01 12:00</span>
+                                <div class="post-heading">
+                                    <h1 class="post-title" id="postTitle">帖子标题</h1>
+                                    <div class="post-tags" id="postTags"></div>
+                                    <div class="post-header">
+                                        <div class="author-info">
+                                            <div class="author-avatar" id="authorAvatar">
+                                                <!-- 头像将通过JS动态加载 -->
                                             </div>
+                                            <div class="author-details">
+                                                <h2 class="author-name" id="authorName">用户名</h2>
+                                                <div class="author-meta">
+                                                    <span class="author-level" id="authorLevel">Lv.1</span>
+                                                    <span class="post-time" id="postTime">2024-01-01 12:00</span>
+                                                </div>
+                                            </div>
+                                            <button class="follow-btn" id="followBtn">
+                                                <i class="fas fa-plus"></i>
+                                                关注ta
+                                            </button>
                                         </div>
-                                        <button class="follow-btn" id="followBtn">
-                                            <i class="fas fa-plus"></i>
-                                            关注ta
-                                        </button>
                                     </div>
-                                </header>
+                                </div>
 
                                 <!-- 帖子标题和内容 -->
                                 <div class="post-body">
-                                    <h1 class="post-title" id="postTitle">帖子标题</h1>
-                                    <div class="post-tags" id="postTags">
-                                        <!-- 标签将通过JS动态加载 -->
-                                    </div>
                                     <div class="post-content" id="postContent">
                                         <!-- 帖子内容将通过JS动态加载 -->
                                     </div>
@@ -642,7 +278,7 @@
                         <!-- 作者信息卡片 -->
                         <aside class="author-card">
                             <div class="card-header">
-                                <h3>作者信息</h3>
+                                <h3>关于作者</h3>
                             </div>
                             <div class="card-body">
                                 <div class="author-profile">
@@ -670,11 +306,7 @@
                                     </div>
                                 </div>
                                 
-                                <!-- 关注按钮 -->
-                                <button class="profile-follow-btn" id="profileFollowBtn">
-                                    <i class="fas fa-plus"></i>
-                                    关注ta
-                                </button>
+                                <a class="author-profile-link" id="authorProfileLink" href="profile.html">查看作者主页 <span aria-hidden="true">↗</span></a>
                                 
                                 <!-- 作者更多帖子 -->
                                 <div class="author-more-posts">
@@ -800,9 +432,9 @@
     <!-- Quill富文本编辑器 -->
     <script src="https://cdn.quilljs.com/1.3.6/quill.min.js" defer></script>
     <!-- 论坛API -->
-    <script src="../js/api/forum-api.js" defer></script>
+    <script src="../js/api/forum-api.js?v=20261203-detail3" defer></script>
     <!-- 帖子详情页脚本 -->
-    <script src="../js/pages/forum/forum-post.js?v=10" defer></script>
+    <script src="../js/pages/forum/forum-post.js?v=20261203-detail3" defer></script>
     
     <script>
         // 初始化论坛帖子管理器
