@@ -215,6 +215,8 @@
             loadBaiduMapsAPI();
         });
     </script>
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
+    <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
 </head>
 <body>
     <header>
@@ -256,7 +258,7 @@
                 <div class="filter-section">
                     <div class="filter-group">
                         <label for="map-level-filter">名录级别</label>
-                        <select id="map-level-filter">
+                        <select data-unified-select id="map-level-filter">
                             <option value="全部">全部</option>
                             <option value="国家级">国家级</option>
                             <option value="省级">省级</option>
@@ -267,7 +269,7 @@
                     
                     <div class="filter-group">
                         <label for="map-category-filter">项目类别</label>
-                        <select id="map-category-filter">
+                        <select data-unified-select id="map-category-filter">
                             <option value="全部">全部</option>
                             <option value="传统戏剧">传统戏剧</option>
                             <option value="传统音乐">传统音乐</option>
@@ -345,7 +347,7 @@
     <script src="../js/components/heritage-ui.js" defer></script>
     
     <!-- 筛选功能 -->
-    <script src="../js/pages/heritage/heritage-filters.js" defer></script>
+    <script src="../js/pages/heritage/heritage-filters.js?v=20261203-select2" defer></script>
     
     <!-- 地图核心功能 -->
     <script src="/js/pages/heritage/heritage-map.js?v=20261203-map11" defer></script>

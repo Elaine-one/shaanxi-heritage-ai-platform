@@ -428,6 +428,7 @@ class ForumManager {
         // 更新筛选器选中状态
         const tagFilter = document.getElementById('tagFilter');
         tagFilter.value = tag;
+        window.UnifiedSelect?.refresh();
         
         this.currentTag = tag;
         this.loadPosts(true);

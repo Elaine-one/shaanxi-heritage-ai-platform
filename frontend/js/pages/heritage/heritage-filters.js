@@ -159,6 +159,7 @@ window.HeritageFilters.resetFilters = function(data) {
     
     if (levelFilter) levelFilter.value = '全部';
     if (categoryFilter) categoryFilter.value = '全部';
+    window.UnifiedSelect?.refresh();
     
     console.log('重置筛选条件');
     

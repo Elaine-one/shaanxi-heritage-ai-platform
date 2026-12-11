@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="../css/base/common.css">
     <link rel="stylesheet" href="../css/pages/policy.css">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
+    <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
 </head>
 <body>
     <header role="banner">
@@ -67,22 +69,22 @@
                     </div>
                     <div class="filter-options" role="group" aria-label="筛选选项">
                         <label for="typeFilter" class="visually-hidden">政策类型筛选</label>
-                        <select id="typeFilter" aria-label="按政策类型筛选">
+                        <select data-unified-select id="typeFilter" aria-label="按政策类型筛选">
                             <option value="">全部类型</option>
                         </select>
                         
                         <label for="authorityFilter" class="visually-hidden">发布机构筛选</label>
-                        <select id="authorityFilter" aria-label="按发布机构筛选">
+                        <select data-unified-select id="authorityFilter" aria-label="按发布机构筛选">
                             <option value="">全部发布机构</option>
                         </select>
                         
                         <label for="tagFilter" class="visually-hidden">标签筛选</label>
-                        <select id="tagFilter" aria-label="按标签筛选">
+                        <select data-unified-select id="tagFilter" aria-label="按标签筛选">
                             <option value="">全部标签</option>
                         </select>
                         
                         <label for="sortBy" class="visually-hidden">排序方式</label>
-                        <select id="sortBy" aria-label="选择排序方式">
+                        <select data-unified-select id="sortBy" aria-label="选择排序方式">
                             <option value="-publish_date">最新发布</option>
                             <option value="-view_count">最多浏览</option>
                             <option value="publish_date">最早发布</option>
@@ -203,7 +205,7 @@
     <script src="../js/lib/LunarSolarConverter.js" defer></script>
     <script src="../js/utils/date-utils.js" defer></script>
     <script src="../js/core/api-utils.js" defer></script>
-    <script src="../js/pages/policy.js" defer></script>
+    <script src="../js/pages/policy.js?v=20261203-select2" defer></script>
     
     <style>
         .visually-hidden {

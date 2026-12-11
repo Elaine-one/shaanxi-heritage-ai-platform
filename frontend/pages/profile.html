@@ -33,6 +33,8 @@
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261108-ask4">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p15">
     <script src="../js/components/agent-interaction.js?v=20261108-ask8" defer></script>
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
+    <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
 </head>
 <body>
     <header>
@@ -100,7 +102,7 @@
                 <div class="section-title">
                     <h3>我的收藏</h3>
                     <div class="section-actions">
-                        <select id="favorites-sort" class="sort-select">
+                        <select data-unified-select id="favorites-sort" aria-label="收藏排序" class="sort-select">
                             <option value="date-desc">最新收藏</option>
                             <option value="date-asc">最早收藏</option>
                             <option value="name-asc">名称升序</option>

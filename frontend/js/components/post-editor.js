@@ -98,11 +98,11 @@ class PostEditor {
                                 </div>
                                 <div class="form-group">
                                     <div class="tag-dropdown-container">
-                                        <div class="tag-dropdown-header" id="tagDropdownHeader">
+                                        <button type="button" class="tag-dropdown-header" id="tagDropdownHeader" aria-label="选择帖子标签" aria-expanded="false" aria-controls="tagDropdownMenu">
                                             <span class="placeholder">请选择标签（最多3个）</span>
                                             <i class="fas fa-chevron-down"></i>
-                                        </div>
-                                        <div class="tag-dropdown-menu" id="tagDropdownMenu">
+                                        </button>
+                                        <div class="tag-dropdown-menu" id="tagDropdownMenu" popover="manual">
                                             <div class="tag-search">
                                                 <i class="fas fa-search"></i>
                                                 <input type="text" id="tagSearchInput" placeholder="搜索标签...">
@@ -195,7 +195,7 @@ class PostEditor {
         }
         
         return this.availableTags.map(tag => `
-            <div class="tag-option" data-tag-name="${tag.name}" data-tag-color="${tag.color || '#BC2E24'}">
+            <div class="tag-option" role="checkbox" aria-checked="false" tabindex="0" data-tag-name="${tag.name}" data-tag-color="${tag.color || '#BC2E24'}">
                 <div class="tag-checkbox">
                     <i class="fas fa-check"></i>
                 </div>
@@ -230,7 +230,12 @@ class PostEditor {
         
         this.modal.querySelectorAll('.tag-option').forEach(option => {
             option.addEventListener('click', () => this.toggleTag(option));
+            option.addEventListener('keydown', event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); this.toggleTag(option); } });
         });
+        this.modal.querySelector('#tagDropdownMenu').addEventListener('keydown', event => {
+            if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.closeTagDropdown(); tagDropdownHeader.focus(); }
+        });
+        this.modal.addEventListener('scroll', event => { if (!event.target.closest('#tagDropdownMenu')) this.closeTagDropdown(); }, true);
         
         const titleInput = this.modal.querySelector('#postTitle');
         titleInput.addEventListener('input', (e) => {
@@ -329,12 +334,29 @@ class PostEditor {
     
     toggleTagDropdown() {
         const dropdown = this.modal.querySelector('#tagDropdownMenu');
-        dropdown.classList.toggle('show');
+        if (dropdown.classList.contains('show')) { this.closeTagDropdown(); return; }
+        dropdown.classList.add('show');
+        const header = this.modal.querySelector('#tagDropdownHeader');
+        header.setAttribute('aria-expanded','true');
+        if (dropdown.showPopover) {
+            dropdown.showPopover();
+            const box = header.getBoundingClientRect();
+            const below = innerHeight - box.bottom - 16, above = box.top - 16;
+            const upwards = below < 200 && above > below;
+            Object.assign(dropdown.style,{position:'fixed',inset:'auto',margin:'0',width:Math.min(box.width,innerWidth-24)+'px',left:Math.max(12,box.left)+'px',maxHeight:Math.max(100,Math.min(300,upwards?above:below))+'px'});
+            dropdown.style.top = (upwards ? box.top - dropdown.getBoundingClientRect().height - 6 : box.bottom + 6) + 'px';
+        }
+        this.tagResizeHandler = () => this.closeTagDropdown();
+        window.addEventListener('resize',this.tagResizeHandler);
+        this.modal.querySelector('#tagSearchInput').focus({preventScroll:true});
     }
     
     closeTagDropdown() {
         const dropdown = this.modal.querySelector('#tagDropdownMenu');
+        if (dropdown.hidePopover && dropdown.matches(':popover-open')) dropdown.hidePopover();
         dropdown.classList.remove('show');
+        this.modal.querySelector('#tagDropdownHeader').setAttribute('aria-expanded','false');
+        if (this.tagResizeHandler) window.removeEventListener('resize',this.tagResizeHandler);
     }
     
     filterTags(query) {
@@ -403,6 +425,7 @@ class PostEditor {
     updateTagDropdownHeader() {
         const header = this.modal.querySelector('#tagDropdownHeader');
         const placeholder = header.querySelector('.placeholder');
+        this.modal.querySelectorAll('.tag-option').forEach(option => option.setAttribute('aria-checked',String(this.selectedTags.includes(option.dataset.tagName))));
         
         if (this.selectedTags.length === 0) {
             placeholder.textContent = '请选择标签（最多3个）';
@@ -571,6 +594,7 @@ class PostEditor {
     
     hide() {
         if (this.modal) {
+            this.closeTagDropdown();
             this.modal.classList.remove('show');
             document.body.style.overflow = '';
             this.reset();

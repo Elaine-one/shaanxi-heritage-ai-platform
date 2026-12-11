@@ -123,7 +123,7 @@ test('plain text editor fallback also resolves readiness', () => {
 test('keyed follow notices replace one another while preserving unrelated errors', () => {
     const element = () => ({
         children: [], dataset: {}, style: {}, classList: { add() {} },
-        addEventListener() {},
+        addEventListener() {}, setAttribute() {},
         appendChild(child) { this.children.push(child); child.parent = this; },
         remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
     });

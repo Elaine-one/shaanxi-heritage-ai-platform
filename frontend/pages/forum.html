@@ -9,7 +9,7 @@
     <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="../css/components/modal.css">
     <link rel="stylesheet" href="../css/components/notification.css">
-    <link rel="stylesheet" href="../css/components/post-editor.css">
+    <link rel="stylesheet" href="../css/components/post-editor.css?v=20261203-select2">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <!-- 富文本编辑器 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.min.js" defer></script>
@@ -26,6 +26,8 @@
     <script src="../js/core/auth.js" defer></script>
     <script src="../js/api/forum-api.js?v=20261203-forum3" defer></script>
     <script src="../js/api/user-profile-api.js" defer></script>
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
+    <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
 </head>
 <body class="forum-page">
     <header>
@@ -80,7 +82,7 @@
                         </div>
                         <!-- 筛选和搜索 -->
                         <div class="filter-search">
-                            <select class="tag-filter" id="tagFilter" aria-label="选择标签过滤">
+                            <select data-unified-select class="tag-filter" id="tagFilter" aria-label="选择标签过滤">
                                 <option value="">全部标签</option>
                             </select>
                             <div class="search-box">
@@ -179,9 +181,9 @@
     <!-- 日期时间工具模块 -->
     <script src="../js/utils/date-utils.js" defer></script>
     <!-- 帖子发布编辑器组件 -->
-    <script src="../js/components/post-editor.js?v=20261203-forum3" defer></script>
+    <script src="../js/components/post-editor.js?v=20261203-select2" defer></script>
     <!-- 论坛JavaScript -->
-    <script src="../js/pages/forum/forum.js?v=20261203-forum6" defer></script>
+    <script src="../js/pages/forum/forum.js?v=20261203-select2" defer></script>
     <script src="../lib/maxkb_embed.js" defer></script>
 </body>
 </html>

@@ -60,6 +60,26 @@ function deferred() {
     return { promise, resolve };
 }
 
+test('policy: issuing-authority dropdown sends the authority parameter accepted by the API', async () => {
+    const env = setup('policy');
+    const fields = new Map();
+    env.context.document.getElementById = id => {
+        if (!fields.has(id)) fields.set(id,{handlers:{},addEventListener(type,handler){this.handlers[type]=handler;},style:{}});
+        return fields.get(id);
+    };
+    env.context.URLSearchParams = URLSearchParams;
+    env.page.resetAndLoad = () => {};
+    env.page.bindEvents();
+    fields.get('authorityFilter').handlers.change({target:{value:'文化和旅游部'}});
+    env.page.showLoading = env.page.hideLoading = env.page.updateLoadMoreButton = () => {};
+    env.page.renderPolicies = async () => {};
+    env.context.respond = async () => ({json:async()=>({results:[],next:null})});
+    await env.page.loadPolicies();
+    const query = new URL(env.calls[0][0],'http://localhost:8000').searchParams;
+    assert.equal(query.get('authority'),'文化和旅游部');
+    assert.equal(query.has('issuing_authority'),false);
+});
+
 for (const kind of ['news', 'policy']) {
     test(`${kind}: pending double-click issues one uncached request`, async () => {
         const env = setup(kind);

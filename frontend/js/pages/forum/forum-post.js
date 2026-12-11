@@ -1459,7 +1459,7 @@ class ForumPostManager {
                     <div class="report-form">
                         <div class="form-group">
                             <label for="reportReason">举报原因：</label>
-                            <select id="reportReason" class="form-control">
+                            <select data-unified-select id="reportReason" class="form-control">
                                 ${reasonOptions.map(opt => `<option value="${opt.value}">${opt.label}</option>`).join('')}
                             </select>
                         </div>
@@ -1496,36 +1496,36 @@ class ForumPostManager {
                     .report-form {
                         margin-top: 20px;
                     }
-                    .form-group {
+                    .report-modal .form-group {
                         margin-bottom: 15px;
                     }
-                    .form-group label {
+                    .report-modal .form-group label {
                         display: block;
                         margin-bottom: 5px;
                         font-weight: bold;
                     }
-                    .form-control {
+                    .report-modal .form-control {
                         width: 100%;
                         padding: 8px;
                         border: 1px solid #ddd;
                         border-radius: 4px;
                     }
-                    .form-actions {
+                    .report-modal .form-actions {
                         display: flex;
                         justify-content: flex-end;
                         gap: 10px;
                     }
-                    .btn {
+                    .report-modal .btn {
                         padding: 8px 16px;
                         border: none;
                         border-radius: 4px;
                         cursor: pointer;
                     }
-                    .btn-secondary {
+                    .report-modal .btn-secondary {
                         background-color: #6c757d;
                         color: white;
                     }
-                    .btn-danger {
+                    .report-modal .btn-danger {
                         background-color: #dc3545;
                         color: white;
                     }
@@ -1533,6 +1533,7 @@ class ForumPostManager {
             `;
             
             document.body.appendChild(modal);
+            window.UnifiedSelect?.enhance(modal);
             
             // 取消按钮事件
             modal.querySelector('#cancelReport').addEventListener('click', () => {

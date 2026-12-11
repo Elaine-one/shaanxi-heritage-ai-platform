@@ -1,0 +1,34 @@
+/* 原生 select 保留数据与表单契约，弹层通过 Popover API 避免被面板或对话框裁切。 */
+[data-select-native] { display:none!important; }
+.unified-select { display:inline-block; min-width:0; vertical-align:middle; }
+.unified-select > .unified-select-trigger { display:flex; align-items:center; justify-content:space-between; gap:20px; width:100%; min-height:36px; padding:8px 12px; border:1px solid #e4dccf; border-radius:6px; background:#fff; color:#736b5f; font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+.unified-select-trigger svg { width:15px; height:15px; flex-shrink:0; color:#938879; transition:transform .15s; }
+.unified-select-value { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.unified-select-trigger:hover { border-color:#c4b39d; }
+.unified-select-trigger:focus-visible, .is-open>.unified-select-trigger { outline:2px solid #b9986b55; outline-offset:2px; border-color:#b9986b; }
+.is-open>.unified-select-trigger svg { transform:rotate(180deg); }
+.unified-select-trigger:disabled { background:#f6f3ee; color:#a59c8f; cursor:default; opacity:.8; }
+.unified-select-menu { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid #e3d9cb; border-radius:8px; background:#fffdfa; color:#625849; box-shadow:0 8px 30px #3f2d191f; overflow-y:auto; overscroll-behavior:contain; font-family:"Microsoft YaHei","PingFang SC",sans-serif; font-size:13px; scrollbar-width:thin; }
+.unified-select-menu > .unified-select-option { display:flex; justify-content:space-between; align-items:center; gap:16px; width:100%; min-height:38px; padding:9px 10px; border:0; border-radius:5px; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.unified-select-option>span:first-child { overflow-wrap:anywhere; }
+.unified-select-option.is-highlighted { background:#f5efe6; }
+.unified-select-option[aria-selected=true] { color:#9f4938; background:#f1e8dc; }
+.unified-select-option:disabled { opacity:.4; cursor:default; }
+.unified-select-check { visibility:hidden; color:#a47843; }
+.unified-select-option[aria-selected=true] .unified-select-check { visibility:visible; }
+@media(prefers-reduced-motion:reduce) { .unified-select-trigger svg { transition:none; } }
+
+/* 复用页面原有布局尺寸；菜单的颜色和交互由公共组件统一。 */
+.filter-group > .unified-select { width:100%; flex:1; min-width:0; }
+.filter-group .unified-select-trigger { min-height:40px; font-size:14px; }
+.filter-options > .unified-select { flex:1; min-width:140px; }
+.filter-options .unified-select-trigger { min-height:44px; font-size:14px; }
+.filter-search > .unified-select { width:100%; }
+.filter-search .unified-select-trigger { min-height:34px; font-size:13px; padding:7px 10px; }
+.section-actions > .unified-select { min-width:130px; }
+.form-group > .unified-select, .report-form .unified-select { display:block; width:100%; }
+.form-group .unified-select-trigger, .report-form .unified-select-trigger { min-height:42px; font-size:14px; padding:10px 12px; }
+@media(max-width:600px) {
+    .filter-options > .unified-select { min-width:0; flex:1 1 calc(50% - 8px); }
+    .filter-options .unified-select-trigger, .filter-group .unified-select-trigger { font-size:13px; min-height:38px; }
+}

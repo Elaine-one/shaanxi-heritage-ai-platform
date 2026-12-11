@@ -273,27 +273,6 @@ html { scrollbar-gutter: stable; }
 .no-data { color: #918575; font-size: 13px; line-height: 1.7; }
 .pagination-info:empty { display: none; }
 
-/* 主页通知采用轻提示，错误仍保留清楚的语义颜色。 */
-.forum-page #notification-container { top: 16px; right: 16px; left: auto; gap: 8px; width: min(340px, calc(100vw - 32px)); }
-.forum-page #notification-container .notification {
-    min-width: 0;
-    max-width: none;
-    width: 100%;
-    padding: 12px 14px;
-    background: #fffdfa;
-    border: 1px solid #e5ddcf;
-    border-radius: 8px;
-    box-shadow: 0 4px 16px rgb(48 35 19 / 12%);
-    animation: forum-notice-in .16s ease-out;
-}
-.forum-page .notification .notification-text { color: #514739; font-size: 14px; font-weight: 400; }
-.forum-page .notification .notification-close { color: #9b8a75; }
-.forum-page .notification.success .notification-icon { color: #427356; background: #eaf3ec; }
-.forum-page .notification.error .notification-icon { color: #b34434; background: #faeae4; }
-.forum-page .notification.warning .notification-icon { color: #a07832; background: #f8efd9; }
-.forum-page .notification.info .notification-icon { color: #617484; background: #edf1f4; }
-@keyframes forum-notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
-
 /* 编辑弹窗只在论坛主页使用此套轻量外观。 */
 .forum-page .post-editor-overlay { background: rgb(34 28 21 / 40%); }
 .forum-page .post-editor-container { width: min(760px, calc(100% - 32px)); max-height: 90dvh; border-radius: 12px; box-shadow: 0 16px 56px rgb(30 23 16 / 22%); }

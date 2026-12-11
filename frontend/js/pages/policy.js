@@ -15,7 +15,7 @@ class PolicyPage {
         this.currentFilters = {
             search: '',
             policy_type: '',
-            issuing_authority: '',
+            authority: '',
             tag: '',
             ordering: '-publish_date'
         };
@@ -81,7 +81,7 @@ class PolicyPage {
         });
         
         document.getElementById('authorityFilter').addEventListener('change', (e) => {
-            this.currentFilters.issuing_authority = e.target.value;
+            this.currentFilters.authority = e.target.value;
             this.resetAndLoad();
         });
         

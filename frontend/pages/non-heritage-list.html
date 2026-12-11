@@ -27,6 +27,8 @@
     <script src="../js/lib/LunarSolarConverter.js" defer></script>
     <!-- 日期时间工具模块 -->
     <script src="../js/utils/date-utils.js" defer></script>
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
+    <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
 </head>
 <body>
     <header>
@@ -84,7 +86,7 @@
         <div class="filter-section">
             <div class="filter-group">
                 <label for="level-filter">级别筛选：</label>
-                <select id="level-filter">
+                <select data-unified-select id="level-filter">
                     <option value="全部">全部</option>
                     <option value="国家级">国家级</option>
                     <option value="省级">省级</option>
@@ -95,7 +97,7 @@
             
             <div class="filter-group">
                 <label for="category-filter">类别筛选：</label>
-                <select id="category-filter">
+                <select data-unified-select id="category-filter">
                     <option value="全部">全部</option>
                     <option value="传统戏剧">传统戏剧</option>
                     <option value="传统音乐">传统音乐</option>
@@ -110,7 +112,7 @@
             
             <div class="filter-group">
                 <label for="region-filter">地区筛选：</label>
-                <select id="region-filter">
+                <select data-unified-select id="region-filter">
                     <option value="全部">全部</option>
                     <option value="西安市">西安市</option>
                     <option value="咸阳市">咸阳市</option>

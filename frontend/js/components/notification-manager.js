@@ -7,7 +7,7 @@ const NotificationManager = {
     notifications: [],
     notificationCounter: 0,
     maxNotifications: 5,
-    defaultDuration: 5000,
+    defaultDuration: 3200,
     
     /**
      * 生成唯一的通知ID
@@ -54,16 +54,14 @@ const NotificationManager = {
         if (onClick) {
             notification.classList.add('clickable');
         }
-        notification.style.cssText = `
-            position: relative;
-            overflow: hidden;
-        `;
+        notification.setAttribute('role', type === 'error' ? 'alert' : 'status');
+        notification.setAttribute('aria-atomic', 'true');
         
         const typeConfig = {
-            success: { icon: '✓', color: '#4CAF50', bgColor: '#4CAF50' },
-            error: { icon: '✕', color: '#F44336', bgColor: '#F44336' },
-            warning: { icon: '⚠', color: '#FF9800', bgColor: '#FF9800' },
-            info: { icon: 'ℹ', color: '#2196F3', bgColor: '#2196F3' }
+            success: { icon: '✓' },
+            error: { icon: '✕' },
+            warning: { icon: '⚠' },
+            info: { icon: 'ℹ' }
         };
         
         const config = typeConfig[type] || typeConfig.info;
@@ -83,6 +81,8 @@ const NotificationManager = {
         if (showClose) {
             const closeBtn = document.createElement('button');
             closeBtn.className = 'notification-close';
+            closeBtn.type = 'button';
+            closeBtn.setAttribute('aria-label', '关闭提示');
             closeBtn.innerHTML = '&times;';
             closeBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -132,16 +132,8 @@ const NotificationManager = {
         // 添加进度条
         if (duration > 0) {
             const progressBar = document.createElement('div');
-            progressBar.style.cssText = `
-                position: absolute;
-                bottom: 0;
-                left: 0;
-                height: 3px;
-                background: rgba(255, 255, 255, 0.7);
-                width: 100%;
-                transform-origin: left;
-                animation: notification-progress ${duration}ms linear forwards;
-            `;
+            progressBar.className = 'notification-progress';
+            progressBar.style.animationDuration = `${duration}ms`;
             element.appendChild(progressBar);
         }
         
