@@ -13,6 +13,8 @@
  *    ② 强调闭合：闭合 ** 紧跟汉字/全角字符时 CommonMark 不成对（前置为
  *       全角标点，如 "**（1736—1795）**分化为"），改写为 <strong>——
  *       sanitizer 白名单放行 strong，观感与语法完全一致。
+ *    ③ 标题前缀重复："### ### 标题" 合并为一组标记，保留首个层级；
+ *       代码围栏（含波浪线、较长围栏及未闭合围栏）中的文字不改写。
  * 2. extractBlocks  受控块提取：围栏种类与解析/构建实现集中在下面的
  *    BLOCK_DEFINITIONS 注册表——新增一种块只加一个条目，正则、提取、
  *    构建三处自动跟随，不需要再改散落的 if 链。正文里留占位 div
@@ -30,8 +32,6 @@
 (function (global) {
     'use strict';
 
-    const FENCE_SPLIT = /(```[\s\S]*?```)/g;
-
     function closeFence(text) {
         const source = String(text ?? '');
         const fences = (source.match(/```/g) || []).length;
@@ -40,9 +40,27 @@
 
     // 对"围栏之外"的片段施加变换（围栏段原样保留——修复不得动代码）。
     function mapOutsideFences(text, fn) {
-        return String(text ?? '').split(FENCE_SPLIT).map(function (part) {
-            return part.startsWith('```') ? part : fn(part);
-        }).join('');
+        let output = '';
+        let outside = '';
+        let fence = '';
+        let fenceSize = 0;
+        // 保留原始换行；兼容波浪线、较长围栏与尚未闭合的流式代码块。
+        for (const line of String(text ?? '').split(/(?<=\n)/)) {
+            const hit = line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/);
+            if (fence) {
+                output += line;
+                if (hit && hit[1][0] === fence && hit[1].length >= fenceSize
+                    && !hit[2].trim()) fence = '';
+            } else if (hit && (hit[1][0] === '~' || !hit[2].includes('`'))) {
+                output += fn(outside) + line;
+                outside = '';
+                fence = hit[1][0];
+                fenceSize = hit[1].length;
+            } else {
+                outside += line;
+            }
+        }
+        return output + fn(outside);
     }
 
     // 强调闭合修复：CommonMark 规定闭合 ** 后只能跟空白/标点，紧跟汉字
@@ -79,7 +97,11 @@
         // 确认或点击的动作（如「生成 HTML 攻略」），一段最多一处。
         return mapOutsideFences(text, function (part) {
             const withBreaks = part.replace(/([。！？；：])(#{1,6} )/g, '$1\n\n$2');
-            return repairLooseBold(withBreaks)
+            // 模型可能重复输出 ATX 前缀（"### ### 标题"）。只合并行首
+            // 完整的标记组，保留第一个标题层级；代码与转义标记原样保留。
+            const headings = withBreaks.replace(
+                /^( {0,3}#{1,6})[\t ]+(?:#{1,6}[\t ]+)+(?=\S)/gm, '$1 ');
+            return repairLooseBold(headings)
                 .replace(/==([^=\n]{1,60})==/g, '<mark class="hl">$1</mark>');
         });
     }

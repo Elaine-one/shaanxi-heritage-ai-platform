@@ -3,12 +3,43 @@
  * 运行：node --test frontend/tests/unit/assistant-markdown.test.cjs
  * 覆盖：中文 markdown 修复（标题粘连 / 强调闭合 / 围栏保护）、受控块
  * 提取（三类合法解析 / 解析失败回落 / 非受控围栏不受影响）、围栏悬置闭合。
- * paint（marked + sanitizer + DOM 集成）由浏览器渲染页目验，不在本文件。
+ * paint（marked + sanitizer + DOM 集成）由工作台隔离浏览器用例验证。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const pipeline = require('../../lib/assistant-markdown.js');
+const marked = require('../../lib/vendor/marked.min.js');
+
+test('repair：重复标题前缀按第一个层级渲染，不外露井号', () => {
+    for (let level = 1; level <= 6; level += 1) {
+        const prefix = '#'.repeat(level);
+        const source = `${prefix} ### ## 历史渊源\r\n\r\n正文。`;
+        const html = marked.parse(pipeline.repair(source));
+        assert.match(html, new RegExp(`<h${level}>历史渊源</h${level}>`));
+        assert.ok(!html.includes('#'));
+        assert.match(html, /<p>正文。<\/p>/);
+    }
+    assert.equal(pipeline.repair('### 一、历史渊源'), '### 一、历史渊源');
+});
+
+test('repair：标题修复不改写代码、转义与正文中的井号', () => {
+    for (const source of [
+        '```markdown\n### ### 示例\n```',
+        '~~~markdown\n### ### 示例\n~~~',
+        '````markdown\n```\n### ### 示例\n```\n````',
+        '```markdown\n### ### 尚未闭合',
+        '~~~markdown\n### ### 尚未闭合',
+        '    ### ### 缩进代码',
+        '`### ### 行内代码`',
+        '\\### ### 转义标记',
+        '普通正文中的 ### ### 字符',
+        '### ###tag',
+        '####### ### 非标题',
+    ]) assert.equal(pipeline.repair(source), source);
+    const mixed = '~~~md\n### ### 示例\n~~~\n\n### ### 正文标题';
+    assert.equal(pipeline.repair(mixed), '~~~md\n### ### 示例\n~~~\n\n### 正文标题');
+});
 
 test('repair：标题粘连在句末标点后时前插空行', () => {
     const fixed = pipeline.repair('我先核对资料。知识图谱超时了，我重试一次。## 陕西皮影戏：历史与艺术特色');

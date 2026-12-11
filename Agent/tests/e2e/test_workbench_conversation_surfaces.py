@@ -216,6 +216,33 @@ def test_tool_progress_reuses_the_same_status_line_without_layout_drift(workbenc
     api.expect(hint).to_have_text("正在整理回复…")
 
 
+def test_markdown_headings_render_during_stream_and_history_reload(workbench, tmp_path):
+    page, state, api = workbench
+    state["run"] = {"run_id": RUN, "run_kind": "conversation", "status": "running"}
+    page.goto(f"{ORIGIN}/pages/agent-workbench.html?thread={THREAD}")
+    page.wait_for_function("testStreams.length === 1")
+    chunks = ["## 非遗知识介绍\n\n### ### ", "历史渊源\n\n1. **文献记载**：资料说明。\n\n",
+              "### ### 艺术特色\n\n- 雕刻与表演\n\n~~~markdown\n### ### 代码示例\n~~~"]
+    for chunk in chunks:
+        page.evaluate("text => testStreams[0].emit('content_delta', {text})", chunk)
+    content = page.locator("#streaming-message .streaming-text")
+    api.expect(content.locator("h3")).to_have_text(["历史渊源", "艺术特色"])
+    api.expect(content.locator("ol li strong")).to_have_text("文献记载")
+    api.expect(content.locator("pre code")).to_have_text("### ### 代码示例\n")
+    answer = "".join(chunks)
+    state["messages"] = [{"message_id": "markdown-answer", "thread_id": THREAD, "sequence": 1,
+        "role": "assistant", "content": answer, "created_at": "2026-12-05T12:00:00+08:00", "run_id": RUN,
+        "provenance": {"kind": "visible_output", "output_end": len(answer), "run_status": "completed"}}]
+    state["run"] = None
+    page.evaluate("testStreams[0].emit('done', {})")
+    content = page.locator("#transcript .message-content")
+    api.expect(content.locator("h3")).to_have_text(["历史渊源", "艺术特色"])
+    page.reload()
+    api.expect(content.locator("h3")).to_have_text(["历史渊源", "艺术特色"])
+    api.expect(content.locator("pre code")).to_have_text("### ### 代码示例\n")
+    page.screenshot(path=tmp_path / "markdown-headings-restored.png")
+
+
 def test_process_is_live_expandable_then_collapsed_after_answer_and_reload(workbench, tmp_path):
     page, state, api = workbench
     state["run"] = {"run_id": RUN, "run_kind": "conversation", "status": "running"}
