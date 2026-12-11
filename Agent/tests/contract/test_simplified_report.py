@@ -863,3 +863,23 @@ def test_public_operation_projects_style():
         "updated_at": "now", "goal": {"style": "travel-magazine"},
     }
     assert public_operation(record)["style"] == "travel-magazine"
+
+
+@pytest.mark.parametrize("style", ["professional", "magazine"])
+def test_public_practical_facts_and_source_notes_survive_parsing_and_rendering(style):
+    from Agent.orchestration.magazine_report import render_magazine_report_html
+    text = ("## 总览\n行程概述\n### 第 1 天\n参观与体验\n"
+            "## 实用信息\n场馆通常周二至周日开放，预约通过官方页面办理。\n\n"
+            "> 来源：[场馆接待公告](https://example.org/official)；查询：2026-12-05；临时闭馆以公告为准。\n"
+            "## 出发前确认\n需电话确认家庭作坊是否接待散客。")
+    sections = parse_commentary(text, required_days=1)
+    assert "通常周二" in sections.practical
+    assert "通常周二" not in sections.uncertain
+    assert "是否接待散客" in sections.uncertain
+    renderer = render_professional_report_html if style == "professional" else render_magazine_report_html
+    html = renderer(build_report_days(_payload(), _records()), sections,
+                    title="非遗体验", meta="", assessment="partial")
+    assert 'class="practical-evidence"' in html
+    assert "场馆通常周二至周日开放" in html
+    assert 'href="https://example.org/official"' in html
+    assert '<blockquote>' in html and 'font-size:12px' in html

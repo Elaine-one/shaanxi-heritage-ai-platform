@@ -20,7 +20,18 @@ class PublicPageFetcher:
                 async with self._client_factory(timeout=_TIMEOUT, follow_redirects=False, trust_env=False) as client:
                     host, current = _validate_public_https_url(current)
                     addresses = await _assert_public_resolution(host)
-                    response = await _get_limited(client, current, connect_ip=addresses[0])
+                    # 公共站点常有多条 CDN 地址；一条连接失败不代表整站不可读。
+                    # 最多尝试两条已校验的地址，不重试 4xx，不绕过 HTTPS/公网边界。
+                    for index, address in enumerate(addresses[:2]):
+                        try:
+                            response = await _get_limited(client, current, connect_ip=address)
+                        except httpx.TransportError:
+                            if index + 1 < min(2, len(addresses)):
+                                continue
+                            raise
+                        if response.status_code >= 500 and index + 1 < min(2, len(addresses)):
+                            continue
+                        break
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
                         if not location or redirect == _MAX_REDIRECTS:

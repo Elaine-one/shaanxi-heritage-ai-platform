@@ -1590,10 +1590,10 @@ def test_workbench_waiting_during_loss_restores_original_interaction(e2e_env):
             and s["executionState"] == "waiting_for_user"
             and s["sendMode"] == "send" and s["activeRunId"],
             "断流后必须按服务端挂起状态恢复原交互；自由文本等待的发送键是"
-            "「发送」（停止入口在交互卡的「结束这次对话」），并保留原 Run")
+            "「发送」（停止入口在交互卡的「停止本次处理」），并保留原 Run")
         assert page.locator(".agent-question-cancel",
-                            has_text="结束这次对话").count() == 1, (
-            "挂起恢复后交互卡必须保留「结束这次对话」停止入口")
+                            has_text="停止本次处理").count() == 1, (
+            "挂起恢复后交互卡必须保留「停止本次处理」入口")
         page.fill("#message-input", "回答前先留一句草稿")
         start = len(api_calls)
         page.locator(".agent-question-option").nth(0).click()

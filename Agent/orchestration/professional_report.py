@@ -242,6 +242,8 @@ def _handbook_day_html(day: dict, sections: ReportSections) -> str:
 def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
     lodging_html = _public_markdown(sections.lodging)
     return (
+        ('<div class="practical-evidence"><h3>实用信息与查证</h3>'
+         + _public_markdown(sections.practical) + '</div>' if sections.practical else '') +
         '<div class="practical-grid">'
         '<div class="practical-block"><h3>怎么走</h3>'
         f'<p>{_route_summary(facts)}</p>'
@@ -299,13 +301,13 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
             f'<li><a href="#{key}"><span>{index:02d}</span>{label}</a></li>'
             for index, (key, label) in enumerate((
                 ("overview", "行程概览"), ("itinerary", "逐日行程"),
-                ("practical", "交通与住宿"), ("budget", "预算"),
+                ("practical", "实用信息"), ("budget", "预算"),
                 ("prepare", "行前准备")), 1)),
         "{{rail_foot}}": esc("当前行程 · 阅读版"),
         "{{mobile_nav}}": "".join(
             f'<li><a href="#{key}">{label}</a></li>'
             for key, label in (("overview", "概览"), ("itinerary", "逐日行程"),
-                               ("practical", "交通与住宿"), ("budget", "预算"),
+                               ("practical", "实用信息"), ("budget", "预算"),
                                ("prepare", "行前准备"))),
         "{{overview}}": _public_markdown(sections.overview),
         "{{route_line}}": _route_line_html(days),

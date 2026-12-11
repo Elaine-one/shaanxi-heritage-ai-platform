@@ -125,6 +125,30 @@ def test_request_headers_do_not_claim_brotli():
     assert "br" not in encoding, f"不得申领 brotli：{encoding!r}"
 
 
+@pytest.mark.parametrize("first", ["connect_error", 503, 403])
+def test_fetch_has_bounded_public_address_failover_without_bypassing_denials(monkeypatch, first):
+    async def addresses(_host):
+        return ("93.184.216.34", "93.184.216.35", "93.184.216.36")
+    monkeypatch.setattr(page_transport, "_assert_public_resolution", addresses)
+    seen = []
+    def handler(request):
+        seen.append(request.url.host)
+        assert request.headers["host"] == "example.org"
+        if len(seen) == 1:
+            if first == "connect_error":
+                raise httpx.ConnectError("unreachable", request=request)
+            return httpx.Response(first, text="unavailable")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="<main>公开接待规则</main>")
+    tools = web.build_web_research_tools(client_factory=_client_factory(handler))
+    if first == 403:
+        with pytest.raises(web.WebResearchError):
+            asyncio.run(tools.fetch("https://example.org/rules"))
+        assert len(seen) == 1
+    else:
+        assert asyncio.run(tools.fetch("https://example.org/rules"))["text"] == "公开接待规则"
+        assert seen == ["93.184.216.34", "93.184.216.35"]
+
+
 def test_request_headers_carry_a_user_agent_and_language():
     from Agent.tools.web_research_tools import _REQUEST_HEADERS
     assert _REQUEST_HEADERS.get("User-Agent")

@@ -129,6 +129,8 @@ def _route_rows_html(days: list[dict]) -> str:
 def _practical_html(days: list[dict], facts, sections) -> str:
     route_map = _route_map_svg(days)
     return (
+        ('<div class="practical-evidence"><h3>实用信息与查证</h3>'
+         + _public_markdown(sections.practical) + '</div>' if sections.practical else '') +
         '<div class="service-grid">'
         '<div class="service-card">'
         '<h3>怎么走</h3>'

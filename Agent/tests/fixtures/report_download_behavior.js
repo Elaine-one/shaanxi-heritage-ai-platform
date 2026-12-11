@@ -29,9 +29,12 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {
   window, document, Uint32Array, Array, AbortController, Blob,
   URL: { createObjectURL(blob) { created = blob; return 'blob:test'; }, revokeObjectURL() {} },
   async fetch(url, options) {
-    calls++; assert.equal(url, '/api/v1/artifacts/test/content');
+    calls++; assert.equal(url, '/api/v1/artifacts/test/content?download=1');
     assert.equal(options.credentials, 'include');
-    return { ok: responseOk, headers: { get() { return 'text/html; charset=utf-8'; } }, text: async () => body };
+    return { ok: responseOk, headers: { get(name) {
+      return name === 'Content-Type' ? 'text/html; charset=utf-8'
+        : "attachment; filename*=UTF-8''2026-12-05_12-00-00_topic.html";
+    } }, text: async () => body };
   }
 });
 async function run() {
@@ -47,7 +50,7 @@ async function run() {
   button.click(); assert.equal(calls, 1);
   await pending;
   assert.equal(await created.text(), body);
-  assert.equal(document.body.children[0].download, 'test_title.html');
+  assert.equal(document.body.children[0].download, '2026-12-05_12-00-00_topic.html');
   assert.match(status.textContent, /已触发/);
   responseOk = false; await button.click(); assert.match(status.textContent, /下载未完成/);
   responseOk = true; body = ''; await button.click(); assert.match(status.textContent, /下载未完成/);
