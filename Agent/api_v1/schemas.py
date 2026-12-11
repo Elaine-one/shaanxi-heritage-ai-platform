@@ -167,10 +167,8 @@ class RunCreateRequest(BaseModel):
 
     user_input: str = Field(min_length=1)
     report_action: ReportActionRequest | None = None
-    #: 显式"继续未完成规划"声明（真机 2026-11-07）：历史终态（预算收尾/
-    #: provider 失败）不能代表本轮用户意图；只有前端在未完成规划现场提供
-    #: 的显式继续动作才置 True。自由文本"继续"不置位——没有结构化信号时
-    #: 不推断意图。
+    #: 显式继续规划的界面动作。自由文本保留原样，由 Harness 结合当前请求和
+    #: 最近一轮的未完成规划结果判定是否接续。
     planning_continue: bool = False
 
 

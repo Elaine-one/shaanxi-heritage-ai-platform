@@ -553,6 +553,31 @@ class TestResumeAnswerSinkWiring:
             assert r.status_code == 200
         assert observed == [RunStatus.WAITING_FOR_USER]
 
+    def test_invalid_single_choice_does_not_write_or_consume_question(self):
+        writes = []
+
+        async def sink(harness, run_id, answer, actor):
+            writes.append(answer)
+
+        with TestClient(_build_app(self._InteractionThenDoneModel(), interaction_answer_sink=sink)) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            run_id, interaction_id = self._suspend(c, headers)
+            response = c.post(f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                              json={"answer": "西安市、宝鸡市"}, headers=headers)
+            assert response.status_code == 422
+            assert response.json()["details"]["reason"] == "single_answer_multiple_options"
+            assert writes == []
+            snapshot = c.get(f"/api/v1/runs/{run_id}", headers=headers).json()
+            assert snapshot["status"] == "waiting_for_user"
+            response = c.post(f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                              json={"answer": "西安市"}, headers=headers)
+            assert response.status_code == 200
+            assert writes == ["西安市"]
+            repeated = c.post(f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                              json={"answer": "宝鸡市"}, headers=headers)
+            assert repeated.status_code in (404, 409)
+            assert writes == ["西安市"]
+
     def test_resume_unaffected_when_sink_absent(self):
         """未装配处理器（未启用规划能力的 app）时端点行为不变。"""
         with TestClient(_build_app(self._InteractionThenDoneModel())) as c:
@@ -1142,6 +1167,53 @@ class TestTranscriptEndpoint:
         r = client.get(f"/api/v1/threads/{tid}/transcript",
                        headers=SessionIdentityProviderStub.headers("u1"))
         assert r.json()["messages"][0]["provenance"] == {"source": "test"}
+
+    @pytest.mark.parametrize('show', [True, False])
+    def test_historical_thinking_follows_display_switch_without_mutating_storage(self, client, show):
+        from dataclasses import replace
+        tid = _create_thread(client)
+        deps = client.app.state.deps
+        client.app.state.deps = replace(deps, show_thinking=show)
+        _append_message(deps, tid, 1, role='assistant', content='最终答案',
+            provenance={'presentation': {'version': 1, 'commentary': [],
+                'tools': [], 'thinking': '合成公开思考'}})
+        response = client.get(f'/api/v1/threads/{tid}/transcript',
+            headers=SessionIdentityProviderStub.headers('u1'))
+        assert response.status_code == 200
+        view = response.json()['messages'][0]
+        assert ('thinking' in view['provenance']['presentation']) is show
+        assert view['content'] == '最终答案'
+        assert deps.transcript_repo.list_messages(tid)[0].provenance['presentation']['thinking'] == '合成公开思考'
+
+    @pytest.mark.parametrize('same_thread', [True, False])
+    def test_old_public_process_is_projected_only_from_its_own_run(self, client, same_thread):
+        from types import SimpleNamespace
+        from Agent.core.contracts import RuntimeEvent
+        from Agent.threads import TranscriptMessage
+        tid = _create_thread(client)
+        deps = client.app.state.deps
+        rid = new_run_id()
+        original = '查证说明。最终答案。'
+        deps.transcript_repo.append(TranscriptMessage(message_id='legacy', thread_id=tid,
+            sequence=1, role='assistant', content=original, run_id=rid,
+            provenance={'kind': 'visible_output', 'output_end': len(original), 'run_status': 'completed'}))
+        async def snapshot(_):
+            return SimpleNamespace(thread_id=tid if same_thread else 'another-thread')
+        async def public_events(_):
+            return [RuntimeEvent(run_id=rid, thread_id=tid, type=kind, event_id=index+1,
+                payload=payload) for index, (kind, payload) in enumerate([
+                ('content_delta', {'text': '查证说明。'}),
+                ('tool_call', {'name': 'query_heritage', 'tool_call_id': 'lookup'}),
+                ('content_delta', {'text': '最终答案。'})])]
+        deps.harness.get_run = snapshot
+        deps.harness.stream_run = public_events
+        response = client.get(f'/api/v1/threads/{tid}/transcript',
+            headers=SessionIdentityProviderStub.headers('u1'))
+        assert response.status_code == 200
+        view = response.json()['messages'][0]
+        assert view['content'] == original
+        assert ('presentation' in view['provenance']) is same_thread
+        assert 'presentation' not in deps.transcript_repo.list_messages(tid)[0].provenance
 
 
 class TestRevisionDetail:

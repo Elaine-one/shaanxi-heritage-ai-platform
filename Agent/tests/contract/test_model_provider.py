@@ -1784,6 +1784,22 @@ class TestProviderRuntimeModelAdapter:
 
 
 class TestLifecycle:
+    async def test_stream_requests_usage_tail_without_mutating_the_call_payload(self):
+        seen = []
+        def handler(request):
+            body = json.loads(request.content)
+            seen.append(body)
+            assert body['stream_options']['include_usage'] is True
+            return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                                  text='data: [DONE]\n\n')
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            transport = OpenAICompatibleTransport(base_url='https://example.org/v1',
+                api_key='test-only', timeout_seconds=5, client=client)
+            payload = {'model': 'example', 'messages': []}
+            assert [frame async for frame in transport.stream(payload)] == []
+            assert 'stream_options' not in payload
+            assert len(seen) == 1
+
     async def test_owned_client_closed_idempotently(self):
         transport = OpenAICompatibleTransport(
             base_url="https://llm.example.internal/v1",

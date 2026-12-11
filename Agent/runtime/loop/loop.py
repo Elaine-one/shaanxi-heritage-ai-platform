@@ -126,6 +126,7 @@ class ControlledLoop:
         spill_store=None,
         tool_catalog=None,
         research_digest_provider=None,
+        planning_gap: Callable[[], str | None] | None = None,
     ) -> None:
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
         self._expose_thinking = expose_thinking
@@ -136,6 +137,7 @@ class ControlledLoop:
         # C-a：本会话已查资料摘要的提供者 (thread_id, actor) -> str | None；
         # 运行期在前 3 个模型步注入请求级注记，消除跨 Run 重查。
         self._research_digest_provider = research_digest_provider
+        self._planning_gap = planning_gap
         if execution_archive is not None and getattr(tool_journal, "stage_receipts", None) is None:
             raise ValueError("An execution archive requires explicit stage receipts")
         self._execution_archive = execution_archive
@@ -191,6 +193,7 @@ class ControlledLoop:
             execution_attempt=uuid4().hex,
             spill_store=self._spill_store,
             tool_catalog=self._tool_catalog,
+            planning_gap=self._planning_gap,
         )
 
     def _kernel_context(
@@ -233,6 +236,7 @@ class ControlledLoop:
             InteractionAnswersInvalid,
             answers_from_payload,
             format_answers_for_model,
+            question_specs,
         )
 
         payload = state.get("interaction")
@@ -252,7 +256,9 @@ class ControlledLoop:
                 run_id=run_id,
                 details={"reason": error.reason},
             ) from None
-        return format_answers_for_model(pairs)
+        return format_answers_for_model(pairs, questions=question_specs(
+            interaction_from_value(payload),
+            max_questions=self._limits.interaction_max_questions_per_batch))
 
     def _snapshot_interrupted(self, snapshot) -> bool:
         tasks = getattr(snapshot, "tasks", None) or ()

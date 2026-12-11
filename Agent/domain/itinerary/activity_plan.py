@@ -216,9 +216,13 @@ def analyze_position_chain(days, departure):
     payload（schema_version 冻结、旧代码回滚读不了新键）。
     """
     current = departure
+    prior_day = 0
     conflicts, conflict_count = [], 0
     implicit_moves, implicit_count = [], 0
     for day in days:
+        if day.day_index != prior_day + 1 or not day.items:
+            current = None
+        prior_day = day.day_index
         for position, item in enumerate(day.items, start=1):
             if item.kind == "transport":
                 origin = item.origin
@@ -307,8 +311,7 @@ class ActivityPlan(Value):
             for day in self.days:
                 if day.plan_date and day.plan_date != (first_date + timedelta(days=day.day_index - 1)).isoformat():
                     raise ValueError("日期与出发日、日序冲突")
-        # Known positions are continuous even across empty/rest days. Unknown
-        # activity positions invalidate certainty until an explicit arrival.
+        # 已登记的休息可承接前一落点；尚未安排的日期不推定其落点。
         # 硬冲突只校验**已声明的交通起点**；非交通地点变化按隐式移动推进
         # （见 analyze_position_chain 的说明）。
         conflicts, conflict_count, _implicit, _omitted = analyze_position_chain(
@@ -360,8 +363,12 @@ class ActivityPlan(Value):
 
     def position_chain(self) -> tuple[dict, ...]:
         current = self.departure
+        prior_day = 0
         rows = []
         for day in self.days:
+            if day.day_index != prior_day + 1 or not day.items:
+                current = None
+            prior_day = day.day_index
             start = current
             for item in day.items:
                 if item.kind == "transport":

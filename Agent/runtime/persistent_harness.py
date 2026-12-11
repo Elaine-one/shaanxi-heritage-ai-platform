@@ -117,6 +117,7 @@ from Agent.threads import (
 )
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
+from Agent.runtime.planning_intent import itinerary_request
 from Agent.runtime.research_digest import build_research_digest
 from Agent.runtime.report_intent import REPORT_TOOL_NAMES, report_intent_allowed
 
@@ -196,6 +197,7 @@ class PersistentHeritageHarness:
         report_open_lookup=None,
         summary_store=None,
         planning_store=None,
+        planning_gap_provider=None,
         research_store=None,
         thread_deletion_store=None,
         report_store=None,
@@ -228,6 +230,7 @@ class PersistentHeritageHarness:
         self._report_open_lookup = report_open_lookup
         self._summary_store = summary_store
         self._planning_store = planning_store
+        self._planning_gap_provider = planning_gap_provider
         self._research_store = research_store
         self._thread_deletion_store = thread_deletion_store
         self._report_store = report_store
@@ -626,8 +629,11 @@ class PersistentHeritageHarness:
             return  # pending interaction 继续占用线程
 
         # terminal：保存 Recovery State（仅 continuation 字段，不含完整 Transcript）。
-        # budget_exhausted 是恢复上下文信号：下一次「继续」Run 据此恢复规划段
-        # 预算（仓储状态无法区分"继续规划"与"转问知识"）。
+        # 普通对话预算耗尽不等于规划未完成；仅保存已经判定的规划交付结果。
+        completion = terminal_payload or {}
+        planning_incomplete = (status is RunStatus.COMPLETED
+                               and completion.get("business_outcome") == "incomplete"
+                               and not completion.get("operation_id"))
         recovery_state = RecoveryState(
             thread_id=run.thread_id,
             checkpoint_version=f"mysql-{run_id}",
@@ -637,7 +643,8 @@ class PersistentHeritageHarness:
             ][-8:],
             pending_interaction_id=None,
             run_coordination={"run_id": run_id, "status": status.value,
-                              "budget_exhausted": bool(budget_exhausted)},
+                              "budget_exhausted": bool(budget_exhausted),
+                              "planning_incomplete": planning_incomplete},
         )
         self._recovery_store.save(run.thread_id, recovery_state)
 
@@ -682,34 +689,48 @@ class PersistentHeritageHarness:
                     )
         return self._checkpointer
 
-    def _planning_in_progress(
-        self, thread_id: str, actor_user_id: str, execution_context=None
-    ) -> bool:
-        """未完成规划且本轮显式声明继续：本 Run 以规划段预算启动（真机 2026-11-07）。
-
-        「存在未完成规划」（需求草稿在、工作稿 revision 未落）只是**历史
-        事实**，不能代表本轮用户意图——上轮预算收尾后用户可能转问知识，
-        上轮 provider 失败后用户也可能明确继续。本判定要求两个条件同时
-        成立：
-        - 仓储状态：规划对话的未完成中间态；
-        - 本轮请求：``execution_context["planning_continue"]`` 显式声明
-          （由 Run 创建入口携带，前端在未完成规划现场的显式继续动作）。
-        自由文本"继续"不置位——没有结构化信号时不推断意图，普通问答走
-        普通对话段。
-        """
-        planning_store, plan_repo = self._planning_store, self._plan_repo
-        if planning_store is None or plan_repo is None:
+    def _planning_in_progress(self, run, user_input, execution_context, recovery, allowed_tools) -> bool:
+        """Use the current request and owner-scoped state to route the first model step."""
+        if self._planning_store is None or self._plan_repo is None:
             return False
-        if not (execution_context or {}).get("planning_continue"):
+        context = execution_context or {}
+        if report_intent_allowed({**context, "_user_input": user_input}):
+            return False
+        explicit = bool(context.get("planning_continue"))
+        intent = itinerary_request(user_input)
+        check_gap = self._planning_gap_provider
+        if not explicit and (not check_gap or not intent or "edit_working_draft" not in allowed_tools):
             return False
         try:
-            if planning_store.get_by_thread(thread_id, actor_user_id) is None:
+            draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
+            if draft is None:
+                return intent == "new_trip"
+            if check_gap is None:
+                return not any(plan.working_revision_id for plan in
+                               self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
+            if not check_gap(run.thread_id, run.user_id):
                 return False
-            return not any(
-                plan.working_revision_id
-                for plan in plan_repo.list_plans_by_thread(thread_id, actor_user_id))
-        except Exception:  # noqa: BLE001 — 状态探测失败按普通段执行，不阻断启动
+            if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:
+                return True
+            if recovery is None:
+                return False
+            previous = recovery.run_coordination or {}
+            if previous.get("planning_incomplete"):
+                return True
+            # Older runs have no planning outcome. Require an actual plan request
+            # from the immediately preceding run before using its budget signal.
+            if ((previous.get("budget_exhausted") or previous.get("status") == RunStatus.FAILED.value)
+                    and previous.get("run_id")):
+                messages = self._transcript_repo.get_messages_by_ids(
+                    run.thread_id, [f'msg-{previous["run_id"]}-u'])
+                return (len(messages) == 1 and messages[0].role is MessageRole.USER
+                        and messages[0].run_id == previous["run_id"]
+                        and itinerary_request(messages[0].content or "")
+                        in {"new_trip", "arrange_now", "continue_trip"})
+        except Exception as exc:
+            _LOG.warning("planning startup unavailable thread=%s type=%s", run.thread_id, type(exc).__name__)
             return False
+        return False
 
     def _narrow_tool_surface(self, allowed_tools, *, user_input, execution_context,
                              run_id, thread_id, actor_user_id):
@@ -772,6 +793,8 @@ class PersistentHeritageHarness:
             spill_store=self._spill_store,
             tool_catalog=self._deps.require("tool_catalog"),
             research_digest_provider=self._research_digest_provider,
+            planning_gap=(partial(self._planning_gap_provider, run.thread_id, run.user_id)
+                          if self._planning_gap_provider is not None else None),
             defer_terminal=True,
         )
 
@@ -895,8 +918,9 @@ class PersistentHeritageHarness:
                     allowed_tools, user_input=user_input,
                     execution_context=execution_context, run_id=run_id,
                     thread_id=run.thread_id, actor_user_id=run.user_id),
-                planning_active=self._planning_in_progress(
-                    run.thread_id, run.user_id, execution_context),
+                planning_active=(resume_answer is None and not (restore_tool_round or restore_execution)
+                                 and self._planning_in_progress(run, user_input, execution_context,
+                                                                recovery, allowed_tools)),
                 resume_answer=resume_answer, resume_answers=resume_answers,
                 restore_tool_round=restore_tool_round,
                 restore_execution=restore_execution,

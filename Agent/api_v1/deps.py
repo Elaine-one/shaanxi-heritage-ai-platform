@@ -92,3 +92,5 @@ class CanonicalDeps:
     # GET /threads/{id}/working-plan 退回结构性身份假设，return_day 会与
     # 报告 compose 用已核实城市算出的返程不一致。默认 None 仅保测试兼容。
     research_store: Any = None
+    # 与运行期同一个展示开关；关闭时历史投影也不返回思考文本。
+    show_thinking: bool = False

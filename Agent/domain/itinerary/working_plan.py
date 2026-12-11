@@ -36,21 +36,64 @@ def working_snapshot(planning_store, plan_store, thread_id, actor):
     return draft, plan, revision, itinerary
 
 
+def itinerary_coverage(draft, itinerary) -> tuple[list[int], list[int], list[int]]:
+    """Only saved arrangements count, including untimed rest and free time."""
+    count = draft.requirements.value_of("travel_days")
+    if type(count) is not int:
+        count = itinerary.requested_days if itinerary is not None else None
+    requested = list(range(1, count + 1)) if count is not None else []
+    planned = [day.day_index for day in itinerary.days if day.items] if itinerary else []
+    return requested, planned, sorted(set(requested) - set(planned))
+
+
+def itinerary_state(draft, itinerary) -> str:
+    """同一工作稿状态供完成核对、报告资格和界面投影消费。"""
+    if draft is None or itinerary is None:
+        return "empty"
+    requested, planned, missing = itinerary_coverage(draft, itinerary)
+    if not planned:
+        return "empty"
+    if itinerary.requirements_version is not None and itinerary.requirements_version != draft.version:
+        return "needs_review"
+    return "partial" if not requested or missing else "ready"
+
+
+def planning_completion_gap(draft, itinerary) -> str | None:
+    """Explain what is still outstanding for a request to arrange the trip."""
+    state = itinerary_state(draft, itinerary)
+    if state == "empty":
+        return "这次还没有保存行程安排。"
+    requested, planned, missing = itinerary_coverage(draft, itinerary)
+    if state == "needs_review":
+        return "之前的行程还在，按最新条件的调整还没有完成。"
+    if not requested:
+        return "已保存目前的安排，行程天数还没有确定。"
+    if missing:
+        groups = []
+        for day in missing:
+            if groups and day == groups[-1][-1] + 1:
+                groups[-1].append(day)
+            else:
+                groups.append([day])
+        days = "、".join(str(group[0]) if len(group) == 1 else
+                        f"{group[0]}–{group[-1]}" for group in groups)
+        return f"已保存目前的安排，第 {days} 天还没有排好。"
+    return None
+
+
 def delivery_status(draft, revision, itinerary) -> dict:
     """报告交付资格的**唯一**服务端判定。
 
-    硬门槛只有一条：存在非空的工作版本（至少一个行程日、一个活动）。
+    硬门槛：存在非空工作版本，且已按当前需求版本核对。
     需求字段缺失（预算、偏好等）是 advisory：允许生成，报告按 partial /
     needs_decision 如实标注。前端只显示本结果，不再各自判断。
     """
     readiness = compute_readiness(draft)
     missing = list(planning_missing_labels(readiness))
-    day_indices = []
-    item_count = 0
-    if itinerary is not None:
-        day_indices = [day.day_index for day in itinerary.days if day.items]
-        item_count = sum(len(day.items) for day in itinerary.days)
+    requested, day_indices, missing_days = itinerary_coverage(draft, itinerary)
+    item_count = sum(len(day.items) for day in itinerary.days) if itinerary else 0
     blockers = []
+    state = itinerary_state(draft, itinerary) if revision is not None else "empty"
     # 2026-11-08 阅读统一：blocker 文案写给游客——用"当前行程"而非内部
     # 对象名；诊断定位仍由 code 承担。
     if revision is None or itinerary is None:
@@ -65,8 +108,7 @@ def delivery_status(draft, revision, itinerary) -> dict:
             "message": "当前行程还没有任何活动，不能生成攻略。",
             "next_step": "先在对话中补充至少一天的安排，再生成攻略。",
         })
-    elif (itinerary.requirements_version is not None
-          and itinerary.requirements_version != draft.version):
+    elif state == "needs_review":
         # 需求更新后工作稿还没按最新条件重新提交：报告 owner 会拒绝
         # （PLANNING_DRAFT_CONFLICT）。前端必须据此隐藏生成入口，否则点了必失败。
         blockers.append({
@@ -93,21 +135,20 @@ def delivery_status(draft, revision, itinerary) -> dict:
         "label": label,
         "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
     } for label in missing]
-    requested_days = itinerary.requested_days if itinerary is not None else None
-    if requested_days is None and itinerary is not None:
-        value = draft.requirements.value_of("travel_days")
-        requested_days = value if isinstance(value, int) and not isinstance(value, bool) else None
-    if requested_days and set(range(1, requested_days + 1)) - set(day_indices):
+    if itinerary is not None and missing_days:
         planned = "、".join(str(index) for index in day_indices) or "无"
         advisories.append({
             "code": "requested_days_incomplete",
-            "message": f"用户要求 {requested_days} 天，当前有活动的日期为第 {planned} 天；"
+            "message": f"用户要求 {len(requested)} 天，当前有安排的日期为第 {planned} 天；"
                        "可以生成预览，但不能视为完整规划。",
             "next_step": "补齐缺失日期并重新提交工作稿后再生成最终攻略。",
         })
     if return_advisory is not None:
         advisories.append(return_advisory)
     return {
+        "itinerary_state": state,
+        "state_label": {"empty": "待形成行程", "needs_review": "行程待核对",
+                        "partial": "部分行程已保存", "ready": "行程已保存"}[state],
         "can_generate_report": not blockers,
         "phase": "candidate" if not blockers else "collecting",
         "revision_id": revision.revision_id if revision else None,
@@ -129,11 +170,7 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
     ``findings`` 使用与报告 compose 相同的返程事实；缺省仍按旧的结构性
     身份假设，并由 findings 显式标注未核实。
     """
-    count = draft.requirements.value_of("travel_days")
-    if (not isinstance(count, int) or isinstance(count, bool)) and itinerary is not None:
-        count = itinerary.requested_days
-    requested = list(range(1, count + 1)) if isinstance(count, int) and not isinstance(count, bool) else []
-    planned = [day.day_index for day in itinerary.days if day.items] if itinerary else []
+    requested, planned, missing = itinerary_coverage(draft, itinerary)
     departure_name = draft.requirements.value_of("departure_location")
     departure = itinerary.departure if itinerary else (
         Place(place_id=departure_name, name=departure_name) if departure_name else None)
@@ -162,7 +199,7 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
         "return_day": return_day,
         "latest_report_id": plan.latest_report_id if plan else None,
         "requested_days": requested, "planned_day_indices": planned,
-        "missing_day_indices": sorted(set(requested) - set(planned)),
+        "missing_day_indices": missing,
         "delivery": delivery_status(draft, revision, itinerary),
         "user_selected_heritage_ids": [p.heritage_id for p in draft.manual_preferences],
         "favorite_preferences": [{key: getattr(p, key) for key in (

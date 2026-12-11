@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from Agent.core.contracts import (
     ErrorCode,
     RevisionStatus,
+    RunStatus,
     ThreadStatus,
     new_plan_id,
     new_revision_id,
@@ -263,7 +264,7 @@ async def list_threads(
                 thread_id=m.thread_id, user_id=m.user_id,
                 status=m.status, created_at=m.created_at.isoformat(),
                 updated_at=m.updated_at.isoformat(),
-                title=_session_title(m.thread_id),
+                title=m.display_metadata.get("title") or _session_title(m.thread_id),
             )
             for m in metas
         ],
@@ -292,12 +293,52 @@ async def get_transcript(
     page = remaining[:limit]
     has_more = len(remaining) > limit
 
+    # 老消息不改写；在仍有公开事件可用时，按同一投影恢复过程展示。
+    from Agent.runtime.public_process import output_presentation
+    presentations = {}
+    run_events = {}
+    for message in page:
+        provenance = message.provenance or {}
+        if (not message.run_id or provenance.get("kind") != "visible_output"
+                or provenance.get("presentation")):
+            continue
+        run_id = message.run_id
+        if run_id not in run_events:
+            try:
+                snapshot = await deps.harness.get_run(run_id)
+                if snapshot.thread_id != thread_id:
+                    run_events[run_id] = []
+                    continue
+                run_events[run_id] = await deps.harness.stream_run(run_id)
+            except Exception:  # 展示投影失败不能阻断原始历史。
+                run_events[run_id] = []
+        if not run_events[run_id]:
+            continue
+        visible = [m for m in messages if m.run_id == run_id
+                   and (m.provenance or {}).get("kind") == "visible_output"]
+        complete = "".join(str(m.content or "") for m in visible)
+        try:
+            offset = max(0, int(provenance.get("output_end", len(complete))) - len(message.content or ""))
+        except (ValueError, TypeError):
+            continue
+        value = output_presentation(run_events[run_id], complete, offset=offset, length=len(message.content or ""),
+                                    status=provenance.get("run_status", "completed"))
+        if value:
+            presentations[message.message_id] = value
+
     def _visible(message):
         data = message.model_dump(mode="json")
         # 历史消息可能保存了旧版模型输出的内部词；读取边界统一脱敏，
         # 用户输入原文不动。
         if message.role.value in {"assistant", "system"} and data.get("content"):
             data["content"] = redact_visible_text(data["content"])
+        if message.message_id in presentations:
+            data["provenance"] = {**(data.get("provenance") or {}),
+                                  "presentation": presentations[message.message_id]}
+        presentation = (data.get("provenance") or {}).get("presentation")
+        if isinstance(presentation, dict) and not deps.show_thinking:
+            presentation.pop("thinking", None)
+            presentation.pop("thinking_truncated", None)
         return TranscriptMessageResponse(**data)
 
     return TranscriptResponse(
@@ -327,8 +368,7 @@ async def create_run(
     if body.report_action is not None:
         execution_context.update(_report_action_context(deps, thread_id, actor, body.report_action))
     if body.planning_continue:
-        # 显式继续声明：只有前端在未完成规划现场的动作才置位；自由文本
-        # "继续"不推断意图（真机 2026-11-07）。
+        # 结构化按钮动作；自然语言的接续由 Harness 结合仓储结果判定。
         execution_context["planning_continue"] = True
     handle = await deps.harness.start_run(StartRunCommand(
         thread_id=thread_id,
@@ -522,10 +562,26 @@ async def resume_interaction(
         tuple({"id": item.id, "answer": item.answer} for item in body.answers)
         if body.answers is not None else None
     )
+    # 拒绝过期卡片、错配/缺题和单选多值后才允许答案写入需求。
+    # Harness 仍负责原子恢复准入；此处只防非法请求先改变草稿。
+    from Agent.runtime.interaction_batch import answers_from_payload, InteractionAnswersInvalid
+    current_interaction = (snapshot.interaction is not None
+                           and snapshot.interaction.interaction_id == interaction_id
+                           and snapshot.status is RunStatus.WAITING_FOR_USER)
+    if current_interaction:
+        try:
+            answers_from_payload(snapshot.interaction, answer=body.answer, answers=answers_payload,
+                                 max_questions=max(4, len(snapshot.interaction.questions or ())))
+        except InteractionAnswersInvalid as error:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message=("这道题只能选择一项，请重新选择。" if error.reason == "single_answer_multiple_options"
+                         else "回答与当前问题不匹配，请检查后重试。"),
+                details={"reason": error.reason}) from None
     # 项目卡答案的语义校验（2026-11-08）：非法/互斥冲突必须在消费答案前
     # 拒绝（422，Run 保持挂起可重试）——不能静默当成功；校验器自身故障
     # 仍按降级契约不阻断 resume。
-    if deps.interaction_answer_validator is not None:
+    if current_interaction and deps.interaction_answer_validator is not None:
         try:
             await deps.interaction_answer_validator(
                 deps.harness, run_id, body.answer, actor,
@@ -538,7 +594,7 @@ async def resume_interaction(
                 "交互答案校验跳过（校验器故障，不阻断 resume）：run=%s err=%s",
                 run_id, type(exc).__name__,
             )
-    if deps.interaction_answer_sink is not None:
+    if current_interaction and deps.interaction_answer_sink is not None:
         try:
             # 单题形态保持三参旧契约（既有 sink 实现/替身不受影响）；
             # 批量形态才传 answers 关键字（组合根装配的 sink 支持）。
@@ -966,11 +1022,10 @@ async def get_artifact_content(
     if download:
         # C71 §6：?download=1 为下载。中文标题按 RFC 5987 编码，ASCII
         # 兜底文件名固定；标题中的控制字符/引号一律剔除（头注入防护）。
-        artifact = _artifact_svc(deps).get(artifact_id, actor)
-        title = str((artifact.metadata or {}).get("title") or "").replace('"', "").replace("\\", "")
-        title = "".join(char for char in title if char.isprintable())[:60] or "travel-report"
+        from .artifact_download import artifact_download_filename
+        filename = artifact_download_filename(artifact)
         disposition = (f"attachment; filename=\"travel-report.html\"; "
-                       f"filename*=UTF-8''{quote(title)}.html")
+                       f"filename*=UTF-8''{quote(filename, safe='')}")
     return Response(
         content=content,
         media_type=_artifact_media_type(content_format),

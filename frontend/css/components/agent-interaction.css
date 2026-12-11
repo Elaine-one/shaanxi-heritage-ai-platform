@@ -1,117 +1,41 @@
-.agent-question { padding: 12px 0; color: #34312e; font: inherit; }
-/* P4：提问卡与消息流同一头像语言（对齐 .message-avatar 的 30px 金圆）。 */
-.agent-question-row { display: flex; gap: 10px; align-items: flex-start; }
-.agent-question-avatar {
-    display: inline-flex;
-    width: 30px;
-    height: 30px;
-    flex: 0 0 30px;
-    align-items: center;
-    justify-content: center;
-    margin-top: 10px;
-    border-radius: 50%;
-    color: #fff;
-    background-color: #a88647;
-    font-size: 13px;
-}
-.agent-question-prompt { margin: 0 0 12px; font-size: 15px; font-weight: 500; line-height: 1.65; }
-.agent-question-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-.agent-question button { font: inherit; font-size: 13px; cursor: pointer; }
-.agent-question-option { padding: 8px 14px; border: 1px solid #e6ded5; border-radius: 9px; background: #fff; color: #544b3c; }
-.agent-question-option:hover, .agent-question-option[aria-pressed="true"], .agent-question-option[aria-checked="true"] { border-color: #bc2e2e; background: #fff5f2; color: #a62727; }
-.agent-question button:focus-visible { outline: 2px solid #c9a75c; outline-offset: 2px; }
-.agent-question button:disabled { opacity: .5; cursor: wait; }
-.agent-question-confirm { margin-top: 10px; padding: 7px 12px; border: 0; border-radius: 8px; background: #bc2e2e; color: #fff; }
-.agent-question-confirm[hidden] { display: none; }
-.agent-question-hint { margin: 10px 0 0; color: #93877a; font-size: 12px; }
-.agent-question-error { margin: 8px 0 0; color: #b12525; font-size: 12px; }
-.agent-question-error:empty, .agent-question-choices:empty { display: none; }
-.agent-question-cancel { margin: 8px 0 0; padding: 0; border: 0; background: transparent; color: #93877a; }
-.is-project-selection .agent-question-option { min-width: 180px; max-width: 100%; text-align: left; padding: 12px 14px; }
-.is-project-selection .agent-question-option strong { display: block; font-size: 14px; margin-bottom: 5px; }
-.is-project-selection .agent-question-option span { display: block; color: #887a69; font-size: 12px; line-height: 1.5; }
-.is-project-selection .agent-question-option[aria-pressed="true"], .is-project-selection .agent-question-option[aria-checked="true"] { box-shadow: inset 3px 0 #bc2e2e; }
-.interaction-card-box:empty { display: none; }
-
-/* T3 多问题批量卡：N 题纵排、每题独立选项/自由输入、统一提交。 */
-.agent-question-batch { display: flex; flex-direction: column; gap: 14px; margin: 4px 0 12px; }
-.agent-batch-item { border: 1px solid #efe7dd; border-radius: 10px; padding: 10px 12px 12px; margin: 0; }
-.agent-batch-item legend { padding: 0 4px; font-size: 13px; font-weight: 500; color: #544b3c; }
-.agent-batch-item .agent-question-choices { margin-bottom: 8px; }
-
-/* ── 2026-11-08 统一交互规则（两页共用）──────────────────────────
-   单选不自动提交；多选标注"可多选"；自己填写是每题显式入口；
-   进度独立一行，主按钮"确认并继续"，必答未齐时禁用。
-   以下规则覆盖上面的旧样式（更晚出现、同特异性）。 */
-.agent-question { display: flex; flex-direction: column; gap: 10px; width: 100%; }
-.agent-question-prompt { margin: 0; font-size: 15px; font-weight: 700; color: #2b2620; }
-.agent-question-progress { margin: 0; font-size: 12px; color: #9a8d73; }
-.agent-question-hint { margin: 0; font-size: 12px; color: #9a8d73; }
-.agent-question-error { margin: 0; font-size: 12px; color: #a62d2d; }
-.agent-question-batch { display: flex; flex-direction: column; gap: 14px; }
-.agent-batch-item { margin: 0; padding: 0; border: 0; }
-.agent-batch-item > legend { padding: 0; font-size: 14px; font-weight: 700; color: #2b2620; }
-.agent-question-single-item { display: flex; flex-direction: column; gap: 8px; }
-.agent-question-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: flex-start; max-width: 100%; }
-.agent-question-multi-tag {
-    padding: 1px 6px; border-radius: 999px; font-size: 11px;
-    color: #8a6d2f; background: #f6efdd;
-}
-.agent-question-option {
-    padding: 5px 11px; border: 1px solid #e0d4ba; border-radius: 999px;
-    color: #4a4234; background: #fffdf7; font: inherit; font-size: 13px;
-    line-height: 1.6; cursor: pointer; text-align: left;
-}
-.is-project-selection .agent-question-option { border-radius: 9px; }
-.agent-question-option:hover { border-color: #c9a75c; }
-.agent-question-option[aria-pressed="true"], .agent-question-option[aria-checked="true"] {
-    border-color: #bc2e2e; color: #8f2323; background: #fdf1ee;
-}
-/* 「其他：[输入框]」与预设选项同组同层级（2026-11-08）：不再用单独的
-   链接展开输入框；chip 与预设选项共用一套选中/悬停视觉。 */
-.agent-question-custom-item {
-    display: inline-flex; flex-wrap: wrap; align-items: center;
-    gap: 6px; flex: 0 1 auto; min-width: 180px;
-}
-.agent-question-custom-chip {
-    padding: 5px 11px; border: 1px solid #e0d4ba; border-radius: 999px;
-    color: #4a4234; background: #fffdf7; font: inherit; font-size: 13px;
-    line-height: 1.6; cursor: pointer;
-}
-.agent-question-custom-input {
-    flex: 1 1 130px; min-width: 120px; max-width: 240px; box-sizing: border-box;
-    padding: 5px 10px; border: 1px solid #e0d4ba; border-radius: 8px;
-    color: #3c3629; background: #fffdf7; font: inherit; font-size: 13px;
-}
-.agent-question-custom-chip:hover { border-color: #c9a75c; }
-.agent-question-custom-chip[aria-pressed="true"], .agent-question-custom-chip[aria-checked="true"] {
-    border-color: #bc2e2e; color: #8f2323; background: #fdf1ee;
-}
-.agent-question-custom-item.is-active .agent-question-custom-input {
-    border-color: #bc2e2e;
-}
-.agent-question-custom-chip:focus-visible,
-.agent-question-custom-input:focus-visible {
-    outline: 2px solid #bc2e2e; outline-offset: 2px;
-}
-@media (max-width: 520px) {
-    .agent-question-custom-item { flex: 1 1 100%; min-width: 0; }
-    .agent-question-custom-input { flex: 1 1 120px; max-width: none; }
-}
-.agent-question-confirm {
-    align-self: flex-start; margin-top: 0; padding: 8px 18px;
-    border: 0; border-radius: 999px;
-    color: #fff; background: #bc2e2e; font: inherit;
-    font-size: 14px; font-weight: 700; cursor: pointer;
-}
-.agent-question-confirm:disabled {
-    opacity: 1; color: #b3a78f; background: #efe8d8; cursor: not-allowed;
-}
-.agent-question-cancel {
-    align-self: flex-start; margin: 0; padding: 0; border: 0; color: #9a8d73;
-    background: transparent; font: inherit; font-size: 12px; cursor: pointer;
-}
-@media (max-width: 520px) {
-    .agent-question-option { padding: 7px 11px; }
-    .agent-question-confirm { width: 100%; text-align: center; }
-}
+/* 问答组件：单一布局规则；两种宿主共享选择与自定义输入语义。 */
+.agent-question-row { display:flex; align-items:flex-start; gap:12px; }
+.agent-question-avatar { display:grid; place-items:center; width:30px; height:30px; flex:0 0 30px; margin-top:16px; border-radius:50%; background:#a88647; color:white; font-size:13px; }
+.agent-question { flex:1; min-width:0; display:flex; flex-direction:column; gap:18px; width:100%; padding:20px; border:1px solid #e8e2d8; border-radius:14px; background:#fffefa; color:#34312e; font:inherit; container-type:inline-size; }
+.agent-question-prompt { margin:0; color:#312e28; font-size:15px; font-weight:650; line-height:1.6; }
+.agent-question-batch { display:flex; flex-direction:column; gap:22px; margin:0; }
+.agent-batch-item { min-width:0; margin:0; padding:0; border:0; }
+.agent-batch-item > legend { width:100%; padding:0; margin:0 0 10px; color:#39352d; font-size:14px; font-weight:600; line-height:1.6; }
+.agent-question-single-item { display:flex; flex-direction:column; gap:8px; }
+.agent-question-single-tag, .agent-question-multi-tag { display:inline-block; margin-left:9px; padding:1px 6px; border-radius:4px; background:#f0ede7; color:#81786a; font-size:11px; font-weight:400; white-space:nowrap; vertical-align:middle; }
+.agent-question-single-item > .agent-question-single-tag, .agent-question-single-item > .agent-question-multi-tag { align-self:flex-start; margin-left:0; }
+.agent-question-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; min-width:0; }
+.agent-question button, .agent-question input { font:inherit; }
+.agent-question-option, .agent-question-custom-chip { display:flex; align-items:center; gap:9px; min-width:0; min-height:42px; padding:9px 12px; border:1px solid #e3dfd7; border-radius:8px; background:#fff; color:#554e43; font-size:13px; line-height:1.5; text-align:left; cursor:pointer; overflow-wrap:anywhere; }
+.agent-question-option::before, .agent-question-custom-chip::before { content:''; flex:0 0 14px; width:14px; height:14px; border:1.5px solid #b6ad9f; border-radius:50%; background:#fff; }
+.agent-question-option[role='checkbox']::before, .agent-question-custom-chip[role='checkbox']::before { border-radius:3px; }
+.agent-question-option:hover, .agent-question-custom-chip:hover { border-color:#bdac8e; background:#fcfaf6; }
+.agent-question-option[aria-pressed='true'], .agent-question-option[aria-checked='true'], .agent-question-custom-chip[aria-pressed='true'], .agent-question-custom-chip[aria-checked='true'] { border-color:#b24439; background:#fcf3ef; color:#923c32; }
+.agent-question-option[aria-pressed='true']::before, .agent-question-option[aria-checked='true']::before, .agent-question-custom-chip[aria-pressed='true']::before, .agent-question-custom-chip[aria-checked='true']::before { background:#a83c34; border-color:#a83c34; box-shadow:inset 0 0 0 3px #fff; }
+.agent-question-custom-item { grid-column:1/-1; display:flex; align-items:center; min-width:0; gap:8px; }
+.agent-question-custom-chip { flex:none; border-color:transparent; background:transparent; padding-left:0; }
+.agent-question-custom-input { flex:1; width:0; min-width:0; min-height:40px; padding:8px 11px; border:1px solid #e3dfd7; border-radius:8px; background:#fff; color:#39352d; font-size:13px; }
+.agent-question-custom-input::placeholder { color:#a49b8f; }
+.agent-question-custom-item.is-active .agent-question-custom-input { border-color:#b24439; }
+.agent-question-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px; border-top:1px solid #ece7df; padding-top:14px; }
+.agent-question-confirm { min-height:38px; padding:8px 16px; border:1px solid transparent; border-radius:8px; background:#a83c34; color:#fff; font-size:13px; font-weight:600; cursor:pointer; }
+.agent-question-confirm:disabled { background:#eeeae3; color:#a49b8e; cursor:not-allowed; }
+.agent-question-progress { margin:0; color:#908575; font-size:12px; white-space:nowrap; }
+.agent-question-cancel { margin-left:auto; min-height:38px; padding:6px 8px; border:0; border-radius:6px; background:transparent; color:#918778; font-size:12px; cursor:pointer; }
+.agent-question-cancel:hover { background:#f2ede5; color:#625647; }
+.agent-question-error { margin:0; color:#a62d2d; font-size:12px; }
+.agent-question-error:empty, .agent-question-choices:empty, .interaction-card-box:empty, .agent-question-confirm[hidden] { display:none; }
+.agent-question button:focus-visible, .agent-question input:focus-visible { outline:2px solid #b89b64; outline-offset:3px; }
+.agent-question button:disabled:not(.agent-question-confirm) { opacity:.5; cursor:wait; }
+.is-project-selection .agent-question-option { display:block; }
+.is-project-selection .agent-question-option::before { float:left; margin:3px 9px 0 0; }
+.is-project-selection .agent-question-option strong { display:block; font-size:13px; }
+.is-project-selection .agent-question-option span { display:block; margin-top:4px; color:#928777; font-size:12px; line-height:1.5; }
+@container (max-width:560px) { .agent-question-choices { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container (max-width:340px) { .agent-question-choices { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:520px) { .agent-question { padding:14px; gap:16px; } .agent-question-row { gap:8px; } .agent-question-avatar { display:none; } .agent-question-option, .agent-question-custom-input, .agent-question-confirm, .agent-question-cancel { min-height:42px; } }

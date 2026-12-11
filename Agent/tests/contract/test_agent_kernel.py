@@ -127,7 +127,8 @@ class TestPlanningBudgetAtModelCallBoundary:
         assert final["planning_active"] is False
         assert seen == [128000]  # 普通对话段预算（for_testing 默认）
 
-    def test_budget_exhausted_flag_reaches_state(self):
+    @pytest.mark.parametrize("planning", [False, True])
+    def test_budget_exhausted_flag_reaches_state(self, planning):
         """预算收尾在 state 留 budget_exhausted 标记（恢复上下文来源）。
 
         标记随 RecoveryState 落库，下一次「继续」据此恢复规划段预算——
@@ -141,19 +142,22 @@ class TestPlanningBudgetAtModelCallBoundary:
             ModelResponse(content="不应被调用", done=True, token_usage=2),
         ])
         store = InMemoryRuntimeEventStore()
-        limits = for_testing().model_copy(update={"model_token_budget": 1})
+        limits = for_testing().model_copy(update={"model_token_budget": 1, "planning_token_budget": 1})
         rt = LoopRuntimeContext(
             model=model, executor=ToolExecutor([], default_timeout_seconds=10),
             projector=RuntimeEventProjector(store), limits=limits,
-            is_cancelled=lambda: False)
+            is_cancelled=lambda: False,
+            planning_gap=(lambda: "已保存目前的安排，第 1–6 天还没有排好。") if planning else None)
         ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
         graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
         adapter.kernel = ctx
         final = asyncio.run(graph.ainvoke(
-            initial_agent_state(user_input="继续", deadline_seconds=600),
+            initial_agent_state(user_input="继续", deadline_seconds=600, planning_active=planning),
             _config(), context=ctx))
         assert final["budget_exhausted"] is True
         assert final["content_parts"][-1].startswith("（系统：这次处理到执行上限")
+        assert final.get("terminal_payload") == ({"business_outcome": "incomplete"} if planning else {})
+        assert ("第 1–6 天还没有排好" in final["content_parts"][-1]) is planning
 
 
 class TestTextOnlyRun:
@@ -274,6 +278,51 @@ class TestToolRound:
 
 
 class TestAskSuspendResume:
+    @pytest.mark.parametrize("repair", [False, True])
+    def test_saved_trip_then_changed_requirements_rechecks_before_final_reply(self, repair):
+        from dataclasses import replace
+
+        owner = {"stale": False, "writes": 0}
+
+        async def edit(**kwargs):
+            owner["stale"] = False
+            owner["writes"] += 1
+            return {"working_revision_id": f"rev-{owner['writes']}"}
+
+        responses = [
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")], token_usage=1),
+            ModelResponse(request_interaction=True, interaction_prompt="预算？",
+                          interaction_options=["3000–6000 元"], token_usage=1),
+            ModelResponse(content="可以点击生成攻略了。", done=True, streamed=True, token_usage=1),
+            *([ModelResponse(tool_calls=[tool_call("recheck", "edit_working_draft")], token_usage=1),
+               ModelResponse(content="已按最新预算核对并保存。", done=True, token_usage=1)] if repair else
+              [ModelResponse(content="旧行程可以直接生成。", done=True, streamed=True, token_usage=1)]),
+        ]
+        model = FakeModel(responses)
+        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("edit_working_draft", edit)])
+        runtime = replace(ctx.rt, planning_gap=lambda: "之前的行程还在，按最新条件的调整还没有完成。"
+                          if owner["stale"] else None)
+        ctx = KernelContext(rt=runtime, run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        first = asyncio.run(graph.ainvoke(_initial("想去玩，你觉得怎么样"), _config(), context=ctx))
+        assert first["planning_delivery_requested"] is True
+        assert first.get("__interrupt__")
+        owner["stale"] = True  # 模拟答案落库后需求版本更新
+        resumed = KernelContext(rt=runtime, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                                resume_answer="3000–6000 元")
+        adapter.kernel = resumed
+        final = asyncio.run(graph.ainvoke(Command(resume="3000–6000 元"), _config(), context=resumed))
+        visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
+                          if e.type is EventType.CONTENT_DELTA)
+        assert "可以点击生成攻略" not in visible
+        assert "旧行程可以直接生成" not in visible
+        assert final["terminal_payload"] == {"business_outcome": "complete" if repair else "incomplete"}
+        assert owner["writes"] == (2 if repair else 1)
+        if repair:
+            assert "已按最新预算核对并保存" in visible
+        else:
+            assert "按最新条件的调整还没有完成" in visible
+
     def test_suspend_resume_without_recalling_ask_step(self):
         seen_inputs = []
         model = FakeModel([

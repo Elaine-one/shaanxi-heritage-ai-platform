@@ -158,7 +158,7 @@ class TestFacadeBatchResume:
                             {"id": "days", "answer": "4天"})))
         assert second.status.value == "completed"
         # 答案按题目定义重排为编号文本
-        assert seen[-1] == "1. 西安\n2. 4天"
+        assert seen[-1] == "1. 从哪出发？\n回答：西安\n\n2. 玩几天？\n回答：4天"
 
     def test_count_mismatch_keeps_site_suspended(self):
         questions = ({"id": "q1", "prompt": "问1"}, {"id": "q2", "prompt": "问2"})

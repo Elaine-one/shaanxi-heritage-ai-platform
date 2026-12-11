@@ -220,6 +220,25 @@ def answer_hash(pairs: Sequence[tuple[str, str]]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _validate_choice_answer(spec: QuestionSpec, text: str) -> None:
+    # 完整选项优先：选项本身可以含顿号，不用 split 误拆。
+    if text in spec.options or not spec.options:
+        return
+    # 有界动态匹配前端按定义顺序的多选编码，避免枚举全部 2^N 子集。
+    positions = {0: 0}
+    for option in spec.options:
+        for offset, count in list(positions.items()):
+            token = ("、" if count else "") + option
+            if text.startswith(token, offset):
+                end = offset + len(token)
+                positions[end] = max(positions.get(end, 0), min(2, count + 1))
+    count = positions.get(len(text), 0)
+    if count > 1 and not spec.multi_select:
+        raise InteractionAnswersInvalid("single_answer_multiple_options", detail=spec.id)
+    if not count and not spec.allow_free_text:
+        raise InteractionAnswersInvalid("answer_not_in_options", detail=spec.id)
+
+
 def answers_from_payload(
     interaction: Any,
     *,
@@ -249,6 +268,7 @@ def answers_from_payload(
                 "single_answer_for_multi_question", detail=str(len(specs)))
         if not isinstance(answer, str) or not answer.strip():
             raise InteractionAnswersInvalid("answer_empty")
+        _validate_choice_answer(specs[0], answer.strip())
         return ((specs[0].id, answer.strip()),)
 
     if not isinstance(answers, Sequence) or isinstance(answers, (str, bytes)):
@@ -274,21 +294,22 @@ def answers_from_payload(
             raise InteractionAnswersInvalid("answer_empty", detail=question_id)
         collected[question_id] = text.strip()
     # 顺序按题目定义（而非提交顺序）——落 Transcript/喂模型都稳定。
+    for spec in specs:
+        _validate_choice_answer(spec, collected[spec.id])
     return tuple((spec.id, collected[spec.id]) for spec in specs)
 
 
-def format_answers_for_model(pairs: Sequence[tuple[str, str]]) -> str:
-    """批量答案 → 下一模型步可读文本（单题原样返回，多题编号列表）。
-
-    题 id 只用于配对，正文只含答案；模型在下一步历史里能看到自己问过
-    什么（interaction 条目**每轮一对**——prompt=首题题干、answer=编号合并
-    文本；第 2..N 题题干不逐条进入 model_history，P2-4 审核已登记为
-    "interaction_history 逐对"的偏差：field 回写场景由草稿引导文本兜底，
-    无 field 的自由问答存在归因到首题的风险）。
-    """
+def format_answers_for_model(pairs: Sequence[tuple[str, str]], *,
+                             questions: Sequence[QuestionSpec] = ()) -> str:
+    """批量答案保留题干与对应关系；单题和无题干的旧调用保留原形。"""
     values = [(str(question_id), str(answer)) for question_id, answer in pairs]
     if len(values) == 1:
         return values[0][1]
+    prompts = {spec.id: spec.prompt for spec in questions}
+    if prompts:
+        return "\n\n".join(
+            f"{index}. {prompts.get(question_id, question_id)}\n回答：{answer}"
+            for index, (question_id, answer) in enumerate(values, 1))
     return "\n".join(f"{index}. {answer}"
                      for index, (_question_id, answer) in enumerate(values, 1))
 

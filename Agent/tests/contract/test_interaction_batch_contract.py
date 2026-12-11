@@ -110,6 +110,31 @@ class TestSingleQuestionCompat:
 
 
 class TestAnswersPayload:
+    @pytest.mark.parametrize("batch", [False, True])
+    def test_single_choice_cannot_submit_multiple_known_options(self, batch):
+        interaction = _interaction({"id": "city", "prompt": "出发地？",
+                                    "options": ["西安", "咸阳", "宝鸡"], "multi_select": False})
+        kwargs = ({"answers": [{"id": "city", "answer": "西安、宝鸡"}]} if batch
+                  else {"answer": "西安、宝鸡"})
+        with pytest.raises(InteractionAnswersInvalid, match="single_answer_multiple_options"):
+            answers_from_payload(interaction, **kwargs)
+
+    def test_multi_choice_and_option_containing_separator_remain_valid(self):
+        interaction = _interaction({"id": "theme", "prompt": "兴趣？", "multi_select": True,
+                                    "options": ["演出、体验", "博物馆"], "allow_free_text": False})
+        assert answers_from_payload(interaction, answer="演出、体验、博物馆") == (
+            ("theme", "演出、体验、博物馆"),)
+        single = _interaction({"id": "theme", "prompt": "兴趣？", "options": ["演出、体验", "博物馆"]})
+        assert answers_from_payload(single, answer="演出、体验") == (("theme", "演出、体验"),)
+
+    def test_free_text_is_preserved_but_option_only_question_rejects_unknown(self):
+        interaction = _interaction({"id": "city", "prompt": "出发地？", "options": ["西安"]})
+        assert answers_from_payload(interaction, answer="从汉中出发") == (("city", "从汉中出发"),)
+        strict = _interaction({"id": "city", "prompt": "出发地？", "options": ["西安"],
+                               "allow_free_text": False})
+        with pytest.raises(InteractionAnswersInvalid, match="answer_not_in_options"):
+            answers_from_payload(strict, answer="汉中")
+
     def test_answer_and_answers_mutually_exclusive(self):
         interaction = _interaction({"id": "q1", "prompt": "a"})
         with pytest.raises(InteractionAnswersInvalid) as exc:
@@ -189,6 +214,12 @@ class TestAnswerHash:
 
 
 class TestRenderForModel:
+    def test_question_labels_survive_when_later_questions_have_no_planning_field(self):
+        specs = normalize_questions([{"id": "route", "prompt": "路线选哪条？"},
+                                     {"id": "budget", "prompt": "总预算多少？"}])
+        text = format_answers_for_model([("route", "西线"), ("budget", "不限")], questions=specs)
+        assert text == "1. 路线选哪条？\n回答：西线\n\n2. 总预算多少？\n回答：不限"
+
     def test_single_answer_plain(self):
         assert format_answers_for_model([("q1", "西安")]) == "西安"
 

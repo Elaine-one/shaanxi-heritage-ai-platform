@@ -92,6 +92,26 @@ from Agent.orchestration.planning_interaction import (
 )
 
 
+def _planning_gap_provider(planning_store, plan_store):
+    from Agent.core.contracts import ErrorCode
+    from Agent.domain.itinerary.working_plan import planning_completion_gap, working_snapshot
+    from Agent.runtime.errors import HarnessRuntimeError
+
+    def gap(thread_id, actor_user_id):
+        try:
+            draft, _, _, itinerary = working_snapshot(planning_store, plan_store, thread_id, actor_user_id)
+            return planning_completion_gap(draft, itinerary)
+        except HarnessRuntimeError as exc:
+            if exc.code is ErrorCode.PLANNING_DRAFT_NOT_FOUND:
+                return planning_completion_gap(None, None)
+            _LOG.warning("planning coverage unavailable thread=%s code=%s", thread_id, exc.code.value)
+            return "这次还无法核对行程是否已完整保存。"
+        except Exception as exc:
+            _LOG.warning("planning coverage unavailable thread=%s type=%s", thread_id, type(exc).__name__)
+            return "这次还无法核对行程是否已完整保存。"
+    return gap
+
+
 def _planning_guidance_provider(planning_store, plan_store=None, *,
                                 itinerary_refresh_available=False, research_store=None):
     """Project requirements and C71 working facts; never infer report from approval."""
@@ -147,6 +167,14 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                 lines.append("旧工作稿需显式转换；不要重排或覆盖历史。")
             else:
                 lines.append("权威工作稿：" + json.dumps(view, ensure_ascii=False))
+                delivery = view.get("delivery") or {}
+                if not delivery.get("can_generate_report"):
+                    blockers = "；".join(item["message"] for item in delivery.get("blockers", []))
+                    lines.append("当前不能生成攻略：" + blockers
+                                 + " 不得提示用户点击尚不可用的生成入口。条件刚更新时，"
+                                   "先按最新版本核对并保存行程；不要仅复述旧安排就宣布完成。")
+                else:
+                    lines.append("当前可生成攻略；是否已完整满足用户目标仍以缺失日期和待核实项为准。")
         lines.append("活动写入与报告是两件事：活动按 travel-planning 形成；"
                      "报告使用独立操作并自动保存，已保存不等于核心安排已落实。")
         return "\n".join(lines)
@@ -335,6 +363,7 @@ def build_canonical_deps_from_env(
         knowledge_retrieval=knowledge_retrieval,
         # 工作稿读模型与报告 compose 共用已核实地点归属（P0）。
         research_store=getattr(persistence, "research_store", None),
+        show_thinking=_parse_expose_thinking(env),
     )
     return CanonicalComposition(deps=deps, persistence=persistence, config=config)
 
@@ -528,7 +557,8 @@ def build_canonical_persistent_composition(
             recovery_store=persistence.recovery_store,
             model=PlanningStateModel(ConversationContextModel(model,
                 thread_repo=persistence.thread_store, transcript_repo=persistence.transcript_store,
-                summary_store=persistence.conversation_summary_store, skill_loader=skill_loader), _planning_guidance_provider(
+                summary_store=persistence.conversation_summary_store, skill_loader=skill_loader,
+                generate_titles=env.get("AGENT_GENERATE_TITLES") == "1"), _planning_guidance_provider(
                 persistence.planning_store, persistence.plan_store,
                 itinerary_refresh_available=travel_generation is not None,
                 research_store=getattr(persistence, "research_store", None),
@@ -548,6 +578,7 @@ def build_canonical_persistent_composition(
             report_open_lookup=persistence.report_store.has_open_for_run,
             summary_store=persistence.conversation_summary_store,
             planning_store=persistence.planning_store,
+            planning_gap_provider=_planning_gap_provider(persistence.planning_store, persistence.plan_store),
             research_store=getattr(persistence, "research_store", None),
             thread_deletion_store=persistence.thread_deletion_store,
             report_store=persistence.report_store,
@@ -590,6 +621,7 @@ def build_canonical_persistent_composition(
         knowledge_retrieval=knowledge_retrieval,
         # 工作稿读模型与报告 compose 共用已核实地点归属（P0）。
         research_store=getattr(persistence, "research_store", None),
+        show_thinking=_parse_expose_thinking(env),
     )
     return CanonicalComposition(
         deps=deps,

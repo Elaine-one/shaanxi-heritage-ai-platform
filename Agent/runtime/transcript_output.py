@@ -2,6 +2,7 @@
 from Agent.core.contracts import EventType, RunStatus
 from Agent.threads.models import MessageRole, TranscriptMessage
 from .visible_text import redact_visible_text
+from .public_process import output_presentation
 
 # 2026-11-08 阅读统一：通知只讲游客能理解的话——停了、什么还在、下一步；
 # 执行轮次、模型错误码、内部对象名留在诊断记录，不进用户可见文案。
@@ -66,9 +67,10 @@ def persist_failure_notice(*, transcript, run, status: RunStatus,
 def persist_visible_output(*, transcript, events, run, status, content: str) -> None:
     # A cancelled streaming step may not have returned its partial content yet.
     # Events contain public text only, never private model reasoning.
+    public_events = list(events.list_events(run.run_id))
     streamed = redact_visible_text("".join(
         str(event.payload.get("text") or "")
-        for event in events.list_events(run.run_id)
+        for event in public_events
         if event.type is EventType.CONTENT_DELTA
     ))
     content = redact_visible_text(content)
@@ -83,6 +85,7 @@ def persist_visible_output(*, transcript, events, run, status, content: str) -> 
     ), default=0)
     if len(content) <= offset:
         return
+    presentation = output_presentation(public_events, content, offset=offset, status=status.value)
     transcript.append(TranscriptMessage(
         message_id=f"msg-{run.run_id}-a{len(content)}",
         thread_id=run.thread_id,
@@ -91,5 +94,6 @@ def persist_visible_output(*, transcript, events, run, status, content: str) -> 
         content=content[offset:],
         run_id=run.run_id,
         provenance={"kind": "visible_output", "output_end": len(content),
-                    "run_status": status.value},
+                    "run_status": status.value,
+                    **({"presentation": presentation} if presentation else {})},
     ))

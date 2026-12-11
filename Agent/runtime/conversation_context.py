@@ -20,6 +20,7 @@ from Agent.threads.context_checkpoint import (
 from .auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
 from .model_provider import estimate_wire_tokens
 from .run_context import RunContextManager
+from .conversation_titles import ConversationTitleGenerator
 
 
 @dataclass(frozen=True)
@@ -67,13 +68,14 @@ def _summary_text(head):
 
 class ConversationContextModel:
     def __init__(self, inner, *, thread_repo, transcript_repo, summary_store,
-                 policy=None, run_policy=None, skill_loader=None):
+                 policy=None, run_policy=None, skill_loader=None, generate_titles=False):
         self._inner = inner
         self._threads = thread_repo
         self._transcript = transcript_repo
         self._summaries = summary_store
         self._policy = policy or ConversationContextPolicy()
         self._run_context = RunContextManager(inner, policy=run_policy, skill_loader=skill_loader)
+        self._titles = ConversationTitleGenerator(thread_repo, transcript_repo) if generate_titles else None
 
     def _emit(self, request, **payload):
         if request.context_event_sink:
@@ -111,7 +113,12 @@ class ConversationContextModel:
         if request.context_mode == "isolated":
             return await self._inner.step(request)
         projected = await self._prepare(request, generate=not request.context_prepared)
-        return await self._inner.step(projected)
+        started = time.monotonic()
+        response = await self._inner.step(projected)
+        if self._titles is not None:
+            await self._titles.generate(projected, response, self._inner,
+                                        elapsed_seconds=time.monotonic() - started)
+        return response
 
     async def _prepare(self, request, *, generate, force: bool = False):
         if not isinstance(request.context, ContextOutput):

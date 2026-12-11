@@ -109,6 +109,35 @@ def test_unknown_lodging_can_use_city_name_without_fake_hotel_poi(composition):
     assert accepted.ok, accepted.error_message
 
 
+@pytest.mark.asyncio
+async def test_split_write_after_time_conflict_keeps_unknown_prior_day_open(composition):
+    first_day = {"day_index": 1, "items": [transport("西安", "凤翔")]}
+    second_day = {"day_index": 2, "items": [dict(
+        transport("凤翔", "韩城"), start_time="09:00", duration_minutes=260),
+        {"kind": "dining", "title": "午餐", "start_time": "12:30", "duration_minutes": 45}]}
+
+    rejected = await submit(composition, "replace_days", days=[first_day, second_day])
+    assert not rejected.ok and "活动时间重叠" in rejected.error_message
+    assert not composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)
+
+    second_day["items"][1]["start_time"] = "13:30"
+    partial = await submit(composition, "replace_days", days=[second_day])
+    assert partial.ok, partial.error_message
+    assert partial.content["positions"][0]["start"] is None
+    revision = partial.content["working_revision_id"]
+
+    mismatch = await submit(composition, "replace_days", revision=revision,
+                            days=[{"day_index": 1, "items": [transport("西安", "宝鸡")]}])
+    assert not mismatch.ok and mismatch.details["kind"] == "position_chain_conflict"
+    assert mismatch.details["conflicts"][0]["day_index"] == 2
+    plan = composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
+    assert plan.working_revision_id == revision
+
+    joined = await submit(composition, "replace_days", revision=revision, days=[first_day])
+    assert joined.ok, joined.error_message
+    assert joined.content["positions"][1]["start"]["place_id"] == "凤翔"
+
+
 def test_unknown_lodging_without_place_keeps_previous_location(composition):
     accepted = asyncio.run(submit(composition, operation="replace_days", days=[
         {"day_index": 1, "items": [
@@ -345,6 +374,8 @@ async def test_requirements_change_blocks_report_until_draft_resubmitted(composi
     status = delivery_status(bumped, revision, plan)
     assert status["can_generate_report"] is False
     assert status["blockers"][0]["code"] == "requirements_changed"
+    assert status["itinerary_state"] == "needs_review"
+    assert status["state_label"] == "行程待核对"
     # 需求版本一致时恢复可生成
     assert delivery_status(draft, revision, plan)["can_generate_report"] is True
 

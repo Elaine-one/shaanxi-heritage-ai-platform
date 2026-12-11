@@ -1106,6 +1106,11 @@ class OpenAICompatibleTransport:
     ) -> AsyncIterator[Mapping[str, Any]]:
         streaming_payload = dict(payload)
         streaming_payload["stream"] = True
+        # OpenAI 兼容服务（如 DashScope）需要显式请求尾帧用量；缺少它会
+        # 使已成功输出的回复因无法结算而被拒绝，不能靠放宽账单校验解决。
+        streaming_payload["stream_options"] = {
+            **streaming_payload.get("stream_options", {}), "include_usage": True,
+        }
         try:
             async with self._client.stream(
                 "POST", self._url, json=streaming_payload,

@@ -91,7 +91,8 @@ def edit_working_draft_descriptor():
         "不能因中间某次差 30 分钟就概括为“只少 30 分钟，其余不变”。"
         "不确定当前稿内容时先 read_working_draft 回读，不要凭失败印象断言保存状态。"
         "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。"
-        "replace_days 被校验拒绝时不要重发同一份全稿：先单独提交能通过的天，再只修失败日。"
+        "replace_days 被拒绝时，按反馈修正错误活动；可先提交从第 1 天起已排好且能衔接的部分，再补其余日期。"
+        "前序日期尚未安排时，当日开头的衔接待核对；不要改成全程出发地或虚构中间活动。"
         "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
         "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
         "交通活动的 origin 必须等于前一落点（非交通活动的地点变化按顺序停留推进，可不必补交通）；"
@@ -677,7 +678,8 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                              "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；"
                              "交通活动起点须等于前一落点。本次未保存草稿：不要重发同一份全稿；"
                              "只修错误字段/活动，优先 update/add_many；若 replace_days 涉及多天且"
-                             "只有一天失败，先单独提交能通过的那一天，再提交修正后的失败日。")}) from None
+                              "只有一天失败，可先提交从第 1 天起已排好且能衔接的部分，再补其余日期。"
+                              "断开的日期保留待核对的衔接，不改成全程出发地或虚构活动。")}) from None
         except (ValueError, KeyError, TypeError):
             raise _error(
                 ErrorCode.VALIDATION_ERROR, "活动结构、时间或地点链冲突，请检查提案",

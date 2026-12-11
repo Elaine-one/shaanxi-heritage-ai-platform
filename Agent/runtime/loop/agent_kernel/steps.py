@@ -478,9 +478,14 @@ class AgentStepsMiddleware(AgentMiddleware):
         advanced = False
         planning_active = bool(working.get("planning_active"))
         planning_has_revision = bool(working.get("planning_has_revision"))
+        planning_delivery_requested = bool(working.get("planning_delivery_requested"))
         for call, result in zip(calls, results):
             if call.tool_call_id in rejected_ids:
                 continue  # 未执行的调用不参与进度统计
+            # 实际尝试落稿即进入交付核对；不能只靠首句意图正则。
+            # 包括写入失败和 ask 恢复后补条件，避免正文完成、工作稿仍旧版。
+            if call.name == "edit_working_draft":
+                planning_delivery_requested = True
             signature = tool_call_signature(
                 {"name": call.name, "arguments": call.arguments})
             signatures[signature] = int(signatures.get(signature, 0)) + 1
@@ -558,6 +563,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             "no_progress_rounds": no_progress_rounds,
             "planning_active": planning_active,
             "planning_has_revision": planning_has_revision,
+            "planning_delivery_requested": planning_delivery_requested,
             "batch_plan": {},
         }
         # C71 §7：辅助审阅调用并入同一 Run 计数。
@@ -633,6 +639,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             "interaction_history": qa_history,
             "model_history": _jsonable(history),
             "interaction": None,
+            "planning_delivery_nudged": False,
             "deadline": _extend_deadline_over_pause(working),
             "suspended_at": None,
             # 分段预算：用户回答 = 新段授权，段基线取当前累计值。
@@ -908,6 +915,17 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = ([budget_nudge] if budget_nudge else []) + loop_note + failure_notes + progress_notes
         # C71 §5：任务状态每步注入（临时注，不进持久历史）。
         request_notes = _current_task_note(task) + request_notes
+        planning_delivery = task is None and rt.planning_gap is not None and state.get("planning_delivery_requested")
+        if planning_delivery and model_steps == 0:
+            request_notes.append(system_note_entry(
+                "用户委托你排定这趟行程。先用现有资料形成可用安排并保存，再查会改变安排的事实。"
+                "明确留作休息或自由活动的日期用 rest 保存，时间和地点可留空；尚未想好怎么排的日期不要拿休息占位。"
+                "普通待核实事项可以保留说明，只有影响行程且无法合理代用户决定时才提问。"))
+        if (planning_delivery and "sterile" in progress_nudged
+                and "sterile" not in (state.get("no_progress_nudged") or [])):
+            gap = rt.planning_gap()
+            if gap:
+                request_notes.append(system_note_entry(f"当前已保存的行程：{gap}"))
         # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
         # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
         if int(state.get("model_steps", 0)) <= 3:
@@ -983,7 +1001,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 0.0, (deadline - utc_now()).total_seconds()),
             usage_receipts=rt.usage_receipts,
             allowed_tools=_stage_allowed_tools(rt, task),
-            stream_sink=emit_stream_delta if task is None else None,
+            stream_sink=emit_stream_delta if task is None and not planning_delivery else None,
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
         )
         ctx.current_model_request = our_request
@@ -1160,6 +1178,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         meta = dict(last.response_metadata or {})
         task = _lookup_task(ctx)
         updates: dict[str, Any] = {}
+        planning_gap = (rt.planning_gap if task is None and state.get("planning_delivery_requested")
+                        else None)
 
         # 短路终局（任务阻断 / 预算耗尽）：语义来自模型节点的 AIMessage。
         # **不计数**——模型步没有被消费（与旧图两分支一致：计数在预算
@@ -1167,11 +1187,16 @@ class AgentStepsMiddleware(AgentMiddleware):
         if meta.get("heritage_note") is not None:
             _check_cancelled(ctx)
             note = str(meta.get("heritage_note") or "")
+            if planning_gap is not None and meta.get("heritage_budget_exhausted"):
+                gap = planning_gap()
+                if gap:
+                    note += "\n\n" + gap
+                updates["terminal_payload"] = {"business_outcome": "incomplete" if gap else "complete"}
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.CONTENT_DELTA, payload={"text": redact_visible_text(note)})
             content_parts = list(state.get("content_parts") or []) + [redact_visible_text(note)]
             updates["content_parts"] = content_parts
-            if meta.get("heritage_terminal") is not None:
+            if "terminal_payload" not in updates and meta.get("heritage_terminal") is not None:
                 updates["terminal_payload"] = dict(meta["heritage_terminal"])
             # 预算中断标记（任何任务的预算收尾；≠业务完成）：随 state 落库，
             # 门面投影到 LoopResult → RecoveryState，「继续」Run 据此恢复
@@ -1191,6 +1216,32 @@ class AgentStepsMiddleware(AgentMiddleware):
         model_steps = int(state.get("model_steps", 0))
         total_tokens = int(state.get("total_tokens", 0))
 
+        if planning_gap is not None and view["done"] and not view["tool_calls"]:
+            _check_cancelled(ctx)
+            gap = planning_gap()
+            if gap:
+                can_continue = (
+                    not state.get("planning_delivery_nudged")
+                    and model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
+                    and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state)
+                    and total_tokens < _segment_budget(rt, state, None)
+                    and utc_now() < _deadline(state)
+                )
+                if can_continue:
+                    history = history_from_state(state, decode_call=_tool_call_from_dict,
+                                                 decode_result=_tool_result_from_dict)
+                    history.append(system_note_entry(
+                        f"核对实际保存的行程：{gap} 优先用已有事实补齐真实安排并保存。"
+                        "有意留白可记为休息；确实需要用户决定才能推进时用 ask_user 询问。"))
+                    return {"model_history": _jsonable(history), "planning_delivery_nudged": True,
+                            "jump_to": "model"}
+                text = "\n\n" + gap if state.get("content_parts") else gap
+                rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
+                                  type=EventType.CONTENT_DELTA, payload={"text": text})
+                return {"content_parts": list(state.get("content_parts") or []) + [text],
+                        "terminal_payload": {"business_outcome": "incomplete"}}
+            updates["terminal_payload"] = {"business_outcome": "complete"}
+
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。迁移投影的结构消息
         # （heritage_projected）不再投影——旧 model_step 已投影过同文。
@@ -1198,7 +1249,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         if (view["content"] and not projected
                 and (task is None or view["request_interaction"])):
             visible = ctx.visible if isinstance(ctx.visible, VisibleTextRedactor) else VisibleTextRedactor()
-            if not view["streamed"]:
+            # Provider 的 streamed 表示使用流式传输；规划核对关闭了可见 sink。
+            if planning_gap is not None or not view["streamed"]:
                 safe = visible.feed(view["content"])
                 if safe:
                     rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
@@ -1400,7 +1452,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 updates["silent_done_nudged"] = True
                 updates["jump_to"] = "model"
                 return updates
-            updates["terminal_payload"] = {}
+            updates.setdefault("terminal_payload", {})
             return updates
         # 非终态、非工具、非问答的普通响应：继续下一模型步（旧图
         # route="again" 的等价物；jump_to="model" 的目的地是 before_model，

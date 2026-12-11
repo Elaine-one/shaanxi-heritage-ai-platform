@@ -193,6 +193,8 @@ class LoopGraphState(TypedDict, total=False):
     # 本 Run 成功用过规划工具后置 True，使「连续只有检索」提示在有交付
     # 义务的规划轮同样生效（纯问答不触发）。
     planning_active: bool
+    planning_delivery_requested: bool
+    planning_delivery_nudged: bool
     # 工作稿是否已经有行程版本：读/改工作稿的真实返回里出现过
     # working_revision_id。为 False 时提示先落稿再补细节（真实现场：
     # 模型查完所有候选详情才想起落稿，预算已耗尽）。
@@ -232,6 +234,7 @@ class LoopRuntimeContext:
     # T2-8①：本 Run 的用量收据（门面每次 run()/resume 新建；record 闭包
     # 喂入、随 ModelRequest 传给上下文层做压缩触发的精确口径）。
     usage_receipts: Any | None = None
+    planning_gap: Callable[[], str | None] | None = None
 
 
 # ── 序列化边界（图状态 ↔ 运行时对象） ────────────────────────────────────

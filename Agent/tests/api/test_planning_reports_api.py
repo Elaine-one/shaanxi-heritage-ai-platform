@@ -393,6 +393,22 @@ class TestReportContentEndpoint:
             assert r.headers["content-disposition"] == "inline"
             assert r.headers["cache-control"] == "private, no-store"
 
+    def test_download_filename_is_stable_time_plus_theme_and_content_matches_preview(self):
+        from urllib.parse import unquote
+        with _generation_env() as env:
+            _, _, _, artifact_id = self._finalized(env)
+            url = f"/api/v1/artifacts/{artifact_id}/content"
+            headers = SessionIdentityProviderStub.headers("u1")
+            preview = env.client.get(url, headers=headers)
+            first = env.client.get(url + "?download=1", headers=headers)
+            second = env.client.get(url + "?download=1", headers=headers)
+            assert first.status_code == 200
+            assert first.content == preview.content
+            assert first.headers["content-disposition"] == second.headers["content-disposition"]
+            filename = unquote(first.headers["content-disposition"].split("filename*=UTF-8''")[1])
+            assert filename[:4].isdigit() and filename[10] == '_'
+            assert filename.endswith('.html') and len(filename) > 24
+
 
 # ── R13/R14/R19：GET /plans 我的规划列表 ──────────────────────────────────
 

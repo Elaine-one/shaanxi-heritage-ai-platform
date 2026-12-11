@@ -4,6 +4,50 @@ const test = require('node:test');
 const assert = require('node:assert');
 const session = require('../../js/shared/report-session.js');
 
+test('header and sidebar resolve the same title including local renames', () => {
+  const thread = {title: '服务端标题', display_metadata: {title: '旧标题'}};
+  assert.equal(session.threadTitle(thread, '  自定义标题  '), '自定义标题');
+  assert.equal(session.threadTitle(thread, ' '), '服务端标题');
+  assert.equal(session.threadTitle({display_metadata: {title: '初始标题'}}), '初始标题');
+  assert.equal(session.threadTitle(null), '非遗对话');
+});
+
+test('history distinguishes waiting for an answer from background execution', () => {
+  const entry = session.stateFor(session.createSessionState(), 't-status');
+  assert.equal(session.entryStatusView(entry), null);
+  session.beginRun(entry, 'run-status');
+  assert.deepEqual(session.entryStatusView(entry), {kind: 'running', label: '处理中'});
+  session.markRunWaiting(entry, 'run-status');
+  assert.deepEqual(session.entryStatusView(entry), {kind: 'waiting', label: '待回答'});
+  session.reclaimRun(entry, 'run-status');
+  assert.equal(session.entryStatusView(entry).kind, 'waiting');
+  session.endRun(entry);
+  assert.equal(session.entryStatusView(entry), null);
+});
+
+test('switching waits only for run creation, not the whole reply or answer', () => {
+  const entry = session.stateFor(session.createSessionState(), 't-switch');
+  session.tryBeginSend(entry);
+  assert.equal(session.canSwitch(entry), false, '尚未拿到 run_id 时保持原会话');
+  session.beginRun(entry, 'run-switch');
+  assert.equal(session.canSwitch(entry), true);
+  session.markRunWaiting(entry, 'run-switch');
+  assert.equal(session.canSwitch(entry), true);
+  assert.equal(session.canSend(entry), false, '可切换不代表可重复发起 Run');
+});
+
+test('planning surface follows successful writes and ignores reads/failures', () => {
+  for (const name of ['start_planning', 'update_draft']) {
+    assert.equal(session.planningToolEffect({ name, ok: true }), 'requirements');
+  }
+  assert.equal(session.planningToolEffect({ name: 'edit_working_draft', ok: true }), 'working');
+  assert.equal(session.planningToolEffect({ name: 'save_travel_report', ok: true }), 'report');
+  for (const payload of [null, { name: 'read_working_draft', ok: true },
+    { name: 'edit_working_draft', ok: false }, { name: 'update_draft', ok: 'false' }]) {
+    assert.equal(session.planningToolEffect(payload), null);
+  }
+});
+
 test('per-thread draft is isolated and never overwritten by callbacks', () => {
   const state = session.createSessionState();
   session.setDraft(state, 't1', '第一条草稿');

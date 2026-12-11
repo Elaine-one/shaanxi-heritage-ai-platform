@@ -84,8 +84,8 @@
   }
 
   /* A local subscription ending is not a server Run ending. The page keeps
-     the Run guard until the authoritative status is terminal; only an
-     explicitly unverified subscription may be switched away from. */
+     the Run guard until the authoritative status is terminal. Switching
+     conversations leaves that per-thread execution guard intact. */
   function beginRun(entry, runId) {
     if (!entry || !runId) return;
     entry.running = true;
@@ -141,7 +141,9 @@
     // 2026-11-08 用户裁定：运行中允许切走（服务端 Run 继续处理）。
     // 只有提交中（POST 尚未返回）不能切——那意味着请求还在飞。
     // 切走后 SSE 订阅可能断开，切回时 recoverActiveRun 按服务端状态恢复。
-    return !entry || !entry.submitting;
+    // submitting 覆盖发送到整轮收尾；已有 Run 时允许切换，服务端继续运行。
+    // 仅尚未拿到 run_id 的创建请求保持原位，避免返回后把消息落到别的会话。
+    return !entry || !entry.submitting || !!entry.activeRunId;
   }
 
   /* 侧栏状态标记：运行中 / 待回答 / 已保存。 */
@@ -150,6 +152,16 @@
     if (entry.executionState === 'waiting_for_user') return '待回答';
     if (entry.running) return '处理中';
     return null;
+  }
+
+  function threadTitle(thread, customTitle) {
+    return String(customTitle || '').trim() || String(thread?.title || '').trim()
+      || String(thread?.display_metadata?.title || '').trim() || '非遗对话';
+  }
+
+  function entryStatusView(entry) {
+    const label = entryStatusLabel(entry);
+    return label ? { label, kind: entry.executionState === 'waiting_for_user' ? 'waiting' : 'running' } : null;
   }
 
   /* 点击发送 / Enter / 输入法统一走这一个守卫：提交中或运行中一律拒绝，
@@ -272,7 +284,16 @@
     };
   }
 
+  function planningToolEffect(payload) {
+    if (!payload || payload.ok !== true) return null;
+    if (['start_planning', 'update_draft'].includes(payload.name)) return 'requirements';
+    if (['edit_working_draft', 'refresh_working_itinerary'].includes(payload.name)) return 'working';
+    if (['save_travel_report', 'prepare_travel_report'].includes(payload.name)) return 'report';
+    return null;
+  }
+
   return {
+    planningToolEffect: planningToolEffect,
     ASSESSMENT_TEXT: ASSESSMENT_TEXT,
     createSessionState: createSessionState,
     stateFor: stateFor,
@@ -284,6 +305,8 @@
     canStop: canStop,
     canSwitch: canSwitch,
     entryStatusLabel: entryStatusLabel,
+    entryStatusView: entryStatusView,
+    threadTitle: threadTitle,
     beginRun: beginRun,
     markRunWaiting: markRunWaiting,
     markRunUnverified: markRunUnverified,

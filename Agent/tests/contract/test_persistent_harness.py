@@ -71,7 +71,7 @@ from Agent.threads import (
     ThreadMetadata,
 )
 
-from _runtime_fakes import FakeModel, GatedModel
+from _runtime_fakes import FakeModel, GatedModel, catalog_for_executor, tool_call
 
 _TERMINAL = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 _TERMINAL_VALUES = frozenset(s.value for s in _TERMINAL)
@@ -330,15 +330,17 @@ def _build_harness(
     model=None, generation_runner=None, checkpointer=None, checkpoint_db=None,
     knowledge_retrieval=None, research_store=None,
     planning_store=None, plan_repo=None, limits=None, tool_catalog=None,
+    tools=(), planning_gap_provider=None,
 ):
     store = store if store is not None else FakeRunLifecycleStore()
     thread_repo = InMemoryThreadRepository()
     transcript_repo = InMemoryTranscriptRepository()
     recovery_store = MemoryRecoveryStore()
+    executor = ToolExecutor(tools, default_timeout_seconds=10)
     deps = HarnessDependencies(
         limits=limits if limits is not None else for_testing(),
         event_store=InMemoryRuntimeEventStore(),
-        tool_catalog=tool_catalog if tool_catalog is not None else StaticToolCatalog(),
+        tool_catalog=tool_catalog if tool_catalog is not None else catalog_for_executor(executor),
         context_assembler=default_context_assembler(
             transcript_resolver=default_transcript_resolver(
                 thread_repo=thread_repo, transcript_repo=transcript_repo,
@@ -355,12 +357,13 @@ def _build_harness(
         transcript_repo=transcript_repo,
         recovery_store=recovery_store,
         model=model,
-        executor=ToolExecutor([], default_timeout_seconds=10),
+        executor=executor,
         generation_runner=generation_runner,
         checkpointer=checkpointer,
         checkpoint_db=checkpoint_db,
         research_store=research_store,
         planning_store=planning_store,
+        planning_gap_provider=planning_gap_provider,
         plan_repo=plan_repo,
     )
     return harness, store, thread_repo, transcript_repo, recovery_store
@@ -2375,6 +2378,112 @@ def test_planning_in_progress_requires_explicit_continue_request():
     # provider 失败留下未完成规划：显式继续 → 规划段
     assert _preset_budget(budget_exhausted=False, user_input="继续",
                           planning_continue=True) == [819200]
+
+
+@pytest.mark.parametrize("repair", [False, True])
+def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
+    from Agent.bootstrap.composition import _planning_gap_provider
+    from Agent.domain.itinerary.working_plan import working_snapshot
+    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+    from Agent.domain.planning_draft.planning import PlanningRequirements
+    from Agent.runtime.completion import decode_completion
+    from Agent.tools.working_draft import build_edit_working_draft_tool
+
+    requests = []
+    requirements = (PlanningRequirements().with_update("travel_days", 7, "user_input")
+                    .with_update("departure_location", "兴平", "user_input"))
+    draft = SimpleNamespace(draft_id="d1", version=1, requirements=requirements,
+                            manual_preferences=(), favorite_preferences=())
+    planning = SimpleNamespace(get_by_thread=lambda thread, owner: draft)
+    plans = InMemoryPlanRepository(requirements_reader=planning.get_by_thread)
+
+    def validate_ids(*, thread_id, actor_user_id, record_ids):
+        assert thread_id == tid and actor_user_id == "u1" and not record_ids
+
+    composition = SimpleNamespace(persistence=SimpleNamespace(
+        plan_store=plans, planning_store=planning,
+        research_store=SimpleNamespace(validate_ids=validate_ids)))
+    edit = build_edit_working_draft_tool(lambda: composition)
+    limits = for_testing().model_copy(update={"planning_token_budget": 819200})
+
+    class TripModel(FakeModel):
+        async def step(self, request):
+            requests.append(request)
+            if len(requests) == 2:
+                result = next(entry for entry in request.model_history if entry["kind"] == "tool_exchange")["results"][0]
+                assert result["ok"], result.get("error_message")
+            if repair and len(requests) == 3:
+                _, _, revision, _ = working_snapshot(planning, plans, request.thread_id, "u1")
+                return ModelResponse(tool_calls=[tool_call(
+                    "fill-days", "edit_working_draft", operation="replace_days", expected_draft_version=1,
+                    expected_revision_id=revision.revision_id,
+                    days=[{"day_index": day, "items": [
+                        {"kind": "rest" if day in (3, 4) else "poi", "title": (
+                            "留在当地休息，自由活动" if day in (3, 4) else "当地走访")}
+                    ]} for day in range(1, 7)])], token_usage=4)
+            return await super().step(request)
+
+    model = TripModel([
+        ModelResponse(tool_calls=[tool_call(
+            "save-return", "edit_working_draft", operation="replace_days", expected_draft_version=1,
+            days=[{"day_index": 7, "items": [{"kind": "transport", "title": "返程",
+                "origin": {"place_id": "西安", "name": "西安"},
+                "destination": {"place_id": "兴平", "name": "兴平"}, "mode": "driving"}]}])], token_usage=4),
+        ModelResponse(content="七天都安排好了。", done=True, token_usage=4),
+        ModelResponse(content="已保存行程，第 3–4 天留作休息。" if repair else "可以直接出发了。",
+                      done=True, token_usage=4, streamed=True),
+        *[ModelResponse(content="这轮结束。", done=True, token_usage=4) for _ in range(5)],
+    ])
+    harness, store, thread_repo, transcript, recovery = _build_harness(
+        model=model, planning_store=planning, plan_repo=plans, limits=limits,
+        tools=(edit,), planning_gap_provider=_planning_gap_provider(planning, plans))
+    tid = _seed_thread(thread_repo, user_id="u1")
+    draft.thread_id = tid
+
+    async def send(text):
+        handle, snapshot = await _start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input=text, actor_user_id="u1"))
+        assert snapshot.status is RunStatus.COMPLETED
+        return handle, await _wait_generation_converged(harness, store, handle.run_id)
+
+    async def scenario():
+        try:
+            handle, row = await send("先排出来吧")
+            outcome = "complete" if repair else "incomplete"
+            assert decode_completion(row.completion_event) == {"business_outcome": outcome}
+            assert requests[0].budget.remaining_tokens == 819200
+            assert len(requests) == (4 if repair else 3)
+            assert "第 1–6 天还没有排好" in str(requests[2].model_history)
+            assert recovery.load(tid).run_coordination["planning_incomplete"] is not repair
+            body = "".join(m.content or "" for m in transcript.list_messages(tid) if m.run_id == handle.run_id)
+            events = harness._deps.event_store.list_events(handle.run_id)
+            visible = "".join(e.payload["text"] for e in events if e.type is EventType.CONTENT_DELTA)
+            assert "七天都安排好了" not in body and "七天都安排好了" not in visible
+            _, _, _, itinerary = working_snapshot(planning, plans, tid, "u1")
+            if repair:
+                assert [day.day_index for day in itinerary.days] == list(range(1, 8))
+                assert all(day.items[0].kind == "rest" and day.items[0].start_time is None
+                           for day in itinerary.days[2:4])
+                assert "第 3–4 天留作休息" in body and "第 3–4 天留作休息" in visible
+            else:
+                assert [day.day_index for day in itinerary.days] == [7]
+                assert "第 1–6 天还没有排好" in body and "可以直接出发了" not in visible
+                next_request = len(requests)
+                await send("继续")
+                assert requests[next_request].budget.remaining_tokens == 819200
+                next_request = len(requests)
+                await send("帮我安排最后一天的行程")
+                assert requests[next_request].budget.remaining_tokens == 128000
+                next_request = len(requests)
+                await send("皮影戏的影偶一般用什么材料制作？")
+                assert requests[next_request].budget.remaining_tokens == 128000
+                next_request = len(requests)
+                await send("继续")
+                assert requests[next_request].budget.remaining_tokens == 128000
+        finally:
+            await harness.aclose()
+
+    _run(scenario())
 
 
 def test_research_digest_provider_absent_without_store():

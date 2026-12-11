@@ -214,11 +214,12 @@ test('单选：点击选中不提交；再点同一项取消；点他项替换�
     const [xian, xianyang, baoji] = options(ctx.container);
     const confirm = byClass(ctx.container, 'agent-question-confirm');
 
+    assert.strictEqual(byClass(ctx.container, 'agent-question-single-tag').textContent, '单选');
     xian.dispatch('click');
     assert.deepStrictEqual(ctx.calls, [], '选中选项本身不自动提交');
     assert.strictEqual(xian.getAttribute('aria-pressed'), 'true');
     assert.strictEqual(confirm.disabled, false);
-    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
 
     xian.dispatch('click');
     assert.strictEqual(xian.getAttribute('aria-pressed'), 'false', '再点同一项取消');
@@ -228,6 +229,13 @@ test('单选：点击选中不提交；再点同一项取消；点他项替换�
     baoji.dispatch('click');
     assert.strictEqual(baoji.getAttribute('aria-pressed'), 'true');
     assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'false');
+
+    xianyang.dispatch('click');
+    xian.dispatch('click');
+    assert.strictEqual(baoji.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(xian.getAttribute('aria-pressed'), 'true');
+    baoji.dispatch('click');
 
     await ctx.handle.submit();
     assert.deepStrictEqual(ctx.calls, [['宝鸡']], '提交值与界面选中项一致');
@@ -253,7 +261,7 @@ test('多选：标注可多选；再次点击取消；提交值为取消后的�
 
     xian.dispatch('click');
     xianyang.dispatch('click');
-    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
     xian.dispatch('click');
     assert.strictEqual(pickedState(xian), 'false', '再次点击取消');
     assert.strictEqual(xian.getAttribute('aria-checked'), 'false', 'checkbox 角色同步 aria-checked');
@@ -283,7 +291,8 @@ test('批量：进度独立于主按钮，必答未齐禁用，提交按题配�
     assert.strictEqual(confirm.textContent, '确认并继续');
 
     buttons[2].dispatch('click'); // 第二题 自驾
-    assert.strictEqual(progressText(ctx.container), '已填写 2/2，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 2/2');
+    assert.strictEqual(byClass(ctx.container, 'agent-question-progress').hidden, true);
     assert.strictEqual(confirm.disabled, false);
 
     await ctx.handle.submit();
@@ -307,7 +316,7 @@ test('其他：与预设选项同组、输入框直接可见；输入即选中�
     input.value = '从渭南出发';
     input.dispatch('input');
     assert.strictEqual(chip.getAttribute('aria-pressed'), 'true', '输入即选中「其他」');
-    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
 
     await ctx.handle.submit();
     assert.deepStrictEqual(ctx.calls, [['从渭南出发']], '提交值是输入的原文');
@@ -322,7 +331,7 @@ test('其他 chip：单选重复点击保持选中，多选再次点击取消', 
     singleInput.dispatch('input');
     singleChip.dispatch('click');
     assert.strictEqual(singleChip.getAttribute('aria-pressed'), 'true', '单选重复点击不取消');
-    assert.strictEqual(progressText(singleCtx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(singleCtx.container), '已填写 1/1');
 
     const multiCtx = mount(single({ multi_select: true, prompt: '想去哪些项目？' }));
     const multiChip = byClass(multiCtx.container, 'agent-question-custom-chip');
@@ -354,7 +363,7 @@ test('预设与自定义互斥：先选预设再输入，或输入后点预设�
     assert.strictEqual(input.value, '', '切回预设会清空自定义输入');
     assert.strictEqual(chip.getAttribute('aria-pressed'), 'false');
     assert.strictEqual(xian.getAttribute('aria-pressed'), 'true');
-    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
 
     await ctx.handle.submit();
     assert.deepStrictEqual(ctx.calls, [['西安']], '提交值是当前界面显示的预设项');
@@ -365,7 +374,7 @@ test('清空自定义文本：计数回落、确认禁用，不会提交空答�
     const input = byClass(ctx.container, 'agent-question-custom-input');
     input.value = '汉中';
     input.dispatch('input');
-    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
 
     input.value = '   ';
     input.dispatch('input');
@@ -392,7 +401,7 @@ test('仅选项题：主输入框自由文本被拒绝，命中选项时按选�
     assert.strictEqual(progressText(ctx.container), '已填写 0/1');
 
     assert.strictEqual(ctx.handle.answer('咸阳'), true);
-    assert.strictEqual(progressText(ctx.container), '已填写 1/1，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
     const xianyang = options(ctx.container)[2];
     assert.strictEqual(xianyang.getAttribute('aria-pressed'), 'true');
     assert.deepStrictEqual(ctx.calls, [], '批量卡由确认键统一提交');
@@ -412,7 +421,7 @@ test('主输入逐题回复：填入第一道未答题，全部填完后提示�
     assert.strictEqual(ctx.handle.answer('3 天'), true);
     assert.strictEqual(progressText(ctx.container), '已填写 1/2');
     assert.strictEqual(ctx.handle.answer('自驾'), true);
-    assert.strictEqual(progressText(ctx.container), '已填写 2/2，可以提交');
+    assert.strictEqual(progressText(ctx.container), '已填写 2/2');
     assert.strictEqual(ctx.handle.answer('随便'), false);
     assert.match(errorText(ctx.container), /点「确认并继续」/);
 });

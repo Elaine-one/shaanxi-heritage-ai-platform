@@ -3,13 +3,13 @@
 
     /* 两个聊天入口共用的 Agent 提问视图。
        统一规则（2026-11-08）：
-       - 单选：点击选中、再点保持、点他项替换；不自动提交。
+       - 单选：点击选中、再点取消、点他项替换；不自动提交。
        - 多选：再次点击取消，题目标注"可多选"。
        - 自定义填写："其他：[输入框]"与预设选项同组同层级、输入框直接
          可见；输入即选中"其他"，选预设取消"其他"，清空文字不算已填写。
        - 每题状态只有一个来源（selection），界面、完成计数和提交值都由它
          生成，切换/清空时同步清理，杜绝"界面显示 A，实际提交 B"。
-       - 批量提交：进度独立展示，主按钮"确认并继续"，必答未齐时禁用。 */
+       - 批量提交：进度和按钮同组，答齐后只显示操作，必答未齐时禁用确认。 */
 
     function mount(options) {
         const payload = options.payload || {};
@@ -33,7 +33,6 @@
         // 此前只看顶层、只支持单题，批量内的项目题丢布局与收藏互斥）。
         const isProjectQuestion = question => question
             && question.field === 'selected_heritage_ids';
-        const hasProjectQuestion = questions.some(isProjectQuestion);
         const favoriteDefault = '按我的收藏推荐';
         const card = document.createElement('section');
         card.className = 'agent-question' + (isBatch ? ' is-batch' : '');
@@ -55,11 +54,9 @@
         confirm.textContent = '确认并继续';
         confirm.disabled = true;
 
-        const hint = document.createElement('p');
-        hint.className = 'agent-question-hint';
-        hint.textContent = hasProjectQuestion
-            ? '可选择想去的项目（标注「可多选」的题再次点击可取消），也可选「按我的收藏推荐」交给助手。'
-            : '选择选项或在「其他」里填写，点「确认并继续」提交。';
+        const actions = document.createElement('div');
+        actions.className = 'agent-question-actions';
+        actions.append(confirm, progress);
 
         const errorNote = document.createElement('p');
         errorNote.className = 'agent-question-error';
@@ -108,9 +105,8 @@
         function syncState() {
             const filled = answeredCount();
             const total = rows.length;
-            progress.textContent = total > 0 && filled === total
-                ? '已填写 ' + filled + '/' + total + '，可以提交'
-                : '已填写 ' + filled + '/' + total;
+            progress.textContent = '已填写 ' + filled + '/' + total;
+            progress.hidden = filled === total;
             confirm.disabled = busy || answered || filled < total;
             if (!busy && !answered) confirm.textContent = '确认并继续';
             rows.forEach(function (row) {
@@ -153,9 +149,9 @@
                     row.selection.options.delete(option);
                 } else row.selection.options.add(option);
             } else {
-                // 2026-11-08 用户裁定：单选再点同一项取消（不再"保持"）。
-                if (row.selection.options.has(option)) row.selection.options.delete(option);
-                else row.selection.options.add(option);
+                const wasSelected = row.selection.options.has(option);
+                row.selection.options.clear();
+                if (!wasSelected) row.selection.options.add(option);
             }
             row.selection.mode = row.selection.options.size ? 'option' : null;
             row.optionButtons.forEach(function (item) {
@@ -188,10 +184,12 @@
             const item = document.createElement(isBatch ? 'fieldset' : 'div');
             item.className = isBatch ? 'agent-batch-item' : 'agent-question-single-item';
             item.dataset.questionId = String(question.id || ('q' + (index + 1)));
+            let heading = null;
             if (isBatch) {
                 const legend = document.createElement('legend');
                 legend.textContent = (index + 1) + '. ' + (question.prompt || '');
                 item.append(legend);
+                heading = legend;
             }
             const optionList = Array.isArray(question.options)
                 ? question.options.filter(function (value) {
@@ -220,7 +218,12 @@
                     const tag = document.createElement('span');
                     tag.className = 'agent-question-multi-tag';
                     tag.textContent = '可多选';
-                    choices.append(tag);
+                    (heading || item).append(tag);
+                } else if (optionList.length) {
+                    const tag = document.createElement('span');
+                    tag.className = 'agent-question-single-tag';
+                    tag.textContent = '单选';
+                    (heading || item).append(tag);
                 }
                 optionList.forEach(function (option) {
                     const button = document.createElement('button');
@@ -294,7 +297,7 @@
         const list = document.createElement('div');
         list.className = isBatch ? 'agent-question-batch' : 'agent-question-single';
         questions.forEach(function (question, index) { buildRow(question, index, list); });
-        card.append(list, progress, confirm, hint, errorNote);
+        card.append(list, errorNote, actions);
 
         async function submit() {
             if (busy || answered || disposed) return false;
@@ -365,7 +368,7 @@
             cancel.className = 'agent-question-cancel';
             cancel.textContent = '停止本次处理';
             cancel.addEventListener('click', function () { if (!busy) onCancel(); });
-            card.append(cancel);
+            actions.append(cancel);
             controls.push(cancel);
         }
 
