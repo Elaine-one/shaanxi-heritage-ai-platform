@@ -1,1177 +1,489 @@
-// 创作中心页面JavaScript
-
+// 创作者中心：统一列表、真实指标与作品编辑。接口由现有创作 API 提供。
 class CreationCenter {
     constructor() {
         this.currentUser = null;
         this.currentTab = 'my-creations';
-        this.creations = [];
-        this.viewHistory = [];
-        this.favorites = [];
-        
-        this.init();
+        this.collections = {};
+        this.errors = {};
+        this.requests = {};
+        this.filters = {};
+        this.pageSize = 8;
+        this.ready = this.init();
     }
 
     async init() {
-        // 检查登录状态
-        const isLoggedIn = await window.checkLoginStatus();
-        if (!isLoggedIn) {
-            this.redirectToLogin();
-            return;
-        }
-
-        // 获取当前用户信息 - 使用checkBackendAuth确保获取最新信息
-        const userData = await window.checkBackendAuth(true);
-        if (!userData) {
-            this.redirectToLogin();
-            return;
-        }
-        this.currentUser = userData;
-        
-        // 初始化数据数组
-        this.likedCreations = [];
-
-        // 初始化事件监听器
-        this.initEventListeners();
-        
-        // 加载用户数据
-        await this.loadUserData();
-        
-        // 加载创作数据
-        await this.loadCreations();
-        
-        // 加载浏览历史
-        await this.loadViewHistory();
-        
-        // 加载收藏数据
-        await this.loadFavorites();
-        
-        // 初始化图表
-        this.initCharts();
-        
-        // 初始化自动更新
-        this.initAutoUpdate();
-    }
-
-    initEventListeners() {
-        // 标签页切换
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                this.switchTab(e.target.dataset.tab);
-            });
-        });
-
-        // 创作状态筛选
-        document.querySelectorAll('.filter-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                this.filterCreations(e.target.dataset.status);
-            });
-        });
-
-        // 清空浏览历史
-        document.getElementById('clearHistoryBtn').addEventListener('click', () => {
-            this.clearViewHistory();
-        });
-
-        // 导出数据
-        document.getElementById('exportDataBtn').addEventListener('click', () => {
-            this.exportData();
-        });
-
-        // 删除账户
-        document.getElementById('deleteAccountBtn').addEventListener('click', () => {
-            this.deleteAccount();
-        });
-
-        // 统计时间范围切换
-        document.getElementById('analyticsRange').addEventListener('change', (e) => {
-            this.updateAnalytics(e.target.value);
-        });
-
-        // 设置保存
-        document.getElementById('autoSaveDraft').addEventListener('change', (e) => {
-            this.saveSetting('autoSaveDraft', e.target.checked);
-        });
-
-        document.getElementById('emailNotifications').addEventListener('change', (e) => {
-            this.saveSetting('emailNotifications', e.target.checked);
-        });
-
-        document.getElementById('defaultVisibility').addEventListener('change', (e) => {
-            this.saveSetting('defaultVisibility', e.target.value);
-        });
-    }
-    
-    // 加载用户点赞的创作
-    async loadLikedCreations() {
+        this.bindEvents();
         try {
-            // 使用正确的API端点获取点赞数据
-            const response = await fetch('/api/creation-likes/');
-            if (response.ok) {
-                const data = await response.json();
-                // 确保likedCreations是数组
-                this.likedCreations = Array.isArray(data) ? data : (data.results || []);
-                this.renderLikedCreations();
-            } else {
-                console.error('加载点赞创作失败，HTTP状态:', response.status);
+            this.currentUser = await window.checkBackendAuth(true);
+            if (!this.currentUser) {
+                this.showSignedOut();
+                return;
             }
+            await this.loadProfile();
+            const requestedTab = new URLSearchParams(window.location.search).get('tab');
+            await this.switchTab(this.tabInfo()[requestedTab] ? requestedTab : 'my-creations');
+            if (this.currentTab !== 'my-creations') await this.loadCollection('my-creations');
         } catch (error) {
-            console.error('加载点赞创作失败:', error);
+            this.showState('暂时无法连接创作者中心', error.message, 'retry');
         }
     }
-    
-    // 渲染用户点赞的创作
-    renderLikedCreations() {
-        const container = document.getElementById('likedList');
-        
-        if (this.likedCreations.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-heart"></i>
-                    <h3>暂无点赞内容</h3>
-                    <p>去发现并点赞您喜欢的创作吧！</p>
-                </div>
-            `;
-            return;
-        }
 
-        container.innerHTML = this.likedCreations.map(item => {
-            const creation = item.creation || item;
-            return `
-            <div class="liked-item" data-id="${creation.id}">
-                <div class="liked-preview">
-                    ${this.renderMedia(creation)}
-                </div>
-                <div class="liked-info">
-                    <h4 class="liked-title">${creation.title}</h4>
-                    <p class="liked-author">作者：${creation.user?.display_name || creation.author?.display_name || '未知作者'}</p>
-                    <div class="liked-meta">
-                        <span class="liked-date">点赞时间：${this.formatDate(item.created_at || creation.updated_at)}</span>
-                        <span class="liked-views"><i class="fas fa-eye"></i> ${creation.view_count || 0}</span>
-                        <span class="liked-likes"><i class="fas fa-heart"></i> ${creation.like_count || 0}</span>
-                    </div>
-                </div>
-                <div class="liked-actions">
-                    <button class="action-btn view" onclick="creationCenter.viewCreation(${creation.id})"><i class="fas fa-eye"></i> 查看</button>
-                </div>
-            </div>
-            `;
-        }).join('');
+    tabInfo() {
+        return {
+            'my-creations': ['作品管理', '管理你的非遗作品，让创作持续发生。', '/api/creations/my_creations/'],
+            'view-history': ['浏览历史', '重温看过的作品，继续发现非遗之美。', '/api/creation-history/'],
+            favorites: ['我的收藏', '保存喜爱的作品，留住每一次灵感。', '/api/creation-favorites/'],
+            liked: ['我的点赞', '那些让你心动的创作，都在这里。', '/api/creation-likes/'],
+            analytics: ['数据概览', '了解作品积累的关注与互动。'],
+            settings: ['账户与数据', '管理个人资料与作品数据。']
+        };
     }
 
-    async loadUserData() {
-        try {
-            // 更新用户信息显示
-            const avatarElement = document.getElementById('userAvatar');
-            const displayNameElement = document.getElementById('userDisplayName');
-            const bioElement = document.getElementById('userBio');
-            
-            if (avatarElement) {
-                // 尝试从API获取完整用户信息（包含头像）
-                let userData = null;
-                try {
-                    // 使用user-profile-api.js中的getUserProfile方法获取完整用户信息
-                    if (window.API && window.API.userProfile) {
-                        userData = await window.API.userProfile.getUserProfile();
-                        console.log('从user-profile-api获取的用户信息:', userData);
-                    } else {
-                        // 如果API不可用，尝试从checkBackendAuth获取
-                        userData = await window.checkBackendAuth(true);
-                        console.log('从checkBackendAuth获取的用户信息:', userData);
-                    }
-                } catch (error) {
-                    console.error('获取用户信息失败:', error);
-                    userData = this.currentUser;
-                    console.log('使用this.currentUser:', userData);
-                }
-                
-                // 处理头像显示
-                let avatarUrl = null;
-                
-                // 优先从profile获取头像
-                if (userData.profile && userData.profile.avatar) {
-                    avatarUrl = userData.profile.avatar;
-                } else if (userData.avatar) {
-                    // 尝试使用当前用户对象中的头像
-                    avatarUrl = userData.avatar;
-                }
-                
-                console.log('处理前的头像URL:', avatarUrl);
-                
-                if (avatarUrl) {
-                    // 直接使用获取到的头像URL，不需要再添加域名
-                    // 因为从API获取的应该是完整的URL或可以直接使用的相对URL
-                    avatarElement.src = avatarUrl;
-                } else {
-                    // 没有头像，显示默认头像
-                    avatarElement.src = '../static/common/default-avatar.png';
-                }
-                
-                // 添加错误处理，确保在头像加载失败时显示默认头像
-                avatarElement.onerror = function() {
-                    console.error('头像加载失败，使用默认头像');
-                    this.src = '../static/common/default-avatar.png';
-                };
-            }
-            
-            if (displayNameElement) {
-                // 优先使用profile.display_name，然后是username
-                const displayName = this.currentUser.profile?.display_name || this.currentUser.username || this.currentUser.name || '用户';
-                displayNameElement.textContent = displayName;
-            }
-            
-            if (bioElement) {
-                bioElement.textContent = this.currentUser.profile?.bio || this.currentUser.bio || this.currentUser.description || '管理您的创作内容和数据';
-            }
+    bindEvents() {
+        document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => this.switchTab(button.dataset.tab)));
+        document.querySelectorAll('[data-action="create"]').forEach(button => button.addEventListener('click', () => this.openEditor()));
+        document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()));
+        document.querySelectorAll('dialog').forEach(dialog => {
+            dialog.addEventListener('cancel', event => { if (dialog.id === 'workEditor' && this.saving) event.preventDefault(); });
+            dialog.addEventListener('click', event => { if (event.target === dialog && event.clientX !== 0) {
+                if (dialog.id === 'workEditor' && this.saving) return;
+                const bounds = dialog.getBoundingClientRect();
+                if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+            } });
+        });
+        document.querySelectorAll('[data-status]').forEach(button => button.addEventListener('click', () => {
+            this.getFilters().status = button.dataset.status;
+            this.getFilters().page = 1;
+            this.renderList();
+        }));
+        for (const [id, key, event] of [['workSearch','search','input'],['typeFilter','type','change'],['sortOrder','sort','change']]) {
+            document.getElementById(id).addEventListener(event, e => {
+                this.getFilters()[key] = e.target.value;
+                this.getFilters().page = 1;
+                this.renderList();
+            });
+        }
+        document.getElementById('previousPage').onclick = () => this.changePage(-1);
+        document.getElementById('nextPage').onclick = () => this.changePage(1);
+        document.getElementById('refreshBtn').onclick = () => this.refreshAllData();
+        document.getElementById('clearHistoryBtn').onclick = () => this.clearViewHistory();
+        document.getElementById('exportDataBtn').onclick = () => this.exportData();
+        document.getElementById('analyticsRange').onchange = () => this.renderAnalytics();
+        document.getElementById('editorForm').onsubmit = event => { event.preventDefault(); this.saveWork(event.submitter); };
+        document.getElementById('editType').onchange = () => this.updateFileHint();
+        document.getElementById('workList').onclick = event => {
+            const button = event.target.closest('[data-action]');
+            if (!button) return;
+            const { action, id } = button.dataset;
+            if (action === 'retry') this.loadCollection(this.currentTab, true);
+            if (action === 'reset') this.resetFilters();
+            if (action === 'create') this.openEditor();
+            if (action === 'edit') this.openEditor(id);
+            if (action === 'view') this.viewCreation(id);
+            if (action === 'comments') this.viewComments(id);
+            if (action === 'delete') this.deleteCreation(id);
+            if (action === 'unfavorite') this.unfavorite(id);
+        };
+    }
 
-            // 加载统计数据，添加错误处理
+    async loadProfile() {
+        const name = this.currentUser.profile?.display_name || this.currentUser.display_name || this.currentUser.username || '创作者';
+        document.getElementById('userDisplayName').textContent = name;
+        let profile = this.currentUser;
+        try { profile = await window.API.userProfile.getUserProfile(); } catch (_) { /* 账户接口仍可提供基本资料 */ }
+        const avatar = document.getElementById('userAvatar');
+        avatar.src = this.mediaUrl(profile?.avatar || profile?.profile?.avatar || this.currentUser.profile?.avatar) || '../static/common/default-avatar.png';
+        avatar.onerror = () => { avatar.onerror = null; avatar.src = '../static/common/default-avatar.png'; };
+    }
+
+    showSignedOut() {
+        document.querySelector('.metrics').hidden = true;
+        document.getElementById('statusFilter').hidden = true;
+        document.querySelector('.list-toolbar').hidden = true;
+        this.showState('登录后管理你的作品', '作品、收藏与创作数据会在登录后显示。');
+        document.getElementById('workList').innerHTML += '<div class="login-action"><a class="primary" href="login.html?redirect=%2Fpages%2Fcreation-center.html">前往登录</a></div>';
+        document.getElementById('refreshBtn').disabled = true;
+        document.querySelectorAll('.studio-sidebar button').forEach(button => button.disabled = true);
+    }
+
+    getFilters() {
+        return this.filters[this.currentTab] ||= { status: 'all', search: '', type: 'all', sort: 'latest', page: 1 };
+    }
+
+    async switchTab(tab) {
+        const info = this.tabInfo()[tab];
+        if (!info) return;
+        if (this.currentTab !== tab) window.scrollTo({ top: 0, behavior: 'instant' });
+        this.currentTab = tab;
+        document.querySelectorAll('[data-tab]').forEach(button => {
+            const active = button.dataset.tab === tab;
+            button.classList.toggle('active', active);
+            if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+        });
+        document.getElementById('pageTitle').textContent = info[0];
+        document.getElementById('pageDescription').textContent = info[1];
+        const isList = Boolean(info[2]);
+        document.getElementById('listPanel').hidden = !isList;
+        document.getElementById('analyticsPanel').hidden = tab !== 'analytics';
+        document.getElementById('settingsPanel').hidden = tab !== 'settings';
+        if (isList) {
+            const filters = this.getFilters();
+            document.getElementById('workSearch').value = filters.search;
+            document.getElementById('typeFilter').value = filters.type;
+            document.getElementById('sortOrder').value = filters.sort;
+            window.UnifiedSelect?.refresh();
+            document.getElementById('statusFilter').hidden = tab !== 'my-creations';
+            document.getElementById('clearHistoryBtn').hidden = tab !== 'view-history';
+            document.getElementById('listHeading').textContent = tab === 'my-creations' ? '全部作品' : info[0];
+            if (this.collections[tab]) this.renderList();
+            else await this.loadCollection(tab);
+        } else if (tab === 'analytics') {
+            if (!this.collections['my-creations']) await this.loadCollection('my-creations');
+            this.renderAnalytics();
+        }
+    }
+
+    async request(url, options = {}) {
+        const config = { credentials: 'same-origin', ...options, headers: { ...options.headers } };
+        if (options.method && options.method !== 'GET') {
+            const tokenResponse = await fetch('/api/auth/csrf/', { credentials: 'same-origin' });
+            if (!tokenResponse.ok) throw new Error('无法获取安全令牌，请刷新后重试');
+            const token = await tokenResponse.json();
+            config.headers['X-CSRFToken'] = token.csrfToken || token.csrf_token || '';
+            if (!config.headers['X-CSRFToken']) throw new Error('无法获取安全令牌，请刷新后重试');
+        }
+        const response = await fetch(url, config);
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            const message = data.detail || data.error || Object.values(data).flat().filter(value => typeof value === 'string').join('；');
+            throw new Error(typeof message === 'string' && message ? message : '请求失败，请稍后重试');
+        }
+        if (response.status === 204) return null;
+        return response.json();
+    }
+
+    async fetchAll(url) {
+        const rows = [], seen = new Set();
+        let next = url;
+        while (next) {
+            const parsed = new URL(next, window.location.origin);
+            if (parsed.origin !== window.location.origin || !parsed.pathname.startsWith('/api/') || seen.has(parsed.href)) throw new Error('分页数据异常，请重新加载');
+            seen.add(parsed.href);
+            const data = await this.request(parsed.pathname + parsed.search);
+            if (Array.isArray(data)) { rows.push(...data); break; }
+            if (!Array.isArray(data.results)) throw new Error('数据格式异常，请重新加载');
+            rows.push(...data.results);
+            next = data.next;
+        }
+        return rows;
+    }
+
+    async loadCollection(tab, force = false) {
+        if (this.pending?.[tab] && !force) return this.pending[tab];
+        this.pending ||= {};
+        const requestId = this.requests[tab] = (this.requests[tab] || 0) + 1;
+        if (this.currentTab === tab) this.showState('正在加载…', '', null, true);
+        const operation = (async () => {
             try {
-                await this.loadUserStats();
+                const rows = await this.fetchAll(this.tabInfo()[tab][2]);
+                if (this.requests[tab] !== requestId) return;
+                this.collections[tab] = rows;
+                delete this.errors[tab];
+                if (tab === 'my-creations') this.updateMetrics();
+                if (this.currentTab === tab) this.renderList();
+                if (tab === 'my-creations' && this.currentTab === 'analytics') this.renderAnalytics();
             } catch (error) {
-                console.error('加载用户统计数据失败:', error);
-                // 统计数据加载失败时，从创作列表计算
-                this.calculateStatsFromCreations();
+                if (this.requests[tab] !== requestId) return;
+                this.errors[tab] = error.message;
+                if (this.currentTab === tab) this.showState('暂时没有加载出来', error.message, 'retry');
+                if (tab === 'my-creations' && this.currentTab === 'analytics') this.renderAnalytics();
+            } finally {
+                if (this.requests[tab] === requestId) delete this.pending[tab];
             }
-            
-        } catch (error) {
-            console.error('加载用户数据失败:', error);
-            // 出错时显示默认头像
-            const avatarElement = document.getElementById('userAvatar');
-            if (avatarElement) {
-                avatarElement.src = '../static/common/default-avatar.png';
-            }
-            // 出错时从创作列表计算统计数据
-            this.calculateStatsFromCreations();
-        }
+        })();
+        this.pending[tab] = operation;
+        return operation;
     }
 
-    async loadUserStats() {
-        try {
-            // 从创作列表计算统计数据，避免重复的API请求
-            this.calculateStatsFromCreations();
-        } catch (error) {
-            console.error('计算用户统计数据失败:', error);
-        }
+    normalizeRecord(item, tab = this.currentTab) {
+        if (item && Object.prototype.hasOwnProperty.call(item, 'creation') && (!item.creation || typeof item.creation !== 'object')) return null;
+        const wrapped = item?.creation && typeof item.creation === 'object';
+        const work = wrapped ? item.creation : item;
+        if (!work || !/^\d+$/.test(String(work.id))) return null;
+        return { work, recordId: item.id, time: tab === 'view-history' ? item.viewed_at : tab === 'my-creations' ? work.updated_at || work.created_at : item.created_at || work.updated_at };
     }
 
-    updateStatsDisplay(stats) {
-        // 更新统计数据显示，添加更健壮的默认值处理
-        document.getElementById('totalCreations').textContent = stats.total_creations || stats.total || 0;
-        document.getElementById('totalViews').textContent = stats.total_views || stats.views || 0;
-        document.getElementById('totalLikes').textContent = stats.total_likes || stats.likes || 0;
-        document.getElementById('totalFans').textContent = stats.total_fans || stats.fans || 0;
-    }
-    
-    // 渲染媒体内容
-    renderMedia(creation) {
-        // 处理媒体URL，确保正确的路径格式
-        const processMediaUrl = (url) => {
-            if (!url) return null;
-            if (url.startsWith('http')) return url;
-            if (url.startsWith('/media/')) return url;
-            if (url.startsWith('media/')) return `/${url}`;
-            return `/media/${url}`;
-        };
-        
-        console.log('渲染媒体:', creation);
-        
-        // 检查创作数据是否有媒体URL
-        let mediaUrl = null;
-        let posterUrl = null;
-        
-        // 统一处理不同类型的媒体URL
-        if (creation.type === 'video') {
-            mediaUrl = processMediaUrl(creation.video_url) || processMediaUrl(creation.url);
-            posterUrl = processMediaUrl(creation.thumbnail) || processMediaUrl(creation.image_url) || processMediaUrl(creation.cover);
-        } else if (creation.type === 'photo') {
-            mediaUrl = processMediaUrl(creation.image_url) || processMediaUrl(creation.url);
-        }
-        
-        switch (creation.type) {
-            case 'video':
-                return `
-                    <div style="position: relative; width: 100%; height: 100%; background: #000; display: flex; align-items: center; justify-content: center;">
-                        ${mediaUrl ? `
-                            <video style="width: 100%; height: 100%; object-fit: cover;" poster="${posterUrl || ''}" preload="metadata">
-                                <source src="${mediaUrl}" type="video/mp4">
-                                <source src="${mediaUrl}" type="video/webm">
-                                您的浏览器不支持视频播放
-                            </video>
-                        ` : `
-                            <div style="color: white; text-align: center;">
-                                <i class="fas fa-video" style="font-size: 3rem; margin-bottom: 10px;"></i>
-                                <div>视频文件缺失</div>
-                            </div>
-                        `}
-                    </div>
-                `;
-            case 'photo':
-                return `
-                    <div style="position: relative; width: 100%; height: 100%; background: #f0f0f0; display: flex; align-items: center; justify-content: center;">
-                        ${mediaUrl ? `
-                            <img src="${mediaUrl}" 
-                                 alt="${creation.title || '创作图片'}" 
-                                 style="width: 100%; height: 100%; object-fit: cover;">
-                        ` : `
-                            <div style="color: #666; text-align: center;">
-                                <i class="fas fa-image" style="font-size: 3rem; margin-bottom: 10px;"></i>
-                                <div>图片文件缺失</div>
-                            </div>
-                        `}
-                    </div>
-                `;
-            case 'music':
-                return `
-                    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column;">
-                        <i class="fas fa-music" style="font-size: 3rem; color: white; margin-bottom: 10px;"></i>
-                        <div style="color: white; font-size: 14px;">音频作品</div>
-                    </div>
-                `;
-            default:
-                return `
-                    <div style="background: #f8f9fa; height: 100%; display: flex; align-items: center; justify-content: center;">
-                        <i class="fas fa-file-alt" style="font-size: 3rem; color: #666;"></i>
-                    </div>
-                `;
-        }
-    }
-    
-    // 从创作列表中计算统计数据
-    calculateStatsFromCreations() {
-        // 计算创作数量
-        const totalCreations = this.creations.length || 0;
-        
-        // 计算总浏览量和总点赞数
-        const statsFromCreations = this.creations.reduce((acc, creation) => {
-            acc.views += creation.view_count || 0;
-            acc.likes += creation.like_count || 0;
-            return acc;
-        }, { views: 0, likes: 0 });
-        
-        // 更新显示
-        document.getElementById('totalCreations').textContent = totalCreations;
-        document.getElementById('totalViews').textContent = statsFromCreations.views;
-        document.getElementById('totalLikes').textContent = statsFromCreations.likes;
-        // 粉丝数无法从创作列表计算，保持原有值或设为0
-        const fansElement = document.getElementById('totalFans');
-        if (fansElement && fansElement.textContent === '0') {
-            fansElement.textContent = 0;
-        }
+    filteredRecords() {
+        const filters = this.getFilters(), query = filters.search.trim().toLocaleLowerCase();
+        const records = (this.collections[this.currentTab] || []).map(item => this.normalizeRecord(item)).filter(Boolean).filter(({work}) => {
+            return (this.currentTab !== 'my-creations' || filters.status === 'all' || work.status === filters.status) &&
+                (filters.type === 'all' || work.type === filters.type) &&
+                (!query || (String(work.title || '') + ' ' + String(work.description || '')).toLocaleLowerCase().includes(query));
+        });
+        return records.sort((a, b) => filters.sort === 'views' ? this.number(b.work.view_count) - this.number(a.work.view_count) : filters.sort === 'likes' ? this.number(b.work.like_count) - this.number(a.work.like_count) : (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
     }
 
-    async loadCreations() {
-        try {
-            const response = await fetch('/api/creations/my_creations/');
-            if (response.ok) {
-                const data = await response.json();
-                // 确保creations是数组
-                this.creations = Array.isArray(data) ? data : (data.results || []);
-                this.renderCreations();
-                // 加载成功后计算统计数据
-                this.calculateStatsFromCreations();
-            } else {
-                console.error('加载创作列表失败，HTTP状态:', response.status);
-                // 即使API请求失败，也确保渲染现有的创作数据
-                if (this.creations.length > 0) {
-                    this.renderCreations();
-                }
-            }
-        } catch (error) {
-            console.error('加载创作列表失败:', error);
-            // 出错时使用现有的创作数据
-            if (this.creations.length > 0) {
-                this.renderCreations();
-                this.calculateStatsFromCreations();
-            }
-        }
-    }
-
-    async loadViewHistory() {
-        try {
-            const response = await fetch('/api/creations/view_history/');
-            if (response.ok) {
-                const data = await response.json();
-                // 确保viewHistory是数组
-                this.viewHistory = Array.isArray(data) ? data : (data.results || []);
-                this.renderViewHistory();
-            }
-        } catch (error) {
-            console.error('加载浏览历史失败:', error);
-        }
-    }
-
-    async loadFavorites() {
-        try {
-            const response = await fetch('/api/creation-favorites/');
-            if (response.ok) {
-                const data = await response.json();
-                // 确保favorites是数组
-                this.favorites = Array.isArray(data) ? data : (data.results || []);
-                this.renderFavorites();
-            }
-        } catch (error) {
-            console.error('加载收藏列表失败:', error);
-        }
-    }
-
-    renderCreations() {
-        const container = document.getElementById('myCreationsList');
-        
-        if (this.creations.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-video"></i>
-                    <h3>暂无创作内容</h3>
-                    <p>开始您的第一个创作吧！</p>
-                    <button class="create-btn" onclick="window.location.href='user-creation.html'">
-                        发布创作
-                    </button>
-                </div>
-            `;
+    renderList() {
+        const tab = this.currentTab;
+        if (!this.tabInfo()[tab]?.[2]) return;
+        if (this.errors[tab]) { this.showState('暂时没有加载出来', this.errors[tab], 'retry'); return; }
+        const filters = this.getFilters(), records = this.filteredRecords(), total = records.length;
+        document.querySelectorAll('[data-status]').forEach(button => { const active = button.dataset.status === filters.status; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
+        document.getElementById('listCount').textContent = total + ' 件作品';
+        document.getElementById('clearHistoryBtn').disabled = !(this.collections['view-history'] || []).length;
+        filters.page = Math.max(1, Math.min(filters.page, Math.ceil(total / this.pageSize) || 1));
+        if (!total) {
+            const filtered = filters.status !== 'all' || filters.search || filters.type !== 'all';
+            const titles = { 'my-creations':'还没有作品，开始第一次创作吧', 'view-history':'还没有浏览记录', favorites:'还没有收藏的作品', liked:'还没有点赞的作品' };
+            this.showState(filtered ? '没有符合条件的作品' : titles[tab], filtered ? '调整关键词、类型或状态再试试。' : '每一次记录，都是非遗传承的一部分。', filtered ? 'reset' : tab === 'my-creations' ? 'create' : 'discover');
             return;
         }
-
-        container.innerHTML = this.creations.map(creation => `
-            <div class="creation-item" data-id="${creation.id}">
-                <div class="creation-preview">
-                    ${this.renderMedia(creation)}
-                    <div class="creation-status ${creation.status}">${this.getStatusLabel(creation.status)}</div>
-                </div>
-                <div class="creation-info">
-                    <h4 class="creation-title">${creation.title}</h4>
-                    <p class="creation-description">${creation.description}</p>
-                    <div class="creation-meta">
-                        <span class="creation-date">${this.formatDate(creation.created_at)}</span>
-                        <span class="creation-views"><i class="fas fa-eye"></i> ${creation.view_count || 0}</span>
-                        <span class="creation-likes"><i class="fas fa-heart"></i> ${creation.like_count || 0}</span>
-                    </div>
-                    <div class="creation-actions">
-                        <button class="action-btn edit" onclick="creationCenter.editCreation(${creation.id})">
-                            <i class="fas fa-edit"></i> 编辑
-                        </button>
-                        <button class="action-btn delete" onclick="creationCenter.deleteCreation(${creation.id})">
-                            <i class="fas fa-trash"></i> 删除
-                        </button>
-                        <button class="action-btn view" onclick="creationCenter.viewCreation(${creation.id})">
-                            <i class="fas fa-external-link-alt"></i> 查看
-                        </button>
-                        <button class="action-btn comments" onclick="creationCenter.viewComments(${creation.id})">
-                            <i class="fas fa-comments"></i> 评论
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `).join('');
+        const start = (filters.page - 1) * this.pageSize;
+        document.getElementById('workList').innerHTML = records.slice(start, start + this.pageSize).map(record => this.renderRow(record)).join('');
+        document.getElementById('workList').setAttribute('aria-busy', 'false');
+        document.getElementById('listFooter').hidden = false;
+        document.getElementById('pageInfo').textContent = '显示 ' + (start + 1) + '–' + Math.min(start + this.pageSize, total) + ' / ' + total + ' 件';
+        document.getElementById('pageNumber').textContent = filters.page + ' / ' + Math.ceil(total / this.pageSize);
+        document.getElementById('previousPage').disabled = filters.page <= 1;
+        document.getElementById('nextPage').disabled = start + this.pageSize >= total;
     }
 
-    renderViewHistory() {
-        const container = document.getElementById('historyList');
-        
-        if (this.viewHistory.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-history"></i>
-                    <h3>暂无浏览历史</h3>
-                    <p>开始浏览其他用户的创作吧！</p>
-                </div>
-            `;
-            return;
-        }
-
-        container.innerHTML = this.viewHistory.map(item => `
-            <div class="history-item">
-                <div class="history-preview">
-                    ${this.renderMedia(item.creation)}
-                </div>
-                <div class="history-info">
-                    <h4 class="history-title">${item.creation.title}</h4>
-                    <p class="history-author">作者：${item.creation.author.display_name}</p>
-                    <div class="history-meta">
-                        <span class="history-date">浏览时间：${this.formatDate(item.viewed_at)}</span>
-                        <span class="history-duration">浏览时长：${this.formatDuration(item.view_duration)}</span>
-                    </div>
-                </div>
-                <div class="history-actions">
-                    <button class="action-btn view" onclick="creationCenter.viewCreation(${item.creation.id})"><i class="fas fa-eye"></i> 再次查看</button>
-                </div>
-            </div>
-        `).join('');
+    renderRow({work, recordId, time}) {
+        const own = this.currentTab === 'my-creations', id = Number(work.id);
+        const status = this.statusLabel(work.status);
+        const author = work.user?.display_name || work.user?.profile?.display_name || work.user?.username || work.author?.display_name || work.author?.username || '创作者';
+        const dates = { 'my-creations':'更新于', 'view-history':'浏览于', favorites:'收藏于', liked:'点赞于' };
+        const actions = own ? '<button data-action="edit" data-id="' + id + '">编辑</button><button data-action="comments" data-id="' + id + '">评论</button><button class="text-danger" data-action="delete" data-id="' + id + '">删除</button>' : '<button data-action="view" data-id="' + id + '">查看作品</button>' + (this.currentTab === 'favorites' ? '<button data-action="unfavorite" data-id="' + Number(recordId) + '">取消收藏</button>' : '');
+        return '<article class="work-row" data-id="' + id + '"><button class="work-cover" data-action="view" data-id="' + id + '" aria-label="查看作品：' + this.escape(work.title) + '">' + this.renderMedia(work) + '<span class="type-badge">' + this.typeLabel(work.type) + '</span></button><div class="work-details"><button class="work-title" data-action="view" data-id="' + id + '">' + this.escape(work.title || '未命名作品') + '</button><p class="work-description">' + this.escape(work.description || '暂无说明') + '</p><div class="work-meta">' + (own ? '<span class="status ' + this.safeStatus(work.status) + '">' + status + '</span><span>' + (work.is_public === false ? '仅自己可见' : '公开') + '</span>' : '<span>' + this.escape(author) + '</span>') + '<span>' + dates[this.currentTab] + ' ' + this.formatDate(time) + '</span></div></div><div class="work-side"><div class="work-numbers"><span><strong>' + this.number(work.view_count) + '</strong>浏览</span><span><strong>' + this.number(work.like_count) + '</strong>点赞</span><span><strong>' + this.number(work.comment_count) + '</strong>评论</span></div><div class="row-actions">' + actions + '</div></div></article>';
     }
 
-    renderFavorites() {
-        const container = document.getElementById('favoritesList');
-        
-        if (this.favorites.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-heart"></i>
-                    <h3>暂无收藏内容</h3>
-                    <p>发现并收藏您喜欢的创作吧！</p>
-                </div>
-            `;
-            return;
-        }
-
-        container.innerHTML = this.favorites.filter(favorite => favorite && favorite.creation).map(favorite => {
-            // 安全获取作者名称
-            let authorName = '未知作者';
-            if (favorite.creation.author && favorite.creation.author.display_name) {
-                authorName = favorite.creation.author.display_name;
-            } else if (favorite.creation.user && favorite.creation.user.display_name) {
-                authorName = favorite.creation.user.display_name;
-            } else if (favorite.creation.author && favorite.creation.author.username) {
-                authorName = favorite.creation.author.username;
-            } else if (favorite.creation.user && favorite.creation.user.username) {
-                authorName = favorite.creation.user.username;
-            }
-            
-            return `
-                <div class="favorite-item">
-                    <div class="favorite-preview">
-                        ${this.renderMedia(favorite.creation)}
-                    </div>
-                    <div class="favorite-info">
-                        <h4 class="favorite-title">${favorite.creation.title || '无标题'}</h4>
-                        <p class="favorite-author">作者：${authorName}</p>
-                        <div class="favorite-meta">
-                            <span class="favorite-date">收藏时间：${this.formatDate(favorite.created_at)}</span>
-                            <span class="favorite-views"><i class="fas fa-eye"></i> ${favorite.creation.view_count || 0}</span>
-                            <span class="favorite-likes"><i class="fas fa-heart"></i> ${favorite.creation.like_count || 0}</span>
-                        </div>
-                    </div>
-                    <div class="favorite-actions">
-                        <button class="action-btn view" onclick="creationCenter.viewCreation(${favorite.creation.id})"><i class="fas fa-eye"></i> 查看</button>
-                        <button class="action-btn unfavorite" onclick="creationCenter.unfavorite(${favorite.id})"><i class="fas fa-heart-broken"></i> 取消收藏</button>
-                    </div>
-                </div>
-            `;
-        }).join('');
+    renderMedia(work) {
+        const image = this.mediaUrl(work.thumbnail || work.image_url || (work.type === 'photo' ? work.media_file || work.url : ''));
+        if (image) return '<img src="' + this.escape(image) + '" alt="" loading="lazy">';
+        const video = work.type === 'video' && this.mediaUrl(work.video_url || work.media_file || work.url);
+        if (video) return '<video src="' + this.escape(video) + '#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video>';
+        return '<i class="fas ' + ({video:'fa-video', photo:'fa-image', article:'fa-file-lines', music:'fa-music'}[work.type] || 'fa-file') + ' cover-placeholder" aria-hidden="true"></i>';
     }
 
-    switchTab(tabName) {
-        // 更新标签按钮状态
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-            btn.classList.remove('active');
-        });
-        document.querySelector(`[data-tab="${tabName}"]`).classList.add('active');
-
-        // 更新内容区域
-        document.querySelectorAll('.tab-content').forEach(content => {
-            content.classList.remove('active');
-        });
-        document.getElementById(tabName).classList.add('active');
-
-        this.currentTab = tabName;
-
-        // 加载对应数据
-        switch (tabName) {
-            case 'my-creations':
-                this.loadCreations();
-                break;
-            case 'view-history':
-                this.loadViewHistory();
-                break;
-            case 'favorites':
-                this.loadFavorites();
-                break;
-            case 'liked':
-                this.loadLikedCreations();
-                break;
-            case 'analytics':
-                this.updateAnalytics(document.getElementById('analyticsRange').value);
-                break;
-        }
+    showState(title, description = '', action, busy = false) {
+        const buttons = { retry:['重试','retry'], reset:['清除筛选','reset'], create:['发布第一件作品','create'] };
+        const item = buttons[action];
+        document.getElementById('workList').innerHTML = '<div class="list-state" role="' + (busy ? 'status' : 'region') + '"><i class="' + (busy ? 'fas fa-circle-notch fa-spin' : 'far fa-folder-open') + '" aria-hidden="true"></i><h3>' + this.escape(title) + '</h3><p>' + this.escape(description) + '</p>' + (item ? '<button class="quiet-button" data-action="' + item[1] + '">' + item[0] + '</button>' : action === 'discover' ? '<a class="quiet-button" href="user-creation.html">去发现作品</a>' : '') + '</div>';
+        document.getElementById('workList').setAttribute('aria-busy', String(busy));
+        document.getElementById('listFooter').hidden = true;
     }
 
-    filterCreations(status) {
-        // 更新筛选按钮状态
-        document.querySelectorAll('.filter-btn').forEach(btn => {
-            btn.classList.remove('active');
-        });
-        document.querySelector(`[data-status="${status}"]`).classList.add('active');
-
-        // 根据状态筛选创作
-        let filteredCreations = this.creations;
-        if (status !== 'all') {
-            filteredCreations = this.creations.filter(creation => creation.status === status);
-        }
-
-        // 重新渲染创作列表
-        this.renderFilteredCreations(filteredCreations);
+    resetFilters() {
+        delete this.filters[this.currentTab];
+        this.switchTab(this.currentTab);
     }
 
-    renderFilteredCreations(creations) {
-        const container = document.getElementById('myCreationsList');
-        
-        if (creations.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-search"></i>
-                    <h3>暂无符合条件的创作</h3>
-                    <p>尝试调整筛选条件或发布新的创作</p>
-                </div>
-            `;
-            return;
-        }
-
-        // 使用相同的渲染逻辑，但只显示筛选后的创作
-        container.innerHTML = creations.map(creation => `
-            <div class="creation-item" data-id="${creation.id}">
-                <div class="creation-preview">
-                    <img src="${creation.thumbnail || '../static/common/default-thumbnail.png'}" 
-                         alt="${creation.title}"
-                         onerror="this.src='../static/common/default-thumbnail.png'">
-                    <div class="creation-status ${creation.status}">${this.getStatusLabel(creation.status)}</div>
-                </div>
-                <div class="creation-info">
-                    <h4 class="creation-title">${creation.title}</h4>
-                    <p class="creation-description">${creation.description}</p>
-                    <div class="creation-meta">
-                        <span class="creation-date">${this.formatDate(creation.created_at)}</span>
-                        <span class="creation-views"><i class="fas fa-eye"></i> ${creation.view_count || 0}</span>
-                        <span class="creation-likes"><i class="fas fa-heart"></i> ${creation.like_count || 0}</span>
-                    </div>
-                    <div class="creation-actions">
-                        <button class="action-btn edit" onclick="creationCenter.editCreation(${creation.id})">
-                            <i class="fas fa-edit"></i> 编辑
-                        </button>
-                        <button class="action-btn delete" onclick="creationCenter.deleteCreation(${creation.id})">
-                            <i class="fas fa-trash"></i> 删除
-                        </button>
-                        <button class="action-btn view" onclick="creationCenter.viewCreation(${creation.id})">
-                            <i class="fas fa-external-link-alt"></i> 查看
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `).join('');
+    changePage(delta) {
+        this.getFilters().page += delta;
+        this.renderList();
+        document.getElementById('listPanel').scrollIntoView({ block:'start', behavior:'auto' });
     }
 
-    initCharts() {
-        // 初始化图表容器
-        this.viewsChart = new Chart(document.getElementById('viewsChart'), {
-            type: 'line',
-            data: {
-                labels: [],
-                datasets: [{
-                    label: '浏览数',
-                    data: [],
-                    borderColor: '#007bff',
-                    backgroundColor: 'rgba(0, 123, 255, 0.1)',
-                    tension: 0.4
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: {
-                    legend: {
-                        display: false
-                    }
-                }
-            }
-        });
-
-        this.typeChart = new Chart(document.getElementById('typeChart'), {
-            type: 'doughnut',
-            data: {
-                labels: [],
-                datasets: [{
-                    data: [],
-                    backgroundColor: ['#007bff', '#28a745', '#ffc107', '#dc3545', '#6f42c1']
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: {
-                    legend: {
-                        position: 'bottom'
-                    }
-                }
-            }
-        });
+    updateMetrics() {
+        const works = this.collections['my-creations'] || [];
+        for (const [id, value] of [['totalCreations', works.length], ['totalViews', this.sum(works,'view_count')], ['totalLikes',this.sum(works,'like_count')], ['totalComments',this.sum(works,'comment_count')]]) document.getElementById(id).textContent = value.toLocaleString('zh-CN');
     }
 
-    async updateAnalytics(range) {
+    analyticsWorks(range, now = new Date()) {
+        const works = this.collections['my-creations'] || [];
+        if (range === 'all') return works;
+        const since = new Date(now); since.setHours(0,0,0,0); since.setDate(since.getDate() - Number(range) + 1);
+        return works.filter(work => Date.parse(work.created_at) >= since.getTime() && Date.parse(work.created_at) <= now.getTime());
+    }
+
+    renderAnalytics() {
+        const container = document.getElementById('analyticsContent');
+        if (this.errors['my-creations']) { container.innerHTML = '<p class="list-state">作品数据暂时不可用，请点击右上角刷新数据。</p>'; return; }
+        const range = document.getElementById('analyticsRange').value;
+        const works = this.analyticsWorks(range), types = ['video','photo','article','music'];
+        document.getElementById('analyticsScope').textContent = '按作品创建时间筛选。浏览、点赞和评论为这些作品的累计指标，不代表期间新增量。';
+        const top = [...works].sort((a,b) => this.number(b.view_count) - this.number(a.view_count)).slice(0,5);
+        container.innerHTML = '<div class="analytics-summary"><div><strong>' + works.length + '</strong>范围内作品</div><div><strong>' + this.sum(works,'view_count') + '</strong>作品累计浏览</div><div><strong>' + this.sum(works,'like_count') + '</strong>作品累计获赞</div></div><div class="analytics-grid"><div class="analytics-card"><h3>作品类型分布</h3>' + types.map(type => {
+            const count = works.filter(work => work.type === type).length;
+            return '<div class="type-row"><span>' + this.typeLabel(type) + '</span><div class="type-track"><span style="width:' + (works.length ? count / works.length * 100 : 0) + '%"></span></div><span>' + count + '</span></div>';
+        }).join('') + '</div><div class="analytics-card"><h3>浏览最多的作品</h3>' + (top.length ? top.map((work,index) => '<div class="ranking-row"><span>' + (index+1) + '. ' + this.escape(work.title) + '</span><span>' + this.number(work.view_count) + ' 浏览</span></div>').join('') : '<p class="muted">这个时间范围内还没有作品。</p>') + '</div></div>';
+    }
+
+    openEditor(id) {
+        if (!this.currentUser || this.saving) return;
+        const work = id ? (this.collections['my-creations'] || []).find(work => String(work.id) === String(id)) : null;
+        if (id && !work) return;
+        this.editingId = work?.id || null;
+        this.editingWork = work;
+        document.getElementById('editorForm').reset();
+        document.getElementById('editorHeading').textContent = work ? '编辑作品' : '发布作品';
+        document.getElementById('editTitle').value = work?.title || '';
+        document.getElementById('editDescription').value = work?.description || '';
+        document.getElementById('editType').value = work?.type || 'video';
+        document.getElementById('editType').disabled = Boolean(work);
+        document.getElementById('editVisibility').value = work?.is_public === false ? 'false' : 'true';
+        document.getElementById('editTags').value = (work?.tags || []).map(tag => typeof tag === 'string' ? tag : tag.name || '').join('，');
+        document.getElementById('editorError').textContent = '';
+        document.getElementById('saveWorkBtn').textContent = work && work.status !== 'draft' ? '保存修改' : '发布作品';
+        document.getElementById('saveDraftBtn').hidden = Boolean(work && work.status !== 'draft');
+        this.updateFileHint();
+        window.UnifiedSelect?.refresh();
+        document.getElementById('workEditor').showModal();
+    }
+
+    updateFileHint() {
+        const type = document.getElementById('editType').value, field = document.getElementById('editFile');
+        field.accept = {video:'.mp4,.avi,.mov',photo:'.jpg,.jpeg,.png,.gif',music:'.mp3,.wav',article:''}[type];
+        field.closest('label').hidden = type === 'article';
+        document.getElementById('fileHint').textContent = this.editingId ? '不选择文件将保留原媒体；替换文件最大 50 MB。' : '上传' + this.typeLabel(type) + '文件，最大 50 MB。';
+    }
+
+    async saveWork(submitter) {
+        if (this.saving) return;
+        const title = document.getElementById('editTitle').value.trim(), description = document.getElementById('editDescription').value.trim();
+        const type = document.getElementById('editType').value, file = document.getElementById('editFile').files[0];
+        const error = document.getElementById('editorError');
+        if (!title || !description) { error.textContent = '请填写作品标题与说明。'; return; }
+        if (type !== 'article' && !file && !this.editingId) { error.textContent = '请上传对应的媒体文件。'; return; }
+        const extensions = { video:['mp4','avi','mov'],photo:['jpg','jpeg','png','gif'],music:['mp3','wav'] };
+        if (file && type !== 'article' && !extensions[type].includes(file.name.split('.').pop().toLowerCase())) { error.textContent = '文件格式与作品类型不匹配。'; return; }
+        if (file?.size > 50 * 1024 * 1024) { error.textContent = '文件大小不能超过 50 MB。'; return; }
+        const tags = [...new Set(document.getElementById('editTags').value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))];
+        if (tags.length > 5) { error.textContent = '最多填写 5 个标签。'; return; }
+        const payload = new FormData();
+        for (const [key,value] of Object.entries({title,description,type,is_public:document.getElementById('editVisibility').value,tags:JSON.stringify(tags)})) payload.append(key,value);
+        // 修改现有作品不改变审核状态；只有新作品或草稿的明确发布操作才设置状态。
+        if (!this.editingId || this.editingWork.status === 'draft') payload.append('status', submitter?.value === 'draft' ? 'draft' : 'published');
+        if (file && type !== 'article') payload.append('media_file',file);
+        this.saving = true;
+        const buttons = [...document.querySelectorAll('#editorForm button')]; buttons.forEach(button => button.disabled = true);
+        error.textContent = '';
         try {
-            const response = await fetch(`/api/analytics/?range=${range}`);
-            if (response.ok) {
-                const analytics = await response.json();
-                this.updateCharts(analytics);
-                this.updateAnalyticsStats(analytics);
-            }
-        } catch (error) {
-            console.error('加载统计数据失败:', error);
-        }
+            await this.request(this.editingId ? '/api/creations/' + this.editingId + '/' : '/api/creations/', {method:this.editingId ? 'PATCH':'POST',body:payload});
+            document.getElementById('workEditor').close();
+            this.notify('作品已保存');
+            await this.loadCollection('my-creations',true);
+            if (this.currentTab !== 'my-creations') await this.switchTab('my-creations');
+        } catch (failure) { error.textContent = failure.message; }
+        finally { this.saving = false; buttons.forEach(button => button.disabled = false); }
     }
 
-    updateCharts(analytics) {
-        // 更新浏览趋势图表
-        this.viewsChart.data.labels = analytics.views.labels;
-        this.viewsChart.data.datasets[0].data = analytics.views.data;
-        this.viewsChart.update();
+    viewCreation(id) { window.location.href = 'user-creation.html?creation=' + encodeURIComponent(id); }
 
-        // 更新创作类型分布图表
-        this.typeChart.data.labels = analytics.types.labels;
-        this.typeChart.data.datasets[0].data = analytics.types.data;
-        this.typeChart.update();
-    }
-
-    updateAnalyticsStats(analytics) {
-        // 更新热门创作
-        const topCreationsContainer = document.getElementById('topCreations');
-        topCreationsContainer.innerHTML = analytics.top_creations.map(creation => `
-            <div class="top-creation-item">
-                <span class="creation-title">${creation.title}</span>
-                <span class="creation-stats">${creation.views} 浏览</span>
-            </div>
-        `).join('');
-
-        // 更新互动统计
-        const interactionStatsContainer = document.getElementById('interactionStats');
-        interactionStatsContainer.innerHTML = `
-            <div class="interaction-item">
-                <span>总点赞数</span>
-                <span class="stat-value">${analytics.interactions.likes}</span>
-            </div>
-            <div class="interaction-item">
-                <span>总评论数</span>
-                <span class="stat-value">${analytics.interactions.comments}</span>
-            </div>
-            <div class="interaction-item">
-                <span>总分享数</span>
-                <span class="stat-value">${analytics.interactions.shares}</span>
-            </div>
-        `;
-    }
-
-    // 工具方法
-    getStatusLabel(status) {
-        const statusLabels = {
-            'published': '已发布',
-            'draft': '草稿',
-            'reviewing': '审核中',
-            'rejected': '已拒绝'
-        };
-        return statusLabels[status] || status;
-    }
-
-    formatDate(dateString) {
-        const date = new Date(dateString);
-        return date.toLocaleDateString('zh-CN') + ' ' + date.toLocaleTimeString('zh-CN', {
-            hour: '2-digit',
-            minute: '2-digit'
+    async confirm(title, message, label = '确认删除') {
+        const dialog = document.getElementById('confirmDialog');
+        document.getElementById('confirmHeading').textContent = title;
+        document.getElementById('confirmMessage').textContent = message;
+        document.getElementById('confirmAction').textContent = label;
+        dialog.returnValue = '';
+        document.getElementById('confirmAction').onclick = () => dialog.close('confirmed');
+        return new Promise(resolve => {
+            dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirmed'), {once:true});
+            dialog.showModal();
+            dialog.querySelector('[data-close]').focus();
         });
     }
 
-    formatDuration(seconds) {
-        if (!seconds) return '0秒';
-        const minutes = Math.floor(seconds / 60);
-        const remainingSeconds = seconds % 60;
-        
-        if (minutes > 0) {
-            return `${minutes}分${remainingSeconds}秒`;
-        }
-        return `${remainingSeconds}秒`;
-    }
-
-    redirectToLogin() {
-        window.location.href = 'login.html';
-    }
-
-    // 操作方法
-    editCreation(creationId) {
-        // 跳转到编辑页面或打开编辑模态框
-        window.location.href = `user-creation.html?edit=${creationId}`;
-    }
-
-    async deleteCreation(creationId) {
-        if (!confirm('确定要删除这个创作吗？此操作不可恢复。')) {
-            return;
-        }
-
+    async deleteCreation(id) {
+        const work = (this.collections['my-creations'] || []).find(work => String(work.id) === String(id));
+        if (!work || !await this.confirm('删除作品', '“' + work.title + '”将被永久删除，无法恢复。')) return;
         try {
-            const response = await fetch(`/api/creations/${creationId}/`, {
-                method: 'DELETE'
-            });
-
-            if (response.ok) {
-                // 从列表中移除
-                this.creations = this.creations.filter(creation => creation.id !== creationId);
-                this.renderCreations();
-                if (typeof NotificationManager !== 'undefined') {
-                    NotificationManager.success('创作删除成功');
-                } else {
-                    alert('创作删除成功');
-                }
-            } else {
-                throw new Error('删除失败');
-            }
-        } catch (error) {
-            console.error('删除创作失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('删除失败，请稍后重试');
-            } else {
-                alert('删除失败，请稍后重试');
-            }
-        }
+            await this.request('/api/creations/' + encodeURIComponent(id) + '/',{method:'DELETE'});
+            this.collections['my-creations'] = this.collections['my-creations'].filter(work => String(work.id) !== String(id));
+            // 其他列表可能包含同一作品，下次访问时重新读取。
+            for (const tab of ['view-history','favorites','liked']) delete this.collections[tab];
+            this.updateMetrics(); this.renderList(); this.notify('作品已删除');
+        } catch (error) { this.notify(error.message,'error'); }
     }
 
-    async viewComments(creationId) {
+    async viewComments(id) {
+        const dialog = document.getElementById('commentsDialog');
+        const generation = this.commentsRequest = (this.commentsRequest || 0) + 1;
+        const work = (this.collections['my-creations'] || []).find(work => String(work.id) === String(id));
+        document.getElementById('commentWorkTitle').textContent = work?.title || '作品评论';
+        document.getElementById('commentsList').innerHTML = '<p class="list-state">正在加载评论…</p>';
+        if (!dialog.open) dialog.showModal();
         try {
-            const response = await fetch(`/api/creation-comments/?creation_id=${creationId}`);
-            if (response.ok) {
-                const data = await response.json();
-                
-                // 检查返回的数据格式，确保是数组
-                let comments = [];
-                if (Array.isArray(data)) {
-                    comments = data;
-                } else if (data && Array.isArray(data.results)) {
-                    // 如果返回的是分页格式，提取results数组
-                    comments = data.results;
-                } else if (data && data.comments && Array.isArray(data.comments)) {
-                    // 如果返回的是包含comments字段的对象
-                    comments = data.comments;
-                } else {
-                    console.warn('评论API返回未知格式:', data);
-                    comments = [];
-                }
-                
-                this.showCommentsModal(comments, creationId);
-            } else {
-                throw new Error('获取评论失败');
-            }
+            const comments = await this.fetchAll('/api/creation-comments/?creation_id=' + encodeURIComponent(id));
+            if (!dialog.open || this.commentsRequest !== generation) return;
+            document.getElementById('commentsList').innerHTML = comments.length ? comments.map(comment => '<article class="comment-row"><div class="comment-meta"><strong>' + this.escape(comment.user?.display_name || comment.user?.username || '用户') + '</strong><span>' + this.formatDate(comment.created_at) + '</span><button class="text-danger" data-comment-id="' + Number(comment.id) + '">删除</button></div><p>' + this.escape(comment.content) + '</p></article>').join('') : '<p class="list-state">这件作品还没有评论。</p>';
+            document.querySelectorAll('[data-comment-id]').forEach(button => button.onclick = () => this.deleteComment(button.dataset.commentId,id));
         } catch (error) {
-            console.error('获取评论失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('获取评论失败，请稍后重试');
-            } else {
-                alert('获取评论失败，请稍后重试');
+            if (dialog.open && this.commentsRequest === generation) {
+                const container = document.getElementById('commentsList');
+                container.innerHTML = '<p class="form-error">' + this.escape(error.message) + '</p><button class="quiet-button" id="retryComments">重新加载</button>';
+                container.querySelector('button').onclick = () => this.viewComments(id);
             }
         }
     }
 
-    showCommentsModal(comments, creationId) {
-        const modal = document.createElement('div');
-        modal.className = 'comments-modal';
-
-        modal.innerHTML = `
-            <div class="comments-modal-content">
-                <div class="comments-modal-header">
-                    <h3>评论管理</h3>
-                    <button id="closeComments" class="comments-close-btn">&times;</button>
-                </div>
-                <div id="commentsList" class="comments-list">
-                    ${comments.length > 0 ? comments.map(comment => `
-                        <div class="comment-item">
-                            <div class="comment-item-inner">
-                                <div class="comment-item-body">
-                                    <div class="comment-item-meta">
-                                        <span class="comment-item-author">${comment.user.username}</span>
-                                        <span class="comment-item-time">${new Date(comment.created_at).toLocaleString('zh-CN')}${comment.like_count > 0 ? ` | 👍 ${comment.like_count}` : ''}</span>
-                                    </div>
-                                    <p class="comment-item-text">${comment.content}</p>
-                                </div>
-                                <button class="delete-comment-btn" data-comment-id="${comment.id}">删除</button>
-                            </div>
-                        </div>
-                    `).join('') : '<p class="comments-empty">暂无评论</p>'}
-                </div>
-            </div>
-        `;
-
-        document.body.appendChild(modal);
-
-        // 添加事件监听器
-        modal.querySelector('#closeComments').addEventListener('click', () => {
-            document.body.removeChild(modal);
-        });
-
-        // 删除评论按钮事件
-        modal.querySelectorAll('.delete-comment-btn').forEach(btn => {
-            btn.addEventListener('click', async (e) => {
-                const commentId = e.target.dataset.commentId;
-                if (confirm('确定要删除这条评论吗？')) {
-                    await this.deleteComment(commentId, creationId);
-                    document.body.removeChild(modal);
-                }
-            });
-        });
-
-        // 点击模态框外部关闭
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) {
-                document.body.removeChild(modal);
-            }
-        });
-    }
-
-    async deleteComment(commentId, creationId) {
+    async deleteComment(id, workId) {
+        if (!await this.confirm('删除评论','删除后这条评论将不再显示。')) return;
         try {
-            // 获取CSRF令牌
-            const csrfToken = await (async () => {
-                // 首先尝试从DOM获取CSRF token
-                const domToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value;
-                if (domToken) {
-                    return domToken;
-                }
-                
-                // 如果DOM中没有，通过API获取CSRF token
-                try {
-                    const response = await fetch('/api/auth/csrf/');
-                    if (response.ok) {
-                        const data = await response.json();
-                        return data.csrfToken || '';
-                    }
-                } catch (error) {
-                    console.error('获取CSRF token失败:', error);
-                }
-                return '';
-            })();
-            
-            const response = await fetch(`/api/creation-comments/${commentId}/`, {
-                method: 'DELETE',
-                headers: {
-                    'X-CSRFToken': csrfToken
-                }
-            });
-
-            if (response.ok) {
-                // 重新加载评论列表
-                await this.viewComments(creationId);
-                if (typeof NotificationManager !== 'undefined') {
-                    NotificationManager.success('评论删除成功');
-                } else {
-                    alert('评论删除成功');
-                }
-            } else {
-                const errorData = await response.json();
-                throw new Error(errorData.error || '删除评论失败');
-            }
-        } catch (error) {
-            console.error('删除评论失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('删除评论失败，请稍后重试');
-            } else {
-                alert('删除评论失败，请稍后重试');
-            }
-        }
-    }
-
-    viewCreation(creationId) {
-        // 跳转到用户创作页面，而不是创作详情页面
-        window.location.href = `user-creation.html`;
+            await this.request('/api/creation-comments/' + encodeURIComponent(id) + '/',{method:'DELETE'});
+            await this.viewComments(workId);
+            await this.loadCollection('my-creations',true);
+            this.notify('评论已删除');
+        } catch (error) { this.notify(error.message,'error'); }
     }
 
     async clearViewHistory() {
-        if (!confirm('确定要清空浏览历史吗？此操作不可恢复。')) {
-            return;
-        }
-
+        if (!await this.confirm('清空浏览历史','将清空全部作品浏览记录，无法恢复。','确认清空')) return;
         try {
-            const response = await fetch('/api/view-history/', {
-                method: 'DELETE'
-            });
-
-            if (response.ok) {
-                this.viewHistory = [];
-                this.renderViewHistory();
-                if (typeof NotificationManager !== 'undefined') {
-                    NotificationManager.success('浏览历史已清空');
-                } else {
-                    alert('浏览历史已清空');
-                }
-            } else {
-                throw new Error('清空失败');
-            }
-        } catch (error) {
-            console.error('清空浏览历史失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('清空失败，请稍后重试');
-            } else {
-                alert('清空失败，请稍后重试');
-            }
-        }
+            await this.request('/api/creation-history/clear/',{method:'DELETE'});
+            this.collections['view-history'] = [];
+            if (this.currentTab === 'view-history') this.renderList();
+            this.notify('浏览历史已清空');
+        } catch (error) { this.notify(error.message,'error'); }
     }
 
-    async unfavorite(favoriteId) {
+    async unfavorite(id) {
         try {
-            console.log('取消收藏，favoriteId:', favoriteId);
-            
-            // 获取CSRF token
-            const csrfToken = window.getCsrfToken ? window.getCsrfToken() : 
-                             document.querySelector('[name=csrfmiddlewaretoken]')?.value ||
-                             document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1];
-            
-            if (!csrfToken) {
-                console.error('CSRF token未找到');
-                throw new Error('CSRF token缺失');
-            }
-            
-            const response = await fetch(`/api/creation-favorites/${favoriteId}/`, {
-                method: 'DELETE',
-                headers: {
-                    'X-CSRFToken': csrfToken
-                }
-            });
-
-            if (response.ok) {
-                // 从列表中移除
-                this.favorites = this.favorites.filter(favorite => favorite.id !== favoriteId);
-                this.renderFavorites();
-                if (typeof NotificationManager !== 'undefined') {
-                    NotificationManager.success('取消收藏成功');
-                }
-            } else {
-                console.error("取消收藏失败: " + response.status + " " + response.statusText);
-                const errorText = await response.text();
-                console.error("取消收藏失败响应: " + errorText);
-                throw new Error('取消收藏失败');
-            }
-        } catch (error) {
-            console.error('取消收藏失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('取消收藏失败，请稍后重试');
-            } else {
-                alert('取消收藏失败，请稍后重试');
-            }
-        }
+            await this.request('/api/creation-favorites/' + encodeURIComponent(id) + '/',{method:'DELETE'});
+            this.collections.favorites = this.collections.favorites.filter(record => String(record.id) !== String(id));
+            if (this.currentTab === 'favorites') this.renderList();
+            this.notify('已取消收藏');
+        } catch (error) { this.notify(error.message,'error'); }
     }
 
     async exportData() {
-        try {
-            const response = await fetch('/api/export-data/');
-            if (response.ok) {
-                const blob = await response.blob();
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `创作数据_${new Date().toISOString().split('T')[0]}.zip`;
-                document.body.appendChild(a);
-                a.click();
-                window.URL.revokeObjectURL(url);
-                document.body.removeChild(a);
-            }
-        } catch (error) {
-            console.error('导出数据失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('导出数据失败，请稍后重试');
-            } else {
-                alert('导出数据失败，请稍后重试');
-            }
-        }
+        if (!this.collections['my-creations'] || this.errors['my-creations']) await this.loadCollection('my-creations',true);
+        if (this.errors['my-creations']) { this.notify('作品加载失败，暂时无法导出','error'); return; }
+        const fields = ['id','title','description','type','status','is_public','tags','view_count','like_count','comment_count','created_at','updated_at'];
+        const data = { exported_at:new Date().toISOString(), works:(this.collections['my-creations'] || []).map(work => Object.fromEntries(fields.map(key => [key,work[key]]))) };
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}));
+        const link = document.createElement('a');
+        link.href = url; link.download = '非遗作品清单_' + new Date().toISOString().slice(0,10) + '.json';
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url),1000);
+        this.notify('作品清单已导出');
     }
 
-    async deleteAccount() {
-        if (!confirm('确定要删除创作账户吗？这将永久删除您的所有创作数据，此操作不可恢复。')) {
-            return;
-        }
-
-        try {
-            const response = await fetch('/api/delete-account/', {
-                method: 'DELETE'
-            });
-
-            if (response.ok) {
-                if (typeof NotificationManager !== 'undefined') {
-                    NotificationManager.success('创作账户已删除');
-                } else {
-                    alert('创作账户已删除');
-                }
-                this.redirectToLogin();
-            } else {
-                throw new Error('删除账户失败');
-            }
-        } catch (error) {
-            console.error('删除账户失败:', error);
-            if (typeof NotificationManager !== 'undefined') {
-                NotificationManager.error('删除账户失败，请稍后重试');
-            } else {
-                alert('删除账户失败，请稍后重试');
-            }
-        }
-    }
-
-    async saveSetting(key, value) {
-        try {
-            await fetch('/api/settings/', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ [key]: value })
-            });
-        } catch (error) {
-            console.error('保存设置失败:', error);
-        }
-    }
-    
-    // 初始化自动更新
-    initAutoUpdate() {
-        // 设置30秒自动更新一次数据
-        this.autoUpdateInterval = setInterval(async () => {
-            await this.updateAllData();
-        }, 30000);
-    }
-    
-    // 批量更新所有数据
-    async updateAllData() {
-        try {
-            // 使用Promise.allSettled替代Promise.all，确保所有请求都完成，即使部分失败
-            await Promise.allSettled([
-                this.loadUserData(),
-                this.loadCreations(),
-                this.loadViewHistory(),
-                this.loadFavorites(),
-                this.loadLikedCreations()
-            ]);
-            
-            // 确保无论API请求是否成功，都计算并显示统计数据
-            this.calculateStatsFromCreations();
-            
-            // 更新图表，添加错误处理
-            try {
-                this.updateAnalytics(document.getElementById('analyticsRange').value || '7d');
-            } catch (error) {
-                console.error('更新图表失败:', error);
-            }
-        } catch (error) {
-            console.error('自动更新数据失败:', error);
-            // 出错时也确保计算统计数据
-            this.calculateStatsFromCreations();
-        }
-    }
-    
-    // 刷新所有数据（对外暴露的方法，用于外部调用）
     async refreshAllData() {
-        console.log('刷新创作者中心所有数据');
-        await this.updateAllData();
+        const button = document.getElementById('refreshBtn');
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+            const tabs = this.tabInfo()[this.currentTab]?.[2] && this.currentTab !== 'my-creations' ? ['my-creations',this.currentTab] : ['my-creations'];
+            await Promise.allSettled(tabs.map(tab => this.loadCollection(tab,true)));
+            if (this.currentTab === 'analytics') this.renderAnalytics();
+        } finally { button.disabled = false; }
     }
-    
-    // 清理资源
-    cleanup() {
-        if (this.autoUpdateInterval) {
-            clearInterval(this.autoUpdateInterval);
-        }
-        
-        // 清理图表实例
-        if (this.viewsChart) {
-            this.viewsChart.destroy();
-        }
-        if (this.typeChart) {
-            this.typeChart.destroy();
-        }
-    }
-    
-    // 在页面卸载时清理资源
-    beforeUnload() {
-        this.cleanup();
+
+    notify(message, type = 'success') { if (typeof NotificationManager !== 'undefined') NotificationManager[type](message,{key:'creator-center-feedback'}); }
+    escape(value) { return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])); }
+    number(value) { const number = Number(value); return Number.isFinite(number) ? Math.max(0,number) : 0; }
+    sum(works,key) { return works.reduce((sum,work) => sum + this.number(work[key]),0); }
+    safeStatus(status) { return ['published','draft','reviewing','rejected','archived'].includes(status) ? status : 'unknown'; }
+    statusLabel(status) { return {published:'已发布',draft:'草稿',reviewing:'审核中',rejected:'未通过',archived:'已归档'}[status] || '未知状态'; }
+    typeLabel(type) { return {video:'视频',photo:'图片',article:'文章',music:'音乐'}[type] || '作品'; }
+    formatDate(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}); }
+    mediaUrl(value) {
+        if (!value) return '';
+        const url = String(value);
+        if (/^https?:\/\//i.test(url) || url.startsWith('/media/')) return url;
+        if (/^[a-z][a-z\d+.-]*:/i.test(url) || url.startsWith('//')) return '';
+        return url.startsWith('media/') ? '/' + url : '/media/' + url;
     }
 }
-
-// 全局实例
-let creationCenter;
-
-document.addEventListener('DOMContentLoaded', () => {
-    creationCenter = new CreationCenter();
-    window.creationCenter = creationCenter;
-});
+document.addEventListener('DOMContentLoaded', () => { window.creationCenter = new CreationCenter(); });

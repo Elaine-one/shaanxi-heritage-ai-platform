@@ -15,6 +15,8 @@ class UserCreation {
     }
 
     async init() {
+        this.initEventListeners();
+        this.initStatsUpdate();
         // 等待checkLoginStatus函数可用
         let isLoggedIn = false;
         try {
@@ -27,12 +29,6 @@ class UserCreation {
             isLoggedIn = false;
         }
         
-        // 初始化事件监听器（无论是否登录都需要）
-        this.initEventListeners();
-        
-        // 初始化统计数据实时更新（只在init中调用一次，避免重复创建定时器）
-        this.initStatsUpdate();
-        
         // 无论是否登录都加载基础数据
         // 加载统计数据
         await this.loadStatistics();
@@ -44,6 +40,7 @@ class UserCreation {
         
         // 加载初始数据
         await this.loadCreations();
+        await this.openLinkedCreation();
         
         // 加载热门标签
         await this.loadTrendingTags();
@@ -51,10 +48,22 @@ class UserCreation {
         // 加载非遗项目列表
         await this.loadHeritageList();
         
-        // 如果未登录，显示登录提示
-        if (!isLoggedIn) {
-            this.showLoginRequired();
-        }
+        // 浏览作品不要求登录；发布、关注和评论仍在操作时检查权限。
+    }
+
+    async openLinkedCreation() {
+        const id = new URLSearchParams(window.location.search).get('creation');
+        if (!id || !/^\d+$/.test(id)) return;
+        try {
+            let work = this.creations.find(item => String(item.id) === id);
+            if (!work) {
+                const response = await fetch(`/api/creations/${encodeURIComponent(id)}/`);
+                if (!response.ok) throw new Error('这件作品暂时无法查看');
+                work = await response.json();
+            }
+            this.creations = [work, ...this.creations.filter(item => String(item.id) !== id)];
+            this.renderCreations();
+        } catch (error) { this.showError(error.message); }
     }
 
     initEventListeners() {
@@ -65,34 +74,46 @@ class UserCreation {
         }
         this.eventListenersBound = true;
 
-        // 侧边栏折叠/展开按钮
-        this.sidebarCollapsed = false;
-        document.getElementById('sidebarToggle').addEventListener('click', () => {
-            this.toggleSidebar();
+        // 在窄屏横向导航中保持当前栏目可见。
+        const navigation = document.querySelector('body > nav');
+        const revealCurrentSection = () => {
+            const active = navigation?.querySelector('.active');
+            if (!active || navigation.scrollWidth <= navigation.clientWidth) return;
+            const item = active.getBoundingClientRect(), bounds = navigation.getBoundingClientRect();
+            if (item.left < bounds.left || item.right > bounds.right) {
+                navigation.scrollLeft += item.left - bounds.left - (bounds.width - item.width) / 2;
+            }
+        };
+        revealCurrentSection();
+        this.navigationObserver = new ResizeObserver(revealCurrentSection);
+        if (navigation) this.navigationObserver.observe(navigation);
+        document.getElementById('clearTagFilter').onclick = () => {
+            this.currentTag = '';
+            this.currentPage = 1;
+            this.loadCreations();
+        };
+
+        document.getElementById('creationMenuToggle').onclick = () => this.setNavigationOpen(!document.querySelector('.creation-shell').classList.contains('is-navigation-open'));
+        document.getElementById('closeCreationRail').onclick = () => this.setNavigationOpen(false);
+        document.getElementById('creationRailBackdrop').onclick = () => this.setNavigationOpen(false);
+        const filter = document.getElementById('creationFilter');
+        document.addEventListener('click', event => { if (!filter.contains(event.target)) filter.open = false; });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                if (filter.open) { filter.open = false; filter.querySelector('summary').focus(); }
+                this.setNavigationOpen(false);
+            }
         });
 
         // 发布创作按钮
         document.getElementById('createBtn').addEventListener('click', async () => {
+            this.setNavigationOpen(false);
             await this.openCreationModal();
         });
 
         // 创作者中心按钮
         document.getElementById('creatorCenterBtn').addEventListener('click', async () => {
-            const isLoggedIn = await window.checkLoginStatus();
-            if (!isLoggedIn) {
-                this.showLoginPrompt('访问创作者中心');
-                return;
-            }
-            this.openCreatorCenter();
-        });
-
-        // 分享按钮
-        document.querySelector('.share-btn')?.addEventListener('click', async () => {
-            const isLoggedIn = await window.checkLoginStatus();
-            if (!isLoggedIn) {
-                this.showLoginPrompt('分享创作');
-                return;
-            }
+            await this.openCreatorCenter();
         });
 
         // 模态框关闭按钮
@@ -123,14 +144,14 @@ class UserCreation {
         // 排序按钮
         document.querySelectorAll('.sort-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
-                this.handleSortChange(e.target.dataset.sort);
+                this.handleSortChange(e.currentTarget.dataset.sort);
             });
         });
 
         // 分类按钮
         document.querySelectorAll('.category-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
-                this.handleCategoryChange(e.target.dataset.category);
+                this.handleCategoryChange(e.currentTarget.dataset.category);
             });
         });
 
@@ -142,11 +163,40 @@ class UserCreation {
                 this.closeCreationModal();
             }
         });
+        document.getElementById('creationModal').addEventListener('keydown', event => {
+            if (event.key === 'Escape') this.closeCreationModal();
+            if (event.key !== 'Tab') return;
+            const fields = [...event.currentTarget.querySelectorAll('button, input, textarea, select')]
+                .filter(field => !field.disabled && field.offsetParent !== null);
+            const first = fields[0], last = fields.at(-1);
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault(); last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault(); first.focus();
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            if (document.getElementById('creationFilter').open || document.querySelector('.is-navigation-open')) return;
+            if (!this.creations.length || this.isLoading || document.fullscreenElement || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.target.closest('input, textarea, select, video, audio, .work-article, [role="dialog"], .modal-overlay')) return;
+            event.preventDefault();
+            event.key === 'ArrowDown' ? this.nextVideo() : this.prevVideo();
+        });
+    }
+
+    setNavigationOpen(open) {
+        const shell = document.querySelector('.creation-shell');
+        const wasOpen = shell.classList.contains('is-navigation-open');
+        shell.classList.toggle('is-navigation-open', open);
+        document.getElementById('creationRailBackdrop').hidden = !open;
+        document.getElementById('creationMenuToggle').setAttribute('aria-expanded', String(open));
+        if (open) document.getElementById('closeCreationRail').focus();
+        else if (wasOpen) document.getElementById('creationMenuToggle').focus();
     }
 
     async loadCreations() {
-        if (this.isLoading) return;
-        
+        const requestId = this.loadRequestId = (this.loadRequestId || 0) + 1;
         this.isLoading = true;
         this.showLoadingSkeleton();
 
@@ -176,7 +226,7 @@ class UserCreation {
             let creations = data.results || [];
             
             // 如果用户已登录，获取用户的点赞状态
-            if (await window.checkLoginStatus()) {
+            if (this.isAuthenticated = await window.checkLoginStatus()) {
                 try {
                     // 使用正确的API端点获取用户的点赞记录
                     const likesResponse = await fetch('/api/creation-likes/');
@@ -209,21 +259,25 @@ class UserCreation {
                 }
             }
             
+            if (requestId !== this.loadRequestId) return;
             if (this.currentPage === 1) {
                 this.creations = creations;
             } else {
                 this.creations = [...this.creations, ...creations];
             }
             
-            this.hasMore = data.next !== null;
+            this.hasMore = Boolean(data.next);
             this.renderCreations();
             
         } catch (error) {
+            if (requestId !== this.loadRequestId) return;
             console.error('加载创作内容失败:', error);
-            this.showError('加载创作内容失败，请稍后重试');
+            this.renderFeedError();
         } finally {
-            this.isLoading = false;
-            this.hideLoadingSkeleton();
+            if (requestId === this.loadRequestId) {
+                this.isLoading = false;
+                document.getElementById('creationList').setAttribute('aria-busy', 'false');
+            }
         }
     }
 
@@ -336,166 +390,124 @@ class UserCreation {
         console.log('用户个人统计数据:', userStats);
     }
 
+    escapeText(value) {
+        return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    }
+
+    mediaUrl(value) {
+        if (!value) return '';
+        const url = String(value);
+        if (/^https?:\/\//i.test(url) || url.startsWith('/media/')) return this.escapeText(url);
+        if (/^[a-z][a-z\d+.-]*:/i.test(url) || url.startsWith('//')) return '';
+        return this.escapeText(url.startsWith('media/') ? `/${url}` : `/media/${url}`);
+    }
+
+    stopPlayback() {
+        document.querySelectorAll('#creationList video, #creationList audio').forEach(media => media.pause());
+    }
+
     renderCreations() {
-        // 先停止所有视频的播放
-        const allVideos = document.querySelectorAll('.video-item video');
-        allVideos.forEach(video => {
-            video.pause();
-            video.currentTime = 0;
-        });
-        
+        this.stopPlayback();
         const container = document.getElementById('creationList');
-        
-        if (this.creations.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-video"></i>
-                    <h3>暂无创作内容</h3>
-                    <p>成为第一个分享非遗创作的用户吧！</p>
-                    <button class="create-btn" onclick="userCreation.handleEmptyStateCreate()">
-                        发布创作
-                    </button>
-                </div>
-            `;
+        if (!this.creations.length) {
+            const filtered = this.currentCategory !== 'all' || this.currentTag;
+            container.innerHTML = `<div class="creation-empty"><i class="far fa-images" aria-hidden="true"></i><h2>${filtered ? '没有符合条件的作品' : '还没有创作作品'}</h2><p>${filtered ? '换个分类，看看其他创作者的分享。' : '分享一次体验、一张照片，或一段非遗故事。'}</p><button class="surface-button" id="feedEmptyAction">${filtered ? '查看全部作品' : '发布创作'}</button></div>`;
+            container.querySelector('#feedEmptyAction').onclick = () => filtered ? this.resetFeed() : this.openCreationModal();
             return;
         }
-
-        // 渲染抖音风格的视频界面
         container.innerHTML = `
-            <div class="douyin-container">
-                <div class="video-feed" id="videoFeed">
-                    ${this.creations.map((creation, index) => `
-                        <div class="video-item ${index === 0 ? 'active' : ''}" data-id="${creation.id}">
-                            ${this.renderMedia(creation)}
-                            <div class="video-overlay">
-                                <div class="video-title">${creation.title}</div>
-                                <div class="video-description">${creation.description}</div>
-                                ${creation.tags && creation.tags.length > 0 ? `
-                                    <div class="video-tags">
-                                        ${creation.tags.map(tag => `<span class="video-tag">#${tag.name}</span>`).join(' ')}
-                                    </div>
-                                ` : ''}
-                            </div>
-                        </div>
-                    `).join('')}
-                    
-                    <!-- 滑动指示器 -->
-                    <div class="slide-indicators">
-                        ${this.creations.map((_, index) => `
-                            <div class="indicator ${index === 0 ? 'active' : ''}" data-index="${index}"></div>
-                        `).join('')}
-                    </div>
-                    
-                    <!-- 上下滑动控制按钮 -->
-                    <button class="slide-up" onclick="userCreation.prevVideo()">
-                        <i class="fas fa-chevron-up"></i>
-                    </button>
-                    <button class="slide-down" onclick="userCreation.nextVideo()">
-                        <i class="fas fa-chevron-down"></i>
-                    </button>
+            <div class="work-viewer">
+                <div class="work-stage" id="videoFeed" tabindex="0" aria-label="作品展示，使用上下方向键切换">
+                    ${this.creations.map((creation, index) => `<div class="video-item ${index === 0 ? 'active' : ''}" data-id="${creation.id}" data-type="${this.escapeText(creation.type)}" ${index ? 'hidden' : ''}>${this.renderMedia(creation)}</div>`).join('')}
+
                 </div>
-                
-                <!-- 右侧互动栏 -->
-                <div class="interactive-bar">
-                    <!-- 用户信息 -->
-                    <div class="user-info">
-                        <div class="avatar-container">
-                            <img src="${this.creations[0].user && this.creations[0].user.avatar ? this.creations[0].user.avatar : '../static/common/default-avatar.png'}" 
-                                 alt="User" class="user-avatar" id="currentUserAvatar"
-                                 onerror="this.src='../static/common/default-avatar.png'">
-                            <span class="follow-btn" id="followBtn" style="display: none;">+ 关注</span>
-                        </div>
-                        <span class="username" id="currentUsername">${this.creations[0].user && this.creations[0].user.display_name ? this.creations[0].user.display_name : this.creations[0].user ? this.creations[0].user.username : '用户'}</span>
-                    </div>
-                    
-                    <!-- 互动按钮 -->
-                    <div class="interaction-buttons">
-                        <div class="interaction-btn like-btn ${this.creations[0].is_liked || this.creations[0].liked ? 'active' : ''}" onclick="userCreation.handleLike(${this.creations[0].id})">
-                            <i class="fas fa-heart"></i>
-                            <span class="interaction-count" id="likeCount">${this.creations[0].like_count || 0}</span>
-                        </div>
-                        <div class="interaction-btn comment-btn" onclick="userCreation.handleComment(${this.creations[0].id})">
-                            <i class="fas fa-comment"></i>
-                            <span class="interaction-count" id="commentCount">${this.creations[0].comment_count || 0}</span>
-                        </div>
-                        <div class="interaction-btn share-btn" onclick="userCreation.handleShare(${this.creations[0].id})">
-                            <i class="fas fa-share"></i>
-                            <span class="interaction-count" id="shareCount">0</span>
-                        </div>
-                        <div class="interaction-btn collect-btn" onclick="userCreation.handleCollect(${this.creations[0].id})">
-                            <i class="fas fa-bookmark"></i>
-                        </div>
-                        <div class="interaction-btn volume-btn" onclick="userCreation.toggleVolume()">
-                            <i class="fas fa-volume-mute" id="volumeIcon"></i>
-                        </div>
-                    </div>
-                    
-                    <!-- 音乐信息 -->
-                    <div class="music-info">
-                        <div class="music-icon"></div>
-                        <span class="music-title" id="musicTitle">${this.creations[0].music_title || '未知音乐'}</span>
-                    </div>
+                <div class="work-caption">
+                    <div class="work-byline"><img id="currentUserAvatar" src="../static/common/default-avatar.png" alt="" class="work-avatar"><strong id="currentUsername"></strong><span id="workDate"></span><span class="work-views" id="workViews"></span><button id="followBtn" class="work-follow">+ 关注</button></div>
+                    <h2 id="workTitle" aria-live="polite"></h2>
+                    <div class="work-description"><p id="workDescription"></p><button id="expandDescription" aria-expanded="false" hidden>展开说明</button></div>
+                    <div id="workTags" class="work-tags"></div>
                 </div>
-            </div>
-        `;
-        
-        // 初始化视频播放和交互
+                <div class="work-bottom"><div class="work-actions" aria-label="作品互动">
+                    <button class="interaction-btn like-btn" aria-label="点赞" aria-pressed="false"><i class="fas fa-heart" aria-hidden="true"></i><span id="likeCount">0</span></button>
+                    <button class="interaction-btn comment-btn" aria-label="查看评论"><i class="fas fa-comment" aria-hidden="true"></i><span id="commentCount">0</span></button>
+                    <button class="interaction-btn collect-btn" aria-label="收藏" aria-pressed="false"><i class="fas fa-bookmark" aria-hidden="true"></i><span>收藏</span></button>
+                    <button class="interaction-btn share-btn" aria-label="分享作品"><i class="fas fa-share" aria-hidden="true"></i><span>分享</span></button>
+                </div>
+                <div class="work-stepper"><button id="previousWork" aria-label="上一件作品" title="上一件作品（↑）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 14 6-6 6 6"/></svg></button><button id="nextWork" aria-label="下一件作品" title="下一件作品（↓）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 10 6 6 6-6"/></svg></button></div>
+                </div>
+            </div>`;
+        container.querySelector('#previousWork').onclick = () => this.prevVideo();
+        container.querySelector('#nextWork').onclick = () => this.nextVideo();
+        container.querySelector('#expandDescription').onclick = event => {
+            const expanded = event.currentTarget.getAttribute('aria-expanded') !== 'true';
+            event.currentTarget.setAttribute('aria-expanded', String(expanded));
+            event.currentTarget.textContent = expanded ? '收起说明' : '展开说明';
+            document.getElementById('workDescription').classList.toggle('expanded', expanded);
+        };
         this.initVideoInteraction();
+        this.initMediaFeedback();
+        this.updateInteractiveBar(0);
+    }
+
+    resetFeed() {
+        this.currentTag = '';
+        this.handleCategoryChange('all');
+    }
+
+    renderFeedError() {
+        const container = document.getElementById('creationList');
+        container.innerHTML = '<div class="creation-empty" role="alert"><i class="fas fa-cloud" aria-hidden="true"></i><h2>作品暂时没有加载出来</h2><p>请检查网络后重试，当前筛选条件会保留。</p><button class="surface-button" id="retryFeed">重新加载</button></div>';
+        container.querySelector('#retryFeed').onclick = () => this.loadCreations();
+    }
+
+    initMediaFeedback() {
+        document.querySelectorAll('.video-item video, .video-item img, .video-item audio').forEach(media => {
+            const showError = () => {
+                const item = media.closest('.video-item');
+                if (item.querySelector('.media-unavailable')) return;
+                const message = document.createElement('div');
+                message.className = 'media-unavailable';
+                message.setAttribute('role', 'status');
+                message.innerHTML = '<i class="far fa-image" aria-hidden="true"></i><p>媒体暂时无法播放或显示</p><button class="surface-button">重试</button>';
+                message.querySelector('button').onclick = () => {
+                    message.remove();
+                    if (media.tagName === 'IMG') media.src = media.getAttribute('src');
+                    else media.load();
+                };
+                item.appendChild(message);
+            };
+            media.addEventListener('error', showError);
+            if (media.error || (media.tagName === 'IMG' && media.complete && !media.naturalWidth)) showError();
+        });
     }
 
     renderMedia(creation) {
-        // 处理媒体URL，确保正确的路径格式
-        const processMediaUrl = (url) => {
-            if (!url) return null;
-            if (url.startsWith('http')) return url;
-            if (url.startsWith('/media/')) return url;
-            if (url.startsWith('media/')) return `/${url}`;
-            return `/media/${url}`;
-        };
-        
+        const title = this.escapeText(creation.title);
+        const description = this.escapeText(creation.description);
+        const cover = this.mediaUrl(creation.thumbnail || creation.image_url);
         switch (creation.type) {
             case 'video':
-                const videoUrl = processMediaUrl(creation.video_url);
-                const posterUrl = processMediaUrl(creation.thumbnail) || processMediaUrl(creation.image_url);
-                return `
-                    <video class="creation-video" muted loop playsinline poster="${posterUrl || '/static/common/default-video.jpg'}" style="width: 100%; height: 100%; object-fit: contain; background: #000;">
-                        <source src="${videoUrl}" type="video/mp4">
-                        <source src="${videoUrl}" type="video/webm">
-                        您的浏览器不支持视频播放
-                    </video>
-                `;
+                return `<video class="creation-video" controls muted loop playsinline preload="metadata" ${cover ? `poster="${cover}"` : ''} src="${this.mediaUrl(creation.video_url)}" aria-label="${title}">您的浏览器不支持视频播放。</video>`;
             case 'photo':
-                const imageUrl = processMediaUrl(creation.image_url);
-                return `
-                    <img class="creation-image" src="${imageUrl || '/static/common/default-image.jpg'}" 
-                         alt="${creation.title || '创作图片'}" 
-                         style="width: 100%; height: 100%; object-fit: cover;"
-                         onerror="this.src='/static/common/default-image.jpg'">
-                `;
+                return `<img class="creation-image" src="${this.mediaUrl(creation.image_url)}" alt="${title}">`;
             case 'music':
-                const audioUrl = processMediaUrl(creation.audio_url);
-                return `
-                    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column;">
-                        <i class="fas fa-music" style="font-size: 3rem; color: white; margin-bottom: 10px;"></i>
-                        ${audioUrl ? `<audio controls style="width: 90%;"><source src="${audioUrl}" type="audio/mpeg">您的浏览器不支持音频播放</audio>` : ''}
-                    </div>
-                `;
+                return `<div class="work-audio"><div class="audio-art">${cover ? `<img src="${cover}" alt="${title}">` : '<i class="fas fa-music" aria-hidden="true"></i>'}</div><span>音乐作品</span><h2>${title}</h2><audio controls preload="none" src="${this.mediaUrl(creation.audio_url)}" aria-label="${title}"></audio></div>`;
             default:
-                return `
-                    <div style="background: #f8f9fa; height: 100%; display: flex; align-items: center; justify-content: center;">
-                        <i class="fas fa-file-alt" style="font-size: 3rem; color: #666;"></i>
-                    </div>
-                `;
+                return `<article class="work-article" tabindex="0" aria-label="文章正文"><span>创作手记</span><h2>${title}</h2><div>${description}</div></article>`;
         }
     }
 
     renderTrendingTags(tags) {
         const container = document.getElementById('trendingTags');
-        // 只显示前5个热门标签
-        const topTags = tags.slice(0, 5);
-        container.innerHTML = topTags.map(tag => `
-            <span class="tag" onclick="userCreation.filterByTag('${tag.name}')">#${tag.name}</span>
-        `).join('');
+        container.replaceChildren();
+        tags.slice(0, 5).forEach(tag => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = `# ${String(tag.name).replace(/^#+\s*/, '')}`;
+            button.onclick = () => this.filterByTag(tag.name);
+            container.appendChild(button);
+        });
+        container.closest('.rail-tags').hidden = !tags.length;
     }
 
     renderHeritageSelect(heritageList) {
@@ -516,16 +528,18 @@ class UserCreation {
         
         document.getElementById('creationModal').style.display = 'block';
         this.resetModalForm();
+        document.getElementById('creationTitle').focus();
     }
 
     closeCreationModal() {
         document.getElementById('creationModal').style.display = 'none';
         this.resetModalForm();
+        document.getElementById('createBtn').focus();
     }
 
-    openCreatorCenter() {
+    async openCreatorCenter() {
         // 检查用户是否已登录
-        if (!window.checkLoginStatus()) {
+        if (!await window.checkLoginStatus()) {
             this.showLoginPrompt('访问创作者中心');
             return;
         }
@@ -546,6 +560,7 @@ class UserCreation {
         document.getElementById('filePreview').innerHTML = '';
         document.getElementById('selectedTags').innerHTML = '';
         document.getElementById('heritageSelect').value = '';
+        window.UnifiedSelect?.refresh();
     }
 
     previewFile(file) {
@@ -820,13 +835,14 @@ class UserCreation {
                 
                 // 更新UI显示
                 const videoItem = document.querySelector(`.video-item[data-id="${creationId}"]`);
-                if (videoItem) {
+                if (videoItem && this.creations[this.currentVideoIndex]?.id === creationId) {
                     // 更新抖音风格界面的点赞按钮
                     const likeBtn = document.querySelector('.interaction-btn.like-btn');
                     const likeCount = document.getElementById('likeCount');
                     
                     if (likeBtn) {
                         likeBtn.className = `interaction-btn like-btn ${result.liked ? 'active' : ''}`;
+                        likeBtn.setAttribute('aria-pressed', String(Boolean(result.liked)));
                     }
                     
                     if (likeCount) {
@@ -872,77 +888,65 @@ class UserCreation {
         }
     }
 
-    async handleComment(creationId) {
-        // 检查用户是否已登录
+    async handleComment(creationId, { refresh = false } = {}) {
+        if (!refresh && this.closeCommentsPanel && this.commentsCreationId === creationId) {
+            this.closeCommentsPanel();
+            return;
+        }
+        const requestId = this.commentsRequestId = (this.commentsRequestId || 0) + 1;
         const isLoggedIn = await window.checkLoginStatus();
+        if (requestId !== this.commentsRequestId) return;
         if (!isLoggedIn) {
+            if (refresh) this.closeCommentsPanel?.({ restoreFocus: false });
             this.showLoginPrompt('评论');
             return;
         }
-        
+        if (this.commentsPanelElement) {
+            this.commentsPanelElement.setAttribute('aria-busy', 'true');
+            this.commentsPanelElement.querySelector('.comments-list').innerHTML = '<p class="comments-empty" role="status">正在加载评论…</p>';
+            this.commentsPanelElement.querySelector('.comments-form-section').inert = true;
+        }
         try {
-            // 获取该创作的评论列表
             const response = await fetch(`/api/creation-comments/?creation_id=${creationId}`);
-            if (!response.ok) {
-                throw new Error('获取评论失败');
-            }
+            if (!response.ok) throw new Error('获取评论失败');
             const data = await response.json();
-            
-            // 检查返回的数据格式，确保是数组
-            let comments = [];
-            if (Array.isArray(data)) {
-                comments = data;
-            } else if (data && Array.isArray(data.results)) {
-                // 如果返回的是分页格式，提取results数组
-                comments = data.results;
-            } else if (data && data.comments && Array.isArray(data.comments)) {
-                // 如果返回的是包含comments字段的对象
-                comments = data.comments;
-            } else {
-                console.warn('评论API返回未知格式:', data);
-                comments = [];
-            }
-            
-            // 显示评论管理模态框
-            this.showCommentsModal(comments, creationId);
+            if (requestId !== this.commentsRequestId) return;
+            const comments = Array.isArray(data) ? data : (data.results || data.comments || []);
+            this.showCommentsModal(comments, creationId, { focus: !refresh });
         } catch (error) {
+            if (requestId !== this.commentsRequestId) return;
+            this.closeCommentsPanel?.({ restoreFocus: false });
             console.error('获取评论失败:', error);
             this.showError('获取评论失败，请稍后重试');
         }
     }
 
-    showCommentsModal(comments, creationId) {
-        const modal = document.createElement('div');
+    renderComment(comment, currentUser) {
+        const canDelete = currentUser && (currentUser.id === comment.user?.id || currentUser.is_staff);
+        return `<div class="comment-item"><div class="comment-item-inner"><div class="comment-item-body"><div class="comment-item-meta"><span class="comment-item-author">${this.escapeText(comment.user?.username || '用户')}</span><span class="comment-item-time">${this.escapeText(this.formatDate(comment.created_at))}</span></div><p class="comment-item-text">${this.escapeText(comment.content)}</p></div>${canDelete ? `<button class="delete-comment-btn" data-comment-id="${comment.id}">删除</button>` : ''}</div></div>`;
+    }
+
+    showCommentsModal(comments, creationId, { focus = true } = {}) {
+        const modal = document.createElement('aside');
+        this.closeCommentsPanel?.({ restoreFocus: false, keepRequest: true });
         modal.className = 'comments-modal';
+        modal.id = 'creationComments';
+        modal.setAttribute('role', 'complementary');
+        modal.setAttribute('aria-labelledby', 'creationCommentsHeading');
         
         const currentUser = window.getCurrentUser ? window.getCurrentUser() : null;
         
         modal.innerHTML = `
             <div class="comments-modal-content">
                 <div class="comments-modal-header">
-                    <h3>评论管理</h3>
-                    <button id="closeComments" class="comments-close-btn">&times;</button>
+                    <h3 id="creationCommentsHeading">作品评论</h3>
+                    <button id="closeComments" class="comments-close-btn" aria-label="关闭评论">&times;</button>
                 </div>
                 
                 <div id="commentsList" class="comments-list">
                     ${comments.length === 0 ? 
                         '<p class="comments-empty">暂无评论，快来发表第一条评论吧</p>' :
-                        comments.map(comment => `
-                            <div class="comment-item">
-                                <div class="comment-item-inner">
-                                    <div class="comment-item-body">
-                                        <div class="comment-item-meta">
-                                            <span class="comment-item-author">${comment.user.username}</span>
-                                            <span class="comment-item-time">${this.formatDate(comment.created_at)}</span>
-                                        </div>
-                                        <p class="comment-item-text">${comment.content}</p>
-                                    </div>
-                                    ${(currentUser && (currentUser.id === comment.user.id || currentUser.is_staff)) ? 
-                                        `<button class="delete-comment-btn" data-comment-id="${comment.id}">删除</button>` : ''
-                                    }
-                                </div>
-                            </div>
-                        `).join('')
+                        comments.map(comment => this.renderComment(comment, currentUser)).join('')
                     }
                 </div>
                 
@@ -957,13 +961,33 @@ class UserCreation {
             </div>
         `;
         
+        const previousFocus = document.activeElement;
+        const anchor = document.querySelector('.creation-browser');
+        this.commentDrafts ||= new Map();
+        modal.querySelector('#newCommentContent').value = this.commentDrafts.get(creationId) || '';
+        const closeComments = ({ restoreFocus = true, keepRequest = false, saveDraft = true } = {}) => {
+            if (saveDraft) this.commentDrafts.set(creationId, modal.querySelector('#newCommentContent').value);
+            else this.commentDrafts.delete(creationId);
+            modal.remove();
+            if (this.closeCommentsPanel !== closeComments) return;
+            anchor.classList.remove('has-comments');
+            this.closeCommentsPanel = null;
+            this.commentsPanelElement = null;
+            this.commentsCreationId = null;
+            if (!keepRequest) this.commentsRequestId = (this.commentsRequestId || 0) + 1;
+            document.querySelector('.comment-btn')?.setAttribute('aria-expanded', 'false');
+            if (restoreFocus) previousFocus?.focus();
+        };
+        this.closeCommentsPanel = closeComments;
+        this.commentsPanelElement = modal;
+        this.commentsCreationId = creationId;
         // 添加事件监听器
         modal.querySelector('#closeComments').addEventListener('click', () => {
-            document.body.removeChild(modal);
+            closeComments();
         });
         
         modal.querySelector('#cancelNewComment').addEventListener('click', () => {
-            document.body.removeChild(modal);
+            closeComments({ saveDraft: false });
         });
         
         modal.querySelector('#submitNewComment').addEventListener('click', async () => {
@@ -996,7 +1020,12 @@ class UserCreation {
                 
                 if (response.ok) {
                     this.showSuccess('评论发布成功！');
-                    document.body.removeChild(modal);
+                    closeComments({ saveDraft: false });
+                    const creation = this.creations.find(item => item.id === creationId);
+                    if (creation) {
+                        creation.comment_count = (creation.comment_count || 0) + 1;
+                        if (this.creations[this.currentVideoIndex]?.id === creationId) this.updateInteractiveBar(this.currentVideoIndex);
+                    }
                     // 更新评论数
                     const card = document.querySelector(`[data-id="${creationId}"]`);
                     if (card) {
@@ -1028,15 +1057,18 @@ class UserCreation {
             });
         });
         
-        // 点击模态框外部关闭
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) {
-                document.body.removeChild(modal);
+        modal.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                closeComments();
             }
         });
-        
-        document.body.appendChild(modal);
-        modal.querySelector('#newCommentContent').focus();
+        anchor.appendChild(modal);
+        anchor.classList.add('has-comments');
+        const trigger = document.querySelector('.comment-btn');
+        trigger?.setAttribute('aria-controls', 'creationComments');
+        trigger?.setAttribute('aria-expanded', 'true');
+        if (focus) modal.querySelector('#closeComments').focus({ preventScroll: true });
     }
 
     async deleteComment(commentId, creationId, modal) {
@@ -1055,43 +1087,15 @@ class UserCreation {
                 try {
                     const reloadResponse = await fetch(`/api/creation-comments/?creation_id=${creationId}`);
                     if (reloadResponse.ok) {
-                        const comments = await reloadResponse.json();
+                        const data = await reloadResponse.json();
+                        const comments = Array.isArray(data) ? data : (data.results || []);
                         // 重新渲染评论列表
                         const commentsList = modal.querySelector('#commentsList');
                         const currentUser = window.getCurrentUser ? window.getCurrentUser() : null;
                         
                         commentsList.innerHTML = comments.length === 0 ? 
-                            '<p style="text-align: center; color: #999; padding: 20px;">暂无评论</p>' :
-                            comments.map(comment => `
-                                <div class="comment-item" style="
-                                    padding: 15px;
-                                    border: 1px solid #eee;
-                                    border-radius: 8px;
-                                    margin-bottom: 10px;
-                                    position: relative;
-                                ">
-                                    <div style="display: flex; justify-content: space-between; align-items: start;">
-                                        <div style="flex: 1;">
-                                            <div style="display: flex; align-items: center; margin-bottom: 8px;">
-                                                <strong style="color: #333; margin-right: 10px;">${comment.user.username}</strong>
-                                                <span style="color: #999; font-size: 12px;">${this.formatDate(comment.created_at)}</span>
-                                            </div>
-                                            <p style="margin: 0; color: #666; line-height: 1.5;">${comment.content}</p>
-                                        </div>
-                                        ${(currentUser && (currentUser.id === comment.user.id || currentUser.is_staff)) ? 
-                                            `<button class="delete-comment-btn" data-comment-id="${comment.id}" style="
-                                                background: #ff4757;
-                                                color: white;
-                                                border: none;
-                                                padding: 5px 10px;
-                                                border-radius: 4px;
-                                                cursor: pointer;
-                                                font-size: 12px;
-                                            ">删除</button>` : ''
-                                        }
-                                    </div>
-                                </div>
-                            `).join('');
+                            '<p class="comments-empty">暂无评论</p>' :
+                            comments.map(comment => this.renderComment(comment, currentUser)).join('');
                         
                         // 重新绑定删除按钮事件
                         commentsList.querySelectorAll('.delete-comment-btn').forEach(btn => {
@@ -1404,27 +1408,32 @@ class UserCreation {
     }
 
     handleSortChange(sort) {
+        this.setNavigationOpen(false);
         this.currentSort = sort;
         this.currentPage = 1;
         
         // 更新按钮状态
         document.querySelectorAll('.sort-btn').forEach(btn => {
-            btn.classList.remove('active');
+            const active = btn.dataset.sort === sort;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
         });
-        document.querySelector(`[data-sort="${sort}"]`).classList.add('active');
         
         this.loadCreations();
     }
 
     handleCategoryChange(category) {
+        document.getElementById('creationFilter').open = false;
+        document.getElementById('currentCategoryLabel').textContent = category === 'all' ? '全部作品' : this.getTypeLabel(category);
         this.currentCategory = category;
         this.currentPage = 1;
         
         // 更新按钮状态
         document.querySelectorAll('.category-btn').forEach(btn => {
-            btn.classList.remove('active');
+            const active = btn.dataset.category === category;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
         });
-        document.querySelector(`[data-category="${category}"]`).classList.add('active');
         
         this.loadCreations();
     }
@@ -1504,92 +1513,48 @@ class UserCreation {
     }
     
     initVideoPlayback() {
-        // 初始化视频播放
-        const videos = document.querySelectorAll('.video-item video');
-        videos.forEach(video => {
-            // 使用isMuted属性设置视频的静音状态
+        document.querySelectorAll('.video-item video').forEach(video => {
             video.muted = this.isMuted;
-            
-            // 点击视频切换播放/暂停
-            video.addEventListener('click', () => {
-                if (video.paused) {
-                    video.play().catch(err => console.warn('播放失败:', err));
-                } else {
-                    video.pause();
-                }
-            });
-            
-            // 视频结束时循环播放
-            video.addEventListener('ended', () => {
-                video.currentTime = 0;
-                video.play().catch(err => console.warn('循环播放失败:', err));
-            });
+            video.addEventListener('volumechange', () => { this.isMuted = video.muted; });
         });
-        
-        // 自动播放第一个视频
-        const firstVideo = document.querySelector('.video-item.active video');
-        if (firstVideo) {
-            // 使用isMuted属性设置视频的静音状态
-            firstVideo.muted = this.isMuted;
-            // 延迟播放，避免与其他操作冲突
-            setTimeout(() => {
-                firstVideo.play().catch(err => console.warn('自动播放失败:', err));
-            }, 100);
-        }
-        
-        // 初始化音量图标状态
-        const volumeIcon = document.getElementById('volumeIcon');
-        if (volumeIcon) {
-            volumeIcon.className = this.isMuted ? 'fas fa-volume-mute' : 'fas fa-volume-up';
-        }
+        document.querySelector('.video-item.active video')?.play().catch(() => {});
     }
-    
+
     initSwipeGesture() {
-        // 初始化滑动手势
-        const videoFeed = document.getElementById('videoFeed');
-        let startY = 0;
-        let endY = 0;
-        let wheelCooldown = false;
-        
-        videoFeed.addEventListener('touchstart', (e) => {
-            startY = e.touches[0].clientY;
-        });
-        
-        videoFeed.addEventListener('touchend', (e) => {
-            endY = e.changedTouches[0].clientY;
-            this.handleSwipe(startY, endY);
-        });
-        
-        // 鼠标滑动支持
-        videoFeed.addEventListener('mousedown', (e) => {
-            startY = e.clientY;
-        });
-        
-        videoFeed.addEventListener('mouseup', (e) => {
-            endY = e.clientY;
-            this.handleSwipe(startY, endY);
-        });
-        
-        // 鼠标滚轮支持 - 添加节流防止过于灵敏
-        videoFeed.addEventListener('wheel', (e) => {
-            e.preventDefault();
-            if (wheelCooldown) return;
-            wheelCooldown = true;
-
-            if (e.deltaY > 0) {
-                // 向下滚动，下一个视频
-                this.nextVideo();
-            } else {
-                // 向上滚动，上一个视频
-                this.prevVideo();
+        const feed = document.getElementById('videoFeed');
+        let wheelDistance = 0;
+        let lastSwitch = 0;
+        const isReading = target => target.closest('.work-article, audio, input, textarea, button');
+        feed.addEventListener('wheel', event => {
+            if (isReading(event.target) || document.fullscreenElement || event.ctrlKey) return;
+            // Keep native controls (including volume and seeking) independent of feed switching.
+            if (event.clientY > feed.getBoundingClientRect().bottom - 50) return;
+            event.preventDefault();
+            if (Date.now() - lastSwitch < 700) return;
+            if (Math.sign(event.deltaY) !== Math.sign(wheelDistance)) wheelDistance = 0;
+            wheelDistance += event.deltaY;
+            if (Math.abs(wheelDistance) < 70) return;
+            wheelDistance > 0 ? this.nextVideo() : this.prevVideo();
+            wheelDistance = 0;
+            lastSwitch = Date.now();
+        }, { passive: false });
+        let touch = null;
+        feed.addEventListener('touchstart', event => {
+            if (isReading(event.target) || event.touches.length !== 1 || event.touches[0].clientY > feed.getBoundingClientRect().bottom - 50) return;
+            touch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+        }, { passive: true });
+        feed.addEventListener('touchend', event => {
+            if (!touch) return;
+            const deltaY = touch.y - event.changedTouches[0].clientY;
+            const deltaX = touch.x - event.changedTouches[0].clientX;
+            touch = null;
+            if (Math.abs(deltaY) > 70 && Math.abs(deltaY) > Math.abs(deltaX) * 1.5) {
+                deltaY > 0 ? this.nextVideo() : this.prevVideo();
             }
-
-            setTimeout(() => {
-                wheelCooldown = false;
-            }, 600); // 600ms 冷却时间
-        });
+        }, { passive: true });
+        feed.addEventListener('touchcancel', () => { touch = null; }, { passive: true });
     }
-    
+
     handleSwipe(startY, endY) {
         const threshold = 50;
         const diff = startY - endY;
@@ -1647,96 +1612,58 @@ class UserCreation {
         }
     }
     
-    switchVideo(index) {
-        // 切换到指定视频
-        if (index < 0 || index >= this.creations.length) return;
-        if (index === this.currentVideoIndex) return;
-
-        // 停止所有视频的播放
-        const allVideos = document.querySelectorAll('.video-item video');
-        allVideos.forEach(video => {
-            video.pause();
-            video.currentTime = 0;
+    switchVideo(index, direction = Math.sign(index - this.currentVideoIndex)) {
+        if (index < 0 || index >= this.creations.length || index === this.currentVideoIndex) return;
+        const items = document.querySelectorAll('.video-item');
+        if (!items[index]) return;
+        const previous = items[this.currentVideoIndex];
+        const incoming = items[index];
+        const sequence = this.transitionSequence = (this.transitionSequence || 0) + 1;
+        this.stopPlayback();
+        items.forEach((item, position) => {
+            item.getAnimations?.().forEach(animation => animation.cancel());
+            item.classList.remove?.('leaving');
+            item.classList.toggle('active', position === index);
+            item.hidden = position !== index;
         });
-
-        // 隐藏当前视频（淡出效果）
-        const currentVideo = document.querySelector('.video-item.active');
-        const videoItems = document.querySelectorAll('.video-item');
-
-        if (currentVideo) {
-            currentVideo.style.opacity = '0';
-            setTimeout(() => {
-                currentVideo.classList.remove('active');
-                currentVideo.style.opacity = '';
-
-                // 显示新视频（淡入效果）
-                if (videoItems[index]) {
-                    videoItems[index].style.opacity = '0';
-                    videoItems[index].classList.add('active');
-                    const video = videoItems[index].querySelector('video');
-                    if (video) {
-                        video.muted = this.isMuted;
-                        video.load();
-                        video.play().catch(err => console.error('自动播放失败:', err));
-                    }
-                    // 触发淡入
-                    requestAnimationFrame(() => {
-                        videoItems[index].style.opacity = '1';
-                    });
-                }
-
-                // 更新音量图标状态
-                const volumeIcon = document.getElementById('volumeIcon');
-                if (volumeIcon) {
-                    volumeIcon.className = this.isMuted ? 'fas fa-volume-mute' : 'fas fa-volume-up';
-                }
-
-                // 更新指示器
-                const indicators = document.querySelectorAll('.indicator');
-                indicators.forEach((indicator, i) => {
-                    indicator.classList.toggle('active', i === index);
-                });
-
-                // 更新互动栏
-                this.updateInteractiveBar(index);
-
-                // 更新当前索引
-                this.currentVideoIndex = index;
-            }, 200);
-        } else {
-            // 首次加载，无淡出效果
-            if (videoItems[index]) {
-                videoItems[index].classList.add('active');
-                const video = videoItems[index].querySelector('video');
-                if (video) {
-                    video.muted = this.isMuted;
-                    video.load();
-                    video.play().catch(err => console.error('自动播放失败:', err));
-                }
-            }
-
-            const volumeIcon = document.getElementById('volumeIcon');
-            if (volumeIcon) {
-                volumeIcon.className = this.isMuted ? 'fas fa-volume-mute' : 'fas fa-volume-up';
-            }
-
-            const indicators = document.querySelectorAll('.indicator');
-            indicators.forEach((indicator, i) => {
-                indicator.classList.toggle('active', i === index);
-            });
-
-            this.updateInteractiveBar(index);
-            this.currentVideoIndex = index;
+        this.currentVideoIndex = index;
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (incoming.animate && previous && !reduced) {
+            previous.hidden = false;
+            previous.classList.add('leaving');
+            const options = { duration: 260, easing: 'cubic-bezier(.22,.61,.36,1)' };
+            const enter = incoming.animate([{ opacity: .2, transform: `translateY(${direction * 7}%)` }, { opacity: 1, transform: 'translateY(0)' }], options);
+            enter.finished.catch(() => {});
+            const exit = previous.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: `translateY(${-direction * 5}%)` }], options);
+            const finish = () => {
+                if (sequence !== this.transitionSequence) return;
+                previous.hidden = true;
+                previous.classList.remove('leaving');
+            };
+            exit.finished.then(finish, finish);
+        }
+        const media = incoming.querySelector('video');
+        if (media) {
+            media.muted = this.isMuted;
+            media.play().catch(() => {});
+        }
+        this.updateInteractiveBar(index);
+        if (this.closeCommentsPanel) this.handleComment(this.creations[index].id, { refresh: true });
+        if (!reduced) {
+            const caption = document.querySelector('.work-caption');
+            caption?.getAnimations?.().forEach(animation => animation.cancel());
+            const animation = caption?.animate?.([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 180, easing: 'ease-out' });
+            animation?.finished.catch(() => {});
         }
     }
-    
+
     nextVideo() {
         // 下一个视频
         let nextIndex = this.currentVideoIndex + 1;
         if (nextIndex >= this.creations.length) {
             nextIndex = 0; // 循环
         }
-        this.switchVideo(nextIndex);
+        this.switchVideo(nextIndex, 1);
     }
     
     prevVideo() {
@@ -1745,7 +1672,7 @@ class UserCreation {
         if (prevIndex < 0) {
             prevIndex = this.creations.length - 1; // 循环
         }
-        this.switchVideo(prevIndex);
+        this.switchVideo(prevIndex, -1);
     }
     
     updateInteractiveBar(index) {
@@ -1826,10 +1753,41 @@ class UserCreation {
             collectBtn.onclick = () => this.handleCollect(creation.id);
         }
         
-        // 更新音乐信息
-        const musicTitle = document.getElementById('musicTitle');
-        if (musicTitle) {
-            musicTitle.textContent = creation.music_title || '未知音乐';
+        likeBtn?.setAttribute('aria-pressed', String(Boolean(creation.is_liked || creation.liked)));
+        collectBtn?.classList.toggle('active', Boolean(creation.is_collected));
+        collectBtn?.setAttribute('aria-pressed', String(Boolean(creation.is_collected)));
+        document.getElementById('workTitle').textContent = creation.title || '未命名作品';
+        const description = document.getElementById('workDescription');
+        description.textContent = creation.type === 'article' ? '' : (creation.description || '');
+        description.classList.remove('expanded');
+        const expand = document.getElementById('expandDescription');
+        expand.hidden = description.scrollHeight <= description.clientHeight + 1;
+        expand.textContent = '展开说明';
+        expand.setAttribute('aria-expanded', 'false');
+        document.getElementById('workDate').textContent = creation.published_at || creation.created_at ? this.formatDate(creation.published_at || creation.created_at) : '';
+        document.getElementById('workViews').textContent = `${creation.view_count || 0} 次浏览`;
+        document.getElementById('workTags').innerHTML = (creation.tags || []).map(tag => `<span># ${this.escapeText(String(typeof tag === 'string' ? tag : tag.name).replace(/^#+\s*/, ''))}</span>`).join('');
+        document.querySelector('.work-stage').dataset.type = creation.type;
+        document.querySelectorAll('.work-stepper button').forEach(button => { button.disabled = this.creations.length < 2; });
+        this.syncFavoriteState(creation);
+    }
+
+    async syncFavoriteState(creation) {
+        if (!this.isAuthenticated || creation.is_collected !== undefined) return;
+        const revision = creation.favoriteRevision || 0;
+        try {
+            const response = await fetch(`/api/creation-favorites/check/?creation_id=${creation.id}`);
+            if (!response.ok) return;
+            const result = await response.json();
+            if (revision !== (creation.favoriteRevision || 0)) return;
+            creation.is_collected = Boolean(result.favorited);
+            if (this.creations[this.currentVideoIndex]?.id === creation.id) {
+                const button = document.querySelector('.collect-btn');
+                button?.classList.toggle('active', creation.is_collected);
+                button?.setAttribute('aria-pressed', String(creation.is_collected));
+            }
+        } catch (error) {
+            console.warn('获取收藏状态失败:', error);
         }
     }
     
@@ -1897,6 +1855,8 @@ class UserCreation {
                 return;
             }
             
+            const creation = this.creations.find(item => item.id === creationId);
+            if (creation) creation.favoriteRevision = (creation.favoriteRevision || 0) + 1;
             const csrfToken = await this.getCSRFToken();
             const response = await fetch(`/api/creation-favorites/toggle/`, {
                 method: 'POST',
@@ -1909,7 +1869,9 @@ class UserCreation {
             
             if (response.ok) {
                 const result = await response.json();
-                this.showSuccess(result.message || (result.collected ? '收藏成功' : '取消收藏成功'));
+                if (creation) creation.is_collected = Boolean(result.favorited);
+                if (this.creations[this.currentVideoIndex]?.id === creationId) this.updateInteractiveBar(this.currentVideoIndex);
+                this.showSuccess(result.message || (result.favorited ? '收藏成功' : '取消收藏成功'));
             } else {
                 const errorText = await response.text();
                 console.error('收藏失败响应:', errorText);
@@ -1921,42 +1883,6 @@ class UserCreation {
         }
     }
     
-    toggleVolume() {
-        // 切换视频音量
-        const currentVideo = document.querySelector('.video-item.active video');
-        if (currentVideo) {
-            const volumeIcon = document.getElementById('volumeIcon');
-            if (this.isMuted) {
-                // 取消静音
-                this.isMuted = false;
-                currentVideo.muted = false;
-                volumeIcon.className = 'fas fa-volume-up';
-                this.showSuccess('已开启声音');
-            } else {
-                // 静音
-                this.isMuted = true;
-                currentVideo.muted = true;
-                volumeIcon.className = 'fas fa-volume-mute';
-                this.showSuccess('已关闭声音');
-            }
-        }
-    }
-
-    toggleSidebar() {
-        const sidebar = document.querySelector('.creation-sidebar');
-        const toggleIcon = document.querySelector('.sidebar-toggle i');
-
-        this.sidebarCollapsed = !this.sidebarCollapsed;
-
-        if (this.sidebarCollapsed) {
-            sidebar.classList.add('collapsed');
-            toggleIcon.className = 'fas fa-chevron-right';
-        } else {
-            sidebar.classList.remove('collapsed');
-            toggleIcon.className = 'fas fa-chevron-left';
-        }
-    }
-
     startMedia(mediaEl) {
         // 开始媒体加载或播放
         const video = mediaEl.querySelector('video');
@@ -2002,6 +1928,9 @@ class UserCreation {
     
     // 清理资源
     cleanup() {
+        this.commentsRequestId = (this.commentsRequestId || 0) + 1;
+        this.closeCommentsPanel?.({ restoreFocus: false });
+        this.navigationObserver?.disconnect();
         if (this.statsUpdateInterval) {
             clearInterval(this.statsUpdateInterval);
         }
@@ -2021,27 +1950,15 @@ class UserCreation {
     }
 
     showLoadingSkeleton() {
+        this.closeCommentsPanel?.({ restoreFocus: false });
+        this.commentsRequestId = (this.commentsRequestId || 0) + 1;
+        this.stopPlayback();
+        const tagFilter = document.getElementById('clearTagFilter');
+        tagFilter.hidden = !this.currentTag;
+        tagFilter.textContent = this.currentTag ? `# ${this.currentTag} ×` : '';
         const container = document.getElementById('creationList');
-        container.innerHTML = `
-            <div class="loading-skeleton">
-                <div class="skeleton-creation">
-                    <div class="skeleton-video"></div>
-                    <div class="skeleton-content">
-                        <div class="skeleton-title"></div>
-                        <div class="skeleton-user"></div>
-                        <div class="skeleton-stats"></div>
-                    </div>
-                </div>
-                <div class="skeleton-creation">
-                    <div class="skeleton-video"></div>
-                    <div class="skeleton-content">
-                        <div class="skeleton-title"></div>
-                        <div class="skeleton-user"></div>
-                        <div class="skeleton-stats"></div>
-                    </div>
-                </div>
-            </div>
-        `;
+        container.setAttribute('aria-busy', 'true');
+        container.innerHTML = '<div class="creation-loading" role="status"><div class="loading-frame"></div><div class="loading-copy"><span></span><span></span></div><p><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i> 正在加载作品…</p></div>';
     }
 
     hideLoadingSkeleton() {
@@ -2205,7 +2122,7 @@ class UserCreation {
 
     showSuccess(message) {
         if (typeof NotificationManager !== 'undefined') {
-            NotificationManager.success(message);
+            NotificationManager.success(message, { key: 'creation-feedback', duration: 2400 });
         } else {
             alert(message);
         }

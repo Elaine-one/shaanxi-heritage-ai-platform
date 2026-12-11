@@ -9,7 +9,8 @@
     <link rel="stylesheet" href="../css/pages/user/user-creation.css">
     <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="../css/components/modal.css">
-    <link rel="stylesheet" href="../css/components/notification.css">
+    <link rel="stylesheet" href="../css/components/notification.css?v=20261203-2">
+    <link rel="stylesheet" href="../css/pages/user/creation-surface.css?v=20261203-5">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <!-- 视频播放器 -->
     <link href="https://vjs.zencdn.net/8.10.0/video-js.css" rel="stylesheet">
@@ -24,15 +25,17 @@
     <!-- 新增：统一组件脚本 -->
     <script src="../js/core/auth-redirect.js" defer></script>
     <script src="../js/components/modal-manager.js" defer></script>
-    <script src="../js/components/notification-manager.js" defer></script>
+    <script src="../js/components/notification-manager.js?v=20261203-2" defer></script>
     <script src="../js/components/login-modal.js" defer></script>
     <script src="../js/core/auth.js" defer></script>
     <!-- 用户资料API -->
     <script src="../js/api/user-profile-api.js" defer></script>
     <!-- 非遗项目API -->
     <script src="../js/api/heritage-api.js" defer></script>
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
+    <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
 </head>
-<body>
+<body class="creation-page">
     <header>
         <div class="logo-container">
             <h1>陕西非物质文化遗产 · 民间文化展示平台</h1>
@@ -60,160 +63,52 @@
     </nav>
 
     <main class="creation-main">
-        <!-- 创作内容区域 -->
-        <div class="creation-container">
-            <!-- 左侧：创作发布区 -->
-            <div class="creation-sidebar">
-                <!-- 侧边栏折叠按钮 -->
-                <button class="sidebar-toggle" id="sidebarToggle" title="折叠/展开侧边栏">
-                    <i class="fas fa-chevron-left"></i>
-                </button>
-
-                <!-- 统计信息 - 从页面标题区域移动过来 -->
-                <div class="creation-stats">
-                    <div class="stat-item">
-                        <span class="stat-number" id="totalCreations">0</span>
-                        <span class="stat-label">创作数</span>
+        <div class="creation-shell">
+            <aside class="creation-rail" id="creationRail" aria-label="创作导航"><button class="rail-close" id="closeCreationRail" aria-label="关闭创作导航">&times;</button>
+                <div class="rail-brand"><span class="rail-seal" aria-hidden="true">创</span><div><strong>非遗创作</strong><small>作品与创作者</small></div></div>
+                <button class="rail-publish" id="createBtn"><i class="fas fa-plus" aria-hidden="true"></i><span>发布创作</span></button>
+                <section class="rail-discover" aria-label="发现作品">
+                    <h2>发现</h2>
+                    <div class="rail-sorts">
+                        <button class="sort-btn active" data-sort="latest" aria-pressed="true"><i class="far fa-clock" aria-hidden="true"></i><span>最新发布</span></button>
+                        <button class="sort-btn" data-sort="hot" aria-pressed="false"><i class="fas fa-fire" aria-hidden="true"></i><span>热门作品</span></button>
+                        <button class="sort-btn" data-sort="featured" aria-pressed="false"><i class="far fa-star" aria-hidden="true"></i><span>精选推荐</span></button>
                     </div>
-                    <div class="stat-item">
-                        <span class="stat-number" id="todayCreations">0</span>
-                        <span class="stat-label">新增</span>
-                    </div>
-                </div>
-                
-                <!-- 排序选项 -->
-                <div class="sort-options">
-                    <h3><i class="fas fa-sort"></i> 排序方式</h3>
-                    <div class="sort-list">
-                        <button class="sort-btn active" data-sort="latest">最新发布</button>
-                        <button class="sort-btn" data-sort="hot">最热创作</button>
-                        <button class="sort-btn" data-sort="featured">精选推荐</button>
-                    </div>
-                </div>
-                
-                <!-- 发布创作按钮 -->
-                <button class="create-btn" id="createBtn">
-                    <i class="fas fa-plus"></i>
-                    发布创作
-                </button>
-
-                <!-- 创作者中心入口 -->
-                <div class="creator-center-section">
-                    <button class="creator-center-btn" id="creatorCenterBtn">
-                        <i class="fas fa-user-edit"></i>
-                        创作者中心
-                    </button>
-                </div>
-
-                <!-- 创作分类 -->
-                <div class="category-section">
-                    <h3><i class="fas fa-tags"></i> 创作分类</h3>
-                    <div class="category-list">
-                        <button class="category-btn active" data-category="all">全部</button>
-                        <button class="category-btn" data-category="video">视频创作</button>
-                        <button class="category-btn" data-category="photo">图片创作</button>
-                        <button class="category-btn" data-category="article">文章创作</button>
-                        <button class="category-btn" data-category="music">音乐创作</button>
-                    </div>
-                </div>
-
-                <!-- 热门标签和创作指南容器 -->
-                <div class="trending-guide-container">
-                    <!-- 热门标签 -->
-                    <div class="trending-tags">
-                        <h3><i class="fas fa-fire"></i> 热门标签</h3>
-                        <div class="tags-container" id="trendingTags">
-                            <!-- 动态加载热门标签 -->
+                </section>
+                <button class="rail-center" id="creatorCenterBtn" aria-label="创作者中心"><i class="far fa-folder-open" aria-hidden="true"></i><span>创作者中心</span><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+                <section class="rail-tags" aria-label="热门标签"><h2>热门标签</h2><div id="trendingTags"></div></section>
+                <div class="rail-foot"><div class="rail-stats"><span><b id="totalCreations">—</b> 件作品</span><span>今日新增 <b id="todayCreations">—</b></span></div><p>记录非遗，尊重原创。</p></div>
+            </aside>
+            <button class="rail-backdrop" id="creationRailBackdrop" aria-label="关闭创作导航" hidden></button>
+            <section class="creation-browser" aria-labelledby="creationHeading">
+                <div class="creation-toolbar">
+                    <button class="creation-menu-toggle" id="creationMenuToggle" aria-label="打开创作导航" aria-controls="creationRail" aria-expanded="false"><i class="fas fa-bars" aria-hidden="true"></i></button>
+                    <div class="creation-heading"><h1 id="creationHeading">用户创作</h1></div>
+                    <details class="creation-filter" id="creationFilter">
+                        <summary aria-label="筛选作品类型"><i class="fas fa-sliders filter-symbol" aria-hidden="true"></i><span id="currentCategoryLabel">全部作品</span><i class="fas fa-chevron-down" aria-hidden="true"></i></summary>
+                        <div class="creation-types" role="group" aria-label="作品类型"><span class="creation-types-label">作品类型</span>
+                            <button class="category-btn active" data-category="all" aria-pressed="true">全部作品</button>
+                            <button class="category-btn" data-category="video" aria-pressed="false">视频</button>
+                            <button class="category-btn" data-category="photo" aria-pressed="false">图片</button>
+                            <button class="category-btn" data-category="article" aria-pressed="false">文章</button>
+                            <button class="category-btn" data-category="music" aria-pressed="false">音乐</button>
                         </div>
-                    </div>
-
-                    <!-- 创作指南 -->
-                    <div class="creation-guide">
-                        <h3><i class="fas fa-lightbulb"></i> 创作指南</h3>
-                        <ul>
-                            <li>分享真实的非遗体验</li>
-                            <li>标注正确的非遗类别</li>
-                            <li>尊重传统文化和版权</li>
-                            <li>鼓励原创，拒绝抄袭</li>
-                        </ul>
-                    </div>
+                    </details>
+                    <button id="clearTagFilter" class="active-tag" hidden aria-label="清除标签筛选"></button>
                 </div>
-            </div>
-
-            <!-- 右侧：创作内容流 -->
-            <div class="creation-feed">
-
-                <!-- 创作列表 - 抖音风格 -->
-                <div class="creation-list" id="creationList">
-                    <!-- 抖音风格的视频容器 -->
-                    <div class="douyin-container">
-                        <div class="video-feed" id="videoFeed">
-                            <!-- 视频内容将通过JavaScript动态加载 -->
-                        </div>
-                        
-                        <!-- 右侧互动栏 -->
-                        <div class="interactive-bar">
-                            <!-- 用户信息 -->
-                            <div class="user-info">
-                                <div class="avatar-container">
-                                    <img src="" alt="User" class="user-avatar" id="currentUserAvatar">
-                                    <span class="follow-btn" id="followBtn">+ 关注</span>
-                                </div>
-                                <span class="username" id="currentUsername"></span>
-                            </div>
-                            
-                            <!-- 互动按钮 -->
-                            <div class="interaction-buttons">
-                                <div class="interaction-btn like-btn" onclick="userCreation.handleLike()">
-                                    <i class="fas fa-heart"></i>
-                                    <span class="interaction-count" id="likeCount">0</span>
-                                </div>
-                                <div class="interaction-btn comment-btn" onclick="userCreation.handleComment()">
-                                    <i class="fas fa-comment"></i>
-                                    <span class="interaction-count" id="commentCount">0</span>
-                                </div>
-                                <div class="interaction-btn share-btn" onclick="userCreation.handleShare()">
-                                    <i class="fas fa-share"></i>
-                                    <span class="interaction-count" id="shareCount">0</span>
-                                </div>
-                                <div class="interaction-btn collect-btn" onclick="userCreation.handleCollect()">
-                                    <i class="fas fa-bookmark"></i>
-                                </div>
-                                <div class="interaction-btn volume-btn" onclick="userCreation.toggleVolume()">
-                                    <i class="fas fa-volume-mute" id="volumeIcon"></i>
-                                </div>
-                            </div>
-                            
-                            <!-- 音乐信息 -->
-                            <div class="music-info">
-                                <div class="music-icon"></div>
-                                <span class="music-title" id="musicTitle"></span>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- 加载骨架屏 -->
-                    <div class="loading-skeleton">
-                        <div class="skeleton-creation">
-                            <div class="skeleton-video"></div>
-                            <div class="skeleton-content">
-                                <div class="skeleton-title"></div>
-                                <div class="skeleton-user"></div>
-                                <div class="skeleton-stats"></div>
-                            </div>
-                        </div>
-                    </div>
+                <div class="creation-list" id="creationList" aria-busy="true">
+                    <div class="creation-loading" role="status"><div class="loading-frame"></div><div class="loading-copy"><span></span><span></span></div><p><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i> 正在加载作品…</p></div>
                 </div>
-            </div>
+            </section>
         </div>
     </main>
 
     <!-- 发布创作模态框 -->
-    <div class="modal" id="creationModal">
+    <div class="modal" id="creationModal" role="dialog" aria-modal="true" aria-labelledby="creationModalTitle">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>发布创作</h2>
-                <button class="close-btn" id="closeModal">&times;</button>
+                <h2 id="creationModalTitle">发布创作</h2>
+                <button class="close-btn" id="closeModal" aria-label="关闭发布窗口">&times;</button>
             </div>
             <div class="modal-body">
                 <!-- 创作类型选择 - 隐藏，根据上传文件自动识别 -->
@@ -268,7 +163,7 @@
                 <!-- 非遗关联 -->
                 <div class="form-group">
                     <label for="heritageSelect">关联非遗项目：</label>
-                    <select id="heritageSelect">
+                    <select data-unified-select id="heritageSelect">
                         <option value="">请选择关联的非遗项目</option>
                         <!-- 动态加载非遗项目 -->
                     </select>
@@ -314,7 +209,7 @@
     <!-- 脚本引入 -->
     
     <script src="../lib/third-party-embed.js" defer></script>
-    <script src="../js/pages/user/user-creation.js" defer></script>
+    <script src="../js/pages/user/user-creation.js?v=20261203-select2" defer></script>
     <script src="../lib/maxkb_embed.js" defer></script>
 </body>
 </html>

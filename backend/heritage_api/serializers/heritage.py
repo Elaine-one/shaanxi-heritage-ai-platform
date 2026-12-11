@@ -217,8 +217,8 @@ class UserCreationSerializer(serializers.ModelSerializer):
         if request and request.user:
             validated_data['author'] = request.user
         
-        # 自动发布创作，无需审核
-        validated_data['status'] = 'published'
+        # 未指定状态时仍自动发布；尊重创作者明确选择的草稿状态。
+        validated_data['status'] = 'draft' if validated_data.get('status') == 'draft' else 'published'
         
         # 处理文件重命名
         if 'media_file' in validated_data and validated_data['media_file']:

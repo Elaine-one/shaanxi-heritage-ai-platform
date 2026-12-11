@@ -1,276 +1,76 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>创作者中心 - 陕西非物质文化遗产展示平台</title>
-    <link rel="shortcut icon" href="../static/common/favicon.ico">
-    <link rel="stylesheet" href="../css/base/common.css">
-    <link rel="stylesheet" href="../css/pages/user/creation-center.css">
-    <!-- 新增：统一组件样式 -->
-    <link rel="stylesheet" href="../css/components/modal.css">
-    <link rel="stylesheet" href="../css/components/notification.css">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <!-- API相关脚本 -->
-    <script src="../js/utils/utils.js" defer></script>
-    <script src="../js/utils/notify.js" defer></script>
-    <script src="../js/core/api.js" defer></script>
-    <!-- 新增：统一组件脚本 -->
-    <script src="../js/core/auth-redirect.js" defer></script>
-    <script src="../js/components/modal-manager.js" defer></script>
-    <script src="../js/components/notification-manager.js" defer></script>
-    <script src="../js/components/login-modal.js" defer></script>
-    <script src="../js/core/auth.js" defer></script>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>创作者中心 - 陕西非物质文化遗产展示平台</title>
+<link rel="shortcut icon" href="../static/common/favicon.ico">
+<link rel="stylesheet" href="../css/base/common.css">
+<link rel="stylesheet" href="../css/components/notification.css">
+<link rel="stylesheet" href="../css/components/unified-select.css?v=20261203-2">
+<link rel="stylesheet" href="../css/pages/user/creation-center.css?v=20261203-2">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<script src="../js/utils/utils.js" defer></script><script src="../js/core/api.js" defer></script>
+<script src="../js/core/auth-redirect.js" defer></script><script src="../js/components/notification-manager.js" defer></script>
+<script src="../js/core/auth.js" defer></script><script src="../js/api/user-profile-api.js" defer></script>
+<script src="../js/components/unified-select.js?v=20261203-2" defer></script>
+<script src="../js/pages/user/creation-center.js?v=20261203-2" defer></script>
 </head>
-<body>
-    <main class="creation-center-main">
-        <!-- 页面头部 -->
-        <section class="center-header">
-            <div class="container">
-                <div class="user-profile">
-                    <button class="back-btn" onclick="window.history.back()">
-                        <i class="fas fa-arrow-left"></i>
-                    </button>
-                    <img id="userAvatar" src="../static/common/default-avatar.png" alt="用户头像" class="avatar">
-                    <div class="user-info">
-                        <h1 id="userDisplayName">我的创作中心</h1>
-                        <p id="userBio">管理您的创作内容和数据</p>
-                    </div>
-                </div>
-                <div class="creation-stats">
-                    <div class="stat-item">
-                        <span class="stat-number" id="totalCreations">0</span>
-                        <span class="stat-label">总创作数</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-number" id="totalViews">0</span>
-                        <span class="stat-label">总浏览数</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-number" id="totalLikes">0</span>
-                        <span class="stat-label">总点赞数</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-number" id="totalFans">0</span>
-                        <span class="stat-label">粉丝数</span>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- 主内容区包含左侧导航和右侧内容 -->
-        <div class="main-content-wrapper">
-            <!-- 左侧导航标签 -->
-            <div class="center-tabs">
-                    <div class="container">
-                        <button class="tab-btn active" data-tab="my-creations">我的创作</button>
-                        <button class="tab-btn" data-tab="view-history">浏览历史</button>
-                        <button class="tab-btn" data-tab="favorites">我的收藏</button>
-                        <button class="tab-btn" data-tab="liked">我的点赞</button>
-                        <button class="tab-btn" data-tab="analytics">数据统计</button>
-                        <button class="tab-btn" data-tab="settings">创作设置</button>
-                    </div>
-                </div>
-
-            <!-- 右侧内容区域 -->
-            <div class="center-content">
-                <div class="container">
-                    <!-- 我的创作标签页 -->
-                    <div id="my-creations" class="tab-content active">
-                        <div class="content-header">
-                            <h2><i class="fas fa-video"></i> 我的创作</h2>
-                            <button class="create-new-btn" onclick="window.location.href='user-creation.html'">
-                                <i class="fas fa-plus"></i> 发布新创作
-                            </button>
-                        </div>
-                        
-                        <!-- 创作状态筛选 -->
-                        <div class="status-filter">
-                            <button class="filter-btn active" data-status="all">全部</button>
-                            <button class="filter-btn" data-status="published">已发布</button>
-                            <button class="filter-btn" data-status="draft">草稿</button>
-                            <button class="filter-btn" data-status="reviewing">审核中</button>
-                            <button class="filter-btn" data-status="rejected">已拒绝</button>
-                        </div>
-                        
-                        <!-- 创作列表 -->
-                        <div class="my-creations-list" id="myCreationsList">
-                            <!-- 动态加载 -->
-                        </div>
-                    </div>
-
-                    <!-- 浏览历史标签页 -->
-                    <div id="view-history" class="tab-content">
-                        <div class="content-header">
-                            <h2><i class="fas fa-history"></i> 浏览历史</h2>
-                            <button class="clear-history-btn" id="clearHistoryBtn">
-                                <i class="fas fa-trash"></i> 清空历史
-                            </button>
-                        </div>
-                        
-                        <div class="history-list" id="historyList">
-                            <!-- 动态加载 -->
-                        </div>
-                    </div>
-
-                    <!-- 我的收藏标签页 -->
-                    <div id="favorites" class="tab-content">
-                        <div class="content-header">
-                            <h2><i class="fas fa-heart"></i> 我的收藏</h2>
-                        </div>
-                        
-                        <div class="favorites-list" id="favoritesList">
-                            <!-- 动态加载 -->
-                        </div>
-                    </div>
-
-                    <!-- 我的点赞标签页 -->
-                    <div id="liked" class="tab-content">
-                        <div class="content-header">
-                            <h2><i class="fas fa-heart"></i> 我的点赞</h2>
-                        </div>
-                        
-                        <div class="liked-list" id="likedList">
-                            <!-- 动态加载 -->
-                        </div>
-                    </div>
-
-                    <!-- 数据统计标签页 -->
-                    <div id="analytics" class="tab-content">
-                        <div class="content-header">
-                            <h2><i class="fas fa-chart-bar"></i> 数据统计</h2>
-                            <div class="date-range">
-                                <select id="analyticsRange">
-                                    <option value="7">最近7天</option>
-                                    <option value="30" selected>最近30天</option>
-                                    <option value="90">最近90天</option>
-                                    <option value="365">最近1年</option>
-                                </select>
-                            </div>
-                        </div>
-                        
-                        <div class="analytics-content">
-                            <div class="analytics-charts">
-                                <div class="chart-container">
-                                    <h3>创作浏览趋势</h3>
-                                    <canvas id="viewsChart"></canvas>
-                                </div>
-                                <div class="chart-container">
-                                    <h3>创作类型分布</h3>
-                                    <canvas id="typeChart"></canvas>
-                                </div>
-                            </div>
-                            
-                            <div class="analytics-stats">
-                                <div class="stat-card">
-                                    <h4>热门创作</h4>
-                                    <div id="topCreations">
-                                        <!-- 动态加载 -->
-                                    </div>
-                                </div>
-                                <div class="stat-card">
-                                    <h4>互动统计</h4>
-                                    <div class="interaction-stats" id="interactionStats">
-                                        <!-- 动态加载 -->
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 创作设置标签页 -->
-                    <div id="settings" class="tab-content">
-                        <div class="content-header">
-                            <h2><i class="fas fa-cog"></i> 创作设置</h2>
-                        </div>
-                        
-                        <div class="settings-content">
-                            <div class="setting-section">
-                                <h3>创作偏好</h3>
-                                <div class="setting-item">
-                                    <label>
-                                        <input type="checkbox" id="autoSaveDraft"> 自动保存草稿
-                                    </label>
-                                    <span class="setting-desc">编辑创作时自动保存为草稿</span>
-                                </div>
-                                <div class="setting-item">
-                                    <label>
-                                        <input type="checkbox" id="emailNotifications"> 邮件通知
-                                    </label>
-                                    <span class="setting-desc">接收创作相关的邮件通知</span>
-                                </div>
-                            </div>
-                            
-                            <div class="setting-section">
-                                <h3>隐私设置</h3>
-                                <div class="setting-item">
-                                    <label>默认创作可见性：</label>
-                                    <select id="defaultVisibility">
-                                        <option value="public">公开</option>
-                                        <option value="private">仅自己可见</option>
-                                        <option value="followers">仅粉丝可见</option>
-                                    </select>
-                                </div>
-                            </div>
-                            
-                            <div class="setting-section">
-                                <h3>数据管理</h3>
-                                <div class="setting-item">
-                                    <button class="export-btn" id="exportDataBtn">
-                                        <i class="fas fa-download"></i> 导出创作数据
-                                    </button>
-                                    <span class="setting-desc">导出您的所有创作数据</span>
-                                </div>
-                                <div class="setting-item">
-                                    <button class="delete-btn" id="deleteAccountBtn">
-                                        <i class="fas fa-trash"></i> 删除创作账户
-                                    </button>
-                                    <span class="setting-desc">永久删除您的创作账户和数据</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </main>
-
-    <footer>
-        <div class="footer-content">
-            <div class="footer-section">
-                <h4>联系我们</h4>
-                <p>地址：陕西省西安市</p>
-                <p>电话：onee20589@gmail.com</p>
-                <p>邮箱：onee20589@gmail.com</p>
-            </div>
-            <div class="footer-section">
-                <h4>关注我们</h4>
-                <div class="social-icons">
-                    <span>微信</span>
-                    <span>微博</span>
-                    <span>抖音</span>
-                </div>
-            </div>
-            <div class="footer-section">
-                <h4>友情链接</h4>
-                <p><a href="https://whhlyt.shaanxi.gov.cn/" target="_blank">陕西省文化旅游厅</a></p>
-                <p><a href="https://www.ihchina.cn/" target="_blank">中国非物质文化遗产网</a></p>
-                <p><a href="#">陕西文化展示平台</a></p>
-            </div>
-        </div>
-        <div class="copyright">
-            <p>© 2025 陕西非物质文化遗产展示平台 版权所有</p>
-            <p>本网站仅用于学习和非商业用途</p>
-            <p>技术支持：elaine</p>
-        </div>
-    </footer>
-
-    <!-- 脚本引入 -->
-    <script src="../js/api/user-profile-api.js" defer></script>
-    
-    <!-- 图表库 -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    
-    <script src="../js/pages/user/creation-center.js" defer></script>
-</body>
-</html>
+<body class="creator-center">
+<header class="studio-header">
+<a class="studio-brand" href="user-creation.html"><span class="brand-seal">创</span><span>非遗创作<span class="brand-divider"></span><strong>创作者中心</strong></span></a>
+<div class="studio-header-right"><a href="user-creation.html" class="return-link"><i class="fas fa-arrow-left" aria-hidden="true"></i> 返回用户创作</a><img id="userAvatar" src="../static/common/default-avatar.png" alt="我的头像"><span id="userDisplayName">创作者</span></div>
+</header>
+<div class="studio-shell">
+<aside class="studio-sidebar">
+<button class="primary publish-button" data-action="create"><i class="fas fa-plus" aria-hidden="true"></i> 发布作品</button>
+<p class="nav-caption">创作管理</p>
+<nav class="studio-nav" aria-label="创作者中心导航">
+<button class="tab-btn active" data-tab="my-creations" aria-current="page"><i class="fas fa-layer-group" aria-hidden="true"></i><span>作品管理</span></button>
+<button class="tab-btn" data-tab="analytics"><i class="fas fa-chart-line" aria-hidden="true"></i><span>数据概览</span></button><span class="nav-rule"></span>
+<button class="tab-btn" data-tab="view-history"><i class="fas fa-history" aria-hidden="true"></i><span>浏览历史</span></button>
+<button class="tab-btn" data-tab="favorites"><i class="far fa-bookmark" aria-hidden="true"></i><span>我的收藏</span></button>
+<button class="tab-btn" data-tab="liked"><i class="far fa-heart" aria-hidden="true"></i><span>我的点赞</span></button><span class="nav-rule"></span>
+<button class="tab-btn" data-tab="settings"><i class="fas fa-sliders" aria-hidden="true"></i><span>账户与数据</span></button>
+</nav><div class="sidebar-note"><span class="note-mark">记录 · 传承</span><p>让每一份热爱，留下作品。</p></div>
+</aside>
+<main class="studio-main" id="studioMain">
+<div class="page-heading"><div><p class="eyebrow">创作者中心</p><h1 id="pageTitle">作品管理</h1><p id="pageDescription">管理你的非遗作品，让创作持续发生。</p></div><button class="quiet-button" id="refreshBtn"><i class="fas fa-rotate-right" aria-hidden="true"></i> 刷新数据</button></div>
+<section class="metrics" aria-label="作品累计数据">
+<div class="metric"><span>作品总数</span><strong id="totalCreations">—</strong><small>全部状态的作品</small></div>
+<div class="metric"><span>累计浏览</span><strong id="totalViews">—</strong><small>作品获得的浏览</small></div>
+<div class="metric"><span>累计获赞</span><strong id="totalLikes">—</strong><small>作品获得的点赞</small></div>
+<div class="metric"><span>累计评论</span><strong id="totalComments">—</strong><small>作品收到的评论</small></div>
+</section>
+<section class="studio-panel" id="listPanel" aria-labelledby="listHeading">
+<div class="panel-heading"><h2 id="listHeading">全部作品</h2><span id="listCount" class="muted"></span><button class="text-danger" id="clearHistoryBtn" hidden><i class="far fa-trash-can" aria-hidden="true"></i> 清空历史</button></div>
+<div class="status-filter" id="statusFilter" aria-label="作品状态">
+<button class="filter-btn active" data-status="all" aria-pressed="true">全部</button><button class="filter-btn" data-status="published" aria-pressed="false">已发布</button><button class="filter-btn" data-status="draft" aria-pressed="false">草稿</button><button class="filter-btn" data-status="reviewing" aria-pressed="false">审核中</button><button class="filter-btn" data-status="rejected" aria-pressed="false">未通过</button><button class="filter-btn" data-status="archived" aria-pressed="false">已归档</button>
+</div>
+<div class="list-toolbar"><label class="search-field"><i class="fas fa-search" aria-hidden="true"></i><input type="search" id="workSearch" placeholder="搜索作品标题或内容" aria-label="搜索作品"></label><div class="toolbar-selects"><select data-unified-select id="typeFilter" aria-label="作品类型"><option value="all">全部类型</option><option value="video">视频</option><option value="photo">图片</option><option value="article">文章</option><option value="music">音乐</option></select><select data-unified-select id="sortOrder" aria-label="作品排序"><option value="latest">最近更新</option><option value="views">浏览最多</option><option value="likes">获赞最多</option></select></div></div>
+<div id="workList" class="work-list" aria-live="polite" aria-busy="true"><div class="list-state" role="status"><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i><h3>正在加载作品…</h3></div></div>
+<div class="list-footer" id="listFooter" hidden><span id="pageInfo"></span><div><button id="previousPage" aria-label="上一页"><i class="fas fa-chevron-left" aria-hidden="true"></i></button><span id="pageNumber"></span><button id="nextPage" aria-label="下一页"><i class="fas fa-chevron-right" aria-hidden="true"></i></button></div></div>
+</section>
+<section id="analyticsPanel" class="analytics-panel" hidden aria-labelledby="analyticsHeading"><div class="analytics-heading"><h2 id="analyticsHeading">作品表现</h2><label>创建时间 <select data-unified-select id="analyticsRange"><option value="7">最近 7 天</option><option value="30" selected>最近 30 天</option><option value="90">最近 90 天</option><option value="all">全部时间</option></select></label></div><p class="scope-note" id="analyticsScope"></p><div id="analyticsContent"></div></section>
+<section id="settingsPanel" class="settings-panel" hidden aria-labelledby="settingsHeading">
+<h2 id="settingsHeading">账户与数据</h2>
+<div class="settings-card"><div class="settings-icon"><i class="far fa-user" aria-hidden="true"></i></div><div><h3>个人资料</h3><p>头像、昵称与个人简介统一在个人中心管理。</p></div><a href="profile.html" class="quiet-button">管理资料 <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i></a></div>
+<div class="settings-card"><div class="settings-icon"><i class="fas fa-file-export" aria-hidden="true"></i></div><div><h3>导出作品清单</h3><p>下载 JSON 文件，包含作品文字、状态和累计指标，不包含媒体文件。</p></div><button class="quiet-button" id="exportDataBtn">导出清单</button></div>
+<div class="settings-footnote"><i class="fas fa-circle-info" aria-hidden="true"></i><p>每件作品的公开范围可在“编辑作品”中单独设置。</p></div>
+</section>
+<p class="studio-copyright">陕西非物质文化遗产 · 民间文化展示平台</p>
+</main></div>
+<dialog class="studio-dialog editor-dialog" id="workEditor" aria-labelledby="editorHeading">
+<form id="editorForm">
+<div class="dialog-heading"><div><p class="eyebrow">作品管理</p><h2 id="editorHeading">发布作品</h2></div><button type="button" class="icon-button" data-close="workEditor" aria-label="关闭编辑窗口">×</button></div>
+<div class="dialog-body editor-fields">
+<label>作品标题 <span class="required">*</span><input id="editTitle" name="title" required maxlength="100" placeholder="给作品起一个清晰的标题"></label>
+<div class="field-pair"><label>作品类型<select data-unified-select id="editType" name="type"><option value="video">视频</option><option value="photo">图片</option><option value="article">文章</option><option value="music">音乐</option></select></label><label>公开范围<select data-unified-select id="editVisibility" name="is_public"><option value="true">公开</option><option value="false">仅自己可见</option></select></label></div>
+<label>作品说明 / 正文 <span class="required">*</span><textarea id="editDescription" name="description" required rows="6" placeholder="分享作品背后的故事、技艺或创作心得"></textarea></label>
+<label class="upload-field">媒体文件<input type="file" id="editFile" accept=".mp4,.avi,.mov,.jpg,.jpeg,.png,.gif,.mp3,.wav"><span id="fileHint">视频、图片或音乐作品请上传对应文件，最大 50 MB。</span></label>
+<label>标签<input id="editTags" placeholder="用逗号分隔，例如：剪纸，传统技艺"><span class="field-hint">最多 5 个标签</span></label><p class="form-error" id="editorError" role="alert"></p>
+</div>
+<div class="dialog-footer"><button type="button" class="quiet-button" data-close="workEditor">取消</button><button type="submit" class="quiet-button" id="saveDraftBtn" value="draft">保存草稿</button><button type="submit" class="primary" id="saveWorkBtn" value="published">发布作品</button></div>
+</form></dialog>
+<dialog class="studio-dialog comments-dialog" id="commentsDialog" aria-labelledby="commentsHeading"><div class="dialog-heading"><div><p class="eyebrow" id="commentWorkTitle"></p><h2 id="commentsHeading">评论管理</h2></div><button class="icon-button" data-close="commentsDialog" aria-label="关闭评论窗口">×</button></div><div id="commentsList" class="dialog-body comments-list"></div></dialog>
+<dialog class="studio-dialog confirm-dialog" id="confirmDialog" aria-labelledby="confirmHeading"><div class="dialog-heading"><h2 id="confirmHeading">确认操作</h2><button class="icon-button" data-close="confirmDialog" aria-label="关闭确认窗口">×</button></div><p id="confirmMessage" class="dialog-body"></p><div class="dialog-footer"><button class="quiet-button" data-close="confirmDialog">取消</button><button class="primary danger" id="confirmAction">确认删除</button></div></dialog>
+</body></html>
