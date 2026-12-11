@@ -96,7 +96,7 @@
                 if (preview._disposeDownload) preview._disposeDownload();
                 preview.parentNode.removeChild(preview);
             }
-            if (state.openToggle) state.openToggle.textContent = '查看报告';
+            if (state.openToggle) state.openToggle.textContent = '查看攻略';
             state.openRow = null;
             state.openToggle = null;
         }
@@ -107,13 +107,14 @@
             var head = el('div', 'ph-reports-item-head');
             head.appendChild(el('p', 'ph-reports-item-title',
                 plan.summary_available
-                    ? (plan.origin_name || plan.title || '行程规划')
+                    ? (plan.title || (plan.origin_name ? plan.origin_name + '出发' : '非遗旅行')
+                        + (plan.day_count ? ' · ' + plan.day_count + '日行程' : ''))
                     : '行程摘要暂不可用'));
             var artifactId = plan.artifact_id || (plan.artifact && plan.artifact.artifact_id);
             if (artifactId) {
                 var toggle = el('button',
                     'ph-plan-button is-secondary ph-reports-toggle',
-                    '查看报告');
+                    '查看攻略');
                 toggle.type = 'button';
                 toggle.addEventListener('click', function () {
                     var url = plan.content_url || reportUrl(artifactId);
@@ -131,7 +132,7 @@
                     row.appendChild(renderReportPreview(plan));
                     state.openRow = row;
                     state.openToggle = toggle;
-                    toggle.textContent = '收起报告';
+                    toggle.textContent = '收起攻略';
                 });
                 head.appendChild(toggle);
             }
@@ -143,20 +144,35 @@
                     metaParts.push(plan.day_count + ' 天');
                 }
                 if (plan.stop_count !== null && plan.stop_count !== undefined) {
-                    metaParts.push(plan.stop_count + ' 个项目');
+                    metaParts.push(plan.stop_count + ' 项安排');
                 }
                 if (plan.pending_count) {
                     metaParts.push('含 ' + plan.pending_count + ' 项待确认');
                 }
             }
-            metaParts.push('保存于 ' + formatSavedAt(plan.created_at || plan.saved_at));
             row.appendChild(el('p', 'ph-reports-item-meta',
                 metaParts.join(' · ')));
             if (plan.summary_available && plan.heritage_names
                     && plan.heritage_names.length) {
-                row.appendChild(el('p', 'ph-reports-item-heritages',
-                    plan.heritage_names.join('、')));
+                var itinerary = el('details', 'ph-reports-summary');
+                itinerary.appendChild(el('summary', null, '查看行程摘要'));
+                var names = el('ul', 'ph-reports-item-heritages');
+                Array.from(new Set(plan.heritage_names)).forEach(function (name) {
+                    names.appendChild(el('li', null, name));
+                });
+                itinerary.appendChild(names);
+                row.appendChild(itinerary);
             }
+            var foot = el('div', 'ph-reports-item-foot');
+            foot.appendChild(el('time', 'ph-reports-saved-at', formatSavedAt(plan.created_at || plan.saved_at) + ' 保存'));
+            if (artifactId) {
+                var download = el('a', 'ph-reports-download', '下载 HTML');
+                download.href = reportUrl(artifactId) + '?download=1';
+                download.setAttribute('download', '');
+                if (window.HeritageReportDownload) window.HeritageReportDownload.bindLink(download);
+                foot.appendChild(download);
+            }
+            row.appendChild(foot);
             return row;
         }
 

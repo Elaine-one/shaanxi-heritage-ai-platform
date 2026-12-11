@@ -7,9 +7,9 @@
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <!-- B07-C19 D-2：独立整页，不引入站点外壳样式表（css/base/common.css
          的 main/header 元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
-    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261016-p9">
-    <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20260919-c20">
-    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261108-ask12">
+    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261205-agent-evidence">
+    <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261205-agent-evidence">
+    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261205-process">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p15">
     <!-- 图标字体非阻塞加载：受限网络下 CDN 挂起不再阻塞渲染与脚本执行
          （真机教训：cdnjs 挂起导致页面停在 interactive、点击永久不稳定）。 -->
@@ -23,15 +23,16 @@
     <script src="../js/core/auth.js" defer></script>
     <script src="../js/shared/notice-copy.js?v=20261108-talk1" defer></script>
     <script src="../js/shared/ask-review.js?v=20261108-ask4" defer></script>
-<script src="../js/shared/report-session.js?v=20261108-ask7" defer></script>
+<script src="../js/shared/report-session.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/shared/transcript-merge.js?v=20261108-ask5" defer></script>
-    <script src="../js/components/report-download.js?v=20260927-c44" defer></script>
+    <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
-    <script src="../js/pages/agent-workbench.js?v=20261108-ask7" defer></script>
-    <script src="../js/pages/planning-draft.js?v=20261108-ask7" defer></script>
-    <script src="../js/pages/planning-reports.js?v=20261029-c71b" defer></script>
-    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261108-ask4">
-    <script src="../js/components/agent-interaction.js?v=20261108-ask12" defer></script>
+    <script src="../js/components/agent-process.js?v=20261205-process" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261205-process" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261205-agent-evidence" defer></script>
+    <script src="../js/pages/planning-reports.js?v=20261205-agent-evidence" defer></script>
+    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
+    <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
 </head>
 <body class="workbench-body">
     <!-- B07-C19 D-2：工作台是独立整页——不承载站点 header/nav/footer，
@@ -88,16 +89,15 @@
                     我的规划与报告
                 </button>
             </div>
-            <!-- 「返回个人中心」只保留会话头部那一处（B07-C19.1 #3）：同一动作
-                 在一屏里出现两次没有意义，头部那处随会话一直在视野内。 -->
+            <a class="conversation-back" href="profile.html#planning" title="返回个人中心" aria-label="返回个人中心">
+                <span class="conversation-back-icon" aria-hidden="true">←</span>
+                <span class="conversation-back-label">返回个人中心</span>
+            </a>
         </aside>
 
         <section class="conversation-panel" aria-label="对话内容">
             <header class="conversation-header">
-                <div>
-                    <a class="conversation-back" href="profile.html#planning"><i class="fa-solid fa-arrow-left"></i> 返回个人中心</a>
-                    <h1 id="conversation-title">非遗对话</h1>
-                </div>
+                <h1 id="conversation-title">非遗对话</h1>
                 <!-- 右侧工具组：连接状态 + 右栏开关。两者共用一条右对齐
                      的行，故包一层容器——否则 space-between 会把新增的
                      按钮甩到标题与状态之间。 -->
@@ -238,5 +238,23 @@
             </div>
         </aside>
     </main>
+
+    <div class="thread-actions" id="thread-actions" popover aria-label="对话操作" role="group">
+        <button type="button" id="thread-action-rename">重命名</button>
+        <button type="button" id="thread-action-pin">置顶</button>
+    </div>
+    <dialog class="thread-rename-dialog" id="thread-rename-dialog" aria-labelledby="thread-rename-heading">
+        <form id="thread-rename-form">
+            <h2 id="thread-rename-heading">重命名对话</h2>
+            <label for="thread-rename-input">对话标题</label>
+            <input id="thread-rename-input" type="text" required maxlength="120" autofocus autocomplete="off"
+                   aria-describedby="thread-rename-error">
+            <p id="thread-rename-error" class="thread-rename-error" role="alert" hidden></p>
+            <div class="thread-rename-buttons">
+                <button type="button" id="thread-rename-cancel">取消</button>
+                <button type="submit" class="thread-rename-save">保存</button>
+            </div>
+        </form>
+    </dialog>
 </body>
 </html>

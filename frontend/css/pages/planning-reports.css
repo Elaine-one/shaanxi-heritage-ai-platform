@@ -6,58 +6,24 @@
  * 视觉延续站点红/金/米白（主红 #a62d2d、暖金 #826d42、米白 #faf6ef）。
  */
 
-.ph-reports { margin: 14px 0 0; }
-
-.ph-reports-label { margin-top: 4px; }
-
-.ph-reports-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 8px;
-}
-
-.ph-reports-item {
-    background: #faf6ef;
-    border: 1px solid #e5d9c3;
-    border-radius: 10px;
-    padding: 10px 12px;
-}
-
-.ph-reports-item-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.ph-reports-item-title {
-    margin: 0;
-    font-weight: 700;
-    color: #4a3a24;
-    font-size: 14px;
-}
-
-.ph-reports-item-meta {
-    margin: 4px 0 0;
-    color: #826d42;
-    font-size: 12px;
-}
-
-.ph-reports-item-heritages {
-    margin: 4px 0 0;
-    color: #6b5a3e;
-    font-size: 12px;
-    overflow-wrap: anywhere;
-}
-
-.ph-reports-empty { margin: 6px 0; color: #826d42; font-size: 13px; }
-
-.ph-reports-error { margin: 6px 0; color: #a62d2d; font-size: 13px; }
-
-.ph-reports-more { margin: 10px 0 0; }
-.ph-reports-more[hidden] { display: none; }
+.ph-reports { margin:0; }
+.ph-reports-label { margin-top:4px; }
+.ph-reports-list { list-style:none; margin:0; padding:0; display:grid; gap:14px; }
+.ph-reports-item { min-width:0; padding:18px; border:1px solid #e7e1d7; border-radius:12px; background:#fffefa; }
+.ph-reports-item-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:10px; }
+.ph-reports-item-title { min-width:0; margin:0; font-size:14px; font-weight:650; line-height:1.6; color:#504638; overflow-wrap:anywhere; }
+.ph-reports-item-head .ph-reports-toggle { flex:none; min-height:32px; padding:6px 10px; border-radius:7px; font-size:12px; font-weight:500; color:#887044; background:#f9f5ed; border-color:#e8dfcd; }
+.ph-reports-item-meta { margin:0 0 12px; color:#9c8b73; font-size:12px; line-height:1.6; }
+.ph-reports-summary { margin:0 0 14px; color:#8b7d6a; font-size:12px; }
+.ph-reports-summary > summary { padding:4px 0; cursor:pointer; }
+.ph-reports-summary .ph-reports-item-heritages { margin:8px 0 0; padding-left:18px; list-style:disc; color:#9c9283; font-size:12px; line-height:1.8; overflow-wrap:anywhere; }
+.ph-reports-item-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:12px; border-top:1px solid #efeae1; }
+.ph-reports-saved-at { color:#aaa091; font-size:11px; }
+.ph-reports-download { flex:none; padding:4px 0 4px 8px; font-size:12px; font-weight:500; color:#8b7651; text-underline-offset:3px; }
+.ph-reports-empty { margin:6px 0; color:#978876; font-size:13px; line-height:1.7; }
+.ph-reports-error { margin:6px 0; color:#a62d2d; font-size:13px; }
+.ph-reports-more { margin:10px 0 0; }
+.ph-reports-more[hidden] { display:none; }
 
 /* 版块内报告预览：iframe 固定高度 + 内滚动；sandbox="allow-scripts"
    放行报告自身脚本（不带 allow-same-origin，文档源不透明）。 */

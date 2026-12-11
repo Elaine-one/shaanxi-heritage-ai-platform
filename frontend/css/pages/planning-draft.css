@@ -678,138 +678,41 @@
     font-size: 12px;
 }
 
-/* ── 右栏规划快照内容（B07-C22 §5；B07-C30 卡片化）────────────
-   右栏只有几百像素宽，原先「状态行 + 键值网格 + 缺口标签 + 候选概要」
-   一律平铺成纯文字，读起来就是一堵字墙。改为与行程报告同一套卡片
-   语言：状态徽标 → 摘要卡片网格 → 缺口卡 → 候选卡。
-   数据与投影仍来自 readiness / candidate，零新增字段、零编造。 */
-.ph-plan-snapshot-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin: 0 0 10px;
-}
-.ph-plan-snapshot-status {
-    padding: 3px 10px;
-    border-radius: 999px;
-    color: #765a2e;
-    background: #fdf3e3;
-    font-size: 12px;
-    font-weight: 700;
-}
-.ph-plan-snapshot-readiness {
-    padding: 3px 9px;
-    border-radius: 999px;
-    border: 1px solid transparent;
-    font-size: 11.5px;
-    font-weight: 700;
-}
-.ph-plan-snapshot-readiness.is-ready {
-    color: #1f6b4f;
-    background: #eaf5ee;
-    border-color: #bfe0cd;
-}
-.ph-plan-snapshot-readiness.is-waiting {
-    color: #a05a1f;
-    background: #fdf3e3;
-    border-color: #ecd6ab;
-}
-
-/* 摘要卡片网格：与报告 .stat 同源的观感（浅渐变底 + 圆角 + 细边）。 */
-.ph-plan-summary-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
-    align-items: stretch;
-    gap: 7px;
-    margin: 0 0 10px;
-    padding: 0;
-    list-style: none;
-}
-.ph-plan-summary-card {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 7px 10px;
-    border: 1px solid rgba(212, 185, 106, .42);
-    border-radius: 8px;
-    background: linear-gradient(180deg, #fffdf7, #fbf4e3);
-}
-.ph-plan-summary-card .ph-plan-summary-key {
-    color: #8a7a5c;
-    font-size: 11px;
-    text-align: left;
-    letter-spacing: .3px;
-}
-.ph-plan-summary-card .ph-plan-summary-value {
-    color: #8e1f1d;
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-    /* 「出发日期：2026-09-27（暂按默认安排，可随时修改）」这类值很长，
-       不截断会把一张卡拉高三倍、整行卡片参差。完整值在 title 里。 */
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-
-.ph-plan-snapshot-gap {
-    margin: 0 0 10px;
-    padding: 9px 11px;
-    border: 1px dashed #d9b483;
-    border-radius: 8px;
-    background: #fdf7ea;
-}
-.ph-plan-snapshot-gap-title {
-    margin: 0 0 6px;
-    color: #a05a1f;
-    font-size: 12px;
-    font-weight: 700;
-}
-
-.ph-plan-snapshot-candidate-card {
-    margin: 10px 0 0;
-    padding: 11px 12px 12px;
-    border: 1px solid rgba(212, 185, 106, .5);
-    border-left: 3px solid #c1302e;
-    border-radius: 8px;
-    background: #fffdf7;
-}
-/* 摘要卡的区目标签（B07-C31）：它与下方候选块自带的标题「候选行程
-   （草案，尚未确认）」分属两个层级——这里是「这一块是什么」，那里是
-   内容自身的标题并携带状态。原先两者字号字重几乎相同、又只隔几十像素，
-   读起来像一个标题写了两遍；把区目标签压到辅助层级即分出主次。 */
-.ph-plan-snapshot-candidate-title {
-    margin: 0 0 7px;
-    color: #8a7a5c;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: .3px;
-}
-.ph-plan-snapshot-candidate-card .ph-plan-summary-cards { margin-bottom: 0; }
-
-/* C71 工作稿候选：右侧逐日只读展示，调整仍走对话工具。 */
-.ph-plan-working-days { display: grid; gap: 8px; }
-.ph-plan-working-day {
-    padding-top: 6px;
-    border-top: 1px dashed rgba(212, 185, 106, .5);
-}
-.ph-plan-working-day:first-child { padding-top: 0; border-top: 0; }
-.ph-plan-working-day-title {
-    margin: 0 0 3px;
-    color: #6f5f45;
-    font-size: 12px;
-    font-weight: 700;
-}
-.ph-plan-working-line {
-    margin: 1px 0;
-    color: #5e5546;
-    font-size: 12px;
-    line-height: 1.55;
-}
-
+/* 规划快照：可展开的条件清单与逐日时间轴，共用现有只读数据。 */
+.ph-plan-snapshot-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 18px; }
+.ph-plan-snapshot-status { color:#8a8174; font-size:12px; }
+.ph-plan-snapshot-readiness { padding:4px 9px; border-radius:5px; font-size:12px; font-weight:600; }
+.ph-plan-snapshot-readiness.is-ready { color:#37795a; background:#edf5ef; }
+.ph-plan-snapshot-readiness.is-waiting { color:#976a35; background:#f7f0e3; }
+.ph-plan-conditions { margin:0 0 20px; padding-bottom:16px; border-bottom:1px solid #eae5dc; }
+.ph-plan-section-title { cursor:pointer; padding:4px 0; color:#504b42; font-size:14px; font-weight:600; }
+.ph-plan-summary-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:0; margin:12px 0 0; padding:0; list-style:none; }
+.ph-plan-summary-card { display:grid; grid-template-columns:100px minmax(0,1fr); gap:14px; align-items:start; padding:9px 0; border-bottom:1px solid #f0ece5; background:transparent; }
+.ph-plan-summary-card:last-child { border-bottom:0; }
+.ph-plan-summary-card .ph-plan-summary-key { color:#978c7d; font-size:12px; line-height:1.65; text-align:left; }
+.ph-plan-summary-card .ph-plan-summary-value { display:block; min-width:0; color:#4c463d; font-size:13px; font-weight:500; line-height:1.65; overflow-wrap:anywhere; }
+.ph-plan-snapshot-gap { margin:0 0 16px; padding:11px 13px; border:1px solid #eadfc9; border-radius:8px; background:#fbf7ef; }
+.ph-plan-snapshot-gap-title { margin:0 0 6px; color:#936e3e; font-size:13px; font-weight:600; }
+.ph-plan-snapshot-candidate-card { margin:0 0 16px; padding:0; border:0; background:transparent; }
+.ph-plan-snapshot-candidate-title { margin:0 0 12px; color:#504b42; font-size:14px; font-weight:650; }
+.ph-plan-working-days { display:grid; gap:10px; }
+.ph-plan-working-day { border:1px solid #e8e2d8; border-radius:10px; background:#fffefa; overflow:hidden; }
+.ph-plan-working-day-title { display:flex; gap:12px; align-items:center; padding:13px 14px; color:#534b3f; font-size:13px; line-height:1.5; cursor:pointer; list-style:none; }
+.ph-plan-working-day-title::-webkit-details-marker { display:none; }
+.ph-plan-working-day-title::after { content:'⌄'; margin-left:auto; color:#9b907e; font-size:17px; transform:rotate(-90deg); }
+.ph-plan-working-day[open] > .ph-plan-working-day-title::after { transform:rotate(0); }
+.ph-plan-working-day[open] > .ph-plan-working-day-title { border-bottom:1px solid #efebe3; }
+.ph-plan-working-day-title strong { flex:none; font-weight:650; }
+.ph-plan-working-day-theme { min-width:0; color:#9b907e; font-size:12px; overflow-wrap:anywhere; }
+.ph-plan-working-timeline { margin:0; padding:14px; list-style:none; }
+.ph-plan-working-line { position:relative; display:grid; grid-template-columns:45px minmax(0,1fr); gap:17px; padding:0 0 17px; margin:0; color:#554f44; font-size:13px; line-height:1.65; }
+.ph-plan-working-line:last-child { padding-bottom:0; }
+.ph-plan-working-line:not(:last-child)::before { content:''; position:absolute; top:12px; bottom:0; left:53px; border-left:1px solid #e5ded1; }
+.ph-plan-working-line::after { content:''; position:absolute; left:50px; top:7px; width:7px; height:7px; border-radius:50%; background:#c2ad83; box-shadow:0 0 0 3px #fffefa; }
+.ph-plan-working-time { color:#9a8972; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ph-plan-working-activity { min-width:0; }
+.ph-plan-working-activity-title { margin:0; color:#554f44; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.ph-plan-working-place { margin:4px 0 0; color:#a09688; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
 /* 快照里的候选明细与摘要卡合为一张（B07-C31）：明细由 buildCandidateBox
    产出，自带「描边 + 左侧红条 + 米白底」的候选块框；原样嵌进来会套成
    「框里框」。这里降为无框内容块，描边与标题交给外层摘要卡承担，只留

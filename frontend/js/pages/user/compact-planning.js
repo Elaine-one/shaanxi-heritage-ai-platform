@@ -635,7 +635,7 @@
                 // P3：在途计数归零即收起活动行（并行调用按 id 一一销账）。
                 inflightCalls.delete(String(p?.tool_call_id || ''));
                 if (!inflightCalls.size) activityRow.style.display = 'none';
-                if (p?.ok && ['start_planning', 'update_draft', 'refresh_working_itinerary', 'prepare_travel_report'].includes(p.name)) {
+                if (window.C71Session.planningToolEffect(p)) {
                     window.HeritagePlanningDraft?.sync(state.threadId).catch(() => {});
                 }
             });
