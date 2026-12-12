@@ -24,7 +24,7 @@ class TestErrorCodeVocabulary:
         "RUN_LIMIT_EXCEEDED",
         "INTERACTION_NOT_FOUND", "INTERACTION_EXPIRED", "INVALID_RESUME",
         "PLAN_REVISION_NOT_FOUND", "PLAN_REVISION_CONFLICT",
-        "TOOL_ERROR", "KNOWLEDGE_DEGRADED", "CHECKPOINT_FAILURE",
+        "TOOL_ERROR", "KNOWLEDGE_DEGRADED", "KNOWLEDGE_RATE_LIMITED", "CHECKPOINT_FAILURE",
         "VALIDATION_ERROR",
         "UNAUTHENTICATED", "CSRF_FAILURE", "AUTH_PROVIDER_UNAVAILABLE",
         "MODEL_PROVIDER_UNAVAILABLE", "MODEL_PROVIDER_REJECTED",
@@ -37,8 +37,8 @@ class TestErrorCodeVocabulary:
         assert {c.value for c in ErrorCode} == self.EXPECTED
 
     def test_vocabulary_count(self):
-        # 2026-11-03 起 26 个（新增 REPORT_DRAFT_INVALID：报告工作稿缺口终止）；与规格 §8 同源
-        assert len(ErrorCode) == 26
+        # 公共问答采用独立的访问上限错误码。
+        assert len(ErrorCode) == 27
 
 
 class TestHarnessErrorModel:
@@ -91,6 +91,7 @@ class TestHttpStatusMapping:
             (ErrorCode.RUN_CANCELLED, 409),
             (ErrorCode.RUN_ALREADY_FINISHED, 409),
             (ErrorCode.RUN_LIMIT_EXCEEDED, 409),
+            (ErrorCode.KNOWLEDGE_RATE_LIMITED, 429),
             (ErrorCode.INTERACTION_NOT_FOUND, 404),
             (ErrorCode.INTERACTION_EXPIRED, 410),
             (ErrorCode.INVALID_RESUME, 409),

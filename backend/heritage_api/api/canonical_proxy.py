@@ -148,14 +148,19 @@ def proxy_canonical_request(request, path: str):
     content = request.body
 
     try:
-        if _is_event_stream(path):
+        is_answer_stream = path == "knowledge/answer" and "text/event-stream" in request.headers.get("Accept", "")
+        if _is_event_stream(path) or is_answer_stream:
             client = _new_http_client(stream=True)
             upstream_request = client.build_request(
                 request.method, target_url, params=request.GET,
                 content=content, headers=headers,
             )
-            upstream = client.send(upstream_request, stream=True)
-            if upstream.status_code >= 400:
+            try:
+                upstream = client.send(upstream_request, stream=True)
+            except httpx.HTTPError:
+                client.close()
+                raise
+            if not upstream.headers.get("content-type", "").startswith("text/event-stream"):
                 try:
                     response = HttpResponse(
                         content=upstream.read(), status=upstream.status_code,
@@ -171,17 +176,20 @@ def proxy_canonical_request(request, path: str):
                 content_type=upstream.headers.get("content-type", "text/event-stream"),
             )
             _copy_response_headers(upstream, response)
-            response["Cache-Control"] = "no-cache"
+            response.setdefault("Cache-Control", "no-cache")
             response["X-Accel-Buffering"] = "no"
             return response
 
         with _new_http_client() as client:
+            # 站点问答在一次请求内完成检索和模型调用，等待其有界执行结束。
+            options = {"timeout": httpx.Timeout(15.0, read=35.0)} if path == "knowledge/answer" else {}
             upstream = client.request(
                 request.method,
                 target_url,
                 params=request.GET,
                 content=content,
                 headers=headers,
+                **options,
             )
         response = HttpResponse(content=upstream.content, status=upstream.status_code)
         _copy_response_headers(upstream, response)

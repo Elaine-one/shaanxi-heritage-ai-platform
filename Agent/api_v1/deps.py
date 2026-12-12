@@ -19,7 +19,7 @@ duck-typing，不引入 isinstance 强校验。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Tuple
+from typing import TYPE_CHECKING, Any, Tuple
 
 from Agent.domain.plan_artifacts.artifact import ArtifactService
 from Agent.domain.plan_artifacts.plan import PlanRepository
@@ -27,6 +27,9 @@ from Agent.runtime.harness import HeritageHarness
 from Agent.threads.repository import ThreadRepository, TranscriptRepository
 
 from .auth import IdentityProvider
+
+if TYPE_CHECKING:
+    from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
 
 __all__ = ["CanonicalDeps"]
 
@@ -94,3 +97,4 @@ class CanonicalDeps:
     research_store: Any = None
     # 与运行期同一个展示开关；关闭时历史投影也不返回思考文本。
     show_thinking: bool = False
+    knowledge_answer: KnowledgeAnswerService | None = None

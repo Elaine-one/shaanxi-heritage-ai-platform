@@ -37,6 +37,7 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.infrastructure.rendering.html_report_renderer import (
     report_script_csp_source,
 )
+from Agent.orchestration.knowledge_answer import KnowledgeAnswer
 from Agent.orchestration.professional_report import (
     professional_report_script_csp_source,
 )
@@ -66,6 +67,7 @@ from .schemas import (
     CancelRunRequest,
     RecoverRunRequest,
     CreateRevisionRequest,
+    KnowledgeQuestion,
     PendingInteractionBrief,
     PlanResponse,
     ResumeRequest,
@@ -84,7 +86,7 @@ from .schemas import (
     TranscriptMessageResponse,
     TranscriptResponse,
 )
-from .sse import LastEventId, sse_events
+from .sse import LastEventId, knowledge_answer_events, sse_events
 
 # 产品资源 router：统一错误响应文档（B07-C3.2）——状态码集合与
 # ``http_status_for`` 映射一致，payload 形状唯一来源仍是 errors.py handlers。
@@ -346,6 +348,30 @@ async def get_transcript(
         messages=[_visible(message) for message in page],
         next_after=(page[-1].sequence if page and has_more else None),
     )
+
+
+@router.post("/knowledge/answer", response_model=KnowledgeAnswer,
+             responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+                        429: {"description": "站点问答达到访问频率或并发上限"}})
+async def answer_knowledge_question(
+    body: KnowledgeQuestion,
+    request: Request,
+    response: Response,
+    deps: CanonicalDeps = Depends(_deps),
+):
+    if deps.knowledge_answer is None:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.KNOWLEDGE_DEGRADED, message="知识问答暂不可用。",
+        )
+    previous_turns = tuple((turn.question, turn.answer) for turn in body.previous_turns)
+    if "text/event-stream" in request.headers.get("accept", ""):
+        return StreamingResponse(
+            knowledge_answer_events(deps.knowledge_answer, body.question, previous_turns),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return await deps.knowledge_answer.answer(question=body.question, previous_turns=previous_turns)
 
 
 # ── Run ─────────────────────────────────────────────────────────────────

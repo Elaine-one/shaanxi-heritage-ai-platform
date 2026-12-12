@@ -622,9 +622,18 @@
             return;
         }
         const closed = opts.final === false ? closeFence(markdownText) : String(markdownText ?? '');
-        const extracted = extractBlocks(repair(closed));
+        const allowRichContent = opts.allowRichContent !== false;
+        const extracted = allowRichContent ? extractBlocks(repair(closed))
+            : { markdown: repair(closed), blocks: [] };
+        const renderer = allowRichContent ? undefined : new marked.Renderer();
+        if (renderer) {
+            renderer.html = html => /^(?:<\/?strong>|<mark class="hl">|<\/mark>)$/.test(html)
+                ? html : sanitizer.escapeHTML(html);
+            renderer.image = (_href, _title, description) => sanitizer.escapeHTML(description);
+            renderer.link = (_href, _title, label) => label;
+        }
         const html = sanitizer.sanitizeRichHTML(
-            marked.parse(extracted.markdown, { breaks: true, gfm: true }));
+            marked.parse(extracted.markdown, { breaks: true, gfm: true, renderer }));
         contentEl.innerHTML = html;
         const documentRef = contentEl.ownerDocument || global.document;
         extracted.blocks.forEach(function (block, index) {
@@ -657,7 +666,7 @@
             contentEl.__amPaintTimer = null;
             const text = contentEl.__amPendingMarkdown;
             contentEl.__amPendingMarkdown = null;
-            paint(contentEl, text, { final: finalPass });
+            paint(contentEl, text, { ...opts, final: finalPass });
             if (typeof opts.onPaint === 'function') opts.onPaint();
         };
         if (finalPass) run();

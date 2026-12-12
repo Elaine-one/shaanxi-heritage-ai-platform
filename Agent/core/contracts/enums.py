@@ -57,7 +57,7 @@ class EventType(str, Enum):
 
 
 class ErrorCode(str, Enum):
-    """Harness Error Contract 的必需错误码（正式规格 §8 + §8.1/§8.2/§8.3 扩展，共 26 个）。
+    """Harness Error Contract 的必需错误码（正式规格 §8 及后续扩展）。
 
     §8.1（B07-C1）新增认证边界三码：``UNAUTHENTICATED``（session 缺失/无效统一
     认证失败）、``CSRF_FAILURE``（unsafe 方法 Django CSRF 校验失败）、
@@ -97,6 +97,7 @@ class ErrorCode(str, Enum):
     PLAN_REVISION_CONFLICT = "PLAN_REVISION_CONFLICT"
     TOOL_ERROR = "TOOL_ERROR"
     KNOWLEDGE_DEGRADED = "KNOWLEDGE_DEGRADED"
+    KNOWLEDGE_RATE_LIMITED = "KNOWLEDGE_RATE_LIMITED"
     CHECKPOINT_FAILURE = "CHECKPOINT_FAILURE"
     VALIDATION_ERROR = "VALIDATION_ERROR"
     UNAUTHENTICATED = "UNAUTHENTICATED"

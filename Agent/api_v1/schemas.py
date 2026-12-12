@@ -162,6 +162,20 @@ class ReportActionRequest(BaseModel):
     core_requirements: list[ReportActionRequirement] = Field(default_factory=list)
 
 
+class KnowledgeTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=1000)
+
+
+class KnowledgeQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=500)
+    previous_turns: list[KnowledgeTurn] = Field(default_factory=list, max_length=3)
+
+
 class RunCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

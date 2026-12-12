@@ -73,6 +73,7 @@ _HTTP_STATUS_MAP: Final[dict[ErrorCode, int]] = {
     ErrorCode.PLAN_REVISION_CONFLICT: 409,
     ErrorCode.TOOL_ERROR: 500,
     ErrorCode.KNOWLEDGE_DEGRADED: 503,
+    ErrorCode.KNOWLEDGE_RATE_LIMITED: 429,
     ErrorCode.CHECKPOINT_FAILURE: 500,
     ErrorCode.VALIDATION_ERROR: 422,
     ErrorCode.UNAUTHENTICATED: 401,

@@ -17,13 +17,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import asdict
 from typing import Any, AsyncIterator
 
 from fastapi import Request
 
-from Agent.core.contracts import RuntimeEvent
+from Agent.core.contracts import HarnessRuntimeError, RuntimeEvent
+from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
 
-__all__ = ["LastEventId", "sse_events"]
+__all__ = ["LastEventId", "knowledge_answer_events", "sse_events"]
 
 
 _MAX_EVENT_ID = 2**31 - 1  # 安全整数范围上界（事件 ID 远小于此）
@@ -86,12 +88,38 @@ def _sse_frame(event: RuntimeEvent) -> str:
     data: dict[str, Any] = dict(event.payload or {})
     data.setdefault("run_id", event.run_id)
     data.setdefault("thread_id", event.thread_id)
-    lines = [
-        f"id: {event.event_id}",
-        f"event: {event.type.value}",
-        f"data: {json.dumps(data, ensure_ascii=False)}",
-    ]
-    return "\n".join(lines) + "\n\n"
+    return f"id: {event.event_id}\n" + _encode_frame(event.type.value, data)
+
+
+def _encode_frame(event_type: str, data: dict[str, Any]) -> str:
+    return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+async def knowledge_answer_events(
+    service: KnowledgeAnswerService, question: str, previous_turns: tuple[tuple[str, str], ...],
+) -> AsyncIterator[str]:
+    """Project one anonymous answer. The request owns the model task and its cancellation."""
+    deltas: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def produce():
+        try:
+            return await service.answer(question=question, previous_turns=previous_turns,
+                                        on_delta=deltas.put_nowait)
+        finally:
+            deltas.put_nowait(None)
+
+    task = asyncio.create_task(produce())
+    try:
+        while (delta := await deltas.get()) is not None:
+            yield _encode_frame("content_delta", {"delta": delta})
+        answer = await task
+        yield _encode_frame("done", asdict(answer))
+    except HarnessRuntimeError as exc:
+        yield _encode_frame("error", exc.error.model_dump(mode="json"))
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def sse_events(

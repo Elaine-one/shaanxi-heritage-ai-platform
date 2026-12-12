@@ -185,6 +185,7 @@ from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.runtime.tools import PermissionProvider, ToolExecutor
 
 from Agent.runtime.planning_model import PlanningStateModel
+from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
 from Agent.orchestration.report_delivery import ReportDeliveryService
 from Agent.orchestration.report_task_policy import ReportTaskPolicy
 from Agent.api_v1.auth import IdentityProvider
@@ -605,6 +606,8 @@ def build_canonical_persistent_composition(
         plan_repo=persistence.plan_store,
         artifact_service=persistence.artifact_store,
         report_service=report_service,
+        knowledge_answer=(KnowledgeAnswerService(knowledge_retrieval, model)
+                          if knowledge_retrieval is not None else None),
         identity_provider=identity_provider,
         readiness_probes=(MySqlReadinessProbe(persistence.pool),),
         planning_repo=persistence.planning_store,

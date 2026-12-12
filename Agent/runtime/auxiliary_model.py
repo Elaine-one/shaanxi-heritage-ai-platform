@@ -50,7 +50,7 @@ class BoundedAuxiliaryGateway:
                                                  message="辅助模型调用已取消")
 
     async def call(self, *, purpose, instruction, payload, completion_tokens,
-                   max_response_characters=16000):
+                   max_response_characters=16000, stream_sink=None):
         self._cancel()
         seconds = min(AUXILIARY_MAX_SECONDS, self.remaining_seconds) if self.remaining_seconds is not None else AUXILIARY_MAX_SECONDS
         if seconds <= 0:
@@ -71,6 +71,7 @@ class BoundedAuxiliaryGateway:
                     response = await self.model.step(ModelRequest(
                         thread_id=self.thread_id, run_id=self.run_id, actor_user_id=self.actor,
                         context_mode="isolated", allowed_tools=(), model_history=(),
+                        stream_sink=stream_sink,
                         user_input=payload, remaining_wall_clock_seconds=seconds,
                         budget=ModelBudget(self.remaining_tokens, completion_tokens, record),
                         context=ContextOutput(thread_id=self.thread_id, sections=[{

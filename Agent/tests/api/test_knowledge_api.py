@@ -38,6 +38,7 @@ from Agent.knowledge import (
     RetrievalResult,
     RetrievalMode,
 )
+from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
 from Agent.runtime import (
     AgentProfilePolicy,
     InMemoryHeritageHarness,
@@ -65,6 +66,10 @@ class CapturingModel:
 
     async def step(self, request):
         self.requests.append(request)
+        if request.context_mode == "isolated":
+            evidence = json.loads(request.user_input)["evidence"]
+            text = "answered\n已引用知识回答。[1]" if evidence else "not_found\n请补充要查询的非遗项目。"
+            return ModelResponse(content=text, done=True, token_usage=1)
         return ModelResponse(content="已引用知识回答。", done=True, token_usage=1)
 
 
@@ -130,6 +135,8 @@ def _build(
         harness=harness, thread_repo=trepo, transcript_repo=tr,
         plan_repo=plan_repo, artifact_service=InMemoryArtifactService(plan_repo),
         identity_provider=stub,
+        knowledge_answer=(KnowledgeAnswerService(knowledge_retrieval, model)
+                          if knowledge_retrieval is not None else None),
     )
     return create_app(deps), trepo, tr, model
 
@@ -164,6 +171,162 @@ def _create_thread(client):
     )
     assert r.status_code == 201, r.text
     return r.json()["thread_id"]
+
+
+class TestWebsiteKnowledgeAnswer:
+    def test_streams_model_deltas_and_uses_previous_turn_for_a_followup(self):
+        class StreamingModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                request.stream_sink("ans")
+                request.stream_sink("wered\n**唱腔**")
+                await asyncio.sleep(0)
+                request.stream_sink("使用碗碗腔 [1]。")
+                return ModelResponse(content="answered\n**唱腔**使用碗碗腔 [1]。", done=True, streamed=True)
+
+        retriever = FixedKnowledgeRetrieval(evidence=(KnowledgeEvidence(
+            source_type="vector", heritage_id="heritage-12", content="华州皮影使用碗碗腔。",
+            provenance={"title": "华州皮影", "chunk_id": "c-1", "scope": "public"}, score=0.9,
+        ),))
+        model = StreamingModel()
+        app, _, _, _ = _build(knowledge_retrieval=retriever, model=model)
+        turn = {"question": "华州皮影", "answer": "华州皮影有自己的唱腔。"}
+        with TestClient(app) as client:
+            answer = client.post("/api/v1/knowledge/answer", headers={"Accept": "text/event-stream"},
+                                 json={"question": "它用的是什么唱腔？", "previous_turns": [turn]})
+
+        assert answer.headers["content-type"].startswith("text/event-stream")
+        assert answer.headers["x-accel-buffering"] == "no"
+        frames = [frame.splitlines() for frame in answer.text.strip().split("\n\n")]
+        assert [lines[0] for lines in frames] == ["event: content_delta", "event: content_delta", "event: done"]
+        assert json.loads(frames[0][1][6:]) == {"delta": "**唱腔**"}
+        assert json.loads(frames[-1][1][6:])["sources"][0]["title"] == "华州皮影"
+        assert retriever.received[0].query == "它用的是什么唱腔？\n华州皮影"
+        payload = json.loads(model.requests[0].user_input)
+        assert payload["previous_turns"] == [turn]
+        assert payload["evidence"][0]["text"] == "华州皮影使用碗碗腔。"
+        assert not model.requests[0].allowed_tools
+
+    @pytest.mark.parametrize("has_evidence", [False, True])
+    def test_model_resolves_conversation_without_returning_sources(self, has_evidence):
+        class ConversationModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                return ModelResponse(content="conversation\n欢迎，有什么想聊的？", done=True)
+
+        evidence = KnowledgeEvidence(
+            source_type="vector", heritage_id="heritage-12", content="华州皮影资料。",
+            provenance={"title": "华州皮影", "scope": "public"}, score=0.9,
+        )
+        retriever = FixedKnowledgeRetrieval(evidence=(evidence,) if has_evidence else ())
+        model = ConversationModel()
+        app, _, _, _ = _build(knowledge_retrieval=retriever, model=model)
+        with TestClient(app) as client:
+            reply = client.post("/api/v1/knowledge/answer", json={"question": "打扰了，可以聊聊吗？"})
+        assert reply.json() == {"status": "conversation", "answer": "欢迎，有什么想聊的？", "sources": []}
+        assert bool(json.loads(model.requests[0].user_input)["evidence"]) is has_evidence
+
+    def test_uses_retrieved_sources_and_leaves_the_workbench_empty(self):
+        retriever = FixedKnowledgeRetrieval(evidence=(KnowledgeEvidence(
+            source_type="vector", heritage_id="heritage-12", content="华州皮影采用雕刻好的影人。",
+            provenance={"title": "华州皮影", "chunk_id": "c-1", "scope": "public"}, score=0.9,
+        ),))
+        app, _, _, model = _build(knowledge_retrieval=retriever)
+        headers = SessionIdentityProviderStub.headers("u1")
+        with TestClient(app) as client:
+            answer = client.post("/api/v1/knowledge/answer",
+                                 json={"question": "  华州皮影  "})
+            threads = client.get("/api/v1/threads", headers=headers)
+        assert answer.status_code == 200, answer.text
+        assert answer.headers["cache-control"] == "no-store"
+        assert answer.json()["sources"] == [{
+            "number": 1, "title": "华州皮影",
+            "excerpt": "华州皮影采用雕刻好的影人。", "project_id": "12",
+        }]
+        assert threads.json()["threads"] == []
+        assert retriever.received[0].query == "华州皮影"
+        assert retriever.received[0].user_id is None
+        assert len(model.requests) == 1
+        request = model.requests[0]
+        assert request.allowed_tools == ()
+        assert request.context_mode == "isolated"
+        assert json.loads(request.user_input)["evidence"][0]["text"] == "华州皮影采用雕刻好的影人。"
+
+    @pytest.mark.parametrize("retrieval, expected", [
+        (FixedKnowledgeRetrieval(evidence=()), 200),
+        (BoomKnowledgeRetrieval(), 503),
+        (None, 503),
+    ])
+    def test_distinguishes_no_evidence_from_retrieval_failure(self, retrieval, expected):
+        app, _, _, model = _build(knowledge_retrieval=retrieval)
+        with TestClient(app) as client:
+            response = client.post("/api/v1/knowledge/answer", json={"question": "问题"},
+                                   headers=SessionIdentityProviderStub.headers("u1"))
+        assert response.status_code == expected
+        assert "internal/secret" not in response.text
+        if expected == 200:
+            assert response.json()["status"] == "not_found"
+            assert not response.json()["sources"]
+            assert len(model.requests) == 1
+        else:
+            assert response.json()["code"] == "KNOWLEDGE_DEGRADED"
+            assert not model.requests
+
+    def test_rejects_invalid_input_before_retrieval(self):
+        retriever = FixedKnowledgeRetrieval()
+        app, _, _, _ = _build(knowledge_retrieval=retriever)
+        endpoint = "/api/v1/knowledge/answer"
+        with TestClient(app) as client:
+            assert client.post(endpoint, json={"question": "  "}).status_code == 422
+            assert client.post(endpoint, json={"question": "问" * 501}).status_code == 422
+            assert client.post(endpoint, json={"question": "正常", "scope": "private"}).status_code == 422
+        assert not retriever.received
+
+    def test_public_answer_excludes_non_public_evidence(self):
+        retriever = FixedKnowledgeRetrieval(evidence=(
+            KnowledgeEvidence(source_type="vector", content="未公开资料", score=0.9,
+                              provenance={"scope": "private"}),
+            KnowledgeEvidence(source_type="vector", content="没有访问标记", score=0.8),
+        ))
+        app, _, _, model = _build(knowledge_retrieval=retriever)
+        with TestClient(app) as client:
+            response = client.post("/api/v1/knowledge/answer", json={"question": "华州皮影"})
+        assert response.json()["status"] == "not_found"
+        assert not response.json()["sources"]
+        assert json.loads(model.requests[0].user_input)["evidence"] == []
+
+    def test_rejects_a_factual_model_answer_when_no_public_evidence_exists(self):
+        class UngroundedModel(CapturingModel):
+            async def step(self, request):
+                request.stream_sink("answered\n未经证实的内容。")
+                return ModelResponse(content="answered\n未经证实的内容。", done=True, streamed=True)
+
+        app, _, _, _ = _build(knowledge_retrieval=FixedKnowledgeRetrieval(evidence=()),
+                              model=UngroundedModel())
+        with TestClient(app) as client:
+            response = client.post("/api/v1/knowledge/answer", headers={"Accept": "text/event-stream"},
+                                   json={"question": "问题"})
+        assert "event: error" in response.text
+        assert "event: content_delta" not in response.text
+        assert "未经证实" not in response.text
+
+    def test_public_answer_rate_limit_applies_before_retrieval(self, monkeypatch):
+        from Agent.orchestration import knowledge_answer
+
+        clock = [0.0]
+        monkeypatch.setattr(knowledge_answer, "monotonic", lambda: clock[0])
+        retriever = FixedKnowledgeRetrieval(evidence=())
+        app, _, _, _ = _build(knowledge_retrieval=retriever)
+        endpoint = "/api/v1/knowledge/answer"
+        with TestClient(app) as client:
+            for _ in range(6):
+                assert client.post(endpoint, json={"question": "问题"}).status_code == 200
+            limited = client.post(endpoint, json={"question": "问题"})
+            assert limited.status_code == 429
+            assert limited.json()["code"] == "KNOWLEDGE_RATE_LIMITED"
+            assert len(retriever.received) == 6
+            clock[0] = 60.0
+            assert client.post(endpoint, json={"question": "问题"}).status_code == 200
 
 
 class TestApiKnowledgeE2E:
