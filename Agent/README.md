@@ -1,47 +1,84 @@
-# Agent 服务（当前开发版）
+# 陕西非遗 Agent
 
-当前受支持的对话服务是 `Agent.api_v1`（传输层）+ `Agent.bootstrap`（组合根）承载的 canonical Harness。旧 `Agent.api`、`Agent.agent`、`Agent.tools` 与旧会话/记忆运行栈已退役；不要按仓库历史文档启动或导入它们。架构、配置和启动细节见 [`docs/v1.0/`](docs/v1.0/README.md)。
+Agent 为非遗问答、旅行规划和 HTML 攻略提供对话服务。运行入口是 `Agent.bootstrap.dev_server`，HTTP/SSE 位于 `api_v1`，模型工具位于 `tools`。开发约束见 [v1.0 文档导航](docs/v1.0/README.md)。
 
-## 启动
+## 本地启动
 
-在仓库根目录、项目 Conda 环境已激活后运行：
+在 Git 根目录激活项目 Python 环境并安装根目录依赖，按 [.env.example](.env.example) 配置 `Agent/.env`。本机完整回归使用 Conda `langchain_v1`。
+
+启动前准备：
+
+- Django 网站与身份服务默认运行在 `127.0.0.1:8000`，按[根目录说明](../README.md)配置。
+- `AGENT_DB_*` 指向专用状态库 `heritage_agent_v1`，保存会话、执行、规划及知识发布元数据。
+- `LLM_*` 配置对话模型；地图、知识与图谱能力按配置启用。
+- 使用 RAG 时准备已发布 collection 和本地 BGE 模型，使用图谱时准备只读 Neo4j 连接。
 
 ```powershell
 python -m Agent.bootstrap.dev_server
 ```
 
-默认监听 `127.0.0.1:8010`。HTTP 文档为 `http://127.0.0.1:8010/api/v1/docs`，健康探针为 `http://127.0.0.1:8010/api/v1/health/live` 与 `http://127.0.0.1:8010/api/v1/health/ready`。本地身份与前端代理配置见根目录和 `backend/` 的当前开发说明。
+默认监听 8010：[API 文档](http://127.0.0.1:8010/api/v1/docs)、[live](http://127.0.0.1:8010/api/v1/health/live)、[ready](http://127.0.0.1:8010/api/v1/health/ready)。网站登录后进入[工作台](http://127.0.0.1:8000/pages/agent-workbench.html)。健康探针表示服务装配状态，供应方实际调用需单独验证。
 
-## 模型选择
+## 配置与模型
 
-模型计算与前端展示分开配置：`LLM_ENABLE_THINKING` 留空采用通道默认，`0` 发送 `thinking.type=disabled`，`1` 发送 `enabled`；只用于支持该参数的通道。`AGENT_STREAM_THINKING` 仅控制是否投影思考通道，关闭展示不会关闭模型计算，也不删除工具续传所需的私有协议。配置修改后重启服务。当前方舟经济版ID及真实开关探针见[思考控制记录](docs/v1.0/06-实施执行/Harness模型思考控制-实施记录.md)。
+进程环境优先于 `Agent/.env`，不进行变量插值。切换模型时修改同一组 `LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_MODEL` 与密钥，再重启 Agent。旧配置可放在注释块中，同一键只留一个有效值。厂商默认地址见[模型默认值](core/llm_defaults.py)。
 
-canonical Harness 由 `Agent/runtime/model_provider.py` 创建模型，并读取唯一的 `LLM_*` 配置。对话服务与图谱维护命令是否使用模型，取决于各自命令的实现；不要假设所有图谱/RAG维护脚本都会调用 LLM。`LLM_BASE_URL` 对已登记厂商可留空并使用共享地址表；自定义 OpenAI-compatible 服务必须填写该地址。
+| 配置 | 作用 |
+| --- | --- |
+| `LLM_ENABLE_THINKING` | 留空用通道默认，0/1 控制支持该参数的模型是否计算思考 |
+| `AGENT_STREAM_THINKING` | 控制思考通道是否向前端投影，与模型计算开关独立 |
+| `AGENT_DEV_PUBLISHED_CORPUS_ID`、`AGENT_DEV_KNOWLEDGE_PERSIST_DIR`、`AGENT_DEV_KNOWLEDGE_MODEL_PATH` | 显式选择语料、索引目录及嵌入模型；三项同时提供 |
+| `NEO4J_*` | 在线图谱读取；在数据库支持权限划分时使用只读账号 |
+| `AGENT_DEV_TRAVEL_PROVIDER_FACTORY` | 装配规划及地图、路线、天气能力 |
 
-示例：
+完整配置以模板和读取器为准。密钥、本地配置、日志与真实对话不提交。
 
-```dotenv
-LLM_PROVIDER=dashscope
-LLM_API_KEY=在本地环境中配置
-LLM_BASE_URL=
-LLM_MODEL=qwen3.7-flash
-LLM_TEMPERATURE=0.7
-LLM_MAX_TOKENS=4096
-```
+## 知识查询与人工维护
 
-切换厂商或模型时修改同一组键并重启 Agent 服务。支持的厂商默认地址见 [`core/llm_defaults.py`](core/llm_defaults.py)。测试通过注入 fake/mock transport 验证配置与请求，不会因测试而调用真实模型。不要把本地 `.env`、密钥或真实对话写入仓库。
+在线工具和规划消费者读取人工维护的知识资产：
 
-## 当前能力边界
+- `search_heritage_knowledge`：已发布语料的词面/向量召回、融合、去重及相关性筛选，返回可定位原文。
+- `query_heritage_graph`：固定参数化模板，读取项目详情、邻近、地域、类别/级别关联、传承人与师承路径。直线距离不代表车程；历史朝代关联不能直接证明起源年代。
+- 规划与报告复用图谱项目接口，不回源业务 MySQL。模型按任务选择能力，Harness 管理权限、预算、执行与证据记录。
 
-- API、Harness、Thread/Transcript、旅行规划与报告代码属于当前 v1 实现。
-- 图谱查询、RAG 与知识图谱构建/同步资产按新版知识能力和独立维护入口使用；删除旧聊天运行栈不等于清理 Neo4j、Chroma、MySQL 或语料数据。
-- 天气、地理编码、路线与联网搜索能力通过新版工具/provider 契约按实际装配情况启用；环境中有密钥不代表某项能力已装配或已验证可达。
-- PDF 旧生成链已退役；当前报告交付边界以 v1 规格及“我的规划”实现为准。
+复制 [.env.maintenance.example](.env.maintenance.example)为 `Agent/.env.maintenance`，配置业务库 SELECT 账号；需要时覆盖独立 Neo4j 写账号。该文件只由显式维护命令加载。Agent 状态库与业务资料库权限分开管理。
 
-## 测试
-
-测试目录与环境要求见 [`tests/README.md`](tests/README.md)。常用默认回归门：
+从 Git 根目录预览：
 
 ```powershell
-python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q -o log_cli=false
+python -m Agent.scripts.sync_heritage_corpus status
+python -m Agent.scripts.sync_heritage_graph
+python -m Agent.scripts.sync_heritage_graph --reconcile-current
 ```
+
+确认预览后执行：
+
+```powershell
+python -m Agent.scripts.sync_heritage_corpus sync --apply
+python -m Agent.scripts.sync_heritage_graph --apply
+python -m Agent.scripts.sync_heritage_graph --reconcile-current --apply
+```
+
+语料经校验与索引完成后切换发布指针。普通图谱同步增补事实；`--reconcile-current` 单独清理与当前属性矛盾的导入类别、级别、批次关系，保存预览并在事务内重核，保留人工与历史关系。服务启动和对话不触发导入、清图或重建。
+
+```powershell
+python -m Agent.scripts.sync_heritage_corpus evaluate --sample-query "碗碗腔与弦板腔有什么区别"
+```
+
+健康检查与检索质量分开验证，题集与复现步骤见[测试说明](tests/README.md)。
+
+## 验证与排障
+
+```powershell
+python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q --tb=short -o log_cli=false
+```
+
+| 现象 | 先检查 |
+| --- | --- |
+| 网站连接失败 | Django 代理、Agent live/ready、身份地址与登录状态 |
+| 模型额度或鉴权失败 | 当前有效模型配置、厂商额度及端点；修改后重启 |
+| 知识能力不可用 | 发布指针、collection、本地模型路径、Neo4j 可达性 |
+| 成功但证据为空 | 语料覆盖与相关性；先测召回，再查回答模型 |
+| 更新后内容仍旧 | 是否实际人工同步/发布；新 Run 会重读，已保存历史记录保持原样 |
+
+行为约束见[知识访问与人工发布契约](docs/v1.0/05-正式规格/知识访问与人工发布契约.md)。
