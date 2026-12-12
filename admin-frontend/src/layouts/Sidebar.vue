@@ -1,38 +1,28 @@
 <template>
   <div class="sidebar-container">
-    <div class="logo">
-      <div class="logo-emblem" v-if="!appStore.sidebarCollapsed">非遗</div>
-      <div class="logo-emblem-mini" v-else>非</div>
-      <span v-if="!appStore.sidebarCollapsed" class="logo-text">管理后台</span>
-    </div>
+    <RouterLink class="workspace-brand" to="/" aria-label="陕西非遗管理后台" @click="$emit('navigate')">
+      <el-icon v-if="appStore.sidebarCollapsed" class="brand-compact" aria-hidden="true"><Collection /></el-icon>
+      <span v-if="!appStore.sidebarCollapsed" class="brand-copy"><strong>陕西非遗</strong><small>管理控制台</small></span>
+    </RouterLink>
     <el-scrollbar class="menu-scrollbar">
-      <el-menu
-        :default-active="activeMenu"
-        :collapse="appStore.sidebarCollapsed"
-        :collapse-transition="false"
-        background-color="#1a1a2e"
-        text-color="#8B9BB4"
-        active-text-color="#C5963A"
-        router
-      >
-        <template v-for="item in menuItems" :key="item.path">
-          <el-sub-menu v-if="item.children" :index="item.path">
-            <template #title>
-              <el-icon><component :is="item.icon" /></el-icon>
-              <span>{{ item.title }}</span>
-            </template>
-            <el-menu-item v-for="child in item.children" :key="child.path" :index="child.path">
-              <el-icon><component :is="child.icon" /></el-icon>
-              <span>{{ child.title }}</span>
+      <el-menu :default-active="location.activeMenu" :collapse="appStore.sidebarCollapsed" :collapse-transition="false" router @select="$emit('navigate')">
+        <template v-for="group in menuGroups" :key="group.label">
+          <li v-if="group.label && !appStore.sidebarCollapsed" class="navigation-label" role="presentation">{{ group.label }}</li>
+          <template v-for="item in group.items" :key="item.path">
+            <el-sub-menu v-if="item.children" :index="item.path">
+              <template #title><el-icon><component :is="item.icon" /></el-icon><span>{{ item.title }}</span></template>
+              <el-menu-item v-for="child in item.children" :key="child.path" :index="child.path">
+                <span>{{ child.title }}</span>
+              </el-menu-item>
+            </el-sub-menu>
+            <el-menu-item v-else :index="item.path">
+              <el-icon><component :is="item.icon" /></el-icon><span>{{ item.title }}</span>
             </el-menu-item>
-          </el-sub-menu>
-          <el-menu-item v-else :index="item.path">
-            <el-icon><component :is="item.icon" /></el-icon>
-            <span>{{ item.title }}</span>
-          </el-menu-item>
+          </template>
         </template>
       </el-menu>
     </el-scrollbar>
+    <div v-if="!appStore.sidebarCollapsed" class="sidebar-footer">陕西非物质文化遗产</div>
   </div>
 </template>
 
@@ -40,115 +30,32 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
+import { menuGroups, adminLocation } from '@/utils/navigation'
 
+defineEmits(['navigate'])
 const route = useRoute()
 const appStore = useAppStore()
-
-const activeMenu = computed(() => route.path)
-
-const menuItems = [
-  { path: '/', title: '仪表盘', icon: 'Odometer' },
-  { path: '/heritage', title: '非遗项目', icon: 'Collection' },
-  { path: '/news', title: '新闻资讯', icon: 'Document' },
-  { path: '/policy', title: '政策法规', icon: 'Notebook' },
-  {
-    path: '/forum',
-    title: '论坛管理',
-    icon: 'ChatDotRound',
-    children: [
-      { path: '/forum/posts', title: '帖子管理', icon: 'ChatDotRound' },
-      { path: '/forum/tags', title: '标签管理', icon: 'PriceTag' },
-      { path: '/forum/announcements', title: '公告管理', icon: 'Bell' },
-      { path: '/forum/rules', title: '版规管理', icon: 'List' },
-      { path: '/forum/reports', title: '举报管理', icon: 'Warning' }
-    ]
-  },
-  { path: '/creation', title: '创作管理', icon: 'Picture' },
-  { path: '/users', title: '用户管理', icon: 'User' }
-]
+const location = computed(() => adminLocation(route.path, route.meta?.title))
 </script>
 
 <style scoped>
-.sidebar-container {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.logo {
-  height: 56px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  background-color: #16213e;
-  border-bottom: 1px solid rgba(197, 150, 58, 0.2);
-}
-
-.logo-emblem {
-  width: 32px;
-  height: 32px;
-  background: linear-gradient(135deg, #8B2500, #A9442A);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #C5963A;
-  font-size: 13px;
-  font-weight: 700;
-  border: 1.5px solid #C5963A;
-  flex-shrink: 0;
-}
-
-.logo-emblem-mini {
-  width: 32px;
-  height: 32px;
-  background: linear-gradient(135deg, #8B2500, #A9442A);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #C5963A;
-  font-size: 16px;
-  font-weight: 700;
-  border: 1.5px solid #C5963A;
-}
-
-.logo-text {
-  color: #C5963A;
-  font-size: 16px;
-  font-weight: 600;
-  white-space: nowrap;
-  letter-spacing: 3px;
-}
-
-.menu-scrollbar {
-  flex: 1;
-  overflow: hidden;
-}
-
-.menu-scrollbar :deep(.el-scrollbar__thumb) {
-  background-color: rgba(197, 150, 58, 0.3);
-}
-
-.menu-scrollbar :deep(.el-scrollbar__thumb:hover) {
-  background-color: rgba(197, 150, 58, 0.5);
-}
-
-.el-menu {
-  border-right: none;
-}
-
-:deep(.el-menu-item.is-active) {
-  background-color: rgba(197, 150, 58, 0.1) !important;
-  border-right: 3px solid #C5963A;
-}
-
-:deep(.el-menu-item:hover) {
-  background-color: rgba(197, 150, 58, 0.08) !important;
-}
-
-:deep(.el-sub-menu__title:hover) {
-  background-color: rgba(197, 150, 58, 0.08) !important;
-}
+.sidebar-container { height: 100%; display: flex; flex-direction: column; }
+.workspace-brand { height:76px; flex-shrink:0; padding:0 26px; display:flex; align-items:center; text-decoration:none; color:#f8fafc; white-space:nowrap; border-bottom:1px solid #313b49; }
+.brand-copy { display:flex; flex-direction:column; gap:7px; padding-left:12px; border-left:3px solid #b95a50; }
+.brand-copy strong { font-size:18px; line-height:22px; letter-spacing:1px; font-weight:600; }
+.brand-copy small { font-size:11px; line-height:15px; color:#9aa9bb; letter-spacing:1px; }
+.brand-compact { font-size:24px; color:#cad4df; }
+.workspace-brand:has(.brand-compact) { justify-content:center; padding:0; }
+.menu-scrollbar { flex: 1; min-height: 0; }
+.el-menu { --el-menu-bg-color: transparent; --el-menu-text-color: #b6c0ce; --el-menu-active-color: #fff; --el-menu-hover-bg-color: #2b3644; --el-menu-item-height: 46px; --el-menu-sub-item-height: 40px; border: 0; padding: 16px 10px; }
+.navigation-label { padding: 18px 14px 9px; color: #8190a3; font-size: 11px; line-height: 16px; list-style: none; }
+:deep(.el-menu-item), :deep(.el-sub-menu__title) { height: 46px; margin-bottom: 4px; padding-inline: 16px !important; border-radius: 4px; font-size: 14px; }
+:deep(.el-menu-item .el-icon), :deep(.el-sub-menu__title .el-icon) { margin-right: 12px; font-size: 19px; color: #93a2b5; }
+:deep(.el-menu-item.is-active) { background: #354356; color: #fff; font-weight: 500; box-shadow: inset 3px 0 #bb5c51; }
+:deep(.el-menu-item.is-active .el-icon) { color: #e1a196; }
+:deep(.el-sub-menu .el-menu-item) { min-width: 0; height: 40px; padding-left: 47px !important; font-size: 13px; }
+:deep(.el-menu--collapse) { width: 72px; padding: 16px 10px; }
+:deep(.el-menu--collapse .el-menu-item), :deep(.el-menu--collapse .el-sub-menu__title) { padding-inline:14px !important; }
+:deep(.el-menu--collapse .el-icon) { margin-right:0; }
+.sidebar-footer { margin: 0 24px; padding: 18px 0 20px; border-top: 1px solid #313b49; color: #8190a3; font-size: 11px; white-space: nowrap; }
 </style>

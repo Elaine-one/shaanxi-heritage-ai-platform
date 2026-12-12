@@ -11,21 +11,23 @@
       </template>
 
       <div class="filter-bar">
-        <el-input v-model="filters.search" placeholder="搜索标题" clearable style="width: 200px" @clear="loadData" @keyup.enter="loadData" />
-        <el-select v-model="filters.is_active" placeholder="状态" clearable style="width: 120px" @change="loadData">
+        <el-input v-model="filters.search" placeholder="搜索标题" clearable style="width: 200px" @clear="search" @keyup.enter="search" />
+        <el-select v-model="filters.is_active" placeholder="状态" clearable style="width: 120px" @change="search">
           <el-option label="启用" :value="true" />
           <el-option label="禁用" :value="false" />
         </el-select>
-        <el-select v-model="filters.is_featured" placeholder="精选" clearable style="width: 120px" @change="loadData">
+        <el-select v-model="filters.is_featured" placeholder="精选" clearable style="width: 120px" @change="search">
           <el-option label="精选" :value="true" />
           <el-option label="普通" :value="false" />
         </el-select>
-        <el-button type="primary" @click="loadData">搜索</el-button>
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </div>
 
-      <el-table :data="tableData" v-loading="loading" stripe border>
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
+      <AdminListStatus :total="pagination.total" :loading="loading" :error="loadError" @reload="loadData" />
+      <el-table :data="tableData" v-loading="loading" stripe border row-key="id" :empty-text="loadError ? '数据加载失败' : '暂无符合条件的记录'">
+        <el-table-column prop="id" label="ID" width="120" class-name="id-column" />
+        <el-table-column prop="title" label="标题" min-width="260" show-overflow-tooltip><template #default="{ row }"><RouterLink class="record-link" :to="`/news/${row.id}`">{{ row.title }}</RouterLink></template></el-table-column>
         <el-table-column prop="author" label="作者" width="100" />
         <el-table-column prop="source" label="来源" width="120" show-overflow-tooltip />
         <el-table-column label="状态" width="80">
@@ -58,7 +60,7 @@
           :total="pagination.total"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadData"
+          @size-change="search"
           @current-change="loadData"
         />
       </div>
@@ -68,31 +70,13 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useAdminList } from '@/composables/useAdminList'
+import AdminListStatus from '@/components/AdminListStatus.vue'
 import newsApi from '@/api/news'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-const loading = ref(false)
-const tableData = ref([])
-const filters = ref({ search: '', is_active: undefined, is_featured: undefined })
-const pagination = ref({ page: 1, pageSize: 10, total: 0 })
+const { filters, pagination, tableData, loading, loadError, loadData, search, resetFilters } = useAdminList(newsApi.getList, { search: '', is_active: undefined, is_featured: undefined })
 
-async function loadData() {
-  loading.value = true
-  try {
-    const params = {
-      page: pagination.value.page,
-      page_size: pagination.value.pageSize,
-      search: filters.value.search || undefined
-    }
-    if (filters.value.is_active !== undefined && filters.value.is_active !== '') params.is_active = filters.value.is_active
-    if (filters.value.is_featured !== undefined && filters.value.is_featured !== '') params.is_featured = filters.value.is_featured
-    const data = await newsApi.getList(params)
-    tableData.value = data.results || []
-    pagination.value.total = data.count || 0
-  } finally {
-    loading.value = false
-  }
-}
 
 async function handleDelete(row) {
   await ElMessageBox.confirm(`确定要删除「${row.title}」吗？`, '确认删除', { type: 'warning' })

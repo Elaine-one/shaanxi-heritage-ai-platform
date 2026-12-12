@@ -6,20 +6,22 @@
       </template>
 
       <div class="filter-bar">
-        <el-input v-model="filters.search" placeholder="搜索标题/作者" clearable style="width: 200px" @clear="loadData" @keyup.enter="loadData" />
-        <el-select v-model="filters.status" placeholder="状态" clearable style="width: 120px" @change="loadData">
+        <el-input v-model="filters.search" placeholder="搜索标题/作者" clearable style="width: 200px" @clear="search" @keyup.enter="search" />
+        <el-select v-model="filters.status" placeholder="状态" clearable style="width: 120px" @change="search">
           <el-option label="已发布" value="published" />
           <el-option label="已隐藏" value="hidden" />
           <el-option label="草稿" value="draft" />
           <el-option label="已删除" value="deleted" />
         </el-select>
-        <el-button type="primary" @click="loadData">搜索</el-button>
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </div>
 
-      <el-table :data="tableData" v-loading="loading" stripe border>
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="author" label="作者" width="120" />
+      <AdminListStatus :total="pagination.total" :loading="loading" :error="loadError" @reload="loadData" />
+      <el-table :data="tableData" v-loading="loading" stripe border row-key="id" :empty-text="loadError ? '数据加载失败' : '暂无符合条件的记录'">
+        <el-table-column prop="id" label="ID" width="120" class-name="id-column" />
+        <el-table-column prop="title" label="标题" min-width="260" show-overflow-tooltip><template #default="{ row }"><button class="record-link" @click="openDetail(row)">{{ row.title }}</button></template></el-table-column>
+        <el-table-column prop="author" label="作者" width="150" show-overflow-tooltip />
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
             <el-tag :type="statusMap[row.status]?.type || 'info'" size="small">{{ statusMap[row.status]?.label || row.status }}</el-tag>
@@ -48,8 +50,9 @@
             <el-tag v-for="tag in (row.tags || []).slice(0, 2)" :key="tag" size="small" style="margin: 2px;">{{ tag }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
+            <el-button type="primary" link @click="openDetail(row)">详情</el-button>
             <el-dropdown trigger="click" @command="(cmd) => handleStatusChange(row, cmd)">
               <el-button type="primary" link size="small">状态<el-icon><ArrowDown /></el-icon></el-button>
               <template #dropdown>
@@ -72,18 +75,26 @@
           :total="pagination.total"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadData"
+          @size-change="search"
           @current-change="loadData"
         />
       </div>
     </el-card>
+    <PostDetailDialog v-model="detailVisible" :post-id="detailId" />
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useAdminList } from '@/composables/useAdminList'
+import AdminListStatus from '@/components/AdminListStatus.vue'
+import PostDetailDialog from '@/components/PostDetailDialog.vue'
 import adminApi from '@/api/admin'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+
+const detailVisible = ref(false), detailId = ref(null)
+function openDetail(row) { detailId.value = row.id; detailVisible.value = true }
 
 const statusMap = {
   published: { label: '已发布', type: 'success' },
@@ -92,27 +103,10 @@ const statusMap = {
   deleted: { label: '已删除', type: 'danger' }
 }
 
-const loading = ref(false)
-const tableData = ref([])
-const filters = ref({ search: '', status: '' })
-const pagination = ref({ page: 1, pageSize: 10, total: 0 })
+const { filters, pagination, tableData, loading, loadError, loadData, search, resetFilters } = useAdminList(adminApi.getPosts, { search: '', status: '' })
+const route = useRoute()
+if (typeof route.query.search === 'string') filters.value.search = route.query.search.slice(0, 200)
 
-async function loadData() {
-  loading.value = true
-  try {
-    const params = {
-      page: pagination.value.page,
-      page_size: pagination.value.pageSize,
-      search: filters.value.search || undefined,
-      status: filters.value.status || undefined
-    }
-    const data = await adminApi.getPosts(params)
-    tableData.value = data.results || []
-    pagination.value.total = data.count || 0
-  } finally {
-    loading.value = false
-  }
-}
 
 async function togglePin(row) {
   try {

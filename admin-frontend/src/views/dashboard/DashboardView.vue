@@ -1,349 +1,154 @@
 <template>
   <div class="dashboard">
-    <el-row :gutter="20">
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #8B2500, #A9442A);">
-              <el-icon :size="28"><Collection /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.heritage_count }}</div>
-              <div class="stat-label">非遗项目</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #2D5F4A, #3D8B6A);">
-              <el-icon :size="28"><Document /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.news_count }}</div>
-              <div class="stat-label">新闻资讯</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #C5963A, #D4AD5E);">
-              <el-icon :size="28"><User /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.user_count }}</div>
-              <div class="stat-label">注册用户</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #2B3A67, #3D5A99);">
-              <el-icon :size="28"><ChatDotRound /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.post_count }}</div>
-              <div class="stat-label">论坛帖子</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <header class="dashboard-heading">
+      <div><h1>仪表盘</h1><p>平台内容、用户与社区运营数据</p></div>
+      <div class="dashboard-tools"><span>{{ today }}</span><el-button :loading="statsLoading || logsLoading" @click="refresh"><el-icon><Refresh /></el-icon>刷新数据</el-button></div>
+    </header>
 
-    <el-row :gutter="20" style="margin-top: 20px;">
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #6B4C9A, #8B6CB0);">
-              <el-icon :size="28"><Picture /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.creation_count }}</div>
-              <div class="stat-label">用户创作</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #D4543A, #E87B64);">
-              <el-icon :size="28"><Warning /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.pending_report_count }}</div>
-              <div class="stat-label">待处理举报</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #3A7D6E, #5AAE9E);">
-              <el-icon :size="28"><UserFilled /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.today_user_count }}</div>
-              <div class="stat-label">今日新增用户</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card-wrap">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: linear-gradient(135deg, #7A6B4E, #9E8D6B);">
-              <el-icon :size="28"><TrendCharts /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.week_post_count }}</div>
-              <div class="stat-label">本周新帖</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <div v-if="statsError" class="load-error" role="alert">统计数据加载失败，当前数量暂不可用。<button @click="loadStats">重新加载</button></div>
+    <section class="metrics-grid" aria-label="平台管理统计" :aria-busy="statsLoading">
+      <article v-for="item in dashboardMetrics" :key="item.key" class="stat-card" :class="{ 'has-pending': item.attention && stats?.[item.key] > 0 }" :data-metric="item.key">
+        <span class="stat-icon"><el-icon><component :is="item.icon" /></el-icon></span>
+        <div class="stat-info"><strong>{{ count(item.key) }}</strong><span>{{ item.label }}</span></div>
+      </article>
+    </section>
 
-    <el-row :gutter="20" style="margin-top: 20px;">
-      <el-col :span="12">
-        <el-card class="action-card">
-          <template #header>
-            <div class="card-title">快捷操作</div>
-          </template>
-          <div class="quick-actions">
-            <el-button type="primary" @click="$router.push('/heritage')">
-              <el-icon><Collection /></el-icon>非遗管理
-            </el-button>
-            <el-button color="#2D5F4A" @click="$router.push('/news')">
-              <el-icon><Document /></el-icon>资讯管理
-            </el-button>
-            <el-button color="#C5963A" @click="$router.push('/forum/reports')">
-              <el-icon><Warning /></el-icon>处理举报
-            </el-button>
-            <el-button color="#2B3A67" @click="$router.push('/users')">
-              <el-icon><User /></el-icon>用户管理
-            </el-button>
-            <el-button color="#6B4C9A" @click="$router.push('/creations')">
-              <el-icon><Picture /></el-icon>创作管理
-            </el-button>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="12">
-        <el-card class="action-card">
-          <template #header>
-            <div class="card-title">最近操作</div>
-          </template>
-          <el-scrollbar class="operation-logs" v-loading="logsLoading">
-            <div v-if="operationLogs.length === 0" class="no-logs">暂无操作记录</div>
-            <div v-for="log in operationLogs" :key="log.id" class="log-item">
-              <div class="log-action">
-                <el-tag :type="getActionTagType(log.action)" size="small" effect="dark">
-                  {{ log.action_display || log.action }}
-                </el-tag>
-                <span class="log-resource">{{ log.resource_type }}</span>
-                <span class="log-name" v-if="log.resource_name">{{ log.resource_name }}</span>
-              </div>
-              <div class="log-meta">
-                <span class="log-user">{{ log.user }}</span>
-                <span class="log-time">{{ formatTime(log.created_at) }}</span>
-              </div>
-            </div>
-          </el-scrollbar>
-        </el-card>
-      </el-col>
-    </el-row>
+    <div class="dashboard-columns">
+      <section class="quick-panel" aria-labelledby="quick-title">
+        <div class="section-heading"><h2 id="quick-title">快捷操作</h2></div>
+        <nav class="quick-actions" aria-label="管理快捷操作">
+          <RouterLink v-for="entry in dashboardShortcuts" :key="entry.path" :to="entry.pending ? { path: entry.path, query: { status: 'pending' } } : entry.path" class="quick-action" :class="{ 'needs-attention': entry.pending && stats?.pending_report_count > 0 }">
+            <el-icon><component :is="entry.icon" /></el-icon><span>{{ entry.label }}</span>
+            <span v-if="entry.pending && stats?.pending_report_count > 0" class="pending-badge">{{ count('pending_report_count') }}</span>
+          </RouterLink>
+        </nav>
+      </section>
+      <section class="activity-panel" aria-labelledby="activity-title" :aria-busy="logsLoading">
+        <div class="section-heading"><h2 id="activity-title">最近操作</h2><span class="section-note">最近 {{ operationLogs.length }} 条</span></div>
+        <div v-if="logsLoading" class="panel-state">正在读取操作记录…</div>
+        <div v-else-if="logsError" class="panel-state" role="alert">操作记录加载失败<button @click="loadLogs">重新加载</button></div>
+        <div v-else-if="!operationLogs.length" class="panel-state">暂无操作记录</div>
+        <div v-else class="activity-table-wrap" tabindex="0" aria-label="最近操作记录，可滚动查看">
+          <table class="activity-table">
+            <thead><tr><th>操作</th><th>资源类型</th><th>对象</th><th>操作人</th><th>时间</th></tr></thead>
+            <tbody><tr v-for="log in operationLogs" :key="log.id">
+              <td><span class="operation-label" :class="{ 'is-danger': log.action === 'delete' }">{{ operationAction(log) }}</span></td>
+              <td>{{ operationResource(log) }}</td>
+              <td class="log-target" :title="operationTarget(log)">{{ operationTarget(log) }}</td>
+              <td class="log-actor" :title="log.user || '—'">{{ log.user || '—' }}</td>
+              <td class="log-time" :title="operationTime(log.created_at, true)">{{ operationTime(log.created_at) }}</td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
 import adminApi from '@/api/admin'
+import { dashboardMetrics, dashboardShortcuts, displayCount, operationTarget, operationResource, operationAction, operationTime } from '@/utils/dashboard'
 
-const stats = ref({
-  heritage_count: 0,
-  news_count: 0,
-  user_count: 0,
-  post_count: 0,
-  creation_count: 0,
-  pending_report_count: 0,
-  today_user_count: 0,
-  week_post_count: 0,
-})
-
+const today = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
+const stats = ref(null)
+const statsLoading = ref(false)
+const statsError = ref(false)
 const operationLogs = ref([])
 const logsLoading = ref(false)
-
-const getActionTagType = (action) => {
-  const map = {
-    create: 'success',
-    update: 'warning',
-    delete: 'danger',
-    login: 'info',
-    logout: 'info',
-  }
-  return map[action] || 'info'
+const logsError = ref(false)
+const count = key => displayCount(stats.value?.[key])
+async function loadStats() {
+  if (statsLoading.value) return
+  statsLoading.value = true
+  statsError.value = false
+  try { stats.value = await adminApi.getStats() }
+  catch { stats.value = null; statsError.value = true }
+  finally { statsLoading.value = false }
 }
-
-const formatTime = (isoStr) => {
-  if (!isoStr) return ''
-  const d = new Date(isoStr)
-  const now = new Date()
-  const diff = now - d
-  if (diff < 60000) return '刚刚'
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`
-  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-onMounted(async () => {
-  try {
-    const statsData = await adminApi.getStats()
-    stats.value = { ...stats.value, ...statsData }
-  } catch {
-    // ignore
-  }
-
+async function loadLogs() {
+  if (logsLoading.value) return
   logsLoading.value = true
+  logsError.value = false
   try {
-    const logsData = await adminApi.getOperationLogs({ page: 1, page_size: 10 })
-    operationLogs.value = logsData.results || []
-  } catch {
-    // ignore
-  } finally {
-    logsLoading.value = false
-  }
-})
+    const data = await adminApi.getOperationLogs({ page: 1, page_size: 10 })
+    operationLogs.value = data.results || []
+  } catch { operationLogs.value = []; logsError.value = true }
+  finally { logsLoading.value = false }
+}
+function refresh() { return Promise.all([loadStats(), loadLogs()]) }
+onMounted(refresh)
 </script>
 
 <style scoped>
-.stat-card-wrap {
-  border: none;
-  border-radius: 12px;
-  overflow: hidden;
+.dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+.dashboard-heading h1 { margin: 0; font-size: 22px; line-height: 1.4; font-weight: 600; color: #1d2939; }
+.dashboard-heading p { margin: 7px 0 0; color: #667085; font-size: 13px; }
+.dashboard-tools { display: flex; align-items: center; gap: 18px; }
+.dashboard-tools > span { color: #7b8797; font-size: 12px; }
+.dashboard-tools .el-icon { margin-right: 6px; }
+.metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 22px; }
+.stat-card { display: flex; align-items: center; gap: 18px; min-width: 0; min-height: 110px; padding: 20px 22px; border: 1px solid var(--admin-line); border-radius: 5px; background: #fff; }
+.stat-icon { display: grid; place-items: center; width: 46px; height: 46px; flex-shrink: 0; color: #5f7087; background: #edf1f6; border-radius: 5px; font-size: 24px; }
+.stat-info { display: flex; min-width: 0; flex-direction: column; gap: 7px; }
+.stat-info strong { color: #263445; font-size: 30px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stat-info > span { color: #667085; font-size: 13px; line-height: 1.5; }
+.has-pending .stat-icon { color: #b8751b; background: #fff4e3; }
+.has-pending .stat-info strong { color: #a76c19; }
+.dashboard-columns { display: grid; grid-template-columns: minmax(280px, 0.85fr) minmax(0, 1.3fr); gap: 22px; align-items: start; }
+.quick-panel, .activity-panel { min-width: 0; background: #fff; border: 1px solid var(--admin-line); border-radius: 5px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 17px 20px; border-bottom: 1px solid var(--admin-line); }
+.section-heading h2 { margin: 0; color: #344054; font-size: 15px; line-height: 1.4; font-weight: 600; }
+.section-note { font-size: 12px; color: #7c8796; }
+.quick-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 20px; }
+.quick-action { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 13px; border: 1px solid #dce2ea; border-radius: 4px; color: #475467; background: #fff; text-decoration: none; font-size: 13px; }
+.quick-action .el-icon { color: #738196; font-size: 17px; flex-shrink: 0; }
+.quick-action:hover { background: #f5f7fa; border-color: #aeb9c9; color: #263445; }
+.quick-action.needs-attention { border-color: #e7cc9d; }
+.quick-action.needs-attention .el-icon { color: #b17d2d; }
+.pending-badge { display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: auto; border-radius: 3px; background: #fff0d7; color: #9b681d; font-size: 11px; font-variant-numeric: tabular-nums; }
+.activity-table-wrap { max-height: 365px; overflow: auto; padding: 0 16px 6px; }
+.activity-table { width: 100%; min-width: 540px; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: 13px; }
+.activity-table th { position: sticky; top: 0; z-index: 1; padding: 12px 10px; border-bottom: 1px solid #e8edf3; background: #fff; color: #667085; font-size: 12px; font-weight: 500; }
+.activity-table td { padding: 13px 10px; border-bottom: 1px solid #edf0f4; color: #475467; line-height: 20px; }
+.activity-table tbody tr:last-child td { border-bottom: 0; }
+.activity-table tbody tr:hover { background: #f8fafc; }
+.activity-table th:first-child { width: 60px; }
+.activity-table th:nth-child(2) { width: 92px; }
+.activity-table th:nth-child(4) { width: 100px; }
+.activity-table th:last-child { width: 122px; }
+.log-target, .log-actor { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-time { color: #7b8797 !important; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.operation-label { color: #526477; font-size: 12px; }
+.operation-label.is-danger { color: var(--el-color-danger); }
+.panel-state { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 200px; color: #667085; font-size: 13px; }
+.panel-state button, .load-error button { padding: 0; border: 0; background: transparent; color: var(--el-color-primary); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.load-error { display: flex; gap: 12px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid #eacac6; border-radius: 4px; background: #fff6f5; color: #a6483d; font-size: 13px; }
+@media (max-width: 1200px) {
+  .stat-card { gap: 13px; padding-inline: 17px; }
+  .stat-icon { width: 40px; height: 40px; font-size: 22px; }
+  .dashboard-columns { grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.2fr); gap: 18px; }
+  .quick-actions { padding: 16px; gap: 10px; }
 }
-
-.stat-card-wrap :deep(.el-card__body) {
-  padding: 20px;
+@media (max-width: 1000px) {
+  .dashboard-columns { grid-template-columns: 1fr; }
+  .dashboard-tools > span { display: none; }
+  .quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-
-.stat-card {
-  display: flex;
-  align-items: center;
-  gap: 16px;
+@media (max-width: 760px) {
+  .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
-
-.stat-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.stat-value {
-  font-size: 28px;
-  font-weight: 700;
-  color: #1a1a2e;
-}
-
-.stat-label {
-  font-size: 14px;
-  color: #8B9BB4;
-  margin-top: 4px;
-}
-
-.action-card {
-  border-radius: 12px;
-  border: none;
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1a1a2e;
-  letter-spacing: 1px;
-}
-
-.quick-actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.quick-actions .el-button {
-  border-radius: 8px;
-}
-
-.operation-logs {
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.no-logs {
-  text-align: center;
-  color: #8B9BB4;
-  padding: 40px 0;
-}
-
-.log-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 0;
-  border-bottom: 1px solid #f0f0f0;
-}
-
-.log-item:last-child {
-  border-bottom: none;
-}
-
-.log-action {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-
-.log-resource {
-  color: #606266;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.log-name {
-  color: #303133;
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.log-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  margin-left: 12px;
-}
-
-.log-user {
-  color: #909399;
-  font-size: 12px;
-}
-
-.log-time {
-  color: #C0C4CC;
-  font-size: 12px;
+@media (max-width: 500px) {
+  .dashboard-heading { gap: 14px; }
+  .dashboard-heading h1 { font-size: 20px; }
+  .dashboard-heading p { font-size: 12px; }
+  .dashboard-tools .el-button { padding-inline: 10px; font-size: 12px; }
+  .dashboard-tools .el-icon { display: none; }
+  .stat-card { gap: 12px; min-height: 102px; padding: 16px 13px; }
+  .stat-icon { width: 34px; height: 34px; font-size: 19px; }
+  .stat-info strong { font-size: 26px; }
+  .stat-info > span { font-size: 12px; }
+  .quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-heading { padding-inline: 16px; }
 }
 </style>

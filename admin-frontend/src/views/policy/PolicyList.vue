@@ -11,20 +11,22 @@
       </template>
 
       <div class="filter-bar">
-        <el-input v-model="filters.search" placeholder="搜索标题" clearable style="width: 200px" @clear="loadData" @keyup.enter="loadData" />
-        <el-select v-model="filters.policy_type" placeholder="政策类型" clearable style="width: 140px" @change="loadData">
+        <el-input v-model="filters.search" placeholder="搜索标题" clearable style="width: 200px" @clear="search" @keyup.enter="search" />
+        <el-select v-model="filters.policy_type" placeholder="政策类型" clearable style="width: 140px" @change="search">
           <el-option v-for="(label, key) in policyTypes" :key="key" :label="label" :value="key" />
         </el-select>
-        <el-select v-model="filters.is_active" placeholder="状态" clearable style="width: 120px" @change="loadData">
+        <el-select v-model="filters.is_active" placeholder="状态" clearable style="width: 120px" @change="search">
           <el-option label="启用" :value="true" />
           <el-option label="禁用" :value="false" />
         </el-select>
-        <el-button type="primary" @click="loadData">搜索</el-button>
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </div>
 
-      <el-table :data="tableData" v-loading="loading" stripe border>
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
+      <AdminListStatus :total="pagination.total" :loading="loading" :error="loadError" @reload="loadData" />
+      <el-table :data="tableData" v-loading="loading" stripe border row-key="id" :empty-text="loadError ? '数据加载失败' : '暂无符合条件的记录'">
+        <el-table-column prop="id" label="ID" width="120" class-name="id-column" />
+        <el-table-column prop="title" label="标题" min-width="260" show-overflow-tooltip><template #default="{ row }"><RouterLink class="record-link" :to="`/policy/${row.id}`">{{ row.title }}</RouterLink></template></el-table-column>
         <el-table-column prop="policy_number" label="政策编号" width="140" />
         <el-table-column prop="issuing_authority" label="发布机构" width="140" />
         <el-table-column label="类型" width="100">
@@ -51,7 +53,7 @@
           :total="pagination.total"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadData"
+          @size-change="search"
           @current-change="loadData"
         />
       </div>
@@ -61,6 +63,8 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useAdminList } from '@/composables/useAdminList'
+import AdminListStatus from '@/components/AdminListStatus.vue'
 import policyApi from '@/api/policy'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -69,28 +73,8 @@ const policyTypes = {
   standard: '标准规范', guidance: '指导意见', plan: '规划计划', other: '其他'
 }
 
-const loading = ref(false)
-const tableData = ref([])
-const filters = ref({ search: '', policy_type: '', is_active: undefined })
-const pagination = ref({ page: 1, pageSize: 10, total: 0 })
+const { filters, pagination, tableData, loading, loadError, loadData, search, resetFilters } = useAdminList(policyApi.getList, { search: '', policy_type: '', is_active: undefined })
 
-async function loadData() {
-  loading.value = true
-  try {
-    const params = {
-      page: pagination.value.page,
-      page_size: pagination.value.pageSize,
-      search: filters.value.search || undefined,
-      policy_type: filters.value.policy_type || undefined
-    }
-    if (filters.value.is_active !== undefined && filters.value.is_active !== '') params.is_active = filters.value.is_active
-    const data = await policyApi.getList(params)
-    tableData.value = data.results || []
-    pagination.value.total = data.count || 0
-  } finally {
-    loading.value = false
-  }
-}
 
 async function handleDelete(row) {
   await ElMessageBox.confirm(`确定要删除「${row.title}」吗？`, '确认删除', { type: 'warning' })

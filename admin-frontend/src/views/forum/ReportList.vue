@@ -1,122 +1,237 @@
 <template>
-  <div class="report-list">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>举报管理</span>
-          <el-select v-model="statusFilter" placeholder="状态筛选" clearable style="width: 120px" @change="loadData">
-            <el-option label="待处理" value="pending" />
-            <el-option label="已处理" value="resolved" />
-            <el-option label="已驳回" value="rejected" />
-          </el-select>
+  <div ref="pageRoot" class="management-page report-management">
+    <header class="management-heading">
+      <div>
+        <h1>举报处理</h1>
+        <p>核查被举报内容，记录处理依据与结果</p>
+      </div>
+      <div v-if="!error" class="heading-summary">
+        <span class="status-dot is-warning"></span
+        ><strong>{{ loading ? '—' : pendingCount }}</strong
+        ><span>条待处理</span>
+      </div>
+    </header>
+    <form
+      class="management-query"
+      aria-label="举报查询"
+      @submit.prevent="submit"
+    >
+      <div class="query-field query-keyword">
+        <label for="report-keyword">举报关键词</label
+        ><el-input
+          id="report-keyword"
+          v-model="draft.q"
+          placeholder="举报人、内容、描述或举报编号"
+          clearable
+          ><template #prefix
+            ><el-icon><Search /></el-icon></template
+        ></el-input>
+      </div>
+      <div class="query-field">
+        <label for="report-status">处理状态</label
+        ><el-select
+          id="report-status"
+          v-model="draft.status"
+          placeholder="全部状态"
+          clearable
+          ><el-option
+            v-for="(item, key) in reportStatuses"
+            :key="key"
+            :value="key"
+            :label="item.label"
+        /></el-select>
+      </div>
+      <div class="query-field">
+        <label for="report-reason">举报原因</label
+        ><el-select
+          id="report-reason"
+          v-model="draft.reason"
+          placeholder="全部原因"
+          clearable
+          ><el-option
+            v-for="(label, key) in reportReasons"
+            :key="key"
+            :value="key"
+            :label="label"
+        /></el-select>
+      </div>
+      <div class="query-actions">
+        <el-button type="primary" native-type="submit" :loading="loading"
+          >查询</el-button
+        ><el-button @click="reset">重置</el-button>
+      </div>
+    </form>
+    <section class="management-panel" aria-labelledby="report-table-title">
+      <div class="management-toolbar">
+        <div class="toolbar-title">
+          <h2 id="report-table-title">举报列表</h2>
+          <span class="result-count">{{
+            loading
+              ? '正在加载…'
+              : error
+                ? '暂不可用'
+                : pagination.total + ' 条记录'
+          }}</span>
         </div>
-      </template>
-      <el-table :data="tableData" v-loading="loading" stripe border>
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column label="举报人" width="120">
-          <template #default="{ row }">{{ row.reporter_name || row.reporter_id || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="举报目标" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.post_title">帖子: {{ row.post_title }}</span>
-            <span v-else-if="row.post_id">帖子 #{{ row.post_id }}</span>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="reason" label="原因" width="120" />
-        <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="reportStatusMap[row.status]?.type || 'info'" size="small">
-              {{ reportStatusMap[row.status]?.label || row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
-          <template #default="{ row }">
-            <template v-if="row.status === 'pending'">
-              <el-button type="success" link size="small" @click="handleReport(row, 'resolved')">通过</el-button>
-              <el-button type="danger" link size="small" @click="handleReport(row, 'rejected')">驳回</el-button>
-            </template>
-            <span v-else class="handled-text">已处理</span>
-          </template>
-        </el-table-column>
+        <el-tooltip content="刷新当前查询结果"
+          ><el-button
+            class="icon-button"
+            aria-label="刷新举报列表"
+            :loading="loading"
+            @click="refresh"
+            ><el-icon><Refresh /></el-icon></el-button
+        ></el-tooltip>
+      </div>
+      <el-table
+        :data="rows"
+        v-loading="loading"
+        row-key="id"
+        class="management-table"
+      >
+        <el-table-column label="举报内容" min-width="300" show-overflow-tooltip
+          ><template #default="{ row }"
+            ><div class="report-content-cell">
+              <RouterLink class="record-link" :to="detailLink(row)">{{
+                row.comment_id
+                  ? richContentText(row.comment_preview) ||
+                    '评论 #' + row.comment_id
+                  : row.post_title || '关联内容不可用'
+              }}</RouterLink><span class="secondary-line"
+                ><span class="content-kind">{{
+                  row.comment_id ? '评论' : '帖子'
+                }}</span
+                >举报 #{{ row.id
+                }}<span v-if="row.post_title && row.comment_id">
+                  · {{ row.post_title }}</span
+                ></span
+              >
+            </div></template
+          ></el-table-column
+        >
+        <el-table-column label="举报原因" width="120"
+          ><template #default="{ row }">{{
+            row.reason_display || reportReasons[row.reason] || row.reason
+          }}</template></el-table-column
+        >
+        <el-table-column label="举报人" width="140" show-overflow-tooltip
+          ><template #default="{ row }">{{
+            row.reporter_name || '—'
+          }}</template></el-table-column
+        >
+        <el-table-column label="补充描述" min-width="180" show-overflow-tooltip
+          ><template #default="{ row }"
+            ><span :class="{ 'text-muted': !row.description }">{{
+              row.description || '未填写'
+            }}</span></template
+          ></el-table-column
+        >
+        <el-table-column label="举报时间" width="170"
+          ><template #default="{ row }">{{
+            formatDate(row.created_at)
+          }}</template></el-table-column
+        >
+        <el-table-column label="处理状态" width="110"
+          ><template #default="{ row }"
+            ><span class="status-text"
+              ><i :class="['status-dot', 'is-' + statusColor(row.status)]"></i
+              >{{ reportStatuses[row.status]?.label || row.status }}</span
+            ></template
+          ></el-table-column
+        >
+        <el-table-column label="操作" width="130" fixed="right"
+          ><template #default="{ row }"
+            ><RouterLink class="record-link" :to="detailLink(row)">{{
+              ['pending', 'processing'].includes(row.status)
+                ? '核查处理'
+                : '查看详情'
+            }}</RouterLink></template
+          ></el-table-column
+        >
+        <template #empty
+          ><ManagementEmpty
+            :error="error"
+            :filtered="filtered"
+            @retry="refresh"
+            @reset="reset"
+        /></template>
       </el-table>
-    </el-card>
-
-    <el-dialog v-model="noteDialogVisible" title="处理举报" width="480px">
-      <el-form :model="noteForm" label-width="80px">
-        <el-form-item label="处理结果">
-          <el-tag :type="noteForm.status === 'resolved' ? 'success' : 'danger'">
-            {{ noteForm.status === 'resolved' ? '通过' : '驳回' }}
-          </el-tag>
-        </el-form-item>
-        <el-form-item label="处理备注">
-          <el-input v-model="noteForm.handler_note" type="textarea" :rows="3" placeholder="可选填写处理备注" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="noteDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitHandle" :loading="submitting">确认</el-button>
-      </template>
-    </el-dialog>
+      <div v-if="!error && pagination.total" class="management-pagination">
+        <span>第 {{ pagination.page }} 页</span
+        ><el-pagination
+          :current-page="pagination.page"
+          :page-size="pagination.pageSize"
+          :total="pagination.total"
+          :page-sizes="[10, 20, 50]"
+          layout="sizes, prev, pager, next, jumper"
+          @current-change="changePage"
+          @size-change="changeSize"
+        />
+      </div>
+    </section>
   </div>
 </template>
-
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed } from 'vue'
+import { useRoute } from 'vue-router'
 import adminApi from '@/api/admin'
-import { ElMessage } from 'element-plus'
-
-const reportStatusMap = {
-  pending: { label: '待处理', type: 'warning' },
-  resolved: { label: '已处理', type: 'success' },
-  rejected: { label: '已驳回', type: 'info' }
-}
-
-const loading = ref(false)
-const submitting = ref(false)
-const tableData = ref([])
-const statusFilter = ref('')
-const noteDialogVisible = ref(false)
-const noteForm = ref({ id: null, status: '', handler_note: '' })
-
-async function loadData() {
-  loading.value = true
-  try {
-    const params = {}
-    if (statusFilter.value) params.status = statusFilter.value
-    const data = await adminApi.getReports(params)
-    tableData.value = Array.isArray(data) ? data : data.results || []
-  } finally {
-    loading.value = false
-  }
-}
-
-function handleReport(row, status) {
-  noteForm.value = { id: row.id, status, handler_note: '' }
-  noteDialogVisible.value = true
-}
-
-async function submitHandle() {
-  submitting.value = true
-  try {
-    await adminApi.handleReport(noteForm.value.id, {
-      status: noteForm.value.status,
-      handler_note: noteForm.value.handler_note
-    })
-    ElMessage.success('处理成功')
-    noteDialogVisible.value = false
-    loadData()
-  } finally {
-    submitting.value = false
-  }
-}
-
-onMounted(() => { loadData() })
+import { reportReasons, reportStatuses, formatDate } from '@/utils/management'
+import { filterReports } from '@/utils/management-query'
+import { useManagementList } from '@/composables/useManagementList'
+import { useManagementScroll } from '@/composables/useManagementScroll'
+import ManagementEmpty from '@/components/ManagementEmpty.vue'
+import { richContentText } from '@/utils/rich-content'
+const route = useRoute(),
+  pageRoot = ref(null)
+const {
+  draft,
+  applied,
+  pagination,
+  rows,
+  metadata,
+  loading,
+  error,
+  refresh,
+  submit,
+  reset,
+  changePage,
+  changeSize,
+} = useManagementList(
+  async (state) => {
+    const data = await adminApi.getReports()
+    const all = Array.isArray(data) ? data : data.results || []
+    const selected = filterReports(all, state.filters)
+    return {
+      results: selected.slice(
+        (state.page - 1) * state.size,
+        state.page * state.size,
+      ),
+      count: selected.length,
+      meta: {
+        pendingCount: all.filter((row) => row.status === 'pending').length,
+      },
+    }
+  },
+  {
+    path: '/forum/reports',
+    fields: {
+      q: null,
+      status: Object.keys(reportStatuses),
+      reason: Object.keys(reportReasons),
+    },
+  },
+)
+useManagementScroll(pageRoot, loading)
+const pendingCount = computed(() => metadata.value.pendingCount || 0)
+const filtered = computed(() => Object.values(applied.value).some(Boolean))
+const detailLink = (row) => ({
+  path: `/forum/reports/${row.id}`,
+  query: { ...route.query },
+})
+const statusColor = (status) =>
+  ({
+    pending: 'warning',
+    processing: 'primary',
+    resolved: 'success',
+    rejected: 'muted',
+  })[status] || 'muted'
 </script>
-
-<style scoped>
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.handled-text { color: #909399; font-size: 12px; }
-</style>

@@ -1,137 +1,300 @@
 <template>
-  <div class="heritage-list">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>非遗项目管理</span>
-          <el-button type="primary" @click="$router.push('/heritage/create')">
-            <el-icon><Plus /></el-icon>新增项目
-          </el-button>
-        </div>
-      </template>
-
-      <div class="filter-bar">
-        <el-input v-model="filters.search" placeholder="搜索项目名称" clearable style="width: 200px" @clear="loadData" @keyup.enter="loadData" />
-        <el-select v-model="filters.category" placeholder="类别" clearable style="width: 140px" @change="loadData">
-          <el-option v-for="c in categories" :key="c.id || c" :label="c.name || c" :value="c.name || c" />
-        </el-select>
-        <el-select v-model="filters.level" placeholder="级别" clearable style="width: 140px" @change="loadData">
-          <el-option v-for="l in levels" :key="l.id || l" :label="l.name || l" :value="l.name || l" />
-        </el-select>
-        <el-select v-model="filters.region" placeholder="地区" clearable style="width: 140px" @change="loadData">
-          <el-option v-for="r in regions" :key="r.id || r" :label="r.name || r" :value="r.name || r" />
-        </el-select>
-        <el-button type="primary" @click="loadData">搜索</el-button>
+  <div ref="pageRoot" class="management-page heritage-management">
+    <header class="management-heading">
+      <div>
+        <h1>非遗项目管理</h1>
+        <p>维护项目档案、保护信息与展示资源</p>
       </div>
-
-      <el-table :data="tableData" v-loading="loading" stripe border>
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="name" label="项目名称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="category" label="类别" width="100" />
-        <el-table-column prop="level" label="级别" width="100" />
-        <el-table-column prop="region" label="地区" width="100" />
-        <el-table-column prop="batch" label="批次" width="80" />
-        <el-table-column label="操作" width="160" fixed="right">
-          <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="$router.push(`/heritage/${row.id}`)">编辑</el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row)">删除</el-button>
-          </template>
-        </el-table-column>
+    </header>
+    <form
+      class="management-query heritage-query"
+      aria-label="项目查询"
+      @submit.prevent="submit"
+    >
+      <div class="query-field query-keyword">
+        <label for="heritage-keyword">项目关键词</label
+        ><el-input
+          id="heritage-keyword"
+          v-model="draft.q"
+          placeholder="项目名称或档案内容"
+          clearable
+          ><template #prefix
+            ><el-icon><Search /></el-icon></template
+        ></el-input>
+      </div>
+      <div v-for="field in filterFields" :key="field.key" class="query-field">
+        <label :for="'heritage-' + field.key">{{ field.label }}</label
+        ><el-select
+          :id="'heritage-' + field.key"
+          v-model="draft[field.key]"
+          :placeholder="'全部' + field.label"
+          clearable
+          ><el-option
+            v-for="value in options[field.key]"
+            :key="value"
+            :label="value"
+            :value="value"
+        /></el-select>
+      </div>
+      <div class="query-actions">
+        <el-button native-type="submit" type="primary" :loading="loading"
+          >查询</el-button
+        ><el-button @click="reset">重置</el-button>
+      </div>
+      <div v-if="filterError" class="filter-load-error">
+        筛选选项加载失败<el-button link @click="loadFilters"
+          >重新加载</el-button
+        >
+      </div>
+    </form>
+    <section class="management-panel" aria-labelledby="heritage-table-title">
+      <div class="management-toolbar">
+        <div class="toolbar-title">
+          <h2 id="heritage-table-title">项目档案</h2>
+          <span class="result-count">{{
+            loading
+              ? '正在加载…'
+              : error
+                ? '暂不可用'
+                : pagination.total + ' 个项目'
+          }}</span>
+        </div>
+        <div class="toolbar-actions">
+          <el-button type="primary" @click="router.push(editLink('create'))"
+            ><el-icon><Plus /></el-icon>新增项目</el-button
+          ><el-tooltip content="刷新当前查询结果"
+            ><el-button
+              class="icon-button"
+              :loading="loading"
+              aria-label="刷新项目列表"
+              @click="refresh"
+              ><el-icon><Refresh /></el-icon></el-button
+          ></el-tooltip>
+        </div>
+      </div>
+      <el-table
+        :data="rows"
+        v-loading="loading"
+        row-key="id"
+        class="management-table heritage-table"
+      >
+        <el-table-column
+          prop="id"
+          label="ID"
+          width="76"
+          class-name="id-column"
+        />
+        <el-table-column label="项目名称" min-width="260" show-overflow-tooltip
+          ><template #default="{ row }"
+            ><RouterLink class="record-link" :to="editLink(row.id)">{{
+              row.name
+            }}</RouterLink></template
+          ></el-table-column
+        >
+        <el-table-column
+          prop="category"
+          label="类别"
+          width="122"
+          show-overflow-tooltip
+        />
+        <el-table-column prop="level" label="级别" width="104" />
+        <el-table-column
+          prop="region"
+          label="地区"
+          width="118"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          prop="batch"
+          label="入选批次"
+          min-width="310"
+          show-overflow-tooltip
+          ><template #default="{ row }"
+            ><span class="batch-value">{{
+              row.batch || '未填写'
+            }}</span></template
+          ></el-table-column
+        >
+        <el-table-column label="操作" width="140" fixed="right"
+          ><template #default="{ row }"
+            ><div class="row-actions">
+              <RouterLink class="record-link" :to="editLink(row.id)"
+                >编辑</RouterLink
+              ><el-button
+                type="danger"
+                link
+                :loading="deletingId === row.id"
+                @click="handleDelete(row)"
+                >删除</el-button
+              >
+            </div></template
+          ></el-table-column
+        >
+        <template #empty
+          ><ManagementEmpty
+            :error="error"
+            :filtered="filtered"
+            @retry="refresh"
+            @reset="reset"
+        /></template>
       </el-table>
-
-      <div class="pagination-wrap">
-        <el-pagination
-          v-model:current-page="pagination.page"
-          v-model:page-size="pagination.pageSize"
+      <div v-if="!error && pagination.total" class="management-pagination">
+        <span>第 {{ pagination.page }} 页</span
+        ><el-pagination
+          :current-page="pagination.page"
+          :page-size="pagination.pageSize"
           :total="pagination.total"
           :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadData"
-          @current-change="loadData"
+          layout="sizes, prev, pager, next, jumper"
+          @current-change="changePage"
+          @size-change="changeSize"
         />
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
-
 <script setup>
-import { ref, onMounted } from 'vue'
-import heritageApi from '@/api/heritage'
+import { computed, ref, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-
-const loading = ref(false)
-const tableData = ref([])
-const categories = ref([])
-const levels = ref([])
-const regions = ref([])
-
-const filters = ref({ search: '', category: '', level: '', region: '' })
-const pagination = ref({ page: 1, pageSize: 10, total: 0 })
-
-async function loadData() {
-  loading.value = true
-  try {
-    const params = {
-      page: pagination.value.page,
-      page_size: pagination.value.pageSize,
-      search: filters.value.search || undefined,
-      category: filters.value.category || undefined,
-      level: filters.value.level || undefined,
-      region: filters.value.region || undefined
-    }
-    const data = await heritageApi.getList(params)
-    tableData.value = data.results || []
-    pagination.value.total = data.count || 0
-  } finally {
-    loading.value = false
-  }
-}
-
+import heritageApi from '@/api/heritage'
+import ManagementEmpty from '@/components/ManagementEmpty.vue'
+import { useManagementList } from '@/composables/useManagementList'
+import { useManagementScroll } from '@/composables/useManagementScroll'
+const route = useRoute(),
+  router = useRouter(),
+  pageRoot = ref(null)
+const {
+  draft,
+  applied,
+  pagination,
+  rows,
+  loading,
+  error,
+  refresh,
+  submit,
+  reset,
+  changePage,
+  changeSize,
+} = useManagementList(
+  (state) =>
+    heritageApi.getList({
+      page: state.page,
+      page_size: state.size,
+      search: state.filters.q,
+      category: state.filters.category,
+      level: state.filters.level,
+      region: state.filters.region,
+    }),
+  {
+    path: '/heritage',
+    fields: { q: null, category: null, level: null, region: null },
+  },
+)
+useManagementScroll(pageRoot, loading)
+const filtered = computed(() => Object.values(applied.value).some(Boolean))
+const editLink = (id) => ({
+  path: '/heritage/' + id,
+  query: { ...route.query },
+})
+const filterFields = [
+  { key: 'category', label: '类别' },
+  { key: 'level', label: '级别' },
+  { key: 'region', label: '地区' },
+]
+const options = ref({ category: [], level: [], region: [] }),
+  filterError = ref(false),
+  deletingId = ref(null)
 async function loadFilters() {
+  filterError.value = false
   try {
-    const [catData, lvlData, regData] = await Promise.all([
+    const values = await Promise.all([
       heritageApi.getCategories(),
       heritageApi.getLevels(),
-      heritageApi.getRegions()
+      heritageApi.getRegions(),
     ])
-    categories.value = catData.categories || catData || []
-    levels.value = lvlData.levels || lvlData || []
-    regions.value = regData.regions || regData || []
+    for (let i = 0; i < filterFields.length; i++) {
+      const data = values[i],
+        list = Array.isArray(data)
+          ? data
+          : Object.values(data).find(Array.isArray) || []
+      options.value[filterFields[i].key] = list
+        .map((item) => (typeof item === 'string' ? item : item.name))
+        .filter(Boolean)
+    }
   } catch {
-    // ignore
+    filterError.value = true
   }
 }
-
 async function handleDelete(row) {
-  await ElMessageBox.confirm(`确定要删除「${row.name}」吗？`, '确认删除', { type: 'warning' })
-  await heritageApi.delete(row.id)
-  ElMessage.success('删除成功')
-  loadData()
+  if (deletingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      '确定删除「' + row.name + '」？删除后不可恢复。',
+      '删除项目档案',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+      },
+    )
+    deletingId.value = row.id
+    await heritageApi.delete(row.id)
+    ElMessage.success('项目已删除')
+    await refresh()
+  } catch {
+    /* cancellation or request interceptor */
+  } finally {
+    deletingId.value = null
+  }
 }
-
-onMounted(() => {
-  loadData()
-  loadFilters()
-})
+onMounted(loadFilters)
 </script>
-
 <style scoped>
-.card-header {
+.heritage-management {
+  max-width: 1560px;
+  margin: 0 auto;
+}
+.heritage-management .heritage-query {
+  grid-template-columns: minmax(220px, 1.4fr) repeat(
+      3,
+      minmax(125px, 0.75fr)
+    ) auto;
+  gap: 20px;
+}
+.heritage-table :deep(td.el-table__cell) {
+  padding-block: 13px;
+}
+.heritage-table :deep(.cell) {
+  white-space: nowrap;
+}
+.batch-value {
+  color: #667085;
+}
+.filter-load-error {
+  grid-column: 1/-1;
+  color: #a63e35;
+  font-size: 12px;
   display: flex;
-  justify-content: space-between;
   align-items: center;
-}
-
-.filter-bar {
-  display: flex;
   gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
 }
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
+@media (max-width: 1250px) {
+  .heritage-management .heritage-query {
+    grid-template-columns: 1.3fr 1fr 1fr;
+  }
+  .heritage-query .query-actions {
+    grid-column: auto;
+    align-items: end;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 760px) {
+  .heritage-management .heritage-query {
+    grid-template-columns: 1fr 1fr;
+  }
+  .heritage-query .query-actions {
+    grid-column: 1/-1;
+  }
 }
 </style>

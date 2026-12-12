@@ -3,6 +3,7 @@ import { getCsrfToken, ensureCsrfToken } from '@/utils/csrf'
 import { useAuthStore } from '@/stores/auth'
 import router from '@/router'
 import { ElMessage } from 'element-plus'
+import { assertAdminJson } from '@/utils/admin-response'
 
 const request = axios.create({
   baseURL: '/api',
@@ -14,6 +15,11 @@ const request = axios.create({
 })
 
 request.interceptors.request.use(async (config) => {
+  // Earlier SPA fallbacks may have cached HTML under a newly added API URL.
+  if (config.method === 'get' && config.url?.startsWith('/admin/')) {
+    config.headers['Cache-Control'] = 'no-cache'
+    config.headers.Pragma = 'no-cache'
+  }
   if (['post', 'put', 'patch', 'delete'].includes(config.method)) {
     await ensureCsrfToken()
     const csrfToken = getCsrfToken()
@@ -25,7 +31,13 @@ request.interceptors.request.use(async (config) => {
 })
 
 request.interceptors.response.use(
-  (response) => response.data,
+  (response) => {
+    if (response.config.url?.startsWith('/admin/')) {
+      try { assertAdminJson(response) }
+      catch (error) { ElMessage.error(error.message); return Promise.reject(error) }
+    }
+    return response.data
+  },
   (error) => {
     const status = error.response?.status
     const message = error.response?.data?.message || error.response?.data?.detail || '请求失败'

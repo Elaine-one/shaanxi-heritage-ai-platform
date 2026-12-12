@@ -252,6 +252,11 @@ def admin_user_create(request):
     if email and User.objects.filter(email=email).exists():
         return Response({'message': '邮箱已存在'}, status=status.HTTP_400_BAD_REQUEST)
 
+    if len(password) < 6:
+        return Response({'message': '密码长度不能少于6位'}, status=status.HTTP_400_BAD_REQUEST)
+    if request.data.get('is_staff', False) and not request.user.is_superuser:
+        return Response({'message': '仅超级管理员可创建管理员账号'}, status=status.HTTP_403_FORBIDDEN)
+
     user = User.objects.create_user(
         username=username,
         password=password,
@@ -295,6 +300,10 @@ def admin_user_detail(request, pk):
         })
 
     if request.method == 'PATCH':
+        if user.pk == request.user.pk and request.data.get('is_active') is False:
+            return Response({'message': '不能禁用当前登录账号'}, status=status.HTTP_400_BAD_REQUEST)
+        if user.is_staff and user.pk != request.user.pk and not request.user.is_superuser:
+            return Response({'message': '仅超级管理员可管理其他管理员账号'}, status=status.HTTP_403_FORBIDDEN)
         allowed_fields = ['is_active', 'is_staff']
         if request.user.is_superuser and 'is_staff' in request.data:
             pass
@@ -327,6 +336,9 @@ def admin_user_reset_password(request, pk):
         user = User.objects.get(pk=pk)
     except User.DoesNotExist:
         return Response({'message': '用户不存在'}, status=status.HTTP_404_NOT_FOUND)
+
+    if user.is_staff and user.pk != request.user.pk and not request.user.is_superuser:
+        return Response({'message': '仅超级管理员可重置其他管理员密码'}, status=status.HTTP_403_FORBIDDEN)
 
     new_password = request.data.get('new_password')
     if not new_password:
@@ -553,82 +565,65 @@ def admin_forum_rule_detail(request, pk):
 
 # ==================== 举报管理 API ====================
 
+def serialize_admin_report(report, *, detail=False):
+    comment = report.comment if report.comment_id else None
+    post = report.post if report.post_id else (comment.post if comment else None)
+    data = {
+        'id': report.id, 'reason': report.reason, 'reason_display': report.get_reason_display(),
+        'description': report.description, 'status': report.status,
+        'status_display': report.get_status_display(), 'handler_note': report.handler_note,
+        'reporter_id': report.reporter_id, 'reporter_name': report.reporter.username,
+        'post_id': post.id if post else None, 'post_title': post.title if post else None,
+        'target_type': 'comment' if comment else ('post' if post else None),
+        'comment_id': report.comment_id, 'comment_preview': comment.content[:120] if comment else None,
+        'handler_name': report.handler.username if report.handler_id else None,
+        'created_at': report.created_at.isoformat(),
+        'handled_at': report.handled_at.isoformat() if report.handled_at else None,
+    }
+    if detail:
+        data.update({
+            'target_content': comment.content if comment else (post.content if post else None),
+            'target_author': comment.author.username if comment else (post.author.username if post else None),
+            'target_deleted': comment.is_deleted if comment else (post.status == 'deleted' if post else False),
+        })
+    return data
+
+
+def admin_reports_queryset():
+    return ForumReport.objects.select_related('reporter', 'handler', 'post__author', 'comment__author', 'comment__post').order_by('-created_at')
+
+
 @api_view(['GET'])
 @permission_classes([IsAdminUser])
 def admin_forum_report_list(request):
-    reports = ForumReport.objects.select_related('reporter', 'post', 'handler').all().order_by('-created_at')
+    reports = admin_reports_queryset()
     status_filter = request.query_params.get('status')
     if status_filter:
         reports = reports.filter(status=status_filter)
-
-    data = []
-    for r in reports:
-        report_data = {
-            'id': r.id,
-            'reason': r.reason,
-            'description': r.description if hasattr(r, 'description') else '',
-            'status': r.status,
-            'handler_note': r.handler_note if hasattr(r, 'handler_note') else '',
-            'created_at': r.created_at.isoformat() if hasattr(r, 'created_at') and r.created_at else None,
-        }
-        if hasattr(r, 'reporter') and r.reporter:
-            report_data['reporter_id'] = r.reporter.id
-            report_data['reporter_name'] = r.reporter.username
-        if hasattr(r, 'post') and r.post:
-            report_data['post_id'] = r.post.id
-            report_data['post_title'] = r.post.title
-        if hasattr(r, 'handler') and r.handler:
-            report_data['handler_name'] = r.handler.username
-        data.append(report_data)
-
-    return Response(data)
+    return Response([serialize_admin_report(report) for report in reports])
 
 
 @api_view(['GET', 'PATCH'])
 @permission_classes([IsAdminUser])
 def admin_forum_report_detail(request, pk):
     try:
-        report = ForumReport.objects.get(pk=pk)
+        report = admin_reports_queryset().get(pk=pk)
     except ForumReport.DoesNotExist:
         return Response({'message': '举报不存在'}, status=status.HTTP_404_NOT_FOUND)
-
     if request.method == 'GET':
-        data = {
-            'id': report.id,
-            'reason': report.reason,
-            'description': report.description if hasattr(report, 'description') else '',
-            'status': report.status,
-            'handler_note': report.handler_note if hasattr(report, 'handler_note') else '',
-            'created_at': report.created_at.isoformat() if hasattr(report, 'created_at') and report.created_at else None,
-            'handled_at': report.handled_at.isoformat() if hasattr(report, 'handled_at') and report.handled_at else None,
-        }
-        if hasattr(report, 'reporter') and report.reporter:
-            data['reporter_id'] = report.reporter.id
-            data['reporter_name'] = report.reporter.username
-        if hasattr(report, 'post') and report.post:
-            data['post_id'] = report.post.id
-            data['post_title'] = report.post.title
-        if hasattr(report, 'comment') and report.comment:
-            data['comment_id'] = report.comment.id
-            data['comment_preview'] = report.comment.content[:50]
-        if hasattr(report, 'handler') and report.handler:
-            data['handler_name'] = report.handler.username
-        return Response(data)
-
-    if request.method == 'PATCH':
-        new_status = request.data.get('status')
-        if new_status:
-            report.status = new_status
-        if 'handler_note' in request.data:
-            report.handler_note = request.data['handler_note']
-        report.handler = request.user
-        report.handled_at = timezone.now()
-        report.save()
-        log_admin_operation(
-            request, 'update', 'report', report.id,
-            detail={'status': new_status, 'handler_note': request.data.get('handler_note', '')}
-        )
-        return Response({'message': '处理成功'})
+        return Response(serialize_admin_report(report, detail=True))
+    new_status = request.data.get('status')
+    if new_status not in dict(ForumReport.STATUS_CHOICES):
+        return Response({'message': '请选择有效的处理状态'}, status=status.HTTP_400_BAD_REQUEST)
+    report.status = new_status
+    if 'handler_note' in request.data:
+        report.handler_note = request.data['handler_note']
+    report.handler = request.user
+    report.handled_at = timezone.now() if new_status in ('resolved', 'rejected') else None
+    report.save()
+    log_admin_operation(request, 'update', 'report', report.id,
+        detail={'status': new_status, 'handler_note': report.handler_note})
+    return Response({'message': '处理成功'})
 
 
 # ==================== 帖子管理 API ====================
@@ -791,6 +786,8 @@ def admin_creation_detail(request, pk):
             'id': creation.id,
             'title': creation.title,
             'description': creation.description,
+            'media_url': request.build_absolute_uri(creation.media_file.url) if creation.media_file else None,
+            'thumbnail_url': request.build_absolute_uri(creation.thumbnail.url) if creation.thumbnail else None,
             'type': creation.type,
             'status': creation.status,
             'author': creation.author.username,

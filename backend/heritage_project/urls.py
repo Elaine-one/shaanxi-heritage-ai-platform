@@ -14,6 +14,13 @@ def health_check(request):
     return JsonResponse({'status': 'healthy', 'service': 'heritage-app'})
 
 
+def api_not_found(request, path=''):
+    """Unknown APIs must never fall through to the public HTML application."""
+    response = JsonResponse({'detail': '请求的 API 不存在'}, status=404)
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
 def admin_spa_view(request, path=''):
     """Vue Admin SPA 文件服务"""
     admin_static_dir = settings.BASE_DIR / 'admin_static'
@@ -53,6 +60,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/", include("heritage_api.urls")),
     path("health", health_check, name='health'),
+    re_path(r'^api/(?P<path>.*)$', api_not_found, name='api-not-found'),
 
     # Vue Admin SPA
     path("vue-admin/", admin_spa_view, name='admin-spa'),

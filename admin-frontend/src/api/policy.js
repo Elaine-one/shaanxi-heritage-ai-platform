@@ -2,21 +2,21 @@ import request from './request'
 
 export default {
   getList(params) {
-    return request.get('/policies/', { params })
+    return request.get('/admin/policies/', { params })
   },
   getDetail(id) {
-    return request.get(`/policies/${id}/`)
+    return request.get(`/admin/policies/${id}/`)
   },
   create(data) {
-    return request.post('/policies/', data)
+    return request.post('/admin/policies/', data)
   },
   update(id, data) {
-    return request.put(`/policies/${id}/`, data)
+    return request.put(`/admin/policies/${id}/`, data)
   },
   partialUpdate(id, data) {
-    return request.patch(`/policies/${id}/`, data)
+    return request.patch(`/admin/policies/${id}/`, data)
   },
   delete(id) {
-    return request.delete(`/policies/${id}/`)
+    return request.delete(`/admin/policies/${id}/`)
   }
 }

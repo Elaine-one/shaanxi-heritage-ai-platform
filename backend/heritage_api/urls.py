@@ -22,6 +22,7 @@ from .api.admin_api import (
     admin_forum_post_list, admin_forum_post_detail,
     admin_creation_list, admin_creation_detail,
 )
+from .api.admin_content import AdminHeritageViewSet, AdminNewsViewSet, AdminPolicyViewSet
 
 # 创建路由器并设置API根视图的中文描述
 class ChineseDefaultRouter(DefaultRouter):
@@ -77,6 +78,9 @@ class ChineseDefaultRouter(DefaultRouter):
         return APIRoot.as_view()
 
 router = ChineseDefaultRouter()
+router.register(r'admin/items', AdminHeritageViewSet, basename='admin-heritage')
+router.register(r'admin/news', AdminNewsViewSet, basename='admin-news')
+router.register(r'admin/policies', AdminPolicyViewSet, basename='admin-policy')
 
 # 非遗相关
 router.register(r'items', HeritageViewSet, basename='heritage')

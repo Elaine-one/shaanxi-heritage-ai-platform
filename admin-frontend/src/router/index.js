@@ -104,6 +104,12 @@ const routes = [
         meta: { title: '举报管理', icon: 'Warning' }
       },
       {
+        path: 'forum/reports/:id',
+        name: 'ReportDetail',
+        component: () => import('@/views/forum/ReportDetail.vue'),
+        meta: { title: '举报处理', hidden: true }
+      },
+      {
         path: 'creation',
         name: 'CreationList',
         component: () => import('@/views/creation/CreationList.vue'),

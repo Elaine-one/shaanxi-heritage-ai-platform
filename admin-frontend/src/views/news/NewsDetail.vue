@@ -8,7 +8,9 @@
         </div>
       </template>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" v-loading="loading">
+      <el-alert v-if="loadError" title="内容加载失败，暂不能编辑" type="error" :closable="false"><el-button link @click="loadDetail">重新加载</el-button></el-alert>
+      <el-form v-else ref="formRef" :model="form" :rules="rules" label-width="100px" v-loading="loading">
+        <h3 class="detail-section-title">基本信息</h3>
         <el-form-item label="标题" prop="title">
           <el-input v-model="form.title" />
         </el-form-item>
@@ -29,6 +31,7 @@
             </el-form-item>
           </el-col>
         </el-row>
+        <h3 class="detail-section-title">正文内容</h3>
         <el-form-item label="摘要" prop="summary">
           <el-input v-model="form.summary" type="textarea" :rows="2" />
         </el-form-item>
@@ -79,6 +82,7 @@ import { ElMessage } from 'element-plus'
 const route = useRoute()
 const router = useRouter()
 const formRef = ref(null)
+const loadError = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
 const isEdit = computed(() => !!route.params.id)
@@ -96,16 +100,20 @@ const rules = {
 
 async function loadDetail() {
   if (!isEdit.value) return
+  loadError.value = false
   loading.value = true
   try {
     const data = await newsApi.getDetail(route.params.id)
     form.value = { ...form.value, ...data }
+  } catch {
+    loadError.value = true
   } finally {
     loading.value = false
   }
 }
 
 async function handleSubmit() {
+  if (submitting.value || loading.value || loadError.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
   submitting.value = true
