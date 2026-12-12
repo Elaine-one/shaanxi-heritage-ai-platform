@@ -162,11 +162,7 @@ async def test_parallel_batch_dedupes_same_query():
 
 @pytest.mark.asyncio
 async def test_static_tools_are_thread_scoped():
-    """技能/非遗库跨 Run 复用（同 Thread），时效工具仍按 Run 隔离。
-
-    真机 2026-11-02：5 天行程 7 个 Run 里 load_skill 读了 8 次、同一批项目
-    query_heritage 查了 5 次——这些内容不随时间变化，没必要每个 Run 重买。
-    """
+    """仅技能/工具目录跨 Run 复用；外部事实按 Run 隔离。"""
     inner = _Inner()
     executor = CachingToolExecutor(inner)
     await executor.execute_one(_Call("load_skill", {"name": "travel-planning"}, "s1"),
@@ -180,3 +176,36 @@ async def test_static_tools_are_thread_scoped():
     await executor.execute_one(_Call("lookup_travel_weather", {"place": "延安"}, "w2"),
                                run_id="run-2", thread_id="thread-1")
     assert inner.calls == ["s1", "w1", "w2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,arguments", [
+    ("query_heritage_graph", {"mode": "projects", "heritage_id": "heritage-1"}),
+    ("search_heritage_knowledge", {"query": "皮影戏", "top_k": 5}),
+    ("get_favorites", {}),
+])
+async def test_mutable_knowledge_and_favorites_do_not_outlive_run(name, arguments):
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    for run, call in [("r1", "first"), ("r1", "cached"), ("r2", "fresh")]:
+        await executor.execute_one(_Call(name, arguments, call), run_id=run, thread_id="same-thread")
+    assert inner.calls == ["first", "fresh"]
+    assert executor.cache_hits == 1
+
+
+@pytest.mark.asyncio
+async def test_dynamic_facts_without_run_context_are_not_cached():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    for call in ("a", "b"):
+        await executor.execute_one(_Call("query_heritage_graph", {"mode": "timeline"}, call), thread_id="same-thread")
+    assert inner.calls == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_rag_top_k_changes_do_not_reuse_truncated_results():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    for top_k in (1, 5):
+        await executor.execute_one(_Call("search_heritage_knowledge", {"query": "皮影", "top_k": top_k}, str(top_k)), **RUN)
+    assert inner.calls == ["1", "5"]

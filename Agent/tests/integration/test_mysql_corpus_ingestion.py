@@ -394,7 +394,7 @@ class TestServicePipelineOnRealBacking:
         def index_factory(revision_id: str):
             from Agent.knowledge.chroma_index import ChromaVectorIndex
 
-            return ChromaVectorIndex(
+            return ChromaVectorIndex(create=True,
                 persist_dir=tmp_path / revision_id,
                 collection=f"kb-{revision_id}",
             )

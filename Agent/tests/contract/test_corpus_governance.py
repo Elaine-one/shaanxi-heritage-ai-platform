@@ -534,7 +534,7 @@ class TestIndexCountContract:
         from Agent.knowledge.chroma_index import ChromaVectorIndex
         from Agent.knowledge.models import KnowledgeChunk
 
-        index = ChromaVectorIndex(
+        index = ChromaVectorIndex(create=True,
             persist_dir=str(tmp_path / "kb-test"), collection="kb-count-test"
         )
         assert await index.count() == 0

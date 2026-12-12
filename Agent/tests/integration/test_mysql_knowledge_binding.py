@@ -332,7 +332,7 @@ def bge_chroma_retriever(tmp_path_factory):
     不触碰旧系统 Chroma——tmp 路径经 ChromaVectorIndex 隔离校验）。"""
     provider = LocalBgeEmbeddingProvider(_BGE_MODEL_DIR)
     persist_dir = tmp_path_factory.mktemp("bge-chroma-it")
-    index = ChromaVectorIndex(
+    index = ChromaVectorIndex(create=True,
         persist_dir=persist_dir, collection="kb_bge_mysql_it"
     )
     chunks = [

@@ -163,7 +163,7 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
         view["projection"] = {"view": "index", "detail_views": ["summary", "fields"],
                               "note": "目录只给定位信息；按 record_id 读取正文"}
         return view
-    if view["source"] == "query_heritage":
+    if view["source"] in {"query_heritage_graph", "search_heritage_knowledge", "query_heritage"}:
         identities = heritage_ids(result)
         if identities:
             view["heritage_ids"] = identities[:20]
@@ -216,7 +216,7 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
         return view
     if len(encoded(view.get("query"))) > 400:
         view["query"] = {"excerpt": encoded(view["query"])[:300], "truncated": True}
-    if not text_offset and output_view != "text" and view["source"] == "query_heritage":
+    if not text_offset and output_view != "text" and view["source"] in {"query_heritage_graph", "search_heritage_knowledge", "query_heritage"}:
         summary = _heritage_summary(view, result, character_limit, omitted,
                                     full_text_available=full_text is not None)
         if summary is not None:

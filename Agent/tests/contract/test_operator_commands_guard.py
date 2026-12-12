@@ -142,7 +142,7 @@ class _FakeDriver:
 class TestGraphPruneCommand:
     def _install(self, monkeypatch) -> _FakeDriver:
         driver = _FakeDriver()
-        monkeypatch.setattr(prune, "load_local_dev_environment", lambda: {})
+        monkeypatch.setattr(prune, "load_local_dev_environment", lambda **kwargs: {})
         monkeypatch.setattr(prune, "create_local_neo4j_driver", lambda env: driver)
         return driver
 

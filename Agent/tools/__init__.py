@@ -10,3 +10,16 @@
 - 工具的授权、身份、线程与取消由执行器在调用期注入，工具不得自行解析；
 - 「目录里有、执行器里没有」= 发给模型的假承诺，两者必须同源（组合根单点装配）。
 """
+
+from dataclasses import dataclass
+
+from Agent.core.contracts import ToolDescriptor
+from Agent.runtime.tools import AsyncTool
+
+
+@dataclass(frozen=True)
+class ReadToolBundle:
+    """Descriptors and implementations assembled from the same read capabilities."""
+
+    descriptors: tuple[ToolDescriptor, ...] = ()
+    tools: tuple[AsyncTool, ...] = ()

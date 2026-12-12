@@ -10,7 +10,7 @@
 本模块解决"认出来之后仍然重复花钱"：同一查询在一次 Run 内直接复用上次结果。
 
 **生命周期（审核 2026-11-02 P0 修正）**：执行器在组合根创建一次、整个进程共用，
-缓存键必须带 Run 维度——否则第二个会话会拿到上一个会话的结果，``query_heritage``
+缓存键必须带 Run 维度——否则第二个会话会拿到上一个会话的结果，知识查询
 结果里还带着别人的 ``record_id``（证据链污染）、天气/网页结果跨天复用。没有
 Run/Thread 上下文的调用一律不缓存。
 
@@ -37,7 +37,7 @@ __all__ = ["CachingToolExecutor", "CACHEABLE_TOOLS"]
 
 #: 可缓存工具：只读、幂等、单 Run 内结果不会变。
 CACHEABLE_TOOLS = frozenset({
-    "query_heritage", "query_nearby", "query_heritage_graph",
+    "query_heritage_graph",
     "search_heritage_knowledge", "search_tools", "load_skill",
     "get_favorites",
     "lookup_travel_location", "lookup_travel_weather",
@@ -47,16 +47,8 @@ CACHEABLE_TOOLS = frozenset({
     "internet_search", "fetch_webpage",
 })
 
-#: 跨 Run 也安全的**静态只读**工具：技能正文、工具目录、非遗库、用户收藏。
-#:
-#: 真机 2026-11-02（S02，5 天行程 7 个 Run、107 次工具、235 万 token）：
-#: 多轮对话里每一轮修订都重新 ``load_skill``（8 次）、重查同一批项目
-#: （query_heritage 5 次）——这些内容不随时间变化，按 Thread 作用域复用即可，
-#: 没必要每个 Run 重买一遍。时效类（天气/路线/地图/网页）仍按 Run 隔离。
-THREAD_SCOPED_TOOLS = frozenset({
-    "load_skill", "search_tools", "query_heritage",
-    "query_heritage_graph", "search_heritage_knowledge", "get_favorites",
-})
+# 技能与工具目录在本服务实例内不变；知识和收藏按 Run 隔离，避免人工更新后继续命中旧资料。
+THREAD_SCOPED_TOOLS = frozenset({"load_skill", "search_tools"})
 
 #: 缓存上限（防御无界增长；规划 Run 的工具调用上限远小于此）。
 _MAX_ENTRIES = 256
@@ -80,7 +72,7 @@ class CachingToolExecutor:
             return f"thread:{thread_id}"
         if run_id:
             return f"run:{run_id}"
-        return f"thread:{thread_id}" if thread_id else ""
+        return ""
 
     def _key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
         name = str(getattr(call, "name", "") or "")

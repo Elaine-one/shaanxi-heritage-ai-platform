@@ -2,6 +2,7 @@
 .env*
 !.env.example
 !**/.env.example
+!**/.env.maintenance.example
 
 # 测试源码应纳入版本控制；仅忽略缓存和运行产物
 tests/**/__pycache__/

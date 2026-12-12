@@ -119,7 +119,7 @@ class MySqlThreadResearchStore:
                     "record_ids": list(record_ids)[:5],
                     "record_count": len(record_ids),
                     "next_step": (
-                        "先在本会话调用 query_heritage / lookup_travel_location / "
+                        "先在本会话调用 query_heritage_graph / lookup_travel_location / "
                         "lookup_travel_route 等工具取得真实 record_id，再把返回的 "
                         "record_id 填入 observation_ids；不要编造 ID 或复用其他会话的记录。"),
                 },

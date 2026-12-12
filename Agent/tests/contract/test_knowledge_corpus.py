@@ -226,23 +226,23 @@ class TestInMemoryVectorIndex:
 class TestChromaVectorIndex:
     def test_legacy_path_equal_rejected(self, tmp_path):
         with pytest.raises(ValueError, match="旧系统 Chroma"):
-            ChromaVectorIndex(persist_dir=LEGACY_CHROMA_DIR, collection="kb")
+            ChromaVectorIndex(create=True, persist_dir=LEGACY_CHROMA_DIR, collection="kb")
 
     def test_legacy_path_inside_rejected(self, tmp_path):
         with pytest.raises(ValueError, match="旧系统 Chroma"):
-            ChromaVectorIndex(
+            ChromaVectorIndex(create=True,
                 persist_dir=LEGACY_CHROMA_DIR / "sub" / "kb", collection="kb"
             )
 
     def test_empty_collection_name_rejected(self, tmp_path):
         with pytest.raises(ValueError):
-            ChromaVectorIndex(persist_dir=tmp_path, collection="  ")
+            ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="  ")
 
     async def test_roundtrip_and_reopen(self, tmp_path):
         emb = HashingEmbeddingProvider()
         chunks = [_chunk("c-a", "皮影戏表演艺术"), _chunk("c-b", "社火脸谱艺术")]
         vectors = [await emb.embed_query(c.content) for c in chunks]
-        index = ChromaVectorIndex(persist_dir=tmp_path, collection="kb_contract")
+        index = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_contract")
         await index.add(chunks, vectors)
         with pytest.raises(ValueError, match="拒绝覆盖写入"):
             await index.add([chunks[0]], [vectors[0]])
@@ -252,24 +252,24 @@ class TestChromaVectorIndex:
         assert hits[0].chunk.doc_id == "d1" and hits[0].chunk.chunk_index == 0
         assert hits[0].chunk.metadata["title"] == "皮影戏"
         # 重建实例（同目录同 collection）可读回——持久化语义。
-        reopened = ChromaVectorIndex(persist_dir=tmp_path, collection="kb_contract")
+        reopened = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_contract")
         assert [
             h.chunk.chunk_id for h in await reopened.query(q, top_k=2)
         ] == ["c-a", "c-b"]
 
     async def test_zero_vector_query_no_hit(self, tmp_path):
         emb = HashingEmbeddingProvider()
-        index = ChromaVectorIndex(persist_dir=tmp_path, collection="kb_zero")
+        index = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_zero")
         await index.add([_chunk("c-a", "皮影戏")], [await emb.embed_query("皮影戏")])
         assert await index.query(await emb.embed_query(""), top_k=3) == []
 
     async def test_empty_index_query(self, tmp_path):
-        index = ChromaVectorIndex(persist_dir=tmp_path, collection="kb_empty")
+        index = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_empty")
         assert await index.query([1.0, 2.0], top_k=3) == []
 
     async def test_non_positive_top_k_rejected(self, tmp_path):
         """与 InMemoryVectorIndex 一致：top_k < 1 显式拒绝。"""
-        index = ChromaVectorIndex(persist_dir=tmp_path, collection="kb_topk")
+        index = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_topk")
         with pytest.raises(ValueError, match="top_k"):
             await index.query([1.0, 2.0], top_k=0)
 
@@ -301,7 +301,7 @@ class TestCorpusKnowledgeRetriever:
         assert ev.provenance["scope"] == "public"
         assert ev.provenance["title"] == "皮影戏"
         assert ev.score > 0.0
-        assert "vector similarity" in ev.explanation
+        assert "lexical/vector reciprocal-rank" in ev.explanation
         assert ev.status.value == "fresh"
 
     async def test_scope_filtering_fail_closed(self):
@@ -495,6 +495,7 @@ class TestKnowledgeConfig:
             async def embed_query(self, text):
                 return []  # pragma: no cover
 
+        ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_factory")
         retriever = build_knowledge_retrieval_from_env(
             env, embedding_provider=DeclaredProductionProvider()
         )
@@ -587,3 +588,70 @@ class TestProductionCapabilityMarkers:
             production_knowledge_retrieval = True
 
         require_production_knowledge_retrieval(DeclaredProductionRetrieval())
+
+
+class TestRetrievalQualityBoundaries:
+    async def test_exact_terminology_survives_weak_semantics(self):
+        class Embedding:
+            async def embed_query(self, query): return [1.0, 0.0]
+        index = InMemoryVectorIndex()
+        await index.add([
+            _chunk("music", "碗碗腔与弦板腔是皮影戏唱腔", doc_id="shadow", heritage_id="heritage-22"),
+            _chunk("generic", "秦腔表演艺术", doc_id="opera"),
+        ], [[0.6, 0.8], [1.0, 0.0]])
+        retrieval = CorpusKnowledgeRetriever(embedding_provider=Embedding(), index=index)
+        result = await retrieval.retrieve(RetrievalRequest(query="碗碗腔与弦板腔有什么区别", mode=RetrievalMode.VECTOR, top_k=1))
+        assert result.evidence[0].heritage_id == "heritage-22"
+
+    async def test_unrelated_weak_semantics_returns_empty(self):
+        class Embedding:
+            async def embed_query(self, query): return [1.0, 0.0]
+        index = InMemoryVectorIndex()
+        await index.add([_chunk("opera", "秦腔表演艺术")], [[0.7, 0.7142]])
+        result = await CorpusKnowledgeRetriever(embedding_provider=Embedding(), index=index).retrieve(
+            RetrievalRequest(query="超导量子比特纠错", mode=RetrievalMode.VECTOR))
+        assert not result.evidence
+
+    async def test_scope_filter_precedes_candidate_limit(self):
+        index = InMemoryVectorIndex()
+        await index.add([_chunk(f"private-{i}", "皮影戏", scope="internal") for i in range(70)]
+                        + [_chunk("public", "皮影戏", heritage_id="heritage-22")], [[1.0, 0.0]] * 71)
+        dense = await index.query([1.0, 0.0], top_k=1, allowed_scopes=frozenset({"public"}))
+        lexical = await index.lexical_query("皮影戏", top_k=1, allowed_scopes=frozenset({"public"}))
+        assert [hit.chunk.chunk_id for hit in dense] == ["public"]
+        assert [hit.chunk.chunk_id for hit in lexical] == ["public"]
+
+    async def test_duplicate_text_and_bad_metadata_do_not_consume_result_slots(self):
+        embedding = HashingEmbeddingProvider()
+        index = InMemoryVectorIndex()
+        await _seed_index(index, embedding, [
+            _chunk("bad", "皮影戏的工艺特色", heritage_id=123),
+            _chunk("a", "皮影戏的工艺特色", doc_id="a"),
+            _chunk("b", "皮影戏的工艺特色", doc_id="b"),
+            _chunk("c", "皮影戏唱腔", doc_id="c"),
+        ])
+        result = await CorpusKnowledgeRetriever(embedding_provider=embedding,index=index).retrieve(
+            RetrievalRequest(query="皮影戏的工艺特色",mode=RetrievalMode.VECTOR,top_k=2))
+        assert len(result.evidence) == len({e.content for e in result.evidence}) == 2
+        assert all(e.provenance["chunk_id"] != "bad" for e in result.evidence)
+
+
+class TestReadOnlyIndexOpening:
+    async def test_missing_store_is_not_created(self, tmp_path):
+        target = tmp_path / "missing"
+        with pytest.raises(ValueError, match="不存在"):
+            ChromaVectorIndex(persist_dir=target, collection="missing")
+        assert not target.exists()
+
+    async def test_missing_collection_is_not_created(self, tmp_path):
+        original = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="existing")
+        with pytest.raises(Exception):
+            ChromaVectorIndex(persist_dir=tmp_path, collection="missing")
+        assert [c.name for c in original._client.list_collections()] == ["existing"]
+
+
+async def test_chroma_empty_scope_allowlist_returns_no_evidence(tmp_path):
+    index = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="scope-boundary")
+    await index.add([_chunk("private", "皮影戏", scope="internal")], [[1.0, 0.0]])
+    assert await index.query([1.0, 0.0], top_k=5, allowed_scopes=frozenset()) == []
+    assert await index.lexical_query("皮影戏", top_k=5, allowed_scopes=frozenset()) == []

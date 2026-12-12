@@ -615,13 +615,14 @@ async def test_model_cannot_mark_proposal_as_user_fact_or_submit_unknown_heritag
 
 
 @pytest.mark.asyncio
-async def test_queried_heritage_without_observation_ids_reports_the_exact_record_to_cite(composition):
+@pytest.mark.parametrize("source", ["query_heritage_graph", "search_heritage_knowledge", "query_heritage"])
+async def test_queried_heritage_without_observation_ids_reports_the_exact_record_to_cite(composition, source):
     """D1：查询项目缺引用时，返回可执行路径（字段 + 本会话真实 record_id），补齐后成功。"""
     store = composition.persistence.research_store
     record_id = store.record(
-        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="query_heritage",
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name=source,
         query={"heritage_id": "heritage-19"},
-        result={"ok": True, "count": 1, "items": [
+        result={"ok": True, "count": 1, ("evidence" if source == "search_heritage_knowledge" else "items"): [
             {"heritage_id": "heritage-19", "name": "凤翔木版年画传习场所"}]},
     )
     denied = await submit(composition, day_index=1, kind="heritage",

@@ -28,7 +28,7 @@ def test_report_stage_excludes_editing_planning_and_research_tools():
     # 报告必需的能力必须在白名单里
     assert {"begin_report_task", "save_travel_report",
             "read_working_draft", "read_thread_research",
-            "query_heritage", "lookup_travel_route",
+            "query_heritage_graph", "lookup_travel_route",
             "lookup_travel_weather", "amap_maps_search_detail",
             "amap_maps_text_search", "internet_search",
             "query_heritage_graph", "lookup_travel_location"} <= set(REPORT_STAGE_TOOLS)

@@ -161,12 +161,12 @@ class TestSourceFingerprint:
 
     def test_version_tag_is_pinned(self):
         """指纹版本是兼容契约：字段集合/规范化规则变更时必须显式递增。"""
-        assert FINGERPRINT_VERSION == "heritage-facts-v1"
+        assert FINGERPRINT_VERSION == "heritage-facts-v2"
 
     def test_fields_outside_synced_set_do_not_affect_fingerprint(self):
-        """指纹只覆盖同步字段：源表的额外列（如主图 URL）不参与判定。"""
+        """指纹只覆盖同步字段：源表的额外列（如内部备注）不参与判定。"""
         plain = source_fingerprint([_row(1, *_XIAN, name="甲")])
-        extra = source_fingerprint([_row(1, *_XIAN, name="甲", main_image_url="http://x")])
+        extra = source_fingerprint([_row(1, *_XIAN, name="甲", unpublished_admin_note="not-public")])
         assert plain == extra
 
 

@@ -120,7 +120,7 @@ class Activity(Value):
     @model_validator(mode="after")
     def valid_activity(self):
         if self.kind == "heritage" and not self.heritage_id:
-            raise ValueError("非遗活动需要真实项目引用（只有 query_heritage 返回过的项目才能标 heritage；库外体验请用 poi）")
+            raise ValueError("非遗活动需要真实项目引用（只有 query_heritage_graph 返回过的项目才能标 heritage；库外体验请用 poi）")
         if self.kind != "heritage" and self.heritage_id is not None:
             raise ValueError("非遗身份只能用于非遗活动")
         if self.kind == "transport":

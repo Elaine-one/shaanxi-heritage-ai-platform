@@ -149,6 +149,7 @@ def build_knowledge_retrieval_from_env(
     config = load_knowledge_base_config(env)
     if config is None:
         return None
+    owns_provider = embedding_provider is None
     if embedding_provider is not None:
         if config.embedding_backend is not None:
             raise ValueError(
@@ -160,9 +161,12 @@ def build_knowledge_retrieval_from_env(
         if config.embedding_backend is None:
             raise ValueError("已配置知识库但未提供 embedding provider，拒绝装配")
         embedding_provider = build_local_bge_provider(config)
-    index = ChromaVectorIndex(
-        persist_dir=config.persist_dir, collection=config.collection
-    )
+    try:
+        index = ChromaVectorIndex(persist_dir=config.persist_dir, collection=config.collection)
+    except Exception:
+        if owns_provider:
+            embedding_provider.close()
+        raise
     return CorpusKnowledgeRetriever(
         embedding_provider=embedding_provider, index=index
     )

@@ -20,14 +20,14 @@ entries:
     target: Agent/tests/contract/test_heritage_tools.py
     assertion: id/名称/关系筛选、稳定身份、截断字段；空结果为成功而非错误；仅只读 allow-list
     current: covered
-    evidence: Agent/tests/contract/test_heritage_tools.py::TestQueryHeritage::test_empty_result_is_success_not_error；test_relation_same_region_clears_seed_identity_filters；test_capability_absent_is_structured_error
-    note: SQL 形状、列漂移 fail-closed 与凭据不泄露由 contract/test_heritage_query_source.py 承接
+    evidence: Agent/tests/contract/test_heritage_tools.py::TestQueryHeritage::test_empty_result_is_success；test_combined_filters_reach_reader；test_capability_absent_is_structured_error
+    note: Cypher 参数绑定、字段映射 fail-closed 与凭据不泄露由 contract/test_heritage_query_source.py 承接
   - id: TOOL-04
     carrier: contract
     target: Agent/tests/contract/test_heritage_tools.py
     assertion: 种子缺坐标拒绝算距离、种子不存在诚实空、限量/半径边界、结构化错误
     current: covered
-    evidence: Agent/tests/contract/test_heritage_tools.py::TestQueryNearby::test_seed_without_coords_refuses_distance；test_seed_not_found_is_honest_empty；test_max_distance_filters；test_invalid_max_distance_rejected
+    evidence: Agent/tests/contract/test_heritage_tools.py::TestQueryNearby::test_seed_without_coords_never_fabricates_distance；test_seed_not_found_is_honest_empty；test_max_distance_filters；test_invalid_max_distance_rejected
     note: 直线口径不冒充路网由 test_amap_mcp_adapter.py::TestDistanceSemantics（straight_line_can_never_be_confirmed）侧面保证
   - id: TOOL-05
     carrier: contract

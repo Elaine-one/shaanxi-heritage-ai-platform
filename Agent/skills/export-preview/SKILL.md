@@ -6,9 +6,7 @@ allowed-tools:
   - save_travel_report
   - read_working_draft
   - read_thread_research
-  - query_heritage
   - query_heritage_graph
-  - query_nearby
   - lookup_travel_route
   - lookup_travel_weather
   - lookup_travel_location

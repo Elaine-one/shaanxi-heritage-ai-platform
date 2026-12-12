@@ -1,13 +1,7 @@
-"""Idempotent, non-destructive projection of MySQL heritage facts into Neo4j.
+"""Explicit graph maintenance: upsert public facts and reconcile current scalar links.
 
-This maintenance writer intentionally does not import the legacy KnowledgeGraph
-facade. It uses only the Neo4j driver interface and fixed, parameterized Cypher.
-All mutations are MERGE/SET upserts; no node or relationship is deleted.
-
-``NEAR`` 邻近关系按 :mod:`Agent.infrastructure.knowledge_graph.near_relations`
-的确定性规则 upsert（旧栈语义：Haversine R=6371、``<= 100 km``、小 id → 大
-id 单向）；旧实现"先全删再重建"的破坏性动作不被继承——过期邻近对的清理走
-显式运维命令。
+Normal sync preserves existing links. Reconciliation is a separate operator action;
+it only removes contradicted import-owned/legacy category, level and batch links.
 """
 
 from __future__ import annotations
@@ -15,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .near_relations import iter_near_pairs
+from .near_relations import SYNCED_FIELDS, iter_near_pairs
 
 
 @dataclass(frozen=True)
@@ -219,13 +213,70 @@ def parse_inheritors(text: str) -> list[dict]:
 
 
 class HeritageGraphSynchronizer:
-    """Upsert graph projections; never clears the graph or deletes relationships."""
+    """Maintain imported graph facts; explicit reconciliation only touches current scalar links."""
 
     def __init__(self, driver):
         if driver is None:
             raise ValueError("Neo4j driver is required")
         self._driver = driver
         self._failures: list[str] = []
+
+    def obsolete_current_relations(self, rows) -> list[dict]:
+        """Preview unowned legacy/imported scalar links contradicted by the current source."""
+        changes = []
+        for relation, field in (("BELONGS_TO", "category"), ("HAS_LEVEL", "level"), ("IN_BATCH", "batch")):
+            projects = [{"id": int(row["id"]), "expected": row[field]} for row in rows if row.get(field)]
+            with self._driver.session() as session:
+                records = session.run(f"""
+                    UNWIND $projects AS project
+                    MATCH (h:Heritage {{id: project.id}})-[r:{relation}]->(target)
+                    WHERE h.{field} = project.expected AND target.name <> project.expected
+                      AND coalesce(r.managed_by, 'heritage_import') = 'heritage_import'
+                      AND all(key IN keys(r) WHERE key IN ['updated_at', 'managed_by'])
+                    RETURN elementId(r) AS relation_id, h.id AS heritage_id,
+                           target.name AS obsolete, project.expected AS expected,
+                           properties(r) AS properties
+                    ORDER BY heritage_id, obsolete
+                """, projects=projects)
+                for record in records:
+                    change = {**dict(record), "relation": relation}
+                    properties = dict(change.get("properties") or {})
+                    if properties.get("updated_at") is not None:
+                        properties["updated_at"] = str(properties["updated_at"])
+                    change["properties"] = properties
+                    changes.append(change)
+        return changes
+
+    def remove_obsolete_current_relations(self, changes) -> int:
+        """Recheck the preview in one transaction; preserve manual and historical links."""
+        if not changes:
+            return 0
+        if any(change.get("relation") not in {"BELONGS_TO", "HAS_LEVEL", "IN_BATCH"} for change in changes):
+            raise ValueError("关系清理类型不支持")
+
+        def apply(tx):
+            removed = 0
+            for relation, field in (("BELONGS_TO", "category"), ("HAS_LEVEL", "level"), ("IN_BATCH", "batch")):
+                selected = [change for change in changes if change["relation"] == relation]
+                if not selected:
+                    continue
+                result = tx.run(f"""
+                    UNWIND $changes AS change
+                    MATCH (h:Heritage {{id: change.heritage_id}})-[r:{relation}]->(target)
+                    WHERE elementId(r) = change.relation_id AND target.name = change.obsolete
+                      AND h.{field} = change.expected
+                      AND coalesce(r.managed_by, 'heritage_import') = 'heritage_import'
+                      AND all(key IN keys(r) WHERE key IN ['updated_at', 'managed_by'])
+                    DELETE r RETURN count(*) AS removed
+                """, changes=selected).single()
+                count = int(result["removed"]) if result else 0
+                if count != len(selected):
+                    raise ValueError("图谱关系已变化，请重新预览")
+                removed += count
+            return removed
+
+        with self._driver.session() as session:
+            return session.execute_write(apply)
 
     def _write(self, query: str, **params) -> bool:
         try:
@@ -249,11 +300,20 @@ class HeritageGraphSynchronizer:
 
     def _relation(self, from_label: str, from_key: str, from_value, relation: str,
                   to_label: str, to_key: str, to_value) -> bool:
+        owner = (", r.managed_by = coalesce(r.managed_by, 'heritage_import')"
+                 if from_label == "Heritage" and relation in {"BELONGS_TO", "HAS_LEVEL", "IN_BATCH"} else "")
         return self._write(
             f"MATCH (a:{from_label} {{{from_key}: $from_value}}) "
             f"MATCH (b:{to_label} {{{to_key}: $to_value}}) "
-            f"MERGE (a)-[r:{relation}]->(b) SET r.updated_at = datetime()",
+            f"MERGE (a)-[r:{relation}]->(b) SET r.updated_at = datetime(){owner}",
             from_value=from_value, to_value=to_value,
+        )
+
+    def _ensure_teacher(self, name: str) -> bool:
+        # A name-only reference must not overwrite a previously imported biography.
+        return self._write(
+            "MERGE (n:Inheritor {name: $name}) ON CREATE SET n.updated_at = datetime()",
+            name=name,
         )
 
     def sync_near_relations(self, heritage_rows) -> int:
@@ -314,8 +374,7 @@ class HeritageGraphSynchronizer:
                     relations += 1
                 teacher = item.get("teacher")
                 if teacher and teacher != name:
-                    self._node("Inheritor", "name", teacher, level="", birth_year=None,
-                               death_year=None, status="", gender="", generation=None, bio="")
+                    self._ensure_teacher(teacher)
                     if self._relation("Inheritor", "name", name,
                                       "STUDIED_UNDER", "Inheritor", "name", teacher):
                         teachers += 1
@@ -375,11 +434,7 @@ class HeritageGraphSynchronizer:
         failed_ids, written, dynasty_relations, inheritor_nodes, inheritor_relations = [], 0, 0, 0, 0
         for row in rows:
             hid = int(row["id"])
-            props = {name: row.get(name) for name in (
-                "name", "level", "category", "region", "batch", "description", "history", "features",
-                "value", "status", "protection_measures", "inheritors", "related_works", "latitude", "longitude",
-            )}
-            props["pinyin_name"] = row.get("pinyin_name", "")
+            props = {name: row.get(name) for name in SYNCED_FIELDS}
             ok = self._write(
                 "MERGE (h:Heritage {id: $id}) SET "
                 "h.name=$name, h.pinyin_name=$pinyin_name, h.level=$level, h.category=$category, "
@@ -387,6 +442,7 @@ class HeritageGraphSynchronizer:
                 "h.features=$features, h.value=$value, h.status=$status, "
                 "h.protection_measures=$protection_measures, h.inheritors=$inheritors, "
                 "h.related_works=$related_works, h.latitude=$latitude, h.longitude=$longitude, "
+                "h.main_image_url=$main_image_url, h.gallery_image_urls=$gallery_image_urls, "
                 "h.updated_at=datetime()",
                 id=hid, **props,
             )
@@ -437,8 +493,7 @@ class HeritageGraphSynchronizer:
                     row_failed = True
                 teacher = item.get("teacher")
                 if teacher:
-                    self._node("Inheritor", "name", teacher, level="", birth_year=None, death_year=None,
-                               status="", gender="", generation=None, bio="")
+                    self._ensure_teacher(teacher)
                     if not self._relation("Inheritor", "name", item["name"], "STUDIED_UNDER", "Inheritor", "name", teacher):
                         row_failed = True
             if row_failed:

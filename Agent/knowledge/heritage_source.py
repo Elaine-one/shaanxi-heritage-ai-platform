@@ -851,3 +851,37 @@ def open_read_only_heritage_connection(
             error_kind=type(exc).__name__,
         ) from None
     return connection
+
+
+RO_DB_KEYS = (
+    "AGENT_CORPUS_DB_HOST",
+    "AGENT_CORPUS_DB_PORT",
+    "AGENT_CORPUS_DB_NAME",
+    "AGENT_CORPUS_DB_USER",
+    "AGENT_CORPUS_DB_PASSWORD",
+)
+
+def read_ro_db_config(env: dict[str, str]) -> dict:
+    """Read credentials for explicit maintenance commands; never used by the runtime."""
+    missing = [key for key in RO_DB_KEYS if not (env.get(key) or "").strip()]
+    if missing:
+        raise HeritageSourceError(
+            "heritage_db 只读凭据不完整，缺少：" + "、".join(missing)
+            + "（维护命令从 Agent/.env.maintenance 读取）"
+        )
+    raw_port = env["AGENT_CORPUS_DB_PORT"].strip()
+    try:
+        port = int(raw_port)
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError as exc:
+        raise HeritageSourceError(
+            "AGENT_CORPUS_DB_PORT 不是合法端口"
+        ) from exc
+    return {
+        "host": env["AGENT_CORPUS_DB_HOST"].strip(),
+        "port": port,
+        "user": env["AGENT_CORPUS_DB_USER"].strip(),
+        "password": env["AGENT_CORPUS_DB_PASSWORD"],
+        "database": env["AGENT_CORPUS_DB_NAME"].strip(),
+    }

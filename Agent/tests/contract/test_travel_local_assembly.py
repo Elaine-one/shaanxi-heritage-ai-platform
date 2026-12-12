@@ -13,10 +13,10 @@
 - **装配期不建会话**：启动不依赖外部服务可达（这是有意的设计，不是遗漏）；
 - **会话生命周期**：一条会话供两个 adapter 共用、只登记一次、由能力包的
   ``aclose()`` 收口；
-- fail-closed：缺高德凭据、缺 heritage_db 只读凭据一律拒绝装配，错误消息
+- fail-closed：缺高德凭据、图谱部分配置拒绝装配，业务 MySQL 凭据不参与在线装配，错误消息
   只报**键名**不回显值。
 
-全部离线：三个 MySQL 事实源与高德 adapter 都是惰性构造（构造期零连接、
+全部离线：图谱事实源与高德 adapter 都是惰性构造（构造期零连接、
 零网络），``env`` 显式注入故不读任何 dotenv 文件。
 """
 
@@ -41,14 +41,8 @@ _MCP_ENDPOINT = "https://mcp.amap.com/mcp"
 
 def _env(**overrides) -> dict:
     """装配所需的最小 env（占位值；不含任何真实凭据）。"""
-    env = {
-        "AMAP_API_KEY": _FAKE_KEY,
-        "AGENT_CORPUS_DB_HOST": "127.0.0.1",
-        "AGENT_CORPUS_DB_PORT": "3306",
-        "AGENT_CORPUS_DB_NAME": "heritage_db",
-        "AGENT_CORPUS_DB_USER": "ro_user",
-        "AGENT_CORPUS_DB_PASSWORD": "test-placeholder",
-    }
+    env = {"AMAP_API_KEY": _FAKE_KEY, "NEO4J_URI": "bolt://test",
+           "NEO4J_USER": "reader", "NEO4J_PASSWORD": "test-only"}
     env.update(overrides)
     return env
 
@@ -154,29 +148,17 @@ class TestAssemblyFailClosed:
         with pytest.raises(TravelAssemblyError, match="高德地图服务未配置"):
             build_local_travel_providers(env=env)
 
-    @pytest.mark.parametrize("missing", [
-        "AGENT_CORPUS_DB_HOST",
-        "AGENT_CORPUS_DB_PORT",
-        "AGENT_CORPUS_DB_NAME",
-        "AGENT_CORPUS_DB_USER",
-        "AGENT_CORPUS_DB_PASSWORD",
-    ])
-    def test_missing_ro_db_key_rejected_by_name(self, missing):
+    def test_business_db_credentials_are_not_required(self):
+        bundle = build_local_travel_providers(env={"AMAP_API_KEY": _FAKE_KEY})
+        assert bundle.planner is not None
+
+    @pytest.mark.parametrize("missing", ["NEO4J_URI", "NEO4J_USER", "NEO4J_PASSWORD"])
+    def test_partial_graph_configuration_rejected(self, missing):
         env = _env()
         env.pop(missing)
-        with pytest.raises(TravelAssemblyError) as excinfo:
+        with pytest.raises(ValueError, match="三项") as exc:
             build_local_travel_providers(env=env)
-        # 报键名足以定位，且不泄露任何值。
-        assert missing in str(excinfo.value)
-
-    def test_non_numeric_ro_db_port_rejected(self):
-        with pytest.raises(TravelAssemblyError, match="不是合法端口"):
-            _bundle(AGENT_CORPUS_DB_PORT="not-a-port")
-
-    def test_error_messages_never_echo_the_credential(self):
-        with pytest.raises(TravelAssemblyError) as excinfo:
-            _bundle(AGENT_CORPUS_DB_PORT="not-a-port")
-        assert _FAKE_KEY not in str(excinfo.value)
+        assert _FAKE_KEY not in str(exc.value) and "test-only" not in str(exc.value)
 
     def test_mcp_endpoint_without_credential_rejected_at_config_layer(self):
         """MCP 与 REST 共用凭据：没有凭据就谈不上装配（配置层拒，不静默跳过）。"""

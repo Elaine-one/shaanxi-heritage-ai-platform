@@ -21,7 +21,7 @@ def _retained(operation):
 REPORT_STAGE_TOOLS = (
     "begin_report_task", "save_travel_report",
     "read_working_draft", "read_thread_research", "read_spill",
-    "query_heritage", "query_heritage_graph", "query_nearby",
+    "query_heritage_graph",
     "lookup_travel_route", "lookup_travel_weather",
     "lookup_travel_location", "lookup_travel_transit",
     "amap_maps_text_search", "amap_maps_search_detail",

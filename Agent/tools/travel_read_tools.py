@@ -10,7 +10,7 @@ from enum import Enum
 from Agent.core.contracts import ToolDescriptor, utc_now
 from Agent.domain.itinerary.travel_planning import provider_unavailable_error
 from Agent.runtime.tools import AsyncTool
-from Agent.tools.heritage_tools import HeritageReadTools
+from Agent.tools import ReadToolBundle
 
 
 def _public(value):
@@ -41,7 +41,7 @@ def _text(value, field):
 def build_travel_read_tools(bundle):
     """Publish only installed capabilities; descriptors and handlers share owner."""
     if bundle is None:
-        return HeritageReadTools()
+        return ReadToolBundle()
     tools = []
     geocoding = getattr(bundle, "geocoding", None)
 
@@ -138,4 +138,4 @@ def build_travel_read_tools(bundle):
     # amap_maps_text_search 承接（tools/amap_mcp_tools.py，替换不并存）。
     # bundle.poi 仍保留：它是确定性引擎（C37 用餐落点）的依赖注入端口，
     # 与 MCP/模型面正交。
-    return HeritageReadTools(tuple(t.descriptor for t in tools), tuple(tools))
+    return ReadToolBundle(tuple(t.descriptor for t in tools), tuple(tools))

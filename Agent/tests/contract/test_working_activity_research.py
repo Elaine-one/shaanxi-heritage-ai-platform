@@ -379,7 +379,7 @@ def test_elided_history_note_exposes_complete_record_ids_the_reader_can_open():
 
 
 @pytest.mark.asyncio
-async def test_query_heritage_capture_names_the_observation_field_and_record_id():
+async def test_graph_projects_capture_names_the_observation_field_and_record_id():
     """D1：查询工具返回即告诉模型“引用哪个字段、用哪条记录”。"""
     composition, _ = _composition()
 
@@ -387,14 +387,14 @@ async def test_query_heritage_capture_names_the_observation_field_and_record_id(
         return {"ok": True, "count": 1, "items": [
             {"heritage_id": heritage_id, "name": "凤翔木版年画传习场所"}]}
 
-    tool = AsyncTool(ToolDescriptor(name="query_heritage", description="read",
+    tool = AsyncTool(ToolDescriptor(name="query_heritage_graph", description="read",
         input_schema={"type": "object", "properties": {"heritage_id": {"type": "string"}},
                       "required": ["heritage_id"]},
         timeout_seconds=3, idempotent=True), query)
     executor = ToolExecutor([capture_research_tool(tool, lambda: composition)],
                             default_timeout_seconds=3)
     result = await executor.execute_one(
-        ToolCallRequest(tool_call_id="heritage-19", name="query_heritage",
+        ToolCallRequest(tool_call_id="heritage-19", name="query_heritage_graph",
                         arguments={"heritage_id": "heritage-19"}),
         actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1)
     assert result.ok
@@ -462,3 +462,29 @@ async def test_research_text_reentry_reports_previous_read_offset():
         actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2,
         execution_context={"_execution_history_reader": _Reader()})
     assert forward.ok and "resume_hint" not in forward.content
+
+
+@pytest.mark.asyncio
+async def test_rag_observation_binding_uses_actual_content_schema():
+    composition, _ = _composition()
+    async def retrieve(query):
+        return {"count": 2, "evidence": [
+            {"heritage_id": "heritage-22", "content": "第一条皮影原文", "provenance": {"chunk_id": "one"}},
+            {"heritage_id": "heritage-26", "content": "第二条皮影原文", "provenance": {"chunk_id": "two"}},
+        ]}
+    tool = AsyncTool(ToolDescriptor(name="search_heritage_knowledge", description="read",
+        input_schema={"type": "object", "properties": {"query": {"type": "string"}}}, timeout_seconds=3, idempotent=True), retrieve)
+    executor = ToolExecutor([capture_research_tool(tool, lambda: composition),
+                            build_research_reader(lambda: composition)], default_timeout_seconds=3)
+    result = await executor.execute_one(ToolCallRequest("rag", "search_heritage_knowledge", {"query": "皮影"}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1)
+    assert result.ok
+    binding = result.content["observation_binding"]
+    assert binding["quote_fields"] == ["content"] and "view=text" in binding["quote_hint"]
+    assert binding["heritage_ids"] == ["heritage-22", "heritage-26"]
+    assert len(binding["items"]) == 2
+    reread = await executor.execute_one(ToolCallRequest("reread", "read_thread_research", {
+        "record_ids": [binding["record_id"]], "view": "text"}), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2)
+    assert reread.ok
+    text = json.dumps(reread.content, ensure_ascii=False)
+    assert "第一条皮影原文" in text and "第二条皮影原文" in text

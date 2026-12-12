@@ -222,6 +222,7 @@ class TestLocalBgeFailClosed:
 
 class TestBgeFactoryWiring:
     async def test_five_key_env_builds_production_retriever(self, tmp_path):
+        ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_bge_contract")
         retriever = build_knowledge_retrieval_from_env(_kb_env(tmp_path))
         assert isinstance(retriever, CorpusKnowledgeRetriever)
         assert isinstance(retriever._index, ChromaVectorIndex)
@@ -235,6 +236,7 @@ class TestBgeFactoryWiring:
             "AGENT_KB_PERSIST_DIR": str(tmp_path),
             "AGENT_KB_COLLECTION": "kb_inject",
         }
+        ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_inject")
         retriever = build_knowledge_retrieval_from_env(env, embedding_provider=bge)
         assert retriever.production_semantic_embedding is True
 
@@ -286,7 +288,7 @@ class TestBgeFactoryWiring:
 
 
 async def _seeded_retriever(bge, tmp_path):
-    index = ChromaVectorIndex(persist_dir=tmp_path, collection="kb_bge_semantic")
+    index = ChromaVectorIndex(create=True, persist_dir=tmp_path, collection="kb_bge_semantic")
     vectors = await bge.embed_documents([c.content for c in _CORPUS])
     await index.add(_CORPUS, vectors)
     return CorpusKnowledgeRetriever(embedding_provider=bge, index=index)
@@ -302,10 +304,12 @@ class TestBgeSyntheticRetrieval:
         ids = [e.provenance["chunk_id"] for e in result.evidence]
         assert ids[0] == "c-py"
         assert "c-rock" not in ids[:1]  # 无关条目不构成 top1
-        by_id = {e.provenance["chunk_id"]: e for e in result.evidence}
+        raw = await retriever._index.query(await bge.embed_query("幕布后面灯光操纵影人表演故事"), top_k=4)
+        by_id = {hit.chunk.chunk_id: hit for hit in raw}
         assert by_id["c-py"].score > by_id["c-rock"].score
-        assert by_id["c-py"].heritage_id == "h-py"
-        assert by_id["c-py"].provenance["scope"] == "public"
+        assert "c-rock" not in ids  # 低相关项应被检索门槛排除。
+        assert result.evidence[0].heritage_id == "h-py"
+        assert result.evidence[0].provenance["scope"] == "public"
 
     async def test_each_topic_resolves_to_own_entry(self, bge, tmp_path):
         """秦腔 / 剪纸 query 各自归位（互不混淆语料的语义区分）。"""
@@ -332,15 +336,10 @@ class TestBgeSyntheticRetrieval:
         ]
         await hashing_retriever._index.add(_CORPUS, vectors)
         for query in ("幕布后面灯光操纵影人表演故事", "红纸上裁剪花鸟图案的手艺"):
-            request = RetrievalRequest(query=query, mode=RetrievalMode.VECTOR, top_k=4)
-            bge_ids = [
-                e.provenance["chunk_id"] for e in
-                (await bge_retriever.retrieve(request)).evidence
-            ]
-            hash_ids = [
-                e.provenance["chunk_id"] for e in
-                (await hashing_retriever.retrieve(request)).evidence
-            ]
+            bge_hits = await bge_retriever._index.query(await bge.embed_query(query), top_k=4)
+            hash_hits = await hashing_retriever._index.query(await hashing_retriever._embedding.embed_query(query), top_k=4)
+            bge_ids = [hit.chunk.chunk_id for hit in bge_hits]
+            hash_ids = [hit.chunk.chunk_id for hit in hash_hits]
             assert bge_ids != hash_ids, f"BGE 排序与字面替身相同: {query}"
 
 

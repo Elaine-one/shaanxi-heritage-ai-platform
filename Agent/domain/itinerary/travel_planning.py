@@ -451,7 +451,7 @@ class HeritageProjectLocation:
 class HeritageLocationReader(Protocol):
     """非遗项目地点事实读取协议（独立只读 allow-list；domain 只定边界）。
 
-    实现方属 ``infrastructure/``（复用既有只读连接模式，禁写业务库）；
+    实现方属 ``infrastructure/``（读取人工维护的公开知识）；
     事实源中缺失或无坐标的项目直接缺席/以 ``region`` 精度返回，调用方
     据此生成待确认项——不得编造地点，也不得让手动勾选项目静默消失。
     """
@@ -503,7 +503,7 @@ def validate_media_path(value: str, label: str) -> str:
 class HeritageProjectProfile:
     """非遗项目的公开内容事实（只读事实源返回；缺失即空串，不编造）。
 
-    承载业务库中已有的公开文本字段：级别/批次、类别、地区、简介、价值、
+    承载人工维护知识中已有的公开文本字段：级别/批次、类别、地区、简介、价值、
     特色、历史、代表性传承人、保护措施（常含传习所/工坊等载体信息）、
     相关作品、存续状况，以及站内媒体路径。**只承载公开字段**，不含任何
     非公开列。
@@ -555,7 +555,7 @@ class HeritageProfileReader(Protocol):
     与 :class:`HeritageLocationReader` 分离：地点事实是**排程必需**
     （缺席 → 待确认项），内容事实是**呈现增强**（缺席 → 该站只呈现已有的
     排程信息，不阻塞行程结构、不生成待确认项）。实现方属
-    ``infrastructure/``，复用既有只读连接模式，禁写业务库。
+    ``infrastructure/``，只读人工维护的项目知识。
     """
 
     async def read_profiles(
@@ -567,7 +567,7 @@ class HeritageProfileReader(Protocol):
 
 # ── 非遗项目条件查询（模型侧只读查询面，B07-C33） ─────────────────────────
 
-#: 单次查询返回行数上限（数据暴露硬边界）：查询面不能退化成业务库导出
+#: 单次查询返回行数上限（数据暴露硬边界）：查询面不能退化成整库导出
 #: 接口，任何条件都必须带 ``LIMIT``。**这不是面向模型的可见上限**——模型
 #: 一次能看到多少条由工具层（``heritage_tools.TOOL_ITEM_LIMIT``）另行收口；
 #: 两个数分开，是因为约束的东西不同：这里是"一次从库里取出多少行"，
@@ -578,12 +578,6 @@ DEFAULT_QUERY_LIMIT = 5
 #: 单个文本条件（名称/类别/地区）的字符上限；超长即拒绝，**不静默截断**
 #: ——截断会让「确实没有」与「条件被系统改过」在结果里无法区分。
 QUERY_TEXT_MAX_LENGTH = 32
-
-#: LIKE 元字符拒收（不做转义）。转义是否成立取决于服务器 ``sql_mode``
-#: 是否含 ``NO_BACKSLASH_ESCAPES``，同一段 SQL 在不同实例语义不同；拒收
-#: 是确定性的，且非遗名称/类别/地区不含这些字符。
-_QUERY_FORBIDDEN_CHARS = ("%", "_", "\\")
-
 
 def _validate_query_text(value: str | None, label: str) -> str | None:
     """查询文本条件：空白串归一为「无条件」；非法形态 fail-closed。"""
@@ -601,11 +595,6 @@ def _validate_query_text(value: str | None, label: str) -> str | None:
             code=ErrorCode.VALIDATION_ERROR,
             message=f"{label}过长（最多 {QUERY_TEXT_MAX_LENGTH} 字）",
         )
-    if any(char in text for char in _QUERY_FORBIDDEN_CHARS):
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.VALIDATION_ERROR,
-            message=f"{label}含不支持的字符（% _ \\ 不接受）",
-        )
     return text
 
 
@@ -614,7 +603,7 @@ class HeritageQuerySpec:
     """非遗项目条件查询（只读；至少给出一个条件）。
 
     条件语义：``heritage_id`` 为精确主键；``name_contains``/``category``/
-    ``region`` 均为**包含匹配**——业务库 ``region`` 存"陕西省西安市"这类
+    ``region`` 均为**包含匹配**——公开知识的 ``region`` 存"陕西省西安市"这类
     全称，且用户与模型说得出的是"西安"这种简称，只有包含匹配才对得上。
 
     本值对象只描述**查询条件**，不承载结果：结果复用既有事实值对象
@@ -661,16 +650,10 @@ class HeritageQuerySpec:
 
 @runtime_checkable
 class HeritageQueryReader(Protocol):
-    """非遗项目条件查询协议（独立只读 allow-list；domain 只定边界）。
+    """Bounded public-project queries, separate from exact-ID batch fact reads.
 
-    与按 ID 批量读取的两个事实源分离，理由有三：消费者不同（本协议供
-    模型侧只读查询，前者供排程与呈现）、边界不同（本协议有行数上限与
-    条件过滤，前者是按 ID 精确批量）、以及**演进隔离**——往既有
-    ``runtime_checkable`` 协议上加方法会让所有既有测试替身一夜之间不再
-    满足协议，两类能力不应被绑在同一份契约上。
-
-    实现方属 ``infrastructure/``，复用既有只读连接模式（session 级只读 +
-    列核对 fail-closed），禁写业务库、禁 ``SELECT *``。
+    Infrastructure owns parameter binding and storage access; domain consumers
+    share the same profile/location value objects regardless of the backend.
     """
 
     async def query_profiles(
@@ -1970,7 +1953,7 @@ class ItineraryNarration:
     """行程叙述（B07-C21）：模型的**撰写层**输出，不改写任何事实。
 
     与确定性骨架（距离/时长/时刻/项目/级别/传承人）严格分层：骨架由引擎
-    算、事实来自 provider 与业务库；本对象只承载可读性文本（总述/每日导读/
+    算、事实来自 provider 与人工维护知识；本对象只承载可读性文本（总述/每日导读/
     单站看点与提示），以及**平台无事实来源**的建议条目
     （``unverified``——餐厅/住宿/费用/电话等）。
 

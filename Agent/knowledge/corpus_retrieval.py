@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
-"""canonical 语料知识检索器（B07-C5）。
+"""Published-corpus retrieval: scoped lexical/vector recall, fusion and evidence.
 
-``CorpusKnowledgeRetriever`` 实现 B04 ``KnowledgeRetrieval`` 协议：查询
-向量化 → 索引查询 → scope 过滤（fail-closed：未标注/未授权 scope 一律
-不可见）→ ``KnowledgeEvidence`` 构造。仅面向新版独立语料（vector-only，
-请求其他模式显式拒绝，不伪装 hybrid 成功）；本层不吞异常、不伪造结果，
-异常由 Harness 接线层按正式规格 §7.3 失败三态统一处理。
+VECTOR denotes the corpus backend in the public protocol; HYBRID denotes corpus
+plus graph, not lexical/vector fusion. Errors propagate to the Harness boundary.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 from Agent.knowledge.capability import (
     PRODUCTION_EMBEDDING_MARKER,
@@ -22,7 +21,7 @@ from Agent.knowledge.protocols import (
     RetrievalRequest,
     RetrievalResult,
 )
-from Agent.knowledge.vector_index import VectorKnowledgeIndex
+from Agent.knowledge.vector_index import ChunkHit, VectorKnowledgeIndex
 
 __all__ = ["DEFAULT_ALLOWED_SCOPES", "CorpusKnowledgeRetriever"]
 
@@ -31,23 +30,12 @@ DEFAULT_ALLOWED_SCOPES: frozenset[str] = frozenset({"public"})
 
 
 class CorpusKnowledgeRetriever:
-    """新版独立语料检索器（vector-only）。
+    """Fuse public text evidence using deterministic ranks and bounded diversity.
 
-    - ``allowed_scopes``：可见 scope 白名单（默认 ``{"public"}``）；空集视为
-      配置错误（构造期拒绝）；
-    - ``retrieve``：空查询返回诚实空结果（不调用嵌入/索引）；命中 chunk 的
-      scope 未标注或不在白名单 → 直接排除；metadata 非法（非字符串
-      heritage_id/title、嵌入/索引异常）向上传播，由接线层统一 fail-closed。
-
-    生产可用性声明（B07-C5.1）：检索结构本身为生产实现（声明
-    ``production_knowledge_retrieval = True``），但其语义性完全取决于注入的
-    embedding provider——``production_semantic_embedding`` 透传注入 provider
-    的声明；测试替身 provider 构造的检索器同样不得进入生产装配
-    （``Agent.knowledge.capability`` 双重声明校验）。
+    Relevance thresholds are calibrated for the local BGE corpus; callers can
+    supply different thresholds when evaluating another embedding model.
     """
 
-    #: 生产级知识检索结构声明（capability 校验依据；语义性另见
-    #: ``production_semantic_embedding``）。
     production_knowledge_retrieval = True
 
     def __init__(
@@ -56,6 +44,8 @@ class CorpusKnowledgeRetriever:
         embedding_provider: EmbeddingProvider,
         index: VectorKnowledgeIndex,
         allowed_scopes: frozenset[str] | None = None,
+        min_semantic_score: float = 0.78,
+        min_lexical_score: float = 0.25,
     ) -> None:
         self._embedding = embedding_provider
         self._index = index
@@ -64,6 +54,10 @@ class CorpusKnowledgeRetriever:
         )
         if not self._allowed_scopes:
             raise ValueError("allowed_scopes 不得为空集")
+        if not 0 <= min_semantic_score <= 1 or not 0 <= min_lexical_score <= 1:
+            raise ValueError("相关性阈值必须在 0 到 1 之间")
+        self._min_semantic_score = min_semantic_score
+        self._min_lexical_score = min_lexical_score
 
     @property
     def production_semantic_embedding(self) -> bool:
@@ -80,23 +74,15 @@ class CorpusKnowledgeRetriever:
                 status=EvidenceStatus.FRESH,
                 requested_mode=request.mode,
             )
-        vector = await self._embedding.embed_query(query)
         if request.top_k < 1:
             raise ValueError(f"top_k 必须为正整数: {request.top_k}")
-        hits = await self._index.query(vector, top_k=request.top_k)
+        vector = await self._embedding.embed_query(query)
+        hits = await self._rank(query, vector, request.top_k)
         evidence: list[KnowledgeEvidence] = []
         for hit in hits:
             scope = hit.chunk.metadata.get("scope")
-            if not isinstance(scope, str) or scope not in self._allowed_scopes:
-                continue  # fail-closed：未标注/未授权 scope 的 chunk 不可见
-            heritage_id = hit.chunk.metadata.get("heritage_id")
-            if heritage_id is not None and not isinstance(heritage_id, str):
-                continue  # 非法 metadata：宁缺毋错，该 chunk 不构成 evidence
-            if heritage_id == "":
-                heritage_id = None
+            heritage_id = hit.chunk.metadata.get("heritage_id") or None
             title = hit.chunk.metadata.get("title")
-            if title is not None and not isinstance(title, str):
-                continue
             provenance: dict[str, object] = {
                 "doc_id": hit.chunk.doc_id,
                 "chunk_id": hit.chunk.chunk_id,
@@ -116,7 +102,7 @@ class CorpusKnowledgeRetriever:
                     score=hit.score,
                     status=EvidenceStatus.FRESH,
                     explanation=(
-                        f"vector similarity score={hit.score:.6f}; "
+                        f"lexical/vector reciprocal-rank score={hit.score:.6f}; "
                         f"chunk={hit.chunk.chunk_id}"
                     ),
                 )
@@ -126,3 +112,40 @@ class CorpusKnowledgeRetriever:
             status=EvidenceStatus.FRESH,
             requested_mode=request.mode,
         )
+
+    async def _rank(self, query, vector, top_k):
+        candidate_count = min(64, max(16, top_k * 8))
+        dense, lexical = await asyncio.gather(
+            self._index.query(vector, top_k=candidate_count, allowed_scopes=self._allowed_scopes),
+            self._index.lexical_query(query, top_k=candidate_count, allowed_scopes=self._allowed_scopes),
+        )
+        def visible(hit):
+            metadata = hit.chunk.metadata
+            return (metadata.get("scope") in self._allowed_scopes
+                    and (metadata.get("heritage_id") is None or isinstance(metadata["heritage_id"], str))
+                    and (metadata.get("title") is None or isinstance(metadata["title"], str)))
+
+        dense = [hit for hit in dense if visible(hit)]
+        lexical = [hit for hit in lexical if visible(hit)]
+        semantic_scores = {hit.chunk.chunk_id: hit.score for hit in dense}
+        lexical_scores = {hit.chunk.chunk_id: hit.score for hit in lexical}
+        ranks, chunks = {}, {}
+        for weight, hits in ((1, dense), (2, lexical)):
+            for rank, hit in enumerate(hits, 1):
+                key = hit.chunk.chunk_id
+                chunks[key] = hit.chunk
+                ranks[key] = ranks.get(key, 0) + weight / (60 + rank)
+        eligible = [ChunkHit(chunks[key], score) for key, score in ranks.items()
+                    if semantic_scores.get(key, 0) >= self._min_semantic_score
+                    or lexical_scores.get(key, 0) >= self._min_lexical_score]
+        eligible.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
+        selected, deferred, counts, seen = [], [], {}, set()
+        for hit in eligible:
+            if hit.chunk.content in seen:
+                continue
+            seen.add(hit.chunk.content)
+            doc = hit.chunk.doc_id
+            counts[doc] = counts.get(doc, 0) + 1
+            (selected if counts[doc] <= 2 else deferred).append(hit)
+        return sorted((selected[:top_k] + deferred[:max(0, top_k - len(selected))]),
+                      key=lambda hit: (-hit.score, hit.chunk.chunk_id))

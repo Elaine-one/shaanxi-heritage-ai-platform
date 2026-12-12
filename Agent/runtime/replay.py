@@ -79,7 +79,6 @@ def resolve_replay_mode(env: Mapping[str, str] | None) -> tuple[str, Path | None
 
 #: 只读工具白名单（方案 §8.1 枚举；与 8.0.1 场景标注交叉校验）。
 READ_ONLY_TOOL_ALLOWLIST = frozenset({
-    "query_heritage",
     "query_heritage_graph",
     "search_heritage_knowledge",
     "lookup_travel_route",
@@ -91,7 +90,6 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
     "lookup_travel_weather",
     "lookup_travel_transit",
     "lookup_travel_location",
-    "query_nearby",
     "internet_search",
     "fetch_webpage",
     "read_conversation_history",

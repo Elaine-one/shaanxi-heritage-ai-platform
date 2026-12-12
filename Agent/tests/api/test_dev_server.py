@@ -42,10 +42,7 @@ from fastapi import FastAPI
 from Agent.bootstrap import dev_server
 from Agent.prompts.skill_loader import FileSystemSkillLoader
 from Agent.api_v1.auth import DjangoSessionIdentityProvider
-from Agent.tools.heritage_tools import (
-    QUERY_HERITAGE_TOOL_NAME,
-    QUERY_NEARBY_TOOL_NAME,
-)
+from Agent.tools.knowledge_tools import GRAPH_TOOL_NAME, load_graph_reader, build_graph_read_tools
 from Agent.api_v1.favorites import DjangoFavoritesProvider
 from Agent.bootstrap.dev_server import (
     DevServerConfigError,
@@ -57,7 +54,6 @@ from Agent.bootstrap.dev_server import (
     main,
     parse_dev_port,
 )
-from Agent.infrastructure.travel import MySqlHeritageQuerySource
 from Agent.runtime import StaticToolCatalog
 from Agent.runtime.tools import ToolExecutor
 from Agent.runtime.model import ToolCallRequest
@@ -116,130 +112,21 @@ class TestLoadDevTravelGeneration:
 
 
 class TestDevHeritageReadToolsWiring:
-    """B07-C33：模型侧只读查询能力的装配语义。
+    """线上仅装配知识工具；MySQL 业务源凭据不参与装配。"""
 
-    三件事必须一起成立才叫"装配好了"：查询源可建（凭据齐备且合法）、
-    描述符进了模型目录（模型看得见）、实现进了执行器（真调得到）。
-    缺任一件都退化为"模型调到一个必然报错的名字"，故断言成对出现。
-    """
+    _FULL = {"NEO4J_URI": "bolt://test", "NEO4J_USER": "reader", "NEO4J_PASSWORD": "test-only"}
 
-    _FULL = {
-        "AGENT_CORPUS_DB_HOST": "127.0.0.1",
-        "AGENT_CORPUS_DB_PORT": "3306",
-        "AGENT_CORPUS_DB_NAME": "heritage_db",
-        "AGENT_CORPUS_DB_USER": "ro_user",
-        "AGENT_CORPUS_DB_PASSWORD": "test-password-placeholder",
-    }
+    def test_absent_graph_means_capability_absent(self):
+        assert load_graph_reader({}) is None
 
-    def test_absent_credentials_means_capability_absent(self):
-        assert dev_server._load_dev_heritage_query_source({}) is None
+    def test_partial_graph_config_fails_closed(self):
+        with pytest.raises(ValueError, match="三项"):
+            load_graph_reader({"NEO4J_URI": "bolt://test"})
 
-    @pytest.mark.parametrize("builder", ["sync", "async"])
-    def test_env_is_normalized_before_read_tools_are_loaded(
-        self, builder, monkeypatch,
-    ):
-        """回归：CLI 路径以 env=None 调用组合入口，只读工具装配不得收到 None。
-
-        实证过的缺陷：``_load_dev_heritage_read_tools(env)`` 排在
-        ``load_local_dev_environment`` 之前时，``python -m
-        Agent.bootstrap.dev_server`` 一启动就 AttributeError（None.get），
-        服务根本起不来。既有测试全部显式传 env，故一并补上无参路径守卫。
-        """
-        seen = {}
-
-        def _spy(env):
-            seen["env"] = env
-            return dev_server.HeritageReadTools()
-
-        def _fake_composition(env, **kwargs):
-            return SimpleNamespace(
-                deps=object(), close=lambda: None,
-                persistence=SimpleNamespace(planning_store=None),
-            )
-
-        monkeypatch.setattr(dev_server, "_load_dev_heritage_read_tools", _spy)
-        monkeypatch.setattr(
-            dev_server, "load_model_factory",
-            lambda path: (lambda: SimpleNamespace(step=lambda request: None)),
-        )
-        monkeypatch.setattr(
-            dev_server, "load_local_dev_environment", lambda env: dict(_BASE_ENV),
-        )
-        monkeypatch.setattr(
-            dev_server, "_load_dev_knowledge_retrieval_factory", lambda env: None,
-        )
-        monkeypatch.setattr(
-            dev_server, "build_canonical_persistent_composition", _fake_composition,
-        )
-
-        if builder == "sync":
-            _, _, client = build_dev_composition()
-            asyncio.run(client.aclose())
-        else:
-            _, _, client = asyncio.run(build_dev_composition_async())
-            asyncio.run(client.aclose())
-
-        assert isinstance(seen["env"], dict)
-
-    def test_partial_credentials_fail_closed(self):
-        env = {
-            key: value for key, value in self._FULL.items()
-            if key != "AGENT_CORPUS_DB_PASSWORD"
-        }
-
-        with pytest.raises(DevServerConfigError) as excinfo:
-            dev_server._load_dev_heritage_query_source(env)
-
-        assert "五键同时提供" in str(excinfo.value)
-        # 缺哪个键要报出来，否则运维只能猜。
-        assert "AGENT_CORPUS_DB_PASSWORD" in str(excinfo.value)
-
-    def test_blank_value_counts_as_missing(self):
-        env = {**self._FULL, "AGENT_CORPUS_DB_HOST": "   "}
-
-        with pytest.raises(DevServerConfigError, match="AGENT_CORPUS_DB_HOST"):
-            dev_server._load_dev_heritage_query_source(env)
-
-    def test_full_credentials_build_the_query_source(self):
-        source = dev_server._load_dev_heritage_query_source(self._FULL)
-
-        assert isinstance(source, MySqlHeritageQuerySource)
-
-    def test_invalid_port_fails_closed(self):
-        env = {**self._FULL, "AGENT_CORPUS_DB_PORT": "not-a-port"}
-
-        with pytest.raises(DevServerConfigError, match="端口"):
-            dev_server._load_dev_heritage_query_source(env)
-
-    def test_absent_credentials_build_no_read_tools(self):
-        bundle = dev_server._load_dev_heritage_read_tools({})
-
-        # 不留半装配面：目录与执行器同时为空，模型看不到不存在的工具。
-        assert bundle.descriptors == ()
-        assert bundle.tools == ()
-
-    def test_full_credentials_build_both_read_tools(self):
-        bundle = dev_server._load_dev_heritage_read_tools(self._FULL)
-
-        names = [descriptor.name for descriptor in bundle.descriptors]
-        assert names == [QUERY_HERITAGE_TOOL_NAME, QUERY_NEARBY_TOOL_NAME]
-        assert [tool.descriptor.name for tool in bundle.tools] == names
-
-    def test_read_tool_descriptors_enter_the_model_catalog(self, monkeypatch):
-        monkeypatch.setattr(
-            dev_server,
-            "load_model_factory",
-            lambda path: (lambda: SimpleNamespace(step=lambda request: None)),
-        )
-        bundle = dev_server._load_dev_heritage_read_tools(self._FULL)
-
-        _, _, _, catalog = dev_server._load_dev_model_and_verify_url(
-            _BASE_ENV, bundle.descriptors,
-        )
-
-        assert isinstance(catalog, StaticToolCatalog)
-        assert catalog.get(QUERY_HERITAGE_TOOL_NAME) is not None
-        assert catalog.get(QUERY_NEARBY_TOOL_NAME) is not None
+    def test_graph_descriptors_and_executor_share_one_bundle(self):
+        bundle = build_graph_read_tools(load_graph_reader(self._FULL))
+        assert [tool.descriptor.name for tool in bundle.tools] == [GRAPH_TOOL_NAME]
+        assert [descriptor.name for descriptor in bundle.descriptors] == [GRAPH_TOOL_NAME]
 
     def test_composition_registers_read_tools_in_catalog_and_executor(
         self, monkeypatch,
@@ -279,8 +166,8 @@ class TestDevHeritageReadToolsWiring:
                 entry.name if hasattr(entry, "name") else entry
                 for entry in captured["tool_catalog"].list_tools()
             }
-            assert QUERY_HERITAGE_TOOL_NAME in catalog_names
-            assert QUERY_NEARBY_TOOL_NAME in catalog_names
+            assert GRAPH_TOOL_NAME in catalog_names
+            assert {"query_heritage", "query_nearby"}.isdisjoint(catalog_names)
             assert {"internet_search", "fetch_webpage"} <= catalog_names
             assert "read_thread_research" in catalog_names
             assert "search_tools" in catalog_names
@@ -293,7 +180,7 @@ class TestDevHeritageReadToolsWiring:
             # 同源：目录里有，执行器里也必须真的有。
             executor_names = set(captured["executor"].names())
             assert "search_tools" in executor_names
-            assert {QUERY_HERITAGE_TOOL_NAME, QUERY_NEARBY_TOOL_NAME} <= (
+            assert {GRAPH_TOOL_NAME} <= (
                 executor_names
             )
             assert {"internet_search", "fetch_webpage"} <= executor_names
@@ -422,6 +309,22 @@ class TestLocalDevEnvironment:
         assert dev_server.load_local_dev_environment({"ONLY": "explicit"}) == {
             "ONLY": "explicit"
         }
+
+    def test_maintenance_secrets_require_explicit_operator_loading(self, tmp_path, monkeypatch):
+        from Agent.infrastructure import local_environment
+        monkeypatch.setattr(local_environment, "_AGENT_DIRECTORY", tmp_path)
+        monkeypatch.delenv("AGENT_CORPUS_DB_PASSWORD", raising=False)
+        monkeypatch.delenv("NEO4J_USER", raising=False)
+        (tmp_path / ".env").write_text("NEO4J_USER=reader\n", encoding="utf-8")
+        (tmp_path / ".env.maintenance").write_text(
+            "AGENT_CORPUS_DB_PASSWORD=operator-only\nNEO4J_USER=writer\n", encoding="utf-8")
+        runtime = local_environment.load_local_dev_environment()
+        operator = local_environment.load_local_dev_environment(maintenance=True)
+        assert "AGENT_CORPUS_DB_PASSWORD" not in runtime and runtime["NEO4J_USER"] == "reader"
+        assert operator["AGENT_CORPUS_DB_PASSWORD"] == "operator-only" and operator["NEO4J_USER"] == "writer"
+        monkeypatch.setenv("NEO4J_USER", "process-reader")
+        assert local_environment.load_local_dev_environment(maintenance=True)["NEO4J_USER"] == "process-reader"
+        assert local_environment.load_local_dev_environment({"ONLY": "explicit"}, maintenance=True) == {"ONLY": "explicit"}
 
 
 class TestBuildDevComposition:

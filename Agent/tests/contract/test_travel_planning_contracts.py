@@ -1434,12 +1434,7 @@ class TestTravelPlanningDependencyDirection:
 # ── 非遗项目条件查询契约（模型侧只读查询面，B07-C33） ─────────────────────
 
 class TestHeritageQuerySpec:
-    """``HeritageQuerySpec``：查询面的输入边界必须在进 adapter 前就收紧。
-
-    这层拒绝的是"全表扫描入口"（无条件）、"导出接口"（超大 limit）和
-    "语义不确定的匹配"（LIKE 元字符——转义是否生效取决于服务器
-    ``sql_mode``，拒收才确定）。
-    """
+    """有界文本条件；字面字符语义不依赖已退役的 SQL LIKE。"""
 
     def test_requires_at_least_one_condition(self):
         with pytest.raises(HarnessRuntimeError) as excinfo:
@@ -1498,11 +1493,9 @@ class TestHeritageQuerySpec:
         assert "过长" in excinfo.value.error.message
 
     @pytest.mark.parametrize("char", ["%", "_", "\\"])
-    def test_like_metacharacters_rejected_not_escaped(self, char):
-        with pytest.raises(HarnessRuntimeError) as excinfo:
-            HeritageQuerySpec(name_contains=f"腰{char}鼓")
-
-        assert "不支持的字符" in excinfo.value.error.message
+    def test_special_characters_remain_literal(self, char):
+        text = f"腰{char}鼓"
+        assert HeritageQuerySpec(name_contains=text).name_contains == text
 
     @pytest.mark.parametrize("value", [12, ["腰鼓"], {"a": 1}])
     def test_non_text_condition_rejected(self, value):

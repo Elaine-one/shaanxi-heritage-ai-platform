@@ -14,9 +14,8 @@
   （dev 层先做严格校验，provider 构造再兜底）；
 - 工具：交互工具 ``ask_user`` / ``update_draft`` / ``start_planning``
   恒装配（目录与执行器同源）；非遗资料**只读**查询工具
-  ``query_heritage`` / ``query_nearby``（B07-C33）在
-  ``AGENT_CORPUS_DB_*`` 五键齐备时装配，全缺则两个工具都不注册
-  （模型看不到不存在的工具），半配置即 fail-closed；
+  在线项目事实与关系读取仅来自人工维护的知识图谱；业务 MySQL
+  凭据只供显式维护命令使用；
 - 持久化：``build_canonical_persistent_composition``（MySQL
   ``heritage_agent_v1``，``AGENT_DB_*`` + ``AGENT_RUN_*``
   全部 fail-closed，缺失即失败——环境变量清单见批次文档与
@@ -85,12 +84,8 @@ from Agent.tools.agent_tools import (
     build_update_draft_descriptor,
     build_update_draft_tool,
 )
-from Agent.tools.heritage_tools import (
-    HeritageReadTools,
-    build_heritage_read_tools,
-)
+from Agent.tools import ReadToolBundle
 from Agent.tools.knowledge_tools import (
-    KnowledgeReadTools,
     build_graph_read_tools,
     build_rag_read_tools,
     load_graph_reader,
@@ -127,14 +122,6 @@ from Agent.tools.research_records import (
     build_research_reader, capture_research_tool, research_descriptor,
 )
 from Agent.tools.spill_read import build_read_spill_descriptor, build_read_spill_tool
-from Agent.infrastructure.travel.heritage_query_source import (
-    MySqlHeritageQuerySource,
-)
-from Agent.infrastructure.travel.local_assembly import (
-    RO_DB_KEYS,
-    TravelAssemblyError,
-    read_ro_db_config,
-)
 from Agent.runtime.model_provider import build_canonical_production_model
 from Agent.prompts.skill_loader import FileSystemSkillLoader
 from Agent.runtime.profile import default_workbench_policy
@@ -346,7 +333,7 @@ def _load_dev_model_and_verify_url(
     # 判定口径是**使用频率**，不是"看起来高级"：核心工具（提问、读/写草稿、
     # 取收藏、开始规划、取技能）必须常驻，否则模型连"该调什么"都要多花一轮。
     _DEFERRED_TOOLS = frozenset({
-        "query_heritage", "query_nearby", "query_heritage_graph",
+        "query_heritage_graph",
         "search_heritage_knowledge", "lookup_travel_location",
         "lookup_travel_weather", "lookup_travel_places",
         "lookup_travel_route", "lookup_travel_transit",
@@ -453,43 +440,7 @@ def _load_dev_travel_generation(env: dict[str, str]):
     return package
 
 
-def _load_dev_heritage_query_source(
-    env: dict[str, str],
-):
-    """可选装配非遗资料只读查询源（B07-C33）。
-
-    ``AGENT_CORPUS_DB_*`` 五键全缺 → ``None``：查询能力缺席，模型
-    侧两个只读工具**不注册**（模型看不到不存在的工具，比给一个必然报错
-    的工具干净；与"知识能力未装配"同一语义）。任一键出现即要求齐备，
-    半配置属配置错误 → fail-closed 启动失败，不静默少装。
-
-    reader 自身不持连接（每次查询建只读连接、用完即关），故装配期零资源，
-    无需在组合根关闭路径上登记。
-    """
-    values = {key: (env.get(key) or "").strip() for key in RO_DB_KEYS}
-    present = [key for key, value in values.items() if value]
-    if not present:
-        return None
-    if len(present) != len(RO_DB_KEYS):
-        missing = [key for key in RO_DB_KEYS if not values[key]]
-        raise DevServerConfigError(
-            "heritage_db 只读凭据必须五键同时提供，缺少: " + ", ".join(missing)
-        )
-    try:
-        return MySqlHeritageQuerySource(**read_ro_db_config(env))
-    except TravelAssemblyError as exc:
-        raise DevServerConfigError(str(exc)) from exc
-
-
-def _load_dev_heritage_read_tools(env: dict[str, str]) -> HeritageReadTools:
-    """查询源缺席 → 空工具包（目录与执行器同时为空，不留半装配面）。"""
-    source = _load_dev_heritage_query_source(env)
-    if source is None:
-        return HeritageReadTools()
-    return build_heritage_read_tools(lambda: source)
-
-
-def _load_dev_graph_read_tools(env: dict[str, str]) -> KnowledgeReadTools:
+def _load_dev_graph_read_tools(env: dict[str, str]) -> ReadToolBundle:
     """Attach existing Neo4j heritage facts as an optional, read-only capability.
 
     T4-2：图谱查询带熔断（连续失败达阈值 → 开窗期零网络调用直接
@@ -501,7 +452,7 @@ def _load_dev_graph_read_tools(env: dict[str, str]) -> KnowledgeReadTools:
     except ValueError as exc:
         raise DevServerConfigError(str(exc)) from None
     if reader is None:
-        return KnowledgeReadTools()
+        return ReadToolBundle()
     from Agent.runtime.middlewares.error_resilience import ProviderCircuitBreaker
 
     # 熔断两键独立解析（不借 load_runtime_limits —— 后者要求全套 Run 限制
@@ -551,7 +502,6 @@ def build_dev_composition(env: dict[str, str] | None = None):
     # 归一在前：CLI 路径以 ``env=None`` 调用本入口，而只读工具装配要读
     # 具体键；先取快照再装配，后续各 _load_* 收到的一律是 dict。
     env = load_local_dev_environment(env)
-    heritage_read = _load_dev_heritage_read_tools(env)
     graph_read = _load_dev_graph_read_tools(env)
     travel_generation = _load_dev_travel_generation(env)
     # D-22 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
@@ -568,9 +518,9 @@ def build_dev_composition(env: dict[str, str] | None = None):
     knowledge_retrieval_factory = _load_dev_knowledge_retrieval_factory(env)
     composition_ref: list = []
     rag_read = (build_rag_read_tools(lambda: composition_ref[0])
-                if knowledge_retrieval_factory is not None else KnowledgeReadTools())
+                if knowledge_retrieval_factory is not None else ReadToolBundle())
     env, model, verify_url, tool_catalog = _load_dev_model_and_verify_url(
-        env, (*heritage_read.descriptors, *graph_read.descriptors,
+        env, (*graph_read.descriptors,
               *travel_read.descriptors, *mcp_read.descriptors,
               *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(), conversation_history_descriptor(), execution_history_descriptor(),
@@ -602,7 +552,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     ),
                     build_favorites_tool(),
                     *(capture_research_tool(tool, lambda: composition_ref[0])
-                      for tool in (*heritage_read.tools, *graph_read.tools,
+                      for tool in (*graph_read.tools,
                                    *travel_read.tools, *mcp_read.tools,
                                    *rag_read.tools,
                                    *web_research.tools)),
@@ -699,7 +649,6 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
     # 归一在前：CLI 路径以 ``env=None`` 调用本入口，而只读工具装配要读
     # 具体键；先取快照再装配，后续各 _load_* 收到的一律是 dict。
     env = load_local_dev_environment(env)
-    heritage_read = _load_dev_heritage_read_tools(env)
     graph_read = _load_dev_graph_read_tools(env)
     travel_generation = _load_dev_travel_generation(env)
     # D-22 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
@@ -715,9 +664,9 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
     knowledge_retrieval_factory = _load_dev_knowledge_retrieval_factory(env)
     composition_ref: list = []
     rag_read = (build_rag_read_tools(lambda: composition_ref[0])
-                if knowledge_retrieval_factory is not None else KnowledgeReadTools())
+                if knowledge_retrieval_factory is not None else ReadToolBundle())
     env, model, verify_url, tool_catalog = _load_dev_model_and_verify_url(
-        env, (*heritage_read.descriptors, *graph_read.descriptors,
+        env, (*graph_read.descriptors,
               *travel_read.descriptors, *mcp_read.descriptors,
               *rag_read.descriptors,
               *web_research.descriptors, research_descriptor(), conversation_history_descriptor(), execution_history_descriptor(),
@@ -747,7 +696,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     ),
                     build_favorites_tool(),
                     *(capture_research_tool(tool, lambda: composition_ref[0])
-                      for tool in (*heritage_read.tools, *graph_read.tools,
+                      for tool in (*graph_read.tools,
                                    *travel_read.tools, *mcp_read.tools,
                                    *rag_read.tools,
                                    *web_research.tools)),

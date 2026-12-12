@@ -80,18 +80,16 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     # 组二审核 P2-3——不同交通方式是合法的不同查询，不得折叠）
     "lookup_travel_route": ("origin", "destination", "transport_mode"),
     # 遗产检索：编号/名称/类别/地区/关系/条数
-    "query_heritage": ("heritage_id", "name", "category", "region",
-                       "relation", "limit"),
     # 图谱查询：模式/主体/起点/关系/条数
     "query_heritage_graph": ("mode", "subject", "heritage_id",
-                             "relation", "limit"),
+                             "relation", "name", "category", "region", "max_distance_km", "limit"),
     # 工作稿编辑：操作类型 + 期望版本/修订 + 日序（版本号天然区分重试）
     "edit_working_draft": ("operation", "expected_draft_version",
                            "expected_revision_id", "day_index"),
     # 地点检索：真实入参是 place（travel_read_tools 的 schema），不是 location
     "lookup_travel_location": ("place",),
     # 知识检索：查询串
-    "search_heritage_knowledge": ("query", "limit"),
+    "search_heritage_knowledge": ("query", "top_k"),
     "search_tools": ("query",),
     # 地图薄注册工具：真机 2026-11-01 单轮 22 次 text_search，同一个"华阴老腔"
     # 换了 city 写法（渭南/渭南市）被当成新查询。city 必须**保留**（归一化后
@@ -140,7 +138,7 @@ def _normalize_argument(key: str, value: Any) -> Any:
 #: ∪ 只警告类 ∪ 本集合；这些工具走通用显著字段提取（无定制指纹必要，
 #: 查询类字段已覆盖），但必须可被 AGENT_LOOP_DETECT_OVERRIDES 配置。
 _KNOWN_OVERRIDE_TOOLS = frozenset({
-    "lookup_travel_weather", "lookup_travel_transit", "query_nearby",
+    "lookup_travel_weather", "lookup_travel_transit",
     "internet_search", "fetch_webpage",
 })
 

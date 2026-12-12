@@ -7,7 +7,7 @@ entries:
     assertion: 完整/最小/缺单能力装配下目录、执行器、允许集同源，无幽灵工具；ask_user 为唯一 transport 拦截例外
     current: covered
     evidence: Agent/tests/unit/test_travel_read_tools.py::test_catalog_and_executor_same_source；test_absent_capabilities_not_advertised；Agent/tests/contract/test_tool_catalog_surface.py::test_duplicate_names_rejected；test_unknown_tool_returns_none
-    note: heritage 只读束同名同源由 test_heritage_tools.py::TestHeritageReadToolsBundle::test_descriptors_and_tools_share_the_same_names 承接
+    note: 图谱只读束同名同源由 test_heritage_tools.py::TestHeritageReadToolsBundle::test_descriptors_and_tools_share_the_same_names 承接
   - id: CORE-02
     carrier: contract
     target: Agent/tests/contract/test_tool_boundary.py

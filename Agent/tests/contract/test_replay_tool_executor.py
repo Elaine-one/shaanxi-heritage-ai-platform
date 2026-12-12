@@ -71,44 +71,44 @@ def _record(call_id, name, arguments, content=None, ok=True):
 
 class TestReadOnlyReplay:
     def test_read_tool_returns_recorded_result_without_real_call(self):
-        inner = _InnerExecutor([_descriptor("query_heritage")])
+        inner = _InnerExecutor([_descriptor("query_heritage_graph")])
         replay = ReplayToolExecutor(inner, [
-            _record("c1", "query_heritage", {"name": "皮影"})])
+            _record("c1", "query_heritage_graph", {"name": "皮影"})])
         result = asyncio.run(replay.execute_one(
-            ToolCallRequest("c1", "query_heritage", {"name": "皮影"}),
+            ToolCallRequest("c1", "query_heritage_graph", {"name": "皮影"}),
             run_id="r"))
         assert result.ok is True and result.content == {"replayed": True}
         assert inner.real_calls == []  # 回放不触发真实读工具
 
     def test_missing_record_fails_closed(self):
-        inner = _InnerExecutor([_descriptor("query_heritage")])
+        inner = _InnerExecutor([_descriptor("query_heritage_graph")])
         replay = ReplayToolExecutor(inner, [])
         with pytest.raises(HarnessRuntimeError) as exc:
             asyncio.run(replay.execute_one(
-                ToolCallRequest("c1", "query_heritage", {"name": "皮影"}),
+                ToolCallRequest("c1", "query_heritage_graph", {"name": "皮影"}),
                 run_id="r"))
         assert exc.value.code is ErrorCode.VALIDATION_ERROR
         assert "夹具缺少" in exc.value.error.message
         assert inner.real_calls == []
 
     def test_different_arguments_not_matched(self):
-        inner = _InnerExecutor([_descriptor("query_heritage")])
+        inner = _InnerExecutor([_descriptor("query_heritage_graph")])
         replay = ReplayToolExecutor(inner, [
-            _record("c1", "query_heritage", {"name": "皮影"})])
+            _record("c1", "query_heritage_graph", {"name": "皮影"})])
         with pytest.raises(HarnessRuntimeError):
             asyncio.run(replay.execute_one(
-                ToolCallRequest("c1", "query_heritage", {"name": "秦腔"}),
+                ToolCallRequest("c1", "query_heritage_graph", {"name": "秦腔"}),
                 run_id="r"))
 
     def test_record_not_reused(self):
-        inner = _InnerExecutor([_descriptor("query_heritage")])
+        inner = _InnerExecutor([_descriptor("query_heritage_graph")])
         replay = ReplayToolExecutor(inner, [
-            _record("c1", "query_heritage", {"name": "皮影"})])
+            _record("c1", "query_heritage_graph", {"name": "皮影"})])
         asyncio.run(replay.execute_one(
-            ToolCallRequest("c1", "query_heritage", {"name": "皮影"}), run_id="r"))
+            ToolCallRequest("c1", "query_heritage_graph", {"name": "皮影"}), run_id="r"))
         with pytest.raises(HarnessRuntimeError):
             asyncio.run(replay.execute_one(
-                ToolCallRequest("c1", "query_heritage", {"name": "皮影"}),
+                ToolCallRequest("c1", "query_heritage_graph", {"name": "皮影"}),
                 run_id="r"))
 
 
@@ -163,7 +163,7 @@ class TestAllowlistSemantics:
                 is False)
 
     def test_read_only_names(self):
-        for name in ("query_heritage", "lookup_travel_route",
+        for name in ("query_heritage_graph", "lookup_travel_route",
                      "read_thread_research", "search_tools", "load_skill"):
             assert is_read_only_tool(name, _descriptor(name)) is True, name
 
@@ -174,7 +174,7 @@ class TestAllowlistSemantics:
 class TestScenarioLabelCrossCheck:
     def test_consistent_labels_pass(self):
         assert_scenario_labels_match([
-            {"id": "s1", "tools": [{"name": "query_heritage", "class": "read"},
+            {"id": "s1", "tools": [{"name": "query_heritage_graph", "class": "read"},
                                    {"name": "update_draft", "class": "write"}]},
         ])
 
@@ -188,11 +188,11 @@ class TestScenarioLabelCrossCheck:
     def test_write_label_on_allowlisted_tool_fails_fast(self):
         with pytest.raises(ValueError):
             assert_scenario_labels_match([
-                {"id": "s3", "tools": [{"name": "query_heritage", "class": "write"}]},
+                {"id": "s3", "tools": [{"name": "query_heritage_graph", "class": "write"}]},
             ])
 
     def test_missing_label_fails_fast(self):
         with pytest.raises(ValueError):
             assert_scenario_labels_match([
-                {"id": "s4", "tools": [{"name": "query_heritage"}]},
+                {"id": "s4", "tools": [{"name": "query_heritage_graph"}]},
             ])

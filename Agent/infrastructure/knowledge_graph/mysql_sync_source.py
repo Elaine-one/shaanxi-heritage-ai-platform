@@ -15,6 +15,7 @@ SYNC_COLUMNS = (
     "id", "name", "pinyin_name", "category", "level", "batch", "region", "description",
     "history", "features", "value", "status", "protection_measures",
     "inheritors", "related_works", "latitude", "longitude",
+    "main_image_url", "gallery_image_urls",
 )
 
 
@@ -55,7 +56,7 @@ class MySqlHeritageGraphSource:
                 while True:
                     cursor.execute(query, (last_id, self._page_size))
                     columns = [column[0] for column in cursor.description or ()]
-                    if set(columns) != set(SYNC_COLUMNS):
+                    if tuple(columns) != SYNC_COLUMNS:
                         raise HeritageGraphSourceError("非遗图谱源列结构不匹配")
                     page = cursor.fetchall()
                     if not isinstance(page, (tuple, list)):

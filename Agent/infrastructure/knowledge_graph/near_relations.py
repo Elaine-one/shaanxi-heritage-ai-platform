@@ -1,18 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Heritage 邻近关系（NEAR）与源指纹的纯函数层。
+"""Pure graph-maintenance rules: bounded NEAR pairs and public-source fingerprints.
 
-语义来自旧栈 ``build_near_relations``（其代码已随旧栈退役，实现留档于
-``D:\\Code\\cursor`` 的旧副本）：Haversine（R=6371 km）两两计算，距离
-``<= 100 km`` 建立一条**单向** ``(:Heritage)-[:NEAR {distance_km}]->(:Heritage)``
-关系，方向为“小 id → 大 id”。
-
-与旧栈的差别（有意）：本模块只**计算**，不删除任何关系。旧实现每次先
-``DELETE`` 全部 NEAR 再重建，属破坏性动作；canonical 的清理一律走显式
-运维命令（见 ``Agent.scripts.prune_graph_stale_near_relations``）。
-
-``source_fingerprint`` 是"源事实指纹"：16 个同步字段规范化后的 SHA-256，
-用于判断"源没变就不同步"（旧栈用 ``sync_status.json`` 的 ``data_hash``
-做同一件事；本实现把指纹写进图谱元节点，随图谱走）。
+NEAR uses Haversine distance <=100 km with one edge from smaller to larger ID.
+Fingerprints cover all imported project properties; their version changes when
+that field set or normalization changes. Neither operation mutates a store.
 """
 
 from __future__ import annotations
@@ -46,10 +37,11 @@ SYNCED_FIELDS = (
     "name", "pinyin_name", "level", "category", "region", "batch", "description",
     "history", "features", "value", "status", "protection_measures", "inheritors",
     "related_works", "latitude", "longitude",
+    "main_image_url", "gallery_image_urls",
 )
 
 #: 指纹版本：字段集合或规范化规则变更时必须递增（旧指纹即视为不同 → 重同步）。
-FINGERPRINT_VERSION = "heritage-facts-v1"
+FINGERPRINT_VERSION = "heritage-facts-v2"
 
 
 @dataclass(frozen=True)

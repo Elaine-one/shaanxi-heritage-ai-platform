@@ -1,0 +1,314 @@
+[
+  {
+    "query": "安塞腰鼓的历史和技艺特点",
+    "expected_ids": [
+      "heritage-1"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "宝鸡社火脸谱的历史和技艺特点",
+    "expected_ids": [
+      "heritage-2"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "𰻝𰻝麺的历史和技艺特点",
+    "expected_ids": [
+      "heritage-3"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "东雷上锣鼓的历史和技艺特点",
+    "expected_ids": [
+      "heritage-4"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "富县熏画的历史和技艺特点",
+    "expected_ids": [
+      "heritage-5"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "高陵洞箫的历史和技艺特点",
+    "expected_ids": [
+      "heritage-6"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "韩城行鼓的历史和技艺特点",
+    "expected_ids": [
+      "heritage-7"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "华阴老腔的历史和技艺特点",
+    "expected_ids": [
+      "heritage-8"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "蓝田玉雕工艺的历史和技艺特点",
+    "expected_ids": [
+      "heritage-9"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "楮皮纸制作技艺的历史和技艺特点",
+    "expected_ids": [
+      "heritage-10"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "户县农民画的历史和技艺特点",
+    "expected_ids": [
+      "heritage-11"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "户县曲子的历史和技艺特点",
+    "expected_ids": [
+      "heritage-12"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "九连环制作技艺的历史和技艺特点",
+    "expected_ids": [
+      "heritage-13"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "传统锔瓷技艺的历史和技艺特点",
+    "expected_ids": [
+      "heritage-14"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "蛋雕的历史和技艺特点",
+    "expected_ids": [
+      "heritage-15"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "棉絮画的历史和技艺特点",
+    "expected_ids": [
+      "heritage-16"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "合阳提线木偶戏的历史和技艺特点",
+    "expected_ids": [
+      "heritage-17"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "洛南静板书的历史和技艺特点",
+    "expected_ids": [
+      "heritage-18"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "凤翔木版年画的历史和技艺特点",
+    "expected_ids": [
+      "heritage-19"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "牛郎织女传说的历史和技艺特点",
+    "expected_ids": [
+      "heritage-20"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "秦腔的历史和技艺特点",
+    "expected_ids": [
+      "heritage-21"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "陕西皮影戏的历史和技艺特点",
+    "expected_ids": [
+      "heritage-22"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "陕北信天游的历史和技艺特点",
+    "expected_ids": [
+      "heritage-23"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "陕西剪纸的历史和技艺特点",
+    "expected_ids": [
+      "heritage-24"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "同盛祥牛羊肉泡馍的历史和技艺特点",
+    "expected_ids": [
+      "heritage-25"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "渭南皮影的历史和技艺特点",
+    "expected_ids": [
+      "heritage-26"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "西安鼓乐的历史和技艺特点",
+    "expected_ids": [
+      "heritage-27"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "耀州雪花糖的历史和技艺特点",
+    "expected_ids": [
+      "heritage-28"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "西府社火的历史和技艺特点",
+    "expected_ids": [
+      "heritage-29"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "镇巴民歌的历史和技艺特点",
+    "expected_ids": [
+      "heritage-30"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "紫阳蒸盆子的历史和技艺特点",
+    "expected_ids": [
+      "heritage-31"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "耀州窑陶瓷烧制技艺的历史和技艺特点",
+    "expected_ids": [
+      "heritage-32"
+    ],
+    "group": "project_name"
+  },
+  {
+    "query": "碗碗腔与弦板腔有什么区别",
+    "expected_ids": [
+      "heritage-22",
+      "heritage-26"
+    ],
+    "required_terms": [
+      "碗碗腔",
+      "弦板腔"
+    ],
+    "group": "terminology"
+  },
+  {
+    "query": "biangbiang面的传统制作",
+    "expected_ids": [
+      "heritage-3"
+    ],
+    "group": "alias"
+  },
+  {
+    "query": "关中老碗会唱歌，是什么表演？",
+    "expected_ids": [
+      "heritage-8"
+    ],
+    "group": "paraphrase"
+  },
+  {
+    "query": "破损瓷器如何用金属钉修补",
+    "expected_ids": [
+      "heritage-14"
+    ],
+    "group": "paraphrase"
+  },
+  {
+    "query": "陕北高亢悠长的民歌形式",
+    "expected_ids": [
+      "heritage-23",
+      "heritage-30"
+    ],
+    "group": "paraphrase"
+  },
+  {
+    "query": "黄土高原上的农民绘画",
+    "expected_ids": [
+      "heritage-11"
+    ],
+    "group": "paraphrase"
+  },
+  {
+    "query": "量子计算中超导量子比特纠错的原理是什么",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "PostgreSQL如何配置主从复制",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "如何在Kubernetes中部署Redis集群",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "火星大气中的甲烷来源是什么",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "汽车发动机火花塞的更换方法",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "用Python编写快速排序算法",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "美国纳斯达克今天的股票价格",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  },
+  {
+    "query": "法国巴黎地铁购票流程",
+    "expected_ids": [],
+    "group": "out_of_domain"
+  }
+]

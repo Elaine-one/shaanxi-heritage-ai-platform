@@ -48,14 +48,14 @@ class TestFingerprint:
                                    "transport_mode": "train"})
         assert fp1 != fp4
 
-    def test_query_heritage_salient_six_fields(self):
-        fp1 = extract_fingerprint("query_heritage", {
+    def test_graph_project_filter_fields(self):
+        fp1 = extract_fingerprint("query_heritage_graph", {
             "name": "皮影", "region": "西安", "limit": 5,
             "session_meta": "噪声字段不进指纹"})
-        fp2 = extract_fingerprint("query_heritage", {
+        fp2 = extract_fingerprint("query_heritage_graph", {
             "name": "皮影", "region": "西安", "limit": 5})
         assert fp1 == fp2
-        fp3 = extract_fingerprint("query_heritage", {"name": "皮影", "limit": 5})
+        fp3 = extract_fingerprint("query_heritage_graph", {"name": "皮影", "limit": 5})
         assert fp1 != fp3  # region 参与指纹
 
     def test_edit_draft_uses_operation_and_versions(self):
@@ -139,7 +139,7 @@ class TestFingerprint:
 class TestEvaluate:
     CONFIG = LoopDetectionConfig()
 
-    def _calls(self, name="query_heritage", **arguments):
+    def _calls(self, name="query_heritage_graph", **arguments):
         return [{"name": name, "arguments": dict(arguments or {"name": "皮影"})}]
 
     def test_identical_calls_warn_at_three_then_hard_at_five(self):
@@ -168,9 +168,9 @@ class TestEvaluate:
                 window.append(extract_fingerprint(call["name"], call["arguments"]))
             evaluate_loop(window=window, tool_freq=freq,
                           calls=self._calls(), config=self.CONFIG)
-        filler = [{"name": "query_heritage", "arguments": {"name": f"项{i}"}} for i in range(20)]
+        filler = [{"name": "query_heritage_graph", "arguments": {"name": f"项{i}"}} for i in range(20)]
         for i in range(20):
-            window.append(extract_fingerprint("query_heritage", {"name": f"项{i}"}))
+            window.append(extract_fingerprint("query_heritage_graph", {"name": f"项{i}"}))
             evaluate_loop(window=window, tool_freq=freq, calls=filler[:1], config=self.CONFIG)
         verdict = evaluate_loop(window=window, tool_freq=freq,
                                 calls=self._calls(), config=self.CONFIG)
@@ -195,9 +195,9 @@ class TestEvaluate:
         }
         verdict_warn = verdict_hard = None
         for i in range(50):
-            calls = [{"name": "query_heritage", "arguments": {"name": f"项{i}"}}]
-            window.append(extract_fingerprint("query_heritage", {"name": f"项{i}"}))
-            freq["query_heritage"] = freq.get("query_heritage", 0) + 1
+            calls = [{"name": "query_heritage_graph", "arguments": {"name": f"项{i}"}}]
+            window.append(extract_fingerprint("query_heritage_graph", {"name": f"项{i}"}))
+            freq["query_heritage_graph"] = freq.get("query_heritage_graph", 0) + 1
             verdict = evaluate_loop(window=window, tool_freq=freq, calls=calls,
                                     config=self.CONFIG)
             if verdict.warning and "30" in (verdict.warning or ""):
@@ -208,12 +208,12 @@ class TestEvaluate:
         assert verdict_hard is not None
 
     def test_overrides_raise_thresholds(self):
-        config = LoopDetectionConfig(overrides={"query_heritage": {
+        config = LoopDetectionConfig(overrides={"query_heritage_graph": {
             "warn": 10, "hard": 20, "freq_warn": 100, "freq_hard": 200}})
         window: list[str] = []
         verdict = None
         for _ in range(5):
-            window.append(extract_fingerprint("query_heritage", {"name": "皮影"}))
+            window.append(extract_fingerprint("query_heritage_graph", {"name": "皮影"}))
             verdict = evaluate_loop(window=window, tool_freq={},
                                     calls=self._calls(), config=config)
         assert verdict.warning is None and verdict.hard_stop_tool is None
@@ -221,10 +221,10 @@ class TestEvaluate:
 
 class TestOverridesParsing:
     def test_valid_overrides_parse(self):
-        raw = json.dumps({"query_heritage": {"warn": 6, "hard": 9}})
+        raw = json.dumps({"query_heritage_graph": {"warn": 6, "hard": 9}})
         overrides, ignored = parse_overrides(raw)
         assert ignored == 0
-        assert overrides["query_heritage"]["warn"] == 6
+        assert overrides["query_heritage_graph"]["warn"] == 6
 
     def test_invalid_json_ignored_with_count(self):
         overrides, ignored = parse_overrides("{not json")
@@ -247,15 +247,15 @@ class TestOverridesParsing:
 
     def test_negative_and_bool_values_ignored(self):
         overrides, ignored = parse_overrides(json.dumps(
-            {"query_heritage": {"warn": -1}}))
+            {"query_heritage_graph": {"warn": -1}}))
         assert overrides == {} and ignored == 1
         overrides, ignored = parse_overrides(json.dumps(
-            {"query_heritage": {"warn": True}}))
+            {"query_heritage_graph": {"warn": True}}))
         assert overrides == {} and ignored == 1
 
     def test_hard_below_warn_ignored(self):
         overrides, ignored = parse_overrides(json.dumps(
-            {"query_heritage": {"warn": 5, "hard": 3}}))
+            {"query_heritage_graph": {"warn": 5, "hard": 3}}))
         assert overrides == {} and ignored == 1
 
     def test_empty_and_none_are_noop(self):
@@ -264,11 +264,11 @@ class TestOverridesParsing:
 
     def test_partial_keys_fall_back_to_defaults(self):
         overrides, _ = parse_overrides(json.dumps(
-            {"query_heritage": {"warn": 6}}))
-        assert overrides["query_heritage"]["warn"] == 6
+            {"query_heritage_graph": {"warn": 6}}))
+        assert overrides["query_heritage_graph"]["warn"] == 6
         # 缺键不写入条目；生效阈值经 thresholds_for 回落全局默认
         config = LoopDetectionConfig(overrides=overrides)
-        warn, hard, _fw, _fh = config.thresholds_for(("query_heritage",))
+        warn, hard, _fw, _fh = config.thresholds_for(("query_heritage_graph",))
         assert warn == 6 and hard == 5
 
 
@@ -311,13 +311,13 @@ class TestKernelIntegration:
 
         responses = [
             ModelResponse(content="", tool_calls=[
-                tool_call(f"c{i}", "query_heritage", name_="皮影")], token_usage=1)
+                tool_call(f"c{i}", "query_heritage_graph", name_="皮影")], token_usage=1)
             for i in range(5)
         ]
         responses.append(ModelResponse(content="基于已有结果收尾", done=True, token_usage=2))
         model = FakeModel(responses)
         graph, ctx, store = self._make_loop(
-            model, [make_tool("query_heritage", search)])
+            model, [make_tool("query_heritage_graph", search)])
         final = asyncio.run(graph.ainvoke(
             initial_agent_state(user_input="查", deadline_seconds=600),
             {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
@@ -349,16 +349,16 @@ class TestKernelIntegration:
 
         model = FakeModel([
             ModelResponse(content="", tool_calls=[
-                tool_call("c1", "query_heritage", name_="皮影")], token_usage=1),
+                tool_call("c1", "query_heritage_graph", name_="皮影")], token_usage=1),
             ModelResponse(content="", tool_calls=[
-                tool_call("c2", "query_heritage", name_="皮影")], token_usage=1),
+                tool_call("c2", "query_heritage_graph", name_="皮影")], token_usage=1),
             ModelResponse(content="", tool_calls=[
-                tool_call("c3", "query_heritage", name_="皮影")], token_usage=1),
+                tool_call("c3", "query_heritage_graph", name_="皮影")], token_usage=1),
             ModelResponse(content="", tool_calls=[
-                tool_call("c4", "query_heritage", name_="皮影")], token_usage=1),
+                tool_call("c4", "query_heritage_graph", name_="皮影")], token_usage=1),
             ModelResponse(content="完成", done=True, token_usage=1),
         ], on_step=_capture)
-        graph, ctx, store = self._make_loop(model, [make_tool("query_heritage", search)])
+        graph, ctx, store = self._make_loop(model, [make_tool("query_heritage_graph", search)])
         asyncio.run(graph.ainvoke(
             initial_agent_state(user_input="查", deadline_seconds=600),
             {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
@@ -380,7 +380,7 @@ class TestKernelIntegration:
         from Agent.runtime.loop.graph_loop import LoopRuntimeContext
         from _runtime_fakes import FakeModel
 
-        calls = [{"name": "query_heritage", "arguments": {"name": "皮影"}}]
+        calls = [{"name": "query_heritage_graph", "arguments": {"name": "皮影"}}]
         model = FakeModel([])
         rt = LoopRuntimeContext(model=model, executor=ToolExecutor([], default_timeout_seconds=10),
             projector=__import__("Agent.core.contracts", fromlist=["InMemoryRuntimeEventStore"]).InMemoryRuntimeEventStore(),
@@ -395,7 +395,7 @@ class TestKernelIntegration:
         updates1 = mw._record_and_detect_loop(state, ctx, calls)
         state.update(updates1)
         updates2 = mw._record_and_detect_loop(state, ctx, calls)  # 同轮重入
-        assert updates1["loop_tool_freq"]["query_heritage"] == 1
+        assert updates1["loop_tool_freq"]["query_heritage_graph"] == 1
         assert "loop_tool_freq" not in updates2  # 幂等：不重复记录
         assert updates2.get("loop_recorded_round", -1) == -1 or updates1["loop_recorded_round"] == updates2.get("loop_recorded_round", updates1["loop_recorded_round"])
 
@@ -456,8 +456,8 @@ class TestMultiCallBatch:
             batch_fingerprint,
         )
 
-        calls = [{"name": "query_heritage", "arguments": {"name": "皮影"}},
-                 {"name": "query_heritage", "arguments": {"name": "皮影"}}]
+        calls = [{"name": "query_heritage_graph", "arguments": {"name": "皮影"}},
+                 {"name": "query_heritage_graph", "arguments": {"name": "皮影"}}]
         window: list[str] = []
         freq: dict[str, int] = {}
         verdicts = []
@@ -488,14 +488,14 @@ class TestMultiCallBatch:
 
         responses = [
             ModelResponse(content="", tool_calls=[
-                tool_call(f"c{round}_{i}", "query_heritage", name_="皮影")
+                tool_call(f"c{round}_{i}", "query_heritage_graph", name_="皮影")
                 for i in range(2)], token_usage=1)
             for round in range(5)
         ]
         responses.append(ModelResponse(content="收尾", done=True, token_usage=2))
         model = FakeModel(responses)
         graph, ctx, store = TestKernelIntegration()._make_loop(
-            model, [make_tool("query_heritage", search)])
+            model, [make_tool("query_heritage_graph", search)])
         final = asyncio.run(graph.ainvoke(
             initial_agent_state(user_input="查", deadline_seconds=600),
             {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
@@ -512,10 +512,10 @@ class TestMultiCallBatch:
         freq: dict[str, int] = {}
         warnings = []
         for round in range(12):
-            calls = [{"name": "query_heritage",
+            calls = [{"name": "query_heritage_graph",
                       "arguments": {"name": f"项{round}-{i}"}} for i in range(3)]
             for _call in calls:
-                freq["query_heritage"] = freq.get("query_heritage", 0) + 1
+                freq["query_heritage_graph"] = freq.get("query_heritage_graph", 0) + 1
             window.append(batch_fingerprint(calls))
             verdict = evaluate_loop(window=window, tool_freq=freq, calls=calls,
                                     config=LoopDetectionConfig())
@@ -532,15 +532,15 @@ class TestRound2Remediation:
         from Agent.runtime.middlewares.loop_detection import drop_invalid_overrides
 
         config = LoopDetectionConfig(overrides={
-            "query_heritage": {"hard": 1},          # 回落 warn=3 → (3,1) 非法
+            "search_heritage_knowledge": {"hard": 1},          # 回落 warn=3 → (3,1) 非法
             "query_heritage_graph": {"warn": 2, "hard": 4},  # 合法保留
         })
         sanitized = drop_invalid_overrides(config)
-        assert "query_heritage" not in sanitized.overrides
+        assert "search_heritage_knowledge" not in sanitized.overrides
         assert "query_heritage_graph" in sanitized.overrides
         # 首次调用不再即硬停
         verdict = evaluate_loop(window=[], tool_freq={}, calls=[
-            {"name": "query_heritage", "arguments": {"name": "皮影"}}],
+            {"name": "query_heritage_graph", "arguments": {"name": "皮影"}}],
             config=sanitized)
         assert verdict.hard_stop_tool is None
 
@@ -591,7 +591,7 @@ class TestRound2Remediation:
         from Agent.runtime.middlewares.loop_detection import self_known
 
         for name in ("lookup_travel_weather", "lookup_travel_transit",
-                     "query_nearby", "internet_search", "fetch_webpage",
+                     "query_heritage_graph", "internet_search", "fetch_webpage",
                      "amap_maps_weather"):
             assert self_known(name), name
         assert not self_known("totally_bogus_tool")

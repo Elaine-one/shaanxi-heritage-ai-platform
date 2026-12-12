@@ -3,13 +3,11 @@ name: heritage-knowledge
 description: 回答陕西非遗知识问题（项目、类别、级别、传承人、历史、地域关系）并标注来源；先查知识库与图谱再作答。
 allowed-tools:
   - search_heritage_knowledge
-  - query_heritage
-  - query_nearby
   - query_heritage_graph
   - internet_search
   - fetch_webpage
 metadata:
-  version: 2.0.0
+  version: 2.1.0
 ---
 
 # 非遗知识回答
@@ -45,9 +43,10 @@ metadata:
 
 1. **先检索再作答**。不要凭印象回答。
    - `search_heritage_knowledge`：取已发布知识库证据（语料原文）。
-   - `query_heritage`：取项目结构化事实。
-   - `query_heritage_graph`：查关系（同类别、同地域、朝代脉络）。
-   - `query_nearby`：查附近项目。
+   - `query_heritage_graph(mode="projects")`：按名称或编号取项目事实；重名时先确定编号。
+   - 关系问题用 `related`（类别、地区或级别）、`region`、`inheritors` 或 `lineage`；
+     邻近项目用 `nearby`，直线距离不能当车程。
+   - 朝代与时间轴模式只表示历史资料关联，起源结论须核对原文。
 2. **区分图谱关系与语料原文**，各自保留来源；不要把知识库检索说成实时联网核验。
 3. **资料不足再联网**。用 `internet_search` 找线索、`fetch_webpage` 读原始页面；
    优先官方或一手来源，给出可辨认的来源链接。

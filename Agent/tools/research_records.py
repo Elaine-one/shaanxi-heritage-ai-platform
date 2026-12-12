@@ -179,13 +179,12 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                 status = {"status": "persisted", "record_id": record_id}
             if isinstance(result, dict):
                 captured = {**result, "research_record_status": status}
-                if tool.descriptor.name == "query_heritage" and status.get("status") == "persisted":
+                if tool.descriptor.name in {"query_heritage_graph", "search_heritage_knowledge"} and status.get("status") == "persisted":
                     identities = heritage_ids(stored_result)
                     if identities:
-                        # D1/D-42：查询返回即给出"引用哪个字段、用哪条记录"，
-                        # 不需要模型猜 record_id 或把 heritage_id 当成证据本身。
                         payload = stored_result.get("result", stored_result)
-                        entries = payload.get("items") if isinstance(payload, dict) else None
+                        is_rag = tool.descriptor.name == "search_heritage_knowledge"
+                        entries = payload.get("evidence" if is_rag else "items") if isinstance(payload, dict) else None
                         captured["observation_binding"] = {
                             "field": "observation_ids",
                             "record_id": status["record_id"],
@@ -193,9 +192,11 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                             "items": [{key: item.get(key) for key in
                                        ("heritage_id", "name", "category", "region") if item.get(key)}
                                       for item in (entries or [])[:10] if isinstance(item, dict)],
-                            "quote_fields": ["introduction", "features", "history", "value",
-                                             "inheritors", "protection"],
-                            "quote_hint": ("quote 必须逐字来自该记录中同一项目的字段；"
+                            "quote_fields": ["content"] if is_rag else ["introduction", "features", "history", "value",
+                                                                        "inheritors", "protection"],
+                            "quote_hint": ("逐字引用同一项目 evidence.content，并保留 provenance 的原文定位；"
+                                           "需要重读时用 read_thread_research 的 view=text 按 text_offset 分页读取整条记录。"
+                                           if is_rag else "quote 必须逐字来自该记录中同一项目的字段；"
                                            "模型视图截断时用 read_thread_research("
                                            "record_ids=[\"<单条记录>\"], view=\"fields\", "
                                            "fields=\"introduction,features\") 对单条记录"

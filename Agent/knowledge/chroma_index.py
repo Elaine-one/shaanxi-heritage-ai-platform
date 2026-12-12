@@ -1,18 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Chroma 持久化向量索引（B07-C5 新版独立知识库）。
+"""Published Chroma collections with scoped reads and explicit import creation.
 
-与旧系统 Chroma（2026-09-30 起存档于 ``Agent/data/legacy/chromadb``）物理
-隔离：持久化路径与 collection 必须显式配置，构造期 fail-closed 校验路径不得
-等于或位于旧目录内；匿名遥测禁用（不访问网络）。真实语料导入属后续批次；
-本实现仅允许在测试中以临时目录实例化（永不指向旧目录）。
-
-chromadb 采用延迟 import：仅在实际构造本类时加载，内存实现与纯协议测试
-不支付 chromadb 加载成本。
+Normal construction only opens an existing index. Operator ingestion opts in to
+creation. The retired legacy store is excluded from both paths.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+import asyncio
 from typing import Sequence
 
 from Agent.knowledge.models import KnowledgeChunk
@@ -80,7 +76,7 @@ class ChromaVectorIndex:
     ``query`` 结果按 score 降序、同分按 chunk_id 升序；score <= 0 不构成命中。
     """
 
-    def __init__(self, *, persist_dir: str | Path, collection: str) -> None:
+    def __init__(self, *, persist_dir: str | Path, collection: str, create: bool = False) -> None:
         import chromadb
         from chromadb.config import Settings
 
@@ -88,15 +84,20 @@ class ChromaVectorIndex:
         _assert_isolated(resolved)
         if not isinstance(collection, str) or not collection.strip():
             raise ValueError("collection 名称不得为空")
+        if not create and not (resolved / "chroma.sqlite3").is_file():
+            raise ValueError("知识索引不存在；请先显式导入并发布语料")
         self._persist_dir = resolved
         self._collection_name = collection.strip()
         self._client = chromadb.PersistentClient(
             path=str(resolved),
             settings=Settings(anonymized_telemetry=False, allow_reset=False),
         )
-        self._collection = self._client.get_or_create_collection(
-            name=self._collection_name, metadata={"hnsw:space": "cosine"}
-        )
+        if create:
+            self._collection = self._client.get_or_create_collection(
+                name=self._collection_name, metadata={"hnsw:space": "cosine"}
+            )
+        else:
+            self._collection = self._client.get_collection(name=self._collection_name)
 
     @property
     def persist_dir(self) -> Path:
@@ -130,16 +131,19 @@ class ChromaVectorIndex:
         """索引当前 chunk 总数（零写入只读操作；B07-C17 评估/重建对账）。"""
         return int(self._collection.count())
 
-    async def query(self, vector: Sequence[float], top_k: int) -> list[ChunkHit]:
+    async def query(self, vector: Sequence[float], top_k: int, *, allowed_scopes=None) -> list[ChunkHit]:
         if top_k < 1:
             raise ValueError("top_k 必须为正整数")
+        if allowed_scopes is not None and not allowed_scopes:
+            return []
         total = int(self._collection.count())
         if total == 0:
             return []
-        result = self._collection.query(
+        result = await asyncio.to_thread(self._collection.query,
             query_embeddings=[list(vector)],
             n_results=min(top_k, total),
             include=["documents", "metadatas", "distances"],
+            **({"where": {"scope": {"$in": sorted(allowed_scopes)}}} if allowed_scopes else {}),
         )
         hits: list[ChunkHit] = []
         ids = result["ids"][0]
@@ -156,3 +160,16 @@ class ChromaVectorIndex:
             hits.append(ChunkHit(chunk=chunk, score=score))
         hits.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         return hits[:top_k]
+
+    async def lexical_query(self, query: str, top_k: int, *, allowed_scopes) -> list[ChunkHit]:
+        if not allowed_scopes:
+            return []
+        from .lexical import lexical_hits
+
+        def search():
+            data = self._collection.get(where={"scope": {"$in": sorted(allowed_scopes)}},
+                                        include=["documents", "metadatas"])
+            chunks = [_chunk_from_storage(key, text, metadata) for key, text, metadata
+                      in zip(data["ids"], data["documents"], data["metadatas"])]
+            return lexical_hits(chunks, query, top_k, allowed_scopes)
+        return await asyncio.to_thread(search)

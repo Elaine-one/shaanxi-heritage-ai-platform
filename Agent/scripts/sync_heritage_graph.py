@@ -1,12 +1,8 @@
-"""Explicit operator command to synchronize MySQL facts into the derived graph.
+"""Operator-only graph import and current-link reconciliation.
 
-Dry-run is the default. ``--apply`` is required to write Neo4j. The job only
-upserts (MERGE/SET); it never clears a graph, deletes nodes, or touches
-Chroma/RAG indexes.
-
-Skip semantics: 源事实指纹（16 个同步字段规范化后的 SHA-256）与图谱里
-``(:GraphSyncMeta {key: 'heritage_facts'})`` 记录一致时**不同步**（幂等短路，
-连 ``updated_at`` 都不动）；``--force`` 可强制重放 upsert。
+Default operation previews source changes; --apply upserts public facts.
+--reconcile-current separately previews/removes contradicted imported scalar
+links, preserving manual/history links and all nodes. Every mutation is logged.
 """
 
 from __future__ import annotations
@@ -26,7 +22,7 @@ from Agent.infrastructure.knowledge_graph.near_relations import (
 )
 from Agent.infrastructure.knowledge_graph.sync_service import HeritageGraphSynchronizer
 from Agent.infrastructure.knowledge_graph.sync_state import GraphSyncState
-from Agent.infrastructure.travel.local_assembly import read_ro_db_config
+from Agent.knowledge.heritage_source import read_ro_db_config
 
 COMMAND = "sync-heritage-graph"
 
@@ -56,8 +52,8 @@ def _read_state(env: dict[str, str]) -> tuple[str | None, bool]:
         driver.close()
 
 
-async def _run(apply: bool, force: bool, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+async def _run(apply: bool, force: bool, log_dir: Path | None, *, reconcile_current=False) -> int:
+    env = load_local_dev_environment(maintenance=True)
     source = MySqlHeritageGraphSource(**read_ro_db_config(env))
     rows = await source.read_all()
     if not rows:
@@ -77,6 +73,25 @@ async def _run(apply: bool, force: bool, log_dir: Path | None) -> int:
         "near_pairs": near_pair_count,
         "stored_fingerprint": stored[:12] if stored else None,
     }
+
+    if reconcile_current:
+        driver = create_local_neo4j_driver(env)
+        try:
+            synchronizer = HeritageGraphSynchronizer(driver)
+            changes = synchronizer.obsolete_current_relations(rows)
+            payload = {**base, "action": "reconcile_current", "applied": False, "changes": changes}
+            # Preserve the exact public-data preview before any deletion.
+            preview_log = record_ops_run(COMMAND, payload, directory=log_dir)
+            if apply:
+                if changes and preview_log is None:
+                    raise ValueError("无法保存关系变更预览，拒绝清理")
+                payload["removed"] = synchronizer.remove_obsolete_current_relations(changes)
+                payload["applied"] = True
+            record_ops_run(COMMAND, payload, directory=log_dir)
+            print(json.dumps(payload, ensure_ascii=False))
+            return 0
+        finally:
+            driver.close()
 
     if not apply:
         payload = {
@@ -98,10 +113,11 @@ async def _run(apply: bool, force: bool, log_dir: Path | None) -> int:
         else:
             summary = HeritageGraphSynchronizer(driver).sync(rows)
             state_write_failed = False
-            try:
-                GraphSyncState(driver).write(data_hash=fingerprint, row_count=len(rows))
-            except Exception:
-                state_write_failed = True
+            if not summary.failed_heritage_ids and not summary.failed_operations:
+                try:
+                    GraphSyncState(driver).write(data_hash=fingerprint, row_count=len(rows))
+                except Exception:
+                    state_write_failed = True
             payload = {**base, "action": "sync", "applied": True,
                        "state_write_failed": state_write_failed, **summary.__dict__}
     finally:
@@ -110,21 +126,24 @@ async def _run(apply: bool, force: bool, log_dir: Path | None) -> int:
     record_ops_run(COMMAND, payload, directory=log_dir)
     print(json.dumps(payload, ensure_ascii=False))
     failures = payload.get("failed_heritage_ids") or payload.get("failed_operations")
-    return 1 if failures else 0
+    return 1 if failures or payload.get("state_write_failed") else 0
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="从 heritage_db 显式同步派生 Neo4j 图谱")
     parser.add_argument("--apply", action="store_true",
-                        help="执行 upsert；不清空图谱、不删除旧节点/关系")
+                        help="执行所选写入动作；未提供时只预览，不清空图谱")
     parser.add_argument("--force", action="store_true",
                         help="忽略指纹一致判定，强制重放 upsert")
+    parser.add_argument("--reconcile-current", action="store_true",
+                        help="预览或清理导入项目中已失效的类别/级别/批次关系；保留人工与历史关系")
     parser.add_argument("--log-dir", default=None,
                         help="运维日志目录（默认 Agent/logs/ops）")
     args = parser.parse_args(argv)
     try:
         return asyncio.run(_run(args.apply, args.force,
-                                Path(args.log_dir) if args.log_dir else None))
+                                Path(args.log_dir) if args.log_dir else None,
+                                reconcile_current=args.reconcile_current))
     except Exception as exc:
         print(f"图谱同步未完成：{type(exc).__name__}")
         return 1

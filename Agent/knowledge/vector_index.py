@@ -39,8 +39,12 @@ class VectorKnowledgeIndex(Protocol):
         """写入 chunk 与其一一对应的向量。"""
         ...  # pragma: no cover
 
-    async def query(self, vector: Sequence[float], top_k: int) -> list[ChunkHit]:
+    async def query(self, vector: Sequence[float], top_k: int, *, allowed_scopes=None) -> list[ChunkHit]:
         """按相似度返回至多 top_k 个命中（score <= 0 的项不算命中）。"""
+        ...  # pragma: no cover
+
+    async def lexical_query(self, query: str, top_k: int, *, allowed_scopes) -> list[ChunkHit]:
+        """Return lexical candidates after applying the same scope boundary."""
         ...  # pragma: no cover
 
     async def count(self) -> int:
@@ -86,7 +90,7 @@ class InMemoryVectorIndex:
         for chunk, vector in zip(chunks, vector_lists):
             self._entries[chunk.chunk_id] = (chunk, vector)
 
-    async def query(self, vector: Sequence[float], top_k: int) -> list[ChunkHit]:
+    async def query(self, vector: Sequence[float], top_k: int, *, allowed_scopes=None) -> list[ChunkHit]:
         if top_k < 1:
             raise ValueError("top_k 必须为正整数")
         if not self._entries:
@@ -98,10 +102,15 @@ class InMemoryVectorIndex:
         scored = [
             (chunk, _cosine(query_vector, stored))
             for chunk, stored in self._entries.values()
+            if allowed_scopes is None or chunk.metadata.get("scope") in allowed_scopes
         ]
         hits = [ChunkHit(chunk=chunk, score=score) for chunk, score in scored if score > 0.0]
         hits.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         return hits[:top_k]
+
+    async def lexical_query(self, query: str, top_k: int, *, allowed_scopes) -> list[ChunkHit]:
+        from .lexical import lexical_hits
+        return lexical_hits((chunk for chunk, _ in self._entries.values()), query, top_k, allowed_scopes)
 
     async def count(self) -> int:
         """索引当前 chunk 总数（零写入只读操作；B07-C17 评估/重建对账）。"""

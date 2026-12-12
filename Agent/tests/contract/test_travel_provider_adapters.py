@@ -30,10 +30,8 @@ from Agent.infrastructure.travel import (
     OpenMeteoWeatherAdapter,
     load_travel_provider_config,
 )
-from Agent.infrastructure.travel.heritage_location_source import (
-    HeritageLocationReaderError,
-    MySqlHeritageLocationReader,
-)
+from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
+from Agent.infrastructure.knowledge_graph.neo4j_reader import GraphReadError
 from Agent.runtime import HarnessRuntimeError
 
 _XIAN = LocationRef(
@@ -250,7 +248,8 @@ class TestImportPurity:
         "Agent.infrastructure.travel.config",
         "Agent.infrastructure.travel.amap_mcp_client",
         "Agent.infrastructure.travel.amap_mcp_adapter",
-        "Agent.infrastructure.travel.heritage_location_source",
+        "Agent.infrastructure.knowledge_graph.project_reader",
+        "Agent.infrastructure.knowledge_graph.neo4j_reader",
     ])
     def test_module_top_level_has_no_calls(self, module_name):
         """import 零副作用：模块顶层不创建 client、不发请求、不读 env。"""
@@ -1064,128 +1063,21 @@ class TestOpenMeteoWeatherAdapter:
 
 # ── heritage_db 地点事实读取器 ───────────────────────────────────────────
 
-class _FakeCursor:
+# 图谱事实字段映射和参数边界详见 test_heritage_query_source.py。
 
-    def __init__(self, rows, columns):
-        self._rows = rows
-        self._columns = columns
-        self.description = [(c,) for c in columns]
-        self.closed = False
-
-    def execute(self, query, params=None):
-        self.executed = (query, params)
-
-    def fetchall(self):
-        return tuple(self._rows)
-
-    def close(self):
-        self.closed = True
-
-
-class _FakeConnection:
-
-    def __init__(self, rows, columns=None):
-        self._cursor = _FakeCursor(rows, columns or [
-            "id", "name", "category", "region", "latitude", "longitude",
-        ])
-
-    def cursor(self):
-        return self._cursor
-
-    def close(self):
-        self.closed = True
-
-
-class TestMySqlHeritageLocationReader:
-
-    def _rows(self):
-        # 列序与 LOCATION_SELECT_COLUMNS 一致：id/name/category/region/
-        # latitude/longitude（latitude 在前）。
-        return (
-            (11, "安塞腰鼓", "传统舞蹈", "陕西省延安市", 36.86, 109.32),
-            (21, "秦腔", "传统戏剧", "陕西省", None, None),
-        )
-
-    def test_reads_facts_with_region_precision_for_missing_coords(self):
-        connection = _FakeConnection(self._rows())
-
-        async def run():
-            reader = MySqlHeritageLocationReader(
-                host="db", port=3306, user="ro", password="pw",
-                connection_factory=lambda **kwargs: connection,
-            )
-            return await reader.read_locations(["heritage-11", "heritage-21"])
-
-        facts = asyncio.run(run())
+class TestGraphHeritageLocationReader:
+    def test_read_locations_and_missing_coords(self):
+        class Graph:
+            def read_projects(self, **filters):
+                assert filters["ids"] == [11, 21]
+                return [{"project": {"id": 11, "name": "安塞腰鼓", "region": "延安", "latitude": 36.86, "longitude": 109.32}},
+                        {"project": {"id": 21, "name": "秦腔", "region": "西安"}}]
+        facts = asyncio.run(GraphHeritageProjectReader(Graph()).read_locations(["heritage-11", "heritage-21"]))
         assert facts["heritage-11"].precision is LocationPrecision.EXACT
         assert facts["heritage-11"].longitude == "109.32"
         assert facts["heritage-21"].precision is LocationPrecision.REGION
         assert facts["heritage-21"].longitude is None
-        assert connection.closed  # 用后即关
 
-    def test_empty_ids_short_circuits(self):
-        async def run():
-            reader = MySqlHeritageLocationReader(
-                host="db", port=3306, user="ro", password="pw",
-                connection_factory=lambda **kwargs: pytest.fail("不应建连"),
-            )
-            return await reader.read_locations([])
-
-        assert asyncio.run(run()) == {}
-
-    def test_invalid_heritage_id_fails_closed(self):
-        async def run():
-            reader = MySqlHeritageLocationReader(
-                host="db", port=3306, user="ro", password="pw",
-                connection_factory=lambda **kwargs: pytest.fail("不应建连"),
-            )
-            return await reader.read_locations(["not-a-heritage-id"])
-
-        with pytest.raises(HarnessRuntimeError):
-            asyncio.run(run())
-
-    def test_column_drift_fails_closed(self):
-        connection = _FakeConnection(
-            self._rows(), columns=["id", "name", "category", "region",
-                                   "lat", "lng"],
-        )
-
-        async def run():
-            reader = MySqlHeritageLocationReader(
-                host="db", port=3306, user="ro", password="pw",
-                connection_factory=lambda **kwargs: connection,
-            )
-            return await reader.read_locations(["heritage-11"])
-
-        with pytest.raises(HeritageLocationReaderError):
-            asyncio.run(run())
-
-    def test_connect_failure_raises_reader_error(self):
-        def factory(**kwargs):
-            raise RuntimeError("connection refused")
-
-        async def run():
-            reader = MySqlHeritageLocationReader(
-                host="db", port=3306, user="ro", password="pw",
-                connection_factory=factory,
-            )
-            return await reader.read_locations(["heritage-11"])
-
-        with pytest.raises(HeritageLocationReaderError):
-            asyncio.run(run())
-
-    def test_select_uses_explicit_columns_not_star(self):
-        connection = _FakeConnection(self._rows())
-
-        async def run():
-            reader = MySqlHeritageLocationReader(
-                host="db", port=3306, user="ro", password="pw",
-                connection_factory=lambda **kwargs: connection,
-            )
-            return await reader.read_locations(["heritage-11", "heritage-21"])
-
-        asyncio.run(run())
-        query = connection._cursor.executed[0]
-        assert "SELECT id, name, category, region, latitude, longitude" in query
-        assert "*" not in query.split("SELECT")[1].split("FROM")[0]
-        assert connection._cursor.executed[1] == (11, 21)
+    def test_unavailable_graph_is_not_empty(self):
+        with pytest.raises(GraphReadError):
+            asyncio.run(GraphHeritageProjectReader(None).read_locations(["heritage-11"]))

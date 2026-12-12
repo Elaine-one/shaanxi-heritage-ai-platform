@@ -32,7 +32,7 @@ from Agent.scripts.ops_log import record_ops_run
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.persistence.composition import build_persistence_from_env
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore
-from Agent.infrastructure.travel.local_assembly import read_ro_db_config
+from Agent.knowledge.heritage_source import read_ro_db_config
 from Agent.knowledge import (
     ChromaVectorIndex,
     CorpusIngestionService,
@@ -127,7 +127,7 @@ class _Context:
             store=self.store,
             index_factory=lambda revision_id: ChromaVectorIndex(
                 persist_dir=self.persist_dir,
-                collection=corpus_collection_name(revision_id),
+                collection=corpus_collection_name(revision_id), create=True,
             ),
             index_remover=_remove_index(self.persist_dir),
         )
@@ -267,7 +267,7 @@ async def _execute(context: _Context, action: str, preview, revision) -> dict[st
 
 
 def _run_status(license_statement: str, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+    env = load_local_dev_environment(maintenance=True)
     context = _Context(env)
     try:
         survey = _survey(context, license_statement)
@@ -280,7 +280,7 @@ def _run_status(license_statement: str, log_dir: Path | None) -> int:
 
 
 def _run_sync(license_statement: str, apply: bool, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+    env = load_local_dev_environment(maintenance=True)
     context = _Context(env)
     try:
         survey = _survey(context, license_statement)
@@ -313,7 +313,7 @@ def _run_sync(license_statement: str, apply: bool, log_dir: Path | None) -> int:
 
 
 def _run_unpublish(apply: bool, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+    env = load_local_dev_environment(maintenance=True)
     context = _Context(env)
     try:
         publication = context.store.get_publication(context.corpus_id)
@@ -341,7 +341,7 @@ def _run_unpublish(apply: bool, log_dir: Path | None) -> int:
 
 
 def _run_evaluate(revision_id: str | None, sample_queries, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+    env = load_local_dev_environment(maintenance=True)
     context = _Context(env)
     try:
         publication = context.store.get_publication(context.corpus_id)

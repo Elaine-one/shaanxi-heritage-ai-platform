@@ -60,10 +60,10 @@ def edit_working_draft_descriptor():
                   if key not in {"provenance", "activity_id"}}
     properties["heritage_id"] = {**properties.get("heritage_id", {}), "description": (
         "非遗项目稳定编号。只有手选/收藏项目可直接写入；查询得到的项目还必须在 "
-        "observation_ids 中绑定同一条 query_heritage 研究记录。")}
+        "observation_ids 中绑定同一项目的知识查询记录。")}
     properties["observation_ids"] = {**properties.get("observation_ids", {}), "description": (
         "真实研究记录 ID。heritage 活动未在手选/收藏中时，至少一条记录必须来自本会话 "
-        "query_heritage 且其结果包含同一 heritage_id；把该查询返回的 "
+        "知识查询工具且其结果包含同一 heritage_id；把该查询返回的 "
         "research_record_status.record_id（或 read_thread_research 的 record_id）填在这里。")}
     item = {"type": "object", "properties": {**properties,
             "activity_id": {"type": "string"}, "day_index": {"type": "integer", "minimum": 1},
@@ -75,9 +75,9 @@ def edit_working_draft_descriptor():
         "也可 add/add_many/update/remove/reorder/move。传最新 expected_revision_id 和 expected_draft_version"
         "（即 requirements_version）；编辑不增加需求版本。手选项目不可静默删替。"
         "heritage 活动的 heritage_id 只能来自手选/收藏，或 observation_ids 中至少一条本会话真实 "
-        "query_heritage 记录（该记录结果包含同一 heritage_id）；查询项目只写编号、不填 observation_ids "
+        "知识查询记录（该记录结果包含同一 heritage_id）；查询项目只写编号、不填 observation_ids "
         "会被拒绝——把查询返回的 research_record_status.record_id 填入该活动的 observation_ids 再提交。"
-        "**资料库没有的项目不要标成 heritage**：只有 query_heritage 实际返回了该项目（拿到 heritage_id）才用 kind=heritage；库外的手艺/作坊/村落实地体验按 poi（或 optional/rest）安排并写 place，不要为一个查不到的项目反复重试。"
+        "**资料库没有的项目不要标成 heritage**：只有 知识查询实际返回了该项目（拿到 heritage_id）才用 kind=heritage；库外的手艺/作坊/村落实地体验按 poi（或 optional/rest）安排并写 place，不要为一个查不到的项目反复重试。"
         "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
         "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
         "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
@@ -128,6 +128,12 @@ def _contains_identity(value, identity):
     return False
 
 
+def _is_project_record(row):
+    # Historical observations remain valid evidence; the retired tool is never registered.
+    return bool(row and row.get("source", row.get("tool_name")) in {
+        "query_heritage_graph", "search_heritage_knowledge", "query_heritage"})
+
+
 def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
     """本会话/owner 内实际查询过该项目的记录（供错误修复路径直接引用）。
 
@@ -138,9 +144,9 @@ def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
     if lister is None:
         return []
     rows = lister(thread_id=draft.thread_id, actor_user_id=actor, limit=20,
-                  tool_name="query_heritage", query_text=heritage_id)
+                  query_text=heritage_id)
     return [row["record_id"] for row in rows
-            if row.get("source", row.get("tool_name")) == "query_heritage"
+            if _is_project_record(row)
             and _contains_identity(row.get("result"), heritage_id)]
 
 
@@ -157,15 +163,15 @@ def _heritage_source_error(item, *, day_index, position, available, provided):
         problem = "缺少 observation_ids"
         step = (f"把 {quoted} 中至少一个 record_id 填入该活动的 observation_ids 后重试"
                 if quoted else
-                f"先调用 query_heritage(heritage_id=\"{item.heritage_id}\") 取得真实记录，"
+                f"先调用 query_heritage_graph(mode=\"projects\", heritage_id=\"{item.heritage_id}\") 取得真实记录，"
                 "再把返回的 research_record_status.record_id 填入 observation_ids 后重试")
     else:
         provided_list = "、".join(provided[:3])
-        problem = (f"observation_ids（{provided_list}）中没有任何 query_heritage "
+        problem = (f"observation_ids（{provided_list}）中没有任何项目知识查询 "
                    "记录包含该项目")
         step = (f"改用本会话包含该项目的记录 {quoted}（填入 observation_ids）"
                 if quoted else
-                f"先调用 query_heritage(heritage_id=\"{item.heritage_id}\") 取得真实记录，"
+                f"先调用 query_heritage_graph(mode=\"projects\", heritage_id=\"{item.heritage_id}\") 取得真实记录，"
                 "再把返回的 research_record_status.record_id 填入 observation_ids")
     message = (f"非遗活动「{item.title}」（{item.heritage_id}，{where}）来源不合法："
                f"{problem}，且它不是手选/收藏项目。{step}；只写 heritage_id 或引用其他项目的记录都不行。")
@@ -177,7 +183,7 @@ def _heritage_source_error(item, *, day_index, position, available, provided):
         "provided_observation_ids": list(provided),
         "available_query_record_ids": available[:3],
         "allowed_sources": ["manual_preference", "favorite_preference",
-                            "query_heritage_observation"],
+                            "knowledge_observation"],
         "next_step": step,
     }
     raise _error(ErrorCode.VALIDATION_ERROR, message, details=details)
@@ -203,7 +209,7 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
     if item.kind == "heritage" and not any(p.heritage_id == item.heritage_id for p in preferences):
         records = [store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=key)
                    for key in item.observation_ids]
-        if not any(row and row["tool_name"] == "query_heritage" and _contains_identity(row["result"], item.heritage_id)
+        if not any(_is_project_record(row) and _contains_identity(row["result"], item.heritage_id)
                    for row in records):
             _heritage_source_error(item, day_index=day_index, position=position,
                 available=_heritage_query_record_ids(persistence, draft, actor, item.heritage_id),
@@ -574,7 +580,7 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                 location = {"day_index": day_index, "position": position,
                             "title": data.get("title"), "kind": data.get("kind")}
                 if data.get("kind") == "heritage" and not data.get("heritage_id"):
-                    next_step = ("heritage 活动必须提供真实 heritage_id；先 query_heritage 取得"
+                    next_step = ("heritage 活动必须提供真实 heritage_id；先用图谱 projects 模式取得"
                                  "项目编号并把同一记录写入 observation_ids，或改 kind 为 poi/rest/optional。"
                                  "这次编辑没有产生工作稿；修正后必须再次调用 edit_working_draft 落稿，"
                                  "不能只在回复中声称已排好。")

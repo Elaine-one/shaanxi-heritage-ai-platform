@@ -28,14 +28,6 @@ from Agent.infrastructure.travel.config import (
     WeatherConfig,
     load_travel_provider_config,
 )
-from Agent.infrastructure.travel.heritage_location_source import (
-    HeritageLocationReaderError,
-    MySqlHeritageLocationReader,
-)
-from Agent.infrastructure.travel.heritage_query_source import (
-    HeritageQuerySourceError,
-    MySqlHeritageQuerySource,
-)
 from Agent.infrastructure.travel.weather_adapter import OpenMeteoWeatherAdapter
 
 __all__ = [
@@ -46,16 +38,12 @@ __all__ = [
     "AmapMcpDistanceAdapter",
     "AmapMcpPoiAdapter",
     "OpenMeteoWeatherAdapter",
-    "MySqlHeritageLocationReader",
-    "MySqlHeritageQuerySource",
     "AmapConfig",
     "McpConfig",
     "WeatherConfig",
     "TravelProviderConfig",
     "TravelProviderConfigError",
     "DEFAULT_MCP_TRANSPORT",
-    "HeritageLocationReaderError",
-    "HeritageQuerySourceError",
     "load_travel_provider_config",
     "PROVIDER_TIMEOUT_SECONDS",
 ]

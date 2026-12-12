@@ -27,7 +27,7 @@ from Agent.core.contracts import ToolDescriptor, utc_now, HarnessRuntimeError
 from Agent.domain.itinerary.travel_planning import provider_unavailable_error
 from Agent.infrastructure.travel.amap_mcp_client import MCP_CALL_TIMEOUT_SECONDS
 from Agent.runtime.tools import AsyncTool
-from Agent.tools.heritage_tools import HeritageReadTools
+from Agent.tools import ReadToolBundle
 
 __all__ = ["AMAP_MCP_READ_ALLOWLIST", "AMAP_MCP_TOOL_PREFIX", "build_amap_mcp_tools"]
 
@@ -64,18 +64,18 @@ AMAP_MCP_REGISTERED_DETAIL = "amap_maps_search_detail"
 _RESULT_JSON_LIMIT = 20000
 
 
-def build_amap_mcp_tools(bundle) -> HeritageReadTools:
+def build_amap_mcp_tools(bundle) -> ReadToolBundle:
     """由能力包的发现结果构建薄注册只读工具（未发现/失败 → 空工具包）。"""
     specs = tuple(getattr(bundle, "mcp_read_specs", None) or ()) if bundle is not None else ()
     if not specs:
-        return HeritageReadTools()
+        return ReadToolBundle()
     client = getattr(bundle, "mcp_client", None)
     if client is None:
         # 发现结果存在而客户端缺席属装配错误：不注册任何工具（fail-closed）。
         logging.getLogger(__name__).warning(
             "MCP 发现结果存在但客户端缺席，薄注册工具全部缺席"
         )
-        return HeritageReadTools()
+        return ReadToolBundle()
 
     tools = []
     for spec in specs:
@@ -123,4 +123,4 @@ def build_amap_mcp_tools(bundle) -> HeritageReadTools:
             timeout_seconds=int(MCP_CALL_TIMEOUT_SECONDS) + 5,
             idempotent=True,
         ), make_safe(make_handler(spec.name, capability), capability)))
-    return HeritageReadTools(tuple(t.descriptor for t in tools), tuple(tools))
+    return ReadToolBundle(tuple(t.descriptor for t in tools), tuple(tools))

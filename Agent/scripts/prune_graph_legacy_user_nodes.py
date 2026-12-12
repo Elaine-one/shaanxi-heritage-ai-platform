@@ -49,7 +49,7 @@ def _survey(session) -> dict[str, object]:
 
 
 def _run(apply: bool, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+    env = load_local_dev_environment(maintenance=True)
     driver = create_local_neo4j_driver(env)
     try:
         with driver.session() as session:

@@ -29,7 +29,7 @@ from Agent.infrastructure.knowledge_graph.near_reader import (
     read_near_relations,
 )
 from Agent.infrastructure.knowledge_graph.near_relations import iter_near_pairs
-from Agent.infrastructure.travel.local_assembly import read_ro_db_config
+from Agent.knowledge.heritage_source import read_ro_db_config
 
 COMMAND = "prune-stale-near-relations"
 
@@ -60,7 +60,7 @@ def plan_prune(
 
 
 async def _run(apply: bool, log_dir: Path | None) -> int:
-    env = load_local_dev_environment()
+    env = load_local_dev_environment(maintenance=True)
     source = MySqlHeritageGraphSource(**read_ro_db_config(env))
     rows = await source.read_all()
     expected = {(pair.from_id, pair.to_id): pair.distance_km for pair in iter_near_pairs(rows)}
