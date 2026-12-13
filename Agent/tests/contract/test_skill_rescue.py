@@ -277,7 +277,10 @@ class TestAbandonedReservationAccounting:
         from _runtime_fakes import FakeModel
 
         calls = {"n": 0}
-        failed_reserve = 8292  # input 100 + max_output 8192
+        from Agent.runtime.loop.graph_loop import derived_output_limit
+
+        # input 100 + 单步输出上限（按剩余段预算派生，普通段 128000 → 16384）
+        failed_reserve = 100 + derived_output_limit(128000)
 
         class OverflowRetryModel(FakeModel):
             def measure_input(self, request):
@@ -313,8 +316,8 @@ class TestAbandonedReservationAccounting:
             initial_agent_state(user_input="查", deadline_seconds=600),
             {"configurable": {"thread_id": "ckpt:r-carry"}},
             context=ctx, durability="sync"))
-        # 首步账目对象被放弃：预留 8292 结转一次；重试步 charged=103。
-        # total = 8292 + 103（两步净成本），恰补一次不双计。
+        # 首步账目对象被放弃：预留结转一次；重试步 charged=103。
+        # total = failed_reserve + 103（两步净成本），恰补一次不双计。
         assert final["total_tokens"] == failed_reserve + 103
         # 组二审核 -10：force 压缩的 checkpoint 随 Command 落账。
         assert final["conversation_context_checkpoint"].get(

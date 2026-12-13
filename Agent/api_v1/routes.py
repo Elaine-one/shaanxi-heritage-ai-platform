@@ -729,7 +729,7 @@ def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRow
                        day_count=len(plan.days),
                        stop_count=sum(len(day.items) for day in plan.days),
                        heritage_names=names[:20],
-                       pending_count=len(plan.findings()))
+                       pending_count=len(plan.actionable_findings()))
     except Exception:
         # 历史/损坏 payload：最小呈现，不伪造行程摘要。
         summary["summary_available"] = False

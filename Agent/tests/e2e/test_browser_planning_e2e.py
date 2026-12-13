@@ -500,9 +500,9 @@ def test_browser_planning_full_journey(e2e_env):
         }""", page.evaluate("() => window.__c71Debug.activeThreadId()"))
         # 回归锁（集成审查 ）：saved 响应的 pending_count 必须真的
         # 计算出来（该分支曾因遗留的 if False 调试开关而不可达）。
-        # 已知案例：假模型的三天计划恰有 1 条 findings（未测量交通），
-        # 断言实际预期数量而不是仅类型。
-        assert latest.get("pending_count") == 1, latest
+        # 已知案例：假模型的三天计划有 1 条未测量交通 findings；
+        # 它是服务端核实状态、不需用户动作，按新口径不计数，故为 0。
+        assert latest.get("pending_count") == 0, latest
         page.locator('#c71-report-card button', has_text="更新攻略").click()
         page.wait_for_function(
             "() => { const el = document.querySelector('#c71-report-card .c71-report-headline');"

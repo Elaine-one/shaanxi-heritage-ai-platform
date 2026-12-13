@@ -205,6 +205,14 @@ class Finding(Value):
     message: str
 
 
+#: 需用户动作（改期/补地点/补返程）才能消除的发现项代码。
+#: 路线未测量（route_unmeasured）与归属未核实（return_*_unverified）
+#: 是服务端核实状态，由报告如实标注，不计入待确认数量。
+_ACTIONABLE_FINDING_CODES = frozenset({
+    "opening_hours_conflict", "place_unknown", "return_missing",
+})
+
+
 _IMPLICIT_MOVE_LIMIT = 20
 
 
@@ -367,6 +375,11 @@ class ActivityPlan(Value):
                             activity_id=item.activity_id,
                             message=f"第 {day.day_index} 天「{item.title}」{conflict}"))
         return tuple(findings)
+
+    def actionable_findings(self, return_fact=None) -> tuple[Finding, ...]:
+        """需用户动作才能消除的发现项（报告卡 pending_count 的唯一口径）。"""
+        return tuple(f for f in self.findings(return_fact=return_fact)
+                     if f.code in _ACTIONABLE_FINDING_CODES)
 
     def return_fact(self, scope=None):
         """统一返程推导；未注入 scope 时按结构性身份假设，结果显式标记。"""

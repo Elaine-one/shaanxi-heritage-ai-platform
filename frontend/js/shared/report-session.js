@@ -30,7 +30,7 @@
     if (assessment === 'partial'
         && Number.isInteger(pendingCount) && pendingCount > 0) {
       return '攻略已保存；其中 ' + pendingCount
-        + ' 项安排还需要核实或确认（报告里已逐条标注）。';
+        + ' 项安排还需要核实或确认。';
     }
     return ASSESSMENT_TEXT[assessment] || '';
   }

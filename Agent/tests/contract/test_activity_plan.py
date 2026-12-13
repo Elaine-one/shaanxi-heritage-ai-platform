@@ -43,6 +43,20 @@ def test_seventh_day_rest_does_not_move_sixth_day_return():
     assert not {"stops", "blocks", "legs", "return_journey"} & plan.to_payload().keys()
 
 
+def test_actionable_findings_count_only_user_actionable_codes():
+    # pending_count 口径：时段冲突/缺地点/缺返程计入；路线未测量不计。
+    museum = {**place("博物馆"), "opening_hours": "周一至周日 09:00-12:00,15:00-18:00"}
+    plan = parse([dict(day_index=1, plan_date="2026-12-14", items=[
+        transport("甲城", "乙城"),
+        activity("poi", "参观博物馆", place=museum, start_time="13:30", duration_minutes=120),
+        activity("dining", "晚餐"),
+    ])], departure=place("甲城"))
+    codes = [f.code for f in plan.findings()]
+    assert "route_unmeasured" in codes
+    assert [f.code for f in plan.actionable_findings()] == [
+        "opening_hours_conflict", "place_unknown"]
+
+
 def test_route_87_minutes_then_60_minute_visit_has_one_clock():
     plan = parse([dict(day_index=1, items=[
         transport("甲城", "乙城", start_time="09:30", duration_minutes=87),

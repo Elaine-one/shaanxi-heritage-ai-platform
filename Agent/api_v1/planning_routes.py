@@ -112,7 +112,8 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
         run = await deps.harness.get_run(operation["run_id"])
         result["run"] = {"run_id": run.run_id, "status": run.status.value}
     if operation["status"] == "saved":
-        # 待确认事项数量来自行程本身（与 /plans 列表同一口径 findings()），
+        # 待确认事项数量来自行程本身（与 /plans 列表同一口径
+        # actionable_findings()：只需用户动作的时段冲突/缺地点/缺返程），
         # 卡片据此区分"已保存"与"还有待确认事项"，不再用笼统组合词。
         try:
             from Agent.domain.itinerary.activity_plan import ActivityPlan
@@ -120,7 +121,7 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
             revision = deps.plan_repo.get_revision(
                 operation["source_revision_id"], actor)
             result["pending_count"] = len(
-                ActivityPlan.from_payload(revision.payload).findings())
+                ActivityPlan.from_payload(revision.payload).actionable_findings())
         except Exception:  # noqa: BLE001 — 历史/损坏 payload 不伪造数量
             result["pending_count"] = None
     if operation["status"] != "saved":

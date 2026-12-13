@@ -315,6 +315,25 @@
     line-height: 1.6;
 }
 .ph-plan-candidate-findings[hidden] { display: none; }
+.ph-plan-working-findings {
+    margin: 8px 0 2px;
+    padding: 8px 10px;
+    background: rgba(193, 48, 48, 0.05);
+    border-radius: 6px;
+}
+.ph-plan-working-findings-title {
+    margin: 0 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #a33b2e;
+}
+.ph-plan-working-findings-list {
+    margin: 0;
+    padding-left: 16px;
+    color: #7a4a3a;
+    font-size: 12px;
+    line-height: 1.6;
+}
 .ph-plan-button.is-ghost {
     color: #9a8d73;
     background: transparent;
