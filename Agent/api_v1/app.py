@@ -1,13 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Canonical API app factory（B06）。
+"""Canonical API app factory。
 
-独立 canonical API 边界，与旧 ``Agent.api.app`` 完全隔离：
+独立 canonical API 边界：
 - 只依赖 core/contracts、threads、runtime、domain 稳定公共接口；
-- 不 import 旧业务模块（Agent.agent / Agent.api / Agent.memory / 旧 tools /
-  旧 services / 旧 router）；
 - 通过显式 ``CanonicalDeps`` 注入领域服务，不使用 ContextVar 或全局可变
   conversation owner；
-- 统一错误处理（B01 HarnessError / http_status_for 为唯一来源）。
+- 统一错误处理（HarnessError / http_status_for 为唯一来源）。
 """
 
 from __future__ import annotations
@@ -34,8 +32,8 @@ def create_app(deps: CanonicalDeps) -> FastAPI:
     app.state.deps = deps
     register_error_handlers(app)
     app.include_router(router)
-    # 规划/候选路由（B07-C14 自 routes 拆分；URL 不变，共享认证与 deps seam）
+    # 规划/候选路由：URL 不变，共享认证与 deps seam
     app.include_router(planning_router)
-    # 探针独立 router：live/ready 匿名、不挂产品统一错误响应文档（B07-C3.2）
+    # 探针独立 router：live/ready 匿名、不挂产品统一错误响应文档
     app.include_router(health_router)
     return app

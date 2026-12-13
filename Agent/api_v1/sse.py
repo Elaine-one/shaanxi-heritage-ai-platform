@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Runtime Event → SSE adapter（B06）。
+"""Runtime Event → SSE adapter。
 
 - ``id:`` 使用 event_id（Run 内单调）；
 - ``event:`` 使用稳定 event type；
@@ -8,9 +8,9 @@
 - 正常完成 / 错误 / interaction / tool 事件映射；
 - 不把 SSE 作为完整 Transcript 或 Recovery State 的 owner。
 
-durable 边界（如实）：基于 B03 内存 RuntimeEventStore 做有限保留窗口内
-replay；不宣称跨进程/跨重启可靠续传。live tail 在 Run 到达 terminal 或
-连接取消时终止并释放资源。
+durable 边界由注入的 harness 决定：持久化 Harness 从 RuntimeEventStore
+replay，进程重建后仍可续传；内存 Harness 仅测试用途，只在保留窗口内
+replay。SSE adapter 本身不提供跨实例广播或断线补发。
 """
 
 from __future__ import annotations
@@ -134,12 +134,10 @@ async def sse_events(
     run 存在性已在路由层预校验（未知 Run → 统一 HTTP 404），generator 内
     不再抛 HTTPException（避免 response 已启动后无法改状态码）。
 
-    **空闲心跳（P4 真机修正）**：Run 挂起等用户 / 长思考 / 慢工具期间，
-    SSE 可能长时间零字节——任何中间代理都会按读超时掐断连接（真机
-    2026-10-16：nginx `proxy_read_timeout 300s` 掐断等待中的 SSE，用户
-    迟些回答后 run 服务端正常恢复，但前端订阅已死，"正在继续…"永久
-    空转）。这里每 ``heartbeat_interval`` 秒发一条 SSE 注释行（``: ping``），
-    EventSource 按规范忽略注释，但连接上始终有数据，代理不再掐断。
+    **空闲心跳**：Run 挂起等用户 / 长思考 / 慢工具期间，SSE 可能长时间
+    零字节——任何中间代理都会按读超时掐断连接。这里每 ``heartbeat_interval``
+    秒发一条 SSE 注释行（``: ping``），EventSource 按规范忽略注释，但连接
+    上始终有数据，代理不会因空闲掐断。
     """
     queue: asyncio.Queue[Any] = asyncio.Queue()
 

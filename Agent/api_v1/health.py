@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""canonical health 探针与依赖诊断（B07-C3；正式规格 §9 / P-API-05）。
+"""canonical health 探针与依赖诊断。
 
-三探针分离（liveness / readiness / diagnostics）与暴露策略**集中在本模块**
-定义（B06 风险区要求：diagnostics endpoint 的授权与依赖细节暴露策略不得在
-router 内临时决定）。
+三探针分离（liveness / readiness / diagnostics）与暴露策略集中在本模块
+定义；diagnostics endpoint 的授权与依赖细节暴露策略不在 router 内临时决定。
 
-Exposure policy（B07-C3 批次决策记录，完整落账于 B07-C3 批次文件）：
+Exposure policy：
 
 1. ``GET /api/v1/health/live``：**匿名**。liveness 只回答"进程可提供服务"，
    不做任何依赖检查、不泄露任何内部信息；
@@ -19,9 +18,9 @@ Exposure policy（B07-C3 批次决策记录，完整落账于 B07-C3 批次文�
    装配信息，非敏感数据）。
 
 响应语义：探针为运维专用 JSON（``status``/``checks``），不使用 HarnessError
-payload（§8 错误契约面向产品资源；探针消费方是 LB/编排/运维）；readiness
+payload（错误契约面向产品资源；探针消费方是 LB/编排/运维）；readiness
 未就绪返回 503。diagnostics 的**认证失败仍走统一 401 错误映射**（产品认证
-边界，B07-C1 契约），仅成功后的 payload 是探针语义。
+边界），仅成功后的 payload 是探针语义。
 """
 
 from __future__ import annotations
@@ -72,7 +71,7 @@ class DiagnosticsResponse(ReadinessResponse):
 
 @runtime_checkable
 class ReadinessProbe(Protocol):
-    """readiness 依赖探针协议（B07-C3）。
+    """readiness 依赖探针协议。
 
     实现契约（与 :class:`Agent.core.contracts.ProbeOutcome` 一致）：
     - ``check()`` 自捕获全部异常并返回 ``healthy=False`` 的 outcome

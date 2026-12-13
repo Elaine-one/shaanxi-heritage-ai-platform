@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""收藏读取的请求域桥接（B07-C10，自 api_v1/planning.py 拆出）。
+"""收藏读取的请求域桥接。
 
 职责与边界：
 - ``UserFavoritesProvider`` / ``HeritagePreferenceProvider``：显式收藏
