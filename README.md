@@ -6,10 +6,10 @@
 
 <div align="center">
 
-![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)
 ![Django](https://img.shields.io/badge/Django-4.2-green.svg)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.134+-orange.svg)
-![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-red.svg)
+![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 ![GitHub Stars](https://img.shields.io/github/stars/Elaine-one/shaanxi-heritage-ai-platform?style=social)
 ![GitHub Forks](https://img.shields.io/github/forks/Elaine-one/shaanxi-heritage-ai-platform?style=social)
 
@@ -19,7 +19,7 @@
 
 ## 📖 项目简介
 
-基于 **AI 大语言模型** 与 **LangGraph ReAct Agent** 技术，构建的陕西非物质文化遗产数字化展示与智能旅游规划平台。
+基于 **AI 大语言模型** 与 **LangGraph 执行内核**，构建的陕西非物质文化遗产数字化展示与智能旅游规划平台。
 
 ### 🎯 核心价值
 
@@ -43,18 +43,16 @@
 ### 🗺️ 智能旅游规划
 
 - AI 驱动的个性化路线规划（基于真实道路距离优化，解决回头路问题）
-- 支持简单模式（`skip_ai_suggestions`）与完整模式切换
 - 基于天气、位置的非遗景点推荐（Open-Meteo 免费天气 API）
-- 多格式规划方案导出（PDF / JSON），PDF 自动生成并上传 MinIO 对象存储
+- 工作稿确认后生成可下载的 HTML 攻略（专业手册 / 旅行杂志两种版式）
 
 ### 🤖 AI 智能助手
 
-- 基于 **LangGraph ReAct Agent** 的智能对话，支持流式输出
-- 安全检测层（`safety_checker`）过滤敏感输入
-- 上下文记忆与知识图谱检索（Neo4j）
-- RAG 增强检索（ChromaDB 向量数据库）
+- 基于 **LangGraph 执行内核**的可恢复对话：Run 持久化、SSE 流式增量、提问卡挂起/恢复、取消与终态通知
+- 上下文管理：Transcript 全文保留，历史摘要与执行归档按需回读；思考通道由开关控制是否投影到前端
+- 知识图谱检索（Neo4j）与 RAG 增强检索（已发布语料向量索引）
 - MCP（Model Context Protocol）工具调用：高德地图、天气查询、周边搜索等
-- 多厂商 LLM 切换（OpenAI / DashScope / DeepSeek / 智谱 GLM / Moonshot / Ollama）
+- 多厂商 LLM 切换（OpenAI / DashScope / DeepSeek / 智谱 GLM / Moonshot / Ollama），统一读取 `LLM_*` 配置
 
 ### 👥 社区互动
 
@@ -111,12 +109,11 @@ flowchart TB
     R7 --> MED["backend/media/ Nginx 直接服务"]
 
     subgraph DATA ["数据与中间件层"]
-        MySQL["MySQL<br/>Django 业务数据"]
-        Redis["Redis<br/>Django 与 Agent 部署配置相同 host/port 可共用<br/>默认 DB 均为 0"]
+        MySQL["MySQL<br/>Django 业务数据 + Agent 状态库"]
+        Redis["Redis<br/>Django 会话/缓存/任务 broker"]
         Neo4j["Neo4j 知识图谱<br/>Agent 可选"]
         Chroma["ChromaDB 向量库<br/>Agent 可选"]
-        SQLite["SQLite L3 审计账本<br/>Agent"]
-        MinIO["MinIO 对象存储<br/>Agent 按需"]
+        SQLite["SQLite checkpoint<br/>Agent 执行现场"]
         LLM["LLM Provider<br/>云 API 或本地 Ollama 按配置"]
     end
 
@@ -124,11 +121,10 @@ flowchart TB
     Django --> Redis
     Django -.异步任务.-> Celery
     Celery -.broker.-> Redis
-    Agent --> Redis
+    Agent --> MySQL
     Agent --> Neo4j
     Agent --> Chroma
     Agent --> SQLite
-    Agent -.按需.-> MinIO
     Agent -->|主推理| LLM
     Agent -.HTTP API.-> Django
 ```
@@ -140,39 +136,28 @@ flowchart TB
 | **Frontend**       | HTML5, CSS3, JavaScript, 高德地图 API / 百度地图 API, MaxKB, Dify                                     |
 | **Admin Frontend** | Vue3 3.5, Vite 8, Element Plus 2.14, Pinia 3, Vue Router 4.6, axios 1.16, Sass 1.99 |
 | **Backend**        | Django 4.2, DRF 3.16, MySQL 8.0, Redis 7.0, Celery, bleach, jieba                             |
-| **Agent**          | FastAPI 0.134, Pydantic, LangGraph, LangChain, ChromaDB, sentence-transformers, OpenTelemetry |
+| **Agent**          | FastAPI 0.134, Pydantic, LangGraph, ChromaDB, sentence-transformers |
 | **AI**             | OpenAI, DashScope, DeepSeek, 智谱 GLM, Moonshot, Ollama (多厂商切换)                                 |
 
 ### Agent 系统架构
 
-Agent 基于 LangGraph 预构建的 `create_react_agent` 实现 ReAct 循环（`recursion_limit=30`，图执行步数限制）。安全检测（关键词快查必经，LLM 二次判定仅关键词命中时）与意图检测（关键词加权评分，非 LLM）在 ReAct 之前执行；RAG 检索在提示词构建阶段预检索并注入相关知识，并非 ReAct 工具分支；知识图谱查询与 MCP 工具调用才是 ReAct 中按需调用的工具。流式输出正常产生 `content` 与 `done`，异常时产生 `error` 事件。
+Agent 是持久化 Harness：HTTP 入口校验 Django 登录态与会话归属后创建 Run，执行内核（LangGraph `create_agent` + 中间件）在统一预算内组装上下文、调用模型、按 `tool_call_id` 关联工具结果；需要用户补充信息时以 `ask_user` 挂起并落检查点，回答后从挂起点恢复。Transcript 保存完整对话，事件经 SSE 投影，终态写入失败通知。规划工具维护带版本的工作稿，报告在独立 Run 中只读工作稿并发布 HTML 成果。
 
 ```mermaid
 flowchart TD
-    IN["用户输入"]
-    SAFE["安全检测 safety_checker<br/>关键词快查 必经 + LLM 二次判定 仅关键词命中时"]
-    CTX["上下文构建 context_builder<br/>含意图检测 关键词加权评分"]
-    MEM["memory_coordinator<br/>L1 Redis L2 Neo4j L3 SQLite"]
-    PROMPT["提示词构建<br/>含 RAG 预检索 注入相关知识"]
-    REACT["LangGraph ReAct Agent<br/>create_react_agent recursion_limit=30 图执行步数限制"]
+    IN["用户输入 / 操作"]
+    API["api_v1 校验<br/>登录态与会话归属"]
+    RUN["Run 创建与预算<br/>状态机 / 租约 / 取消"]
+    CTX["上下文组装<br/>Transcript 窗口 + 摘要 + 技能目录"]
+    MODEL["模型步<br/>ProviderRuntimeModel"]
+    ASK["ask_user 挂起<br/>检查点落盘"]
+    TOOLS["工具执行<br/>规划 / 图谱 / RAG / 地图天气 / 网页"]
+    OUT["SSE 事件与 Transcript<br/>content / done / error"]
 
-    subgraph TOOLS ["ReAct 工具分支 按需调用"]
-        KG["知识图谱查询 Neo4j"]
-        MCP["MCP 工具 高德地图 天气 周边搜索"]
-        PLAN["规划工具 plan_edit plan_query route_preview"]
-    end
-
-    OUT["流式输出 Final Answer<br/>SSE 事件 content done 异常 error"]
-
-    IN --> SAFE
-    SAFE --> CTX
-    CTX -.读写.-> MEM
-    CTX --> PROMPT
-    PROMPT --> REACT
-    REACT -->|Action| TOOLS
-    TOOLS -->|Observation| REACT
-    REACT -->|Final Answer| OUT
-    OUT --> RET["返回用户"]
+    IN --> API --> RUN --> CTX --> MODEL
+    MODEL -->|需要澄清| ASK -->|用户回答| CTX
+    MODEL -->|工具调用| TOOLS --> MODEL
+    MODEL -->|终答| OUT --> RET["返回用户"]
 ```
 
 ***
@@ -188,9 +173,8 @@ shaanxi-heritage-ai-platform/
 │   ├── threads/              # Thread、Transcript 与恢复状态
 │   ├── context/              # canonical 上下文组装
 │   ├── knowledge/            # 新版知识检索与已发布语料
-│   ├── infrastructure/      # 数据库、地图/天气/MCP provider
+│   ├── infrastructure/      # 数据库、地图/天气/MCP provider、报告渲染
 │   ├── personalization/     # 用户偏好与来源追溯
-│   ├── memory/knowledge_graph/ # Neo4j 图谱查询与维护资产
 │   └── tests/                # 新版分层测试
 │
 ├── backend/                  # 🖥️ Django 后端服务
@@ -205,10 +189,7 @@ shaanxi-heritage-ai-platform/
 │
 ├── frontend/                 # 🎨 用户前端 (HTML5/CSS3/JS)
 │   ├── pages/                # HTML 页面
-│   ├── js/                   # JavaScript
-│   │   ├── agent/            # Agent 交互
-│   │   ├── api/              # API 封装
-│   │   └── components/       # 可复用组件
+│   ├── js/                   # JavaScript（core / components / pages / shared）
 │   ├── css/                  # 样式文件
 │   └── lib/                  # 第三方嵌入 (MaxKB/Dify)
 │
@@ -227,12 +208,11 @@ shaanxi-heritage-ai-platform/
 
 | 组件      | 版本     | 用途                |
 | :------ | :----- | :---------------- |
-| Python  | 3.8+   | 后端运行环境            |
+| Python  | 3.11+  | Agent 与后端运行环境 |
 | Node.js | 18+    | admin-frontend 构建 |
 | MySQL   | 8.0+   | 数据存储              |
 | Redis   | 6.0+   | 缓存与会话             |
-| Neo4j   | 5.0+   | 知识图谱存储            |
-| MinIO   | Latest | 对象存储              |
+| Neo4j   | 5.0+   | 知识图谱存储（可选）   |
 
 ### 安装部署
 
@@ -296,8 +276,6 @@ CANONICAL_AGENT_SERVICE_URL=http://127.0.0.1:8010
 LLM_PROVIDER=dashscope
 LLM_API_KEY=your_api_key
 LLM_MODEL=qwen-plus
-REDIS_HOST=127.0.0.1
-MINIO_ENDPOINT=localhost:9000
 
 # 地图服务 (Agent)
 AMAP_API_KEY=your_amap_api_key
@@ -315,7 +293,7 @@ MAP_PROVIDER=amap          # amap | baidu
 | Moonshot         | `moonshot`    | moonshot-v1-8k |
 | Ollama           | `ollama`      | llama3         |
 
-> 新版只维护一套 `LLM_*` 模型环境变量；上下文/Run 限额使用 `HERITAGE_RT_*`。旧记忆预算变量已从模板移除。完整说明见 [`Agent/README.md`](Agent/README.md) 与 [`Agent/docs/v1.0/`](Agent/docs/v1.0/README.md)。
+> 模型配置只维护一套 `LLM_*` 环境变量；Run 限额使用 `AGENT_RUN_*`。完整说明见 [`Agent/README.md`](Agent/README.md) 与 [`Agent/docs/v1.0/`](Agent/docs/v1.0/README.md)。
 
 ***
 
@@ -324,12 +302,10 @@ MAP_PROVIDER=amap          # amap | baidu
 | 文档                                        | 说明              |
 | :---------------------------------------- | :-------------- |
 | [📖 Agent 文档](Agent/README.md)            | Agent 系统详细文档    |
-| [📖 Agent 更新日志](Agent/CHANGELOG.md)       | Agent 版本更新记录    |
 | [🖥️ Backend 文档](backend/README.md)       | 后端服务详细文档        |
 | [📋 Backend 更新日志](backend/CHANGELOG.md)   | Backend 版本更新记录  |
 | [🎨 Frontend 文档](frontend/README.md)      | 前端服务详细文档        |
 | [📋 Frontend 更新日志](frontend/CHANGELOG.md) | Frontend 版本更新记录 |
-| [📋 项目规划](.trae/documents/)               | 开发规划与设计文档       |
 
 ***
 
@@ -345,20 +321,15 @@ MAP_PROVIDER=amap          # amap | baidu
 
 ***
 
-## 📄 版权声明
+## 📄 许可证
 
-**© 2025 版权所有** - 本项目仅用于个人作品集展示，**禁止任何形式的使用、修改、分发或商业利用**。
-
-- 本项目代码仅供学习和参考，不得用于任何实际项目
-- 未经授权，禁止复制或引用本项目的任何代码
-- 所有权利保留，侵权必究
+本项目以 **GNU General Public License v3.0** 发布，见根目录 [`LICENSE`](LICENSE)。
 
 ***
 
 ## 📬 联系方式
 
 - **项目维护者**: elaine
-- **邮箱**: <onee20589@gmail.com>
 - **项目链接**: [GitHub Repository](https://github.com/Elaine-one/shaanxi-heritage-ai-platform)
 
 ***
