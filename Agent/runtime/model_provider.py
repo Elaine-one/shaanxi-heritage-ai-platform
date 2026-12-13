@@ -1,47 +1,12 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 边界（B07-C7；正式规格 §8.2 / §4 Model Contract）。
+"""封装供应方配置、模型请求以及 OpenAI 兼容协议。
 
-本模块是 canonical 运行时与外部模型服务之间的**唯一**受控调用边界：
+Transport 处理 HTTP 和流帧，provider 把供应方响应转换为受控的结果。
+ProviderRuntimeModel 根据上下文、已配对的工具历史和允许的工具构造请求，
+管理请求级限流、重试、降级及用量回执。执行内核负责 Run 的总预算和业务终态。
 
-- ``CanonicalLlmConfig`` / ``load_canonical_llm_config``：``LLM_*``
-  fail-closed 配置（全缺 = 能力缺席返回 ``None``；半配置/非法值一律失败；
-  统一读取 ``LLM_*``；不读取 Django ``DB_*``、``AGENT_DB_*`` 或
-  ``AGENT_KB_*`` 作为回退）；
-- ``ModelProvider`` / ``ModelTransport`` Protocol：模型调用的协议 seam。
-  transport 负责 provider 格式序列化 + HTTP + 状态→失败类别映射；provider
-  负责响应结构规范化与校验。二者均可注入替身（测试零真实网络）；
-- ``OpenAICompatibleTransport`` / ``OpenAICompatibleProvider``：第一版通用
-  OpenAI-compatible HTTP 实现（复用已安装 ``httpx``；client 显式注入或由
-  构造器创建并自持有；不在 import 时创建；不执行任何网络探测）；
-- ``ProviderRuntimeModel``：:class:`Agent.runtime.model.RuntimeModel` 的生产
-  适配实现——把 B04 ``ContextOutput`` + ``ToolResult`` 回填 + allowed 工具
-  集组装为 ``ModelCallRequest``，把 provider 结构化结果收窄为 loop 消费的
-  ``ModelResponse``。重试/backoff 在此统一控制（值来自显式配置，仅对
-  retryable 失败）；单次调用超时由 transport client 承担；Run 级限制
-  （模型步数 / token 预算 / 墙钟检查点）仍由 ``ControlledLoop`` 按
-  ``RuntimeLimitsConfig`` 执行——本层不复制、不放宽、不另起限制体系；
-- ``build_canonical_production_model``：唯一显式生产构造入口。默认组合根、
-  ``dev_server``、``create_app`` 均不调用、不读取该配置；配置缺席时抛错
-  （能力缺席语义由调用方以 ``load_canonical_llm_config`` 自行判定）。
-
-安全边界（全部由 contract 测试固化）：
-
-- transport 请求头仅 ``Authorization``（Bearer <注入 api_key>）与
-  ``Content-Type``；Cookie/Session/``X-Actor-User-Id``/浏览器凭据一概不进入
-  provider 请求（canonical 认证在 provider 之前已由 B07-C1 完成）；
-- provider 响应中的未知额外字段一律安全丢弃（只读取已登记字段，不透传）；
-- 一切 provider 侧失败（网络/超时/HTTP 状态/畸形 JSON/畸形流帧/非法
-  usage/非法工具调用）映射为固定安全文案的
-  :class:`ModelProviderFailureError`（携带统一 ``ErrorCode``），不泄露
-  URL、密钥、响应正文、prompt 或内部 traceback；
-- 取消（``asyncio.CancelledError``）永远原样穿透，不吞、不改写、不重试；
-- 事件语义不变：``event_id`` 仍由 RuntimeEventStore owner 分配，provider
-  不产生、不携带、不覆盖 canonical event id。
-
-owner 边界：本模块不保存 Thread/Transcript/Recovery/Plan/Artifact/Knowledge
-的任何第二真相；仅持有注入的 provider/transport 与可选 ToolCatalog 引用。
-依赖方向：``runtime → core.contracts + httpx``，单向；不 import 旧
-``Agent.agent``/``Agent.api``/``Agent.models``/LangChain 执行链。
+模型请求使用独立的服务凭据。供应方错误转换为分类和安全文案，公开事件由
+Harness 投影，模型响应无法分配事件 ID 或写入规划状态。
 """
 
 from __future__ import annotations
@@ -81,7 +46,16 @@ from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.loop.model_history import decode_history_messages
 from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现（T1-1），本模块再导出
-from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
+from Agent.runtime.model import (
+    ModelRequest,
+    ModelResponse,
+    TURN_CLAIM_TOOL_DESCRIPTION,
+    TURN_CLAIM_TOOL_NAME,
+    TURN_CLAIM_TOOL_SCHEMA,
+    ToolCallRequest,
+    TurnClaim,
+    parse_turn_claim,
+)
 from Agent.runtime.tools import ToolResult
 from Agent.runtime.model_accounting import AttemptAccounting
 
@@ -95,6 +69,8 @@ __all__ = [
     "build_canonical_production_model",
     # B07-C22 二期：ask_user 工具名（描述符与 transport 拦截共用）
     "ASK_USER_TOOL_NAME",
+    # 内部协议：内部终答声明工具名（与 schema 同源）
+    "TURN_CLAIM_TOOL_NAME",
     # 数据模型
     "ModelCallMessage",
     "ModelToolSpec",
@@ -117,6 +93,7 @@ __all__ = [
     "ModelTransport",
     "ModelProviderCapabilities",
     "OpenAICompatibleTransport",
+    "ResponsesTransport",
     "OpenAICompatibleProvider",
     "ProviderRuntimeModel",
 ]
@@ -411,14 +388,11 @@ class ModelProviderFailureKind(str, Enum):
 _RETRYABLE_KINDS = frozenset({
     ModelProviderFailureKind.UNAVAILABLE,
     ModelProviderFailureKind.TIMEOUT,
-    # 非法工具调用（2026-11-01 真机）：报告 notes 体量大时 provider 偶发返回
-    # 截断/畸形 tool_call，同一请求重采样通常即可拿到合法调用。重试次数仍由
-    # ``LLM_MAX_RETRIES`` 有界约束；畸形内容不会被执行（解析失败即到此）。
+    # 解析失败的工具调用可以有界重试，未通过解析的参数不会执行。
     ModelProviderFailureKind.TOOL_CALL_INVALID,
 })
 
-# T2-3：可降级类别（次模型接管面）——服务不可达/超时；请求被拒（4xx 语义）
-# 不降级（同一 base_url/key 下次模型大概率同样失败），配额/认证同由。
+# 只有服务不可达或超时启用备用模型。
 _FALLBACK_ELIGIBLE_KINDS = frozenset({
     ModelProviderFailureKind.UNAVAILABLE,
     ModelProviderFailureKind.TIMEOUT,
@@ -669,6 +643,12 @@ class ModelCallResult:
     finish_reason: str | None = None
     interaction: ModelInteractionRequest | None = None
     reasoning_content: str | None = field(default=None, repr=False)
+    # 内部协议：仅在 provider 拦截到合法独立终答声明时非空；不作为
+    # 业务完成凭证，内核后续切片负责与回执/领域状态核对。
+    turn_claim: TurnClaim | None = None
+    # 声明存在但未被采纳的安全原因（与 ModelResponse 同源枚举）。缺失
+    # 声明保持 None：内核必须能区分“没有声明”和“声明了但无效”。
+    turn_claim_issue: str | None = None
 
 
 # ── 流式协议（canonical 侧规范化事件） ──────────────────────────────────
@@ -1167,6 +1147,194 @@ class OpenAICompatibleTransport:
             await self._client.aclose()
 
 
+class ResponsesTransport:
+    """Responses API 传输（非流式）。
+
+    供只接受 Responses 协议、拒绝 chat completions 工具历史转换的供应方
+    （如 OpenCode Go 的部分模型）使用：请求映射为 Responses `input` 条目
+    （assistant 工具调用 -> `function_call`、工具结果 -> `function_call_output`），
+    响应再归一化为既有解析器认识的 chat 形状。流式不支持：装配层必须以
+    `use_streaming=False` 使用本传输。
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        timeout_seconds: int,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self._timeout = timeout_seconds
+        self._client = client
+        self._owns_client = client is None
+        self._closed = False
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=float(timeout_seconds))
+        self._url = (
+            self._base_url if self._base_url.endswith("/responses")
+            else f"{self._base_url}/responses"
+        )
+
+    def _headers(self, payload: Mapping[str, Any] | None = None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        endpoint = urlsplit(self._base_url)
+        if endpoint.hostname == "opencode.ai":
+            session = getattr(payload, "session_id", None)
+            if not isinstance(session, str) or not session:
+                raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
+            headers["x-opencode-session"] = session
+            headers["User-Agent"] = "heritage-travel-agent/1.0"
+        return headers
+
+    def build_chat_payload(self, request: ModelCallRequest) -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        for message in request.messages:
+            if message.role == "tool":
+                if not message.tool_call_id:
+                    raise ModelProviderFailureError(
+                        ModelProviderFailureKind.REQUEST_REJECTED
+                    )
+                items.append({
+                    "type": "function_call_output",
+                    "call_id": message.tool_call_id,
+                    "output": message.content if isinstance(message.content, str) else "",
+                })
+            elif message.role == "assistant" and message.tool_calls:
+                if isinstance(message.content, str) and message.content.strip():
+                    items.append({"role": "assistant", "content": message.content})
+                for call in message.tool_calls:
+                    items.append({
+                        "type": "function_call",
+                        "call_id": call.tool_call_id,
+                        "name": call.name,
+                        "arguments": json.dumps(
+                            unfreeze_json(call.arguments),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                            sort_keys=True,
+                        ),
+                    })
+            else:
+                items.append({
+                    "role": message.role,
+                    "content": message.content if isinstance(message.content, str) else "",
+                })
+        payload: dict[str, Any] = {"input": items}
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": unfreeze_json(spec.input_schema),
+                }
+                for spec in request.tools
+            ]
+        return payload
+
+    async def complete(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        body = dict(payload)
+        # Responses API 没有顶层 thinking 参数（该字段会使部分网关以 400
+        # 拒绝整次请求）；max_tokens 在 Responses 侧名为 max_output_tokens。
+        body.pop("thinking", None)
+        if "max_tokens" in body:
+            body["max_output_tokens"] = body.pop("max_tokens")
+        try:
+            response = await self._client.post(
+                self._url, json=body, headers=self._headers(payload)
+            )
+        except httpx.TimeoutException:
+            raise ModelProviderFailureError(ModelProviderFailureKind.TIMEOUT) from None
+        except httpx.TransportError:
+            raise ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE) from None
+        if response.status_code >= 400:
+            provider_code = await _provider_error_code(response)
+            raise ModelProviderFailureError(
+                _classify_failure(response.status_code, provider_code),
+                retry_after_seconds=(
+                    _retry_after_seconds(response)
+                    if response.status_code in _RETRY_AFTER_STATUSES else None),
+                provider_error_code=provider_code or None,
+            ) from None
+        try:
+            data = response.json()
+        except ValueError:
+            raise ModelProviderFailureError(
+                ModelProviderFailureKind.MALFORMED_RESPONSE
+            ) from None
+        return self._to_chat_shape(data)
+
+    @staticmethod
+    def _to_chat_shape(data: Any) -> Mapping[str, Any]:
+        if not isinstance(data, dict):
+            raise ModelProviderFailureError(ModelProviderFailureKind.MALFORMED_RESPONSE)
+        if data.get("status") == "failed":
+            raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
+        texts: list[str] = []
+        calls: list[dict[str, Any]] = []
+        for item in data.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "message":
+                for part in item.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
+                        text = part.get("text")
+                        if isinstance(text, str):
+                            texts.append(text)
+            elif item.get("type") == "function_call":
+                arguments = item.get("arguments")
+                calls.append({
+                    "id": item.get("call_id") or item.get("id"),
+                    "type": "function",
+                    "function": {
+                        "name": item.get("name"),
+                        "arguments": arguments if isinstance(arguments, str) else json.dumps(
+                            arguments or {}, ensure_ascii=False
+                        ),
+                    },
+                })
+        if calls:
+            finish_reason = "tool_calls"
+        elif data.get("status") == "incomplete":
+            finish_reason = "length"
+        else:
+            finish_reason = "stop"
+        result: dict[str, Any] = {
+            "choices": [{
+                "message": {"content": "".join(texts), "tool_calls": calls or None},
+                "finish_reason": finish_reason,
+            }]
+        }
+        usage = data.get("usage")
+        if isinstance(usage, dict):
+            result["usage"] = {
+                "prompt_tokens": usage.get("input_tokens"),
+                "completion_tokens": usage.get("output_tokens"),
+                "total_tokens": usage.get("total_tokens"),
+            }
+        return result
+
+    async def stream(self, payload: Mapping[str, Any]):
+        # 非流式传输：装配层以 use_streaming=False 使用；误走流式显式失败，
+        # 不静默伪造增量帧。
+        raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
+        yield  # pragma: no cover
+
+    async def aclose(self) -> None:
+        """释放资源（幂等）；注入的 client 所有权归调用方，不代关。"""
+        if self._closed:
+            return
+        self._closed = True
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+
+
 class _ModelHttpPayload(dict):
     """Request-local routing metadata, never a JSON body field or global state."""
 
@@ -1528,9 +1696,7 @@ class ProviderRuntimeModel:
         # T2-4：静态提示 + reminder 分轨（AGENT_STATIC_PROMPT_REMINDER，
         # 默认开；关=退回单 system 消息的既有形态）。
         self._static_prompt_reminder = static_prompt_reminder
-        # T3：批量提问每批上限与内核同源（装配层注入 limits 值），避免
-        # provider 侧固定 4 与 AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH
-        # 脱节导致"5-8 题永远过不了 provider"的不可赢循环。
+        # 每批提问上限由装配层注入，与内核使用同一 limits 值。
         self._max_questions_per_batch = max_questions_per_batch
 
     # ── 请求组装 ────────────────────────────────────────────────────────
@@ -1613,7 +1779,9 @@ class ProviderRuntimeModel:
                 ))
             return ModelCallRequest(
                 messages=tuple(messages),
-                tools=self._resolve_tool_specs(request.allowed_tools, request.discovered_tool_names),
+                tools=self._resolve_tool_specs(
+                    request.allowed_tools, request.discovered_tool_names,
+                    turn_claim_enabled=request.turn_claim_enabled),
                 run_id=request.run_id,
                 thread_id=request.thread_id,
             )
@@ -1713,51 +1881,70 @@ class ProviderRuntimeModel:
             messages.extend(tool_messages)
         return ModelCallRequest(
             messages=tuple(messages),
-            tools=self._resolve_tool_specs(request.allowed_tools, request.discovered_tool_names),
+            tools=self._resolve_tool_specs(
+                request.allowed_tools, request.discovered_tool_names,
+                turn_claim_enabled=request.turn_claim_enabled),
             run_id=request.run_id,
             thread_id=request.thread_id,
         )
 
     def _resolve_tool_specs(
-        self, allowed_tools: tuple[str, ...] | None, discovered_tool_names: tuple[str, ...] = ()
+        self, allowed_tools: tuple[str, ...] | None,
+        discovered_tool_names: tuple[str, ...] = (),
+        *, turn_claim_enabled: bool = False,
     ) -> tuple[ModelToolSpec, ...]:
-        if self._tool_catalog is None:
-            return ()
-        entries = self._tool_catalog.list_tools()
+        specs: list[ModelToolSpec] = []
+        entries = (
+            self._tool_catalog.list_tools()
+            if self._tool_catalog is not None else ()
+        )
         # 空目录快速路径：不做任何迭代/类型检查，避免给后台 loop 增加
         # 启动时序抖动（时序敏感测试曾被微秒级变化击穿）。
-        if not entries:
-            return ()
-        allowed_names = (
-            set(allowed_tools) if allowed_tools is not None else None
-        )
-        specs: list[ModelToolSpec] = []
-        discovered = set(discovered_tool_names)
-        for entry in entries:
-            # 延迟加载形态：目录只暴露名字，schema 经 get() 按需取（省 token）。
-            # 非延迟形态直接给描述符——两种都接受，由目录的 deferred 标志决定。
-            if isinstance(entry, ToolDescriptor):
-                descriptor = entry
-            else:
-                descriptor = self._tool_catalog.get(entry)
-            if descriptor is None:
+        if entries:
+            allowed_names = (
+                set(allowed_tools) if allowed_tools is not None else None
+            )
+            discovered = set(discovered_tool_names)
+            for entry in entries:
+                # 延迟加载形态：目录只暴露名字，schema 经 get() 按需取（省 token）。
+                # 非延迟形态直接给描述符——两种都接受，由目录的 deferred 标志决定。
+                if isinstance(entry, ToolDescriptor):
+                    descriptor = entry
+                else:
+                    descriptor = self._tool_catalog.get(entry)
+                if descriptor is None:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        message=_TOOL_SPEC_INVALID_MESSAGE,
+                    )
+                if not isinstance(descriptor, ToolDescriptor):
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.VALIDATION_ERROR,
+                        message=_TOOL_SPEC_INVALID_MESSAGE,
+                    )
+                if allowed_names is not None and descriptor.name not in allowed_names:
+                    continue
+                if isinstance(entry, str) and descriptor.name not in discovered:
+                    continue
+                specs.append(ModelToolSpec(
+                    name=descriptor.name,
+                    description=descriptor.description,
+                    input_schema=dict(descriptor.input_schema),
+                ))
+        if turn_claim_enabled:
+            if any(spec.name == TURN_CLAIM_TOOL_NAME for spec in specs):
+                # 保留名与业务目录冲突时必须拒绝：既不能发重复 schema，
+                # 也不能用内部定义静默覆盖真实工具。
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.VALIDATION_ERROR,
-                    message=_TOOL_SPEC_INVALID_MESSAGE,
+                    message="工具目录占用了内部终答声明保留名",
                 )
-            if not isinstance(descriptor, ToolDescriptor):
-                raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    message=_TOOL_SPEC_INVALID_MESSAGE,
-                )
-            if allowed_names is not None and descriptor.name not in allowed_names:
-                continue
-            if isinstance(entry, str) and descriptor.name not in discovered:
-                continue
+            # 内部终答协议不来自业务目录、不受 allowed_tools 过滤；只有请求
+            # 显式启用才暴露。它不是可执行工具，由 provider 拦截。
             specs.append(ModelToolSpec(
-                name=descriptor.name,
-                description=descriptor.description,
-                input_schema=dict(descriptor.input_schema),
+                name=TURN_CLAIM_TOOL_NAME,
+                description=TURN_CLAIM_TOOL_DESCRIPTION,
+                input_schema=dict(TURN_CLAIM_TOOL_SCHEMA),
             ))
         return tuple(specs)
 
@@ -1807,18 +1994,13 @@ class ProviderRuntimeModel:
                 raise
             fallback = await self._degraded_call(
                 request,
-                # P2-1：主模型（含内部重试与退避）已消耗的时间必须从次模型
-                # 的超时窗口扣减——Run 的唯一 wall-clock 截止不能被降级放大。
+                # 把主模型及其重试耗时从剩余执行时间扣除。
                 elapsed=time.monotonic() - started,
-                # P2-2：主模型已记账的预留结转给次模型预算门（否则降级路径
-                # 的预扣门对剩余额度视而不见，可超额消费）。取一次预留的
-                # 保守估算（含输入估算 + 输出上限）——精确值在被放弃的
-                # AttemptAccounting 内部，不可跨调用读取。
+                # 给备用模型的预算检查保留主模型调用预留。
                 carry_charged=self._reservation_estimate(request))
             return replace(fallback, degraded_error_code=error.kind.value)
         except BaseException:
-            # P1-1：非 provider 异常退出探针——释放标记（不熔断：预算不足/
-            # 请求非法不是 provider 故障）。
+            # 请求在预算或参数检查阶段退出时，释放已占用的半开探针。
             if self._breaker is not None:
                 self._breaker.abandon_probe()
             raise
@@ -1869,8 +2051,7 @@ class ProviderRuntimeModel:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_REJECTED,
                     message="本次完整模型输入超过配置窗口，请缩小上下文投影")
             accounting = AttemptAccounting(request.budget, input_estimate)
-            # P2-2：主模型失败结转的已记账预留计入本次预算门（conservative
-            # 下界：一次预留估算；计费本身仍以各回执为准，不双计）。
+            # 结转预留参与可用额度检查，各次消费仍由调用回执确认。
             carry = int(getattr(request, "carry_charged", 0) or 0)
             if carry > 0:
                 accounting.charged += carry
@@ -1902,7 +2083,11 @@ class ProviderRuntimeModel:
             result = await self._invoke(call_request, stream_sink, thinking_sink,
                                         accounting, retry_key=request.run_id or "provider")
         response = self._to_model_response(
-            self._extract_ask_user(result), streamed=self._use_streaming
+            self._extract_turn_claim(
+                self._extract_ask_user(result),
+                enabled=request.turn_claim_enabled,
+            ),
+            streamed=self._use_streaming,
         )
         return replace(response, token_usage=accounting.charged if accounting else response.token_usage,
                        finish_reason=result.finish_reason)
@@ -1974,6 +2159,74 @@ class ProviderRuntimeModel:
                 # 模型给错类型就 fail 掉整个交互（与 options 的宽松校验一致）。
                 field=field.strip() if isinstance(field, str) else "",
             ),
+        )
+
+    def _extract_turn_claim(
+        self, result: ModelCallResult, *, enabled: bool,
+    ) -> ModelCallResult:
+        """拦截内部终答声明。
+
+        - 未启用：同名调用保持为普通工具调用，不能被解释为声明；
+        - 只有正常结束（stop/tool_calls）、无交互且声明是唯一调用时接受；
+        - 与真实工具混用或非正常停答：声明移出公开工具序列（它不是可执行
+          工具，不能进入 executor），保留真实调用及其结果配对；同时用
+          ``turn_claim_issue`` 标记未被采纳的安全原因，供内核区分“缺失”
+          与“无效”并给出可纠正提示；
+        - 解析失败：不产生 ``turn_claim``，也不保留合成调用。
+        """
+        if not enabled:
+            return result
+        claims = tuple(
+            call for call in result.tool_calls if call.name == TURN_CLAIM_TOOL_NAME
+        )
+        if not claims:
+            return result
+        rest = tuple(
+            call for call in result.tool_calls
+            if call.name != TURN_CLAIM_TOOL_NAME
+        )
+        issue: str | None = None
+        if result.interaction is not None:
+            # 当前 ``_extract_ask_user`` 已在交互命中时清空工具序列；这里保留
+            # 分支防御未来顺序变化：用户澄清优先于任何终答声明。
+            issue = "with_interaction"
+        elif len(claims) > 1:
+            # 一次终答只能声明一次；多份声明无法判断哪份解释本轮。
+            issue = "invalid_arguments"
+        elif rest:
+            issue = "mixed_with_tools"
+        elif result.finish_reason not in {"stop", "tool_calls"}:
+            # OpenAI-compatible 的正常函数调用回合以 tool_calls 结束；
+            # length、缺失或未知结束原因均不能产生成功声明。
+            issue = "nonterminal_finish"
+        if issue is not None:
+            return ModelCallResult(
+                content=result.content,
+                tool_calls=rest,
+                usage=result.usage,
+                finish_reason=result.finish_reason,
+                interaction=result.interaction,
+                reasoning_content=result.reasoning_content,
+                turn_claim_issue=issue,
+            )
+        try:
+            claim = parse_turn_claim(claims[0].arguments)
+        except ValueError:
+            return ModelCallResult(
+                content=result.content,
+                tool_calls=(),
+                usage=result.usage,
+                finish_reason=result.finish_reason,
+                reasoning_content=result.reasoning_content,
+                turn_claim_issue="invalid_arguments",
+            )
+        return ModelCallResult(
+            content=result.content,
+            tool_calls=(),
+            usage=result.usage,
+            finish_reason=result.finish_reason,
+            reasoning_content=result.reasoning_content,
+            turn_claim=claim,
         )
 
     @staticmethod
@@ -2200,6 +2453,7 @@ class ProviderRuntimeModel:
                 token_usage=token_usage,
                 streamed=streamed,
                 continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
+                turn_claim_issue=result.turn_claim_issue,
             )
         if result.tool_calls:
             # 文本与工具调用并存时维持 loop 既有语义（工具轮次优先，
@@ -2218,11 +2472,14 @@ class ProviderRuntimeModel:
                 token_usage=token_usage,
                 streamed=streamed,
                 continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
+                turn_claim_issue=result.turn_claim_issue,
             )
         return ModelResponse(
             content=result.content, done=True, token_usage=token_usage,
             streamed=streamed,
             continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
+            turn_claim=result.turn_claim,
+            turn_claim_issue=result.turn_claim_issue,
         )
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
@@ -2295,7 +2552,12 @@ def build_canonical_production_model(
     # asyncio.run 等事件循环操作——调用方可能在运行中的 loop 里调用）。
     if config.max_retries < 0 or config.retry_backoff_seconds <= 0:
         raise CanonicalLlmConfigError("模型重试参数非法（已被配置层拒绝）")
-    transport = OpenAICompatibleTransport(
+    # base_url 以 /responses 结尾视为 Responses 端点：走 ResponsesTransport
+    # 且强制非流式（该传输不支持流式，误配流式会在调用期显式失败）。
+    is_responses = config.base_url.rstrip("/").endswith("/responses")
+    transport_cls = ResponsesTransport if is_responses else OpenAICompatibleTransport
+    effective_streaming = False if is_responses else config.streaming
+    transport = transport_cls(
         base_url=config.base_url,
         api_key=config.api_key,
         timeout_seconds=config.timeout_seconds,
@@ -2340,10 +2602,9 @@ def build_canonical_production_model(
             retry_backoff_seconds=config.retry_backoff_seconds,
             retry_max_delay_seconds=config.retry_max_delay_seconds,
             retry_jitter=config.retry_jitter,
-            use_streaming=config.streaming,
+            use_streaming=effective_streaming,
             context_window_tokens=config.context_window_tokens,
-            # P2-3：主次共享同一 transport/配额——限流器必须共用，否则
-            # 降级/熔断期恰在最需要限流时绕过令牌桶。
+            # 主模型和备用模型共享同一端点及调用限额。
             rate_limiter=rate_limiter,
         )
     return ProviderRuntimeModel(
@@ -2355,7 +2616,7 @@ def build_canonical_production_model(
         retry_backoff_seconds=config.retry_backoff_seconds,
         retry_max_delay_seconds=config.retry_max_delay_seconds,
         retry_jitter=config.retry_jitter,
-        use_streaming=config.streaming,
+        use_streaming=effective_streaming,
         context_window_tokens=config.context_window_tokens,
         rate_limiter=rate_limiter,
         fallback_model=fallback_model,
