@@ -92,6 +92,20 @@ def test_core_return_and_heritage_are_enforced():
                          _goal(kind="include_heritage"))[0] == "needs_decision"
 
 
+def test_core_visit_and_date_are_enforced_by_day():
+    payload = _payload(start="14:00", duration=30)
+    plan = ActivityPlan.from_payload(payload)
+    days = build_report_days(payload, _records())
+    # visit：指定日须有可参观活动（heritage/poi），缺日或无参观项 → 待确认
+    assert assess_report(plan, days, _goal(kind="visit", day_index=1))[0] == "complete"
+    assessment, details = assess_report(plan, days, _goal(kind="visit", day_index=2))
+    assert assessment == "needs_decision" and details["reason"] == "core_visit_unmet"
+    # date：指定日须存在于行程
+    assert assess_report(plan, days, _goal(kind="date", day_index=1))[0] == "complete"
+    assessment, details = assess_report(plan, days, _goal(kind="date", day_index=2))
+    assert assessment == "needs_decision" and details["reason"] == "core_date_unmet"
+
+
 def test_parse_commentary_requires_overview_and_all_days():
     with pytest.raises(ValueError, match="总览"):
         parse_commentary("### 第 1 天\n内容", required_days=1)

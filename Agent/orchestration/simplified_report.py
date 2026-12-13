@@ -14,17 +14,19 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import date
 
 import markdown
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan
+from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
 from Agent.domain.itinerary.place_identity import same_route_endpoint
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
+from Agent.orchestration.place_scope import place_scope_from_records
 
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
             "poi": "地点", "rest": "休息", "optional": "可选", "lodging": "住宿"}
-_TIME_RANGE = re.compile(r"(\d{1,2}):(\d{2})\s*[-–~至]\s*(\d{1,2}):(\d{2})")
 _ASSESSMENT_LABELS = {
     "complete": "最终攻略 · 已保存",
     "partial": "预览 · 部分安排待补齐",
@@ -163,17 +165,8 @@ def _route_of(item: dict, records: dict) -> str:
             f"{duration if duration is not None else '—'} 分钟")
 
 
-def _opening_warning(item: dict, next_item: dict | None, records: dict) -> str:
-    """标记工作稿时间与资料开放时段不符，以及改到开放时段是否撞下一项。
-
-    只描述冲突和需要用户决定的取舍，绝不改写工作稿时间。
-    """
-    place = (item.get("place") or {}).get("name") or ""
-    start = _minutes(item.get("start_time"))
-    if not place or start is None:
-        return ""
-    duration = int(item.get("duration_minutes") or 0)
-    end = start + duration if duration else None
+def _hours_text_from_records(place: str, records: dict) -> str:
+    """从研究记录详情中取该地点的营业时间原文（优先 opentime2）。"""
     for record in records.values():
         if _record_source(record) not in {"amap_maps_search_detail", "amap_maps_text_search"}:
             continue
@@ -185,38 +178,60 @@ def _opening_warning(item: dict, next_item: dict | None, records: dict) -> str:
             payloads = [row for row in payloads if place in str(row.get("name") or "")]
         else:
             payloads = [result] if place in str(result.get("name") or "") else []
-        ranges = []
         for payload in payloads:
-            for key in ("open_time", "opentime2"):
-                value = str(payload.get(key) or "")
-                for match in _TIME_RANGE.finditer(value):
-                    start_h, start_m, end_h, end_m = (int(part) for part in match.groups())
-                    ranges.append((start_h * 60 + start_m, end_h * 60 + end_m))
-        if not ranges:
-            continue
-        if any(start >= open_start and (not end or end <= open_end)
-               for open_start, open_end in ranges):
-            return ""
-        times = " / ".join(dict.fromkeys(
-            f"{_hhmm(open_start)}–{_hhmm(open_end)}" for open_start, open_end in ranges))
-        warning = f"开放时间冲突：工作稿排 {_hhmm(start)}–{_hhmm(end)}，资料标注开放时段为 {times}"
-        candidate = next(
-            (open_start for open_start, open_end in sorted(ranges)
-             if open_start >= start and (not duration or open_start + duration <= open_end)),
-            None)
-        if candidate is None:
-            warning += "；当天资料时段内无法完整容纳该时长"
-        elif next_item is not None:
-            next_start = _minutes(next_item.get("start_time"))
-            if next_start is not None and candidate + duration > next_start:
-                warning += (f"；若改到 {_hhmm(candidate)} 进馆，会与下一项"
-                            f"「{next_item.get('title')}」（{_hhmm(next_start)}）重叠")
-        if item.get("kind") == "optional":
-            warning += "。这是可选项目，不影响主行程；可按开放时段自行调整或跳过，报告未改动工作稿时间。"
-        else:
-            warning += "。报告未改动工作稿时间，需你决定调整或取消。"
-        return warning
+            for key in ("opentime2", "open_time"):
+                value = str(payload.get(key) or "").strip()
+                if value:
+                    return value
     return ""
+
+
+def _opening_warning(item: dict, next_item: dict | None, records: dict,
+                     plan_date: str | None = None) -> str:
+    """标记工作稿时间与资料开放时段不符，以及改到开放时段是否撞下一项。
+
+    冲突判断与工作稿 findings 共用领域解析器（opening_conflict）：
+    营业时间原文优先取落稿时存入的 place.opening_hours，其次研究记录
+    详情。只描述冲突和需要用户决定的取舍，绝不改写工作稿时间。
+    """
+    place = item.get("place") or {}
+    start = _minutes(item.get("start_time"))
+    if not place.get("name") or start is None:
+        return ""
+    duration = int(item.get("duration_minutes") or 0)
+    end = start + duration if duration else None
+    hours_text = str(place.get("opening_hours") or "") \
+        or _hours_text_from_records(str(place.get("name") or ""), records)
+    if not hours_text:
+        return ""
+    conflict = opening_conflict(hours_text, plan_date, str(item.get("start_time")), duration)
+    if not conflict:
+        return ""
+    warning = f"开放时间冲突：工作稿排 {_hhmm(start)}–{_hhmm(end)}，{conflict}"
+    ranges: tuple[tuple[int, int], ...] = ()
+    parsed = parse_opening_hours(hours_text)
+    if parsed is not None and plan_date:
+        try:
+            weekday = date.fromisoformat(str(plan_date)).weekday()
+            ranges = parsed.get(weekday, ())
+        except ValueError:
+            ranges = ()
+    candidate = next(
+        (open_start for open_start, open_end in sorted(ranges)
+         if open_start >= start and (not duration or open_start + duration <= open_end)),
+        None)
+    if candidate is None:
+        warning += "；当天资料时段内无法完整容纳该时长"
+    elif next_item is not None:
+        next_start = _minutes(next_item.get("start_time"))
+        if next_start is not None and candidate + duration > next_start:
+            warning += (f"；若改到 {_hhmm(candidate)} 进馆，会与下一项"
+                        f"「{next_item.get('title')}」（{_hhmm(next_start)}）重叠")
+    if item.get("kind") == "optional":
+        warning += "。这是可选项目，不影响主行程；可按开放时段自行调整或跳过，报告未改动工作稿时间。"
+    else:
+        warning += "。报告未改动工作稿时间，需你决定调整或取消。"
+    return warning
 
 
 def build_trip_facts(plan_payload: dict, research_records) -> dict:
@@ -226,7 +241,10 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     days = plan_payload.get("days") or []
     day_count = len(plan.days)
     dates = [day.get("plan_date") for day in days if day.get("plan_date")]
-    fact = derive_return_fact(plan)
+    # 返程事实与工作稿读模型同一归属口径：有核实记录用核实归属，
+    # 无记录时按结构性身份兜底（与 working_place_scope 的 fallback 一致）。
+    place_scope = place_scope_from_records(research_records, plan, fallback="structural")
+    fact = derive_return_fact(plan, place_scope)
     last_day = plan.days[-1].day_index if plan.days else None
     nights_value, nights_status = None, "unconfirmed"
     if fact.status == "known" and last_day is not None and fact.day_index == last_day and day_count > 1:
@@ -307,6 +325,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     else:
         route_status = "mixed_provenance"
     return {
+        "_place_scope": place_scope,
         "day_count": day_count,
         "date_start": dates[0] if dates else None,
         "date_end": dates[-1] if dates else None,
@@ -431,7 +450,7 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                             route_warning = "路线记录与活动起终点/方向不匹配，未计入总里程，需重绑。"
                 else:
                     route_text = _route_of(item, records)
-            opening_warning = _opening_warning(item, next_item, records)
+            opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
             schedule_note = _performance_schedule_note(item, records, day.get("plan_date"))
             warning = "；".join(value for value in (opening_warning, route_warning) if value)
             optional = item.get("kind") == "optional"
@@ -633,7 +652,7 @@ def assess_report(plan: ActivityPlan, days: list[dict],
     actual_days = {day.day_index for day in plan.days}
     if plan.requested_days and set(range(1, plan.requested_days + 1)) - actual_days:
         return "partial", {"reason": "requested_days_incomplete"}
-    fact = derive_return_fact(plan)
+    fact = derive_return_fact(plan, (facts or {}).get("_place_scope"))
     items = [item for day in plan.days for item in day.items]
     advisories = []
     for requirement in (getattr(goal, "core_requirements", ()) or ()):
@@ -644,6 +663,24 @@ def assess_report(plan: ActivityPlan, days: list[dict],
         elif requirement.kind == "include_heritage":
             if not any(item.kind == "heritage" for item in items):
                 return "needs_decision", {"reason": "core_heritage_unmet"}
+        elif requirement.kind == "visit":
+            if requirement.day_index is not None:
+                day_items = [item for day in plan.days
+                             if day.day_index == requirement.day_index
+                             for item in day.items]
+                if not any(item.kind in {"heritage", "poi"} for item in day_items):
+                    return "needs_decision", {"reason": "core_visit_unmet"}
+            else:
+                # 无指定日：只能确认行程中有可参观安排，原文进 advisories
+                if not any(item.kind in {"heritage", "poi"} for item in items):
+                    return "needs_decision", {"reason": "core_visit_unmet"}
+                advisories.append(requirement.statement)
+        elif requirement.kind == "date":
+            if requirement.day_index is not None:
+                if requirement.day_index not in actual_days:
+                    return "needs_decision", {"reason": "core_date_unmet"}
+            else:
+                advisories.append(requirement.statement)
         elif requirement.kind == "performance" and getattr(goal, "purpose", None) == "executable":
             return "partial", {"reason": "core_performance_unverified"}
         elif requirement.kind == "other":

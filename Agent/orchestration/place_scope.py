@@ -18,7 +18,8 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan, Place
 from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope
 from Agent.domain.itinerary.location_disambiguation import city_of, is_province_name, province_of
 
-__all__ = ["build_place_scope", "verify_plan_places", "working_place_scope"]
+__all__ = ["build_place_scope", "place_scope_from_records",
+           "verify_plan_places", "working_place_scope"]
 
 _LOCATION_TOOLS = ("lookup_travel_location", "lookup_travel_route",
                    "lookup_travel_transit", "lookup_travel_weather")
@@ -160,8 +161,13 @@ def build_place_scope(research_store, *, thread_id, actor_user_id, plan: Activit
             if len(batch) < 20:
                 break
             offset += 20
+    return place_scope_from_records(rows, plan, fallback=fallback)
+
+
+def place_scope_from_records(rows, plan: ActivityPlan, *, fallback="unknown") -> PlaceScope:
+    """从已读取的研究记录行构建地点归属（报告组合与工作稿读模型共用）。"""
     evidence = []
-    for row in rows:
+    for row in rows or ():
         evidence.extend(_record_evidence(row))
     regions = _merge(evidence)
     departure = plan.departure
