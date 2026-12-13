@@ -2458,7 +2458,10 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
         try:
             handle, row = await send("先排出来吧")
             outcome = "complete" if repair else "incomplete"
-            assert decode_completion(row.completion_event) == {"business_outcome": outcome}
+            expected_completion = {"business_outcome": outcome}
+            if not repair:
+                expected_completion["resume_kind"] = "planning_continue"
+            assert decode_completion(row.completion_event) == expected_completion
             assert requests[0].budget.remaining_tokens == 819200
             assert len(requests) == (4 if repair else 3)
             assert "第 1–6 天还没有排好" in str(requests[2].model_history)
@@ -2479,6 +2482,8 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
                 # 用户能同时看到模型结论与系统更正，而不是只剩缺口句。
                 assert "第 1–6 天还没有排好" in body and "可以直接出发了" in visible
                 assert visible.index("可以直接出发了") < visible.index("第 1–6 天还没有排好")
+                # 恢复契约落入协调状态：「继续」按契约走规划段（上方断言已验证）
+                assert recovery.load(tid).run_coordination.get("resume_kind") == "planning_continue"
                 next_request = len(requests)
                 await send("继续")
                 assert requests[next_request].budget.remaining_tokens == 819200

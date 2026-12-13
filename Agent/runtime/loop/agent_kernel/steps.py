@@ -483,20 +483,32 @@ def _visible_stream_active(*, task: Any, planning_delivery: bool,
 
 def _interrupted_terminal_payload(*, planning_delivery: bool,
                                   claim_active: bool, gap: str | None,
-                                  truncated: bool) -> dict[str, Any]:
+                                  truncated: bool,
+                                  budget_exhausted: bool = False) -> dict[str, Any]:
     """预算/长度中断的统一业务结算。
 
     声明协议激活时，中断没有产生可核对终答，即使旧稿没有覆盖缺口也按
     未完成结算。未启用声明协议的规划交付沿用 gap 口径（长度截断一律
     未完成）；纯普通对话保持原空载荷语义。
+
+    规划上下文的 incomplete 终态附带恢复契约 ``resume_kind``：
+    预算收尾为 planning_budget，其余未完成为 planning_continue；
+    门面据此落 RecoveryState，下一次「继续」优先读契约，不再回查
+    上一 Run 的用户消息推导预算档（旧终端无契约时保留该兜底）。
     """
     if claim_active:
-        return {"business_outcome": "incomplete"}
-    if planning_delivery:
+        result = {"business_outcome": "incomplete"}
+    elif planning_delivery:
         if truncated:
-            return {"business_outcome": "incomplete"}
-        return {"business_outcome": "incomplete" if gap else "complete"}
-    return {}
+            result = {"business_outcome": "incomplete"}
+        else:
+            result = {"business_outcome": "incomplete" if gap else "complete"}
+    else:
+        return {}
+    if result.get("business_outcome") == "incomplete" and (planning_delivery or claim_active):
+        result["resume_kind"] = ("planning_budget" if budget_exhausted
+                                 else "planning_continue")
+    return result
 
 
 def _project_final_answer(rt, ctx: KernelContext, state: Mapping[str, Any],
@@ -1454,7 +1466,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 # 已激活但终答未能核对时不得落到默认 complete。
                 outcome = _interrupted_terminal_payload(
                     planning_delivery=bool(check_planning),
-                    claim_active=claim_active, gap=gap, truncated=False)
+                    claim_active=claim_active, gap=gap, truncated=False,
+                    budget_exhausted=True)
                 if outcome:
                     updates["terminal_payload"] = outcome
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
@@ -1506,7 +1519,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
                 return {"content_parts": parts + [text],
-                        "terminal_payload": {"business_outcome": "incomplete"}}
+                        "terminal_payload": {"business_outcome": "incomplete",
+                                             "resume_kind": "planning_continue"}}
             # 声明协议激活时由下方声明裁决唯一决定终态，避免覆盖缺口
             # 与声明各写一次 complete/incomplete 互相覆盖。
             if not claim_active:
@@ -1550,7 +1564,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
                 return {"content_parts": content_parts + [text],
-                        "terminal_payload": {"business_outcome": "incomplete"}}
+                        "terminal_payload": {"business_outcome": "incomplete",
+                                             "resume_kind": "planning_continue"}}
             if decision["kind"] == "complete":
                 # 本轮确有成功保存但终答正文为空（模型只提交了声明）：
                 # 先提示模型用面向用户的文字确认改动，避免已完成却沉默

@@ -580,7 +580,10 @@ class PersistentHeritageHarness:
             pending_interaction_id=None,
             run_coordination={"run_id": run_id, "status": status.value,
                               "budget_exhausted": bool(budget_exhausted),
-                              "planning_incomplete": planning_incomplete},
+                              "planning_incomplete": planning_incomplete,
+                              # 内核显式恢复契约（无契约的旧终端不带此键）
+                              **({"resume_kind": completion["resume_kind"]}
+                                 if completion.get("resume_kind") else {})},
         )
         self._recovery_store.save(run.thread_id, recovery_state)
 
@@ -652,6 +655,9 @@ class PersistentHeritageHarness:
                 return False
             previous = recovery.run_coordination or {}
             if previous.get("planning_incomplete"):
+                return True
+            # 显式恢复契约优先于下方历史回查：内核终态已声明恢复模式。
+            if previous.get("resume_kind") in {"planning_budget", "planning_continue"}:
                 return True
             # Older runs have no planning outcome. Require an actual plan request
             # from the immediately preceding run before using its budget signal.

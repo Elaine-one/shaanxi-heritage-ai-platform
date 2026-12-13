@@ -156,7 +156,7 @@ class TestPlanningBudgetAtModelCallBoundary:
             _config(), context=ctx))
         assert final["budget_exhausted"] is True
         assert final["content_parts"][-1].startswith("（系统：这次处理到执行上限")
-        assert final.get("terminal_payload") == ({"business_outcome": "incomplete"} if planning else {})
+        assert final.get("terminal_payload") == ({"business_outcome": "incomplete", "resume_kind": "planning_budget"} if planning else {})
         assert ("第 1–6 天还没有排好" in final["content_parts"][-1]) is planning
 
 
@@ -325,7 +325,7 @@ class TestAskSuspendResume:
         adapter.kernel = ctx
         final = asyncio.run(graph.ainvoke(_initial("12月19日想去看农民画"), _config(), context=ctx))
         assert final["planning_delivery_requested"] is True
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         # 系统缺口只能追加、不能替换正文：模型原话保留，缺口在其后。
         visible = "".join(final["content_parts"])
         assert "已全部安排" in visible
@@ -358,7 +358,7 @@ class TestAskSuspendResume:
         if truncated_tool_call:
             # 含未完整工具调用：不续写、不执行工具；已生成正文保留，
             # 截断说明追加其后，仍落未完成。
-            assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+            assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
             assert final["content_parts"] == [
                 "新行程已经保存", "\n\n回复达到长度上限，未能完整输出。"]
             assert final["total_tokens"] == 8
@@ -403,7 +403,7 @@ class TestAskSuspendResume:
         initial = {**_initial(), "planning_delivery_requested": True}
         final = asyncio.run(graph.ainvoke(initial, _config(), context=_ctx))
         assert model.steps_taken == 3
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         visible = "".join(final["content_parts"])
         for text in frag:
             assert text in visible
@@ -535,7 +535,7 @@ class TestAskSuspendResume:
         assert budgets[:2] == [128000, 819199]
         assert final["planning_active"] is True
         assert final.get("no_progress_rounds") == 1
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
 
     @pytest.mark.parametrize("repair", [False, True])
     def test_saved_trip_then_changed_requirements_rechecks_before_final_reply(self, repair):
@@ -581,7 +581,9 @@ class TestAskSuspendResume:
             assert "旧行程可以直接生成" in visible
             assert (visible.index("旧行程可以直接生成")
                     < visible.index("按最新条件的调整还没有完成"))
-        assert final["terminal_payload"] == {"business_outcome": "complete" if repair else "incomplete"}
+        assert final["terminal_payload"] == (
+            {"business_outcome": "complete"} if repair
+            else {"business_outcome": "incomplete", "resume_kind": "planning_continue"})
         assert owner["writes"] == (2 if repair else 1)
         if repair:
             assert "已按最新预算核对并保存" in visible
@@ -970,7 +972,7 @@ class TestTurnClaimProtocol:
             model, snapshot=_claim_snapshot())
         final = asyncio.run(graph.ainvoke(
             _claim_state(planning_delivery_requested=True), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         assert model.steps_taken == 2
         visible = "".join(final["content_parts"])
         # 声明核对失败不能抹掉模型已经给出的可读回答；系统事实摘要追加，
@@ -1035,7 +1037,7 @@ class TestTurnClaimProtocol:
                 "write_status": "ok",
             }), _config(), context=ctx))
         assert model.steps_taken == 2
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         visible = "".join(final["content_parts"])
         assert "行程已保存。" in visible
         assert conflict in visible
@@ -1118,7 +1120,7 @@ class TestTurnClaimProtocol:
         graph, _adapter, ctx, _store = _claim_kernel(
             model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         visible = "".join(final["content_parts"])
         assert "没有成功的保存回执" in visible
         assert "第二天已经改好并保存" in visible
@@ -1218,7 +1220,7 @@ class TestTurnClaimProtocol:
             model, tools=[make_tool("edit_working_draft", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         assert "不是本轮成功保存返回的版本" in "".join(final["content_parts"])
 
     def test_failed_write_then_success_uses_last_receipt(self):
@@ -1263,7 +1265,7 @@ class TestTurnClaimProtocol:
             model, tools=[make_tool("edit_working_draft", edit)],
             snapshot=_claim_snapshot(revision="rev-2", version=2, digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         assert "条件又有更新" in "".join(final["content_parts"])
 
     @pytest.mark.parametrize("read_revision, complete", [
@@ -1285,7 +1287,8 @@ class TestTurnClaimProtocol:
             snapshot=_claim_snapshot(revision="rev-1"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {
-            "business_outcome": "complete" if complete else "incomplete"}
+            "business_outcome": "complete" if complete else "incomplete",
+            **({} if complete else {"resume_kind": "planning_continue"})}
         if not complete:
             assert "不是当前版本" in "".join(final["content_parts"])
 
@@ -1298,7 +1301,7 @@ class TestTurnClaimProtocol:
         graph, _adapter, ctx, _store = _claim_kernel(
             model, snapshot=_claim_snapshot())
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         assert "没有完成行程交付" in "".join(final["content_parts"])
 
     def test_answer_only_weak_context_completes(self):
@@ -1339,7 +1342,7 @@ class TestTurnClaimProtocol:
             model, tools=tools, snapshot=snapshot)
         final = asyncio.run(graph.ainvoke(
             _claim_state(**overrides), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         assert "不能按普通咨询结束" in "".join(final["content_parts"])
 
     def test_loaded_skill_only_changes_budget_not_delivery_obligation(self):
@@ -1378,7 +1381,8 @@ class TestTurnClaimProtocol:
             snapshot=_claim_snapshot(revision="rev-2", digest=digest))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {
-            "business_outcome": "complete" if complete else "incomplete"}
+            "business_outcome": "complete" if complete else "incomplete",
+            **({} if complete else {"resume_kind": "planning_continue"})}
         if not complete:
             assert "内容与本次请求开始时的版本不一致" in "".join(
                 final["content_parts"])
@@ -1396,7 +1400,7 @@ class TestTurnClaimProtocol:
             model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert model.steps_taken == 3
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         visible = "".join(final["content_parts"])
         assert "已经保存好了" in visible
         assert "可直接说继续" in visible
@@ -1420,7 +1424,7 @@ class TestTurnClaimProtocol:
         final = asyncio.run(graph.ainvoke(_claim_state(
             planning_delivery_requested=delivery_requested), _config(), context=ctx))
         assert final["budget_exhausted"] is True
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_budget"}
         assert model.steps_taken == 1
 
     @pytest.mark.parametrize("claim, snapshot, receipts", [
@@ -1479,7 +1483,7 @@ class TestTurnClaimProtocol:
             Command(resume="3 天"), _config(), context=ctx2))
         assert final["turn_claim_baseline"]["revision_id"] == "rev-1"
         assert final["turn_claim_baseline"]["requirements_version"] == 1
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
 
     def test_first_planning_activates_protocol_within_run(self):
         holder = {"snapshot": None}
@@ -1588,7 +1592,7 @@ class TestTurnClaimProtocol:
             model, snapshot=broken)
         final = asyncio.run(graph.ainvoke(_claim_state(
             baseline={"unverifiable": True}), _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         visible = "".join(final["content_parts"])
         assert "无法读取行程的权威状态" in visible
         # 权威状态不可读只否定“保存结论”，不否定模型已经给出的可读回答。
@@ -1624,7 +1628,7 @@ class TestTurnClaimProtocol:
         adapter.kernel = forged
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=forged))
         # 检查点基线是需求版本 1，当前已是 2 → 强义务；伪造上下文不能把它抹掉。
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         assert final["turn_claim_baseline"]["requirements_version"] == 1
 
 
@@ -1828,7 +1832,7 @@ class TestTurnClaimWireToKernel:
         # 非法声明（changed 缺 revision_id）必须给出参数级纠正提示，
         # 而不是重复“必须调用”的缺失提示。
         assert "参数不合法" in visible
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         content = "".join(final["content_parts"])
         # 数据写入与否由系统正式裁决；模型的可读终答不能被摘要替换。
         assert "已经保存好了" in content
