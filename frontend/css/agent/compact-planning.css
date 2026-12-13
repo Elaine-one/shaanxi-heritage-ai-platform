@@ -1,21 +1,8 @@
-/* 个人中心「智能规划」简略对话（B07-C19 D-1 的纯对话入口）。
- *
- * 与完整工作台（agent-workbench.css）的关系：观感同源、能力不同。
- * 同源——消息行结构、头像、气泡、输入区与工作台同一套口径，两处一起改；
- * 不同——本入口不呈现规划草稿条与问答卡（C19 D-1 已收敛到工作台），
- * 左侧历史栏默认收起（工作台默认展开）。 */
+/* 个人中心「智能规划」简略对话（ 的纯对话入口）。 * * 与完整工作台（agent-workbench.css）的关系：观感同源、能力不同。 * 同源——消息行结构、头像、气泡、输入区与工作台同一套口径，两处一起改； * 不同——本入口不呈现规划草稿条与问答卡（ 已收敛到工作台）， * 左侧历史栏默认收起（工作台默认展开）。 */
 
 .planning-open-full { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: #927b58; font-size: 15px; text-decoration: none; border-radius: 7px; }
 .planning-open-full:hover { color: var(--shaanxi-red); background: #fff1ee; }
-/* 高度不再自算视口：本区块是 .profile-content 的 flex 子项，由
-   .content-section.active 的 flex: 1 撑满白框高度，内部
-   .planning-compact-messages 自行滚动。原先的 calc(100vh - 235px)
-   会让智能规划 tab 顶破白框（2560×1271 下 1086px，比其余 tab 高 75px；
-   1440×900 下 715px 对 709px）。
-
-   行方向改为横向（左历史栏 + 右对话列）后，定高链条不变：本块仍是
-   flex: 1 + min-height: 0，滚动仍由 .planning-compact-messages 承担，
-   中间只多一层同样 min-height: 0 的 .planning-compact-main。 */
+/* 高度不再自算视口：本区块是 .profile-content 的 flex 子项，由 .content-section.active 的 flex: 1 撑满白框高度，内部 .planning-compact-messages 自行滚动。原先的 calc(100vh - 235px) 会让智能规划 tab 顶破白框（2560×1271 下 1086px，比其余 tab 高 75px； 1440×900 下 715px 对 709px）。 行方向改为横向（左历史栏 + 右对话列）后，定高链条不变：本块仍是 flex: 1 + min-height: 0，滚动仍由 .planning-compact-messages 承担， 中间只多一层同样 min-height: 0 的 .planning-compact-main。 */
 #planning-section { flex-direction: column; }
 #planning-section.active { display: flex; }
 #planning-section .section-title { flex: 0 0 auto; }
@@ -25,9 +12,7 @@
 .planning-compact-history { position: relative; display: flex; flex: 0 0 auto; flex-direction: column; width: 46px; border-right: 1px solid #eee8db; background: #fdfbf6; transition: width .2s ease; }
 .planning-compact-history[data-expanded="1"] { width: 232px; }
 
-/* 收起态窄条：展开开关（»）+ 新建对话（+）。
-   原先是单个「时钟」图标：语义是「历史记录」而非「展开/收起」，收起后
-   也进不了新建对话。改用方向性图标，并补一个新建入口。 */
+/* 收起态窄条：展开开关（»）+ 新建对话（+）。 原先是单个「时钟」图标：语义是「历史记录」而非「展开/收起」，收起后 也进不了新建对话。改用方向性图标，并补一个新建入口。 */
 .planning-compact-rail-toggle,
 .planning-compact-rail-new { display: inline-flex; width: 100%; flex: 0 0 auto; align-items: center; justify-content: center; border: 0; background: none; color: #927b58; font-size: 13px; cursor: pointer; transition: color .18s ease, background .18s ease; }
 .planning-compact-rail-toggle { height: 42px; }
@@ -38,8 +23,7 @@
 .planning-compact-rail-new:focus-visible { outline: 3px solid rgba(193, 48, 48, .3); outline-offset: -3px; }
 .planning-compact-rail-toggle:active,
 .planning-compact-rail-new:active { background: rgba(193, 48, 48, .14); }
-/* 展开后窄条按钮整体让位：展开态由标题行里的收起钮与常驻「新建对话」
-   承担，同一动作不在屏上出现两次。 */
+/* 展开后窄条按钮整体让位：展开态由标题行里的收起钮与常驻「新建对话」 承担，同一动作不在屏上出现两次。 */
 .planning-compact-history[data-expanded="1"] .planning-compact-rail-toggle,
 .planning-compact-history[data-expanded="1"] .planning-compact-rail-new { display: none; }
 .planning-compact-history-body { display: none; }
@@ -75,28 +59,22 @@
 /* 引导进入完整工作台：与普通说明拉开层级，但不做成整块按钮。 */
 .planning-compact-empty .planning-compact-empty-tip { color: #8d2925; font-weight: 600; }
 
-/* 消息行：头像 + 正文。气泡贴合内容（宽度由内容决定，只受行的上限约束），
-   不再像此前那样每条恒为 min(760px, 86%) 的定宽块——「你好啊」三个字
-   占满 760px 就是这么来的。 */
+/* 消息行：头像 + 正文。气泡贴合内容（宽度由内容决定，只受行的上限约束）， 不再像此前那样每条恒为 min(760px, 86%) 的定宽块——「你好啊」三个字 占满 760px 就是这么来的。 */
 .planning-compact-row { display: flex; gap: 10px; align-items: flex-start; max-width: min(760px, 92%); margin: 8px 0; }
 .planning-compact-row.is-user { align-self: flex-end; flex-direction: row-reverse; }
 .planning-compact-row.is-assistant { align-self: flex-start; }
 .planning-compact-body { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 
-/* 头像：用户侧与站点同源（auth.js 发布 --ph-user-avatar），无图时回退
-   首字母；助手侧为占位实现，设 --ph-assistant-avatar 即可换成专门头像
-   （届时同时移除 .is-assistant 内的占位图标）。 */
+/* 头像：用户侧与站点同源（auth.js 发布 --ph-user-avatar），无图时回退 首字母；助手侧为占位实现，设 --ph-assistant-avatar 即可换成专门头像 （届时同时移除 .is-assistant 内的占位图标）。 */
 .planning-compact-avatar { display: inline-flex; width: 30px; height: 30px; flex: 0 0 30px; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-size: 12px; background-size: cover; background-position: center; background-repeat: no-repeat; }
 .planning-compact-avatar.is-assistant { background-color: #a88647; background-image: var(--ph-assistant-avatar, none); }
 .planning-compact-avatar.is-user { background-color: var(--shaanxi-red); background-image: var(--ph-user-avatar, none); }
 .planning-compact-avatar.is-user::after { content: var(--ph-user-initial, ""); }
 
-/* 助手消息不用背景气泡（B07-D22/P3，对齐 deepseek-harness 与工作台）：
-   思考行/正文在同一消息体内按行堆叠，直接排版在页面背景上；只有用户
-   消息是气泡。 */
+/* 助手消息不用背景气泡（/，对齐 deepseek-harness 与工作台）： 思考行/正文在同一消息体内按行堆叠，直接排版在页面背景上；只有用户 消息是气泡。 */
 .planning-compact-message { max-width: 100%; margin: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
 .planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; text-align: center; }
-/* P4：交互提问行——轻面板形态（与完整页同语言）。 */
+/* 交互提问行——轻面板形态（与完整页同语言）。 */
 .planning-compact-row.is-question .planning-compact-message.assistant {
     padding: 10px 14px;
     border: 1px solid rgba(212, 185, 106, 0.55);
@@ -104,7 +82,7 @@
     border-radius: 0 12px 12px 12px;
     background: #fff8ec;
 }
-/* 终态失败/限制通知：系统通知灰卡（与工作台同语言，2026-11-08）。 */
+/* 终态失败/限制通知：系统通知灰卡（与工作台同语言）。 */
 .planning-compact-row.is-notice .planning-compact-avatar { background-color: #9a8d73; }
 .planning-compact-row.is-notice .planning-compact-message.assistant {
     padding: 9px 13px;
@@ -117,7 +95,7 @@
     line-height: 1.7;
 }
 
-/* P4 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
+/* 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
 .planning-compact-message.assistant { color: #3c3629; line-height: 1.85; font-size: 15px; }
 .planning-compact-message.assistant h1, .planning-compact-message.assistant h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }
 .planning-compact-message.assistant h1 + p, .planning-compact-message.assistant h2 + p { margin: 0 0 14px; color: #7a6f5c; }
@@ -130,7 +108,7 @@
 .planning-compact-message.assistant hr { margin: 22px 0; border: 0; border-top: 1px solid #eee3cf; }
 .planning-compact-message.assistant > :first-child { margin-top: 0; }
 .planning-compact-message.assistant > :last-child { margin-bottom: 0; }
-/* 富格式（与工作台 P2 同源）：表格/代码块观感一致。 */
+/* 富格式（与工作台 同源）：表格/代码块观感一致。 */
 .planning-compact-message.assistant table { border-collapse: collapse; margin: .6em 0; width: auto; max-width: 100%; font-size: 13px; }
 .planning-compact-message.assistant th,
 .planning-compact-message.assistant td { border: 1px solid #e8dcc4; padding: 5px 8px; text-align: left; vertical-align: top; }
@@ -139,18 +117,16 @@
 .planning-compact-message.assistant pre { overflow-x: auto; padding: 8px 10px; border-radius: 8px; background: #f6efe0; color: #403b33; }
 .planning-compact-message.assistant code { padding: 1px 4px; border-radius: 4px; background: #f6efe0; }
 .planning-compact-message.assistant pre code { padding: 0; background: transparent; }
-/* C16 受控流式：流式节点与取消按钮（终态后以 Transcript 校准替换）。 */
+/* 受控流式：流式节点与取消按钮（终态后以 Transcript 校准替换）。 */
 .planning-compact-message.assistant.is-streaming { color: #756a5a; font-style: italic; }
-/* 乐观回声（B07-C22 §4.5）：本地先显示的用户消息，未经服务端 Transcript
-   校准前轻微降透明度；与工作台 .message.is-pending 同语义。 */
+/* 乐观回声（ §4.5）：本地先显示的用户消息，未经服务端 Transcript 校准前轻微降透明度；与工作台 .message.is-pending 同语义。 */
 .planning-compact-row.is-pending .planning-compact-message { opacity: .7; }
 
 /* ── 输入区：单行起、随输入增高、到上限后内部滚动 ────────── */
 .planning-compact-form { flex: 0 0 auto; padding: 8px clamp(16px, 3vw, 44px) 10px; background: #fff; }
 .planning-compact-composer { display: flex; gap: 8px; align-items: flex-end; padding: 5px 5px 5px 16px; border: 1px solid #e3d9c6; border-radius: 24px; background: #fffdf9; transition: border-color .2s ease, box-shadow .2s ease; }
 .planning-compact-composer:focus-within { border-color: var(--shaanxi-red); box-shadow: 0 0 0 3px rgba(193, 48, 48, .08); }
-/* max-height 与 compact-planning.js 的 INPUT_MAX_HEIGHT 必须一致：
-   到顶前由脚本把 height 顶到 scrollHeight，到顶后 overflow-y 出滚动条。 */
+/* max-height 与 compact-planning.js 的 INPUT_MAX_HEIGHT 必须一致： 到顶前由脚本把 height 顶到 scrollHeight，到顶后 overflow-y 出滚动条。 */
 .planning-compact-composer textarea { display: block; width: 100%; min-height: 24px; max-height: 168px; padding: 7px 0; border: 0; outline: 0; resize: none; background: transparent; color: #33291f; font: inherit; font-size: 14px; line-height: 1.5; overflow-y: auto; }
 .planning-compact-send { display: inline-flex; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: var(--shaanxi-red); color: #fff; font-size: 13px; cursor: pointer; transition: background .2s ease, opacity .2s ease; }
 .planning-compact-send:hover:not(:disabled) { background: #a82626; }
@@ -170,9 +146,7 @@
 .planning-compact-thread:active,
 .planning-compact-send:active { transform: translateY(1px) scale(.985); }
 
-/* ── 滚动条：细、低对比、悬停才加深 ─────────────────────────
-   历史列表与消息区此前直接用系统默认滚动条（Windows 经典款约 16px 宽、
-   带上下箭头），在 232px 宽的历史栏里会吃掉近 1/5 宽度。 */
+/* ── 滚动条：细、低对比、悬停才加深 ───────────────────────── 历史列表与消息区此前直接用系统默认滚动条（Windows 经典款约 16px 宽、 带上下箭头），在 232px 宽的历史栏里会吃掉近 1/5 宽度。 */
 .planning-compact-thread-list,
 .planning-compact-messages,
 .planning-compact-composer textarea {
@@ -205,9 +179,7 @@
     .planning-compact-actions > span:first-child { display: none; }
 }
 
-/* ── B07-D22/P3：过程折叠行（与工作台同源，对齐 deepseek-harness）──
-   26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠；
-   折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
+/* ── /过程折叠行（与工作台同源，对齐 deepseek-harness）── 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
 .thinking-row { margin: 0; font-size: 13px; }
 .thinking-row > summary {
     display: flex; align-items: center; gap: 8px; min-height: 26px;
@@ -237,8 +209,7 @@
     .thinking-row.is-running > summary { animation: none; }
 }
 .thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
-/* 工具活动行（P3）：与思考行同高度的进行中提示。 */
+/* 工具活动行：与思考行同高度的进行中提示。 */
 .activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
 
-/* 受控块与代码块 chrome 的样式统一在
-   css/components/assistant-blocks.css 维护，本文件不再复制。 */
+/* 受控块与代码块 chrome 的样式统一在 css/components/assistant-blocks.css 维护，本文件不再复制。 */

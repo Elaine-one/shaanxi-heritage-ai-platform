@@ -1,19 +1,19 @@
 /*
- * 交互式非遗旅行规划问答卡（canonical /api/v1；B07-C10，B07-C19 重构）。
+ * 交互式非遗旅行规划问答卡（canonical /api/v1）。
  *
  * 唯一宿主是完整工作台（agent-workbench.html）：agent-workbench.js 以
  * autoLoad:false 显式 init，并在 Thread 切换处调用 sync。个人中心简略
- * 入口自 B07-C19 起为纯对话，不再绑定本模块。
+ * 入口为纯对话，不绑定本模块。
  *
  * 草稿真相在服务端：收藏经 Django session 认证的 allow-list bridge 读取；
  * 用户作答提交受控值，服务端返回的 readiness/摘要/卡片整体重绘。
- * C50：对话工具维护真实行程工作稿；「生成 旅行攻略」交给当前聊天
- * C71：生成成功后自动保存并推进版本；旧的二段式保存链已退役。
+ * 对话工具维护真实行程工作稿；生成攻略交给当前聊天：生成成功后自动保存
+ * 并推进版本（旧的二段式保存链已退役）。
  * 恢复/取消观察器仍保留，供刷新时恢复迁移前的在途任务，不是新按钮入口。
  *
- * C39：本模块只投影服务端规划状态并承接受控生成/确认操作。
+ * 本模块只投影服务端规划状态并承接受控生成/确认操作。
  * 意图识别、建草稿和条件补全由 Agent 工具完成；交互问题由共享组件承接。
- * 不再提供前端 proposals、手动建草稿或固定问题队列。
+ * 不提供前端 proposals、手动建草稿或固定问题队列。
  *
  * 安全边界：服务端字段一律 createElement/textContent 渲染，不使用
  * innerHTML；API 基址固定同源 /api/v1；不把 Cookie 发往第三方；不把
@@ -33,7 +33,7 @@
     var PRIORITY_LABELS = {
         manual: '手动勾选', favorites: '收藏偏好', knowledge_fill: '知识库补足',
     };
-    /* 交通方式词表与服务端 KNOWN_TRANSPORT_MODES 五值对齐（B07-C18 D-3；
+    /* 交通方式词表与服务端 KNOWN_TRANSPORT_MODES 五值对齐（ ；
      * 未知值原样显示，不编造标签）。 */
     var MODE_LABELS = {
         self_driving: '自驾', public_transport: '公共交通', charter: '包车',
@@ -44,14 +44,14 @@
         confirmed: '已确认', estimated: '估算',
         unavailable: '暂无数据', needs_confirmation: '待确认',
     };
-    /* 日程条类型词表与服务端日程项 kind 对齐（真机 2026-10-16：快照
+    /* 日程条类型词表与服务端日程项 kind 对齐（：快照
      * 时间轴漏出 raw 值 "transport"/"heritage"；未知值原样显示）。 */
     var KIND_LABELS = {
         heritage: '非遗参观', dining: '餐饮', poi: '游览点',
         transport: '交通衔接', lodging: '住宿', rest: '休息',
         optional: '可选安排',
     };
-    /* 候选期三态标题与横幅（B07-C13；接受与最终确认拆为两段动作）。 */
+    /* 候选期三态标题与横幅（；接受与最终确认拆为两段动作）。 */
     var CANDIDATE_TITLES = {
         candidate_ready: '行程工作稿',
         failed: '本次路线未通过可接受性校验（诊断已保留）',
@@ -182,7 +182,7 @@
             /* 右栏快照最近一次因候选状态跃迁被自动掀开时所对应的状态
              * （避免用户手动关掉面板后被重绘又弹出来）。 */
             autoOpenedSnapshotFor: null,
-            /* 重新生成会话内对比（B07-C13 §1.6）：上一候选仅存内存，
+            /* 重新生成会话内对比（ §1.6）：上一候选仅存内存，
              * 跨刷新/跨草稿不持久化（revision 无候选间 lineage）。 */
             prevCandidate: null, candidateDiff: null,
         };
@@ -193,9 +193,9 @@
             timer: null, active: false, startedAt: 0,
             runId: null, closeStream: null, cancelling: false,
         };
-        /* 终态广播监听器（消息流一行引导用；C16 D-4）。 */
+        /* 终态广播监听器（消息流一行引导用； ）。 */
         var terminalListeners = [];
-        /* 草稿状态变化监听（B07-C22 §4.4）：工作台据此切换常驻入口
+        /* 草稿状态变化监听（ §4.4）：工作台据此切换常驻入口
          * chip 的文案与行为（renderDraftState 是草稿显隐的唯一汇聚点）。 */
         var draftListeners = [];
 
@@ -215,13 +215,13 @@
             start: root.querySelector('[data-ph-plan="start"]'),
             cancelRun: root.querySelector('[data-ph-plan="cancel-run"]'),
             startNote: root.querySelector('[data-ph-plan="start-note"]'),
-            /* B07-C22 §4.3：动作按钮条与候选动作容器（输入框上方固定层）。 */
+            /* §4.3：动作按钮条与候选动作容器（输入框上方固定层）。 */
             actionBar: root.querySelector('[data-ph-plan="action-bar"]'),
             candidateActions: root.querySelector('[data-ph-plan="candidate-actions"]'),
             candidateFindings: root.querySelector('[data-ph-plan="candidate-findings"]'),
             discard: root.querySelector('[data-ph-plan="discard"]'),
         };
-        /* 单卡槽所在的一问一答容器（B07-C19 D-4）：空槽时整块收起，
+        /* 单卡槽所在的一问一答容器：空槽时整块收起，
          * 不在对话流末尾留空白条。 */
 
         function setStatus(text, isError) {
@@ -248,7 +248,7 @@
             setCancelButton();
         }
 
-        /* ── 草稿显隐汇聚点（B07-C19 D-3，B07-C32 收窄职责）─────────
+        /* ── 草稿显隐汇聚点（ ， 收窄职责）─────────
          * 草稿的呈现已全部落在右栏快照，本函数不再画任何草稿界面，只剩
          * 两件事：把「有没有草稿」同步给固定操作条与欢迎卡；在候选跃迁
          * 进 candidate_ready 时掀开右栏——完整候选明细只在那边，不打开
@@ -264,7 +264,7 @@
                 if (candidateStatus === 'candidate_ready') openSnapshotPanel();
             }
             if (!candidateStatus) state.autoOpenedSnapshotFor = null;
-            /* B07-C22 §4.3：固定操作条（开始/取消/候选动作）随草稿显隐。 */
+            /* §4.3：固定操作条（开始/取消/候选动作）随草稿显隐。 */
             if (nodes.actionBar) nodes.actionBar.hidden = !hasDraft;
             /* 有草稿时收起欢迎卡（其内「开始规划」入口随之隐藏），
              * 由 CSS 承接，避免与 agent-workbench.js 的显隐逻辑打架。 */
@@ -274,15 +274,7 @@
 
         function hasDraft() { return !!state.draft; }
 
-        function applyWorkingView(view) {
-            state.workingPlan = view || null;
-            state.delivery = view && view.delivery ? view.delivery : null;
-            renderSnapshot();
-            notifyDraftChange();
-            return state.delivery;
-        }
-
-        /* 摘要构建（B07-C19.1 #2；B07-C22 §5 起草稿条与右栏快照共用同一
+        /* 摘要构建（ #2； §5 起草稿条与右栏快照共用同一
          * 投影逻辑）。
          * 数据来自服务端 readiness.summary_lines 的受控投影——不新增
          * 字段、不编造，只在渲染层按全角冒号切分；不含量词的行（如
@@ -311,7 +303,7 @@
             return { grid: cards, notes: notes };
         }
 
-        /* ── 右栏「规划快照」（B07-C22 §5）──────────────────────────
+        /* ── 右栏「规划快照」（ §5）──────────────────────────
          * 面板默认态（有草稿时）：草稿摘要/就绪缺口/候选概要/待确认项，
          * 数据全部来自本面板已加载的草稿状态——同源数据，双处呈现一致。
          * 可见期间 2s 轮询草稿版本：版本未变不动任何 UI（用户可能正填
@@ -413,7 +405,7 @@
             }
             var working = state.workingPlan;
             if (working && working.days && working.days.length) {
-                /* C71 工作稿就是候选：右侧逐日展示，对话继续用 edit_working_draft
+                /* 工作稿就是候选：右侧逐日展示，对话继续用 edit_working_draft
                    调整；完整报告仍由报告卡/我的规划生成。 */
                 var workingCard = el('div', 'ph-plan-snapshot-candidate-card');
                 workingCard.appendChild(el('p', 'ph-plan-snapshot-candidate-title',
@@ -474,10 +466,10 @@
                     stats.appendChild(stat);
                 });
                 card.appendChild(stats);
-                /* 完整候选明细（B07-C31）：逐日停靠、路段、交通可达性、
+                /* 完整候选明细：逐日停靠、路段、交通可达性、
                    待确认项、取舍与假设。原先右栏只有「3 天 · 7 个项目」
                    这行数字，读不到行程本身，确认动作等于盲签——明细只
-                   只存在于右栏快照（B07-C32 撤掉草稿条后更无第二处）。
+                   只存在于右栏快照（ 撤掉草稿条后更无第二处）。
                    摘要卡里那份「前 3 条待确认」预览随之删掉：下方明细
                    已列全，同屏重复两遍反而看不清。
                    明细必须挂在**摘要卡内部**：它是同一张卡的下半截，
@@ -487,7 +479,7 @@
                 if (detail) card.appendChild(detail);
                 node.appendChild(card);
             }
-            /* 手动刷新入口（B07-C32）：原先是草稿条里那颗「刷新」，随草稿
+            /* 手动刷新入口：原先是草稿条里那颗「刷新」，随草稿
                条一并删除就没了手动兜底——可见期内虽有 2s 轮询，但轮询只在
                版本真的变了才重绘，读取一时失败（如 Run 刚结束时的短暂 404）
                会一直停在旧画面上，没有重试的地方。放快照底部。 */
@@ -502,29 +494,7 @@
         function pollSnapshotTick() {
             if (!snapshotPanel.active || !state.draft || snapshotPanel.busy) return;
             snapshotPanel.busy = true;
-            var threadId = state.threadId || state.draft.thread_id;
-            var epoch = loadEpoch;
-            request('/planning/drafts/' + encodeURIComponent(state.draft.draft_id))
-                .then(function (fresh) {
-                    if (epoch !== loadEpoch || threadId !== state.threadId) return null;
-                    if (fresh && state.draft && fresh.version !== state.draft.version) {
-                        return refreshDraft();
-                    }
-                    // 草稿版本不变时工作稿仍可能被模型修改；交付资格必须随
-                    // 工作稿刷新，否则面板会停留在旧的“不能生成”。
-                    if (!threadId) return null;
-                    return request('/threads/' + encodeURIComponent(threadId) + '/working-plan')
-                        .then(function (view) {
-                            if (epoch !== loadEpoch || threadId !== state.threadId) return;
-                            var next = view && view.delivery ? view.delivery : null;
-                            var nextPlan = view || null;
-                            if (JSON.stringify(next) !== JSON.stringify(state.delivery)
-                                    || JSON.stringify(nextPlan) !== JSON.stringify(state.workingPlan)) {
-                                applyWorkingView(nextPlan);
-                            }
-                        });
-                })
-                .catch(function () { /* 轮询失败静默：不打扰用户 */ })
+            refreshDraft(true)
                 .finally(function () { snapshotPanel.busy = false; });
         }
 
@@ -546,7 +516,7 @@
             }
         }
 
-        /* 掀开右栏并落在快照态（B07-C31）。面板显隐归工作台（
+        /* 掀开右栏并落在快照态。面板显隐归工作台（
          * agent-workbench.js）所有，规划模块只发请求；宿主没有右栏时
          * 静默跳过，不报错也不降级出第二套 UI。 */
         function openSnapshotPanel() {
@@ -556,14 +526,14 @@
             }
         }
 
-        /* ── 候选行程（B07-C11-E）：只渲染服务端事实，缺数据如实标注 ── */
+        /* ── 候选行程（-E）：只渲染服务端事实，缺数据如实标注 ── */
 
         function renderCandidateNoteItem(container, cssName, prefix, note) {
             var item = el('li', cssName, prefix + note.reason);
             container.appendChild(item);
         }
 
-        /* ── 候选内容呈现（B07-C20）：单日时间轴 + 项目详解卡 ─────────────
+        /* ── 候选内容呈现：单日时间轴 + 项目详解卡 ─────────────
          * 全部文本经 textContent；图片 src 由服务端在领域层收紧为
          * /media/ 站内路径（validate_media_path），前端仍用 createElement
          * 赋值而非 innerHTML，不引入 HTML 注入面。 */
@@ -633,7 +603,7 @@
             if (!profile) return details;
 
             var body = el('div', 'ph-plan-profile-body');
-            /* B07-C21 叙述层：AI 撰写的看点与出行提示（只呈现，不改事实；
+            /* 叙述层：AI 撰写的看点与出行提示（只呈现，不改事实；
              * 服务端已保证叙述引用的 heritage_id 全部真实存在）。 */
             if (stopNote) {
                 if (stopNote.highlight) {
@@ -678,7 +648,7 @@
             return details;
         }
 
-        /* B07-C21 叙述索引：按 day_index / heritage_id 取 AI 撰写的导读与
+        /* 叙述索引：按 day_index / heritage_id 取 AI 撰写的导读与
          * 看点；narration 字段缺席（payload v4 及更早）时各项为空对象。 */
         function narrationIndex(candidate) {
             var narration = candidate.narration || {};
@@ -732,8 +702,8 @@
             });
         }
 
-        /* 候选块构造（B07-C31）：与挂载点分离——构造过程不读任何 DOM 容器，
-         * 调用方拿到节点自行挂载。B07-C32 撤掉草稿条后挂载点只剩右栏快照
+        /* 候选块构造：与挂载点分离——构造过程不读任何 DOM 容器，
+         * 调用方拿到节点自行挂载。 撤掉草稿条后挂载点只剩右栏快照
          * 一处，仍然保留这层分离：构造只依赖 state，测试与复用都按节点取。
          * 无候选/无草稿时返回 null。 */
         function buildCandidateBox() {
@@ -743,9 +713,9 @@
             var draftStatus = candidate.draft_status;
             var generating = state.draft.status === 'generating';
             var box = el('div', 'ph-plan-candidate-box');
-            /* B07-C13 候选期三态外观：edit_requested 灰显（修改前版本）、
+            /* 候选期三态外观：edit_requested 灰显（修改前版本）、
              * approved 强调（已接受待保存）。
-             * B07-C22 §4.2：重新生成进行中——旧候选一并灰显，让「正在
+             * §4.2：重新生成进行中——旧候选一并灰显，让「正在
              * 重新生成」与旧候选同屏时读得出替换关系。 */
             if (draftStatus === 'edit_requested' || generating) {
                 box.classList.add('is-stale');
@@ -757,7 +727,7 @@
             box.appendChild(el('p', 'ph-plan-candidate-title',
                 CANDIDATE_TITLES[draftStatus] || CANDIDATE_TITLES.candidate_ready));
             if (generating) {
-                /* B07-C22 §4.2：重生成中间态横幅；生成完成/失败后随整块
+                /* §4.2：重生成中间态横幅；生成完成/失败后随整块
                  * 重渲消失（loadCandidate/recoverCandidateView 重拉）。 */
                 box.appendChild(el('p', 'ph-plan-candidate-banner is-regenerating',
                     '正在重新生成，完成后上方候选将被替换。'));
@@ -770,7 +740,7 @@
                     'ph-plan-candidate-banner' + (banner.className ? ' ' + banner.className : ''),
                     banner.text));
             }
-            /* 重新生成完成后的会话内变更摘要（B07-C13 §1.6：跨刷新不持久化）。
+            /* 重新生成完成后的会话内变更摘要（ §1.6：跨刷新不持久化）。
              * 渲染不消费 state.candidateDiff——候选期每次 refreshDraft 都会经
              * recoverCandidateView 重拉候选并整块重建，若在渲染处清零，摘要会
              * 在随后任意一次重渲中被抹掉（连一帧都留不住）。清零点固定在候选
@@ -787,7 +757,7 @@
             box.appendChild(el('p', 'ph-plan-candidate-origin', originText));
 
             var narration = narrationIndex(candidate);
-            /* B07-C21 叙述层：AI 撰写的行程总述（服务端只允许模型对已排定
+            /* 叙述层：AI 撰写的行程总述（服务端只允许模型对已排定
              * 骨架做叙述；无叙述字段或撰写失败时整段省略，不降级编文案）。 */
             if (narration.overview) {
                 box.appendChild(el('p', 'ph-plan-narration-overview', narration.overview));
@@ -829,9 +799,9 @@
                 box.appendChild(legList);
             }
 
-            /* 交通可达性（B07-C18 D-3）：payload v3 transit_options 服务端
+            /* 交通可达性：payload v3 transit_options 服务端
              * 事实呈现。字段缺席省略该片段；整体缺席/空数组占位呈现，不
-             * 编造。weather 数据本批不渲染（C15 登记范围仅交通可达性）。 */
+             * 编造。weather 数据本批不渲染（ 登记范围仅交通可达性）。 */
             box.appendChild(el('p', 'ph-plan-candidate-section-title', '交通可达性'));
             var transitList = el('ul', 'ph-plan-candidate-legs');
             (candidate.transit_options || []).forEach(function (option) {
@@ -865,7 +835,7 @@
                 box.appendChild(assumptionList);
             }
 
-            /* B07-C21 建议独立区（P5-c 口径对齐：「补充建议」，免责统一
+            /* 建议独立区（ 口径对齐：「补充建议」，免责统一
              * 收在报告文末一行，快照面板不再重复 AI 免责段）。 */
             if (narration.unverified.length) {
                 var unverified = el('div', 'ph-plan-unverified');
@@ -886,9 +856,9 @@
             return box;
         }
 
-        /* 候选变化的渲染入口（B07-C22 §4.3：候选期动作不嵌在候选块内部，
+        /* 候选变化的渲染入口（ §4.3：候选期动作不嵌在候选块内部，
          * 迁到输入框上方固定操作条 renderCandidateActions，候选块只承载
-         * 展示）。B07-C32 起候选明细只在右栏快照里画，本函数不再挂载任何
+         * 展示）。 起候选明细只在右栏快照里画，本函数不再挂载任何
          * 候选块，只负责把动作条与快照一起刷新——调用点有五处，逐个补
          * 容易漏，漏一处就是动作条与明细对不上。面板未激活时
          * renderSnapshot 首行即返回，无额外开销。 */
@@ -897,8 +867,8 @@
             renderSnapshot();
         }
 
-        /* B07-C22 §4.3：候选期三态动作渲染到固定操作条的 candidate-actions
-         * 容器。三态与按钮映射基本沿用 B07-C13；「重新生成」不再在此重复
+        /* §4.3：候选期三态动作渲染到固定操作条的 candidate-actions
+         * 容器。三态与按钮映射基本沿用 ；「重新生成」不再在此重复
          * 放置——唯一入口是操作条的 start 按钮（setStartButton 已按草稿
          * 状态改名），避免同一动作出现两个按钮。 */
         function renderCandidateActions() {
@@ -910,8 +880,8 @@
              * 都没有意义（服务端同样会拒绝）。 */
             var generating = !!(state.draft && state.draft.status === 'generating');
             var visible = !!(candidate && state.draft && !generating);
-            /* P4 真机修正：提示与动作分离——findings 独立整行小字（有才
-             * 显示），弃稿按钮并入按钮行且排在主按钮之后。 */
+            /* 提示与动作分离——findings 独立整行小字（有才显示），弃稿
+             * 按钮并入按钮行且排在主按钮之后。 */
             var hasFindings = !!(candidate && candidate.findings
                 && candidate.findings.length);
             nodes.candidateFindings.hidden = !visible || !hasFindings;
@@ -927,22 +897,22 @@
             nodes.discard.disabled = state.candidateLoading;
             if (!visible) return;
             if (draftStatus === 'candidate_ready' || draftStatus === 'approved') {
-                /* C71 §7：工作稿是讨论稿，不是待保存预览；报告在生成成功后
+                /* §7：工作稿是讨论稿，不是待保存预览；报告在生成成功后
                    自动保存，已保存成果经报告卡/右侧面板查看，不在此重复入口。 */
             } else if (draftStatus === 'edit_requested') {
                 nodes.candidateActions.appendChild(el('p', 'ph-plan-status',
                     '修改已记录，请继续与助手讨论并更新行程工作稿。'));
 
             } else if (draftStatus === 'confirmed') {
-                /* B07-C14：已确认行程的报告入口——candidate 响应携带
-                 * artifact 才渲染（C14 前旧 confirmed 行如实不渲染）；
+                /* 已确认行程的报告入口——candidate 响应携带
+                 * artifact 才渲染（ 前旧 confirmed 行如实不渲染）；
                  * 新标签打开同一直出 URL，与个人中心"我的规划"共用同一
                  * 报告读取语义，不引入第二套预览 UI。 */
                 if (candidate.artifact && candidate.artifact.artifact_id) {
                     var reportUrl = API_BASE + '/artifacts/'
                         + encodeURIComponent(candidate.artifact.artifact_id)
                         + '/content';
-                    /* B07-C20：优先在工作台右侧整幅面板打开；无面板的
+                    /* 优先在工作台右侧整幅面板打开；无面板的
                        宿主回退为新标签直出。 */
                     var reportButton = el('button',
                         'ph-plan-button is-secondary', '查看报告');
@@ -957,7 +927,7 @@
             }
         }
 
-        /* 会话内停靠集合对比（B07-C13 §1.6）：按 heritage_id 对比新旧
+        /* 会话内停靠集合对比（ §1.6）：按 heritage_id 对比新旧
          * 候选停靠，展示变更摘要行；仅对比，不做任何事实推断。 */
         function candidateStopEntries(itinerary) {
             var entries = [];
@@ -1045,7 +1015,7 @@
         function finishGenerationWatch(kind, code) {
             cancelGenerationWatch();
             var messages = {
-                /* 点面板名而不说方位（B07-C32）：候选明细在右栏快照，窄屏
+                /* 点面板名而不说方位：候选明细在右栏快照，窄屏
                    （≤820px）时那块面板落在对话**下方**——「下方」在桌面端
                    就是错的，「右侧」在窄屏是错的，只有面板名两边都成立。 */
                 done: '候选行程已生成，请在「规划快照」中核对。',
@@ -1137,9 +1107,11 @@
             generationWatch.startedAt = Date.now();
             var tick = function () {
                 if (!state.draft) { cancelGenerationWatch(); return; }
+                var epoch = ++loadEpoch;
                 request('/planning/drafts/' + encodeURIComponent(state.draft.draft_id))
                     .then(function (draft) {
-                        applyDraftResponse(draft);
+                        if (epoch !== loadEpoch) return;
+                        applyDraftResponse(draft, epoch).catch(function () {});
                         if (draft.status === 'generating') {
                             if (Date.now() - generationWatch.startedAt > GENERATION_POLL_TIMEOUT_MS) {
                                 cancelGenerationWatch();
@@ -1159,8 +1131,8 @@
         }
 
         /* 刷新/切换入口后的状态恢复：候选期三态与 confirmed 均拉候选
-         * （B07-C13：edit_requested/approved 各自渲染横幅与灰显），
-         * generating 优先经 runs/active 重建订阅（C16；发现失败或
+         * （edit_requested/approved 各自渲染横幅与灰显），
+         * generating 优先经 runs/active 重建订阅（；发现失败或
          * EventSource 不可用回退轮询），failed 如实提示（不伪造成功）。 */
         var CANDIDATE_VIEW_STATUSES = [
             'candidate_ready', 'edit_requested', 'approved', 'confirmed'];
@@ -1191,7 +1163,7 @@
             if (CANDIDATE_VIEW_STATUSES.indexOf(status) !== -1) {
                 loadCandidate();
             } else if (status === 'generating') {
-                /* B07-C22 §4.2：generating 期间旧候选若还挂在面板上，
+                /* §4.2：generating 期间旧候选若还挂在面板上，
                  * 重渲以应用灰显与「正在重新生成」横幅（onStart 后立即
                  * 生效，不等生成完成）。 */
                 if (state.candidate) renderCandidate();
@@ -1226,37 +1198,34 @@
             });
         }
 
-        function applyDraftResponse(draft) {
+        function applyDraftResponse(draft, epoch, polling) {
             if (!draft || draft.thread_id !== state.threadId) return Promise.resolve(null);
-            var epoch = loadEpoch;
-            state.draft = draft;
-            state.readiness = draft.readiness;
-            renderDraftState();
-            setStartButton();
-            recoverCandidateView();
-            renderSnapshot();
-            var threadId = state.threadId || draft.thread_id;
-            if (!threadId) {
-                state.delivery = null; state.workingPlan = null;
-                return Promise.resolve(null);
-            }
+            var threadId = draft.thread_id;
             return request('/threads/' + encodeURIComponent(threadId) + '/working-plan')
                 .then(function (view) {
                     if (epoch !== loadEpoch || threadId !== state.threadId) return null;
-                    return applyWorkingView(view);
-                })
-                .catch(function () {
-                    if (epoch !== loadEpoch || threadId !== state.threadId) return null;
-                    return applyWorkingView(null);
+                    // 条件和行程使用同一草稿及需求版本。
+                    if (view?.draft_id !== draft.draft_id || view.requirements_version !== draft.version) return null;
+                    if (polling && draft.version === state.draft?.version && draft.status === state.draft?.status
+                        && JSON.stringify(view) === JSON.stringify(state.workingPlan)) return state.delivery;
+                    state.draft = draft;
+                    state.readiness = draft.readiness;
+                    state.workingPlan = view || null;
+                    state.delivery = view?.delivery || null;
+                    renderDraftState();
+                    setStartButton();
+                    recoverCandidateView();
+                    renderSnapshot();
+                    return state.delivery;
                 });
         }
 
-        function refreshDraft() {
+        function refreshDraft(polling) {
             if (!state.draft) return Promise.resolve();
-            var epoch = loadEpoch;
+            var epoch = ++loadEpoch;
             return request('/planning/drafts/' + encodeURIComponent(state.draft.draft_id))
                 .then(function (draft) {
-                    if (epoch === loadEpoch) return applyDraftResponse(draft);
+                    if (epoch === loadEpoch) return applyDraftResponse(draft, epoch, polling);
                 }).catch(function () {});
         }
 
@@ -1268,15 +1237,19 @@
             if (!_globalReportRequests.length) {
                 setStatus('对话入口未加载，请刷新页面后重试。', true); return;
             }
+            var reportAction = window.C71Session?.reportActionFor(state.workingPlan);
+            if (!reportAction) {
+                setStatus('请刷新并核对当前行程后再生成攻略。', true); return;
+            }
             state.starting = true;
-            var previousRevision = state.candidate.revision_id;
             var reportThread = state.draft.thread_id;
             setStartButton();
             setStatus('正在整理攻略，完成后自动保存…');
             Promise.resolve().then(function () {
                 return _globalReportRequests[0]({
-                    threadId: state.draft.thread_id,
+                    threadId: reportThread,
                     text: '帮我生成攻略',
+                    reportAction: reportAction,
                 });
             }).then(function () {
                 if (state.draft?.thread_id !== reportThread) return;
@@ -1284,11 +1257,13 @@
             })
                 .then(function () {
                     if (state.draft?.thread_id !== reportThread) return;
-                    /* C71：保存结果由服务端 report_saved 事件驱动报告卡刷新；
+                    /* 保存结果由服务端 report_saved 事件驱动报告卡刷新；
                        这里不再打开"未保存预览"。 */
                     setStatus('攻略处理完成；保存结果以报告卡与右侧面板为准。');
                 }).catch(function (error) {
-                    setStatus(error.message || '攻略制作未完成，原行程仍保留。', true);
+                    if (state.draft?.thread_id === reportThread) {
+                        setStatus(error.message || '攻略制作未完成，原行程仍保留。', true);
+                    }
                 }).finally(function () { state.starting = false; setStartButton(); });
         }
 
@@ -1298,14 +1273,14 @@
             setStatus('正在读取收藏与规划草稿…');
             /* 旧确认卡随重新加载失效（草稿可能已被更换）；旧候选与生成
              * 轮询一并失效，随草稿重新恢复（不跨草稿延续）；候选对比
-             * 属同一生命周期（跨刷新不持久化，B07-C13 §1.6）。 */
+             * 属同一生命周期（跨刷新不持久化， §1.6）。 */
             cancelGenerationWatch();
             state.candidate = null;
             state.prevCandidate = null;
             state.candidateDiff = null;
-            /* 跳过标记同属「本次会话问答」状态，随草稿重建复位（B07-C20）。 */
+            /* 跳过标记同属「本次会话问答」状态，随草稿重建复位。 */
             renderCandidate();
-            /* B07-C18 D-5：外部 Thread 口径优先——URL ?thread=（工作台回跳）
+            /* 外部 Thread 口径优先——URL ?thread=（工作台回跳）
              * 指定会话时草稿按该 Thread 过滤，而非默认绑 drafts[0]；指定
              * 会话无草稿则保持无草稿态（ensureThreadId 复用同一口径）。 */
             if (!state.threadId && getExternalThreadId) {
@@ -1317,13 +1292,13 @@
                 var drafts = payload.drafts || [];
                 var summary = state.threadId
                     ? drafts.find(function (d) { return d.thread_id === state.threadId; })
-                    // 2026-11-08 入口语义：无指定会话 → 新会话空态。
+                    // 入口语义：无指定会话 → 新会话空态。
                     : null;
                 if (summary) {
                     state.threadId = summary.thread_id;
                     return request('/planning/drafts/' + encodeURIComponent(summary.draft_id))
                         .then(function (draft) {
-                            if (epoch === loadEpoch) return applyDraftResponse(draft);
+                            if (epoch === loadEpoch) return applyDraftResponse(draft, epoch);
                         });
                 }
                 state.draft = null;
@@ -1352,7 +1327,7 @@
 
         if (nodes.start) nodes.start.addEventListener('click', onStart);
         if (nodes.cancelRun) nodes.cancelRun.addEventListener('click', onCancelGeneration);
-        /* 「刷新」不再是静态节点（B07-C32）：它原先长在草稿条里，草稿条撤掉
+        /* 「刷新」不再是静态节点：它原先长在草稿条里，草稿条撤掉
            后由 renderSnapshot 每次重绘时现建现绑，故此处无绑定。 */
         setStartButton();
         if (!options || options.autoLoad !== false) load();
@@ -1385,7 +1360,7 @@
                     terminalListeners.push(fn);
                 }
             },
-            /* B07-C22 §4.4：草稿状态变化订阅；注册即回调一次当前状态，
+            /* §4.4：草稿状态变化订阅；注册即回调一次当前状态，
              * 注册方无需等下一次变化才知道初始值。 */
             onDraftChange: function (fn) {
                 if (typeof fn !== 'function' || draftListeners.indexOf(fn) !== -1) return;
@@ -1393,7 +1368,7 @@
                 try { fn({ threadId: state.threadId, hasDraft: !!state.draft,
                            status: state.draft ? state.draft.status : null }); } catch (_) {}
             },
-            /* B07-C22 §5：右栏规划快照的渲染与轮询（数据同源于本面板）。 */
+            /* §5：右栏规划快照的渲染与轮询（数据同源于本面板）。 */
             bindSnapshot: bindSnapshot,
             setSnapshotActive: setSnapshotActive,
         };
@@ -1419,7 +1394,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         /* 个人中心简略版自动绑定；工作台面板由 agent-workbench.js 先以
          * autoLoad:false 显式 init（绑定守卫使此处自动绑定对它无操作）。
-         * B07-C18 D-5：URL 带 ?thread=（工作台回跳）时草稿面板与同页
+         * URL 带 ?thread=（工作台回跳）时草稿面板与同页
          * 简略对话绑定同一 Thread，避免对话与草稿指向不同会话。 */
         var urlThread = null;
         try {
@@ -1431,7 +1406,7 @@
 
     /*
      * 工作台用法（agent-workbench.js 需先于本模块执行其 DOMContentLoaded）：
-     *   HeritagePlanningDraft.init(panels, { autoLoad: false, getThreadId: fn })
+     * HeritagePlanningDraft.init(panels, { autoLoad: false, getThreadId: fn })
      * 随后在 Thread 变化处调用 HeritagePlanningDraft.sync(threadId)。
      */
     window.HeritagePlanningDraft = {
@@ -1457,21 +1432,21 @@
             }
             return null;
         },
-        /* 生成 Run 终态广播（C16 D-4）：候选就绪/失败/取消时主链给一行
+        /* 生成 Run 终态广播：候选就绪/失败/取消时主链给一行
          * 引导（agent-workbench.js / compact-planning.js 注册）。 */
         onGenerationTerminal: function (fn) {
             if (typeof fn !== 'function' || _globalTerminalListeners.indexOf(fn) !== -1) return;
             _globalTerminalListeners.push(fn);
             _panels.forEach(function (panel) { panel.onGenerationTerminal(fn); });
         },
-        /* 草稿状态变化广播（B07-C22 §4.4）：注册即由各面板回调一次当前
+        /* 草稿状态变化广播（ §4.4）：注册即由各面板回调一次当前
          * 状态（单面板宿主下等价于一次回调）。 */
         onDraftChange: function (fn) {
             if (typeof fn !== 'function' || _globalDraftListeners.indexOf(fn) !== -1) return;
             _globalDraftListeners.push(fn);
             _panels.forEach(function (panel) { panel.onDraftChange(fn); });
         },
-        /* 右栏规划快照（B07-C22 §5）：渲染与 2s 轮询委托给各面板
+        /* 右栏规划快照（ §5）：渲染与 2s 轮询委托给各面板
          * （现役宿主单面板；数据同源，多面板重复渲染无害）。 */
         bindSnapshot: function (node) {
             _panels.forEach(function (panel) { panel.bindSnapshot(node); });

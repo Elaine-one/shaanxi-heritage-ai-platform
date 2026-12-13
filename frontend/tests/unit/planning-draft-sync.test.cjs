@@ -12,22 +12,24 @@ const deferred = () => {
   return { promise, resolve };
 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const draft = thread => ({ draft_id: 'draft-' + thread, thread_id: thread, status: 'ready',
-  version: 1, readiness: { ready: true, summary_lines: [], missing_labels: [] } });
-const working = (thread, revision, canGenerate = true) => ({
-  draft_id: 'draft-' + thread, working_revision_id: revision,
+const draft = (thread, version = 1) => ({ draft_id: 'draft-' + thread, thread_id: thread, status: 'ready',
+  version, readiness: { ready: true, summary_lines: [], missing_labels: [] } });
+const working = (thread, revision, canGenerate = true, version = 1) => ({
+  draft_id: 'draft-' + thread, working_revision_id: revision, requirements_version: version,
   days: [{ day_index: 1, items: [{ kind: 'rest', title: '休息' }] }],
   delivery: { can_generate_report: canGenerate },
 });
 
 function surface(fetch) {
-  const window = { getCsrfToken: () => 'test-csrf', setInterval: () => 1, clearInterval() {} };
+  let interval;
+  const window = { getCsrfToken: () => 'test-csrf',
+    setInterval(callback) { interval = callback; return 1; }, clearInterval() {} };
   const context = vm.createContext({ window, Headers, fetch,
     document: { addEventListener() {}, cookie: '' } });
   vm.runInContext(source, context);
   const root = { dataset: {}, querySelector: () => null, classList: { toggle() {} } };
   const panel = window.HeritagePlanningDraft.init([root], { autoLoad: false })[0];
-  return { panel, publicView: window.HeritagePlanningDraft };
+  return { panel, publicView: window.HeritagePlanningDraft, poll: () => interval() };
 }
 
 test('switching threads while bootstrap is pending cannot apply the previous thread', async () => {
@@ -88,4 +90,34 @@ test('switching while the old working request is pending keeps the new empty thr
   assert.equal(publicView.workingView('A'), null);
   assert.equal(publicView.workingView('B'), null);
   assert.equal(publicView.hasDraft(), false);
+});
+
+test('failed or mismatched reads keep the last coherent view until the next refresh', async () => {
+  let version = 1;
+  let view = working('A', 'revision-1');
+  const { panel, publicView, poll } = surface(async url => {
+    if (url.endsWith('/planning/bootstrap')) return response({ drafts: [draft('A')] });
+    if (url.includes('/planning/drafts/')) return response(draft('A', version));
+    if (url.endsWith('/working-plan')) {
+      if (!view) throw new Error('network unavailable');
+      return response(view);
+    }
+  });
+  await panel.sync('A');
+  panel.setSnapshotActive(true);
+  version = 2;
+  view = working('A', 'revision-3', false, 3);
+  poll();
+  await tick();
+  assert.equal(publicView.workingView('A').working_revision_id, 'revision-1');
+  view = null;
+  poll();
+  await tick();
+  assert.equal(publicView.workingView('A').working_revision_id, 'revision-1');
+  version = 3;
+  view = working('A', 'revision-3', false, 3);
+  poll();
+  await tick();
+  assert.equal(publicView.workingView('A').requirements_version, 3);
+  assert.equal(publicView.workingView('A').delivery.can_generate_report, false);
 });

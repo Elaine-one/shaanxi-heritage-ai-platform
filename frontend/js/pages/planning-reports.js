@@ -1,17 +1,16 @@
 /*
- * 我的规划列表与报告内嵌预览（canonical /api/v1；B07-C14）。
+ * 我的规划列表与报告内嵌预览（canonical /api/v1）。
  *
- * 绑定 [data-ph-reports-panel="1"]。B07-C19 起宿主是完整工作台左栏
- * （agent-workbench.html「我的规划」折叠区）——个人中心简略入口不再
- * 承载规划写入与已保存列表。confirmed 态候选区经 planning-draft.js 以
- * 新标签打开同一直出 URL，不引入第二套预览 UI。列表数据来自
- * owner-scoped GET /plans（仅本人已保存行程、已删除 Thread 不入列）；
- * 报告正文经
+ * 绑定 [data-ph-reports-panel="1"]。宿主是完整工作台左栏
+ * （agent-workbench.html「我的规划」折叠区）——个人中心简略入口不承载
+ * 规划写入与已保存列表。confirmed 态候选区经 planning-draft.js 以新标签
+ * 打开同一直出 URL，不引入第二套预览 UI。列表数据来自 owner-scoped
+ * GET /plans（仅本人已保存行程、已删除 Thread 不入列）；报告正文经
  * GET /artifacts/{id}/content 直出（服务端 nosniff/CSP/no-store，
  * 网关对 text/html 补 XFO SAMEORIGIN）。
  *
  * 安全边界：服务端字段一律 createElement/textContent 渲染，不使用
- * innerHTML；iframe 挂载固定 sandbox="allow-scripts"（B07-C29 起放行脚本
+ * innerHTML；iframe 挂载固定 sandbox="allow-scripts"（ 起放行脚本
  * 以支撑报告内交互；**不带 allow-same-origin**，文档源仍为不透明源，
  * 配合响应头按内容哈希放行的那一段脚本构成双层边界）；src 仅由本模块
  * 用 encodeURIComponent 的 artifact_id 拼出同源 /api/v1 路径；不把
@@ -119,7 +118,7 @@
                 toggle.addEventListener('click', function () {
                     var url = plan.content_url || reportUrl(artifactId);
                     var title = plan.origin_name || plan.title || '行程报告';
-                    /* 宿主提供右侧整幅面板（工作台，B07-C20）时优先用它：
+                    /* 宿主提供右侧整幅面板（工作台，）时优先用它：
                        292px 侧栏里的就地预览读不了正文。 */
                     var panel = window.WorkbenchReportPanel;
                     if (panel && panel.open(url, title)) return;

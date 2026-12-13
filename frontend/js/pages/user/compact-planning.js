@@ -1,12 +1,12 @@
 (function () {
     'use strict';
-    // 个人中心简略对话（canonical /api/v1）：C16 起与工作台同为 EventSource
+    // 个人中心简略对话（canonical /api/v1）：与工作台同为 EventSource
     // 受控流式（增量上屏 + lastEventId 去重 + 终态 Transcript 校准），
     // 支持取消与刷新恢复；Markdown 渲染与 agent-workbench.js 同一守卫。
     //
-    // B07-C19 D-1：本入口是**纯对话**——不再绑定规划草稿面板，也不再有
-    // 「规划接管」分支（草稿识别/建草稿+识别）。规划写入能力整体收敛到
-    // 完整工作台（右上角 ↗ 进入，链接携带当前 Thread）。
+    // 本入口是纯对话——不绑定规划草稿面板，也没有「规划接管」分支。
+    // 规划写入能力整体收敛到完整工作台（右上角 ↗ 进入，链接携带当前
+    // Thread）。
     //
     // 与工作台的差异只在左侧历史栏的默认展开态：本入口默认收起（46px
     // 图标条），工作台默认展开。消息行、头像、输入区两侧同款。
@@ -127,12 +127,12 @@
 
     // assistant 正文与 agent-workbench.js 同一信任级别（canonical Transcript）
     // 与同一渲染守卫：marked 结果必经 Sanitizer 白名单净化（Sanitizer 缺失
-    // 时降级纯文本），不做无守卫的 innerHTML（B07-C18 D-2）。
+    // 时降级纯文本），不做无守卫的 innerHTML。
     function add(role, text, isPending, liveOnly = false) {
         const box = $('planning-compact-messages');
         box.querySelector('.planning-compact-empty')?.remove();
         const { row, bubble } = buildRow(role);
-        // 乐观回声标记（B07-C22 §4.5）：本地先显示、尚未经 Transcript 校准
+        // 乐观回声标记（ §4.5）：本地先显示、尚未经 Transcript 校准
         // 的用户消息，与工作台 .is-pending 同语义（样式降透明度）。
         if (isPending) row.classList.add('is-pending');
         // 交互卡作答的现场气泡（批量卡是合并文本，权威 Transcript 逐题一行）：
@@ -140,9 +140,8 @@
         if (liveOnly) row.dataset.liveOnly = '1';
         row.dataset.transcriptRole = role;
         row.dataset.transcriptContent = text || '';
-        // assistant 正文与 agent-workbench.js 同一渲染管线（P4：
-        // AssistantMarkdown——中文修复、受控块组件、marked 结果必经
-        // Sanitizer 白名单净化；依赖缺失时管线内部降级纯文本，B07-C18 D-2）。
+        // assistant 正文与 agent-workbench.js 同一渲染管线（        // AssistantMarkdown——中文修复、受控块组件、marked 结果必经
+        // Sanitizer 白名单净化；依赖缺失时管线内部降级纯文本， ）。
         if (role === 'assistant' && window.AssistantMarkdown) {
             window.AssistantMarkdown.paint(bubble, text, { final: true });
         } else {
@@ -215,7 +214,7 @@
         const link = $('planning-open-full');
         if (!link) return;
         if (state.threadId) {
-            // 2026-11-08 入口语义：已有对话进入完整工作台=接续此对话。
+            // 入口语义：已有对话进入完整工作台=接续此对话。
             link.href = `agent-workbench.html?thread=${encodeURIComponent(state.threadId)}`;
             link.title = '在完整工作台继续此对话';
             link.setAttribute('aria-label', '在完整工作台继续此对话');
@@ -283,7 +282,7 @@
         const skipped = Math.min(chars.length, Math.max(0, remaining));
         return { text: chars.slice(skipped).join(''), remaining: remaining - skipped };
     }
-    // P4：流式渲染走统一管线（围栏悬置闭合、中文修复、受控块组件都在
+    // 流式渲染走统一管线（围栏悬置闭合、中文修复、受控块组件都在
     // AssistantMarkdown 内；非终稿 final:false）。节流器在共享库里，两页
     // 同一实现——本地不再维护副本。
     function scheduleStreamMarkdown(bubble, raw, onPaint) {
@@ -298,7 +297,7 @@
         }
     }
 
-    // ── B07-D22/P3：过程折叠行（与工作台同源，对齐 deepseek-harness）────
+    // ── /过程折叠行（与工作台同源，对齐 deepseek-harness）────
     // 26px 行高、13px 低对比文字、无边框、默认折叠；折叠时以"末段首行"
     // 作预览（流式中带渐隐+呼吸动画），整行可点展开。
     function firstLine(text) {
@@ -319,7 +318,7 @@
         return '';
     }
 
-    // 思考时长展示（P4，与工作台同源）：秒级取整，≥60 秒用"X 分 Y 秒"。
+    // 思考时长展示（，与工作台同源）：秒级取整，≥60 秒用"X 分 Y 秒"。
     function formatThinkingDuration(durationMs) {
         const ms = Number(durationMs) || 0;
         if (ms <= 0) return '';
@@ -331,7 +330,7 @@
     // 工具活动固定文案（与工作台同源）：只映射人类可读类别，不显示
     // 工具注册名等内部标识。
     function toolActivityLabel(name) {
-        /* C71 §7：与完整工作台共用同一用户语义进度词表（共享控制器）。 */
+        /* §7：与完整工作台共用同一用户语义进度词表（共享控制器）。 */
         return window.C71Session.progressLabel(name);
     }
 
@@ -456,17 +455,17 @@
             bubble.classList.add('is-streaming');
             row.id = 'planning-compact-streaming';
             row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
-            // B07-D22/P3：思考折叠行——默认折叠，靠末段首行预览 +
+            // /思考折叠行——默认折叠，靠末段首行预览 +
             // 呼吸动画表达进行中（对齐 deepseek-harness）。首个增量到达前
             // 整行隐藏（开关关闭时不投影思考，不留空行）。
             let thinkingText = '';
-            // P4：思考时长（首末 thinking_delta 跨度），终态归档作预览前缀。
+            // 思考时长（首末 thinking_delta 跨度），终态归档作预览前缀。
             let thinkingFirstAt = 0;
             let thinkingLastAt = 0;
             const thinking = buildThinkingRow();
             thinking.row.classList.add('is-running');
             thinking.row.style.display = 'none';
-            // 工具活动行（P3）：长工具调用期间顶住“界面没动静”的观感。
+            // 工具活动行：长工具调用期间顶住“界面没动静”的观感。
             const activityRow = document.createElement('div');
             activityRow.className = 'activity-row';
             activityRow.style.display = 'none';
@@ -542,7 +541,7 @@
                 state.pendingQuestion = window.AgentInteraction.mount({
                     container: cardBox, payload,
                     onSubmit: async (answer, meta) => {
-                        // T3：批量形态发 answers[]，单题仍发 answer（互斥）。
+                        // 批量形态发 answers[]，单题仍发 answer（互斥）。
                         const body = meta && Array.isArray(meta.answers)
                             ? { answers: meta.answers } : { answer };
                         await request('/runs/' + encodeURIComponent(runId)
@@ -613,7 +612,7 @@
                     const delta = skipPersistedDeltaPrefix(p.text, replayPrefixRemaining);
                     replayPrefixRemaining = delta.remaining;
                     if (!delta.text) return;
-                    // P2：流式节流增量 Markdown（源文本缓冲，dataset 存源文本）。
+                    // 流式节流增量 Markdown（源文本缓冲，dataset 存源文本）。
                     raw += delta.text;
                     row.dataset.transcriptContent = raw;
                     scheduleStreamMarkdown(bubble, raw, () => {
@@ -632,7 +631,7 @@
             });
             es.addEventListener('tool_result', (event) => {
                 const p = accept(event);
-                // P3：在途计数归零即收起活动行（并行调用按 id 一一销账）。
+                // 在途计数归零即收起活动行（并行调用按 id 一一销账）。
                 inflightCalls.delete(String(p?.tool_call_id || ''));
                 if (!inflightCalls.size) activityRow.style.display = 'none';
                 if (window.C71Session.planningToolEffect(p)) {
@@ -714,13 +713,13 @@
         state.pendingQuestion?.destroy(); state.pendingQuestion = null; state.pendingQuestionKey = null;
         state.activeRunId = null; showCancel(false);
         const seen = await renderTranscript(threadId);
-        // 乐观回声防护（B07-C22 §4.5）：服务端在 POST /runs 内同步落库用户
+        // 乐观回声防护（ §4.5）：服务端在 POST /runs 内同步落库用户
         // 消息后才返回（时序已核实），重读结果应必然含它；极端时序下若缺
         // 失，保留 pending 回声等下一轮校准，不让刚发的话从屏幕上消失。
         if (pendingText && !(seen || []).some(m => m.role === 'user' && (m.content || '') === pendingText)) {
             add('user', pendingText, true);
         }
-        // B07-D22/P3：思考行并入最后一条助手消息体内（与工作台同型）；
+        // /思考行并入最后一条助手消息体内（与工作台同型）；
         // Transcript 重建不含思考，这里以流式期间累积的文本补回留档。
         // 同轮（最后一条用户消息之后）各段若已冻结局部思考行，先清副本
         // 再插一条完整行，避免交互挂起拆段造成重复。
@@ -755,7 +754,7 @@
         const tr = await request(`/threads/${threadId}/transcript?after=0&limit=200`);
         const data = await tr.json();
         const box = $('planning-compact-messages');
-        // 与工作台同源（2026-11-08）：展示合并防止批量答案刷新后散开。
+        // 与工作台同源：展示合并防止批量答案刷新后散开。
         const rawMessages = data.items || data.messages || [];
         const messages = window.C71TranscriptMerge
             ? window.C71TranscriptMerge.mergeInteractionAnswers(rawMessages)
@@ -825,7 +824,7 @@
                 return;
             } catch (_) { requested = null; }
         }
-        // 无指定会话：按产品约定默认开新会话（2026-10-19 用户拍板）。
+        // 无指定会话：按产品约定默认开新会话（用户拍板）。
         // 旧对话不再自动恢复，需要时从左侧历史栏打开；历史列表已在
         // loadThreads() 中渲染，startNewThread 不会清空它。
         startNewThread(false);
@@ -841,7 +840,7 @@
         const runThreadId = state.threadId;
         state.lastRunThreadId = runThreadId;
         const body = { user_input: text };
-        /* C71 §6：报告卡「更新攻略」走 typed action，不由前端注入保存文字。 */
+        /* §6：报告卡「更新攻略」走 typed action，不由前端注入保存文字。 */
         if (options.reportAction) body.report_action = options.reportAction;
         const run = await request(`/threads/${runThreadId}/runs`, { method: 'POST', body: JSON.stringify(body) });
         const info = await run.json();
@@ -862,7 +861,7 @@
     }
     document.addEventListener('DOMContentLoaded', () => {
         const form = $('planning-compact-form'); if (!form) return;
-        /* C71 §7：与完整工作台共用同一会话状态控制器。 */
+        /* §7：与完整工作台共用同一会话状态控制器。 */
         const c71 = { state: sessionState || window.C71Session.createSessionState() };
         const input = $('planning-compact-input');
         const button = $('planning-compact-send');
@@ -877,13 +876,13 @@
             button.append(icon);
         }
         state.setSendBusy = setSendBusy;
-        window.HeritagePlanningDraft?.onReportRequest?.(async ({ threadId, text }) => {
+        window.HeritagePlanningDraft?.onReportRequest?.(async ({ threadId, text, reportAction }) => {
             if (state.running || state.pendingQuestion) throw new Error('请先完成当前对话，再制作攻略。');
             if (state.threadId !== threadId) throw new Error('会话已切换，请重试。');
             state.running = true; setSendBusy(true); add('user', text);
             let keepRun = false;
             try {
-                await send(text);
+                await send(text, { reportAction });
             } catch (err) {
                 if (err?.code === 'STREAM_LOST_RUNNING' || err?.code === 'STREAM_LOST_WAITING'
                         || err?.code === 'STREAM_LOST') {
@@ -891,6 +890,12 @@
                     markRunFor(state.lastRunThreadId || state.threadId, state.activeRunId,
                         err.code === 'STREAM_LOST_WAITING' ? 'waiting_for_user' : 'unverified');
                     showCancel(true);
+                } else {
+                    try { await renderTranscript(threadId); } catch (_) { /* 保留现状 */ }
+                    if (err?.code === 'PLAN_REVISION_CONFLICT' && state.threadId === threadId) {
+                        await window.HeritagePlanningDraft?.sync(threadId);
+                    }
+                    throw err;
                 }
             } finally {
                 if (keepRun) return;
@@ -1022,7 +1027,7 @@
                 }
                 return;
             }
-            /* C71 §7：点击与 Enter 共用同一守卫；提交中/运行中一律拒绝。 */
+            /* §7：点击与 Enter 共用同一守卫；提交中/运行中一律拒绝。 */
             const sessionEntry = window.C71Session.stateFor(c71.state, state.threadId || 'pending');
             if (!window.C71Session.tryBeginSend(sessionEntry)) return;
             state.running = true; setSendBusy(true);
@@ -1055,7 +1060,7 @@
                         }
                     }
                 } else if (state.threadId === runThreadId) {
-                    // 失败是产品通知，不冒充助手正文（2026-11-08 阅读统一）：
+                    // 失败是产品通知，不冒充助手正文：
                     // 简短说明进状态行，不再往对话流里插一条"助手"气泡。
                     $('planning-compact-status').textContent = err.message || '发送失败，请重试';
                 }

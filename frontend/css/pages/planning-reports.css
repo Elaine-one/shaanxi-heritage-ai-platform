@@ -1,5 +1,5 @@
 /*
- * 我的规划列表与报告预览（B07-C14）。
+ * 我的规划列表与报告预览。
  *
  * 命名空间约定：所有选择器一律以 .ph-reports- 前缀限定，零全局规则——
  * 与 .ph-plan-（planning-draft.css）同纪律；按钮复用 .ph-plan-button，
@@ -26,7 +26,7 @@
 .ph-reports-more[hidden] { display:none; }
 
 /* 版块内报告预览：iframe 固定高度 + 内滚动；sandbox="allow-scripts"
-   放行报告自身脚本（不带 allow-same-origin，文档源不透明）。 */
+ 放行报告自身脚本（不带 allow-same-origin，文档源不透明）。 */
 .ph-reports-preview { margin: 10px 0 0; }
 
 .ph-reports-frame {

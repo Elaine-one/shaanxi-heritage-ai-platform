@@ -1,10 +1,11 @@
-/* C71 共享会话状态控制器：两入口共用的状态推导，不是第二数据源。
+/* 共享会话状态控制器：两入口共用的状态推导，不是第二数据源。
  *
  * 服务端资源（Run/ReportOperation/Artifact/Transcript）是唯一真相；本模块
  * 只把它们归并成 canEdit/canSend/canStop 与报告卡片模型，并承载按 Thread
  * 隔离的未发送草稿。页面只做布局适配，不各自复制 busy/恢复规则。
  *
- * Node 可测（CommonJS 导出）；浏览器挂 window.C71Session。
+ * Node 可测（CommonJS 导出）；浏览器挂 window.Session（历史全局名，
+ * 多入口与测试共用，暂不重命名）。
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -138,7 +139,7 @@
   }
 
   function canSwitch(entry) {
-    // 2026-11-08 用户裁定：运行中允许切走（服务端 Run 继续处理）。
+    // 用户裁定：运行中允许切走（服务端 Run 继续处理）。
     // 只有提交中（POST 尚未返回）不能切——那意味着请求还在飞。
     // 切走后 SSE 订阅可能断开，切回时 recoverActiveRun 按服务端状态恢复。
     // submitting 覆盖发送到整轮收尾；已有 Run 时允许切换，服务端继续运行。
@@ -227,10 +228,11 @@
 
   /* 报告卡片模型：saved 与 assessment 分开；report_outdated 表示工作稿
      又有修改；查看/下载入口永远指向已保存 Artifact，不依赖会失效的地址。 */
-  function reportCardModel(latest) {
+  function reportCardModel(latest, workingRevisionId) {
     if (!latest || !latest.operation_id) return null;
     var saved = latest.status === 'saved';
     var lastSaved = latest.last_saved || null;
+    var artifactSource = saved ? latest.source_revision_id : lastSaved?.source_revision_id;
     var review = latest.review || (lastSaved && lastSaved.review) || null;
     var model = {
       operationId: latest.operation_id,
@@ -244,7 +246,7 @@
       // 未保存（更新失败/未完成）时入口指向最新成功报告——成果不可丢失。
       contentUrl: saved ? (latest.content_url || null) : (lastSaved ? lastSaved.content_url : null),
       runStatus: latest.run ? latest.run.status : null,
-      outdated: false,
+      outdated: !!(artifactSource && workingRevisionId && artifactSource !== workingRevisionId),
       hasRecoverableReport: saved || !!lastSaved,
       headline: '',
     };
@@ -261,9 +263,14 @@
     return model;
   }
 
-  function markOutdated(model, outdated) {
-    if (model) model.outdated = !!outdated;
-    return model;
+  function reportActionFor(view) {
+    if (!view?.delivery?.can_generate_report || !view.working_revision_id
+        || !Number.isInteger(view.requirements_version) || view.requirements_version < 1) return null;
+    return {
+      purpose: 'draft',
+      expected_revision_id: view.working_revision_id,
+      expected_draft_version: view.requirements_version,
+    };
   }
 
   /* SSE 事件去重：按 run 维护已见 event_id；迟到重复帧直接丢弃。 */
@@ -288,7 +295,6 @@
     if (!payload || payload.ok !== true) return null;
     if (['start_planning', 'update_draft'].includes(payload.name)) return 'requirements';
     if (['edit_working_draft', 'refresh_working_itinerary'].includes(payload.name)) return 'working';
-    if (['save_travel_report', 'prepare_travel_report'].includes(payload.name)) return 'report';
     return null;
   }
 
@@ -317,7 +323,7 @@
     endSend: endSend,
     progressLabel: progressLabel,
     reportCardModel: reportCardModel,
-    markOutdated: markOutdated,
+    reportActionFor: reportActionFor,
     createEventTracker: createEventTracker,
   };
 });

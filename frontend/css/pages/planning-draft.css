@@ -1,14 +1,14 @@
 /*
- * 交互式规划问答卡与草稿明细样式（B07-C10；B07-C19 重构）。
+ * 交互式规划问答卡与草稿明细样式（； 重构）。
  *
  * 命名空间约定：所有选择器一律以 .ph-plan- 前缀限定，零全局规则——
  * 不触碰站点既有版块（历史批次曾出现 ".content-section 被 CSS 强制
  * 显示" 问题，本文件从规则层面排除该类影响）。
  *
- * B07-C19 起唯一宿主是完整工作台：问答卡（.ph-plan-question，一次一张）
+ * 起唯一宿主是完整工作台：问答卡（.ph-plan-question，一次一张）
  * 与固定操作条落在对话流内，草稿摘要/就绪缺口/候选行程落在右栏「规划
  * 快照」（#report-panel-snapshot，规则见本文件 .ph-plan-snapshot-*）。
- * B07-C32 撤掉对话面板顶部的草稿条后，草稿界面只剩右栏这一处。
+ * 撤掉对话面板顶部的草稿条后，草稿界面只剩右栏这一处。
  */
 
 .ph-plan-panel {
@@ -47,7 +47,7 @@
 }
 
 /* 收藏项选项条：AI 在问话里直接列出的可点选项。
-   选中＝红底白字 + 前置对勾（形状也变，不只靠颜色区分）。 */
+ 选中＝红底白字 + 前置对勾（形状也变，不只靠颜色区分）。 */
 .ph-plan-chip {
     display: inline-flex;
     gap: 6px;
@@ -99,8 +99,8 @@
 }
 
 /* ── 勾选说明 / 摘要 / 缺失 ───────────────────────────────
-   B07-C32 删掉了宽处专用的两列键值网格（.ph-plan-summary-grid）与只服务
-   草稿条的 .ph-plan-empty：草稿摘要现统一走下方卡片网格。 */
+ 删掉了宽处专用的两列键值网格（.ph-plan-summary-grid）与只服务
+ 草稿条的 .ph-plan-empty：草稿摘要现统一走下方卡片网格。 */
 .ph-plan-selection-note { color: #826d42; font-size: 12px; }
 
 .ph-plan-summary-key {
@@ -123,8 +123,8 @@
 .ph-plan-summary-notes li { margin: 2px 0; }
 
 /* 「还缺」以标签行呈现：逐项独占一行会把容器撑得很高，而同一份清单
-   在下方 start-note 里还会再出现一次（已由 setStartButton 去掉）。
-   B07-C32 起唯一使用处是右栏快照的「还差这些才能生成」。 */
+ 在下方 start-note 里还会再出现一次（已由 setStartButton 去掉）。
+ 起唯一使用处是右栏快照的「还差这些才能生成」。 */
 .ph-plan-missing-row {
     display: flex;
     flex-wrap: wrap;
@@ -199,7 +199,7 @@
     outline-offset: 1px;
 }
 
-/* ── 更新建议确认卡（B07-C10.1；规划输入统一走主对话框，B07-C10.2）── */
+/* ── 更新建议确认卡（；规划输入统一走主对话框，）── */
 .ph-plan-proposals { margin: 0 0 8px; }
 
 .ph-plan-clarify {
@@ -241,9 +241,9 @@
     font-size: 12px;
 }
 
-/* 输入框上方固定操作条（B07-C22 §4.3）：开始/重新生成、取消生成与
-   候选期三态动作统一落在这里（原先散在草稿条与候选块内部）。
-   B07-C32 删掉了只服务草稿条的 .ph-plan-actions 容器的规则。 */
+/* 输入框上方固定操作条（ §4.3）：开始/重新生成、取消生成与
+ 候选期三态动作统一落在这里（原先散在草稿条与候选块内部）。
+ 删掉了只服务草稿条的 .ph-plan-actions 容器的规则。 */
 .ph-plan-action-bar {
     display: flex;
     flex-wrap: wrap;
@@ -293,8 +293,8 @@
     transform: none;
 }
 
-/* C16 取消生成按钮：复用 ph-plan-button；hidden 兜底（防止被
- * flex/覆盖样式重新显示——隐藏态必须可靠）。B07-C22 §4.3 起取消
+/* 取消生成按钮：复用 ph-plan-button；hidden 兜底（防止被
+ * flex/覆盖样式重新显示——隐藏态必须可靠）。 §4.3 起取消
  * 按钮与候选动作同在固定操作条，兜底随选择器扩展。 */
 .ph-plan-action-bar .ph-plan-button[hidden],
 .ph-plan-action-bar .ph-plan-candidate-actions[hidden] {
@@ -307,7 +307,7 @@
     font-size: 12px;
 }
 
-/* P4：路线提示独立整行小字（有才显示）；弃稿为文字型弱按钮。 */
+/* 路线提示独立整行小字（有才显示）；弃稿为文字型弱按钮。 */
 .ph-plan-candidate-findings {
     margin: 0 0 6px;
     color: #8a7a5c;
@@ -329,7 +329,7 @@
     transform: none;
 }
 
-/* ── 候选行程预览（B07-C11-E）───────────────────────────── */
+/* ── 候选行程预览（-E）───────────────────────────── */
 .ph-plan-candidate { margin: 0 0 8px; }
 
 .ph-plan-candidate-box {
@@ -387,9 +387,9 @@
     list-style: none;
 }
 
-/* ── 单日时间轴与项目详解（B07-C20） ────────────────────────────────
-   视觉：一条浅金「轨道」+ 类型圆点（行车＝金、停留＝红、用餐＝灰），
-   与站点红/金/米白一致；文字全部 11–13px，避免候选块撑高对话流。 */
+/* ── 单日时间轴与项目详解 ────────────────────────────────
+ 视觉：一条浅金「轨道」+ 类型圆点（行车＝金、停留＝红、用餐＝灰），
+ 与站点红/金/米白一致；文字全部 11–13px，避免候选块撑高对话流。 */
 
 .ph-plan-day-head {
     display: flex;
@@ -522,9 +522,9 @@
     font-size: 11px;
 }
 
-/* ── AI 叙述层（B07-C21）：总述 / 每日导读 / 单站看点 / 未核实建议 ──
-   叙述文字与事实同字号但用棕灰区分；「未核实」区独立配色（浅米底 +
-   虚线边框），与事实区物理隔开。 */
+/* ── AI 叙述层：总述 / 每日导读 / 单站看点 / 未核实建议 ──
+ 叙述文字与事实同字号但用棕灰区分；「未核实」区独立配色（浅米底 +
+ 虚线边框），与事实区物理隔开。 */
 
 .ph-plan-narration-overview {
     margin: 0 0 8px;
@@ -619,7 +619,7 @@
     font-size: 12px;
 }
 
-/* ── 候选期三态横幅与盒样式（B07-C13）───────────────────── */
+/* ── 候选期三态横幅与盒样式───────────────────── */
 .ph-plan-candidate-banner {
     margin: 0 0 8px;
     padding: 7px 10px;
@@ -649,8 +649,8 @@
     background: #fdf0ec;
 }
 
-/* 重生成进行中（B07-C22 §4.2）：临时横幅——生成结束/失败后随整块
-   重渲消失；虚线斜体与三态常驻横幅区分。 */
+/* 重生成进行中（ §4.2）：临时横幅——生成结束/失败后随整块
+ 重渲消失；虚线斜体与三态常驻横幅区分。 */
 .ph-plan-candidate-banner.is-regenerating {
     border-style: dashed;
     font-style: italic;
@@ -667,7 +667,7 @@
     border-left-color: #4a7a3a;
 }
 
-/* 重新生成完成后的会话内前后候选对比摘要（一次性渲染，B07-C13 §1.6）。 */
+/* 重新生成完成后的会话内前后候选对比摘要（一次性渲染， §1.6）。 */
 .ph-plan-candidate-diff {
     margin: 0 0 6px;
     padding: 6px 9px;
@@ -713,10 +713,10 @@
 .ph-plan-working-activity { min-width:0; }
 .ph-plan-working-activity-title { margin:0; color:#554f44; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 .ph-plan-working-place { margin:4px 0 0; color:#a09688; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
-/* 快照里的候选明细与摘要卡合为一张（B07-C31）：明细由 buildCandidateBox
-   产出，自带「描边 + 左侧红条 + 米白底」的候选块框；原样嵌进来会套成
-   「框里框」。这里降为无框内容块，描边与标题交给外层摘要卡承担，只留
-   一条细分割线划开「概要」与「明细」。 */
+/* 快照里的候选明细与摘要卡合为一张：明细由 buildCandidateBox
+ 产出，自带「描边 + 左侧红条 + 米白底」的候选块框；原样嵌进来会套成
+ 「框里框」。这里降为无框内容块，描边与标题交给外层摘要卡承担，只留
+ 一条细分割线划开「概要」与「明细」。 */
 .ph-plan-snapshot-candidate-card .ph-plan-candidate-box {
     margin: 10px 0 0;
     padding: 10px 0 0;
@@ -727,11 +727,11 @@
 }
 
 /* 明细里的分节小标题（交通可达性/待确认项/取舍说明/假设说明）在右栏
-   需要与上方内容拉开，否则贴着上一段读成同一块。 */
+ 需要与上方内容拉开，否则贴着上一段读成同一块。 */
 .ph-plan-snapshot-candidate-card .ph-plan-candidate-section-title { margin-top: 10px; }
 
-/* 快照底部的手动刷新（B07-C32）：原先那颗长在草稿条里，改挂快照后与
-   上方卡片拉开一点，按钮本身复用既有的 .ph-plan-button.is-secondary。 */
+/* 快照底部的手动刷新：原先那颗长在草稿条里，改挂快照后与
+ 上方卡片拉开一点，按钮本身复用既有的 .ph-plan-button.is-secondary。 */
 .ph-plan-snapshot-foot { margin: 12px 0 2px; }
 
 /* 无草稿空态：把「还没有报告」说清楚，并指路下一步。 */
@@ -771,16 +771,16 @@
 }
 
 /* ═══════════════════════════════════════════════════════════
- * 一问一答卡片（B07-C19 D-4）
+ * 一问一答卡片
  *
  * 对话流内一次只渲染一张卡：收藏多选 → 受控枚举 → 自由填写，用户作答
  * 后服务端返回新草稿状态，再渲染下一张。卡片不是消息记录的一部分，
  * 不写 innerHTML，全部 createElement/textContent。
  * ═══════════════════════════════════════════════════════════ */
 .ph-plan-question {
-    /* 占满对话列：C18 时卡片宿主是全宽面板，600px 上限是为了防它被拉成
-       一整行；C19 起宿主已是 860px 居中列，这个上限只剩「比下方输入框都
-       窄一截」的副作用，两者的左右边缘对不齐。 */
+    /* 占满对话列： 时卡片宿主是全宽面板，600px 上限是为了防它被拉成
+ 一整行； 起宿主已是 860px 居中列，这个上限只剩「比下方输入框都
+ 窄一截」的副作用，两者的左右边缘对不齐。 */
     width: 100%;
     margin: 0;
     padding: 12px 14px 13px;
@@ -825,7 +825,7 @@
     font-size: 13px;
 }
 
-/* 可选卡的「跳过」（B07-C20）：弱化到文本级，不与非必填项争视线。 */
+/* 可选卡的「跳过」：弱化到文本级，不与非必填项争视线。 */
 .ph-plan-question-skip {
     margin-left: auto;
     padding: 4px 2px;
@@ -853,7 +853,7 @@
 }
 
 /* 单卡内的收藏选项行：chip 自动换行（原先 3×3 图片网格 + 内部滚动，
-   9 项收藏在 240px 高的盒子里要滚着看，像表单不像问话）。 */
+ 9 项收藏在 240px 高的盒子里要滚着看，像表单不像问话）。 */
 .ph-plan-question .ph-plan-favorites {
     gap: 8px;
     max-height: none;
@@ -873,7 +873,7 @@
     .ph-plan-chip { width: 100%; justify-content: flex-start; }
     .ph-plan-chip-name { max-width: 100%; }
     .ph-plan-custom-input { flex: 1 1 100%; max-width: none; }
-    /* 窄屏按钮撑满一行（B07-C32 前挂 .ph-plan-actions，该容器随草稿条
-       一并删除后改挂固定操作条）。 */
+    /* 窄屏按钮撑满一行（ 前挂 .ph-plan-actions，该容器随草稿条
+ 一并删除后改挂固定操作条）。 */
     .ph-plan-action-bar .ph-plan-button { flex: 1 1 auto; }
 }

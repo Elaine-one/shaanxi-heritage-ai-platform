@@ -41,7 +41,7 @@ test('planning surface follows successful writes and ignores reads/failures', ()
     assert.equal(session.planningToolEffect({ name, ok: true }), 'requirements');
   }
   assert.equal(session.planningToolEffect({ name: 'edit_working_draft', ok: true }), 'working');
-  assert.equal(session.planningToolEffect({ name: 'save_travel_report', ok: true }), 'report');
+  assert.equal(session.planningToolEffect({ name: 'save_travel_report', ok: true }), null);
   for (const payload of [null, { name: 'read_working_draft', ok: true },
     { name: 'edit_working_draft', ok: false }, { name: 'update_draft', ok: 'false' }]) {
     assert.equal(session.planningToolEffect(payload), null);
@@ -218,8 +218,8 @@ test('report card separates saved state from assessment and builds stable urls',
   const saved = session.reportCardModel({
     operation_id: 'op-1', status: 'saved', assessment: 'partial',
     report_version: 3, content_url: '/api/v1/artifacts/a-1/content',
-    run: { run_id: 'r1', status: 'completed' },
-  });
+    source_revision_id: 'revision-1', run: { run_id: 'r1', status: 'completed' },
+  }, 'revision-2');
   assert.strictEqual(saved.saved, true);
   assert.strictEqual(saved.assessment, 'partial');
   assert.ok(saved.headline.includes('第 3 版'));
@@ -249,7 +249,8 @@ test('report card separates saved state from assessment and builds stable urls',
   assert.match(failed.headline, /未完成保存/);
   const failedWithLast = session.reportCardModel({ operation_id: 'op-4', status: 'failed',
     last_saved: { artifact_id: 'a-9', report_version: 2, assessment: 'partial',
-                  content_url: '/api/v1/artifacts/a-9/content' } });
+                  source_revision_id: 'revision-2', content_url: '/api/v1/artifacts/a-9/content' } },
+    'revision-2');
   assert.strictEqual(failedWithLast.saved, false);
   assert.match(failedWithLast.headline, /第 2 版/);
   assert.strictEqual(failedWithLast.contentUrl, '/api/v1/artifacts/a-9/content');
@@ -257,8 +258,18 @@ test('report card separates saved state from assessment and builds stable urls',
   assert.strictEqual(failedWithLast.hasRecoverableReport, true);
 
   assert.strictEqual(session.reportCardModel(null), null);
-  session.markOutdated(saved, true);
   assert.strictEqual(saved.outdated, true);
+  assert.strictEqual(failedWithLast.outdated, false);
+});
+
+test('report action submits only a report-eligible displayed source', () => {
+  const view = { working_revision_id: 'revision-2', requirements_version: 5,
+    delivery: { can_generate_report: true } };
+  assert.deepEqual(session.reportActionFor(view), {
+    purpose: 'draft', expected_revision_id: 'revision-2', expected_draft_version: 5,
+  });
+  assert.equal(session.reportActionFor({ ...view, requirements_version: null }), null);
+  assert.equal(session.reportActionFor({ ...view, delivery: { can_generate_report: false } }), null);
 });
 
 test('event tracker deduplicates replayed frames per run', () => {

@@ -86,7 +86,7 @@
     }
 
     function setupWorkbench() {
-        /* C71 §7：共享会话状态控制器（草稿/发送守卫/报告卡模型）——
+        /* §7：共享会话状态控制器（草稿/发送守卫/报告卡模型）——
            两入口共用，页面只做布局适配。 */
         const c71 = { state: window.C71Session.createSessionState() };
         const elements = {
@@ -102,7 +102,7 @@
             newThread: document.getElementById('new-thread-button'),
             refreshThreads: document.getElementById('refresh-threads-button'),
             messageList: document.getElementById('message-list'),
-            // B07-C19 D-4：消息只渲染进 #transcript——欢迎卡与一问一答
+            // 消息只渲染进 #transcript——欢迎卡与一问一答
             // 卡片槽是它的兄弟节点，不被 Transcript 重绘清掉。
             transcript: document.getElementById('transcript'),
             welcome: document.getElementById('welcome-card'),
@@ -116,11 +116,11 @@
             railThreads: document.getElementById('rail-threads'),
             railReports: document.getElementById('rail-reports'),
             reportsEntry: document.getElementById('reports-entry'),
-            /* B07-C22 §4.4：常驻规划入口 chip（输入框上方固定层）。 */
-            /* B07-C22 二期 §3.3：模型 ask_user 交互卡（composer-annex 内）。 */
+            /* §4.4：常驻规划入口 chip（输入框上方固定层）。 */
+            /* 二期 §3.3：模型 ask_user 交互卡（composer-annex 内）。 */
             interactionCardBox: document.getElementById('interaction-card-box'),
-            /* 我的规划与报告查看（B07-C20）：右侧整幅面板。
-               B07-C22 §5：增规划快照态（有草稿时默认）与快照态头部的
+            /* 我的规划与报告查看：右侧整幅面板。
+                §5：增规划快照态（有草稿时默认）与快照态头部的
                列表入口。 */
             reportPanel: document.getElementById('workbench-report-panel'),
             reportPanelTitle: document.getElementById('report-panel-title'),
@@ -132,7 +132,7 @@
             reportPanelViewer: document.getElementById('report-panel-viewer'),
             reportPanelFrame: document.getElementById('report-panel-frame'),
             reportPanelToggle: document.getElementById('report-panel-toggle'),
-            /* C71 §7：输入区上方的报告卡（查看/更新/下载；报告操作不在
+            /* §7：输入区上方的报告卡（查看/更新/下载；报告操作不在
                输入框区域堆按钮，卡片只承载成果入口）。 */
             reportCard: document.getElementById('c71-report-card'),
             resizer: document.getElementById('workbench-resizer'),
@@ -156,7 +156,7 @@
             // 发送键形态：'send'（↑ 发送）/ 'waiting'（请求在途、尚无
             // run_id）/ 'stop'（Run 在跑，■ 停止）。见 setSendMode。
             sendMode: 'send',
-            // 常驻规划入口（B07-C22 §4.4）：消息有无由 Transcript 渲染
+            // 常驻规划入口（ §4.4）：消息有无由 Transcript 渲染
             // 维护；草稿状态由规划模块 onDraftChange 推送。
             hasMessages: false,
             draftInfo: { hasDraft: false, status: null },
@@ -220,13 +220,14 @@
         function claimThread(threadId) {
             if (state.activeThreadId !== threadId) state.streamBinding?.detach();
             selectionEpoch += 1;
+            state.reportRefreshEpoch += 1;
             state.activeThreadId = threadId;
             updateUrl(threadId);
             syncConversationTitle();
             return selectionEpoch;
         }
 
-        // 返回个人中心/收藏链接携带当前 Thread（B07-C18 D-5）：profile
+        // 返回个人中心/收藏链接携带当前 Thread：profile
         // 简略入口与草稿面板读参后延续同一会话；无 Thread 时保持静态
         // href 兜底。updateUrl 是 thread 变化唯一汇聚点（selectThread 必经）。
         function syncBackLinks(threadId) {
@@ -239,12 +240,12 @@
                 });
         }
 
-        /* 发送键的三态（B07-C19.1 #6）：发送与「取消生成」合并成同一位置
+        /* 发送键的三态（ #6）：发送与「取消生成」合并成同一位置
            的一个按钮，像 GPT 那样只换图标——
-             send    ：↑ 发送，可点（点击走表单提交）；
+             send ：↑ 发送，可点（点击走表单提交）；
              waiting ：请求在途但还没有 run_id，禁用 + 转圈（此时点它只会
                        打到 /runs/null/cancel，没有可取消的东西）；
-             stop    ：Run 已在跑，■ 停止，可点（点击走取消，不提交表单）。
+             stop ：Run 已在跑，■ 停止，可点（点击走取消，不提交表单）。
            原先是一个发送钮 + 一个独立的「取消生成」文字钮，窄屏下后者会
            被挤成两行。 */
         function setSendMode(mode) {
@@ -262,7 +263,7 @@
         }
 
         function setBusy(busy) {
-            /* C71 §7：canEdit 恒真——回复期间用户可以编辑下一条消息。
+            /* §7：canEdit 恒真——回复期间用户可以编辑下一条消息。
                页面 busy 只表示"当前正在提交/订阅"；服务端 Run 的在途状态
                由共享会话条目的 beginRun/markRunUnverified/endRun 管理。 */
             state.running = busy;
@@ -312,8 +313,7 @@
                 window.C71Session.endRun(entry);
             }
             // 交互作答后本地已清 activeRunId，随后 resume 的终态帧带的是同一个
-            // runId：严格匹配会漏掉收尾，发送键永久停在「停止」（真机
-            // 2026-11-01：答完卡后 running=false 但 sendMode=stop，用户再也发不出去。
+            // runId：严格匹配会漏掉收尾，发送键永久停在「停止」状态。
             // 本地已无在途 Run（activeRunId 为空）时同样视为本线程收尾。
             if (state.activeThreadId === threadId
                     && (!runId || state.activeRunId === runId
@@ -452,7 +452,7 @@
             const role = String(message.role || 'assistant').toLowerCase();
             const isUser = role === 'user';
             // 终态失败/限制通知是 system 消息：以“系统通知”形态呈现，
-            // 不冒充助手正文（2026-11-08 阅读统一）。
+            // 不冒充助手正文。
             const isNotice = role === 'system';
             const wrapper = document.createElement('article');
             wrapper.className = `message ${isUser ? 'is-user' : isNotice ? 'is-notice' : 'is-assistant'}`;
@@ -481,8 +481,8 @@
                     if (lookup) content.append(lookup);
                 }
             } else if (!isUser && window.AssistantMarkdown) {
-                // P4：统一渲染管线（中文修复 + 受控块组件 + marked + 白名单
-                // 净化；依赖缺失时管线内部降级纯文本，不裸奔，B07-C18 D-2）。
+                // 统一渲染管线（中文修复 + 受控块组件 + marked + 白名单
+                // 净化；依赖缺失时管线内部降级纯文本，不裸奔， ）。
                 window.AssistantMarkdown.paint(content, rawContent, { final: true });
             } else {
                 content.textContent = rawContent;
@@ -541,7 +541,7 @@
         function renderTranscript(rawMessages) {
             // 逐题答案映射取自**合并前**的原始消息（共享模块，Node 可测）：
             // 展示合并只保留首条 question_id，合并后建映射会把合并文本
-            // 全挂到第一题（真机 2026-11-08）。
+            // 全挂到第一题。
             const answersByInteraction = window.C71TranscriptMerge
                 ? window.C71TranscriptMerge.collectAnswersByQuestion(rawMessages)
                 : new Map();
@@ -881,8 +881,8 @@
             // 交互卡提交会把输入框置 disabled；切 Thread 必须释放，否则
             // 旧卡会把新会话的输入框一直锁住。
             elements.input.disabled = false;
-            // 规划草稿面板跟随当前 Thread：同 thread 恢复同一草稿（B07-C10）。
-            // 等它落定再继续（B07-C19）：草稿状态/问答卡与 Transcript 同批次
+            // 规划草稿面板跟随当前 Thread：同 thread 恢复同一草稿。
+            // 等它落定再继续：草稿状态/问答卡与 Transcript 同批次
             // 呈现，且后续「开始规划」建草稿不会撞上在途加载。
             await window.HeritagePlanningDraft?.sync(threadId);
             if (epoch !== selectionEpoch || state.activeThreadId !== threadId) return;
@@ -900,19 +900,17 @@
             await recoverActiveRun(threadId);
         }
 
-        /* C71 §7：报告卡——读取最新保存操作，查看/更新/下载各有稳定入口；
+        /* §7：报告卡——读取最新保存操作，查看/更新/下载各有稳定入口；
            查看不触发生成，更新走 typed action，刷新/重进按服务端恢复。 */
         async function refreshReportCard(threadId = state.activeThreadId) {
             if (!threadId || state.activeThreadId !== threadId || !elements.reportCard) return;
             const refreshEpoch = ++state.reportRefreshEpoch;
-            let latest = null;
+            let latest;
             try {
                 const response = await canonicalRequest(
                     `/threads/${encodeURIComponent(threadId)}/report-operations/latest`);
                 latest = await response.json();
-            } catch (_) {
-                latest = null; // 读取失败不伪造卡片状态
-            }
+            } catch (_) { return; } // Only a successful read can replace the last report state.
             if (refreshEpoch !== state.reportRefreshEpoch || state.activeThreadId !== threadId) return;
             state.reportOperation = latest;
             state.reportOperationThreadId = threadId;
@@ -932,22 +930,18 @@
             renderReportCard(state.reportOperationThreadId === threadId ? state.reportOperation : null, {
                 delivery: view?.delivery,
                 workingRevisionId: view?.working_revision_id,
+                reportAction: window.C71Session.reportActionFor(view),
             });
         }
 
         function renderReportCard(latest, options = {}) {
             const box = elements.reportCard;
             if (!box) return;
-            const model = window.C71Session.reportCardModel(latest);
-            const workingRevisionId = options.workingRevisionId;
-            // 行程修改检测（2026-11-08）：saved 报告的 source_revision_id
-            // 与当前 working revision 不同 → 报告基于旧行程。
-            if (model && model.saved && latest.source_revision_id
-                && workingRevisionId && workingRevisionId !== latest.source_revision_id) {
-                window.C71Session.markOutdated(model, true);
-            }
+            const model = window.C71Session.reportCardModel(latest, options.workingRevisionId);
             const delivery = options.delivery || null;
-            const canGenerate = !!(delivery && delivery.can_generate_report);
+            const reportAction = options.reportAction;
+            const canGenerate = !!reportAction;
+            const requestReport = (text) => sendMessage(text, { reportAction });
             box.replaceChildren();
             // 后端是唯一判定：没有「可生成」资格时不出现生成入口；但若有
             // 明确的阻塞原因（如需求已更新、工作稿需重校验），要显示原因，
@@ -1004,11 +998,7 @@
                 generate.addEventListener('click', () => {
                     // 对话里呈现的是用户自己的动作；机器任务说明走结构化
                     // report_action，不再代发一段内部流程描述。
-                    sendMessage('帮我生成攻略', {
-                        reportAction: { purpose: 'draft' },
-                    });
-                    // 立即刷新卡片到"生成中"状态，阻止重复点击。
-                    setTimeout(() => refreshReportCard(), 500);
+                    requestReport('帮我生成攻略');
                 });
                 actions.append(generate);
                 box.append(actions);
@@ -1063,8 +1053,7 @@
                 window.HeritageReportDownload?.bindLink(download);
                 actions.append(view, download);
             }
-            if (canGenerate && (model.saved
-                    || latest.status === 'incomplete' || latest.status === 'failed')) {
+            if (canGenerate && latest.status !== 'open') {
                 const update = document.createElement('button');
                 update.type = 'button';
                 update.className = 'ph-plan-button is-ghost c71-report-regenerate';
@@ -1072,10 +1061,7 @@
                 update.title = '根据当前行程重新生成并保存一版攻略，已保存的版本会保留。';
                 update.disabled = state.running;
                 update.addEventListener('click', () => {
-                    sendMessage(model.saved ? '根据最新行程更新攻略' : '帮我生成攻略', {
-                        reportAction: { purpose: 'draft' },
-                    });
-                    setTimeout(() => refreshReportCard(), 500);
+                    requestReport(model.saved ? '根据最新行程更新攻略' : '帮我生成攻略');
                 });
                 actions.append(update);
             }
@@ -1090,7 +1076,7 @@
 
         async function createThread() {
             // 在途去重：按钮点击与"立即发送"并发时只建一个 Thread——
-            // 否则一次误操作产生两个空会话（真机可见的产品缺陷）。
+            // 否则一次误操作产生两个空会话。
             // 连续点击新建：已在无消息的新会话里时不重复创建。
             if (state.activeThreadId && !document.querySelector('#transcript .message')
                 && !window.C71Session.stateFor(c71.state, state.activeThreadId).running)
@@ -1113,13 +1099,13 @@
             return state.creatingThreadPromise;
         }
 
-        // ── C16 受控流式：EventSource 订阅 Run 事件流 ─────────────────────
+        // ── 受控流式：EventSource 订阅 Run 事件流 ─────────────────────
         // 服务端 SSE 帧为标准 id/event/data 三段式（Agent/api_v1/sse.py），
         // EventSource 原生获得断线自动重连 + 自动携带 Last-Event-ID；前端再按
         // lastEventId 去重防 replay 重叠。终态正文一律以 Transcript 回读校准，
         // 事件流只是过程投影。
 
-        // D-6 固定文案词表：按错误码映射，不透传内部细节。
+        // 固定文案词表：按错误码映射，不透传内部细节。
         function errorCopy(code) {
             // 两页共用的唯一文案源（shared/notice-copy.js）：失败说明讲
             // "停了/什么还在/下一步"，不出现执行轮次、预算、内部对象名。
@@ -1216,9 +1202,16 @@
             icon.setAttribute('aria-hidden', 'true');
             elements.send.replaceChildren(icon);
             try {
-                await canonicalRequest(`/runs/${encodeURIComponent(runId)}/cancel`, {
+                const response = await canonicalRequest(`/runs/${encodeURIComponent(runId)}/cancel`, {
                     method: 'POST', body: JSON.stringify({}),
                 });
+                const snapshot = await response.json();
+                // 取消响应与终态事件来自同一 Run owner。等待作答时订阅可能
+                // 已结束，响应中的终态同样应释放提问卡与发送守卫。
+                if (['completed', 'failed', 'cancelled'].includes(snapshot.status)) {
+                    await applyAuthoritativeStatus(threadId, runId, snapshot.status);
+                    return;
+                }
                 // 取消收敛是异步的：终态帧到达后由流程统一恢复。若订阅已
                 // 断（unverified），响应成功但终态帧永远不到，必须有界核对，
                 // 不能停在「正在取消」。
@@ -1252,7 +1245,7 @@
             }
         }
 
-        /* 用户消息的乐观回声（B07-C19.1 #5）：服务端要等 Run 建立才落这条
+        /* 用户消息的乐观回声（ #5）：服务端要等 Run 建立才落这条
            消息，而 Run 一建立就开始推助手增量——不先把它插进对话流的话，
            屏幕上会先冒出助手气泡，用户消息得等整轮跑完的收尾 loadTranscript
            才补上（实测顺序是反的）。
@@ -1262,7 +1255,7 @@
         // liveOnly=true：交互卡作答的**现场**气泡。批量卡的现场气泡是一行
         // 合并文本（「西安市、3、自驾、一个人」），而权威 Transcript 是逐题
         // 一行——两者 key 不匹配，renderTranscript 会把现场节点当"多余节点"
-        // 追加到末尾，对话顺序错乱（真机 2026-10-31）。权威 Transcript 渲染
+        // 追加到末尾，对话顺序错乱。权威 Transcript 渲染
         // 时这类节点必须丢弃，由逐题行在原位重建。
         function appendPendingUserMessage(text, { liveOnly = false } = {}) {
             const node = messageElement({
@@ -1279,7 +1272,7 @@
             scrollMessagesToBottom();
         }
 
-        // ── B07-D22/P3：过程折叠行（对齐 deepseek-harness）─────────────
+        // ── /过程折叠行（对齐 deepseek-harness）─────────────
         // 思考与参考来源共用同一行形态：26px 行高、13px 低对比文字、无边框，
         // 默认折叠；折叠时用"末段首行"作预览（流式中带渐隐+呼吸动画），
         // 整行可点展开。摘要取"最后一个非空段落的非空首行"——思考常以
@@ -1335,11 +1328,11 @@
             if (bubble.thinkingDot) bubble.thinkingDot.style.display = line ? '' : 'none';
         }
 
-        // 工具活动的固定文案（B07-D22/P3，对齐 deepseek-harness 的
+        // 工具活动的固定文案（/，对齐 deepseek-harness 的
         // “正在读取文件/正在搜索网页”活动行）：只映射成人类可读类别，
         // 不显示工具注册名等内部标识。
         function toolActivityLabel(name) {
-            /* C71 §7：进度只使用用户能理解的动作摘要；共享控制器统一映射，
+            /* §7：进度只使用用户能理解的动作摘要；共享控制器统一映射，
                两入口不各自复制词表。 */
             return window.C71Session.progressLabel(name);
         }
@@ -1358,7 +1351,7 @@
             body.className = 'message-body';
             const sourcesBox = document.createElement('div');
             sourcesBox.className = 'sources-box';
-            // B07-D22/P3：思考折叠行——默认折叠（对齐 deepseek-harness），
+            // /思考折叠行——默认折叠（对齐 deepseek-harness），
             // 靠末段首行预览 + 呼吸动画表达进行中。首个增量到达前整行隐藏
             // （AGENT_STREAM_THINKING=0 时服务端不投影，不留空行）。
             const thinking = buildThinkingRow();
@@ -1385,8 +1378,8 @@
             };
         }
 
-        // B07-C17 来源引用（P4 修订：折叠行改底部 chips 行）——仅项目名称/
-        // 来源类型，内部编号与定位不上界面（D-22 呈现拍板 c 的 chips 形态）；
+        // 来源引用（ 修订：折叠行改底部 chips 行）——仅项目名称/
+        // 来源类型，内部编号与定位不上界面（ 呈现拍板 c 的 chips 形态）；
         // createElement/createTextNode 构建，零 innerHTML。
         function renderSourceChips(sources) {
             const chips = [];
@@ -1460,10 +1453,10 @@
                 } else bubble.hint?.remove();
             }
             node.dataset.transcriptRole = 'assistant';
-            // dataset 存源文本（P2：流式渲染后 textContent 是渲染近似，
+            // dataset 存源文本（流式渲染后 textContent 是渲染近似，
             // 不能回写覆盖源文本语义）。
             node.dataset.transcriptContent = content;
-            // P3：思考行定格——去掉进行中动画、收起展开态（终态后的留档
+            // 思考行定格——去掉进行中动画、收起展开态（终态后的留档
             // 形态；insetSettledThinking 会在校准后补齐/归一位预览）。
             const thinking = node.querySelector('.thinking-row');
             if (thinking) {
@@ -1474,8 +1467,8 @@
             if (activity) activity.style.display = 'none';
         }
 
-        // 流式节流增量 Markdown 渲染（P2）：~100ms 合并一帧，重跑统一渲染
-        // 管线（P4：围栏悬置闭合、中文修复、受控块组件与 sanitize 都在
+        // 流式节流增量 Markdown 渲染：~100ms 合并一帧，重跑统一渲染
+        // 管线（围栏悬置闭合、中文修复、受控块组件与 sanitize 都在
         // AssistantMarkdown 内；非终稿 final:false）。节流器唯一实现在
         // lib/assistant-markdown.js：曾因页面各自维护副本，工作台漏清
         // 定时器标志，导致正文冻结到终稿才整段出现。
@@ -1574,12 +1567,12 @@
                 const payload = accept(event);
                 if (payload) handlers.onSources?.(payload);
             });
-            // B07-C22 二期：模型经 ask_user 发起结构化提问，Run 挂起等答。
+            // 二期：模型经 ask_user 发起结构化提问，Run 挂起等答。
             source.addEventListener('interaction_request', (event) => {
                 const payload = accept(event);
                 if (payload) handlers.onInteraction?.(payload);
             });
-            // C71 §6：保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
+            // §6：保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
             source.addEventListener('report_saved', (event) => {
                 const payload = accept(event);
                 if (payload) handlers.onReportSaved?.(payload);
@@ -1624,11 +1617,11 @@
             return close;
         }
 
-        // ── B07-C22 二期：模型 ask_user 交互卡 ─────────────────────────
+        // ── 二期：模型 ask_user 交互卡 ─────────────────────────
         // 提交答案：POST resume。成功前卡片保持待答（按钮禁用防双发），
         // 失败恢复可重试；成功后 onSubmitted 由调用方重建流式占位。
         async function submitInteractionAnswer(runId, payload, answer, meta) {
-            // T3：批量形态（meta.answers）发 answers[]，单题仍发 answer——
+            // 批量形态（meta.answers）发 answers[]，单题仍发 answer——
             // 两种载荷在服务端互斥校验，不混用。
             const body = meta && Array.isArray(meta.answers)
                 ? { answers: meta.answers } : { answer };
@@ -1684,7 +1677,7 @@
                     state.answeredQuestions.add(key);
                     state.pendingQuestionKey = null;
                     state.pendingQuestion = null;
-                    // 答案已被服务端接受；输入框立即恢复可编辑（C71 canEdit
+                    // 答案已被服务端接受；输入框立即恢复可编辑（ canEdit
                     // 恒真）。此前这里置 true 后无人复位，Run 结束后输入框
                     // 会一直锁死，直到刷新页面。
                     elements.input.disabled = false;
@@ -1711,7 +1704,7 @@
                             // 挂起中刷新/重进会话：提问节点已由 Transcript 渲染
                             // （当时未答、纯文本）。现场作答后必须**就地补挂**
                             // 逐题回看，否则"查看当时的问题"要等下次硬刷新才
-                            // 出现——现场与刷新不同源（集成审查 2026-11-08）。
+                            // 出现——现场与刷新不同源（集成审查 ）。
                             const lookup = buildAskLookup(
                                 { provenance }, liveAnswers,
                                 liveAnswers ? '' : (typeof answer === 'string' ? answer : ''));
@@ -1775,7 +1768,7 @@
                 let bubble = appendStreamingBubble();
                 let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
                 let thinkingText = '';
-                // P4：思考时长（首个到最后一个 thinking_delta 的跨度，终态
+                // 思考时长（首个到最后一个 thinking_delta 的跨度，终态
                 // 归档时作为折叠行预览前缀）与来源快照（终态重插 chips）。
                 let thinkingFirstAt = 0;
                 let thinkingLastAt = 0;
@@ -1814,9 +1807,7 @@
                         const effect = window.C71Session.planningToolEffect(payload);
                         if (effect && state.activeThreadId === threadId) {
                             revealPlanningSurface(effect);
-                            window.HeritagePlanningDraft?.sync(threadId).then(() => {
-                                if (state.activeThreadId === threadId) return refreshReportCard(threadId);
-                            }).catch(showCanonicalError);
+                            window.HeritagePlanningDraft?.sync(threadId).catch(showCanonicalError);
                         }
                     },
                     onSources: (payload) => {
@@ -1830,7 +1821,7 @@
                         scrollMessagesToBottom();
                     },
                     onThinkingDelta: (payload) => {
-                        // B07-D22/P3：思考流式增量（AGENT_STREAM_THINKING=true
+                        // /思考流式增量（AGENT_STREAM_THINKING=true
                         // 时服务端才投影）；折叠行只更新末段首行预览，不强制
                         // 展开（对齐 deepseek-harness：默认折叠，点开才看全文）。
                         if (!bubble || typeof payload.text !== 'string' || !payload.text) return;
@@ -1853,7 +1844,7 @@
                             if (!delta.text) return;
                             // 同一状态行随正文向下推进，不因工具阶段交替插删节点。
                             if (!bubble.raw && !bubble.inflightCalls.size) setStreamingHint(bubble.hint, '正在回复…');
-                            // P2：流式节流增量 Markdown 渲染（源文本缓冲，
+                            // 流式节流增量 Markdown 渲染（源文本缓冲，
                             // dataset 仍存源文本以保持 transcript 校准语义）。
                             bubble.raw = (bubble.raw || '') + delta.text;
                             bubble.pendingText += delta.text;
@@ -1869,7 +1860,7 @@
                         if (state.activeThreadId !== threadId) return;
                         // 挂起前强制刷出节流渲染的最后一帧：100ms 节流窗内的
                         // 增量若停留在未绘制状态，配合中途刷新会出现"内容缺尾"
-                        // 的外观（真机 2026-10-16）。
+                        // 的外观。
                         if (bubble) renderStreamMarkdown(bubble.content, bubble.pendingText, true);
                         // 模型常把提问直接写在正文里再调用 ask_user：现场这条
                         // 流式气泡就是刷新后 Transcript 里的 interaction_question。
@@ -2011,7 +2002,7 @@
             });
         }
 
-        // 终态归档辅助（P4 重构）：交互挂起会把一轮拆成多段助手消息、
+        // 终态归档辅助（ 重构）：交互挂起会把一轮拆成多段助手消息、
         // 各段留有局部流式元素；归档前先按"最后一条用户消息之后"清理同轮
         // 旧副本，再统一并入最后一条助手消息体内。
         function pruneTurnElements(selector) {
@@ -2033,7 +2024,7 @@
             return last ? last.querySelector('.message-body') : null;
         }
 
-        // 思考时长展示（P4）：秒级取整，≥60 秒用"X 分 Y 秒"；无跨度不显示。
+        // 思考时长展示：秒级取整，≥60 秒用"X 分 Y 秒"；无跨度不显示。
         function formatThinkingDuration(durationMs) {
             const ms = Number(durationMs) || 0;
             if (ms <= 0) return '';
@@ -2042,7 +2033,7 @@
             return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
         }
 
-        // B07-D22/P3/P4：Run 终态后把思考行并入最后一条助手消息体内（对齐
+        // //Run 终态后把思考行并入最后一条助手消息体内（对齐
         // deepseek-harness：过程行与正文同一容器）。必须在 loadTranscript
         // 之后调用——校准重建的节点才是最终形态。
         function insertSettledThinking(thinkingText, durationMs) {
@@ -2067,7 +2058,7 @@
             }
         }
 
-        // P4：来源 chips 随终态归档重插——流式期间收集的 sources 不在
+        // 来源 chips 随终态归档重插——流式期间收集的 sources 不在
         // Transcript 里，消息重建后这里补回（语义与思考行一致：会话内
         // 留存、刷新后消失）。
         function insertSettledSources(sources) {
@@ -2105,6 +2096,9 @@
         }
 
         async function settleRunOutcome(threadId, outcome, retryText) {
+            renderCurrentReportCard(threadId);
+            refreshReportCard(threadId);
+            window.HeritagePlanningDraft?.sync(threadId);
             if (outcome.status === 'error') {
                 const currentBubble = document.getElementById('streaming-message');
                 const code = outcome.payload?.code;
@@ -2118,7 +2112,7 @@
                 // 正文真相始终以 Transcript 为准：失败轮的非空正文也会由
                 // persist_visible_output 落库，重绘时 replaceChildren 会清掉
                 // 流式气泡。此前先保留气泡再重绘，同一段回答渲染两遍
-                // （真机 2026-10-19）。Transcript 不可读时才保留已见内容。
+                // 。Transcript 不可读时才保留已见内容。
                 try {
                     await loadTranscript(threadId);
                 } catch (_) {
@@ -2147,12 +2141,11 @@
             insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
             insertSettledSources(outcome.sources);
             await loadThreads();
-            await window.HeritagePlanningDraft?.sync(threadId);
         }
 
         // 刷新/切换 Thread 恢复：发现进行中的对话 Run 则重建订阅继续呈现；
         // 生成 Run 由规划面板的恢复链接管，这里不重复订阅。
-        // B07-C22 二期：挂起等答的 Run 重建待答交互卡（不订阅流——挂起
+        // 二期：挂起等答的 Run 重建待答交互卡（不订阅流——挂起
         // 期间无事件产生），提交后经 resume 恢复并转入正常流式收尾。
         async function recoverActiveRun(threadId, { force = false } = {}) {
             if (!threadId || state.activeThreadId !== threadId) return;
@@ -2263,7 +2256,6 @@
                     endRunFor(threadId, run.run_id);
                     setStopAction(false);
                     await settleRunOutcome(threadId, outcome, null);
-                    setNotice('');
                 }
             } catch (error) {
                 if (error?.code === 'STREAM_DETACHED') { keepRun = true; return; }
@@ -2306,12 +2298,13 @@
             const text = rawValue.trim();
             if (!text) { window.__c71SendBlock = 'empty'; return; }
             if (state.pendingQuestion) {
+                if (options.reportAction) return;
                 window.__c71SendBlock = 'pending-question';
                 const answered = await state.pendingQuestion.answer(text);
                 if (answered && elements.input.value.trim() === text) clearInput();
                 return;
             }
-            /* C71 §7：点击发送、Enter、双击共用同一守卫——提交中或运行中
+            /* §7：点击发送、Enter、双击共用同一守卫——提交中或运行中
                一律拒绝，不产生第二个 Run；IME 组合态在 keydown 里拦截。 */
             const guardKey = state.activeThreadId || 'pending';
             // 收尾串行化：假/真模型回复完成后，上一条 send 仍在做 transcript
@@ -2322,6 +2315,7 @@
             const prior = (window.C71Session.stateFor(c71.state, guardKey).sendChain) || null;
             const invocation = (async () => {
                 if (prior) { try { await prior; } catch (_) { /* 前一条失败不阻断 */ } }
+                if (options.reportAction && (state.activeThreadId !== guardKey || state.pendingQuestion)) return;
                 const sessionState = window.C71Session.stateFor(c71.state, state.activeThreadId || guardKey);
                 if (!window.C71Session.tryBeginSend(sessionState)) {
                     window.__c71SendBlock = 'guard:' + JSON.stringify({
@@ -2362,13 +2356,13 @@
                 // 旧异步选择不得在稍后把 activeThreadId/URL 覆盖回旧会话。
                 claimThread(threadId);
                 elements.input.disabled = false;
-                clearInput();
+                if (!options.reportAction) clearInput();
                 // 先回读既有 Transcript，再把本条消息乐观插到末尾——顺序
                 // 不能反，否则 loadTranscript 的 replaceChildren 会把它清掉。
                 await loadTranscript(threadId);
                 appendPendingUserMessage(text);
                 const body = { user_input: text };
-                /* C71 §6：报告卡「更新攻略」走 typed action——服务端建操作，
+                /* §6：报告卡「更新攻略」走 typed action——服务端建操作，
                    前端不注入"保存/不要保存"之类的流程文字。 */
                 if (options.reportAction) body.report_action = options.reportAction;
                 const response = await canonicalRequest(`/threads/${encodeURIComponent(threadId)}/runs`, {
@@ -2378,6 +2372,7 @@
                 runId = run.run_id;
                 beginRunFor(threadId, runId);
                 setStopAction(true);
+                if (options.reportAction) refreshReportCard(threadId);
                 const outcome = await streamRun(runId);
                 // Run 已终结（终态帧或权威核对）：执行守卫先于呈现收尾释放，
                 // 避免「正文已出、按钮仍可停止」的中间态。
@@ -2385,7 +2380,7 @@
                 if (state.activeThreadId === threadId) {
                     endRunFor(threadId, runId);
                     setStopAction(false);
-                    await settleRunOutcome(threadId, outcome, text);
+                    await settleRunOutcome(threadId, outcome, options.reportAction ? null : text);
                     if (outcome.status === 'error') await loadThreads();
                 }
             } catch (error) {
@@ -2405,6 +2400,9 @@
                     if (error?.code === 'STREAM_LOST') {
                         setNotice(error.message, true);
                         setConnection('error', '状态未核实');
+                    } else if (options.reportAction && error?.code === 'PLAN_REVISION_CONFLICT') {
+                        await window.HeritagePlanningDraft?.sync(threadId);
+                        if (state.activeThreadId === threadId) setNotice(error.message, true);
                     } else {
                         showCanonicalError(error);
                     }
@@ -2423,7 +2421,7 @@
                     dismissInteractionCard();
                     state.cancelling = false;
                     elements.input.disabled = false;
-                    refreshReportCard();
+                    if (!settled) renderCurrentReportCard(threadId);
                     elements.input.focus();
                 }
             }
@@ -2450,7 +2448,7 @@
                 elements.form.requestSubmit();
             }
         });
-        /* 侧栏收起/展开（B07-C19.1 #3）：收起为 72px 图标条。收起态的
+        /* 侧栏收起/展开（ #3）：收起为 72px 图标条。收起态的
            三个图标分别对应展开后的「新建对话 / 历史对话 / 我的规划」，
            后两个顺手把侧栏展回去——否则点了图标也看不到内容。 */
         function setSidebarCollapsed(collapsed) {
@@ -2473,10 +2471,10 @@
         elements.railReports?.addEventListener('click', () => { openReportList(); });
         elements.reportsEntry?.addEventListener('click', () => { openReportList(); });
 
-        /* ── 我的规划与报告查看（B07-C20；B07-C22 §5 起三态）─────────
+        /* ── 我的规划与报告查看（； §5 起三态）─────────
            右侧整幅面板：规划快照（有草稿时默认）/ 我的规划列表 / 报告
            正文三态互斥切换。报告正文用同源 iframe（sandbox="allow-scripts"，
-           B07-C29 起放行报告自身脚本）以整幅高度呈现——原先嵌在 292px
+            起放行报告自身脚本）以整幅高度呈现——原先嵌在 292px
            侧栏里的 420px 预览既小又常因 loading="lazy" 不进入视口而
            根本不加载。快照渲染与轮询委托给规划模块（数据同源）；面板
            隐藏/切走即停。 */
@@ -2492,7 +2490,7 @@
             if (open) syncResizerAria();
         }
 
-        /* ── 报告面板宽度可拖动（B07-C30）──────────────────────────
+        /* ── 报告面板宽度可拖动──────────────────────────
            报告在 42vw 的窄栏里读正文费劲、拖宽了又挤对话。这里把宽度
            写进根节点的 --report-panel-width，CSS 侧 grid 直接消费。
            上界按「给对话列至少留 420px」反推——拉到那里就停手，不至于
@@ -2706,7 +2704,7 @@
             showReportList();
             window.PlanningReports?.refresh();
         });
-        /* 头部右栏开关（B07-C31）：同一按钮开/关。开走 openReportList——
+        /* 头部右栏开关：同一按钮开/关。开走 openReportList——
            有草稿时它自会落到规划快照态；关与面板自带关闭键同路，顺带
            停掉快照轮询。 */
         elements.reportPanelToggle?.addEventListener('click', () => {
@@ -2764,9 +2762,9 @@
             event.preventDefault();
             cancelActiveRun();
         });
-        // 「开始规划」（B07-C19 D-5）：走规划模块既有的幂等 create-or-get
+        // 「开始规划」：走规划模块既有的幂等 create-or-get
         // 建草稿；成功即固定操作条出现、收藏问答卡入流，不新增端点。
-        // B07-C22 §4.4 起欢迎卡入口与底部 chip 共用同一路径。
+        // §4.4 起欢迎卡入口与底部 chip 共用同一路径。
         document.querySelectorAll('.suggestion').forEach((button) => button.addEventListener('click', () => {
             elements.input.value = button.dataset.prompt || '';
             elements.input.dispatchEvent(new Event('input'));
@@ -2779,26 +2777,19 @@
             document.querySelectorAll('[data-ph-plan-panel="1"]'),
             { autoLoad: false, getThreadId: () => state.activeThreadId },
         );
-        // 右栏规划快照（B07-C22 §5）：渲染委托给规划模块（数据同源），
+        // 右栏规划快照（ §5）：渲染委托给规划模块（数据同源），
         // 显隐与轮询启停由本模块的三态切换驱动。
         window.HeritagePlanningDraft?.bindSnapshot?.(elements.reportPanelSnapshot);
         window.HeritagePlanningDraft?.onDraftChange?.(info => {
             if (info.threadId === state.activeThreadId) renderCurrentReportCard(info.threadId);
         });
-        window.HeritagePlanningDraft?.onReportRequest?.(async ({ threadId, text }) => {
+        window.HeritagePlanningDraft?.onReportRequest?.(async ({ threadId, text, reportAction }) => {
             if (state.running || state.pendingQuestion) throw new Error('请先完成当前对话，再制作攻略。');
             if (state.activeThreadId !== threadId) throw new Error('会话已切换，请重试。');
-            const pendingInput = elements.input.value;
-            try { await sendMessage(text); }
-            finally {
-                if (pendingInput && (!elements.input.value || elements.input.value === text)) {
-                    elements.input.value = pendingInput;
-                    elements.input.dispatchEvent(new Event('input'));
-                }
-            }
+            await sendMessage(text, { reportAction });
         });
-        // 生成 Run 终态入主链（C16 D-4）：候选就绪/失败/取消在消息流给一行
-        // 引导，消除旁路静默变化。引导语点面板名而非方位（B07-C32）：候选
+        // 生成 Run 终态入主链：候选就绪/失败/取消在消息流给一行
+        // 引导，消除旁路静默变化。引导语点面板名而非方位：候选
         // 明细只在「规划快照」里，而那块面板在窄屏（≤820px）会落到对话
         // 下方，「下方」在桌面端是错的、「右侧」在窄屏是错的。
         window.HeritagePlanningDraft?.onGenerationTerminal?.((info) => {
@@ -2815,10 +2806,10 @@
                 // 让位，否则它会在稍后把 URL/activeThreadId 覆盖回旧线程。
                 if (state.activeThreadId) return;
                 const requested = new URL(window.location.href).searchParams.get('thread');
-                // 入口语义（2026-11-08 用户裁定）：
+                // 入口语义（用户裁定）：
                 // - 显式 ?thread=（且确实存在）→ 打开该会话（刷新恢复同路径）；
                 // - 未指定 → **新会话空态**，不自动选中最近或待回答的旧会话；
-                //   旧任务（含挂起交互）保留在历史列表里，点选历史即恢复。
+                // 旧任务（含挂起交互）保留在历史列表里，点选历史即恢复。
                 // 空态不立即创建数据库会话——首次发送时由 sendMessage 的
                 // createThread 兜底；初始化异步返回不会覆盖刚选定的会话
                 //（下方两处 activeThreadId 守卫）。
@@ -2850,7 +2841,7 @@
             document.documentElement.dataset.workbenchReady = '1';
         });
 
-        // C71 测试诊断钩子（只读 + 手动触发一次卡片刷新；不承载业务状态）。
+        // 测试诊断钩子（只读 + 手动触发一次卡片刷新；不承载业务状态）。
         window.__c71Debug = {
             activeThreadId: () => state.activeThreadId,
             running: () => state.running,

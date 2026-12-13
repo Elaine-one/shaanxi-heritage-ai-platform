@@ -1,33 +1,33 @@
 /*
- * 助手回复渲染管线（B07-D22/P4 呈现标尺批次，P6 图形化批次）。
+ * 助手回复渲染管线。
  *
  * 供工作台（agent-workbench.js）与个人中心简略对话（compact-planning.js）
  * 共用：两处的历史渲染与流式渲染都走 AssistantMarkdown.paint，行为与安全
  * 面只在此处维护。依赖（缺失时自动降级纯文本，不裸奔）：
- *   window.marked（CDN，9.x） + window.Sanitizer（js/core/sanitizer.js）
+ * window.marked（CDN，9.x） + window.Sanitizer（js/core/sanitizer.js）
  *
  * 五件事：
- * 1. repair   中文 markdown 修复（只作用于代码围栏之外）——
- *    ① 标题粘连：模型偶尔把 "## 标题" 粘在句末标点后才换行形态出现
- *       （如 "……重试一次。## 陕西皮影戏"），前插空行使其独立成块；
- *    ② 强调闭合：闭合 ** 紧跟汉字/全角字符时 CommonMark 不成对（前置为
- *       全角标点，如 "**（1736—1795）**分化为"），改写为 <strong>——
- *       sanitizer 白名单放行 strong，观感与语法完全一致。
- *    ③ 标题前缀重复："### ### 标题" 合并为一组标记，保留首个层级；
- *       代码围栏（含波浪线、较长围栏及未闭合围栏）中的文字不改写。
- * 2. extractBlocks  受控块提取：围栏种类与解析/构建实现集中在下面的
- *    BLOCK_DEFINITIONS 注册表——新增一种块只加一个条目，正则、提取、
- *    构建三处自动跟随，不需要再改散落的 if 链。正文里留占位 div
- *    （id 白名单可存活 sanitize），渲染后由 buildBlockElement 替换。
- *    解析失败（行数不足等）自动回落：剥掉围栏、内容按普通文本留在原位
- *    ——绝不吞内容。
- * 3. buildBlockElement  组件 DOM 构建（createElement/textContent，零
- *    innerHTML；组件内文本不经过白名单是因为它压根不是 HTML 字符串）。
- * 4. decorateCodeBlocks  代码块 chrome：sanitize 之后遍历 pre > code，
- *    加语言标签与复制按钮，并对 shell/json/yaml 做轻量高亮。高亮同样
- *    零 innerHTML（逐 token 建 span + textContent），不引第三方库。
- * 5. paint  完整管线：闭合围栏（流式）→ repair → 提取受控块 → marked →
- *    sanitize → 写回 → 组件替换 → 代码块装饰。
+ * 1. repair 中文 markdown 修复（只作用于代码围栏之外）——
+ * ① 标题粘连：模型偶尔把 "## 标题" 粘在句末标点后才换行形态出现
+ * （如 "……重试一次。## 陕西皮影戏"），前插空行使其独立成块；
+ * ② 强调闭合：闭合 ** 紧跟汉字/全角字符时 CommonMark 不成对（前置为
+ * 全角标点，如 "**（1736—1795）**分化为"），改写为 <strong>——
+ * sanitizer 白名单放行 strong，观感与语法完全一致。
+ * ③ 标题前缀重复："### ### 标题" 合并为一组标记，保留首个层级；
+ * 代码围栏（含波浪线、较长围栏及未闭合围栏）中的文字不改写。
+ * 2. extractBlocks 受控块提取：围栏种类与解析/构建实现集中在下面的
+ * BLOCK_DEFINITIONS 注册表——新增一种块只加一个条目，正则、提取、
+ * 构建三处自动跟随，不需要再改散落的 if 链。正文里留占位 div
+ * （id 白名单可存活 sanitize），渲染后由 buildBlockElement 替换。
+ * 解析失败（行数不足等）自动回落：剥掉围栏、内容按普通文本留在原位
+ * ——绝不吞内容。
+ * 3. buildBlockElement 组件 DOM 构建（createElement/textContent，零
+ * innerHTML；组件内文本不经过白名单是因为它压根不是 HTML 字符串）。
+ * 4. decorateCodeBlocks 代码块 chrome：sanitize 之后遍历 pre > code，
+ * 加语言标签与复制按钮，并对 shell/json/yaml 做轻量高亮。高亮同样
+ * 零 innerHTML（逐 token 建 span + textContent），不引第三方库。
+ * 5. paint 完整管线：闭合围栏（流式）→ repair → 提取受控块 → marked →
+ * sanitize → 写回 → 组件替换 → 代码块装饰。
  */
 (function (global) {
     'use strict';
@@ -169,11 +169,11 @@
     }
 
     // flow 块：
-    //   ```flow
-    //   title: 镜像从构建到运行          ← 可选
-    //   构建机: 编写 Dockerfile::多阶段 | 构建镜像 | 推送镜像 @Push
-    //   服务器: 拉取镜像 | 运行容器 @Pull
-    //   ```
+    // ```flow
+    // title: 镜像从构建到运行 ← 可选
+    // 构建机: 编写 Dockerfile::多阶段 | 构建镜像 | 推送镜像 @Push
+    // 服务器: 拉取镜像 | 运行容器 @Pull
+    // ```
     // 单泳道渲染为横向流程条；多泳道渲染为并排竖列（列底尾注）。节点
     // 用 "标题::副标题" 提供第二行小字。
     function parseFlow(rows) {
@@ -204,12 +204,12 @@
     }
 
     // choice 块（展示型交互，不提交后端——提问仍走 ask_user）：
-    //   ```choice
-    //   部署方式
-    //   *Docker Compose | 本地开发服务器 | 云托管
-    //   Docker Compose => 推荐：一条命令起停三服务……
-    //   本地开发服务器 => 改代码即生效，但依赖需手动维护。
-    //   ```
+    // ```choice
+    // 部署方式
+    // *Docker Compose | 本地开发服务器 | 云托管
+    // Docker Compose => 推荐：一条命令起停三服务……
+    // 本地开发服务器 => 改代码即生效，但依赖需手动维护。
+    // ```
     function parseChoice(rows) {
         if (rows.length < 2) return null;
         let title = '请选择';
