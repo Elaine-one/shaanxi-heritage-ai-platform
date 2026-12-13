@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""有序、Run 内模型消息历史的 JSON checkpoint 投影。
+"""维护本次 Run 中模型、工具和用户回答的有序交换记录。
 
-历史只包含本次 Run 实际发生的模型/工具/交互往返，不是 Thread Transcript，
-也不执行摘要或裁剪。运行时上下文生命周期 owner 在其上派生模型视图，
-ContextAssembler 负责启动装配，二者均不反写原始执行归档。
+检查点保存完整交换。上下文构造从这些记录派生模型输入，用户界面读取
+独立的对话记录。工具调用和结果按工具名与调用 ID 配对。
 """
 
 from __future__ import annotations
@@ -50,12 +49,7 @@ def tool_call_signature(call: Mapping[str, Any], *, max_arguments: int = 3,
 
 
 def research_record_id(result: Mapping[str, Any]) -> str | None:
-    """真实工具结果里的研究记录 ID（``capture_research_tool`` 的生产形态）。
-
-    生产包装把状态放在 ``research_record_status`` 下；早期投影只读顶层
-    ``record_id``，导致省略注里的引用全部为 null，模型无法回读已查事实
-    （真机 2026-10-24：重复检索 53/60 次）。顶层形式仍兼容读取。
-    """
+    """读取研究记录 ID，优先使用捕获状态，也支持已有结果的顶层字段。"""
     content = result.get("content")
     if not isinstance(content, Mapping):
         return None
@@ -164,8 +158,7 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
                 else result.get("error_message") or "工具执行失败"
             )
             if not result["ok"] and isinstance(result.get("details"), Mapping):
-                # 结构化修复信息属于安全错误契约；模型需要它才能补证/重试，
-                # 不能只留下概括文案（D1 真实失败即因此无从修复）。
+                # 保留受控错误细节，供模型据此补证或修正调用参数。
                 rendered = f"{rendered}\n" + json.dumps(
                     dict(result["details"]), ensure_ascii=False, default=str)
             if not isinstance(rendered, str):
@@ -196,7 +189,7 @@ def assistant_entry(content: str, *, continuation=None) -> dict[str, Any]:
 
 
 def system_note_entry(content: str) -> dict[str, Any]:
-    """循环护栏的系统提示（静默收尾护栏专用；投影为带标签 user 消息）。"""
+    """保存运行时提示，在模型输入中投影为带标签的消息。"""
     return {"kind": "system_note", "content": str(content)}
 
 

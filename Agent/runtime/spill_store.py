@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工具输出落盘外置（T2-2，借鉴 deer-flow ``tool_output_budget_middleware`` +
-dsh ``packages/spill``，按方案 §5.2 T2-2 重写）。
+"""工具输出落盘外置。
 
 单条工具结果超过阈值（``AGENT_TOOL_SPILL_THRESHOLD_CHARS``，默认 12000
 字符）时：完整内容落盘（locator = SHA-256 完整 hex，杜绝碰撞），模型只见
@@ -8,16 +7,16 @@ dsh ``packages/spill``，按方案 §5.2 T2-2 重写）。
 落盘），中窗（threshold < 原文 ≤ 3000）给全文 + 指引；落盘失败降级为硬截
 断（``AGENT_TOOL_SPILL_FALLBACK_CHARS``，默认 30000）。
 
-**与 research_records 的顺序规则**（方案裁定）：已注册 capture 的只读工具，
-其大结果**不重复落盘**——spill 预览引用 capture 侧已有的 ``record_id``
-（research_records 的读取凭据是 record_id，无 locator 字段）；未注册
-capture 的工具才走 spill 落盘。
+与 research_records 的顺序规则：已注册 capture 的只读工具，其大结果不重复
+落盘——spill 预览引用 capture 侧已有的 ``record_id``（research_records 的
+读取凭据是 record_id，无 locator 字段）；未注册 capture 的工具才走 spill
+落盘。
 
-**安全**：locator 服务端生成（内容 hash）；落盘路径由 owner 目录 + locator
+安全：locator 服务端生成（内容 hash）；落盘路径由 owner 目录 + locator
 拼接，locator 形态校验（64 位 hex）杜绝路径穿越；目录布局
 ``<root>/<thread_id>/<run_id>/<locator>.txt``，同名即同内容幂等跳过。
 
-**清理**：Thread 删除按 ``<thread_id>`` 目录整体删除 + 计数证明；退休按
+清理：Thread 删除按 ``<thread_id>`` 目录整体删除 + 计数证明；退休按
 ``<run_id>`` 前缀删除（``thread_deletion``/``retirement`` owner 清单扩展）。
 """
 
@@ -39,11 +38,11 @@ __all__ = [
     "is_valid_locator",
 ]
 
-#: 预览窗口（deer-flow 同型：头 + 尾，保结构两端）
+#: 预览窗口（头 + 尾，保结构两端）
 PREVIEW_HEAD_CHARS = 2000
 PREVIEW_TAIL_CHARS = 1000
 
-#: 默认落盘根（方案 §5.2 T2-2 的目录布局；相对服务启动目录 Agent/）。
+#: 默认落盘根（相对服务启动目录 Agent/）。
 DEFAULT_SPILL_ROOT = "data/runtime/spill"
 
 _LOCATOR_LENGTH = 64  # SHA-256 hex
@@ -108,10 +107,9 @@ class SpillStore:
             return SpillResult(kind="truncated", content=truncated,
                                original_chars=original)
         # locator 必须嵌入预览正文——模型只有从这里拿到 hex 才能调
-        # read_spill 读回。窗口语义（组二审核 P2-5/P2-c）：原文 > head+tail
-        # 才切头尾窗（中段落盘、头尾不重叠）；中窗（threshold < 原文 ≤
-        # head+tail）给全文 + 读回指引——切尾窗会尾部重复、"中间 0 字符"
-        # 误导、预览反而长于原文。
+        # read_spill 读回。窗口语义：原文 > head+tail 才切头尾窗（中段落盘、
+        # 头尾不重叠）；中窗（threshold < 原文 ≤ head+tail）给全文 + 读回
+        # 指引——切尾窗会尾部重复、"中间 0 字符"误导、预览反而长于原文。
         pointer = f'read_spill(locator="{locator}")'
         if original > PREVIEW_HEAD_CHARS + PREVIEW_TAIL_CHARS:
             head = content[:PREVIEW_HEAD_CHARS]
@@ -127,8 +125,8 @@ class SpillStore:
 
     def _write_atomic(self, thread_id: str, run_id: str, locator: str,
                       content: str) -> None:
-        """原子落盘（组二审核 P2-6：临时文件 + os.replace——进程中途被杀
-        不会留下半截文件被 exists 幂等跳过当作完整内容）。"""
+        """原子落盘（临时文件 + os.replace——进程中途被杀不会留下半截
+        文件被 exists 幂等跳过当作完整内容）。"""
         import os
 
         target = self._run_dir(thread_id, run_id) / f"{locator}.txt"
@@ -155,7 +153,7 @@ class SpillStore:
             content = target.read_text(encoding="utf-8")
         except OSError:
             return None
-        # hash 自洽校验（组二审核 P2-6）：不完整/被篡改的内容不返回。
+        # hash 自洽校验：不完整/被篡改的内容不返回。
         if _locator_for(content) != locator:
             return None
         return content
@@ -165,8 +163,8 @@ class SpillStore:
     def delete_thread(self, thread_id: str) -> dict[str, Any]:
         """Thread 删除：按目录整体删除 + 计数证明。
 
-        fail-closed（组二审核 P1-2）：删除后复核目录不存在——部分失败
-        （句柄占用等）必须抛错让删除协调器阻塞完成，不得"报成功文件仍在"。
+        fail-closed：删除后复核目录不存在——部分失败（句柄占用等）必须
+        抛错让删除协调器阻塞完成，不得"报成功文件仍在"。
         """
         return self._delete_dir(self._thread_dir(thread_id))
 
@@ -199,7 +197,7 @@ def _safe_segment(segment: str) -> str:
 
 
 def build_spill_store(root: str | Path, limits: Any) -> "SpillStore | None":
-    """组合根装配口（组二审核 P1-7）：threshold=0 = 关闭 → 返回 None。
+    """组合根装配口：threshold=0 = 关闭 → 返回 None。
 
     :class:`SpillStore` 构造校验拒绝 0 阈值（fail-closed 语义保留给直接
     构造者）；"0=关闭回内联"的开关在本工厂收口，内核侧 ``apply_tool_spill``

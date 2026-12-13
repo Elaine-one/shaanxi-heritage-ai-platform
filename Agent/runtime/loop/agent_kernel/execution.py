@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
-"""工具执行机制（旧 ``tool_step`` 的 journal 化执行体的内核搬迁）。
+"""工具执行机制：journal 化地执行单个工具调用并投影事件。
 
-承载与旧图逐条对应的机制：回执（tool_journal）begin/finish 与 unknown
-结果的 reconcile、权限 preflight、有界审阅网关注入、TOOL_CALL/TOOL_RESULT
-事件投影（prior 事件去重）、RAG sources 事件。批级**决策**（能力过滤、
-mutation_scope 互斥、收尾暂停、激活先行）在 ``steps.py`` 的 after_model；
-本模块只做"给定一个调用，journal 化执行并记录"。
+承载机制：回执（tool_journal）begin/finish 与 unknown 结果的 reconcile、
+权限 preflight、有界审阅网关注入、TOOL_CALL/TOOL_RESULT 事件投影（prior
+事件去重）、RAG sources 事件。批级决策（能力过滤、mutation_scope 互斥、
+收尾暂停、激活先行）在 ``steps.py`` 的 after_model；本模块只负责
+"给定一个调用，journal 化执行并记录"。
 
-与旧图的**已登记偏差**：旧 tool_step 在启动并行批次前先 reconcile 整批的
-journal-unknown 调用；新形态下 reconcile 发生在各调用执行入口（并发委托），
-批内兄弟调用的启动顺序不再严格先于 reconcile——回执的 exactly-once 语义
-（unknown 不重调、fail-closed）不受影响，登记入档供审核核对。
+reconcile 发生在各调用执行入口；并行批次中兄弟调用可能先于 reconcile
+启动。重复执行的防线是每个调用的回执状态：复用已完成结果，对无法安全
+恢复的 unknown 停止执行，不能仅靠批次启动顺序推断执行结果。
 """
 
 from __future__ import annotations
@@ -64,14 +63,13 @@ def build_tool_execution_context(
     ctx, state: Mapping[str, Any], *, deadline: datetime,
     allowed_tool_names: Sequence[str] | None | object = _UNSET,
 ) -> dict[str, Any]:
-    """构造单次工具执行的上下文（旧 tool_step 头部的等价物）。
+    """构造单次工具执行的上下文。
 
     含执行历史读取器、allowed_tools 注入与有界审阅网关（预算与主循环同源）。
 
     ``allowed_tool_names`` 是**阶段有效工具面**（``_stage_allowed_tools`` 的
-    结果）。旧实现固定取 ``rt.allowed_tools``（运行期全量），导致
-    ``search_tools`` 在报告阶段仍披露并晋升白名单外工具（契约审计 P0）。
-    未传时保持旧行为（兼容非阶段调用点）。
+    结果），必须与 schema 披露使用同一集合；否则阶段外工具仍可能被披露并
+    晋升。未传时沿用 ``rt.allowed_tools``（兼容非阶段调用点）。
     """
     rt = ctx.rt
     tool_execution_context = dict(rt.execution_context or {})
@@ -150,7 +148,7 @@ def sync_execution_archive(ctx, state: Mapping[str, Any], entries, *, deadline) 
 
 
 def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: set) -> None:
-    """TOOL_RESULT 事件投影（prior 去重 + RAG sources 派生，与旧图一致）。"""
+    """TOOL_RESULT 事件投影（按 tool_call_id 去重 + RAG sources 派生）。"""
     if (EventType.TOOL_RESULT, result.tool_call_id) in emitted:
         return
     payload: dict[str, Any] = dict(
@@ -163,9 +161,8 @@ def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: se
         payload.update(retryable=bool(result.retryable))
         if result.error_code:
             payload["error_code"] = result.error_code.value
-        # 失败原因必须可诊断：真机 2026-11-02 报告 Run 连续 5 次
-        # 报告保存工具 VALIDATION_ERROR，事件里只有 code、没有消息，
-        # 事后无法判断是内容冲突还是结构不合法。截断 300 字，不落全文。
+        # 失败原因必须可诊断：只有 error_code 时无法区分内容冲突与结构
+        # 不合法；附带截断到 300 字的错误消息，不落全文。
         message = getattr(result, "error_message", None)
         if isinstance(message, str) and message:
             payload["error_message"] = message[:300]
@@ -181,13 +178,13 @@ async def execute_journaled_call(
     ctx, call: ToolCallRequest, *, state: Mapping[str, Any], round_index: int,
     emitted: set, tool_execution_context: Mapping[str, Any], reuse_box: list[str] | None = None,
 ) -> ToolResult:
-    """journal 化执行单个调用（旧 ``execute_journaled`` 的逐条对应）。
+    """journal 化执行单个调用。
 
     - preflight（权限/可用性）失败直接返回拒绝结果（不写回执）；
     - 回执 begin 命中缓存 → 返回缓存结果并标记 reused（恢复路径的
       "不是重新查询"语义）；
-    - 执行经既有 ``ToolExecutor.execute_one``（超时/重试/schema 校验全在
-      原实现），成功/失败都 finish 回执；
+    - 执行经 ``ToolExecutor.execute_one``（超时/重试/schema 校验由其负责），
+      成功/失败都 finish 回执；
     - 每次执行前检查取消。
     """
     rt = ctx.rt
@@ -246,11 +243,11 @@ async def reconcile_journal_unknown(
     ctx, call: ToolCallRequest, *, state: Mapping[str, Any], round_index: int,
     tool_execution_context: Mapping[str, Any], prior_usage: Mapping[str, tuple[int, int]],
 ) -> None:
-    """journal-unknown 调用的 reconcile（旧 tool_step 批前对账的调用体）。
+    """对 journal-unknown 的调用执行 reconcile。
 
-    仅当调用不在 allowed 集合外（与旧图同判）且描述符满足
-    recovery_safe/idempotent/无 mutation_scope 时走恢复；resolve 失败原样
-    上抛（fail-closed，不伪造结果）。
+    仅当调用未被运行期工具面排除，且描述符满足 recovery_safe/idempotent、
+    无 mutation_scope 时走恢复；resolve 失败原样上抛（fail-closed，不伪造
+    结果）。
     """
     rt = ctx.rt
     descriptor = rt.executor.get_descriptor(call.name)

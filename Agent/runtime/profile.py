@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Agent Profile 能力策略（B07-C5；正式规格 §7.3）。
+"""Agent Profile 能力策略。
 
 ``AgentProfilePolicy`` 是 Run 期能力策略的显式构造依赖（经
 ``HarnessDependencies.profile_policy`` 注入），仅做后端可注入配置：
@@ -13,7 +13,7 @@
 - 不建立前端入口、第二套运行时/数据库/认证；新增 Profile 不得放宽其他
   Profile 或默认路径的权限。
 
-v1.0 内置两档工厂：通用工作台助手（不收紧）与受限非遗问答（空工具集 +
+内置两档工厂：通用工作台助手（不收紧）与受限非遗问答（空工具集 +
 仅知识检索）。
 """
 

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""错误韧性件（T2-3，借鉴 deer-flow ``llm_error_handling_middleware``）。
+"""错误韧性件：provider 熔断器。
 
-熔断器本体：closed --连续失败达阈值--> open --恢复窗口到--> half-open
---单探针--> closed / open。与 Neo4j 图谱断路器（T4-2）**共用同一状态机
-形态**（T4 复用本类，仅阈值/开窗秒数不同）。
+状态机：closed --连续失败达阈值--> open --恢复窗口到--> half-open
+--单探针--> closed / open。图谱断路器与 provider 熔断共用同一状态机形态，
+仅阈值与恢复窗口不同。
 
-设计边界（方案 §5.2 T2-3）：
+设计边界：
 
 - **无依赖环**：失败类别以字符串值传入（``ModelProviderFailureKind.value``），
   本模块不 import ``model_provider``（后者 import 本类）；
@@ -15,7 +15,7 @@
   False），由 ``record_success``/``record_failure`` 终结半开 episode；
 - **降级响应语义**：次模型接管成功时响应携带 ``degraded_error_code``
   （主模型失败类别），内核 model_step 检测 → Run FAILED + 失败通知 +
-  已产出正文保留——降级答案不冒充正常结果（方案 v4 裁定）。
+  已产出正文保留——降级答案不冒充正常结果。
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class ProviderCircuitBreaker:
         self.last_failure_kind = None
 
     def abandon_probe(self) -> None:
-        """放弃本次半开探针（组三审核 P1-1）。
+        """放弃本次半开探针。
 
         探针被占用后若调用以**非 provider 失败**退出（预算预扣不足、请求
         非法等），``record_success``/``record_failure`` 都不会执行——探针

@@ -311,8 +311,8 @@ class RunRetirementCoordinator:
         self._checkpoint_absent = checkpoint_absent
         self._report_lookup = report_lookup
         self._report_open_lookup = report_open_lookup
-        # T2-2：落盘外置 owner——退休语义与执行现场一致（全量工具结果
-        # 原本就随站点消失，spill 文件不越界保留）；幂等，失败阻塞完成。
+        # 落盘外置 owner：退休语义与执行现场一致（全量工具结果原本就随站点
+        # 消失，spill 文件不越界保留）；幂等，失败阻塞完成。
         self._spill_store = spill_store
 
     # ── public ──────────────────────────────────────────────────────────
@@ -461,8 +461,8 @@ class RunRetirementCoordinator:
 
     async def _complete(self, run, record, counts):
         if self._spill_store is not None:
-            # T2-2：按 run 前缀删除落盘内容（幂等；失败不静默——重试路径
-            # 经 _complete_deleted 再次进入本步，目录已删即 noop）。
+            # 按 run 前缀删除落盘内容（幂等；失败不静默——重试路径经
+            # _complete_deleted 再次进入本步，目录已删即 noop）。
             try:
                 self._spill_store.delete_run(run.thread_id, run.run_id)
             except Exception:

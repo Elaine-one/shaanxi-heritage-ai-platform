@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""问答来源引用投影（B07-C17；``sources`` 事件 payload 唯一构造 owner）。
+"""问答来源引用投影（``sources`` 事件 payload 唯一构造 owner）。
 
 把 Run 期知识检索 evidence 的**来源引用安全子集**构造为 ``sources``
-事件 payload（正式规格 §8"来源引用投影边界"）。安全模型：
+事件 payload。安全模型：
 
 - **具名字段构造**：只从 ``KnowledgeEvidence`` 具名字段与 provenance
   具名键逐一取值新建 dict——禁止"按键过滤 provenance"（键过滤在未来
@@ -14,7 +14,7 @@
   chunk_index、explanation、provenance 其余一切键（含业务库源库/源表/
   主键/映射版本等内部字段）一律不进入 payload；
 - ``heritage_id`` 值编码业务主键（``heritage-<pk>``），进白名单是刻意
-  的可追溯锚点（路线侧 C12.1 同口径透出）；
+  的可追溯锚点；
 - 条数上限 ``MAX_SOURCES_PER_EVENT``（防御纵深；常规由检索 top_k 有界）。
 
 纯函数、无 I/O、无全局状态；调用方（执行循环）在上下文组装全部成功
@@ -116,10 +116,9 @@ def emit_sources_event_from_tool_content(
 ) -> None:
     """从检索工具（``RAG_SEARCH_TOOL_NAME``）的返回内容投影 sources。
 
-    P4 补账：模型自主检索的证据此前用户看不到（装配期检索曾"代打"遮住
-    这个缺口，且其 query 与对话常不相关）。工具返回 ``{"evidence": [...]}``
-    时逐条 ``KnowledgeEvidence.model_validate`` 后复用 :func:`emit_sources_event`；
-    内容形态非法 / 校验失败一律静默跳过——投影是尽力而为，**绝不阻断工具轮**。
+    工具返回 ``{"evidence": [...]}`` 时逐条 ``KnowledgeEvidence.model_validate``
+    后复用 :func:`emit_sources_event`；内容形态非法 / 校验失败一律静默
+    跳过——投影是尽力而为，**绝不阻断工具轮**。
     """
     try:
         items = content.get("evidence") if isinstance(content, dict) else None

@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Heritage Harness 最小运行时（正式规格 §4）。
+"""Harness 的内存运行时实现。
 
-``InMemoryHeritageHarness`` 实现 §4 的最小 ``HeritageHarness`` 行为，作为
-B03 的可测试内存 runtime。生产 durable 生命周期由
-``PersistentHeritageHarness`` 承担（B07-C2）；执行循环骨架自 B07-C23 起由
-LangGraph 图承载，interaction 挂起现场落注入的 checkpointer。
+``InMemoryHeritageHarness`` 提供可测试的内存 runtime；生产持久化生命周期由
+``PersistentHeritageHarness`` 承担。执行循环骨架由 LangGraph 图承载，
+interaction 挂起现场落注入的 checkpointer。
 
 关键不变量：
-- 依赖全部通过显式构造注入（B01 ``HarnessDependencies`` + B02 repository/
-  recovery store + B07-C23 checkpointer）；不使用 ContextVar 或
-  process-global mutable owner；
+- 依赖全部通过显式构造注入（``HarnessDependencies`` + repository/recovery
+  store + checkpointer）；不使用 ContextVar 或 process-global mutable owner；
 - 同一 Thread 同一时间仅一个 nonterminal Run（``ThreadRunGuard`` →
   ``THREAD_BUSY``）；
 - cancel 幂等；terminal Run 不重新执行；
@@ -86,7 +84,7 @@ __all__ = ["HeritageHarness", "InMemoryHeritageHarness", "RunRecord"]
 
 @runtime_checkable
 class HeritageHarness(Protocol):
-    """正式规格 §4 的最小 Harness 协议。"""
+    """Harness 的最小行为协议。"""
 
     async def start_run(self, command: StartRunCommand) -> RunHandle: ...
     async def stream_run(self, run_id: str, after_event_id: int = 0) -> list: ...
@@ -121,8 +119,8 @@ class RunRecord:
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     error: HarnessRuntimeError | None = None
     task: asyncio.Task | None = field(default=None, init=False, repr=False)
-    # Run 种类（v7 词表；内存版仅活动 Run 发现/快照透传用，生成 Run 的
-    # 生命周期在 API 测试中经替身承载）
+    # Run 种类（内存版仅活动 Run 发现/快照透传用，生成 Run 的生命周期在
+    # API 测试中经替身承载）
     run_kind: str | None = None
 
     @property
@@ -134,14 +132,15 @@ class InMemoryHeritageHarness:
     """Heritage Harness 的内存最小实现（测试/本地验证用）。
 
     依赖注入：
-    - ``deps``：B01 ``HarnessDependencies``（limits、event_store、tool_catalog、
-      context_assembler、model_factory、checkpoint_provider）；B07-C4 起
+    - ``deps``：``HarnessDependencies``（limits、event_store、tool_catalog、
+      context_assembler、model_factory、checkpoint_provider）；
       ``context_assembler``/``tool_catalog`` 构造期 fail-closed 必填（Run 调用
       模型前必经标准上下文组装与能力筛选，缺失依赖在构造期失败）；
-    - ``thread_repo``/``transcript_repo``/``recovery_store``：B02 边界；
+    - ``thread_repo``/``transcript_repo``/``recovery_store``：Thread/恢复
+      持久化端口；
     - ``plan_repo``：Plan 仓储（structural 协议，需 ``list_plans_by_thread``；
       不 import domain 层以避免 runtime↔domain 环）；None=该装配无 Plan 引用；
-    - ``model``/``executor``：B03 runtime 组件（fake model / fake tool）；
+    - ``model``/``executor``：runtime 组件（fake model / fake tool）；
     - ``permission_provider``：目录工具的 capability 判定（与 executor 同一
       授权语义；None 时有 permission_required 的工具不暴露）。
     """
@@ -187,7 +186,7 @@ class InMemoryHeritageHarness:
         if thread is None:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_NOT_FOUND,
-                # message 固定文案：不回显请求标识原文（B07-C3.3 安全边界）
+                # message 固定文案：不回显请求标识原文
                 message="Thread 不存在",
                 details={"thread_id": thread_id},
             )
@@ -210,7 +209,7 @@ class InMemoryHeritageHarness:
         if run is None:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.RUN_NOT_FOUND,
-                # message 固定文案：不回显请求标识原文（B07-C3.3 安全边界）
+                # message 固定文案：不回显请求标识原文
                 message="Run 不存在",
                 details={"run_id": run_id},
             )
@@ -242,7 +241,7 @@ class InMemoryHeritageHarness:
         )
         run.machine.transition(RunStatus.RUNNING)
 
-        # model work 前追加当前 user message 到 Transcript（§4）。
+        # model work 前追加当前 user message 到 Transcript。
         self._transcript_repo.append(
             TranscriptMessage(
                 message_id=f"msg-{run_id}-u",
@@ -288,7 +287,7 @@ class InMemoryHeritageHarness:
                 )
 
     def _touch_thread(self, thread_id: str) -> None:
-        """best-effort 刷新 Thread ``updated_at``（B07-C3.1 历史列表排序提示）。
+        """best-effort 刷新 Thread ``updated_at``（历史列表排序提示）。
 
         ``updated_at`` 仅服务 GET /threads 的"最近活动"排序，是派生展示
         数据而非真相源（Run 状态与 Transcript 才是）；失败不得改写已成功
@@ -377,16 +376,15 @@ class InMemoryHeritageHarness:
     async def _prepare_binding(
         self, *, thread_id: str, actor_user_id: str, user_input: str
     ) -> tuple[Any, tuple[str, ...], tuple]:
-        """B07-C4/C5 接线：模型调用前必经的上下文组装与能力筛选。
+        """模型调用前必经的上下文组装与能力筛选。
 
-        先执行 Run 期知识检索（正式规格 §7.3 失败三态），再组装 Context
-        与筛选工具。组装/检索/筛选的任何失败（依赖缺失/异常/非法结果）抛
-        ``HarnessRuntimeError``，由调用方既有 except 路径统一落为 Run
-        FAILED，不产生部分写入。
+        先执行 Run 期知识检索，再组装 Context 与筛选工具。组装/检索/筛选
+        的任何失败（依赖缺失/异常/非法结果）抛 ``HarnessRuntimeError``，由
+        调用方既有 except 路径统一落为 Run FAILED，不产生部分写入。
 
-        B07-C17：返回值扩展为三元组，第三元为本次组装命中的知识检索
-        evidence（``KnowledgeEvidence`` 序列，可为空），供调用方在组装
-        全部成功后投影 ``sources`` 事件。
+        返回 ``(context, allowed_tools, knowledge_evidence)``；第三元为本次
+        组装命中的知识检索 evidence（可为空），供调用方在组装全部成功后
+        投影 ``sources`` 事件。
         """
         knowledge_evidence = await retrieve_run_knowledge(
             knowledge_retrieval=self._deps.knowledge_retrieval,
@@ -441,9 +439,9 @@ class InMemoryHeritageHarness:
                 actor_user_id=run.user_id,
                 user_input=user_input,
             )
-            # B07-C17：组装全部成功后、模型步之前投影来源引用——事件流中
-            # sources 帧必须先于 done（loop.run 内部发出，SSE 见 done 即止）；
-            # emit 失败沿 except 落 FAILED。
+            # 组装全部成功后、模型步之前投影来源引用——事件流中 sources 帧
+            # 必须先于 done（loop.run 内部发出，SSE 见 done 即止）；emit
+            # 失败沿 except 落 FAILED。
             emit_sources_event(
                 self._projector,
                 run_id=run_id,
@@ -521,14 +519,13 @@ class InMemoryHeritageHarness:
         after_event_id: int = 0,
         poll_interval: float = 0.05,
     ) -> AsyncIterator[RuntimeEvent]:
-        """B06 SSE 所需的 AsyncIterator seam（有限保留窗口 replay + live tail）。
+        """SSE 所需的 AsyncIterator seam（保留窗口 replay + live tail）。
 
         - 先回放 ``after_event_id`` 之后的已有事件（Run 内单调 event_id）；
         - 随后 live 轮询 RuntimeEventStore 新事件，直到 Run 到达 terminal
           （completed/failed/cancelled）或连接被客户端取消；
         - 若 Run 已 terminal，只回放存量后结束（无 live tail）；
-        - **不宣称跨进程/跨重启可靠续传**（durable backend 未完成）；仅内存
-          RuntimeEventStore 的保留窗口内 replay。
+        - 本实现只覆盖内存事件的保留窗口；持久化 Harness 提供跨进程 replay。
 
         Args:
             run_id: 目标 Run。
@@ -606,8 +603,8 @@ class InMemoryHeritageHarness:
         # task 已停：若仍未 terminal（如 waiting_for_user 挂起，task 早已结束），
         # 由本方法经统一终结路径推进到 CANCELLED 并释放 guard（幂等：已 terminal 则跳过）。
         if not run.machine.is_terminal:
-            # B07-C16 终止帧：停放 waiting Run 取消补投影终止事件，
-            # 与持久化实现同语义（SSE 消费者不再静默断流）。
+            # 终止帧：停放 waiting Run 取消补投影终止事件，与持久化实现
+            # 同语义（SSE 消费者不再静默断流）。
             self._projector.emit(
                 run_id=run_id, thread_id=run.thread_id,
                 type=EventType.ERROR,
@@ -625,7 +622,7 @@ class InMemoryHeritageHarness:
         return await self.get_run(run_id)
 
     async def find_active_run(self, thread_id: str) -> RunSnapshot | None:
-        """返回该 Thread 最近一个非终态 Run（B07-C16 活动 Run 发现）。
+        """返回该 Thread 最近一个非终态 Run（活动 Run 发现）。
 
         owner 校验由 HTTP 层执行；无活动 Run 返回 None。
         """
@@ -657,7 +654,7 @@ class InMemoryHeritageHarness:
     async def resume_interaction(self, command: ResumeInteractionCommand) -> RunHandle:
         """恢复同一 pending interaction；不新建普通 Run。
 
-        授权顺序（B06 修正，先于任何状态改写/task 创建）：
+        授权顺序（先于任何状态改写/task 创建）：
         1. 按 interaction_id 找到实际所属 Run；
         2. **先校验 owner**：无权立即抛 THREAD_FORBIDDEN，details/message
            不含 run_id/interaction_run_id/command_run_id/thread_id/checkpoint/
@@ -697,9 +694,9 @@ class InMemoryHeritageHarness:
                 details={"interaction_id": command.interaction_id,
                          "command_run_id": command.run_id},
             )
-        # 3.5 过期判定（§6：interaction 携带 expiry policy）。与持久版同序：
-        #     授权与路径校验之后、任何状态改写之前。``expiry_at`` 为空 =
-        #     不自动过期（当前装配点均为空），字段一旦被设置即真的生效。
+        # 3.5 过期判定。与持久版同序：授权与路径校验之后、任何状态改写
+        #     之前。``expiry_at`` 为空 = 不自动过期（当前装配点均为空），
+        #     字段一旦被设置即真的生效。
         if run.interaction is not None and interaction_expired(run.interaction):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.INTERACTION_EXPIRED,
@@ -714,7 +711,7 @@ class InMemoryHeritageHarness:
                 details={"interaction_id": command.interaction_id},
             )
 
-        # T3：答案先校验（互斥/数量/id 配对/上限）——非法答案不得改写状态。
+        # 答案先校验（互斥/数量/id 配对/上限）——非法答案不得改写状态。
         pending_interaction = run.interaction
         answer_pairs = self._validate_resume_answers(run, command)
         # 恢复同一 checkpointed Run：重建循环（同 Run、同 thread/checkpoint），
@@ -734,7 +731,7 @@ class InMemoryHeritageHarness:
         return RunHandle(run_id=run.run_id, thread_id=run.thread_id, status=run.machine.current)
 
     def _validate_resume_answers(self, run, command) -> tuple:
-        """T3：校验 resume 答案（互斥/数量/id 配对/上限），失败 VALIDATION_ERROR。
+        """校验 resume 答案（互斥/数量/id 配对/上限），失败 VALIDATION_ERROR。
 
         失败时 Run 仍保持 WAITING（本方法在状态改写之前调用）。
         """
@@ -760,9 +757,9 @@ class InMemoryHeritageHarness:
 
     async def _resume_loop(self, run_id: str, answer: str, execution_context: Any | None = None,
                            *, answers: Any = None) -> None:
-        # B07-C23：从挂起 checkpoint 恢复同一轮执行（Command(resume=answer)）
-        # ——挂起前已完成的模型步/工具轮不重放，计数与墙钟跨恢复连续；
-        # 现场缺失由 loop 层 fail-closed（CHECKPOINT_FAILURE）。
+        # 从挂起 checkpoint 恢复同一轮执行（Command(resume=answer)）——
+        # 挂起前已完成的模型步/工具轮不重放，计数与墙钟跨恢复连续；现场
+        # 缺失由 loop 层 fail-closed（CHECKPOINT_FAILURE）。
         run = self._runs[run_id]
         loop = ControlledLoop(
             model=self._model,
@@ -781,7 +778,7 @@ class InMemoryHeritageHarness:
                 actor_user_id=run.user_id,
                 user_input=answer,
             )
-            # B07-C17：组装全部成功后、模型步之前投影来源引用（同 _execute_loop）。
+            # 组装全部成功后、模型步之前投影来源引用（同 _execute_loop）。
             emit_sources_event(
                 self._projector,
                 run_id=run_id,
@@ -851,7 +848,7 @@ class InMemoryHeritageHarness:
         )
 
     async def retire_run(self, run_id: str, actor_user_id: str):
-        """内存站点没有可证明的持久执行现场（D-35 fail-closed）。"""
+        """内存站点没有可证明的持久执行现场（fail-closed）。"""
         from .retirement import retirement_error
         run = self._get_run(run_id)
         if run.user_id != actor_user_id:

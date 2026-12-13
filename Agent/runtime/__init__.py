@@ -1,18 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Heritage Agent v1.0 Harness Runtime（B03）。
+"""Harness runtime 包入口。
 
-项目自有 Harness 的最小运行时：Run 生命周期、受控执行循环、工具生命周期、
-事件投影与显式依赖注入。依赖方向为 ``runtime → core.contracts + threads``，
-单向；本包不 import 旧业务模块（``Agent.agent``/``Agent.api``/
-``Agent.memory``/``Agent.services`` 等）。
+项目自有 Harness 运行时：Run 生命周期、受控执行循环、工具生命周期、事件
+投影与显式依赖注入。依赖方向 ``runtime → core.contracts + threads`` 单向。
+公开名字按需惰性加载（见 ``_LAZY_EXPORTS``），避免仅导入 core 契约时连带
+加载 langgraph/httpx。
 
-B03 提供**内存运行时**（仅测试/本地验证，不满足生产 durability）；B07-C2
-持久化接线提供 ``PersistentHeritageHarness``（Run 生命周期/状态机/pending
-interaction/Thread 守卫持久化于 ``RunLifecycleStore``，进程重建后经真实
-Harness 路径可读回）。B07-C23 起循环骨架由 LangGraph ``StateGraph`` 承载
-（``graph_loop``），interaction 挂起现场落 durable checkpointer
-（``checkpoint``），resume 从挂起点恢复同一轮执行；执行中 Run 的跨进程
-继续执行仍未实现（见模块 docstring durability 边界）。
+运行形态：
+
+- ``PersistentHeritageHarness``：持久化 Run 生命周期、pending interaction、
+  Thread 守卫与事件流，进程重建后可读回与续传；
+- ``HeritageHarness``/``InMemoryHeritageHarness``：内存实现，仅测试/本地验证；
+- 循环骨架由 LangGraph ``StateGraph`` 承载（``graph_loop``），interaction
+  挂起现场落 durable checkpointer，resume 从挂起点恢复同一轮执行；执行中
+  的 Run 跨进程继续执行仍未实现。
 """
 
 from __future__ import annotations

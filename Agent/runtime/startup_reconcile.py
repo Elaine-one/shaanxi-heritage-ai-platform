@@ -1,22 +1,22 @@
 # -*- coding: utf-8 -*-
-"""启动扫描协调（T4-1，参照 deer-flow ``reconcile_orphaned_inflight_runs``）。
+"""启动扫描协调。
 
-**语义**（方案 §7 T4-1）：启动窗口内（任何执行者开始工作之前）queued/running
-的 Run 必然是孤儿——不以"租约存在"作为跳过依据（崩溃进程的租约不会消失）。
+语义：启动窗口内（任何执行者开始工作之前）queued/running 的 Run 必然是
+孤儿——不以"租约存在"作为跳过依据（崩溃进程的租约不会消失）。
 
 两种模式（``AGENT_STARTUP_RECONCILE``）：
 
-- ``report``（**首版默认**）：**只读**——列出孤儿 run_id 清单并写报告文件
-  ``logs/startup-reconcile-<ts>.json``，**不清理任何状态**；孤儿 Run 的
+- ``report``（**默认**）：只读——列出孤儿 run_id 清单并写报告文件
+  ``logs/startup-reconcile-<ts>.json``，不清理任何状态；孤儿 Run 的
   ``THREAD_BUSY`` 如实保留（用户据报告确认后再切 enforce）。
 - ``enforce``：沿用既有 ``fail_orphaned_executing_runs``（queued→cancelled、
   running→failed，同事务清执行租约）。
 
-审计落点复用结构化日志 sink + 报告文件；**不新增 EventType**（事件 store 按
+审计落点复用结构化日志 sink + 报告文件；不新增 EventType（事件 store 按
 run_id 组织，全局事件无处落）。调用点是组合根装配完成后、HTTP 就绪前。
 
-紧急性：report 模式对 TTL 自动退休**不触发任何写**；enforce 模式与退休互斥
-（退休必须由 owner 显式发起，见 D-35）。
+report 模式对 TTL 自动退休不触发任何写；enforce 模式与退休互斥（退休
+必须由 owner 显式发起）。
 """
 
 from __future__ import annotations

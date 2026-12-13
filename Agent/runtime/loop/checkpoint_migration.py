@@ -1,27 +1,26 @@
 # -*- coding: utf-8 -*-
-"""旧图 checkpoint → ``create_agent`` 图状态的迁移器（P0 报告条件 2）。
+"""旧图 checkpoint → ``create_agent`` 图状态的迁移器。
 
-跨图 resume 是**静默 no-op**（P0-9 实测：同 thread_id 换图后新图看不到旧
-interrupt 任务，``Command(resume)`` 不被消费、模型不被调用、返回 0 消息）。
-因此旧现场必须先经本迁移器转换为新图状态，新门面才能接管 resume。
+跨图 resume 是静默 no-op：同 thread_id 换图后新图看不到旧 interrupt 任务，
+``Command(resume)`` 不被消费、模型不被调用、返回 0 消息。因此旧现场必须
+先经本迁移器转换为新图状态，新门面才能接管 resume。
 
 流程：
 
 1. 用旧图（``build_loop_graph`` 编译产物，同一 checkpointer）读取旧现场——
-   只有图级 ``aget_state`` 才能看到 tasks/interrupts（P0-2 实测）；
+   只有图级 ``aget_state`` 才能看到 tasks/interrupts；
 2. fail-closed 校验：未知键、阶段/归档协议版本、执行归属、历史完整性、
    waiting 现场的交互载荷——任何不合法一律 ``CHECKPOINT_FAILURE``，不猜测
-   不伪造（正式规格「不得伪造历史」红线）；
+   不伪造；
 3. 1:1 搬运执行键（``EXECUTION_STATE_KEYS``）+ 从 ``model_history`` 投影
    LC 结构视图（``project_messages_from_history``）+ 写迁移标记；
 4. 经新图 ``aupdate_state`` 写入新格式 checkpoint。
 
-**单向性（如实边界）**：langgraph interrupt 与图结构绑定，不跨图存活。
-迁移写入新 checkpoint 后，旧图不再能恢复该 thread（旧 checkpoint 仍在
-saver 历史里，但不再是最新版本）。waiting 现场的答案消费不经过
-``Command(resume)``——新门面的模型前钩子直读 runtime context 里的答案
-（与迁移现场和新现场同一消费路径）。部署排空（条件 2 的另一选项）仍是
-回退手段。
+**单向性**：langgraph interrupt 与图结构绑定，不跨图存活。迁移写入新
+checkpoint 后，旧图不再能恢复该 thread（旧 checkpoint 仍在 saver 历史里，
+但不再是最新版本）。waiting 现场的答案消费不经过 ``Command(resume)``——
+新门面的模型前钩子直读 runtime context 里的答案（与迁移现场和新现场同一
+消费路径）。部署排空仍是回退手段。
 """
 
 from __future__ import annotations

@@ -6,9 +6,9 @@ from Agent.core.contracts import ErrorCode
 from Agent.runtime.errors import HarnessRuntimeError
 
 #: 预扣不足以覆盖本次请求时的固定说明。执行循环据此把"这一步发不出去"
-#: 体面收束为可继续的说明，而不是把整个 Run 标成失败（正式规格 §5：
-#: 预算不足则 incomplete，保留工作和旧报告）。消息文本是唯一的判别依据，
-#: 因此与 ``raise`` 处同源，不允许各写一份。
+#: 收束为可继续的说明，而不是把整个 Run 标成失败（预算不足则 incomplete，
+#: 保留工作和旧报告）。消息文本是唯一的判别依据，因此与 ``raise`` 处
+#: 同源，不允许各写一份。
 RESERVATION_SHORTFALL_MESSAGE = "剩余额度不足以覆盖本次模型输入与输出预留"
 
 
@@ -24,10 +24,10 @@ class ModelUsageReceipts:
 
     def __init__(self):
         self._calls = {}
-        # T2-8①：最近一次主模型 settled 回执的 prompt_tokens（provider 实际
-        # 口径）。exceeded 回执不携带 prompt_tokens，不更新本值；辅助调用
-        # 的回执 phase 带 purpose 前缀（``purpose:phase``），不进入本类——
-        # 与 prior_round_usage 先剥离前缀的约定一致，主/辅天然区分。
+        # 最近一次主模型 settled 回执的 prompt_tokens（provider 实际口径）。
+        # exceeded 回执不携带 prompt_tokens，不更新本值；辅助调用的回执
+        # phase 带 purpose 前缀（``purpose:phase``），不进入本类——与
+        # prior_round_usage 先剥离前缀的约定一致，主/辅天然区分。
         self._last_settled_prompt: int | None = None
 
     def record(self, value):
@@ -91,8 +91,8 @@ class AttemptAccounting:
         self.budget.record(dict(phase="settled", call_id=self.call_id, attempt=self.attempt,
             actual_tokens=usage.total_tokens, prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
-            # T5 8.2.g 计费口径：provider 前缀缓存命中必须随用量落库，
-            # 否则只能看到 prompt 总数，无法区分"重复注入"与"实际计费输入"。
+            # 计费口径：provider 前缀缓存命中必须随用量落库，否则只能看到
+            # prompt 总数，无法区分"重复注入"与"实际计费输入"。
             cached_tokens=getattr(usage, "cached_tokens", None),
             reserved_tokens=self.reservation))
         self.charged += usage.total_tokens - self.reservation

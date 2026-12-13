@@ -1,18 +1,17 @@
 # -*- coding: utf-8 -*-
-"""运行时执行现场 checkpoint（B07-C23：LangGraph durable interrupt）。
+"""LangGraph 执行现场 checkpoint 的持久化后端。
 
-职责边界：本模块只负责**执行现场**的持久化后端——LangGraph
-``BaseCheckpointSaver`` 的选型与打开。Run 生命周期真相（状态机、pending
-interaction、Thread 守卫、执行租约）仍在各自 owner store（内存
-``RunRecord`` / MySQL ``runs`` 表）；两者语义独立，不互相代理：
+职责边界：本模块只负责执行现场的持久化后端——``BaseCheckpointSaver`` 的
+选型与打开。Run 生命周期真相（状态机、pending interaction、Thread 守卫、
+执行租约）仍在各自 owner store（内存 ``RunRecord`` / MySQL ``runs`` 表）；
+两者语义独立，不互相代理：
 
 - 权限/状态校验一律以生命周期 owner 为准（acquire_resume 原子事务）；
 - checkpoint 只回答「这一 Run 执行到哪一步、现场是什么」；
 - 现场缺失（文件删除/损坏/未落盘）必须 fail-closed（``CHECKPOINT_FAILURE``），
   绝不静默回退为「重新驱动一轮」——那会让 durable 语义名不副实。
 
-backend 选型（部署决策，2026-09-20 用户裁定）：SQLite 文件。多实例跨机
-部署需换 Postgres saver，属未来项。
+当前后端为 SQLite 文件；多实例跨机部署需换 Postgres saver。
 """
 
 from __future__ import annotations
@@ -66,7 +65,7 @@ async def open_sqlite_checkpointer(db_path: str) -> BaseCheckpointSaver:
     """打开 durable SQLite checkpointer（WAL + busy_timeout）。
 
     必须在事件循环内调用（``AsyncSqliteSaver`` 的异步方法要求 async 上下文；
-    同步 ``SqliteSaver`` 与 ``ainvoke`` 不兼容——已实测 NotImplementedError）。
+    同步 ``SqliteSaver`` 与 ``ainvoke`` 不兼容）。
     """
     import aiosqlite
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver

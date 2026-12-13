@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Run 状态机 — 合法转换表（正式规格 §5）。
+"""Run 状态机 — 合法转换表。
 
-合法转换（§5 stateDiagram）：
+合法转换：
 
 - queued → running
 - queued → cancelled
@@ -15,7 +15,7 @@
 - completed / failed / cancelled 为 terminal，无后续转换。
 
 任何非法转换必须抛统一 Harness Error（通过 ``HarnessRuntimeError`` 携带
-B01 ``ErrorCode``），不得静默忽略。
+``ErrorCode``），不得静默忽略。
 """
 
 from __future__ import annotations

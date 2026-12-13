@@ -106,7 +106,7 @@ class ConversationContextModel:
         return replace(request, context=context)
 
     async def prepare_context(self, request, *, force: bool = False):
-        """T2-7：``force=True`` 绕过阈值直接压缩一轮（超窗恢复的重试前置）。"""
+        """``force=True`` 绕过阈值直接压缩一轮（超窗恢复的重试前置）。"""
         return await self._prepare(request, generate=True, force=force)
 
     async def step(self, request):
@@ -157,13 +157,13 @@ class ConversationContextModel:
                 estimate_wire_tokens(json.dumps(_message_value(m), ensure_ascii=False)) for m in suffix)
             pressured = (footprint is not None and footprint.window_tokens is not None
                 and footprint.input_tokens + footprint.output_tokens > int(footprint.window_tokens * .75))
-            # T2-8①：provider usage 精确口径——估算漏报（估算输入 << 实际
-            # 输入）是过早/过晚触发的根因；provider 最近一次 settled 回执的
+            # provider usage 精确口径——估算漏报（估算输入 << 实际输入）是
+            # 过早/过晚触发的根因；provider 最近一次 settled 回执的
             # prompt_tokens 是实际发生值，超同一压力线即视为受压。只读
             # settled 相（reserved/unknown 预扣值不参与判定）。
             last_prompt = getattr(getattr(request, "usage_receipts", None),
                                   "last_settled_prompt_tokens", None)
-            # 口径与估算分支同型（输入+输出预留 > window*0.75，组二审核 P2-13）。
+            # 口径与估算分支同型（输入+输出预留 > window*0.75）。
             usage_pressured = (last_prompt is not None and footprint is not None
                 and footprint.window_tokens is not None
                 and last_prompt + footprint.output_tokens > int(footprint.window_tokens * .75))
@@ -287,8 +287,8 @@ class ConversationContextModel:
         before_native = request.auxiliary_usage.tokens if request.auxiliary_usage else 0
         before_native_steps = request.auxiliary_usage.model_steps if request.auxiliary_usage else 0
         if generate:
-            # 组二审核 P2-e：force 贯通到 Run 层——超窗主因可能是
-            # model_history（run 层），其阈值不绕过则重试仍超窗。
+            # force 贯通到 Run 层——超窗主因可能是 model_history（run 层），
+            # 其阈值不绕过则重试仍超窗。
             projected = await self._run_context.prepare(projected, force=force)
         else:
             projected = self._run_context.project(projected)

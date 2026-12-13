@@ -4,8 +4,8 @@ from Agent.threads.models import MessageRole, TranscriptMessage
 from .visible_text import redact_visible_text
 from .public_process import output_presentation
 
-# 2026-11-08 阅读统一：通知只讲游客能理解的话——停了、什么还在、下一步；
-# 执行轮次、模型错误码、内部对象名留在诊断记录，不进用户可见文案。
+# 通知只讲游客能理解的话——停了、什么还在、下一步；执行轮次、模型错误码、
+# 内部对象名留在诊断记录，不进用户可见文案。
 _FAILURE_NOTICES = {
     "RUN_LIMIT_EXCEEDED": (
         "这次处理到单次任务的执行上限就停了，还没有完成；"

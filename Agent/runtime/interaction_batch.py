@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""多问题批量交互契约（T3，方案 §6）。
+"""多问题批量交互契约。
 
-**协议形状参照 dsh ``user-questions``**：一次中断承载 N 题，答案逐题配对
-（数量不符/未知 id → 整批拒绝），单题为长度 1 特例（向后兼容旧现场）。
+一次中断可承载 N 题，答案逐题配对（数量不符/未知 id → 整批拒绝），单题为
+长度 1 的特例（向后兼容旧现场）。
 
-冻结字段（沿用 snake_case，不引入 camelCase）::
+冻结字段（snake_case）::
 
     questions[] = {id, prompt, options, multi_select, allow_free_text, field}
     answers[]   = {id, answer}
@@ -23,7 +23,7 @@
   答案的 SHA-256（键排序、UTF-8、无空白 JSON），同批重复 resume 返回首次
   结果而不重复落 Transcript；
 - **禁止超时默认作答**：本模块不提供任何"缺失即用默认值"的路径——缺题
-  即整批拒绝（`InteractionAnswersInvalid`）。
+  即整批拒绝（``InteractionAnswersInvalid``）。
 """
 
 from __future__ import annotations
@@ -136,9 +136,8 @@ def normalize_questions(
         prompt = value.get("prompt")
         if not isinstance(question_id, str) or not question_id.strip():
             raise InteractionAnswersInvalid("question_id_missing")
-        # P2-3（审核）：查重用 **strip 后** 的 id —— 原始值查重会让
-        # ``"a"`` 与 ``"a "`` 同时通过、归一化后撞成同一 id，产生
-        # "永久不可答"的交互（答案配对恒失败）。
+        # 查重用 **strip 后** 的 id —— 原始值查重会让 ``"a"`` 与 ``"a "``
+        # 同时通过、归一化后撞成同一 id，产生"永久不可答"的交互。
         normalized_id = question_id.strip()
         if normalized_id in seen:
             raise InteractionAnswersInvalid("question_id_duplicated",
@@ -150,7 +149,7 @@ def normalize_questions(
         options = value.get("options")
         if options is None:
             options = ()
-        # P2-6：假值（""/0/False）不静默归零——非列表即拒（"选项非法"）。
+        # 假值（""/0/False）不静默归零——非列表即拒（"选项非法"）。
         if not isinstance(options, (list, tuple)) or any(
                 not isinstance(option, str) or not option.strip()
                 for option in options):
@@ -248,7 +247,7 @@ def answers_from_payload(
 ) -> tuple[tuple[str, str], ...]:
     """解析并校验 resume 答案（单题旧形态 / 批量新形态），返回有序对。
 
-    规则（方案 §6）：
+    规则：
     - ``answer`` 与 ``answers`` **只能取一**；同时提供 → 整批拒绝；
     - 批量形态：数量必须与题目数相等、id 必须精确匹配（顺序无关）、
       答案非空字符串；任一不符 → 整批拒绝（不部分接受）；

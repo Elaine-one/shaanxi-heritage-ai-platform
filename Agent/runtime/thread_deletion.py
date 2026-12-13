@@ -5,7 +5,7 @@ transcript, fees, events and reports; deletion removes the thread's private
 execution data and conversation. This coordinator therefore uses a separate
 ledger and a separate site purge, never ``retire_run``.
 
-Contract summary (D-39):
+Contract summary:
 
 1. the Thread row is marked DELETED (the single access authority) and the
    deletion intent, including the **work manifest** of Run ids, is persisted in
@@ -160,7 +160,7 @@ class ThreadDeletionResult:
     manifest: tuple | None = None
     unknown_counts: tuple = ()
     scope_kind: str | None = None
-    # A completed pre-v35 row is returned as-is; its counts are historical,
+    # A completed legacy row is returned as-is; its counts are historical,
     # not proof of a complete total, and are never rewritten.
     history_unproven: bool = False
     access_revoked: bool = True
@@ -198,10 +198,10 @@ class ThreadDeletionOwners:
     report_store: object
     journal: object
     checkpoint_matches: object = None
-    # T2-2：工具输出落盘外置 owner（目录树整体删除 + 文件计数证明）。
+    # 工具输出落盘外置 owner（目录树整体删除 + 文件计数证明）。
     # 文件系统 owner，不参与 MySQL 事务——与 recovery_store 同型的独立步。
     spill_store: object = None
-    # T5-1：运行期录制目录 owner（data/runtime/recordings/<thread>/；
+    # 运行期录制目录 owner（data/runtime/recordings/<thread>/；
     # 冻结 fixture（tests/fixtures/replay）不在此范围，物理分离）。
     recordings_root: object = None
 
@@ -319,7 +319,7 @@ _OWNER_OPERATIONS = (
                     _events_step, _events_counts),
     _OwnerOperation("retirements", "retirement_store", "purge_thread",
                     "purge_thread_in", _rows_step, _rows_counts("retirement_rows")),
-    # T2-9：跨 Thread 执行计数随 Thread 删除清理（行数与 Thread 一一对应）。
+    # 跨 Thread 执行计数随 Thread 删除清理（行数与 Thread 一一对应）。
     _OwnerOperation("thread_counters", "run_store", "clear_thread_counters",
                     "clear_thread_counters_in", _rows_step,
                     _rows_counts("thread_counter_rows")),
@@ -345,7 +345,7 @@ class ThreadDeletionCoordinator:
         return await self._delete_legacy(thread_id, record)
 
     async def _delete_legacy(self, thread_id, record):
-        """Pre-v35 manifest scope fallback (test doubles and legacy rows)."""
+        """Legacy manifest scope fallback (rows written before per-Run scope)."""
         steps = {}
         try:
             receipts = await self._receipts(thread_id)
@@ -905,7 +905,7 @@ class ThreadDeletionCoordinator:
             steps["recovery"] = _step(failed=True, reason="owner_cleanup_failed")
         recordings_root = getattr(self._owners, "recordings_root", None)
         if recordings_root is not None:
-            # T5-1：按 thread 目录整体删除 + 文件计数证明（同 spill 模式）。
+            # 按 thread 目录整体删除 + 文件计数证明（同 spill 模式）。
             try:
                 proof = _delete_tree(recordings_root, thread_id)
                 steps["recordings"] = _step(deleted=bool(proof.get("deleted")),
@@ -916,9 +916,9 @@ class ThreadDeletionCoordinator:
                                             reason="owner_cleanup_failed")
         spill_store = getattr(self._owners, "spill_store", None)
         if spill_store is not None:
-            # T2-2：落盘目录按 thread 整体删除 + 文件计数证明（删除前后
-            # 一致沿既有 owner 证明模式）；失败按 fail-closed 阻塞完成，
-            # 重试幂等（目录已删 → deleted=False, files=0）。
+            # 落盘目录按 thread 整体删除 + 文件计数证明（删除前后一致沿
+            # 既有 owner 证明模式）；失败按 fail-closed 阻塞完成，重试幂等
+            # （目录已删 → deleted=False, files=0）。
             try:
                 proof = spill_store.delete_thread(thread_id)
                 if not isinstance(proof, dict) or type(proof.get("files")) is not int:

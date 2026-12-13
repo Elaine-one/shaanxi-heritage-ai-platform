@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""工具目录晋升（T2-5，借鉴 deer-flow ``deferred_tool_filter_middleware``）。
+"""延迟披露工具的目录晋升。
 
-**增量，不替代** ``search_tools``（方案 §5.2）：既有延迟披露（``ToolCatalog``
-的 deferred 名单 + ``discovered_tool_names``）继续决定哪些 schema 每步进
-请求；本模块在其上补三件事：
+**增量，不替代** ``search_tools``：既有延迟披露（``ToolCatalog`` 的
+deferred 名单 + ``discovered_tool_names``）继续决定哪些 schema 每步进请求；
+本模块在其上补三件事：
 
 1. **持久化晋升状态**：``promoted_tools = {"catalog_hash": str, "tools": [...]}``
    入 checkpoint 通道——模型已确认可用的延迟工具跨 resume 连续，不需要每步

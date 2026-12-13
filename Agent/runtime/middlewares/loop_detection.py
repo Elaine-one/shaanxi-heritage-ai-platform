@@ -1,27 +1,9 @@
 # -*- coding: utf-8 -*-
-"""循环检测（T2-1，借鉴 deer-flow ``loop_detection_middleware`` + dsh
-``repeat-tool-reminder``，按本项目方案 §5.2 重写）。
+"""根据调用指纹和调用次数识别重复工具请求。
 
-与 deer-flow 的差异（方案裁定）：
-
-- **状态入 checkpoint 持久通道**（deer-flow 用进程内 dict + LRU——跨
-  resume 连续是本项目既有语义，进程内实现被 §5.0 否决）；
-- **指纹按真实工具 schema 定制**（deer-flow 用通用显著字段——我们的
-  检索/规划工具字段不同，通用化会把不同查询折叠成同一指纹）；
-- **阈值分工具类**：编辑/报告更新类只警告不硬停（合法重试历史 31+ 步），
-  检索类 warn≥3/hard≥5；频率层 30/50；可按工具覆盖
-  （``AGENT_LOOP_DETECT_OVERRIDES``，fail-closed 解析）；
-- **警告延迟注入**与 deer-flow 同型：下一次模型调用前以请求级注进入
-  （本项目经 model_history 的请求级 notes——不破坏 tool_call/result
-  配对，与 deer-flow 推迟 ``wrap_model_call`` 的理由一致）；
-- **硬停形态**：deer-flow 剥响应的 tool_calls；本内核批规划期直接拒绝
-  调度（与收尾暂停同型的拒绝结果，模型基于已有结果收尾）。
-
-dsh 分级（3/5/8）体现在检索类三档：warn(3) → 提醒；hard(5) → 拒绝调度；
-频率层硬停(50) 兜底跨参数变体。
-
-检测状态由内核批规划期写入（幂等键 ``loop_recorded_round``），评估为纯
-函数——本模块不持有任何进程内可变状态。
+批次指纹反映实际查询参数，调用次数覆盖不断变换参数的重复请求。
+检索达到阈值时拒绝继续调度；写入、分页和恢复类工具只发提醒。
+内核在检查点中保存统计值，评估函数读取已计入当前批次的状态。
 """
 
 from __future__ import annotations
@@ -50,21 +32,16 @@ __all__ = [
 
 _LOG = logging.getLogger(__name__)
 
-#: 默认阈值（检索类 3/5；频率层 30/50；与方案 §5.2 T2-1 一致）。
+#: 检索指纹及工具总调用次数的默认提醒和停止阈值。
 DEFAULT_WARN = 3
 DEFAULT_HARD = 5
 DEFAULT_FREQ_WARN = 30
 DEFAULT_FREQ_HARD = 50
 
-#: 滑动窗口大小（最近 N **轮**的批指纹；窗口条目 = ``batch_fingerprint``，
-#: 组二审核 P1-4/P2-4：多调用批整体是一条指纹，20 = 20 轮）。
+#: 每批工具调用占一个窗口条目。
 WINDOW_SIZE = 20
 
-#: 编辑/报告更新类：只警告不硬停（合法重试历史 31+ 步，真机依据
-#: 2026-10-24 run 24fe22df——edit 逐项修正每次带新版本号是合法循环）。
-#: 读取/无参/资产类工具同列（组二审核 P1-5）：``read_working_draft``/
-#: ``get_favorites`` 无入参、指纹恒同，读-改-读是收尾预留的官方工作流；
-#: 其余为读取回/发现类——它们的"重复调用"是分页/救援语义，不是循环。
+#: 逐项编辑、分页和恢复都可能合法重复调用，这些工具达到阈值后只提醒。
 WARN_ONLY_TOOLS = frozenset({
     "edit_working_draft", "update_draft", "start_planning",
     "begin_report_task",
@@ -76,37 +53,29 @@ WARN_ONLY_TOOLS = frozenset({
 
 #: 指纹显著字段（按真实工具 schema 定制；缺省走通用字段 → 全参）。
 _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
-    # 查询路线：两端 + 交通方式（真实 schema 含 transport_mode 枚举，
-    # 组二审核 P2-3——不同交通方式是合法的不同查询，不得折叠）
+    # 起终点相同时，公交和自驾仍是不同查询。
     "lookup_travel_route": ("origin", "destination", "transport_mode"),
-    # 遗产检索：编号/名称/类别/地区/关系/条数
     # 图谱查询：模式/主体/起点/关系/条数
     "query_heritage_graph": ("mode", "subject", "heritage_id",
                              "relation", "name", "category", "region", "max_distance_km", "limit"),
     # 工作稿编辑：操作类型 + 期望版本/修订 + 日序（版本号天然区分重试）
     "edit_working_draft": ("operation", "expected_draft_version",
                            "expected_revision_id", "day_index"),
-    # 地点检索：真实入参是 place（travel_read_tools 的 schema），不是 location
     "lookup_travel_location": ("place",),
     # 知识检索：查询串
     "search_heritage_knowledge": ("query", "top_k"),
     "search_tools": ("query",),
-    # 地图薄注册工具：真机 2026-11-01 单轮 22 次 text_search，同一个"华阴老腔"
-    # 换了 city 写法（渭南/渭南市）被当成新查询。city 必须**保留**（归一化后
-    # 去"市"）——不同城市的同名关键词（如 7 天行程查 7 个城市的"文化馆"）
-    # 是合法不同查询，丢掉 city 会把它们折叠成一次并触发 hard-stop。
+    # 城市限定区分不同地区的同名地点。
     "amap_maps_text_search": ("city", "keywords", "types"),
     "amap_maps_around_search": ("location", "keywords", "types", "radius"),
     "amap_maps_search_detail": ("id",),
 }
 
-#: 通用显著字段（deer-flow 同款集合，适配本项目的通用查询键）。
-#: ``keywords`` 是 amap 薄注册工具的真实字段名，漏掉会让指纹退化成只剩 city。
+#: 未单独定义指纹的工具使用这些查询字段。
 _GENERIC_SALIENT = ("query", "keyword", "keywords", "q", "city", "name",
                     "day_index", "url", "path", "pattern")
 
-#: 需要做地点归一化的字段：同一地点的"陕西省渭南市华州区 / 华州区 / 华州"
-#: 应视为同一查询（真机 2026-11-01：同一条路线两种写法各查一次）。
+#: 地名允许省名和末尾「市」的常见写法差异。
 _PLACE_FIELDS = frozenset({"city", "origin", "destination", "location",
                            "place", "address", "district", "region"})
 #: 需要去空白的查询词字段（中文关键词里的空格是分词习惯，不是不同查询）。
@@ -119,11 +88,7 @@ def _normalize_argument(key: str, value: Any) -> Any:
         return value
     text = unicodedata.normalize("NFKC", value).strip()
     if key in _PLACE_FIELDS:
-        # 只做两种**安全**归一化（审核 2026-11-02 P0：启发式剥离会把
-        # "韩城市文庙"/"泾阳县文庙"都剥成"文庙"，不同真实地点折叠成同一
-        # 指纹 → 缓存假命中返回错数据 + 假循环 hard-stop）：
-        #   1) 去开头"陕西省"/"陕西"（只在后面还有内容时）；
-        #   2) 去尾部"市"（渭南市→渭南；区/县保留）。
+        # 保留区县和地点前缀，以区分不同城市的同名地点。
         for prefix in ("陕西省", "陕西"):
             if text.startswith(prefix) and len(text) > len(prefix):
                 text = text[len(prefix):]
@@ -134,9 +99,7 @@ def _normalize_argument(key: str, value: Any) -> Any:
         text = re.sub(r"\s+", "", text)
     return text
 
-#: 其余真实工具名（组二审核 P2-g）：overrides 的"已知名"判定集合 = 指纹表
-#: ∪ 只警告类 ∪ 本集合；这些工具走通用显著字段提取（无定制指纹必要，
-#: 查询类字段已覆盖），但必须可被 AGENT_LOOP_DETECT_OVERRIDES 配置。
+#: 使用通用指纹且支持单独配置阈值的工具。
 _KNOWN_OVERRIDE_TOOLS = frozenset({
     "lookup_travel_weather", "lookup_travel_transit",
     "internet_search", "fetch_webpage",
@@ -170,10 +133,7 @@ class LoopDetectionConfig:
 
 
 def drop_invalid_overrides(config: LoopDetectionConfig) -> LoopDetectionConfig:
-    """生效阈值对校验（组二审核 P2-a）：部分键覆盖经全局回落后的
-    ``hard≥warn``/``freq_hard≥freq_warn`` 校验——解析期只见条目自身、
-    看不到回落后的生效对（如 ``{"tool": {"hard": 1}}`` 经全局 warn=3
-    回落成 (3,1)，首次调用即硬停），违规条目在配置装配期整体忽略。"""
+    """用全局默认值补齐覆盖项，丢弃停止阈值低于提醒阈值的条目。"""
     dropped = False
     valid: dict[str, dict[str, int]] = {}
     for name, entry in config.overrides.items():
@@ -205,7 +165,7 @@ def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
     """解析 ``AGENT_LOOP_DETECT_OVERRIDES``（fail-closed）。
 
     非法 JSON / 非对象 / 未知工具名（不在指纹表且不在白名单语义内）/ 负数
-    / hard < warn / 缺键 → **忽略该条目并告警计数**（E-3：解析 fail-closed
+    / hard < warn / 缺键 → **忽略该条目并告警计数**（解析 fail-closed
     指拒绝非法值，不是拒绝整个配置）。返回 ``(overrides, ignored_count)``。
     """
     ignored = 0
@@ -226,7 +186,7 @@ def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
             continue
         if not self_known(name):
             # 未知工具名：拒绝该条目（防拼错键静默失效）。已知集合 =
-            # 指纹表 ∪ 只警告类 ∪ 其余真实工具名（组二审核 P1-5/P2-g）。
+            # 指纹表 ∪ 只警告类 ∪ 其余真实工具名。
             _LOG.warning("AGENT_LOOP_DETECT_OVERRIDES 未知工具名 %r，条目已忽略", name)
             ignored += 1
             continue
@@ -267,9 +227,9 @@ def parse_overrides(raw: str | None) -> tuple[dict[str, dict[str, int]], int]:
 def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
     """工具调用指纹：工具名 + 显著参数字段的稳定序列化。
 
-    按真实工具 schema 取显著字段（方案的定制提取器）；无显著命中时取
-    通用字段；仍无则全参哈希（与 deer-flow 的 fallback 同型）。参数非
-    映射（provider 序列化为字符串等）时降级为字符串指纹，不抛错。
+    按真实工具 schema 取显著字段；无显著命中时取通用字段；仍无则全参
+    哈希。参数非映射（provider 序列化为字符串等）时降级为字符串指纹，
+    不抛错。
     """
     if not isinstance(arguments, Mapping):
         rendered = json.dumps(arguments, ensure_ascii=False, sort_keys=True,
@@ -294,10 +254,10 @@ def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
 
 
 def batch_fingerprint(calls: list[Mapping[str, Any]]) -> str:
-    """一个工具批的指纹（滑窗按"轮"存储，T2-1 组二审核 P1-4）。
+    """一个工具批的指纹。
 
     单调用批 = 该调用的指纹；多调用批 = 逐调用指纹排序后的稳定 JSON。
-    内核记录侧与本函数必须同源（窗口语义 = 最近 20 **轮**的批指纹）。
+    内核记录侧与本函数必须同源（窗口语义 = 最近 20 轮的批指纹）。
     """
     if not calls:
         return ""
@@ -351,12 +311,12 @@ def evaluate_loop(
 ) -> DetectionVerdict:
     """评估一批工具调用的循环结论（纯函数；状态由调用方持久化）。
 
-    **调用契约（组二审核 P1-4/P2-1 修正）**：``window``/``tool_freq`` 是
-    **已含本批**的落账后状态（内核：记录 → 评估；崩溃重入幂等）。评估为
-    纯读——不得再对本批 +1（会双计，阈值整体提前一位）。
+    **调用契约**：``window``/``tool_freq`` 是**已含本批**的落账后状态
+    （内核：记录 → 评估；崩溃重入幂等）。评估为纯读——不得再对本批 +1
+    （会双计，阈值整体提前一位）。
 
-    两层（deer-flow 同型）：
-      1. **指纹层**：本批指纹在滑窗（最近 20 **轮**的批指纹）内出现次数
+    两层：
+      1. **指纹层**：本批指纹在滑窗（最近 20 轮的批指纹）内出现次数
          ≥ hard → 硬停；恰达 warn → 警告一次；
       2. **频率层**：同工具名累计 ≥ freq_hard → 硬停；**跨越** freq_warn
          → 警告一次（跨 越 判 定 对多调用同名批的跳变鲁棒——一次 +N

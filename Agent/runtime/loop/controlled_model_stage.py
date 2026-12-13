@@ -9,20 +9,12 @@ from ..tools import ToolExecutor
 
 
 def _dispatch_model(model, catalog, streaming: bool):
-    """为辅助阶段选择运行模型（**按配置分流，不按方法有无**）。
+    """为辅助阶段选择运行模型（按配置分流，不按方法有无）。
 
-    真机教训（2026-10-04）：原判别式是"有 ``step`` 且无 ``stream`` 才直接用
-    模型"，而 ``ProviderRuntimeModel`` **两者都有** → 必然落进 else 分支被
-    ``ProviderRuntimeModel(..., use_streaming=True)`` 二次包装。后果：
-
-    - ``LLM_STREAMING=0`` 在辅助阶段不生效（该值被硬编码盖掉）；
-    - ``stream()`` 是**直通无重试**的（其 docstring 明写"不经 step、不做工具
-      历史构造"），于是辅助阶段（攻略构建/分日规划/主线选择）**完全失去重试**
-      ——一次瞬时失败就整段重来。
-
-    现在：只要模型自身就是完整 ``RuntimeModel``（有可调用的 ``step``）就直接
-    用；否则按 ``LLM_STREAMING`` 构造 provider 包装，让 ``step``（含
-    ``_complete_with_retries`` 重试链）成为 ``LLM_STREAMING=0`` 时的路径。
+    若模型已是完整 ``RuntimeModel``（有可调用的 ``step``）就直接使用；
+    否则按 ``LLM_STREAMING`` 构造 ``ProviderRuntimeModel`` 包装。不能按
+    "有 ``stream`` 方法"判断：``ProviderRuntimeModel`` 两者都有，会被重复
+    包装，导致 ``LLM_STREAMING=0`` 失效，且走无重试的 ``stream()`` 路径。
     """
     if callable(getattr(model, "step", None)):
         return model

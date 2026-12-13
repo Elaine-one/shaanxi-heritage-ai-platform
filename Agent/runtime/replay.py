@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
-"""录制回放测试基建（T5-1，借鉴 dsh ``test-support/llm-replay``）。
+"""录制回放测试基建。
 
-**如实范围**（方案 §8.1）：
+范围：
 
 - **录制层**：模型边界（``RecordingModel``）与工具边界
-  （``RecordingToolExecutor``）把请求/响应写 JSONL（**脱敏后**）；
-  存储 owner = ``data/runtime/recordings``（按 thread；随 Thread 删除清理）；
-  已脱敏冻结的回放 fixture 另存只读 ``Agent/tests/fixtures/replay/``——
-  **两者物理分离**（fixture 不随 Thread 删除）。
-- **回放层**：``ReplayModel`` **包装最内层** ``ProviderRuntimeModel``——
-  外层 ``PlanningStateModel``/``ConversationContextModel`` 的投影与
+  （``RecordingToolExecutor``）把请求/响应写 JSONL（脱敏后）；存储 owner =
+  ``data/runtime/recordings``（按 thread；随 Thread 删除清理）；已脱敏冻结
+  的回放 fixture 另存只读 ``Agent/tests/fixtures/replay/``——两者物理分离
+  （fixture 不随 Thread 删除）。
+- **回放层**：``ReplayModel`` 包装最内层 ``ProviderRuntimeModel``——外层
+  ``PlanningStateModel``/``ConversationContextModel`` 的投影与
   ``prepare_context`` 原样保留（不被绕过）；``ReplayToolExecutor`` 委托
-  既有 ``ToolExecutor``，只覆写 ``execute_one``：
-  **只读工具走 fixture 回放；写工具三重排除，直接委托真实 executor**。
-- **回放边界（防假绿）**：回放只替代模型输出与只读工具结果，**不替代业务
-  写入**——写工具必须真实执行，否则保存/页面/下载断言没有被测对象。
+  既有 ``ToolExecutor``，只覆写 ``execute_one``：只读工具走 fixture 回放；
+  写工具三重排除，直接委托真实 executor。
+- **回放边界（防假绿）**：回放只替代模型输出与只读工具结果，不替代业务
+  写入——写工具必须真实执行，否则保存/页面/下载断言没有被测对象。
 
-只读白名单**不得**用 ``mutation_scope is None`` 推断（``update_draft``/
+只读白名单不得用 ``mutation_scope is None`` 推断（``update_draft``/
 ``start_planning``/``refresh_working_itinerary`` 都是写工具却无
-``mutation_scope``）——用显式白名单 + 写工具三重排除，且白名单与 8.0.1
-场景标注交叉校验，不一致即失败即停。
+``mutation_scope``）——用显式白名单 + 写工具三重排除，且白名单与场景标注
+交叉校验，不一致即失败即停。
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def resolve_replay_mode(env: Mapping[str, str] | None) -> tuple[str, Path | None
     return raw, Path(path_raw)
 
 
-#: 只读工具白名单（方案 §8.1 枚举；与 8.0.1 场景标注交叉校验）。
+#: 只读工具白名单（显式枚举；与场景标注交叉校验）。
 READ_ONLY_TOOL_ALLOWLIST = frozenset({
     "query_heritage_graph",
     "search_heritage_knowledge",
@@ -119,9 +119,9 @@ _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
 
 
 def sanitize_value(value: Any) -> Any:
-    """脱敏（深度遍历；§8.0 同规则的精简实现）。
+    """脱敏（深度遍历）。
 
-    泛化人名/邮箱/手机号/UUID 与坐标；不将真实用户记录写入夹具。
+    泛化邮箱/手机号/UUID 与坐标；不将真实用户记录写入夹具。
     保留结构（键名不变）——回放匹配依赖参数形状。
     """
     if isinstance(value, str):
@@ -149,7 +149,7 @@ def is_read_only_tool(name: str, descriptor: Any) -> bool:
 
 
 def assert_scenario_labels_match(scenarios: Iterable[Mapping[str, Any]]) -> None:
-    """8.0.1 场景标注与只读白名单**交叉校验**（不一致即失败即停）。
+    """场景标注与只读白名单交叉校验（不一致即失败即停）。
 
     场景条目形如 ``{"id": ..., "tools": [{"name": ..., "class": "read"|"write"}]}``；
     标注 ``read`` 但不在白名单 → 夹具/矩阵本身错，必须停下来修，不能带病跑。

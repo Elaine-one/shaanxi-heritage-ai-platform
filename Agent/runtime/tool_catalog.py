@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""静态工具目录（B07-C4 canonical 最小实现）。
+"""静态工具目录。
 
-显式注入、构造后不可变的 :class:`ToolCatalog` 实现：目录内容在装配期
-由组合根给定（当前 canonical 工具选型未定，组合根默认装配**显式空
-目录**——"当前无可用工具"是诚实状态，不是缺失依赖）。
+显式注入、构造后不可变的 ``ToolCatalog`` 实现：目录内容在装配期由组合根
+给定；未注入任何工具时为空目录——"当前无可用工具"是诚实状态，不是缺失
+依赖。
 
-非法输入 fail-closed：名字重复的目录在构造期拒绝（目录自相矛盾不该
-等到 Run 期才发现）。
+非法输入 fail-closed：名字重复的目录在构造期拒绝（目录自相矛盾不该等到
+Run 期才发现）。
 """
 
 from __future__ import annotations
@@ -42,9 +42,8 @@ def discovered_tools(history) -> tuple[str, ...]:
 class ToolCatalog:
     """工具目录协议：``list_tools`` 只暴露**名字**，schema 经 ``get`` 按需取。
 
-    延迟加载是上下文成本控制的核心（对齐 Claude Code 的 deferred 工具、
-    deepseek-harness 的 tool_search）：21 个工具的完整 input_schema 每步重发
-    约 5.3k est tokens，而其中多数工具在一次 Run 里根本不会被调用。
+    延迟加载用于降低每步注入的 schema 体积：完整 input_schema 每步重发的
+    成本高，而多数工具在一次 Run 里不会被调用。
     """
 
     def list_tools(self) -> Sequence[str]:

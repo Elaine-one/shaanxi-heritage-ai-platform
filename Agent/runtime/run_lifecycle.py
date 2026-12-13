@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Run 生命周期持久化端口（B07-C2 持久化 Harness）。
+"""Run 生命周期持久化端口。
 
 职责边界：
-- ``PersistedRun``：Run 生命周期在持久化 owner 中的**唯一行内表示**——只含
-  正式定义的 Run 元数据（canonical ID、§5 状态词表、时间、关联
-  Thread/User、§6 pending interaction、终态错误摘要）与执行租约令牌；
-  不承载完整 Transcript（归 Transcript owner）、HTTP request、auth object、
-  service client、raw SSE、模型/工具对象，不产生第二真相源；
+- ``PersistedRun``：Run 生命周期在持久化 owner 中的唯一行内表示——只含
+  Run 元数据（canonical ID、状态词表、时间、关联 Thread/User、pending
+  interaction、终态错误摘要）与执行租约令牌；不承载完整 Transcript（归
+  Transcript owner）、HTTP request、auth object、service client、raw SSE、
+  模型/工具对象，不产生第二真相源；
 - ``RunLifecycleStore``：Run 生命周期的持久化读写协议（structural typing）。
   状态推进必须经 ``transition``（乐观并发：expected→target 不匹配即失败，
-  terminal 状态不可被改写）；实现方负责原子性，调用方负责只用 §5 合法
-  转换（经 ``RunStateMachine`` 校验）。
+  terminal 状态不可被改写）；实现方负责原子性，调用方负责只用合法转换
+  （经 ``RunStateMachine`` 校验）。
 
 执行租约（Thread 执行占用，与 Run 业务状态不同维度）：业务状态由
 ``status`` 持有；活动执行 task 的执行占用由 ``execution_token`` 持有
@@ -35,7 +35,7 @@ from Agent.runtime.types import InteractionRequest
 __all__ = ["PersistedRun", "RunLifecycleStore", "RUN_KIND_GENERATION",
            "ThreadCounters"]
 
-# Run 种类词表（v7 ``runs.run_kind``）：``None`` = 存量行/普通对话 Run；
+# Run 种类词表（``runs.run_kind``）：``None`` = 存量行/普通对话 Run；
 # ``generation`` = 旅行候选行程生成 Run（复用同一 Run 生命周期与状态机，
 # 不另造脱离 Run 的后台任务系统）。新增种类走显式词表扩展。
 RUN_KIND_GENERATION = "generation"
@@ -43,12 +43,11 @@ RUN_KIND_GENERATION = "generation"
 
 @dataclass(frozen=True)
 class ThreadCounters:
-    """Run 终态时结算到 Thread 的四个执行计数（T2-9）。
+    """Run 终态时结算到 Thread 的四个执行计数。
 
     ``model_steps``/``tool_rounds`` 取 LoopResult 既有字段；
     ``interaction_rounds`` = 本 Run 已完成的问答轮数；
-    ``question_count`` = 本 Run 提出的问题数（T2 阶段恒等于
-    ``interaction_rounds``——批量问题 T3 才引入「一轮多问」）。
+    ``question_count`` = 本 Run 提出的问题数（批量问题可能一轮多问）。
     全部为非负整数；负值/非整数在构造期拒绝（fail-closed）。
     """
 
@@ -75,16 +74,16 @@ class PersistedRun:
     status: RunStatus
     created_at: str
     updated_at: str
-    # pending interaction 的 §6 正式序列化表示（waiting_for_user 时非空）。
+    # pending interaction 的正式序列化表示（waiting_for_user 时非空）。
     interaction: InteractionRequest | None = None
-    # 终态错误摘要（error_code 为 §8 词表值字符串；不携带堆栈/内部正文）。
+    # 终态错误摘要（error_code 为错误词表值字符串；不携带堆栈/内部正文）。
     error_code: str | None = None
     error_message: str | None = None
     # 执行租约令牌（执行占用维度；与 status 业务状态不同维度）。活动执行
     # task 的每生命周期随机令牌（不可猜测）；停放 waiting/终态且 task 收敛
     # 后为 NULL。释放只能经持有者 CAS（run_id + token 条件）或显式孤儿回收。
     execution_token: str | None = None
-    # Run 种类（v7 ``runs.run_kind``；None = 存量行/普通对话 Run）。
+    # Run 种类（``runs.run_kind``；None = 存量行/普通对话 Run）。
     run_kind: str | None = None
     # Versioned safe completion intent; NULL means legacy/unproven, never inferred.
     completion_event: str | None = None
@@ -163,7 +162,7 @@ class RunLifecycleStore(Protocol):
     ) -> bool:
         """乐观并发状态推进：expected 匹配才写入 target。
 
-        非空execution_token同时作为尝试围栏；旧尝试不能推进新尝试的状态。
+        非空 execution_token 同时作为尝试围栏；旧尝试不能推进新尝试的状态。
         Returns:
             True=推进成功；False=状态或非空令牌不匹配。
         """
@@ -180,8 +179,9 @@ class RunLifecycleStore(Protocol):
         """resume 准入（单事务原子）：waiting_for_user→running + 清除
         pending interaction + 取得新生命周期的执行租约。
 
-        仅当Run处于waiting_for_user且旧execution_token已释放时成功（并发
-        resume/cancel 先行即失败返回 False）；新令牌随状态推进原子写入。
+        仅当 Run 处于 waiting_for_user 且旧 execution_token 已释放时成功
+        （并发 resume/cancel 先行即失败返回 False）；新令牌随状态推进原子
+        写入。
         Returns:
             True=resume 准入成功（调用方据此创建恢复执行 task）；
             False=状态已被并发改写（统一拒绝，不暴露细节）。

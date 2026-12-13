@@ -159,7 +159,7 @@ class SqliteToolExecutionJournal:
                 rows = await cursor.fetchall()
         return {row[0]: outcome_usage(_decode_outcome(row[1])) for row in rows}
 
-    # ── 退休（D-35）：只删除本 Run 的行，绝不删除共享 SQLite 文件 ────────
+    # ── 退休：只删除本 Run 的行，绝不删除共享 SQLite 文件 ────────────────
     @staticmethod
     async def _table_count(connection, table, column, value, *, unknown_column=None):
         async with connection.execute("SELECT COUNT(*) FROM sqlite_master "
@@ -506,7 +506,7 @@ async def checkpoint_site_matches(saver, path):
 
 
 async def _ensure_retirement_columns(connection):
-    """Forward-compatible columns for markers written by the first D-35 build.
+    """Forward-compatible columns for markers written by earlier builds.
 
     Older rows keep NULLs; retirement treats a NULL checkpoint_thread or
     site_identity as unproven instead of silently trusting it.
@@ -522,8 +522,8 @@ async def _ensure_retirement_columns(connection):
 async def _ensure_thread_purge_columns(connection):
     """Persist unknown receipt counts in the same transaction as the deletion.
 
-    Markers written before D-38 lack these columns; NULL means the original
-    count cannot be proven and is never interpreted as zero.
+    Markers written by earlier builds lack these columns; NULL means the
+    original count cannot be proven and is never interpreted as zero.
     """
     async with connection.execute("PRAGMA table_info(heritage_thread_purges)") as cursor:
         columns = {row[1] for row in await cursor.fetchall()}

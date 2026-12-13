@@ -205,9 +205,9 @@ class RunContextManager:
         assets, manifest = self._skills(unfreeze_json(entries[:count]))
         tail = unfreeze_json(entries[summary.through_entry if summary else 0:])
         # Bodies are restored once as trusted assets, not duplicated in tool data.
-        # 组二审核 P1-8 收尾：只有正文**实际进入资产区**（manifest.active）的
-        # 技能才改写历史结果——预算外正文不谎报 manifest，保留在历史里可读
-        # （此前无条件改写会让超预算技能在资产区与历史两处同时消失）。
+        # 只有正文实际进入资产区（manifest.active）的技能才改写历史结果——
+        # 预算外正文不谎报 manifest，保留在历史里可读（否则超预算技能会在
+        # 资产区与历史两处同时消失）。
         active_skills = {(m["name"], m["resource"])
                          for m in manifest if m.get("active")}
         for entry in tail:
@@ -256,12 +256,12 @@ class RunContextManager:
         if footprint.window_tokens is None or ARCHIVE_READER not in (request.allowed_tools or ()):
             return projected
         size = estimate_wire_tokens(json.dumps(unfreeze_json(projected.model_history), ensure_ascii=False))
-        # T2-8①：provider usage 精确口径（与 conversation_context 同型）——
-        # 只读最近一次主模型 settled 回执的 prompt_tokens；reserved/unknown
-        # 预扣值不参与判定（避免过早触发），估算漏报由实际值兜底（避免过晚）。
+        # provider usage 精确口径（与 conversation_context 同型）——只读最近
+        # 一次主模型 settled 回执的 prompt_tokens；reserved/unknown 预扣值
+        # 不参与判定（避免过早触发），估算漏报由实际值兜底（避免过晚）。
         last_prompt = getattr(getattr(request, "usage_receipts", None),
                               "last_settled_prompt_tokens", None)
-        # 口径与估算分支同型（输入+输出预留 > window*0.75，组二审核 P2-13）。
+        # 口径与估算分支同型（输入+输出预留 > window*0.75）。
         usage_pressured = (last_prompt is not None
             and footprint.window_tokens is not None
             and last_prompt + footprint.output_tokens > footprint.window_tokens*.75)
@@ -352,8 +352,7 @@ def iter_history_entries(reader, *, run_id, thread_id, actor_user_id,
 
     ``ExecutionHistoryReader.read`` 每条最多返回 2,000 字符；超过时必须按
     ``next_text_offset`` 续读同一段再解析——否则 JSON 被截断，调用参数与
-    结果都解析不出来（真机 2026-11-08：基线/已读进度的消费方都只读一次，
-    长条目解析失败）。上限只防失控，不改变内容。
+    结果都解析不出来。上限只防失控，不改变内容。
     """
     import json
 

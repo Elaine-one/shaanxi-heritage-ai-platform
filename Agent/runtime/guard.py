@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""单 Thread 并发守卫（正式规格 §4/§11 / D-11）。
+"""单 Thread 并发守卫。
 
 同一 Thread 同时只允许一个 nonterminal Run；并发请求返回 ``THREAD_BUSY``。
-守卫以 ``thread_id`` 为键，内存实现仅测试用；生产持久化协调元数据
-（run_id/state/lease/stale detection）属 B06，本模块不伪装 durable。
+本类是进程内实现（内存 Harness/测试使用）；生产持久化环境由 Run 生命周期
+store 与租约承担跨进程互斥，本模块不伪装 durable。
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ class ThreadRunGuard:
     语义：
     - ``acquire(thread_id, run_id)``：若已被占用，抛 ``THREAD_BUSY``；
     - ``release(thread_id)``：幂等释放；
-    - 若 thread 已被删除（B02 ThreadStatus.DELETED），拒绝新 Run 由
-      harness 层在 start_run 检查（guard 只管并发，不管理生命周期）。
+    - 若 thread 已被删除，拒绝新 Run 由 harness 层在 start_run 检查
+      （guard 只管并发，不管理生命周期）。
     """
 
     def __init__(self) -> None:
@@ -39,7 +39,7 @@ class ThreadRunGuard:
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.THREAD_BUSY,
                     # message 固定文案：不回显请求标识原文；占用 Run 经
-                    # details.active_run_id（服务端生成标识）传递（B07-C3.3）
+                    # details.active_run_id（服务端生成标识）传递
                     message="对话正被另一个运行占用",
                     details={"thread_id": thread_id, "active_run_id": existing},
                 )

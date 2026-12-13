@@ -1,30 +1,26 @@
 # -*- coding: utf-8 -*-
-"""Run 期上下文组装与能力筛选接线（B07-C4/C5；正式规格 §4/§7.1/§7.2/§7.3）。
+"""Run 期上下文组装、知识检索与能力筛选接线。
 
 职责边界：
-- Harness 在调用模型前经 B04 :class:`ContextAssembler` 组装模型输入：
-  本模块只负责构造合法的 :class:`ContextRequest` 引用（canonical
-  Thread/Transcript/Plan 引用）并调用注入的 assembler；不复制 B04 的
-  裁剪/预算语义（AssemblyBudget 是唯一 budget owner）。
-- Run 期知识检索（B07-C5）按正式规格 §7.3 失败三态执行：检索器未装配
-  （或空输入）→ evidence 留空继续；调用异常或返回结构非法 → Run FAILED
-  （``KNOWLEDGE_DEGRADED`` 固定文案）；零命中 → 空 evidence 继续。检索
-  query 仅由当前 ``user_input`` 构成。
-- 模型可见工具集只来自注入的 :class:`ToolCatalog`，并按 capability
-  策略过滤（available / permission / risk）+ 可选 Agent Profile 白名单
-  交集（只收紧不放宽）；被过滤工具不会到达模型，也不会到达
-  ``ToolExecutor``（executor 既有检查保留为纵深防御）。
+- Harness 在调用模型前经 ``ContextAssembler`` 组装模型输入：本模块只负责
+  构造合法的 ``ContextRequest`` 引用（canonical Thread/Transcript/Plan 引用）
+  并调用注入的 assembler；不复制裁剪/预算语义（``AssemblyBudget`` 是唯一
+  budget owner）。
+- Run 期知识检索按三态执行：检索器未装配或空输入 → evidence 留空继续；
+  调用异常或返回结构非法 → Run FAILED（``KNOWLEDGE_DEGRADED`` 固定文案）；
+  零命中 → 空 evidence 继续。检索 query 仅由当前 ``user_input`` 构成。
+- 模型可见工具集只来自注入的 ``ToolCatalog``，并按 capability 策略过滤
+  （available / permission / risk）+ 可选 Agent Profile 白名单交集（只收紧
+  不放宽）；被过滤工具不会到达模型，也不会到达 ``ToolExecutor``。
 
 依赖方向（单向）：本模块只 import ``Agent.core.contracts``、
-``Agent.knowledge``（canonical 契约包）与本包内 errors/tools/profile；
-不 import 旧 Agent/memory/WMA/UnifiedContext/ToolRegistry，不加载用户
-记忆（能力域未接线时显式留空，不伪造）。
+``Agent.knowledge`` 与本包内 errors/tools/profile；不加载用户记忆（未注入
+时显式留空，不伪造）。
 
-失败语义：组装或筛选的任何缺失/异常/非法结果统一归一化为
+失败语义：组装或筛选的缺失/异常/非法结果统一归一化为
 ``HarnessRuntimeError``（上下文/工具为 ``VALIDATION_ERROR``、知识检索为
-``KNOWLEDGE_DEGRADED``；固定文案、不携带内部异常细节——B07-C3.3 脱敏
-原则），由 harness 既有路径落为 Run FAILED，不产生部分 assistant
-Transcript/Recovery/Plan 写入。
+``KNOWLEDGE_DEGRADED``；固定文案、不携带内部异常细节），由 harness 既有
+路径落为 Run FAILED，不产生部分 assistant Transcript/Recovery/Plan 写入。
 """
 
 from __future__ import annotations
@@ -74,8 +70,8 @@ CONTEXT_WINDOW_MESSAGES = 8
 # ConversationContextModel subsequently replaces this historical bootstrap slice.
 CONTEXT_ASSEMBLY_TOKENS = 32768
 
-# 允许暴露给模型的 risk_level 词表；``high`` 需要显式确认交互（B04 未实现），
-# 未知取值一律按 fail-closed 排除。
+# 允许暴露给模型的 risk_level 词表；``high`` 需要显式确认交互（当前未
+# 实现），未知取值一律按 fail-closed 排除。
 _ALLOWED_RISK_LEVELS = frozenset({"low", "medium"})
 
 _ASSEMBLY_FAILURE_MESSAGE = "运行上下文组装失败，运行已安全终止"
@@ -88,10 +84,9 @@ def default_transcript_resolver(
 ) -> TranscriptContextResolver:
     """canonical 默认 Transcript 内容解析器（组合根缺省装配用）。
 
-    ``OwnerBoundTranscriptResolver``（B07-C4 修正批次）经既有
-    Thread/Transcript owner 仓储只读解析显式引用的消息正文；经本工厂
-    装配使组合根无需直接依赖 ``Agent.context`` 包（api_v1 的旧模块
-    隔离边界不含此 canonical 模块，由本 runtime 层工厂收口）。
+    ``OwnerBoundTranscriptResolver`` 经既有 Thread/Transcript owner 仓储
+    只读解析显式引用的消息正文；由本 runtime 层工厂收口，组合根无需直接
+    依赖 ``Agent.context`` 包。
     """
     from Agent.context.transcript_resolver import OwnerBoundTranscriptResolver
 
@@ -105,9 +100,9 @@ def default_context_assembler(
 ) -> ContextAssembler:
     """canonical 默认组装器（组合根缺省装配用；调用方显式传入覆盖）。
 
-    ``PriorityContextAssembler``（B04）是 canonical 实现且无旧系统依赖；
-    transcript 内容解析器为其构造期必填依赖（缺失即 fail-closed，无
-    "只有 ID 也继续跑"的静默降级），由调用方（组合根）显式装配。
+    ``PriorityContextAssembler`` 是 canonical 实现；transcript 内容解析器
+    为其构造期必填依赖（缺失即 fail-closed，无"只有 ID 也继续跑"的静默
+    降级），由调用方（组合根）显式装配。
     """
     from Agent.context.v1_context import PriorityContextAssembler
 
@@ -151,11 +146,11 @@ def _skill_catalogue(skill_loader: Any | None) -> str:
     """渲染技能目录（Level 1）：每行「名称：描述」，常驻供**模型**选择技能。
 
     只放 ``name`` 与 ``description``：模型据此决定要不要用某个技能、以及用
-    ``load_skill`` 取哪一份正文。这里**不塞正文**（渐进披露：未选中的技能正文
-    不得进入模型输入，§7.2），也**不做关键词匹配**——选择权归模型是规范做法。
+    ``load_skill`` 取哪一份正文。这里**不塞正文**（渐进披露：未选中的技能
+    正文不得进入模型输入），也**不做关键词匹配**——选择权归模型。
 
-    ``skill_loader`` 缺席（能力未装配）→ 空字符串：不选、不伪造。加载器在装配期
-    已校验过全部技能，故此处不吞异常——真出错应当响亮地失败。
+    ``skill_loader`` 缺席（能力未装配）→ 空字符串：不选、不伪造。加载器在
+    装配期已校验过全部技能，故此处不吞异常——真出错应当响亮地失败。
     """
     if skill_loader is None:
         return ""
@@ -187,15 +182,14 @@ def build_context_request(
     - ``summary_reference``：bootstrap 只组装引用，不伪造正文；默认持久化
       接线由 ConversationContextModel 从摘要 owner 恢复真实摘要和未覆盖
       原文，替换此处的历史启动切片。
-    - ``memory_facts``（T1-5）：由调用方**先异步取回**（``UserMemory.get_facts``）
+    - ``memory_facts``：由调用方**先异步取回**（``UserMemory.get_facts``）
       再传入——本函数是同步组装器，不在此 await；未注入 user_memory 时传空，
       绝不伪造 fact。
     - ``skill_catalogue``：注入 ``skill_loader`` 时渲染技能目录（各技能的
-      name + description，§7.2 的 Level 1），常驻供**模型**选择技能；技能正文由
-      模型经 ``load_skill`` 取回、由工具结果承载。未注入 → 空，不伪造。
-    - ``knowledge_evidence`` 为 B07-C5 检索结果（经
-      :func:`retrieve_run_knowledge` 产出的合法 evidence，契约层再做一次
-      isinstance 收窄）。
+      name + description），常驻供**模型**选择技能；技能正文由模型经
+      ``load_skill`` 取回、由工具结果承载。未注入 → 空，不伪造。
+    - ``knowledge_evidence`` 为检索结果（经 :func:`retrieve_run_knowledge`
+      产出的合法 evidence，契约层再做一次 isinstance 收窄）。
     - ``budget``：独立的输入启动配额 CONTEXT_ASSEMBLY_TOKENS，不再借用
       Run 累计费用。limits 参数保留既有调用协议；完整窗口由 provider 测量。
     - ``actor_user_id``：透传进 :class:`ContextRequest`，作为 transcript
@@ -255,7 +249,7 @@ def build_context_request(
 async def load_user_memory_facts(
     *, user_memory: Any | None, actor_user_id: str | None,
 ) -> tuple[Any, ...]:
-    """取回用户长期记忆 fact（T1-5 的唯一读取入口）。
+    """取回用户长期记忆 fact（唯一读取入口）。
 
     - 未装配 ``user_memory`` → 空（不伪造）；
     - 缺执行身份 → 空（无主体就没有记忆）；
@@ -280,7 +274,7 @@ async def retrieve_run_knowledge(
     thread_id: str,
     actor_user_id: str | None,
 ) -> tuple[KnowledgeEvidence, ...]:
-    """Run 期知识检索（B07-C5；正式规格 §7.3 失败三态唯一实现点）。
+    """Run 期知识检索（三态失败语义的唯一实现点）。
 
     - 三态①：检索器未装配（None）→ 空 evidence（Run 正常继续，对齐其他
       能力域"显式留空"语义）；Profile 策略启用知识检索但检索器缺席 →
@@ -305,12 +299,9 @@ async def retrieve_run_knowledge(
         if policy_requires_knowledge:
             raise _knowledge_error()
         return ()
-    # P4 真机修正：Profile 策略是检索的**开关**，不只是"缺席兜底"——策略
-    # 显式关闭（knowledge_retrieval_enabled=False，如 default 工作台档）时
-    # 跳过装配期检索。此前检索器在位即无条件检索，任意消息（含规划闲聊）
-    # 都以原话做向量检索并投影弱相关 sources（真机 2026-10-16：规划对话
-    # 每轮挂无关 chips，ask_user 恢复还以答案为 query 再查一次）。知识问答
-    # 的来源由检索工具路径投影（graph_loop 的 RAG 工具 sources 投影）。
+    # Profile 策略是检索的开关：显式关闭（如 default 工作台档）时跳过装配期
+    # 检索。知识问答的来源由检索工具路径投影（graph_loop 的 RAG 工具
+    # sources 投影）；否则任意消息都会以原话做向量检索并投影弱相关来源。
     if profile_policy is not None and not policy_requires_knowledge:
         return ()
     query = user_input.strip()
@@ -386,9 +377,9 @@ def resolve_allowed_tools(
       授权语义一致）；
     - ``risk_level`` 不在 ``{"low", "medium"}`` 不暴露（高风险确认交互
       未实现，无法安全确认）；
-    - ``profile_policy``（B07-C5）：非 None 时必须是
-      :class:`AgentProfilePolicy`；``permitted_tool_names`` 非 None 时与
-      上述过滤结果取交集——**白名单只收紧不放宽**，``None`` 表示不收紧。
+    - ``profile_policy``：非 None 时必须是 :class:`AgentProfilePolicy`；
+      ``permitted_tool_names`` 非 None 时与上述过滤结果取交集——**白名单
+      只收紧不放宽**，``None`` 表示不收紧。
     被过滤工具不会出现在 ``ModelRequest.allowed_tools``，也不会被调度到
     ``ToolExecutor``。目录返回非法结果（非描述符/名字重复）统一 fail-closed。
     """
@@ -406,9 +397,9 @@ def resolve_allowed_tools(
     allowed: list[str] = []
     seen: set[str] = set()
     for entry in descriptors:
-        # 延迟加载（工具延迟加载批次）：``StaticToolCatalog.list_tools`` 对
-        # deferred 工具只给**名字**（完整描述符经 ``catalog.get`` 按需取），
-        # 非延迟工具给描述符——两种形态在这里归一后再走统一过滤。
+        # 延迟加载：``StaticToolCatalog.list_tools`` 对 deferred 工具只给
+        # **名字**（完整描述符经 ``catalog.get`` 按需取），非延迟工具给
+        # 描述符——两种形态在这里归一后再走统一过滤。
         if isinstance(entry, str):
             descriptor = tool_catalog.get(entry)
             if descriptor is None:

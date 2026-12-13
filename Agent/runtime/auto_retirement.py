@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""TTL 自动退休（T4-3）。
+"""TTL 自动退休。
 
-**默认关**（``AGENT_AUTO_RETIREMENT_ENABLED=0``）——启用后按**既有证明路径**
-批量退休超龄 Run，**不新增任何删除语义**（D-35：退休=执行现场证明+删除+台账，
+**默认关**（``AGENT_AUTO_RETIREMENT_ENABLED=0``）——启用后按既有证明路径
+批量退休超龄 Run，不新增任何删除语义（退休=执行现场证明+删除+台账，
 不删归档/对话/费用/报告）。
 
-参数（方案附录 B）：
+参数：
 
 - ``AGENT_AUTO_RETIREMENT_ENABLED``：默认 0（关；关时零对象零后台任务）
 - ``AGENT_AUTO_RETIREMENT_MAX_AGE_DAYS``：默认 30（``updated_at`` 早于

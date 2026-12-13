@@ -1,20 +1,17 @@
 # -*- coding: utf-8 -*-
-"""类型化异步工具生命周期（正式规格 §7.2 / D-05 / P-TOOL-01）。
+"""类型化异步工具生命周期。
 
-基于 B01 ``ToolDescriptor`` 的最小调用协议：
+基于 ``ToolDescriptor`` 的调用协议：
 
 - 校验 availability、timeout、retryable、input schema 边界；
-- 结果严格以 ``tool_call_id`` 关联（D-05），允许乱序到达，**不引入
-  ``pending_tool_calls`` 或内容匹配**；
-- 并行仅在声明允许时执行（本批次所有工具均声明可并行）；
+- 结果严格以 ``tool_call_id`` 关联，允许乱序到达，不使用内容匹配；
+- 执行前授权按 ``ToolDescriptor.permission_required`` 判定；无权限时不调用
+  工具实现、不产生成功 TOOL_RESULT、不产生业务副作用，返回统一
+  ``THREAD_FORBIDDEN``。授权经显式 ``PermissionProvider`` 注入，不使用
+  ContextVar/HTTP/auth/全局可变状态；
 - 错误映射为统一 ``TOOL_ERROR`` / retryable 语义；
-- **执行前授权边界（B04）**：工具调用前按 ``ToolDescriptor.permission_required``
-  判定权限；无权限时不调用工具实现、不产生成功 TOOL_RESULT、不产生业务
-  副作用，返回统一错误（复用既有 ErrorCode.THREAD_FORBIDDEN）。授权通过
-  显式 ``PermissionProvider`` 注入，不使用 ContextVar/HTTP/auth/全局可变状态。
-
-注意：完整 LangGraph tool adapter / 旧 ToolRegistry / LangChain wrapper 仅
-盘点和迁移登记，不在 B03 改写（见 B03 实施记录）。
+- 并行批次由调用方（Harness/agent kernel）按 descriptor 的调度字段编排；
+  本执行器负责同批调用的独立关联、独立授权与结果顺序。
 """
 
 from __future__ import annotations
@@ -33,7 +30,7 @@ from Agent.core.contracts.immutable import unfreeze_json
 
 from .errors import HarnessRuntimeError
 from .model import ToolCallRequest
-from .retry import retry_delay_seconds  # noqa: F401 — 单一实现（T1-2），本模块再导出
+from .retry import retry_delay_seconds  # noqa: F401 — 单一退避实现，本模块再导出
 
 __all__ = [
     "AsyncTool",
@@ -99,7 +96,7 @@ def _declared_injectables(func: Callable[..., Any]) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class ToolResult:
-    """一次工具执行结果；``tool_call_id`` 是唯一关联键（D-05）。
+    """一次工具执行结果；``tool_call_id`` 是唯一关联键。
 
     ``error_code`` 在授权/校验失败时携带统一 ``ErrorCode``（如无权限 →
     ``THREAD_FORBIDDEN``）；``retryable`` 表达是否可安全重试；

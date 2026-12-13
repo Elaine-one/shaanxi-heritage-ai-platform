@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""重试退避曲线的单一实现（T1-2/T1-3 共用）。
+"""重试退避曲线的单一实现。
 
 工具重试（``Agent.runtime.tools``）与模型 provider 重试
-（``Agent.runtime.model_provider``）必须用**同一条曲线**：指数增长、±25%
-确定性抖动、硬封顶。分散实现早晚会漂移（一处改了一处忘），因此收敛到
-本模块，两个调用方各自只决定 ``initial/factor/max_delay`` 的取值来源。
+（``Agent.runtime.model_provider``）必须用同一条曲线：指数增长、±25%
+确定性抖动、硬封顶。分散实现早晚会漂移，因此收敛到本模块，两个调用方
+各自只决定 ``initial/factor/max_delay`` 的取值来源。
 """
 from __future__ import annotations
 
