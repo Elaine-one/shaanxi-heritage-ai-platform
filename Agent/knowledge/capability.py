@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""知识检索生产可用性能力标记（B07-C5.1）。
+"""知识检索生产可用性能力标记。
 
-问题背景（C5 初版缺陷）：``HashingEmbeddingProvider`` 与
-``InMemoryKnowledgeRetrieval``（子串匹配）都是测试替身，但生产 env 工厂
-与组合根未做程序化区分，测试替身可进入 canonical 生产装配。
+问题：``HashingEmbeddingProvider`` 与 ``InMemoryKnowledgeRetrieval``（子串
+匹配）都是测试替身，但生产 env 工厂与组合根必须程序化区分，避免替身进入
+canonical 生产装配。
 
-最终规则（本模块唯一权威定义）：
+规则（本模块唯一权威定义）：
 
 - **生产能力必须以类属性显式声明**，装配层读取属性判定，不做类名字符串
   猜测、不依赖环境名称或文档注释：
@@ -18,11 +18,10 @@
   （直接构造 ``HarnessDependencies`` / 直接构造检索器）是明显独立的测试
   装配路径，不受本标记约束，但替身不得经生产 env 工厂或 canonical 生产
   组合根进入装配。
-- 真实语义嵌入提供方（B07-C5.2 更新）：用户已选型本地 ``bge-small-zh``，
-  ``Agent.knowledge.bge_embedding.LocalBgeEmbeddingProvider`` 是当前唯一
-  声明 ``production_semantic_embedding = True`` 的实现（仅当真实本地模型
-  加载与冒烟编码验证成功后实例才存在）；测试替身（hashing 嵌入）仍声明
-  ``False``，其他未标记实现一律被装配层拒绝。
+- 真实语义嵌入提供方：``LocalBgeEmbeddingProvider`` 是当前唯一声明
+  ``production_semantic_embedding = True`` 的实现（仅当真实本地模型加载与
+  冒烟编码验证成功后实例才存在）；测试替身仍声明 ``False``，其他未标记
+  实现一律被装配层拒绝。
 """
 
 from __future__ import annotations

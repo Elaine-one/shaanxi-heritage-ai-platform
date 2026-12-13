@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""新版独立知识语料模型（B07-C5）。
+"""知识语料模型。
 
-``KnowledgeDocument``/``KnowledgeChunk`` 是 canonical 知识语料的最小稳定
-模型，与旧系统 Chroma/记忆数据零关联；metadata 仅承载安全标量（scope、
-heritage_id、title 等），经递归冻结（对齐 ``KnowledgeEvidence.provenance``
-模式），外部修改不泄漏、任意嵌套不可写。
+``KnowledgeDocument``/``KnowledgeChunk`` 是知识语料的最小稳定模型，与旧
+系统 Chroma/记忆数据零关联；metadata 仅承载安全标量（scope、heritage_id、
+title 等），经递归冻结（对齐 ``KnowledgeEvidence.provenance`` 模式），外部
+修改不泄漏、任意嵌套不可写。
 """
 
 from __future__ import annotations

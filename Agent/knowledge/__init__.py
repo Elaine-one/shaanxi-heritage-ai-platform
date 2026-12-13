@@ -1,24 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Heritage Agent v1.0 Knowledge 边界（B04 协议 + B07-C5 canonical 实现）。
+"""知识检索与语料管理边界。
 
-新版独立知识检索能力（正式规格 §7.3）：语料模型、确定性嵌入、向量索引
-（内存/Chroma）、语料检索器、env 配置与语料导入/版本管理（B07-C5.4）。
-依赖方向：``knowledge → core.contracts`` 单向；不 import 旧业务模块；
-与旧系统 Chroma（已存档于 ``Agent/data/legacy/chromadb``）物理隔离。
+包含语料模型、确定性嵌入、向量索引（内存/Chroma）、语料检索器、env 配置
+与语料导入/版本管理。依赖方向：``knowledge → core.contracts`` 单向；与旧
+系统 Chroma（存档于 ``Agent/data/legacy/chromadb``）物理隔离。
 
-生产可用性边界（B07-C5.1/C5.2）：``capability`` 模块定义显式程序化生产
-标记；``HashingEmbeddingProvider`` 与 ``InMemoryKnowledgeRetrieval`` 是
-测试替身（标记为 False），不得进入生产装配；
-``LocalBgeEmbeddingProvider``（B07-C5.2，用户选型本地 ``bge-small-zh``）
-是当前唯一声明 ``production_semantic_embedding = True`` 的真实语义嵌入
-实现——仅当真实本地模型加载与冒烟编码验证成功后实例才存在。
+生产可用性：``capability`` 定义显式生产标记；``HashingEmbeddingProvider``
+与 ``InMemoryKnowledgeRetrieval`` 是测试替身，不得进入生产装配；
+``LocalBgeEmbeddingProvider`` 是当前唯一声明语义嵌入生产能力的实现，仅在
+本地模型加载与冒烟编码成功后存在。
 
-语料版本管理（B07-C5.4）：``ingest`` 是纯函数层（清单严格 schema、预检、
-确定性切块，零副作用）；``ingestion`` 是状态机服务（draft → validated →
-indexing → ready/failed + 发布指针切换，store/索引工厂/删除器显式注入）；
-元数据持久化在 MySQL v5 ``kb_*`` 表（``Agent.infrastructure.persistence
-.kb_store``，不存正文副本），chunk 正文与 embedding 唯一存于独立索引。
-本包不自动扫描/导入/发布任何语料；导入发布服务须经组合根显式注入。
+语料版本管理：``ingest`` 是纯函数层（清单 schema、预检、确定性切块，零
+副作用）；``ingestion`` 是状态机服务（draft → validated → indexing →
+ready/failed + 发布指针切换，store/索引工厂/删除器显式注入）；元数据持久化
+在 MySQL ``kb_*`` 表，不存正文副本；chunk 正文与 embedding 只存于独立
+索引。本包不自动扫描/导入/发布任何语料。
 """
 
 from .bge_embedding import LocalBgeEmbeddingProvider

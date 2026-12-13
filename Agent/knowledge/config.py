@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""知识库 env 配置与组合根工厂（B07-C5/C5.1/C5.2，fail-closed）。
+"""知识库 env 配置与组合根工厂（fail-closed）。
 
 知识库配置键（唯一供源为 env，组合根不引入第二配置面）：
 
 - 知识库三键：``AGENT_KB_BACKEND`` / ``AGENT_KB_PERSIST_DIR`` /
   ``AGENT_KB_COLLECTION``；
-- 嵌入配置两键（B07-C5.2）：``AGENT_KB_EMBEDDING_BACKEND``（必须恰为
-  ``"local_bge"``）/ ``AGENT_KB_EMBEDDING_MODEL_PATH``（本地模型目录，
-  显式配置，不猜测默认路径）。
+- 嵌入配置两键：``AGENT_KB_EMBEDDING_BACKEND``（必须恰为 ``"local_bge"``）/
+  ``AGENT_KB_EMBEDDING_MODEL_PATH``（本地模型目录，显式配置，不猜测默认
+  路径）。
 
 解析规则（fail-closed）：
 
@@ -25,7 +25,7 @@
 （本地模型加载失败 → Chroma 构造前 fail-closed，零持久化副作用）。绝不
 以 env 缺失回退旧检索、不回退任何测试替身。
 
-生产装配边界（B07-C5.1）：本工厂只接受显式声明生产级语义嵌入能力
+生产装配边界：本工厂只接受显式声明生产级语义嵌入能力
 （``Agent.knowledge.capability`` 标记）的 provider——测试替身（hashing
 嵌入）或未标记实现一律拒绝；校验先于任何持久化副作用（不创建 Chroma
 client/collection/目录）。
@@ -142,9 +142,9 @@ def build_knowledge_retrieval_from_env(
 ) -> CorpusKnowledgeRetriever | None:
     """组合根工厂：未配置 → None；配置但 provider 缺失/非生产 → fail-closed。
 
-    provider 来源二选一：显式注入（C5 既有路径；生产标记校验照常），或
-    嵌入两键齐备时由本工厂构造本地 BGE（B07-C5.2）。校验/构造全部先于
-    Chroma 构造——拒绝时不产生任何持久化副作用。
+    provider 来源二选一：显式注入（生产标记校验照常），或嵌入两键齐备时
+    由本工厂构造本地 BGE。校验/构造全部先于 Chroma 构造——拒绝时不产生
+    任何持久化副作用。
     """
     config = load_knowledge_base_config(env)
     if config is None:

@@ -16,8 +16,7 @@ from Agent.knowledge.vector_index import ChunkHit
 
 __all__ = ["LEGACY_CHROMA_DIR", "ChromaVectorIndex"]
 
-#: 旧系统 Chroma 持久化目录（2026-09-30 存档至 ``data/legacy/chromadb``；
-#: 唯一隔离基准，不得读取、写入或复用）。
+#: 旧系统 Chroma 的存档目录（唯一隔离基准，不得读取、写入或复用）。
 LEGACY_CHROMA_DIR = Path(__file__).resolve().parents[1] / "data" / "legacy" / "chromadb"
 
 
@@ -128,7 +127,7 @@ class ChromaVectorIndex:
         )
 
     async def count(self) -> int:
-        """索引当前 chunk 总数（零写入只读操作；B07-C17 评估/重建对账）。"""
+        """索引当前 chunk 总数（零写入只读操作；评估/重建对账）。"""
         return int(self._collection.count())
 
     async def query(self, vector: Sequence[float], top_k: int, *, allowed_scopes=None) -> list[ChunkHit]:

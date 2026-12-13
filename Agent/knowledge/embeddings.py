@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""嵌入协议与确定性测试替身（B07-C5）。
+"""嵌入协议与确定性测试替身。
 
-``EmbeddingProvider`` 是知识检索向量化的显式构造依赖（正式规格 §7.3 嵌入
-边界）。``HashingEmbeddingProvider`` 是确定性 hashing 测试替身：基于字符
-bigram 特征哈希 + L2 归一化，无外部依赖、可离线复现；它**不具备语义检索
-能力**，仅用于支撑索引/检索管线与测试，不得标记或冒充语义检索。真实语义
-嵌入提供方属后续用户决策。
+``EmbeddingProvider`` 是知识检索向量化的显式构造依赖。
+``HashingEmbeddingProvider`` 是确定性 hashing 测试替身：基于字符 bigram
+特征哈希 + L2 归一化，无外部依赖、可离线复现；它**不具备语义检索能力**，
+仅用于支撑索引/检索管线与测试，不得标记或冒充语义检索。真实语义嵌入由
+``LocalBgeEmbeddingProvider`` 提供。
 """
 
 from __future__ import annotations
@@ -36,9 +36,9 @@ class HashingEmbeddingProvider:
     同一文本恒得同一向量（可离线复现）；文本间相似度仅反映字符 bigram 重叠，
     不代表语义相似。空文本返回全零向量（下游余弦得分为 0，不构成命中）。
 
-    生产可用性声明（B07-C5.1）：显式标记为非生产——不得经生产 env 工厂或
-    canonical 生产组合根进入装配（``Agent.knowledge.capability`` 校验）；
-    仅限显式测试装配路径使用。
+    生产可用性声明：显式标记为非生产——不得经生产 env 工厂或 canonical
+    生产组合根进入装配（``Agent.knowledge.capability`` 校验）；仅限显式
+    测试装配路径使用。
     """
 
     #: 显式声明：非生产级语义嵌入（测试替身自证标记，capability 校验依据）。

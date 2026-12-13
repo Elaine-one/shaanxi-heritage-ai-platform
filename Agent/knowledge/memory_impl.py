@@ -2,7 +2,7 @@
 """KnowledgeRetrieval 的内存测试实现（仅测试/本地开发；不连接真实外部服务）。
 
 支持注入确定性 evidence 与可配置的 backend 故障，用于验证降级语义与
-evidence 结构；真实 Chroma/Neo4j backend 属后续批次。
+evidence 结构；真实 Chroma/Neo4j backend 由基础设施层提供。
 """
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ class InMemoryKnowledgeRetrieval(KnowledgeRetrieval):
         fail_backends: 应模拟失败的 backend（如 {"vector"}），retrieve 时
             返回 degraded 状态且剔除对应 evidence。
 
-    生产可用性声明（B07-C5.1）：子串匹配属测试/本地验证行为，显式标记为
-    非生产——不得经 canonical 生产组合根进入装配
-    （``Agent.knowledge.capability`` 校验）；仅限显式测试装配路径使用。
+    生产可用性声明：子串匹配属测试/本地验证行为，显式标记为非生产——不得
+    经 canonical 生产组合根进入装配（``Agent.knowledge.capability`` 校验）；
+    仅限显式测试装配路径使用。
     """
 
     #: 显式声明：非生产级知识检索（测试替身自证标记，capability 校验依据）。

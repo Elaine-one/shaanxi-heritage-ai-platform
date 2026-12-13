@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""本地 BGE 语义嵌入 provider（B07-C5.2；用户选型 BAAI/bge-small-zh）。
+"""本地 BGE 语义嵌入 provider（BAAI/bge-small-zh）。
 
 首个通过 ``production_semantic_embedding`` 生产标记的真实语义嵌入实现：
 
@@ -22,10 +22,9 @@
   （fail-closed 拒绝）；已经开始的编码持有模型局部引用，自然完成并正常
   返回结果（不做中断、不产生未回收 task 或未取回异常——所有编码均经
   ``await`` 取回）。``close()`` 不获取编码锁（无死锁面）。
-- **查询指令边界（如实声明）**：本模型为 bge-small-zh（非 v1.5），官方
-  建议检索类短查询加指令前缀可小幅提升召回；第一版接线**不加指令**
-  （query 语义与正式规格 §7.3"query 仅由 user_input 构成"严格一致），
-  synthetic 语料验证排序成立；指令开关属后续优化范围。
+- **查询指令边界**：本模型为 bge-small-zh（非 v1.5），官方建议检索类短
+  查询加指令前缀可小幅提升召回；当前接线不加指令（query 语义保持"仅由
+  user_input 构成"），synthetic 语料验证排序成立；指令开关属后续优化。
 - **生命周期**：实例由组合根工厂/测试显式构造并长期持有（模型仅加载一次，
   不逐 query 重载）；无全局单例；``close()`` 显式释放（关闭后调用编码
   fail-closed）。
@@ -55,8 +54,8 @@ class LocalBgeEmbeddingProvider:
             必须存在且包含 ``config.json`` / ``model.safetensors`` /
             ``tokenizer.json``；不满足即构造期 ``ValueError``。
 
-    生产可用性声明（B07-C5.1 标记协议）：类级 ``True``，且仅当构造成功
-    （真实本地模型加载 + 冒烟编码验证通过）后实例才存在。
+    生产可用性声明：类级 ``True``，且仅当构造成功（真实本地模型加载 +
+    冒烟编码验证通过）后实例才存在。
     """
 
     #: 生产级语义嵌入声明（capability 校验依据；构造失败则无实例）。

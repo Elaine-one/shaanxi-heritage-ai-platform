@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""知识语料版本管理服务：不可变 revision 状态机 + 发布指针（B07-C5.4）。
+"""知识语料版本管理服务：不可变 revision 状态机 + 发布指针。
 
-模型（正式规格 §7.3 canonical 语料边界之扩展）：
+模型：
 
 - **revision 是不可变语料快照**：一个 revision 对应一份清单（以原始字节
   SHA-256 为身份）与其确定性切块在同一 corpus 下的版本；revision 一旦
@@ -13,9 +13,9 @@
   行——"superseded"即"曾为 active、现被新指针取代"的可推导事实，回滚 =
   把指针切回仍处于 ``ready`` 的旧 revision。
 - **真相源分工**：corpus/revision 元数据（ID、状态、清单 hash、计数、
-  collection 名、失败摘要）在 MySQL（``heritage_agent_v1`` v5 表）；
-  chunk 正文与 embedding 唯一存于独立知识索引（per-revision collection，
-  ``kb-<revision_id>``）；本模块不复制任何正文到 MySQL。
+  collection 名、失败摘要）在 MySQL；chunk 正文与 embedding 唯一存于独立
+  知识索引（per-revision collection，``kb-<revision_id>``）；本模块不复制
+  任何正文到 MySQL。
 
 fail-closed 边界：
 
@@ -120,8 +120,8 @@ class PublicationRecord:
 class CorpusRevisionStore(Protocol):
     """corpus/revision 元数据与发布指针的持久化边界（可注入）。
 
-    实现负责：MySQL（v5 ``kb_*`` 表）或测试内存。全部方法为元数据操作，
-    不触及 chunk 正文/embedding。
+    实现负责：MySQL ``kb_*`` 表或测试内存。全部方法为元数据操作，不触及
+    chunk 正文/embedding。
     """
 
     def upsert_corpus(
@@ -163,7 +163,7 @@ class CorpusRevisionStore(Protocol):
         ...
 
     def unpublish(self, corpus_id: str, expected_revision_id: str) -> None:
-        """下架：按 expected CAS 条件删除发布指针单行（B07-C17）。
+        """下架：按 expected CAS 条件删除发布指针单行。
 
         ``corpus_id`` 无指针或指针已非 ``expected_revision_id`` 时失败
         （rowcount/条件判定为唯一权威，预检不得替代删除结果）；不删
@@ -526,7 +526,7 @@ class CorpusIngestionService:
             )
         return self._store.publish(corpus_id, revision_id, _utc_now_iso())
 
-    # ---- 下架 / 重建（B07-C17 治理操作） ------------------------------------
+    # ---- 下架 / 重建（治理操作） -------------------------------------------
 
     def unpublish_corpus(self, corpus_id: str, *, expected_revision_id: str) -> None:
         """下架：删除发布指针（expected CAS；revision 行与索引不动）。
@@ -545,7 +545,7 @@ class CorpusIngestionService:
         raw_manifest: bytes,
         embedding_provider: EmbeddingProvider,
     ) -> RevisionRecord:
-        """重建：对 ready revision 以同清单字节重放索引（B07-C17）。
+        """重建：对 ready revision 以同清单字节重放索引。
 
         步骤顺序（并发安全）：预检（hash/collection 名/remover 注入）
         → **先 CAS ready→indexing**（"仅 ready 可发布"门槛随即拒绝并发

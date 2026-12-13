@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""向量索引协议与内存实现（B07-C5）。
+"""向量索引协议与内存实现。
 
 ``VectorKnowledgeIndex`` 是知识 chunk 向量索引的显式协议（add/query）；
-``InMemoryVectorIndex`` 为 canonical 内存实现（余弦相似度、确定性排序），
-面向事件循环内使用（非线程安全）。Chroma 持久化实现见 chroma_index.py。
+``InMemoryVectorIndex`` 为内存实现（余弦相似度、确定性排序），面向事件
+循环内使用（非线程安全）。Chroma 持久化实现见 chroma_index.py。
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class VectorKnowledgeIndex(Protocol):
 
     实现约定：``query`` 结果按 score 降序、同分按 chunk_id 升序（确定性）；
     重复 chunk_id 写入必须显式失败，不得静默覆盖伪装成功；
-    ``count`` 返回索引当前 chunk 总数（B07-C17 评估对账与重建提交复核）。
+    ``count`` 返回索引当前 chunk 总数（评估对账与重建提交复核）。
     """
 
     async def add(
@@ -113,7 +113,7 @@ class InMemoryVectorIndex:
         return lexical_hits((chunk for chunk, _ in self._entries.values()), query, top_k, allowed_scopes)
 
     async def count(self) -> int:
-        """索引当前 chunk 总数（零写入只读操作；B07-C17 评估/重建对账）。"""
+        """索引当前 chunk 总数（零写入只读操作；评估/重建对账）。"""
         return len(self._entries)
 
     def _entry_dim(self) -> int | None:
