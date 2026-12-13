@@ -20,7 +20,6 @@ from Agent.domain.planning_draft.planning import (
     validate_status_transition,
 )
 from Agent.domain.itinerary.activity_plan import ActivityPlan
-from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.tools import ToolCallRequest, ToolExecutor
 

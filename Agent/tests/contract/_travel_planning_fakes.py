@@ -13,20 +13,14 @@ fake 的失败路径与生产 adapter 的未来约束一致：抛
 from __future__ import annotations
 
 from Agent.domain.itinerary.travel_planning import (
-    CandidateItinerary,
     CapabilityState,
     CapabilityStatus,
     InformationStatus,
     LocationResolution,
-    ItineraryDay,
-    ItineraryStop,
-    items_from_stops_and_blocks,
     LocationPrecision,
     LocationRef,
     LocationSource,
-    RenderedReport,
     RouteSummary,
-    TradeOffNote,
     TransitOption,
     TransitSnapshot,
     WeatherSnapshot,
@@ -44,14 +38,6 @@ def make_location(
     return LocationRef(
         raw_text=name, name=name, longitude=longitude, latitude=latitude,
         admin_region=admin_region, precision=precision,
-    )
-
-
-def make_stop(heritage_id: str = "heritage-1", *, priority: str = "manual") -> ItineraryStop:
-    """测试用停靠点（知识库条目以 text_only 地点承载）。"""
-    return ItineraryStop(
-        heritage_id=heritage_id, location=make_location(name=f"项目 {heritage_id}"),
-        preference_priority=priority,
     )
 
 
@@ -241,67 +227,3 @@ class FakeTransitProvider:
         )
 
 
-class FakeItineraryPlanner:
-    """候选行程规划测试替身：构造期显式注入 provider（缺依赖 fail-closed）。"""
-
-    def __init__(
-        self, *, route_provider=None, weather_provider=None,
-        transit_provider=None, itinerary: CandidateItinerary | None = None,
-    ) -> None:
-        self.route_provider = route_provider
-        self.weather_provider = weather_provider
-        self.transit_provider = transit_provider
-        self.itinerary = itinerary
-        self.calls: list[str] = []
-
-    async def plan_itinerary(self, draft, *, origin: LocationRef, transport_mode: str):
-        if self.route_provider is None or self.itinerary is None:
-            # 未配置（依赖缺失）fail-closed：不伪造空候选行程。
-            raise provider_unavailable_error()
-        self.calls.append(draft.draft_id)
-        return self.itinerary
-
-
-def make_itinerary(
-    *, itinerary_id: str = "itin-test-1", draft_id: str = "draft-test-1",
-    origin: LocationRef | None = None,
-) -> CandidateItinerary:
-    """最小两日候选行程（含一条 manual 停靠 + 一条取舍说明）。
-
- ``origin`` 缺省为 provider 已解析坐标的出发地（行程日非空时 origin
- 必须携带坐标的领域守卫所要求）。
- """
-    return CandidateItinerary(
-        itinerary_id=itinerary_id, draft_id=draft_id,
-        origin=origin or make_location(
-            "北京市", precision=LocationPrecision.EXACT,
-            longitude="116.4074", latitude="39.9042", admin_region="北京市",
-        ),
-        days=(
-            ItineraryDay(day_index=1, items=items_from_stops_and_blocks(
-                (make_stop("heritage-1"),), ())),
-            ItineraryDay(day_index=2, items=items_from_stops_and_blocks(
-                (make_stop("heritage-2", priority="knowledge_fill"),), ())),
-        ),
-        tradeoffs=(
-            TradeOffNote(
-                kind="dropped_conflict", reason="与路线方向相反，本次未纳入",
-            ),
-        ),
-        assumptions=("日期为规划基准，可随时修改",),
-    )
-
-
-class FakeReportRenderer:
-    """报告渲染测试替身（仅协议边界验证；无正式报告产物）。"""
-
-    def __init__(self, *, output_format: str = "html") -> None:
-        self.output_format = output_format
-        self.revisions: list[str] = []
-
-    def render(self, revision, *, output_format: str = "html"):
-        self.revisions.append(revision.revision_id)
-        return RenderedReport(
-            format=output_format,
-            content=f"<html><body>行程预览 {revision.itinerary_id}</body></html>",
-        )

@@ -9,22 +9,6 @@ from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
 
 
-def test_auxiliary_stage_cannot_close_the_parent_run_stream():
-    from Agent.core.contracts import EventType, InMemoryRuntimeEventStore, for_testing
-    from Agent.runtime import ModelResponse, RuntimeEventProjector
-    from Agent.runtime.loop.controlled_model_stage import complete_model_stage
-
-    class Model:
-        async def step(self, request):
-            return ModelResponse(content='{"selected":[]}', done=True, token_usage=7)
-
-    store = InMemoryRuntimeEventStore()
-    result = asyncio.run(complete_model_stage(model=Model(), limits=for_testing(),
-        system="合成结构化阶段", prompt="请选择", stage="route_focus", run_id="parent-run",
-        thread_id="thread", actor_user_id="actor", is_cancelled=lambda: False,
-        projector=RuntimeEventProjector(store)))
-    assert result == '{"selected":[]}'
-    assert not any(event.type is EventType.DONE for event in store.list_events("parent-run"))
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])

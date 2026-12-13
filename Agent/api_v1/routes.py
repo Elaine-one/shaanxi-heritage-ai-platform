@@ -26,9 +26,6 @@ from Agent.core.contracts import (
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository, PlanRevision
 from Agent.domain.itinerary.activity_plan import ActivityPlan
-from Agent.infrastructure.rendering.html_report_renderer import (
-    report_script_csp_source,
-)
 from Agent.orchestration.knowledge_answer import KnowledgeAnswer
 from Agent.orchestration.professional_report import (
     professional_report_script_csp_source,
@@ -1001,8 +998,7 @@ def _report_csp() -> str:
     """
     return (
         "default-src 'none'; style-src 'unsafe-inline'; "
-        "script-src " + report_script_csp_source() + " "
-        + professional_report_script_csp_source()
+        "script-src " + professional_report_script_csp_source()
     )
 
 

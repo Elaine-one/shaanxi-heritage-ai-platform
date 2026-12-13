@@ -74,7 +74,6 @@ _LAZY_EXPORTS: dict[str, str] = {
     "AgentProfilePolicy": "profile",
     "default_workbench_policy": "profile",
     "heritage_qa_policy": "profile",
-    "RUN_KIND_GENERATION": "run_lifecycle",
     "PersistedRun": "run_lifecycle",
     "RunLifecycleStore": "run_lifecycle",
     "InvalidTransitionError": "states",
@@ -91,7 +90,6 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ResumeInteractionCommand": "types",
     "RunHandle": "types",
     "RunSnapshot": "types",
-    "StartGenerationCommand": "types",
     "StartRunCommand": "types",
 }
 
@@ -168,7 +166,6 @@ if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执�
         heritage_qa_policy,
     )
     from .run_lifecycle import (
-        RUN_KIND_GENERATION,
         PersistedRun,
         RunLifecycleStore,
     )
@@ -192,7 +189,6 @@ if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执�
         ResumeInteractionCommand,
         RunHandle,
         RunSnapshot,
-        StartGenerationCommand,
         StartRunCommand,
     )
 
@@ -246,7 +242,6 @@ __all__ = [
     "AgentProfilePolicy",
     "default_workbench_policy",
     "heritage_qa_policy",
-    "RUN_KIND_GENERATION",
     "PersistedRun",
     "RunLifecycleStore",
     "InvalidTransitionError",
@@ -263,7 +258,6 @@ __all__ = [
     "ResumeInteractionCommand",
     "RunHandle",
     "RunSnapshot",
-    "StartGenerationCommand",
     "StartRunCommand",
 ]
 

@@ -20,9 +20,7 @@ raw ``checkpoint_provider`` 仅供 Harness checkpointer 装配。
 """
 
 from .artifact_store import MySqlArtifactStore
-from .candidate_transitions import MySqlCandidateTransitions
 from .checkpoint_store import MySqlCheckpointProvider
-from .mysql_candidate_audit_store import MySqlCandidateAuditStore
 from .composition import (
     PersistenceComponents,
     build_persistence_components,
@@ -71,10 +69,6 @@ __all__ = [
     "MySqlPlanStore",
     "MySqlArtifactStore",
     "MySqlRunStore",
-    # 跨仓储候选事务协调器
-    "MySqlCandidateTransitions",
-    # 候选裁决审计（append-only）
-    "MySqlCandidateAuditStore",
     # health probe
     "MySqlReadinessProbe",
     # 组合根

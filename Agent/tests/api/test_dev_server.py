@@ -94,18 +94,17 @@ class TestLoadDevTravelGeneration:
     def test_unset_returns_none(self):
         assert dev_server._load_dev_travel_generation({}) is None
 
-    def test_resolves_bundle_with_planner(self):
+    def test_resolves_bundle_with_geocoding(self):
         bundle = dev_server._load_dev_travel_generation({
             "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": (
                 "Agent.tests.e2e.browser_e2e_support:"
                 "build_fake_travel_providers"
             ),
         })
-        assert getattr(bundle, "planner", None) is not None
         assert getattr(bundle, "geocoding", None) is not None
 
-    def test_rejects_bundle_without_planner(self):
-        with pytest.raises(DevServerConfigError, match="planner"):
+    def test_rejects_bundle_without_any_map_capability(self):
+        with pytest.raises(DevServerConfigError, match="缺少任何可用地图能力"):
             dev_server._load_dev_travel_generation({
                 "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": "json:JSONEncoder",
             })

@@ -7,9 +7,11 @@ from dataclasses import replace
 import pytest
 
 from Agent.core.contracts import EventType, InMemoryRuntimeEventStore, RunStatus, RuntimeEvent, utc_now
-from Agent.runtime import HarnessRuntimeError
+from Agent.runtime import HarnessRuntimeError, ModelResponse, StartRunCommand
 from Agent.runtime.run_lifecycle import PersistedRun
-from test_persistent_harness import SharedComponents, _seed_thread
+from _runtime_fakes import FakeModel
+from test_persistent_harness import (
+    SharedComponents, _seed_thread, _wait_run_converged, _wait_terminal)
 
 
 def test_completion_event_is_atomic_in_the_event_owner():
@@ -101,24 +103,27 @@ def test_noncompleted_state_cannot_be_upgraded_by_a_completion_receipt(status):
     assert shared.event_store.list_events(run.run_id) == []
 
 
-def test_generation_done_follows_transcript_and_run_commit(monkeypatch):
+def test_done_follows_transcript_and_run_commit(monkeypatch):
     async def scenario():
-        shared, run = prepared()
-        value = shared.harness()
-        async def generate(**kwargs):
-            return "合成生成回答"
-        value._generation_runner = generate
+        shared = SharedComponents()
+        value = shared.harness(model=FakeModel([
+            ModelResponse(content="合成回答", done=True)]))
+        tid = _seed_thread(shared.thread_repo)
         append = shared.event_store.append
         def observe(event):
             if event.type is EventType.DONE:
-                row = shared.store.get(run.run_id)
+                row = shared.store.get(event.run_id)
                 assert row.status is RunStatus.COMPLETED and row.completion_event
-                assert shared.transcript.list_messages(run.thread_id)[-1].content == "合成生成回答"
+                assert shared.transcript.list_messages(tid)[-1].content == "合成回答"
             return append(event)
         monkeypatch.setattr(shared.event_store, "append", observe)
         try:
-            await value._generation_loop(run.run_id, execution_token=run.execution_token)
-            assert sum(event.type is EventType.DONE for event in shared.event_store.list_events(run.run_id)) == 1
+            handle = await value.start_run(StartRunCommand(
+                thread_id=tid, user_input="你好", actor_user_id="u1"))
+            await _wait_terminal(value, handle.run_id)
+            await _wait_run_converged(value, shared.store, handle.run_id)
+            assert sum(event.type is EventType.DONE
+                       for event in shared.event_store.list_events(handle.run_id)) == 1
         finally:
             await value.aclose()
     asyncio.run(scenario())

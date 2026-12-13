@@ -128,7 +128,7 @@ async def test_upstream_failure_keeps_fixed_contract_and_hides_secret():
 
 def _bundle(client=None):
     return LocalTravelProviderBundle(
-        planner=object(), geocoding=None, closables=(), mcp_client=client,
+        None, (), mcp_client=client,
     )
 
 

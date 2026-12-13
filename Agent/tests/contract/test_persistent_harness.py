@@ -57,7 +57,6 @@ from Agent.runtime import (
     PersistentHeritageHarness,
     PersistedRun,
     ResumeInteractionCommand,
-    StartGenerationCommand,
     StartRunCommand,
     StaticToolCatalog,
     ToolExecutor,
@@ -278,15 +277,6 @@ class FakeRunLifecycleStore:
                 return None
             return max(candidates, key=lambda r: (r.created_at, r.run_id))
 
-    def latest_generation_by_thread(self, thread_id: str) -> PersistedRun | None:
-        with self._lock:
-            candidates = [r for r in self._runs.values()
-                          if r.thread_id == thread_id
-                          and r.run_kind == "generation"]
-            if not candidates:
-                return None
-            return max(candidates, key=lambda r: (r.created_at, r.run_id))
-
     def latest_active_by_thread(self, thread_id: str) -> PersistedRun | None:
         with self._lock:
             candidates = [r for r in self._runs.values()
@@ -327,7 +317,7 @@ class SlowFakeModel(FakeModel):
 
 def _build_harness(
     model_script=None, *, store: FakeRunLifecycleStore | None = None,
-    model=None, generation_runner=None, checkpointer=None, checkpoint_db=None,
+    model=None, checkpointer=None, checkpoint_db=None,
     knowledge_retrieval=None, research_store=None,
     planning_store=None, plan_repo=None, limits=None, tool_catalog=None,
     tools=(), planning_gap_provider=None, planning_claim_snapshot_provider=None,
@@ -360,7 +350,6 @@ def _build_harness(
         recovery_store=recovery_store,
         model=model,
         executor=executor,
-        generation_runner=generation_runner,
         checkpointer=checkpointer,
         checkpoint_db=checkpoint_db,
         research_store=research_store,
@@ -453,9 +442,8 @@ async def _wait_status(harness, run_id, status, timeout=3.0):
         await asyncio.sleep(0.01)
 
 
-async def _wait_generation_converged(harness, store, run_id, timeout=3.0):
-    """等待生成 Run 的执行 task 完全收敛（finalize 弹出 task 且执行
-    task 的 finally 已释放租约），供终态后的行内断言（不与清理竞态）。"""
+async def _wait_run_converged(harness, store, run_id, timeout=3.0):
+    """等待执行 task 完全收敛（finalize 弹出 task 且租约释放）。"""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
@@ -464,8 +452,7 @@ async def _wait_generation_converged(harness, store, run_id, timeout=3.0):
         if task is None and row is not None and row.execution_token is None:
             return row
         if loop.time() > deadline:
-            raise AssertionError(
-                f"生成 Run 执行 task 未在 {timeout}s 内收敛")
+            raise AssertionError(f"Run 执行 task 未在 {timeout}s 内收敛")
         await asyncio.sleep(0.01)
 
 
@@ -1700,213 +1687,6 @@ class TestPersistentHarnessExecutionLease:
         assert parked.execution_token is None
 
 
-class _FakeGenerationRunner:
-    """生成 runner 替身（镜像 TravelGenerationRunner 协议面）。"""
-
-    def __init__(self, *, outcome="ok", gate=None):
-        self.outcome = outcome
-        self.gate = gate  # 可选 asyncio.Event：runner 在检查点等待
-        self.calls: list[dict] = []
-        self.emit_log: list[tuple] = []
-        self.cancelled_seen = False
-
-    async def __call__(self, *, run_id, thread_id, actor_user_id, emit,
-                       is_cancelled, expected_entry_status=None):
-        self.calls.append({
-            "run_id": run_id, "thread_id": thread_id,
-            "actor_user_id": actor_user_id,
-            "expected_entry_status": expected_entry_status,
-        })
-        emit("开始生成候选行程", {"draft_id": "d1"})
-        self.emit_log.append(("开始生成候选行程", {"draft_id": "d1"}))
-        if self.gate is not None:
-            await self.gate.wait()
-        if self.outcome == "cancel":
-            # runner 在取消检查点主动协作取消（如外部 cancel_run 已置位）
-            raise asyncio.CancelledError()
-        if is_cancelled():
-            self.cancelled_seen = True
-            raise asyncio.CancelledError()
-        if self.outcome == "fail":
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR, message="草稿未就绪")
-        return "候选行程已生成"
-
-
-class TestPersistentHarnessGeneration:
-    """旅行候选生成 Run（B07-C11-E）：复用 canonical Run 生命周期。"""
-
-    def test_generation_runner_missing_fails_closed(self):
-        harness, _, trepo, _, _ = _build_harness()
-        tid = _seed_thread(trepo)
-
-        async def _drive():
-            return await harness.start_generation_run(StartGenerationCommand(
-                thread_id=tid, actor_user_id="u1"))
-
-        with pytest.raises(HarnessRuntimeError) as excinfo:
-            _run(_drive())
-        assert excinfo.value.code is ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE
-        assert excinfo.value.error.message == "候选行程生成能力未装配"
-
-    def test_generation_run_completes_with_run_kind_and_summary(self):
-        runner = _FakeGenerationRunner()
-        harness, store, trepo, transcript, _ = _build_harness(
-            generation_runner=runner)
-        tid = _seed_thread(trepo)
-
-        async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1",
-                                       expected_entry_status="ready"))
-            assert handle.status is RunStatus.RUNNING
-            snapshot = await _wait_terminal(harness, handle.run_id)
-            await _wait_generation_converged(harness, store, handle.run_id)
-            events = await harness.stream_run(handle.run_id)
-            return snapshot, events
-
-        snapshot, events = _run(_drive())
-        assert snapshot.status is RunStatus.COMPLETED
-        row = store.get(snapshot.run_id)
-        assert row.run_kind == "generation"  # v7 run_kind 标记
-        assert row.execution_token is None  # 收敛后租约释放
-        # runner 收到的上下文（含 B07-C13 入口快照透传）与 harness 事件投影
-        assert runner.calls == [{
-            "run_id": snapshot.run_id, "thread_id": tid,
-            "actor_user_id": "u1", "expected_entry_status": "ready",
-        }]
-        # 不追加 user 消息；COMPLETED 摘要写入 assistant 审计记录
-        messages = transcript.list_messages(tid)
-        assert [m.role.value for m in messages] == ["assistant"]
-        assert messages[0].content == "候选行程已生成"
-        assert messages[0].run_id == snapshot.run_id
-        # 进度事件以 PROGRESS 词表投影（payload 为 allow-list 摘要）
-        progress = [e for e in events if e.type is EventType.PROGRESS]
-        assert progress and progress[0].payload["message"] == "开始生成候选行程"
-
-    def test_generation_run_honors_thread_guard(self):
-        runner = _FakeGenerationRunner()
-        harness, store, trepo, _, _ = _build_harness(generation_runner=runner)
-        tid = _seed_thread(trepo)
-        now = utc_now().isoformat()
-        store.create(PersistedRun(
-            run_id="occupying-r", thread_id=tid, user_id="u1",
-            status=RunStatus.RUNNING, created_at=now, updated_at=now))
-
-        async def _drive():
-            return await harness.start_generation_run(StartGenerationCommand(
-                thread_id=tid, actor_user_id="u1"))
-
-        with pytest.raises(HarnessRuntimeError) as excinfo:
-            _run(_drive())
-        assert excinfo.value.code is ErrorCode.THREAD_BUSY
-        assert (excinfo.value.error.details or {}).get(
-            "active_run_id") == "occupying-r"
-        assert runner.calls == []  # 生成未执行
-
-    def test_generation_run_runner_error_fails_run(self):
-        runner = _FakeGenerationRunner(outcome="fail")
-        harness, store, trepo, transcript, _ = _build_harness(
-            generation_runner=runner)
-        tid = _seed_thread(trepo)
-
-        async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
-            snapshot = await _wait_terminal(harness, handle.run_id)
-            await _wait_generation_converged(harness, store, handle.run_id)
-            return snapshot
-
-        snapshot = _run(_drive())
-        assert snapshot.status is RunStatus.FAILED
-        row = store.get(snapshot.run_id)
-        assert row.error_code == ErrorCode.VALIDATION_ERROR.value
-        assert row.error_message == "草稿未就绪"  # 固定文案透传（不泄内部正文）
-        # 失败 Run 不写 assistant 成功摘要
-        assert transcript.list_messages(tid) == []
-
-    def test_generation_run_cancelled_at_checkpoint(self):
-        runner = _FakeGenerationRunner(outcome="cancel")
-        harness, store, trepo, _, _ = _build_harness(generation_runner=runner)
-        tid = _seed_thread(trepo)
-
-        async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
-            snapshot = await _wait_terminal(harness, handle.run_id)
-            await _wait_generation_converged(harness, store, handle.run_id)
-            return snapshot
-
-        snapshot = _run(_drive())
-        assert snapshot.status is RunStatus.CANCELLED
-        row = store.get(snapshot.run_id)
-        assert row.error_code == ErrorCode.RUN_CANCELLED.value
-        assert row.execution_token is None
-
-    def test_generation_run_cooperative_cancel_via_cancel_run(self):
-        """cancel_run 取消活动生成 task：runner 检查点感知 → CANCELLED。"""
-        gate = asyncio.Event()
-        runner = _FakeGenerationRunner(gate=gate)
-        harness, store, trepo, _, _ = _build_harness(generation_runner=runner)
-        tid = _seed_thread(trepo)
-
-        async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
-            await asyncio.sleep(0.05)  # runner 已在 gate 前进入
-            # cancel_run 对本进程活动 task 会 await 收敛，须并发发起：
-            # 置位取消标志后由 gate 放行 runner 到达检查点
-            cancel_task = asyncio.create_task(
-                harness.cancel_run(handle.run_id, "u1"))
-            gate.set()  # 放行 runner 使其到达取消检查点
-            await cancel_task
-            await _wait_generation_converged(harness, store, handle.run_id)
-            return await _wait_terminal(harness, handle.run_id)
-
-        snapshot = _run(_drive())
-        assert snapshot.status is RunStatus.CANCELLED
-        assert runner.cancelled_seen
-        assert store.get(snapshot.run_id).execution_token is None
-
-    def test_generation_run_creation_window_cancel_releases_lease(self):
-        """创建窗口内并发取消：不启动执行循环、显式释放租约。"""
-
-        class _CancelInWindowStore(FakeRunLifecycleStore):
-            def __init__(self):
-                super().__init__()
-                self._armed = True
-
-            def transition(self, run_id, *, expected_status,
-                           target_status, **kwargs):
-                if (self._armed
-                        and expected_status is RunStatus.QUEUED
-                        and target_status is RunStatus.RUNNING):
-                    self._armed = False
-                    with self._lock:
-                        run = self._runs.get(run_id)
-                        if run is not None:
-                            self._runs[run_id] = replace(
-                                run, status=RunStatus.CANCELLED,
-                                updated_at=utc_now().isoformat())
-                    return False
-                return super().transition(
-                    run_id, expected_status=expected_status,
-                    target_status=target_status, **kwargs)
-
-        runner = _FakeGenerationRunner()
-        store = _CancelInWindowStore()
-        harness, store2, trepo, _, _ = _build_harness(
-            store=store, generation_runner=runner)
-        tid = _seed_thread(trepo)
-        handle = _run(harness.start_generation_run(StartGenerationCommand(
-            thread_id=tid, actor_user_id="u1")))
-        assert handle.status is RunStatus.CANCELLED
-        row = store.get(handle.run_id)
-        assert row.run_kind == "generation"
-        assert row.execution_token is None
-        assert runner.calls == []  # 未启动执行循环
-
-
 class TestRunTerminationEventProjections:
     """终止帧事件投影（B07-C16 D-2/D-3：所有终态路径都有事件驱动终止帧）。
 
@@ -1915,56 +1695,57 @@ class TestRunTerminationEventProjections:
     关闭，前端收不到 done/error 帧。
     """
 
-    def test_generation_completion_projects_done_event(self):
-        runner = _FakeGenerationRunner()
-        harness, store, trepo, _, _ = _build_harness(
-            generation_runner=runner)
+    def test_completion_projects_done_event(self):
+        harness, store, trepo, _, _ = _build_harness()
         tid = _seed_thread(trepo)
 
         async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
+            handle = await harness.start_run(StartRunCommand(
+                thread_id=tid, user_input="你好", actor_user_id="u1"))
             await _wait_terminal(harness, handle.run_id)
-            await _wait_generation_converged(harness, store, handle.run_id)
+            await _wait_run_converged(harness, store, handle.run_id)
             return await harness.stream_run(handle.run_id)
 
         events = _run(_drive())
-        assert events, "生成 Run 完成必须投影终止帧"
+        assert events, "Run 完成必须投影终止帧"
         assert events[-1].type is EventType.DONE
 
-    def test_generation_failure_projects_error_event(self):
-        runner = _FakeGenerationRunner(outcome="fail")
-        harness, store, trepo, _, _ = _build_harness(
-            generation_runner=runner)
+    def test_failure_projects_error_event(self):
+        class _FailingModel:
+            async def step(self, request):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="模型步失败（测试替身）")
+
+        harness, store, trepo, _, _ = _build_harness(model=_FailingModel())
         tid = _seed_thread(trepo)
 
         async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
+            handle = await harness.start_run(StartRunCommand(
+                thread_id=tid, user_input="你好", actor_user_id="u1"))
             await _wait_terminal(harness, handle.run_id)
-            await _wait_generation_converged(harness, store, handle.run_id)
+            await _wait_run_converged(harness, store, handle.run_id)
             return await harness.stream_run(handle.run_id)
 
         events = _run(_drive())
-        assert events, "生成 Run 失败必须投影终止帧"
+        assert events, "Run 失败必须投影终止帧"
         assert events[-1].type is EventType.ERROR
         assert events[-1].payload["code"] == ErrorCode.VALIDATION_ERROR.value
 
-    def test_generation_cancel_projects_run_cancelled_event(self):
-        runner = _FakeGenerationRunner(outcome="cancel")
-        harness, store, trepo, _, _ = _build_harness(
-            generation_runner=runner)
+    def test_running_cancel_projects_run_cancelled_event(self):
+        harness, store, trepo, _, _ = _build_harness(model=SlowFakeModel(
+            list(_DEFAULT_SCRIPT)))
         tid = _seed_thread(trepo)
 
         async def _drive():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
+            handle = await harness.start_run(StartRunCommand(
+                thread_id=tid, user_input="你好", actor_user_id="u1"))
+            await harness.cancel_run(handle.run_id, "u1")
             await _wait_terminal(harness, handle.run_id)
-            await _wait_generation_converged(harness, store, handle.run_id)
+            await _wait_run_converged(harness, store, handle.run_id)
             return await harness.stream_run(handle.run_id)
 
         events = _run(_drive())
-        assert events, "生成 Run 取消必须投影终止帧"
+        assert events, "运行中取消必须投影终止帧"
         assert events[-1].type is EventType.ERROR
         assert events[-1].payload["code"] == ErrorCode.RUN_CANCELLED.value
 
@@ -2018,28 +1799,6 @@ class TestFindActiveRun:
         harness, _, trepo, _, _ = _build_harness()
         tid = _seed_thread(trepo)
         assert _run(harness.find_active_run(tid)) is None
-
-    def test_prefers_generation_run_for_recovery(self):
-        """生成 Run 是刷新恢复的主要对象：活动生成 Run 可被发现。"""
-        runner = _FakeGenerationRunner(gate=asyncio.Event())
-        harness, store, trepo, _, _ = _build_harness(
-            generation_runner=runner)
-        tid = _seed_thread(trepo)
-
-        async def _flow():
-            handle = await harness.start_generation_run(
-                StartGenerationCommand(thread_id=tid, actor_user_id="u1"))
-            found = await harness.find_active_run(tid)
-            runner.gate.set()
-            await _wait_terminal(harness, handle.run_id)
-            return handle, found
-
-        handle, found = _run(_flow())
-        assert found is not None
-        assert found.run_id == handle.run_id
-        assert found.run_kind == "generation"
-        _run(_wait_generation_converged(harness, store, handle.run_id))
-
 
 class TestPersistentHeritageHarnessShutdown:
     def test_owned_sqlite_checkpoint_closes_and_preserves_checkpoint(self, tmp_path):
@@ -2452,7 +2211,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
         handle, snapshot = await _start_and_wait(harness, StartRunCommand(
             thread_id=tid, user_input=text, actor_user_id="u1"))
         assert snapshot.status is RunStatus.COMPLETED
-        return handle, await _wait_generation_converged(harness, store, handle.run_id)
+        return handle, await _wait_run_converged(harness, store, handle.run_id)
 
     async def scenario():
         try:

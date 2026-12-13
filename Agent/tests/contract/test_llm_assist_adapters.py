@@ -16,19 +16,10 @@ import json
 
 import pytest
 
-from Agent.domain.itinerary.travel_planning import (
-    ItineraryNarration,
-    LocationPrecision,
-    LocationRef,
-    LocationSource,
-)
-from Agent.infrastructure.llm import (
-    ModelItineraryNarrator,
-    ModelStreamTextCompleter,
-    ModelTextCompleter,
-)
+from Agent.domain.itinerary.travel_planning import LocationPrecision, LocationRef, LocationSource
+from Agent.infrastructure.llm import ModelStreamTextCompleter, ModelTextCompleter
 from Agent.runtime.model_provider import ModelCallResult
-from _travel_planning_fakes import make_itinerary, make_location
+from _travel_planning_fakes import make_location
 
 
 class FakeProvider:
@@ -168,141 +159,5 @@ def _narration_payload(**overrides):
     return payload
 
 
-class TestModelItineraryNarrator:
-
-    def test_narrates_from_skeleton(self):
-        complete = FakeComplete(json.dumps(_narration_payload(), ensure_ascii=False))
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(make_itinerary())
-        )
-        assert isinstance(narration, ItineraryNarration)
-        assert narration.overview == "以传统舞蹈为主线的两日行程。"
-        assert [d.day_index for d in narration.days] == [1, 2]
-        assert narration.stops[0].heritage_id == "heritage-1"
-        assert narration.unverified[0].endswith("核实）。")
-        # 骨架进入 prompt：天数、项目、出发地一个不少。
-        assert "行程天数：2 天" in complete.prompts[0]
-        assert "heritage_id=heritage-1" in complete.prompts[0]
-
-    def test_blocked_candidate_skips_model(self):
-        complete = FakeComplete(json.dumps(_narration_payload()))
-        base = make_itinerary()
-        blocked = make_itinerary()
-        from dataclasses import replace as dc_replace
-        blocked = dc_replace(blocked, days=())
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(blocked)
-        )
-        assert narration is None
-        assert complete.prompts == []
-
-    def test_unknown_ids_dropped_not_fabricated(self):
-        payload = _narration_payload(
-            stops=[{"heritage_id": "ghost-9", "highlight": "不存在", "tip": ""},
-                   {"heritage_id": "heritage-1", "highlight": "真看点", "tip": ""}],
-            days=[{"day_index": 99, "title": "幽灵日", "note": ""},
-                  {"day_index": 2, "title": "真实日", "note": "真实导读"}],
-        )
-        complete = FakeComplete(json.dumps(payload, ensure_ascii=False))
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(make_itinerary())
-        )
-        assert [s.heritage_id for s in narration.stops] == ["heritage-1"]
-        assert [d.day_index for d in narration.days] == [2]
-
-    def test_empty_narration_returns_none(self):
-        payload = _narration_payload(
-            overview="", days=[], stops=[], unverified=[],
-        )
-        complete = FakeComplete(json.dumps(payload))
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(make_itinerary())
-        )
-        assert narration is None
-
-    def test_non_json_output_returns_none(self):
-        complete = FakeComplete("第一天的安排如下……")
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(make_itinerary())
-        )
-        assert narration is None
-
-    def test_model_failure_returns_none(self):
-        complete = FakeComplete(error=RuntimeError("超时"))
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(make_itinerary())
-        )
-        assert narration is None
-
-    def test_long_fields_clipped(self):
-        payload = _narration_payload(overview="长" * 5000)
-        payload["stops"] = [{
-            "heritage_id": "heritage-1",
-            "highlight": "看" * 5000, "tip": "提" * 5000,
-        }]
-        complete = FakeComplete(json.dumps(payload, ensure_ascii=False))
-        narration = asyncio.run(
-            ModelItineraryNarrator(complete).narrate(make_itinerary())
-        )
-        assert len(narration.overview) <= 1201  # 截断上限 + 省略号
-        assert len(narration.stops[0].highlight) <= 601
-        assert len(narration.stops[0].tip) <= 601
 
 
-class TestSkeletonRendering:
-
-    def test_legs_and_weather_and_pending_rendered(self):
-        """路线段/天气/待确认项进入骨架（模型如实复述，不粉饰）。"""
-        from Agent.domain.itinerary.travel_planning import (
-            InformationStatus,
-            ItineraryLeg,
-            ItineraryPendingItem,
-            WeatherWindow,
-        )
-        base = make_itinerary()
-        from dataclasses import replace as dc_replace
-        itinerary = dc_replace(
-            base,
-            legs=(ItineraryLeg(
-                from_location=base.origin,
-                to_location=base.days[0].stops[0].location,
-                transport_mode="self_driving", distance_km=312.5,
-                duration_minutes=240,
-                information_status=InformationStatus.ESTIMATED,
-            ),),
-            weather=(WeatherWindow(
-                date_start="2026-10-01", date_end="2026-10-01",
-                summary="晴", information_status=InformationStatus.ESTIMATED,
-                location_name="延安市", admin_region="陕西省延安市",
-            ),),
-            pending_items=(ItineraryPendingItem(
-                kind="provider_unavailable", reason="某段行车时长暂缺",
-            ),),
-        )
-        complete = FakeComplete(json.dumps(_narration_payload()))
-        asyncio.run(ModelItineraryNarrator(complete).narrate(itinerary))
-        prompt = complete.prompts[0]
-        assert "312.5 公里 / 240 分钟" in prompt
-        assert "延安市 2026-10-01 至 2026-10-01：晴" in prompt
-        assert "某段行车时长暂缺" in prompt
-
-    def test_leg_without_data_is_explicit(self):
-        from Agent.domain.itinerary.travel_planning import (
-            InformationStatus,
-            ItineraryLeg,
-        )
-        base = make_itinerary()
-        from dataclasses import replace as dc_replace
-        itinerary = dc_replace(
-            base,
-            legs=(ItineraryLeg(
-                from_location=base.origin,
-                to_location=base.days[0].stops[0].location,
-                transport_mode="self_driving", distance_km=None,
-                duration_minutes=None,
-                information_status=InformationStatus.UNAVAILABLE,
-            ),),
-        )
-        complete = FakeComplete(json.dumps(_narration_payload()))
-        asyncio.run(ModelItineraryNarrator(complete).narrate(itinerary))
-        assert "距离与时长暂无数据" in complete.prompts[0]

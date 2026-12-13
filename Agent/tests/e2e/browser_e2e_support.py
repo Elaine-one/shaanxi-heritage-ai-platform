@@ -552,10 +552,9 @@ class _FakeRouteProvider:
 
 
 class _FakeTravelProviderBundle:
-    """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包（planner 必备）。"""
+    """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包（geocoding 必备）。"""
 
-    def __init__(self, planner, geocoding) -> None:
-        self.planner = planner
+    def __init__(self, geocoding) -> None:
         self.geocoding = geocoding
 
 
@@ -592,22 +591,11 @@ class _FakeProfileReader:
 def build_fake_travel_providers():
     """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的确定性旅行能力工厂。
 
- 组合确定性规划引擎 + fake 地点事实/解析/路线 provider：零网络、零
- Key、不写业务库；天气 provider 缺席（引擎据实生成待确认项，正好
- 覆盖候选预览中"不可靠数据如实标记"路径）；项目内容事实由
- :class:`_FakeProfileReader` 提供，覆盖「内容 → 候选卡 → 报告」的
- 渲染链路。
+ fake 地点解析：零网络、零 Key、不写业务库。行程规划由主 Agent 模型经
+ 工作稿工具承担，本工厂只提供 geocoding 能力（候选引擎已退役删除）。
  """
-    from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
-
     geocoding = _FakeGeocoding()
-    planner = DeterministicItineraryPlanner(
-        heritage_location_reader=_FakeHeritageLocationReader(),
-        route_provider=_FakeRouteProvider(),
-        geocoding_provider=geocoding,
-        heritage_profile_reader=_FakeProfileReader(),
-    )
-    return _FakeTravelProviderBundle(planner=planner, geocoding=geocoding)
+    return _FakeTravelProviderBundle(geocoding=geocoding)
 
 
 _FAKE_TRAVEL_FACTORY = (

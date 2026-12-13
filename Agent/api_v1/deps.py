@@ -54,17 +54,6 @@ class CanonicalDeps:
     readiness_probes: Tuple = ()
     planning_repo: Any = None
     favorites_provider: Any = None
-    # 候选确认/废弃的跨仓储事务协调器。默认 None：未装配时按需以内存
-    # 协调器构造（内置仓储均满足联合锁前提）。
-    candidate_transitions: Any = None
-    # finalize 联动渲染器注入位。默认 None：两候选协调器构造时统一缺省
-    # 构造 ``HtmlReportRenderer``（单点缺省规则）；本字段仅供组合根/测试
-    # 显式传递（如注入失败替身）。
-    report_renderer: Any = None
-    # 候选裁决审计 store（append-only）。默认 None：未装配时候选动作端点
-    # 跳过审计写入（裁决权威事实仍以 plan/revision 行为准）；组合根负责按
-    # 装配注入内存/MySQL 实现。
-    candidate_audit: Any = None
     # 交互答案的规划落库处理器。签名
     # ``async (harness, run_id, answer, actor) -> None``。默认 None 时 resume
     # 端点跳过该步，草稿写入回退为模型自行调用 update_draft。

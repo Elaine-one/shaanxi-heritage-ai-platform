@@ -11,7 +11,7 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_graph_reader
 from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
 from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
-from Agent.domain.itinerary.travel_planner_engine import rank_by_distance
+from Agent.domain.itinerary.travel_planning import rank_by_distance
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool

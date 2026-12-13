@@ -10,16 +10,9 @@ import json
 from Agent.tools.research_records import (
     build_research_reader, capture_research_tool,
 )
-from Agent.api_v1.planning_routes import _candidate_payload
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository, PlanRevision
-from Agent.domain.itinerary.travel_planning import (
-    CandidateItinerary, InformationStatus, ItineraryDay, ItineraryStop,
-    ItineraryNarration, LocationPrecision, LocationRef, LocationSource, candidate_from_payload,
-    candidate_to_payload, items_from_stops_and_blocks,
-)
-from Agent.domain.itinerary.travel_planning import ItineraryActivity, ItineraryRevision
-from Agent.infrastructure.rendering.html_report_renderer import HtmlReportRenderer
+from Agent.domain.itinerary.travel_planning import InformationStatus, LocationPrecision, LocationRef, LocationSource
 from Agent.runtime.tools import AsyncTool, ToolCallRequest, ToolExecutor
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.infrastructure.persistence.research_store import MySqlThreadResearchStore
@@ -71,15 +64,6 @@ class FakePlanningStore:
         return SimpleNamespace(status=SimpleNamespace(value="candidate_ready"))
 
 
-def _itinerary():
-    origin = LocationRef(raw_text="西安", name="西安", longitude="108.9", latitude="34.2",
-                         precision=LocationPrecision.EXACT, source=LocationSource.PROVIDER)
-    stop = ItineraryStop(heritage_id="heritage-1", preference_priority="manual", location=LocationRef(
-        raw_text="项目", name="项目", precision=LocationPrecision.TEXT_ONLY))
-    return CandidateItinerary(itinerary_id=str(uuid4()), draft_id=str(uuid4()), origin=origin,
-                              days=(ItineraryDay(1, items=items_from_stops_and_blocks(
-                                  (stop,), (), id_seed="research-day-1")),
-                                    ItineraryDay(2)))
 
 
 @dataclass
@@ -87,21 +71,16 @@ class HarnessComposition:
     persistence: object
 
 
-def _composition(*, prepared=False):
-    plans = InMemoryPlanRepository()
-    plan = plans.create_plan(str(uuid4()), THREAD, ACTOR)
-    itinerary = _itinerary()
-    if prepared:
-        from dataclasses import replace
-        itinerary = replace(itinerary, narration=ItineraryNarration(overview="旧版攻略叙述"))
-    revision = PlanRevision(revision_id=str(uuid4()), plan_id=plan.plan_id,
-                            thread_id=THREAD, payload=candidate_to_payload(itinerary),
-                            created_by_user_id=ACTOR)
-    plans.add_revision(revision, ACTOR)
-    research = FakeResearchStore()
-    persistence = SimpleNamespace(plan_store=plans, planning_store=FakePlanningStore(),
-                                  research_store=research)
-    return HarnessComposition(persistence), revision
+def _composition():
+    """最小组合：研究记录捕获/回读只需 research_store（候选组合已退役）。"""
+    persistence = SimpleNamespace(
+        research_store=FakeResearchStore(),
+        planning_store=FakePlanningStore(),
+        plan_store=InMemoryPlanRepository(),
+    )
+    return HarnessComposition(persistence=persistence), None
+
+
 
 
 @pytest.mark.asyncio
@@ -142,58 +121,10 @@ async def test_read_tool_result_persists_and_is_available_in_later_run_by_owner(
     assert err.value.code is ErrorCode.THREAD_FORBIDDEN
 
 
-def test_snapshot_projection_exposes_general_activities():
-    composition, revision = _composition()
-    itinerary = _itinerary()
-    from dataclasses import replace
-    tea = ItineraryActivity(activity_id="tea-1", kind="dining", title="茶馆",
-                            description="用户可选", location="街区")
-    itinerary = replace(itinerary, days=(itinerary.days[0],
-                                         replace(itinerary.days[1], items=(tea,))))
-    payload = candidate_to_payload(itinerary)
-    from Agent.domain.plan_artifacts.plan import PlanRevision
-    candidate = candidate_from_payload(payload)
-    candidate_plan = composition.persistence.plan_store.create_plan(str(uuid4()), THREAD, ACTOR)
-    revision = PlanRevision(revision_id=str(uuid4()), plan_id=candidate_plan.plan_id,
-                            thread_id=THREAD, payload=payload,
-                            created_by_user_id=ACTOR)
-    composition.persistence.plan_store.add_revision(revision, ACTOR)
-    candidate_plan = composition.persistence.plan_store.get_plan(candidate_plan.plan_id, ACTOR)
-    draft = SimpleNamespace(draft_id=str(uuid4()), thread_id=THREAD,
-                            status=SimpleNamespace(value="candidate_ready"))
-    projected = _candidate_payload(draft, candidate_plan, revision, candidate)
-    assert projected.days[1].items[0].title == "茶馆"
-    assert projected.days[1].items[0].heritage_id is None
 
 
-def test_payload_v9_roundtrip_keeps_general_activity_and_rejects_old_dev_shape():
-    itinerary = _itinerary()
-    from dataclasses import replace
-    rest = ItineraryActivity(activity_id="activity-1", kind="rest", title="休息",
-                             description="可选", location="附近")
-    itinerary = replace(itinerary, days=(itinerary.days[0],
-                                         replace(itinerary.days[1], items=(rest,))))
-    payload = candidate_to_payload(itinerary)
-    restored = candidate_from_payload(payload)
-    assert restored.days[1].items[0].title == "休息"
-    old = dict(payload, version=8)
-    with pytest.raises(HarnessRuntimeError, match="版本不合法"):
-        candidate_from_payload(old)
 
 
-def test_final_html_report_includes_general_activities_and_escapes_text():
-    itinerary = _itinerary()
-    day = itinerary.days[0]
-    from dataclasses import replace
-    itinerary = replace(itinerary, days=(replace(day, items=day.items + (ItineraryActivity(
-        activity_id="restaurant-1", kind="dining", title="<餐馆>",
-        description="待核实", location="街口",
-    ),)), itinerary.days[1]))
-    revision = ItineraryRevision(revision_id="revision-1", itinerary_id=itinerary.itinerary_id,
-                                  itinerary=itinerary, status=RevisionStatus.COMMITTED)
-    html = HtmlReportRenderer().render(revision).content
-    assert "&lt;餐馆&gt;" in html
-    assert "待核实" in html and "街口" in html
 
 
 @pytest.mark.asyncio

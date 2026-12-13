@@ -32,13 +32,7 @@ from typing import Protocol, runtime_checkable
 from Agent.core.contracts import RunStatus
 from Agent.runtime.types import InteractionRequest
 
-__all__ = ["PersistedRun", "RunLifecycleStore", "RUN_KIND_GENERATION",
-           "ThreadCounters"]
-
-# Run 种类词表（``runs.run_kind``）：``None`` = 存量行/普通对话 Run；
-# ``generation`` = 旅行候选行程生成 Run（复用同一 Run 生命周期与状态机，
-# 不另造脱离 Run 的后台任务系统）。新增种类走显式词表扩展。
-RUN_KIND_GENERATION = "generation"
+__all__ = ["PersistedRun", "RunLifecycleStore", "ThreadCounters"]
 
 
 @dataclass(frozen=True)

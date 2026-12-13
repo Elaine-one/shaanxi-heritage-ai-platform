@@ -411,24 +411,25 @@ def _load_dev_knowledge_retrieval_factory(
 
 
 def _load_dev_travel_generation(env: dict[str, str]):
-    """可选装配旅行候选生成能力包（``AGENT_DEV_TRAVEL_PROVIDER_FACTORY``）。
+    """可选装配旅行地图提供方能力包（``AGENT_DEV_TRAVEL_PROVIDER_FACTORY``）。
 
- 显式 opt-in（-E）：``module:attr`` 指向无参工厂，返回含
- ``planner``（确定性规划引擎）与可选 ``geocoding`` 的能力包。未设置 =
- 生成能力未装配（start fail-closed 503，默认组合根不因 env 存在自动
- 启用）；设置但工厂异常/返回值缺 ``planner`` → fail-closed 启动失败，
- 不静默降级为无生成能力。工厂实现方自行负责 provider 的显式装配与
- 生命周期（组合根不接手工厂内部资源）。
+ 显式 opt-in：``module:attr`` 指向无参工厂，返回含 ``geocoding`` /
+ ``poi`` / ``mcp_client`` 等地图能力的包（行程规划由主 Agent 模型
+ 承担，不再有确定性规划引擎）。未设置 = 地图能力未装配；设置但工厂
+ 异常/返回值没有任何可用地图能力 → fail-closed 启动失败，不静默
+ 降级。工厂实现方自行负责 provider 的显式装配与生命周期（组合根
+ 不接手工厂内部资源）。
  """
     path = env.get("AGENT_DEV_TRAVEL_PROVIDER_FACTORY", "").strip()
     if not path:
         return None
     factory = _load_factory(path, "AGENT_DEV_TRAVEL_PROVIDER_FACTORY")
     package = factory()
-    if getattr(package, "planner", None) is None:
+    if all(getattr(package, attr, None) is None
+           for attr in ("geocoding", "poi", "mcp_client")):
         raise DevServerConfigError(
-            "AGENT_DEV_TRAVEL_PROVIDER_FACTORY 返回值缺少 planner"
-            "（确定性规划引擎）"
+            "AGENT_DEV_TRAVEL_PROVIDER_FACTORY 返回值缺少任何可用地图能力"
+            "（geocoding/poi/mcp_client）"
         )
     return package
 

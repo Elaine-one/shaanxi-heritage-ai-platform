@@ -38,6 +38,7 @@ from Agent.core.contracts import ContextRequest, ContextSource, ErrorCode
 from Agent.core.contracts.context import AssemblyBudget, ContextOutput
 from Agent.domain.planning_draft.planning import UserFavoriteEntry, rebuild_preference_snapshot
 from Agent.runtime import HarnessRuntimeError
+from Agent.runtime.token_estimation import estimate_text_tokens
 
 FAVORITES_URL = "http://django.test/api/agent-auth/favorites/"
 
@@ -291,8 +292,8 @@ class TestPlanningAwareContextAssembler:
         assert output.sections[1] == {
             "source": ContextSource.USER_INPUT, "text": "你好",
         }
-        # token 计入引导文本长度。
-        assert output.total_tokens == 7 + len(guidance)
+        # token 计入引导文本的统一估算值。
+        assert output.total_tokens == 7 + estimate_text_tokens(guidance)
 
     def test_empty_guidance_not_injected(self):
         inner = _FakeInnerAssembler()

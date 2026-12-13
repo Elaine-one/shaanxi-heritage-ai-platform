@@ -68,7 +68,6 @@ from .loop import ControlledLoop
 from .model import RuntimeModel
 from .source_projection import emit_sources_event
 from .run_lifecycle import (
-    RUN_KIND_GENERATION,
     PersistedRun,
     RunLifecycleStore,
     ThreadCounters,
@@ -80,7 +79,6 @@ from .types import (
     ResumeInteractionCommand,
     RunHandle,
     RunSnapshot,
-    StartGenerationCommand,
     StartRunCommand,
     interaction_expired,
 )
@@ -116,7 +114,6 @@ class PersistentHeritageHarness:
         executor: ToolExecutor,
         plan_repo: Any | None = None,
         permission_provider: PermissionProvider | None = None,
-        generation_runner=None,
         checkpointer: BaseCheckpointSaver | None = None,
         checkpoint_db: str | None = None,
         expose_thinking: bool = False,
@@ -184,15 +181,6 @@ class PersistentHeritageHarness:
         self._executor = executor
         self._plan_repo = plan_repo
         self._permission_provider = permission_provider
-        # 旅行候选生成 runner（B07-C11-E 协议位；None = 生成能力未装配，
-        # start_generation_run fail-closed 拒绝）。协议（structural）：
-        # ``async __call__(*, run_id, thread_id, actor_user_id, emit,
-        # is_cancelled) -> str``——返回固定完成摘要（写入 Run COMPLETED
-        # 的 assistant 审计记录）；异常按 HarnessRuntimeError 语义落 FAILED；
-        # 取消检查点内抛 ``asyncio.CancelledError`` 落 CANCELLED。``emit``
-        # 仅投影 PROGRESS 语义事件（payload 为 allow-list 摘要，不得携带
-        # 内部正文/provider 异常文本）；``is_cancelled`` 为同步检查点。
-        self._generation_runner = generation_runner
         # 执行现场 checkpointer（B07-C23）：显式注入优先；否则按
         # checkpoint_db（SQLite 文件路径）在事件循环内惰性打开并缓存——
         # 同一 Run 的首次执行与 resume 共享同一实例。两者都未提供时退化
@@ -1220,87 +1208,6 @@ class PersistentHeritageHarness:
             status=RunStatus.RUNNING,
         )
 
-    async def start_generation_run(
-        self, command: StartGenerationCommand,
-    ) -> RunHandle:
-        """创建旅行候选生成 Run（B07-C11-E；复用 canonical Run 生命周期）。
-
-        与 :meth:`start_run` 完全同构的守卫与租约语义（``create_if_thread_free``
-        数据库事务守卫 → QUEUED→RUNNING 乐观并发推进 → 活动 Task 执行
-        → finally 租约释放），差异仅三处：``run_kind="generation"`` 标记
-        Run 种类；不追加 user Transcript 消息（用户动作是"开始生成路线"，
-        无新输入文本；完成摘要由 ``_finalize_run`` 在 COMPLETED 时写入
-        assistant 审计记录）；执行体是注入的 ``generation_runner``（确定性
-        行程生成），不是对话 ControlledLoop。生成能力未装配时 fail-closed
-        拒绝（``PLANNING_CAPABILITY_UNAVAILABLE``，不伪造生成）。
-        """
-        if self._generation_runner is None:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-                message="候选行程生成能力未装配",
-            )
-        self._get_thread(command.thread_id, command.actor_user_id)
-
-        run_id = new_run_id()
-        execution_token = uuid.uuid4().hex
-        now = utc_now().isoformat()
-        record = PersistedRun(
-            run_id=run_id,
-            thread_id=command.thread_id,
-            user_id=command.actor_user_id,
-            status=RunStatus.QUEUED,
-            created_at=now,
-            updated_at=now,
-            execution_token=execution_token,
-            run_kind=RUN_KIND_GENERATION,
-        )
-        busy = self._run_store.create_if_thread_free(record)
-        if busy is not None:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.THREAD_BUSY,
-                message="对话正被另一个运行占用",
-                details={
-                    "thread_id": command.thread_id,
-                    "active_run_id": busy.run_id,
-                },
-            )
-        try:
-            run = self._transition(
-                record.run_id, expected=RunStatus.QUEUED,
-                target=RunStatus.RUNNING,
-            )
-        except Exception:
-            self._release_execution_lease(run_id, execution_token)
-            raise
-        if run.status is not RunStatus.RUNNING:
-            self._release_execution_lease(run_id, execution_token)
-            return RunHandle(
-                run_id=run_id, thread_id=command.thread_id,
-                status=run.status,
-            )
-
-        self._touch_thread(command.thread_id)
-        if command.expected_entry_status is not None:
-            self._generation_entry_snapshots[run_id] = (
-                command.expected_entry_status
-            )
-        self._spawn(
-            run_id,
-            self._generation_loop(run_id, execution_token=execution_token),
-        )
-        return RunHandle(
-            run_id=run_id, thread_id=command.thread_id,
-            status=RunStatus.RUNNING,
-        )
-
-    def find_generation_run(self, thread_id: str) -> PersistedRun | None:
-        """返回该 Thread 最近一次候选生成 Run（B07-C11-E 幂等恢复查询）。
-
-        供"开始生成路线"端点在草稿停留 GENERATING 时识别进行中/已终结
-        的生成 Run（幂等返回 vs 孤儿恢复决策）；非生成 Run 不进入结果。
-        """
-        return self._run_store.latest_generation_by_thread(thread_id)
-
     async def find_active_run(self, thread_id: str) -> PersistedRun | None:
         """返回该 Thread 最近一个非终态 Run（B07-C16 活动 Run 发现）。
 
@@ -1308,76 +1215,6 @@ class PersistentHeritageHarness:
         校验由 HTTP 层按既有 Thread 边界执行，本方法不做归属判定。
         """
         return self._run_store.latest_active_by_thread(thread_id)
-
-    def _make_generation_emit(self, run_id: str, thread_id: str):
-        """生成 Run 的进度事件闭包（仅 PROGRESS 语义；payload allow-list）。"""
-
-        def emit(message: str, payload: dict | None = None) -> None:
-            self._projector.emit(
-                run_id=run_id, thread_id=thread_id,
-                type=EventType.PROGRESS,
-                payload={"message": message, **(payload or {})},
-            )
-
-        return emit
-
-    async def _generation_loop(
-        self, run_id: str, *, execution_token: str | None,
-    ) -> None:
-        """生成 Run 的执行循环（异常归一化与租约释放镜像 _execute_loop）。
-
-        成功与普通Run共用正文保存、完成回执及done投影边界；
-        失败/取消沿用原错误帧，不提前投影成功。
-        """
-        run = self._load_run(run_id)
-        entry_snapshot = self._generation_entry_snapshots.pop(run_id, None)
-        try:
-            content = await self._generation_runner(
-                run_id=run_id,
-                thread_id=run.thread_id,
-                actor_user_id=run.user_id,
-                emit=self._make_generation_emit(run_id, run.thread_id),
-                is_cancelled=lambda: (
-                    self._cancel_flags.get(run_id, False)
-                    or self._persistent_cancelled(run_id)
-                ),
-                expected_entry_status=entry_snapshot,
-            )
-            self._finalize_run(run_id, RunStatus.COMPLETED, content=content,
-                expected_execution_token=execution_token)
-        except asyncio.CancelledError:
-            self._emit_terminal_error(
-                run_id, run.thread_id,
-                HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_CANCELLED,
-                    message="生成 Run 已被取消",
-                    run_id=run_id,
-                ),
-            )
-            self._finalize_run(
-                run_id, RunStatus.CANCELLED,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_CANCELLED,
-                    message="生成 Run 已被取消",
-                    run_id=run_id,
-                ),
-            )
-        except HarnessRuntimeError as exc:
-            self._emit_terminal_error(run_id, run.thread_id, exc)
-            self._finalize_run(
-                run_id, RunStatus.FAILED, error=exc, failure_notice=False)
-        except Exception as exc:  # noqa: BLE001 — 兜底归一化，不产生未处理 Task 异常
-            normalized = HarnessRuntimeError.from_error(
-                code=ErrorCode.TOOL_ERROR,
-                message=f"生成执行异常: {type(exc).__name__}",
-                run_id=run_id,
-            )
-            self._emit_terminal_error(run_id, run.thread_id, normalized)
-            self._finalize_run(
-                run_id, RunStatus.FAILED, error=normalized, failure_notice=False)
-        finally:
-            # 执行租约释放（持有者唯一释放点）：镜像 _execute_loop 语义。
-            self._release_execution_lease(run_id, execution_token)
 
     def _emit_terminal_error(
         self, run_id: str, thread_id: str, exc: HarnessRuntimeError,

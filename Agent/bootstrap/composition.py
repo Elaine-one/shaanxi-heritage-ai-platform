@@ -54,8 +54,6 @@ from Agent.core.contracts import (
 )
 from Agent.knowledge.capability import require_production_knowledge_retrieval
 from Agent.infrastructure.persistence import (
-    MySqlCandidateAuditStore,
-    MySqlCandidateTransitions,
     MySqlReadinessProbe,
     PersistenceComponents,
     PersistenceConfig,
@@ -381,11 +379,6 @@ def build_canonical_deps_from_env(
         identity_provider=identity_provider,
         readiness_probes=(MySqlReadinessProbe(persistence.pool),),
         planning_repo=persistence.planning_store,
-        candidate_transitions=MySqlCandidateTransitions(
-            persistence.pool, persistence.plan_store,
-            persistence.planning_store,
-        ),
-        candidate_audit=MySqlCandidateAuditStore(persistence.pool),
         interaction_answer_validator=build_interaction_answer_validator(
             persistence.planning_store,
         ),
@@ -476,11 +469,10 @@ def build_canonical_persistent_composition(
  ``UserFavoritesProvider`` 协议；生产 = ``DjangoFavoritesProvider``）。
  ``None`` 时规划端点 fail-closed（固定 503），不伪造收藏能力。草稿
  仓储始终随持久化组件装配（``planning_repo``）。
- - ``travel_generation``（-E）：旅行候选生成能力包（含
- ``planner`` 确定性规划引擎与 ``geocoding`` 出发地解析 provider，
- 均由调用方基于既有 env 配置显式装配——本组合根不因 env 存在
- 自动启用生成能力）。``None`` = 生成能力未装配：``start_generation_run``
- fail-closed 拒绝（``PLANNING_CAPABILITY_UNAVAILABLE``），不伪造生成。
+ - ``travel_generation``（-E）：旅行地图提供方能力包（含 ``geocoding``
+ 出发地解析、``poi``/``mcp_client`` 地图检索等，均由调用方基于既有
+ env 配置显式装配——本组合根不因 env 存在自动启用）。``None`` = 地图
+ 能力未装配，行程规划仍由主 Agent 经工作稿工具承担（不依赖本包）。
 
  生产装配边界：本组合根只接受显式声明生产能力（
  ``Agent.knowledge.capability`` 双重标记——检索实现 + 注入的语义嵌入
@@ -625,7 +617,6 @@ def build_canonical_persistent_composition(
             # 运行期录制目录（按 Thread 清理；默认未启用=None）
             recordings_root=(Path("data/runtime/recordings")
                              if replay_mode != "off" else None),
-            generation_runner=None,  # main Agent proposes activities directly
         )
     except Exception:
         for closer in reversed(closeables):
@@ -650,11 +641,6 @@ def build_canonical_persistent_composition(
         readiness_probes=(MySqlReadinessProbe(persistence.pool),),
         planning_repo=persistence.planning_store,
         favorites_provider=favorites_provider,
-        candidate_transitions=MySqlCandidateTransitions(
-            persistence.pool, persistence.plan_store,
-            persistence.planning_store,
-        ),
-        candidate_audit=MySqlCandidateAuditStore(persistence.pool),
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
         ),

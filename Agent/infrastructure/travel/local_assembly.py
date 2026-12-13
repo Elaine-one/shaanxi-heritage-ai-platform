@@ -12,7 +12,6 @@ from typing import Mapping
 
 from Agent.infrastructure.local_environment import load_local_dev_environment
 
-from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
 from Agent.infrastructure.travel.amap_adapter import (
     AmapGeocodingAdapter,
     AmapRouteAdapter,
@@ -25,8 +24,6 @@ from Agent.infrastructure.travel.amap_mcp_client import AmapMcpClient
 from Agent.infrastructure.travel.amap_transit_adapter import AmapTransitAdapter
 from Agent.infrastructure.travel.config import load_travel_provider_config
 from Agent.infrastructure.travel.weather_adapter import OpenMeteoWeatherAdapter
-from Agent.infrastructure.knowledge_graph import load_graph_reader
-from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
 
 __all__ = ["TravelAssemblyError", "LocalTravelProviderBundle", "build_local_travel_providers"]
 
@@ -75,18 +72,17 @@ def make_meal_poi_lookup(poi):
 class LocalTravelProviderBundle:
     """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包。
 
-    ``planner`` 为组合根消费的必备项；``geocoding`` 供出发地解析；
-    ``distance``/``poi`` 为 MCP 增量能力（未配置时为 ``None``）；
-    ``mcp_client`` 供薄注册的工具发现（未配置时为 ``None``）。
+    ``geocoding`` 供出发地解析；``distance``/``poi`` 为 MCP 增量能力
+    （未配置时为 ``None``）；``mcp_client`` 供薄注册的工具发现
+    （未配置时为 ``None``）。
 
     各 provider 属性都可能为 ``None``——消费方必须自己判空，不能假定
     装配成功（"未装配"是正常状态，不是异常）。
     """
 
-    def __init__(self, planner, geocoding, closables, *,
+    def __init__(self, geocoding, closables, *,
                  distance=None, poi=None, route=None, weather=None, transit=None,
                  mcp_client=None) -> None:
-        self.planner = planner
         self.geocoding = geocoding
         self.distance = distance
         self.poi = poi
@@ -100,7 +96,7 @@ class LocalTravelProviderBundle:
         self.meal_poi_lookup = self.build_meal_poi_lookup()
         self._closables = tuple(closables)
         self._close_task: asyncio.Task | None = None
-        # 公开属性（与 planner/poi 等同风格）：None=未发现；()=已发现但
+        # 公开属性（与 poi 等同风格）：None=未发现；()=已发现但
         # 缺席/失败降级；非空=可注册的远端工具清单（薄包装层读取它）。
         self.mcp_read_specs: tuple | None = None
 
@@ -203,8 +199,6 @@ def build_local_travel_providers(env: Mapping[str, str] | None = None):
             "高德地图服务未配置（AMAP_API_KEY 缺失）：无法装配地点解析与路线"
         )
 
-    projects = GraphHeritageProjectReader(load_graph_reader(source))
-
     amap = config.amap
     geocoding = AmapGeocodingAdapter(api_key=amap.api_key, base_url=amap.base_url)
     route = AmapRouteAdapter(api_key=amap.api_key, base_url=amap.base_url)
@@ -231,22 +225,8 @@ def build_local_travel_providers(env: Mapping[str, str] | None = None):
         poi = AmapMcpPoiAdapter(mcp_client)
         closables.append(mcp_client)
 
-    planner = DeterministicItineraryPlanner(
-        heritage_location_reader=projects,
-        route_provider=route,
-        weather_provider=weather,
-        transit_provider=transit,
-        geocoding_provider=geocoding,
-        heritage_profile_reader=projects,
-        knowledge_fill_source=projects,
-        # POI 能力不再由规划器检索午餐（poi_provider 保留给需要它的消费
-        # 者）；餐饮事实改走事实前供给（poi_lookup 闭包，构造期注入，进
-        # 分日 context）。
-        poi_provider=poi,
-        poi_lookup=make_meal_poi_lookup(poi),
-    )
     return LocalTravelProviderBundle(
-        planner, geocoding, closables, distance=distance, poi=poi,
+        geocoding, closables, distance=distance, poi=poi,
         route=route, weather=weather, transit=transit,
         # 客户端实例交给 bundle，供装配期 list_tools 发现与薄工具调用共用
         # （与 distance/poi 厚 adapter 同一会话 owner）。

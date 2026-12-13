@@ -40,7 +40,6 @@ import pymysql
 from Agent.core.contracts import ErrorCode, RunStatus, utc_now
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.runtime.run_lifecycle import (
-    RUN_KIND_GENERATION,
     PersistedRun,
     RunLifecycleStore,
     ThreadCounters,
@@ -281,23 +280,6 @@ class MySqlRunStore:
                     "ORDER BY created_at, run_id", (thread_id,))
                 rows = cur.fetchall()
         return [_row_to_run(row) for row in rows]
-
-    def latest_generation_by_thread(self, thread_id: str) -> PersistedRun | None:
-        """该 Thread 最近一次旅行候选生成 Run（``run_kind`` 词表过滤）。
-
-        供"刷新/切换入口后状态恢复"查询生成进度（不含普通对话 Run）；
-        无生成 Run 返回 ``None``。
-        """
-        with self._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    f"SELECT {_COLUMNS} FROM runs "
-                    "WHERE thread_id = %s AND run_kind = %s "
-                    "ORDER BY created_at DESC, run_id DESC LIMIT 1",
-                    (thread_id, RUN_KIND_GENERATION),
-                )
-                row = cur.fetchone()
-        return _row_to_run(row) if row else None
 
     def latest_active_by_thread(self, thread_id: str) -> PersistedRun | None:
         """该 Thread 最近一个非终态 Run（活动 Run 发现）。

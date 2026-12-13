@@ -31,8 +31,6 @@ from fastapi.testclient import TestClient
 
 from Agent.api_v1 import CanonicalDeps, create_app
 from Agent.api_v1.favorites import UserFavoritesSnapshot
-from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
-from Agent.orchestration.travel_generation import TravelGenerationRunner
 from Agent.core.contracts import (
     ErrorCode,
     HarnessDependencies,
@@ -43,7 +41,6 @@ from Agent.core.contracts import (
     utc_now,
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
-from Agent.domain.candidates.candidate_audit import InMemoryCandidateAuditStore
 from Agent.domain.planning_draft.planning import (
     PlanningDraft,
     PlanningDraftStatus,
@@ -51,25 +48,8 @@ from Agent.domain.planning_draft.planning import (
     UserFavoriteEntry,
     validate_status_transition,
 )
-from Agent.domain.itinerary.travel_planning import (
-    CapabilityState,
-    CapabilityStatus,
-    CandidateItinerary,
-    InformationStatus,
-    ItineraryDay,
-    ItineraryLeg,
-    ItineraryPendingItem,
-    ItineraryStop,
-    LocationPrecision,
-    LocationRef,
-    LocationResolution,
-    LocationSource,
-    TransitOption,
-    WeatherWindow,
-    items_from_stops_and_blocks,
-)
+from Agent.domain.itinerary.travel_planning import CapabilityState, CapabilityStatus, InformationStatus, LocationPrecision, LocationRef, LocationResolution, LocationSource, TransitOption, WeatherWindow
 from Agent.runtime import (
-    RUN_KIND_GENERATION,
     HarnessRuntimeError,
     InMemoryHeritageHarness,
     ModelResponse,
@@ -254,71 +234,6 @@ _DEFAULT_FAVORITES = {
 }
 
 
-class _GenerationHarnessStub:
-    """harness seam 生成能力替身（API 接线测试专用）。
-
- 以真实 ``TravelGenerationRunner`` 驱动生成（草稿 CAS/Plan/Revision 写入
- 全部走注入的真实 store），Run 侧仅保留最小记录与后台执行——Run 生命
- 周期契约（Thread 守卫/租约/取消/事件/Transcript）由 contract 测试锁定，
- 本替身不重复。其余 harness 能力委托内层 ``InMemoryHeritageHarness``。
- """
-
-    def __init__(self, inner, *, runner, busy_thread=None, defer_event=None):
-        self._inner = inner
-        self._runner = runner
-        self._busy_thread = busy_thread
-        # 构造：受理 Run 但延迟执行——在 start 校验与 runner
-        # 入口之间留出确定性竞态窗口（并发用户动作抢先）。
-        self._defer_event = defer_event
-        self.runs = {}
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-    def _drive_deferred(self, run_id, record, command, loop):
-        self._defer_event.wait()
-        loop.call_soon_threadsafe(self._spawn_drive, run_id, record, command)
-
-    def _spawn_drive(self, run_id, record, command):
-        async def _drive():
-            try:
-                await self._runner(
-                    run_id=run_id, thread_id=record.thread_id,
-                    actor_user_id=record.user_id,
-                    emit=lambda message, payload=None: None,
-                    is_cancelled=lambda: False,
-                    # start 校验时刻的草稿状态快照透传 runner
-                    # （入口快照 CAS 语义与生产一致）。
-                    expected_entry_status=command.expected_entry_status,
-                )
-            except asyncio.CancelledError:
-                self.runs[run_id] = _settled(record, RunStatus.CANCELLED)
-                raise
-            except Exception:
-                self.runs[run_id] = _settled(record, RunStatus.FAILED)
-            else:
-                self.runs[run_id] = _settled(record, RunStatus.COMPLETED)
-
-        asyncio.create_task(_drive())
-
-    async def find_active_run(self, thread_id):
-        # 活动 Run 发现：替身的 runs 不在内层 harness 里，
-        # 覆写而非委托（与 find_generation_run 同理）。
-        latest = None
-        for record in self.runs.values():
-            if record.thread_id != thread_id:
-                continue
-            if record.status in (RunStatus.QUEUED, RunStatus.RUNNING,
-                                 RunStatus.WAITING_FOR_USER):
-                if latest is None or record.created_at >= latest.created_at:
-                    latest = record
-        if latest is None:
-            return None
-        return RunSnapshot(
-            run_id=latest.run_id, thread_id=latest.thread_id,
-            status=latest.status, created_at=latest.created_at,
-            updated_at=latest.updated_at, run_kind=latest.run_kind,
-        )
 
 
 def _settled(record, status):
@@ -333,8 +248,8 @@ def _settled(record, status):
 def _build_app(*, favorites_by_user=None, fail_provider=False,
                fail_on_call=None, mismatch_user=None, with_planning_repo=True,
                with_favorites_provider=True, model=None, planning_repo=None,
-               plan_repo=None, generation_runner=None, busy_thread=None,
-               defer_event=None, interaction_answer_sink=None,
+               plan_repo=None,
+               interaction_answer_sink=None,
                interaction_answer_validator=None):
     trepo = InMemoryThreadRepository()
     tr = InMemoryTranscriptRepository()
@@ -356,11 +271,6 @@ def _build_app(*, favorites_by_user=None, fail_provider=False,
         recovery_store=rs, model=model,
         executor=ToolExecutor([], default_timeout_seconds=10),
     )
-    if generation_runner is not None:
-        harness = _GenerationHarnessStub(
-            harness, runner=generation_runner, busy_thread=busy_thread,
-            defer_event=defer_event,
-        )
     plan_repo = plan_repo if plan_repo is not None else InMemoryPlanRepository()
     stub = SessionIdentityProviderStub()
     for user_id in ("u1", "u2", "owner", "intruder", "u_new"):
@@ -383,7 +293,6 @@ def _build_app(*, favorites_by_user=None, fail_provider=False,
         identity_provider=stub,
         planning_repo=planning_repo,
         favorites_provider=provider,
-        candidate_audit=InMemoryCandidateAuditStore(),
         interaction_answer_sink=interaction_answer_sink,
         interaction_answer_validator=interaction_answer_validator,
     )
@@ -1081,66 +990,6 @@ class TestSelectionClearingEndToEnd:
         assert r.status_code == 422
 # ── 生成全链路（真实 runner + 真实 store；Run seam 用替身） ──────────────
 
-class _FixedPlanner:
-    """确定性规划替身：返回固定单日行程；``fail``/``gate`` 控制失败与挂起；
- ``open_items`` 注入 requires_confirmation 待确认项（/0 acknowledge 门）；
- ``with_transit`` 注入出发段交通可达性选项（ 响应透出反例）。"""
-
-    def __init__(self, *, fail=False, gate=None, open_items=False,
-                 with_transit=False, empty=False):
-        self.fail = fail
-        self.gate = gate  # threading.Event：未 set 时挂起（模拟进行中）
-        self.open_items = open_items
-        self.with_transit = with_transit
-        self.empty = empty  # blocked 候选（无行程日）场景
-        self.calls = []
-
-    async def plan_itinerary(self, draft, *, origin, transport_mode,
-                             itinerary_id, cancel_check, origin_pending,
-                             origin_note=""):
-        self.calls.append({"transport_mode": transport_mode,
-                           "origin": origin.name})
-        if self.gate is not None:
-            while not self.gate.is_set():
-                await asyncio.sleep(0.01)
-        if self.fail:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.TOOL_ERROR, message="路线规划失败",
-            )
-        itinerary = _candidate_itinerary(draft, origin)
-        if self.empty:
-            # blocked 候选（ 空行程守卫场景）：无行程日 + 歧义待确认
-            itinerary = dataclasses.replace(itinerary, days=(), pending_items=(
-                ItineraryPendingItem(
-                    kind="ambiguous_location",
-                    reason="出发地存在多个候选位置，请进一步说明",
-                    heritage_id="heritage-1", requires_confirmation=True,
-                ),
-            ))
-            return itinerary
-        if self.open_items:
-            # CandidateItinerary 为冻结 dataclass：以 replace 注入待确认项
-            itinerary = dataclasses.replace(itinerary, pending_items=(
-                ItineraryPendingItem(
-                    kind="ambiguous_location",
-                    reason="出发地存在多个候选位置，请进一步说明",
-                    heritage_id="heritage-1", requires_confirmation=True,
-                ),
-            ))
-        if self.with_transit:
-            itinerary = dataclasses.replace(itinerary, transit_options=(
-                TransitOption(
-                    transport_mode="high_speed_rail", reachable=True,
-                    estimated_minutes=60,
-                    information_status=InformationStatus.ESTIMATED,
-                ),
-                TransitOption(
-                    transport_mode="public_transport", reachable=False,
-                    information_status=InformationStatus.UNAVAILABLE,
-                    note="暂无可达公共交通方案",
-                ),
-            ))
-        return itinerary
 
 
 class _ApiGeocoding:
@@ -1163,33 +1012,6 @@ class _ApiGeocoding:
         )
 
 
-def _candidate_itinerary(draft, origin):
-    stop_location = LocationRef(
-        raw_text="安塞腰鼓", name="安塞腰鼓", longitude="109.32",
-        latitude="36.86", precision=LocationPrecision.EXACT,
-        source=LocationSource.HERITAGE_DB,
-    )
-    return CandidateItinerary(
-        itinerary_id="itin-fixed", draft_id=draft.draft_id, origin=origin,
-        days=(ItineraryDay(day_index=1, items=items_from_stops_and_blocks((ItineraryStop(
-            heritage_id="heritage-1", location=stop_location,
-            preference_priority="manual", visit_note="勾选项目优先安排",
-        ),), (), id_seed="planning-api-day")),),
-        legs=(ItineraryLeg(
-            from_location=origin, to_location=stop_location,
-            transport_mode="self_driving", distance_km=45.2,
-            duration_minutes=60,
-            information_status=InformationStatus.ESTIMATED,
-            source="fake_route",
-        ),),
-        weather=(WeatherWindow(
-            date_start="2026-09-21", date_end="2026-09-21",
-            summary="以出行当日实际预报为准",
-            information_status=InformationStatus.NEEDS_CONFIRMATION,
-            location_name="安塞腰鼓", admin_region="陕西省延安市",
-        ),),
-        assumptions=("出行方式按草稿受控字段取值",),
-    )
 
 
 class _GenerationEnv:
@@ -1243,24 +1065,6 @@ class _GenerationEnv:
 
 
 @contextmanager
-def _generation_env(*, planner=None, busy_thread=None, defer_event=None):
-    planning_repo = InMemoryPlanningDraftStore()
-    plan_repo = InMemoryPlanRepository()
-    planner = planner if planner is not None else _FixedPlanner()
-    runner = TravelGenerationRunner(
-        planning_store=planning_repo, plan_store=plan_repo,
-        planner=planner, geocoding=_ApiGeocoding(),
-    )
-    app, model, _provider = _build_app(
-        planning_repo=planning_repo, plan_repo=plan_repo,
-        generation_runner=runner, busy_thread=busy_thread,
-        defer_event=defer_event,
-    )
-    with TestClient(app) as client:
-        yield _GenerationEnv(
-            client, model, planner, planning_repo, plan_repo,
-            client.app.state.deps.harness, runner,
-        )
 
 
 class TestGenerationEndToEnd:
@@ -1634,42 +1438,3 @@ class TestActiveRunEndpoint:
             assert r.status_code == 403, r.text
 
 
-class TestCandidateAuditTrail:
-    """accept/finalize/discard 裁决审计（ 承接）。
-
- 审计记录 append-only；仅成功动作产生记录（失败动作零记录，不伪造
- 审计事实）；字段含动作、actor、draft、revision、plan、version 与结果。
- """
-
-    def _audit(self, env):
-        return env.client.app.state.deps.candidate_audit.records()
-
-        def test_discard_leaves_one_record(self):
-            """R1：accept/finalize 端点退役——审计覆盖收敛到 discard 动作。"""
-            with _generation_env() as env:
-                draft_id, thread_id = _generate_candidate_in(env)
-                r = _candidate_action(env, draft_id, "discard")
-                assert r.status_code == 200, r.text
-                records = self._audit(env)
-                assert len(records) == 1
-                assert records[0]["action"] == "discard"
-                assert records[0]["actor_user_id"] == "u1"
-                assert records[0]["draft_id"] == draft_id
-                assert records[0]["result"] == "ok"
-                # 已废弃再 discard：409 且零新增
-                before = len(self._audit(env))
-                r = _candidate_action(env, draft_id, "discard")
-                assert r.status_code == 409, r.text
-                assert len(self._audit(env)) == before
-
-    def test_failed_action_leaves_no_record(self):
-        with _generation_env() as env:
-            draft_id, thread_id = _generate_candidate_in(env)
-            # 候选期 reject 场景：对不存在的 draft 走 discard → 404
-            r = _candidate_action(env, str(uuid.uuid4()), "discard")
-            assert r.status_code == 404, r.text
-            assert self._audit(env) == []
-            # R1：accept/finalize 端点退役 → 404 且零记录
-            r2 = _candidate_action(env, draft_id, "finalize")
-            assert r2.status_code == 404, r2.text
-            assert self._audit(env) == []

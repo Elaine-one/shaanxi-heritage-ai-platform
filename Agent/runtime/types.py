@@ -27,7 +27,6 @@ from Agent.threads import RecoveryState
 
 __all__ = [
     "StartRunCommand",
-    "StartGenerationCommand",
     "ResumeInteractionCommand",
     "InteractionRequest",
     "RunHandle",
@@ -51,26 +50,6 @@ class StartRunCommand:
         if not isinstance(self.execution_context, Mapping):
             raise TypeError('execution_context 必须为映射')
         object.__setattr__(self, 'execution_context', freeze_immutable_value(self.execution_context))
-
-
-@dataclass(frozen=True)
-class StartGenerationCommand:
-    """启动一次旅行候选生成 Run 的命令（复用 canonical Run）。
-
-    生成 Run（``run_kind="generation"``）走同一 Run 生命周期、状态机、
-    Thread 守卫与取消语义（不另造后台任务系统）；无 ``user_input``
-    （用户动作是"开始生成路线"，不追加对话消息）。
-
-    ``expected_entry_status``：start 校验通过时刻的草稿状态快照——runner
-    以快照做入口 CAS，执行时草稿状态已变（并发接受/最终确认/编辑抢先）
-    则 Run 失败且不推进草稿（单胜者归用户动作）。``None`` 仅允许测试替身
-    兼容（生产路径必须携带快照）。
-    """
-
-    thread_id: str
-    actor_user_id: str
-    expected_entry_status: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
