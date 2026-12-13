@@ -253,7 +253,7 @@ def test_completion_receipt_rules_and_done_repairability():
 
     corrupt = Rig(run=make_run())
     corrupt.run = corrupt.runs.run = PersistedRun(
-        **{**corrupt.run.__dict__, "completion_event": '{"version":2,"payload":{}}'})
+        **{**corrupt.run.__dict__, "completion_event": '{"version":3,"payload":{}}'})
     with pytest.raises(Exception) as error:
         asyncio.run(corrupt.retire())
     assert reason(error) == "completion_receipt_invalid"
