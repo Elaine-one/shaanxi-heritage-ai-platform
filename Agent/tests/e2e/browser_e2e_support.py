@@ -220,8 +220,8 @@ def build_fake_model():
                     result = request.pending_tool_results[0]
                     assert result.ok, result.error_code
                     return ModelResponse(tool_calls=[ToolCallRequest(
-                        "edit-1", "edit_working_draft",
-                        {"operation": "replace_days", "expected_draft_version": 2,
+                        "edit-1", "replace_itinerary_days",
+                        {"expected_draft_version": 2,
                          "expected_revision_id": None,
                          "days": [{"day_index": 1, "theme": "城墙与传统技艺",
                                    "items": [

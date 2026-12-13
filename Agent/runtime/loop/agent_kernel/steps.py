@@ -36,6 +36,7 @@ from Agent.runtime.stage_journal import STAGE_VERSION, digest
 from Agent.runtime.tools import ToolResult
 from Agent.runtime.task_policy import SAVED_TASK_STATUSES, task_saved_before_provider_failure, task_terminal_content
 from Agent.runtime.visible_text import VisibleTextRedactor, redact_visible_text
+from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 from Agent.runtime.types import InteractionRequest
 from ..graph_loop import (
     _MAX_INTERACTIONS_PER_RUN,
@@ -727,7 +728,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         planning_delivery_requested = bool(working.get("planning_delivery_requested"))
         claim_draft_touched = False
         for call, result in zip(calls, results):
-            if call.name == "edit_working_draft":
+            if call.name in EDIT_TOOL_NAMES:
                 # 编辑意图已经明确，修正非法参数仍属于规划执行；保存进度
                 # 则只由成功回执决定，不能把失败当成已推进。
                 planning_active = True
@@ -753,7 +754,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 # 规划草稿已在本 Run 建立/更新：即使还没有工作版本，也进入
                 # 终答声明协议（首次规划不能漏）。
                 claim_draft_touched = True
-            if (result.ok and call.name in {"read_working_draft", "edit_working_draft"}
+            if (result.ok and call.name in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
                     and isinstance(result.content, dict)
                     and result.content.get("working_revision_id")):
                 planning_has_revision = True
@@ -768,15 +769,16 @@ class AgentStepsMiddleware(AgentMiddleware):
         claim_configured = bool(
             getattr(rt, "planning_claim_configured", False)
             and (allowed is None
-                 or {"read_working_draft", "edit_working_draft"} <= set(allowed)))
+                 or ({READ_WORKING_DRAFT} <= set(allowed)
+                     and bool(EDIT_TOOL_NAMES & set(allowed)))))
         if claim_configured:
             for call, result in zip(calls, results):
-                if call.name not in {"read_working_draft", "edit_working_draft"}:
+                if call.name not in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}:
                     continue
                 content = result.content if isinstance(result.content, Mapping) else {}
                 revision = content.get("working_revision_id")
                 rejected = call.tool_call_id in rejected_ids
-                if call.name == "edit_working_draft":
+                if call.name in EDIT_TOOL_NAMES:
                     if (rejected or not result.ok
                             or not isinstance(revision, str) or not revision):
                         claim_receipts["write_status"] = "failed"
@@ -1170,9 +1172,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             # 阶段感知：报告任务禁改稿时，收尾注记不能教模型使用被禁工具。
             # 以 TaskContract 自己的工具面为唯一判据，不按任务名硬编码。
             can_edit = not (task and task.allowed_tools
-                            and "edit_working_draft" not in task.allowed_tools)
+                            and not EDIT_TOOL_NAMES.intersection(task.allowed_tools))
             edit_step = (
-                "用 edit_working_draft 的 update 逐项修正具体冲突（每次只改一处，失败按返回的 "
+                "用 update_activity 逐项修正具体冲突（每次只改一处，失败按返回的 "
                 "next_step 修正一次，不重建整天、不重新研究）"
                 if can_edit else
                 "按 repair_feedback 只修正 notes 表达（本阶段不能修改工作稿；"
@@ -1476,7 +1478,8 @@ class AgentStepsMiddleware(AgentMiddleware):
 
         def planning_gap():
             # 工具结算写入失败计数，恢复时沿用同一结果。
-            edit_failed = (state.get("tool_failure_streaks") or {}).get("edit_working_draft")
+            _streaks = state.get("tool_failure_streaks") or {}
+            edit_failed = any(_streaks.get(name) for name in EDIT_TOOL_NAMES)
             coverage_gap = rt.planning_gap() if rt.planning_gap is not None else None
             if not edit_failed:
                 return coverage_gap

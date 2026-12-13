@@ -339,14 +339,14 @@ class TestAskSuspendResume:
         async def unexpected_edit(**kwargs):
             pytest.fail("截断响应仍触发了写入")
 
-        calls = [tool_call("cutoff", "edit_working_draft")] if truncated_tool_call else []
+        calls = [tool_call("cutoff", "replace_itinerary_days")] if truncated_tool_call else []
         responses = [ModelResponse(content="新行程已经保存", tool_calls=calls,
                                    done=not calls, finish_reason="length", token_usage=8)]
         if not truncated_tool_call:
             responses.append(ModelResponse(content="续写部分。", done=True, token_usage=2))
         model = FakeModel(responses)
         graph, adapter, ctx, store = _make_kernel(model, tools=[
-            make_tool("edit_working_draft", unexpected_edit),
+            make_tool("replace_itinerary_days", unexpected_edit),
         ])
         ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
                             run_id=ctx.run_id, thread_id=ctx.thread_id)
@@ -545,19 +545,19 @@ class TestAskSuspendResume:
             return {"working_revision_id": f"rev-{len(writes)}"}
 
         responses = [
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")], token_usage=1),
-            ModelResponse(tool_calls=[tool_call("conflict", "edit_working_draft")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("conflict", "replace_itinerary_days")], token_usage=1),
             ModelResponse(content="改稿已全部保存。", done=True, streamed=True, token_usage=1),
         ]
         if repair:
             responses += [
-                ModelResponse(tool_calls=[tool_call("repair", "edit_working_draft")], token_usage=1),
+                ModelResponse(tool_calls=[tool_call("repair", "replace_itinerary_days")], token_usage=1),
                 ModelResponse(content="已重新保存。", done=True, token_usage=1),
             ]
         else:
             responses.append(ModelResponse(content="改稿已全部保存。", done=True, token_usage=1))
         graph, adapter, ctx, store = _make_kernel(
-            FakeModel(responses), tools=[make_tool("edit_working_draft", edit)])
+            FakeModel(responses), tools=[make_tool("replace_itinerary_days", edit)])
         ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
                             run_id=ctx.run_id, thread_id=ctx.thread_id)
         adapter.kernel = ctx
@@ -581,11 +581,11 @@ class TestAskSuspendResume:
                 code=ErrorCode.VALIDATION_ERROR, message="缺少活动编号")
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("edit", "edit_working_draft")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("edit", "replace_itinerary_days")], token_usage=1),
             ModelResponse(content="无法保存，活动编号缺失。", done=True, token_usage=1),
             ModelResponse(content="无法保存，活动编号缺失。", done=True, token_usage=1),
         ], on_step=lambda request: budgets.append(request.budget.remaining_tokens))
-        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("edit_working_draft", edit)])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("replace_itinerary_days", edit)])
         ctx = KernelContext(rt=replace(ctx.rt, limits=ctx.rt.limits.model_copy(
             update={"planning_token_budget": 819200}), planning_gap=lambda: None),
             run_id=ctx.run_id, thread_id=ctx.thread_id)
@@ -608,16 +608,16 @@ class TestAskSuspendResume:
             return {"working_revision_id": f"rev-{owner['writes']}"}
 
         responses = [
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
             ModelResponse(request_interaction=True, interaction_prompt="预算？",
                           interaction_options=["3000–6000 元"], token_usage=1),
             ModelResponse(content="可以点击生成攻略了。", done=True, streamed=True, token_usage=1),
-            *([ModelResponse(tool_calls=[tool_call("recheck", "edit_working_draft")], token_usage=1),
+            *([ModelResponse(tool_calls=[tool_call("recheck", "replace_itinerary_days")], token_usage=1),
                ModelResponse(content="已按最新预算核对并保存。", done=True, token_usage=1)] if repair else
               [ModelResponse(content="旧行程可以直接生成。", done=True, streamed=True, token_usage=1)]),
         ]
         model = FakeModel(responses)
-        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("edit_working_draft", edit)])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("replace_itinerary_days", edit)])
         runtime = replace(ctx.rt, planning_gap=lambda: "之前的行程还在，按最新条件的调整还没有完成。"
                           if owner["stale"] else None)
         ctx = KernelContext(rt=runtime, run_id=ctx.run_id, thread_id=ctx.thread_id)
@@ -1190,14 +1190,14 @@ class TestTurnClaimProtocol:
                     "change_summary": {}}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="第二天已调整好。", done=True,
                           turn_claim=_claim("changed", revision_id="rev-2"),
                           token_usage=1),
         ])
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "complete"}
@@ -1217,7 +1217,7 @@ class TestTurnClaimProtocol:
             seen_histories.append(list(request.model_history or ()))
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="", done=True,
                           turn_claim=_claim("changed", revision_id="rev-2"),
@@ -1227,7 +1227,7 @@ class TestTurnClaimProtocol:
                           token_usage=1),
         ], on_step=capture)
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert model.steps_taken == 3
@@ -1245,7 +1245,7 @@ class TestTurnClaimProtocol:
                         "saved_statement": "本次提交已保存，工作稿当前版本即此内容；最终回复以本回执为准。"}}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="", done=True,
                           turn_claim=_claim("changed", revision_id="rev-2"),
@@ -1255,7 +1255,7 @@ class TestTurnClaimProtocol:
                           token_usage=1),
         ])
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert model.steps_taken == 3
@@ -1269,14 +1269,14 @@ class TestTurnClaimProtocol:
             return {"working_revision_id": "rev-2", "requirements_version": 1}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="已经保存。", done=True,
                           turn_claim=_claim("changed", revision_id="rev-1"),
                           token_usage=1),
         ])
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
@@ -1293,16 +1293,16 @@ class TestTurnClaimProtocol:
             return {"working_revision_id": "rev-2", "requirements_version": 1}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("bad", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("bad", "replace_itinerary_days")],
                           token_usage=1),
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="第二天已重新保存。", done=True,
                           turn_claim=_claim("changed", revision_id="rev-2"),
                           token_usage=1),
         ])
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "complete"}
@@ -1314,14 +1314,14 @@ class TestTurnClaimProtocol:
             return {"working_revision_id": "rev-2", "requirements_version": 1}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="已经保存。", done=True,
                           turn_claim=_claim("changed", revision_id="rev-2"),
                           token_usage=1),
         ])
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", version=2, digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
@@ -1387,9 +1387,9 @@ class TestTurnClaimProtocol:
         elif obligation == "edit":
             async def edit(**_kwargs):
                 return {"working_revision_id": "rev-2", "requirements_version": 1}
-            tools = [make_tool("edit_working_draft", edit)]
+            tools = [make_tool("replace_itinerary_days", edit)]
             responses.append(ModelResponse(
-                tool_calls=[tool_call("save", "edit_working_draft")], token_usage=1))
+                tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1))
             snapshot = _claim_snapshot(revision="rev-2", digest="digest-2")
         else:
             snapshot = _claim_snapshot(version=2)
@@ -1429,14 +1429,14 @@ class TestTurnClaimProtocol:
             return {"working_revision_id": "rev-2", "requirements_version": 1}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("revert", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("revert", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="已恢复原来的安排。", done=True,
                           turn_claim=_claim("no_change", reason="intentional_revert"),
                           token_usage=1),
         ])
         graph, _adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest=digest))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {
@@ -1558,7 +1558,7 @@ class TestTurnClaimProtocol:
         model = FakeModel([
             ModelResponse(tool_calls=[tool_call("start", "start_planning")],
                           token_usage=1),
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="行程已保存。", done=True,
                           turn_claim=_claim("changed", revision_id="rev-2"),
@@ -1567,7 +1567,7 @@ class TestTurnClaimProtocol:
         graph, _adapter, ctx, _store = _claim_kernel(
             model,
             tools=[make_tool("start_planning", start),
-                   make_tool("edit_working_draft", edit)],
+                   make_tool("replace_itinerary_days", edit)],
             snapshot=lambda: holder["snapshot"])
         final = asyncio.run(graph.ainvoke(
             _claim_state(baseline={"exists": False}, active=False),
@@ -1587,7 +1587,7 @@ class TestTurnClaimProtocol:
             return {"working_revision_id": "rev-2", "requirements_version": 1}
 
         model = FakeModel([
-            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                           token_usage=1),
             ModelResponse(content="改好了，想确认一下预算。", request_interaction=True,
                           interaction_prompt="预算范围？",
@@ -1597,7 +1597,7 @@ class TestTurnClaimProtocol:
                           token_usage=1),
         ])
         graph, adapter, ctx, _store = _claim_kernel(
-            model, tools=[make_tool("edit_working_draft", edit)],
+            model, tools=[make_tool("replace_itinerary_days", edit)],
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         interrupted = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert interrupted.get("__interrupt__")
@@ -1820,7 +1820,7 @@ class TestTurnClaimWireToKernel:
                 "先核对并保存。", finish_reason="tool_calls",
                 tool_calls=[
                     self._claim_call({"mode": "answer_only"}),
-                    self._tool_call("edit_working_draft", call_id="edit-1"),
+                    self._tool_call("replace_itinerary_days", call_id="edit-1"),
                 ]),
             self._completion(
                 "第二天已保存。",
@@ -1831,7 +1831,7 @@ class TestTurnClaimWireToKernel:
         async def scenario():
             model, client, captured = self._model(responses, streaming=False)
             graph, _adapter, ctx, _store = _claim_kernel(
-                model, tools=[make_tool("edit_working_draft", edit)],
+                model, tools=[make_tool("replace_itinerary_days", edit)],
                 snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
             try:
                 return (

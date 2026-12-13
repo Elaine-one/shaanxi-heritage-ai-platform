@@ -448,7 +448,7 @@ class TestCorePromptSplit:
 
         core = travel_assistant_instruction()
         for tool_name in ("refresh_working_itinerary", "prepare_travel_report",
-                          "save_travel_report", "edit_working_draft"):
+                          "save_travel_report", "replace_itinerary_days", "update_activity"):
             assert tool_name not in core, (
                 f"工作流 SOP 又写回了常驻提示词（{tool_name}）——"
                 "按 D-20 它属于按需加载的技能"

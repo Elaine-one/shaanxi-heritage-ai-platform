@@ -43,9 +43,9 @@ def test_failed_tool_error_details_are_rendered_for_the_model():
     """D1：错误的结构化修复路径必须进入模型可见的工具结果，而不只留在日志。"""
     entry = {
         "kind": "tool_exchange", "content": "",
-        "calls": [{"tool_call_id": "c1", "name": "edit_working_draft", "arguments": {}}],
+        "calls": [{"tool_call_id": "c1", "name": "replace_itinerary_days", "arguments": {}}],
         "results": [{
-            "tool_call_id": "c1", "name": "edit_working_draft", "ok": False,
+            "tool_call_id": "c1", "name": "replace_itinerary_days", "ok": False,
             "content": None, "error_message": "非遗活动来源不合法",
             "error_code": "VALIDATION_ERROR", "retryable": False,
             "duration_seconds": 0.1,

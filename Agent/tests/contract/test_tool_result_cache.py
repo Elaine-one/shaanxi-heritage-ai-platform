@@ -119,9 +119,9 @@ async def test_write_tools_are_never_cached():
     inner = _Inner()
     executor = CachingToolExecutor(inner)
     await executor.execute_one(
-        _Call("edit_working_draft", {"operation": "update"}, "w1"), **RUN)
+        _Call("update_activity", {"operation": "update"}, "w1"), **RUN)
     await executor.execute_one(
-        _Call("edit_working_draft", {"operation": "update"}, "w2"), **RUN)
+        _Call("update_activity", {"operation": "update"}, "w2"), **RUN)
     assert inner.calls == ["w1", "w2"]
 
 

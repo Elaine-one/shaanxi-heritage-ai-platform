@@ -1959,7 +1959,7 @@ def test_ask_resume_tool_surface_through_harness():
                               timeout_seconds=30)
 
     catalog = StaticToolCatalog([
-        _descriptor("ask_user"), _descriptor("edit_working_draft"),
+        _descriptor("ask_user"), _descriptor("replace_itinerary_days"),
         _descriptor("update_draft"), _descriptor("read_working_draft"),
         _descriptor("begin_report_task"), _descriptor("save_travel_report"),
     ])
@@ -1989,7 +1989,7 @@ def test_ask_resume_tool_surface_through_harness():
     resumed_tools = captured[-1]
     assert "begin_report_task" not in resumed_tools
     assert "save_travel_report" not in resumed_tools
-    for needed in ("ask_user", "edit_working_draft", "update_draft",
+    for needed in ("ask_user", "replace_itinerary_days", "update_draft",
                    "read_working_draft"):
         assert needed in resumed_tools, needed
     _run(harness.aclose())
@@ -2043,14 +2043,14 @@ def test_tool_surface_narrows_report_tools_without_intent():
     同源；不新增工具发现步骤。
     """
     harness, _store, _thread_repo, _transcript, _recovery = _build_harness()
-    tools = ("ask_user", "edit_working_draft", "begin_report_task",
+    tools = ("ask_user", "replace_itinerary_days", "begin_report_task",
              "save_travel_report", "update_draft")
 
     # 普通规划/知识请求：两个报告工具被移除，其余保留
     narrowed = harness._narrow_tool_surface(
         tools, user_input="帮我安排两天行程", execution_context={},
         run_id="r1", thread_id="t1", actor_user_id="u1")
-    assert narrowed == ("ask_user", "edit_working_draft", "update_draft")
+    assert narrowed == ("ask_user", "replace_itinerary_days", "update_draft")
 
     # 显式生成请求：完整保留
     explicit = harness._narrow_tool_surface(
@@ -2154,7 +2154,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
     from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
     from Agent.domain.planning_draft.planning import PlanningRequirements
     from Agent.runtime.completion import decode_completion
-    from Agent.tools.working_draft import build_edit_working_draft_tool
+    from Agent.tools.working_draft import build_edit_working_draft_tools
 
     requests = []
     requirements = (PlanningRequirements().with_update("travel_days", 7, "user_input")
@@ -2170,7 +2170,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
     composition = SimpleNamespace(persistence=SimpleNamespace(
         plan_store=plans, planning_store=planning,
         research_store=SimpleNamespace(validate_ids=validate_ids)))
-    edit = build_edit_working_draft_tool(lambda: composition)
+    edit_tools = build_edit_working_draft_tools(lambda: composition)
     limits = for_testing().model_copy(update={"planning_token_budget": 819200})
 
     class TripModel(FakeModel):
@@ -2182,7 +2182,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
             if repair and len(requests) == 3:
                 _, _, revision, _ = working_snapshot(planning, plans, request.thread_id, "u1")
                 return ModelResponse(tool_calls=[tool_call(
-                    "fill-days", "edit_working_draft", operation="replace_days", expected_draft_version=1,
+                    "fill-days", "replace_itinerary_days", expected_draft_version=1,
                     expected_revision_id=revision.revision_id,
                     days=[{"day_index": day, "items": [
                         {"kind": "rest" if day in (3, 4) else "poi", "title": (
@@ -2192,7 +2192,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
 
     model = TripModel([
         ModelResponse(tool_calls=[tool_call(
-            "save-return", "edit_working_draft", operation="replace_days", expected_draft_version=1,
+            "save-return", "replace_itinerary_days", expected_draft_version=1,
             days=[{"day_index": 7, "items": [{"kind": "transport", "title": "返程",
                 "origin": {"place_id": "西安", "name": "西安"},
                 "destination": {"place_id": "兴平", "name": "兴平"}, "mode": "driving"}]}])], token_usage=4),
@@ -2203,7 +2203,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
     ])
     harness, store, thread_repo, transcript, recovery = _build_harness(
         model=model, planning_store=planning, plan_repo=plans, limits=limits,
-        tools=(edit,), planning_gap_provider=_planning_gap_provider(planning, plans))
+        tools=tuple(edit_tools), planning_gap_provider=_planning_gap_provider(planning, plans))
     tid = _seed_thread(thread_repo, user_id="u1")
     draft.thread_id = tid
 
@@ -2319,7 +2319,7 @@ def test_claim_protocol_injects_owner_snapshot_before_writing():
         return {"working_revision_id": "rev-1", "requirements_version": 1}
 
     model = FakeModel([
-        ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+        ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
                       token_usage=1),
         ModelResponse(content="第二天已调整好。", done=True,
                       turn_claim=TurnClaim("changed", revision_id="rev-2"),
@@ -2328,7 +2328,7 @@ def test_claim_protocol_injects_owner_snapshot_before_writing():
     harness, _store, thread_repo, _transcript, _recovery = _build_harness(
         model=model,
         tools=(make_tool("read_working_draft", read),
-               make_tool("edit_working_draft", edit)),
+               make_tool("replace_itinerary_days", edit)),
         planning_claim_snapshot_provider=provider,
     )
     tid = _seed_thread(thread_repo)
@@ -2373,7 +2373,7 @@ def test_claim_snapshot_failure_is_not_legacy_success_path():
     harness, _store, thread_repo, _transcript, _recovery = _build_harness(
         model=model,
         tools=(make_tool("read_working_draft", read),
-               make_tool("edit_working_draft", edit)),
+               make_tool("replace_itinerary_days", edit)),
         planning_claim_snapshot_provider=provider,
     )
     tid = _seed_thread(thread_repo)
@@ -2453,12 +2453,12 @@ def test_claim_seed_skips_report_actions_and_active_tasks():
 
     harness, *_ = _build_harness(
         tools=(make_tool("read_working_draft", read),
-               make_tool("edit_working_draft", edit)),
+               make_tool("replace_itinerary_days", edit)),
         planning_claim_snapshot_provider=provider,
         task_policy=ActiveTaskPolicy(),
     )
     run = SimpleNamespace(run_id="r1", thread_id="t1", user_id="u1")
-    names = ("read_working_draft", "edit_working_draft")
+    names = ("read_working_draft", "replace_itinerary_days")
     assert harness._planning_claim_seed(
         run, {"report_action": {"operation_id": "op-1"}}, names) == (None, False)
     assert harness._planning_claim_seed(run, {}, names) == (None, False)

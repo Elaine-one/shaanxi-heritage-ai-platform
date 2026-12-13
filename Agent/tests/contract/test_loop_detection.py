@@ -59,10 +59,10 @@ class TestFingerprint:
         assert fp1 != fp3  # region 参与指纹
 
     def test_edit_draft_uses_operation_and_versions(self):
-        fp1 = extract_fingerprint("edit_working_draft", {
+        fp1 = extract_fingerprint("update_activity", {
             "operation": "update", "expected_draft_version": 3,
             "expected_revision_id": "rev-9", "day_index": 2, "payload": {"x": 1}})
-        fp2 = extract_fingerprint("edit_working_draft", {
+        fp2 = extract_fingerprint("update_activity", {
             "operation": "update", "expected_draft_version": 4,
             "expected_revision_id": "rev-10", "day_index": 2, "payload": {"x": 1}})
         assert fp1 != fp2  # 版本推进区分合法重试
@@ -182,9 +182,9 @@ class TestEvaluate:
         verdict = None
         for _ in range(6):
             window.append(extract_fingerprint(
-                "edit_working_draft", {"operation": "update", "expected_draft_version": 9}))
+                "update_activity", {"operation": "update", "expected_draft_version": 9}))
             verdict = evaluate_loop(window=window, tool_freq=freq,
-                                    calls=[{"name": "edit_working_draft", "arguments": {
+                                    calls=[{"name": "update_activity", "arguments": {
                                         "operation": "update", "expected_draft_version": 9}}],
                                     config=self.CONFIG)
         assert verdict is not None and verdict.hard_stop_tool is None

@@ -178,7 +178,7 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
         if soft_missing:
             lines.append("建议补充（不阻塞）：" + "、".join(soft_missing))
         # 交付顺序：报告与工作稿是两件事；具体工具步骤由技能承担。
-        # 旧实现把"先用 edit_working_draft"写进每步引导，在报告任务里与
+        # 旧实现把先用编辑工具写进每步引导，在报告任务里与
         # 阶段工具面直接矛盾（契约审计 C1）。
         lines.append("报告只渲染工作稿，不在报告任务里排行程；"
                      "预算/偏好等建议项未定不阻塞，报告中如实标注。")

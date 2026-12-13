@@ -55,6 +55,7 @@ from Agent.bootstrap.dev_server import (
     parse_dev_port,
 )
 from Agent.runtime import StaticToolCatalog
+from Agent.runtime.tool_names import EDIT_TOOL_NAMES
 from Agent.runtime.tools import ToolExecutor
 from Agent.runtime.model import ToolCallRequest
 
@@ -170,7 +171,7 @@ class TestDevHeritageReadToolsWiring:
             assert {"internet_search", "fetch_webpage"} <= catalog_names
             assert "read_thread_research" in catalog_names
             assert "search_tools" in catalog_names
-            assert {"read_working_draft", "edit_working_draft"} <= catalog_names
+            assert {"read_working_draft"} | EDIT_TOOL_NAMES <= catalog_names
             # refresh_working_itinerary 与报告保存工具都按「旅行生成
             # 能力是否装配」门控：本用例未配工厂 → 两者都不许出现在目录里
             # （门控与提示词同源，见 test_refresh_rule_only_when_the_tool_is_assembled）。
@@ -183,8 +184,7 @@ class TestDevHeritageReadToolsWiring:
                 executor_names
             )
             assert {"internet_search", "fetch_webpage"} <= executor_names
-            assert {"read_thread_research", "read_working_draft",
-                    "edit_working_draft"} <= executor_names
+            assert {"read_thread_research", "read_working_draft"} | EDIT_TOOL_NAMES <= executor_names
             assert "refresh_working_itinerary" not in executor_names
             # Profile 策略必须装配：曾恒为 None，使"工具白名单收紧"
             # 与"声明需要知识却无检索器即 fail-closed"两条治理路径永不生效。
@@ -244,8 +244,8 @@ class TestDevHeritageReadToolsWiring:
             executor_names = set(captured["executor"].names())
             assert "refresh_working_itinerary" not in catalog_names
             assert "refresh_working_itinerary" not in executor_names
-            assert {"edit_working_draft", "begin_report_task", "save_travel_report"} <= catalog_names
-            assert {"edit_working_draft", "begin_report_task", "save_travel_report"} <= executor_names
+            assert {"begin_report_task", "save_travel_report"} | EDIT_TOOL_NAMES <= catalog_names
+            assert {"begin_report_task", "save_travel_report"} | EDIT_TOOL_NAMES <= executor_names
         finally:
             import asyncio
 

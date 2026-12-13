@@ -11,7 +11,7 @@ import pytest
 
 from Agent.domain.itinerary.working_plan import delivery_status
 from Agent.tools.working_draft import (
-    build_edit_working_draft_tool, build_read_working_draft_tool,
+    build_edit_working_draft_tools, build_read_working_draft_tool,
 )
 from Agent.core.contracts import ErrorCode, RevisionStatus
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
@@ -21,6 +21,7 @@ from Agent.domain.planning_draft.planning import (
 )
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.tool_names import EDIT_TOOL_BY_OPERATION
 from Agent.runtime.tools import ToolCallRequest, ToolExecutor
 
 
@@ -31,18 +32,18 @@ ACTOR, THREAD, RUN = str(uuid4()), str(uuid4()), str(uuid4())
 async def test_first_write_rejects_empty_revision_and_accepts_null(composition):
     executor = _executor(composition)
     proposal = {
-        "operation": "replace_days", "expected_draft_version": 1,
+        "expected_draft_version": 1,
         "days": [{"day_index": 1, "items": [{"kind": "rest", "title": "午间休息"}]}],
     }
     invalid = await executor.execute_one(ToolCallRequest(
-        tool_call_id="empty-revision", name="edit_working_draft",
+        tool_call_id="empty-revision", name="replace_itinerary_days",
         arguments={**proposal, "expected_revision_id": ""},
     ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
     assert not invalid.ok
     assert invalid.error_code is ErrorCode.VALIDATION_ERROR
     assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
     valid = await executor.execute_one(ToolCallRequest(
-        tool_call_id="null-revision", name="edit_working_draft",
+        tool_call_id="null-revision", name="replace_itinerary_days",
         arguments={**proposal, "expected_revision_id": None},
     ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
     assert valid.ok
@@ -60,8 +61,8 @@ async def test_c71_structurally_invalid_activity_proposal_has_no_revision(compos
     """CONS-02/03/05: regression oracle written before replacing the old path."""
     executor = _executor(composition)
     result = await executor.execute_one(ToolCallRequest(
-        tool_call_id="invalid-proposal", name="edit_working_draft", arguments={
-            "operation": "add_many", "expected_draft_version": 1, "day_index": 1,
+        tool_call_id="invalid-proposal", name="add_activities", arguments={
+            "expected_draft_version": 1, "day_index": 1,
             "activities": activities,
         },
     ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
@@ -74,8 +75,8 @@ async def test_heritage_activity_without_identity_names_day_position_and_title(c
     """真实准备会话只看到“非遗活动需要真实项目引用”会放弃落稿；错误必须可定位。"""
     executor = _executor(composition)
     result = await executor.execute_one(ToolCallRequest(
-        tool_call_id="heritage-without-id", name="edit_working_draft", arguments={
-            "operation": "replace_days", "expected_draft_version": 1,
+        tool_call_id="heritage-without-id", name="replace_itinerary_days", arguments={
+            "expected_draft_version": 1,
             "days": [{"day_index": 1, "items": [
                 {"kind": "heritage", "title": "社火脸谱观摩"}]}],
         },
@@ -101,7 +102,7 @@ def test_location_failure_reaches_model_with_actionable_positions_and_no_write(c
     assert [(row["day_index"], row["position"]) for row in result.details["conflicts"]] == [(1, 1), (2, 1)]
     from Agent.runtime.loop.model_history import decode_history_messages, tool_exchange_entry
     native = tool_exchange_entry(content="", calls=[ToolCallRequest(result.tool_call_id,
-        "edit_working_draft", {})], results=[result])
+        "replace_itinerary_days", {})], results=[result])
     rendered = decode_history_messages([native])[-1]["content"]
     assert "expected_place" in rendered and "博物馆" in rendered and "next_step" in rendered
     assert "前一落点" in rendered
@@ -301,14 +302,17 @@ def _executor(composition):
     resolver = lambda: composition
     return ToolExecutor([
         build_read_working_draft_tool(resolver),
-        build_edit_working_draft_tool(resolver),
+        *build_edit_working_draft_tools(resolver),
     ], default_timeout_seconds=3)
 
 
 async def submit(composition, operation="add", *, revision=None, actor=ACTOR, cancelled=False, **arguments):
+    # 旧单活动形状（add 的字段平铺）按新工具契约组装为 activities 数组。
+    if operation == "add" and "activities" not in arguments:
+        arguments = {"activities": [dict(arguments)]}
     return await _executor(composition).execute_one(ToolCallRequest(
-        tool_call_id=str(uuid4()), name="edit_working_draft", arguments={
-            "operation": operation, "expected_draft_version": composition.persistence.planning_store.draft.version,
+        tool_call_id=str(uuid4()), name=EDIT_TOOL_BY_OPERATION[operation], arguments={
+            "expected_draft_version": composition.persistence.planning_store.draft.version,
             "expected_revision_id": revision, **arguments,
         }), actor_user_id=actor, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: cancelled)
 
@@ -321,8 +325,9 @@ async def test_report_task_context_blocks_working_draft_edits(composition):
  重开报告再改再作废，单会话烧掉上百万 token 且一份都没保存。
  """
     result = await _executor(composition).execute_one(ToolCallRequest(
-        tool_call_id=str(uuid4()), name="edit_working_draft",
-        arguments={"operation": "add", "expected_draft_version": 1},
+        tool_call_id=str(uuid4()), name="add_activities",
+        arguments={"expected_draft_version": 1,
+                   "activities": [{"day_index": 1, "kind": "rest", "title": "休息"}]},
         ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
         is_cancelled=lambda: False,
         execution_context={"report_action": {"purpose": "攻略"}})
@@ -1162,7 +1167,8 @@ async def test_change_summary_reports_whole_run_against_baseline(composition):
 
     context = {"_execution_history_reader": _Reader()}
 
-    tool = build_edit_working_draft_tool(lambda: composition)
+    tool = next(t for t in build_edit_working_draft_tools(lambda: composition)
+                if t.descriptor.name == "update_activity")
 
     async def edit(**arguments):
         return await tool.func(
@@ -1170,12 +1176,12 @@ async def test_change_summary_reports_whole_run_against_baseline(composition):
             actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
             is_cancelled=lambda: False, execution_context=context, **arguments)
 
-    second = await edit(operation="update", expected_revision_id=baseline,
+    second = await edit(expected_revision_id=baseline,
                         day_index=2, activity_id=identity, duration_minutes=150)
     assert second["change_summary"]["working_revision_id"]
     step2 = second["change_summary"]["working_revision_id"]
     # 第二次提交（模型视角：只改 90）——回执必须给出 240→90 的整轮差异
-    third = await edit(operation="update", expected_revision_id=step2,
+    third = await edit(expected_revision_id=step2,
                        day_index=2, activity_id=identity, duration_minutes=90)
     summary = third["change_summary"]["since_run_start"]
     assert summary["baseline_revision_id"] == baseline
@@ -1245,7 +1251,8 @@ async def test_unreliable_kind_pairing_reports_added_removed_not_duration(compos
             return {"entries": [{"text": json.dumps(body, ensure_ascii=False)}],
                     "total_entries": 1, "next_start_index": None}
 
-    tool = build_edit_working_draft_tool(lambda: composition)
+    tool = next(t for t in build_edit_working_draft_tools(lambda: composition)
+                if t.descriptor.name == "replace_itinerary_days")
 
     async def edit(**arguments):
         return await tool.func(
@@ -1266,7 +1273,7 @@ async def test_unreliable_kind_pairing_reports_added_removed_not_duration(compos
              "duration_minutes": 240},
         ]},
     ]
-    result = await edit(operation="replace_days", expected_revision_id=baseline,
+    result = await edit(expected_revision_id=baseline,
                         days=updated_days)
     summary = result["change_summary"]["since_run_start"]
     assert summary["changed_days"] == [2]
@@ -1308,10 +1315,11 @@ async def test_edit_enriches_opening_hours_and_surfaces_conflict():
                     poi_id=poi_id, name="西安关中民俗艺术博物院",
                     opening_hours="全年 周二–周日 09:00–17:00开放；全年 周一 全天不开放"))
 
-    tool = build_edit_working_draft_tool(
+    tool = next(t for t in build_edit_working_draft_tools(
         lambda: comp, poi_provider=lambda: _Poi())
+        if t.descriptor.name == "replace_itinerary_days")
     result = await tool.func(
-        operation="replace_days", expected_draft_version=1,
+        expected_draft_version=1,
         expected_revision_id=None,
         days=[{"day_index": 1, "items": [
             {"kind": "poi", "title": "西安关中民俗艺术博物院：关中宅院与民俗器物",

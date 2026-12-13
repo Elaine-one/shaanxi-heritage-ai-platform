@@ -10,14 +10,14 @@ from Agent.tools.report_preparation import (
     build_report_task_tool, build_simplified_report_tool,
 )
 from Agent.tools.working_draft import (
-    build_edit_working_draft_tool, build_read_working_draft_tool,
+    build_edit_working_draft_tools, build_read_working_draft_tool,
 )
 from test_canonical_persistent_e2e import _E2ESession
 
 
 def build(model, actor):
     holder = []
-    tools = [build_edit_working_draft_tool(lambda: holder[0]),
+    tools = [*build_edit_working_draft_tools(lambda: holder[0]),
              build_read_working_draft_tool(lambda: holder[0]),
              build_report_task_tool(lambda: holder[0]),
              build_simplified_report_tool(lambda: holder[0])]

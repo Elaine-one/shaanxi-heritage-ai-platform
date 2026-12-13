@@ -35,11 +35,8 @@ async def test_add_many_edits_multiple_days_in_one_revision_and_reports_missing_
         draft, requirements=draft.requirements.with_update("travel_days", 4, "user_input"),
     )
     result = await _executor(composition).execute_one(ToolCallRequest(
-        tool_call_id="batch", name="edit_working_draft", arguments={
-            # day_index 是 schema 顶层必填（执行器边界校验，边界守卫见
-            # test_working_draft.py）；add_many 实际按每条 activities 自带
-            # 的 day_index 落日，这个顶层值被忽略。
-            "operation": "add_many", "expected_draft_version": 1, "day_index": 1,
+        tool_call_id="batch", name="add_activities", arguments={
+            "expected_draft_version": 1,
             "activities": [
                 {"day_index": 2, "kind": "dining", "title": "午餐", "place": {"place_id": "西安", "name": "西安"}},
                 {"day_index": 4, "kind": "rest", "title": "休息日"},
@@ -67,9 +64,10 @@ async def test_favorite_heritage_can_be_added_without_fabricated_query_record(co
         draft, favorite_preferences=(favorite,),
     )
     result = await _executor(composition).execute_one(ToolCallRequest(
-        tool_call_id="favorite", name="edit_working_draft", arguments={
-            "operation": "add", "day_index": 1, "expected_draft_version": 1,
-            "kind": "heritage", "title": "收藏非遗", "heritage_id": "heritage-999",
+        tool_call_id="favorite", name="add_activities", arguments={
+            "expected_draft_version": 1,
+            "activities": [{"day_index": 1, "kind": "heritage", "title": "收藏非遗",
+                            "heritage_id": "heritage-999"}],
         },
     ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
         is_cancelled=lambda: False)

@@ -21,7 +21,7 @@ from Agent.runtime.loop.agent_kernel.steps import _stage_allowed_tools
 
 def test_report_stage_excludes_editing_planning_and_research_tools():
     forbidden = {
-        "edit_working_draft", "update_draft", "start_planning",
+        "replace_itinerary_days", "update_draft", "start_planning",
         "prepare_travel_report",
     }
     assert forbidden.isdisjoint(REPORT_STAGE_TOOLS)
@@ -35,7 +35,7 @@ def test_report_stage_excludes_editing_planning_and_research_tools():
 
 
 def test_stage_tools_intersect_runtime_catalog():
-    rt = SimpleNamespace(allowed_tools=("ask_user", "edit_working_draft",
+    rt = SimpleNamespace(allowed_tools=("ask_user", "replace_itinerary_days",
                                         "read_working_draft", "save_travel_report"))
     task = SimpleNamespace(allowed_tools=REPORT_STAGE_TOOLS)
     narrowed = _stage_allowed_tools(rt, task)

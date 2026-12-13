@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from Agent.runtime.tool_names import EDIT_TOOL_NAMES
+
 __all__ = [
     "REPLAY_MODE_ENV",
     "REPLAY_PATH_ENV",
@@ -100,8 +102,8 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
 #: 显式写工具（三重排除之一；任一命中即写，优先于白名单）。
 EXPLICIT_WRITE_TOOLS = frozenset({
     "update_draft", "start_planning",
-    "begin_report_task", "save_travel_report", "edit_working_draft",
-})
+    "begin_report_task", "save_travel_report",
+}) | EDIT_TOOL_NAMES
 
 #: 录制落盘根（运行时，按 thread；随 Thread 删除清理）。
 RECORDINGS_ROOT = Path("data/runtime/recordings")

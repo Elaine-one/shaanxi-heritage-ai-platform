@@ -18,10 +18,8 @@ from Agent.domain.itinerary.place_identity import same_route_endpoint, same_rout
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
+from Agent.runtime.tool_names import READ_WORKING_DRAFT
 from Agent.runtime.tools import AsyncTool
-
-READ_WORKING_DRAFT = "read_working_draft"
-EDIT_WORKING_DRAFT = "edit_working_draft"
 
 
 def _error(code, message, *, details=None):
@@ -54,7 +52,42 @@ def build_read_working_draft_tool(resolver, place_scope_provider=None):
     return AsyncTool(read_working_draft_descriptor(), read)
 
 
-def edit_working_draft_descriptor():
+#: 六个编辑工具共享的绑定规则（各工具说明的后缀，单一来源防漂移）。
+_EDIT_COMMON_RULES = (
+    "传最新 expected_revision_id 和 expected_draft_version（即 requirements_version）；"
+    "编辑不增加需求版本；手选项目不可静默删替。heritage 活动的 heritage_id 只能来自"
+    "手选/收藏，或 observation_ids 中至少一条本会话真实知识查询记录（该记录结果包含同一"
+    " heritage_id）；查询项目只写编号、不填 observation_ids 会被拒绝——把查询返回的 "
+    "research_record_status.record_id 填入该活动的 observation_ids 再提交。"
+    "**资料库没有的项目不要标成 heritage**：只有知识查询实际返回了该项目（拿到 heritage_id）"
+    "才用 kind=heritage；库外的手艺/作坊/村落实地体验按 poi（或 optional/rest）安排并写 place，"
+    "不要为一个查不到的项目反复重试。route_record_id 只能引用当前会话的真实 "
+    "lookup_travel_route，且同一条记录必须同时写入该交通活动的 observation_ids；"
+    "不能提交测量数字或已核实标记。交通活动的 origin 必须等于前一落点（非交通活动的"
+    "地点变化按顺序停留推进，可不必补交通）；rest/lodging 无 place 不改变落点；"
+    "住宿未定时不要编造酒店 POI，可用已知城市/区域名作为 rest/lodging 的 place，"
+    "或保持无 place 并把下一条交通起点写成前一落点。行政区/城市名不能替代具体"
+    "景点/餐饮 POI 的 place_id/name。"
+    "成功结果包含 change_summary（operation/day_index/changed_fields/working_revision_id/"
+    "saved_statement）；同一轮多次提交时保存状态以**最后一次成功回执**为准，失败回执"
+    "只说明那一次未落稿。最终回复必须分层描述：①用户目标是否全部完成；②哪些修改已"
+    "保存（按最后成功回执）；③哪些尝试失败、哪些内容仍未完成。变化描述必须以 "
+    "change_summary.since_run_start 为基准（用户请求开始时的工作稿），不要只引用最后"
+    "一次提交的差异。不确定当前稿内容时先 read_working_draft 回读，不要凭失败印象"
+    "断言保存状态；不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。")
+
+
+def _edit_item_schema(properties, *, require_day: bool = False):
+    item = {"type": "object", "properties": {**properties,
+            "activity_id": {"type": "string"}, "day_index": {"type": "integer", "minimum": 1},
+            "position": {"type": "integer", "minimum": 0}},
+            "required": ["day_index", "kind", "title"] if require_day else ["kind", "title"],
+            "additionalProperties": False}
+    return item
+
+
+def edit_working_draft_descriptors():
+    """六个编辑工具的描述符（内部分别绑定 replace_days/add/update/remove/reorder/move）。"""
     schema = Activity.model_json_schema()
     properties = {key: value for key, value in schema["properties"].items()
                   if key not in {"provenance", "activity_id"}}
@@ -65,60 +98,91 @@ def edit_working_draft_descriptor():
         "真实研究记录 ID。heritage 活动未在手选/收藏中时，至少一条记录必须来自本会话 "
         "知识查询工具且其结果包含同一 heritage_id；把该查询返回的 "
         "research_record_status.record_id（或 read_thread_research 的 record_id）填在这里。")}
-    item = {"type": "object", "properties": {**properties,
-            "activity_id": {"type": "string"}, "day_index": {"type": "integer", "minimum": 1},
-            "position": {"type": "integer", "minimum": 0}},
-            "required": ["kind", "title"], "additionalProperties": False}
-    return ToolDescriptor(name=EDIT_WORKING_DRAFT, description=(
-        "直接提出并编辑当前行程统一活动，不调用另一个排程模型。交通必须写 origin/destination/mode，"
-        "地点使用 place_id/name；未知可留空。首次/整日提案用 replace_days（只替换显式列出的日），"
-        "也可 add/add_many/update/remove/reorder/move。传最新 expected_revision_id 和 expected_draft_version"
-        "（即 requirements_version）；编辑不增加需求版本。手选项目不可静默删替。"
-        "heritage 活动的 heritage_id 只能来自手选/收藏，或 observation_ids 中至少一条本会话真实 "
-        "知识查询记录（该记录结果包含同一 heritage_id）；查询项目只写编号、不填 observation_ids "
-        "会被拒绝——把查询返回的 research_record_status.record_id 填入该活动的 observation_ids 再提交。"
-        "**资料库没有的项目不要标成 heritage**：只有 知识查询实际返回了该项目（拿到 heritage_id）才用 kind=heritage；库外的手艺/作坊/村落实地体验按 poi（或 optional/rest）安排并写 place，不要为一个查不到的项目反复重试。"
-        "route_record_id 只能引用当前会话的真实 lookup_travel_route，且同一条记录必须同时写入"
-        "该交通活动的 observation_ids；不能提交测量数字或已核实标记。"
-        "逐项修正用 update，只为单条活动提供变化字段；不要为改一处重建整日。"
-        "成功结果包含 change_summary（operation/day_index/changed_fields/working_revision_id/saved_statement）。"
-        "同一轮里多次提交时，保存状态以**最后一次成功回执**为准：成功一次即已保存，"
-        "更早的失败不能否定其后的成功；失败回执只说明那一次提交未落稿。"
-        "最终回复必须分层描述：①用户目标是否全部完成；②哪些修改已保存（按最后成功回执的"
-        " change_summary/working_revision_id）；③哪些尝试失败、哪些内容仍未完成。"
-        "**变化描述必须以 change_summary.since_run_start 为基准（用户请求开始时的工作稿），"
-        "不要只引用最后一次提交的差异**：例如多次调整后总变化是“4 小时→1.5 小时”，"
-        "不能因中间某次差 30 分钟就概括为“只少 30 分钟，其余不变”。"
-        "不确定当前稿内容时先 read_working_draft 回读，不要凭失败印象断言保存状态。"
-        "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。"
-        "replace_days 被拒绝时，按反馈修正错误活动；可先提交从第 1 天起已排好且能衔接的部分，再补其余日期。"
-        "前序日期尚未安排时，当日开头的衔接待核对；不要改成全程出发地或虚构中间活动。"
-        "update/remove/move 只需 activity_id，工具会按其所属日定位；也可显式传 day_index。"
-        "编辑失败不会修改当前工作版本；成功返回新的 revision_id。"
-        "交通活动的 origin 必须等于前一落点（非交通活动的地点变化按顺序停留推进，可不必补交通）；"
-        "rest/lodging 无 place 不改变落点；住宿未定时不要编造酒店 POI，可用已知城市/区域名作为"
-        "rest/lodging 的 place，或保持无 place 并把下一条交通起点写成前一落点。"
-        "行政区/城市名不能替代具体景点/餐饮 POI 的 place_id/name。"),
-        input_schema={"type": "object", "$defs": schema.get("$defs", {}), "properties": {
-            **properties,
-            "operation": {"type": "string", "enum": ["replace_days", "add", "add_many", "update", "remove", "reorder", "move"]},
-            "expected_draft_version": {"type": "integer", "minimum": 1},
-            "expected_revision_id": {"type": ["string", "null"], "minLength": 1,
-                "description": "read_working_draft 返回的 working_revision_id 原值；首次没有工作版本时传 JSON null 或省略，不能传空字符串或字符串 None。"},
-            "day_index": {"type": "integer", "minimum": 1},
-            "activity_id": {"type": "string"},
-            "activity_ids": {"type": "array", "items": {"type": "string"}},
-            "position": {"type": "integer", "minimum": 0},
-            "target_day_index": {"type": "integer", "minimum": 1},
-            "round_trip_required": {"type": "boolean"},
-            "activities": {"type": "array", "description": "JSON 活动数组，直接传数组值，不能传序列化后的字符串。", "items": item, "minItems": 1, "maxItems": 100},
-            "days": {"type": "array", "description": 'JSON 日列表，直接传数组值。例：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]。实际活动按已确认安排填写。', "minItems": 1, "maxItems": 366, "items": {
-                "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
-                    "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},
-                    "items": {"type": "array", "items": item, "maxItems": 100}},
-                "required": ["day_index", "items"], "additionalProperties": False}},
-        }, "required": ["operation", "expected_draft_version"], "additionalProperties": False},
-        timeout_seconds=15, idempotent=False, mutation_scope="working_plan", finalization=True)
+    item = _edit_item_schema(properties)
+    version_props = {
+        "expected_draft_version": {"type": "integer", "minimum": 1},
+        "expected_revision_id": {"type": ["string", "null"], "minLength": 1,
+            "description": "read_working_draft 返回的 working_revision_id 原值；首次没有工作版本时传 JSON null 或省略，不能传空字符串或字符串 None。"},
+    }
+    base = {"timeout_seconds": 15, "idempotent": False,
+            "mutation_scope": "working_plan", "finalization": True}
+    defs = schema.get("$defs", {})
+    revision_id_prop = {"type": "string"}
+    descriptors = [
+        ToolDescriptor(name="replace_itinerary_days", description=(
+            "整日替换：提交若干天的完整安排（days 数组），只替换显式列出的日期。"
+            "首次规划先用本工具存锚点框架（已确定的关键活动、城际交通与住宿），"
+            "细节随后逐日补齐；被拒绝时按反馈修正错误活动，可先提交从第 1 天起"
+            "已排好且能衔接的部分。前序日期尚未安排时，当日开头的衔接待核对。"
+            + _EDIT_COMMON_RULES),
+            input_schema={"type": "object", "$defs": defs, "properties": {
+                **version_props,
+                "round_trip_required": {"type": "boolean"},
+                "days": {"type": "array", "description": 'JSON 日列表，直接传数组值。例：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]。实际活动按已确认安排填写。', "minItems": 1, "maxItems": 366, "items": {
+                    "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
+                        "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},
+                        "items": {"type": "array", "items": item, "maxItems": 100}},
+                    "required": ["day_index", "items"], "additionalProperties": False}},
+            }, "required": ["days", "expected_draft_version"], "additionalProperties": False},
+            **base),
+        ToolDescriptor(name="add_activities", description=(
+            "批量加活动：activities 数组，每项带完整活动字段与 day_index"
+            "（单个活动也用本工具，数组放一项；每项缺 day_index 时用顶层 day_index）。"
+            "在框架之上逐日补细节时用。"
+            + _EDIT_COMMON_RULES),
+            input_schema={"type": "object", "$defs": defs, "properties": {
+                **version_props,
+                "day_index": {"type": "integer", "minimum": 1},
+                "activities": {"type": "array", "description": "JSON 活动数组，直接传数组值，不能传序列化后的字符串。", "items": item, "minItems": 1, "maxItems": 100},
+            }, "required": ["activities", "expected_draft_version"], "additionalProperties": False},
+            **base),
+        ToolDescriptor(name="update_activity", description=(
+            "逐项修改单个活动：用 activity_id 定位，只为该活动提供变化字段；"
+            "不要为改一处重建整日。定位只需 activity_id（工具按其所属日定位），"
+            "也可显式传 day_index。" + _EDIT_COMMON_RULES),
+            input_schema={"type": "object", "$defs": defs, "properties": {
+                **version_props, **properties,
+                "activity_id": revision_id_prop,
+                "day_index": {"type": "integer", "minimum": 1},
+            }, "required": ["activity_id", "expected_draft_version"], "additionalProperties": False},
+            **base),
+        ToolDescriptor(name="remove_activities", description=(
+            "删除活动：activity_ids 批量删除（一次一个或多个）；"
+            "也可传单个 activity_id。定位只需 activity_id（工具按其所属日定位）。")
+            + _EDIT_COMMON_RULES,
+            input_schema={"type": "object", "$defs": defs, "properties": {
+                **version_props,
+                "activity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "activity_id": revision_id_prop,
+                "day_index": {"type": "integer", "minimum": 1},
+            }, "required": ["expected_draft_version"], "additionalProperties": False,
+                "anyOf": [{"required": ["activity_ids"]}, {"required": ["activity_id"]}]},
+            **base),
+        ToolDescriptor(name="reorder_activities", description=(
+            "调整某天内全部活动的顺序：day_index + activity_ids 按新顺序"
+            "全量列出该日全部活动（不多不少）。" + _EDIT_COMMON_RULES),
+            input_schema={"type": "object", "$defs": defs, "properties": {
+                **version_props,
+                "day_index": {"type": "integer", "minimum": 1},
+                "activity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            }, "required": ["day_index", "activity_ids", "expected_draft_version"],
+                "additionalProperties": False},
+            **base),
+        ToolDescriptor(name="move_activity", description=(
+            "跨天移动单个活动：activity_id 定位（工具按其所属日定位），"
+            "target_day_index 为目标日期，position 可选（目标日插入位置）。"
+            + _EDIT_COMMON_RULES),
+            input_schema={"type": "object", "$defs": defs, "properties": {
+                **version_props,
+                "activity_id": revision_id_prop,
+                "day_index": {"type": "integer", "minimum": 1},
+                "target_day_index": {"type": "integer", "minimum": 1},
+                "position": {"type": "integer", "minimum": 0},
+            }, "required": ["activity_id", "target_day_index", "expected_draft_version"],
+                "additionalProperties": False},
+            **base),
+    ]
+    return tuple(descriptors)
 
 
 def _contains_identity(value, identity):
@@ -260,7 +324,7 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                          "next_step": "重新查询路线；能力不可用时如实说明，不要编造距离或耗时。"})
 
 
-def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provider=None):
+def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None):
     def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
         """本 Run 最早的 read_working_draft 返回的 working_revision_id。
 
@@ -487,7 +551,8 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
                 return matches[0][0], matches[0][1], []
             return None, None, matches
 
-        if operation in {"update", "remove", "move"}:
+        if operation in {"update", "remove", "move"} \
+                and not (operation == "remove" and activity_ids):
             requested_title = (fields or {}).get("title") if operation == "update" else None
             located_day, located_id, candidates = locate_activity(
                 activity_id, day_index, requested_title)
@@ -506,10 +571,12 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
         if operation in {"update", "remove", "move"} and day_index is None and activity_id:
             day_index = next((day.day_index for day in current.days
                               for item in day.items if item.activity_id == activity_id), None)
-        if operation in {"update", "remove", "move"} and day_index is None:
+        if operation in {"update", "remove", "move"} and day_index is None \
+                and not (operation == "remove" and activity_ids):
             raise _error(ErrorCode.VALIDATION_ERROR,
                 "目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
         added_ids = []
+        removed_ids: list[str] = []
 
         def day(number):
             if isinstance(number, bool) or not isinstance(number, int) or number < 1:
@@ -582,13 +649,13 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
                 if data.get("kind") == "heritage" and not data.get("heritage_id"):
                     next_step = ("heritage 活动必须提供真实 heritage_id；先用图谱 projects 模式取得"
                                  "项目编号并把同一记录写入 observation_ids，或改 kind 为 poi/rest/optional。"
-                                 "这次编辑没有产生工作稿；修正后必须再次调用 edit_working_draft 落稿，"
+                                 "这次编辑没有产生工作稿；修正后必须再次调用编辑工具落稿，"
                                  "不能只在回复中声称已排好。")
                     reason = "heritage_id_missing"
                 else:
                     next_step = ("按活动字段修正后重试；时间重叠调整 start_time/duration；"
                                  "交通活动起点要等于前一落点，不能只改名称。这次编辑没有产生工作稿；"
-                                 "修正后必须再次调用 edit_working_draft 落稿。")
+                                 "修正后必须再次调用编辑工具落稿。")
                     reason = "activity_validation"
                 raise _error(ErrorCode.VALIDATION_ERROR,
                     f"活动提案不合法（第 {day_index} 天第 {position} 个活动"
@@ -619,7 +686,7 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
                     target_day["items"] = [proposal(item, day_index=number, position=index)
                                            for index, item in enumerate(target["items"], start=1)]
             elif operation in {"add", "add_many"}:
-                entries = list(activities or ()) if operation == "add_many" else [fields]
+                entries = list(activities or ()) or [fields]
                 if not entries:
                     raise ValueError("至少指定一条活动")
                 for value in entries:
@@ -630,6 +697,24 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
                         raise ValueError("活动顺序位置不合法")
                     target["items"].insert(at, proposal(value, day_index=target["day_index"],
                                                         position=at + 1))
+            elif operation == "remove" and activity_ids:
+                # 批量删除：先全量定位校验，再按日从后向前摘除（一次落稿）。
+                resolved = []
+                for requested_id in activity_ids:
+                    found_day = next(
+                        (d["day_index"] for d in raw["days"] for item in d["items"]
+                         if item["activity_id"] == requested_id), None)
+                    if found_day is None:
+                        raise ValueError("目标活动不存在")
+                    resolved.append((found_day, requested_id))
+                if len({aid for _dn, aid in resolved}) != len(resolved):
+                    raise ValueError("删除列表不得重复")
+                removed_ids = [aid for _dn, aid in resolved]
+                for number, aid in sorted(resolved, reverse=True):
+                    day_items = by_day[number]["items"]
+                    day_items.pop(next(
+                        i for i, item in enumerate(day_items)
+                        if item["activity_id"] == aid))
             else:
                 target = day(day_index)
                 items = target["items"]
@@ -776,13 +861,16 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
                 "changed_fields": changed_fields,
             })
         elif operation == "remove":
-            removed_item = existing[activity_id].model_dump(mode="json")
-            change_summary.update({
-                "day_index": day_index,
-                "activity_id": activity_id,
-                "title": removed_item.get("title"),
-                "start_time": removed_item.get("start_time"),
-            })
+            if removed_ids:
+                change_summary.update({"removed_activity_ids": removed_ids})
+            else:
+                removed_item = existing[activity_id].model_dump(mode="json")
+                change_summary.update({
+                    "day_index": day_index,
+                    "activity_id": activity_id,
+                    "title": removed_item.get("title"),
+                    "start_time": removed_item.get("start_time"),
+                })
         elif operation == "move":
             change_summary.update({
                 "day_index": day_index,
@@ -819,4 +907,28 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provi
                 "activity_ids": added_ids,
                 "change_summary": change_summary}
 
-    return AsyncTool(edit_working_draft_descriptor(), edit)
+    def _bind(operation):
+        # 显式声明可注入形参（执行器按签名判定注入）：与 edit() 同签名，
+        # 仅 operation 由工具自身绑定，模型不再传 operation 字段。
+        async def _tool(expected_draft_version=None, expected_revision_id=None,
+                        days=None, activities=None, day_index=None, activity_id=None,
+                        activity_ids=None, position=None, target_day_index=None,
+                        round_trip_required=None, *, actor_user_id=None, thread_id=None,
+                        run_id=None, is_cancelled=None, execution_context=None, **fields):
+            return await edit(
+                operation, expected_draft_version,
+                expected_revision_id=expected_revision_id, days=days,
+                activities=activities, day_index=day_index, activity_id=activity_id,
+                activity_ids=activity_ids, position=position,
+                target_day_index=target_day_index,
+                round_trip_required=round_trip_required,
+                actor_user_id=actor_user_id, thread_id=thread_id, run_id=run_id,
+                is_cancelled=is_cancelled, execution_context=execution_context,
+                **fields)
+
+        return _tool
+
+    operations = ("replace_days", "add", "update", "remove", "reorder", "move")
+    return [AsyncTool(descriptor, _bind(operation))
+            for descriptor, operation in zip(
+                edit_working_draft_descriptors(), operations, strict=True)]

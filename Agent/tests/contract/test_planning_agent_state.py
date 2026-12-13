@@ -205,7 +205,7 @@ def test_guidance_builds_working_plan_before_report_declaration():
     assert "报告只渲染工作稿" in text
     assert "不阻塞" in text
     # guidance 不再给出与阶段相关的工具步骤（由技能按当前工具面承担）。
-    assert "edit_working_draft" not in text
+    assert "replace_itinerary_days" not in text
     assert "read_working_draft" not in text
     from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
     assert "先形成至少一个行程日与活动" in travel_assistant_core_instruction()

@@ -320,7 +320,7 @@ class TestPlanningGuidanceProvider:
         from Agent.prompts.skill_loader import FileSystemSkillLoader
         skill = FileSystemSkillLoader().load("travel-planning")
         assert "refresh_working_itinerary" not in skill.body
-        assert "edit_working_draft" in skill.body and "days/items" in skill.body
+        assert "replace_itinerary_days" in skill.body and "days/items" in skill.body
 
     def test_missing_actor_yields_none(self):
         """未认证 actor 不注入（与既有 fail-closed 语义一致）。"""

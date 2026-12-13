@@ -1053,7 +1053,7 @@ class TestGuidanceAndStartGate:
         from Agent.prompts.skill_loader import FileSystemSkillLoader
         skill = FileSystemSkillLoader().load("travel-planning")
         assert "start_planning" in skill.body
-        assert "edit_working_draft" in skill.body
+        assert "replace_itinerary_days" in skill.body
 
     def test_guidance_names_the_actual_ui_affordances(self):
         """模型必须知道页面上有哪些可点入口，且名字是真的。

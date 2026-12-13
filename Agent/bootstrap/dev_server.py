@@ -92,7 +92,7 @@ from Agent.tools.skill_tools import (
     build_search_tools_descriptor,
 )
 from Agent.tools.working_draft import (
-    edit_working_draft_descriptor, build_edit_working_draft_tool,
+    build_edit_working_draft_tools, edit_working_draft_descriptors,
     read_working_draft_descriptor, build_read_working_draft_tool,
 )
 
@@ -521,7 +521,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
               build_read_spill_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
-              edit_working_draft_descriptor(),
+              *edit_working_draft_descriptors(),
               report_task_descriptor(), simplified_report_descriptor()),
     )
     _assert_no_running_loop()  # 零资源 fail-closed（见 docstring）
@@ -563,7 +563,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     build_read_working_draft_tool(
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref)),
-                    build_edit_working_draft_tool(
+                    *build_edit_working_draft_tools(
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref),
                         poi_provider=lambda: getattr(travel_generation, "poi", None)),
@@ -668,7 +668,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
               build_read_spill_descriptor(),
               build_load_skill_descriptor(),
               read_working_draft_descriptor(),
-              edit_working_draft_descriptor(),
+              *edit_working_draft_descriptors(),
               report_task_descriptor(), simplified_report_descriptor()),
     )
     http_client = httpx.AsyncClient(timeout=5.0)
@@ -708,7 +708,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     build_read_working_draft_tool(
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref)),
-                    build_edit_working_draft_tool(
+                    *build_edit_working_draft_tools(
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref),
                         poi_provider=lambda: getattr(travel_generation, "poi", None)),

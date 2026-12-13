@@ -141,7 +141,7 @@ class TestWriteTripleExclusion:
 
     def test_explicit_write_wins_over_allowlist(self):
         """白名单里的名字若同时属于写清单，仍按写工具真实执行。"""
-        overlap = "edit_working_draft"
+        overlap = "replace_itinerary_days"
         assert overlap in EXPLICIT_WRITE_TOOLS
         inner = _InnerExecutor([_descriptor(overlap)])
         replay = ReplayToolExecutor(inner, [_record("c1", overlap, {})])

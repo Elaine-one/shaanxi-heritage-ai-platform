@@ -50,6 +50,7 @@ from Agent.core.contracts.immutable import freeze_immutable_value
 from Agent.runtime.planning_intent import itinerary_request
 from Agent.runtime.research_digest import build_research_digest
 from Agent.runtime.report_intent import REPORT_TOOL_NAMES, report_intent_allowed
+from Agent.runtime.tool_names import EDIT_TOOL_NAMES
 
 from .context_binding import (
     assemble_run_context,
@@ -626,7 +627,7 @@ class PersistentHeritageHarness:
         explicit = bool(context.get("planning_continue"))
         intent = itinerary_request(user_input)
         check_gap = self._planning_gap_provider
-        if not explicit and (not check_gap or not intent or "edit_working_draft" not in allowed_tools):
+        if not explicit and (not check_gap or not intent or not EDIT_TOOL_NAMES.intersection(allowed_tools)):
             return False
         try:
             draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
@@ -674,7 +675,7 @@ class PersistentHeritageHarness:
         if provider is None or allowed_tools is None:
             return None, False
         if ("read_working_draft" not in allowed_tools
-                or "edit_working_draft" not in allowed_tools):
+                or not EDIT_TOOL_NAMES.intersection(allowed_tools)):
             return None, False
         context = dict(execution_context or {})
         if context.get("report_action"):

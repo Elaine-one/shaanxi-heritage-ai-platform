@@ -110,10 +110,11 @@ _MAX_PROGRESS_NOTES_PER_RUN = 3
 _TOOL_FREQ_THRESHOLD = 30
 # 出现即说明本轮可能要交工作稿（而非纯咨询）：这些工具成功执行过之后，
 # 「连续只有检索」提示按有交付义务处理。
+from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
+
 _PLANNING_TOOL_NAMES = frozenset({
-    "start_planning", "update_draft", "read_working_draft",
-    "edit_working_draft", "refresh_working_itinerary",
-})
+    "start_planning", "update_draft", "refresh_working_itinerary",
+}) | EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
 _MAX_TRACKED_SIGNATURES = 40
 
 
@@ -902,7 +903,7 @@ def build_loop_graph(
         if finalizing:
             budget_nudge = system_note_entry(
                 "进入收尾预留：停止非关键研究和拓展，只做三件事——读取当前工作稿；"
-                "用 edit_working_draft 的 update 逐项修正具体冲突（每次只改一处，失败按返回的 "
+                "用 update_activity 逐项修正具体冲突（每次只改一处，失败按返回的 "
                 "next_step 修正一次，不重建整天、不重新研究）；调用 save_travel_report 保存完整攻略。"
                 "来源确实变化时才用 begin_report_task + supersedes_operation_id 重绑定，保持 "
                 "purpose/core_requirements 不变。不能把未完成任务说成成功；辅助未知可如实标注，"
@@ -1455,7 +1456,7 @@ def build_loop_graph(
                 signature_records[signature] = record_id
             if result.ok and call.name in _PLANNING_TOOL_NAMES:
                 planning_active = True
-            if (result.ok and call.name in {"read_working_draft", "edit_working_draft"}
+            if (result.ok and call.name in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
                     and isinstance(result.content, dict)
                     and result.content.get("working_revision_id")):
                 planning_has_revision = True

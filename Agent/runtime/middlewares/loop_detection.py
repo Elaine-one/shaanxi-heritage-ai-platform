@@ -15,6 +15,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from Agent.runtime.tool_names import EDIT_TOOL_NAMES
+
 __all__ = [
     "LoopDetectionConfig",
     "DetectionVerdict",
@@ -43,13 +45,13 @@ WINDOW_SIZE = 20
 
 #: 逐项编辑、分页和恢复都可能合法重复调用，这些工具达到阈值后只提醒。
 WARN_ONLY_TOOLS = frozenset({
-    "edit_working_draft", "update_draft", "start_planning",
+    "update_draft", "start_planning",
     "begin_report_task",
     "save_travel_report",
     "read_working_draft", "get_favorites",
     "read_thread_research", "read_execution_history",
     "read_conversation_history", "load_skill", "read_spill",
-})
+}) | EDIT_TOOL_NAMES
 
 #: 指纹显著字段（按真实工具 schema 定制；缺省走通用字段 → 全参）。
 _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
@@ -58,9 +60,9 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     # 图谱查询：模式/主体/起点/关系/条数
     "query_heritage_graph": ("mode", "subject", "heritage_id",
                              "relation", "name", "category", "region", "max_distance_km", "limit"),
-    # 工作稿编辑：操作类型 + 期望版本/修订 + 日序（版本号天然区分重试）
-    "edit_working_draft": ("operation", "expected_draft_version",
-                           "expected_revision_id", "day_index"),
+    # 工作稿编辑：工具名本身区分操作类型 + 期望版本/修订 + 日序
+    **{name: ("expected_draft_version", "expected_revision_id", "day_index")
+       for name in EDIT_TOOL_NAMES},
     "lookup_travel_location": ("place",),
     # 知识检索：查询串
     "search_heritage_knowledge": ("query", "top_k"),
