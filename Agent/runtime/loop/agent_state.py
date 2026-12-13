@@ -117,6 +117,8 @@ class AgentLoopState(AgentState, total=False):
     #: 本轮有成功保存但终答正文为空时，已提示模型补一句面向用户的确认
     #:（只用一次；再次为空由回执保存表述兜底，不循环提示）。
     empty_final_nudged: bool
+    #: 长度触顶自动续写已用次数（上限 2 次；仍触顶则截断终态收尾）。
+    length_continuations: int
     #: 本 Run 以预算收尾话术结束（≠业务完成）。由预算耗尽分支写入，门面
     #: 投影到 LoopResult 并随 RecoveryState 落库——下一次「继续」据此判断
     #: 是否恢复规划段预算（真机 2026-11-07：仓储状态无法区分继续规划与
@@ -203,6 +205,7 @@ def initial_agent_state(
         "turn_claim_nudged": False,
         "turn_claim_note": "",
         "empty_final_nudged": False,
+        "length_continuations": 0,
         "budget_exhausted": False,
         "task_policy_key": "",
         "task_completion_nudged": False,

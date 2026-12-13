@@ -53,6 +53,7 @@ from ..graph_loop import (
     _tool_result_from_dict,
     _tool_result_to_dict,
     _tool_round_limit,
+    derived_output_limit,
     _interaction_to_dict,
     history_from_state,
     assistant_entry,
@@ -974,7 +975,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             remaining_model_steps=step_limit - steps, is_cancelled=rt.is_cancelled,
             context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
-            budget=ModelBudget(remaining, task.output_tokens if task else 8192,
+            budget=ModelBudget(remaining, task.output_tokens if task else derived_output_limit(remaining),
                 lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
                     thread_id=ctx.thread_id, model_step=steps + 1)))
         await prepare(request)
@@ -1218,7 +1219,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.CONTEXT_STATUS, payload=payload),
             budget=ModelBudget(remaining_tokens=token_budget - segment_used,
-                max_output_tokens=task.output_tokens if task else 8192,
+                max_output_tokens=task.output_tokens if task else derived_output_limit(token_budget - segment_used),
                 record=record_model_usage),
             thread_id=ctx.thread_id,
             run_id=ctx.run_id,
@@ -1589,7 +1590,30 @@ class AgentStepsMiddleware(AgentMiddleware):
 
         if truncated:
             _check_cancelled(ctx)
-            note = "回复达到长度上限，未能完整输出。"
+            # 长度触顶先自动续写（最多 2 次）：保留已生成正文并投影，
+            # 再让模型从中断处继续；未完整的工具调用不进入续写（响应含
+            # tool_calls 时直接走截断终态，正文仍按下方口径投影）。
+            continuations = int(state.get("length_continuations") or 0)
+            if (task is None and not view["tool_calls"] and continuations < 2
+                    and model_steps < int(state.get(
+                        "model_step_limit", rt.limits.max_model_steps))
+                    and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state)
+                    and total_tokens < _segment_budget(rt, state, None)
+                    and utc_now() < _deadline(state)):
+                parts = _project_final_answer(
+                    rt, ctx, state, view, projected=projected,
+                    streamed_to_user=streamed_to_user)
+                history = history_from_state(
+                    state, decode_call=_tool_call_from_dict,
+                    decode_result=_tool_result_from_dict)
+                history.append(system_note_entry(
+                    "上一条回复因长度上限未写完。请不要重复已经输出的内容，"
+                    "从中断处继续完成剩余部分；接近结尾时直接收尾。"))
+                return {"model_history": _jsonable(history), "content_parts": parts,
+                        "length_continuations": continuations + 1,
+                        "jump_to": "model"}
+            note = ("回复达到长度上限，未能完整输出。" if not continuations
+                    else "回复达到长度上限，仍未写完，可直接说继续。")
             gap = planning_gap() if check_planning else None
             # 截断不采信声明，也不按覆盖缺口默认完成；声明协议激活时同样
             # 必须落未完成，不能因 check_planning=False 退回空载荷。
@@ -1604,7 +1628,14 @@ class AgentStepsMiddleware(AgentMiddleware):
                     terminal["assessment"] = task.status
             elif gap:
                 note += gap
-            parts = updates.get("content_parts", list(state.get("content_parts") or []))
+            parts = updates.get("content_parts")
+            if parts is None:
+                # 未投影过的截断正文在终态前补投影（与声明失败分支同口径：
+                # 正文照常保留，系统说明追加在后），任务路径维持原口径。
+                parts = (list(state.get("content_parts") or []) if task is not None
+                         else _project_final_answer(
+                             rt, ctx, state, view, projected=projected,
+                             streamed_to_user=streamed_to_user))
             text = "\n\n" + note if parts else note
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                               type=EventType.CONTENT_DELTA, payload={"text": text})

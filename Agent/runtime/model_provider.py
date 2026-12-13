@@ -173,7 +173,9 @@ class CanonicalLlmConfig:
     # 模型主键全缺时本键不独立触发 provider 构造。
     streaming: bool = True
     temperature: float = 0.7
-    max_tokens: int = 4096
+    # 0=不设 provider 侧上限，单步上限由内核按剩余段预算派生
+    # （derived_output_limit）；显式配置 LLM_MAX_TOKENS 时为硬上限。
+    max_tokens: int = 0
     context_window_tokens: int | None = None
     # None=不传参数；True/False=显式 thinking.enabled/disabled。
     # 与公开思考投影 AGENT_STREAM_THINKING 独立。
@@ -306,7 +308,7 @@ def load_canonical_llm_config(
             "AGENT_MODEL_RATE_LIMIT_RPS 必须为正数、BURST 必须 ≥1")
     try:
         temperature = float(source.get("LLM_TEMPERATURE", "0.7"))
-        max_tokens = int(source.get("LLM_MAX_TOKENS", "4096"))
+        max_tokens = int(source.get("LLM_MAX_TOKENS", "0"))
         window_raw = source.get("LLM_CONTEXT_WINDOW_TOKENS")
         context_window = int(window_raw) if window_raw is not None else None
     except (ValueError, TypeError):

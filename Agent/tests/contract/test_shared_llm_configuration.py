@@ -15,7 +15,8 @@ def settings(**overrides):
 def test_primary_config_uses_shared_provider_address_and_optional_defaults():
     cfg = load_canonical_llm_config(settings())
     assert cfg.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    assert (cfg.model, cfg.temperature, cfg.max_tokens) == ("chosen-model", 0.7, 4096)
+    # max_tokens 缺省 0 = 不设 provider 侧上限，单步上限由内核按剩余预算派生
+    assert (cfg.model, cfg.temperature, cfg.max_tokens) == ("chosen-model", 0.7, 0)
     assert (cfg.timeout_seconds, cfg.max_retries, cfg.retry_backoff_seconds) == (120, 2, 1.0)
 
 

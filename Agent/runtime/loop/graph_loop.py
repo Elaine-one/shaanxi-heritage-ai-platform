@@ -351,6 +351,18 @@ def _segment_budget(rt, state, task) -> int:
     return int(rt.limits.model_token_budget)
 
 
+def derived_output_limit(remaining_tokens: int) -> int:
+    """单步输出上限由剩余段预算派生（下限 4096、上限 16384）。
+
+    固定 8192 与段预算脱钩：规划段预算动辄数十万，多日行程的单次终答
+    天然超过该值而触顶。派生值取剩余预算的四分之一，封顶 16384 保证
+    输入+输出预留不轻易越过模型窗口；仍触顶时由续写机制接续。
+    """
+    if remaining_tokens <= 0:
+        return 4096
+    return max(4096, min(16384, int(remaining_tokens) // 4))
+
+
 def _tool_round_limit(rt, state, task=None) -> int:
     """规划段的工具轮上限可与普通问答不同。
 
@@ -766,7 +778,7 @@ def build_loop_graph(
             remaining_model_steps=step_limit-steps, is_cancelled=rt.is_cancelled,
             context_event_sink=event, allowed_tools=rt.allowed_tools,
             remaining_wall_clock_seconds=max(0, (deadline-utc_now()).total_seconds()),
-            budget=ModelBudget(remaining, task.output_tokens if task else 8192,
+            budget=ModelBudget(remaining, task.output_tokens if task else derived_output_limit(remaining),
                 lambda receipt: rt.projector.emit(run_id=run_id, thread_id=thread_id,
                     type=EventType.MODEL_USAGE, payload={**receipt, "model_step": steps+1})))
         await prepare(request)
@@ -929,7 +941,7 @@ def build_loop_graph(
             context_event_sink=lambda payload: rt.projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.CONTEXT_STATUS, payload=payload),
             budget=ModelBudget(remaining_tokens=token_budget - segment_used,
-                max_output_tokens=task.output_tokens if task else 8192,
+                max_output_tokens=task.output_tokens if task else derived_output_limit(token_budget - segment_used),
                 record=record_model_usage),
             thread_id=thread_id,
             run_id=run_id,

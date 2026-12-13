@@ -340,8 +340,11 @@ class TestAskSuspendResume:
             pytest.fail("截断响应仍触发了写入")
 
         calls = [tool_call("cutoff", "edit_working_draft")] if truncated_tool_call else []
-        model = FakeModel([ModelResponse(content="新行程已经保存", tool_calls=calls,
-                                         done=not calls, finish_reason="length", token_usage=8)])
+        responses = [ModelResponse(content="新行程已经保存", tool_calls=calls,
+                                   done=not calls, finish_reason="length", token_usage=8)]
+        if not truncated_tool_call:
+            responses.append(ModelResponse(content="续写部分。", done=True, token_usage=2))
+        model = FakeModel(responses)
         graph, adapter, ctx, store = _make_kernel(model, tools=[
             make_tool("edit_working_draft", unexpected_edit),
         ])
@@ -351,11 +354,70 @@ class TestAskSuspendResume:
         initial = {**_initial(), "planning_delivery_requested": True}
 
         final = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
-        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
-        assert final["content_parts"] == ["回复达到长度上限，未能完整输出。"]
-        assert final["total_tokens"] == 8
-        assert not final.get("model_history")
         assert EventType.TOOL_CALL not in _events(store)
+        if truncated_tool_call:
+            # 含未完整工具调用：不续写、不执行工具；已生成正文保留，
+            # 截断说明追加其后，仍落未完成。
+            assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+            assert final["content_parts"] == [
+                "新行程已经保存", "\n\n回复达到长度上限，未能完整输出。"]
+            assert final["total_tokens"] == 8
+            assert not final.get("model_history")
+        else:
+            # 纯文本触顶：自动续写补完，期间不触发任何规划写入工具。
+            assert final["terminal_payload"] == {"business_outcome": "complete"}
+            visible = "".join(final["content_parts"])
+            assert "新行程已经保存" in visible and "续写部分。" in visible
+            assert final["total_tokens"] == 10
+
+    def test_truncated_reply_auto_continues_and_preserves_both_parts(self):
+        """长度触顶自动续写：首段保留并投影，模型从中断处继续写完。"""
+        seen_histories: list[list[dict]] = []
+
+        def capture(request):
+            seen_histories.append(list(request.model_history or ()))
+
+        model = FakeModel([
+            ModelResponse(content="第一天：西安出发前往鄠邑，", done=True,
+                          finish_reason="length", token_usage=4),
+            ModelResponse(content="参观农民画博物馆，傍晚返回。", done=True, token_usage=4),
+        ], on_step=capture)
+        graph, _adapter, _ctx, _store = _make_kernel(model)
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=_ctx))
+        assert model.steps_taken == 2
+        visible = "".join(final["content_parts"])
+        assert "第一天：西安出发前往鄠邑" in visible
+        assert "参观农民画博物馆，傍晚返回。" in visible
+        notes = [entry.get("content") for entry in seen_histories[1]
+                 if entry.get("kind") == "system_note"]
+        assert any("未写完" in str(note) for note in notes)
+
+    def test_truncated_reply_exhausts_continuations_and_keeps_text(self):
+        """续写 2 次仍触顶：已生成正文保留，截断说明追加其后并落未完成。"""
+        frag = ["第一段内容。", "第二段内容。", "第三段内容。"]
+        model = FakeModel([
+            ModelResponse(content=text, done=True, finish_reason="length", token_usage=4)
+            for text in frag
+        ])
+        graph, _adapter, _ctx, _store = _make_kernel(model)
+        initial = {**_initial(), "planning_delivery_requested": True}
+        final = asyncio.run(graph.ainvoke(initial, _config(), context=_ctx))
+        assert model.steps_taken == 3
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        visible = "".join(final["content_parts"])
+        for text in frag:
+            assert text in visible
+        assert "可直接说继续" in visible
+        assert final["length_continuations"] == 2
+
+    def test_derived_output_limit_bounds(self):
+        from Agent.runtime.loop.graph_loop import derived_output_limit
+
+        assert derived_output_limit(0) == 4096
+        assert derived_output_limit(-100) == 4096
+        assert derived_output_limit(20000) == 5000
+        assert derived_output_limit(100000) == 16384
+        assert derived_output_limit(819200) == 16384
 
     @pytest.mark.parametrize("repair", [False, True])
     def test_rejected_edit_cannot_claim_an_existing_itinerary_was_updated(self, repair):
@@ -1269,18 +1331,22 @@ class TestTurnClaimProtocol:
                 final["content_parts"])
 
     def test_length_truncation_never_uses_claim(self):
+        # 每步截断响应携带的声明都不可信：续写耗尽后仍落截断终态，
+        # 已生成正文保留在系统说明之前，业务态 incomplete。
         model = FakeModel([
             ModelResponse(content="已经保存好了。", done=True,
                           finish_reason="length",
                           turn_claim=_claim("changed", revision_id="rev-2"),
                           token_usage=1),
-        ])
+        ] * 3)
         graph, _adapter, ctx, _store = _claim_kernel(
             model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert model.steps_taken == 3
         assert final["terminal_payload"] == {"business_outcome": "incomplete"}
-        assert final["content_parts"] == ["回复达到长度上限，未能完整输出。"]
-        assert "已经保存好了" not in "".join(final["content_parts"])
+        visible = "".join(final["content_parts"])
+        assert "已经保存好了" in visible
+        assert "可直接说继续" in visible
 
     @pytest.mark.parametrize("delivery_requested", [False, True])
     def test_budget_exhaustion_with_claim_active_is_incomplete(self, delivery_requested):

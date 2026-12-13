@@ -57,6 +57,8 @@ class TestSchemaParity:
             "turn_claim_nudged", "turn_claim_note",
             # 空终答确认提示状态（旧图无此键，随内核新增）
             "empty_final_nudged",
+            # 长度触顶自动续写计数（旧图无此键，随内核新增）
+            "length_continuations",
         }
         # 41 个执行键一个不多一个不少（迁移标记 + 新内核批级通道除外）
         assert len(legacy_keys & EXECUTION_STATE_KEYS) == len(legacy_keys)
