@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Open-Meteo 天气 provider adapter（B07-C11-E；``infrastructure`` 层）。
+"""Open-Meteo 天气 provider adapter。
 
 实现领域契约 :class:`WeatherProvider`。边界：
 

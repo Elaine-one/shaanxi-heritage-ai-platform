@@ -1,4 +1,4 @@
-"""Explicit C71 historical report pointer maintenance; never re-render old bodies."""
+"""Explicit maintenance for historical report pointers; never re-render old bodies."""
 import argparse
 import json
 

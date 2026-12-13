@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""真实旅行 Provider adapter（B07-C11-E；``infrastructure`` 层）。
+"""真实旅行 Provider adapter。
 
 组合根经 :func:`load_travel_provider_config` 读取既有环境键并显式构造
 adapter（零默认隐式启用；全缺 = 能力未装配）。import 本包零副作用：

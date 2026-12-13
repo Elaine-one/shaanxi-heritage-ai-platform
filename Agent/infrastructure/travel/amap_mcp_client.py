@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""高德 MCP 会话客户端（B07-C35；``infrastructure`` 层）。
+"""高德 MCP 会话客户端。
 
 定位：**只负责把一次 MCP 工具调用变成解析后的 JSON 对象**——传输与会话
 生命周期、超时、取消穿透、错误归一。厂商字段解析与领域值对象映射属
@@ -18,8 +18,8 @@
 抛统一能力错误，不重试、**不降级到 REST**——静默换实现会让"这次走的是哪条
 链路、报的是哪个口径的数"变得不可审计。
 
-返回形态（2026-09-27 实探，亦经 2026-06-23 旧栈日志双向印证）：所有工具都是
-**单个 ``text`` content 块 + 裸 JSON 正文**，**没有 ``structuredContent``**。
+返回形态（实测，亦经旧栈日志双向印证）：所有工具都是**单个 ``text``
+content 块 + 裸 JSON 正文**，**没有 ``structuredContent``**。
 该形态在此固定，上层不必各写一遍提取逻辑。
 
 安全：带 key 的完整 URL 只存在于 ``self._endpoint`` + ``self._api_key``，
@@ -54,7 +54,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class McpToolSpec:
-    """远端工具面的一个条目（D-22 薄注册的原始素材）。
+    """远端工具面的一个条目（薄注册的原始素材）。
 
     字段**原样透传**，不做领域映射：``input_schema`` 是厂商 JSON Schema
     dict，是否可进模型面由调用方（白名单 + 工具实装层）裁决；本类型只
@@ -292,7 +292,7 @@ class AmapMcpClient:
         return self._extract_object(name, result, capability)
 
     async def list_tools(self, *, capability: str = "poi") -> tuple[McpToolSpec, ...]:
-        """发现远端工具面（D-22 薄注册：装配期握手 + ``list_tools``）。
+        """发现远端工具面（薄注册：装配期握手 + ``list_tools``）。
 
         与 :meth:`call_tool` 同一套会话/超时/形态纪律：会话未建立则惰性
         握手；任何形态偏差归一为能力失败（不重试、不降级）。分页按协议

@@ -3,7 +3,7 @@
 
 Dry-run is the default. ``--apply`` is required to write MySQL or Chroma.
 本命令**只做显式运维动作**：不参与服务启动，不被 Harness/工具调用，不自动
-同步（B07-C57 边界）。
+同步。
 
 子命令：
 
@@ -53,8 +53,8 @@ CORPUS_ENV_KEYS = (
     "AGENT_DEV_KNOWLEDGE_MODEL_PATH",
 )
 
-#: 首次授权导入使用的许可声明（B07-C6 §10.5 逐字文本）。清单字节含它，
-#: 因此 hash 也含它；改动即产生新 hash（走新 revision，不重建旧索引）。
+#: 首次授权导入使用的许可声明。清单字节含它，因此 hash 也含它；改动即产生
+#: 新 hash（走新 revision，不重建旧索引）。
 DEFAULT_LICENSE = "项目所有者授权：heritage_db 公开非遗资料用于本项目 canonical 知识检索。"
 
 #: 库中不存在该 corpus 行时的默认元数据（既有行一律沿用原值，不改写）。

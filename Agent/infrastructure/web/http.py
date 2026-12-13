@@ -292,10 +292,9 @@ def _parse_doh_response(response, host, resolver_url):
 
 
 #: 出站请求头。``Accept-Encoding`` 是**显式且刻意**的：不申领 brotli。
-#: 真机教训（2026-10-04）：不写该头时 httpx 会申领 ``br``，Bing 照办返回
-#: brotli 内容，而本机 httpx 的 brotli 解码失败 → 整个 ``internet_search``
-#: 抛 ``DecodingError``、被归一化为"联网搜索暂时不可用"——**工具从上线起
-#: 在真机上一直不可用**，静态测试与替身 client 都测不到（它们不压缩）。
+#: 不写该头时 httpx 会申领 ``br``，服务端照办返回 brotli 内容，而本机 httpx
+#: 的 brotli 解码失败 → 整个 ``internet_search`` 抛 ``DecodingError``、被
+#: 归一化为"联网搜索暂时不可用"。静态测试与替身 client 不压缩，测不到该问题。
 _REQUEST_HEADERS = {
     "Accept": "text/html,application/xhtml+xml",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
@@ -323,10 +322,10 @@ async def _get_limited(client: httpx.AsyncClient, url: str, params=None, *, conn
             if len(body) > max_bytes:
                 raise WebResearchError("网页内容过大，已停止读取", reason="oversize")
         # ``aiter_bytes()`` 返回的**已是解压后**的字节；把原来的实体头照抄进
-        # 新 Response 会让读取方**再解压一次**（真机表现为
-        # ``DecodingError: Error -3 while decompressing data: incorrect header
-        # check``，被归一化成"联网搜索暂时不可用"）。故剥掉已失效的
-        # content-encoding / content-length。
+        # 新 Response 会让读取方**再解压一次**（``DecodingError: Error -3
+        # while decompressing data: incorrect header check``，被归一化成
+        # "联网搜索暂时不可用"）。故剥掉已失效的 content-encoding /
+        # content-length。
         headers = {
             key: value for key, value in response.headers.items()
             if key.lower() not in ("content-encoding", "content-length")

@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""真实旅行 Provider adapter 配置（B07-C11-E / B07-C36；fail-closed）。
+"""真实旅行 Provider adapter 配置（fail-closed）。
 
 配置来源：
 
 - ``AMAP_API_KEY``/``AMAP_API_URL``——高德 REST（默认 v3 根路径）；
 - ``WEATHER_API_URL``（``WEATHER_API_KEY`` 存在性参与半配置校验；
   Open-Meteo 无鉴权）；
-- ``AMAP_MCP_ENDPOINT``/``AMAP_MCP_TRANSPORT``——
-  高德 MCP（B07-C36；**纯增量**能力：测距与 POI 在 REST 侧没有对应实现，
-  故没有"二选一"，只有"装或不装"）。凭据沿用 ``AMAP_API_KEY``，不另设键。
+- ``AMAP_MCP_ENDPOINT``/``AMAP_MCP_TRANSPORT``——高德 MCP（纯增量能力：
+  测距与 POI 在 REST 侧没有对应实现，故没有"二选一"，只有"装或不装"）。
+  凭据沿用 ``AMAP_API_KEY``，不另设键。
 
 **为什么不复用 ``AMAP_MCP_URL``**：那是旧栈（``Agent/services/
-amap_mcp_service.py``）的键，且默认值指向 ``/sse``——实测那是**旧版、
-参数面更小**的端点（``/mcp`` 是其超集）。复用键名等于把规范路径钉死在
-较差的传输上，还会让旧部署的遗留键**隐式开启**规范路径（与"不因 env
-存在与否隐式启用"相反）。旧键保持零接触，仍只由旧栈读取。
+amap_mcp_service.py``）的键，且默认值指向 ``/sse``——实测那是旧版、参数面
+更小的端点（``/mcp`` 是其超集）。复用键名等于把规范路径钉死在较差的传输
+上，还会让旧部署的遗留键隐式开启规范路径（与"不因 env 存在与否隐式启用"
+相反）。旧键保持零接触，仍只由旧栈读取。
 
 fail-closed 规则：
 

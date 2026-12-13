@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""高德交通可达性 adapter（B07-C15；``infrastructure`` 层）。
+"""高德交通可达性 adapter。
 
 实现领域契约 :class:`TransitProvider`（``/direction/transit/integrated``
 整合公交接口——与路线 adapter 同一高德 REST 服务族、同配置域，零新增

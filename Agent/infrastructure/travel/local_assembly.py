@@ -30,15 +30,13 @@ from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritagePro
 
 __all__ = ["TravelAssemblyError", "LocalTravelProviderBundle", "build_local_travel_providers"]
 
-#: 分日餐饮事实供给的检索参数（E1/D-22：**装配层服务参数**，不是领域
-#: 规则——domain 引擎只消费注入的 ``poi_lookup``，查询词/半径/条数的
-#: 选择在装配层）。
+#: 分日餐饮事实供给的检索参数（装配层服务参数，不是领域规则——domain
+#: 引擎只消费注入的 ``poi_lookup``，查询词/半径/条数的选择在装配层）。
 #:
-#: 选 ``地方菜`` 是 C37 真机实测逐词比对后的结论（咸阳市区同一坐标、
-#: 同半径同条数）：``餐厅``/``中餐`` 等宽泛词在市中心商圈会大量命中
-#: 酒店宴会厅与自助餐厅；``非遗美食`` 贴题但可能触发上游静默降级为
-#: 同城泛景点（C34 契约实测）。残余风险：酒店为主的商圈仍可能混入
-#: 酒店餐饮，供给侧不做二次过滤，消费侧一律标"未核实"。
+#: 选 ``地方菜`` 是逐词比对后的结论（咸阳市区同一坐标、同半径同条数）：
+#: ``餐厅``/``中餐`` 等宽泛词在市中心商圈会大量命中酒店宴会厅与自助餐厅；
+#: ``非遗美食`` 贴题但可能触发上游静默降级为同城泛景点。残余风险：酒店
+#: 为主的商圈仍可能混入酒店餐饮，供给侧不做二次过滤，消费侧一律标"未核实"。
 _MEAL_SEARCH_KEYWORD = "地方菜"
 _MEAL_SEARCH_RADIUS_METERS = 3000
 _MEAL_SEARCH_LIMIT = 3
@@ -49,12 +47,11 @@ class TravelAssemblyError(Exception):
 
 
 def make_meal_poi_lookup(poi):
-    """构造分日餐饮候选检索闭包（E1 事实前供给；``poi`` 为 None 返回 None）。
+    """构造分日餐饮候选检索闭包（事实前供给；``poi`` 为 None 返回 None）。
 
     查询词/半径/条数是**装配层服务参数**（模块常量）；domain 引擎只消费
     注入的 callable（构造期注入，与 route/weather provider 同模式），不做
-    检索决策。照单全收：不排序、不声称最近、不写距离（检索结果不含距离，
-    C34 契约）。
+    检索决策。照单全收：不排序、不声称最近、不写距离（检索结果不含距离）。
     """
     if poi is None:
         return None
@@ -79,8 +76,8 @@ class LocalTravelProviderBundle:
     """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 返回的能力包。
 
     ``planner`` 为组合根消费的必备项；``geocoding`` 供出发地解析；
-    ``distance``/``poi`` 为 B07-C36 的 MCP 增量能力（未配置时为 ``None``）；
-    ``mcp_client`` 供 D-22 薄注册的工具发现（未配置时为 ``None``）。
+    ``distance``/``poi`` 为 MCP 增量能力（未配置时为 ``None``）；
+    ``mcp_client`` 供薄注册的工具发现（未配置时为 ``None``）。
 
     各 provider 属性都可能为 ``None``——消费方必须自己判空，不能假定
     装配成功（"未装配"是正常状态，不是异常）。
@@ -97,9 +94,9 @@ class LocalTravelProviderBundle:
         self.weather = weather
         self.transit = transit
         self.mcp_client = mcp_client
-        # E1 事实前供给：餐饮候选检索服务（分日 context 的 nearby_food）。
-        # 构造期自建（POI 未装配时为 None）；检索参数见模块常量——它们是
-        # 装配层服务参数，用不用候选由模型决定。
+        # 餐饮候选检索服务（分日 context 的 nearby_food）。构造期自建
+        # （POI 未装配时为 None）；检索参数见模块常量——它们是装配层服务
+        # 参数，用不用候选由模型决定。
         self.meal_poi_lookup = self.build_meal_poi_lookup()
         self._closables = tuple(closables)
         self._close_task: asyncio.Task | None = None
@@ -108,12 +105,11 @@ class LocalTravelProviderBundle:
         self.mcp_read_specs: tuple | None = None
 
     async def discover_mcp_read_tools(self) -> tuple:
-        """装配期发现薄注册工具面（D-22；幂等，失败降级为空元组）。
+        """装配期发现薄注册工具面（幂等，失败降级为空元组）。
 
-        推翻 C36"装配期不握手"的就是这一步：薄注册工具必须在目录构建
-        前拿到 ``list_tools`` 清单，否则模型永远看不到它们。失败语义按
-        D-22 替代条款——**降级为能力缺席**（固定 warning，进程照常），
-        不阻断启动、不静默换实现。结果幂等缓存：重复调用零开销。
+        薄注册工具必须在目录构建前拿到 ``list_tools`` 清单，否则模型永远
+        看不到它们。失败降级为能力缺席（固定 warning，进程照常），不阻断
+        启动、不静默换实现。结果幂等缓存：重复调用零开销。
         """
         if self.mcp_read_specs is not None:
             return self.mcp_read_specs
@@ -125,10 +121,9 @@ class LocalTravelProviderBundle:
             specs = await client.list_tools()
         except asyncio.CancelledError:
             # 仅装配期成立：本方法无外部取消源，CancelledError 归因于握手
-            # 内部的 AnyIO task group 收尾（实测端点不可达即此形态——
-            # ExceptionGroup 内含 CancelledError，穿透 client 的
-            # ``except Exception``）。按 D-22 降级缺席；运行期
-            # ``call_tool`` 的取消穿透纪律不受影响。
+            # 内部的 AnyIO task group 收尾（端点不可达时 ExceptionGroup 内含
+            # CancelledError，穿透 client 的 ``except Exception``）。按失败
+            # 降级缺席；运行期 ``call_tool`` 的取消穿透纪律不受影响。
             logging.getLogger(__name__).warning(
                 "高德 MCP 握手在收尾中被取消（端点不可达的常见形态），"
                 "按失败降级：薄注册工具缺席",
@@ -145,7 +140,7 @@ class LocalTravelProviderBundle:
         return self.mcp_read_specs
 
     def build_meal_poi_lookup(self):
-        """构造分日餐饮候选检索闭包（E1 事实前供给；None = POI 未装配）。"""
+        """构造分日餐饮候选检索闭包（None = POI 未装配）。"""
         return make_meal_poi_lookup(self.poi)
 
     async def aclose(self) -> None:
@@ -244,16 +239,16 @@ def build_local_travel_providers(env: Mapping[str, str] | None = None):
         geocoding_provider=geocoding,
         heritage_profile_reader=projects,
         knowledge_fill_source=projects,
-        # B07-C37 的 POI 能力接进规划器的职责在 E1 重定位：引擎不再检索
-        # 注入午餐（poi_provider 保留给需要它的消费者）；餐饮事实改走
-        # 事实前供给（poi_lookup 闭包，构造期注入，进分日 context）。
+        # POI 能力不再由规划器检索午餐（poi_provider 保留给需要它的消费
+        # 者）；餐饮事实改走事实前供给（poi_lookup 闭包，构造期注入，进
+        # 分日 context）。
         poi_provider=poi,
         poi_lookup=make_meal_poi_lookup(poi),
     )
     return LocalTravelProviderBundle(
         planner, geocoding, closables, distance=distance, poi=poi,
         route=route, weather=weather, transit=transit,
-        # D-22 薄注册：客户端实例交给 bundle，供装配期 list_tools 发现
-        # 与薄工具调用共用（与 distance/poi 厚 adapter 同一会话 owner）。
+        # 客户端实例交给 bundle，供装配期 list_tools 发现与薄工具调用共用
+        # （与 distance/poi 厚 adapter 同一会话 owner）。
         mcp_client=mcp_client if config.mcp is not None else None,
     )
