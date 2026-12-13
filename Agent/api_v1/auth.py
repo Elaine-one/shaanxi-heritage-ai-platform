@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Canonical API 身份验证能力（B07-C1；2026-09-02 安全修正后最终契约）。
+"""Canonical API 身份验证能力。
 
-认证边界（经用户授权的 B07-C1 决定 + 安全修正）：
+认证边界：
 
 - 身份只通过显式依赖注入的 ``IdentityProvider`` 获取（``CanonicalDeps``）；
   不得通过全局可变变量、ContextVar、请求 body、query 或 ``X-Actor-User-Id``
   header 获取身份；
 - 复用现有 Django 登录态：浏览器携带 Django ``sessionid`` Cookie；未带或无效
   sessionid 统一 ``UNAUTHENTICATED``（401），不得泄露资源存在性；
-- 认证顺序（安全修正后最终顺序，对 unsafe 请求 session 判定一律先于 CSRF）：
+- 认证顺序（对 unsafe 请求，session 判定先于 CSRF）：
   1. 所有请求先经 Django safe identity verification 验证 session（GET 调用）；
   2. session 缺失/无效 → ``UNAUTHENTICATED``，不再进行任何 CSRF 校验；
   3. session 有效且方法为 GET/HEAD/OPTIONS → 认证完成；
@@ -49,7 +49,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 """RFC 7231 safe/幂等读方法：仅需 session 身份判定，不要求 CSRF。"""
 
 FORWARDABLE_HEADERS = ("cookie", "x-csrftoken", "origin", "referer")
-"""Agent→Django 转发白名单（安全修正）：浏览器凭据 + CSRF 来源证据。
+"""Agent→Django 转发白名单：浏览器凭据 + CSRF 来源证据。
 
 ``Cookie``/``X-CSRFToken`` 供 session 与 CSRF token 校验；``Origin``/
 ``Referer`` 供 Django CSRF 来源校验（``CsrfViewMiddleware`` 对带 Origin 的
@@ -92,7 +92,7 @@ def _forwardable_headers(request: Request) -> dict[str, str]:
 class IdentityProvider(Protocol):
     """canonical API 的身份验证能力协议（显式 DI，可替换）。
 
-    实现契约（安全修正后最终顺序）：
+    实现契约（认证顺序）：
     - 所有请求先验证 session：session 缺失/无效 → 抛 ``UNAUTHENTICATED``
       （缺失与无效不得区分），**不再进行任何 CSRF 校验**；
     - session 有效且 ``request.method`` 为 safe 方法 → 返回身份；
@@ -109,7 +109,7 @@ class DjangoSessionIdentityProvider:
     """生产身份提供方：经 Django 内部验证 endpoint 判定 Session + CSRF。
 
     对 Django endpoint（``/api/agent-auth/verify/``，backend
-    ``agent_auth.py``）的调用分两段（安全修正后）：
+    ``agent_auth.py``）的调用分两段：
 
     - 第 1 段（所有请求）：以 **GET** 调用，由 SessionMiddleware +
       AuthenticationMiddleware 判定 session，仅返回 ``{"user_id": ...}``；

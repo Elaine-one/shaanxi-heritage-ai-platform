@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Canonical API request/response schema（B06）。
+"""Canonical API request/response schema。
 
 - 全部 request/response 使用 Pydantic，``extra="forbid"``；
-- canonical ID 字段经 B01 ``validate_id`` 校验，不接受旧 session_id 或任意文本；
+- canonical ID 字段经 ``validate_id`` 校验，不接受旧 session_id 或任意文本；
 - 不暴露完整内部 Recovery、auth、service client 或敏感数据。
 """
 
@@ -70,7 +70,7 @@ __all__ = [
 class ThreadCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # owner 由 X-Actor-User-Id header 提供；不在 body 指定（禁止伪造他人创建）。
+    # owner 来自认证后的 actor，不在 body 指定（禁止伪造他人创建）。
     display_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -93,7 +93,7 @@ class ThreadResponse(BaseModel):
 
 
 class ThreadListResponse(BaseModel):
-    """GET /threads 响应（B07-C3.1）：仅本人未删除 Thread，keyset 分页。
+    """GET /threads 响应：仅本人未删除 Thread，keyset 分页。
 
     稳定排序 ``(updated_at, thread_id)`` 倒序；``next_cursor`` 为下一页
     起点（``None`` = 已到末尾）。"""
@@ -105,7 +105,7 @@ class ThreadListResponse(BaseModel):
 
 
 class TranscriptMessageResponse(BaseModel):
-    """Transcript 单条消息的传输表示（B07-C3；完整无损语义，含 provenance）。"""
+    """Transcript 单条消息的传输表示（完整无损语义，含 provenance）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -121,7 +121,7 @@ class TranscriptMessageResponse(BaseModel):
 
 
 class TranscriptResponse(BaseModel):
-    """GET /threads/{thread_id}/transcript 响应（B07-C3）。
+    """GET /threads/{thread_id}/transcript 响应。
 
     cursor pagination 仅在传输层：``after`` 为已读到的最大 sequence
     （返回 sequence > after 的消息）；``next_after`` 为下一页起点，
@@ -141,7 +141,7 @@ class TranscriptResponse(BaseModel):
 
 
 class ReportActionRequirement(BaseModel):
-    """UI 报告动作声明的核心要求（C71 §5：来源固定为用户消息）。"""
+    """UI 报告动作声明的核心要求（来源固定为用户消息）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -150,16 +150,20 @@ class ReportActionRequirement(BaseModel):
 
 
 class ReportActionRequest(BaseModel):
-    """UI 报告动作（C71 §6）：服务端直接建操作，不由前端注入保存文字。
-
-    ``expected_revision_id``/``expected_draft_version`` 由服务端按请求时刻
-    的草稿状态填写，前端不得自报；这里只承载用户选定用途与核心要求。
-    """
+    """Request a report using the plan and requirements displayed to the user."""
 
     model_config = ConfigDict(extra="forbid")
 
     purpose: str = Field(pattern="^(draft|executable)$")
     core_requirements: list[ReportActionRequirement] = Field(default_factory=list)
+    expected_revision_id: str | None = Field(default=None, min_length=1, max_length=64)
+    expected_draft_version: int | None = Field(default=None, strict=True, ge=1)
+
+    @model_validator(mode="after")
+    def require_source_pair(self):
+        if (self.expected_revision_id is None) != (self.expected_draft_version is None):
+            raise ValueError("工作稿版本与需求版本必须同时提供")
+        return self
 
 
 class KnowledgeTurn(BaseModel):
@@ -206,7 +210,7 @@ class RunResponse(BaseModel):
 
 
 class PendingInteractionBrief(BaseModel):
-    """活动 Run 挂起的待答交互（B07-C22 二期刷新恢复重建用）。
+    """活动 Run 挂起的待答交互（刷新恢复重建用）。
 
     仅投影前端渲染必需字段；``run_id`` 复用所属 Run（resume 端点路径
     参数）。
@@ -220,9 +224,9 @@ class PendingInteractionBrief(BaseModel):
     options: list[str] = []
     multi_select: bool = False
     allow_free_text: bool = True
-    # T3：批量题目（空=单题旧形态）。**刷新恢复必须携带**——否则前端重建
-    # 时退化为单题卡，用户按单题作答会被 answers_count_mismatch 整批拒绝，
-    # 形成永久不可答（审核 P1-1）。
+    # 批量题目（空=单题旧形态）。刷新恢复必须携带——否则前端重建时退化
+    # 为单题卡，用户按单题作答会被 answers_count_mismatch 整批拒绝，形成
+    # 永久不可答。
     questions: list[dict[str, Any]] = []
     # 规划字段名（单题卡按 field 回写草稿时需要）。
     field: str = ""
@@ -234,7 +238,7 @@ class PendingInteractionBrief(BaseModel):
 
 
 class ActiveRunBrief(BaseModel):
-    """活动 Run 的最小视图（B07-C16 D-3 刷新恢复）。"""
+    """活动 Run 的最小视图（刷新恢复）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -243,7 +247,7 @@ class ActiveRunBrief(BaseModel):
     # Run 种类（generation=旅行候选生成；None/缺省=普通对话 Run），
     # 前端据此选择恢复路径（生成面板 vs 对话流订阅）。
     run_kind: str | None = None
-    # 挂起中的待答交互（waiting_for_user 时非空；B07-C22 二期）。
+    # 挂起中的待答交互（waiting_for_user 时非空）。
     pending_interaction: PendingInteractionBrief | None = None
 
     @field_validator("run_id")
@@ -253,7 +257,7 @@ class ActiveRunBrief(BaseModel):
 
 
 class ThreadActiveRunResponse(BaseModel):
-    """GET /threads/{thread_id}/runs/active 响应（B07-C16 D-3）。
+    """GET /threads/{thread_id}/runs/active 响应。
 
     ``run`` 为 ``None`` 表示当前无活动 Run（全部终态或从未创建）。
     """
@@ -333,7 +337,7 @@ class CancelRunRequest(BaseModel):
 
 
 class ResumeAnswerItem(BaseModel):
-    """T3 批量答案的一项（字段冻结：id + answer）。"""
+    """批量答案的一项（字段冻结：id + answer）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -453,7 +457,7 @@ class ArtifactResponse(BaseModel):
 
 
 class ErrorResponse(BaseModel):
-    """统一错误 payload（B01 HarnessError 的 HTTP 表示）。"""
+    """统一错误 payload（``HarnessError`` 的 HTTP 表示）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -463,13 +467,13 @@ class ErrorResponse(BaseModel):
     details: dict[str, Any] | None = None
 
 
-# ── 交互式非遗旅行规划（B07-C10；§7.5） ─────────────────────────────────
+# ── 交互式非遗旅行规划 ─────────────────────────────────────────────────
 
 _HERITAGE_ID_PATTERN = "^heritage-[1-9][0-9]{0,9}$"
 
 
 class PlanningFieldUpdate(BaseModel):
-    """单条受控字段更新（值由服务端 :mod:`Agent.domain.planning` 校验）。"""
+    """单条受控字段更新（值由 :mod:`Agent.domain.planning_draft.planning` 校验）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -655,7 +659,7 @@ class PlanningCandidateActivityResponse(BaseModel):
 
 
 class PlanningCandidateProfileResponse(BaseModel):
-    """项目内容事实投影（B07-C20；只读事实源公开字段，缺失即空）。"""
+    """项目内容事实投影（只读事实源公开字段，缺失即空）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -709,7 +713,7 @@ class PlanningCandidateReturnResponse(PlanningCandidateReturnSegmentResponse):
 
 
 class PlanningCandidateWeatherResponse(BaseModel):
-    """天气窗口投影（B07-C12.1：归属地点随窗口透出，可追溯到行程日）。"""
+    """天气窗口投影：归属地点随窗口透出，可追溯到行程日。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -722,7 +726,7 @@ class PlanningCandidateWeatherResponse(BaseModel):
 
 
 class PlanningCandidateTransitResponse(BaseModel):
-    """出发段交通可达性投影（B07-C15：含显式不可达选项，如实透出）。"""
+    """出发段交通可达性投影：含显式不可达选项，如实透出。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -734,7 +738,7 @@ class PlanningCandidateTransitResponse(BaseModel):
 
 
 class PlanningCandidateArtifactResponse(BaseModel):
-    """候选/动作响应携带的报告 artifact 引用（B07-C14 §1.6）。
+    """候选/动作响应携带的报告 artifact 引用。
 
     confirmed 态读 committed 时按 ``(revision_id, "html")`` 查询；候选期
     三态与 accept/discard 动作恒 null。format 显式携带（v1.0 恒 html）。
@@ -748,7 +752,7 @@ class PlanningCandidateArtifactResponse(BaseModel):
 
 
 class PlanningNarrationStopNoteResponse(BaseModel):
-    """单站叙述投影（B07-C21；模型撰写层输出，非事实来源）。"""
+    """单站叙述投影（模型撰写层输出，非事实来源）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -758,7 +762,7 @@ class PlanningNarrationStopNoteResponse(BaseModel):
 
 
 class PlanningNarrationDayNoteResponse(BaseModel):
-    """单日叙述投影（B07-C21；当日标题与导读）。"""
+    """单日叙述投影（当日标题与导读）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -768,7 +772,7 @@ class PlanningNarrationDayNoteResponse(BaseModel):
 
 
 class PlanningNarrationResponse(BaseModel):
-    """行程叙述投影（B07-C21）。
+    """行程叙述投影。
 
     ``unverified`` 条目是平台**无事实来源**的 AI 建议（餐厅/住宿/费用/
     电话等），呈现层必须与事实区物理隔开并显式标注「未核实」。
@@ -831,12 +835,12 @@ class PlanningReportSaveRequest(BaseModel):
 
 
 class PlanningCandidateActionResponse(BaseModel):
-    """候选接受/最终确认/废弃响应（B07-C13：confirm 拆分）。
+    """候选接受/最终确认/废弃响应（confirm 拆分）。
 
     ``status`` 为动作后的真实草稿状态（discard 按就绪派生
     READY/COLLECTING）；``version`` 为动作后草稿 version（乐观并发
     凭据，后续 PATCH 以此为基）；``artifact`` 仅 finalize 成功后为
-    ready 报告引用（B07-C14），accept/discard 恒 null。
+    ready 报告引用，accept/discard 恒 null。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -849,10 +853,10 @@ class PlanningCandidateActionResponse(BaseModel):
 
 
 class PlanningSavedPlanArtifactResponse(BaseModel):
-    """我的规划列表行的报告 artifact 引用（B07-C14 §1.5）。
+    """我的规划列表行的报告 artifact 引用。
 
     列表行不携带 format（finalize 联动 artifact 恒 html）；无 artifact
-    的行（C14 前旧 committed）为 null，前端如实不渲染报告入口。
+    的行（早期已提交数据）为 null，前端如实不渲染报告入口。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -862,13 +866,13 @@ class PlanningSavedPlanArtifactResponse(BaseModel):
 
 
 class PlanningSavedPlanResponse(BaseModel):
-    """我的规划列表行（B07-C14 GET /plans）。
+    """我的规划列表行（GET /plans）。
 
-    ``summary_available=False`` 表示该行 payload 解析失败（韧性降级，
-    §1.5）：仅标识字段如实呈现，行程摘要字段（origin_name/day_count/
-    stop_count/heritage_names/pending_count）为 None/空，不伪造数据。
-    ``pending_count`` 与 accept 门 ``open_items`` 同口径（requires_
-    confirmation 的待确认 + 取舍之和）。
+    ``summary_available=False`` 表示该行 payload 解析失败（韧性降级）：
+    仅标识字段如实呈现，行程摘要字段（origin_name/day_count/stop_count/
+    heritage_names/pending_count）为 None/空，不伪造数据。
+    ``pending_count`` 与 /plans 报告行同一口径：``ActivityPlan.findings()``
+    的数量。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -888,7 +892,7 @@ class PlanningSavedPlanResponse(BaseModel):
 
 
 class PlanningPlanListResponse(BaseModel):
-    """我的规划列表响应（B07-C14 GET /plans；keyset 分页语义同 threads）。"""
+    """我的规划列表响应（GET /plans；keyset 分页语义同 threads）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -897,7 +901,7 @@ class PlanningPlanListResponse(BaseModel):
 
 
 class PlanningReportRowResponse(BaseModel):
-    """GET /plans 的 C71 报告行：每 Plan 一条最新保存报告。"""
+    """GET /plans 的报告行：每 Plan 一条最新保存报告。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -920,7 +924,7 @@ class PlanningReportRowResponse(BaseModel):
 
 
 class PlanningReportListResponse(BaseModel):
-    """GET /plans 响应（C71：以 latest_report_id 为唯一列表入口）。"""
+    """GET /plans 响应（以 latest_report_id 为唯一列表入口）。"""
 
     model_config = ConfigDict(extra="forbid")
 

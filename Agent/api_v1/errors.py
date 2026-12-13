@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
-"""统一错误映射（B06）：B01 HarnessError / ErrorCode / http_status_for 为唯一来源。
+"""统一错误映射：``HarnessError`` / ``ErrorCode`` / ``http_status_for`` 为唯一来源。
 
 不新建 API 私有错误码；不泄露 stack trace / 内部对象 / 文件路径 / 密钥 /
-raw recovery state / 原始 provider 异常。B07-C3.2 补强：Query/path 校验
-（FastAPI ``RequestValidationError``）与 body 校验（pydantic
-``ValidationError``）统一映射为 canonical 422 错误形状（此前 Query 校验
-落 FastAPI 默认 handler，body 为 ``{"detail": ...}``，与统一错误契约
-不一致）；422 details 只保留 ``loc/msg/type``，不回显请求原文
+raw recovery state / 原始 provider 异常。FastAPI ``RequestValidationError``
+（query/path）与 pydantic ``ValidationError``（body）统一映射为 canonical
+422 错误形状；422 details 只保留 ``loc/msg/type``，不回显请求原文
 （``input``/``ctx``）。
 """
 
@@ -45,7 +43,7 @@ def _error_content(code: str, message: str, **extra) -> dict:
     }}}}
 
 
-# OpenAPI 统一错误响应文档（B07-C3.2）：状态码集合与
+# OpenAPI 统一错误响应文档：状态码集合与
 # ``core.contracts.http_status_for`` 映射值集合完全一致（401/403/404/409/
 # 410/422/500/502/503），由契约测试锁定。响应体形状唯一来源仍是本模块的
 # handlers；此处只做文档声明，不构成第二套错误定义。
@@ -79,6 +77,10 @@ OPENAPI_ERROR_RESPONSES: dict[int, dict] = {
               details={"errors": [{"loc": ["query", "limit"],
                                    "msg": "输入应为小于或等于 100 的整数",
                                    "type": "less_than_equal"}]})},
+    429: {"description": "知识问答限流（KNOWLEDGE_RATE_LIMITED；retryable）",
+          "content": _error_content(
+              "KNOWLEDGE_RATE_LIMITED", "非遗问答请求较多，请稍后再试。",
+              retryable=True)},
     500: {"description": "服务器内部错误（TOOL_ERROR / CHECKPOINT_FAILURE；"
           "不泄露内部异常详情）",
           "content": _error_content(
@@ -98,10 +100,9 @@ OPENAPI_ERROR_RESPONSES: dict[int, dict] = {
 def _safe_error_items(errors: list[Any]) -> list[dict[str, Any]]:
     """提炼校验错误的安全字段（loc/msg/type），剔除 input/ctx/url 回显。
 
-    B07-C3.3 补强：自定义 field validator 抛出的 ``value_error`` 其 msg
-    是异常原文（可内嵌原始输入，如 validate_id 的"收到: {value!r}"），
-    一律替换为固定文案；pydantic 内建校验的 msg 是固定模板（不含
-    input 值），原样保留。
+    自定义 field validator 抛出的 ``value_error`` 其 msg 是异常原文（可
+    内嵌原始输入，如 validate_id 的"收到: {value!r}"），一律替换为固定
+    文案；pydantic 内建校验的 msg 是固定模板（不含 input 值），原样保留。
     """
     items: list[dict[str, Any]] = []
     for err in errors:
@@ -175,7 +176,7 @@ def register_error_handlers(app) -> None:
         # canonical ID 校验（validate_id）、cursor 解码等抛 ValueError →
         # 统一 VALIDATION_ERROR 422。message 必须是固定文案：异常文本可能
         # 含原始 path/query/cursor/非法 ID 原文（如 validate_id 与 cursor
-        # 校验的失败原因），一律不回显（正式规格 §152 safe message）。
+        # 校验的失败原因），一律不回显。
         return JSONResponse(
             status_code=422,
             content=HarnessError(

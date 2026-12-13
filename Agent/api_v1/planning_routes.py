@@ -1,18 +1,8 @@
 # -*- coding: utf-8 -*-
-"""交互式非遗旅行规划与候选行程路由（B07-C10 确立；B07-C14 自 routes.py
-拆分——routes.py 六组职责超长，planning/candidate 组独立成模块，纯移动
-零行为变化，URL 与请求/响应形状不变）。
+"""规划需求、工作稿和攻略的 HTTP 读写入口。
 
-- 交互式规划组（§7.5）：bootstrap / drafts（create-or-get、读取、受控
-  更新）/ start（生成入口）；
-- 候选行程组（§7.7）：candidate 读取 / accept / finalize / discard。
-
-边界：本模块端点只承载"收集条件 → 就绪判定 → 受控 start gate"与候选
-裁决生命周期。收藏经注入的 ``UserFavoritesProvider``（Django session
-决定用户，allow-list 投影）；草稿经注入的 ``planning_repo``（每 Thread
-至多一份，actor+thread 严格隔离）。任何真实路线生成/Run/Artifact 均不
-在 bootstrap/drafts 路径创建；认证与 deps seam 复用 routes 模块单点
-（``require_actor``/``_deps``），不得另立身份解析。
+这里按登录用户与会话读取草稿和报告，并将版本与可交付状态投影给工作台。
+行程编辑、模型运行和报告发布由各自的应用服务执行。
 """
 
 from __future__ import annotations
@@ -33,7 +23,6 @@ from Agent.domain.planning_draft.planning import (
     CANDIDATE_PHASE_STATUSES,
     FieldSpecError as PlanningFieldSpecError,
     PlanningDraftStatus,
-    START_ENTRY_STATUSES,
     TravelPlanningCoordinator,
     ready_or_collecting,
 )
@@ -62,7 +51,6 @@ from .schemas import (
     PlanningCandidateNoteResponse,
     PlanningCandidateProfileResponse,
     PlanningCandidateResponse,
-    PlanningCandidateStopResponse,
     PlanningCandidateTransitResponse,
     PlanningCandidateWeatherResponse,
     PlanningChoiceCardResponse,
@@ -78,8 +66,8 @@ from .schemas import (
 )
 from Agent.orchestration.travel_candidate_actions import InMemoryCandidateTransitions
 
-# 产品资源 router：统一错误响应文档（B07-C3.2）——与 routes.product router
-# 同一状态码集合约定，payload 形状唯一来源仍是 errors.py handlers。
+# 产品资源 router：统一错误响应文档——与 routes.product router 同一状态码
+# 集合约定，payload 形状唯一来源仍是 errors.py handlers。
 planning_router = APIRouter(
     prefix="/api/v1", responses=OPENAPI_ERROR_RESPONSES,
 )
@@ -136,11 +124,9 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
         except Exception:  # noqa: BLE001 — 历史/损坏 payload 不伪造数量
             result["pending_count"] = None
     if operation["status"] != "saved":
-        # C71 §7：更新失败/未完成时，最新**成功**报告的入口仍可恢复——
-        # 前端不猜测、不翻历史列表，服务端单点给出 last_saved 摘要。
-        # 独立审阅已退役（review 投影随之删除）：此前这里 import 已不存在的
-        # public_review，导致"更新失败后旧报告入口"整条路径 500（真机
-        # 2026-11-08 E2E 复现）；review 字段一并移除，前端按可选处理。
+        # 更新失败/未完成时，最新**成功**报告的入口仍可恢复——前端不猜测、
+        # 不翻历史列表，服务端单点给出 last_saved 摘要。独立审阅已退役，
+        # review 投影随之删除，前端按可选字段处理。
         plan = deps.plan_repo.get_plan(operation["plan_id"], actor)
         if plan is not None and plan.latest_report_id:
             artifact = deps.artifact_service.get(plan.latest_report_id, actor)
@@ -148,6 +134,7 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
                 metadata = artifact.metadata or {}
                 result["last_saved"] = {
                     "artifact_id": artifact.artifact_id,
+                    "source_revision_id": artifact.revision_id,
                     "report_version": metadata.get("report_version"),
                     "assessment": metadata.get("assessment"),
                     "content_url": f"/api/v1/artifacts/{artifact.artifact_id}/content",
@@ -395,16 +382,7 @@ async def update_planning_draft(
 
 
 
-# 可直接发起生成的草稿状态——与生成 runner 同源（domain
-# ``START_ENTRY_STATUSES`` 共享常量，B07-C13 防漂移；契约测试锁定相等）。
-# READY=首次；候选期三态=修改/接受后重新生成；FAILED/CANCELLED=重试；
-# CONFIRMED=确认后修订。COLLECTING 不在列（字段未定稿）；GENERATING 由
-# 幂等/孤儿恢复分支处理。
-_START_ALLOWED_STATUSES = START_ENTRY_STATUSES
-
-
-# ── 候选行程（B07-C11-E 确立，B07-C13 扩展）：受控预览 / 接受 / 最终
-#    确认 / 废弃 ────────────────────────────────────────────────────────
+# ── 候选行程：受控预览 / 接受 / 最终确认 / 废弃 ─────────────────────────
 #
 # 候选内容只读自 revision payload（``candidate_from_payload`` 无损往返），
 # 不在 API 层构造或改写行程事实；接受/最终确认/废弃经候选事务协调器
@@ -419,14 +397,13 @@ def _candidate_not_found() -> HarnessRuntimeError:
 
 
 def _locate_candidate_for_read(deps: CanonicalDeps, draft, actor: str):
-    """按草稿状态派生 revision 读取源（B07-C13 候选读取矩阵；缺失统一
-    404，不泄露存在性）。
+    """按草稿状态派生 revision 读取源（缺失统一 404，不泄露存在性）。
 
     - 候选期三态（CANDIDATE_READY/EDIT_REQUESTED/APPROVED）→ candidate
       指针；
-    - CONFIRMED → committed 指针；为空时回读 candidate 指针（C11-E
-      遗留数据只读兼容 shim，决策 D-1：零 DDL/DML，遗留线程不可
-      accept/finalize，仅保证历史已保存行程可读）；
+    - CONFIRMED → committed 指针；为空时回读 candidate 指针（遗留数据只读
+      兼容：不写库，遗留线程不可 accept/finalize，仅保证历史已保存行程
+      可读）；
     - 其余状态 → 404。
     """
     plans = _plan_repo(deps).list_plans_by_thread(draft.thread_id, actor)
@@ -465,10 +442,10 @@ def _note_payloads(items):
 def _candidate_artifact_ref(
     deps: CanonicalDeps, actor: str, revision,
 ) -> PlanningCandidateArtifactResponse | None:
-    """按 (revision, "html") 查询报告 artifact 引用（B07-C14 §1.6）。
+    """按 (revision, "html") 查询报告 artifact 引用。
 
-    finalize 成功后 artifact 必在（同事务落位）；无 artifact（候选期、
-    C14 前旧 committed）如实 None——前端不渲染报告入口。
+    finalize 成功后 artifact 必在同事务落位；无 artifact（候选期或更早的
+    已提交数据）如实 None——前端不渲染报告入口。
     """
     artifact = _artifact_svc(deps).find_for_revision(
         revision.revision_id, "html", actor,
@@ -482,7 +459,7 @@ def _candidate_artifact_ref(
 
 
 def _narration_payload(narration):
-    """行程叙述投影（B07-C21；缺席即 None——叙述是呈现增强）。"""
+    """行程叙述投影；缺席即 None——叙述是呈现增强。"""
     if narration is None:
         return None
     return PlanningNarrationResponse(
@@ -605,7 +582,7 @@ def _candidate_payload(draft, plan, revision, itinerary, *, artifact=None):
             )
             for p in itinerary.profiles
         ],
-        # B07-C21：模型撰写层叙述（缺席即 None——候选不依赖叙述成立）。
+        # 模型撰写层叙述（缺席即 None——候选不依赖叙述成立）。
         narration=_narration_payload(itinerary.narration),
         pending_items=_note_payloads(itinerary.pending_items),
         tradeoffs=_note_payloads(itinerary.tradeoffs),
@@ -638,12 +615,12 @@ async def get_planning_candidate(
 
 
 def _candidate_transitions(deps: CanonicalDeps):
-    """解析候选事务协调器（B07-C12.1 跨仓储原子语义）。
+    """解析候选事务协调器。
 
-    优先使用组合根装配的 MySQL 单事务协调器；未装配（InMemory 测试组合）
-    时以内存协调器按需构造——artifact 仓储**必须显式传入 deps 的常驻
-    实例**（B07-C14 finalize 联动落库目标；新建临时实例会造成 artifact
-    写入即丢失的断链），草稿仓储未装配仍统一 fail-closed 503。
+    优先使用组合根装配的 MySQL 单事务协调器；未装配（内存测试组合）时
+    按需构造内存协调器——artifact 仓储必须显式传入 deps 的常驻实例
+    （finalize 联动落库目标；新建临时实例会造成 artifact 写入即丢失的
+    断链），草稿仓储未装配仍统一 fail-closed 503。
     """
     if deps.candidate_transitions is not None:
         return deps.candidate_transitions
@@ -660,7 +637,7 @@ def _candidate_action_response(
     """动作后重读草稿：响应携带真实落态与 version（乐观并发凭据）。
 
     ``include_artifact`` 仅 finalize 传 True（成功后 artifact 必在同
-    事务落位）；accept/discard 恒 null（§1.6）。
+    事务落位）；accept/discard 恒 null。
     """
     draft = _planning_repo(deps).get(draft_id, actor)
     artifact = (
@@ -678,7 +655,7 @@ def _record_candidate_audit(
     deps: CanonicalDeps, action: str, response: PlanningCandidateActionResponse,
     actor: str, revision,
 ) -> None:
-    """成功动作的裁决审计（B07-C16 D-5；append-only）。
+    """成功动作的裁决审计（append-only）。
 
     仅成功动作产生记录（转移协调器失败即异常返回，走不到这里——失败
     动作零记录，审计不伪造未发生的事实）。审计失败不改写主响应：
@@ -707,7 +684,7 @@ async def discard_planning_candidate(
     actor: str = Depends(require_actor),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """废弃当前候选（B07-C13：候选期三态均可废弃）。
+    """废弃当前候选（候选期三态均可废弃）。
 
     revision → DISCARDED 清指针（历史行保留）+ 草稿按就绪派生回
     READY/COLLECTING；单事务原子语义——任一步失败零半成功残留。

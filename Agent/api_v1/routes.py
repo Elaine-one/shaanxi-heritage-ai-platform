@@ -1,16 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Canonical API 路由（B06；B07-C1 认证接线与前缀修正）。
+"""会话、Run、事件流及报告产物的 HTTP 入口。
 
-- 前缀：canonical 产品 API 统一挂载于 ``/api/v1``（正式规格 §9；B06 临时
-  ``/v1`` 前缀已移除，不保留兼容双前缀）。
-- 身份：只经注入的 ``IdentityProvider``（Django Session；unsafe 方法附加
-  Django 真实 CSRF 校验）解析；未认证统一 401（不泄露资源存在性）；
-  ``X-Actor-User-Id`` 已退出生产契约，出现在请求中即 422 拒绝（防止任何
-  header 身份后门）。body 不携带 actor_user_id 或 owner user_id。
-- Thread/Run/SSE/Plan/Revision/Artifact 全部 owner 校验（跨 User/跨 Thread 拒绝）。
-- Last-Event-ID 严格校验（非负整数；冲突 422；非法不静默回放）。
-- resume 路径 run_id 必须与 interaction 所属 Run 一致（B03 校验）。
-- Revision 创建要求 expected_base_revision_id（第二条起须为当前 committed）。
+身份来自会话校验，修改类请求同时校验 CSRF。各入口核对资源归属，
+然后把命令交给负责该状态的服务。SSE 游标和请求模型在 API 边界校验。
 """
 
 from __future__ import annotations
@@ -70,6 +62,7 @@ from .schemas import (
     KnowledgeQuestion,
     PendingInteractionBrief,
     PlanResponse,
+    ReportActionRequest,
     ResumeRequest,
     RevisionResponse,
     ResolveRevisionRequest,
@@ -88,7 +81,7 @@ from .schemas import (
 )
 from .sse import LastEventId, knowledge_answer_events, sse_events
 
-# 产品资源 router：统一错误响应文档（B07-C3.2）——状态码集合与
+# 产品资源 router：统一错误响应文档——状态码集合与
 # ``http_status_for`` 映射一致，payload 形状唯一来源仍是 errors.py handlers。
 router = APIRouter(prefix="/api/v1", responses=OPENAPI_ERROR_RESPONSES)
 
@@ -109,7 +102,7 @@ async def require_actor(
     request: Request,
     deps: CanonicalDeps = Depends(_deps),
 ) -> str:
-    """唯一 actor 解析（B07-C1：Django Session + unsafe CSRF，显式 DI）。
+    """唯一 actor 解析（Django Session + unsafe CSRF，显式 DI）。
 
     - 请求携带 ``X-Actor-User-Id`` → 422 VALIDATION_ERROR（该 header 已退出
       canonical 生产契约，任何来源都不得作为身份）；
@@ -138,7 +131,7 @@ def _require_thread_owner_including_deleted(
     meta = deps.thread_repo.get(thread_id)
     if meta is None:
         raise HarnessRuntimeError.from_error(
-            # message 固定文案：不回显请求 path 原文（B07-C3.3 安全边界）
+            # message 固定文案：不回显请求 path 原文
             code=ErrorCode.THREAD_NOT_FOUND, message="Thread 不存在",
         )
     if meta.user_id != actor:
@@ -236,7 +229,7 @@ async def list_threads(
     ),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """历史会话列表（B07-C3.1）：仅本人未删除 Thread，稳定排序
+    """历史会话列表：仅本人未删除 Thread，稳定排序
     ``(updated_at, thread_id)`` 倒序 + keyset 分页（过滤/排序/cursor
     条件下推仓储层，不在 API 层全量切片）；``next_cursor=None`` 表示
     已到末尾。非法 cursor 由仓储层抛 ValueError，经统一错误映射为
@@ -284,7 +277,7 @@ async def get_transcript(
     limit: int = Query(50, ge=1, le=200, description="单页最大消息数"),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """有序完整 Transcript（B07-C3）；cursor pagination 仅在传输层
+    """有序完整 Transcript；cursor pagination 仅在传输层
     （``after``/``limit`` query 参数切片，领域 ``TranscriptRepository``
     协议不变），``next_after=None`` 表示已到末尾。"""
     validate_id("thread_id", thread_id)
@@ -407,26 +400,36 @@ async def create_run(
     )
 
 
-def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str, action) -> dict:
-    """C71 §6 UI 动作：服务端固定草稿快照与请求键，前端不得自报。
-
-    请求键由服务端生成（一次点击 = 一次明确更新请求）；来源版本取请求
-    时刻的工作指针，后续工作稿变化由发布侧 CAS 识别为 superseded，模型
-    必须显式重绑定。
-    """
+def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str,
+                           action: ReportActionRequest) -> dict:
+    """核对界面所见版本，再绑定服务端读取的攻略来源。"""
     if deps.report_service is None or deps.planning_repo is None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
             message="报告交付能力未装配", retryable=True,
         )
-    if deps.planning_repo.get_by_thread(thread_id, actor) is None:
+    from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
+
+    try:
+        draft, _plan, revision, itinerary = working_snapshot(
+            deps.planning_repo, deps.plan_repo, thread_id, actor)
+    except HarnessRuntimeError as error:
+        if error.code is not ErrorCode.PLANNING_DRAFT_NOT_FOUND:
+            raise
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR,
             message="尚无规划工作稿，请先在对话中说明需求",
+        ) from None
+    current_revision_id = revision.revision_id if revision else None
+    if action.expected_revision_id is not None and (
+        action.expected_revision_id != current_revision_id
+        or action.expected_draft_version != draft.version
+    ):
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.PLAN_REVISION_CONFLICT,
+            message="行程或出行条件已更新，请刷新规划后再生成攻略。",
+            details={"current_revision_id": current_revision_id, "current_draft_version": draft.version},
         )
-    from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
-    draft, _plan, revision, itinerary = working_snapshot(
-        deps.planning_repo, deps.plan_repo, thread_id, actor)
     delivery = delivery_status(draft, revision, itinerary)
     if not delivery["can_generate_report"]:
         blocker = delivery["blockers"][0]
@@ -436,7 +439,7 @@ def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str, acti
             details={
                 "reason": "report_source_empty",
                 "blockers": delivery["blockers"],
-                "current_revision_id": revision.revision_id if revision else None,
+                "current_revision_id": current_revision_id,
                 "current_draft_version": draft.version,
                 "next_step": blocker["next_step"],
             },
@@ -444,7 +447,7 @@ def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str, acti
     return {"report_action": {
                 "purpose": action.purpose,
                 "core_requirements": [requirement.model_dump() for requirement in action.core_requirements],
-                "expected_revision_id": revision.revision_id if revision else None,
+                "expected_revision_id": current_revision_id,
                 "expected_draft_version": draft.version,
             },
             "report_request_key": f"ui:{uuid4().hex}:report"}
@@ -486,7 +489,7 @@ async def retire_run_endpoint(
     actor: str = Depends(require_actor),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """显式退休一个终态 Run 的恢复现场（D-35）。
+    """显式退休一个终态 Run 的恢复现场。
 
     只删除该 Run 的检查点与派生回执；原始归档、公开对话、费用、终态事件
     与报告成果全部保留。拒绝时不删除任何记录。
@@ -529,7 +532,7 @@ async def get_active_run(
     actor: str = Depends(require_actor),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """活动 Run 发现（B07-C16 D-3）：前端刷新后据此重建事件订阅。
+    """活动 Run 发现：前端刷新后据此重建事件订阅。
 
     无活动 Run 返回 ``{"run": null}``（200，不是 404——"没有进行中的
     Run"是正常的恢复结论）；Thread 未知/非本人仍按契约 404/403。
@@ -546,7 +549,7 @@ async def get_active_run(
             options=list(snapshot.interaction.options),
             multi_select=snapshot.interaction.multi_select,
             allow_free_text=snapshot.interaction.allow_free_text,
-            # T3：批量题目与 field 随挂起现场返回（刷新恢复重建多题卡）。
+            # 批量题目与 field 随挂起现场返回（刷新恢复重建多题卡）。
             questions=[dict(item) for item in
                        (getattr(snapshot.interaction, "questions", ()) or ())],
             field=str(getattr(snapshot.interaction, "field", "") or ""),
@@ -577,13 +580,13 @@ async def resume_interaction(
     validate_id("interaction_id", interaction_id)
     snapshot = await deps.harness.get_run(run_id)
     _require_thread_owner(deps, snapshot.thread_id, actor)
-    # B07-C28：先把受控字段的回答落到规划草稿，再恢复对话——挂起期间草稿
-    # 是权威状态，下一个模型步读到的引导文本必须已包含本轮答案。
+    # 先把受控字段的回答落到规划草稿，再恢复对话——挂起期间草稿是权威
+    # 状态，下一个模型步读到的引导文本必须已包含本轮答案。
     # 处理器未装配（未启用规划能力）时跳过。
     # 端点自持护栏（不只是依赖处理器内部降级）：resume 是主操作、草稿写入
     # 是增强，「写不进去」在任何实现下都不得升级为「对话恢复不了」——否则
     # 该保证就只是某一个 sink 实现的性质，而非本端点声明的契约。
-    # T3：批量形态的逐题答案（顺序无关，harness 按题目定义重排）。
+    # 批量形态的逐题答案（顺序无关，harness 按题目定义重排）。
     answers_payload = (
         tuple({"id": item.id, "answer": item.answer} for item in body.answers)
         if body.answers is not None else None
@@ -604,9 +607,9 @@ async def resume_interaction(
                 message=("这道题只能选择一项，请重新选择。" if error.reason == "single_answer_multiple_options"
                          else "回答与当前问题不匹配，请检查后重试。"),
                 details={"reason": error.reason}) from None
-    # 项目卡答案的语义校验（2026-11-08）：非法/互斥冲突必须在消费答案前
-    # 拒绝（422，Run 保持挂起可重试）——不能静默当成功；校验器自身故障
-    # 仍按降级契约不阻断 resume。
+    # 项目卡答案的语义校验：非法/互斥冲突必须在消费答案前拒绝（422，Run
+    # 保持挂起可重试）——不能静默当成功；校验器自身故障仍按降级契约不
+    # 阻断 resume。
     if current_interaction and deps.interaction_answer_validator is not None:
         try:
             await deps.interaction_answer_validator(
@@ -644,7 +647,7 @@ async def resume_interaction(
         answers=answers_payload,
         actor_user_id=actor,
         execution_context=await planning_execution_context(deps, request, actor),
-        run_id=run_id,  # B03 校验 interaction 所属 Run == 路径 run_id
+        run_id=run_id,  # harness 校验 interaction 所属 Run 与路径一致
     ))
     return RunResponse(
         run_id=handle.run_id, thread_id=handle.thread_id, status=handle.status,
@@ -676,9 +679,7 @@ def _plan_repo(deps: CanonicalDeps) -> InMemoryPlanRepository:
     return deps.plan_repo
 
 
-# ── 我的规划列表（B07-C14 §1.5；原属 planning_routes，按域资源归位主路由）──
-
-# ── 我的规划列表（B07-C14 §1.5；GET /plans）──────────────────────────────
+# ── 我的规划列表（GET /plans；按域资源归位主路由）──────────────────────
 
 
 @router.get("/plans", response_model=PlanningReportListResponse)
@@ -690,7 +691,7 @@ async def list_saved_plans(
     ),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """我的攻略列表（C71 §6）：每 Plan 一条最新保存报告。
+    """我的攻略列表：每 Plan 一条最新保存报告。
 
     读取以 ``plans.latest_report_id`` 为唯一入口——新写链保存时推进该指针，
     不依赖旧 committed/candidate 审批指针；``report_outdated`` 表示工作稿
@@ -749,7 +750,7 @@ async def list_plan_reports(
     cursor: str | None = Query(None),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """报告版本历史（C71 §6）：report_version 倒序，旧正文标 legacy_unassessed。"""
+    """报告版本历史：report_version 倒序，旧正文标 legacy_unassessed。"""
     validate_id("plan_id", plan_id)
     service = deps.report_service
     if service is None:
@@ -841,7 +842,7 @@ async def get_revision_detail(
     actor: str = Depends(require_actor),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """读取单条 revision（B07-C3）；路径 plan_id 与 revision 归属不一致时
+    """读取单条 revision；路径 plan_id 与 revision 归属不一致时
     统一 ``PLAN_REVISION_NOT_FOUND``（不泄露 revision 与其他 Plan 的关系）。"""
     validate_id("plan_id", plan_id)
     validate_id("revision_id", revision_id)
@@ -850,7 +851,7 @@ async def get_revision_detail(
     if revision.plan_id != plan_id:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLAN_REVISION_NOT_FOUND,
-            # message 固定文案：不回显请求 path 原文（B07-C3.3 安全边界）
+            # message 固定文案：不回显请求 path 原文
             message="Revision 不存在于该 Plan",
             details={"plan_id": plan_id},
         )
@@ -879,7 +880,7 @@ async def create_revision(
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLAN_REVISION_CONFLICT,
             # message 固定文案：期望 base 与当前 committed 经 details 传递
-            # （均经 canonical 校验，受控形态；B07-C3.3 安全边界）
+            # （均经 canonical 校验，受控形态）
             message="Base Revision 不一致",
             details={
                 "expected_base_revision_id": body.expected_base_revision_id,
@@ -979,8 +980,11 @@ async def get_artifact(
 
 
 def _artifact_media_type(content_format: str) -> str:
-    """artifact format → HTTP media type（B07-C14 仅 html 报告有正文；
-    pdf 占位无正文在 get_content 即 404，映射保留以求完整）。"""
+    """artifact format → HTTP media type。
+
+    当前只有 html 报告有正文；pdf 占位无正文，在 ``get_content`` 即 404，
+    映射保留以维持格式枚举完整。
+    """
     if content_format == "html":
         return "text/html; charset=utf-8"
     if content_format == "pdf":
@@ -989,16 +993,11 @@ def _artifact_media_type(content_format: str) -> str:
 
 
 def _report_csp() -> str:
-    """报告正文的 CSP（B07-C29）：外部资源全禁 + 脚本只放行自身哈希。
+    """报告正文的 CSP：外部资源全禁，脚本只放行渲染器自身的哈希。
 
-    ``script-src`` 的哈希由渲染器脚本常量推导（单一真相），脚本改动
-    哈希自动跟随，不会与引用脱节；注入脚本因字节不同而被拒。
-
-    B07-C37：``img-src 'self'`` 随项目图集下线一并移除——报告已不含任何
-    ``<img>``。留着它等于给站内预览开了一个**用不到的**图片读取面，而
-    自包含红线要求的正是「零外部引用」（守卫测试
-    ``test_report_carries_no_external_reference``）。``default-src 'none'``
-    本就把 ``img-src`` 收在"禁止"上，删除后仍是禁止。
+    ``script-src`` 的哈希由渲染器脚本常量推导（单一真相），脚本改动时
+    哈希自动跟随；注入脚本因字节不同而被拒。报告不含图片，因此不放开
+    ``img-src``；``default-src 'none'`` 已覆盖其余资源类型。
     """
     return (
         "default-src 'none'; style-src 'unsafe-inline'; "
@@ -1010,33 +1009,24 @@ def _report_csp() -> str:
 @router.get("/artifacts/{artifact_id}/content")
 async def get_artifact_content(
     artifact_id: str,
-    download: bool = Query(False, description="true=按附件下载（C71 §6）"),
+    download: bool = Query(False, description="true=按附件下载"),
     actor: str = Depends(require_actor),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """报告正文直出（B07-C14 §1.4）：``text/html`` 不包 JSON 信封。
+    """报告正文直出：``text/html`` 不包 JSON 信封。
 
     安全头四件套：``X-Content-Type-Options: nosniff``（防 MIME 嗅探）、
     ``Content-Security-Policy``（禁外部资源）、``Content-Disposition:
-    inline`` + ``Cache-Control: private, no-store``（私有报告缓存
-    卫生）。不存在/跨 owner/无正文占位语义与元数据端点同源
-    （``artifact_service.get_content``）。iframe 挂载依赖网关对 text/html
-    的 XFO SAMEORIGIN 修复（D-10）。
+    inline``、``Cache-Control: private, no-store``（私有报告缓存卫生）。
+    不存在/跨 owner/无正文占位语义与元数据端点同源
+    （``artifact_service.get_content``）。iframe 预览依赖网关允许同源
+    嵌入。
 
-    CSP 的 ``img-src 'self'`` 曾自 B07-C20 起放行（当时报告「项目详解」
-    段内嵌项目图集），**B07-C37 随图集下线一并移除**：导出件在 ``file://``
-    下不受任何 CSP 保护，留着这条只是给站内预览开一个用不到的图片读取面，
-    而自包含红线要求「零外部引用」。领域层 ``validate_media_path`` 仍
-    保留——``image_paths`` 字段还在，只是本渲染器不再投影它。
-
-    ``script-src`` 自 B07-C29 起放行**内容哈希**（由渲染器
-    :func:`report_script_csp_source` 从脚本常量推导），替代原「整篇禁
-    脚本」：报告需要交互（目录跳转、清单勾选、每日折叠、图集放大、
-    打印、下载），而内容哈希只放行字节完全一致的那一段——**注入的
-    内联脚本哈希不匹配，照样被拒**。不改用 ``'unsafe-inline'``：那会
-    连注入一起放行，等于取消 XSS 边界。配套的 iframe 沙箱由
-    ``sandbox=""``（全禁）收紧为 ``allow-scripts`` 仍**不带**
-    ``allow-same-origin``，文档源保持不透明。
+    CSP 约束：外部资源全禁；``script-src`` 只放行渲染器脚本的内容哈希，
+    报告所需交互（目录、清单、折叠、打印、下载）由这段固定脚本承担，
+    注入脚本哈希不匹配仍被拒；不使用 ``'unsafe-inline'`` 以免同时放行
+    注入代码。iframe 使用 ``sandbox="allow-scripts"``，不带
+    ``allow-same-origin``，保持文档源不透明。
     """
     validate_id("artifact_id", artifact_id)
     artifact = _artifact_svc(deps).get(artifact_id, actor)
@@ -1046,8 +1036,8 @@ async def get_artifact_content(
     )
     disposition = "inline"
     if download:
-        # C71 §6：?download=1 为下载。中文标题按 RFC 5987 编码，ASCII
-        # 兜底文件名固定；标题中的控制字符/引号一律剔除（头注入防护）。
+        # ?download=1 为下载。中文标题按 RFC 5987 编码，ASCII 兜底文件名
+        # 固定；标题中的控制字符/引号一律剔除（头注入防护）。
         from .artifact_download import artifact_download_filename
         filename = artifact_download_filename(artifact)
         disposition = (f"attachment; filename=\"travel-report.html\"; "
@@ -1064,7 +1054,7 @@ async def get_artifact_content(
     )
 
 
-# ── Health（B07-C3；exposure policy 见 api_v1/health.py 模块 docstring）──
+# ── Health（exposure policy 见 api_v1/health.py 模块 docstring）──────────
 
 
 @health_router.get("/health/live")
@@ -1107,12 +1097,12 @@ async def health_diagnostics(
 
 
 def _find_plan_by_thread(deps: CanonicalDeps, thread_id: str, actor: str):
-    """按 thread+owner 查找 plan（B06 最小 contract；B07 引入真实索引）。"""
+    """按 thread+owner 查找 plan（当前实现为遍历 actor 的 Plan 列表）。"""
     for plan in _plan_repo(deps).list_plans(actor):
         if plan.thread_id == thread_id:
             return plan
     raise HarnessRuntimeError.from_error(
         code=ErrorCode.PLAN_REVISION_NOT_FOUND,
-        # message 固定文案：不回显请求标识原文（B07-C3.3 安全边界）
+        # message 固定文案：不回显请求标识原文
         message="该 Thread 无 Plan",
     )

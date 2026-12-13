@@ -1,39 +1,37 @@
 # -*- coding: utf-8 -*-
-"""canonical 组合根：显式装配持久化组件与 API 依赖（B07-C2 续跑接线）。
+"""canonical 组合根：显式装配持久化组件与 API 依赖。
 
 职责边界：
 - ``build_canonical_deps_from_env``：从 ``AGENT_DB_*`` 环境变量
-  fail-closed 装配持久化组件（版本化迁移幂等执行），并把六类 owner store
-  中的 Thread/Transcript/Plan/Artifact 注入 :class:`CanonicalDeps`；
-  ``harness`` 由调用方显式提供（协议位注入，无默认 fake 路径）；
-- ``build_canonical_persistent_composition``：**persistent-harness 装配入口**
-  ——用 ``PersistentHeritageHarness``（Run 生命周期持久化 owner = MySQL
-  ``runs`` 表）装配完整 canonical 依赖；``model``/``executor``/
-  ``identity_provider`` 为必填关键字参数（无默认值），limits 经
-  ``load_runtime_limits`` fail-closed 读取（``AGENT_RUN_*``）；
+ fail-closed 装配持久化组件（版本化迁移幂等执行），并把 Thread/Transcript/
+ Plan/Artifact owner store 注入 :class:`CanonicalDeps`；``harness`` 由
+ 调用方显式提供（协议位注入，无默认 fake 路径）；
+- ``build_canonical_persistent_composition``：persistent-harness 装配入口
+ ——用 ``PersistentHeritageHarness``（Run 生命周期持久化 owner = MySQL
+ ``runs`` 表）装配完整 canonical 依赖；``model``/``executor``/
+ ``identity_provider`` 为必填关键字参数（无默认值），limits 经
+ ``load_runtime_limits`` fail-closed 读取（``AGENT_RUN_*``）；
 - **fail-closed**：配置缺失/非法/建连失败一律抛错，绝不静默回退 InMemory
-  替身（禁止伪生产化）；不存在"默认 model/默认工具"路径；
+ 替身（禁止伪生产化）；不存在"默认 model/默认工具"路径；
 - **不自动挂载**：不修改 ``create_app`` 默认行为、不绑定端口、不接入生产
-  流量、不替换旧 ``Agent.api`` 应用；本模块只是可被显式调用的装配能力；
+ 流量；本模块只是可被显式调用的装配能力；
 - **Recovery 边界**：Recovery 数据读写经 ``persistence.recovery_store``
-  （带 thread ownership 校验）；raw ``checkpoint_provider`` 仅供 Harness
-  checkpointer 按正式规格 §4 装配；
-- **Health（B07-C3）**：两个组合根均注入 ``MySqlReadinessProbe``
-  （连接 + 迁移账本探针）作为 canonical ``readiness_probes``；exposure
-  policy 见 ``api_v1/health.py``；
-- **durability 如实声明**：persistent 装配使 Thread metadata、Full
-  Transcript、Plan/Revision、Artifact、Runtime Event、Recovery checkpoint
-  与 Run 生命周期（状态/pending interaction/Thread 守卫）持久化于 MySQL，
-  进程重建后可经真实 Harness 路径读回状态/事件/Recovery（见集成测试）；
-  **"LangGraph durable interrupt 恢复"自 B07-C23 起已实现**：interaction
-  挂起现场落 durable checkpointer（``AGENT_CHECKPOINT_DB``
-  SQLite 文件），重启后 resume 从挂起点恢复同一轮执行；**"执行中 Run 的
-  跨进程继续执行"仍未实现**：执行中 Task 仍是进程内 asyncio Task，重启后
-  由部署方显式调用 ``fail_orphaned_executing_runs`` 落安全终态（不静默
-  完成、不自动续跑）。
+ （带 thread ownership 校验）；raw ``checkpoint_provider`` 仅供 Harness
+ checkpointer 装配；
+- **Health**：两个组合根均注入 ``MySqlReadinessProbe``（连接 + 迁移账本
+ 探针）作为 canonical ``readiness_probes``；exposure policy 见
+ ``api_v1/health.py``；
+- **durability 声明**：persistent 装配使 Thread metadata、Full Transcript、
+ Plan/Revision、Artifact、Runtime Event、Recovery checkpoint 与 Run
+ 生命周期（状态/pending interaction/Thread 守卫）持久化于 MySQL，进程
+ 重建后可经真实 Harness 路径读回状态/事件/Recovery；interaction 挂起现场
+ 落 durable checkpointer（``AGENT_CHECKPOINT_DB`` SQLite 文件），重启后
+ resume 从挂起点恢复同一轮执行；执行中的 Run 仍是进程内 asyncio Task，
+ 重启后由部署方显式调用 ``fail_orphaned_executing_runs`` 落安全终态
+ （不静默完成、不自动续跑）。
 
-依赖方向：``api_v1 → infrastructure.persistence``（单向新增；persistence
-不依赖 api_v1，无循环）。
+依赖方向：``api_v1 → infrastructure.persistence`` 单向；persistence 不依赖
+api_v1。
 """
 
 from __future__ import annotations
@@ -112,9 +110,43 @@ def _planning_gap_provider(planning_store, plan_store):
     return gap
 
 
+def _planning_claim_snapshot_provider(planning_store, plan_store):
+    """终答声明协议的 owner 权威快照（有界只读）。
+
+ 只返回身份、需求版本、内容指纹与缺口，不把整份工作稿放进执行上下文。
+ 无需求草稿或无工作版本时返回 None——没有规划上下文的普通咨询保持原
+ 行为；provider 已装配但读取失败由 harness 记为无法核实，不静默降级。
+ """
+    from Agent.core.contracts import ErrorCode
+    from Agent.domain.itinerary.working_plan import (
+        itinerary_state,
+        planning_completion_gap,
+        working_snapshot,
+    )
+    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.stage_journal import digest
+
+    def snapshot(thread_id, actor_user_id):
+        try:
+            draft, _plan, revision, itinerary = working_snapshot(
+                planning_store, plan_store, thread_id, actor_user_id)
+        except HarnessRuntimeError as exc:
+            if exc.code is ErrorCode.PLANNING_DRAFT_NOT_FOUND:
+                return None
+            raise
+        return {
+            "revision_id": revision.revision_id if revision is not None else None,
+            "requirements_version": draft.version,
+            "payload_digest": digest(revision.payload or {}) if revision is not None else None,
+            "itinerary_state": itinerary_state(draft, itinerary),
+            "gap": planning_completion_gap(draft, itinerary),
+        }
+    return snapshot
+
+
 def _planning_guidance_provider(planning_store, plan_store=None, *,
                                 itinerary_refresh_available=False, research_store=None):
-    """Project requirements and C71 working facts; never infer report from approval."""
+    """Project requirements and working facts; never infer report from approval."""
     def provider(thread_id, actor_user_id):
         if not actor_user_id:
             return None
@@ -135,7 +167,7 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
         missing = planning_missing_labels(readiness)
         critical = critical_missing_labels(readiness)
         if critical:
-            # 真机 2026-11-07：关键条件（出发地/天数/交通）决定具体路线与
+            # ：关键条件（出发地/天数/交通）决定具体路线与
             # 排程，晚问会先做出假定方案再被用户答案推翻（c272829f 在问这些
             # 条件前已完成 7 次路线查询与 2 次整稿提交）。
             lines.append(
@@ -145,9 +177,9 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
         soft_missing = [label for label in missing if label not in critical]
         if soft_missing:
             lines.append("建议补充（不阻塞）：" + "、".join(soft_missing))
-        # C71 交付顺序：报告与工作稿是两件事；具体工具步骤由技能承担。
+        # 交付顺序：报告与工作稿是两件事；具体工具步骤由技能承担。
         # 旧实现把"先用 edit_working_draft"写进每步引导，在报告任务里与
-        # 阶段工具面直接矛盾（契约审计 2026-11-03 C1）。
+        # 阶段工具面直接矛盾（契约审计 C1）。
         lines.append("报告只渲染工作稿，不在报告任务里排行程；"
                      "预算/偏好等建议项未定不阻塞，报告中如实标注。")
         if plan_store is not None:
@@ -238,8 +270,8 @@ def _observe_close_task(task: asyncio.Task) -> None:
 class CanonicalComposition:
     """canonical 组合根装配结果（依赖集合 + 持久化生命周期）。
 
-    ``close()`` 显式释放持久化连接池（调用方负责调用；不依赖进程退出）。
-    """
+ ``close()`` 显式释放持久化连接池（调用方负责调用；不依赖进程退出）。
+ """
 
     deps: CanonicalDeps
     persistence: PersistenceComponents
@@ -247,15 +279,15 @@ class CanonicalComposition:
     closeables: tuple[Callable[[], None], ...] = ()
     async_closeables: tuple[Callable[[], Awaitable[None]], ...] = ()
     working_itinerary_runner: Any = None
-    #: T2-2：spill owner（read_spill 工具经组合根惰性解析取用）。
+    #: spill owner（read_spill 工具经组合根惰性解析取用）。
     spill_store: Any = None
 
     def close(self) -> None:
         """释放组合根拥有的资源，始终尝试关闭连接池。
 
-        任意 auxiliary resource 的关闭失败不应阻止连接池释放；首个失败在
-        所有释放动作完成后重新抛出，供本地入口以既有安全方式记录。
-        """
+ 任意 auxiliary resource 的关闭失败不应阻止连接池释放；首个失败在
+ 所有释放动作完成后重新抛出，供本地入口以既有安全方式记录。
+ """
         if self.async_closeables:
             raise RuntimeError(
                 "组合根含异步资源，必须使用 await composition.aclose()"
@@ -312,21 +344,20 @@ def build_canonical_deps_from_env(
 ) -> CanonicalComposition:
     """从环境变量装配 canonical 依赖（fail-closed，无 InMemory fallback）。
 
-    参数：
-    - ``env``：环境变量字典（``None`` 读进程环境）；
-    - ``harness``：必填，符合 :class:`HeritageHarness` 协议的实现；
-    - ``identity_provider``：必填，符合 :class:`IdentityProvider` 协议；
-    - ``apply_migrations``：装配时是否执行版本化迁移（默认 True，幂等；
-      显式关闭由调用方自担 schema 未就绪风险）。
+ 参数：
+ - ``env``：环境变量字典（``None`` 读进程环境）；
+ - ``harness``：必填，符合 :class:`HeritageHarness` 协议的实现；
+ - ``identity_provider``：必填，符合 :class:`IdentityProvider` 协议；
+ - ``apply_migrations``：装配时是否执行版本化迁移（默认 True，幂等；
+ 显式关闭由调用方自担 schema 未就绪风险）。
 
-    返回 :class:`CanonicalComposition`（``deps`` + ``persistence`` + 已校验
-    ``config``）；配置缺失/非法/建连失败抛 ``PersistenceConfigError``/
-    ``PersistenceConnectionError``，绝不静默降级。
-    """
-    # T5-1 录制回放（方案 §8.1）：本装配路径**不构造模型**（模型在调用方
-    # 预构造的 harness 里，此函数拿不到）——因此 record/replay 在此
-    # fail-closed 拒绝，避免"解析了却静默不生效"（P1-1 审核：此前这段
-    # 包装引用了不存在的局部 model，record/replay 下 UnboundLocalError）。
+ 返回 :class:`CanonicalComposition`（``deps`` + ``persistence`` + 已校验
+ ``config``）；配置缺失/非法/建连失败抛 ``PersistenceConfigError``/
+ ``PersistenceConnectionError``，绝不静默降级。
+ """
+    # 录制回放：本装配路径**不构造模型**（模型在调用方预构造的 harness 里，
+    # 此函数拿不到）——因此 record/replay 在此 fail-closed 拒绝，避免
+    # "解析了却静默不生效"。
     # 回放请走 build_canonical_persistent_composition（它在最内层包装）。
     replay_mode, _replay_path = resolve_replay_mode(env)
     if replay_mode != "off":
@@ -360,9 +391,9 @@ def build_canonical_deps_from_env(
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
         ),
-        # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释的真机教训）
+        # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释）
         knowledge_retrieval=knowledge_retrieval,
-        # 工作稿读模型与报告 compose 共用已核实地点归属（P0）。
+        # 工作稿读模型与报告 compose 共用已核实地点归属。
         research_store=getattr(persistence, "research_store", None),
         show_thinking=_parse_expose_thinking(env),
     )
@@ -370,11 +401,11 @@ def build_canonical_deps_from_env(
 
 
 def _parse_expose_thinking(env: dict[str, str] | None) -> bool:
-    """解析 ``AGENT_STREAM_THINKING``（B07-D22；fail-closed）。
+    """解析 ``AGENT_STREAM_THINKING``（；fail-closed）。
 
-    缺省 ``False``——思考增量是内部过程文本，"不暴露"是安全态；``1`` 时
-    ``thinking_delta`` 事件投影给客户端（开发者调试）；其余值拒绝启动。
-    """
+ 缺省 ``False``——思考增量是内部过程文本，"不暴露"是安全态；``1`` 时
+ ``thinking_delta`` 事件投影给客户端（开发者调试）；其余值拒绝启动。
+ """
     raw = (env or {}).get("AGENT_STREAM_THINKING", "")
     raw = raw.strip()
     if not raw:
@@ -407,62 +438,62 @@ def build_canonical_persistent_composition(
 ) -> CanonicalComposition:
     """装配 **persistent-harness** canonical 组合（本批次的明确装配入口）。
 
-    与 :func:`build_canonical_deps_from_env` 的差异：harness 不再由调用方
-    预构造塞入，而是本入口用持久化组件显式构造
-    :class:`PersistentHeritageHarness`——Run 生命周期/状态机/pending
-    interaction/Thread 守卫持久化于 MySQL ``runs`` 表，Runtime Event/
-    Recovery/Transcript/Thread 持久化于各自 owner store。
+ 与 :func:`build_canonical_deps_from_env` 的差异：harness 不再由调用方
+ 预构造塞入，而是本入口用持久化组件显式构造
+ :class:`PersistentHeritageHarness`——Run 生命周期/状态机/pending
+ interaction/Thread 守卫持久化于 MySQL ``runs`` 表，Runtime Event/
+ Recovery/Transcript/Thread 持久化于各自 owner store。
 
-    参数（全部必填关键字，无默认 fake 路径）：
-    - ``model``：符合 :class:`RuntimeModel` 协议的模型实现（生产选型由
-      调用方决定；测试注入 fake）；
-    - ``executor``：符合 :class:`ToolExecutor` 协议的工具执行器；
-    - ``identity_provider``：符合 :class:`IdentityProvider` 协议
-      （Django Session 身份仍由调用方显式传入）；
-    - ``env``：``AGENT_DB_*`` 与 ``AGENT_RUN_*`` 环境变量
-      字典（``None`` 读进程环境；limits fail-closed，缺失即失败）；
-    - ``context_assembler``/``tool_catalog``（B07-C4）：Run 期模型输入组装
-      与能力筛选依赖；缺省装配 canonical 默认实现（``PriorityContextAssembler``
-      + ``OwnerBoundTranscriptResolver``——经本组合的 Thread/Transcript
-      owner 仓储只读解析同 Thread 已授权窗口正文（B07-C4 修正批次）
-      + ``StaticToolCatalog`` 显式空目录），显式传入覆盖。缺省不是静默
-      降级：两者均为 canonical 实现、无旧系统依赖；harness 构造期仍对
-      ``None`` 依赖 fail-closed。
-    - ``permission_provider``（B07-C4）：目录工具 capability 判定；缺省
-      None 时有 ``permission_required`` 的工具不暴露（fail-closed）。
-    - ``skill_loader``（§7.2）：技能加载器（``Agent/skills/*/SKILL.md`` 的目录
-      扫描器），显式注入 :class:`HarnessDependencies`；``None`` = 技能未装配，
-      组装时技能目录为空（既不让模型看到目录，也无从取正文）。真实入口注入
-      ``FileSystemSkillLoader``；技能正文由模型经 ``load_skill`` 按需取回。
-    - ``knowledge_retrieval``/``profile_policy``（B07-C5）：Run 期知识检索
-      能力与 Agent Profile 能力策略，显式注入 :class:`HarnessDependencies`
-      （``None`` = 能力缺席，Run 以"未装配"语义留空继续；知识库 env 配置
-      经 :func:`Agent.knowledge.build_knowledge_retrieval_from_env`
-      fail-closed 构造后传入——本组合根不读 ``AGENT_KB_*`` 之外的配置，
-      也不以 env 缺失回退旧检索）。
-    - ``favorites_provider``（B07-C10）：规划草稿收藏提供方（实现
-      ``UserFavoritesProvider`` 协议；生产 = ``DjangoFavoritesProvider``）。
-      ``None`` 时规划端点 fail-closed（固定 503），不伪造收藏能力。草稿
-      仓储始终随持久化组件装配（``planning_repo``）。
-    - ``travel_generation``（B07-C11-E）：旅行候选生成能力包（含
-      ``planner`` 确定性规划引擎与 ``geocoding`` 出发地解析 provider，
-      均由调用方基于既有 env 配置显式装配——本组合根不因 env 存在
-      自动启用生成能力）。``None`` = 生成能力未装配：``start_generation_run``
-      fail-closed 拒绝（``PLANNING_CAPABILITY_UNAVAILABLE``），不伪造生成。
+ 参数（全部必填关键字，无默认 fake 路径）：
+ - ``model``：符合 :class:`RuntimeModel` 协议的模型实现（生产选型由
+ 调用方决定；测试注入 fake）；
+ - ``executor``：符合 :class:`ToolExecutor` 协议的工具执行器；
+ - ``identity_provider``：符合 :class:`IdentityProvider` 协议
+ （Django Session 身份仍由调用方显式传入）；
+ - ``env``：``AGENT_DB_*`` 与 ``AGENT_RUN_*`` 环境变量
+ 字典（``None`` 读进程环境；limits fail-closed，缺失即失败）；
+ - ``context_assembler``/``tool_catalog``：Run 期模型输入组装
+ 与能力筛选依赖；缺省装配 canonical 默认实现（``PriorityContextAssembler``
+ + ``OwnerBoundTranscriptResolver``——经本组合的 Thread/Transcript
+ owner 仓储只读解析同 Thread 已授权窗口正文（ 修正批次）
+ + ``StaticToolCatalog`` 显式空目录），显式传入覆盖。缺省不是静默
+ 降级：两者均为 canonical 实现、无旧系统依赖；harness 构造期仍对
+ ``None`` 依赖 fail-closed。
+ - ``permission_provider``：目录工具 capability 判定；缺省
+ None 时有 ``permission_required`` 的工具不暴露（fail-closed）。
+ - ``skill_loader``：技能加载器（``Agent/skills/*/SKILL.md`` 的目录
+ 扫描器），显式注入 :class:`HarnessDependencies`；``None`` = 技能未装配，
+ 组装时技能目录为空（既不让模型看到目录，也无从取正文）。真实入口注入
+ ``FileSystemSkillLoader``；技能正文由模型经 ``load_skill`` 按需取回。
+ - ``knowledge_retrieval``/``profile_policy``：Run 期知识检索
+ 能力与 Agent Profile 能力策略，显式注入 :class:`HarnessDependencies`
+ （``None`` = 能力缺席，Run 以"未装配"语义留空继续；知识库 env 配置
+ 经 :func:`Agent.knowledge.build_knowledge_retrieval_from_env`
+ fail-closed 构造后传入——本组合根不读 ``AGENT_KB_*`` 之外的配置，
+ 也不以 env 缺失回退旧检索）。
+ - ``favorites_provider``：规划草稿收藏提供方（实现
+ ``UserFavoritesProvider`` 协议；生产 = ``DjangoFavoritesProvider``）。
+ ``None`` 时规划端点 fail-closed（固定 503），不伪造收藏能力。草稿
+ 仓储始终随持久化组件装配（``planning_repo``）。
+ - ``travel_generation``（-E）：旅行候选生成能力包（含
+ ``planner`` 确定性规划引擎与 ``geocoding`` 出发地解析 provider，
+ 均由调用方基于既有 env 配置显式装配——本组合根不因 env 存在
+ 自动启用生成能力）。``None`` = 生成能力未装配：``start_generation_run``
+ fail-closed 拒绝（``PLANNING_CAPABILITY_UNAVAILABLE``），不伪造生成。
 
-    生产装配边界（B07-C5.1）：本组合根只接受显式声明生产能力（
-    ``Agent.knowledge.capability`` 双重标记——检索实现 + 注入的语义嵌入
-    provider）的 ``knowledge_retrieval``；测试替身（子串匹配检索、hashing
-    嵌入构造的检索器）或未标记实现一律 fail-closed 拒绝，校验先于
-    ``load_persistence_config``（拒绝时不建立任何 MySQL 连接）。
-    """
+ 生产装配边界：本组合根只接受显式声明生产能力（
+ ``Agent.knowledge.capability`` 双重标记——检索实现 + 注入的语义嵌入
+ provider）的 ``knowledge_retrieval``；测试替身（子串匹配检索、hashing
+ 嵌入构造的检索器）或未标记实现一律 fail-closed 拒绝，校验先于
+ ``load_persistence_config``（拒绝时不建立任何 MySQL 连接）。
+ """
     if knowledge_retrieval is not None and knowledge_retrieval_factory is not None:
         raise ValueError(
             "knowledge_retrieval 与 knowledge_retrieval_factory 不能同时提供"
         )
     if knowledge_retrieval is not None:
         require_production_knowledge_retrieval(knowledge_retrieval)
-    # T5-1 录制回放（方案 §8.1）：**包装最内层模型**——外层
+    # 录制回放：包装最内层模型——外层
     # PlanningStateModel/ConversationContextModel 的投影与 prepare_context
     # 原样保留。env 显式开启；生产默认关=零包装、零文件。
     replay_mode, replay_path = resolve_replay_mode(env)
@@ -470,10 +501,9 @@ def build_canonical_persistent_composition(
         model = RecordingModel(model, replay_path)
     elif replay_path is not None and replay_mode == "replay":
         model = ReplayModel(model, JsonlRecording(replay_path).read_all())
-    # 工具边界同点包装（方案 §8.1「注入点=组合根回放模式装配处」）：
-    # RecordingToolExecutor 追加写同一 JSONL（kind=tool），ReplayToolExecutor
-    # 只读走 fixture、写工具仍真实执行。此前类与契约测试齐备但无注入点，
-    # 生产不可达（独立审核 2026-11-01）。
+    # 工具边界同点包装：RecordingToolExecutor 追加写同一 JSONL（kind=tool），
+    # ReplayToolExecutor 只读走 fixture、写工具仍真实执行；注入点即组合根
+    # 回放模式装配处。
     if replay_path is not None and replay_mode == "record":
         from Agent.runtime.replay import RecordingToolExecutor
         executor = RecordingToolExecutor(executor, replay_path)
@@ -482,7 +512,7 @@ def build_canonical_persistent_composition(
         executor = ReplayToolExecutor(
             executor, JsonlRecording(replay_path).read_all())
     else:
-        # Run 内结果复用（真机 2026-11-01：同一地图查询换三种写法查了 3 次，
+        # Run 内结果复用（：同一地图查询换三种写法查了 3 次，
         # 48 次工具调用耗尽 409,600 token 预算）。record/replay 模式不启用：
         # 回放要求每次都命中录制序列，缓存会打乱。
         from Agent.runtime.tool_cache import CachingToolExecutor
@@ -534,7 +564,7 @@ def build_canonical_persistent_composition(
             knowledge_retrieval=knowledge_retrieval,
             profile_policy=profile_policy,
             skill_loader=skill_loader,
-            # T1-5：长期记忆落 BaseStore（namespace 按 user 隔离）。
+            # 长期记忆落 BaseStore（namespace 按 user 隔离）。
             # 当前用 InMemoryStore（进程内）；换 Postgres/Redis 后端只需换
             # store 实现，协议与消费者不变。
             user_memory=BaseStoreUserMemory(InMemoryStore()),
@@ -544,10 +574,10 @@ def build_canonical_persistent_composition(
         tool_journal = (SqliteToolExecutionJournal(checkpoint_path) if checkpoint_path
                         else InMemoryToolExecutionJournal())
         async_closeables = (*async_closeables, tool_journal.aclose)
-        # T2-2：工具输出落盘外置 owner——内核结算替换模型可见正文、
+        # 工具输出落盘外置 owner——内核结算替换模型可见正文、
         # read_spill 读回、Thread 删除/Run 退休清理共用同一实例。阈值取自
-        # 运行时限制；0=关闭（组二审核 P1-7：经工厂返回 None，不再把 0
-        # 喂给拒绝 0 阈值的 SpillStore 构造）。
+        # 运行时限制；0=关闭，经工厂返回 None，不把 0 喂给拒绝 0 阈值的
+        # SpillStore 构造。
         spill_store = build_spill_store(DEFAULT_SPILL_ROOT, deps_bundle.limits)
         harness = PersistentHeritageHarness(
             deps=deps_bundle,
@@ -567,27 +597,29 @@ def build_canonical_persistent_composition(
             executor=executor,
             plan_repo=persistence.plan_store,
             permission_provider=permission_provider,
-            # B07-C23：执行现场 durable checkpoint（interaction 挂起/恢复）。
+            # 执行现场 durable checkpoint（interaction 挂起/恢复）。
             # 未配置 AGENT_CHECKPOINT_DB 时退化为实例级内存现场
             # （重启后挂起 Run 不可恢复）——生产部署必须配置该文件路径。
             checkpoint_db=checkpoint_path,
             tool_journal=tool_journal,
             execution_archive=persistence.execution_archive,
-            # D-35：显式 owner 退休只记证明与阶段，不删除归档/对话/费用/报告。
+            # 显式 owner 退休只记证明与阶段，不删除归档/对话/费用/报告。
             retirement_ledger=persistence.retirement_store,
             report_lookup=persistence.report_store.list_for_run,
             report_open_lookup=persistence.report_store.has_open_for_run,
             summary_store=persistence.conversation_summary_store,
             planning_store=persistence.planning_store,
             planning_gap_provider=_planning_gap_provider(persistence.planning_store, persistence.plan_store),
+            planning_claim_snapshot_provider=_planning_claim_snapshot_provider(
+                persistence.planning_store, persistence.plan_store),
             research_store=getattr(persistence, "research_store", None),
             thread_deletion_store=persistence.thread_deletion_store,
             report_store=persistence.report_store,
             spill_store=spill_store,
-            # T5-1：运行期录制目录（按 Thread 清理；默认未启用=None）
+            # 运行期录制目录（按 Thread 清理；默认未启用=None）
             recordings_root=(Path("data/runtime/recordings")
                              if replay_mode != "off" else None),
-            generation_runner=None,  # C71: main Agent proposes activities directly
+            generation_runner=None,  # main Agent proposes activities directly
         )
     except Exception:
         for closer in reversed(closeables):
@@ -620,9 +652,9 @@ def build_canonical_persistent_composition(
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
         ),
-        # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释的真机教训）
+        # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释）
         knowledge_retrieval=knowledge_retrieval,
-        # 工作稿读模型与报告 compose 共用已核实地点归属（P0）。
+        # 工作稿读模型与报告 compose 共用已核实地点归属。
         research_store=getattr(persistence, "research_store", None),
         show_thinking=_parse_expose_thinking(env),
     )
