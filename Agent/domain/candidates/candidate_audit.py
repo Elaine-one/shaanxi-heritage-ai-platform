@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""候选裁决审计（B07-C16 D-5；C13 D-3 承接）。
+"""候选裁决审计。
 
-accept/finalize/discard 三个裁决动作的 append-only 审计真相：仅成功
+accept/finalize/discard 三个裁决动作的 append-only 审计记录：仅成功
 动作产生记录（失败动作零记录——审计不伪造未发生的事实）；裁决的权威
-事实仍是 plan/revision 行（本表是"谁在何时对哪个候选做了什么裁决"的
-历史索引，不是第二真相源）。
+事实仍是 plan/revision 行，本表是"谁在何时对哪个候选做了什么裁决"的
+历史索引，不是第二真相源。持久化实现位于
+``Agent/infrastructure/persistence/mysql_candidate_audit_store.py``。
 
 边界：不含用户敏感字段（用户名/邮箱/Cookie）；不含异常正文；时间戳
 为 aware UTC ISO 字符串（与各 owner store 惯例一致）。

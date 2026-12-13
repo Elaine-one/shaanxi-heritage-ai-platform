@@ -27,7 +27,7 @@ def parse_day_plan(payload, *, allowed_ids, day_count) -> tuple[ModelDay, ...]:
         raise ValueError("days 长度必须与包含往返的总天数一致")
     result, seen = [], []
     for day in days:
-        # meal_note（E1）是唯一可选键：当日餐饮安排/建议，只能来自模型对
+        # meal_note 是唯一可选键：当日餐饮安排/建议，只能来自模型对
         # nearby_food 事实的选择或条件化建议——呈现层按"未核实"标注。
         if not isinstance(day, dict) or set(day) - {"meal_note"} != {"stop_ids", "start_time", "theme", "visit_minutes"}:
             raise ValueError("每日须含 stop_ids/start_time/theme/visit_minutes（meal_note 可选）")
@@ -61,10 +61,10 @@ async def arrange_model_days(callback, *, draft, origin, ordered, legs, facts,
                              cancel_check, initial_pending=(), poi_lookup=None):
     """模型编排 → 实际测距 → 一次反馈修订；不退回配额或前缀截断。
 
-    ``poi_lookup``（E1 事实前供给）：async callable ``(LocationRef) ->
+    ``poi_lookup``（事实前供给）：async callable ``(LocationRef) ->
     序列[str]``——按停靠点检索周边餐饮候选的**服务**；检索失败降级为空
-    列表（与 C37 同纪律：不阻塞、不生成待确认项）。用不用候选、当天
-    午餐怎么安排是模型的决策（``meal_note``），产出呈现层标"未核实"。
+    列表（不阻塞、不生成待确认项）。用不用候选、当天午餐怎么安排是模型
+    的决策（``meal_note``），产出呈现层标"未核实"。
     """
     lookup = {item.stop.heritage_id: item for item in ordered}
     return_leg = await query_return_leg(routes, ordered[-1].stop.location, origin, mode, cancel_check)

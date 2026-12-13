@@ -59,7 +59,7 @@ def transport_quality_blockers(itinerary) -> tuple[str, ...]:
     return tuple(dict.fromkeys(findings))
 
 
-#: 可由"继续查询"修复的路线缺口（C69）：它们只作 findings 交回模型/用户，
+#: 可由"继续查询"修复的路线缺口：它们只作 findings 交回模型/用户，
 #: 不构成硬门，也不得据此拒绝接受或制作报告。
 REPAIRABLE_ROUTE_FINDINGS = (
     "路线段尚未查询或关联", "关键交通段缺少可靠的距离或时长",
@@ -81,7 +81,7 @@ def _has_invalid_route_numbers(itinerary) -> bool:
 def transport_gate_findings(itinerary) -> tuple[str, ...]:
     """硬门 findings：**已有**事实自相矛盾（不包含可修复的缺失缺口）。
 
-    与 :func:`transport_quality_blockers` 的差别就是 C69 划的那条线——
+    与 :func:`transport_quality_blockers` 的差别是只保留已有事实的矛盾——
     缺失/未查询一律不进本函数，只有已存在却不匹配当前工作稿的路线事实才算。
     """
     return tuple(item for item in transport_quality_blockers(itinerary)
@@ -89,10 +89,10 @@ def transport_gate_findings(itinerary) -> tuple[str, ...]:
 
 
 def transport_gate_clear(itinerary) -> bool:
-    """行程是否通过交通质量门（即 B07-C49 的 ``itinerary_ready`` 口径）。
+    """行程是否通过交通质量门（即 ``itinerary_ready`` 的判定口径）。
 
     门 = 有有效行程日 ∧ 无结构性矛盾 ∧ 无数值非法。可修复的距离/时长/开放
-    信息缺口**不**计入门（见 C69）。判据与接受门
+    信息缺口**不**计入门（见 ``REPAIRABLE_ROUTE_FINDINGS``）。判据与接受门
     （``adjudicate_accept``）同源，避免工具对模型的宣称与真实接受门漂移。
     """
     return (bool(itinerary.days)

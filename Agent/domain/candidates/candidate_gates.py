@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""候选接受/最终确认/废弃的单一裁决门（B07-C13；B07-C14 扩展渲染联动）。
+"""候选接受/最终确认/废弃的单一裁决门。
 
 accept/finalize/discard 的裁决逻辑（草稿状态门、未决项 acknowledge 门、
 废弃目标态派生）与 finalize 渲染联动的共享步骤（渲染输入构造、异常
 归一）在此单点维护；两个候选协调器
-（:class:`~Agent.api_v1.travel_candidate_actions.InMemoryCandidateTransitions`
+（:class:`~Agent.orchestration.travel_candidate_actions.InMemoryCandidateTransitions`
 与 :class:`~Agent.infrastructure.persistence.candidate_transitions.MySqlCandidateTransitions`）
-在各自锁/事务域内调用本模块——只做事务管道，不复制裁决语义（防双写
-漂移，正式规格 §7.7）。
+在各自锁/事务域内调用本模块——只做事务管道，不复制裁决语义（避免语义
+双写漂移）。
 
 边界：纯函数 + 值校验；不持锁、不开事务、不感知 HTTP/存储实现。
 """
@@ -53,9 +53,9 @@ def _err(code: ErrorCode, message: str, **details) -> HarnessRuntimeError:
 
 
 def open_items(revision) -> tuple:
-    """统计候选 revision payload 中 requires_confirmation 的未决项。
+    """返回候选 revision payload 中 requires_confirmation 的未决项。
 
-    accept 门与"我的规划"列表 ``pending_count``（B07-C14）同口径单点。
+    覆盖 ``pending_items`` 与 ``tradeoffs``；接受门使用同一判定规则。
     """
     itinerary = candidate_from_payload(revision.payload)
     return tuple(
@@ -65,11 +65,11 @@ def open_items(revision) -> tuple:
 
 
 def _require_non_empty_itinerary(itinerary, *, action: str) -> None:
-    """空行程硬拦（B07-C21 / C69"无有效行程"）：接受与最终确认共用。
+    """空行程硬拦：接受与最终确认共用。
 
-    该规则曾分别写在两个裁决门里；同一判据分头表达容易漂移，故同源为
-    一处——只有面向用户的动作措辞不同。``empty_itinerary`` 标记同时供
-    前端区分"结构为空"与其它校验失败。
+    同一判据分头表达容易漂移，故同源为一处——只有面向用户的动作措辞
+    不同。``empty_itinerary`` 标记同时供前端区分"结构为空"与其它校验
+    失败。
     """
     if not itinerary.days:
         raise _err(
@@ -86,9 +86,9 @@ def adjudicate_accept(*, draft_status: PlanningDraftStatus, revision,
 
     - 草稿必须处于 ``CANDIDATE_READY``（``EDIT_REQUESTED``/``APPROVED``
       不接受——修改确认后须重新生成 / 已接受，409）；
-    - **空行程候选禁止接受**（B07-C21）：days 为空的 blocked 候选没有
-      可接受的内容，``acknowledge_open_items`` 也不能绕过——唯一出路是
-      废弃候选、修正出发地后重新生成（防"一路确认成空报告"）；
+    - **空行程候选禁止接受**：days 为空的 blocked 候选没有可接受的内容，
+      ``acknowledge_open_items`` 也不能绕过——唯一出路是废弃候选、修正
+      出发地后重新生成（防"一路确认成空报告"）；
     - 候选含 requires_confirmation 未决项时必须显式
       ``acknowledge_open_items=True``（"知悉并接受"），否则 422 并在
       details 枚举未决项（kind/heritage_id/数量）；无未决项时 flag 任意
@@ -128,7 +128,7 @@ def adjudicate_finalize(*, draft_status: PlanningDraftStatus,
 
     revision 是否为当前 candidate 与 based_on 乐观并发由调用方
     （候选定位 + commit）承担；本门只裁决状态前提。**空行程候选禁止
-    最终确认**（B07-C21，防历史 approved 空候选落成正式报告）。
+    最终确认**（防历史 approved 空候选落成正式报告）。
     """
     if draft_status is not PlanningDraftStatus.APPROVED:
         raise _err(
@@ -160,11 +160,11 @@ def adjudicate_discard_target(draft) -> PlanningDraftStatus:
     return ready_or_collecting(draft)
 
 
-# ── finalize 渲染联动（B07-C14；两协调器共享的渲染步骤） ─────────────────
+# ── finalize 渲染联动（两协调器共享的渲染步骤） ─────────────────────
 
 def build_render_input(committed):
-    """committed revision → 渲染输入（P1-1：必须以 commit 返回的
-    COMMITTED 拷贝为源，禁止用提交前对象构造）。"""
+    """committed revision → 渲染输入（必须以 commit 返回的 COMMITTED
+    拷贝为源，禁止用提交前对象构造）。"""
     itinerary = candidate_from_payload(committed.payload)
     return ItineraryRevision(
         revision_id=committed.revision_id,
@@ -176,7 +176,7 @@ def build_render_input(committed):
 
 
 def render_finalized_report(renderer, committed):
-    """finalize 渲染步骤（P1-5：步骤内全部异常统一归一，不区分根因）。
+    """finalize 渲染步骤（步骤内全部异常统一归一，不区分根因）。
 
     渲染是纯函数，失败面 = payload 边界/编程错误——确定性可复现，
     ``retryable=False``（重试不恢复；逃逸口 = 废弃候选重新生成）。

@@ -1,6 +1,6 @@
-"""Explicit v9 candidate → v10 working snapshot conversion (C71 §4).
+"""Explicit v9 candidate → v10 working snapshot conversion.
 
-旧 v9 候选（C54/C69 的 ``items`` 形态）只在显式命令下转换；本模块是纯函数，
+v9 候选（``items`` 形态）只在显式命令下转换；本模块是纯函数，
 不写库、不覆盖旧行。转换只重建**可解释的结构**：
 
 - 日程日/活动/地点/时刻/时长原样搬入统一活动；

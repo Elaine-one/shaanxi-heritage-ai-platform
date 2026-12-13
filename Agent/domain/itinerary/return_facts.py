@@ -1,6 +1,6 @@
 """返程事实推导：日期、对应交通活动、返程目标与可信度来自同一份结果。
 
-业务语义（正式契约 D-42）：
+业务语义：
 
 - 返程以**出发地**为目标；``departure`` 为空时没有可核对的返程。
 - 地点归属按 provider 返回的 ``admin_region`` 解析为地级市身份。只有
@@ -13,9 +13,9 @@
   ``not_required`` 表达，不编造日期。
 
 领域层只消费注入的 :class:`PlaceScope`；联网解析与持久化在 orchestration
-的 place scope owner 完成。默认的 ``PlaceScope.structural()`` 仅保留旧调用
-的字符串身份假设，并显式标记 ``basis=structural_identity``，不得当成已
-核实地点归属。
+的 place scope owner 完成。默认的 ``PlaceScope.structural()`` 保留未注入
+地点归属时的字符串身份假设，并显式标记 ``basis=structural_identity``，
+不得当成已核实地点归属。
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class PlaceRegion:
 
 @dataclass(frozen=True)
 class PlaceScope:
-    """地点名 → 已核实城市；``fallback`` 只影响旧调用，不改变“未知”语义。"""
+    """地点名 → 已核实城市；``fallback`` 只影响未注入核实地点的调用，不改变“未知”语义。"""
 
     regions: Mapping[str, PlaceRegion] = field(default_factory=dict)
     departure_city: str | None = None
@@ -92,7 +92,7 @@ class PlaceScope:
     @classmethod
     def structural(cls, *, departure_city: str | None = None,
                    departure_province: str = "") -> "PlaceScope":
-        """旧调用兼容：不同 place_id 视为异地，结果标记为结构性假设。"""
+        """未注入地点归属的兼容路径：不同 place_id 视为异地，结果标记为结构性假设。"""
         return cls(regions={}, departure_city=departure_city,
                    departure_province=departure_province, fallback="structural",
                    source="structural_identity")
@@ -261,8 +261,8 @@ def derive_return_fact(plan: ActivityPlan, scope: PlaceScope | None = None) -> R
             else:
                 # 没有地点信息的活动（只写了标题/建议的餐饮、参观等）不携带
                 # 位置事实：既不能凭它推断异地，也不能因此抹掉已知的日终位置。
-                # 真实工作稿里这类活动很常见，旧实现把它当成「位置未知」，
-                # 让已核实的日终城市退化成 ambiguous，报告因此无法交付。
+                # 真实工作稿里这类活动很常见；若把它当成「位置未知」，
+                # 已核实的日终城市会退化成 ambiguous，报告因此无法交付。
                 continue
             membership = scope.membership(target, departure)
             confidence = scope.confidence_of(target, departure)

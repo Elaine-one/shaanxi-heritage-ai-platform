@@ -53,7 +53,7 @@ def _heritage_summary(view, result, character_limit, omitted, *, full_text_avail
         return None
     original_items = [item for item in payload["items"] if isinstance(item, dict)]
     # 可请求的字段名（view="fields" 的合法输入）：模型不必猜字段名。
-    # 不截断：14 个字段名约 179 字符；截断会把 name/region 排除，误导模型
+    # 字段名清单很短，不截断；截断会把 name/region 排除，误导模型
     # 以为这些字段不可读（它们实际仍可传名读取）。
     available_fields = sorted({
         key for item in original_items for key, value in item.items()
@@ -130,11 +130,10 @@ def _index_summary(source, result):
 
 def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
                    fields=None):
-    """``view="fields"`` + ``fields`` 参数（B2a）：按字段一次性取全文。
+    """``view="fields"`` + ``fields`` 参数：按字段一次性取全文。
 
-    真机 2026-11-02（B1）：报告 Run 用 view="text" 分页读同一条记录 9 轮
-    ≈195k token。fields 模式直接返回指定字段的全文（各截 3000 字符），
-    模型 2-3 次调用拿到需要的原文，替代 9 轮 offset 翻页。
+    fields 模式直接返回指定字段的全文（各截 3000 字符），模型可在少量
+    调用内取得所需原文，替代逐页 offset 翻页。
     """
     raw = unfreeze_json(row)
     omitted = set()
@@ -235,10 +234,8 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
         view["projection"] = dict(truncated=True, omitted_fields=sorted(omitted), text_offset=text_offset,
             next_text_offset=next_offset if next_offset < len(text) else None, total_text_characters=len(text),
             text_source="full_result" if full_text is not None else "model_projection",
-            # 分页进度的人类可读提示（真机 2026-11-07：模型在同一条记录上
-            # 逐页读 15+ 轮，两次在接近末尾时回到 text_offset=0 重读——
-            # projection 里的数字存在但不够醒目）。next_text_offset=null
-            # 即到末尾；不要回到 0 重读已读部分。
+            # 分页进度的人类可读提示：next_text_offset=null 即到末尾；
+            # 不要回到 text_offset=0 重读已读部分。
             pagination_note=(
                 f"本页正文 {text_offset}–{end_inclusive} 字符，共 {len(text)} 字符；"
                 + ("已到末尾，不要继续翻页。"

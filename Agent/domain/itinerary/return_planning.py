@@ -1,4 +1,4 @@
-"""直接返程查询与时间轴装配；真实休息点/顺路停靠留给后续讨论。"""
+"""直接返程查询与时间轴装配；不自动插入休息点或顺路停靠。"""
 from dataclasses import replace
 
 from uuid import NAMESPACE_URL, uuid5
@@ -33,7 +33,7 @@ async def query_return_leg(provider, departure, origin, mode, cancel_check=None)
 
 def needs_return_day(daily_stops, legs, leg):
     # Day grouping belongs to the model/user's editable work draft. This
-    # compatibility query no longer silently allocates an extra day by a cap.
+    # compatibility query does not allocate an extra day by a cap.
     return False
 
 
@@ -76,8 +76,8 @@ async def attach_supported_return(itinerary, direct_leg, routes, poi,
                                   cancel_check=None, *, return_start_minutes=None):
     """Attach the actual direct route without auto-inserting lodging or days.
 
-    POI/route providers remain available as explicit read tools. The planner no
-    longer applies a fixed daily-load threshold to invent a rest-day placement.
+    POI/route providers remain available as explicit read tools; day grouping
+    belongs to the model/user's editable work draft, not a fixed load threshold.
     """
     if cancel_check:
         cancel_check()

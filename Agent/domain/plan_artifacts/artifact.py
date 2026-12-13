@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Artifact 领域模型（正式规格 §3.3 / P-API-03）。
+"""Artifact 领域模型。
 
 - ``Artifact`` 绑定不可变 Revision（revision_id），不绑定可变 Plan 当前内容；
-- 状态机与 B01 ``ArtifactStatus`` 一致：requested → generating → ready /
-  failed / expired；非法转换显式失败；
+- 状态机复用 ``core.contracts.ArtifactStatus``：requested → generating →
+  ready / failed / expired（requested 也可直接失败/过期）；非法转换显式失败；
 - 同一 revision+format 重复请求幂等（返回已有 Artifact）；
-- 不实现真实 PDF/HTML 渲染、MinIO 上传、文件写入或下载 URL；
+- 本领域模型不拥有渲染与存储：生产 HTML 渲染在 ``infrastructure``，
+  文件上传/下载 URL 不在领域层实现；
 - 不把 Artifact 正文/二进制/密钥/绝对路径写入领域对象。
 """
 
@@ -39,7 +40,7 @@ __all__ = ["Artifact", "ArtifactStateMachine", "ArtifactService", "InMemoryArtif
 
 
 class Artifact(BaseModel):
-    """一个不可变 Revision 所属的生成产物（§3.3）。"""
+    """一个不可变 Revision 所属的生成产物。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -108,7 +109,7 @@ class Artifact(BaseModel):
 
 
 class ArtifactStateMachine:
-    """Artifact 状态机（复用 B01 ArtifactStatus；terminal 不回退）。"""
+    """Artifact 状态机（复用 core ArtifactStatus；terminal 不回退）。"""
 
     _ALLOWED: dict[ArtifactStatus, frozenset[ArtifactStatus]] = {
         ArtifactStatus.REQUESTED: frozenset({
@@ -151,7 +152,7 @@ class ArtifactService(Protocol):
     def get_content(
         self, artifact_id: str, actor_user_id: str,
     ) -> tuple[str, str]:
-        """读取报告正文（B07-C14）；owner 语义与 ``get`` 一致。
+        """读取报告正文；owner 语义与 ``get`` 一致。
 
         不存在 / 无正文占位抛错误（同码同文案）；返回 ``(format, content)``。
         """
@@ -160,7 +161,7 @@ class ArtifactService(Protocol):
     def find_for_revision(
         self, revision_id: str, format: str, actor_user_id: str,
     ) -> Artifact | None:
-        """按 (revision, format) 查找 actor 可见的 Artifact（B07-C14 投影用）。
+        """按 (revision, format) 查找 actor 可见的 Artifact（投影用）。
 
         不存在 / 不可见（owner 不符）返回 ``None``（列表聚合读不泄露
         存在性）；与 ``request`` 不同——只读投影，不创建、无副作用。
@@ -171,10 +172,10 @@ class ArtifactService(Protocol):
 class InMemoryArtifactService:
     """内存 Artifact 服务（测试替身）：绑定不可变 Revision，幂等去重。
 
-    B07-C14：正文存 side-map（不进入 Artifact 域对象——域边界与 MySQL
-    content 列等价）；``record_finalized_report``/``discard_for_revision``
-    仅限候选协调器**联合锁原子域内**调用（互斥由联合锁保证，本类锁不
-    参与 finalize 路径，避免与 ``request`` 的既有锁序成环）。
+    正文存 side-map（不进入 Artifact 域对象——域边界与 MySQL content 列
+    等价）；``record_finalized_report``/``discard_for_revision`` 仅限候选
+    协调器**联合锁原子域内**调用（互斥由联合锁保证，本类锁不参与
+    finalize 路径，避免与 ``request`` 的既有锁序成环）。
     """
 
     def __init__(self, plan_repo: InMemoryPlanRepository) -> None:
@@ -239,7 +240,7 @@ class InMemoryArtifactService:
     def get_content(
         self, artifact_id: str, actor_user_id: str,
     ) -> tuple[str, str]:
-        """读取报告正文（B07-C14）；owner 语义与 ``get`` 一致。
+        """读取报告正文；owner 语义与 ``get`` 一致。
 
         无正文占位 → 固定文案"报告内容不存在"；返回 ``(format, content)``。
         """
@@ -264,11 +265,11 @@ class InMemoryArtifactService:
         self, revision: PlanRevision, *, format: str, content: str,
         metadata: dict | None,
     ) -> Artifact:
-        """最终确认同步渲染产出落库（B07-C14；D-9 三分支）。
+        """最终确认同步渲染产出落库（三分支）。
 
         无行 → 直写 ready（同步渲染无 generating 阶段，REQUESTED 跳态）；
         命中占位（无正文）→ 升级为 ready（不构成对已渲染 artifact 的
-        覆盖）；已 ready 且有正文 → 原样复用（C14.1 防覆盖语义）。
+        覆盖）；已 ready 且有正文 → 原样复用（防止覆盖已渲染内容）。
         """
         key = (revision.revision_id, format)
         existing_id = self._by_revision_format.get(key)
@@ -303,7 +304,7 @@ class InMemoryArtifactService:
         """finalize 失败补偿：移除本次联动写入/升级的记录（联合锁域内）。
 
         仅 ``_pending_finalize_keys`` 内的键会被移除（含升级前的无正文
-        占位——占位无用户可见内容，移除后重试 finalize 经 D-9 重新产
+        占位——占位无用户可见内容，移除后重试 finalize 会重新产出
         ready，状态等价）；既有已渲染 artifact 不受补偿影响。
         """
         key = (revision_id, format)
@@ -324,7 +325,7 @@ class InMemoryArtifactService:
     def find_for_revision(
         self, revision_id: str, format: str, actor_user_id: str,
     ) -> Artifact | None:
-        """按 (revision, format) 查找 actor 可见的 Artifact（B07-C14）。
+        """按 (revision, format) 查找 actor 可见的 Artifact。
 
         不存在 / owner 不符返回 None（列表聚合读不泄露存在性）；只读
         投影，不创建。
