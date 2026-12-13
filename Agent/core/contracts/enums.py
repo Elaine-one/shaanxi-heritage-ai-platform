@@ -1,18 +1,16 @@
 # -*- coding: utf-8 -*-
-"""v1.0 核心状态枚举 — 与《正式规格》逐字对齐。
+"""Heritage Agent v1.0 核心状态、事件与错误词表。
 
-来源约束（不得偏离，不得扩充语义外状态）：
-- Run 状态机：《正式规格》§5；
-- Revision 生命周期：§3.3；
-- Artifact 状态：§3.3；
-- Runtime Event 词表：§8 与《目标架构》"运行时事件"；
-- Harness Error Code：§8。
+这些枚举是跨层共享的稳定词表：
 
-注意：
-- ``Plan`` 本身没有独立状态枚举——正式规格 §3.3 中 Plan 的状态由其
-  committed/candidate Revision 引用表达；B01 不发明 Plan 状态枚举，
-  以避免产生第二真相源。
-- Thread 只保留规格明确的最小状态（§3.1 "删除状态"）：``ACTIVE``/``DELETED``。
+- Run 状态机、Revision 生命周期、Artifact 状态表达资源生命周期；
+- Runtime Event 词表同时是 SSE ``event:`` 字段的取值来源——持久化事件
+  会被逐条投影，新增成员即改变公开线格式；
+- Harness Error Code 供 HTTP 与 SSE 共用，新增码必须同时提供 HTTP 映射。
+
+词表只定义取值与最小语义，转移校验由运行时或领域 owner 执行。
+``Plan`` 本身没有独立状态枚举：其状态由 committed/candidate Revision 引用
+表达，避免产生第二真相源。Thread 只保留 ``ACTIVE``/``DELETED``。
 """
 
 from __future__ import annotations
@@ -31,16 +29,18 @@ __all__ = [
 
 
 class EventType(str, Enum):
-    """Runtime Event 词表（正式规格 §8 / 目标架构"运行时事件"）。
+    """Runtime Event 词表（Harness 与 SSE 共用）。
 
-    这些是 Harness 发出的语义事件，不直接绑定 FastAPI/SSE（SSE adapter 属 B06）。
+    这些是 Harness 发出的语义事件，不直接绑定 FastAPI/SSE 实现。
     ``progress`` 是安全的 action summary，绝不能携带隐藏思维链。
-    ``thinking_delta``（B07-D22）是 provider 思考通道的**显式**流式增量——
-    独立类型、投影受 ``AGENT_STREAM_THINKING`` 控制，不属于隐藏思维链。
+    ``thinking_delta`` 是 provider 思考通道的**显式**流式增量——独立类型、
+    投影受 ``AGENT_STREAM_THINKING`` 控制，不属于隐藏思维链。
+    ``report_saved``/``model_usage``/``context_status`` 是持久化投影事件，
+    SSE adapter 同样会写出；新增成员前须按公开事件审查。
     """
 
     CONTENT_DELTA = "content_delta"
-    THINKING_DELTA = "thinking_delta"  # B07-D22：provider 思考通道流式增量（§8；AGENT_STREAM_THINKING 控制投影）
+    THINKING_DELTA = "thinking_delta"  # provider 思考通道流式增量（AGENT_STREAM_THINKING 控制投影）
     STATUS = "status"
     PROGRESS = "progress"
     TOOL_CALL = "tool_call"
@@ -51,26 +51,25 @@ class EventType(str, Enum):
     REPORT_SAVED = "report_saved"
     MODEL_USAGE = "model_usage"
     CONTEXT_STATUS = "context_status"
-    SOURCES = "sources"  # B07-C17：来源引用投影（字段白名单子集，见 §8）
+    SOURCES = "sources"  # 来源引用投影（字段白名单子集）
     ERROR = "error"
     DONE = "done"
 
 
 class ErrorCode(str, Enum):
-    """Harness Error Contract 的必需错误码（正式规格 §8 及后续扩展）。
+    """Harness Error Contract 的必需错误码。
 
-    §8.1（B07-C1）新增认证边界三码：``UNAUTHENTICATED``（session 缺失/无效统一
-    认证失败）、``CSRF_FAILURE``（unsafe 方法 Django CSRF 校验失败）、
-    ``AUTH_PROVIDER_UNAVAILABLE``（身份验证上游不可用，可重试）。
-    §8.2（B07-C7）新增模型 provider 边界两码：``MODEL_PROVIDER_UNAVAILABLE``
-    （模型服务不可用/超时/过载，可重试）、``MODEL_PROVIDER_REJECTED``
-    （认证失败/拒绝/畸形响应/非法 usage/非法工具调用，不可重试）。
-    §8.3（B07-C10）新增规划草稿边界三码：``PLANNING_DRAFT_NOT_FOUND``
-    （草稿不存在）、``PLANNING_DRAFT_CONFLICT``（草稿乐观并发版本冲突，
-    由调用方重读后重试）、``PLANNING_CAPABILITY_UNAVAILABLE``（规划能力
-    未装配/收藏读取失败，fail-closed，可重试）。
-    HTTP 映射见 ``errors.http_status_for``；HTTP 与 SSE 必须映射同一错误，
-    不得重新包装任意 exception string。
+    覆盖资源寻址、授权、Run 生命周期、执行上限、交互恢复、规划草稿、
+    认证/CSRF、模型 provider、知识降级、校验与退休拒绝。HTTP 映射见
+    ``errors.http_status_for``；HTTP 与 SSE 必须映射同一错误，不得重新
+    包装任意 exception string。
+
+    关键分工：
+    - ``RUN_LIMIT_EXCEEDED`` 表示 Run 因执行上限失败，``RUN_ALREADY_FINISHED``
+      表示 Run 已处终态、不再接受动作；
+    - ``REPORT_DRAFT_INVALID`` 表示报告工作稿存在本阶段无法修复的事实缺口，
+      与预算耗尽分开；
+    - ``RETIREMENT_REFUSED`` 表示执行现场退休被资格/证明/状态拒绝。
     """
 
     THREAD_NOT_FOUND = "THREAD_NOT_FOUND"
@@ -81,10 +80,8 @@ class ErrorCode(str, Enum):
     RUN_ALREADY_FINISHED = "RUN_ALREADY_FINISHED"
     #: Run 触及**执行上限**（模型步数 / 工具轮数 / 墙钟 / token 预算 / 单 Run
     #: 交互轮数）。与 ``RUN_ALREADY_FINISHED`` 的分工：后者表示"Run 已处于终态、
-    #: 不能再接受动作"（幂等/重复请求语义），本码表示"Run 因预算耗尽而失败"。
-    #: 真机教训：五处上限曾全部复用 ``RUN_ALREADY_FINISHED``，诊断时被误导成
-    #: "运行已结束"，而实际是预算耗尽——两者对调用方的含义完全不同
-    #: （前者无需重试，后者应调大预算或缩短输入）。
+    #: 不能再接受动作"（幂等/重复请求语义），本码表示"Run 因预算耗尽而失败"
+    #: （调用方应调大预算或缩短输入，而不是原样重试）。
     RUN_LIMIT_EXCEEDED = "RUN_LIMIT_EXCEEDED"
     #: 报告工作稿存在本阶段无法修复的事实缺口（日期/时刻/交通/返程/路线测量）。
     #: 与 ``RUN_LIMIT_EXCEEDED`` 分开：前者是预算耗尽，本码是业务缺陷终止
@@ -108,18 +105,18 @@ class ErrorCode(str, Enum):
     PLANNING_DRAFT_NOT_FOUND = "PLANNING_DRAFT_NOT_FOUND"
     PLANNING_DRAFT_CONFLICT = "PLANNING_DRAFT_CONFLICT"
     PLANNING_CAPABILITY_UNAVAILABLE = "PLANNING_CAPABILITY_UNAVAILABLE"
-    #: 执行现场退休被拒绝（D-35）。资格/证明/并发/冲突类拒绝共用，安全
+    #: 执行现场退休被拒绝。资格/证明/并发/冲突类拒绝共用，安全
     #: details 只含封闭 reason；拒绝不删除记录、不改写 Run 或业务结论。
     RETIREMENT_REFUSED = "RETIREMENT_REFUSED"
 
 
 class RunStatus(str, Enum):
-    """Run 状态机（正式规格 §5 stateDiagram）。
+    """Run 状态机词表。
 
     合法转移：queued→running / queued→cancelled / running→running(loop) /
     running→waiting_for_user / waiting_for_user→running(valid resume) /
     running→completed / running→failed / running→cancelled /
-    waiting_for_user→cancelled。转移校验逻辑属 B03 运行时，B01 仅固定词表。
+    waiting_for_user→cancelled。转移校验由运行时执行，本枚举只固定词表。
     """
 
     QUEUED = "queued"
@@ -131,10 +128,10 @@ class RunStatus(str, Enum):
 
 
 class ThreadStatus(str, Enum):
-    """Thread 生命周期最小词表（正式规格 §3.1 删除状态 + §3.4）。
+    """Thread 生命周期最小词表。
 
-    v1.0 仅区分活跃与已删除；"归档"是旧 ConversationService 概念，
-    不在此引入以免与 Full Transcript/Recovery State 的既有语义冲突。
+    当前只区分活跃与已删除；归档不是当前状态，删除语义由 Thread/Transcript
+    owner 承载。
     """
 
     ACTIVE = "active"
@@ -142,11 +139,11 @@ class ThreadStatus(str, Enum):
 
 
 class InteractionStatus(str, Enum):
-    """Pending interaction 的最小状态（正式规格 §2/§6）。
+    """Pending interaction 的最小状态。
 
     ``OPEN``：等待用户输入，可被 resume 一次；``RESOLVED``：已被合法 resume；
     ``EXPIRED``：超过 expiry policy；``CANCELLED``：随 Run 取消而关闭。
-    duplicate/expired resume 的拒绝语义由 B03 运行时执行（§6 错误码）。
+    duplicate/expired resume 的拒绝语义由运行时执行。
     """
 
     OPEN = "open"
@@ -156,12 +153,16 @@ class InteractionStatus(str, Enum):
 
 
 class RevisionStatus(str, Enum):
-    WORKING = "working"  # C71 immutable working snapshot; no approval transitions
-    """Plan Revision 生命周期（正式规格 §3.3）。
+    """Revision 生命周期词表（合法转移由 ``RevisionStateMachine`` 执行）。
 
-    合法流转：candidate → preview → approved / edit_requested / rejected；
-    approved → committed；cancelled / rejected → discarded。
+    合法流转：candidate → preview / discarded；preview → approved /
+    edit_requested / rejected / discarded；edit_requested → preview /
+    discarded；approved → committed / discarded；rejected → discarded。
+    ``COMMITTED``/``DISCARDED`` 为终态。``WORKING`` 是不可变工作快照状态，
+    不定义审批或提交转移。
     """
+
+    WORKING = "working"  # 不可变工作快照；不参与审批/提交转移
 
     CANDIDATE = "candidate"
     PREVIEW = "preview"
@@ -173,9 +174,10 @@ class RevisionStatus(str, Enum):
 
 
 class ArtifactStatus(str, Enum):
-    """Artifact 生成生命周期（正式规格 §3.3）。
+    """Artifact 生成生命周期。
 
-    v1.0 仅支持 PDF 与 HTML plan artifact；状态由 ArtifactService（B05）驱动。
+    支持 PDF 与 HTML plan artifact；当前生产渲染只实现 HTML。状态由
+    ArtifactService 驱动。
     """
 
     REQUESTED = "requested"

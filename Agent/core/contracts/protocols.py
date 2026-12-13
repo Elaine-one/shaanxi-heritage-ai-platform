@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""v1.0 Harness 最小基础协议与依赖注入边界（B01 范围）。
+"""Harness 最小基础协议与依赖注入边界。
 
-定位（不得越界）：
-- 仅定义 B01 所需的**最小契约**与结构化依赖容器；完整运行时属 B03，
-  Context/Compaction 语义属 B04，Plan 领域属 B05。
+定位：
+- 只定义跨层共享的**最小契约**与结构化依赖容器；具体实现由
+  ``Agent.infrastructure`` / ``Agent.runtime`` 提供；
 - 协议全部为 ``typing.Protocol``（structural typing），实现方可替换、可测试；
-- 不接入任何具体业务流程，不 import 旧 Agent 模块；
-- 依赖注入形态遵循正式规格 §4：capability dependency 通过显式 constructor
-  input/contract 注入，禁止 ContextVar 或 process-global mutable conversation owner。
+- 不接入具体业务流程，不 import 业务/API 模块；
+- 依赖注入形态：capability dependency 通过显式 constructor input/contract
+  注入，禁止 ContextVar 或 process-global mutable conversation owner。
 
-每个协议只声明当前批次能诚实实现/测试的最小方法面；后续批次扩展方法时
-必须同步更新协议文档与对应 contract 测试，不得悄然加宽接口。
+每个协议只声明当前实现与测试所需的最小方法面；扩展方法时必须同步更新
+协议文档与对应 contract 测试，不得悄然加宽接口。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .context import ContextAssembler  # 唯一 Context 协议（B04）
+from .context import ContextAssembler  # 唯一 Context 协议
 from .enums import EventType
 from .events import RuntimeEvent
 from .immutable import freeze_immutable_value, unfreeze_json
@@ -45,10 +45,10 @@ __all__ = [
 
 
 class CheckpointRecord(BaseModel):
-    """一次 checkpoint 的最小记录（§3.2 Recovery State 的容器占位）。
+    """一次 checkpoint 的最小记录（Recovery State 的容器占位）。
 
-    B01 不定义 Recovery State 的业务字段（属 B02）；本记录只承载
-    "存了什么、何时存的、版本是什么"，供 B02 扩展 continuation 字段。
+    本记录只承载"存了什么、何时存的、版本是什么"；Recovery State 的业务
+    字段由会话持久化层定义，不进入本契约。
     """
 
     model_config = ConfigDict(frozen=True)
@@ -59,7 +59,7 @@ class CheckpointRecord(BaseModel):
     created_at: str = Field(min_length=1, description="ISO-8601 UTC 时间戳")
 
 
-# ── Health probe（B07-C3）──────────────────────────────────────────────
+# ── Health probe ────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -82,11 +82,10 @@ class ProbeOutcome:
 
 @runtime_checkable
 class CheckpointProvider(Protocol):
-    """持久化 checkpoint 的最小协议（正式规格 §3.2/§4）。
+    """持久化 checkpoint 的最小协议。
 
-    生产实现必须由 durable checkpointer 承担（backend 选型以部署环境与
-    durability 测试为依据，B03 绑定 LangGraph checkpointer）；in-memory
-    实现仅允许用于测试（§3.2）。
+    生产实现必须由 durable checkpointer 承担（部署环境与 durability 测试
+    决定后端）；in-memory 实现仅允许用于测试。
     """
 
     def save(self, thread_id: str, state: Mapping[str, Any]) -> CheckpointRecord:
@@ -103,12 +102,13 @@ class CheckpointProvider(Protocol):
 
 @runtime_checkable
 class RuntimeEventStore(Protocol):
-    """Runtime Event 的 append-only 存储协议（正式规格 §8）。
+    """Runtime Event 的 append-only 存储协议。
 
-    - append 时分配 ``event_id``，并在同一 Run 内单调递增；
-    - ``list_events(run_id, after_event_id)`` 支撑 retention window 内的
-      有限事件 cursor 续传（D-09 Clarification）；
-    - 事件在保留窗口内不可变；窗口外清理策略由部署配置决定（B06）。
+    - append 时分配 ``event_id``，并在同一 Run 内单调递增；DONE 按 Run 去重；
+    - ``list_events(run_id, after_event_id)`` 支撑保留窗口内的有限事件
+      cursor 续传；
+    - 事件在保留窗口内不可变；当前没有自动清理消费者，需要裁剪时由运维
+      按时间窗执行，读取路径不得静默丢弃。
     """
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
@@ -128,13 +128,13 @@ class RuntimeEventStore(Protocol):
 
 
 class ToolDescriptor(BaseModel):
-    """有类型工具的公开契约（正式规格 §7.2）。
+    """有类型工具的公开契约。
 
-    B01 固定基础 schema，B04 向后兼容扩展：新增 ``permission_required``/
-    ``risk_level`` 两个**可选**字段（默认值，不破坏既有构造），用于
-    capability discovery 前的权限/风险元数据；执行前授权边界见 B04
-    ``context/v1_context.py`` 与 B03 ``runtime/tools.py``。``input_schema``/
-    ``output_schema`` 使用 JSON Schema dict 表达。
+    描述符携带执行所需的元数据：JSON Schema、超时、可重试/幂等分类、
+    可用性，以及权限/风险与同批调度约束（``task_activation``/
+    ``mutation_scope``/``finalization``/``recovery_safe``）。执行前授权与
+    结果核对由运行时消费这些字段。``input_schema``/``output_schema`` 使用
+    JSON Schema dict 表达。
     """
 
     model_config = ConfigDict(frozen=True)
@@ -151,14 +151,14 @@ class ToolDescriptor(BaseModel):
         default=False,
         description="幂等分类：interrupt/resume 前的副作用必须幂等或推迟（§6）",
     )
-    available: bool = Field(default=True, description="可用性（B03 调度前检查）")
+    available: bool = Field(default=True, description="可用性（调度前检查）")
     permission_required: str | None = Field(
         default=None,
-        description="执行所需权限标识（B04 扩展；None=公开能力，无额外授权要求）",
+        description="执行所需权限标识（None=公开能力，无额外授权要求）",
     )
     risk_level: str = Field(
         default="low",
-        description="风险分级（B04 扩展）：low/medium/high；高风险工具执行前需显式确认",
+        description="风险分级：low/medium/high；高风险工具执行前需显式确认",
     )
     task_activation: bool = Field(default=False, description="同批调用中先执行的可信任务声明")
     mutation_scope: str | None = Field(default=None, description="同批不得并行写入的资源范围")
@@ -175,7 +175,7 @@ class ToolDescriptor(BaseModel):
 
 @runtime_checkable
 class ToolCatalog(Protocol):
-    """能力/工具目录的最小协议（正式规格 §4/§7.2）。"""
+    """能力/工具目录的最小协议。"""
 
     def list_tools(self) -> Sequence[ToolDescriptor]:
         """返回当前目录内全部工具描述符。"""
@@ -190,10 +190,11 @@ class ToolCatalog(Protocol):
 
 @runtime_checkable
 class ModelFactory(Protocol):
-    """模型构造协议占位（正式规格 §4 依赖之一；Provider 细节位于其后）。
+    """模型构造协议占位（Provider 细节位于其后）。
 
-    B01 不绑定任何具体 LLM 类型；返回值保持 ``Any``，B03 引入 Model Contract
-    时再收窄类型。
+    本协议不绑定具体 LLM 类型；返回值保持 ``Any``，由运行时按 Model
+    Contract 收窄。生产组合根当前直接注入模型实例，本协议保留为可替换
+    构造面。
     """
 
     def create(self, config: Mapping[str, Any]) -> Any:
@@ -206,13 +207,12 @@ class ModelFactory(Protocol):
 
 @dataclass(frozen=True)
 class HarnessDependencies:
-    """Harness capability 依赖的显式注入容器（正式规格 §4）。
+    """Harness capability 依赖的显式注入容器。
 
-    这是 B01 的"运行时依赖注入"形态：一个**递归不可变**的数据容器，把全部
-    capability 协议按契约显式聚合，供 B03 的 Harness 实现以 constructor
-    input 方式接收。字段均可选（B01 阶段允许部分就绪），但 :meth:`require`
-    提供按需的缺失断言；禁止在本容器之外使用 ContextVar 或 process-global
-    mutable state 传递依赖。
+    一个**递归不可变**的数据容器，把跨层 capability 协议聚合起来，由组合根
+    构造后以 constructor input 交给 Harness。除 ``limits`` 外字段均可选；
+    :meth:`require` 提供按需的缺失断言，禁止在容器之外使用 ContextVar 或
+    process-global mutable state 传递依赖。
 
     不可变边界由两层构成：
 
@@ -227,9 +227,8 @@ class HarnessDependencies:
     其他对象在构造时抛 ``TypeError``，不支持循环引用（构造期
     ``RecursionError``）——两者都是显式失败，不静默保留可变引用。
 
-    未列入正式规格 §4 的能力（PlanDomain、ArtifactService、
-    Transcript/Thread repository）属 B02/B05 的契约，待其批次定义协议后
-    在此扩展字段。
+    本容器不承载 Plan/Artifact/Transcript/Thread 等 owner；它们由组合根
+    直接注入 Harness 或执行器。
     """
 
     limits: RuntimeLimitsConfig
@@ -257,7 +256,7 @@ class HarnessDependencies:
     def require(self, name: str) -> Any:
         """按字段名取依赖；未就绪时抛 ``AttributeError``。
 
-        B03 构造 Harness 时应对全部必需能力调用 ``require``，把"缺失依赖"
+        构造 Harness 时应应对全部必需能力调用 ``require``，把"缺失依赖"
         从运行中期错误提前到构造期失败。
         """
         value = getattr(self, name, None)

@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Plan 与 PlanRevision 领域模型（正式规格 §3.3 / 决策 D-03/D-19）。
+"""Plan 与 PlanRevision 领域模型。
 
 - ``Plan`` 是聚合入口：持有 committed/candidate revision 引用，**不保存
   可变内容真相**；
 - ``PlanRevision`` 是不可变历史：revision_id/plan_id/thread_id/基于版本/
   受控 payload/状态/创建者/时间；payload 递归不可变（复用 core 冻结规则）；
-- 状态机与 B01 ``RevisionStatus`` 一致：candidate → preview → approved /
-  edit_requested / rejected；approved → committed；cancelled / rejected →
-  discarded；不新增平行枚举；
-- 所有关联 ID 使用 B01 ``validate_id``/``new_*_id``，不接受任意文本；
+- 状态机复用 ``core.contracts.RevisionStatus``：candidate → preview →
+  approved / edit_requested / rejected；approved → committed；
+  rejected → discarded；不新增平行枚举；
+- plan_id/thread_id/revision_id/based_on_revision_id 使用 core canonical
+  校验；owner/author 只做非空校验，归属一致性由仓储拒绝。
 - owner/thread 归属不一致必须拒绝，不得自动修正。
 """
 
@@ -51,7 +52,7 @@ _UNSET = object()
 
 
 class PlanRevision(BaseModel):
-    """一条不可变的 Plan Revision（§3.3；D-19 draft-commit 语义）。"""
+    """一条不可变的 Plan Revision（draft-commit 语义）。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -105,7 +106,7 @@ class PlanRevision(BaseModel):
 
 
 class Plan(BaseModel):
-    """Plan 聚合入口（§3.3）：只引用 committed/candidate revision，不保存内容真相。"""
+    """Plan 聚合入口：只引用 committed/candidate revision，不保存内容真相。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -154,7 +155,7 @@ class Plan(BaseModel):
 
 
 class RevisionStateMachine:
-    """PlanRevision 状态机（合法转换表；terminal 不回退；复用 B01 RevisionStatus）。"""
+    """PlanRevision 状态机（合法转换表；terminal 不回退；复用 core RevisionStatus）。"""
 
     _ALLOWED: dict[RevisionStatus, frozenset[RevisionStatus]] = {
         RevisionStatus.WORKING: frozenset(),
@@ -227,7 +228,7 @@ class PlanRepository(Protocol):
         ...  # pragma: no cover
 
     def list_plans_by_thread(self, thread_id: str, actor_user_id: str) -> list[Plan]:
-        """列出归属指定 Thread 且 owner 一致的 Plan（B07-C4 上下文引用来源）。
+        """列出归属指定 Thread 且 owner 一致的 Plan。
 
         仅返回 ``thread_id`` 与 ``owner_user_id`` 都匹配的 Plan——owner 不一致
         或归属其他 Thread 的 Plan 不出现于结果；无匹配返回空列表（Thread
@@ -242,7 +243,8 @@ class InMemoryPlanRepository:
     命令面收紧：
     - ``add_revision`` 必须经 owner/author/Plan-Thread/base/初始状态校验；
     - ``commit`` 只接受当前 candidate、status=APPROVED、base 匹配的 Revision；
-    - 不提供公开 ``update_plan``（无新架构消费者，移除以防绕过状态机覆盖）。
+    - 不提供公开 ``update_plan``：Plan 引用只经 add_revision/commit/
+      transition_status 的内部私有路径变更，防止绕过状态机覆盖。
 
     乐观并发：``commit`` 要求 ``expected_base_revision_id ==
     revision.based_on_revision_id == 当前 committed_revision_id``，否则
@@ -430,7 +432,7 @@ class InMemoryPlanRepository:
             return revision
 
     def list_plans(self, actor_user_id: str) -> list[Plan]:
-        """列出 actor 拥有的 Plan（读取 seam，B06 canonical API 使用）。"""
+        """列出 actor 拥有的 Plan（读取 seam，canonical API 使用）。"""
         with self._lock:
             return [
                 plan for plan in self._plans.values()
@@ -438,7 +440,7 @@ class InMemoryPlanRepository:
             ]
 
     def list_plans_by_thread(self, thread_id: str, actor_user_id: str) -> list[Plan]:
-        """列出归属指定 Thread 且 owner 一致的 Plan（B07-C4 上下文引用来源）。"""
+        """列出归属指定 Thread 且 owner 一致的 Plan。"""
         with self._lock:
             return [
                 plan for plan in self._plans.values()
@@ -449,7 +451,7 @@ class InMemoryPlanRepository:
     def list_saved_plans(
         self, actor_user_id: str, *, limit: int, cursor: str | None = None,
     ) -> tuple[list[PlanRevision], str | None]:
-        """已保存规划列表（B07-C14 GET /plans 数据源）。
+        """已保存规划列表（GET /plans 数据源）。
 
         仅 committed 指针非空且指向的 revision 为 COMMITTED 的 plan（被
         新 revision 取代的历史 committed 行不入列）；owner 过滤在本层；
@@ -494,7 +496,7 @@ class InMemoryPlanRepository:
         return page, next_cursor
 
     def list_revisions(self, plan_id: str, actor_user_id: str) -> list[PlanRevision]:
-        """按 plan 列出 revision（owner 校验后，B06 canonical API 使用）。"""
+        """按 plan 列出 revision（owner 校验后，canonical API 使用）。"""
         with self._lock:
             plan = self._plans.get(plan_id)
             if plan is None:
@@ -579,7 +581,7 @@ class InMemoryPlanRepository:
         target: RevisionStatus,
         actor_user_id: str,
     ) -> PlanRevision:
-        """按状态机推进 revision 状态（preview/approve/reject/discard/cancel/edit_requested）。
+        """按状态机推进 revision 状态（preview/approve/reject/discard/edit_requested）。
 
         只允许推进**当前 candidate**；discard/reject 只清除与该 revision 匹配的
         candidate 引用，绝不触碰 committed_revision_id；terminal 不回退。
@@ -607,14 +609,14 @@ class InMemoryPlanRepository:
             new_status = RevisionStateMachine.transition(revision.status, target)
             updated = revision.with_status(new_status)
             self._revisions[revision_id] = updated
-            # discard（含 reject→discard / cancel）：仅清除匹配的 candidate 引用
+            # discard：仅清除匹配的 candidate 引用
             if new_status is RevisionStatus.DISCARDED:
                 self._plans[plan_id] = plan.copy_with(candidate_revision_id=None)
             return updated
 
     @property
     def lock(self) -> threading.RLock:
-        """仓储锁（跨仓储协调器以联合锁构成单一原子域，B07-C12.1）。
+        """仓储锁（跨仓储协调器以联合锁构成单一原子域）。
 
         RLock：协调器持锁调用本仓储方法时同线程重入不死锁。
         """
