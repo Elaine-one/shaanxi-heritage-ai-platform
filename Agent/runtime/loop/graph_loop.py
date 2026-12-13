@@ -706,7 +706,7 @@ def build_loop_graph(
                         raise stage_error("stage_receipt_invalid")
                 if "terminal_payload" in value:
                     terminal = value["terminal_payload"]
-                    if (not isinstance(terminal, dict) or not set(terminal) <= {"operation_id", "business_outcome", "assessment"}
+                    if (not isinstance(terminal, dict) or not set(terminal) <= {"operation_id", "business_outcome", "assessment", "resume_kind"}
                             or any(item is not None and (not isinstance(item, str) or len(item) > 128)
                                    for item in terminal.values())):
                         raise stage_error("stage_receipt_invalid")

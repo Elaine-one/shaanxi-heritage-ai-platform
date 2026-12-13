@@ -66,14 +66,16 @@ def test_tool_call_signature_is_canonical_and_hash_bounded():
     a = tool_call_signature({"name": "maps_search", "arguments": {"city": "西安", "keywords": "博物馆"}})
     b = tool_call_signature({"name": "maps_search", "arguments": {"keywords": "博物馆", "city": "西安"}})
     assert a == b and a.startswith("maps_search(")
-    # 分页偏移按 2000 字符分桶：同页重读算重复、全新一页不同签名。
+    # 记录分页 offset 原样入键（翻页=不同页）；正文 text_offset 按 2000 分桶。
     r1 = tool_call_signature({"name": "read_thread_research",
-                              "arguments": {"record_ids": ["r1"], "offset": 0}})
+                              "arguments": {"record_ids": ["r1"], "offset": 0, "text_offset": 0}})
     r2 = tool_call_signature({"name": "read_thread_research",
-                              "arguments": {"record_ids": ["r1"], "offset": 400}})
+                              "arguments": {"record_ids": ["r1"], "offset": 0, "text_offset": 400}})
     r3 = tool_call_signature({"name": "read_thread_research",
-                              "arguments": {"record_ids": ["r1"], "offset": 2400}})
-    assert r1 == r2 and r1 != r3
+                              "arguments": {"record_ids": ["r1"], "offset": 20, "text_offset": 0}})
+    r4 = tool_call_signature({"name": "read_thread_research",
+                              "arguments": {"record_ids": ["r1"], "offset": 0, "text_offset": 2400}})
+    assert r1 == r2 and r1 != r3 and r1 != r4
     # 长参数后段不同不得误判重复（摘要截断、哈希用全量）。
     base = "词" * 60
     s1 = tool_call_signature({"name": "maps_search", "arguments": {"keywords": base + "甲馆"}})

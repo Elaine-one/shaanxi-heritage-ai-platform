@@ -63,6 +63,7 @@ from Agent.infrastructure.persistence import (
 # 经包级导入：子模块名的字面拼写会被"不绑定端口"守卫的子串检查无辜命中
 from Agent.runtime import default_context_assembler, default_transcript_resolver
 from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
+from Agent.runtime.run_context import RunContextPolicy
 from Agent.runtime.token_estimation import resolve_context_budgets
 from Agent.runtime.checkpoint import resolve_checkpoint_db
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
@@ -583,6 +584,8 @@ def build_canonical_persistent_composition(
                 thread_repo=persistence.thread_store, transcript_repo=persistence.transcript_store,
                 summary_store=persistence.conversation_summary_store, skill_loader=skill_loader,
                 policy=ConversationContextPolicy.from_window(
+                    deps_bundle.limits.context_window_tokens),
+                run_policy=RunContextPolicy.from_window(
                     deps_bundle.limits.context_window_tokens),
                 generate_titles=env.get("AGENT_GENERATE_TITLES") == "1"),
                 _planning_guidance_provider(

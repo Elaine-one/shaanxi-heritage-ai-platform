@@ -25,9 +25,22 @@ def test_completion_event_is_atomic_in_the_event_owner():
         store.append(event.model_copy(update={"thread_id": "other"}))
 
 
+def test_v2_resume_kind_roundtrip_and_v1_compat():
+    from Agent.runtime.completion import decode_completion, encode_completion
+
+    encoded = encode_completion({"business_outcome": "incomplete",
+                                 "resume_kind": "planning_continue"})
+    assert decode_completion(encoded) == {"business_outcome": "incomplete",
+                                          "resume_kind": "planning_continue"}
+    # version 1 旧收据（无契约字段）仍可解码。
+    assert decode_completion('{"version":1,"payload":{"business_outcome":"complete"}}') == {
+        "business_outcome": "complete"}
+
+
 @pytest.mark.parametrize("bad", ["null", "[]", "{}", '{"version":true,"payload":{}}',
-    '{"version":2,"payload":{}}', '{"version":1,"payload":{"raw_prompt":"private"}}',
-    '{"version":1,"payload":{"assessment":5}}'])
+    '{"version":3,"payload":{}}', '{"version":1,"payload":{"raw_prompt":"private"}}',
+    '{"version":1,"payload":{"assessment":5}}',
+    '{"version":2,"payload":{"resume_kind":"bogus"}}'])
 def test_invalid_completion_receipt_does_not_produce_success(bad):
     from Agent.runtime.completion import decode_completion
     with pytest.raises(HarnessRuntimeError) as error:

@@ -417,6 +417,18 @@ class TestAskSuspendResume:
         for text in frag:
             assert visible.count(text) == 1
 
+    def test_truncated_streamed_reply_continues_without_duplication(self):
+        """流式截断续写：两段正文各投影一次，不双发、不重复拼接。"""
+        model = FakeModel([
+            ModelResponse(content="流式第一段。", done=True, streamed=True,
+                          finish_reason="length", token_usage=4),
+            ModelResponse(content="流式第二段。", done=True, streamed=True, token_usage=4),
+        ])
+        graph, _adapter, ctx, _store = _make_kernel(model)
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert model.steps_taken == 2
+        assert final["content_parts"] == ["流式第一段。", "流式第二段。"]
+
     def test_derived_output_limit_bounds(self):
         from Agent.runtime.loop.graph_loop import derived_output_limit
 

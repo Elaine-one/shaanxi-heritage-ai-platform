@@ -67,9 +67,6 @@ __all__ = [
 # Transcript 引用窗口：与 RecoveryState.recent_message_window 的 [-8:] 语义
 # 保持一致（引用进入 Context，完整正文仍无损保留在 Transcript owner）。
 CONTEXT_WINDOW_MESSAGES = 8
-# Bootstrap allocation is input capacity, not the Run's cumulative spending cap.
-# ConversationContextModel subsequently replaces this historical bootstrap slice.
-CONTEXT_ASSEMBLY_TOKENS = 32768
 
 # 允许暴露给模型的 risk_level 词表；``high`` 需要显式确认交互（当前未
 # 实现），未知取值一律按 fail-closed 排除。
@@ -191,7 +188,7 @@ def build_context_request(
       ``load_skill`` 取回、由工具结果承载。未注入 → 空，不伪造。
     - ``knowledge_evidence`` 为检索结果（经 :func:`retrieve_run_knowledge`
       产出的合法 evidence，契约层再做一次 isinstance 收窄）。
-    - ``budget``：独立的输入启动配额 CONTEXT_ASSEMBLY_TOKENS，不再借用
+    - ``budget``：独立的输入启动配额（窗口派生值，见 resolve_context_budgets），不再借用
       Run 累计费用。limits 参数保留既有调用协议；完整窗口由 provider 测量。
     - ``actor_user_id``：透传进 :class:`ContextRequest`，作为 transcript
       窗口内容解析（resolver owner 校验）的授权输入（不承载正文）。

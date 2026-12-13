@@ -264,6 +264,12 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
     if (config.planning_token_budget is not None
             and config.planning_token_budget <= 0):
         raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
+    # 窗口可行性：扣除派生预留（16384）与安全余量（4096）后可用量须 ≥8192，
+    # 与 resolve_context_budgets 的 fail-loud 下限同口径，启动期一次拒绝。
+    if (config.context_window_tokens is not None
+            and config.context_window_tokens < 16384 + 4096 + 8192):
+        raise RuntimeLimitsError(
+            "LLM_CONTEXT_WINDOW_TOKENS 过小：扣除预留输出与安全余量后不足可用下限")
     if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
         raise RuntimeLimitsError("spill 硬截断上限不得小于落盘阈值")
     # 循环检测基准阈值同理：hard < warn 会让首次重复直接硬停，越过覆盖

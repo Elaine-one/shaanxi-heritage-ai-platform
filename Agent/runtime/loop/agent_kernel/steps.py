@@ -502,7 +502,13 @@ def _decide_terminal(*, task_present: bool = False, planning_delivery: bool,
     planning_budget，其余未完成为 planning_continue；门面据此落
     RecoveryState，下一次「继续」优先读契约（旧终端无契约时保留
     历史回查兜底）。
+
+    优先级注记：``claim_kind`` 结论短路于中断口径——调用方须保证
+    complete 只在非截断终答上产生（现有守卫如此）；未知 claim_kind
+    属编程错误，直接拒绝而不是静默落入中断规则。
     """
+    if claim_kind not in (None, "complete", "incomplete"):
+        raise ValueError(f"未知终态声明类别: {claim_kind!r}")
     if task_present:
         return None
     if claim_kind == "complete":
@@ -1543,12 +1549,14 @@ class AgentStepsMiddleware(AgentMiddleware):
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
                 return {"content_parts": parts + [text],
                         "terminal_payload": _decide_terminal(
+                            task_present=task is not None,
                             planning_delivery=True, claim_active=claim_active,
                             gap=gap, truncated=False)}
             # 声明协议激活时由下方声明裁决唯一决定终态，避免覆盖缺口
             # 与声明各写一次 complete/incomplete 互相覆盖。
             if not claim_active:
                 updates["terminal_payload"] = _decide_terminal(
+                    task_present=task is not None,
                     planning_delivery=True, claim_active=False, gap=None,
                     truncated=False)
 
@@ -1591,6 +1599,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
                 return {"content_parts": content_parts + [text],
                         "terminal_payload": _decide_terminal(
+                            task_present=task is not None,
                             planning_delivery=bool(check_planning),
                             claim_active=True, gap=None, truncated=False,
                             claim_kind="incomplete")}
@@ -1616,6 +1625,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     return {"model_history": _jsonable(history),
                             "empty_final_nudged": True, "jump_to": "model"}
                 updates["terminal_payload"] = _decide_terminal(
+                    task_present=task is not None,
                     planning_delivery=bool(check_planning), claim_active=claim_active,
                     gap=None, truncated=False, claim_kind="complete")
 
