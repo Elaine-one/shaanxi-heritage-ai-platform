@@ -1,4 +1,4 @@
-"""C71 durable report identity and atomic publish, fenced by the existing Run token."""
+"""Durable report identity and atomic publish, fenced by the Run execution token."""
 from __future__ import annotations
 
 import base64
@@ -66,19 +66,21 @@ class MySqlReportStore:
         return None
 
     def _lock_active_thread(self, cursor, thread_id, actor):
-        """Shared lock held to commit: deletion's exclusive revoke must wait.
+        """Shared Thread lock held to commit: deletion's exclusive revoke waits.
 
-        Every write in this store starts here, before the Run/Plan/Draft locks,
-        so a report can either commit entirely before access is revoked
-        (order A) or see the tombstone and be refused (order B). Never writes
-        back after deletion.
+        The begin/publish/form_goal/bind_attempt/finish write paths start here,
+        before the Run/Plan/Draft locks: a report either commits before access
+        is revoked (order A) or sees the tombstone and is refused (order B).
+        ``settle_orphaned`` and offline backfill use their own explicit scope
+        and do not take this lock; the ordering guarantee above applies only
+        to write paths that call this method.
         """
         cursor.execute("SELECT user_id, status FROM threads WHERE thread_id=%s "
                        "LOCK IN SHARE MODE", (thread_id,))
         row = cursor.fetchone()
         self._after_thread_lock()
-        # A missing Thread row is an inconsistent store-level fixture; an
-        # explicit deleted tombstone always denies.
+        # 显式非 active 或 owner 不符一律拒绝；Thread 行缺失时本层不拦截，
+        # 其存在性依赖上层 owner 校验。
         if row is not None and (row[0] != actor or row[1] != "active"):
             raise _error(ErrorCode.THREAD_FORBIDDEN, "无权访问该会话报告")
 
@@ -133,8 +135,9 @@ class MySqlReportStore:
     def list_for_run(self, run_id, actor, *, limit=8):
         """Bounded read used by retirement proof; never mutates an operation.
 
-        A rebase supersedes the parent, so at most one operation is ``open`` and
-        it is the newest for the Run; the bounded newest-first window contains it.
+        The store does not enforce one ``open`` operation per Run: callers can
+        create several if they omit the supersedes chain. This window is
+        newest-first; ``has_open_for_run`` is the exact open check.
         """
         with self._pool.transaction() as cursor:
             cursor.execute(f"SELECT {_COLUMNS} FROM report_operations WHERE run_id=%s "
@@ -154,13 +157,13 @@ class MySqlReportStore:
                 self._owned_thread(cursor, record["thread_id"], actor)
             return record
 
-    def settle_orphaned(self, *, thread_id=None):
-        """Explicit startup/Thread-deletion maintenance after leases are gone.
+    def settle_orphaned(self, *, thread_id=None, run_id=None):
+        """Explicit reconciliation after terminal execution leases are gone.
 
         This is never called from GET or by a live worker's periodic timer.
         Lock the Run first; a valid parked interaction remains untouched.
-        ``thread_id`` scopes the settlement to one Thread; it never deletes
-        report rows or changes a saved assessment.
+        Startup, Thread deletion and cancellation may narrow the scope by
+        ``thread_id`` or ``run_id``. Never deletes reports or changes a saved assessment.
         """
         with self._pool.transaction() as cursor:
             params = []
@@ -168,6 +171,9 @@ class MySqlReportStore:
             if thread_id is not None:
                 scope = " AND o.thread_id=%s"
                 params.append(thread_id)
+            if run_id is not None:
+                scope += " AND o.run_id=%s"
+                params.append(run_id)
             cursor.execute("SELECT o.operation_id,o.run_id,o.owner_user_id FROM report_operations o "
                 "JOIN runs r ON r.run_id=o.run_id WHERE o.status='open' AND "
                 "r.status IN ('completed','failed','cancelled') AND r.execution_token IS NULL"
@@ -290,7 +296,7 @@ class MySqlReportStore:
                 if (parent["thread_id"] != thread_id or parent["plan_id"] != plan_id
                         or parent["run_id"] != run_id):
                     raise _error(ErrorCode.VALIDATION_ERROR, "原报告操作不属于当前计划")
-                # D2：pending 父操作尚未形成目标，本次调用是"首次形成 + 来源
+                # pending 父操作尚未形成目标，本次调用是"首次形成 + 来源
                 # 重绑定"，只需保持用户选定的用途；formed 父操作则必须保持
                 # 完整目标不变。终态 pending 不得借 rebase 补形成。
                 if parent["goal"] != goal_dump:
@@ -330,7 +336,7 @@ class MySqlReportStore:
         只允许同一 Run/执行尝试、同一来源指针与需求版本。工作稿在激活后
         变化时拒绝并提示显式 rebase，不静默替换输入。重复同一声明幂等；
         不同声明在目标形成后返回冲突。审阅冲突计数不在本方法内重置。
-        锁序与 publish 一致：Run -> Plan -> Draft -> Operation。
+        锁序与 publish 一致：Thread -> Run -> Plan -> Draft -> Operation。
         """
         payload = list(core_requirements)
         scope = self.get(operation_id, actor)
@@ -409,7 +415,7 @@ class MySqlReportStore:
         if not isinstance(content, str) or not content.strip() or assessment not in {"complete", "partial", "needs_decision"}:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文或业务评估不合法")
         # Read scope without a lock; all mutating checks are repeated under the
-        # single Run -> Plan -> Draft -> Operation lock order below.
+        # single Thread -> Run -> Plan -> Draft -> Operation lock order below.
         scope = self.get(operation_id, actor)
         if scope["status"] == "saved":
             return scope
@@ -488,9 +494,9 @@ class MySqlReportStore:
                            (status, reason_code, utc_now().isoformat(), operation_id))
         return self.get(operation_id, actor)
 
-    # ── C71 报告读取面：每 Plan 最新报告列表与版本历史 ────────────────────
+    # ── 报告读取面：每 Plan 最新报告列表与版本历史 ────────────────────────
     # 读取以 plans.latest_report_id 为唯一入口（新写链保存即推进该指针），
-    # 不依赖旧 committed/candidate 审批指针；历史旧 Artifact（report_version
+    # 不依赖 committed/candidate 审批指针；历史 Artifact（report_version
     # 为 NULL）如实标 legacy_unassessed，不追认、不重写正文。
 
     @staticmethod

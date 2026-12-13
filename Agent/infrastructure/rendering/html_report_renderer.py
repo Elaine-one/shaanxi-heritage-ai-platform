@@ -1,42 +1,38 @@
 # -*- coding: utf-8 -*-
-"""HTML 报告渲染器（B07-C14）：结构化行程的安全 HTML 投影。
+"""HTML 报告渲染器：结构化行程的安全 HTML 投影。
 
 安全投影硬约束（契约测试锁定，扩字段时不得破坏）：
 
 - 固定模板：全部动态文本经 ``html.escape(..., quote=True)`` 后插入，
-  插值**只允许出现在元素文本位置**。B07-C37 起模板**不生成任何
-  ``src=``/``href=`` 属性**——图集与灯箱随自包含方案下线，剩余的
-  ``<svg>`` 装饰几何全部是模块常量字面量（见 :data:`_CATEGORY_MARKS`
-  与 :func:`_fret_band`），故连属性位都没有；
-- **自包含红线**（B07-C37）：报告是**导出件**，主场景是离线读 / 打印 /
-  转发。CSP 只在服务端响应头里生效，``file://`` 下完全不设防——任何指向
-  站外的引用都会「站内好好的、导出后失效」且无任何报错。故守卫测试
-  ``test_report_carries_no_external_reference`` 按「零外部引用」把关。
+ 插值**只允许出现在元素文本位置**。模板不生成任何 ``src=``/``href=``
+ 属性——图集与灯箱已随自包含方案下线，剩余的 ``<svg>`` 装饰几何全部是
+ 模块常量字面量（见 :data:`_CATEGORY_MARKS` 与 :func:`_fret_band`），
+ 故连属性位都没有；
+- **自包含红线**：报告是**导出件**，主场景是离线读 / 打印 / 转发。CSP
+ 只在服务端响应头里生效，``file://`` 下完全不设防——任何指向站外的引用
+ 都会「站内好好的、导出后失效」且无任何报错。故守卫测试
+ ``test_report_carries_no_external_reference`` 按「零外部引用」把关。
 - 唯一的 ``<script>`` 是本模块的固定字面量 :data:`REPORT_SCRIPT`（目录
-  跳转 / 清单勾选 / 每日折叠 / 返回顶部 / 打印 / 下载六项交互），**内容
-  零插值**；其 CSP 放行由 :func:`report_script_csp_source` 从同一常量推导
-  的内容哈希给出——注入的 ``<script>`` 哈希不匹配，浏览器照样拒绝执行
-  （B07-C29，取代原「整篇禁脚本」约束）；
+ 跳转 / 清单勾选 / 每日折叠 / 返回顶部 / 打印 / 下载六项交互），**内容
+ 零插值**；其 CSP 放行由 :func:`report_script_csp_source` 从同一常量推导
+ 的内容哈希给出——注入的 ``<script>`` 哈希不匹配，浏览器照样拒绝执行；
 - 无外部资源（CDN 字体/脚本/图片一律不引用）、样式全部内联（陕西非遗
-  站点红/金/米白视觉 + ``@media print`` 可打印）；
-- 路线示意图放行 ``<svg>``（B07-C29）：几何只由**数值化坐标**与固定
-  字面量构成——坐标经 :func:`_parse_coord` 解析为有限浮点后统一格式化，
-  项目名只进 ``<text>`` 文本位与 ``<title>`` 子元素，不进任何属性值；
-  不足两个有效坐标即整段省略（绝不编造坐标补形）；
+ 站点红/金/米白视觉 + ``@media print`` 可打印）；
+- 路线示意图放行 ``<svg>``：几何只由**数值化坐标**与固定字面量构成——
+ 坐标经 :func:`_parse_coord` 解析为有限浮点后统一格式化，项目名只进
+ ``<text>`` 文本位与 ``<title>`` 子元素，不进任何属性值；不足两个有效
+ 坐标即整段省略（绝不编造坐标补形）；
 - 空值克制：无内容段落整段省略，不渲染占位假数据；不可靠数据按
-  ``information_status`` 如实标注（不把估算渲染成确认值）；
-- 正式 render 输入仅接受 ``COMMITTED``；C50 render_preview 可只读渲染
-  CANDIDATE/APPROVED，标明尚未保存且不创建正式产物。
-  正式报告仍只渲染已最终确认的不可变版本；渲染器不访问仓储、不产生
-  Artifact（落库属协调器事务职责）。
+ ``information_status`` 如实标注（不把估算渲染成确认值）；
+- 正式 render 输入仅接受 ``COMMITTED``；``render_preview`` 可只读渲染
+ CANDIDATE/APPROVED，标明尚未保存且不创建正式产物。正式报告仍只渲染
+ 已最终确认的不可变版本；渲染器不访问仓储、不产生 Artifact（落库属
+ 协调器事务职责）。
 
-模板为 C14 基础版：封面总览 / 逐日行程 / 路线估算 / 天气参考 /
-待确认与取舍 / 假设与尾注；七段完整化与信息真实性细验属 C14.1。
-B07-C29 视觉重做：分层封面 / 统计卡 / 路线示意图 / 每日色带时间轴 /
-图集大图与操作条；段落集合与转义闸门不变。
-B07-C37：**项目图集与灯箱整体下线**（自包含红线，见上），代之以非遗
-装饰（按 ``category`` 的类别标识 + 回纹分隔带）、实用信息段（静态通用
-事实 + 可勾选行前准备）、返回顶部、打印态封面改浅色、时间轴补交通方式。
+版式包含封面总览、逐日行程、路线估算、天气参考、待确认与取舍、假设与
+尾注；视觉层包含分层封面、统计卡、路线示意图、每日色带时间轴、非遗装饰
+（按 ``category`` 的类别标识 + 回纹分隔带）、实用信息段、返回顶部、打印
+态封面与时间轴交通方式。
 """
 
 from __future__ import annotations
@@ -89,7 +85,7 @@ _PENDING_KIND_LABELS = {
     "other": "其他待确认",
 }
 
-#: 「not_in_scope」条目的正文由渲染器落笔（P5-c）：该 kind 的 reason 是
+#: 「not_in_scope」条目的正文由渲染器落笔：该 kind 的 reason 是
 #: 平台能力口径而非行程数据，与标签同源统一措辞；历史报告里存的旧文案
 #: （"不在平台事实范围内"）不再原样进入正文。
 _NOT_IN_SCOPE_TEXT = "开放时间、门票与展演场次请以官方渠道公示为准"
@@ -101,7 +97,7 @@ _TIME_BLOCK_KIND_LABELS = {
     "rest": "休息与住宿准备",
 }
 
-#: 当日条目 kind 的展示标签（P5-a；与逐站时间轴的时间块词表分离——
+#: 当日条目 kind 的展示标签（与逐站时间轴的时间块词表分离——
 #: 条目的 kind 取值见 ``ItineraryRevision`` 条目白名单）。
 _CANDIDATE_ITEM_KIND_LABELS = {
     "heritage": "非遗参观", "dining": "餐饮", "poi": "游览点",
@@ -109,7 +105,7 @@ _CANDIDATE_ITEM_KIND_LABELS = {
     "optional": "可选安排",
 }
 
-#: 行车块 ``label`` 的固定前缀（B07-C37）。与引擎构造 travel 块时的写法
+#: 行车块 ``label`` 的固定前缀。与引擎构造 travel 块时的写法
 #: 一一对应（``"前往 " + leg.to_location.name``）；:func:`_travel_mode_hint`
 #: 据此从标签切出站点名去匹配路线腿。**两边必须同时改**——只改一边会让
 #: 交通方式静默消失（不报错，只是没显示）。
@@ -122,26 +118,26 @@ _TRADEOFF_KIND_LABELS = {
     "other": "其他取舍",
 }
 
-#: 逐日色带配色（B07-C29）：按日序取模循环，只作视觉区分，不承载语义。
+#: 逐日色带配色：按日序取模循环，只作视觉区分，不承载语义。
 _DAY_ACCENTS = (
     "#c1302e", "#8a6f3a", "#2f6b63", "#7a4a6b", "#a4471f", "#3f5b8b",
 )
 
-#: 非遗装饰图形（B07-C37）：按**业务库真实字段** ``category`` 映射的类别标识。
+#: 非遗装饰图形：按**业务库真实字段** ``category`` 映射的类别标识。
 #:
-#: 纪律（B07-C37 裁定，缺一不可）：
+#: 纪律（缺一不可）：
 #:
 #: 1. 只按**类别**（多个项目共享的粗粒度分类）取图形，**禁止"一项目一图形"**
-#:    ——给单个项目配专属纹样会让读者误以为那纹样就是该项目的标志，
-#:    而平台并无此事实，那是编造。
+#: ——给单个项目配专属纹样会让读者误以为那纹样就是该项目的标志，
+#: 而平台并无此事实，那是编造。
 #: 2. 键只取**受控词表的子串**（:func:`_heritage_mark` 的匹配口径），
-#:    未命中任何类别时**不渲染图形**，不猜、不兜底。
+#: 未命中任何类别时**不渲染图形**，不猜、不兜底。
 #: 3. 图形是纯装饰，不承载任何数量、等级、距离等可读数据；文本标签始终
-#:    与图形并存，图形只是强化识别。
+#: 与图形并存，图形只是强化识别。
 #:
 #: 每个值是一段 ``viewBox="0 0 24 24"`` 内的路径字面量（``d`` 属性），
 #: 笔画为 ``currentColor``，由 CSS 的 ``.heritage-mark path { stroke }``
-#: 着色——**零插值、零外部引用**，与 C29 的 SVG 纪律同源。
+#: 着色——**零插值、零外部引用**，与 的 SVG 纪律同源。
 _CATEGORY_MARKS: tuple[tuple[str, str], ...] = (
     # 传统美术（剪纸意象：对称折线）
     ("美术", "M3 12 Q7 5 12 12 Q17 19 21 12"),
@@ -169,7 +165,7 @@ _CATEGORY_MARKS: tuple[tuple[str, str], ...] = (
     ("体育", "M12 3 L20 8 L16 17 H8 L4 8 Z M12 3 V20"),
 )
 
-#: 出行清单条目（B07-C37）：``(稳定键, 展示文本)``。
+#: 出行清单条目：``(稳定键, 展示文本)``。
 #:
 #: 键是模块内字面量（不是数据），既作 ``data-check`` 的身份、也作下载复位时
 #: 的一致性依据。条目本身是**通用出行事项**——不随行程变化、不需要核实
@@ -185,7 +181,7 @@ _PACKING_CHECKLIST: tuple[tuple[str, str], ...] = (
     ("weather-layer", "便于增减的衣物（按当日天气调整）"),
 )
 
-#: 紧急联系方式（B07-C37）：全国统一号码，**非当地核实**（见免责句）。
+#: 紧急联系方式：全国统一号码，**非当地核实**（见免责句）。
 #: ``(标签, 号码, 补充说明)``。
 _EMERGENCY_NUMBERS: tuple[tuple[str, str, str], ...] = (
     ("报警", "110", "（全国统一）"),
@@ -194,7 +190,7 @@ _EMERGENCY_NUMBERS: tuple[tuple[str, str, str], ...] = (
     ("交通事故", "122", "（全国统一）"),
 )
 
-#: 参观通则（B07-C37）：文博与非遗场所的**通用**参观礼仪，不是任何具体
+#: 参观通则：文博与非遗场所的**通用**参观礼仪，不是任何具体
 #: 场馆的现场规定——后者平台无事实来源。
 _VISIT_ETIQUETTE: tuple[str, ...] = (
     "室内展陈与文物区域通常禁止使用闪光灯、自拍杆与三脚架",
@@ -204,14 +200,14 @@ _VISIT_ETIQUETTE: tuple[str, ...] = (
     "拍摄前留意现场标识的拍摄限制标记",
 )
 
-#: 实用信息段的统一免责句（B07-C37）：这些是**通用信息**，不是对本次行程
+#: 实用信息段的统一免责句：这些是**通用信息**，不是对本次行程
 #: 当地情况的核实结果。
 _PRACTICAL_DISCLAIMER = (
     "以上为通用信息与通用参观通则，非针对本次行程的当地核实结果；"
     "开放时间、门票、预约与展演场次请以官方渠道公示为准。"
 )
 
-#: 非遗装饰分隔纹（B07-C37）：固定几何的连续回纹带，**纯装饰**、
+#: 非遗装饰分隔纹：固定几何的连续回纹带，**纯装饰**、
 #: 不承载任何语义。``viewBox`` 宽 120 高 8，横向平铺。
 _FRET_BAND = (
     "M0 8 L0 4 L20 4 L20 0 L40 0 L40 4 L60 4 L60 0 L80 0 "
@@ -222,7 +218,7 @@ _FRET_BAND = (
 _MAP_WIDTH = 720.0
 _MAP_HEIGHT = 400.0
 _MAP_PADDING = 54.0
-#: viewBox 最小宽高（P5-c）：内容包围盒过小时给一个仍能读标注的画布
+#: viewBox 最小宽高：内容包围盒过小时给一个仍能读标注的画布
 #: （居中放置），避免少量锚点时贴边或退化。
 _MAP_MIN_WIDTH = 460.0
 _MAP_MIN_HEIGHT = 250.0
@@ -233,13 +229,13 @@ _MAP_LABEL_HEIGHT = 15.0
 #: 点位最小间距（像素）：小于该距离视为视觉上重叠，触发错开。
 _MAP_PIN_CLEARANCE = 23.0
 
-#: 报告内交互脚本（B07-C29 建；B07-C37 改）：**固定字面量，零插值**——不
+#: 报告内交互脚本（ 建； 改）：**固定字面量，零插值**——不
 #: 接受任何渲染期数据，因此可以对整段内容取 SHA-256 作为唯一的 CSP 放行源。
 #: 脚本只做六件事：目录平滑跳转、出行清单勾选（内存态）、每日卡片折叠、
 #: 返回顶部、打印、下载单文件 HTML；每一步都包在 try/catch 里，宿主沙箱
 #: 未放行该能力时静默降级，不抛错、不改动正文。
 #:
-#: B07-C37 移除了原「图集看大图」（灯箱）：图集随自包含方案整体下线，
+#: 移除了原「图集看大图」（灯箱）：图集随自包含方案整体下线，
 #: 留着一个永不触发的灯箱容器是死代码。
 #:
 #: 注意：本常量不得出现 ``</script>`` 字面量，也不得读取/写入 localStorage
@@ -377,8 +373,8 @@ REPORT_SCRIPT = r"""
         打开是一张空白页（正文全折叠），按钮文案还停在「展开全部」。
         痕迹清单必须**与实际运行态一一对应**：`.is-folded`（每日折叠）、
         `.is-done`（清单勾选）、`.is-on`（返回顶部的滚动显形）。
-        B07-C37 起原 `.is-open` 已移除——那是灯箱的运行态，灯箱随图集
-        整体下线后无处产生，留着是永不命中的死代码。 */
+        原 `.is-open` 已移除——那是灯箱的运行态，灯箱随图集整体下线后
+        无处产生，留着是永不命中的死代码。 */
   each('[data-act="download"]', function (button) {
     button.addEventListener('click', function () {
       if (window.parent !== window) {
@@ -425,10 +421,10 @@ REPORT_SCRIPT = r"""
 def report_script_csp_source() -> str:
     """由 :data:`REPORT_SCRIPT` 推导的 CSP ``script-src`` 源（内容哈希）。
 
-    单一真相：脚本改了哈希跟着变，不会与引用它的 CSP 头脱节。返回值形如
-    ``'sha256-<base64>'``；CSP 里以内容哈希放行时，浏览器只执行**字节完全
-    一致**的那一段脚本，任何注入的内联脚本都因哈希不匹配被拒。
-    """
+ 单一真相：脚本改了哈希跟着变，不会与引用它的 CSP 头脱节。返回值形如
+ ``'sha256-<base64>'``；CSP 里以内容哈希放行时，浏览器只执行**字节完全
+ 一致**的那一段脚本，任何注入的内联脚本都因哈希不匹配被拒。
+ """
     digest = hashlib.sha256(REPORT_SCRIPT.encode("utf-8")).digest()
     return "'sha256-" + base64.b64encode(digest).decode("ascii") + "'"
 
@@ -436,10 +432,10 @@ def report_script_csp_source() -> str:
 def _parse_coord(value: object, low: float, high: float) -> float | None:
     """坐标解析闸门：只收有限且在量程内的浮点，其余返回 ``None``。
 
-    ``None`` 即「该点不进示意图」——不猜测、不用 0 或默认值顶替。
-    ``bool`` 显式排除：``float(True) == 1.0``，不拦就会把布尔当经度用
-    （与领域层其他数值字段的 ``isinstance(x, bool)`` 前置校验同口径）。
-    """
+ ``None`` 即「该点不进示意图」——不猜测、不用 0 或默认值顶替。
+ ``bool`` 显式排除：``float(True) == 1.0``，不拦就会把布尔当经度用
+ （与领域层其他数值字段的 ``isinstance(x, bool)`` 前置校验同口径）。
+ """
     if isinstance(value, bool):
         return None
     try:
@@ -591,7 +587,7 @@ section > h2 {
   margin-bottom: 14px; padding-left: 10px;
   border-left: 4px solid var(--red);
 }
-/* B07-C37：回纹带由 _section() 挂在标题之后（`.has-band` 由渲染器给出，
+/* 回纹带由 _section() 挂在标题之后（`.has-band` 由渲染器给出，
    不用 `:has()`——选择器支持面窄，而这条是纯视觉微调，退化即可）。
    标题的下边距交给纹带，避免标题与纹带之间出现双重留白。 */
 section.has-band > h2 { margin-bottom: 6px; }
@@ -792,7 +788,7 @@ section.has-band > h2 { margin-bottom: 6px; }
 }
 .stop-highlight { background: #fdf3e8; border-left: 3px solid var(--gold); }
 .stop-tip { background: #f1f5ec; border-left: 3px solid var(--jade); }
-/* ⑨ 非遗装饰（B07-C37）：类别标识与回纹分隔带，纯装饰、零插值。
+/* ⑨ 非遗装饰：类别标识与回纹分隔带，纯装饰、零插值。
       图形不承载可读数据，文本标签始终并存（见 _heritage_mark 纪律）。 */
 .heritage-mark {
   display: inline-block; width: 19px; height: 19px;
@@ -804,14 +800,14 @@ section.has-band > h2 { margin-bottom: 6px; }
   display: block; width: 100%; height: 8px; margin: 0 0 14px;
   fill: none; stroke: var(--line); stroke-width: 1;
 }
-/* B07-C37：带子按 `width: 100%` 横向拉伸（viewBox 120×8 铺到约 860px
+/* 带子按 `width: 100%` 横向拉伸（viewBox 120×8 铺到约 860px
    宽 ⇒ X 方向放大约 7 倍、Y 方向 1 倍）。非等比缩放下 SVG 描边会随
    变换矩阵变形：竖线被拉成粗条、横线仍是细线，回纹会变成一排粗竖杠。
    `non-scaling-stroke` 让描边宽度按屏幕像素计，与缩放解耦。 */
 .fret-band path { vector-effect: non-scaling-stroke; }
 section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
 
-/* ⑩ 返回顶部（B07-C37）：滚动才显形，打印时隐藏。 */
+/* ⑩ 返回顶部：滚动才显形，打印时隐藏。 */
 .to-top {
   position: fixed; right: 18px; bottom: 18px; z-index: 12;
   width: 40px; height: 40px; border-radius: 50%;
@@ -823,7 +819,7 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
 .to-top.is-on { opacity: 1; visibility: visible; }
 .to-top:hover { border-color: var(--gold); color: var(--red); }
 
-/* ⑪ 出行清单勾选（B07-C37 补条目）：条目是静态通用事项，
+/* ⑪ 出行清单勾选（补条目）：条目是静态通用事项，
       勾选态仅内存；`aria-pressed` 与 `is-done` 同源切换。 */
 .check-list { list-style: none; margin-bottom: 10px; }
 .check-item {
@@ -919,7 +915,7 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
   section, .day-card { break-inside: avoid; box-shadow: none; }
   .day-head { cursor: auto; }
   a { text-decoration: none; }
-  /* B07-C37：封面深色渐变在打印时耗墨且多数打印机不出背景色，原样打印
+  /* 封面深色渐变在打印时耗墨且多数打印机不出背景色，原样打印
      往往是一整块黑。只在 @media print 内改浅色，站内视觉不动。 */
   .hero {
     border-radius: 0; border: 1px solid var(--line);
@@ -933,7 +929,7 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
   /* 勾选态是运行期内存态，打印出来不该带删除线（用户勾的是"要带"）。 */
   .check-item.is-done { text-decoration: none; }
 }
-/* ── P5-a：速览逐日行 / 出发倒计时 / 时间轴细节 ── */
+/* ── 速览逐日行 / 出发倒计时 / 时间轴细节 ── */
 .day-lines { list-style: none; margin: 12px 0 0; padding: 0; }
 .day-lines li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px dashed var(--line-soft); font-size: 14px; }
 .day-lines li:last-child { border-bottom: 0; }
@@ -979,13 +975,13 @@ def _esc(value: object) -> str:
 def _section(
     section_id: str, title: str, body: str, css_class: str = "",
 ) -> str:
-    """段落外壳（B07-C29）：锚点 id + 标题 + 正文。
+    """段落外壳：锚点 id + 标题 + 正文。
 
-    所有段落一律经此生成——目录跳转目标（``section_id``）与段落标签
-    只有这一处定义，目录与实际锚点不可能脱节。``title`` 是模块内的
-    字面量标题，仍走 :func:`_esc` 收口，杜绝日后误传数据成注入面。
-    """
-    # B07-C37：标题后挂一条回纹带（非遗装饰），并给 section 加 `has-band`
+ 所有段落一律经此生成——目录跳转目标（``section_id``）与段落标签
+ 只有这一处定义，目录与实际锚点不可能脱节。``title`` 是模块内的
+ 字面量标题，仍走 :func:`_esc` 收口，杜绝日后误传数据成注入面。
+ """
+    # 标题后挂一条回纹带（非遗装饰），并给 section 加 `has-band`
     # 让 CSS 收紧标题下边距。带子是纯装饰，段落正文一字未改。
     cls = "has-band"
     if css_class:
@@ -997,16 +993,16 @@ def _section(
 
 
 def _heritage_mark(category: object) -> str:
-    """非遗类别装饰图形（B07-C37）：按真实 ``category`` 取，**取不到就不画**。
+    """非遗类别装饰图形：按真实 ``category`` 取，**取不到就不画**。
 
-    纪律见 :data:`_CATEGORY_MARKS`：只按类别取、**绝不"一项目一图形"**、
-    未命中不兜底。图形是纯装饰，文本标签始终并存。
+ 纪律见 :data:`_CATEGORY_MARKS`：只按类别取、**绝不"一项目一图形"**、
+ 未命中不兜底。图形是纯装饰，文本标签始终并存。
 
-    匹配口径是**受控子串**：``category`` 是开放词表（业务库里的真实取值），
-    按子串命中第一个已知类别；多个命中时取 :data:`_CATEGORY_MARKS` 里
-    靠前的那条——词表顺序即优先级，与呈现成本无关，故不声称它有任何语义
-    优先关系。
-    """
+ 匹配口径是**受控子串**：``category`` 是开放词表（业务库里的真实取值），
+ 按子串命中第一个已知类别；多个命中时取 :data:`_CATEGORY_MARKS` 里
+ 靠前的那条——词表顺序即优先级，与呈现成本无关，故不声称它有任何语义
+ 优先关系。
+ """
     if not isinstance(category, str) or not category.strip():
         return ""
     for keyword, path in _CATEGORY_MARKS:
@@ -1020,19 +1016,19 @@ def _heritage_mark(category: object) -> str:
 
 
 def _fret_band() -> str:
-    """回纹分隔带（B07-C37）：固定几何、**纯装饰**，零插值。
+    """回纹分隔带：固定几何、**纯装饰**，零插值。
 
-    几何是模块常量（不含任何数据），故可直接作为 ``d`` 字面量放进
-    ``<path>``——与 C29 路线示意图同一条纪律：只有数值化坐标与固定字面量
-    可以进 SVG 属性。
-    """
+ 几何是模块常量（不含任何数据），故可直接作为 ``d`` 字面量放进
+ ``<path>``——与 路线示意图同一条纪律：只有数值化坐标与固定字面量
+ 可以进 SVG 属性。
+ """
     return (
         '<svg class="fret-band" viewBox="0 0 120 8" preserveAspectRatio="none"'
         ' aria-hidden="true" focusable="false">'
         '<path d="' + _FRET_BAND + '"></path></svg>'
     )
 
-# B07-C37：原 `_media_src` / `_MEDIA_SRC_PATTERN`（站内 ``/media/`` 图片
+# 原 `_media_src` / `_MEDIA_SRC_PATTERN`（站内 ``/media/`` 图片
 # 放行闸门）随图集下线一并移除——报告已不含任何 ``<img>``，闸门无处可用。
 # 重新启用图集时须一并恢复，并解决自包含（base64 内联或改用矢量）。
 
@@ -1085,11 +1081,11 @@ class HtmlReportRenderer:
     def _render_html(self, revision: ItineraryRevision, *,
                      preview: bool = False) -> str:
         itinerary = revision.itinerary
-        # B07-C21 叙述层：模型撰写的总述/导读/看点与「补充建议」。
+        # 叙述层：模型撰写的总述/导读/看点与「补充建议」。
         # narration 缺席（payload v4 及更早）或为空时各段整段省略。
         narration = itinerary.narration
         has_narration = narration is not None and not narration.is_empty()
-        # B07-C29：段落先进注册表（锚点 id / 目录标题 / 段落类名 / 正文），
+        # 段落先进注册表（锚点 id / 目录标题 / 段落类名 / 正文），
         # 再统一拼装——目录只列**实际存在**的段落，空段不产生目录项，
         # 段落标签（含 id 属性）只有 :func:`_section` 一处定义。
         sections: list[tuple[str, str, str, str]] = []
@@ -1125,14 +1121,14 @@ class HtmlReportRenderer:
             sections.append(("sec-open", "待确认与取舍", "",
                              self._open_items(itinerary)))
         if has_narration and narration.unverified:
-            # 「补充建议」独立 section（P5-c 更名）：模型撰写的通用建议
+            # 「补充建议」独立 section（ 更名）：模型撰写的通用建议
             # 与事实区隔开；免责口径统一收在文末一行，不再整段铺垫。
             sections.append(("sec-unverified", "补充建议", "",
                              self._unverified(narration)))
         if itinerary.assumptions:
             sections.append(("sec-assumptions", "行程假设", "",
                              self._assumptions(itinerary)))
-        # B07-C37：实用信息段**无条件**渲染——其内容是静态通用事实，与本次
+        # 实用信息段**无条件**渲染——其内容是静态通用事实，与本次
         # 行程无关，故不受"缺数据就整段省略"约束（那是对行程事实的纪律）。
         sections.append(("sec-practical", "实用信息", "", self._practical()))
         if has_narration and narration.checklist:
@@ -1165,7 +1161,7 @@ class HtmlReportRenderer:
         ))
 
     def _toc(self, sections) -> str:
-        """目录（B07-C29）：只列已渲染的段落；不足两段不成目录。"""
+        """目录：只列已渲染的段落；不足两段不成目录。"""
         if len(sections) < 2:
             return ""
         items = "".join(
@@ -1206,9 +1202,9 @@ class HtmlReportRenderer:
     def _day_lines(self, itinerary, narration=None) -> str:
         """行程速览（P5）：每日一行——日期 / 主题 / 主线项目 / 里程。
 
-        全部取自已渲染事实（计划日期、叙述日标题、heritage 条目、行车块
-        里程）；缺失即留白，不编造。无任何行时不渲染本段。
-        """
+ 全部取自已渲染事实（计划日期、叙述日标题、heritage 条目、行车块
+ 里程）；缺失即留白，不编造。无任何行时不渲染本段。
+ """
         day_notes = (
             {note.day_index: note for note in narration.days}
             if narration is not None else {}
@@ -1243,11 +1239,11 @@ class HtmlReportRenderer:
                 + "".join(rows) + "</ul>")
 
     def _unverified(self, narration) -> str:
-        """补充建议（P5-c）：直给建议清单——AI 与参考口径收在文末尾注。
+        """补充建议：直给建议清单——AI 与参考口径收在文末尾注。
 
-        研究报告口径（2026-10-16）：长免责只出现一次且不占正文；呈现层
-        不再整段铺垫"由 AI 撰写、未经核实"。
-        """
+ 报告口径：长免责只出现一次且不占正文；呈现层不再整段铺垫"由 AI
+撰写、未经核实"。
+ """
         items = "".join(
             "<li>" + _esc(text) + "</li>" for text in narration.unverified
         )
@@ -1291,9 +1287,9 @@ class HtmlReportRenderer:
     def _checklist(self, narration) -> str:
         """出发前清单（P5-b）：按阶段分组的勾选清单（勾选态仅本次打开有效）。
 
-        复用静态行前清单的交互类（``check-item``/``data-check``）——交互
-        脚本是固定字面量、按属性泛化处理，动态键天然可用；渠道小字右对齐。
-        """
+ 复用静态行前清单的交互类（``check-item``/``data-check``）——交互
+ 脚本是固定字面量、按属性泛化处理，动态键天然可用；渠道小字右对齐。
+ """
         blocks: list[str] = []
         items: list[str] = []
         current_phase: str | None = None
@@ -1327,12 +1323,12 @@ class HtmlReportRenderer:
         )
 
     def _hero(self, revision: ItineraryRevision) -> str:
-        """分层封面（B07-C29）：题名 / 引导语 / 速览药丸。
+        """分层封面：题名 / 引导语 / 速览药丸。
 
-        封面只呈现聚合层已经确定的事实（出发地、天数、日期区间、覆盖
-        地区），不推算用户没给的出行方式等信息。版本标识与生成时间移到
-        尾注的落款行（追溯凭据仍在报告内，只是不再占据封面）。
-        """
+ 封面只呈现聚合层已经确定的事实（出发地、天数、日期区间、覆盖
+ 地区），不推算用户没给的出行方式等信息。版本标识与生成时间移到
+ 尾注的落款行（追溯凭据仍在报告内，只是不再占据封面）。
+ """
         itinerary = revision.itinerary
         origin = itinerary.origin
         days = itinerary.days
@@ -1391,11 +1387,11 @@ class HtmlReportRenderer:
         return seen
 
     def _overview(self, itinerary) -> str:
-        """行程总览（B07-C29）：统计卡 + 路线示意图。
+        """行程总览：统计卡 + 路线示意图。
 
-        两半都是**派生**呈现：统计卡只汇总既有字段，示意图只投影真实
-        坐标；两者都无内容即整段省略（blocked 候选不出现空壳总览）。
-        """
+ 两半都是**派生**呈现：统计卡只汇总既有字段，示意图只投影真实
+ 坐标；两者都无内容即整段省略（blocked 候选不出现空壳总览）。
+ """
         cards = self._stat_cards(itinerary)
         route_map = self._route_map(itinerary)
         if not cards and not route_map:
@@ -1439,7 +1435,7 @@ class HtmlReportRenderer:
             kilometres = sum(leg.distance_km for leg in measured_legs)
             cards.append(("已核实路段里程" if complete else "已知路段里程（不完整）", str(round(kilometres, 1)),
                           "公里（估算）"))
-        # B07-C37：「项目图集」卡随图集一并移除——不渲染图却有"图集 N 张"
+        # 「项目图集」卡随图集一并移除——不渲染图却有"图集 N 张"
         # 的卡片，比不出这张卡更糟（缺项不出卡是本渲染器的既有口径）。
         return [
             '<li class="stat"><span class="k">' + _esc(label)
@@ -1455,20 +1451,19 @@ class HtmlReportRenderer:
         return " · ".join(part for part in parts if part) or "未命名地点"
 
     def _route_map(self, itinerary) -> str:
-        """真实坐标路线示意图（B07-C29）。
+        """真实坐标路线示意图。
 
-        几何全部派生自 payload v5 起随停靠点携带的 ``longitude``/
-        ``latitude``：坐标先经 :func:`_parse_coord` 收成量程内的有限浮点，
-        再按等距圆柱投影（经度乘中心纬度余弦，避免高纬横向拉伸）线性映射
-        进映射画布。**不足两个有效坐标即整段省略**——不猜测、不用
-        0 或区域中心顶替缺失坐标。连线是按行程顺序的直线示意（含跨日
-        转场段与出发地引出线），不是实际行车路径，故图上不标里程。
+ 几何全部派生自 payload v5 起随停靠点携带的 ``longitude``/
+ ``latitude``：坐标先经 :func:`_parse_coord` 收成量程内的有限浮点，
+ 再按等距圆柱投影（经度乘中心纬度余弦，避免高纬横向拉伸）线性映射
+ 进映射画布。**不足两个有效坐标即整段省略**——不猜测、不用
+ 0 或区域中心顶替缺失坐标。连线是按行程顺序的直线示意（含跨日
+ 转场段与出发地引出线），不是实际行车路径，故图上不标里程。
 
-        P5-c：viewBox 按内容包围盒裁切（真机反馈"太空"）——固定 720×400
-        画布在少量锚点时上下大片留白；裁切后画布贴合点位与标签的实际
-        范围，不足 :data:`_MAP_MIN_WIDTH`/:data:`_MAP_MIN_HEIGHT` 时居中
-        扩展到最小画布。
-        """
+viewBox 按内容包围盒裁切——固定 720×400 画布在少量锚点时上下大片
+留白；裁切后画布贴合点位与标签的实际范围，不足
+:data:`_MAP_MIN_WIDTH`/:data:`_MAP_MIN_HEIGHT` 时居中扩展到最小画布。
+ """
         points: list[dict] = []
         seen: set[str] = set()
         seen_spots: set[tuple[float, float]] = set()
@@ -1478,8 +1473,8 @@ class HtmlReportRenderer:
                 if location is None or item.activity_id in seen:
                     continue
                 if item.kind == "transport":
-                    # P5-a：行车条目与紧随的到访条目共用终点坐标——只画到访
-                    # 点，否则每个项目出两个相邻编号（真机 2026-10-16 目验）。
+                    # 行车条目与紧随的到访条目共用终点坐标——只画到访点，
+                    # 否则每个项目出两个相邻编号。
                     continue
                 lng = _parse_coord(location.longitude, -180.0, 180.0)
                 lat = _parse_coord(location.latitude, -90.0, 90.0)
@@ -1526,7 +1521,7 @@ class HtmlReportRenderer:
                 _MAP_HEIGHT / 2.0 - (lat - centre_y) * scale,
             )
 
-        # P5-c：收集全部已落位几何的坐标范围，供结尾的 viewBox 裁切。
+        # 收集全部已落位几何的坐标范围，供结尾的 viewBox 裁切。
         bound_xs: list[float] = []
         bound_ys: list[float] = []
 
@@ -1536,7 +1531,7 @@ class HtmlReportRenderer:
 
         layers: list[str] = []
         day_indexes = sorted({point["day"] for point in points})
-        # P5-c：按行程顺序把全部停靠点串成一条路线（逐段一天一色）。
+        # 按行程顺序把全部停靠点串成一条路线（逐段一天一色）。
         # 先前只连同日点——每天只有一个项目时，图里只剩一颗颗孤点，
         # "路线图"名不副实；顺序连线（含跨日转场段）才读得出空间关系。
         chain = [(point, project(point["lng"], point["lat"]))
@@ -1622,10 +1617,10 @@ class HtmlReportRenderer:
         def place(px: float, py: float, text: str) -> tuple[float, float]:
             """在点位周围按「就近优先」试一圈落位，取第一个不压任何盒子的。
 
-            不能只朝一个方向让位：靠底的点往下挪很快就出画布，绕回顶部
-            又会让标签和自己的点脱节（读图时不知道那个名字属于哪个点）。
-            候选顺序＝下 → 上 → 右 → 左 → 四个斜角 → 加大间距重来。
-            """
+ 不能只朝一个方向让位：靠底的点往下挪很快就出画布，绕回顶部
+ 又会让标签和自己的点脱节（读图时不知道那个名字属于哪个点）。
+ 候选顺序＝下 → 上 → 右 → 左 → 四个斜角 → 加大间距重来。
+ """
             width = _MAP_LABEL_WIDTH_PER_CHAR * max(len(text), 1)
             height = _MAP_LABEL_HEIGHT
             gap = 15.0
@@ -1658,7 +1653,7 @@ class HtmlReportRenderer:
             half = 7.5
             mark_bounds(ox - half, oy - half)
             mark_bounds(ox + half, oy + half)
-            # P5-c：出发地到首个停靠点补一条虚线引出，让菱形标记不再
+            # 出发地到首个停靠点补一条虚线引出，让菱形标记不再
             # 孤悬（与实线路线同一"示意"口径，见图注）。
             if chain:
                 fx, fy = chain[0][1]
@@ -1717,7 +1712,7 @@ class HtmlReportRenderer:
                 '<li><span class="dot" style="background:#8e1f1d"></span>'
                 "出发地</li>"
             )
-        # P5-c：viewBox 取内容包围盒（先前固定 720×400，少量锚点时上下
+        # viewBox 取内容包围盒（先前固定 720×400，少量锚点时上下
         # 大片留白）。扁平路线得到横条、聚簇路线得到方框，都不带空带；
         # 小于最小画布时居中扩展（位置仍在原量程内）。
         margin = 12.0
@@ -1744,11 +1739,11 @@ class HtmlReportRenderer:
         )
 
     def _days(self, itinerary, narration=None) -> str:
-        """逐日卡片（B07-C29）：色带 + 圆形日序 + 可折叠正文。
+        """逐日卡片：色带 + 圆形日序 + 可折叠正文。
 
-        色带色值取自固定调色板（按日序取模），只作视觉区分不承载语义；
-        折叠只是呈现层交互，正文内容与展开态完全一致（打印时强制展开）。
-        """
+ 色带色值取自固定调色板（按日序取模），只作视觉区分不承载语义；
+ 折叠只是呈现层交互，正文内容与展开态完全一致（打印时强制展开）。
+ """
         day_notes = (
             {note.day_index: note for note in narration.days}
             if narration is not None else {}
@@ -1784,7 +1779,7 @@ class HtmlReportRenderer:
             if note is not None and note.note:
                 body_parts.append('<p class="day-note">'
                                   + _esc(note.note) + "</p>")
-            # P5-a：六列表格退役——与逐站时间轴信息重复，且"类型"列曾漏出
+            # 六列表格退役——与逐站时间轴信息重复，且"类型"列曾漏出
             # raw 词表值（transport/heritage）。说明/看点/提示并入时间轴节点。
             if is_rest:
                 body_parts.append('<p class="muted">当日暂无停靠项目</p>')
@@ -1805,14 +1800,14 @@ class HtmlReportRenderer:
 
     @staticmethod
     def _uncovered_items(day) -> list:
-        """未被时间轴块覆盖的当日条目（P5-a）。
+        """未被时间轴块覆盖的当日条目。
 
-        时间轴（``day.blocks``）覆盖已排程的行车/停留/用餐时段；条目中
-        没有时间轴对应项的（如无时刻的返程条目、通用餐饮/游览条目）不得
-        在退役表格后丢失——归入"当日补充安排"清单逐条呈现。
-        覆盖判据：heritage_id 命中任一块的 heritage_id，或条目标题与块
-        label 相同（行车块 label 带"前往 "前缀，不与条目标题等同）。
-        """
+ 时间轴（``day.blocks``）覆盖已排程的行车/停留/用餐时段；条目中
+ 没有时间轴对应项的（如无时刻的返程条目、通用餐饮/游览条目）不得
+ 在退役表格后丢失——归入"当日补充安排"清单逐条呈现。
+ 覆盖判据：heritage_id 命中任一块的 heritage_id，或条目标题与块
+ label 相同（行车块 label 带"前往 "前缀，不与条目标题等同）。
+ """
         covered_ids = {
             block.heritage_id for block in day.blocks if block.heritage_id
         }
@@ -1889,22 +1884,22 @@ class HtmlReportRenderer:
         return parts
 
     def _travel_mode_hint(self, itinerary, block) -> str:
-        """行车块的交通方式前缀（B07-C37）：**取不到就返回空串**。
+        """行车块的交通方式前缀：**取不到就返回空串**。
 
-        ``ItineraryTimeBlock`` 没有 ``transport_mode``，``ItineraryLeg`` 也没有
-        ``day_index``（腿不按日归属），所以**不能按日反查**。可用的对应只有
-        **按终点名称**：引擎派生行车块时 ``label = "前往 " + leg.to_location.name``
-        （``travel_planner_engine.py`` 的 travel 块构造），故从该前缀切出站点
-        名，与各腿的 ``to_location.name`` 比对。
+ ``ItineraryTimeBlock`` 没有 ``transport_mode``，``ItineraryLeg`` 也没有
+ ``day_index``（腿不按日归属），所以**不能按日反查**。可用的对应只有
+ **按终点名称**：引擎派生行车块时 ``label = "前往 " + leg.to_location.name``
+ （``travel_planner_engine.py`` 的 travel 块构造），故从该前缀切出站点
+ 名，与各腿的 ``to_location.name`` 比对。
 
-        这是**命名约定**而非结构化关联，故口径从严。判据是**命中腿的方式
-        集合恰好只有一种**：命中零条（无对应腿）、或同名站点对应**多种不同
-        方式**（归属不可判）都返回空串。同名但方式相同（如两条腿都是自驾）
-        时显示仍然正确，故不退回。找不到
-        对应腿、或方式不在受控词表内，同样返回空串——**宁可时间轴上少一个
-        词，也不给用户一个靠猜补出来的交通方式**（渲染器不猜事实是本模块的
-        贯穿纪律）。
-        """
+ 这是**命名约定**而非结构化关联，故口径从严。判据是**命中腿的方式
+ 集合恰好只有一种**：命中零条（无对应腿）、或同名站点对应**多种不同
+ 方式**（归属不可判）都返回空串。同名但方式相同（如两条腿都是自驾）
+ 时显示仍然正确，故不退回。找不到
+ 对应腿、或方式不在受控词表内，同样返回空串——**宁可时间轴上少一个
+ 词，也不给用户一个靠猜补出来的交通方式**（渲染器不猜事实是本模块的
+ 贯穿纪律）。
+ """
         if not block.label.startswith(_TRAVEL_LABEL_PREFIX):
             return ""
         name = block.label[len(_TRAVEL_LABEL_PREFIX):].strip()
@@ -1968,7 +1963,7 @@ class HtmlReportRenderer:
             )
             kind_label = _TIME_BLOCK_KIND_LABELS.get(block.kind, block.kind)
             if block.kind == "travel" and distance_km is not None:
-                # B07-C37：逐日时间轴此前只有距离与耗时，"怎么去"缺位。
+                # 逐日时间轴此前只有距离与耗时，"怎么去"缺位。
                 # 取法与判据全在 :meth:`_travel_mode_hint` 里（按站点名
                 # 匹配路线腿，**不是**按日反查——腿没有 day_index）。
                 meta = self._travel_mode_hint(itinerary, block) + str(
@@ -2013,10 +2008,9 @@ class HtmlReportRenderer:
     def _profiles(self, itinerary, narration=None) -> str:
         """项目详解段：名称/标签 + AI 撰写的看点与出行提示（叙述不改事实）。
 
-        P5-c（真机反馈）：折叠的「了解非遗背景」整块移除——报告为出行
-        服务，背景知识与逐卡重复的免责不占版面；开放时间/门票/场次的
-        参考口径收拢为段尾一行。
-        """
+折叠的「了解非遗背景」整块移除——报告为出行服务，背景知识与逐卡
+重复的免责不占版面；开放时间/门票/场次的参考口径收拢为段尾一行。
+ """
         stop_notes = (
             {note.heritage_id: note for note in narration.stops}
             if narration is not None else {}
@@ -2049,7 +2043,7 @@ class HtmlReportRenderer:
                 parts.append(
                     '<p class="stop-tip">提示：' + _esc(note.tip) + "</p>"
                 )
-            # B07-C37：项目图集整体移除。下载件在 `file://` 下无 `/media/`
+            # 项目图集整体移除。下载件在 `file://` 下无 `/media/`
             # 可解析（CSP `img-src 'self'` 只在服务端响应头里生效），留图
             # 必然是"站内好好的、导出后一片破图"。替代物是 :func:`_heritage_mark`
             # 的类别装饰图形——纯矢量、自包含。
@@ -2147,17 +2141,17 @@ class HtmlReportRenderer:
         return '<ul class="note-list">' + items + "</ul>"
 
     def _practical(self) -> str:
-        """实用信息（B07-C37）：**静态通用事实**，与本次行程无关。
+        """实用信息：**静态通用事实**，与本次行程无关。
 
-        纪律（三条，缺一条就是编造）：
+ 纪律（三条，缺一条就是编造）：
 
-        1. 只写**通用**事项（全国统一号码、通用参观通则），**不写**任何与本次
-           行程绑定的地点事实——景区开放时间、门票、预约方式平台拿不到，
-           写出来就是编造。这类事项由「项目详解」段尾注统一提示以官方渠道为准。
-        2. 整段带"通用信息，非当地核实"标注（:data:`_PRACTICAL_DISCLAIMER`）。
-        3. 勾选清单条目是**出行前要自己办的事**，不是平台给出的建议——
-           状态由用户勾选产生，平台不预判、不推荐。
-        """
+ 1. 只写**通用**事项（全国统一号码、通用参观通则），**不写**任何与本次
+ 行程绑定的地点事实——景区开放时间、门票、预约方式平台拿不到，
+ 写出来就是编造。这类事项由「项目详解」段尾注统一提示以官方渠道为准。
+ 2. 整段带"通用信息，非当地核实"标注（:data:`_PRACTICAL_DISCLAIMER`）。
+ 3. 勾选清单条目是**出行前要自己办的事**，不是平台给出的建议——
+ 状态由用户勾选产生，平台不预判、不推荐。
+ """
         checklist = "".join(
             '<li class="check-item" data-check="' + _esc(key) + '" '
             'role="button" tabindex="0" aria-pressed="false">'

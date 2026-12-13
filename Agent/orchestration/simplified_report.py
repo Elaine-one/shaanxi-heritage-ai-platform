@@ -554,6 +554,14 @@ def parse_commentary(markdown_text: str, *, required_days: int) -> ReportSection
         if heading:
             title = heading.group(2).strip()
             day_match = re.search(r"第\s*(\d+)\s*天", title)
+            # 章节内的自由小标题属于该章节，保留原 Markdown 层级与正文。
+            # 只有约定的报告章节边界才切换存储区域。
+            section_title = any(word in title for word in (
+                "总览", "住宿", "实用信息", "预算", "出发前确认", "待核实",
+                "不确定", "清单", "出发前", "逐日"))
+            if current is not None and not day_match and not section_title:
+                buffer.append(line)
+                continue
             flush()
             buffer = []
             if day_match:

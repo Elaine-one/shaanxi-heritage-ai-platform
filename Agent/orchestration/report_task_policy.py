@@ -10,7 +10,7 @@ from Agent.domain.plan_artifacts.report_operation import settlement_operation_ou
 
 def _retained(operation):
     """Old-report copy follows the persisted pointer, never a fixed claim."""
-    # 2026-11-08 阅读统一：对游客说"当前行程/上一份攻略"。
+    # 对游客说"当前行程/上一份攻略"。
     if operation and operation.get("expected_latest_report_id"):
         return "当前行程已保留；上一份攻略仍可查看。"
     return "当前行程已保留；这次没有生成可下载的攻略。"
@@ -78,7 +78,7 @@ class ReportTaskPolicy:
         return self.service.operations.settle_orphaned()
 
     def activate_run(self, *, run_id, thread_id, actor_user_id, execution_token, execution_context):
-        """C71 §6：UI 动作在首个模型步前由服务端建操作；无声明则零副作用。"""
+        """UI 动作在首个模型步前由服务端建操作；无声明则零副作用。"""
         action = (execution_context or {}).get("report_action")
         if not action:
             return
@@ -95,10 +95,9 @@ class ReportTaskPolicy:
             goal_pending=not core_requirements)
 
     def _research_digest(self, thread_id, actor_user_id) -> str:
-        """本会话已查资料摘要（B2b）：注入任务注记，消除跨 Run 重查。
+        """本会话已查资料摘要：注入任务注记，避免跨 Run 重查。
 
-        真机 2026-11-02（S01）：跨 Run 重查 28 次——模型不知道"这些已经查过"。
-        这里一次性给出条数与查询词，让模型引用前先核对 record_id。
+        一次性给出条数与查询词，让模型引用前先核对 record_id。
         只读、有界（最多 20 条 / 每词 60 字符，与 store 上限一致），
         查询失败不阻断报告任务。
         """
@@ -108,7 +107,7 @@ class ReportTaskPolicy:
             return ""
         try:
             # store 上限 20（research_store.py 校验 1..20）；超限会 ValueError
-            # 被下面的 except 吞掉 → digest 恒空（对抗审核 2026-11-03 P1-12）。
+            # 被下面的 except 吞掉 → digest 恒空。
             rows = research_store.list_for_thread(
                 thread_id=thread_id, actor_user_id=actor_user_id, limit=20)
         except Exception as error:  # noqa: BLE001 — 摘要失败不阻断任务
@@ -161,8 +160,8 @@ class ReportTaskPolicy:
         if operation:
             if operation["status"] == "saved":
                 status = operation["assessment"]
-                # 2026-11-08 阅读统一：区分"已保存"与"还有待确认事项"，
-                # 不再用"已保存预览/待确认预览"这类内部组合词。
+                # 区分"已保存"与"还有待确认事项"，不再用"已保存预览/
+                # 待确认预览"这类内部组合词。
                 # needs_decision 也会以 saved 落库（预览语义），措辞必须与
                 # 卡片"攻略已保存"一致，不得写"还未保存"；partial 不承诺
                 # "报告里已逐条标注"（缺日/核心未验证类 partial 只有状态条）。
@@ -257,6 +256,12 @@ class ReportTaskPolicy:
             return
         operation = self.service.operations.latest_for_run(run_id, actor_user_id)
         if not operation or operation["status"] != "open":
+            return
+        if execution_token is None:
+            # 停放的交互已释放执行租约，取消后由持久化 owner 核对终态
+            # 与租约缺席，再关闭该 Run 的报告操作，不能伪造执行令牌。
+            if status == "cancelled":
+                self.service.operations.settle_orphaned(run_id=run_id)
             return
         # Validate the closed settlement mapping before writing the execution
         # fence: an invalid status must not mutate the operation's token.
