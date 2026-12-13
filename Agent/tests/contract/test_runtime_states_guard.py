@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Run 状态机与单 Thread 并发守卫测试（正式规格 §5 / §11）。
+"""Run 状态机与单 Thread 并发守卫测试。
 
 覆盖：合法/非法状态转换、terminal 幂等、THREAD_BUSY、cancel 幂等。
 """
@@ -16,7 +16,7 @@ from Agent.runtime import (
 
 
 class TestRunStateMachine:
-    """§5 合法/非法转换。"""
+    """合法/非法状态转换。"""
 
     def test_legal_queued_to_running(self):
         sm = RunStateMachine()
@@ -81,7 +81,7 @@ class TestRunStateMachine:
 
 
 class TestThreadRunGuard:
-    """§11 单 Thread 并发守卫。"""
+    """单 Thread 并发守卫。"""
 
     def test_acquire_single_ok(self):
         guard = ThreadRunGuard()

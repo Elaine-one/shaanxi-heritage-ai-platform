@@ -20,8 +20,8 @@ from Agent.core.contracts import (
 
 
 class TestEventTypeVocabulary:
-    """事件词表必须与正式规格 §8 逐字一致（12 种；B07-C17 增 sources、
-    B07-D22 增 thinking_delta）。"""
+    """事件词表必须与正式规格 §8 逐字一致（12 种； 增 sources、
+ 增 thinking_delta）。"""
 
     EXPECTED = {
         "content_delta", "thinking_delta", "status", "progress", "tool_call",
@@ -35,10 +35,10 @@ class TestEventTypeVocabulary:
     def test_no_hidden_reasoning_semantics(self):
         """progress 是安全 action summary；词表中不得出现思维链类事件。
 
-        ``thinking_delta``（B07-D22）是**显式**过程通道（独立类型、投影受
-        ``AGENT_STREAM_THINKING`` 控制），不属于本禁令针对的"伪装进 progress
-        的隐藏推理"；禁止的是把推理命名为 reasoning/thought 等混入语义事件。
-        """
+ ``thinking_delta``是**显式**过程通道（独立类型、投影受
+ ``AGENT_STREAM_THINKING`` 控制），不属于本禁令针对的"伪装进 progress
+ 的隐藏推理"；禁止的是把推理命名为 reasoning/thought 等混入语义事件。
+ """
         forbidden = {"reasoning", "thought", "chain_of_thought", "raw_llm"}
         assert not forbidden & {t.value for t in EventType}
 
@@ -112,7 +112,7 @@ class TestInMemoryEventStore:
         assert first.event_id == 1 and second.event_id == 1, "不同 Run 的 event_id 相互独立"
 
     def test_list_events_after_cursor(self):
-        """D-09 Clarification：retention 窗口内按 event_id 续传，不重复不遗漏。"""
+        """ Clarification：retention 窗口内按 event_id 续传，不重复不遗漏。"""
         store = InMemoryRuntimeEventStore()
         run_id, thread_id = new_run_id(), new_thread_id()
         for event_type in (EventType.STATUS, EventType.CONTENT_DELTA,

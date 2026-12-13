@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""回放模型层契约（T5-1，方案 §8.1）。
+"""回放模型层契约（，方案 §8.1）。
 
 锁定：
 1. ``ReplayModel`` **包装最内层**：``measure_input`` 委托内层（估算口径
-   不变），其余属性透传——外层 ``PlanningStateModel``/``ConversationContextModel``
-   的投影不被绕过（组合位置由组合根决定，本测试锁定委托语义）；
+ 不变），其余属性透传——外层 ``PlanningStateModel``/``ConversationContextModel``
+ 的投影不被绕过（组合位置由组合根决定，本测试锁定委托语义）；
 2. 按序返回录制响应；录制耗尽 → ``VALIDATION_ERROR``（夹具缺失，非降级）；
 3. 录制往返保真：``RecordingModel`` 写出的 JSONL 可被 ``ReplayModel``
-   逐字段还原（含 tool_calls/ask 元数据/questions/continuation/degraded）；
+ 逐字段还原（含 tool_calls/ask 元数据/questions/continuation/degraded）；
 4. ``record_path=None`` 时录制层纯委托（零开销、零文件）。
 """
 

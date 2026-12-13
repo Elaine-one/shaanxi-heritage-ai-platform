@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Knowledge / Skill / Personalization / Observability 契约测试（§7.2-7.3 / D-17/D-20/D-21）。
+"""Knowledge / Skill / Personalization / Observability 契约测试（§7.2-7.3 / //）。
 
 覆盖：evidence 字段与 provenance、空检索/失败/降级语义、user memory
 provenance、observability noop。技能发现与加载见 ``test_skills_wiring.py``
@@ -24,7 +24,7 @@ from Agent.core.contracts import RuntimeEvent, EventType
 
 
 class TestKnowledgeEvidence:
-    """证据字段与 provenance（§7.3 / D-21）。"""
+    """证据字段与 provenance（§7.3 / ）。"""
 
     def test_evidence_fields(self):
         ev = KnowledgeEvidence(
@@ -100,7 +100,7 @@ class TestKnowledgeRetrievalSemantics:
 
 
 class TestUserMemoryProvenance:
-    """UserMemoryFact 必须携带 provenance（D-17）。"""
+    """UserMemoryFact 必须携带 provenance。"""
 
     def test_fact_with_provenance(self):
         fact = UserMemoryFact(
@@ -157,17 +157,17 @@ class TestObservability:
 class TestRagToolReadsRetrievalFromCanonicalDeps:
     """RAG 工具必须能从**真实**的 ``CanonicalComposition.deps`` 取到检索器。
 
-    真机教训（2026-10-04）：``search_heritage_knowledge`` 读
-    ``composition.deps.knowledge_retrieval``，而 ``CanonicalComposition.deps``
-    的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——该字段当时
-    在 ``CanonicalDeps`` 上根本不存在，``getattr`` 恒取到 None，于是
-    **知识检索在真机上永远返回 KNOWLEDGE_DEGRADED**。此前该工具零测试覆盖，
-    而仅有的调用方替身把 ``.deps`` 造成 ``HarnessDependencies`` 形状，
-    于是测试全绿、真机全挂。
+ 真机教训：``search_heritage_knowledge`` 读
+ ``composition.deps.knowledge_retrieval``，而 ``CanonicalComposition.deps``
+ 的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——该字段当时
+ 在 ``CanonicalDeps`` 上根本不存在，``getattr`` 恒取到 None，于是
+ **知识检索在真机上永远返回 KNOWLEDGE_DEGRADED**。此前该工具零测试覆盖，
+ 而仅有的调用方替身把 ``.deps`` 造成 ``HarnessDependencies`` 形状，
+ 于是测试全绿、真机全挂。
 
-    本测试用**真实的 CanonicalDeps**（而非 SimpleNamespace）构造，
-    字段被改名/移除即判红。
-    """
+ 本测试用**真实的 CanonicalDeps**（而非 SimpleNamespace）构造，
+ 字段被改名/移除即判红。
+ """
 
     def _deps(self, retrieval):
         from types import SimpleNamespace

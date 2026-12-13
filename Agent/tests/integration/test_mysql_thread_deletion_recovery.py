@@ -1,4 +1,4 @@
-"""D-39: real MySQL + SQLite recovery after Run rows are gone.
+"""real MySQL + SQLite recovery after Run rows are gone.
 
 The defect this file pins: cleanup used to derive its work scope from
 ``runs.list_by_thread`` and its counts from memory. Once the Run rows were

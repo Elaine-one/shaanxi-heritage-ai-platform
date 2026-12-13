@@ -32,13 +32,13 @@ def kernel(journal, *, actor="owner"):
 
 
 async def seed_round(loop, journal, *, scope_change=None, expired=False, route="tools", pending_calls=()):
-    """播种一个工具轮恢复位点（T2A 新图形态）。
+    """播种一个工具轮恢复位点（A 新图形态）。
 
-    新协议位点 = 最后一条 AI 消息带 tool_calls + batch_plan 在 state；
-    ``aupdate_state(as_node="agent_steps.after_model")`` 让 next 经 after_model
-    钩子的路由落在 ``("tools",)``（执行待发生）。``route != "tools"`` 播种
-    非工具位点（等价旧 route="again" 的 wrong-phase 反例）。
-    """
+ 新协议位点 = 最后一条 AI 消息带 tool_calls + batch_plan 在 state；
+ ``aupdate_state(as_node="agent_steps.after_model")`` 让 next 经 after_model
+ 钩子的路由落在 ``("tools",)``（执行待发生）。``route != "tools"`` 播种
+ 非工具位点（等价旧 route="again" 的 wrong-phase 反例）。
+ """
     from datetime import timedelta
     from Agent.core.contracts import utc_now
     from Agent.runtime.checkpoint import checkpoint_thread_id

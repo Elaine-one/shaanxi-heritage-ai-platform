@@ -1,4 +1,4 @@
-"""D-39 boundary: upgrading a pre-manifest ledger must persist history unknown.
+""" boundary: upgrading a pre-manifest ledger must persist history unknown.
 
 The pre-fix path upgraded ``manifest`` inside ``revoke`` and returned to the
 coordinator with a non-NULL manifest. The coordinator's in-memory ``legacy``
@@ -117,7 +117,7 @@ def test_v35_manifest_without_lost_receipts_is_not_downgraded(state, tmp_path):
 
 def test_pre_fix_upgrade_crash_without_any_receipt_is_marked_unknown(state, tmp_path):
     """A ledger already rewritten by the pre-fix upgrade, then crashed before
-    the coordinator recorded anything: manifest non-NULL, no counts/steps."""
+ the coordinator recorded anything: manifest non-NULL, no counts/steps."""
     asyncio.run(prepare(state, tmp_path))
     _insert_legacy_ledger(
         state, attempts=1,
@@ -155,7 +155,7 @@ def test_upgrade_commit_then_coordinator_crash_keeps_unknown(state, tmp_path):
     resumed = _resume(root, env)
     assert resumed["phase"] == "completed"
     ledger = state.persistence.thread_deletion_store.get(state.thread_id)
-    # T2-9 追加 thread_counter_rows（owner 计数键集合扩展）
+    # 追加 thread_counter_rows（owner 计数键集合扩展）
     assert ledger.unknown_counts == ("archive_entries", "archive_heads",
                                      "draft_rows", "events_deleted",
                                      "research_rows", "retirement_rows",

@@ -13,10 +13,10 @@ from Agent.core.contracts import ErrorCode, HarnessError, http_status_for
 class TestErrorCodeVocabulary:
     """错误码必须与正式规格 §8 + §8.1/§8.2/§8.3 的 code 逐字一致。
 
-    2026-10-27 起为 25 个：新增 ``RUN_LIMIT_EXCEEDED``（Run 触及执行上限——
-    模型步数/工具轮数/墙钟/token 预算/单 Run 交互轮数五类共用）。规格 §8 的
-    必需码表已同步；改这里必须同时改规格，否则本守卫判红。
-    """
+ 起为 25 个：新增 ``RUN_LIMIT_EXCEEDED``（Run 触及执行上限——
+ 模型步数/工具轮数/墙钟/token 预算/单 Run 交互轮数五类共用）。规格 §8 的
+ 必需码表已同步；改这里必须同时改规格，否则本守卫判红。
+ """
 
     EXPECTED = {
         "THREAD_NOT_FOUND", "THREAD_FORBIDDEN", "THREAD_BUSY",

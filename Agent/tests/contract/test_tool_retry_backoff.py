@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""T1-2 契约：工具重试退避曲线（指数 + 确定性抖动 + 硬封顶）。
+""" 契约：工具重试退避曲线（指数 + 确定性抖动 + 硬封顶）。
 
 锁定的语义：
 1. 指数增长：第 n 次重试等待 ``initial * factor ** (n-1)``（抖动前）；
 2. 抖动范围 0.75–1.25，且**同一 (key, attempt) 恒定**（不依赖全局 RNG，
-   测试与回放可复现）；
+ 测试与回放可复现）；
 3. 抖动后截断到 ``max_delay``——硬上界恰为配置值；
 4. 指数退避只在 ``descriptor.retryable`` 时生效（非 retryable 工具不重试，
-   由既有 ``limit = retry_limit if retryable else 0`` 保证）。
+ 由既有 ``limit = retry_limit if retryable else 0`` 保证）。
 """
 from __future__ import annotations
 

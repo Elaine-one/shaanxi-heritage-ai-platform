@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
-"""B07-C5.4：语料导入/版本管理契约测试（预检/切块/状态机/发布/装配）。
+"""语料导入/版本管理契约测试（预检/切块/状态机/发布/装配）。
 
 固化事实（批次验收条件）：
 
 - 清单预检纯函数 fail-closed：空文件/非法 JSON/非对象行/未知键
-  （``extra="forbid"``）/非法 UTF-8/重复 ``doc_id``/非法 scope 词法与
-  白名单外 scope/非法 metadata/空白或超限正文/控制字符/字节与文档数超限
-  一律拒绝，错误聚合返回，且失败**零副作用**（不建 corpus/revision）；
+ （``extra="forbid"``）/非法 UTF-8/重复 ``doc_id``/非法 scope 词法与
+ 白名单外 scope/非法 metadata/空白或超限正文/控制字符/字节与文档数超限
+ 一律拒绝，错误聚合返回，且失败**零副作用**（不建 corpus/revision）；
 - 确定性切块：同输入逐位一致（固定窗口 500/重叠 50），chunk identity
-  与顺序稳定，不依赖 tokenizer/网络/环境随机性；
+ 与顺序稳定，不依赖 tokenizer/网络/环境随机性；
 - 状态机（draft → validated → indexing → ready；失败落 failed 终态）：
-  越序推进拒绝、清单 hash 不匹配拒绝、同 hash 导入幂等、validate/index
-  重入幂等、失败后重试新建 revision（失败 revision 不可复活）；
+ 越序推进拒绝、清单 hash 不匹配拒绝、同 hash 导入幂等、validate/index
+ 重入幂等、失败后重试新建 revision（失败 revision 不可复活）；
 - 索引失败 fail-closed：落 failed + 固定安全摘要、**不得出现 ready/
-  半发布**（无 publication 指向）、不影响同 corpus 已发布 revision；
+ 半发布**（无 publication 指向）、不影响同 corpus 已发布 revision；
 - 发布/回滚只切换指针：不改写任何 revision 行；仅 ready 可发布；跨
-  corpus 发布拒绝；
+ corpus 发布拒绝；
 - 发布装配（``assemble_published_retrieval``）：无指针 → None（能力
-  缺席）；未声明生产标记的 provider 拒绝（无开关）；指针指向非 ready
-  revision 拒绝；evidence provenance 携带 corpus/document/revision/chunk
-  维度；跨 corpus 检索隔离；
+ 缺席）；未声明生产标记的 provider 拒绝（无开关）；指针指向非 ready
+ revision 拒绝；evidence provenance 携带 corpus/document/revision/chunk
+ 维度；跨 corpus 检索隔离；
 - ``discard_failed_index``：仅 failed、仅精确按名清理、须显式注入 remover。
 
 全部使用内存实现与确定性 hashing 替身，不触碰旧系统 Chroma、不访问
@@ -75,9 +75,9 @@ class BoomIndex:
 class FailReadyOnceStore(InMemoryCorpusRevisionStore):
     """模拟索引已成功、但最终 ``indexing -> ready`` CAS 提交失败。
 
-    后续 ``indexing -> failed`` 仍可用，用来证明服务不会遗留悬挂
-    indexing revision，也不会把已写索引误报为 ready。
-    """
+ 后续 ``indexing -> failed`` 仍可用，用来证明服务不会遗留悬挂
+ indexing revision，也不会把已写索引误报为 ready。
+ """
 
     def transition_status(self, revision_id, expected, to, **kwargs):
         if (
@@ -444,9 +444,9 @@ class TestIndexFailure:
     async def test_ready_commit_failure_marks_failed_after_index_write(self):
         """索引成功后最终 CAS 失败，仍必须收敛为 failed。
 
-        这是与 ``BoomIndex`` 不同的故障窗口：专属 collection 已经写入，
-        但它仍不能被发布或装配；状态必须有可审计的失败结论。
-        """
+ 这是与 ``BoomIndex`` 不同的故障窗口：专属 collection 已经写入，
+ 但它仍不能被发布或装配；状态必须有可审计的失败结论。
+ """
         store = FailReadyOnceStore()
         index = InMemoryVectorIndex()
         service = CorpusIngestionService(

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""旅行规划契约测试替身（B07-C11-D）：fake provider / planner / renderer。
+"""旅行规划契约测试替身（-D）：fake provider / planner / renderer。
 
 仅测试使用；不含任何真实网络、真实密钥、真实地图/天气/交通厂商 SDK。
 行为由 ``behavior`` 参数确定性驱动（成功/超时/降级/不可用窗口），用于
@@ -91,9 +91,9 @@ class FakeRouteProvider:
 class FakeGeocodingProvider:
     """地点解析测试替身：仅返回明确标记为 provider 的坐标结果。
 
-    ``behavior="ambiguous"`` 返回多个可确认候选（pending_confirmation，
-    location 为空）——歧义不得任选的领域守卫验证入口。
-    """
+ ``behavior="ambiguous"`` 返回多个可确认候选（pending_confirmation，
+ location 为空）——歧义不得任选的领域守卫验证入口。
+ """
 
     def __init__(
         self, behavior: str = "ok", *, provider_name: str = "fake_geocoding",
@@ -268,9 +268,9 @@ def make_itinerary(
 ) -> CandidateItinerary:
     """最小两日候选行程（含一条 manual 停靠 + 一条取舍说明）。
 
-    ``origin`` 缺省为 provider 已解析坐标的出发地（行程日非空时 origin
-    必须携带坐标的领域守卫所要求）。
-    """
+ ``origin`` 缺省为 provider 已解析坐标的出发地（行程日非空时 origin
+ 必须携带坐标的领域守卫所要求）。
+ """
     return CandidateItinerary(
         itinerary_id=itinerary_id, draft_id=draft_id,
         origin=origin or make_location(

@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""``DjangoSessionIdentityProvider`` 转发与响应映射测试（B07-C1；安全修正后契约）。
+"""``DjangoSessionIdentityProvider`` 转发与响应映射测试（；安全修正后契约）。
 
 以 httpx ``MockTransport`` 模拟 Django 内部验证 endpoint
 （``/api/agent-auth/verify/``），验证生产 provider 的行为契约：
 
 - 认证顺序（安全修正后）：所有请求先以 **GET** 验证 session；session 无效
-  （401）→ 直接终止，**不再发起 CSRF 调用**；session 有效且方法 unsafe →
-  再以 **POST** 执行 Django 真实 CSRF 校验；safe 方法仅一次 GET；
+ （401）→ 直接终止，**不再发起 CSRF 调用**；session 有效且方法 unsafe →
+ 再以 **POST** 执行 Django 真实 CSRF 校验；safe 方法仅一次 GET；
 - 转发白名单：只转发 ``Cookie``/``X-CSRFToken``/``Origin``/``Referer``
-  四个头（Origin/Referer 供 Django CSRF 来源校验——修正前这两个头被丢弃，
-  反例在本类锁定）；绝不转发 ``X-Actor-User-Id``/``Authorization``/Host/
-  其他任何自声明身份或"内部可信"头；
+ 四个头（Origin/Referer 供 Django CSRF 来源校验——修正前这两个头被丢弃，
+ 反例在本类锁定）；绝不转发 ``X-Actor-User-Id``/``Authorization``/Host/
+ 其他任何自声明身份或"内部可信"头；
 - 响应映射（两段一致）：200+``user_id`` → ``ActorIdentity``（int 归一化
-  为 str）；401 → ``UNAUTHENTICATED``；403 → ``CSRF_FAILURE``；其他状态/
-  连接失败/超时/畸形 200 → ``AUTH_PROVIDER_UNAVAILABLE``（retryable）。
+ 为 str）；401 → ``UNAUTHENTICATED``；403 → ``CSRF_FAILURE``；其他状态/
+ 连接失败/超时/畸形 200 → ``AUTH_PROVIDER_UNAVAILABLE``（retryable）。
 
 不连接真实 Django/Redis/数据库。Django 侧真实 Session/CSRF/Origin 行为由
 backend Django 测试（``heritage_api.tests``）覆盖。
@@ -98,9 +98,9 @@ class TestCallSequence:
     def test_session_failure_short_circuits_csrf_call(self):
         """session 无效（GET 401）→ 直接 UNAUTHENTICATED，不发起 CSRF 调用。
 
-        安全修正反例：修正前 unsafe 请求单次直接 POST Django，CSRF 中间件
-        先行拒绝 → "无 session + 无 CSRF" 得到 403；修正后 session 判定
-        先行且失败即短路。"""
+ 安全修正反例：修正前 unsafe 请求单次直接 POST Django，CSRF 中间件
+ 先行拒绝 → "无 session + 无 CSRF" 得到 403；修正后 session 判定
+ 先行且失败即短路。"""
         calls = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -123,8 +123,8 @@ class TestHeaderForwarding:
     def test_whitelisted_headers_forwarded_on_both_calls(self):
         """Cookie/X-CSRFToken/Origin/Referer 在两段调用中都被转发。
 
-        安全修正反例：修正前 Origin/Referer 被丢弃，Django 无法对内部
-        http hop 执行浏览器来源校验。"""
+ 安全修正反例：修正前 Origin/Referer 被丢弃，Django 无法对内部
+ http hop 执行浏览器来源校验。"""
         captured = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -225,7 +225,7 @@ class TestResponseMapping:
 
     def test_get_403_maps_to_provider_unavailable(self):
         """session 判定段（GET）出现 403 属意外状态（该段不做 CSRF）→
-        UNAVAILABLE，不得误报 CSRF_FAILURE。"""
+ UNAVAILABLE，不得误报 CSRF_FAILURE。"""
         handler = _method_handler({
             "GET": httpx.Response(403, text="unexpected 403"),
             "POST": httpx.Response(200, json={"user_id": "1"}),

@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""B07-C4：canonical Harness 上下文与能力接线契约测试。
+"""canonical Harness 上下文与能力接线契约测试。
 
-固化事实（批次验收条件；B07-C4 修正批次更新第一条并新增窗口边界）：
+固化事实（批次验收条件； 修正批次更新第一条并新增窗口边界）：
 - 同一 Thread、同一 owner 的授权窗口历史正文经 TranscriptContextResolver
-  以受预算控制的形态进入模型输入（带 role/sequence/message_id
-  provenance），ordered context 不含跨 Thread 正文；
+ 以受预算控制的形态进入模型输入（带 role/sequence/message_id
+ provenance），ordered context 不含跨 Thread 正文；
 - 跨 Thread / 非 canonical / 伪造/重复/缺失引用在 resolver 层 fail-closed；
 - Plan/Revision 引用仅在 owner 与 Thread 一致时进入上下文；
 - 被 capability 策略过滤的工具不出现在模型可见集合，也不会到达
-  ToolExecutor（tool_call_id 关联错误结果）；
+ ToolExecutor（tool_call_id 关联错误结果）；
 - 合法工具仍按既有 tool_call_id 关联语义执行；
 - assembler/catalog/resolver 缺失、异常、非法结果 → Run 统一 FAILED，
-  无部分写入；
+ 无部分写入；
 - 构造期缺失依赖 fail-closed。
 
 全部使用内存实现与确定性 fake，不触碰真实外部服务。
@@ -29,7 +29,7 @@ from Agent.core.contracts import (
     ErrorCode,
     HarnessDependencies,
     InMemoryRuntimeEventStore,
-    ModelFactory,  # noqa: F401  (保持导入面与生产一致)
+    ModelFactory,  # noqa: F401 (保持导入面与生产一致)
     RunStatus,
     TranscriptResolutionError,
     for_testing,
@@ -101,7 +101,7 @@ def _wired_harness(
     permission_provider=None,
     deps_overrides=None,
 ):
-    """装配接线完成的最小内存 Harness（B07-C4 语义）。"""
+    """装配接线完成的最小内存 Harness（ 语义）。"""
     model = model or FakeModel([ModelResponse(content="回答", done=True)])
     executor = ToolExecutor(tools or [], default_timeout_seconds=10)
     thread_repo = InMemoryThreadRepository()
@@ -322,8 +322,8 @@ class TestResolveAllowedTools:
 
     def test_deferred_names_resolved_via_catalog_get(self):
         """延迟加载：目录对 deferred 工具只给名字（list_tools 混合序列），
-        resolve 经 ``get`` 取回完整描述符后按同一规则过滤——真机缺陷
-        （deferred 名字被 isinstance 拒绝 → 每条对话 Run 组装即失败）的守卫。"""
+ resolve 经 ``get`` 取回完整描述符后按同一规则过滤——真机缺陷
+ （deferred 名字被 isinstance 拒绝 → 每条对话 Run 组装即失败）的守卫。"""
         catalog = StaticToolCatalog([
             make_descriptor("core_tool"),
             make_descriptor("deferred_tool"),
@@ -429,7 +429,7 @@ class TestRunContextWiring:
         assert request.context.thread_id == tid
         text = request.context.ordered_text
         assert "当前问题" in text                       # USER_INPUT
-        # （B07-C4 修正批次）同 Thread 授权窗口正文以受控形态进入模型输入
+        # （ 修正批次）同 Thread 授权窗口正文以受控形态进入模型输入
         assert "历史正文" in text
         assert "user (seq=" in text                     # role/sequence provenance
         assert request.allowed_tools == ("echo",)
@@ -529,7 +529,7 @@ class TestRunContextWiring:
 
     async def test_all_calls_filtered_executor_never_invoked(self):
         """全部调用被过滤：executor 完全不被调度（空 scheduled 分支），
-        TOOL_CALL/TOOL_RESULT 事件仍照发（审计真相），Run 正常完成。"""
+ TOOL_CALL/TOOL_RESULT 事件仍照发（审计真相），Run 正常完成。"""
         dark_calls = []
 
         async def _dark(**kwargs):
@@ -622,7 +622,7 @@ class TestAssemblyFailClosed:
         assert snapshot.error_code is ErrorCode.VALIDATION_ERROR
         assert "组装失败" in snapshot.error_message
         # 无部分写入：没有 assistant 正文；失败通知是 system 事实行，
-        # 刷新后仍能看到本轮未完成（P0 失败痕迹）。
+        # 刷新后仍能看到本轮未完成（ 失败痕迹）。
         messages = tr.list_messages(tid)
         assert [m.role for m in messages] == [MessageRole.USER, MessageRole.SYSTEM]
         assert messages[-1].provenance["kind"] == "run_failure"
@@ -683,7 +683,7 @@ class TestAssemblyFailClosed:
         assert isinstance(output, ContextOutput)
 
 
-# ── Run 级窗口边界（B07-C4 修正批次） ───────────────────────────────────
+# ── Run 级窗口边界（ 修正批次） ───────────────────────────────────
 
 
 class _FailingWindowResolver:

@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
 """报告质量**模型评审**（用户视角），与脚本硬门互补。
 
-口径（2026-11-01 定）：
+口径（定）：
 - 脚本 oracle（``content_oracle.yaml``）抓硬缺陷：缺章节、内部术语泄漏、概览混入
-  钟点、partial 缺"待落实"段。它快、确定、每次跑，但判不了"这份攻略好不好用"。
+ 钟点、partial 缺"待落实"段。它快、确定、每次跑，但判不了"这份攻略好不好用"。
 - 本模块补质量层：把**已保存报告的用户可见正文**交给模型，按真实用户读报告的
-  标准打分（真实性/可用性/节奏/语言/完整性），并要求指出原文片段级问题。
-  慢、有波动，只抽样跑。
+ 标准打分（真实性/可用性/节奏/语言/完整性），并要求指出原文片段级问题。
+ 慢、有波动，只抽样跑。
 
 纪律：
 - 只读数据库里的 saved 报告，不写业务库；
 - 模型必须返回严格 JSON，解析失败**报错**而不是静默给 0 分；
-- 评分不是验收门禁（不阻断），但 P0/P1 问题必须进交付清单。
+- 评分不是验收门禁（不阻断），但 / 问题必须进交付清单。
 
 用法（CWD=仓库根，Agent/.env 提供 LLM_*）::
 
-    python -m Agent.tests.acceptance.report_review --limit 3
+ python -m Agent.tests.acceptance.report_review --limit 3
 """
 
 from __future__ import annotations
@@ -101,9 +101,9 @@ def load_reports(limit: int) -> list[dict]:
 def _chat(messages: list[dict], *, retries: int = 2) -> str:
     """调用 OpenAI 兼容端点（httpx 同步；与生产 provider 同协议）。
 
-    该项目端点会把大量 token 花在 reasoning 上；空 content 视为失败并重试，
-    而不是当成"模型没意见"。
-    """
+ 该项目端点会把大量 token 花在 reasoning 上；空 content 视为失败并重试，
+ 而不是当成"模型没意见"。
+ """
     import httpx
 
     base = os.environ["LLM_BASE_URL"].rstrip("/")

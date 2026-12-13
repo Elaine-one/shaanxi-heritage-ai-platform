@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
-"""B07-C17：语料治理操作契约测试（下架/重建/质量评估）。
+"""语料治理操作契约测试（下架/重建/质量评估）。
 
 固化事实（批次验收条件）：
 
 - 下架（``unpublish_corpus``）：store 层 expected CAS 条件删除 + rowcount
-  判定是唯一权威——指针不存在或已非预期值一律拒绝（预检不得替代删除
-  结果）；成功后 ``get_publication`` 为 None、revision 行逐条不变；下架
-  对下一次装配生效（无指针 → ``assemble_published_retrieval`` 返回 None）；
+ 判定是唯一权威——指针不存在或已非预期值一律拒绝（预检不得替代删除
+ 结果）；成功后 ``get_publication`` 为 None、revision 行逐条不变；下架
+ 对下一次装配生效（无指针 → ``assemble_published_retrieval`` 返回 None）；
 - 重建（``reindex_ready_revision``）：**CAS ready→indexing 先于指针检查**
-  ——CAS 成功后并发发布被"仅 ready 可发布"门槛拒绝（指针全程不指向
-  indexing 状态 revision）；发布与重建互斥（指针指向本 revision → 回退
-  ready 后拒绝）；hash 校验一致才推进；``index_remover`` 未注入拒绝；
-  add 后 ``count()`` 对账不一致不提交 ready；任一步失败落 failed（终态、
-  无指针、同清单导入新建 revision、``discard_failed_index`` 唯一清理
-  路径）；finalization 推进失败抛"最终状态未知需人工恢复"镜像文案，
-  悬挂 indexing 不可自动复活；
+ ——CAS 成功后并发发布被"仅 ready 可发布"门槛拒绝（指针全程不指向
+ indexing 状态 revision）；发布与重建互斥（指针指向本 revision → 回退
+ ready 后拒绝）；hash 校验一致才推进；``index_remover`` 未注入拒绝；
+ add 后 ``count()`` 对账不一致不提交 ready；任一步失败落 failed（终态、
+ 无指针、同清单导入新建 revision、``discard_failed_index`` 唯一清理
+ 路径）；finalization 推进失败抛"最终状态未知需人工恢复"镜像文案，
+ 悬挂 indexing 不可自动复活；
 - 质量评估（``CorpusQualityEvaluator``）：零持久化副作用（评估前后
-  store 行为快照逐位一致；存在判定不过时工厂不得被构造）；缺失
-  collection → unavailable（非 degraded）；count 不一致/冒烟失败 →
-  degraded；全过 → healthy；评估不做生产 capability 门；
+ store 行为快照逐位一致；存在判定不过时工厂不得被构造）；缺失
+ collection → unavailable（非 degraded）；count 不一致/冒烟失败 →
+ degraded；全过 → healthy；评估不做生产 capability 门；
 - ``count()`` 协议：InMemory/Chroma 双实现 add 后计数一致。
 
 全部使用内存实现与确定性 hashing 替身，不触碰旧系统 Chroma、不访问
@@ -206,10 +206,10 @@ class TestReindex:
     async def test_reindex_publish_race_closed_by_cas_first(self):
         """CAS ready→indexing 先行：删除点处状态必已 indexing 且发布被拒。
 
-        remover 调用点是"CAS 之后、删除之前"的确定性验证点——在该点
-        内嵌断言状态与发布拒绝，锁死"CAS 先于指针/删除"的顺序要求
-        （若实现先查指针后 CAS，此处状态断言即红）。
-        """
+ remover 调用点是"CAS 之后、删除之前"的确定性验证点——在该点
+ 内嵌断言状态与发布拒绝，锁死"CAS 先于指针/删除"的顺序要求
+ （若实现先查指针后 CAS，此处状态断言即红）。
+ """
         observations: dict[str, object] = {}
 
         def remove(rid):
@@ -307,8 +307,8 @@ class TestReindex:
     async def test_reindex_finalization_failure_requires_manual_recovery(self):
         class FailReindexFinalization(InMemoryCorpusRevisionStore):
             """只拦重建期终态转移：首次导入的 indexing→ready 放行一次，
-            之后任何 indexing→(ready|failed) 一律失败（模拟持久化不可用，
-            连 failed 都落不进去）。"""
+ 之后任何 indexing→(ready|failed) 一律失败（模拟持久化不可用，
+ 连 failed 都落不进去）。"""
 
             def __init__(self) -> None:
                 super().__init__()

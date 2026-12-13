@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T2-9 跨 Thread 持久执行计数契约。
+""" 跨 Thread 持久执行计数契约。
 
 锁定：
 1. ``ThreadCounters`` 四计数非负整数校验（bool/负数/非整数 fail-closed）；
 2. 四类上限（``AGENT_THREAD_MAX_*`` 全 0 = 不启用）：超限拒绝新 Run，
-   文案指明对应上限键与开新会话指引；四类各自独立命中；
+ 文案指明对应上限键与开新会话指引；四类各自独立命中；
 3. 终态结算与 ``transition`` **同一事务**（转换失败计数不落、计数失败
-   状态回滚）；thread_id 取 Run 行（不信任调用方）；
+ 状态回滚）；thread_id 取 Run 行（不信任调用方）；
 4. **waiting 分支不结算**（挂起→恢复不得重复累加）；
 5. Thread 删除清理计数行（owner 清单 + 行数证明）；
 6. 内存/替身 store（无计数能力）跳过，不破坏既有装配。
@@ -83,12 +83,12 @@ class _FakeCounterStore:
 
 def _harness_with_store(store, *, limits=None):
     """真实装配的 PersistentHarness：复用 test_persistent_harness._build_harness，
-    仅把 run_store 换成计数能力替身并（可选）覆盖上限配置。
+ 仅把 run_store 换成计数能力替身并（可选）覆盖上限配置。
 
-    ``__init__`` 的 fail-closed 校验（context_assembler/tool_catalog）与
-    计数能力探测（transition 签名 + thread_counters 方法）均按真实构造
-    路径执行，不再 ``object.__new__`` 绕过构造器。
-    """
+ ``__init__`` 的 fail-closed 校验（context_assembler/tool_catalog）与
+ 计数能力探测（transition 签名 + thread_counters 方法）均按真实构造
+ 路径执行，不再 ``object.__new__`` 绕过构造器。
+ """
     from dataclasses import replace as _replace
 
     from Agent.tests.contract.test_persistent_harness import _build_harness
@@ -131,7 +131,7 @@ class TestCeilingEnforcement:
             details = exc.value.error.details
             assert details["limit_key"] == key
             assert details["current"] == 2 and details["limit"] == 2
-            # 2026-11-08 措辞收口：内部计数名移入 details，不进用户文案。
+            # 措辞收口：内部计数名移入 details，不进用户文案。
             assert exc.value.error.details["label"] == label
             assert label not in exc.value.error.message, label
             assert "新开一个会话" in exc.value.error.message
@@ -251,12 +251,12 @@ class TestSchemaMigration:
 class TestStartRunEnforcementWiring:
     """真实装配：``start_run`` 路径确实执行跨 Thread 上限拦截。
 
-    审核发现（2026-11-01）：此前只有 `object.__new__` 绕过 `__init__` 的
-    私有方法单测，``_enforce_thread_counters`` 在 start 路径的接线
-    （persistent_harness.py:1043）**从未经真实装配验证** —— 改坏接线测试
-    仍全绿。这里用真实 ``PersistentHeritageHarness`` + 支持计数的替身 store
-    （语义由 MySQL 集成门交叉验证）驱动两轮 start_run。
-    """
+ 审核发现：此前只有 `object.__new__` 绕过 `__init__` 的
+ 私有方法单测，``_enforce_thread_counters`` 在 start 路径的接线
+ （persistent_harness.py:1043）**从未经真实装配验证** —— 改坏接线测试
+ 仍全绿。这里用真实 ``PersistentHeritageHarness`` + 支持计数的替身 store
+ （语义由 MySQL 集成门交叉验证）驱动两轮 start_run。
+ """
 
     def test_second_run_rejected_after_model_step_ceiling(self):
         from dataclasses import replace as _replace

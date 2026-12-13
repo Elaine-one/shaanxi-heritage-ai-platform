@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""本地开发启动入口契约测试（B07-C3.2；C3.6 故障边界；C3.7 异步资源生命周期）。
+"""本地开发启动入口契约测试（；C3.6 故障边界；C3.7 异步资源生命周期）。
 
 只测接缝逻辑（fail-closed 校验、工厂路径解析、组合根参数透传）；
 MySQL 全链路已由 integration e2e 覆盖，本文件不连真实数据库/Django。
 组合根经 monkeypatch 捕获参数（显式替身，不伪造业务行为）。
 
-B07-C3.6 扩展：端口范围校验、verify URL 严格校验、step 可调用校验、
+ 扩展：端口范围校验、verify URL 严格校验、step 可调用校验、
 create_app 失败释放组合根与客户端、main 生命周期（先解析端口再装配、
 uvicorn 抛错仍清理、原始异常不掩盖）、幂等退出清理。
 
-B07-C3.7 扩展（异步资源生命周期修复）：C3.6 曾把"运行中事件循环内
+ 扩展（异步资源生命周期修复）：C3.6 曾把"运行中事件循环内
 同步关闭跳过、client 未关闭"误当成正确行为（``test_skips_sync_close_
 inside_running_loop`` 断言 closed=False 通过）——该错误契约已删除。
 现契约：同步入口在运行 loop 内**零资源 fail-closed**（创建任何资源
@@ -17,7 +17,7 @@ inside_running_loop`` 断言 closed=False 通过）——该错误契约已删�
 client 在函数内真正关闭（不依赖调用方取得未返回的局部对象）；异步
 清理 ``close_dev_composition_async`` 幂等且无 pending task 残留。
 
-B07-C3.7.1 扩展（同步清理入口收紧）：C3.7 曾把"loop 内误用同步
+.1 扩展（同步清理入口收紧）：C3.7 曾把"loop 内误用同步
 ``close_dev_composition`` → 组合根已关闭 + client 未关闭 + stderr
 警告后正常返回"的半完成状态断言为通过（``test_sync_close_inside_
 loop_reports_without_masking``）——仍属"未真正关闭 client 却表面
@@ -89,7 +89,7 @@ class TestLoadModelFactory:
 
 
 class TestLoadDevTravelGeneration:
-    """旅行生成能力工厂解析（B07-C11-E；缺省 None = 能力未装配）。"""
+    """旅行生成能力工厂解析（-E；缺省 None = 能力未装配）。"""
 
     def test_unset_returns_none(self):
         assert dev_server._load_dev_travel_generation({}) is None
@@ -187,7 +187,7 @@ class TestDevHeritageReadToolsWiring:
             assert {"read_thread_research", "read_working_draft",
                     "edit_working_draft"} <= executor_names
             assert "refresh_working_itinerary" not in executor_names
-            # B07-C5 Profile 策略必须装配：曾恒为 None，使"工具白名单收紧"
+            # Profile 策略必须装配：曾恒为 None，使"工具白名单收紧"
             # 与"声明需要知识却无检索器即 fail-closed"两条治理路径永不生效。
             assert "profile_policy" in captured
             assert captured["profile_policy"].profile_id == "workbench-default"
@@ -208,11 +208,11 @@ class TestDevHeritageReadToolsWiring:
     ):
         """回归守卫：``refresh_working_itinerary`` 曾"实现了、测过、没注册"。
 
-        C49 把它写成模型面工具（"不必要求用户点击开始生成"），但两个装配点
-        都只注册了 read/edit_working_draft，导致模型侧"对话内重算"不可达。
-        本用例在**配了旅行生成工厂**的前提下要求它同时出现在目录与执行器里
-        （与报告保存工具的门控一致）。
-        """
+ 把它写成模型面工具（"不必要求用户点击开始生成"），但两个装配点
+ 都只注册了 read/edit_working_draft，导致模型侧"对话内重算"不可达。
+ 本用例在**配了旅行生成工厂**的前提下要求它同时出现在目录与执行器里
+ （与报告保存工具的门控一致）。
+ """
         captured = {}
         monkeypatch.setattr(
             dev_server, "load_model_factory",
@@ -257,11 +257,11 @@ class TestLocalDevEnvironment:
     def test_dotenv_values_loaded_literally_without_reference_expansion(
         self, tmp_path, monkeypatch,
     ):
-        """B07-C25：单文件加载，值保持字面量、不做 ``${NAME}`` 引用展开。
+        """单文件加载，值保持字面量、不做 ``${NAME}`` 引用展开。
 
-        引用曾让外部进程环境的同名占位变量静默顶替真实凭据（B07-C24
-        §6.1 实证），故加载器只做「进程环境优先 + 文件补缺」的原样合并。
-        """
+ 引用曾让外部进程环境的同名占位变量静默顶替真实凭据（
+ §6.1 实证），故加载器只做「进程环境优先 + 文件补缺」的原样合并。
+ """
         (tmp_path / ".env").write_text(
             "LLM_API_KEY=literal-${LLM_API_KEY}\n"
             "AGENT_DB_HOST=db.example\n",
@@ -270,7 +270,7 @@ class TestLocalDevEnvironment:
         from Agent.infrastructure import local_environment
         monkeypatch.setattr(local_environment, "_AGENT_DIRECTORY", tmp_path)
         # 旧栈 Agent/config/settings.py 在 import 时 load_dotenv(Agent/.env)，
-        # 会把文件键写进 pytest 进程环境；B07-C25 单文件后 canonical 键也在
+        # 会把文件键写进 pytest 进程环境； 单文件后 canonical 键也在
         # 其中。测试自隔离：剔除进程环境同名键（覆盖 tmp 文件写入的全部键），
         # 验证纯文件加载路径。
         monkeypatch.delenv("LLM_API_KEY", raising=False)
@@ -357,7 +357,7 @@ class TestBuildDevComposition:
                 "identity_provider": identity_provider,
                 "favorites_provider": favorites_provider,
                 "travel_generation": travel_generation,
-                # B07-C5 Profile 策略（曾恒为 None，使治理路径永不生效）
+                # Profile 策略（曾恒为 None，使治理路径永不生效）
                 "profile_policy": profile_policy,
                 # §7.2 Skill loader（曾恒为 None，技能指令永不进入模型输入）
                 "skill_loader": skill_loader,
@@ -388,7 +388,7 @@ class TestBuildDevComposition:
         assert captured["factory_path"] == "json:dumps"
         assert captured["model"] is factory_sentinel
         assert isinstance(captured["executor"], ToolExecutor)
-        # B07-C5 Profile 策略必须随装配下发（曾恒为 None → 白名单与知识
+        # Profile 策略必须随装配下发（曾恒为 None → 白名单与知识
         # fail-closed 两条治理路径永不生效）。
         assert captured["profile_policy"] is not None
         assert captured["profile_policy"].profile_id == "workbench-default"
@@ -396,12 +396,12 @@ class TestBuildDevComposition:
         assert isinstance(captured["skill_loader"], FileSystemSkillLoader)
         assert isinstance(
             captured["identity_provider"], DjangoSessionIdentityProvider)
-        # 收藏 bridge 与身份验证同族派生且一并透传组合根（B07-C10）
+        # 收藏 bridge 与身份验证同族派生且一并透传组合根
         assert isinstance(captured["favorites_provider"],
                           DjangoFavoritesProvider)
         # 未配置旅行能力工厂时透传 None（生成能力未装配 → 端点 503 fail-closed）
         assert captured["travel_generation"] is None
-        # B07-C22 二期：模型工具目录随组合根透传（ask_user/update_draft）
+        # 二期：模型工具目录随组合根透传（ask_user/update_draft）
         assert isinstance(captured["tool_catalog"], StaticToolCatalog)
         # env 透传（dev 专用键不清除；组合根自行 fail-closed 校验）
         assert captured["env"]["AGENT_DEV_MODEL_FACTORY"] == "json:dumps"
@@ -546,7 +546,7 @@ class _FakeComposition:
 
     deps = object()
     # 组合根形状：dev 入口装配后读取 persistence.planning_store 填充
-    # update_draft 的惰性存储引用（B07-C22 二期）。
+    # update_draft 的惰性存储引用（ 二期）。
     persistence = SimpleNamespace(planning_store=None)
 
     def __init__(self, calls=None):
@@ -559,7 +559,7 @@ class _FakeComposition:
 
 
 class TestParseDevPort:
-    """B07-C3.6：端口解析 fail-closed（非整数/越界一律拒绝）。"""
+    """端口解析 fail-closed（非整数/越界一律拒绝）。"""
 
     @pytest.mark.parametrize("text", ["8010", "65535", "1"])
     def test_accepts_valid_ports(self, text):
@@ -572,7 +572,7 @@ class TestParseDevPort:
 
 
 class TestVerifyUrlAndModelProtocol:
-    """B07-C3.6：verify URL 严格校验 + step 可调用校验（装配前 fail-closed）。"""
+    """verify URL 严格校验 + step 可调用校验（装配前 fail-closed）。"""
 
     def _patch_httpx_recorder(self, monkeypatch):
         created = {"count": 0}
@@ -617,7 +617,7 @@ class TestVerifyUrlAndModelProtocol:
 class TestCreateAppFailureCleanup:
     def test_create_app_failure_closes_composition_and_client(
             self, monkeypatch):
-        """B07-C3.6（D1）：create_app 失败时组合根（池）与客户端双释放。"""
+        """（D1）：create_app 失败时组合根（池）与客户端双释放。"""
         closed = {"flag": False}
         pool_closed = {"flag": False}
 
@@ -655,7 +655,7 @@ class TestCreateAppFailureCleanup:
 
 
 class TestCloseDevComposition:
-    """B07-C3.6：幂等退出清理——各自兜底、失败不互相阻断、不掩盖原始异常。"""
+    """幂等退出清理——各自兜底、失败不互相阻断、不掩盖原始异常。"""
 
     def test_closes_both_resources(self):
         calls = []
@@ -701,9 +701,9 @@ class TestCloseDevComposition:
         assert "http_client.aclose" in captured.err
 
     def test_sync_client_close_fails_closed_inside_running_loop(self):
-        """B07-C3.7 修正：运行中的事件循环内同步关闭必须显式失败——
-        C3.6 曾把"静默跳过、client 未关闭"断言为通过（错误契约已删除），
-        跳过即泄漏，不得伪装资源已释放。"""
+        """ 修正：运行中的事件循环内同步关闭必须显式失败——
+ C3.6 曾把"静默跳过、client 未关闭"断言为通过（错误契约已删除），
+ 跳过即泄漏，不得伪装资源已释放。"""
         closed = {"flag": False}
 
         class _Client:
@@ -721,11 +721,11 @@ class TestCloseDevComposition:
 
     def test_sync_close_inside_loop_fails_closed_before_any_cleanup(
             self, capsys):
-        """B07-C3.7.1 修正：loop 内误用同步 close_dev_composition 必须
-        在执行任何部分清理之前 fail-closed——C3.7 曾把"组合根已关闭 +
-        client 未关闭 + stderr 警告后返回"断言为通过（半完成状态的错误
-        契约）。现契约：直接抛出、两个资源均未触碰；调用方随后用异步
-        入口在同一事件循环内真正完成清理。"""
+        """.1 修正：loop 内误用同步 close_dev_composition 必须
+ 在执行任何部分清理之前 fail-closed——C3.7 曾把"组合根已关闭 +
+ client 未关闭 + stderr 警告后返回"断言为通过（半完成状态的错误
+ 契约）。现契约：直接抛出、两个资源均未触碰；调用方随后用异步
+ 入口在同一事件循环内真正完成清理。"""
         calls = []
         composition = _FakeComposition(calls)
         client = _FakeAsyncClient(calls)
@@ -777,8 +777,8 @@ def _patch_server(monkeypatch, action):
 
 
 class TestMainLifecycle:
-    """B07-C3.6：main 生命周期——先解析端口再装配、uvicorn 抛错仍清理、
-    原始启动/运行异常不被清理失败掩盖。"""
+    """main 生命周期——先解析端口再装配、uvicorn 抛错仍清理、
+ 原始启动/运行异常不被清理失败掩盖。"""
 
     @staticmethod
     def _patch_resources(monkeypatch):
@@ -1174,9 +1174,9 @@ def _patch_async_env(monkeypatch, *, composition_calls=None,
                      client_calls=None):
     """装配异步场景替身：可观测 fake client + fake composition + 哨兵工厂。
 
-    返回 ``(created_clients, composition)``——client 实例记录在
-    ``created_clients``，composition（或 None）供失败注入断言。
-    """
+ 返回 ``(created_clients, composition)``——client 实例记录在
+ ``created_clients``，composition（或 None）供失败注入断言。
+ """
     created_clients = []
     composition = _FakeComposition(composition_calls)
 
@@ -1205,8 +1205,8 @@ def _patch_async_env(monkeypatch, *, composition_calls=None,
 
 
 class TestSyncEntrypointsRejectRunningLoop:
-    """B07-C3.7：同步入口在运行中的事件循环内零资源 fail-closed——
-    C3.6 的"静默跳过"泄漏形态从源头堵死。"""
+    """同步入口在运行中的事件循环内零资源 fail-closed——
+ C3.6 的"静默跳过"泄漏形态从源头堵死。"""
 
     def test_sync_build_rejects_running_loop_before_creating_client(
             self, monkeypatch):
@@ -1224,12 +1224,12 @@ class TestSyncEntrypointsRejectRunningLoop:
 
 
 class TestAsyncBuildResourceLifecycle:
-    """B07-C3.7：异步装配入口的资源生命周期（验收反例 A/B/C）。"""
+    """异步装配入口的资源生命周期（验收反例 A/B/C）。"""
 
     def test_a_composition_failure_closes_client_inside_function(
             self, monkeypatch):
         """A：运行 loop + 组合根装配失败 → 局部 client 在函数内真正关闭
-        （不依赖调用方取得未返回的局部对象），原始异常保持可识别。"""
+ （不依赖调用方取得未返回的局部对象），原始异常保持可识别。"""
         client_calls = []
         created_clients, _ = _patch_async_env(
             monkeypatch, client_calls=client_calls)
@@ -1253,7 +1253,7 @@ class TestAsyncBuildResourceLifecycle:
     def test_b_create_app_failure_closes_composition_and_client(
             self, monkeypatch):
         """B：运行 loop + create_app 失败 → composition 与 client 双关闭，
-        原始异常保持可识别、清理异常不覆盖它。"""
+ 原始异常保持可识别、清理异常不覆盖它。"""
         client_calls = []
         created_clients, composition = _patch_async_env(
             monkeypatch, composition_calls=client_calls, client_calls=client_calls)
@@ -1277,7 +1277,7 @@ class TestAsyncBuildResourceLifecycle:
     def test_c_success_then_idempotent_async_close_no_leaks(
             self, monkeypatch, capsys):
         """C：正常装配后经正式 API 关闭——client 与 composition 均关闭、
-        幂等可重复、无 stderr 失败提示、无 pending task 残留。"""
+ 幂等可重复、无 stderr 失败提示、无 pending task 残留。"""
         client_calls = []
         created_clients, composition = _patch_async_env(
             monkeypatch, composition_calls=client_calls, client_calls=client_calls)
@@ -1300,7 +1300,7 @@ class TestAsyncBuildResourceLifecycle:
     def test_async_build_failure_closes_real_httpx_client(
             self, monkeypatch):
         """A 的真实客户端变体：真实 httpx.AsyncClient（记录子类）经异步
-        失败路径后 ``is_closed`` 为 True——不依赖 fake 的自定义标志。"""
+ 失败路径后 ``is_closed`` 为 True——不依赖 fake 的自定义标志。"""
         created_clients = []
 
         class _Recording(httpx.AsyncClient):
@@ -1332,7 +1332,7 @@ class TestAsyncBuildResourceLifecycle:
     def test_async_close_failure_collected_without_masking(
             self, monkeypatch, capsys):
         """清理自身失败：stderr 收集类型名（无内部文本），不掩盖调用方
-        正在传播的原始异常，其余清理项不被阻断。"""
+ 正在传播的原始异常，其余清理项不被阻断。"""
 
         class _BrokenComposition:
             def close(self):
@@ -1362,8 +1362,8 @@ class TestAsyncBuildResourceLifecycle:
 
 
 class TestAsyncClosePartialFailureIsolation:
-    """B07-C3.7.1：异步清理的部分失败隔离——一个资源的清理失败不得
-    阻断另一个资源的**实际关闭**（而非仅 stderr 报告后遗漏）。"""
+    """.1：异步清理的部分失败隔离——一个资源的清理失败不得
+ 阻断另一个资源的**实际关闭**（而非仅 stderr 报告后遗漏）。"""
 
     def test_d_composition_failure_still_closes_client(self, capsys):
         """d：composition.close 失败 → http_client 仍实际关闭。"""
@@ -1409,10 +1409,10 @@ class TestAsyncClosePartialFailureIsolation:
 def test_dev_log_path_lives_under_agent_logs():
     """裸入口日志必须落在 ``Agent/logs/``，与 ops 运维日志同处。
 
-    真机教训（2026-10-04）：曾用 ``parents[2]`` 把日志写到**仓库根**
-    ``logs/dev_server.log``——文件确实生成了、内容也有用，但位置与文档承诺
-    的 ``Agent/logs/dev_server.log`` 不符，排查时按文档去翻是空的。
-    """
+ 真机教训：曾用 ``parents[2]`` 把日志写到**仓库根**
+ ``logs/dev_server.log``——文件确实生成了、内容也有用，但位置与文档承诺
+ 的 ``Agent/logs/dev_server.log`` 不符，排查时按文档去翻是空的。
+ """
     from Agent.bootstrap.dev_server import _DEV_LOG_PATH
 
     parts = _DEV_LOG_PATH.parts

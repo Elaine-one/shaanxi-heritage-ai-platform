@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Thread 分页 cursor 编解码契约测试（B07-C3.1）。
+"""Thread 分页 cursor 编解码契约测试。
 
 cursor 是 keyset 排序位置的不透明指针：base64(JSON{updated_at, thread_id})。
 所有非法输入（空白/畸形 base64/非法 JSON/错误字段集合/错误类型/非法时间/
@@ -143,11 +143,11 @@ class TestEncodeGuards:
 
 
 class TestCursorTimeNormalization:
-    """B07-C3.1 修复反例：时间键统一规范化 UTC。
+    """ 修复反例：时间键统一规范化 UTC。
 
-    MySQL 端以 UTC ISO 字符串做 keyset 字典序比较，同一瞬间的非 UTC
-    offset 表示若不规范化，字典序与时间序错乱会导致分页重复/遗漏。
-    """
+ MySQL 端以 UTC ISO 字符串做 keyset 字典序比较，同一瞬间的非 UTC
+ offset 表示若不规范化，字典序与时间序错乱会导致分页重复/遗漏。
+ """
 
     @staticmethod
     def _handmade_cursor(updated_at_iso: str) -> str:
@@ -193,5 +193,5 @@ class TestCursorTimeNormalization:
         # 规范化不改变先后关系：不同瞬间的相对次序保持
         earlier = decode_thread_cursor(
             self._handmade_cursor("2026-01-02T01:04:05.678900+08:00")
-        )[0]  # = 2026-01-01T17:04:05.678900Z
+        )[0]  # = 7:04:05.678900Z
         assert earlier < _T

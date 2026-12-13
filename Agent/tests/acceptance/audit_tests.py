@@ -4,19 +4,19 @@
 回答三个问题（供人工决定清理范围）：
 
 1. **每个测试文件覆盖的生产模块**：从 import 提取 `Agent.*` 模块，并检查这些
-   模块是否仍被**非测试代码**引用（生产可达性）。
+ 模块是否仍被**非测试代码**引用（生产可达性）。
 2. **疑似过期**：被测模块在生产代码中零引用（仅测试与被测模块自身引用），
-   或该模块被标注为"仅迁移读取器/兼容投影"。
+ 或该模块被标注为"仅迁移读取器/兼容投影"。
 3. **替身风险**：测试内直接构造 store/executor/替身而非经生产装配的比例
-   （启发式：出现 `object.__new__` / `SimpleNamespace` / 手写 `class Fake`/
-   `_Stub` 的文件），这类是审核反复抓出"测试绿但生产不可达"的高发区。
+ （启发式：出现 `object.__new__` / `SimpleNamespace` / 手写 `class Fake`/
+ `_Stub` 的文件），这类是审核反复抓出"测试绿但生产不可达"的高发区。
 
 **不自动删除任何东西**——输出 JSON + Markdown 供人工评审。
 
 用法（CWD=仓库根）::
 
-    python -m Agent.tests.acceptance.audit_tests            # 打印摘要
-    python -m Agent.tests.acceptance.audit_tests --json out.json
+ python -m Agent.tests.acceptance.audit_tests # 打印摘要
+ python -m Agent.tests.acceptance.audit_tests --json out.json
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Thread 删除语义边界测试（正式规格 §3.4）。
+"""Thread 删除语义边界测试。
 
 核心断言：删除 Thread 是跨 owner 的业务删除，**不是**仅清理 cache——
 内存协调器必须同时作用于 Thread metadata、Transcript 与 Recovery State，

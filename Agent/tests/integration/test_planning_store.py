@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``MySqlPlanningDraftStore`` MySQL 集成测试（B07-C10；v6 表）。
+"""``MySqlPlanningDraftStore`` MySQL 集成测试（；v6 表）。
 
 前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （缺环境变量时整体 skip，默认回归门不依赖 MySQL）。
@@ -7,7 +7,7 @@
 安全边界（本文件内固化）：
 - 启动后断言连接库名精确等于 ``heritage_agent_v1``；
 - 每测试用随机 draft/thread 标识，结束时定向 DELETE 本测试创建的
-  ``planning_drafts`` 行（绝不 TRUNCATE/DROP/ALTER schema）；
+ ``planning_drafts`` 行（绝不 TRUNCATE/DROP/ALTER schema）；
 - 迁移账本断言为只读；既有 v1-v5 表（threads 等）核心列不变的轻断言；
 - 不读写业务库 heritage_db 的任何对象。
 
@@ -90,7 +90,7 @@ def store() -> MySqlPlanningDraftStore:
 @pytest.fixture
 def cleanup(store):
     """定向清理：登记本测试的 draft/thread 标识，结束逐一 DELETE；
-    绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
+ 绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
     draft_ids: list[str] = []
     thread_ids: list[str] = []
     yield draft_ids, thread_ids
@@ -158,7 +158,7 @@ class TestDatabaseIsolation:
 
 class TestSchemaLedgerReadonly:
     """迁移账本只读核验：账本与代码迁移全集一致、v6 已落账、
-    planning_drafts 表存在、既有 threads 表核心列未被 v6 改写。"""
+ planning_drafts 表存在、既有 threads 表核心列未被 v6 改写。"""
 
     def test_ledger_and_v6_table_present(self, store):
         from Agent.infrastructure.persistence.schema import MIGRATIONS
@@ -379,9 +379,9 @@ class TestUpdate:
 
 
 class TestSelectionClearingPersistence:
-    """B07-C10.1 回归：取消全部手动勾选（提交空数组）经真实 MySQL
-    持久化后，刷新回读快照/优先级/版本一致；原手动项目只回到其余
-    收藏层（priority=favorites），不残留手动优先级。"""
+    """ 回归：取消全部手动勾选（提交空数组）经真实 MySQL
+ 持久化后，刷新回读快照/优先级/版本一致；原手动项目只回到其余
+ 收藏层（priority=favorites），不残留手动优先级。"""
 
     @staticmethod
     def _entries() -> tuple[UserFavoriteEntry, ...]:

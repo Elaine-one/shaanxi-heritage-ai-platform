@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``planning_interaction``（B07-C28）：交互答案的服务端落库。
+"""``planning_interaction``：交互答案的服务端落库。
 
 核心约定是**降级**——resume 是主操作、草稿写入是增强。因此「写不进去」
 的每一类成因（未声明 field / 答案不可解析 / 无草稿 / 存储未就绪 / 依赖
@@ -205,11 +205,11 @@ def _batch_interaction(questions):
 
 
 class TestBatchSelectionByQuestionOptions:
-    """2026-11-08 缺口：批量项目题必须按**本题 options** 校验并落草稿。
+    """缺口：批量项目题必须按**本题 options** 校验并落草稿。
 
-    此前 ``_apply_batch_answers`` 用顶层 ``interaction.options``（批量为空）
-    校验，合法选择全部被判非法后静默跳过——响应成功、草稿没写。
-    """
+ 此前 ``_apply_batch_answers`` 用顶层 ``interaction.options``（批量为空）
+ 校验，合法选择全部被判非法后静默跳过——响应成功、草稿没写。
+ """
 
     label = "陕西皮影戏 · 传统戏剧 · 陕西"
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B07-C4 API 端到端：内存组合根经 HTTP 启动的 Run，模型输入必须经过
+""" API 端到端：内存组合根经 HTTP 启动的 Run，模型输入必须经过
 ContextAssembler 组装（context 非 None）且模型可见工具集来自 ToolCatalog
 capability 过滤（allowed_tools 非 None）——证明接线不是只存在于直接构造
 Harness 的测试中。
@@ -155,7 +155,7 @@ class TestApiE2EContextCapabilityBinding:
             "HTTP 启动的 Run 模型输入未经 ContextAssembler"
         assert request.context.thread_id == tid
         assert "当前问题" in request.context.ordered_text
-        # （B07-C4 修正批次）同 Thread 授权历史正文经 resolver 进入模型输入
+        # （ 修正批次）同 Thread 授权历史正文经 resolver 进入模型输入
         assert "历史正文标记" in request.context.ordered_text
         assert request.allowed_tools == ("echo",)
 

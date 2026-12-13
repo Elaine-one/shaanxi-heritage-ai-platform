@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider × 持久化组合根端到端测试（B07-C7；全 Mock 零网络）。
+"""canonical 模型 provider × 持久化组合根端到端测试（；全 Mock 零网络）。
 
 复用 ``test_canonical_persistent_e2e`` 的组合根会话脚手架（真实 MySQL
 ``heritage_agent_v1``），模型侧为 ``ProviderRuntimeModel`` + 脚本化
@@ -8,7 +8,7 @@
 
 - provider 成功 → Run COMPLETED、assistant 正常进 Transcript、无 error_code；
 - provider 失败 → Run FAILED、runs 表 error_code/error_message 落库为统一
-  错误码与固定安全文案、无虚假 assistant 成功 Transcript；
+ 错误码与固定安全文案、无虚假 assistant 成功 Transcript；
 - 可重试失败重试后成功（重试经 ProviderRuntimeModel 统一控制）；
 - done 前取消 → CANCELLED、执行租约释放、同 Thread 可再启动。
 """
@@ -167,7 +167,7 @@ class TestProviderModelPersistentE2E:
 
     def test_cancel_before_done_releases_lease(self):
         """done 前取消 → CANCELLED；cancel 返回即收敛、租约释放、同 Thread
-        可再启动；被取消 Run 不投影 assistant 成功消息。"""
+ 可再启动；被取消 Run 不投影 assistant 成功消息。"""
         with e2e_session(ProviderRuntimeModel(SlowProvider(1.5), context_window_tokens=131072)) as s:
             tid = s.create_thread()
             r1 = s.create_run(tid, "会被取消")

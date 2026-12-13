@@ -1,4 +1,4 @@
-"""C38 共享提问组件运行期反例；不访问数据库/网络/真实模型。"""
+""" 共享提问组件运行期反例；不访问数据库/网络/真实模型。"""
 import shutil
 import subprocess
 from pathlib import Path

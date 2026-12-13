@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""T1-3 契约：provider 错误分类、Retry-After 与退避接线。
+""" 契约：provider 错误分类、Retry-After 与退避接线。
 
 锁定：
 1. 402 → QUOTA_EXHAUSTED（不可重试、定向文案）；401/403 → AUTH_FAILED；
 2. 配额结构化码 allow-list 优先于状态码（429+insufficient_quota → 配额）；
-   未登记码按状态码归类（fail-safe，绝不错判配额）；
+ 未登记码按状态码归类（fail-safe，绝不错判配额）；
 3. ``Retry-After`` 只采信纯数字秒（0–3600），其余形态忽略；只带数值，
-   不携带原始头/正文；
+ 不携带原始头/正文；
 4. 重试等待：Retry-After 优先（并受 LLM_RETRY_MAX_DELAY_SECONDS 截断），
-   否则指数退避 + 可选抖动 + 硬封顶；
+ 否则指数退避 + 可选抖动 + 硬封顶；
 5. 流式在已对外发出 delta 后不得重试（既有语义，回归保护）。
 """
 from __future__ import annotations
@@ -54,7 +54,7 @@ def test_quota_status_and_codes():
     assert _classify_failure(429, "insufficient_quota") is ModelProviderFailureKind.QUOTA_EXHAUSTED
     assert _classify_failure(400, "insufficient_quota") is ModelProviderFailureKind.QUOTA_EXHAUSTED
     # 未登记码不得误判（fail-safe）
-    # T2-7：context_length_exceeded 已登记为专用超窗码（不再属于未登记）
+    # context_length_exceeded 已登记为专用超窗码（不再属于未登记）
     for code in ("invalid_parameter", "rate_limit_exceeded", None, ""):
         assert _classify_failure(400, code) is ModelProviderFailureKind.REQUEST_REJECTED, code
     assert _classify_failure(429, "rate_limit_exceeded") is ModelProviderFailureKind.UNAVAILABLE
@@ -123,9 +123,9 @@ def test_jitter_can_be_disabled():
 def test_retry_curve_is_discriminative_without_jitter():
     """可判别性：关抖动后 attempt=3 必须是 4.0（指数），线性会得 3.0。
 
-    审核指出原断言在 attempt 1/2 上线性与指数数值重合、无判别力；这条
-    钉死"指数"本身，防止回退到线性而测试仍绿。
-    """
+ 审核指出原断言在 attempt 1/2 上线性与指数数值重合、无判别力；这条
+ 钉死"指数"本身，防止回退到线性而测试仍绿。
+ """
     host = _DelayHost(backoff=1.0, cap=8.0, jitter=False)
     err = ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE)
     assert ProviderRuntimeModel._retry_delay(host, err, 1, "k") == 1.0
@@ -135,7 +135,7 @@ def test_retry_curve_is_discriminative_without_jitter():
 
 
 def test_retry_after_rejects_non_ascii_digits():
-    """P1 回归：'²'.isdigit() 为 True 但 int() 会抛 ValueError。"""
+    """ 回归：'²'.isdigit() 为 True 但 int() 会抛 ValueError。"""
     assert _retry_after_seconds(_Response(429, {"Retry-After": "²"})) is None
     assert _retry_after_seconds(_Response(429, {"Retry-After": "½"})) is None
 

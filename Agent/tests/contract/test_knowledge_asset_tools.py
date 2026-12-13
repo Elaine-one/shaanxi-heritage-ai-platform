@@ -1,4 +1,4 @@
-"""C57 contracts for canonical graph/RAG query and graph projection upkeep."""
+""" contracts for canonical graph/RAG query and graph projection upkeep."""
 
 from __future__ import annotations
 
@@ -202,10 +202,10 @@ def test_graph_reader_failure_is_safe_and_sync_is_non_destructive():
 def test_every_heritage_property_written_is_read_from_source():
     """写入器 SET 的每个 Heritage 属性都必须由同步源读出。
 
-    否则该属性会被写成空值（``row.get(name, "")`` 的默认值）——这是真实
-    发生过的缺陷：写入器设置 ``h.pinyin_name``，而源列清单缺 ``pinyin_name``，
-    同步一次即把 32 个节点的拼音属性全部清空。
-    """
+ 否则该属性会被写成空值（``row.get(name, "")`` 的默认值）——这是真实
+ 发生过的缺陷：写入器设置 ``h.pinyin_name``，而源列清单缺 ``pinyin_name``，
+ 同步一次即把 32 个节点的拼音属性全部清空。
+ """
     import re
     import inspect
     from Agent.infrastructure.knowledge_graph import sync_service

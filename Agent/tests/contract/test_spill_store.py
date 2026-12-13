@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""spill 落盘外置契约（T2-2）。
+"""spill 落盘外置契约。
 
 锁定：
 1. 阈值内 inline 原样；超阈值 spilled（头 2000+尾 1000 预览+locator）；
@@ -120,8 +120,8 @@ class TestConfigValidation:
 
 
 class TestFailClosedCleanup:
-    """组二审核 P1-2/P2-6：真实 owner 的失败必须显式抛出、读回内容
-    与 locator 自洽。"""
+    """组二审核 -2/-6：真实 owner 的失败必须显式抛出、读回内容
+ 与 locator 自洽。"""
 
     def test_partial_delete_failure_raises_not_reports_success(self, store, monkeypatch):
         store.spill(thread_id="t-x", run_id="r1", content="Z" * 20000)
@@ -152,8 +152,8 @@ class TestFailClosedCleanup:
 
 
 class TestMidWindowPreview:
-    """组二审核 P2-5/P2-c：中窗（threshold < 原文 ≤ head+tail）给全文 +
-    读回指引，不切尾窗（无重复、无"中间 0 字符"、预览短于原文+指引）。"""
+    """组二审核 -5/中窗（threshold < 原文 ≤ head+tail）给全文 +
+ 读回指引，不切尾窗（无重复、无"中间 0 字符"、预览短于原文+指引）。"""
 
     def test_mid_window_full_text_no_tail_duplication(self, tmp_path):
         store = SpillStore(tmp_path / "spill", threshold_chars=2000,

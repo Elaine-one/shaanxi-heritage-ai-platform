@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""受控循环的 LangGraph 承载契约（B07-C23）。
+"""受控循环的 LangGraph 承载契约。
 
 固化「执行现场」语义：interaction 挂起即随 durable checkpoint 固化；resume
 从挂起点恢复**同一轮执行**——挂起前的模型步/工具轮不重放、计数与活动墙钟
@@ -168,19 +168,19 @@ class TestInteractionSuspendResume:
         assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
 
     def test_resume_preserves_prior_qa_history(self):
-        """B07-C26：多轮条件收集时，此前问答必须随 resume 保留在模型上下文。
+        """多轮条件收集时，此前问答必须随 resume 保留在模型上下文。
 
-        缺陷实证（B07-C26 真实测量，两处独立缺陷）：
-        ① ``ask_user`` 节点把 resume 答案写进 ``user_input`` **覆盖**原
-           输入，而 provider 只把 ``user_input`` 拼成单条 user 消息——
-           第 2 轮起模型看不到此前答案，重复追问同一问题（实测 3 轮全在
-           问「出发城市」，最终撞 ``max_model_steps`` 失败）；
-        ② 首版修复把问答对角色写反（question 标成 user、answer 标成
-           assistant）且把 ``user_input`` 排在历史之前——模型以为「用户
-           在问我」，仍然重复追问（实测修复后第 3 轮重复问天数）。
+ 缺陷实证（ 真实测量，两处独立缺陷）：
+ ① ``ask_user`` 节点把 resume 答案写进 ``user_input`` **覆盖**原
+ 输入，而 provider 只把 ``user_input`` 拼成单条 user 消息——
+ 第 2 轮起模型看不到此前答案，重复追问同一问题（实测 3 轮全在
+ 问「出发城市」，最终撞 ``max_model_steps`` 失败）；
+ ② 首版修复把问答对角色写反（question 标成 user、answer 标成
+ assistant）且把 ``user_input`` 排在历史之前——模型以为「用户
+ 在问我」，仍然重复追问（实测修复后第 3 轮重复问天数）。
 
-        本条契约同时锁死两处：历史按时间序透传，且原始输入不丢。
-        """
+ 本条契约同时锁死两处：历史按时间序透传，且原始输入不丢。
+ """
         captured = []
         model = FakeModel(
             [
@@ -247,9 +247,9 @@ class TestWallClockAcrossPause:
     def test_human_pause_does_not_consume_wall_clock_budget(self):
         """Run 墙钟衡量活动执行时间：等用户思考的时长在 resume 时顺延。
 
-        若把挂起等待计入 Run 预算，用户点选答超过墙钟即会让 Run 在恢复的
-        第一步直接失败——与「agent 主动问、用户点选答」的交互语义冲突。
-        """
+ 若把挂起等待计入 Run 预算，用户点选答超过墙钟即会让 Run 在恢复的
+ 第一步直接失败——与「agent 主动问、用户点选答」的交互语义冲突。
+ """
         limits = for_testing().model_copy(
             update={"wall_clock_deadline_seconds": 1}
         )
@@ -328,7 +328,7 @@ class TestCancellationThroughGraph:
         # 取消在恢复后的第一个模型步之前生效：模型未被再次调用。
         assert model.steps_taken == 1
 
-    # ── B07-C22 二期：ask_user 呈现元数据与交互轮数上限 ────────────────
+    # ── 二期：ask_user 呈现元数据与交互轮数上限 ────────────────
 
     def test_interaction_metadata_roundtrip_and_event_payload(self):
         model = FakeModel([
@@ -338,7 +338,7 @@ class TestCancellationThroughGraph:
                 interaction_options=["民俗", "戏曲"],
                 interaction_multi_select=True,
                 interaction_allow_free_text=False,
-                # B07-C28：规划字段声明须随挂起现场一并保存——resume 端点
+                # 规划字段声明须随挂起现场一并保存——resume 端点
                 # 正是从 Run 快照读它来决定把答案写进草稿的哪一栏。
                 interaction_field="interests",
             ),
@@ -366,7 +366,7 @@ class TestCancellationThroughGraph:
         )
         assert second.status is RunStatus.COMPLETED
 
-    # ── B07-C28：交互现场新增 field 的还原（含存量现场） ────────────────
+    # ── 交互现场新增 field 的还原（含存量现场） ────────────────
 
     def test_interaction_field_survives_dict_roundtrip(self):
         rebuilt = interaction_from_value({
@@ -377,8 +377,8 @@ class TestCancellationThroughGraph:
         assert rebuilt.field == "travel_mode"
 
     def test_interaction_field_absent_in_legacy_payload_reads_empty(self):
-        """B07-C28 之前挂起的 Run，其 ``pending_interaction`` JSON 无
-        ``field`` 键——须按「未声明」读出，不得 KeyError 丢现场。"""
+        """ 之前挂起的 Run，其 ``pending_interaction`` JSON 无
+ ``field`` 键——须按「未声明」读出，不得 KeyError 丢现场。"""
         rebuilt = interaction_from_value({
             "interaction_id": "i1", "run_id": "r1", "thread_id": "t1",
             "type": "clarification", "prompt": "问", "options": ["a"],
@@ -468,8 +468,8 @@ class TestGraphProjectionSemantics:
 
 
 class TestRagToolSourcesProjection:
-    """P4 补账：检索工具命中的证据投影 sources 事件（模型自主检索的
-    来源此前用户看不到；装配期检索已被 Profile 策略门控收闸）。"""
+    """ 补账：检索工具命中的证据投影 sources 事件（模型自主检索的
+ 来源此前用户看不到；装配期检索已被 Profile 策略门控收闸）。"""
 
     def test_rag_tool_hit_projects_sources_event(self):
         # 与工具真实返回同构：KnowledgeEvidence.model_dump（title 在 provenance）
@@ -538,12 +538,12 @@ class TestRagToolSourcesProjection:
 
 
 class TestSilentDoneGuard:
-    """静默收尾护栏（2026-10-17 真机 ×2）：悬置/零正文的 done 不再直接收尾。
+    """静默收尾护栏（真机 ×2）：悬置/零正文的 done 不再直接收尾。
 
-    模型宣布完成却以冒号/破折号悬置（"先问同行的情况："）或零正文收尾时，
-    用户面对的是无声卡住。护栏每 Run 注入一次系统提示让模型继续；第二次
-    仍收尾则如实放行（有界，防死循环）。
-    """
+ 模型宣布完成却以冒号/破折号悬置（"先问同行的情况："）或零正文收尾时，
+ 用户面对的是无声卡住。护栏每 Run 注入一次系统提示让模型继续；第二次
+ 仍收尾则如实放行（有界，防死循环）。
+ """
 
     def test_hanging_colon_done_is_nudged_to_continue(self):
         import json
@@ -644,11 +644,11 @@ class TestSilentDoneGuard:
 
 
 class TestSegmentBudget:
-    """分段预算（2026-10-18）：token 预算语义为「每段」——用户回答 ask_user
-    即新段授权（段基线在恢复分支重置）；>80% 注入收尾提示；>100% 体面落地
-    （completed + 系统说明）而非硬杀；Run 总顶仍是硬失败兜底。
-    数据依据（temp/analyze_budget.py）：失败 run 每步增量 8K→40K 雪球，
-    历史重读占大头，一刀切轮预算让跨多次问答的长规划回合必死。"""
+    """分段预算：token 预算语义为「每段」——用户回答 ask_user
+ 即新段授权（段基线在恢复分支重置）；>80% 注入收尾提示；>100% 体面落地
+ （completed + 系统说明）而非硬杀；Run 总顶仍是硬失败兜底。
+ 数据依据（temp/analyze_budget.py）：失败 run 每步增量 8K→40K 雪球，
+ 历史重读占大头，一刀切轮预算让跨多次问答的长规划回合必死。"""
 
     def _limits(self, budget):
         return for_testing().model_copy(update={"model_token_budget": budget})
@@ -694,12 +694,12 @@ class TestSegmentBudget:
 
 
 class TestToolFailureNudge:
-    """P6 工具失败止损（2026-10-19）：同一工具连续失败 3 次才提示换方式。
+    """ 工具失败止损：同一工具连续失败 3 次才提示换方式。
 
-    真机事故：高德 QPS 被打满后模型并行重试 6 次，整轮拖到 92 秒被
-    provider 拒绝。工具本身允许多次调用（路线按段查），所以不硬禁，
-    只在连续失败达到阈值时注入一次系统提示，成功一次即清零。
-    """
+ 真机事故：高德 QPS 被打满后模型并行重试 6 次，整轮拖到 92 秒被
+ provider 拒绝。工具本身允许多次调用（路线按段查），所以不硬禁，
+ 只在连续失败达到阈值时注入一次系统提示，成功一次即清零。
+ """
 
     def test_three_consecutive_failures_nudge_model_once(self):
         seen: list[str] = []
@@ -756,12 +756,12 @@ class TestToolFailureNudge:
 
 
 class TestPlanningTokenBudget:
-    """分档预算（2026-10-19）：普通对话段用低预算，规划/攻略工具出现后
-    切换到 planning_token_budget。
+    """分档预算：普通对话段用低预算，规划/攻略工具出现后
+ 切换到 planning_token_budget。
 
-    数据依据（checkpoint total_tokens）：普通问答 0.7 万～5 万；攻略生成
-    36 万～38 万；长规划 13 万～17 万。一刀切 40 万会让普通对话的上限
-    失去约束，一刀切 12 万会把攻略生成砍断。"""
+ 数据依据（checkpoint total_tokens）：普通问答 0.7 万～5 万；攻略生成
+ 36 万～38 万；长规划 13 万～17 万。一刀切 40 万会让普通对话的上限
+ 失去约束，一刀切 12 万会把攻略生成砍断。"""
 
     def _limits(self, base, planning):
         return for_testing().model_copy(update={
@@ -785,7 +785,7 @@ class TestPlanningTokenBudget:
         result = asyncio.run(
             loop.run(run_id="r1", thread_id="t1", user_input="x"))
         assert result.status is RunStatus.COMPLETED
-        # C71 retires name-based classification. The positive policy-injection
+        # retires name-based classification. The positive policy-injection
         # and early-activation cases live in test_task_policy.py.
         assert "攻略已生成" not in result.content
         assert "这次处理到执行上限" in result.content
@@ -807,13 +807,13 @@ class TestPlanningTokenBudget:
 
 
 class TestLegacyWaitingMigrationViaFacade:
-    """P0 条件 2 的门面级守卫：旧图 waiting 现场经 ControlledLoop 恢复。
+    """ 条件 2 的门面级守卫：旧图 waiting 现场经 ControlledLoop 恢复。
 
-    锁定（组一第三轮审核要求）：legacy waiting → run(resume_answer) →
-    COMPLETED、migration_version=1、答案进入下一模型步、问答历史 1:1、
-    提问步不重跑。此路径曾在全绿门禁下静默回归（第二轮审核 P0），必须
-    有自动化守卫。
-    """
+ 锁定（组一第三轮审核要求）：legacy waiting → run(resume_answer) →
+ COMPLETED、migration_version=1、答案进入下一模型步、问答历史 1:1、
+ 提问步不重跑。此路径曾在全绿门禁下静默回归（第二轮审核 ），必须
+ 有自动化守卫。
+ """
 
     def test_legacy_waiting_site_recovers_via_facade(self):
         import asyncio
@@ -834,8 +834,8 @@ class TestLegacyWaitingMigrationViaFacade:
             store = InMemoryRuntimeEventStore()
             projector = RuntimeEventProjector(store)
             saver = InMemorySaver()
-            # 1) 用旧图产生 waiting 现场（T2A 起门面已是新图，旧现场须经
-            #    build_loop_graph 生成——与 P0-3 样本生成器同法）。
+            # 1) 用旧图产生 waiting 现场（A 起门面已是新图，旧现场须经
+            # build_loop_graph 生成——与 -3 样本生成器同法）。
             from Agent.runtime.loop.graph_loop import build_loop_graph, initial_state
 
             rt = LoopRuntimeContext(model=model,

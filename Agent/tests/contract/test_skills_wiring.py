@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""技能（skills）撰写与加载守卫（正式规格 §7.2 / 决策 D-20）。
+"""技能（skills）撰写与加载守卫（正式规格 §7.2 / 决策 ）。
 
 规范见 ``Agent/skills/README.md``：**技能是文件系统资产**——每个技能一个目录，
 内含 ``SKILL.md``（YAML frontmatter + markdown 正文），可选 ``references/``、
@@ -9,11 +9,11 @@
 本文件钉三件事：
 
 1. **撰写约束**——description 要同时写"做什么"和"何时用"（含用户真实说法），
-   ``allowed-tools`` 必须是**真实工具名**（曾发生：工具改名后技能仍写旧名，
-   声明变成空话）；
+ ``allowed-tools`` 必须是**真实工具名**（曾发生：工具改名后技能仍写旧名，
+ 声明变成空话）；
 2. **加载语义**——目录稳定排序、正文按名取、资源只在登记清单内可读（防越界）；
 3. **渐进披露**——常驻上下文里的只有目录，**正文不得**预先进入；模型经
-   ``load_skill`` 才拿到正文；未装配技能时不伪造。
+ ``load_skill`` 才拿到正文；未装配技能时不伪造。
 """
 
 from __future__ import annotations
@@ -60,16 +60,16 @@ _UPPER_CONSTANT = re.compile(r"^[A-Z][A-Z0-9_]*$")
 def _declared_tool_names() -> set[str]:
     """实现层声明过的工具名（名称产地不止 ``tools/``）。
 
-    扫描三类来源：``ToolDescriptor(name="…")`` 之类的关键字实参、模块级
-    全大写字符串常量、``register("…", …)`` 注册调用。范围是整个 ``Agent/``
-    **实现层**（排除 ``tests/`` 与 ``skills/``——否则技能里写什么都会"自我
-    满足"）：``ask_user`` 的常量就在 ``runtime/model_provider``（transport 层
-    拦截它），只扫 ``tools/`` 会误判为不存在。
+ 扫描三类来源：``ToolDescriptor(name="…")`` 之类的关键字实参、模块级
+ 全大写字符串常量、``register("…", …)`` 注册调用。范围是整个 ``Agent/``
+ **实现层**（排除 ``tests/`` 与 ``skills/``——否则技能里写什么都会"自我
+ 满足"）：``ask_user`` 的常量就在 ``runtime/model_provider``（transport 层
+ 拦截它），只扫 ``tools/`` 会误判为不存在。
 
-    **刻意过近似**：宁可漏判一个伪造的名字，也不要把真实存在的名字误判为
-    不存在——本守卫要抓的是"工具改名后技能仍写旧名"，那种名字在实现层任何
-    地方都不会出现。
-    """
+ **刻意过近似**：宁可漏判一个伪造的名字，也不要把真实存在的名字误判为
+ 不存在——本守卫要抓的是"工具改名后技能仍写旧名"，那种名字在实现层任何
+ 地方都不会出现。
+ """
     names: set[str] = set()
     for path in sorted(_AGENT_DIR.rglob("*.py")):
         if "tests" in path.parts or "skills" in path.parts:
@@ -120,9 +120,9 @@ class TestSkillAuthoring:
     def test_every_description_says_what_and_when(self):
         """description 是**唯一进上下文做路由**的部分：只写"做什么"会永远选不中。
 
-        规范要求写清"做什么 + 何时用"，且用用户真实会说的说法。互斥关系不在此
-        重复（收敛为 skills/README.md 的目录段头一行，见该文件）。
-        """
+ 规范要求写清"做什么 + 何时用"，且用用户真实会说的说法。互斥关系不在此
+ 重复（收敛为 skills/README.md 的目录段头一行，见该文件）。
+ """
         for meta in FileSystemSkillLoader().catalogue():
             assert len(meta.description) >= 32, (
                 f"{meta.name} 的 description 太短（{len(meta.description)} 字）——"
@@ -138,9 +138,9 @@ class TestSkillAuthoring:
     def test_allowed_tools_are_real_tool_names(self):
         """``allowed-tools`` 必须逐名存在于工具层——改名即红。
 
-        这条针对真实发生过的缺陷：工具早已改名，技能里仍写着旧名，
-        "本技能会用到这些工具"变成空话。
-        """
+ 这条针对真实发生过的缺陷：工具早已改名，技能里仍写着旧名，
+ "本技能会用到这些工具"变成空话。
+ """
         declared = _declared_tool_names()
         assert declared, "工具名扫描为空——守卫本身失效，不是技能定义正确"
         for meta in FileSystemSkillLoader().catalogue():
@@ -154,13 +154,13 @@ class TestSkillAuthoring:
             assert (SKILLS_ROOT / meta.name / "SKILL.md").is_file()
 
     def test_surfacing_skills_document_controlled_blocks(self):
-        """P4/P6：受控块语法必须写进技能——模型产出的唯一入口是技能指引。
+        """/受控块语法必须写进技能——模型产出的唯一入口是技能指引。
 
-        ``timeline / compare / steps / flow / choice`` 由前端渲染成组件
-        （``lib/assistant-markdown.js`` 的 ``BLOCK_DEFINITIONS`` 注册表）。
-        技能里不写清楚格式，模型无从输出；写错格式会回落普通文本（不吞内容）。
-        新增块时必须同步两处：注册表 + 对用户可见的技能。
-        """
+ ``timeline / compare / steps / flow / choice`` 由前端渲染成组件
+ （``lib/assistant-markdown.js`` 的 ``BLOCK_DEFINITIONS`` 注册表）。
+ 技能里不写清楚格式，模型无从输出；写错格式会回落普通文本（不吞内容）。
+ 新增块时必须同步两处：注册表 + 对用户可见的技能。
+ """
         expected = {
             "heritage-knowledge": ("```timeline", "```compare", "```steps", "```flow"),
             "travel-planning": (
@@ -175,11 +175,11 @@ class TestSkillAuthoring:
         # 代码块 chrome（语言标签/高亮）依赖围栏标注语言。
         planning = loader.load("travel-planning")
         assert "```bash" in planning.body, "规划技能未引导标注代码语言"
-        # P6：引导用户操作的关键动作使用 ==动作== 重点标记。
+        # 引导用户操作的关键动作使用 ==动作== 重点标记。
         assert "==" in planning.body, "规划技能未写明 ==动作== 重点标记"
         assert "==" in loader.load("heritage-knowledge").body, (
             "知识技能未写明 ==关键内容== 重点标记")
-        # 2026-10-19 真机：模型因演出场次未核实而连续两轮跳过制作。
+        # 真机：模型因演出场次未核实而连续两轮跳过制作。
         report = loader.load("export-preview")
         assert "begin_report_task" in report.body and "save_travel_report" in report.body
         assert "待核实" in loader.read_resource("export-preview", "references/report-writing-spec.md")
@@ -326,12 +326,12 @@ class TestProgressiveDisclosure:
 
 
 class TestReportSpecSingleSource:
-    """报告撰写规格的唯一来源是技能资源（D-20：属 workflow Skill + template）。
+    """报告撰写规格的唯一来源是技能资源（属 workflow Skill + template）。
 
-    这是"技能真的被使用"的**确定性**一例：叙述器不是靠模型选中技能，而是必然
-    在执行报告撰写——该流程的规格就该来自技能资源，而不是在提示词模块里另存
-    一份（两份文本必然漂移）。
-    """
+ 这是"技能真的被使用"的**确定性**一例：叙述器不是靠模型选中技能，而是必然
+ 在执行报告撰写——该流程的规格就该来自技能资源，而不是在提示词模块里另存
+ 一份（两份文本必然漂移）。
+ """
 
     def test_report_prompt_renders_the_skill_resource(self):
         from Agent.prompts.travel_report_v1 import build_report_prompt
@@ -366,11 +366,11 @@ class TestReportSpecSingleSource:
 
 
 class TestCorePromptSplit:
-    """常驻与技能的边界（D-20：core = 身份/安全/状态与交互/**工具使用**/边界）。
+    """常驻与技能的边界（core = 身份/安全/状态与交互/**工具使用**/边界）。
 
-    这一对守卫防的是两个方向的漂移：工具使用规则被搬进技能（未命中技能时
-    就丢了），或工作流 SOP 又长回常驻提示词（回到"每个请求都为无关指令付费"）。
-    """
+ 这一对守卫防的是两个方向的漂移：工具使用规则被搬进技能（未命中技能时
+ 就丢了），或工作流 SOP 又长回常驻提示词（回到"每个请求都为无关指令付费"）。
+ """
 
     def test_core_keeps_tool_use_rules(self):
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
@@ -387,11 +387,11 @@ class TestCorePromptSplit:
     def test_core_tells_the_model_how_to_get_workflow_sop(self):
         """常驻提示词必须说明技能正文的取用方式。
 
-        真机教训（2026-10-04）：常驻提示词写着"按本轮注入的对应流程说明执行"，
-        但技能正文**没有任何自动注入路径**——唯一入口是模型主动调 `load_skill`，
-        而常驻提示词**零次提到它**。模型据此可能认为 SOP 已在上下文而不去取，
-        或以为无事可做。
-        """
+ 真机教训：常驻提示词写着"按本轮注入的对应流程说明执行"，
+ 但技能正文**没有任何自动注入路径**——唯一入口是模型主动调 `load_skill`，
+ 而常驻提示词**零次提到它**。模型据此可能认为 SOP 已在上下文而不去取，
+ 或以为无事可做。
+ """
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
@@ -405,10 +405,10 @@ class TestCorePromptSplit:
     def test_core_pins_the_answer_language(self):
         """回复语言必须显式约束：真机里模型用英文回中间说明。
 
-        提示词全程中文但**从未要求用中文回复**，模型（DeepSeek）在工具调用前
-        的说明句用了英文，用户在对话流里直接看到 "I'll start by reviewing..."。
-        这不是模型自选风格的小事——产品面向中文用户，语言是交互契约。
-        """
+ 提示词全程中文但**从未要求用中文回复**，模型（DeepSeek）在工具调用前
+ 的说明句用了英文，用户在对话流里直接看到 "I'll start by reviewing..."。
+ 这不是模型自选风格的小事——产品面向中文用户，语言是交互契约。
+ """
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
@@ -417,9 +417,9 @@ class TestCorePromptSplit:
     def test_core_bans_internal_identifiers_in_user_facing_text(self):
         """P-C：常驻提示词必须禁止正文复述内部编号/系统词汇。
 
-        真机里模型把 heritage-22、草稿编号、"知识库/图谱"写进了面向用户的
-        回复——内部定位词汇不该让用户看到（来源明细由界面"参考来源"承载）。
-        """
+ 真机里模型把 heritage-22、草稿编号、"知识库/图谱"写进了面向用户的
+ 回复——内部定位词汇不该让用户看到（来源明细由界面"参考来源"承载）。
+ """
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
@@ -428,12 +428,12 @@ class TestCorePromptSplit:
         )
 
     def test_core_pins_answer_structure_rules(self):
-        """P4/P6：常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
+        """/常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
 
-        真机缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
-        以字面显示；并把"我先读取……接口超时了我重试一次"这类过程叙述写进
-        正文。前端已有兜底修复，但根因侧要靠这里压住。
-        """
+ 真机缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
+ 以字面显示；并把"我先读取……接口超时了我重试一次"这类过程叙述写进
+ 正文。前端已有兜底修复，但根因侧要靠这里压住。
+ """
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
@@ -458,11 +458,11 @@ class TestCorePromptSplit:
 def test_descriptions_stay_bounded():
     """description 必须有长度上限——它是**每轮都付费**的常驻段。
 
-    四条 description 此前共 767 字符，其中 8 处是互相指向的互斥清单（同一
-    排除关系出现两次）。Claude Code 把 description + when_to_use 截断在
-    1536 字符；本仓只有 4 条，用更严的 256 字符/条，把成本从"每轮固定"
-    压到"按需加载正文"。互斥关系收敛为目录段头一行（见 skills/README.md）。
-    """
+ 四条 description 此前共 767 字符，其中 8 处是互相指向的互斥清单（同一
+ 排除关系出现两次）。Claude Code 把 description + when_to_use 截断在
+ 1536 字符；本仓只有 4 条，用更严的 256 字符/条，把成本从"每轮固定"
+ 压到"按需加载正文"。互斥关系收敛为目录段头一行（见 skills/README.md）。
+ """
     catalogue = FileSystemSkillLoader().catalogue()
     assert catalogue, "技能目录为空"
     for meta in catalogue:

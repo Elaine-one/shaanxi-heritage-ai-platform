@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""结构化日志接缝契约测试（B07-C3.2）。
+"""结构化日志接缝契约测试。
 
 固化 ``StructuredLogSink`` 协议形状与 ``NoopStructuredLogSink`` 空实现
 语义：默认注入零副作用、关联标识只经显式参数传入、词表级别可用。

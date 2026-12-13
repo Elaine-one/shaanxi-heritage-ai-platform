@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""C71 小规模真实验证的额度准入（不是通用计费平台）。
+""" 小规模真实验证的额度准入（不是通用计费平台）。
 
 三个数字必须分别明确，不允许混写：
 
 - ``historical_tokens``：隔离库已发生的**保守**累计（settled 实际 +
-  unknown 预留）；其中只有 settled/exceeded 是供应方确认用量；
+ unknown 预留）；其中只有 settled/exceeded 是供应方确认用量；
 - ``authorized_additional_tokens``：用户本轮明确授权的**新增**额度；
 - ``absolute_cap = historical_tokens + authorized_additional_tokens``。
 
@@ -62,11 +62,11 @@ class SpendBreakdown:
 def summarize_receipts(rows) -> SpendBreakdown:
     """按 call_id 取终态凭据汇总（含 ``review:*`` 审阅与 provider 重试）。
 
-    ``rows`` 为 ``(run_id, payload)``；payload 是 ``model_usage`` 事件体。
-    同一 call_id 的 reserved 后跟 settled/exceeded 时只算终态一次；失败/
-    缺 usage 的预留在 unknown 中保留（保守口径）。这不是新账本，只是把
-    已有事件按同一口径重新求和。
-    """
+ ``rows`` 为 ``(run_id, payload)``；payload 是 ``model_usage`` 事件体。
+ 同一 call_id 的 reserved 后跟 settled/exceeded 时只算终态一次；失败/
+ 缺 usage 的预留在 unknown 中保留（保守口径）。这不是新账本，只是把
+ 已有事件按同一口径重新求和。
+ """
     per_call: dict[tuple, tuple[str, int]] = {}
     for run_id, payload in rows:
         data = json.loads(payload) if isinstance(payload, str) else dict(payload or {})
@@ -152,7 +152,7 @@ class SpendQuota:
         }
 
 
-# ── 固定授权记录（2026-10-25）──────────────────────────────────────────────
+# ── 固定授权记录──────────────────────────────────────────────
 #
 # 缺陷：历史基线若在每次启动时取“最新累计”，同一新增授权在重启/切换脚本
 # 后会被重复叠加（消耗 200k 重启后又得到完整新增额度）。授权一旦生效，

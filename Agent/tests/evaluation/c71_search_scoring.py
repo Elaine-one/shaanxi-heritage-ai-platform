@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""C71 QUALITY-02/03 逐题评分器：搜索与原文支持，人工独立判定输入。
+""" QUALITY-02/03 逐题评分器：搜索与原文支持，人工独立判定输入。
 
 输入：c71_search_probe 的 jsonl（真实检索 + 原文读取凭据）。
 评分：对每条 development 正例，检查 Top5 是否含相关来源（QUALITY-02）
@@ -28,12 +28,12 @@ def host_of(url):
 def score_case(case, record):
     """返回 dict(id, top5_relevant, original_support, notes)。
 
-    相关性判定（QUALITY-02，确定性代理）：Top5 中存在与 reference_url
-    同域，或标题/摘要同时含 required_support 中全部词元。真实语义相关性
-    由人工在 B6 签收时复核，本评分器给出可复核的初判。
-    支持判定（QUALITY-03）：实际读取的原文 text 包含 required_support
-    全部词元（normalize 后子串），且原文来自真实 fetch 而非搜索摘要。
-    """
+ 相关性判定（QUALITY-02，确定性代理）：Top5 中存在与 reference_url
+ 同域，或标题/摘要同时含 required_support 中全部词元。真实语义相关性
+ 由人工在 B6 签收时复核，本评分器给出可复核的初判。
+ 支持判定（QUALITY-03）：实际读取的原文 text 包含 required_support
+ 全部词元（normalize 后子串），且原文来自真实 fetch 而非搜索摘要。
+ """
     support_terms = [normalize(term) for term in case["required_support"]]
     reference_host = host_of(case.get("reference_url") or "")
     search = record.get("search") or {}

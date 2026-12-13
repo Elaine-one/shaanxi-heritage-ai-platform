@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Thread 历史列表分页与 touch 契约测试（B07-C3.1）。
+"""Thread 历史列表分页与 touch 契约测试。
 
 - ``InMemoryThreadRepository.list_page/touch``：owner 隔离、DELETED 排除、
-  ``(updated_at, thread_id)`` 倒序稳定排序、keyset 分页（首页/中间页/末页、
-  多页拼接零重复零遗漏）、next_cursor 编解码往返、非法 limit/cursor 拒绝；
+ ``(updated_at, thread_id)`` 倒序稳定排序、keyset 分页（首页/中间页/末页、
+ 多页拼接零重复零遗漏）、next_cursor 编解码往返、非法 limit/cursor 拒绝；
 - ``MySqlThreadStore.list_page/touch``：SQL 形状契约（过滤/排序/cursor 条件
-  全部下推参数化 SQL；每页 LIMIT limit+1；cursor 内容绝不拼进 SQL 文本）；
-  使用记录型 FakePool，不连 MySQL（真实库行为见 integration 层对拍）。
+ 全部下推参数化 SQL；每页 LIMIT limit+1；cursor 内容绝不拼进 SQL 文本）；
+ 使用记录型 FakePool，不连 MySQL（真实库行为见 integration 层对拍）。
 """
 
 from datetime import datetime, timedelta, timezone
@@ -23,11 +23,11 @@ _T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def _reencode_at_offset(cursor: str, hours: int) -> str:
-    """把 cursor 重编码为同一瞬间的非 UTC offset 表示（B07-C3.1 修复反例工具）。
+    """把 cursor 重编码为同一瞬间的非 UTC offset 表示（ 修复反例工具）。
 
-    cursor 解码后时间已规范化 UTC；这里取出同一瞬间改用其他 offset 手工
-    编码，验证分页行为不因 offset 表示而变。
-    """
+ cursor 解码后时间已规范化 UTC；这里取出同一瞬间改用其他 offset 手工
+ 编码，验证分页行为不因 offset 表示而变。
+ """
     import base64
     import json
 
@@ -310,9 +310,9 @@ class _RecordingTxn:
 class _RecordingPool:
     """记录型连接池替身：记录 (SQL, params)，fetchall 返回预置行。
 
-    形态对齐 MySqlThreadStore 用法：``connection()`` 上下文产出连接、
-    连接 ``cursor()`` 上下文产出游标（读路径）；``transaction()``
-    上下文直接产出游标（写路径）。"""
+ 形态对齐 MySqlThreadStore 用法：``connection()`` 上下文产出连接、
+ 连接 ``cursor()`` 上下文产出游标（读路径）；``transaction()``
+ 上下文直接产出游标（写路径）。"""
 
     def __init__(self, rows=(), rowcount=0):
         self._state = {"statements": [], "rows": list(rows), "rowcount": rowcount}
@@ -370,9 +370,9 @@ class TestMySqlListPageSqlShape:
     def test_non_utc_offset_cursor_down_params_are_utc_normalized(self):
         """非 UTC offset cursor 下发的 keyset 比较参数必须是 UTC 形态。
 
-        MySQL 列存 UTC ISO 字符串；若把 ``+08:00`` 形态的 isoformat 直接
-        下发做字典序比较，同一瞬间的行会被错误包含/排除（B07-C3.1 缺陷）。
-        """
+ MySQL 列存 UTC ISO 字符串；若把 ``+08:00`` 形态的 isoformat 直接
+ 下发做字典序比较，同一瞬间的行会被错误包含/排除（ 缺陷）。
+ """
         pool = _RecordingPool()
         store = MySqlThreadStore(pool)
         cursor_at = datetime(2026, 1, 1, 13, 0, tzinfo=timezone(timedelta(hours=8)))

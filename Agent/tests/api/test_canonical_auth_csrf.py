@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
-"""canonical API 认证与 CSRF 契约测试（B07-C1 强制场景 ①–⑧、⑪；安全修正后契约）。
+"""canonical API 认证与 CSRF 契约测试（ 强制场景 ①–⑧、⑪；安全修正后契约）。
 
 - ① ``/api/v1`` 是唯一 canonical 前缀（旧 ``/v1`` 404；OpenAPI 路径全部在
-  ``/api/v1`` 之下）；
+ ``/api/v1`` 之下）；
 - ②③④⑤ session 认证：无 cookie / 无效 session → 401 且不泄露资源存在性
-  （存在与不存在的 Thread 响应一致）；有效 session 的 owner 成功；
-  非 owner → 统一 403；对 unsafe 请求，session 判定一律先于 CSRF/来源
-  校验（修正前"无 session + 无 CSRF → 403"的反例在此锁定为 401）；
+ （存在与不存在的 Thread 响应一致）；有效 session 的 owner 成功；
+ 非 owner → 统一 403；对 unsafe 请求，session 判定一律先于 CSRF/来源
+ 校验（修正前"无 session + 无 CSRF → 403"的反例在此锁定为 401）；
 - ⑥ ``X-Actor-User-Id`` 无法伪造身份（即使携带有效 session/CSRF 也被拒绝，
-  单独携带亦不得认证成功）；
+ 单独携带亦不得认证成功）；
 - ⑦ unsafe 方法 CSRF 三态：缺 token → 403、错 token → 403、有效 token +
-  session → 成功；认证先于 body 校验；
+ session → 成功；认证先于 body 校验；
 - ⑦' unsafe 方法浏览器来源三态（安全修正新增）：有效 session + 有效 token
-  但缺 Origin/Referer → 403、Origin 不受信任 → 403、受信任/同源 Origin →
-  成功（真实性由 backend Django 测试以真实 CsrfViewMiddleware 验证，此处
-  锁定 canonical 认证链中的顺序与错误语义）；
+ 但缺 Origin/Referer → 403、Origin 不受信任 → 403、受信任/同源 Origin →
+ 成功（真实性由 backend Django 测试以真实 CsrfViewMiddleware 验证，此处
+ 锁定 canonical 认证链中的顺序与错误语义）；
 - ⑧ SSE session 认证与 owner 隔离：失败在建立响应前完成，不泄露事件帧；
 - ⑪ 依赖边界：api_v1 源码不 import 旧业务模块；identity_provider 必填
-  （fail-closed）且实例隔离（无全局 session 状态）。
+ （fail-closed）且实例隔离（无全局 session 状态）。
 
 真实 Django Session/CSRF/Origin 机制由 backend Django 测试
 （``heritage_api.tests``）验证；本文件的 stub 仅模拟认证顺序与错误语义
@@ -206,7 +206,7 @@ class TestSessionAuth:
 
     def test_auth_precedes_body_validation(self, client):
         """CSRF 合法但无 session + 非法 body → 401（认证先于 body 校验，
-        非 422；GET 无 body，认证先于 body 校验只能在 unsafe 方法上验证）。"""
+ 非 422；GET 无 body，认证先于 body 校验只能在 unsafe 方法上验证）。"""
         r = client.post(f"{API_V1}/threads", json={"bogus": 1},
                         headers={"X-CSRFToken": SessionIdentityProviderStub.CSRF_TOKEN})
         assert r.status_code == 401
@@ -226,7 +226,7 @@ class TestSessionAuth:
 
     def test_duplicate_sessionid_last_wins(self, client):
         """重复 sessionid 以最后出现为准（与 Django 会话引擎一致）：
-        u1 在前、owner 在后 → 实际身份是 owner → 访问 u1 资源 403。"""
+ u1 在前、owner 在后 → 实际身份是 owner → 访问 u1 资源 403。"""
         tid = _create_thread(client)
         r = client.get(f"{API_V1}/threads/{tid}",
                        headers={"Cookie": "sessionid=sid-u1; sessionid=sid-owner"})
@@ -259,9 +259,9 @@ class TestUnsafeMethodCSRF:
     def test_no_session_no_csrf_401(self, client):
         """既无 session 也无 CSRF（也无来源）→ 401。
 
-        安全修正反例：修正前该场景返回 403 CSRF_FAILURE（CSRF 判定先行，
-        session 根本未被评估）；修正后 session 判定一律先行，未认证统一
-        401，不再进行任何 CSRF/来源校验。"""
+ 安全修正反例：修正前该场景返回 403 CSRF_FAILURE（CSRF 判定先行，
+ session 根本未被评估）；修正后 session 判定一律先行，未认证统一
+ 401，不再进行任何 CSRF/来源校验。"""
         r = client.post(f"{API_V1}/threads", json={"display_metadata": {}})
         assert r.status_code == 401
         assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
@@ -330,10 +330,10 @@ class TestUnsafeMethodCSRF:
 class TestUnsafeOriginChecks:
     """⑦'（安全修正新增）unsafe 方法浏览器来源三态。
 
-    stub 仅镜像 Django verify 的组合语义（Origin 非法 → 403；Origin 缺失
-    且无 Referer → 403；同源/受信任 Origin → 通过后由 token 校验决定）；
-    Origin 合法性的真实判定由 backend Django 测试以真实
-    ``CsrfViewMiddleware`` 验证。"""
+ stub 仅镜像 Django verify 的组合语义（Origin 非法 → 403；Origin 缺失
+ 且无 Referer → 403；同源/受信任 Origin → 通过后由 token 校验决定）；
+ Origin 合法性的真实判定由 backend Django 测试以真实
+ ``CsrfViewMiddleware`` 验证。"""
 
     def test_valid_session_csrf_missing_origin_and_referer_403(self, client):
         """⑥ 有效 session + 有效 token 但缺 Origin 且缺 Referer → 403。"""
@@ -345,8 +345,8 @@ class TestUnsafeOriginChecks:
 
     def test_valid_session_csrf_https_referer_without_origin_succeeds(self, client):
         """Origin 缺失但 Referer 为 https + 受信任 host → 通过来源门
-        （镜像 Django verify view 复用 ``_check_referer`` 的 secure 分支
-        规则：https + trusted origins / cookie domain / 请求 host）。"""
+ （镜像 Django verify view 复用 ``_check_referer`` 的 secure 分支
+ 规则：https + trusted origins / cookie domain / 请求 host）。"""
         headers = SessionIdentityProviderStub.headers("u1", origin=None)
         headers["Referer"] = "https://localhost:5173/plan"
         r = client.post(f"{API_V1}/threads", json={"display_metadata": {}},
@@ -494,10 +494,10 @@ class TestSSEAuthBoundary:
 
 class TestDjangoProviderEndToEnd:
     """生产 ``DjangoSessionIdentityProvider`` 在 canonical app 内的端到端
-    认证链（安全修正补充）：MockTransport 按 Django verify endpoint 的真实
-    对外语义模拟两段调用（GET=session 判定；POST=token+来源校验），验证
-    provider 与 require_actor/路由的集成——其余测试经 stub 注入，本类补齐
-    生产 provider 路径。"""
+ 认证链（安全修正补充）：MockTransport 按 Django verify endpoint 的真实
+ 对外语义模拟两段调用（GET=session 判定；POST=token+来源校验），验证
+ provider 与 require_actor/路由的集成——其余测试经 stub 注入，本类补齐
+ 生产 provider 路径。"""
 
     VALID_COOKIE = "sessionid=real-session"
 

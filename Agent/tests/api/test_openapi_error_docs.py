@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""OpenAPI 错误响应文档与实现一致性契约测试（B07-C3.2）。
+"""OpenAPI 错误响应文档与实现一致性契约测试。
 
 锁定：``OPENAPI_ERROR_RESPONSES`` 状态码集合与
 ``core.contracts.http_status_for`` 映射值集合完全一致（文档不漏报、

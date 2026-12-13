@@ -22,7 +22,7 @@ def test_report_draft_invalid_failure_notice_is_specific():
 
 
 def test_unknown_failure_notice_hides_error_code():
-    """兜底文案不回显错误码（2026-11-08 阅读统一：码留在诊断记录）。"""
+    """兜底文案不回显错误码（码留在诊断记录）。"""
     text = failure_notice_text("SOME_INTERNAL_CODE")
     assert "SOME_INTERNAL_CODE" not in text
     assert "已记录的内容不会丢失" in text
@@ -181,11 +181,11 @@ def test_failure_notice_is_one_fixed_system_message():
         "error_code": "RUN_LIMIT_EXCEEDED",
     }
     assert "执行上限" in messages[0].content
-    # 真机 2026-11-07：旧文案"最后一条输入未生效"被需求保存事实否定；
+    # ：旧文案"最后一条输入未生效"被需求保存事实否定；
     # "新开对话继续"会让用户失去当前上下文，均移除。
     assert "最后一条输入未生效" not in messages[0].content
     assert "新开对话" not in messages[0].content
-    # 2026-11-08 阅读统一：执行轮次/错误码不进用户文案。
+    # 执行轮次/错误码不进用户文案。
     assert "步数" not in messages[0].content
     assert "工具轮" not in messages[0].content
     assert "RUN_LIMIT_EXCEEDED" not in messages[0].content

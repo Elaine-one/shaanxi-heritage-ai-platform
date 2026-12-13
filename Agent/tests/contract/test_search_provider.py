@@ -1,4 +1,4 @@
-"""C71 retrieval success != supporting evidence; no silent provider fallback."""
+""" retrieval success != supporting evidence; no silent provider fallback."""
 import asyncio
 import httpx
 import pytest

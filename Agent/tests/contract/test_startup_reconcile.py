@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""T4-1 启动扫描契约。
+""" 启动扫描契约。
 
 锁定：
 1. 模式解析：缺省/空 = **report**（只读）；``enforce`` 才清理；非法值
-   fail-closed 退回 report（清理不可逆，配置拼错不得当 enforce）；
+ fail-closed 退回 report（清理不可逆，配置拼错不得当 enforce）；
 2. report 模式：只列孤儿清单、**零状态改写**（``fail_orphaned_executing_runs``
-   不被调用）、写报告文件（含 mode/清单/note）；
+ 不被调用）、写报告文件（含 mode/清单/note）；
 3. enforce 模式：调用既有孤儿策略并记录 affected；
 4. harness 缺能力时各模式安全空操作；
 5. 报告写失败不阻断启动。

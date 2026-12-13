@@ -1,4 +1,4 @@
-"""D-35: the real SQLite execution site deletes one Run's rows atomically."""
+"""the real SQLite execution site deletes one Run's rows atomically."""
 import asyncio
 
 import aiosqlite

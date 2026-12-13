@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
-"""B07-C5.2：本地 BGE 语义嵌入 provider 契约测试（用户选型 bge-small-zh）。
+"""本地 BGE 语义嵌入 provider 契约测试（用户选型 bge-small-zh）。
 
 固化事实（批次验收条件）：
 - ``LocalBgeEmbeddingProvider`` 是当前唯一声明
-  ``production_semantic_embedding = True`` 的真实语义嵌入实现；仅当真实
-  本地模型成功加载且冒烟编码通过后实例才存在；
+ ``production_semantic_embedding = True`` 的真实语义嵌入实现；仅当真实
+ 本地模型成功加载且冒烟编码通过后实例才存在；
 - 离线加载（``local_files_only=True`` + CPU）：不下载、不联网、无远程
-  代码执行面；依赖缺失/路径非法/文件缺失/模型损坏/加载失败/维度非法
-  一律构造期 fail-closed；
+ 代码执行面；依赖缺失/路径非法/文件缺失/模型损坏/加载失败/维度非法
+ 一律构造期 fail-closed；
 - 同一输入 embedding 逐位确定（批量与单条同路径）；维度稳定（512）、
-  输出 L2 归一化、全有限值；空/纯空白输入显式拒绝；超长输入安全截断；
+ 输出 L2 归一化、全有限值；空/纯空白输入显式拒绝；超长输入安全截断；
 - 工厂接线：五键配置构造本地 BGE provider → 再创建 Chroma（配置失败
-  零持久化副作用）；注入与 env 双源拒绝；hashing/未标记仍被 C5.1 校验
-  拒绝；
+ 零持久化副作用）；注入与 env 双源拒绝；hashing/未标记仍被 C5.1 校验
+ 拒绝；
 - synthetic 中文语义检索（互不混淆的测试夹具语料）：真实 BGE 排序把
-  语义相关条目排高于无关条目，且与 hashing 字面替身的排序不同——
-  证明检索结果不源于固定关键词匹配；
+ 语义相关条目排高于无关条目，且与 hashing 字面替身的排序不同——
+ 证明检索结果不源于固定关键词匹配；
 - 内存 Harness e2e：真实 BGE synthetic corpus 的 evidence 与 provenance
-  进入模型 Context（KNOWLEDGE 段）。
+ 进入模型 Context（KNOWLEDGE 段）。
 
 模型缺失的环境整体 skip（如实记录；不下载模型）。全部持久化仅使用测试
 临时目录；不触碰旧系统 Chroma、不导入真实语料、不访问网络。
@@ -325,7 +325,7 @@ class TestBgeSyntheticRetrieval:
 
     async def test_ranking_not_explained_by_literal_matching(self, bge, tmp_path):
         """语义性对照证明：BGE 排序与 hashing 字面替身排序不同——检索结果
-        不源于固定关键词匹配。"""
+ 不源于固定关键词匹配。"""
         bge_retriever = await _seeded_retriever(bge, tmp_path)
         hashing_retriever = CorpusKnowledgeRetriever(
             embedding_provider=HashingEmbeddingProvider(),
@@ -402,7 +402,7 @@ class TestBgeInMemoryHarnessE2E:
         )
 
 
-# ── B07-C5.3：async 安全（to_thread / 并发 / close 竞争） ───────────────
+# ── async 安全（to_thread / 并发 / close 竞争） ───────────────
 
 
 class _Spinner:
@@ -434,7 +434,7 @@ class TestBgeAsyncSafety:
 
     async def test_concurrent_requests_correct_and_serialized(self, bge):
         """并发请求结果正确（与串行逐位一致）且模型调用不并发（时间区间
-        不重叠、不在事件循环线程执行）。"""
+ 不重叠、不在事件循环线程执行）。"""
         loop_tid = threading.get_ident()
         spans: list[tuple[float, float, int]] = []
         original = bge._encode_sync
@@ -471,12 +471,12 @@ class TestBgeAsyncSafety:
     def cheap_provider(self, bge, monkeypatch):
         """复用共享 fixture 底层模型的独立 provider（不重复加载）。
 
-        close 竞争测试需要可独立 close 的 provider 实例；若各自真实加载
-        SentenceTransformer，同进程多次加载存在 transformers 多线程权重
-        装配与前一模型释放竞争的崩溃风险（Windows access violation）。
-        此处仅替换构造入口，provider 的校验/维度/冒烟链照常执行，
-        底层模型对象仍由共享 fixture 持有，close 只断开新实例的引用。
-        """
+ close 竞争测试需要可独立 close 的 provider 实例；若各自真实加载
+ SentenceTransformer，同进程多次加载存在 transformers 多线程权重
+ 装配与前一模型释放竞争的崩溃风险（Windows access violation）。
+ 此处仅替换构造入口，provider 的校验/维度/冒烟链照常执行，
+ 底层模型对象仍由共享 fixture 持有，close 只断开新实例的引用。
+ """
         import sentence_transformers
 
         monkeypatch.setattr(
@@ -490,7 +490,7 @@ class TestBgeAsyncSafety:
         self, cheap_provider
     ):
         """close 与进行中编码竞争：已开始的编码自然完成，后续请求
-        fail-closed；close 立即返回、不获取编码锁。"""
+ fail-closed；close 立即返回、不获取编码锁。"""
         provider = cheap_provider
         gate = threading.Event()
         entered = {"first": True}
@@ -523,7 +523,7 @@ class TestBgeAsyncSafety:
 
     async def test_close_vs_pending_request_is_safe(self, cheap_provider):
         """close 与待处理请求竞争：结果要么正常向量要么固定"已关闭"
-        ValueError；无未回收异常/悬空 task。"""
+ ValueError；无未回收异常/悬空 task。"""
         provider = cheap_provider
         try:
             loop = asyncio.get_running_loop()

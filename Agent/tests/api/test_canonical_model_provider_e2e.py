@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 端到端接线测试（B07-C7；全 Mock 零真实网络）。
+"""canonical 模型 provider 端到端接线测试（；全 Mock 零真实网络）。
 
 链路：canonical API → Session 认证 → Thread/Run → Context（含授权同 Thread
 Transcript 正文）+ Knowledge evidence → allowed tools → ``ProviderRuntimeModel``
@@ -12,7 +12,7 @@ Transcript/错误语义。
 - allowed tools 之外的工具调用不执行（capability 过滤 → 统一禁用回填）；
 - 目录内工具真实执行并回填；
 - provider 失败（不可用/认证失败/重试耗尽）→ Run FAILED、错误码与固定
-  安全 message、不写虚假 assistant 成功 Transcript；
+ 安全 message、不写虚假 assistant 成功 Transcript；
 - 可重试失败重试后成功（重试经 ProviderRuntimeModel 统一控制）；
 - interaction 请求与 resume；
 - done 前取消 → CANCELLED（取消优先于完成态投影）；
@@ -74,7 +74,7 @@ pytestmark = pytest.mark.asyncio
 
 class FakeProvider:
     """脚本化 ``ModelProvider`` 替身：捕获 ``ModelCallRequest`` 并按脚本
-    返回 ``ModelCallResult`` 或抛 ``ModelProviderFailureError``。"""
+ 返回 ``ModelCallResult`` 或抛 ``ModelProviderFailureError``。"""
 
     def __init__(self, script):
         self._script = list(script)

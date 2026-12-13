@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T4-3 TTL 自动退休契约。
+""" TTL 自动退休契约。
 
 锁定：
 1. **默认关**（``enabled=False`` 时 scheduler.start() 零任务、scan 不执行）；

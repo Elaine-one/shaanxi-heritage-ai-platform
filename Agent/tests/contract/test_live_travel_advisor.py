@@ -28,8 +28,8 @@ from Agent.runtime.tools import ToolExecutor
 def mock_env():
     """Live probe uses actual LLM_*; shadow the parent fixture's fake model/provider.
 
-    No dotenv or process settings are written. The probe remains opt-in.
-    """
+ No dotenv or process settings are written. The probe remains opt-in.
+ """
     yield
 
 

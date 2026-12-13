@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B05 核验修正测试：Plan 聚合、Revision owner、base 归属、公开写入绕过。
+"""Plan 聚合、Revision owner、base 归属、公开写入绕过测试。
 
 覆盖：foreign author 写入拒绝、cross-plan base 拒绝、非 CANDIDATE 初始注入
 拒绝、candidate 维护与单活、非当前 candidate commit 冲突、公开 update_plan

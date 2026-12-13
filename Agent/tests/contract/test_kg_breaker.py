@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""T4-2 知识图谱熔断契约（复用 T2-3 ProviderCircuitBreaker）。
+""" 知识图谱熔断契约（复用 ProviderCircuitBreaker）。
 
 锁定：
 1. 连续失败达阈值 → open；open 期查询**零 reader 调用**、直接
-   ``KNOWLEDGE_DEGRADED``；
+ ``KNOWLEDGE_DEGRADED``；
 2. 恢复窗口过后半开单探针：成功 → closed 恢复服务；失败 → 再 open；
 3. 参数错误（ValueError）**不熔断**（图谱可达），且重置连续计数；
 4. 成功查询重置计数；
@@ -173,12 +173,12 @@ class TestConfig:
 
 
 class TestProbeCancellationRelease:
-    """P1-N1（T4 审核）：超时/取消必须释放半开探针。
+    """-N1（ 审核）：超时/取消必须释放半开探针。
 
-    ToolExecutor 以 asyncio.timeout 包工具调用（图谱 descriptor 15s）；
-    挂起型不可达被取消时抛 CancelledError（BaseException），若不释放探针，
-    断路器永久 half_open、全部查询 fast-fail 且进程级不可自愈。
-    """
+ ToolExecutor 以 asyncio.timeout 包工具调用（图谱 descriptor 15s）；
+ 挂起型不可达被取消时抛 CancelledError（BaseException），若不释放探针，
+ 断路器永久 half_open、全部查询 fast-fail 且进程级不可自愈。
+ """
 
     def test_cancelled_probe_releases_and_allows_next_probe(self):
         now = [1000.0]
@@ -201,7 +201,7 @@ class TestProbeCancellationRelease:
 
 
 class TestAutoRetirementWiring:
-    """P0-N0（T4 审核）：自动退休必须在异步装配入口真正启动。"""
+    """-N0（ 审核）：自动退休必须在异步装配入口真正启动。"""
 
     def test_dev_server_async_entry_starts_scheduler(self):
         import inspect

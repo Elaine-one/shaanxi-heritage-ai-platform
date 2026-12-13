@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""真实旅行 Provider adapter 契约测试（B07-C11-E；httpx MockTransport）。
+"""真实旅行 Provider adapter 契约测试（-E；httpx MockTransport）。
 
 覆盖：成功路径 / 超时 / 429 / 5xx / 非 JSON / 缺字段 / 无效坐标 / 取消
 穿透 / aclose 幂等（不关外部 client）/ 配置 fail-closed（全缺=未装配、
@@ -101,7 +101,7 @@ class TestProviderConfig:
             })
 
 
-# ── 高德 MCP 配置（B07-C36；纯增量能力，无"二选一"） ─────────────────────
+# ── 高德 MCP 配置（；纯增量能力，无"二选一"） ─────────────────────
 
 _MCP_ENDPOINT = "https://mcp.amap.com/mcp"
 
@@ -111,8 +111,8 @@ class TestMcpConfig:
     def test_endpoint_absent_means_capability_not_assembled(self):
         """只有 REST 凭据时 MCP 必须缺席——不因别处有凭据而自动开启。
 
-        否则既有部署会在没人察觉的情况下开始往一个新端点发请求并消耗配额。
-        """
+ 否则既有部署会在没人察觉的情况下开始往一个新端点发请求并消耗配额。
+ """
         config = load_travel_provider_config(environ={
             "AMAP_API_KEY": "test-key",
         })
@@ -200,11 +200,11 @@ class TestMcpConfig:
     def test_env_example_loads_without_error_as_shipped(self):
         """模板照原样复制必须可用：``.env.example`` 不得自相矛盾到启动失败。
 
-        曾出现：模板给出非空的 ``AMAP_MCP_TRANSPORT`` 却把地址留空——那正是
-        本层定义的半配置（"给了传输方式却没有地址"），照模板复制即启动失败。
-        模板是工程级默认，必须自身通过 fail-closed 校验；本守卫把模板逐行
-        喂给真实加载器（比对行为，不是比对文本）。
-        """
+ 曾出现：模板给出非空的 ``AMAP_MCP_TRANSPORT`` 却把地址留空——那正是
+ 本层定义的半配置（"给了传输方式却没有地址"），照模板复制即启动失败。
+ 模板是工程级默认，必须自身通过 fail-closed 校验；本守卫把模板逐行
+ 喂给真实加载器（比对行为，不是比对文本）。
+ """
         template = Path(__file__).resolve().parents[2] / ".env.example"
         environ: dict[str, str] = {}
         for line in template.read_text(encoding="utf-8").splitlines():
@@ -219,9 +219,9 @@ class TestMcpConfig:
     def test_legacy_mcp_key_is_not_read(self):
         """旧栈的 ``AMAP_MCP_URL`` 不得开启规范链路。
 
-        它默认指向 ``/sse``（实测参数面比 ``/mcp`` 小的旧版端点），复用等于
-        把规范路径钉死在较差的传输上；而且会让旧部署的遗留键隐式开启新链路。
-        """
+ 它默认指向 ``/sse``（实测参数面比 ``/mcp`` 小的旧版端点），复用等于
+ 把规范路径钉死在较差的传输上；而且会让旧部署的遗留键隐式开启新链路。
+ """
         config = load_travel_provider_config(environ={
             "AMAP_API_KEY": "test-key",
             "AMAP_MCP_URL": "https://mcp.amap.com/sse",
@@ -709,7 +709,7 @@ class TestAmapRouteAdapter:
         assert calls["n"] == 1
 
 
-# ── 交通可达性 adapter（B07-C15；TransitProvider 生产实现） ──────────────
+# ── 交通可达性 adapter（；TransitProvider 生产实现） ──────────────
 
 def _transit_payload(transits: list) -> dict:
     return {"status": "1", "route": {"transits": transits}}

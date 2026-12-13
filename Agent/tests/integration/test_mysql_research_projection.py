@@ -1,4 +1,4 @@
-"""C71 real owner/query/date filters happen before bounded model projection."""
+""" real owner/query/date filters happen before bounded model projection."""
 import asyncio
 from types import SimpleNamespace
 from uuid import uuid4

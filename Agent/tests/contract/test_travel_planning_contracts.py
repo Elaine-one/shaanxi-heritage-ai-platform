@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""旅行规划可扩展架构契约测试（B07-C11-D）。
+"""旅行规划可扩展架构契约测试（-D）。
 
 覆盖（对应批次验证要求）：
 
 - 两级状态词表（能力五态/信息四态）与 ``LocationRef`` 值对象边界；
 - 交通方式开放词表：已知四方式与草稿域 ``travel_mode`` 对齐、新方式
-  可扩展、非法格式拒绝；
+ 可扩展、非法格式拒绝；
 - provider 返回值对象的数据完整性守卫（已确认必须有值、不可用不得
-  编造摘要、负值拒绝）；
+ 编造摘要、负值拒绝）；
 - fake provider 六类覆盖：成功 / 未配置（fail-closed）/ 超时失败 /
-  降级 / 来源 provenance / 错误信息不泄漏（固定文案，不含 provider
-  名、URL、异常正文）；
+ 降级 / 来源 provenance / 错误信息不泄漏（固定文案，不含 provider
+ 名、URL、异常正文）；
 - 候选行程/版本模型：heritage ID 校验、取舍说明受控词表、不可变性、
-  版本状态复用 core ``RevisionStatus``（不另立状态机）；
+ 版本状态复用 core ``RevisionStatus``（不另立状态机）；
 - **依赖方向静态扫描**：``Agent/domain/`` 全目录零环境变量读取、零
-  HTTP SDK、零厂商 SDK import（AST 级 import 白名单）。
+ HTTP SDK、零厂商 SDK import（AST 级 import 白名单）。
 
 全部测试离线运行：无真实网络、无真实密钥、无真实地图/天气/交通调用。
 """
@@ -164,8 +164,8 @@ class TestLocationRef:
         assert loc.longitude is None and loc.latitude is None
 
     def test_heritage_db_source_accepted(self):
-        """业务事实源坐标来源（B07-C12.1）：LocationRef 可如实承载 heritage_db，
-        事实库坐标不得被迫伪装成 user_input/provider 等其他来源。"""
+        """业务事实源坐标来源：LocationRef 可如实承载 heritage_db，
+ 事实库坐标不得被迫伪装成 user_input/provider 等其他来源。"""
         loc = LocationRef(
             raw_text="安塞腰鼓", name="安塞腰鼓", longitude="109.32",
             latitude="36.86", admin_region="陕西省延安市",
@@ -341,8 +341,8 @@ class TestHeritageProjectLocation:
             fact.name = "篡改"  # type: ignore[misc]
 
     def test_default_source_is_heritage_db(self):
-        """项目地点事实自带稳定 provenance（B07-C12.1）：
-        来源必须是结构化字段，不得只靠 visit_note 文本承载。"""
+        """项目地点事实自带稳定 provenance：
+ 来源必须是结构化字段，不得只靠 visit_note 文本承载。"""
         fact = HeritageProjectLocation(
             heritage_id="heritage-11", name="安塞腰鼓", region="陕西省延安市",
             longitude="109.32", latitude="36.86",
@@ -356,7 +356,7 @@ class TestHeritageProjectLocation:
 class TestTransportMode:
 
     def test_known_modes_wordtable(self):
-        """已知集（B07-C15 起 +high_speed_rail）：开放词表的当前已知参考。"""
+        """已知集（ 起 +high_speed_rail）：开放词表的当前已知参考。"""
         assert KNOWN_TRANSPORT_MODES == frozenset(
             {"self_driving", "public_transport", "charter",
              "walking_transfer", "high_speed_rail"}
@@ -365,10 +365,10 @@ class TestTransportMode:
     def test_known_modes_align_with_draft_travel_mode(self):
         """已知集与草稿域 travel_mode 受控词表对齐（owner 仍是 planning.py）。
 
-        ``undecided``（还没想好）是草稿域收集期取值，不是行程段交通方式，
-        不属于 ``KNOWN_TRANSPORT_MODES``。
-        """
-        from Agent.domain.planning_draft.planning import FIELD_LABELS  # noqa: F401  (词表 owner 存在性)
+ ``undecided``（还没想好）是草稿域收集期取值，不是行程段交通方式，
+ 不属于 ``KNOWN_TRANSPORT_MODES``。
+ """
+        from Agent.domain.planning_draft.planning import FIELD_LABELS  # noqa: F401 (词表 owner 存在性)
         assert {"self_driving", "public_transport", "charter"} <= {
             "self_driving", "public_transport", "charter", "undecided",
         }
@@ -464,8 +464,8 @@ class TestWeatherWindow:
         assert window.information_status is InformationStatus.NEEDS_CONFIRMATION
 
     def test_attribution_fields_default_empty_and_preserved(self):
-        """天气窗口归属（B07-C12.1）：可携带对应地点，默认空字符串。
-        跨城市多天行程的窗口必须可追溯到地点，不得出现裸天气数据。"""
+        """天气窗口归属：可携带对应地点，默认空字符串。
+ 跨城市多天行程的窗口必须可追溯到地点，不得出现裸天气数据。"""
         window = WeatherWindow(
             date_start="2026-09-20", date_end="2026-09-20",
             summary="晴", information_status=InformationStatus.ESTIMATED,
@@ -521,11 +521,11 @@ class TestProviderUnavailableDetails:
 
     @pytest.mark.parametrize("capability", ["route", "distance", "poi"])
     def test_new_capability_names_are_allowed(self, capability):
-        """C34 新增的 distance/poi 必须能进受控能力名，否则适配器无法报故障。
+        """ 新增的 distance/poi 必须能进受控能力名，否则适配器无法报故障。
 
-        受控集合漏登记会让新适配器在失败路径上撞 ``VALIDATION_ERROR``
-        ——把"上游不可用"报成"参数不合法"，错误归类整个错位。
-        """
+ 受控集合漏登记会让新适配器在失败路径上撞 ``VALIDATION_ERROR``
+ ——把"上游不可用"报成"参数不合法"，错误归类整个错位。
+ """
         error = provider_unavailable_error(details={"capability": capability})
         assert error.error.details == {"capability": capability}
 
@@ -543,7 +543,7 @@ class TestProviderUnavailableDetails:
 class TestTradeOffNote:
 
     def test_controlled_kinds(self):
-        """受控词表（B07-C15 起 +transport_unreachable：方式可达性冲突）。"""
+        """受控词表（ 起 +transport_unreachable：方式可达性冲突）。"""
         assert TRADEOFF_KINDS == frozenset(
             {"dropped_conflict", "reordered", "time_constraint", "other",
              "transport_unreachable"}
@@ -713,7 +713,7 @@ def _exact_location(name: str) -> LocationRef:
 
 
 class TestHeritageProfileAndTimeBlock:
-    """B07-C20 新增值对象：项目内容事实与单日时间轴条目。"""
+    """ 新增值对象：项目内容事实与单日时间轴条目。"""
 
     def test_media_path_wordtable(self):
         assert MEDIA_PATH_PREFIX == "/media/"
@@ -866,7 +866,7 @@ class TestCandidatePayloadV9:
         with pytest.raises(HarnessRuntimeError):
             candidate_from_payload(payload)
 
-    # ── 行程叙述承载（B07-C21；payload v5） ─────────────────────────────
+    # ── 行程叙述承载（；payload v5） ─────────────────────────────
 
     def _narrated_itinerary(self):
         base = self._itinerary()
@@ -890,7 +890,7 @@ class TestCandidatePayloadV9:
         )
 
     def test_v5_round_trip_preserves_narration(self):
-        """叙述（B07-C21）经 payload 往返不变形；无叙述为 None。"""
+        """叙述经 payload 往返不变形；无叙述为 None。"""
         narrated = self._narrated_itinerary()
         payload = candidate_to_payload(narrated)
         assert payload["version"] == 10
@@ -911,7 +911,7 @@ class TestCandidatePayloadV9:
         assert candidate_from_payload(plain).narration is None
 
     def test_suggestion_fields_round_trip(self):
-        """P5-b 建议字段族经 payload 往返不变形。"""
+        """ 建议字段族经 payload 往返不变形。"""
         narrated = replace(
             self._narrated_itinerary(),
             narration=ItineraryNarration(
@@ -939,7 +939,7 @@ class TestCandidatePayloadV9:
         assert candidate_from_payload(payload) == narrated
 
     def test_v9_payload_reads_with_empty_suggestion_fields(self):
-        """v9 存量（P5-b 前）兼容读：建议字段族缺席按空处理。"""
+        """v9 存量（ 前）兼容读：建议字段族缺席按空处理。"""
         payload = candidate_to_payload(self._narrated_itinerary())
         legacy = _as_version(payload, 9)
         legacy["narration"] = {
@@ -1066,8 +1066,8 @@ class TestCandidatePayload:
         )
 
     def test_heritage_db_source_round_trip(self):
-        """事实源坐标（B07-C12.1）：停靠点 source=heritage_db 经 payload
-        往返不变形——provenance 是持久化契约的一部分，不是内存私有态。"""
+        """事实源坐标：停靠点 source=heritage_db 经 payload
+ 往返不变形——provenance 是持久化契约的一部分，不是内存私有态。"""
         base = make_itinerary()
         itinerary = CandidateItinerary(
             itinerary_id=base.itinerary_id, draft_id=base.draft_id,
@@ -1089,8 +1089,8 @@ class TestCandidatePayload:
         assert restored == itinerary
 
     def test_weather_attribution_round_trip(self):
-        """天气窗口归属（B07-C12.1）：location_name/admin_region 经 payload
-        往返保留——窗口不得退化为无法判断城市的裸天气数据。"""
+        """天气窗口归属：location_name/admin_region 经 payload
+ 往返保留——窗口不得退化为无法判断城市的裸天气数据。"""
         base = make_itinerary()
         itinerary = CandidateItinerary(
             itinerary_id=base.itinerary_id, draft_id=base.draft_id,
@@ -1118,7 +1118,7 @@ class TestCandidatePayload:
         with pytest.raises(HarnessRuntimeError, match="版本不合法"):
             candidate_from_payload(payload)
 
-    # ── 交通可达性承载（B07-C15；payload v3） ────────────────────────────
+    # ── 交通可达性承载（；payload v3） ────────────────────────────
 
     @staticmethod
     def _transit_options():
@@ -1374,7 +1374,7 @@ _ALLOWED_IMPORT_ROOTS = frozenset(
     {"__future__", "threading", "uuid", "re", "math", "datetime", "enum",
      "dataclasses", "typing", "pydantic", "Agent", "json",
      # 证据匹配的 NFKC 归一化（stdlib、纯函数；只做全角/兼容字符归并）
-     "unicodedata"}  # C71 strict JSON/immutable snapshot serialization
+     "unicodedata"}  # strict JSON/immutable snapshot serialization
 )
 _FORBIDDEN_IMPORT_ROOTS = frozenset(
     {"os", "sys", "subprocess", "httpx", "requests", "aiohttp", "urllib",
@@ -1431,7 +1431,7 @@ class TestTravelPlanningDependencyDirection:
             assert token not in source, f"travel_planning.py 出现禁止文本: {token}"
 
 
-# ── 非遗项目条件查询契约（模型侧只读查询面，B07-C33） ─────────────────────
+# ── 非遗项目条件查询契约（模型侧只读查询面，） ─────────────────────
 
 class TestHeritageQuerySpec:
     """有界文本条件；字面字符语义不依赖已退役的 SQL LIKE。"""

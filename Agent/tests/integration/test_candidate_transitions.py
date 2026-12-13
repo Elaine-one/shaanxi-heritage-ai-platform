@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """候选 accept/finalize/discard 跨仓储单事务协调器 MySQL 集成测试
-（B07-C12.1 确立；B07-C13 扩展：confirm 拆分 accept+finalize；
-B07-C14 扩展：finalize 联动渲染 + artifact 落库 R4/R6/R8/R18）。
+（ 确立； 扩展：confirm 拆分 accept+finalize；
+ 扩展：finalize 联动渲染 + artifact 落库 R4/R6/R8/R18）。
 
 前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （缺环境变量时整体 skip，默认回归门不依赖 MySQL）。
@@ -9,24 +9,24 @@ B07-C14 扩展：finalize 联动渲染 + artifact 落库 R4/R6/R8/R18）。
 安全边界（本文件内固化）：
 - 启动后断言连接库名精确等于 ``heritage_agent_v1``；
 - 每测试随机 thread/plan/draft 标识，结束定向 DELETE 本测试创建的
-  ``artifacts``/``plan_revisions``/``plans``/``planning_drafts`` 行（绝不
-  TRUNCATE/DROP/ALTER schema）；
+ ``artifacts``/``plan_revisions``/``plans``/``planning_drafts`` 行（绝不
+ TRUNCATE/DROP/ALTER schema）；
 - 不读写业务库 heritage_db 的任何对象。
 
 覆盖（单事务原子性 / 故障注入 / 幂等恢复 / 并发恰一 / 遗留 fail-closed）：
 - accept：revision CANDIDATE→PREVIEW→APPROVED + 草稿 CANDIDATE_READY→
-  APPROVED（接受≠保存，committed 指针未动）；
+ APPROVED（接受≠保存，committed 指针未动）；
 - finalize：revision APPROVED→COMMITTED（乐观并发 base 三方一致）+
-  committed 指针落位 + candidate 指针清空 + 草稿 APPROVED→CONFIRMED；
+ committed 指针落位 + candidate 指针清空 + 草稿 APPROVED→CONFIRMED；
 - discard：revision DISCARDED 清指针 + 草稿按就绪派生回 READY；
 - 第二阶段（草稿 CAS）注入异常/未命中 → 整体回滚（含 finalize 已执行的
-  commit 一并回滚），零半成功残留；失败后重试成功（不卡死）；
+ commit 一并回滚），零半成功残留；失败后重试成功（不卡死）；
 - 双线程并发 accept/finalize 恰一成功（FOR UPDATE + CAS 串行化）；
-- C11-E 遗留形态（CONFIRMED + committed 空）三动作全部 fail-closed 409，
-  遗留数据零改写（决策 D-1：只读兼容 shim，不做 DML 迁移）；
-- C14 finalize 联动：渲染失败 → commit/artifact 全回滚零残留（R4）；
-  占位 artifact 行同事务升级 ready + 正文（R6）；并发 artifact 请求与
-  finalize 同键收敛（R8）；真实渲染产物落库全链路凭据（R18）。
+- -E 遗留形态（CONFIRMED + committed 空）三动作全部 fail-closed 409，
+ 遗留数据零改写（决策 只读兼容 shim，不做 DML 迁移）；
+- finalize 联动：渲染失败 → commit/artifact 全回滚零残留（R4）；
+ 占位 artifact 行同事务升级 ready + 正文（R6）；并发 artifact 请求与
+ finalize 同键收敛（R8）；真实渲染产物落库全链路凭据（R18）。
 """
 
 from __future__ import annotations
@@ -136,7 +136,7 @@ def components():
 @pytest.fixture
 def cleanup(components):
     """定向清理：按 thread_id 删除本测试创建的 artifacts/revisions/plans/
-    drafts（artifacts 先删——C14 finalize 联动行与 revisions 同事务关联）。"""
+ drafts（artifacts 先删—— finalize 联动行与 revisions 同事务关联）。"""
     thread_ids: list[str] = []
     yield thread_ids
     with components.pool.transaction() as cur:
@@ -292,7 +292,7 @@ def _draft_status(components, seed: _Seed) -> str:
 
 def _inject_planning_failure(planning_store, *, mode: str):
     """把草稿 CAS 替换为注入点（'failure' 抛一次异常；'conflict' 返回
-    None 一次），之后放行真实实现——用于验证失败后可重试恢复。"""
+ None 一次），之后放行真实实现——用于验证失败后可重试恢复。"""
     original = planning_store._transition_status_in
     calls = {"n": 0}
 
@@ -411,7 +411,7 @@ class TestFinalizeAtomicity:
         self, components, cleanup,
     ):
         """最终确认：revision COMMITTED + committed 指针落位 +
-        candidate 指针清空 + 草稿 CONFIRMED（单事务原子语义）。"""
+ candidate 指针清空 + 草稿 CONFIRMED（单事务原子语义）。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = _make_coordinator(components)
         coordinator.accept_candidate(
@@ -428,7 +428,7 @@ class TestFinalizeAtomicity:
 
     def test_second_stage_failure_rolls_back_commit(self, components, cleanup):
         """finalize 第二阶段异常 → 已执行的 commit（revision→COMMITTED +
-        committed 指针）一并回滚：零半成功残留。"""
+ committed 指针）一并回滚：零半成功残留。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = _make_coordinator(components)
         coordinator.accept_candidate(
@@ -457,7 +457,7 @@ class TestFinalizeAtomicity:
 
     def test_concurrent_finalize_exactly_one_wins(self, components, cleanup):
         """双线程并发 finalize：恰一成功，另一方 409（APPROVED 门 +
-        FOR UPDATE 串行化）。"""
+ FOR UPDATE 串行化）。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = _make_coordinator(components)
         coordinator.accept_candidate(
@@ -591,18 +591,18 @@ class TestRepeatAndSequenceConflicts:
 
 
 class TestLegacyConfirmedDataFailClosed:
-    """C11-E 遗留形态 fail-closed（T15 集成面；决策 D-1）。"""
+    """-E 遗留形态 fail-closed（5 集成面；决策 ）。"""
 
     def test_legacy_confirmed_rejects_all_actions_and_keeps_data(
         self, components, cleanup,
     ):
         """遗留形态（CONFIRMED + committed 空 + candidate 指针指向
-        APPROVED revision）：三动作全部 409，遗留数据零改写——兼容读由
-        API 读取矩阵承载（CONFIRMED 回读 candidate 指针），本层不做
-        DML 迁移。"""
+ APPROVED revision）：三动作全部 409，遗留数据零改写——兼容读由
+ API 读取矩阵承载（CONFIRMED 回读 candidate 指针），本层不做
+ DML 迁移。"""
         seed = _seed_candidate(components, cleanup)
         pool = components.pool
-        # 手工构造 C11-E 遗留形态（C11-E confirm：不 commit、不清指针）
+        # 手工构造 -E 遗留形态（-E confirm：不 commit、不清指针）
         with pool.transaction() as cur:
             cur.execute(
                 "UPDATE planning_drafts SET status = 'confirmed' "
@@ -652,7 +652,7 @@ class TestWeatherAttributionPersisted:
         assert stop.location.source is LocationSource.HERITAGE_DB
 
 
-# ── B07-C15：出发段交通可达性持久化（R29/R30）────────────────────────────
+# ── 出发段交通可达性持久化（R29/R30）────────────────────────────
 
 
 def _stored_payload(components, revision_id: str) -> dict:
@@ -732,7 +732,7 @@ class TestTransitOptionsPersisted:
         assert restored.draft_id == seed.draft_id
 
 
-# ── B07-C14：finalize 联动渲染 + artifact 落库（R4/R6/R8/R18）────────────
+# ── finalize 联动渲染 + artifact 落库（R4/R6/R8/R18）────────────
 
 
 class _FailingRenderer:
@@ -772,18 +772,18 @@ def _insert_placeholder_artifact(components, seed: _Seed) -> str:
 
 
 class TestFinalizeReportLinkage:
-    """finalize 联动渲染/artifact 落库（B07-C14 批次文档 §4 反例）。
+    """finalize 联动渲染/artifact 落库（ 批次文档 §4 反例）。
 
-    MySQL 侧语义：渲染在 commit 同事务内、artifact 落库走
-    ``_record_finalized_artifact``（D-9 三分支 + 撞键 locking-read 裁决）；
-    失败由事务边界整体回滚。
-    """
+ MySQL 侧语义：渲染在 commit 同事务内、artifact 落库走
+ ``_record_finalized_artifact``（ 三分支 + 撞键 locking-read 裁决）；
+ 失败由事务边界整体回滚。
+ """
 
     def test_r4_render_failure_rolls_back_commit_and_artifact(
         self, components, cleanup,
     ):
         """渲染失败 → commit（COMMITTED + 指针）与 artifact 全回滚，
-        零半成功残留；异常归一 503 capability=report；重试可恢复。"""
+ 零半成功残留；异常归一 503 capability=report；重试可恢复。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = MySqlCandidateTransitions(
             components.pool, MySqlPlanStore(components.pool),
@@ -815,7 +815,7 @@ class TestFinalizeReportLinkage:
         self, components, cleanup,
     ):
         """占位 artifact 行（REQUESTED 无正文）→ finalize 同事务升级
-        ready + 正文落库（D-9 升级分支：行 id 不变、不新建行）。"""
+ ready + 正文落库（ 升级分支：行 id 不变、不新建行）。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = _make_coordinator(components)
         coordinator.accept_candidate(
@@ -836,7 +836,7 @@ class TestFinalizeReportLinkage:
         self, components, cleanup,
     ):
         """并发 artifact 请求（POST /artifacts 同键写路径）与 finalize
-        竞态：finalize 不裸 IntegrityError；终态恰一行 ready + 正文。"""
+ 竞态：finalize 不裸 IntegrityError；终态恰一行 ready + 正文。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = _make_coordinator(components)
         coordinator.accept_candidate(
@@ -886,7 +886,7 @@ class TestFinalizeReportLinkage:
         self, components, cleanup,
     ):
         """真实库 finalize 全链路：COMMITTED + committed_at + 指针 +
-        artifact 正文非空 + metadata 渲染凭据 + 草稿 CONFIRMED。"""
+ artifact 正文非空 + metadata 渲染凭据 + 草稿 CONFIRMED。"""
         seed = _seed_candidate(components, cleanup)
         coordinator = _make_coordinator(components)
         coordinator.accept_candidate(

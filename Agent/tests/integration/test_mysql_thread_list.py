@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Thread 历史列表分页 MySQL 集成测试（B07-C3.1）。
+"""Thread 历史列表分页 MySQL 集成测试。
 
 前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （缺环境变量时整体 skip，默认回归门不依赖 MySQL）。
@@ -7,13 +7,13 @@
 安全边界（本文件内固化）：
 - 启动后断言连接库名精确等于 ``heritage_agent_v1``；
 - 每测试用随机 user/thread 标识，结束时定向 DELETE 本测试数据
-  （绝不 TRUNCATE/DROP/ALTER schema）；
+ （绝不 TRUNCATE/DROP/ALTER schema）；
 - 不读写业务库 heritage_db 的任何对象。
 
 覆盖：keyset 分页（首页/中间页/末页、多页拼接零重复零遗漏）、稳定排序
 ``(updated_at, thread_id)`` 倒序、DELETED 过滤、owner 隔离、touch 真实
 生效、InMemory 与 MySQL 同数据集对拍、非 UTC offset cursor 与 UTC cursor
-分页一致（时间键规范化 UTC，B07-C3.1 缺陷反例）。
+分页一致（时间键规范化 UTC， 缺陷反例）。
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def store() -> MySqlThreadStore:
 @pytest.fixture
 def cleanup(store):
     """定向清理：登记本测试创建的 thread 标识，结束逐一 DELETE；
-    绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
+ 绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
     created: list[str] = []
     yield created
     with store._pool.transaction() as cur:
@@ -151,7 +151,7 @@ class TestDatabaseIsolation:
 
 class TestSchemaVersionReadonly:
     """授权库 schema/迁移账本只读核验（账本与代码迁移全集一致；
-    threads 表既有列即可承载列表分页与 touch）。"""
+ threads 表既有列即可承载列表分页与 touch）。"""
 
     def test_migration_ledger_untouched(self, store):
         from Agent.infrastructure.persistence.schema import MIGRATIONS
@@ -247,9 +247,9 @@ class TestMySqlThreadListPagination:
     ):
         """真实库反例：同一瞬间 +08:00 cursor 与 UTC cursor 分页一致。
 
-        MySQL 列存 UTC ISO 字符串；若 cursor 时间不规范化 UTC，字典序
-        与时间序错乱会导致本测试翻页重复/遗漏（B07-C3.1 缺陷反例）。
-        """
+ MySQL 列存 UTC ISO 字符串；若 cursor 时间不规范化 UTC，字典序
+ 与时间序错乱会导致本测试翻页重复/遗漏（ 缺陷反例）。
+ """
         import base64
         import json
 

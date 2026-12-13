@@ -1,4 +1,4 @@
-"""D-37 real MySQL + SQLite Thread deletion, live run and crash boundaries."""
+""" real MySQL + SQLite Thread deletion, live run and crash boundaries."""
 import asyncio
 import json
 import os

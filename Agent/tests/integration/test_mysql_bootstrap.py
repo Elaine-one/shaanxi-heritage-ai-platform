@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""B07-C2 授权库 bootstrap（显式运行；默认回归门不含本文件行为）。
+""" 授权库 bootstrap（显式运行；默认回归门不含本文件行为）。
 
-执行 B07-C2 唯一授权 DDL：``CREATE DATABASE heritage_agent_v1``（幂等防覆盖）。
+执行 唯一授权 DDL：``CREATE DATABASE heritage_agent_v1``（幂等防覆盖）。
 
 护栏（固化，不得放宽）：
 - 库不存在 → 创建（utf8mb4 / utf8mb4_0900_ai_ci），输出前后业务库表数证据；
@@ -45,7 +45,7 @@ requires_mysql = pytest.mark.skipif(
 
 pytestmark = [requires_mysql]
 
-# 业务库证据口径（只读计数；B07-C2 授权边界声明：绝不触碰）
+# 业务库证据口径（只读计数； 授权边界声明：绝不触碰）
 BUSINESS_DB_NAME = "heritage_db"
 
 

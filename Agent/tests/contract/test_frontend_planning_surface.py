@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""B07-C10.2 规划前端表面契约（静态断言，无浏览器依赖）。
+""" 规划前端表面契约（静态断言，无浏览器依赖）。
 
 锁定「规划输入统一走主对话入口」的前端表面约束，防止后续改动回退：
 
 1. ``planning-draft.js`` 不再有面板内第二自由输入框（chatInput/chatSend
-   已删除），且暴露 ``proposeFromText``/``hasDraft`` 受控接管 API；
+ 已删除），且暴露 ``proposeFromText``/``hasDraft`` 受控接管 API；
 2. 建议卡/收藏/草稿/服务端错误的渲染只经 createElement/textContent
-   （``planning-draft.js`` 零 ``innerHTML`` 赋值）；
+ （``planning-draft.js`` 零 ``innerHTML`` 赋值）；
 3. workbench HTML 无遗留 ``ph-plan-chat`` 输入区，规划面板容器仍挂载；
 4. ``agent-workbench.js`` 的主输入发送分流必须先问 ``hasDraft()`` 并调用
-   ``proposeFromText``；
+ ``proposeFromText``；
 5. 三个关键 JS 文件零旧链路 ``/api/agent/`` 引用（同源 ``/api/v1`` 唯一）。
 
-B07-C19 追加：个人中心简略入口为**纯对话**（无面板、无接管分支），完整
+ 追加：个人中心简略入口为**纯对话**（无面板、无接管分支），完整
 工作台是独立整页（无站点 header/nav/footer、高度不寄生外壳）、卡片一次
-一张、草稿界面只在右栏快照（B07-C32 起；此前是对话面板顶部的草稿条）。
+一张、草稿界面只在右栏快照（ 起；此前是对话面板顶部的草稿条）。
 
 文件路径以测试文件位置反推仓库根，不依赖工作目录。
 """
@@ -77,8 +77,8 @@ def test_panel_js_renders_only_via_create_and_textcontent():
 def test_pages_have_no_legacy_panel_chat_markup():
     """规划面板容器只在完整工作台；两页都无面板内自由输入区。
 
-    B07-C19 D-1：个人中心简略入口收敛为纯对话，不再挂载面板。
-    """
+ 个人中心简略入口收敛为纯对话，不再挂载面板。
+ """
     workbench = _read(WORKBENCH_HTML)
     assert workbench.count('data-ph-plan-panel="1"') >= 1, (
         "agent-workbench.html 规划面板容器缺失"
@@ -91,7 +91,7 @@ def test_pages_have_no_legacy_panel_chat_markup():
 
 
 def test_main_inputs_use_agent_run_not_proposal_takeover():
-    """C38：两入口正常消息进入 Agent；待答消息恢复同一 Run。"""
+    """两入口正常消息进入 Agent；待答消息恢复同一 Run。"""
     for path in (WORKBENCH_JS, COMPACT_JS):
         source = _read(path)
         assert "user_input: text" in source
@@ -115,7 +115,7 @@ def test_planning_css_has_no_dead_chat_styles():
     )
 
 
-# ── C16：受控流式 / 刷新恢复 / 取消 / 旧链退役 ────────────────────────────
+# ── 受控流式 / 刷新恢复 / 取消 / 旧链退役 ────────────────────────────
 
 C16_STREAM_JS = (PLANNING_JS, WORKBENCH_JS, COMPACT_JS)
 
@@ -151,12 +151,12 @@ def test_c16_terminal_frames_drive_transcript_recalibration():
 def test_c16_cancel_entrypoints_present_in_both_pages():
     """对话生成与规划生成各提供取消入口；按钮 hidden 初始隐藏。
 
-    B07-C19 D-1：规划生成取消入口随面板一并收敛到完整工作台；个人中心
-    只保留对话取消按钮。
-    """
+ 规划生成取消入口随面板一并收敛到完整工作台；个人中心
+ 只保留对话取消按钮。
+ """
     workbench = _read(WORKBENCH_HTML)
     profile = _read(PROFILE_HTML)
-    # B07-C19.1 #6：对话取消与发送合并成同一个按钮（GPT 做法，同一位置只
+    # #6：对话取消与发送合并成同一个按钮（GPT 做法，同一位置只
     # 换图标）。取消入口不再是独立元素，断言随之改为「发送键存在且不再有
     # 第二个取消钮 + 停止态由 JS 切换 + 取消端点仍被调用」。
     assert 'id="send-button"' in workbench, "工作台缺发送按钮"
@@ -166,7 +166,7 @@ def test_c16_cancel_entrypoints_present_in_both_pages():
     assert "setSendMode('stop')" in _read(WORKBENCH_JS), (
         "工作台缺发送键的停止态切换（取消入口应表现为同一按钮换图标）"
     )
-    # C71 §7：旧"生成 HTML 攻略"操作条（含其取消按钮）已随该流程退役；
+    # §7：旧"生成 HTML 攻略"操作条（含其取消按钮）已随该流程退役；
     # 停止是独立能力，由发送键的停止态与对话取消端点承载。
     assert 'data-ph-plan="cancel-run"' not in workbench, (
         "工作台仍保留旧规划流程取消按钮（该流程已退役，停止走发送键停止态）"
@@ -194,7 +194,7 @@ def test_c16_profile_legacy_agent_stack_retired():
             f"profile.html 仍遗留旧 agent 栈引用：{legacy}（C16 D-4 退役）"
         )
     assert "planning-compact" in source, "profile.html 缺现役链路标记：planning-compact"
-    # B07-C19 D-1：规划面板与「我的规划」已迁至完整工作台，profile 不再挂载。
+    # 规划面板与「我的规划」已迁至完整工作台，profile 不再挂载。
     for moved in ('data-ph-plan-panel="1"', 'data-ph-reports-panel="1"',
                   "planning-draft.js", "planning-reports.js",
                   "planning-draft.css", "planning-reports.css"):
@@ -225,14 +225,14 @@ def test_c16_no_fake_progress_percent_in_stream_consumers():
 
 
 def test_c16_fixed_copy_vocabulary_present():
-    """D-6 固定文案词表存在（不泄露内部，按码映射）。
+    """ 固定文案词表存在（不泄露内部，按码映射）。
 
-    2026-11-08 阅读统一：终态失败/限制文案收敛到 shared/notice-copy.js
-    唯一来源（两页委托调用），页面内不再各留一份副本；本用例改为断言
-    "页面委托 + 共享模块持有全部终态码文案"。
-    """
+ 终态失败/限制文案收敛到 shared/notice-copy.js
+ 唯一来源（两页委托调用），页面内不再各留一份副本；本用例改为断言
+ "页面委托 + 共享模块持有全部终态码文案"。
+ """
     workbench = _read(WORKBENCH_JS)
-    # B07-C19.1 #6：工作台的取消与发送合并成同一颗钮，该按钮的用户可见
+    # #6：工作台的取消与发送合并成同一颗钮，该按钮的用户可见
     # 文案由「取消生成」变为「停止生成」（title/aria-label）；「取消生成」
     # 在工作台只剩规划面板那个按钮，文案在 HTML 不在本 JS 里。
     for copy in ("正在取消…", "正在回复…",
@@ -269,7 +269,7 @@ def test_c16_streaming_bubble_markup_and_styles_aligned():
     assert "is-streaming" in compact_css
 
 
-# ── C18：multi-select 闭环 / 死多选移除 / 双入口 Thread 口径 ─────────────
+# ── multi-select 闭环 / 死多选移除 / 双入口 Thread 口径 ─────────────
 
 PROFILE_JS = FRONTEND / "js" / "pages" / "user" / "profile.js"
 PROFILE_CSS = FRONTEND / "css" / "pages" / "user" / "profile.css"
@@ -310,8 +310,8 @@ def test_c39_dead_frontend_preference_state_removed():
 
 
 def test_c71_manual_save_flow_is_retired_and_report_card_present():
-    """C71 §7 迁移：旧"预览 + 一次最终保存"前端链退役；报告卡承载
-    查看/更新/下载，更新经 typed action，不由前端注入保存文字。"""
+    """ §7 迁移：旧"预览 + 一次最终保存"前端链退役；报告卡承载
+ 查看/更新/下载，更新经 typed action，不由前端注入保存文字。"""
     source = _read(PLANNING_JS)
     assert "onSaveReport" not in source, "planning-draft.js 仍保留最终保存处理函数"
     assert "previewReport" not in source, "planning-draft.js 仍保留未保存预览处理函数"
@@ -359,13 +359,13 @@ def test_c18_dual_entry_thread_continuity():
     )
 
 
-# ── C19：双入口职责分离 / 独立整页 / 一次一张 / 草稿界面唯一化 ────────────
+# ── 双入口职责分离 / 独立整页 / 一次一张 / 草稿界面唯一化 ────────────
 
 WORKBENCH_CSS = FRONTEND / "css" / "pages" / "agent-workbench.css"
 
 
 def test_c19_profile_entry_is_pure_conversation():
-    """简洁入口只保留对话：规划面板与「我的规划」整体迁出（D-1）。"""
+    """简洁入口只保留对话：规划面板与「我的规划」整体迁出。"""
     source = _read(PROFILE_HTML)
     for marker in ('data-ph-plan-panel="1"', 'data-ph-reports-panel="1"',
                    'data-ph-plan="cards"', 'data-ph-plan="start"'):
@@ -383,7 +383,7 @@ def test_c19_profile_entry_is_pure_conversation():
 
 
 def test_c19_workbench_is_standalone_full_page():
-    """完整工作台不包在站点外壳里：无 header/nav/footer 占位（D-2）。"""
+    """完整工作台不包在站点外壳里：无 header/nav/footer 占位。"""
     source = _read(WORKBENCH_HTML)
     assert "<footer" not in source, "工作台仍含站点页脚"
     assert 'class="logo-container"' not in source, "工作台仍含站点红色标题栏"
@@ -393,7 +393,7 @@ def test_c19_workbench_is_standalone_full_page():
 
 
 def test_c19_workbench_css_has_no_site_shell_height_assumption():
-    """高度不再寄生站点外壳：无 calc(100vh - Npx) 形态（D-2）。"""
+    """高度不再寄生站点外壳：无 calc(100vh - Npx) 形态。"""
     source = _read(WORKBENCH_CSS)
     # 注释里会说明「已移除该假设」，断言只看实际生效的规则。
     rules = re.sub(r"/\*.*?\*/", " ", source, flags=re.S)
@@ -416,13 +416,13 @@ def test_c38_questions_come_from_agent_not_field_queue():
         assert "'interaction_request'" in _read(path)
 
 def test_c32_draft_surface_lives_only_in_the_report_panel():
-    """B07-C32：草稿界面只有右栏快照一处，对话面板顶部不再有草稿条。
+    """草稿界面只有右栏快照一处，对话面板顶部不再有草稿条。
 
-    原先是对话面板顶部的 ``<details class="planning-bar">``：对话被它挤下
-    一截，同屏两份同源摘要又分不出主次。撤掉之后要钉住的是「撤干净」——
-    残留的标记与节点查找会静默走空分支（候选读取曾以草稿条内的候选容器
-    兼作守卫，容器一没就永远提前返回，右栏再也等不到候选）。
-    """
+ 原先是对话面板顶部的 ``<details class="planning-bar">``：对话被它挤下
+ 一截，同屏两份同源摘要又分不出主次。撤掉之后要钉住的是「撤干净」——
+ 残留的标记与节点查找会静默走空分支（候选读取曾以草稿条内的候选容器
+ 兼作守卫，容器一没就永远提前返回，右栏再也等不到候选）。
+ """
     workbench = _read(WORKBENCH_HTML)
     assert "planning-bar" not in workbench, "对话面板顶部仍残留草稿条标记"
     source = _read(PLANNING_JS)
@@ -457,7 +457,7 @@ def test_c38_welcome_has_chat_example_not_service_activation():
     assert "startPlanningFromEntry" not in _read(WORKBENCH_JS)
     for path in (WORKBENCH_HTML, PROFILE_HTML):
         # 只锁"接入了交互组件"，不锁具体 ?v= 版本串——版本号随批次递进
-        # （P4/P5 起多次升版），钉死会每次升版误红。
+        # （/ 起多次升版），钉死会每次升版误红。
         assert "components/agent-interaction.js?v=" in _read(path)
 
 REPORTS_CSS = FRONTEND / "css" / "pages" / "planning-reports.css"
@@ -465,15 +465,15 @@ WORKBENCH_SHEETS = (WORKBENCH_CSS, PLANNING_CSS, REPORTS_CSS)
 
 
 def test_c19_workbench_does_not_load_site_shell_stylesheet():
-    """独立整页不加载站点外壳样式表（D-2 的实际生效口径）。
+    """独立整页不加载站点外壳样式表（ 的实际生效口径）。
 
-    ``css/base/common.css`` 是站点首页样式表，其 ``main`` 元素规则
-    （``padding: 20px 20px 40px``、``flex`` + ``align-items: center``、
-    背景图）与 ``header`` 元素规则（陕西红顶栏）会命中共用同一标签名的
-    工作台节点——工作台会因此被重新拉回站点版心、红色顶栏与垂直居中，
-    高度也只能靠 calc(100vh - Npx) 反推外壳。个人中心仍正常使用该表，
-    本断言只约束工作台。
-    """
+ ``css/base/common.css`` 是站点首页样式表，其 ``main`` 元素规则
+ （``padding: 20px 20px 40px``、``flex`` + ``align-items: center``、
+ 背景图）与 ``header`` 元素规则（陕西红顶栏）会命中共用同一标签名的
+ 工作台节点——工作台会因此被重新拉回站点版心、红色顶栏与垂直居中，
+ 高度也只能靠 calc(100vh - Npx) 反推外壳。个人中心仍正常使用该表，
+ 本断言只约束工作台。
+ """
     shell_link = re.compile(
         r"<link\b[^>]*href\s*=\s*[\"'][^\"']*css/base/common\.css[\"']", re.I
     )
@@ -489,10 +489,10 @@ def test_c19_workbench_does_not_load_site_shell_stylesheet():
 def test_c19_workbench_sheets_define_every_bare_custom_property():
     """不加载外壳表 ⇒ 自带基座：无 fallback 的 var() 必须有本地定义。
 
-    带 fallback 的 ``var(--x, #hex)`` 不受约束（有兜底）；``var(--x)``
-    一旦没有本地 ``--x:`` 定义，计算值阶段即失效——底色/文字色会静默
-    变成透明或初始值。
-    """
+ 带 fallback 的 ``var(--x, #hex)`` 不受约束（有兜底）；``var(--x)``
+ 一旦没有本地 ``--x:`` 定义，计算值阶段即失效——底色/文字色会静默
+ 变成透明或初始值。
+ """
     stripped = {
         path.name: re.sub(r"/\*.*?\*/", " ", _read(path), flags=re.S)
         for path in WORKBENCH_SHEETS
@@ -560,18 +560,18 @@ TAB_CONTENT_CONTAINERS = (
 def test_profile_content_boxes_share_one_height_rule():
     """六个 tab 的白框同高：单一取高口径 + 交叉轴拉伸，不得按 tab 特例化。
 
-    回归对象（均为实测复现过的偏差）：
+ 回归对象（均为实测复现过的偏差）：
 
-    * ``.profile-content:has(#planning-section.active) { min-height:
-      calc(100vh - 190px) }``——min-height 同属性覆盖会连 600px 地板
-      一起顶掉，矮屏（720p 下 535px）时智能规划反而比其余 tab 矮，
-      高屏（2560×1271 下 1086px）又高出 75px；
-    * 容器 ``align-items: flex-start`` + 侧栏 ``height: fit-content``——
-      两块白底各按自身内容取高，侧栏恒定比内容框高 109px；
-    * 高度只写在 ``min-height`` 上——内容能顶破，长对话把白框从
-      1031px 撑到 1600px 并拉长整页，故高度改由容器一条定高，见
-      test_profile_tab_content_areas_scroll_inside_the_box。
-    """
+ * ``.profile-content:has(#planning-section.active) { min-height:
+ calc(100vh - 190px) }``——min-height 同属性覆盖会连 600px 地板
+ 一起顶掉，矮屏（720p 下 535px）时智能规划反而比其余 tab 矮，
+ 高屏（2560×1271 下 1086px）又高出 75px；
+ * 容器 ``align-items: flex-start`` + 侧栏 ``height: fit-content``——
+ 两块白底各按自身内容取高，侧栏恒定比内容框高 109px；
+ * 高度只写在 ``min-height`` 上——内容能顶破，长对话把白框从
+ 1031px 撑到 1600px 并拉长整页，故高度改由容器一条定高，见
+ test_profile_tab_content_areas_scroll_inside_the_box。
+ """
     # 两套视图：base 剥掉 @media 只看基准声明；whole 保留 @media 用于查
     # 后置的移动端重申。下标只在 whole 上算，避免剥注释造成的偏移错位。
     whole = _strip_comments(_read(PROFILE_CSS))
@@ -627,9 +627,9 @@ def test_profile_content_boxes_share_one_height_rule():
 def test_profile_tab_content_areas_scroll_inside_the_box():
     """长内容在白框内滚动：列表容器填满余高并自滚，不撑长整页。
 
-    ``overflow-y: auto``（非 scroll）保证内容不多时不出滚动条，即
-    「默认不滚动，多了才滚动」。
-    """
+ ``overflow-y: auto``（非 scroll）保证内容不多时不出滚动条，即
+ 「默认不滚动，多了才滚动」。
+ """
     source = _strip_comments(_read(PROFILE_CSS))
     shared = _shared_rule_body(source, *TAB_CONTENT_CONTAINERS)
     assert "flex: 1 1 auto" in shared, (
@@ -699,12 +699,12 @@ def _function_body(source: str, name: str) -> str:
 def test_c19_captcha_loader_checks_response_ok_before_json():
     """验证码加载必须先判 response.ok，再解析 JSON。
 
-    缺陷形态（B07-C19 缺陷②）：限流（20/min → 429）与缓存不可用
-    （503）返回的**仍是 JSON 错误体**，直接 ``response.json()`` 会把它
-    当成功数据——``captcha_key`` 取到 undefined、图片 src 变成
-    ``data:image/png;base64,undefined`` 的空图，且不进入 catch，页面既
-    无图也无任何提示。静默失效比报错更难查，故把顺序钉死。
-    """
+ 缺陷形态（ 缺陷②）：限流（20/min → 429）与缓存不可用
+ （503）返回的**仍是 JSON 错误体**，直接 ``response.json()`` 会把它
+ 当成功数据——``captcha_key`` 取到 undefined、图片 src 变成
+ ``data:image/png;base64,undefined`` 的空图，且不进入 catch，页面既
+ 无图也无任何提示。静默失效比报错更难查，故把顺序钉死。
+ """
     for path in (LOGIN_JS, REGISTER_JS):
         body = _function_body(path.read_text(encoding="utf-8"), "loadCaptcha")
         assert "response.ok" in body, (
@@ -730,13 +730,13 @@ NGINX_CONF = REPO_ROOT / "nginx.conf"
 def test_c19_error_page_target_exists_under_prefix():
     """nginx error_page 指向的错误页必须真实存在。
 
-    缺陷形态（B07-C19 缺陷①）：``error_page 500 502 503 504 /50x.html;``
-    配合 ``location = /50x.html { root html; }``，而 prefix（= 仓库根）下
-    从无 ``html/`` 目录——错误页自身 404，于是上游宕机产生的 502 被伪装成
-    404 送到浏览器。前端会据此走「资源不存在」分支（如 planning-draft.js
-    在 404 时静默不提示），真故障被掩盖成正常。这条断言把「配置里的路径
-    是否真的存在」钉死，靠人眼读配置是拦不住的。
-    """
+ 缺陷形态（ 缺陷①）：``error_page 500 502 503 504 /50x.html;``
+ 配合 ``location = /50x.html { root html; }``，而 prefix（= 仓库根）下
+ 从无 ``html/`` 目录——错误页自身 404，于是上游宕机产生的 502 被伪装成
+ 404 送到浏览器。前端会据此走「资源不存在」分支（如 planning-draft.js
+ 在 404 时静默不提示），真故障被掩盖成正常。这条断言把「配置里的路径
+ 是否真的存在」钉死，靠人眼读配置是拦不住的。
+ """
     conf = NGINX_CONF.read_text(encoding="utf-8")
     directive = re.search(r"error_page\s+([\d\s]+?)\s+(\S+);", conf)
     assert directive, "nginx.conf 中找不到 error_page 指令"
@@ -758,16 +758,16 @@ def test_c19_error_page_target_exists_under_prefix():
     )
 
 
-# ── B07-C31：候选明细归右栏 + 头部右栏开关 ──────────────────────────────
+# ── 候选明细归右栏 + 头部右栏开关 ──────────────────────────────
 
 
 def test_c31_candidate_box_builder_has_no_mount_point_coupling():
     """候选块构造与挂载点分离：构造只依赖 state，挂载由调用方决定。
 
-    B07-C32 起挂载点只剩右栏快照一处，这层分离仍要保住——构造体里任何
-    一次 ``nodes.*`` 读取都会把「候选明细画什么」重新绑回某个具体容器，
-    草稿条时期正是这样一步步长成两处同源重复的。
-    """
+ 起挂载点只剩右栏快照一处，这层分离仍要保住——构造体里任何
+ 一次 ``nodes.*`` 读取都会把「候选明细画什么」重新绑回某个具体容器，
+ 草稿条时期正是这样一步步长成两处同源重复的。
+ """
     source = _read(PLANNING_JS)
     assert "function buildCandidateBox(" in source, "缺候选块构造 buildCandidateBox"
     builder = _extract_function(source, "buildCandidateBox")
@@ -853,12 +853,12 @@ def test_c71_working_plan_is_rendered_as_the_right_panel_candidate():
 
 
 def test_thread_selection_is_guarded_and_interaction_answers_release_input():
-    """Thread 选择竞态与交互答完后的输入框释放（真机 2026-10-29）。
+    """Thread 选择竞态与交互答完后的输入框释放。
 
-    旧实现：初始化/建线程的异步 select 完成后可覆盖 activeThreadId/URL；
-    ask_user 答完后 input.disabled=true 且没有复位，Run 终态因 thread 不匹配
-    直接 return，输入框一直锁死到刷新。这里锁定两道守卫。
-    """
+ 旧实现：初始化/建线程的异步 select 完成后可覆盖 activeThreadId/URL；
+ ask_user 答完后 input.disabled=true 且没有复位，Run 终态因 thread 不匹配
+ 直接 return，输入框一直锁死到刷新。这里锁定两道守卫。
+ """
     js = _read(WORKBENCH_JS)
     assert "let selectionEpoch = 0;" in js, "缺少线程选择代际"
     assert "function claimThread(" in js, "缺少唯一选择权声明"
@@ -875,14 +875,14 @@ def test_thread_selection_is_guarded_and_interaction_answers_release_input():
 
 
 def test_interaction_question_uses_the_same_question_surface_live_and_after_refresh():
-    """ask_user 现场与刷新后必须同形（真机 2026-10-29）。
+    """ask_user 现场与刷新后必须同形。
 
-    刷新后的 Transcript 按 interaction_question provenance 渲染提问面板；
-    现场如果只在流式正文里显示普通文本、或答完后补一条无 provenance 的
-    问题，用户就必须刷新一次才能看到正确样式。锁定三处现场路径：流式
-    气泡命中提问正文时加 is-question；答完后补的问题带 provenance；
-    Transcript 复用节点时按 provenance 同步 class。
-    """
+ 刷新后的 Transcript 按 interaction_question provenance 渲染提问面板；
+ 现场如果只在流式正文里显示普通文本、或答完后补一条无 provenance 的
+ 问题，用户就必须刷新一次才能看到正确样式。锁定三处现场路径：流式
+ 气泡命中提问正文时加 is-question；答完后补的问题带 provenance；
+ Transcript 复用节点时按 provenance 同步 class。
+ """
     js = _read(WORKBENCH_JS)
     card = _extract_function(js, "renderInteractionCard")
     assert "kind: 'interaction_question'" in card, (

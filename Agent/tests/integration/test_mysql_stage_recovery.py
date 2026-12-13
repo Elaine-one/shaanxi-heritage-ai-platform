@@ -116,7 +116,7 @@ def test_owner_takeover_preserves_phase_costs_and_never_repeats_unknown_calls(st
                           if (m.provenance or {}).get("kind") == "visible_output"]
                 assert public and public[-1].content == visible
             if not complete:
-                # P0：失败终态在正文之后追加一条 system 失败通知，刷新可见。
+                # 失败终态在正文之后追加一条 system 失败通知，刷新可见。
                 assert transcript[-1].role.value == "system"
                 assert (transcript[-1].provenance or {}).get("kind") == "run_failure"
                 assert outcome.error.error.details["reason"] == ("stage_receipt_invalid" if corrupt else "stage_outcome_unknown")

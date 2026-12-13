@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Canonical API 错误回显安全边界反例（B07-C3.3）。
+"""Canonical API 错误回显安全边界反例。
 
 正式规格 §152：Error 必须具有 safe ``message`` 与可选 safe ``details``。
-B07-C3.2 审核确认缺陷：``ValueError`` 全局 handler 曾用
+ 审核确认缺陷：``ValueError`` 全局 handler 曾用
 ``f"请求校验失败: {exc}"`` 把异常文本（含原始 path/query/cursor/非法 ID
 原文）回显进 422 响应；同类 404/409 message 也曾拼接请求标识原文。
 
 锁定：
 - 各类非法输入（path ID / cursor / query / run ID / body 自定义
-  validator）触发 422 时，响应 JSON 序列化文本不含输入原文 sentinel；
+ validator）触发 422 时，响应 JSON 序列化文本不含输入原文 sentinel；
 - 404/409 message 为固定文案（不再拼接请求标识原文）；
 - 统一错误 payload 形状、错误码映射、认证与 owner 语义不回归；
 - details 仍只承载受控形态标识（validate_id 通过）或服务端生成标识，
-  RequestValidationError details 只含 loc/msg/type，且自定义 validator
-  的 value_error msg（异常原文，可内嵌输入）替换为固定文案。
+ RequestValidationError details 只含 loc/msg/type，且自定义 validator
+ 的 value_error msg（异常原文，可内嵌输入）替换为固定文案。
 """
 
 import asyncio
@@ -51,11 +51,11 @@ def _assert_validation_422(client, sentinel, *, url="", params=None):
 
 
 class TestValidationInputNotEchoed:
-    """非法输入原文不得进入 422 响应（B07-C3.3 核心反例）。"""
+    """非法输入原文不得进入 422 响应（ 核心反例）。"""
 
     def test_path_thread_id_sentinel_not_echoed(self, client):
         """非法 path Thread ID：validate_id 的 ValueError 文本（含原文）
-        不再进入响应。"""
+ 不再进入响应。"""
         sentinel = "LEAK_SENTINEL_PATH_123"
         _assert_validation_422(
             client, sentinel, url=f"/api/v1/threads/{sentinel}")
@@ -68,7 +68,7 @@ class TestValidationInputNotEchoed:
 
     def test_cursor_sentinel_not_echoed(self, client):
         """非法 cursor（base64/JSON 校验失败的 ValueError 文本含原文）
-        不进入响应。"""
+ 不进入响应。"""
         sentinel = "LEAK_SENTINEL_CURSOR_456"
         _assert_validation_422(
             client, sentinel, url="/api/v1/threads",
@@ -76,7 +76,7 @@ class TestValidationInputNotEchoed:
 
     def test_query_limit_sentinel_not_echoed(self, client):
         """非法 query（RequestValidationError）：details.errors 只含
-        loc/msg/type，input 值与原文不回显。"""
+ loc/msg/type，input 值与原文不回显。"""
         sentinel = "LEAK_SENTINEL_QUERY_789"
         _assert_validation_422(
             client, sentinel, url="/api/v1/threads",
@@ -84,8 +84,8 @@ class TestValidationInputNotEchoed:
 
     def test_body_validator_sentinel_not_echoed(self, client):
         """非法 body 字段触发自定义 validator 的 ValueError：其异常原文
-        （内嵌输入原文）经 pydantic ``value_error`` msg 进入
-        details.errors 的路径同样不得回显（B07-C3.3 补强）。"""
+ （内嵌输入原文）经 pydantic ``value_error`` msg 进入
+ details.errors 的路径同样不得回显（ 补强）。"""
         sentinel = "LEAK_SENTINEL_BODY_111"
         r = client.post(
             "/api/v1/plans/00000000-0000-0000-0000-0000000000f3/revisions",
@@ -113,7 +113,7 @@ class TestFixedMessages:
 
     def test_thread_busy_message_is_fixed(self, client):
         """同 Thread 并发第二个 Run → 409，message 不含 thread_id/run_id
-        原文；占用 Run 经 details.active_run_id（服务端标识）传递。"""
+ 原文；占用 Run 经 details.active_run_id（服务端标识）传递。"""
 
         class HangingModel:
             async def step(self, request):
@@ -151,7 +151,7 @@ class TestFixedMessages:
 
     def test_revision_conflict_message_is_fixed(self, client):
         """过期 expected base → 409，message 固定文案；期望 base 与当前
-        committed 经 details（canonical 受控形态）传递，不进 message。"""
+ committed 经 details（canonical 受控形态）传递，不进 message。"""
         tid = _create_thread(client, user_id="u1")
         r = client.post(f"/api/v1/threads/{tid}/plan", headers=_headers())
         assert r.status_code == 201, r.text

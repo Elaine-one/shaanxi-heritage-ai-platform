@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化配置契约测试（B07-C2）。
+"""canonical 持久化配置契约测试。
 
 覆盖：专用前缀键清单、全部必填无默认（fail-closed）、库名精确锁定
 ``heritage_agent_v1``、正整数端口/池、错误信息不含密码、frozen/防泄漏 repr。

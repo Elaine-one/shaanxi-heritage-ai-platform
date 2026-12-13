@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""持久化组合根契约测试（B07-C2；B07-C3.6 故障边界扩展，不连 MySQL）。
+"""持久化组合根契约测试（； 故障边界扩展，不连 MySQL）。
 
 覆盖：``build_persistence_from_env`` 在配置缺失时 fail-closed（无 InMemory
 fallback 伪生产化）、错误信息不含凭据、``PersistenceComponents.close()``
 显式生命周期委托、``recovery_store`` 所有权边界（B02 语义）与生产 store
 不暴露全表清空方法（无差别数据删除面）。
 
-B07-C3.6 扩展：连接池关闭幂等/关闭后 acquire fail-closed、建连失败文本
+ 扩展：连接池关闭幂等/关闭后 acquire fail-closed、建连失败文本
 无凭据（monkeypatch pymysql，零网络）、迁移失败关池再抛、readiness probe
 迁移账本完整性（账本缺版本不得 ready）。
 """
@@ -34,8 +34,8 @@ class TestFailClosedComposition:
     def test_missing_env_raises_no_fallback(self):
         """环境变量缺失：必须抛 PersistenceConfigError，绝不静默降级内存替身。
 
-        错误消息可列出缺失键名（键名不是秘密），但不含连接串形态内容。
-        """
+ 错误消息可列出缺失键名（键名不是秘密），但不含连接串形态内容。
+ """
         with pytest.raises(PersistenceConfigError) as exc:
             build_persistence_from_env(env={})
         message = str(exc.value)
@@ -158,7 +158,7 @@ class TestNoWholesaleClear:
         assert hasattr(MySqlCheckpointProvider, "delete")
 
 
-# ── B07-C3：MySqlReadinessProbe（不连 MySQL，fake pool 三态）────────────
+# ── MySqlReadinessProbe（不连 MySQL，fake pool 三态）────────────
 
 
 class _FakeProbeCursor:
@@ -213,7 +213,7 @@ class _ProbePool:
 
 
 class TestMySqlReadinessProbe:
-    """``MySqlReadinessProbe``：连接可用 + 迁移账本可读（B07-C3）。"""
+    """``MySqlReadinessProbe``：连接可用 + 迁移账本可读。"""
 
     def test_healthy_when_connected_and_ledger_applied(self):
         from Agent.core.contracts import ProbeOutcome
@@ -260,7 +260,7 @@ class TestMySqlReadinessProbe:
             assert "@" not in detail
 
     def test_not_ready_when_ledger_missing_versions(self):
-        """B07-C3.6：账本缺代码迁移全集中的版本 → schema 落后，不得 ready。"""
+        """账本缺代码迁移全集中的版本 → schema 落后，不得 ready。"""
         from Agent.infrastructure.persistence.schema import MIGRATIONS
 
         outcome = MySqlReadinessProbe(_ProbePool(versions=(1, 2))).check()
@@ -279,7 +279,7 @@ class TestMySqlReadinessProbe:
 
 
 class TestPoolLifecycleFailClosed:
-    """B07-C3.6：连接池生命周期契约（懒建连，本组测试零网络）。"""
+    """连接池生命周期契约（懒建连，本组测试零网络）。"""
 
     @staticmethod
     def _config(**overrides):
@@ -316,7 +316,7 @@ class TestPoolLifecycleFailClosed:
 
     def test_connect_failure_message_has_no_credentials(self, monkeypatch):
         """建连失败：错误文本含 host/port/库名与异常类型名，绝不含凭据值
-        或原始异常文本（monkeypatch pymysql，零网络）。"""
+ 或原始异常文本（monkeypatch pymysql，零网络）。"""
         from Agent.infrastructure.persistence import connection as conn_mod
         from Agent.infrastructure.persistence.connection import (
             PersistenceConnectionError,

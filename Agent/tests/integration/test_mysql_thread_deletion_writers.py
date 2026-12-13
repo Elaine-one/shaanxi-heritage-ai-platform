@@ -1,4 +1,4 @@
-"""D-39: report/plan/artifact writes vs Thread revocation, both orders.
+"""report/plan/artifact writes vs Thread revocation, both orders.
 
 Order A: a write that already holds the Thread shared lock commits before the
 exclusive revoke (revoke waits). Order B: revocation committed first, so every

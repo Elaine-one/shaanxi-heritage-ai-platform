@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T1-5 契约：UserMemory 的 BaseStore 适配与端到端接线。
+""" 契约：UserMemory 的 BaseStore 适配与端到端接线。
 
 锁定：
 1. ``BaseStoreUserMemory`` 实现 ``UserMemory`` 协议（既有 isinstance 断言不破）；

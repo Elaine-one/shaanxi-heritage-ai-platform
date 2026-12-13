@@ -4,17 +4,17 @@
 三个子命令，对应方案 §8.2 的验收载体：
 
 - ``scenario``：真实浏览器用户旅程（``--name quick|full|extended|report``）。
-  ``quick`` 用于录制/回放夹具与冒烟；``full`` 含报告闭环；``extended`` 追加
-  切后台/长会话；
+ ``quick`` 用于录制/回放夹具与冒烟；``full`` 含报告闭环；``extended`` 追加
+ 切后台/长会话；
 - ``matrix``：读取 8.0.1 的 ``matrix_map.yaml`` 输出覆盖统计；``--execute quick``
-  时额外跑一次可执行场景（矩阵的 174 条 needs_review 仍需人工映射，脚本不猜）；
+ 时额外跑一次可执行场景（矩阵的 174 条 needs_review 仍需人工映射，脚本不猜）；
 - ``holdout``：按 ``search_holdout.yaml`` 用自然语言逐条提问并判分。
 
 用法（CWD=仓库根，三服务已起）::
 
-    python -m Agent.tests.acceptance.run_scenario scenario --name quick
-    python -m Agent.tests.acceptance.run_scenario matrix --execute quick
-    python -m Agent.tests.acceptance.run_scenario holdout --limit 12
+ python -m Agent.tests.acceptance.run_scenario scenario --name quick
+ python -m Agent.tests.acceptance.run_scenario matrix --execute quick
+ python -m Agent.tests.acceptance.run_scenario holdout --limit 12
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ def _holdout(limit: int | None, base_url: str, group: str | None = None) -> int:
     positive = [row for row in results
                 if row["group"] == "positive" and not row.get("inconclusive")]
     decoys = [row for row in results if row["group"] == "decoy"]
-    # C/D 组同样排除"额度中断"条目（旧实现只对正例排除，D-07/D-08 因此被误判失败）；
+    # C/D 组同样排除"额度中断"条目（旧实现只对正例排除，/ 因此被误判失败）；
     # 若整组都被排除，则该组不可判定，不允许当"零违规"通过。
     stale = [row for row in results
              if row["group"] == "stale" and not row.get("inconclusive")]

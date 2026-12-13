@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""B07-C5：Run 期知识检索接线契约测试（正式规格 §7.3 失败三态）。
+"""Run 期知识检索接线契约测试（正式规格 §7.3 失败三态）。
 
 固化事实（批次验收条件）：
 - 三态①：检索器未装配（None）→ evidence 留空、Run 正常完成；空输入跳过
-  检索（不调用检索）；
+ 检索（不调用检索）；
 - 三态②：检索器调用异常 / 返回非 RetrievalResult / evidence 结构非法
-  （非 KnowledgeEvidence、空 heritage_id、分数错序、重复项）→ Run FAILED，
-  错误码 KNOWLEDGE_DEGRADED、message 固定文案不携带内部细节，无部分写入；
+ （非 KnowledgeEvidence、空 heritage_id、分数错序、重复项）→ Run FAILED，
+ 错误码 KNOWLEDGE_DEGRADED、message 固定文案不携带内部细节，无部分写入；
 - 三态③：零命中或仅未授权 scope → 空 evidence 注入、Run 正常完成；
 - 降级结果（status=degraded）带剩余可用 evidence → 注入剩余并继续；
 - 检索 query 仅由当前 user_input 构造（strip，不含历史正文）；
 - Profile 策略启用知识检索但检索器未装配 → Run FAILED（fail-closed）；
 - evidence 经 ContextRequest → PriorityContextAssembler（KNOWLEDGE source）
-  按 AssemblyBudget 预算进入模型输入；预算不足时丢弃且如实记录；
+ 按 AssemblyBudget 预算进入模型输入；预算不足时丢弃且如实记录；
 - Agent Profile 工具白名单只收紧不放宽；非 AgentProfilePolicy 形态
-  fail-closed；``HarnessDependencies.describe`` 暴露 profile_policy 键。
+ fail-closed；``HarnessDependencies.describe`` 暴露 profile_policy 键。
 
 全部使用内存实现与确定性 fake，不触碰真实外部服务。
 """
@@ -88,9 +88,9 @@ def _chunk(chunk_id, content, *, scope="public", heritage_id=None):
 class RecordingRetriever:
     """确定性检索替身：hashing 嵌入 + 内存向量索引，记录收到的请求。
 
-    ``fail_backends`` 非空时返回 degraded 状态 + 剩余可用 evidence（三态
-    降级路径）；否则查询内存索引并只放行 scope=public 的 chunk。
-    """
+ ``fail_backends`` 非空时返回 degraded 状态 + 剩余可用 evidence（三态
+ 降级路径）；否则查询内存索引并只放行 scope=public 的 chunk。
+ """
 
     def __init__(self, chunks=(), fail_backends=()):
         self._embedding = HashingEmbeddingProvider()
@@ -195,8 +195,8 @@ class TestRetrieveRunKnowledgeThreeStates:
 
     async def test_state2_foreign_harness_error_normalized(self):
         """检索器抛出非 KNOWLEDGE_DEGRADED 的 HarnessRuntimeError（异常
-        实现/依赖层混入）→ 同样归一化为 KNOWLEDGE_DEGRADED 固定文案，
-        不透传错误语义混乱的 code 与非固定 message。"""
+ 实现/依赖层混入）→ 同样归一化为 KNOWLEDGE_DEGRADED 固定文案，
+ 不透传错误语义混乱的 code 与非固定 message。"""
         class Foreign:
             async def retrieve(self, request):
                 raise HarnessRuntimeError.from_error(
@@ -357,12 +357,12 @@ class TestPolicyKnowledgeGate:
         assert result == ()
 
     async def test_policy_disabled_with_retriever_skips_retrieval(self):
-        """P4 修正：策略显式关闭时即使检索器在位也跳过装配期检索。
+        """ 修正：策略显式关闭时即使检索器在位也跳过装配期检索。
 
-        真机缺陷：检索器在位即无条件检索，default 工作台（策略 False）对
-        任意消息（含规划闲聊）都投影弱相关 sources；ask_user 恢复还以答案
-        为 query 再查一次。知识问答的来源由检索工具路径投影。
-        """
+ 真机缺陷：检索器在位即无条件检索，default 工作台（策略 False）对
+ 任意消息（含规划闲聊）都投影弱相关 sources；ask_user 恢复还以答案
+ 为 query 再查一次。知识问答的来源由检索工具路径投影。
+ """
         retriever = RecordingRetriever(
             chunks=[_chunk("c-1", "皮影戏是国家级非物质文化遗产")]
         )

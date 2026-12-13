@@ -1,4 +1,4 @@
-"""D-35: real MySQL ledger + real SQLite site, including process kills."""
+"""real MySQL ledger + real SQLite site, including process kills."""
 import asyncio
 import json
 import os

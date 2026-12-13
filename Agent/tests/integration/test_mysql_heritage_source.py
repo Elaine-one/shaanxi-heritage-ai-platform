@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""B07-C6：heritage_db 只读 integration 检查（真实库；只读；零写入）。
+"""heritage_db 只读 integration 检查（真实库；只读；零写入）。
 
 边界与口径（批次验收条件）：
 
 - 仅通过 ``open_read_only_heritage_connection`` 建立连接：连接即设置并
-  校验 session 只读事务模式（服务器强制，该连接任何写入/DDL 均报错）；
+ 校验 session 只读事务模式（服务器强制，该连接任何写入/DDL 均报错）；
 - 仅执行参数化 information_schema / COUNT(*) 查询与被测 adapter 自身的
-  显式列清单 SELECT；不执行任何 DDL/DML/写探测；输出仅脱敏聚合
-  （分布计数、空值率、chunk 估算），不打印任何正文/URL/凭据；
+ 显式列清单 SELECT；不执行任何 DDL/DML/写探测；输出仅脱敏聚合
+ （分布计数、空值率、chunk 估算），不打印任何正文/URL/凭据；
 - 抽取前后对业务库做证据对比：表数量、``heritage_api_heritage`` 行数、
-  可用的更新时间证据（information_schema TABLES UPDATE_TIME，可能为
-  NULL）——本批不修改业务库，证据必须前后一致；
+ 可用的更新时间证据（information_schema TABLES UPDATE_TIME，可能为
+ NULL）——本批不修改业务库，证据必须前后一致；
 - 环境门控要求独立的 ``AGENT_CORPUS_DB_*``；该账号不得从 Django
-  ``DB_*`` 或 ``AGENT_DB_*`` 回退推导，且仅有
-  ``heritage_db`` 的 ``SELECT`` 权限。
+ ``DB_*`` 或 ``AGENT_DB_*`` 回退推导，且仅有
+ ``heritage_db`` 的 ``SELECT`` 权限。
 """
 
 from __future__ import annotations

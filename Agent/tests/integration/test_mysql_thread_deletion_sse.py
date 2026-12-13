@@ -1,4 +1,4 @@
-"""D-38: an established persistent event stream stops when the Thread is revoked."""
+"""an established persistent event stream stops when the Thread is revoked."""
 import asyncio
 import socket
 import threading
@@ -110,9 +110,9 @@ def test_completion_repair_does_not_run_after_revocation(state):
 class PausedHarness:
     """Real harness, with a test barrier after the first HTTP frame.
 
-    The barrier makes revocation happen *before* the real generator's next
-    per-event check; it does not replace the production revocation logic.
-    """
+ The barrier makes revocation happen *before* the real generator's next
+ per-event check; it does not replace the production revocation logic.
+ """
 
     def __init__(self, real):
         self.real = real

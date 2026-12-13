@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化 schema 治理契约测试（B07-C2）。
+"""canonical 持久化 schema 治理契约测试。
 
 覆盖：迁移版本化与幂等、前向安全分层静态断言（v1 类仅建表；后续版本只允许
 受控单一动作 ADD COLUMN；禁止 DROP/TRUNCATE/多动作/多语句）、v1 原始语义
@@ -73,9 +73,9 @@ class FakeCursor:
 class FakePool:
     """最小连接池替身：记录语句、模拟已应用版本与已存在列。
 
-    transaction()/connection() 上下文直接产出游标（schema 测试只需此形态）。
-    ``columns`` 模拟列 guard 查询结果：元素为 (表名, 列名) 二元组。
-    """
+ transaction()/connection() 上下文直接产出游标（schema 测试只需此形态）。
+ ``columns`` 模拟列 guard 查询结果：元素为 (表名, 列名) 二元组。
+ """
 
     def __init__(self, applied=None, columns=None):
         self._state = {"statements": [], "applied": list(applied or []),
@@ -206,9 +206,9 @@ class TestSchemaShape:
     def test_v1_transcript_ddl_has_no_created_at(self):
         """v1 原始语义锁定：已应用版本的定义不可事后改写。
 
-        v1 的 transcript_messages 建表语句不得包含 created_at 列
-        （该列由 v2 受限迁移补入，历史迁移链保持可追溯）。
-        """
+ v1 的 transcript_messages 建表语句不得包含 created_at 列
+ （该列由 v2 受限迁移补入，历史迁移链保持可追溯）。
+ """
         v1_statements = next(stmts for v, stmts in MIGRATIONS if v == 1)
         all_sql = " ".join(
             " ".join(stmt.split()) for stmt in v1_statements
@@ -230,7 +230,7 @@ class TestSchemaShape:
 
     def test_v3_creates_runs_table(self):
         """v3 仅建表：runs 表承载 Run 生命周期持久化 owner（不保存 Transcript/
-        request/auth/client/SSE/模型/工具对象，无跨库外键）。"""
+ request/auth/client/SSE/模型/工具对象，无跨库外键）。"""
         v3_statements = next(stmts for v, stmts in MIGRATIONS if v == 3)
         assert len(v3_statements) == 1
         normalized = " ".join(v3_statements[0].split())
@@ -250,7 +250,7 @@ class TestSchemaShape:
 
     def test_v4_adds_execution_token_to_runs(self):
         """v4 受限加列：runs 补 execution_token（执行租约，Thread 执行占用
-        维度）；v1/v2/v3 定义不被改写，仅追加可空列。"""
+ 维度）；v1/v2/v3 定义不被改写，仅追加可空列。"""
         v4_statements = next(stmts for v, stmts in MIGRATIONS if v == 4)
         assert len(v4_statements) == 1
         normalized = " ".join(v4_statements[0].split()).upper()
@@ -261,7 +261,7 @@ class TestSchemaShape:
 
     def test_v7_adds_run_kind_to_runs(self):
         """v7 受限加列：runs 补 run_kind（Run 种类；NULL = 存量行/对话
-        语义，与升级前行为等价）。仅追加可空列，不改写既有定义。"""
+ 语义，与升级前行为等价）。仅追加可空列，不改写既有定义。"""
         v7_statements = next(stmts for v, stmts in MIGRATIONS if v == 7)
         assert len(v7_statements) == 1
         normalized = " ".join(v7_statements[0].split()).upper()
@@ -300,7 +300,7 @@ class TestMigrationPaths:
 
     def test_empty_database_full_migration(self):
         """新库：依次执行 v1（仅建表）、v2/v4/v7/v8（加列）、v3（runs 表）、
-        v5（kb 语料三表）、v6（planning_drafts）、v9（candidate_audit）与 v10（thread research）。"""
+ v5（kb 语料三表）、v6（planning_drafts）、v9（candidate_audit）与 v10（thread research）。"""
         pool = FakePool()
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS]
@@ -310,7 +310,7 @@ class TestMigrationPaths:
         ))]
         # v1 七张建表 + v3 runs 表 + v5 kb 三表 + v6 planning_drafts
         # + v9 candidate_audit + v10 research records + v13 report_operations
-        # + v2/v4/v7/v8/v11/v12/v14/v15/v19/v20/v21 受控加列（C71 报告版本、审阅计数与目标状态）
+        # + v2/v4/v7/v8/v11/v12/v14/v15/v19/v20/v21 受控加列（ 报告版本、审阅计数与目标状态）
         create_count = sum(
             1 for s in executed if s.upper().startswith("CREATE TABLE")
             and "SCHEMA_MIGRATIONS" not in s.upper()
@@ -323,7 +323,7 @@ class TestMigrationPaths:
 
     def test_historical_v1_upgrade_adds_column(self):
         """历史 v1 库（未补列）：升级执行 v2/v4/v7/v8 加列、v3/v5/v6/v9 建表，
-        v1 幂等跳过。"""
+ v1 幂等跳过。"""
         pool = FakePool(applied=[1])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 2]
@@ -339,7 +339,7 @@ class TestMigrationPaths:
         self,
     ):
         """历史 v1 库已人工补列：guard 跳过 v2 加列语句、仍如实落账；
-        v3/v5/v6/v9 建表与 v4/v7/v8 加列照常执行。"""
+ v3/v5/v6/v9 建表与 v4/v7/v8 加列照常执行。"""
         pool = FakePool(
             applied=[1], columns=[("transcript_messages", "created_at")]
         )
@@ -357,7 +357,7 @@ class TestMigrationPaths:
 
     def test_existing_1_2_database_upgrades_to_v3_v4_v5(self):
         """已有 [1,2] 库升级：仅执行 v3/v5/v6/v9 建表、v4/v7/v8 加列并如实
-        落账，不触碰 v1/v2。"""
+ 落账，不触碰 v1/v2。"""
         pool = FakePool(applied=[1, 2])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 3]
@@ -367,7 +367,7 @@ class TestMigrationPaths:
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
         # + v9 candidate_audit
-        assert len(executed) == 39  # D-34 archive + D-35 retirement + D-37/38/39 deletion ledger + T2-9 counters
+        assert len(executed) == 39  # archive + retirement + /38/39 deletion ledger + counters
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
         assert "ADD COLUMN EXECUTION_TOKEN" in executed[1].upper()
         assert any(stmt.upper().startswith("CREATE TABLE CANDIDATE_AUDIT") for stmt in executed)
@@ -376,7 +376,7 @@ class TestMigrationPaths:
 
     def test_existing_1_2_3_database_upgrades_to_v4_and_v5(self):
         """已有 [1,2,3] 库升级：仅执行 v4/v7/v8 加列与 v5/v6/v9 建表并如实
-        落账，不触碰 v1/v2/v3。"""
+ 落账，不触碰 v1/v2/v3。"""
         pool = FakePool(applied=[1, 2, 3])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 4]

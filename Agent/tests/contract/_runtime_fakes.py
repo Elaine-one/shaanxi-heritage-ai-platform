@@ -31,12 +31,12 @@ __all__ = [
 
 
 def catalog_for_executor(executor: ToolExecutor) -> StaticToolCatalog:
-    """构造与 executor 工具表内容一致的目录（B07-C4 接线配套替身）。
+    """构造与 executor 工具表内容一致的目录（ 接线配套替身）。
 
-    descriptor 经 executor 公共接口镜像（``names``/``get_descriptor``），
-    使目录过滤语义与可执行工具表保持同步；available=False 等元数据原样
-    保留（过滤行为在 loop/catalog 层如实发生）。
-    """
+ descriptor 经 executor 公共接口镜像（``names``/``get_descriptor``），
+ 使目录过滤语义与可执行工具表保持同步；available=False 等元数据原样
+ 保留（过滤行为在 loop/catalog 层如实发生）。
+ """
     return StaticToolCatalog([
         executor.get_descriptor(name) for name in executor.names()
     ])
@@ -45,9 +45,9 @@ def catalog_for_executor(executor: ToolExecutor) -> StaticToolCatalog:
 class FakeModel(RuntimeModel):
     """确定性脚本化模型：按步数返回预设响应，供循环测试驱动。
 
-    - ``script``：每步返回一个 ``ModelResponse``（按调用顺序消费）；
-    - ``on_step``：可选的异步钩子，观察每步输入（供断言用）。
-    """
+ - ``script``：每步返回一个 ``ModelResponse``（按调用顺序消费）；
+ - ``on_step``：可选的异步钩子，观察每步输入（供断言用）。
+ """
 
     def __init__(
         self,
@@ -75,11 +75,11 @@ class FakeModel(RuntimeModel):
 
 class GatedModel(RuntimeModel):
     """可控阻塞模型：step 先置 ``entered`` 再在 ``gate`` 上等待，放行后才
-    返回预设响应（供跨实例取消传播等并发窗口测试精确控制时序）。
+ 返回预设响应（供跨实例取消传播等并发窗口测试精确控制时序）。
 
-    事件须在与执行循环相同的事件循环内 wait（创建可在循环外，Python 3.10+
-    的 ``asyncio.Event`` 在 wait 时才绑定循环）。
-    """
+ 事件须在与执行循环相同的事件循环内 wait（创建可在循环外，Python 3.10+
+ 的 ``asyncio.Event`` 在 wait 时才绑定循环）。
+ """
 
     def __init__(self, response: ModelResponse) -> None:
         self._response = response
@@ -142,12 +142,12 @@ def tool_call(call_id: str, name: str, **arguments: Any) -> ToolCallRequest:
 
 
 class SeededTranscriptContext:
-    """seed 同 Thread 授权历史并暴露接线好的 resolver（B07-C4 修正批次）。
+    """seed 同 Thread 授权历史并暴露接线好的 resolver（ 修正批次）。
 
-    正文唯一真相源是 InMemory Transcript 仓储（owner 实现的真实路径）；
-    ``refs`` 与已追加消息一一对应，供 ``ContextRequest.recent_window_refs``
-    与 resolver 反例测试构造。不复制、不缓存对话正文。
-    """
+ 正文唯一真相源是 InMemory Transcript 仓储（owner 实现的真实路径）；
+ ``refs`` 与已追加消息一一对应，供 ``ContextRequest.recent_window_refs``
+ 与 resolver 反例测试构造。不复制、不缓存对话正文。
+ """
 
     def __init__(self, *, thread_id: str, actor_user_id: str = "u1") -> None:
         self.thread_id = thread_id

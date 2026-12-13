@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""受控浏览器 E2E（C39 对话优先与权威规划状态）。
+"""受控浏览器 E2E（ 对话优先与权威规划状态）。
 
 显式 opt-in：HERITAGE_E2E_BROWSER=1 python -m pytest Agent/tests/e2e -q。
 临时 Django sqlite + 授权库唯一合成 owner + fake 模型/旅行能力；
@@ -78,7 +78,7 @@ def goto_and_settle(page, url, wait_selector, *, attempts=3, timeout=20000):
 
 def goto_workbench_ready(page, url, *, attempts=3, timeout=20000):
     """导航并等待工作台初始化完成标记（LiveServer 首载大 JS 可能停滞，
-    重载即恢复——重试而非加长单次等待；停滞时留诊断）。"""
+ 重载即恢复——重试而非加长单次等待；停滞时留诊断）。"""
     last = None
     for attempt in range(attempts):
         page.goto(url, wait_until="commit")
@@ -128,9 +128,9 @@ def _assert_no_residue(comps, user_pk, before_ids):
 def _attach_observers(page, console_errors, page_errors):
     """记录 JS console error 与页面异常。
 
-    口径：排除静态资源加载失败（"Failed to load resource"——CDN/静态
-    依赖不可达不属于前端页面缺陷），如实落账。
-    """
+ 口径：排除静态资源加载失败（"Failed to load resource"——CDN/静态
+ 依赖不可达不属于前端页面缺陷），如实落账。
+ """
 
     def _on_console(message):
         if message.type == "error" and not message.text.startswith(
@@ -157,7 +157,7 @@ def e2e_env():
     user_pk = None
     try:
         try:
-            # C71 数据隔离门：e2e 只允许显式指定的隔离测试实例（fail-closed）。
+            # 数据隔离门：e2e 只允许显式指定的隔离测试实例（fail-closed）。
             # 身份核验（UUID+marker）发生在任何组件构建/迁移之前。
             db_env = support.isolated_db_env()
             comps = support.authorized_components(db_env)
@@ -215,7 +215,7 @@ def e2e_env():
         def _on_response(response):
             try:
                 if "/api/" in urlparse(response.url).path:
-                    # 第 4 项记录请求体（T3 批量答案需要断言 answers[] 载荷）
+                    # 第 4 项记录请求体（ 批量答案需要断言 answers[] 载荷）
                     api_calls.append((
                         response.request.method, response.url, response.status,
                         (response.request.post_data or "")[:4000] or None,
@@ -301,7 +301,7 @@ def e2e_env():
 
 
 def test_browser_planning_full_journey(e2e_env):
-    """C38：纯聊天 → 模型创建并更新草稿 → 显式生成入口；无自动生成。"""
+    """纯聊天 → 模型创建并更新草稿 → 显式生成入口；无自动生成。"""
     page = e2e_env["context"].new_page()
     _attach_observers(page, e2e_env["console_errors"], e2e_env["page_errors"])
     calls = e2e_env["api_calls"]
@@ -372,7 +372,7 @@ def test_browser_planning_full_journey(e2e_env):
             raise
         draft = wait_draft(page, lambda d: d["ready"], timeout=30)
         assert "西安" in draft["summary"]
-        # ── C71：报告会话卡在对话列（不在输入区），工作稿就绪即出现生成入口。
+        # ── 报告会话卡在对话列（不在输入区），工作稿就绪即出现生成入口。
         card = page.locator('#c71-report-card')
         try:
             card.wait_for(state="visible", timeout=15000)
@@ -498,7 +498,7 @@ def test_browser_planning_full_journey(e2e_env):
                 {credentials: 'include'});
             return await response.json();
         }""", page.evaluate("() => window.__c71Debug.activeThreadId()"))
-        # 回归锁（集成审查 2026-11-08）：saved 响应的 pending_count 必须真的
+        # 回归锁（集成审查 ）：saved 响应的 pending_count 必须真的
         # 计算出来（该分支曾因遗留的 if False 调试开关而不可达）。
         # 已知案例：假模型的三天计划恰有 1 条 findings（未测量交通），
         # 断言实际预期数量而不是仅类型。
@@ -607,7 +607,7 @@ def test_compact_agent_question_free_text_retry_and_refresh(e2e_env):
                 "() => window.__c71SendBlock !== undefined ? window.__c71SendBlock : 'no-var'"))
             raise
         page.reload(wait_until="commit")
-        # 2026-10-19 用户拍板：简略入口默认开新会话、旧对话不自动恢复——
+        # 用户拍板：简略入口默认开新会话、旧对话不自动恢复——
         # 挂起交互的恢复经历史栏（真实用户路径），不是无参刷新自动接管。
         # 历史栏默认收起（窄条），先展开再选会话。
         page.click("#planning-compact-history-toggle")
@@ -640,7 +640,7 @@ def test_compact_agent_question_free_text_retry_and_refresh(e2e_env):
 
 
 def test_browser_rendering_safety(e2e_env):
-    """B07-C18 渲染安全：Markdown 元素化 + XSS 载荷零执行（渲染路径未随 C19 改动）。"""
+    """ 渲染安全：Markdown 元素化 + XSS 载荷零执行（渲染路径未随 改动）。"""
     context = e2e_env["context"]
     console_errors = e2e_env["console_errors"]
     page_errors = e2e_env["page_errors"]
@@ -762,10 +762,10 @@ def test_browser_rendering_safety(e2e_env):
 def test_first_load_and_explicit_refresh_recovery(e2e_env):
     """首载/显式刷新分离验证（不依赖 goto_and_settle 的重载重试）。
 
-    marked 已本地化、FA CSS 非阻塞后，首次加载必须在单次等待内完成
-    初始化；显式刷新后从服务端恢复会话列表。任何一步超时都视为首载
-    缺陷复发，而不是靠重跑掩盖。
-    """
+ marked 已本地化、FA CSS 非阻塞后，首次加载必须在单次等待内完成
+ 初始化；显式刷新后从服务端恢复会话列表。任何一步超时都视为首载
+ 缺陷复发，而不是靠重跑掩盖。
+ """
     page = e2e_env["context"].new_page()
     _attach_observers(page, e2e_env["console_errors"], e2e_env["page_errors"])
     try:
@@ -793,19 +793,19 @@ def test_first_load_and_explicit_refresh_recovery(e2e_env):
 
 
 def test_report_csp_allows_own_script_and_blocks_injected(e2e_env):
-    """B07-C29 决定性证据：真实 CSP 头下「报告脚本放行、注入脚本被拒」。
+    """ 决定性证据：真实 CSP 头下「报告脚本放行、注入脚本被拒」。
 
-    契约层只能证明**哈希取自常量**，证明不了浏览器真的照它执行——CSP
-    写错、哈希对不上、头没送到，浏览器都会**静默拒掉**那段脚本：正文照常
-    显示、交互全废，哪一层单测都发现不了。故用真实响应头 + 真实浏览器
-    两侧各验一次：
+ 契约层只能证明**哈希取自常量**，证明不了浏览器真的照它执行——CSP
+ 写错、哈希对不上、头没送到，浏览器都会**静默拒掉**那段脚本：正文照常
+ 显示、交互全废，哪一层单测都发现不了。故用真实响应头 + 真实浏览器
+ 两侧各验一次：
 
-    - 正例：报告自带的「收起全部」点得动（说明这段脚本被放行了）；
-    - 反例：正文里塞进去的 ``<script>`` 与 ``onerror`` 一个都不执行。
+ - 正例：报告自带的「收起全部」点得动（说明这段脚本被放行了）；
+ - 反例：正文里塞进去的 ``<script>`` 与 ``onerror`` 一个都不执行。
 
-    本例自起一个极小的静态服务器（只发这一个文件），不依赖应用栈，因此
-    它验的是 CSP 本身而不是端点接线；端点接线由 api 层断言头值覆盖。
-    """
+ 本例自起一个极小的静态服务器（只发这一个文件），不依赖应用栈，因此
+ 它验的是 CSP 本身而不是端点接线；端点接线由 api 层断言头值覆盖。
+ """
     import http.server
     import threading
 
@@ -926,14 +926,14 @@ def test_report_csp_allows_own_script_and_blocks_injected(e2e_env):
 
 
 def test_report_download_is_the_report_not_the_current_view(e2e_env):
-    """B07-C29 补充：下载件必须**就是这份报告**，不是用户当时的界面。
+    """ 补充：下载件必须**就是这份报告**，不是用户当时的界面。
 
-    真实踩过的坑：下载直接序列化 ``documentElement.outerHTML``，把运行期
-    痕迹（折叠态 ``is-folded``、勾选态 ``is-done``、灯箱 ``is-open`` 与其
-    里的无 ``src`` 的 ``<img>``、以及被脚本改写过的「收起全部」按钮文案）
-    一并存进文件——下载下来打开，正文是折叠的，**第一眼看到的是空白**。
-    「下载 = 拿到报告本身」这条产品语义必须由测试守住。
-    """
+ 真实踩过的坑：下载直接序列化 ``documentElement.outerHTML``，把运行期
+ 痕迹（折叠态 ``is-folded``、勾选态 ``is-done``、灯箱 ``is-open`` 与其
+ 里的无 ``src`` 的 ``<img>``、以及被脚本改写过的「收起全部」按钮文案）
+ 一并存进文件——下载下来打开，正文是折叠的，**第一眼看到的是空白**。
+ 「下载 = 拿到报告本身」这条产品语义必须由测试守住。
+ """
     import re
 
     from Agent.core.contracts import RevisionStatus
@@ -1009,7 +1009,7 @@ def test_report_download_is_the_report_not_the_current_view(e2e_env):
         browser.wait_for_timeout(200)
         # 制造运行期状态：折叠全部 → 勾选一条清单项 → 勾一条使返回顶部
         # 显形 → 按钮文案翻转。
-        # B07-C37：原先这里开的是灯箱（点图集大图），图集与灯箱已随自包含
+        # 原先这里开的是灯箱（点图集大图），图集与灯箱已随自包含
         # 方案整体下线，改用「勾选」制造第二类运行态——钩子换掉了，但
         # 本用例要验的东西没变：**下载件不得带上任何运行期痕迹**。
         browser.locator('[data-act="fold"]').click()
@@ -1033,7 +1033,7 @@ def test_report_download_is_the_report_not_the_current_view(e2e_env):
         assert not re.search(r'class="[^"]*\bis-done\b', text), (
             "下载件带上了勾选态"
         )
-        # B07-C37：返回顶部的运行态同理（`.is-on` 只在滚动后才出现）。
+        # 返回顶部的运行态同理（`.is-on` 只在滚动后才出现）。
         assert not re.search(r'class="[^"]*\bis-on\b', text), (
             "下载件带上了返回顶部的显形态"
         )
@@ -1055,13 +1055,13 @@ def test_report_download_is_the_report_not_the_current_view(e2e_env):
 
 
 def test_browser_interaction_suspend_resume(e2e_env):
-    """B07-C22 二期主链：模型主动问 → 前端交互卡 → 挂起中刷新重建 →
-    点选答 → resume 恢复流 → 终态正文。
+    """ 二期主链：模型主动问 → 前端交互卡 → 挂起中刷新重建 →
+ 点选答 → resume 恢复流 → 终态正文。
 
-    覆盖「agent 主动问、用户点选答、现场不丢」三要素（真实模型冒烟另行
-    收口草稿实时更新）：fake 模型按输入分流（见 build_fake_model），
-    拦截层与挂起/恢复语义由 contract 层固化，此处验证浏览器端到端链路。
-    """
+ 覆盖「agent 主动问、用户点选答、现场不丢」三要素（真实模型冒烟另行
+ 收口草稿实时更新）：fake 模型按输入分流（见 build_fake_model），
+ 拦截层与挂起/恢复语义由 contract 层固化，此处验证浏览器端到端链路。
+ """
     context = e2e_env["context"]
     api_calls = e2e_env["api_calls"]
     call_start = len(api_calls)
@@ -1145,7 +1145,7 @@ def test_browser_interaction_suspend_resume(e2e_env):
 
         # ── 三 点选答：选中后确认提交 → resume 恢复流 → 终态正文 ───────
         def check_click_answer_resumes():
-            # 2026-11-08 统一交互：点选只改变选中态，不自动提交；
+            # 统一交互：点选只改变选中态，不自动提交；
             # 「确认并继续」才发 resume。
             page.locator(".agent-question-option").first.click()
             confirm = page.locator(".agent-question-confirm")
@@ -1197,7 +1197,7 @@ def test_browser_interaction_suspend_resume(e2e_env):
         + "\n".join(f"{item} {name}: {detail}" for item, name, _, detail in failures)
     )
 
-# ── D-40 二次审核：断流后的活跃 Run 管理与两入口状态 ────────────────────
+# ── 二次审核：断流后的活跃 Run 管理与两入口状态 ────────────────────
 
 _SLOW_TRIGGER = "断流测试：慢回答"
 _VERY_SLOW_TRIGGER = "断流测试：很慢回答"
@@ -1219,12 +1219,12 @@ def _compact_state(page):
 class _CutProxy:
     """A real socket-level SSE cut: one synthetic event, then hard failure.
 
-    The page's EventSource points at this proxy through Playwright route
-    continue; the server Run itself remains on the real canonical service.
-    The first connection ends with Connection: close after a complete event;
-    subsequent connections return a non-200 response, which fails the
-    EventSource instead of leaving the page waiting forever.
-    """
+ The page's EventSource points at this proxy through Playwright route
+ continue; the server Run itself remains on the real canonical service.
+ The first connection ends with Connection: close after a complete event;
+ subsequent connections return a non-200 response, which fails the
+ EventSource instead of leaving the page waiting forever.
+ """
 
     def __init__(self, first_event, *, delay=0.0):
         self.first_event = first_event
@@ -1304,9 +1304,9 @@ class _CutProxy:
 def _truncate_run_stream(page, *, first_event, delay=0.0, status_fail_first=0):
     """把 events 订阅接到 socket 级截断代理，并可让状态查询有界失败。
 
-    ``proxy.status_fail_active`` 可在用例中途置为 False，模拟「恢复联网」；
-    失败计数仍受 ``status_fail_first`` 约束。
-    """
+ ``proxy.status_fail_active`` 可在用例中途置为 False，模拟「恢复联网」；
+ 失败计数仍受 ``status_fail_first`` 约束。
+ """
     proxy = _CutProxy(first_event, delay=delay)
     proxy.status_fail_active = True
     state = {"status": 0}
@@ -1360,10 +1360,10 @@ def wait_workbench_state(page, predicate, message, timeout=20.0):
 def wait_guard_settled(page, message, timeout=20.0):
     """等到断流核对真正落定。
 
-    核对期间页面可能短暂回到「运行中」再回到「未核实」；在两者之间点击会
-    撞上守卫。这里等的是核对结束（reconciling=False）且没有在建会话，
-    不是把超时放大。
-    """
+ 核对期间页面可能短暂回到「运行中」再回到「未核实」；在两者之间点击会
+ 撞上守卫。这里等的是核对结束（reconciling=False）且没有在建会话，
+ 不是把超时放大。
+ """
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
@@ -1378,10 +1378,10 @@ def wait_guard_settled(page, message, timeout=20.0):
 def start_new_thread(page):
     """点「新建会话」并等它真正成为当前 Thread。
 
-    点击处理是异步的（先 POST /threads 再选中）；不等落地就发送，消息会
-    落进上一个 Thread——这是测试竞态，不是产品行为。点击被页面守卫拒绝时
-    直接给出可见原因（notice），不再只剩一个 30 秒响应超时。
-    """
+ 点击处理是异步的（先 POST /threads 再选中）；不等落地就发送，消息会
+ 落进上一个 Thread——这是测试竞态，不是产品行为。点击被页面守卫拒绝时
+ 直接给出可见原因（notice），不再只剩一个 30 秒响应超时。
+ """
     wait_guard_settled(page, "新建会话前执行守卫未落定")
     before = page.evaluate(
         "() => window.__c71Debug ? window.__c71Debug.activeThreadId() : null")
@@ -1597,7 +1597,7 @@ def test_workbench_waiting_during_loss_restores_original_interaction(e2e_env):
         page.fill("#message-input", "回答前先留一句草稿")
         start = len(api_calls)
         page.locator(".agent-question-option").nth(0).click()
-        # 2026-11-08 统一交互：点选不自动提交，需点「确认并继续」。
+        # 统一交互：点选不自动提交，需点「确认并继续」。
         assert not _resume_posts(api_calls, start), "点选本身不得提交"
         page.locator(".agent-question-confirm").click()
         # 答案只投递一次：resume 只允许一条，且不能新建普通 Run。
@@ -1731,16 +1731,16 @@ def test_compact_stream_loss_keeps_run_guard_and_cancel(e2e_env):
 
 
 def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
-    """T3 多问题批量 ask：浏览器端到端（方案 §6 门禁点名场景）。
+    """ 多问题批量 ask：浏览器端到端（方案 §6 门禁点名场景）。
 
-    覆盖：
-    1. 一次中断渲染 N 题（3 题：2 题可选+自由输入、1 题仅限选项）；
-    2. 逐题校验：缺答不提交并提示（禁止默认作答）；
-    3. **中途刷新**后仍重建为多题卡（T3 审核 P1-1 回归——刷新丢 questions
-       会退化为单题卡、用户按单题作答被整批拒绝形成永久不可答）；
-    4. 主输入框逐条回复（T3 审核 P1-2 回归——批量卡缺 answer() 会 TypeError）；
-    5. 统一提交 → 一次 resume 提交 answers[] → 终态正文。
-    """
+ 覆盖：
+ 1. 一次中断渲染 N 题（3 题：2 题可选+自由输入、1 题仅限选项）；
+ 2. 逐题校验：缺答不提交并提示（禁止默认作答）；
+ 3. **中途刷新**后仍重建为多题卡（ 审核 -1 回归——刷新丢 questions
+ 会退化为单题卡、用户按单题作答被整批拒绝形成永久不可答）；
+ 4. 主输入框逐条回复（ 审核 -2 回归——批量卡缺 answer() 会 TypeError）；
+ 5. 统一提交 → 一次 resume 提交 answers[] → 终态正文。
+ """
     context = e2e_env["context"]
     api_calls = e2e_env["api_calls"]
     call_start = len(api_calls)
@@ -1782,7 +1782,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             ]
             assert "从哪出发" in legends[0] and "玩几天" in legends[1]
             assert "偏好" in legends[2]
-            # 每题的选项与输入入口按题目定义渲染（2026-11-08：自定义填写
+            # 每题的选项与输入入口按题目定义渲染（自定义填写
             # 是同组的「其他：[输入框]」选项，输入框直接可见）。
             assert items.nth(0).locator(".agent-question-option").count() == 2
             assert items.nth(1).locator(".agent-question-custom-chip").count() == 1
@@ -1813,7 +1813,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         record("T3-②", "逐题校验：缺答不可提交（禁止默认作答）",
                check_missing_answer_blocked)
 
-        # ── 三 中途刷新：仍是多题卡（P1-1 回归） ────────────────────
+        # ── 三 中途刷新：仍是多题卡（-1 回归） ────────────────────
         def check_refresh_keeps_batch():
             page.reload(wait_until="commit")
             page.wait_for_function(
@@ -1829,7 +1829,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         record("T3-③", "中途刷新：重建为多题卡（P1-1 回归）",
                check_refresh_keeps_batch)
 
-        # ── 四 主输入框逐条回复（P1-2 回归） ────────────────────────
+        # ── 四 主输入框逐条回复（-2 回归） ────────────────────────
         def check_main_input_fills_first_unanswered():
             # 刷新后已答题目丢失（未提交）——用主输入框依次填两题，
             # 若组件缺 answer() 会在此抛 TypeError 且卡片无变化。
@@ -1881,7 +1881,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert len(payload["answers"]) == 3, payload
             ids = [item["id"] for item in payload["answers"]]
             assert ids == ["departure", "days", "style"], ids
-            # 顺序与合并（真机 2026-10-31/11-01）：权威 Transcript 是逐题
+            # 顺序与合并：权威 Transcript 是逐题
             # 一行，展示层按 transcript-merge 合并成一条「、」连接的气泡
             # （避免刷新后答案散开）；合并气泡必须出现在最终回复之前。
             nodes = page.evaluate(
@@ -1915,8 +1915,8 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         record("T3-⑤", "统一提交：answers[] 互斥载荷 + 终态",
                check_batch_submit)
 
-        # ── 六 刷新后回看逐题勾选（2026-11-08 回归锁：合并展示不得把
-        #    逐题答案挤到第一题的"其他"里） ─────────────────────────
+        # ── 六 刷新后回看逐题勾选（回归锁：合并展示不得把
+        # 逐题答案挤到第一题的"其他"里） ─────────────────────────
         def check_refresh_lookup_marks():
             page.reload(wait_until="commit")
             page.wait_for_function(

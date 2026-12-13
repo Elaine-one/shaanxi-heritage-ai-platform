@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Canonical ID 契约测试（正式规格 §2）。"""
+"""Canonical ID 契约测试。"""
 
 import pytest
 

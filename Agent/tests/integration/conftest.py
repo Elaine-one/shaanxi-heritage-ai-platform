@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""integration 层 conftest（B07-C2 起建立）。
+"""integration 层 conftest（ 起建立）。
 
 - 目录内全部测试自动打 ``integration`` 标记（与 unit/component/api/contract
-  各层 conftest 同模式）；
+ 各层 conftest 同模式）；
 - MySQL 集成测试门：环境变量 ``AGENT_DB_*`` 齐备且
-  ``AGENT_DB_NAME == heritage_agent_v1`` 才运行，否则整目录
-  skip 并说明原因（默认回归门不依赖 MySQL）；
+ ``AGENT_DB_NAME == heritage_agent_v1`` 才运行，否则整目录
+ skip 并说明原因（默认回归门不依赖 MySQL）；
 - 启动前断言连接的数据库名精确匹配；每测试用唯一 ID 天然隔离 + 结束后
-  定向 DELETE 清理本测试前缀数据；绝不 drop/truncate schema。
+ 定向 DELETE 清理本测试前缀数据；绝不 drop/truncate schema。
 """
 
 from __future__ import annotations
@@ -20,16 +20,16 @@ import pytest
 def _load_test_db_env() -> None:
     """测试专用 env 装载（仅本目录；生产代码路径不读 backend/.env）。
 
-    显式 opt-in：设置 ``AGENT_DB_ENV_FILE`` 指向一个 dotenv 格式
-    文件（本机为 ``Agent/.env``）。文件支持两种形态：Django 形态的
-    ``DB_HOST/DB_PORT/DB_USER/DB_PASSWORD`` 会映射为 ``AGENT_DB_*``；Agent
-    形态的 ``AGENT_DB_*`` 同义键直接采用（同名已存在时不覆盖）。另外，仅当
-    dotenv 文件显式提供 ``AGENT_CORPUS_DB_*`` 时才映射该五项只读语料源凭据；
-    绝不从 ``DB_USER``/``DB_PASSWORD`` 或 canonical 持久化凭据回退推导。安全边界：
-    - 库名**强制**为 ``heritage_agent_v1``，不读文件中的任何库名；
-    - 已显式设置的 AGENT_DB_* 不覆盖；
-    - POOL_SIZE 未设置时默认 4。
-    """
+ 显式 opt-in：设置 ``AGENT_DB_ENV_FILE`` 指向一个 dotenv 格式
+ 文件（本机为 ``Agent/.env``）。文件支持两种形态：Django 形态的
+ ``DB_HOST/DB_PORT/DB_USER/DB_PASSWORD`` 会映射为 ``AGENT_DB_*``；Agent
+ 形态的 ``AGENT_DB_*`` 同义键直接采用（同名已存在时不覆盖）。另外，仅当
+ dotenv 文件显式提供 ``AGENT_CORPUS_DB_*`` 时才映射该五项只读语料源凭据；
+ 绝不从 ``DB_USER``/``DB_PASSWORD`` 或 canonical 持久化凭据回退推导。安全边界：
+ - 库名**强制**为 ``heritage_agent_v1``，不读文件中的任何库名；
+ - 已显式设置的 AGENT_DB_* 不覆盖；
+ - POOL_SIZE 未设置时默认 4。
+ """
     path = os.environ.get("AGENT_DB_ENV_FILE")
     if not path:
         return

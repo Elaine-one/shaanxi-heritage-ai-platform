@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工具生命周期测试（正式规格 §7.2 / D-05 / P-TOOL-01）。
+"""工具生命周期测试（正式规格 §7.2 / / P-TOOL-01）。
 
 覆盖：availability、timeout、retryable、input schema 最小校验、tool_call_id
 关联、乱序结果、并行工具、错误归一化；不使用真实工具。
@@ -109,7 +109,7 @@ class TestToolTimeoutAndRetry:
 
 
 class TestParallelCorrelation:
-    """并行工具：结果严格按 tool_call_id 关联，乱序合法（D-05）。"""
+    """并行工具：结果严格按 tool_call_id 关联，乱序合法。"""
 
     def test_parallel_results_associated_by_call_id(self):
         async def echo(**kwargs):
@@ -167,11 +167,11 @@ class TestParallelCorrelation:
 
 
 class TestExecutionContextInjection:
-    """执行上下文注入契约（B07-C22 二期 actor / C24 规划自发起 thread）。
+    """执行上下文注入契约（ 二期 actor / 规划自发起 thread）。
 
-    注入按**工具实现的形参声明**发生：显式声明才注入，未声明的一律不多给
-    kwargs。模型 tool_call 只带业务参数，因此身份与线程归属伪造不了。
-    """
+ 注入按**工具实现的形参声明**发生：显式声明才注入，未声明的一律不多给
+ kwargs。模型 tool_call 只带业务参数，因此身份与线程归属伪造不了。
+ """
 
     def test_declared_params_are_injected(self):
         async def probe(*, actor_user_id=None, thread_id=None):
@@ -198,7 +198,7 @@ class TestExecutionContextInjection:
         assert result.content == {"value": 7}
 
     def test_model_arguments_cannot_override_injected_identity(self):
-        """C71 rejects forged execution identity before reaching the function."""
+        """ rejects forged execution identity before reaching the function."""
         calls = []
         async def probe(*, actor_user_id=None, thread_id=None):
             calls.append(1)

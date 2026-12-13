@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
-"""高德 MCP adapter 契约测试（B07-C35）。
+"""高德 MCP adapter 契约测试。
 
 覆盖（对应批次验证要求）：
 
 - **测距方向**：批量接口是"多起点 → 单终点"，要回答"一个种子 → 多个候选"
-  必须对调参数，测出来是回程；每条测量逐条标 ``REVERSE``，不冒充去程；
+ 必须对调参数，测出来是回程；每条测量逐条标 ``REVERSE``，不冒充去程；
 - **按输入序号回填**：结果按 ``origin_id`` 认回**全局**候选下标——结果乱序、
-  无坐标候选占位、分片调用三处都要正确，错一处就会把距离安到另一个项目上
-  且没有任何可见症状；
+ 无坐标候选占位、分片调用三处都要正确，错一处就会把距离安到另一个项目上
+ 且没有任何可见症状；
 - 测不出的那一条以 ``unavailable`` **占位**，与 ``destinations`` 同序等长；
 - 口径守卫：直线不携带时长、直线永不为 ``confirmed``、0 米判为不可测、
-  缺时长降级为 ``estimated``；
+ 缺时长降级为 ``estimated``；
 - POI 检索面只给名单（无坐标/无行政区/无距离），坐标与行政区从详情面来；
-  多值 ``typecode`` 原样保留；平台事实范围外的字段一律不进契约；
+ 多值 ``typecode`` 原样保留；平台事实范围外的字段一律不进契约；
 - 形态偏差（``results``/``pois`` 非列表、下标越界、``dest_id`` 非 1、
-  详情有 id 无名称）一律 fail-closed。
+ 详情有 id 无名称）一律 fail-closed。
 
 全部离线：``call_tool`` 在桩客户端上整体替换，无网络、无真实密钥。
 真实样本（``REAL_DETAIL``/``REAL_DETAIL_NOT_FOUND``/``REAL_SEARCH_POIS``）
-取自 2026-09-27 实探；``type="3"`` 步行样本 37216 米/32543 秒、``type="0"``
+取自 实探；``type="3"`` 步行样本 37216 米/32543 秒、``type="0"``
 直线样本 32676 米/时长 ``"0"`` 同批取得。
 """
 
@@ -49,7 +49,7 @@ from Agent.runtime import HarnessRuntimeError
 _FAKE_KEY = "fake-amap-key-for-tests"
 _PROVIDER = "amap_mcp_streamable_http"
 
-#: 2026-09-27 实探 ``maps_search_detail(B0FFHP9G4M)`` 的**原始**返回（逐字段照抄）。
+#: 实探 ``maps_search_detail(B0FFHG4M)`` 的**原始**返回（逐字段照抄）。
 REAL_DETAIL = {
     "id": "B0FFHP9G4M",
     "name": "停车场(安塞区道路运输管理所东南)",
@@ -125,9 +125,9 @@ def _unavailable(exc: HarnessRuntimeError, capability: str) -> None:
 def _distances(*values, dest_id="1"):
     """``maps_distance`` 响应生成器：按**请求内**位置给出结果。
 
-    每个 ``value`` 是 ``(米, 秒)``；``None`` 表示该位置不给结果。秒为 ``None``
-    则整个 ``duration`` 字段都不出现（对齐缺时长的真实形态）。
-    """
+ 每个 ``value`` 是 ``(米, 秒)``；``None`` 表示该位置不给结果。秒为 ``None``
+ 则整个 ``duration`` 字段都不出现（对齐缺时长的真实形态）。
+ """
     def _reply(name, arguments):
         origins = arguments["origins"].split("|")
         results = []
@@ -331,9 +331,9 @@ class TestDistancePlacement:
     def test_coordless_destination_keeps_its_slot(self):
         """无坐标的候选不进请求，但**下标必须占住**。
 
-        回归：若把"请求内下标"当成"候选下标"，乙之后的所有距离都会挪前一位
-        落到另一个项目上——报告里看不出任何异常。
-        """
+ 回归：若把"请求内下标"当成"候选下标"，乙之后的所有距离都会挪前一位
+ 落到另一个项目上——报告里看不出任何异常。
+ """
         client = _StubClient(_distances((1000, 60), (3000, 180)))
         destinations = [_ref("甲"), _ref("乙", coord=None), _ref("丙")]
         batch = asyncio.run(_distance_adapter(client).measure_distances(
@@ -382,10 +382,10 @@ class TestDistancePlacement:
     def test_chunk_size_is_the_verified_value(self):
         """分片上限必须**取已实测通过的值**，不能凭"更大更省调用"往上抬。
 
-        实测单次送 12 个 ``origins`` 能全量返回；上限究竟多少未知，而超出被
-        静默丢掉的那些会变成"测不出"（它们其实可测）且没有任何报错。哪天要
-        调大这个常量，请先用探针实测新值——这条测试就是那个提醒。
-        """
+ 实测单次送 12 个 ``origins`` 能全量返回；上限究竟多少未知，而超出被
+ 静默丢掉的那些会变成"测不出"（它们其实可测）且没有任何报错。哪天要
+ 调大这个常量，请先用探针实测新值——这条测试就是那个提醒。
+ """
         assert MAX_ORIGINS_PER_CALL == 12
 
 
@@ -487,11 +487,11 @@ class TestDistanceSemantics:
     def test_straight_line_drops_duration(self):
         """提供方对直线返回 ``duration="0"``——照搬就会得到"耗时 0 分钟"。
 
-        实测 ``maps_distance`` ``type="0"``：✅ 32676 米 / 时长 ``"0"``。若按驾车
-        那套映射，``round(0/60)`` 就是 0，且距离与时长齐备还会被标成
-        ``confirmed``，渲染出来是"直线距离 32.7 公里，耗时 0 分钟"。契约里
-        "直线不得携带时长"那条守卫正是为此设的。
-        """
+ 实测 ``maps_distance`` ``type="0"``：✅ 32676 米 / 时长 ``"0"``。若按驾车
+ 那套映射，``round(0/60)`` 就是 0，且距离与时长齐备还会被标成
+ ``confirmed``，渲染出来是"直线距离 32.7 公里，耗时 0 分钟"。契约里
+ "直线不得携带时长"那条守卫正是为此设的。
+ """
         client = _StubClient(_distances((32676, 0)))
         measurement = asyncio.run(
             _distance_adapter(client).measure_distances(
@@ -740,9 +740,9 @@ class TestPoiDetailMapping:
     def test_unknown_id_returns_usable_capability_with_no_hit(self, payload):
         """查无此 ID 是"提供方答复没有这条"，与"我们查不了"是两件事。
 
-        实测形态是**成功返回 + 核心字段全空串**（不是错误），正好落在本模块
-        "顶层无有效 ``id`` 即视为查无"的判据上。
-        """
+ 实测形态是**成功返回 + 核心字段全空串**（不是错误），正好落在本模块
+ "顶层无有效 ``id`` 即视为查无"的判据上。
+ """
         client = _StubClient(lambda name, arguments: dict(payload))
         detail = asyncio.run(_poi_adapter(client).get_poi_detail("B_nope"))
         assert detail.hit is None

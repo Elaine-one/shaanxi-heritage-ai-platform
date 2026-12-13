@@ -1,4 +1,4 @@
-"""C71 one per-step context projection; no destructive checkpoint compaction."""
+""" one per-step context projection; no destructive checkpoint compaction."""
 import json
 import asyncio
 from Agent.core.contracts.immutable import unfreeze_json
@@ -49,9 +49,9 @@ def test_old_exchange_projection_keeps_references_without_fabricating_observatio
 
 
 def test_elided_round_keeps_query_signature_so_research_is_not_repeated():
-    """真实失败轨迹（2026-10-24 卡片入口 run 24fe22df）：模型丢失已查事实后
-    以相同参数重复 query_heritage 25 次。省略注必须保留"查过什么"，否则模型
-    无法判断资料已到手。"""
+    """真实失败轨迹（卡片入口 run 24fe22df）：模型丢失已查事实后
+ 以相同参数重复 query_heritage 25 次。省略注必须保留"查过什么"，否则模型
+ 无法判断资料已到手。"""
     history = [
         exchange(1, "宝鸡社火脸谱", name="query_heritage",
                  arguments={"region": "宝鸡", "limit": 10}),
@@ -112,7 +112,7 @@ def test_small_native_history_and_interaction_order_remain_exact():
     assert project_history(history) == history
 
 
-# ── 2026-10-25：省略注的引用必须完整可执行（不能被 [:600] 切半） ──────────
+# ── 省略注的引用必须完整可执行（不能被 [:600] 切半） ──────────
 
 import re
 import uuid as _uuid

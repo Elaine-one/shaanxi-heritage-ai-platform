@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""浏览器真实多轮验收（T5 §8.2 主体；显式 opt-in，不进 CI 门禁）。
+"""浏览器真实多轮验收（ §8.2 主体；显式 opt-in，不进 CI 门禁）。
 
 **与 tests/e2e 的区别**：E2E 用假模型 + 临时 SQLite（隔离、可重复、进 CI）；
 本脚本用**真实 provider + 真实库**（真实留痕），验证"用户真的能走通"，并
@@ -10,14 +10,14 @@
 - **不跑 migrate**（真实库 schema 由运维负责；跑 migrate 会改业务库结构）；
 - 只读检查/查询非遗项目表（``Heritage``），**绝不新建或修改项目行**；
 - 新建的测试数据只有：1 个唯一用户 + 其 session + 2 条收藏（指向**已存在**的
-  heritage 行）+ 会话及其 Run/工作稿/事件（Agent 侧 ``heritage_agent_v1``）；
+ heritage 行）+ 会话及其 Run/工作稿/事件（Agent 侧 ``heritage_agent_v1``）；
 - 收尾按**精确 id** 删除本次创建的用户/session/收藏/会话（不碰任何历史数据）。
 
 用法（CWD=仓库根；三服务已起）::
 
-    python -m Agent.tests.acceptance.live_browser_journey --probe   # 只读探针
-    python -m Agent.tests.acceptance.live_browser_journey           # 跑多轮
-    python -m Agent.tests.acceptance.live_browser_journey --keep    # 保留数据备查
+ python -m Agent.tests.acceptance.live_browser_journey --probe # 只读探针
+ python -m Agent.tests.acceptance.live_browser_journey # 跑多轮
+ python -m Agent.tests.acceptance.live_browser_journey --keep # 保留数据备查
 """
 
 from __future__ import annotations
@@ -44,11 +44,11 @@ _TEST_USER_SPAN = 9_000_000
 def _django_setup():
     """初始化 Django（**真实库**：backend/.env 的 DB_*；不 migrate）。
 
-    纯同步脚本：Playwright sync API 会在同线程留下 asyncio 状态标记，使
-    Django 误判为"异步上下文"并拒绝同步 ORM。这里显式声明同步使用
-    （``DJANGO_ALLOW_ASYNC_UNSAFE`` 是官方逃生门；本进程确无并发 async
-    ORM 调用）。
-    """
+ 纯同步脚本：Playwright sync API 会在同线程留下 asyncio 状态标记，使
+ Django 误判为"异步上下文"并拒绝同步 ORM。这里显式声明同步使用
+ （``DJANGO_ALLOW_ASYNC_UNSAFE`` 是官方逃生门；本进程确无并发 async
+ ORM 调用）。
+ """
     if str(BACKEND_DIR) not in sys.path:
         sys.path.insert(0, str(BACKEND_DIR))
     import os

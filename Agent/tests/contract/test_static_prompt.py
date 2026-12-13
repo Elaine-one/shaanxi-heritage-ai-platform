@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""T2-4 静态提示 + reminder 分轨 + cached_tokens 契约。
+""" 静态提示 + reminder 分轨 + cached_tokens 契约。
 
 锁定：
 1. 静态核逐字节稳定（不含日期）；动态日期经 reminder 通道；
 2. 分轨渲染：system_core 段为第一条 system 消息、dynamic_reminder 段各成
-   一条稳定次序、其余段并入末条；无 core 标记回退单消息（旧形态）；
-   ``AGENT_STATIC_PROMPT_REMINDER=0`` 关闭分轨（单 system 消息旧形态）；
+ 一条稳定次序、其余段并入末条；无 core 标记回退单消息（旧形态）；
+ ``AGENT_STATIC_PROMPT_REMINDER=0`` 关闭分轨（单 system 消息旧形态）；
 3. ``ModelTokenUsage.cached_tokens``：白名单键读取（OpenAI
-   ``prompt_tokens_details.cached_tokens`` / DashScope
-   ``prompt_cache_hit_tokens``）；provider 未回 → None；负数/非整数/超过
-   prompt_tokens → USAGE_INVALID；
-4. 计费对比验收移至 T5 §8.2.g（本文件只锁请求形态与 usage 解析）。
+ ``prompt_tokens_details.cached_tokens`` / DashScope
+ ``prompt_cache_hit_tokens``）；provider 未回 → None；负数/非整数/超过
+ prompt_tokens → USAGE_INVALID；
+4. 计费对比验收移至 §8.2.g（本文件只锁请求形态与 usage 解析）。
 """
 
 from __future__ import annotations

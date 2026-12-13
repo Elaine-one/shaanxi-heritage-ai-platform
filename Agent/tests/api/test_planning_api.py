@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""规划草稿 API 全链路契约测试（B07-C10；canonical ``/api/v1/planning``）。
+"""规划草稿 API 全链路契约测试（；canonical ``/api/v1/planning``）。
 
 以显式注入构建 app（与既有 API 测试同一身份替身/harness 替身），追加：
 
 - ``InMemoryPlanningDraftStore``：镜像 MySQL owner store 的错误语义
-  （404/403/409）的内存替身；
+ （404/403/409）的内存替身；
 - ``FakeFavoritesProvider``：按请求 session cookie 返回该用户收藏
-  allow-list 投影（与身份替身同构），可注入失败/串号场景。
+ allow-list 投影（与身份替身同构），可注入失败/串号场景。
 
 覆盖：bootstrap（认证/空收藏/失败 fail-closed/不创建草稿）、create-or-get
 幂等（201/200）、手动勾选逐项验证（伪造 ID/不属于本人）、owner 隔离
@@ -94,9 +94,9 @@ from _identity_stub import SessionIdentityProviderStub
 class InMemoryPlanningDraftStore:
     """镜像 ``MySqlPlanningDraftStore`` 错误语义的内存替身（测试专用）。
 
-    ``transition_status`` 在锁内变更（与候选协调器的联合锁原子域配合，
-    B07-C12.1）；``lock`` 是联合锁前提。
-    """
+ ``transition_status`` 在锁内变更（与候选协调器的联合锁原子域配合，
+ ）；``lock`` 是联合锁前提。
+ """
 
     def __init__(self):
         # RLock：协调器联合锁域内（同线程）重入 transition_status 的锁安全。
@@ -170,8 +170,8 @@ class InMemoryPlanningDraftStore:
 
     def transition_status(self, draft_id, actor_user_id, *,
                           expected_status, target_status):
-        """CAS 状态推进（镜像 ``MySqlPlanningDraftStore``；B07-C13：状态
-        推进递增 version——字段更新与状态推进共用乐观并发凭据）。"""
+        """CAS 状态推进（镜像 ``MySqlPlanningDraftStore``；状态
+ 推进递增 version——字段更新与状态推进共用乐观并发凭据）。"""
         with self._lock:
             current = self._by_id.get(draft_id)
             if current is None:
@@ -203,10 +203,10 @@ class InMemoryPlanningDraftStore:
 class FakeFavoritesProvider:
     """按请求 session cookie 返回该用户收藏（与身份替身 sid-<user> 同构）。
 
-    ``fail=True`` 一律抛上游不可用；``fail_on_call=N`` 从第 N 次调用起失败
-    （用于验证 set_fields-only 路径完全不触发收藏读取）；``mismatch_user``
-    使 bridge ``user_id`` 与 actor 不符（交叉断言场景）。
-    """
+ ``fail=True`` 一律抛上游不可用；``fail_on_call=N`` 从第 N 次调用起失败
+ （用于验证 set_fields-only 路径完全不触发收藏读取）；``mismatch_user``
+ 使 bridge ``user_id`` 与 actor 不符（交叉断言场景）。
+ """
 
     def __init__(self, favorites_by_user=None, *, fail=False,
                  fail_on_call=None, mismatch_user=None):
@@ -257,17 +257,17 @@ _DEFAULT_FAVORITES = {
 class _GenerationHarnessStub:
     """harness seam 生成能力替身（API 接线测试专用）。
 
-    以真实 ``TravelGenerationRunner`` 驱动生成（草稿 CAS/Plan/Revision 写入
-    全部走注入的真实 store），Run 侧仅保留最小记录与后台执行——Run 生命
-    周期契约（Thread 守卫/租约/取消/事件/Transcript）由 contract 测试锁定，
-    本替身不重复。其余 harness 能力委托内层 ``InMemoryHeritageHarness``。
-    """
+ 以真实 ``TravelGenerationRunner`` 驱动生成（草稿 CAS/Plan/Revision 写入
+ 全部走注入的真实 store），Run 侧仅保留最小记录与后台执行——Run 生命
+ 周期契约（Thread 守卫/租约/取消/事件/Transcript）由 contract 测试锁定，
+ 本替身不重复。其余 harness 能力委托内层 ``InMemoryHeritageHarness``。
+ """
 
     def __init__(self, inner, *, runner, busy_thread=None, defer_event=None):
         self._inner = inner
         self._runner = runner
         self._busy_thread = busy_thread
-        # B07-C13 T8 构造：受理 Run 但延迟执行——在 start 校验与 runner
+        # 构造：受理 Run 但延迟执行——在 start 校验与 runner
         # 入口之间留出确定性竞态窗口（并发用户动作抢先）。
         self._defer_event = defer_event
         self.runs = {}
@@ -287,7 +287,7 @@ class _GenerationHarnessStub:
                     actor_user_id=record.user_id,
                     emit=lambda message, payload=None: None,
                     is_cancelled=lambda: False,
-                    # B07-C13：start 校验时刻的草稿状态快照透传 runner
+                    # start 校验时刻的草稿状态快照透传 runner
                     # （入口快照 CAS 语义与生产一致）。
                     expected_entry_status=command.expected_entry_status,
                 )
@@ -302,7 +302,7 @@ class _GenerationHarnessStub:
         asyncio.create_task(_drive())
 
     async def find_active_run(self, thread_id):
-        # 活动 Run 发现（B07-C16）：替身的 runs 不在内层 harness 里，
+        # 活动 Run 发现：替身的 runs 不在内层 harness 里，
         # 覆写而非委托（与 find_generation_run 同理）。
         latest = None
         for record in self.runs.values():
@@ -590,7 +590,7 @@ class TestCreateDraft:
 
     def test_bad_heritage_id_format_rejected_422(self, env):
         """格式非法在 schema 层即拒绝（domain 层同一词表文案由 contract
-        测试锁定；API 层验证 fail-closed 422）。"""
+ 测试锁定；API 层验证 fail-closed 422）。"""
         client, _ = env
         thread_id = _create_thread(client)
         r = client.post(
@@ -949,12 +949,12 @@ class TestPatchDraft:
 
 
 class TestSelectionClearingEndToEnd:
-    """取消全部手动勾选（空数组全量替换）端到端（B07-C10.1 P0 修正）。
+    """取消全部手动勾选（空数组全量替换）端到端（ 修正）。
 
-    缺陷回归背景：旧实现领域层以空序列真假值代替业务语义，提交
-    ``selected_heritage_ids: []`` 后旧手动勾选被保留，且同一项目同时
-    落入手动与其余收藏两层。
-    """
+ 缺陷回归背景：旧实现领域层以空序列真假值代替业务语义，提交
+ ``selected_heritage_ids: []`` 后旧手动勾选被保留，且同一项目同时
+ 落入手动与其余收藏两层。
+ """
 
     def _setup(self, client):
         thread_id = _create_thread(client)
@@ -1083,8 +1083,8 @@ class TestSelectionClearingEndToEnd:
 
 class _FixedPlanner:
     """确定性规划替身：返回固定单日行程；``fail``/``gate`` 控制失败与挂起；
-    ``open_items`` 注入 requires_confirmation 待确认项（T9/T10 acknowledge 门）；
-    ``with_transit`` 注入出发段交通可达性选项（B07-C15 响应透出反例）。"""
+ ``open_items`` 注入 requires_confirmation 待确认项（/0 acknowledge 门）；
+ ``with_transit`` 注入出发段交通可达性选项（ 响应透出反例）。"""
 
     def __init__(self, *, fail=False, gate=None, open_items=False,
                  with_transit=False, empty=False):
@@ -1092,7 +1092,7 @@ class _FixedPlanner:
         self.gate = gate  # threading.Event：未 set 时挂起（模拟进行中）
         self.open_items = open_items
         self.with_transit = with_transit
-        self.empty = empty  # B07-C21：blocked 候选（无行程日）场景
+        self.empty = empty  # blocked 候选（无行程日）场景
         self.calls = []
 
     async def plan_itinerary(self, draft, *, origin, transport_mode,
@@ -1109,7 +1109,7 @@ class _FixedPlanner:
             )
         itinerary = _candidate_itinerary(draft, origin)
         if self.empty:
-            # blocked 候选（B07-C21 空行程守卫场景）：无行程日 + 歧义待确认
+            # blocked 候选（ 空行程守卫场景）：无行程日 + 歧义待确认
             itinerary = dataclasses.replace(itinerary, days=(), pending_items=(
                 ItineraryPendingItem(
                     kind="ambiguous_location",
@@ -1207,7 +1207,7 @@ class _GenerationEnv:
 
     def start(self, draft_id, user_id="u1"):
         """R1：``POST /start`` 端点退役——候选产出经 runner 直调（与生产
-        对话工具同一触发面、同一流水线）；保留方法名以最小化用例改动。"""
+ 对话工具同一触发面、同一流水线）；保留方法名以最小化用例改动。"""
         draft = self.planning_repo.get(draft_id, user_id)
         asyncio.run(self.runner(
             run_id="test-run-" + draft_id[:8],
@@ -1265,7 +1265,7 @@ def _generation_env(*, planner=None, busy_thread=None, defer_event=None):
 
 class TestGenerationEndToEnd:
     """start→GENERATING→候选读取→confirm/discard（API + runner + 域全真实，
-    仅 Run 生命周期 seam 用替身；Run 契约由 contract 测试锁定）。"""
+ 仅 Run 生命周期 seam 用替身；Run 契约由 contract 测试锁定）。"""
 
     def _ready_draft(self, env):
         thread_id = _create_thread(env.client)
@@ -1304,7 +1304,7 @@ class TestGenerationEndToEnd:
             )
             assert r.status_code == 409
 
-    # ── 候选确认/废弃原子性（B07-C12.1 故障注入） ────────────────────────
+    # ── 候选确认/废弃原子性（ 故障注入） ────────────────────────
 
     def _generate_candidate(self, env):
         """生成候选并返回 (draft_id, thread_id)。"""
@@ -1316,8 +1316,8 @@ class TestGenerationEndToEnd:
     def _inject_draft_transition(self, env, behavior):
         """把草稿 CAS 替换为注入点：'conflict' 返回 None，'failure' 抛异常。
 
-        返回原绑定方法（finally 中恢复撤销注入）。
-        """
+ 返回原绑定方法（finally 中恢复撤销注入）。
+ """
         original = env.planning_repo.transition_status
 
         def _injected(draft_id, actor_user_id, *, expected_status, target_status):
@@ -1340,8 +1340,8 @@ class TestGenerationEndToEnd:
         return revision_id
 
     def test_candidate_response_carries_weather_attribution_and_source(self):
-        """候选响应反例（B07-C12.1）：事实源坐标 source 与天气窗口归属
-        经 API 透出，不丢失（前端与调用方可追溯地点/来源）。"""
+        """候选响应反例：事实源坐标 source 与天气窗口归属
+ 经 API 透出，不丢失（前端与调用方可追溯地点/来源）。"""
         with _generation_env() as env:
             draft_id, _ = self._generate_candidate(env)
             r = env.candidate(draft_id)
@@ -1357,8 +1357,8 @@ class TestGenerationEndToEnd:
             }]
 
     def test_candidate_response_carries_transit_options(self):
-        """候选响应反例（B07-C15）：出发段交通可达性（含不可达项）结构化
-        透出，字段齐全；不可达项如实呈现（无时长 + 固定说明）。"""
+        """候选响应反例：出发段交通可达性（含不可达项）结构化
+ 透出，字段齐全；不可达项如实呈现（无时长 + 固定说明）。"""
         with _generation_env(planner=_FixedPlanner(with_transit=True)) as env:
             draft_id, _ = self._generate_candidate(env)
             r = env.candidate(draft_id)
@@ -1379,7 +1379,7 @@ class TestGenerationEndToEnd:
             ]
 
     def test_candidate_response_transit_options_absent_is_empty(self):
-        """无交通维度候选（B07-C15 前形状）：响应空列表（向后兼容）。"""
+        """无交通维度候选（ 前形状）：响应空列表（向后兼容）。"""
         with _generation_env() as env:
             draft_id, _ = self._generate_candidate(env)
             r = env.candidate(draft_id)
@@ -1388,7 +1388,7 @@ class TestGenerationEndToEnd:
 
     def test_discard_draft_cas_conflict_leaves_no_half_state(self):
         """discard 第二阶段 CAS 未命中 → 409，revision/指针不得已变更，
-        撤销注入后可重试成功（B07-C12.1 原子性）。"""
+ 撤销注入后可重试成功（ 原子性）。"""
         with _generation_env() as env:
             draft_id, thread_id = self._generate_candidate(env)
             original = self._inject_draft_transition(env, "conflict")
@@ -1416,8 +1416,8 @@ class TestGenerationEndToEnd:
 
     def test_discard_draft_store_failure_leaves_no_half_state(self):
         """discard 第二阶段存储故障 → 请求失败（异常穿透至兜底 500，
-        TestClient 下如实 re-raise），revision/指针不得已变更，
-        撤销注入后可重试成功（B07-C12.1 原子性）。"""
+ TestClient 下如实 re-raise），revision/指针不得已变更，
+ 撤销注入后可重试成功（ 原子性）。"""
         with _generation_env() as env:
             draft_id, thread_id = self._generate_candidate(env)
             original = self._inject_draft_transition(env, "failure")
@@ -1447,7 +1447,7 @@ class TestGenerationEndToEnd:
 
     def test_failure_marks_failed_then_retry(self):
         """R1：start 端点退役——runner 直调的失败同步抛出（Run 受理语义
-        由对话 Run 生命周期承载）；草稿仍如实落 failed 且可显式重试。"""
+ 由对话 Run 生命周期承载）；草稿仍如实落 failed 且可显式重试。"""
         with _generation_env(planner=_FixedPlanner(fail=True)) as env:
             draft_id, _, _ = self._ready_draft(env)
             with pytest.raises(Exception):
@@ -1459,7 +1459,7 @@ class TestGenerationEndToEnd:
             env.start(draft_id)
             env.wait_status(draft_id, {"candidate_ready"})
 
-# ── B07-C13 候选动作反例（T5-T14 验收门） ────────────────────────────────
+# ── 候选动作反例（-4 验收门） ────────────────────────────────
 
 def _ready_draft_in(env):
     thread_id = _create_thread(env.client)
@@ -1471,10 +1471,10 @@ def _ready_draft_in(env):
 def _generate_candidate_in(env, *, expect_status="candidate_ready"):
     """生成候选并返回 (draft_id, thread_id)。
 
-    正式规格 §90：未通过路线质量门的生成**不会**进入 ``candidate_ready``
-    （草稿停在可恢复的 ``ready``）。需要等待该态的用例显式传
-    ``expect_status="ready"``。
-    """
+ 正式规格 §90：未通过路线质量门的生成**不会**进入 ``candidate_ready``
+ （草稿停在可恢复的 ``ready``）。需要等待该态的用例显式传
+ ``expect_status="ready"``。
+ """
     draft_id, thread_id, _ = _ready_draft_in(env)
     env.start(draft_id)
     env.wait_status(draft_id, {expect_status})
@@ -1525,7 +1525,7 @@ def _run_barrier(actions):
 
 
 class TestC13CandidateActionCounterexamples:
-    """反例清单 T5-T14（API 层；批次文档 §4 主反例验收门）。"""
+    """反例清单 -4（API 层；批次文档 §4 主反例验收门）。"""
 
 # ── 能力缺席 / 身份后门 ──────────────────────────────────────────────────
 
@@ -1557,7 +1557,7 @@ class TestCapabilityAndIdentityBoundaries:
         assert r.status_code == 422
 
 
-# ── B07-C16：活动 Run 发现 + 候选裁决审计 ────────────────────────────────
+# ── 活动 Run 发现 + 候选裁决审计 ────────────────────────────────
 
 class _SlowModel:
     """慢模型替身：延迟完成以制造可观察的活动 Run 窗口。"""
@@ -1571,7 +1571,7 @@ class _SlowModel:
 
 
 class TestActiveRunEndpoint:
-    """GET /threads/{thread_id}/runs/active（B07-C16 D-3 刷新恢复基础）。"""
+    """GET /threads/{thread_id}/runs/active（ 刷新恢复基础）。"""
 
     def _start_run(self, client, thread_id, user_id="u1"):
         r = client.post(
@@ -1635,11 +1635,11 @@ class TestActiveRunEndpoint:
 
 
 class TestCandidateAuditTrail:
-    """accept/finalize/discard 裁决审计（B07-C16 D-5：C13 D-3 承接）。
+    """accept/finalize/discard 裁决审计（ 承接）。
 
-    审计记录 append-only；仅成功动作产生记录（失败动作零记录，不伪造
-    审计事实）；字段含动作、actor、draft、revision、plan、version 与结果。
-    """
+ 审计记录 append-only；仅成功动作产生记录（失败动作零记录，不伪造
+ 审计事实）；字段含动作、actor、draft、revision、plan、version 与结果。
+ """
 
     def _audit(self, env):
         return env.client.app.state.deps.candidate_audit.records()

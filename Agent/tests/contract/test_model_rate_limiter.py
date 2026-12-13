@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T1-6 契约：模型级限流（可选、默认关、单进程语义）。
+""" 契约：模型级限流（可选、默认关、单进程语义）。
 
 锁定：
 1. 默认关闭：不注入限流器时不产生任何对象/等待（零开销）；
 2. 开启时按 ``InMemoryRateLimiter`` 令牌桶语义阻塞等待（单进程）；
 3. 配置显式校验：ENABLED 只接受 0/1，RPS 必须正数，BURST ≥1；
 4. 取消穿透：限流等待期间取消 → CancelledError 原样传播（不被吞成
-   provider 失败）。
+ provider 失败）。
 """
 from __future__ import annotations
 

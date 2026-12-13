@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""HtmlReportRenderer 契约测试（B07-C14；B07-C29 视觉重做与脚本放行）。
+"""HtmlReportRenderer 契约测试（； 视觉重做与脚本放行）。
 
 固化报告安全投影的硬边界（批次 §4 R1/R2/R3）：
 
 - R1 COMMITTED 门：非 COMMITTED 状态一律 VALIDATION_ERROR 拒绝
-  （输入只接受已最终确认的不可变 revision）；
+ （输入只接受已最终确认的不可变 revision）；
 - R2 注入反例：自由文本字段全部填注入载荷 → 注入载荷**逐字不出现在
-  输出中**、无未闭合属性，且整篇无任何 ``src=``/``href=`` 属性（模板
-  零属性插值硬约束，扩字段时不得破坏）；
+ 输出中**、无未闭合属性，且整篇无任何 ``src=``/``href=`` 属性（模板
+ 零属性插值硬约束，扩字段时不得破坏）；
 - R3 输出承载校验回归：``RenderedReport`` 域校验不被破坏（空内容
-  拒绝；renderer 只产 html）；
+ 拒绝；renderer 只产 html）；
 - 附：空值克制（无内容段落整段省略）与必现段落（封面/尾注）。
 
-B07-C29 起报告带交互（目录/折叠/放大/打印/下载），原「整篇零
+ 起报告带交互（目录/折叠/放大/打印/下载），原「整篇零
 ``<script>``」约束被**收窄为「只有一个 script 且它就是模块常量」**——
 比原断言更强：注入的 ``<script>`` 依旧不出现、依旧不可执行，而报告
 自身那一段是字节可核对的白名单。配套的 CSP 放行是同一常量的内容哈希，
@@ -73,13 +73,13 @@ INJECTION_ATTR = '<img src=x onerror=alert(2)>"\'&<>'
 def _print_block(content: str) -> str:
     """切出**真正的** ``@media print { … }`` 块。
 
-    不能用 ``content.split("@media print")[1]``：样式表顶部的中文注释里
-    就写着"见 @media print"，``[1]`` 拿到的是"从那条注释到文档结尾"，
-    里面包含大半张样式表与整个 body——于是 ``assert ".to-top" in
-    print_block`` 这类断言会**恒真**（``.to-top`` 的基础规则本来就在
-    里面），把整个 ``@media print`` 块删光测试照样绿。定位必须锚在
-    ``@media print {`` 的**花括号**上，并以紧随的 ``</style>`` 收尾。
-    """
+ 不能用 ``content.split("@media print")[1]``：样式表顶部的中文注释里
+ 就写着"见 @media print"，``[1]`` 拿到的是"从那条注释到文档结尾"，
+ 里面包含大半张样式表与整个 body——于是 ``assert ".to-top" in
+ print_block`` 这类断言会**恒真**（``.to-top`` 的基础规则本来就在
+ 里面），把整个 ``@media print`` 块删光测试照样绿。定位必须锚在
+ ``@media print {`` 的**花括号**上，并以紧随的 ``</style>`` 收尾。
+ """
     marker = "@media print {"
     if marker not in content:
         return ""
@@ -211,7 +211,7 @@ def test_r2_full_field_injection_is_escaped():
     renderer = HtmlReportRenderer()
     report = renderer.render(_full_revision())
     content = report.content
-    # B07-C29：报告含自身脚本，故不再断言「整篇无 <script>」（那会连
+    # 报告含自身脚本，故不再断言「整篇无 <script>」（那会连
     # 报告的交互一起禁掉）。改断言**注入载荷逐字不可执行**——两个载荷
     # 都是完整的可执行片段，原样出现即等于可执行；转义形态另行断言。
     assert INJECTION not in content
@@ -220,7 +220,7 @@ def test_r2_full_field_injection_is_escaped():
     assert "&lt;script&gt;" in content
     assert "&lt;img" in content
     assert "&quot;" in content or "&#x27;" in content
-    # B07-C37：报告已不再渲染任何 <img>（图集随自包含方案下线）。转义后的
+    # 报告已不再渲染任何 <img>（图集随自包含方案下线）。转义后的
     # 注入载荷里仍会以 "&lt;img" 文本形态出现（上面已断言），所以这里按
     # 「没有任何 img 标签」而不是「img 只带 src」来把关。
     assert "<img" not in content
@@ -233,9 +233,9 @@ def test_r2_full_field_injection_is_escaped():
 class _StructureCollector(HTMLParser):
     """收集 (tag, attrs) 结构节点（用于零属性插值断言）。
 
-    ``nodes`` 是去重集合（供结构形状比对）；``ordered`` 保留文档顺序
-    （供「目录条目与锚点同序」这类断言——集合无序，顺序断言必须另取）。
-    """
+ ``nodes`` 是去重集合（供结构形状比对）；``ordered`` 保留文档顺序
+ （供「目录条目与锚点同序」这类断言——集合无序，顺序断言必须另取）。
+ """
 
     def __init__(self):
         super().__init__()
@@ -270,13 +270,13 @@ def _shape(struct: _StructureCollector) -> set:
 
 def test_r2_parsed_structure_identical_to_clean_baseline():
     """模板硬约束的精确语义：注入版解析后 DOM 结构（全部 tag 与属性
-    键值）与干净版完全一致——插值只出现在文本位置，封死属性上下文
-    与 javascript: URL 注入面。"""
+ 键值）与干净版完全一致——插值只出现在文本位置，封死属性上下文
+ 与 javascript: URL 注入面。"""
     renderer = HtmlReportRenderer()
     clean = renderer.render(_full_revision(name="安塞腰鼓"))
     dirty = renderer.render(_full_revision())
     dirty_struct = _structure(dirty.content)
-    # 禁用标签（外部资源/嵌套上下文/表单）零出现。script 自 B07-C29 起
+    # 禁用标签（外部资源/嵌套上下文/表单）零出现。script 自 起
     # 放行报告自身那一段（唯一、无属性、逐字等于常量），svg 放行路线示意
     # 图（几何只有数值，详见 test_route_map_svg_is_numeric_only），button
     # 是目录与操作条——三者都不再是「零出现」，改为按更严的形态约束。
@@ -291,12 +291,12 @@ def test_r2_parsed_structure_identical_to_clean_baseline():
 
 
 def test_r2_buttons_and_scripts_carry_only_fixed_attributes():
-    """B07-C29 新增的交互元素只带固定属性（交互靠脚本绑定，不带内联处理器）。
+    """ 新增的交互元素只带固定属性（交互靠脚本绑定，不带内联处理器）。
 
-    ``<script>`` 必须无属性（不能是 ``<script src=…>`` 之类的加载位）；
-    ``<button>`` 只能有 ``type``/``class``/``data-*``——``on*`` 事件属性
-    一旦出现即说明有人试图绕过脚本做内联执行。
-    """
+ ``<script>`` 必须无属性（不能是 ``<script src=…>`` 之类的加载位）；
+ ``<button>`` 只能有 ``type``/``class``/``data-*``——``on*`` 事件属性
+ 一旦出现即说明有人试图绕过脚本做内联执行。
+ """
     struct = _structure(HtmlReportRenderer().render(_full_revision()).content)
     for tag, attrs in struct.nodes:
         if tag == "script":
@@ -304,7 +304,7 @@ def test_r2_buttons_and_scripts_carry_only_fixed_attributes():
         if tag == "button":
             keys = {key for key, _ in attrs}
             assert not any(key.startswith("on") for key in keys), keys
-            # B07-C37：「返回顶部」按钮多两个无脚本依赖的属性——``id`` 是
+            # 「返回顶部」按钮多两个无脚本依赖的属性——``id`` 是
             # 脚本的挂点，``aria-label`` 是无文字图标的可达名。两者都是
             # 模块字面量，不构成注入面。
             assert keys <= {
@@ -317,11 +317,11 @@ def test_r2_buttons_and_scripts_carry_only_fixed_attributes():
 def test_r2_only_script_is_the_module_constant():
     """报告里唯一的 ``<script>`` 就是渲染器常量本身。
 
-    B07-C29 用「内容哈希 CSP」替代「整篇禁脚本」放行交互——哈希只对
-    字节完全一致的脚本生效，所以这里断言的就是白名单本身：脚本多一段
-    或少一段都会让本例红，同时注入的 ``<script>`` 因不在白名单里而被
-    CSP 拒执行。配套断言见 ``test_report_script_csp_*``。
-    """
+ 用「内容哈希 CSP」替代「整篇禁脚本」放行交互——哈希只对
+ 字节完全一致的脚本生效，所以这里断言的就是白名单本身：脚本多一段
+ 或少一段都会让本例红，同时注入的 ``<script>`` 因不在白名单里而被
+ CSP 拒执行。配套断言见 ``test_report_script_csp_*``。
+ """
     renderer = HtmlReportRenderer()
     scripts = re.findall(
         r"<script[^>]*>(.*?)</script>", renderer.render(
@@ -351,10 +351,10 @@ def test_report_script_csp_source_is_hash_of_the_constant():
 def test_report_script_touches_no_storage_or_network():
     """不透明源（sandbox 无 allow-same-origin）下存储与网络必然抛错。
 
-    脚本不得依赖 localStorage / sessionStorage / document.cookie /
-    fetch / XHR——不是「已处理异常」，而是根本不该出现：一旦出现，勾选
-    记忆等功能在真实宿主里会静默失效（在测试环境却看似正常）。
-    """
+ 脚本不得依赖 localStorage / sessionStorage / document.cookie /
+ fetch / XHR——不是「已处理异常」，而是根本不该出现：一旦出现，勾选
+ 记忆等功能在真实宿主里会静默失效（在测试环境却看似正常）。
+ """
     for forbidden in ("localStorage", "sessionStorage", "document.cookie",
                       "fetch(", "XMLHttpRequest", "eval(", "Function("):
         assert forbidden not in REPORT_SCRIPT, forbidden
@@ -363,18 +363,18 @@ def test_report_script_touches_no_storage_or_network():
 
 
 def test_report_carries_no_external_reference():
-    """B07-C37 自包含红线：**导出件里不许有任何引用属性**。
+    """ 自包含红线：**导出件里不许有任何引用属性**。
 
-    为什么这条必须存在：报告的 CSP 只在**服务端响应头**里，下载件在
-    ``file://`` 下完全没有这层保护——站内预览好好的，导出后那些引用
-    当场失效，且**没有任何机制会报错**。静态断言是唯一的保险。
+ 为什么这条必须存在：报告的 CSP 只在**服务端响应头**里，下载件在
+ ``file://`` 下完全没有这层保护——站内预览好好的，导出后那些引用
+ 当场失效，且**没有任何机制会报错**。静态断言是唯一的保险。
 
-    口径收紧到**零**（含 ``data:``）：``data:`` URI 在没有 CSP 的 ``file://``
-    环境里恰恰是最容易被拿来塞东西的形态，放行它等于把红线从「零外部引用」
-    悄悄降级成「零外部 HTTP 引用」。报告当前一条引用都不生成（正文无
-    ``<img>``、无外链，``#`` 锚点由脚本 ``setAttribute`` 产生、不在静态
-    标记里），所以按零断言即可。
-    """
+ 口径收紧到**零**（含 ``data:``）：``data:`` URI 在没有 CSP 的 ``file://``
+ 环境里恰恰是最容易被拿来塞东西的形态，放行它等于把红线从「零外部引用」
+ 悄悄降级成「零外部 HTTP 引用」。报告当前一条引用都不生成（正文无
+ ``<img>``、无外链，``#`` 锚点由脚本 ``setAttribute`` 产生、不在静态
+ 标记里），所以按零断言即可。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     struct = _structure(content)
     offenders = [
@@ -387,18 +387,18 @@ def test_report_carries_no_external_reference():
 
 
 def test_report_renders_no_img_and_no_lightbox():
-    """B07-C37：图集与灯箱**整体下线**，不留残余。
+    """图集与灯箱**整体下线**，不留残余。
 
-    两条反向断言（原本它们各有一条正向断言）：
+ 两条反向断言（原本它们各有一条正向断言）：
 
-    - 没有 ``<img>``：图集已随自包含方案移除；
-    - 没有灯箱容器、没有 ``[data-zoom]`` 挂点、没有 ``gallery`` 容器：
-      「点图看大图」依赖三者配套，缺一就是「看着能点、点了没反应」，
-      图既已下线，留着就是永不触发的死代码。
+ - 没有 ``<img>``：图集已随自包含方案移除；
+ - 没有灯箱容器、没有 ``[data-zoom]`` 挂点、没有 ``gallery`` 容器：
+ 「点图看大图」依赖三者配套，缺一就是「看着能点、点了没反应」，
+ 图既已下线，留着就是永不触发的死代码。
 
-    同时把住统计卡：「项目图集」卡随图集一并移除——不渲染图却显示
-    "图集 N 张"，比不出这张卡更糟。
-    """
+ 同时把住统计卡：「项目图集」卡随图集一并移除——不渲染图却显示
+ "图集 N 张"，比不出这张卡更糟。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     struct = _structure(content)
     assert not [attrs for tag, attrs in struct.nodes if tag == "img"]
@@ -411,7 +411,7 @@ def test_report_renders_no_img_and_no_lightbox():
     assert _full_revision().itinerary.profiles[0].image_paths
 
 
-# ── B07-C29：路线示意图（真实坐标投影） ────────────────────────────────────
+# ── 路线示意图（真实坐标投影） ────────────────────────────────────
 
 def _two_stop_revision(lngs, lats, *, precision=LocationPrecision.EXACT):
     """按给定经纬度造一个两日各一站点的 revision（驱动示意图）。"""
@@ -447,13 +447,13 @@ def _two_stop_revision(lngs, lats, *, precision=LocationPrecision.EXACT):
 def test_route_map_svg_is_numeric_only():
     """示意图的几何属性只能是数值：坐标是「数出来的」不是「拼出来的」。
 
-    ``points``/``cx``/``cy``/``r``/``viewBox`` 的取值形态逐个核对——注入
-    载荷若能进入这些属性位，必然是非数值字符。这里同时把住 B07-C29 放行
-    ``<svg>`` 之后新增的属性面。
+ ``points``/``cx``/``cy``/``r``/``viewBox`` 的取值形态逐个核对——注入
+ 载荷若能进入这些属性位，必然是非数值字符。这里同时把住 放行
+ ``<svg>`` 之后新增的属性面。
 
-    B07-C37：文档里现在有**两类** svg（示意图 + 回纹装饰带），故逐个
-    子树核对，取代原先"全文只有一个 svg"的全文档计数。
-    """
+ 文档里现在有**两类** svg（示意图 + 回纹装饰带），故逐个
+ 子树核对，取代原先"全文只有一个 svg"的全文档计数。
+ """
     renderer = HtmlReportRenderer()
     revision = _two_stop_revision(["109.32", "110.09"], ["36.86", "34.57"])
     content = renderer.render(revision).content
@@ -489,8 +489,8 @@ def test_route_map_svg_is_numeric_only():
 
 def test_route_map_projection_stays_inside_viewbox():
     """投影出的全部坐标必须落在 viewBox 内——极区/极端经度不得把点甩出
-    画布。P5-c 起 viewBox 是内容包围盒的裁切（不再是固定 720×400），
-    断言按**实际渲染出的 viewBox** 逐例核对，并夹在原画布量程内。"""
+ 画布。 起 viewBox 是内容包围盒的裁切（不再是固定 720×400），
+ 断言按**实际渲染出的 viewBox** 逐例核对，并夹在原画布量程内。"""
     renderer = HtmlReportRenderer()
     for lngs, lats in (
         (["109.32", "110.09"], ["36.86", "34.57"]),
@@ -518,10 +518,10 @@ def test_route_map_projection_stays_inside_viewbox():
 def test_parse_coord_rejects_non_finite_and_out_of_range():
     """渲染器的坐标闸门（第二道防线）。
 
-    领域层 ``_COORD_PATTERN`` 已在构造期拦住非数值与越界坐标；这里单测
-    渲染器这一侧——它可能被直接喂入手工构造的对象（模块 docstring 已声明
-    渲染器是纯函数、不假设调用方一定走过领域层），闸门必须自己站得住。
-    """
+ 领域层 ``_COORD_PATTERN`` 已在构造期拦住非数值与越界坐标；这里单测
+ 渲染器这一侧——它可能被直接喂入手工构造的对象（模块 docstring 已声明
+ 渲染器是纯函数、不假设调用方一定走过领域层），闸门必须自己站得住。
+ """
     for bad in (None, "", "nan", "inf", "abc", "1e400", "999", "-999",
                 True, object(), [1.0]):
         assert _parse_coord(bad, -180.0, 180.0) is None, bad
@@ -536,13 +536,13 @@ def test_parse_coord_rejects_non_finite_and_out_of_range():
 def test_route_map_omitted_without_enough_real_coordinates():
     """缺坐标就不画：不足两个有效点、或坐标全重合 → 整段省略。
 
-    这是「不伪造」的红线——不能为了好看而给没有坐标的站点编一个位置。
+ 这是「不伪造」的红线——不能为了好看而给没有坐标的站点编一个位置。
 
-    B07-C37：文档里另有回纹装饰带（``fret-band``）与类别标识
-    （``heritage-mark``），它们是**纯装饰**、与坐标无关，故断言收窄到
-    「路线示意图不出现」而不是「文档里没有 svg」——后者会随装饰元素增减
-    反复失效，起不到守门作用。
-    """
+ 文档里另有回纹装饰带（``fret-band``）与类别标识
+ （``heritage-mark``），它们是**纯装饰**、与坐标无关，故断言收窄到
+ 「路线示意图不出现」而不是「文档里没有 svg」——后者会随装饰元素增减
+ 反复失效，起不到守门作用。
+ """
     renderer = HtmlReportRenderer()
     # 只有一个站有坐标。
     thin = renderer.render(
@@ -574,7 +574,7 @@ def test_route_map_caption_disclaims_straight_lines():
     assert "不是实际行车路径" in content
 
 
-# ── B07-C29：交互可及性（目录 / 折叠 / 打印 / 下载） ──────────────────────
+# ── 交互可及性（目录 / 折叠 / 打印 / 下载） ──────────────────────
 
 def test_report_exposes_interaction_affordances():
     """报告带操作条：收起全部 / 打印 / 下载，三者都由脚本按 data-act 绑定。"""
@@ -597,11 +597,11 @@ def test_report_exposes_interaction_affordances():
 
 
 def test_toc_targets_exist_and_cover_every_section():
-    """目录条目与实际锚点同源（B07-C29）：不悬空、不漏项、同序。
+    """目录条目与实际锚点同源：不悬空、不漏项、同序。
 
-    目录是「点一下就跳过去」，锚点对不上就是坏功能。逐个核对 data-scroll
-    指向的 id 都真实存在，且顺序与 section 出现顺序完全一致。
-    """
+ 目录是「点一下就跳过去」，锚点对不上就是坏功能。逐个核对 data-scroll
+ 指向的 id 都真实存在，且顺序与 section 出现顺序完全一致。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     section_ids = [
         dict(attrs).get("id") for tag, attrs in _structure(
@@ -618,8 +618,8 @@ def test_toc_targets_exist_and_cover_every_section():
 def test_toc_omitted_when_fewer_than_two_sections():
     """段落不足两节时不出目录——单项目录是无意义的装饰。
 
-    按元素而非类名断言：``.report-nav`` 这条 CSS 规则恒在样式表里。
-    """
+ 按元素而非类名断言：``.report-nav`` 这条 CSS 规则恒在样式表里。
+ """
     itinerary = CandidateItinerary(
         itinerary_id="itin-thin", draft_id="draft-1", origin=_origin(),
     )
@@ -659,7 +659,7 @@ def test_render_committed_contains_expected_sections():
 
 def test_render_blocked_candidate_omits_empty_sections():
     """空值克制：blocked 候选（无 days/legs/weather/待确认）只渲染封面
-    与尾注，不渲染占位假数据。"""
+ 与尾注，不渲染占位假数据。"""
     itinerary = CandidateItinerary(
         itinerary_id="itin-blocked", draft_id="draft-1", origin=_origin(),
         pending_items=(
@@ -679,7 +679,7 @@ def test_render_blocked_candidate_omits_empty_sections():
     assert "陕西非遗旅行规划报告" in content
 
 
-# ── B07-C21 叙述层：模型撰写的可读性文本进报告 ────────────────────────────
+# ── 叙述层：模型撰写的可读性文本进报告 ────────────────────────────
 
 
 def _narrated_revision(name=INJECTION):
@@ -714,15 +714,15 @@ def test_narration_sections_render_in_order():
         "店铺营业时间请自行核实",
     ):
         assert fragment in content
-    # P5-c：AI 免责不再整段铺垫正文，参考口径统一收在文末尾注。
+    # AI 免责不再整段铺垫正文，参考口径统一收在文末尾注。
     assert "以下内容由 AI 撰写" not in content
     assert "本报告由 AI 生成，仅供出行参考" in content
 
 
 def test_practical_notes_live_with_daily_stops_and_background_block_removed():
-    """P5-c：看点/提示留在逐日与项目卡片；「了解非遗背景」整块移除——
-    报告为出行服务，背景知识与逐卡重复的免责不占版面；参考口径收拢为
-    项目段尾一行。"""
+    """看点/提示留在逐日与项目卡片；「了解非遗背景」整块移除——
+ 报告为出行服务，背景知识与逐卡重复的免责不占版面；参考口径收拢为
+ 项目段尾一行。"""
     content = HtmlReportRenderer().render(_narrated_revision(name="安塞腰鼓")).content
     daily = content.split('id="sec-days"', 1)[1].split('id="sec-profiles"', 1)[0]
     assert "看点：" in daily
@@ -746,9 +746,9 @@ def test_report_prompt_keeps_discretion_without_length_quotas():
 def test_narration_text_is_escaped():
     """叙述是模型自由文本：注入载荷必须全部转义（与事实字段同闸）。
 
-    B07-C29 起报告带脚本，故断言「注入载荷逐字不可执行」而非「整篇无
-    ``<script>``」——见 test_r2_only_script_is_the_module_constant。
-    """
+ 起报告带脚本，故断言「注入载荷逐字不可执行」而非「整篇无
+ ``<script>``」——见 test_r2_only_script_is_the_module_constant。
+ """
     renderer = HtmlReportRenderer()
     content = renderer.render(_narrated_revision()).content
     assert INJECTION not in content
@@ -783,7 +783,7 @@ def test_empty_narration_omits_all_narration_sections():
 
 
 def _suggestion_narrated_revision(name=INJECTION):
-    """在叙述上附加 P5-b 建议字段族（自由文本全部填注入载荷）。"""
+    """在叙述上附加 建议字段族（自由文本全部填注入载荷）。"""
     base = _narrated_revision(name=name)
     itinerary = dataclasses.replace(
         base.itinerary,
@@ -803,7 +803,7 @@ def _suggestion_narrated_revision(name=INJECTION):
 
 
 def test_suggestion_sections_render_in_order():
-    """P5-b：住宿锚点/美食/预算/出发前清单按序入报告并带固定口径尾注。"""
+    """住宿锚点/美食/预算/出发前清单按序入报告并带固定口径尾注。"""
     content = HtmlReportRenderer().render(
         _suggestion_narrated_revision(name="安塞腰鼓")).content
     for fragment in (
@@ -856,19 +856,19 @@ def test_checklist_is_interactive_and_grouped_by_phase():
     assert 'class="chk-how"' in content
 
 
-# ── B07-C37：非遗装饰（类别标识 + 回纹带） ──────────────────────────────
+# ── 非遗装饰（类别标识 + 回纹带） ──────────────────────────────
 
 def test_category_mark_is_chosen_by_real_category_only():
     """类别标识按业务库真实 ``category`` 取，**取不到就不画**。
 
-    三条纪律的守门：
+ 三条纪律的守门：
 
-    1. 命中已知类别 → 出一个 ``aria-hidden`` 的 svg（纯装饰，不进无障碍树）；
-    2. 未命中 → **返回空串**，不猜、不兜底成"通用图形"（那会让每个项目
-       都长出同一个纹样，等于假装自己知道类别）；
-    3. 类别是**开放词表**（业务库可给任何真实取值），故断言按子串命中，
-       而不是按全等。
-    """
+ 1. 命中已知类别 → 出一个 ``aria-hidden`` 的 svg（纯装饰，不进无障碍树）；
+ 2. 未命中 → **返回空串**，不猜、不兜底成"通用图形"（那会让每个项目
+ 都长出同一个纹样，等于假装自己知道类别）；
+ 3. 类别是**开放词表**（业务库可给任何真实取值），故断言按子串命中，
+ 而不是按全等。
+ """
     for keyword, _ in _CATEGORY_MARKS:
         mark = _heritage_mark("传统" + keyword)
         assert mark.startswith('<svg class="heritage-mark"'), (keyword, mark)
@@ -890,12 +890,12 @@ def test_category_mark_is_chosen_by_real_category_only():
 def test_category_mark_is_reachable_for_real_category_values():
     """用**业务库真实取值**测，而不是拿常量自己测自己。
 
-    初版的守门用例是 ``_heritage_mark("传统" + keyword)`` 遍历常量自身，
-    于是构造出的是"传统游艺"这种**现实中不存在的**串——真实取值是
-    「传统体育、游艺与杂技」，它同时含"体育"与"游艺"两个子串，而匹配
-    是首次命中即返回。这条用例因此看不见"游艺条目排在末尾 ⇒ 永不可达"
-    这个真实缺陷。
-    """
+ 初版的守门用例是 ``_heritage_mark("传统" + keyword)`` 遍历常量自身，
+ 于是构造出的是"传统游艺"这种**现实中不存在的**串——真实取值是
+ 「传统体育、游艺与杂技」，它同时含"体育"与"游艺"两个子串，而匹配
+ 是首次命中即返回。这条用例因此看不见"游艺条目排在末尾 ⇒ 永不可达"
+ 这个真实缺陷。
+ """
     # 十类非遗的实际类别名（国标分类口径）。
     real_values = {
         "传统美术": "美术", "传统技艺": "技艺", "传统戏剧": "戏剧",
@@ -920,10 +920,10 @@ def test_category_mark_is_reachable_for_real_category_values():
 def test_category_mark_never_depends_on_project_identity():
     """**禁止"一项目一图形"**：图形只由 ``category`` 决定，与项目名/ID 无关。
 
-    这是本项最容易在日后被违反的一条——给某个项目配专属纹样看起来很
-    "用心"，但会让读者以为那纹样就是该项目的标志，而平台并无此事实。
-    断言方式：同一类别下两个不同项目名，必须拿到**完全相同**的图形。
-    """
+ 这是本项最容易在日后被违反的一条——给某个项目配专属纹样看起来很
+ "用心"，但会让读者以为那纹样就是该项目的标志，而平台并无此事实。
+ 断言方式：同一类别下两个不同项目名，必须拿到**完全相同**的图形。
+ """
     a = _heritage_mark("传统音乐")
     b = _heritage_mark("传统音乐")
     assert a == b and a != ""
@@ -934,9 +934,9 @@ def test_category_mark_never_depends_on_project_identity():
 def test_fret_band_is_purely_decorative():
     """回纹带是**纯装饰**：每个 section 标题后一条，几何是模块常量。
 
-    守两条：不得带引用面/事件属性；不得依赖数据（同一份报告里每条带子
-    完全相同——带子若随内容变化，就说明混进了数据）。
-    """
+ 守两条：不得带引用面/事件属性；不得依赖数据（同一份报告里每条带子
+ 完全相同——带子若随内容变化，就说明混进了数据）。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     bands = re.findall(r'<svg class="fret-band".*?</svg>', content, re.DOTALL)
     assert bands, "每个段落标题后应有一条回纹带"
@@ -950,18 +950,18 @@ def test_fret_band_is_purely_decorative():
                 assert key not in {"href", "xlink:href", "src"}, (tag, key)
 
 
-# ── B07-C37：实用信息（静态通用事实） ────────────────────────────────────
+# ── 实用信息（静态通用事实） ────────────────────────────────────
 
 def test_practical_section_is_static_and_disclaimed():
     """实用信息段是**静态通用事实**，且自带"非当地核实"标注。
 
-    守纪律：内容与行程无关（同一份报告里只出现一次、不随 itinerary 变化）、
-    勾选条目带 ``data-check`` 挂点、整段带免责句。
-    """
+ 守纪律：内容与行程无关（同一份报告里只出现一次、不随 itinerary 变化）、
+ 勾选条目带 ``data-check`` 挂点、整段带免责句。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     assert 'id="sec-practical"' in content
     assert "非针对本次行程的当地核实结果" in content
-    # 勾选条目必须真的存在——这正是 B07-C37 修的那个空壳（此前
+    # 勾选条目必须真的存在——这正是 修的那个空壳（此前
     # data-check 只出现在脚本里，正文零条目）。
     items = re.findall(r'<li class="check-item" data-check="([^"]+)"', content)
     assert items, "勾选清单必须有真实条目（否则 data-check 是空壳）"
@@ -977,14 +977,14 @@ def test_practical_section_is_static_and_disclaimed():
 def test_practical_section_says_nothing_about_this_trip():
     """实用信息**不得**出现任何与本次行程绑定的断言。
 
-    守的是"绝不编造"的红线：景区开放时间、门票、预约方式平台无事实来源。
+ 守的是"绝不编造"的红线：景区开放时间、门票、预约方式平台无事实来源。
 
-    口径不能是"整段不含这些词"——本段的**免责句本身**就要提到"开放时间、
-    门票、预约……请以官方渠道公示为准"，那是**否定式指引**（把责任推回官方
-    渠道），恰恰是本段该有的东西。所以改为按**肯定式断言**检测：黑名单词
-    后面跟着时间/价格/动作的具体取值（如"8:30""XX 元""需提前预约"）才算
-    违规；后面跟着"以官方渠道为准"这类免责指向是允许的。
-    """
+ 口径不能是"整段不含这些词"——本段的**免责句本身**就要提到"开放时间、
+ 门票、预约……请以官方渠道公示为准"，那是**否定式指引**（把责任推回官方
+ 渠道），恰恰是本段该有的东西。所以改为按**肯定式断言**检测：黑名单词
+ 后面跟着时间/价格/动作的具体取值（如"8:30""XX 元""需提前预约"）才算
+ 违规；后面跟着"以官方渠道为准"这类免责指向是允许的。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     body = content[content.index('id="sec-practical"'):]
     body = body[:body.index("</section>")]
@@ -999,13 +999,13 @@ def test_practical_section_says_nothing_about_this_trip():
     assert "以官方渠道公示为准" in body
 
 
-# ── B07-C37：返回顶部 ───────────────────────────────────────────────────
+# ── 返回顶部 ───────────────────────────────────────────────────
 
 def test_to_top_button_is_wired_to_the_script():
     """返回顶部按钮与脚本挂点同名：少一个就整体失效。
 
-    沿用 B07-C29 灯箱那条"看着能点就得真能点"的探针口径。
-    """
+ 沿用 灯箱那条"看着能点就得真能点"的探针口径。
+ """
     content = HtmlReportRenderer().render(_full_revision()).content
     assert 'id="report-to-top"' in content
     assert "report-to-top" in REPORT_SCRIPT
@@ -1017,7 +1017,7 @@ def test_to_top_button_is_wired_to_the_script():
     assert ".to-top" in print_block
 
 
-# ── B07-C37：交通方式前缀（命名约定，判据从严） ────────────────────────
+# ── 交通方式前缀（命名约定，判据从严） ────────────────────────
 
 def _travel_block(label: str):
     return ItineraryTimeBlock(
@@ -1061,10 +1061,10 @@ def _mode_revision(legs, block_label="前往 站点A"):
 class TestTravelModeHint:
     """按站点名匹配路线腿的四种分支（这段逻辑此前零覆盖）。
 
-    它依赖 ``_TRAVEL_LABEL_PREFIX`` 与引擎那行
-    ``label = "前往 " + leg.to_location.name`` 的**字符串约定**，是最该有
-    守门用例的地方。
-    """
+ 它依赖 ``_TRAVEL_LABEL_PREFIX`` 与引擎那行
+ ``label = "前往 " + leg.to_location.name`` 的**字符串约定**，是最该有
+ 守门用例的地方。
+ """
 
     def test_unique_match_shows_the_mode(self):
         content = HtmlReportRenderer().render(_mode_revision(())).content
@@ -1108,11 +1108,11 @@ class TestTravelModeHint:
     def test_unknown_mode_in_vocabulary_is_not_shown(self):
         """方式不在受控词表 ⇒ **时间轴上**不显示（开放词表不猜语义）。
 
-        注意断言范围：「路线估算」段本来就按
-        ``_TRANSPORT_LABELS.get(mode, mode)`` **原样呈现**未知方式（开放
-        词表不猜测语义，既有纪律），所以 ``teleport`` 出现在报告里是对的。
-        这里守的是时间轴那一处不得拿未受控的词去拼前缀。
-        """
+ 注意断言范围：「路线估算」段本来就按
+ ``_TRANSPORT_LABELS.get(mode, mode)`` **原样呈现**未知方式（开放
+ 词表不猜测语义，既有纪律），所以 ``teleport`` 出现在报告里是对的。
+ 这里守的是时间轴那一处不得拿未受控的词去拼前缀。
+ """
         stop = _clean_stop()
         legs = (ItineraryLeg(
             from_location=_origin(), to_location=stop.location,

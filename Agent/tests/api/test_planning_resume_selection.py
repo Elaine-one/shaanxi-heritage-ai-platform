@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""批量提问中的收藏项目题：真实 resume 入口 + 真实落库（2026-11-08）。
+"""批量提问中的收藏项目题：真实 resume 入口 + 真实落库。
 
 背景（集成审查缺口）：批量 sink 用顶层 ``interaction.options``（批量为空）
 校验项目选择，合法答案被静默跳过——HTTP 200、草稿没写；非法/互斥冲突也
@@ -32,7 +32,7 @@ _USE_FAVORITES = "按我的收藏推荐"
 
 class _BatchProjectModel:
     """每个 Run 第一次调用即挂起：项目题（field=selected_heritage_ids）+
-    普通条件题（travel_mode / travel_days）。"""
+ 普通条件题（travel_mode / travel_days）。"""
 
     def __init__(self):
         self.steps: dict[str, int] = {}

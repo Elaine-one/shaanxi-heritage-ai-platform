@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 组合根契约测试（B07-C2 续跑接线，不连 MySQL）。
+"""canonical 组合根契约测试（ 续跑接线，不连 MySQL）。
 
 覆盖：``build_canonical_deps_from_env`` fail-closed（配置缺失/错库名在
 建连前即拒绝，无 InMemory fallback）、harness/identity_provider 必填
@@ -151,7 +151,7 @@ class TestCompositionShape:
 class TestDependencyBoundary:
     def test_composition_does_not_import_legacy_modules(self):
         """组合根不 import 旧业务模块（Agent.api / Agent.agent / Agent.memory /
-        旧 tools / 旧 services / 旧 router）。"""
+ 旧 tools / 旧 services / 旧 router）。"""
         source = Path(inspect.getfile(build_canonical_deps_from_env)).read_text(
             encoding="utf-8"
         )
@@ -174,7 +174,7 @@ class TestDependencyBoundary:
             assert forbidden not in source, forbidden
 
 
-# ── B07-C3：组合根 readiness probe 注入契约 ─────────────────────────────
+# ── 组合根 readiness probe 注入契约 ─────────────────────────────
 
 
 class _FakeProbeCursor:
@@ -219,7 +219,7 @@ class _FakeProbePool:
 
 
 class TestReadinessProbeInjection:
-    """``build_canonical_deps_from_env`` 装配 MySqlReadinessProbe（B07-C3）。"""
+    """``build_canonical_deps_from_env`` 装配 MySqlReadinessProbe。"""
 
     _VALID_ENV = {
         "AGENT_DB_HOST": "127.0.0.1",
@@ -268,11 +268,11 @@ class TestReadinessProbeInjection:
 
 
 class TestPlanningGuidanceProvider:
-    """零草稿引导注入（C24 规划自发起）。
+    """零草稿引导注入（ 规划自发起）。
 
-    provider 的分支决定**无草稿会话**是否携带规划上下文：此前返回 None
-    （模型对规划链路完全无感知、无从自发起），现在给出可行动作。
-    """
+ provider 的分支决定**无草稿会话**是否携带规划上下文：此前返回 None
+ （模型对规划链路完全无感知、无从自发起），现在给出可行动作。
+ """
 
     @staticmethod
     def _provider_for(draft, *, itinerary_refresh_available=False):
@@ -308,12 +308,12 @@ class TestPlanningGuidanceProvider:
     def test_refresh_rule_only_when_the_tool_is_assembled(self):
         """说明书与装配同源：refresh 工具没注册时，引导文本不得提它。
 
-        C49 实现了 ``refresh_working_itinerary`` 却没注册进工具目录，导致
-        模型侧"对话内重算"不可达。这里锁住两个方向：装配了才写规则；未装配
-        就不许出现——避免"承诺一个目录里没有的工具"。
+ 实现了 ``refresh_working_itinerary`` 却没注册进工具目录，导致
+ 模型侧"对话内重算"不可达。这里锁住两个方向：装配了才写规则；未装配
+ 就不许出现——避免"承诺一个目录里没有的工具"。
 
-        工作流 SOP 已移交技能；此处只验证 domain 引导文本不含该工具名。
-        """
+ 工作流 SOP 已移交技能；此处只验证 domain 引导文本不含该工具名。
+ """
         without = self._provider_for(self._draft())("t1", "u1")
         assert "refresh_working_itinerary" not in without
         # 技能里包含该工具的使用规则（单一来源）

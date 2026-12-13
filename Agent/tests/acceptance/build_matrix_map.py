@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
-"""T5-0 / 8.0.1：248 业务矩阵的 ID 映射与缺口清单生成器。
+""" / 8.0.1：248 业务矩阵的 ID 映射与缺口清单生成器。
 
 **用途**（方案 §8.0.1 第一步）：从《攻略交付与工具可靠性-测试矩阵.md》解析
 条目（编号/对象/断言/现有测试起点），与仓库现有测试文件对照，产出
 
 - ``Agent/tests/acceptance/matrix_map.yaml``：ID → 对象/断言/测试起点/状态
-  （``covered`` = 起点文件存在；``gap`` = 无对应测试文件；``no_scenario`` =
-  源文档显式声明无场景）；
+ （``covered`` = 起点文件存在；``gap`` = 无对应测试文件；``no_scenario`` =
+ 源文档显式声明无场景）；
 - ``Agent/tests/acceptance/MATRIX_GAPS.md``：缺口清单（供人工确认按缺口
-  规模另估 248 YAML 编写工期，不凑数）。
+ 规模另估 248 YAML 编写工期，不凑数）。
 
 **边界**：只做**映射与缺口统计**，不生成 248 个场景正文（那一步工期另估、
 须用户评审冻结）。脱敏：断言文本按 §8.0 规则泛化（邮箱/手机/UUID）。
 
 用法（CWD=仓库根）::
 
-    python -m Agent.tests.acceptance.build_matrix_map [--check]
+ python -m Agent.tests.acceptance.build_matrix_map [--check]
 
 ``--check`` 模式不写文件，只校验已生成文件是否与源文档同步（CI 用）。
 """
@@ -41,7 +41,7 @@ AGENT_ROOT = REPO_ROOT / "Agent"
 
 #: 矩阵条目编号前缀（= 源文档 **规格章节 §1–§10** 的 21 个分组）。
 #:
-#: 口径（2026-11-01 核对）：这 21 组条目数之和恰为方案所称的 **248**：
+#: 口径（核对）：这 21 组条目数之和恰为方案所称的 **248**：
 #: QUALITY 8 + ARCH 16 + CORE 12 + TOOL 29 + SEARCH 12 + FETCH 8 + EVID 8
 #: + ERR 8 + CONS 16 + REPORT 10 + BUD 10 + STAGE 8 + OUT 8 + OBS 8
 #: + SAVE 18 + EDIT 8 + API 12 + UI 20 + FLOW 12 + LIVE 10 + REG 7 = 248。
@@ -110,9 +110,9 @@ def parse_matrix(path: Path = MATRIX_DOC) -> list[MatrixEntry]:
 def _parse_with_stats(path: Path = MATRIX_DOC) -> tuple[list[MatrixEntry], dict]:
     """解析并返回 ``(entries, stats)``；stats 记录被排除的历史记录行数。
 
-    规格章节之外的编号行（§11 之后的执行记录/会话纵切）不进入矩阵：它们是
-    历史记录而非待编场景，且复用过规格编号。
-    """
+ 规格章节之外的编号行（§11 之后的执行记录/会话纵切）不进入矩阵：它们是
+ 历史记录而非待编场景，且复用过规格编号。
+ """
     entries: list[MatrixEntry] = []
     seen: dict[str, int] = {}
     duplicates: list[str] = []

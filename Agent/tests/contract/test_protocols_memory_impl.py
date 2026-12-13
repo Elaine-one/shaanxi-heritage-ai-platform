@@ -164,10 +164,10 @@ class TestHarnessDependencies:
 class TestExtrasRecursiveImmutability:
     """extras 的递归不可变边界（修正：MappingProxyType 只冻结最外层）。
 
-    每类嵌套结构都验证两个方向：
-    a) 构造前传入对象的后续修改不泄漏进容器（防御性递归复制）；
-    b) 通过 deps.extras 的任意层级修改容器内部值被拒绝（不可变表示）。
-    """
+ 每类嵌套结构都验证两个方向：
+ a) 构造前传入对象的后续修改不泄漏进容器（防御性递归复制）；
+ b) 通过 deps.extras 的任意层级修改容器内部值被拒绝（不可变表示）。
+ """
 
     def test_nested_dict(self):
         """嵌套 dict：外部修改不泄漏，容器内部也不可写。"""

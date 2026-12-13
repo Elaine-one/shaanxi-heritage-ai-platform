@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Context Assembly 契约测试（正式规格 §7.1 / D-08）。
+"""Context Assembly 契约测试（正式规格 §7.1 / ）。
 
 覆盖：来源 owner 边界与禁止字段、预算/确定性裁剪、provenance、优先级
 组装、上下文不泄露敏感对象、引用收窄（MessageReference/SummaryReference）。
@@ -68,7 +68,7 @@ class TestContextRequestForbidden:
 
 class TestContextOwnerBoundary:
     """各来源 owner：recent_window 经 resolver 只取显式引用的授权正文
-    （B07-C4 修正批次：窗口正文进入模型输入，引用/预算语义不变）。"""
+ （ 修正批次：窗口正文进入模型输入，引用/预算语义不变）。"""
 
     def test_recent_window_resolves_authorized_history_text(self):
         budget = AssemblyBudget(total_tokens=500, per_source_tokens={})
@@ -212,8 +212,8 @@ class TestOutputContract:
             out.total_tokens = 999
 
     def test_window_text_is_authorized_projection_not_full_transcript(self):
-        """（B07-C4 修正批次重写）授权窗口正文进入模型输入；窗口外正文
-        不进入——Context 仍不是第二 Transcript 真相源。"""
+        """（ 修正批次重写）授权窗口正文进入模型输入；窗口外正文
+ 不进入——Context 仍不是第二 Transcript 真相源。"""
         budget = AssemblyBudget(total_tokens=100000, per_source_tokens={})
         seeded = SeededTranscriptContext(thread_id=_tid())
         r1 = seeded.append("user", "user说：窗口内第一句")
@@ -249,7 +249,7 @@ class _InconsistentResolver:
 
 
 class TestTranscriptWindowResolutionGuard:
-    """（B07-C4 修正批次）resolver 产出一致性 fail-closed 与预算裁剪。"""
+    """（ 修正批次）resolver 产出一致性 fail-closed 与预算裁剪。"""
 
     def _request(self, seeded, refs, *, actor_user_id="unset", budget=None):
         return ContextRequest(

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Canonical SSE 契约测试（B06；B07-C1 起前缀为 ``/api/v1``、认证为 Session+CSRF）。
+"""Canonical SSE 契约测试（B06； 起前缀为 ``/api/v1``、认证为 Session+CSRF）。
 
 覆盖：event id 严格升序、event/data 格式、Last-Event-ID 严格校验与续传、
 terminal 关闭、owner 校验（session 认证：缺失/无效 → 401，非 owner → 403，

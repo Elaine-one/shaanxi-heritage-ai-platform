@@ -15,7 +15,7 @@ def bundle():
         route=SimpleNamespace(get_route=AsyncMock(return_value={"distance_km": 20})),
         weather=SimpleNamespace(get_weather_window=AsyncMock(return_value={"summary": "晴"})),
         transit=SimpleNamespace(get_transit_options=AsyncMock(return_value={"options": []})),
-        # D-22：bundle.poi（厚 PoiSearchProvider）仍属引擎依赖端口，但模型面
+        # bundle.poi（厚 PoiSearchProvider）仍属引擎依赖端口，但模型面
         # POI 工具已退役——旅行只读工具不再消费它。
         poi=SimpleNamespace(search_keyword=AsyncMock(return_value={"hits": []})),
     )
@@ -37,7 +37,7 @@ def test_catalog_and_executor_same_source():
 
 
 def test_poi_placeholder_retired_in_favor_of_thin_mcp_tools():
-    """D-22：模型面 POI 检索由薄注册 amap_* 承接，旧厚包装不并存。"""
+    """模型面 POI 检索由薄注册 amap_* 承接，旧厚包装不并存。"""
     names = [t.descriptor.name for t in build_travel_read_tools(bundle()).tools]
     assert "lookup_travel_places" not in names
     assert names == ["lookup_travel_location", "lookup_travel_weather",

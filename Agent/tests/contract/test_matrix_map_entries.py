@@ -17,7 +17,7 @@ from collections import Counter
 
 from Agent.tests.acceptance import build_matrix_map as bmm
 
-#: 源文档 §1–§10 各分组条目数（核对基准，2026-11-01）。
+#: 源文档 §1–§10 各分组条目数（核对基准，）。
 EXPECTED_GROUPS = {
     "QUALITY": 8, "ARCH": 16, "CORE": 12, "TOOL": 29, "SEARCH": 12,
     "FETCH": 8, "EVID": 8, "ERR": 8, "CONS": 16, "REPORT": 10, "BUD": 10,

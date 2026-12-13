@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
-"""B07-C10.2 浏览器 E2E 支撑设施（显式 opt-in；脱敏、无凭据、可重复运行）。
+""" 浏览器 E2E 支撑设施（显式 opt-in；脱敏、无凭据、可重复运行）。
 
-设计边界（B07-C10.2 指令第二部分）：
+设计边界（ 指令第二部分）：
 - **不依赖**真实用户、真实 Cookie、真实 API Key、真实 ``heritage_db`` 数据或
-  生产服务：Django 侧使用 ``heritage_project.test_settings`` + 临时文件
-  sqlite + 本测试自建 fixtures（1 个测试用户 / 3 个 Heritage / 2 条收藏）；
-  canonical 侧使用 dev_server 子进程 + ``AGENT_DEV_MODEL_FACTORY`` 指向
-  本模块的确定性 fake 模型（零网络、零 Key、不调用任何真实模型）；
+ 生产服务：Django 侧使用 ``heritage_project.test_settings`` + 临时文件
+ sqlite + 本测试自建 fixtures（1 个测试用户 / 3 个 Heritage / 2 条收藏）；
+ canonical 侧使用 dev_server 子进程 + ``AGENT_DEV_MODEL_FACTORY`` 指向
+ 本模块的确定性 fake 模型（零网络、零 Key、不调用任何真实模型）；
 - canonical 持久化使用既有授权库 ``heritage_agent_v1``（与集成测试同一
-  前置门）：测试前后对测试用户做"快照-精准清理"，仅删除本次运行新增的
-  thread 及其子行（先子后父），绝不 TRUNCATE/DROP/ALTER；
+ 前置门）：测试前后对测试用户做"快照-精准清理"，仅删除本次运行新增的
+ thread 及其子行（先子后父），绝不 TRUNCATE/DROP/ALTER；
 - 浏览器运行依赖显式 opt-in（环境变量 ``HERITAGE_E2E_BROWSER=1``）：
-  Playwright 未安装、系统浏览器不可用、或授权库环境未配置时一律 **skip**
-  而非失败；默认回归门（unit/component/api/contract 四目录）不收集本目录，
-  且本模块在任何测试进程中被导入也零副作用（无顶层 Django/浏览器初始化）；
+ Playwright 未安装、系统浏览器不可用、或授权库环境未配置时一律 **skip**
+ 而非失败；默认回归门（unit/component/api/contract 四目录）不收集本目录，
+ 且本模块在任何测试进程中被导入也零副作用（无顶层 Django/浏览器初始化）；
 - 不自动下载浏览器内核、不自动安装包、不修改用户环境；channel 默认
-  ``msedge``（可用 ``HERITAGE_E2E_BROWSER_CHANNEL`` 覆盖），仅尝试启动
-  本机已有浏览器；
+ ``msedge``（可用 ``HERITAGE_E2E_BROWSER_CHANNEL`` 覆盖），仅尝试启动
+ 本机已有浏览器；
 - 输出只含脱敏断言摘要（数量、枚举文案、布尔值、临时测试对象的行号），
-  不打印请求正文、Cookie、Session、用户信息或业务数据行。
+ 不打印请求正文、Cookie、Session、用户信息或业务数据行。
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ _TEST_USER_ID_FLOOR = 1_500_000_000
 _TEST_USER_ID_SPAN = 500_000_000
 
 # canonical 每 Thread 的子行清理顺序（先子后父；绝不触碰 schema）。
-# C71：报告链/研究/规划子表一并纳入，否则 report_operations、artifacts、
+# 报告链/研究/规划子表一并纳入，否则 report_operations、artifacts、
 # plan_revisions、thread_research_records 会在隔离实例留 orphan，影响后续
 # 断言与重复运行（如 plan 维度的 report_version 唯一键）。
 _THREAD_CHILD_TABLES = (
@@ -96,38 +96,38 @@ def browser_opt_in() -> bool:
 def build_fake_model():
     """``AGENT_DEV_MODEL_FACTORY`` 指向的确定性测试模型工厂。
 
-    返回满足 canonical ``RuntimeModel`` 协议（``async step(request)``）的
-    脚本化模型：零网络、零 API Key。
+ 返回满足 canonical ``RuntimeModel`` 协议（``async step(request)``）的
+ 脚本化模型：零网络、零 API Key。
 
-    C71 起假模型**真实执行当前工具与报告契约**，不再只回固定文案：
+ 起假模型**真实执行当前工具与报告契约**，不再只回固定文案：
 
-    - 规划消息：start_planning → update_draft（五必填 + interests）→
-      edit_working_draft（replace_days：出发地交通 + 首景点，v13 交付门要求
-      工作稿修订存在后报告卡才出现）→ 终态；
-    - 报告动作消息（生成/更新攻略）：read_working_draft →
-      begin_report_task（带 supersedes_operation_id 重绑定服务端预建的
-      操作——与真实模型同样从任务系统提示里解析操作 ID）→
-      save_travel_report（模型写完整解说，服务端渲染并自动保存）。
-      报告阶段禁改稿（2026-11-08 契约对齐）：假模型不再在报告 Run 里
-      调 edit_working_draft；v2 更新走"同一 revision 重生成"。
-    - 同一会话**第二次**更新请求：如实结束（业务未完成），用于验证旧报告
-      保留与 honest incomplete；
-    - 「给我一个行程推荐」触发 ask_user 交互（B07-C22 语义保留）。
-    """
+ - 规划消息：start_planning → update_draft（五必填 + interests）→
+ edit_working_draft（replace_days：出发地交通 + 首景点，v13 交付门要求
+ 工作稿修订存在后报告卡才出现）→ 终态；
+ - 报告动作消息（生成/更新攻略）：read_working_draft →
+ begin_report_task（带 supersedes_operation_id 重绑定服务端预建的
+ 操作——与真实模型同样从任务系统提示里解析操作 ID）→
+ save_travel_report（模型写完整解说，服务端渲染并自动保存）。
+ 报告阶段禁改稿（契约对齐）：假模型不再在报告 Run 里
+ 调 edit_working_draft；v2 更新走"同一 revision 重生成"。
+ - 同一会话**第二次**更新请求：如实结束（业务未完成），用于验证旧报告
+ 保留与 honest incomplete；
+ - 「给我一个行程推荐」触发 ask_user 交互（ 语义保留）。
+ """
     import json as _json
     import re as _re
 
     from Agent.runtime.model import ModelResponse, ToolCallRequest
 
     _ASK_TRIGGER = "给我一个行程推荐"
-    # T3 批量提问触发（浏览器多题卡 E2E）：一次中断问 3 题。
+    # 批量提问触发（浏览器多题卡 E2E）：一次中断问 3 题。
     _BATCH_ASK_TRIGGER = "一次问三个问题"
     _BATCH_ANSWER_MARK = "批量答案已收到"
     _ASK_ANSWER = "西安市"
     _SLOW_TRIGGER = "断流测试：慢回答"
     _VERY_SLOW_TRIGGER = "断流测试：很慢回答"
     _FAST_TRIGGER = "断流测试：快回答"
-    # 2026-11-08 报告卡按钮的代发消息已改成用户话术（帮我生成攻略 /
+    # 报告卡按钮的代发消息已改成用户话术（帮我生成攻略 /
     # 根据最新行程更新攻略），假模型触发词同步放宽为两个动作词。
     _REPORT_TRIGGER = "生成攻略"
     _PLANNING_TRIGGER = "我从西安出发，玩三天，自驾，喜欢传统技艺"
@@ -148,9 +148,9 @@ def build_fake_model():
         def _task_operation_id(self, request):
             """从任务系统提示解析服务端预建的操作 ID（真实模型同样读它）。
 
-            历史条目经 checkpoint 冻结往返是 mappingproxy 而非 dict——
-            按 Mapping 判别，不能用 isinstance(dict)。
-            """
+ 历史条目经 checkpoint 冻结往返是 mappingproxy 而非 dict——
+ 按 Mapping 判别，不能用 isinstance(dict)。
+ """
             from collections.abc import Mapping as _Mapping
             for entry in (request.model_history or ()):
                 content = entry.get("content", "") if isinstance(entry, _Mapping) else ""
@@ -162,7 +162,7 @@ def build_fake_model():
         async def step(self, request):
             text = (request.user_input or "").strip()
 
-            # C71 独立审阅网关：无工具 + 审阅 JSON 输入 → 封闭 verdict。
+            # 独立审阅网关：无工具 + 审阅 JSON 输入 → 封闭 verdict。
             if request.allowed_tools == () and text.startswith('{"user_request"'):
                 return ModelResponse(content=_json.dumps(
                     {"verdict": "consistent", "conflicts": [], "core_support": []},
@@ -259,7 +259,7 @@ def build_fake_model():
                     return ModelResponse(
                         content="本次未能完成更新；上一份攻略仍可查看。",
                         done=True, token_usage=5)
-                # 2026-11-08 契约对齐：报告阶段工具面按设计**禁改稿**
+                # 契约对齐：报告阶段工具面按设计**禁改稿**
                 # （REPORT_STAGE_TOOLS 不含 edit_working_draft）。假模型旧
                 # 脚本在报告 Run 里改工作稿，真机/门禁会出现"工具不可用"
                 # ——这是测试脚本与生产契约的冲突，修脚本而非放宽权限。
@@ -359,11 +359,11 @@ def build_fake_model():
 def setup_django_and_fixtures(db_path: Path, *, user_id: int | None = None) -> dict:
     """初始化 Django（临时文件 sqlite）+ 测试 fixtures。
 
-    测试用户/收藏只存在于 ``db_path`` 临时库中，整个文件在收尾删除；
-    Session 经 Django 真实密码校验（``login``）建立——Session 有效性由
-    canonical verify 链逐请求检验。返回脱敏句柄：一次性临时 session 键、
-    测试用户主键（canonical actor id）、收藏条目主键。
-    """
+ 测试用户/收藏只存在于 ``db_path`` 临时库中，整个文件在收尾删除；
+ Session 经 Django 真实密码校验（``login``）建立——Session 有效性由
+ canonical verify 链逐请求检验。返回脱敏句柄：一次性临时 session 键、
+ 测试用户主键（canonical actor id）、收藏条目主键。
+ """
     backend_dir = str(REPO_ROOT / "backend")
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
@@ -440,9 +440,9 @@ def setup_django_and_fixtures(db_path: Path, *, user_id: int | None = None) -> d
 def start_django_live_server(port: int = LIVE_PORT):
     """启动多线程 WSGI LiveServer（canonical verify 回环回调需要多线程）。
 
-    单线程 WSGIServer 会让 canonical 每请求的 verify 回环调用排队死锁
-    （C10.1 实证），必须 ThreadingMixIn。
-    """
+ 单线程 WSGIServer 会让 canonical 每请求的 verify 回环调用排队死锁
+ （.1 实证），必须 ThreadingMixIn。
+ """
     from django.core.servers.basehttp import (
         WSGIRequestHandler,
         WSGIServer,
@@ -473,9 +473,9 @@ def start_django_live_server(port: int = LIVE_PORT):
 class _FakeHeritageLocationReader:
     """``HeritageLocationReader`` fake：任意合法稳定 ID → 陕西域内确定性坐标。
 
-    坐标由 ID 末位数字微移（无数字则基准点），同一 ID 恒定同值；全部为
-    显式 fake 事实（provider 标识可审计），不读真实业务库。
-    """
+ 坐标由 ID 末位数字微移（无数字则基准点），同一 ID 恒定同值；全部为
+ 显式 fake 事实（provider 标识可审计），不读真实业务库。
+ """
 
     async def read_locations(self, heritage_ids):
         from Agent.domain.itinerary.travel_planning import (
@@ -560,13 +560,13 @@ class _FakeTravelProviderBundle:
 
 
 class _FakeProfileReader:
-    """项目内容事实的确定性替身（B07-C20；含站内图集路径）。
+    """项目内容事实的确定性替身（；含站内图集路径）。
 
-    与业务库字段同形但**内容为测试文本**——E2E 只验证「内容能一路渲染
-    到候选与报告」，真实字段丰富度由离线契约测试与真实数据冒烟覆盖。
-    不注入知识库补足来源：E2E 的候选形状依赖用户勾选集，补足会改变
-    既有断言的停靠集合。
-    """
+ 与业务库字段同形但**内容为测试文本**——E2E 只验证「内容能一路渲染
+ 到候选与报告」，真实字段丰富度由离线契约测试与真实数据冒烟覆盖。
+ 不注入知识库补足来源：E2E 的候选形状依赖用户勾选集，补足会改变
+ 既有断言的停靠集合。
+ """
 
     async def read_profiles(self, heritage_ids):
         from Agent.domain.itinerary.travel_planning import HeritageProjectProfile
@@ -592,12 +592,12 @@ class _FakeProfileReader:
 def build_fake_travel_providers():
     """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的确定性旅行能力工厂。
 
-    组合确定性规划引擎 + fake 地点事实/解析/路线 provider：零网络、零
-    Key、不写业务库；天气 provider 缺席（引擎据实生成待确认项，正好
-    覆盖候选预览中"不可靠数据如实标记"路径）；项目内容事实由
-    :class:`_FakeProfileReader` 提供，覆盖「内容 → 候选卡 → 报告」的
-    渲染链路（B07-C20）。
-    """
+ 组合确定性规划引擎 + fake 地点事实/解析/路线 provider：零网络、零
+ Key、不写业务库；天气 provider 缺席（引擎据实生成待确认项，正好
+ 覆盖候选预览中"不可靠数据如实标记"路径）；项目内容事实由
+ :class:`_FakeProfileReader` 提供，覆盖「内容 → 候选卡 → 报告」的
+ 渲染链路。
+ """
     from Agent.domain.itinerary.travel_planner_engine import DeterministicItineraryPlanner
 
     geocoding = _FakeGeocoding()
@@ -620,12 +620,12 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
                     travel_provider_factory: str | None = _FAKE_TRAVEL_FACTORY):
     """启动 canonical dev_server 子进程（fake 模型工厂 + verify 指向 LiveServer）。
 
-    持久化环境**只来自显式传入的隔离库 env**（C71 数据隔离门；进程环境与
-    Agent/.env 中的 ``AGENT_DB_*`` 一律剥离，防止组合根把迁移落到开发库）。
-    默认注入 fake 旅行能力工厂（候选行程本地确定性完成、零网络）；
-    ``travel_provider_factory=None`` 时不覆盖，使用 Agent/.env 配置的真实
-    provider（仅用于需要真实地点归属的受控验收）。
-    """
+ 持久化环境**只来自显式传入的隔离库 env**（ 数据隔离门；进程环境与
+ Agent/.env 中的 ``AGENT_DB_*`` 一律剥离，防止组合根把迁移落到开发库）。
+ 默认注入 fake 旅行能力工厂（候选行程本地确定性完成、零网络）；
+ ``travel_provider_factory=None`` 时不覆盖，使用 Agent/.env 配置的真实
+ provider（仅用于需要真实地点归属的受控验收）。
+ """
     env = dict(os.environ)
     if not db_env:
         raise RuntimeError("spawn_canonical 需要显式隔离库 env（C71 数据隔离门）")
@@ -650,7 +650,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
     # 真实模型验收（B6 LIVE）：显式 opt-in 时不注入假模型工厂，走 LLM_*
     # 生产工厂；默认（浏览器旅程）仍用确定性假模型，零额度消耗。
     if model_factory:
-        # 显式注入（C71 小规模验收的零费用故障注入）：优先于默认假模型。
+        # 显式注入（ 小规模验收的零费用故障注入）：优先于默认假模型。
         env["AGENT_DEV_MODEL_FACTORY"] = model_factory
     elif os.environ.get("AGENT_E2E_REAL_MODEL") != "1":
         env["AGENT_DEV_MODEL_FACTORY"] = (
@@ -675,8 +675,8 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
 def ensure_port_free(port: int) -> None:
     """端口被其他进程占用时立即失败：不能把对方服务误认作测试服务。
 
-    仅检查可连接性（不读写数据）；占用者身份不猜测，报错让操作者处置。
-    """
+ 仅检查可连接性（不读写数据）；占用者身份不猜测，报错让操作者处置。
+ """
     import socket as _socket
 
     probe = _socket.socket()
@@ -723,18 +723,18 @@ def wait_canonical(proc, base_url: str, timeout: float = 90.0) -> bool:
 
 
 def isolated_db_env():
-    """C71 数据隔离门：e2e 必须显式指定隔离测试实例，绝不静默使用开发库。
+    """ 数据隔离门：e2e 必须显式指定隔离测试实例，绝不静默使用开发库。
 
-    2026-10-24 教训：本 harness 曾沿用进程环境的 ``AGENT_DB_*``（即开发库
-    Agent/.env），一次 e2e 运行把 v11–v20 迁移应用进了开发库。此后 e2e
-    fail-closed：未显式提供 ``AGENT_E2E_DB_ENV_FILE``（指向隔离实例的
-    test.env）即拒绝启动；提供时以其 ``AGENT_DB_*`` 覆盖子进程环境
-    （进程环境优先于 .env 文件，组合根迁移将落在隔离实例）。
+ 教训：本 harness 曾沿用进程环境的 ``AGENT_DB_*``（即开发库
+ Agent/.env），一次 e2e 运行把 v11–v20 迁移应用进了开发库。此后 e2e
+ fail-closed：未显式提供 ``AGENT_E2E_DB_ENV_FILE``（指向隔离实例的
+ test.env）即拒绝启动；提供时以其 ``AGENT_DB_*`` 覆盖子进程环境
+ （进程环境优先于 .env 文件，组合根迁移将落在隔离实例）。
 
-    **显式 env 文件本身不构成隔离证明**：文件内容可能指向开发库、错误实例
-    或伪造 marker。真正的门在 :func:`verify_db_identity`——建组件/迁移
-    **之前**连接并核验 ``@@server_uuid`` 与 ``harness_test_control`` marker。
-    """
+ **显式 env 文件本身不构成隔离证明**：文件内容可能指向开发库、错误实例
+ 或伪造 marker。真正的门在 :func:`verify_db_identity`——建组件/迁移
+ **之前**连接并核验 ``@@server_uuid`` 与 ``harness_test_control`` marker。
+ """
     env_file = os.environ.get("AGENT_E2E_DB_ENV_FILE", "").strip()
     if not env_file:
         raise RuntimeError(
@@ -766,10 +766,10 @@ def isolated_db_env():
 def verify_db_identity(db_env, *, connect=None):
     """连接目标库并核验实例身份；任何不匹配立即拒绝（迁移前调用）。
 
-    开发库没有 ``harness_test_control`` marker 表且 ``@@server_uuid`` 不同，
-    因此"env 文件指向开发库 / 指错实例 / marker 伪造"三类都会在这里失败。
-    ``connect`` 仅供测试注入替身；生产路径用真实 pymysql 连接。
-    """
+ 开发库没有 ``harness_test_control`` marker 表且 ``@@server_uuid`` 不同，
+ 因此"env 文件指向开发库 / 指错实例 / marker 伪造"三类都会在这里失败。
+ ``connect`` 仅供测试注入替身；生产路径用真实 pymysql 连接。
+ """
     if connect is None:
         import pymysql
 
@@ -796,9 +796,9 @@ def verify_db_identity(db_env, *, connect=None):
 def authorized_components(db_env=None):
     """按隔离实例配置构建持久化组件（必须显式传入 isolated_db_env()）。
 
-    身份核验发生在 ``build_persistence_components`` **之前**——后者会应用
-    迁移，任何把迁移引到非隔离实例的路径都必须在此之前被拒绝。
-    """
+ 身份核验发生在 ``build_persistence_components`` **之前**——后者会应用
+ 迁移，任何把迁移引到非隔离实例的路径都必须在此之前被拒绝。
+ """
     from Agent.infrastructure.persistence import (
         build_persistence_components,
         load_persistence_config,

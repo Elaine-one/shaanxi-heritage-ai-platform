@@ -7,8 +7,8 @@
 
 用法（CWD=仓库根，三服务已启动）::
 
-    python -m Agent.tests.acceptance.user_personas --only first-time
-    python -m Agent.tests.acceptance.user_personas            # 全部 6 个
+ python -m Agent.tests.acceptance.user_personas --only first-time
+ python -m Agent.tests.acceptance.user_personas # 全部 6 个
 """
 
 from __future__ import annotations

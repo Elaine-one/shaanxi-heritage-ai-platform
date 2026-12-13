@@ -62,10 +62,10 @@ class TestProductionGuardrails:
     def test_zero_token_budget_fails_at_load(self):
         """token 预算 0 **不是**"不限制"：必须在加载期就失败，不留到 Run 首步。
 
-        历史上本文件与模板注释曾写"0 = 不限制"，但执行处（graph_loop 每步
-        累加后比较）从未实现该语义——填 0 会让每个 Run 在第一步即失败。这条
-        守卫把语义钉在"必须为正数"上。
-        """
+ 历史上本文件与模板注释曾写"0 = 不限制"，但执行处（graph_loop 每步
+ 累加后比较）从未实现该语义——填 0 会让每个 Run 在第一步即失败。这条
+ 守卫把语义钉在"必须为正数"上。
+ """
         env = dict.fromkeys(REQUIRED_ENV_KEYS, "10")
         env["AGENT_RUN_TOKEN_BUDGET"] = "0"
         with pytest.raises(RuntimeLimitsError) as err:
@@ -81,9 +81,9 @@ class TestProductionGuardrails:
     def test_planning_tool_rounds_has_no_hidden_default(self):
         """规划工具轮数与其他限制同权：缺键即失败，不得有静默默认值。
 
-        该字段曾带 ``default=30``——与"所有字段必填且无默认值"的声明相悖，
-        且漏配时不会失败而是静默按 30 运行。字段级与装载级各钉一次。
-        """
+ 该字段曾带 ``default=30``——与"所有字段必填且无默认值"的声明相悖，
+ 且漏配时不会失败而是静默按 30 运行。字段级与装载级各钉一次。
+ """
         values = dict(
             max_model_steps=8, max_tool_rounds=8, wall_clock_deadline_seconds=300,
             model_token_budget=128000, tool_timeout_seconds=30,
@@ -143,7 +143,7 @@ class TestDirectValidation:
 
 
 class TestLoopDetectStringKeyAndCrossField:
-    """组二审核 P1-6/P2-16/P2-b：overrides 环境链与基准阈值跨字段校验。"""
+    """组二审核 -6/-16/overrides 环境链与基准阈值跨字段校验。"""
 
     _REQUIRED = {
         "AGENT_RUN_MAX_MODEL_STEPS": "35",

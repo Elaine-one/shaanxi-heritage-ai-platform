@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T2-9 跨 Thread 计数 MySQL 集成（真实事务语义）。
+""" 跨 Thread 计数 MySQL 集成（真实事务语义）。
 
 前置门：``AGENT_DB_ENV_FILE`` 指向测试库 env（库名须为
 ``heritage_agent_v1``）；缺环境变量时整体 skip，默认回归门不依赖 MySQL。
@@ -42,7 +42,7 @@ def comps() -> PersistenceComponents:
         cur.execute("SELECT DATABASE()")
         row = cur.fetchone()
         assert row is not None and row[0] == "heritage_agent_v1"
-        # T2-9：计数表必须随迁移存在
+        # 计数表必须随迁移存在
         cur.execute("SHOW TABLES LIKE 'thread_execution_counters'")
         assert cur.fetchone() is not None
     yield components

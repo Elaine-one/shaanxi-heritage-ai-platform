@@ -1,4 +1,4 @@
-"""C50 发布/一次保存的 MySQL 原子性；仅随机合成行，复用精准清理。"""
+""" 发布/一次保存的 MySQL 原子性；仅随机合成行，复用精准清理。"""
 import json
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor

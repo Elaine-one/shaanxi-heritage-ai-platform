@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""T2-3 错误韧性契约：熔断器状态机 + 次模型降级 + 降级终态 FAILED。
+""" 错误韧性契约：熔断器状态机 + 次模型降级 + 降级终态 FAILED。
 
 锁定：
 1. 熔断器：closed --连续失败达阈值--> open（零网络调用 fast-fail）-->
-   恢复窗口 --> half-open 单探针 --> 成功 closed / 失败再 open；
+ 恢复窗口 --> half-open 单探针 --> 成功 closed / 失败再 open；
 2. 降级响应：主模型可降级类别失败 → 次模型接管（不抛异常），响应带
-   ``degraded_error_code``（主失败类别）；非可降级类别（4xx 语义）不降级
-   且重置熔断计数；
+ ``degraded_error_code``（主失败类别）；非可降级类别（4xx 语义）不降级
+ 且重置熔断计数；
 3. 降级终态：内核 model_step 检测 degraded 标记 → MODEL_PROVIDER_UNAVAILABLE
-   → Run FAILED（既有唯一终结路径），已产出正文保留；
+ → Run FAILED（既有唯一终结路径），已产出正文保留；
 4. 配置：``LLM_FALLBACK_MODEL``（空=不启用、不得与主模型相同）与
-   ``AGENT_LLM_BREAKER_*``（fail-closed 解析）；
+ ``AGENT_LLM_BREAKER_*``（fail-closed 解析）；
 5. ``ModelResponse.degraded_error_code`` 尾部字段位置参数兼容。
 """
 
@@ -192,7 +192,7 @@ class TestFallbackDegrade:
 class TestKernelDegradedTerminal:
     def test_degraded_response_fails_run_preserving_content(self):
         """内核：降级标记 → MODEL_PROVIDER_UNAVAILABLE → Run FAILED；
-        已产出正文保留（既有唯一 FAILED 终结路径，无新增状态机）。"""
+ 已产出正文保留（既有唯一 FAILED 终结路径，无新增状态机）。"""
         from langgraph.checkpoint.memory import InMemorySaver
 
         from Agent.core.contracts import InMemoryRuntimeEventStore
@@ -303,8 +303,8 @@ class TestModelResponseCompat:
 
 
 class TestProbeRelease:
-    """组三审核 P1-1：半开探针被非 provider 异常退出时必须释放，
-    否则熔断器永久 half_open、全部流量降级、进程级不可自愈。"""
+    """组三审核 -1：半开探针被非 provider 异常退出时必须释放，
+ 否则熔断器永久 half_open、全部流量降级、进程级不可自愈。"""
 
     def test_abandon_probe_releases_marker(self):
         now = [1000.0]
@@ -345,14 +345,14 @@ class TestProbeRelease:
 
 
 class TestDegradeBudgetAndClock:
-    """组三审核 P2-1/P2-2/P2-3：降级路径的时间窗口、预算门、限流器。"""
+    """组三审核 -1/-2/-3：降级路径的时间窗口、预算门、限流器。"""
 
     def test_degraded_call_shrinks_remaining_window(self):
-        """P2-1：降级调用把主模型已耗时从次模型窗口扣减。
+        """-1：降级调用把主模型已耗时从次模型窗口扣减。
 
-        用捕获型次模型断言**真实传给次模型的** remaining 小于原始窗口、
-        且随主模型耗时缩短（此前用例自算扣减值、对逻辑零覆盖）。
-        """
+ 用捕获型次模型断言**真实传给次模型的** remaining 小于原始窗口、
+ 且随主模型耗时缩短（此前用例自算扣减值、对逻辑零覆盖）。
+ """
         from dataclasses import replace as _replace
 
         from Agent.runtime.model_provider import ProviderRuntimeModel

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """报告阶段的工具面（根治"报告里改稿/查地图"）。
 
-真机 2026-11-02：报告 Run 与规划轮拿到同一套工具，模型在报告里
+：报告 Run 与规划轮拿到同一套工具，模型在报告里
 - 调 `edit_working_draft` 补行程 → report_operation 被 superseded(source_changed)
-  → 重开报告 → 再改 → 再作废（单会话 2 次 superseded + 2 次 budget_exhausted）；
+ → 重开报告 → 再改 → 再作废（单会话 2 次 superseded + 2 次 budget_exhausted）；
 - 逐页 `read_thread_research`（17 次）→ 13 步烧掉 45.8 万 token。
 
 修复：任务契约声明阶段白名单，运行期与目录可用集取交集。
@@ -58,9 +58,9 @@ def test_unknown_task_or_open_whitelist_keeps_runtime_set():
 def test_empty_intersection_fails_closed():
     """白名单与运行期完全不重合时返回空集（零工具），不得回退全量。
 
-    旧实现 ``narrowed or allowed`` 会在工具改名/目录裁剪时静默取消整段
-    收窄，让模型拿到运行期全量工具（契约审计 2026-11-03 P0）。
-    """
+ 旧实现 ``narrowed or allowed`` 会在工具改名/目录裁剪时静默取消整段
+ 收窄，让模型拿到运行期全量工具（契约审计 ）。
+ """
     rt = SimpleNamespace(allowed_tools=("only_tool",))
     task = SimpleNamespace(allowed_tools=("save_travel_report",))
     assert _stage_allowed_tools(rt, task) == ()
@@ -69,11 +69,11 @@ def test_empty_intersection_fails_closed():
 def test_stage_whitelist_blocks_execution_not_just_schema():
     """回归：执行门必须用阶段交集，不能只收窄 schema。
 
-    旧实现 ``_plan_tool_batch`` 用 ``rt.allowed_tools``（运行期全量）做执行
-    门，报告阶段调用白名单外的 ``update_draft`` 会照常执行（只是模型看不到
-    schema）；``search_tools`` 也按运行期集披露。这里用真实内核装配路径
-    断言：模型强行发出 ``update_draft`` 时 executor 不得被调用。
-    """
+ 旧实现 ``_plan_tool_batch`` 用 ``rt.allowed_tools``（运行期全量）做执行
+ 门，报告阶段调用白名单外的 ``update_draft`` 会照常执行（只是模型看不到
+ schema）；``search_tools`` 也按运行期集披露。这里用真实内核装配路径
+ 断言：模型强行发出 ``update_draft`` 时 executor 不得被调用。
+ """
     import asyncio
     import json
 
@@ -167,10 +167,10 @@ def _context_with_action():
 def test_fatal_tool_error_stops_the_run():
     """带 details.fatal 的工具错误必须终止 Run，而不是让模型继续重试。
 
-    旧行为：`_guard_draft_issue` 抛 RUN_LIMIT_EXCEEDED，工具层转成
-    ToolResult，内核无消费点 → 模型继续提交，最终按 budget_exhausted 结算
-    （真机 draft_issue_failures=4 仍在重试）。
-    """
+ 旧行为：`_guard_draft_issue` 抛 RUN_LIMIT_EXCEEDED，工具层转成
+ ToolResult，内核无消费点 → 模型继续提交，最终按 budget_exhausted 结算
+ （真机 draft_issue_failures=4 仍在重试）。
+ """
     import asyncio
 
     from langgraph.checkpoint.memory import InMemorySaver
@@ -215,7 +215,7 @@ def test_fatal_tool_error_stops_the_run():
 
 
 def test_recovery_reject_helper_marks_stage_foreign_calls():
-    """恢复批次的 scheduled 调用与 planner 共用同一拒绝规则（P1-1 回归）。"""
+    """恢复批次的 scheduled 调用与 planner 共用同一拒绝规则（-1 回归）。"""
     from Agent.runtime.loop.agent_kernel.steps import _reject_disallowed_calls
     from Agent.runtime.model import ToolCallRequest
 

@@ -224,7 +224,7 @@ async def seed_site(value, journal, state, *, change=None):
     if change == "expired":
         point["deadline"] = (utc_now()-timedelta(seconds=1)).isoformat()
     if change != "phase":
-        # T2A 工具轮位点形态：批计划 + 带 tool_calls 的 AI 消息
+        # A 工具轮位点形态：批计划 + 带 tool_calls 的 AI 消息
         # （as_node=after_model 钩子 → next=("tools",)）。
         point["messages"] = [AIMessage(content="", tool_calls=[
             {"name": "search", "args": {}, "id": "seed-1"}])]

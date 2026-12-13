@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""执行现场 checkpoint 后端契约（B07-C23：durable interrupt 恢复）。
+"""执行现场 checkpoint 后端契约（durable interrupt 恢复）。
 
 固化：现场后端选型与打开（内存 / SQLite 文件）、Run 级现场唯一键、现场
 跨「连接关闭 + 新事件循环 + 新图实例」仍可恢复（durable 的核心证据），
@@ -109,9 +109,9 @@ class TestSqliteBackendDurability:
     def test_resume_after_reopen_and_new_event_loop(self, tmp_path):
         """核心证据：挂起现场落 SQLite 文件；连接关闭、事件循环重建后，
 
-        新 saver 实例 + 新图实例仍能从挂起点恢复同一轮执行（挂起前的模型
-        步不重放）。
-        """
+ 新 saver 实例 + 新图实例仍能从挂起点恢复同一轮执行（挂起前的模型
+ 步不重放）。
+ """
         db_path = str(tmp_path / "checkpoint.db")
 
         async def _first_leg():

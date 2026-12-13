@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""确定性候选行程规划引擎契约测试（B07-C11-E）。
+"""确定性候选行程规划引擎契约测试（-E）。
 
 覆盖：三级偏好池与确定性序、跨地区方向排序（簇级最近邻 + 簇内重排
 取舍）、地点解析三路（坐标事实/region 解析/歧义不得任选/不可解析）、
@@ -155,7 +155,7 @@ def _run(planner, draft, *, origin=_BEIJING, transport_mode="self_driving",
 class TestPreferencePool:
 
     def test_manual_selection_excludes_other_favorites(self):
-        """C44：其余收藏是推荐参考，不是用户选择。"""
+        """其余收藏是推荐参考，不是用户选择。"""
         facts = {
             f"heritage-{i}": _fact(f"heritage-{i}", f"项目{i}", "西安")
             for i in range(1, 5)
@@ -181,11 +181,11 @@ class TestPreferencePool:
     def test_knowledge_source_cannot_silently_add_projects(self):
         """补足按地理就近（距出发地或已选项目最近者优先），并如实标注层级。
 
-        出发地北京；已选手动项目在西安。候选按
-        ``min(距北京, 距西安)`` 排序：咸阳（邻西安，约 21km）＜ 宝鸡
-        （距西安约 165km）＜ 延安（约 260km）。1 天目标 3 个 - 已选 1 个
-        = 补足 2 个，故取咸阳与宝鸡，更远的延安不补。
-        """
+ 出发地北京；已选手动项目在西安。候选按
+ ``min(距北京, 距西安)`` 排序：咸阳（邻西安，约 21km）＜ 宝鸡
+ （距西安约 165km）＜ 延安（约 260km）。1 天目标 3 个 - 已选 1 个
+ = 补足 2 个，故取咸阳与宝鸡，更远的延安不补。
+ """
         facts = {
             "heritage-1": _fact("heritage-1", "项目1", "西安"),
             "heritage-2": _fact("heritage-2", "项目2", "延安"),
@@ -271,10 +271,10 @@ class TestDirectionalOrdering:
 class TestLocationProvenance:
 
     def test_reader_fact_coordinates_carry_heritage_db_source(self):
-        """事实源坐标 → 候选停靠点 source 必须如实为 heritage_db（B07-C12.1）。
+        """事实源坐标 → 候选停靠点 source 必须如实为 heritage_db。
 
-        不得默认 user_input，也不得依赖 visit_note 文本承载 provenance。
-        """
+ 不得默认 user_input，也不得依赖 visit_note 文本承载 provenance。
+ """
         facts = {"heritage-1": _fact("heritage-1", "项目1", "西安")}
         draft = _draft(manual=(_pref("heritage-1", "项目1", "manual", 0),),
                        travel_days=1)
@@ -418,9 +418,9 @@ class TestDailyLoad:
     def test_travel_minutes_over_limit_postpones_to_next_day(self):
         """行车时长上限迫使的顺延留 time_constraint（区别于均摊的静默分布）。
 
-        4 个项目 / 3 天 → 均摊容量 ceil(4/3)=2；每段 300 分钟使第二站起
-        当日累计即超 480 分钟上限——顺延由**时长**迫使而非容量，故记取舍。
-        """
+ 4 个项目 / 3 天 → 均摊容量 ceil(4/3)=2；每段 300 分钟使第二站起
+ 当日累计即超 480 分钟上限——顺延由**时长**迫使而非容量，故记取舍。
+ """
         class _SlowRoutes:
             async def get_route(self, origin, stops, *, transport_mode):
                 return RouteSummary(
@@ -441,7 +441,7 @@ class TestDailyLoad:
         )
         planner = _planner(self._facts(4), routes=_SlowRoutes())
         itinerary = _run(planner, draft)
-        # C54 no longer reserves a day by code for direct return; three
+        # no longer reserves a day by code for direct return; three
         # requested days remain available for model/user placement.
         assert [len(d.stops) for d in itinerary.days] == [1, 1, 1]
         assert itinerary.return_journey.day_index == 3
@@ -538,7 +538,7 @@ class TestLegsAndWeather:
         assert itinerary.days[0].plan_date is None  # 缺省即缺省，不伪称日期
 
 
-# ── 天气按目的地查询（B07-C12.1） ────────────────────────────────────────
+# ── 天气按目的地查询 ────────────────────────────────────────
 
 class TestDestinationWeather:
     """天气必须按实际行程目的地查询，且窗口可追溯到地点/行程日。"""
@@ -588,10 +588,10 @@ class TestDestinationWeather:
     def test_multi_city_windows_traceable_to_their_day_location(self):
         """跨城市多天：每窗口归属与对应行程日首停靠地点一致。
 
-        （每日负荷分配对近距离项目不强制分天，多天分布直接以
-        ``_weather_windows`` 的 daily 输入形态构造——被测对象是
-        逐日查询与归属，不是分配器。）
-        """
+ （每日负荷分配对近距离项目不强制分天，多天分布直接以
+ ``_weather_windows`` 的 daily 输入形态构造——被测对象是
+ 逐日查询与归属，不是分配器。）
+ """
         from Agent.domain.itinerary.travel_planning import ItineraryStop
 
         def _stop(name: str, city: str) -> ItineraryStop:
@@ -671,7 +671,7 @@ class TestDestinationWeather:
         assert not weather.calls and not windows
 
 
-# ── 出发段交通可达性（B07-C15；TransitProvider 受控消费） ────────────────
+# ── 出发段交通可达性（；TransitProvider 受控消费） ────────────────
 
 def _usable_transit_snapshot(
     *, options, state: CapabilityState = CapabilityState.AVAILABLE,
@@ -943,7 +943,7 @@ class TestEngineBoundaries:
             assert getattr(first, field) == getattr(second, field), field
 
 
-# ── 邻近排序（B07-C33） ───────────────────────────────────────────────────
+# ── 邻近排序 ───────────────────────────────────────────────────
 
 class TestRankByDistance:
     """``rank_by_distance``：距离口径唯一，未知不被伪装成「很远」。"""
@@ -1049,7 +1049,7 @@ class TestRankByDistance:
 
 
 
-# ── E1（D-22）：餐饮事实供给进分日 context，决策归模型 ────────────────
+# ── E1：餐饮事实供给进分日 context，决策归模型 ────────────────
 
 def _poi_provider(*names, error=None, calls=None):
     """可观测的 POI 替身：记录调用参数，按给定店名返回命中。"""
@@ -1078,12 +1078,12 @@ def _poi_provider(*names, error=None, calls=None):
 def _meal_fixture(poi=None, *, days: int = 1, day_planner=None, poi_lookup=None):
     """一个必然排出午餐块的单日行程（E1：分日路径/回退路径皆可）。
 
-    三个西安项目 + 每段 60 分钟车程：09:00 出发 → 10:00 到第一站 →
-    11:00 看完 → 12:00 到第二站时游标正好落进午餐窗口（12:00–14:30），
-    故必然排出一个午餐块。少于三个站走不到那个窗口。
-    ``day_planner``（分日路径）与 ``poi_lookup``（事实前供给）经
-    :func:`_run` 透传给 :meth:`plan_itinerary`。
-    """
+ 三个西安项目 + 每段 60 分钟车程：09:00 出发 → 10:00 到第一站 →
+ 11:00 看完 → 12:00 到第二站时游标正好落进午餐窗口（12:00–14:30），
+ 故必然排出一个午餐块。少于三个站走不到那个窗口。
+ ``day_planner``（分日路径）与 ``poi_lookup``（事实前供给）经
+ :func:`_run` 透传给 :meth:`plan_itinerary`。
+ """
     facts = {
         f"heritage-{i}": _fact(f"heritage-{i}", f"项目{i}", "西安")
         for i in (1, 2, 3)
@@ -1127,12 +1127,12 @@ class _ScriptedDayPlanner:
 
 
 class TestMealFactSupply:
-    """E1/D-22：餐饮事实由供给服务进分日 context，决策（meal_note）归模型。
+    """E1/餐饮事实由供给服务进分日 context，决策（meal_note）归模型。
 
-    旧 ``TestMealPoiWiring``（引擎检索注入午餐 label）随
-    ``_attach_meal_pois`` 退役；"照单全收/截断/检索词"的参数纪律移到
-    装配层闭包（``LocalTravelProviderBundle.build_meal_poi_lookup``）。
-    """
+ 旧 ``TestMealPoiWiring``（引擎检索注入午餐 label）随
+ ``_attach_meal_pois`` 退役；"照单全收/截断/检索词"的参数纪律移到
+ 装配层闭包（``LocalTravelProviderBundle.build_meal_poi_lookup``）。
+ """
 
     def test_supply_reaches_day_context_by_stop(self):
         calls = []
@@ -1156,7 +1156,7 @@ class TestMealFactSupply:
         assert labels, "需要真的排出午餐块"
         for label in labels:
             assert "老孙家泡馍" in label
-            # P5-c：模型给的仍是建议，以「参考」标记——免责口径统一收在
+            # 模型给的仍是建议，以「参考」标记——免责口径统一收在
             # 报告尾注，不再逐条堆"未核实/请自行确认"。
             assert "（参考）" in label
             assert "最近" not in label

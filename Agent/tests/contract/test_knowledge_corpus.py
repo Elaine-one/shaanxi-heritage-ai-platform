@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
-"""B07-C5：knowledge 层契约测试（语料模型/嵌入/索引/检索器/配置）。
+"""knowledge 层契约测试（语料模型/嵌入/索引/检索器/配置）。
 
 固化事实（批次验收条件）：
 - 语料模型 frozen、extra=forbid、metadata 递归冻结（外部修改不泄漏、
-  非法值构造期拒绝）；
+ 非法值构造期拒绝）；
 - ``HashingEmbeddingProvider`` 确定性可复现、空文本零向量；它是测试替身，
-  不具备语义检索能力（本批不含真实语义嵌入提供方）；
+ 不具备语义检索能力（本批不含真实语义嵌入提供方）；
 - ``InMemoryVectorIndex`` 确定性排序（score 降序、同分 chunk_id 升序）、
-  重复 chunk_id 显式失败、维度/top_k fail-closed、零向量无命中、
-  score <= 0 不构成命中；
+ 重复 chunk_id 显式失败、维度/top_k fail-closed、零向量无命中、
+ score <= 0 不构成命中；
 - ``ChromaVectorIndex``（仅测试临时目录实例化）：路径等于或位于旧系统
-  Chroma 目录内 → 构造期 fail-closed；roundtrip 与重建可读；
+ Chroma 目录内 → 构造期 fail-closed；roundtrip 与重建可读；
 - ``CorpusKnowledgeRetriever``：scope fail-closed（未标注/未授权一律
-  不可见）、非法 metadata 排除、非 VECTOR 模式显式拒绝、空查询诚实空、
-  evidence 携带稳定 ID/来源/可追溯定位/分数/解释；
+ 不可见）、非法 metadata 排除、非 VECTOR 模式显式拒绝、空查询诚实空、
+ evidence 携带稳定 ID/来源/可追溯定位/分数/解释；
 - ``AGENT_KB_*`` 配置 fail-closed：三键全缺 → None；任一出现必须
-  齐备合法；backend 仅 ``chroma``；工厂缺 embedding provider 拒绝装配；
-- 生产装配边界（B07-C5.1）：工厂只接受显式声明生产级语义嵌入能力的
-  provider——hashing 测试替身或未标记实现一律拒绝，且拒绝时零持久化
-  副作用（不创建 Chroma client/collection/目录）。
+ 齐备合法；backend 仅 ``chroma``；工厂缺 embedding provider 拒绝装配；
+- 生产装配边界：工厂只接受显式声明生产级语义嵌入能力的
+ provider——hashing 测试替身或未标记实现一律拒绝，且拒绝时零持久化
+ 副作用（不创建 Chroma client/collection/目录）。
 
 全部使用内存实现与测试临时目录，不触碰旧系统 Chroma、不访问网络。
 """
@@ -506,7 +506,7 @@ class TestKnowledgeConfig:
 
 
 class TestProductionCapabilityMarkers:
-    """生产可用性标记固化（B07-C5.1）：显式声明，拒绝时零持久化副作用。"""
+    """生产可用性标记固化：显式声明，拒绝时零持久化副作用。"""
 
     def test_test_stubs_declared_non_production(self):
         """测试替身显式自证非生产（capability 校验依据）。"""

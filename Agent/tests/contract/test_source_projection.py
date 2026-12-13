@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""B07-C17：问答来源引用投影（``sources`` 事件）契约测试。
+"""问答来源引用投影（``sources`` 事件）契约测试。
 
 固化事实（批次验收条件）：
 
 - ``build_sources_payload`` 为**具名字段构造**（禁止按键过滤 provenance）：
-  输出键集恰为白名单封闭子集——``source_type``/``heritage_id``（None 时
-  省略）/``title``（无则省略）/``doc_id``/``chunk_id``/``score``/
-  ``corpus_id``（无则省略）/``revision_id``（无则省略）；
+ 输出键集恰为白名单封闭子集——``source_type``/``heritage_id``（None 时
+ 省略）/``title``（无则省略）/``doc_id``/``chunk_id``/``score``/
+ ``corpus_id``（无则省略）/``revision_id``（无则省略）；
 - 泄露面：evidence 正文（content）、scope、source/license/language、
-  chunk_index、explanation、以及 provenance 中业务库内部字段
-  （source_database/source_table/source_pk/mapping_version/visibility_basis/
-  sanitized_fields）与任何未知未来键一律零出现；
+ chunk_index、explanation、以及 provenance 中业务库内部字段
+ （source_database/source_table/source_pk/mapping_version/visibility_basis/
+ sanitized_fields）与任何未知未来键一律零出现；
 - 条数上限 ``MAX_SOURCES_PER_EVENT``：超出截断（防御纵深，常规由检索
-  top_k 有界）；
+ top_k 有界）；
 - payload 往返：``RuntimeEvent → store.append → list_events → SSE 帧 →
-  json.loads`` 后键集与 score 不变（MySQL JSON 列同构形态）；
+ json.loads`` 后键集与 score 不变（MySQL JSON 列同构形态）；
 - 空输入不投影（返回 None——调用方以 None 判定"无 sources 帧"）。
 """
 
@@ -187,7 +187,7 @@ def test_cap_constant_is_positive_bounded(count):
 
 
 class TestEmitFromToolContent:
-    """P4 补账：检索工具返回内容 → sources 投影（形态非法静默跳过）。"""
+    """ 补账：检索工具返回内容 → sources 投影（形态非法静默跳过）。"""
 
     def _projector(self):
         store = InMemoryRuntimeEventStore()
@@ -221,7 +221,7 @@ class TestEmitFromToolContent:
 
 def test_rag_tool_name_alignment():
     """runtime 侧常量与 tools 层工具名一致（runtime 不反向依赖 tools，
-    由本测试锁定两处同步——改名即红）。"""
+ 由本测试锁定两处同步——改名即红）。"""
     from Agent.tools.knowledge_tools import RAG_TOOL_NAME
 
     assert RAG_SEARCH_TOOL_NAME == RAG_TOOL_NAME

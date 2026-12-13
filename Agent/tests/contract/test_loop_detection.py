@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""循环检测契约（T2-1，借鉴 deer-flow loop_detection + dsh repeat-tool-reminder）。
+"""循环检测契约（，借鉴 deer-flow loop_detection + dsh repeat-tool-reminder）。
 
 锁定：
 1. 指纹按真实工具 schema 取显著字段（lookup_travel_route origin+destination；
-   query_heritage 六键；edit_working_draft 操作+版本）——不同查询不折叠；
+ query_heritage 六键；edit_working_draft 操作+版本）——不同查询不折叠；
 2. 指纹层：同一调用集滑窗内恰达 warn(3) 触发一次警告、达 hard(5) 硬停；
-   窗口老化后不再累计；
+ 窗口老化后不再累计；
 3. 频率层：同工具名恰达 freq_warn(30) 警告一次、达 freq_hard(50) 硬停；
 4. 编辑/报告更新类只警告不硬停（合法重试历史）；
 5. ``AGENT_LOOP_DETECT_OVERRIDES`` fail-closed：非法 JSON/未知工具名/负数/
-   hard<warn/非对象条目 → 忽略该条目并计数（E-3）；
+ hard<warn/非对象条目 → 忽略该条目并计数（E-3）；
 6. 内核集成：批规划期硬停拒绝整批调度（不执行工具），警告经请求级注在
-   下一次模型调用前进入（配对安全）；同轮崩溃重入不重复计数。
+ 下一次模型调用前进入（配对安全）；同轮崩溃重入不重复计数。
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ class TestFingerprint:
                                   {"origin": "西安", "destination": "延安"})
         assert fp1 == fp2
         assert fp1 != fp3
-        # 组二审核 P2-3：交通方式参与指纹（不同方式是合法的不同查询）
+        # 组二审核 -3：交通方式参与指纹（不同方式是合法的不同查询）
         fp4 = extract_fingerprint("lookup_travel_route",
                                   {"origin": "西安", "destination": "华山",
                                    "transport_mode": "train"})
@@ -68,7 +68,7 @@ class TestFingerprint:
         assert fp1 != fp2  # 版本推进区分合法重试
 
     def test_place_aliases_share_fingerprint(self):
-        """同一地点的不同写法必须是同一指纹（真机 2026-11-01 重复查询根因）。"""
+        """同一地点的不同写法必须是同一指纹。"""
         variants = [
             {"city": "渭南", "keywords": "华阴老腔"},
             {"city": "渭南市", "keywords": "华阴老腔"},
@@ -92,10 +92,10 @@ class TestFingerprint:
     def test_route_prefix_normalization_is_conservative(self):
         """只做安全归一化：去省级前缀 + 尾部"市"；不做启发式剥离。
 
-        审核 2026-11-02 P0：脱离谱前缀链会把"韩城市文庙"和"泾阳县文庙"
-        都剥成"文庙"（不同真实地点折叠 → 缓存假命中 + 假循环）。宁可
-        漏判重复（假阴性），也不能把不同地点判成同一个。
-        """
+ 审核 脱离谱前缀链会把"韩城市文庙"和"泾阳县文庙"
+ 都剥成"文庙"（不同真实地点折叠 → 缓存假命中 + 假循环）。宁可
+ 漏判重复（假阴性），也不能把不同地点判成同一个。
+ """
         same = extract_fingerprint("lookup_travel_route", {
             "origin": "陕西省渭南市华州区", "destination": "韩城古城",
             "transport_mode": "self_driving"})
@@ -240,7 +240,7 @@ class TestOverridesParsing:
         assert overrides == {} and ignored == 1
 
     def test_read_tools_are_configurable_known_names(self):
-        """组二审核 P1-5：读取/无参工具（WARN_ONLY 类）是已知名，可配置。"""
+        """组二审核 -5：读取/无参工具（WARN_ONLY 类）是已知名，可配置。"""
         overrides, ignored = parse_overrides(json.dumps(
             {"read_working_draft": {"warn": 8, "hard": 12}}))
         assert ignored == 0 and overrides["read_working_draft"]["warn"] == 8
@@ -364,7 +364,7 @@ class TestKernelIntegration:
             {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
         assert len(executed) == 4
         # 第 3 批恰达 warn=3 → 第 4 步模型输入恰好一条；第 4 批执行后
-        # **不再重复注入**（组二审核 P1-3：警告一次性）
+        # **不再重复注入**（组二审核 -3：警告一次性）
         assert all(notes == [] for notes in seen_notes[:3])
         assert len(seen_notes[3]) == 1
         assert seen_notes[4] == []
@@ -401,7 +401,7 @@ class TestKernelIntegration:
 
 
 class TestDanglingToolCallFailFast:
-    """T2-6：悬空工具调用在模型步入口 fail-fast（不喂回模型）。"""
+    """悬空工具调用在模型步入口 fail-fast（不喂回模型）。"""
 
     def test_dangling_tool_calls_stop_run(self):
         import pytest
@@ -439,15 +439,15 @@ class TestDanglingToolCallFailFast:
                 context=ctx, durability="sync"))
         assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
         assert exc_info.value.error.details["tool_call_ids"] == ["dangling-1"]
-        assert model.steps_taken == 0  # 组二审核 P2-18：模型确实零调用
+        assert model.steps_taken == 0  # 组二审核 -18：模型确实零调用
 
 
 class TestMultiCallBatch:
-    """组二审核 P1-4：多调用批的指纹层与频率层契约。
+    """组二审核 -4：多调用批的指纹层与频率层契约。
 
-    窗口按"轮"存批指纹（batch_fingerprint 与评估侧同源）；本批同工具
-    跨越 freq_warn 的跳变鲁棒（恰发一次）。
-    """
+ 窗口按"轮"存批指纹（batch_fingerprint 与评估侧同源）；本批同工具
+ 跨越 freq_warn 的跳变鲁棒（恰发一次）。
+ """
 
     def test_identical_pair_warns_at_three_rounds_and_hard_stops_at_five(self):
         from Agent.runtime.middlewares.loop_detection import (
@@ -526,7 +526,7 @@ class TestMultiCallBatch:
 
 
 class TestRound2Remediation:
-    """第二轮复核处置：P2-a 生效阈值对 / P1-5 内核级读取豁免 / P2-g 已知名。"""
+    """第二轮复核处置： 生效阈值对 / -5 内核级读取豁免 / 已知名。"""
 
     def test_partial_override_hard_below_effective_warn_dropped(self):
         from Agent.runtime.middlewares.loop_detection import drop_invalid_overrides
@@ -545,8 +545,8 @@ class TestRound2Remediation:
         assert verdict.hard_stop_tool is None
 
     def test_kernel_read_tool_repeated_calls_never_hard_stop(self):
-        """组二审核 P1-5 内核级：read_working_draft 连续 6 次全部执行
-        （读-改-读是收尾预留的官方工作流，不得硬停）。"""
+        """组二审核 -5 内核级：read_working_draft 连续 6 次全部执行
+ （读-改-读是收尾预留的官方工作流，不得硬停）。"""
         import asyncio
 
         from langgraph.checkpoint.memory import InMemorySaver

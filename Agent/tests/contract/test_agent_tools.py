@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""模型工具契约：``update_draft``（B07-C22 二期）与 ``start_planning``
-（C24 规划自发起）。
+"""模型工具契约：``update_draft``（ 二期）与 ``start_planning``
+（ 规划自发起）。
 
 固化 ``api_v1/agent_tools.py`` 的分支行为：
 - 正常路径：复用 PATCH 同段领域校验（``apply_updates``）+ 乐观并发写回
-  （``expected_version=current.version``），返回草稿就绪摘要；
+ （``expected_version=current.version``），返回草稿就绪摘要；
 - owner 边界：非 owner actor / 不存在的 draft_id → store 错误语义透传，
-  工具不放大也不吞掉；
+ 工具不放大也不吞掉；
 - 参数防线：draft_id 空 / fields 空或非对象 / 缺执行身份 / 存储未就绪；
 - actor / thread 注入链路：工具实现显式声明形参，经 ToolExecutor 执行时
-  由执行上下文注入（模型伪造不了身份与线程归属）；
+ 由执行上下文注入（模型伪造不了身份与线程归属）；
 - ``start_planning``：建无收藏快照的空草稿，一线程一份（幂等）；
 - 描述符形状：ask_user 只给描述符（拦截于 transport 层）、update_draft
-  必填 draft_id+fields、start_planning 无业务参数。
+ 必填 draft_id+fields、start_planning 无业务参数。
 """
 
 from __future__ import annotations
@@ -173,7 +173,7 @@ class TestUpdateDraftTool:
 
     def test_executor_injects_actor_on_execution(self):
         """actor 注入链路：模型 tool_call 只带 draft_id/fields，执行身份
-        由 ToolExecutor 从执行上下文注入——模型无法伪造 actor。"""
+ 由 ToolExecutor 从执行上下文注入——模型无法伪造 actor。"""
         draft = _make_draft()
         store = FakeDraftStore(draft)
         executor = ToolExecutor(
@@ -240,7 +240,7 @@ class TestStartPlanningTool:
 
     def test_executor_injects_thread_and_actor(self):
         """注入链路：模型 tool_call 无任何参数，actor 与 thread 均由执行器
-        从当前 Run 注入——模型既伪造不了身份，也伪造不了线程归属。"""
+ 从当前 Run 注入——模型既伪造不了身份，也伪造不了线程归属。"""
         store = FakeDraftStore()
         executor = ToolExecutor(
             [build_start_planning_tool(lambda: store)], default_timeout_seconds=10,
@@ -258,19 +258,19 @@ class TestToolDescriptors:
     def test_ask_user_descriptor_shape(self):
         d = build_ask_user_descriptor()
         assert d.name == ASK_USER_TOOL_NAME
-        # T3 二选一形态（question 单题 / questions 批量）——见
+        # 二选一形态（question 单题 / questions 批量）——见
         # TestAskUserBatchSchema：批量能力必须在 schema 中可见。
         assert d.input_schema["required"] == []
         assert "questions" in d.input_schema["properties"]
         assert d.input_schema["properties"]["options"]["maxItems"] == 6
 
     def test_ask_user_declares_optional_field(self):
-        """B07-C28：``field`` 可选（不进 required，存量模型照旧可用），
-        且说明里必须列出服务端认得的字段名与枚举标准说法——模型照抄
-        才能与服务端反查词表对齐。"""
+        """``field`` 可选（不进 required，存量模型照旧可用），
+ 且说明里必须列出服务端认得的字段名与枚举标准说法——模型照抄
+ 才能与服务端反查词表对齐。"""
         d = build_ask_user_descriptor()
         assert "field" in d.input_schema["properties"]
-        assert d.input_schema["required"] == []  # T3 二选一形态（见上）
+        assert d.input_schema["required"] == []  # 二选一形态（见上）
         description = d.description
         for field in ("travel_mode", "departure_location", "travel_days"):
             assert field in description
@@ -300,12 +300,12 @@ class TestToolDescriptors:
 
 
 class TestAskUserBatchSchema:
-    """T3 批量提问必须在**工具 schema** 中可见（浏览器真机验收抓到的缺口）。
+    """ 批量提问必须在**工具 schema** 中可见（浏览器真机验收抓到的缺口）。
 
-    浏览器真实多轮发现：T3 协议/后端/前端全部实现，但 ``ask_user`` 的
-    input_schema 只有 ``question``、描述还写着"一次只问一个问题"——模型
-    永远不知道能一次问多题，批量能力**生产不可达**（"实现了没接上"第三例）。
-    """
+ 浏览器真实多轮发现： 协议/后端/前端全部实现，但 ``ask_user`` 的
+ input_schema 只有 ``question``、描述还写着"一次只问一个问题"——模型
+ 永远不知道能一次问多题，批量能力**生产不可达**（"实现了没接上"第三例）。
+ """
 
     def test_schema_exposes_questions_array(self):
         from Agent.tools.agent_tools import build_ask_user_descriptor

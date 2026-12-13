@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""B07-C5 API 端到端：内存组合根经 HTTP 启动的 Run，新版独立知识检索的
+""" API 端到端：内存组合根经 HTTP 启动的 Run，新版独立知识检索的
 evidence 经 ContextAssembler 进入模型上下文（预算受控、带 provenance）；
 检索失败按三态②统一 KNOWLEDGE_DEGRADED 安全 FAILED；Profile 白名单经
 组合根注入后生效——证明接线经完整 HTTP 路径可用。
 
-B07-C5.2 追加：真实本地 BGE（bge-small-zh）+ synthetic 中文语料的 HTTP
+ 追加：真实本地 BGE（bge-small-zh）+ synthetic 中文语料的 HTTP
 e2e——真实语义嵌入 evidence 经完整 HTTP Run 进入模型上下文。
 
 身份经 :class:`SessionIdentityProviderStub`（与既有 api 测试一致）。
@@ -106,7 +106,7 @@ def _build(
     profile_policy=None,
     model=None,
 ):
-    """构建 app（B07-C5 组合根注入位）并返回关键对象。"""
+    """构建 app（ 组合根注入位）并返回关键对象。"""
     model = model or CapturingModel()
     executor = ToolExecutor([], default_timeout_seconds=10)
     trepo = InMemoryThreadRepository()
@@ -414,14 +414,14 @@ class TestApiKnowledgeE2E:
         knowledge_sections = [
             s for s in context.sections if s["source"] == ContextSource.KNOWLEDGE
         ]
-        # P4 修正：workbench 策略显式关闭装配期知识检索——即使检索器在位也
+        # 修正：workbench 策略显式关闭装配期知识检索——即使检索器在位也
         # 不注入 evidence（真机缺陷：规划对话每轮挂弱相关来源 chips，ask_user
         # 恢复还以答案为 query 再查一次）。知识问答的来源由检索工具路径投影
         # （graph_loop 的 RAG 工具 sources 投影），策略启用档不受影响。
         assert knowledge_sections == []
 
     def test_sources_event_projected_in_http_stream(self):
-        """B07-C17：会话 Run 组装成功后投影 ``sources`` 帧（字段白名单）。"""
+        """会话 Run 组装成功后投影 ``sources`` 帧（字段白名单）。"""
         retriever = FixedKnowledgeRetrieval()
         app, trepo, tr, model = _build(knowledge_retrieval=retriever)
         with TestClient(app) as client:
@@ -463,7 +463,7 @@ class TestApiKnowledgeE2E:
         assert "event: sources" not in stream
 
 
-# ── B07-C5.2：真实本地 BGE HTTP e2e ────────────────────────────────────
+# ── 真实本地 BGE HTTP e2e ────────────────────────────────────
 
 _BGE_MODEL_DIR = Path(__file__).resolve().parents[2] / "data" / "models" / "bge-small-zh"
 requires_bge = pytest.mark.skipif(
@@ -497,7 +497,7 @@ def bge_retriever():
 class TestApiBgeKnowledgeE2E:
     def test_bge_evidence_reaches_model_via_http_run(self, bge_retriever):
         """真实 BGE synthetic evidence 经完整 HTTP Run 进入模型上下文；
-        检索 query 仅由 user_input（strip）构成、mode 为 vector。"""
+ 检索 query 仅由 user_input（strip）构成、mode 为 vector。"""
 
         class Recording:
             def __init__(self, inner):

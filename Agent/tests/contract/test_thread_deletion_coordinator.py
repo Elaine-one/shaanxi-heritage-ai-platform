@@ -1,6 +1,6 @@
 """Thread deletion coordinator: revoke first, drain, per-owner cleanup, phases.
 
-D-39 additions: the work manifest survives Run-row deletion, site counts come
+ additions: the work manifest survives Run-row deletion, site counts come
 from committed markers, owner deletes share the receipt transaction, and the
 final Run deletion commits together with ``completed``.
 """
@@ -435,7 +435,7 @@ def test_legacy_marker_unknown_counts_are_flagged_not_zero():
     assert "site_unknown_receipts" in result.unknown_counts
 
 
-# ── D-39: recovery after Run rows are gone ──────────────────────────────
+# ── recovery after Run rows are gone ──────────────────────────────
 
 def test_retry_recovers_scope_and_counts_when_run_rows_are_gone():
     journal = Journal(receipts={
@@ -550,7 +550,7 @@ def test_completion_error_keeps_run_rows_and_reports_blocked():
 
 
 class SpillOwner:
-    """T2-2：落盘外置 owner 替身（delete_thread + 计数证明 / 可注入失败）。"""
+    """落盘外置 owner 替身（delete_thread + 计数证明 / 可注入失败）。"""
 
     def __init__(self, files=2, error=None):
         self.files = files

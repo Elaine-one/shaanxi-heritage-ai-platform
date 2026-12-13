@@ -114,10 +114,10 @@ def test_fetch_revalidates_redirect_target_and_does_not_follow_it():
 def test_request_headers_do_not_claim_brotli():
     """出站请求不得申领 brotli——真机因此让整个联网搜索不可用。
 
-    不写 ``Accept-Encoding`` 时 httpx 会申领 ``br``，Bing 照办返回 brotli
-    内容，而本机 httpx 的 brotli 解码失败（``DecodingError``），被归一化为
-    "联网搜索暂时不可用"。静态测试与替身 client 都测不到这一点（它们不压缩）。
-    """
+ 不写 ``Accept-Encoding`` 时 httpx 会申领 ``br``，Bing 照办返回 brotli
+ 内容，而本机 httpx 的 brotli 解码失败（``DecodingError``），被归一化为
+ "联网搜索暂时不可用"。静态测试与替身 client 都测不到这一点（它们不压缩）。
+ """
     from Agent.tools.web_research_tools import _REQUEST_HEADERS
 
     encoding = _REQUEST_HEADERS.get("Accept-Encoding", "")
@@ -158,12 +158,12 @@ def test_request_headers_carry_a_user_agent_and_language():
 def test_get_limited_drops_entity_headers_of_the_decoded_body():
     """``_get_limited`` 复制响应头时必须剥掉 content-encoding / content-length。
 
-    真机教训（2026-10-04）：``aiter_bytes()`` 返回的已是**解压后**的字节，
-    照抄 ``content-encoding`` 会让读取方**再解压一次**，抛
-    ``DecodingError: Error -3 ... incorrect header check``；该异常被工具
-    归一化为"联网搜索暂时不可用"——**联网搜索从上线起在真机上一直不可用**。
-    静态测试与替身 client 都测不到（替身不压缩）。
-    """
+ 真机教训：``aiter_bytes()`` 返回的已是**解压后**的字节，
+ 照抄 ``content-encoding`` 会让读取方**再解压一次**，抛
+ ``DecodingError: Error -3 ... incorrect header check``；该异常被工具
+ 归一化为"联网搜索暂时不可用"——**联网搜索从上线起在真机上一直不可用**。
+ 静态测试与替身 client 都测不到（替身不压缩）。
+ """
     import asyncio
     import httpx
     from Agent.tools.web_research_tools import _get_limited

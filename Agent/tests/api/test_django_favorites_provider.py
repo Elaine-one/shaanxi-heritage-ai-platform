@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
-"""``DjangoFavoritesProvider`` 转发与响应映射测试（B07-C10）。
+"""``DjangoFavoritesProvider`` 转发与响应映射测试。
 
 以 httpx ``MockTransport`` 模拟 Django 收藏 allow-list bridge
 （``/api/agent-auth/favorites/``），验证生产 provider 行为契约：
 
 - 转发白名单：只转发 ``Cookie``/``X-CSRFToken``/``Origin``/``Referer``
-  四头（与身份 provider 同规则）；绝不转发 ``Authorization``/
-  ``X-Actor-User-Id`` 或其他任何头；
+ 四头（与身份 provider 同规则）；绝不转发 ``Authorization``/
+ ``X-Actor-User-Id`` 或其他任何头；
 - allow-list 收窄（``HeritagePreferenceProvider`` 协议）：仅接受白名单
-  字段；``image`` → ``image_ref``；畸形行（缺 name/非法 heritage ID/
-  非对象行）→ 上游不可用（fail-closed，不静默转成畸形条目）；
+ 字段；``image`` → ``image_ref``；畸形行（缺 name/非法 heritage ID/
+ 非对象行）→ 上游不可用（fail-closed，不静默转成畸形条目）；
 - 响应映射：200 且结构合法 → 快照（int ``user_id`` 归一化 str）；
-  401 → ``UNAUTHENTICATED``；403 → ``CSRF_FAILURE``；其他状态/连接失败/
-  畸形 200 → ``AUTH_PROVIDER_UNAVAILABLE``（retryable）；
+ 401 → ``UNAUTHENTICATED``；403 → ``CSRF_FAILURE``；其他状态/连接失败/
+ 畸形 200 → ``AUTH_PROVIDER_UNAVAILABLE``（retryable）；
 - ``load_user_favorites`` 交叉断言：bridge ``user_id`` 与 actor 不符/
-  缺失 → 不可用；空收藏为正常结果；
+ 缺失 → 不可用；空收藏为正常结果；
 - ``rebuild_preference_snapshot``：manual 提交序 + rest heritage_id 升序；
 - ``PlanningAwareContextAssembler``：无草稿不注入；有草稿在头部插入
-  ``system_instruction`` section（provenance ``planning_draft``）并累计
-  token；provider 异常按组装失败 fail-closed 上抛。
+ ``system_instruction`` section（provenance ``planning_draft``）并累计
+ token；provider 异常按组装失败 fail-closed 上抛。
 
 不连接真实 Django/数据库。Django 侧真实行为由 backend Django 测试覆盖。
 """

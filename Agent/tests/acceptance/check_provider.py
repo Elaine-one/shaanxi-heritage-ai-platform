@@ -6,8 +6,8 @@
 
 用法（CWD=仓库根）::
 
-    python -m Agent.tests.acceptance.check_provider            # 只查配置
-    python -m Agent.tests.acceptance.check_provider --minimal  # 额外做最小真实调用
+ python -m Agent.tests.acceptance.check_provider # 只查配置
+ python -m Agent.tests.acceptance.check_provider --minimal # 额外做最小真实调用
 
 退出码：0=全部通过；1=有阻塞项。
 """

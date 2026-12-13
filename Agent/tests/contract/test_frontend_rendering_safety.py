@@ -1,22 +1,22 @@
 # -*- coding: utf-8 -*-
-"""B07-C18 前端渲染安全与呈现契约（静态断言，无浏览器依赖）。
+""" 前端渲染安全与呈现契约（静态断言，无浏览器依赖）。
 
-锁定 C18.1 第 7 条（Markdown 安全渲染 + 超长回答折叠）与 D-3 候选卡
+锁定 .1 第 7 条（Markdown 安全渲染 + 超长回答折叠）与 候选卡
 呈现的前端表面约束，防止回退：
 
 1. ``agent-workbench.html`` 与 ``profile.html`` 引入既有本地 sanitizer.js；
 2. 两处活跃 marked 渲染站点（``agent-workbench.js`` /
-   ``user/compact-planning.js``）必经 ``Sanitizer.sanitizeRichHTML``
-   白名单净化（marked 9.x 已移除内置 sanitize，原始 HTML 透传）；
+ ``user/compact-planning.js``）必经 ``Sanitizer.sanitizeRichHTML``
+ 白名单净化（marked 9.x 已移除内置 sanitize，原始 HTML 透传）；
 3. ``planning-draft.js`` 候选卡渲染 ``transit_options``（payload v3
-   交通可达性服务端事实），``MODE_LABELS`` 与服务端
-   KNOWN_TRANSPORT_MODES 五值对齐，缺失数据占位呈现不编造；
-4. 超长回答折叠（C18 D-7）已撤销：两入口都不得再有折叠函数与折叠态
-   样式——本项目不暴露隐藏推理，没有可折叠的「思考过程」。
+ 交通可达性服务端事实），``MODE_LABELS`` 与服务端
+ KNOWN_TRANSPORT_MODES 五值对齐，缺失数据占位呈现不编造；
+4. 超长回答折叠已撤销：两入口都不得再有折叠函数与折叠态
+ 样式——本项目不暴露隐藏推理，没有可折叠的「思考过程」。
 5. profile 隐藏区重新可见时会触发简略对话的输入框重测；交通方式缺失时
-   候选交通行不会以冒号开头。
+ 候选交通行不会以冒号开头。
 6. 两入口对话外壳同款：同一组头像变量（用户头像同源、助手头像同一
-   占位口子）、同为圆角自增高输入区，高度上限脚本与 CSS 同值。
+ 占位口子）、同为圆角自增高输入区，高度上限脚本与 CSS 同值。
 
 文件路径以测试文件位置反推仓库根，不依赖工作目录。
 """
@@ -55,7 +55,7 @@ def _extract_function(source: str, name: str) -> str:
     return source[start:nxt] if nxt != -1 else source[start:]
 
 
-# ── D-2：Markdown 安全渲染 ────────────────────────────────────────────────
+# ── Markdown 安全渲染 ────────────────────────────────────────────────
 
 
 def test_markdown_pages_load_local_sanitizer():
@@ -68,12 +68,12 @@ def test_markdown_pages_load_local_sanitizer():
 
 
 def test_markdown_rendering_sites_pass_through_sanitizer():
-    """P4：marked→sanitize 管线收敛到 lib/assistant-markdown.js 单站点。
+    """marked→sanitize 管线收敛到 lib/assistant-markdown.js 单站点。
 
-    ``paint()`` 是唯一的白名单净化点（marked.parse → Sanitizer.
-    sanitizeRichHTML → innerHTML）；两页与两个 HTML 都必须经
-    ``window.AssistantMarkdown`` 渲染，页面内不得再自建裸 marked→innerHTML。
-    """
+ ``paint()`` 是唯一的白名单净化点（marked.parse → Sanitizer.
+ sanitizeRichHTML → innerHTML）；两页与两个 HTML 都必须经
+ ``window.AssistantMarkdown`` 渲染，页面内不得再自建裸 marked→innerHTML。
+ """
     lib = _read(ASSISTANT_MD)
     assert "marked.parse" in lib, "渲染管线缺既有 marked"
     assert re.search(r"sanitizeRichHTML\(\s*marked\.parse\(", lib), (
@@ -102,11 +102,11 @@ def test_markdown_rendering_sites_pass_through_sanitizer():
 
 
 def test_markdown_rendering_degrades_to_text_without_sanitizer():
-    """依赖缺失时必须降级 textContent，不得裸 innerHTML 透传（D-2）。
+    """依赖缺失时必须降级 textContent，不得裸 innerHTML 透传。
 
-    P4：降级守卫在 lib 的 paint() 内（marked/Sanitizer 任一缺失 →
-    textContent）；两页在 AssistantMarkdown 缺失时同样降级 textContent。
-    """
+ 降级守卫在 lib 的 paint() 内（marked/Sanitizer 任一缺失 →
+ textContent）；两页在 AssistantMarkdown 缺失时同样降级 textContent。
+ """
     lib = _read(ASSISTANT_MD)
     assert "marked" in lib and "Sanitizer" in lib, (
         "lib 渲染站点未探测 marked/Sanitizer 可用性（降级守卫缺失）"
@@ -122,14 +122,14 @@ def test_markdown_rendering_degrades_to_text_without_sanitizer():
         )
 
 
-# ── D-3：候选行程交通可达性呈现 ──────────────────────────────────────────
+# ── 候选行程交通可达性呈现 ──────────────────────────────────────────
 
 
 def test_planning_candidate_renders_transit_options():
     source = _read(PLANNING_JS)
-    # B07-C31 把候选块的构造搬到 buildCandidateBox（与挂载点分离），断言跟着
+    # 把候选块的构造搬到 buildCandidateBox（与挂载点分离），断言跟着
     # 构造体走，另补一条「挂载点确实调用构造」的守卫——否则构造体哪天成了
-    # 死代码，本测试仍然全绿。B07-C32 撤掉草稿条后挂载点只剩右栏快照。
+    # 死代码，本测试仍然全绿。 撤掉草稿条后挂载点只剩右栏快照。
     render_body = _extract_function(source, "buildCandidateBox")
     assert "transit_options" in render_body, (
         "buildCandidateBox 未渲染 transit_options（payload v3 交通可达性，"
@@ -157,18 +157,18 @@ def test_mode_labels_align_with_server_known_transport_modes():
         )
 
 
-# ── C19 后续：撤销 D-7 回答折叠、两入口对话外壳同款 ──────────────────────
+# ── 后续：撤销 回答折叠、两入口对话外壳同款 ──────────────────────
 
 
 def test_answer_collapse_removed_from_both_entries():
-    """撤销 C18 D-7：回答不折叠。
+    """撤销 回答不折叠。
 
-    本项目的对外事件契约不暴露隐藏推理（见 test_events.py 的
-    test_no_hidden_reasoning_semantics 与正式规格「progress 绝不能是
-    hidden reasoning」），前端没有可折叠的「思考过程」，被折叠的只能是
-    用户要读的答案本身。当初加它是为了控制整页长度，而消息区已改为框内
-    滚动，该理由不再成立。钉住撤销结果，防止回退。
-    """
+ 本项目的对外事件契约不暴露隐藏推理（见 test_events.py 的
+ test_no_hidden_reasoning_semantics 与正式规格「progress 绝不能是
+ hidden reasoning」），前端没有可折叠的「思考过程」，被折叠的只能是
+ 用户要读的答案本身。当初加它是为了控制整页长度，而消息区已改为框内
+ 滚动，该理由不再成立。钉住撤销结果，防止回退。
+ """
     for path, css in ((WORKBENCH_JS, WORKBENCH_CSS), (COMPACT_JS, COMPACT_CSS)):
         assert "applyLongAnswerCollapse" not in _read(path), (
             f"{path.name} 又出现了回答折叠函数"
@@ -219,10 +219,10 @@ def test_both_entries_use_round_autogrow_composer():
 def test_send_buttons_are_icon_only_and_js_does_not_write_text_into_them():
     """发送键已无文字节点：任何往键内取 span 写文案的代码都会取到 null。
 
-    两入口的忙/闲切换只应换图标。工作台曾残留
-    ``elements.send.querySelector('span').textContent = ...``——把发送键改成
-    圆形图标钮后该表达式为 null，首次发送即 TypeError。
-    """
+ 两入口的忙/闲切换只应换图标。工作台曾残留
+ ``elements.send.querySelector('span').textContent = ...``——把发送键改成
+ 圆形图标钮后该表达式为 null，首次发送即 TypeError。
+ """
     button = re.search(r'<button id="send-button".*?</button>',
                        _read(WORKBENCH_HTML), re.S)
     assert button, "工作台缺发送键"
@@ -231,7 +231,7 @@ def test_send_buttons_are_icon_only_and_js_does_not_write_text_into_them():
     assert "querySelector('span')" not in workbench_js, (
         "工作台 JS 仍在取发送键内的 span 写文案"
     )
-    # B07-C19.1 #6：发送键由「忙/闲」两态扩为三态（send/waiting/stop，
+    # #6：发送键由「忙/闲」两态扩为三态（send/waiting/stop，
     # 取消与发送合并成同一颗钮），图标改由 replaceChildren 重建——断言随
     # 实现形态更新，约束不变：只换图标，绝不往键内写文字。
     assert "elements.send.replaceChildren(icon)" in workbench_js, (

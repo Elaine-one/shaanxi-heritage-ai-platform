@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Transcript 内容解析边界（TranscriptContextResolver）反例测试。
 
-B07-C4 修正批次：锁定 ``OwnerBoundTranscriptResolver`` 的 fail-closed
+ 修正批次：锁定 ``OwnerBoundTranscriptResolver`` 的 fail-closed
 语义——同 Thread 同 owner 显式引用才可解析正文；跨 Thread/跨 owner/
 伪造/不存在/重复/缺失/非法结构/仓储故障一律统一安全错误，不泄露
 受保护 ID 或正文；唯一真相源仍是 TranscriptRepository。
 
-B07-C4.1（2026-09-06）：读取范围反例——resolver 只经精确读取协议
+：读取范围反例——resolver 只经精确读取协议
 （``get_messages_by_ids``）按显式引用 ID 集合取数，禁止按 Thread 全量
 读取后内存过滤；输出顺序只由引用顺序决定。
 """
@@ -291,7 +291,7 @@ class TestResolverFailClosed:
 
 
 class TestResolverErrorHygiene:
-    """安全错误不泄露受保护 message_id / 正文（B07-C3.3 脱敏原则）。"""
+    """安全错误不泄露受保护 message_id / 正文（ 脱敏原则）。"""
 
     def test_error_messages_do_not_leak_ids_or_content(self):
         seeded = SeededTranscriptContext(thread_id=new_thread_id())
@@ -326,7 +326,7 @@ class TestResolverErrorHygiene:
 
 class _ExactReadSpy:
     """精确读取探针：记录 ``get_messages_by_ids`` 实参；全量列表读取接口
-    被触碰即失败（行为级证明 resolver 只走精确读取路径，B07-C4.1）。"""
+ 被触碰即失败（行为级证明 resolver 只走精确读取路径，）。"""
 
     def __init__(self, repo):
         self._repo = repo
@@ -353,7 +353,7 @@ class _ReversedExactRepo:
 
 
 class TestResolverExactRead:
-    """B07-C4.1：读取范围 = 显式引用集合；输出顺序只由引用顺序决定。"""
+    """读取范围 = 显式引用集合；输出顺序只由引用顺序决定。"""
 
     def test_source_has_no_full_list_read_path(self):
         """源码级直接检查：resolver 模块不再出现按 Thread 全量列表读取。"""
@@ -362,7 +362,7 @@ class TestResolverExactRead:
 
     def test_owner_receives_only_reference_ids(self):
         """大量窗口外历史 + 少量引用：owner 精确读取请求与解析输出
-        都只含显式引用集合。"""
+ 都只含显式引用集合。"""
         seeded = SeededTranscriptContext(thread_id=new_thread_id())
         for i in range(50):
             seeded.append("user", f"窗口外正文-{i:02d}")

@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""B07-C17 来源引用（``sources``）前端表面契约（静态断言，无浏览器依赖）。
+""" 来源引用（``sources``）前端表面契约（静态断言，无浏览器依赖）。
 
 锁定「对话 Run 流来源引用」的前端表面约束，防止回退：
 
 1. ``agent-workbench.js`` 注册 ``sources`` 命名帧监听（onSources 契约）；
-2. 来源 chips 渲染（``renderSourceChips`` 函数体，P4 修订：折叠行 → 底部
-   chips）只经 createElement/createTextNode，零 innerHTML/document.write/
-   insertAdjacentHTML；
+2. 来源 chips 渲染（``renderSourceChips`` 函数体， 修订：折叠行 → 底部
+ chips）只经 createElement/createTextNode，零 innerHTML/document.write/
+ insertAdjacentHTML；
 3. 渲染字段不含分数（score）与内部定位（doc_id/chunk_id）——仅项目名称
-   与来源类型；P4 chips 修订后取消 heritage_id 兜底（无标题条目只显示
-   来源类型，内部编号一律不上界面）；
+ 与来源类型； chips 修订后取消 heritage_id 兜底（无标题条目只显示
+ 来源类型，内部编号一律不上界面）；
 4. 生成 Run 链（``planning-draft.js``/``user/compact-planning.js``）不注册
-   sources 监听——后端生成 Run 不经 binding 不投影（未知事件忽略即可，
-   不加死监听）；
+ sources 监听——后端生成 Run 不经 binding 不投影（未知事件忽略即可，
+ 不加死监听）；
 5. chips 样式存在且空容器默认隐藏（``.sources-box:empty``）。
 
 文件路径以测试文件位置反推仓库根，不依赖工作目录。

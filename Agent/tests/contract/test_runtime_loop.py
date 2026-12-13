@@ -216,16 +216,16 @@ class TestLoopToolIntegration:
         assert {e.correlation_id for e in tool_calls} == {"a", "b"}
 
 
-# ── 流式 delta 上抛（B07-C16 D-1：delta 经 loop 进 RuntimeEvent） ────────
+# ── 流式 delta 上抛（ delta 经 loop 进 RuntimeEvent） ────────
 
 
 class _StreamingFakeModel:
     """流式替身：step 内经 ``request.stream_sink`` 逐段上抛文本增量。
 
-    镜像生产链路语义：provider 流聚合期间把 delta 上抛给 loop 注入的
-    sink（per-call），聚合完成后仍返回完整 ``ModelResponse``（含
-    ``streamed=True`` 标记，loop 据此跳过整块 content_delta）。
-    """
+ 镜像生产链路语义：provider 流聚合期间把 delta 上抛给 loop 注入的
+ sink（per-call），聚合完成后仍返回完整 ``ModelResponse``（含
+ ``streamed=True`` 标记，loop 据此跳过整块 content_delta）。
+ """
 
     def __init__(self, chunks, *, done=True, tool_calls=None):
         self._chunks = list(chunks)

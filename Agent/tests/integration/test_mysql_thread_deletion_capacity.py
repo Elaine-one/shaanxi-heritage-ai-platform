@@ -1,4 +1,4 @@
-"""D-39 boundary: long sessions beyond the legacy 512-id manifest.
+""" boundary: long sessions beyond the legacy 512-id manifest.
 
 The legacy manifest parser rejects more than 512 ids. That limit must bound a
 single page/transaction, not decide whether a legal Thread can be deleted.

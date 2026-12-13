@@ -1,4 +1,4 @@
-"""C71 真浏览器表面验证：旧"预览+一次最终保存"链 retired，生成/更新走自动保存。
+""" 真浏览器表面验证：旧"预览+一次最终保存"链 retired，生成/更新走自动保存。
 
 隔离 fetch/回调，零服务与数据写入。实跑需 `HERITAGE_E2E_BROWSER=1`
 （REG-03 门）；本文件断言前端不再出现最终保存按钮、不再 POST /report/save，
@@ -70,7 +70,7 @@ def test_report_generation_auto_saves_without_manual_save_flow():
             assert "不要保存" not in page.evaluate("window.testRequestText")
             page.evaluate("testRelease()")
             page.wait_for_function("testCalls === 1")
-            # C71：没有"预览/最终保存"按钮，也没有任何 /report/save POST
+            # 没有"预览/最终保存"按钮，也没有任何 /report/save POST
             assert not page.get_by_role("button", name="最终保存攻略", exact=True).count()
             assert not page.get_by_role("button", name="预览 HTML 攻略", exact=True).count()
             assert page.evaluate("testPosts.length") == 0

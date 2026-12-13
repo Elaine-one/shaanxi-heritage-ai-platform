@@ -1,4 +1,4 @@
-"""离线契约：D-22 MCP 薄注册（client ``list_tools`` 形态、bundle 发现降级、
+"""离线契约： MCP 薄注册（client ``list_tools`` 形态、bundle 发现降级、
 tools 层白名单薄包装），不访问外网或真实凭据。"""
 
 from __future__ import annotations
@@ -152,9 +152,9 @@ async def test_discover_degrades_on_client_failure_without_raising():
 
 @pytest.mark.asyncio
 async def test_discover_degrades_when_handshake_teardown_cancels():
-    """真机实测形态（D-22）：端点不可达时 AnyIO 收尾抛出的取消会穿透
-    client 的 ``except Exception``——装配期发现必须把它降级为缺席，
-    而不是让整个装配失败。"""
+    """真机实测形态：端点不可达时 AnyIO 收尾抛出的取消会穿透
+ client 的 ``except Exception``——装配期发现必须把它降级为缺席，
+ 而不是让整个装配失败。"""
     class _TeardownCancel:
         async def list_tools(self, *, capability="poi"):
             raise asyncio.CancelledError()
@@ -280,7 +280,7 @@ def test_allowlist_documents_semantic_grouping():
 
 def test_registered_name_constants_match_allowlist_derivation():
     """静态注册名常量与 `前缀 + 白名单键` 恒等：技能 ``allowed-tools``
-    守卫依赖这些常量做 AST 收集，两处漂移即技能声明悬空。"""
+ 守卫依赖这些常量做 AST 收集，两处漂移即技能声明悬空。"""
     import Agent.tools.amap_mcp_tools as mcp_tools_module
 
     derived = {AMAP_MCP_TOOL_PREFIX + name for name in AMAP_MCP_READ_ALLOWLIST}

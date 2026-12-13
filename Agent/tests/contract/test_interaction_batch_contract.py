@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T3 多问题批量交互契约。
+""" 多问题批量交互契约。
 
 锁定（方案 §6）：
 1. ``questions[]`` 字段冻结（``id/prompt/options/multi_select/allow_free_text
-   /field``）；未知字段/缺 id/空正文/重复 id/超每批上限 → 整批拒绝；
+ /field``）；未知字段/缺 id/空正文/重复 id/超每批上限 → 整批拒绝；
 2. 单题兼容：``questions`` 为空时合成 ``q1``（旧单题现场），**不是**默认作答；
 3. ``answer`` 与 ``answers`` 只能取一（互斥）；数量不符/未知 id/重复 id/
-   空答案 → 整批拒绝、同批可重试（不部分接受）；
+ 空答案 → 整批拒绝、同批可重试（不部分接受）；
 4. 答案顺序按**题目定义**重排（与提交顺序无关）；
 5. ``answer_hash`` 规范化（键排序/UTF-8/无空白）+ 幂等键可复现；
 6. 两道护栏：每批题数（默认 4）与每 Run 题数（默认 16）。
@@ -254,21 +254,21 @@ class TestGuards:
 
 
 class TestReviewP1P2Fixes:
-    """T3 审核整改（P1-1/P1-2/P2-3/P2-6）回归锁定。"""
+    """ 审核整改（-1/-2/-3/-6）回归锁定。"""
 
     def test_whitespace_variant_ids_are_duplicates(self):
-        """P2-3：查重用 strip 后 id——"a" 与 "a " 必须判重复。
+        """-3：查重用 strip 后 id——"a" 与 "a " 必须判重复。
 
-        未修时二者都通过、归一化后撞成同一 id，答案配对恒失败形成
-        "永久不可答"交互。
-        """
+ 未修时二者都通过、归一化后撞成同一 id，答案配对恒失败形成
+ "永久不可答"交互。
+ """
         with pytest.raises(InteractionAnswersInvalid) as exc:
             normalize_questions([{"id": "a", "prompt": "问1"},
                                  {"id": "a ", "prompt": "问2"}])
         assert exc.value.reason == "question_id_duplicated"
 
     def test_falsy_options_are_rejected_not_zeroed(self):
-        """P2-6：options 为假值（""/0/False）不得静默当归零。"""
+        """-6：options 为假值（""/0/False）不得静默当归零。"""
         for bad in ("", 0, False):
             with pytest.raises(InteractionAnswersInvalid) as exc:
                 normalize_questions([{"id": "q1", "prompt": "x",
@@ -276,8 +276,8 @@ class TestReviewP1P2Fixes:
             assert exc.value.reason == "question_options_invalid"
 
     def test_pending_interaction_brief_carries_questions_and_field(self):
-        """P1-1：刷新恢复载荷必须携带 questions/field（否则退化为单题卡、
-        用户按单题作答被整批拒绝 → 永久不可答）。"""
+        """-1：刷新恢复载荷必须携带 questions/field（否则退化为单题卡、
+ 用户按单题作答被整批拒绝 → 永久不可答）。"""
         from Agent.api_v1.schemas import PendingInteractionBrief
 
         import uuid

@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""模型辅助 adapter 契约测试（B07-C21）——ModelTextCompleter / ModelItineraryNarrator。
+"""模型辅助 adapter 契约测试——ModelTextCompleter / ModelItineraryNarrator。
 
 这些 adapter 的共同边界：
 
 - 纯文本、零工具（不产生副作用，不占 Run 生命周期）；
 - 失败一律降级为 ``None`` / 空态（增强步骤，不阻塞生成）；
 - 仲裁严格限定候选内选择；叙述只承载可读性文本，无来源内容仅进
-  ``unverified``。
+ ``unverified``。
 
 全部用例离线运行：模型以 fake 注入，不依赖真实 Provider。
 """

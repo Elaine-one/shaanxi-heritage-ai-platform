@@ -7,12 +7,12 @@
 纪律（对应 ``matrix_mapping/README.md``）：
 - 248 条必须全覆盖，缺一条即失败；
 - ``carrier`` 属于“有文件”的类别（contract/e2e/journey/architecture）时，
-  ``target`` 必须是仓库内存在的路径——防止“写了载体但文件不存在”的空映射；
+ ``target`` 必须是仓库内存在的路径——防止“写了载体但文件不存在”的空映射；
 - ``current=covered`` 必须给出 ``evidence``（用例名/行号/命令），否则视为不合格。
 
 用法（CWD=仓库根）::
 
-    python -m Agent.tests.acceptance.matrix_mapping_check [--json]
+ python -m Agent.tests.acceptance.matrix_mapping_check [--json]
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def check() -> dict:
                 elif not re.search(
                         r"test_[a-z0-9_]+|步骤|scenario|--name|Test[A-Z]"
                         r"|\.test\.(js|cjs|py)|pytest|passed", evidence):
-                    # 防"evidence: 待补充"这类空证据通过（审核 2026-11-01 P2）。
+                    # 防"evidence: 待补充"这类空证据通过（审核 ）。
                     problems.append(f"{entry_id}: evidence 未指向具体用例/步骤：{evidence[:40]}")
             if carrier == "manual" and not (item.get("note") or "").strip():
                 problems.append(f"{entry_id}: carrier=manual 但缺 note（写清抽检方式）")

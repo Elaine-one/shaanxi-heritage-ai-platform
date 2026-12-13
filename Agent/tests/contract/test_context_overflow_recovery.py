@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""T2-7 压缩超窗恢复契约。
+""" 压缩超窗恢复契约。
 
 锁定：
 1. 超窗专用码 allow-list：openai ``context_length_exceeded``（400）→
-   ``CONTEXT_OVERFLOW``；通用码（invalid_parameter 等）不得误判；
+ ``CONTEXT_OVERFLOW``；通用码（invalid_parameter 等）不得误判；
 2. 错误体超限（>4KB）不携带码 → 不误判；
 3. ``provider_error_code`` 字段随异常携带（只带码，不带正文）；
 4. ``prepare_context(force=True)`` 绕过阈值直接压缩一轮；
 5. 内核超窗重试：CONTEXT_OVERFLOW → force 压缩 → 重试一次；重试仍超窗
-   → 原语义失败（无无限循环）。
+ → 原语义失败（无无限循环）。
 """
 
 from __future__ import annotations
@@ -58,10 +58,10 @@ class TestClassification:
 
 class TestForceCompaction:
     def test_prepare_context_accepts_force_channel(self):
-        """``prepare_context(force=True)`` 通道存在且可调用（T2-7 重试前置）。
+        """``prepare_context(force=True)`` 通道存在且可调用（ 重试前置）。
 
-        完整的压缩决策链路在集成门覆盖（真实 ConversationContextModel）；
-        此处锁内核调用的接口形态。"""
+ 完整的压缩决策链路在集成门覆盖（真实 ConversationContextModel）；
+ 此处锁内核调用的接口形态。"""
         from Agent.runtime.conversation_context import ConversationContextModel
         import inspect
 
@@ -166,8 +166,8 @@ class TestKernelOverflowRetry:
 
 
 class TestProductionWrapperChain:
-    """组二审核 P1-1：force 通道必须贯通生产 wrapper（PlanningStateModel
-    → ConversationContextModel），否则超窗恢复在生产装配下 TypeError。"""
+    """组二审核 -1：force 通道必须贯通生产 wrapper（PlanningStateModel
+ → ConversationContextModel），否则超窗恢复在生产装配下 TypeError。"""
 
     def test_planning_state_model_forwards_force(self):
         import asyncio as _asyncio
@@ -192,9 +192,9 @@ class TestProductionWrapperChain:
 
     def test_conversation_context_model_accepts_force_channel(self):
         """内核调用的最外层 prepare_context(force=True) 逐层贯通：
-        PlanningStateModel（本文件上例）→ ConversationContextModel（T2-7
-        既有契约）→ RunContextManager。任何一层断链都会在生产装配下
-        TypeError（组二审核 P1-1）。"""
+ PlanningStateModel（本文件上例）→ ConversationContextModel（
+ 既有契约）→ RunContextManager。任何一层断链都会在生产装配下
+ TypeError（组二审核 -1）。"""
         import inspect
 
         from Agent.runtime.conversation_context import ConversationContextModel

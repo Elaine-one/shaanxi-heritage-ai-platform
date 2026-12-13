@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""model_history 条目与解码契约（含 2026-10-17 静默收尾护栏的 system_note）。"""
+"""model_history 条目与解码契约（含 静默收尾护栏的 system_note）。"""
 import pytest
 
 from Agent.runtime.loop.model_history import (

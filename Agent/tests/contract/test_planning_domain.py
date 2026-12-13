@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""交互式规划草稿领域契约测试（B07-C10）。
+"""交互式规划草稿领域契约测试。
 
 覆盖：状态机启用边界（本批仅 COLLECTING/READY）、稳定 heritage identity
 词表反例、手动勾选逐项验证（整体拒绝）、受控字段 spec 反例（未知字段/
@@ -89,7 +89,7 @@ def _apply(draft, *extra, manual_entries=None, favorite_entries=None):
 
 class TestStatusVocabulary:
     def test_nine_state_vocabulary(self):
-        """九态词表（B07-C13 七态扩展：+EDIT_REQUESTED/+APPROVED）。"""
+        """九态词表（ 七态扩展：+EDIT_REQUESTED/+APPROVED）。"""
         assert {s.value for s in PlanningDraftStatus} == {
             "collecting", "ready", "generating", "candidate_ready",
             "edit_requested", "approved",
@@ -98,7 +98,7 @@ class TestStatusVocabulary:
 
     @pytest.mark.parametrize("status", list(PlanningDraftStatus))
     def test_all_statuses_constructible(self, status):
-        """九态全部启用（B07-C13）：构造器仅校验状态类型，不封锁词表。"""
+        """九态全部启用：构造器仅校验状态类型，不封锁词表。"""
         draft = PlanningDraft(
             draft_id="draft-x", thread_id="t", actor_user_id="u",
             status=status,
@@ -135,10 +135,10 @@ class TestStatusTransitions:
             (PlanningDraftStatus.GENERATING, PlanningDraftStatus.READY),  # 重启孤儿恢复
             (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.GENERATING),
             (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.READY),
-            # B07-C13 候选期：确认修改 / 接受候选
+            # 候选期：确认修改 / 接受候选
             (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.EDIT_REQUESTED),
             (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.APPROVED),
-            # C50：一次最终保存的原子协调器出口。
+            # 一次最终保存的原子协调器出口。
             (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.CONFIRMED),
             (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.EDIT_REQUESTED),
             (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.GENERATING),
@@ -215,7 +215,7 @@ class TestStatusTransitions:
         assert _draft(favorites=[_entry()]).status is PlanningDraftStatus.COLLECTING
 
 
-# ── C13 候选期修改语义（派生 EDIT_REQUESTED；原候选保留） ────────────────
+# ── 候选期修改语义（派生 EDIT_REQUESTED；原候选保留） ────────────────
 
 def _candidate_phase_draft(status: PlanningDraftStatus, *, version: int = 7):
     """构造候选期草稿（字段齐备；直接注入状态，不经转移路径）。"""
@@ -231,7 +231,7 @@ def _candidate_phase_draft(status: PlanningDraftStatus, *, version: int = 7):
 
 
 class TestCandidatePhaseEdits:
-    """B07-C13：候选期三态字段修改一律派生 EDIT_REQUESTED（不回收集期）。"""
+    """候选期三态字段修改一律派生 EDIT_REQUESTED（不回收集期）。"""
 
     @pytest.mark.parametrize("phase_status", [
         PlanningDraftStatus.CANDIDATE_READY,
@@ -248,10 +248,10 @@ class TestCandidatePhaseEdits:
         assert updated.version == draft.version + 1
 
     def test_edit_making_draft_not_ready_stays_edit_requested(self):
-        """T2：候选期修改后未就绪停留 EDIT_REQUESTED（start gate 422 拦截），
-        不得重置回 COLLECTING/READY。以显式空勾选 + 空其余收藏（三态语义）
-        清掉全部偏好来源制造未就绪（受控字段不接受空值，清字段不是 PATCH
-        语义）。"""
+        """候选期修改后未就绪停留 EDIT_REQUESTED（start gate 422 拦截），
+ 不得重置回 COLLECTING/READY。以显式空勾选 + 空其余收藏（三态语义）
+ 清掉全部偏好来源制造未就绪（受控字段不接受空值，清字段不是 PATCH
+ 语义）。"""
         draft = _candidate_phase_draft(PlanningDraftStatus.CANDIDATE_READY)
         updated = apply_field_updates(
             draft,
@@ -274,7 +274,7 @@ class TestCandidatePhaseEdits:
         assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
 
     def test_edit_requested_self_transition_allows_continued_edits(self):
-        """T3：EDIT_REQUESTED 继续修改 = 自环（version 递增，状态不变）。"""
+        """EDIT_REQUESTED 继续修改 = 自环（version 递增，状态不变）。"""
         draft = _candidate_phase_draft(PlanningDraftStatus.EDIT_REQUESTED)
         updated = apply_field_updates(
             draft,
@@ -483,7 +483,7 @@ class TestFieldSpec:
 
     def test_client_cannot_use_default_even_for_plan_date_via_service_path(self):
         """domain 允许 plan_date+default（服务端创建专用）；service 层
-        schema 拒绝客户端提交（API 测试锁定）。"""
+ schema 拒绝客户端提交（API 测试锁定）。"""
         req = PlanningRequirements().with_update(
             "plan_date", "2026-10-01", "default"
         )
@@ -594,11 +594,11 @@ class TestReadiness:
                    for line in readiness.summary_lines)
 
     def test_interests_summary_uses_chinese_labels(self):
-        """P4 真机修正：摘要行的主题偏好不得漏出 raw 词表值（"food"）。
+        """ 真机修正：摘要行的主题偏好不得漏出 raw 词表值（"food"）。
 
-        真机 2026-10-16：快照字段显示"主题偏好 food"——模型从 FIELD_INPUT_VALUES
-        取了英文键，展示层必须经 _INTEREST_LABELS 本地化（词表保持英文稳定键）。
-        """
+ ：快照字段显示"主题偏好 food"——模型从 FIELD_INPUT_VALUES
+ 取了英文键，展示层必须经 _INTEREST_LABELS 本地化（词表保持英文稳定键）。
+ """
         draft = _draft(favorites=[_entry()])
         draft = _apply(draft, ("interests", ["food", "photography"], "user_input"))
         lines = [line for line in compute_readiness(draft).summary_lines
@@ -691,11 +691,11 @@ class TestChoiceCards:
 # ── 应用更新 / 状态派生 / 优先级 ─────────────────────────────────────────
 
 class TestResolveFieldAnswer:
-    """B07-C28：``ask_user`` 答案 → 受控值的确定性转换。
+    """``ask_user`` 答案 → 受控值的确定性转换。
 
-    转换只在**无歧义**时成立；失败返回 ``(False, None)``，调用方按「本次
-    不写草稿」降级——本函数不猜测、不清洗（不阻断对话）。
-    """
+ 转换只在**无歧义**时成立；失败返回 ``(False, None)``，调用方按「本次
+ 不写草稿」降级——本函数不猜测、不清洗（不阻断对话）。
+ """
 
     def test_enum_accepts_controlled_value(self):
         assert resolve_field_answer("travel_mode", "self_driving") == (
@@ -744,7 +744,7 @@ class TestResolveFieldAnswer:
     )
     def test_int_accepts_declared_unit_suffix(self, field, answer, expected):
         """带**已声明**单位的数字照收（真实模型实测：天数问题 3/3 次给的
-        都是「3天」这类选项，不收则必填项永远写不进草稿）。"""
+ 都是「3天」这类选项，不收则必填项永远写不进草稿）。"""
         assert resolve_field_answer(field, answer) == (True, expected)
 
     @pytest.mark.parametrize(
@@ -761,7 +761,7 @@ class TestResolveFieldAnswer:
     )
     def test_int_rejects_hedged_or_undeclared_unit(self, field, answer):
         """剥掉已声明单位后仍须纯数字：带限定词/区间的照旧拒绝——这是去
-        单位，不是猜区间（「不清洗不猜测」原则不回退）。"""
+ 单位，不是猜区间（「不清洗不猜测」原则不回退）。"""
         assert resolve_field_answer(field, answer) == (False, None)
 
     @pytest.mark.parametrize("answer", ["0", "16", "-1", "1.5", "abc"])
@@ -784,8 +784,8 @@ class TestResolveFieldAnswer:
 
     def test_declared_recordable_set_matches_actual_behaviour(self):
         """``FIELD_ANSWER_FIELDS`` 是描述符对模型承诺的「能自动记录」集合，
-        必须与本函数实际接受的范围逐字一致——两者一旦脱节，模型就会为
-        一个写不进的字段声明 field，答案静默丢失（travel_days 曾踩过）。"""
+ 必须与本函数实际接受的范围逐字一致——两者一旦脱节，模型就会为
+ 一个写不进的字段声明 field，答案静默丢失（travel_days 曾踩过）。"""
         probes = {
             "travel_mode": "自驾", "companion_group": "家庭出行",
             "budget_tier": "标准", "pace": "轻松悠闲",
@@ -909,11 +909,11 @@ class TestApplyUpdates:
 
 
 class TestSelectionReplacementSemantics:
-    """勾选全量替换三态语义（B07-C10.1 修正：空序列 ≠ 未提交更新）。
+    """勾选全量替换三态语义（ 修正：空序列 ≠ 未提交更新）。
 
-    缺陷回归背景：旧实现以序列真假值代替业务语义，提交空数组时旧
-    manual_preferences 被保留，同一项目同时落入手动与其余收藏两层。
-    """
+ 缺陷回归背景：旧实现以序列真假值代替业务语义，提交空数组时旧
+ manual_preferences 被保留，同一项目同时落入手动与其余收藏两层。
+ """
 
     FAVORITES = [
         _entry("heritage-3", "皮影"), _entry("heritage-1", "泥塑"),
@@ -1029,7 +1029,7 @@ class TestGuidanceAndStartGate:
     def test_guidance_does_not_leak_draft_json(self):
         draft = _draft(favorites=[_entry()])
         text = render_planning_guidance(draft, compute_readiness(draft))
-        # B07-C22 二期：draft_id（系统生成 UUID，update_draft 工具定位用）
+        # 二期：draft_id（系统生成 UUID，update_draft 工具定位用）
         # 是引导文本的唯一显式标识，不算泄漏；草稿 JSON 原文仍禁止输出。
         assert "draft_id" in text
         assert "draft-1" in text
@@ -1037,13 +1037,13 @@ class TestGuidanceAndStartGate:
         assert "requirements" not in text
 
     def test_no_draft_guidance_directs_to_start_planning(self):
-        """零草稿引导（C24 规划自发起）：此前该场景**不注入任何文本**
-        （``_planning_guidance_provider`` 返回 None），模型对规划链路完全
-        无感知；现在给出可行动作，并划定「仅咨询不建草稿」边界。
+        """零草稿引导（ 规划自发起）：此前该场景**不注入任何文本**
+ （``_planning_guidance_provider`` 返回 None），模型对规划链路完全
+ 无感知；现在给出可行动作，并划定「仅咨询不建草稿」边界。
 
-        工作流细节（何时调 start_planning、如何记录条件）已移交技能；
-        domain 只留状态事实与 UI 事实。
-        """
+ 工作流细节（何时调 start_planning、如何记录条件）已移交技能；
+ domain 只留状态事实与 UI 事实。
+ """
         text = render_no_draft_guidance()
         assert text == render_no_draft_guidance()  # 确定性（无模型参与）
         # domain 不含工作流 SOP
@@ -1056,17 +1056,17 @@ class TestGuidanceAndStartGate:
         assert "edit_working_draft" in skill.body
 
     def test_guidance_names_the_actual_ui_affordances(self):
-        """B07-C29：模型必须知道页面上有哪些可点入口，且名字是真的。
+        """模型必须知道页面上有哪些可点入口，且名字是真的。
 
-        此前引导只在规则 3/5 里顺带提到「选项卡片」「开始生成路线」，
-        模型对工作台全貌无感知，会说出页面上并不存在的操作名。这里逐个
-        核对：可点入口名称 + 「由用户点击」这一层语义边界。
-        """
+ 此前引导只在规则 3/5 里顺带提到「选项卡片」「开始生成路线」，
+ 模型对工作台全貌无感知，会说出页面上并不存在的操作名。这里逐个
+ 核对：可点入口名称 + 「由用户点击」这一层语义边界。
+ """
         draft = _draft(favorites=[_entry()])
         text = render_planning_guidance(draft, compute_readiness(draft))
         for name in (START_BUTTON_NAME, REPORTS_PANEL_NAME, DRAFT_PANEL_NAME):
             assert name in text, name
-        # C50：制作攻略不再次排程，也不是首次获得路线的前提。
+        # 制作攻略不再次排程，也不是首次获得路线的前提。
         assert "不重新排程" in text
         assert "自动保存" in text
         assert "不要为了补齐字段而阻塞用户" in text
@@ -1074,12 +1074,12 @@ class TestGuidanceAndStartGate:
         assert "edit_working_draft" not in render_no_draft_guidance()
 
     def test_planning_ui_affordance_names_match_frontend(self):
-        """同源守卫：引导文本里的入口名必须在前端真实存在（B07-C29）。
+        """同源守卫：引导文本里的入口名必须在前端真实存在。
 
-        服务端 ``planning.py`` 与前端 JS/HTML 各写一份按钮文案，改一处
-        不改另一处就会出现「模型让用户点一个不存在的按钮」。这条测试把
-        两个仓库位置的字面量钉在一起——名字变了必须两边一起改。
-        """
+ 服务端 ``planning.py`` 与前端 JS/HTML 各写一份按钮文案，改一处
+ 不改另一处就会出现「模型让用户点一个不存在的按钮」。这条测试把
+ 两个仓库位置的字面量钉在一起——名字变了必须两边一起改。
+ """
         root = pathlib.Path(__file__).resolve().parents[3]
         draft_js = (root / "frontend/js/pages/planning-draft.js").read_text(
             encoding="utf-8")
@@ -1090,15 +1090,15 @@ class TestGuidanceAndStartGate:
         workbench_js = (
             root / "frontend/js/pages/agent-workbench.js").read_text(
                 encoding="utf-8")
-        # 「生成攻略」是工作台报告卡的按钮文案（C71 §7）。
+        # 「生成攻略」是工作台报告卡的按钮文案（ §7）。
         assert START_BUTTON_NAME in workbench_js
         # 「我的规划」是工作台侧栏与报告面板的入口名。
         assert REPORTS_PANEL_NAME in draft_js
         assert REPORTS_PANEL_NAME in workbench_html
         # 「规划快照」是右栏面板快照态的标题，由 showSnapshot 运行时写进
-        # #report-panel-title（B07-C32：草稿界面从对话面板顶部的草稿条迁入
+        # #report-panel-title（草稿界面从对话面板顶部的草稿条迁入
         # 右栏）。断言打在 JS 的字面量上而不是 HTML：HTML 里出现同名文字可能
-        # 只是注释，注释不构成用户看得到的入口——B07-C32 撤条时这条守卫就靠
+        # 只是注释，注释不构成用户看得到的入口—— 撤条时这条守卫就靠
         # 一句注释里的「规划草稿条」维持了全绿，而页面上那个名字已经没了。
         assert DRAFT_PANEL_NAME in workbench_js
         # 报告下载能力必须在报告预览模块里真实存在。
@@ -1186,11 +1186,11 @@ class TestImmutability:
 
 
 class TestCriticalConditionGuidance:
-    """关键条件先确认（真机 2026-11-07，c272829f 关键澄清过晚）。
+    """关键条件先确认。
 
-    缺出发地/天数/交通时 guidance 必须先要求确认；人数/预算等软条件保持
-    不阻塞；用户回答后 guidance 使用实际值而非假定方案。
-    """
+ 缺出发地/天数/交通时 guidance 必须先要求确认；人数/预算等软条件保持
+ 不阻塞；用户回答后 guidance 使用实际值而非假定方案。
+ """
 
     def test_missing_critical_fields_require_confirmation_first(self):
         draft = _draft(favorites=[_entry()])  # 五字段全缺

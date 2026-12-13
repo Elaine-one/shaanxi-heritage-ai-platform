@@ -1,4 +1,4 @@
-"""C71 report listing/history API against isolated MySQL (latest_report_id source).
+""" report listing/history API against isolated MySQL (latest_report_id source).
 
 列表以 ``plans.latest_report_id`` 为唯一入口（不依赖旧 committed 审批指针）：
 owner 隔离、已删除 Thread 排除、issue 历史版本 legacy_unassessed、keyset
@@ -221,7 +221,7 @@ def test_report_versions_history_marks_legacy_and_latest(listing):
             assert reports[1]["report_version"] is None and reports[1]["assessment"] is None
             assert reports[0]["is_latest"] is True and reports[0]["report_version"] == 1
             assert reports[0]["report_outdated"] is False and reports[1]["report_outdated"] is False
-            # 下载：attachment + RFC5987 中文文件名；正文仍是保存的 HTML
+            # 下载：attachment + RF87 中文文件名；正文仍是保存的 HTML
             download = client.get(reports[0]["content_url"], headers=_headers(listing["actor"]),
                                   params={"download": "1"})
             assert download.status_code == 200

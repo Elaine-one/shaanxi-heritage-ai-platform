@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Artifact 领域契约测试（正式规格 §3.3 / P-API-03）。
+"""Artifact 领域契约测试。
 
 覆盖：绑定不可变 Revision、owner 隔离、状态机合法/非法转换、同 revision
 幂等去重、失败安全摘要、不改变 Revision 或提交 Plan。

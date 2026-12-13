@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化 MySQL 集成测试（B07-C2）。
+"""canonical 持久化 MySQL 集成测试。
 
 前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （conftest.requires_mysql）；缺环境变量时整体 skip，默认回归门不依赖 MySQL。
@@ -7,7 +7,7 @@
 安全边界（本文件内固化）：
 - 启动后断言连接库名精确等于 ``heritage_agent_v1``；
 - 每测试用独立随机 user/thread/plan 前缀，结束时定向 DELETE 本测试数据
-  （绝不 TRUNCATE/DROP/ALTER schema）；
+ （绝不 TRUNCATE/DROP/ALTER schema）；
 - 不读写业务库 heritage_db 的任何对象。
 """
 
@@ -87,7 +87,7 @@ def user_id() -> str:
 @pytest.fixture
 def cleanup(comps, user_id):
     """定向清理：登记本测试创建的 thread/plan/run 标识，结束逐一 DELETE；
-    绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
+ 绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
     created: dict[str, list[str]] = {"threads": [], "plans": [], "runs": []}
     yield created
     with comps.pool.transaction() as cur:
@@ -122,7 +122,7 @@ class TestDatabaseIsolation:
 
     def test_business_database_untouched(self, comps):
         """本套件只访问 heritage_agent_v1；information_schema 只读确认
-        业务库表数不因本测试改变（只读断言，不做任何写）。"""
+ 业务库表数不因本测试改变（只读断言，不做任何写）。"""
         with comps.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -156,7 +156,7 @@ class TestThreadStore:
 
     def test_get_returns_row_and_list_by_user_isolates(self, comps, user_id, cleanup):
         """store 形状：``get`` 单参返回行，所有权由调用方读后比对
-        （Harness/api 路由负责 403/404 语义）；``list_by_user`` 按 user 隔离。"""
+ （Harness/api 路由负责 403/404 语义）；``list_by_user`` 按 user 隔离。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         comps.thread_store.create(ThreadMetadata(thread_id=tid, user_id=user_id))
@@ -230,12 +230,12 @@ class TestTranscriptStore:
         }
 
     def test_get_messages_by_ids_exact_semantics(self, comps, user_id, cleanup):
-        """B07-C4.1 精确读取：参数化 IN 只命中显式 ID；返回按 sequence 升序。
+        """ 精确读取：参数化 IN 只命中显式 ID；返回按 sequence 升序。
 
-        - 未请求消息不返回、缺失 ID 静默缺席、跨 Thread ID 不可达；
-        - 重复 ID 集合语义幂等；空 ID 集合直接空列表（不生成非法 ``IN ()``）；
-        - 注入形态字符串经参数化按普通值处理（无匹配、不抛错、不返回额外数据）。
-        """
+ - 未请求消息不返回、缺失 ID 静默缺席、跨 Thread ID 不可达；
+ - 重复 ID 集合语义幂等；空 ID 集合直接空列表（不生成非法 ``IN ()``）；
+ - 注入形态字符串经参数化按普通值处理（无匹配、不抛错、不返回额外数据）。
+ """
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         for seq, text in ((1, "一"), (2, "二"), (3, "三"), (4, "四")):
@@ -265,7 +265,7 @@ class TestTranscriptStore:
         self, comps, user_id, cleanup,
     ):
         """精确读取以 thread_id + 显式 message_id 双约束隔离：无法以他
-        Thread 的 message_id 取到别 Thread 的消息。"""
+ Thread 的 message_id 取到别 Thread 的消息。"""
         tid_a, tid_b = new_thread_id(), new_thread_id()
         cleanup["threads"].extend([tid_a, tid_b])
         comps.transcript_store.append(self._msg(tid_a, 1, content="A1"))
@@ -615,24 +615,24 @@ class TestCanonicalDepsInjectable:
 
 
 class TestSchemaMigrationChain:
-    """正式迁移链在真实授权库上的版本账目与兼容路径（B07-C2 修正后）。
+    """正式迁移链在真实授权库上的版本账目与兼容路径（ 修正后）。
 
-    历史背景：v1 首轮交付时授权库曾一次性人工对齐补列（非正式迁移链）；
-    修正后 v1 恢复原始语义，created_at 补列由 v2 受限非破坏性迁移承担，
-    guard 覆盖"已补列旧库"情形：跳过重复加列、如实落账 v2。
-    """
+ 历史背景：v1 首轮交付时授权库曾一次性人工对齐补列（非正式迁移链）；
+ 修正后 v1 恢复原始语义，created_at 补列由 v2 受限非破坏性迁移承担，
+ guard 覆盖"已补列旧库"情形：跳过重复加列、如实落账 v2。
+ """
 
     def test_versions_recorded_forward_only(self, comps):
         applied = SchemaMigrator(comps.pool).applied_versions()
         assert applied == sorted(set(applied))
         assert 1 in applied and 2 in applied and 3 in applied
-        # B07-C14：v8（artifacts.content 报告正文列）已如实落账
+        # v8（artifacts.content 报告正文列）已如实落账
         assert 8 in applied
 
     def test_v8_artifacts_content_column(self, comps):
         """v8 迁移生效：artifacts.content 列存在、MEDIUMTEXT、可空
-        （v7 存量库加列后存量行 NULL——无正文占位语义；只读断言，
-        不执行任何 DDL）。"""
+ （v7 存量库加列后存量行 NULL——无正文占位语义；只读断言，
+ 不执行任何 DDL）。"""
         with comps.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -693,12 +693,12 @@ class _StubIdentity:
 class TestCanonicalCompositionRebuild:
     """canonical 组合根持久化接线与进程重建语义（两次独立装配）。
 
-    ``build_canonical_deps_from_env`` 显式装配（fail-closed，无 InMemory
-    fallback）；进程 A 写入后关闭连接池，进程 B 以全新连接池读回——
-    Thread metadata、Full Transcript、Runtime Event replay、Recovery
-    checkpoint 均持久化于 MySQL。Run 生命周期（InMemoryHeritageHarness
-    内部状态）不跨进程，**未实现** LangGraph durable interrupt 恢复。
-    """
+ ``build_canonical_deps_from_env`` 显式装配（fail-closed，无 InMemory
+ fallback）；进程 A 写入后关闭连接池，进程 B 以全新连接池读回——
+ Thread metadata、Full Transcript、Runtime Event replay、Recovery
+ checkpoint 均持久化于 MySQL。Run 生命周期（InMemoryHeritageHarness
+ 内部状态）不跨进程，**未实现** LangGraph durable interrupt 恢复。
+ """
 
     def test_rebuild_reads_back_persisted_state(self, user_id, cleanup):
         from Agent.bootstrap.composition import build_canonical_deps_from_env

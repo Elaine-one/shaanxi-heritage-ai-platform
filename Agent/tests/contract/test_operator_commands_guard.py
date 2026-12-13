@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""运维命令守卫（B07-C57 / 数据面规整批次）。
+"""运维命令守卫（ / 数据面规整批次）。
 
 锁住三件事：
 
 1. **许可声明指纹**：``sync_heritage_corpus.DEFAULT_LICENSE`` 逐字参与
-   manifest hash——被悄悄改写会让"重建"变成"新 revision"（发布指针漂移）。
-   这里只断 SHA-256 指纹（不断文本，避免把可变文案固化成实现细节）。
+ manifest hash——被悄悄改写会让"重建"变成"新 revision"（发布指针漂移）。
+ 这里只断 SHA-256 指纹（不断文本，避免把可变文案固化成实现细节）。
 2. **同步决策表**：``_decide`` 的六个分支与文档一致（无动作 / 重建 /
-   切指针 / 重建后切指针 / 新导入 / 拒绝自动处理）。
+ 切指针 / 重建后切指针 / 新导入 / 拒绝自动处理）。
 3. **破坏性动作必须显式**：图谱用户侧清理默认只读（不带 ``--apply`` 不产生
-   任何 DELETE），且只针对 ``User`` / ``Preference`` 两类标签；两个运维命令
-   都不得 import dev_server 或已退役的 ``Agent.memory``。
+ 任何 DELETE），且只针对 ``User`` / ``Preference`` 两类标签；两个运维命令
+ 都不得 import dev_server 或已退役的 ``Agent.memory``。
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from Agent.scripts import prune_graph_stale_near_relations as prune_near
 from Agent.scripts import sync_heritage_corpus as corpus
 from Agent.scripts import sync_heritage_graph as graph_sync
 
-#: 首次授权导入许可声明的 SHA-256（B07-C6 §10.5 逐字文本）。
+#: 首次授权导入许可声明的 SHA-256（ §10.5 逐字文本）。
 _LICENSE_SHA256 = "e1cf240b591197147db452d9cd578d0b9982fa6f5b7693f90feca28a9fa18a1f"
 
 _FACTUAL_LABELS = (
@@ -217,11 +217,11 @@ class TestOpsLog:
 def test_corpus_command_wires_the_quality_evaluator():
     """语料质量评估器必须真的被运维命令接线。
 
-    ``Agent/knowledge/evaluation.py``（B07-C17 治理链的"评估"环节）曾长期
-    **只有契约测试、生产零调用**——与 ``refresh_working_itinerary`` 同类：
-    实现了、测过了、没接线。这条守卫要求命令模块确实构造它、并提供对应的
-    子命令，避免再次静默失联。
-    """
+ ``Agent/knowledge/evaluation.py``（ 治理链的"评估"环节）曾长期
+ **只有契约测试、生产零调用**——与 ``refresh_working_itinerary`` 同类：
+ 实现了、测过了、没接线。这条守卫要求命令模块确实构造它、并提供对应的
+ 子命令，避免再次静默失联。
+ """
     source = Path(corpus.__file__).read_text(encoding="utf-8")
     assert "CorpusQualityEvaluator(" in source, "评估器未被运维命令接线"
     assert '"evaluate"' in source, "缺少 evaluate 子命令"

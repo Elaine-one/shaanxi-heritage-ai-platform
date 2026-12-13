@@ -289,7 +289,7 @@ def test_mysql_research_store_owner_scope_time_source_and_selected_record_valida
 
 @pytest.mark.asyncio
 async def test_truncated_provider_payload_is_persisted_but_not_shown_to_the_model():
-    """C71：模型只拿有界投影；完整上游结果仍进研究 owner 的审计记录。"""
+    """模型只拿有界投影；完整上游结果仍进研究 owner 的审计记录。"""
     composition, _ = _composition()
     resolver = lambda: composition
 
@@ -323,10 +323,10 @@ async def test_truncated_provider_payload_is_persisted_but_not_shown_to_the_mode
 def test_elided_history_note_exposes_complete_record_ids_the_reader_can_open():
     """端到端证据（无模型）：工具结果 → 研究记录 → 省略注 → 读取器回放。
 
-    真机失败（2026-10-24 run 24fe22df）的断点：省略注给出的 ``record_id``
-    恒为 null；修复后还必须保证引用**完整可执行**（ID 不被截断、limit 与
-    条数一致），且读取仍受 owner 隔离。
-    """
+ 真机失败（run 24fe22df）的断点：省略注给出的 ``record_id``
+ 恒为 null；修复后还必须保证引用**完整可执行**（ID 不被截断、limit 与
+ 条数一致），且读取仍受 owner 隔离。
+ """
     import asyncio
     import re
 
@@ -405,7 +405,7 @@ async def test_graph_projects_capture_names_the_observation_field_and_record_id(
     assert binding["heritage_ids"] == ["heritage-19"]
     assert binding["items"][0]["heritage_id"] == "heritage-19"
     assert "introduction" in binding["quote_fields"]
-    # 2026-11-03：全文读取统一为单条 view="fields" 一次取，不再教 view="text" 分页。
+    # 全文读取统一为单条 view="fields" 一次取，不再教 view="text" 分页。
     assert "view=\"fields\"" in binding["quote_hint"]
     assert "单条" in binding["quote_hint"]
     assert binding["note"] == "把该记录写入引用这些项目的 heritage 活动的 observation_ids"
@@ -413,12 +413,12 @@ async def test_graph_projects_capture_names_the_observation_field_and_record_id(
 
 @pytest.mark.asyncio
 async def test_research_text_reentry_reports_previous_read_offset():
-    """回到 text_offset=0 时提示已读位置；正常分页不提示（真机 2026-11-07）。
+    """回到 text_offset=0 时提示已读位置；正常分页不提示。
 
-    归档证据：模型在同一条 19.7k 字符记录上读到 9,286/18,060 后回到 0
-    重读。回退检测只读当前 Run 的执行归档（既有 capability），不阻断读取，
-    正常递增分页不受影响。
-    """
+ 归档证据：模型在同一条 19.7k 字符记录上读到 9,286/18,060 后回到 0
+ 重读。回退检测只读当前 Run 的执行归档（既有 capability），不阻断读取，
+ 正常递增分页不受影响。
+ """
     composition, _ = _composition()
     resolver = lambda: composition
 

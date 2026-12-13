@@ -1,4 +1,4 @@
-"""D-35 adversarial closure: retries must re-prove, scope must match, messages must be true."""
+""" adversarial closure: retries must re-prove, scope must match, messages must be true."""
 import asyncio
 
 import pytest

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Recovery State / Checkpoint 契约测试（正式规格 §3.2 / 决策 D-16）。
+"""Recovery State / Checkpoint 契约测试（正式规格 §3.2 / 决策 ）。
 
 验证：RecoveryState 只含 continuation 字段（extra=forbid 拒绝非法字段）；
 JSON 可序列化；checkpoint 保存/读取/版本递增/Thread 隔离；
@@ -45,7 +45,7 @@ class TestRecoveryStateSchema:
     @pytest.mark.parametrize(
         "field",
         [
-            # 完整 Transcript 副本（禁止，D-16）
+            # 完整 Transcript 副本（禁止，）
             "full_transcript",
             "transcript",
             # 请求/客户端/运行期对象（禁止，§3.2）
@@ -143,7 +143,7 @@ class TestMemoryRecoveryStore:
 
 class TestRecoveryStateNestedImmutability:
     """RecoveryState 嵌套字段（recent_message_window/active_skill_refs/
-    run_coordination）的递归不可变（B02 核验修正）。"""
+ run_coordination）的递归不可变（B02 核验修正）。"""
 
     def test_external_mutation_does_not_leak(self):
         window = [new_message_id()]

@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""B07-C5.4：语料版本管理 MySQL 集成测试（v5 ``kb_*`` 表 + 独立 Chroma）。
+"""语料版本管理 MySQL 集成测试（v5 ``kb_*`` 表 + 独立 Chroma）。
 
 覆盖（批次验收条件）：
 - v5 迁移账本（[1..5] 已应用、幂等重放空、kb_* 三表与关键列存在）；
 - ``MySqlKnowledgeCorpusStore`` 真库全行为：corpus upsert（保留
-  created_at）、revision 创建/重复主键拒绝、hash 查找（含 exclude_failed）、
-  CAS 状态推进（成功/前置不满足拒绝）、发布指针切换与回滚；
+ created_at）、revision 创建/重复主键拒绝、hash 查找（含 exclude_failed）、
+ CAS 状态推进（成功/前置不满足拒绝）、发布指针切换与回滚；
 - 服务层全链路（真 MySQL store + 真 Chroma 临时目录 per-revision
-  collection + 确定性 hashing 替身）：导入 → 校验 → 索引 → ready → 发布
-  → 装配检索（evidence provenance 含 corpus/revision/doc/chunk）；
+ collection + 确定性 hashing 替身）：导入 → 校验 → 索引 → ready → 发布
+ → 装配检索（evidence provenance 含 corpus/revision/doc/chunk）；
 - 索引失败落 failed（真库 CAS 语义），无 ready/无 publication；
 - 空库从头升级（临时自测库，前缀 ``heritage_agent_v1_``，测试结束 DROP；
-  无建库权限时 skip 如实记录）；
+ 无建库权限时 skip 如实记录）；
 - heritage_db 只读核验：本测试执行前后业务库表数不变（绝不触碰）。
 
 安全边界与既有 MySQL 集成测试一致：精确等于 ``heritage_agent_v1``、
@@ -113,9 +113,9 @@ class BoomIndex:
 class FailReadyOnceStore:
     """真 MySQL store 的故障注入代理：只拒绝最终 ready 提交。
 
-    其余调用均委托给真实 store，用于覆盖“索引已写、最终 CAS 失败后
-    仍必须由真实库持久化 failed”的窗口。
-    """
+ 其余调用均委托给真实 store，用于覆盖“索引已写、最终 CAS 失败后
+ 仍必须由真实库持久化 failed”的窗口。
+ """
 
     def __init__(self, delegate: MySqlKnowledgeCorpusStore) -> None:
         self._delegate = delegate
@@ -345,7 +345,7 @@ class TestMySqlStore:
         assert store.get_revision(rev_b).status == "ready"
 
     def test_unpublish_cas_delete_and_mismatch_rejected(self, comps, cleanup):
-        """B07-C17：下架 = CAS 条件删除（corpus_id + expected 双钉住）。"""
+        """下架 = CAS 条件删除（corpus_id + expected 双钉住）。"""
         from Agent.knowledge.ingestion import RevisionRecord
 
         store = MySqlKnowledgeCorpusStore(comps.pool)
@@ -557,10 +557,10 @@ class TestEmptyDatabaseUpgrade:
     def test_existing_v1_to_v4_database_applies_pending_chain(self, comps, monkeypatch):
         """已运行旧迁移链 v1..v4 的库升级时，只追加 pending 版本（v5..v9）。
 
-        这是与空库全链路不同的升级状态：先以同一个正式迁移器建立真实
-        v1..v4 历史账本和表，再恢复完整迁移集合，验证 v5..v9 是唯一 pending
-        版本，且不重放/改写既有版本。
-        """
+ 这是与空库全链路不同的升级状态：先以同一个正式迁移器建立真实
+ v1..v4 历史账本和表，再恢复完整迁移集合，验证 v5..v9 是唯一 pending
+ 版本，且不重放/改写既有版本。
+ """
         import pymysql
         from Agent.infrastructure.persistence import schema as schema_module
 
@@ -624,10 +624,10 @@ class TestEmptyDatabaseUpgrade:
             admin.close()
 
     def test_v8_guard_skips_preexisting_column(self, comps):
-        """B07-C14 R17（guard 分支）：账本未记 v8 而 artifacts.content
-        列已存在的旧库（模拟一次性人工对齐补列）→ guard 跳过重复加列、
-        仍如实落账 v8。在临时自测库演练，不触碰授权库；guard 失效时
-        ALTER 会抛 duplicate column 异常使本用例变红。"""
+        """ R17（guard 分支）：账本未记 v8 而 artifacts.content
+ 列已存在的旧库（模拟一次性人工对齐补列）→ guard 跳过重复加列、
+ 仍如实落账 v8。在临时自测库演练，不触碰授权库；guard 失效时
+ ALTER 会抛 duplicate column 异常使本用例变红。"""
         import pymysql
         from Agent.infrastructure.persistence.schema import MIGRATIONS
 

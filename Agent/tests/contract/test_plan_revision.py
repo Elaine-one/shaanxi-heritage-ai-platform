@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Plan / PlanRevision 领域契约测试（正式规格 §3.3 / D-03/D-19）。
+"""Plan / PlanRevision 领域契约测试（正式规格 §3.3 / /）。
 
 覆盖：canonical ID、owner/thread 归属、payload 递归不可变、状态机合法/非法
 转换、preview/approve/commit/reject/discard 职责、乐观并发冲突。

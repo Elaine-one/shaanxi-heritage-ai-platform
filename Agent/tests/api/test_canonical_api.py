@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Canonical API 契约测试（B06；B07-C1 起前缀为 ``/api/v1``、认证为 Session+CSRF）。
+"""Canonical API 契约测试（B06； 起前缀为 ``/api/v1``、认证为 Session+CSRF）。
 
 覆盖：唯一 actor 规则（身份只来自注入的身份验证能力：session cookie；
 unsafe 方法需 CSRF；``X-Actor-User-Id`` 被拒绝）、schema extra 拒绝、
@@ -111,14 +111,14 @@ def _create_thread(client, user_id="u1"):
 
 class TestActorRule:
     """唯一 actor：身份只来自注入的身份验证能力（session cookie；unsafe
-    方法需 CSRF）；缺失/无效 session → 401；body 不得携带身份；
-    ``X-Actor-User-Id`` 被拒绝（422），不产生 header 身份后门。"""
+ 方法需 CSRF）；缺失/无效 session → 401；body 不得携带身份；
+ ``X-Actor-User-Id`` 被拒绝（422），不产生 header 身份后门。"""
 
     def test_thread_create_requires_credentials(self, client):
         """无任何凭据的 unsafe 请求 → 401（安全修正后 session 判定一律先于
-        CSRF/来源校验；修正前该场景错误地返回 403 CSRF_FAILURE，反例已在
-        test_no_session_no_csrf_401 与本测试双处锁定）；纯 session 缺失语义
-        由 GET 路径验证（test_get_thread_requires_session）。"""
+ CSRF/来源校验；修正前该场景错误地返回 403 CSRF_FAILURE，反例已在
+ test_no_session_no_csrf_401 与本测试双处锁定）；纯 session 缺失语义
+ 由 GET 路径验证（test_get_thread_requires_session）。"""
         r = client.post("/api/v1/threads", json={"display_metadata": {}})
         assert r.status_code == 401
         assert r.json()["code"] == ErrorCode.UNAUTHENTICATED.value
@@ -375,11 +375,11 @@ class TestResumeRunConsistency:
     def test_cross_owner_cross_run_forbidden(self):
         """跨 owner + 路径 Run 不一致 → 403 THREAD_FORBIDDEN，响应不含受保护 ID。
 
-        复现：interaction B 属于 owner 的 Run B；intruder 携带自己的 Run A 路径
-        + interaction B。授权必须先于路径一致性检查，返回 403（而非 409/
-        INVALID_RESUME），且响应 body 不得含 Run B ID、interaction_run_id、
-        thread_id、traceback 或内部异常。
-        """
+ 复现：interaction B 属于 owner 的 Run B；intruder 携带自己的 Run A 路径
+ + interaction B。授权必须先于路径一致性检查，返回 403（而非 409/
+ INVALID_RESUME），且响应 body 不得含 Run B ID、interaction_run_id、
+ thread_id、traceback 或内部异常。
+ """
         from Agent.runtime import ModelResponse as MR
 
         class AlwaysInteractionModel:
@@ -472,13 +472,13 @@ class TestResumeRunConsistency:
 
 
 class TestResumeAnswerSinkWiring:
-    """B07-C28：resume 端点的草稿落库接线与**顺序**。
+    """resume 端点的草稿落库接线与**顺序**。
 
-    处理器的自身行为由 ``test_planning_interaction`` 单独覆盖；此处补的是
-    端点这一层——``interaction_answer_sink`` 是否被调用、参数是否传对，
-    以及最关键的**顺序**：写入必须在 ``harness.resume_interaction`` **之前**
-    发生，否则下一个模型步读到的引导文本仍缺本轮答案，白挂一轮。
-    """
+ 处理器的自身行为由 ``test_planning_interaction`` 单独覆盖；此处补的是
+ 端点这一层——``interaction_answer_sink`` 是否被调用、参数是否传对，
+ 以及最关键的**顺序**：写入必须在 ``harness.resume_interaction`` **之前**
+ 发生，否则下一个模型步读到的引导文本仍缺本轮答案，白挂一轮。
+ """
 
     class _InteractionThenDoneModel:
         def __init__(self):
@@ -534,7 +534,7 @@ class TestResumeAnswerSinkWiring:
 
     def test_sink_runs_before_resume(self):
         """顺序断言用 Run 状态取证：写入时 Run 必须**仍处挂起态**。若端点
-        先 resume 再写，此刻状态已推进（running/completed），断言即失败。"""
+ 先 resume 再写，此刻状态已推进（running/completed），断言即失败。"""
         observed = []
 
         async def sink(harness, run_id, answer, actor):
@@ -592,7 +592,7 @@ class TestResumeAnswerSinkWiring:
 
     def test_sink_failure_does_not_block_resume(self):
         """降级是端点层的硬约定：处理器抛错不得让 resume 变成 5xx。
-        （生产处理器自身已内联降级，此处守住接线不引入新的失败面。）"""
+ （生产处理器自身已内联降级，此处守住接线不引入新的失败面。）"""
         async def sink(harness, run_id, answer, actor):
             raise RuntimeError("sink boom")
 
@@ -609,12 +609,12 @@ class TestResumeAnswerSinkWiring:
 
     def test_real_sink_writes_draft_through_endpoint(self):
         """**本批功能的端到端验证**：真实处理器 + 内存草稿仓储，走完整
-        HTTP 路径——模型声明 ``field`` → POST resume → 草稿出现受控值。
+ HTTP 路径——模型声明 ``field`` → POST resume → 草稿出现受控值。
 
-        为什么单列一条：E2E 用 fake 模型（不声明 ``field``），sink 会早退，
-        该路径覆盖不到；而它恰是本批唯一把「端点 + 真实处理器 + 草稿读写」
-        串起来的地方。
-        """
+ 为什么单列一条：E2E 用 fake 模型（不声明 ``field``），sink 会早退，
+ 该路径覆盖不到；而它恰是本批唯一把「端点 + 真实处理器 + 草稿读写」
+ 串起来的地方。
+ """
         from Agent.orchestration.planning_interaction import build_interaction_answer_sink
         from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
         from test_planning_api import InMemoryPlanningDraftStore
@@ -650,8 +650,8 @@ class TestResumeAnswerSinkWiring:
 
 
 class TestActiveRunPendingInteraction:
-    """B07-C22 二期：runs/active 投影 pending_interaction（前端刷新恢复
-    重建交互卡的数据源）；无挂起时为 null。"""
+    """ 二期：runs/active 投影 pending_interaction（前端刷新恢复
+ 重建交互卡的数据源）；无挂起时为 null。"""
 
     @staticmethod
     def _run_with_interaction_model(model, scenario):
@@ -659,11 +659,11 @@ class TestActiveRunPendingInteraction:
             scenario(c)
 
     def test_batch_questions_survive_refresh_recovery(self):
-        """P1-1：批量题目必须随 runs/active 返回——刷新后重建多题卡。
+        """-1：批量题目必须随 runs/active 返回——刷新后重建多题卡。
 
-        未携带 questions 时前端退化为单题卡，用户按单题作答会被
-        answers_count_mismatch 整批拒绝 → 永久不可答。
-        """
+ 未携带 questions 时前端退化为单题卡，用户按单题作答会被
+ answers_count_mismatch 整批拒绝 → 永久不可答。
+ """
         from Agent.runtime import ModelResponse as MR
 
         class BatchModel:
@@ -776,7 +776,7 @@ class TestLegacyAdapterBoundary:
         assert r.status_code == 404
 
     def test_old_v1_prefix_not_served(self, client):
-        """B07-C1：临时前缀 ``/v1`` 退出 canonical；旧路径不再被服务。"""
+        """临时前缀 ``/v1`` 退出 canonical；旧路径不再被服务。"""
         for method, path in (
             ("GET", "/v1/threads"),
             ("POST", "/v1/threads"),
@@ -792,7 +792,7 @@ class TestLegacyAdapterBoundary:
         assert r.status_code == 422
 
 
-# ── B07-C3：canonical API 完整度与健康检查 ──────────────────────────────
+# ── canonical API 完整度与健康检查 ──────────────────────────────
 
 
 def _append_message(deps, thread_id, sequence, *, role="user",
@@ -808,9 +808,9 @@ def _append_message(deps, thread_id, sequence, *, role="user",
 
 
 class TestThreadList:
-    """GET /threads（B07-C3.1 历史列表语义）：仅本人未删除 Thread，
-    ``(updated_at, thread_id)`` 倒序稳定排序 + keyset 分页（limit/cursor
-    校验统一 422）；owner 隔离由 ``list_page(user_id)`` 下推承载。"""
+    """GET /threads（ 历史列表语义）：仅本人未删除 Thread，
+ ``(updated_at, thread_id)`` 倒序稳定排序 + keyset 分页（limit/cursor
+ 校验统一 422）；owner 隔离由 ``list_page(user_id)`` 下推承载。"""
 
     @staticmethod
     def _seed(trepo, user_id, *, updated_at, thread_id=None,
@@ -987,7 +987,7 @@ class TestThreadList:
 
     @pytest.mark.parametrize("bad_limit", ["0", "101", "abc", "-1"])
     def test_list_threads_limit_out_of_range_422(self, client, bad_limit):
-        # Query 参数校验统一走 canonical 422 形状（B07-C3.2 与 body 校验一致）
+        # Query 参数校验统一走 canonical 422 形状（ 与 body 校验一致）
         r = client.get("/api/v1/threads", params={"limit": bad_limit},
                        headers=SessionIdentityProviderStub.headers("u1"))
         assert r.status_code == 422, bad_limit
@@ -1072,7 +1072,7 @@ class TestThreadList:
 
 class TestTranscriptEndpoint:
     """GET /threads/{thread_id}/transcript：有序完整 Transcript + 传输层
-    cursor 分页（after/limit 切片；领域 repo 协议不变）。"""
+ cursor 分页（after/limit 切片；领域 repo 协议不变）。"""
 
     def _seed(self, client, count=5, user_id="u1"):
         tid = _create_thread(client, user_id=user_id)
@@ -1155,7 +1155,7 @@ class TestTranscriptEndpoint:
                        {"limit": "abc"}, {"after": -1}):
             r = client.get(f"/api/v1/threads/{tid}/transcript",
                            params=params, headers=headers)
-            # Query 校验统一 canonical 422 形状（B07-C3.2）
+            # Query 校验统一 canonical 422 形状
             assert r.status_code == 422, params
             assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
 
@@ -1299,7 +1299,7 @@ class _BadOutcomeProbe:
 
 
 class TestHealthProbes:
-    """三探针（live/ready/diagnostics）认证边界与失败语义（B07-C3）。"""
+    """三探针（live/ready/diagnostics）认证边界与失败语义。"""
 
     def test_health_live_anonymous(self, client):
         r = client.get("/api/v1/health/live")
@@ -1308,7 +1308,7 @@ class TestHealthProbes:
 
     def test_health_live_ignores_actor_header(self, client):
         """匿名端点不解析身份：携带已退出契约的 header 不构成 422
-        （该 header 在匿名端点无意义，不产生身份后门）。"""
+ （该 header 在匿名端点无意义，不产生身份后门）。"""
         r = client.get("/api/v1/health/live",
                        headers={"X-Actor-User-Id": "u1"})
         assert r.status_code == 200

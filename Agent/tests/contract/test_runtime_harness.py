@@ -88,7 +88,7 @@ class TestHarnessLifecycle:
         tid = _seed_thread(trepo)
 
         async def _scenario():
-            # 后台执行 task 与 start_run 必须同 loop（B07-C23 起循环体含
+            # 后台执行 task 与 start_run 必须同 loop（ 起循环体含
             # 真实 await 点，跨 asyncio.run 驱动会随旧 loop 关闭被取消）。
             handle = await harness.start_run(
                 StartRunCommand(thread_id=tid, user_input="你好", actor_user_id="u1"),

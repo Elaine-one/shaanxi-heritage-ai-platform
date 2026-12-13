@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""B07-C14 HTML 报告与"我的规划"API/契约层反例（批次文档 §4 R5-R11/R13-R16/R19）。
+""" HTML 报告与"我的规划"API/契约层反例（批次文档 §4 R5-R11/R13-R16/R19）。
 
 - R5 内存 finalize 补偿：渲染失败 / 草稿 CAS miss → plan/revision/草稿
-  还原 + artifact 零残留（P1-2 回归锁，无半成功状态）；
-- R6 占位 artifact 升级（D-9 三分支：REQUESTED 占位 → finalize → READY
-  + 正文，禁止 committed + 无正文终态）；
+ 还原 + artifact 零残留（-2 回归锁，无半成功状态）；
+- R6 占位 artifact 升级（ 三分支：REQUESTED 占位 → finalize → READY
+ + 正文，禁止 committed + 无正文终态）；
 - R7 双 finalize 并发恰一胜（栅栏）+ artifact 唯一；
 - R8 finalize 与 artifacts 请求并发同键终态收敛（ready + 正文可读）；
 - R9 串行二次 finalize 409 且 artifact 不重建；
@@ -88,7 +88,7 @@ class _CasMissPlanningStore:
 
 def _plan_payload(*, pending=False):
     """直造 committed revision 的行程 payload（经 candidate_to_payload，
-    与生成链路同一序列化路径）。"""
+ 与生成链路同一序列化路径）。"""
     origin = LocationRef(
         raw_text="西安市", name="西安市", longitude="108.94",
         latitude="34.34", precision=LocationPrecision.EXACT,
@@ -127,12 +127,12 @@ def _commit_direct(plan_repo, *, actor="u1", payload=None, committed_at=None,
                    thread_repo=None):
     """直造一行 committed 数据（绕过生成链路；GET /plans 投影专用）。
 
-    路径：create_plan → add_revision(CANDIDATE) → PREVIEW → APPROVED →
-    commit（plan 仓储既有状态机路径，与 transition 语义一致）。
-    ``committed_at`` 提供时白盒改写（R14 并列键构造）。
-    Thread 元数据同步创建——列表投影对已删除/不存在 Thread 过滤，
-    不建元数据的行会被静默滤除。
-    """
+ 路径：create_plan → add_revision(CANDIDATE) → PREVIEW → APPROVED →
+ commit（plan 仓储既有状态机路径，与 transition 语义一致）。
+ ``committed_at`` 提供时白盒改写（R14 并列键构造）。
+ Thread 元数据同步创建——列表投影对已删除/不存在 Thread 过滤，
+ 不建元数据的行会被静默滤除。
+ """
     thread_id = new_thread_id()
     if thread_repo is not None:
         thread_repo.create(ThreadMetadata(thread_id=thread_id, user_id=actor))
@@ -159,9 +159,9 @@ def _commit_direct(plan_repo, *, actor="u1", payload=None, committed_at=None,
 def _accepted_candidate(env):
     """生成候选并接受（返回 draft_id / thread_id / candidate revision id）。
 
-    R1：accept 端点退役——经候选事务协调器直接推进（与原 HTTP 端点
-    同一领域语义：revision →APPROVED + 草稿 →APPROVED，单事务原子）。
-    """
+ R1：accept 端点退役——经候选事务协调器直接推进（与原 HTTP 端点
+ 同一领域语义：revision →APPROVED + 草稿 →APPROVED，单事务原子）。
+ """
     draft_id, thread_id = _generate_candidate_in(env)
     from Agent.api_v1.planning_routes import _candidate_transitions
     revision = _candidate_transitions(
@@ -190,7 +190,7 @@ def _get_plans(env, user_id="u1", *, params=None):
 # ── R5：finalize 补偿（渲染失败 / CAS miss）──────────────────────────────
 
 class TestFinalizeCompensation:
-    """渲染步骤失败统一 503 + 全量还原（零半成功，P1-2 回归锁）。"""
+    """渲染步骤失败统一 503 + 全量还原（零半成功，-2 回归锁）。"""
 
     def _assert_fully_rolled_back(self, env, draft_id, thread_id,
                                   candidate_revision_id):
@@ -375,9 +375,9 @@ class TestReportContentEndpoint:
             assert r.status_code == 200
             assert r.headers["content-type"] == "text/html; charset=utf-8"
             assert r.headers["x-content-type-options"] == "nosniff"
-            # B07-C29：script-src 由内容哈希放行报告自身那一段脚本——注入
+            # script-src 由内容哈希放行报告自身那一段脚本——注入
             # 的内联脚本哈希不匹配，照样被拒；外部资源位仍然全禁。
-            # B07-C37：``img-src 'self'`` 随项目图集下线**移除**——报告
+            # ``img-src 'self'`` 随项目图集下线**移除**——报告
             # 已不含任何 ``<img>``，自包含红线要求零外部引用。``default-src
             # 'none'`` 仍把图片收在"禁止"上，删掉专用指令不放松任何东西。
             # 断言的是**推导值**而非硬编码字面量：哈希跟着脚本常量走，
@@ -413,13 +413,13 @@ class TestReportContentEndpoint:
 # ── R13/R14/R19：GET /plans 我的规划列表 ──────────────────────────────────
 
 class TestMyPlansList:
-    """C71 起 GET /plans 以 ``plans.latest_report_id`` 为唯一入口。
+    """ 起 GET /plans 以 ``plans.latest_report_id`` 为唯一入口。
 
-    列表/历史/分页/删除 Thread/畸形 payload 的真实持久化行为在
-    ``tests/integration/test_mysql_report_listing.py``（需要报告能力与真实
-    MySQL）；本层只锁定"能力未装配时 fail-closed"与查询参数边界，不伪造
-    空列表冒充成功。
-    """
+ 列表/历史/分页/删除 Thread/畸形 payload 的真实持久化行为在
+ ``tests/integration/test_mysql_report_listing.py``（需要报告能力与真实
+ MySQL）；本层只锁定"能力未装配时 fail-closed"与查询参数边界，不伪造
+ 空列表冒充成功。
+ """
 
     def test_reports_capability_absent_is_503_not_empty_success(self):
         with _generation_env() as env:
@@ -480,17 +480,17 @@ class TestCandidateArtifactContract:
             # （candidate 读取响应键集仍由上方断言锁定）。
 
 
-# ── B07-C21：空行程守卫（blocked 候选不落空报告） ─────────────────────────
+# ── 空行程守卫（blocked 候选不落空报告） ─────────────────────────
 
 class TestFinalizeEmptyItineraryGuard:
 
     def test_blocked_candidate_accept_rejected(self):
         """主守卫：无行程日的生成不得进入待接受态，accept 因此拒绝。
 
-        正式规格 §90：未过路线质量门的草稿停在可恢复的 ``ready``（不是
-        ``candidate_ready``），accept 以"没有可接受的候选"409 拒绝——
-        blocked 候选走不到最终确认；诊断行程仍可查看。
-        """
+ 正式规格 §90：未过路线质量门的草稿停在可恢复的 ``ready``（不是
+ ``candidate_ready``），accept 以"没有可接受的候选"409 拒绝——
+ blocked 候选走不到最终确认；诊断行程仍可查看。
+ """
         with _generation_env(planner=_FixedPlanner(empty=True)) as env:
             draft_id, _ = _generate_candidate_in(env, expect_status="ready")
             with pytest.raises(HarnessRuntimeError) as rejected:
@@ -502,7 +502,7 @@ class TestFinalizeEmptyItineraryGuard:
 
     def test_accepted_candidate_emptied_payload_finalize_conflict(self):
         """finalize 二次守卫：已接受候选的 payload 无行程日（历史残留/
-        异常窗口）时 409 拒绝，草稿停留 approved，不落库空报告。"""
+ 异常窗口）时 409 拒绝，草稿停留 approved，不落库空报告。"""
         with _generation_env() as env:
             draft_id, _ = _generate_candidate_in(env)
             accepted = _coordinator(env).accept_candidate(

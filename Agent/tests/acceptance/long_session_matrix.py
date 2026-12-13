@@ -5,13 +5,13 @@
 
 - 每轮记录助手原话、是否弹卡、耗时；
 - 每个会话结束后从 MySQL 汇总该 Thread 的真实指标：Run 数、工具调用总数与
-  分布、token 总消耗、是否额度耗尽、工作稿是否就绪、报告是否保存；
+ 分布、token 总消耗、是否额度耗尽、工作稿是否就绪、报告是否保存；
 - 参数随机但可复现（固定种子）：天数 5–14、出发地/人数/交通/预算/偏好。
 
 用法（CWD=仓库根，三服务已启动）::
 
-    python -m Agent.tests.acceptance.long_session_matrix            # 全部 10 个会话
-    python -m Agent.tests.acceptance.long_session_matrix --only 3   # 前 3 个
+ python -m Agent.tests.acceptance.long_session_matrix # 全部 10 个会话
+ python -m Agent.tests.acceptance.long_session_matrix --only 3 # 前 3 个
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ def _db_metrics(thread_id: str) -> dict:
                            WHERE thread_id=%s AND status='saved'
                            ORDER BY created_at DESC LIMIT 1""", (thread_id,))
             row = cur.fetchone()
-            # 结构化预算判据（审核 2026-11-02 P1）：不能只靠用户可见文案。
+            # 结构化预算判据（审核 ）：不能只靠用户可见文案。
             # runs.error_code / report_operations 的 incomplete+budget_exhausted
             # 才是权威终态；content_delta 文案只作兜底。
             cur.execute("""SELECT status, reason_code FROM report_operations

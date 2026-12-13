@@ -1,29 +1,29 @@
 # -*- coding: utf-8 -*-
-"""B07-C6：heritage_db 只读语料源契约测试（allow-list/边界/预览/合成 e2e）。
+"""heritage_db 只读语料源契约测试（allow-list/边界/预览/合成 e2e）。
 
 固化事实（批次验收条件）：
 
 - allow-list 边界：MySQL 抽取路径仅执行显式列清单 SELECT（无 ``*``、
-  表名唯一且为登记表）、information_schema 列查询**参数化**；连接默认
-  库与 session 只读标志不满足即 fail-closed 拒绝；数据库异常包装为固定
-  文案（不泄漏 SQL/连接信息/错误原文）；列核对缺列/出现保留发布状态列
-  即拒绝；
+ 表名唯一且为登记表）、information_schema 列查询**参数化**；连接默认
+ 库与 session 只读标志不满足即 fail-closed 拒绝；数据库异常包装为固定
+ 文案（不泄漏 SQL/连接信息/错误原文）；列核对缺列/出现保留发布状态列
+ 即拒绝；
 - 映射边界：空正文/缺失名称/超长正文/非法编码（代理对）/主键缺失/重复
-  identity 逐一拒绝（原因封闭枚举，只报主键与原因，不报原文）；HTML
-  实体与标签确定性清洗并计数；控制字符剔除；换行归一；图片 URL 不进
-  正文与清单字节（仅计数）；缺失类别进聚合（"(未填写)"），不拒绝；
+ identity 逐一拒绝（原因封闭枚举，只报主键与原因，不报原文）；HTML
+ 实体与标签确定性清洗并计数；控制字符剔除；换行归一；图片 URL 不进
+ 正文与清单字节（仅计数）；缺失类别进聚合（"(未填写)"），不拒绝；
 - 候选模型：frozen + provenance 递归冻结 + JSON 安全
-  （``unfreeze_json`` 后可序列化）；
+ （``unfreeze_json`` 后可序列化）；
 - 预览纯函数与确定：同合成行集重复预览 manifest hash/字节数/chunk 数/
-  聚合统计逐位一致（与抽取时间无关）；占位许可口径 ``manifest_bytes``
-  为 ``None``（fail-closed），确认许可后字节可产出且经 C5.4
-  ``preview_manifest`` 对齐；许可门空白/超长拒绝；
+ 聚合统计逐位一致（与抽取时间无关）；占位许可口径 ``manifest_bytes``
+ 为 ``None``（fail-closed），确认许可后字节可产出且经 C5.4
+ ``preview_manifest`` 对齐；许可门空白/超长拒绝；
 - 合成端到端（零真实库、零正式索引）：业务行 → 候选 manifest → C5.4
-  预检 → 内存索引 → 发布 → 检索 evidence 回指 heritage_id 与
-  provenance（corpus/revision/source/heritage_id）；scope fail-closed；
+ 预检 → 内存索引 → 发布 → 检索 evidence 回指 heritage_id 与
+ provenance（corpus/revision/source/heritage_id）；scope fail-closed；
 - 版本与失效语义（合成）：更新/删除 → 新 manifest hash → 新 revision
-  （不覆盖旧 revision）；发布指针切换后被删条目退出检索；同 hash 重放
-  幂等不新建。
+ （不覆盖旧 revision）；发布指针切换后被删条目退出检索；同 hash 重放
+ 幂等不新建。
 
 全部使用内存替身，不触碰旧系统 Chroma、不访问 MySQL/网络（真实库只读
 integration 检查见 tests/integration/test_mysql_heritage_source.py）。

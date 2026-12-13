@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B07-C5 MySQL 集成：persistent Harness（真实 heritage_agent_v1 库）的
+""" MySQL 集成：persistent Harness（真实 heritage_agent_v1 库）的
 Run 同样接入新版独立知识检索——synthetic corpus 经内存索引检索出的
 evidence 进入模型上下文（KNOWLEDGE 段带 provenance），检索失败按三态②
 安全 FAILED（KNOWLEDGE_DEGRADED 固定文案），问答 Profile 白名单经持久化
@@ -111,7 +111,7 @@ def user_id() -> str:
 @pytest.fixture
 def cleanup(comps, user_id):
     """定向清理：登记本测试创建的 thread/run 标识，结束逐一 DELETE；
-    绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
+ 绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
     created: dict[str, list[str]] = {"threads": [], "runs": []}
     yield created
     with comps.pool.transaction() as cur:
@@ -281,12 +281,12 @@ class TestMySqlKnowledgeBinding:
 
 
 class TestCanonicalCompositionRejectsTestStubs:
-    """B07-C5.1：canonical 生产组合根拒绝测试检索替身（fail-closed）。
+    """canonical 生产组合根拒绝测试检索替身（fail-closed）。
 
-    用 ``env={}``（故意缺 DB 配置）证明校验先于 persistence 配置读取：
-    传入替身时得到知识检索拒绝错误而非 DB 配置错误——拒绝发生在建立
-    任何 MySQL 连接之前，零持久化副作用。
-    """
+ 用 ``env={}``（故意缺 DB 配置）证明校验先于 persistence 配置读取：
+ 传入替身时得到知识检索拒绝错误而非 DB 配置错误——拒绝发生在建立
+ 任何 MySQL 连接之前，零持久化副作用。
+ """
 
     def _call(self, *, knowledge_retrieval=None):
         return build_canonical_persistent_composition(
@@ -305,20 +305,20 @@ class TestCanonicalCompositionRejectsTestStubs:
 
     def test_rejects_hashing_built_corpus_retriever(self):
         """hashing 替身构造的检索器（结构标记 True、嵌入标记透传 False）
-        → 同样拒绝——生产检索的语义性来自其注入的 embedding provider。"""
+ → 同样拒绝——生产检索的语义性来自其注入的 embedding provider。"""
         with pytest.raises(ValueError, match="生产级语义嵌入"):
             self._call(knowledge_retrieval=_corpus_retriever())
 
     def test_none_retrieval_passes_gate_then_fails_on_missing_db(self):
         """None（能力缺席语义）通过校验门 → 继续走 persistence fail-closed
-        （报 DB 配置缺失，而非知识检索拒绝）——收紧不改变缺席语义。"""
+ （报 DB 配置缺失，而非知识检索拒绝）——收紧不改变缺席语义。"""
         with pytest.raises(Exception) as exc_info:
             self._call()
         assert "生产级语义嵌入" not in str(exc_info.value)
         assert "AGENT_DB" in str(exc_info.value)
 
 
-# ── B07-C5.2：真实本地 BGE + 临时 Chroma 的持久化路径 ───────────────────
+# ── 真实本地 BGE + 临时 Chroma 的持久化路径 ───────────────────
 
 _BGE_MODEL_DIR = Path(__file__).resolve().parents[2] / "data" / "models" / "bge-small-zh"
 requires_bge = pytest.mark.skipif(
@@ -329,7 +329,7 @@ requires_bge = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def bge_chroma_retriever(tmp_path_factory):
     """真实 BGE + 测试临时目录下的新版 Chroma collection（module 级复用；
-    不触碰旧系统 Chroma——tmp 路径经 ChromaVectorIndex 隔离校验）。"""
+ 不触碰旧系统 Chroma——tmp 路径经 ChromaVectorIndex 隔离校验）。"""
     provider = LocalBgeEmbeddingProvider(_BGE_MODEL_DIR)
     persist_dir = tmp_path_factory.mktemp("bge-chroma-it")
     index = ChromaVectorIndex(create=True,
@@ -358,7 +358,7 @@ def bge_chroma_retriever(tmp_path_factory):
 @requires_bge
 class TestMySqlBgeKnowledgeBinding:
     """真实 BGE synthetic evidence 经 persistent Harness（真实 MySQL 库）
-    进入模型上下文——生产级语义嵌入在持久化路径可用。"""
+ 进入模型上下文——生产级语义嵌入在持久化路径可用。"""
 
     def test_bge_chroma_evidence_reaches_model_on_persistent_run(
         self, comps, user_id, cleanup, bge_chroma_retriever,
@@ -389,8 +389,8 @@ class TestMySqlBgeKnowledgeBinding:
 class TestSchemaUnchanged:
     def test_migration_ledger_untouched_and_no_knowledge_tables(self, comps):
         """授权库账本核验：schema_migrations 与代码迁移全集一致（零伪造、
-        零缺漏）；库中无 knowledge 字样表（知识索引正文不落库；C5.4 的
-        kb_* 语料元数据表为独立批次有意登记，不在本断言口径内）。"""
+ 零缺漏）；库中无 knowledge 字样表（知识索引正文不落库；C5.4 的
+ kb_* 语料元数据表为独立批次有意登记，不在本断言口径内）。"""
         from Agent.infrastructure.persistence.schema import MIGRATIONS
 
         with comps.pool.connection() as conn:

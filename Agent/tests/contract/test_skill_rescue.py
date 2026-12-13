@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T2-8 摘要触发对齐 + skill 救援契约。
+""" 摘要触发对齐 + skill 救援契约。
 
 ① 触发判定对齐（不引入 SummarizationMiddleware 本体）：
 - provider usage 精确口径：只读收据 **settled 相**的 ``prompt_tokens``
-  （``ModelUsageReceipts.last_settled_prompt_tokens``）；reserved/unknown
-  预扣值不参与判定（避免过早触发），exceeded 不携带 prompt 不更新；
+ （``ModelUsageReceipts.last_settled_prompt_tokens``）；reserved/unknown
+ 预扣值不参与判定（避免过早触发），exceeded 不携带 prompt 不更新；
 - 估算漏报兜底：估算口径（history_tokens / footprint 压力线）不触发时，
-  provider 实际输入超同一压力线（window*0.75）仍触发压缩；
+ provider 实际输入超同一压力线（window*0.75）仍触发压缩；
 - 四相取值覆盖：reserved / unknown / settled / exceeded。
 
 ② skill 救援（不重复实现）：压缩后技能可用性由既有 ``_skills`` 恢复注入
@@ -192,12 +192,12 @@ class TestSkillRescue:
 
 
 class TestAbandonedReservationAccounting:
-    """组二审核 P2-9/P1-9：模型步记账与 provider charged 口径闭合。
+    """组二审核 -9/-9：模型步记账与 provider charged 口径闭合。
 
-    provider 返回的 ``token_usage = accounting.charged`` 已含其内部重试的
-    全部净成本（reserve 即入 charged）——内核只在**跨 handler 失败边界**
-    （超窗重试重建 accounting）补差一次，不得对 provider 内部重试再补。
-    """
+ provider 返回的 ``token_usage = accounting.charged`` 已含其内部重试的
+ 全部净成本（reserve 即入 charged）——内核只在**跨 handler 失败边界**
+ （超窗重试重建 accounting）补差一次，不得对 provider 内部重试再补。
+ """
 
     def test_provider_internal_retry_not_double_counted(self):
         import asyncio
@@ -219,7 +219,7 @@ class TestAbandonedReservationAccounting:
 
         class InternalRetryModel(FakeModel):
             """provider 内部重试替身：同一步内 reserve→(瞬时失败)→reserve→
-            settle，返回 charged（与 ProviderRuntimeModel 同口径）。"""
+ settle，返回 charged（与 ProviderRuntimeModel 同口径）。"""
 
             def measure_input(self, request):
                 return SimpleNamespace(input_tokens=100, window_tokens=8000,
@@ -316,14 +316,14 @@ class TestAbandonedReservationAccounting:
         # 首步账目对象被放弃：预留 8292 结转一次；重试步 charged=103。
         # total = 8292 + 103（两步净成本），恰补一次不双计。
         assert final["total_tokens"] == failed_reserve + 103
-        # 组二审核 P2-10：force 压缩的 checkpoint 随 Command 落账。
+        # 组二审核 -10：force 压缩的 checkpoint 随 Command 落账。
         assert final["conversation_context_checkpoint"].get(
             "force_compacted") is True
 
 
 class TestReceiptRehydrationShape:
-    """组二审核 P2-14：事件载荷形态可直接喂回收据（resume 后首个模型步
-    的再水化路径）。"""
+    """组二审核 -14：事件载荷形态可直接喂回收据（resume 后首个模型步
+ 的再水化路径）。"""
 
     def test_model_usage_event_payload_round_trips(self):
         payload = {"phase": "settled", "call_id": "abc",

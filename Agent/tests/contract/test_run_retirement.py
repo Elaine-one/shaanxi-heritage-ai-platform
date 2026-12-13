@@ -1,4 +1,4 @@
-"""D-35: retirement eligibility, proof, retries and isolation."""
+"""retirement eligibility, proof, retries and isolation."""
 import asyncio
 import json
 
@@ -449,7 +449,7 @@ def test_proof_contains_no_body_or_private_continuation():
 
 
 class SpillRun:
-    """T2-2：落盘外置 owner 替身（delete_run 幂等 / 可注入失败）。"""
+    """落盘外置 owner 替身（delete_run 幂等 / 可注入失败）。"""
 
     def __init__(self, error=None):
         self.error = error

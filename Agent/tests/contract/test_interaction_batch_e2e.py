@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""T3 多问题批量 ask —— 内核 + 门面端到端契约。
+""" 多问题批量 ask —— 内核 + 门面端到端契约。
 
 锁定：
 1. 模型一次 ask_user 传 ``questions[]`` → 挂起现场的 interaction 带题目、
-   INTERACTION_REQUEST 事件带 questions、顶层 prompt 由首题派生；
+ INTERACTION_REQUEST 事件带 questions、顶层 prompt 由首题派生；
 2. 批量答案经门面 ``resume_answers`` 校验后渲染为编号文本喂下一模型步；
 3. 数量不符/未知 id → VALIDATION_ERROR 且现场保持挂起（可重试）；
 4. ``answer`` 与 ``answers`` 同时提供 → VALIDATION_ERROR；
 5. 每批题数超限 → 挂起前 VALIDATION_ERROR；每 Run 题数累计超限 →
-   RUN_LIMIT_EXCEEDED 并指明上限键。
+ RUN_LIMIT_EXCEEDED 并指明上限键。
 """
 
 from __future__ import annotations
@@ -91,9 +91,9 @@ class TestMultiQuestionSuspend:
     def test_run_question_limit_cumulative(self):
         """两轮各 4 题：第二轮累计 8 > 上限 6 → RUN_LIMIT_EXCEEDED。
 
-        走真实 resume 路径（不手工改 state——伪造挂起态会被悬空调用检测
-        先行拦截，那是 T2-6 的正确行为）。
-        """
+ 走真实 resume 路径（不手工改 state——伪造挂起态会被悬空调用检测
+ 先行拦截，那是 的正确行为）。
+ """
         from Agent.runtime.loop.loop import ControlledLoop
 
         limits = for_testing().model_copy(
@@ -200,7 +200,7 @@ class TestFacadeBatchResume:
 
 
 class TestToolRoundRecoveryGuard:
-    """P2-7 / P2-N3（审核）：批量答案不得与工具轮恢复混用（否则静默丢弃）。"""
+    """-7 / -N3（审核）：批量答案不得与工具轮恢复混用（否则静默丢弃）。"""
 
     def test_resume_answers_with_restore_tool_round_rejected(self):
         from Agent.runtime.loop.loop import ControlledLoop

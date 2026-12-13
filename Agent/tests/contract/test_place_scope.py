@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""D-42 地点归属 owner：只消费 provider 核实的研究记录，未知不冒充。"""
+""" 地点归属 owner：只消费 provider 核实的研究记录，未知不冒充。"""
 from __future__ import annotations
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan

@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""canonical API 身份验证测试替身（B07-C1；2026-09-02 安全修正后契约）。
+"""canonical API 身份验证测试替身（；安全修正后契约）。
 
 ``SessionIdentityProviderStub`` 模拟生产 ``DjangoSessionIdentityProvider``
 + Django verify endpoint 的组合对外契约（供 canonical app 测试显式注入）：
 
 - 所有请求先判定 session（缺失/无效统一 → ``UNAUTHENTICATED``，不区分、
-  不泄露存在性，**不再进行任何 CSRF/来源校验**）；
+ 不泄露存在性，**不再进行任何 CSRF/来源校验**）；
 - session 有效且方法为 safe（GET/HEAD/OPTIONS）→ 返回身份；
 - session 有效且方法为 unsafe → 按真实链路顺序校验：
-  1. 来源门：``Origin`` 存在时必须是同源或受信任 origin（非法 →
-     ``CSRF_FAILURE``）；``Origin`` 缺失时 ``Referer`` 必须为 https 且
-     host 受信任（镜像 Django verify view 复用
-     ``CsrfViewMiddleware._check_referer`` 的 secure 分支规则）；缺失或
-     不合法 → ``CSRF_FAILURE``；
-  2. CSRF token：``X-CSRFToken`` 不匹配 → ``CSRF_FAILURE``；
+ 1. 来源门：``Origin`` 存在时必须是同源或受信任 origin（非法 →
+ ``CSRF_FAILURE``）；``Origin`` 缺失时 ``Referer`` 必须为 https 且
+ host 受信任（镜像 Django verify view 复用
+ ``CsrfViewMiddleware._check_referer`` 的 secure 分支规则）；缺失或
+ 不合法 → ``CSRF_FAILURE``；
+ 2. CSRF token：``X-CSRFToken`` 不匹配 → ``CSRF_FAILURE``；
 - 绝不读取 ``X-Actor-User-Id``（该 header 已退出 canonical 生产契约）。
 
 边界声明：本替身**不是**真实 CSRF/Origin 校验——它只模拟认证顺序与错误
@@ -66,7 +66,7 @@ class SessionIdentityProviderStub:
     @classmethod
     def cookie(cls, user_id: str, origin: str | None = None) -> dict[str, str]:
         """仅带 session cookie 的请求头（显式省略 CSRF；默认无 Origin，
-        用于来源/CSRF 缺失三态场景；``origin`` 可显式传入）。"""
+ 用于来源/CSRF 缺失三态场景；``origin`` 可显式传入）。"""
         return {"Cookie": f"{cls.SESSION_COOKIE_NAME}=sid-{user_id}",
                 **({"Origin": origin} if origin else {})}
 
@@ -78,7 +78,7 @@ class SessionIdentityProviderStub:
         origin: str | None = TRUSTED_ORIGIN,
     ) -> dict[str, str]:
         """已登录浏览器请求头：session cookie +（默认）CSRF token +（默认）
-        受信任 Origin（真实浏览器对 unsafe 请求总会携带 Origin）。"""
+ 受信任 Origin（真实浏览器对 unsafe 请求总会携带 Origin）。"""
         result = cls.cookie(user_id)
         if csrf is not None:
             result["X-CSRFToken"] = csrf
@@ -90,7 +90,7 @@ class SessionIdentityProviderStub:
 
     async def resolve(self, request) -> ActorIdentity:
         # ① 所有请求先判定 session（provider 第 1 段 GET 调用语义）：
-        #    缺失/无效 → UNAUTHENTICATED，不再进行任何 CSRF/来源校验。
+        # 缺失/无效 → UNAUTHENTICATED，不再进行任何 CSRF/来源校验。
         jar = SimpleCookie()
         try:
             jar.load(request.headers.get("cookie", ""))
@@ -110,8 +110,8 @@ class SessionIdentityProviderStub:
         if request.method in SAFE_METHODS:
             return ActorIdentity(user_id=user_id)
         # ② session 有效且 unsafe → 来源门（镜像 Django verify：Origin 非法
-        #    → 403；Origin 缺失时 Referer 须 https + 受信任 host，缺失或
-        #    不合法 → 403）。
+        # → 403；Origin 缺失时 Referer 须 https + 受信任 host，缺失或
+        # 不合法 → 403）。
         origin = request.headers.get("origin")
         if origin is not None:
             if origin not in (self.SAME_ORIGIN, self.TRUSTED_ORIGIN):

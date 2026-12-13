@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T2 性能基准（方案 §5.0）：长会话每模型步输入 token 的稳定性。
+""" 性能基准（方案 §5.0）：长会话每模型步输入 token 的稳定性。
 
 **口径**（与方案一致，缺失处如实标注）：
 
 - 计量入口 = 历史投影后的上下文文本 token（`estimate_text_tokens`，与
-  `measure_input` 共用同一 CJK 校准）；
+ `measure_input` 共用同一 CJK 校准）；
 - 场景 = 30 轮合成会话：10 轮大工具输出（5k–60k 字符）+ 3 次挂起交互 +
-  1 次预算软停标记；
+ 1 次预算软停标记；
 - 关键指标 = **步增量峰值**（相邻步输入差的最大值）与**总输入**。
 
 **改造前基线不可得**：旧图内联实现已删除（§9），无法在同一口径下复测
@@ -15,7 +15,7 @@
 
 用法（CWD=仓库根）::
 
-    python -m Agent.tests.acceptance.perf_baseline
+ python -m Agent.tests.acceptance.perf_baseline
 """
 
 from __future__ import annotations

@@ -1,29 +1,29 @@
 # -*- coding: utf-8 -*-
-"""旧系统 Chroma 持久库只读结构防护（B07-C5.3）。
+"""旧系统 Chroma 持久库只读结构防护。
 
 固化事实（只读防护，绝不写旧库）：
 
-- ``Agent/data/legacy/chromadb`` 是**旧系统**向量持久库（2026-09-30 由
-  ``Agent/data/chromadb`` 原样归档，字节数不变）——canonical 新版测试
-  与生产代码均不得读取、写入、创建或删除其中任何文件（正式规格 §7.3
-  物理隔离边界；``ChromaVectorIndex`` 构造期已拒绝该路径）；
-  **目录缺失即 fail（不 skip）**：存档资产本身是防线的一部分，
-  skip 会让"有人删除了存档"这一事实静默通过。
-- **已知写入事实（B07-C5.3 只读排查结论）**：运行
-  ``Agent/tests/evaluation/test_memory_evaluation.py::TestL3Stability``
-  的两个用例会经 ``MemoryCoordinator()`` → ``get_vector_store()`` 以
-  ``chromadb.PersistentClient`` 打开旧库——每次打开向 ``acquire_write``
-  表追加一行（打开行为的追加写入，非向量数据修改）。因此本防护
-  **不固化**内容 SHA-256 与 mtime（会被 evaluation 运行改写，固化会把
-  历史污染误算到当次 canonical 门），只固化：
-  1. 文件名集合（删除/新增旧库文件即 fail）；
-  2. 无 SQLite 残留连接文件（-wal/-shm/-journal）；
-  3. 主库与全库总字节数（打开行为不改变 size；size 变化即提示有人
-    写入了数据页，防护生效）。
+- ``Agent/data/legacy/chromadb`` 是**旧系统**向量持久库（由
+ ``Agent/data/chromadb`` 原样归档，字节数不变）——canonical 新版测试
+ 与生产代码均不得读取、写入、创建或删除其中任何文件（正式规格 §7.3
+ 物理隔离边界；``ChromaVectorIndex`` 构造期已拒绝该路径）；
+ **目录缺失即 fail（不 skip）**：存档资产本身是防线的一部分，
+ skip 会让"有人删除了存档"这一事实静默通过。
+- **已知写入事实（ 只读排查结论）**：运行
+ ``Agent/tests/evaluation/test_memory_evaluation.py::TestL3Stability``
+ 的两个用例会经 ``MemoryCoordinator()`` → ``get_vector_store()`` 以
+ ``chromadb.PersistentClient`` 打开旧库——每次打开向 ``acquire_write``
+ 表追加一行（打开行为的追加写入，非向量数据修改）。因此本防护
+ **不固化**内容 SHA-256 与 mtime（会被 evaluation 运行改写，固化会把
+ 历史污染误算到当次 canonical 门），只固化：
+ 1. 文件名集合（删除/新增旧库文件即 fail）；
+ 2. 无 SQLite 残留连接文件（-wal/-shm/-journal）；
+ 3. 主库与全库总字节数（打开行为不改变 size；size 变化即提示有人
+ 写入了数据页，防护生效）。
 - 隔离规则：canonical 默认回归门为显式目录命令（``pytest Agent/tests/unit
-  Agent/tests/component Agent/tests/api Agent/tests/contract``，不含
-  evaluation）；``pytest Agent/tests``（全门）**会**触发上述 evaluation
-  写入——全门运行不属于零触碰口径，运行前后指纹对比见批次文档记录。
+ Agent/tests/component Agent/tests/api Agent/tests/contract``，不含
+ evaluation）；``pytest Agent/tests``（全门）**会**触发上述 evaluation
+ 写入——全门运行不属于零触碰口径，运行前后指纹对比见批次文档记录。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ _LEGACY_CHROMA_DIR = (
     Path(__file__).resolve().parents[2] / "data" / "legacy" / "chromadb"
 )
 
-#: 已知 22 文件相对路径（2026-09-06 只读取证；新增/删除即 fail）。
+#: 已知 22 文件相对路径（只读取证；新增/删除即 fail）。
 _KNOWN_FILES = frozenset(
     {
         "chroma.sqlite3",
@@ -64,7 +64,7 @@ _KNOWN_FILES = frozenset(
     }
 )
 
-#: 主库与全库字节数（2026-09-06 只读取证；打开行为不改变 size）。
+#: 主库与全库字节数（只读取证；打开行为不改变 size）。
 _MAIN_DB_SIZE = 12_697_600
 _TOTAL_SIZE = 15_632_462
 

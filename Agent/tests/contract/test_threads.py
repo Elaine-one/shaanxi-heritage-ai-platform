@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Thread / Transcript 领域契约测试（正式规格 §3.1 / 决策 D-16）。
+"""Thread / Transcript 领域契约测试（正式规格 §3.1 / 决策 ）。
 
 验证：Thread metadata 与 Transcript 消息 schema；sequence 严格递增；
 Thread 隔离；append-only 无损；Transcript 与 Recovery State 各自唯一 owner。
@@ -90,9 +90,9 @@ class TestTranscriptMessageSchema:
 class TestTranscriptMessageNestedImmutability:
     """structured_content / provenance 的递归不可变（B02 核验修正）。
 
-    每个结构验证两个方向：构造前外部修改不泄漏；通过消息对象任意层级
-    修改被拒绝。复用 B01 freeze_immutable_value 规则。
-    """
+ 每个结构验证两个方向：构造前外部修改不泄漏；通过消息对象任意层级
+ 修改被拒绝。复用 B01 freeze_immutable_value 规则。
+ """
 
     def test_nested_dict_bidirectional(self):
         source = {"result": {"x": 1}}
@@ -270,12 +270,12 @@ class TestTranscriptIsolation:
         assert repo.get_thread(new_thread_id()) is None
 
     def test_get_messages_by_ids_exact_semantics(self):
-        """B07-C4.1 精确读取：只返回显式 ID 集合命中项（sequence 升序）。
+        """ 精确读取：只返回显式 ID 集合命中项（sequence 升序）。
 
-        协议语义（TranscriptRepository.get_messages_by_ids）：未请求的
-        消息不返回、跨 Thread ID 不可达、重复 ID 幂等、空集合直接空序列、
-        注入形态字符串按普通值处理不返回额外数据。
-        """
+ 协议语义（TranscriptRepository.get_messages_by_ids）：未请求的
+ 消息不返回、跨 Thread ID 不可达、重复 ID 幂等、空集合直接空序列、
+ 注入形态字符串按普通值处理不返回额外数据。
+ """
         repo = InMemoryTranscriptRepository()
         t1, t2 = new_thread_id(), new_thread_id()
         ids: dict[str, list[str]] = {}
@@ -319,8 +319,8 @@ class TestTranscriptIsolation:
 
 class _ObservableMessage:
     """可观测消息替身（duck-typing 毒药）：任何领域属性读取、相等比较、
-    哈希都记录到 ``touches``——运行时证明精确读取没有触碰窗口外对象，
-    不以"未返回"冒充"未被读取/遍历"（B07-C4.2）。"""
+ 哈希都记录到 ``touches``——运行时证明精确读取没有触碰窗口外对象，
+ 不以"未返回"冒充"未被读取/遍历"。"""
 
     _WATCHED = frozenset({
         "message_id", "thread_id", "sequence", "role", "content",
@@ -355,7 +355,7 @@ class _ObservableMessage:
 
 class _SlotSpyIndex(dict):
     """精确索引槽位探针（白盒）：记录显式取值键与任何迭代尝试——迭代
-    索引即扫描窗口外槽位，计数必须为 0（B07-C4.2）。"""
+ 索引即扫描窗口外槽位，计数必须为 0。"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -389,8 +389,8 @@ class _SlotSpyIndex(dict):
 
 class _UnorderedSeqRepo(InMemoryTranscriptRepository):
     """白盒测试替身：绕过 append 的 sequence 校验注入乱序存储，锁定
-    ``get_messages_by_ids`` 自身"按 sequence 升序输出"的责任（不依赖
-    append 顺序巧合）。与父类存储/索引结构同步维护。"""
+ ``get_messages_by_ids`` 自身"按 sequence 升序输出"的责任（不依赖
+ append 顺序巧合）。与父类存储/索引结构同步维护。"""
 
     def append_unchecked(self, message: TranscriptMessage) -> None:
         with self._lock:
@@ -401,12 +401,12 @@ class _UnorderedSeqRepo(InMemoryTranscriptRepository):
 
 
 class TestTranscriptExactReadNoScan:
-    """B07-C4.2：精确读取的"不扫描"边界（毒药对象 + 索引槽探针，运行时
-    行为级证明；不使用源码字符串 grep 替代行为测试）。"""
+    """精确读取的"不扫描"边界（毒药对象 + 索引槽探针，运行时
+ 行为级证明；不使用源码字符串 grep 替代行为测试）。"""
 
     def test_get_messages_by_ids_never_touches_out_of_window_messages(self):
         """长历史 Thread：仅请求槽被访问；窗口外对象零读取/比较/排序/
-        迭代触碰；空集合不触碰任何索引槽。"""
+ 迭代触碰；空集合不触碰任何索引槽。"""
         repo = InMemoryTranscriptRepository()
         tid = new_thread_id()
         for i in range(50):  # 长历史窗口外（普通真消息）
@@ -478,8 +478,8 @@ class TestTranscriptExactReadNoScan:
 
     def test_get_messages_by_ids_preserves_duplicate_store_ids(self):
         """同 Thread 重复 message_id：仓储返回全部冲突记录（不掩盖、不
-        用单值覆盖伪装正常），完整性判定由 resolver fail-closed 承担
-        （端到端反例见 test_transcript_resolver 的 store 重复用例）。"""
+ 用单值覆盖伪装正常），完整性判定由 resolver fail-closed 承担
+ （端到端反例见 test_transcript_resolver 的 store 重复用例）。"""
         repo = InMemoryTranscriptRepository()
         tid = new_thread_id()
         dup_id = new_message_id()

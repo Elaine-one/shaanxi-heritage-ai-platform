@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""persistent Harness MySQL 集成测试（B07-C2 持久化接线）。
+"""persistent Harness MySQL 集成测试（ 持久化接线）。
 
 证明目标（如实边界）：执行一次 Run 后，关闭组件并重新构造组件（新连接池、
 新 Harness 实例），能够按正式已定义的语义经**真实 Harness 路径**读取其
@@ -11,11 +11,11 @@ task 收敛前的 Thread 执行占用由执行租约（``runs.execution_token``�
 
 **未实现、本文件不声称**：
 - "跨进程继续执行"（执行中 Task 仍是进程内 asyncio Task）；
-- 交互挂起现场跨进程 durability（B07-C23 起由 checkpointer 站点承载，
-  本文件以共享内存站点代该站点；真实文件后端的跨进程证据见
-  ``test_checkpoint_resume.py`` 与 C23 冒烟记录）；
+- 交互挂起现场跨进程 durability（ 起由 checkpointer 站点承载，
+ 本文件以共享内存站点代该站点；真实文件后端的跨进程证据见
+ ``test_checkpoint_resume.py`` 与 冒烟记录）；
 - 重启恢复 = 部署方显式调用 ``fail_orphaned_executing_runs`` 落安全终态
-  （queued→cancelled、running→failed，waiting 合法停放不触碰）。
+ （queued→cancelled、running→failed，waiting 合法停放不触碰）。
 
 安全边界：连接库精确等于 ``heritage_agent_v1``；随机 user/thread/run 前缀；
 结束时定向 DELETE 本测试数据；绝不 TRUNCATE/DROP/ALTER schema；不读写
@@ -129,7 +129,7 @@ def user_id() -> str:
 @pytest.fixture
 def cleanup(comps, user_id):
     """定向清理：登记本测试创建的 thread/plan/run 标识，结束逐一 DELETE；
-    绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
+ 绝不 TRUNCATE/DROP/ALTER schema；未登记对象不触碰。"""
     created: dict[str, list[str]] = {"threads": [], "plans": [], "runs": []}
     yield created
     with comps.pool.transaction() as cur:
@@ -199,7 +199,7 @@ def _persisted(run_id, tid, user, status, **kwargs) -> PersistedRun:
 
 def _composition_env() -> dict[str, str]:
     """DB 配置取进程环境（conftest 已装载）；AGENT_RUN_* 用显式测试值
-    （组合根 fail-closed 读取，无默认值）。"""
+ （组合根 fail-closed 读取，无默认值）。"""
     env = dict(os.environ)
     env.update({
         "AGENT_RUN_MAX_MODEL_STEPS": "8",
@@ -282,8 +282,8 @@ class TestMySqlRunStore:
         self, comps, user_id, cleanup,
     ):
         """执行租约（execution_token）独立于业务状态占用线程：terminal
-        （如被另一实例取消）后租约仍在 → 守卫不放行；持有者 CAS 释放后
-        才放行；非持有者令牌不能释放。"""
+ （如被另一实例取消）后租约仍在 → 守卫不放行；持有者 CAS 释放后
+ 才放行；非持有者令牌不能释放。"""
         tid, rid = new_thread_id(), new_run_id()
         cleanup["threads"].append(tid)
         cleanup["runs"].append(rid)
@@ -314,7 +314,7 @@ class TestMySqlRunStore:
 
     def test_acquire_resume_atomic_writes_lease(self, comps, user_id, cleanup):
         """resume 准入单事务原子：waiting→running + 清 pending interaction
-        + 取得新生命周期租约；离开 waiting 后再次准入失败且不改写。"""
+ + 取得新生命周期租约；离开 waiting 后再次准入失败且不改写。"""
         tid, rid = new_thread_id(), new_run_id()
         cleanup["threads"].append(tid)
         cleanup["runs"].append(rid)
@@ -454,10 +454,10 @@ class TestMySqlRunStore:
         self, comps, user_id, cleanup,
     ):
         """同 Thread 多占用行 created_at 相同（微秒时钟平局，合法持久状态：
-        running+租约 与 崩溃于 terminal 转换前的 completed+残留租约 共存）
-        时的选择语义：**nonterminal 行优先**（真正阻塞 Thread 的 Run，即使
-        其 run_id 字典序更大）；同类平局按 ``created_at, run_id`` 确定性取
-        最前，不随存储返回顺序漂移。"""
+ running+租约 与 崩溃于 terminal 转换前的 completed+残留租约 共存）
+ 时的选择语义：**nonterminal 行优先**（真正阻塞 Thread 的 Run，即使
+ 其 run_id 字典序更大）；同类平局按 ``created_at, run_id`` 确定性取
+ 最前，不随存储返回顺序漂移。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         same_ts = "2026-01-02T03:04:05.678900+00:00"
@@ -613,9 +613,9 @@ def _shared_harness(
 ) -> PersistentHeritageHarness:
     """两个 Harness 实例共享同一组持久化 owner 的装配（镜像生产组合根）。
 
-    ``checkpointer``（B07-C23）：执行现场站点同属跨实例共享的持久化面，
-    跨实例 resume 必须注入同一实例；不给时退化为实例级内存现场。
-    """
+ ``checkpointer``：执行现场站点同属跨实例共享的持久化面，
+ 跨实例 resume 必须注入同一实例；不给时退化为实例级内存现场。
+ """
     exec_final = executor or ToolExecutor([], default_timeout_seconds=10)
     deps = HarnessDependencies(
         limits=for_testing(),
@@ -649,14 +649,14 @@ class TestMySqlCrossInstance:
     ):
         """同 Thread 单 Run 守卫跨实例 + 最小 resume 跨实例执行。
 
-        执行现场（checkpoint 站点）与持久化 owner 同属跨实例共享面：
-        两个实例注入同一 checkpointer，resume 才具备执行现场；各自持有
-        独立现场时按 fail-closed 落 ``CHECKPOINT_FAILURE``。
+ 执行现场（checkpoint 站点）与持久化 owner 同属跨实例共享面：
+ 两个实例注入同一 checkpointer，resume 才具备执行现场；各自持有
+ 独立现场时按 fail-closed 落 ``CHECKPOINT_FAILURE``。
 
-        驱动边界（B07-C23）：整段场景必须在同一事件循环内——执行 task 与
-        创建它的 loop 同寿命，分步 ``asyncio.run`` 会让 resume 的后台执行
-        随旧 loop 关闭被取消。
-        """
+ 驱动边界：整段场景必须在同一事件循环内——执行 task 与
+ 创建它的 loop 同寿命，分步 ``asyncio.run`` 会让 resume 的后台执行
+ 随旧 loop 关闭被取消。
+ """
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         comps.thread_store.create(
@@ -679,7 +679,7 @@ class TestMySqlCrossInstance:
                 h1, handle.run_id, RunStatus.WAITING_FOR_USER)
             assert snapshot.interaction is not None
             # h2 启动同 Thread 新 Run → THREAD_BUSY（守卫在 runs 表，非内存）
-            with pytest.raises(Exception) as exc:  # noqa: PT011 — 精确断言在下方
+            with pytest.raises(Exception) as exc:  # noqa: P11 — 精确断言在下方
                 await h2.start_run(StartRunCommand(
                     thread_id=tid, user_input="再来一次", actor_user_id=user_id))
             assert exc.value.error.code is ErrorCode.THREAD_BUSY
@@ -723,7 +723,7 @@ class TestMySqlCrossInstance:
 
 class TestMySqlMigrationChain:
     """v3 ``runs`` 表 + v4 ``execution_token`` 列在真实授权库上的 schema 与
-    幂等（只读 information_schema；迁移经组合根/SchemaMigrator 显式应用）。"""
+ 幂等（只读 information_schema；迁移经组合根/SchemaMigrator 显式应用）。"""
 
     def test_runs_table_columns_present(self, comps):
         with comps.pool.connection() as conn:
@@ -748,8 +748,8 @@ class TestMySqlMigrationChain:
 
 
 class TestMySqlReadinessProbeIntegration:
-    """MySqlReadinessProbe 真实授权库语义（B07-C3）：persistent 组合根注入、
-    健康态如实反映迁移账本、连接池关闭后自兜底降级 not_ready。"""
+    """MySqlReadinessProbe 真实授权库语义：persistent 组合根注入、
+ 健康态如实反映迁移账本、连接池关闭后自兜底降级 not_ready。"""
 
     def test_probe_healthy_on_authorized_database(self, comps):
         from Agent.infrastructure.persistence import MySqlReadinessProbe
@@ -799,14 +799,14 @@ class TestMySqlReadinessProbeIntegration:
 
 class TestMySqlCrossInstanceExecutingCancel:
     """跨实例执行中取消（真实 MySQL owner）：B 取消 → A 的执行循环必须
-    在取消检查点从持久化 owner 感知并停止，不得继续投影成功语义。
+ 在取消检查点从持久化 owner 感知并停止，不得继续投影成功语义。
 
-    如实边界：真实长模型/工具调用无法被强制中断，只能在既有 await 检查点
-    后停止；已执行工作的 TOOL_CALL/TOOL_RESULT 为事实审计，保留。"""
+ 如实边界：真实长模型/工具调用无法被强制中断，只能在既有 await 检查点
+ 后停止；已执行工作的 TOOL_CALL/TOOL_RESULT 为事实审计，保留。"""
 
     def test_cancel_while_model_executing(self, comps, user_id, cleanup):
         """模型返回窗口：B 取消后 A 不消费成功响应、不投影 DONE、不写
-        assistant Transcript、Run 两端都只能读到 CANCELLED。"""
+ assistant Transcript、Run 两端都只能读到 CANCELLED。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         comps.thread_store.create(
@@ -821,7 +821,7 @@ class TestMySqlCrossInstanceExecutingCancel:
                 thread_id=tid, user_input="开始", actor_user_id=user_id))
             await gate_model.entered.wait()  # A 的循环已阻塞在 model.step
             # 执行中守卫：另一实例启动同 Thread 新 Run → THREAD_BUSY
-            with pytest.raises(Exception) as exc:  # noqa: PT011
+            with pytest.raises(Exception) as exc:  # noqa: P11
                 await h_b.start_run(StartRunCommand(
                     thread_id=tid, user_input="并发", actor_user_id=user_id))
             assert exc.value.error.code is ErrorCode.THREAD_BUSY
@@ -855,7 +855,7 @@ class TestMySqlCrossInstanceExecutingCancel:
 
     def test_cancel_while_tool_executing(self, comps, user_id, cleanup):
         """工具 await 返回窗口：B 取消后 A 在工具返回检查点感知——后续
-        model 步骤不再执行，成功语义不投影。"""
+ model 步骤不再执行，成功语义不投影。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         comps.thread_store.create(
@@ -910,11 +910,11 @@ class TestMySqlCrossInstanceExecutingCancel:
 
 class TestMySqlExecutionLeaseGuard:
     """跨实例取消后的守卫保持（真实 MySQL 执行租约）：B 取消只落业务状态
-    CANCELLED，**不释放执行占用**——A 的执行 task 收敛（持有者 CAS 释放
-    租约）前，同 Thread 新 ``start_run`` 稳定 ``THREAD_BUSY``；A 在既有取消
-    检查点停止、task 真正结束并完成本地清理后，Thread 才放行新 Run。
+ CANCELLED，**不释放执行占用**——A 的执行 task 收敛（持有者 CAS 释放
+ 租约）前，同 Thread 新 ``start_run`` 稳定 ``THREAD_BUSY``；A 在既有取消
+ 检查点停止、task 真正结束并完成本地清理后，Thread 才放行新 Run。
 
-    分别覆盖模型返回窗口与工具 await 返回窗口。"""
+ 分别覆盖模型返回窗口与工具 await 返回窗口。"""
 
     def test_cancel_keeps_lease_until_task_converges_model_window(
         self, comps, user_id, cleanup,
@@ -939,7 +939,7 @@ class TestMySqlExecutionLeaseGuard:
             assert cancelled_row.status is RunStatus.CANCELLED
             assert cancelled_row.execution_token is not None
             # 守卫保持：B 立即启动同 Thread 新 Run → THREAD_BUSY（指向 A）
-            with pytest.raises(Exception) as exc:  # noqa: PT011
+            with pytest.raises(Exception) as exc:  # noqa: P11
                 await h_b.start_run(StartRunCommand(
                     thread_id=tid, user_input="并发", actor_user_id=user_id))
             assert exc.value.error.code is ErrorCode.THREAD_BUSY
@@ -1021,7 +1021,7 @@ class TestMySqlExecutionLeaseGuard:
             assert snapshot.status is RunStatus.CANCELLED
             assert comps.run_store.get(
                 handle.run_id).execution_token is not None
-            with pytest.raises(Exception) as exc:  # noqa: PT011
+            with pytest.raises(Exception) as exc:  # noqa: P11
                 await h_b.start_run(StartRunCommand(
                     thread_id=tid, user_input="并发", actor_user_id=user_id))
             assert exc.value.error.code is ErrorCode.THREAD_BUSY
@@ -1063,10 +1063,10 @@ class TestMySqlExecutionLeaseGuard:
 
 class TestMySqlOrphanLeaseRecovery:
     """孤儿执行租约回收（真实 MySQL）：进程崩溃后残留租约不自动消失——
-    不显式回收时同 Thread 新 Run 稳定 ``THREAD_BUSY``；显式
-    ``fail_orphaned_executing_runs`` 在启动/恢复窗口由部署方调用后：
-    queued/running 落安全终态并清租约（不静默标完成、不自动续跑），
-    terminal 残留租约清扫（状态不改写），waiting 合法停放不误伤。"""
+ 不显式回收时同 Thread 新 Run 稳定 ``THREAD_BUSY``；显式
+ ``fail_orphaned_executing_runs`` 在启动/恢复窗口由部署方调用后：
+ queued/running 落安全终态并清租约（不静默标完成、不自动续跑），
+ terminal 残留租约清扫（状态不改写），waiting 合法停放不误伤。"""
 
     def test_orphan_lease_recovery_explicit_only(self, comps, user_id,
                                                  cleanup):
@@ -1089,7 +1089,7 @@ class TestMySqlOrphanLeaseRecovery:
 
         harness = _shared_harness(comps, [ModelResponse(content="好的。", done=True)])
         # 非显式回收：守卫由租约保持，新 Run 稳定 THREAD_BUSY 且行不变
-        with pytest.raises(Exception) as exc:  # noqa: PT011
+        with pytest.raises(Exception) as exc:  # noqa: P11
             _run(harness.start_run(StartRunCommand(
                 thread_id=tid, user_input="过早", actor_user_id=user_id)))
         assert exc.value.error.code is ErrorCode.THREAD_BUSY
@@ -1125,7 +1125,7 @@ class TestMySqlOrphanLeaseRecovery:
     def test_orphan_recovery_leaves_waiting_parked(self, comps, user_id,
                                                    cleanup):
         """waiting（合法停放，可经 resume 恢复）不被回收误伤，且仍以
-        nonterminal 状态占用线程。"""
+ nonterminal 状态占用线程。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         comps.thread_store.create(
@@ -1142,7 +1142,7 @@ class TestMySqlOrphanLeaseRecovery:
         assert row.status is RunStatus.WAITING_FOR_USER
         assert row.interaction is not None
         # waiting 停放仍占用线程（THREAD_BUSY 指向 waiting 行）
-        with pytest.raises(Exception) as exc:  # noqa: PT011
+        with pytest.raises(Exception) as exc:  # noqa: P11
             _run(harness.start_run(StartRunCommand(
                 thread_id=tid, user_input="占用中", actor_user_id=user_id)))
         assert exc.value.error.code is ErrorCode.THREAD_BUSY
@@ -1151,7 +1151,7 @@ class TestMySqlOrphanLeaseRecovery:
 
 class _ThreadGateModel:
     """跨线程可控模型：step 自旋等待 threading.Event 放行（并发竞争测试
-    用：胜者创建 Run 后在 model.step 内持行，直到主线程放行）。"""
+ 用：胜者创建 Run 后在 model.step 内持行，直到主线程放行）。"""
 
     def __init__(self, release: threading.Event) -> None:
         self._release = release
@@ -1165,15 +1165,15 @@ class _ThreadGateModel:
 class TestMySqlConcurrentStartRunGuard:
     """双连接池/组合根并发竞争同一 Thread 的 start_run（真实 MySQL 守卫）：
 
-    - barrier 保证两个 start_run 真正重叠进入竞争窗口（不依赖 sleep 排
-      序；主线程的有界轮询只用于等待败者报告，不参与竞争排序）；
-    - 只能成功创建一个 nonterminal Run，败者稳定得到 THREAD_BUSY（不泄漏
-      1213 死锁异常）；竞争窗口内同 Thread 恰一行持有执行租约；
-    - 并发双 INSERT 触发 InnoDB 死锁检测（1213）时由 store 有界重试收敛，
-      败者同样得到 THREAD_BUSY（不把死锁异常泄漏给调用方）；
-    - 胜者到达终态且执行 task 收敛后租约全部释放，同 Thread 立即启动
-      下一 Run 成功。
-    """
+ - barrier 保证两个 start_run 真正重叠进入竞争窗口（不依赖 sleep 排
+ 序；主线程的有界轮询只用于等待败者报告，不参与竞争排序）；
+ - 只能成功创建一个 nonterminal Run，败者稳定得到 THREAD_BUSY（不泄漏
+ 1213 死锁异常）；竞争窗口内同 Thread 恰一行持有执行租约；
+ - 并发双 INSERT 触发 InnoDB 死锁检测（1213）时由 store 有界重试收敛，
+ 败者同样得到 THREAD_BUSY（不把死锁异常泄漏给调用方）；
+ - 胜者到达终态且执行 task 收敛后租约全部释放，同 Thread 立即启动
+ 下一 Run 成功。
+ """
 
     def test_concurrent_start_run_single_winner(self, comps, user_id,
                                                 cleanup):
@@ -1301,8 +1301,8 @@ class TestMySqlConcurrentStartRunGuard:
 
 
 class TestMySqlHarnessTouch:
-    """B07-C3.1：Run 活动经真实 MySQL 接线 touch threads.updated_at
-    （历史列表"最近活动"排序的数据基础）。"""
+    """Run 活动经真实 MySQL 接线 touch threads.updated_at
+ （历史列表"最近活动"排序的数据基础）。"""
 
     def test_completed_run_touches_thread_updated_at(
         self, comps, user_id, cleanup,

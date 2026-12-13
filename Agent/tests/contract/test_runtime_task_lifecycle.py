@@ -51,10 +51,10 @@ pytestmark = pytest.mark.asyncio
 class GateModel(FakeModel):
     """可控暂停的 fake model：step 挂起直到 release，释放后可选择中断。
 
-    用于复现"Run 尚在运行时取消"的稳定窗口：step 挂起在 ``await self._release``
-    时，``cancel_run`` 的 cooperative 等待不会立即结束，因此可断言旧 Task
-    未停时同 Thread 新 Run 仍返回 THREAD_BUSY。
-    """
+ 用于复现"Run 尚在运行时取消"的稳定窗口：step 挂起在 ``await self._release``
+ 时，``cancel_run`` 的 cooperative 等待不会立即结束，因此可断言旧 Task
+ 未停时同 Thread 新 Run 仍返回 THREAD_BUSY。
+ """
 
     def __init__(self, *, interrupt_on_release: bool = True) -> None:
         super().__init__([])
@@ -80,10 +80,10 @@ class GateModel(FakeModel):
 class NormalDoneGateModel(FakeModel):
     """取消后释放时"正常返回 done=True"的可控 fake。
 
-    复现关键竞态窗口：cancel_run 已置取消标记，但 model 随后不抛
-    CancelledError，而是正常返回 ``ModelResponse(done=True)``——若 loop 在
-    done 投影前不检查取消，Run 会被错误落为 COMPLETED。
-    """
+ 复现关键竞态窗口：cancel_run 已置取消标记，但 model 随后不抛
+ CancelledError，而是正常返回 ``ModelResponse(done=True)``——若 loop 在
+ done 投影前不检查取消，Run 会被错误落为 COMPLETED。
+ """
 
     def __init__(self) -> None:
         super().__init__([])
@@ -298,10 +298,10 @@ class TestWaitingUserGuardAndResume:
     async def test_resume_task_cancel_respects_guard(self):
         """真实覆盖 resume 后台 Task 的取消生命周期。
 
-        复现：resume 创建的后台 task 进入挂起；取消后（cooperative 等待）
-        该 task 在"正常返回 done=True"的竞态下必须落为 CANCELLED（而非
-        COMPLETED），guard 在 task 停止前保持占用，task 停止后才可启动新 Run。
-        """
+ 复现：resume 创建的后台 task 进入挂起；取消后（cooperative 等待）
+ 该 task 在"正常返回 done=True"的竞态下必须落为 CANCELLED（而非
+ COMPLETED），guard 在 task 停止前保持占用，task 停止后才可启动新 Run。
+ """
         model = ResumeGateModel()
         harness, trepo, _ = _build_harness(model)
         tid = _seed_thread(trepo)
@@ -475,9 +475,9 @@ class TestCancelPriorityAfterNormalModelDone:
     async def test_cancel_after_tool_await_return_is_cancelled(self):
         """工具 await 返回后的取消窗口：工具执行完成后才置取消，仍落 CANCELLED。
 
-        工具在其返回前通过闭包把 RunRecord.cancelled 置 True（模拟"工具结果
-        刚回来、同时收到取消"），触发 loop 在"工具执行返回后"的检查点。
-        """
+ 工具在其返回前通过闭包把 RunRecord.cancelled 置 True（模拟"工具结果
+ 刚回来、同时收到取消"），触发 loop 在"工具执行返回后"的检查点。
+ """
         from Agent.runtime import ToolCallRequest
 
         run_ref: dict = {"record": None}
@@ -623,13 +623,13 @@ class TestResumeRunConsistencySeam:
     async def test_cross_owner_resume_forbidden_no_leak(self):
         """跨 owner + 路径 Run 不一致：必须**先**抛 THREAD_FORBIDDEN，且不泄露身份。
 
-        复现：interaction B 属于 userB 的 Run B；intruder 携带自己的 Run A 路径
-        + interaction B。旧实现先比较 run_id → INVALID_RESUME，且 details 公开
-        ``interaction_run_id``（真实 Run B 身份）。修正后授权先于路径一致性检查，
-        无权即抛 THREAD_FORBIDDEN；details/message 不得含 run_id、
-        interaction_run_id、command_run_id、thread_id、interaction 或状态，
-        且不得改动 interaction/Run 状态/guard/task。
-        """
+ 复现：interaction B 属于 userB 的 Run B；intruder 携带自己的 Run A 路径
+ + interaction B。旧实现先比较 run_id → INVALID_RESUME，且 details 公开
+ ``interaction_run_id``（真实 Run B 身份）。修正后授权先于路径一致性检查，
+ 无权即抛 THREAD_FORBIDDEN；details/message 不得含 run_id、
+ interaction_run_id、command_run_id、thread_id、interaction 或状态，
+ 且不得改动 interaction/Run 状态/guard/task。
+ """
         from Agent.runtime import ModelResponse as MR
 
         class AlwaysInteractionModel:
@@ -685,7 +685,7 @@ class TestResumeRunConsistencySeam:
 
     async def test_same_owner_cross_run_state_unchanged(self):
         """同 owner + 路径 Run 不一致：INVALID_RESUME，两 Run 状态不变、无新 task、
-        details 最小化（不返回实际 Run ID / 无关内部对象）。"""
+ details 最小化（不返回实际 Run ID / 无关内部对象）。"""
         from Agent.runtime import ModelResponse as MR
 
         class AlwaysInteractionModel:
@@ -742,9 +742,9 @@ class TestResumeRunConsistencySeam:
 class TestInteractionExpiry:
     """§6 expiry policy：字段既已声明就必须真的生效。
 
-    内存 harness 与持久 harness 共用 ``interaction_expired``，本类验证内存侧
-    的接线（resume 在授权与路径校验之后、任何状态改写之前判定过期）。
-    """
+ 内存 harness 与持久 harness 共用 ``interaction_expired``，本类验证内存侧
+ 的接线（resume 在授权与路径校验之后、任何状态改写之前判定过期）。
+ """
 
     @staticmethod
     def _interaction_model():

@@ -1,4 +1,4 @@
-"""C71 bounded research views keep the raw observation and honest omission metadata."""
+""" bounded research views keep the raw observation and honest omission metadata."""
 from copy import deepcopy
 from Agent.domain.research.projection import project_record, encoded
 
@@ -23,7 +23,7 @@ def test_large_page_can_be_read_completely_in_bounded_non_overlapping_pages():
         assert len(encoded(page)) <= 2000
         recovered += page["result"]["text"]
         next_offset = page["projection"]["next_text_offset"]
-        # 分页进度的人类可读提示（真机 2026-11-07）：说明本页范围与总数，
+        # 分页进度的人类可读提示：说明本页范围与总数，
         # 末尾明确"不要继续翻页"；续读页说明"不要回到 0 重读"。
         note = page["projection"]["pagination_note"]
         assert str(offset) in note and str(len(text)) in note
@@ -89,9 +89,9 @@ def test_large_heritage_query_is_a_structured_index_of_all_projects_not_partial_
 def test_summary_exposes_available_fields_for_one_shot_field_reads():
     """技能让模型先看 summary 的 available_fields 再按名取全文（B2a）。
 
-    该字段必须由投影真实产出；否则模型只能猜字段名，view="fields" 会
-    静默返回 missing_fields。图片等私有大字段不得出现在清单里。
-    """
+ 该字段必须由投影真实产出；否则模型只能猜字段名，view="fields" 会
+ 静默返回 missing_fields。图片等私有大字段不得出现在清单里。
+ """
     raw = record({"ok": True, "count": 1, "items": [
         {"heritage_id": "heritage-19", "name": "项目", "region": "宝鸡市",
          "introduction": "介绍" * 2000, "features": "特点" * 2000,

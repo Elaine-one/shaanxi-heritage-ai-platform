@@ -1,4 +1,4 @@
-"""B07-C52：同一 Run 的有序工具研究上下文及恢复边界。"""
+"""同一 Run 的有序工具研究上下文及恢复边界。"""
 
 from __future__ import annotations
 
@@ -244,7 +244,7 @@ def test_three_round_history_survives_sqlite_checkpoint_and_new_graph(tmp_path):
     resumed = asyncio.run(second_leg())
     assert resumed.status is RunStatus.COMPLETED
     entries = captured[0].model_history
-    # 恢复注记（真机 2026-11-07）：resume 消费在 interaction 之后追加一条
+    # 恢复注记：resume 消费在 interaction 之后追加一条
     # system_note，引导"先读工作稿、复用研究记录"——防止恢复 Run 盲查。
     assert [entry["kind"] for entry in entries] == [
         "tool_exchange", "tool_exchange", "tool_exchange", "interaction",
@@ -315,6 +315,6 @@ def test_cancellation_during_tool_execution_does_not_commit_partial_round():
     config = loop._config(run_id="run-cancel", thread_id="thread-cancel")
     state = asyncio.run(loop._safe_state(config))
     assert state.get("model_history") == []
-    # T2A：取消发生在工具节点执行前——批次尚未提交，调用留在批计划。
+    # A：取消发生在工具节点执行前——批次尚未提交，调用留在批计划。
     plan = state.get("batch_plan") or {}
     assert [entry["call"]["tool_call_id"] for entry in plan.values()] == ["cancel-1"]

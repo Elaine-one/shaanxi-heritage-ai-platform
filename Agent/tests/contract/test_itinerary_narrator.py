@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""行程叙述撰写 adapter 契约测试（B07-C21）。
+"""行程叙述撰写 adapter 契约测试。
 
 固化叙述层边界（用户裁定方向：模型写全部叙述，但无事实来源的内容只能
 进独立「补充建议」区）：
 
 - **只写怎么说，不改是什么**：模型输出里引用未知 day_index /
-  heritage_id 的条目一律丢弃（不得为不存在的行程日/项目写叙述）；
+ heritage_id 的条目一律丢弃（不得为不存在的行程日/项目写叙述）；
 - **fail-closed**：非 JSON / 字段类型不符 / 模型异常 / blocked 候选
-  （无行程日）一律返回 None——叙述是呈现增强，没有它候选依旧完整；
+ （无行程日）一律返回 None——叙述是呈现增强，没有它候选依旧完整；
 - **unverified 收纳**：餐厅/票价/住宿等无事实来源建议只能进
-  ``unverified``（呈现层将其渲染为与事实区物理隔开的独立区）。
+ ``unverified``（呈现层将其渲染为与事实区物理隔开的独立区）。
 
 不触网；模型经 fake 补全函数驱动。
 """
@@ -201,7 +201,7 @@ class TestModelItineraryNarrator:
         assert len(narration.overview) <= 1201  # 截断含省略号
 
     def test_suggestion_fields_parsed_with_drops(self):
-        """P5-b 建议字段族逐条 fail-closed：缺 area/key/text 的条目丢弃。"""
+        """ 建议字段族逐条 fail-closed：缺 area/key/text 的条目丢弃。"""
         reply = json.dumps({
             "overview": "总述",
             "lodging": [
@@ -240,7 +240,7 @@ class TestModelItineraryNarrator:
         assert len(narration.lodging[0].note) == 200
 
     def test_only_suggestion_fields_still_count_as_narration(self):
-        """只有建议字段也算有效叙述（is_empty 覆盖 P5-b 新字段）。"""
+        """只有建议字段也算有效叙述（is_empty 覆盖 新字段）。"""
         reply = json.dumps({"checklist": [
             {"phase": "当天", "text": "带身份证件"}]}, ensure_ascii=False)
         narration = asyncio.run(ModelItineraryNarrator(

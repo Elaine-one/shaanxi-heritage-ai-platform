@@ -25,7 +25,7 @@ def test_weather_consultation_gets_advisor_instruction_without_draft():
     request = ModelRequest(run_id="r", thread_id="t", actor_user_id="u",
                            context=ContextOutput(thread_id="t", sections=[], total_tokens=0))
     asyncio.run(wrapper.step(request))
-    # T2-4：system 提示分三段（静态核/日期 reminder/guidance reminder），
+    # system 提示分三段（静态核/日期 reminder/guidance reminder），
     # 断言取全量 system 正文（分段是缓存计费形态，不改变可见性）。
     def _source_value(section):
         source = section.get("source")
@@ -63,10 +63,10 @@ def test_forecast_and_flexible_day_reach_guide_with_useful_advice():
 def test_draft_instructions_are_state_specific_and_shorter():
     """工作流 SOP 已移交技能；domain 只留状态事实与 UI 事实。
 
-    原断言检查 _GUIDANCE_RULES（草稿协作约定）的长度与内容——该常量已删除，
-    其内容迁入 travel-planning 技能。此处改为断言 domain 引导文本**不含**
-    工作流 SOP（防止 SOP 长回 domain），且技能里**含有**该 SOP（单一来源）。
-    """
+ 原断言检查 _GUIDANCE_RULES（草稿协作约定）的长度与内容——该常量已删除，
+ 其内容迁入 travel-planning 技能。此处改为断言 domain 引导文本**不含**
+ 工作流 SOP（防止 SOP 长回 domain），且技能里**含有**该 SOP（单一来源）。
+ """
     from Agent.domain.planning_draft.planning import render_planning_guidance
     from Agent.prompts.skill_loader import FileSystemSkillLoader
 
