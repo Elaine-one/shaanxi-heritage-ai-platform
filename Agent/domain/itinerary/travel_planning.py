@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""非遗旅行规划可扩展架构：provider 契约与候选行程模型（B07-C11-D）。
+"""非遗旅行规划可扩展架构：provider 契约与候选行程模型。
 
 定位：**最小可扩展领域契约层**——只定义接口与不可变值对象，不调用任何
 真实外部服务（地图/路线/天气/交通），不生成真实路线，不接生产入口。
-真实 provider adapter 属后续批次，按目标架构落位 ``infrastructure/``
-（provider adapter 职责，见《目标架构》包边界），由组合根显式注入
-（先例：``build_canonical_persistent_composition`` 的 ``favorites_provider``
-——缺省 None 时端点 fail-closed 503，绝不伪造空能力）。
+真实 provider adapter 位于 ``infrastructure/``（provider adapter 职责，见
+《目标架构》包边界），由组合根显式注入（先例：
+``build_canonical_persistent_composition`` 的 ``favorites_provider``
+——缺省 None 时端点 fail-closed 503，不伪造空能力）。
 
-契约清单（本批全部为词表/值对象/协议，无生产实现）：
+契约清单（词表/值对象/协议）：
 
 - ``LocationRef``/``LocationResolution``：地点引用及受控解析结果（文本/坐标/
   行政区/精度/来源）；
@@ -18,11 +18,11 @@
   前者表达"能力是否可用"，后者表达"单条数据是否可靠"；
 - ``GeocodingProvider``/``RouteProvider``/``WeatherProvider``/``TransitProvider``：外部数据
   provider 协议（返回值对象携带 provenance 与可靠性标记）；
-- ``DistanceMeasurement``/``DistanceBatch``/``RouteDistanceProvider``（C34）：一对多
+- ``DistanceMeasurement``/``DistanceBatch``/``RouteDistanceProvider``：一对多
   **真实路网测距**（起点 → 每个终点各自独立），与 ``RouteProvider`` 的累计链语义
   分开；每条测量标明测距口径（``kind``）与方向（``direction``），因为路网距离不对称、
   直线距离不是行车距离；
-- ``PoiHit``/``PoiSearchResult``/``PoiDetail``/``PoiSearchProvider``（C34）：POI 周边/
+- ``PoiHit``/``PoiSearchResult``/``PoiDetail``/``PoiSearchProvider``：POI 周边/
   关键词/详情检索；只承载地图提供方能证实的地理事实，营业时间/电话/评分等平台事实
   范围外的字段不进契约，也不暴露唤起地图 App 的外向动作；
 - ``HeritageProjectLocation``/``HeritageLocationReader``：非遗项目地点事实
@@ -32,14 +32,14 @@
 - ``TradeOffNote``：偏好与路线可行性冲突的取舍说明（强制可审计；
   ``requires_confirmation`` 默认 True——取舍必须经用户确认）；
 - ``ItineraryStop``/``ItineraryDay``/``ItineraryLeg``/``CandidateItinerary``/
-  ``ItineraryRevision``：候选行程结构化模型（PDF 与 HTML 未来双渲染的
+  ``ItineraryRevision``：候选行程结构化模型（HTML 与未来 PDF 渲染的
   统一数据模型边界：renderer 输入是同一 ``ItineraryRevision``）；
 - ``candidate_to_payload``/``candidate_from_payload``：候选行程 ↔ JSON
   payload 的唯一序列化 owner（持久化层唯一出入口；重建走领域构造器
   fail-closed）；
 - ``ItineraryPlanner``：已确认 ``PlanningDraft`` → 候选行程的领域协议；
-- ``ReportRenderer``：已确认 revision → 渲染报告的协议（本批只定义
-  边界，无生产 renderer，不生成任何正式报告文件）。
+- ``ReportRenderer``：已确认 revision → 渲染报告的协议；HTML 渲染器位于
+  ``infrastructure/rendering``，PDF 尚未实现，但共用同一输入模型。
 
 依赖方向（静态测试锁定）：
 
@@ -463,7 +463,7 @@ class HeritageLocationReader(Protocol):
         ...  # pragma: no cover
 
 
-# ── 非遗项目内容事实源（B07-C20：候选与报告的「内容」来源） ──────────────
+# ── 非遗项目内容事实源（候选与报告的内容来源） ──────────────────────────
 
 #: 站内媒体路径前缀（图片写入 img 属性的唯一放行形态）。
 MEDIA_PATH_PREFIX = "/media/"
@@ -565,7 +565,7 @@ class HeritageProfileReader(Protocol):
         ...  # pragma: no cover
 
 
-# ── 非遗项目条件查询（模型侧只读查询面，B07-C33） ─────────────────────────
+# ── 非遗项目条件查询（模型侧只读查询面） ─────────────────────────────────
 
 #: 单次查询返回行数上限（数据暴露硬边界）：查询面不能退化成整库导出
 #: 接口，任何条件都必须带 ``LIMIT``。**这不是面向模型的可见上限**——模型
@@ -899,7 +899,7 @@ class TransitSnapshot:
                 )
 
 
-# ── 真实路网距离（一对多；B07-C34） ──────────────────────────────────────
+# ── 真实路网距离（一对多） ───────────────────────────────────────────────
 
 #: 测距口径三态（**不是**交通方式）：``driving`` 驾车路网 / ``walking``
 #: 步行路网 / ``straight_line`` 球面直线。直线不是路网距离，展示时必须
@@ -1053,7 +1053,7 @@ class DistanceBatch:
             )
 
 
-# ── POI 检索（周边/关键词/详情；B07-C34） ────────────────────────────────
+# ── POI 检索（周边/关键词/详情） ─────────────────────────────────────────
 
 #: 关键词长度上限（**不**沿用查询面的 LIKE 元字符拒收规则——那条规则是
 #: 业务库方言的约束，地图接口不吃这一套，照搬只是把无关限制强加给用户）。
@@ -1129,10 +1129,11 @@ def validate_poi_radius(value: int) -> int:
 class PoiHit:
     """一条 POI 检索结果（只承载地图提供方能证实的地理事实）。
 
-    刻意**不含**营业时间/电话/评分/价格：平台已把这类字段划为事实范围外
-    （见 ``PENDING_ITEM_KINDS`` 的 ``not_in_scope``）。带进来只会让模型把
-    它们当成平台已确认的事实复述——字段不进契约，就没有被复述的机会。
-    同理不含图片：地图检索给的是**外站图片直链**，既进不了本站 ``/media/``
+    不含电话/评分/价格等平台事实范围外字段（见 ``PENDING_ITEM_KINDS`` 的
+    ``not_in_scope``）。营业时间以 ``opening_hours`` **原文**携带（仅详情
+    面有值，检索面为空）：它只供排程核对（发现项会注明地图资料来源），
+    不作平台已确认事实复述；解析不出确定时段时按未知处理。同理不含图片：
+    地图检索给的是**外站图片直链**，既进不了本站 ``/media/``
     白名单，也不该由我们代为热链。
 
     **实测约束（高德 MCP 检索面）**：它的检索结果每条只有
@@ -1158,6 +1159,7 @@ class PoiHit:
     category_code: str = ""
     address: str = ""
     admin_region: str = ""
+    opening_hours: str = ""
     longitude: str | None = None
     latitude: str | None = None
     straight_line_distance_meters: int | None = None
@@ -1175,6 +1177,7 @@ class PoiHit:
             ("检索结果类别编码", self.category_code),
             ("检索结果地址", self.address),
             ("检索结果行政区", self.admin_region),
+            ("检索结果营业时间", self.opening_hours),
         ):
             if not isinstance(value, str):
                 raise HarnessRuntimeError.from_error(
@@ -1263,7 +1266,7 @@ class PoiDetail:
 
 # ── 取舍说明与候选行程结构化模型 ─────────────────────────────────────────
 
-#: 取舍类型受控词表（偏好与可行性冲突的说明分类；B07-C15 起
+#: 取舍类型受控词表（偏好与可行性冲突的说明分类；
 #: ``transport_unreachable`` 承载"所选交通方式可达性冲突"）。
 TRADEOFF_KINDS: frozenset[str] = frozenset(
     {"dropped_conflict", "reordered", "time_constraint", "other",
@@ -1321,7 +1324,7 @@ class TradeOffNote:
     """一条取舍说明（偏好让位于路线可行性时必须记录，可审计）。
 
     ``requires_confirmation`` 默认 True：取舍必须经用户确认，不得静默
-    硬塞或静默丢弃（正式规格 §7.5 引导规则 2 的结构化承载）。
+    硬塞或静默丢弃。
     """
 
     kind: str
@@ -1372,7 +1375,7 @@ class ItineraryStop:
             )
 
 
-#: 单日时间轴条目类型（B07-C20）：行车段 / 项目停留 / 用餐时段。
+#: 单日时间轴条目类型：行车段 / 项目停留 / 用餐时段。
 TIME_BLOCK_KINDS: frozenset[str] = frozenset({"travel", "visit", "meal", "rest"})
 
 #: ``HH:MM``（小时 00–29：跨零点游程按 24:30 之类的续排写法承载，不伪造日期）。
@@ -1388,7 +1391,7 @@ def _validate_time_of_day(value: str, label: str) -> None:
 
 @dataclass(frozen=True)
 class ItineraryTimeBlock:
-    """单日时间轴条目（B07-C20：让「这一天怎么过」可读）。
+    """单日时间轴条目（让「这一天怎么过」可读）。
 
     ``kind`` 三态：``travel``（行车段）/ ``visit``（项目停留）/
     ``meal``（用餐时段）。时刻为**排程参考值**：由固定出发时刻假设 +
@@ -1552,7 +1555,7 @@ class ItineraryDay:
 
     @property
     def blocks(self) -> tuple[ItineraryTimeBlock, ...]:
-        """报告/旧质量算法临时派生的时间视图；payload 只保存 items。"""
+        """报告与质量检查使用的派生时间视图；payload 只保存 items。"""
         kinds = {"heritage": "visit", "dining": "meal", "transport": "travel", "rest": "rest"}
         result = []
         for item in self.items:
@@ -1717,8 +1720,8 @@ class ReturnJourney:
 class CandidateItinerary:
     """候选行程聚合（不可变；结构化事实 + 取舍说明 + 待确认项）。
 
-    ``itinerary_id``/``draft_id`` 为不透明标识（非空即可；由路线生成批次
-    绑定既有 Plan/Revision identity，本契约不另立 ID 生成器）。``origin``
+    ``itinerary_id``/``draft_id`` 为不透明标识（非空即可；由上层候选
+    协调器绑定既有 Plan/Revision identity，本契约不另立 ID 生成器）。``origin``
     为显式出发地（任意城市出发的承载）。字段仅承载结构化数据：不含
     账户、Cookie、Session、原始 provider 响应正文。
 
@@ -1839,7 +1842,7 @@ class CandidateItinerary:
 
 @dataclass(frozen=True)
 class NarrationStopNote:
-    """单站叙述（B07-C21）：看点与提示。"""
+    """单站叙述：看点与提示。"""
 
     heritage_id: str
     highlight: str = ""
@@ -1856,7 +1859,7 @@ class NarrationStopNote:
 
 @dataclass(frozen=True)
 class NarrationDayNote:
-    """单日叙述（B07-C21）：当日标题与导读。"""
+    """单日叙述：当日标题与导读。"""
 
     day_index: int
     title: str = ""
@@ -1877,7 +1880,7 @@ class NarrationDayNote:
 
 @dataclass(frozen=True)
 class NarrationLodgingNote:
-    """住宿锚点（P5-b）：**区域级**住宿建议与理由。
+    """住宿锚点：**区域级**住宿建议与理由。
 
     刻意不含具体酒店/价格/房态——平台不掌握实时房态，写了就是编造；
     预订由用户自行完成。
@@ -1896,7 +1899,7 @@ class NarrationLodgingNote:
 
 @dataclass(frozen=True)
 class NarrationFoodNote:
-    """美食建议（P5-b）：区域/街区 + 吃什么、何时去。"""
+    """美食建议：区域/街区 + 吃什么、何时去。"""
 
     area: str
     note: str = ""
@@ -1911,7 +1914,7 @@ class NarrationFoodNote:
 
 @dataclass(frozen=True)
 class NarrationBudgetNote:
-    """预算视野（P5-b）：类别 + 估算说明。
+    """预算视野：类别 + 估算说明。
 
     ``note`` 只承载**估算区间与依据**，不是报价；类别来自模型归纳
     （油费/门票/住宿/餐饮等）。
@@ -1930,7 +1933,7 @@ class NarrationBudgetNote:
 
 @dataclass(frozen=True)
 class NarrationChecklistItem:
-    """出发前清单（P5-b）：阶段 + 要办的事 + 办理/核实渠道。
+    """出发前清单：阶段 + 要办的事 + 办理/核实渠道。
 
     ``phase`` 是自由短语（如"出发前 7 天"/"当天"），渲染按**连续出现**
     分组；``how`` 告诉读者去哪核实/办理，不编造预约结果。
@@ -1950,7 +1953,7 @@ class NarrationChecklistItem:
 
 @dataclass(frozen=True)
 class ItineraryNarration:
-    """行程叙述（B07-C21）：模型的**撰写层**输出，不改写任何事实。
+    """行程叙述：模型的**撰写层**输出，不改写任何事实。
 
     与确定性骨架（距离/时长/时刻/项目/级别/传承人）严格分层：骨架由引擎
     算、事实来自 provider 与人工维护知识；本对象只承载可读性文本（总述/每日导读/
@@ -1965,7 +1968,7 @@ class ItineraryNarration:
     days: tuple[NarrationDayNote, ...] = ()
     stops: tuple[NarrationStopNote, ...] = ()
     unverified: tuple[str, ...] = ()
-    # P5-b：建议字段族（住宿锚点/美食/预算视野/出发前清单）。全部是**建议**
+    # 建议字段族（住宿锚点/美食/预算视野/出发前清单）。全部是**建议**
     # 语义，缺席合法（模型没有有用建议就留空）；住宿与预算刻意不含具体
     # 酒店/报价（平台无实时事实）。
     lodging: tuple[NarrationLodgingNote, ...] = ()
@@ -2029,7 +2032,7 @@ class ItineraryNarration:
 
 @runtime_checkable
 class ItineraryNarrator(Protocol):
-    """行程叙述撰写协议（B07-C21；实现方属 ``infrastructure``，可调用模型）。
+    """行程叙述撰写协议（实现方属 ``infrastructure``，可调用模型）。
 
     契约：
 
@@ -2053,7 +2056,7 @@ class ItineraryRevision:
     """候选行程版本（状态词表复用 core ``RevisionStatus``，不另立状态机）。
 
     ``status`` 接受该词表全部值；状态流转（candidate → preview →
-    approved → committed 等）由路线生成批次经既有 revision 生命周期语义
+    approved → committed 等）由上层候选协调器经 revision 生命周期语义
     执行，本契约不推进任何状态。``based_on_revision_id`` 支撑修订链
     （用户修改候选后生成新版本并指向旧版本）。
     """
@@ -2087,7 +2090,7 @@ class ItineraryRevision:
 # ── 候选行程 payload 序列化（plan_revisions 承载的唯一出入口） ───────────
 
 _CANDIDATE_PAYLOAD_KIND = "candidate_itinerary"
-# 当前开发主路径 v10（P5-b：叙述扩四段建议字段）。读取兼容 v9 存量 payload
+# 当前写入版本 v10（叙述含四段建议字段）。读取兼容 v9 存量 payload
 # （新字段缺席按空处理）；写入一律 v10。
 _CANDIDATE_PAYLOAD_VERSION = 10
 _CANDIDATE_PAYLOAD_VERSIONS_READ = (9, 10)
@@ -2126,7 +2129,7 @@ _NARRATION_FOOD_KEYS = frozenset({"area", "note"})
 _NARRATION_BUDGET_KEYS = frozenset({"key", "note"})
 _NARRATION_CHECKLIST_KEYS = frozenset({"phase", "text", "how"})
 _NARRATION_KEYS = frozenset({"overview", "days", "stops", "unverified"})
-# v10（P5-b）：叙述扩四段建议字段；v9 = P5-b 之前的存量 payload（只读兼容）。
+# v10：叙述含四段建议字段；v9 为不含这些字段的存量 payload（只读兼容）。
 _NARRATION_KEYS_V10 = _NARRATION_KEYS | {
     "lodging", "food", "budget_notes", "checklist",
 }
@@ -2391,8 +2394,8 @@ def _narration_payload(narration: ItineraryNarration | None) -> dict | None:
 def candidate_from_payload(payload: object) -> CandidateItinerary:
     """payload → 候选行程（fail-closed 重建；形态/字段/取值全部校验）。
 
-    当前开发数据只接受 v9（有序 items）统一结构；本产品尚未上线，不维护
-    旧开发 payload 兼容层。旧本地数据不在此处改写或清理。
+    接受 v9/v10：v9 为不含叙述建议字段的存量 payload，读取时按空字段
+    处理；写入一律 v10。旧本地数据不在此处改写或清理。
     """
     data = _payload_object(payload, "候选行程 payload")
     if data["kind"] != _CANDIDATE_PAYLOAD_KIND:
@@ -2638,15 +2641,15 @@ def _payload_object_list(value: object, label: str) -> Sequence[object]:
 
 # ── 报告渲染统一数据模型边界 ─────────────────────────────────────────────
 
-#: 渲染输出格式词表（HTML 本批仅协议边界；PDF 暂不实现，共用同一输入模型）。
+#: 渲染输出格式词表（HTML 已有生产渲染器；PDF 暂未实现，共用同一输入模型）。
 REPORT_FORMATS: frozenset[str] = frozenset({"html", "pdf"})
 
 
 @dataclass(frozen=True)
 class RenderedReport:
-    """渲染结果（format 受控；content 为渲染正文，无生产实现前仅测试替身）。
+    """渲染结果（format 受控；content 为渲染正文）。
 
-    PDF 批次扩展输出承载（如二进制内容）时只扩展本值对象字段，不改
+    PDF 输出扩展承载（如二进制内容）时只扩展本值对象字段，不改
     ``ReportRenderer`` 输入契约——输入始终是同一 ``ItineraryRevision``
     （统一数据模型边界）。
     """
@@ -2665,13 +2668,13 @@ class RenderedReport:
             )
 
 
-# ── Provider 协议（最小方法面；生产 adapter 属后续批次 infrastructure） ──
+# ── Provider 协议（最小方法面；实现方属 infrastructure） ──────────────────
 
 @runtime_checkable
 class RouteProvider(Protocol):
     """路线 provider 协议：起点 → 停靠点序列的距离/时长/方式。
 
-    实现方约束（本批以 fake 验证语义）：超时/上游失败抛
+    实现方约束：超时/上游失败抛
     :class:`HarnessRuntimeError`（``PLANNING_CAPABILITY_UNAVAILABLE``，
     固定文案，可重试）；返回值必须携带 provenance（``CapabilityStatus.
     provider``）与可靠性标记，不得编造数据。
@@ -2697,7 +2700,8 @@ class RouteDistanceProvider(Protocol):
     2. **消费者不同**——本协议供模型侧邻近查询用（种子 + 一批候选），
        ``RouteProvider`` 供行程排程用（一段路一条腿）。
     3. **演进隔离**——往既有 ``runtime_checkable`` 协议加方法会让所有既有
-       测试替身一夜之间不再满足协议（先例：C33 分出 ``HeritageQueryReader``）。
+       测试替身一夜之间不再满足协议（先例：把查询面拆成
+       ``HeritageQueryReader`` 独立协议）。
 
     实现方约束：``origin`` 必须有精确坐标（无坐标即无从测距）；返回的
     ``measurements`` 必须与 ``destinations`` 同序等长，测不出的以
@@ -2791,7 +2795,7 @@ class ItineraryPlanner(Protocol):
     """候选行程规划协议：已确认 ``PlanningDraft`` → 候选行程。
 
     实现方在构造期显式持有 provider 依赖（组合根注入）；规划语义
-    （地理优先于偏好、取舍必须说明、知识库补足）属路线生成批次实现，
+    （地理优先于偏好、取舍必须说明、知识库补足）由上层候选协调器实现，
     本协议只固定输入输出边界。
     """
 
@@ -2808,8 +2812,8 @@ class ItineraryPlanner(Protocol):
 class ReportRenderer(Protocol):
     """报告渲染协议：已确认 revision → 渲染报告（HTML/PDF 统一输入）。
 
-    本批只定义边界：无生产 renderer，不生成任何正式报告文件；用户
-    保存 HTML 报告属后续批次，经同一 ``ItineraryRevision`` 输入模型。
+    HTML 渲染器位于 ``infrastructure/rendering``；PDF 尚未实现，但共用
+    同一 ``ItineraryRevision`` 输入模型。渲染器不落库、不产生 Artifact。
     """
 
     def render(

@@ -29,6 +29,28 @@ ACTOR, THREAD, RUN = str(uuid4()), str(uuid4()), str(uuid4())
 
 
 @pytest.mark.asyncio
+async def test_first_write_rejects_empty_revision_and_accepts_null(composition):
+    executor = _executor(composition)
+    proposal = {
+        "operation": "replace_days", "expected_draft_version": 1,
+        "days": [{"day_index": 1, "items": [{"kind": "rest", "title": "午间休息"}]}],
+    }
+    invalid = await executor.execute_one(ToolCallRequest(
+        tool_call_id="empty-revision", name="edit_working_draft",
+        arguments={**proposal, "expected_revision_id": ""},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert not invalid.ok
+    assert invalid.error_code is ErrorCode.VALIDATION_ERROR
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
+    valid = await executor.execute_one(ToolCallRequest(
+        tool_call_id="null-revision", name="edit_working_draft",
+        arguments={**proposal, "expected_revision_id": None},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert valid.ok
+    assert valid.content["working_revision_id"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("activities", [
     [{"day_index": 1, "kind": "rest", "title": "交通期间休息", "start_time": "09:30", "duration_minutes": 87},
      {"day_index": 1, "kind": "poi", "title": "已到达后的活动", "start_time": "09:30", "duration_minutes": 60}],
@@ -75,7 +97,7 @@ def test_location_failure_reaches_model_with_actionable_positions_and_no_write(c
          {"kind": "poi", "title": "博物馆", "place": place("博物馆")}]},
         {"day_index": 2, "items": [transport("华阴", "西安")]}]))
     assert not result.ok and result.details["kind"] == "position_chain_conflict"
-    # 硬冲突只剩交通起点不符（POI 换点改为隐式移动，2026-11-01 放宽）
+    # 硬冲突只剩交通起点不符（POI 换点改为隐式移动，放宽）
     assert result.details["conflict_count"] == 2
     assert [(row["day_index"], row["position"]) for row in result.details["conflicts"]] == [(1, 1), (2, 1)]
     from Agent.runtime.loop.model_history import decode_history_messages, tool_exchange_entry
@@ -294,11 +316,11 @@ async def submit(composition, operation="add", *, revision=None, actor=ACTOR, ca
 
 @pytest.mark.asyncio
 async def test_report_task_context_blocks_working_draft_edits(composition):
-    """报告任务进行中禁止改工作稿（真机 2026-11-02 报告零保存的根因之一）。
+    """报告任务进行中禁止改工作稿。
 
-    报告 Run 里改稿会让 report_operation 被 superseded(source_changed)，模型
-    重开报告再改再作废，单会话烧掉上百万 token 且一份都没保存。
-    """
+ 报告 Run 里改稿会让 report_operation 被 superseded(source_changed)，模型
+ 重开报告再改再作废，单会话烧掉上百万 token 且一份都没保存。
+ """
     result = await _executor(composition).execute_one(ToolCallRequest(
         tool_call_id=str(uuid4()), name="edit_working_draft",
         arguments={"operation": "add", "expected_draft_version": 1},
@@ -309,6 +331,25 @@ async def test_report_task_context_blocks_working_draft_edits(composition):
     assert result.error_code is ErrorCode.VALIDATION_ERROR
     assert result.details["kind"] == "report_task_read_only"
     assert "报告任务进行中" in result.error_message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation_run, blocked", [(RUN, True), ("previous-report-run", False)])
+async def test_report_edit_boundary_belongs_to_its_run(composition, operation_run, blocked):
+    class Operations:
+        def latest_for_run(self, run_id, actor):
+            assert actor == ACTOR
+            return {"status": "open", "thread_id": THREAD} if run_id == operation_run else None
+
+        def latest_for_thread(self, *args):
+            raise AssertionError("历史报告不能决定当前 Run 的编辑权限")
+
+    composition.deps = SimpleNamespace(report_service=SimpleNamespace(operations=Operations()))
+    result = await submit(composition, "replace_days", days=[{
+        "day_index": 1, "items": [{"kind": "rest", "title": "午间休息"}]}])
+    assert result.ok is not blocked
+    if blocked:
+        assert result.details["kind"] == "report_task_read_only"
 
 
 def saved(composition, result):
@@ -330,13 +371,13 @@ def transport(origin="西安", destination="华阴", **fields):
 
 @pytest.mark.asyncio
 async def test_city_poi_sequence_saves_and_reports_implicit_moves(composition):
-    """真机 2026-11-01 主诉：市内多个 POI 不补交通也能落稿。
+    """主诉：市内多个 POI 不补交通也能落稿。
 
-    放宽前每个 POI 前都必须有一条"从城市出发"的交通活动，一轮 7 处冲突、
-    4 次提交失败、工作稿永远为空 → 报告入口不出现。放宽后：保存成功，
-    `read_working_draft` 返回 implicit_moves 供模型自查；声明的交通若起点
-    不是隐式落点仍硬拒（另有用例）。
-    """
+ 放宽前每个 POI 前都必须有一条"从城市出发"的交通活动，一轮 7 处冲突、
+ 4 次提交失败、工作稿永远为空 → 报告入口不出现。放宽后：保存成功，
+ `read_working_draft` 返回 implicit_moves 供模型自查；声明的交通若起点
+ 不是隐式落点仍硬拒（另有用例）。
+ """
     accepted = await submit(composition, operation="replace_days", days=[
         {"day_index": 1, "items": [
             {"kind": "poi", "title": "易俗社文化街区", "place": place("易俗社文化街区")},
@@ -356,11 +397,11 @@ async def test_city_poi_sequence_saves_and_reports_implicit_moves(composition):
 
 @pytest.mark.asyncio
 async def test_requirements_change_blocks_report_until_draft_resubmitted(composition):
-    """需求更新后工作稿未重校验 → 交付资格必须为 False（真机 2026-11-01）。
+    """需求更新后工作稿未重校验 → 交付资格必须为 False。
 
-    报告 owner 会以 PLANNING_DRAFT_CONFLICT 拒绝；若前端仍显示「生成攻略」，
-    用户点了必失败且看不到原因。资格判定必须与 owner 门槛一致。
-    """
+ 报告 owner 会以 PLANNING_DRAFT_CONFLICT 拒绝；若前端仍显示「生成攻略」，
+ 用户点了必失败且看不到原因。资格判定必须与 owner 门槛一致。
+ """
     accepted = await submit(composition, operation="replace_days", days=[
         {"day_index": 1, "items": [
             {"kind": "poi", "title": "易俗社文化街区", "place": place()},
@@ -382,11 +423,11 @@ async def test_requirements_change_blocks_report_until_draft_resubmitted(composi
 
 @pytest.mark.asyncio
 async def test_return_unclosed_is_report_blocker_before_generation(composition):
-    """返程未闭环必须在生成入口预检（真机 2026-11-02 S02）。
+    """返程未闭环必须在生成入口预检。
 
-    返程 ambiguous 会让报告 owner plan_fact_missing 拒绝；此前该缺口只在
-    报告 Run 内暴露 → 17 次重试、305 万 token、0 保存。A3 预检把它提前。
-    """
+ 返程 ambiguous 会让报告 owner plan_fact_missing 拒绝；此前该缺口只在
+ 报告 Run 内暴露 → 17 次重试、305 万 token、0 保存。A3 预检把它提前。
+ """
     accepted = await submit(composition, operation="replace_days", days=[
         {"day_index": 1, "items": [transport("西安", "宝鸡")]},
         {"day_index": 2, "items": [
@@ -506,7 +547,7 @@ async def test_successful_edit_returns_change_summary_for_final_reply(compositio
     assert summary["start_time"] == "09:30"
     assert summary["changed_fields"]["start_time"] == {"old": "08:30", "new": "09:30"}
     assert summary["changed_fields"]["duration_minutes"] == {"old": 195, "new": 180}
-    # 保存状态权威表述（真机 2026-11-07 复核）：先失败后成功时，模型曾把
+    # 保存状态权威表述：先失败后成功时，模型曾把
     # 早期失败当成最终状态、把已落稿说成"未保存成功"——成功回执必须携带
     # 不可被历史失败覆盖的表述。
     assert "已保存" in summary["saved_statement"]
@@ -723,10 +764,10 @@ async def test_public_transit_route_uses_the_provider_mode_name(composition):
 async def test_walking_route_binding_skips_mode_comparison(composition):
     """步行/骑行/铁路/航班没有可绑定的路线测量：只核对起终点，不比较 mode。
 
-    lookup_travel_route 只产出 self_driving / public_transport（provider 契约），
-    活动侧允许 walking 等自然名。旧实现把 walking 原样去比 recorded mode，
-    这些分支恒 mismatch → 用户提交必然被拒。
-    """
+ lookup_travel_route 只产出 self_driving / public_transport（provider 契约），
+ 活动侧允许 walking 等自然名。旧实现把 walking 原样去比 recorded mode，
+ 这些分支恒 mismatch → 用户提交必然被拒。
+ """
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
@@ -773,12 +814,12 @@ async def test_route_provider_admin_prefix_is_the_same_place(composition):
 
 
 def test_route_same_place_with_different_natural_names_is_accepted():
-    """同一地点的不同叫法必须认（真机 2026-10-31 的两次硬拒原文）。
+    """同一地点的不同叫法必须认。
 
-    provider 记 `西安易俗社` / `陕西省西安市碑林区城墙`，活动写
-    `易俗社文化街区` / `西安城墙`——逐字比较会判不同，模型只能反复重排，
-    一轮 4 次 edit 失败 + 8 次路线重查，烧掉 46 万 token 后"额度用完"。
-    """
+ provider 记 `西安易俗社` / `陕西省西安市碑林区城墙`，活动写
+ `易俗社文化街区` / `西安城墙`——逐字比较会判不同，模型只能反复重排，
+ 一轮 4 次 edit 失败 + 8 次路线重查，烧掉 46 万 token 后"额度用完"。
+ """
     from Agent.domain.itinerary.place_identity import same_route_place
 
     assert same_route_place("西安易俗社", "易俗社文化街区") is True
@@ -794,7 +835,7 @@ def test_route_place_identity_rejects_city_versus_its_station():
     assert same_route_place("钟楼", "鼓楼") is False
     assert same_route_place("华清宫", "华清池") is False
     assert same_route_place("咸阳市", "咸阳") is True
-    # 同园区分支/不同门：路线数据不能跨段复用（对抗审核 P1-2）
+    # 同园区分支/不同门：路线数据不能跨段复用（对抗审核 -2）
     assert same_route_place("大雁塔南广场", "大雁塔北广场") is False
     assert same_route_place("陕西历史博物馆", "陕西历史博物馆(秦汉馆)") is False
     assert same_route_place("西安城墙(朝阳门)", "西安城墙(永宁门)") is False
@@ -851,9 +892,9 @@ async def test_failed_update_leaves_the_previous_revision_untouched(composition)
 async def test_synthetic_replay_of_the_real_edit_failures_converges(composition):
     """Replay the observed rejection classes with real tool/domain/store paths.
 
-    Each rejected proposal must leave the working revision untouched, cite the
-    exact field/record/time to fix, and the next bounded edit must succeed.
-    """
+ Each rejected proposal must leave the working revision untouched, cite the
+ exact field/record/time to fix, and the next bounded edit must succeed.
+ """
     store = composition.persistence.research_store
     heritage = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="query_heritage", query={"heritage_id": "heritage-19"},
@@ -1013,12 +1054,12 @@ async def test_update_refuses_ambiguous_title_instead_of_guessing(composition):
 
 @pytest.mark.asyncio
 async def test_fail_then_success_keeps_saved_revision_and_success_receipt(composition):
-    """先失败后成功：成功落稿保留，成功回执对收尾可见（真机 2026-11-07 复核）。
+    """先失败后成功：成功落稿保留，成功回执对收尾可见。
 
-    同一轮里多次提交时，保存状态以最后一次成功回执为准——早前的失败
-    （这里用与已有时段重叠的 edit）不改变其后成功的结果，成功回执带
-    saved_statement 供模型分层收尾。
-    """
+ 同一轮里多次提交时，保存状态以最后一次成功回执为准——早前的失败
+ （这里用与已有时段重叠的 edit）不改变其后成功的结果，成功回执带
+ saved_statement 供模型分层收尾。
+ """
     first = await submit(composition, "replace_days", days=[
         {"day_index": 1, "items": [
             {"kind": "transport", "title": "西安 → 凤翔", "origin": place("西安"),
@@ -1055,7 +1096,7 @@ async def test_fail_then_success_keeps_saved_revision_and_success_receipt(compos
 
 @pytest.mark.asyncio
 async def test_success_then_failure_keeps_saved_revision(composition):
-    """先成功后失败：后续失败不把已保存的落稿回滚（真机 2026-11-07 复核）。"""
+    """先成功后失败：后续失败不把已保存的落稿回滚。"""
     first = await submit(composition, "replace_days", days=[
         {"day_index": 1, "items": [
             {"kind": "transport", "title": "西安 → 凤翔", "origin": place("西安"),
@@ -1088,12 +1129,12 @@ async def test_success_then_failure_keeps_saved_revision(composition):
 
 @pytest.mark.asyncio
 async def test_change_summary_reports_whole_run_against_baseline(composition):
-    """整轮变化以"请求开始时的工作稿"为基准（真机 2026-11-08）。
+    """整轮变化以"请求开始时的工作稿"为基准。
 
-    同一 Run 多次提交（徒步 240→150→90 分钟）时，最后一次回执的
-    since_run_start 必须对比基线（240）而不是上一次提交（150）——
-    否则回复会把"4 小时→1.5 小时"说成"只少 30 分钟"。
-    """
+ 同一 Run 多次提交（徒步 240→150→90 分钟）时，最后一次回执的
+ since_run_start 必须对比基线（240）而不是上一次提交（150）——
+ 否则回复会把"4 小时→1.5 小时"说成"只少 30 分钟"。
+ """
     import json as _json
 
     first = await submit(composition, "replace_days", days=[
@@ -1149,12 +1190,12 @@ async def test_change_summary_reports_whole_run_against_baseline(composition):
 
 
 def test_iter_history_entries_reads_truncated_entry_across_segments():
-    """归档条目 >2,000 字符时按 next_text_offset 续读后解析（真机 2026-11-08）。
+    """归档条目 >2,000 字符时按 next_text_offset 续读后解析。
 
-    真实 ExecutionHistoryReader 单条最多返回 2,000 字符；消费方只读一次会
-    拿到截断 JSON（解析失败、基线/已读进度丢失）。这里用真实 reader 与
-    超长条目验证跨段拼接，同时确认读取有界。
-    """
+ 真实 ExecutionHistoryReader 单条最多返回 2,000 字符；消费方只读一次会
+ 拿到截断 JSON（解析失败、基线/已读进度丢失）。这里用真实 reader 与
+ 超长条目验证跨段拼接，同时确认读取有界。
+ """
     from Agent.runtime.run_context import ExecutionHistoryReader, iter_history_entries
 
     big = {"calls": [{"name": "read_working_draft", "arguments": {}}],
@@ -1179,11 +1220,11 @@ def test_iter_history_entries_reads_truncated_entry_across_segments():
 
 @pytest.mark.asyncio
 async def test_unreliable_kind_pairing_reports_added_removed_not_duration(composition):
-    """同 kind 同顺序不足以证明同一活动（真机 2026-11-08）。
+    """同 kind 同顺序不足以证明同一活动。
 
-    baseline day2 的 poi「甲馆参观」与最终稿的 poi「乙园体验」标题无共同
-    证据：不得配对成"时长变化"，应如实列为删除+新增并给出 pairing_note。
-    """
+ baseline day2 的 poi「甲馆参观」与最终稿的 poi「乙园体验」标题无共同
+ 证据：不得配对成"时长变化"，应如实列为删除+新增并给出 pairing_note。
+ """
     first = await submit(composition, "replace_days", days=[
         {"day_index": 1, "items": [
             {"kind": "poi", "title": "甲馆参观", "start_time": "09:00",
@@ -1236,3 +1277,59 @@ async def test_unreliable_kind_pairing_reports_added_removed_not_duration(compos
     assert not any("duration_minutes" in (row.get("changed_fields") or {})
                    for row in summary["changed_activities"])
     assert "pairing_note" in summary
+
+
+@pytest.mark.asyncio
+async def test_edit_enriches_opening_hours_and_surfaces_conflict():
+    """落稿时按 place_id 补营业时间原文；闭馆日参观保存但记为冲突发现项。"""
+    from Agent.domain.itinerary.travel_planning import (
+        CapabilityState, CapabilityStatus, PoiDetail, PoiHit)
+    from Agent.domain.itinerary.working_plan import planning_completion_gap
+
+    requirements = (PlanningRequirements()
+                    .with_update("departure_location", "西安", "user_input")
+                    .with_update("plan_date", "2026-12-14", "user_input")
+                    .with_update("travel_days", 1, "user_input"))
+    draft = PlanningDraft(
+        draft_id=str(uuid4()), thread_id=THREAD, actor_user_id=ACTOR,
+        status=PlanningDraftStatus.COLLECTING, requirements=requirements,
+        manual_preferences=(), favorite_preferences=(), version=1,
+        created_at="2026-09-28T00:00:00+00:00", updated_at="2026-09-28T00:00:00+00:00")
+    store = DraftStore(draft)
+    comp = Composition(SimpleNamespace(
+        plan_store=InMemoryPlanRepository(requirements_reader=store.get_by_thread),
+        planning_store=store, research_store=ResearchStore()))
+
+    class _Poi:
+        async def get_poi_detail(self, poi_id):
+            return PoiDetail(
+                capability=CapabilityStatus(
+                    state=CapabilityState.AVAILABLE, provider="fake_poi"),
+                hit=PoiHit(
+                    poi_id=poi_id, name="西安关中民俗艺术博物院",
+                    opening_hours="全年 周二–周日 09:00–17:00开放；全年 周一 全天不开放"))
+
+    tool = build_edit_working_draft_tool(
+        lambda: comp, poi_provider=lambda: _Poi())
+    result = await tool.func(
+        operation="replace_days", expected_draft_version=1,
+        expected_revision_id=None,
+        days=[{"day_index": 1, "items": [
+            {"kind": "poi", "title": "西安关中民俗艺术博物院：关中宅院与民俗器物",
+             "place": {"place_id": "B001TEST", "name": "西安关中民俗艺术博物院"},
+             "start_time": "14:00", "duration_minutes": 150},
+        ]}],
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False)
+    assert result["working_revision_id"]
+    saved = comp.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
+    revision = comp.persistence.plan_store.get_revision(
+        saved.working_revision_id, ACTOR)
+    plan = ActivityPlan.from_payload(revision.payload)
+    item = plan.days[0].items[0]
+    assert "周一" in item.place.opening_hours
+    conflicts = [f for f in plan.findings() if f.code == "opening_hours_conflict"]
+    assert len(conflicts) == 1
+    assert "不开放" in conflicts[0].message
+    gap = planning_completion_gap(draft, plan)
+    assert gap is not None and "不开放" in gap

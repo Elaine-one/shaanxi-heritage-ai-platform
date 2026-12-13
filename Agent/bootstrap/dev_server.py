@@ -1,49 +1,42 @@
 # -*- coding: utf-8 -*-
-"""canonical API 本地开发启动入口（B07-C3.2；C3.6 故障边界加固；C3.7
-异步资源生命周期修复）。
+"""canonical API 本地开发启动入口。
 
-**边界如实声明**：
-- 这是本地开发/验证用的 canonical 组合入口，**不是生产进程管理配置**；
-  Nginx 的新版 Agent 路由使用 8010。旧 ``Agent.api.app`` 网络入口已退役，
-  此处不再提供旧 API 兼容服务；
+**边界**：
+- 这是本地开发/验证用的 canonical 组合入口，不是生产进程管理配置；
+ Nginx 的新版 Agent 路由使用 8010；旧 ``Agent.api.app`` 网络入口已退役，
+ 此处不提供旧 API 兼容服务；
 - canonical 无默认模型路径（组合根 fail-closed，禁止伪生产化）：本地启动
-  必须显式提供 ``AGENT_DEV_MODEL_FACTORY`` 测试工厂，或统一的
-  ``LLM_*`` 的真实 provider 配置；统一读取 ``LLM_*``；
+ 必须显式提供 ``AGENT_DEV_MODEL_FACTORY`` 测试工厂，或统一的 ``LLM_*``
+ 真实 provider 配置；
 - 身份复用既有 Django Session 验证（``DjangoSessionIdentityProvider``）：
-  ``AGENT_DEV_IDENTITY_VERIFY_URL`` 必须是含主机名的 http(s) URL
-  （dev 层先做严格校验，provider 构造再兜底）；
+ ``AGENT_DEV_IDENTITY_VERIFY_URL`` 必须是含主机名的 http(s) URL（dev 层
+ 先做严格校验，provider 构造再兜底）；
 - 工具：交互工具 ``ask_user`` / ``update_draft`` / ``start_planning``
-  恒装配（目录与执行器同源）；非遗资料**只读**查询工具
-  在线项目事实与关系读取仅来自人工维护的知识图谱；业务 MySQL
-  凭据只供显式维护命令使用；
+ 恒装配（目录与执行器同源）；非遗资料只读查询工具；在线项目事实与关系
+ 读取来自人工维护的知识图谱；业务 MySQL 凭据只供显式维护命令使用；
 - 持久化：``build_canonical_persistent_composition``（MySQL
-  ``heritage_agent_v1``，``AGENT_DB_*`` + ``AGENT_RUN_*``
-  全部 fail-closed，缺失即失败——环境变量清单见批次文档与
-  ``Agent/.env.example``）。
-- 已发布知识库（C8，可选）：三个 ``AGENT_DEV_PUBLISHED_*`` / knowledge
-  键齐备时，组合根用同一个 MySQL pool 读取发布指针并装配独立新版索引；
-  不扫描、导入或发布任何语料，缺失三键则能力保持未装配。
+ ``heritage_agent_v1``，``AGENT_DB_*`` + ``AGENT_RUN_*`` 全部 fail-closed，
+ 缺失即失败——环境变量清单见 ``Agent/.env.example``）；
+- 已发布知识库（可选）：三个 ``AGENT_DEV_PUBLISHED_*`` / knowledge 键齐备
+ 时，组合根用同一个 MySQL pool 读取发布指针并装配独立新版索引；不扫描、
+ 导入或发布任何语料，缺失三键则能力保持未装配。
 
 用法（Agent 目录下）::
 
-    python -m Agent.bootstrap.dev_server
+ python -m Agent.bootstrap.dev_server
 
-**资源 ownership 与失败语义（B07-C3.7；C3.7.1 收紧同步清理入口）**：
+**资源 ownership 与失败语义**：
 
 - 同步入口 :func:`build_dev_composition` / :func:`close_dev_composition`
-  仅适用于**没有运行中事件循环**的上下文（同步嵌入调用方）；
-  在运行中的事件循环内调用会在创建任何资源 / 执行任何部分清理
-  **之前** fail-closed 抛出（同步路径无法 await ``aclose``——装配失败
-  会留下无人持有的局部 client，部分清理会留下"组合根已关闭、client
-  未关闭"的半完成状态，均从源头堵死）；
+ 仅适用于没有运行中事件循环的上下文（同步嵌入调用方）；在运行中的事件
+ 循环内调用会在创建任何资源 / 执行任何部分清理之前 fail-closed 抛出；
 - 运行中的事件循环内必须使用 :func:`build_dev_composition_async` /
-  :func:`close_dev_composition_async`：装配失败时局部创建的 HTTP
-  client 经 ``await client.aclose()`` 在函数内真正关闭（不依赖调用方
-  取得未返回的局部对象）；成功时 ownership 交调用方，退出时必须
-  ``await close_dev_composition_async(...)``；
-- 两条路径的装配失败都不留下连接池（组合根自身负责）或 HTTP 客户端；
-  清理步骤各自兜底，清理失败向 stderr 输出一行类型名提示（不含内部
-  异常文本），不掩盖调用方正在传播的原始异常，也不阻断其余清理项。
+ :func:`close_dev_composition_async`：装配失败时局部创建的 HTTP client
+ 经 ``await client.aclose()`` 在函数内真正关闭；成功时 ownership 交调用
+ 方，退出时必须 ``await close_dev_composition_async(...)``；
+- 两条路径的装配失败都不留下连接池或 HTTP 客户端；清理步骤各自兜底，
+ 清理失败向 stderr 输出一行类型名提示（不含内部异常文本），不掩盖调用方
+ 正在传播的原始异常，也不阻断其余清理项。
 """
 
 from __future__ import annotations
@@ -232,12 +225,12 @@ def _validate_verify_url(url: str) -> None:
 def _assert_no_running_loop() -> None:
     """同步资源入口的安全前提：当前没有运行中的事件循环。
 
-    同步路径无法 ``await`` ``aclose``——在运行中的事件循环内装配一旦
-    失败，局部创建的 HTTP 客户端将无人持有且无法关闭（C3.6 确认的泄漏
-    形态）。因此同步入口在此 fail-closed（在创建任何资源之前），异步
-    调用方必须改用 ``build_dev_composition_async`` /
-    ``close_dev_composition_async``。
-    """
+ 同步路径无法 ``await`` ``aclose``——在运行中的事件循环内装配一旦
+ 失败，局部创建的 HTTP 客户端将无人持有且无法关闭（C3.6 确认的泄漏
+ 形态）。因此同步入口在此 fail-closed（在创建任何资源之前），异步
+ 调用方必须改用 ``build_dev_composition_async`` /
+ ``close_dev_composition_async``。
+ """
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -296,12 +289,12 @@ def _load_dev_model_and_verify_url(
 ) -> tuple[dict[str, str], object, str, StaticToolCatalog]:
     """共享 fail-closed 校验段（零资源）：env 缺失/工厂/step/URL。
 
-    ``read_tool_descriptors`` 为可选的非遗资料只读工具描述符（B07-C33）；
-    仅在查询能力已装配时非空——目录与执行器必须同源，否则模型会调到一个
-    必然报"工具不存在"的名字。返回 ``(env_copy, model, verify_url,
-    tool_catalog)``；任何失败发生时尚未创建任何资源（连接池由组合根在
-    装配段自管，HTTP 客户端尚未创建）。
-    """
+ ``read_tool_descriptors`` 为可选的非遗资料只读工具描述符；
+ 仅在查询能力已装配时非空——目录与执行器必须同源，否则模型会调到一个
+ 必然报"工具不存在"的名字。返回 ``(env_copy, model, verify_url,
+ tool_catalog)``；任何失败发生时尚未创建任何资源（连接池由组合根在
+ 装配段自管，HTTP 客户端尚未创建）。
+ """
     env = load_local_dev_environment(env)
     factory_path = env.get("AGENT_DEV_MODEL_FACTORY", "").strip()
     verify_url = env.get("AGENT_DEV_IDENTITY_VERIFY_URL", "").strip()
@@ -321,7 +314,7 @@ def _load_dev_model_and_verify_url(
             "本地开发启动缺少必需环境变量: " + ", ".join(missing)
             + "（canonical 无默认模型路径；env 清单见 Agent/.env.example）"
         )
-    # B07-C22 二期：模型侧交互工具（ask_user 提问 / update_draft 写草稿）
+    # 二期：模型侧交互工具（ask_user 提问 / update_draft 写草稿）
     # 的描述符目录——真实 canonical 模型经它获得工具 schema；同一目录
     # 也传给组合根（allowed_tools 解析与 executor 授权同源）。fake 工厂
     # 路径（测试）不消费目录，但传入保持装配路径单一。
@@ -347,7 +340,7 @@ def _load_dev_model_and_verify_url(
         build_search_tools_descriptor(),
         *read_tool_descriptors,
     ], deferred=_DEFERRED_TOOLS)
-    # C40：生产模型统一读取 LLM_*；显式测试工厂路径仍优先。
+    # 生产模型统一读取 LLM_*；显式测试工厂路径仍优先。
     model = (
         load_model_factory(factory_path)()
         if factory_path
@@ -370,10 +363,10 @@ def _load_dev_knowledge_retrieval_factory(
 ) -> Callable[[PersistenceComponents], tuple[object, Callable[[], None]]] | None:
     """可选装配已发布知识库，三键必须同时给出。
 
-    这是本地开发的显式 opt-in：不扫描目录、不选择任意 ready revision，必须
-    指定 corpus id；实际 active revision 仍由 MySQL 发布指针裁决。缺省时
-    延续 canonical "知识能力未装配"语义，而不是回退旧 Chroma。
-    """
+ 这是本地开发的显式 opt-in：不扫描目录、不选择任意 ready revision，必须
+ 指定 corpus id；实际 active revision 仍由 MySQL 发布指针裁决。缺省时
+ 延续 canonical "知识能力未装配"语义，而不是回退旧 Chroma。
+ """
     values = {key: env.get(key, "").strip() for key in _DEV_KNOWLEDGE_KEYS}
     present = [key for key, value in values.items() if value]
     if not present:
@@ -420,13 +413,13 @@ def _load_dev_knowledge_retrieval_factory(
 def _load_dev_travel_generation(env: dict[str, str]):
     """可选装配旅行候选生成能力包（``AGENT_DEV_TRAVEL_PROVIDER_FACTORY``）。
 
-    显式 opt-in（B07-C11-E）：``module:attr`` 指向无参工厂，返回含
-    ``planner``（确定性规划引擎）与可选 ``geocoding`` 的能力包。未设置 =
-    生成能力未装配（start fail-closed 503，默认组合根不因 env 存在自动
-    启用）；设置但工厂异常/返回值缺 ``planner`` → fail-closed 启动失败，
-    不静默降级为无生成能力。工厂实现方自行负责 provider 的显式装配与
-    生命周期（组合根不接手工厂内部资源）。
-    """
+ 显式 opt-in（-E）：``module:attr`` 指向无参工厂，返回含
+ ``planner``（确定性规划引擎）与可选 ``geocoding`` 的能力包。未设置 =
+ 生成能力未装配（start fail-closed 503，默认组合根不因 env 存在自动
+ 启用）；设置但工厂异常/返回值缺 ``planner`` → fail-closed 启动失败，
+ 不静默降级为无生成能力。工厂实现方自行负责 provider 的显式装配与
+ 生命周期（组合根不接手工厂内部资源）。
+ """
     path = env.get("AGENT_DEV_TRAVEL_PROVIDER_FACTORY", "").strip()
     if not path:
         return None
@@ -443,10 +436,10 @@ def _load_dev_travel_generation(env: dict[str, str]):
 def _load_dev_graph_read_tools(env: dict[str, str]) -> ReadToolBundle:
     """Attach existing Neo4j heritage facts as an optional, read-only capability.
 
-    T4-2：图谱查询带熔断（连续失败达阈值 → 开窗期零网络调用直接
-    KNOWLEDGE_DEGRADED；半开单探针）——Neo4j 不可达时不再让每个查询
-    都阻塞到超时。
-    """
+ 图谱查询带熔断（连续失败达阈值 → 开窗期零网络调用直接
+ KNOWLEDGE_DEGRADED；半开单探针）——Neo4j 不可达时不再让每个查询
+ 都阻塞到超时。
+ """
     try:
         reader = load_graph_reader(env)
     except ValueError as exc:
@@ -475,9 +468,9 @@ def _load_dev_graph_read_tools(env: dict[str, str]) -> ReadToolBundle:
 def _favorites_url_from_verify_url(verify_url: str) -> str:
     """由 verify URL 派生收藏 bridge URL（同 Django 服务、同路径族）。
 
-    ``.../agent-auth/verify/`` → ``.../agent-auth/favorites/``；非同族
-    URL 在装配期 fail-closed（收藏 bridge 必须与身份验证同源同信任域）。
-    """
+ ``.../agent-auth/verify/`` → ``.../agent-auth/favorites/``；非同族
+ URL 在装配期 fail-closed（收藏 bridge 必须与身份验证同源同信任域）。
+ """
     marker = "/agent-auth/verify/"
     if not verify_url.endswith(marker):
         raise ValueError(
@@ -489,22 +482,22 @@ def _favorites_url_from_verify_url(verify_url: str) -> str:
 def build_dev_composition(env: dict[str, str] | None = None):
     """按 dev 环境装配 canonical 组合根（同步入口，fail-closed）。
 
-    **仅用于没有运行中事件循环的上下文**（同步嵌入调用方）：
-    创建任何资源之前断言当前无运行中的事件循环，否则抛
-    :class:`DevServerConfigError`——异步调用方必须改用
-    :func:`build_dev_composition_async`。
+ **仅用于没有运行中事件循环的上下文**（同步嵌入调用方）：
+ 创建任何资源之前断言当前无运行中的事件循环，否则抛
+ :class:`DevServerConfigError`——异步调用方必须改用
+ :func:`build_dev_composition_async`。
 
-    返回 ``(app, composition, http_client)``；调用方负责在退出时
-    :func:`close_dev_composition`。装配路径上任何一步失败都不留下
-    连接池或 HTTP 客户端（组合根失败时其内部已释放池；create_app
-    失败时本入口释放 composition 与客户端）。
-    """
+ 返回 ``(app, composition, http_client)``；调用方负责在退出时
+ :func:`close_dev_composition`。装配路径上任何一步失败都不留下
+ 连接池或 HTTP 客户端（组合根失败时其内部已释放池；create_app
+ 失败时本入口释放 composition 与客户端）。
+ """
     # 归一在前：CLI 路径以 ``env=None`` 调用本入口，而只读工具装配要读
     # 具体键；先取快照再装配，后续各 _load_* 收到的一律是 dict。
     env = load_local_dev_environment(env)
     graph_read = _load_dev_graph_read_tools(env)
     travel_generation = _load_dev_travel_generation(env)
-    # D-22 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
+    # 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
     # 进程照常启动）。同步入口在资源创建前断言无运行中事件循环，此处
     # asyncio.run 一次完成发现并缓存到 bundle。
     if getattr(travel_generation, "mcp_client", None) is not None:
@@ -559,7 +552,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     build_research_reader(lambda: composition_ref[0]),
                     build_conversation_history_reader(lambda: composition_ref[0]),
                     build_execution_history_reader(),
-                    # T2-2 读回工具：组合根惰性解析（composition_ref 装配后
+                    # 读回工具：组合根惰性解析（composition_ref 装配后
                     # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
                     build_read_spill_tool(
                         lambda: getattr(composition_ref[0], "spill_store", None)
@@ -571,7 +564,8 @@ def build_dev_composition(env: dict[str, str] | None = None):
                         _working_place_scope_provider(composition_ref)),
                     build_edit_working_draft_tool(
                         lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref)),
+                        _working_place_scope_provider(composition_ref),
+                        poi_provider=lambda: getattr(travel_generation, "poi", None)),
                     build_report_task_tool(lambda: composition_ref[0]),
                     build_simplified_report_tool(lambda: composition_ref[0]),
                 ],
@@ -583,13 +577,13 @@ def build_dev_composition(env: dict[str, str] | None = None):
                 _favorites_url_from_verify_url(verify_url), http_client
             ),
             "travel_generation": travel_generation,
-            # B07-C5 Profile 策略：不装配时 HarnessDependencies.profile_policy
+            # Profile 策略：不装配时 HarnessDependencies.profile_policy
             # 恒为 None，使"工具白名单收紧"与"声明需要知识却无检索器即
             # fail-closed"两条治理路径永不生效。工作台默认档不收紧
             # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
             # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
             "profile_policy": default_workbench_policy(),
-            # §7.2 技能：不装配时 loader 为 None，组装层技能目录为空、load_skill
+            # 技能：不装配时 loader 为 None，组装层技能目录为空、load_skill
             # 也无从取正文——技能永不生效（"实现了、测过、没接上"）。装配后
             # 目录（name+description）常驻模型上下文，技能正文由模型经 load_skill
             # 按需取回（规范做法：选择权归模型，不由程序匹配关键词）。
@@ -604,7 +598,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
         )
         planning_store_ref.append(composition.persistence.planning_store)
         composition_ref.append(composition)
-        # T4-1 启动扫描：装配完成、HTTP 就绪前。report（默认）只读并写报告，
+        # 启动扫描：装配完成、HTTP 就绪前。report（默认）只读并写报告，
         # enforce 才按孤儿策略落终态——清理是不可逆动作，默认不自动执行。
         from Agent.runtime.startup_reconcile import (
             reconcile_startup,
@@ -613,7 +607,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
 
         reconcile_startup(getattr(composition.deps, "harness", None),
                           mode=resolve_startup_mode(env))
-        # T4-3 自动退休：同步装配入口无法启动异步调度（await outside
+        # 自动退休：同步装配入口无法启动异步调度（await outside
         # async）——调度仅在异步入口（build_dev_composition_async）启动；
         # 同步入口**不启动**（启用时须用异步入口）。
         app = create_app(composition.deps)
@@ -635,23 +629,23 @@ def build_dev_composition(env: dict[str, str] | None = None):
 
 
 async def build_dev_composition_async(env: dict[str, str] | None = None):
-    """按 dev 环境装配 canonical 组合根（异步入口，B07-C3.7）。
+    """按 dev 环境装配 canonical 组合根（异步入口，）。
 
-    fail-closed 校验与装配顺序与 :func:`build_dev_composition` 一致；
-    差异仅在资源失败路径——局部创建的 HTTP 客户端经
-    ``await http_client.aclose()`` **在本函数内真正关闭**（C3.6 缺陷
-    修正：不再跳过、不依赖调用方取得未返回的局部对象）。
+ fail-closed 校验与装配顺序与 :func:`build_dev_composition` 一致；
+ 差异仅在资源失败路径——局部创建的 HTTP 客户端经
+ ``await http_client.aclose()`` **在本函数内真正关闭**（C3.6 缺陷
+ 修正：不再跳过、不依赖调用方取得未返回的局部对象）。
 
-    返回 ``(app, composition, http_client)``；成功后 ownership 交调用方，
-    退出时必须 ``await close_dev_composition_async(composition,
-    http_client)``（幂等）。
-    """
+ 返回 ``(app, composition, http_client)``；成功后 ownership 交调用方，
+ 退出时必须 ``await close_dev_composition_async(composition,
+ http_client)``（幂等）。
+ """
     # 归一在前：CLI 路径以 ``env=None`` 调用本入口，而只读工具装配要读
     # 具体键；先取快照再装配，后续各 _load_* 收到的一律是 dict。
     env = load_local_dev_environment(env)
     graph_read = _load_dev_graph_read_tools(env)
     travel_generation = _load_dev_travel_generation(env)
-    # D-22 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
+    # 薄注册：装配期握手 + list_tools 发现（失败降级为薄工具缺席，
     # 进程照常启动）；异步入口直接 await。
     if getattr(travel_generation, "mcp_client", None) is not None:
         await travel_generation.discover_mcp_read_tools()
@@ -703,7 +697,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     build_research_reader(lambda: composition_ref[0]),
                     build_conversation_history_reader(lambda: composition_ref[0]),
                     build_execution_history_reader(),
-                    # T2-2 读回工具：组合根惰性解析（composition_ref 装配后
+                    # 读回工具：组合根惰性解析（composition_ref 装配后
                     # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
                     build_read_spill_tool(
                         lambda: getattr(composition_ref[0], "spill_store", None)
@@ -715,7 +709,8 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                         _working_place_scope_provider(composition_ref)),
                     build_edit_working_draft_tool(
                         lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref)),
+                        _working_place_scope_provider(composition_ref),
+                        poi_provider=lambda: getattr(travel_generation, "poi", None)),
                     build_report_task_tool(lambda: composition_ref[0]),
                     build_simplified_report_tool(lambda: composition_ref[0]),
                 ],
@@ -727,13 +722,13 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                 _favorites_url_from_verify_url(verify_url), http_client
             ),
             "travel_generation": travel_generation,
-            # B07-C5 Profile 策略：不装配时 HarnessDependencies.profile_policy
+            # Profile 策略：不装配时 HarnessDependencies.profile_policy
             # 恒为 None，使"工具白名单收紧"与"声明需要知识却无检索器即
             # fail-closed"两条治理路径永不生效。工作台默认档不收紧
             # （permitted_tool_names=None）、不强制知识检索，故接线不改变既有
             # 能力面；受限档 heritage_qa_policy() 留给纯问答入口。
             "profile_policy": default_workbench_policy(),
-            # §7.2 技能：不装配时 loader 为 None，组装层技能目录为空、load_skill
+            # 技能：不装配时 loader 为 None，组装层技能目录为空、load_skill
             # 也无从取正文——技能永不生效（"实现了、测过、没接上"）。装配后
             # 目录（name+description）常驻模型上下文，技能正文由模型经 load_skill
             # 按需取回（规范做法：选择权归模型，不由程序匹配关键词）。
@@ -752,8 +747,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
 
         reconcile_startup(getattr(composition.deps, "harness", None),
                           mode=resolve_startup_mode(env))
-        # T4-3 自动退休（P0-N0 审核修正）：异步入口在这里**真正启动**调度
-        # ——此前只有全局注册表与 close 停止循环、从未 append，启用键是摆设。
+        # 自动退休：异步入口在这里真正启动调度。
         from Agent.runtime.auto_retirement import (
             AutoRetirementScheduler,
             load_auto_retirement_config,
@@ -769,7 +763,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         app = create_app(composition.deps)
     except Exception:
         # 装配失败即释放已构造的资源（清理失败不掩盖原始装配异常）。
-        # P2-1（T4 复核）：已启动的自动退休调度必须一并停止——否则它持有
+        # -1（ 复核）：已启动的自动退休调度必须一并停止——否则它持有
         # 已关闭的 harness 继续周期扫描，且注册表残留到下一次任意 close。
         while _ACTIVE_AUTO_RETIREMENT:
             scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
@@ -795,11 +789,11 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
 def _close_http_client_sync(client: httpx.AsyncClient) -> None:
     """同步上下文关闭 ``httpx.AsyncClient``。
 
-    运行中的事件循环内**抛出**（fail-closed，C3.7 修正：不再静默跳过
-    ——跳过即泄漏）。C3.7.1 起同步 :func:`close_dev_composition` 在
-    入口处即断言无运行中事件循环（零部分清理），loop 内不会到达此处；
-    保留本断言作为内部函数自身的安全前提（直接调用者仍受保护）。
-    """
+ 运行中的事件循环内**抛出**（fail-closed，C3.7 修正：不再静默跳过
+ ——跳过即泄漏）。C3.7.1 起同步 :func:`close_dev_composition` 在
+ 入口处即断言无运行中事件循环（零部分清理），loop 内不会到达此处；
+ 保留本断言作为内部函数自身的安全前提（直接调用者仍受保护）。
+ """
     _assert_no_running_loop()
     asyncio.run(client.aclose())
 
@@ -807,17 +801,17 @@ def _close_http_client_sync(client: httpx.AsyncClient) -> None:
 def close_dev_composition(composition, http_client: httpx.AsyncClient) -> None:
     """退出清理（同步入口，幂等可重复）。
 
-    **仅适用于没有运行中事件循环的上下文**（同步嵌入调用方）：
-    入口处在执行**任何部分清理之前**断言当前无运行中的事件循环，命中
-    即抛 :class:`DevServerConfigError`——否则会出现"组合根已关闭、
-    HTTP 客户端未关闭"的半完成状态（C3.7 曾把该形态当"stderr 警告后
-    返回"处理，C3.7.1 修正为零清理 fail-closed）。异步调用方必须改用
-    :func:`close_dev_composition_async`。
+ **仅适用于没有运行中事件循环的上下文**（同步嵌入调用方）：
+ 入口处在执行**任何部分清理之前**断言当前无运行中的事件循环，命中
+ 即抛 :class:`DevServerConfigError`——否则会出现"组合根已关闭、
+ HTTP 客户端未关闭"的半完成状态（C3.7 曾把该形态当"stderr 警告后
+ 返回"处理，C3.7.1 修正为零清理 fail-closed）。异步调用方必须改用
+ :func:`close_dev_composition_async`。
 
-    通过入口断言后，连接池与 HTTP 客户端各自兜底释放：任一清理失败不
-    掩盖调用方正在传播的原始异常，也不阻断其余清理项（仅向 stderr 输出
-    一行类型名提示，不含内部异常文本）。
-    """
+ 通过入口断言后，连接池与 HTTP 客户端各自兜底释放：任一清理失败不
+ 掩盖调用方正在传播的原始异常，也不阻断其余清理项（仅向 stderr 输出
+ 一行类型名提示，不含内部异常文本）。
+ """
     _assert_no_running_loop()  # 零部分清理 fail-closed（见 docstring）
     for name, action in (
         ("composition.close", lambda: _close_composition_sync(composition)),
@@ -830,14 +824,14 @@ def close_dev_composition(composition, http_client: httpx.AsyncClient) -> None:
 
 
 async def close_dev_composition_async(composition, http_client) -> bool:
-    """退出清理（异步入口，幂等可重复；B07-C3.7）。
+    """退出清理（异步入口，幂等可重复；）。
 
-    语义与 :func:`close_dev_composition` 一致：连接池（同步 ``close``）
-    与 HTTP 客户端（``await aclose``）各自兜底，任一失败不掩盖调用方
-    正在传播的原始异常、不阻断其余清理项（stderr 一行类型名提示）。
-    """
+ 语义与 :func:`close_dev_composition` 一致：连接池（同步 ``close``）
+ 与 HTTP 客户端（``await aclose``）各自兜底，任一失败不掩盖调用方
+ 正在传播的原始异常、不阻断其余清理项（stderr 一行类型名提示）。
+ """
     complete = True
-    # T4-3：先停自动退休调度（后台任务不得跨装配存活）。
+    # 先停自动退休调度（后台任务不得跨装配存活）。
     while _ACTIVE_AUTO_RETIREMENT:
         scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
         try:
@@ -1021,8 +1015,8 @@ class _Tee:
 def _install_dev_log():
     """把 stdio 接到 ``logs/dev_server.log``（追加）；返回还原函数。
 
-    文件不可写时**不阻断启动**——日志是运维辅助，不构成启动前置条件。
-    """
+ 文件不可写时**不阻断启动**——日志是运维辅助，不构成启动前置条件。
+ """
     original_out, original_err = sys.stdout, sys.stderr
     handle = None
     try:
@@ -1052,12 +1046,10 @@ def _install_dev_log():
 def main(*, cli_shutdown_guard: bool = False, install_log: bool = False) -> None:
     """CLI 阻塞入口；同一 asyncio.run 内完成运行与资源退出清理。
 
-    ``install_log`` 只由 ``__main__`` 打开：把 stdout/stderr 同时落到
-    ``logs/dev_server.log``（追加 + 启动横幅）。此前只有
-    ``scripts/start_canonical_dev.py`` 会重定向输出，裸入口的日志只存在于
-    控制台，事后无法回查（真机故障调查因此只能依赖数据库记录）。默认关闭是
-    为了让测试等非服务调用方保持零副作用。
-    """
+ ``install_log`` 只由 ``__main__`` 打开：把 stdout/stderr 同时落到
+ ``logs/dev_server.log``（追加 + 启动横幅），便于事后回查。默认关闭是
+ 为了让测试等非服务调用方保持零副作用。
+ """
     global _CLI_SHUTDOWN_CLEANUP_COMPLETE, _CLI_SHUTDOWN_WATCHDOG
     global _CLI_INITIAL_THREAD_IDS
     # host/port 先解析：端口非法时不进入装配，不产生任何资源。

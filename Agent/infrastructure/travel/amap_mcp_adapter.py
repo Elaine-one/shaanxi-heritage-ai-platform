@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""高德 MCP adapter（B07-C35；``infrastructure`` 层）。
+"""高德 MCP adapter。
 
 实现领域契约 :class:`RouteDistanceProvider` 与 :class:`PoiSearchProvider`。
 厂商字段解析只在本模块发生；对外一律返回领域值对象，失败统一抛
@@ -24,7 +24,7 @@
    距离静默错位到另一个项目上，且没有任何可见症状。凡下标越界/重复/无法
    归属，整次调用 fail-closed：宁可报"测不了"，也不给一个看着合理的错数字。
 
-**实测约束（高德 MCP 2026-09-27 探针）**：
+**实测约束（高德 MCP 探针）**：
 
 - ``maps_distance``：距离单位**米**、时长**秒**，且都是**字符串**；同一起终点
   上与 ``maps_direction_driving`` 相差约 0.7%（后端算法不同），故测距口径
@@ -485,8 +485,9 @@ class AmapMcpPoiAdapter(_AmapMcpAdapterBase):
         查无此 ID 的返回形态**无样本**，此处按"没有 id 就是没有这条"处理。
         有 id 却无 name 是形态偏差（不是"查无"），fail-closed 而非谎报查无。
 
-        ``cost``/``rating``/``opentime2``/``open_time``/``photo`` 等字段
-        提供方确实返回了，但契约无对应槽位且属平台事实范围外，一律丢弃。
+        ``cost``/``rating``/``photo`` 等字段仍丢弃；营业时间接住原文进
+        ``opening_hours``（优先 ``opentime2`` 全文，缺失时用 ``open_time``
+        简写），仅供落稿时排程核对，不作平台已确认事实。
         """
         poi_id = _non_blank(payload.get("id"))
         if not poi_id:
@@ -502,5 +503,8 @@ class AmapMcpPoiAdapter(_AmapMcpAdapterBase):
             category=_non_blank(payload.get("type")),
             address=_non_blank(payload.get("address")),
             admin_region=_non_blank(payload.get("city")),
+            opening_hours=(
+                _non_blank(payload.get("opentime2"))
+                or _non_blank(payload.get("open_time"))),
             longitude=longitude, latitude=latitude,
         )

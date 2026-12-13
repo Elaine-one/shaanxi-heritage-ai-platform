@@ -1,4 +1,4 @@
-"""C71 independent time/position oracles, including the actual audit failures."""
+""" independent time/position oracles, including the actual audit failures."""
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -12,7 +12,8 @@ from Agent.runtime import HarnessRuntimeError
 
 
 def place(name):
-    return {"place_id": name, "name": name}
+    # 与 Place 序列化形状一致（opening_hours 缺省空串，P1 时段核对字段）
+    return {"place_id": name, "name": name, "opening_hours": ""}
 
 
 def activity(kind="rest", title="休息", **fields):
@@ -75,11 +76,11 @@ def test_unknown_place_is_not_claimed_as_known_and_rest_carries_known_position()
 
 
 def test_position_rejection_locates_all_gaps_instead_of_serial_guessing():
-    """硬冲突只剩**交通起点不符**；POI 换点按隐式移动推进（2026-11-01 放宽）。
+    """硬冲突只剩**交通起点不符**；POI 换点按隐式移动推进（放宽）。
 
-    真机：要求每个 POI 前补"从城市出发"的交通，一轮 7 处冲突、4 次提交
-    失败、工作稿落不了库。证据保证改为：声明的交通起点必须等于前一落点。
-    """
+ 真机：要求每个 POI 前补"从城市出发"的交通，一轮 7 处冲突、4 次提交
+ 失败、工作稿落不了库。证据保证改为：声明的交通起点必须等于前一落点。
+ """
     with pytest.raises(ValidationError) as caught:
         parse([dict(day_index=1, items=[transport("错误起点", "乙城"),
             activity("poi", "参观", place=place("博物馆"))]),
@@ -134,13 +135,13 @@ def test_poi_place_changes_become_implicit_moves_not_conflicts():
     ("渭南市华阴市", "宝鸡市"),
 ])
 def test_place_id_writes_must_match_exactly(departure, origin):
-    """位置链落点判定只认 place_id 逐字一致（真机 2026-11-07 复核）。
+    """位置链落点判定只认 place_id 逐字一致。
 
-    此前的行政区包含放行（前缀+行政区后缀结构）仍有边界漏洞：
-    "西安站/西安站东区"、"西安市/西安市钟楼景区"都会以"区"结尾误判同点；
-    且纯字符串无法区分"凤翔区"（行政区）与"钟楼景区"（POI 通名）——
-    没有足够依据时不得推断为同一点，落点链回到逐字一致。
-    """
+ 此前的行政区包含放行（前缀+行政区后缀结构）仍有边界漏洞：
+ "西安站/西安站东区"、"西安市/西安市钟楼景区"都会以"区"结尾误判同点；
+ 且纯字符串无法区分"凤翔区"（行政区）与"钟楼景区"（POI 通名）——
+ 没有足够依据时不得推断为同一点，落点链回到逐字一致。
+ """
     with pytest.raises(ValidationError):
         parse([dict(day_index=1, items=[transport(origin, "乙城")])],
               departure=place(departure))

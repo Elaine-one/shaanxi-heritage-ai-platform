@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""真实路网测距与 POI 检索契约测试（B07-C34）。
+"""真实路网测距与 POI 检索契约测试。
 
 覆盖（对应批次验证要求）：
 
 - ``DistanceMeasurement``：测距口径受控词表、方向口径显式、数值形态与
-  非负、``confirmed``/``unavailable`` 的互斥守卫、直线口径不得带时长；
+ 非负、``confirmed``/``unavailable`` 的互斥守卫、直线口径不得带时长；
 - ``DistanceBatch``：起点必须有坐标、能力不可用不得带测量、**顺序契约**
-  （测不出的那一对以 ``unavailable`` 占位而不得省略——批量测距接口按输入
-  位置序号回填，省略会让其后所有距离静默错位）；
+ （测不出的那一对以 ``unavailable`` 占位而不得省略——批量测距接口按输入
+ 位置序号回填，省略会让其后所有距离静默错位）；
 - POI 校验器：关键词长度/必填语义、条数上限、半径上下限、布尔值不算整数、
-  以及"地图接口不继承业务库 LIKE 元字符规则"这一条边界；
+ 以及"地图接口不继承业务库 LIKE 元字符规则"这一条边界；
 - ``PoiHit``/``PoiSearchResult``/``PoiDetail``：身份字段、坐标成对与范围、
-  能力不可用不得携带结果、**契约面收敛**（营业时间/电话/评分/价格不进
-  字段，模型就没有复述的机会）、"搜到 0 条"与"查无此 ID"两种可用态；
+ 能力不可用不得携带结果、**契约面收敛**（营业时间/电话/评分/价格不进
+ 字段，模型就没有复述的机会）、"搜到 0 条"与"查无此 ID"两种可用态；
 - **协议隔离静态验证**：测距必须是新增协议，不得把方法塞进既有
-  ``RouteProvider``（会一夜之间废掉所有只实现 ``get_route`` 的替身）。
+ ``RouteProvider``（会一夜之间废掉所有只实现 ``get_route`` 的替身）。
 
 全部测试离线运行：无真实网络、无真实密钥、无真实地图调用。
 """
@@ -158,10 +158,10 @@ class TestDistanceMeasurement:
     def test_straight_line_can_never_be_confirmed(self):
         """两条守卫的推论，不必再写第三条规则。
 
-        "confirmed 必须同时有距离与时长" + "直线不得带时长" ⇒ 直线口径
-        不可能被标成已确认路网距离。这正好封住那类误导：把直线数字当成
-        已确认行车距离写进报告。
-        """
+ "confirmed 必须同时有距离与时长" + "直线不得带时长" ⇒ 直线口径
+ 不可能被标成已确认路网距离。这正好封住那类误导：把直线数字当成
+ 已确认行车距离写进报告。
+ """
         with pytest.raises(HarnessRuntimeError):
             DistanceMeasurement(
                 destination=_point("延安"), kind="straight_line",
@@ -249,10 +249,10 @@ class TestDistanceBatch:
     def test_unavailable_placeholder_keeps_position(self):
         """回归：占位项必须留在原位。
 
-        批量测距接口按**输入位置序号**回填结果（不返回坐标）。省略中间
-        那条会让其后所有距离整体前移一格——静默错位到另一个项目上，而且
-        没有任何可见症状：报告里只会出现一个看着合理的错数字。
-        """
+ 批量测距接口按**输入位置序号**回填结果（不返回坐标）。省略中间
+ 那条会让其后所有距离整体前移一格——静默错位到另一个项目上，而且
+ 没有任何可见症状：报告里只会出现一个看着合理的错数字。
+ """
         batch = self._batch(measurements=(
             DistanceMeasurement(
                 destination=_point("延安剪纸"), kind="driving",
@@ -389,25 +389,26 @@ class TestPoiHit:
             )
 
     def test_hit_carries_no_out_of_scope_facts(self):
-        """契约面收敛：字段不进契约，模型就没有复述的机会。
+        """契约面收敛：范围外字段不进契约，模型就没有复述的机会。
 
-        营业时间/电话/评分/价格早被划为平台事实范围外（见
-        ``PENDING_ITEM_KINDS`` 的 ``not_in_scope``）。让它们出现在检索结果
-        上，等于把它们重新放回模型的可引用事实池里。``photo`` 同样排除：
-        地图检索给的是**外站图片直链**，进不了本站 ``/media/`` 白名单。
-        """
+ 电话/评分/价格仍被划为平台事实范围外（见 ``PENDING_ITEM_KINDS`` 的
+ ``not_in_scope``），不进契约。营业时间例外：以 ``opening_hours`` 原文
+ 携带，仅供落稿排程核对（发现项注明地图资料来源），不作模型事实复述；
+ ``photo`` 同样排除：地图检索给的是**外站图片直链**，进不了本站
+ ``/media/`` 白名单。
+ """
         assert set(PoiHit.__dataclass_fields__) == {
             "poi_id", "name", "category", "category_code", "address",
-            "admin_region", "longitude", "latitude",
+            "admin_region", "opening_hours", "longitude", "latitude",
             "straight_line_distance_meters",
         }
 
     def test_category_code_is_not_the_readable_category(self):
         """回归：类别编码与可读类别名必须分开两个字段。
 
-        高德检索面只给 ``typecode``（如 ``110202``），没有类别名。把编码
-        填进 ``category`` 会让渲染层原样念给用户听——"类别：110202"。
-        """
+ 高德检索面只给 ``typecode``（如 ``110202``），没有类别名。把编码
+ 填进 ``category`` 会让渲染层原样念给用户听——"类别：110202"。
+ """
         hit = PoiHit(poi_id="B0001", name="华山", category_code="110202")
         assert hit.category == ""
         assert hit.category_code == "110202"
@@ -415,9 +416,9 @@ class TestPoiHit:
     def test_missing_coordinates_are_expressible_not_fabricated(self):
         """坐标是"有则填、无则空"：高德 MCP 检索面不返回坐标。
 
-        拿不到坐标就无从路网测距、无从邻近排序——契约必须允许"没有"，
-        而不是逼适配器补一个看起来合理的数。
-        """
+ 拿不到坐标就无从路网测距、无从邻近排序——契约必须允许"没有"，
+ 而不是逼适配器补一个看起来合理的数。
+ """
         hit = PoiHit(poi_id="B0001", name="华山", address="集灵路")
         assert hit.longitude is None
         assert hit.latitude is None
@@ -484,10 +485,10 @@ class TestDistanceAndPoiProtocols:
     def test_distance_provider_is_new_protocol_not_a_widened_route_provider(self):
         """回归：测距必须是**新增**协议，不能把方法塞进既有 RouteProvider。
 
-        既有测试替身只实现 ``get_route``。往 ``RouteProvider`` 上加方法会让
-        它们一夜之间不再满足协议——这正是分协议的理由（先例：C33 的
-        ``HeritageQueryReader``）。
-        """
+ 既有测试替身只实现 ``get_route``。往 ``RouteProvider`` 上加方法会让
+ 它们一夜之间不再满足协议——这正是分协议的理由（先例： 的
+ ``HeritageQueryReader``）。
+ """
         class _RouteOnly:
             async def get_route(self, origin, stops, *, transport_mode):
                 return RouteSummary(
@@ -560,9 +561,9 @@ class TestDistanceAndPoiProtocols:
     def test_eager_and_lazy_capability_checks_agree(self):
         """回归：入口校验与错误工厂的守卫必须认同一个集合。
 
-        两处若漂移，会出现"入口放行、失败时才炸"的组合——正好是最难查的
-        那一类：平时全绿，上游一出问题就报错码错位。
-        """
+ 两处若漂移，会出现"入口放行、失败时才炸"的组合——正好是最难查的
+ 那一类：平时全绿，上游一出问题就报错码错位。
+ """
         for name in ("geocoding", "route", "distance", "poi", "weather",
                      "transit", "itinerary", "report"):
             validate_unavailable_capability(name)

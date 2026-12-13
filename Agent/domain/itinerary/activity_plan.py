@@ -1,4 +1,4 @@
-"""C71 immutable working itinerary; activities are the only writable schedule.
+"""Immutable working itinerary; activities are the only writable schedule.
 
 Provider measurements enter through verified observations, never through model
 proposals. Position and return-day projections are derived from this sequence.
@@ -9,6 +9,8 @@ from datetime import date, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .opening_hours import opening_conflict
 
 
 class PositionChainConflict(ValueError):
@@ -61,6 +63,10 @@ class Value(BaseModel):
 class Place(Value):
     place_id: str = Field(min_length=1, max_length=200)
     name: str = Field(min_length=1, max_length=300)
+    # 地图提供方营业时间原文（如 "周二至周日 09:00–17:00开放；周一全天不开放"）；
+    # 仅供排程核对（opening_hours_conflict 发现项），不是平台已确认事实。
+    # 无详情数据时为空（按未知处理，不猜测）。
+    opening_hours: str = Field(default="", max_length=500)
 
     @field_validator("place_id", "name")
     @classmethod
@@ -206,14 +212,13 @@ def analyze_position_chain(days, departure):
     """位置链分析：硬冲突（交通起点不符）与隐式移动分开返回。
 
     **硬冲突只保留交通活动**：已声明的交通起点必须等于前一落点，否则路线
-    测量会绑错路段。非交通活动的地点变化不再报错——它按"顺序停留"推进
-    落点，并作为 **隐式移动** 供模型/视图提示（真机 2026-11-01：要求每个
-    POI 前补一条"从城市出发"的交通，导致一轮 7 处冲突、4 次提交失败、
-    工作稿永远落不了库）。
+    测量会绑错路段。非交通活动的地点变化不报错——它按"顺序停留"推进
+    落点，并作为 **隐式移动** 供模型/视图提示。要求每个 POI 前补一条
+    "从城市出发"的交通，会把正常地点变化变成大量假冲突。
 
     返回 ``(conflicts, conflict_count, implicit_moves, omitted_implicit)``。
     纯函数、不写模型字段：隐式移动是派生视图，不能进 ``ActivityPlan``
-    payload（schema_version 冻结、旧代码回滚读不了新键）。
+    payload（payload schema 冻结，新增键不在既有读取契约内）。
     """
     current = departure
     prior_day = 0
@@ -345,15 +350,26 @@ class ActivityPlan(Value):
                     findings.append(Finding(code="route_unmeasured", day_index=day.day_index,
                                             activity_id=item.activity_id, message="计划交通尚无路线测量依据"))
                 elif item.place is None and item.kind not in {"transport", "rest", "lodging"}:
-                    # 同一句话重复三条时用户不知道该补哪一项（模型评审 2026-11-01）：
+                    # 同一句话重复三条时用户不知道该补哪一项：
                     # 待落实项必须能定位到具体一天、一个活动。
                     findings.append(Finding(code="place_unknown", day_index=day.day_index,
                                             activity_id=item.activity_id,
                                             message=f"第 {day.day_index} 天「{item.title}」还缺具体地点"))
+                if (item.place is not None and item.place.opening_hours
+                        and item.kind in {"heritage", "poi", "dining", "optional"}
+                        and item.start_time):
+                    conflict = opening_conflict(
+                        item.place.opening_hours, day.plan_date,
+                        item.start_time, item.duration_minutes)
+                    if conflict:
+                        findings.append(Finding(
+                            code="opening_hours_conflict", day_index=day.day_index,
+                            activity_id=item.activity_id,
+                            message=f"第 {day.day_index} 天「{item.title}」{conflict}"))
         return tuple(findings)
 
     def return_fact(self, scope=None):
-        """统一返程推导；旧调用默认字符串身份假设，结果显式标记。"""
+        """统一返程推导；未注入 scope 时按结构性身份假设，结果显式标记。"""
         from Agent.domain.itinerary.return_facts import derive_return_fact
         return derive_return_fact(self, scope)
 

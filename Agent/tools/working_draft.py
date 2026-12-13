@@ -1,4 +1,4 @@
-"""C71 direct activity editing; no scheduler, approval transition or private loop."""
+"""读取当前行程并按需求版本和工作修订提交逐项编辑。"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -103,15 +103,16 @@ def edit_working_draft_descriptor():
             **properties,
             "operation": {"type": "string", "enum": ["replace_days", "add", "add_many", "update", "remove", "reorder", "move"]},
             "expected_draft_version": {"type": "integer", "minimum": 1},
-            "expected_revision_id": {"type": ["string", "null"]},
+            "expected_revision_id": {"type": ["string", "null"], "minLength": 1,
+                "description": "read_working_draft 返回的 working_revision_id 原值；首次没有工作版本时传 JSON null 或省略，不能传空字符串或字符串 None。"},
             "day_index": {"type": "integer", "minimum": 1},
             "activity_id": {"type": "string"},
             "activity_ids": {"type": "array", "items": {"type": "string"}},
             "position": {"type": "integer", "minimum": 0},
             "target_day_index": {"type": "integer", "minimum": 1},
             "round_trip_required": {"type": "boolean"},
-            "activities": {"type": "array", "items": item, "minItems": 1, "maxItems": 100},
-            "days": {"type": "array", "minItems": 1, "maxItems": 366, "items": {
+            "activities": {"type": "array", "description": "JSON 活动数组，直接传数组值，不能传序列化后的字符串。", "items": item, "minItems": 1, "maxItems": 100},
+            "days": {"type": "array", "description": 'JSON 日列表，直接传数组值。例：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]。实际活动按已确认安排填写。', "minItems": 1, "maxItems": 366, "items": {
                 "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
                     "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},
                     "items": {"type": "array", "items": item, "maxItems": 100}},
@@ -259,14 +260,13 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                          "next_step": "重新查询路线；能力不可用时如实说明，不要编造距离或耗时。"})
 
 
-def build_edit_working_draft_tool(resolver, place_scope_provider=None):
+def build_edit_working_draft_tool(resolver, place_scope_provider=None, poi_provider=None):
     def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
         """本 Run 最早的 read_working_draft 返回的 working_revision_id。
 
-        用户请求开始时的基线（真机 2026-11-08）：同一 Run 内模型可能提交
-        多次，只引用最后一次的 change_summary 会把"4 小时→1.5 小时"说成
-        "只少 30 分钟"（30 分钟是与用户不可见的中间版本比）。基线来自既有
-        执行归档里第一次读稿回执，不新增持久化。
+        用户请求开始时的基线：同一 Run 内模型可能提交多次，只引用最后一次
+        的 change_summary 会让"整体变化"以不可见的中间版本为基准。基线
+        来自既有执行归档里第一次读稿回执，不新增持久化。
         """
         if reader is None:
             return None
@@ -295,9 +295,9 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
     def _title_affinity(old_title, new_title):
         """标题是否有足够共同证据（同 kind 同顺序单独不足以证明同一活动）。
 
-        真机 2026-11-08 复核：整日重建后活动 id 全部变化，若仅按"同 kind
-        第 N 个"配对，两个不同活动可能被当成同一活动并给出错误的时长
-        变化结论。这里要求标题相同/包含，或存在 ≥3 字公共子串。
+        整日重建后活动 id 全部变化，若仅按"同 kind 第 N 个"配对，两个不同
+        活动可能被当成同一活动并给出错误的时长变化结论。这里要求标题
+        相同/包含，或存在 ≥3 字公共子串。
         """
         a = str(old_title or "")
         b = str(new_title or "")
@@ -314,11 +314,11 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
     def _plan_diff(baseline_payload, final_plan):
         """用户请求开始时的稿 vs 最终稿的差异（day 级 + 活动级）。
 
-        版本链里活动 id 会随整日重建而变化（真机 2026-11-08：同一活动在
-        replace_days 后换了 activity_id），只按 id 对比会把"时间/时长调整"
-        误判成"删除+新增"。匹配顺序：先按 activity_id，再按同一天内
-        同 kind 的先后配对；仍未配对的是新增/删除。整天完全一致的天
-        直接列入 unchanged_days，供"其余天不变"的表述使用。
+        版本链里活动 id 会随整日重建而变化（同一活动在 replace_days 后换了
+        activity_id），只按 id 对比会把"时间/时长调整"误判成"删除+新增"。
+        匹配顺序：先按 activity_id，再按同一天内同 kind 的先后配对；仍未
+        配对的是新增/删除。整天完全一致的天直接列入 unchanged_days，供
+        "其余天不变"的表述使用。
         """
         from Agent.core.contracts.immutable import unfreeze_json
         baseline_payload = unfreeze_json(baseline_payload) or {}
@@ -410,24 +410,20 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                    run_id=None, is_cancelled=None, execution_context=None, **fields):
         if not actor_user_id or not thread_id or not run_id or not callable(is_cancelled):
             raise _error(ErrorCode.VALIDATION_ERROR, "缺少可信的会话执行上下文")
-        # 报告任务进行中不允许改工作稿（真机 2026-11-02：报告 Run 内 edit 会让
-        # report_operation 被 superseded(source_changed)，模型重开报告再改再作废，
-        # 单会话因此烧掉 100 万 token 且零保存）。报告阶段只写 notes；缺条件
-        # 应在上一轮补齐，或结束本次报告后再改稿。
+        # 报告 Run 读取冻结版本，只能写解说；后续规划 Run 可以继续编辑。
         context = execution_context or {}
         report_active = bool(context.get("report_action")
                              or context.get("report_request_key"))
         if not report_active:
-            # UI 触发之外，模型也可能自主 begin_report_task（真机 2026-11-02：
-            # 同一 Run 内 3 次 begin + 报告期改稿 → 操作 superseded 循环）。
-            # 以**该会话是否存在 open 报告操作**为准，覆盖所有入口。
+            # 自主启动的报告同样按本 Run 的任务归属判定，历史未结算操作
+            # 不应把整个对话永久锁成报告阶段。
             composition = resolver()
             deps = getattr(composition, "deps", None) or composition
             report_service = getattr(deps, "report_service", None)
             operations = getattr(report_service, "operations", None)
             if operations is not None:
                 try:
-                    latest = operations.latest_for_thread(thread_id, actor_user_id)
+                    latest = operations.latest_for_run(run_id, actor_user_id)
                 except Exception:  # noqa: BLE001 — 查询失败不阻断正常编辑
                     latest = None
                 report_active = bool(latest and latest.get("status") == "open")
@@ -443,9 +439,13 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         persistence = resolver().persistence
         draft, plan, revision, current = working_snapshot(persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)
         if isinstance(expected_draft_version, bool) or expected_draft_version != draft.version:
-            raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT, "需求版本已变化，请读取最新工作稿")
+            raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT, "需求版本已变化，请读取最新工作稿",
+                         details={"current_draft_version": draft.version,
+                                  "next_step": "用 read_working_draft 读取当前版本，再按 requirements_version 提交。"})
         if expected_revision_id != (revision.revision_id if revision else None):
-            raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "工作版本已变化，请读取最新工作稿")
+            raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "工作版本不匹配，请读取最新工作稿",
+                         details={"current_revision_id": revision.revision_id if revision else None,
+                                  "next_step": "用 read_working_draft 读取当前 working_revision_id，原样作为 expected_revision_id；没有工作版本时使用 JSON null。"})
         if current is None:
             name = draft.requirements.value_of("departure_location")
             current = ActivityPlan(departure=Place(place_id=name, name=name) if name else None)
@@ -657,6 +657,30 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
                     else:
                         raise ValueError("未知工作稿编辑动作")
             raw["days"] = [by_day[key] for key in sorted(by_day)]
+            # 服务端补营业时间原文：装配了 POI provider 时按 place_id 拉
+            # 详情并以提供方原文为准（覆盖模型自带文本）；失败/查无则保留
+            # 原值，都不阻断落稿，只影响后续时段冲突发现项。
+            _poi = poi_provider() if callable(poi_provider) else poi_provider
+            if _poi is not None:
+                _hours_cache: dict[str, str] = {}
+                for _day in by_day.values():
+                    for _item in _day.get("items") or []:
+                        _place = _item.get("place")
+                        if not isinstance(_place, dict):
+                            continue
+                        _pid = _place.get("place_id")
+                        if not isinstance(_pid, str) or not _pid.strip():
+                            continue
+                        if _pid not in _hours_cache:
+                            try:
+                                _detail = await _poi.get_poi_detail(_pid)
+                                _hours_cache[_pid] = (
+                                    _detail.hit.opening_hours
+                                    if _detail is not None and _detail.hit else "")
+                            except Exception:  # noqa: BLE001 — 补时段失败不阻断落稿
+                                _hours_cache[_pid] = ""
+                        if _hours_cache[_pid]:
+                            _place["opening_hours"] = _hours_cache[_pid]
             updated = ActivityPlan.from_payload(raw)
         except ValidationError as exc:
             errors = exc.errors(include_input=False)
@@ -722,9 +746,9 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
             thread_id=thread_id, actor_user_id=actor_user_id, plan=updated)
             if place_scope_provider is not None else None)
         # 成功落稿摘要：让最终回复以工具结果为准，避免模型把“想改”说成“已改”。
-        # saved_statement 是权威保存状态（真机 2026-11-07 复核）：同一 Run 内
-        # 多次提交时，模型曾把早前失败序列当成最终状态、把已落稿说成"未保存
-        # 成功"——成功回执必须携带不可被历史失败覆盖的表述。
+        # saved_statement 是权威保存状态：同一 Run 内多次提交时，成功回执
+        # 必须携带不可被历史失败覆盖的表述，避免模型把早前失败序列当成
+        # 最终状态、把已落稿说成"未保存成功"。
         change_summary: dict = {
             "operation": operation,
             "working_revision_id": new_revision.revision_id,
@@ -769,8 +793,8 @@ def build_edit_working_draft_tool(resolver, place_scope_provider=None):
         elif added_ids:
             change_summary["added_activity_ids"] = added_ids
         # 整轮变化（相对用户请求开始时的稿）：模型多次提交时，最终回复必须
-        # 按本段总结，不能只引用最后一次提交（真机 2026-11-08："4 小时→1.5
-        # 小时"被说成"只少 30 分钟，其余不变"，因为基准取了不可见的中间版本）。
+        # 按本段总结，不能只引用最后一次提交，否则整体变化会以不可见的中间
+        # 版本为基准。
         reader = (execution_context or {}).get("_execution_history_reader")
         baseline_revision_id = _baseline_revision(
             reader, run_id=run_id, thread_id=thread_id,

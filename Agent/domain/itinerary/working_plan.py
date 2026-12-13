@@ -1,4 +1,4 @@
-"""Owner-scoped read model for immutable working revisions (C71)."""
+"""Owner-scoped read model for immutable working revisions."""
 from Agent.core.contracts import ErrorCode
 from Agent.domain.itinerary.activity_plan import (
     ActivityPlan,
@@ -78,6 +78,11 @@ def planning_completion_gap(draft, itinerary) -> str | None:
         days = "、".join(str(group[0]) if len(group) == 1 else
                         f"{group[0]}–{group[-1]}" for group in groups)
         return f"已保存目前的安排，第 {days} 天还没有排好。"
+    if itinerary is not None:
+        conflicts = [finding.message for finding in itinerary.findings()
+                     if finding.code == "opening_hours_conflict"]
+        if conflicts:
+            return "；".join(conflicts[:3])
     return None
 
 
@@ -94,8 +99,8 @@ def delivery_status(draft, revision, itinerary) -> dict:
     item_count = sum(len(day.items) for day in itinerary.days) if itinerary else 0
     blockers = []
     state = itinerary_state(draft, itinerary) if revision is not None else "empty"
-    # 2026-11-08 阅读统一：blocker 文案写给游客——用"当前行程"而非内部
-    # 对象名；诊断定位仍由 code 承担。
+    # blocker 文案写给游客——用"当前行程"而非内部对象名；诊断定位由
+    # code 承担。
     if revision is None or itinerary is None:
         blockers.append({
             "code": "working_revision_missing",
@@ -116,10 +121,10 @@ def delivery_status(draft, revision, itinerary) -> dict:
             "message": "条件已更新，当前行程还没按最新条件重新核对。",
             "next_step": "先按最新条件重新核对行程，再生成攻略。",
         })
-    # 返程未闭环/归属未核实：**advisory 而非 blocker**。真机 city_poi_sequence
-    # 场景证明此类行程可以 partial 保存；但 S02 显示当用户核心主张引用返程
-    # 事实时会 plan_fact_missing 连环失败。提示在前，失败时由
-    # _guard_draft_issue 终止并给出同一句缺口（两层配合，都不静默）。
+    # 返程未闭环/归属未核实：**advisory 而非 blocker**。此类行程可以
+    # partial 保存；但当用户核心主张引用返程事实时，plan_fact_missing 会
+    # 终止。提示在前，失败时由 _guard_draft_issue 给出同一句缺口（两层
+    # 配合，都不静默）。
     return_advisory = None
     if itinerary is not None and revision is not None:
         fact = itinerary.return_fact()
@@ -167,8 +172,8 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
 
     ``place_scope`` 由调用方从已核实的 provider 记录构建（地点归属是
     orchestration 的 owner，domain 不反向依赖）。传入后 ``return_day`` 与
-    ``findings`` 使用与报告 compose 相同的返程事实；缺省仍按旧的结构性
-    身份假设，并由 findings 显式标注未核实。
+    ``findings`` 使用与报告 compose 相同的返程事实；未传入时按结构性身份
+    假设推导，并由 findings 显式标注未核实。
     """
     requested, planned, missing = itinerary_coverage(draft, itinerary)
     departure_name = draft.requirements.value_of("departure_location")
