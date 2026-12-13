@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v1.0 Context Assembly 实现（正式规格 §7.1 / 决策 D-08）。
+"""Context Assembly 实现。
 
 **契约唯一归属**：``ContextRequest / ContextOutput / AssemblyBudget /
 ContextSource / ContextAssembler`` 定义在 ``Agent.core.contracts.context``
@@ -48,7 +48,7 @@ _PRIORITY: tuple[ContextSource, ...] = (
 
 
 def _transcript_window(messages, token_limit):
-    """按完整消息预算，不以旧回答的前缀覆盖最近用户纠正（D-24）。"""
+    """按完整消息预算，不以旧回答的前缀覆盖最近用户纠正。"""
     lines = [f"{m.role} (seq={m.sequence}, id={m.message_id}): {m.content}" for m in messages]
     text = "\n".join(lines)
     if estimate_text_tokens(text) <= token_limit:
@@ -85,10 +85,9 @@ class PriorityContextAssembler:
     - 每来源先按 ``per_source_tokens`` 截断（记录 trimmed），再累计 total；
       若累计超过 ``total_tokens``，则丢弃后续低优先级来源（记录 dropped）；
     - transcript_window 经显式注入的 :class:`TranscriptContextResolver`
-      只读解析同 Thread 已授权消息正文（B07-C4 修正批次）：resolver 为
-      构造期必填依赖，缺失即构造失败（无静默降级）；解析/一致性失败
-      统一抛 :class:`TranscriptResolutionError`，由运行层统一收口为
-      Run 安全终止；
+      只读解析同 Thread 已授权消息正文：resolver 为构造期必填依赖，缺失
+      即构造失败（无静默降级）；解析/一致性失败统一抛
+      :class:`TranscriptResolutionError`，由运行层统一收口为 Run 安全终止；
     - 不承载 HTTP/auth/service client/raw SSE/完整缓存等敏感对象。
     """
 
@@ -114,7 +113,7 @@ class PriorityContextAssembler:
         if source is ContextSource.SKILL_CATALOGUE:
             # Level 1 渐进披露：常驻的只有各技能的 name + description（供模型
             # 选择技能）；技能正文经 load_skill 工具结果进入上下文，此处不承载
-            # （§7.2：未选中技能的指令不得进入 model prompt）。未装配技能时为空。
+            # （未选中技能的指令不得进入 model prompt）。未装配技能时为空。
             return {"source": source.value, "text": request.skill_catalogue,
                     "provenance": {"kind": "skill_catalogue"}}
         if source is ContextSource.RECOVERY:

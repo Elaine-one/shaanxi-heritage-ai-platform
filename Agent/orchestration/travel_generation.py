@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""旅行候选行程生成 runner（B07-C11-E；``api_v1`` 应用服务层）。
+"""旅行候选行程生成 runner（应用服务层）。
 
 把"开始生成路线"接到 canonical Run 生命周期：:class:`TravelGenerationRunner`
 实现 :mod:`Agent.runtime.persistent_harness` 注入的 ``generation_runner``
@@ -65,9 +65,9 @@ _LOG = logging.getLogger(__name__)
 
 # 出发地解析缺口的固定文案（不含 provider 名/URL/异常正文）。
 _ORIGIN_UNAVAILABLE = "地点解析能力暂不可用，出发地暂未能解析为确切位置"
-# B07-C21：原文案要求「请在对话中进一步说明后重新生成」——但界面里并没有
-# 补填出发地的入口（问答卡已答过、不再出现），那句话是死路。改为如实说明
-# 歧义并指向唯一可行动作（改出发地后重新生成）。
+# 原文案要求「请在对话中进一步说明后重新生成」——但界面里并没有补填出发地
+# 的入口（问答卡已答过、不再出现），那句话是死路。改为如实说明歧义并指向
+# 唯一可行动作（改出发地后重新生成）。
 _ORIGIN_AMBIGUOUS = (
     "出发地「{name}」存在 {count} 个同名候选位置，"
     "无法确定具体是哪一个：请把出发地改得更具体（如「西安市」「碑林区」）"
@@ -98,7 +98,7 @@ def _origin_note(raw: str, decision) -> str:
 # “路线可用”。
 
 # 生成入口词表：与 start 端点白名单同源（domain ``START_ENTRY_STATUSES``
-# 共享常量，B07-C13 防漂移；契约测试锁定相等）。READY=首次；候选期三态=
+# 共享常量；契约测试锁定相等）。READY=首次；候选期三态=
 # 修改/接受后重新生成；FAILED/CANCELLED=失败/取消后重试；CONFIRMED=确认
 # 后修订（旧候选在本次生成中显式 discarded，revision 行保留历史）。
 # COLLECTING/GENERATING 不在列（未就绪/进行中，不重复生成）。
@@ -134,9 +134,9 @@ class TravelGenerationRunner:
         # planning_store/plan_store：持久化 owner（structural 协议位）；
         # planner：DeterministicItineraryPlanner；geocoding：出发地解析
         # provider（None = 地点解析能力未装配 → blocked 候选 + 待确认）；
-        # origin_arbiter：出发地歧义仲裁（B07-C21，None = 不仲裁，确定性
-        # 打分定不了就如实呈现歧义）；narrator：行程叙述撰写（B07-C21，
-        # None = 不撰写，候选仍完整可用——叙述是呈现增强，不是事实来源）。
+        # origin_arbiter：出发地歧义仲裁（None = 不仲裁，确定性打分定不了
+        # 就如实呈现歧义）；narrator：行程叙述撰写（None = 不撰写，候选仍
+        # 完整可用——叙述是呈现增强，不是事实来源）。
         self._planning_store = planning_store
         self._plan_store = plan_store
         self._planner = planner
@@ -182,9 +182,9 @@ class TravelGenerationRunner:
             expected_entry_status is not None
             and draft.status.value != expected_entry_status
         ):
-            # B07-C13 入口快照 CAS：start 校验通过后草稿状态已被并发动作
-            # （接受/最终确认/编辑/废弃）改变——本 Run 失败且不推进草稿，
-            # 单胜者归用户动作（防已接受候选被后台生成静默摧毁）。
+            # 入口快照 CAS：start 校验通过后草稿状态已被并发动作（接受/
+            # 最终确认/编辑/废弃）改变——本 Run 失败且不推进草稿，单胜者
+            # 归用户动作（防已接受候选被后台生成静默摧毁）。
             raise _err(
                 ErrorCode.PLANNING_DRAFT_CONFLICT,
                 "草稿状态已变化，请刷新后重试",
@@ -263,8 +263,8 @@ class TravelGenerationRunner:
             draft, cancel_check,
         )
         cancel_check()
-        # 阶段进度（B07-C16 D-2）：每条 PROGRESS 对应 runner 真实步骤，
-        # allow-list 摘要，无百分比/无引擎内部粒度虚构。
+        # 阶段进度：每条 PROGRESS 对应 runner 真实步骤，allow-list 摘要，
+        # 无百分比/无引擎内部粒度虚构。
         emit("正在规划每日行程并核对开放、天气与交通信息", {
             "draft_id": draft.draft_id,
         })
@@ -323,9 +323,9 @@ class TravelGenerationRunner:
                 ) for item in draft.favorite_preferences if item.heritage_id not in focus_ids)
                 itinerary = replace(itinerary, tradeoffs=itinerary.tradeoffs + omitted)
         cancel_check()
-        # B07-C21 叙述层：骨架（项目/时刻/路线/天气）已定，由模型撰写
-        # 总述、每日导读与单站看点——只增添可读性，不改事实。失败/超时
-        # 返回 None 即回退确定性呈现（候选不依赖叙述而成立）。
+        # 叙述层：骨架（项目/时刻/路线/天气）已定，由模型撰写总述、每日
+        # 导读与单站看点——只增添可读性，不改事实。失败/超时返回 None 即
+        # 回退确定性呈现（候选不依赖叙述而成立）。
         if enrich_guide and (self._guide_builder is not None or self._narrator is not None) and itinerary.days:
             emit("正在构建攻略，可按需补查资料" if self._guide_builder is not None
                  else "正在撰写行程说明", {"draft_id": draft.draft_id})
@@ -362,8 +362,8 @@ class TravelGenerationRunner:
             revision_id=str(uuid.uuid4()),
             plan_id=plan.plan_id,
             thread_id=draft.thread_id,
-            # B07-C13：candidate 基于当前 committed（无 committed 为空），
-            # 支撑最终确认的乐观并发 base 校验（三方一致）。
+            # candidate 基于当前 committed（无 committed 为空），支撑最终
+            # 确认的乐观并发 base 校验（三方一致）。
             based_on_revision_id=plan.committed_revision_id,
             payload=candidate_to_payload(itinerary),
             status=RevisionStatus.CANDIDATE,
@@ -382,7 +382,7 @@ class TravelGenerationRunner:
             {"revision_id": revision.revision_id,
              "pending_count": len(itinerary.pending_items)},
         )
-        # 正式规格 §90：**路线质量门通过才允许草稿进入 candidate_ready**。
+        # 路线质量门通过才允许草稿进入 candidate_ready。
         # 未过门时（无可用日程，或已有路线事实自相矛盾/数值非法）仍保留
         # 结构化诊断行程供查看，但草稿必须停在**可恢复的非接受状态**
         # （READY：条件仍齐、可再次生成或继续编辑），accept/finalize 因此
@@ -503,7 +503,7 @@ class TravelGenerationRunner:
             ),
         ), ""
 
-    # ── 出发地歧义消解（B07-C21：确定性打分 → 模型仲裁 → 如实呈现） ──────
+    # ── 出发地歧义消解（确定性打分 → 模型仲裁 → 如实呈现） ──────────────
 
     async def _disambiguate_origin(
         self, draft, raw: str, resolution, cancel_check,
@@ -562,15 +562,15 @@ class TravelGenerationRunner:
     ) -> None:
         """显式废弃旧 active candidate（revision 行保留，历史可追溯）。
 
-        B07-C13 废弃守卫（防御纵深）：仅当"Run 入口快照为
+        废弃守卫（防御纵深）：仅当"Run 入口快照为
         ``CANDIDATE_READY`` 而活跃候选 revision 已 ``APPROVED``"时
         fail-closed 拒绝——accept 只能从 ``CANDIDATE_READY`` 发起，快照
         为该态说明 start 校验时接受尚未发生，执行中候选却已 APPROVED
-        在 C13 不变量下不可能（生成期草稿被 GENERATING 锁死，accept
-        无法插入），出现即不变量破坏（宁可本次生成失败，也不静默摧毁
-        已接受候选）。入口快照为其他态（APPROVED/FAILED/…）时接受必然
-        先于本次 Run，用户从该态显式重新生成/重试而替换已接受候选是其
-        动作的直接后果（APPROVED→DISCARDED 合法转移），放行——否则
+        在不变量下不可能（生成期草稿被 GENERATING 锁死，accept 无法插入），
+        出现即不变量破坏（宁可本次生成失败，也不静默摧毁已接受候选）。
+        入口快照为其他态（APPROVED/FAILED/…）时接受必然先于本次 Run，用户
+        从该态显式重新生成/重试而替换已接受候选是其动作的直接后果
+        （APPROVED→DISCARDED 合法转移），放行——否则
         已接受候选将令一切后续生成永久失败（草稿 wedge 于 FAILED，
         废弃不可达，死锁）。
         """

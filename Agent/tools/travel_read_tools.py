@@ -133,9 +133,9 @@ def build_travel_read_tools(bundle):
             properties["transport_mode"] = {"type": "string", "enum": ["self_driving", "public_transport"]}
         register(name, description, properties, ["origin", "destination"], handler, attr)
 
-    # D-22：lookup_travel_places（经厚 PoiSearchProvider 的模型侧 POI 工具）
+    # lookup_travel_places（经厚 PoiSearchProvider 的模型侧 POI 工具）已
     # 退役——模型面 POI 检索由薄注册的 amap_maps_around_search /
     # amap_maps_text_search 承接（tools/amap_mcp_tools.py，替换不并存）。
-    # bundle.poi 仍保留：它是确定性引擎（C37 用餐落点）的依赖注入端口，
+    # bundle.poi 仍保留：它是确定性引擎（用餐落点）的依赖注入端口，
     # 与 MCP/模型面正交。
     return ReadToolBundle(tuple(t.descriptor for t in tools), tuple(tools))

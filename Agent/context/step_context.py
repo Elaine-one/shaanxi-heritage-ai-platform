@@ -1,9 +1,8 @@
-"""One step-context projection owner; raw native exchanges remain in checkpoints.
+"""把完整的执行历史投影为本次模型调用的上下文。
 
-省略注的职责：保留"查过什么、成败如何、去哪读回"，而不是保留原始正文。
-2026-10-24 真机失败（run 24fe22df）证明只给 `record_id: null` 的引用等于
-让模型丢失已查事实：17 个模型步里 53/60 次工具调用是相同参数重查，最终
-预算耗尽且从未进入工作稿与交付。因此省略注必须给出可执行的回读入口。
+保留近期工具轮、已加载的技能和有预算上限的研究事实。较早工具轮可缩成
+调用摘要，有研究记录时附上能交给 read_thread_research 的完整引用。原始
+工具调用和结果仍保存在执行检查点中。
 """
 import json
 from dataclasses import replace
@@ -20,9 +19,9 @@ from Agent.runtime.tool_catalog import discovered_tools
 _NOTE_MAX_CHARS = 600
 #: 合并注（轮次过多时）的字符上限。
 _MERGED_NOTE_MAX_CHARS = 1200
-#: 省略轮数超过该值才合并为一条，避免省略注本身累积成新的输入雪球。
+#: 超过该轮数后合并省略注，限制摘要数量。
 _MERGE_THRESHOLD = 10
-#: 研究记录回读工具名（正式规格 §5 的默认过滤读取器）。
+#: 研究记录回读工具名（默认过滤读取器）。
 _RESEARCH_READER = "read_thread_research"
 #: 单条/合并省略注最多直接列出的记录数；超出的必须写明数量与后续读取方式。
 _MAX_CITED_RECORDS = 6
@@ -42,7 +41,7 @@ def _outcome(result):
 
 
 def _reader_call(record_ids):
-    """完整、可执行的读取引用（绝不截断 ID 或参数；limit 与列出的条数一致）。"""
+    """构造可按记录 ID 批量读取原文的工具调用。"""
     return (f"{_RESEARCH_READER}(record_ids="
             f"{json.dumps(record_ids, ensure_ascii=False)}, limit={len(record_ids)})")
 
@@ -58,11 +57,7 @@ def _reading_tail(cited, omitted):
 
 
 def _elided_note(entry):
-    """省略的工具轮 → 有界的"调用已发生"事实 + 完整可执行的回读入口。
-
-    预算顺序是**尾巴优先**：先构造完整的 reader 引用（ID/参数一律不截断），
-    再给查询描述分配剩余空间；放不下的调用只写数量，绝不把引用切成半个 ID。
-    """
+    """摘要优先保留完整回读引用，其余空间用于查询描述和未列出数量。"""
     calls = [call for call in (entry.get("calls") or []) if isinstance(call, dict)]
     results = {result.get("tool_call_id"): result
                for result in (entry.get("results") or []) if isinstance(result, dict)}
@@ -276,8 +271,7 @@ def assemble_step(request, guidance, *, reminders=(), project_execution=True):
     if guidance:
         sections.insert(0, {"source": ContextSource.SYSTEM_INSTRUCTION, "text": guidance,
             "provenance": {"planning_draft": True, "prompt_kind": "system_core"}})
-    # T2-4 reminder 通道：稳定次序紧跟静态核（provider 前缀缓存覆盖到第一
-    # 个变化点；reminder 原位替换不破坏 core 前缀）。
+    # 把动态提醒放在静态指令之后，供供应方复用稳定前缀。
     for index, reminder in enumerate(reminders):
         if reminder:
             sections.insert(1 + index, {"source": ContextSource.SYSTEM_INSTRUCTION,

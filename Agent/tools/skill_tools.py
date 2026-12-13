@@ -114,9 +114,8 @@ def build_search_tools_descriptor() -> ToolDescriptor:
 def _query_terms(query: str) -> tuple[str, ...]:
     """把模型给的检索词拆成可匹配的词元。
 
-    真实现场（2026-10-27）：模型按用途搜索 "地图 地点 搜索 周边 交通 路线 天气"，
-    旧实现要求**整串**出现在名称/描述里，必然零命中，模型据此放弃继续；
-    延迟加载的工具因此事实上不可发现。
+    模型常按用途搜索 "地图 地点 搜索 周边 交通 路线 天气"；要求整串出现
+    会必然零命中，延迟加载的工具因此事实上不可发现。
     """
     terms = [part for part in _QUERY_SEPARATOR.split(query.lower()) if len(part) >= 2]
     return tuple(dict.fromkeys(terms))[:_MAX_QUERY_TERMS]

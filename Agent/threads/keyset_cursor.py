@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""通用 keyset 分页 cursor（B07-C14 GET /plans 引入）。
+"""通用 keyset 分页 cursor。
 
 cursor 是 keyset 排序位置的不透明指针：携带稳定排序键
 ``(timestamp, entity_id)``，仅编码/解码，不携带过滤条件，任何内容都

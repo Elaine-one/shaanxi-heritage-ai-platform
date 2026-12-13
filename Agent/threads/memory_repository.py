@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """Thread/Transcript 仓储的内存测试实现（仅测试与本地开发；禁止生产）。
 
-生产持久化 backend 的选型以部署环境与 durability 测试为依据（B03/B06）；
-本实现不持久化、不跨进程。旧 Redis session/conversation 数据一律不读写。
+生产持久化 backend 由 infrastructure 层提供；本实现不持久化、不跨进程。
 """
 
 from __future__ import annotations
@@ -98,7 +97,7 @@ class InMemoryTranscriptRepository:
     """进程内 append-only Transcript 仓储（测试替身）。
 
     每个 Thread 独立递增 sequence；消息不可删除、不可改写。
-    ``_by_id`` 是 message_id 精确索引（B07-C4.2，正式规格 §7.1）：只存
+    ``_by_id`` 是 message_id 精确索引：只存
     消息对象的引用（可重建投影，非第二真相源）；同 Thread 重复
     message_id 不覆盖、按 append 序全保留在同一槽位，供调用方检测
     完整性破坏后 fail-closed（与 MySQL 端 ``UNIQUE(thread_id, message_id)``
@@ -154,7 +153,7 @@ class InMemoryTranscriptRepository:
     ) -> list[TranscriptMessage]:
         """按显式 ID 集合精确读取（协议语义见 ``TranscriptRepository``）。
 
-        只访问显式请求 ID 对应的索引槽位（B07-C4.2）：不遍历、不排序、
+        只访问显式请求 ID 对应的索引槽位：不遍历、不排序、
         不检查该 Thread 的完整消息列表；空集合在触碰任何存储结构前返回
         空序列；同 Thread 重复 message_id 的全部冲突记录都返回（不掩盖），
         一致性判定由调用方 fail-closed 承担。

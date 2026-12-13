@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``read_spill`` 读回工具（T2-2）：按 locator 读取本 Run 落盘的工具结果。
+"""``read_spill`` 读回工具：按 locator 读取本 Run 落盘的工具结果。
 
 owner 封闭：``thread_id``/``run_id``/``actor_user_id`` 由执行上下文注入
 （``_INJECTABLE_PARAMS``），模型只能读回**当前 Run** 自己触发的落盘内容；

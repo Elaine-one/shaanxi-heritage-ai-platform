@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Thread 与 Transcript 仓储协议（正式规格 §3.1/§4）。
+"""Thread 与 Transcript 仓储协议。
 
-本模块只定义最小协议（structural typing）；生产持久化 backend 的最终选型
-不在 B02 决定（以部署环境与 durability 测试为依据）。内存测试实现见
-``memory_repository.py``；旧 Redis session/conversation 数据不读写（迁移属
-B06/B07，见 B02 实施记录兼容策略节）。
+本模块只定义最小协议（structural typing）；生产持久化实现由 infrastructure
+层提供。内存测试实现见 ``memory_repository.py``。
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ __all__ = ["ThreadRepository", "TranscriptRepository"]
 class ThreadRepository(Protocol):
     """Thread metadata 仓储协议。
 
-    Thread 的持久 metadata 唯一 owner；不保存可变 Transcript 副本（§3.1）。
+    Thread 的持久 metadata 唯一 owner；不保存可变 Transcript 副本。
     """
 
     def create(self, metadata: ThreadMetadata) -> ThreadMetadata:
@@ -38,7 +36,7 @@ class ThreadRepository(Protocol):
     def list_page(
         self, user_id: str, *, limit: int, cursor: str | None = None
     ) -> tuple[list[ThreadMetadata], str | None]:
-        """分页列出用户未删除的 Thread（B07-C3.1 历史列表语义）。
+        """分页列出用户未删除的 Thread（历史列表语义）。
 
         - 仅返回该 ``user_id`` 且 ``status != DELETED`` 的 Thread；
         - 稳定排序：``(updated_at, thread_id)`` 倒序（最近活动在前，
@@ -69,8 +67,8 @@ class ThreadRepository(Protocol):
 class TranscriptRepository(Protocol):
     """Transcript 仓储协议。
 
-    Transcript 是用户可见历史与审计真相源（§3.1）：append-only、无损、
-    按 Thread 隔离；cache/index 仅为可重建投影。
+    Transcript 是用户可见历史与审计真相源：append-only、无损、按 Thread
+    隔离；cache/index 仅为可重建投影。
     """
 
     def read_page(self, thread_id: str, *, start_sequence: int, limit: int) -> Sequence[TranscriptMessage]:
@@ -92,7 +90,7 @@ class TranscriptRepository(Protocol):
     def get_messages_by_ids(
         self, thread_id: str, message_ids: Sequence[str]
     ) -> Sequence[TranscriptMessage]:
-        """按显式 message_id 集合精确读取（B07-C4.1，正式规格 §7.1）。
+        """按显式 message_id 集合精确读取。
 
         语义（实现必须遵守）：
 

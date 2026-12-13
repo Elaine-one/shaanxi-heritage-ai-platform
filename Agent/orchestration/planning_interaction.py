@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""交互答案的规划落库（B07-C28）。
+"""交互答案的规划落库。
 
 ``ask_user`` 用 ``field`` 声明本问题对应的规划字段时，用户的回答由
-**服务端**写入草稿——草稿写入不再依赖模型自行调用 ``update_draft``，
-B07-C26 §9 登记的「草稿写入遵从度不稳定」由此消除（实测同一提示词下
-模型时写时不写，重问闭环即源于此）。
+**服务端**写入草稿——草稿写入不依赖模型自行调用 ``update_draft``，避免
+模型时写时不写导致的重问闭环。
 
 边界与原则：
 
@@ -13,16 +12,16 @@ B07-C26 §9 登记的「草稿写入遵从度不稳定」由此消除（实测�
   不阻断 resume——本模块不猜测、不伪造。
 - **失败降级**：写入抛错（值非法 / 版本冲突 / 存储未就绪）只记录，
   **不阻断 resume**。resume 是主操作、草稿写入是增强；未写入时模型
-  仍走既有 ``update_draft`` 路径，行为不比此前更差。
+  仍走既有 ``update_draft`` 路径。
 - **owner 边界**：经 ``get_by_thread(thread_id, actor)`` 强制，与 PATCH
   端点同一存储语义（跨用户不可见）。
 - **写入路径同源**：复用 ``TravelPlanningCoordinator.apply_updates`` 与
   ``repo.update(expected_version=...)``，与 PATCH 端点、``update_draft``
   工具同一段领域校验与乐观并发，不复制第二套规则。
 
-本模块位于 api_v1 层（唯一同时够得着草稿存储、actor 与 Run 快照的一层；
-runtime 包对草稿存储零引用，见 B07-C28 方案）。通用 resume 端点只调用
-注入的处理器，不认识规划域。
+本模块位于应用服务层（唯一同时够得着草稿存储、actor 与 Run 快照的一层；
+runtime 包对草稿存储零引用）。通用 resume 端点只调用注入的处理器，不认识
+规划域。
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ _LOGGER = logging.getLogger(__name__)
 def build_interaction_answer_validator(
     planning_repo: Any,
 ) -> Callable[..., Awaitable[None]]:
-    """resume **之前**的项目卡答案语义校验（2026-11-08）。
+    """resume **之前**的项目卡答案语义校验。
 
     与 sink 的降级契约分工明确：sink 的"写不进去"不阻断 resume（主操作
     优先）；而"答案本身非法/互斥冲突"必须在消费答案之前显式拒绝，否则
@@ -131,7 +130,7 @@ def build_interaction_answer_sink(
         if interaction is None:
             return
         if answers is not None:
-            # T3 批量：逐题按 field 回写，**一次 update_draft 原子多字段提交**
+            # 批量：逐题按 field 回写，**一次 update_draft 原子多字段提交**
             # （任一项解析/写入失败 → 整批不落，与 resume 的整批拒绝一致）。
             _apply_batch_answers(planning_repo, interaction, answers, actor,
                                  run_id=run_id)
@@ -177,7 +176,7 @@ def build_interaction_answer_sink(
 
 def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
                          actor: str, *, run_id: str) -> None:
-    """批量答案 → 一次原子多字段草稿提交（T3）。
+    """批量答案 → 一次原子多字段草稿提交。
 
     只有带 ``field`` 的题目参与回写。**解析粒度**：单题答案解析失败（无法
     映射为受控值）→ 跳过该题、其余照常（与单题路径"未识别则不写"一致）；
@@ -209,7 +208,7 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
             if draft is None:
                 continue
             # 按**本题**的 options 校验（批量题各自携带 options；顶层
-            # options 为空，用顶层会把合法选择全判非法——2026-11-08 缺口）。
+            # options 为空，用顶层会把合法选择全判非法）。
             pairs = selection_entries(draft, interaction, text,
                                       options=tuple(spec.options))
             if pairs is None:

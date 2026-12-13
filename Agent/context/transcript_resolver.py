@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Transcript 内容解析边界实现（B07-C4 修正批次；正式规格 §7.1）。
+"""Transcript 内容解析边界实现。
 
 :class:`OwnerBoundTranscriptResolver` 是 :class:`TranscriptContextResolver`
 协议的 canonical 实现：根据已验证的 thread_id、actor_user_id 与显式
@@ -7,11 +7,10 @@
 只读取得允许进入本次模型上下文的消息正文投影。
 
 边界（不得违反）：
-- 显式构造注入（thread_repo + transcript_repo），禁止全局单例/ContextVar/
-  隐式 import 旧 Agent、旧 memory、旧 conversation service；
+- 显式构造注入（thread_repo + transcript_repo），禁止全局单例/ContextVar；
 - 只解析显式传入的 references，禁止按 Thread 全量读取后自行选取窗口；
-- 读取必须精确（B07-C4.1）：只经 ``get_messages_by_ids`` 按显式 ID 集合
-  取数，**禁止调用仓储的按 Thread 全量列表读取接口后在本进程内存过滤**；
+- 读取必须精确：只经 ``get_messages_by_ids`` 按显式 ID 集合取数，禁止
+  调用仓储的按 Thread 全量列表读取接口后在本进程内存过滤；
 - 读取前校验：全部引用同 Thread、无重复、Thread 存在、actor 与 owner
   （``ThreadMetadata.user_id``）一致、Thread 未删除；跨 Thread/跨 owner/
   伪造/不存在引用一律 fail-closed；
@@ -100,7 +99,7 @@ class OwnerBoundTranscriptResolver:
                 "transcript 窗口所属 Thread 已删除，已拒绝"
             )
 
-        # 3) 精确读取（B07-C4.1）：只按显式引用 ID 集合取数（refs 已校验
+        # 3) 精确读取：只按显式引用 ID 集合取数（refs 已校验
         #    同 Thread 且无重复，按引用顺序传递保证对 owner 的请求确定性），
         #    不全量读取本 Thread；结果按引用顺序重排，不依赖仓储返回顺序。
         try:

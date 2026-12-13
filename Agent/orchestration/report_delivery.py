@@ -70,10 +70,7 @@ def _utc_time(value):
 
 
 class ReportDeliveryService:
-    """报告操作激活 + 融合版保存 + 现有 Artifact 投影。
-
-    C71 的 ReportNotes、逐句证据、独立审阅和旧 HTML 渲染器已从本类移除。
-    """
+    """报告操作激活 + 融合版保存 + 现有 Artifact 投影。"""
 
     def __init__(self, persistence):
         self.persistence = persistence

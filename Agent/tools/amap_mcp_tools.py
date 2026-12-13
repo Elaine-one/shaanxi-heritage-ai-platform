@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""高德 MCP 薄注册工具实装（D-22；``tools`` 层）。
+"""高德 MCP 薄注册工具实装。
 
 与厚契约（``AmapMcpDistanceAdapter``/``AmapMcpPoiAdapter``）的分野：
 
@@ -99,7 +99,7 @@ def build_amap_mcp_tools(bundle) -> ReadToolBundle:
             async def handler(**kwargs):
                 payload = await client.call_tool(remote_name, kwargs, capability=cap)
                 if len(json.dumps(payload, ensure_ascii=False)) > _RESULT_JSON_LIMIT:
-                    # C71：模型只拿有界投影，完整原文交给研究 owner 落库
+                    # 模型只拿有界投影，完整原文交给研究 owner 落库
                     # （``_full_result`` 由 capture wrapper 剥离后持久化）。
                     return {"truncated": True, "note": "结果超过单次呈现上限，已整体截断",
                             "queried_at": utc_now().isoformat(), "_full_result": payload}

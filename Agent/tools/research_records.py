@@ -39,12 +39,11 @@ def research_descriptor():
 
 def build_research_reader(composition_resolver: Callable) -> AsyncTool:
     def _previous_text_offset(reader, *, run_id, thread_id, actor_user_id, record_id) -> int:
-        """本 Run 执行归档里该记录已读到的最大 text_offset（真机 2026-11-07）。
+        """本 Run 执行归档里该记录已读到的最大 text_offset。
 
-        模型曾在同一条 19.7k 字符记录上逐页读到 9,286/18,060 后回到
-        text_offset=0 重读——正文分页进度在 projection 里，但回退检测需要
-        服务端事实。只读当前 Run 的执行归档（既有 capability），不新增
-        持久化；读不到就按 0 处理（不阻断）。
+        正文分页进度在 projection 里，但回退检测需要服务端事实。只读当前
+        Run 的执行归档（既有 capability），不新增持久化；读不到就按 0
+        处理（不阻断）。
         """
         best = 0
         from Agent.runtime.run_context import iter_history_entries
@@ -115,9 +114,9 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             "projection": {"max_record_characters": 2000, "max_total_characters": 12000,
                 "full_observations_preserved": True,
                 "pagination": "next_offset 非空时按该值继续；null 表示没有更多匹配记录"}}
-        # 回退检测（真机 2026-11-07）：同一条记录此前已读到 N 字符、本次又
-        # 从 text_offset=0 开始——正常分页（offset>0）不查也不拦；这里只给
-        # 明确提示，让模型知道已读位置，避免重复读近 20k 字符。
+        # 回退检测：同一条记录此前已读到 N 字符、本次又从 text_offset=0
+        # 开始——正常分页（offset>0）不拦；这里只给明确提示，让模型知道已读
+        # 位置，避免重复读近 20k 字符。
         if view == "text" and text_offset == 0 and record_ids:
             reader = (execution_context or {}).get("_execution_history_reader")
             if reader is not None:
@@ -150,7 +149,7 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
             if name in parameters:
                 forwarded[name] = value
         result = await original(**forwarded)
-        # C71：截断投影只面向模型；完整上游结果仍进研究 owner 的审计记录。
+        # 截断投影只面向模型；完整上游结果仍进研究 owner 的审计记录。
         stored_result = result
         private_full = None
         if isinstance(result, dict) and "_full_result" in result:

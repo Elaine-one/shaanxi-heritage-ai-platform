@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""UserMemory 的 BaseStore 实现（T1-5）。
+"""UserMemory 的 BaseStore 实现。
 
 为什么用 ``BaseStore`` 而不是自建持久化：lib 已提供 namespace 隔离、TTL、
 语义检索与多后端（InMemory/Postgres/Redis）。本适配器只把
@@ -8,8 +8,8 @@
 契约测试（``isinstance(x, UserMemory)``）都无需改动。
 
 Namespace 约定：``("users", user_id, "memory")``——按用户隔离，跨 Thread
-共享（长期记忆的定义），与 Thread 删除无关（fact 的 provenance 校验属
-D-17 的后续删除语义，不在本适配器内伪造）。
+共享（长期记忆的定义），不随 Thread 删除；fact 的 provenance 校验与删除
+重评估由上层负责，不在本适配器内伪造。
 """
 from __future__ import annotations
 

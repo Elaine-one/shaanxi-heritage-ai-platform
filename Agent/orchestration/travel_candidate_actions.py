@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""候选接受/最终确认/废弃的内存原子协调器（B07-C12.1 确立，B07-C13 扩展）。
+"""候选接受/最终确认/废弃的内存原子协调器。
 
 与 :class:`MySqlCandidateTransitions` 等价的内存语义：plan/revision 与
 planning draft 分属两个内存仓储，协调器以**联合锁原子域**（同时持有两
@@ -10,15 +10,14 @@ planning draft 分属两个内存仓储，协调器以**联合锁原子域**（�
 锁序固定 plan → draft（两操作一致；联合锁一次性获得，无中途窗口）。
 错误码与既有候选端点语义逐字一致（404/403/409 同码同文案）。
 
-B07-C13 扩展：confirm 拆分为 accept + finalize；discard 扩展至候选期
-三态并按就绪派生目标态；裁决逻辑复用 :mod:`Agent.domain.candidate_gates`
-单点裁决；补偿域覆盖全部 revision 推进步骤（C12.1 版本仅覆盖草稿 CAS，
-本版收紧）。
+confirm 拆分为 accept + finalize；discard 扩展至候选期三态并按就绪派生
+目标态；裁决逻辑复用 :mod:`Agent.domain.candidate_gates` 单点裁决；补偿域
+覆盖全部 revision 推进步骤。
 
-B07-C14 扩展：finalize 联动渲染——联合锁域内渲染 + artifact 落库
-（`record_finalized_report`，D-9 三分支），补偿清单 = plan/revision 引用
-回放 + artifact 联动写入回滚（`discard_for_revision` 仅回滚本次待定键，
-不触碰既有已渲染 artifact）。
+finalize 联动渲染——联合锁域内渲染 + artifact 落库
+（``record_finalized_report``），补偿清单 = plan/revision 引用回放 +
+artifact 联动写入回滚（``discard_for_revision`` 仅回滚本次待定键，不触碰
+既有已渲染 artifact）。
 """
 
 from __future__ import annotations
@@ -66,9 +65,9 @@ class InMemoryCandidateTransitions:
                 )
         self._plan_repo = plan_repo
         self._planning_repo = planning_repo
-        # finalize 联动依赖（B07-C14）：artifact 仓储必须可用（缺省态即
-        # 破坏"committed 无 artifact 半状态禁令"）；渲染器 None 时统一
-        # 缺省构造（单点缺省规则，两协调器一致）。
+        # finalize 联动依赖：artifact 仓储必须可用（缺省态即破坏
+        # "committed 无 artifact 半状态禁令"）；渲染器 None 时统一缺省构造
+        # （单点缺省规则，两协调器一致）。
         self._artifact_service = artifact_service or InMemoryArtifactService(
             plan_repo,
         )
@@ -163,13 +162,13 @@ class InMemoryCandidateTransitions:
 
     def finalize_candidate(self, *, draft_id: str, actor_user_id: str):
         """最终确认：revision APPROVED→COMMITTED（乐观并发 based_on）+
-        渲染 + artifact 落库 + 草稿 APPROVED→CONFIRMED（B07-C14 联动）。
+        渲染 + artifact 落库 + 草稿 APPROVED→CONFIRMED。
 
         联合锁域内：commit（接收 COMMITTED 拷贝为渲染输入源）→ 渲染
-        （异常统一归一 503 capability=report）→ artifact 落库（D-9 三
-        分支）→ 草稿 CAS。任一步失败补偿（plan/revision 引用回放 +
-        artifact 联动写入回滚）——零半成功残留；返回 committed revision
-        （artifact 引用由端点层按 (revision_id, "html") 重读）。
+        （异常统一归一 503 capability=report）→ artifact 落库 → 草稿 CAS。
+        任一步失败补偿（plan/revision 引用回放 + artifact 联动写入回滚）——
+        零半成功残留；返回 committed revision（artifact 引用由端点层按
+        (revision_id, "html") 重读）。
         """
         with self._plan_repo.lock, self._planning_repo.lock:
             draft = self._planning_repo.get(draft_id, actor_user_id)
