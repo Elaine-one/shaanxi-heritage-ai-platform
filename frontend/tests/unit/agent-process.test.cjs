@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {split, duration} = require('../../js/components/agent-process.js');
+const {split, duration, summarizeToolLines} = require('../../js/components/agent-process.js');
 
 test('only marked tool commentary is folded; final text and Unicode survive', () => {
   const text = '查询🙂完成。最终回答：皮影与历史。';
@@ -16,6 +16,21 @@ test('invalid, overlapping or unknown ranges keep the entire answer visible', ()
     assert.deepEqual(result.commentary, []);
   }
   assert.equal(split('让我介绍皮影的特点', null).answer, '让我介绍皮影的特点');
+});
+test('repeated tool lines aggregate by name with failure counts, order preserved', () => {
+  const entries = [
+    {name: 'read_thread_research', label: '查阅资料', status: 'completed'},
+    {name: 'read_thread_research', label: '查阅资料', status: 'failed'},
+    {name: 'lookup_travel_route', label: '核对交通', status: 'completed'},
+    {name: 'read_thread_research', label: '查阅资料', status: 'completed'},
+    {name: 'read_working_draft', label: '核对行程安排', status: 'completed'},
+  ];
+  assert.deepEqual(summarizeToolLines(entries), [
+    {name: 'read_thread_research', label: '查阅资料', count: 3, failed: 1},
+    {name: 'lookup_travel_route', label: '核对交通', count: 1, failed: 0},
+    {name: 'read_working_draft', label: '核对行程安排', count: 1, failed: 0},
+  ]);
+  assert.deepEqual(summarizeToolLines([]), []);
 });
 test('elapsed labels are bounded and do not fabricate a thinking duration', () => {
   assert.equal(duration(543000), '9 分 3 秒');

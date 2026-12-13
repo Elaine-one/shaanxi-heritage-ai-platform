@@ -27,6 +27,23 @@
         answers.push(points.slice(cursor).join(''));
         return {answer: answers.join(''), commentary};
     }
+    /* 过程行聚合（纯函数）：同名工具多次调用合并为一行并计数，
+       失败次数单独标注；保持首次出现顺序。 */
+    function summarizeToolLines(entries) {
+        const groups = new Map();
+        const order = [];
+        for (const entry of entries || []) {
+            const key = entry.name || entry.label;
+            if (!groups.has(key)) {
+                groups.set(key, {name: entry.name || '', label: entry.label || '', count: 0, failed: 0});
+                order.push(key);
+            }
+            const group = groups.get(key);
+            group.count += 1;
+            if (entry.status === 'failed') group.failed += 1;
+        }
+        return order.map(key => groups.get(key));
+    }
     function duration(ms) {
         const value = Number(ms || 0);
         const seconds = Number.isFinite(value) ? Math.max(0, Math.floor(value / 1000)) : 0;
@@ -70,6 +87,30 @@
             line.title = line.dataset.status === 'failed' ? '本次操作未成功' : line.dataset.status === 'running' ? '进行中' : '已完成';
         }
         function finish(status = 'completed', elapsed) {
+            /* 收尾时把同名工具的重复行合并计数，避免长列表刷屏。 */
+            const lines = [...body.querySelectorAll('.agent-process-tool')];
+            if (lines.length > 1) {
+                const summaries = summarizeToolLines(lines.map(line => ({
+                    name: line.dataset.name || '', label: line.textContent,
+                    status: line.dataset.status,
+                })));
+                const byKey = new Map(summaries.map(s => [s.name || s.label, s]));
+                const seen = new Set();
+                for (const line of lines) {
+                    const key = line.dataset.name || line.textContent;
+                    const summary = byKey.get(key);
+                    if (!summary || summary.count < 2) continue;
+                    if (seen.has(key)) { line.remove(); continue; }
+                    seen.add(key);
+                    line.textContent = summary.failed
+                        ? `${summary.label} ×${summary.count}（${summary.failed} 次未成功）`
+                        : `${summary.label} ×${summary.count}`;
+                    if (summary.failed) {
+                        line.dataset.status = 'failed';
+                        line.title = '部分操作未成功';
+                    }
+                }
+            }
             root.classList.remove('is-running');
             root.classList.add('is-settled');
             root.open = false;
@@ -80,5 +121,5 @@
         }
         return {root, summary, body, commentary, tool, finish};
     }
-    return {split, duration, create};
+    return {split, duration, create, summarizeToolLines};
 });

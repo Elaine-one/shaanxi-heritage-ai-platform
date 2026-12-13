@@ -45,7 +45,7 @@ metadata:
    老字号与非遗美食类关键词；地图检索不等于营业或预约核实，能力不可用要
    如实说明，不要用印象补。查项目身份与特色用 `query_heritage_graph`，查当前演出/营业须进一步读原文。
 4. **提出统一活动**。**只有查到的项目才标 heritage**：`query_heritage_graph` 返回过该项目（有 heritage_id）才用 `kind=heritage` 并绑定观察记录；资料库里没有的手艺/村落体验按 `poi` 安排（写清 place），不要为一个查不到的项目反复提交同一份提案。
-4. **提出统一活动**。用 `read_working_draft` 的实际版本和地点身份提交 `edit_working_draft` 的 days/items；由当前主 Agent 决定节奏、交通、住宿和留白。首次用 replace_days **一次写好所有已确定的天**（`days` 数组可含多天），不要逐天多次提交；只有用户点名改某一天/某一项时才用 update。edit_working_draft 的返回已包含最新工作稿视图，**不要紧接着再 read_working_draft**；read_thread_research 同一份资料不要反复回读，记住 record_id 即可。**选项目先看 view="index"/默认摘要的目录字段（名称/类别/级别/区域/简介），需要引用原文再用 view="fields" 按字段取；确实要通读长正文时用 view="text" 并按 projection.pagination_note / next_text_offset 递增续读，到末尾（next_text_offset=null）即停，不要回到 text_offset=0 重读已读部分。** 地点已知就复用其 place_id/name，实际地点变化写显式 transport；未知保留具体缺口，不能为绕过位置校验删空已知地点。允许倒数第二天返回、最后一天休息。
+4. **提出统一活动**。用 `read_working_draft` 的实际版本和地点身份提交 `edit_working_draft` 的 days/items；由当前主 Agent 决定节奏、交通、住宿和留白。首次规划先存框架：用 replace_days 提交已确定天数的锚点安排（每日已确定的关键活动、城际交通与住宿落点，未核实细节保留缺口说明），保存成功后逐日用 update/add_many 补齐细节并核对营业时间与路线；不要等所有细节查全才首次保存，也不要一轮写好超出稳定提交规模的整稿。用户点名改某一天/某一项时用 update。edit_working_draft 的返回已包含最新工作稿视图，**不要紧接着再 read_working_draft**；read_thread_research 同一份资料不要反复回读，记住 record_id 即可。**选项目先看 view="index"/默认摘要的目录字段（名称/类别/级别/区域/简介），需要引用原文再用 view="fields" 按字段取；确实要通读长正文时用 view="text" 并按 projection.pagination_note / next_text_offset 递增续读，到末尾（next_text_offset=null）即停，不要回到 text_offset=0 重读已读部分。** 地点已知就复用其 place_id/name，实际地点变化写显式 transport；未知保留具体缺口，不能为绕过位置校验删空已知地点。允许倒数第二天返回、最后一天休息。
 5. **对照草稿与目标**。把新查到的结果与最新工作稿、用户目标对照；发现矛盾就继续
    调查或问关键取舍，而不是宣布完成。需要时用 `read_working_draft` 看当前版本。
 
