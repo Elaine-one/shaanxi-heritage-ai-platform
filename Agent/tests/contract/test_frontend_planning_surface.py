@@ -248,7 +248,7 @@ def test_c16_fixed_copy_vocabulary_present():
                  "MODEL_PROVIDER_REJECTED", "REPORT_DRAFT_INVALID",
                  "RUN_LIMIT_EXCEEDED", "RUN_FAILED"):
         assert f"{code}:" in notice, f"notice-copy.js 缺终态码文案：{code}"
-    for copy in ("已按你的请求取消本次处理", "生成候选行程的能力还没就绪",
+    for copy in ("已按你的请求取消本次处理", "行程生成能力还没就绪",
                  "执行上限"):
         assert copy in notice, f"notice-copy.js 缺固定文案：{copy}"
     for relative in (WORKBENCH_JS, COMPACT_JS):

@@ -19,6 +19,8 @@ test('已知终态码返回固定产品文案，不含预算/轮次/内部对象
     // 执行上限如实说明，但不再叫"预算耗尽"。
     assert.match(copy.statusCopy('RUN_LIMIT_EXCEEDED'), /执行上限/);
     assert.ok(!copy.statusCopy('RUN_LIMIT_EXCEEDED').includes('预算'));
+    // 能力未就绪文案不再提已删除的候选行程概念。
+    assert.doesNotMatch(copy.statusCopy('PLANNING_CAPABILITY_UNAVAILABLE'), /候选/);
 });
 
 test('未知错误码回退到通用兜底，不编造原因', () => {

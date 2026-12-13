@@ -185,6 +185,13 @@
             elements.state.append(iconNode, document.createTextNode(` ${text}`));
         }
 
+        /* 权威终态已确认且 Transcript 回读成功后，连接横幅复位「已连接」：
+           断流期间的「状态未核实」警告只属于未核实窗口，不得在终态后残留
+           与失败提示叠加。非当前 Thread 不写横幅（防后台会话覆盖前台）。 */
+        function markConnectedFor(threadId) {
+            if (state.activeThreadId === threadId) setConnection('ready', '已连接');
+        }
+
         function setNotice(message, isError = false) {
             if (!message) {
                 elements.notice.hidden = true;
@@ -1157,7 +1164,7 @@
                 dismissInteractionCard();
                 setBusy(false);
                 elements.input.disabled = false;
-                try { await loadTranscript(threadId); } catch (_) { /* 保留位置 */ }
+                try { await loadTranscript(threadId); markConnectedFor(threadId); } catch (_) { /* 保留位置 */ }
                 if (kind === 'completed') {
                     setNotice('');
                 } else if (kind === 'cancelled') {
@@ -2115,6 +2122,7 @@
                 // 。Transcript 不可读时才保留已见内容。
                 try {
                     await loadTranscript(threadId);
+                    markConnectedFor(threadId);
                 } catch (_) {
                     preserveStreamingBubble({
                         content: currentBubble?.querySelector('.streaming-text'),
@@ -2137,6 +2145,7 @@
                 removeStreamingBubble();
             }
             await loadTranscriptAfterTerminal(threadId, { hadStreamed });
+            markConnectedFor(threadId);
             clearStreamingIndicators();
             insertSettledThinking(outcome.thinkingText, outcome.thinkingDurationMs);
             insertSettledSources(outcome.sources);
@@ -2167,7 +2176,7 @@
                 setBusy(false);
                 setStopAction(false);
                 if (hadGuard) {
-                    try { await loadTranscript(threadId); } catch (_) { /* 保留现状 */ }
+                    try { await loadTranscript(threadId); markConnectedFor(threadId); } catch (_) { /* 保留现状 */ }
                     clearStreamingIndicators();
                     refreshReportCard();
                 }
@@ -2192,10 +2201,12 @@
                                     endRunFor(threadId, run.run_id);
                                     setStopAction(false);
                                     await settleRunOutcome(threadId, outcome, null);
-                                    setNotice('');
+                                    // settleRunOutcome 失败分支已设错误提示；
+                                    // 只在成功时清除挂起期间的等待提示。
+                                    if (outcome.status !== 'error') setNotice('');
                                 }
                             })
-                            .catch((error) => {
+                            .catch(async (error) => {
                                 if (error?.code === 'STREAM_DETACHED') { keep = true; return; }
                                 const still = error?.code === 'STREAM_LOST_RUNNING'
                                     || error?.code === 'STREAM_LOST_WAITING'
@@ -2208,7 +2219,7 @@
                                         content: document.querySelector('#streaming-message .streaming-text'),
                                         hint: document.querySelector('#streaming-message .streaming-hint'),
                                     });
-                                    try { loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
+                                    try { await loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
                                     showCanonicalError(error);
                                 }
                             })
