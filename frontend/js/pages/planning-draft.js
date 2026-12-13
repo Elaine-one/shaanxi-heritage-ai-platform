@@ -448,7 +448,7 @@
                 if (working.findings && working.findings.length) {
                     var findingsBox = el('div', 'ph-plan-working-findings');
                     findingsBox.appendChild(el('p', 'ph-plan-working-findings-title',
-                        '待确认项（' + working.findings.length + '）'));
+                        '待确认项'));
                     var findingList = el('ul', 'ph-plan-working-findings-list');
                     working.findings.forEach(function (finding) {
                         findingList.appendChild(el('li', null, finding.message || ''));

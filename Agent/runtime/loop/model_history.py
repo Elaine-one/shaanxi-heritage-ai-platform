@@ -31,7 +31,8 @@ __all__ = [
 #: 判重时真正决定「查的是不是同一件事」的参数字段（按工具）；
 #: 分页偏移、视图模式等不改变检索对象，不入键。
 _SIGNATURE_KEY_FIELDS: dict[str, tuple[str, ...]] = {
-    "read_thread_research": ("record_ids", "query", "targets"),
+    # offset 按 2000 字符分桶（见下方特殊处理）：同页重读算重复、翻页不算。
+    "read_thread_research": ("record_ids", "query", "targets", "view", "offset"),
     "read_working_draft": (),
 }
 #: 其余工具的显著字段回退集（按此序取交集；都缺时用全参数）。
@@ -56,6 +57,9 @@ def tool_call_signature(call: Mapping[str, Any]) -> str:
         present = tuple(k for k in _SALIENT_FIELDS if k in arguments)
         key_fields = present or tuple(arguments.keys())
     subset = {k: arguments[k] for k in key_fields if k in arguments}
+    if name == "read_thread_research" and isinstance(subset.get("offset"), int) \
+            and not isinstance(subset.get("offset"), bool):
+        subset["offset"] = subset["offset"] // 2000
     canonical = json.dumps(subset, ensure_ascii=False, sort_keys=True, default=str)
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
     parts = []

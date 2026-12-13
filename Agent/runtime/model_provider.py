@@ -2050,8 +2050,10 @@ class ProviderRuntimeModel:
             # ``estimate_wire_tokens``）；1024 为结构/分词差异的固定余量。
             input_estimate = self.measure_input(request).input_tokens
             if input_estimate + request.budget.max_output_tokens > self._context_window_tokens:
-                raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_REJECTED,
-                    message="本次完整模型输入超过配置窗口，请缩小上下文投影")
+                # 预检超窗归类 CONTEXT_OVERFLOW：内核据此强制压缩后重试
+                # 一次，而不是直接判失败（输出上限派生后此路径更常触达）。
+                raise ModelProviderFailureError(
+                    ModelProviderFailureKind.CONTEXT_OVERFLOW)
             accounting = AttemptAccounting(request.budget, input_estimate)
             # 结转预留参与可用额度检查，各次消费仍由调用回执确认。
             carry = int(getattr(request, "carry_charged", 0) or 0)

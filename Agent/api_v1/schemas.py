@@ -871,8 +871,8 @@ class PlanningSavedPlanResponse(BaseModel):
     ``summary_available=False`` 表示该行 payload 解析失败（韧性降级）：
     仅标识字段如实呈现，行程摘要字段（origin_name/day_count/stop_count/
     heritage_names/pending_count）为 None/空，不伪造数据。
-    ``pending_count`` 与 /plans 报告行同一口径：``ActivityPlan.findings()``
-    的数量。
+    ``pending_count`` 与 /plans 报告行同一口径：``ActivityPlan``
+    ``actionable_findings()`` 的数量（只需用户动作的时段冲突/缺地点/缺返程）。
     """
 
     model_config = ConfigDict(extra="forbid")

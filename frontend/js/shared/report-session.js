@@ -24,8 +24,8 @@
     needs_decision: '攻略已保存（待确认版）：还需要你确认几项核心安排，再生成最终版。',
   };
 
-  /* 已保存 ≠ 没有待确认：pending_count 来自行程 findings（服务端与
-     /plans 列表同一口径），有多少说多少，不用"已保存预览"这类组合词。 */
+  /* 已保存 ≠ 没有待确认：pending_count 来自行程 actionable_findings
+     （服务端与 /plans 列表同一口径，只数需用户动作项），有多少说多少。 */
   function assessmentTextFor(assessment, pendingCount) {
     if (assessment === 'partial'
         && Number.isInteger(pendingCount) && pendingCount > 0) {

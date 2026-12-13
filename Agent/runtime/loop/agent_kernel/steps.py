@@ -464,9 +464,13 @@ def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: in
     由各分支既有终态兜底收尾。禁止各分支再手写子集检查——子集不一致
     会让续跑跳进下一步的硬限额失败（FAILED），已投影正文与终态分叉。
     """
+    # 段已用与模型节点同一口径（续跑时扣除 segment_token_base），
+    # 避免谓词比硬门更严而少给一次续跑。
+    segment_used = (total_tokens if task else max(
+        0, total_tokens - int(state.get("segment_token_base", 0) or 0)))
     return (model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
             and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state, task)
-            and total_tokens < _segment_budget(rt, state, task)
+            and segment_used < _segment_budget(rt, state, task)
             and utc_now() < _deadline(state))
 
 
@@ -481,34 +485,53 @@ def _visible_stream_active(*, task: Any, planning_delivery: bool,
     return task is None and not planning_delivery and not claim_active
 
 
-def _interrupted_terminal_payload(*, planning_delivery: bool,
-                                  claim_active: bool, gap: str | None,
-                                  truncated: bool,
-                                  budget_exhausted: bool = False) -> dict[str, Any]:
-    """预算/长度中断的统一业务结算。
+def _decide_terminal(*, task_present: bool = False, planning_delivery: bool,
+                     claim_active: bool, gap: str | None, truncated: bool,
+                     budget_exhausted: bool = False,
+                     claim_kind: str | None = None) -> dict[str, Any] | None:
+    """终态裁决（纯函数；规则自上而下，第一条命中生效）。
 
-    声明协议激活时，中断没有产生可核对终答，即使旧稿没有覆盖缺口也按
-    未完成结算。未启用声明协议的规划交付沿用 gap 口径（长度截断一律
-    未完成）；纯普通对话保持原空载荷语义。
+    1. 任务路径不归本裁决器（终态由任务策略在调用方自建）→ None；
+    2. 声明核对未完成（claim_kind == "incomplete"）→ incomplete；
+    3. 预算/长度中断：声明激活一律 incomplete；规划交付截断一律
+       incomplete，未截断按覆盖缺口（有缺口 incomplete、无缺口
+       complete）；纯普通对话保持原空载荷语义；
+    4. 无中断且规划交付无缺口、声明未激活 → complete。
 
-    规划上下文的 incomplete 终态附带恢复契约 ``resume_kind``：
-    预算收尾为 planning_budget，其余未完成为 planning_continue；
-    门面据此落 RecoveryState，下一次「继续」优先读契约，不再回查
-    上一 Run 的用户消息推导预算档（旧终端无契约时保留该兜底）。
+    规划上下文的 incomplete 附带恢复契约 ``resume_kind``：预算收尾为
+    planning_budget，其余未完成为 planning_continue；门面据此落
+    RecoveryState，下一次「继续」优先读契约（旧终端无契约时保留
+    历史回查兜底）。
     """
-    if claim_active:
+    if task_present:
+        return None
+    if claim_kind == "complete":
+        return {"business_outcome": "complete"}
+    if claim_kind == "incomplete":
+        result = {"business_outcome": "incomplete"}
+    elif claim_active:
         result = {"business_outcome": "incomplete"}
     elif planning_delivery:
-        if truncated:
-            result = {"business_outcome": "incomplete"}
-        else:
-            result = {"business_outcome": "incomplete" if gap else "complete"}
+        result = {"business_outcome": (
+            "incomplete" if (truncated or gap) else "complete")}
     else:
         return {}
     if result.get("business_outcome") == "incomplete" and (planning_delivery or claim_active):
         result["resume_kind"] = ("planning_budget" if budget_exhausted
                                  else "planning_continue")
     return result
+
+
+def _interrupted_terminal_payload(*, planning_delivery: bool,
+                                  claim_active: bool, gap: str | None,
+                                  truncated: bool,
+                                  budget_exhausted: bool = False) -> dict[str, Any]:
+    """预算/长度中断的业务结算（_decide_terminal 的任务外薄包装）。"""
+    result = _decide_terminal(planning_delivery=planning_delivery,
+                              claim_active=claim_active, gap=gap,
+                              truncated=truncated,
+                              budget_exhausted=budget_exhausted)
+    return result or {}
 
 
 def _project_final_answer(rt, ctx: KernelContext, state: Mapping[str, Any],
@@ -1519,12 +1542,15 @@ class AgentStepsMiddleware(AgentMiddleware):
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
                 return {"content_parts": parts + [text],
-                        "terminal_payload": {"business_outcome": "incomplete",
-                                             "resume_kind": "planning_continue"}}
+                        "terminal_payload": _decide_terminal(
+                            planning_delivery=True, claim_active=claim_active,
+                            gap=gap, truncated=False)}
             # 声明协议激活时由下方声明裁决唯一决定终态，避免覆盖缺口
             # 与声明各写一次 complete/incomplete 互相覆盖。
             if not claim_active:
-                updates["terminal_payload"] = {"business_outcome": "complete"}
+                updates["terminal_payload"] = _decide_terminal(
+                    planning_delivery=True, claim_active=False, gap=None,
+                    truncated=False)
 
         # 终答声明协议：已有规划上下文时，纯文本终答不能直接宣称交付；声明
         # 只解释本轮，完成仍由本 Run 回执与当前 owner 快照裁决。
@@ -1564,8 +1590,10 @@ class AgentStepsMiddleware(AgentMiddleware):
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
                 return {"content_parts": content_parts + [text],
-                        "terminal_payload": {"business_outcome": "incomplete",
-                                             "resume_kind": "planning_continue"}}
+                        "terminal_payload": _decide_terminal(
+                            planning_delivery=bool(check_planning),
+                            claim_active=True, gap=None, truncated=False,
+                            claim_kind="incomplete")}
             if decision["kind"] == "complete":
                 # 本轮确有成功保存但终答正文为空（模型只提交了声明）：
                 # 先提示模型用面向用户的文字确认改动，避免已完成却沉默
@@ -1587,7 +1615,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                         "本次改了什么并确认已保存，不要只提交声明。"))
                     return {"model_history": _jsonable(history),
                             "empty_final_nudged": True, "jump_to": "model"}
-                updates["terminal_payload"] = {"business_outcome": "complete"}
+                updates["terminal_payload"] = _decide_terminal(
+                    planning_delivery=bool(check_planning), claim_active=claim_active,
+                    gap=None, truncated=False, claim_kind="complete")
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。迁移投影的结构消息
@@ -1640,12 +1670,22 @@ class AgentStepsMiddleware(AgentMiddleware):
             if (task is None and not view["tool_calls"] and continuations < 2
                     and _can_continue_one_more_step(
                         rt, state, model_steps=model_steps, total_tokens=total_tokens)):
-                parts = _project_final_answer(
-                    rt, ctx, state, view, projected=projected,
-                    streamed_to_user=streamed_to_user)
+                # 纯对话路径上方通用投影可能已投影本段正文：优先复用
+                # updates，避免对同一 redactor 二次 feed 造成双投影。
+                parts = updates.get("content_parts")
+                if parts is None:
+                    parts = _project_final_answer(
+                        rt, ctx, state, view, projected=projected,
+                        streamed_to_user=streamed_to_user)
                 history = history_from_state(
                     state, decode_call=_tool_call_from_dict,
                     decode_result=_tool_result_from_dict)
+                # 历史里补上被截断的原文（模型须先看见已写部分才能续写）。
+                if view["content"] and not (
+                        history and history[-1].get("kind") == "assistant"
+                        and history[-1].get("content") == view["content"]):
+                    history.append(assistant_entry(
+                        view["content"], continuation=view["continuation"]))
                 history.append(system_note_entry(
                     "上一条回复因长度上限未写完。请不要重复已经输出的内容，"
                     "从中断处继续完成剩余部分；接近结尾时直接收尾。"))

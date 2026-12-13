@@ -318,3 +318,17 @@ def test_full_wire_measurement_includes_private_continuation_and_schema():
     measured = provider.measure_input(request)
     assert measured.input_tokens > base.input_tokens + 1000
     assert measured.output_tokens == 1024 and measured.window_tokens == 32000
+
+
+def test_window_preflight_failure_is_overflow_kind_for_compression_retry():
+    """本地窗口预检拒绝归类 CONTEXT_OVERFLOW，内核据此压缩后重试一次，
+    而不是按普通拒绝直接判失败（派生输出上限后更常触达此路径）。"""
+    from Agent.runtime.model_provider import (
+        ModelProviderFailureError, ModelProviderFailureKind, ProviderRuntimeModel)
+
+    _threads, _transcript, _store, request = fixture()
+    provider = ProviderRuntimeModel(object(), context_window_tokens=32000)
+    oversized = replace(request, budget=ModelBudget(100000, 99999, lambda r: None))
+    with pytest.raises(ModelProviderFailureError) as caught:
+        asyncio.run(provider._step_primary(oversized))
+    assert caught.value.kind is ModelProviderFailureKind.CONTEXT_OVERFLOW

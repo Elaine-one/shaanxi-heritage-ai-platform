@@ -385,12 +385,16 @@ class TestAskSuspendResume:
         graph, _adapter, _ctx, _store = _make_kernel(model)
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=_ctx))
         assert model.steps_taken == 2
-        visible = "".join(final["content_parts"])
-        assert "第一天：西安出发前往鄠邑" in visible
-        assert "参观农民画博物馆，傍晚返回。" in visible
+        # 精确锁定：非流式纯对话续写不双投影（正文恰由两段组成、不重复）。
+        assert final["content_parts"] == [
+            "第一天：西安出发前往鄠邑，", "参观农民画博物馆，傍晚返回。"]
         notes = [entry.get("content") for entry in seen_histories[1]
                  if entry.get("kind") == "system_note"]
         assert any("未写完" in str(note) for note in notes)
+        # 续写历史含被截断原文（模型须先看见已写部分）。
+        assistant_texts = [entry.get("content") for entry in seen_histories[1]
+                           if entry.get("kind") == "assistant"]
+        assert any("第一天：西安出发前往鄠邑" in str(text) for text in assistant_texts)
 
     def test_truncated_reply_exhausts_continuations_and_keeps_text(self):
         """续写 2 次仍触顶：已生成正文保留，截断说明追加其后并落未完成。"""
@@ -409,6 +413,9 @@ class TestAskSuspendResume:
             assert text in visible
         assert "可直接说继续" in visible
         assert final["length_continuations"] == 2
+        # 每段恰出现一次（无双投影/重复拼接）。
+        for text in frag:
+            assert visible.count(text) == 1
 
     def test_derived_output_limit_bounds(self):
         from Agent.runtime.loop.graph_loop import derived_output_limit
@@ -441,6 +448,10 @@ class TestAskSuspendResume:
         # 段预算触限
         assert _can_continue_one_more_step(
             rt, fresh, model_steps=0, total_tokens=10 ** 9) is False
+        # 续跑段与模型节点同口径：扣除 segment_token_base 后按段内已用判定
+        resumed = {**fresh, "segment_token_base": 10 ** 9}
+        assert _can_continue_one_more_step(
+            rt, resumed, model_steps=0, total_tokens=10 ** 9 + 5) is True
         # 墙钟已过
         expired = _init(user_input="x", deadline_seconds=-1)
         assert _can_continue_one_more_step(
@@ -449,6 +460,42 @@ class TestAskSuspendResume:
         marked = {**fresh, "silent_done_nudged": True}
         assert _nudge_used(marked, "silent_done") is True
         assert _nudge_used(marked, "turn_claim") is False
+
+    def test_terminal_decision_table(self):
+        """终态裁决规则表：任务路径排除、截断/缺口/预算/声明四类口径锁定。"""
+        from Agent.runtime.loop.agent_kernel.steps import _decide_terminal
+
+        # 任务路径不归裁决器
+        assert _decide_terminal(task_present=True, planning_delivery=True,
+                                claim_active=False, gap="x", truncated=True) is None
+        # 纯普通对话无上下文 → 空载荷（旧 helper 语义）
+        assert _decide_terminal(planning_delivery=False, claim_active=False,
+                                gap=None, truncated=True) == {}
+        assert _decide_terminal(planning_delivery=False, claim_active=False,
+                                gap=None, truncated=False) == {}
+        # 规划交付：无缺口完成、有缺口/截断未完成且带续跑契约
+        assert _decide_terminal(planning_delivery=True, claim_active=False,
+                                gap=None, truncated=False) == {"business_outcome": "complete"}
+        assert _decide_terminal(planning_delivery=True, claim_active=False,
+                                gap="缺口", truncated=False) == {
+            "business_outcome": "incomplete", "resume_kind": "planning_continue"}
+        assert _decide_terminal(planning_delivery=True, claim_active=False,
+                                gap=None, truncated=True) == {
+            "business_outcome": "incomplete", "resume_kind": "planning_continue"}
+        # 预算收尾契约优先标记
+        assert _decide_terminal(planning_delivery=True, claim_active=False,
+                                gap="缺口", truncated=False, budget_exhausted=True) == {
+            "business_outcome": "incomplete", "resume_kind": "planning_budget"}
+        # 声明激活：中断一律未完成；声明结论直接映射
+        assert _decide_terminal(planning_delivery=False, claim_active=True,
+                                gap=None, truncated=True) == {
+            "business_outcome": "incomplete", "resume_kind": "planning_continue"}
+        assert _decide_terminal(planning_delivery=False, claim_active=True,
+                                gap=None, truncated=False, claim_kind="complete") == {
+            "business_outcome": "complete"}
+        assert _decide_terminal(planning_delivery=False, claim_active=True,
+                                gap=None, truncated=False, claim_kind="incomplete") == {
+            "business_outcome": "incomplete", "resume_kind": "planning_continue"}
 
     def test_progress_notes_warn_on_tool_frequency_across_varied_args(self):
         """变参高频兜底：同名工具累计超阈值提醒一次，标记后不重复提醒。"""
