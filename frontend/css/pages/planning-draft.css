@@ -293,28 +293,11 @@
     transform: none;
 }
 
-/* 取消生成按钮：复用 ph-plan-button；hidden 兜底（防止被
- * flex/覆盖样式重新显示——隐藏态必须可靠）。 §4.3 起取消
- * 按钮与候选动作同在固定操作条，兜底随选择器扩展。 */
-.ph-plan-action-bar .ph-plan-button[hidden],
-.ph-plan-action-bar .ph-plan-candidate-actions[hidden] {
-    display: none !important;
-}
-
 .ph-plan-start-note {
     margin: 0;
     color: #826d42;
     font-size: 12px;
 }
-
-/* 路线提示独立整行小字（有才显示）；弃稿为文字型弱按钮。 */
-.ph-plan-candidate-findings {
-    margin: 0 0 6px;
-    color: #8a7a5c;
-    font-size: 12px;
-    line-height: 1.6;
-}
-.ph-plan-candidate-findings[hidden] { display: none; }
 .ph-plan-working-findings {
     margin: 8px 0 2px;
     padding: 8px 10px;
@@ -346,64 +329,6 @@
     color: var(--shaanxi-red, #c13030);
     background: rgba(193, 48, 48, 0.05);
     transform: none;
-}
-
-/* ── 候选行程预览（-E）───────────────────────────── */
-.ph-plan-candidate { margin: 0 0 8px; }
-
-.ph-plan-candidate-box {
-    padding: 10px 12px;
-    border: 1px solid rgba(212, 185, 106, 0.55);
-    border-left: 3px solid var(--shaanxi-red, #c13030);
-    border-radius: 6px;
-    background: #fffdf8;
-}
-
-.ph-plan-candidate-box.is-blocked {
-    border-color: rgba(193, 48, 48, 0.35);
-    border-left-color: #a92424;
-    background: #fff9f7;
-}
-
-.ph-plan-candidate-title {
-    margin: 0 0 6px;
-    color: #433d33;
-    font-weight: 700;
-    font-size: 13px;
-}
-
-.ph-plan-candidate-origin { margin: 0 0 8px; color: #555; }
-
-.ph-plan-candidate-blocked {
-    margin: 4px 0 8px;
-    color: #a05a1f;
-    font-size: 12px;
-}
-
-.ph-plan-candidate-day { margin: 0 0 8px; }
-
-.ph-plan-candidate-day-title {
-    margin: 0 0 3px;
-    color: #765a2e;
-    font-weight: 700;
-    font-size: 12px;
-}
-
-.ph-plan-candidate-stops,
-.ph-plan-candidate-legs,
-.ph-plan-candidate-notes {
-    margin: 3px 0;
-    padding-left: 18px;
-}
-
-.ph-plan-candidate-stops li,
-.ph-plan-candidate-legs li,
-.ph-plan-candidate-notes li { margin: 2px 0; }
-
-.ph-plan-candidate-stop-note {
-    color: #907f60;
-    font-size: 11px;
-    list-style: none;
 }
 
 /* ── 单日时间轴与项目详解 ────────────────────────────────
@@ -612,91 +537,6 @@
     .ph-plan-profile-row { grid-template-columns: 1fr; gap: 0; }
 }
 
-.ph-plan-candidate-section-title {
-    margin: 8px 0 2px;
-    color: #555;
-    font-weight: 700;
-    font-size: 12px;
-}
-
-.ph-plan-candidate-pending { color: #a05a1f; }
-
-.ph-plan-candidate-tradeoff { color: #826d42; }
-
-.ph-plan-candidate-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-}
-
-.ph-plan-candidate-actions .ph-plan-button { padding: 5px 12px; font-size: 12px; }
-
-.ph-plan-candidate-confirmed {
-    margin: 8px 0 0;
-    color: #4a7a3a;
-    font-weight: 700;
-    font-size: 12px;
-}
-
-/* ── 候选期三态横幅与盒样式───────────────────── */
-.ph-plan-candidate-banner {
-    margin: 0 0 8px;
-    padding: 7px 10px;
-    border: 1px solid rgba(212, 185, 106, 0.6);
-    border-left: 3px solid #b09b62;
-    border-radius: 6px;
-    color: #765a2e;
-    background: #fdf6e8;
-    font-size: 12px;
-}
-
-.ph-plan-candidate-banner.is-edit {
-    border-left-color: #a05a1f;
-    color: #a05a1f;
-    background: #fbf3e4;
-}
-
-.ph-plan-candidate-banner.is-blocked {
-    border-left-color: #a92424;
-    color: #9b2929;
-    background: #fff0ed;
-}
-
-.ph-plan-candidate-banner.is-approved {
-    border-left-color: var(--shaanxi-red, #c13030);
-    color: #8c2e2e;
-    background: #fdf0ec;
-}
-
-/* 重生成进行中（ §4.2）：临时横幅——生成结束/失败后随整块
- 重渲消失；虚线斜体与三态常驻横幅区分。 */
-.ph-plan-candidate-banner.is-regenerating {
-    border-style: dashed;
-    font-style: italic;
-}
-
-/* 修改前候选灰显（修改已记录、待重新生成）；已接受候选绿色强调。 */
-.ph-plan-candidate-box.is-stale {
-    opacity: 0.62;
-    border-left-color: #b09b62;
-    background: #f8f3e8;
-}
-
-.ph-plan-candidate-box.is-approved {
-    border-left-color: #4a7a3a;
-}
-
-/* 重新生成完成后的会话内前后候选对比摘要（一次性渲染， §1.6）。 */
-.ph-plan-candidate-diff {
-    margin: 0 0 6px;
-    padding: 6px 9px;
-    border: 1px dashed rgba(176, 155, 98, 0.7);
-    border-radius: 6px;
-    color: #826d42;
-    background: #fdf9ee;
-    font-size: 12px;
-}
-
 /* 规划快照：可展开的条件清单与逐日时间轴，共用现有只读数据。 */
 .ph-plan-snapshot-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 18px; }
 .ph-plan-snapshot-status { color:#8a8174; font-size:12px; }
@@ -732,22 +572,6 @@
 .ph-plan-working-activity { min-width:0; }
 .ph-plan-working-activity-title { margin:0; color:#554f44; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 .ph-plan-working-place { margin:4px 0 0; color:#a09688; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
-/* 快照里的候选明细与摘要卡合为一张：明细由 buildCandidateBox
- 产出，自带「描边 + 左侧红条 + 米白底」的候选块框；原样嵌进来会套成
- 「框里框」。这里降为无框内容块，描边与标题交给外层摘要卡承担，只留
- 一条细分割线划开「概要」与「明细」。 */
-.ph-plan-snapshot-candidate-card .ph-plan-candidate-box {
-    margin: 10px 0 0;
-    padding: 10px 0 0;
-    border: 0;
-    border-top: 1px solid rgba(212, 185, 106, .38);
-    border-radius: 0;
-    background: none;
-}
-
-/* 明细里的分节小标题（交通可达性/待确认项/取舍说明/假设说明）在右栏
- 需要与上方内容拉开，否则贴着上一段读成同一块。 */
-.ph-plan-snapshot-candidate-card .ph-plan-candidate-section-title { margin-top: 10px; }
 
 /* 快照底部的手动刷新：原先那颗长在草稿条里，改挂快照后与
  上方卡片拉开一点，按钮本身复用既有的 .ph-plan-button.is-secondary。 */

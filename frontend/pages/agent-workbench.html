@@ -7,7 +7,7 @@
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <!-- 独立整页，不引入站点外壳样式表（css/base/common.css 的 main/header
          元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
-    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261213-findings">
+    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261213-panel2">
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261205-agent-evidence">
     <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261205-process">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p15">
@@ -28,8 +28,8 @@
     <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
     <script src="../js/components/agent-process.js?v=20261213-findings" defer></script>
-    <script src="../js/pages/agent-workbench.js?v=20261205-process" defer></script>
-    <script src="../js/pages/planning-draft.js?v=20261213-findings" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261213-panel2" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261213-panel2" defer></script>
     <script src="../js/pages/planning-reports.js?v=20261205-agent-evidence" defer></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
     <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
@@ -154,8 +154,6 @@
             <div class="composer-annex" id="composer-annex">
                 <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
                 <div class="ph-plan-proposals" data-ph-plan="proposals"></div>
-                
-                <p class="ph-plan-candidate-findings" data-ph-plan="candidate-findings" hidden></p>
                 <!-- 一问一答卡片（B07-C19 D-4）：一次只出现一张，由
                      planning-draft.js 依服务端草稿状态推进；卡片不是
                      Transcript 的一部分，刷新后按草稿状态重建。 -->

@@ -2676,8 +2676,7 @@
 
         function openReport(url, title) {
             if (!elements.reportPanelFrame) return false;
-            if (!/^\/api\/v1\/artifacts\/[^/?#]+\/content$/.test(url)
-                && !/^\/api\/v1\/planning\/drafts\/[0-9a-f-]{36}\/candidate\/report-preview\?expected_version=\d+&revision_id=[0-9a-f-]{36}$/.test(url)) return false;
+            if (!/^\/api\/v1\/artifacts\/[^/?#]+\/content$/.test(url)) return false;
             clearReportDownload();
             if (/^\/api\/v1\/artifacts\//.test(url)) {
                 disposeReportDownload = window.HeritageReportDownload?.bind(elements.reportPanelFrame, url, title);
@@ -2788,17 +2787,6 @@
             if (state.activeThreadId !== threadId) throw new Error('会话已切换，请重试。');
             await sendMessage(text, { reportAction });
         });
-        // 生成 Run 终态入主链：候选就绪/失败/取消在消息流给一行
-        // 引导，消除旁路静默变化。引导语点面板名而非方位：候选
-        // 明细只在「规划快照」里，而那块面板在窄屏（≤820px）会落到对话
-        // 下方，「下方」在桌面端是错的、「右侧」在窄屏是错的。
-        window.HeritagePlanningDraft?.onGenerationTerminal?.((info) => {
-            if (info.kind === 'done') setNotice('候选行程已生成，请在「规划快照」中查看与确认。');
-            else if (info.kind === 'cancelled') setNotice('已按你的请求取消本次处理。');
-            else if (info.kind === 'blocked') setNotice('路线未通过质量校验，诊断已保留。请继续和助手讨论调整，再重新生成。', true);
-            else setNotice('候选行程生成未完成，可调整规划后重新生成。', true);
-        });
-
         async function initialize() {
             try {
                 await loadThreads();

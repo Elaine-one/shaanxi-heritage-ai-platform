@@ -117,7 +117,7 @@ def test_planning_css_has_no_dead_chat_styles():
 
 # ── 受控流式 / 刷新恢复 / 取消 / 旧链退役 ────────────────────────────
 
-C16_STREAM_JS = (PLANNING_JS, WORKBENCH_JS, COMPACT_JS)
+C16_STREAM_JS = (WORKBENCH_JS, COMPACT_JS)
 
 
 def test_c16_runs_streamed_via_eventsource_with_dedup_and_recovery():
@@ -175,7 +175,7 @@ def test_c16_cancel_entrypoints_present_in_both_pages():
     assert 'data-ph-plan="cancel-run"' not in profile, (
         "个人中心仍挂载规划生成取消入口（面板已迁至完整工作台）"
     )
-    for path in (WORKBENCH_JS, COMPACT_JS, PLANNING_JS):
+    for path in (WORKBENCH_JS, COMPACT_JS):
         source = _read(path)
         assert "/cancel" in source, f"{path.name} 缺取消端点调用"
     planning_css = _read(PLANNING_CSS)
@@ -295,7 +295,7 @@ def test_c39_chat_is_not_swallowed_by_old_proposals():
 def test_c50_report_creation_is_explicit_and_uses_chat_not_route_start():
     source = _read(PLANNING_JS)
     body = _extract_function(source, "onStart")
-    assert "state.candidate.days" in body
+    assert "state.workingPlan" in body
     assert "_globalReportRequests[0]" in body
     assert "'/start'" not in body
     assert "nodes.start.addEventListener('click', onStart)" in source
@@ -434,12 +434,6 @@ def test_c32_draft_surface_lives_only_in_the_report_panel():
     assert "state.draft" in body, "renderDraftState 未按 state.draft 判定显隐"
     assert "renderDraftState()" in _extract_function(source, "applyDraftResponse"), (
         "草稿状态变化后未刷新草稿显隐"
-    )
-    # 候选读取的守卫不得再落在 DOM 容器上：容器随草稿条一起没了。
-    candidate_loader = _extract_function(source, "loadCandidate")
-    assert "nodes." not in candidate_loader, (
-        "loadCandidate 仍以 DOM 容器为守卫——草稿条删除后该容器恒为 null，"
-        "候选数据会根本不去拉，右栏永远停在「没有候选」"
     )
     # 快照里的摘要与缺口是草稿条件的唯一去处，撤条后必须还在。
     snapshot = _extract_function(source, "renderSnapshot")
@@ -758,53 +752,23 @@ def test_c19_error_page_target_exists_under_prefix():
     )
 
 
-# ── 候选明细归右栏 + 头部右栏开关 ──────────────────────────────
+# ── 工作稿明细归右栏 + 头部右栏开关 ──────────────────────────────
 
 
-def test_c31_candidate_box_builder_has_no_mount_point_coupling():
-    """候选块构造与挂载点分离：构造只依赖 state，挂载由调用方决定。
-
- 起挂载点只剩右栏快照一处，这层分离仍要保住——构造体里任何
- 一次 ``nodes.*`` 读取都会把「候选明细画什么」重新绑回某个具体容器，
- 草稿条时期正是这样一步步长成两处同源重复的。
- """
-    source = _read(PLANNING_JS)
-    assert "function buildCandidateBox(" in source, "缺候选块构造 buildCandidateBox"
-    builder = _extract_function(source, "buildCandidateBox")
-    assert "nodes." not in builder, (
-        "buildCandidateBox 不得读取任何挂载点（nodes.*）——构造只依赖 state"
-    )
-    assert "return box;" in builder, "buildCandidateBox 未返回构造结果"
-    snapshot = _extract_function(source, "renderSnapshot")
-    assert "buildCandidateBox()" in snapshot, (
-        "右栏快照未挂载完整候选明细——只给「N 天 · M 个项目」的数字，"
-        "确认动作等于盲签"
-    )
-
-
-def test_c32_candidate_change_refreshes_the_snapshot():
-    """候选一变右栏快照就得跟：停在上一版候选等于让人对着废稿点确认。"""
-    source = _read(PLANNING_JS)
-    body = _extract_function(source, "renderCandidate")
-    assert "renderSnapshot()" in body, (
-        "renderCandidate 未刷新快照：右栏会停在上一版候选"
-    )
-
-
-def test_c31_candidate_ready_opens_the_snapshot_panel():
-    """候选就绪自动掀开右栏：候选明细只此一处完整。"""
+def test_c31_working_revision_opens_the_snapshot_panel():
+    """工作稿出现自动掀开右栏：行程明细只此一处完整。"""
     source = _read(PLANNING_JS)
     state_change = _extract_function(source, "renderDraftState")
-    assert "candidate_ready" in state_change, (
-        "renderDraftState 未按 candidate_ready 判定自动打开"
+    assert "workingRevision" in state_change, (
+        "renderDraftState 未按工作版本跃迁判定自动打开"
     )
     assert "openSnapshotPanel()" in state_change, (
         "renderDraftState 未掀开右栏快照"
     )
-    # 判定只读 hasDraft 与 candidateStatus，不得在任何 DOM 容器的存在与否上
+    # 判定只读 hasDraft 与 workingRevision，不得在任何 DOM 容器的存在与否上
     # 分叉（草稿条时期正是这样写成「没有草稿条就不自动开右栏」）。
-    assert "if (hasDraft && candidateStatus" in state_change, (
-        "renderDraftState 的候选推进判定与 DOM 容器存在与否耦合"
+    assert "if (hasDraft && workingRevision" in state_change, (
+        "renderDraftState 的版本推进判定与 DOM 容器存在与否耦合"
     )
     open_body = _extract_function(source, "openSnapshotPanel")
     assert "openSnapshot" in open_body, (
@@ -848,7 +812,7 @@ def test_c71_working_plan_is_rendered_as_the_right_panel_candidate():
     """工作稿就是候选：右侧快照必须逐日展示，而不是只有“候选已就绪”状态。"""
     source = _read(PLANNING_JS)
     assert "state.workingPlan" in source
-    assert "当前候选行程" in source
+    assert "当前行程" in source
     assert "ph-plan-working-days" in source
 
 

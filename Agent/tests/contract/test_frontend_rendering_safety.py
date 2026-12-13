@@ -125,38 +125,6 @@ def test_markdown_rendering_degrades_to_text_without_sanitizer():
 # ── 候选行程交通可达性呈现 ──────────────────────────────────────────
 
 
-def test_planning_candidate_renders_transit_options():
-    source = _read(PLANNING_JS)
-    # 把候选块的构造搬到 buildCandidateBox（与挂载点分离），断言跟着
-    # 构造体走，另补一条「挂载点确实调用构造」的守卫——否则构造体哪天成了
-    # 死代码，本测试仍然全绿。 撤掉草稿条后挂载点只剩右栏快照。
-    render_body = _extract_function(source, "buildCandidateBox")
-    assert "transit_options" in render_body, (
-        "buildCandidateBox 未渲染 transit_options（payload v3 交通可达性，"
-        "C18 D-3）"
-    )
-    option_body = _extract_function(source, "formatTransitOption")
-    for field in ("reachable", "estimated_minutes", "information_status"):
-        assert field in option_body, f"候选交通卡缺字段 {field} 的呈现"
-    assert "交通可达性信息待生成" in render_body, (
-        "缺失数据必须占位呈现，不得编造"
-    )
-    assert "buildCandidateBox()" in _extract_function(source, "renderSnapshot"), (
-        "renderSnapshot 未挂载 buildCandidateBox（构造体成了死代码）"
-    )
-
-
-def test_mode_labels_align_with_server_known_transport_modes():
-    """前端 MODE_LABELS 与服务端 KNOWN_TRANSPORT_MODES 五值对齐。"""
-    source = _read(PLANNING_JS)
-    for key in ("self_driving:", "public_transport:", "charter:",
-                "walking_transfer:", "high_speed_rail:"):
-        assert key in source, (
-            f"MODE_LABELS 缺服务端已知模式键 {key}（未知模式将显示英文"
-            "原值，C18 D-3 词表扩展）"
-        )
-
-
 # ── 后续：撤销 回答折叠、两入口对话外壳同款 ──────────────────────
 
 
@@ -247,10 +215,3 @@ def test_send_buttons_are_icon_only_and_js_does_not_write_text_into_them():
     )
 
 
-def test_transit_note_without_mode_has_no_leading_colon():
-    """transport_mode 缺失、仅有 note 时仍应显示自然文本。"""
-    source = _read(PLANNING_JS)
-    assert "function formatTransitOption(option)" in source
-    assert "text ? text + '：' + option.note : option.note" in source, (
-        "交通备注必须在没有前置事实时直接显示，不得产生前导冒号"
-    )
