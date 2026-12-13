@@ -297,6 +297,7 @@ def test_delivery_gate_is_the_only_report_eligibility_owner():
 def test_report_action_preflight_rejects_empty_working_plan():
     """HTTP typed action 在创建 Run 之前就用同一 gate 拒绝空工作稿。"""
     from Agent.api_v1.routes import _report_action_context
+    from Agent.api_v1.schemas import ReportActionRequest
     from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
 
     store = FakeDraftStore()
@@ -306,12 +307,56 @@ def test_report_action_preflight_rejects_empty_working_plan():
     deps = SimpleNamespace(report_service=object(), planning_repo=store,
                            plan_repo=InMemoryPlanRepository())
     with pytest.raises(HarnessRuntimeError) as error:
-        _report_action_context(
-            deps, "t1", "u1",
-            SimpleNamespace(purpose="draft", core_requirements=[]))
+        _report_action_context(deps, "t1", "u1", ReportActionRequest(purpose="draft"))
     assert error.value.code is ErrorCode.VALIDATION_ERROR
     assert error.value.error.details["reason"] == "report_source_empty"
     assert error.value.error.details["current_revision_id"] is None
+
+
+def test_report_action_binds_viewed_working_revision_and_requirements_version():
+    from uuid import uuid4
+
+    from pydantic import ValidationError
+
+    from Agent.api_v1.routes import _report_action_context
+    from Agent.api_v1.schemas import ReportActionRequest
+    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository, PlanRevision, RevisionStatus
+
+    store = FakeDraftStore()
+    create(store, {"departure_location": "西安市", "travel_days": 1})
+    store.get_by_thread = lambda _thread, actor: store._draft if actor == "u1" else None
+    plans = InMemoryPlanRepository()
+    thread_id = str(uuid4())
+    plan = plans.create_plan(str(uuid4()), thread_id, "u1")
+    revision = PlanRevision(
+        revision_id=str(uuid4()), plan_id=plan.plan_id, thread_id=thread_id,
+        created_by_user_id="u1", status=RevisionStatus.WORKING, payload={
+            "schema_version": 10, "requested_days": 1,
+            "requirements_version": store._draft.version,
+            "departure": {"place_id": "西安市", "name": "西安市"},
+            "days": [{"day_index": 1, "items": [{
+                "activity_id": "break-1", "kind": "rest", "title": "自由休息",
+                "provenance": {"source": "model"},
+            }]}],
+        },
+    )
+    plans.append_working_revision(revision, "u1", expected_revision_id=None)
+    deps = SimpleNamespace(report_service=object(), planning_repo=store, plan_repo=plans)
+    version = store._draft.version
+    revision_id = revision.revision_id
+    for expected_id, expected_version in [(str(uuid4()), version), (revision_id, version + 1)]:
+        with pytest.raises(HarnessRuntimeError) as error:
+            _report_action_context(deps, thread_id, "u1", ReportActionRequest(
+                purpose="draft", expected_revision_id=expected_id, expected_draft_version=expected_version))
+        assert error.value.code is ErrorCode.PLAN_REVISION_CONFLICT
+    for action in [ReportActionRequest(purpose="draft"), ReportActionRequest(
+        purpose="draft", expected_revision_id=revision_id, expected_draft_version=version,
+    )]:
+        result = _report_action_context(deps, thread_id, "u1", action)
+        assert result["report_action"]["expected_revision_id"] == revision_id
+        assert result["report_action"]["expected_draft_version"] == version
+    with pytest.raises(ValidationError):
+        ReportActionRequest(purpose="draft", expected_revision_id=revision_id)
 
 
 def _system_text(request) -> str:
@@ -327,3 +372,24 @@ def _system_text(request) -> str:
     return "\n".join(str(section.get("text") or "")
                      for section in request.context.sections
                      if _source_value(section) == "system_instruction")
+
+
+def test_planning_projection_preserves_turn_claim_request_flag():
+    """声明工具开关是运行期请求字段；规划引导包装不得丢弃（provider 依据）。"""
+    seen = []
+
+    class Model:
+        async def step(self, request):
+            seen.append(request)
+            return ModelResponse(content="ok", done=True)
+
+    wrapped = PlanningStateModel(Model(), lambda thread_id, actor_user_id: None)
+    ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[
+        {"source": "system_instruction", "text": "old",
+         "provenance": {"planning_draft": True}},
+    ])
+    request = ModelRequest(thread_id="t1", run_id="r1", context=ctx,
+                           actor_user_id="u1", turn_claim_enabled=True)
+    asyncio.run(wrapped.step(request))
+    assert seen[-1].turn_claim_enabled is True
+    assert seen[-1].context is not ctx  # 经过组装投影，不是原对象

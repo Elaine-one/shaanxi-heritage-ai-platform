@@ -109,9 +109,13 @@ class _Operations:
         self.operation = operation
         self.bound = []
         self.finished = []
+        self.reconciled = []
 
     def latest_for_run(self, run_id, actor_user_id):
         return self.operation
+
+    def settle_orphaned(self, **kwargs):
+        self.reconciled.append(kwargs)
 
     def bind_attempt(self, operation_id, **kwargs):
         self.bound.append((operation_id, kwargs))
@@ -145,6 +149,19 @@ def test_real_policy_settles_live_budget_incomplete_through_the_mapping():
     assert operations.bound and operations.finished
     kwargs = operations.finished[-1][1]
     assert (kwargs["status"], kwargs["reason_code"]) == ("incomplete", "budget_exhausted")
+
+
+def test_cancelled_parked_report_uses_owner_reconciliation_without_a_fake_token():
+    operations = _Operations(_operation())
+    policy = ReportTaskPolicy(_Service(operations))
+    policy.settle(run_id="r-1", actor_user_id="u-1", execution_token=None,
+                  status="cancelled", error_code="RUN_CANCELLED")
+    assert operations.reconciled == [{"run_id": "r-1"}]
+    assert operations.bound == [] and operations.finished == []
+    operations.operation = None
+    policy.settle(run_id="r-1", actor_user_id="other", execution_token=None,
+                  status="cancelled", error_code="RUN_CANCELLED")
+    assert operations.reconciled == [{"run_id": "r-1"}]
 
 
 def test_real_policy_rejects_an_unknown_incomplete_settlement():

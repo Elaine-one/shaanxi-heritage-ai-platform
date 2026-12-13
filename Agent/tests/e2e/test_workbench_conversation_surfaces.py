@@ -34,7 +34,7 @@ def workbench():
         "出发地：咸阳市", "行程天数：3", "全程总预算范围：5000–8000 元",
         "主题偏好：演艺演出、手作工艺、美食", "出发日期：2026-12-06（暂按默认安排，可随时调整）",
     ]}
-    working = {"working_revision_id": "revision-1", "draft_id": "draft-1", "days": [
+    working = {"working_revision_id": "revision-1", "draft_id": "draft-1", "requirements_version": 1, "days": [
         {"day_index": i, "theme": theme, "items": [
             {"start_time": "09:30", "title": title, "kind": "heritage", "place": {"name": place}},
             {"start_time": "13:00", "title": "午餐与休息", "kind": "rest"},
@@ -67,12 +67,22 @@ def workbench():
         elif url.path.endswith("/runs/active"):
             body = {"run": state["run"] if THREAD in url.path else None}
         elif url.path.endswith("/runs") and request.method == "POST":
+            if state.pop("advance_report_source", False):
+                working["working_revision_id"] = "revision-2"
+                route.fulfill(status=409, json={
+                    "code": "PLAN_REVISION_CONFLICT",
+                    "message": "行程或出行条件已更新，请刷新规划后再生成攻略。",
+                })
+                return
             state["run"] = {"run_id": RUN, "run_kind": "conversation", "status": "running"}
             body = state["run"]
         elif url.path == f"/api/v1/runs/{RUN}":
             if state["hold_run"]:
                 state["pending"].append(route)
                 return
+            body = state["run"]
+        elif url.path == f"/api/v1/runs/{RUN}/cancel":
+            state["run"].update(status="cancelled", pending_interaction=None)
             body = state["run"]
         elif url.path == "/api/v1/planning/bootstrap":
             body = {"drafts": [{"draft_id": "draft-1", "thread_id": THREAD}] if state["planning"] else []}
@@ -81,7 +91,8 @@ def workbench():
         elif url.path.endswith("/working-plan"):
             body = working
         elif url.path.endswith("/report-operations/latest") and state["planning"]:
-            body = {"operation_id": "fixture-operation", "status": "saved", "report_version": 2,
+            body = state.get("report_operation") or {
+                    "operation_id": "fixture-operation", "status": "saved", "report_version": 2,
                     "artifact_id": "artifact-1", "source_revision_id": "revision-1",
                     "content_url": "/api/v1/artifacts/artifact-1/content", "assessment": "ready"}
         elif url.path == "/api/v1/plans":
@@ -171,6 +182,19 @@ def test_switching_detaches_stream_and_restores_waiting_state(workbench, tmp_pat
     rows.nth(1).get_by_role("checkbox", name="现场演出", exact=True).click()
     rows.nth(1).get_by_role("checkbox", name="手工技艺体验", exact=True).click()
     api.expect(rows.nth(1).locator('[aria-checked="true"]')).to_have_count(2)
+
+
+def test_cancelling_question_uses_terminal_response_without_sse(workbench):
+    page, state, api = workbench
+    state["run"] = {"run_id": RUN, "run_kind": "conversation",
+                    "status": "waiting_for_user", "pending_interaction": QUESTIONS}
+    page.goto(f"{ORIGIN}/pages/agent-workbench.html?thread={THREAD}")
+    api.expect(page.locator(".agent-question")).to_be_visible()
+    page.locator(".agent-question-cancel").click()
+    api.expect(page.locator(".agent-question")).to_have_count(0)
+    page.wait_for_function("!__c71Debug.running() && __c71Debug.sendMode() === 'send'")
+    api.expect(page.locator("#message-input")).to_be_enabled()
+    assert state["run"]["status"] == "cancelled"
 
 
 def test_running_spinner_and_no_recovery_banner(workbench):
@@ -366,7 +390,50 @@ def test_report_actions_and_readable_snapshot(workbench, tmp_path):
     page.wait_for_function("testStreams.length > 0")
     runs = [r for r in state["requests"] if r[0] == "POST" and r[1].endswith("/runs")]
     assert len(runs) == 1
-    assert runs[0][2]["report_action"] == {"purpose": "draft"}
+    assert runs[0][2]["report_action"] == {
+        "purpose": "draft", "expected_revision_id": "revision-1", "expected_draft_version": 1,
+    }
+
+
+def test_report_conflict_refreshes_the_source_before_another_click(workbench):
+    page, state, api = workbench
+    state.update(planning=True, advance_report_source=True)
+    page.goto(f"{ORIGIN}/pages/agent-workbench.html?thread={THREAD}")
+    card = page.locator("#c71-report-card")
+    page.locator("#message-input").fill("正在编辑下一条消息")
+    card.get_by_role("button", name="生成新版本").click()
+    api.expect(page.get_by_text("行程或出行条件已更新，请刷新规划后再生成攻略。")).to_be_visible()
+    api.expect(card.get_by_text("行程已有修改", exact=False)).to_be_visible()
+    api.expect(card.get_by_role("button", name="查看攻略")).to_be_visible()
+    api.expect(page.locator("#message-input")).to_have_value("正在编辑下一条消息")
+    assert page.evaluate("testStreams.length") == 0
+
+    card.get_by_role("button", name="生成新版本").click()
+    page.wait_for_function("testStreams.length === 1")
+    actions = [body["report_action"] for method, path, body in state["requests"]
+               if method == "POST" and path.endswith("/runs")]
+    assert [action["expected_revision_id"] for action in actions] == ["revision-1", "revision-2"]
+
+
+def test_recovered_run_refreshes_report_status_without_a_save_receipt(workbench):
+    page, state, api = workbench
+    state.update(
+        planning=True, run={"run_id": RUN, "run_kind": "conversation", "status": "running"},
+        report_operation={"operation_id": "op-update", "status": "open", "run": {"status": "running"}},
+    )
+    page.goto(f"{ORIGIN}/pages/agent-workbench.html?thread={THREAD}")
+    card = page.locator("#c71-report-card")
+    api.expect(card.get_by_text("正在生成攻略…")).to_be_visible()
+    page.wait_for_function("testStreams.length === 1")
+
+    state.update(run=None, report_operation={
+        "operation_id": "op-update", "status": "incomplete",
+        "last_saved": {"report_version": 2, "source_revision_id": "revision-1",
+                       "content_url": "/api/v1/artifacts/artifact-1/content"},
+    })
+    page.evaluate("testStreams[0].emit('done', {status: 'completed'})")
+    api.expect(card.get_by_role("button", name="查看上一份攻略")).to_be_visible()
+    api.expect(card.get_by_role("button", name="重新生成攻略")).to_be_enabled()
 
 
 @pytest.mark.parametrize("style", ["professional", "magazine"])

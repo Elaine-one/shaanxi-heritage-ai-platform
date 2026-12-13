@@ -49,7 +49,7 @@ from _runtime_fakes import SeededTranscriptContext
 
 
 class TestToolDescriptorExtended:
-    """B04 向后兼容扩展：permission_required / risk_level（可选）。"""
+    """向后兼容扩展：permission_required / risk_level（可选）。"""
 
     def test_default_values_backward_compatible(self):
         desc = ToolDescriptor(
@@ -129,8 +129,8 @@ class TestHarnessDependenciesCapabilities:
 class TestNoLegacyImport:
     """新架构模块不得 import 旧业务模块（隔离检查）。"""
 
-    #: 已退役的旧栈包前缀；``Agent.tools`` 自 B07 结构批次起是正式工具包，
-    #: 不再是禁区（其依赖边界由本文件 test_tools_package_boundary 单独锁定）。
+    #: 已退役的旧栈包前缀；``Agent.tools`` 是正式工具包，不再是禁区
+    #: （其依赖边界由本文件 test_tools_package_boundary 单独锁定）。
     _LEGACY_PREFIXES = ("Agent.agent", "Agent.api", "Agent.memory",
                         "Agent.services")
 
@@ -201,8 +201,8 @@ def _csref(tid: str) -> SummaryReference:
                             to_sequence=20, summary_id=new_artifact_id())
 
 
-class TestB04RecursiveImmutability:
-    """B04 公共对象递归不可变：外部修改不泄漏、嵌套不可写、JSON roundtrip。"""
+class TestRecursiveImmutability:
+    """公共对象递归不可变：外部修改不泄漏、嵌套不可写、JSON roundtrip。"""
 
     def _budget(self):
         return AssemblyBudget(total_tokens=10000, per_source_tokens={})
@@ -430,7 +430,7 @@ class TestToolAuthorizationBoundary:
 
 
 class TestToolsPackageBoundary:
-    """``Agent.tools`` 是正式工具包，其依赖边界必须干净（B07 结构批次）。"""
+    """``Agent.tools`` 是正式工具包，其依赖边界必须干净。"""
 
     def test_tools_do_not_import_transport_or_orchestration(self):
         """工具实装不得 import 传输层与编排层（否则等于把 API/用例揉进工具）。"""

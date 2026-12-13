@@ -1,4 +1,4 @@
-"""C71 atomicity/idempotency/lease counterexamples against an isolated real MySQL."""
+""" atomicity/idempotency/lease counterexamples against an isolated real MySQL."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -82,6 +82,19 @@ def artifact_count(state):
     with state.persistence.pool.transaction() as cursor:
         cursor.execute("SELECT COUNT(*) FROM artifacts WHERE plan_id=%s", (state.plan.plan_id,))
         return cursor.fetchone()[0]
+
+
+def test_run_scoped_cancel_settlement_requires_terminal_run_without_lease(state):
+    operation = begin(state)
+    assert state.store.settle_orphaned(run_id=state.run_id) == []
+    state.persistence.run_store.transition(state.run_id,
+        expected_status=RunStatus.RUNNING, target_status=RunStatus.CANCELLED)
+    assert state.store.settle_orphaned(run_id=state.run_id) == []
+    state.persistence.run_store.release_execution_lease(state.run_id, state.token)
+    assert state.store.settle_orphaned(run_id="another-run") == []
+    assert state.store.settle_orphaned(run_id=state.run_id) == [operation["operation_id"]]
+    assert state.store.get(operation["operation_id"], state.actor)["status"] == "cancelled"
+    assert state.store.settle_orphaned(run_id=state.run_id) == []
 
 
 def test_same_source_can_have_two_report_versions_without_modifying_working_revision(state):

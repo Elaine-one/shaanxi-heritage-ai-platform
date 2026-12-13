@@ -106,6 +106,21 @@ def test_parse_commentary_requires_overview_and_all_days():
     assert sections.uncertain == "出发前确认"
 
 
+def test_commentary_subheadings_keep_their_section_and_day_boundaries():
+    sections = parse_commentary(
+        "## 总览\n### 旅行思路\n概述\n"
+        "### 第 1 天\n#### 上午\n参观画展\n#### 下午\n休息\n"
+        "### 第 2 天\n#### 上午\n返程\n"
+        "## 实用信息\n### 场馆接待\n开放规则\n"
+        "## 预算\n### 餐饮分配\n简餐\n", required_days=2)
+    assert "旅行思路" in sections.overview and "概述" in sections.overview
+    assert sections.day_notes[1] == "#### 上午\n参观画展\n#### 下午\n休息"
+    assert sections.day_notes[2] == "#### 上午\n返程"
+    assert "场馆接待" in sections.practical and "开放规则" in sections.practical
+    assert "餐饮分配" in sections.budget and "简餐" in sections.budget
+    assert "返程" not in sections.day_notes[1]
+
+
 def test_render_escapes_model_html_and_fills_template():
     payload = _payload(start="14:00", duration=30)
     days = build_report_days(payload, _records())

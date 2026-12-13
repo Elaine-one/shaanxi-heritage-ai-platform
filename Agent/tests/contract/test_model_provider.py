@@ -36,6 +36,7 @@ from Agent.core.contracts import (
 )
 from Agent.core.contracts.errors import http_status_for
 from Agent.runtime import ModelRequest, ToolCallRequest
+from Agent.runtime.model import TURN_CLAIM_TOOL_NAME, TurnClaim, parse_turn_claim
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model_provider import (
     ModelStreamThinkingDelta,
@@ -1827,3 +1828,300 @@ class TestLifecycle:
             ProviderRuntimeModel(provider, max_retries=-1)
         with pytest.raises(ValueError):
             ProviderRuntimeModel(provider, retry_backoff_seconds=0)
+
+
+# ── 8. 终答声明协议（按请求显式启用） ──────────────────────────────────
+
+
+class _StreamingClaimProvider:
+    """按预设 canonical 流事件产出的 provider 替身（零网络）。"""
+
+    def __init__(self, events):
+        self._events = tuple(events)
+        self.requests: list[ModelCallRequest] = []
+
+    async def complete(self, request):
+        raise AssertionError("终答声明流式用例不应走 complete")
+
+    def stream(self, request):
+        self.requests.append(request)
+
+        async def generate():
+            for event in self._events:
+                yield event
+
+        return generate()
+
+    async def aclose(self):
+        pass
+
+
+class TestTurnClaimProtocol:
+    def _request(self, **overrides):
+        fields = dict(
+            thread_id=new_thread_id(), run_id=new_run_id(),
+            user_input="本轮输入", turn_claim_enabled=True,
+        )
+        fields.update(overrides)
+        return ModelRequest(**fields)
+
+    def _claim_call(self, **arguments):
+        return ModelToolCall(
+            tool_call_id="claim-1", name=TURN_CLAIM_TOOL_NAME,
+            arguments=arguments,
+        )
+
+    async def test_enabled_exposes_tool_and_accepts_changed(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="已保存",
+            tool_calls=(self._claim_call(
+                mode="changed", revision_id="rev-1", summary="已更新第二天"),),
+            finish_reason="stop",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert [spec.name for spec in provider.requests[0].tools] == [
+            TURN_CLAIM_TOOL_NAME]
+        assert response.done is True
+        assert response.tool_calls == []
+        assert response.turn_claim == TurnClaim("changed", "rev-1", summary="已更新第二天")
+
+    async def test_disabled_never_interprets_same_named_call(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="",
+            tool_calls=(self._claim_call(mode="answer_only"),),
+            finish_reason="tool_calls",
+        )])
+        response = await ProviderRuntimeModel(provider).step(
+            self._request(turn_claim_enabled=False))
+        assert [spec.name for spec in provider.requests[0].tools] == []
+        assert response.turn_claim is None
+        assert [call.name for call in response.tool_calls] == [TURN_CLAIM_TOOL_NAME]
+        assert response.done is False
+
+    async def test_enabled_payload_serializes_internal_tool(self):
+        transport = CapturingTransport(_json_responder(_COMPLETION))
+        model = ProviderRuntimeModel(
+            OpenAICompatibleProvider(transport, model_name="m1"))
+        await model.step(self._request())
+        payload = json.loads(transport.requests[0].content)
+        names = [tool["function"]["name"] for tool in payload["tools"]]
+        assert TURN_CLAIM_TOOL_NAME in names
+        await _shutdown(transport)
+
+    async def test_disabled_payload_omits_internal_tool(self):
+        transport = CapturingTransport(_json_responder(_COMPLETION))
+        model = ProviderRuntimeModel(
+            OpenAICompatibleProvider(transport, model_name="m1"))
+        await model.step(self._request(turn_claim_enabled=False))
+        payload = json.loads(transport.requests[0].content)
+        assert "tools" not in payload
+        await _shutdown(transport)
+
+    async def test_catalog_name_collision_is_rejected(self):
+        catalog = _FakeCatalog([ToolDescriptor(
+            name=TURN_CLAIM_TOOL_NAME, description="冲突",
+            input_schema={"type": "object"}, timeout_seconds=5)])
+        provider = ScriptedProvider([
+            ModelCallResult(content="x", finish_reason="stop")])
+        model = ProviderRuntimeModel(provider, tool_catalog=catalog)
+        with pytest.raises(HarnessRuntimeError) as excinfo:
+            await model.step(self._request())
+        assert excinfo.value.code is ErrorCode.VALIDATION_ERROR
+        assert provider.requests == []
+
+    async def test_tool_calls_finish_is_terminal_for_claim(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="回答",
+            tool_calls=(self._claim_call(mode="answer_only"),),
+            finish_reason="tool_calls",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim == TurnClaim("answer_only")
+        assert response.tool_calls == []
+        assert response.done is True
+
+    @pytest.mark.parametrize("finish_reason", [None, "length", "content_filter"])
+    async def test_non_terminal_finish_reason_never_claims(self, finish_reason):
+        provider = ScriptedProvider([ModelCallResult(
+            content="不完整",
+            tool_calls=(self._claim_call(
+                mode="changed", revision_id="rev-1"),),
+            finish_reason=finish_reason,
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim is None
+        assert response.turn_claim_issue == "nonterminal_finish"
+        assert response.tool_calls == []
+
+    async def test_mixed_tool_continuation_has_no_orphan_claim_call(self):
+        provider = ScriptedProvider([
+            ModelCallResult(
+                content="继续查",
+                tool_calls=(
+                    self._claim_call(mode="answer_only"),
+                    ModelToolCall(
+                        tool_call_id="c1", name="search_heritage",
+                        arguments={"q": "x"}),
+                ),
+                finish_reason="tool_calls",
+            ),
+            ModelCallResult(content="完成", finish_reason="stop"),
+        ])
+        model = ProviderRuntimeModel(provider)
+        first = await model.step(self._request())
+        assert first.turn_claim is None
+        assert first.turn_claim_issue == "mixed_with_tools"
+        second = await model.step(self._request(
+            pending_tool_results=[ToolResult(
+                tool_call_id="c1", name="search_heritage", ok=True, content={})],
+            prior_tool_calls=(ToolCallRequest("c1", "search_heritage", {}),),
+        ))
+        assert second.content == "完成"
+        messages = provider.requests[1].messages
+        assistant_calls = [
+            call for message in messages if message.role == "assistant"
+            for call in message.tool_calls
+        ]
+        assert [(call.tool_call_id, call.name) for call in assistant_calls] == [
+            ("c1", "search_heritage")]
+        tool_messages = [m for m in messages if m.role == "tool"]
+        assert [m.tool_call_id for m in tool_messages] == ["c1"]
+
+    async def test_no_change_accepts_closed_reason(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="现有行程已满足",
+            tool_calls=(self._claim_call(
+                mode="no_change", reason="already_satisfied"),),
+            finish_reason="stop",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim == TurnClaim(
+            "no_change", reason="already_satisfied")
+
+    @pytest.mark.parametrize("arguments", [
+        {"mode": "changed"},                                   # 缺来源 revision
+        {"mode": "no_change"},                                 # 缺 reason
+        {"mode": "no_change", "reason": "unknown"},            # 非封闭 reason
+        {"mode": "answer_only", "extra": "x"},                 # 额外字段
+        {"mode": "answer_only", "revision_id": "rev-1"},       # 冒充写入
+        {"reason": "blocked"},                                 # 缺 mode
+    ])
+    async def test_invalid_declarations_do_not_become_claim(self, arguments):
+        provider = ScriptedProvider([ModelCallResult(
+            content="文本终答",
+            tool_calls=(self._claim_call(**arguments),),
+            finish_reason="stop",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim is None
+        assert response.turn_claim_issue == "invalid_arguments"
+        assert response.tool_calls == []
+        assert response.done is True
+
+    async def test_deferred_catalog_never_hides_internal_claim_tool(self):
+        """内部声明工具不按“已发现”过滤：它不属于业务目录发现逻辑。"""
+        descriptor = ToolDescriptor(
+            name="read_working_draft", description="读取工作稿",
+            input_schema={"type": "object"}, timeout_seconds=5)
+
+        class DeferredCatalog:
+            def list_tools(self):
+                return ["read_working_draft"]  # 延迟披露：尚未 discovered
+
+            def get(self, name):
+                return descriptor if name == descriptor.name else None
+
+        provider = ScriptedProvider([ModelCallResult(
+            content="已保存", tool_calls=(self._claim_call(
+                mode="changed", revision_id="rev-1"),),
+            finish_reason="stop",
+        )])
+        response = await ProviderRuntimeModel(
+            provider, tool_catalog=DeferredCatalog()).step(self._request())
+        assert [spec.name for spec in provider.requests[0].tools] == [
+            TURN_CLAIM_TOOL_NAME]
+        assert response.turn_claim == TurnClaim("changed", "rev-1")
+
+    async def test_multiple_declarations_are_invalid_and_removed(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="终答",
+            tool_calls=(
+                ModelToolCall(tool_call_id="claim-1",
+                              name=TURN_CLAIM_TOOL_NAME,
+                              arguments={"mode": "answer_only"}),
+                ModelToolCall(tool_call_id="claim-2",
+                              name=TURN_CLAIM_TOOL_NAME,
+                              arguments={"mode": "changed",
+                                         "revision_id": "rev-1"}),
+            ),
+            finish_reason="tool_calls",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim is None
+        assert response.turn_claim_issue == "invalid_arguments"
+        assert response.tool_calls == []
+        assert response.done is True
+
+    async def test_real_tool_with_claim_keeps_pairing_and_drops_claim(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="继续查",
+            tool_calls=(
+                self._claim_call(mode="answer_only"),
+                ModelToolCall(
+                    tool_call_id="c1", name="search_heritage", arguments={"q": "x"}),
+            ),
+            finish_reason="tool_calls",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim is None
+        assert response.turn_claim_issue == "mixed_with_tools"
+        assert [(call.name, call.tool_call_id) for call in response.tool_calls] == [
+            ("search_heritage", "c1")]
+        assert response.done is False
+
+    async def test_ask_user_precedes_claim(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="请确认",
+            tool_calls=(
+                self._claim_call(mode="answer_only"),
+                ModelToolCall(
+                    tool_call_id="ask-1", name="ask_user",
+                    arguments={"question": "玩几天？", "options": ["3天"]}),
+            ),
+            finish_reason="tool_calls",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.request_interaction is True
+        assert response.turn_claim is None
+
+    async def test_length_finish_never_produces_claim(self):
+        provider = ScriptedProvider([ModelCallResult(
+            content="被截断",
+            tool_calls=(self._claim_call(
+                mode="changed", revision_id="rev-1"),),
+            finish_reason="length",
+        )])
+        response = await ProviderRuntimeModel(provider).step(self._request())
+        assert response.turn_claim is None
+        assert response.tool_calls == []
+
+    async def test_streaming_and_non_streaming_share_claim(self):
+        provider = _StreamingClaimProvider([
+            ModelStreamTextDelta(text="已保存"),
+            ModelStreamToolCall(
+                tool_call_id="claim-1", name=TURN_CLAIM_TOOL_NAME,
+                arguments={"mode": "changed", "revision_id": "rev-1"}),
+            ModelStreamDone(finish_reason="stop"),
+        ])
+        response = await ProviderRuntimeModel(
+            provider, use_streaming=True).step(self._request())
+        assert response.turn_claim == TurnClaim("changed", "rev-1")
+        assert response.tool_calls == []
+        assert response.done is True
+        assert response.streamed is True
+
+    def test_turn_claim_is_immutable_and_parser_has_single_rule_source(self):
+        claim = parse_turn_claim({"mode": "no_change", "reason": "blocked"})
+        assert claim == TurnClaim("no_change", reason="blocked")
+        with pytest.raises(FrozenInstanceError):
+            claim.mode = "answer_only"  # type: ignore[misc]

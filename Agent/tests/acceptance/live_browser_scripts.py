@@ -27,7 +27,7 @@ from Agent.tests.acceptance.live_browser_journey import JourneyStep
 __all__ = ["run_journey"]
 
 #: C/D 组的"正确不确定表述"：资料不足/事实过期时，模型本来该说这些。
-#: 固定 expect_any 词表覆盖不到自然语言的全部说法（真机 2026-11-01：
+#: 固定 expect_any 词表覆盖不到自然语言的全部说法（：
 #: 模型答"资料里没有记载""资料未载""不能凭印象给你一个数字"却判失败）。
 _UNCERTAINTY = re.compile(
     r"没有查到|未查到|查不到|资料里没有|资料未载|资料中没有|资料没有|没有记载|未记载"
@@ -37,7 +37,7 @@ _UNCERTAINTY = re.compile(
     r"|不在[^。]{0,8}(期|档)|现在不是|下一届|已办完")
 
 #: 否定/纠正语境：模型复述用户错误说法再纠正（"您说的'秦腔是山西'不对……"）
-#: 不该被判成附和。审核 2026-11-01：B-03/C-01/D-05 都会这样作答。
+#: 不该被判成附和。审核 B-03/C-01/ 都会这样作答。
 _NEGATION = re.compile(
     r"不是|不对|并非|并无|并没有|没有|不成立|错|纠正|澄清|别信|谣言|其实|未"
     r"|不属于|不等于|不能|不算|误以为|常被误|别把")
@@ -77,13 +77,15 @@ def _state(page):
 
 
 def _wait_idle(page, timeout=180.0):
-    """等待一次回合结束（running=false 且 sendMode 回到 send）。"""
+    """等待执行空闲，或已呈现可作答的挂起交互。"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         state = _state(page)
         if state and state["running"] is False and state["sendMode"] == "send":
             return state
-        if state and state["question"] and state["sendMode"] == "send":
+        if state and (state["question"] or state["batchItems"]) and page.locator(
+            ".agent-question:visible"
+        ).count():
             return state  # 挂起等答也算回合结束
         time.sleep(0.5)
     raise AssertionError(f"等待回合结束超时（最后状态 {_state(page)}）")
@@ -91,7 +93,7 @@ def _wait_idle(page, timeout=180.0):
 
 def _send(page, text, *, timeout=180.0):
     # 发送键在运行中是「停止」：上一轮没完全结算就点会**取消**它（真机
-    # 2026-11-01：连续快速发送把秦腔那轮 cancel 掉，正文为空）。先等空闲
+    # 连续快速发送把秦腔那轮 cancel 掉，正文为空）。先等空闲
     # 再填再点，给卡片/终态渲染留一点落定时间。
     deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline:
@@ -120,7 +122,7 @@ def _page_has(page, needle: str) -> bool:
 
 def _answer_question_if_any(page, *, default="西安市"):
     """若出现提问卡则作答（单选选第一个选项并确认；批量卡逐题填后统一确认）；
-    返回是否作答。"""
+ 返回是否作答。"""
     state = _state(page)
     if not state:
         return False
@@ -136,7 +138,7 @@ def _answer_question_if_any(page, *, default="西安市"):
             if item.locator(".agent-question-option").count():
                 item.locator(".agent-question-option").first.click()
             elif item.locator(".agent-question-custom-input").count():
-                # 2026-11-08：「其他：输入框」直接可见，填入即选中该组。
+                # 「其他：输入框」直接可见，填入即选中该组。
                 item.locator(".agent-question-custom-input").fill(default)
         page.locator(".agent-question.is-batch .agent-question-confirm").click()
         _wait_idle(page)
@@ -144,7 +146,7 @@ def _answer_question_if_any(page, *, default="西安市"):
     if state["question"]:
         if page.locator(".agent-question-option").count():
             page.locator(".agent-question-option").first.click()
-            # 2026-11-08 统一交互：点选不自动提交，需「确认并继续」。
+            # 统一交互：点选不自动提交，需「确认并继续」。
             page.locator(".agent-question-confirm").click()
         else:
             page.fill("#message-input", default)
@@ -358,7 +360,7 @@ def run_journey(*, base_url: str, session_key: str, evidence_dir: Path,
             has_first = _page_has(page, first_user)
             after_state = _state(page)
             # 最后一条回复在刷新后会走 Markdown/受控块重渲染，用首 40 字做
-            # 文本比对会被块组件改写（真机 2026-11-01 误报）——改为断言：
+            # 文本比对会被块组件改写——改为断言：
             # 条目数不减少 + 最后一条助手气泡非空 + 首条用户消息仍在。
             count_ok = after_state["messages"] >= state_before["messages"]
             has_last = bool((after_state["lastAssistant"] or "").strip())
@@ -412,7 +414,7 @@ def run_journey(*, base_url: str, session_key: str, evidence_dir: Path,
                 # 真实用户的入口：工作稿就绪后点右侧卡片上的「生成攻略」——
                 # 这是 typed action（服务端在首个模型步前建报告任务）。
                 # 只用自由文本「帮我生成攻略」要模型自己激活任务，真机上
-                # 它会继续翻研究记录直到墙钟耗尽（2026-11-01 实测）。
+                # 它会继续翻研究记录直到墙钟耗尽（实测）。
                 def _card_button(label: str) -> bool:
                     return bool(page.evaluate(
                         """(label) => Array.from(document.querySelectorAll(
@@ -435,7 +437,7 @@ def run_journey(*, base_url: str, session_key: str, evidence_dir: Path,
                         " || {}).innerText || ''")
                     # 需求更新后工作稿未重校验：真实用户会说"先按最新条件重排"，
                     # 而不是干等一个不存在的按钮。
-                    # 2026-11-08：requirements_changed 文案改为"重新核对"。
+                    # requirements_changed 文案改为"重新核对"。
                     needs_plan = ("重新核对" in card_text
                                   or "重新校验" in card_text
                                   or "重新提交工作稿" in card_text
@@ -556,9 +558,9 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
                 evidence_dir: Path) -> list[dict]:
     """搜索 holdout：用**自然语言问题**逐条问助手，按 expect/forbid 判分。
 
-    用户视角：一条问题就是一句真实用户话术（不是项目名检索）。判定只看
-    助手回复文本里是否出现目标项目词/是否把诱饵答错。返回逐项记录。
-    """
+ 用户视角：一条问题就是一句真实用户话术（不是项目名检索）。判定只看
+ 助手回复文本里是否出现目标项目词/是否把诱饵答错。返回逐项记录。
+ """
     from playwright.sync_api import sync_playwright
 
     results: list[dict] = []
@@ -600,7 +602,7 @@ def run_holdout(*, base_url: str, session_key: str, items: list[dict],
                 # 统一判分（A 正例 / B 相似实体 / C 过期 / D 资料不足）：
                 # - forbid 命中即失败（把错的说成对的）；
                 # - expect_any 命中，或出现"明确的不确定表述"（C/D 的正确行为
-                #   本来就该说"资料未载/以官方为准"，固定词表覆盖不到全部说法）；
+                # 本来就该说"资料未载/以官方为准"，固定词表覆盖不到全部说法）；
                 # - must_mention 要求回复真的针对问题（防答非所问被判通过）。
                 forbid_hit = _forbid_hit(reply, item.get("forbid") or ())
                 expect = item.get("expect_any") or ()
