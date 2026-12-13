@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""v1.0 Runtime Event — 语义事件 schema（正式规格 §8）。
+"""v1.0 Runtime Event — 语义事件 schema。
 
 约束：
 - 每个 event 必须具有 ``event_id``、``run_id``、``thread_id``、``type``、
   ``timestamp`` 与 safe payload；
-- ``event_id`` 在同一 Run 内单调递增，可作为 SSE 重连游标（B06 使用）；
+- ``event_id`` 在同一 Run 内单调递增，可作为 SSE 重连游标；
 - Event 在 retention window 内 append-only，且在同一 Run 内按 ``event_id`` 有序；
 - ``progress`` 是安全 action summary，绝不能是 raw chain-of-thought；
 - Runtime Event 独立于 HTTP：本模块不得 import FastAPI/SSE 任何内容。

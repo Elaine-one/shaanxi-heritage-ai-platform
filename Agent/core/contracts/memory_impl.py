@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """v1.0 契约的内存测试替身（仅测试与本地开发；禁止生产使用）。
 
-依据正式规格 §3.2："in-memory checkpointer 仅允许用于测试"。本模块提供的
-实现不持久化、不跨进程、不承担任何生产职责；生产实现属 B02（checkpoint
-repository）与 B03（运行时 store 绑定）。
+in-memory checkpointer 仅允许用于测试。本模块提供的实现不持久化、不跨
+进程、不承担任何生产职责；生产实现位于
+``Agent/infrastructure/persistence``，由组合根显式注入。
 
 设计要点：
 - ``InMemoryRuntimeEventStore`` 按 Run 维护单调 ``event_id``（从 1 开始），
-  ``append`` 返回分配了 id 的不可变副本；``list_events`` 支持
-  ``after_event_id`` 游标（支撑 D-09 Clarification 的有限事件续传语义）；
+  ``append`` 返回分配了 id 的不可变副本，并对 DONE 按 Run 去重；
+  ``list_events`` 支持 ``after_event_id`` 游标（有限事件续传语义）；
 - ``InMemoryCheckpointProvider`` 以"最后一次写入为准"保存状态，version
-  单调递增；无历史栈（rollback 不在 v1.0 范围，D-09）。
+  单调递增；无历史栈（rollback 不在当前范围）。
 """
 
 from __future__ import annotations
@@ -28,8 +28,10 @@ __all__ = ["InMemoryRuntimeEventStore", "InMemoryCheckpointProvider"]
 class InMemoryRuntimeEventStore:
     """线程安全的进程内事件存储（测试替身）。
 
-    每个 ``(thread_id, run_id)`` 拥有独立递增的 ``event_id`` 序列；
-    保留窗口语义在 B06 的 retention 策略中实现，本替身保存全部事件。
+    每个 ``run_id`` 拥有独立递增的 ``event_id`` 序列；与生产事件存储一致，
+    DONE 事件按 Run 去重（返回已存在的 DONE，不重复分配 id），同 Run 不同
+    Thread 的完成事件视为身份冲突。保留窗口语义不由本替身实现；它保存
+    全部事件。
     """
 
     def __init__(self) -> None:
@@ -38,7 +40,7 @@ class InMemoryRuntimeEventStore:
         self._counters: dict[str, int] = {}
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
-        """落账事件：分配 Run 内单调 ``event_id``（从 1 开始）。"""
+        """落账事件：分配 Run 内单调 ``event_id``（从 1 开始）；DONE 幂等。"""
         with self._lock:
             if event.type is EventType.DONE:
                 prior = next((row for row in self._by_run.get(event.run_id, ()) if row.type is EventType.DONE), None)

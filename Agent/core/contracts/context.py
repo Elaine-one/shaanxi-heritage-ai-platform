@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""v1.0 Context Assembly 唯一契约（正式规格 §7.1 / 决策 D-08）。
+"""v1.0 Context Assembly 唯一契约。
 
 这是 ``ContextRequest / ContextOutput / AssemblyBudget / ContextAssembler``
 的**唯一公共归属**：核心依赖注入边界（``HarnessDependencies.context_assembler``）
-必须引用本模块协议（``ContextRequest -> ContextOutput``），不再使用
-``Mapping[str, Any] -> Any`` 占位。`Agent/context/v1_context.py` 只保留
-实现（``PriorityContextAssembler``）并从本模块导入类型。
+必须引用本模块协议（``ContextRequest -> ContextOutput``），不使用
+``Mapping[str, Any] -> Any`` 占位。`Agent/context/v1_context.py` 只保留实现
+（``PriorityContextAssembler``）并从本模块导入类型。
 
 Owner 边界：
-- Full Transcript 由 B02 Transcript owner 持有；Context 只携带
+- Full Transcript 由 TranscriptRepository 持有；Context 只携带
   ``recent_window_refs``（message_id 引用）与 ``summary_reference``；
 - plan/revision 仅以稳定 ID 引用进入；用户偏好来自 personalization；
   知识证据来自 knowledge；
@@ -16,9 +16,8 @@ Owner 边界：
   对象、完整检索缓存、完整 Transcript 正文）由 ``extra="forbid"`` +
   ``model_validator`` 防绕过共同保证。
 
-依赖方向：本模块只依赖 ``pydantic`` 与 ``core.contracts.protocols``
-（``freeze_immutable_value``/``unfreeze_json``），不 import
-``Agent/context``、旧业务模块或 HTTP/API 层。``memory_facts`` /
+依赖方向：本模块只依赖 ``pydantic`` 与同包 ``identities``/``immutable``，不
+import ``Agent.context``、旧业务模块或 HTTP/API 层。``memory_facts`` /
 ``knowledge_evidence`` 的类型校验在 validator 内延迟 import，避免与
 personalization/knowledge 的循环依赖。
 """
@@ -54,9 +53,10 @@ __all__ = [
     "TranscriptResolutionError",
 ]
 
-# canonical message_id 形态（与 B01/B02 体系一致）：
-# - 纯小写 UUID（B01 new_message_id）
-# - B02/B03 产物：msg-<uuid>-<suffix>（suffix 为字母数字/连字符）
+# canonical message_id 形态：
+# - 纯小写 UUID（new_message_id）
+# - 运行期产物：msg-<uuid>-<suffix>（当前正则只接受小写字母/数字后缀，
+#   不接受连字符）
 _MESSAGE_ID_PATTERN: re.Pattern[str] = re.compile(
     r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"|msg-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[a-z0-9]+)$"
@@ -87,8 +87,8 @@ class MessageReference(BaseModel):
     """稳定、可验证的 Transcript message 引用（带 Thread owner，禁止承载正文）。
 
     必须携带所属 ``thread_id``（owner 绑定），并接受 canonical message_id
-    形态（B01 纯小写 UUID，或 B02/B03 的 ``msg-<uuid>-<suffix>``）；
-    自然语言段落/任意文本/跨 Thread 引用（由 ContextRequest owner 校验）被拒绝。
+    形态（纯小写 UUID，或 ``msg-<uuid>-<suffix>``）；自然语言段落/任意
+    文本/跨 Thread 引用（由 ContextRequest owner 校验）被拒绝。
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -186,7 +186,7 @@ class ResolvedTranscriptMessage(BaseModel):
 
 
 class AssemblyBudget(BaseModel):
-    """唯一 assembly budget（D-08：单一 owner，禁止多点裁剪）。"""
+    """唯一 assembly budget（单一 owner，禁止平行裁剪路径）。"""
 
     model_config = ConfigDict(frozen=True)
 
@@ -235,7 +235,7 @@ class ContextRequest(BaseModel):
     active_skill_refs: list[str] = Field(default_factory=list)
     # 技能目录（Level 1）：预渲染成"name — description"的文本块，常驻模型上下文
     # 供其选择技能。技能**正文不在这里**——模型经 ``load_skill`` 取回后由工具
-    # 结果承载（渐进披露：未选中的技能正文不进入模型输入，§7.2）。
+    # 结果承载（渐进披露：未选中的技能正文不进入模型输入）。
     skill_catalogue: str = Field(default="")
     # 元素在 validator 内延迟校验为 UserMemoryFact / KnowledgeEvidence；
     # 声明为 list[Any] 仅为避免 import 循环，运行时严格 isinstance 收窄。
@@ -355,7 +355,7 @@ class ContextOutput(BaseModel):
 
 @runtime_checkable
 class ContextAssembler(Protocol):
-    """唯一 model-input 组装职责（收窄 B01 占位；§7.1）。"""
+    """唯一 model-input 组装职责（收窄占位协议）。"""
 
     def assemble(self, request: ContextRequest) -> ContextOutput:
         """组装有预算、带 provenance 的 model input；不写第二份 conversation truth。"""
@@ -363,7 +363,7 @@ class ContextAssembler(Protocol):
 
 
 class TranscriptResolutionError(ValueError):
-    """Transcript 内容解析失败的统一安全错误（fail-closed；B07-C4 修正批次）。
+    """Transcript 内容解析失败的统一安全错误（fail-closed）。
 
     触发场景：引用与 Thread 不一致、跨 owner/跨 Thread、伪造或不存在
     message_id、重复/缺失/顺序错配、actor 缺失或无权读取、Thread 不存在
@@ -375,7 +375,7 @@ class TranscriptResolutionError(ValueError):
 
 @runtime_checkable
 class TranscriptContextResolver(Protocol):
-    """显式、只读、可注入的 Transcript 内容解析边界（§7.1）。
+    """显式、只读、可注入的 Transcript 内容解析边界。
 
     唯一职责：根据已验证的 ``thread_id``、``actor_user_id`` 与显式
     :class:`MessageReference` 列表，从 Transcript owner

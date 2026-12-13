@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Heritage Agent v1.0 核心契约与基础设施（B01）。
+"""Heritage Agent v1.0 核心契约公共导入面。
 
-本包是 B01 的唯一新增生产边界：canonical ID、状态枚举、Runtime Event、
-Harness Error、运行时限制配置、最小 capability 协议与内存测试替身。
+本包集中定义 canonical ID、状态枚举、Runtime Event、Harness Error、运行时
+限制配置、Context 契约、最小 capability 协议与内存测试替身。
 
 使用规则：
-- 所有 v1.0 批次应从 ``Agent.core.contracts`` 导入这些契约；
-- 本包不得 import 旧业务模块（``Agent.agent``/``Agent.api``/``Agent.memory``/
-  ``Agent.services`` 等），保持单向依赖；
-- 完整 Harness 运行时属 B03；Transcript/Recovery repository 属 B02；
-  Context/Compaction 语义属 B04；Plan/Revision/Artifact 领域属 B05。
+- 跨层共享的类型与错误契约从 ``Agent.core.contracts`` 导入；
+- 本包不依赖 ``Agent.api_v1``/``Agent.runtime``/``Agent.infrastructure``，
+  导入期不读取环境、不创建外部客户端；
+- 具体存储与会话生命周期实现在基础设施包，模型 provider 在 runtime 边界；
+  它们均由组合根显式注入。
 """
 
 from .context import (
@@ -112,7 +112,7 @@ __all__ = [
     "ToolDescriptor",
     "ModelFactory",
     "HarnessDependencies",
-    # Context 契约（B04 唯一公共归属，显式导出）
+    # Context 契约（唯一公共归属，显式导出）
     "ContextSource",
     "MessageReference",
     "SummaryReference",

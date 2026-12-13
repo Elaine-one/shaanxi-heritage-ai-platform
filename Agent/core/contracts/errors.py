@@ -1,16 +1,12 @@
 # -*- coding: utf-8 -*-
-"""v1.0 Harness Error Contract（正式规格 §8 / 目标架构"运行时事件"）。
+"""v1.0 Harness Error Contract。
 
 约束：
 - Error 必须具有稳定 machine ``code``、安全 ``message``、``retryable``、
   可选 safe ``details``、``run_id`` 与 correlation ID；
 - HTTP 与 SSE 必须映射同一错误的不同表示，不得重新包装任意 exception string；
-- 本模块提供纯函数 HTTP 状态映射；SSE 映射属 B06 的 Runtime Event adapter，
-  本模块不得 import FastAPI/SSE。
-
-迁移点（B01 不改动旧代码，仅登记）：旧 `Agent/api/error_models.py` 的
-``error_response``/``ErrorDetail`` 与本契约重叠，属 P-API-04 的迁移对象，
-应在 B06 canonical API 落地时由统一错误映射替代。
+- 本模块提供纯函数 HTTP 状态映射；SSE adapter 位于 ``api_v1``，本模块
+  不得 import FastAPI/SSE。
 """
 
 from __future__ import annotations
@@ -25,7 +21,7 @@ __all__ = ["HarnessError", "HarnessRuntimeError", "http_status_for"]
 
 
 class HarnessError(BaseModel):
-    """Harness 统一错误模型（正式规格 §8）。
+    """Harness 统一错误模型。
 
     ``message`` 必须是面向用户的安全文本；内部异常细节只能放入
     ``details`` 且必须先经脱敏（禁止密码/Token/Cookie/连接串）。
@@ -91,7 +87,7 @@ _HTTP_STATUS_MAP: Final[dict[ErrorCode, int]] = {
 
 
 class HarnessRuntimeError(RuntimeError):
-    """运行时异常：携带统一的 ``HarnessError`` 数据契约（B01 契约的抛错通道）。
+    """运行时异常：携带统一的 ``HarnessError`` 数据契约（统一抛错通道）。
 
     位于 core 契约层而非 runtime：domain / infrastructure 的领域校验同样需要
     抛出带稳定 ``code`` 的错误，但不应反向依赖 runtime（依赖倒置）。运行时
@@ -138,18 +134,16 @@ class HarnessRuntimeError(RuntimeError):
 
 
 def http_status_for(code: ErrorCode) -> int:
-    """返回错误码对应的 HTTP 状态（纯函数；SSE 映射属 B06）。
+    """返回错误码对应的 HTTP 状态（纯函数）。
 
-    映射设计说明：
-    - 404：资源不存在类；403：授权拒绝；409：状态冲突类
-      （busy / cancelled / already finished / invalid resume / revision conflict）；
-    - 410：interaction 已过期（gone 语义）；
-    - 422：请求校验失败；
+    映射口径：
+    - 404：资源不存在类；403：授权/CSRF 拒绝；409：状态冲突类
+      （busy / cancelled / already finished / limit exceeded / invalid resume /
+      revision conflict / retirement refused）；
+    - 401：统一认证失败；410：interaction 已过期（gone 语义）；
+    - 422：请求校验失败；429：知识问答限流；
     - 500：Harness/工具/检查点内部失败；
-    - 503：知识后端降级（可重试的依赖不可用语义）；
-    - 401/403/503（§8.1 认证扩展）：统一认证失败 / CSRF 校验失败 /
-      身份验证上游不可用（retryable）；
-    - 503/502（§8.2 模型 provider 扩展）：模型服务不可用（retryable）/
-      模型服务拒绝或返回不可解析结果（bad gateway 语义，不可重试）。
+    - 502：模型 provider 拒绝或返回不可解析结果（不可重试）；
+    - 503：依赖不可用（知识降级、身份验证上游、模型服务、规划能力）。
     """
     return _HTTP_STATUS_MAP[code]

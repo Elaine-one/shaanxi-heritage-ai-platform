@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """v1.0 Canonical Identity — 核心领域标识。
 
-依据《正式规格》§2：
+规则：
 - 客户端必须将所有 ID 视为不透明值；
 - ``thread_id`` 是 LangGraph checkpointer 的唯一定位键，稳定且不透明；
 - ``run_id`` 标识一次执行尝试，永不复用；
 - 旧 ``session_id``/``plan_id``/edit-session ID/PDF task ID 仅作兼容标识，
-  须经有期限 adapter 映射，不得成为新的 state owner（映射 adapter 属 B06/B07）。
+  须经有期限 adapter 映射，不得成为新的 state owner。
 
 本模块只提供 ID 的生成工厂与校验，不承载任何业务状态。
 """
@@ -77,42 +77,42 @@ def _new_id(kind: str) -> str:
 
 
 def new_thread_id() -> str:
-    """生成新的 ``thread_id``（§2：稳定、不透明的持久 Thread 标识）。"""
+    """生成新的 ``thread_id``（稳定、不透明的持久 Thread 标识）。"""
     return _new_id("thread_id")
 
 
 def new_run_id() -> str:
-    """生成新的 ``run_id``（§2：一次执行尝试，永不复用）。"""
+    """生成新的 ``run_id``（一次执行尝试，永不复用）。"""
     return _new_id("run_id")
 
 
 def new_interaction_id() -> str:
-    """生成新的 ``interaction_id``（§2：一个 Run 下的一次待处理交互）。"""
+    """生成新的 ``interaction_id``（一个 Run 下的一次待处理交互）。"""
     return _new_id("interaction_id")
 
 
 def new_plan_id() -> str:
-    """生成新的 ``plan_id``（§2：稳定领域标识，绝不是后台 task ID）。"""
+    """生成新的 ``plan_id``（稳定领域标识，绝不是后台 task ID）。"""
     return _new_id("plan_id")
 
 
 def new_revision_id() -> str:
-    """生成新的 ``revision_id``（§2：不可变、标识 candidate 或 committed revision）。"""
+    """生成新的 ``revision_id``（不可变、标识 candidate 或 committed revision）。"""
     return _new_id("revision_id")
 
 
 def new_artifact_id() -> str:
-    """生成新的 ``artifact_id``（§2：一个 Revision 所属 Artifact）。"""
+    """生成新的 ``artifact_id``（一个 Revision 所属 Artifact）。"""
     return _new_id("artifact_id")
 
 
 def new_message_id() -> str:
-    """生成新的 ``message_id``（§2：稳定、有序、可被 provenance 引用）。"""
+    """生成新的 ``message_id``（稳定、有序、可被 provenance 引用）。"""
     return _new_id("message_id")
 
 
 def new_draft_id() -> str:
-    """生成新的 ``draft_id``（§7.5：规划草稿，每 Thread 至多一份）。"""
+    """生成新的 ``draft_id``（规划草稿，每 Thread 至多一份）。"""
     return _new_id("draft_id")
 
 

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Core contracts for the canonical Agent.
+"""Shared contracts and configuration constants for the canonical Agent.
 
-Importing ``Agent.core.contracts`` must not eagerly load the retired legacy
-startup/resource-manager stack. Legacy modules, while they are being removed,
-must be imported by their explicit module path only.
+This package holds transport-agnostic types only: importing it must not read
+the environment, open clients or start background resources. Runtime assembly
+belongs to ``Agent.bootstrap``; the execution boundary belongs to
+``Agent.runtime``.
 """

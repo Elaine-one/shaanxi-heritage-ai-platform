@@ -1,16 +1,18 @@
 # -*- coding: utf-8 -*-
-"""v1.0 运行时限制配置 — B01 的唯一配置归属边界（正式规格 §5）。
+"""v1.0 运行时限制配置 — 唯一配置归属边界。
 
-约束（B01 验收标准）：
+约束：
 - Loop 必须具备 configuration key：最大 model steps、最大 tool rounds、
   wall-clock deadline、model-token budget、单 tool timeout、retry limit、
   retry backoff；
-- 每个正数限制都必须显式配置；**生产环境不存在无限制默认值**；
+- 安全上限（model steps / tool rounds / wall-clock / token budget /
+  tool timeout / retry limit）必须显式配置；**生产环境不存在无限制默认值**；
 - 缺失或非法 limit 时，启动配置校验必须失败；
-- 事件保留窗口（§8 retention window）一并在此定义。
+- 事件保留窗口一并在此定义。
 
 归属原则：本模块是运行时限制配置的**唯一**读取入口；模型配置由 canonical
-model provider 单独读取 ``LLM_*``。环境变量键名以 ``AGENT_RUN_`` 为前缀。
+model provider 单独读取 ``LLM_*``。环境变量键名以 ``AGENT_RUN_`` /
+``AGENT_*`` 为前缀。
 """
 
 from __future__ import annotations
@@ -55,24 +57,24 @@ RUNTIME_LIMIT_TUNING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_LOOP_DETECT_FREQ_HARD": "loop_detect_freq_hard",
     "AGENT_TOOL_SPILL_THRESHOLD_CHARS": "tool_spill_threshold_chars",
     "AGENT_TOOL_SPILL_FALLBACK_CHARS": "tool_spill_fallback_chars",
-    # T2-9 跨 Thread 持久计数上限（四类；全 0=不启用——这些是"会话总量
+    # 跨 Thread 持久计数上限（四类；全 0=不启用——这些是"会话总量
     # 护栏"，不是 Run 安全上限，故允许 0 表示关闭）。
     "AGENT_THREAD_MAX_MODEL_STEPS": "thread_max_model_steps",
     "AGENT_THREAD_MAX_TOOL_ROUNDS": "thread_max_tool_rounds",
     "AGENT_THREAD_MAX_INTERACTION_ROUNDS": "thread_max_interaction_rounds",
     "AGENT_THREAD_MAX_QUESTIONS": "thread_max_questions",
-    # T3 多问题批量 ask 两道护栏（每批题数 / 每 Run 题数）。
+    # 多问题批量 ask 的两道护栏（每批题数 / 每 Run 题数）。
     "AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH": "interaction_max_questions_per_batch",
     "AGENT_INTERACTION_MAX_QUESTIONS_PER_RUN": "interaction_max_questions_per_run",
-    # T4-2 知识图谱熔断（语义同 T2-3 provider 熔断，独立阈值）。
+    # 知识图谱熔断（与 provider 熔断语义相同，阈值独立）。
     "AGENT_KG_BREAKER_THRESHOLD": "kg_breaker_threshold",
     "AGENT_KG_BREAKER_OPEN_SECONDS": "kg_breaker_open_seconds",
 }
 
 
-#: 字符串型调优键（T2-1 组二审核 P1-6）：**不经 float 解析**、原样透传给
-#: 字段（合法性由字段消费方的 fail-closed 解析器负责，如
-#: ``parse_overrides``）；与数值键分表是加载器的分派依据。
+#: 字符串型调优键：**不经 float 解析**、原样透传给字段（合法性由字段
+#: 消费方的 fail-closed 解析器负责，如 ``parse_overrides``）；与数值键
+#: 分表是加载器的分派依据。
 RUNTIME_LIMIT_STRING_ENV_KEYS: Final[dict[str, str]] = {
     "AGENT_LOOP_DETECT_OVERRIDES": "loop_detect_overrides",
 }
@@ -85,13 +87,14 @@ class RuntimeLimitsError(ValueError):
 class RuntimeLimitsConfig(BaseModel):
     """有界执行循环与事件的全部限制值。
 
-    所有字段均为必填且**无默认值**——这是"生产不存在无限制默认值"的直接
-    实现：缺失任何键都会在构造时抛出 ``ValidationError``。
+    安全上限字段均为必填且**无默认值**——这是"生产不存在无限制默认值"的
+    直接实现：缺失任何安全上限键都会在构造时抛出 ``ValidationError``。
+    调优字段（退避曲线、循环检测、spill、Thread 计数、多问题批次、图谱
+    熔断）带**有界默认值**，不影响"是否允许无限执行"。
 
     ``model_token_budget`` **必须为正数**：它由 [graph_loop] 每步累加后
-    与预算比较，``0`` 会让 Run 在第一步即失败（不是"不限制"）。需要放宽
-    时填一个足够大的正整数（长行程规划实测会超过 26 万），不要填 0。
-    "0 = 不限制"曾出现在本文件与模板注释里，**从未实现**，已撤销。
+    与预算比较，``0`` 会让配置加载失败（不是"不限制"）。需要放宽时填一个
+    足够大的正整数，不要填 0。
 
     ``planning_token_budget`` 是本类唯一的**可选**字段：普通对话段用
     ``model_token_budget``；一旦该 Run 出现规划/攻略工具调用
@@ -100,9 +103,8 @@ class RuntimeLimitsConfig(BaseModel):
     高额度"惯坏"，也避免长任务被问答额度砍断。缺省 ``None`` = 沿用
     ``model_token_budget``（向后兼容既有部署）。
 
-    ``max_planning_tool_rounds`` 曾带 ``default=30``，与本类的必填声明相悖：
-    环境漏配时不会失败，而是静默按 30 运行，等于给规划 Run 留了一个隐式
-    上限。该默认值已删除（缺键即失败），规划轮数与其他限制同权。
+    ``max_planning_tool_rounds`` 与其他安全上限同为必填：环境漏配时失败，
+    不得静默回退到某个规划轮数默认值。
 
     测试环境请使用 :func:`for_testing` 工厂获取显式测试值。
     """
@@ -129,21 +131,21 @@ class RuntimeLimitsConfig(BaseModel):
     tool_timeout_seconds: int = Field(gt=0, description="单工具执行超时")
     tool_retry_limit: int = Field(gt=0, description="单工具最大重试次数")
     tool_retry_backoff_seconds: int = Field(gt=0, description="重试退避基数秒")
-    # 退避曲线的两个调优项（T1-2）。与上面的安全上限不同：**带界默认值**
+    # 退避曲线的两个调优项。与上面的安全上限不同：**带界默认值**
     # 而不是必填——它们只影响重试节奏，不影响"是否允许无限执行"；且缺省
     # 值时行为是有限且确定的（2 倍指数、60 秒封顶），不存在"无限制默认"。
     tool_retry_factor: float = Field(default=2.0, gt=1.0, description="指数退避倍率")
     tool_retry_max_delay_seconds: float = Field(
         default=60.0, gt=0, description="单次重试等待上限（秒）")
-    # 循环检测阈值（T2-1）。同上：带界默认值，不影响安全上限（步数/预算
-    # 仍在必填字段硬收口）；阈值可按工具覆盖（AGENT_LOOP_DETECT_OVERRIDES）。
+    # 循环检测阈值。同上：带界默认值，不影响安全上限（步数/预算仍在必填
+    # 字段硬收口）；阈值可按工具覆盖（AGENT_LOOP_DETECT_OVERRIDES）。
     loop_detect_warn: int = Field(default=3, ge=1, description="同一调用集警告阈值")
     loop_detect_hard: int = Field(default=5, ge=1, description="同一调用集硬停阈值")
     loop_detect_freq_warn: int = Field(default=30, ge=1, description="同工具频率警告阈值")
     loop_detect_freq_hard: int = Field(default=50, ge=1, description="同工具频率硬停阈值")
     loop_detect_overrides: str = Field(
         default="", description="按工具阈值覆盖（JSON；fail-closed 解析）")
-    # 工具输出落盘外置阈值（T2-2）。threshold=0 表示关闭 spill（模型始终
+    # 工具输出落盘外置阈值。threshold=0 表示关闭 spill（模型始终
     # 见全量，"关配置即回内联"）；fallback 只在落盘失败降级硬截断时生效。
     tool_spill_threshold_chars: int = Field(
         default=12000, ge=0,
@@ -151,7 +153,7 @@ class RuntimeLimitsConfig(BaseModel):
     tool_spill_fallback_chars: int = Field(
         default=30000, ge=1,
         description="落盘失败时硬截断上限（字符）；须 ≥ threshold")
-    # T2-9：跨 Thread 持久执行计数上限（0=不启用；新 Run 创建时拦截）。
+    # 跨 Thread 持久执行计数上限（0=不启用；新 Run 创建时拦截）。
     thread_max_model_steps: int = Field(
         default=0, ge=0, description="单个 Thread 累计模型步数上限（0=不启用）")
     thread_max_tool_rounds: int = Field(
@@ -160,12 +162,12 @@ class RuntimeLimitsConfig(BaseModel):
         default=0, ge=0, description="单个 Thread 累计问答轮数上限（0=不启用）")
     thread_max_questions: int = Field(
         default=0, ge=0, description="单个 Thread 累计提问数上限（0=不启用）")
-    # T3：多问题批量 ask 的两道护栏（对齐交接方案"每批 2–4 题"）。
+    # 多问题批量 ask 的两道护栏。
     interaction_max_questions_per_batch: int = Field(
         default=4, ge=1, description="单次 ask_user 批次的题数上限（挂起前拦截）")
     interaction_max_questions_per_run: int = Field(
         default=16, ge=1, description="单个 Run 累计提问数上限（挂起前拦截）")
-    # T4-2：知识图谱断路器（连续失败阈值 / 开窗秒数）。
+    # 知识图谱断路器（连续失败阈值 / 开窗秒数）。
     kg_breaker_threshold: int = Field(
         default=3, ge=1, description="图谱连续失败熔断阈值")
     kg_breaker_open_seconds: int = Field(
@@ -189,9 +191,9 @@ def load_runtime_limits(
         env: 显式环境映射（测试注入用）；缺省读取 ``os.environ``。
 
     Raises:
-        RuntimeLimitsError: 任一键缺失、非整数或非法——按 B01 验收标准，
-            缺失/非法 limit 必须失败，禁止静默回退默认值。token 预算同样
-            必须为正数：``0`` 在此处即失败（不留到 Run 首步才炸）。
+        RuntimeLimitsError: 任一键缺失、非整数或非法——缺失/非法 limit
+            必须失败，禁止静默回退默认值。token 预算同样必须为正数：
+            ``0`` 在配置构造期即失败，不进入 Run。
     """
     source = os.environ if env is None else env
     kwargs: dict[str, int | float] = {}
@@ -205,7 +207,7 @@ def load_runtime_limits(
             raise RuntimeLimitsError(
                 f"{env_key} 必须是正整数字符串，收到: {raw!r}"
             ) from exc
-    # 可选调优键（T1-2）：允许浮点；非法值同样 fail-closed，不静默回退。
+    # 可选调优键：允许浮点；非法值同样 fail-closed，不静默回退。
     for env_key, field_name in RUNTIME_LIMIT_TUNING_ENV_KEYS.items():
         raw = source.get(env_key)
         if raw is None:
@@ -216,7 +218,7 @@ def load_runtime_limits(
             raise RuntimeLimitsError(
                 f"{env_key} 必须是数字字符串，收到: {raw!r}"
             ) from exc
-    # 字符串型调优键（组二审核 P1-6）：原样透传，不做数值解析。
+    # 字符串型调优键：原样透传，不做数值解析。
     for env_key, field_name in RUNTIME_LIMIT_STRING_ENV_KEYS.items():
         raw = source.get(env_key)
         if raw is None:
@@ -233,11 +235,10 @@ def load_runtime_limits(
 
 
 def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
-    """启动时的显式校验入口（供未来 startup 调用）。
+    """跨字段限制的显式校验入口（``load_runtime_limits`` 末尾调用）。
 
-    当前字段级约束已排除负值与"无界默认"；此函数保留为启动校验的唯一挂接
-    点，后续若新增跨字段规则（如 deadline 与 tool timeout 的关系）在此集中
-    实现。
+    字段级约束已排除负值与"无界默认"；跨字段规则（如 spill 阈值与循环
+    检测 warn/hard 的相对关系）在此集中实现，避免分散到各消费方。
     """
     if (config.max_model_steps <= 0 or config.max_tool_rounds <= 0
             or config.max_planning_tool_rounds <= 0):
@@ -249,9 +250,9 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
         raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
     if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
         raise RuntimeLimitsError("spill 硬截断上限不得小于落盘阈值")
-    # 循环检测基准阈值同理（组二审核 P2-16）：hard < warn 会让首次重复
-    # 直接硬停，越过覆盖条目的校验直接作用于基准值。抛 RuntimeLimitsError
-    # （组二审核 P2-b）：启动入口只捕它，裸 ValueError 会甩原始 traceback。
+    # 循环检测基准阈值同理：hard < warn 会让首次重复直接硬停，越过覆盖
+    # 条目的校验直接作用于基准值。抛 RuntimeLimitsError：启动入口只捕获
+    # 该类型，裸 ValueError 会甩出原始 traceback。
     if (config.loop_detect_hard < config.loop_detect_warn
             or config.loop_detect_freq_hard < config.loop_detect_freq_warn):
         raise RuntimeLimitsError("循环检测 hard 阈值不得小于 warn 阈值")

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""递归不可变：唯一冻结/解冻语义（B04 归一）。
+"""递归不可变：唯一冻结/解冻语义。
 
 - ``freeze_immutable_value``：把 JSON 兼容值递归复制为不可变表示（唯一
-  冻结规则，B01 引入）；
+  冻结规则）；
 - ``unfreeze_json``：逆转换（MappingProxyType→dict、tuple→list、
   frozenset→list），供 Pydantic ``field_serializer(when_used="json")`` 输出
   标准 JSON 类型。
@@ -43,10 +43,10 @@ def freeze_immutable_value(value: Any) -> Any:
     属于静默错误）；``datetime`` 等自定义不可变类型不在允许集合内，请先转
     为字符串/数值。
 
-    安全隔离（B04 修正）：对 MappingProxyType 输入，**复制其当前内容到新的
-    独立结构**后再递归冻结，不原样保留原 proxy 及其底层可变对象——否则外部
-    持有的底层 dict 仍可被修改并泄漏进冻结结果。放弃对象身份幂等，保持值
-    语义幂等与安全隔离（对已冻结产物再次调用会得到内容相同的**新**结构）。
+    安全隔离：对 MappingProxyType 输入，**复制其当前内容到新的独立结构**
+    后再递归冻结，不原样保留原 proxy 及其底层可变对象——否则外部持有的
+    底层 dict 仍可被修改并泄漏进冻结结果。放弃对象身份幂等，保持值语义
+    幂等与安全隔离（对已冻结产物再次调用会得到内容相同的**新**结构）。
     """
     if isinstance(value, MappingProxyType):
         # 复制当前内容到新 dict 再递归冻结，脱离外部可变底层对象所有权。
