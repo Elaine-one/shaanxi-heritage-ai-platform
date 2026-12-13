@@ -29,7 +29,7 @@ from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
 from Agent.runtime.loop.agent_kernel.spill import apply_tool_spill
 from Agent.runtime.loop.agent_state import initial_agent_state
-from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+from Agent.runtime.loop.support import LoopRuntimeContext
 from Agent.runtime.spill_store import SpillStore
 from Agent.tools.spill_read import build_read_spill_descriptor, build_read_spill_tool
 from Agent.runtime.tools import ToolResult

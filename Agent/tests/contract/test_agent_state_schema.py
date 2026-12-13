@@ -2,12 +2,11 @@
 """T2A 新执行状态 schema 契约。
 
 锁定：
-1. ``AgentLoopState`` 与旧 ``LoopGraphState`` 键集**集合相等**（迁移 1:1 的
-   前提；旧 schema 加键而新 schema 未跟 → 本测试红，防静默丢键）；
+1. ``EXECUTION_STATE_KEYS`` 由 ``AgentLoopState`` 注解派生（防手写清单漂移），
+   且 ``initial_agent_state`` 的初值逐字段锁定（字面量对照，删键/改值即红）；
 2. ``messages`` 通道带 ``add_messages`` reducer；``jump_to`` 为私有 Ephemeral
    通道（不落 checkpoint、不接受输入）；
-3. ``initial_agent_state`` 与旧 ``initial_state`` 逐字段一致（仅多
-   ``messages`` 结构视图）；
+3. ``initial_agent_state`` 初值齐备（含 messages 结构视图以首条 user 消息起步）；
 4. ``project_messages_from_history`` 与 provider 权威口径
    ``decode_history_messages`` 同源映射，system_note 不进 LC 结构视图；
 5. create_agent + 自定义 schema 下执行键真实持久化（整个 T2A 的地基假设）。
@@ -29,12 +28,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from Agent.core.contracts import utc_now
 from Agent.runtime.loop.agent_state import (
     EXECUTION_STATE_KEYS,
-    MIGRATION_VERSION,
     AgentLoopState,
     initial_agent_state,
     project_messages_from_history,
 )
-from Agent.runtime.loop.graph_loop import LoopGraphState, initial_state
 from Agent.runtime.loop.model_history import (
     assistant_entry,
     interaction_entry,
@@ -43,25 +40,16 @@ from Agent.runtime.loop.model_history import (
 
 
 class TestSchemaParity:
-    def test_execution_keys_equal_legacy_schema(self):
-        """新 schema 执行键 = 旧 LoopGraphState 键（集合相等，1:1 搬运）。"""
-        legacy_keys = set(LoopGraphState.__annotations__)
-        assert set(LoopGraphState.__annotations__) <= EXECUTION_STATE_KEYS
-        assert EXECUTION_STATE_KEYS - set(LoopGraphState.__annotations__) == {
-            "migration_version", "migration_kind", "batch_plan",
-            "loop_call_window", "loop_tool_freq", "loop_warning_pending",
-            "loop_recorded_round", "promoted_tools", "question_count",
-            # 预算中断标记（恢复上下文来源；旧图无此键，随内核新增）
-            "budget_exhausted",
-            # 终答声明提示状态（与覆盖缺口补稿提示分离；旧图无此键）
-            "turn_claim_nudged", "turn_claim_note",
-            # 空终答确认提示状态（旧图无此键，随内核新增）
-            "empty_final_nudged",
-            # 长度触顶自动续写计数（旧图无此键，随内核新增）
-            "length_continuations",
-        }
-        # 41 个执行键一个不多一个不少（迁移标记 + 新内核批级通道除外）
-        assert len(legacy_keys & EXECUTION_STATE_KEYS) == len(legacy_keys)
+    def test_execution_keys_derived_from_annotations(self):
+        """执行键集 = AgentLoopState 注解减框架自有键（派生单一来源）。"""
+        from Agent.runtime.loop.agent_state import _AGENT_STATE_OWN_KEYS
+
+        assert EXECUTION_STATE_KEYS == (
+            frozenset(AgentLoopState.__annotations__) - _AGENT_STATE_OWN_KEYS)
+        # 内核自有通道键必须在执行集内（防注解增减漂移）
+        for key in ("batch_plan", "budget_exhausted", "turn_claim_nudged",
+                    "turn_claim_note", "empty_final_nudged", "length_continuations"):
+            assert key in EXECUTION_STATE_KEYS
 
     def test_messages_channel_inherits_add_messages(self):
         """messages 注解与 AgentState 全等：reducer 语义（add_messages）
@@ -79,28 +67,68 @@ class TestSchemaParity:
 
 
 class TestInitialStateParity:
-    def test_initial_agent_state_matches_legacy_field_for_field(self):
+    def test_initial_agent_state_matches_locked_literal(self):
+        """初值逐字段锁定：删任一执行键、改任一默认值即红。
+
+        ``deadline`` 为运行时派生值（单独断言在未来），``messages`` 是
+        唯一视图键；其余键与值以字面量全等锁定——防"初值只写消费方不写
+        声明"一类漂移（执行键集本身由注解派生，见
+        ``test_execution_keys_derived_from_annotations``）。
+        """
         user_input = "帮我规划三天行程"
-        legacy = initial_state(
-            user_input=user_input, deadline_seconds=600,
-            max_tool_rounds=12, max_model_steps=9,
-        )
         new = initial_agent_state(
             user_input=user_input, deadline_seconds=600,
             max_tool_rounds=12, max_model_steps=9,
         )
-        for key, value in legacy.items():
-            if key == "deadline":
-                # 两次 utc_now() 跨秒边界会差 1µs——逐字相等是时间边界
-                # flaky；deadline 校验语义（ISO 且为未来时刻）而非字面量。
-                assert datetime.fromisoformat(new["deadline"]) > utc_now() - timedelta(seconds=5)
-                continue
-            assert new[key] == value, f"字段不一致: {key}"
-        # 唯一新增：messages 结构视图以首条 user 消息起步
+        assert set(new) - EXECUTION_STATE_KEYS == {"messages"}
         assert new["messages"] == [HumanMessage(content=user_input)]
-        # 新初值不含迁移标记
-        assert "migration_version" not in new
-        assert "migration_kind" not in new
+        assert datetime.fromisoformat(new["deadline"]) > utc_now() - timedelta(seconds=5)
+        actual = {k: v for k, v in new.items() if k not in ("messages", "deadline")}
+        assert actual == {
+            "budget_exhausted": False,
+            "content_parts": [],
+            "conversation_context_checkpoint": {},
+            "empty_final_nudged": False,
+            "initial_user_input": user_input,
+            "interaction": None,
+            "interaction_count": 0,
+            "interaction_history": [],
+            "length_continuations": 0,
+            "loop_call_window": [],
+            "loop_recorded_round": -1,
+            "loop_tool_freq": {},
+            "loop_warning_pending": "",
+            "model_history": [],
+            "model_step_limit": 9,
+            "model_steps": 0,
+            "no_progress_nudged": [],
+            "no_progress_rounds": 0,
+            "pending_calls": [],
+            "pending_tool_results": [],
+            "planning_active": False,
+            "planning_has_revision": False,
+            "prior_tool_calls": [],
+            "promoted_tools": {"catalog_hash": "", "tools": []},
+            "question_count": 0,
+            "route": "",
+            "suspended_at": None,
+            "task_completion_nudged": False,
+            "task_finalizing": False,
+            "task_policy_key": "",
+            "tool_call_signatures": {},
+            "tool_failure_nudged": [],
+            "tool_failure_streaks": {},
+            "tool_round_limit": 12,
+            "tool_rounds": 0,
+            "tool_signature_record_ids": {},
+            "total_tokens": 0,
+            "turn_claim_active": False,
+            "turn_claim_baseline": {},
+            "turn_claim_note": "",
+            "turn_claim_nudged": False,
+            "turn_claim_receipts": {},
+            "user_input": user_input,
+        }
 
     def test_initial_values_are_json_compatible(self):
         new = initial_agent_state(user_input="hi", deadline_seconds=60)
@@ -208,15 +236,3 @@ class TestCreateAgentCarriesCustomChannels:
         # 初值执行键经一次真实执行仍在（未被 create_agent 内部重置/丢弃）
         assert snap.values["initial_user_input"] == "规划"
         assert isinstance(snap.values["messages"], list)
-
-    def test_migration_markers_absent_for_fresh_runs(self):
-        agent = create_agent(
-            model=_PassthroughModel(), tools=[], system_prompt=None,
-            state_schema=AgentLoopState, checkpointer=InMemorySaver(),
-        )
-        config = {"configurable": {"thread_id": "schema-t2"}}
-        asyncio.run(agent.ainvoke(
-            initial_agent_state(user_input="hi", deadline_seconds=60), config))
-        snap = asyncio.run(agent.aget_state(config))
-        assert "migration_version" not in snap.values
-        assert "migration_kind" not in snap.values

@@ -283,7 +283,7 @@ class TestKernelIntegration:
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from _runtime_fakes import FakeModel
 
         store = InMemoryRuntimeEventStore()
@@ -377,7 +377,7 @@ class TestKernelIntegration:
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from _runtime_fakes import FakeModel
 
         calls = [{"name": "query_heritage_graph", "arguments": {"name": "皮影"}}]
@@ -411,7 +411,7 @@ class TestDanglingToolCallFailFast:
         from Agent.runtime.errors import HarnessRuntimeError
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from langchain_core.messages import AIMessage
         from langgraph.checkpoint.memory import InMemorySaver
         from _runtime_fakes import FakeModel
@@ -555,7 +555,7 @@ class TestRound2Remediation:
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from _runtime_fakes import FakeModel, make_tool, tool_call
 
         executed = []

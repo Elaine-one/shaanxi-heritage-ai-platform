@@ -31,7 +31,7 @@ from Agent.core.contracts import ErrorCode
 
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ToolCallRequest
-from ..graph_loop import _deadline, _tool_result_from_dict, _tool_result_to_dict
+from ..support import _deadline, _tool_result_from_dict, _tool_result_to_dict
 from .adapter import ASK_USER_TOOL_NAME
 from .execution import (
     build_tool_execution_context,

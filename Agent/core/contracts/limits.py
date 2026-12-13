@@ -92,7 +92,7 @@ class RuntimeLimitsConfig(BaseModel):
     调优字段（退避曲线、循环检测、spill、Thread 计数、多问题批次、图谱
     熔断）带**有界默认值**，不影响"是否允许无限执行"。
 
-    ``model_token_budget`` **必须为正数**：它由 [graph_loop] 每步累加后
+    ``model_token_budget`` **必须为正数**：它由执行内核每步累加后
     与预算比较，``0`` 会让配置加载失败（不是"不限制"）。需要放宽时填一个
     足够大的正整数，不要填 0。
 

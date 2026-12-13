@@ -39,9 +39,8 @@ PROD_ROOTS = ("runtime", "core", "api_v1", "tools", "orchestration", "domain",
               "scripts", "knowledge", "personalization")
 
 #: 已知"仅作为兼容/迁移保留"的模块（零生产引用是预期，不算过期）。
-COMPAT_MODULES = {
-    "Agent.runtime.loop.graph_loop",       # 旧图仅作迁移读取器
-}
+#: 当前无此类模块（旧图及其迁移读取器已删除，无存量兼容面）。
+COMPAT_MODULES: set[str] = set()
 
 _FAKE_PATTERNS = (
     "object.__new__", "SimpleNamespace(", "class Fake", "class _Fake",
@@ -193,8 +192,8 @@ def render_summary(records: list[dict]) -> str:
         f"- 合计需人工复核：**{len(flagged)}** 个文件",
         "",
         "> 判定口径：\"生产零引用\"= 该测试 import 的生产模块在 "
-        f"{'/'.join(PROD_ROOTS)} 中没有任何文本引用（`graph_loop` 等已知"
-        "兼容模块已排除）。\"替身密度高\"= 文件内命中 ≥2 个替身写法标记"
+        f"{'/'.join(PROD_ROOTS)} 中没有任何文本引用（已知兼容模块已"
+        "排除）。\"替身密度高\"= 文件内命中 ≥2 个替身写法标记"
         "（`object.__new__`/`SimpleNamespace(`/`class Fake`/…）——这类是"
         "审核反复抓出\"测试绿但生产不可达\"的高发区，**应改写为经生产装配的"
         "用例，而非删除**。",

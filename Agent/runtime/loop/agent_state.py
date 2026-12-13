@@ -8,18 +8,15 @@
   ``model_history`` 为唯一权威——模型输入由中间件从 state 的
   ``model_history`` 装配，create_agent 以 ``system_prompt=None`` 运行
   （单一 system 来源，P0-8）。
-- **执行键**与旧 ``LoopGraphState`` 一一对应（迁移器 1:1 搬运，不丢
-  不造；契约测试锁定两集合相等，旧 schema 加键而新 schema 未跟会直接红）。
+- **执行键**全部声明在本 schema（LangGraph 静默丢弃未声明键）；
+  契约测试锁定执行键集与初值覆盖，防新增键只写消费方不写声明。
 - 其余通道维持 LangGraph 默认 LastValue：执行逻辑在中间件中顺序执行且每
-  次返回完整替换值（与旧图同型），无需额外 reducer；``messages`` 是唯一
+  次返回完整替换值，无需额外 reducer；``messages`` 是唯一
   带 reducer 的通道。
-- ``migration_version``/``migration_kind`` 仅由 checkpoint 迁移器写入，
-  标识现场来源（新执行现场无这两个键）；重复迁移据此幂等短路。
 
-序列化边界变化（相对旧图）：旧图状态只含 JSON 兼容值；新图 ``messages``
-通道持有 LC ``BaseMessage`` 对象，由 checkpointer 的 serde 处理；我们的 41
-个执行键仍全部保持 JSON 兼容（``initial_agent_state`` 与迁移器输出都不引入
-非 JSON 值）。
+序列化边界：``messages`` 通道持有 LC ``BaseMessage`` 对象，由
+checkpointer 的 serde 处理；执行键全部保持 JSON 兼容
+（``initial_agent_state`` 不引入非 JSON 值）。
 """
 
 from __future__ import annotations
@@ -33,34 +30,29 @@ from langchain.agents.middleware.types import AgentState
 
 from Agent.core.contracts import utc_now
 
-# 避免循环依赖：经包内绝对路径引用（graph_loop 不 import 本模块）。
+# 经包内路径引用语义历史解码（model_history）。
 from .model_history import decode_history_messages
 
 __all__ = [
     "AgentLoopState",
     "EXECUTION_STATE_KEYS",
-    "MIGRATION_VERSION",
     "initial_agent_state",
     "project_messages_from_history",
 ]
 
 
-#: 迁移现场标记版本（迁移器输出；schema 变更时递增并同步迁移器）。
-MIGRATION_VERSION = 1
-
-
 class AgentLoopState(AgentState, total=False):
     """执行图状态（checkpoint 持久化）。
 
-    LangGraph 会静默丢弃未声明键——新增状态字段必须同时声明在这里，且
-    ``test_agent_state_schema`` 会对照旧 ``LoopGraphState`` 防漂移。
+    LangGraph 会静默丢弃未声明键——新增状态字段必须同时声明在这里，
+    且 ``test_agent_state_schema`` 锁定执行键集与初值覆盖。
     """
 
     # ── LC 结构视图（AgentState 原生） ──────────────────────────────────
     # messages: Annotated[list[AnyMessage], add_messages]（继承自 AgentState）
     # jump_to: EphemeralValue（继承，不落 checkpoint）
 
-    # ── 执行键（与旧 LoopGraphState 1:1；注释语义见旧 schema） ──────────
+    # ── 执行键（checkpoint 持久化；仅 JSON 兼容值） ───────────────────
     user_input: str
     initial_user_input: str
     pending_tool_results: list[dict[str, Any]]
@@ -128,9 +120,6 @@ class AgentLoopState(AgentState, total=False):
     stage_journal_version: int
     execution_archive_version: int
     execution_scope: dict[str, Any]
-    # ── 迁移标记（仅迁移器写入；新执行现场不含） ────────────────────────
-    migration_version: int
-    migration_kind: str
     # ── 新内核批级通道（旧图无对应；T2A 内核专用） ──────────────────────
     # after_model（批规划）写入：call_id → 决策
     # {"kind": "reject"|"activation"|"scheduled", ...}；工具节点消费，
@@ -161,8 +150,7 @@ _AGENT_STATE_OWN_KEYS = frozenset({
     "messages", "jump_to", "structured_response",
 })
 
-#: 新图承载的全部执行键（= 旧 LoopGraphState 键集 + 迁移标记）。
-#: 迁移器与回执校验共用这一份清单，不手工复制。
+#: 全部执行键（由注解派生，与回执校验共用同一清单，不手工复制）。
 EXECUTION_STATE_KEYS: frozenset[str] = (
     frozenset(AgentLoopState.__annotations__) - _AGENT_STATE_OWN_KEYS
 )
@@ -175,10 +163,10 @@ def initial_agent_state(
     planning_claim_baseline: dict[str, Any] | None = None,
     planning_claim_active: bool = False,
 ) -> dict[str, Any]:
-    """首次执行（非 resume）的初始状态（与旧 ``initial_state`` 同型）。
+    """首次执行（非 resume）的初始状态。
 
-    相对旧图的唯一差异：``messages`` 以首条 user 消息起步（LC 结构视图）；
-    其余执行键的初值逐字段一致（契约测试对照旧 ``initial_state`` 锁定）。
+    ``messages`` 以首条 user 消息起步（LC 结构视图）；其余执行键的初值
+    由契约测试逐字段锁定（``test_agent_state_schema``）。
 
     ``planning_active``：组装方按仓储状态预置（需求草稿已建、工作稿未落）
     ——规划前的必要研究直接用规划段预算，不靠模型先调规划工具。

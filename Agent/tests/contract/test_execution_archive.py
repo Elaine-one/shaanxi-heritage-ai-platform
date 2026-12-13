@@ -154,12 +154,12 @@ def test_waiting_checkpoint_requires_original_archive_or_preserves_legacy_mode(o
 
 def test_archive_commit_cannot_hide_an_expired_execution_deadline(monkeypatch):
     from datetime import timedelta
-    # A：归档同步的时钟源在内核 execution 模块（旧图在 graph_loop）。
-    from Agent.runtime.loop import graph_loop
+    # A：归档同步的时钟源在内核 execution 模块。
+    from Agent.core.contracts import utc_now as _utc_now
     from Agent.runtime.loop.agent_kernel import execution as kernel_execution
 
     async def scenario():
-        clock = [graph_loop.utc_now()]
+        clock = [_utc_now()]
         monkeypatch.setattr(kernel_execution, "utc_now", lambda: clock[0])
         class Archive(InMemoryExecutionArchive):
             def sync(self, **kwargs):

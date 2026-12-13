@@ -209,7 +209,7 @@ class TestAbandonedReservationAccounting:
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from Agent.runtime.model_accounting import AttemptAccounting
         from Agent.runtime.model_provider import (
             ModelProviderFailureError,
@@ -268,7 +268,7 @@ class TestAbandonedReservationAccounting:
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from Agent.runtime.model_accounting import AttemptAccounting
         from Agent.runtime.model_provider import (
             ModelProviderFailureError,
@@ -277,7 +277,7 @@ class TestAbandonedReservationAccounting:
         from _runtime_fakes import FakeModel
 
         calls = {"n": 0}
-        from Agent.runtime.loop.graph_loop import derived_output_limit
+        from Agent.runtime.loop.support import derived_output_limit
 
         # input 100 + 单步输出上限（按剩余段预算派生，普通段 128000 → 16384）
         failed_reserve = 100 + derived_output_limit(128000)

@@ -300,7 +300,7 @@ async def retrieve_run_knowledge(
             raise _knowledge_error()
         return ()
     # Profile 策略是检索的开关：显式关闭（如 default 工作台档）时跳过装配期
-    # 检索。知识问答的来源由检索工具路径投影（graph_loop 的 RAG 工具
+    # 检索。知识问答的来源由检索工具路径投影（执行内核的 RAG 工具
     # sources 投影）；否则任意消息都会以原话做向量检索并投影弱相关来源。
     if profile_policy is not None and not policy_requires_knowledge:
         return ()

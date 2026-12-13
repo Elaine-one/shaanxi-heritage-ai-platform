@@ -38,7 +38,7 @@ from Agent.runtime.task_policy import SAVED_TASK_STATUSES, task_saved_before_pro
 from Agent.runtime.visible_text import VisibleTextRedactor, redact_visible_text
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 from Agent.runtime.types import InteractionRequest
-from ..graph_loop import (
+from ..support import (
     _MAX_INTERACTIONS_PER_RUN,
     _budget_exhausted_note,
     _check_limits,
@@ -56,13 +56,16 @@ from ..graph_loop import (
     _tool_round_limit,
     derived_output_limit,
     _interaction_to_dict,
-    history_from_state,
+)
+from ..model_history import (
     assistant_entry,
-    system_note_entry,
+    history_from_state,
     interaction_entry,
+    research_record_id,
+    system_note_entry,
+    tool_call_signature,
     tool_exchange_entry,
 )
-from ..model_history import research_record_id, tool_call_signature
 from .spill import apply_tool_spill
 from Agent.runtime.model_provider import ModelProviderFailureKind
 from Agent.runtime.interaction_batch import (
@@ -2117,10 +2120,10 @@ class AgentStepsMiddleware(AgentMiddleware):
 
 
 # ── 模块级工具 ────────────────────────────────────────────────────────────
-# 护栏常量的单一来源在 ``graph_loop``：历史投影仍由该模块承载，随迁完成
-# 前不得在此重复定义。
+# 护栏常量的单一来源在 ``loop.support``：历史投影与预算派生由该模块承载，
+# 不得在此重复定义。
 
-from ..graph_loop import (  # noqa: E402
+from ..support import (  # noqa: E402
     _MAX_TRACKED_SIGNATURES,
     _PLANNING_TOOL_NAMES,
     _TOOL_FAILURE_NUDGE_THRESHOLD,

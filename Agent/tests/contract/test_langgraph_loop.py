@@ -30,7 +30,7 @@ from Agent.runtime import (
 )
 
 from _runtime_fakes import FakeModel, make_tool, tool_call
-from Agent.runtime.loop.graph_loop import interaction_from_value
+from Agent.runtime.loop.support import interaction_from_value
 
 
 def _make_loop(
@@ -804,83 +804,4 @@ class TestPlanningTokenBudget:
             loop.run(run_id="r1", thread_id="t1", user_input="x"))
         assert result.status is RunStatus.COMPLETED
         assert "这次处理到执行上限" in result.content
-
-
-class TestLegacyWaitingMigrationViaFacade:
-    """ 条件 2 的门面级守卫：旧图 waiting 现场经 ControlledLoop 恢复。
-
- 锁定（组一第三轮审核要求）：legacy waiting → run(resume_answer) →
- COMPLETED、migration_version=1、答案进入下一模型步、问答历史 1:1、
- 提问步不重跑。此路径曾在全绿门禁下静默回归（第二轮审核 ），必须
- 有自动化守卫。
- """
-
-    def test_legacy_waiting_site_recovers_via_facade(self):
-        import asyncio
-
-        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
-        from Agent.runtime.loop.checkpoint_migration import MIGRATION_VERSION
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
-
-        model = FakeModel([
-            ModelResponse(request_interaction=True,
-                          interaction_prompt="确认出行天数？",
-                          interaction_options=["3", "5"], token_usage=3),
-            ModelResponse(content="已按 3 天安排", done=True, token_usage=4),
-        ])
-        seen_inputs = []
-
-        async def _drive():
-            store = InMemoryRuntimeEventStore()
-            projector = RuntimeEventProjector(store)
-            saver = InMemorySaver()
-            # 1) 用旧图产生 waiting 现场（A 起门面已是新图，旧现场须经
-            # build_loop_graph 生成——与 -3 样本生成器同法）。
-            from Agent.runtime.loop.graph_loop import build_loop_graph, initial_state
-
-            rt = LoopRuntimeContext(model=model,
-                executor=ToolExecutor([], default_timeout_seconds=10),
-                projector=projector, limits=for_testing(), is_cancelled=lambda: False)
-            legacy = build_loop_graph(checkpointer=saver)
-            initial = initial_state(user_input="帮我规划", deadline_seconds=600)
-            from Agent.runtime.checkpoint import execution_scope as _scope_fn
-
-            initial["execution_scope"] = dict(_scope_fn(
-                run_id="r-legacy", thread_id="t-legacy", actor_user_id=None, journal=None))
-            config = {"configurable": {"thread_id": "ckpt:r-legacy",
-                                       "heritage_runtime": rt,
-                                       "heritage_run_id": "r-legacy",
-                                       "heritage_thread_id": "t-legacy"}}
-            final = await legacy.ainvoke(initial, config, durability="sync")
-            assert final.get("__interrupt__")
-            # 2) 新门面 resume：迁移应自动发生，答案被消费。
-            rt2 = LoopRuntimeContext(model=model,
-                executor=rt.executor, projector=projector, limits=rt.limits,
-                is_cancelled=lambda: False)
-            kernel_ctx = KernelContext(rt=rt2, run_id="r-legacy",
-                                       thread_id="t-legacy", resume_answer="3")
-            graph, adapter = build_agent_loop_graph(checkpointer=saver)
-            adapter.kernel = kernel_ctx
-            loop = ControlledLoop(model=model, executor=rt.executor,
-                projector=projector, limits=rt.limits, is_cancelled=lambda: False,
-                checkpointer=saver)
-            loop._graph, loop._adapter = graph, adapter
-            result = await loop.run(run_id="r-legacy", thread_id="t-legacy",
-                                    user_input="", resume_answer="3")
-            return result, saver
-
-        result, saver = asyncio.run(_drive())
-        assert result.status is RunStatus.COMPLETED
-        assert result.content == "已按 3 天安排"
-        assert result.model_steps == 2  # 提问步不重跑（1 ask + 1 收尾）
-        assert model.steps_taken == 2
-        from Agent.runtime.loop.agent_kernel import build_agent_loop_graph
-
-        graph, _adapter = build_agent_loop_graph(checkpointer=saver)
-        snap = asyncio.run(graph.aget_state(
-            {"configurable": {"thread_id": "ckpt:r-legacy"}}))
-        assert snap.values["migration_version"] == MIGRATION_VERSION
-        assert snap.values["interaction_history"] == [
-            {"prompt": "确认出行天数？", "answer": "3"}]
-
 

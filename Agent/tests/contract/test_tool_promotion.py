@@ -121,7 +121,7 @@ class TestUnprovenCalls:
 class TestKernelPromotion:
     def _runtime(self, tools, catalog, model):
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
 
         return LoopRuntimeContext(
             model=model,

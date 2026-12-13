@@ -334,7 +334,7 @@ class _ScriptedStreamingModel:
 def test_planning_limits_are_wired_for_tool_rounds_and_review_budget():
     from types import SimpleNamespace
 
-    from Agent.runtime.loop.graph_loop import _segment_budget, _tool_round_limit
+    from Agent.runtime.loop.support import _segment_budget, _tool_round_limit
 
     limits = for_testing().model_copy(update={
         "max_tool_rounds": 15,

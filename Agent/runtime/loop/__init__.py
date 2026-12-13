@@ -3,8 +3,8 @@
 
 承载受控执行循环：``ControlledLoop`` 门面（内部由 ``create_agent`` 内核
 ``agent_kernel`` 承载）、Run 内消息历史投影（``model_history``）、单模型
-阶段执行器（``controlled_model_stage``），以及旧图 checkpoint 的迁移读取器
-（``checkpoint_migration``）。``graph_loop`` 提供旧图骨架与历史投影语义。
+阶段执行器（``controlled_model_stage``）。旧图执行体与检查点迁移器已
+退役删除（未上线，无存量现场）。
 
 边界：checkpoint、事件投影、模型协议与 provider、工具执行机制仍在上一级
 ``Agent.runtime``；本包不引入新的外部依赖，只组织既有机制。
@@ -15,15 +15,6 @@ from __future__ import annotations
 import importlib
 
 from .agent_state import AgentLoopState, initial_agent_state
-from .checkpoint_migration import migrate_legacy_checkpoint
-from .graph_loop import (
-    LoopGraphState,
-    LoopRuntimeContext,
-    build_loop_graph,
-    initial_state,
-    interaction_from_value,
-    resume_command,
-)
 from .loop import ControlledLoop, LoopResult
 from .model_history import (
     assistant_entry,
@@ -33,21 +24,17 @@ from .model_history import (
     legacy_entries,
     tool_exchange_entry,
 )
+from .support import LoopRuntimeContext, interaction_from_value
 
 __all__ = [
     # 门面
     "ControlledLoop",
     "LoopResult",
-    # 状态 schema 与旧检查点迁移器
+    # 状态 schema
     "AgentLoopState",
     "initial_agent_state",
-    "migrate_legacy_checkpoint",
-    # 图骨架
-    "LoopGraphState",
+    # 内核运行时上下文（原 graph_loop 迁入）
     "LoopRuntimeContext",
-    "build_loop_graph",
-    "initial_state",
-    "resume_command",
     "interaction_from_value",
     # Run 内历史投影
     "history_from_state",

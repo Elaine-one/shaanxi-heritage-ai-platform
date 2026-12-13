@@ -11,7 +11,7 @@
 - ``PersistentHeritageHarness``：持久化 Run 生命周期、pending interaction、
   Thread 守卫与事件流，进程重建后可读回与续传；
 - ``HeritageHarness``/``InMemoryHeritageHarness``：内存实现，仅测试/本地验证；
-- 循环骨架由 LangGraph ``StateGraph`` 承载（``graph_loop``），interaction
+- 循环骨架由 LangGraph ``create_agent`` 内核承载（``loop.agent_kernel``），interaction
   挂起现场落 durable checkpointer，resume 从挂起点恢复同一轮执行；执行中
   的 Run 跨进程继续执行仍未实现。
 """

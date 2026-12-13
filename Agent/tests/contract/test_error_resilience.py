@@ -200,7 +200,7 @@ class TestKernelDegradedTerminal:
         from Agent.runtime.errors import HarnessRuntimeError
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from _runtime_fakes import FakeModel
 
         model = FakeModel([

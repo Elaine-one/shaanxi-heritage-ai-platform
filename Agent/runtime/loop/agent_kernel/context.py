@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+from Agent.runtime.loop.support import LoopRuntimeContext
 
 __all__ = ["KernelContext"]
 

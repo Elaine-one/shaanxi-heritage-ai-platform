@@ -60,7 +60,7 @@ def _make_kernel(model, tools=None, *, run_id="r1", thread_id="t1",
 
 
 def _runtime(model, projector, tools):
-    from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+    from Agent.runtime.loop.support import LoopRuntimeContext
 
     return LoopRuntimeContext(
         model=model, executor=ToolExecutor(tools, default_timeout_seconds=10),
@@ -93,7 +93,7 @@ class TestPlanningBudgetAtModelCallBoundary:
         from Agent.core.contracts import for_testing
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
 
         store = InMemoryRuntimeEventStore()
         limits = for_testing().model_copy(update={"planning_token_budget": 819200})
@@ -135,7 +135,7 @@ class TestPlanningBudgetAtModelCallBoundary:
         这是「继续规划 vs 转问知识」区分的唯一数据源。
         """
         from Agent.core.contracts import for_testing
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
 
         model = FakeModel([
             ModelResponse(content="先看看", token_usage=4),
@@ -430,7 +430,7 @@ class TestAskSuspendResume:
         assert final["content_parts"] == ["流式第一段。", "流式第二段。"]
 
     def test_derived_output_limit_bounds(self):
-        from Agent.runtime.loop.graph_loop import derived_output_limit
+        from Agent.runtime.loop.support import derived_output_limit
 
         assert derived_output_limit(0) == 4096
         assert derived_output_limit(-100) == 4096
@@ -511,7 +511,7 @@ class TestAskSuspendResume:
 
     def test_progress_notes_warn_on_tool_frequency_across_varied_args(self):
         """变参高频兜底：同名工具累计超阈值提醒一次，标记后不重复提醒。"""
-        from Agent.runtime.loop.graph_loop import _progress_notes
+        from Agent.runtime.loop.support import _progress_notes
 
         state = {
             "tool_call_signatures": {
@@ -882,7 +882,7 @@ class TestFailClosed:
 class TestEventProjection:
     def test_streamed_content_not_re_emitted(self):
         """流式内容：sink 已发增量时 after_model 不重发整段。"""
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
 
         store = InMemoryRuntimeEventStore()
         projector = RuntimeEventProjector(store)
@@ -925,7 +925,7 @@ class TestDirectAskUserIsCorrectable:
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
-        from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+        from Agent.runtime.loop.support import LoopRuntimeContext
         from Agent.runtime.model import ToolCallRequest as TCR
         from _runtime_fakes import FakeModel
 
@@ -991,7 +991,7 @@ def _claim_snapshot(revision="rev-1", version=1, digest="digest-1", gap=None):
 
 
 def _claim_kernel(model, tools=(), *, snapshot=_NO_CLAIM_PROVIDER, planning_gap=None):
-    from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+    from Agent.runtime.loop.support import LoopRuntimeContext
 
     provider = None
     if snapshot is not _NO_CLAIM_PROVIDER:

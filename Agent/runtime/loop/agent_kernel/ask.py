@@ -26,7 +26,7 @@ from langgraph.types import interrupt
 from Agent.core.contracts import ErrorCode
 
 from Agent.runtime.errors import HarnessRuntimeError
-from ..graph_loop import _answer_text
+from ..support import _answer_text
 from .adapter import ASK_USER_TOOL_NAME
 
 __all__ = ["AskInterceptMiddleware"]

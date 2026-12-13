@@ -34,13 +34,13 @@ from Agent.runtime.tool_journal import call_fingerprint, journal_error
 from Agent.runtime.tools import ToolResult
 
 from Agent.runtime.execution_archive import ARCHIVE_VERSION, archive_error
-from ..graph_loop import (
+from ..model_history import history_from_state
+from ..support import (
     _deadline,
     _segment_budget,
     _tool_call_from_dict,
     _tool_result_from_dict,
     _tool_result_to_dict,
-    history_from_state,
 )
 
 __all__ = [
