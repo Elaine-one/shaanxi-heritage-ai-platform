@@ -450,6 +450,28 @@ class TestAskSuspendResume:
         assert _nudge_used(marked, "silent_done") is True
         assert _nudge_used(marked, "turn_claim") is False
 
+    def test_progress_notes_warn_on_tool_frequency_across_varied_args(self):
+        """变参高频兜底：同名工具累计超阈值提醒一次，标记后不重复提醒。"""
+        from Agent.runtime.loop.graph_loop import _progress_notes
+
+        state = {
+            "tool_call_signatures": {
+                "maps_search(keywords=甲)#aaa": 18,
+                "maps_search(keywords=乙)#bbb": 15,
+            },
+            "tool_signature_record_ids": {},
+            "no_progress_nudged": [],
+            "no_progress_rounds": 0,
+            "planning_active": False,
+        }
+        notes, nudged = _progress_notes(state, None)
+        contents = [str(note.get("content") or "") for note in notes]
+        assert any("maps_search 共 33 次" in text for text in contents)
+        assert "freq:maps_search" in nudged
+        state2 = {**state, "no_progress_nudged": nudged}
+        notes2, _ = _progress_notes(state2, None)
+        assert not any("共 33 次" in str(n.get("content") or "") for n in notes2)
+
     @pytest.mark.parametrize("repair", [False, True])
     def test_rejected_edit_cannot_claim_an_existing_itinerary_was_updated(self, repair):
         from dataclasses import replace

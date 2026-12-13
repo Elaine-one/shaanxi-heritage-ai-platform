@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -27,25 +28,44 @@ __all__ = [
 ]
 
 
-def tool_call_signature(call: Mapping[str, Any], *, max_arguments: int = 3,
-                        max_argument_chars: int = 40) -> str:
-    """工具调用的稳定、有界签名（名称 + 有界参数）。
+#: 判重时真正决定「查的是不是同一件事」的参数字段（按工具）；
+#: 分页偏移、视图模式等不改变检索对象，不入键。
+_SIGNATURE_KEY_FIELDS: dict[str, tuple[str, ...]] = {
+    "read_thread_research": ("record_ids", "query", "targets"),
+    "read_working_draft": (),
+}
+#: 其余工具的显著字段回退集（按此序取交集；都缺时用全参数）。
+_SALIENT_FIELDS = ("query", "keywords", "city", "location", "record_ids",
+                   "heritage_id", "origin", "destination", "mode", "path", "url")
 
-    只用于"是否已经查过同一件事"的进度判断与省略注展示：不是业务分类，
-    也不参与工具授权。参数按 JSON 规范化后截断，保证相同调用生成相同
-    签名，且长查询不会把状态撑大。
+
+def tool_call_signature(call: Mapping[str, Any]) -> str:
+    """工具调用的稳定签名：名称 + 显著参数规范化摘要的哈希。
+
+    只用于"是否已经查过同一件事"的进度判断与省略注展示：不是业务
+    分类，也不参与工具授权。参数按 JSON 规范化（键序无关）后取
+    哈希，相同调用必同签名；长参数在摘要中截断但哈希用全量，
+    后段不同的长查询不会误判为重复。
     """
     name = str(call.get("name") or "tool")
     arguments = call.get("arguments")
     if not isinstance(arguments, Mapping) or not arguments:
         return name
+    key_fields = _SIGNATURE_KEY_FIELDS.get(name)
+    if key_fields is None:
+        present = tuple(k for k in _SALIENT_FIELDS if k in arguments)
+        key_fields = present or tuple(arguments.keys())
+    subset = {k: arguments[k] for k in key_fields if k in arguments}
+    canonical = json.dumps(subset, ensure_ascii=False, sort_keys=True, default=str)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
     parts = []
-    for key, value in list(arguments.items())[:max_arguments]:
-        rendered = json.dumps(value, ensure_ascii=False, default=str)
-        if len(rendered) > max_argument_chars:
-            rendered = rendered[:max_argument_chars - 3] + "..."
+    for key in sorted(subset)[:3]:
+        rendered = json.dumps(subset[key], ensure_ascii=False, sort_keys=True, default=str)
+        if len(rendered) > 40:
+            rendered = rendered[:37] + "..."
         parts.append(f"{key}={rendered}")
-    return f"{name}({', '.join(parts)})"
+    summary = ", ".join(parts)
+    return f"{name}({summary})#{digest}" if summary else f"{name}#{digest}"
 
 
 def research_record_id(result: Mapping[str, Any]) -> str | None:

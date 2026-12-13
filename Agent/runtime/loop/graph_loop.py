@@ -106,6 +106,8 @@ _TOOL_FAILURE_NUDGE_THRESHOLD = 3
 _REPEAT_CALL_THRESHOLD = 3
 _STERILE_ROUND_THRESHOLD = 5
 _MAX_PROGRESS_NOTES_PER_RUN = 3
+# 同类工具变参高频兜底阈值（参数各不相同、形不成相同签名时按工具累计）
+_TOOL_FREQ_THRESHOLD = 30
 # 出现即说明本轮可能要交工作稿（而非纯咨询）：这些工具成功执行过之后，
 # 「连续只有检索」提示按有交付义务处理。
 _PLANNING_TOOL_NAMES = frozenset({
@@ -577,6 +579,22 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
             f"你已用相同参数调用 {signature} {int(count)} 次，资料没有变化。"
             f"已有结果用 {reader} 读取，不要重复相同查询。" + advance))
         nudged.append(marker)
+    # 同类高频兜底：变参反复检索（换日期/换关键词）不形成相同签名，
+    # 按工具名累计计数提醒（每工具每 Run 至多一条，受总上限约束）。
+    freq_totals: dict[str, int] = {}
+    for signature, count in signatures.items():
+        tool_name = str(signature).split("(", 1)[0].split("#", 1)[0]
+        freq_totals[tool_name] = freq_totals.get(tool_name, 0) + int(count)
+    for tool_name, total in freq_totals.items():
+        marker = f"freq:{tool_name}"
+        if total < _TOOL_FREQ_THRESHOLD or marker in nudged:
+            continue
+        if len(nudged) >= _MAX_PROGRESS_NOTES_PER_RUN:
+            break
+        notes.append(system_note_entry(
+            f"本轮已调用 {tool_name} 共 {total} 次（参数各不相同）。继续检索前先用"
+            "已有结果推进回答或工作稿；确实缺少的事实按项补查，不要整批重复检索。"))
+        nudged.append(marker)
     rounds = int(state.get("no_progress_rounds") or 0)
     # 真实现场（2026-10-27）：普通规划轮没有报告任务，模型把候选项目的
     # 详情一条条查完才准备落稿，400,000 预算在落稿前耗尽。工作稿还没有
@@ -585,9 +603,9 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
             and rounds >= 2 and "no_revision" not in nudged
             and len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN):
         notes.append(system_note_entry(
-            "工作稿目前还没有任何行程活动。请先按已查到的项目建立整天行程"
-            "（一次性 replace_days，地点复用真实 place_id，地点变化写显式 transport），"
-            "再围绕下一项决策补细节；不要把所有候选的详情都查完才开始落稿。"))
+            "工作稿目前还没有任何行程活动。请先按已查到的项目建立框架行程"
+            "（replace_days 提交锚点安排，地点复用真实 place_id，地点变化写显式 transport），"
+            "再逐日补细节；不要把所有候选的详情都查完才开始落稿。"))
         nudged.append("no_revision")
     # 报告任务有明确交付义务；普通对话只有在已经动过规划工具（本轮确实
     # 在排工作稿）时才有同样义务。纯咨询轮不提示，避免把问答推向交付。

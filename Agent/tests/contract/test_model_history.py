@@ -6,6 +6,7 @@ from Agent.runtime.loop.model_history import (
     assistant_entry,
     decode_history_messages,
     system_note_entry,
+    tool_call_signature,
 )
 
 
@@ -58,3 +59,23 @@ def test_failed_tool_error_details_are_rendered_for_the_model():
     assert content.startswith("非遗活动来源不合法")
     assert "observation_ids" in content and "record-1" in content
     assert "把 record-1 填入" in content
+
+
+def test_tool_call_signature_is_canonical_and_hash_bounded():
+    # 键序无关：同义参数不同顺序生成同签名。
+    a = tool_call_signature({"name": "maps_search", "arguments": {"city": "西安", "keywords": "博物馆"}})
+    b = tool_call_signature({"name": "maps_search", "arguments": {"keywords": "博物馆", "city": "西安"}})
+    assert a == b and a.startswith("maps_search(")
+    # 分页偏移不改变检索对象：read_thread_research 翻页视为同签名。
+    r1 = tool_call_signature({"name": "read_thread_research",
+                              "arguments": {"record_ids": ["r1"], "offset": 0}})
+    r2 = tool_call_signature({"name": "read_thread_research",
+                              "arguments": {"record_ids": ["r1"], "offset": 400}})
+    assert r1 == r2
+    # 长参数后段不同不得误判重复（摘要截断、哈希用全量）。
+    base = "词" * 60
+    s1 = tool_call_signature({"name": "maps_search", "arguments": {"keywords": base + "甲馆"}})
+    s2 = tool_call_signature({"name": "maps_search", "arguments": {"keywords": base + "乙馆"}})
+    assert s1 != s2
+    # 无参数工具签名稳定为纯名称。
+    assert tool_call_signature({"name": "read_working_draft", "arguments": {}}) == "read_working_draft"

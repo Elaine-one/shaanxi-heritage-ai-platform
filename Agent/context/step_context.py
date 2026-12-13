@@ -64,7 +64,8 @@ def _elided_note(entry):
     pairs = []
     for call in calls:
         result = results.get(call.get("tool_call_id")) or {}
-        pairs.append((f"{tool_call_signature(call)} → {_outcome(result)}",
+        # 展示层去掉签名尾部的判重哈希（只保留可读的调用描述）。
+        pairs.append((f"{tool_call_signature(call).split('#', 1)[0]} → {_outcome(result)}",
                       research_record_id(result)))
     head = "较早工具轮已从本次输入省略（调用均已执行，不是未查，也不要重复相同查询）"
     all_ids = [record_id for _line, record_id in pairs if record_id]
