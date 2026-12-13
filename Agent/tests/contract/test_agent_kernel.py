@@ -278,6 +278,144 @@ class TestToolRound:
 
 
 class TestAskSuspendResume:
+    @pytest.mark.parametrize("skill, planning", [
+        ("travel-planning", True), ("plan-revision", True), ("heritage-knowledge", False),
+    ])
+    def test_loaded_skill_selects_budget_without_claiming_delivery(self, skill, planning):
+        from dataclasses import replace
+
+        async def load(**kwargs):
+            return {"name": skill, "tools": []}
+
+        budgets = []
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("skill", "load_skill")]),
+            ModelResponse(content="先确认同行人数。", request_interaction=True,
+                          interaction_prompt="几个人同行？", interaction_options=["2", "3"]),
+        ], on_step=lambda request: budgets.append(request.budget.remaining_tokens))
+        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("load_skill", load)])
+        limits = ctx.rt.limits.model_copy(update={"model_token_budget": 128000,
+                                                  "planning_token_budget": 819200})
+        ctx = KernelContext(rt=replace(ctx.rt, limits=limits),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial("按刚才的想法接着聊"), _config(), context=ctx))
+        assert final["planning_active"] is planning
+        assert budgets[0] == 128000
+        assert budgets[1] == (819200 if planning else 128000)
+        assert not final.get("planning_delivery_requested")
+        assert final.get("__interrupt__")
+
+    @pytest.mark.parametrize("tool_name", ["start_planning", "update_draft"])
+    def test_ready_planning_mutation_checks_saved_itinerary_before_finishing(self, tool_name):
+        from dataclasses import replace
+
+        async def start(**kwargs):
+            return {"ready": True}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("start", tool_name)]),
+            ModelResponse(content="准备查询并排行程。", done=True),
+            ModelResponse(content="已全部安排。", done=True),
+        ])
+        graph, adapter, ctx, store = _make_kernel(
+            model, tools=[make_tool(tool_name, start)])
+        ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: "这次还没有保存行程安排。"),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial("12月19日想去看农民画"), _config(), context=ctx))
+        assert final["planning_delivery_requested"] is True
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert "已全部安排" not in "".join(final["content_parts"])
+
+    @pytest.mark.parametrize("truncated_tool_call", [False, True])
+    def test_provider_output_limit_stops_before_new_planning_actions(self, truncated_tool_call):
+        from dataclasses import replace
+
+        async def unexpected_edit(**kwargs):
+            pytest.fail("截断响应仍触发了写入")
+
+        calls = [tool_call("cutoff", "edit_working_draft")] if truncated_tool_call else []
+        model = FakeModel([ModelResponse(content="新行程已经保存", tool_calls=calls,
+                                         done=not calls, finish_reason="length", token_usage=8)])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[
+            make_tool("edit_working_draft", unexpected_edit),
+        ])
+        ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        initial = {**_initial(), "planning_delivery_requested": True}
+
+        final = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["content_parts"] == ["回复达到长度上限，未能完整输出。"]
+        assert final["total_tokens"] == 8
+        assert not final.get("model_history")
+        assert EventType.TOOL_CALL not in _events(store)
+
+    @pytest.mark.parametrize("repair", [False, True])
+    def test_rejected_edit_cannot_claim_an_existing_itinerary_was_updated(self, repair):
+        from dataclasses import replace
+
+        writes = []
+
+        async def edit(**kwargs):
+            writes.append(len(writes) + 1)
+            if len(writes) == 2:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.PLAN_REVISION_CONFLICT, message="行程版本已更新")
+            return {"working_revision_id": f"rev-{len(writes)}"}
+
+        responses = [
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("conflict", "edit_working_draft")], token_usage=1),
+            ModelResponse(content="改稿已全部保存。", done=True, streamed=True, token_usage=1),
+        ]
+        if repair:
+            responses += [
+                ModelResponse(tool_calls=[tool_call("repair", "edit_working_draft")], token_usage=1),
+                ModelResponse(content="已重新保存。", done=True, token_usage=1),
+            ]
+        else:
+            responses.append(ModelResponse(content="改稿已全部保存。", done=True, token_usage=1))
+        graph, adapter, ctx, store = _make_kernel(
+            FakeModel(responses), tools=[make_tool("edit_working_draft", edit)])
+        ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        visible = "".join(event.payload.get("text", "") for event in store.list_events("r1")
+                          if event.type is EventType.CONTENT_DELTA)
+        assert "改稿已全部保存" not in visible
+        assert final["terminal_payload"]["business_outcome"] == ("complete" if repair else "incomplete")
+        assert visible == ("已重新保存。" if repair else "本轮最后一次行程修改未保存。")
+
+    def test_first_rejected_edit_keeps_planning_budget_for_argument_repair(self):
+        from dataclasses import replace
+
+        budgets = []
+
+        async def edit(**kwargs):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="缺少活动编号")
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("edit", "edit_working_draft")], token_usage=1),
+            ModelResponse(content="无法保存，活动编号缺失。", done=True, token_usage=1),
+            ModelResponse(content="无法保存，活动编号缺失。", done=True, token_usage=1),
+        ], on_step=lambda request: budgets.append(request.budget.remaining_tokens))
+        graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("edit_working_draft", edit)])
+        ctx = KernelContext(rt=replace(ctx.rt, limits=ctx.rt.limits.model_copy(
+            update={"planning_token_budget": 819200}), planning_gap=lambda: None),
+            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert budgets[:2] == [128000, 819199]
+        assert final["planning_active"] is True
+        assert final.get("no_progress_rounds") == 1
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+
     @pytest.mark.parametrize("repair", [False, True])
     def test_saved_trip_then_changed_requirements_rechecks_before_final_reply(self, repair):
         from dataclasses import replace
@@ -646,3 +784,890 @@ class TestDirectAskUserIsCorrectable:
             self._run(call_id="ask_user_abc123", arguments={"prompt": "x"},
                       run_id="r-ask-synth")
         assert "内核装配错误" in exc.value.error.message
+
+
+_NO_CLAIM_PROVIDER = object()
+_CLAIM_BASELINE = {"exists": True, "revision_id": "rev-1",
+                   "requirements_version": 1, "payload_digest": "digest-1"}
+
+
+def _claim(mode, **kwargs):
+    from Agent.runtime.model import TurnClaim
+
+    return TurnClaim(mode, **kwargs)
+
+
+def _claim_snapshot(revision="rev-1", version=1, digest="digest-1", gap=None):
+    return {"revision_id": revision, "requirements_version": version,
+            "payload_digest": digest, "gap": gap}
+
+
+def _claim_kernel(model, tools=(), *, snapshot=_NO_CLAIM_PROVIDER):
+    from Agent.runtime.loop.graph_loop import LoopRuntimeContext
+
+    provider = None
+    if snapshot is not _NO_CLAIM_PROVIDER:
+        provider = snapshot if callable(snapshot) else (lambda: snapshot)
+    store = InMemoryRuntimeEventStore()
+    rt = LoopRuntimeContext(
+        model=model, executor=ToolExecutor(list(tools), default_timeout_seconds=10),
+        projector=RuntimeEventProjector(store), limits=for_testing(),
+        is_cancelled=lambda: False,
+        planning_claim_snapshot=provider,
+    )
+    ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+    graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+    adapter.kernel = ctx
+    return graph, adapter, ctx, store
+
+
+def _claim_state(*, baseline=None, active=True, **overrides):
+    state = initial_agent_state(
+        user_input="帮我改行程", deadline_seconds=600,
+        planning_claim_baseline=(dict(_CLAIM_BASELINE) if baseline is None else baseline),
+        planning_claim_active=active)
+    state.update(overrides)
+    return state
+
+
+class TestTurnClaimProtocol:
+    """终答声明协议：声明解释本轮，状态由本 Run 回执与 owner 快照裁决。"""
+
+    def test_plain_final_answer_is_nudged_then_ends_incomplete(self):
+        model = FakeModel([
+            ModelResponse(content="第二天已经改好并保存。", done=True, token_usage=1),
+            ModelResponse(content="第二天已经改好并保存。", done=True, token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(
+            _claim_state(planning_delivery_requested=True), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert model.steps_taken == 2
+        visible = "".join(final["content_parts"])
+        # 声明核对失败不能抹掉模型已经给出的可读回答；系统事实摘要追加，
+        # 而不是替换正文。
+        assert "第二天已经改好并保存" in visible
+        assert "本轮没有成功保存的行程修改" in visible
+
+    def test_weak_context_plain_answer_completes_without_claim(self):
+        """有工作稿但本轮无交付义务：普通咨询不被强制声明，照原语义完成。"""
+        model = FakeModel([
+            ModelResponse(content="皮影的影偶多用牛皮制作。", done=True,
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert model.steps_taken == 1
+        assert "皮影的影偶多用牛皮制作" in "".join(final["content_parts"])
+
+    def test_claim_nudge_is_not_consumed_by_delivery_nudge(self):
+        """覆盖缺口已用掉自己的提示，不能吞掉终答声明提示。"""
+        model = FakeModel([
+            ModelResponse(content="先说明一下。", done=True, token_usage=1),
+            ModelResponse(content="第二天已保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            planning_delivery_requested=True,
+            planning_delivery_nudged=True,
+            turn_claim_receipts={
+                "write": {"revision_id": "rev-2", "requirements_version": 1},
+                "write_status": "ok",
+            }), _config(), context=ctx))
+        assert model.steps_taken == 2
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_invalid_claim_gets_specific_nudge_then_can_complete(self):
+        """内核必须区分“没有声明”与“声明了但非法”，并给出可纠正提示。"""
+        seen_histories: list[list[dict]] = []
+
+        def capture(request):
+            seen_histories.append(list(request.model_history or ()))
+
+        model = FakeModel([
+            ModelResponse(content="本轮先回答到这里。", done=True,
+                          turn_claim_issue="invalid_arguments", token_usage=1),
+            ModelResponse(content="第二天已保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ], on_step=capture)
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            planning_delivery_requested=True,
+            turn_claim_receipts={
+                "write": {"revision_id": "rev-2", "requirements_version": 1},
+                "write_status": "ok",
+            }), _config(), context=ctx))
+        assert model.steps_taken == 2
+        notes = [entry.get("content") for entry in seen_histories[1]
+                 if entry.get("kind") == "system_note"]
+        assert any("参数不合法" in str(note) for note in notes)
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_weak_context_invalid_claim_does_not_force_incomplete(self):
+        """弱上下文没有交付义务：非法声明不把普通咨询升级为未完成。"""
+        model = FakeModel([
+            ModelResponse(content="皮影的影偶多用牛皮制作。", done=True,
+                          turn_claim_issue="invalid_arguments", token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert model.steps_taken == 1
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert "皮影的影偶多用牛皮制作" in "".join(final["content_parts"])
+
+    def test_mixed_claim_feedback_reaches_next_model_step(self):
+        """声明与普通工具同轮被移出后，下一模型步必须看到纠正注。"""
+        seen_histories: list[list[dict]] = []
+
+        async def read(**_kwargs):
+            return {"working_revision_id": "rev-1", "requirements_version": 1}
+
+        def capture(request):
+            seen_histories.append(list(request.model_history or ()))
+
+        model = FakeModel([
+            ModelResponse(content="先核对当前行程。",
+                          tool_calls=[tool_call("read", "read_working_draft")],
+                          token_usage=1, turn_claim_issue="mixed_with_tools"),
+            ModelResponse(content="当前行程已经满足要求。", done=True,
+                          turn_claim=_claim("answer_only"), token_usage=1),
+        ], on_step=capture)
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("read_working_draft", read)],
+            snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        notes = [entry.get("content") for entry in seen_histories[1]
+                 if entry.get("kind") == "system_note"]
+        assert any("与普通工具同轮提交" in str(note) for note in notes)
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_zero_tool_call_changed_is_not_credited(self):
+        """完整旧稿 + 零工具调用 + 伪 changed：没有本 Run 回执，不能完成。"""
+        model = FakeModel([
+            ModelResponse(content="第二天已经改好并保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        visible = "".join(final["content_parts"])
+        assert "没有成功的保存回执" in visible
+        assert "第二天已经改好并保存" in visible
+
+    def test_changed_with_matching_run_receipt_completes(self):
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1,
+                    "change_summary": {}}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="第二天已调整好。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert "第二天已调整好" in "".join(final["content_parts"])
+        assert final["turn_claim_receipts"]["write_status"] == "ok"
+
+    def test_empty_final_after_edit_is_nudged_to_confirm_in_text(self):
+        """编辑成功但终答为空（只有声明）：先提示模型补一句面向用户的确认。"""
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1,
+                    "change_summary": {
+                        "saved_statement": "本次提交已保存，工作稿当前版本即此内容；最终回复以本回执为准。"}}
+
+        seen_histories: list[list[dict]] = []
+
+        def capture(request):
+            seen_histories.append(list(request.model_history or ()))
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+            ModelResponse(content="第二天已调整好并保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ], on_step=capture)
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert model.steps_taken == 3
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert "第二天已调整好并保存" in "".join(final["content_parts"])
+        notes = [entry.get("content") for entry in seen_histories[2]
+                 if entry.get("kind") == "system_note"]
+        assert any("成功保存" in str(note) for note in notes)
+
+    def test_empty_final_twice_falls_back_to_saved_statement(self):
+        """提示后仍为空终答：以回执保存表述收尾，用户不面对沉默的完成。"""
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1,
+                    "change_summary": {
+                        "saved_statement": "本次提交已保存，工作稿当前版本即此内容；最终回复以本回执为准。"}}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+            ModelResponse(content="", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert model.steps_taken == 3
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        visible = "".join(final["content_parts"])
+        assert "本次提交已保存" in visible
+        assert "以本回执为准" not in visible
+
+    def test_changed_from_another_run_is_not_credited(self):
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="已经保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-1"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert "不是本轮成功保存返回的版本" in "".join(final["content_parts"])
+
+    def test_failed_write_then_success_uses_last_receipt(self):
+        attempts = []
+
+        async def edit(**_kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="缺少活动编号")
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("bad", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="第二天已重新保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert final["turn_claim_receipts"]["write_status"] == "ok"
+        assert final["turn_claim_receipts"]["write"]["revision_id"] == "rev-2"
+
+    def test_requirements_change_after_save_invalidates_changed(self):
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="已经保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", version=2, digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert "条件又有更新" in "".join(final["content_parts"])
+
+    @pytest.mark.parametrize("read_revision, complete", [
+        ("rev-1", True), ("rev-0", False),
+    ])
+    def test_already_satisfied_requires_current_read(self, read_revision, complete):
+        async def read(**_kwargs):
+            return {"working_revision_id": read_revision, "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("read", "read_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="当前行程已经满足要求。", done=True,
+                          turn_claim=_claim("no_change", reason="already_satisfied"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("read_working_draft", read)],
+            snapshot=_claim_snapshot(revision="rev-1"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {
+            "business_outcome": "complete" if complete else "incomplete"}
+        if not complete:
+            assert "不是当前版本" in "".join(final["content_parts"])
+
+    def test_blocked_claim_is_incomplete_delivery(self):
+        model = FakeModel([
+            ModelResponse(content="目前无法修改行程。", done=True,
+                          turn_claim=_claim("no_change", reason="blocked"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert "没有完成行程交付" in "".join(final["content_parts"])
+
+    def test_answer_only_weak_context_completes(self):
+        flags = []
+        model = FakeModel([
+            ModelResponse(content="皮影的影偶多用牛皮制作。", done=True,
+                          turn_claim=_claim("answer_only"), token_usage=1),
+        ], on_step=lambda request: flags.append(request.turn_claim_enabled))
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert "皮影的影偶多用牛皮制作" in "".join(final["content_parts"])
+        assert flags == [True]
+
+    @pytest.mark.parametrize("obligation", ["delivery", "edit", "requirements"])
+    def test_answer_only_cannot_discharge_strong_obligation(self, obligation):
+        responses = []
+        tools = []
+        snapshot = _claim_snapshot()
+        overrides = {}
+        if obligation == "delivery":
+            overrides["planning_delivery_requested"] = True
+        elif obligation == "edit":
+            async def edit(**_kwargs):
+                return {"working_revision_id": "rev-2", "requirements_version": 1}
+            tools = [make_tool("edit_working_draft", edit)]
+            responses.append(ModelResponse(
+                tool_calls=[tool_call("save", "edit_working_draft")], token_usage=1))
+            snapshot = _claim_snapshot(revision="rev-2", digest="digest-2")
+        else:
+            snapshot = _claim_snapshot(version=2)
+        responses.append(ModelResponse(
+            content="本轮先回答到这里。", done=True,
+            turn_claim=_claim("answer_only"), token_usage=1))
+        model = FakeModel(responses)
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=tools, snapshot=snapshot)
+        final = asyncio.run(graph.ainvoke(
+            _claim_state(**overrides), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert "不能按普通咨询结束" in "".join(final["content_parts"])
+
+    def test_loaded_skill_only_changes_budget_not_delivery_obligation(self):
+        async def load(**_kwargs):
+            return {"name": "travel-planning", "tools": []}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("skill", "load_skill")],
+                          token_usage=1),
+            ModelResponse(content="可以先看皮影的影偶材料。", done=True,
+                          turn_claim=_claim("answer_only"), token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("load_skill", load)],
+            snapshot=_claim_snapshot())
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["planning_active"] is True
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    @pytest.mark.parametrize("digest, complete", [
+        ("digest-1", True), ("digest-2", False),
+    ])
+    def test_intentional_revert_requires_baseline_digest(self, digest, complete):
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("revert", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="已恢复原来的安排。", done=True,
+                          turn_claim=_claim("no_change", reason="intentional_revert"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest=digest))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {
+            "business_outcome": "complete" if complete else "incomplete"}
+        if not complete:
+            assert "内容与本次请求开始时的版本不一致" in "".join(
+                final["content_parts"])
+
+    def test_length_truncation_never_uses_claim(self):
+        model = FakeModel([
+            ModelResponse(content="已经保存好了。", done=True,
+                          finish_reason="length",
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["content_parts"] == ["回复达到长度上限，未能完整输出。"]
+        assert "已经保存好了" not in "".join(final["content_parts"])
+
+    @pytest.mark.parametrize("delivery_requested", [False, True])
+    def test_budget_exhaustion_with_claim_active_is_incomplete(self, delivery_requested):
+        """声明协议激活时预算中断没有可核对声明：不能按默认 complete 结算。"""
+        from dataclasses import replace
+
+        model = FakeModel([
+            ModelResponse(content="先确认一下条件。", token_usage=4),
+            ModelResponse(content="不应被调用", done=True, token_usage=2),
+        ])
+        graph, adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot())
+        limits = ctx.rt.limits.model_copy(
+            update={"model_token_budget": 1, "planning_token_budget": 1})
+        ctx = KernelContext(rt=replace(ctx.rt, limits=limits),
+                            run_id="r1", thread_id="t1")
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            planning_delivery_requested=delivery_requested), _config(), context=ctx))
+        assert final["budget_exhausted"] is True
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert model.steps_taken == 1
+
+    @pytest.mark.parametrize("claim, snapshot, receipts", [
+        (_claim("answer_only"), _claim_snapshot(), {}),
+        (_claim("changed", revision_id="rev-2"),
+         _claim_snapshot(revision="rev-2", digest="digest-2"),
+         {"write": {"revision_id": "rev-2", "requirements_version": 1},
+          "write_status": "ok"}),
+    ], ids=["answer_only", "changed_receipt"])
+    def test_streamed_provider_text_is_projected_after_claim_decision(
+            self, claim, snapshot, receipts):
+        """provider 的 streamed 不等于已投影：协议关闭 sink 时必须整段补投影。"""
+        sinks = []
+
+        class StreamingModel:
+            async def step(self, request):
+                # 真实 provider 仍走流式传输；协议核对关闭可见 sink。
+                sinks.append(request.stream_sink)
+                return ModelResponse(content="皮影的影偶多用牛皮制作。", done=True,
+                                     streamed=True, turn_claim=claim,
+                                     token_usage=1)
+
+        graph, _adapter, ctx, store = _claim_kernel(
+            StreamingModel(), snapshot=snapshot)
+        final = asyncio.run(graph.ainvoke(
+            _claim_state(turn_claim_receipts=receipts), _config(), context=ctx))
+        assert sinks == [None]
+        visible = "".join(event.payload.get("text", "")
+                          for event in store.list_events("r1")
+                          if event.type is EventType.CONTENT_DELTA)
+        assert "皮影的影偶多用牛皮制作" in visible
+        assert final["content_parts"] == ["皮影的影偶多用牛皮制作。"]
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_resume_keeps_checkpoint_baseline(self):
+        from dataclasses import replace
+
+        # 重建执行环境时快照已完全不同；基线仍必须取检查点里的值。
+        holder = {"snapshot": _claim_snapshot(version=2)}
+        model = FakeModel([
+            ModelResponse(request_interaction=True, interaction_prompt="玩几天？",
+                          interaction_options=["3 天"], token_usage=1),
+            ModelResponse(content="本轮先回答到这里。", done=True,
+                          turn_claim=_claim("answer_only"), token_usage=1),
+        ])
+        graph, adapter, ctx, _store = _claim_kernel(
+            model, snapshot=lambda: holder["snapshot"])
+        interrupted = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert interrupted.get("__interrupt__")
+        holder["snapshot"] = _claim_snapshot(
+            revision="rev-9", version=9, digest="digest-9")
+        ctx2 = KernelContext(rt=replace(ctx.rt), run_id="r1", thread_id="t1",
+                             resume_answer="3 天")
+        adapter.kernel = ctx2
+        final = asyncio.run(graph.ainvoke(
+            Command(resume="3 天"), _config(), context=ctx2))
+        assert final["turn_claim_baseline"]["revision_id"] == "rev-1"
+        assert final["turn_claim_baseline"]["requirements_version"] == 1
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+
+    def test_first_planning_activates_protocol_within_run(self):
+        holder = {"snapshot": None}
+        flags = []
+
+        async def start(**_kwargs):
+            return {"ready": True}
+
+        async def edit(**_kwargs):
+            holder["snapshot"] = _claim_snapshot(revision="rev-2", digest="digest-2")
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("start", "start_planning")],
+                          token_usage=1),
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="行程已保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ], on_step=lambda request: flags.append(request.turn_claim_enabled))
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model,
+            tools=[make_tool("start_planning", start),
+                   make_tool("edit_working_draft", edit)],
+            snapshot=lambda: holder["snapshot"])
+        final = asyncio.run(graph.ainvoke(
+            _claim_state(baseline={"exists": False}, active=False),
+            _config(), context=ctx))
+        assert final["turn_claim_active"] is True
+        # start_planning 建立草稿后即进入协议；写入后继续保留。
+        assert flags == [False, True, True]
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_resume_reuses_write_receipt_without_reexecuting(self):
+        from dataclasses import replace
+
+        attempts = []
+
+        async def edit(**_kwargs):
+            attempts.append(1)
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("save", "edit_working_draft")],
+                          token_usage=1),
+            ModelResponse(content="改好了，想确认一下预算。", request_interaction=True,
+                          interaction_prompt="预算范围？",
+                          interaction_options=["3000 元"], token_usage=1),
+            ModelResponse(content="第二天已保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("edit_working_draft", edit)],
+            snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        interrupted = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
+        assert interrupted.get("__interrupt__")
+        assert len(attempts) == 1
+        # 恢复走与生产相同的答案传递契约：新执行上下文必须携带 resume 答案。
+        ctx2 = KernelContext(rt=replace(ctx.rt), run_id="r1", thread_id="t1",
+                             resume_answer="3000 元")
+        adapter.kernel = ctx2
+        final = asyncio.run(graph.ainvoke(
+            Command(resume="3000 元"), _config(), context=ctx2))
+        assert len(attempts) == 1  # 恢复不重执行已完成的写入
+        assert final["turn_claim_receipts"]["write_status"] == "ok"
+        assert final["turn_claim_receipts"]["write"]["revision_id"] == "rev-2"
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_first_draft_creation_activates_protocol_before_itinerary(self):
+        """首次规划：start_planning 建立草稿后，同一个 Run 的终答进入协议。"""
+        holder = {"snapshot": None}
+        flags = []
+
+        async def start(**_kwargs):
+            holder["snapshot"] = {
+                "revision_id": None, "requirements_version": 1,
+                "payload_digest": None, "gap": "这次还没有保存行程安排。"}
+            return {"ready": False, "missing": ["出行偏好"]}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call("start", "start_planning")],
+                          token_usage=1),
+            ModelResponse(content="先确认几个条件。", done=True,
+                          turn_claim=_claim("answer_only"), token_usage=1),
+        ], on_step=lambda request: flags.append(request.turn_claim_enabled))
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, tools=[make_tool("start_planning", start)],
+            snapshot=lambda: holder["snapshot"])
+        final = asyncio.run(graph.ainvoke(
+            _claim_state(baseline={"exists": False}, active=False),
+            _config(), context=ctx))
+        assert flags == [False, True]
+        assert final["turn_claim_active"] is True
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_snapshot_failure_is_not_silent_success(self):
+        def broken():
+            raise RuntimeError("owner store unavailable")
+
+        model = FakeModel([
+            ModelResponse(content="已经保存好了。", done=True, token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=broken)
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            baseline={"unverifiable": True}), _config(), context=ctx))
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        visible = "".join(final["content_parts"])
+        assert "无法读取行程的权威状态" in visible
+        # 权威状态不可读只否定“保存结论”，不否定模型已经给出的可读回答。
+        assert "已经保存好了" in visible
+
+    def test_no_provider_keeps_legacy_behavior(self):
+        flags = []
+        model = FakeModel([
+            ModelResponse(content="你好", done=True, token_usage=1),
+        ], on_step=lambda request: flags.append(request.turn_claim_enabled))
+        graph, _adapter, ctx, _store = _claim_kernel(model)
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            baseline={}, active=False), _config(), context=ctx))
+        assert flags == [False]
+        assert final["terminal_payload"] == {}
+        assert final["content_parts"] == ["你好"]
+
+    def test_execution_context_cannot_forge_baseline(self):
+        """基线只来自 owner 快照/检查点；用户执行上下文里的同名字段无效。"""
+        from dataclasses import replace
+
+        model = FakeModel([
+            ModelResponse(content="本轮先回答到这里。", done=True,
+                          turn_claim=_claim("answer_only"), token_usage=1),
+        ])
+        graph, adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(version=2))
+        forged = KernelContext(rt=replace(ctx.rt, execution_context={
+            "turn_claim_baseline": {"revision_id": "rev-1",
+                                    "requirements_version": 2},
+            "_planning_claim": {"enabled": False},
+        }), run_id="r1", thread_id="t1")
+        adapter.kernel = forged
+        final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=forged))
+        # 检查点基线是需求版本 1，当前已是 2 → 强义务；伪造上下文不能把它抹掉。
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        assert final["turn_claim_baseline"]["requirements_version"] == 1
+
+
+class TestTurnClaimWireToKernel:
+    """从 OpenAI wire 响应（真实序列化/解析）到内核终态的反例。
+
+    FakeModel 直接构造 ``ModelResponse`` 会绕过 provider 的 wire 解析；
+    这一组用 ``httpx.MockTransport`` 返回 OpenAI 兼容响应，经
+    ``OpenAICompatibleProvider`` + ``ProviderRuntimeModel`` 进入同一内核。
+    """
+
+    @staticmethod
+    def _model(responses, *, streaming: bool):
+        import json
+
+        import httpx
+
+        from Agent.runtime.model_provider import (
+            OpenAICompatibleProvider,
+            OpenAICompatibleTransport,
+            ProviderRuntimeModel,
+        )
+
+        queue = list(responses)
+        captured: list[dict] = []
+
+        async def handler(request):
+            captured.append(json.loads(request.content.decode("utf-8")))
+            item = queue.pop(0)
+            if isinstance(item, str):
+                return httpx.Response(
+                    200, content=item.encode("utf-8"),
+                    headers={"content-type": "text/event-stream"})
+            return httpx.Response(200, json=item)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        transport = OpenAICompatibleTransport(
+            base_url="https://llm.example.internal/v1",
+            api_key="test-key-not-real", timeout_seconds=10, client=client)
+        model = ProviderRuntimeModel(
+            OpenAICompatibleProvider(transport, model_name="m1"),
+            use_streaming=streaming, context_window_tokens=100000)
+        return model, client, captured
+
+    @staticmethod
+    def _completion(content="", *, tool_calls=None, finish_reason="stop"):
+        message = {"role": "assistant", "content": content}
+        if tool_calls:
+            message["tool_calls"] = tool_calls
+        return {
+            "choices": [{
+                "index": 0, "message": message, "finish_reason": finish_reason,
+            }],
+            # 生产约定要求可核对用量；无 usage 的响应会被
+            # AttemptAccounting 拒绝（与真实供应方契约一致）。
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5,
+                      "total_tokens": 15},
+        }
+
+    @staticmethod
+    def _claim_call(arguments, *, call_id="claim-1"):
+        import json
+
+        return {
+            "id": call_id, "type": "function",
+            "function": {
+                "name": "submit_turn_claim",
+                "arguments": json.dumps(arguments, ensure_ascii=False),
+            },
+        }
+
+    @staticmethod
+    def _tool_call(name, *, call_id="call-1"):
+        return {
+            "id": call_id, "type": "function",
+            "function": {"name": name, "arguments": "{}"},
+        }
+
+    def test_streamed_wire_claim_reaches_kernel_complete(self):
+        import json
+
+        frames = [
+            "data: " + json.dumps({"choices": [
+                {"delta": {"content": "第二天已保存。"}}]}),
+            "data: " + json.dumps({"choices": [
+                {"delta": {"tool_calls": [
+                    {**self._claim_call(
+                        {"mode": "changed", "revision_id": "rev-2"}),
+                     "index": 0}]}}]}),
+            "data: " + json.dumps({"choices": [
+                {"delta": {}, "finish_reason": "stop"}]}),
+            "data: " + json.dumps({"choices": [], "usage": {
+                "prompt_tokens": 10, "completion_tokens": 5,
+                "total_tokens": 15}}),
+            "data: [DONE]",
+        ]
+        sse = "\n\n".join(frames) + "\n\n"
+
+        async def scenario():
+            model, client, captured = self._model([sse], streaming=True)
+            graph, _adapter, ctx, _store = _claim_kernel(
+                model,
+                snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+            try:
+                return (
+                    await graph.ainvoke(_claim_state(
+                        planning_delivery_requested=True,
+                        turn_claim_receipts={
+                            "write": {"revision_id": "rev-2",
+                                      "requirements_version": 1},
+                            "write_status": "ok",
+                        }), _config(), context=ctx),
+                    captured)
+            finally:
+                await model.aclose()
+                await client.aclose()
+
+        final, captured = asyncio.run(scenario())
+        tool_names = [tool["function"]["name"] for tool in captured[0]["tools"]]
+        assert "submit_turn_claim" in tool_names
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        assert "第二天已保存" in "".join(final["content_parts"])
+
+    def test_wire_mixed_claim_is_not_lost_and_feedback_reaches_next_request(self):
+        async def edit(**_kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        responses = [
+            self._completion(
+                "先核对并保存。", finish_reason="tool_calls",
+                tool_calls=[
+                    self._claim_call({"mode": "answer_only"}),
+                    self._tool_call("edit_working_draft", call_id="edit-1"),
+                ]),
+            self._completion(
+                "第二天已保存。",
+                tool_calls=[self._claim_call(
+                    {"mode": "changed", "revision_id": "rev-2"})]),
+        ]
+
+        async def scenario():
+            model, client, captured = self._model(responses, streaming=False)
+            graph, _adapter, ctx, _store = _claim_kernel(
+                model, tools=[make_tool("edit_working_draft", edit)],
+                snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+            try:
+                return (
+                    await graph.ainvoke(_claim_state(
+                        planning_delivery_requested=True), _config(), context=ctx),
+                    captured)
+            finally:
+                await model.aclose()
+                await client.aclose()
+
+        final, captured = asyncio.run(scenario())
+        assert final["terminal_payload"] == {"business_outcome": "complete"}
+        second_messages = captured[1]["messages"]
+        visible = "\n".join(
+            str(message.get("content") or "") for message in second_messages
+            if message.get("role") == "system")
+        # 混用声明被移出工具序列后，模型下一轮必须收到可纠正的反馈。
+        assert "与普通工具同轮提交" in visible
+        # 真实工具调用的消息配对仍完整：assistant(tool_calls) → tool。
+        assistant_calls = [
+            call["id"] for message in second_messages
+            if message.get("role") == "assistant"
+            for call in (message.get("tool_calls") or [])
+        ]
+        tool_ids = [message.get("tool_call_id") for message in second_messages
+                    if message.get("role") == "tool"]
+        assert assistant_calls == ["edit-1"]
+        assert tool_ids == ["edit-1"]
+
+    def test_wire_invalid_claim_is_specific_and_keeps_final_text(self):
+        invalid = self._completion(
+            "已经保存好了。",
+            tool_calls=[self._claim_call({"mode": "changed"})])
+        responses = [invalid, self._completion(
+            "已经保存好了。",
+            tool_calls=[self._claim_call({"mode": "changed"})])]
+
+        async def scenario():
+            model, client, captured = self._model(responses, streaming=False)
+            graph, _adapter, ctx, _store = _claim_kernel(
+                model,
+                snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+            try:
+                return (
+                    await graph.ainvoke(_claim_state(
+                        planning_delivery_requested=True), _config(), context=ctx),
+                    captured)
+            finally:
+                await model.aclose()
+                await client.aclose()
+
+        final, captured = asyncio.run(scenario())
+        second_messages = captured[1]["messages"]
+        visible = "\n".join(
+            str(message.get("content") or "") for message in second_messages
+            if message.get("role") == "system")
+        # 非法声明（changed 缺 revision_id）必须给出参数级纠正提示，
+        # 而不是重复“必须调用”的缺失提示。
+        assert "参数不合法" in visible
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        content = "".join(final["content_parts"])
+        # 数据写入与否由系统正式裁决；模型的可读终答不能被摘要替换。
+        assert "已经保存好了" in content
+        assert "没有成功保存的行程修改" in content

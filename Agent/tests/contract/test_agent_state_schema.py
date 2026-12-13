@@ -53,6 +53,10 @@ class TestSchemaParity:
             "loop_recorded_round", "promoted_tools", "question_count",
             # 预算中断标记（恢复上下文来源；旧图无此键，随内核新增）
             "budget_exhausted",
+            # 终答声明提示状态（与覆盖缺口补稿提示分离；旧图无此键）
+            "turn_claim_nudged", "turn_claim_note",
+            # 空终答确认提示状态（旧图无此键，随内核新增）
+            "empty_final_nudged",
         }
         # 41 个执行键一个不多一个不少（迁移标记 + 新内核批级通道除外）
         assert len(legacy_keys & EXECUTION_STATE_KEYS) == len(legacy_keys)

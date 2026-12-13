@@ -8,7 +8,7 @@
   ``model_history`` 为唯一权威——模型输入由中间件从 state 的
   ``model_history`` 装配，create_agent 以 ``system_prompt=None`` 运行
   （单一 system 来源，P0-8）。
-- **41 个执行键**与旧 ``LoopGraphState`` 一一对应（迁移器 1:1 搬运，不丢
+- **执行键**与旧 ``LoopGraphState`` 一一对应（迁移器 1:1 搬运，不丢
   不造；契约测试锁定两集合相等，旧 schema 加键而新 schema 未跟会直接红）。
 - 其余通道维持 LangGraph 默认 LastValue：执行逻辑在中间件中顺序执行且每
   次返回完整替换值（与旧图同型），无需额外 reducer；``messages`` 是唯一
@@ -100,6 +100,23 @@ class AgentLoopState(AgentState, total=False):
     planning_delivery_requested: bool
     planning_delivery_nudged: bool
     planning_has_revision: bool
+    # 终答声明协议（本 Run）：baseline 在首个模型/工具步之前由 owner 快照
+    # 捕获（有界 identity/version/digest，可带 exists/unverifiable 标记）；
+    # receipts 只记录本 Run 成功的读/写回执；active 随规划上下文出现置位，
+    # 恢复沿用 checkpoint 值（不被重建时的新快照覆盖）。
+    turn_claim_baseline: dict[str, Any]
+    turn_claim_active: bool
+    turn_claim_receipts: dict[str, Any]
+    #: 终答声明缺失/无效后的专用一次性提示已用（与覆盖缺口补稿的
+    #: ``planning_delivery_nudged`` 分离：两者共享标记会让模型从未被要求
+    #: 声明就被判“无法核对”）。
+    turn_claim_nudged: bool
+    #: 下一模型步前消费的声明协议纠正注（例如上一轮声明与普通工具同轮
+    #: 被忽略）；空串=无待注入内容。
+    turn_claim_note: str
+    #: 本轮有成功保存但终答正文为空时，已提示模型补一句面向用户的确认
+    #:（只用一次；再次为空由回执保存表述兜底，不循环提示）。
+    empty_final_nudged: bool
     #: 本 Run 以预算收尾话术结束（≠业务完成）。由预算耗尽分支写入，门面
     #: 投影到 LoopResult 并随 RecoveryState 落库——下一次「继续」据此判断
     #: 是否恢复规划段预算（真机 2026-11-07：仓储状态无法区分继续规划与
@@ -153,6 +170,8 @@ def initial_agent_state(
     *, user_input: str, deadline_seconds: int,
     max_tool_rounds: int = 15, max_model_steps: int = 16,
     planning_active: bool = False,
+    planning_claim_baseline: dict[str, Any] | None = None,
+    planning_claim_active: bool = False,
 ) -> dict[str, Any]:
     """首次执行（非 resume）的初始状态（与旧 ``initial_state`` 同型）。
 
@@ -178,6 +197,12 @@ def initial_agent_state(
         "planning_active": bool(planning_active),
         **({"planning_delivery_requested": True} if planning_active else {}),
         "planning_has_revision": False,
+        "turn_claim_baseline": dict(planning_claim_baseline or {}),
+        "turn_claim_active": bool(planning_claim_active),
+        "turn_claim_receipts": {},
+        "turn_claim_nudged": False,
+        "turn_claim_note": "",
+        "empty_final_nudged": False,
         "budget_exhausted": False,
         "task_policy_key": "",
         "task_completion_nudged": False,
