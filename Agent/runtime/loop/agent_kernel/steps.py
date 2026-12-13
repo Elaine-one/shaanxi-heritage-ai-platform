@@ -441,6 +441,35 @@ def _planning_claim_decision(ctx: KernelContext, state: Mapping[str, Any],
     return {"kind": "incomplete", "facts": facts, "text": text}
 
 
+#: 一次性提示状态位映射（kind → state 键）：新增提示只加一行映射与
+#: 对应分支，不再散写字段名。列表型提示（按工具/按标记）不在此列。
+_NUDGE_FIELDS = {
+    "planning_delivery": "planning_delivery_nudged",
+    "turn_claim": "turn_claim_nudged",
+    "empty_final": "empty_final_nudged",
+    "task_completion": "task_completion_nudged",
+    "silent_done": "silent_done_nudged",
+}
+
+
+def _nudge_used(state: Mapping[str, Any], kind: str) -> bool:
+    return bool(state.get(_NUDGE_FIELDS[kind]))
+
+
+def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: int,
+                                total_tokens: int, task: Any = None) -> bool:
+    """所有「再走一步」类续跑（补稿/补文/续写/任务提示）的统一资格谓词。
+
+    步数、工具轮、段预算、墙钟四项全查；任一项不满足即不再跳回模型，
+    由各分支既有终态兜底收尾。禁止各分支再手写子集检查——子集不一致
+    会让续跑跳进下一步的硬限额失败（FAILED），已投影正文与终态分叉。
+    """
+    return (model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
+            and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state, task)
+            and total_tokens < _segment_budget(rt, state, task)
+            and utc_now() < _deadline(state))
+
+
 def _visible_stream_active(*, task: Any, planning_delivery: bool,
                            claim_active: bool) -> bool:
     """可见正文 sink 是否打开（唯一判据）。
@@ -1456,12 +1485,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             gap = planning_gap()
             if gap:
                 can_continue = (
-                    not state.get("planning_delivery_nudged")
-                    and model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
-                    and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state)
-                    and total_tokens < _segment_budget(rt, state, None)
-                    and utc_now() < _deadline(state)
-                )
+                    not _nudge_used(state, "planning_delivery")
+                    and _can_continue_one_more_step(
+                        rt, state, model_steps=model_steps, total_tokens=total_tokens))
                 if can_continue:
                     history = history_from_state(state, decode_call=_tool_call_from_dict,
                                                  decode_result=_tool_result_from_dict)
@@ -1497,7 +1523,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             if decision["kind"] in {"no_claim", "invalid"}:
                 # 声明提示与覆盖缺口补稿提示分离：覆盖缺口可能已经消耗过
                 # 自己的 nudge，不能让模型从未被要求声明就被判“无法核对”。
-                if not state.get("turn_claim_nudged"):
+                if (not _nudge_used(state, "turn_claim")
+                        and _can_continue_one_more_step(
+                            rt, state, model_steps=model_steps, total_tokens=total_tokens)):
                     history = history_from_state(
                         state, decode_call=_tool_call_from_dict,
                         decode_result=_tool_result_from_dict)
@@ -1533,9 +1561,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 if (not state.get("content_parts") and not view.get("content")
                         and isinstance(_write, Mapping)
                         and _receipts.get("write_status") == "ok"
-                        and not state.get("empty_final_nudged")
-                        and model_steps < int(state.get(
-                            "model_step_limit", rt.limits.max_model_steps))):
+                        and not _nudge_used(state, "empty_final")
+                        and _can_continue_one_more_step(
+                            rt, state, model_steps=model_steps, total_tokens=total_tokens)):
                     history = history_from_state(
                         state, decode_call=_tool_call_from_dict,
                         decode_result=_tool_result_from_dict)
@@ -1595,11 +1623,8 @@ class AgentStepsMiddleware(AgentMiddleware):
             # tool_calls 时直接走截断终态，正文仍按下方口径投影）。
             continuations = int(state.get("length_continuations") or 0)
             if (task is None and not view["tool_calls"] and continuations < 2
-                    and model_steps < int(state.get(
-                        "model_step_limit", rt.limits.max_model_steps))
-                    and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state)
-                    and total_tokens < _segment_budget(rt, state, None)
-                    and utc_now() < _deadline(state)):
+                    and _can_continue_one_more_step(
+                        rt, state, model_steps=model_steps, total_tokens=total_tokens)):
                 parts = _project_final_answer(
                     rt, ctx, state, view, projected=projected,
                     streamed_to_user=streamed_to_user)
@@ -1791,12 +1816,11 @@ class AgentStepsMiddleware(AgentMiddleware):
             _check_cancelled(ctx)
             if task:
                 task = _lookup_task(ctx)
-                tool_rounds = int(state.get("tool_rounds", 0))
-                tool_round_limit = _tool_round_limit(rt, state)
-                if (task.status == "pending" and not state.get("task_completion_nudged")
+                if (task.status == "pending" and not _nudge_used(state, "task_completion")
                         and not state.get("task_finalizing")
-                        and model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
-                        and tool_rounds < tool_round_limit):
+                        and _can_continue_one_more_step(
+                            rt, state, model_steps=model_steps,
+                            total_tokens=total_tokens, task=task)):
                     history = history_from_state(
                         state, decode_call=_tool_call_from_dict,
                         decode_result=_tool_result_from_dict)
@@ -1820,7 +1844,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             content = (view["content"] or "").strip()
             hanging = not content or content.endswith(("：", ":", "—", "…"))
             # 已有兜底/先前正文时不按空终答再提示，避免与回执兜底叠加空转。
-            if (hanging and not state.get("silent_done_nudged")
+            if (hanging and not _nudge_used(state, "silent_done")
+                    and _can_continue_one_more_step(
+                        rt, state, model_steps=model_steps, total_tokens=total_tokens)
                     and not (not content and updates.get("content_parts"))):
                 history = history_from_state(
                     state, decode_call=_tool_call_from_dict,

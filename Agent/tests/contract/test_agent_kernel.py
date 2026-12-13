@@ -419,6 +419,37 @@ class TestAskSuspendResume:
         assert derived_output_limit(100000) == 16384
         assert derived_output_limit(819200) == 16384
 
+    def test_continue_predicate_unifies_all_limits(self):
+        """统一续跑资格谓词：步数/工具轮/段预算/墙钟任一触限即不可续跑。"""
+        from Agent.runtime.loop.agent_kernel.steps import (
+            _can_continue_one_more_step, _nudge_used)
+        from Agent.runtime.loop.agent_state import initial_agent_state as _init
+
+        _graph, _adapter, ctx, _store = _make_kernel(FakeModel([]))
+        rt = ctx.rt
+        fresh = _init(user_input="x", deadline_seconds=600)
+        assert _can_continue_one_more_step(
+            rt, fresh, model_steps=0, total_tokens=0) is True
+        # 步数触限
+        at_step_limit = {**fresh, "model_step_limit": 2}
+        assert _can_continue_one_more_step(
+            rt, at_step_limit, model_steps=2, total_tokens=0) is False
+        # 工具轮触限
+        at_tool_limit = {**fresh, "tool_round_limit": 1, "tool_rounds": 1}
+        assert _can_continue_one_more_step(
+            rt, at_tool_limit, model_steps=0, total_tokens=0) is False
+        # 段预算触限
+        assert _can_continue_one_more_step(
+            rt, fresh, model_steps=0, total_tokens=10 ** 9) is False
+        # 墙钟已过
+        expired = _init(user_input="x", deadline_seconds=-1)
+        assert _can_continue_one_more_step(
+            rt, expired, model_steps=0, total_tokens=0) is False
+        # nudge 字段映射与状态位一致
+        marked = {**fresh, "silent_done_nudged": True}
+        assert _nudge_used(marked, "silent_done") is True
+        assert _nudge_used(marked, "turn_claim") is False
+
     @pytest.mark.parametrize("repair", [False, True])
     def test_rejected_edit_cannot_claim_an_existing_itinerary_was_updated(self, repair):
         from dataclasses import replace
