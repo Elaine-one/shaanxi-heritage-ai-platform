@@ -128,6 +128,12 @@ class RuntimeLimitsConfig(BaseModel):
         description="出现规划/攻略工具调用后的单段 token 预算；None=沿用 "
         "model_token_budget",
     )
+    context_window_tokens: int | None = Field(
+        default=None,
+        gt=0,
+        description="模型上下文窗口（token）；None=各层用缺省上限，"
+        "已知窗口时装配/压缩/投影预算由 resolve_context_budgets 派生",
+    )
     tool_timeout_seconds: int = Field(gt=0, description="单工具执行超时")
     tool_retry_limit: int = Field(gt=0, description="单工具最大重试次数")
     tool_retry_backoff_seconds: int = Field(gt=0, description="重试退避基数秒")
@@ -224,6 +230,16 @@ def load_runtime_limits(
         if raw is None:
             continue
         kwargs[field_name] = raw
+    # 模型窗口与 LLM 配置同源（LLM_CONTEXT_WINDOW_TOKENS）：可选键，
+    # 缺省不填（None）；提供了则必须是正整数，非法 fail-closed。
+    window_raw = source.get("LLM_CONTEXT_WINDOW_TOKENS")
+    if window_raw is not None:
+        try:
+            kwargs["context_window_tokens"] = int(window_raw)
+        except ValueError as exc:
+            raise RuntimeLimitsError(
+                f"LLM_CONTEXT_WINDOW_TOKENS 必须是正整数字符串，收到: {window_raw!r}"
+            ) from exc
     try:
         config = RuntimeLimitsConfig(**kwargs)
     except ValidationError as exc:

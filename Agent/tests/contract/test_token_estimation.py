@@ -23,6 +23,7 @@ from Agent.runtime.token_estimation import (
     estimate_text_tokens,
     estimate_wire_tokens,
     is_cjk,
+    resolve_context_budgets,
 )
 
 #: (输入, wire, text, 说明)
@@ -79,3 +80,21 @@ def test_pure_cjk_no_longer_gets_phantom_plus_one():
     """回归：旧实现无条件 max(1,…)，纯 CJK 文本被多加 1；统一时修正。"""
     for text in ("陕西非遗", "，。", "ＡＢ", "陕西"):
         assert estimate_text_tokens(text) == estimate_wire_tokens(text), text
+
+
+def test_resolve_context_budgets_defaults_and_window_derivation():
+    # 窗口未知：现行缺省上限不变。
+    spec = resolve_context_budgets(None)
+    assert (spec.history_tokens, spec.recent_tokens, spec.chunk_tokens,
+            spec.assembly_tokens, spec.project_characters) == (16000, 4000, 24000, 32768, 24000)
+    # 大窗口：各层维持缺省上限（派生只收紧、不放大）。
+    spec = resolve_context_budgets(1048576)
+    assert (spec.history_tokens, spec.recent_tokens, spec.chunk_tokens,
+            spec.assembly_tokens, spec.project_characters) == (16000, 4000, 24000, 32768, 24000)
+    # 小窗口：available = 32768-16384-4096 = 12288，各层按派生收紧。
+    spec = resolve_context_budgets(32768)
+    assert (spec.history_tokens, spec.recent_tokens, spec.chunk_tokens,
+            spec.assembly_tokens, spec.project_characters) == (12288, 3072, 12288, 12288, 12288)
+    # 配置不可能（可用量不足）fail-loud。
+    with pytest.raises(ValueError):
+        resolve_context_budgets(20000)

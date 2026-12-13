@@ -18,12 +18,16 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 __all__ = [
     "CJK_MIN_CODEPOINT",
+    "ContextBudgetSpec",
     "count_cjk",
     "estimate_text_tokens",
     "estimate_wire_tokens",
     "is_cjk",
+    "resolve_context_budgets",
 ]
 
 #: CJK 判定下界：U+2E80 起（CJK 部首补充、标点、假名、汉字、全角形式等）。
@@ -53,6 +57,49 @@ def estimate_wire_tokens(text: str) -> int:
     cjk = count_cjk(text)
     other = len(text) - cjk
     return cjk + ((other + 3) // 4 if other else 0)
+
+
+@dataclass(frozen=True)
+class ContextBudgetSpec:
+    """各层上下文预算的单一来源（窗口派生，缺省为现行上限）。"""
+
+    history_tokens: int
+    recent_tokens: int
+    chunk_tokens: int
+    assembly_tokens: int
+    project_characters: int
+
+
+def resolve_context_budgets(
+    context_window_tokens: int | None,
+    *,
+    reserved_output_tokens: int = 16384,
+    safety_tokens: int = 4096,
+) -> ContextBudgetSpec:
+    """由模型窗口派生各层预算上限（纯函数，借鉴单一推导思路）。
+
+    窗口未知时返回现行缺省上限（行为不变）。窗口已知时：
+    ``available = 窗口 − 预留输出 − 安全余量``，各层取现行上限与
+    available 的较小者；available 过小（< 8192）属配置不可能，
+    fail-loud 而不是默默超窗。预留输出默认取派生单步上限的封顶值。
+    """
+    defaults = ContextBudgetSpec(
+        history_tokens=16000, recent_tokens=4000, chunk_tokens=24000,
+        assembly_tokens=32768, project_characters=24000)
+    if context_window_tokens is None:
+        return defaults
+    available = int(context_window_tokens) - int(reserved_output_tokens) - int(safety_tokens)
+    if available < 8192:
+        raise ValueError(
+            f"上下文窗口 {context_window_tokens} 扣除预留输出与安全余量后不足 8192，配置不合法")
+    history = min(defaults.history_tokens, available)
+    return ContextBudgetSpec(
+        history_tokens=history,
+        recent_tokens=min(defaults.recent_tokens, history // 4),
+        chunk_tokens=min(defaults.chunk_tokens, available),
+        assembly_tokens=min(defaults.assembly_tokens, available),
+        project_characters=min(defaults.project_characters, available),
+    )
 
 
 def estimate_text_tokens(text: str) -> int:

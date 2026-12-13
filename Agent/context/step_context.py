@@ -266,7 +266,8 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
     return projected
 
 
-def assemble_step(request, guidance, *, reminders=(), project_execution=True):
+def assemble_step(request, guidance, *, reminders=(), project_execution=True,
+                  character_limit=None):
     sections = [dict(section) for section in request.context.sections
         if section.get("provenance", {}).get("planning_draft") is not True]
     if guidance:
@@ -281,7 +282,10 @@ def assemble_step(request, guidance, *, reminders=(), project_execution=True):
     context = ContextOutput(thread_id=request.context.thread_id, sections=sections,
         total_tokens=sum(estimate_text_tokens(section.get("text", "")) for section in sections),
         trimmed_sources=list(request.context.trimmed_sources), dropped_sources=list(request.context.dropped_sources))
-    history = (tuple(project_history(request.model_history)) if project_execution and request.model_history is not None
-               else request.model_history)
+    history = (tuple(project_history(
+        request.model_history,
+        **({"character_limit": character_limit} if character_limit else {})))
+        if project_execution and request.model_history is not None
+        else request.model_history)
     discovered = tuple(sorted(set(request.discovered_tool_names) | set(discovered_tools(request.model_history))))
     return replace(request, context=context, model_history=history, discovered_tool_names=discovered)

@@ -32,12 +32,28 @@ class ConversationContextPolicy:
     summary_output_tokens: int = 8192
     summary_characters: int = 2400
     max_chunks_per_step: int = 4
+    # 执行历史投影字符上限（与窗口派生同源，见 from_window）。
+    project_characters: int = 24000
 
     def __post_init__(self):
         if (min(self.history_tokens, self.recent_tokens, self.chunk_tokens,
-                self.summary_output_tokens, self.summary_characters, self.max_chunks_per_step) <= 0
+                self.summary_output_tokens, self.summary_characters,
+                self.max_chunks_per_step, self.project_characters) <= 0
                 or self.recent_tokens >= self.history_tokens):
             raise ValueError("会话输入分层预算不合法")
+
+    @classmethod
+    def from_window(cls, context_window_tokens: int | None,
+                    *, reserved_output_tokens: int = 16384) -> "ConversationContextPolicy":
+        """由模型窗口派生分层预算（单一来源 resolve_context_budgets）。"""
+        from .token_estimation import resolve_context_budgets
+
+        spec = resolve_context_budgets(
+            context_window_tokens, reserved_output_tokens=reserved_output_tokens)
+        return cls(history_tokens=spec.history_tokens,
+                   recent_tokens=spec.recent_tokens,
+                   chunk_tokens=spec.chunk_tokens,
+                   project_characters=spec.project_characters)
 
 
 _SUMMARY_INSTRUCTION = """压缩历史对话，输出供后续助手恢复任务的结构化摘要，不回答用户、不调用工具。
@@ -74,7 +90,9 @@ class ConversationContextModel:
         self._transcript = transcript_repo
         self._summaries = summary_store
         self._policy = policy or ConversationContextPolicy()
-        self._run_context = RunContextManager(inner, policy=run_policy, skill_loader=skill_loader)
+        self._run_context = RunContextManager(
+            inner, policy=run_policy, skill_loader=skill_loader,
+            character_limit=self._policy.project_characters)
         self._titles = ConversationTitleGenerator(thread_repo, transcript_repo) if generate_titles else None
 
     def _emit(self, request, **payload):

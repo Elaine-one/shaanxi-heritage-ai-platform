@@ -14,6 +14,7 @@ from Agent.core.contracts.context import (
     ContextRequest,
     ContextSource,
 )
+from Agent.runtime.token_estimation import estimate_text_tokens
 
 __all__ = ["PlanningAwareContextAssembler"]
 
@@ -55,6 +56,6 @@ class PlanningAwareContextAssembler:
         return output.model_copy(
             update={
                 "sections": sections,
-                "total_tokens": output.total_tokens + len(guidance),
+                "total_tokens": output.total_tokens + estimate_text_tokens(guidance),
             }
         )

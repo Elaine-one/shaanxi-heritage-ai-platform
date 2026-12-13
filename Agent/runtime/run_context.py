@@ -117,8 +117,9 @@ class ExecutionHistoryReader:
 
 
 class RunContextManager:
-    def __init__(self, model, *, policy=None, skill_loader=None):
+    def __init__(self, model, *, policy=None, skill_loader=None, character_limit: int = 24000):
         self.model, self.policy, self.skill_loader = model, policy or RunContextPolicy(), skill_loader
+        self._character_limit = character_limit
 
     def _raw(self, request):
         entries = list(request.model_history or ())
@@ -239,7 +240,8 @@ class RunContextManager:
                 "provenance": {"kind": "run_summary", "through_entry": 0}})
         context = ContextOutput(thread_id=request.thread_id, sections=sections,
             total_tokens=sum(estimate_wire_tokens(s["text"]) for s in sections))
-        history = None if request.model_history is None else tuple(project_history(tail, pin_skills=False))
+        history = None if request.model_history is None else tuple(
+            project_history(tail, pin_skills=False, character_limit=self._character_limit))
         return replace(request, context=context, model_history=history,
             discovered_tool_names=tuple(sorted(set(request.discovered_tool_names) | set(discovered_tools(entries[:count])))))
 

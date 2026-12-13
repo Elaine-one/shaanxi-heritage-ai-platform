@@ -19,9 +19,10 @@ _TURN_CLAIM_REMINDER = (
 
 
 class PlanningStateModel:
-    def __init__(self, inner, guidance_provider):
+    def __init__(self, inner, guidance_provider, *, character_limit=None):
         self._inner = inner
         self._guidance_provider = guidance_provider
+        self._character_limit = character_limit
 
     def _project(self, request):
         # 审阅的事实来自已固定的交付包；重新加载主工作稿会混入另一版本，
@@ -42,7 +43,8 @@ class PlanningStateModel:
                 reminders.append(guidance)
             projected = assemble_step(request, travel_assistant_core_instruction(),
                 reminders=reminders,
-                project_execution=not callable(getattr(self._inner, "prepare_context", None)))
+                project_execution=not callable(getattr(self._inner, "prepare_context", None)),
+                character_limit=self._character_limit)
         except Exception:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,

@@ -50,6 +50,7 @@ from Agent.knowledge import (
 
 from .errors import HarnessRuntimeError
 from .profile import AgentProfilePolicy
+from .token_estimation import resolve_context_budgets
 from .tools import PermissionProvider
 
 __all__ = [
@@ -195,8 +196,10 @@ def build_context_request(
     - ``actor_user_id``：透传进 :class:`ContextRequest`，作为 transcript
       窗口内容解析（resolver owner 校验）的授权输入（不承载正文）。
     """
+    # 装配配额由窗口派生（窗口未知时 resolve 返回缺省上限，与常量一致）。
     budget = AssemblyBudget(
-        total_tokens=CONTEXT_ASSEMBLY_TOKENS,
+        total_tokens=resolve_context_budgets(
+            limits.context_window_tokens).assembly_tokens,
         per_source_tokens={},
     )
     try:
