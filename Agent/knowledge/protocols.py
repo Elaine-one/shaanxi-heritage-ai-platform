@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""KnowledgeRetrieval 最小协议与 evidence 契约（正式规格 §7.3 / 决策 D-21）。
+"""KnowledgeRetrieval 最小协议与 evidence 契约。
 
 - 检索结果必须为结构化 ``KnowledgeEvidence``：含 source type、稳定
   heritage identity、provenance、freshness/degradation status 与可审计的
@@ -8,10 +8,10 @@
   带可用剩余 evidence 的 ``KNOWLEDGE_DEGRADED`` signal，不得伪装为完整
   hybrid 成功；
 - conversation retrieval 默认限定 active ``thread_id``，不得做无约束
-  user-wide 检索（P-01/D-17）。
+  user-wide 检索。
 
-本包只定义协议与内存测试实现；真实 Chroma/Neo4j backend 属后续（B07 决定
-旧 RAGRetriever 是否作为 backend 适配），不在 B04 连接真实外部服务。
+本模块只定义协议与 evidence 契约；真实 Chroma/Neo4j backend 由基础设施层
+提供。
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ __all__ = [
 
 
 class RetrievalMode(str, Enum):
-    """检索模式：vector / graph / hybrid（D-21）。"""
+    """检索模式：vector / graph / hybrid。"""
 
     VECTOR = "vector"
     GRAPH = "graph"
@@ -57,7 +57,7 @@ class EvidenceStatus(str, Enum):
 
 
 class KnowledgeEvidence(BaseModel):
-    """一条可审计的知识检索证据（正式规格 §7.3）。
+    """一条可审计的知识检索证据。
 
     必须包含稳定来源与 provenance；``score`` 表达排序语义（越大越相关），
     ``explanation`` 说明 ranking/fusion 依据（可审计，不得凭空声明）。
@@ -68,7 +68,7 @@ class KnowledgeEvidence(BaseModel):
 
     source_type: str = Field(min_length=1, description="vector / graph / hybrid 来源")
     heritage_id: str | None = Field(
-        default=None, description="稳定 heritage identity（D-21 对齐键）"
+        default=None, description="稳定 heritage identity（对齐键）"
     )
     content: str = Field(min_length=1, description="证据内容（可展示/引用）")
     provenance: dict[str, Any] = Field(
@@ -128,7 +128,7 @@ class RetrievalResult:
 
 @runtime_checkable
 class KnowledgeRetrieval(Protocol):
-    """知识检索协议（正式规格 §7.3）。
+    """知识检索协议。
 
     实现必须：返回结构化 evidence；backend outage 时返回 ``degraded`` 状态
     并列出失败 backend；conversation 检索仅限 active ``thread_id``。

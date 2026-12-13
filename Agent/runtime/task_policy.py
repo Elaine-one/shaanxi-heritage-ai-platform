@@ -24,8 +24,8 @@ class TaskContract:
     operation_id: str | None = None
     input_state: Mapping[str, Any] | None = None
     #: 本任务阶段允许暴露给模型的工具名（空 = 不额外收窄）。
-    #: 真机 2026-11-02：报告任务与规划轮拿到同一套工具，模型在报告里改稿/查地图，
-    #: 触发 superseded 循环与 40 万 token 空转。阶段工具面必须由任务声明。
+    #: 报告任务与规划轮共享工具面时，模型会越过阶段边界（在报告里改稿、
+    #: 查地图），触发 superseded 循环和 token 空转；阶段工具面必须由任务声明。
     allowed_tools: tuple[str, ...] = ()
 
     def __post_init__(self):
@@ -66,10 +66,9 @@ def task_saved_before_provider_failure(
 def task_terminal_content(task: TaskContract, model_content: str) -> str:
     """报告任务的终态可见正文：保留模型最后解释，再补任务状态摘要。
 
-    旧实现无条件用 task.summary 覆盖模型最后一条回复，报告-only 改价被拒后
-    刷新会话只能看到通用摘要。保存态仍以任务摘要为状态权威；未保存/失败态
-    只有在模型正文不含成功宣言时才保留解释，并追加摘要，避免把模型自称
-    “已保存”当成事实。
+    保存态以任务摘要为状态权威；未保存/失败态保留模型解释，只有在正文
+    不含成功宣言时才追加摘要，避免把模型自称“已保存”当成事实，也避免
+    刷新会话后只剩一句通用摘要。
     """
     summary = str(task.summary or "").strip()
     if task.status in {"complete", "partial", "needs_decision"}:
@@ -88,5 +87,5 @@ class TaskPolicy(Protocol):
     def current(self, *, run_id: str, thread_id: str, actor_user_id: str, execution_context) -> TaskContract | None: ...
     def activate_run(self, *, run_id: str, thread_id: str, actor_user_id: str,
                      execution_token: str, execution_context) -> None: ...
-    def settle(self, *, run_id: str, actor_user_id: str, execution_token: str, status: str, error_code: str | None) -> None: ...
+    def settle(self, *, run_id: str, actor_user_id: str, execution_token: str | None, status: str, error_code: str | None) -> None: ...
     def recover(self) -> list[str]: ...

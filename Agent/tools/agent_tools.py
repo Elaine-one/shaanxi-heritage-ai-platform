@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""模型侧交互工具（B07-C22 二期 / C24 规划自发起）：``ask_user``、
-``update_draft`` 与 ``start_planning``。
+"""模型侧交互工具：``ask_user``、``update_draft`` 与 ``start_planning``。
 
 职责与边界：
 - ``ask_user``：**只提供描述符**——模型请求澄清的唯一入口。transport 层
@@ -15,8 +14,8 @@
   保留。
 - ``draft_id`` 由模型从规划引导文本（``render_planning_guidance``）中
   读取——引导文本只含当前 Thread 的草稿，越权尝试在 owner 校验处收口。
-- ``start_planning``：模型在用户明确表达出行意愿时自发起建草稿（此前
-  建草稿只能由用户点击页面入口）。复用 PATCH 同一 ``create_draft`` 领域
+- ``start_planning``：模型在用户明确表达出行意愿时自发起建草稿（也支持
+  用户从页面入口创建）。复用 PATCH 同一 ``create_draft`` 领域
   函数与幂等 ``create_or_get``（每 Thread 至多一份）；HTTP 认证后产生的
   公开收藏快照经执行器注入，不传递 Request、Cookie 或连接对象。
 
@@ -69,9 +68,9 @@ _FIELD_MENU = "、".join(
     f"{name}（{label}）" for name, label in FIELD_LABELS.items()
 )
 
-# B07-C28：枚举字段的标准选项，供模型照抄。服务端按**同一份词表**反查
-# 用户答案（``domain.planning.resolve_field_answer``），故此处文案必须与
-# 词表逐字一致——只渲染，不复制。
+# 枚举字段的标准选项，供模型照抄。服务端按**同一份词表**反查用户答案
+# （``domain.planning.resolve_field_answer``），故此处文案必须与词表逐字
+# 一致——只渲染，不复制。
 _FIELD_OPTION_MENU = "\n".join(
     f"- {field}（{FIELD_LABELS[field]}）："
     + " / ".join(label for _value, label in options)
@@ -130,7 +129,11 @@ _START_PLANNING_DESCRIPTION = (
     "陕西非遗之旅」「想去西安玩几天」）时，为当前会话创建规划草稿。"
     "每个会话至多一份草稿：已存在时本工具返回该既有草稿（不重复创建、"
     "不新建会话）。用 fields 一次写入用户已经明确给出的条件，自动纳入授权"
-    "收藏；成功后只询问尚缺的关键条件。字段及取值词表同 update_draft。"
+    "收藏；成功后询问尚缺的关键条件，条件齐备且用户要求排行程时继续查询、排稿并保存。"
+    "已有草稿的条件修改使用 update_draft。字段及取值词表：\n"
+    + _FIELD_MENU + "\n受控值：\n"
+    + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
+    + "\n明确提供的日期用 plan_date（YYYY-MM-DD），优先于默认日期。"
     "用户只是在咨询非遗知识、赏鉴、历史等，并未"
     "表达出行意愿时，**不要**调用本工具。"
 )
@@ -319,7 +322,7 @@ def build_start_planning_descriptor() -> ToolDescriptor:
         description=_START_PLANNING_DESCRIPTION,
         # 业务 fields 可选；身份与收藏上下文只由执行器注入。
         input_schema={"type": "object", "properties": {
-            "fields": {"type": "object", "description": "用户已明确的受控条件，一次写入多个字段；不编造缺失值"},
+            "fields": {"type": "object", "description": "用户已明确的受控条件，一次写入多个字段；明确日期写 plan_date（YYYY-MM-DD）；不编造缺失值"},
         }},
         timeout_seconds=10,
         # create-or-get 幂等：同会话重复调用返回同一草稿。

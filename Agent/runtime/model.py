@@ -16,10 +16,132 @@ from Agent.core.contracts.immutable import freeze_immutable_value
 
 __all__ = [
     "ToolCallRequest",
+    "TurnClaim",
+    "TURN_CLAIM_ISSUES",
+    "TURN_CLAIM_MODES",
+    "TURN_CLAIM_REASONS",
+    "TURN_CLAIM_TOOL_DESCRIPTION",
+    "TURN_CLAIM_TOOL_NAME",
+    "TURN_CLAIM_TOOL_SCHEMA",
+    "parse_turn_claim",
     "ModelRequest",
     "ModelResponse",
     "RuntimeModel",
 ]
+
+#: 终答声明协议：模式与 no_change 理由均为封闭集合。
+TURN_CLAIM_MODES: tuple[str, ...] = ("changed", "no_change", "answer_only")
+TURN_CLAIM_REASONS: tuple[str, ...] = (
+    "already_satisfied", "intentional_revert", "blocked",
+)
+#: 声明存在但未被采纳的原因（provider → 内核的安全诊断枚举）。
+#: 缺失声明不占用该字段：内核需要区分「没有声明」与「声明了但无效」，
+#: 后者才能给出可纠正的提示而不是重复同一条“必须声明”。
+TURN_CLAIM_ISSUES: tuple[str, ...] = (
+    "invalid_arguments",     # 参数形状/语义不合法（含一次响应多份声明）
+    "mixed_with_tools",      # 与普通工具同轮提交，声明已移出工具序列
+    "with_interaction",      # 与 ask_user 同轮提交，交互优先
+    "nonterminal_finish",    # finish_reason 非 stop/tool_calls，不能采信
+)
+TURN_CLAIM_TOOL_NAME = "submit_turn_claim"
+_TURN_CLAIM_FIELD_NAMES = frozenset({"mode", "revision_id", "reason", "summary"})
+_TURN_CLAIM_MAX_SUMMARY_CHARS = 500
+
+TURN_CLAIM_TOOL_DESCRIPTION = (
+    "本轮终答的结构化声明。仅在服务端启用该协议时使用，且只能与最终回答"
+    "同时提交一次；它不是工具执行，也不会保存任何数据。changed 必须给出本轮"
+    "保存来源 revision_id；no_change 必须给出封闭 reason；answer_only 表示"
+    "本轮不涉及工作稿写入，不得携带 revision_id 或 reason。"
+)
+
+#: 内部合成工具的 schema；provider 直接复用，解析规则与 TurnClaim 共用常量。
+TURN_CLAIM_TOOL_SCHEMA: Mapping[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["mode"],
+    "properties": {
+        "mode": {"type": "string", "enum": list(TURN_CLAIM_MODES)},
+        "revision_id": {
+            "type": "string", "minLength": 1,
+            "description": "changed 时必填：本轮实际保存的工作修订 ID。",
+        },
+        "reason": {
+            "type": "string", "enum": list(TURN_CLAIM_REASONS),
+            "description": "no_change 时必填；answer_only 时禁止。",
+        },
+        "summary": {
+            "type": "string", "maxLength": _TURN_CLAIM_MAX_SUMMARY_CHARS,
+            "description": "可选的一句话说明；不作为保存凭证。",
+        },
+    },
+}
+
+
+@dataclass(frozen=True)
+class TurnClaim:
+    """模型对本轮终答的结构化声明；不承载任何业务状态。
+
+    系统只把它当作“模型如何解释本轮”的输入，保存状态、版本与最终呈现
+    仍由本 Run 回执和领域状态决定。构造即校验，非法值一律 ``ValueError``。
+    """
+
+    mode: Literal["changed", "no_change", "answer_only"]
+    revision_id: str | None = None
+    reason: Literal["already_satisfied", "intentional_revert", "blocked"] | None = None
+    summary: str = ""
+
+    def __post_init__(self) -> None:
+        if self.mode not in TURN_CLAIM_MODES:
+            raise ValueError("turn claim mode 非法")
+        if self.revision_id is not None and (
+            not isinstance(self.revision_id, str) or not self.revision_id.strip()
+        ):
+            raise ValueError("turn claim revision_id 必须为非空字符串")
+        if self.reason is not None and self.reason not in TURN_CLAIM_REASONS:
+            raise ValueError("turn claim reason 非法")
+        if not isinstance(self.summary, str):
+            raise ValueError("turn claim summary 必须为字符串")
+        if len(self.summary) > _TURN_CLAIM_MAX_SUMMARY_CHARS:
+            raise ValueError("turn claim summary 超过长度上限")
+        if self.mode == "changed":
+            if not self.revision_id:
+                raise ValueError("changed 必须声明来源 revision_id")
+            if self.reason is not None:
+                raise ValueError("changed 不得携带 reason")
+        elif self.mode == "no_change":
+            if not self.reason:
+                raise ValueError("no_change 必须声明封闭 reason")
+        elif self.revision_id is not None or self.reason is not None:
+            # answer_only 不冒充写入：不得携带修订或 no_change 理由。
+            raise ValueError("answer_only 不得携带 revision_id 或 reason")
+
+
+def parse_turn_claim(arguments: Mapping[str, Any]) -> TurnClaim:
+    """把内部工具参数收窄为 :class:`TurnClaim`（结构 + 语义单一入口）。
+
+    未知字段、缺失 mode、错误类型均拒绝；语义约束由 ``TurnClaim`` 构造
+    统一执行，provider 不另行散落规则。
+    """
+    if not isinstance(arguments, Mapping):
+        raise ValueError("turn claim 参数必须为映射")
+    unknown = set(arguments) - _TURN_CLAIM_FIELD_NAMES
+    if unknown:
+        raise ValueError("turn claim 存在未登记字段")
+    mode = arguments.get("mode")
+    revision_id = arguments.get("revision_id")
+    reason = arguments.get("reason")
+    summary = arguments.get("summary", "")
+    if not isinstance(mode, str):
+        raise ValueError("turn claim 缺少 mode")
+    if revision_id is not None and not isinstance(revision_id, str):
+        raise ValueError("turn claim revision_id 类型非法")
+    if reason is not None and not isinstance(reason, str):
+        raise ValueError("turn claim reason 类型非法")
+    if not isinstance(summary, str):
+        raise ValueError("turn claim summary 类型非法")
+    return TurnClaim(
+        mode=mode, revision_id=revision_id, reason=reason, summary=summary,
+    )
 
 
 @dataclass(frozen=True)
@@ -111,6 +233,10 @@ class ModelRequest:
     # T2-3 降级（组三审核 P2-2）：本次调用预算门需额外计入的**已记账预留**
     # （主模型失败后结转给次模型）。0=无结转（既有行为）。
     carry_charged: int = 0
+    # 终答声明协议：显式启用时 provider 才向模型暴露内部 submit_turn_claim，
+    # 并解析为 ModelResponse.turn_claim。缺省关闭，普通请求行为不变；启用
+    # 只能由装配方按请求设置，不读提示词、不建环境开关。
+    turn_claim_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,9 +264,8 @@ class ModelResponse:
     interaction_field: str = ""
     done: bool = False
     token_usage: int = 0  # 本轮消耗 token（供 token budget 限制测试）
-    # 流式标记（B07-C16）：True 表示 content 已由 stream_sink 逐段上抛，
-    # loop 不再投影整块 content_delta（防重复事件）；聚合结果仍是唯一
-    # 落库正文来源（Transcript 唯一正文真相不变）。
+    # True 表示供应方采用流式传输；是否已向用户投影取决于可见 sink。
+    # 需要交付核对的路径关闭可见 sink，再由内核核对后投影聚合正文。
     streamed: bool = False
     # 供应方协议续传状态；不属于用户正文或业务工具参数。
     continuation: Mapping[str, Any] | None = field(default=None, repr=False)
@@ -152,8 +277,23 @@ class ModelResponse:
     # T3 多问题批量：questions[]（空元组=单题旧形态）。**尾部字段**——
     # 保证既有位置参数构造（content..token_usage 及更早的新增字段）兼容。
     interaction_questions: tuple[Any, ...] = ()
+    # 终答声明协议：provider 仅在请求显式启用时产出；内核据此做业务校验，
+    # 但本层不据此写任何工作稿或终态。
+    turn_claim: TurnClaim | None = None
+    # 声明存在但未被采纳的安全原因（``TURN_CLAIM_ISSUES``）；None=没有
+    # 提交声明或声明已被采纳。与 ``turn_claim`` 互斥，只用于让内核区分
+    # 「缺失」与「无效」并给出可纠正的提示——不携带模型原始参数。
+    turn_claim_issue: str | None = None
 
     def __post_init__(self):
+        if self.turn_claim is not None and not isinstance(self.turn_claim, TurnClaim):
+            raise ValueError("ModelResponse.turn_claim 必须为 TurnClaim")
+        if self.turn_claim_issue is not None:
+            if self.turn_claim_issue not in TURN_CLAIM_ISSUES:
+                raise ValueError("ModelResponse.turn_claim_issue 非法")
+            if self.turn_claim is not None:
+                raise ValueError(
+                    "turn_claim 与 turn_claim_issue 不能同时存在")
         if self.continuation is not None:
             object.__setattr__(self, "continuation", freeze_immutable_value(dict(self.continuation)))
 

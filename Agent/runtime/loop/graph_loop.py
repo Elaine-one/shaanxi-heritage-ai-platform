@@ -199,6 +199,12 @@ class LoopGraphState(TypedDict, total=False):
     # working_revision_id。为 False 时提示先落稿再补细节（真实现场：
     # 模型查完所有候选详情才想起落稿，预算已耗尽）。
     planning_has_revision: bool
+    # 终答声明协议（本 Run）：baseline 在首个模型/工具步之前由 owner 快照
+    # 捕获；receipts 只记录本 Run 成功的读/写回执；active 随规划上下文
+    # 出现置位，恢复沿用 checkpoint 值，不被重建时的新快照覆盖。
+    turn_claim_baseline: dict[str, Any]
+    turn_claim_active: bool
+    turn_claim_receipts: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -235,6 +241,15 @@ class LoopRuntimeContext:
     # 喂入、随 ModelRequest 传给上下文层做压缩触发的精确口径）。
     usage_receipts: Any | None = None
     planning_gap: Callable[[], str | None] | None = None
+    # 终答声明协议（可选）：owner 权威快照是运行期回调（harness 闭包绑定
+    # thread/actor），不进入 execution_context，避免 live callable 被归档/
+    # 序列化。请求开始基线是检查点状态（见 turn_claim_baseline），运行时
+    # 不保留第二份。未装配回调时协议保持关闭。
+    planning_claim_snapshot: Callable[[], Mapping[str, Any] | None] | None = None
+
+    @property
+    def planning_claim_configured(self) -> bool:
+        return self.planning_claim_snapshot is not None
 
 
 # ── 序列化边界（图状态 ↔ 运行时对象） ────────────────────────────────────
@@ -324,13 +339,10 @@ def _request_history_fields(state, notes=()):
 
 
 def _segment_budget(rt, state, task) -> int:
-    """本段可用的 token 预算。
+    """读取当前执行段的 token 预算。
 
-    报告任务用任务自己的预算；普通对话段默认用 ``model_token_budget``，
-    但一旦本轮已进入规划（成功用过规划工具），改用 ``planning_token_budget``
-    ——这是 limits 契约里既有、循环此前没有接线的规则。真实现场
-    （2026-10-27）：新会话第一次规划请求在建立工作稿之前就用尽了普通问答
-    段额度，模型只能以「额度已用完」收尾，v1 无从生成。
+    报告任务采用任务预算。普通对话采用 model_token_budget，规划工具或
+    规划技能的成功回执激活 planning_token_budget。已用额度继续累计。
     """
     if task is not None:
         return task.token_budget
@@ -1570,6 +1582,9 @@ def initial_state(
         "no_progress_nudged": [],
         "planning_active": False,
         "planning_has_revision": False,
+        "turn_claim_baseline": {},
+        "turn_claim_active": False,
+        "turn_claim_receipts": {},
         "task_policy_key": "",
         "task_completion_nudged": False,
         "task_finalizing": False,

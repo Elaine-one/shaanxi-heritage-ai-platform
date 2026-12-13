@@ -1,82 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Run 生命周期持久化的 Harness（B07-C2 持久化接线，正式规格 §4/§5/§6）。
+"""持久化会话 Run 的创建、执行、交互、取消和恢复。
 
-``PersistentHeritageHarness`` 与 ``InMemoryHeritageHarness`` 实现同一
-``HeritageHarness`` 公开协议；差异在状态归属：
+RunLifecycleStore 管理持久状态与执行租约，同一会话只允许一个在途 Run。
+进程持有本地执行任务，各实例通过已持久化的状态读取进度、重放事件和传播取消。
+释放租约时校验持有者的令牌，避免影响后来接管的执行。
 
-- Run metadata、§5 状态机、§6 pending interaction、同 Thread 单 nonterminal
-  Run 守卫的唯一 owner 是 ``RunLifecycleStore``（生产装配为 MySQL ``runs``
-  表）；本进程只持有活动 asyncio Task 与 cooperative cancel 标志；
-- ``get_run``/``stream_run``/``stream_events``/``recover_thread``/
-  ``resume_interaction`` 全部经持久化 owner 读取——进程重建（或另一进程装配
-  同库 Harness）后，Run 状态、Runtime Event replay 与 Recovery 仍可经真实
-  Harness 路径读回；跨实例可以读取彼此 Run 状态、replay 事件、取消与执行
-  最小 resume（resume 只依赖持久化 Run 行，不依赖原进程内状态）。
-
-durability 边界（不得过度声称）：
-- **"重建后可读取状态"**：已实现并经真实 MySQL 集成测试验证；
-- **"跨进程继续执行"**：执行中的 Task 仍是进程内 asyncio Task，进程
-  死亡即中断。D-29 的 recover_run 仅显式接管同归属、未过期的持久
-  tool_step现场；不会自动扫描或从任意node重新执行。其他孤儿仍由部署方显式调用
-  :meth:`fail_orphaned_executing_runs` 把 queued/running 的孤儿 Run 落安全
-  终态（queued→cancelled、running→failed，附审计错误摘要）并回收其执行
-  租约（另清扫 terminal 残留租约），不静默标为完成、不自动续跑；
-- **"LangGraph durable interrupt 恢复"**（B07-C23 起）：**已实现**——
-  interaction 挂起为 LangGraph ``interrupt``，执行现场落 durable
-  checkpointer（``checkpoint_db``/注入 saver；生产装配为 SQLite 文件），
-  进程重建（或另一实例装配同库 + 同 checkpoint 文件）后可经
-  ``resume_interaction`` 从挂起点恢复同一轮执行；现场缺失时
-  fail-closed（``CHECKPOINT_FAILURE``），不静默回退为「重新驱动一轮」。
-
-并发语义：同 Thread 单 nonterminal Run 守卫由 ``create_if_thread_free`` 在
-一个数据库事务内承担（行锁/间隙锁串行化并发写入窗口；并发双 INSERT 触发
-InnoDB 死锁检测时按 1213 有界重读重试，败者稳定得到 busy 行），不依赖单
-进程内存锁；同进程内的状态终结仍收敛于唯一 ``_finalize_run`` 路径（镜像
-InMemory）。terminal 状态经乐观并发转换（``expected→target``）写入，不可
-被改写：跨实例 cancel 与本地 loop finalize 的竞态在数据库层面收敛，后到者
-幂等接受。
-
-跨实例取消传播：执行实例的取消检查点除本地 cooperative 标志外，还回读
-持久化 owner（``RunLifecycleStore.get``）——任何实例 ``cancel_run`` 把
-Run 行落为 CANCELLED 后，实际执行该 Run 的实例必须在最近的取消检查点感知
-并停止（不写成功 assistant Transcript、不投影 DONE/成功语义、不把 Run 改
-回非终态）。取消检查点仍是既有 await 边界（model.step 返回后、工具调度
-前/后、完成态投影前）：**真实长模型/工具调用无法被强制中断，只能在既有
-检查点后停止**。每次检查点回读 owner 是跨实例取消语义的代价（每次一条
-参数化 SELECT，连接经池归还）；owner 读取失败不得静默当作"未取消"继续
-执行，归一化为 FAILED 终态并留审计事件。
-
-执行租约（Thread 执行占用，与 Run 业务状态不同维度）：B 取消只是把 Run
-业务状态落 CANCELLED（供 API/事件语义使用），**不释放执行占用**——同
-Thread 新 ``start_run`` 在原执行 task 收敛前稳定得到 ``THREAD_BUSY``。
-占用由持久化执行租约承担（``PersistedRun.execution_token``：每执行生命
-周期随机、不可猜测的令牌）：
-
-- 取得：``start_run`` 在 ``create_if_thread_free`` 同一事务内原子写入
-  （守卫谓词 = nonterminal 状态 **或** 租约仍在）；resume 经
-  ``acquire_resume`` 单事务原子（waiting→running + 清 pending interaction
-  + 取得新令牌）；
-- 释放：**持有者唯一释放路径**——执行 task 的 ``finally``（完成/失败/
-  取消/跨实例取消收敛/异常的全部出口）经 ``release_execution_lease``
-  以 ``run_id + token`` 条件 CAS 释放（不可能误释放同 Run 新生命周期或
-  其他 Run 的占用；cancel仅在取得OS站点锁并证明同归属现场已废弃后
-  才回收已取消Run的旧令牌，不能清除活跃站点）；
-- 停放：``waiting_for_user`` 无活动 task，task 收敛时租约随之释放，
-  Thread 占用交给 nonterminal Run 状态；resume 重新取得租约；
-- 孤儿：进程崩溃残留的租约（含 terminal 前残留）只能在启动/恢复窗口由
-  部署方**显式**调用 ``fail_orphaned_executing_runs`` 回收（queued/running
-  落安全终态并清租约 + terminal 残留租约清扫；不自动标完成、不自动续跑）。
-
-租约释放失败（owner 暂不可达）向上传播为 Task 异常（不静默吞没），残留
-占用由上述显式孤儿回收清理；跨实例取消后 task 在既有检查点停止——真实长
-模型/工具调用无法被强制中断，只能在检查点后收敛。
-
-依赖全部显式注入（协议位）：``deps``（B01 ``HarnessDependencies``，至少
-limits + event_store）、``run_store``（Run 生命周期持久化 owner）、
-``thread_repo``/``transcript_repo``/``recovery_store``（B02 边界）、
-``model``/``executor``（B03 runtime 组件，fake 或生产实现由调用方决定）、
-``checkpointer``/``checkpoint_db``（B07-C23 执行现场：显式 saver 或 SQLite
-文件路径，二者皆无时退化为实例级 InMemorySaver）。
+等待用户的 Run 从已保存的交互检查点继续。执行进程退出后，可由授权入口
+核对并恢复受支持的阶段；回执和检查点是接管依据。孤儿清理由部署方显式执行。
 """
 
 from __future__ import annotations
@@ -198,6 +128,7 @@ class PersistentHeritageHarness:
         summary_store=None,
         planning_store=None,
         planning_gap_provider=None,
+        planning_claim_snapshot_provider=None,
         research_store=None,
         thread_deletion_store=None,
         report_store=None,
@@ -231,6 +162,9 @@ class PersistentHeritageHarness:
         self._summary_store = summary_store
         self._planning_store = planning_store
         self._planning_gap_provider = planning_gap_provider
+        # 终答声明协议的 owner 权威快照来源（thread_id, actor_user_id）→
+        # 有界 mapping/None。None=历史装配未启用该协议（保持原行为）。
+        self._planning_claim_snapshot_provider = planning_claim_snapshot_provider
         self._research_store = research_store
         self._thread_deletion_store = thread_deletion_store
         self._report_store = report_store
@@ -439,11 +373,13 @@ class PersistentHeritageHarness:
         self._run_store.release_execution_lease(run_id, execution_token)
 
     def _settle_task(self, run_id, execution_token):
-        if self._deps.task_policy is None or execution_token is None:
+        if self._deps.task_policy is None:
             return
         run = self._load_run(run_id)
         if run.execution_token != execution_token:
             return  # A stale worker cannot settle another execution attempt.
+        if execution_token is None and run.status is not RunStatus.CANCELLED:
+            return
         self._deps.task_policy.settle(run_id=run_id, actor_user_id=run.user_id,
             execution_token=execution_token, status=run.status.value, error_code=run.error_code)
 
@@ -732,18 +668,45 @@ class PersistentHeritageHarness:
             return False
         return False
 
+    def _planning_claim_seed(self, run, execution_context, allowed_tools):
+        """首个模型/工具步前捕获有界基线，并决定本 Run 是否启用终答声明协议。
+
+        provider 未装配=历史装配，保持原行为；已装配但读取失败不能静默降级
+        为旧成功路径——返回 ``{"unverifiable": True}`` 并启用协议，由内核在
+        终答时给出无法核实的如实结果。无现存草稿的普通咨询维持原行为；
+        草稿可在本 Run 由规划工具建立，内核结算时再激活。
+        """
+        provider = self._planning_claim_snapshot_provider
+        if provider is None or allowed_tools is None:
+            return None, False
+        if ("read_working_draft" not in allowed_tools
+                or "edit_working_draft" not in allowed_tools):
+            return None, False
+        context = dict(execution_context or {})
+        if context.get("report_action"):
+            return None, False
+        policy = self._deps.task_policy
+        if policy is not None:
+            try:
+                if policy.current(run_id=run.run_id, thread_id=run.thread_id,
+                                  actor_user_id=run.user_id,
+                                  execution_context=context) is not None:
+                    return None, False
+            except Exception:  # noqa: BLE001 — 无法证明无任务时按报告路径处理
+                return None, False
+        try:
+            baseline = provider(run.thread_id, run.user_id)
+        except Exception as exc:  # noqa: BLE001 — 已装配却不能核实：fail closed
+            _LOG.warning("planning claim snapshot unavailable thread=%s type=%s",
+                         run.thread_id, type(exc).__name__)
+            return {"unverifiable": True}, True
+        if not isinstance(baseline, Mapping):
+            return {"exists": False}, False
+        return {**dict(baseline), "exists": True}, True
+
     def _narrow_tool_surface(self, allowed_tools, *, user_input, execution_context,
                              run_id, thread_id, actor_user_id):
-        """按报告意图收窄工具面（真机 2026-11-07）。
-
-        报告工具（begin_report_task/save_travel_report）的执行门控本来就
-        要求报告卡动作或显式生成请求——没有意图的 Run 里它们**不可调用**，
-        但 schema 仍常驻每步输入（wire 口径 1,816 tokens/步）。这里让工具
-        可见性与可调用性同源：无报告意图时不暴露这两个工具，也不改任何
-        工具的权限/业务语义。报告意图的 Run（报告卡/显式请求）照常完整
-        暴露，无新增"工具发现"步骤。报告任务进行中（TaskContract 存在）
-        不过滤——任务面已由 TaskContract 收窄，恢复/继续轮不能被剥离。
-        """
+        """根据请求意图和报告任务状态收窄对话的工具目录。"""
         if allowed_tools is None:
             return None
         context = dict(execution_context or {})
@@ -795,6 +758,9 @@ class PersistentHeritageHarness:
             research_digest_provider=self._research_digest_provider,
             planning_gap=(partial(self._planning_gap_provider, run.thread_id, run.user_id)
                           if self._planning_gap_provider is not None else None),
+            planning_claim_snapshot=(
+                partial(self._planning_claim_snapshot_provider, run.thread_id, run.user_id)
+                if self._planning_claim_snapshot_provider is not None else None),
             defer_terminal=True,
         )
 
@@ -903,6 +869,8 @@ class PersistentHeritageHarness:
                 thread_id=run.thread_id,
                 evidence=knowledge_evidence,
             )
+            claim_baseline, claim_active = self._planning_claim_seed(
+                run, execution_context, allowed_tools)
             loop = self._make_loop(
                 run, checkpointer=await self._runtime_checkpointer(),
                 execution_context=execution_context,
@@ -921,6 +889,8 @@ class PersistentHeritageHarness:
                 planning_active=(resume_answer is None and not (restore_tool_round or restore_execution)
                                  and self._planning_in_progress(run, user_input, execution_context,
                                                                 recovery, allowed_tools)),
+                planning_claim_baseline=claim_baseline,
+                planning_claim_active=claim_active,
                 resume_answer=resume_answer, resume_answers=resume_answers,
                 restore_tool_round=restore_tool_round,
                 restore_execution=restore_execution,
@@ -1781,8 +1751,12 @@ class PersistentHeritageHarness:
 
     async def _release_cancelled_site(self, run):
         """Release only a cancelled, scope-proven abandoned execution; never steal a live site."""
-        if (run.status is not RunStatus.CANCELLED or run.execution_token is None
-                or not getattr(self._tool_journal, "durable", False)):
+        if run.status is not RunStatus.CANCELLED:
+            return
+        if run.execution_token is None:
+            self._settle_task(run.run_id, None)
+            return
+        if not getattr(self._tool_journal, "durable", False):
             return
         try:
             async with self._tool_journal.execution_guard(run.run_id) as site:
@@ -1792,6 +1766,7 @@ class PersistentHeritageHarness:
                 current = self._load_run(run.run_id)
                 if current.status is RunStatus.CANCELLED and current.execution_token == run.execution_token:
                     self._release_execution_lease(run.run_id, run.execution_token)
+                    self._settle_task(run.run_id, None)
         except HarnessRuntimeError:
             # A live/legacy/missing site is not proof of abandonment.
             return

@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Thread 与 Transcript 领域模型（正式规格 §3.1）。
+"""Thread 与 Transcript 领域模型。
 
 所有权边界：
-- ``ThreadMetadata`` 是 Thread 的持久 metadata 真相源（§3.1：不得保存可变
+- ``ThreadMetadata`` 是 Thread 的持久 metadata 真相源（不得保存可变
   Transcript 副本）；
-- ``ThreadTranscript`` 是 append-only、无损的用户可见历史与审计真相源
-  （§3.1）；cache/index 只能是对它的可重建投影，不能反向成为写入真相；
+- ``ThreadTranscript`` 是 append-only、无损的用户可见历史与审计真相源；
+  cache/index 只能是对它的可重建投影，不能反向成为写入真相；
 - Full Transcript 与 Recovery State（``threads/recovery.py``）是两个不同
-  owner（决策 D-16）：Transcript 负责展示/审计，Recovery State 只负责延续。
+  owner：Transcript 负责展示/审计，Recovery State 只负责延续。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ __all__ = ["MessageRole", "ThreadMetadata", "TranscriptMessage", "ThreadTranscri
 
 
 class MessageRole(str, Enum):
-    """Transcript 消息角色（最小词表，与旧系统 user/assistant/system 对齐）。"""
+    """Transcript 消息角色（user/assistant/system/tool）。"""
 
     USER = "user"
     ASSISTANT = "assistant"
@@ -43,7 +43,7 @@ class MessageRole(str, Enum):
 
 
 class ThreadMetadata(BaseModel):
-    """Thread 的持久 metadata（正式规格 §3.1）。
+    """Thread 的持久 metadata。
 
     ``display_metadata`` 承载展示层元数据；``current_run_summary`` 是"当前
     run 摘要"（展示用），不是 Recovery State 的 continuation 字段。
@@ -52,8 +52,8 @@ class ThreadMetadata(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    thread_id: str = Field(min_length=1, description="canonical thread_id（§2）")
-    user_id: str = Field(min_length=1, description="授权主体（§2 user_id）")
+    thread_id: str = Field(min_length=1, description="canonical thread_id")
+    user_id: str = Field(min_length=1, description="授权主体 user_id")
     created_at: datetime = Field(
         default_factory=utc_now, description="创建时间（UTC 带时区）"
     )
@@ -90,17 +90,17 @@ class ThreadMetadata(BaseModel):
 
 
 class TranscriptMessage(BaseModel):
-    """一条不可变 Transcript 消息（正式规格 §3.1）。
+    """一条不可变 Transcript 消息。
 
     同一 Thread 内 ``sequence`` 严格递增；``content`` 与 ``structured_content``
     至少提供其一（可两者都提供，结构化内容优先于文本用于展示/审计）。
     ``provenance`` 记录来源（如归档/导入来源或人工标记），供摘要与长期记忆
-    追溯（D-17 要求 Memory Fact 保留 transcript 证据引用）。
+    追溯。
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    message_id: str = Field(min_length=1, description="稳定、有序的 message_id（§2）")
+    message_id: str = Field(min_length=1, description="稳定、有序的 message_id")
     thread_id: str = Field(min_length=1)
     sequence: int = Field(ge=1, description="同一 Thread 内从 1 起严格递增")
     role: MessageRole
@@ -112,10 +112,10 @@ class TranscriptMessage(BaseModel):
         default_factory=utc_now, description="创建时间（UTC 带时区）"
     )
     run_id: str | None = Field(
-        default=None, description="关联的一次执行尝试（§2 run_id）"
+        default=None, description="关联的一次执行尝试 run_id"
     )
     provenance: dict[str, Any] | None = Field(
-        default=None, description="来源/证据元数据（D-17）"
+        default=None, description="来源/证据元数据"
     )
 
     @field_validator("created_at")
@@ -133,7 +133,7 @@ class TranscriptMessage(BaseModel):
 
     @model_validator(mode="after")
     def _freeze_nested_content(self) -> "TranscriptMessage":
-        """递归冻结结构化内容与来源元数据（复用 B01 freeze_immutable_value）。
+        """递归冻结结构化内容与来源元数据（复用 core 冻结规则）。
 
         保证：构造后任何嵌套 dict/list/set 均不可由外部或消息对象修改；
         不支持的可变自定义对象在构造时显式抛 TypeError。
@@ -157,14 +157,14 @@ class TranscriptMessage(BaseModel):
 
 
 class ThreadTranscript:
-    """一个 Thread 的 append-only 无损 Transcript 聚合（§3.1）。
+    """一个 Thread 的 append-only 无损 Transcript 聚合。
 
     - 只能通过 :meth:`append` 追加消息；append 校验严格递增 ``sequence``
       （追加序列 = 现有消息数 + 1）；
     - ``get_all`` 始终按 ``sequence`` 升序返回；消息不可删除、不可改写
       （如需删除 Thread 使用 deletion.py 的完整删除语义，而非本聚合的局部删除）；
-    - Transcript 是展示与审计真相源，任何 summary/compaction 不得删除本聚合内容
-      （§7.1：完整 Transcript 在 model budget 之外无损保留）。
+    - Transcript 是展示与审计真相源，任何 summary/compaction 不得删除本聚合
+      内容（完整 Transcript 在 model budget 之外无损保留）。
 
     以普通类实现（非 Pydantic）：它是"只在构造/append 时变更"的聚合对象；
     提供 :meth:`to_dict` 供审计/传输序列化。

@@ -1,17 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Recovery State 与 Checkpoint 边界（正式规格 §3.2 / 决策 D-16）。
+"""Recovery State 与 Checkpoint 边界。
 
 所有权边界：
 - ``RecoveryState`` 是 checkpointed graph continuation state，**不是**
-  Transcript 存储（§3.2）；
+  Transcript 存储；
 - 只允许 continuation 字段；明确禁止：完整 Transcript 副本、auth object、
   HTTP request、service client、raw SSE object、retrieval cache、mutable
   global state——通过 ``extra="forbid"`` 拒绝任何未声明字段；
-- 压缩/摘要只更新 Recovery State，绝不删除或改写 Full Transcript（§7.1）。
+- 压缩/摘要只更新 Recovery State，绝不删除或改写 Full Transcript。
 
-实现说明：``MemoryRecoveryStore`` 复用 B01 ``InMemoryCheckpointProvider``，
+实现说明：``MemoryRecoveryStore`` 复用 ``InMemoryCheckpointProvider``，
 把 ``RecoveryState.model_dump(mode="json")`` 作为 checkpoint state 存取，
-从而天然获得"版本递增、Thread 隔离"；真实 durable checkpointer 绑定属 B03。
+从而获得"版本递增、Thread 隔离"；生产 durable checkpointer 由 runtime
+组合根绑定。
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ __all__ = [
 
 
 class RecoveryState(BaseModel):
-    """最小、可 JSON 序列化的 Recovery State（正式规格 §3.2 字段全集）。
+    """最小、可 JSON 序列化的 Recovery State。
 
     ``recent_message_window`` 只保存 message_id **引用**（而非消息全文），
     避免与 Full Transcript 形成第二真相源；``summary_reference`` 指向
@@ -53,7 +54,7 @@ class RecoveryState(BaseModel):
 
     thread_id: str = Field(min_length=1)
     checkpoint_version: str | None = Field(
-        default=None, description="checkpoint reference/version（§3.2）"
+        default=None, description="checkpoint reference/version"
     )
     recent_message_window: list[str] = Field(
         default_factory=list,
@@ -63,16 +64,16 @@ class RecoveryState(BaseModel):
         default=None, description="summary reference（指向 Transcript 的可追溯引用）"
     )
     current_plan_id: str | None = Field(
-        default=None, description="current plan reference（§3.3）"
+        default=None, description="current plan reference"
     )
     candidate_revision_id: str | None = Field(
-        default=None, description="candidate revision reference（§3.3）"
+        default=None, description="candidate revision reference"
     )
     pending_interaction_id: str | None = Field(
-        default=None, description="pending interaction reference（§6）"
+        default=None, description="pending interaction reference"
     )
     active_skill_refs: list[str] = Field(
-        default_factory=list, description="active skill reference（§3.2）"
+        default_factory=list, description="active skill reference"
     )
     run_coordination: dict[str, Any] = Field(
         default_factory=dict, description="安全恢复所需的 run coordination metadata"
@@ -83,7 +84,7 @@ class RecoveryState(BaseModel):
 
     @model_validator(mode="after")
     def _freeze_nested_fields(self) -> "RecoveryState":
-        """递归冻结嵌套字段（复用 B01 freeze_immutable_value）。
+        """递归冻结嵌套字段（复用 core 冻结规则）。
 
         覆盖 ``recent_message_window``/``active_skill_refs``/``run_coordination``：
         构造后外部修改不泄漏、调用方无法通过嵌套字段修改状态；

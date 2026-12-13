@@ -1,21 +1,9 @@
 # -*- coding: utf-8 -*-
-"""provider ``RuntimeModel`` 的 LangChain ``BaseChatModel`` 适配器（T2A）。
+"""在 LangGraph 模型节点中调用 RuntimeModel。
 
-P0-1 已验证的形态：``create_agent`` 的模型节点持有本适配器；语义请求不经
-LC 消息——``wrap_model_call`` 把装配好的 :class:`ModelRequest` 放进内核
-上下文槽，适配器原样交给 ``rt.model.step``。这样 provider 的全部既有语义
-（思考三态、usage 严格校验、输入预留门、流式 fail-closed、ask 拦截、
-allowed_tools schema 过滤、系统装配）**原封不动**，且 system 仍由 provider
-装配（create_agent 以 ``system_prompt=None`` 运行，P0-8 单一来源）。
-
-响应方向：``ModelResponse`` → ``AIMessage``——LC 消息只承载结构配对
-（tool_call_id 关联）与可 checkpoint 的**语义标记**（done/streamed/
-continuation/token_usage/终态载荷），``after_model`` 从 checkpoint 里的
-AIMessage 重建响应视图（不依赖进程内槽位，崩溃恢复后仍可结算）。
-
-ask 语义：``request_interaction`` → **合成 ``ask_user`` tool_call**（P0-2c
-形态）；此时真实 tool_calls 被丢弃——旧图 model_step 的 ask 分支本就优先
-于工具分支、同响应的工具调用不执行（语义 1:1，见旧图 966-1010 行）。
+内核提供装配好的 ModelRequest，适配器将结果转换为可写入检查点的
+AIMessage。恢复执行时，工具调用、用量及终止标记都从该消息读取。
+澄清问题用合成的 ask_user 调用进入交互流程，同批普通调用随该响应丢弃。
 """
 
 from __future__ import annotations
@@ -45,11 +33,7 @@ _LOG = logging.getLogger(__name__)
 
 
 def _warn_dropped_questions(items: Sequence[Any]) -> list[dict[str, Any]]:
-    """批量题里有非 Mapping 项：丢弃并留 warning（不静默少题）。
-
-    正常不可达（provider 侧 ``normalize_questions`` 已归一化）；留这条是为了
-    将来上游变更时能立刻定位，而不是"题数悄悄变少"。
-    """
+    """遇到不符合协议的批量题项时，记录丢弃数量。"""
     kept = [dict(item) for item in items if isinstance(item, Mapping)]
     _LOG.warning(
         "ask_user 批量题存在非对象项，已丢弃（保留 %d/%d 题）",
@@ -102,17 +86,13 @@ class RuntimeModelChatAdapter(BaseChatModel):
         try:
             response = await kernel.rt.model.step(request)
         except asyncio.CancelledError:
-            # langchain agenerate 以 gather(return_exceptions=True) 收集结果，
-            # 裸 CancelledError 会变成"值"并在其回调路径上炸出
-            # AttributeError——取消必须转成类型化错误穿出（门面按
-            # RUN_CANCELLED 归一为 CANCELLED 终态，语义与 1.0 等价）。
+            # 将取消转为 Harness 错误，跨过 LangChain 的异步结果汇总。
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.RUN_CANCELLED,
                 message="Run 已被取消（cooperative）",
                 run_id=kernel.run_id,
             ) from None
-        # await 边界 a（旧图语义）：model.step 返回后立即重新检查取消——
-        # 一旦取消标记已置位，任何完成态/交互投影都不得继续。
+        # 等待模型期间可能收到取消，投影响应前再次检查。
         self._check_cancelled()
         return ChatResult(generations=[ChatGeneration(
             message=response_to_ai_message(response))])
@@ -123,18 +103,15 @@ def response_to_ai_message(response: Any) -> AIMessage:
 
     metadata 键（JSON 安全、随 checkpoint 持久化）：``heritage_done`` /
     ``heritage_streamed`` / ``heritage_continuation`` / ``heritage_token_usage``
-    / ``finish_reason`` / ``heritage_degraded_error_code``（T2-3 降级标记）；
+    / ``finish_reason`` / ``heritage_degraded_error_code``；
     ask 语义以合成 ``ask_user`` tool_call 表达。
     """
-    # provider 侧参数经 freeze_immutable_value 固化（嵌套 MappingProxyType/
-    # tuple）——AIMessage 进 checkpoint 序列化边界前必须深解冻为 JSON 兼容
-    # 形态，否则 serde 拒收（真机形态：嵌套 dict 参数的 mappingproxy）。
+    # 检查点序列化前，递归转换冻结的工具参数为 JSON 兼容结构。
     from Agent.core.contracts.immutable import unfreeze_json
 
     tool_calls: list[dict[str, Any]] = []
     if getattr(response, "request_interaction", False):
-        # 合成 ask_user 调用；真实 tool_calls 丢弃（旧图 ask 分支优先，
-        # 同响应工具调用从不执行）。call id 确定性生成，仅用于 LC 配对。
+        # 合成交互调用仅用于图内关联，等待用户回复后继续。
         tool_calls.append({
             "name": ASK_USER_TOOL_NAME,
             "args": {
@@ -145,9 +122,8 @@ def response_to_ai_message(response: Any) -> AIMessage:
                 "multi_select": bool(
                     getattr(response, "interaction_multi_select", False)),
                 "field": getattr(response, "interaction_field", None) or "",
-                # T3：批量题目（空列表=单题旧形态）。
-                # 非 Mapping 项静默丢弃会让"题数悄悄变少"（对抗审核 P2-2）：
-                # provider 侧已归一化、正常不可达，仍留 warning 便于定位。
+                # 批量题目（空列表 = 单题形态，兼容旧调用方）。
+                # 供应方适配器已校验题项，这里再检查以兼容自定义 RuntimeModel。
                 "questions": [
                     dict(item) for item in
                     (getattr(response, "interaction_questions", ()) or ())
@@ -168,6 +144,17 @@ def response_to_ai_message(response: Any) -> AIMessage:
         ]
     continuation = getattr(response, "continuation", None)
     token_usage = int(getattr(response, "token_usage", 0) or 0)
+    claim = getattr(response, "turn_claim", None)
+    claim_metadata = (
+        {
+            "mode": claim.mode,
+            "revision_id": claim.revision_id,
+            "reason": claim.reason,
+            "summary": claim.summary,
+        }
+        if claim is not None else None
+    )
+    claim_issue = getattr(response, "turn_claim_issue", None)
     return AIMessage(
         # id 留空：add_messages 自动分配唯一 id（固定 id 会在同通道内互相
         # 覆盖，跨步历史会被折叠成一条）。
@@ -182,11 +169,17 @@ def response_to_ai_message(response: Any) -> AIMessage:
             # 置位——模型自发幻觉的 ask_user 调用不带此标记，走普通工具
             # 路径被 executor 拒绝，绝不能凭空造出交互现场。
             "heritage_ask": bool(getattr(response, "request_interaction", False)),
-            # T2-3：降级标记随 checkpoint 持久（wrap_model_call 检测→FAILED）。
+            # 保存降级原因，供执行内核判定终态。
             **({"heritage_degraded_error_code": str(response.degraded_error_code)}
                if getattr(response, "degraded_error_code", None) else {}),
             **({"heritage_continuation": dict(continuation)}
                if continuation is not None else {}),
+            **({"heritage_turn_claim": claim_metadata}
+               if claim_metadata is not None else {}),
+            # 声明未被采纳的安全原因：随消息持久化，恢复后内核仍能区分
+            # “缺失”与“无效”，不依赖进程内槽位。
+            **({"heritage_turn_claim_issue": str(claim_issue)}
+               if claim_issue else {}),
         },
     )
 
@@ -215,4 +208,6 @@ def response_view_from_message(message: AIMessage) -> dict[str, Any]:
         "continuation": meta.get("heritage_continuation"),
         "token_usage": int(meta.get("heritage_token_usage") or 0),
         "finish_reason": str(meta.get("finish_reason") or ""),
+        "turn_claim": meta.get("heritage_turn_claim"),
+        "turn_claim_issue": meta.get("heritage_turn_claim_issue"),
     }
