@@ -1,23 +1,25 @@
 # -*- coding: utf-8 -*-
-"""RunLifecycleStore 的 MySQL 实现（B07-C2 持久化 Harness）。
+"""RunLifecycleStore 的 MySQL 实现。
 
-Run 生命周期的持久化 owner（v3 ``runs`` 表 + v4 ``execution_token`` 执行
-租约列）：
+Run 生命周期的持久化 owner（``runs`` 表，含 ``execution_token`` 执行租约
+列）：
 - ``create_if_thread_free``：一个事务内完成"同 Thread 占用 Run 检查
-  （``SELECT ... FOR UPDATE`` 串行化并发窗口；谓词 = nonterminal 状态
+  （``SELECT ... FOR UPDATE`` 串行化并发窗口；占用谓词 = 非终态状态
   **或** 仍持有执行租约）+ INSERT（含执行租约令牌原子写入）"——跨进程/
-  跨实例的单 Thread 单 Run 守卫由数据库锁承担，不依赖进程内存；并发双
-  INSERT 触发 InnoDB 死锁检测（1213）时按有界重试收敛（败者稳定得到
-  busy 行）。执行租约与 Run 业务状态是不同维度：Run 行被取消落 terminal
-  后业务状态不再占用，但原执行 task 未收敛（租约仍在）时 Thread 不放行；
+  跨实例的单 Thread 至多一个占用 Run 由数据库锁承担，不依赖进程内存；
+  并发双 INSERT 触发 InnoDB 死锁检测（1213）时按有界次数重试：死锁回滚
+  方重新检查占用，胜者已提交时读到 busy 行，无占用行才重新创建；超过
+  重试次数抛最后一次异常，不静默吞没。执行租约与 Run 业务状态是不同
+  维度：Run 行被取消落 terminal 后业务状态不再占用，但原执行 task 未
+  收敛（租约仍在）时 Thread 不放行，直到持有者 CAS 释放或显式孤儿回收；
 - ``transition``：乐观并发状态推进（``UPDATE ... WHERE run_id=%s AND
   status=%s``），terminal 状态不可被改写；pending interaction / 错误摘要随
   状态推进原子写入；**不改写执行租约**（租约只经持有者 CAS 或孤儿回收
   变更）；
 - ``acquire_resume``：resume 准入单事务原子（waiting→running + 清
   pending interaction + 取得新生命周期执行租约）；
-- ``release_execution_lease``：持有者唯一释放路径（run_id + token 条件
-  CAS；不可能误释放同 Run 新生命周期或其他 Run 的占用）；
+- ``release_execution_lease``：持有者释放路径（run_id + token 条件 CAS；
+  不会释放同 Run 其他生命周期或其他 Run 的租约）；
 - ``fail_orphaned_executing``：孤儿终态与租约回收策略（queued→cancelled、
   running→failed 并清空租约；terminal 残留租约清扫；
   waiting_for_user 合法停放不触碰）；**调用时机由部署方显式决定**（如
@@ -152,8 +154,8 @@ class MySqlRunStore:
             )
             if cur.fetchone():
                 raise ValueError(f"Run 已存在: {run.run_id}")
-            # Same tombstone fence as the guarded entry: a direct store create
-            # must not insert into a Thread whose access was already revoked.
+            # 与 create_if_thread_free 相同的 Thread 删除检查：直接 create
+            # 也不得写入访问已撤销的 Thread。
             cur.execute("SELECT status FROM threads WHERE thread_id=%s LOCK IN SHARE MODE",
                         (run.thread_id,))
             thread = cur.fetchone()
@@ -165,12 +167,12 @@ class MySqlRunStore:
     def create_if_thread_free(
         self, run: PersistedRun
     ) -> PersistedRun | None:
-        # 并发窗口说明：两个事务同时对该 Thread 的空区间 SELECT ... FOR
-        # UPDATE（gap lock 相互兼容）后各自 INSERT，会触发 InnoDB 死锁检测
-        # （错误 1213，败者事务被回滚）——此时另一事务必然正在提交同
-        # Thread 的 Run。此处对 1213 有界重试：重试的 SELECT 在胜者提交后
-        # 读到 busy 行，按 THREAD_BUSY 语义返回；无 busy 行才重试创建。
-        # 非死锁错误原样抛出；超出重试次数抛最后一次异常，不静默吞没。
+        # 并发窗口：两个事务同时对该 Thread 的空区间 SELECT ... FOR UPDATE
+        # （gap lock 相互兼容）后各自 INSERT，会触发 InnoDB 死锁检测
+        # （1213，回滚其中一个事务）。此处仅对这个已被回滚的死锁做有界
+        # 重试：重试的 SELECT 等待胜者提交并读到其占用行，按 THREAD_BUSY
+        # 语义返回；无占用行才重新创建。非死锁错误原样抛出；超过重试次数
+        # 抛最后一次异常，不静默吞没；重试不用于提交结果未知的写入。
         last_exc: Exception | None = None
         for _ in range(3):
             try:
@@ -188,21 +190,19 @@ class MySqlRunStore:
         with self._pool.transaction() as cur:
             # Thread 删除在同一个 threads 行上 CAS；先锁 Thread 再锁 Run，
             # 阻止“删除已提交后仍新建 Run”的窗口。
-            # Shared lock: concurrent starts do not serialize on the Thread row
-            # (the Run guard below remains the single-winner gate), while a
-            # deletion's exclusive UPDATE waits for this create to commit.
+            # 共享锁：并发创建不在 Thread 行上串行化（下面的 Run 占用检查
+            # 才是唯一胜出闸门），删除的排他 UPDATE 会等待本创建提交。
             cur.execute("SELECT status FROM threads WHERE thread_id=%s LOCK IN SHARE MODE",
                         (run.thread_id,))
             thread = cur.fetchone()
-            # A missing row is rejected by the Harness owner before this store;
-            # only an explicit DELETED row must block a racing create here.
+            # Thread 行缺失视为已由上层 owner 校验；本层只拦截显式的
+            # 已删除行，阻止与并发删除的创建竞态。
             if thread is not None and thread[0] != "active":
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
-            # 占用谓词 = nonterminal 业务状态 OR 仍持有执行租约（原执行
-            # task 未收敛的已取消 Run 同样不放行——B03 guard 语义在
-            # "Run 行落 terminal"之后仍由租约维度延续，直至持有者 CAS
-            # 释放或显式孤儿回收）。
+            # 占用谓词 = 非终态业务状态 OR 仍持有执行租约（原执行 task
+            # 未收敛的已取消 Run 同样不放行——Run 行落 terminal 后仍由
+            # 租约维度延续占用，直至持有者 CAS 释放或显式孤儿回收）。
             cur.execute(
                 f"SELECT {_COLUMNS} FROM runs "
                 f"WHERE thread_id = %s AND (status IN "
@@ -283,7 +283,7 @@ class MySqlRunStore:
         return [_row_to_run(row) for row in rows]
 
     def latest_generation_by_thread(self, thread_id: str) -> PersistedRun | None:
-        """该 Thread 最近一次旅行候选生成 Run（v7 ``run_kind`` 词表过滤）。
+        """该 Thread 最近一次旅行候选生成 Run（``run_kind`` 词表过滤）。
 
         供"刷新/切换入口后状态恢复"查询生成进度（不含普通对话 Run）；
         无生成 Run 返回 ``None``。
@@ -300,7 +300,7 @@ class MySqlRunStore:
         return _row_to_run(row) if row else None
 
     def latest_active_by_thread(self, thread_id: str) -> PersistedRun | None:
-        """该 Thread 最近一个非终态 Run（B07-C16 活动 Run 发现）。
+        """该 Thread 最近一个非终态 Run（活动 Run 发现）。
 
         供前端刷新后重建事件订阅；终态 Run 不入结果（活动判定与
         Thread 占用同口径：queued/running/waiting_for_user）。
@@ -332,7 +332,7 @@ class MySqlRunStore:
         counters: "ThreadCounters | None" = None,
     ) -> bool:
         """状态转换（含终态）。``counters`` 非 None 时**同一事务内**累加
-        Thread 级执行计数（T2-9）——状态与计数不可分裂（转换失败则计数不落；
+        Thread 级执行计数——状态与计数不可分裂（转换失败则计数不落；
         计数失败则状态回滚）。挂起分支传 None（不结算）。"""
         if expected_status.value in _TERMINAL:
             return False  # terminal 不可改写（不匹配任何合法转换）
@@ -368,7 +368,7 @@ class MySqlRunStore:
             if cur.rowcount <= 0:
                 return False
             if counters is not None:
-                # T2-9：同事务累加（INSERT ... ON DUPLICATE KEY UPDATE 原子
+                # 同事务累加（INSERT ... ON DUPLICATE KEY UPDATE 原子
                 # 递增；updated_at 同事务刷新）。thread_id 取本 Run 行——
                 # 不信任调用方传入的 thread（避免跨 Thread 串账）。
                 cur.execute(
@@ -395,7 +395,7 @@ class MySqlRunStore:
             return True
 
     def thread_counters(self, thread_id: str) -> ThreadCounters | None:
-        """读取 Thread 级执行计数（T2-9）；无行返回 None（从未结算）。"""
+        """读取 Thread 级执行计数；无行返回 None（从未结算）。"""
         with self._pool.transaction() as cur:
             cur.execute(
                 "SELECT model_steps, tool_rounds, interaction_rounds, "
@@ -462,7 +462,7 @@ class MySqlRunStore:
             return cur.rowcount > 0
 
     def list_retireable_runs(self, *, cutoff, limit: int) -> list[PersistedRun]:
-        """**只读**列候选自动退休 Run（T4-3）：terminal 且 updated_at < cutoff。
+        """**只读**列候选自动退休 Run：terminal 且 updated_at < cutoff。
 
         不触碰 waiting_for_user（合法停放可恢复）与在途 Run；按 updated_at
         升序取前 ``limit`` 条（最老的先退休）。
@@ -481,7 +481,7 @@ class MySqlRunStore:
             return [_row_to_run(row) for row in cur.fetchall()]
 
     def list_inflight_runs(self) -> list[str]:
-        """**只读**列出 queued/running 的 run_id（T4-1 启动扫描 report 模式）。
+        """**只读**列出 queued/running 的 run_id（启动扫描 report 模式）。
 
         不改变任何状态、不加锁、不触碰 waiting/terminal；按 created_at 排序
         便于报告核对。

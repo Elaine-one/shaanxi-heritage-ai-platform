@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MySQL 持久化 readiness probe（B07-C3）。
+"""MySQL 持久化 readiness probe。
 
 structural typing 满足 ``api_v1/health.ReadinessProbe`` 协议（本模块**不
 import api_v1**，依赖方向保持 ``api_v1 → infrastructure.persistence`` 单向）。
@@ -8,9 +8,8 @@ import api_v1**，依赖方向保持 ``api_v1 → infrastructure.persistence`` �
 1. 连接可用（``SELECT 1``）；
 2. 迁移账本可读（``SELECT version FROM schema_migrations``）——迁移账本
    不可读意味着 schema 状态未知，不得声明 ready；
-3. 迁移账本完整（B07-C3.6）：实际版本集合必须覆盖代码迁移全集
-   :data:`MIGRATIONS` 的全部版本——账本缺版本意味着 schema 落后于代码，
-   不得声明 ready。
+3. 迁移账本完整：实际版本集合必须覆盖代码迁移全集 :data:`MIGRATIONS`
+   的全部版本——账本缺版本意味着 schema 落后于代码，不得声明 ready。
 
 detail 只允许固定描述性 safe 文本（不含 host/端口/库名/凭据/异常文本）；
 探针自捕获全部异常（不得向调用方抛出）。

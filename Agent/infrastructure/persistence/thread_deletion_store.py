@@ -1,26 +1,23 @@
-"""MySQL thread-deletion ledger: access revocation and durable cleanup state.
+"""MySQL Thread 删除台账：访问撤销与可恢复清理状态。
 
-D-39 keeps three different facts apart:
+三类事实分开保存：
 
-- ``steps`` — the *current* attempt's stage report (replaced each advance);
-- ``counts`` — rows **proven deleted** by one atomic owner transaction or one
-  SQLite site marker (monotonic, ``max`` merge only protects committed
-  receipts from a later zero-row retry);
-- ``unknown_counts`` — count keys whose historical value cannot be recovered
-  (pre-manifest attempts, or a manifest rewritten by the pre-fix upgrade
-  before any receipt was recorded). They are never reported as zero.
+- ``steps`` — 当前一次尝试的阶段报告（每次推进覆盖）；
+- ``counts`` — 已由单个 owner 事务或站点标记证明删除的行数（单调；
+  ``max`` 合并只防止后到的零行重试把已提交回执改小）；
+- ``unknown_counts`` — 历史值已无法恢复的计数键（无清单历史行，或有清单
+  但未记录任何步骤/计数/失败的回执缺口）；它们不会按 0 上报。
 
-Scope authority:
+范围权威：
 
-- ``scope_kind='detail'`` (v35) means the durable per-Run scope lives in
-  ``thread_deletion_runs`` (v36). Reads/writes are paged by ``SCOPE_BATCH``;
-  the number of Runs is not limited by the legacy 512-id manifest parser.
-- ``manifest`` remains only for pre-v35 rows; ``revoke`` upgrades them to the
-  detail scope and persists their historical-unknown classification in the
-  same ledger transaction that flips ``scope_kind``.
-- ``complete`` deletes the Run rows and writes ``completed`` in one
-  transaction, gated on the Thread tombstone, ``report_operations.open = 0``,
-  every scope row being ``purged``, and no Run row outside the scope.
+- ``scope_kind='detail'`` 表示持久化的逐 Run 范围位于
+  ``thread_deletion_runs``；读写按 ``SCOPE_BATCH`` 分页，Run 数不受
+  512 条 manifest 上限约束。
+- ``manifest`` 仅保留给尚未升级的旧行；``revoke`` 在同一台账事务内把
+  ``scope_kind`` 切到 detail，并持久化其历史未知分类。
+- ``complete`` 在一个事务内删除 Run 行并写入 ``completed``；前置条件是
+  Thread 墓碑存在、``report_operations`` 无 open 行、范围行全部
+  ``purged`` 且没有范围外的 Run 行。
 """
 from __future__ import annotations
 
@@ -49,7 +46,7 @@ _MANIFEST_LIMIT = 512
 
 
 def _manifest(value):
-    """None means pre-manifest (legacy); an explicit empty list is a fact."""
+    """``None`` = 没有清单记录（旧数据）；显式空列表是明确事实。"""
     if value is None:
         return None
     try:
@@ -137,11 +134,11 @@ def _record(row):
 def _history_unknown(current):
     """Count keys whose historical value the ledger can no longer prove.
 
-    Only pre-v35 rows with a prior attempt are classified. A ledger that was
-    already switched to the detail scope carries its classification forward.
-    The second condition covers rows rewritten by the pre-fix upgrade path
-    (manifest non-NULL, but no steps/counts/failures at all): the coordinator
-    exited before any receipt, so no per-owner total was ever recorded.
+    Only rows without a detail scope and with a prior attempt are classified.
+    A ledger already switched to the detail scope carries its classification
+    forward. The second condition covers a row that has a manifest but no
+    steps/counts/failures at all: the coordinator exited before any receipt,
+    so no per-owner total was ever recorded.
     """
     if current.scope_kind is not None or current.attempts <= 0:
         return ()

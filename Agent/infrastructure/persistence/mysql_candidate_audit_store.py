@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""候选裁决审计的 MySQL 实现（B07-C16 D-5；v9 ``candidate_audit`` 表）。
+"""候选裁决审计的 MySQL 实现（``candidate_audit`` 表）。
 
-append-only：只提供 INSERT 与按写入序读取，不提供更新/删除（审计真相
+append-only：只提供 INSERT 与按写入序读取，不提供更新/删除（审计记录
 不可改写）；无跨库外键（draft/revision/plan 的存在性由动作端点在成功
 路径上保证——只有成功动作才写入）。
 """
@@ -21,7 +21,7 @@ _COLUMNS = (
 
 
 class MySqlCandidateAuditStore:
-    """候选裁决审计持久化（v9 ``candidate_audit`` 表；append-only）。"""
+    """候选裁决审计持久化（``candidate_audit`` 表；append-only）。"""
 
     def __init__(self, pool: PersistenceConnectionPool) -> None:
         self._pool = pool

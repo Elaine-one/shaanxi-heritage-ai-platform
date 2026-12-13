@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""PlanningDraft 持久化的 MySQL 实现（B07-C10；v6 ``planning_drafts`` 表）。
+"""PlanningDraft 持久化的 MySQL 实现（``planning_drafts`` 表）。
 
 语义边界（镜像 :mod:`Agent.domain.planning`）：
 - ``create_or_get``：每 Thread 至多一份草稿（``uq_planning_draft_thread``
-  UNIQUE）；插入冲突时读取既有行并校验 actor——跨用户访问统一按
-  ``THREAD_FORBIDDEN`` 拒绝（不泄露存在性差异）；
+  UNIQUE）；写事务先锁 Thread 与既有草稿行，已有草稿时返回既有行并
+  校验 actor——跨用户访问统一按 ``THREAD_FORBIDDEN`` 拒绝（不泄露
+  存在性差异）；
 - ``get``/``get_by_thread``：owner 不符 → ``THREAD_FORBIDDEN``；
 - ``update``：乐观并发（``WHERE version = %s``），版本不匹配 →
   ``PLANNING_DRAFT_CONFLICT``（409），由调用方重新读取后重试；
@@ -12,8 +13,9 @@
   构建的投影 JSON：不含用户名、邮箱、Cookie、会话或完整收藏业务行；
 - 无跨库外键：Thread 归属与 owner 校验在本层完成（与 plan_store 一致）。
 
-并发：写事务对草稿行 ``SELECT ... FOR UPDATE`` 串行化；读取路径只读
-连接。连接池为同步 pymysql 池（与既有 owner store 一致）。
+并发：Thread 共享锁用于阻止删除期间继续写入；草稿行锁
+（``SELECT ... FOR UPDATE``）与版本 CAS 约束并发更新。读取路径只读连接，
+连接池为同步 pymysql 池（与其他 owner store 一致）。
 """
 
 from __future__ import annotations
@@ -289,9 +291,9 @@ class MySqlPlanningDraftStore:
         """cursor 级 CAS 状态推进（供本类与跨仓储协调器在同一事务内复用）。
 
         语义与公开方法一致：FOR UPDATE 读取 + owner 校验 + CAS 命中后
-        经领域状态机推进；**B07-C13 起状态推进递增 version**（字段更新
-        与状态推进共用同一乐观并发凭据——并发 stale 编辑/状态动作一律
-        下次写入 409，不静默改写已推进状态）；调用方负责事务边界。
+        经领域状态机推进；**状态推进递增 version**（字段更新与状态推进
+        共用同一乐观并发凭据——并发 stale 编辑/状态动作在下次写入时
+        得到 409，不静默改写已推进状态）；调用方负责事务边界。
         """
         current = self._fetch_draft(cur, draft_id, for_update=True)
         if current is None:

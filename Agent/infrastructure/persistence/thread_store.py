@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
-"""ThreadRepository 的 MySQL 实现（B07-C2）。
+"""ThreadRepository 的 MySQL 实现。
 
-镜像 ``Agent.threads.memory_repository.InMemoryThreadRepository`` 的完整方法面
-与语义（create 重复失败、``get`` 按协议形状不做 owner 过滤——所有权校验由
-调用方读后比对、``list_by_user`` 按 owner 过滤、update、mark_deleted 经
-update 写回）；时间戳列存 aware datetime 的 ISO 字符串（写侧 ``isoformat()``，
-读侧由 Pydantic 解析回 aware datetime）；JSON 列
+语义：
+- ``create``：重复 thread_id 拒绝；
+- ``get``：按协议形状读取，不做 owner 过滤——所有权校验由调用方读后比对；
+- ``list_by_user`` / ``list_page``：按 owner 过滤；``list_page`` 以
+  ``(updated_at, thread_id)`` 做 keyset 分页并排除已删除 Thread；
+- ``update``：写回完整 metadata；已删除 Thread 不允许被改回非删除状态；
+- ``mark_deleted`` 经 ``update`` 写回。
+
+时间戳列存 aware datetime 的 ISO 字符串（写侧 ``isoformat()``，读侧由
+Pydantic 解析回 aware datetime）；JSON 列
 ``json.dumps(unfreeze_json(...), ensure_ascii=False)``（冻结值先逆转换）。
 """
 
@@ -95,7 +100,7 @@ class MySqlThreadStore(ThreadRepository):
         """按 thread_id 读取（``ThreadRepository`` 协议形状：不做 owner 过滤）。
 
         所有权校验由调用方完成（canonical API ``_require_thread_owner`` 与
-        Harness ``_get_thread`` 均读后比对 ``user_id``，与 InMemory 语义一致）。
+        Harness ``_get_thread`` 均读后比对 ``user_id``）。
         """
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -120,7 +125,7 @@ class MySqlThreadStore(ThreadRepository):
     def list_page(
         self, user_id: str, *, limit: int, cursor: str | None = None
     ) -> tuple[list[ThreadMetadata], str | None]:
-        """keyset 分页（镜像 ``InMemoryThreadRepository.list_page`` 同一语义）。
+        """keyset 分页。
 
         过滤（owner + 未删除）、稳定排序与 cursor 条件全部下推为参数化
         SQL，每页读 ``limit + 1`` 行判断下一页，不在 API 层全量切片。

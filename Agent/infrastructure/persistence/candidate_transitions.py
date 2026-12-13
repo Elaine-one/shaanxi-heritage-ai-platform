@@ -1,28 +1,19 @@
 # -*- coding: utf-8 -*-
-"""候选接受/最终确认/废弃跨仓储事务协调器（B07-C12.1 确立，B07-C13 扩展）。
+"""候选接受、最终确认与废弃的跨仓储事务协调器。
 
-C12.1 缺陷背景：候选裁决需同时推进 Plan/Revision（plan_store）与
-PlanningDraft（planning_store），两套 MySQL 仓储各自独立事务——第二步
-失败会留下半成功状态，且无恢复入口。
+候选裁决需要同时推进 Plan/Revision（plan_store）与 PlanningDraft
+（planning_store），两套仓储共享同一连接池；本协调器在**单一 MySQL 事务**
+内完成全部读写（按锁序读取 → 候选定位 → 裁决门 → revision 状态
+推进 → 草稿 CAS），任一步失败整体回滚，不留下数据库半成功状态。锁序统一
+Thread → Plan → Draft；错误码保持 404/403/409 语义。重复请求与并发冲突由
+FOR UPDATE + CAS 校验后拒绝（409）；数据库锁错误由事务层处理。
 
-修正语义：两仓储共享同一连接池，协调器在**单一 MySQL 事务**内完成
-全部读写（草稿行 FOR UPDATE → 候选定位 → 裁决门 → revision 状态推进 →
-草稿 CAS），任一步失败整体回滚，零半成功残留。锁序统一 draft → plan；
-错误码与既有候选端点语义逐字一致（404/403/409 同码同文案）。
-重复请求与并发冲突由 FOR UPDATE + CAS 如实拒绝（409），不卡死。
-
-B07-C13 扩展：confirm 拆分为 accept（接受候选）+ finalize（最终确认，
-APPROVED→COMMITTED 乐观并发）；discard 扩展至候选期三态并按就绪派生
-目标态；裁决逻辑（状态门/acknowledge 门/目标态派生）复用
-:mod:`Agent.domain.candidate_gates` 单点裁决，本类只做事务管道。
-状态推进递增草稿 version（B07-C13 乐观并发凭据，见 planning_store）。
-
-B07-C14 扩展：finalize 联动渲染——同事务内以 commit 返回的 COMMITTED
-拷贝渲染（异常归一 503 capability=report）+ artifact 行落库（D-9 三
-分支：新建直写 ready / 占位升级 / 已渲染复用；唯一键竞态捕获后
-locking-read 重读裁决，禁止裸 IntegrityError 出 finalize）。渲染或
-落库失败整体回滚——草稿留 APPROVED、revision 未 COMMITTED、artifacts
-零残留。
+accept 只推进到 APPROVED（不动 committed 指针）；finalize 做
+APPROVED→COMMITTED 的乐观并发提交，并在同一事务内渲染报告、落 artifact
+行、把草稿推进到 CONFIRMED；discard 覆盖候选期三态并按就绪派生目标态。
+裁决逻辑（状态门/acknowledge 门/目标态派生）复用
+:mod:`Agent.domain.candidate_gates`，本类只做事务管道。草稿版本随状态推进
+递增，作为乐观并发凭据。
 """
 
 from __future__ import annotations
@@ -78,7 +69,7 @@ class MySqlCandidateTransitions:
         self._pool = pool
         self._plan_store = plan_store
         self._planning_store = planning_store
-        # finalize 联动渲染器（B07-C14）：None 时统一缺省构造（单点缺省
+        # finalize 联动渲染器：None 时统一缺省构造（单点缺省
         # 规则，与内存协调器一致）；测试注入失败替身覆盖。
         self._report_renderer = report_renderer or HtmlReportRenderer()
 
@@ -190,11 +181,11 @@ class MySqlCandidateTransitions:
         self, *, draft_id: str, actor_user_id: str,
     ) -> object:
         """最终确认：revision APPROVED→COMMITTED（乐观并发 based_on）+
-        同事务渲染 + artifact 落库 + 草稿 APPROVED→CONFIRMED（B07-C14）。
+        同事务渲染 + artifact 落库 + 草稿 APPROVED→CONFIRMED。
 
         仅已接受候选可最终确认；重复请求/并发冲突如实 409；渲染失败
-        （503 capability=report）或落库失败整体回滚——零半成功残留；
-        返回 committed revision（commit 返回值，渲染输入同源）。
+        （503 capability=report）或落库失败整体回滚（数据库无半成功
+        行）；返回 committed revision（commit 返回值，渲染输入同源）。
         """
         with self._pool.transaction_conn() as conn:
             with conn.cursor() as cur:
@@ -308,15 +299,16 @@ class MySqlCandidateTransitions:
 
     @staticmethod
     def _record_finalized_artifact(cur, committed, rendered) -> str:
-        """同事务落库 finalize 联动 artifact（B07-C14；D-9 三分支）。
+        """同事务落库 finalize 联动 artifact。
 
         - 无行 → INSERT 直写 ready（同步渲染无 generating 阶段）；
         - 命中占位（content 为空）→ UPDATE 升级为 ready（占位无正文，
           不构成对已渲染 artifact 的覆盖）；
-        - 已 ready 且有正文 → 原样复用（真·防覆盖）；
-        - INSERT 撞唯一键（并发 artifact 请求窗口）→ 捕获后
-          locking-read 重读并按同一规则裁决——禁止裸 IntegrityError
-          出 finalize（否则兜底 500）。
+        - 已 ready 且有正文 → 原样复用（不覆盖已渲染内容）；
+        - INSERT 撞唯一键 → 捕获后 locking-read 重读并按同一规则裁决，
+          避免裸 IntegrityError 出 finalize；当前 schema 已删除
+          ``(revision_id, format)`` 唯一键，因此不能依靠此分支保证
+          同一 revision/format 的并发去重。
         """
         now = utc_now().isoformat()
         metadata_json = json.dumps(
@@ -354,8 +346,8 @@ class MySqlCandidateTransitions:
                 ),
             )
         except pymysql.err.IntegrityError:
-            # 并发窗口：请求端点先插入占位（未提交或刚提交）。locking
-            # read 重读最新已提交行并按同一规则裁决。
+            # 捕获完整性错误后重读目标行；当前 schema 不保证
+            # (revision_id, format) 唯一，不能把此分支视为并发去重门。
             cur.execute(
                 "SELECT artifact_id, status, content FROM artifacts "
                 "WHERE revision_id = %s AND format = 'html' FOR UPDATE",
@@ -397,7 +389,7 @@ class MySqlCandidateTransitions:
                 revision_id=plan.candidate_revision_id,
             )
         if revision.plan_id != plan.plan_id:
-            # 防御（store 归属校验已保证）：悬挂/错挂指针按候选缺失处理
+            # 悬挂/错挂指针按候选缺失处理（正常流程不发生）
             raise _err(
                 ErrorCode.PLANNING_DRAFT_NOT_FOUND,
                 "候选行程尚未生成", draft_id=draft.draft_id,

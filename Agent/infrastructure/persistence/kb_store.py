@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""CorpusRevisionStore 的 MySQL 实现（B07-C5.4，v5 ``kb_*`` 表）。
+"""CorpusRevisionStore 的 MySQL 实现（``kb_*`` 表）。
 
-知识语料版本管理元数据的持久化 owner（`heritage_agent_v1` v5 迁移）：
+知识语料版本管理元数据的持久化 owner（`heritage_agent_v1`）：
 - ``kb_corpora``：corpus 元数据（upsert 保留 created_at）；
 - ``kb_revisions``：不可变 revision 元数据（状态机 CAS 推进；内容 hash、
   计数、collection 名、失败摘要；**不存任何正文副本**——chunk 正文与
@@ -38,7 +38,7 @@ __all__ = ["MySqlKnowledgeCorpusStore"]
 
 
 class MySqlKnowledgeCorpusStore:
-    """v5 ``kb_*`` 元数据表 store（实现 ``CorpusRevisionStore`` 协议）。"""
+    """``kb_*`` 元数据表 store（实现 ``CorpusRevisionStore`` 协议）。"""
 
     def __init__(self, pool: PersistenceConnectionPool) -> None:
         self._pool = pool
@@ -237,12 +237,12 @@ class MySqlKnowledgeCorpusStore:
         )
 
     def unpublish(self, corpus_id: str, expected_revision_id: str) -> None:
-        """下架发布指针（B07-C17）：CAS 条件删除，非裸 DELETE。
+        """下架发布指针：CAS 条件删除，非裸 DELETE。
 
         删除条件同时钉住 ``corpus_id`` 与 ``expected_revision_id``：
-        指针不存在、或已被并发发布/重建切走时 rowcount 为 0，与内存版
-        同一固定文案拒绝（不区分两种情况——避免暴露指针竞态细节）。
-        revision 行与 collection 不动；判定为删除结果的唯一权威。
+        指针不存在、或已被并发发布/重建切走时 rowcount 为 0，按固定文案
+        拒绝（不区分两种情况——避免暴露指针竞态细节）。revision 行与
+        collection 不动；删除结果以 rowcount 为唯一判据。
         """
         with self._pool.transaction() as cur:
             cur.execute(

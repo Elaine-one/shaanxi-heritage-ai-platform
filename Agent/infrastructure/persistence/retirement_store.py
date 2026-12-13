@@ -1,8 +1,10 @@
-"""MySQL ledger for execution-site retirement (D-35).
+"""MySQL ledger for execution-site retirement.
 
-Stores only a bounded, secret-free proof summary plus phases and row counts.
-It never replaces the Run lifecycle, the archive, the transcript, events or
-report business rows: those owners are read-only participants here.
+Stores only a bounded, credential-free proof summary plus phases and row
+counts. It never replaces the Run lifecycle, the archive, the transcript,
+events or report business rows: those owners are read-only participants here
+(``runs`` is locked with ``FOR UPDATE`` during proof checks, but its business
+columns are not modified).
 """
 from __future__ import annotations
 

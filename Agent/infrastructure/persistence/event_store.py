@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""RuntimeEventStore 的 MySQL 实现（B07-C2）。
+"""RuntimeEventStore 的 MySQL 实现。
 
-镜像 ``InMemoryRuntimeEventStore`` 语义（B03/D-09）：
+与 ``InMemoryRuntimeEventStore`` 保持同一语义：
 - ``append(event) -> RuntimeEvent``：event_id 由 store 分配，Run 内从 1 起
   单调递增（并发经 ``SELECT ... FOR UPDATE`` 串行化）；
 - ``list_events(run_id, after_event_id=0)``：严格升序、不重复不遗漏；
@@ -46,7 +46,7 @@ def _row_to_event(row) -> RuntimeEvent:
 
 
 class MySqlRuntimeEventStore(RuntimeEventStore):
-    """Runtime Event 持久化（durable replay 窗口内的唯一审计真相）。"""
+    """Runtime Event 持久化（durable replay 的事件来源）。"""
 
     def __init__(self, pool: PersistenceConnectionPool) -> None:
         self._pool = pool

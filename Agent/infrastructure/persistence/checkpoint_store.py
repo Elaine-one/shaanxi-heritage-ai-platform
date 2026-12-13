@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""CheckpointProvider 的 MySQL 实现（B07-C2）。
+"""CheckpointProvider 的 MySQL 实现。
 
-镜像 ``InMemoryCheckpointProvider`` 语义：
+与 ``InMemoryCheckpointProvider`` 保持同一语义：
 - ``save(thread_id, state) -> CheckpointRecord``：version 形如 ``mysql-<n>``，
   同 Thread 单调递增（历史保留，不覆盖）；
 - ``load_latest(thread_id) -> CheckpointRecord | None``：最新版本为准；
 - ``delete(thread_id)``：按 Thread 定向删除（删除协调器使用）；**不提供
   全表清空方法**（生产 store 不得暴露无差别数据删除面）；
-- 所有权约束由 ``MemoryRecoveryStore``（threads/recovery.py）继续承担——
-  本类即其通用 CheckpointProvider 后端，可直接注入 ``MemoryRecoveryStore(provider=...)``。
+- 所有权约束由 ``MemoryRecoveryStore``（threads/recovery.py）承担——本类
+  是其通用 CheckpointProvider 后端，可直接注入
+  ``MemoryRecoveryStore(provider=...)``。
 """
 
 from __future__ import annotations

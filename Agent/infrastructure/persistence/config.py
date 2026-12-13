@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化配置（B07-C2）。
+"""持久化连接配置（``AGENT_DB_*`` 专用）。
 
-只读专用前缀 ``AGENT_DB_*``，不读旧业务 ``Config``/``backend/.env``；
+只读 ``AGENT_DB_*`` 前缀，不读取业务 ``Config`` 或 ``backend/.env``；
 全部键必填、无默认值（fail-closed），缺失或非法即抛
 ``PersistenceConfigError``，错误信息不含密码或连接串。
 
 边界：
-- 数据库名必须精确等于 ``heritage_agent_v1``（B07-C2 用户授权边界，
-  防误连业务库/其他库）；
+- 数据库名必须精确等于 ``heritage_agent_v1``（部署授权的唯一库名，
+  防误连业务库或其他库）；
 - 字符集固定 ``utf8mb4``（与服务器默认一致），不作为可配置项；
 - 本模块只解析与校验环境变量，不建立连接。
 """
@@ -35,7 +35,7 @@ PERSISTENCE_DB_ENV_KEYS: dict[str, str] = {
     "AGENT_DB_POOL_SIZE": "pool_size",
 }
 
-# B07-C2 用户授权的唯一数据库名
+# Agent 运行期唯一允许连接的持久化库
 REQUIRED_DATABASE_NAME = "heritage_agent_v1"
 
 # 连接字符集固定（与 MySQL 服务器默认 utf8mb4_0900_ai_ci 匹配）

@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化连接池（B07-C2）。
+"""canonical 持久化连接池。
 
 - 基于 ``queue.Queue`` 的线程安全懒建连连接池（pymysql 同步驱动）；
-- 每条连接建连时 ``init_command`` 固定 UTC 会话时区；``ping(reconnect=True)``
-  恢复断连；
-- ``transaction()`` 提供显式事务边界（commit/rollback）；
-- 池生命周期显式：``close()`` 关闭全部连接，不依赖进程退出；
-- 只使用已校验的 ``PersistenceConfig``；不打印/记录任何凭据。
+- 每条连接建连时用 ``init_command`` 固定 UTC 会话时区，时间语义不依赖
+  服务器或进程默认时区；``ping(reconnect=True)`` 在借出前恢复断连；
+- ``transaction()`` 提供显式事务边界（正常提交、异常回滚）；
+- 池生命周期显式：``close()`` 关闭空闲连接，不依赖进程退出；已借出的
+  连接在归还时关闭；
+- 只使用已校验的 ``PersistenceConfig``；错误信息不打印/记录任何凭据。
 """
 
 from __future__ import annotations

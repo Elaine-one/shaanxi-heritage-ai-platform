@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""PlanRepository 的 MySQL 实现（B07-C2）。
+"""PlanRepository 的 MySQL 实现。
 
-完整镜像 ``InMemoryPlanRepository`` 的方法面与校验语义（错误码与顺序一致）：
+方法语义（错误码与校验顺序）：
 - ``get_plan``：不存在 → PLAN_REVISION_NOT_FOUND；owner 不符 → THREAD_FORBIDDEN；
 - ``create_plan``：重复 → PLAN_REVISION_CONFLICT；
 - ``add_revision``：7 步校验（owner/author/thread 归属/base 存在且同 Plan/
@@ -11,8 +11,9 @@
 - ``transition_status``：只推进当前 candidate；DISCARDED 清 candidate 引用；
   状态机非法转换 → PLAN_REVISION_CONFLICT。
 
-并发：写事务对 plan 行 ``SELECT ... FOR UPDATE`` 串行化（乐观并发校验在锁内
-完成，跨连接的 stale base 提交必然失败）。无跨库外键：归属校验在本层完成。
+并发：写事务先取 Thread 共享锁，再对 plan 行 ``SELECT ... FOR UPDATE``
+（乐观并发校验在锁内完成，跨连接的 stale base 提交必然失败）。无跨库外键：
+归属校验在本层完成。
 """
 
 from __future__ import annotations
@@ -362,10 +363,10 @@ class MySqlPlanStore:
         return [_row_to_plan(row) for row in rows]
 
     def list_plans_by_thread(self, thread_id: str, actor_user_id: str) -> list[Plan]:
-        """归属指定 Thread 且 owner 一致的 Plan（B07-C4 上下文引用来源）。
+        """归属指定 Thread 且 owner 一致的 Plan。
 
         owner 不一致或归属其他 Thread 的 Plan 不进入结果；无匹配返回空
-        列表。零 DDL：plans 表既有 thread_id/owner_user_id 列。
+        列表。查询使用 plans 表的 thread_id/owner_user_id 列。
         """
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -380,15 +381,15 @@ class MySqlPlanStore:
     def list_saved_plans(
         self, actor_user_id: str, *, limit: int, cursor: str | None = None,
     ) -> tuple[list[PlanRevision], str | None]:
-        """已保存规划列表（B07-C14 GET /plans；镜像 InMemory 同语义）。
+        """已保存规划列表（GET /plans）。
 
         plans JOIN plan_revisions（committed 指针行，INNER——悬挂指针行
-        不入列，不构成伪造）；owner 过滤在 SQL；稳定排序
-        ``(committed_at, plan_id)`` 倒序 + keyset 分页，每页读
-        ``limit + 1`` 行判断下一页；cursor 内容只作查询参数，绝不拼进
-        SQL 文本。committed_at 与 InMemory 同为 UTC aware ISO 字符串
-        （字典序 = 时间序）。thread 删除过滤在端点层（本仓储不感知
-        Thread 生命周期）。非法 cursor/limit → ValueError（API 层 422）。
+        不入列）；owner 过滤在 SQL；稳定排序 ``(committed_at, plan_id)``
+        倒序 + keyset 分页，每页读 ``limit + 1`` 行判断下一页；cursor
+        内容只作查询参数，绝不拼进 SQL 文本。committed_at 为 UTC aware
+        ISO 字符串（字典序 = 时间序）。thread 删除过滤在端点层（本仓储
+        不感知 Thread 生命周期）。非法 cursor/limit → ValueError（API 层
+        422）。
         """
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
             raise ValueError("limit 必须是不小于 1 的整数")
@@ -457,8 +458,8 @@ class MySqlPlanStore:
         """cursor 级 commit（供本类与跨仓储协调器在同一事务内复用）。
 
         语义与公开方法一致：FOR UPDATE 读取 + owner/candidate/乐观并发
-        三重校验 + 状态机推进；调用方负责事务边界（B07-C13 finalize
-        经候选协调器在 draft→plan 单事务内调用）。
+        三重校验 + 状态机推进；调用方负责事务边界（finalize 经候选
+        协调器在 draft→plan 单事务内调用）。
         """
         plan = self._fetch_plan(cur, plan_id)
         if plan is None:

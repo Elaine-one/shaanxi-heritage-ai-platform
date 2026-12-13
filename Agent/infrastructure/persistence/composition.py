@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化生产组合根（B07-C2）。
+"""持久化生产组合根。
 
 唯一的 MySQL 持久化装配点：
 - ``build_persistence_components(config)``：用已校验配置创建连接池、执行
@@ -45,14 +45,14 @@ class PersistenceComponents:
     """持久化 owner 组件集合（含连接池生命周期及独立原生执行归档）。
 
     Recovery 读写边界：``recovery_store`` 是带 thread ownership 校验的
-    Recovery State 读写入口（B02 语义，``save``/``load`` 拒绝 thread_id
-    不一致）；``checkpoint_provider``（raw ``CheckpointProvider``）仅供
-    Harness checkpointer 按规格 §4 显式装配使用，任何 Recovery 数据读写
-    一律走 ``recovery_store``，不得绕过所有权校验直用 raw provider。
+    Recovery State 读写入口（``save``/``load`` 拒绝 thread_id 不一致）；
+    ``checkpoint_provider``（raw ``CheckpointProvider``）仅供 Harness
+    checkpointer 显式装配使用，任何 Recovery 数据读写一律走
+    ``recovery_store``，不得绕过所有权校验直用 raw provider。
 
-    ``run_store`` 是 Run 生命周期（§5 状态机 / §6 pending interaction /
-    同 Thread 单 nonterminal Run 守卫）的持久化 owner（v3 ``runs`` 表），
-    供 ``PersistentHeritageHarness`` 装配；本集合不暴露全表清空方法。
+    ``run_store`` 是 Run 生命周期（状态机、pending interaction 与同 Thread
+    单占用 Run 守卫：非终态或仍持执行租约）的持久化 owner，供
+    ``PersistentHeritageHarness`` 装配；本集合不暴露全表清空方法。
     """
 
     def __init__(
@@ -85,7 +85,7 @@ class PersistenceComponents:
             if recovery_store is not None
             else MemoryRecoveryStore(provider=checkpoint_provider)
         )
-        # 规划草稿 owner（B07-C10；v6 planning_drafts 表）。
+        # 规划草稿 owner（planning_drafts 表）。
         self.planning_store = (
             planning_store
             if planning_store is not None
@@ -95,7 +95,7 @@ class PersistenceComponents:
         self.report_store = MySqlReportStore(pool)
         self.conversation_summary_store = MySqlConversationSummaryStore(pool)
         self.execution_archive = MySqlExecutionArchive(pool)
-        # 执行现场退休台账（D-35；v28 run_retirements）：只记有界证明与阶段。
+        # 执行现场退休台账（run_retirements）：只记有界证明与阶段。
         self.retirement_store = MySqlRunRetirementStore(pool)
         self.thread_deletion_store = MySqlThreadDeletionStore(pool)
 
@@ -111,8 +111,9 @@ def build_persistence_components(
 ) -> PersistenceComponents:
     """按已校验配置装配持久化组件。
 
-    ``apply_migrations=True``（默认）时执行版本化迁移（幂等：已应用即跳过，
-    只允许 CREATE 前向安全 DDL，绝不 drop/truncate/重建）。
+    ``apply_migrations=True``（默认）时执行版本化迁移（幂等：已应用即跳过）。
+    迁移器只执行前向安全 DDL，不 drop/truncate/重建表；受控的索引替换
+    例外由 schema 迁移器单独限定。
     """
     pool = PersistenceConnectionPool(config)
     try:

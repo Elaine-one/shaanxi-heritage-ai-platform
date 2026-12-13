@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""TranscriptRepository 的 MySQL 实现（B07-C2）。
+"""TranscriptRepository 的 MySQL 实现。
 
-镜像 ``InMemoryTranscriptRepository`` 语义：
+语义约束：
 - ``append``：sequence 必须等于 len(existing)+1（严格递增，乱序/重复拒绝）；
-  并发写入经 ``SELECT ... FOR UPDATE`` 串行化；
+  同一 Thread 的写入经 Thread 行 ``SELECT ... FOR UPDATE`` 与最新 sequence
+  行锁串行化；
 - ``get_thread``：空 Thread 返回 None；
 - ``clear_thread``：按 Thread 定向删除（Thread 删除协调器使用）；**不提供
   全表清空方法**（生产 store 不得暴露无差别数据删除面）；
 - append-only：不提供消息改写方法；
-- ``created_at`` 随消息持久化（ISO 字符串往返）——Transcript 是审计真相源，
-  读回必须无损还原全部字段，不得以回读时刻替代真实创建时间。
+- ``created_at`` 随消息持久化（ISO 字符串往返）——读回必须无损还原全部
+  字段，不得以回读时刻替代真实创建时间。
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def _row_to_message(row) -> TranscriptMessage:
 
 
 class MySqlTranscriptStore(TranscriptRepository):
-    """Full Transcript 持久化（append-only 审计真相；D-16 与 Recovery 分离）。"""
+    """Full Transcript 持久化（append-only 对话原文；与 Recovery State 分离）。"""
 
     def __init__(self, pool: PersistenceConnectionPool) -> None:
         self._pool = pool
@@ -145,7 +146,7 @@ class MySqlTranscriptStore(TranscriptRepository):
         """按显式 ID 集合精确读取（协议语义见 ``TranscriptRepository``）。
 
         SQL 只约束已验证 ``thread_id`` 与显式 message_id 集合；``IN`` 占位符
-        数量动态生成但**值一律经参数元组传递**，ID 不拼入 SQL 文本（B07-C4.1）；
+        数量动态生成但**值一律经参数元组传递**，ID 不拼入 SQL 文本；
         空 ID 集合直接返回空列表（不生成非法 ``IN ()``、不触库）。
         """
         ids = list(dict.fromkeys(message_ids))  # 去重保序（集合语义幂等）

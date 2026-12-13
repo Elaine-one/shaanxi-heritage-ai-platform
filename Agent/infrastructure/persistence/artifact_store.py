@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""ArtifactService 的 MySQL 实现（B07-C2；B07-C14 扩展正文读取）。
+"""ArtifactService 的 MySQL 实现。
 
-完整镜像 ``InMemoryArtifactService`` 语义：
+与 ``InMemoryArtifactService`` 保持同一语义：
 - ``request``：revision 须经 plan_repo.get_revision 存在且 owner 一致；
-  thread/plan 不一致 → PLAN_REVISION_CONFLICT；同 revision+format 幂等去重
-  （UNIQUE KEY 保证，INSERT 冲突时回读已有记录）；
+  thread/plan 不一致 → PLAN_REVISION_CONFLICT；同 revision+format 幂等：
+  请求与 finalize 用 Plan 行锁串行，后到者回读已提交记录；
 - ``get``：不存在 → PLAN_REVISION_NOT_FOUND；owner 不符 → THREAD_FORBIDDEN；
-- ``get_content``：owner 语义与 ``get`` 一致；正文唯一存于 ``content`` 列
-  （v8 加列），不进入 Artifact 域对象；无正文占位统一"报告内容不存在"；
+- ``get_content``：owner 语义与 ``get`` 一致；正文只存于 ``content`` 列，
+  不进入 Artifact 域对象；无正文占位统一"报告内容不存在"；
 - ``mark_generating``/``mark_ready``/``mark_failed``：状态机校验
   （ArtifactStateMachine），failed 写安全摘要；
 - Artifact 只绑定不可变 Revision，不改变 Revision 或 Plan（无此类写路径）。
@@ -125,10 +125,9 @@ class MySqlArtifactStore:
             # A request that starts after revocation must not create a row;
             # one already inside this transaction commits before the revoke.
             self._lock_active_thread_in(cur, revision.thread_id, actor_user_id)
-            # C71 迁移 v18 已移除旧的 (revision_id, format) 唯一键；旧保存入口
-            # 不能再用"先查后插"依赖数据库撞键。与 finalize 一样先锁 Plan，
-            # 让 request 与 finalize 串行：后到者读取已提交的 ready/placeholder，
-            # 不会各插一行。
+            # 当前 schema 没有 (revision_id, format) 唯一键，不能靠"先查后插"
+            # 撞键去重。与 finalize 一样先锁 Plan 行，让两条写路径串行：后到者
+            # 读取已提交的 ready/placeholder，不会各插一行。
             cur.execute(
                 "SELECT 1 FROM plans WHERE plan_id = %s AND owner_user_id = %s FOR UPDATE",
                 (revision.plan_id, actor_user_id),
@@ -174,10 +173,9 @@ class MySqlArtifactStore:
                     ),
                 )
             except pymysql.err.IntegrityError:
-                # 并发窗口撞 (revision_id, format) 唯一键：duplicate key 仅
-                # 语句级回滚，同事务 locking-read 重读并幂等返回已有记录
-                # （docstring 承诺的语义；禁止裸 IntegrityError 出
-                # POST /artifacts）。
+                # 约束冲突只回滚当前语句：同事务 locking-read 重读并幂等返回
+                # 已有记录；重读不到则按冲突返回，禁止裸 IntegrityError 出
+                # POST /artifacts。
                 cur.execute(
                     "SELECT artifact_id FROM artifacts "
                     "WHERE revision_id = %s AND format = %s FOR UPDATE",
@@ -221,7 +219,7 @@ class MySqlArtifactStore:
     def find_for_revision(
         self, revision_id: str, format: str, actor_user_id: str,
     ) -> Artifact | None:
-        """按 (revision, format) 查找 actor 可见的 Artifact（B07-C14）。
+        """按 (revision, format) 查找 actor 可见的 Artifact。
 
         不存在 / owner 不符返回 None（列表聚合读不泄露存在性）；普通
         快照读（投影查询不参与写竞争）；只读投影，不创建。
@@ -244,11 +242,12 @@ class MySqlArtifactStore:
     def get_content(
         self, artifact_id: str, actor_user_id: str,
     ) -> tuple[str, str]:
-        """读取报告正文（B07-C14）：owner 语义与 ``get`` 一致。
+        """读取报告正文：owner 语义与 ``get`` 一致。
 
         不存在 → PLAN_REVISION_NOT_FOUND（不泄露存在性）；跨 owner →
-        THREAD_FORBIDDEN（同码同文案）；无正文占位（v8 前/POST artifacts
-        请求行）→ 固定文案"报告内容不存在"。返回 ``(format, content)``。
+        THREAD_FORBIDDEN（同码同文案）；无正文占位（历史占位行 /
+        POST artifacts 请求行）→ 固定文案"报告内容不存在"。
+        返回 ``(format, content)``。
         """
         with self._pool.connection() as conn:
             with conn.cursor() as cur:

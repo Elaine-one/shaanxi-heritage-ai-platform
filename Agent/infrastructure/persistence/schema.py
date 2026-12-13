@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化 schema 治理（B07-C2）。
+"""canonical 持久化 schema 治理。
 
 - 版本化迁移：``schema_migrations`` 表记录已应用版本；幂等（已应用即跳过）；
-  已应用的版本定义不可事后改写（v1 原始语义永久保留，后续变更一律新版本）；
+  已应用的版本定义不可事后改写——历史库可能已按旧定义建表，改写会让同一
+  版本号在不同环境产生不同 schema；后续变更一律新增版本；
 - 前向安全分层：
-  * v1 类「仅建表」迁移：语句只允许 ``CREATE TABLE`` / ``CREATE INDEX`` /
+  * 「仅建表」迁移：语句只允许 ``CREATE TABLE`` / ``CREATE INDEX`` /
     ``CREATE UNIQUE INDEX`` 开头，禁止 DROP/TRUNCATE/ALTER/RENAME/DELETE/
     UPDATE/INSERT；
   * 「受限非破坏性加列」迁移：只允许单一动作形态
@@ -12,8 +13,9 @@
     同上），其余任何 ALTER 形态一律拒绝；
 - 不自动 drop/truncate/重建/回退任何表；不伪造迁移账目；
 - 列已存在时的兼容 guard：迁移可声明「执行前若某列已存在则跳过语句、
-  仍如实落账」（``_SKIP_IF_COLUMN_EXISTS``），查询以 ``DATABASE()`` 限定
-  当前连接库，绝不跨库探测；
+  仍如实落账」（``_SKIP_IF_COLUMN_EXISTS``）——用于旧库经人工对齐补列的
+  场景；此检查只确认列存在，列定义一致性须另行核对。查询以 ``DATABASE()``
+  限定当前连接库，绝不跨库探测；
 - 无跨库外键（镜像 InMemory 语义：所有权校验在 repository 层完成）。
 
 JSON 列统一 ``json.dumps(..., ensure_ascii=False)`` 序列化（写侧由各 store
@@ -193,12 +195,12 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         4,
         [
-            # v4（受限非破坏性加列）：执行租约令牌列（Thread 执行占用维度，
-            # 与 status 业务状态不同维度）。修复"跨实例取消后、原执行 task
-            # 尚未收敛，Thread 守卫已提前释放"缺陷：Run 行落 terminal（含
-            # 被另一实例取消）时业务状态不再占用，但持有执行租约的原执行
-            # task 未收敛前同 Thread 不放行新 Run。仅追加可空列，不改写、
-            # 不删除任何既有数据（存量行租约为 NULL，语义与升级前等价）。
+            # v4（受限非破坏性加列）：执行租约令牌列，记录 Thread 的执行占用，
+            # 与 status 业务状态是两个维度。Run 行落 terminal（含被另一实例
+            # 取消）后业务状态不再占用，但持有执行租约的原执行 task 未收敛前，
+            # 同 Thread 不得放行新 Run；否则跨实例取消会让两个执行同时进入
+            # 同一 Thread。仅追加可空列，不改写、不删除任何既有数据（存量行
+            # 租约为 NULL，语义与升级前等价）。
             """
             ALTER TABLE runs
                 ADD COLUMN execution_token VARCHAR(64) NULL AFTER error_message
