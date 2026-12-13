@@ -326,7 +326,11 @@ class TestAskSuspendResume:
         final = asyncio.run(graph.ainvoke(_initial("12月19日想去看农民画"), _config(), context=ctx))
         assert final["planning_delivery_requested"] is True
         assert final["terminal_payload"] == {"business_outcome": "incomplete"}
-        assert "已全部安排" not in "".join(final["content_parts"])
+        # 系统缺口只能追加、不能替换正文：模型原话保留，缺口在其后。
+        visible = "".join(final["content_parts"])
+        assert "已全部安排" in visible
+        assert "这次还没有保存行程安排。" in visible
+        assert visible.index("已全部安排") < visible.index("这次还没有保存行程安排。")
 
     @pytest.mark.parametrize("truncated_tool_call", [False, True])
     def test_provider_output_limit_stops_before_new_planning_actions(self, truncated_tool_call):
@@ -387,9 +391,11 @@ class TestAskSuspendResume:
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
         visible = "".join(event.payload.get("text", "") for event in store.list_events("r1")
                           if event.type is EventType.CONTENT_DELTA)
-        assert "改稿已全部保存" not in visible
         assert final["terminal_payload"]["business_outcome"] == ("complete" if repair else "incomplete")
-        assert visible == ("已重新保存。" if repair else "本轮最后一次行程修改未保存。")
+        # 未修复：模型原话保留在前，失败缺口追加在后（不替换、不静默）；
+        # 已修复：中间终答被补稿提示消费，最终只剩修复后的确认。
+        assert visible == ("已重新保存。" if repair
+                           else "改稿已全部保存。\n\n本轮最后一次行程修改未保存。")
 
     def test_first_rejected_edit_keeps_planning_budget_for_argument_repair(self):
         from dataclasses import replace
@@ -453,7 +459,13 @@ class TestAskSuspendResume:
         visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
                           if e.type is EventType.CONTENT_DELTA)
         assert "可以点击生成攻略" not in visible
-        assert "旧行程可以直接生成" not in visible
+        if repair:
+            assert "旧行程可以直接生成" not in visible
+        else:
+            # 未按最新条件调整：旧结论原话保留，过期缺口紧随其后更正。
+            assert "旧行程可以直接生成" in visible
+            assert (visible.index("旧行程可以直接生成")
+                    < visible.index("按最新条件的调整还没有完成"))
         assert final["terminal_payload"] == {"business_outcome": "complete" if repair else "incomplete"}
         assert owner["writes"] == (2 if repair else 1)
         if repair:
@@ -802,7 +814,7 @@ def _claim_snapshot(revision="rev-1", version=1, digest="digest-1", gap=None):
             "payload_digest": digest, "gap": gap}
 
 
-def _claim_kernel(model, tools=(), *, snapshot=_NO_CLAIM_PROVIDER):
+def _claim_kernel(model, tools=(), *, snapshot=_NO_CLAIM_PROVIDER, planning_gap=None):
     from Agent.runtime.loop.graph_loop import LoopRuntimeContext
 
     provider = None
@@ -814,6 +826,7 @@ def _claim_kernel(model, tools=(), *, snapshot=_NO_CLAIM_PROVIDER):
         projector=RuntimeEventProjector(store), limits=for_testing(),
         is_cancelled=lambda: False,
         planning_claim_snapshot=provider,
+        planning_gap=planning_gap,
     )
     ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
     graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
@@ -882,6 +895,36 @@ class TestTurnClaimProtocol:
             }), _config(), context=ctx))
         assert model.steps_taken == 2
         assert final["terminal_payload"] == {"business_outcome": "complete"}
+
+    def test_final_answer_preserved_when_coverage_gap_persists(self):
+        """覆盖缺口提示（已消耗一次补稿提示后仍存在）只能追加在模型终答之后：
+        模型正文保留、缺口随后、业务态 incomplete。真实样本：保存的参观
+        落在午间闭馆空档，服务端缺口为 opening_hours_conflict 文案。"""
+        conflict = ("第 1 天「参观博物馆」2026-12-15（周二）该地点开放时段为 "
+                    "09:00–12:00、15:00–18:00，当前安排不在开放时段内，请调整到开放时段内")
+        model = FakeModel([
+            ModelResponse(content="行程已保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+            ModelResponse(content="行程已保存。", done=True,
+                          turn_claim=_claim("changed", revision_id="rev-2"),
+                          token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2", gap=conflict),
+            planning_gap=lambda: conflict)
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            planning_delivery_requested=True,
+            turn_claim_receipts={
+                "write": {"revision_id": "rev-2", "requirements_version": 1},
+                "write_status": "ok",
+            }), _config(), context=ctx))
+        assert model.steps_taken == 2
+        assert final["terminal_payload"] == {"business_outcome": "incomplete"}
+        visible = "".join(final["content_parts"])
+        assert "行程已保存。" in visible
+        assert conflict in visible
+        assert visible.index("行程已保存。") < visible.index(conflict)
 
     def test_invalid_claim_gets_specific_nudge_then_can_complete(self):
         """内核必须区分“没有声明”与“声明了但非法”，并给出可纠正提示。"""

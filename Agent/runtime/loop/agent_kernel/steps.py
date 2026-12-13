@@ -1469,10 +1469,16 @@ class AgentStepsMiddleware(AgentMiddleware):
                         "有意留白可记为休息；确实需要用户决定才能推进时用 ask_user 询问。"))
                     return {"model_history": _jsonable(history), "planning_delivery_nudged": True,
                             "jump_to": "model"}
-                text = "\n\n" + gap if state.get("content_parts") else gap
+                # 缺口提示只能追加，不能替换模型已经给出的可读回答：
+                # 先投影本轮终答正文（与下方声明核对失败分支同一口径），
+                # 再追加系统缺口；否则用户只看到一条无上下文的缺口句。
+                parts = _project_final_answer(
+                    rt, ctx, state, view, projected=projected,
+                    streamed_to_user=streamed_to_user)
+                text = "\n\n" + gap if parts else gap
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                                   type=EventType.CONTENT_DELTA, payload={"text": text})
-                return {"content_parts": list(state.get("content_parts") or []) + [text],
+                return {"content_parts": parts + [text],
                         "terminal_payload": {"business_outcome": "incomplete"}}
             # 声明协议激活时由下方声明裁决唯一决定终态，避免覆盖缺口
             # 与声明各写一次 complete/incomplete 互相覆盖。
