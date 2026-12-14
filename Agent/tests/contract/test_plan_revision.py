@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Plan / PlanRevision 领域契约测试（正式规格 §3.3 / /）。
+"""Plan / PlanRevision 领域契约测试（正式规格 §3.3）。
 
-覆盖：canonical ID、owner/thread 归属、payload 递归不可变、状态机合法/非法
-转换、preview/approve/commit/reject/discard 职责、乐观并发冲突。
+覆盖：canonical ID、owner/thread 归属、payload 递归不可变、工作版本 CAS
+追加（base 必须等于当前工作版本、重复 id 冲突）。
 """
 
 import pytest
@@ -19,7 +19,6 @@ from Agent.domain import (
     InMemoryPlanRepository,
     Plan,
     PlanRevision,
-    RevisionStateMachine,
 )
 from Agent.runtime import HarnessRuntimeError
 
@@ -53,14 +52,14 @@ class TestCanonicalAndOwner:
             Plan(plan_id=_pid(), thread_id="not-a-thread", owner_user_id="u1")
 
     def test_cross_thread_revision_rejected(self):
-        """add_revision 的 revision.thread_id 必须与 plan.thread_id 一致。"""
+        """append 的 revision.thread_id 必须与 plan.thread_id 一致。"""
         repo = InMemoryPlanRepository()
         pid, tid_a, tid_b = _pid(), _tid(), _tid()
         repo.create_plan(pid, tid_a, "u1")
         rev = PlanRevision(revision_id=_rid(), plan_id=pid, thread_id=tid_b,
                            payload={}, created_by_user_id="u1")
         with pytest.raises(HarnessRuntimeError) as exc:
-            repo.add_revision(rev, "u1")
+            repo.append_working_revision(rev, "u1", expected_revision_id=None)
         assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
 
     def test_cross_user_access_forbidden(self):
@@ -94,121 +93,49 @@ class TestRevisionImmutability:
             rebuilt.payload["days"] = 9
 
 
-class TestRevisionStateMachine:
-    """状态机合法/非法转换、terminal 不回退。"""
+class TestWorkingAppend:
+    """append_working_revision CAS：base 链、重复 id、指针推进。"""
 
-    def test_legal_flow(self):
-        assert RevisionStateMachine.transition(
-            RevisionStatus.CANDIDATE, RevisionStatus.PREVIEW) is RevisionStatus.PREVIEW
-        assert RevisionStateMachine.transition(
-            RevisionStatus.PREVIEW, RevisionStatus.APPROVED) is RevisionStatus.APPROVED
-        assert RevisionStateMachine.transition(
-            RevisionStatus.APPROVED, RevisionStatus.COMMITTED) is RevisionStatus.COMMITTED
-
-    def test_edit_requested_cycle(self):
-        assert RevisionStateMachine.transition(
-            RevisionStatus.PREVIEW, RevisionStatus.EDIT_REQUESTED) is RevisionStatus.EDIT_REQUESTED
-        assert RevisionStateMachine.transition(
-            RevisionStatus.EDIT_REQUESTED, RevisionStatus.PREVIEW) is RevisionStatus.PREVIEW
-
-    def test_reject_then_discard(self):
-        assert RevisionStateMachine.transition(
-            RevisionStatus.PREVIEW, RevisionStatus.REJECTED) is RevisionStatus.REJECTED
-        assert RevisionStateMachine.transition(
-            RevisionStatus.REJECTED, RevisionStatus.DISCARDED) is RevisionStatus.DISCARDED
-
-    @pytest.mark.parametrize(
-        "current,target",
-        [
-            (RevisionStatus.CANDIDATE, RevisionStatus.COMMITTED),  # 跳过 preview/approve
-            (RevisionStatus.APPROVED, RevisionStatus.PREVIEW),     # 回退
-            (RevisionStatus.COMMITTED, RevisionStatus.DISCARDED),  # terminal 回退
-            (RevisionStatus.DISCARDED, RevisionStatus.CANDIDATE),
-            (RevisionStatus.CANDIDATE, RevisionStatus.APPROVED),   # 跳过 preview
-        ],
-    )
-    def test_illegal_transitions(self, current, target):
-        with pytest.raises(HarnessRuntimeError) as exc:
-            RevisionStateMachine.transition(current, target)
-        assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
-
-
-class TestRepositoryWorkflow:
-    """preview/approve/commit/reject/discard 职责边界 + 乐观并发。"""
-
-    def _repo_with_plan(self):
+    def _repo_with_plan(self, owner="u1"):
         repo = InMemoryPlanRepository()
         pid, tid = _pid(), _tid()
-        repo.create_plan(pid, tid, "u1")
+        repo.create_plan(pid, tid, owner)
         return repo, pid, tid
 
-    def _add_candidate(self, repo, pid, tid):
-        rev = PlanRevision(revision_id=_rid(), plan_id=pid, thread_id=tid,
-                           payload={"days": 3}, created_by_user_id="u1")
-        repo.add_revision(rev, "u1")
-        return rev
+    def _working_rev(self, pid, tid, based_on=None):
+        return PlanRevision(revision_id=_rid(), plan_id=pid, thread_id=tid,
+                            based_on_revision_id=based_on, payload={"days": 3},
+                            created_by_user_id="u1")
 
-    def test_commit_requires_approved(self):
+    def test_append_advances_pointer_and_chains_base(self):
         repo, pid, tid = self._repo_with_plan()
-        rev = self._add_candidate(repo, pid, tid)
-        repo.transition_status(pid, rev.revision_id, RevisionStatus.PREVIEW, "u1")
+        rev1 = self._working_rev(pid, tid)
+        assert rev1.status is RevisionStatus.WORKING
+        repo.append_working_revision(rev1, "u1", expected_revision_id=None)
+        assert repo.get_plan(pid, "u1").working_revision_id == rev1.revision_id
+        rev2 = self._working_rev(pid, tid, based_on=rev1.revision_id)
+        repo.append_working_revision(
+            rev2, "u1", expected_revision_id=rev1.revision_id)
+        assert repo.get_plan(pid, "u1").working_revision_id == rev2.revision_id
+
+    def test_stale_expected_conflicts(self):
+        repo, pid, tid = self._repo_with_plan()
+        rev1 = self._working_rev(pid, tid)
+        repo.append_working_revision(rev1, "u1", expected_revision_id=None)
+        rev2 = self._working_rev(pid, tid, based_on=None)
         with pytest.raises(HarnessRuntimeError) as exc:
-            repo.commit(pid, rev.revision_id, expected_base_revision_id=None,
-                        actor_user_id="u1")
+            repo.append_working_revision(rev2, "u1", expected_revision_id=None)
         assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
+        assert repo.get_plan(pid, "u1").working_revision_id == rev1.revision_id
 
-    def test_optimistic_conflict_on_stale_base(self):
-        """过期 base：commit 时当前 committed 与 expected 不一致 → 冲突。"""
+    def test_duplicate_revision_id_conflicts(self):
         repo, pid, tid = self._repo_with_plan()
-        # 先提交一个 committed
-        rev1 = self._add_candidate(repo, pid, tid)
-        repo.transition_status(pid, rev1.revision_id, RevisionStatus.PREVIEW, "u1")
-        repo.transition_status(pid, rev1.revision_id, RevisionStatus.APPROVED, "u1")
-        repo.commit(pid, rev1.revision_id, expected_base_revision_id=None,
-                    actor_user_id="u1")
-        # 第二个 candidate 基于过期 base（假设 base=None，但实际已 committed）
-        rev2 = self._add_candidate(repo, pid, tid)
-        repo.transition_status(pid, rev2.revision_id, RevisionStatus.PREVIEW, "u1")
-        repo.transition_status(pid, rev2.revision_id, RevisionStatus.APPROVED, "u1")
+        rev1 = self._working_rev(pid, tid)
+        repo.append_working_revision(rev1, "u1", expected_revision_id=None)
+        dup = PlanRevision(revision_id=rev1.revision_id, plan_id=pid, thread_id=tid,
+                           based_on_revision_id=rev1.revision_id, payload={},
+                           created_by_user_id="u1")
         with pytest.raises(HarnessRuntimeError) as exc:
-            repo.commit(pid, rev2.revision_id, expected_base_revision_id=None,
-                        actor_user_id="u1")
+            repo.append_working_revision(
+                dup, "u1", expected_revision_id=rev1.revision_id)
         assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
-
-    def test_duplicate_commit_conflict(self):
-        repo, pid, tid = self._repo_with_plan()
-        rev = self._add_candidate(repo, pid, tid)
-        repo.transition_status(pid, rev.revision_id, RevisionStatus.PREVIEW, "u1")
-        repo.transition_status(pid, rev.revision_id, RevisionStatus.APPROVED, "u1")
-        repo.commit(pid, rev.revision_id, expected_base_revision_id=None,
-                    actor_user_id="u1")
-        with pytest.raises(HarnessRuntimeError) as exc:
-            repo.commit(pid, rev.revision_id, expected_base_revision_id=None,
-                        actor_user_id="u1")
-        assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
-
-    def test_discard_does_not_touch_committed(self):
-        """reject→discard 不影响 committed revision；Plan 保持 committed 引用。"""
-        repo, pid, tid = self._repo_with_plan()
-        rev1 = self._add_candidate(repo, pid, tid)
-        repo.transition_status(pid, rev1.revision_id, RevisionStatus.PREVIEW, "u1")
-        repo.transition_status(pid, rev1.revision_id, RevisionStatus.APPROVED, "u1")
-        committed = repo.commit(pid, rev1.revision_id,
-                                expected_base_revision_id=None, actor_user_id="u1")
-        # 新 candidate → reject → discard
-        rev2 = self._add_candidate(repo, pid, tid)
-        repo.transition_status(pid, rev2.revision_id, RevisionStatus.PREVIEW, "u1")
-        repo.transition_status(pid, rev2.revision_id, RevisionStatus.REJECTED, "u1")
-        repo.transition_status(pid, rev2.revision_id, RevisionStatus.DISCARDED, "u1")
-        plan = repo.get_plan(pid, "u1")
-        assert plan.committed_revision_id == committed.revision_id
-
-    def test_preview_and_commit_are_separate(self):
-        """preview 不 commit；只有 commit 才推进为 COMMITTED。"""
-        repo, pid, tid = self._repo_with_plan()
-        rev = self._add_candidate(repo, pid, tid)
-        previewed = repo.transition_status(pid, rev.revision_id,
-                                           RevisionStatus.PREVIEW, "u1")
-        assert previewed.status is RevisionStatus.PREVIEW
-        plan = repo.get_plan(pid, "u1")
-        assert plan.committed_revision_id is None

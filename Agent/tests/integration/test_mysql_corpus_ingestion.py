@@ -555,10 +555,10 @@ class TestEmptyDatabaseUpgrade:
             admin.close()
 
     def test_existing_v1_to_v4_database_applies_pending_chain(self, comps, monkeypatch):
-        """已运行旧迁移链 v1..v4 的库升级时，只追加 pending 版本（v5..v9）。
+        """已运行旧迁移链 v1..v4 的库升级时，只追加 pending 版本（v5 起全部版本）。
 
  这是与空库全链路不同的升级状态：先以同一个正式迁移器建立真实
- v1..v4 历史账本和表，再恢复完整迁移集合，验证 v5..v9 是唯一 pending
+ v1..v4 历史账本和表，再恢复完整迁移集合，验证 v5 起是唯一 pending
  版本，且不重放/改写既有版本。
  """
         import pymysql

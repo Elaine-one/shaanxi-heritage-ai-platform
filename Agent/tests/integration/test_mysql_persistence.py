@@ -358,13 +358,10 @@ class TestPlanStore:
             created_by_user_id=user,
         )
 
-    def _flow_to_approved(self, comps, pid, tid, user):
-        rev = self._rev(pid, tid, user)
-        comps.plan_store.add_revision(rev, user)
-        comps.plan_store.transition_status(
-            pid, rev.revision_id, RevisionStatus.PREVIEW, user)
-        comps.plan_store.transition_status(
-            pid, rev.revision_id, RevisionStatus.APPROVED, user)
+    def _append_working(self, comps, pid, tid, user, based_on=None, expected=None):
+        rev = self._rev(pid, tid, user, based_on=based_on)
+        comps.plan_store.append_working_revision(
+            rev, user, expected_revision_id=expected)
         return rev
 
     def test_create_get_list_roundtrip(self, comps, user_id, cleanup):
@@ -372,7 +369,7 @@ class TestPlanStore:
         cleanup["plans"].append(pid)
         comps.plan_store.create_plan(pid, tid, user_id)
         plan = comps.plan_store.get_plan(pid, user_id)
-        assert plan.plan_id == pid and plan.committed_revision_id is None
+        assert plan.plan_id == pid and plan.working_revision_id is None
         assert [p.plan_id for p in comps.plan_store.list_plans(user_id)] == [pid]
 
     def test_duplicate_plan_conflict(self, comps, user_id, cleanup):
@@ -393,49 +390,40 @@ class TestPlanStore:
             comps.plan_store.get_plan(pid, "intruder-x")
         assert exc.value.code is ErrorCode.THREAD_FORBIDDEN
 
-    def test_add_revision_and_candidate(self, comps, user_id, cleanup):
+    def test_append_working_revision_and_pointer(self, comps, user_id, cleanup):
         pid, tid = new_plan_id(), new_thread_id()
         cleanup["plans"].append(pid)
         comps.plan_store.create_plan(pid, tid, user_id)
-        rev = self._rev(pid, tid, user_id)
-        comps.plan_store.add_revision(rev, user_id)
+        rev = self._append_working(comps, pid, tid, user_id)
         plan = comps.plan_store.get_plan(pid, user_id)
-        assert plan.candidate_revision_id == rev.revision_id
+        assert plan.working_revision_id == rev.revision_id
 
-    def test_commit_optimistic_flow(self, comps, user_id, cleanup):
+
+    def test_append_chains_base_and_advances_pointer(self, comps, user_id, cleanup):
         pid, tid = new_plan_id(), new_thread_id()
         cleanup["plans"].append(pid)
         comps.plan_store.create_plan(pid, tid, user_id)
-        rev = self._flow_to_approved(comps, pid, tid, user_id)
-        committed = comps.plan_store.commit(
-            pid, rev.revision_id, expected_base_revision_id=None,
-            actor_user_id=user_id,
-        )
-        assert committed.status is RevisionStatus.COMMITTED
-        assert committed.committed_at is not None
+        rev1 = self._append_working(comps, pid, tid, user_id)
+        rev2 = self._append_working(
+            comps, pid, tid, user_id,
+            based_on=rev1.revision_id, expected=rev1.revision_id)
         plan = comps.plan_store.get_plan(pid, user_id)
-        assert plan.committed_revision_id == rev.revision_id
-        assert plan.candidate_revision_id is None
+        assert plan.working_revision_id == rev2.revision_id
+        assert comps.plan_store.get_revision(rev2.revision_id, user_id).status is RevisionStatus.WORKING
 
-    def test_stale_base_commit_conflict(self, comps, user_id, cleanup):
-        """乐观并发：第二个 candidate 基于过期 base → 冲突。"""
+
+    def test_stale_expected_append_conflict(self, comps, user_id, cleanup):
+        """乐观并发：第二个版本基于过期期望（None）→ 冲突。"""
         from Agent.runtime import HarnessRuntimeError
         from Agent.core.contracts import ErrorCode
         pid, tid = new_plan_id(), new_thread_id()
         cleanup["plans"].append(pid)
         comps.plan_store.create_plan(pid, tid, user_id)
-        rev1 = self._flow_to_approved(comps, pid, tid, user_id)
-        comps.plan_store.commit(
-            pid, rev1.revision_id, expected_base_revision_id=None,
-            actor_user_id=user_id,
-        )
-        rev2 = self._flow_to_approved(comps, pid, tid, user_id)
+        self._append_working(comps, pid, tid, user_id)
         with pytest.raises(HarnessRuntimeError) as exc:
-            comps.plan_store.commit(
-                pid, rev2.revision_id, expected_base_revision_id=None,
-                actor_user_id=user_id,
-            )
+            self._append_working(comps, pid, tid, user_id)
         assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
+
 
     def test_cross_thread_base_rejected(self, comps, user_id, cleanup):
         from Agent.runtime import HarnessRuntimeError
@@ -445,60 +433,32 @@ class TestPlanStore:
         cleanup["plans"].extend([pid_a, pid_b])
         comps.plan_store.create_plan(pid_a, tid_a, user_id)
         comps.plan_store.create_plan(pid_b, tid_b, user_id)
-        base = self._flow_to_approved(comps, pid_a, tid_a, user_id)
-        comps.plan_store.commit(
-            pid_a, base.revision_id, expected_base_revision_id=None,
-            actor_user_id=user_id,
-        )
+        base = self._append_working(comps, pid_a, tid_a, user_id)
         intruder_rev = self._rev(pid_b, tid_b, user_id,
                                  based_on=base.revision_id)
         with pytest.raises(HarnessRuntimeError) as exc:
-            comps.plan_store.add_revision(intruder_rev, user_id)
+            comps.plan_store.append_working_revision(
+                intruder_rev, user_id,
+                expected_revision_id=base.revision_id)
         assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
 
-    def test_discard_keeps_committed(self, comps, user_id, cleanup):
-        pid, tid = new_plan_id(), new_thread_id()
-        cleanup["plans"].append(pid)
-        comps.plan_store.create_plan(pid, tid, user_id)
-        rev1 = self._flow_to_approved(comps, pid, tid, user_id)
-        comps.plan_store.commit(
-            pid, rev1.revision_id, expected_base_revision_id=None,
-            actor_user_id=user_id,
-        )
-        rev2 = self._rev(pid, tid, user_id)
-        comps.plan_store.add_revision(rev2, user_id)
-        comps.plan_store.transition_status(
-            pid, rev2.revision_id, RevisionStatus.PREVIEW, user_id)
-        comps.plan_store.transition_status(
-            pid, rev2.revision_id, RevisionStatus.REJECTED, user_id)
-        comps.plan_store.transition_status(
-            pid, rev2.revision_id, RevisionStatus.DISCARDED, user_id)
-        plan = comps.plan_store.get_plan(pid, user_id)
-        assert plan.committed_revision_id == rev1.revision_id
-        assert plan.candidate_revision_id is None
+
 
 
 class TestArtifactStore:
-    def _seed_committed(self, comps, user_id):
+    def _seed_working(self, comps, user_id):
         pid, tid = new_plan_id(), new_thread_id()
         rev = PlanRevision(
             revision_id=new_revision_id(), plan_id=pid, thread_id=tid,
             payload={"days": 3}, created_by_user_id=user_id,
         )
         comps.plan_store.create_plan(pid, tid, user_id)
-        comps.plan_store.add_revision(rev, user_id)
-        comps.plan_store.transition_status(
-            pid, rev.revision_id, RevisionStatus.PREVIEW, user_id)
-        comps.plan_store.transition_status(
-            pid, rev.revision_id, RevisionStatus.APPROVED, user_id)
-        committed = comps.plan_store.commit(
-            pid, rev.revision_id, expected_base_revision_id=None,
-            actor_user_id=user_id,
-        )
-        return pid, tid, committed
+        comps.plan_store.append_working_revision(
+            rev, user_id, expected_revision_id=None)
+        return pid, tid, rev
 
     def test_request_and_get(self, comps, user_id, cleanup):
-        pid, tid, rev = self._seed_committed(comps, user_id)
+        pid, tid, rev = self._seed_working(comps, user_id)
         cleanup["plans"].append(pid)
         art = comps.artifact_store.request(rev, "pdf", user_id)
         assert art.status.value == "requested"
@@ -506,21 +466,21 @@ class TestArtifactStore:
         assert loaded.artifact_id == art.artifact_id
 
     def test_same_revision_format_idempotent(self, comps, user_id, cleanup):
-        pid, tid, rev = self._seed_committed(comps, user_id)
+        pid, tid, rev = self._seed_working(comps, user_id)
         cleanup["plans"].append(pid)
         a1 = comps.artifact_store.request(rev, "pdf", user_id)
         a2 = comps.artifact_store.request(rev, "pdf", user_id)
         assert a1.artifact_id == a2.artifact_id
 
     def test_different_format_new_artifact(self, comps, user_id, cleanup):
-        pid, tid, rev = self._seed_committed(comps, user_id)
+        pid, tid, rev = self._seed_working(comps, user_id)
         cleanup["plans"].append(pid)
         a1 = comps.artifact_store.request(rev, "pdf", user_id)
         a2 = comps.artifact_store.request(rev, "html", user_id)
         assert a1.artifact_id != a2.artifact_id
 
     def test_owner_isolation(self, comps, user_id, cleanup):
-        pid, tid, rev = self._seed_committed(comps, user_id)
+        pid, tid, rev = self._seed_working(comps, user_id)
         cleanup["plans"].append(pid)
         from Agent.runtime import HarnessRuntimeError
         from Agent.core.contracts import ErrorCode
@@ -529,7 +489,7 @@ class TestArtifactStore:
         assert exc.value.code is ErrorCode.THREAD_FORBIDDEN
 
     def test_state_machine_flow_and_failure_summary(self, comps, user_id, cleanup):
-        pid, tid, rev = self._seed_committed(comps, user_id)
+        pid, tid, rev = self._seed_working(comps, user_id)
         cleanup["plans"].append(pid)
         art = comps.artifact_store.request(rev, "pdf", user_id)
         generating = comps.artifact_store.mark_generating(

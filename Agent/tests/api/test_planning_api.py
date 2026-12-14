@@ -12,18 +12,15 @@
 幂等（201/200）、手动勾选逐项验证（伪造 ID/不属于本人）、owner 隔离
 （跨用户 403/404）、受控字段更新（未知字段/非法枚举/int 范围/default
 来源拒绝/空请求）、乐观并发 409、勾选全量替换与快照重建、set_fields-only
-不触发收藏读取（provider 失败仍可用）、start gate（未就绪 422 稳定缺失
-项/生成能力未装配 503 fail-closed）、生成全链路（start→GENERATING→候选
-读取→confirm/discard→幂等/THREAD_BUSY/失败重试）、能力缺席 503、
+ 不触发收藏读取（provider 失败仍可用）、start gate（未就绪 422 稳定缺失
+ 项/生成能力未装配 503 fail-closed）、能力缺席 503、
 ``X-Actor-User-Id`` 无后门。
 """
 
 import asyncio
-import dataclasses
 import threading
 import time
 import uuid
-from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
@@ -35,27 +32,20 @@ from Agent.core.contracts import (
     ErrorCode,
     HarnessDependencies,
     InMemoryRuntimeEventStore,
-    RunStatus,
     for_testing,
-    new_run_id,
     utc_now,
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
 from Agent.domain.planning_draft.planning import (
     PlanningDraft,
-    PlanningDraftStatus,
-    PlanningRequirements,
     UserFavoriteEntry,
     validate_status_transition,
 )
-from Agent.domain.itinerary.travel_planning import CapabilityState, CapabilityStatus, InformationStatus, LocationPrecision, LocationRef, LocationResolution, LocationSource, TransitOption, WeatherWindow
 from Agent.runtime import (
     HarnessRuntimeError,
     InMemoryHeritageHarness,
     ModelResponse,
     PersistedRun,
-    RunHandle,
-    RunSnapshot,
     StaticToolCatalog,
     ToolExecutor,
     default_context_assembler,
@@ -988,348 +978,7 @@ class TestSelectionClearingEndToEnd:
             json={"selected_heritage_ids": ["heritage-7"]},  # u2 的收藏
         )
         assert r.status_code == 422
-# ── 生成全链路（真实 runner + 真实 store；Run seam 用替身） ──────────────
 
-
-
-class _ApiGeocoding:
-    """出发地解析替身：AVAILABLE + 精确坐标（provider 来源）。"""
-
-    def __init__(self):
-        self.calls = []
-
-    async def resolve_location(self, raw_text, *, admin_hint=None):
-        self.calls.append(raw_text)
-        return LocationResolution(
-            capability=CapabilityStatus(
-                state=CapabilityState.AVAILABLE, provider="fake_geocoding",
-            ),
-            location=LocationRef(
-                raw_text=raw_text, name="西安市", longitude="108.94",
-                latitude="34.34", precision=LocationPrecision.EXACT,
-                source=LocationSource.PROVIDER,
-            ),
-        )
-
-
-
-
-class _GenerationEnv:
-    """生成链路环境：client + 真实 store 引用 + planner/stub 句柄。"""
-
-    def __init__(self, client, model, planner, planning_repo, plan_repo,
-                 harness, runner):
-        self.client = client
-        self.model = model
-        self.planner = planner
-        self.planning_repo = planning_repo
-        self.plan_repo = plan_repo
-        self.harness = harness
-        self.runner = runner
-
-    def start(self, draft_id, user_id="u1"):
-        """R1：``POST /start`` 端点退役——候选产出经 runner 直调（与生产
- 对话工具同一触发面、同一流水线）；保留方法名以最小化用例改动。"""
-        draft = self.planning_repo.get(draft_id, user_id)
-        asyncio.run(self.runner(
-            run_id="test-run-" + draft_id[:8],
-            thread_id=draft.thread_id, actor_user_id=user_id,
-            emit=lambda *_args: None, is_cancelled=lambda: False,
-            expected_entry_status=draft.status.value,
-        ))
-
-    def candidate(self, draft_id, user_id="u1"):
-        return self.client.get(
-            f"/api/v1/planning/drafts/{draft_id}/candidate",
-            headers=SessionIdentityProviderStub.cookie(user_id),
-        )
-
-    def draft(self, draft_id, user_id="u1"):
-        return self.client.get(
-            f"/api/v1/planning/drafts/{draft_id}",
-            headers=SessionIdentityProviderStub.cookie(user_id),
-        )
-
-    def wait_status(self, draft_id, statuses, timeout=5.0):
-        deadline = time.monotonic() + timeout
-        body = None
-        while time.monotonic() < deadline:
-            body = self.draft(draft_id).json()
-            if body["status"] in statuses:
-                return body
-            time.sleep(0.02)
-        raise AssertionError(
-            f"草稿未在 {timeout}s 内进入 {statuses}，"
-            f"当前 {body['status'] if body else '未知'}"
-        )
-
-
-@contextmanager
-
-
-class TestGenerationEndToEnd:
-    """start→GENERATING→候选读取→confirm/discard（API + runner + 域全真实，
- 仅 Run 生命周期 seam 用替身；Run 契约由 contract 测试锁定）。"""
-
-    def _ready_draft(self, env):
-        thread_id = _create_thread(env.client)
-        created = _create_draft(env.client, thread_id, selected=["heritage-1"])
-        final = _fill_required(env.client, created["draft_id"])
-        return created["draft_id"], thread_id, final
-
-    def test_candidate_before_generation_404(self):
-        with _generation_env() as env:
-            draft_id, _, _ = self._ready_draft(env)
-            r = env.candidate(draft_id)
-            assert r.status_code == 404
-            body = r.json()
-            assert body["code"] == "PLANNING_DRAFT_NOT_FOUND"
-            assert "候选行程尚未生成" in body["message"]
-
-    def test_discard_candidate_returns_ready(self):
-        with _generation_env() as env:
-            draft_id, thread_id, _ = self._ready_draft(env)
-            env.start(draft_id)
-            env.wait_status(draft_id, {"candidate_ready"})
-            r = env.client.post(
-                f"/api/v1/planning/drafts/{draft_id}/candidate/discard",
-                headers=SessionIdentityProviderStub.headers("u1"),
-            )
-            assert r.status_code == 200, r.text
-            assert r.json()["status"] == "ready"
-            # 候选指针清除（revision 行保留）；候选不可再读
-            plan = env.plan_repo.list_plans_by_thread(thread_id, "u1")[0]
-            assert plan.candidate_revision_id is None
-            assert env.candidate(draft_id).status_code == 404
-            # 重复废弃：无可废弃候选 → 409
-            r = env.client.post(
-                f"/api/v1/planning/drafts/{draft_id}/candidate/discard",
-                headers=SessionIdentityProviderStub.headers("u1"),
-            )
-            assert r.status_code == 409
-
-    # ── 候选确认/废弃原子性（ 故障注入） ────────────────────────
-
-    def _generate_candidate(self, env):
-        """生成候选并返回 (draft_id, thread_id)。"""
-        draft_id, thread_id, _ = self._ready_draft(env)
-        env.start(draft_id)
-        env.wait_status(draft_id, {"candidate_ready"})
-        return draft_id, thread_id
-
-    def _inject_draft_transition(self, env, behavior):
-        """把草稿 CAS 替换为注入点：'conflict' 返回 None，'failure' 抛异常。
-
- 返回原绑定方法（finally 中恢复撤销注入）。
- """
-        original = env.planning_repo.transition_status
-
-        def _injected(draft_id, actor_user_id, *, expected_status, target_status):
-            if behavior == "conflict":
-                return None  # 模拟草稿已被并发修改（CAS 未命中）
-            raise RuntimeError("injected draft store failure")
-
-        env.planning_repo.transition_status = _injected
-        return original
-
-    def _assert_candidate_intact(self, env, draft_id, thread_id):
-        """断言候选零半成功残留：revision/指针/草稿全部停留在原态。"""
-        plan = env.plan_repo.list_plans_by_thread(thread_id, "u1")[0]
-        revision_id = plan.candidate_revision_id
-        assert revision_id is not None
-        assert env.plan_repo.get_revision(revision_id, "u1").status.value \
-            == "candidate"
-        assert env.planning_repo.get(draft_id, "u1").status.value \
-            == "candidate_ready"
-        return revision_id
-
-    def test_candidate_response_carries_weather_attribution_and_source(self):
-        """候选响应反例：事实源坐标 source 与天气窗口归属
- 经 API 透出，不丢失（前端与调用方可追溯地点/来源）。"""
-        with _generation_env() as env:
-            draft_id, _ = self._generate_candidate(env)
-            r = env.candidate(draft_id)
-            assert r.status_code == 200, r.text
-            candidate = r.json()
-            stop_location = candidate["days"][0]["items"][0]["location_ref"]
-            assert stop_location["source"] == "heritage_db"
-            assert candidate["weather"] == [{
-                "date_start": "2026-09-21", "date_end": "2026-09-21",
-                "summary": "以出行当日实际预报为准",
-                "information_status": "needs_confirmation",
-                "location_name": "安塞腰鼓", "admin_region": "陕西省延安市",
-            }]
-
-    def test_candidate_response_carries_transit_options(self):
-        """候选响应反例：出发段交通可达性（含不可达项）结构化
- 透出，字段齐全；不可达项如实呈现（无时长 + 固定说明）。"""
-        with _generation_env(planner=_FixedPlanner(with_transit=True)) as env:
-            draft_id, _ = self._generate_candidate(env)
-            r = env.candidate(draft_id)
-            assert r.status_code == 200, r.text
-            options = r.json()["transit_options"]
-            assert options == [
-                {
-                    "transport_mode": "high_speed_rail", "reachable": True,
-                    "estimated_minutes": 60,
-                    "information_status": "estimated", "note": "",
-                },
-                {
-                    "transport_mode": "public_transport", "reachable": False,
-                    "estimated_minutes": None,
-                    "information_status": "unavailable",
-                    "note": "暂无可达公共交通方案",
-                },
-            ]
-
-    def test_candidate_response_transit_options_absent_is_empty(self):
-        """无交通维度候选（ 前形状）：响应空列表（向后兼容）。"""
-        with _generation_env() as env:
-            draft_id, _ = self._generate_candidate(env)
-            r = env.candidate(draft_id)
-            assert r.status_code == 200, r.text
-            assert r.json()["transit_options"] == []
-
-    def test_discard_draft_cas_conflict_leaves_no_half_state(self):
-        """discard 第二阶段 CAS 未命中 → 409，revision/指针不得已变更，
- 撤销注入后可重试成功（ 原子性）。"""
-        with _generation_env() as env:
-            draft_id, thread_id = self._generate_candidate(env)
-            original = self._inject_draft_transition(env, "conflict")
-            try:
-                r = env.client.post(
-                    f"/api/v1/planning/drafts/{draft_id}/candidate/discard",
-                    headers=SessionIdentityProviderStub.headers("u1"),
-                )
-            finally:
-                env.planning_repo.transition_status = original
-            assert r.status_code == 409, r.text
-            assert r.json()["code"] == "PLANNING_DRAFT_CONFLICT"
-            revision_id = self._assert_candidate_intact(env, draft_id, thread_id)
-            # 撤销注入后重试：整体成功
-            r = env.client.post(
-                f"/api/v1/planning/drafts/{draft_id}/candidate/discard",
-                headers=SessionIdentityProviderStub.headers("u1"),
-            )
-            assert r.status_code == 200, r.text
-            assert env.plan_repo.get_revision(revision_id, "u1").status.value \
-                == "discarded"
-            assert env.plan_repo.list_plans_by_thread(thread_id, "u1")[0] \
-                .candidate_revision_id is None
-            assert env.planning_repo.get(draft_id, "u1").status.value == "ready"
-
-    def test_discard_draft_store_failure_leaves_no_half_state(self):
-        """discard 第二阶段存储故障 → 请求失败（异常穿透至兜底 500，
- TestClient 下如实 re-raise），revision/指针不得已变更，
- 撤销注入后可重试成功（ 原子性）。"""
-        with _generation_env() as env:
-            draft_id, thread_id = self._generate_candidate(env)
-            original = self._inject_draft_transition(env, "failure")
-            try:
-                with pytest.raises(RuntimeError):
-                    env.client.post(
-                        f"/api/v1/planning/drafts/{draft_id}/candidate/discard",
-                        headers=SessionIdentityProviderStub.headers("u1"),
-                    )
-            finally:
-                env.planning_repo.transition_status = original
-            revision_id = self._assert_candidate_intact(env, draft_id, thread_id)
-            r = env.client.post(
-                f"/api/v1/planning/drafts/{draft_id}/candidate/discard",
-                headers=SessionIdentityProviderStub.headers("u1"),
-            )
-            assert r.status_code == 200, r.text
-            assert env.plan_repo.get_revision(revision_id, "u1").status.value \
-                == "discarded"
-            assert env.plan_repo.list_plans_by_thread(thread_id, "u1")[0] \
-                .candidate_revision_id is None
-
-    def test_other_user_candidate_403(self):
-        with _generation_env() as env:
-            draft_id, _, _ = self._ready_draft(env)
-            assert env.candidate(draft_id, user_id="u2").status_code == 403
-
-    def test_failure_marks_failed_then_retry(self):
-        """R1：start 端点退役——runner 直调的失败同步抛出（Run 受理语义
- 由对话 Run 生命周期承载）；草稿仍如实落 failed 且可显式重试。"""
-        with _generation_env(planner=_FixedPlanner(fail=True)) as env:
-            draft_id, _, _ = self._ready_draft(env)
-            with pytest.raises(Exception):
-                env.start(draft_id)
-            env.wait_status(draft_id, {"failed"})
-            assert env.candidate(draft_id).status_code == 404
-            # 失败后重试（FAILED 显式入口）：解除失败注入再 start
-            env.planner.fail = False
-            env.start(draft_id)
-            env.wait_status(draft_id, {"candidate_ready"})
-
-# ── 候选动作反例（-4 验收门） ────────────────────────────────
-
-def _ready_draft_in(env):
-    thread_id = _create_thread(env.client)
-    created = _create_draft(env.client, thread_id, selected=["heritage-1"])
-    final = _fill_required(env.client, created["draft_id"])
-    return created["draft_id"], thread_id, final
-
-
-def _generate_candidate_in(env, *, expect_status="candidate_ready"):
-    """生成候选并返回 (draft_id, thread_id)。
-
- 正式规格 §90：未通过路线质量门的生成**不会**进入 ``candidate_ready``
- （草稿停在可恢复的 ``ready``）。需要等待该态的用例显式传
- ``expect_status="ready"``。
- """
-    draft_id, thread_id, _ = _ready_draft_in(env)
-    env.start(draft_id)
-    env.wait_status(draft_id, {expect_status})
-    return draft_id, thread_id
-
-
-def _candidate_action(env, draft_id, action, *, user_id="u1", json_body=None):
-    return env.client.post(
-        f"/api/v1/planning/drafts/{draft_id}/candidate/{action}",
-        headers=SessionIdentityProviderStub.headers(user_id),
-        json=json_body,
-    )
-
-
-def _patch_travel_mode(env, draft_id, expected_version):
-    return env.client.patch(
-        f"/api/v1/planning/drafts/{draft_id}",
-        headers=SessionIdentityProviderStub.headers("u1"),
-        json={"expected_version": expected_version, "set_fields": [
-            {"field": "travel_mode", "value": "charter",
-             "source": "choice_card"},
-        ]},
-    )
-
-
-def _run_barrier(actions):
-    """两动作线程同时起跑（barrier），返回动作结果列表。"""
-    barrier = threading.Barrier(len(actions))
-    outcomes = [None] * len(actions)
-
-    def _run(index, action):
-        barrier.wait()
-        try:
-            action()
-            outcomes[index] = "ok"
-        except HarnessRuntimeError as error:
-            outcomes[index] = error.code
-
-    threads = [
-        threading.Thread(target=_run, args=(i, action))
-        for i, action in enumerate(actions)
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    return outcomes
-
-
-class TestC13CandidateActionCounterexamples:
-    """反例清单 -4（API 层；批次文档 §4 主反例验收门）。"""
 
 # ── 能力缺席 / 身份后门 ──────────────────────────────────────────────────
 

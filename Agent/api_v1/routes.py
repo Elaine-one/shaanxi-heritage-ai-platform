@@ -16,15 +16,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from Agent.core.contracts import (
     ErrorCode,
-    RevisionStatus,
     RunStatus,
     ThreadStatus,
-    new_plan_id,
-    new_revision_id,
     new_thread_id,
     validate_id,
 )
-from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository, PlanRevision
+from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.orchestration.knowledge_answer import KnowledgeAnswer
 from Agent.orchestration.professional_report import (
@@ -55,14 +52,10 @@ from .schemas import (
     ArtifactResponse,
     CancelRunRequest,
     RecoverRunRequest,
-    CreateRevisionRequest,
     KnowledgeQuestion,
     PendingInteractionBrief,
-    PlanResponse,
     ReportActionRequest,
     ResumeRequest,
-    RevisionResponse,
-    ResolveRevisionRequest,
     RunCreateRequest,
     RetireRunRequest,
     RunResponse,
@@ -777,166 +770,16 @@ def _artifact_svc(deps: CanonicalDeps) -> InMemoryArtifactService:
     return deps.artifact_service
 
 
-@router.post("/threads/{thread_id}/plan", response_model=PlanResponse,
-             status_code=status.HTTP_201_CREATED)
-async def create_plan(
-    thread_id: str,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    validate_id("thread_id", thread_id)
-    _require_thread_owner(deps, thread_id, actor)
-    plan = _plan_repo(deps).create_plan(new_plan_id(), thread_id, actor)
-    return PlanResponse(
-        plan_id=plan.plan_id, thread_id=plan.thread_id,
-        owner_user_id=plan.owner_user_id,
-        committed_revision_id=plan.committed_revision_id,
-        candidate_revision_id=plan.candidate_revision_id,
-    )
 
 
-@router.get("/threads/{thread_id}/plan", response_model=PlanResponse)
-async def get_plan(
-    thread_id: str,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    validate_id("thread_id", thread_id)
-    _require_thread_owner(deps, thread_id, actor)
-    plan = _find_plan_by_thread(deps, thread_id, actor)
-    return PlanResponse(
-        plan_id=plan.plan_id, thread_id=plan.thread_id,
-        owner_user_id=plan.owner_user_id,
-        committed_revision_id=plan.committed_revision_id,
-        candidate_revision_id=plan.candidate_revision_id,
-    )
 
 
-@router.get("/plans/{plan_id}/revisions", response_model=list[RevisionResponse])
-async def list_revisions(
-    plan_id: str,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    validate_id("plan_id", plan_id)
-    plan = _plan_repo(deps).get_plan(plan_id, actor)  # owner 校验
-    _require_thread_owner(deps, plan.thread_id, actor)
-    revisions = _plan_repo(deps).list_revisions(plan_id, actor)
-    return [
-        RevisionResponse(
-            revision_id=r.revision_id, plan_id=r.plan_id, thread_id=r.thread_id,
-            status=r.status, based_on_revision_id=r.based_on_revision_id,
-            created_by_user_id=r.created_by_user_id,
-        )
-        for r in revisions
-    ]
 
 
-@router.get("/plans/{plan_id}/revisions/{revision_id}", response_model=RevisionResponse)
-async def get_revision_detail(
-    plan_id: str,
-    revision_id: str,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """读取单条 revision；路径 plan_id 与 revision 归属不一致时
-    统一 ``PLAN_REVISION_NOT_FOUND``（不泄露 revision 与其他 Plan 的关系）。"""
-    validate_id("plan_id", plan_id)
-    validate_id("revision_id", revision_id)
-    revision = _plan_repo(deps).get_revision(revision_id, actor)  # owner 校验
-    _require_thread_owner(deps, revision.thread_id, actor)
-    if revision.plan_id != plan_id:
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.PLAN_REVISION_NOT_FOUND,
-            # message 固定文案：不回显请求 path 原文
-            message="Revision 不存在于该 Plan",
-            details={"plan_id": plan_id},
-        )
-    return RevisionResponse(
-        revision_id=revision.revision_id, plan_id=revision.plan_id,
-        thread_id=revision.thread_id, status=revision.status,
-        based_on_revision_id=revision.based_on_revision_id,
-        created_by_user_id=revision.created_by_user_id,
-    )
 
 
-@router.post("/plans/{plan_id}/revisions", response_model=RevisionResponse,
-             status_code=status.HTTP_201_CREATED)
-async def create_revision(
-    plan_id: str,
-    body: CreateRevisionRequest,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """创建 candidate revision；expected_base 必须与当前 committed 一致。"""
-    validate_id("plan_id", plan_id)
-    plan = _plan_repo(deps).get_plan(plan_id, actor)
-    _require_thread_owner(deps, plan.thread_id, actor)
-    # expected base 校验：第二条起必须提交当前 committed_revision_id
-    if plan.committed_revision_id != body.expected_base_revision_id:
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.PLAN_REVISION_CONFLICT,
-            # message 固定文案：期望 base 与当前 committed 经 details 传递
-            # （均经 canonical 校验，受控形态）
-            message="Base Revision 不一致",
-            details={
-                "expected_base_revision_id": body.expected_base_revision_id,
-                "committed_revision_id": plan.committed_revision_id,
-            },
-        )
-    revision = PlanRevision(
-        revision_id=new_revision_id(), plan_id=plan_id, thread_id=plan.thread_id,
-        based_on_revision_id=body.expected_base_revision_id,
-        payload=body.payload, created_by_user_id=actor,
-    )
-    added = _plan_repo(deps).add_revision(revision, actor)
-    return RevisionResponse(
-        revision_id=added.revision_id, plan_id=added.plan_id,
-        thread_id=added.thread_id, status=added.status,
-        based_on_revision_id=added.based_on_revision_id,
-        created_by_user_id=added.created_by_user_id,
-    )
 
 
-@router.post("/plans/{plan_id}/revisions/{revision_id}/resolve",
-             response_model=RevisionResponse)
-async def resolve_revision(
-    plan_id: str,
-    revision_id: str,
-    body: ResolveRevisionRequest,
-    actor: str = Depends(require_actor),
-    deps: CanonicalDeps = Depends(_deps),
-):
-    """preview / approve / reject / commit（乐观并发由 domain commit 校验）。"""
-    validate_id("plan_id", plan_id)
-    validate_id("revision_id", revision_id)
-    repo = _plan_repo(deps)
-    rev = repo.get_revision(revision_id, actor)
-    _require_thread_owner(deps, rev.thread_id, actor)
-    if body.action == "commit":
-        committed = repo.commit(
-            plan_id, revision_id,
-            expected_base_revision_id=rev.based_on_revision_id,
-            actor_user_id=actor,
-        )
-        return RevisionResponse(
-            revision_id=committed.revision_id, plan_id=committed.plan_id,
-            thread_id=committed.thread_id, status=committed.status,
-            based_on_revision_id=committed.based_on_revision_id,
-            created_by_user_id=committed.created_by_user_id,
-        )
-    target = {
-        "preview": RevisionStatus.PREVIEW,
-        "approve": RevisionStatus.APPROVED,
-        "reject": RevisionStatus.REJECTED,
-    }[body.action]
-    updated = repo.transition_status(plan_id, revision_id, target, actor)
-    return RevisionResponse(
-        revision_id=updated.revision_id, plan_id=updated.plan_id,
-        thread_id=updated.thread_id, status=updated.status,
-        based_on_revision_id=updated.based_on_revision_id,
-        created_by_user_id=updated.created_by_user_id,
-    )
 
 
 @router.post("/revisions/{revision_id}/artifacts", response_model=ArtifactResponse,

@@ -19,14 +19,21 @@ from Agent.core.contracts import (
     ErrorCode,
     HarnessDependencies,
     InMemoryRuntimeEventStore,
+    RevisionStatus,
     RunStatus,
     ThreadStatus,
     for_testing,
+    new_plan_id,
+    new_revision_id,
     new_run_id,
     new_thread_id,
     utc_now,
 )
-from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
+from Agent.domain import (
+    InMemoryArtifactService,
+    InMemoryPlanRepository,
+    PlanRevision,
+)
 from Agent.runtime import (
     InMemoryHeritageHarness,
     ModelResponse,
@@ -232,98 +239,37 @@ class TestRunAndErrorMapping:
             assert r2.json()["code"] == ErrorCode.THREAD_BUSY.value
 
 
-class TestPlanAndArtifactNotBypassable:
-    def _create_plan(self, client, actor="u1"):
-        tid = _create_thread(client, user_id=actor)
-        r = client.post(f"/api/v1/threads/{tid}/plan",
-                        headers=SessionIdentityProviderStub.headers(actor))
-        assert r.status_code == 201
-        return tid, r.json()["plan_id"]
+class TestArtifactRequestEndpoint:
+    """POST /revisions/{id}/artifacts 成功路径：创建 Artifact 且不改变
+    工作版本与 Plan 工作指针（种子经仓储 append，端点本身只做装配）。"""
 
-    def _commit_flow(self, client, plan_id, actor="u1"):
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 3}},
-                        headers=SessionIdentityProviderStub.headers(actor))
-        revision_id = r.json()["revision_id"]
-        for action in ("preview", "approve", "commit"):
-            r2 = client.post(f"/api/v1/plans/{plan_id}/revisions/{revision_id}/resolve",
-                             json={"action": action},
-                             headers=SessionIdentityProviderStub.headers(actor))
-            assert r2.status_code == 200, (action, r2.text)
-        return revision_id
-
-    def test_two_round_revision_flow(self, client):
-        """两轮 commit：第二轮以当前 committed 为 expected_base。"""
-        tid, plan_id = self._create_plan(client)
-        rev1 = self._commit_flow(client, plan_id)
-        # 第二轮：expected_base = rev1（当前 committed）
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 4},
-                              "expected_base_revision_id": rev1},
+    def test_artifact_request_success_and_revision_unchanged(self, client):
+        tid = _create_thread(client, user_id="u1")
+        plan_repo = client.app.state.deps.plan_repo
+        pid, rid = new_plan_id(), new_revision_id()
+        plan_repo.create_plan(pid, tid, "u1")
+        plan_repo.append_working_revision(
+            PlanRevision(revision_id=rid, plan_id=pid, thread_id=tid,
+                         payload={"days": 3}, created_by_user_id="u1"),
+            "u1", expected_revision_id=None)
+        r = client.post(f"/api/v1/revisions/{rid}/artifacts",
+                        json={"format": "pdf"},
                         headers=SessionIdentityProviderStub.headers("u1"))
-        assert r.status_code == 201
-        rev2 = r.json()["revision_id"]
-        assert r.json()["based_on_revision_id"] == rev1
-        for action in ("preview", "approve", "commit"):
-            r2 = client.post(f"/api/v1/plans/{plan_id}/revisions/{rev2}/resolve",
-                             json={"action": action},
-                             headers=SessionIdentityProviderStub.headers("u1"))
-            assert r2.status_code == 200, (action, r2.text)
-
-    def test_stale_base_rejected(self, client):
-        """过期 expected base → 409，不写 candidate。"""
-        tid, plan_id = self._create_plan(client)
-        rev1 = self._commit_flow(client, plan_id)
-        # 第二条用错误 base（非当前 committed）
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 4},
-                              "expected_base_revision_id": None},
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        assert r.status_code == 409
-        assert r.json()["code"] == ErrorCode.PLAN_REVISION_CONFLICT.value
-        # Plan 状态不变（committed 仍 rev1，无新 candidate）
-        r2 = client.get(f"/api/v1/threads/{tid}/plan",
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        assert r2.json()["committed_revision_id"] == rev1
-        assert r2.json()["candidate_revision_id"] is None
-
-    def test_cross_owner_revision_forbidden(self, client):
-        _, plan_id = self._create_plan(client, actor="owner")
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 3}},
-                        headers=SessionIdentityProviderStub.headers("intruder"))
-        assert r.status_code == 403
-        assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
-
-    def test_commit_not_approved_conflict(self, client):
-        _, plan_id = self._create_plan(client)
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 3}},
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        revision_id = r.json()["revision_id"]
-        r2 = client.post(f"/api/v1/plans/{plan_id}/revisions/{revision_id}/resolve",
-                         json={"action": "commit"},
-                         headers=SessionIdentityProviderStub.headers("u1"))
-        assert r2.status_code == 409
-        assert r2.json()["code"] == ErrorCode.PLAN_REVISION_CONFLICT.value
-
-    def test_artifact_request_does_not_commit(self, client):
-        tid, plan_id = self._create_plan(client)
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 3}},
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        revision_id = r.json()["revision_id"]
-        client.post(f"/api/v1/plans/{plan_id}/revisions/{revision_id}/resolve",
-                    json={"action": "approve"},
-                    headers=SessionIdentityProviderStub.headers("u1"))
-        r4 = client.post(f"/api/v1/revisions/{revision_id}/artifacts",
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert body["revision_id"] == rid
+        assert body["plan_id"] == pid
+        assert body["format"] == "pdf"
+        # 端点不得推进工作版本或改写 revision 状态
+        stored = plan_repo.get_revision(rid, "u1")
+        assert stored.status is RevisionStatus.WORKING
+        assert plan_repo.get_plan(pid, "u1").working_revision_id == rid
+        # 同 revision 同 format 幂等：再次请求返回同一 Artifact
+        r2 = client.post(f"/api/v1/revisions/{rid}/artifacts",
                          json={"format": "pdf"},
                          headers=SessionIdentityProviderStub.headers("u1"))
-        assert r4.status_code == 201
-        assert r4.json()["status"] == "requested"
-        r5 = client.get(f"/api/v1/threads/{tid}/plan",
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        assert r5.json()["committed_revision_id"] is None
+        assert r2.status_code == 201, r2.text
+        assert r2.json()["artifact_id"] == body["artifact_id"]
 
 
 class TestResumeRunConsistency:
@@ -767,7 +713,6 @@ class TestActiveRunPendingInteraction:
             assert body["run"] is None
 
         self._run_with_interaction_model(None, scenario)
-
 
 
 class TestLegacyAdapterBoundary:
@@ -1214,58 +1159,6 @@ class TestTranscriptEndpoint:
         assert view['content'] == original
         assert ('presentation' in view['provenance']) is same_thread
         assert 'presentation' not in deps.transcript_repo.list_messages(tid)[0].provenance
-
-
-class TestRevisionDetail:
-    """GET /plans/{plan_id}/revisions/{revision_id}：plan 归属校验。"""
-
-    def _revision(self, client, actor="u1"):
-        tid = _create_thread(client, user_id=actor)
-        r = client.post(f"/api/v1/threads/{tid}/plan",
-                        headers=SessionIdentityProviderStub.headers(actor))
-        plan_id = r.json()["plan_id"]
-        r2 = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                         json={"payload": {"days": 3}},
-                         headers=SessionIdentityProviderStub.headers(actor))
-        assert r2.status_code == 201
-        return plan_id, r2.json()["revision_id"]
-
-    def test_revision_detail_success(self, client):
-        plan_id, revision_id = self._revision(client)
-        r = client.get(f"/api/v1/plans/{plan_id}/revisions/{revision_id}",
-                       headers=SessionIdentityProviderStub.headers("u1"))
-        assert r.status_code == 200
-        body = r.json()
-        assert body["revision_id"] == revision_id
-        assert body["plan_id"] == plan_id
-        assert body["status"] == "candidate"
-        assert body["created_by_user_id"] == "u1"
-
-    def test_revision_detail_plan_mismatch_not_leaked(self, client):
-        """revision 属 plan A；用 plan B 路径 → 404（不泄露归属关系）。"""
-        _, revision_id = self._revision(client)
-        tid_b = _create_thread(client)
-        r = client.post(f"/api/v1/threads/{tid_b}/plan",
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        plan_b = r.json()["plan_id"]
-        r2 = client.get(f"/api/v1/plans/{plan_b}/revisions/{revision_id}",
-                        headers=SessionIdentityProviderStub.headers("u1"))
-        assert r2.status_code == 404
-        assert r2.json()["code"] == ErrorCode.PLAN_REVISION_NOT_FOUND.value
-
-    def test_revision_detail_cross_owner_forbidden(self, client):
-        plan_id, revision_id = self._revision(client, actor="owner")
-        r = client.get(f"/api/v1/plans/{plan_id}/revisions/{revision_id}",
-                       headers=SessionIdentityProviderStub.headers("intruder"))
-        assert r.status_code == 403
-        assert r.json()["code"] == ErrorCode.THREAD_FORBIDDEN.value
-
-    def test_revision_detail_not_found(self, client):
-        plan_id, _ = self._revision(client)
-        r = client.get(
-            f"/api/v1/plans/{plan_id}/revisions/00000000-0000-0000-0000-000000000002",
-            headers=SessionIdentityProviderStub.headers("u1"))
-        assert r.status_code == 404
 
 
 class _FakeProbe:

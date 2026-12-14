@@ -16,7 +16,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from Agent.core.contracts import (
     ArtifactStatus,
     ErrorCode,
-    RevisionStatus,
     RunStatus,
     ThreadStatus,
     validate_id,
@@ -36,10 +35,6 @@ __all__ = [
     "ThreadActiveRunResponse",
     "CancelRunRequest",
     "ResumeRequest",
-    "CreateRevisionRequest",
-    "PlanResponse",
-    "RevisionResponse",
-    "ResolveRevisionRequest",
     "ArtifactRequest",
     "ArtifactResponse",
     "ErrorResponse",
@@ -53,8 +48,6 @@ __all__ = [
     "PlanningDraftResponse",
     "PlanningBootstrapResponse",
     "PlanningSavedPlanArtifactResponse",
-    "PlanningSavedPlanResponse",
-    "PlanningPlanListResponse",
 ]
 
 
@@ -357,71 +350,12 @@ class ResumeRequest(BaseModel):
         return self
 
 
-class CreateRevisionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    payload: dict[str, Any] = Field(default_factory=dict)
-    expected_base_revision_id: str | None = Field(
-        default=None,
-        description="期望的当前 committed base（第一条可 None；后续须提交当前 committed）",
-    )
-
-    @field_validator("expected_base_revision_id")
-    @classmethod
-    def _base_canonical(cls, v: str | None) -> str | None:
-        return validate_id("revision_id", v) if v is not None else None
 
 
-class PlanResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    plan_id: str
-    thread_id: str
-    owner_user_id: str
-    committed_revision_id: str | None = None
-    candidate_revision_id: str | None = None
-
-    @field_validator("plan_id")
-    @classmethod
-    def _pid(cls, v: str) -> str:
-        return validate_id("plan_id", v)
-
-    @field_validator("thread_id")
-    @classmethod
-    def _tid(cls, v: str) -> str:
-        return validate_id("thread_id", v)
 
 
-class RevisionResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    revision_id: str
-    plan_id: str
-    thread_id: str
-    status: RevisionStatus
-    based_on_revision_id: str | None = None
-    created_by_user_id: str
-
-    @field_validator("revision_id")
-    @classmethod
-    def _rid(cls, v: str) -> str:
-        return validate_id("revision_id", v)
-
-    @field_validator("plan_id")
-    @classmethod
-    def _pid(cls, v: str) -> str:
-        return validate_id("plan_id", v)
-
-    @field_validator("thread_id")
-    @classmethod
-    def _tid(cls, v: str) -> str:
-        return validate_id("thread_id", v)
 
 
-class ResolveRevisionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    action: str = Field(pattern="^(preview|approve|reject|commit)$")
 
 
 class ArtifactRequest(BaseModel):
@@ -607,39 +541,8 @@ class PlanningSavedPlanArtifactResponse(BaseModel):
     status: str
 
 
-class PlanningSavedPlanResponse(BaseModel):
-    """我的规划列表行（GET /plans）。
-
-    ``summary_available=False`` 表示该行 payload 解析失败（韧性降级）：
-    仅标识字段如实呈现，行程摘要字段（origin_name/day_count/stop_count/
-    heritage_names/pending_count）为 None/空，不伪造数据。
-    ``pending_count`` 与 /plans 报告行同一口径：``ActivityPlan``
-    ``actionable_findings()`` 的数量（只需用户动作的时段冲突/缺地点/缺返程）。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    plan_id: str
-    thread_id: str
-    draft_id: str | None = None
-    revision_id: str
-    saved_at: str
-    summary_available: bool = True
-    origin_name: str | None = None
-    day_count: int | None = None
-    stop_count: int | None = None
-    heritage_names: list[str] = Field(default_factory=list)
-    pending_count: int | None = None
-    artifact: PlanningSavedPlanArtifactResponse | None = None
 
 
-class PlanningPlanListResponse(BaseModel):
-    """我的规划列表响应（GET /plans；keyset 分页语义同 threads）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    plans: list[PlanningSavedPlanResponse] = Field(default_factory=list)
-    next_cursor: str | None = None
 
 
 class PlanningReportRowResponse(BaseModel):

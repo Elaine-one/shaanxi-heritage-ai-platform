@@ -106,7 +106,6 @@ def test_same_source_can_have_two_report_versions_without_modifying_working_revi
     plan = state.persistence.plan_store.get_plan(state.plan.plan_id, state.actor)
     assert plan.latest_report_id == second["result_artifact_id"]
     assert plan.working_revision_id == state.revision.revision_id
-    assert plan.committed_revision_id is plan.candidate_revision_id is None
     assert state.persistence.plan_store.get_revision(state.revision.revision_id, state.actor) == state.revision
     assert state.persistence.planning_store.get_by_thread(state.thread_id, state.actor).version == 1
     assert len(state.persistence.plan_store.list_revisions(state.plan.plan_id, state.actor)) == 1
@@ -284,30 +283,3 @@ os._exit(71)
         assert state.persistence.artifact_store.get_content(actual["result_artifact_id"], state.actor)[1]
 
 
-def test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill(state):
-    legacy_revision, legacy_artifact = str(uuid4()), str(uuid4())
-    body = "<!doctype html><p>旧报告正文，不能重新渲染</p>"
-    metadata = {"template_version": "legacy-template"}
-    with state.persistence.pool.transaction() as cursor:
-        cursor.execute("INSERT INTO plan_revisions (revision_id,plan_id,thread_id,based_on_revision_id,payload,status,created_by_user_id,created_at,committed_at) "
-                       "VALUES (%s,%s,%s,NULL,'{}','committed',%s,'2026-01-01','2026-01-01')",
-                       (legacy_revision, state.plan.plan_id, state.thread_id, state.actor))
-        cursor.execute("INSERT INTO artifacts (artifact_id,revision_id,plan_id,thread_id,owner_user_id,format,status,request_parameters,metadata,created_at,updated_at,content) "
-                       "VALUES (%s,%s,%s,%s,%s,'html','ready','{}',%s,'2026-01-01','2026-01-01',%s)",
-                       (legacy_artifact, legacy_revision, state.plan.plan_id, state.thread_id, state.actor, json.dumps(metadata), body))
-        cursor.execute("UPDATE plans SET committed_revision_id=%s WHERE plan_id=%s", (legacy_revision, state.plan.plan_id))
-    with pytest.raises(HarnessRuntimeError) as error:
-        state.store.backfill_legacy_latest(state.plan.plan_id, state.actor, apply=True)
-    assert error.value.code is ErrorCode.THREAD_BUSY
-    state.persistence.run_store.transition(state.run_id, expected_status=RunStatus.RUNNING, target_status=RunStatus.COMPLETED)
-    state.persistence.run_store.release_execution_lease(state.run_id, state.token)
-    dry = state.store.backfill_legacy_latest(state.plan.plan_id, state.actor)
-    assert dry["changed"] is False and dry["artifact_id"] == legacy_artifact
-    assert state.persistence.plan_store.get_plan(state.plan.plan_id, state.actor).latest_report_id is None
-    applied = state.store.backfill_legacy_latest(state.plan.plan_id, state.actor, apply=True)
-    assert applied["changed"] is True
-    assert state.store.backfill_legacy_latest(state.plan.plan_id, state.actor, apply=True)["changed"] is False
-    assert state.persistence.artifact_store.get_content(legacy_artifact, state.actor)[1] == body
-    assert dict(state.persistence.artifact_store.get(legacy_artifact, state.actor).metadata) == metadata
-    plan = state.persistence.plan_store.get_plan(state.plan.plan_id, state.actor)
-    assert plan.working_revision_id == state.revision.revision_id and plan.committed_revision_id == legacy_revision

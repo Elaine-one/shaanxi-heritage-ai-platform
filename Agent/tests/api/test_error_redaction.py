@@ -83,14 +83,12 @@ class TestValidationInputNotEchoed:
             params={"limit": sentinel})
 
     def test_body_validator_sentinel_not_echoed(self, client):
-        """非法 body 字段触发自定义 validator 的 ValueError：其异常原文
- （内嵌输入原文）经 pydantic ``value_error`` msg 进入
- details.errors 的路径同样不得回显（ 补强）。"""
+        """非法 body 字段（format 不合 pattern）触发 pydantic 校验：
+ 其错误原文（内嵌输入原文）经 details.errors 同样不得回显。"""
         sentinel = "LEAK_SENTINEL_BODY_111"
         r = client.post(
-            "/api/v1/plans/00000000-0000-0000-0000-0000000000f3/revisions",
-            json={"payload": {},
-                  "expected_base_revision_id": sentinel},
+            "/api/v1/revisions/00000000-0000-0000-0000-0000000000f3/artifacts",
+            json={"format": sentinel},
             headers=_headers())
         assert r.status_code == 422, r.text
         body = r.json()
@@ -137,45 +135,6 @@ class TestFixedMessages:
             # 服务端生成的占用 Run 标识仍经 details 传递（busy 适配契约）
             assert body["details"]["active_run_id"] == r1.json()["run_id"]
             assert body["details"]["thread_id"] == tid
-
-    def test_thread_without_plan_message_is_fixed(self, client):
-        """无 Plan 的 Thread 查 Plan → 404，message 固定文案。"""
-        r = client.post("/api/v1/threads", json={"display_metadata": {}},
-                        headers=_headers())
-        tid = r.json()["thread_id"]
-        r = client.get(f"/api/v1/threads/{tid}/plan", headers=_headers())
-        assert r.status_code == 404
-        body = r.json()
-        assert body["code"] == ErrorCode.PLAN_REVISION_NOT_FOUND.value
-        assert body["message"] == "该 Thread 无 Plan"
-
-    def test_revision_conflict_message_is_fixed(self, client):
-        """过期 expected base → 409，message 固定文案；期望 base 与当前
- committed 经 details（canonical 受控形态）传递，不进 message。"""
-        tid = _create_thread(client, user_id="u1")
-        r = client.post(f"/api/v1/threads/{tid}/plan", headers=_headers())
-        assert r.status_code == 201, r.text
-        plan_id = r.json()["plan_id"]
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 3}}, headers=_headers())
-        assert r.status_code == 201, r.text
-        rev1 = r.json()["revision_id"]
-        for action in ("preview", "approve", "commit"):
-            rr = client.post(
-                f"/api/v1/plans/{plan_id}/revisions/{rev1}/resolve",
-                json={"action": action}, headers=_headers())
-            assert rr.status_code == 200, (action, rr.text)
-        # 第二条用过期 base（None != 当前 committed）→ 409
-        r = client.post(f"/api/v1/plans/{plan_id}/revisions",
-                        json={"payload": {"days": 4},
-                              "expected_base_revision_id": None},
-                        headers=_headers())
-        assert r.status_code == 409, r.text
-        body = r.json()
-        assert body["code"] == ErrorCode.PLAN_REVISION_CONFLICT.value
-        assert body["message"] == "Base Revision 不一致"
-        assert body["details"]["committed_revision_id"] == rev1
-        assert body["details"]["expected_base_revision_id"] is None
 
 
 class TestNoRegression:

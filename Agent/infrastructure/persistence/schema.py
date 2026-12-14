@@ -318,27 +318,9 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         9,
         [
-            # v9（仅建表）：候选裁决审计 owner（B07-C16 D-5；C13 D-3 承接）。
-            # accept/finalize/discard 三动作成功后的 append-only 审计索引
-            # （失败动作零记录——不伪造审计事实）；裁决权威事实仍是
-            # plan/revision 行，本表只回答"谁在何时对哪个候选做了什么
-            # 裁决"。audit_id AUTO_INCREMENT 为插入序权威锚点；不含用户
-            # 敏感字段与异常正文。
-            """
-            CREATE TABLE candidate_audit (
-                audit_id BIGINT NOT NULL AUTO_INCREMENT,
-                action VARCHAR(32) NOT NULL,
-                actor_user_id VARCHAR(255) NOT NULL,
-                draft_id VARCHAR(64) NOT NULL,
-                revision_id VARCHAR(64) NOT NULL,
-                plan_id VARCHAR(64) NOT NULL,
-                draft_version BIGINT NOT NULL,
-                result VARCHAR(32) NOT NULL,
-                created_at VARCHAR(64) NOT NULL,
-                PRIMARY KEY (audit_id),
-                KEY idx_candidate_audit_draft (draft_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
-            """,
+            # v9 原为 candidate_audit 建表；候选审批链退役后该表不再创建。
+            # 保留空迁移使账本版本连续（1..N），已应用过 v9 的库账本不变、
+            # 表保留但无读写方；新库不建表。
         ],
     ),
     (

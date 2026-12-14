@@ -300,7 +300,7 @@ class TestMigrationPaths:
 
     def test_empty_database_full_migration(self):
         """新库：依次执行 v1（仅建表）、v2/v4/v7/v8（加列）、v3（runs 表）、
- v5（kb 语料三表）、v6（planning_drafts）、v9（candidate_audit）与 v10（thread research）。"""
+ v5（kb 语料三表）、v6（planning_drafts）与 v10（thread research）。"""
         pool = FakePool()
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS]
@@ -309,7 +309,7 @@ class TestMigrationPaths:
             "SELECT ", "INSERT INTO schema_migrations",
         ))]
         # v1 七张建表 + v3 runs 表 + v5 kb 三表 + v6 planning_drafts
-        # + v9 candidate_audit + v10 research records + v13 report_operations
+        # + v10 research records + v13 report_operations
         # + v2/v4/v7/v8/v11/v12/v14/v15/v19/v20/v21 受控加列（ 报告版本、审阅计数与目标状态）
         create_count = sum(
             1 for s in executed if s.upper().startswith("CREATE TABLE")
@@ -318,11 +318,11 @@ class TestMigrationPaths:
         alter_count = sum(
             1 for s in executed if s.upper().startswith("ALTER TABLE")
         )
-        assert create_count == 23  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
+        assert create_count == 22  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
         assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger
 
     def test_historical_v1_upgrade_adds_column(self):
-        """历史 v1 库（未补列）：升级执行 v2/v4/v7/v8 加列、v3/v5/v6/v9 建表，
+        """历史 v1 库（未补列）：升级执行 v2/v4/v7/v8 加列、v3/v5/v6 建表，
  v1 幂等跳过。"""
         pool = FakePool(applied=[1])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
@@ -339,7 +339,7 @@ class TestMigrationPaths:
         self,
     ):
         """历史 v1 库已人工补列：guard 跳过 v2 加列语句、仍如实落账；
- v3/v5/v6/v9 建表与 v4/v7/v8 加列照常执行。"""
+ v3/v5/v6 建表与 v4/v7/v8 加列照常执行。"""
         pool = FakePool(
             applied=[1], columns=[("transcript_messages", "created_at")]
         )
@@ -356,7 +356,7 @@ class TestMigrationPaths:
         assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 
     def test_existing_1_2_database_upgrades_to_v3_v4_v5(self):
-        """已有 [1,2] 库升级：仅执行 v3/v5/v6/v9 建表、v4/v7/v8 加列并如实
+        """已有 [1,2] 库升级：仅执行 v3/v5/v6 建表、v4/v7/v8 加列并如实
  落账，不触碰 v1/v2。"""
         pool = FakePool(applied=[1, 2])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
@@ -366,11 +366,9 @@ class TestMigrationPaths:
             "SELECT ", "INSERT INTO schema_migrations",
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
-        # + v9 candidate_audit
-        assert len(executed) == 39  # archive + retirement + /38/39 deletion ledger + counters
+        assert len(executed) == 38  # archive + retirement + /38/39 deletion ledger + counters
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
         assert "ADD COLUMN EXECUTION_TOKEN" in executed[1].upper()
-        assert any(stmt.upper().startswith("CREATE TABLE CANDIDATE_AUDIT") for stmt in executed)
         assert any(stmt.upper().startswith("CREATE TABLE THREAD_RESEARCH_RECORDS") for stmt in executed)
         assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 

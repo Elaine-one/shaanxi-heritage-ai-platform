@@ -27,13 +27,11 @@ from .plan_artifacts.plan import (
     Plan,
     PlanRepository,
     PlanRevision,
-    RevisionStateMachine,
 )
 
 __all__ = [
     "Plan",
     "PlanRevision",
-    "RevisionStateMachine",
     "PlanRepository",
     "InMemoryPlanRepository",
     "Artifact",

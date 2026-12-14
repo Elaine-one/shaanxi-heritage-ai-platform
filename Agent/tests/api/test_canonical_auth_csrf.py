@@ -310,7 +310,7 @@ class TestUnsafeMethodCSRF:
         assert r.status_code == 200
 
     def test_unsafe_run_and_revision_require_csrf(self, client):
-        """Run / Revision 创建同样受 CSRF 约束（非仅 Thread 创建）。"""
+        """Run 创建 / Artifact 创建同样受 CSRF 约束（非仅 Thread 创建）。"""
         tid = _create_thread(client)
         trusted = SessionIdentityProviderStub.TRUSTED_ORIGIN
         r = client.post(f"{API_V1}/threads/{tid}/runs",
@@ -320,9 +320,11 @@ class TestUnsafeMethodCSRF:
         assert r.status_code == 403
         assert r.json()["code"] == ErrorCode.CSRF_FAILURE.value
 
-        r2 = client.post(f"{API_V1}/threads/{tid}/plan",
-                         headers=SessionIdentityProviderStub.cookie(
-                             "u1", origin=trusted))
+        r2 = client.post(
+            f"{API_V1}/revisions/00000000-0000-0000-0000-0000000000f3/artifacts",
+            json={"format": "pdf"},
+            headers=SessionIdentityProviderStub.cookie(
+                "u1", origin=trusted))
         assert r2.status_code == 403
         assert r2.json()["code"] == ErrorCode.CSRF_FAILURE.value
 

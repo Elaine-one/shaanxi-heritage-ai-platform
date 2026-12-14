@@ -637,7 +637,6 @@ async def test_report_pointer_never_changes_when_editing_and_old_working_is_not_
     assert second.ok, second.error_message
     plan = store.get_plan(old.plan_id, ACTOR)
     assert plan.latest_report_id == artifact
-    assert plan.candidate_revision_id is plan.committed_revision_id is None
     assert store.get_revision(old.revision_id, ACTOR).status is RevisionStatus.WORKING
     assert saved(composition, second).based_on_revision_id == old.revision_id
 

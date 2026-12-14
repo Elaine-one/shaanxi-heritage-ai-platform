@@ -244,16 +244,16 @@ class TestBuildContextRequest:
         plans = InMemoryPlanRepository()
         plan_id, revision_id = new_plan_id(), new_revision_id()
         plans.create_plan(plan_id, tid, "u1")
-        plans.add_revision(PlanRevision(
+        plans.append_working_revision(PlanRevision(
             revision_id=revision_id, plan_id=plan_id, thread_id=tid,
             payload={"day": 1}, created_by_user_id="u1",
-        ), "u1")
+        ), "u1", expected_revision_id=None)
         request = build_context_request(
             thread_id=tid, actor_user_id="u1", user_input="x",
             transcript_repo=tr, plan_repo=plans, limits=for_testing(),
         )
         assert request.plan_id == plan_id
-        assert request.revision_id == revision_id  # candidate 优先
+        assert request.revision_id == revision_id  # 当前工作版本
 
     def test_plan_of_other_thread_or_owner_not_entered(self):
         tr = InMemoryTranscriptRepository()
@@ -261,10 +261,10 @@ class TestBuildContextRequest:
         plans = InMemoryPlanRepository()
         plan_id, revision_id = new_plan_id(), new_revision_id()
         plans.create_plan(plan_id, tid_b, "u2")
-        plans.add_revision(PlanRevision(
+        plans.append_working_revision(PlanRevision(
             revision_id=revision_id, plan_id=plan_id, thread_id=tid_b,
             payload={}, created_by_user_id="u2",
-        ), "u2")
+        ), "u2", expected_revision_id=None)
         request = build_context_request(
             thread_id=tid_a, actor_user_id="u1", user_input="x",
             transcript_repo=tr, plan_repo=plans, limits=for_testing(),
@@ -459,10 +459,10 @@ class TestRunContextWiring:
         tid_holder = new_thread_id()
         plan_id, revision_id = new_plan_id(), new_revision_id()
         plans.create_plan(plan_id, tid_holder, "u1")
-        plans.add_revision(PlanRevision(
+        plans.append_working_revision(PlanRevision(
             revision_id=revision_id, plan_id=plan_id, thread_id=tid_holder,
             payload={"k": "v"}, created_by_user_id="u1",
-        ), "u1")
+        ), "u1", expected_revision_id=None)
         harness, trepo, tr, _, _ = _wired_harness(model=model,
                                                   plan_repo=plans)
         # seed 的 thread id 必须与 plan 归属一致。

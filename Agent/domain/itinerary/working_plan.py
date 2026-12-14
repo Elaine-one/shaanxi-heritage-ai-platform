@@ -20,8 +20,6 @@ def _active_plan(store, thread_id, actor):
         raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "当前会话存在多个工作计划，请先明确目标")
     if working:
         return working[0]
-    if any(p.candidate_revision_id or p.committed_revision_id for p in plans):
-        raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "历史工作稿需要显式转换，原数据已保留")
     return plans[0] if plans else None
 
 

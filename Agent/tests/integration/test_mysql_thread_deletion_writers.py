@@ -219,11 +219,6 @@ def test_revocation_fences_draft_plan_and_artifact_writes(state):
             revision, state.actor, expected_revision_id=state.revision.revision_id,
             expected_requirements_version=1)
     assert revision_error.value.error.code is ErrorCode.THREAD_FORBIDDEN
-    with pytest.raises(HarnessRuntimeError) as transition_error:
-        state.persistence.plan_store.transition_status(
-            state.plan.plan_id, state.revision.revision_id,
-            RevisionStatus.PREVIEW, state.actor)
-    assert transition_error.value.error.code is ErrorCode.THREAD_FORBIDDEN
     with pytest.raises(HarnessRuntimeError) as artifact_error:
         state.persistence.artifact_store.request(state.revision, "html", state.actor)
     assert artifact_error.value.error.code is ErrorCode.THREAD_FORBIDDEN

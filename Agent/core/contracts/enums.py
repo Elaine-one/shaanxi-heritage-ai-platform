@@ -9,8 +9,8 @@
 - Harness Error Code 供 HTTP 与 SSE 共用，新增码必须同时提供 HTTP 映射。
 
 词表只定义取值与最小语义，转移校验由运行时或领域 owner 执行。
-``Plan`` 本身没有独立状态枚举：其状态由 committed/candidate Revision 引用
-表达，避免产生第二真相源。Thread 只保留 ``ACTIVE``/``DELETED``。
+``Plan`` 本身没有独立状态枚举：当前工作版本由 ``working_revision_id``
+引用表达，避免产生第二真相源。Thread 只保留 ``ACTIVE``/``DELETED``。
 """
 
 from __future__ import annotations
@@ -153,24 +153,9 @@ class InteractionStatus(str, Enum):
 
 
 class RevisionStatus(str, Enum):
-    """Revision 生命周期词表（合法转移由 ``RevisionStateMachine`` 执行）。
+    """Revision 状态词表：只有不可变工作快照一种形态，无审批/提交流转。"""
 
-    合法流转：candidate → preview / discarded；preview → approved /
-    edit_requested / rejected / discarded；edit_requested → preview /
-    discarded；approved → committed / discarded；rejected → discarded。
-    ``COMMITTED``/``DISCARDED`` 为终态。``WORKING`` 是不可变工作快照状态，
-    不定义审批或提交转移。
-    """
-
-    WORKING = "working"  # 不可变工作快照；不参与审批/提交转移
-
-    CANDIDATE = "candidate"
-    PREVIEW = "preview"
-    APPROVED = "approved"
-    EDIT_REQUESTED = "edit_requested"
-    REJECTED = "rejected"
-    COMMITTED = "committed"
-    DISCARDED = "discarded"
+    WORKING = "working"  # 不可变工作快照
 
 
 class ArtifactStatus(str, Enum):

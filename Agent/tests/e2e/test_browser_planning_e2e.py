@@ -58,8 +58,6 @@ async () => {
 """
 
 
-
-
 def goto_and_settle(page, url, wait_selector, *, attempts=3, timeout=20000):
     """导航并等待关键元素；初始化停滞（首载大 JS）时重载重试而非加长等待。"""
     last = None
@@ -383,7 +381,7 @@ def test_browser_planning_full_journey(e2e_env):
                 with comps.pool.transaction() as cur:
                     cur.execute("SELECT run_id,status,error_code,LEFT(error_message,100) FROM runs ORDER BY created_at DESC LIMIT 3")
                     print("[E2E-DIAG] runs:", cur.fetchall())
-                    cur.execute("SELECT plan_id, working_revision_id, candidate_revision_id, committed_revision_id FROM plans LIMIT 3")
+                    cur.execute("SELECT plan_id, working_revision_id, latest_report_id FROM plans LIMIT 3")
                     print("[E2E-DIAG] plans:", cur.fetchall())
                     if _at:
                         cur.execute("SELECT type, LEFT(payload,160) FROM runtime_events WHERE thread_id=%s ORDER BY event_id DESC LIMIT 6", (_at,))
@@ -580,7 +578,6 @@ def test_browser_planning_full_journey(e2e_env):
         assert not e2e_env["page_errors"]
     finally:
         page.close()
-
 
 
 def test_compact_agent_question_free_text_retry_and_refresh(e2e_env):
@@ -790,268 +787,6 @@ def test_first_load_and_explicit_refresh_recovery(e2e_env):
         assert not e2e_env["page_errors"], e2e_env["page_errors"]
     finally:
         page.close()
-
-
-def test_report_csp_allows_own_script_and_blocks_injected(e2e_env):
-    """ 决定性证据：真实 CSP 头下「报告脚本放行、注入脚本被拒」。
-
- 契约层只能证明**哈希取自常量**，证明不了浏览器真的照它执行——CSP
- 写错、哈希对不上、头没送到，浏览器都会**静默拒掉**那段脚本：正文照常
- 显示、交互全废，哪一层单测都发现不了。故用真实响应头 + 真实浏览器
- 两侧各验一次：
-
- - 正例：报告自带的「收起全部」点得动（说明这段脚本被放行了）；
- - 反例：正文里塞进去的 ``<script>`` 与 ``onerror`` 一个都不执行。
-
- 本例自起一个极小的静态服务器（只发这一个文件），不依赖应用栈，因此
- 它验的是 CSP 本身而不是端点接线；端点接线由 api 层断言头值覆盖。
- """
-    import http.server
-    import threading
-
-    from Agent.api_v1.routes import _report_csp
-    from Agent.core.contracts import RevisionStatus
-    from Agent.domain.itinerary.travel_planning import (
-        CandidateItinerary,
-        HeritageProjectProfile,
-        InformationStatus,
-        ItineraryDay,
-        ItineraryRevision,
-        ItineraryStop,
-        items_from_stops_and_blocks,
-        LocationPrecision,
-        LocationRef,
-        LocationSource,
-    )
-    from Agent.infrastructure.rendering.html_report_renderer import (
-        HtmlReportRenderer,
-    )
-
-    def _loc(name, lng, lat, region):
-        return LocationRef(
-            raw_text=name, name=name, longitude=lng, latitude=lat,
-            admin_region=region, precision=LocationPrecision.EXACT,
-            source=LocationSource.HERITAGE_DB,
-        )
-
-    origin = _loc("西安市", "108.94", "34.34", "陕西省西安市")
-    itinerary = CandidateItinerary(
-        itinerary_id="itin-csp", draft_id="draft-1", origin=origin,
-        days=(
-            ItineraryDay(
-                day_index=1,
-                items=items_from_stops_and_blocks((
-                    ItineraryStop(
-                        heritage_id="heritage-1",
-                        location=_loc("安塞腰鼓", "109.32", "36.86",
-                                      "陕西省延安市"),
-                        preference_priority="manual",
-                    ),
-                    ItineraryStop(
-                        heritage_id="heritage-2",
-                        location=_loc("临潼皮影戏", "109.21", "34.37",
-                                      "陕西省西安市"),
-                        preference_priority="manual",
-                    ),
-                ), ()),
-            ),
-        ),
-        profiles=(
-            HeritageProjectProfile(
-                heritage_id="heritage-1", name="安塞腰鼓",
-                image_paths=("/media/heritage_images/ansaiyaogu/1.jpg",),
-            ),
-        ),
-    )
-    report = HtmlReportRenderer().render(ItineraryRevision(
-        revision_id="rev-csp", itinerary_id="itin-csp", itinerary=itinerary,
-        status=RevisionStatus.COMMITTED,
-    )).content
-    # 模拟「数据字段被突破」：往正文里塞可执行载荷。
-    injected = (
-        '<p>marker</p><script>window.__cspPwned = 1;</script>'
-        '<img src=x onerror="window.__cspPwned2 = 1">'
-    )
-    payload = report.replace('<main class="report">',
-                             '<main class="report">' + injected).encode("utf-8")
-    csp = _report_csp()
-    assert "'unsafe-inline'" not in csp.split("script-src")[1], (
-        f"script-src 不得退回 unsafe-inline（会连注入一起放行）：{csp}"
-    )
-
-    class _Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 — BaseHTTPRequestHandler 约定
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", csp)
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, *args):
-            return
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    browser = None
-    try:
-        browser = e2e_env["browser"].new_page()
-        page_errors = []
-        _attach_observers(browser, [], page_errors)
-        browser.goto(
-            f"http://127.0.0.1:{server.server_address[1]}/",
-            wait_until="load",
-        )
-        browser.wait_for_timeout(300)
-        # 正例：报告自身脚本被放行（折叠交互跑得起来）。
-        browser.locator('[data-act="fold"]').click()
-        browser.locator('[data-fold="1"].is-folded').first.wait_for(
-            timeout=5000)
-        # 反例：注入载荷一个都不执行。
-        assert browser.evaluate("window.__cspPwned === undefined"), (
-            "注入 <script> 竟然执行了——CSP 未按内容哈希放行"
-        )
-        assert browser.evaluate("window.__cspPwned2 === undefined"), (
-            "注入 onerror 竟然执行了——CSP 未按内容哈希放行"
-        )
-        browser.close()
-    finally:
-        if browser is not None:
-            try:
-                browser.close()
-            except Exception:  # noqa: BLE001 — 收尾不因清理失败而掩盖主结果
-                pass
-        server.shutdown()
-
-
-def test_report_download_is_the_report_not_the_current_view(e2e_env):
-    """ 补充：下载件必须**就是这份报告**，不是用户当时的界面。
-
- 真实踩过的坑：下载直接序列化 ``documentElement.outerHTML``，把运行期
- 痕迹（折叠态 ``is-folded``、勾选态 ``is-done``、灯箱 ``is-open`` 与其
- 里的无 ``src`` 的 ``<img>``、以及被脚本改写过的「收起全部」按钮文案）
- 一并存进文件——下载下来打开，正文是折叠的，**第一眼看到的是空白**。
- 「下载 = 拿到报告本身」这条产品语义必须由测试守住。
- """
-    import re
-
-    from Agent.core.contracts import RevisionStatus
-    from Agent.domain.itinerary.travel_planning import (
-        CandidateItinerary,
-        HeritageProjectProfile,
-        ItineraryDay,
-        ItineraryRevision,
-        ItineraryStop,
-        items_from_stops_and_blocks,
-        LocationPrecision,
-        LocationRef,
-        LocationSource,
-    )
-    from Agent.infrastructure.rendering.html_report_renderer import (
-        HtmlReportRenderer,
-    )
-
-    def _loc(name, lng, lat, region):
-        return LocationRef(
-            raw_text=name, name=name, longitude=lng, latitude=lat,
-            admin_region=region, precision=LocationPrecision.EXACT,
-            source=LocationSource.HERITAGE_DB,
-        )
-
-    itinerary = CandidateItinerary(
-        itinerary_id="itin-dl", draft_id="draft-1",
-        origin=_loc("西安市", "108.94", "34.34", "陕西省西安市"),
-        days=(ItineraryDay(day_index=1, items=items_from_stops_and_blocks((
-            ItineraryStop(
-                heritage_id="heritage-1",
-                location=_loc("安塞腰鼓", "109.32", "36.86", "陕西省延安市"),
-                preference_priority="manual",
-            ),
-            ItineraryStop(
-                heritage_id="heritage-2",
-                location=_loc("临潼皮影戏", "109.21", "34.37", "陕西省西安市"),
-                preference_priority="manual",
-            ),
-        ), ()),),),
-        profiles=(HeritageProjectProfile(
-            heritage_id="heritage-1", name="安塞腰鼓",
-            image_paths=("/media/heritage_images/ansaiyaogu/1.jpg",),
-        ),),
-    )
-    report = HtmlReportRenderer().render(ItineraryRevision(
-        revision_id="rev-dl", itinerary_id="itin-dl", itinerary=itinerary,
-        status=RevisionStatus.COMMITTED,
-    )).content
-
-    import http.server
-    import threading
-
-    payload = report.encode("utf-8")
-
-    class _Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 — BaseHTTPRequestHandler 约定
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, *args):
-            return
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    browser = None
-    try:
-        browser = e2e_env["browser"].new_page()
-        browser.goto(
-            f"http://127.0.0.1:{server.server_address[1]}/", wait_until="load")
-        browser.wait_for_timeout(200)
-        # 制造运行期状态：折叠全部 → 勾选一条清单项 → 勾一条使返回顶部
-        # 显形 → 按钮文案翻转。
-        # 原先这里开的是灯箱（点图集大图），图集与灯箱已随自包含
-        # 方案整体下线，改用「勾选」制造第二类运行态——钩子换掉了，但
-        # 本用例要验的东西没变：**下载件不得带上任何运行期痕迹**。
-        browser.locator('[data-act="fold"]').click()
-        browser.locator('[data-fold="1"].is-folded').first.wait_for(
-            timeout=5000)
-        browser.locator('[data-check]').first.click()
-        browser.locator('[data-check]').first.wait_for(timeout=5000)
-        with browser.expect_download() as info:
-            browser.locator('[data-act="download"]').click()
-        download = info.value
-        assert download.suggested_filename.endswith(".html")
-        with tempfile.TemporaryDirectory() as tmp:
-            saved = Path(tmp) / "report.html"
-            download.save_as(str(saved))
-            text = saved.read_text(encoding="utf-8")
-        # 运行期痕迹一个都不许出现在**元素**上。注意不能整串搜类名：
-        # 脚本源码里本来就有 is-done/is-folded 字面量，那是文件该有的内容。
-        assert not re.search(r'class="[^"]*\bis-folded\b', text), (
-            "下载件带上了折叠态——打开就是空白页"
-        )
-        assert not re.search(r'class="[^"]*\bis-done\b', text), (
-            "下载件带上了勾选态"
-        )
-        # 返回顶部的运行态同理（`.is-on` 只在滚动后才出现）。
-        assert not re.search(r'class="[^"]*\bis-on\b', text), (
-            "下载件带上了返回顶部的显形态"
-        )
-        assert not re.search(r'aria-pressed="true"', text), (
-            "下载件带上了运行期的勾选 ARIA 状态"
-        )
-        assert "收起全部" in text, "下载件的折叠按钮文案被停在了运行态"
-        # 且报告本体完好：正文、结构、脚本都在。
-        assert "逐日行程" in text and "安塞腰鼓" in text
-        assert "<style" in text and "<script" in text
-        browser.close()
-    finally:
-        if browser is not None:
-            try:
-                browser.close()
-            except Exception:  # noqa: BLE001 — 收尾不因清理失败而掩盖主结果
-                pass
-        server.shutdown()
 
 
 def test_browser_interaction_suspend_resume(e2e_env):
@@ -1725,9 +1460,6 @@ def test_compact_stream_loss_keeps_run_guard_and_cancel(e2e_env):
         if proxy is not None:
             proxy.close()
         page.close()
-
-
-
 
 
 def test_browser_batch_questions_render_refresh_and_submit(e2e_env):

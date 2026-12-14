@@ -61,7 +61,7 @@ from enum import Enum
 from typing import Mapping, Protocol, Sequence, runtime_checkable
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from Agent.core.contracts import ErrorCode, RevisionStatus
+from Agent.core.contracts import ErrorCode
 from Agent.domain.planning_draft.planning import PlanningDraft, PlanningRequirements, validate_heritage_id
 from Agent.core.contracts import HarnessRuntimeError
 

@@ -27,19 +27,14 @@ from Agent.runtime import HarnessRuntimeError
 
 
 def _seed(repo, tid=None, owner="u1"):
-    """创建 plan + committed revision，返回 (plan_id, revision)。"""
+    """创建 plan + 工作版本 revision，返回 (plan_id, revision)。"""
     pid = new_plan_id()
     tid = tid or new_thread_id()
     repo.create_plan(pid, tid, owner)
     rev = PlanRevision(revision_id=new_revision_id(), plan_id=pid, thread_id=tid,
-                       payload={"days": 3}, status=RevisionStatus.CANDIDATE,
-                       created_by_user_id=owner)
-    repo.add_revision(rev, owner)
-    repo.transition_status(pid, rev.revision_id, RevisionStatus.PREVIEW, owner)
-    repo.transition_status(pid, rev.revision_id, RevisionStatus.APPROVED, owner)
-    committed = repo.commit(pid, rev.revision_id,
-                            expected_base_revision_id=None, actor_user_id=owner)
-    return pid, committed
+                       payload={"days": 3}, created_by_user_id=owner)
+    repo.append_working_revision(rev, owner, expected_revision_id=None)
+    return pid, rev
 
 
 class TestArtifactSchema:
@@ -125,8 +120,8 @@ class TestArtifactService:
         a2 = svc.request(rev, "html", "u1")
         assert a1.artifact_id != a2.artifact_id
 
-    def test_artifact_does_not_commit_or_change_revision(self):
-        """Artifact 请求/生成不得暗中提交 Revision 或改变 Plan。"""
+    def test_artifact_does_not_change_revision(self):
+        """Artifact 请求/生成不得改变 Revision 或 Plan 工作指针。"""
         repo = InMemoryPlanRepository()
         pid, rev = _seed(repo)
         svc = InMemoryArtifactService(repo)
@@ -134,9 +129,9 @@ class TestArtifactService:
         svc.mark_generating(art.artifact_id, "u1")
         svc.mark_ready(art.artifact_id, "u1")
         stored_rev = repo.get_revision(rev.revision_id, "u1")
-        assert stored_rev.status is RevisionStatus.COMMITTED  # 未被 artifact 改变
+        assert stored_rev.status is RevisionStatus.WORKING  # 未被 artifact 改变
         plan = repo.get_plan(pid, "u1")
-        assert plan.committed_revision_id == rev.revision_id
+        assert plan.working_revision_id == rev.revision_id
 
     def test_owner_isolation(self):
         repo = InMemoryPlanRepository()

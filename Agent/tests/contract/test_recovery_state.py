@@ -27,13 +27,29 @@ class TestRecoveryStateSchema:
         base.update(overrides)
         return RecoveryState(**base)
 
+    def test_legacy_checkpoint_json_with_old_candidate_key_loads(self):
+        """旧 checkpoint JSON（含已更名的 candidate 键，含 null）可加载：
+        非空旧值映射到 working_revision_id，null 旧值仅丢弃不报错。"""
+        tid = new_thread_id()
+        raw = {
+            "thread_id": tid,
+            "candidate_revision_id": "rev-legacy",
+            "pending_interaction_id": "int-z",
+        }
+        loaded = RecoveryState.model_validate(raw)
+        assert loaded.working_revision_id == "rev-legacy"
+        assert loaded.pending_interaction_id == "int-z"
+        raw_null = {"thread_id": tid, "candidate_revision_id": None}
+        loaded_null = RecoveryState.model_validate(raw_null)
+        assert loaded_null.working_revision_id is None
+
     def test_continuation_fields(self):
         s = self._state(
             checkpoint_version="mem-1",
             recent_message_window=[new_message_id(), new_message_id()],
             summary_reference="thread:.../seq:1-20",
             current_plan_id="plan-x",
-            candidate_revision_id="rev-y",
+            working_revision_id="rev-y",
             pending_interaction_id="int-z",
             active_skill_refs=["travel-planning"],
             run_coordination={"run_id": "run-1", "status": "waiting_for_user"},

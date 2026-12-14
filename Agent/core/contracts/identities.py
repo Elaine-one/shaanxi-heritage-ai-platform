@@ -41,7 +41,7 @@ _ID_KIND_DOC: Final[dict[str, str]] = {
     "run_id": "一个 Thread 下的一次执行尝试，永不复用",
     "interaction_id": "一个 Run 下的一次待处理交互",
     "plan_id": "一个 Thread 下的稳定领域 Plan 标识，绝不是后台 task ID",
-    "revision_id": "一个不可变 Plan Revision（candidate 或 committed）",
+    "revision_id": "一个不可变工作稿 Plan Revision",
     "artifact_id": "一个 Revision 所属 Artifact",
     "message_id": "一条 Transcript Message（稳定、有序、可被 provenance 引用）",
     "draft_id": "一份交互式规划草稿（每 Thread 至多一份；B07-C10）",
@@ -97,7 +97,7 @@ def new_plan_id() -> str:
 
 
 def new_revision_id() -> str:
-    """生成新的 ``revision_id``（不可变、标识 candidate 或 committed revision）。"""
+    """生成新的 ``revision_id``（不可变、标识一条工作稿 revision）。"""
     return _new_id("revision_id")
 
 

@@ -131,13 +131,12 @@ def _plan_reference(
     多个 Plan 时取 ``plan_id`` 字典序最大——Plan 没有跨实现一致的
     updated_at 投影（MySQL plans 表不持久化时间戳），时间排序不可靠；
     plan_id 排序是确定性且双实现（内存/MySQL）语义一致的策略。
-    revision 引用 candidate 优先，否则 committed（均为 canonical revision_id）。
+    revision 引用当前工作版本（canonical revision_id，未落稿时为 None）。
     """
     if not plans:
         return None, None
     latest = sorted(plans, key=lambda p: p.plan_id)[-1]
-    revision_id = latest.candidate_revision_id or latest.committed_revision_id
-    return latest.plan_id, revision_id
+    return latest.plan_id, latest.working_revision_id
 
 
 def _skill_catalogue(skill_loader: Any | None) -> str:

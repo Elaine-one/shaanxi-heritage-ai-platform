@@ -200,7 +200,7 @@ def test_working_revisions_are_immutable_cas_without_approval():
     assert store.get_revision(first.revision_id, "test-owner") == first
     final = store.get_plan(plan.plan_id, "test-owner")
     assert final.working_revision_id != first.revision_id
-    assert final.committed_revision_id is final.candidate_revision_id is final.latest_report_id is None
+    assert final.latest_report_id is None
 
 
 def test_return_day_is_not_moved_by_intra_city_trips_after_arriving_home():

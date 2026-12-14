@@ -213,31 +213,6 @@ class MySqlReportStore:
                 "artifacts": int(row[2]), "operations": int(row[3]),
                 "open": int(row[4])}
 
-    def backfill_legacy_latest(self, plan_id, actor, *, apply=False):
-        """Explicit offline maintenance, never a startup/read-side migration."""
-        with self._pool.transaction() as cursor:
-            cursor.execute("SELECT thread_id FROM plans WHERE plan_id=%s AND owner_user_id=%s", (plan_id, actor))
-            scope = cursor.fetchone()
-            if not scope:
-                raise _error(ErrorCode.PLAN_REVISION_NOT_FOUND, "计划不存在")
-            self._owned_thread(cursor, scope[0], actor)
-            cursor.execute("SELECT run_id FROM runs WHERE thread_id=%s AND "
-                           "(status IN ('queued','running','waiting_for_user') OR execution_token IS NOT NULL) FOR UPDATE", (scope[0],))
-            if cursor.fetchone():
-                raise _error(ErrorCode.THREAD_BUSY, "存在活动运行，不能迁移历史报告指针")
-            cursor.execute("SELECT committed_revision_id,latest_report_id FROM plans WHERE plan_id=%s AND owner_user_id=%s FOR UPDATE", (plan_id, actor))
-            committed, latest = cursor.fetchone()
-            if latest is not None:
-                return {"changed": False, "artifact_id": latest, "reason": "latest_exists"}
-            cursor.execute("SELECT artifact_id FROM artifacts WHERE plan_id=%s AND revision_id=%s AND thread_id=%s "
-                           "AND owner_user_id=%s AND format='html' AND status='ready' AND content IS NOT NULL AND LENGTH(content)>0 "
-                           "ORDER BY created_at DESC,artifact_id DESC LIMIT 1", (plan_id, committed, scope[0], actor))
-            row = cursor.fetchone()
-            if not row:
-                return {"changed": False, "artifact_id": None, "reason": "no_saved_legacy_report"}
-            if apply:
-                cursor.execute("UPDATE plans SET latest_report_id=%s WHERE plan_id=%s AND latest_report_id IS NULL", (row[0], plan_id))
-            return {"changed": apply, "artifact_id": row[0], "reason": "backfilled" if apply else "dry_run"}
 
     @staticmethod
     def _fingerprint(*, source_revision_id, requirements_version, expected_latest_report_id, goal, plan_id):
