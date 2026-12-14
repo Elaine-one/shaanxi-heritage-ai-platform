@@ -61,7 +61,7 @@ class FakeResearchStore:
 
 class FakePlanningStore:
     def get_by_thread(self, thread_id, actor_user_id):
-        return SimpleNamespace(status=SimpleNamespace(value="candidate_ready"))
+        return SimpleNamespace(status=SimpleNamespace(value="ready"))
 
 
 

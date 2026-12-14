@@ -3,8 +3,8 @@
  *
  * 绑定 [data-ph-reports-panel="1"]。宿主是完整工作台左栏
  * （agent-workbench.html「我的规划」折叠区）——个人中心简略入口不承载
- * 规划写入与已保存列表。confirmed 态候选区经 planning-draft.js 以新标签
- * 打开同一直出 URL，不引入第二套预览 UI。列表数据来自 owner-scoped
+ * 规划写入与已保存列表。报告经 planning-draft.js 以新标签打开同一直出
+ * URL，不引入第二套预览 UI。列表数据来自 owner-scoped
  * GET /plans（仅本人已保存行程、已删除 Thread 不入列）；报告正文经
  * GET /artifacts/{id}/content 直出（服务端 nosniff/CSP/no-store，
  * 网关对 text/html 补 XFO SAMEORIGIN）。

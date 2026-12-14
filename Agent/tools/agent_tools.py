@@ -10,7 +10,7 @@
   **完全复用** PATCH 端点同一段领域校验
   （``TravelPlanningCoordinator.apply_updates``，不复制第二套规则）；
   owner 边界经 ``planning_store.get(draft_id, actor)`` 强制（模型伪造
-  draft_id 一律 403/404 语义失败）；版本乐观并发与候选期派生规则原样
+  draft_id 一律 403/404 语义失败）；版本乐观并发与状态派生规则原样
   保留。
 - ``draft_id`` 由模型从规划引导文本（``render_planning_guidance``）中
   读取——引导文本只含当前 Thread 的草稿，越权尝试在 owner 校验处收口。

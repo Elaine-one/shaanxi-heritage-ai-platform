@@ -9,15 +9,11 @@
   **不做路线生成、不调用模型、不读取账户/邮箱/Session/Cookie**；
 - 偏好优先级：手动勾选（``manual``，提交序）> 其余收藏（``favorites``，
   heritage_id 升序）；``knowledge_fill`` 只作为候选层偏好词表，本模块
-  不生成该类条目；路线可行性高于项目偏好，具体取舍由候选生成阶段说明
-  并经用户确认；
-- 状态机九态全部启用（含候选期 EDIT_REQUESTED/APPROVED）：
-  合法转移表见 ``validate_status_transition``——READY→GENERATING 由
-  "开始生成路线"发起；GENERATING 只能到达 CANDIDATE_READY/FAILED/CANCELLED
-  （重启孤儿恢复 READY）；候选期三态（CANDIDATE_READY/EDIT_REQUESTED/
-  APPROVED）中字段修改一律派生 EDIT_REQUESTED（原候选保留可读），接受
-  候选到 APPROVED、最终确认到 CONFIRMED（接受与最终确认拆开）；
-  GENERATING 期间拒绝字段修改；
+  不生成该类条目；路线可行性高于项目偏好，具体取舍由对话中的路线
+  核查说明并经用户确认；
+- 状态机二态：COLLECTING（信息收集）与 READY（五项必需齐备）互转，
+  由字段修改后 readiness 派生（见 ``validate_status_transition``）；
+  行程生成本身在对话工具内完成，草稿状态不承载生成生命周期；
 - ``READY`` 最小条件：出发地、行程天数、出行方式、同行人数、全程总预算
   范围五项必需字段 + 至少一个偏好来源（手动勾选、其余收藏或明确主题）；
   日期非硬门槛（默认"明日"来源为 ``default``，可被对话覆盖）；
@@ -42,8 +38,6 @@ from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [
     "PlanningDraftStatus",
-    "CANDIDATE_PHASE_STATUSES",
-    "START_ENTRY_STATUSES",
     "UserFavoriteEntry",
     "FavoritePreference",
     "PlanningRequirements",
@@ -86,131 +80,23 @@ def validate_heritage_id(value: str) -> str:
 
 
 class PlanningDraftStatus(str, Enum):
-    """规划草稿状态机词表（九态；全部启用）。
+    """规划草稿状态机词表（二态）。
 
-    合法转移见 :func:`validate_status_transition`：READY→GENERATING 由
-    "开始生成路线"发起；GENERATING 只能到达 CANDIDATE_READY/FAILED/
-    CANCELLED（或重启孤儿恢复 READY）；候选期三态修改派生
-    EDIT_REQUESTED（原候选保留），接受候选到 APPROVED、最终确认到
-    CONFIRMED（接受与最终确认拆开）；编辑使收集期外非候选态回到
-    COLLECTING/READY；再次生成由 start 入口单独发起。
+    COLLECTING（必需信息未齐）与 READY（五项必需齐备）互转，由字段
+    修改后的 readiness 派生；行程生成在对话内完成，不再有独立的
+    生成/候选生命周期状态。
     """
 
     COLLECTING = "collecting"
     READY = "ready"
-    GENERATING = "generating"
-    CANDIDATE_READY = "candidate_ready"
-    EDIT_REQUESTED = "edit_requested"
-    APPROVED = "approved"
-    CONFIRMED = "confirmed"
-    CANCELLED = "cancelled"
-    FAILED = "failed"
-
-
-# 候选期三态：候选已生成、等待用户裁决/修改/重新生成的阶段。
-CANDIDATE_PHASE_STATUSES: frozenset[PlanningDraftStatus] = frozenset({
-    PlanningDraftStatus.CANDIDATE_READY,
-    PlanningDraftStatus.EDIT_REQUESTED,
-    PlanningDraftStatus.APPROVED,
-})
-
-# 生成入口共享词表（start 端点白名单与 runner 入口词表同源，
-# 防漂移；COLLECTING 未就绪、GENERATING 进行中不入列）。
-START_ENTRY_STATUSES: frozenset[PlanningDraftStatus] = frozenset({
-    PlanningDraftStatus.READY,
-    PlanningDraftStatus.CANDIDATE_READY,
-    PlanningDraftStatus.EDIT_REQUESTED,
-    PlanningDraftStatus.APPROVED,
-    PlanningDraftStatus.FAILED,
-    PlanningDraftStatus.CANCELLED,
-    PlanningDraftStatus.CONFIRMED,
-})
 
 
 
 # 合法状态转移表（fail-closed；未列出的转移一律拒绝）。
 _ALLOWED_STATUS_TRANSITIONS: Mapping[PlanningDraftStatus,
                                      frozenset[PlanningDraftStatus]] = {
-    PlanningDraftStatus.COLLECTING: frozenset(
-        {PlanningDraftStatus.READY, PlanningDraftStatus.CANDIDATE_READY},
-    ),
-    PlanningDraftStatus.READY: frozenset(
-        {PlanningDraftStatus.COLLECTING, PlanningDraftStatus.GENERATING,
-         PlanningDraftStatus.CANDIDATE_READY},
-    ),
-    # 重启孤儿恢复（GENERATING→READY）是 GENERATING 的唯一额外出口：
-    # 服务重启后不再有非终止 Run 持有时，下次 start 以 CAS 恢复 READY。
-    PlanningDraftStatus.GENERATING: frozenset(
-        {
-            PlanningDraftStatus.CANDIDATE_READY,
-            PlanningDraftStatus.FAILED,
-            PlanningDraftStatus.CANCELLED,
-            PlanningDraftStatus.READY,
-        },
-    ),
-    PlanningDraftStatus.CANDIDATE_READY: frozenset(
-        {
-            # 候选期动作 = 重新生成 / 废弃 / 确认修改 / 接受候选。
-            # 候选可直接接受或最终确认；单事务报告保存可直接进入 CONFIRMED。
-            # （→COLLECTING 移除，未就绪停留 EDIT_REQUESTED 由 start gate 拦）。
-            PlanningDraftStatus.READY,
-            PlanningDraftStatus.GENERATING,
-            PlanningDraftStatus.EDIT_REQUESTED,
-            PlanningDraftStatus.APPROVED,
-            # 单事务报告保存：接受/提交/Artifact 在联合原子域完成。
-            PlanningDraftStatus.CONFIRMED,
-            PlanningDraftStatus.CANDIDATE_READY,
-        },
-    ),
-    # EDIT_REQUESTED：修改已确认、待重新生成；原候选 revision
-    # 保留可读。继续修改 = 自环；放弃修改 = 废弃候选（按就绪派生 READY/
-    # COLLECTING，故两态都在出口）。
-    PlanningDraftStatus.EDIT_REQUESTED: frozenset(
-        {
-            PlanningDraftStatus.EDIT_REQUESTED,
-            PlanningDraftStatus.GENERATING,
-            PlanningDraftStatus.READY,
-            PlanningDraftStatus.COLLECTING,
-            PlanningDraftStatus.CANDIDATE_READY,
-        },
-    ),
-    # APPROVED：候选已接受、待最终确认（尚未保存）。
-    PlanningDraftStatus.APPROVED: frozenset(
-        {
-            PlanningDraftStatus.CONFIRMED,
-            PlanningDraftStatus.GENERATING,
-            PlanningDraftStatus.READY,
-            PlanningDraftStatus.COLLECTING,
-            PlanningDraftStatus.EDIT_REQUESTED,
-            PlanningDraftStatus.CANDIDATE_READY,
-        },
-    ),
-    # CONFIRMED 后编辑/重新生成 = 修改约束形成新候选 revision；既有
-    # committed revision 不被覆盖（revision 语义 owner 是 plan_revisions）。
-    PlanningDraftStatus.CONFIRMED: frozenset(
-        {
-            PlanningDraftStatus.COLLECTING,
-            PlanningDraftStatus.READY,
-            PlanningDraftStatus.GENERATING,
-            PlanningDraftStatus.CANDIDATE_READY,
-        },
-    ),
-    PlanningDraftStatus.FAILED: frozenset(
-        {
-            PlanningDraftStatus.COLLECTING,
-            PlanningDraftStatus.READY,
-            PlanningDraftStatus.GENERATING,
-            PlanningDraftStatus.CANDIDATE_READY,
-        },
-    ),
-    PlanningDraftStatus.CANCELLED: frozenset(
-        {
-            PlanningDraftStatus.COLLECTING,
-            PlanningDraftStatus.READY,
-            PlanningDraftStatus.GENERATING,
-            PlanningDraftStatus.CANDIDATE_READY,
-        },
-    ),
+    PlanningDraftStatus.COLLECTING: frozenset({PlanningDraftStatus.READY}),
+    PlanningDraftStatus.READY: frozenset({PlanningDraftStatus.COLLECTING}),
 }
 
 
@@ -905,8 +791,8 @@ def ready_or_collecting(draft: PlanningDraft) -> PlanningDraftStatus:
     """按当前草稿内容派生"回到可继续状态"的目标态（READY 不变量）。
 
     规格的 READY 不变量是"**落库 READY 必满足就绪**"：任何把草稿写回 READY
-    的路径都必须先过就绪判定，否则就退到 COLLECTING。废弃候选与孤儿恢复
-    共用本派生，避免一处检查、一处直写 READY 造成漂移。
+    的路径都必须先过就绪判定，否则就退到 COLLECTING。所有写回路径共用
+    本派生，避免一处检查、一处直写 READY 造成漂移。
     """
     return (
         PlanningDraftStatus.READY if compute_readiness(draft).ready
@@ -1040,21 +926,10 @@ def apply_field_updates(
       （保留草稿现值）；空序列 = 用户明确提交空勾选，全量清空（原手动
       项目回到其余收藏层）；非空序列 = 全量替换。禁止以序列真假值代替
       业务语义；
-    - ``GENERATING`` 期间拒绝修改（路线生成进行中，约束须等待本次候选
-      落定后再改）；**候选期三态（CANDIDATE_READY/EDIT_REQUESTED/
-      APPROVED）修改一律派生 ``EDIT_REQUESTED``**——修改可积累、原候选
-      revision 保留可读；修改后未就绪停留该态（由 start gate 422 拦截），
-      不重置回收集期；其余状态按就绪判定派生（ready → READY，否则
-      COLLECTING），并经 :func:`validate_status_transition` 校验（编辑
-      使 CONFIRMED/FAILED/CANCELLED 回到 COLLECTING/READY——既有
-      committed revision 不因此被覆盖或删除）；
+    - 状态按更新后的就绪判定派生（ready → READY，否则 COLLECTING），
+      并经 :func:`validate_status_transition` 校验；
     - 版本 +1（字段更新与状态推进共用 version 乐观并发凭据）。
     """
-    if draft.status is PlanningDraftStatus.GENERATING:
-        raise HarnessRuntimeError.from_error(
-            code=ErrorCode.VALIDATION_ERROR,
-            message="路线生成进行中，暂不能修改规划条件",
-        )
     requirements = draft.requirements
     for update in updates:
         field = update.get("field")
@@ -1087,16 +962,11 @@ def apply_field_updates(
         favorite_preferences=favorite, version=draft.version + 1,
         created_at=draft.created_at, updated_at=now,
     )
-    if draft.status in CANDIDATE_PHASE_STATUSES:
-        # 候选期修改一律派生 EDIT_REQUESTED（修改积累、原候选保留可读）；
-        # 未就绪也停留该态，start gate 422 拦截。
-        status = PlanningDraftStatus.EDIT_REQUESTED
-    else:
-        readiness = compute_readiness(candidate)
-        status = (
-            PlanningDraftStatus.READY if readiness.ready
-            else PlanningDraftStatus.COLLECTING
-        )
+    readiness = compute_readiness(candidate)
+    status = (
+        PlanningDraftStatus.READY if readiness.ready
+        else PlanningDraftStatus.COLLECTING
+    )
     if status is not draft.status:  # 同态幂等（如 READY 内微调）不经转移表
         validate_status_transition(draft.status, status)
     if status == candidate.status:

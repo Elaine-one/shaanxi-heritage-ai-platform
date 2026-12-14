@@ -88,17 +88,15 @@ def _apply(draft, *extra, manual_entries=None, favorite_entries=None):
 # ── 状态机 ───────────────────────────────────────────────────────────────
 
 class TestStatusVocabulary:
-    def test_nine_state_vocabulary(self):
-        """九态词表（ 七态扩展：+EDIT_REQUESTED/+APPROVED）。"""
+    def test_two_state_vocabulary(self):
+        """二态词表：COLLECTING（未就绪）/ READY（五项齐备）。"""
         assert {s.value for s in PlanningDraftStatus} == {
-            "collecting", "ready", "generating", "candidate_ready",
-            "edit_requested", "approved",
-            "confirmed", "cancelled", "failed",
+            "collecting", "ready",
         }
 
     @pytest.mark.parametrize("status", list(PlanningDraftStatus))
     def test_all_statuses_constructible(self, status):
-        """九态全部启用：构造器仅校验状态类型，不封锁词表。"""
+        """两态均可构造：构造器仅校验状态类型，不封锁词表。"""
         draft = PlanningDraft(
             draft_id="draft-x", thread_id="t", actor_user_id="u",
             status=status,
@@ -124,63 +122,18 @@ class TestStatusVocabulary:
 
 class TestStatusTransitions:
 
-    def _transition_pairs(self) -> list[tuple[PlanningDraftStatus, PlanningDraftStatus]]:
-        return [
-            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.READY),
-            (PlanningDraftStatus.READY, PlanningDraftStatus.COLLECTING),
-            (PlanningDraftStatus.READY, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.CANDIDATE_READY),
-            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.FAILED),
-            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.CANCELLED),
-            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.READY),  # 重启孤儿恢复
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.READY),
-            # 候选期：确认修改 / 接受候选
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.EDIT_REQUESTED),
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.APPROVED),
-            # 一次最终保存的原子协调器出口。
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.EDIT_REQUESTED),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.READY),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.COLLECTING),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.READY),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.COLLECTING),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.EDIT_REQUESTED),
-            (PlanningDraftStatus.CONFIRMED, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.FAILED, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.CANCELLED, PlanningDraftStatus.GENERATING),
-        ]
-
     def test_allowed_transitions_accepted(self):
-        for current, target in self._transition_pairs():
-            # 不抛异常即通过
-            validate_status_transition(current, target)
+        validate_status_transition(
+            PlanningDraftStatus.COLLECTING, PlanningDraftStatus.READY)
+        validate_status_transition(
+            PlanningDraftStatus.READY, PlanningDraftStatus.COLLECTING)
 
     @pytest.mark.parametrize(
         "current,target",
         [
-            # GENERATING→READY（重启孤儿恢复）是合法出口，不在禁止之列。
-            (PlanningDraftStatus.GENERATING, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.GENERATING),
-            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.READY, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.FAILED),
-            (PlanningDraftStatus.CONFIRMED, PlanningDraftStatus.FAILED),
-            (PlanningDraftStatus.CONFIRMED, PlanningDraftStatus.CANCELLED),
-            (PlanningDraftStatus.FAILED, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.CANCELLED, PlanningDraftStatus.CONFIRMED),
-            # 收集/修改阶段仍不能绕过可用工作稿直接保存。
-            (PlanningDraftStatus.CANDIDATE_READY, PlanningDraftStatus.COLLECTING),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.CONFIRMED),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.APPROVED),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.FAILED),
-            (PlanningDraftStatus.EDIT_REQUESTED, PlanningDraftStatus.CANCELLED),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.FAILED),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.CANCELLED),
-            (PlanningDraftStatus.APPROVED, PlanningDraftStatus.APPROVED),
+            # 同态转移不经转移表（派生层同态幂等放行），校验层拒绝。
+            (PlanningDraftStatus.COLLECTING, PlanningDraftStatus.COLLECTING),
+            (PlanningDraftStatus.READY, PlanningDraftStatus.READY),
         ],
     )
     def test_forbidden_transitions_rejected(self, current, target):
@@ -193,118 +146,21 @@ class TestStatusTransitions:
         for status in PlanningDraftStatus:
             assert status in _ALLOWED_STATUS_TRANSITIONS
 
-    def test_edit_returns_confirmed_draft_to_ready(self):
-        """CONFIRMED 草稿编辑后回到 READY/COLLECTING（不覆盖既有 revision）。"""
-        draft = PlanningDraft(
-            draft_id="draft-x", thread_id="t", actor_user_id="u",
-            status=PlanningDraftStatus.CONFIRMED,
-            requirements=PlanningRequirements(),
-            manual_preferences=(), favorite_preferences=(),
-            version=1, created_at="now", updated_at="now",
-        )
+    def test_edit_derives_collecting_when_requirements_become_incomplete(self):
+        """READY 草稿清空偏好来源后派生 COLLECTING（转移经校验）。"""
+        draft = _apply(_draft(favorites=[_entry()]))
+        assert draft.status is PlanningDraftStatus.READY
         updated = apply_field_updates(
             draft,
             [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
+            manual_entries=[], favorite_entries=[],
         )
-        assert updated.status in (
-            PlanningDraftStatus.READY, PlanningDraftStatus.COLLECTING,
-        )
+        assert updated.status is PlanningDraftStatus.COLLECTING
+        assert not compute_readiness(updated).ready
         assert updated.version == draft.version + 1
 
     def test_new_draft_starts_collecting(self):
         assert _draft(favorites=[_entry()]).status is PlanningDraftStatus.COLLECTING
-
-
-# ── 候选期修改语义（派生 EDIT_REQUESTED；原候选保留） ────────────────
-
-def _candidate_phase_draft(status: PlanningDraftStatus, *, version: int = 7):
-    """构造候选期草稿（字段齐备；直接注入状态，不经转移路径）。"""
-    draft = _apply(_draft(favorites=[_entry()]))
-    return PlanningDraft(
-        draft_id=draft.draft_id, thread_id=draft.thread_id,
-        actor_user_id=draft.actor_user_id, status=status,
-        requirements=draft.requirements,
-        manual_preferences=draft.manual_preferences,
-        favorite_preferences=draft.favorite_preferences,
-        version=version, created_at=draft.created_at, updated_at=draft.updated_at,
-    )
-
-
-class TestCandidatePhaseEdits:
-    """候选期三态字段修改一律派生 EDIT_REQUESTED（不回收集期）。"""
-
-    @pytest.mark.parametrize("phase_status", [
-        PlanningDraftStatus.CANDIDATE_READY,
-        PlanningDraftStatus.EDIT_REQUESTED,
-        PlanningDraftStatus.APPROVED,
-    ])
-    def test_edit_in_candidate_phase_derives_edit_requested(self, phase_status):
-        draft = _candidate_phase_draft(phase_status)
-        updated = apply_field_updates(
-            draft,
-            [{"field": "travel_days", "value": 5, "source": "user_input"}],
-        )
-        assert updated.status is PlanningDraftStatus.EDIT_REQUESTED
-        assert updated.version == draft.version + 1
-
-    def test_edit_making_draft_not_ready_stays_edit_requested(self):
-        """候选期修改后未就绪停留 EDIT_REQUESTED（start gate 422 拦截），
- 不得重置回 COLLECTING/READY。以显式空勾选 + 空其余收藏（三态语义）
- 清掉全部偏好来源制造未就绪（受控字段不接受空值，清字段不是 PATCH
- 语义）。"""
-        draft = _candidate_phase_draft(PlanningDraftStatus.CANDIDATE_READY)
-        updated = apply_field_updates(
-            draft,
-            [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
-            manual_entries=[], favorite_entries=[],
-        )
-        assert updated.status is PlanningDraftStatus.EDIT_REQUESTED
-        assert not compute_readiness(updated).ready
-
-    def test_not_ready_edit_requested_start_gate_rejects_with_missing(self):
-        draft = _candidate_phase_draft(PlanningDraftStatus.EDIT_REQUESTED)
-        unready = apply_field_updates(
-            draft,
-            [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
-            manual_entries=[], favorite_entries=[],
-        )
-        assert not compute_readiness(unready).ready
-        with pytest.raises(HarnessRuntimeError) as exc_info:
-            TravelPlanningCoordinator.start_gate(unready)
-        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
-
-    def test_edit_requested_self_transition_allows_continued_edits(self):
-        """EDIT_REQUESTED 继续修改 = 自环（version 递增，状态不变）。"""
-        draft = _candidate_phase_draft(PlanningDraftStatus.EDIT_REQUESTED)
-        updated = apply_field_updates(
-            draft,
-            [{"field": "special_requests", "value": "避开节假日", "source": "user_input"}],
-        )
-        assert updated.status is PlanningDraftStatus.EDIT_REQUESTED
-        assert updated.version == draft.version + 1
-
-    @pytest.mark.parametrize("phase_status", [
-        PlanningDraftStatus.FAILED, PlanningDraftStatus.CANCELLED,
-    ])
-    def test_non_candidate_phase_edit_behavior_unchanged(self, phase_status):
-        """不回归：FAILED/CANCELLED 编辑仍派生 COLLECTING/READY（既有语义）。"""
-        draft = _candidate_phase_draft(phase_status)
-        updated = apply_field_updates(
-            draft,
-            [{"field": "travel_days", "value": 4, "source": "user_input"}],
-        )
-        assert updated.status in (
-            PlanningDraftStatus.COLLECTING, PlanningDraftStatus.READY,
-        )
-
-    def test_generating_edit_still_rejected(self):
-        draft = _candidate_phase_draft(PlanningDraftStatus.GENERATING)
-        with pytest.raises(HarnessRuntimeError) as exc_info:
-            apply_field_updates(
-                draft,
-                [{"field": "travel_days", "value": 4, "source": "user_input"}],
-            )
-        assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
 
 
 # ── 稳定 heritage identity ───────────────────────────────────────────────

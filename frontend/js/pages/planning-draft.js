@@ -433,9 +433,6 @@
                     state.delivery = view?.delivery || null;
                     renderDraftState();
                     setStartButton();
-                    if (draft.status === 'failed') {
-                        setStatus('当前行程生成未完成，可调整规划后重新生成。', true);
-                    }
                     renderSnapshot();
                     return state.delivery;
                 });

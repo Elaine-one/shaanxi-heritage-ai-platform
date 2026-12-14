@@ -32,9 +32,9 @@ def test_report_generation_auto_saves_without_manual_save_flow():
                 const tid = '11111111-1111-4111-8111-111111111111';
                 const did = '22222222-2222-4222-8222-222222222222';
                 const rid = '33333333-3333-4333-8333-333333333333';
-                window.testDraft = {thread_id:tid, draft_id:did, status:'candidate_ready', version:1,
+                window.testDraft = {thread_id:tid, draft_id:did, status:'ready', version:1,
                     readiness:{ready:true, summary_lines:[], missing_fields:[]}, choice_cards:[]};
-                window.testCandidate = {draft_status:'candidate_ready', revision_id:rid, days:[{day_index:1, stops:[],blocks:[]}],
+                window.testCandidate = {draft_status:'ready', revision_id:rid, days:[{day_index:1, stops:[],blocks:[]}],
                     narration:null, blocking_items:[], pending_items:[],tradeoffs:[]};
                 window.testPosts = []; window.testOpens = []; window.testCalls = 0;
                 window.WorkbenchReportPanel = {open:(url) => {testOpens.push(url);return true;}};
