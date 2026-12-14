@@ -24,7 +24,10 @@ from Agent.infrastructure.persistence import PersistenceConfigError
 
 class TestFailClosedComposition:
     def test_missing_env_raises_no_fallback(self):
-        """环境变量缺失：组合根直接抛 PersistenceConfigError，绝不回退内存替身。"""
+        """凭据缺失：组合根直接抛 PersistenceConfigError，绝不回退内存替身。
+
+        连接位置（host/port/库名/池大小）有本机惯例默认，不列入缺失报告。
+        """
         with pytest.raises(PersistenceConfigError) as exc:
             build_canonical_deps_from_env(
                 env={},
@@ -32,7 +35,7 @@ class TestFailClosedComposition:
                 identity_provider=object(),  # type: ignore[arg-type]
             )
         message = str(exc.value)
-        for key in ("HOST", "PORT", "NAME", "USER", "PASSWORD", "POOL_SIZE"):
+        for key in ("USER", "PASSWORD"):
             assert f"AGENT_DB_{key}" in message, key
         assert "://" not in message
         assert "mysql://" not in message

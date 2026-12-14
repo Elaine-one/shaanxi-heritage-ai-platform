@@ -32,15 +32,16 @@ from Agent.threads.recovery import (
 
 class TestFailClosedComposition:
     def test_missing_env_raises_no_fallback(self):
-        """环境变量缺失：必须抛 PersistenceConfigError，绝不静默降级内存替身。
+        """凭据缺失：必须抛 PersistenceConfigError，绝不静默降级内存替身。
 
  错误消息可列出缺失键名（键名不是秘密），但不含连接串形态内容。
+ 连接位置（host/port/库名/池大小）有本机惯例默认，不列入缺失报告。
  """
         with pytest.raises(PersistenceConfigError) as exc:
             build_persistence_from_env(env={})
         message = str(exc.value)
-        # fail-closed：六键全部列入缺失报告
-        for key in ("HOST", "PORT", "NAME", "USER", "PASSWORD", "POOL_SIZE"):
+        # fail-closed：凭据键全部列入缺失报告
+        for key in ("USER", "PASSWORD"):
             assert f"AGENT_DB_{key}" in message, key
         # 不含连接串/凭据值形态
         assert "://" not in message

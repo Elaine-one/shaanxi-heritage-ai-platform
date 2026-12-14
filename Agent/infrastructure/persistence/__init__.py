@@ -27,8 +27,12 @@ from .composition import (
     build_persistence_from_env,
 )
 from .config import (
+    DEFAULT_DB_HOST,
+    DEFAULT_DB_PORT,
+    DEFAULT_DB_POOL_SIZE,
     MYSQL_CHARSET,
     PERSISTENCE_DB_ENV_KEYS,
+    REQUIRED_DB_ENV_KEYS,
     REQUIRED_DATABASE_NAME,
     PersistenceConfig,
     PersistenceConfigError,
@@ -49,6 +53,10 @@ from .transcript_store import MySqlTranscriptStore
 __all__ = [
     # 配置
     "PERSISTENCE_DB_ENV_KEYS",
+    "REQUIRED_DB_ENV_KEYS",
+    "DEFAULT_DB_HOST",
+    "DEFAULT_DB_PORT",
+    "DEFAULT_DB_POOL_SIZE",
     "REQUIRED_DATABASE_NAME",
     "MYSQL_CHARSET",
     "PersistenceConfig",
