@@ -3,7 +3,7 @@ FROM python:3.11-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential default-libmysqlclient-dev pkg-config \
+        build-essential default-libmysqlclient-dev pkg-config fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir uv==0.12.2

@@ -189,24 +189,22 @@ def generate_captcha(length=4, width=390, height=45):
                 outline=None
             )
         
-        # 字体设置
+        # 字体设置：优先仓库自带字体（跨平台一致，容器内无系统字体目录时
+        # 也能渲染到目标字号；见 heritage_api/fonts/，含 LICENSE_DEJAVU.txt）
         font = None
         font_size = 32
-        
-        # 优先尝试Windows系统字体
-        windows_fonts = [
-            r'C:\Windows\Fonts\arial.ttf',
-            r'C:\Windows\Fonts\cour.ttf',
-        ]
-        
-        for font_path in windows_fonts:
-            if os.path.exists(font_path):
-                font = ImageFont.truetype(font_path, font_size)
-                break
-        
-        # 回退到默认字体
+
+        bundled_font = os.path.join(os.path.dirname(__file__), 'fonts', 'DejaVuSans-Bold.ttf')
+        if os.path.exists(bundled_font):
+            font = ImageFont.truetype(bundled_font, font_size)
+
+        # 仍无匹配时按目标字号加载 Pillow 内置字体（新版 Pillow 支持 size，
+        # 避免 load_default 的极小位图字让验证码变得不可读）
         if not font:
-            font = ImageFont.load_default()
+            try:
+                font = ImageFont.load_default(size=font_size)
+            except TypeError:
+                font = ImageFont.load_default()
         
         # 绘制文本
         try:
