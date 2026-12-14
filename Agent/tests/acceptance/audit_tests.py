@@ -96,7 +96,12 @@ _PROD_TEXT_CACHE: list[str] | None = None
 
 
 def _production_corpus() -> list[str]:
-    """一次性载入生产代码全文（索引复用；避免逐模块遍历文件）。"""
+    """一次性载入生产代码全文（索引复用；避免逐模块遍历文件）。
+
+    env 模板与本地 .env 一并纳入：工厂类能力经环境变量按 ``module:attr``
+    字符串装配，其引用只出现在 env，不在 .py 文本里。.env 只读入内存做
+    文本匹配，不输出、不落盘。
+    """
     global _PROD_TEXT_CACHE
     if _PROD_TEXT_CACHE is None:
         texts: list[str] = []
@@ -105,6 +110,15 @@ def _production_corpus() -> list[str]:
             if not directory.exists():
                 continue
             for path in directory.rglob("*.py"):
+                try:
+                    texts.append(path.read_text(encoding="utf-8"))
+                except OSError:
+                    continue
+        for template in (
+            ".env.example", ".env.maintenance.example", ".env", ".env.maintenance",
+        ):
+            path = AGENT_ROOT / template
+            if path.exists():
                 try:
                     texts.append(path.read_text(encoding="utf-8"))
                 except OSError:
