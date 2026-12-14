@@ -68,6 +68,7 @@ class PersistenceComponents:
         recovery_store: MemoryRecoveryStore | None = None,
         planning_store: "MySqlPlanningDraftStore | None" = None,
         research_store: "MySqlThreadResearchStore | None" = None,
+        report_objects=None,
     ) -> None:
         self.pool = pool
         self.thread_store = thread_store
@@ -92,7 +93,9 @@ class PersistenceComponents:
             else MySqlPlanningDraftStore(pool)
         )
         self.research_store = research_store if research_store is not None else MySqlThreadResearchStore(pool)
-        self.report_store = MySqlReportStore(pool)
+        # 报告正文的对象存储（MinIO）；None 时正文留在 MySQL content 列。
+        self.report_objects = report_objects
+        self.report_store = MySqlReportStore(pool, objects=report_objects)
         self.conversation_summary_store = MySqlConversationSummaryStore(pool)
         self.execution_archive = MySqlExecutionArchive(pool)
         # 执行现场退休台账（run_retirements）：只记有界证明与阶段。
@@ -108,12 +111,14 @@ def build_persistence_components(
     config: PersistenceConfig,
     *,
     apply_migrations: bool = True,
+    report_objects=None,
 ) -> PersistenceComponents:
     """按已校验配置装配持久化组件。
 
     ``apply_migrations=True``（默认）时执行版本化迁移（幂等：已应用即跳过）。
     迁移器只执行前向安全 DDL，不 drop/truncate/重建表；受控的索引替换
-    例外由 schema 迁移器单独限定。
+    例外由 schema 迁移器单独限定。``report_objects`` 为报告正文的对象
+    存储实现（MinIO）；``None`` 时正文留在 MySQL content 列。
     """
     pool = PersistenceConnectionPool(config)
     try:
@@ -130,7 +135,8 @@ def build_persistence_components(
         checkpoint_provider=MySqlCheckpointProvider(pool),
         event_store=MySqlRuntimeEventStore(pool),
         plan_store=plan_store,
-        artifact_store=MySqlArtifactStore(pool, plan_store),
+        artifact_store=MySqlArtifactStore(pool, plan_store, objects=report_objects),
+        report_objects=report_objects,
     )
 
 

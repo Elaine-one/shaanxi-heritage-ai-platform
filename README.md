@@ -204,96 +204,80 @@ shaanxi-heritage-ai-platform/
 
 ## 🚀 快速开始
 
-### 环境要求
-
-| 组件      | 版本     | 用途                |
-| :------ | :----- | :---------------- |
-| Python  | 3.11+  | Agent 与后端运行环境 |
-| Node.js | 18+    | admin-frontend 构建 |
-| MySQL   | 8.0+   | 数据存储              |
-| Redis   | 6.0+   | 缓存与会话             |
-| Neo4j   | 5.0+   | 知识图谱存储（可选）   |
-
-### 安装部署
+### 方式一：Docker Compose（推荐）
 
 ```bash
-# 1. 克隆项目
 git clone https://github.com/Elaine-one/shaanxi-heritage-ai-platform.git
 cd shaanxi-heritage-ai-platform
 
-# 2. 安装后端依赖
-pip install -r backend/requirements.txt
-pip install -r Agent/requirements.txt
-
-# 3. 配置环境变量
-cp backend/.env.example backend/.env
+# 1. 准备配置（只需填凭据：模型 API Key、地图 Key、数据库密码）
 cp Agent/.env.example Agent/.env
+cp backend/.env.example backend/.env
 
-# 4. 初始化数据库
-cd backend && python manage.py migrate
+# 2. 启动整套服务（MySQL、Redis、Neo4j、MinIO、Agent、Django、Nginx）
+docker compose up --build
 
-# 5. 启动服务
-# 终端1: Django 后端
-cd backend && python manage.py runserver
+# 默认镜像包含本地知识检索（BGE + Chroma）；如需更轻的镜像：
+# INSTALL_KNOWLEDGE=0 docker compose build agent
+```
 
-# 终端2: 新版 Agent 服务（Canonical API，监听 8010）
-# 需在仓库根目录、装有 Agent 依赖的 Conda 环境激活后运行（详见 Agent/README.md）
-python -m Agent.bootstrap.dev_server
+访问 <http://localhost>。MySQL 映射在 3307，避免与本机 3306 冲突。
+非遗业务数据可通过 `python manage.py import_heritage_data` 导入（见
+[`backend/README.md`](backend/README.md)）。
 
-# 终端3: 管理后台前端 (开发模式，端口 3000)
-cd admin-frontend && npm install && npm run dev
+### 方式二：本地开发（uv）
 
-# 终端3 (备选): 管理后台前端构建生产包
-# cd admin-frontend && npm install && npm run build
-# 构建产物输出到 backend/admin_static/，通过 Django /vue-admin/ 访问
+```bash
+# 只起基础设施（也可用本机已安装的服务）
+docker compose up -d mysql redis neo4j minio
+
+# Agent 服务（Python 3.11）
+cd Agent && uv sync --extra knowledge
+uv run python -m Agent.bootstrap.dev_server
+
+# Django 后端
+cd backend && uv sync
+uv run python manage.py migrate
+uv run python manage.py runserver
 ```
 
 ### 访问地址
 
-| 服务          | 地址                           | 说明                    |
-| :---------- | :--------------------------- | :-------------------- |
-| 🌐 前端首页     | <http://localhost:8000>      | 主界面                   |
-| 📡 API 文档   | <http://localhost:8000/api>  | RESTful API           |
-| 🤖 Agent 文档 | <http://localhost:8010/api/v1/docs> | Canonical FastAPI 文档            |
-| 🛠️ 管理后台开发 | <http://localhost:3000>      | admin-frontend (开发模式) |
-| 🛠️ 管理后台生产 | <http://localhost:8000/vue-admin/> | admin-frontend (生产模式) |
+| 服务          | Compose 地址                          | 本地开发地址                          |
+| :---------- | :---------------------------------- | :------------------------------- |
+| 🌐 前端首页     | <http://localhost>             | <http://localhost:8000>          |
+| 🤖 Agent 文档 | <http://localhost:8011/api/v1/docs> | <http://localhost:8010/api/v1/docs> |
+| 📡 Django API | <http://localhost:8001/api>         | <http://localhost:8000/api>      |
+| 🗄️ MinIO 控制台 | <http://localhost:9001>            | —                                |
 
 ***
 
 ## 🔧 配置说明
 
-### 必需配置项
+模板只列需要本机决定的键，其余（采样温度、超时、重试、流式、单次输出上限、
+数据库连接位置、Run 安全上限）都有内置默认值。
 
 ```bash
-# backend/.env
-DJANGO_SECRET_KEY=your_secret_key
-DB_PASSWORD=your_db_password
-REDIS_HOST=127.0.0.1
-BAIDU_MAP_AK=your_baidu_ak
-CANONICAL_AGENT_SERVICE_URL=http://127.0.0.1:8010
+# backend/.env：Django 凭据与业务库账号
+DJANGO_SECRET_KEY=...
+DB_USER=...
+DB_PASSWORD=...
+BAIDU_MAP_AK=...
 
-# Agent/.env
-LLM_PROVIDER=dashscope
-LLM_API_KEY=your_api_key
-LLM_MODEL=qwen-plus
-
-# 地图服务 (Agent)
-AMAP_API_KEY=your_amap_api_key
-MAP_PROVIDER=amap          # amap | baidu
+# Agent/.env：模型端点与外部服务凭据
+LLM_PROVIDER=openai_compatible
+LLM_API_KEY=...
+LLM_BASE_URL=...
+LLM_MODEL=...
+AMAP_API_KEY=...
+NEO4J_PASSWORD=...
 ```
 
 ### 多厂商 LLM 配置
 
-| 厂商               | LLM\_PROVIDER | 默认模型           |
-| :--------------- | :------------ | :------------- |
-| 通义千问 (DashScope) | `dashscope`   | qwen-plus      |
-| 智谱 GLM           | `zhipu`       | glm-4          |
-| DeepSeek         | `deepseek`    | deepseek-chat  |
-| OpenAI           | `openai`      | gpt-4o         |
-| Moonshot         | `moonshot`    | moonshot-v1-8k |
-| Ollama           | `ollama`      | llama3         |
-
-> 模型配置只维护一套 `LLM_*` 环境变量；Run 限额使用 `AGENT_RUN_*`。完整说明见 [`Agent/README.md`](Agent/README.md) 与 [`Agent/docs/v1.0/`](Agent/docs/v1.0/README.md)。
+模型统一走 OpenAI-compatible 接口，`LLM_PROVIDER` 可选已登记服务商
+（`dashscope`、`zhipu`、`openai_compatible` 等），换模型只改这一组 `LLM_*`
+变量。完整说明见 [`Agent/README.md`](Agent/README.md)。
 
 ***
 

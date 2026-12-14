@@ -1,0 +1,176 @@
+# Full stack for local development and demos:
+#   docker compose up --build
+# Web entry: http://localhost  (nginx -> frontend, Django, Agent)
+# Credentials come from Agent/.env and backend/.env (never committed) plus the
+# defaults below; override with a root .env file or the shell environment.
+
+name: shaanxi-heritage
+
+# Bounded container logs keep long-running debugging sessions readable.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root-dev-password}
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:-heritage-dev-password}
+    ports:
+      - "127.0.0.1:3307:3306"  # host-local only; 3306 stays with the host
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1",
+             "-p${MYSQL_ROOT_PASSWORD:-root-dev-password}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  neo4j:
+    image: neo4j:5
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-neo4j-dev-password}
+    ports:
+      - "127.0.0.1:7687:7687"
+      - "127.0.0.1:7474:7474"
+    volumes:
+      - neo4j-data:/data
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio-dev-password}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+
+  # The agent creates the reports bucket on first use (bucket_exists/make_bucket),
+  # so no separate provisioning step is needed.
+
+  agent:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: docker/agent.Dockerfile
+      args:
+        # Full retrieval (BGE/Chroma) by default; set 0 for a slim image.
+        INSTALL_KNOWLEDGE: ${INSTALL_KNOWLEDGE:-1}
+    restart: unless-stopped
+    env_file:
+      - Agent/.env
+    environment:
+      AGENT_DEV_HOST: 0.0.0.0
+      AGENT_DEV_PORT: "8010"
+      AGENT_DB_HOST: mysql
+      AGENT_DB_PORT: "3306"
+      AGENT_DB_USER: heritage
+      AGENT_DB_PASSWORD: ${MYSQL_APP_PASSWORD:-heritage-dev-password}
+      AGENT_CHECKPOINT_DB: Agent/data/runtime/checkpoint.db
+      AGENT_DEV_IDENTITY_VERIFY_URL: http://backend:8000/api/agent-auth/verify/
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-neo4j-dev-password}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio-dev-password}
+      MINIO_BUCKET: heritage-reports
+      # Knowledge retrieval uses the corpus, index and BGE model under the
+      # mounted Agent/data (paths come from Agent/.env).
+    volumes:
+      - ./Agent/data:/app/Agent/data
+      - ./Agent/logs:/app/Agent/logs
+    ports:
+      - "127.0.0.1:8011:8010"  # direct agent access for debugging
+    depends_on:
+      mysql:
+        condition: service_healthy
+      neo4j:
+        condition: service_started
+      minio:
+        condition: service_started
+
+  backend:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    env_file:
+      - backend/.env
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: heritage
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:-heritage-dev-password}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      CANONICAL_AGENT_SERVICE_URL: http://agent:8010
+      # The agent verifies sessions with Host=backend:8000 inside the network.
+      ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      # Origins added by the gateway port.
+      CORS_ALLOWED_ORIGINS: http://localhost,http://127.0.0.1
+      CSRF_TRUSTED_ORIGINS: http://localhost,http://127.0.0.1
+    ports:
+      - "127.0.0.1:8001:8000"  # direct backend access for debugging
+    # Apply migrations on first start, then serve through gunicorn.
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+      gunicorn heritage_project.wsgi:application --bind 0.0.0.0:8000
+      --workers 2 --timeout 120 --access-logfile - --error-logfile -"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      agent:
+        condition: service_started
+
+  nginx:
+    logging: *default-logging
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend:/srv/frontend:ro
+      - ./backend/static:/srv/backend-static:ro
+      - ./backend/media:/srv/backend-media:ro
+      - ./backend/admin_static:/srv/admin-static:ro
+      - ./html:/srv/errors:ro
+      - nginx-logs:/var/log/nginx
+    ports:
+      - "80:80"
+    depends_on:
+      - agent
+      - backend
+
+volumes:
+  mysql-data:
+  neo4j-data:
+  minio-data:
+  nginx-logs:

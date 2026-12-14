@@ -106,7 +106,7 @@ def _build_persistent(monkeypatch, *, env: dict, tmp_path: Path):
     monkeypatch.setattr(comp, "load_persistence_config",
                         lambda env=None: {"fake": True})
     monkeypatch.setattr(comp, "build_persistence_components",
-                        lambda config, apply_migrations=True: _Persistence())
+                        lambda config, **kwargs: _Persistence())
     monkeypatch.setattr(comp, "PersistentHeritageHarness",
                         lambda **kwargs: _ForbiddenHarness(**kwargs))
     return comp.build_canonical_persistent_composition(

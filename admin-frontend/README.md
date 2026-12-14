@@ -299,7 +299,7 @@ location /api/ {
 ## 📬 联系方式
 
 - **项目维护者**: elaine
-- **邮箱**: onee20589@gmail.com
+- **邮箱**: l2135772908@gmail.com
 - **项目链接**: [GitHub Repository](https://github.com/Elaine-one/shaanxi-heritage-ai-platform)
 
 ---

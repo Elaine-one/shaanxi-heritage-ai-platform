@@ -107,26 +107,18 @@ backend/
 
 | 组件 | 版本 | 用途 |
 |:---|:---|:---|
-| Python | 3.8+ | 后端运行环境 |
+| Python | 3.11+ | 后端运行环境（uv 管理依赖） |
 | MySQL | 8.0+ | 数据存储 |
 | Redis | 6.0+ | 缓存与会话 |
 
 ### 安装部署
 
 ```bash
-# 1. 安装依赖
-pip install -r requirements.txt
+# 1. 安装依赖（uv；也可用仓库根目录的 docker compose 直接起整套）
+uv sync
 
-# 2. 配置环境变量
+# 2. 配置环境变量（只需凭据；连接位置与默认值内置）
 cp .env.example .env
-
-# 3. 编辑 .env 配置必要参数
-DJANGO_SECRET_KEY=your_secret_key_here
-DB_NAME=heritage_db
-DB_USER=root
-DB_PASSWORD=your_password
-REDIS_HOST=127.0.0.1
-BAIDU_MAP_AK=your_baidu_map_ak
 ```
 
 ### 数据库初始化
@@ -374,7 +366,7 @@ celery -A heritage_project beat -l info
 ## 📬 联系方式
 
 - **项目维护者**: elaine
-- **邮箱**: onee20589@gmail.com
+- **邮箱**: l2135772908@gmail.com
 - **项目链接**: [GitHub Repository](https://github.com/Elaine-one/shaanxi-heritage-ai-platform)
 
 ---

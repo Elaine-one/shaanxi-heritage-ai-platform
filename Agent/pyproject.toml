@@ -1,0 +1,70 @@
+[project]
+name = "heritage-agent"
+version = "0.1.0"
+description = "Conversational heritage travel-planning agent (FastAPI + LangGraph)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.104",
+    "uvicorn[standard]>=0.24",
+    "pydantic>=2.5",
+    "httpx>=0.25",
+    "PyMySQL>=1.1",
+    "aiosqlite>=0.20",
+    "langchain==1.4.3",
+    "langchain-core==1.6.7",
+    "langgraph==1.2.14",
+    "langgraph-checkpoint==4.2.0",
+    "langgraph-checkpoint-sqlite>=3.1.1",
+    "langgraph-prebuilt==1.1.0",
+    "langgraph-sdk>=0.4.10",
+    "mcp>=1.27,<2",
+    "minio>=7.2",
+    "neo4j>=5",
+    "python-dotenv>=1.0",
+    "PyYAML>=6",
+    "jsonschema>=4",
+    "Markdown>=3.4",
+    "loguru>=0.7",
+]
+
+[project.optional-dependencies]
+# Local embedding + vector index for knowledge retrieval (heavy: pulls torch).
+knowledge = [
+    "chromadb>=0.4",
+    "sentence-transformers>=2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.21",
+]
+
+[tool.uv]
+# The service runs from the source tree; ``python -m Agent...`` with the
+# repository root as working directory (also in the container).
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".."]  # 从 Agent/ 运行，仓库根提供 ``Agent`` 包
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
+    "ignore::UserWarning",
+]
+log_cli = true
+log_cli_level = "WARNING"
+markers = [
+    "unit: Unit tests without external services",
+    "component: Component tests with mocked dependencies",
+    "api: API endpoint tests",
+    "contract: Stable cross-module and API contract tests",
+    "integration: Integration tests (requires external services)",
+    "slow: Slow tests",
+    "evaluation: Offline quality and benchmark evaluations",
+    "e2e_browser: Opt-in browser E2E (HERITAGE_E2E_BROWSER=1; skipped by default)",
+]

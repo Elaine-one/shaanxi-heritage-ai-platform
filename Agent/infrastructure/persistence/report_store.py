@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode, utc_now
@@ -12,6 +13,8 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import (
     ReportGoal, REPORT_TERMINATION_REASONS, terminal_operation_outcome)
 from Agent.runtime import HarnessRuntimeError
+
+_LOG = logging.getLogger(__name__)
 
 _FIELDS = ("operation_id", "owner_user_id", "thread_id", "plan_id", "request_key",
            "source_revision_id", "requirements_version", "expected_latest_report_id", "input_fingerprint",
@@ -51,8 +54,10 @@ def _record(row):
 
 
 class MySqlReportStore:
-    def __init__(self, pool):
+    def __init__(self, pool, objects=None):
         self._pool = pool
+        # 报告正文的对象存储（MinIO）；None 时正文留在 MySQL content 列。
+        self._objects = objects
 
     @staticmethod
     def _owned_thread(cursor, thread_id, actor):
@@ -433,8 +438,25 @@ class MySqlReportStore:
                            "updated_at=%s WHERE operation_id=%s",
                            (assessment, artifact_id, now, operation_id))
             cursor.execute("UPDATE plans SET latest_report_id=%s WHERE plan_id=%s", (artifact_id, operation["plan_id"]))
-            return {**operation, "status": "saved", "assessment": assessment,
-                    "result_artifact_id": artifact_id, "updated_at": now}
+            result = {**operation, "status": "saved", "assessment": assessment,
+                      "result_artifact_id": artifact_id, "updated_at": now}
+        # 发布已提交：旁路归档到对象存储（审计用，静默；失败不影响发布）。
+        self._archive_report(owner=actor, created_at=now, plan_id=operation["plan_id"],
+                             report_version=version, content=content)
+        return result
+
+    def _archive_report(self, *, owner, created_at, plan_id, report_version, content):
+        """静默归档：只记日志，绝不向发布路径抛错（审计副本非业务真相）。"""
+        if self._objects is None:
+            return
+        from Agent.infrastructure.object_store import report_object_key
+
+        try:
+            key = report_object_key(owner, created_at, plan_id, report_version)
+            self._objects.put(key, content.encode("utf-8"),
+                              content_type="text/html; charset=utf-8")
+        except Exception as exc:  # noqa: BLE001 — 归档失败不阻断发布
+            _LOG.warning("report archive skipped (%s)", type(exc).__name__)
 
     def bind_attempt(self, operation_id, *, actor, run_id, execution_token, allow_terminal=False):
         scope = self.get(operation_id, actor)

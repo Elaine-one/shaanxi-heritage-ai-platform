@@ -71,8 +71,11 @@ def _declared_tool_names() -> set[str]:
  地方都不会出现。
  """
     names: set[str] = set()
+    # 只扫实现源码：虚拟环境、运行数据与文档不参与（.venv 里第三方包含
+    # 非 UTF-8 编码的示例文件，误入会让本守卫因解码失败而失败）。
+    skipped = {"tests", "skills", ".venv", "__pycache__", "data", "logs", "docs"}
     for path in sorted(_AGENT_DIR.rglob("*.py")):
-        if "tests" in path.parts or "skills" in path.parts:
+        if skipped & set(path.parts):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

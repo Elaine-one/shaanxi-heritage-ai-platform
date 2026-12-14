@@ -251,7 +251,7 @@ class TestReadinessProbeInjection:
 
         monkeypatch.setattr(
             comp, "build_persistence_components",
-            lambda config, *, apply_migrations=True: _FakeComponents(),
+            lambda config, **kwargs: _FakeComponents(),
         )
         result = build_canonical_deps_from_env(
             env=self._VALID_ENV,

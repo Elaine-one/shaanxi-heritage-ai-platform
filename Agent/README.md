@@ -4,18 +4,20 @@ Agent 为非遗问答、旅行规划和 HTML 攻略提供对话服务。运行�
 
 ## 本地启动
 
-在 Git 根目录激活项目 Python 环境并安装根目录依赖，按 [.env.example](.env.example) 配置 `Agent/.env`。本机完整回归使用 Conda `langchain_v1`。
+依赖用 [uv](https://docs.astral.sh/uv/) 管理（`pyproject.toml` + `uv.lock`），按 [.env.example](.env.example) 配置 `Agent/.env`。基础数据（MySQL/Redis/Neo4j/MinIO）可用仓库根目录的 `docker compose up -d mysql redis neo4j minio` 启动。
+
+```bash
+cd Agent
+uv sync --extra knowledge   # 知识检索能力（本地 BGE 嵌入 + Chroma）
+uv run python -m Agent.bootstrap.dev_server
+```
 
 启动前准备：
 
 - Django 网站与身份服务默认运行在 `127.0.0.1:8000`，按[根目录说明](../README.md)配置。
-- `AGENT_DB_*` 指向专用状态库 `heritage_agent_v1`，保存会话、执行、规划及知识发布元数据。
+- `AGENT_DB_*` 默认 `localhost:3306` + `heritage_agent_v1`，只需提供用户名与密码。
 - `LLM_*` 配置对话模型；地图、知识与图谱能力按配置启用。
 - 使用 RAG 时准备已发布 collection 和本地 BGE 模型，使用图谱时准备只读 Neo4j 连接。
-
-```powershell
-python -m Agent.bootstrap.dev_server
-```
 
 默认监听 8010：[API 文档](http://127.0.0.1:8010/api/v1/docs)、[live](http://127.0.0.1:8010/api/v1/health/live)、[ready](http://127.0.0.1:8010/api/v1/health/ready)。网站登录后进入[工作台](http://127.0.0.1:8000/pages/agent-workbench.html)。健康探针表示服务装配状态，供应方实际调用需单独验证。
 
@@ -30,6 +32,7 @@ python -m Agent.bootstrap.dev_server
 | `AGENT_DEV_PUBLISHED_CORPUS_ID`、`AGENT_DEV_KNOWLEDGE_PERSIST_DIR`、`AGENT_DEV_KNOWLEDGE_MODEL_PATH` | 显式选择语料、索引目录及嵌入模型；三项同时提供 |
 | `NEO4J_*` | 在线图谱读取；在数据库支持权限划分时使用只读账号 |
 | `AGENT_DEV_TRAVEL_PROVIDER_FACTORY` | 装配规划及地图、路线、天气能力 |
+| `MINIO_*` | 可选：报告 HTML 静默归档到对象存储（按用户/日期/计划分层，审计用；读取仍走 MySQL） |
 
 完整配置以模板和读取器为准。密钥、本地配置、日志与真实对话不提交。
 

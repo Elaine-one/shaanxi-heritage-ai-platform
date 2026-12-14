@@ -716,7 +716,7 @@ def isolated_db_env():
  教训：本 harness 曾沿用进程环境的 ``AGENT_DB_*``（即开发库
  Agent/.env），一次 e2e 运行把 v11–v20 迁移应用进了开发库。此后 e2e
  fail-closed：未显式提供 ``AGENT_E2E_DB_ENV_FILE``（指向隔离实例的
- test.env）即拒绝启动；提供时以其 ``AGENT_DB_*`` 覆盖子进程环境
+ test.env，模板见 ``tests/e2e/test.env.example``）即拒绝启动；提供时以其 ``AGENT_DB_*`` 覆盖子进程环境
  （进程环境优先于 .env 文件，组合根迁移将落在隔离实例）。
 
  **显式 env 文件本身不构成隔离证明**：文件内容可能指向开发库、错误实例

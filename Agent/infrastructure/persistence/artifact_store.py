@@ -73,9 +73,11 @@ class MySqlArtifactStore:
     """Artifact 持久化（绑定不可变 Revision；幂等去重经唯一键）。"""
 
     def __init__(self, pool: PersistenceConnectionPool,
-                 plan_repo: MySqlPlanStore) -> None:
+                 plan_repo: MySqlPlanStore, objects=None) -> None:
         self._pool = pool
         self._plan_repo = plan_repo
+        # 保留对象存储引用供装配对齐；读取链路始终走 MySQL content 列。
+        self._objects = objects
 
     @staticmethod
     def _require_owner(artifact_owner: str, actor_user_id: str) -> None:

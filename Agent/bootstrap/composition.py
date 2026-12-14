@@ -53,6 +53,7 @@ from Agent.core.contracts import (
     load_runtime_limits,
 )
 from Agent.knowledge.capability import require_production_knowledge_retrieval
+from Agent.infrastructure.object_store import build_report_object_store
 from Agent.infrastructure.persistence import (
     MySqlReadinessProbe,
     PersistenceComponents,
@@ -368,7 +369,8 @@ def build_canonical_deps_from_env(
 
     config = load_persistence_config(env)
     persistence = build_persistence_components(
-        config, apply_migrations=apply_migrations
+        config, apply_migrations=apply_migrations,
+        report_objects=build_report_object_store(env),
     )
     deps = CanonicalDeps(
         harness=harness,
@@ -513,7 +515,8 @@ def build_canonical_persistent_composition(
         executor = CachingToolExecutor(executor)
     config = load_persistence_config(env)
     persistence = build_persistence_components(
-        config, apply_migrations=apply_migrations
+        config, apply_migrations=apply_migrations,
+        report_objects=build_report_object_store(env),
     )
     closeables: tuple[Callable[[], None], ...] = ()
     model_aclose = getattr(model, "aclose", None)

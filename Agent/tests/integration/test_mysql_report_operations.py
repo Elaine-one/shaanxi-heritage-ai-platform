@@ -283,3 +283,46 @@ os._exit(71)
         assert state.persistence.artifact_store.get_content(actual["result_artifact_id"], state.actor)[1]
 
 
+
+
+
+
+def test_report_body_archived_silently_after_publish(state):
+    """发布成功后静默归档审计副本：读取链路不变，对象按用户/日期分层。"""
+    import re
+    from Agent.infrastructure.object_store import InMemoryReportObjectStore
+    from Agent.infrastructure.object_store import ObjectStoreError
+
+    objects = InMemoryReportObjectStore()
+    writer = MySqlReportStore(state.persistence.pool, objects=objects)
+    operation = begin(state)
+    body = "<!doctype html><p>审计归档正文</p>"
+    saved = publish(state, operation, store=writer, content=body)
+    artifact_id = saved["result_artifact_id"]
+
+    # 应用读取仍以 MySQL content 列为准（MinIO 只做审计旁路）
+    fmt, restored = state.persistence.artifact_store.get_content(
+        artifact_id, state.actor)
+    assert fmt == "html" and restored == body
+
+    keys = objects.keys()
+    assert len(keys) == 1
+    assert re.fullmatch(
+        rf"reports/{re.escape(state.actor)}/\d{{4}}/\d{{2}}/\d{{2}}/"
+        rf"{re.escape(state.plan.plan_id)}/v1\.html",
+        keys[0],
+    ), keys[0]
+    assert objects.get(keys[0]) == body.encode("utf-8")
+
+    # 归档失败静默：发布仍 saved，读取不受影响
+    class _BrokenStore:
+        def put(self, *_args, **_kwargs):
+            raise ObjectStoreError("down")
+
+    broken = MySqlReportStore(state.persistence.pool, objects=_BrokenStore())
+    second = begin(state, key="request-2",
+                   expected_latest_report_id=saved["result_artifact_id"])
+    saved2 = publish(state, second, store=broken, content="<p>第二轮</p>")
+    assert saved2["status"] == "saved"
+    assert state.persistence.artifact_store.get_content(
+        saved2["result_artifact_id"], state.actor)[1] == "<p>第二轮</p>"
