@@ -382,10 +382,13 @@ class TestDegradeBudgetAndClock:
         # 无耗时 → 原窗口
         asyncio.run(model._degraded_call(base, elapsed=0.0))
         assert captured["remaining"] == pytest.approx(40.0)
-        # 超出窗口 → 钳到 0，次模型零网络调用即 TIMEOUT（不越 Run 截止）
-        with pytest.raises(ModelProviderFailureError) as exc:
+        # 超出窗口 → 钳到 0，次模型零网络调用即按 Run 执行上限失败（不越截止）
+        from Agent.core.contracts import ErrorCode
+        from Agent.runtime.errors import HarnessRuntimeError
+
+        with pytest.raises(HarnessRuntimeError) as exc:
             asyncio.run(model._degraded_call(base, elapsed=60.0))
-        assert exc.value.kind is ModelProviderFailureKind.TIMEOUT
+        assert exc.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
         assert captured["remaining"] == 0.0
 
     def test_carry_charged_counts_toward_reservation(self):

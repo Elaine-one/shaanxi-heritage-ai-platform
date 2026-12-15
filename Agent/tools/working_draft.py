@@ -841,7 +841,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             "operation": operation,
             "working_revision_id": new_revision.revision_id,
             "saved_statement": (
-                "本次提交已保存，工作稿当前版本即此内容；此前失败的尝试不改变"
+                "本次提交已保存，当前行程已更新；此前失败的尝试不改变"
                 "本结论，最终回复对保存状态的描述以本回执为准。"),
         }
         if operation == "update":

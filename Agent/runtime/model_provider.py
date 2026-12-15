@@ -427,6 +427,17 @@ _KIND_MESSAGES: dict[ModelProviderFailureKind, str] = {
 }
 
 
+_RUN_DEADLINE_MESSAGE = "本轮执行时间已到，尚未完成"
+
+
+def _run_deadline_error() -> HarnessRuntimeError:
+    """Run 的 wall-clock 截止点到期（与供应方故障区分，不触发降级/重试）。"""
+    return HarnessRuntimeError.from_error(
+        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+        message=_RUN_DEADLINE_MESSAGE,
+    )
+
+
 class ModelProviderFailureError(HarnessRuntimeError):
     """provider 侧失败的统一异常（携带封闭类别 + 统一 ``HarnessError``）。
 
@@ -2070,7 +2081,9 @@ class ProviderRuntimeModel:
                 or not math.isfinite(remaining)
                 or remaining <= 0
             ):
-                raise ModelProviderFailureError(ModelProviderFailureKind.TIMEOUT)
+                # 这是 Run 的 wall-clock 截止点，不是 provider 故障：必须如实
+                # 归类为执行上限，不能误导用户以为模型服务不可用。
+                raise _run_deadline_error()
             try:
                 # 这是 Run 唯一 wall-clock deadline 的剩余预算，不是 provider
                 # 自己的新限制。它包住完整重试链（请求 + backoff + 流聚合），
@@ -2080,9 +2093,7 @@ class ProviderRuntimeModel:
                         call_request, stream_sink, thinking_sink, accounting,
                         retry_key=request.run_id or "provider")
             except TimeoutError:
-                raise ModelProviderFailureError(
-                    ModelProviderFailureKind.TIMEOUT
-                ) from None
+                raise _run_deadline_error() from None
         else:
             result = await self._invoke(call_request, stream_sink, thinking_sink,
                                         accounting, retry_key=request.run_id or "provider")
@@ -2093,7 +2104,9 @@ class ProviderRuntimeModel:
             ),
             streamed=self._use_streaming,
         )
-        return replace(response, token_usage=accounting.charged if accounting else response.token_usage,
+        return replace(response,
+                       token_usage=(accounting.reported_tokens if accounting
+                                    else response.token_usage),
                        finish_reason=result.finish_reason)
 
     def _extract_ask_user(self, result: ModelCallResult) -> ModelCallResult:

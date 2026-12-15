@@ -61,7 +61,12 @@ class ModelUsageReceipts:
 class AttemptAccounting:
     def __init__(self, budget, input_estimate):
         self.budget, self.input_estimate = budget, input_estimate
+        # ``charged`` 是本次模型调用内的保守预算门（失败尝试的预留保留，
+        # 防止未知重试突破总授权预算）；``consumed`` 只记录已成功结算的
+        # 实际用量，作为 Run 的已用口径。两者分开：失败重试未成功的尝试
+        # 仍留审计回执，但成功时不应把失败尝试的整笔预留算成实际消耗。
         self.charged = 0
+        self.consumed = 0
         self.attempt = 0
 
     def reserve(self):
@@ -96,6 +101,12 @@ class AttemptAccounting:
             cached_tokens=getattr(usage, "cached_tokens", None),
             reserved_tokens=self.reservation))
         self.charged += usage.total_tokens - self.reservation
+        self.consumed = usage.total_tokens
+
+    @property
+    def reported_tokens(self) -> int:
+        """调用成功后写入 Run 用量的口径：实际结算值；未结算时才回退保守值。"""
+        return self.consumed if self.consumed > 0 else self.charged
 
     def unknown(self):
         self.budget.record(dict(phase="unknown", call_id=self.call_id, attempt=self.attempt,

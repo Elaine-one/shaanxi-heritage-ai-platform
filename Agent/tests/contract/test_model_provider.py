@@ -855,12 +855,12 @@ class TestRetryAndCancellation:
                 pass
 
         model = self._model(SlowUnavailable(), max_retries=5)
-        with pytest.raises(ModelProviderFailureError) as excinfo:
+        with pytest.raises(HarnessRuntimeError) as excinfo:
             await model.step(ModelRequest(
                 thread_id=new_thread_id(), run_id=new_run_id(), user_input="hi",
                 remaining_wall_clock_seconds=0.01,
             ))
-        assert excinfo.value.kind is ModelProviderFailureKind.TIMEOUT
+        assert excinfo.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
         assert SlowUnavailable.calls == 1
 
     async def test_exhausted_wall_clock_does_not_reach_provider(self):
@@ -877,12 +877,12 @@ class TestRetryAndCancellation:
             async def aclose(self):
                 pass
 
-        with pytest.raises(ModelProviderFailureError) as excinfo:
+        with pytest.raises(HarnessRuntimeError) as excinfo:
             await self._model(NeverCalled()).step(ModelRequest(
                 thread_id=new_thread_id(), run_id=new_run_id(), user_input="hi",
                 remaining_wall_clock_seconds=0,
             ))
-        assert excinfo.value.kind is ModelProviderFailureKind.TIMEOUT
+        assert excinfo.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
         assert NeverCalled.calls == 0
 
     async def test_streaming_retryable_failure_then_success(self):

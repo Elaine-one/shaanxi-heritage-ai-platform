@@ -41,12 +41,14 @@ def execute(provider, *, stream=False, window=100000, remaining=100000, output=1
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts(stream):
+def test_retry_keeps_unknown_receipt_but_success_reports_actual_usage(stream):
     provider = Provider([ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE),
         ModelCallResult(content="完成", usage=ModelTokenUsage(20, 5, 25))])
     model, request, receipts = execute(provider, stream=stream)
     response = asyncio.run(model.step(request))
-    assert response.token_usage == receipts[0]["reserved_tokens"] + 25
+    # 失败尝试的预留仍保留在审计回执（供故障/崩溃对账），但不计入成功
+    # 调用的实际用量，避免一次瞬时失败把后续步骤的预算挤爆。
+    assert response.token_usage == 25
     assert [row["phase"] for row in receipts] == ["reserved", "unknown", "reserved", "settled"]
     assert receipts[0]["call_id"] != receipts[2]["call_id"]
     assert len(provider.calls) == 2 and all(call.max_output_tokens == 100 for call in provider.calls)

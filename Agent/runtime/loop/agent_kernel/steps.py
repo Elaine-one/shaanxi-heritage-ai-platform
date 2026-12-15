@@ -464,6 +464,11 @@ def _nudge_used(state: Mapping[str, Any], kind: str) -> bool:
     return bool(state.get(_NUDGE_FIELDS[kind]))
 
 
+#: 「再走一步」续跑所需的最小墙钟余量：剩余时间连一次正常模型响应都放不下
+#: 时，不再把已产出的终答丢弃去续跑（续跑只会被 deadline 打断并落成失败）。
+_MIN_CONTINUATION_SECONDS = 10.0
+
+
 def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: int,
                                 total_tokens: int, task: Any = None) -> bool:
     """所有「再走一步」类续跑（补稿/补文/续写/任务提示）的统一资格谓词。
@@ -479,7 +484,7 @@ def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: in
     return (model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
             and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state, task)
             and segment_used < _segment_budget(rt, state, task)
-            and utc_now() < _deadline(state))
+            and (_deadline(state) - utc_now()).total_seconds() > _MIN_CONTINUATION_SECONDS)
 
 
 def _visible_stream_active(*, task: Any, planning_delivery: bool,
@@ -958,6 +963,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             "model_history": _jsonable(history),
             "interaction": None,
             "planning_delivery_nudged": False,
+            "planning_delivery_note_sent": False,
             "deadline": _extend_deadline_over_pause(working),
             "suspended_at": None,
             # 分段预算：用户回答 = 新段授权，段基线取当前累计值。
@@ -1148,6 +1154,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     command=Command(update={
                         key: output[key] for key in
                         ("model_steps", "total_tokens", "task_finalizing",
+                         "deadline_nudged", "planning_delivery_note_sent",
                          "tool_failure_nudged", "no_progress_nudged",
                          "loop_warning_pending",
                          "conversation_context_checkpoint")
@@ -1200,6 +1207,17 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "话收尾——确认已记录的条件，并告知用户可直接继续对话。")
         else:
             budget_nudge = None
+        # 非任务轮（普通对话/规划）的墙钟收尾提示：与任务收尾预留同一
+        # 思想，避免把全部时间耗在检索上而没有保存/回复机会。每 Run 一次。
+        deadline_nudge = None
+        if (task is None and not state.get("deadline_nudged")
+                and (state.get("planning_active") or int(state.get("tool_rounds", 0)) > 0)):
+            remaining_seconds = (deadline - utc_now()).total_seconds()
+            reserve_seconds = max(30.0, min(90.0, rt.limits.wall_clock_deadline_seconds * 0.2))
+            if remaining_seconds <= reserve_seconds:
+                deadline_nudge = system_note_entry(
+                    "本轮剩余时间不多：不要开始新的检索或扩展内容；优先把已确认的"
+                    "安排保存下来并给用户简短结论，确实来不及的部分如实说明。")
         # 循环警告随模型节点消费和清空，调用与结果的原始历史保持成对。
         loop_pending = str(state.get("loop_warning_pending") or "")
         # 工具失败止损 + 无进展研究（有界提示）。
@@ -1226,7 +1244,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         loop_note = [system_note_entry(loop_pending)] if loop_pending else []
         claim_note = (system_note_entry(str(state.get("turn_claim_note") or ""))
                       if state.get("turn_claim_note") else None)
-        request_notes = ([budget_nudge] if budget_nudge else []) + loop_note + failure_notes + progress_notes
+        request_notes = ([budget_nudge] if budget_nudge else []) + (
+            [deadline_nudge] if deadline_nudge else []) + loop_note + failure_notes + progress_notes
         if claim_note is not None:
             request_notes.append(claim_note)
         # C71 §5：任务状态每步注入（临时注，不进持久历史）。
@@ -1237,11 +1256,16 @@ class AgentStepsMiddleware(AgentMiddleware):
         stream_visible = _visible_stream_active(
             task=task, planning_delivery=bool(planning_delivery),
             claim_active=claim_active)
-        if planning_delivery and model_steps == 0:
+        planning_delivery_note_sent = bool(state.get("planning_delivery_note_sent"))
+        if planning_delivery and not planning_delivery_note_sent:
+            # 每个规划交付段只提示一次：Ask 恢复后 start_planning 才激活本轮
+            # 规划意图时同样要收到「先落稿、再补查」的提醒（此前只在
+            # model_steps==0 注入，Ask 之后恢复的会话永远收不到）。
             request_notes.append(system_note_entry(
                 "用户委托你排定这趟行程。先用现有资料形成可用安排并保存，再查会改变安排的事实。"
                 "明确留作休息或自由活动的日期用 rest 保存，时间和地点可留空；尚未想好怎么排的日期不要拿休息占位。"
                 "普通待核实事项可以保留说明，只有影响行程且无法合理代用户决定时才提问。"))
+            planning_delivery_note_sent = True
         if (planning_delivery and rt.planning_gap is not None and "sterile" in progress_nudged
                 and "sterile" not in (state.get("no_progress_nudged") or [])):
             gap = rt.planning_gap()
@@ -1395,6 +1419,8 @@ class AgentStepsMiddleware(AgentMiddleware):
             "total_tokens": int(state.get("total_tokens", 0)) + usage + aux_tokens
                 + carried,
             "task_finalizing": finalizing,
+            "deadline_nudged": bool(state.get("deadline_nudged")) or deadline_nudge is not None,
+            "planning_delivery_note_sent": planning_delivery_note_sent,
             "tool_failure_nudged": sorted(failure_nudged),
             "no_progress_nudged": list(progress_nudged),
         }
@@ -1632,8 +1658,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                         state, decode_call=_tool_call_from_dict,
                         decode_result=_tool_result_from_dict)
                     history.append(system_note_entry(
-                        "本轮行程修改已成功保存。请用面向用户的文字说明"
-                        "本次改了什么并确认已保存，不要只提交声明。"))
+                        "本轮行程修改已成功保存。请用 2–3 句自然中文告诉用户："
+                        "行程已保存、主要安排或改动了什么、还有哪些待核实事项；"
+                        "不要只提交声明，也不要复述回执原文或字段名。"))
                     return {"model_history": _jsonable(history),
                             "empty_final_nudged": True, "jump_to": "model"}
                 updates["terminal_payload"] = _decide_terminal(
