@@ -31,6 +31,12 @@ def get_client_ip(request):
     Returns:
         客户端IP地址字符串
     """
+    # compose 部署下请求必经 nginx:它以 $remote_addr 覆写 X-Real-IP,客户端
+    # 无法伪造该头来轮换身份。X-Forwarded-For 由 nginx 追加在客户端自带值
+    # 之后,首段不可信,仅作无 X-Real-IP 时的兜底(直连开发模式)。
+    real_ip = request.META.get('HTTP_X_REAL_IP')
+    if real_ip:
+        return real_ip.strip()
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
     if x_forwarded_for:
         ip = x_forwarded_for.split(',')[0]

@@ -103,7 +103,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    'heritage_project.middleware.IPWhitelistMiddleware',  # IP白名单中间件
+    # /admin/ 只靠 Django 登录 + is_staff 常规封禁，不再叠加 IP 中间件；
+    # /vue-admin/ 的静态外壳由 nginx 内网白名单把关（见 docker/nginx）。
 ]
 
 ROOT_URLCONF = "heritage_project.urls"
@@ -132,24 +133,22 @@ WSGI_APPLICATION = "heritage_project.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.mysql",
-        "NAME": os.getenv('DB_NAME'),
-        "USER": os.getenv('DB_USER'),
+        "NAME": os.getenv('DB_NAME', 'heritage_db'),
+        "USER": os.getenv('DB_USER', 'root'),
         "PASSWORD": os.getenv('DB_PASSWORD'),
-        "HOST": os.getenv('DB_HOST'),
-        "PORT": os.getenv('DB_PORT'),
+        "HOST": os.getenv('DB_HOST', '127.0.0.1'),
+        "PORT": os.getenv('DB_PORT', '3306'),
         "OPTIONS": {
             "charset": "utf8mb4",
         }
     }
 }
 
-# 检查必需的数据库配置
+# 检查必需的数据库配置（密码除外：密码缺失时由连接本身报错，不在此处误判）
 if not DATABASES['default']['NAME']:
     raise ValueError("DB_NAME 环境变量未设置")
 if not DATABASES['default']['USER']:
     raise ValueError("DB_USER 环境变量未设置")
-if not DATABASES['default']['PASSWORD']:
-    raise ValueError("DB_PASSWORD 环境变量未设置")
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
 
@@ -237,13 +236,16 @@ SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 
-# HTTPS设置（如果使用HTTPS）
-# SECURE_SSL_REDIRECT = True
-# SESSION_COOKIE_SECURE = True
-# CSRF_COOKIE_SECURE = True
-# SECURE_HSTS_SECONDS = 31536000
-# SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-# SECURE_HSTS_PRELOAD = True
+# HTTPS 设置由环境变量显式开启(compose 在终止 TLS 的部署中设置):
+# HERITAGE_TRUST_PROXY_SSL=1 表示请求必经可信反代,采信 X-Forwarded-Proto;
+# HERITAGE_SECURE_COOKIES=1 表示 Cookie 只经 HTTPS 发送。
+# 不启用 SECURE_SSL_REDIRECT:容器内服务间调用走直连 HTTP,重定向会打断
+# Agent→backend 的会话验证;对外跳转由 nginx 的 80→443 负责。
+if os.getenv('HERITAGE_TRUST_PROXY_SSL') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+if os.getenv('HERITAGE_SECURE_COOKIES') == '1':
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 # REST Framework设置
 CSRF_COOKIE_HTTPONLY = False # 允许JS读取CSRF cookie
@@ -280,9 +282,12 @@ REDIS_PASSWORD = os.getenv('REDIS_PASSWORD')  # 如果Redis设置了密码，在
 # 是否禁用登录失败次数限制 (开发环境建议True，生产环境必须False)
 DISABLE_LOGIN_RATE_LIMIT = os.getenv('DISABLE_LOGIN_RATE_LIMIT', 'False').lower() == 'true'
 
-# Celery配置
-CELERY_BROKER_URL = f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
-CELERY_RESULT_BACKEND = f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
+# Celery配置(broker 与 redis_utils 同源密码;密码来自环境变量,URL 编码后拼入)
+from urllib.parse import quote as _url_quote
+
+_REDIS_AUTH = f":{_url_quote(REDIS_PASSWORD, safe='')}@" if REDIS_PASSWORD else ""
+CELERY_BROKER_URL = f'redis://{_REDIS_AUTH}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
+CELERY_RESULT_BACKEND = f'redis://{_REDIS_AUTH}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'

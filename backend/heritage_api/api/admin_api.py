@@ -6,7 +6,6 @@ from django.contrib.auth import authenticate, login
 from django.contrib.auth.models import User
 from django.db.models import Q, Count
 from rest_framework.pagination import PageNumberPagination
-from django.core.cache import cache
 from django.utils import timezone
 import logging
 
@@ -16,6 +15,8 @@ from ..forum_models import (
     ForumAnnouncement, ForumRule
 )
 from ..creation_models import UserCreation
+from ..utils import get_client_ip
+from ..redis_utils import redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -24,13 +25,6 @@ class AdminUserPagination(PageNumberPagination):
     page_size = 20
     page_size_query_param = 'page_size'
     max_page_size = 100
-
-
-def get_client_ip(request):
-    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-    if x_forwarded_for:
-        return x_forwarded_for.split(',')[0].strip()
-    return request.META.get('REMOTE_ADDR')
 
 
 def log_admin_operation(request, action, resource_type, resource_id=None, resource_name='', detail=None):
@@ -60,10 +54,17 @@ def admin_login(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    ip = get_client_ip(request)
-    cache_key = f'admin_login_attempts_{ip}'
-    attempts = cache.get(cache_key, 0)
-    if attempts >= 5:
+    ip = get_client_ip(request) or 'unknown'
+    # 管理登录限流走共享 Redis(跨 worker 计数);Redis 不可用时失败关闭,
+    # 不再用进程内 LocMem——伪造转发头与多 worker 都会让它形同虚设。
+    if not redis_client.is_available():
+        logger.error('管理后台登录失败: 限流依赖 Redis 不可用')
+        return Response(
+            {'message': '登录服务暂时不可用，请稍后再试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+    rate = redis_client.check_rate_limit('admin_login', ip, 5, 60)
+    if not rate['allowed']:
         return Response(
             {'message': '登录尝试次数过多，请1分钟后再试'},
             status=status.HTTP_429_TOO_MANY_REQUESTS
@@ -72,7 +73,6 @@ def admin_login(request):
     user = authenticate(username=username, password=password)
 
     if user is None:
-        cache.set(cache_key, attempts + 1, 60)
         logger.warning(f'管理后台登录失败: {username}')
         return Response(
             {'message': '用户名或密码错误'},
@@ -91,7 +91,12 @@ def admin_login(request):
             status=status.HTTP_403_FORBIDDEN
         )
 
-    cache.delete(cache_key)
+    # 登录成功清零限流计数(与旧进程内计数的成功重置语义一致)
+    try:
+        if redis_client.is_available():
+            redis_client.redis_client.delete(f'rate_limit:admin_login:{ip}')
+    except Exception:  # noqa: BLE001 - 清零失败不阻断已通过认证的登录
+        logger.warning('管理后台登录限流计数清零失败', exc_info=True)
     login(request, user)
 
     if remember_me:

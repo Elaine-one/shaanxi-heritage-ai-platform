@@ -22,10 +22,12 @@ def api_not_found(request, path=''):
 
 
 def admin_spa_view(request, path=''):
-    """Vue Admin SPA 文件服务"""
-    admin_static_dir = settings.BASE_DIR / 'admin_static'
-    if path and os.path.isfile(admin_static_dir / path):
-        return FileResponse(open(admin_static_dir / path, 'rb'))
+    """Vue Admin SPA 文件服务(仅限 admin_static 目录内,拒绝路径穿越)"""
+    admin_static_dir = (settings.BASE_DIR / 'admin_static').resolve()
+    if path:
+        candidate = (admin_static_dir / path).resolve()
+        if candidate.is_relative_to(admin_static_dir) and candidate.is_file():
+            return FileResponse(open(candidate, 'rb'))
     index_path = admin_static_dir / 'index.html'
     if os.path.exists(index_path):
         return FileResponse(open(index_path, 'rb'))

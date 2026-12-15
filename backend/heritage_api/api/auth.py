@@ -17,7 +17,7 @@ import logging
 import base64
 from io import BytesIO
 
-from ..utils import generate_captcha
+from ..utils import generate_captcha, get_client_ip
 from ..redis_utils import redis_client
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def register_user(request):
     # 如果配置了禁用登录失败次数限制，跳过速率限制检查
     from django.conf import settings
     if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
-        ip_address = request.META.get('REMOTE_ADDR', 'unknown')
+        ip_address = get_client_ip(request) or 'unknown'
         rate_limit_status = redis_client.check_rate_limit('register', ip_address, 10, 60)
         if not rate_limit_status['allowed']:
             return Response(
@@ -156,7 +156,7 @@ def register_user(request):
             'user_id': user.id,
             'username': username,
             'email': email,
-            'ip_address': request.META.get('REMOTE_ADDR', 'unknown')
+            'ip_address': get_client_ip(request) or 'unknown'
         })
         
         return Response({
@@ -168,7 +168,7 @@ def register_user(request):
     except Exception as e:
         logger.error(f'用户注册失败: {str(e)}', extra={
             'email': email,
-            'ip_address': request.META.get('REMOTE_ADDR', 'unknown')
+            'ip_address': get_client_ip(request) or 'unknown'
         })
         return Response({'message': f'注册失败: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -191,7 +191,7 @@ def login_user(request):
     # 如果配置了禁用登录失败次数限制，跳过速率限制检查
     from django.conf import settings
     if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
-        ip_address = request.META.get('REMOTE_ADDR', 'unknown')
+        ip_address = get_client_ip(request) or 'unknown'
         rate_limit_status = redis_client.check_rate_limit('login', ip_address, 10, 60)
         if not rate_limit_status['allowed']:
             return Response(
@@ -227,7 +227,7 @@ def login_user(request):
     if len(email) < 5:
         return Response({'message': '邮箱长度不能少于5位'}, status=status.HTTP_400_BAD_REQUEST)
     
-    ip_address = request.META.get('REMOTE_ADDR', 'unknown')
+    ip_address = get_client_ip(request) or 'unknown'
     
     # 检查登录尝试次数
     allowed, error_message = check_login_attempts(email, ip_address)
@@ -329,7 +329,7 @@ def request_password_reset(request):
     请求密码重置
     """
     # 检查密码重置请求速率限制 (5次/小时)
-    ip_address = request.META.get('REMOTE_ADDR', 'unknown')
+    ip_address = get_client_ip(request) or 'unknown'
     rate_limit_status = redis_client.check_rate_limit('password_reset', ip_address, 5, 3600)
     if not rate_limit_status['allowed']:
         return Response(
@@ -403,7 +403,7 @@ def request_password_reset(request):
         
         logger.info(f'密码重置请求: {user.email}', extra={
             'user_id': user.id,
-            'ip_address': request.META.get('REMOTE_ADDR', 'unknown')
+            'ip_address': get_client_ip(request) or 'unknown'
         })
         
         if getattr(settings, 'DEBUG', False):
@@ -455,7 +455,7 @@ def reset_password(request):
         # 记录密码重置日志
         logger.info(f'密码重置成功: {user.username}', extra={
             'user_id': user.id,
-            'ip_address': request.META.get('REMOTE_ADDR', 'unknown')
+            'ip_address': get_client_ip(request) or 'unknown'
         })
         
         return Response({'message': '密码重置成功'})
@@ -509,7 +509,7 @@ def generate_captcha_view(request):
     生成图形验证码
     """
     # 检查验证码生成速率限制 (20次/分钟)
-    ip_address = request.META.get('REMOTE_ADDR', 'unknown')
+    ip_address = get_client_ip(request) or 'unknown'
     rate_limit_status = redis_client.check_rate_limit('captcha', ip_address, 20, 60)
     if not rate_limit_status['allowed']:
         return Response(
