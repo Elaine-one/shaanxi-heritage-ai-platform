@@ -192,6 +192,48 @@ def test_failure_notice_is_one_fixed_system_message():
     assert "还没有完成" in messages[0].content
 
 
+def test_failure_notice_carries_failure_phase_process_summary():
+    from datetime import datetime, timedelta, timezone
+    from Agent.core.contracts import RuntimeEvent
+
+    base = datetime(2026, 12, 15, 10, 4, 45, tzinfo=timezone.utc)
+    rows = [
+        RuntimeEvent(run_id="r", thread_id="t", event_id=1,
+                     type=EventType.CONTENT_DELTA, timestamp=base,
+                     payload={"text": "问题"}),
+        RuntimeEvent(run_id="r", thread_id="t", event_id=2,
+                     type=EventType.INTERACTION_REQUEST,
+                     timestamp=base + timedelta(seconds=5), payload={}),
+        RuntimeEvent(run_id="r", thread_id="t", event_id=3,
+                     type=EventType.TOOL_CALL,
+                     timestamp=base + timedelta(seconds=86),
+                     payload={"tool_call_id": "c1",
+                              "name": "query_heritage_graph"}),
+        RuntimeEvent(run_id="r", thread_id="t", event_id=4,
+                     type=EventType.TOOL_RESULT,
+                     timestamp=base + timedelta(seconds=87),
+                     payload={"tool_call_id": "c1", "ok": True}),
+        RuntimeEvent(run_id="r", thread_id="t", event_id=5,
+                     type=EventType.ERROR,
+                     timestamp=base + timedelta(seconds=445),
+                     payload={"code": "RUN_LIMIT_EXCEEDED"}),
+    ]
+    store = SimpleNamespace(list_events=lambda _run_id: rows)
+    transcript = InMemoryTranscriptRepository()
+    run = SimpleNamespace(run_id="r", thread_id="t")
+    persist_failure_notice(transcript=transcript, run=run,
+                           status=RunStatus.FAILED,
+                           error_code="RUN_LIMIT_EXCEEDED", events=store)
+    notice = transcript.list_messages("t")[0]
+    presentation = notice.provenance["presentation"]
+    assert presentation["status"] == "failed"
+    assert list(presentation["commentary"]) == []
+    assert presentation["elapsed_ms"] == 359000
+    assert [dict(item) for item in presentation["tools"]] == [{
+        "id": "c1", "name": "query_heritage_graph", "status": "completed",
+    }]
+
+
 def test_failed_run_leaves_a_failure_notice_in_transcript():
     class FailingModel:
         async def step(self, request):

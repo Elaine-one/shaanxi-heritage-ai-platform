@@ -257,6 +257,16 @@ async def list_threads(
     )
 
 
+class _SequenceEvents:
+    """把已取回的事件序列适配为 transcript_output 需要的 list_events 端口。"""
+
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def list_events(self, _run_id=None):
+        return list(self._rows)
+
+
 @router.get(
     "/threads/{thread_id}/transcript", response_model=TranscriptResponse,
 )
@@ -280,24 +290,41 @@ async def get_transcript(
 
     # 老消息不改写；在仍有公开事件可用时，按同一投影恢复过程展示。
     from Agent.runtime.public_process import output_presentation
+    from Agent.runtime.transcript_output import failure_phase_presentation
     presentations = {}
     run_events = {}
-    for message in page:
-        provenance = message.provenance or {}
-        if (not message.run_id or provenance.get("kind") != "visible_output"
-                or provenance.get("presentation")):
-            continue
-        run_id = message.run_id
+
+    async def _events_for(run_id: str):
         if run_id not in run_events:
             try:
                 snapshot = await deps.harness.get_run(run_id)
                 if snapshot.thread_id != thread_id:
                     run_events[run_id] = []
-                    continue
-                run_events[run_id] = await deps.harness.stream_run(run_id)
+                else:
+                    run_events[run_id] = await deps.harness.stream_run(run_id)
             except Exception:  # 展示投影失败不能阻断原始历史。
                 run_events[run_id] = []
-        if not run_events[run_id]:
+        return run_events[run_id]
+
+    for message in page:
+        provenance = message.provenance or {}
+        if not message.run_id or provenance.get("presentation"):
+            continue
+        kind = provenance.get("kind")
+        if kind == "run_failure":
+            rows = await _events_for(message.run_id)
+            if not rows:
+                continue
+            value = failure_phase_presentation(
+                _SequenceEvents(rows), message.run_id)
+            if value:
+                presentations[message.message_id] = value
+            continue
+        if kind != "visible_output":
+            continue
+        run_id = message.run_id
+        rows = await _events_for(run_id)
+        if not rows:
             continue
         visible = [m for m in messages if m.run_id == run_id
                    and (m.provenance or {}).get("kind") == "visible_output"]
@@ -306,7 +333,9 @@ async def get_transcript(
             offset = max(0, int(provenance.get("output_end", len(complete))) - len(message.content or ""))
         except (ValueError, TypeError):
             continue
-        value = output_presentation(run_events[run_id], complete, offset=offset, length=len(message.content or ""),
+        # 消息阶段边界由 output_presentation 按 INTERACTION_REQUEST 截断：
+        # Ask 恢复后的工具/耗时不会串到挂起前的消息上。
+        value = output_presentation(rows, complete, offset=offset, length=len(message.content or ""),
                                     status=provenance.get("run_status", "completed"))
         if value:
             presentations[message.message_id] = value

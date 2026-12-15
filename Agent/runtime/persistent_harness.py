@@ -408,7 +408,8 @@ class PersistentHeritageHarness:
         try:
             persist_failure_notice(
                 transcript=self._transcript_repo, run=run,
-                status=RunStatus.FAILED, error_code=error_code)
+                status=RunStatus.FAILED, error_code=error_code,
+                events=self._deps.require("event_store"))
         except Exception as exc:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
             _LOG.warning("失败通知写入失败(用户将看不到本次失败): run=%s code=%s err=%s",
                          getattr(run, "run_id", run), error_code, type(exc).__name__)

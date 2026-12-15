@@ -8,8 +8,8 @@ from .public_process import output_presentation
 # 内部对象名留在诊断记录，不进用户可见文案。
 _FAILURE_NOTICES = {
     "RUN_LIMIT_EXCEEDED": (
-        "这次处理到单次任务的执行上限就停了，还没有完成；"
-        "已经保存的内容都在页面上，未完成的修改需要继续处理。"
+        "这次处理到本轮的执行上限就停了，还没有完成；"
+        "已保存的内容都会保留，可以发「继续」接着处理。"
     ),
     "MODEL_PROVIDER_REJECTED": (
         "这次处理因对话服务暂时无法响应而停止；"
@@ -38,12 +38,44 @@ def failure_notice_text(error_code: str | None) -> str:
     return _FAILURE_NOTICES.get(code, _FAILURE_FALLBACK)
 
 
+def failure_phase_presentation(events, run_id: str) -> dict | None:
+    """失败阶段的公开过程摘要（工具活动/思考/阶段耗时）。
+
+    同一 Run 可能在 Ask 挂起后恢复：只取最后一次 INTERACTION_REQUEST 之后
+    的事件，避免把暂停前的过程或整轮时长混进失败阶段。只保留过程摘要，
+    失败通知不承载模型正文（正文另由 persist_visible_output 保存）。
+    """
+    try:
+        rows = list(events.list_events(run_id))
+    except Exception:  # noqa: BLE001 — 展示投影失败不能阻断失败通知落库
+        return None
+    last_interaction = -1
+    for index, event in enumerate(rows):
+        if event.type is EventType.INTERACTION_REQUEST:
+            last_interaction = index
+    phase = rows[last_interaction + 1:] if last_interaction >= 0 else rows
+    if not phase:
+        return None
+    stream = "".join(str(event.payload.get("text") or "")
+                     for event in phase if event.type is EventType.CONTENT_DELTA)
+    try:
+        presentation = output_presentation(phase, stream, status="failed")
+    except Exception:  # noqa: BLE001
+        return None
+    if presentation is None:
+        return None
+    presentation["commentary"] = []
+    return presentation
+
+
 def persist_failure_notice(*, transcript, run, status: RunStatus,
-                           error_code: str | None = None) -> None:
+                           error_code: str | None = None, events=None) -> None:
     """终态失败在 Transcript 留下可见痕迹，刷新后仍能看到本轮未完成。
 
     ``message_id`` 固定，重复终结或崩溃恢复重放不会产生第二条；通知是
-    system 消息而不是模型正文，避免被当成助手输出或模型承诺。
+    system 消息而不是模型正文，避免被当成助手输出或模型承诺。传入
+    ``events`` 时附带失败阶段的公开过程摘要（刷新后仍可看到做过哪些查询
+    以及处理时长），与在线时的“处理已停止”过程保持一致。
     """
     if status is not RunStatus.FAILED:
         return
@@ -52,6 +84,12 @@ def persist_failure_notice(*, transcript, run, status: RunStatus,
     if any(message.message_id == message_id for message in messages):
         return
     code = str(error_code or "").strip()
+    provenance: dict = {"kind": "run_failure", "run_status": status.value,
+                        "error_code": code or None}
+    if events is not None:
+        presentation = failure_phase_presentation(events, run.run_id)
+        if presentation is not None:
+            provenance["presentation"] = presentation
     transcript.append(TranscriptMessage(
         message_id=message_id,
         thread_id=run.thread_id,
@@ -59,8 +97,7 @@ def persist_failure_notice(*, transcript, run, status: RunStatus,
         role=MessageRole.SYSTEM,
         content=failure_notice_text(code),
         run_id=run.run_id,
-        provenance={"kind": "run_failure", "run_status": status.value,
-                    "error_code": code or None},
+        provenance=provenance,
     ))
 
 

@@ -352,7 +352,8 @@ class InMemoryHeritageHarness:
             try:
                 persist_failure_notice(
                     transcript=self._transcript_repo, run=run, status=status,
-                    error_code=run.error.code.value if run.error is not None else None)
+                    error_code=run.error.code.value if run.error is not None else None,
+                    events=self._deps.require("event_store"))
             except Exception:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
                 pass
 
