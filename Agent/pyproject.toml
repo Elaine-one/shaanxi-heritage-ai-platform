@@ -44,27 +44,3 @@ dev = [
 # The service runs from the source tree; ``python -m Agent...`` with the
 # repository root as working directory (also in the container).
 package = false
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = [".."]  # 从 Agent/ 运行，仓库根提供 ``Agent`` 包
-python_files = ["test_*.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-    "ignore::PendingDeprecationWarning",
-    "ignore::UserWarning",
-]
-log_cli = true
-log_cli_level = "WARNING"
-markers = [
-    "unit: Unit tests without external services",
-    "component: Component tests with mocked dependencies",
-    "api: API endpoint tests",
-    "contract: Stable cross-module and API contract tests",
-    "integration: Integration tests (requires external services)",
-    "slow: Slow tests",
-    "evaluation: Offline quality and benchmark evaluations",
-    "e2e_browser: Opt-in browser E2E (HERITAGE_E2E_BROWSER=1; skipped by default)",
-]
