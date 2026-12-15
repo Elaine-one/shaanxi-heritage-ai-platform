@@ -32,6 +32,16 @@ test('repeated tool lines aggregate by name with failure counts, order preserved
   ]);
   assert.deepEqual(summarizeToolLines([]), []);
 });
+test('different tool names mapping to the same visible label aggregate together', () => {
+  const entries = [
+    {name: 'replace_itinerary_days', label: '核对行程安排', status: 'completed'},
+    {name: 'read_working_draft', label: '核对行程安排', status: 'completed'},
+    {name: 'update_activity', label: '核对行程安排', status: 'failed'},
+  ];
+  assert.deepEqual(summarizeToolLines(entries), [
+    {name: 'replace_itinerary_days', label: '核对行程安排', count: 3, failed: 1},
+  ]);
+});
 test('elapsed labels are bounded and do not fabricate a thinking duration', () => {
   assert.equal(duration(543000), '9 分 3 秒');
   assert.equal(duration(-1), '0 秒');

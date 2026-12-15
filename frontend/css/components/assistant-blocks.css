@@ -119,3 +119,23 @@ mark.hl { padding: 0 4px; border-radius: 4px; background: #fdeeea; color: #8d292
     .flow-steps.is-line { gap: 8px; }
     .flow-node { min-width: 100px; }
 }
+
+/* ── 公开过程摘要（工作台与个人中心简略入口共用）─────────────── */
+.agent-process { min-width:0; margin:0 0 12px; color:#8e8371; font-size:13px; }
+.agent-process[hidden] { display:none; }
+.agent-process > summary { display:flex; align-items:center; gap:7px; min-height:26px; list-style:none; cursor:pointer; color:#948977; font-size:13px; }
+.agent-process > summary::-webkit-details-marker { display:none; }
+.agent-process > summary::after { content:'›'; margin-left:4px; font-size:18px; line-height:1; transform:rotate(0); }
+.agent-process[open] > summary::after { transform:rotate(90deg); }
+.agent-process > summary:hover { color:#625747; }
+.agent-process > summary:focus-visible { outline:2px solid #c7b383; outline-offset:3px; border-radius:4px; }
+.agent-process-body { margin:9px 0 0 5px; padding:2px 0 4px 17px; border-left:1px solid #e6dfd2; max-height:420px; overflow:auto; overflow-wrap:anywhere; }
+.agent-process-commentary { margin:0 0 12px; color:#8b8172; font-size:13px; line-height:1.75; }
+.agent-process-commentary p { margin:0 0 8px; }
+.agent-process-tool { display:flex; align-items:center; gap:8px; min-height:28px; font-size:12px; }
+.agent-process-tool::before { content:'✓'; flex:0 0 12px; color:#91a18b; }
+.agent-process-tool[data-status='failed']::before { content:'!'; color:#b87a65; }
+.agent-process-tool[data-status='running']::before { content:''; width:10px; height:10px; flex:0 0 10px; border:1.5px solid #dbd1bc; border-top-color:#a89165; border-radius:50%; animation:agent-process-spin .9s linear infinite; }
+.agent-process .thinking-row { margin-bottom:10px; }
+@keyframes agent-process-spin { to { transform: rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .agent-process-tool[data-status='running']::before { animation:none; } }

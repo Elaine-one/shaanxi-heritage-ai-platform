@@ -127,13 +127,18 @@
 .planning-compact-composer { display: flex; gap: 8px; align-items: flex-end; padding: 5px 5px 5px 16px; border: 1px solid #e3d9c6; border-radius: 24px; background: #fffdf9; transition: border-color .2s ease, box-shadow .2s ease; }
 .planning-compact-composer:focus-within { border-color: var(--shaanxi-red); box-shadow: 0 0 0 3px rgba(193, 48, 48, .08); }
 /* max-height 与 compact-planning.js 的 INPUT_MAX_HEIGHT 必须一致： 到顶前由脚本把 height 顶到 scrollHeight，到顶后 overflow-y 出滚动条。 */
-.planning-compact-composer textarea { display: block; width: 100%; min-height: 24px; max-height: 168px; padding: 7px 0; border: 0; outline: 0; resize: none; background: transparent; color: #33291f; font: inherit; font-size: 14px; line-height: 1.5; overflow-y: auto; }
+.planning-compact-composer textarea { display: block; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 24px; max-height: 168px; padding: 7px 0; border: 0; outline: 0; resize: none; background: transparent; color: #33291f; font: inherit; font-size: 14px; line-height: 1.5; overflow-y: auto; }
 .planning-compact-send { display: inline-flex; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: var(--shaanxi-red); color: #fff; font-size: 13px; cursor: pointer; transition: background .2s ease, opacity .2s ease; }
 .planning-compact-send:hover:not(:disabled) { background: #a82626; }
+.planning-compact-send.is-stop { background: #8d2925; }
+.planning-compact-send.is-stop:hover:not(:disabled) { background: #7a2220; }
 .planning-compact-send:disabled { cursor: wait; opacity: .6; }
 .planning-compact-send:focus-visible { outline: 3px solid rgba(193, 48, 48, .3); outline-offset: 2px; }
-.planning-compact-form .planning-compact-cancel { flex: 0 0 auto; padding: 6px 12px; border: 1px solid #dfcfad; border-radius: 999px; background: #fff; color: #8d2925; font-size: 12px; }
-.planning-compact-form .planning-compact-cancel[hidden] { display: none !important; }
+/* 首个思考/工具/正文信号到达前的即时等待反馈（与工作台同一语言）。 */
+.planning-compact-waiting { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
+.planning-compact-spinner { flex: 0 0 13px; width: 13px; height: 13px; border: 1.5px solid #ddd3c0; border-top-color: #a58b5a; border-radius: 50%; animation: compact-spin .9s linear infinite; }
+@keyframes compact-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .planning-compact-spinner { animation: none; } }
 .planning-compact-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px 0; color: #927b58; font-size: 12px; }
 
 /* ── 交互反馈：可点元素补按下态 ───────────────────────────── */

@@ -15,7 +15,7 @@
     // 与 compact-planning.css 中 .planning-compact-composer textarea 的
     // max-height 保持一致：到顶后不再增高，改为容器内滚动。
     const INPUT_MAX_HEIGHT = 168;
-    const state = { threadId: null, running: false, activeRunId: null, executionState: null, answeredQuestions: new Set(), pendingQuestionKey: null };
+    const state = { threadId: null, running: false, activeRunId: null, executionState: null, answeredQuestions: new Set(), pendingQuestionKey: null, sendMode: 'send' };
     const sessionState = window.C71Session?.createSessionState
         ? window.C71Session.createSessionState() : null;
     function entryFor(threadId) {
@@ -31,6 +31,7 @@
             // 断流后的再次核对不把「未核实」改写成「运行中」；连通后由流的
             // onOpen 转回（与完整工作台同一份状态语义）。
             if (!reclaim) state.executionState = 'running';
+            state.setSendMode?.('stop');
         }
     }
     function markRunFor(threadId, runId, kind) {
@@ -361,9 +362,11 @@
     }
 
     function showCancel(visible) {
-        const button = $('planning-compact-cancel'); if (!button) return;
-        button.hidden = !visible;
-        if (visible) { button.disabled = false; button.textContent = '取消生成'; }
+        // 与完整工作台同一做法：发送与「停止生成」合并到同一个圆形按钮，
+        // 运行中换成实心方块；不再放独立文字钮（窄屏会被挤成多行）。
+        if (!state.setSendMode) return;
+        if (visible) state.setSendMode('stop');
+        else if (!state.running) state.setSendMode('send');
     }
     async function fetchRunStatus(runId, attempts = 3) {
         for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -417,8 +420,9 @@
         const threadId = state.threadId;
         const runId = state.activeRunId;
         if (!runId) return;
-        const button = $('planning-compact-cancel');
-        if (button) { button.disabled = true; button.textContent = '正在取消…'; }
+        if (state.threadId === threadId) {
+            $('planning-compact-status').textContent = '正在取消…';
+        }
         try {
             await request(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', body: JSON.stringify({}) });
             // 取消收敛异步：终态帧到达后统一恢复按钮与提示。订阅已断时
@@ -476,8 +480,20 @@
             activityLabel.className = 'process-label';
             activityRow.append(activityIcon, activityLabel);
             const inflightCalls = new Set();
+            // 首个思考/工具/正文信号到达前的即时等待反馈：避免长请求期间
+            // 只剩头像和空白区域，让用户知道请求已开始。
+            const waitingRow = document.createElement('div');
+            waitingRow.className = 'planning-compact-waiting';
+            const waitingSpinner = document.createElement('span');
+            waitingSpinner.className = 'planning-compact-spinner';
+            waitingSpinner.setAttribute('aria-hidden', 'true');
+            const waitingLabel = document.createElement('span');
+            waitingLabel.textContent = '正在回复…';
+            waitingRow.append(waitingSpinner, waitingLabel);
+            const clearWaiting = () => { waitingRow.remove(); };
             bubble.before(thinking.row);
             bubble.before(activityRow);
+            bubble.before(waitingRow);
             let raw = '';
             let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
             box.appendChild(row); box.scrollTop = box.scrollHeight;
@@ -527,6 +543,7 @@
                 } else {
                     bubble.textContent = raw;
                 }
+                clearWaiting();
                 // ask_user 前的可见正文本身就是助手消息，转为普通消息保留。
                 if (bubble.textContent) {
                     row.classList.remove('is-streaming'); row.removeAttribute('id');
@@ -594,6 +611,7 @@
             es.addEventListener('thinking_delta', (event) => {
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
+                    clearWaiting();
                     thinkingText += p.text;
                     const now = Date.now();
                     if (!thinkingFirstAt) thinkingFirstAt = now;
@@ -612,6 +630,7 @@
                     const delta = skipPersistedDeltaPrefix(p.text, replayPrefixRemaining);
                     replayPrefixRemaining = delta.remaining;
                     if (!delta.text) return;
+                    clearWaiting();
                     // 流式节流增量 Markdown（源文本缓冲，dataset 存源文本）。
                     raw += delta.text;
                     row.dataset.transcriptContent = raw;
@@ -623,6 +642,7 @@
             es.addEventListener('tool_call', (event) => {
                 const p = accept(event);
                 if (p?.name) {
+                    clearWaiting();
                     inflightCalls.add(String(p.tool_call_id || p.name));
                     activityLabel.textContent = toolActivityLabel(p.name);
                     activityRow.style.display = '';
@@ -748,6 +768,32 @@
         }
         return run?.code || null;
     }
+    // 持久化过程摘要（与完整工作台同源）：把 provenance.presentation 还原
+    // 为可展开的过程行（工具活动/思考/耗时）；失败通知上的摘要排在通知下方。
+    function paintCompactPresentation(node, bubble, content, presentation) {
+        if (!window.AgentProcess || !presentation) return content;
+        const parts = window.AgentProcess.split(content, presentation);
+        const process = window.AgentProcess.create({
+            paint: (target, text) => window.AssistantMarkdown
+                ? window.AssistantMarkdown.paint(target, text, { final: true })
+                : (target.textContent = text),
+            labelForTool: (name) => toolActivityLabel(name),
+        });
+        parts.commentary.forEach(process.commentary);
+        (Array.isArray(presentation.tools) ? presentation.tools : [])
+            .forEach(item => process.tool(item, true));
+        if (typeof presentation.thinking === 'string' && presentation.thinking) {
+            const thinking = buildThinkingRow();
+            thinking.body.textContent = presentation.thinking;
+            thinking.preview.textContent = presentation.thinking_truncated ? '部分内容已省略' : '';
+            process.body.prepend(thinking.row);
+        }
+        process.finish(presentation.status || 'completed', presentation.elapsed_ms);
+        const body = bubble.parentElement;
+        if (body) body.prepend(process.root);
+        return parts.answer;
+    }
+
     // Transcript 回读渲染（请求成功才清空旧内容，失败保留原状）。
     // 返回渲染的消息数组，供调用方做乐观回声的缺失校验。
     async function renderTranscript(threadId) {
@@ -784,9 +830,35 @@
                 const bubble = built.bubble;
                 node.dataset.transcriptRole = role; node.dataset.transcriptContent = content;
                 if (m.role === 'system') {
-                    // 失败/限制通知：灰卡通知，不参与助手正文排版。
+                    // 失败/限制通知：灰卡通知，不参与助手正文排版；失败阶段的
+                    // 公开过程摘要（做过哪些查询/耗时）附在通知下方。
                     node.classList.add('is-notice');
                     bubble.textContent = content;
+                    if (m.provenance?.presentation && window.AgentProcess) {
+                        const presentation = m.provenance.presentation;
+                        const process = window.AgentProcess.create({
+                            paint: (target, text) => window.AssistantMarkdown
+                                ? window.AssistantMarkdown.paint(target, text, { final: true })
+                                : (target.textContent = text),
+                            labelForTool: (name) => toolActivityLabel(name),
+                        });
+                        (Array.isArray(presentation.tools) ? presentation.tools : [])
+                            .forEach(item => process.tool(item, true));
+                        if (typeof presentation.thinking === 'string' && presentation.thinking) {
+                            const thinking = buildThinkingRow();
+                            thinking.body.textContent = presentation.thinking;
+                            thinking.preview.textContent = presentation.thinking_truncated ? '部分内容已省略' : '';
+                            process.body.prepend(thinking.row);
+                        }
+                        process.finish(presentation.status || 'failed', presentation.elapsed_ms);
+                        process.root.open = true;
+                        bubble.parentElement?.append(process.root);
+                    }
+                } else if (role === 'assistant' && m.provenance?.presentation) {
+                    const answer = paintCompactPresentation(node, bubble, content, m.provenance.presentation);
+                    if (window.AssistantMarkdown) {
+                        window.AssistantMarkdown.paint(bubble, answer, { final: true });
+                    } else bubble.textContent = answer;
                 } else if (role === 'assistant' && window.AssistantMarkdown) {
                     window.AssistantMarkdown.paint(bubble, content, { final: true });
                 } else bubble.textContent = content;
@@ -795,6 +867,18 @@
             node.dataset.interactionId = isQuestion
                 ? String(m.provenance.interaction_id || '') : '';
             node.classList.toggle('is-question', isQuestion);
+            // 复用流式节点时补画持久化过程摘要（流中节点未带过程行）。
+            if (m.role === 'assistant' && m.provenance?.presentation
+                    && !node.querySelector('.agent-process')) {
+                const bubble = node.querySelector('.planning-compact-message');
+                if (bubble) {
+                    const answer = paintCompactPresentation(
+                        node, bubble, content, m.provenance.presentation);
+                    if (window.AssistantMarkdown) {
+                        window.AssistantMarkdown.paint(bubble, answer, { final: true });
+                    } else bubble.textContent = answer;
+                }
+            }
             return node;
         });
         existing.filter(node => !ordered.includes(node) && node.isConnected)
@@ -865,17 +949,32 @@
         const c71 = { state: sessionState || window.C71Session.createSessionState() };
         const input = $('planning-compact-input');
         const button = $('planning-compact-send');
-        // 圆形图标钮：空闲态是向上箭头，生成中换成转圈并禁用——32px 的圆钮
-        // 放不下「生成中…」这类文案，状态改由图标表达（可及名走 aria-label）。
-        function setSendBusy(busy) {
-            button.disabled = busy;
-            button.replaceChildren();
+        // 发送键三态（与完整工作台 setSendMode 同口径）：
+        // send ↑ / waiting 请求在途尚无 run_id 转圈禁用 / stop ■ 停止生成。
+        function setSendMode(mode) {
+            state.sendMode = mode;
+            const stop = mode === 'stop';
+            button.disabled = mode === 'waiting';
+            button.classList.toggle('is-stop', stop);
+            button.title = stop ? '停止生成' : '发送';
+            button.setAttribute('aria-label', stop ? '停止生成' : '发送');
             const icon = document.createElement('i');
             icon.setAttribute('aria-hidden', 'true');
-            icon.className = busy ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-arrow-up';
-            button.append(icon);
+            icon.className = stop ? 'fa-solid fa-stop'
+                : (mode === 'waiting' ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-arrow-up');
+            button.replaceChildren(icon);
         }
+        function setSendBusy(busy) {
+            // 运行中由 showCancel(true) 切到 stop；Ask 等待回答时发送键恢复
+            // 为「提交回答」（停止入口在问答卡上的「停止本次处理」），避免
+            // 合并后的停止键把主输入框提交回答也挡掉。
+            if (busy) setSendMode(state.running && state.activeRunId ? 'stop' : 'waiting');
+            else if (state.pendingQuestion) setSendMode('send');
+            else if (!state.running && state.sendMode !== 'stop') setSendMode('send');
+        }
+        state.setSendMode = setSendMode;
         state.setSendBusy = setSendBusy;
+        setSendMode('send');
         window.HeritagePlanningDraft?.onReportRequest?.(async ({ threadId, text, reportAction }) => {
             if (state.running || state.pendingQuestion) throw new Error('请先完成当前对话，再制作攻略。');
             if (state.threadId !== threadId) throw new Error('会话已切换，请重试。');
@@ -913,13 +1012,19 @@
             executionState: () => state.executionState,
             pendingQuestion: () => Boolean(state.pendingQuestion),
             sendDisabled: () => Boolean(button.disabled),
+            sendMode: () => state.sendMode,
         };
         input.addEventListener('input', () => {
             $('planning-compact-count').textContent = `${input.value.length} / 4000`;
             autosizeInput();
         });
         input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
-        $('planning-compact-cancel')?.addEventListener('click', () => { cancelRun(); });
+        // 同一个发送键：停止态下点击走取消，并阻止表单提交。
+        button.addEventListener('click', (event) => {
+            if (state.sendMode !== 'stop') return;
+            event.preventDefault();
+            cancelRun();
+        });
         // 历史栏显隐：收起/展开是两个独立按钮（窄条上的展开钮、标题行里的
         // 收起钮），由同一个出口改写状态，避免两处各写一份 dataset 逻辑。
         function setHistoryExpanded(expanded) {
@@ -1018,6 +1123,7 @@
         }
         form.addEventListener('submit', async e => {
             e.preventDefault();
+            if (state.sendMode === 'stop') return;
             const text = input.value.trim();
             if (!text) return;
             if (state.pendingQuestion) {

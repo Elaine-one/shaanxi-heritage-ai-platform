@@ -568,23 +568,6 @@ body.is-resizing * {
 .streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #a89a7d; font-size: 13px; min-height: 22px; }
 .streaming-text:empty { display:none; }
 .message-content:empty { display:none; }
-.agent-process { min-width:0; margin:0 0 12px; color:#8e8371; font-size:13px; }
-.agent-process[hidden] { display:none; }
-.agent-process > summary { display:flex; align-items:center; gap:7px; min-height:26px; list-style:none; cursor:pointer; color:#948977; font-size:13px; }
-.agent-process > summary::-webkit-details-marker { display:none; }
-.agent-process > summary::after { content:'›'; margin-left:4px; font-size:18px; line-height:1; transform:rotate(0); }
-.agent-process[open] > summary::after { transform:rotate(90deg); }
-.agent-process > summary:hover { color:#625747; }
-.agent-process > summary:focus-visible { outline:2px solid #c7b383; outline-offset:3px; border-radius:4px; }
-.agent-process-body { margin:9px 0 0 5px; padding:2px 0 4px 17px; border-left:1px solid #e6dfd2; max-height:420px; overflow:auto; overflow-wrap:anywhere; }
-.agent-process-commentary { margin:0 0 12px; color:#8b8172; font-size:13px; line-height:1.75; }
-.agent-process-commentary p { margin:0 0 8px; }
-.agent-process-tool { display:flex; align-items:center; gap:8px; min-height:28px; font-size:12px; }
-.agent-process-tool::before { content:'✓'; flex:0 0 12px; color:#91a18b; }
-.agent-process-tool[data-status='failed']::before { content:'!'; color:#b87a65; }
-.agent-process-tool[data-status='running']::before { content:''; width:10px; height:10px; flex:0 0 10px; border:1.5px solid #dbd1bc; border-top-color:#a89165; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
-.agent-process .thinking-row { margin-bottom:10px; }
-@media(prefers-reduced-motion:reduce) { .agent-process-tool[data-status='running']::before { animation:none; } }
 .streaming-status-spinner { width:13px; height:13px; flex:0 0 13px; border:1.5px solid #ddd3c0; border-top-color:#a58b5a; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
 @media(prefers-reduced-motion:reduce) { .streaming-status-spinner { animation:none; } }
 /* 终态失败/限制通知：系统通知形态，不冒充助手正文。 */
@@ -802,6 +785,26 @@ body.is-resizing * {
     /* 单栏布局下面板是纵向堆叠的，「左右拖宽」没有对应维度——把手留着 会让人拖了个寂寞（拖动只改一个 CSS 变量，视觉上毫无反应）。 */
     .workbench-resizer { display: none; }
     .workbench-sidebar { min-height: 0; border-right: 0; border-bottom: 1px solid rgba(212, 185, 106, .45); }
+    /* 窄屏默认收起态 = 紧凑顶部工具条：品牌 + 新建/历史/规划/返回，对话列
+       从首屏开始；点展开仍可看到完整历史面板。 */
+    .agent-workbench.is-sidebar-collapsed .workbench-sidebar {
+        flex-direction: row; align-items: center; gap: 8px;
+        padding: 8px 12px;
+    }
+    .agent-workbench.is-sidebar-collapsed .workbench-brand {
+        flex: 1 1 auto; min-width: 0; flex-direction: row; gap: 8px; margin: 0;
+    }
+    .agent-workbench.is-sidebar-collapsed .brand-text { display: block; min-width: 0; }
+    .agent-workbench.is-sidebar-collapsed .eyebrow { display: none; }
+    .agent-workbench.is-sidebar-collapsed .workbench-brand h2 {
+        overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .agent-workbench.is-sidebar-collapsed .sidebar-toggle { margin-left: 0; }
+    .agent-workbench.is-sidebar-collapsed .sidebar-rail { flex-direction: row; gap: 4px; }
+    .agent-workbench.is-sidebar-collapsed .rail-button { width: 36px; height: 36px; }
+    .agent-workbench.is-sidebar-collapsed .conversation-back {
+        flex: 0 0 auto; min-height: 36px; margin-top: 0; padding: 4px 6px;
+    }
     .thread-list { display: flex; align-items: center; gap: 6px; min-height: 0; max-height: 72px; overflow-x: auto; overflow-y: hidden; }
     .thread-list .thread-section-label { flex: none; margin: 0 2px 0 4px; }
     .thread-row { flex: 0 0 218px; grid-template-columns: minmax(0, 1fr) 40px; margin-bottom: 0; }

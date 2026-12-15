@@ -948,6 +948,7 @@ def _compact_state(page):
         executionState: window.__compactDebug.executionState(),
         pending: window.__compactDebug.pendingQuestion(),
         sendDisabled: window.__compactDebug.sendDisabled(),
+        sendMode: window.__compactDebug.sendMode ? window.__compactDebug.sendMode() : null,
     } : null""")
 
 
@@ -1440,16 +1441,17 @@ def test_compact_stream_loss_keeps_run_guard_and_cancel(e2e_env):
             timeout=30000)
         state = _compact_state(page)
         assert state["running"] is True and state["activeRunId"]
-        assert state["sendDisabled"] is True
+        assert state["sendMode"] == "stop"
+        assert state["sendDisabled"] is False
         assert page.is_enabled("#planning-compact-input")
-        assert page.is_visible("#planning-compact-cancel")
+        assert page.get_attribute("#planning-compact-send", "aria-label") == "停止生成"
         posts_before = len(_post_runs(api_calls, start))
         page.fill("#planning-compact-input", "简略入口草稿")
         page.press("#planning-compact-input", "Enter")
         page.wait_for_timeout(150)
         assert page.input_value("#planning-compact-input") == "简略入口草稿"
         assert len(_post_runs(api_calls, start)) == posts_before
-        page.click("#planning-compact-cancel")
+        page.click("#planning-compact-send")
         page.wait_for_function(
             "() => window.__compactDebug && window.__compactDebug.running() === false",
             timeout=30000)

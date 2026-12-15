@@ -171,7 +171,14 @@ def test_c16_cancel_entrypoints_present_in_both_pages():
     assert 'data-ph-plan="cancel-run"' not in workbench, (
         "工作台仍保留旧规划流程取消按钮（该流程已退役，停止走发送键停止态）"
     )
-    assert 'id="planning-compact-cancel"' in profile, "个人中心缺对话取消按钮"
+    # 简略入口与工作台同一做法：发送键兼作停止键，不再有独立文字取消钮。
+    assert 'id="planning-compact-cancel"' not in profile, (
+        "个人中心仍有独立对话取消按钮（已合并进发送键）"
+    )
+    assert 'id="planning-compact-send"' in profile, "个人中心缺发送/停止按钮"
+    assert "setSendMode('stop')" in _read(COMPACT_JS), (
+        "简略入口缺发送键停止态切换"
+    )
     assert 'data-ph-plan="cancel-run"' not in profile, (
         "个人中心仍挂载规划生成取消入口（面板已迁至完整工作台）"
     )
@@ -240,8 +247,9 @@ def test_c16_fixed_copy_vocabulary_present():
                  "停止生成"):
         assert copy in workbench, f"agent-workbench.js 缺固定文案：{copy}"
     compact = _read(COMPACT_JS)
-    for copy in ("正在取消…", "正在回复…", "取消生成"):
+    for copy in ("正在取消…", "正在回复…", "停止生成"):
         assert copy in compact, f"compact-planning.js 缺固定文案：{copy}"
+    assert "取消生成" not in compact, "简略入口仍保留旧的独立取消文案"
     notice = _read(NOTICE_COPY_JS)
     for code in ("RUN_CANCELLED", "PLANNING_CAPABILITY_UNAVAILABLE",
                  "MODEL_PROVIDER_UNAVAILABLE", "KNOWLEDGE_DEGRADED",

@@ -27,6 +27,9 @@
     .profile-container {
         flex-direction: column;
         padding: 15px;
+        /* width:100% + 左右 10px 外边距会在窄屏撑出页面级横向滚动；改由
+           可用宽度自适应（盒模型含内边距），页面只纵向滚动。 */
+        width: auto;
         margin: 10px 10px 30px; /* 增加底部边距 */
         /* 竖排后两栏不再同行：恢复内容驱动高度，交回整页滚动。 */
         height: auto;

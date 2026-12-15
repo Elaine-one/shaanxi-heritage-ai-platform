@@ -504,6 +504,24 @@
             if (!isUser && !isNotice && message.provenance?.presentation) {
                 applyPresentation(body, content, rawContent, message.provenance.presentation);
             }
+            if (!isUser && isNotice && message.provenance?.presentation) {
+                // 失败通知承载本轮公开过程摘要（停止原因之外，仍可回看
+                // 做过的查询与耗时；内容不冒充助手正文）。
+                const presentation = message.provenance.presentation;
+                const process = processView();
+                (Array.isArray(presentation.tools) ? presentation.tools : [])
+                    .forEach(item => process.tool(item, true));
+                if (typeof presentation.thinking === 'string' && presentation.thinking) {
+                    const thinking = buildThinkingRow();
+                    thinking.body.textContent = presentation.thinking;
+                    thinking.preview.textContent = presentation.thinking_truncated
+                        ? '部分内容已省略' : '';
+                    process.body.prepend(thinking.row);
+                }
+                process.finish(presentation.status || 'failed', presentation.elapsed_ms);
+                process.root.open = true;
+                body.append(process.root);
+            }
             wrapper.append(avatar, body);
             return wrapper;
         }
@@ -616,7 +634,7 @@
                 }
                 node.querySelectorAll('.streaming-hint, .activity-row').forEach(
                     element => element.remove());
-                if (message.provenance?.presentation) {
+                if (message.provenance?.presentation && String(message.role || '').toLowerCase() !== 'system') {
                     const body = node.querySelector('.message-body');
                     applyPresentation(body, body.querySelector('.message-content'), content, message.provenance.presentation);
                 }
@@ -2834,6 +2852,11 @@
                 // 面板显示自身错误态（收藏/草稿读取失败文案），避免打开后全空白。
                 window.HeritagePlanningDraft?.sync(null);
             }
+        }
+        // 窄屏默认收起侧栏为顶部紧凑工具条：单栏堆叠时完整侧栏会占掉首屏，
+        // 输入区落在折叠线以下；用户仍可手动展开查看历史。
+        if (window.matchMedia && window.matchMedia('(max-width: 820px)').matches) {
+            setSidebarCollapsed(true);
         }
         initialize().finally(() => {
             // E2E/探针就绪标记：初始化流程（含线程载入/错误分支）走完才置位。

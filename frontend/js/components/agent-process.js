@@ -27,13 +27,14 @@
         answers.push(points.slice(cursor).join(''));
         return {answer: answers.join(''), commentary};
     }
-    /* 过程行聚合（纯函数）：同名工具多次调用合并为一行并计数，
+    /* 过程行聚合（纯函数）：同一用户可见动作（label）多次调用合并为一行
+       并计数；不同工具映射到同一人话标签时也合并（避免出现两行同名步骤）。
        失败次数单独标注；保持首次出现顺序。 */
     function summarizeToolLines(entries) {
         const groups = new Map();
         const order = [];
         for (const entry of entries || []) {
-            const key = entry.name || entry.label;
+            const key = entry.label || entry.name || '';
             if (!groups.has(key)) {
                 groups.set(key, {name: entry.name || '', label: entry.label || '', count: 0, failed: 0});
                 order.push(key);
@@ -94,10 +95,10 @@
                     name: line.dataset.name || '', label: line.textContent,
                     status: line.dataset.status,
                 })));
-                const byKey = new Map(summaries.map(s => [s.name || s.label, s]));
+                const byKey = new Map(summaries.map(s => [s.label || s.name, s]));
                 const seen = new Set();
                 for (const line of lines) {
-                    const key = line.dataset.name || line.textContent;
+                    const key = line.textContent;
                     const summary = byKey.get(key);
                     if (!summary || summary.count < 2) continue;
                     if (seen.has(key)) { line.remove(); continue; }

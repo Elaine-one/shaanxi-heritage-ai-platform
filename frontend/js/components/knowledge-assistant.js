@@ -468,4 +468,16 @@
     document.addEventListener('visibilitychange', updateGreetingSchedule);
     reducedMotion.addEventListener('change', updateGreetingSchedule);
     document.body.append(host);
+    // 个人中心「智能规划」页签本身就是一个对话入口，右下角悬浮助手会盖住
+    // 输入区右下角并与页内助手重复；该页签激活时暂时隐藏，切回其它页签恢复。
+    function syncProfilePlanningVisibility() {
+        const section = document.getElementById('planning-section');
+        const hide = !!(section && section.classList.contains('active'));
+        host.style.display = hide ? 'none' : '';
+        if (hide && !panel.hidden) setOpen(false);
+    }
+    document.addEventListener('profile:sectionchange', syncProfilePlanningVisibility);
+    window.addEventListener('hashchange', syncProfilePlanningVisibility);
+    document.addEventListener('DOMContentLoaded', syncProfilePlanningVisibility);
+    syncProfilePlanningVisibility();
 })();

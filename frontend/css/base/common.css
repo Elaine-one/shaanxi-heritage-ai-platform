@@ -735,3 +735,29 @@ footer::before {
 }
 /* 空数据占位（无业务数据时的合理空状态） */
 .featured-empty, .news-empty { width: 100%; padding: 24px 12px; text-align: center; opacity: .85; font-size: 14px; }
+
+/* 首页两栏区在窄屏必须单栏：基础 .additional-content 规则声明在旧媒体
+   查询之后，同权重下后来居上把旧 768px 单栏规则盖掉，导致 390px 下仍是
+   两列并把 .intro-section 撑出视口。这里在文件末尾重新声明生效。 */
+@media (max-width: 900px) {
+    .additional-content { grid-template-columns: minmax(0, 1fr); gap: 25px; }
+}
+@media (max-width: 768px) {
+    .additional-content { grid-template-columns: minmax(0, 1fr); padding: 0 15px; }
+    .intro-section, .stats-section, .news-preview { min-width: 0; }
+}
+
+/* 窄屏导航横向滚动收起在导航条内，不撑出页面级横向滚动。 */
+@media (max-width: 768px) {
+    .main-nav {
+        justify-content: flex-start;
+        gap: 0;
+        padding: 0 8px;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+    .main-nav::-webkit-scrollbar { display: none; }
+    .main-nav li { flex: 0 0 auto; }
+    .main-nav li a { padding: 12px 10px; font-size: 15px; white-space: nowrap; }
+}

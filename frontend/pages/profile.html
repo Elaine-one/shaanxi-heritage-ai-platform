@@ -6,7 +6,7 @@
     <title>个人中心 - 陕西非物质文化遗产展示平台</title>
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <link rel="stylesheet" href="../css/base/common.css">
-    <link rel="stylesheet" href="../css/pages/user/profile.css?v=20261019-p20">
+    <link rel="stylesheet" href="../css/pages/user/profile.css?v=20261215-ux1">
     <!-- Font Awesome图标库 -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet" media="print" onload="this.media='all'">
     <noscript><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"></noscript>
@@ -31,7 +31,7 @@
 <!-- Markdown 白名单净化（B07-C18 D-2：marked 渲染必经 sanitize） -->
 <script src="../js/core/sanitizer.js"></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
-    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261019-p15">
+    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261215-process">
     <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
     <link rel="stylesheet" href="/css/components/unified-select.css?v=20261203-2">
     <script src="/js/components/unified-select.js?v=20261203-2" defer></script>
@@ -219,7 +219,8 @@
                         <form class="planning-compact-form" id="planning-compact-form">
                             <div class="planning-compact-composer">
                                 <textarea id="planning-compact-input" maxlength="4000" rows="1" placeholder="例如：介绍一下陕西皮影戏的历史与艺术特色…" aria-label="输入规划问题"></textarea>
-                                <button class="btn" id="planning-compact-cancel" type="button" hidden aria-label="取消当前生成">取消生成</button>
+                                <!-- 发送与「停止生成」合并为同一颗圆形按钮（与完整工作台一致）：
+                                     运行中图标切换为实心方块并改走取消，不再单独占位放文字钮。 -->
                                 <button class="planning-compact-send" id="planning-compact-send" type="submit" title="发送" aria-label="发送">
                                     <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
                                 </button>
@@ -319,14 +320,15 @@
 <!-- C16 旧旅游规划脚本栈的 UI 链已退役；B07-C19 D-1 进一步收敛：
      个人中心只保留简略对话（规划面板与「我的规划」移至完整工作台）。
      旧服务端 API 与旧 Agent 服务端未触碰。 -->
-<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261108-ask9">
+<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261215-ux1">
 <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
 <script src="../lib/assistant-markdown.js?v=20261205-headings" defer></script>
 <script src="../js/shared/notice-copy.js?v=20261213-notice1" defer></script>
 <script src="../js/shared/transcript-merge.js?v=20261108-ask5" defer></script>
 <script src="../js/shared/report-session.js?v=20261205-agent-evidence" defer></script>
 <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
-<script src="../js/pages/user/compact-planning.js?v=20261204-planning-sync" defer></script>
-    <script src="../js/components/knowledge-assistant.js?v=20261213-notice1" defer></script>
+<script src="../js/components/agent-process.js?v=20261215-process" defer></script>
+<script src="../js/pages/user/compact-planning.js?v=20261215-ux2" defer></script>
+    <script src="../js/components/knowledge-assistant.js?v=20261215-ux1" defer></script>
 </body>
 </html>
