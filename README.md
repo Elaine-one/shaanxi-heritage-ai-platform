@@ -240,6 +240,8 @@ docker compose up --build
   未配置时服务可正常启动，知识检索工具不可用。
 - `/vue-admin/` 管理后台前端源码在 `admin-frontend/`，构建产物不入库：需要时在本地执行
   `cd admin-frontend && npm ci && npm run build`（输出 `backend/admin_static/`）后重启 nginx。
+- 后端 `backend/.env` 的 `BAIDU_MAP_AK` 用于地图页；留空/占位时地图服务不可用（页面会给出空/错误状态），不影响名录等其他功能。
+- Docker Compose 会对 `env_file` 中的值做变量插值：含 `$` 的密钥请用单引号包裹或转义（否则如 `$c` 会被当作变量替换）；基础设施口令请避免使用未转义的 `$`。
 - 默认镜像包含本地知识检索依赖（BGE + Chroma）；如需更轻的镜像：
   `INSTALL_KNOWLEDGE=0 docker compose build agent`。
 
