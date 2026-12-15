@@ -14,7 +14,10 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
 COPY backend/pyproject.toml backend/uv.lock /app/backend/
 RUN cd /app/backend && uv sync --frozen --no-dev
 
+# 精确边界由仓库根 .dockerignore 控制：.env*/.venv/media 不进镜像；
+# media 由 nginx 只读挂载宿主机目录对外服务，此处仅保留空目录供上传落盘。
 COPY backend /app/backend
+RUN mkdir -p /app/backend/media /app/backend/logs
 
 WORKDIR /app/backend
 # Make ``python`` resolve to the project venv (compose overrides CMD).

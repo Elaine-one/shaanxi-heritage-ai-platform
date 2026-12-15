@@ -21,6 +21,8 @@ RUN cd /app/Agent && \
         uv sync --frozen --no-dev; \
     fi
 
+# 精确边界由仓库根 .dockerignore 控制：.env*/.venv/data/logs 不进镜像，
+# 运行配置由 compose env_file 注入，data/logs 由 bind mount 提供。
 COPY Agent /app/Agent
 
 # The service imports ``Agent.*`` from the repository root.
