@@ -120,7 +120,7 @@ class NewsPage {
         
         carousel.innerHTML = this.heroData.map((news, index) => `
             <div class="hero-slide ${index === 0 ? 'active' : ''}" data-index="${index}">
-                <img src="${escapeHtml(news.image_url || '/static/common/default-image.jpg')}" alt="${escapeHtml(news.title)}" class="hero-image" onerror="this.src='/static/common/default-image.jpg'">
+                <img src="${escapeHtml(news.image_url || '/static/images/news/hero-placeholder.jpg')}" alt="${escapeHtml(news.title)}" class="hero-image" onerror="this.src='/static/images/news/hero-placeholder.jpg'">
                 <div class="hero-overlay"></div>
                 <div class="hero-content">
                     <span class="hero-badge">${index === 0 ? '<i class="fa-solid fa-fire"></i> 今日头条' : '<i class="fa-solid fa-newspaper"></i> 热门资讯'}</span>
@@ -230,7 +230,7 @@ class NewsPage {
             return `
                 <div class="featured-card" data-id="${news.id}">
                     <div class="featured-card-image">
-                        <img src="${escapeHtml(news.image_url || '/static/common/default-image.jpg')}" alt="${escapeHtml(news.title)}" onerror="this.src='/static/common/default-image.jpg'">
+                        <img src="${escapeHtml(news.image_url || '/static/images/news/featured-placeholder.jpg')}" alt="${escapeHtml(news.title)}" onerror="this.src='/static/images/news/featured-placeholder.jpg'">
                         <span class="featured-card-category ${category}">${this.getCategoryLabel(category)}</span>
                     </div>
                     <div class="featured-card-content">

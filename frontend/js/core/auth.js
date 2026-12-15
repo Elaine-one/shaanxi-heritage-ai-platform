@@ -4,6 +4,29 @@ let authCheckPromise = null;
 let lastAuthCheck = 0;
 const AUTH_CACHE_DURATION = 30000;
 
+/**
+ * 把后端 session 用户同步到 localStorage 展示缓存；未登录时移除陈旧缓存。
+ * 认证真相始终是 /api/auth/user/（后端 session），localStorage 只作兼容缓存。
+ */
+function syncLocalUser(user) {
+    try {
+        if (user && user.id != null) {
+            const previous = JSON.parse(localStorage.getItem('user') || '{}') || {};
+            const sameUser = String(previous.id) === String(user.id) || previous.username === user.username;
+            localStorage.setItem('user', JSON.stringify({
+                ...(sameUser ? previous : {}),
+                id: user.id,
+                username: user.username || previous.username || '',
+                email: user.email || previous.email || ''
+            }));
+        } else {
+            localStorage.removeItem('user');
+        }
+    } catch (error) {
+        console.warn('[auth.js] 同步本地用户缓存失败:', error);
+    }
+}
+
 async function checkBackendAuth(forceRefresh = false) {
     try {
         if (authCheckPromise) {
@@ -16,9 +39,11 @@ async function checkBackendAuth(forceRefresh = false) {
         }).then(async response => {
             if (response.ok) {
                 const userData = await response.json();
+                syncLocalUser(userData);
                 lastAuthCheck = Date.now();
                 return userData;
             } else {
+                syncLocalUser(null);
                 lastAuthCheck = Date.now();
                 return null;
             }
@@ -195,11 +220,13 @@ function logout() {
         credentials: 'include'
     })
     .then(response => {
+        localStorage.removeItem('user');
         // 无论成功与否，都跳转页面，不再使用localStorage
         window.location.href = window.location.pathname.includes('/pages/') ? '../index.html' : 'index.html';
     })
     .catch(error => {
         console.error('登出错误:', error);
+        localStorage.removeItem('user');
         // 即使API调用失败，也跳转页面
         window.location.href = window.location.pathname.includes('/pages/') ? '../index.html' : 'index.html';
     });

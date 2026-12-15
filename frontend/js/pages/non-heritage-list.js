@@ -603,10 +603,10 @@ function getDisplayableString(value, defaultValue = '未知') {
 
 // 切换收藏状态功能
 async function addToFavorites(itemId) {
-    const userString = localStorage.getItem('user');
-    const user = userString ? JSON.parse(userString) : null;
-    
-    if (!user || !user.username) {
+    const loggedIn = typeof window.checkLoginStatus === 'function'
+        ? await window.checkLoginStatus()
+        : false;
+    if (!loggedIn) {
         showLoginPrompt();
         return;
     }
@@ -714,10 +714,10 @@ let userFavoritesCache = [];
 
 // 加载用户收藏列表
 async function loadUserFavorites() {
-    const userString = localStorage.getItem('user');
-    const user = userString ? JSON.parse(userString) : null;
-    
-    if (!user || !user.username) {
+    const loggedIn = typeof window.checkLoginStatus === 'function'
+        ? await window.checkLoginStatus()
+        : false;
+    if (!loggedIn) {
         userFavoritesCache = [];
         return;
     }

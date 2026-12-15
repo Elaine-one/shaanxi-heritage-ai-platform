@@ -276,6 +276,12 @@ main {
     color: #555;
     font-size: 16px;
     line-height: 1.5;
+    /* 摘要最多 3 行，避免长描述把卡片撑成整屏高 */
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    min-height: 4.5em;
 }
 
 /* 添加装饰元素到特色项目 */

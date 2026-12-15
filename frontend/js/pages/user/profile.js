@@ -3,7 +3,7 @@
 const escapeHtml = (value) => Sanitizer.escapeText(value);
 const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
 
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', async function() {
     // 获取DOM元素
     const userAvatar = document.getElementById('user-avatar');
     const username = document.getElementById('username');
@@ -29,13 +29,15 @@ document.addEventListener('DOMContentLoaded', function() {
     const defaultAvatarBtn = document.getElementById('default-avatar-btn');
     const settingsAvatar = document.getElementById('settings-avatar');
 
-    // 检查用户是否已登录
-    const user = JSON.parse(localStorage.getItem('user'));
-    if (!user) {
-        // 未登录，跳转到登录页面
-        window.location.href = 'login.html';
+    // 认证真相以后端 session 为准：localStorage 只是展示缓存（可能为空或陈旧）
+    const backendUser = await window.checkBackendAuth(true);
+    if (!backendUser) {
+        const redirect = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+        window.location.href = `login.html?redirect=${redirect}`;
         return;
     }
+    const user = { id: backendUser.id, username: backendUser.username, email: backendUser.email };
+    try { localStorage.setItem('user', JSON.stringify(user)); } catch (e) { /* 存储不可用不影响页面 */ }
     
     // 获取用户信息
     fetchUserInfo();

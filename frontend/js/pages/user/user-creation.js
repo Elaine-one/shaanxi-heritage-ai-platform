@@ -10,6 +10,7 @@ class UserCreation {
         this.isLoading = false;
         this.hasMore = true;
         this.isMuted = true; // 默认静音
+        this.currentUser = null;
         
         this.init();
     }
@@ -17,16 +18,19 @@ class UserCreation {
     async init() {
         this.initEventListeners();
         this.initStatsUpdate();
-        // 等待checkLoginStatus函数可用
+        // 认证真相：后端 session（同时由 auth.js 同步 localStorage 展示缓存）
         let isLoggedIn = false;
         try {
-            // 使用异步的checkLoginStatus函数
-            if (typeof window.checkLoginStatus === 'function') {
+            if (typeof window.getCurrentUser === 'function') {
+                this.currentUser = await window.getCurrentUser();
+                isLoggedIn = !!this.currentUser;
+            } else if (typeof window.checkLoginStatus === 'function') {
                 isLoggedIn = await window.checkLoginStatus();
             }
         } catch (error) {
             console.warn('检查登录状态失败:', error);
             isLoggedIn = false;
+            this.currentUser = null;
         }
         
         // 无论是否登录都加载基础数据
@@ -777,6 +781,12 @@ class UserCreation {
                     'X-CSRFToken': csrfToken
                 }
             });
+
+            if (response.status === 401 || response.status === 403) {
+                this.showLoginPrompt('发布创作');
+                this.closeCreationModal();
+                return;
+            }
 
             if (response.ok) {
                 this.showSuccess('创作发布成功！');
@@ -1592,7 +1602,7 @@ class UserCreation {
         const followBtn = document.getElementById('followBtn');
         if (followBtn) {
             // 检查是否是自己的创作
-            const currentUser = JSON.parse(localStorage.getItem('user'));
+            const currentUser = this.currentUser;
             const currentUserId = currentUser ? (currentUser.id || currentUser.userId) : null;
             const creationUserId = this.creations[0].user && (this.creations[0].user.id || this.creations[0].user.userId);
             
@@ -1702,7 +1712,7 @@ class UserCreation {
         
         if (followBtn) {
             // 检查是否是自己的创作
-            const currentUser = JSON.parse(localStorage.getItem('user'));
+            const currentUser = this.currentUser;
             const currentUserId = currentUser ? (currentUser.id || currentUser.userId) : null;
             const creationUserId = creation.user && (creation.user.id || creation.user.userId);
             
@@ -1809,7 +1819,7 @@ class UserCreation {
             }
             
             // 检查是否是自己
-            const currentUser = JSON.parse(localStorage.getItem('user'));
+            const currentUser = this.currentUser;
             const currentUserId = currentUser ? (currentUser.id || currentUser.userId) : null;
             if (currentUserId && currentUserId === userId) {
                 this.showError('不能关注自己');

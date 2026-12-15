@@ -103,7 +103,12 @@ class CreationCenter {
         this.showState('登录后管理你的作品', '作品、收藏与创作数据会在登录后显示。');
         document.getElementById('workList').innerHTML += '<div class="login-action"><a class="primary" href="login.html?redirect=%2Fpages%2Fcreation-center.html">前往登录</a></div>';
         document.getElementById('refreshBtn').disabled = true;
-        document.querySelectorAll('.studio-sidebar button').forEach(button => button.disabled = true);
+        document.querySelectorAll('.studio-sidebar button:not([data-action="create"])').forEach(button => button.disabled = true);
+    }
+
+    redirectToLogin() {
+        const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.href = `login.html?redirect=${redirect}`;
     }
 
     getFilters() {
@@ -156,7 +161,9 @@ class CreationCenter {
         if (!response.ok) {
             const data = await response.json().catch(() => ({}));
             const message = data.detail || data.error || Object.values(data).flat().filter(value => typeof value === 'string').join('；');
-            throw new Error(typeof message === 'string' && message ? message : '请求失败，请稍后重试');
+            const error = new Error(typeof message === 'string' && message ? message : '请求失败，请稍后重试');
+            error.status = response.status;
+            throw error;
         }
         if (response.status === 204) return null;
         return response.json();
@@ -310,7 +317,11 @@ class CreationCenter {
     }
 
     openEditor(id) {
-        if (!this.currentUser || this.saving) return;
+        if (!this.currentUser) {
+            this.redirectToLogin();
+            return;
+        }
+        if (this.saving) return;
         const work = id ? (this.collections['my-creations'] || []).find(work => String(work.id) === String(id)) : null;
         if (id && !work) return;
         this.editingId = work?.id || null;
@@ -364,7 +375,13 @@ class CreationCenter {
             this.notify('作品已保存');
             await this.loadCollection('my-creations',true);
             if (this.currentTab !== 'my-creations') await this.switchTab('my-creations');
-        } catch (failure) { error.textContent = failure.message; }
+        } catch (failure) {
+            if (failure && (failure.status === 401 || failure.status === 403)) {
+                this.redirectToLogin();
+                return;
+            }
+            error.textContent = failure.message;
+        }
         finally { this.saving = false; buttons.forEach(button => button.disabled = false); }
     }
 

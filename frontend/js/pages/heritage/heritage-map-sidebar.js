@@ -226,23 +226,18 @@ async function initCollectionSystem() {
     await loadCollectionsFromStorage();
     
     // 监听预览卡片中的收藏按钮点击事件
-    document.addEventListener('click', function(e) {
+    document.addEventListener('click', async function(e) {
         const collectBtn = e.target.closest('.collect-btn');
         if (collectBtn) {
-            // 检查用户是否已登录
-            const userString = localStorage.getItem('user');
-            const user = userString ? JSON.parse(userString) : null;
-            
-            if (!user || !user.username) {
-                // 用户未登录，显示登录提示
+            const loggedIn = typeof window.checkLoginStatus === 'function'
+                ? await window.checkLoginStatus()
+                : false;
+            if (!loggedIn) {
                 showLoginPrompt();
                 return;
             }
-            
-            // 用户已登录，可以继续收藏操作
             const itemId = parseInt(collectBtn.dataset.id);
             if (!isNaN(itemId)) {
-                // 调用toggleCollection函数处理收藏操作
                 toggleCollection(itemId, e);
             }
         }
@@ -344,12 +339,9 @@ function updateCollectionButtonsState() {
  */
 function getUserCollectionKey() {
     const userString = localStorage.getItem('user');
-    console.log('localStorage中的user:', userString);
-    
     if (userString) {
         try {
             const user = JSON.parse(userString);
-            console.log('解析后的用户信息:', user);
             
             // 兼容多种用户ID字段名
             const userId = user.userId || user.id || user.username;
@@ -376,14 +368,12 @@ function getUserCollectionKey() {
  */
 async function loadCollectionsFromStorage() {
     try {
-        // 检查用户是否已登录
-        const userString = localStorage.getItem('user');
-        const user = userString ? JSON.parse(userString) : null;
-        
-        if (!user || !user.username) {
-            // 用户未登录，清空收藏列表
+        // 认证真相以后端 session 为准
+        const loggedIn = typeof window.checkLoginStatus === 'function'
+            ? await window.checkLoginStatus()
+            : false;
+        if (!loggedIn) {
             collections = [];
-            console.log('用户未登录，收藏列表为空');
             return;
         }
         
@@ -494,7 +484,7 @@ function updateCollectionCount() {
  * @param {string|number} itemId 项目ID
  * @param {Event} event 事件对象
  */
-function toggleCollection(itemId, event) {
+async function toggleCollection(itemId, event) {
     if (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -505,11 +495,11 @@ function toggleCollection(itemId, event) {
         return false;
     }
     
-    // 检查用户是否已登录
-    const userString = localStorage.getItem('user');
-    const user = userString ? JSON.parse(userString) : null;
-    
-    if (!user || !user.username) {
+    // 认证真相以后端 session 为准
+    const loggedIn = typeof window.checkLoginStatus === 'function'
+        ? await window.checkLoginStatus()
+        : false;
+    if (!loggedIn) {
         showLoginPrompt();
         return false;
     }

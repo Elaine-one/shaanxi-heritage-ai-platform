@@ -165,6 +165,17 @@ function initMap(data) {
  * 空库时展示空状态，不再按硬编码 ID 逐个请求详情。
  * @param {Array} data 非遗数据
  */
+function summarizeHeritage(item) {
+    const brief = item && (item.brief || item.summary);
+    if (brief) return String(brief).trim();
+    const text = String((item && item.description) || '').trim();
+    if (!text) return '暂无描述';
+    const match = text.match(/^[^。！？；.!?;]+[。！？；.!?;]?/);
+    let summary = (match ? match[0] : text).trim();
+    if (summary.length > 34) summary = summary.slice(0, 34) + '…';
+    return summary;
+}
+
 function initFeaturedItems(data) {
     const container = document.querySelector('.featured-items');
     if (!container) return;
@@ -175,7 +186,7 @@ function initFeaturedItems(data) {
     }
     container.innerHTML = items.map((item, index) => {
         const name = escapeHtml(item.name || '未命名项目');
-        const desc = escapeHtml(item.brief || item.description || '暂无描述');
+        const desc = escapeHtml(summarizeHeritage(item));
         return `<div class="featured-item" data-id="${Number(item.id) || ''}" role="button" tabindex="0">
             <div class="item-image item${index + 1}"></div>
             <h3 class="item-title">${name}</h3>

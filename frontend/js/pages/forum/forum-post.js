@@ -1272,20 +1272,8 @@ class ForumPostManager {
     // 权限检查方法
     async isLoggedIn() {
         try {
-            // 使用缓存的用户信息，避免重复的网络请求
-            const cachedUser = JSON.parse(localStorage.getItem('user') || 'null');
-            if (cachedUser && cachedUser.id) {
-                return true;
-            }
-            
-            // 如果没有缓存，才进行网络请求
             const user = await window.checkBackendAuth();
-            if (user && user.id) {
-                // 缓存用户信息
-                localStorage.setItem('user', JSON.stringify(user));
-                return true;
-            }
-            return false;
+            return !!(user && user.id);
         } catch (error) {
             console.error('[forum-post.js] Error checking login status:', error);
             return false;
@@ -1408,20 +1396,10 @@ class ForumPostManager {
         }
     }
     
-    // 获取当前用户信息
+    // 获取当前用户信息（以后端 session 为准）
     async getCurrentUser() {
         try {
-            const cachedUser = JSON.parse(localStorage.getItem('user') || 'null');
-            if (cachedUser && cachedUser.id) {
-                return cachedUser;
-            }
-            
-            const user = await window.checkBackendAuth();
-            if (user && user.id) {
-                localStorage.setItem('user', JSON.stringify(user));
-                return user;
-            }
-            return null;
+            return await window.checkBackendAuth();
         } catch (error) {
             console.error('[forum-post.js] Error getting current user:', error);
             return null;
