@@ -37,6 +37,8 @@ nginx_logs/
 !/scripts/llm_verify_inheritors.py
 !/scripts/match_dynasties.py
 !/scripts/test_inheritor_parser.py
+# 部署辅助脚本（公开资产）：生成本机自签 TLS 证书
+!/scripts/generate-local-cert.sh
 # 工程结构重构工具（B07 结构批次；保留可复现的迁移过程与引用清单）
 !/scripts/refactor_structure/
 !/scripts/refactor_structure/**

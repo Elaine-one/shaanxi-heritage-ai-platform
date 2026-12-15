@@ -12,9 +12,17 @@ case "$APP_USER" in
         exit 1
         ;;
 esac
-# SQL 字符串字面量转义:单引号翻倍,避免口令中的 ' 打断初始化。
+# SQL 字符串字面量转义：先转义反斜杠（MySQL 默认把 \\ 当转义符），再翻倍单引号；
+# 拒绝换行（无法在单行 SQL 字面量中安全表达）。
+case "$APP_PASSWORD" in
+    *"
+"*)
+        echo "MYSQL_APP_PASSWORD 不能包含换行符" >&2
+        exit 1
+        ;;
+esac
+APP_PASSWORD_SQL=$(printf '%s' "$APP_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
 APP_USER_SQL=$(printf '%s' "$APP_USER" | sed "s/'/''/g")
-APP_PASSWORD_SQL=$(printf '%s' "$APP_PASSWORD" | sed "s/'/''/g")
 
 mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" <<SQL
 CREATE DATABASE IF NOT EXISTS heritage_db

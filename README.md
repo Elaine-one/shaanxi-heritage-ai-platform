@@ -97,7 +97,6 @@ flowchart TB
     NG --> RT
 
     Django["Django 后端<br/>端口 8000"]
-    Celery["Celery Worker / Beat<br/>独立进程 需单独启动"]
     Agent["Canonical Agent FastAPI<br/>端口 8010"]
 
     R1 --> FES["frontend/ 静态文件"]
@@ -105,7 +104,7 @@ flowchart TB
     R3 --> Agent
     R4 --> ADS["backend/admin_static/"]
     R5 --> Django
-    R6 --> STC["backend/static/ Nginx 直接服务"]
+    R6 --> STC["staticfiles 命名卷 / 后端静态资源"]
     R7 --> MED["backend/media/ Nginx 直接服务"]
 
     subgraph DATA ["数据与中间件层"]
@@ -119,8 +118,6 @@ flowchart TB
 
     Django --> MySQL
     Django --> Redis
-    Django -.异步任务.-> Celery
-    Celery -.broker.-> Redis
     Agent --> MySQL
     Agent --> Neo4j
     Agent --> Chroma
@@ -133,9 +130,9 @@ flowchart TB
 
 | 层级                 | 技术栈                                                                                           |
 | :----------------- | :-------------------------------------------------------------------------------------------- |
-| **Frontend**       | HTML5, CSS3, JavaScript, 高德地图 API / 百度地图 API, MaxKB, Dify                                     |
+| **Frontend**       | HTML5, CSS3, JavaScript, 高德地图 API / 百度地图 API                                                  |
 | **Admin Frontend** | Vue3 3.5, Vite 8, Element Plus 2.14, Pinia 3, Vue Router 4.6, axios 1.16, Sass 1.99 |
-| **Backend**        | Django 4.2, DRF 3.16, MySQL 8.0, Redis 7.0, Celery, bleach, jieba                             |
+| **Backend**        | Django 4.2, DRF 3.16, MySQL 8.0, Redis 7.0, bleach, jieba                                    |
 | **Agent**          | FastAPI 0.134, Pydantic, LangGraph, ChromaDB, sentence-transformers |
 | **AI**             | OpenAI, DashScope, DeepSeek, 智谱 GLM, Moonshot, Ollama (多厂商切换)                                 |
 
@@ -191,7 +188,7 @@ shaanxi-heritage-ai-platform/
 │   ├── pages/                # HTML 页面
 │   ├── js/                   # JavaScript（core / components / pages / shared）
 │   ├── css/                  # 样式文件
-│   └── lib/                  # 第三方嵌入 (MaxKB/Dify)
+│   └── lib/                  # 本地第三方脚本与工具
 │
 └── admin-frontend/           # 🛠️ 管理后台前端 (Vue3 + Vite)
     ├── src/
@@ -204,7 +201,7 @@ shaanxi-heritage-ai-platform/
 
 ## 🚀 快速开始
 
-### 方式一：Docker Compose（推荐）
+### Docker Compose（唯一运行方式）
 
 ```bash
 git clone https://github.com/Elaine-one/shaanxi-heritage-ai-platform.git
@@ -214,46 +211,64 @@ cd shaanxi-heritage-ai-platform
 cp .env.example .env
 cp Agent/.env.example Agent/.env
 cp backend/.env.example backend/.env
+# 按需修改模板中的模型、地图等外部服务凭据；基础设施口令默认值仅适合本机。
 
-# 2. 启动整套服务（MySQL、Redis、Neo4j、MinIO、Agent、Django、Nginx）
+# 2. 生成本机自签 TLS 证书（幂等；需要 openssl，Git Bash/Linux/macOS 通常自带）
+bash scripts/generate-local-cert.sh
+
+# 3. 启动整套服务（MySQL、Redis、Neo4j、MinIO、Agent、Django、Nginx）
 docker compose up --build
-
-# 默认镜像包含本地知识检索（BGE + Chroma）；如需更轻的镜像：
-# INSTALL_KNOWLEDGE=0 docker compose build agent
 ```
 
 访问 <https://localhost>（自签证书，浏览器提示不受信任时选择继续访问）。
 所有 `docker compose` 子命令都需要根 `.env` 存在。MySQL 映射在 3307，避免与本机 3306 冲突。
 
-> 已有数据卷时修改根 `.env` 的密码**不会**自动同步到库内账号：MySQL/Neo4j 只在
-> 首次初始化时建账号。需要改密时先在库内执行 `ALTER USER`（Neo4j 用 `ALTER CURRENT USER SET PASSWORD FROM ...`），或停服后删除数据卷重建（会丢数据）。
-非遗业务数据可通过 `python manage.py import_heritage_data` 导入（见
-[`backend/README.md`](backend/README.md)）。
+启动说明：
 
-### 方式二：本地开发（uv）
+- `init-permissions` 一次性服务会自动准备非 root 容器（uid 10001）可写的宿主目录/命名卷
+  （`Agent/data/runtime`、`Agent/logs`、`backend/media`、`backend/logs`、`staticfiles`），
+  不依赖人工 `chown`，也兼容旧数据卷。
+- MySQL 首次初始化只创建 `heritage_db`、`heritage_agent_v1` 两个空库及应用账号；表结构由
+  Django `migrate` 与 Agent 迁移器自动创建。
+- **数据与代码分离**：仓库不包含任何业务数据、数据库备份/转储、用户上传媒体、知识语料索引、
+  嵌入模型、运行记录或报告产物。空库启动后页面显示合理空状态；需要业务内容时由部署方在本地
+  自行导入（例如 `backend/` 下的 `python manage.py import_heritage_data`，见
+  [`backend/README.md`](backend/README.md)）。
+- **知识问答（RAG）默认未装配**：`Agent/.env.example` 已注释三键
+  `AGENT_DEV_PUBLISHED_CORPUS_ID / AGENT_DEV_KNOWLEDGE_PERSIST_DIR / AGENT_DEV_KNOWLEDGE_MODEL_PATH`。
+  准备好本地资产（见 [`Agent/data/README.md`](Agent/data/README.md)）后取消注释并重启 Agent；
+  未配置时服务可正常启动，知识检索工具不可用。
+- `/vue-admin/` 管理后台前端源码在 `admin-frontend/`，构建产物不入库：需要时在本地执行
+  `cd admin-frontend && npm ci && npm run build`（输出 `backend/admin_static/`）后重启 nginx。
+- 默认镜像包含本地知识检索依赖（BGE + Chroma）；如需更轻的镜像：
+  `INSTALL_KNOWLEDGE=0 docker compose build agent`。
+
+> 已有数据卷时修改根 `.env` 的密码**不会**自动同步到库内账号：MySQL/Neo4j 只在首次初始化时
+> 建账号。需要改密时先在库内执行 `ALTER USER`（Neo4j 用 `ALTER CURRENT USER SET PASSWORD FROM ...`），
+> 或停服后删除数据卷重建（会丢数据）。
+
+### 测试入口
 
 ```bash
-# 只起基础设施（也可用本机已安装的服务）
-docker compose up -d mysql redis neo4j minio
+# Agent 分层测试（从仓库根执行；默认门类为 unit/component/api/contract）
+pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract
 
-# Agent 服务（Python 3.11）
-cd Agent && uv sync --extra knowledge
-uv run python -m Agent.bootstrap.dev_server
+# Django 后端测试（SQLite 隔离库）
+cd backend && python manage.py test heritage_api.tests --settings=heritage_project.test_settings
 
-# Django 后端
-cd backend && uv sync
-uv run python manage.py migrate
-uv run python manage.py runserver
+# 前端单测（Node 内置测试运行器）
+node --test frontend/tests/unit/*.test.cjs
 ```
 
 ### 访问地址
 
-| 服务          | Compose 地址                          | 本地开发地址                          |
-| :---------- | :---------------------------------- | :------------------------------- |
-| 🌐 前端首页     | <http://localhost>             | <http://localhost:8000>          |
-| 🤖 Agent 文档 | <http://localhost:8011/api/v1/docs> | <http://localhost:8010/api/v1/docs> |
-| 📡 Django API | <http://localhost:8001/api>         | <http://localhost:8000/api>      |
-| 🗄️ MinIO 控制台 | <http://localhost:9001>            | —                                |
+| 服务          | Compose 地址（仅本机回环）                          |
+| :---------- | :---------------------------------------------- |
+| 🌐 前端首页     | <https://localhost>                              |
+| 🤖 Agent 文档 | <https://localhost/api/v1/docs>                  |
+| 📡 Django API | <https://localhost/api>                          |
+| 🗄️ MinIO 控制台 | <http://127.0.0.1:9001>                         |
+| 🛠️ 调试端口（仅本机） | Django `127.0.0.1:8001` / Agent `127.0.0.1:8011` |
 
 ***
 

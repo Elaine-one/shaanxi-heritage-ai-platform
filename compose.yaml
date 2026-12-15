@@ -18,6 +18,7 @@ services:
   mysql:
     image: mysql:8.0
     restart: unless-stopped
+    logging: *default-logging
     environment:
       # 基础设施账号密码统一来自根 .env;密码未设置时 compose 直接报错退出,
       # 不再默默回退弱口令默认值。
@@ -34,16 +35,20 @@ services:
       - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # 用应用账号真实登录探活(而非 root ping):卷内口令与根 .env 不一致时
-      # 在此处显式 unhealthy,而不是带病启动后在业务层报 Access denied。
+      # 在此处显式 unhealthy,而不是带病启动后在业务层报 Access denied.
+      # 变量用 $$ 延迟到容器内展开:口令含 $/反引号/引号时不被 compose/shell 二次解释,
+      # 且不把口令写进进程参数(经 MYSQL_PWD 传递)。
       test: ["CMD-SHELL",
-             "mysql -h127.0.0.1 -u\"${MYSQL_APP_USER:-heritage}\" -p\"${MYSQL_APP_PASSWORD}\" -e 'SELECT 1' >/dev/null"]
+             "MYSQL_PWD=\"$$MYSQL_APP_PASSWORD\" mysql -h127.0.0.1 -u\"$${MYSQL_APP_USER:-heritage}\" -e 'SELECT 1' >/dev/null"]
       interval: 5s
       timeout: 3s
       retries: 30
+      start_period: 30s
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *default-logging
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?根 .env 未设置 REDIS_PASSWORD}"]
     ports:
       - "127.0.0.1:6379:6379"
@@ -51,6 +56,7 @@ services:
   neo4j:
     image: neo4j:5
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?根 .env 未设置 NEO4J_PASSWORD}
     ports:
@@ -62,6 +68,7 @@ services:
   minio:
     image: minio/minio:latest
     restart: unless-stopped
+    logging: *default-logging
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
@@ -74,6 +81,22 @@ services:
 
   # The agent creates the reports bucket on first use (bucket_exists/make_bucket),
   # so no separate provisioning step is needed.
+
+  # 启动前一次性准备可写目录：兼容全新 clone（bind 源目录不存在时由 Docker 以 root
+  # 创建）与旧数据卷（历史 root 运行遗留属主），避免非 root 应用容器启动失败。
+  init-permissions:
+    image: alpine:3.20
+    user: "0:0"
+    restart: "no"
+    logging: *default-logging
+    command: ["sh", "/init-permissions.sh"]
+    volumes:
+      - ./docker/init-permissions.sh:/init-permissions.sh:ro
+      - ./Agent/data:/writable/agent-data
+      - ./Agent/logs:/writable/agent-logs
+      - ./backend/media:/writable/backend-media
+      - ./backend/logs:/writable/backend-logs
+      - backend-staticfiles:/writable/staticfiles
 
   agent:
     logging: *default-logging
@@ -116,6 +139,14 @@ services:
         condition: service_started
       minio:
         condition: service_started
+      init-permissions:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/Agent/.venv/bin/python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=5).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
 
   backend:
     logging: *default-logging
@@ -165,6 +196,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 30s
     depends_on:
       mysql:
         condition: service_healthy
@@ -172,6 +204,8 @@ services:
         condition: service_started
       agent:
         condition: service_started
+      init-permissions:
+        condition: service_completed_successfully
 
   nginx:
     logging: *default-logging
