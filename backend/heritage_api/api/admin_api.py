@@ -55,20 +55,23 @@ def admin_login(request):
         )
 
     ip = get_client_ip(request) or 'unknown'
+    from django.conf import settings
     # 管理登录限流走共享 Redis(跨 worker 计数);Redis 不可用时失败关闭,
     # 不再用进程内 LocMem——伪造转发头与多 worker 都会让它形同虚设。
-    if not redis_client.is_available():
-        logger.error('管理后台登录失败: 限流依赖 Redis 不可用')
-        return Response(
-            {'message': '登录服务暂时不可用，请稍后再试'},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE
-        )
-    rate = redis_client.check_rate_limit('admin_login', ip, 5, 60)
-    if not rate['allowed']:
-        return Response(
-            {'message': '登录尝试次数过多，请1分钟后再试'},
-            status=status.HTTP_429_TOO_MANY_REQUESTS
-        )
+    # 本地调试开关 DISABLE_LOGIN_RATE_LIMIT=True 可临时关闭（生产默认 False）。
+    if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
+        if not redis_client.is_available():
+            logger.error('管理后台登录失败: 限流依赖 Redis 不可用')
+            return Response(
+                {'message': '登录服务暂时不可用，请稍后再试'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+        rate = redis_client.check_rate_limit('admin_login', ip, 5, 60)
+        if not rate['allowed']:
+            return Response(
+                {'message': '登录尝试次数过多，请1分钟后再试'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
 
     user = authenticate(username=username, password=password)
 

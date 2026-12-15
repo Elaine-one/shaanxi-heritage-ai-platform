@@ -328,14 +328,16 @@ def request_password_reset(request):
     """
     请求密码重置
     """
-    # 检查密码重置请求速率限制 (5次/小时)
+    # 检查密码重置请求速率限制 (5次/小时)；本地调试开关可临时跳过
+    from django.conf import settings
     ip_address = get_client_ip(request) or 'unknown'
-    rate_limit_status = redis_client.check_rate_limit('password_reset', ip_address, 5, 3600)
-    if not rate_limit_status['allowed']:
-        return Response(
-            {'message': '请求过于频繁，请稍后再试'},
-            status=status.HTTP_429_TOO_MANY_REQUESTS
-        )
+    if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
+        rate_limit_status = redis_client.check_rate_limit('password_reset', ip_address, 5, 3600)
+        if not rate_limit_status['allowed']:
+            return Response(
+                {'message': '请求过于频繁，请稍后再试'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
     email = request.data.get('email')
     
     if not email:
@@ -508,14 +510,16 @@ def generate_captcha_view(request):
     """
     生成图形验证码
     """
-    # 检查验证码生成速率限制 (20次/分钟)
+    # 检查验证码生成速率限制 (20次/分钟)；本地调试开关可临时跳过
+    from django.conf import settings
     ip_address = get_client_ip(request) or 'unknown'
-    rate_limit_status = redis_client.check_rate_limit('captcha', ip_address, 20, 60)
-    if not rate_limit_status['allowed']:
-        return Response(
-            {'message': '请求过于频繁，请稍后再试'},
-            status=status.HTTP_429_TOO_MANY_REQUESTS
-        )
+    if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
+        rate_limit_status = redis_client.check_rate_limit('captcha', ip_address, 20, 60)
+        if not rate_limit_status['allowed']:
+            return Response(
+                {'message': '请求过于频繁，请稍后再试'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
     # 生成验证码图片和验证码文本
     captcha_text, buffer = generate_captcha()
     
