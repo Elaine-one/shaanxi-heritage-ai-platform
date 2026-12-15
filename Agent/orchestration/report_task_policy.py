@@ -94,6 +94,18 @@ class ReportTaskPolicy:
             # UI 已携带用户核心要求时视为用户已形成，直接冻结。
             goal_pending=not core_requirements)
 
+    def rebind_open_operations(self, *, run_id, thread_id, actor_user_id, execution_token):
+        """resume/恢复准入换发新执行令牌后，把同 Run 的 open 操作重绑到新令牌。
+
+        否则保存时的令牌严格比较会以"执行尝试已失效"拒绝已合法恢复的
+        报告任务。重绑走 ``bind_attempt`` 的同一 Run 锁内核对（围栏语义
+        不变），无 open 操作时零副作用。
+        """
+        for operation in self.service.operations.list_open_for_run(run_id, actor_user_id):
+            self.service.operations.bind_attempt(
+                operation["operation_id"], actor=actor_user_id,
+                run_id=run_id, execution_token=execution_token)
+
     def _research_digest(self, thread_id, actor_user_id) -> str:
         """本会话已查资料摘要：注入任务注记，避免跨 Run 重查。
 

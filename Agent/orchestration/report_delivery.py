@@ -120,6 +120,15 @@ class ReportDeliveryService:
             request_key = "rebase:" + hashlib.sha256(json.dumps([request_key, expected_revision_id,
                 expected_requirements_version], separators=(",", ":")).encode()).hexdigest()
         existing = self.operations.find_request(thread_id, actor, request_key)
+        if existing is None and not supersedes_operation_id:
+            # 请求键只存在于首个 HTTP 请求的执行上下文,resume 后可能丢失:
+            # 同 Run 已有 open 操作时复用它,而不是按兜底键再造第二个操作。
+            # 显式 rebase(supersedes_operation_id 非空)的前提恰是父操作仍
+            # open 且来源已变——不得走兜底,否则会被来源一致性校验拒绝、
+            # 封死 rebase 路径。兜底命中也要求显式来源版本,防止绕过
+            # revision 校验复用旧来源的操作。
+            if expected_revision_id is not None:
+                existing = self.operations.find_open_for_run(thread_id, actor, run_id)
         if existing and style is None:
             # 同一请求重试时允许省略风格：沿用已形成/预激活的风格，不当作改写。
             goal = _goal((existing.get("goal") or {}).get("style"))

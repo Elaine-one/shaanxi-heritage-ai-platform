@@ -130,7 +130,9 @@ async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
         return
     try:
         events = rt.projector.list_after(ctx.run_id)
-    except Exception:  # noqa: BLE001 — 事件流不可读时按零保留
+    except Exception as exc:  # noqa: BLE001 — 事件流不可读时按零保留,但须留痕
+        _LOG.warning("阶段成本保留失败(按零保留): run=%s step=%s err=%s",
+                     ctx.run_id, model_step, type(exc).__name__)
         return
     receipts = ModelUsageReceipts()
     for event in events:
@@ -250,7 +252,9 @@ async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
         identity = stage_id(rt.tool_journal.namespace, (ctx.run_id, "context_step", step))
         events = rt.projector.list_after(ctx.run_id)
         tokens, steps = stage_usage(events, identity)
-    except Exception:  # noqa: BLE001 — 事件流不可读/计量失败按零保留
+    except Exception as exc:  # noqa: BLE001 — 事件流不可读/计量失败按零保留,但须留痕
+        _LOG.warning("上下文成本保留失败(按零保留): run=%s err=%s",
+                     ctx.run_id, type(exc).__name__)
         return
     if tokens <= 0 and steps <= 0:
         return
@@ -616,8 +620,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 for event in ctx.rt.projector.list_after(ctx.run_id):
                     if event.type is EventType.MODEL_USAGE:
                         ctx.rt.usage_receipts.record(event.payload)
-            except Exception:  # noqa: BLE001 — 再水化失败回落纯估算口径
-                pass
+            except Exception as exc:  # noqa: BLE001 — 再水化失败回落纯估算口径,但须留痕
+                _LOG.warning("用量回执再水化失败(回落估算): run=%s err=%s",
+                             ctx.run_id, type(exc).__name__)
         # 先记录辅助费用基线，节点未提交时据此补回已发生的调用成本。
         aux_before = ((int(getattr(ctx.rt.auxiliary, "tokens", 0) or 0),
                        int(getattr(ctx.rt.auxiliary, "model_steps", 0) or 0))
@@ -653,8 +658,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                                aux_before[1] - int(getattr(ctx.rt.auxiliary, "model_steps", 0) or 0))
                     if drained[0] > 0 or drained[1] > 0:
                         ctx.rt.auxiliary.charge(drained[0], drained[1])
-                except Exception:  # noqa: BLE001 — 回填失败按零保留
-                    pass
+                except Exception as exc:  # noqa: BLE001 — 回填失败按零保留,但须留痕
+                    _LOG.warning("辅助费用回填失败(按零保留): run=%s err=%s",
+                                 ctx.run_id, type(exc).__name__)
             raise
         updates.update(prepared)
         return updates or None
@@ -2094,6 +2100,27 @@ class AgentStepsMiddleware(AgentMiddleware):
                 plan[call.tool_call_id] = {
                     "kind": "activation", "call": _tool_call_to_dict(call),
                     "result": _tool_result_to_dict(result)}
+            # 激活先行改变了阶段工具面(规划→报告):按激活后的新任务重算
+            # 其余调用的执行门,不得按激活前快照放行同批编辑类调用。
+            # current() 每次构造新契约,不能按实例同一性判断任务是否变化,
+            # 激活成功后一律按最新任务重算;None=不限制,不能当空集。
+            fresh_task = _lookup_task(ctx)
+            narrowed = (_stage_allowed_tools(rt, fresh_task)
+                        if fresh_task is not None else None)
+            if narrowed is not None:
+                narrowed = set(narrowed)
+                for call in call_objs:
+                    if plan[call.tool_call_id]["kind"] != "scheduled":
+                        continue
+                    if call.name not in narrowed:
+                        plan[call.tool_call_id] = {
+                            "kind": "reject", "call": _tool_call_to_dict(call),
+                            "result": _tool_result_to_dict(ToolResult(
+                                tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                                error_message="报告任务已在本批激活：该调用不在报告阶段工具面内"
+                                              "（不能在此阶段修改工作稿），不执行；"
+                                              "请在下一轮改用报告阶段允许的工具。",
+                                error_code=ErrorCode.VALIDATION_ERROR, retryable=False))}
         # 调度批**并行** journal 化执行（共享助手：reconcile 整批先于兄弟
         # 启动；单个失败取消全部兄弟）。
         scheduled = [call for call in call_objs

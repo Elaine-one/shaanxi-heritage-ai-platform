@@ -26,16 +26,31 @@ runtime 包对草稿存储零引用）。通用 resume 端点只调用注入的�
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any, Awaitable, Callable
 
 from Agent.core.contracts import ErrorCode, HarnessRuntimeError
-from Agent.domain.planning_draft.planning import TravelPlanningCoordinator, resolve_field_answer
+from Agent.domain.planning_draft.planning import (
+    FIELD_LABELS, TravelPlanningCoordinator, resolve_field_answer,
+)
 from Agent.domain.planning_draft.heritage_selection import selection_entries
+from Agent.personalization import UserMemoryFact
 
 __all__ = ["build_interaction_answer_sink", "build_interaction_answer_validator"]
 
 _LOGGER = logging.getLogger(__name__)
+
+#: 有资格沉淀为长期记忆的字段：仅语义上跨行程稳定的用户特质
+#: （节奏偏好、主题偏好、特殊限制如饮食/行动约束，其答案本质是
+#: "这个人是怎样的"，而非"这次怎么走"）。出行方式、预算档位、
+#: 同行人群、出发地等看似偏好、实则逐行程可变的字段刻意排除：
+#: 误沉淀的代价是污染每个后续行程的上下文，漏沉淀的代价只是下次
+#: 在 Ask 里重新确认一次——不对称，取保守一侧。任务参数类字段
+#: （行程天数/出发日期/本次人数/本次总预算）同理只入草稿。
+_PROFILE_FIELDS = frozenset({
+    "pace", "interests", "special_requests",
+})
 
 
 def build_interaction_answer_validator(
@@ -109,6 +124,7 @@ def _answer_source(interaction: Any, answer: str) -> str:
 
 def build_interaction_answer_sink(
     planning_repo: Any,
+    user_memory: Any = None,
 ) -> Callable[[Any, str, str, str], Awaitable[None]]:
     """构造 resume 前的答案落库处理器（由组合根装配进 ``CanonicalDeps``）。
 
@@ -132,8 +148,9 @@ def build_interaction_answer_sink(
         if answers is not None:
             # 批量：逐题按 field 回写，**一次 update_draft 原子多字段提交**
             # （任一项解析/写入失败 → 整批不落，与 resume 的整批拒绝一致）。
-            _apply_batch_answers(planning_repo, interaction, answers, actor,
-                                 run_id=run_id)
+            applied = _apply_batch_answers(planning_repo, interaction, answers, actor,
+                                           run_id=run_id)
+            await _emit_memory_facts(user_memory, actor, interaction, applied)
             return
         if answer is None:
             return
@@ -170,12 +187,61 @@ def build_interaction_answer_sink(
                 "交互答案落库失败（已降级，不阻断 resume）：run=%s field=%s err=%s",
                 run_id, field, type(exc).__name__,
             )
+            return
+        await _emit_memory_facts(user_memory, actor, interaction,
+                                 [(field, value, str(answer).strip())])
 
     return _sink
 
 
+async def _emit_memory_facts(
+    user_memory: Any,
+    actor: str,
+    interaction: Any,
+    applied: list[tuple[str, Any, str]],
+) -> None:
+    """草稿回写成功后，把结构化偏好答案沉淀为长期记忆（失败降级不阻断）。
+
+    只写已通过 ``resolve_field_answer`` 且属 ``_PROFILE_FIELDS`` 的答案
+    （与草稿落库同源）；任务参数字段不进入长期记忆。
+    ``fact_id`` 由用户+字段确定性派生（不含值）：同字段复答为覆盖更新，
+    保证每字段至多一条现行事实，不累积自相矛盾的旧值；
+    正文存用户原话（受控值可能是英文枚举，模型上下文里应读中文原话）；
+    provenance 指向产生该答案的 interaction 与 thread。
+    """
+    if user_memory is None or not applied or not actor:
+        return
+    thread_id = str(getattr(interaction, "thread_id", "") or "")
+    interaction_id = str(getattr(interaction, "interaction_id", "") or "")
+    for field, value, display in applied:
+        if field not in _PROFILE_FIELDS:
+            continue
+        label = FIELD_LABELS.get(field, field)
+        fact_id = "field-" + hashlib.sha256(
+            f"{actor}|{field}".encode("utf-8")
+        ).hexdigest()[:32]
+        try:
+            fact = UserMemoryFact(
+                fact_id=fact_id,
+                user_id=actor,
+                content=f"{label}：{display}",
+                confidence=1.0,
+                # 证据是产生答案的 interaction(本层无 transcript 消息 id),
+                # 显式记入 source_interaction_id,不冒充消息引用;
+                # 删除回收按 source_thread_id 判定。
+                source_interaction_id=interaction_id or None,
+                source_thread_id=thread_id or None,
+            )
+            await user_memory.put_fact(fact)
+        except Exception as exc:  # noqa: BLE001 — 记忆是增强项，不阻断 resume
+            _LOGGER.warning(
+                "长期记忆写入失败（已降级）：user=%s field=%s fact=%s thread=%s err=%s",
+                actor, field, fact_id, thread_id, type(exc).__name__,
+            )
+
+
 def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
-                         actor: str, *, run_id: str) -> None:
+                         actor: str, *, run_id: str) -> list[tuple[str, Any, str]]:
     """批量答案 → 一次原子多字段草稿提交。
 
     只有带 ``field`` 的题目参与回写。**解析粒度**：单题答案解析失败（无法
@@ -188,13 +254,13 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
     try:
         specs = {spec.id: spec for spec in question_specs(interaction)}
     except Exception:  # noqa: BLE001 — 题目形态非法交回 harness 校验报错
-        return
+        return []
     entries: list[dict[str, Any]] = []
     manual: Any = None
     favorite: Any = None
     for item in answers:
         question_id = str(item.get("id") or "")
-        text = str(item.get("answer") or "")
+        text = str(item.get("answer") or "").strip()
         spec = specs.get(question_id)
         if spec is None or not spec.field:
             continue
@@ -215,16 +281,21 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
                 continue
             manual, favorite = pairs
             continue
-        entries.append({"field": spec.field, "value": value,
+        entries.append({"field": spec.field, "value": value, "display": text,
                         "source": _answer_source(interaction, text)})
     if not entries and manual is None:
-        return
+        return []
     try:
         draft = planning_repo.get_by_thread(interaction.thread_id, actor)
         if draft is None:
-            return
+            return []
+        # display 只供记忆发射读用户原话,不进领域层契约({field,value,source})。
+        apply_entries = [
+            {"field": e["field"], "value": e["value"], "source": e["source"]}
+            for e in entries
+        ]
         updated = TravelPlanningCoordinator.apply_updates(
-            draft, entries,
+            draft, apply_entries,
             manual_entries=manual or {}, favorite_entries=favorite or {},
         )
         planning_repo.update(updated, expected_version=draft.version)
@@ -233,3 +304,5 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
             "批量答案落库失败（已降级，不阻断 resume）：run=%s fields=%d err=%s",
             run_id, len(entries), type(exc).__name__,
         )
+        return []
+    return [(entry["field"], entry["value"], entry["display"]) for entry in entries]

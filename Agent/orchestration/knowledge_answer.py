@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections import deque
 from collections.abc import Callable
@@ -62,6 +63,28 @@ def _to_source(number: int, item: KnowledgeEvidence) -> AnswerSource:
     )
 
 
+_LOG = logging.getLogger(__name__)
+
+# 只落用量与阶段字段(回执定义见 runtime.model_accounting):不含提示词、
+# 问题正文与凭据。注意预留拒绝时 reserved 回执不会落盘(accounting 先抛错
+# 后记账,避免虚计用量)——该路径由 _answer 的 RUN_LIMIT 日志补足诊断。
+_RECEIPT_KEYS = (
+    "phase", "call_id", "attempt", "input_estimate", "output_limit",
+    "reserved_tokens", "actual_tokens", "prompt_tokens",
+    "completion_tokens", "cached_tokens",
+)
+
+
+def _record_receipt(receipt: dict) -> None:
+    safe = {k: receipt[k] for k in _RECEIPT_KEYS if k in receipt}
+    _LOG.info("knowledge_answer receipt %s", safe)
+    # 追加写运维 JSONL(compose 进程的日志根级别为 WARNING,INFO 会被 handler
+    # 丢弃;ops_log 自带落盘且失败自兜底,工程师按日回查文件即可)。
+    from Agent.scripts.ops_log import record_ops_run
+
+    record_ops_run("knowledge_answer", safe)
+
+
 class KnowledgeAnswerService:
     """用当前对话理解追问，用已发布的公开证据生成答案。"""
 
@@ -116,7 +139,7 @@ class KnowledgeAnswerService:
         gateway = BoundedAuxiliaryGateway(
             model=self._model, ledger=AuxiliaryUsage(), run_id=call_id, thread_id=call_id,
             actor_user_id=None, remaining_tokens=12000,
-            remaining_wall_clock_seconds=_QUESTION_TIMEOUT, record=lambda _receipt: None,
+            remaining_wall_clock_seconds=_QUESTION_TIMEOUT, record=_record_receipt,
         )
         streamed = ""
         emitted = 0
@@ -133,17 +156,27 @@ class KnowledgeAnswerService:
                     on_delta(text[emitted:])
                     emitted = len(text)
 
-        response = await gateway.call(
-            purpose="knowledge_answer", instruction=_INSTRUCTION, completion_tokens=2048,
-            payload=json.dumps({
-                "question": question,
-                "previous_turns": [{"question": q, "answer": a} for q, a in previous_turns],
-                "evidence": [{"number": source.number, "title": source.title, "text": item.content[:1600]}
-                             for item, source in zip(selected, sources)],
-            }, ensure_ascii=False),
-            max_response_characters=_ANSWER_CHARACTERS + 32,
-            stream_sink=publish if on_delta is not None else None,
-        )
+        try:
+            response = await gateway.call(
+                purpose="knowledge_answer", instruction=_INSTRUCTION, completion_tokens=2048,
+                payload=json.dumps({
+                    "question": question,
+                    "previous_turns": [{"question": q, "answer": a} for q, a in previous_turns],
+                    "evidence": [{"number": source.number, "title": source.title, "text": item.content[:1600]}
+                                 for item, source in zip(selected, sources)],
+                }, ensure_ascii=False),
+                max_response_characters=_ANSWER_CHARACTERS + 32,
+                stream_sink=publish if on_delta is not None else None,
+            )
+        except HarnessRuntimeError as exc:
+            if exc.code == ErrorCode.RUN_LIMIT_EXCEEDED:
+                _LOG.warning(
+                    "knowledge_answer 预留拒绝: evidence=%d evidence_chars=%d "
+                    "question_len=%d turns=%d",
+                    len(selected),
+                    sum(len(i.content[:1600]) for i in selected),
+                    len(question), len(previous_turns))
+            raise
         if response.degraded_error_code or not response.done:
             raise AuxiliaryOutputUnavailable("incomplete_answer")
         state_name, _, body = response.content.strip().partition("\n")

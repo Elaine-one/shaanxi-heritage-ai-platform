@@ -77,3 +77,30 @@ class BaseStoreUserMemory(UserMemory):
             fact.model_dump(mode="json"),
         )
         return fact
+
+    async def retract_thread_facts(self, user_id: str, thread_id: str) -> int:
+        """删除该用户下 provenance 指向已删除 Thread 的事实，返回删除条数。
+
+        按用户命名空间定点回收（不遍历其他用户）：先分页 collected 全部
+        命中 key 再统一删除，避免边删边分页的 offset 漂移漏项。
+        """
+        if not user_id or not thread_id:
+            return 0
+        namespace = self._namespace(user_id)
+        keys: list[str] = []
+        offset = 0
+        page = 500
+        while True:
+            items = await self._store.asearch(namespace, limit=page, offset=offset)
+            if not items:
+                break
+            for item in items:
+                value = getattr(item, "value", None)
+                if isinstance(value, dict) and value.get("source_thread_id") == thread_id:
+                    keys.append(item.key)
+            if len(items) < page:
+                break
+            offset += page
+        for key in keys:
+            await self._store.adelete(namespace, key)
+        return len(keys)

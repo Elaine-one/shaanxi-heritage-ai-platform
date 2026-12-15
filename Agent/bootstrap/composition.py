@@ -43,8 +43,9 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, Awaitable
 
-from langgraph.store.memory import InMemoryStore
-
+from Agent.personalization.sqlite_store import (
+    ManagedAsyncSqliteStore, default_user_memory_db,
+)
 from Agent.personalization.store_memory import BaseStoreUserMemory
 from Agent.core.contracts import (
     ContextAssembler,
@@ -75,7 +76,6 @@ from Agent.runtime.replay import (
     resolve_replay_mode,
 )
 from Agent.runtime.spill_store import DEFAULT_SPILL_ROOT, build_spill_store
-from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.harness import HeritageHarness
 from Agent.runtime.model import RuntimeModel
 from Agent.runtime.persistent_harness import PersistentHeritageHarness
@@ -535,6 +535,11 @@ def build_canonical_persistent_composition(
             require_production_knowledge_retrieval(knowledge_retrieval)
             closeables = (close_retrieval,)
         report_service = ReportDeliveryService(persistence)
+        # 长期记忆落盘到官方 AsyncSqliteStore(与 checkpoint 同目录),跨重启保留;
+        # 懒初始化,首次读写时在事件循环内建连(见 sqlite_store 模块说明)。
+        user_memory_store = ManagedAsyncSqliteStore(default_user_memory_db(env))
+        user_memory = BaseStoreUserMemory(user_memory_store)
+        async_closeables = (*async_closeables, user_memory_store.aclose)
         deps_bundle = HarnessDependencies(
             limits=load_runtime_limits(env),
             event_store=persistence.event_store,
@@ -561,15 +566,19 @@ def build_canonical_persistent_composition(
             knowledge_retrieval=knowledge_retrieval,
             profile_policy=profile_policy,
             skill_loader=skill_loader,
-            # 长期记忆落 BaseStore（namespace 按 user 隔离）。
-            # 当前用 InMemoryStore（进程内）；换 Postgres/Redis 后端只需换
-            # store 实现，协议与消费者不变。
-            user_memory=BaseStoreUserMemory(InMemoryStore()),
+            # 长期记忆落 BaseStore（namespace 按 user 隔离），后端为持久
+            # AsyncSqliteStore；换后端只需换 store 实现，协议与消费者不变。
+            user_memory=user_memory,
             task_policy=ReportTaskPolicy(report_service),
         )
         checkpoint_path = resolve_checkpoint_db(env)
-        tool_journal = (SqliteToolExecutionJournal(checkpoint_path) if checkpoint_path
-                        else InMemoryToolExecutionJournal())
+        if not checkpoint_path:
+            # 与本模块 fail-closed 声明一致:持久组合缺检查点路径时不静默退化为
+            # 进程内日志(重启后工具去重记录丢失,恢复可能重复执行工具)。
+            raise ValueError(
+                "持久化组合必须配置 AGENT_CHECKPOINT_DB(工具执行日志落盘路径)"
+            )
+        tool_journal = SqliteToolExecutionJournal(checkpoint_path)
         async_closeables = (*async_closeables, tool_journal.aclose)
         # 工具输出落盘外置 owner——内核结算替换模型可见正文、
         # read_spill 读回、Thread 删除/Run 退休清理共用同一实例。阈值取自
@@ -648,7 +657,7 @@ def build_canonical_persistent_composition(
         planning_repo=persistence.planning_store,
         favorites_provider=favorites_provider,
         interaction_answer_sink=build_interaction_answer_sink(
-            persistence.planning_store,
+            persistence.planning_store, user_memory=user_memory,
         ),
         # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释）
         knowledge_retrieval=knowledge_retrieval,

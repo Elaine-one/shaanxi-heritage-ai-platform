@@ -40,10 +40,15 @@ test('planning surface follows successful writes and ignores reads/failures', ()
   for (const name of ['start_planning', 'update_draft']) {
     assert.equal(session.planningToolEffect({ name, ok: true }), 'requirements');
   }
-  assert.equal(session.planningToolEffect({ name: 'edit_working_draft', ok: true }), 'working');
+  for (const name of ['replace_itinerary_days', 'add_activities',
+    'update_activity', 'remove_activities', 'reorder_activities', 'move_activity']) {
+    assert.equal(session.planningToolEffect({ name, ok: true }), 'working');
+  }
+  // 退役工具名不再映射(旧名残留会静默失效,故反向断言)
+  assert.equal(session.planningToolEffect({ name: 'edit_working_draft', ok: true }), null);
   assert.equal(session.planningToolEffect({ name: 'save_travel_report', ok: true }), null);
   for (const payload of [null, { name: 'read_working_draft', ok: true },
-    { name: 'edit_working_draft', ok: false }, { name: 'update_draft', ok: 'false' }]) {
+    { name: 'replace_itinerary_days', ok: false }, { name: 'update_draft', ok: 'false' }]) {
     assert.equal(session.planningToolEffect(payload), null);
   }
 });
@@ -193,7 +198,8 @@ test('progress phrases use user semantics without internal names', () => {
   const cases = {
     prepare_travel_report: '正在整理攻略…',
     begin_report_task: '正在整理攻略…',
-    edit_working_draft: '正在核对行程安排…',
+    replace_itinerary_days: '正在核对行程安排…',
+    update_activity: '正在核对行程安排…',
     lookup_travel_route: '正在核对交通…',
     amap_maps_direction_walking: '正在核对交通…',
     lookup_travel_weather: '正在查询天气…',

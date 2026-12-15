@@ -24,8 +24,22 @@ class InMemoryUserMemory(UserMemory):
     async def put_fact(self, fact: UserMemoryFact) -> UserMemoryFact:
         with self._lock:
             facts = self._facts.setdefault(fact.user_id, [])
+            # 与持久实现同语义：同 fact_id 覆盖（字段级现行事实唯一）。
+            facts[:] = [f for f in facts if f.fact_id != fact.fact_id]
             facts.append(fact)
             return fact
+
+    async def retract_thread_facts(self, user_id: str, thread_id: str) -> int:
+        if not user_id or not thread_id:
+            return 0
+        with self._lock:
+            before = self._facts.get(user_id, [])
+            after = [f for f in before if f.source_thread_id != thread_id]
+            if after:
+                self._facts[user_id] = after
+            else:
+                self._facts.pop(user_id, None)
+            return len(before) - len(after)
 
     async def clear_user(self, user_id: str) -> None:
         with self._lock:

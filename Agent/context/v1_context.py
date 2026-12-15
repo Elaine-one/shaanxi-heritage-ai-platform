@@ -138,7 +138,12 @@ class PriorityContextAssembler:
                                    )}}
         if source is ContextSource.USER_MEMORY:
             texts = [f"{f.content}" for f in request.memory_facts]
-            return {"source": source.value, "text": "\n".join(texts) if texts else "",
+            # 记忆是跨行程沉淀的弱先验:显式框定为可被本次回答覆盖,
+            # 避免模型把历史偏好当成本次行程的硬约束。
+            framed = ("用户跨行程偏好（仅供参考，可能已变化；"
+                      "与用户本次明确回答冲突时以本次为准）：\n"
+                      + "\n".join(texts)) if texts else ""
+            return {"source": source.value, "text": framed,
                     "provenance": {"facts": [getattr(f, "fact_id", "") for f in request.memory_facts]}}
         if source is ContextSource.KNOWLEDGE:
             texts = [f"{e.content}" for e in request.knowledge_evidence]

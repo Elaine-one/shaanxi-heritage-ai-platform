@@ -1,0 +1,184 @@
+# -*- coding: utf-8 -*-
+"""长期记忆持久层与 sink 发射语义契约。
+
+覆盖：SQLite 持久往返与跨实例保留、同字段覆盖（不累积矛盾事实）、
+仅持久偏好字段入记忆（任务参数不入）、Thread 删除按 provenance 回收。
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
+from Agent.orchestration.planning_interaction import build_interaction_answer_sink
+from Agent.personalization import UserMemoryFact
+from Agent.personalization.sqlite_store import (
+    ManagedAsyncSqliteStore, default_user_memory_db,
+)
+from Agent.personalization.store_memory import BaseStoreUserMemory
+
+
+def _fact(fact_id, user_id, content, thread_id):
+    return UserMemoryFact(
+        fact_id=fact_id, user_id=user_id, content=content, confidence=1.0,
+        source_message_id=f"ix-{thread_id}", source_thread_id=thread_id)
+
+
+class TestManagedSqliteStore:
+    def test_roundtrip_overwrite_and_reopen(self, tmp_path):
+        db = str(tmp_path / "memory.db")
+
+        async def run():
+            store = ManagedAsyncSqliteStore(db)
+            mem = BaseStoreUserMemory(store)
+            await mem.put_fact(_fact("f1", "u1", "出行方式：自驾", "th-1"))
+            await mem.put_fact(_fact("f1", "u1", "出行方式：公共交通", "th-2"))
+            facts = await mem.get_facts("u1")
+            assert [f.content for f in facts] == ["出行方式：公共交通"]
+            await store.aclose()
+            # 新实例重开同一文件:跨重启保留
+            store2 = ManagedAsyncSqliteStore(db)
+            mem2 = BaseStoreUserMemory(store2)
+            facts2 = await mem2.get_facts("u1")
+            assert [f.content for f in facts2] == ["出行方式：公共交通"]
+            await store2.aclose()
+
+        asyncio.run(run())
+
+    def test_retract_by_thread_only_removes_that_thread(self, tmp_path):
+        async def run():
+            store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
+            mem = BaseStoreUserMemory(store)
+            await mem.put_fact(_fact("a", "u1", "节奏偏好：轻松悠闲", "th-1"))
+            await mem.put_fact(_fact("b", "u1", "节奏偏好：劳逸结合", "th-2"))
+            await mem.put_fact(_fact("c", "u2", "主题偏好：摄影", "th-1"))
+            # 按用户作用域回收:u1 的 th-1 事实删除,u2 的同 thread 事实不受影响
+            removed = await mem.retract_thread_facts("u1", "th-1")
+            assert removed == 1
+            assert [f.fact_id for f in await mem.get_facts("u1")] == ["b"]
+            assert [f.fact_id for f in await mem.get_facts("u2")] == ["c"]
+            await store.aclose()
+
+        asyncio.run(run())
+
+    def test_default_path_is_stable_fixed_name(self):
+        got = default_user_memory_db(
+            {"AGENT_CHECKPOINT_DB": "logs/run-a1b2.checkpoint.db"})
+        normalized = got.replace("\\", "/")
+        assert normalized.endswith("/user-memory.db")
+        assert "run-a1b2" not in normalized
+
+    def test_concurrent_first_use_initializes_once(self, tmp_path):
+        async def run():
+            store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
+            mem = BaseStoreUserMemory(store)
+            await asyncio.gather(*(
+                mem.put_fact(_fact(f"f{i}", "u1", f"节奏偏好：v{i}", "th-1"))
+                for i in range(5)))
+            assert len(await mem.get_facts("u1")) == 5
+            await store.aclose()
+
+        asyncio.run(run())
+
+    def test_cross_loop_reuse_fails_explicitly(self, tmp_path):
+        store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
+        mem = BaseStoreUserMemory(store)
+
+        async def first():
+            await mem.put_fact(_fact("f1", "u1", "节奏偏好：轻松悠闲", "th-1"))
+
+        asyncio.run(first())
+
+        async def second():
+            with pytest.raises(RuntimeError, match="跨事件循环"):
+                await mem.put_fact(_fact("f2", "u1", "节奏偏好：劳逸结合", "th-1"))
+
+        asyncio.run(second())
+
+
+class _FakeRepo:
+    def __init__(self, draft):
+        self._draft = draft
+
+    def get_by_thread(self, tid, actor):
+        return self._draft
+
+    def update(self, updated, expected_version):
+        assert expected_version == self._draft.version
+        self._draft = updated
+
+
+class _FakeHarness:
+    def __init__(self, interaction):
+        self._interaction = interaction
+
+    async def get_run(self, run_id):
+        return SimpleNamespace(interaction=self._interaction)
+
+
+def _interaction(field, iid, prompt="?", options=()):
+    return SimpleNamespace(field=field, thread_id="th-1", interaction_id=iid,
+                           prompt=prompt, options=list(options))
+
+
+class TestSinkMemoryEmission:
+    def test_profile_fields_only_and_same_field_overwrite(self, tmp_path):
+        async def run():
+            store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
+            memory = BaseStoreUserMemory(store)
+            draft = TravelPlanningCoordinator.create_draft(
+                draft_id="d1", thread_id="th-1", actor_user_id="user-9",
+                favorites=[], selected_ids=[], today=date(2026, 12, 14))
+            sink = build_interaction_answer_sink(
+                _FakeRepo(draft), user_memory=memory)
+            # 稳定偏好字段入记忆(中文原话)
+            await sink(_FakeHarness(_interaction(
+                "pace", "ix-1", "节奏？", ["轻松悠闲", "劳逸结合"])),
+                "run-1", "轻松悠闲", "user-9")
+            # 任务字段(本次总预算)与逐行程可变字段(出行方式)不入记忆
+            await sink(_FakeHarness(_interaction("budget_range", "ix-2", "预算？")),
+                       "run-1", "2000-4000 元", "user-9")
+            await sink(_FakeHarness(_interaction(
+                "travel_mode", "ix-3", "怎么走？", ["自驾", "公共交通"])),
+                "run-1", "自驾", "user-9")
+            # 同字段改口:覆盖为现行事实,不与旧值并存
+            await sink(_FakeHarness(_interaction(
+                "pace", "ix-4", "节奏？", ["轻松悠闲", "劳逸结合"])),
+                "run-1", "劳逸结合", "user-9")
+            facts = await memory.get_facts("user-9")
+            assert [f.content for f in facts] == ["节奏偏好：劳逸结合"]
+            assert facts[0].source_interaction_id == "ix-4"
+            assert facts[0].source_message_id is None
+            assert facts[0].has_provenance
+            await store.aclose()
+
+        asyncio.run(run())
+
+    def test_batch_emits_only_profile_fields(self, tmp_path):
+        async def run():
+            store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
+            memory = BaseStoreUserMemory(store)
+            draft = TravelPlanningCoordinator.create_draft(
+                draft_id="d1", thread_id="th-1", actor_user_id="user-9",
+                favorites=[], selected_ids=[], today=date(2026, 12, 14))
+            sink = build_interaction_answer_sink(
+                _FakeRepo(draft), user_memory=memory)
+            batch = SimpleNamespace(
+                thread_id="th-1", interaction_id="ix-4", prompt="", options=[],
+                questions=[
+                    {"id": "pace", "field": "pace", "prompt": "节奏？",
+                     "options": ["轻松悠闲", "劳逸结合"]},
+                    {"id": "companions", "field": "companion_count",
+                     "prompt": "几人？", "options": ["3"]},
+                ])
+            await sink(_FakeHarness(batch), "run-1", None, "user-9",
+                       answers=[{"id": "pace", "answer": "轻松悠闲"},
+                                {"id": "companions", "answer": "3"}])
+            facts = await memory.get_facts("user-9")
+            assert [f.content for f in facts] == ["节奏偏好：轻松悠闲"]
+            await store.aclose()
+
+        asyncio.run(run())

@@ -127,6 +127,27 @@ class MySqlReportStore:
                            (thread_id, actor, request_key))
             return _record(cursor.fetchone())
 
+    def find_open_for_run(self, thread_id, actor, run_id):
+        """同 Run 的 open 操作（最新一条），供请求键丢失时复用同一操作。"""
+        with self._pool.transaction() as cursor:
+            self._owned_thread(cursor, thread_id, actor)
+            cursor.execute(
+                f"SELECT {_COLUMNS} FROM report_operations WHERE thread_id=%s "
+                "AND owner_user_id=%s AND run_id=%s AND status='open' "
+                "ORDER BY created_at DESC,operation_id DESC LIMIT 1",
+                (thread_id, actor, run_id))
+            return _record(cursor.fetchone())
+
+    def list_open_for_run(self, run_id, actor):
+        """同 Run 全部 open 操作的 id/视图（令牌重绑用，不限窗口）。"""
+        with self._pool.transaction() as cursor:
+            cursor.execute(
+                f"SELECT {_COLUMNS} FROM report_operations WHERE run_id=%s "
+                "AND owner_user_id=%s AND status='open' "
+                "ORDER BY created_at DESC,operation_id DESC",
+                (run_id, actor))
+            return [_record(row) for row in cursor.fetchall()]
+
     def has_open_for_run(self, run_id, actor):
         """Exact open-operation check for retirement; never limited or cached."""
         with self._pool.transaction() as cursor:

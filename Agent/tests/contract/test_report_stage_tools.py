@@ -270,3 +270,173 @@ def test_research_digest_failure_does_not_block_task():
                               execution_context=_context_with_action())
     assert contract is not None
     assert "已查资料" not in contract.pending_instruction
+
+
+def test_same_batch_activation_re_gates_remaining_calls():
+    """激活先行后同批编辑调用不得按激活前快照执行（批门旁路回归）。
+
+    模型在同一响应里同时发 begin_report_task 与编辑工具：批规划在批开始
+    时用规划期快照算工具面，激活成功后其余 scheduled 调用必须按新任务
+    重算执行门，编辑类调用被拒绝而不是真实执行。
+    """
+    import asyncio
+    import json
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from Agent.core.contracts import (
+        EventType, InMemoryRuntimeEventStore, ToolDescriptor, for_testing,
+    )
+    from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+    from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+    from Agent.runtime.loop.agent_state import initial_agent_state
+    from Agent.runtime.loop.support import LoopRuntimeContext
+    from Agent.runtime.task_policy import TaskContract
+    from Agent.runtime.tools import AsyncTool
+    from _runtime_fakes import FakeModel, make_tool, tool_call
+
+    executed: list[dict] = []
+    policy_holder: dict = {}
+
+    class _SwitchingPolicy:
+        def current(self, **kwargs):
+            if not policy_holder.get("active"):
+                return None
+            return TaskContract(
+                key="report", token_budget=100_000, model_steps=10,
+                tool_rounds=5, wall_seconds=600, reserve_tokens=1000,
+                reserve_steps=1, reserve_seconds=10, output_tokens=1024,
+                pending_instruction="",
+                allowed_tools=("begin_report_task", "read_working_draft",
+                               "save_travel_report"))
+
+    async def _begin(**kwargs):
+        policy_holder["active"] = True
+        return {"ok": True, "operation_id": "op-1"}
+
+    async def _update(**kwargs):
+        executed.append(kwargs)
+        return {"ok": True}
+
+    reads: list[dict] = []
+
+    async def _read(**kwargs):
+        reads.append(kwargs)
+        return {"ok": True}
+
+    begin_tool = AsyncTool(
+        descriptor=ToolDescriptor(
+            name="begin_report_task", description="激活报告任务",
+            input_schema={"type": "object"}, timeout_seconds=10,
+            task_activation=True),
+        func=_begin)
+    model = FakeModel([
+        ModelResponse(content="", tool_calls=[
+            tool_call("c1", "begin_report_task"),
+            tool_call("c2", "update_draft"),
+            tool_call("c3", "read_working_draft"),
+        ], token_usage=1),
+        ModelResponse(content="报告阶段不改稿", done=True, token_usage=1),
+    ])
+    store = InMemoryRuntimeEventStore()
+    rt = LoopRuntimeContext(
+        model=model,
+        executor=ToolExecutor([begin_tool,
+                               make_tool("update_draft", _update),
+                               make_tool("read_working_draft", _read)],
+                              default_timeout_seconds=10),
+        projector=RuntimeEventProjector(store), limits=for_testing(),
+        is_cancelled=lambda: False,
+        allowed_tools=("begin_report_task", "update_draft", "read_working_draft"),
+        task_policy=_SwitchingPolicy())
+    ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+    graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+    adapter.kernel = ctx
+    asyncio.run(graph.ainvoke(
+        initial_agent_state(user_input="生成攻略", deadline_seconds=600),
+        {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+
+    assert executed == [], "同批激活后编辑类调用不得到达 executor"
+    assert len(reads) == 1, "白名单内的兄弟调用应照常执行(重算不是一律拒绝)"
+    results = [event.payload for event in store.list_events("r1")
+               if event.type is EventType.TOOL_RESULT]
+    assert any("报告阶段工具面" in json.dumps(payload, ensure_ascii=False)
+               for payload in results)
+
+
+def test_same_batch_activation_with_empty_stage_whitelist_does_not_crash():
+    """空阶段白名单 + 运行期不限制(None)时重算不得把 None 当空集(Typerror 回归)。
+
+    _stage_allowed_tools 返回 None 表示「没有额外限制」,语义上绝不能按
+    空集拒绝全部;未声明 allowed_tools 的任务策略(测试替身/未来实现)在
+    同批激活后必须继续正常工作。
+    """
+    import asyncio
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from Agent.core.contracts import (
+        EventType, InMemoryRuntimeEventStore, ToolDescriptor, for_testing,
+    )
+    from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+    from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+    from Agent.runtime.loop.agent_state import initial_agent_state
+    from Agent.runtime.loop.support import LoopRuntimeContext
+    from Agent.runtime.task_policy import TaskContract
+    from Agent.runtime.tools import AsyncTool
+    from _runtime_fakes import FakeModel, make_tool, tool_call
+
+    executed: list[dict] = []
+    policy_holder: dict = {}
+
+    class _SwitchingPolicy:
+        def current(self, **kwargs):
+            if not policy_holder.get("active"):
+                return None
+            # 不声明 allowed_tools(空=无阶段限制)
+            return TaskContract(
+                key="report", token_budget=100_000, model_steps=10,
+                tool_rounds=5, wall_seconds=600, reserve_tokens=1000,
+                reserve_steps=1, reserve_seconds=10, output_tokens=1024,
+                pending_instruction="")
+
+    async def _begin(**kwargs):
+        policy_holder["active"] = True
+        return {"ok": True}
+
+    async def _update(**kwargs):
+        executed.append(kwargs)
+        return {"ok": True}
+
+    begin_tool = AsyncTool(
+        descriptor=ToolDescriptor(
+            name="begin_report_task", description="激活报告任务",
+            input_schema={"type": "object"}, timeout_seconds=10,
+            task_activation=True),
+        func=_begin)
+    model = FakeModel([
+        ModelResponse(content="", tool_calls=[
+            tool_call("c1", "begin_report_task"),
+            tool_call("c2", "update_draft"),
+        ], token_usage=1),
+        ModelResponse(content="完成", done=True, token_usage=1),
+    ])
+    store = InMemoryRuntimeEventStore()
+    rt = LoopRuntimeContext(
+        model=model,
+        executor=ToolExecutor([begin_tool, make_tool("update_draft", _update)],
+                              default_timeout_seconds=10),
+        projector=RuntimeEventProjector(store), limits=for_testing(),
+        is_cancelled=lambda: False,
+        allowed_tools=None,
+        task_policy=_SwitchingPolicy())
+    ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+    graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+    adapter.kernel = ctx
+    asyncio.run(graph.ainvoke(
+        initial_agent_state(user_input="生成攻略", deadline_seconds=600),
+        {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
+
+    assert len(executed) == 1, "无阶段限制时同批兄弟调用应照常执行，不得 TypeError"
+    assert any(event.type is EventType.TOOL_RESULT
+               for event in store.list_events("r1"))

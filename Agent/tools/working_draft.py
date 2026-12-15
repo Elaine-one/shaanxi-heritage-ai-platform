@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, timedelta
 import json
+import logging
 import re
 from uuid import uuid4
 
@@ -20,6 +21,8 @@ from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tool_names import READ_WORKING_DRAFT
 from Agent.runtime.tools import AsyncTool
+
+_LOG = logging.getLogger(__name__)
 
 
 def _error(code, message, *, details=None):
@@ -792,7 +795,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                          "next_step": (
                              "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；"
                              "交通活动起点须等于前一落点。本次未保存草稿：不要重发同一份全稿；"
-                             "只修错误字段/活动，优先 update/add_many；若 replace_days 涉及多天且"
+                             "只修错误字段/活动，优先 update_activity/add_activities；若 replace_itinerary_days 涉及多天且"
                               "只有一天失败，可先提交从第 1 天起已排好且能衔接的部分，再补其余日期。"
                               "断开的日期保留待核对的衔接，不改成全程出发地或虚构活动。")}) from None
         except (ValueError, KeyError, TypeError):
@@ -803,7 +806,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                     "next_step": (
                         "按活动字段修正后重试；时间重叠调整 start_time/duration；"
                         "交通活动起点须等于前一落点。这次编辑没有产生工作稿；修正后必须再次调用 "
-                        "edit_working_draft 落稿。"),
+                        "工作稿编辑工具落稿。"),
                 }) from None
         protected = {pref.heritage_id for pref in draft.manual_preferences}
         before = {item.heritage_id for item in existing.values()} & protected
@@ -901,8 +904,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                  "的工作稿，不是上一次提交；unchanged_days 可直接"
                                  "表述为“其余天保持不变”。"),
                     }
-            except Exception:  # noqa: BLE001 — 基线加载失败不阻断保存
-                pass
+            except Exception as exc:  # noqa: BLE001 — 基线加载失败不阻断保存,但须留痕
+                _LOG.warning(
+                    "整轮变化基线加载失败(回执缺 since_run_start): run=%s thread=%s err=%s",
+                    run_id, thread_id, type(exc).__name__)
         return {**working_view(draft, plan, new_revision, updated, place_scope=scope),
                 "activity_ids": added_ids,
                 "change_summary": change_summary}

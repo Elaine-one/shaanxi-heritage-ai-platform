@@ -183,7 +183,9 @@
     var value = String(toolName || '');
     if (value === 'ask_user') return '正在向你确认…';
     if (value === 'prepare_travel_report' || value === 'begin_report_task') return '正在整理攻略…';
-    if (value === 'edit_working_draft' || value === 'read_working_draft') return '正在核对行程安排…';
+    if (['replace_itinerary_days', 'add_activities', 'update_activity',
+         'remove_activities', 'reorder_activities', 'move_activity',
+         'read_working_draft'].includes(value)) return '正在核对行程安排…';
     if (value.indexOf('route') >= 0 || value.indexOf('direction') >= 0 || value.indexOf('distance') >= 0) return '正在核对交通…';
     if (value.indexOf('weather') >= 0) return '正在查询天气…';
     if (value.indexOf('webpage') >= 0) return '正在阅读原文…';
@@ -294,7 +296,9 @@
   function planningToolEffect(payload) {
     if (!payload || payload.ok !== true) return null;
     if (['start_planning', 'update_draft'].includes(payload.name)) return 'requirements';
-    if (['edit_working_draft', 'refresh_working_itinerary'].includes(payload.name)) return 'working';
+    if (['replace_itinerary_days', 'add_activities', 'update_activity',
+         'remove_activities', 'reorder_activities', 'move_activity']
+        .includes(payload.name)) return 'working';
     return null;
   }
 

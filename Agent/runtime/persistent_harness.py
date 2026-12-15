@@ -409,8 +409,9 @@ class PersistentHeritageHarness:
             persist_failure_notice(
                 transcript=self._transcript_repo, run=run,
                 status=RunStatus.FAILED, error_code=error_code)
-        except Exception:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
-            pass
+        except Exception as exc:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
+            _LOG.warning("失败通知写入失败(用户将看不到本次失败): run=%s code=%s err=%s",
+                         getattr(run, "run_id", run), error_code, type(exc).__name__)
 
     def _finalize_run(
         self,
@@ -836,6 +837,16 @@ class PersistentHeritageHarness:
                 self._deps.task_policy.activate_run(run_id=run_id, thread_id=run.thread_id,
                     actor_user_id=run.user_id, execution_token=execution_token,
                     execution_context=execution_context)
+            # resume/恢复准入已换发新执行令牌:同 Run 的 open 报告操作须重绑,
+            # 否则保存被令牌围栏拒绝。fresh start 刚激活的操作已是当前令牌,
+            # 无需额外事务,故只在恢复路径重绑。
+            if (self._deps.task_policy is not None and execution_token
+                    and (resume_answer is not None or resume_answers is not None
+                         or restore_tool_round or restore_execution)):
+                rebind = getattr(self._deps.task_policy, "rebind_open_operations", None)
+                if callable(rebind):
+                    rebind(run_id=run_id, thread_id=run.thread_id,
+                           actor_user_id=run.user_id, execution_token=execution_token)
             recovery = self._recovery_store.load(run.thread_id) if resume_answer is None and not (restore_tool_round or restore_execution) else None
             try:
                 context, allowed_tools, knowledge_evidence = (
@@ -1695,7 +1706,9 @@ class PersistentHeritageHarness:
             report_store=self._report_store, journal=self._tool_journal,
             checkpoint_matches=matches, spill_store=self._spill_store,
             # T5-1：运行期录制按 Thread 清理（冻结 fixture 不含在内）。
-            recordings_root=getattr(self, "_recordings_root", None))
+            recordings_root=getattr(self, "_recordings_root", None),
+            # 长期记忆：删除 Thread 时按 provenance 回收偏好事实。
+            user_memory=getattr(self._deps, "user_memory", None))
         return ThreadDeletionCoordinator(
             owners, deadline_seconds=self._thread_deletion_deadline_seconds)
 

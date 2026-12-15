@@ -110,7 +110,7 @@ def _build_persistent(monkeypatch, *, env: dict, tmp_path: Path):
     monkeypatch.setattr(comp, "PersistentHeritageHarness",
                         lambda **kwargs: _ForbiddenHarness(**kwargs))
     return comp.build_canonical_persistent_composition(
-        env={**REQUIRED_ENV, **env},
+        env={**REQUIRED_ENV, "AGENT_CHECKPOINT_DB": str(tmp_path / "checkpoint.db"), **env},
         model=_fake_model(), executor=object(), identity_provider=object())
 
 

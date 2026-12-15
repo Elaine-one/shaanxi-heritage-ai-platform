@@ -36,12 +36,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from Agent.core.contracts import ErrorCode, RunStatus
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.runtime.checkpoint import checkpoint_thread_id
+
+_LOG = logging.getLogger(__name__)
 
 DELETION_VERSION = 2
 DELETION_PHASES = frozenset({"revoked", "draining", "cleaning", "completed", "blocked"})
@@ -204,6 +207,9 @@ class ThreadDeletionOwners:
     # 运行期录制目录 owner（data/runtime/recordings/<thread>/；
     # 冻结 fixture（tests/fixtures/replay）不在此范围，物理分离）。
     recordings_root: object = None
+    # 长期记忆 owner（用户偏好事实）：删除 Thread 时按 provenance 回收
+    # 指向该 Thread 的事实，异步独立步（见 _retract_memory）。
+    user_memory: object = None
 
 
 def _bounded(value):
@@ -400,8 +406,9 @@ class ThreadDeletionCoordinator:
                         target_status=RunStatus.CANCELLED,
                         error_code=ErrorCode.RUN_CANCELLED.value,
                         error_message="会话已删除")
-                except HarnessRuntimeError:
-                    pass
+                except HarnessRuntimeError as exc:
+                    _LOG.warning("会话删除取消 Run 失败: thread=%s run=%s err=%s",
+                                 thread_id, run.run_id, type(exc).__name__)
         record = self._advance(thread_id, "draining", steps, attempt=True)
         steps = dict(record.steps)
 
@@ -481,6 +488,8 @@ class ThreadDeletionCoordinator:
             return self._result(record)
 
         steps, failed = self._clean_owners(thread_id, steps, unknown)
+        if not failed:
+            failed = await self._retract_memory(thread_id, steps)
         if failed:
             steps["runs"] = _step(rows=0, skipped_dependency=True)
             record = self._advance(thread_id, "blocked", steps,
@@ -655,6 +664,8 @@ class ThreadDeletionCoordinator:
             return self._result(record)
 
         steps, failed = self._clean_owners(thread_id, steps, unknown)
+        if not failed:
+            failed = await self._retract_memory(thread_id, steps)
         if failed:
             steps["runs"] = _step(rows=0, skipped_dependency=True)
             record = self._advance(thread_id, "blocked", steps,
@@ -714,8 +725,9 @@ class ThreadDeletionCoordinator:
             try:
                 cancel(thread_id)
                 return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 — 回退逐条取消，但须留痕
+                _LOG.warning("会话删除批量取消失败,回退逐条: thread=%s err=%s",
+                             thread_id, type(exc).__name__)
         for run in self._owners.run_store.list_by_thread(thread_id):
             if run.status not in _TERMINAL:
                 try:
@@ -724,8 +736,9 @@ class ThreadDeletionCoordinator:
                         target_status=RunStatus.CANCELLED,
                         error_code=ErrorCode.RUN_CANCELLED.value,
                         error_message="会话已删除")
-                except HarnessRuntimeError:
-                    pass
+                except HarnessRuntimeError as exc:
+                    _LOG.warning("会话删除取消 Run 失败: thread=%s run=%s err=%s",
+                                 thread_id, run.run_id, type(exc).__name__)
 
     def _scope_page(self, thread_id, after_ordinal, after_run_id):
         page = self._owners.deletion_store.scope_page(
@@ -934,6 +947,57 @@ class ThreadDeletionCoordinator:
             failed = True
             steps["reports"] = _step(failed=True, reason="owner_cleanup_failed")
         return steps, failed
+
+    async def _retract_memory(self, thread_id, steps) -> bool:
+        """按 provenance 回收指向本 Thread 的长期记忆事实。
+
+        owner 未装配/未实现回收方法时与 spill/recordings 同语义跳过；
+        回收按 Thread 归属用户定点进行（不遍历其他用户），归属无法从
+        任一 Run 解析但 Thread 确有 Run 时失败关闭（不可安全回收）；
+        无 Run 的 Thread 不可能产生偏好事实，回收数自然为 0。
+        返回 True 表示失败。
+        """
+        owner = getattr(self._owners, "user_memory", None)
+        if owner is None:
+            return False
+        retract = getattr(owner, "retract_thread_facts", None)
+        if not callable(retract):
+            steps["memory_facts"] = _step(skipped=True,
+                                          reason="owner_method_absent")
+            return False
+        try:
+            runs = self._owners.run_store.list_by_thread(thread_id) or []
+            # 按 Run 去重收集归属用户:正常数据同一 Thread 单用户;异常数据
+            # 多用户时逐用户回收,不漏删也不越界删。
+            user_ids: list[str] = []
+            for run in runs:
+                uid = (getattr(run, "user_id", None)
+                       or getattr(run, "actor_user_id", None))
+                if uid and str(uid) not in user_ids:
+                    user_ids.append(str(uid))
+            if not user_ids:
+                if runs:
+                    _LOG.warning("长期记忆回收失败: thread=%s 无法解析归属用户",
+                                 thread_id)
+                    steps["memory_facts"] = _step(
+                        failed=True, reason="owner_cleanup_failed")
+                    return True
+                steps["memory_facts"] = _step(retracted=0)
+                return False
+            retracted = 0
+            for uid in user_ids:
+                value = await retract(uid, thread_id)
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise TypeError("memory owner must return an int retract count")
+                retracted += value
+        except Exception as exc:  # noqa: BLE001 — 与其他 owner 同语义：失败阻塞
+            _LOG.warning("长期记忆回收失败: thread=%s err=%s",
+                         thread_id, type(exc).__name__)
+            steps["memory_facts"] = _step(failed=True,
+                                          reason="owner_cleanup_failed")
+            return True
+        steps["memory_facts"] = _step(retracted=retracted)
+        return False
 
     def _reports(self, thread_id):
         settled = self._owners.report_store.settle_thread(thread_id)
