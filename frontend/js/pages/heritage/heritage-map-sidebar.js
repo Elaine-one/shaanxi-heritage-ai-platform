@@ -11,9 +11,19 @@ const mapLoadingMarkup = document.getElementById('filtered-project-list').innerH
 window.showMapListState = function(state) {
     const list = document.getElementById('filtered-project-list');
     list.setAttribute('aria-busy', String(state === 'loading'));
-    document.querySelector('.project-count').textContent = state === 'loading' ? '加载中' : '暂不可用';
-    list.innerHTML = state === 'loading' ? mapLoadingMarkup :
-        '<div class="project-empty"><p>项目暂时未能加载</p><button type="button" class="project-retry">重新加载</button></div>';
+    const count = document.querySelector('.project-count');
+    if (count) {
+        count.textContent = state === 'loading' ? '加载中' : (state === 'empty' ? '0 项' : '暂不可用');
+    }
+    if (state === 'loading') {
+        list.innerHTML = mapLoadingMarkup;
+        return;
+    }
+    if (state === 'empty') {
+        list.innerHTML = '<div class="project-empty"><p>暂无非遗项目数据</p></div>';
+        return;
+    }
+    list.innerHTML = '<div class="project-empty"><p>项目暂时未能加载</p><button type="button" class="project-retry">重新加载</button></div>';
     list.querySelector('.project-retry')?.addEventListener('click', () => window.MapCore.reloadData());
 };
 

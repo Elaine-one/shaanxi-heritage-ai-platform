@@ -232,15 +232,15 @@ window.MapCore = {
                     }
                 } else {
                     console.warn('[MapCore.initWithMap] No heritage data loaded or data is empty.');
-                    window.showMapListState?.('error');
+                    window.showMapListState?.('empty');
                     const mapContainer = document.getElementById('baidu-map');
                     if (mapContainer) {
                         const infoDiv = document.createElement('div');
                         infoDiv.className = 'map-info-overlay';
                         infoDiv.innerHTML = `
                             <div class="map-info-content">
-                                <h3>数据加载提示</h3>
-                                <p>未能获取到非遗项目数据，请检查API连接或稍后再试。</p>
+                                <h3>暂无非遗项目</h3>
+                                <p>当前还没有可展示的非遗项目数据，导入项目后会显示在地图上。</p>
                             </div>
                         `;
                         mapContainer.appendChild(infoDiv);
@@ -316,8 +316,20 @@ window.MapCore = {
                 
                 return true;
             } else {
-                console.warn('重新加载数据失败：获取到的非遗数据为空或无效');
-                throw new Error('获取到的非遗数据为空或无效');
+                console.warn('重新加载数据：暂无非遗项目数据');
+                window.showMapListState?.('empty');
+                if (mapContainer) {
+                    const infoDiv = document.createElement('div');
+                    infoDiv.className = 'map-info-overlay';
+                    infoDiv.innerHTML = `
+                        <div class="map-info-content">
+                            <h3>暂无非遗项目</h3>
+                            <p>当前还没有可展示的非遗项目数据，导入项目后会显示在地图上。</p>
+                        </div>
+                    `;
+                    mapContainer.appendChild(infoDiv);
+                }
+                return true;
             }
         } catch (error) {
             console.error('重新加载非遗数据失败:', error);

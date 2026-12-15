@@ -96,9 +96,16 @@ class NewsPage {
             const response = await fetch('/api/news/?page=1&page_size=5&ordering=-view_count', { cache: 'no-store' });
             const data = await response.json();
             
-            if (data.results && data.results.length > 0) {
-                this.heroData = data.results.map(news => this.applyKnownViewCount(news));
+            const heroResults = Array.isArray(data.results) ? data.results : [];
+            if (heroResults.length > 0) {
+                this.heroData = heroResults.map(news => this.applyKnownViewCount(news));
                 this.renderHero();
+            } else {
+                this.heroData = [];
+                const carousel = document.getElementById('heroCarousel');
+                if (carousel) carousel.innerHTML = '<div class="hero-empty" role="status">暂无非遗资讯</div>';
+                const indicators = document.getElementById('heroIndicators');
+                if (indicators) indicators.innerHTML = '';
             }
         } catch (error) {
             console.error('加载头条资讯失败:', error);
@@ -113,7 +120,7 @@ class NewsPage {
         
         carousel.innerHTML = this.heroData.map((news, index) => `
             <div class="hero-slide ${index === 0 ? 'active' : ''}" data-index="${index}">
-                <img src="${escapeHtml(news.image_url || '../static/images/news/hero-placeholder.jpg')}" alt="${escapeHtml(news.title)}" class="hero-image" onerror="this.src='../static/images/news/hero-placeholder.jpg'">
+                <img src="${escapeHtml(news.image_url || '/static/common/default-image.jpg')}" alt="${escapeHtml(news.title)}" class="hero-image" onerror="this.src='/static/common/default-image.jpg'">
                 <div class="hero-overlay"></div>
                 <div class="hero-content">
                     <span class="hero-badge">${index === 0 ? '<i class="fa-solid fa-fire"></i> 今日头条' : '<i class="fa-solid fa-newspaper"></i> 热门资讯'}</span>
@@ -223,7 +230,7 @@ class NewsPage {
             return `
                 <div class="featured-card" data-id="${news.id}">
                     <div class="featured-card-image">
-                        <img src="${escapeHtml(news.image_url || '../static/images/news/featured-placeholder.jpg')}" alt="${escapeHtml(news.title)}" onerror="this.src='../static/images/news/featured-placeholder.jpg'">
+                        <img src="${escapeHtml(news.image_url || '/static/common/default-image.jpg')}" alt="${escapeHtml(news.title)}" onerror="this.src='/static/common/default-image.jpg'">
                         <span class="featured-card-category ${category}">${this.getCategoryLabel(category)}</span>
                     </div>
                     <div class="featured-card-content">

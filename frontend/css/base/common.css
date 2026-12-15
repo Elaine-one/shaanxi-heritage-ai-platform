@@ -727,3 +727,5 @@ footer::before {
     border-radius: 4px;
     text-align: center;
 }
+/* 空数据占位（无业务数据时的合理空状态） */
+.featured-empty, .news-empty { width: 100%; padding: 24px 12px; text-align: center; opacity: .85; font-size: 14px; }

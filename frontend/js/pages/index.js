@@ -1,3 +1,6 @@
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
+
 // API会通过apiUtils在DOMContentLoaded事件中自动初始化
 // 此处无需额外初始化
 
@@ -33,7 +36,10 @@ async function initPage() {
         
         // 初始化推荐位
         initFeaturedItems(data);
-        
+
+        // 首页资讯预览（无数据时展示空状态）
+        initNewsPreview();
+
         // 初始化搜索
         initSearch(data);
         
@@ -155,171 +161,73 @@ function initMap(data) {
 }
 
 /**
- * 初始化推荐位
+ * 初始化首页推荐位：直接使用列表接口返回的前三个项目；
+ * 空库时展示空状态，不再按硬编码 ID 逐个请求详情。
  * @param {Array} data 非遗数据
  */
-async function initFeaturedItems(data) {
-    // 获取首页的推荐项目容器
-    const featuredItems = document.querySelector('.featured-items');
-    if (!featuredItems) return;
-    
-    // 获取所有推荐项目元素
-    const itemElements = featuredItems.querySelectorAll('.featured-item');
-    if (!itemElements || itemElements.length === 0) return;
-    
-    // 指定要显示的项目ID
-    const featuredIds = [1, 8, 22];
-    
+function initFeaturedItems(data) {
+    const container = document.querySelector('.featured-items');
+    if (!container) return;
+    const items = Array.isArray(data) ? data.slice(0, 3) : [];
+    if (items.length === 0) {
+        container.innerHTML = '<div class="featured-empty" role="status">暂无非遗项目数据</div>';
+        return;
+    }
+    container.innerHTML = items.map((item, index) => {
+        const name = escapeHtml(item.name || '未命名项目');
+        const desc = escapeHtml(item.brief || item.description || '暂无描述');
+        return `<div class="featured-item" data-id="${Number(item.id) || ''}" role="button" tabindex="0">
+            <div class="item-image item${index + 1}"></div>
+            <h3 class="item-title">${name}</h3>
+            <p class="item-desc">${desc}</p>
+        </div>`;
+    }).join('');
+    container.querySelectorAll('.featured-item').forEach((el, index) => {
+        const item = items[index];
+        const imageElement = el.querySelector('.item-image');
+        if (imageElement) {
+            const raw = item.main_image_url
+                || (Array.isArray(item.gallery_image_urls) && item.gallery_image_urls[0])
+                || '/static/common/default-heritage.jpg';
+            const imageUrl = safeMediaUrl(/^https?:\/\//i.test(raw) || raw.startsWith('/media/')
+                ? raw : `/media/${String(raw).replace(/^media\//, '')}`) || '/static/common/default-heritage.jpg';
+            imageElement.style.backgroundImage = `url('${imageUrl}')`;
+        }
+        const go = () => {
+            if (item && item.id) window.location.href = `./pages/heritage-detail.html?id=${encodeURIComponent(item.id)}`;
+        };
+        el.addEventListener('click', go);
+        el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+        });
+    });
+}
+
+/** 首页最新资讯预览（空库时展示空状态） */
+async function initNewsPreview() {
+    const container = document.getElementById('homeNewsItems');
+    if (!container) return;
     try {
-        // 确保API对象存在
-        if (!window.API || !window.API.heritage) {
-            console.error('API.heritage 未定义');
+        const response = await fetch('/api/news/?page=1&page_size=3', { cache: 'no-store' });
+        if (!response.ok) throw new Error('加载失败');
+        const data = await response.json();
+        const items = Array.isArray(data.results) ? data.results : [];
+        if (items.length === 0) {
+            container.innerHTML = '<div class="news-empty" role="status">暂无资讯</div>';
             return;
         }
-        
-        // 如果data中没有足够的数据，尝试从API获取特定ID的项目
-        let featuredItems = [];
-        
-        // 从现有数据中查找
-        if (Array.isArray(data)) {
-            featuredItems = featuredIds.map(id => data.find(item => item.id === id)).filter(Boolean);
-        }
-        
-        // 如果没有找到足够的项目，尝试从API获取
-        if (featuredItems.length < featuredIds.length) {
-            console.log('从API获取推荐项目数据');
-            try {
-                // 为每个ID单独获取数据
-                const apiPromises = featuredIds.map(async id => {
-                    try {
-                        const item = await window.API.heritage.getItemDetail(id);
-                        if (item && item.id) {
-                            return item;
-                        }
-                        return null;
-                    } catch (err) {
-                        console.warn(`获取ID为${id}的项目失败:`, err);
-                        return null;
-                    }
-                });
-                
-                // 等待所有请求完成
-                const apiResults = await Promise.all(apiPromises);
-                
-                // 合并结果，优先使用API结果
-                featuredItems = featuredIds.map(id => {
-                    const apiItem = apiResults.find(item => item && item.id === id);
-                    if (apiItem) return apiItem;
-                    
-                    return featuredItems.find(item => item && item.id === id);
-                }).filter(Boolean);
-            } catch (apiError) {
-                console.error('获取推荐项目数据失败:', apiError);
-            }
-        }
-        
-        // 遍历每个推荐项目元素
-        itemElements.forEach((itemElement, index) => {
-            // 获取元素的data-id属性
-            const itemId = parseInt(itemElement.getAttribute('data-id'));
-            if (!itemId || !featuredIds.includes(itemId)) return;
-            
-            // 从数据中查找对应ID的项目
-            const item = featuredItems.find(item => item && item.id === itemId);
-            if (!item) {
-                console.warn(`未找到ID为${itemId}的项目数据`);
-                return;
-            }
-            
-            // 获取图片URL
-            const defaultImageUrl = '/static/common/default-heritage.jpg';
-            let imageUrl = defaultImageUrl;
-            
-            // 如果有main_image_url字段，直接使用
-            if (item.main_image_url) {
-                imageUrl = item.main_image_url;
-            } 
-            // 如果有gallery_image_urls数组，使用第一张图片
-            else if (item.gallery_image_urls && Array.isArray(item.gallery_image_urls) && item.gallery_image_urls.length > 0) {
-                imageUrl = item.gallery_image_urls[0];
-            }
-            
-            // 确保图片URL是绝对路径或相对于后端的路径
-            // 统一处理媒体路径
-            if (imageUrl && !imageUrl.startsWith('http') && !imageUrl.startsWith('/media/')) {
-                imageUrl = `/media/${imageUrl.replace(/^media\//, '')}`;
-            }
-            
-            // 更新图片
-            const imageElement = itemElement.querySelector('.item-image');
-            if (imageElement) {
-                // imageElement.src = imageUrl; // Incorrect for div, should use background-image
-                // imageElement.alt = item.name || '未知名称'; // alt attribute is not applicable to div elements
-
-                // Use an Image object to handle loading and errors, then set background
-                const img = new Image();
-                img.onload = () => {
-                    imageElement.style.backgroundImage = `url('${imageUrl}')`;
-                    imageElement.classList.remove('error'); // Remove error class if image loads successfully
-                };
-                img.onerror = () => {
-                    // Fallback to default image if loading fails
-                    imageElement.style.backgroundImage = `url('/static/common/default-heritage.jpg')`;
-                    imageElement.classList.add('error');
-                };
-                img.src = imageUrl; // This initiates the image loading
-            }
-            
-            // 更新标题和描述
-            const titleElement = itemElement.querySelector('.item-title');
-            if (titleElement) {
-                titleElement.textContent = item.name || '未知项目';
-            }
-            
-            const descElement = itemElement.querySelector('.item-desc');
-            if (descElement) {
-                descElement.textContent = item.brief || '暂无描述';
-            }
-            
-            // 清除旧的点击事件（避免重复绑定）
-            const newItemElement = itemElement.cloneNode(true);
-            itemElement.parentNode.replaceChild(newItemElement, itemElement);
-            
-            // 添加新的点击事件
-            newItemElement.addEventListener('click', (e) => {
-                // 阻止默认行为和事件冒泡
-                e.preventDefault();
-                e.stopPropagation();
-                
-                // 跳转到详情页，确保itemId有效
-                if (itemId && itemId > 0) {
-                    window.location.href = `./pages/heritage-detail.html?id=${itemId}`;
-                } else {
-                    console.warn('无效的项目ID:', itemId);
-                }
-            });
-            
-            // 添加鼠标悬停效果
-            newItemElement.addEventListener('mouseenter', () => {
-                newItemElement.style.transform = 'translateY(-10px)';
-                const img = newItemElement.querySelector('.item-image');
-                if (img) {
-                    img.style.transform = 'scale(1.05)';
-                }
-            });
-            
-            newItemElement.addEventListener('mouseleave', () => {
-                newItemElement.style.transform = 'translateY(0)';
-                const img = newItemElement.querySelector('.item-image');
-                if (img) {
-                    img.style.transform = 'scale(1)';
-                }
-            });
-        });
+        container.innerHTML = items.map(news => `
+            <div class="news-item">
+                <div class="news-date">${escapeHtml(news.publish_date_formatted || (news.publish_date || '').slice(0, 10))}</div>
+                <div class="news-title">${escapeHtml(news.title || '')}</div>
+            </div>
+        `).join('');
     } catch (error) {
-        console.error('初始化推荐项目失败:', error);
+        console.error('加载首页资讯失败:', error);
+        container.innerHTML = '<div class="news-empty" role="status">暂无资讯</div>';
     }
 }
+
 /**
  * 初始化分类展示 (占位符)
  * @param {Array} data 非遗数据
