@@ -5,6 +5,22 @@
 
 const AuthRedirect = {
     STORAGE_KEY: 'auth_redirect_url',
+
+    /**
+     * 只允许站内跳转（防开放重定向）：外部来源一律回落首页。
+     * 相对路径按当前 origin 解析后比较；绝对 URL 必须同源。
+     */
+    sanitizeRedirect(url) {
+        const fallback = '/index.html';
+        if (!url || typeof url !== 'string') return fallback;
+        try {
+            const resolved = new URL(url, window.location.origin);
+            if (resolved.origin !== window.location.origin) return fallback;
+            return resolved.pathname + resolved.search + resolved.hash;
+        } catch (e) {
+            return fallback;
+        }
+    },
     
     /**
      * 保存当前页面，用于登录后返回
@@ -29,20 +45,20 @@ const AuthRedirect = {
         if (redirectParam) {
             const decodedUrl = decodeURIComponent(redirectParam);
             console.log('[AuthRedirect] Using URL parameter redirect:', decodedUrl);
-            return decodedUrl;
+            return this.sanitizeRedirect(decodedUrl);
         }
         
         // 2. 检查SessionStorage
         const storageUrl = sessionStorage.getItem(this.STORAGE_KEY);
         if (storageUrl) {
             console.log('[AuthRedirect] Using SessionStorage redirect:', storageUrl);
-            return storageUrl;
+            return this.sanitizeRedirect(storageUrl);
         }
         
         // 3. 检查Referrer
         if (document.referrer && !document.referrer.includes('login.html')) {
             console.log('[AuthRedirect] Using Referrer redirect:', document.referrer);
-            return document.referrer;
+            return this.sanitizeRedirect(document.referrer);
         }
         
         // 4. 默认返回首页

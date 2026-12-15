@@ -912,7 +912,7 @@ class UserCreation {
             const data = await response.json();
             if (requestId !== this.commentsRequestId) return;
             const comments = Array.isArray(data) ? data : (data.results || data.comments || []);
-            this.showCommentsModal(comments, creationId, { focus: !refresh });
+            await this.showCommentsModal(comments, creationId, { focus: !refresh });
         } catch (error) {
             if (requestId !== this.commentsRequestId) return;
             this.closeCommentsPanel?.({ restoreFocus: false });
@@ -926,7 +926,7 @@ class UserCreation {
         return `<div class="comment-item"><div class="comment-item-inner"><div class="comment-item-body"><div class="comment-item-meta"><span class="comment-item-author">${this.escapeText(comment.user?.username || '用户')}</span><span class="comment-item-time">${this.escapeText(this.formatDate(comment.created_at))}</span></div><p class="comment-item-text">${this.escapeText(comment.content)}</p></div>${canDelete ? `<button class="delete-comment-btn" data-comment-id="${comment.id}">删除</button>` : ''}</div></div>`;
     }
 
-    showCommentsModal(comments, creationId, { focus = true } = {}) {
+    async showCommentsModal(comments, creationId, { focus = true } = {}) {
         const modal = document.createElement('aside');
         this.closeCommentsPanel?.({ restoreFocus: false, keepRequest: true });
         modal.className = 'comments-modal';
@@ -934,7 +934,9 @@ class UserCreation {
         modal.setAttribute('role', 'complementary');
         modal.setAttribute('aria-labelledby', 'creationCommentsHeading');
         
-        const currentUser = window.getCurrentUser ? window.getCurrentUser() : null;
+        // getCurrentUser 是异步接口,必须 await;否则拿到 Promise,后续
+        // currentUser.id/is_staff 为 undefined,删除按钮与权限判断恒失效。
+        const currentUser = window.getCurrentUser ? await window.getCurrentUser() : null;
         
         modal.innerHTML = `
             <div class="comments-modal-content">
@@ -999,7 +1001,7 @@ class UserCreation {
             
             try {
                 const csrfToken = await this.getCSRFToken();
-                const currentUser = window.getCurrentUser ? window.getCurrentUser() : null;
+                const currentUser = window.getCurrentUser ? await window.getCurrentUser() : null;
                 if (!currentUser) {
                     this.showError('请先登录');
                     return;
@@ -1091,7 +1093,7 @@ class UserCreation {
                         const comments = Array.isArray(data) ? data : (data.results || []);
                         // 重新渲染评论列表
                         const commentsList = modal.querySelector('#commentsList');
-                        const currentUser = window.getCurrentUser ? window.getCurrentUser() : null;
+                        const currentUser = window.getCurrentUser ? await window.getCurrentUser() : null;
                         
                         commentsList.innerHTML = comments.length === 0 ? 
                             '<p class="comments-empty">暂无评论</p>' :
@@ -1165,7 +1167,7 @@ class UserCreation {
         }
         
         // 获取当前用户信息
-        const currentUser = window.getCurrentUser ? window.getCurrentUser() : null;
+        const currentUser = window.getCurrentUser ? await window.getCurrentUser() : null;
         if (!currentUser) {
             this.showError('请先登录');
             return;
@@ -1329,8 +1331,8 @@ class UserCreation {
     }
 
     async editCreation(creationId) {
-        // 编辑创作功能
-        this.showSuccess('编辑功能开发中...');
+        // 编辑功能尚未开放:用中性提示,不用成功样式误导用户以为已完成
+        this.showInfo('编辑功能暂未开放');
     }
 
     async toggleFeatured(creationId, isFeatured) {
@@ -2123,6 +2125,14 @@ class UserCreation {
     showSuccess(message) {
         if (typeof NotificationManager !== 'undefined') {
             NotificationManager.success(message, { key: 'creation-feedback', duration: 2400 });
+        } else {
+            alert(message);
+        }
+    }
+
+    showInfo(message) {
+        if (typeof NotificationManager !== 'undefined') {
+            NotificationManager.info(message, { key: 'creation-feedback', duration: 2400 });
         } else {
             alert(message);
         }

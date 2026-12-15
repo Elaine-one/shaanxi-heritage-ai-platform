@@ -38,58 +38,65 @@ class PostDetailManager {
         this.initScrollToTop();
     }
     
+    // 可选元素绑定：简化模板可能不含某些控件；单个元素缺失不得中断
+    // 整页初始化（曾因 backToForumBtn 不存在在 bindEvents 抛错导致全页交互失效）。
+    _on(id, event, handler) {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, handler);
+    }
+
     // 绑定页面事件
     bindEvents() {
         // 返回论坛按钮
-        document.getElementById('backToForumBtn').addEventListener('click', () => {
+        this._on('backToForumBtn', 'click', () => {
             window.location.href = '/pages/forum.html';
         });
         
         // 帖子操作按钮
-        document.getElementById('likeBtn').addEventListener('click', () => {
+        this._on('likeBtn', 'click', () => {
             this.togglePostLike();
         });
         
-        document.getElementById('favoriteBtn').addEventListener('click', () => {
+        this._on('favoriteBtn', 'click', () => {
             this.togglePostFavorite();
         });
         
-        document.getElementById('shareBtn').addEventListener('click', () => {
+        this._on('shareBtn', 'click', () => {
             this.showShareModal();
         });
         
-        document.getElementById('followBtn').addEventListener('click', () => {
+        this._on('followBtn', 'click', () => {
             this.toggleFollowUser();
         });
         
         // 管理员操作按钮
-        document.getElementById('pinPostBtn').addEventListener('click', () => {
+        this._on('pinPostBtn', 'click', () => {
             this.togglePostPin();
         });
         
-        document.getElementById('featurePostBtn').addEventListener('click', () => {
+        this._on('featurePostBtn', 'click', () => {
             this.togglePostFeatured();
         });
         
-        document.getElementById('editPostBtn').addEventListener('click', () => {
+        this._on('editPostBtn', 'click', () => {
             this.editPost();
         });
         
-        document.getElementById('deletePostBtn').addEventListener('click', () => {
+        this._on('deletePostBtn', 'click', () => {
             this.deletePost();
         });
         
         // 评论操作
-        document.getElementById('commentSort').addEventListener('change', (e) => {
+        this._on('commentSort', 'change', (e) => {
             this.currentCommentSort = e.target.value;
             this.loadComments(true);
         });
         
-        document.getElementById('loadMoreCommentsBtn').addEventListener('click', () => {
+        this._on('loadMoreCommentsBtn', 'click', () => {
             this.loadMoreComments();
         });
         
-        document.getElementById('submitCommentBtn').addEventListener('click', () => {
+        this._on('submitCommentBtn', 'click', () => {
             this.submitComment();
         });
         
@@ -106,68 +113,69 @@ class PostDetailManager {
         const shareModal = document.getElementById('shareModal');
         const closeShareModal = document.getElementById('closeShareModal');
         
-        closeShareModal.addEventListener('click', () => {
+        this._on('closeShareModal', 'click', () => {
             this.hideShareModal();
         });
         
-        shareModal.addEventListener('click', (e) => {
-            if (e.target === shareModal) {
-                this.hideShareModal();
-            }
-        });
+        if (shareModal) {
+            shareModal.addEventListener('click', (e) => {
+                if (e.target === shareModal) {
+                    this.hideShareModal();
+                }
+            });
+        }
         
-        document.getElementById('copyLinkBtn').addEventListener('click', () => {
+        this._on('copyLinkBtn', 'click', () => {
             this.copyShareLink();
         });
         
         // 举报模态框
         const reportModal = document.getElementById('reportModal');
-        const closeReportModal = document.getElementById('closeReportModal');
-        const cancelReport = document.getElementById('cancelReport');
         const reportForm = document.getElementById('reportForm');
         
-        closeReportModal.addEventListener('click', () => {
+        this._on('closeReportModal', 'click', () => {
             this.hideReportModal();
         });
         
-        cancelReport.addEventListener('click', () => {
+        this._on('cancelReport', 'click', () => {
             this.hideReportModal();
         });
         
-        reportModal.addEventListener('click', (e) => {
-            if (e.target === reportModal) {
-                this.hideReportModal();
-            }
-        });
+        if (reportModal) {
+            reportModal.addEventListener('click', (e) => {
+                if (e.target === reportModal) {
+                    this.hideReportModal();
+                }
+            });
+        }
         
-        reportForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            this.submitReport();
-        });
+        if (reportForm) {
+            reportForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                this.submitReport();
+            });
+        }
     }
     
     // 绑定工具栏事件
     bindToolbarEvents() {
-        // 表情按钮
-        document.getElementById('emojiBtn').addEventListener('click', () => {
+        this._on('emojiBtn', 'click', () => {
             this.showEmojiPicker();
         });
         
-        // 图片上传按钮
-        document.getElementById('imageBtn').addEventListener('click', () => {
+        this._on('imageBtn', 'click', () => {
             this.uploadImage();
         });
         
-        // @用户按钮
-        document.getElementById('mentionBtn').addEventListener('click', () => {
+        this._on('mentionBtn', 'click', () => {
             this.showUserMention();
         });
     }
     
-    // 初始化评论编辑器
+    // 初始化评论编辑器：优先 Quill 富文本，否则回退到简化模板的 textarea#commentInput
     initializeCommentEditor() {
-        // 初始化Quill富文本编辑器
-        if (typeof Quill !== 'undefined') {
+        const quillHost = document.getElementById('commentEditor');
+        if (quillHost && typeof Quill !== 'undefined') {
             this.commentEditor = new Quill('#commentEditor', {
                 theme: 'snow',
                 placeholder: '请输入评论内容...',
@@ -191,7 +199,28 @@ class PostDetailManager {
             // 初始化时设置按钮状态
             this.updateSubmitButton(false);
             this.updateCommentCharCount(0);
+            return;
         }
+        const textarea = document.getElementById('commentInput');
+        if (textarea) {
+            textarea.addEventListener('input', () => {
+                const length = textarea.value.trim().length;
+                this.updateCommentCharCount(length);
+                this.updateSubmitButton(length > 0);
+            });
+        }
+    }
+
+    _commentValue() {
+        if (this.commentEditor) return this.commentEditor.root.innerHTML;
+        const input = document.getElementById('commentInput');
+        return input ? input.value.trim() : '';
+    }
+
+    _clearCommentInput() {
+        if (this.commentEditor) { this.commentEditor.setText(''); return; }
+        const input = document.getElementById('commentInput');
+        if (input) input.value = '';
     }
     
     // 加载帖子数据
@@ -246,11 +275,18 @@ class PostDetailManager {
         this.updateActionButtons(post);
         
         // 异步检查管理员权限并显示操作按钮
-        this.canManagePost(post).then(canManage => {
-            if (canManage) {
-                document.getElementById('adminActions').style.display = 'flex';
-                this.updateAdminButtons(post);
+        this.canManagePost(post).then(user => {
+            if (!user) return;
+            const isAdmin = !!(user.is_staff || user.is_superuser);
+            const isAuthor = !!(post && post.author && user.id === post.author.id);
+            if (!isAdmin && !isAuthor) return;
+            document.getElementById('adminActions').style.display = 'flex';
+            // 置顶/精华是管理操作(后端 IsAdminUser),作者不显示,避免点击 403
+            if (!isAdmin) {
+                document.getElementById('pinPostBtn').style.display = 'none';
+                document.getElementById('featurePostBtn').style.display = 'none';
             }
+            this.updateAdminButtons(post);
         }).catch(error => {
             console.error('[post-detail.js] Error checking manage permission:', error);
         });
@@ -516,6 +552,7 @@ class PostDetailManager {
     // 更新加载更多按钮
     updateLoadMoreButton() {
         const loadMoreBtn = document.getElementById('loadMoreCommentsBtn');
+        if (!loadMoreBtn) return;
         loadMoreBtn.style.display = this.hasMoreComments ? 'block' : 'none';
         
         if (this.isLoadingComments) {
@@ -535,7 +572,7 @@ class PostDetailManager {
     
     // 提交评论
     async submitComment() {
-        const content = this.commentEditor.root.innerHTML;
+        const content = this._commentValue();
         
         if (!content.trim()) {
             this.showError('评论内容不能为空');
@@ -553,7 +590,7 @@ class PostDetailManager {
             const newComment = await forumAPI.createComment(this.postId, { content });
             
             // 清空编辑器
-            this.commentEditor.setText('');
+            this._clearCommentInput();
             this.updateCommentCharCount(0);
             this.updateSubmitButton(false);
             
@@ -576,15 +613,22 @@ class PostDetailManager {
             return;
         }
         
-        // 在编辑器中插入@用户名
-        this.commentEditor.setSelection(this.commentEditor.getLength(), 0);
-        this.commentEditor.insertText(this.commentEditor.getLength(), `@${authorName} `);
-        
-        // 聚焦编辑器
-        this.commentEditor.focus();
+        if (this.commentEditor) {
+            // 在编辑器中插入@用户名
+            this.commentEditor.setSelection(this.commentEditor.getLength(), 0);
+            this.commentEditor.insertText(this.commentEditor.getLength(), `@${authorName} `);
+            this.commentEditor.focus();
+        } else {
+            const input = document.getElementById('commentInput');
+            if (input) {
+                input.value = `${input.value}${input.value ? ' ' : ''}@${authorName} `;
+                input.focus();
+            }
+        }
         
         // 滚动到编辑器
-        document.querySelector('.comment-editor').scrollIntoView({ behavior: 'smooth' });
+        const anchor = document.querySelector('.comment-editor') || document.getElementById('commentInput');
+        if (anchor) anchor.scrollIntoView({ behavior: 'smooth' });
     }
     
     // 切换帖子点赞状态
@@ -729,10 +773,14 @@ class PostDetailManager {
         }
     }
     
-    // 编辑帖子
+    // 编辑帖子：编辑页尚未实现，与 forum-post 一致诚实提示（不再跳不存在页面）
     async editPost() {
-        // 跳转到编辑页面
-        window.location.href = `/pages/forum-edit.html?id=${this.postId}`;
+        const message = '帖子编辑功能暂未开放';
+        if (typeof NotificationManager !== 'undefined') {
+            NotificationManager.info(message);
+        } else {
+            alert(message);
+        }
     }
     
     // 删除帖子
@@ -872,7 +920,8 @@ class PostDetailManager {
     
     // 更新评论字符计数
     updateCommentCharCount(count) {
-        document.getElementById('commentCharCount').textContent = count;
+        const counter = document.getElementById('commentCharCount');
+        if (counter) counter.textContent = count;
     }
     
     // 更新提交按钮状态
@@ -936,21 +985,16 @@ class PostDetailManager {
         this.showError('@用户功能开发中');
     }
     
-    // 检查是否可以管理帖子
+    // 检查当前登录用户（权威来源为后端会话，不读可伪造的 localStorage）
     async canManagePost(post) {
         try {
-            // 检查用户是否登录且是管理员或帖子作者
-            const user = JSON.parse(localStorage.getItem('user') || 'null');
-            
-            if (!user) {
-                return false;
-            }
-            
-            // 检查是否是管理员或帖子作者
-            return user.is_staff || (post && user.id === post.author.id);
+            const user = window.checkBackendAuth
+                ? await window.checkBackendAuth()
+                : JSON.parse(localStorage.getItem('user') || 'null');
+            return user || null;
         } catch (error) {
             console.error('检查管理权限失败:', error);
-            return false;
+            return null;
         }
     }
     

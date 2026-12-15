@@ -1,6 +1,22 @@
 // API基础URL - 使用相对路径，适配生产环境
 const COMMON_API_BASE_URL = '/api';
 
+// CSRF cookie 读取不依赖页面是否先加载 utils.js：news/policy 等页面只
+// 加载 core/api.js，若直接调用 window.getCookie 会在 POST 时抛 TypeError。
+function readCsrfCookie(name) {
+    if (typeof window.getCookie === 'function') return window.getCookie(name);
+    if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+            const cookie = cookies[i].trim();
+            if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                return decodeURIComponent(cookie.substring(name.length + 1));
+            }
+        }
+    }
+    return null;
+}
+
 // 通用API请求函数
 async function apiRequest(endpoint, options = {}) {
     const method = (options.method || 'GET').toUpperCase();
@@ -15,7 +31,7 @@ async function apiRequest(endpoint, options = {}) {
     Object.assign(headers, options.headers || {});
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-        const csrfToken = window.getCookie('csrftoken');
+        const csrfToken = readCsrfCookie('csrftoken');
         if (csrfToken) {
             headers['X-CSRFToken'] = csrfToken;
         }

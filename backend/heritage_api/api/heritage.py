@@ -1075,3 +1075,17 @@ class PolicyViewSet(viewsets.ModelViewSet):
                 all_tags.update(tags)
         
         return Response(sorted(list(all_tags)))
+
+    @action(detail=False, methods=['get'])
+    def search_suggestions(self, request):
+        """获取政策搜索建议（与 NewsViewSet 对称，前端输入防抖建议下拉）"""
+        query = request.query_params.get('q', '').strip()
+        if not query or len(query) < 2:
+            return Response([])
+        try:
+            suggestions = SearchService().get_search_suggestions(query, 'policy')
+            return Response(suggestions)
+        except Exception as e:
+            logger.error(f"获取政策搜索建议失败: {e}")
+            return Response([])
+

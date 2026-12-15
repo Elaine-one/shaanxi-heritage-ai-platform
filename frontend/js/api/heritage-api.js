@@ -93,8 +93,8 @@ async function getCurrentUserId() {
  * @returns {Promise<string|null>} CSRF令牌，如果获取失败则返回null
  */
 async function getCSRFToken() {
-    // 首先尝试从cookie中获取
-    let csrfToken = window.getCookie('csrftoken');
+    // 首先尝试从cookie中获取（未加载 utils.js 的页面不抛错，走下方 csrf 接口兜底）
+    let csrfToken = typeof window.getCookie === 'function' ? window.getCookie('csrftoken') : null;
     
     // 如果没有CSRF令牌，则调用CSRF端点获取
     if (!csrfToken) {

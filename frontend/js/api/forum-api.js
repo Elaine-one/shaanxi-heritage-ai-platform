@@ -100,11 +100,10 @@ const forumAPI = {
         }
     },
     
-    // 设置帖子为精华
-    setPostFeatured: async (postId, featured = true) => {
-        return await apiRequest(`/forum/posts/${postId}/featured/`, {
-            method: 'POST',
-            body: JSON.stringify({ featured })
+    // 切换帖子精华状态（后端为 toggle 语义，无参数）
+    setPostFeatured: async (postId) => {
+        return await apiRequest(`/forum/posts/${postId}/feature/`, {
+            method: 'POST'
         });
     },
     
@@ -154,17 +153,9 @@ const forumAPI = {
         });
     },
     
-    // 更新评论
-    updateComment: async (commentId, commentData) => {
-        return await apiRequest(`/forum/comments/${commentId}/`, {
-            method: 'PUT',
-            body: JSON.stringify(commentData)
-        });
-    },
-    
     // 删除评论
     deleteComment: async (commentId) => {
-        return await apiRequest(`/forum/comments/${commentId}/`, {
+        return await apiRequest(`/forum/comments/${commentId}/delete/`, {
             method: 'DELETE'
         });
     },
@@ -189,11 +180,6 @@ const forumAPI = {
             method: 'POST',
             body: JSON.stringify(reportData)
         });
-    },
-    
-    // 获取热门标签
-    getPopularTags: async () => {
-        return await apiRequest('/forum/tags/popular/');
     },
     
     // 获取热门标签
@@ -233,13 +219,6 @@ const forumAPI = {
         });
     },
     
-    // 取消关注用户
-    unfollowUser: async (userId) => {
-        return await apiRequest(`/forum/users/${userId}/unfollow/`, {
-            method: 'POST'
-        });
-    },
-
     // 切换用户关注状态
     toggleUserFollow: async (userId) => {
         return await apiRequest(`/forum/users/${userId}/follow/`, {
@@ -277,7 +256,7 @@ const forumAPI = {
         if (params.page) queryParams.append('page', params.page);
         if (params.page_size) queryParams.append('page_size', params.page_size);
         
-        const endpoint = `/forum/favorites/?${queryParams.toString()}`;
+        const endpoint = `/forum/my/favorites/?${queryParams.toString()}`;
         return await apiRequest(endpoint);
     },
     
@@ -311,20 +290,6 @@ const forumAPI = {
         
         const endpoint = `/forum/my/followers/?${queryParams.toString()}`;
         return await apiRequest(endpoint);
-    },
-    
-    // 标记通知为已读
-    markNotificationRead: async (notificationId) => {
-        return await apiRequest(`/forum/notifications/${notificationId}/read/`, {
-            method: 'POST'
-        });
-    },
-    
-    // 标记所有通知为已读
-    markAllNotificationsRead: async () => {
-        return await apiRequest('/forum/notifications/read_all/', {
-            method: 'POST'
-        });
     }
 };
 
