@@ -60,6 +60,19 @@ class TestQueryHeritage:
             _call(name="腰鼓")
         assert exc.value.code is ErrorCode.KNOWLEDGE_DEGRADED
 
+    def test_empty_graph_reports_not_synced_and_points_to_rag(self):
+        class EmptyGraph(_Graph):
+            def read_projects(self, **filters):
+                return []
+
+            def project_ids(self):
+                return ()
+
+        result = _call(EmptyGraph(), name="秦腔")
+        assert result["ok"] and result["count"] == 0
+        assert "search_heritage_knowledge" in result["note"]
+        assert "尚未同步" in result["note"]
+
     @pytest.mark.parametrize("limit", [0, -1, 21, "3", True])
     def test_invalid_limit_rejected(self, limit):
         with pytest.raises(HarnessRuntimeError) as exc:

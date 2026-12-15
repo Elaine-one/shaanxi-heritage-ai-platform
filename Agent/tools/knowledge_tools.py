@@ -149,6 +149,20 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
                             category=category, region=region, limit=limit)
     if mode == "projects":
         profiles = await reader.query_profiles(spec)
+        if not profiles:
+            empty_graph = False
+            try:
+                empty_graph = len(await reader.list_published_heritage_ids()) == 0
+            except Exception:  # 探测失败不改变原有空结果语义
+                empty_graph = False
+            result = {"ok": True, "source": "heritage_knowledge_graph",
+                      "count": 0, "items": []}
+            if empty_graph:
+                result["note"] = (
+                    "图谱暂无项目数据（可能尚未同步）；请改用 "
+                    "search_heritage_knowledge 查询已发布的非遗资料，"
+                    "不要用不同条件反复查询图谱。")
+            return result
         full = [asdict(profile) for profile in profiles]
         items = []
         for profile in full:
