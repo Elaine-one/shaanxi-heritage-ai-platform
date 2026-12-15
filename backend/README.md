@@ -42,7 +42,6 @@
 | **框架** | Django 4.2 + DRF 3.14 |
 | **数据库** | MySQL 8.0 |
 | **缓存** | Redis |
-| **异步任务** | Celery + django-celery-beat |
 | **跨域处理** | django-cors-headers |
 | **HTTP 客户端** | httpx (Agent 代理) |
 
@@ -57,7 +56,6 @@ backend/
 │   ├── settings_production.py # 生产环境配置
 │   ├── urls.py                # 主路由配置
 │   ├── middleware.py          # 自定义中间件
-│   ├── celery.py              # Celery配置
 │   ├── wsgi.py                # WSGI入口
 │   └── asgi.py                # ASGI入口
 │
@@ -89,7 +87,6 @@ backend/
 │   ├── redis_utils.py        # Redis工具
 │   ├── date_utils.py         # 日期工具
 │   ├── map_config.py         # 地图配置
-│   ├── tasks.py              # Celery异步任务
 │   └── utils.py              # 通用工具
 │
 ├── static/                    # 📁 静态文件
@@ -319,9 +316,7 @@ Redis 工具类封装提供以下功能：
 
 新闻和政策详情的 GET 请求使用数据库 `F('view_count') + 1` 原子更新；列表、排序和详情返回同一个数据库字段，不再叠加 Redis 增量。列表、详情响应均设置 `Cache-Control: no-store`；HEAD、OPTIONS、列表刷新和筛选不计为阅读。
 
-`sync-view-counts`、`cleanup-cache` 定时配置已移除。旧任务名称保留为无操作入口，以兼容已入队的任务，避免再次转存或清理计数。此改动不新增数据表，不需要数据库迁移。
-
-切换环境前须停止旧版本 Web、Celery worker/beat，核对 `news:view_count:*`、`policy:view_count:*`。若存在遗留增量，先备份 Redis 增量及对应数据库计数，核对转存完成后再切换；不能直接删除缓存或把 Redis 不可用当成空缓存。部署后重启 Web 和仍在使用的 worker/beat，确保没有旧代码继续执行计数同步。
+历史遗留的 Celery 配置、beat 调度与空壳任务已随无 worker 的部署形态一并移除（项目当前不使用异步任务队列）。若从旧版本升级且 Redis 中仍存在 `news:view_count:*` / `policy:view_count:*` 遗留键，部署前请先核对后清理。
 
 2026-10-03 本机只读核对：Redis 可连接，上述两类遗留键均为空，没有执行业务数据迁移或清空。回归命令（在 `backend/` 中运行）：
 
@@ -331,13 +326,6 @@ python manage.py makemigrations --check --dry-run --settings=heritage_project.te
 ```
 
 本机 Conda `langchain_v1`：51 项测试通过（含 6 项新闻/政策计数测试），迁移检查无变化。测试使用隔离 SQLite 和 Redis 替身，覆盖落库、Redis 不可用、列表不计数、旧实例不会覆盖其他增量、HEAD/OPTIONS、无效详情及旧任务退役；未执行真实 MySQL 并发压测或服务重启测试。
-
-### Celery 异步任务
-
-```bash
-celery -A heritage_project worker -l info
-celery -A heritage_project beat -l info
-```
 
 ---
 

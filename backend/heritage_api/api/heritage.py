@@ -390,10 +390,15 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         if status:
             queryset = queryset.filter(status=status)
         
-        # 标签筛选
+        # 标签筛选（tags 为 JSON 数组字段；SQLite 不支持 contains lookup，
+        # 在 Python 侧按数组精确匹配后回填主键，MySQL/SQLite 行为一致）
         tag = self.request.query_params.get('tag')
         if tag:
-            queryset = queryset.filter(tags__name__icontains=tag)
+            matched_ids = [
+                obj.pk for obj in queryset.only('id', 'tags')
+                if isinstance(obj.tags, list) and tag in obj.tags
+            ]
+            queryset = queryset.filter(pk__in=matched_ids)
         
         # 搜索功能
         search = self.request.query_params.get('search')
@@ -412,7 +417,13 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         is_public = self.request.query_params.get('is_public')
         if is_public is not None:
             queryset = queryset.filter(is_public=is_public.lower() == 'true')
-        
+
+        # 列表排序：热门/精选推荐/最新发布（前端传 sort=latest|hot|featured）
+        sort = self.request.query_params.get('sort')
+        if sort == 'hot':
+            return queryset.order_by('-like_count', '-view_count', '-created_at')
+        if sort == 'featured':
+            return queryset.order_by('-is_featured', '-is_recommended', '-created_at')
         return queryset.order_by('-created_at')
         
     def retrieve(self, request, *args, **kwargs):
@@ -420,7 +431,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         
         # 增加浏览量
-        from .utils import handle_view_count_increase
+        from ..utils import handle_view_count_increase
         handle_view_count_increase(instance, 'creation')
         
         serializer = self.get_serializer(instance)
@@ -434,7 +445,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     def publish(self, request, pk=None):
         """发布创作"""
         creation = self.get_object()
-        if creation.user != request.user:
+        if creation.author != request.user:
             return Response({'error': '没有权限操作此创作'}, status=status.HTTP_403_FORBIDDEN)
         
         creation.status = 'published'
@@ -446,7 +457,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     def unpublish(self, request, pk=None):
         """取消发布创作"""
         creation = self.get_object()
-        if creation.user != request.user:
+        if creation.author != request.user:
             return Response({'error': '没有权限操作此创作'}, status=status.HTTP_403_FORBIDDEN)
         
         creation.status = 'draft'
@@ -527,8 +538,6 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def my_favorites(self, request):
         """获取当前用户收藏的创作"""
-        from .creation_models import CreationFavorite
-        
         # 获取用户收藏的创作ID
         favorite_creation_ids = CreationFavorite.objects.filter(
             user=request.user

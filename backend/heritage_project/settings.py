@@ -282,29 +282,6 @@ REDIS_PASSWORD = os.getenv('REDIS_PASSWORD')  # 如果Redis设置了密码，在
 # 是否禁用登录失败次数限制 (开发环境建议True，生产环境必须False)
 DISABLE_LOGIN_RATE_LIMIT = os.getenv('DISABLE_LOGIN_RATE_LIMIT', 'False').lower() == 'true'
 
-# Celery配置(broker 与 redis_utils 同源密码;密码来自环境变量,URL 编码后拼入)
-from urllib.parse import quote as _url_quote
-
-_REDIS_AUTH = f":{_url_quote(REDIS_PASSWORD, safe='')}@" if REDIS_PASSWORD else ""
-CELERY_BROKER_URL = f'redis://{_REDIS_AUTH}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
-CELERY_RESULT_BACKEND = f'redis://{_REDIS_AUTH}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
-CELERY_ACCEPT_CONTENT = ['json']
-CELERY_TASK_SERIALIZER = 'json'
-CELERY_RESULT_SERIALIZER = 'json'
-CELERY_TIMEZONE = TIME_ZONE
-CELERY_ENABLE_UTC = True
-
-# Celery Beat定时任务配置
-from celery.schedules import crontab
-
-CELERY_BEAT_SCHEDULE = {
-    # 每小时更新搜索索引（如果需要）
-    'update-search-index': {
-        'task': 'heritage_api.tasks.update_search_index',
-        'schedule': crontab(minute=0),  # 每小时执行一次
-    },
-}
-
 # 日志配置
 LOGGING = {
     'version': 1,
@@ -338,11 +315,6 @@ LOGGING = {
     },
     'loggers': {
         'heritage_api': {
-            'handlers': ['console', 'file'],
-            'level': 'WARNING',
-            'propagate': False,
-        },
-        'celery': {
             'handlers': ['console', 'file'],
             'level': 'WARNING',
             'propagate': False,

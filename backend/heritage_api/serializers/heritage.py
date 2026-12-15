@@ -80,7 +80,7 @@ class UserSerializer(serializers.ModelSerializer):
 class UserFavoriteSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
     heritage = HeritageSerializer(read_only=True)
-    user_id = serializers.IntegerField(write_only=True)
+    user_id = serializers.IntegerField(write_only=True, required=False)
     heritage_id = serializers.IntegerField(write_only=True)
 
     class Meta:
@@ -89,12 +89,13 @@ class UserFavoriteSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'heritage', 'created_at']
 
     def create(self, validated_data):
-        user_id = validated_data.pop('user_id')
-        heritage_id = validated_data.pop('heritage_id')
-        user = User.objects.get(id=user_id)
-        heritage = Heritage.objects.get(id=heritage_id)
-        favorite = UserFavorite.objects.create(user=user, heritage=heritage, **validated_data)
-        return favorite
+        # 视图 perform_create 会传入请求用户；兼容显式 user_id 的旧调用。
+        user = validated_data.pop('user', None)
+        user_id = validated_data.pop('user_id', None)
+        if user is None:
+            user = User.objects.get(id=user_id)
+        heritage = Heritage.objects.get(id=validated_data.pop('heritage_id'))
+        return UserFavorite.objects.create(user=user, heritage=heritage, **validated_data)
 
 
 class NewsSerializer(serializers.ModelSerializer):
@@ -155,13 +156,13 @@ class UserCreationSerializer(serializers.ModelSerializer):
             'id', 'user', 'title', 'description', 'type', 'status',
             'media_file', 'thumbnail', 'image_url', 'video_url', 'audio_url',
             'tags', 'like_count', 'comment_count', 'view_count',
-            'favorite_count', 'share_count', 'is_featured', 'is_public',
+            'favorite_count', 'share_count', 'is_featured', 'is_recommended', 'is_public',
             'created_at', 'created_at_formatted', 'updated_at', 'updated_at_formatted',
             'published_at', 'published_at_formatted'
         ]
         read_only_fields = [
             'user', 'like_count', 'comment_count', 'view_count', 'favorite_count',
-            'share_count', 'created_at', 'updated_at', 'published_at'
+            'share_count', 'is_recommended', 'created_at', 'updated_at', 'published_at'
         ]
     
     def get_created_at_formatted(self, obj):

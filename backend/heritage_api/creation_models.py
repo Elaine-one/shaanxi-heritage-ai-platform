@@ -66,6 +66,7 @@ class UserCreation(models.Model):
     # 元数据
     tags = models.JSONField(default=list, blank=True, verbose_name="标签")
     is_featured = models.BooleanField(default=False, verbose_name="是否精选")
+    is_recommended = models.BooleanField(default=False, verbose_name="是否推荐")
     is_public = models.BooleanField(default=True, verbose_name="是否公开")
     
     # 时间戳

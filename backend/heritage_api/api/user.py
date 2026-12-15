@@ -13,8 +13,11 @@ from ..creation_models import UserCreation, CreationLike, CreationComment, Creat
 from ..models import UserFavorite, UserHistory
 import zipfile
 import io
-from django.http import HttpResponse
 import json
+import logging
+from django.http import HttpResponse
+
+logger = logging.getLogger(__name__)
 
 class UserProfileViewSet(viewsets.ModelViewSet):
     """
@@ -123,7 +126,7 @@ class UserAnalyticsView(APIView):
             start_date = timezone.now().date() - timedelta(days=days)
             
             # 获取用户的创作
-            user_creations = UserCreation.objects.filter(user=user, created_at__date__gte=start_date)
+            user_creations = UserCreation.objects.filter(author=user, created_at__date__gte=start_date)
             
             # 浏览趋势数据
             views_data = []
@@ -152,9 +155,9 @@ class UserAnalyticsView(APIView):
             
             # 热门创作
             top_creations = user_creations.annotate(
-                views_count=Count('view_history'),
-                likes_count=Count('likes'),
-                comments_count=Count('comments')
+                views_count=Count('view_history', distinct=True),
+                likes_count=Count('likes', distinct=True),
+                comments_count=Count('comments', distinct=True)
             ).order_by('-views_count')[:5]
             
             top_creations_data = [{
@@ -165,9 +168,9 @@ class UserAnalyticsView(APIView):
             } for creation in top_creations]
             
             # 互动统计
-            total_likes = CreationLike.objects.filter(creation__user=user).count()
-            total_comments = CreationComment.objects.filter(creation__user=user).count()
-            total_shares = CreationViewHistory.objects.filter(creation__user=user).count()
+            total_likes = CreationLike.objects.filter(creation__author=user).count()
+            total_comments = CreationComment.objects.filter(creation__author=user).count()
+            total_shares = CreationViewHistory.objects.filter(creation__author=user).count()
             
             analytics_data = {
                 'views': {
@@ -211,7 +214,7 @@ class UserAnalyticsView(APIView):
                 }
                 
                 # 用户创作
-                creations = UserCreation.objects.filter(user=user)
+                creations = UserCreation.objects.filter(author=user)
                 creations_data = []
                 for creation in creations:
                     creation_dict = {
@@ -222,8 +225,8 @@ class UserAnalyticsView(APIView):
                         'status': creation.status,
                         'created_at': creation.created_at.isoformat(),
                         'updated_at': creation.updated_at.isoformat(),
-                        'file_url': creation.file.url if creation.file else None,
-                        'cover_image_url': creation.cover_image.url if creation.cover_image else None
+                        'media_file_url': creation.media_file.url if creation.media_file else None,
+                        'thumbnail_url': creation.thumbnail.url if creation.thumbnail else None
                     }
                     creations_data.append(creation_dict)
                 
@@ -276,21 +279,21 @@ class UserAnalyticsView(APIView):
                 
                 zip_file.writestr('user_data.json', json.dumps(export_data, ensure_ascii=False, indent=2))
                 
-                # 添加创作的文件和封面图片
+                # 添加创作的文件和缩略图
                 for creation in creations:
-                    if creation.file:
+                    if creation.media_file:
                         try:
-                            file_content = creation.file.read()
-                            zip_file.writestr(f'creations/files/{creation.id}_{creation.file.name}', file_content)
+                            with creation.media_file.open('rb') as media_file:
+                                zip_file.writestr(f'creations/files/{creation.id}_{creation.media_file.name}', media_file.read())
                         except Exception as e:
-                            print(f"Error reading file for creation {creation.id}: {e}")
+                            logger.warning("导出创作媒体文件失败 id=%s: %s", creation.id, e)
                     
-                    if creation.cover_image:
+                    if creation.thumbnail:
                         try:
-                            image_content = creation.cover_image.read()
-                            zip_file.writestr(f'creations/images/{creation.id}_{creation.cover_image.name}', image_content)
+                            with creation.thumbnail.open('rb') as thumbnail:
+                                zip_file.writestr(f'creations/images/{creation.id}_{creation.thumbnail.name}', thumbnail.read())
                         except Exception as e:
-                            print(f"Error reading cover image for creation {creation.id}: {e}")
+                            logger.warning("导出创作缩略图失败 id=%s: %s", creation.id, e)
             
             # 准备响应
             zip_buffer.seek(0)
@@ -307,20 +310,20 @@ class UserAnalyticsView(APIView):
         try:
             user = request.user
             
-            # 删除用户的创作文件和封面图片
-            creations = UserCreation.objects.filter(user=user)
+            # 删除用户的创作文件和缩略图
+            creations = UserCreation.objects.filter(author=user)
             for creation in creations:
-                if creation.file:
+                if creation.media_file:
                     try:
-                        creation.file.delete(save=False)
+                        creation.media_file.delete(save=False)
                     except Exception as e:
-                        print(f"Error deleting file for creation {creation.id}: {e}")
+                        logger.warning("删除创作媒体文件失败 id=%s: %s", creation.id, e)
                 
-                if creation.cover_image:
+                if creation.thumbnail:
                     try:
-                        creation.cover_image.delete(save=False)
+                        creation.thumbnail.delete(save=False)
                     except Exception as e:
-                        print(f"Error deleting cover image for creation {creation.id}: {e}")
+                        logger.warning("删除创作缩略图失败 id=%s: %s", creation.id, e)
             
             # 删除用户头像
             if hasattr(user, 'profile') and user.profile.avatar:
@@ -371,14 +374,10 @@ class UserStatsView(APIView):
         following_count = 0
         followers_count = 0
         
-        # 尝试从forum_models获取关注模型
-        try:
-            from .forum_models import UserFollow
-            following_count = UserFollow.objects.filter(follower=user).count()
-            followers_count = UserFollow.objects.filter(following=user).count()
-        except ImportError:
-            # 如果关注模型不存在，使用默认值
-            pass
+        # 关注统计来自论坛关注关系
+        from ..forum_models import ForumUserFollow
+        following_count = ForumUserFollow.objects.filter(follower=user).count()
+        followers_count = ForumUserFollow.objects.filter(following=user).count()
         
         return Response({
             'favorites_count': favorites_count,

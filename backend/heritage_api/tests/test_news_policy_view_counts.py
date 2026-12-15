@@ -7,7 +7,6 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from heritage_api.models import News, Policy
-from heritage_api.tasks import cleanup_old_view_count_cache, sync_view_counts_to_db
 from heritage_api.utils import handle_view_count_increase
 
 
@@ -88,14 +87,3 @@ class NewsPolicyViewCountTests(TestCase):
                 item.refresh_from_db()
                 self.assertEqual(item.view_count, 10)
 
-    @mock.patch("heritage_api.redis_utils.redis_client")
-    def test_queued_legacy_tasks_do_not_transfer_or_expire_counts(self, redis):
-        redis.get_all_view_counts.return_value = {self.news.pk: 100}
-        self.assertEqual(sync_view_counts_to_db()["status"], "retired")
-        self.assertEqual(cleanup_old_view_count_cache()["status"], "retired")
-        redis.get_all_view_counts.assert_not_called()
-        redis.delete_view_count.assert_not_called()
-        redis.is_available.assert_not_called()
-        for item, _ in self.items:
-            item.refresh_from_db()
-            self.assertEqual(item.view_count, 10)

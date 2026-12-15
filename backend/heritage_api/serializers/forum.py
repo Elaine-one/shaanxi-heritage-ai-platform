@@ -294,7 +294,11 @@ class ForumPostCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = ForumPost
         fields = ['title', 'content', 'tag_names']
-    
+
+    def validate_content(self, value):
+        from ..utils import sanitize_html_content
+        return sanitize_html_content(value)
+
     def create(self, validated_data):
         request = self.context.get('request')
         tag_names = validated_data.pop('tag_names', [])

@@ -7,7 +7,6 @@ dependencies = [
     "Django>=4.2,<5",
     "djangorestframework>=3.14",
     "django-cors-headers>=4.3",
-    "celery>=5.3",
     "redis>=5",
     "mysqlclient>=2.2",
     "bleach>=6",

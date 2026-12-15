@@ -76,39 +76,37 @@ def sanitize_html_content(content):
 
     try:
         import bleach
+    except ImportError as exc:  # fail-closed：缺少净化依赖时不得静默放行原 HTML
+        raise RuntimeError("bleach 依赖缺失，拒绝跳过 HTML 净化") from exc
 
-        allowed_tags = [
-            'b', 'i', 'em', 'strong', 'u', 's', 'del', 'ins', 'mark',
-            'a', 'p', 'br', 'hr',
-            'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-            'ul', 'ol', 'li',
-            'blockquote', 'pre', 'code',
-            'img', 'span', 'div',
-            'table', 'thead', 'tbody', 'tr', 'th', 'td',
-            'sub', 'sup'
-        ]
+    allowed_tags = [
+        'b', 'i', 'em', 'strong', 'u', 's', 'del', 'ins', 'mark',
+        'a', 'p', 'br', 'hr',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'ul', 'ol', 'li',
+        'blockquote', 'pre', 'code',
+        'img', 'span', 'div',
+        'table', 'thead', 'tbody', 'tr', 'th', 'td',
+        'sub', 'sup'
+    ]
 
-        allowed_attrs = {
-            '*': ['class', 'id'],
-            'a': ['href', 'title', 'target', 'rel'],
-            'img': ['src', 'alt', 'width', 'height'],
-            'td': ['colspan', 'rowspan'],
-            'th': ['colspan', 'rowspan'],
-        }
+    allowed_attrs = {
+        '*': ['class', 'id'],
+        'a': ['href', 'title', 'target', 'rel'],
+        'img': ['src', 'alt', 'width', 'height'],
+        'td': ['colspan', 'rowspan'],
+        'th': ['colspan', 'rowspan'],
+    }
 
-        allowed_protocols = ['http', 'https', 'mailto', 'ftp']
+    allowed_protocols = ['http', 'https', 'mailto', 'ftp']
 
-        cleaned = bleach.clean(
-            content,
-            tags=allowed_tags,
-            attributes=allowed_attrs,
-            protocols=allowed_protocols,
-            strip=True,
-        )
-
-        return cleaned
-    except ImportError:
-        return content
+    return bleach.clean(
+        content,
+        tags=allowed_tags,
+        attributes=allowed_attrs,
+        protocols=allowed_protocols,
+        strip=True,
+    )
 
 
 def handle_view_count_increase(instance, content_type='generic'):
