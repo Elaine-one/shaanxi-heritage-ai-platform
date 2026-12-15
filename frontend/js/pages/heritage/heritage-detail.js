@@ -1,3 +1,5 @@
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+
 // 页面加载完成后执行
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -49,7 +51,8 @@ document.addEventListener('DOMContentLoaded', function() {
         
     // 添加收藏按钮点击事件监听
     document.addEventListener('click', function(e) {
-        if (e.target && e.target.id === 'favorite-btn') {
+        if (e.target && e.target.closest && e.target.closest('#favorite-btn')) {
+            e.preventDefault();
             toggleFavorite(itemId);
         }
     });
@@ -90,23 +93,26 @@ function renderHeritageDetail(item) {
     
     // 构建HTML结构
     let detailHTML = `
-        <h1 class="heritage-title">${item.name}</h1>
+        <h1 class="heritage-title">${escapeHtml(item.name)}</h1>
+        <div class="heritage-actions">
+            <button id="favorite-btn" type="button" class="heritage-favorite-btn" aria-pressed="false">收藏</button>
+        </div>
         
         <div class="heritage-info-section">
             <div class="heritage-main-image">
-                <img src="${mainImagePath}" alt="${item.name}">
+                <img src="${escapeHtml(mainImagePath)}" alt="${escapeHtml(item.name)}">
                 <div class="image-overlay"></div>
             </div>
             
             <div class="heritage-basic-info">
                 <div class="heritage-meta">
-                    <div class="heritage-meta-item"><strong>级别:</strong> ${item.level}</div>
-                    <div class="heritage-meta-item"><strong>类别:</strong> ${item.category}</div>
-                    <div class="heritage-meta-item"><strong>地区:</strong> ${item.region}</div>
+                    <div class="heritage-meta-item"><strong>级别:</strong> ${escapeHtml(item.level)}</div>
+                    <div class="heritage-meta-item"><strong>类别:</strong> ${escapeHtml(item.category)}</div>
+                    <div class="heritage-meta-item"><strong>地区:</strong> ${escapeHtml(item.region)}</div>
                 </div>
             
                 <div class="heritage-description">
-                    ${item.description}
+                    ${escapeHtml(item.description).replace(/\n/g, '<br>')}
                 </div>
             </div>
         </div>
@@ -115,7 +121,7 @@ function renderHeritageDetail(item) {
         <div class="heritage-history-section">
             <h2 class="history-title">历史背景</h2>
             <div class="heritage-history">
-                ${item.history || '暂无历史背景信息'}
+                ${item.history ? escapeHtml(item.history).replace(/\n/g, '<br>') : '暂无历史背景信息'}
             </div>
         </div>
         
@@ -139,6 +145,57 @@ function renderHeritageDetail(item) {
     
     // 加载图集
     loadGalleryImages(item);
+    // 收藏状态
+    loadFavoriteState(item.id);
+}
+
+let currentFavoriteState = false;
+
+function updateFavoriteButton() {
+    const btn = document.getElementById('favorite-btn');
+    if (!btn) return;
+    btn.textContent = currentFavoriteState ? '已收藏' : '收藏';
+    btn.classList.toggle('is-favorited', currentFavoriteState);
+    btn.setAttribute('aria-pressed', String(currentFavoriteState));
+}
+
+async function loadFavoriteState(itemId) {
+    try {
+        const loggedIn = typeof window.checkLoginStatus === 'function' ? await window.checkLoginStatus() : false;
+        if (!loggedIn) {
+            currentFavoriteState = false;
+            updateFavoriteButton();
+            return;
+        }
+        const response = await window.API.heritage.checkFavoriteStatus(itemId);
+        currentFavoriteState = !!(response && response.is_favorited);
+    } catch (e) {
+        console.error('读取收藏状态失败:', e);
+    }
+    updateFavoriteButton();
+}
+
+async function toggleFavorite(itemId) {
+    try {
+        const loggedIn = typeof window.checkLoginStatus === 'function' ? await window.checkLoginStatus() : false;
+        if (!loggedIn) {
+            window.location.href = '/pages/login.html?redirect=' + encodeURIComponent(window.location.pathname + window.location.search);
+            return;
+        }
+        if (currentFavoriteState) {
+            await window.API.heritage.removeFavorite(itemId);
+            currentFavoriteState = false;
+            if (window.notify) window.notify('已取消收藏', 'info');
+        } else {
+            await window.API.heritage.addFavorite(itemId);
+            currentFavoriteState = true;
+            if (window.notify) window.notify('已添加到收藏', 'success');
+        }
+    } catch (e) {
+        console.error('收藏操作失败:', e);
+        if (window.notify) window.notify('收藏操作失败，请稍后重试', 'error');
+    }
+    updateFavoriteButton();
 }
 
 // 加载图集图片

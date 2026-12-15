@@ -1,6 +1,9 @@
 /**
  * 帖子详情页管理器 - 处理帖子详情页的所有交互逻辑
  */
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeExternalUrl = (value) => Sanitizer.sanitizeExternalURL(value);
+
 class PostDetailManager {
     constructor() {
         // 获取帖子ID
@@ -250,9 +253,9 @@ class PostDetailManager {
         // 渲染作者信息
         const authorAvatar = document.getElementById('authorAvatar');
         if (post.author.avatar) {
-            authorAvatar.innerHTML = `<img src="${post.author.avatar}" alt="${post.author.username}">`;
+            authorAvatar.innerHTML = `<img src="${escapeHtml(post.author.avatar)}" alt="${escapeHtml(post.author.username)}">`;
         } else {
-            authorAvatar.innerHTML = post.author.username.charAt(0).toUpperCase();
+            authorAvatar.innerHTML = escapeHtml(String(post.author.username || '').charAt(0).toUpperCase());
         }
         
         document.getElementById('authorName').textContent = post.author.username;
@@ -268,7 +271,7 @@ class PostDetailManager {
         tagsContainer.innerHTML = post.tags.map(tag => {
             // 处理对象类型的标签，提取name属性
             const tagName = typeof tag === 'object' && tag !== null ? tag.name || tag.tag : tag;
-            return `<a href="/pages/forum.html?tag=${encodeURIComponent(tagName)}" class="post-tag">${tagName}</a>`;
+            return `<a href="/pages/forum.html?tag=${encodeURIComponent(tagName || '')}" class="post-tag">${escapeHtml(tagName)}</a>`;
         }).join('');
         
         // 更新操作按钮状态
@@ -424,11 +427,11 @@ class PostDetailManager {
             <div class="comment-header">
                 <div class="comment-avatar" onclick="window.location.href='/pages/profile.html?user=${comment.author.id || ''}'">
                     ${comment.author.avatar ? 
-                        `<img src="${comment.author.avatar}" alt="${comment.author.username}">` :
-                        comment.author.username.charAt(0).toUpperCase()
+                        `<img src="${escapeHtml(comment.author.avatar)}" alt="${escapeHtml(comment.author.username)}">` :
+                        escapeHtml(String(comment.author.username || '').charAt(0).toUpperCase())
                     }
                 </div>
-                <a href="/pages/profile.html?user=${comment.author.id || ''}" class="comment-author">${comment.author.username}</a>
+                <a href="/pages/profile.html?user=${Number(comment.author.id) || ''}" class="comment-author">${escapeHtml(comment.author.username)}</a>
                 <span class="comment-time">${this.formatRelativeTime(comment.created_at)}</span>
             </div>
             <div class="comment-content">${Sanitizer.sanitizeRichHTML(comment.content)}</div>

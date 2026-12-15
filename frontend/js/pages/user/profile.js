@@ -1,4 +1,8 @@
 // 个人中心页面脚本
+// 统一转义入口（公共实现见 js/core/sanitizer.js）
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
+
 document.addEventListener('DOMContentLoaded', function() {
     // 获取DOM元素
     const userAvatar = document.getElementById('user-avatar');
@@ -321,13 +325,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             favoriteItem.innerHTML = `
-                <div class="favorite-image" data-bg-image="${imageUrl}"></div>
+                <div class="favorite-image" data-bg-image="${safeMediaUrl(imageUrl)}"></div>
                 <div class="favorite-info">
-                    <h4>${itemName}</h4>
-                    <p>${itemCategory} · ${itemRegion}</p>
+                    <h4>${escapeHtml(itemName)}</h4>
+                    <p>${escapeHtml(itemCategory)} · ${escapeHtml(itemRegion)}</p>
                     <div class="favorite-actions">
-                        <button class="view-btn" data-id="${itemId}">查看详情</button>
-                        <button class="remove-btn" data-id="${favorite.id || itemId}">取消收藏</button>
+                        <button class="view-btn" data-id="${Number(itemId) || ''}">查看详情</button>
+                        <button class="remove-btn" data-id="${Number(favorite.id || itemId) || ''}">取消收藏</button>
                     </div>
                 </div>
             `;
@@ -543,11 +547,11 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             historyItem.innerHTML = `
-                <div class="history-image" data-bg-image="${imageUrl}"></div>
+                <div class="history-image" data-bg-image="${safeMediaUrl(imageUrl)}"></div>
                 <div class="history-info">
-                    <h4>${item.name || '未知项目'}</h4>
+                    <h4>${escapeHtml(item.name || '未知项目')}</h4>
                     <div class="history-meta">
-                        <span>${item.category || '未分类'} · ${item.region || '未知地区'}</span>
+                        <span>${escapeHtml(item.category || '未分类')} · ${escapeHtml(item.region || '未知地区')}</span>
                         <span class="history-date">${formattedDate}</span>
                     </div>
                 </div>
@@ -1183,13 +1187,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             return `
-            <div class="user-item" data-user-id="${item.user.id}">
+            <div class="user-item" data-user-id="${Number(item.user.id) || ''}">
                 <div class="user-avatar">
-                    <img src="${avatarUrl}" alt="${item.user.display_name}">
+                    <img src="${safeMediaUrl(avatarUrl)}" alt="${escapeHtml(item.user.display_name)}">
                 </div>
                 <div class="user-info">
-                    <div class="user-name">${item.user.display_name}</div>
-                    <div class="user-bio">${item.user.bio || '这个人很懒，什么都没写~'}</div>
+                    <div class="user-name">${escapeHtml(item.user.display_name)}</div>
+                    <div class="user-bio">${escapeHtml(item.user.bio || '这个人很懒，什么都没写~')}</div>
                     <div class="user-stats">
                         <span>发帖 ${item.user.post_count}</span>
                         <span>粉丝 ${item.user.followers_count}</span>
@@ -1222,13 +1226,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             return `
-            <div class="user-item" data-user-id="${item.user.id}">
+            <div class="user-item" data-user-id="${Number(item.user.id) || ''}">
                 <div class="user-avatar">
-                    <img src="${avatarUrl}" alt="${item.user.display_name}">
+                    <img src="${safeMediaUrl(avatarUrl)}" alt="${escapeHtml(item.user.display_name)}">
                 </div>
                 <div class="user-info">
-                    <div class="user-name">${item.user.display_name}</div>
-                    <div class="user-bio">${item.user.bio || '这个人很懒，什么都没写~'}</div>
+                    <div class="user-name">${escapeHtml(item.user.display_name)}</div>
+                    <div class="user-bio">${escapeHtml(item.user.bio || '这个人很懒，什么都没写~')}</div>
                     <div class="user-stats">
                         <span>发帖 ${item.user.post_count}</span>
                         <span>粉丝 ${item.user.followers_count}</span>

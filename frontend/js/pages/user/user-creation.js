@@ -391,7 +391,7 @@ class UserCreation {
     }
 
     escapeText(value) {
-        return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+        return Sanitizer.escapeText(value);
     }
 
     mediaUrl(value) {
@@ -514,7 +514,7 @@ class UserCreation {
         const select = document.getElementById('heritageSelect');
         select.innerHTML = '<option value="">请选择关联的非遗项目</option>' + 
             heritageList.map(heritage => `
-                <option value="${heritage.id}">${heritage.name}</option>
+                <option value="${Number(heritage.id) || ''}">${this.escapeText(heritage.name)}</option>
             `).join('');
     }
 
@@ -610,9 +610,9 @@ class UserCreation {
         const fileSize = (file.size / (1024 * 1024)).toFixed(2);
         const fileInfo = `<div style="margin-bottom: 10px;">
             <strong>文件信息:</strong><br>
-            名称: ${file.name}<br>
+            名称: ${this.escapeText(file.name)}<br>
             大小: ${fileSize}MB<br>
-            类型: ${file.type}
+            类型: ${this.escapeText(file.type)}
             ${validationMessage}
         </div>`;
         
@@ -629,7 +629,7 @@ class UserCreation {
             reader.onload = (e) => {
                 preview.innerHTML = fileInfo + `
                     <video controls style="width: 100%; max-height: 300px;">
-                        <source src="${e.target.result}" type="${file.type}">
+                        <source src="${e.target.result}" type="${this.escapeText(file.type)}">
                         您的浏览器不支持视频播放
                     </video>
                 `;
@@ -645,9 +645,12 @@ class UserCreation {
         if (value.length > 1) {
             // 这里可以调用API获取标签建议
             suggestedTags.style.display = 'block';
-            suggestedTags.innerHTML = `
-                <div class="suggested-tag" onclick="userCreation.addTag('${value}')">添加 "${value}"</div>
-            `;
+            suggestedTags.replaceChildren();
+            const suggestion = document.createElement('div');
+            suggestion.className = 'suggested-tag';
+            suggestion.textContent = `添加 "${value}"`;
+            suggestion.addEventListener('click', () => this.addTag(value));
+            suggestedTags.appendChild(suggestion);
         } else {
             suggestedTags.style.display = 'none';
         }
@@ -659,12 +662,14 @@ class UserCreation {
         
         if (!tagName.trim()) return;
         
-        selectedTags.innerHTML += `
+        selectedTags.insertAdjacentHTML('beforeend', `
             <span class="selected-tag">
-                ${tagName}
-                <span class="remove-tag" onclick="this.parentElement.remove()">×</span>
+                ${this.escapeText(tagName)}
+                <span class="remove-tag">×</span>
             </span>
-        `;
+        `);
+        const added = selectedTags.lastElementChild;
+        if (added) added.querySelector('.remove-tag').addEventListener('click', () => added.remove());
         
         tagInput.value = '';
         document.getElementById('suggestedTags').style.display = 'none';
@@ -2000,7 +2005,7 @@ class UserCreation {
                 loginPrompt.innerHTML = `
                     <i class="fas fa-user-lock"></i>
                     <span>登录后即可发布创作</span>
-                    <button onclick="window.location.href='pages/login.html'" style="
+                    <button onclick="window.location.href='/pages/login.html'" style="
                         background: white;
                         color: var(--shaanxi-red);
                         border: none;
@@ -2096,7 +2101,7 @@ class UserCreation {
             
             // 添加事件监听器
             modal.querySelector('.prompt-login-btn').addEventListener('click', () => {
-                window.location.href = 'pages/login.html';
+                window.location.href = '/pages/login.html';
             });
             
             modal.querySelector('.prompt-cancel-btn').addEventListener('click', () => {

@@ -1,5 +1,9 @@
 // 论坛页面JavaScript逻辑
 
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
+const safeLinkUrl = (value) => Sanitizer.sanitizeExternalURL(value) || '#';
+
 class ForumManager {
     constructor() {
         this.currentPage = 1;
@@ -134,40 +138,43 @@ class ForumManager {
         if (post.has_new_reply) statusBadges += '<span class="status-badge status-new-reply">新回复</span>';
         
         // 标签
-        const tags = post.tags.map(tag => 
-            `<a href="#" class="post-tag">${tag.name}</a>`
+        const tags = (post.tags || []).map(tag => 
+            `<a href="#" class="post-tag">${escapeHtml(tag.name)}</a>`
         ).join('');
         
         // 最后回复信息
         const lastReply = post.last_reply ? 
             `<div class="last-reply">
-                最后回复：<a href="#" class="last-reply-author">${post.last_reply.author}</a>
+                最后回复：<a href="#" class="last-reply-author">${escapeHtml(post.last_reply.author)}</a>
                 <span class="post-time">${this.formatRelativeTime(post.last_reply.created_at)}</span>
             </div>` : '';
         
         // 快速操作按钮（仅作者或管理员可见）
         // 注意：这里暂时不显示操作按钮，将在异步检查后添加
         const actions = '';
+        const avatarUrl = safeMediaUrl(post.author.avatar);
+        const authorName = escapeHtml(post.author.username);
+        const authorInitial = escapeHtml(String(post.author.username || '').charAt(0).toUpperCase());
         
         postDiv.innerHTML = `
-            <div class="post-avatar" onclick="window.location.href='/pages/profile.html?user=${post.author.id || ''}'">
-                ${post.author.avatar ? 
-                    `<img src="${post.author.avatar}" alt="${post.author.username}">` :
-                    post.author.username.charAt(0).toUpperCase()
+            <div class="post-avatar" onclick="window.location.href='/pages/profile.html?user=${Number(post.author.id) || ''}'">
+                ${avatarUrl ? 
+                    `<img src="${avatarUrl}" alt="${authorName}">` :
+                    authorInitial
                 }
             </div>
             <div class="post-content">
                 <div class="post-heading">
-                <a href="/pages/forum-post.html?id=${post.id || ''}" class="post-title" target="_blank">
-                    ${post.title}
+                <a href="/pages/forum-post.html?id=${Number(post.id) || ''}" class="post-title" target="_blank">
+                    ${escapeHtml(post.title)}
                 </a>
                     <div class="post-status">${statusBadges}</div>
                 </div>
                 <div class="post-details">
                 <div class="post-meta">
-                    <a href="/pages/profile.html?user=${post.author.id || ''}" class="post-author">${post.author.username}</a>
+                    <a href="/pages/profile.html?user=${Number(post.author.id) || ''}" class="post-author">${authorName}</a>
                     <span class="post-time">${this.formatDateTime(post.created_at)}</span>
-                    <button class="follow-btn hidden" data-user-id="${post.author.id || ''}" aria-live="polite">关注</button>
+                    <button class="follow-btn hidden" data-user-id="${Number(post.author.id) || ''}" aria-live="polite">关注</button>
                 </div>
                     <div class="post-tags">${tags}</div>
                 </div>
@@ -307,7 +314,7 @@ class ForumManager {
         
         container.innerHTML = announcements.map(item => `
             <div class="announcement-item">
-                <a href="${item.link || '#'}">${item.title}</a>
+                <a href="${escapeHtml(safeLinkUrl(item.link))}"${safeLinkUrl(item.link) !== '#' ? ' target="_blank" rel="noopener noreferrer"' : ''}>${escapeHtml(item.title)}</a>
                 <span class="announcement-date">${this.formatDate(item.publish_date)}</span>
             </div>
         `).join('');
@@ -323,8 +330,8 @@ class ForumManager {
         }
         
         container.innerHTML = tags.map(tag => `
-            <a href="#" class="tag-item" data-tag="${tag.name}">
-                ${tag.name}
+            <a href="#" class="tag-item" data-tag="${escapeHtml(tag.name)}">
+                ${escapeHtml(tag.name)}
             </a>
         `).join('');
         
@@ -347,7 +354,7 @@ class ForumManager {
         }
         
         container.innerHTML = rules.map(rule => `
-            <li>${rule.content}</li>
+            <li>${escapeHtml(rule.content)}</li>
         `).join('');
     }
     
@@ -404,9 +411,9 @@ class ForumManager {
             <div class="ranking-item">
                 <div class="ranking-number ${index < 3 ? 'top-3' : ''}">${index + 1}</div>
                 <div class="ranking-avatar">
-                    ${user.avatar ? 
-                        `<img src="${user.avatar}" alt="${user.username}">` :
-                        user.username.charAt(0).toUpperCase()
+                    ${safeMediaUrl(user.avatar) ? 
+                        `<img src="${safeMediaUrl(user.avatar)}" alt="${escapeHtml(user.username)}">` :
+                        escapeHtml(String(user.username || '').charAt(0).toUpperCase())
                     }
                 </div>
             </div>

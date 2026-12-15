@@ -8,13 +8,14 @@ function surface(viewer = 99) {
     const elements = {};
     for (const id of ['authorProfileLink', 'authorProfileAvatar', 'authorProfileName', 'authorProfileLevel', 'authorProfileBio', 'authorPostCount', 'authorFollowerCount', 'authorFollowingCount', 'followBtn', 'likeBtn', 'likeCount', 'commentToggleCount', 'viewCount', 'favoriteBtn', 'morePostsList']) {
         const classes = new Set();
-        elements[id] = { style: {}, addEventListener() {}, classList: {
+        elements[id] = { style: {}, addEventListener() {}, querySelectorAll: () => [], classList: {
             add: name => classes.add(name), remove: name => classes.delete(name),
             contains: name => classes.has(name),
             toggle(name, value) { value ? classes.add(name) : classes.delete(name); }
         } };
     }
     const context = vm.createContext({ console, encodeURIComponent,
+        Sanitizer: require('./helpers/sanitizer-stub.cjs'),
         localStorage: { getItem: () => JSON.stringify({ id: viewer }) },
         document: { getElementById: id => elements[id] || null }
     });

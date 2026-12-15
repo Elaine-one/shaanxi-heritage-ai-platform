@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '../../js/pages/user/user-cr
 function surface() {
     const busy = [];
     const context = vm.createContext({
-        console: { log() {}, warn() {}, error() {} }, URLSearchParams,
+        console: { log() {}, warn() {}, error() {} }, URLSearchParams, Sanitizer: require('./helpers/sanitizer-stub.cjs'),
         window: { checkLoginStatus: async () => false, location: { pathname: '/pages/user-creation.html' } },
         document: { addEventListener() {}, querySelector: () => null, getElementById: () => ({ setAttribute: (key, value) => busy.push([key, value]) }) }
     });

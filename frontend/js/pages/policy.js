@@ -1,5 +1,8 @@
 // 相关政策页面JavaScript
 
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeExternalUrl = (value) => Sanitizer.sanitizeExternalURL(value);
+
 class PolicyPage {
     constructor() {
         this.currentPage = 1;
@@ -269,16 +272,16 @@ class PolicyPage {
         
         card.innerHTML = `
             <div class="policy-card-header">
-                <h3 class="policy-card-title">${policy.title}</h3>
+                <h3 class="policy-card-title">${escapeHtml(policy.title)}</h3>
                 <div class="policy-card-meta">
-                    <span><i class="fas fa-file-alt"></i> ${policy.policy_number || '无文号'}</span>
+                    <span><i class="fas fa-file-alt"></i> ${escapeHtml(policy.policy_number || '无文号')}</span>
                     <span><i class="fas fa-tag"></i> <span class="policy-type-badge ${policyTypeClass}">${this.getPolicyTypeLabel(policy.policy_type)}</span></span>
-                    <span><i class="fas fa-building"></i> ${policy.issuing_authority || '未知机构'}</span>
+                    <span><i class="fas fa-building"></i> ${escapeHtml(policy.issuing_authority || '未知机构')}</span>
                     <span><i class="fas fa-calendar"></i> ${publishDate}</span>
                 </div>
             </div>
             <div class="policy-card-content">
-                <p class="policy-card-summary">${policy.summary || '暂无摘要'}</p>
+                <p class="policy-card-summary">${escapeHtml(policy.summary || '暂无摘要')}</p>
                 <div class="policy-card-details">
                     <div class="policy-detail-item">
                         <span class="policy-detail-label">发布日期</span>
@@ -291,12 +294,12 @@ class PolicyPage {
                 </div>
                 ${tags.length > 0 ? `
                     <div class="policy-card-tags">
-                        ${tags.slice(0, 3).map(tag => `<span class="policy-tag">${tag}</span>`).join('')}
+                        ${tags.slice(0, 3).map(tag => `<span class="policy-tag">${escapeHtml(tag)}</span>`).join('')}
                         ${tags.length > 3 ? '<span class="policy-tag">...</span>' : ''}
                     </div>
                 ` : ''}
                 <div class="policy-card-footer">
-                    <span class="policy-authority"><i class="fas fa-building"></i> ${policy.issuing_authority || '未知机构'}</span>
+                    <span class="policy-authority"><i class="fas fa-building"></i> ${escapeHtml(policy.issuing_authority || '未知机构')}</span>
                     <span class="policy-views" data-view-count><i class="fas fa-eye"></i> ${policy.view_count || 0}</span>
                 </div>
             </div>
@@ -468,23 +471,25 @@ class PolicyPage {
         const tagsContainer = document.getElementById('modalTags');
         if (policy.tags) {
             const tags = policy.tags.split(',').map(tag => tag.trim()).filter(tag => tag);
-            tagsContainer.innerHTML = tags.map(tag => `<span class="policy-tag">${tag}</span>`).join('');
+            tagsContainer.innerHTML = tags.map(tag => `<span class="policy-tag">${escapeHtml(tag)}</span>`).join('');
             tagsContainer.style.display = 'flex';
         } else {
             tagsContainer.style.display = 'none';
         }
         
         const sourceLink = document.getElementById('modalSourceLink');
-        if (policy.source_url) {
-            sourceLink.href = policy.source_url;
+        const safeSourceUrl = safeExternalUrl(policy.source_url);
+        if (safeSourceUrl) {
+            sourceLink.href = safeSourceUrl;
             sourceLink.style.display = 'inline-flex';
         } else {
             sourceLink.style.display = 'none';
         }
         
         const attachmentLink = document.getElementById('modalAttachmentLink');
-        if (policy.attachment_url) {
-            attachmentLink.href = policy.attachment_url;
+        const safeAttachmentUrl = safeExternalUrl(policy.attachment_url);
+        if (safeAttachmentUrl) {
+            attachmentLink.href = safeAttachmentUrl;
             attachmentLink.style.display = 'inline-flex';
         } else {
             attachmentLink.style.display = 'none';
@@ -494,7 +499,7 @@ class PolicyPage {
     formatContent(content) {
         if (!content) return '暂无详细内容';
         
-        return content
+        return escapeHtml(content)
             .replace(/\n\n/g, '</p><p>')
             .replace(/\n/g, '<br>')
             .replace(/^/, '<p>')
@@ -580,7 +585,7 @@ class PolicyPage {
                 <div class="empty-state" style="grid-column: 1 / -1;">
                     <i class="fas fa-exclamation-triangle"></i>
                     <h3>加载失败</h3>
-                    <p>${message}</p>
+                    <p>${escapeHtml(message)}</p>
                 </div>
             `;
         }
@@ -619,7 +624,7 @@ class PolicyPage {
         }
         
         suggestionsContainer.innerHTML = suggestions.map(suggestion => 
-            `<div class="suggestion-item" data-suggestion="${suggestion}">
+            `<div class="suggestion-item" data-suggestion="${escapeHtml(suggestion)}">
                 <i class="fas fa-search" style="color: var(--shaanxi-gray); margin-right: 0.5rem;"></i>
                 ${this.highlightQuery(suggestion, document.getElementById('searchInput').value)}
             </div>`
@@ -639,9 +644,14 @@ class PolicyPage {
     }
     
     highlightQuery(text, query) {
-        if (!query) return text;
-        const regex = new RegExp(`(${query})`, 'gi');
-        return text.replace(regex, '<strong>$1</strong>');
+        const safeText = escapeHtml(text || '');
+        if (!query) return safeText;
+        try {
+            const escapedQuery = String(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return safeText.replace(new RegExp(`(${escapedQuery})`, 'gi'), '<strong>$1</strong>');
+        } catch (e) {
+            return safeText;
+        }
     }
     
     hideSearchSuggestions() {

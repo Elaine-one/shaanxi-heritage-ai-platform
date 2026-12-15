@@ -38,6 +38,7 @@ function managerSurface(response) {
     const elements = { postList: list, loadMoreBtn: more, paginationInfo: info, newPostBtn: openButton };
     const context = vm.createContext({
         console,
+        Sanitizer: require('./helpers/sanitizer-stub.cjs'),
         document: { addEventListener() {}, getElementById: id => elements[id] },
         forumAPI: { getPosts: async () => response }
     });

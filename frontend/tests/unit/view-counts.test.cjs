@@ -13,6 +13,7 @@ function setup(kind) {
     const calls = [];
     let timerId = 0;
     const context = {
+        Sanitizer: require('./helpers/sanitizer-stub.cjs'),
         module: { exports: {} },
         console: { error() {} },
         window: { alert: message => alerts.push(message) },

@@ -1,3 +1,6 @@
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeExternalUrl = (value) => Sanitizer.sanitizeExternalURL(value);
+
 class NewsPage {
     constructor() {
         this.currentPage = 1;
@@ -110,12 +113,12 @@ class NewsPage {
         
         carousel.innerHTML = this.heroData.map((news, index) => `
             <div class="hero-slide ${index === 0 ? 'active' : ''}" data-index="${index}">
-                <img src="${news.image_url || '../static/images/news/hero-placeholder.jpg'}" alt="${news.title}" class="hero-image" onerror="this.src='../static/images/news/hero-placeholder.jpg'">
+                <img src="${escapeHtml(news.image_url || '../static/images/news/hero-placeholder.jpg')}" alt="${escapeHtml(news.title)}" class="hero-image" onerror="this.src='../static/images/news/hero-placeholder.jpg'">
                 <div class="hero-overlay"></div>
                 <div class="hero-content">
                     <span class="hero-badge">${index === 0 ? '<i class="fa-solid fa-fire"></i> 今日头条' : '<i class="fa-solid fa-newspaper"></i> 热门资讯'}</span>
-                    <h2 class="hero-title">${news.title}</h2>
-                    <p class="hero-summary">${news.summary || '点击查看详情...'}</p>
+                    <h2 class="hero-title">${escapeHtml(news.title)}</h2>
+                    <p class="hero-summary">${escapeHtml(news.summary || '点击查看详情...')}</p>
                     <a href="#" class="hero-btn" data-news-id="${news.id}">
                         <i class="fas fa-book-open"></i>
                         阅读全文
@@ -220,12 +223,12 @@ class NewsPage {
             return `
                 <div class="featured-card" data-id="${news.id}">
                     <div class="featured-card-image">
-                        <img src="${news.image_url || '../static/images/news/featured-placeholder.jpg'}" alt="${news.title}" onerror="this.src='../static/images/news/featured-placeholder.jpg'">
+                        <img src="${escapeHtml(news.image_url || '../static/images/news/featured-placeholder.jpg')}" alt="${escapeHtml(news.title)}" onerror="this.src='../static/images/news/featured-placeholder.jpg'">
                         <span class="featured-card-category ${category}">${this.getCategoryLabel(category)}</span>
                     </div>
                     <div class="featured-card-content">
-                        <h3 class="featured-card-title">${news.title}</h3>
-                        <p class="featured-card-summary">${news.summary || '暂无摘要'}</p>
+                        <h3 class="featured-card-title">${escapeHtml(news.title)}</h3>
+                        <p class="featured-card-summary">${escapeHtml(news.summary || '暂无摘要')}</p>
                         <div class="featured-card-meta">
                             <span><i class="fas fa-calendar"></i> ${publishDate}</span>
                             <span data-view-count><i class="fas fa-eye"></i> ${news.view_count || 0}</span>
@@ -367,17 +370,17 @@ class NewsPage {
         card.innerHTML = `
             <div class="news-card-image ${!news.image_url ? 'no-image' : ''}">
                 ${news.image_url ? 
-                    `<img src="${news.image_url}" alt="${news.title}" onerror="this.parentElement.className='news-card-image no-image'; this.style.display='none';">` :
+                    `<img src="${escapeHtml(news.image_url)}" alt="${escapeHtml(news.title)}" onerror="this.parentElement.className='news-card-image no-image'; this.style.display='none';">` :
                     '<i class="fas fa-newspaper"></i>'
                 }
                 <span class="news-card-category ${category}">${this.getCategoryLabel(category)}</span>
             </div>
             <div class="news-card-content">
-                <h3 class="news-card-title">${news.title}</h3>
-                <p class="news-card-summary">${news.summary || '暂无摘要'}</p>
+                <h3 class="news-card-title">${escapeHtml(news.title)}</h3>
+                <p class="news-card-summary">${escapeHtml(news.summary || '暂无摘要')}</p>
                 ${tags.length > 0 ? `
                     <div class="news-card-tags">
-                        ${tags.slice(0, 3).map(tag => `<span class="news-tag">${tag}</span>`).join('')}
+                        ${tags.slice(0, 3).map(tag => `<span class="news-tag">${escapeHtml(tag)}</span>`).join('')}
                     </div>
                 ` : ''}
                 <div class="news-card-footer">
@@ -533,15 +536,16 @@ class NewsPage {
         const tagsContainer = document.getElementById('modalTags');
         if (news.tags) {
             const tags = news.tags.split(',').map(tag => tag.trim()).filter(tag => tag);
-            tagsContainer.innerHTML = tags.map(tag => `<span class="news-tag">${tag}</span>`).join('');
+            tagsContainer.innerHTML = tags.map(tag => `<span class="news-tag">${escapeHtml(tag)}</span>`).join('');
             tagsContainer.style.display = 'flex';
         } else {
             tagsContainer.style.display = 'none';
         }
         
         const sourceLink = document.getElementById('modalSourceLink');
-        if (news.source_url) {
-            sourceLink.href = news.source_url;
+        const safeSourceUrl = safeExternalUrl(news.source_url);
+        if (safeSourceUrl) {
+            sourceLink.href = safeSourceUrl;
             sourceLink.style.display = 'inline-flex';
         } else {
             sourceLink.style.display = 'none';
@@ -551,7 +555,7 @@ class NewsPage {
     formatContent(content) {
         if (!content) return '暂无详细内容';
         
-        return content
+        return escapeHtml(content)
             .replace(/\n\n/g, '</p><p>')
             .replace(/\n/g, '<br>')
             .replace(/^/, '<p>')
@@ -637,7 +641,7 @@ class NewsPage {
                 <div class="empty-state" style="grid-column: 1 / -1;">
                     <i class="fas fa-exclamation-triangle"></i>
                     <h3>加载失败</h3>
-                    <p>${message}</p>
+                    <p>${escapeHtml(message)}</p>
                 </div>
             `;
         }

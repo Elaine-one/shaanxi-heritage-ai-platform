@@ -42,20 +42,11 @@ async function apiRequest(endpoint, options = {}) {
     
     // 发送请求
     try {
-        console.log('发送API请求:', {
-            url,
-            method: options.method || 'GET',
-            headers,
-            body: options.body
-        });
-        
         const response = await fetch(url, {
             ...options,
             headers,
             credentials: 'include' // 包含cookies以支持session认证
         });
-        
-        console.log('API响应状态:', response.status, response.statusText);
         
         // 检查响应状态
         if (!response.ok) {
@@ -63,10 +54,8 @@ async function apiRequest(endpoint, options = {}) {
             let errorData;
             try {
                 errorData = await response.json();
-                console.log('API错误响应数据:', errorData);
             } catch (e) {
                 errorData = { detail: '请求失败' };
-                console.log('无法解析错误响应，使用默认错误信息');
             }
             
             const error = {
@@ -79,14 +68,10 @@ async function apiRequest(endpoint, options = {}) {
         
         // 检查是否为无内容响应（204）
         if (response.status === 204) {
-            console.log('API请求成功，无内容返回 (204)');
             return null;
         }
         
-        // 解析响应数据
-        const data = await response.json();
-        console.log('API请求成功，响应数据:', data);
-        return data;
+        return await response.json();
     } catch (error) {
         console.error('API请求异常:', error);
         throw error;
@@ -110,22 +95,11 @@ const heritageAPI = {
         };
 
         const queryString = buildQueryString(params);
-        console.log(`[heritageAPI.getAllItems] Request: /items/?${queryString}`);
-        
-        try {
-            const response = await apiRequest(`/items/?${queryString}`);
-            
-            if (response && response.results) {
-                console.log(`[heritageAPI.getAllItems] Success. Items: ${response.results.length}/${response.count}`);
-                return response;
-            } else {
-                console.error('[heritageAPI.getAllItems] API request failed or returned invalid data.');
-                return { count: 0, results: [] };
-            }
-        } catch (error) {
-            console.error('[heritageAPI.getAllItems] Error during fetching items:', error);
-            return { count: 0, results: [], error: error.message || 'Unknown error' };
+        const response = await apiRequest(`/items/?${queryString}`);
+        if (response && response.results) {
+            return response;
         }
+        throw new Error('非遗列表接口返回格式不正确');
     },
     
     // 获取单个非遗项目详情
@@ -146,13 +120,6 @@ const heritageAPI = {
     // 获取所有地区
     getRegions: () => {
         return apiRequest('/items/regions/');
-    },
-    
-    // 切换收藏状态
-    toggleCollection: (itemId) => {
-        return apiRequest(`/items/${itemId}/toggle_collection/`, {
-            method: 'POST'
-        });
     },
     
     // 添加收藏

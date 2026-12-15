@@ -7,6 +7,17 @@ const itemsPerPage = 12; // 每页显示12个项目（4列3行）
 
 // 页面加载完成后执行
 document.addEventListener('DOMContentLoaded', function() {
+    // 顶部搜索图标：跳到带搜索框的名录页（首页无独立搜索框）
+    document.querySelectorAll('.search-icon').forEach(icon => {
+        icon.setAttribute('role', 'button');
+        icon.setAttribute('tabindex', '0');
+        icon.setAttribute('aria-label', '搜索非遗项目');
+        const goSearch = () => { window.location.href = '/pages/non-heritage-list.html'; };
+        icon.addEventListener('click', goSearch);
+        icon.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goSearch(); }
+        });
+    });
     // 初始化页面
     initPage();
 });

@@ -1,5 +1,9 @@
 // 帖子详情页JavaScript逻辑
 
+const escapeHtml = (value) => Sanitizer.escapeText(value);
+const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
+const sanitizeRich = (html) => Sanitizer.sanitizeRichHTML(html);
+
 class ForumPostManager {
     constructor() {
         this.postId = this.getPostIdFromUrl();
@@ -242,10 +246,11 @@ class ForumPostManager {
         // 渲染作者信息
         const authorAvatar = document.getElementById('authorAvatar');
         if (authorAvatar) {
-            if (post.author.avatar) {
-                authorAvatar.innerHTML = `<img src="${post.author.avatar}" alt="${post.author.username}" class="author-avatar-img">`;
+            const authorAvatarUrl = safeMediaUrl(post.author.avatar);
+            if (authorAvatarUrl) {
+                authorAvatar.innerHTML = `<img src="${authorAvatarUrl}" alt="${escapeHtml(post.author.username)}" class="author-avatar-img">`;
             } else {
-                authorAvatar.innerHTML = `<div class="author-avatar-placeholder">${post.author.username.charAt(0).toUpperCase()}</div>`;
+                authorAvatar.innerHTML = `<div class="author-avatar-placeholder">${escapeHtml(String(post.author.username || '').charAt(0).toUpperCase())}</div>`;
             }
         }
         
@@ -253,16 +258,16 @@ class ForumPostManager {
         document.getElementById('authorLevel').textContent = `Lv.${post.author.level || 1}`;
         document.getElementById('postTime').textContent = this.formatDateTime(post.created_at);
         
-        // 渲染帖子内容
+        // 渲染帖子内容（服务端已净化，仍在前端按白名单再净化一次）
         document.getElementById('postTitle').textContent = post.title;
-        document.getElementById('postContent').innerHTML = post.content;
+        document.getElementById('postContent').innerHTML = sanitizeRich(post.content);
         
         // 渲染标签
         const tagsContainer = document.getElementById('postTags');
-        tagsContainer.innerHTML = post.tags.map(tag => {
+        tagsContainer.innerHTML = (post.tags || []).map(tag => {
             // 处理对象类型的标签，提取name属性
             const tagName = typeof tag === 'object' && tag !== null ? tag.name || tag.tag : tag;
-            return `<a href="/pages/forum.html?tag=${encodeURIComponent(tagName)}" class="post-tag">${tagName}</a>`;
+            return `<a href="/pages/forum.html?tag=${encodeURIComponent(tagName || '')}" class="post-tag">${escapeHtml(tagName)}</a>`;
         }).join('');
         
         // 更新操作按钮状态
@@ -298,10 +303,11 @@ class ForumPostManager {
         // 渲染作者头像
         const profileAvatar = document.getElementById('authorProfileAvatar');
         if (profileAvatar) {
-            if (author.avatar) {
-                profileAvatar.innerHTML = `<img src="${author.avatar}" alt="${author.username}" class="author-avatar-img">`;
+            const profileAvatarUrl = safeMediaUrl(author.avatar);
+            if (profileAvatarUrl) {
+                profileAvatar.innerHTML = `<img src="${profileAvatarUrl}" alt="${escapeHtml(author.username)}" class="author-avatar-img">`;
             } else {
-                profileAvatar.innerHTML = `<div class="author-avatar-placeholder">${author.username.charAt(0).toUpperCase()}</div>`;
+                profileAvatar.innerHTML = `<div class="author-avatar-placeholder">${escapeHtml(String(author.username || '').charAt(0).toUpperCase())}</div>`;
             }
         }
         
@@ -363,13 +369,19 @@ class ForumPostManager {
             
             if (authorPosts.length > 0) {
                 morePostsList.innerHTML = authorPosts.map(post => `
-                    <div class="more-post-item" onclick="window.location.href='/pages/forum-post.html?id=${post.id}'">
-                        <div class="more-post-title">${post.title}</div>
+                    <div class="more-post-item" data-post-id="${Number(post.id) || ''}">
+                        <div class="more-post-title">${escapeHtml(post.title)}</div>
                         <div class="more-post-meta">
                             <span>${this.formatRelativeTime(post.created_at)}</span>
                         </div>
                     </div>
                 `).join('');
+                morePostsList.querySelectorAll('.more-post-item').forEach(item => {
+                    item.addEventListener('click', () => {
+                        const id = item.dataset.postId;
+                        if (id) window.location.href = `/pages/forum-post.html?id=${encodeURIComponent(id)}`;
+                    });
+                });
             } else {
                 morePostsList.innerHTML = '<p style="text-align: center; color: var(--text-secondary); font-size: 0.95rem; padding: 1rem;">该作者暂无其他帖子</p>';
             }
@@ -575,19 +587,22 @@ class ForumPostManager {
                 <i class="fas fa-trash"></i>
                 删除
             </button>` : '';
+        const commentAvatarUrl = safeMediaUrl(comment.author.avatar);
+        const commentAuthorId = Number(comment.author.id) || '';
+        const commentAuthorName = escapeHtml(comment.author.username);
         
         commentDiv.innerHTML = `
             <div class="comment-header">
-                <div class="comment-avatar" onclick="window.location.href='/pages/profile.html?user=${comment.author.id}'">
-                    ${comment.author.avatar ? 
-                        `<img src="${comment.author.avatar}" alt="${comment.author.username}">` :
-                        comment.author.username.charAt(0).toUpperCase()
+                <div class="comment-avatar" data-user-id="${commentAuthorId}">
+                    ${commentAvatarUrl ? 
+                        `<img src="${commentAvatarUrl}" alt="${commentAuthorName}">` :
+                        escapeHtml(String(comment.author.username || '').charAt(0).toUpperCase())
                     }
                 </div>
-                <a href="/pages/profile.html?user=${comment.author.id}" class="comment-author">${comment.author.username}</a>
+                <a href="/pages/profile.html?user=${commentAuthorId}" class="comment-author">${commentAuthorName}</a>
                 <span class="comment-time">${this.formatRelativeTime(comment.created_at)}</span>
             </div>
-            <div class="comment-content">${comment.content}</div>
+            <div class="comment-content">${sanitizeRich(comment.content)}</div>
             <div class="comment-actions">
                 <button class="comment-action comment-like ${comment.is_liked ? 'active' : ''}" data-comment-id="${comment.id}">
                     <i class="fas fa-heart"></i>
@@ -608,6 +623,12 @@ class ForumPostManager {
         
         if (indent) {
             commentDiv.style.cssText = indent;
+        }
+        const avatarEl = commentDiv.querySelector('.comment-avatar');
+        if (avatarEl) {
+            avatarEl.addEventListener('click', () => {
+                if (commentAuthorId) window.location.href = `/pages/profile.html?user=${encodeURIComponent(commentAuthorId)}`;
+            });
         }
         
         // 绑定评论操作事件
@@ -857,7 +878,8 @@ class ForumPostManager {
             const favoriteCount = document.getElementById('favoriteCount');
             
             favoriteBtn.classList.toggle('active', result.is_favorited);
-            favoriteCount.textContent = result.favorite_count;
+            favoriteBtn.setAttribute('aria-pressed', String(Boolean(result.is_favorited)));
+            if (favoriteCount) favoriteCount.textContent = result.favorite_count;
             
             // 显示操作反馈
             if (result.is_favorited) {

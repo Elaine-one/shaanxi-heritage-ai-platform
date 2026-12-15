@@ -626,9 +626,9 @@ async function addToFavorites(itemId) {
             }
             showToast('已取消收藏');
         } else {
-            await window.API.heritage.addFavorite(itemId);
+            const result = await window.API.heritage.addFavorite(itemId);
             // 更新缓存
-            userFavoritesCache.push(parseInt(itemId));
+            if (!userFavoritesCache.includes(parseInt(itemId))) userFavoritesCache.push(parseInt(itemId));
             if (button) {
                 button.classList.add('favorited');
                 button.innerHTML = '<i class="fa fa-star"></i>';
@@ -725,12 +725,18 @@ async function loadUserFavorites() {
     try {
         if (window.API && window.API.heritage && window.API.heritage.getUserCollections) {
             const favorites = await window.API.heritage.getUserCollections();
-            userFavoritesCache = Array.isArray(favorites) ? favorites.map(f => f.heritage_id || f.id) : [];
-            console.log('加载用户收藏列表:', userFavoritesCache);
+            const list = Array.isArray(favorites) ? favorites : (favorites && Array.isArray(favorites.results) ? favorites.results : []);
+            userFavoritesCache = list.map(f => {
+                if (typeof f === 'number') return f;
+                if (f && f.heritage && f.heritage.id != null) return Number(f.heritage.id);
+                if (f && f.heritage_id != null) return Number(f.heritage_id);
+                return NaN;
+            }).filter(id => !Number.isNaN(id));
         }
     } catch (error) {
         console.error('加载用户收藏列表失败:', error);
         userFavoritesCache = [];
+        showToast('加载收藏状态失败，请稍后重试');
     }
 }
 

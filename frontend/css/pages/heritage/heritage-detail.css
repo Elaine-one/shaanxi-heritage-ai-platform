@@ -416,3 +416,16 @@
     border-radius: 8px;
     color: #666;
 }
+
+/* 详情页收藏按钮 */
+.heritage-actions { display: flex; justify-content: flex-end; margin: -0.5rem 0 1rem; }
+.heritage-favorite-btn {
+    padding: 0.45rem 1rem;
+    border: 1px solid var(--border-medium, #d8ccb8);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--primary-color, #bc2e24);
+    cursor: pointer;
+    font-size: 0.9rem;
+}
+.heritage-favorite-btn.is-favorited { background: var(--primary-color, #bc2e24); color: #fff; }

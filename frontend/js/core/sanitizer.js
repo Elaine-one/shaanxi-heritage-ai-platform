@@ -164,6 +164,35 @@ class Sanitizer {
         return div.innerHTML;
     }
 
+    /**
+     * 把任意值（null/数字/对象）安全转成可插入 innerHTML 的文本。
+     * 页面统一通过它转义用户/接口数据，避免各页各写一套 escape。
+     */
+    static escapeText(value) {
+        return Sanitizer.escapeHTML(value == null ? '' : String(value));
+    }
+
+    /**
+     * 图片/视频等媒体地址：仅允许站内相对路径或 http(s)，
+     * 返回 HTML 转义后的字符串，可直接放进属性。
+     */
+    static sanitizeMediaURL(value) {
+        const url = String(value || '').trim();
+        if (!url) return '';
+        if (/^https?:\/\//i.test(url) || url.startsWith('/')) {
+            return Sanitizer.escapeText(url);
+        }
+        return '';
+    }
+
+    /**
+     * 外部跳转链接：仅允许 http(s)，其余（javascript:/data:/相对串）一律返回空串。
+     */
+    static sanitizeExternalURL(value) {
+        const url = String(value || '').trim();
+        return /^https?:\/\//i.test(url) ? url : '';
+    }
+
     static safeSetHTML(elementId, html, useRich = false) {
         const element = typeof elementId === 'string'
             ? document.getElementById(elementId)

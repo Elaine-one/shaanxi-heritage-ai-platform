@@ -708,6 +708,7 @@
 
 /* ========== 帖子底部交互栏 ========== */
 .post-interaction-bar {
+    position: relative;
     display: flex;
     justify-content: space-between;
     align-items: center;
