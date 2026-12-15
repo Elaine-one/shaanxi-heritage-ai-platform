@@ -106,7 +106,7 @@ EXPLICIT_WRITE_TOOLS = frozenset({
 }) | EDIT_TOOL_NAMES
 
 #: 录制落盘根（运行时，按 thread；随 Thread 删除清理）。
-RECORDINGS_ROOT = Path("data/runtime/recordings")
+RECORDINGS_ROOT = Path("Agent/data/runtime/recordings")
 
 #: 冻结 fixture 根（只读；不随 Thread 删除）。
 REPLAY_FIXTURES_ROOT = Path("tests/fixtures/replay")

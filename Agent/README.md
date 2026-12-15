@@ -1,15 +1,15 @@
 # 陕西非遗 Agent
 
-Agent 为非遗问答、旅行规划和 HTML 攻略提供对话服务。运行入口是 `Agent.bootstrap.dev_server`，HTTP/SSE 位于 `api_v1`，模型工具位于 `tools`。开发约束见 [v1.0 文档导航](docs/v1.0/README.md)。
+Agent 为非遗问答、旅行规划和 HTML 攻略提供对话服务。运行入口是 `Agent.bootstrap.dev_server`，HTTP/SSE 位于 `api_v1`，模型工具位于 `tools`。文档见 [v1.0 文档导航](docs/v1.0/README.md)。
 
-## 本地启动
+## 启动
 
-依赖用 [uv](https://docs.astral.sh/uv/) 管理（`pyproject.toml` + `uv.lock`），按 [.env.example](.env.example) 配置 `Agent/.env`。基础数据（MySQL/Redis/Neo4j/MinIO）可用仓库根目录的 `docker compose up -d mysql redis neo4j minio` 启动。
+主运行方式是仓库根目录的 Docker Compose（见[根目录说明](../README.md)）。本地直接运行 Agent 仅用于开发调试，依赖用 [uv](https://docs.astral.sh/uv/) 管理（`pyproject.toml` + `uv.lock`），按 [.env.example](.env.example) 配置 `Agent/.env`：
 
 ```bash
-cd Agent
-uv sync --extra knowledge   # 知识检索能力（本地 BGE 嵌入 + Chroma）
-uv run python -m Agent.bootstrap.dev_server
+# 从仓库根执行（Agent 包位于仓库根下，不能在 Agent/ 目录直接 -m Agent...）
+uv sync --project Agent --extra knowledge   # 知识检索依赖（本地 BGE 嵌入 + Chroma）
+Agent/.venv/bin/python -m Agent.bootstrap.dev_server
 ```
 
 启动前准备：
@@ -17,7 +17,7 @@ uv run python -m Agent.bootstrap.dev_server
 - Django 网站与身份服务默认运行在 `127.0.0.1:8000`，按[根目录说明](../README.md)配置。
 - `AGENT_DB_*` 默认 `localhost:3306` + `heritage_agent_v1`，只需提供用户名与密码。
 - `LLM_*` 配置对话模型；地图、知识与图谱能力按配置启用。
-- 使用 RAG 时准备已发布 collection 和本地 BGE 模型，使用图谱时准备只读 Neo4j 连接。
+- 使用 RAG 时在本地准备已发布 collection 和 BGE 模型（数据资产不随仓库分发，见 [data/README.md](data/README.md)），然后取消 `Agent/.env` 中知识三键的注释；不配置时知识能力不装配、服务仍可启动。使用图谱时准备只读 Neo4j 连接。
 
 默认监听 8010：[API 文档](http://127.0.0.1:8010/api/v1/docs)、[live](http://127.0.0.1:8010/api/v1/health/live)、[ready](http://127.0.0.1:8010/api/v1/health/ready)。网站登录后进入[工作台](http://127.0.0.1:8000/pages/agent-workbench.html)。健康探针表示服务装配状态，供应方实际调用需单独验证。
 

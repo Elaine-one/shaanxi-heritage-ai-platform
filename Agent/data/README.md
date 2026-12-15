@@ -3,7 +3,7 @@
 本目录存放 **canonical Agent 的本地数据**（模型、索引、运行状态、旧栈存档）。
 分类依据是"**这份东西丢了会怎样**"：可重下 / 可重建 / 不可恢复 / 只回查。
 
-`Agent/data/` 由 `.gitignore` 忽略（本地数据不进版本控制）。
+`Agent/data/` 由 `.gitignore` 忽略（本地数据资产不随仓库分发）。公开仓库只包含 `Agent/data/README.md`；模型、语料索引、checkpoint、旧库存档等全部保持在本地，部署方按本文件说明自行准备或重建。
 
 ## 目录一览
 
@@ -12,7 +12,7 @@
 | `models/bge-small-zh/` | 本地 BGE 嵌入模型（CPU 推理） | ~92M | 可重新下载 | `AGENT_DEV_KNOWLEDGE_MODEL_PATH` |
 | `knowledge/canonical/` | 已发布语料的向量索引（Chroma，collection `kb-<revision_id>`） | ~2.8M | **可从 heritage_db 重建**（32 文档 / 142 chunk） | `AGENT_DEV_KNOWLEDGE_PERSIST_DIR` |
 | `runtime/checkpoint.db` | 挂起 Run 的持久化现场（langgraph checkpointer：`checkpoints` / `writes` 两表） | ~17M | **不可恢复**——挂起的 Run 现场丢失 | `AGENT_CHECKPOINT_DB` |
-| `reference/city_coords.json` | 城市经纬度对照表（68 城，`[纬度, 经度]`） | 2.5K | 无代码引用；该表可从 git 历史取回 | 暂无 |
+| `reference/city_coords.json` | 城市经纬度对照表（68 城，`[纬度, 经度]`，本地数据，不入库） | 2.5K | 无代码引用；可按需自行重建 | 暂无 |
 | `legacy/` | 旧 Agent 栈数据**存档**（只回查，canonical 不读） | ~16M | 见 [`legacy/README.md`](legacy/README.md) | 无 |
 
 ## 配置对应
@@ -42,5 +42,5 @@ AGENT_DEV_KNOWLEDGE_MODEL_PATH=Agent/data/models/bge-small-zh
 
 - **移动 `runtime/checkpoint.db` 必须连 `-wal` / `-shm` 一起移**。SQLite 靠文件名关联这三个文件，只移主库会损坏挂起现场。（正常关闭一次即会把 WAL 合并进主库并清理这两件套。）
 - 新版知识索引持久化目录**不得**等于或位于 `legacy/chromadb` 内——`ChromaVectorIndex` 构造期 fail-closed 拒绝。
-- `legacy/chromadb` 被只读守卫测试锁定（文件集合 + 主库与全库字节数）：内容变化即判红，**目录缺失也是 fail 而非 skip**——它是"物理隔离边界"的一部分。
-- 本目录下的 `reference/city_coords.json` 是**唯一受版本控制**的文件（此前已跟踪，`.gitignore` 不影响已跟踪文件）；其余内容均为本地数据。
+- `legacy/chromadb` 是本地历史存档（不属于公开仓库数据边界）。只读守卫测试在**存档存在时**锁定文件集合与字节数，内容变化即判红；本地未保存该存档时测试自动 skip，不阻止干净环境运行测试。
+- 本目录除 `README.md` 外均为本地数据，不随公开仓库分发。

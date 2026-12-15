@@ -718,11 +718,12 @@ def test_c19_captcha_loader_checks_response_ok_before_json():
         )
 
 
-NGINX_CONF = REPO_ROOT / "nginx.conf"
+NGINX_DEFAULT_CONF = REPO_ROOT / "docker" / "nginx" / "default.conf"
+NGINX_LOCATIONS_CONF = REPO_ROOT / "docker" / "nginx" / "locations.conf"
 
 
 def test_c19_error_page_target_exists_under_prefix():
-    """nginx error_page 指向的错误页必须真实存在。
+    """compose nginx 配置中 error_page 指向的错误页必须真实存在。
 
  缺陷形态（ 缺陷①）：``error_page 500 502 503 504 /50x.html;``
  配合 ``location = /50x.html { root html; }``，而 prefix（= 仓库根）下
@@ -730,27 +731,34 @@ def test_c19_error_page_target_exists_under_prefix():
  404 送到浏览器。前端会据此走「资源不存在」分支（如 planning-draft.js
  在 404 时静默不提示），真故障被掩盖成正常。这条断言把「配置里的路径
  是否真的存在」钉死，靠人眼读配置是拦不住的。
+
+ compose 配置以 docker/nginx/*.conf 为准（根 nginx.conf 是已退役宿主机残留，
+ 不在版本库中；旧测试直接读根 nginx.conf 会在干净 clone 上 FileNotFoundError）。
  """
-    conf = NGINX_CONF.read_text(encoding="utf-8")
-    directive = re.search(r"error_page\s+([\d\s]+?)\s+(\S+);", conf)
-    assert directive, "nginx.conf 中找不到 error_page 指令"
+    default_conf = NGINX_DEFAULT_CONF.read_text(encoding="utf-8")
+    locations_conf = NGINX_LOCATIONS_CONF.read_text(encoding="utf-8")
+    assert "include /etc/nginx/locations.conf;" in default_conf, (
+        "default.conf 未引用 locations.conf"
+    )
+    directive = re.search(r"error_page\s+([\d\s]+?)\s+(\S+);", locations_conf)
+    assert directive, "locations.conf 中找不到 error_page 指令"
     uri = directive.group(2)
 
     location = re.search(
-        r"location\s+=\s+" + re.escape(uri) + r"\s*\{([^}]*)\}", conf
+        r"location\s+=\s+" + re.escape(uri) + r"\s*\{([^}]*)\}", locations_conf
     )
     assert location, f"error_page 指向 {uri}，但没有对应的 location 块"
     root = re.search(r"root\s+([^;]+);", location.group(1))
     assert root, f"location = {uri} 缺少 root 指令"
+    assert root.group(1).strip() == "/srv/errors", (
+        f"compose 下错误页 root 应为 /srv/errors（挂载 ./html），实际 {root.group(1).strip()}"
+    )
 
-    # nginx 的相对 root 以 prefix 解析。本项目实测 prefix = 仓库根：
-    # nginx_logs/ 与 root frontend 均落在仓库根下。故如下解析与运行一致。
-    target = REPO_ROOT / root.group(1).strip() / uri.lstrip("/")
+    target = REPO_ROOT / "html" / uri.lstrip("/")
     assert target.is_file(), (
         f"error_page 目标不存在：{target}——错误页自身会 404，"
         "把 5xx 伪装成 404（本批次缺陷①）"
     )
-
 
 # ── 工作稿明细归右栏 + 头部右栏开关 ──────────────────────────────
 

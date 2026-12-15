@@ -328,7 +328,7 @@ def test_planning_turn_without_revision_is_pushed_to_draft_before_more_research(
     notes = [note for request in model.requests[1:] for note in _system_notes(request)
              if "还没有任何行程活动" in note]
     assert len(notes) == 1, notes
-    assert "replace_days" in notes[0]
+    assert "replace_itinerary_days" in notes[0]
 
 
 def test_planning_turn_with_existing_revision_is_not_pushed_to_redraft():

@@ -630,7 +630,7 @@ def build_canonical_persistent_composition(
             report_store=persistence.report_store,
             spill_store=spill_store,
             # 运行期录制目录（按 Thread 清理；默认未启用=None）
-            recordings_root=(Path("data/runtime/recordings")
+            recordings_root=(Path("Agent/data/runtime/recordings")
                              if replay_mode != "off" else None),
         )
     except Exception:

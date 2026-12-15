@@ -45,7 +45,7 @@ STARTUP_RECONCILE_ENV = "AGENT_STARTUP_RECONCILE"
 STARTUP_RECONCILE_MODES = ("report", "enforce")
 
 #: 报告落盘目录（相对服务启动目录 Agent/）。
-REPORT_DIR = Path("logs")
+REPORT_DIR = Path("Agent/logs")
 
 
 @dataclass(frozen=True)

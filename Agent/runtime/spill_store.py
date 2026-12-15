@@ -42,8 +42,8 @@ __all__ = [
 PREVIEW_HEAD_CHARS = 2000
 PREVIEW_TAIL_CHARS = 1000
 
-#: 默认落盘根（相对服务启动目录 Agent/）。
-DEFAULT_SPILL_ROOT = "data/runtime/spill"
+#: 默认落盘根（相对仓库根；compose 挂载 ./Agent/data）。
+DEFAULT_SPILL_ROOT = "Agent/data/runtime/spill"
 
 _LOCATOR_LENGTH = 64  # SHA-256 hex
 

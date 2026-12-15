@@ -426,7 +426,7 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
             and len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN):
         notes.append(system_note_entry(
             "工作稿目前还没有任何行程活动。请先按已查到的项目建立框架行程"
-            "（replace_days 提交锚点安排，地点复用真实 place_id，地点变化写显式 transport），"
+            "（调用 replace_itinerary_days 提交锚点安排，地点复用真实 place_id，地点变化写显式 transport），"
             "再逐日补细节；不要把所有候选的详情都查完才开始落稿。"))
         nudged.append("no_revision")
     # 报告任务有明确交付义务；普通对话只有在已经动过规划工具（本轮确实
