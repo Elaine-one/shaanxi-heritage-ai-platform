@@ -59,11 +59,11 @@ def default_user_memory_db(env: Any = None) -> str:
     source = os.environ if env is None else env
     explicit = (source.get(_USER_MEMORY_DB_ENV) or "").strip()
     if explicit:
-        return explicit
+        return str(Path(explicit).expanduser().resolve())
     checkpoint = (source.get(CHECKPOINT_DB_ENV) or "").strip()
     if checkpoint:
-        return str(Path(checkpoint).with_name("user-memory.db"))
-    return _DEFAULT_DB
+        return str(Path(checkpoint).with_name("user-memory.db").resolve())
+    return str(Path(_DEFAULT_DB).resolve())
 
 
 class ManagedAsyncSqliteStore:

@@ -53,7 +53,7 @@ _TOOL_FREQ_THRESHOLD = 30
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 
 _PLANNING_TOOL_NAMES = frozenset({
-    "start_planning", "update_draft", "refresh_working_itinerary",
+    "start_planning", "update_draft",
 }) | EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
 _MAX_TRACKED_SIGNATURES = 40
 

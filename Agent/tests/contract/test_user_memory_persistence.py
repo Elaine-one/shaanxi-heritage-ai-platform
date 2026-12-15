@@ -124,6 +124,73 @@ def _interaction(field, iid, prompt="?", options=()):
                            prompt=prompt, options=list(options))
 
 
+class TestDeletionCoordinatorWiring:
+    """_retract_memory 属主接线（只调该步，不装配完整协调器）。"""
+
+    def _run(self, owners, thread_id="th-1"):
+        from types import SimpleNamespace
+        from Agent.runtime.thread_deletion import ThreadDeletionCoordinator
+
+        steps: dict = {}
+        coordinator = SimpleNamespace(_owners=owners)
+        failed = asyncio.run(ThreadDeletionCoordinator._retract_memory(
+            coordinator, thread_id, steps))
+        return failed, steps.get("memory_facts")
+
+    def test_no_runs_means_zero_and_no_failure(self):
+        owners = SimpleNamespace(
+            run_store=SimpleNamespace(list_by_thread=lambda tid: []),
+            user_memory=SimpleNamespace(retract_thread_facts=None))
+        # owner 方法不可调用 → skipped
+        failed, step = self._run(owners)
+        assert failed is False and step.get("skipped") is True
+
+        called = []
+
+        async def retract(uid, tid):
+            called.append((uid, tid))
+            return 0
+
+        owners.user_memory = SimpleNamespace(retract_thread_facts=retract)
+        failed, step = self._run(owners)
+        assert failed is False and step == {"retracted": 0}
+        assert called == []
+
+    def test_runs_without_user_fail_closed(self):
+        owners = SimpleNamespace(
+            run_store=SimpleNamespace(list_by_thread=lambda tid: [SimpleNamespace(user_id=None, actor_user_id=None)]),
+            user_memory=SimpleNamespace(retract_thread_facts=lambda u, t: None))
+        failed, step = self._run(owners)
+        assert failed is True and step.get("failed") is True
+
+    def test_multi_user_runs_dedupe_and_sum(self):
+        calls = []
+
+        async def retract(uid, tid):
+            calls.append((uid, tid))
+            return 2 if uid == "u1" else 1
+
+        runs = [SimpleNamespace(user_id="u1", actor_user_id=None),
+                SimpleNamespace(user_id="u1", actor_user_id=None),
+                SimpleNamespace(user_id="u2", actor_user_id=None)]
+        owners = SimpleNamespace(
+            run_store=SimpleNamespace(list_by_thread=lambda tid: runs),
+            user_memory=SimpleNamespace(retract_thread_facts=retract))
+        failed, step = self._run(owners)
+        assert failed is False and step == {"retracted": 3}
+        assert calls == [("u1", "th-1"), ("u2", "th-1")]
+
+    def test_store_error_is_failure_not_exception(self):
+        def broken_list(tid):
+            raise RuntimeError("db down")
+
+        owners = SimpleNamespace(
+            run_store=SimpleNamespace(list_by_thread=broken_list),
+            user_memory=SimpleNamespace(retract_thread_facts=lambda u, t: None))
+        failed, step = self._run(owners)
+        assert failed is True and step.get("failed") is True
+
+
 class TestSinkMemoryEmission:
     def test_profile_fields_only_and_same_field_overwrite(self, tmp_path):
         async def run():
