@@ -210,7 +210,8 @@ shaanxi-heritage-ai-platform/
 git clone https://github.com/Elaine-one/shaanxi-heritage-ai-platform.git
 cd shaanxi-heritage-ai-platform
 
-# 1. 准备配置（只需填凭据：模型 API Key、地图 Key、数据库密码）
+# 1. 准备配置（根 .env 是基础设施账号密码的唯一来源，compose 缺密码会直接报错）
+cp .env.example .env
 cp Agent/.env.example Agent/.env
 cp backend/.env.example backend/.env
 
@@ -221,7 +222,11 @@ docker compose up --build
 # INSTALL_KNOWLEDGE=0 docker compose build agent
 ```
 
-访问 <http://localhost>。MySQL 映射在 3307，避免与本机 3306 冲突。
+访问 <https://localhost>（自签证书，浏览器提示不受信任时选择继续访问）。
+所有 `docker compose` 子命令都需要根 `.env` 存在。MySQL 映射在 3307，避免与本机 3306 冲突。
+
+> 已有数据卷时修改根 `.env` 的密码**不会**自动同步到库内账号：MySQL/Neo4j 只在
+> 首次初始化时建账号。需要改密时先在库内执行 `ALTER USER`（Neo4j 用 `ALTER CURRENT USER SET PASSWORD FROM ...`），或停服后删除数据卷重建（会丢数据）。
 非遗业务数据可通过 `python manage.py import_heritage_data` 导入（见
 [`backend/README.md`](backend/README.md)）。
 

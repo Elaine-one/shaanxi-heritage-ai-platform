@@ -72,6 +72,9 @@ font_cache/
 media/
 media/*
 
+# 本机自签 TLS 证书与私钥（仅本地部署，纳入版本库即等于公开私钥）
+docker/nginx/certs/
+
 # IDE 和编辑器文件
 .vscode/
 .idea/
