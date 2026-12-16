@@ -42,8 +42,15 @@ def test_full_initial_conditions_and_favorites_are_recorded():
     assert len(store._draft.favorite_preferences) == 1
     assert "自驾" in "|".join(result["summary"])
     old = store._draft
-    create(store, {"travel_days": 8}, context())
-    assert store._draft is old  # 重试创建不能覆盖已有草稿
+    again = create(store, {"travel_days": 8}, context())
+    assert again["created"] is False and again["version"] == old.version + 1
+    assert store._draft.requirements.value_of("travel_days") == 8
+    assert len(store._draft.favorite_preferences) == 1  # 合并字段不清收藏
+    # 相同字段重复调用保持幂等：不白增版本
+    latest = store._draft
+    repeat = create(store, {"travel_days": 8}, context())
+    assert repeat["created"] is False and repeat["version"] == latest.version
+    assert store._draft is latest
 
 
 @pytest.mark.parametrize("fields", [{"travel_days": True}, {"departure_location": "成都", "bogus": 5}, []])

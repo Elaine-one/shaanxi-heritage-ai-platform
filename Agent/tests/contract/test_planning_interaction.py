@@ -337,3 +337,50 @@ class TestValidatorRejectsInvalidSelectionBeforeResume:
             {"id": "items", "answer": "编造项目"},
         ])
         assert error is None  # 校验器自身故障不阻断 resume（降级契约）
+
+
+class TestBatchFieldAnswersPreservePreferences:
+    def test_batch_answers_without_selection_keep_favorite_snapshot(self):
+        """先建草稿、后用批量 Ask 回答普通条件：收藏快照必须保留。"""
+        store = _Store(_draft())
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction([
+            {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+             "options": ["自驾", "公共交通"]},
+            {"id": "days", "prompt": "玩几天？", "field": "travel_days"},
+        ])
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
+            {"id": "mode", "answer": "公共交通"},
+            {"id": "days", "answer": "6"},
+        )))
+        updated = store.writes[0][0]
+        assert [entry.heritage_id for entry in updated.favorite_preferences] == [
+            "heritage-1"]
+        assert updated.manual_preferences == ()
+        assert updated.requirements.value_of("travel_days") == 6
+
+    def test_companion_group_answer_fills_derived_count(self):
+        store = _Store(_draft())
+        _apply(store, "companion_group", "两人同行", options=["一个人", "两人同行"])
+        updated = store.writes[0][0]
+        assert updated.requirements.value_of("companion_group") == "couple"
+        assert updated.requirements.value_of("companion_count") == 2
+
+    def test_batch_companion_group_answer_fills_derived_count(self):
+        store = _Store(_draft())
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction([
+            {"id": "companion", "prompt": "和谁一起去？", "field": "companion_group",
+             "options": ["一个人", "两人同行", "家庭出行"]},
+        ])
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
+            {"id": "companion", "answer": "两人同行"},
+        )))
+        updated = store.writes[0][0]
+        assert updated.requirements.value_of("companion_count") == 2
+
+    def test_interests_answer_maps_standard_labels(self):
+        store = _Store(_draft())
+        _apply(store, "interests", "演艺演出、手作工艺")
+        assert store.writes[0][0].requirements.value_of("interests") == (
+            "performance", "crafts")

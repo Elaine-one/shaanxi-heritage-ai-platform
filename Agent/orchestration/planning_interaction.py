@@ -296,7 +296,10 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
         ]
         updated = TravelPlanningCoordinator.apply_updates(
             draft, apply_entries,
-            manual_entries=manual or {}, favorite_entries=favorite or {},
+            # ``None`` = 本次未涉及偏好选择，必须保持既有快照；空集合才是
+            # “明确清空”。此前 ``manual or {}`` 会把未传选择误判成全量清空，
+            # 批量回答普通条件后收藏快照即丢失。
+            manual_entries=manual, favorite_entries=favorite,
         )
         planning_repo.update(updated, expected_version=draft.version)
     except Exception as exc:  # noqa: BLE001 — 降级：草稿未写入不阻断 resume

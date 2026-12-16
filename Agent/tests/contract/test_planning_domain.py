@@ -33,6 +33,7 @@ from Agent.domain.planning_draft.planning import (
     PlanningDraftStatus,
     PlanningRequirements,
     PlanningReadiness,
+    FieldSpecError,
     TravelPlanningCoordinator,
     UserFavoriteEntry,
     _ALLOWED_STATUS_TRANSITIONS,
@@ -634,9 +635,14 @@ class TestResolveFieldAnswer:
             True, "西安市",
         )
 
-    def test_multivalue_field_not_converted(self):
-        """interests 为受控多值词表，本版不转换（非必填，且需词表反查）。"""
-        assert resolve_field_answer("interests", "摄影") == (False, None)
+    def test_multivalue_interests_are_converted_from_standard_labels(self):
+        """interests 按标准中文标签或受控值逐项反查；任一未知/重复不写。"""
+        assert resolve_field_answer("interests", "摄影") == (True, ("photography",))
+        assert resolve_field_answer("interests", "演艺演出、手作工艺") == (
+            True, ("performance", "crafts"))
+        assert resolve_field_answer("interests", "performance") == (True, ("performance",))
+        assert resolve_field_answer("interests", "摄影、随便") == (False, None)
+        assert resolve_field_answer("interests", "摄影、摄影") == (False, None)
 
     def test_declared_recordable_set_matches_actual_behaviour(self):
         """``FIELD_ANSWER_FIELDS`` 是描述符对模型承诺的「能自动记录」集合，
@@ -1077,3 +1083,107 @@ class TestCriticalConditionGuidance:
         text = render_planning_guidance(draft, compute_readiness(draft))
         assert "西安市区" in text  # 用户实际回答
         assert "关键条件未确认" not in text
+
+
+class TestCompanionConsistency:
+    def _updates(self, *pairs):
+        return apply_field_updates(
+            _draft(), [{"field": f, "value": v, "source": "user_input"} for f, v in pairs])
+
+    def test_couple_without_count_derives_two(self):
+        updated = self._updates(("companion_group", "couple"))
+        assert updated.requirements.value_of("companion_count") == 2
+        assert updated.requirements.value_of("companion_group") == "couple"
+
+    def test_solo_without_count_derives_one(self):
+        updated = self._updates(("companion_group", "solo"))
+        assert updated.requirements.value_of("companion_count") == 1
+
+    def test_couple_with_three_rejected(self):
+        with pytest.raises(FieldSpecError) as exc_info:
+            self._updates(("companion_group", "couple"), ("companion_count", 3))
+        assert "不一致" in str(exc_info.value)
+
+    def test_solo_with_two_rejected(self):
+        with pytest.raises(FieldSpecError) as exc_info:
+            self._updates(("companion_group", "solo"), ("companion_count", 2))
+        assert "不一致" in str(exc_info.value)
+
+    def test_one_companion_requires_solo_group(self):
+        with pytest.raises(FieldSpecError) as exc_info:
+            self._updates(("companion_group", "friends"), ("companion_count", 1))
+        assert "一个人" in str(exc_info.value)
+
+    def test_family_does_not_infer_count(self):
+        updated = self._updates(("companion_group", "family"))
+        assert updated.requirements.value_of("companion_count") is None
+
+    def test_switching_group_updates_derived_count(self):
+        two = self._updates(("companion_group", "couple"))
+        assert two.requirements.value_of("companion_count") == 2
+        one = apply_field_updates(two, [
+            {"field": "companion_group", "value": "solo", "source": "choice_card"},
+        ])
+        assert one.requirements.value_of("companion_count") == 1
+        back = apply_field_updates(one, [
+            {"field": "companion_group", "value": "couple", "source": "choice_card"},
+        ])
+        assert back.requirements.value_of("companion_count") == 2
+        family = apply_field_updates(back, [
+            {"field": "companion_group", "value": "family", "source": "choice_card"},
+        ])
+        # 切换到不隐含人数的人群：保留用户原有人数，不擅自推断
+        assert family.requirements.value_of("companion_count") == 2
+
+    def test_switching_from_one_to_friends_requires_count_fix(self):
+        one = self._updates(("companion_group", "solo"))
+        with pytest.raises(FieldSpecError) as exc_info:
+            apply_field_updates(one, [
+                {"field": "companion_group", "value": "friends", "source": "choice_card"},
+            ])
+        assert "一个人" in str(exc_info.value)
+
+    def test_historical_conflict_does_not_block_unrelated_or_favorite_updates(self):
+        """存量历史草稿已有矛盾时，只改其它字段/收藏不能被交叉校验卡死。"""
+        base = _draft()
+        conflicting = PlanningDraft(
+            draft_id=base.draft_id, thread_id=base.thread_id,
+            actor_user_id=base.actor_user_id, status=base.status,
+            requirements=PlanningRequirements({
+                "companion_group": {"value": "couple", "source": "user_input"},
+                "companion_count": {"value": 3, "source": "user_input"},
+            }),
+            manual_preferences=base.manual_preferences,
+            favorite_preferences=base.favorite_preferences,
+            version=base.version, created_at=base.created_at,
+            updated_at=base.updated_at,
+        )
+        unrelated = apply_field_updates(conflicting, [
+            {"field": "travel_days", "value": 5, "source": "user_input"},
+        ])
+        assert unrelated.requirements.value_of("travel_days") == 5
+        assert unrelated.requirements.value_of("companion_count") == 3
+        favorites_only = apply_field_updates(
+            conflicting, [], manual_entries=(), favorite_entries=(_entry(),))
+        assert len(favorites_only.favorite_preferences) == 1
+        with pytest.raises(FieldSpecError):
+            apply_field_updates(conflicting, [
+                {"field": "companion_count", "value": 4, "source": "user_input"},
+            ])
+
+    def test_count_only_conflict_requires_group_fix(self):
+        two = self._updates(("companion_group", "couple"))
+        with pytest.raises(FieldSpecError) as exc_info:
+            apply_field_updates(two, [
+                {"field": "companion_count", "value": 3, "source": "user_input"},
+            ])
+        assert "不一致" in str(exc_info.value)
+
+    def test_couple_makes_companion_count_not_missing(self):
+        updated = self._updates(
+            ("departure_location", "西安市"), ("travel_days", 6),
+            ("travel_mode", "public_transport"), ("budget_range", "暂不确定"),
+            ("companion_group", "couple"),
+        )
+        readiness = compute_readiness(updated)
+        assert "同行人数" not in readiness.missing_labels

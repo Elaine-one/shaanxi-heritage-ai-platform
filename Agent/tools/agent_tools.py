@@ -35,7 +35,10 @@ from Agent.domain.planning_draft.planning import (
     FIELD_CHOICE_OPTIONS,
     FIELD_LABELS,
     FIELD_INPUT_VALUES,
+    INTEREST_LABELS,
+    critical_missing_labels,
     planning_missing_labels,
+    validate_controlled_field_value,
     FieldSpecError,
     TravelPlanningCoordinator,
     compute_readiness,
@@ -95,20 +98,25 @@ _ASK_USER_DESCRIPTION = (
     + _FIELD_MENU
     + "）——系统只自动记录能无歧义解析的单字段；须查看最新摘要，复合回答"
     "或未记录字段用 update_draft 补齐，不重复写已有值。\n"
-    "系统能自动记录的只有这些字段："
+    "系统能自动记录的字段："
     + "、".join(sorted(FIELD_ANSWER_FIELDS))
-    + "。其余字段（interests 主题偏好、plan_date 出发日期）没有中文反查"
-    "表，声明 field 也写不进草稿——**不要为它们声明 field**。\n"
+    + "。只有 plan_date 出发日期没有中文反查表，声明 field 也写不进草稿——"
+    "**不要为它声明 field**；其余复合或未记录的答案由你解析后用 update_draft 写入。\n"
     "声明了 field 的枚举字段，options 请照下列标准说法给（用户点选后"
     "系统才对应得到受控取值）：\n"
     + _FIELD_OPTION_MENU
+    + "\n- interests（主题偏好，可多选）："
+    + " / ".join(INTEREST_LABELS.values())
     + "\n声明了 field 的数字字段（travel_days 行程天数 / companion_count "
     "同行人数），options 请用**纯数字**（如「3」「5」，不要写成「3天」"
     "「3 天左右」这类带单位或带不确定说法的形式）——非纯数字系统读不出"
     "具体值；用户提供复合回答时由你解析并调用 update_draft，不要重复追问。\n"
     "声明了 field 的文本字段（如 departure_location 出发地、budget_range"
     " 全程总预算范围），用户自由输入即可，options 可给常见取值或留空；"
-    "预算不确定时照实记录用户的原话，不推断预算档位。"
+    "预算「暂不确定」「不限制」「不安排预算」等照原话记录，不推断预算档位。\n"
+    "同行人群与同行人数保留各自语义并做一致性约束：「一个人」「两人同行」"
+    "选项会自动同步同行人数 1/2；用户已说清人数或人群时不要重复询问，"
+    "两者矛盾会被拒绝并要求一并更正。"
 )
 
 _UPDATE_DRAFT_DESCRIPTION = (
@@ -119,18 +127,21 @@ _UPDATE_DRAFT_DESCRIPTION = (
     "受控值（必须使用值而非显示名）：\n"
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
     + "\n允许 fields={} 配合 selected_heritage_ids 更新用户明确选中的收藏。"
-    "非法更新会被拒绝并"
-    "返回原因。draft_id 使用系统引导文本中给出的当前草稿编号。不要在"
-    "用户没有明确表达变更意图时调用本工具。"
+    "同行人群 companion_group 为 solo/couple（「一个人」「两人同行」）时会"
+    "同步写入 companion_count 1/2；两个字段矛盾会被拒绝。预算等文本字段"
+    "照用户原话记录（暂不确定、不限制等），不要自行推断档位。"
+    "非法更新会被拒绝并返回原因。draft_id 使用系统引导文本中给出的当前草稿编号。"
+    "不要在用户没有明确表达变更意图时调用本工具。"
 )
 
 _START_PLANNING_DESCRIPTION = (
     "当用户在对话中明确表达了要规划一段行程的意愿（如「帮我规划三天"
     "陕西非遗之旅」「想去西安玩几天」）时，为当前会话创建规划草稿。"
-    "每个会话至多一份草稿：已存在时本工具返回该既有草稿（不重复创建、"
-    "不新建会话）。用 fields 一次写入用户已经明确给出的条件，自动纳入授权"
-    "收藏；成功后询问尚缺的关键条件，条件齐备且用户要求排行程时继续查询、排稿并保存。"
-    "已有草稿的条件修改使用 update_draft。字段及取值词表：\n"
+    "每个会话至多一份草稿：已存在时不重复创建，并把本次 fields 中尚未记录或"
+    "有变化的字段合并进既有草稿（不新建会话）。用 fields 一次写入用户已明确的"
+    "受控条件，自动纳入授权收藏；成功后询问尚缺的关键条件，条件齐备且用户要求"
+    "排行程时继续查询、排稿并保存。后续对已有条件的修改优先用 update_draft。"
+    "字段及取值词表：\n"
     + _FIELD_MENU + "\n受控值：\n"
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
     + "\n明确提供的日期用 plan_date（YYYY-MM-DD），优先于默认日期。"
@@ -299,12 +310,15 @@ def build_update_draft_tool(
             ) from None
         stored = store.update(updated, expected_version=current.version)
         readiness = compute_readiness(stored)
+        critical_missing = critical_missing_labels(readiness)
         return {
             "ok": True,
             "draft_id": stored.draft_id,
             "version": stored.version,
             "status": getattr(stored.status, "value", str(stored.status)),
             "ready": readiness.ready,
+            "critical_ready": not critical_missing,
+            "critical_missing": list(critical_missing),
             "readiness_stage": "requirements_collected" if readiness.ready else "collecting_requirements",
             "summary": list(readiness.summary_lines),
             "missing": list(planning_missing_labels(readiness)),
@@ -361,6 +375,8 @@ def build_start_planning_tool(
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="缺少会话标识，无法创建草稿",
             )
+        if fields is not None and not isinstance(fields, Mapping):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message='fields 必须是对象')
         draft = TravelPlanningCoordinator.create_draft(
             draft_id=new_draft_id(), thread_id=thread_id,
             actor_user_id=actor_user_id,
@@ -368,18 +384,42 @@ def build_start_planning_tool(
                        if execution_context is not None else ()),
             selected_ids=(), today=date.today(),
         )
-        if fields is not None:
-            if not isinstance(fields, Mapping):
-                raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message='fields 必须是对象')
+        if fields:
             try:
                 draft = TravelPlanningCoordinator.apply_updates(draft, [
                     {'field': key, 'value': value, 'source': 'user_input'}
                     for key, value in fields.items()
-                ]) if fields else draft
+                ])
             except FieldSpecError as error:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
         stored, created = store.create_or_get(draft, actor_user_id)
+        if not created and fields:
+            # 既有草稿：create_or_get 返回旧稿，不能静默丢掉本次 fields。
+            # 只把值确实变化的字段写回；值相同则保持幂等（不白增版本）。
+            pending = []
+            for key, value in fields.items():
+                try:
+                    normalized = validate_controlled_field_value(key, value, "user_input")
+                except FieldSpecError as error:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
+                same_value = stored.requirements.value_of(key) == normalized
+                needs_derived_count = (
+                    key == "companion_group"
+                    and stored.requirements.value_of("companion_count") is None
+                )
+                if same_value and not needs_derived_count:
+                    continue
+                pending.append({'field': key, 'value': value, 'source': 'user_input'})
+            if pending:
+                try:
+                    updated = TravelPlanningCoordinator.apply_updates(stored, pending)
+                except FieldSpecError as error:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
+                stored = store.update(updated, expected_version=stored.version)
         readiness = compute_readiness(stored)
+        critical_missing = critical_missing_labels(readiness)
         return {
             "ok": True,
             "created": created,
@@ -387,6 +427,8 @@ def build_start_planning_tool(
             "version": stored.version,
             "status": getattr(stored.status, "value", str(stored.status)),
             "ready": readiness.ready,
+            "critical_ready": not critical_missing,
+            "critical_missing": list(critical_missing),
             "readiness_stage": "requirements_collected" if readiness.ready else "collecting_requirements",
             "summary": list(readiness.summary_lines),
             "missing": list(planning_missing_labels(readiness)),

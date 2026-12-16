@@ -47,6 +47,7 @@ __all__ = [
     "TravelPlanningCoordinator",
     "REQUIRED_FIELD_NAMES",
     "FIELD_LABELS",
+    "INTEREST_LABELS",
     "HERITAGE_ID_PATTERN",
     "validate_heritage_id",
     "validate_status_transition",
@@ -163,6 +164,19 @@ _INTEREST_LABELS: Mapping[str, str] = {
     "performance": "演艺演出",
     "history": "历史人文",
 }
+
+#: 公开只读别名：工具描述渲染选项标签时复用唯一词表，不复制第二份文案。
+INTEREST_LABELS: Mapping[str, str] = _INTEREST_LABELS
+
+#: 答案反查：受控值本身与标准中文标签都映射到稳定值。
+_INTEREST_VALUE_BY_LABEL: Mapping[str, str] = {
+    **{value: value for value in _INTEREST_VALUES},
+    **{label: value for value, label in _INTEREST_LABELS.items()},
+}
+
+#: 「一个人」「两人同行」这类选项本身含明确人数语义；保留同行人群与同行
+#: 人数两个字段的领域含义，同时据此派生/校验一致性，避免重复询问。
+_COMPANION_GROUP_COUNTS: Mapping[str, int] = {"solo": 1, "couple": 2}
 
 FIELD_INPUT_VALUES = freeze_immutable_value({
     **{field: tuple(sorted(values)) for field, values in _ENUM_FIELDS.items()},
@@ -662,12 +676,12 @@ _CUSTOM_CARD_FIELDS: tuple[tuple[str, str], ...] = (
 # 答案反查共用同一份词表，不复制第二套。
 FIELD_CHOICE_OPTIONS: Mapping[str, tuple[tuple[str, str], ...]] = _CARD_ENUM_OPTIONS
 
-# ``resolve_field_answer`` 能自动落库的字段集合。由三张既有的
-# 受控表推导，不手工维护——``interests``（多值词表无中文标签）与
+# ``resolve_field_answer`` 能自动落库的字段集合。枚举/整数/文本受控表
+# 与 ``interests``（按标准中文标签或受控值逐项反查）可自动写入；仅
 # ``plan_date``（日期格式）不在其中。``ask_user`` 描述符据此如实告知
 # 模型「哪些字段可以只提问不自己写」，避免模型声明了 field 却写不进草稿。
 FIELD_ANSWER_FIELDS: frozenset[str] = frozenset(
-    set(_ENUM_FIELDS) | set(_INT_RANGES) | set(_TEXT_MAX_LENGTHS)
+    set(_ENUM_FIELDS) | set(_INT_RANGES) | set(_TEXT_MAX_LENGTHS) | {"interests"}
 )
 
 # 整数字段的单位后缀白名单。模型给天数/人数选项时习惯带单位
@@ -694,14 +708,24 @@ def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
 
     文本字段原样返回：长度与控制字符由 ``_validate_field_value`` 把关，
     本函数不做清洗（该函数的「不清洗不猜测」原则不回退）。
-    多值字段（``interests``）与日期不做转换（非必填，且需词表反查，
-    本版不覆盖）。
+    ``interests`` 接受标准中文标签或受控值，用「、/，,/;；空白」分隔的多选
+    文本逐项反查；任一项无法识别或有重复即整体不写。日期不做转换。
     """
     if field not in FIELD_ANSWER_FIELDS:
         return False, None
     if not isinstance(answer, str) or not answer.strip():
         return False, None
     raw = answer.strip()
+
+    if field == "interests":
+        parts = [part.strip() for part in re.split(r"[、,，/;；\s]+", raw) if part.strip()]
+        values: list[str] = []
+        for part in parts:
+            value = _INTEREST_VALUE_BY_LABEL.get(part)
+            if value is None or value in values:
+                return False, None
+            values.append(value)
+        return (True, tuple(values)) if values else (False, None)
 
     if field in _ENUM_FIELDS:
         if raw in _ENUM_FIELDS[field]:
@@ -911,6 +935,58 @@ def build_choice_cards(
     return tuple(cards)
 
 
+def _normalize_companion_requirements(
+    requirements: PlanningRequirements,
+    updated_fields: frozenset[str] = frozenset(),
+) -> PlanningRequirements:
+    """同行人群/人数一致性：无歧义时同步派生，明确矛盾时拒绝。
+
+    - ``solo``/``couple`` 对应选项文案「一个人」「两人同行」，本身就给出人数；
+      缺少 ``companion_count`` 或本次明确改选了人群时，按同源补齐/更新人数，
+      避免已答“两人同行”仍提示待确认，也允许用户改人设时直接切换；
+    - 同一次更新同时给出矛盾的两个值，或只改人数导致与现有人群矛盾时拒绝；
+    - 其余人群（family/friends/group）不推断人数；只有 1 人时人群应为 solo。
+    """
+    group = requirements.value_of("companion_group")
+    count = requirements.value_of("companion_count")
+    expected = _COMPANION_GROUP_COUNTS.get(group)
+    companion_touched = bool(
+        updated_fields & {"companion_group", "companion_count"})
+
+    def _group_source() -> str:
+        source = requirements.source_of("companion_group") or "user_input"
+        if source not in _FIELD_SOURCES or source == "default":
+            return "user_input"
+        return source
+
+    if expected is not None:
+        if count is None:
+            return requirements.with_update("companion_count", expected, _group_source())
+        if count != expected:
+            if not companion_touched:
+                # 历史草稿可能已带矛盾（旧版本无交叉校验）：仅改其它字段或
+                # 收藏时不得因此被永久卡死；真正触碰同行字段时再要求更正。
+                return requirements
+            if ("companion_group" in updated_fields
+                    and "companion_count" not in updated_fields):
+                # 用户改选「一个人/两人同行」：人群标签已给出新的人数语义，
+                # 同步人数而不是要求再改一次（避免从两人切一人被旧值拒绝）。
+                return requirements.with_update(
+                    "companion_count", expected, _group_source())
+            group_label = dict(_CARD_ENUM_OPTIONS["companion_group"]).get(group, group)
+            raise FieldSpecError(
+                f"同行人群与同行人数不一致：{group_label}对应 {expected} 人，"
+                f"当前同行人数为 {count}；请一并更正"
+            )
+    elif count == 1 and group is not None and group != "solo":
+        if not companion_touched:
+            return requirements
+        raise FieldSpecError(
+            "同行人数为 1 时同行人群应为「一个人」；请一并更正"
+        )
+    return requirements
+
+
 def apply_field_updates(
     draft: PlanningDraft,
     updates: Sequence[Mapping[str, Any]],
@@ -920,7 +996,8 @@ def apply_field_updates(
 ) -> PlanningDraft:
     """应用受控字段更新与偏好快照重建（返回新草稿；原对象不变）。
 
-    - ``updates``：``[{field, value, source}]``，逐项按 spec 校验；
+    - ``updates``：``[{field, value, source}]``，逐项按 spec 校验；同行
+      人群/人数做一致性归一（见 :func:`_normalize_companion_requirements`）；
     - ``manual_entries``/``favorite_entries``：由服务层从实时 allow-list
       构建（勾选 + 其余收藏）。三态语义：``None`` = 本次请求未更新勾选
       （保留草稿现值）；空序列 = 用户明确提交空勾选，全量清空（原手动
@@ -931,6 +1008,7 @@ def apply_field_updates(
     - 版本 +1（字段更新与状态推进共用 version 乐观并发凭据）。
     """
     requirements = draft.requirements
+    updated_fields: set[str] = set()
     for update in updates:
         field = update.get("field")
         if not isinstance(field, str):
@@ -945,6 +1023,9 @@ def apply_field_updates(
         requirements = requirements.with_update(
             field, update.get("value"), source
         )
+        updated_fields.add(field)
+    requirements = _normalize_companion_requirements(
+        requirements, frozenset(updated_fields))
     manual = (
         _sorted_preferences(manual_entries, priority="manual")
         if manual_entries is not None else draft.manual_preferences

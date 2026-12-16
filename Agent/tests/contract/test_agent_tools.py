@@ -189,6 +189,23 @@ class TestUpdateDraftTool:
         assert result.content["version"] == 2
 
 
+class TestPlanningToolReadiness:
+    def test_update_draft_exposes_critical_readiness_separately(self):
+        """关键路线条件（出发地/天数/方式）具备即 critical_ready，即使预算/偏好未齐。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"departure_location": "西安市", "travel_days": 6,
+                    "travel_mode": "public_transport"},
+            actor_user_id="u1",
+        ))
+        assert out["ready"] is False
+        assert out["critical_ready"] is True
+        assert out["critical_missing"] == []
+        assert "全程总预算范围" in out["missing"]
+
+
 class TestStartPlanningTool:
     def test_creates_empty_draft_for_thread(self):
         """模型自发起：建的是无收藏快照的空草稿，必需字段全缺。"""
