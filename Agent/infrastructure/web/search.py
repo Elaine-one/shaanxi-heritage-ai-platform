@@ -1,4 +1,7 @@
 """Fixed-endpoint HTML search adapter, replaceable through SearchProvider."""
+from base64 import urlsafe_b64decode
+from binascii import Error as BinasciiError
+from html import unescape
 from html.parser import HTMLParser
 import re
 from urllib.parse import urlsplit, parse_qs
@@ -57,6 +60,31 @@ def direct_result_url(value):
         value = parse_qs(parts.query).get("uddg", [""])[0]
     _, value = _validate_public_https_url(value)
     return value.split("#", 1)[0]
+
+
+_BING_REDIRECT_HOSTS = {"bing.com", "www.bing.com", "cn.bing.com"}
+_TITLE_PATTERN = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+def _direct_bing_result_url(value):
+    parts = urlsplit("https:" + value if value.startswith("//") else value)
+    if parts.hostname in _BING_REDIRECT_HOSTS and parts.path.startswith("/ck/"):
+        encoded = parse_qs(parts.query).get("u", [""])[0]
+        if not encoded.startswith("a1"):
+            raise ValueError("unsupported bing redirect")
+        raw = encoded[2:]
+        try:
+            decoded = urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+        except (BinasciiError, UnicodeDecodeError):
+            raise ValueError("invalid bing redirect target") from None
+        _, value = _validate_public_https_url(decoded)
+    else:
+        _, value = _validate_public_https_url(value)
+    return value.split("#", 1)[0]
+
+
+def _search_normalize(value):
+    return re.sub(r"\s+", "", value).casefold()
 
 
 def _validated_search_args(query, count):
@@ -125,12 +153,16 @@ class BingHtmlSearchProvider:
                 raise WebResearchError(
                     "搜索服务暂时不可用",
                     reason="rate_limited" if response.status_code == 429 else "unavailable")
+            title_match = _TITLE_PATTERN.search(response.text)
+            page_title = unescape(title_match.group(1)) if title_match else ""
+            if _search_normalize(query) not in _search_normalize(page_title):
+                raise WebResearchError("搜索服务返回异常页面", reason="invalid_response")
             parser = _BingResults()
             parser.feed(response.text)
             hits, seen = [], set()
             for item in parser.items:
                 try:
-                    _, url = _validate_public_https_url(item.get("url", ""))
+                    url = _direct_bing_result_url(item.get("url", ""))
                 except ValueError:
                     continue
                 title = " ".join(str(item.get("title") or "").split())

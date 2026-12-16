@@ -26,7 +26,7 @@ _RESEARCH_READER = "read_thread_research"
 #: 单条/合并省略注最多直接列出的记录数；超出的必须写明数量与后续读取方式。
 _MAX_CITED_RECORDS = 6
 _MAX_MERGED_CITED_RECORDS = 12
-_OMITTED_HINT = "其余记录未列出，确有需要时再按需检索"
+_OMITTED_HINT = "确有需要时再按需检索"
 
 
 def _size(values) -> int:

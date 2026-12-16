@@ -953,6 +953,35 @@ def _kind_for_status(status_code: int) -> ModelProviderFailureKind:
     return ModelProviderFailureKind.REQUEST_REJECTED
 
 
+_RESPONSE_FAILURE_KIND_BY_CODE = {
+    "rate_limit_exceeded": ModelProviderFailureKind.UNAVAILABLE,
+    "rate_limit_error": ModelProviderFailureKind.UNAVAILABLE,
+    "server_error": ModelProviderFailureKind.UNAVAILABLE,
+    "internal_error": ModelProviderFailureKind.UNAVAILABLE,
+    "service_unavailable": ModelProviderFailureKind.UNAVAILABLE,
+    "overloaded": ModelProviderFailureKind.UNAVAILABLE,
+    "api_error": ModelProviderFailureKind.UNAVAILABLE,
+    "insufficient_quota": ModelProviderFailureKind.QUOTA_EXHAUSTED,
+    "quota_exceeded": ModelProviderFailureKind.QUOTA_EXHAUSTED,
+    "invalid_api_key": ModelProviderFailureKind.AUTH_FAILED,
+    "authentication_error": ModelProviderFailureKind.AUTH_FAILED,
+    "context_length_exceeded": ModelProviderFailureKind.CONTEXT_OVERFLOW,
+}
+
+
+def _response_failure_kind(payload: Any) -> ModelProviderFailureKind:
+    """把 Responses 的 response.failed.error 映射回既有封闭失败类别。"""
+    error = payload.get("error") if isinstance(payload, Mapping) else None
+    code = None
+    if isinstance(error, Mapping):
+        code = error.get("code") or error.get("type")
+    if isinstance(code, str):
+        mapped = _RESPONSE_FAILURE_KIND_BY_CODE.get(code.strip().lower())
+        if mapped is not None:
+            return mapped
+    return ModelProviderFailureKind.REQUEST_REJECTED
+
+
 def serialize_chat_payload(request: ModelCallRequest) -> dict[str, Any]:
     """序列化为 ``/chat/completions`` payload（仅登记字段，未知字段不透传）。
 
@@ -1302,7 +1331,7 @@ class ResponsesTransport:
         if not isinstance(data, dict):
             raise ModelProviderFailureError(ModelProviderFailureKind.MALFORMED_RESPONSE)
         if data.get("status") == "failed":
-            raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
+            raise ModelProviderFailureError(_response_failure_kind(data))
         texts: list[str] = []
         calls: list[dict[str, Any]] = []
         for item in data.get("output") or []:
@@ -1329,7 +1358,10 @@ class ResponsesTransport:
         if calls:
             finish_reason = "tool_calls"
         elif data.get("status") == "incomplete":
-            finish_reason = "length"
+            details = data.get("incomplete_details")
+            reason = details.get("reason") if isinstance(details, Mapping) else None
+            finish_reason = ("content_filter"
+                             if reason in {"content_filter", "safety"} else "length")
         else:
             finish_reason = "stop"
         result: dict[str, Any] = {
@@ -1421,9 +1453,10 @@ class ResponsesTransport:
                         final_response = response_payload
                         break
                     elif kind == "response.failed":
-                        raise ModelProviderFailureError(
-                            ModelProviderFailureKind.REQUEST_REJECTED
-                        )
+                        failed_response = event.get("response")
+                        raise ModelProviderFailureError(_response_failure_kind(
+                            failed_response if isinstance(failed_response, Mapping) else {}
+                        ))
         except httpx.TimeoutException:
             raise ModelProviderFailureError(ModelProviderFailureKind.TIMEOUT) from None
         except httpx.TransportError:

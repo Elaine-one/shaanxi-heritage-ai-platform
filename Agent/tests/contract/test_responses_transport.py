@@ -253,6 +253,53 @@ class TestResponsesComplete:
         assert len(done) == 1 and done[0].finish_reason == "tool_calls"
         assert done[0].usage.total_tokens == 15
 
+    async def test_incomplete_content_filter_is_not_treated_as_length(self):
+        transport = _transport(lambda req: httpx.Response(200, json={
+            "status": "incomplete",
+            "incomplete_details": {"reason": "content_filter"},
+            "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "部分"}]}],
+        }))
+        result = await transport.complete(_ModelHttpPayload({"input": []}, "t"))
+        assert result["choices"][0]["finish_reason"] == "content_filter"
+
+    async def test_response_failed_stream_classifies_retryable_provider_error(self):
+        def sse_for(code):
+            return "\n\n".join([
+                "event: response.failed\ndata: " + json.dumps({
+                    "type": "response.failed",
+                    "response": {"status": "failed", "error": {"code": code}},
+                }),
+            ])
+        for code, expected in (("rate_limit_exceeded", ModelProviderFailureKind.UNAVAILABLE),
+                               ("server_error", ModelProviderFailureKind.UNAVAILABLE),
+                               ("invalid_api_key", ModelProviderFailureKind.AUTH_FAILED),
+                               ("unknown_error", ModelProviderFailureKind.REQUEST_REJECTED)):
+            transport = _transport(lambda req, code=code: httpx.Response(
+                200, text=sse_for(code), headers={"content-type": "text/event-stream"}))
+            with pytest.raises(ModelProviderFailureError) as caught:
+                async for _ in transport.stream(_ModelHttpPayload({"input": []}, "t")):
+                    pass
+            assert caught.value.kind is expected
+
+    async def test_stream_prefix_mismatch_fails_closed(self):
+        sse = "\n\n".join([
+            "event: response.output_text.delta\ndata: " + json.dumps({
+                "type": "response.output_text.delta", "delta": "皮影"}),
+            "event: response.completed\ndata: " + json.dumps({
+                "type": "response.completed", "response": {
+                    "status": "completed",
+                    "output": [{"type": "message", "content": [
+                        {"type": "output_text", "text": "完全不同的终帧"}]}],
+                }}),
+        ])
+        transport = _transport(lambda req: httpx.Response(
+            200, text=sse, headers={"content-type": "text/event-stream"}))
+        with pytest.raises(ModelProviderFailureError) as caught:
+            async for _ in transport.stream(_ModelHttpPayload({"input": []}, "t")):
+                pass
+        assert caught.value.kind is ModelProviderFailureKind.MALFORMED_RESPONSE
+
     async def test_stream_without_final_event_fails_closed(self):
         def handler(request):
             return httpx.Response(200, text=(

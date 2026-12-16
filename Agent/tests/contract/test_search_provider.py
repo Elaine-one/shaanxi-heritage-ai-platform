@@ -60,7 +60,8 @@ def test_default_search_falls_back_to_bing_when_duckduckgo_blocks():
             return httpx.Response(202, text="", headers={"content-type": "text/html; charset=utf-8"})
         assert request.url.host == "cn.bing.com"
         return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=(
-            '<html><ol><li class="b_algo"><h2><a href="https://example.org/qinqiang">'
+            '<html><head><title>秦腔 演出 - 搜索</title></head>'
+            '<ol><li class="b_algo"><h2><a href="https://example.org/qinqiang">'
             '秦腔演出资料</a></h2><p>摘要内容</p></li></ol></html>'))
     factory = lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
     result = asyncio.run(WebResearchTools(client_factory=factory).search("秦腔 演出", 3))
@@ -85,10 +86,35 @@ def test_fallback_preserves_primary_failure_when_both_providers_fail():
 def test_bing_provider_rejects_unsafe_links_without_valid_hits():
     def handle(request):
         return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
-            text=('<li class="b_algo"><h2><a href="http://127.0.0.1/private">伪造</a></h2>'
-                  '<p>本地地址</p></li>'))
+            text=('<html><head><title>陕西非遗 - 搜索</title></head>'
+                  '<li class="b_algo"><h2><a href="http://127.0.0.1/private">伪造</a></h2>'
+                  '<p>本地地址</p></li></html>'))
     factory = lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
     provider = BingHtmlSearchProvider(client_factory=factory)
     with pytest.raises(WebResearchError) as caught:
         asyncio.run(provider.search("陕西非遗", 3))
+    assert caught.value.error.details["failure_kind"] == "invalid_response"
+
+
+def test_bing_provider_unwraps_redirect_and_rejects_non_echo_page():
+    import base64
+    target = "https://example.org/qinqiang?id=7"
+    encoded = "a1" + base64.urlsafe_b64encode(target.encode()).decode().rstrip("=")
+    html = ('<html><head><title>秦腔 演出 - 搜索</title></head><ol><li class="b_algo">'
+            f'<h2><a href="https://www.bing.com/ck/a?u={encoded}&ntb=1">秦腔演出资料</a></h2>'
+            '<p>摘要</p></li></ol></html>')
+    def handle(request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=html)
+    factory = lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
+    result = asyncio.run(BingHtmlSearchProvider(client_factory=factory).search("秦腔 演出", 3))
+    assert result.hits[0].url == target
+
+    def captcha(request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
+            text='<html><head><title>Bing</title></head><li class="b_algo">'
+                 '<h2><a href="https://example.org/x">无关</a></h2></li></html>')
+    bad = BingHtmlSearchProvider(client_factory=lambda **kwargs: httpx.AsyncClient(
+        transport=httpx.MockTransport(captcha), **kwargs))
+    with pytest.raises(WebResearchError) as caught:
+        asyncio.run(bad.search("秦腔 演出", 3))
     assert caught.value.error.details["failure_kind"] == "invalid_response"
