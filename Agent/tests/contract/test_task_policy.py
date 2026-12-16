@@ -559,3 +559,41 @@ def test_provider_failure_after_report_save_does_not_fail_the_run():
     assert result.status is RunStatus.COMPLETED
     assert result.content == "攻略已生成并保存。"
     assert result.terminal_payload["business_outcome"] == "complete"
+
+
+def test_planning_update_note_prompts_incremental_edit_before_more_research():
+    """已有工作稿后连续只检索：提示先增量更新，不强制落稿或固定检索轮次。"""
+    from Agent.runtime.loop.support import _progress_notes
+
+    state = {
+        "tool_call_signatures": {},
+        "tool_signature_record_ids": {},
+        "no_progress_nudged": [],
+        "no_progress_rounds": 2,
+        "planning_active": True,
+        "planning_has_revision": True,
+    }
+    notes, nudged = _progress_notes(state, None)
+    texts = [str(note.get("content") or "") for note in notes]
+    assert any("增量" in text and "update_activity" in text for text in texts)
+    assert "apply_findings" in nudged
+    notes2, _ = _progress_notes({**state, "no_progress_nudged": nudged}, None)
+    assert not any("增量" in str(n.get("content") or "") for n in notes2)
+
+
+def test_report_task_never_receives_apply_findings_edit_nudge():
+    """报告任务不能编辑工作稿，规划轮的增量更新提示不得注入报告上下文。"""
+    from Agent.runtime.loop.support import _progress_notes
+
+    state = {
+        "tool_call_signatures": {},
+        "tool_signature_record_ids": {},
+        "no_progress_nudged": [],
+        "no_progress_rounds": 2,
+        "planning_active": True,
+        "planning_has_revision": True,
+    }
+    notes, nudged = _progress_notes(state, object())
+    texts = [str(note.get("content") or "") for note in notes]
+    assert not any("增量写入当前工作稿" in text for text in texts)
+    assert "apply_findings" not in nudged

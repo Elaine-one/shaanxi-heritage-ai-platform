@@ -120,7 +120,9 @@ def build_amap_mcp_tools(bundle) -> ReadToolBundle:
             name=AMAP_MCP_TOOL_PREFIX + spec.name,
             description=spec.description.strip(),
             input_schema=schema,
-            timeout_seconds=int(MCP_CALL_TIMEOUT_SECONDS) + 5,
-            idempotent=True,
+            # 共享高德节流槽串行化整次调用（含响应）以避免 QPS 限流；
+            # 工具超时须容纳同批多路排队与单次调用上限（仍受 Run 墙钟约束）。
+            timeout_seconds=int(MCP_CALL_TIMEOUT_SECONDS * 4) + 10,
+            idempotent=True, retryable=True,
         ), make_safe(make_handler(spec.name, capability), capability)))
     return ReadToolBundle(tuple(t.descriptor for t in tools), tuple(tools))

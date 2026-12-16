@@ -1093,6 +1093,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             usage_receipts=rt.usage_receipts,
             remaining_model_steps=step_limit - steps, is_cancelled=rt.is_cancelled,
             context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
+            task_key=task.key if task else None,
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
             budget=ModelBudget(remaining, task.output_tokens if task else derived_output_limit(remaining),
                 lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
@@ -1307,7 +1308,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 request_notes.append(system_note_entry(f"当前已保存的行程：{gap}"))
         # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
         # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
-        if int(state.get("model_steps", 0)) <= 3:
+        if int(state.get("model_steps", 0)) <= 3 and task is None:
             digest_note = _research_digest_note(rt, ctx.thread_id)
         else:
             digest_note = None
@@ -1370,6 +1371,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 0.0, (deadline - utc_now()).total_seconds()),
             usage_receipts=rt.usage_receipts,
             allowed_tools=_stage_allowed_tools(rt, task),
+            task_key=task.key if task else None,
             turn_claim_enabled=claim_active,
             stream_sink=(emit_stream_delta if stream_visible else None),
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),

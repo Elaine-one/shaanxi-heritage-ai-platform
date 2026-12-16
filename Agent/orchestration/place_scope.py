@@ -18,8 +18,8 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan, Place
 from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope
 from Agent.domain.itinerary.location_disambiguation import city_of, is_province_name, province_of
 
-__all__ = ["build_place_scope", "place_scope_from_records",
-           "verify_plan_places", "working_place_scope"]
+__all__ = ["build_place_scope", "load_place_scope_records",
+           "place_scope_from_records", "verify_plan_places", "working_place_scope"]
 
 _LOCATION_TOOLS = ("lookup_travel_location", "lookup_travel_route",
                    "lookup_travel_transit", "lookup_travel_weather")
@@ -148,9 +148,8 @@ def _merge(evidence):
     return regions
 
 
-def build_place_scope(research_store, *, thread_id, actor_user_id, plan: ActivityPlan,
-                      fallback="unknown") -> PlaceScope:
-    """读取 thread/owner 内的 provider 记录，构建地点归属。"""
+def load_place_scope_records(research_store, *, thread_id, actor_user_id):
+    """按工具读取最多 60 条地点相关研究记录；长会话不被最新 200 条截断。"""
     rows = []
     for tool_name in _LOCATION_TOOLS:
         offset = 0
@@ -161,6 +160,14 @@ def build_place_scope(research_store, *, thread_id, actor_user_id, plan: Activit
             if len(batch) < 20:
                 break
             offset += 20
+    return rows
+
+
+def build_place_scope(research_store, *, thread_id, actor_user_id, plan: ActivityPlan,
+                      fallback="unknown") -> PlaceScope:
+    """读取 thread/owner 内的 provider 记录，构建地点归属。"""
+    rows = load_place_scope_records(
+        research_store, thread_id=thread_id, actor_user_id=actor_user_id)
     return place_scope_from_records(rows, plan, fallback=fallback)
 
 
@@ -186,15 +193,19 @@ def place_scope_from_records(rows, plan: ActivityPlan, *, fallback="unknown") ->
                       fallback=fallback)
 
 
-def working_place_scope(research_store, *, thread_id, actor_user_id, plan):
+def working_place_scope(research_store, *, thread_id, actor_user_id, plan,
+                        records=None):
     """工作稿读模型用的地点归属；不可用时返回 ``None`` 保持结构性假设。
 
     读模型不是交付路径：研究仓储未装配或读取失败时降级为旧的结构性
     身份推导（``findings`` 会标注地点未核实），不阻断工作稿读取。
+    调用方已加载研究记录时可传 ``records``，避免同一视图重复查询仓储。
     """
     if research_store is None or plan is None:
         return None
     try:
+        if records is not None:
+            return place_scope_from_records(records, plan, fallback="structural")
         return build_place_scope(
             research_store, thread_id=thread_id,
             actor_user_id=actor_user_id, plan=plan, fallback="structural")

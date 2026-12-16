@@ -67,15 +67,21 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
     snapshot = working_snapshot(planning, _plan_repo(deps), thread_id, actor)
     from Agent.orchestration.place_scope import working_place_scope
     research_store = getattr(deps, "research_store", None)
+    from Agent.orchestration.place_scope import load_place_scope_records
+    from Agent.orchestration.report_readiness import (
+        load_thread_research_records, predict_report_readiness,
+    )
+    records = load_thread_research_records(research_store, thread_id, actor)
+    scope_records = (load_place_scope_records(
+        research_store, thread_id=thread_id, actor_user_id=actor)
+        if research_store is not None else None)
     scope = working_place_scope(
         research_store,
-        thread_id=thread_id, actor_user_id=actor, plan=snapshot[3])
+        thread_id=thread_id, actor_user_id=actor, plan=snapshot[3],
+        records=scope_records)
     revision = snapshot[2]
-    prediction = None
-    if revision is not None:
-        from Agent.orchestration.report_readiness import predict_thread_report_readiness
-        prediction = predict_thread_report_readiness(
-            research_store, thread_id, actor, revision.payload)
+    prediction = (predict_report_readiness(revision.payload, records)
+                  if revision is not None else None)
     return working_view(*snapshot, place_scope=scope, report_prediction=prediction)
 
 

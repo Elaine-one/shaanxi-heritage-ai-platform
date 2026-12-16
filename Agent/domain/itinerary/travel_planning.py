@@ -1390,6 +1390,16 @@ _SAFE_UNAVAILABLE_CAPABILITIES = frozenset(
     {"geocoding", "route", "distance", "poi", "weather", "transit",
      "itinerary", "report"}
 )
+#: 受控失败原因（只允许稳定枚举，不透传上游正文/异常信息）。
+_SAFE_UNAVAILABLE_REASONS = frozenset({
+    "rate_limited", "quota_exhausted", "timeout", "transport_error",
+    "upstream_error", "invalid_response",
+})
+_REASON_MESSAGES = {
+    "rate_limited": "地图查询频率受限：先复用已有资料，不要立即重复同一查询，稍后再试",
+    "quota_exhausted": "地图查询额度已用尽：先复用已有资料，稍后或联系管理员处理",
+    "timeout": "地图查询超时，请先复用已有资料，稍后再试",
+}
 
 
 def validate_unavailable_capability(value: str) -> str:
@@ -1409,27 +1419,37 @@ def validate_unavailable_capability(value: str) -> str:
 
 def provider_unavailable_error(
     *, retryable: bool = True, details: dict | None = None,
+    reason: str | None = None,
 ) -> HarnessRuntimeError:
-    """provider 未配置/超时/失败的统一错误（固定安全文案）。
+    """provider 未配置/超时/失败的统一错误（安全文案）。
 
-    ``details`` 仅允许 ``{"capability": <受控能力名>}``；禁止 provider
-    名、URL、密钥、headers、异常正文、完整请求体及任意自定义键。守卫在
-    工厂内执行，不能只依赖 adapter 调用方自觉脱敏。
+    ``details`` 仅允许 ``{"capability": <受控能力名>}`` 以及可选的原因
+    枚举 ``reason``；禁止 provider 名、URL、密钥、headers、异常正文、
+    完整请求体及任意自定义键。守卫在工厂内执行，不能只依赖 adapter
+    调用方自觉脱敏。
     """
+    if reason is not None and reason not in _SAFE_UNAVAILABLE_REASONS:
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="规划能力错误原因不合法",
+        )
     if details is not None:
         if (
             not isinstance(details, dict)
-            or set(details) != {"capability"}
+            or not {"capability"} <= set(details) <= {"capability", "reason"}
             or details["capability"] not in _SAFE_UNAVAILABLE_CAPABILITIES
+            or ("reason" in details and details["reason"] not in _SAFE_UNAVAILABLE_REASONS)
         ):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="规划能力错误详情不合法",
             )
+    final_details = dict(details) if details is not None else None
+    if reason is not None:
+        final_details = {**(final_details or {}), "reason": reason}
     return HarnessRuntimeError.from_error(
         code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-        message=_PROVIDER_UNAVAILABLE_MESSAGE,
+        message=_REASON_MESSAGES.get(reason, _PROVIDER_UNAVAILABLE_MESSAGE),
         retryable=retryable,
-        details=details,
+        details=final_details,
     )
 
 

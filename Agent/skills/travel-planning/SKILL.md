@@ -20,6 +20,7 @@ allowed-tools:
   - lookup_travel_route
   - amap_maps_around_search
   - amap_maps_text_search
+  - amap_maps_search_detail
   - ask_user
 metadata:
   version: 3.1.0

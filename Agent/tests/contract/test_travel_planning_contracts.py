@@ -785,3 +785,16 @@ class TestHeritageQuerySpec:
                 return ()
 
         assert not isinstance(_HalfReader(), HeritageQueryReader)
+
+
+class TestProviderUnavailableReason:
+    def test_reason_is_safe_enum_and_maps_message(self):
+        error = provider_unavailable_error(
+            details={"capability": "poi"}, reason="rate_limited")
+        assert error.error.details == {"capability": "poi", "reason": "rate_limited"}
+        assert error.retryable is True
+        assert "频率受限" in error.error.message
+
+    def test_unknown_reason_rejected(self):
+        with pytest.raises(HarnessRuntimeError, match="原因不合法"):
+            provider_unavailable_error(details={"capability": "poi"}, reason="raw upstream")

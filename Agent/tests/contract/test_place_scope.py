@@ -168,3 +168,19 @@ def test_structural_fallback_is_opt_in_only():
                               fallback="structural")
     assert scope.membership(value.days[0].items[0].destination, value.departure) == "away"
     assert scope.confidence_of(value.days[0].items[0].destination, value.departure) == "structural"
+
+
+def test_working_place_scope_preserves_unwired_semantics_and_reuses_records():
+    from Agent.orchestration.place_scope import working_place_scope
+
+    value = plan(["西安市", "宝鸡市"])
+    # 研究仓储未装配：保持既有 None（调用方降级为无地点作用域），不能因
+    # 传入空 records 就悄悄变成 structural。
+    assert working_place_scope(
+        None, thread_id=THREAD, actor_user_id=ACTOR, plan=value, records=[]) is None
+    store = Store([])
+    scope = working_place_scope(
+        store, thread_id=THREAD, actor_user_id=ACTOR, plan=value, records=[])
+    assert scope is not None
+    assert scope.fallback == "structural"
+    assert store.calls == []

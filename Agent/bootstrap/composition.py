@@ -189,19 +189,25 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
             try:
                 snapshot = working_snapshot(
                     planning_store, plan_store, thread_id, actor_user_id)
-                from Agent.orchestration.place_scope import working_place_scope
-                scope = working_place_scope(
-                    research_store, thread_id=thread_id,
-                    actor_user_id=actor_user_id, plan=snapshot[3])
+                from Agent.orchestration.place_scope import (
+                    load_place_scope_records, working_place_scope,
+                )
                 from Agent.orchestration.report_readiness import (
                     predict_report_readiness, load_thread_research_records,
                 )
+                records = load_thread_research_records(
+                    research_store, thread_id, actor_user_id)
+                scope_records = (load_place_scope_records(
+                    research_store, thread_id=thread_id,
+                    actor_user_id=actor_user_id)
+                    if research_store is not None else None)
+                scope = working_place_scope(
+                    research_store, thread_id=thread_id,
+                    actor_user_id=actor_user_id, plan=snapshot[3],
+                    records=scope_records)
                 revision = snapshot[2]
                 prediction = (
-                    predict_report_readiness(
-                        revision.payload,
-                        load_thread_research_records(
-                            research_store, thread_id, actor_user_id))
+                    predict_report_readiness(revision.payload, records)
                     if revision is not None else None)
                 view = working_view(*snapshot, place_scope=scope,
                                     report_prediction=prediction)

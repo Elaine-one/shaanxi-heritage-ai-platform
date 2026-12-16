@@ -344,21 +344,16 @@
     }
 
     function answerError(code, status) {
-        // 终态码文案与双页共用同一来源（shared/notice-copy.js）；限流是
-        // 问答端点专属码，不在共享词表内，单独保留。
-        if (code === 'KNOWLEDGE_RATE_LIMITED' || (status === 429 && !code)) {
-            return '现在提问的人较多，请稍后再试。';
-        }
-        // 共享文案里「已记录的内容不会丢」是工作台落库口径，本挂件不落库，
-        // 该码保留本地措辞（其余码与双页同源）。
-        if (code === 'MODEL_PROVIDER_REJECTED') {
-            return '这次没能回答上来，换个问法再试试。';
-        }
-        if (window.C71NoticeCopy) return window.C71NoticeCopy.statusCopy(code);
+        // 轻量问答是无状态、无工具、无 Run 的一次性请求；不复用工作台
+        // 「发继续/已记录内容不会丢」等 Harness 语义文案，保持独立措辞。
+        if (status === 429 && !code) return '现在提问的人较多，请稍后再试。';
         const messages = {
+            KNOWLEDGE_RATE_LIMITED: '现在提问的人较多，请稍后再试。',
             KNOWLEDGE_DEGRADED: '知识库暂时无法访问，请稍后再试。',
             MODEL_PROVIDER_UNAVAILABLE: '回答服务暂时不可用，请稍后再试。',
-            MODEL_PROVIDER_REJECTED: '回答服务暂时不可用，请稍后再试。',
+            MODEL_PROVIDER_REJECTED: '这次没能回答上来，换个问法再试试。',
+            RUN_LIMIT_EXCEEDED: '回答超过本次处理上限，请缩短问题或稍后再试。',
+            RUN_FAILED: '回答没能完成，请稍后再试。',
         };
         return messages[code] || '问答暂时不可用，请稍后再试。';
     }

@@ -32,7 +32,12 @@ class PlanningStateModel:
         if not request.actor_user_id or not isinstance(request.context, ContextOutput):
             return request
         try:
-            guidance = self._guidance_provider(request.thread_id, request.actor_user_id)
+            # 报告任务与规划任务职责隔离：报告阶段不注入规划草稿/update_draft
+            # guidance（工作稿由 read_working_draft 读取，任务注记提供事实与
+            # 研究摘要），避免规划话术和整份草稿 JSON 在报告每步重复占用上下文。
+            guidance = (None if getattr(request, "task_key", None) == "report"
+                        else self._guidance_provider(
+                            request.thread_id, request.actor_user_id))
             # T2-4：静态核与动态部分分离——core 段逐字节稳定（provider 前
             # 缀缓存计费基础，§8.2.g）；日期与规划 guidance 走 reminder 通
             # 道（独立 system 消息、稳定次序，原位替换不破坏静态核前缀）。

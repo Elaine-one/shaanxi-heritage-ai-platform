@@ -237,6 +237,9 @@ class ModelRequest:
     # 并解析为 ModelResponse.turn_claim。缺省关闭，普通请求行为不变；启用
     # 只能由装配方按请求设置，不读提示词、不建环境开关。
     turn_claim_enabled: bool = False
+    #: 当前阶段任务键（如 report）。仅用于上下文装配按职责隔离（报告任务
+    #: 不再注入规划 guidance）；None=普通对话/规划。
+    task_key: str | None = None
 
 
 @dataclass(frozen=True)

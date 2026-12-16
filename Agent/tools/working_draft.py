@@ -63,31 +63,13 @@ def build_read_working_draft_tool(resolver, place_scope_provider=None,
 
 #: 六个编辑工具共享的绑定规则（各工具说明的后缀，单一来源防漂移）。
 _EDIT_COMMON_RULES = (
-    "传最新 expected_revision_id 和 expected_draft_version（即 requirements_version）；"
-    "首次没有工作版本时 expected_revision_id 必须传 JSON null。"
-    "replace_itinerary_days/add_activities 只新增活动，不能传 activity_id（新活动编号由服务端生成）；"
-    "修改/移动/删除已有活动分别使用 update_activity/move_activity/remove_activities 的 activity_id 定位。"
-    "编辑不增加需求版本；手选项目不可静默删替。heritage 活动的 heritage_id 只能来自"
-    "手选/收藏，或 observation_ids 中至少一条本会话真实知识查询记录（该记录结果包含同一"
-    " heritage_id）；查询项目只写编号、不填 observation_ids 会被拒绝——把查询返回的 "
-    "research_record_status.record_id 填入该活动的 observation_ids 再提交。"
-    "**资料库没有的项目不要标成 heritage**：只有知识查询实际返回了该项目（拿到 heritage_id）"
-    "才用 kind=heritage；库外的手艺/作坊/村落实地体验按 poi（或 optional/rest）安排并写 place，"
-    "不要为一个查不到的项目反复重试。route_record_id 只能引用当前会话的真实 "
-    "lookup_travel_route，且同一条记录必须同时写入该交通活动的 observation_ids；"
-    "不能提交测量数字或已核实标记。交通活动的 origin 必须等于前一落点（非交通活动的"
-    "地点变化按顺序停留推进，可不必补交通）；rest/lodging 无 place 不改变落点；"
-    "住宿未定时不要编造酒店 POI，可用已知城市/区域名作为 rest/lodging 的 place，"
-    "或保持无 place 并把下一条交通起点写成前一落点。行政区/城市名不能替代具体"
-    "景点/餐饮 POI 的 place_id/name。"
-    "成功结果包含 change_summary（operation/day_index/changed_fields/working_revision_id/"
-    "saved_statement）；同一轮多次提交时保存状态以**最后一次成功回执**为准，失败回执"
-    "只说明那一次未落稿。最终回复必须分层描述：①用户目标是否全部完成；②哪些修改已"
-    "保存（按最后成功回执）；③哪些尝试失败、哪些内容仍未完成。变化描述必须以 "
-    "change_summary.since_run_start 为基准（用户请求开始时的工作稿），不要只引用最后"
-    "一次提交的差异。不确定当前稿内容时先 read_working_draft 回读，不要凭失败印象"
-    "断言保存状态；不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。")
-
+    "传当前 expected_revision_id 与 expected_draft_version；首次没有工作版本时 "
+    "expected_revision_id 必须传 JSON null。新增活动不要传 activity_id（由服务端生成），"
+    "修改/移动/删除已有活动用 activity_id 定位；编辑不增加需求版本，手选收藏不可静默删替。"
+    "heritage/route 证据绑定、位置链、失败修复与最终回复口径见规划/修订技能、"
+    "工具返回的 next_step 与成功回执：成功结果含 saved_statement 与 change_summary，"
+    "同一轮多次提交以最后一次成功回执为准，变化描述以 change_summary.since_run_start 为准；"
+    "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。")
 
 def _edit_item_schema(properties, *, require_day: bool = False):
     # 新活动的 activity_id 由服务端生成：replace/add 的 item 不暴露该字段，
@@ -164,7 +146,7 @@ def edit_working_draft_descriptors():
             "删除活动：activity_ids 批量删除（一次一个或多个）；"
             "也可传单个 activity_id。定位只需 activity_id（工具按其所属日定位）。")
             + _EDIT_COMMON_RULES,
-            input_schema={"type": "object", "$defs": defs, "properties": {
+            input_schema={"type": "object", "properties": {
                 **version_props,
                 "activity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "activity_id": revision_id_prop,
@@ -175,7 +157,7 @@ def edit_working_draft_descriptors():
         ToolDescriptor(name="reorder_activities", description=(
             "调整某天内全部活动的顺序：day_index + activity_ids 按新顺序"
             "全量列出该日全部活动（不多不少）。" + _EDIT_COMMON_RULES),
-            input_schema={"type": "object", "$defs": defs, "properties": {
+            input_schema={"type": "object", "properties": {
                 **version_props,
                 "day_index": {"type": "integer", "minimum": 1},
                 "activity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
@@ -186,7 +168,7 @@ def edit_working_draft_descriptors():
             "跨天移动单个活动：activity_id 定位（工具按其所属日定位），"
             "target_day_index 为目标日期，position 可选（目标日插入位置）。"
             + _EDIT_COMMON_RULES),
-            input_schema={"type": "object", "$defs": defs, "properties": {
+            input_schema={"type": "object", "properties": {
                 **version_props,
                 "activity_id": revision_id_prop,
                 "day_index": {"type": "integer", "minimum": 1},

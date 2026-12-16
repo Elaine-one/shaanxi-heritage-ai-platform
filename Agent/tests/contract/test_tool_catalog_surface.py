@@ -154,3 +154,25 @@ class TestSearchToolsTool:
         with pytest.raises(HarnessRuntimeError) as exc:
             asyncio.run(build_search_tools_tool(None).func(query="x"))
         assert exc.value.code is ErrorCode.VALIDATION_ERROR
+
+
+def test_search_tools_in_mixed_catalog_only_searches_deferred_tools():
+    """带延迟目录时，常驻工具已在工具列表里，search_tools 不再重复返回其 schema。"""
+    from Agent.core.contracts import ToolDescriptor
+    from Agent.runtime.tool_catalog import StaticToolCatalog
+    from Agent.tools.skill_tools import build_search_tools_tool
+
+    def descriptor(name, description):
+        return ToolDescriptor(
+            name=name, description=description,
+            input_schema={"type": "object", "properties": {}},
+            timeout_seconds=5, idempotent=True)
+
+    catalog = StaticToolCatalog([
+        descriptor("ask_user", "向用户提问并确认需求"),
+        descriptor("query_heritage", "按名称查询非遗项目"),
+    ], deferred=("query_heritage",))
+    result = asyncio.run(build_search_tools_tool(catalog).func(query="提问 项目"))
+    names = [row["name"] for row in result["matches"]]
+    assert "query_heritage" in names
+    assert "ask_user" not in names

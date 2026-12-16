@@ -429,14 +429,27 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
             "（调用 replace_itinerary_days 提交锚点安排，地点复用真实 place_id，地点变化写显式 transport），"
             "再逐日补细节；不要把所有候选的详情都查完才开始落稿。"))
         nudged.append("no_revision")
+    # 已有工作稿但连续多轮只检索、不更新：先增量应用已有事实，再继续补缺口。
+    # 不强制落稿、不限制检索轮次；仅把研究拉回工作稿缺口，避免所有查证
+    # 攒到最后一次编辑（预算/墙钟耗尽时工作稿仍停在首版）。每 Run 一次。
+    if (task is None and state.get("planning_active")
+            and state.get("planning_has_revision")
+            and rounds >= 2 and "apply_findings" not in nudged
+            and len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN):
+        notes.append(system_note_entry(
+            "已连续多轮只检索、没有更新工作稿。请先把已查到的可用事实增量写入当前"
+            "工作稿（update_activity/add_activities 只改受影响的日期或活动），"
+            "再继续补剩余缺口；不要等所有细节查完再一次性更新，也不要重复查询已有记录。"))
+        nudged.append("apply_findings")
     # 报告任务有明确交付义务；普通对话只有在已经动过规划工具（本轮确实
     # 在排工作稿）时才有同样义务。纯咨询轮不提示，避免把问答推向交付。
     owing_delivery = task is not None or bool(state.get("planning_active"))
     if owing_delivery and rounds >= _STERILE_ROUND_THRESHOLD and "sterile" not in nudged:
         if len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN:
             if task is not None:
-                text = (f"已连续 {rounds} 轮只有检索、没有推进工作稿或交付。请停下来整理已有资料："
-                        "先按已查事实修改工作稿并核对时间/位置链，再生成保存；若资料确实不足，"
+                text = (f"已连续 {rounds} 轮只有检索、没有推进任务或交付。请停下来整理已有资料："
+                        "按当前阶段契约直接推进并保存/交付（报告任务基于现有工作稿与研究记录"
+                        "撰写并调用保存工具，不能修改工作稿或重复读取同一批记录）；若资料确实不足，"
                         "说明缺口并向用户确认，不要继续用新关键词检索。")
             else:
                 text = (f"已连续 {rounds} 轮只有检索、没有推进工作稿。请停下来整理已有资料："

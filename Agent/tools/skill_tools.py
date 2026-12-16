@@ -135,13 +135,18 @@ def build_search_tools_tool(catalog: Any) -> AsyncTool:
         exact = query.strip().lower()
         scored: list[tuple[int, str, Any]] = []
         permitted = (execution_context or {}).get("_allowed_tool_names")
-        for entry in catalog.list_tools():
-            # 延迟加载形态返回名字（str），非延迟形态返回描述符——两者都要能搜，
-            # 否则非延迟目录会静默返回空结果（把描述符当名字去 get 必然取不到）。
+        entries = list(catalog.list_tools())
+        # 混合目录（延迟加载）里常驻工具的完整 schema 已在工具列表里：
+        # search_tools 只搜索隐藏的延迟工具，避免把同一 schema 再塞进
+        # 工具结果并晋升重复项（普通目录仍可搜全部，兼容直接构造的测试）。
+        deferred_only = any(isinstance(entry, str) for entry in entries)
+        for entry in entries:
             if isinstance(entry, str):
                 name = entry
                 descriptor = catalog.get(name)
             else:
+                if deferred_only:
+                    continue
                 descriptor = entry
                 name = descriptor.name
             if descriptor is None:

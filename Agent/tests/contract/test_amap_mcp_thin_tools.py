@@ -289,3 +289,10 @@ def test_registered_name_constants_match_allowlist_derivation():
         if key.startswith("AMAP_MCP_REGISTERED_")
     }
     assert declared == derived
+
+
+def test_thin_read_tools_opt_into_executor_retry():
+    bundle = _specs_bundle([_spec("maps_text_search")], client=_RecordingClient())
+    tool = _tool_map(bundle)["amap_maps_text_search"]
+    assert tool.descriptor.idempotent is True
+    assert tool.descriptor.retryable is True

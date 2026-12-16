@@ -20,8 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
-import weakref
 from typing import Sequence
 
 import httpx
@@ -38,6 +36,7 @@ from Agent.domain.itinerary.travel_planning import (
     RouteSummary,
     provider_unavailable_error,
 )
+from Agent.infrastructure.travel.amap_rate_limit import amap_request_slot
 from Agent.runtime import HarnessRuntimeError
 
 __all__ = ["AmapGeocodingAdapter", "AmapRouteAdapter"]
@@ -57,20 +56,6 @@ _MIN_REQUEST_INTERVAL_SECONDS = 0.35
 _RATE_LIMIT_INFOCODES = frozenset({"10019", "10020", "10021"})
 _DAILY_QUOTA_INFOCODES = frozenset({"10003"})
 _RATE_LIMIT_BACKOFF_SECONDS = 1.0
-
-# 按键节流（geocoding/route/transit 共用同一个 key）。按事件循环保存，
-# 避免模块级 asyncio.Lock 绑定到已关闭的 loop（测试大量使用 asyncio.run）。
-_throttle_states: "weakref.WeakKeyDictionary[object, dict]" = weakref.WeakKeyDictionary()
-
-
-def _throttle_state() -> dict:
-    loop = asyncio.get_running_loop()
-    state = _throttle_states.get(loop)
-    if state is None:
-        state = {"lock": asyncio.Lock(), "last": 0.0}
-        _throttle_states[loop] = state
-    return state
-
 
 def _unavailable_from_payload(payload: object, capability: str):
     """业务错误 → 能力错误；日配额耗尽标记为不可重试（避免模型螺旋）。"""
@@ -126,21 +111,13 @@ class _AmapRestBase:
         client = await self._ensure_client()
         request_params = dict(params)
         request_params["key"] = self._api_key
-        state = _throttle_state()
         # 有界重试：网络级/5xx/429 一次，QPS 业务限流再退避一次。
         for attempt in range(3):
             try:
-                async with state["lock"]:
-                    wait = _MIN_REQUEST_INTERVAL_SECONDS - (
-                        time.monotonic() - state["last"])
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                    try:
-                        response = await client.get(
-                            f"{self._base_url}{path}", params=request_params,
-                        )
-                    finally:
-                        state["last"] = time.monotonic()
+                async with amap_request_slot(_MIN_REQUEST_INTERVAL_SECONDS):
+                    response = await client.get(
+                        f"{self._base_url}{path}", params=request_params,
+                    )
             except asyncio.CancelledError:
                 raise
             except httpx.HTTPError as exc:

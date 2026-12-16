@@ -230,6 +230,8 @@ class ReportTaskPolicy:
                 "核心公开信息（已定活动的开放时间、路线是否可测）确实缺失时做一次必要核对即可。"
                 "各日解说简洁完整，控制在单步输出上限内，随后立即通过 "
                 "save_travel_report(operation_id, title, content) 保存完整内容。"
+                "单步输出上限 16384 tokens（含思考过程）：不要为了追求篇幅写到超限，"
+                "优先保证结构完整、可一次保存；重复套话和逐日流水账一律省略。"
                 "只写用户明确给出的数量；不要推断车辆数、座位数、门票张数等未明确条件。"
                 "content 用 Markdown，包含 `## 总览`、`### 第 1 天` 到 `### 第 N 天`、"
                 "`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认`；逐日部分只写解说、看点、"
@@ -261,7 +263,7 @@ class ReportTaskPolicy:
             token_budget=600000, model_steps=35, tool_rounds=30,
             allowed_tools=REPORT_STAGE_TOOLS,
             wall_seconds=900,
-            reserve_tokens=64000, reserve_steps=3, reserve_seconds=90, output_tokens=8192,
+            reserve_tokens=64000, reserve_steps=3, reserve_seconds=90, output_tokens=16384,
             pending_instruction=pending_instruction,
             status=status, summary=summary, operation_id=operation["operation_id"] if operation else None,
             input_state={**{key: operation[key] for key in (

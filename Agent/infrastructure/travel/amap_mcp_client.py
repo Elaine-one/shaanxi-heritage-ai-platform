@@ -40,6 +40,7 @@ from Agent.domain.itinerary.travel_planning import (
     provider_unavailable_error,
     validate_unavailable_capability,
 )
+from Agent.infrastructure.travel.amap_rate_limit import amap_request_slot
 from Agent.runtime import HarnessRuntimeError
 
 __all__ = [
@@ -84,6 +85,20 @@ MCP_CALL_TIMEOUT_SECONDS = 25.0
 
 _MCP_SHUTDOWN_TIMEOUT_SECONDS = 5.0
 _MCP_CANCEL_JOIN_TIMEOUT_SECONDS = 1.0
+
+
+def _classify_upstream_error(text: str) -> str:
+    """把高德业务错误文本归入受控原因；不保存/回传上游正文。"""
+    upper = str(text or "").upper()
+    if any(token in upper for token in
+           ("CUQPS", "QPS", "RATE_LIMIT", "RATE LIMIT", "TOO MANY")):
+        return "rate_limited"
+    if any(token in upper for token in
+           ("10003", "DAILY", "QUOTA", "OVER_LIMIT")):
+        return "quota_exhausted"
+    if any(token in upper for token in ("TIMEOUT", "TIMED OUT")):
+        return "timeout"
+    return "upstream_error"
 
 
 def _mcp_sdk():
@@ -280,15 +295,26 @@ class AmapMcpClient:
         await self.open(capability=capability)
         session = self._session
         try:
-            result = await asyncio.wait_for(
-                session.call_tool(name, dict(arguments)),
-                timeout=self._call_timeout,
-            )
+            # 与 REST 共用同一高德 key 的节流槽：高德 QPS 很低，模型一批并发
+            # 调用会瞬时触发 CUQPS_HAS_EXCEEDED_THE_LIMIT；串行化起点并保持
+            # 最小间隔，不把限流伪装成“能力不可用”。
+            async with amap_request_slot():
+                result = await asyncio.wait_for(
+                    session.call_tool(name, dict(arguments)),
+                    timeout=self._call_timeout,
+                )
         except asyncio.CancelledError:
             raise
+        except asyncio.TimeoutError:
+            _LOG.warning("地图工具 %s 调用超时", name)
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason="timeout",
+            ) from None
         except Exception as exc:
             _LOG.warning("地图工具 %s 调用失败：%s", name, type(exc).__name__)
-            raise provider_unavailable_error(details={"capability": capability})
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason="transport_error",
+            ) from None
         return self._extract_object(name, result, capability)
 
     async def list_tools(self, *, capability: str = "poi") -> tuple[McpToolSpec, ...]:
@@ -317,10 +343,15 @@ class AmapMcpClient:
                 )
             except asyncio.CancelledError:
                 raise
+            except asyncio.TimeoutError:
+                _LOG.warning("地图工具清单获取超时")
+                raise provider_unavailable_error(
+                    details={"capability": capability}, reason="timeout",
+                ) from None
             except Exception as exc:
                 _LOG.warning("地图工具清单获取失败：%s", type(exc).__name__)
                 raise provider_unavailable_error(
-                    details={"capability": capability}
+                    details={"capability": capability}, reason="transport_error",
                 ) from None
             for tool in getattr(result, "tools", None) or ():
                 name = getattr(tool, "name", None)
@@ -344,8 +375,19 @@ class AmapMcpClient:
     def _extract_object(name: str, result: Any, capability: str) -> dict:
         """从工具返回中取出 JSON 对象（形态不符一律 fail-closed）。"""
         if getattr(result, "isError", False):
-            _LOG.warning("地图工具 %s 返回错误状态", name)
-            raise provider_unavailable_error(details={"capability": capability})
+            error_text = ""
+            for block in getattr(result, "content", ()) or ():
+                if getattr(block, "type", None) == "text":
+                    candidate = getattr(block, "text", None)
+                    if isinstance(candidate, str) and candidate.strip():
+                        error_text = candidate.strip()
+                        break
+            reason = _classify_upstream_error(error_text)
+            _LOG.warning("地图工具 %s 返回错误状态（reason=%s）", name, reason)
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason=reason,
+                retryable=(reason not in {"quota_exhausted"}),
+            )
         text: str | None = None
         for block in getattr(result, "content", ()) or ():
             if getattr(block, "type", None) != "text":
@@ -356,13 +398,19 @@ class AmapMcpClient:
                 break
         if text is None:
             _LOG.warning("地图工具 %s 未返回文本内容", name)
-            raise provider_unavailable_error(details={"capability": capability})
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason="invalid_response",
+            )
         try:
             payload = json.loads(text)
         except ValueError:
             _LOG.warning("地图工具 %s 正文非 JSON", name)
-            raise provider_unavailable_error(details={"capability": capability})
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason="invalid_response",
+            )
         if not isinstance(payload, dict):
             _LOG.warning("地图工具 %s 正文非 JSON 对象", name)
-            raise provider_unavailable_error(details={"capability": capability})
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason="invalid_response",
+            )
         return payload

@@ -400,3 +400,24 @@ def test_planning_projection_preserves_turn_claim_request_flag():
     asyncio.run(wrapped.step(request))
     assert seen[-1].turn_claim_enabled is True
     assert seen[-1].context is not ctx  # 经过组装投影，不是原对象
+
+
+def test_report_task_skips_planning_guidance_but_keeps_core_and_date():
+    seen = []
+
+    class Model:
+        async def step(self, request):
+            seen.append(request)
+            return ModelResponse(content="ok", done=True)
+
+    def forbidden_provider(thread_id, actor_user_id):
+        raise AssertionError("报告任务不应注入规划 guidance")
+
+    wrapped = PlanningStateModel(Model(), forbidden_provider)
+    ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[])
+    request = ModelRequest(thread_id="t1", run_id="r1", context=ctx,
+                           actor_user_id="u1", task_key="report")
+    asyncio.run(wrapped.step(request))
+    text = _system_text(seen[-1])
+    assert "旅行顾问" in text and "今天是" in text
+    assert "当前草稿编号" not in text

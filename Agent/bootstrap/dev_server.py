@@ -331,18 +331,24 @@ def _load_dev_model_and_verify_url(
     # 也传给组合根（allowed_tools 解析与 executor 授权同源）。fake 工厂
     # 路径（测试）不消费目录，但传入保持装配路径单一。
     # 延迟加载：低频工具的完整 input_schema 不进每步重发的工具列表，由模型经
-    # search_tools 按需拉取。21 个工具的完整 schema 每步重发约 5.3k est tokens，
-    # 而其中多数工具在一次 Run 里不会被调用（对齐 Claude Code 的 deferred 工具、
+    # search_tools 按需拉取。编辑/工作稿工具（6 个合计约 2.2 万字符）和
+    # 高德 MCP 薄工具只在对应技能加载后经 allowed-tools 晋升，避免普通问答
+    # 每步为用不到的工具 schema 付费（对齐 Claude Code 的 deferred 工具、
     # deepseek-harness 的 tool_search）。
     #
-    # 判定口径是**使用频率**，不是"看起来高级"：核心工具（提问、读/写草稿、
-    # 取收藏、开始规划、取技能）必须常驻，否则模型连"该调什么"都要多花一轮。
+    # 判定口径是**使用频率与阶段**：核心工具（提问、收藏、开始/更新需求、
+    # 取技能）常驻；规划/修订技能声明编辑工具后自动晋升。
+    from Agent.runtime.tool_names import EDIT_TOOL_NAMES as _EDIT_TOOL_NAMES
     _DEFERRED_TOOLS = frozenset({
         "query_heritage_graph",
         "search_heritage_knowledge", "lookup_travel_location",
         "lookup_travel_weather", "lookup_travel_places",
         "lookup_travel_route", "lookup_travel_transit",
         "internet_search", "fetch_webpage",
+        *_EDIT_TOOL_NAMES,
+        "amap_maps_regeocode", "amap_maps_direction_walking",
+        "amap_maps_direction_bicycling", "amap_maps_around_search",
+        "amap_maps_text_search", "amap_maps_search_detail",
     })
     tool_catalog = StaticToolCatalog([
         build_ask_user_descriptor(),
