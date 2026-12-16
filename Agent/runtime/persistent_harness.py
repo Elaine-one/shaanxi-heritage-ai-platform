@@ -427,6 +427,8 @@ class PersistentHeritageHarness:
         failure_notice: bool = True,
         counters: "ThreadCounters | None" = None,
         budget_exhausted: bool = False,
+        planning_active: bool = False,
+        planning_delivery_requested: bool = False,
     ) -> None:
         """唯一的状态终结路径（镜像 InMemory 语义）。
 
@@ -572,6 +574,10 @@ class PersistentHeritageHarness:
             run_coordination={"run_id": run_id, "status": status.value,
                               "budget_exhausted": bool(budget_exhausted),
                               "planning_incomplete": planning_incomplete,
+                              # 规划上下文快照（含技术失败/取消的 Run）：
+                              # 下一次「继续」按状态识别规划续作，不依赖正则。
+                              "planning_active": bool(planning_active),
+                              "planning_delivery_requested": bool(planning_delivery_requested),
                               # 内核显式恢复契约（无契约的旧终端不带此键）
                               **({"resume_kind": completion["resume_kind"]}
                                  if completion.get("resume_kind") else {})},
@@ -645,6 +651,8 @@ class PersistentHeritageHarness:
             if recovery is None:
                 return False
             previous = recovery.run_coordination or {}
+            if intent == "continue_previous" and previous.get("planning_active"):
+                return True
             if previous.get("planning_incomplete"):
                 return True
             # 显式恢复契约优先于下方历史回查：内核终态已声明恢复模式。
@@ -912,6 +920,9 @@ class PersistentHeritageHarness:
                 expected_execution_token=execution_token,
                 terminal_payload=result.terminal_payload,
                 budget_exhausted=bool(getattr(result, "budget_exhausted", False)),
+                planning_active=bool(getattr(result, "planning_active", False)),
+                planning_delivery_requested=bool(
+                    getattr(result, "planning_delivery_requested", False)),
                 # T2-9：LoopResult 既有字段 + 本 Run 问答轮数（question_count
                 # 在 T2 阶段等于 interaction_rounds——批量问题 T3 才引入）。
                 counters=ThreadCounters(

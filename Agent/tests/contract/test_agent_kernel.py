@@ -2011,3 +2011,68 @@ class TestPlanningSaveWrapup:
         assert "update_activity" not in final["tool_failure_streaks"]
         assert final["terminal_payload"]["business_outcome"] == "complete"
         assert final["content_parts"][-1] == "行程已保存。"
+
+
+def test_critical_ready_planning_mutation_starts_delivery_obligation():
+    """关键路线条件具备（即使预算/偏好未齐）也要进入初稿交付核对。"""
+    from dataclasses import replace
+
+    async def start(**kwargs):
+        return {"ready": False, "critical_ready": True}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("start", "start_planning")], token_usage=1),
+        ModelResponse(content="准备查询并排行程。", done=True, token_usage=1),
+        ModelResponse(content="确实还没排。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(
+        model, tools=[make_tool("start_planning", start)])
+    ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: "这次还没有保存行程安排。"),
+                        run_id=ctx.run_id, thread_id=ctx.thread_id)
+    adapter.kernel = ctx
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    assert final["planning_delivery_requested"] is True
+    assert final["terminal_payload"] == {
+        "business_outcome": "incomplete", "resume_kind": "planning_continue"}
+
+
+def test_ask_resume_in_planning_context_sets_delivery_obligation():
+    """Ask 回答是继续排程授权：挂起前已有规划上下文时恢复即建立交付义务。"""
+    from dataclasses import replace
+
+    model = FakeModel([
+        ModelResponse(content="想确认一下", request_interaction=True,
+                      interaction_prompt="玩几天？",
+                      interaction_options=["2", "3"], token_usage=2),
+        ModelResponse(content="按三天安排", done=True, token_usage=2),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model)
+    initial = {**_initial(), "planning_active": True, "turn_claim_active": True}
+    first = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
+    assert first.get("__interrupt__")
+    ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                         resume_answer="3")
+    adapter.kernel = ctx2
+    final = asyncio.run(graph.ainvoke(Command(resume="3"), _config(), context=ctx2))
+    assert final["planning_delivery_requested"] is True
+    assert final["content_parts"][-1] == "按三天安排"
+
+
+def test_ask_resume_after_skill_only_does_not_claim_delivery_obligation():
+    """仅加载规划技能（未建草稿/未编辑）的 Ask 恢复不升级为交付义务。"""
+    model = FakeModel([
+        ModelResponse(content="想确认一下", request_interaction=True,
+                      interaction_prompt="玩几天？",
+                      interaction_options=["2", "3"], token_usage=2),
+        ModelResponse(content="可以先聊条件。", done=True, token_usage=2),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model)
+    initial = {**_initial(), "planning_active": True, "turn_claim_active": False}
+    first = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
+    assert first.get("__interrupt__")
+    ctx2 = KernelContext(rt=ctx.rt, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                         resume_answer="3")
+    adapter.kernel = ctx2
+    final = asyncio.run(graph.ainvoke(Command(resume="3"), _config(), context=ctx2))
+    assert not final.get("planning_delivery_requested")
+    assert final["content_parts"][-1] == "可以先聊条件。"

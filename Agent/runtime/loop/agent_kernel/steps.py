@@ -794,7 +794,11 @@ class AgentStepsMiddleware(AgentMiddleware):
                     and result.content.get("name") in {"travel-planning", "plan-revision"}):
                 planning_active = True
             if (result.ok and call.name in {"start_planning", "update_draft"}
-                    and isinstance(result.content, dict) and result.content.get("ready") is True):
+                    and isinstance(result.content, dict)
+                    and (result.content.get("ready") is True
+                         or result.content.get("critical_ready") is True)):
+                # 关键路线条件已具备即进入规划交付义务；不要求预算/偏好等
+                # 非关键项全部齐备（此前 ready=False 使整轮没有初稿提示）。
                 planning_delivery_requested = True
             if result.ok and call.name in {"start_planning", "update_draft"}:
                 # 规划草稿已在本 Run 建立/更新：即使还没有工作版本，也进入
@@ -1017,6 +1021,14 @@ class AgentStepsMiddleware(AgentMiddleware):
             "interaction_history": qa_history,
             "model_history": _jsonable(history),
             "interaction": None,
+            # 规划草稿/工作稿已在本 Run 建立时的用户回答 = 继续排程的授权：
+            # 即使此前没有编辑尝试或 ready=False，也建立交付义务。仅加载技能
+            # 而未触碰草稿的纯条件讨论不因 Ask 升级为交付义务。
+            "planning_delivery_requested": bool(
+                working.get("planning_delivery_requested")
+                or (working.get("planning_active")
+                    and (working.get("planning_has_revision")
+                         or working.get("turn_claim_active")))),
             "planning_delivery_nudged": False,
             "planning_delivery_note_sent": False,
             "planning_saved_complete": False,

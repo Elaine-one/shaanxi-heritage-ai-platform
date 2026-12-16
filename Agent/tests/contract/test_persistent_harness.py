@@ -2193,6 +2193,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
     model = TripModel([
         ModelResponse(tool_calls=[tool_call(
             "save-return", "replace_itinerary_days", expected_draft_version=1,
+            expected_revision_id=None,
             days=[{"day_index": 7, "items": [{"kind": "transport", "title": "返程",
                 "origin": {"place_id": "西安", "name": "西安"},
                 "destination": {"place_id": "兴平", "name": "兴平"}, "mode": "driving"}]}])], token_usage=4),
@@ -2506,3 +2507,87 @@ def test_claim_snapshot_provider_returns_bounded_owner_view():
     assert draft_only["payload_digest"] is None
     assert draft_only["requirements_version"] == 3
     assert draft_only["gap"]
+
+
+def test_continue_after_failed_planning_uses_recovery_state_not_phrase_regex():
+    """「继续」续跑依据上一 Run 的规划上下文，而不是只回查用户上一句话正则。"""
+    from types import SimpleNamespace
+    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+    from Agent.threads.recovery import RecoveryState
+
+    class _DraftByThread:
+        def get_by_thread(self, thread_id, actor_user_id):
+            return SimpleNamespace(draft_id="d1", thread_id=thread_id,
+                                   actor_user_id=actor_user_id, version=1)
+
+    async def save(**kwargs):
+        return {"working_revision_id": "rev-1"}
+
+    seen = []
+    model = FakeModel([
+        ModelResponse(content="继续排程。", done=True, token_usage=4),
+        ModelResponse(content="还没有排完。", done=True, token_usage=4),
+    ], on_step=lambda request: seen.append(request.budget.remaining_tokens))
+    limits = for_testing().model_copy(update={"planning_token_budget": 819200})
+    harness, _store, thread_repo, _transcript, recovery_store = _build_harness(
+        model=model, planning_store=_DraftByThread(),
+        plan_repo=InMemoryPlanRepository(), limits=limits,
+        tools=(make_tool("replace_itinerary_days", save),),
+        planning_gap_provider=lambda thread_id, actor_user_id: "第 2 天还没有排好。")
+    tid = _seed_thread(thread_repo, user_id="u1")
+    recovery_store.save(tid, RecoveryState(
+        thread_id=tid,
+        run_coordination={"run_id": "r0", "status": "failed",
+                          "planning_active": True,
+                          "planning_delivery_requested": False}))
+
+    async def scenario():
+        try:
+            handle, snapshot = await _start_and_wait(harness, StartRunCommand(
+                thread_id=tid, user_input="继续", actor_user_id="u1"))
+            await _wait_run_converged(harness, _store, handle.run_id)
+            assert snapshot.status is RunStatus.COMPLETED
+            row = recovery_store.load(tid)
+            assert row.run_coordination.get("planning_active") is True
+        finally:
+            await harness.aclose()
+
+    _run(scenario())
+    assert seen and seen[0] == 819200
+
+
+def test_failed_planning_run_records_planning_context_for_resume():
+    """技术失败（墙钟等）也要保留规划上下文，供下一次续跑识别。"""
+    from Agent.core.contracts import ErrorCode
+    from Agent.runtime.errors import HarnessRuntimeError
+
+    async def start(**kwargs):
+        return {"ready": False, "critical_ready": True}
+
+    class _FailSecond(FakeModel):
+        async def step(self, request):
+            if self.steps_taken >= 1:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_LIMIT_EXCEEDED, message="本轮执行时间已到")
+            return await super().step(request)
+
+    model = _FailSecond([
+        ModelResponse(tool_calls=[tool_call("start", "start_planning")], token_usage=1),
+    ])
+    harness, store, thread_repo, _transcript, recovery_store = _build_harness(
+        model=model, tools=(make_tool("start_planning", start),))
+    tid = _seed_thread(thread_repo, user_id="u1")
+
+    async def scenario():
+        try:
+            handle, snapshot = await _start_and_wait(harness, StartRunCommand(
+                thread_id=tid, user_input="先排行程", actor_user_id="u1"))
+            await _wait_run_converged(harness, store, handle.run_id)
+            assert snapshot.status is RunStatus.FAILED
+            coord = recovery_store.load(tid).run_coordination
+            assert coord.get("planning_active") is True
+            assert coord.get("planning_delivery_requested") is True
+        finally:
+            await harness.aclose()
+
+    _run(scenario())
