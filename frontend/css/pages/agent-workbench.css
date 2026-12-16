@@ -752,9 +752,34 @@ body.is-resizing * {
 
 .workbench-reports-entry:hover { background: #f8f0dc; color: #a62d2d; }
 
+/* ── 中等宽度（821–1180）：报告面板改右侧抽屉浮层，不挤占对话列 ──
+   若仍用三栏网格，1024 宽下对话只剩约 392px、821 宽下仅约 189px。 */
+@media (max-width: 1180px) and (min-width: 821px) {
+    .agent-workbench,
+    .agent-workbench.is-report-open {
+        grid-template-columns: minmax(252px, 292px) minmax(0, 1fr);
+    }
+    .agent-workbench.is-report-open.is-sidebar-collapsed {
+        grid-template-columns: 72px minmax(0, 1fr);
+    }
+    .agent-workbench.is-report-open .workbench-report-panel {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(460px, 52vw);
+        min-width: 340px;
+        z-index: 65;
+        border-left: 1px solid rgba(212, 185, 106, .45);
+        box-shadow: -12px 0 32px rgba(60, 45, 20, .16);
+    }
+    .agent-workbench.is-report-open .workbench-resizer { display: none; }
+}
+
 /* ── 窄屏：左栏转为顶部条，整页改为纵向排布 ───────────────── */
 @media (max-width: 820px) {
     body.workbench-body { overflow: auto; }
+    body.workbench-body.report-panel-open { overflow: hidden; }
     /* 三栏规则在窄屏一律退化为单栏（否则 340px 的右栏会把对话列压没）。 */
     .agent-workbench,
     .agent-workbench.is-report-open,
@@ -781,6 +806,7 @@ body.is-resizing * {
         background: #fffdf7;
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
     }
     /* 单栏布局下面板是纵向堆叠的，「左右拖宽」没有对应维度——把手留着 会让人拖了个寂寞（拖动只改一个 CSS 变量，视觉上毫无反应）。 */
     .workbench-resizer { display: none; }

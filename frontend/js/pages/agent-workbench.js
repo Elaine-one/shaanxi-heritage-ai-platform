@@ -119,6 +119,7 @@
             /* §4.4：常驻规划入口 chip（输入框上方固定层）。 */
             /* 二期 §3.3：模型 ask_user 交互卡（composer-annex 内）。 */
             interactionCardBox: document.getElementById('interaction-card-box'),
+            composerAnnex: document.getElementById('composer-annex'),
             /* 我的规划与报告查看：右侧整幅面板。
                 §5：增规划快照态（有草稿时默认）与快照态头部的
                列表入口。 */
@@ -160,6 +161,9 @@
             // 维护；草稿状态由规划模块 onDraftChange 推送。
             hasMessages: false,
             draftInfo: { hasDraft: false, status: null },
+            reportPanelView: null,      // 'snapshot' | 'list' | 'report'
+            reportPanelReport: null,    // {url, title}：关闭重开保持阅读态
+            reportPanelReturnFocus: null,
         };
         /* 线程选择代际：初始化/建线程/切线程并发时，只有最新一次选择
            可以继续写 DOM/URL；旧代际的 await 完成后必须静默退场。 */
@@ -572,7 +576,8 @@
                 : new Map();
             const messages = mergeInteractionAnswers(rawMessages);
             const existing = Array.from(elements.transcript.children);
-            if (state.transcriptThreadId !== state.activeThreadId) {
+            const transcriptReset = state.transcriptThreadId !== state.activeThreadId;
+            if (transcriptReset) {
                 elements.transcript.replaceChildren();
                 existing.length = 0;
                 persistedOutputEnds.clear();
@@ -655,6 +660,9 @@
                 if (current !== node) elements.transcript.insertBefore(node, current);
             });
             Array.from(elements.transcript.children).slice(ordered.length).forEach(node => node.remove());
+            if (transcriptReset) {
+                elements.messageList.scrollTop = elements.messageList.scrollHeight;
+            }
         }
 
         let threadAction = null;
@@ -911,6 +919,12 @@
             // 呈现，且后续「开始规划」建草稿不会撞上在途加载。
             await window.HeritagePlanningDraft?.sync(threadId);
             if (epoch !== selectionEpoch || state.activeThreadId !== threadId) return;
+            if (state.reportPanelView === 'snapshot'
+                    && elements.reportPanel && !elements.reportPanel.hidden
+                    && window.HeritagePlanningDraft?.hasDraft
+                    && !window.HeritagePlanningDraft.hasDraft()) {
+                closeReportPanel({ restoreFocus: false });
+            }
             try {
                 await loadTranscript(threadId);
             } catch (error) {
@@ -947,7 +961,8 @@
             // 工作稿只由规划模块加载、投影；报告卡不再维护第二份快照。
             const view = window.HeritagePlanningDraft?.workingView(threadId);
             const hasItems = (view?.days || []).some(day => (day.items || []).length);
-            if (hasItems && !state.snapshotAutoOpenedFor.has(threadId)) {
+            if (hasItems && reportPanelAutoOpenAllowed()
+                    && !state.snapshotAutoOpenedFor.has(threadId)) {
                 state.snapshotAutoOpenedFor.add(threadId);
                 setReportPanelOpen(true);
                 showSnapshot();
@@ -1294,7 +1309,8 @@
             if (liveOnly) node.dataset.liveOnly = '1';
             elements.transcript.append(node);
             elements.welcome.hidden = true;
-            scrollMessagesToBottom();
+            // 用户主动发出的消息必须进入视野，不因上翻阅读被留在视口外。
+            elements.messageList.scrollTop = elements.messageList.scrollHeight;
         }
 
         // ── /过程折叠行（对齐 deepseek-harness）─────────────
@@ -1755,6 +1771,7 @@
                     }
                     appendPendingUserMessage(answer, { liveOnly: true });
                     callbacks.onAnswered?.(answer);
+                    if (!elements.input.disabled) elements.input.focus({ preventScroll: true });
                     window.HeritagePlanningDraft?.sync(state.activeThreadId).catch(showCanonicalError);
                 },
                 onError: showCanonicalError,
@@ -1769,17 +1786,22 @@
             } else {
                 setSendMode('send');
             }
-            elements.interactionCardBox.scrollIntoView({ block: 'nearest' });
+            const annex = elements.interactionCardBox.closest('.composer-annex');
+            if (annex) annex.scrollTop = annex.scrollHeight;
             if (!elements.input.disabled) elements.input.focus();
         }
 
         // 订阅一条 Run 直到终态。error 终态也 resolve（带 payload），只有
         // 连接层停连才 reject——调用方据此区分"服务端失败"与"连接中断"。
-        function streamRun(runId, persistedOutputEnd = 0, lostRetries = 0, threadId = null) {
+        function streamRun(runId, persistedOutputEnd = 0, lostRetries = 0,
+                           threadId = null, initialBubble = null) {
             threadId = threadId || state.activeThreadId;
             let binding;
             function revealPlanningSurface(phase) {
                 if (state.activeThreadId !== threadId) return;
+                // 窄/中屏右栏是阅读层或抽屉：工具事件/保存信号只刷新卡片与
+                // 快照数据，不自动盖住正在进行的对话。
+                if (!reportPanelAutoOpenAllowed()) return;
                 const key = `${runId}:${phase}`;
                 if (state.planningPanelSignals.has(key)) return;
                 state.planningPanelSignals.add(key);
@@ -1790,7 +1812,7 @@
             return new Promise((resolve, reject) => {
                 // 挂起等答时流式占位让位于交互卡（bubble=null），resume 后
                 // 重建占位继续接 content_delta——同一 SSE 连接不重开。
-                let bubble = appendStreamingBubble();
+                let bubble = initialBubble || appendStreamingBubble();
                 let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
                 let thinkingText = '';
                 // 思考时长（首个到最后一个 thinking_delta 的跨度，终态
@@ -2379,6 +2401,7 @@
             let runId = null;
             let keepRun = false;
             let settled = false;
+            let preRunBubble = null;
             try {
                 threadId = state.activeThreadId || await createThread();
                 // 本次发送的 Thread 是选择权的最终声明：初始化/建线程的
@@ -2390,6 +2413,9 @@
                 // 不能反，否则 loadTranscript 的 replaceChildren 会把它清掉。
                 await loadTranscript(threadId);
                 appendPendingUserMessage(text);
+                // POST /runs 尚未返回期间也给出「正在回复」等待反馈；
+                // 拿到 run_id 后同一气泡交给 streamRun 继续接增量，不重建。
+                preRunBubble = appendStreamingBubble();
                 const body = { user_input: text };
                 /* §6：报告卡「更新攻略」走 typed action——服务端建操作，
                    前端不注入"保存/不要保存"之类的流程文字。 */
@@ -2402,7 +2428,8 @@
                 beginRunFor(threadId, runId);
                 setStopAction(true);
                 if (options.reportAction) refreshReportCard(threadId);
-                const outcome = await streamRun(runId);
+                const outcome = await streamRun(runId, 0, 0, threadId, preRunBubble);
+                preRunBubble = null;
                 // Run 已终结（终态帧或权威核对）：执行守卫先于呈现收尾释放，
                 // 避免「正文已出、按钮仍可停止」的中间态。
                 settled = true;
@@ -2486,10 +2513,15 @@
             elements.sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
             elements.sidebarToggle.title = collapsed ? '展开侧边栏' : '收起侧边栏';
             elements.sidebarToggle.setAttribute('aria-label', elements.sidebarToggle.title);
+            elements.railThreads?.setAttribute('aria-expanded', String(!collapsed));
             const icon = document.createElement('i');
             icon.className = collapsed ? 'fa-solid fa-angles-right' : 'fa-solid fa-angles-left';
             icon.setAttribute('aria-hidden', 'true');
             elements.sidebarToggle.replaceChildren(icon);
+            // 轨道变化会改变对话列可用宽度：重新钳制报告宽度与把手 ARIA，
+            // 防止展开侧栏后把对话列挤到只剩一条缝。
+            if (preferredWidth !== null) applyReportWidth(preferredWidth, false);
+            else syncResizerAria();
         }
 
         elements.sidebarToggle?.addEventListener('click', () => {
@@ -2507,16 +2539,60 @@
            侧栏里的 420px 预览既小又常因 loading="lazy" 不进入视口而
            根本不加载。快照渲染与轮询委托给规划模块（数据同源）；面板
            隐藏/切走即停。 */
-        function setReportPanelOpen(open) {
+        function isNarrowReportViewport() {
+            return !!(window.matchMedia && window.matchMedia('(max-width: 820px)').matches);
+        }
+
+        function isReportOverlayViewport() {
+            return !!(window.matchMedia && window.matchMedia('(max-width: 1180px)').matches);
+        }
+
+        /* 只有宽桌面才自动掀开右栏；中等宽度右栏是抽屉浮层，窄屏是整屏
+           阅读层，自动打开会遮挡正在进行的对话。用户可随时手动打开。 */
+        function reportPanelAutoOpenAllowed() {
+            return !window.matchMedia || window.matchMedia('(min-width: 1181px)').matches;
+        }
+
+        function setReportPanelOpen(open, { restoreFocus = true } = {}) {
             if (!elements.reportPanel) return;
+            const narrow = isNarrowReportViewport();
+            const wasOpen = !elements.reportPanel.hidden;
             elements.reportPanel.hidden = !open;
             elements.root?.classList.toggle('is-report-open', open);
+            document.body.classList.toggle('report-panel-open', !!open && narrow);
             /* 头部的右栏开关与面板同源：容器被隐藏时按钮会随之不可见，
                但读屏仍能读到状态，故显隐两处都要写 aria-expanded。 */
             elements.reportPanelToggle?.setAttribute(
                 'aria-expanded', open ? 'true' : 'false');
-            /* 面板此刻才有真实宽度：把把手的 ARIA 同步到实际值。 */
-            if (open) syncResizerAria();
+            if (open) {
+                if (!wasOpen) {
+                    const active = document.activeElement;
+                    state.reportPanelReturnFocus = active
+                        && active !== document.body && active !== document.documentElement
+                        ? active : null;
+                }
+                if (isReportOverlayViewport() && !wasOpen) {
+                    window.requestAnimationFrame(() => {
+                        if (!elements.reportPanel.hidden) {
+                            elements.reportPanelClose?.focus({ preventScroll: true });
+                        }
+                    });
+                }
+                syncResizerAria();
+            } else {
+                const restore = restoreFocus ? state.reportPanelReturnFocus : null;
+                state.reportPanelReturnFocus = null;
+                if (restore?.isConnected) restore.focus({ preventScroll: true });
+                else if (restoreFocus && elements.reportPanelToggle?.isConnected) {
+                    elements.reportPanelToggle.focus({ preventScroll: true });
+                }
+            }
+        }
+
+        function closeReportPanel({ restoreFocus = true } = {}) {
+            if (!elements.reportPanel || elements.reportPanel.hidden) return;
+            setReportPanelOpen(false, { restoreFocus });
+            window.HeritagePlanningDraft?.setSnapshotActive?.(false);
         }
 
         /* ── 报告面板宽度可拖动──────────────────────────
@@ -2675,6 +2751,7 @@
             if (elements.reportPanelListLink) elements.reportPanelListLink.hidden = false;
             if (elements.reportPanelTitle) elements.reportPanelTitle.textContent = '规划快照';
             if (elements.reportPanelFrame) elements.reportPanelFrame.removeAttribute('src');
+            state.reportPanelView = 'snapshot';
             window.HeritagePlanningDraft?.setSnapshotActive?.(true);
         }
 
@@ -2688,6 +2765,7 @@
             if (elements.reportPanelListLink) elements.reportPanelListLink.hidden = true;
             if (elements.reportPanelTitle) elements.reportPanelTitle.textContent = '我的规划';
             if (elements.reportPanelFrame) elements.reportPanelFrame.removeAttribute('src');
+            state.reportPanelView = 'list';
         }
 
         function openReportList() {
@@ -2720,14 +2798,60 @@
             if (elements.reportPanelList) elements.reportPanelList.hidden = true;
             if (elements.reportPanelViewer) elements.reportPanelViewer.hidden = false;
             elements.reportPanelFrame.src = url;
+            state.reportPanelView = 'report';
+            state.reportPanelReport = { url, title: title || '' };
             return true;
         }
 
-        elements.reportPanelClose?.addEventListener('click', () => {
-            setReportPanelOpen(false);
-            showReportList();
-        });
+        function reopenLastReportPanel() {
+            if (state.reportPanelView === 'report' && state.reportPanelReport) {
+                if (openReport(state.reportPanelReport.url, state.reportPanelReport.title)) return;
+            }
+            if (state.reportPanelView === 'snapshot') {
+                const drafting = window.HeritagePlanningDraft;
+                if (drafting && typeof drafting.hasDraft === 'function'
+                        && drafting.hasDraft() && elements.reportPanelSnapshot) {
+                    setReportPanelOpen(true);
+                    showSnapshot();
+                    window.PlanningReports?.refresh();
+                    return;
+                }
+            }
+            if (state.reportPanelView === 'list') {
+                setReportPanelOpen(true);
+                showReportList();
+                window.PlanningReports?.refresh();
+                return;
+            }
+            openReportList();
+        }
+
+        elements.reportPanelClose?.addEventListener('click', () => { closeReportPanel(); });
         elements.reportPanelBack?.addEventListener('click', () => { showReportList(); });
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape') return;
+            if (!elements.reportPanel || elements.reportPanel.hidden) return;
+            event.preventDefault();
+            closeReportPanel();
+        });
+        elements.reportPanel?.addEventListener('keydown', (event) => {
+            if (event.key !== 'Tab') return;
+            const focusable = Array.from(elements.reportPanel.querySelectorAll(
+                'button:not([disabled]), [href], input:not([disabled]), '
+                + 'select:not([disabled]), textarea:not([disabled]), iframe, '
+                + '[tabindex]:not([tabindex="-1"])'))
+                .filter((node) => !node.hidden && node.getClientRects().length);
+            if (!focusable.length) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        });
         elements.reportPanelListLink?.addEventListener('click', () => {
             showReportList();
             window.PlanningReports?.refresh();
@@ -2737,11 +2861,10 @@
            停掉快照轮询。 */
         elements.reportPanelToggle?.addEventListener('click', () => {
             if (elements.reportPanel && !elements.reportPanel.hidden) {
-                setReportPanelOpen(false);
-                showReportList();
+                closeReportPanel();
                 return;
             }
-            openReportList();
+            reopenLastReportPanel();
         });
         initResizer();
 
@@ -2752,7 +2875,7 @@
             /* 候选行程生成完成时由规划模块直接掀开面板落在快照态：候选
                明细只在右栏，不打开就等于看不见。 */
             openSnapshot: function () {
-                if (!elements.reportPanel) return false;
+                if (!elements.reportPanel || !reportPanelAutoOpenAllowed()) return false;
                 setReportPanelOpen(true);
                 showSnapshot();
                 return true;

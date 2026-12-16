@@ -9,7 +9,7 @@
          元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
     <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261213-panel2">
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261205-agent-evidence">
-    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261215-ux1">
+    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261216-ux2">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261215-process">
     <!-- 图标字体非阻塞加载：受限网络下 CDN 挂起不再阻塞渲染与脚本执行
          （真机教训：cdnjs 挂起导致页面停在 interactive、点击永久不稳定）。 -->
@@ -28,8 +28,8 @@
     <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
     <script src="../js/components/agent-process.js?v=20261215-process" defer></script>
-    <script src="../js/pages/agent-workbench.js?v=20261215-ux1" defer></script>
-    <script src="../js/pages/planning-draft.js?v=20261213-status1" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261216-ux2" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261216-ux2" defer></script>
     <script src="../js/pages/planning-reports.js?v=20261213-status1" defer></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
     <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
@@ -140,7 +140,6 @@
                 </section>
 
                 <div class="transcript" id="transcript" aria-live="polite"></div>
-                <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
                 <!-- C71 §7：报告会话卡——放在对话列内（不占输入区）。
                      有工作稿而无报告时提供「生成攻略」；已保存后承载
                      查看/更新/下载；状态与右侧面板/列表同源。 -->
@@ -154,6 +153,10 @@
             <div class="composer-annex" id="composer-annex">
                 <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
                 <div class="ph-plan-proposals" data-ph-plan="proposals"></div>
+                <!-- 模型交互卡（B07-C22 二期 §3.3）：agent 经 ask_user 工具
+                     发起结构化提问时由 agent-workbench.js 渲染；贴输入框上方
+                     固定显示，不随消息流滚走。 -->
+                <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
                 <!-- 一问一答卡片（B07-C19 D-4）：一次只出现一张，由
                      planning-draft.js 依服务端草稿状态推进；卡片不是
                      Transcript 的一部分，刷新后按草稿状态重建。 -->
