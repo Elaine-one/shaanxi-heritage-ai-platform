@@ -3,7 +3,9 @@ from dataclasses import asdict
 import httpx
 from Agent.core.contracts import ToolDescriptor
 from Agent.runtime.tools import AsyncTool
-from Agent.infrastructure.web.search import DuckDuckGoHtmlSearchProvider
+from Agent.infrastructure.web.search import (
+    BingHtmlSearchProvider, DuckDuckGoHtmlSearchProvider, FallbackSearchProvider,
+)
 from Agent.infrastructure.web.fetch import PublicPageFetcher
 # Diagnostic-only aliases retained for existing failure reproductions.
 from Agent.infrastructure.web.http import (WebResearchError, _BING_SEARCH_URL, _BingResults,
@@ -11,7 +13,10 @@ from Agent.infrastructure.web.http import (WebResearchError, _BING_SEARCH_URL, _
 
 class WebResearchTools:
     def __init__(self, *, client_factory=httpx.AsyncClient, search_provider=None, page_fetcher=None):
-        self._search = search_provider or DuckDuckGoHtmlSearchProvider(client_factory=client_factory)
+        self._search = search_provider or FallbackSearchProvider(
+            DuckDuckGoHtmlSearchProvider(client_factory=client_factory),
+            BingHtmlSearchProvider(client_factory=client_factory),
+        )
         self._fetcher = page_fetcher or PublicPageFetcher(client_factory=client_factory)
         self.tools = (AsyncTool(self.search_descriptor(), self.search), AsyncTool(self.fetch_descriptor(), self.fetch))
         self.descriptors = tuple(tool.descriptor for tool in self.tools)

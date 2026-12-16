@@ -3,6 +3,7 @@
 Providers own credentials, transport and lifecycle. Tools accept place text, not
 invented coordinates, and never create or mutate a planning draft.
 """
+import re
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -38,6 +39,34 @@ def _text(value, field):
     return value.strip()
 
 
+_CITY_HINT_RE = re.compile(
+    r"^(?:[\u4e00-\u9fa5]{2,8}(?:省|自治区))?"
+    r"([\u4e00-\u9fa5]{2,8}(?:市|自治州|地区|盟))"
+)
+_STATION_HINT_RE = re.compile(r"^([\u4e00-\u9fa5]{2,4}?)(?:东|西|南|北)?站")
+_AIRPORT_HINT_RE = re.compile(r"^([\u4e00-\u9fa5]{2,4}?)[\u4e00-\u9fa5]{0,10}机场")
+
+
+def infer_admin_hint(text: str) -> str | None:
+    """从地点原文提取行政区提示，供 geocoder 消歧（不替代原始文本）。
+
+    高德对「西安北站(地铁站)」这类常见站名可能解析到外省同名站；原文
+    本身已写明城市（「西安市…」「西安北站…」）时把城市名作为 city
+    参数限定。提取不到行政区线索则返回 None，保持原查询不带偏置。
+    """
+    if not isinstance(text, str):
+        return None
+    value = text.strip()
+    match = _CITY_HINT_RE.match(value)
+    if match:
+        hint = match.group(1)
+        return hint[:-1] if hint.endswith("市") else hint
+    match = _STATION_HINT_RE.match(value) or _AIRPORT_HINT_RE.match(value)
+    if match:
+        return match.group(1)
+    return None
+
+
 def build_travel_read_tools(bundle):
     """Publish only installed capabilities; descriptors and handlers share owner."""
     if bundle is None:
@@ -45,8 +74,20 @@ def build_travel_read_tools(bundle):
     tools = []
     geocoding = getattr(bundle, "geocoding", None)
 
+    async def resolve_location(text):
+        # 行政区提示只用于消歧；提示下完全无结果时退回不带提示的原始
+        # 查询，避免错误前缀把可解析地点挡成无结果。
+        hint = infer_admin_hint(text)
+        if not hint:
+            return await geocoding.resolve_location(text)
+        hinted = await geocoding.resolve_location(text, admin_hint=hint)
+        if hinted.location is not None or hinted.candidates:
+            return hinted
+        fallback = await geocoding.resolve_location(text)
+        return fallback if (fallback.location is not None or fallback.candidates) else hinted
+
     async def resolve(text):
-        result = await geocoding.resolve_location(_text(text, "地点"))
+        result = await resolve_location(_text(text, "地点"))
         if result.location is None:
             return None, {"status": "needs_clarification",
                           "resolution": _public(result)}
@@ -72,7 +113,7 @@ def build_travel_read_tools(bundle):
     text = {"type": "string", "minLength": 1, "maxLength": 300}
     if geocoding is not None:
         async def lookup_location(place):
-            return await geocoding.resolve_location(_text(place, "地点"))
+            return await resolve_location(_text(place, "地点"))
         register("lookup_travel_location", "解析城市、行政区或具体地点；多候选时澄清，不编造精确坐标。",
                  {"place": text}, ["place"], lookup_location, "geocoding")
 

@@ -2,7 +2,7 @@
 import asyncio
 import httpx
 import pytest
-from Agent.infrastructure.web.search import DuckDuckGoHtmlSearchProvider
+from Agent.infrastructure.web.search import BingHtmlSearchProvider, DuckDuckGoHtmlSearchProvider
 from Agent.infrastructure.web.http import WebResearchError
 from Agent.tools.web_research_tools import WebResearchTools
 
@@ -49,3 +49,46 @@ def test_unsafe_targets_are_never_exposed_as_search_evidence():
     impl, _ = provider('<title>陕西非遗 at DuckDuckGo</title><a class="result__a" href="https://127.0.0.1/private">伪造来源</a>')
     with pytest.raises(WebResearchError):
         asyncio.run(impl.search("陕西非遗", 5))
+
+
+def test_default_search_falls_back_to_bing_when_duckduckgo_blocks():
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.host)
+        if request.url.host == "html.duckduckgo.com":
+            return httpx.Response(202, text="", headers={"content-type": "text/html; charset=utf-8"})
+        assert request.url.host == "cn.bing.com"
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=(
+            '<html><ol><li class="b_algo"><h2><a href="https://example.org/qinqiang">'
+            '秦腔演出资料</a></h2><p>摘要内容</p></li></ol></html>'))
+    factory = lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
+    result = asyncio.run(WebResearchTools(client_factory=factory).search("秦腔 演出", 3))
+    assert calls == ["html.duckduckgo.com", "cn.bing.com"]
+    assert result["provider"] == "bing_html" and result["outcome"] == "leads"
+    assert result["results"] == [{
+        "title": "秦腔演出资料", "url": "https://example.org/qinqiang", "snippet": "摘要内容",
+    }]
+
+
+def test_fallback_preserves_primary_failure_when_both_providers_fail():
+    def handle(request):
+        if request.url.host == "html.duckduckgo.com":
+            return httpx.Response(503, text="")
+        return httpx.Response(200, text="<html>unexpected</html>")
+    factory = lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
+    with pytest.raises(WebResearchError) as caught:
+        asyncio.run(WebResearchTools(client_factory=factory).search("陕西非遗", 3))
+    assert caught.value.error.details["failure_kind"] == "unavailable"
+
+
+def test_bing_provider_rejects_unsafe_links_without_valid_hits():
+    def handle(request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
+            text=('<li class="b_algo"><h2><a href="http://127.0.0.1/private">伪造</a></h2>'
+                  '<p>本地地址</p></li>'))
+    factory = lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
+    provider = BingHtmlSearchProvider(client_factory=factory)
+    with pytest.raises(WebResearchError) as caught:
+        asyncio.run(provider.search("陕西非遗", 3))
+    assert caught.value.error.details["failure_kind"] == "invalid_response"

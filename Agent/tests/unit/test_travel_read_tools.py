@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from Agent.tools.travel_read_tools import build_travel_read_tools
+from Agent.tools.travel_read_tools import build_travel_read_tools, infer_admin_hint
 from Agent.domain.itinerary.travel_planning import LocationRef
 
 
@@ -95,3 +95,40 @@ async def test_cancellation_not_mapped_to_provider_failure():
     b.weather.get_weather_window.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await handler(b, "lookup_travel_weather")(place="西安")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("西安北站(地铁站)", "西安"),
+    ("陕西省西安市西安北站", "西安"),
+    ("成都东站", "成都"),
+    ("武汉天河国际机场", "武汉"),
+    ("西安", None),
+    ("钟楼", None),
+])
+def test_infer_admin_hint_extracts_only_explicit_admin_or_hub_prefix(text, expected):
+    assert infer_admin_hint(text) == expected
+
+
+@pytest.mark.asyncio
+async def test_route_passes_city_hint_for_station_names_only():
+    b = bundle()
+    await handler(b, "lookup_travel_route")(
+        origin="西安北站(地铁站)", destination="钟楼")
+    calls = b.geocoding.resolve_location.await_args_list
+    assert calls[0].kwargs == {"admin_hint": "西安"}
+    assert calls[1].kwargs == {}
+
+
+@pytest.mark.asyncio
+async def test_empty_hinted_geocode_falls_back_to_original_query():
+    b = bundle()
+    empty = SimpleNamespace(location=None, candidates=(), capability="failed")
+    found = SimpleNamespace(location=LocationRef(raw_text="西安北站(地铁站)", name="西安北站"),
+                            candidates=())
+    b.geocoding.resolve_location.side_effect = [empty, found]
+    result = await handler(b, "lookup_travel_weather")(
+        place="西安北站(地铁站)", date_start="2026-09-28", date_end="2026-09-28")
+    assert result["result"]["summary"] == "晴"
+    calls = b.geocoding.resolve_location.await_args_list
+    assert calls[0].kwargs == {"admin_hint": "西安"}
+    assert calls[1].kwargs == {}
