@@ -12,6 +12,7 @@ import pytest
 from Agent.domain.itinerary.working_plan import delivery_status
 from Agent.tools.working_draft import (
     build_edit_working_draft_tools, build_read_working_draft_tool,
+    edit_working_draft_descriptors,
 )
 from Agent.core.contracts import ErrorCode, RevisionStatus
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
@@ -62,7 +63,7 @@ async def test_c71_structurally_invalid_activity_proposal_has_no_revision(compos
     executor = _executor(composition)
     result = await executor.execute_one(ToolCallRequest(
         tool_call_id="invalid-proposal", name="add_activities", arguments={
-            "expected_draft_version": 1, "day_index": 1,
+            "expected_draft_version": 1, "expected_revision_id": None, "day_index": 1,
             "activities": activities,
         },
     ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
@@ -76,7 +77,7 @@ async def test_heritage_activity_without_identity_names_day_position_and_title(c
     executor = _executor(composition)
     result = await executor.execute_one(ToolCallRequest(
         tool_call_id="heritage-without-id", name="replace_itinerary_days", arguments={
-            "expected_draft_version": 1,
+            "expected_draft_version": 1, "expected_revision_id": None,
             "days": [{"day_index": 1, "items": [
                 {"kind": "heritage", "title": "社火脸谱观摩"}]}],
         },
@@ -326,7 +327,7 @@ async def test_report_task_context_blocks_working_draft_edits(composition):
  """
     result = await _executor(composition).execute_one(ToolCallRequest(
         tool_call_id=str(uuid4()), name="add_activities",
-        arguments={"expected_draft_version": 1,
+        arguments={"expected_draft_version": 1, "expected_revision_id": None,
                    "activities": [{"day_index": 1, "kind": "rest", "title": "休息"}]},
         ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
         is_cancelled=lambda: False,
@@ -1339,3 +1340,79 @@ async def test_edit_enriches_opening_hours_and_surfaces_conflict():
     assert "不开放" in conflicts[0].message
     gap = planning_completion_gap(draft, plan)
     assert gap is not None and "不开放" in gap
+
+
+def test_edit_descriptors_require_revision_and_new_items_forbid_activity_id():
+    """编辑工具契约：CAS 必填；新活动不暴露 activity_id（由服务端生成）。"""
+    descriptors = {d.name: d for d in edit_working_draft_descriptors()}
+    for name in ("replace_itinerary_days", "add_activities", "update_activity",
+                 "remove_activities", "reorder_activities", "move_activity"):
+        assert "expected_revision_id" in descriptors[name].input_schema["required"], name
+    replace_item = (descriptors["replace_itinerary_days"].input_schema["properties"]
+                    ["days"]["items"]["properties"]["items"]["items"])
+    add_item = (descriptors["add_activities"].input_schema["properties"]
+                ["activities"]["items"])
+    assert "activity_id" not in replace_item["properties"]
+    assert "activity_id" not in add_item["properties"]
+    # 修改已有活动仍用 update_activity 的顶层 activity_id 定位
+    assert "activity_id" in descriptors["update_activity"].input_schema["properties"]
+    assert "activity_id" in descriptors["update_activity"].input_schema["required"]
+
+
+@pytest.mark.asyncio
+async def test_new_item_activity_id_is_rejected_by_tool_schema(composition):
+    """真实执行器路径：新活动带 activity_id 被 JSON Schema 拒绝且不产生 revision。"""
+    executor = _executor(composition)
+    result = await executor.execute_one(ToolCallRequest(
+        tool_call_id="schema-activity-id", name="replace_itinerary_days",
+        arguments={"expected_draft_version": 1, "expected_revision_id": None,
+                   "days": [{"day_index": 1, "items": [
+                       {"activity_id": "d1-a1", "kind": "rest", "title": "休整"}]}]},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert not result.ok
+    assert result.error_code is ErrorCode.VALIDATION_ERROR
+    assert result.details["violations"]
+    assert any(v["constraint"] == "additionalProperties"
+               for v in result.details["violations"])
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
+
+
+@pytest.mark.asyncio
+async def test_edit_tool_requires_expected_revision_id_argument(composition):
+    executor = _executor(composition)
+    result = await executor.execute_one(ToolCallRequest(
+        tool_call_id="missing-revision", name="replace_itinerary_days",
+        arguments={"expected_draft_version": 1,
+                   "days": [{"day_index": 1, "items": [{"kind": "rest", "title": "休息"}]}]},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert not result.ok
+    assert "expected_revision_id" in (result.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_new_item_activity_id_is_rejected_with_actionable_detail(composition):
+    """直接调用工具实现（绕过 schema）也要给可执行原因，而不是无细节的引用错误。"""
+    tool = build_edit_working_draft_tools(lambda: composition)[0]
+    with pytest.raises(HarnessRuntimeError) as exc_info:
+        await tool.func(
+            expected_draft_version=1, expected_revision_id=None,
+            days=[{"day_index": 1, "items": [
+                {"activity_id": "d1-a1", "kind": "rest", "title": "渭南市区休整"}]}],
+            actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+            is_cancelled=lambda: False,
+        )
+    details = exc_info.value.error.details or {}
+    assert details["kind"] == "activity_id_not_allowed"
+    assert details["activity"]["title"] == "渭南市区休整"
+    assert "update_activity" in exc_info.value.error.message
+
+
+def test_edit_operation_value_error_keeps_specific_reason(composition):
+    result = asyncio.run(submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": "安排一"}]},
+        {"day_index": 1, "items": [{"kind": "rest", "title": "安排二"}]},
+    ]))
+    assert not result.ok
+    assert result.details["kind"] == "edit_request_invalid"
+    assert "重复指定日期" in result.error_message
+    assert "重复指定日期" in result.details["reason"]

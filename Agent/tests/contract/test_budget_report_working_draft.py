@@ -36,7 +36,7 @@ async def test_add_many_edits_multiple_days_in_one_revision_and_reports_missing_
     )
     result = await _executor(composition).execute_one(ToolCallRequest(
         tool_call_id="batch", name="add_activities", arguments={
-            "expected_draft_version": 1,
+            "expected_draft_version": 1, "expected_revision_id": None,
             "activities": [
                 {"day_index": 2, "kind": "dining", "title": "午餐", "place": {"place_id": "西安", "name": "西安"}},
                 {"day_index": 4, "kind": "rest", "title": "休息日"},
@@ -65,7 +65,7 @@ async def test_favorite_heritage_can_be_added_without_fabricated_query_record(co
     )
     result = await _executor(composition).execute_one(ToolCallRequest(
         tool_call_id="favorite", name="add_activities", arguments={
-            "expected_draft_version": 1,
+            "expected_draft_version": 1, "expected_revision_id": None,
             "activities": [{"day_index": 1, "kind": "heritage", "title": "收藏非遗",
                             "heritage_id": "heritage-999"}],
         },
