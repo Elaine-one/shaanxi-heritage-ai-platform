@@ -435,6 +435,7 @@ def _run_deadline_error() -> HarnessRuntimeError:
     return HarnessRuntimeError.from_error(
         code=ErrorCode.RUN_LIMIT_EXCEEDED,
         message=_RUN_DEADLINE_MESSAGE,
+        details={"reason": "wall_clock_deadline"},
     )
 
 

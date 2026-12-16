@@ -964,6 +964,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             "interaction": None,
             "planning_delivery_nudged": False,
             "planning_delivery_note_sent": False,
+            "deadline_nudged": False,
             "deadline": _extend_deadline_over_pause(working),
             "suspended_at": None,
             # 分段预算：用户回答 = 新段授权，段基线取当前累计值。

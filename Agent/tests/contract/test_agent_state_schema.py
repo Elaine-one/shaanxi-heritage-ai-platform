@@ -48,7 +48,8 @@ class TestSchemaParity:
             frozenset(AgentLoopState.__annotations__) - _AGENT_STATE_OWN_KEYS)
         # 内核自有通道键必须在执行集内（防注解增减漂移）
         for key in ("batch_plan", "budget_exhausted", "turn_claim_nudged",
-                    "turn_claim_note", "empty_final_nudged", "length_continuations"):
+                    "turn_claim_note", "empty_final_nudged", "length_continuations",
+                    "deadline_nudged", "planning_delivery_note_sent"):
             assert key in EXECUTION_STATE_KEYS
 
     def test_messages_channel_inherits_add_messages(self):
@@ -88,6 +89,7 @@ class TestInitialStateParity:
             "budget_exhausted": False,
             "content_parts": [],
             "conversation_context_checkpoint": {},
+            "deadline_nudged": False,
             "empty_final_nudged": False,
             "initial_user_input": user_input,
             "interaction": None,
@@ -106,6 +108,7 @@ class TestInitialStateParity:
             "pending_calls": [],
             "pending_tool_results": [],
             "planning_active": False,
+            "planning_delivery_note_sent": False,
             "planning_has_revision": False,
             "prior_tool_calls": [],
             "promoted_tools": {"catalog_hash": "", "tools": []},
@@ -224,10 +227,14 @@ class TestCreateAgentCarriesCustomChannels:
         seed["model_steps"] = 5
         seed["total_tokens"] = 123
         seed["planning_active"] = True
+        seed["deadline_nudged"] = True
+        seed["planning_delivery_note_sent"] = True
         final = asyncio.run(agent.ainvoke(seed, config))
         assert final["model_steps"] == 5
         assert final["total_tokens"] == 123
         assert final["planning_active"] is True
+        assert final["deadline_nudged"] is True
+        assert final["planning_delivery_note_sent"] is True
 
         snap = asyncio.run(agent.aget_state(config))
         assert snap.values["model_steps"] == 5

@@ -91,7 +91,12 @@ class AgentLoopState(AgentState, total=False):
     planning_active: bool
     planning_delivery_requested: bool
     planning_delivery_nudged: bool
+    #: 规划交付段的「先落稿、再补查」提醒已注入（与 _after_model 缺口补稿
+    #: 的 planning_delivery_nudged 分离；Ask 恢复后重置一次）。
+    planning_delivery_note_sent: bool
     planning_has_revision: bool
+    #: 非任务轮墙钟收尾提示已注入（进入收尾窗口后只提醒一次）。
+    deadline_nudged: bool
     # 终答声明协议（本 Run）：baseline 在首个模型/工具步之前由 owner 快照
     # 捕获（有界 identity/version/digest，可带 exists/unverifiable 标记）；
     # receipts 只记录本 Run 成功的读/写回执；active 随规划上下文出现置位，
@@ -187,6 +192,8 @@ def initial_agent_state(
         "planning_active": bool(planning_active),
         **({"planning_delivery_requested": True} if planning_active else {}),
         "planning_has_revision": False,
+        "planning_delivery_note_sent": False,
+        "deadline_nudged": False,
         "turn_claim_baseline": dict(planning_claim_baseline or {}),
         "turn_claim_active": bool(planning_claim_active),
         "turn_claim_receipts": {},

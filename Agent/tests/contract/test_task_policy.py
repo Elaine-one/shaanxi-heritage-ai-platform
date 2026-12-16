@@ -516,6 +516,11 @@ def test_provider_failure_after_saved_task_keeps_business_outcome():
     assert task_saved_before_provider_failure(pending, unavailable) is False
     assert task_saved_before_provider_failure(saved, SimpleNamespace(
         code=ErrorCode.RUN_LIMIT_EXCEEDED)) is False
+    deadline_error = SimpleNamespace(
+        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+        error=SimpleNamespace(details={"reason": "wall_clock_deadline"}))
+    assert task_saved_before_provider_failure(saved, deadline_error) is True
+    assert task_saved_before_provider_failure(pending, deadline_error) is False
     assert task_saved_before_provider_failure(
         replace(saved, operation_id=None), unavailable) is False
     assert task_saved_before_provider_failure(

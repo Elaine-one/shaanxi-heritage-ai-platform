@@ -57,7 +57,9 @@ class BoundedAuxiliaryGateway:
             raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED,
                                                  message="辅助调用没有剩余执行时间")
         # One value per call_id: reserved/unknown is conservative, settled/exceeded
-        # replaces it. Retries have distinct call IDs and remain charged.
+        # replaces it. Retries have distinct call IDs; a successful response
+        # reports its settled actual usage, while failure paths fall back to
+        # conservative receipt totals.
         receipts = ModelUsageReceipts()
         logical_call_id = uuid4().hex
         charged = None
@@ -92,6 +94,6 @@ class BoundedAuxiliaryGateway:
                 raise AuxiliaryOutputUnavailable("response_too_large")
             return response
         finally:
-            # ProviderRuntimeModel returns the net cost of all attempts after a
-            # successful response; failures have only conservative receipt costs.
+            # ProviderRuntimeModel reports settled actual usage on success;
+            # failures have only conservative receipt costs (reserved/unknown).
             self.ledger.charge(charged if charged is not None else receipts.total_tokens)

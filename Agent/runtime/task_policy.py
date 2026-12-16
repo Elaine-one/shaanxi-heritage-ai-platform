@@ -59,7 +59,13 @@ def task_saved_before_provider_failure(
     code = getattr(getattr(error, "code", None), "value", None)
     if code is None:
         code = str(getattr(error, "code", "") or "")
-    return code == "MODEL_PROVIDER_UNAVAILABLE"
+    if code == "MODEL_PROVIDER_UNAVAILABLE":
+        return True
+    if code == "RUN_LIMIT_EXCEEDED":
+        details = getattr(getattr(error, "error", None), "details", None)
+        return isinstance(details, Mapping) and (
+            details.get("reason") == "wall_clock_deadline")
+    return False
 
 
 
