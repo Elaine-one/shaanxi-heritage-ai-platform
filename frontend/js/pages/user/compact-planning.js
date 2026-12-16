@@ -18,6 +18,31 @@
     const state = { threadId: null, running: false, activeRunId: null, executionState: null, answeredQuestions: new Set(), pendingQuestionKey: null, sendMode: 'send' };
     const sessionState = window.C71Session?.createSessionState
         ? window.C71Session.createSessionState() : null;
+    let activeStreamBinding = null;
+    let selectionEpoch = 0;
+    function detachActiveStream() {
+        if (!activeStreamBinding) return;
+        const binding = activeStreamBinding;
+        activeStreamBinding = null;
+        binding.detach();
+    }
+    function isNarrowHistory() {
+        return !!(window.matchMedia && window.matchMedia('(max-width: 820px)').matches);
+    }
+    function nearBottom(box, threshold = 96) {
+        return !!box && box.scrollHeight - box.scrollTop - box.clientHeight < threshold;
+    }
+    function setHistoryExpanded(expanded) {
+        const panel = $('planning-compact-history');
+        if (!panel) return;
+        panel.dataset.expanded = expanded ? '1' : '0';
+        const toggle = $('planning-compact-history-toggle');
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', String(expanded));
+            toggle.title = expanded ? '收起历史对话' : '展开历史对话';
+            toggle.setAttribute('aria-label', toggle.title);
+        }
+    }
     function entryFor(threadId) {
         return threadId && sessionState
             ? window.C71Session.stateFor(sessionState, threadId) : null;
@@ -193,12 +218,23 @@
             button.className = `planning-compact-thread${id === threads.activeId ? ' is-active' : ''}`;
             const title = document.createElement('span');
             title.className = 'planning-compact-thread-title';
-            // 标题与工作台同口径：Thread 暂无用户可命名标题，统一展示「非遗对话」。
-            title.textContent = '非遗对话';
+            const titleText = window.C71Session?.threadTitle
+                ? window.C71Session.threadTitle(thread)
+                : (thread.title || thread.display_metadata?.title || '非遗对话');
+            title.textContent = titleText;
+            button.title = titleText;
             const time = document.createElement('time');
             time.className = 'planning-compact-thread-time';
             time.textContent = formatTime(thread.updated_at);
-            button.append(title, time);
+            button.append(title);
+            const statusView = window.C71Session?.entryStatusView?.(entryFor(id));
+            if (statusView) {
+                const status = document.createElement('span');
+                status.className = `planning-compact-thread-status is-${statusView.kind}`;
+                status.textContent = statusView.label;
+                button.append(status);
+            }
+            button.append(time);
             button.addEventListener('click', () => { selectThread(id); });
             list.append(button);
         });
@@ -226,24 +262,53 @@
         }
     }
 
-    // 切换会话：生成中不允许切走（在途 Run 的终态会落到错误的会话上）。
+    // 切换会话：释放当前页面的旧订阅与交互现场，但不结束服务端仍在跑的 Run；
+    // 上一个 Thread 的共享 Run 条目保留，切回时按服务端 active-run 恢复。
     async function selectThread(threadId) {
         if (!threadId || threadId === state.threadId) return;
         if (sessionState && !window.C71Session.canSwitch(entryFor(state.threadId))) return;
-        // 只释放当前页面的订阅/按钮绑定；上一个 Thread 的共享 Run 条目
-        // 保留，切回时按服务端 active-run 恢复。
+        const epoch = ++selectionEpoch;
+        detachActiveStream();
+        state.pendingQuestion?.destroy(); state.pendingQuestion = null; state.pendingQuestionKey = null;
+        $('planning-compact-annex')?.replaceChildren();
+        $('planning-compact-input').disabled = false;
+        if (isNarrowHistory()) setHistoryExpanded(false);
         state.running = false; state.activeRunId = null; state.executionState = null;
-        showCancel(false);
+        showCancel(false); state.setSendBusy?.(false);
         state.threadId = threadId;
         threads.activeId = threadId;
         renderThreads();
+        const activeButton = $('planning-compact-thread-list')
+            ?.querySelector('.planning-compact-thread.is-active');
+        if (isNarrowHistory()) {
+            setHistoryExpanded(false);
+            $('planning-compact-history-toggle')?.focus({ preventScroll: true });
+        } else if (activeButton) {
+            activeButton.focus({ preventScroll: true });
+        }
         syncOpenFull();
         $('planning-compact-status').textContent = '正在加载对话…';
+        const box = $('planning-compact-messages');
+        if (box) {
+            const loading = document.createElement('div');
+            loading.className = 'planning-compact-empty';
+            loading.textContent = '正在加载对话…';
+            box.replaceChildren(loading);
+        }
         try {
             await renderTranscript(threadId);
+            if (epoch !== selectionEpoch || state.threadId !== threadId) return;
             await state.recoverActive?.();
+            if (epoch !== selectionEpoch || state.threadId !== threadId) return;
             $('planning-compact-status').textContent = '对话自动保存';
         } catch (_) {
+            if (epoch !== selectionEpoch || state.threadId !== threadId) return;
+            if (box) {
+                const failed = document.createElement('div');
+                failed.className = 'planning-compact-empty';
+                failed.textContent = '这段对话暂时打不开';
+                box.replaceChildren(failed);
+            }
             $('planning-compact-status').textContent = '这段对话暂时打不开';
         }
     }
@@ -254,8 +319,14 @@
             $('planning-compact-status').textContent = '当前会话仍有一条正在执行的回复；可等待完成或先停止，再新建会话。';
             return;
         }
+        selectionEpoch += 1;
+        detachActiveStream();
+        state.pendingQuestion?.destroy(); state.pendingQuestion = null; state.pendingQuestionKey = null;
+        $('planning-compact-annex')?.replaceChildren();
+        if (isNarrowHistory()) setHistoryExpanded(false);
+        $('planning-compact-input').disabled = false;
         state.running = false; state.activeRunId = null; state.executionState = null;
-        showCancel(false);
+        showCancel(false); state.setSendBusy?.(false);
         // 不在服务端建空 Thread：首条消息发出时由 send() 统一创建，
         // 避免留下没有内容的会话。
         state.threadId = null;
@@ -452,7 +523,8 @@
     }
     // EventSource 订阅至终态：error 终态 resolve({code})，停连 reject。
     // 过程增量以 textContent 追加；终态后由调用方回读 Transcript 校准。
-    function streamRun(runId, pendingInteraction = null, persistedOutputEnd = 0) {
+    function streamRun(runId, pendingInteraction = null, persistedOutputEnd = 0,
+                       ownerThreadId = state.threadId) {
         return new Promise((resolve, reject) => {
             const box = $('planning-compact-messages');
             let { row, bubble } = buildRow('assistant');
@@ -497,13 +569,42 @@
             let raw = '';
             let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
             box.appendChild(row); box.scrollTop = box.scrollHeight;
-            let lastEventId = 0; let errorStreak = 0; let closed = false;
+            let lastEventId = 0; let errorStreak = 0; let closed = false; let settledRun = false;
+            let es = null; let binding = null;
             const streamErrorLimit = Math.max(
                 1, Number(window.__C71_STREAM_ERROR_LIMIT) || STREAM_ERROR_LIMIT);
-            const es = new EventSource(`${api}/runs/${encodeURIComponent(runId)}/events`);
-            const close = () => { if (!closed) { closed = true; es.close(); } };
+            const close = () => {
+                if (closed) return;
+                closed = true;
+                es?.close();
+                if (activeStreamBinding === binding) activeStreamBinding = null;
+            };
+            const resolveOnce = (value) => {
+                if (settledRun) return;
+                settledRun = true; close(); resolve(value);
+            };
+            const rejectOnce = (error) => {
+                if (settledRun) return;
+                settledRun = true; close(); reject(error);
+            };
+            const isCurrent = () => !closed && activeStreamBinding === binding
+                && state.threadId === ownerThreadId;
+            es = new EventSource(`${api}/runs/${encodeURIComponent(runId)}/events`);
+            binding = { threadId: ownerThreadId, runId, detach: () => {
+                if (closed || settledRun) return;
+                const entry = entryFor(ownerThreadId);
+                if (entry && entry.activeRunId === runId
+                        && entry.executionState !== 'waiting_for_user') {
+                    window.C71Session.markRunUnverified(entry, runId);
+                }
+                const error = new Error('会话已切换');
+                error.code = 'STREAM_DETACHED';
+                rejectOnce(error);
+            } };
+            activeStreamBinding = binding;
             // 订阅真正打开＝恢复连通，此刻才把「未核实」转回运行中。
             es.onopen = () => {
+                if (!isCurrent()) return;
                 errorStreak = 0;
                 const threadId = state.threadId;
                 if (!threadId || state.activeRunId !== runId) return;
@@ -524,7 +625,7 @@
                         || state.errorStreak >= state.limit ? 'lost' : 'reconnecting'))
             );
             const accept = (event) => {
-                if (typeof event.data !== 'string') return null;
+                if (closed || typeof event.data !== 'string') return null;
                 const id = Number(event.lastEventId);
                 if (!Number.isFinite(id) || id <= lastEventId) return null;
                 lastEventId = id;
@@ -534,9 +635,11 @@
                 } catch (_) { return null; }
             };
             const question = (payload) => {
+                if (!isCurrent()) return;
                 const key = runId + ':' + payload.interaction_id;
                 if (state.answeredQuestions.has(key) || state.pendingQuestionKey === key) return;
                 state.pendingQuestionKey = key;
+                const follow = nearBottom(box);
                 // 挂起前强制刷出节流渲染的最后一帧（防"内容缺尾"外观）。
                 if (window.AssistantMarkdown) {
                     window.AssistantMarkdown.schedulePaint(bubble, raw, { final: true });
@@ -554,7 +657,9 @@
                 state.pendingQuestion?.destroy();
                 const cardBox = document.createElement('div');
                 cardBox.className = 'interaction-card-box';
-                box.append(cardBox);
+                const annex = $('planning-compact-annex');
+                if (annex) annex.replaceChildren(cardBox);
+                else box.append(cardBox);
                 state.pendingQuestion = window.AgentInteraction.mount({
                     container: cardBox, payload,
                     onSubmit: async (answer, meta) => {
@@ -574,6 +679,7 @@
                         $('planning-compact-input').disabled = busy || payload.allow_free_text === false;
                     },
                     onAnswered: (answer) => {
+                        if (!isCurrent()) return;
                         state.answeredQuestions.add(key); state.pendingQuestionKey = null;
                         state.pendingQuestion = null; cardBox.remove();
                         // 答案已接受：恢复输入框（提交期 onBusy(true) 会锁住）。
@@ -594,6 +700,7 @@
                         state.setSendBusy?.(true);
                         $('planning-compact-input').disabled = false;
                         $('planning-compact-status').textContent = '正在回复…';
+                        $('planning-compact-input').focus({ preventScroll: true });
                     },
                     onError: (error) => { $('planning-compact-status').textContent = error.message; },
                     onCancel: cancelRun,
@@ -601,16 +708,19 @@
                 state.setSendBusy?.(false);
                 $('planning-compact-input').disabled = payload.allow_free_text === false;
                 $('planning-compact-status').textContent = '助手正在等你的回答';
-                box.scrollTop = box.scrollHeight;
+                if (follow) box.scrollTop = box.scrollHeight;
             };
             if (pendingInteraction) question(pendingInteraction);
             es.addEventListener('interaction_request', (event) => {
+                if (!isCurrent()) return;
                 const payload = accept(event);
                 if (payload) question(payload);
             });
             es.addEventListener('thinking_delta', (event) => {
+                if (!isCurrent()) return;
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
+                    const follow = nearBottom(box);
                     clearWaiting();
                     thinkingText += p.text;
                     const now = Date.now();
@@ -621,35 +731,40 @@
                     thinking.dot.style.display = thinking.preview.textContent ? '' : 'none';
                     thinking.body.textContent = thinkingText;
                     // 不强制展开：默认折叠，用户点开才看全文。
-                    box.scrollTop = box.scrollHeight;
+                    if (follow) box.scrollTop = box.scrollHeight;
                 }
             });
             es.addEventListener('content_delta', (event) => {
+                if (!isCurrent()) return;
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
                     const delta = skipPersistedDeltaPrefix(p.text, replayPrefixRemaining);
                     replayPrefixRemaining = delta.remaining;
                     if (!delta.text) return;
+                    const follow = nearBottom(box);
                     clearWaiting();
                     // 流式节流增量 Markdown（源文本缓冲，dataset 存源文本）。
                     raw += delta.text;
                     row.dataset.transcriptContent = raw;
                     scheduleStreamMarkdown(bubble, raw, () => {
-                        box.scrollTop = box.scrollHeight;
+                        if (follow) box.scrollTop = box.scrollHeight;
                     });
                 }
             });
             es.addEventListener('tool_call', (event) => {
+                if (!isCurrent()) return;
                 const p = accept(event);
                 if (p?.name) {
+                    const follow = nearBottom(box);
                     clearWaiting();
                     inflightCalls.add(String(p.tool_call_id || p.name));
                     activityLabel.textContent = toolActivityLabel(p.name);
                     activityRow.style.display = '';
-                    box.scrollTop = box.scrollHeight;
+                    if (follow) box.scrollTop = box.scrollHeight;
                 }
             });
             es.addEventListener('tool_result', (event) => {
+                if (!isCurrent()) return;
                 const p = accept(event);
                 // 在途计数归零即收起活动行（并行调用按 id 一一销账）。
                 inflightCalls.delete(String(p?.tool_call_id || ''));
@@ -678,12 +793,13 @@
                         : status === 'waiting_for_user' ? 'waiting'
                         : status === 'running' || status === 'queued' ? 'running'
                         : 'unknown');
+                if (settledRun) return;
                 if (kind === 'completed') {
-                    resolve({ code: null, reconciled: true, ...settled() });
+                    resolveOnce({ code: null, reconciled: true, ...settled() });
                     return;
                 }
                 if (kind === 'failed' || kind === 'cancelled') {
-                    resolve({ code: kind === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED',
+                    resolveOnce({ code: kind === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED',
                         reconciled: true, ...settled() });
                     return;
                 }
@@ -694,23 +810,24 @@
                         : '连接中断，未能核实任务状态；请刷新页面查看。');
                 error.code = kind === 'running' ? 'STREAM_LOST_RUNNING'
                     : kind === 'waiting' ? 'STREAM_LOST_WAITING' : 'STREAM_LOST';
-                reject(error);
+                rejectOnce(error);
             };
             es.addEventListener('done', (event) => {
+                if (!isCurrent()) return;
                 const p = accept(event);
                 close();
-                if (p) resolve({ code: p?.code ?? null, ...settled() });
+                if (p) resolveOnce({ code: p?.code ?? null, ...settled() });
                 else reconcileLoss();  // malformed/duplicate terminal: never claim success
             });
             es.addEventListener('error', (event) => {
-                if (!isNamedErrorFrame(event)) return;
+                if (!isCurrent() || !isNamedErrorFrame(event)) return;
                 const p = accept(event);
                 close();
-                if (p) resolve({ code: p?.code ?? 'REQUEST_FAILED', ...settled() });
+                if (p) resolveOnce({ code: p?.code ?? 'REQUEST_FAILED', ...settled() });
                 else reconcileLoss();
             });
             es.onerror = (event) => {
-                if (isNamedErrorFrame(event)) return;
+                if (closed || !isCurrent() || isNamedErrorFrame(event)) return;
                 errorStreak += 1;
                 const action = nativeErrorAction({
                     closed, readyState: es.readyState,
@@ -806,7 +923,8 @@
             ? window.C71TranscriptMerge.mergeInteractionAnswers(rawMessages)
             : rawMessages;
         let existing = Array.from(box.children);
-        if (transcriptThreadId !== threadId) {
+        const resetTranscript = transcriptThreadId !== threadId;
+        if (resetTranscript) {
             box.replaceChildren(); existing = []; transcriptThreadId = threadId;
             persistedOutputEnds.clear();
         }
@@ -891,6 +1009,7 @@
             if (current !== node) box.insertBefore(node, current);
         });
         Array.from(box.children).slice(ordered.length).forEach(node => node.remove());
+        if (resetTranscript) box.scrollTop = box.scrollHeight;
         return messages;
     }
     async function loadThread() {
@@ -930,7 +1049,7 @@
         const info = await run.json();
         beginRunFor(runThreadId, info.run_id);
         showCancel(true);
-        const outcome = await streamRun(info.run_id);
+        const outcome = await streamRun(info.run_id, null, 0, runThreadId);
         // 终态已确认：执行守卫与取消入口先释放，呈现收尾不再占用它们。
         endRunFor(runThreadId, info.run_id);
         showCancel(false);
@@ -983,6 +1102,7 @@
             try {
                 await send(text, { reportAction });
             } catch (err) {
+                if (err?.code === 'STREAM_DETACHED') { keepRun = true; return; }
                 if (err?.code === 'STREAM_LOST_RUNNING' || err?.code === 'STREAM_LOST_WAITING'
                         || err?.code === 'STREAM_LOST') {
                     keepRun = true;
@@ -1027,19 +1147,20 @@
         });
         // 历史栏显隐：收起/展开是两个独立按钮（窄条上的展开钮、标题行里的
         // 收起钮），由同一个出口改写状态，避免两处各写一份 dataset 逻辑。
-        function setHistoryExpanded(expanded) {
-            const panel = $('planning-compact-history');
-            if (!panel) return;
-            panel.dataset.expanded = expanded ? '1' : '0';
-            const toggle = $('planning-compact-history-toggle');
-            if (toggle) {
-                toggle.setAttribute('aria-expanded', String(expanded));
-                toggle.title = expanded ? '收起历史对话' : '展开历史对话';
-                toggle.setAttribute('aria-label', toggle.title);
-            }
-        }
         $('planning-compact-history-toggle')?.addEventListener('click', () => setHistoryExpanded(true));
         $('planning-compact-history-collapse')?.addEventListener('click', () => setHistoryExpanded(false));
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || !isNarrowHistory()) return;
+            if ($('planning-compact-history')?.dataset.expanded !== '1') return;
+            setHistoryExpanded(false);
+            $('planning-compact-history-toggle')?.focus({ preventScroll: true });
+        });
+        document.addEventListener('pointerdown', (event) => {
+            if (!isNarrowHistory()) return;
+            const panel = $('planning-compact-history');
+            if (!panel || panel.dataset.expanded !== '1' || panel.contains(event.target)) return;
+            setHistoryExpanded(false);
+        });
         // 窄条上的「新建对话」：直接开新对话，不顺手展开历史栏
         // （与完整工作台收起态一致）。
         $('planning-compact-rail-new')?.addEventListener('click', () => { startNewThread(); });
@@ -1076,7 +1197,7 @@
             let keepRun = false;
             try {
                 const outcome = await streamRun(active.run_id, active.pending_interaction,
-                    persistedOutputEnds.get(String(active.run_id)) || 0);
+                    persistedOutputEnds.get(String(active.run_id)) || 0, threadId);
                 // 终态已确认：先释放守卫与取消入口，再做呈现收尾。
                 endRunFor(threadId, active.run_id);
                 showCancel(false);
@@ -1086,6 +1207,7 @@
                     $('planning-compact-status').textContent = code ? statusCopy(code) : '对话自动保存';
                 }
             } catch (err) {
+                if (err?.code === 'STREAM_DETACHED') { keepRun = true; return; }
                 const still = err?.code === 'STREAM_LOST_RUNNING'
                     || err?.code === 'STREAM_LOST_WAITING'
                     || err?.code === 'STREAM_LOST';
@@ -1147,6 +1269,7 @@
                     $('planning-compact-status').textContent = code ? statusCopy(code) : '对话自动保存';
                 }
             } catch (err) {
+                if (err?.code === 'STREAM_DETACHED') { keepRun = true; return; }
                 document.getElementById('planning-compact-streaming')?.remove();
                 const runThreadId = state.lastRunThreadId || state.threadId;
                 const still = err?.code === 'STREAM_LOST_RUNNING'

@@ -216,6 +216,8 @@
                                 <p class="planning-compact-empty-tip">要安排完整行程、把路线与预算整理成一份能带出门的 旅行攻略，点右上角 ↗ 进入完整工作台。</p>
                             </div>
                         </div>
+                        <!-- 交互提问卡固定层：贴输入框上方，不随消息流滚走。 -->
+                        <div class="planning-compact-annex" id="planning-compact-annex" aria-live="polite"></div>
                         <form class="planning-compact-form" id="planning-compact-form">
                             <div class="planning-compact-composer">
                                 <textarea id="planning-compact-input" maxlength="4000" rows="1" placeholder="例如：介绍一下陕西皮影戏的历史与艺术特色…" aria-label="输入规划问题"></textarea>
@@ -316,11 +318,11 @@
 <script src="../js/components/bg-image-handler.js" defer></script>
 <!-- API工具模块 -->
 <script src="../js/core/api-utils.js" defer></script>
-<script src="../js/pages/user/profile.js?v=20261019-p18" defer></script>
+<script src="../js/pages/user/profile.js?v=20261216-ux2" defer></script>
 <!-- C16 旧旅游规划脚本栈的 UI 链已退役；B07-C19 D-1 进一步收敛：
      个人中心只保留简略对话（规划面板与「我的规划」移至完整工作台）。
      旧服务端 API 与旧 Agent 服务端未触碰。 -->
-<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261215-ux1">
+<link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261216-ux2">
 <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
 <script src="../lib/assistant-markdown.js?v=20261205-headings" defer></script>
 <script src="../js/shared/notice-copy.js?v=20261213-notice1" defer></script>
@@ -328,7 +330,7 @@
 <script src="../js/shared/report-session.js?v=20261205-agent-evidence" defer></script>
 <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
 <script src="../js/components/agent-process.js?v=20261215-process" defer></script>
-<script src="../js/pages/user/compact-planning.js?v=20261215-ux2" defer></script>
+<script src="../js/pages/user/compact-planning.js?v=20261216-ux2" defer></script>
     <script src="../js/components/knowledge-assistant.js?v=20261215-ux1" defer></script>
 </body>
 </html>

@@ -179,12 +179,22 @@ document.addEventListener('DOMContentLoaded', async function() {
         
         // 更新URL哈希值，但不触发hashchange事件
         history.replaceState(null, null, `#${sectionId}`);
+        document.body.dataset.profileSection = sectionId;
 
         // 简略规划面板初始可能处于 display:none；切换到可见区后通知其
         // 重新测量长回答，避免隐藏态 scrollHeight=0 而错过折叠。
         document.dispatchEvent(new CustomEvent('profile:sectionchange', {
             detail: { sectionId, source }
         }));
+        // 移动端整页滚动：?thread=...#planning 深链在隐藏态时浏览器无法
+        // 定位到规划区，切到可见后再滚到规划区顶部。
+        if (sectionId === 'planning' && window.matchMedia
+                && window.matchMedia('(max-width: 768px)').matches) {
+            window.requestAnimationFrame(() => {
+                document.getElementById('planning-section')
+                    ?.scrollIntoView({ block: 'start' });
+            });
+        }
     }
     
     // 根据URL哈希切换内容区域
