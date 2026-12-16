@@ -124,12 +124,11 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
             continue
         if kind == "system_note":
             # 运行时控制信息不是用户新发言；伪装 user 会切断同轮供应方续传。
+            # 指令级别由消息角色承担（Responses 侧映射为 developer），正文
+            # 原样传递：加「【系统提示】」式前缀会被模型视为夹带指令而拒绝。
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("模型系统提示正文非法")
-            messages.append({
-                "role": "system",
-                "content": "【系统提示】" + content,
-            })
+            messages.append({"role": "system", "content": content})
             continue
         if kind == "interaction":
             prompt, answer = entry.get("prompt"), entry.get("answer")

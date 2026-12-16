@@ -1162,13 +1162,14 @@ class OpenAICompatibleTransport:
 
 
 class ResponsesTransport:
-    """Responses API 传输（非流式）。
+    """Responses API 传输（complete + SSE 流式）。
 
     供只接受 Responses 协议、拒绝 chat completions 工具历史转换的供应方
     （如 OpenCode Go 的部分模型）使用：请求映射为 Responses `input` 条目
     （assistant 工具调用 -> `function_call`、工具结果 -> `function_call_output`），
-    响应再归一化为既有解析器认识的 chat 形状。流式不支持：装配层必须以
-    `use_streaming=False` 使用本传输。
+    响应再归一化为既有解析器认识的 chat 形状。流式沿 Responses SSE 事件
+    （`response.output_text.delta` 文本增量，`response.completed` 终帧携带
+    完整 tool_calls/usage/finish_reason）映射为 chat 帧。
     """
 
     def __init__(
@@ -1235,8 +1236,13 @@ class ResponsesTransport:
                         ),
                     })
             else:
+                # Responses 输入里的内联 system 紧跟在 user 之后时不会获得
+                # 系统级指令优先级（模型会当成用户夹带文本拒绝遵循）；运行期
+                # system_note/规划收尾/失败纠偏提示都依赖该优先级。Responses
+                # 协议用 developer 角色承载系统级指令，前导/中途均有效。
+                role = "developer" if message.role == "system" else message.role
                 items.append({
-                    "role": message.role,
+                    "role": role,
                     "content": message.content if isinstance(message.content, str) else "",
                 })
         payload: dict[str, Any] = {"input": items}
@@ -1252,13 +1258,20 @@ class ResponsesTransport:
             ]
         return payload
 
-    async def complete(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    @staticmethod
+    def _request_body(payload: Mapping[str, Any], *, stream: bool = False) -> dict[str, Any]:
         body = dict(payload)
         # Responses API 没有顶层 thinking 参数（该字段会使部分网关以 400
         # 拒绝整次请求）；max_tokens 在 Responses 侧名为 max_output_tokens。
         body.pop("thinking", None)
         if "max_tokens" in body:
             body["max_output_tokens"] = body.pop("max_tokens")
+        if stream:
+            body["stream"] = True
+        return body
+
+    async def complete(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        body = self._request_body(payload)
         try:
             response = await self._client.post(
                 self._url, json=body, headers=self._headers(payload)
@@ -1335,10 +1348,127 @@ class ResponsesTransport:
         return result
 
     async def stream(self, payload: Mapping[str, Any]):
-        # 非流式传输：装配层以 use_streaming=False 使用；误走流式显式失败，
-        # 不静默伪造增量帧。
-        raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
-        yield  # pragma: no cover
+        """SSE 流：文本增量即时产出，终帧按 completed/incomplete 归一化。"""
+        body = self._request_body(payload, stream=True)
+        streamed_text: list[str] = []
+        final_response: Mapping[str, Any] | None = None
+        try:
+            async with self._client.stream(
+                "POST", self._url, json=body, headers=self._headers(payload)
+            ) as response:
+                if response.status_code >= 400:
+                    provider_code = await _provider_error_code(response)
+                    raise ModelProviderFailureError(
+                        _classify_failure(response.status_code, provider_code),
+                        retry_after_seconds=(
+                            _retry_after_seconds(response)
+                            if response.status_code in _RETRY_AFTER_STATUSES else None
+                        ),
+                        provider_error_code=provider_code or None,
+                    ) from None
+                async def _iter_events():
+                    buffer: list[str] = []
+
+                    async def _decode(raw: str):
+                        if raw == "[DONE]":
+                            return None
+                        try:
+                            event = json.loads(raw)
+                        except ValueError:
+                            raise ModelProviderFailureError(
+                                ModelProviderFailureKind.MALFORMED_RESPONSE
+                            ) from None
+                        if not isinstance(event, dict):
+                            raise ModelProviderFailureError(
+                                ModelProviderFailureKind.MALFORMED_RESPONSE
+                            )
+                        return event
+
+                    async for line in response.aiter_lines():
+                        if line.startswith("data:"):
+                            buffer.append(line[len("data:"):].strip())
+                            continue
+                        if line.strip() != "" or not buffer:
+                            continue
+                        raw = chr(10).join(buffer)
+                        buffer.clear()
+                        event = await _decode(raw)
+                        if event is None:
+                            return
+                        yield event
+                    if buffer:
+                        event = await _decode(chr(10).join(buffer))
+                        if event is not None:
+                            yield event
+
+                async for event in _iter_events():
+                    kind = event.get("type")
+                    if kind == "response.output_text.delta":
+                        delta = event.get("delta")
+                        if not isinstance(delta, str):
+                            raise ModelProviderFailureError(
+                                ModelProviderFailureKind.MALFORMED_RESPONSE
+                            )
+                        if delta:
+                            streamed_text.append(delta)
+                            yield {"choices": [{"delta": {"content": delta}}]}
+                    elif kind in ("response.completed", "response.incomplete"):
+                        response_payload = event.get("response")
+                        if not isinstance(response_payload, Mapping):
+                            raise ModelProviderFailureError(
+                                ModelProviderFailureKind.MALFORMED_RESPONSE
+                            )
+                        final_response = response_payload
+                        break
+                    elif kind == "response.failed":
+                        raise ModelProviderFailureError(
+                            ModelProviderFailureKind.REQUEST_REJECTED
+                        )
+        except httpx.TimeoutException:
+            raise ModelProviderFailureError(ModelProviderFailureKind.TIMEOUT) from None
+        except httpx.TransportError:
+            raise ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE) from None
+        if final_response is None:
+            # 提前断流/缺终帧不得伪造成完整回答。
+            raise ModelProviderFailureError(ModelProviderFailureKind.MALFORMED_RESPONSE)
+        result = self._to_chat_shape(dict(final_response))
+        choice = result["choices"][0]
+        message = choice["message"]
+        final_text = message.get("content") or ""
+        streamed = "".join(streamed_text)
+        if not final_text.startswith(streamed):
+            raise ModelProviderFailureError(ModelProviderFailureKind.MALFORMED_RESPONSE)
+        remaining_text = final_text[len(streamed):]
+        delta: dict[str, Any] = {}
+        if remaining_text:
+            delta["content"] = remaining_text
+        tool_fragments: list[dict[str, Any]] = []
+        for index, call in enumerate(message.get("tool_calls") or ()):
+            function = call.get("function") if isinstance(call, Mapping) else None
+            if not isinstance(function, Mapping):
+                raise ModelProviderFailureError(
+                    ModelProviderFailureKind.MALFORMED_RESPONSE
+                )
+            tool_fragments.append({
+                "index": index,
+                "id": call.get("id"),
+                "type": "function",
+                "function": {
+                    "name": function.get("name"),
+                    "arguments": function.get("arguments"),
+                },
+            })
+        if tool_fragments:
+            delta["tool_calls"] = tool_fragments
+        final_frame: dict[str, Any] = {
+            "choices": [{
+                "delta": delta,
+                "finish_reason": choice.get("finish_reason"),
+            }],
+        }
+        if "usage" in result:
+            final_frame["usage"] = result["usage"]
+        yield final_frame
 
     async def aclose(self) -> None:
         """释放资源（幂等）；注入的 client 所有权归调用方，不代关。"""
@@ -2570,11 +2700,11 @@ def build_canonical_production_model(
     # asyncio.run 等事件循环操作——调用方可能在运行中的 loop 里调用）。
     if config.max_retries < 0 or config.retry_backoff_seconds <= 0:
         raise CanonicalLlmConfigError("模型重试参数非法（已被配置层拒绝）")
-    # base_url 以 /responses 结尾视为 Responses 端点：走 ResponsesTransport
-    # 且强制非流式（该传输不支持流式，误配流式会在调用期显式失败）。
+    # base_url 以 /responses 结尾视为 Responses 端点：走 ResponsesTransport。
+    # 两种传输都支持流式；LLM_STREAMING=0 时才关闭。
     is_responses = config.base_url.rstrip("/").endswith("/responses")
     transport_cls = ResponsesTransport if is_responses else OpenAICompatibleTransport
-    effective_streaming = False if is_responses else config.streaming
+    effective_streaming = config.streaming
     transport = transport_cls(
         base_url=config.base_url,
         api_key=config.api_key,

@@ -18,7 +18,7 @@ def test_system_note_keeps_system_authority_without_starting_a_new_user_turn():
     ])
     assert messages == [
         {"role": "assistant", "content": "先问一件事："},
-        {"role": "system", "content": "【系统提示】请继续完成它。"},
+        {"role": "system", "content": "请继续完成它。"},
     ]
 
 
