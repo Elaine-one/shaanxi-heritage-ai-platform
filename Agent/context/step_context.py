@@ -26,7 +26,7 @@ _RESEARCH_READER = "read_thread_research"
 #: 单条/合并省略注最多直接列出的记录数；超出的必须写明数量与后续读取方式。
 _MAX_CITED_RECORDS = 6
 _MAX_MERGED_CITED_RECORDS = 12
-_OMITTED_HINT = f"其余记录用 {_RESEARCH_READER}(limit=20) 按当前需求读取"
+_OMITTED_HINT = "其余记录未列出，确有需要时再按需检索"
 
 
 def _size(values) -> int:
@@ -50,7 +50,8 @@ def _reading_tail(cited, omitted):
     """单轮省略注的尾部：引用完整优先，再说明未列出的数量与后续读法。"""
     if not cited:
         return "。该轮调用没有可回读的研究记录；需要时换一种查法或重试一次。"
-    tail = f"。需要原文时用 {_reader_call(cited)} 读取。"
+    tail = (f"。仅在确需核对某条原文精确字段时按记录 ID 回读："
+            f"{_reader_call(cited)}；不要为补齐上下文逐条读回全部研究记录。")
     if omitted:
         tail += f"同轮另有 {omitted} 条记录未列出；{_OMITTED_HINT}。"
     return tail
@@ -102,9 +103,10 @@ def _elided_note(entry):
 
 def _merged_tail(cited, omitted):
     if cited:
-        tail = f"。需要原文时用 {_reader_call(cited)} 分批读取。"
+        tail = (f"。仅在确需核对某条原文精确字段时按记录 ID 回读："
+                f"{_reader_call(cited)}；不要整批读回。")
     else:
-        tail = f"。需要原文时用 {_RESEARCH_READER} 按关键词读取。"
+        tail = f"。需要原文时用 {_RESEARCH_READER} 按关键词读取，但不要整批读回。"
     if omitted:
         tail += f"另有 {omitted} 条记录未列出；{_OMITTED_HINT}。"
     return tail

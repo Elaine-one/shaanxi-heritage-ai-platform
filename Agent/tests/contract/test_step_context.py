@@ -161,7 +161,7 @@ def test_large_batch_cites_complete_ids_with_matching_limit_and_omitted_count():
     assert 1 <= len(cited) <= 6
     assert f"limit={len(cited)}" in note
     assert f"另有 {20 - len(cited)} 条记录未列出" in note
-    assert "read_thread_research(limit=20)" in note
+    assert "limit=20" not in note and "确有需要时再按需检索" in note
     # 去掉完整 ID 后不得残留任何半个 UUID。
     remainder = _UUID.sub("", note)
     assert not _UUID_START.search(remainder)
