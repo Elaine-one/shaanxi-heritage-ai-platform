@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 
@@ -38,13 +39,21 @@ _UNSAFE_URL = re.compile(r"""(href|src)\s*=\s*(["'])\s*(?:javascript|data|vbscri
 _IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 #: 演出/剧场类活动：场馆营业时间不是演出场次；只有查到指定日期的
 #: 具体场次时间时才取消“建议时间”标记。
-_PERFORMANCE_HINT = re.compile(r"(演出|剧场|剧院|戏楼|戏台|皮影戏|看戏|听戏|秦腔演出|戏曲演出)")
+_PERFORMANCE_HINT = re.compile(r"(演出|剧场|剧院|戏楼|戏台|皮影戏|看戏|听戏|秦腔|戏曲)")
 _EXHIBITION_HINT = re.compile(r"(博物馆|纪念馆|美术馆|展览馆|文化馆|展馆)")
 _PERFORMANCE_TIME = re.compile(
     r"(?:场次|开演|演出时间|演出场次|演出安排)[^。；\n]{0,24}?"
     r"(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])"
     r"|(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])[^。；\n]{0,16}?(?:开演|场次|演出)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
+_ROUTE_WARNING_TEXT = {
+    "route_record_wrong_tool": "所引用的记录不是路线测量，未计入总里程；出发前用导航确认即可。",
+    "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入总里程；出发前用导航确认即可。",
+    "route_record_mode_mismatch": "路线记录的交通方式与当前安排不一致，未计入总里程；出发前用导航确认即可。",
+    "route_record_unavailable": "路线查询当时没有可用结果，未计入总里程；出发前用导航确认即可。",
+    "route_measurement_missing": "路线记录缺少距离和耗时，未计入总里程；出发前用导航确认即可。",
+    "route_distance_missing": "路线记录缺少距离和耗时，未计入总里程；出发前用导航确认即可。",
+}
 
 
 def _record_provenance(record: dict) -> str:
@@ -130,8 +139,11 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
     if source != "lookup_travel_route":
         return None, "route_record_wrong_tool"
     query = _record_query(record)
+    # 只有 driving/public_transit 有对应 provider 模式；rail/walking/flight
+    # 与工作稿编辑层同口径（编辑层只核对起终点、不做模式比较），否则这些
+    # 分支在报告阶段恒定 mode_mismatch。
     expected_mode = {"driving": "self_driving",
-                     "public_transit": "public_transport"}.get(item.get("mode")) or item.get("mode")
+                     "public_transit": "public_transport"}.get(item.get("mode"))
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
     if (not same_route_endpoint(query.get("origin"), origin)
@@ -144,8 +156,9 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
         return None, "route_record_unavailable"
     distance = payload.get("distance_km")
     duration = payload.get("duration_minutes")
-    if distance is None:
-        return None, "route_distance_missing"
+    # 公共交通路线 provider 只给耗时（distance_km=null）；两者都无才视为无测量。
+    if distance is None and duration is None:
+        return None, "route_measurement_missing"
     return {"distance_km": distance, "duration_minutes": duration,
             "information_status": payload.get("information_status"),
             "provenance": _record_provenance(record)}, None
@@ -275,8 +288,6 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         for item in day.items:
             if item.kind != "transport":
                 continue
-            if not item.route_record_id and item.mode not in {"driving", "public_transit"}:
-                continue
             transport_count += 1
             route, reason = _route_fact({
                 "route_record_id": item.route_record_id,
@@ -291,18 +302,21 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                                    "destination": item.destination.name if item.destination else None,
                                    "reason": reason})
                 continue
-            verified_km += float(route["distance_km"])
+            distance_value = route.get("distance_km")
+            distance_km = float(distance_value) if distance_value is not None else 0.0
+            if distance_value is not None:
+                verified_km += distance_km
             if route.get("duration_minutes") is not None:
                 verified_minutes += float(route["duration_minutes"])
             provenance = route.get("provenance") or "unknown"
             if provenance == "provider":
-                provider_km += float(route["distance_km"])
+                provider_km += distance_km
                 provider_count += 1
             elif provenance == "synthetic_fixture":
-                synthetic_km += float(route["distance_km"])
+                synthetic_km += distance_km
                 synthetic_count += 1
             else:
-                unknown_km += float(route["distance_km"])
+                unknown_km += distance_km
                 unknown_count += 1
             route_rows.append({"day": day.day_index, "activity_id": item.activity_id,
                                "title": item.title,
@@ -362,18 +376,64 @@ def _plan_date_variants(plan_date: str | None) -> tuple[str, ...]:
     )))
 
 
+#: 搜索/查询信封字段：查询时间与查询词不是演出内容证据；它们带入日期会
+#: 把无关场次误判成“指定日期已有排期”。
+_EVIDENCE_METADATA_KEYS = frozenset({
+    "query", "queried_at", "provider", "note", "answer_verified", "count",
+    "outcome", "research_record_status", "capability", "provider_verified",
+    "source", "tool_name", "record_id",
+})
+
+
+def _performance_evidence_texts(result: object) -> list[str]:
+    """从一条研究结果提取可作为演出排期证据的正文片段。
+
+    搜索类记录按单条命中收集（标题+摘要），避免用查询时间或把两条命中
+    拼在一起；其他记录保留正文对象（不含查询信封）。
+    """
+    if isinstance(result, Mapping):
+        for key in ("results", "records", "items"):
+            hits = result.get(key)
+            if isinstance(hits, list) and hits:
+                texts = []
+                for hit in hits:
+                    if isinstance(hit, Mapping):
+                        text = " ".join(
+                            str(hit.get(field) or "")
+                            for field in ("title", "name", "snippet", "content", "text")
+                            if hit.get(field)
+                        ).strip()
+                        if text:
+                            texts.append(text)
+                    elif isinstance(hit, str) and hit.strip():
+                        texts.append(hit)
+                if texts:
+                    return texts
+        body = {k: v for k, v in result.items() if k not in _EVIDENCE_METADATA_KEYS}
+        return [json.dumps(body, ensure_ascii=False)] if body else []
+    if isinstance(result, str) and result.strip():
+        return [result]
+    return []
+
+
 def _specific_performance_evidence(blob: str, plan_date: str | None) -> bool:
     """只有“指定日期 + 具体开演/场次时间”才算已确认演出。
 
     场馆营业时间、泛泛提到“有演出/排期”、或只有别的日期，都不能取消
-    建议时间标记。
+    建议时间标记。日期与场次时间必须在同一命中/邻近上下文中出现，不能
+    把查询时间或另一条结果的日期拼成证据。
     """
     if not plan_date or not blob:
         return False
     compact = re.sub(r"\s+", "", blob)
-    if not any(value in compact for value in _plan_date_variants(plan_date)):
+    variants = _plan_date_variants(plan_date)
+    if not any(value in compact for value in variants):
         return False
-    return bool(_PERFORMANCE_TIME.search(compact))
+    for match in _PERFORMANCE_TIME.finditer(compact):
+        window = compact[max(0, match.start() - 100):match.end() + 100]
+        if any(value in window for value in variants):
+            return True
+    return False
 
 
 def _performance_schedule_note(item: dict, records: dict,
@@ -383,6 +443,10 @@ def _performance_schedule_note(item: dict, records: dict,
     营业时间只说明场馆开放，不等于演出开演时间。这里不新增硬校验，也不
     推断场次；只把工作稿时间降级为“建议时间”，提醒以官方排期为准。
     """
+    if str(item.get("kind") or "") in {"dining", "lodging", "transport", "rest"}:
+        # 餐饮/住宿/交通/休息不是演出活动；店名/片区名带“易俗社/秦腔”
+        # 等词（如“饺子馆易俗社店”）不能被当成演出场次。
+        return ""
     title = str(item.get("title") or "")
     place = str((item.get("place") or {}).get("name") or "")
     label = f"{title} {place}"
@@ -392,11 +456,11 @@ def _performance_schedule_note(item: dict, records: dict,
         # 博物馆/展馆里的“听戏/看戏”叙述不是演出场次，不能降级成建议时间。
         return ""
     for record in records.values():
-        blob = json.dumps(record.get("result") or {}, ensure_ascii=False)
-        if place and place not in blob and title and title not in blob:
-            continue
-        if _specific_performance_evidence(blob, plan_date):
-            return ""
+        for evidence in _performance_evidence_texts(record.get("result") or {}):
+            if place and place not in evidence and title and title not in evidence:
+                continue
+            if _specific_performance_evidence(evidence, plan_date):
+                return ""
     return ("演出场次未确认：资料只覆盖场馆地址、营业时间或未指定日期的排期；"
             "工作稿时间仅作建议，出发前以剧场官方排期为准。")
 
@@ -438,8 +502,13 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                             prefix = "路线估算（来源未核实）"
                         else:
                             prefix = "路线估算"
-                        route_text = (f"{prefix}：{row['distance_km']} 公里 · "
-                                      f"{row.get('duration_minutes') or '—'} 分钟")
+                        parts = []
+                        if row.get("distance_km") is not None:
+                            parts.append(f"{row['distance_km']} 公里")
+                        if row.get("duration_minutes") is not None:
+                            parts.append(f"{row['duration_minutes']} 分钟")
+                        route_text = (f"{prefix}：" + " · ".join(parts)
+                                      if parts else f"{prefix}：已测得")
                     elif activity_id in unverified:
                         reason = unverified[activity_id].get("reason")
                         if reason == "route_record_missing":
@@ -447,7 +516,10 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                             # 正常公共交通段从正式时间线里打掉。
                             route_text = "路线尚未测量（未计入总里程）；出发前用导航确认"
                         else:
-                            route_warning = "路线记录与活动起终点/方向不匹配，未计入总里程，需重绑。"
+                            route_warning = _ROUTE_WARNING_TEXT.get(
+                                str(reason),
+                                "路线资料待核实，未计入总里程；出发前用导航确认即可。",
+                            )
                 else:
                     route_text = _route_of(item, records)
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
@@ -467,7 +539,10 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 "route_warning": route_warning,
                 "schedule_note": schedule_note,
                 "optional": optional,
-                "executable": not bool(warning) and not (optional and bool(schedule_note)),
+                # 路线未核实是行程可执行性的提示，不应把必须乘坐的交通标成
+                # “不执行”；只有开放时间冲突或需改期的可选演出才移出/标记。
+                "executable": not bool(opening_warning) and not (
+                    optional and bool(schedule_note)),
             }
             (inactive_items if optional and not entry["executable"] else items).append(entry)
         days.append({"day": day.get("day_index"), "date": day.get("plan_date"),
@@ -507,7 +582,11 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                          f"{nights['value']} 晚")
         route = (facts.get("route") or {})
         if route.get("status") == "complete":
-            parts.append(f"路线约 {round(float(route.get('verified_total_km') or 0))} 公里")
+            total_km = round(float(route.get("verified_total_km") or 0))
+            if total_km > 0:
+                parts.append(f"路线约 {total_km} 公里")
+            else:
+                parts.append("路线已核验")
         elif route.get("status") == "synthetic_only":
             parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
                          "（未调用真实地图服务）")
@@ -516,8 +595,12 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
         elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
             count = len(route.get("unverified") or [])
             if route.get("provider_verified_count"):
-                parts.append(f"已验证路线约 {round(float(route.get('provider_total_km') or 0))} 公里"
-                             f"（{count} 段待重绑）")
+                provider_km = round(float(route.get("provider_total_km") or 0))
+                if provider_km > 0:
+                    parts.append(f"已验证路线约 {provider_km} 公里（{count} 段待核实）")
+                else:
+                    parts.append(f"已验证路线 {int(route.get('provider_verified_count') or 0)} 段"
+                                 f"（{count} 段待核实）")
             elif route.get("synthetic_count"):
                 parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
                              "（未调用真实地图服务）")
@@ -535,7 +618,8 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
     budget = _requirement_value(requirements, "budget_range")
     if budget:
         label = str(budget) if "预算" in str(budget) else f"预算 {budget}"
-        parts.append(label if "左右" in label else f"{label} 左右")
+        has_range = any(token in label for token in ("左右", "以内", "以上", "至", "–", "-"))
+        parts.append(label if has_range else f"{label} 左右")
     return " · ".join(parts)
 
 

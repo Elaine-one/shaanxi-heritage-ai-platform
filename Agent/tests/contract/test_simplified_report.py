@@ -259,6 +259,22 @@ def test_optional_performance_without_showtime_moves_to_alternatives():
     assert "演出场次未确认" in days[0]["inactive_items"][0]["schedule_note"]
 
 
+def test_dining_branch_named_after_venue_is_not_a_performance_suggestion():
+    payload = _payload(start="14:45", duration=60, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "dining"
+    item["title"] = "午餐：白云章·饺子馆（易俗社店）"
+    item["place"] = {"name": "白云章·饺子馆(易俗社店)", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "amap_maps_search_detail",
+        "result": {"name": "白云章·饺子馆(易俗社店)", "open_time": "10:30-21:30"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == ""
+    assert days[0]["items"][0]["schedule_note"] == ""
+
+
 def test_museum_with_listening_wording_is_not_treated_as_performance():
     payload = _payload(start="14:00", duration=120, heritage=False)
     item = payload["days"][0]["items"][0]
@@ -502,7 +518,7 @@ def test_trip_facts_excludes_reversed_route_from_verified_total():
     assert facts["route"]["verified_total_km"] == 300.0
     assert facts["route"]["unverified"][0]["reason"] == "route_record_direction_mismatch"
     meta = build_report_meta(payload, {}, facts)
-    assert "已验证路线约 300 公里" in meta and "1 段待重绑" in meta
+    assert "已验证路线约 300 公里" in meta and "1 段待核实" in meta
     assert "路线约 350 公里" not in meta
 
 
@@ -645,7 +661,10 @@ def test_route_verification_failure_makes_report_partial_not_needs_decision():
     plan = ActivityPlan.from_payload(payload)
     facts = build_trip_facts(payload, records)
     days = build_report_days(payload, records, facts=facts)
-    assert days[3]["items"][0]["executable"] is False
+    # 路线未核实是可执行性提示，不再把必须乘坐的交通标成不可执行/不执行。
+    assert days[3]["items"][0]["executable"] is True
+    assert "路线记录的起终点与行程不一致" in days[3]["items"][0]["warning"]
+    assert "需重绑" not in days[3]["items"][0]["warning"]
     assessment, details = assess_report(plan, days, facts=facts)
     assert assessment == "partial"
     assert details["reason"] == "route_facts_incomplete"
@@ -666,6 +685,98 @@ def test_missing_route_measurement_is_not_marked_unexecutable():
     assessment, details = assess_report(plan, days, facts=facts)
     assert assessment == "partial"
     assert details["reason"] == "route_facts_incomplete"
+
+
+def test_public_transit_duration_only_route_is_verified_without_zero_km_claim():
+    from Agent.orchestration.simplified_report import build_report_meta
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["mode"] = "public_transit"
+    item["route_record_id"] = "r1"
+    item["observation_ids"] = ["r1"]
+    records = [records[0]]
+    records[0]["query"]["transport_mode"] = "public_transport"
+    records[0]["result"]["result"].update({
+        "distance_km": None, "duration_minutes": 35,
+        "transport_mode": "public_transport",
+    })
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["rows"][0]["distance_km"] is None
+    days = build_report_days(payload, records, facts=facts)
+    route = days[0]["items"][0]["route"]
+    assert "35 分钟" in route and "公里" not in route and "None" not in route
+    meta = build_report_meta(
+        payload, {"budget_range": {"value": "2500–4000 元"}}, facts)
+    assert "路线已核验" in meta and "0 公里" not in meta
+    assert "2500–4000 元" in meta and "左右" not in meta
+
+
+def test_rail_activity_accepts_bound_public_transport_route_like_edit_layer():
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["mode"] = "rail"
+    records = [records[0]]
+    records[0]["query"]["transport_mode"] = "public_transport"
+    records[0]["result"]["result"].update({
+        "distance_km": None, "duration_minutes": 715,
+        "transport_mode": "public_transport",
+    })
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["verified_count"] == 1
+    assert facts["route"]["rows"][0]["duration_minutes"] == 715
+
+
+def test_missing_rail_route_is_reported_as_unverified_not_silently_skipped():
+    payload, _records_unused = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["mode"] = "rail"
+    item["route_record_id"] = None
+    item["observation_ids"] = []
+    facts = build_trip_facts(payload, [])
+    assert facts["route"]["status"] == "unavailable"
+    assert facts["route"]["unverified"][0]["reason"] == "route_record_missing"
+    days = build_report_days(payload, [], facts=facts)
+    shown = days[0]["items"][0]
+    assert shown["executable"] is True
+    assert "路线尚未测量" in shown["route"]
+    assert shown["warning"] == ""
+
+
+def test_qinqiang_venue_gets_suggestion_label_and_museum_is_not_a_performance():
+    payload = _payload(start="19:00", duration=120)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["title"] = "秦腔 · 西安易俗社"
+    item["place"] = {"name": "西安易俗社", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1",
+        "source": "amap_maps_search_detail",
+        "result": {"name": "西安易俗社", "open_time": "10:30-21:30"},
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == "建议"
+    assert "演出场次未确认" in days[0]["items"][0]["schedule_note"]
+
+    museum_payload = _payload(start="14:00", duration=90)
+    museum_item = museum_payload["days"][0]["items"][0]
+    museum_item["title"] = "中国秦腔艺术博物馆：先看懂秦腔再听戏"
+    museum_item["place"] = {"name": "中国秦腔艺术博物馆", "place_id": "p4"}
+    museum_records = [{
+        "record_id": "r2", "run_id": "run-provider-1",
+        "source": "amap_maps_search_detail",
+        "result": {"name": "中国秦腔艺术博物馆", "open_time": "10:00-18:00"},
+    }]
+    museum_days = build_report_days(museum_payload, museum_records)
+    assert museum_days[0]["items"][0]["time_label"] == ""
+    assert museum_days[0]["items"][0]["schedule_note"] == ""
 
 
 def test_professional_template_maps_dynamic_days_facts_and_status():
@@ -689,14 +800,14 @@ def test_professional_template_maps_dynamic_days_facts_and_status():
     assert "最终" not in html
     assert "预览 · 部分安排待补齐" in html
     assert "已核验路线 4 段" in html
-    assert "另有 1 段尚未测量" in html
+    assert "另有 1 段路线待核实" in html
     assert "路线为编辑示意" in html
     assert "DAY 05" in html and "DAY 01" in html
     assert "第 5 天" not in html
     assert "尚未选定具体酒店" in html
     assert "固定行前动作" in html
     assert "需要确认的事项" in html
-    assert "路线记录与活动起终点/方向不匹配" in html
+    assert "路线记录的起终点与行程不一致" in html
     assert "路线估算" in html
     assert "<script>alert" not in html
     assert "http://" not in html and "https://" not in html
@@ -912,3 +1023,45 @@ def test_public_practical_facts_and_source_notes_survive_parsing_and_rendering(s
     assert "场馆通常周二至周日开放" in html
     assert 'href="https://example.org/official"' in html
     assert '<blockquote>' in html and 'font-size:12px' in html
+
+
+def test_query_metadata_and_unrelated_date_are_not_performance_schedule_evidence():
+    payload = _payload(start="19:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1", "source": "internet_search",
+        "result": {
+            "query": {"query": "易俗大剧院 2026-11-04 演出"},
+            "queried_at": "2026-11-04T03:00:00+00:00",
+            "results": [{"title": "易俗大剧院近期演出盘点", "snippet": (
+                "2026年7月30日至31日，每晚7:30开演。"  # 其他日期，不是行程当天
+            )}],
+        },
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == "建议"
+    assert "演出场次未确认" in days[0]["items"][0]["schedule_note"]
+
+
+def test_matching_date_in_search_snippet_is_performance_schedule_evidence():
+    payload = _payload(start="19:00", duration=120, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["kind"] = "heritage"
+    item["heritage_id"] = "h1"
+    item["title"] = "易俗大剧院看秦腔演出"
+    item["place"] = {"name": "易俗大剧院", "place_id": "p2"}
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1", "source": "internet_search",
+        "result": {
+            "queried_at": "2026-11-04T03:00:00+00:00",
+            "results": [{"title": "易俗大剧院 11 月 4 日演出",
+                         "snippet": "11 月 4 日 19:00 开演秦腔专场。"}],
+        },
+    }]
+    days = build_report_days(payload, records)
+    assert days[0]["items"][0]["time_label"] == ""
+    assert days[0]["items"][0]["schedule_note"] == ""

@@ -139,14 +139,21 @@ def _route_summary(facts) -> str:
     provider_km = float(route.get("provider_total_km") or 0)
     unverified = route.get("unverified") or []
     if status == "complete":
-        return (f"全程路线已核验：{provider_count} 段，约 {provider_km:g} 公里。"
+        if provider_km > 0:
+            return (f"全程路线已核验：{provider_count} 段，约 {provider_km:g} 公里。"
+                    "出发前仍建议用地图应用确认实时路况。")
+        return (f"全程路线已核验：{provider_count} 段（已核对耗时与出行方式）。"
                 "出发前仍建议用地图应用确认实时路况。")
     if status in {"partial", "unavailable", "mixed_provenance"}:
         if provider_count:
-            text = (f"已核验路线 {provider_count} 段，约 {provider_km:g} 公里；"
-                    f"另有 {len(unverified)} 段尚未测量，不计入总里程。")
+            if provider_km > 0:
+                text = (f"已核验路线 {provider_count} 段，约 {provider_km:g} 公里；"
+                        f"另有 {len(unverified)} 段路线待核实，不计入总里程。")
+            else:
+                text = (f"已核验路线 {provider_count} 段；"
+                        f"另有 {len(unverified)} 段路线待核实，不计入总里程。")
         else:
-            text = f"路线尚未核验：{len(unverified)} 段未测量，不计入总里程。"
+            text = f"路线尚未核验：{len(unverified)} 段路线待核实，不计入总里程。"
         if unverified:
             sample = "；".join(
                 f"第 {row.get('day')} 天「{row.get('title')}」" for row in unverified[:3])
@@ -183,7 +190,7 @@ def _handbook_item_html(item: dict, *, inactive: bool = False) -> str:
     if inactive:
         badge += '<span class="badge off">备选</span>'
     elif not executable:
-        badge += '<span class="badge off">不执行</span>'
+        badge += '<span class="badge off">需调整</span>'
     warn_class = "warn optional" if item.get("optional") else "warn"
     warning = (f'<p class="{warn_class}">{esc(_public_text(item.get("warning")))}</p>'
                if item.get("warning") else "")
