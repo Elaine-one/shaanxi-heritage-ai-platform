@@ -1896,3 +1896,76 @@ class TestTurnClaimWireToKernel:
         # 数据写入与否由系统正式裁决；模型的可读终答不能被摘要替换。
         assert "已经保存好了" in content
         assert "没有成功保存的行程修改" in content
+
+class TestPlanningSaveWrapup:
+    def test_successful_edit_clears_stale_other_edit_failure_streak(self):
+        """最后一次编辑成功即已保存，不得被先前其它编辑工具的失败计数反判。"""
+        from dataclasses import replace
+
+        async def fail_update(**kwargs):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="字段不合法")
+
+        async def save_replace(**kwargs):
+            return {"working_revision_id": "rev-1"}
+
+        responses = [
+            ModelResponse(tool_calls=[tool_call("bad", "update_activity", activity_id="a1")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
+            ModelResponse(content="已保存修改。", done=True, token_usage=1),
+        ]
+        graph, adapter, ctx, store = _make_kernel(FakeModel(responses), tools=[
+            make_tool("update_activity", fail_update),
+            make_tool("replace_itinerary_days", save_replace),
+        ])
+        ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        visible = "".join(event.payload.get("text", "") for event in store.list_events("r1")
+                          if event.type is EventType.CONTENT_DELTA)
+        assert final["tool_failure_streaks"] == {}
+        assert final["terminal_payload"]["business_outcome"] == "complete"
+        assert visible == "已保存修改。"
+        assert "本轮最后一次行程修改未保存" not in visible
+
+    def test_complete_save_allows_one_polish_round_then_hides_tools(self):
+        """完整保存后最多一轮润色；随后工具面收窄为空，模型只能直接交付。"""
+        from dataclasses import replace
+
+        research_calls = []
+
+        async def save_replace(**kwargs):
+            return {"working_revision_id": "rev-1"}
+
+        async def research(**kwargs):
+            research_calls.append(kwargs)
+            return {"hits": []}
+
+        seen_allowed = []
+
+        def capture(request):
+            seen_allowed.append(request.allowed_tools)
+
+        responses = [
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("r1", "research_extra", query="补充")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("r2", "research_extra", query="再补")], token_usage=1),
+            ModelResponse(content="行程已保存。", done=True, token_usage=1),
+        ]
+        graph, adapter, ctx, store = _make_kernel(
+            FakeModel(responses, on_step=capture), tools=[
+                make_tool("replace_itinerary_days", save_replace),
+                make_tool("research_extra", research),
+            ])
+        ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert final["planning_saved_complete"] is True
+        assert final["planning_post_save_rounds"] >= 1
+        assert len(research_calls) == 1
+        assert seen_allowed[0] is None and seen_allowed[1] is None
+        assert seen_allowed[2] == () and seen_allowed[3] == ()
+        assert final["terminal_payload"]["business_outcome"] == "complete"
+        assert final["content_parts"][-1] == "行程已保存。"
