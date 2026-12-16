@@ -56,6 +56,8 @@ def _trip_facts_text(facts) -> str:
                      "未调用真实地图服务，不能写成已验证或已核验")
     elif route.get("status") == "unverified_source":
         parts.append("路线记录来源不明，未核实，不能写成已验证")
+    elif route.get("status") == "advisory_only":
+        parts.append("步行/铁路/航班等路段未提供路线测量，不要自行估算里程")
     elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
         unverified = route.get("unverified") or []
         parts.append(f"路线仅 {route.get('provider_verified_count', route.get('verified_count'))} 段由真实服务验证，"

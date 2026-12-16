@@ -159,6 +159,9 @@ def _route_summary(facts) -> str:
                 f"第 {row.get('day')} 天「{row.get('title')}」" for row in unverified[:3])
             text += f"例如：{sample}。"
         return text + "出发前用导航确认即可。"
+    if status == "advisory_only":
+        return ("步行、铁路或航班等路段未纳入路线里程测量；班次与换乘请以官方渠道为准，"
+                "出发前用地图应用确认。")
     if status == "not_applicable":
         return "本行程没有需要单独测量的长途路线；市内移动请以地图应用确认。"
     if status == "synthetic_only":

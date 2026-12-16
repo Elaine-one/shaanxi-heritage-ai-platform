@@ -732,7 +732,7 @@ def test_rail_activity_accepts_bound_public_transport_route_like_edit_layer():
     assert facts["route"]["rows"][0]["duration_minutes"] == 715
 
 
-def test_missing_rail_route_is_reported_as_unverified_not_silently_skipped():
+def test_missing_rail_route_is_advisory_not_silently_skipped_or_permanent_partial():
     payload, _records_unused = _trip_payload()
     payload["days"] = payload["days"][:1]
     payload["requested_days"] = 1
@@ -741,13 +741,50 @@ def test_missing_rail_route_is_reported_as_unverified_not_silently_skipped():
     item["route_record_id"] = None
     item["observation_ids"] = []
     facts = build_trip_facts(payload, [])
-    assert facts["route"]["status"] == "unavailable"
-    assert facts["route"]["unverified"][0]["reason"] == "route_record_missing"
+    assert facts["route"]["status"] == "advisory_only"
+    assert facts["route"]["unverified"] == []
+    assert facts["route"]["advisory"][0]["reason"] == "route_record_missing"
     days = build_report_days(payload, [], facts=facts)
     shown = days[0]["items"][0]
     assert shown["executable"] is True
     assert "路线尚未测量" in shown["route"]
     assert shown["warning"] == ""
+    plan = ActivityPlan.from_payload(payload)
+    assert assess_report(plan, days, facts=facts)[0] == "complete"
+
+
+@pytest.mark.parametrize("mode", ["walking", "bicycling", "flight"])
+def test_non_measurable_transport_without_route_is_advisory(mode):
+    payload, _records_unused = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["mode"] = mode
+    item["route_record_id"] = None
+    item["observation_ids"] = []
+    facts = build_trip_facts(payload, [])
+    assert facts["route"]["status"] == "advisory_only"
+    assert facts["route"]["unverified"] == []
+    assert facts["route"]["advisory_count"] == 1
+    days = build_report_days(payload, [], facts=facts)
+    assert days[0]["items"][0]["executable"] is True
+    assert "路线尚未测量" in days[0]["items"][0]["route"]
+    assert assess_report(ActivityPlan.from_payload(payload), days, facts=facts)[0] == "complete"
+
+
+def test_missing_rail_on_other_measured_days_does_not_make_report_partial():
+    payload, records = _trip_payload()
+    payload["days"][0]["items"][0].update({
+        "mode": "rail", "route_record_id": None, "observation_ids": []})
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["verified_count"] == 4
+    assert facts["route"]["advisory_count"] == 1
+    days = build_report_days(payload, records, facts=facts)
+    assert "路线尚未测量" in days[0]["items"][0]["route"]
+    assert "路线" in days[1]["items"][0]["route"]
+    plan = ActivityPlan.from_payload(payload)
+    assert assess_report(plan, days, facts=facts)[0] == "complete"
 
 
 def test_qinqiang_venue_gets_suggestion_label_and_museum_is_not_a_performance():

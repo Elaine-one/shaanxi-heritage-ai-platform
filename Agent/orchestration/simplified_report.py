@@ -46,6 +46,9 @@ _PERFORMANCE_TIME = re.compile(
     r"(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])"
     r"|(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])[^。；\n]{0,16}?(?:开演|场次|演出)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
+#: 只有这两类活动有 provider 路线测量契约；步行/骑行/铁路/航班没有可绑定
+#: 的路线工具，缺路线记录只是工作稿已声明的 advisory，不应让报告永久 partial。
+_REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
 _ROUTE_WARNING_TEXT = {
     "route_record_wrong_tool": "所引用的记录不是路线测量，未计入总里程；出发前用导航确认即可。",
     "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入总里程；出发前用导航确认即可。",
@@ -279,7 +282,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         lodging_status = "confirmed"
     else:
         lodging_status = "partial"
-    route_rows, unverified = [], []
+    route_rows, unverified, advisory = [], [], []
     verified_km = verified_minutes = 0.0
     provider_km = synthetic_km = unknown_km = 0.0
     provider_count = synthetic_count = unknown_count = 0
@@ -289,6 +292,16 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             if item.kind != "transport":
                 continue
             transport_count += 1
+            if (not item.route_record_id
+                    and item.mode not in _REQUIRED_ROUTE_MEASUREMENT_MODES):
+                advisory.append({
+                    "day": day.day_index, "activity_id": item.activity_id,
+                    "title": item.title,
+                    "origin": item.origin.name if item.origin else None,
+                    "destination": item.destination.name if item.destination else None,
+                    "reason": "route_record_missing",
+                })
+                continue
             route, reason = _route_fact({
                 "route_record_id": item.route_record_id,
                 "mode": item.mode,
@@ -330,6 +343,10 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         route_status = "not_applicable"
     elif unverified:
         route_status = "partial" if route_rows else "unavailable"
+    elif not route_rows:
+        # 只有步行/铁路/航班等不提供路线测量的普通段：如实提示未测量，
+        # 但不降级整篇报告。
+        route_status = "advisory_only"
     elif provider_count == len(route_rows):
         route_status = "complete"
     elif synthetic_count == len(route_rows):
@@ -356,7 +373,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "synthetic_total_km": round(synthetic_km, 1),
                   "unknown_count": unknown_count,
                   "unknown_total_km": round(unknown_km, 1),
-                  "rows": route_rows, "unverified": unverified},
+                  "rows": route_rows, "unverified": unverified,
+                  "advisory": advisory, "advisory_count": len(advisory)},
     }
 
 
@@ -476,6 +494,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                   ((facts or {}).get("route") or {}).get("rows", [])}
     unverified = {row["activity_id"]: row for row in
                   ((facts or {}).get("route") or {}).get("unverified", [])}
+    advisory = {row["activity_id"]: row for row in
+                ((facts or {}).get("route") or {}).get("advisory", [])}
     days = []
     for day in (plan_payload or {}).get("days") or []:
         raw_items = day.get("items") or []
@@ -509,8 +529,9 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                             parts.append(f"{row['duration_minutes']} 分钟")
                         route_text = (f"{prefix}：" + " · ".join(parts)
                                       if parts else f"{prefix}：已测得")
-                    elif activity_id in unverified:
-                        reason = unverified[activity_id].get("reason")
+                    elif activity_id in unverified or activity_id in advisory:
+                        reason = (unverified.get(activity_id)
+                                  or advisory[activity_id]).get("reason")
                         if reason == "route_record_missing":
                             # 没测量不等于不能按计划出行；不要用“不执行”把
                             # 正常公共交通段从正式时间线里打掉。
@@ -592,6 +613,8 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                          "（未调用真实地图服务）")
         elif route.get("status") == "unverified_source":
             parts.append("路线来源未核实")
+        elif route.get("status") == "advisory_only":
+            parts.append("部分步行、铁路或航班路段未纳入路线里程统计")
         elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
             count = len(route.get("unverified") or [])
             if route.get("provider_verified_count"):
