@@ -66,10 +66,17 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
         return None
     snapshot = working_snapshot(planning, _plan_repo(deps), thread_id, actor)
     from Agent.orchestration.place_scope import working_place_scope
+    research_store = getattr(deps, "research_store", None)
     scope = working_place_scope(
-        getattr(deps, "research_store", None),
+        research_store,
         thread_id=thread_id, actor_user_id=actor, plan=snapshot[3])
-    return working_view(*snapshot, place_scope=scope)
+    revision = snapshot[2]
+    prediction = None
+    if revision is not None:
+        from Agent.orchestration.report_readiness import predict_thread_report_readiness
+        prediction = predict_thread_report_readiness(
+            research_store, thread_id, actor, revision.payload)
+    return working_view(*snapshot, place_scope=scope, report_prediction=prediction)
 
 
 def _report_service(deps):

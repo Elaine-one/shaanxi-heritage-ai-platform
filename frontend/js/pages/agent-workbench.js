@@ -971,6 +971,10 @@
                 delivery: view?.delivery,
                 workingRevisionId: view?.working_revision_id,
                 reportAction: window.C71Session.reportActionFor(view),
+                missingDays: view?.missing_day_indices || [],
+                requestedDays: view?.requested_days || [],
+                plannedDays: view?.planned_day_indices || [],
+                findings: view?.findings || [],
             });
         }
 
@@ -1013,32 +1017,36 @@
             const actions = document.createElement('div');
             actions.className = 'c71-report-actions';
             if (!model) {
-                // 有工作稿、尚无报告：唯一显式生成入口（typed action）。
-                headline.textContent = '行程已保存，制作一份旅行攻略';
-                if (delivery?.advisories?.length) {
-                    // advisory 可能没有展示名（如返程未闭环只有 code）：
-                    // 有名字用名字，没名字给一句可读的说明，不出现 undefined。
-                    const labels = delivery.advisories
-                        .map(item => item.label
-                            || (item.code === 'return_unclosed' ? '返程安排' : ''))
-                        .filter(Boolean);
-                    if (labels.length) {
-                        const advisory = document.createElement('p');
-                        advisory.className = 'c71-report-advisory';
-                        advisory.textContent = '报告会如实标注：'
-                            + labels.slice(0, 3).join('、') + '。';
-                        box.append(advisory);
-                    }
+                // 有工作稿、尚无报告：按服务端 report_readiness 区分完整/预览/待确认。
+                // 文案与按钮语义在 C71Session.draftReportCard 中统一并单测。
+                const card = window.C71Session.draftReportCard(options);
+                headline.textContent = card.headline;
+                const notes = [];
+                (delivery?.advisories || []).forEach(item => {
+                    const text = item.label || item.message || item.code || '';
+                    if (text && !notes.includes(text)) notes.push(text);
+                });
+                if (notes.length) {
+                    const advisory = document.createElement('p');
+                    advisory.className = 'c71-report-advisory';
+                    advisory.textContent = '报告会如实标注：' + notes.slice(0, 3).join('、') + '。';
+                    box.append(advisory);
+                }
+                if (card.note) {
+                    const note = document.createElement('p');
+                    note.className = 'c71-report-action-note';
+                    note.textContent = card.note;
+                    box.append(note);
                 }
                 const generate = document.createElement('button');
                 generate.type = 'button';
-                generate.className = 'ph-plan-button';
-                generate.textContent = '生成攻略';
+                generate.className = 'ph-plan-button' + (card.secondary ? ' is-secondary' : '');
+                generate.textContent = card.buttonText;
                 generate.disabled = state.running;
                 generate.addEventListener('click', () => {
                     // 对话里呈现的是用户自己的动作；机器任务说明走结构化
                     // report_action，不再代发一段内部流程描述。
-                    requestReport('帮我生成攻略');
+                    requestReport(card.prompt);
                 });
                 actions.append(generate);
                 box.append(actions);

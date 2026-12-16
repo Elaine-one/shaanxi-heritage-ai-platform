@@ -193,7 +193,18 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                 scope = working_place_scope(
                     research_store, thread_id=thread_id,
                     actor_user_id=actor_user_id, plan=snapshot[3])
-                view = working_view(*snapshot, place_scope=scope)
+                from Agent.orchestration.report_readiness import (
+                    predict_report_readiness, load_thread_research_records,
+                )
+                revision = snapshot[2]
+                prediction = (
+                    predict_report_readiness(
+                        revision.payload,
+                        load_thread_research_records(
+                            research_store, thread_id, actor_user_id))
+                    if revision is not None else None)
+                view = working_view(*snapshot, place_scope=scope,
+                                    report_prediction=prediction)
             except HarnessRuntimeError as error:
                 if error.code.value != "PLAN_REVISION_CONFLICT":
                     raise
@@ -201,13 +212,36 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
             else:
                 lines.append("权威工作稿：" + json.dumps(view, ensure_ascii=False))
                 delivery = view.get("delivery") or {}
+                missing_days = view.get("missing_day_indices") or []
+                if not view.get("working_revision_id"):
+                    lines.append(
+                        "工作稿状态：尚未保存行程。规划时先用 replace_itinerary_days 保存已确定日期的"
+                        "框架（每日锚点、城际交通与住宿落点；未定地点/细节可留空或在描述标待核实），"
+                        "不要等所有细节查全再保存；保存后再按缺口逐日补充，不要一次写完超出稳定提交规模的全稿。")
+                elif missing_days:
+                    planned_text = "、".join(
+                        str(day) for day in (view.get("planned_day_indices") or ())) or "无"
+                    missing_text = "、".join(str(day) for day in missing_days)
+                    lines.append(
+                        f"日期覆盖：已安排第 {planned_text} 天，还缺第 {missing_text} 天；"
+                        "缺日期时只能生成预览稿，不能称规划完整；需要先在规划对话中补齐（报告阶段不可改稿）。")
                 if not delivery.get("can_generate_report"):
                     blockers = "；".join(item["message"] for item in delivery.get("blockers", []))
                     lines.append("当前不能生成攻略：" + blockers
                                  + " 不得提示用户点击尚不可用的生成入口。条件刚更新时，"
                                    "先按最新版本核对并保存行程；不要仅复述旧安排就宣布完成。")
                 else:
-                    lines.append("当前可生成攻略；是否已完整满足用户目标仍以缺失日期和待核实项为准。")
+                    readiness_state = delivery.get("report_readiness") or "complete"
+                    if readiness_state == "needs_decision":
+                        lines.append("当前可生成待确认版攻略，但存在需要用户确认的核心安排冲突"
+                                     "（开放时间冲突等）；不得称无需确认或已核实。")
+                    elif readiness_state == "partial":
+                        lines.append("当前可生成攻略预览稿（行程尚未完整覆盖、路线/返程信息不完整"
+                                     "或仍有未核实项）；完整攻略需先补齐缺失日期/待核实项，"
+                                     "不得称规划已完整或可直接执行。")
+                    else:
+                        lines.append("当前日期已覆盖，可生成攻略；待核实项由报告如实标注，"
+                                     "已保存不等于全部核实或可直接执行。")
         lines.append("活动写入与报告是两件事：活动按 travel-planning 形成；"
                      "报告使用独立操作并自动保存，已保存不等于核心安排已落实。")
         return "\n".join(lines)
@@ -560,6 +594,7 @@ def build_canonical_persistent_composition(
                     guidance_provider=_planning_guidance_provider(
                         persistence.planning_store, persistence.plan_store,
                         itinerary_refresh_available=travel_generation is not None,
+                        research_store=getattr(persistence, "research_store", None),
                     ),
                 )
             ),

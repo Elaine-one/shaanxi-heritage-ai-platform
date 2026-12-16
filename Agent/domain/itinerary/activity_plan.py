@@ -213,6 +213,9 @@ _ACTIONABLE_FINDING_CODES = frozenset({
 })
 
 
+#: 报告与工作稿共同口径：只有这两类交通方式有 provider 路线测量契约。
+REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
+
 _IMPLICIT_MOVE_LIMIT = 20
 
 

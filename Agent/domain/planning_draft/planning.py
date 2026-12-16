@@ -183,9 +183,9 @@ FIELD_INPUT_VALUES = freeze_immutable_value({
     'interests': tuple(sorted(_INTEREST_VALUES)),
 })
 
-#: 开始生成前的最低必要事实：出发地、天数、出行方式、同行人数和全程总预算范围。
-#: 日期仍可默认次日；偏好可来自收藏或用户主题，不强制手选项目。
-#: 预算“不确定”也是有效回答；只记录预期，不代表引擎已核算费用。
+#: 建议收集的规划条件（固定展示/缺失顺序）。其中仅 _CRITICAL_ROUTE_FIELDS
+#: 阻塞就绪；同行人数、预算范围、偏好来源是非关键项，未定不阻塞规划推进。
+#: 预算“不确定/不限制/暂不想提供”等按用户原话记录，不代表引擎已核算费用。
 _REQUIRED_FIELD_NAMES: tuple[str, ...] = (
     "departure_location", "travel_days", "travel_mode", "companion_count",
     "budget_range",
@@ -825,11 +825,13 @@ def ready_or_collecting(draft: PlanningDraft) -> PlanningDraftStatus:
 
 
 def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
-    """READY 最小条件判定（缺失清单按固定字段序）。
+    """规划就绪判定（缺失清单仍按固定字段序列出全部未填项）。
 
-    偏好来源可来自收藏或主题，不强制逐项勾选。
-    日期不参与就绪门槛；来源为 ``default`` 时在
-    摘要中明确标注"暂按明日安排，可随时修改"。
+    ``ready`` 只取决于影响路线与排程的关键条件（出发地、行程天数、
+    出行方式）。同行人数/预算/偏好等是非关键建议项：照常列入
+    ``missing_fields``/``missing_labels`` 供提示与 Ask 使用，但不阻塞
+    规划推进或草稿进入 READY。偏好来源仍用于摘要提示。
+    日期默认次日；来源为 ``default`` 时摘要明确标注可随时修改。
     """
     entries = draft.requirements.entries
     missing = [f for f in _REQUIRED_FIELD_NAMES if f not in entries]
@@ -839,7 +841,7 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
         or draft.favorite_preferences
         or entries.get("interests")
     )
-    ready = not missing and has_preference_source
+    ready = not any(field in _CRITICAL_ROUTE_FIELDS for field in missing)
 
     summary_lines: list[str] = []
     for field in _SUMMARY_FIELD_ORDER:
@@ -1086,7 +1088,8 @@ DRAFT_PANEL_NAME = "规划快照"
 #: （按需加载），常驻段每轮都付费，不应重复支付。
 _UI_AFFORDANCE_BLOCK = (
     "工作台可点入口（可直接用这些名称指路）：\n"
-    "- 「" + START_BUTTON_NAME + "」：工作稿至少有一个行程日后制作并自动保存攻略；报告只做表达、审阅和保存，不重新排程。\n"
+    "- 「" + START_BUTTON_NAME + "」：工作稿至少有一个行程日后可按当前范围生成并自动保存攻略；"
+    "行程未排完时只能生成标注缺口的预览稿，完整攻略需先补齐规划；报告只做表达、审阅和保存，不重新排程。\n"
     "- 选项卡片：可点选项用于回答提问，选项字面即用户的回答。\n"
     "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出已记录的规划条件与还缺的条件。\n"
     "- 「" + REPORTS_PANEL_NAME + "」：已确认的行程报告在此查看与下载。\n"

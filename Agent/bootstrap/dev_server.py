@@ -107,6 +107,18 @@ def _working_place_scope_provider(composition_ref):
             getattr(persistence, "research_store", None),
             thread_id=thread_id, actor_user_id=actor_user_id, plan=plan)
     return provide
+
+
+def _working_report_readiness_provider(composition_ref):
+    """工具层不 import 编排层；报告就绪预测由组合根注入。"""
+    def provide(*, thread_id, actor_user_id, plan_payload):
+        composition = composition_ref[0] if composition_ref else None
+        persistence = getattr(composition, "persistence", None)
+        from Agent.orchestration.report_readiness import predict_thread_report_readiness
+        return predict_thread_report_readiness(
+            getattr(persistence, "research_store", None),
+            thread_id, actor_user_id, plan_payload)
+    return provide
 from Agent.tools.report_preparation import (
     build_report_task_tool, build_simplified_report_tool,
     report_task_descriptor, simplified_report_descriptor,
@@ -562,11 +574,14 @@ def build_dev_composition(env: dict[str, str] | None = None):
                     build_search_tools_tool(tool_catalog),
                     build_read_working_draft_tool(
                         lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref)),
+                        _working_place_scope_provider(composition_ref),
+                        _working_report_readiness_provider(composition_ref)),
                     *build_edit_working_draft_tools(
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref),
-                        poi_provider=lambda: getattr(travel_generation, "poi", None)),
+                        poi_provider=lambda: getattr(travel_generation, "poi", None),
+                        report_readiness_provider=_working_report_readiness_provider(
+                            composition_ref)),
                     build_report_task_tool(lambda: composition_ref[0]),
                     build_simplified_report_tool(lambda: composition_ref[0]),
                 ],
@@ -707,11 +722,14 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
                     build_search_tools_tool(tool_catalog),
                     build_read_working_draft_tool(
                         lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref)),
+                        _working_place_scope_provider(composition_ref),
+                        _working_report_readiness_provider(composition_ref)),
                     *build_edit_working_draft_tools(
                         lambda: composition_ref[0] if composition_ref else None,
                         _working_place_scope_provider(composition_ref),
-                        poi_provider=lambda: getattr(travel_generation, "poi", None)),
+                        poi_provider=lambda: getattr(travel_generation, "poi", None),
+                        report_readiness_provider=_working_report_readiness_provider(
+                            composition_ref)),
                     build_report_task_tool(lambda: composition_ref[0]),
                     build_simplified_report_tool(lambda: composition_ref[0]),
                 ],

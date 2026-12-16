@@ -41,6 +41,7 @@ from Agent.domain.planning_draft.planning import (
     build_choice_cards,
     compute_readiness,
     default_plan_date,
+    planning_missing_labels,
     render_no_draft_guidance,
     render_planning_guidance,
     resolve_field_answer,
@@ -147,8 +148,8 @@ class TestStatusTransitions:
         for status in PlanningDraftStatus:
             assert status in _ALLOWED_STATUS_TRANSITIONS
 
-    def test_edit_derives_collecting_when_requirements_become_incomplete(self):
-        """READY 草稿清空偏好来源后派生 COLLECTING（转移经校验）。"""
+    def test_clearing_preference_source_keeps_ready_when_critical_present(self):
+        """偏好来源是非关键项：清空收藏/偏好不把已具备关键条件的草稿退回待补充。"""
         draft = _apply(_draft(favorites=[_entry()]))
         assert draft.status is PlanningDraftStatus.READY
         updated = apply_field_updates(
@@ -156,8 +157,10 @@ class TestStatusTransitions:
             [{"field": "special_requests", "value": "不吃辣", "source": "user_input"}],
             manual_entries=[], favorite_entries=[],
         )
-        assert updated.status is PlanningDraftStatus.COLLECTING
-        assert not compute_readiness(updated).ready
+        assert updated.status is PlanningDraftStatus.READY
+        readiness = compute_readiness(updated)
+        assert readiness.ready is True
+        assert readiness.has_preference_source is False
         assert updated.version == draft.version + 1
 
     def test_new_draft_starts_collecting(self):
@@ -426,13 +429,30 @@ class TestReadiness:
         today = date(2026, 9, 16)
         assert default_plan_date(today) == (today + timedelta(days=1)).isoformat()
 
-    def test_fields_filled_but_no_preference_source_not_ready(self):
+    def test_fields_filled_but_no_preference_source_still_ready(self):
+        """偏好未定不阻塞：五项条件（含关键路线条件）齐备即可进入 READY。"""
         draft = _draft()  # 无收藏、无勾选
         draft = _apply(draft)
         readiness = compute_readiness(draft)
         assert readiness.missing_fields == ()
         assert readiness.has_preference_source is False
-        assert readiness.ready is False
+        assert readiness.ready is True
+
+    def test_non_critical_missing_fields_do_not_block_ready(self):
+        """只具备出发地/天数/出行方式时 ready=True；同行人数/预算/偏好只是建议补充。"""
+        draft = _draft()
+        updated = apply_field_updates(draft, [
+            {"field": "departure_location", "value": "西安市", "source": "user_input"},
+            {"field": "travel_days", "value": 3, "source": "user_input"},
+            {"field": "travel_mode", "value": "public_transport", "source": "user_input"},
+        ])
+        readiness = compute_readiness(updated)
+        assert readiness.ready is True
+        assert "全程总预算范围" in readiness.missing_labels
+        assert "同行人数" in readiness.missing_labels
+        from Agent.domain.planning_draft.planning import critical_missing_labels
+        assert critical_missing_labels(readiness) == ()
+        assert "出行偏好" in planning_missing_labels(readiness)
 
     def test_interests_count_as_preference_source(self):
         draft = _draft()
@@ -703,10 +723,10 @@ class TestApplyUpdates:
         ready = _apply(draft)
         assert ready.status is PlanningDraftStatus.READY
 
-    def test_status_stays_collecting_without_preference(self):
+    def test_status_ready_without_preference_when_critical_present(self):
         draft = _draft()
-        collecting = _apply(draft)
-        assert collecting.status is PlanningDraftStatus.COLLECTING
+        ready = _apply(draft)
+        assert ready.status is PlanningDraftStatus.READY
 
     def test_manual_snapshot_rebuilt_from_entries(self):
         draft = _draft()

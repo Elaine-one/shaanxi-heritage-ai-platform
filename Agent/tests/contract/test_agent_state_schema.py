@@ -110,8 +110,6 @@ class TestInitialStateParity:
             "planning_active": False,
             "planning_delivery_note_sent": False,
             "planning_has_revision": False,
-            "planning_post_save_rounds": 0,
-            "planning_saved_complete": False,
             "prior_tool_calls": [],
             "promoted_tools": {"catalog_hash": "", "tools": []},
             "question_count": 0,

@@ -358,10 +358,13 @@
                 if (working.findings && working.findings.length) {
                     var findingsBox = el('div', 'ph-plan-working-findings');
                     findingsBox.appendChild(el('p', 'ph-plan-working-findings-title',
-                        '待确认项'));
+                        '待核实 / 待确认'));
                     var findingList = el('ul', 'ph-plan-working-findings-list');
                     working.findings.forEach(function (finding) {
-                        findingList.appendChild(el('li', null, finding.message || ''));
+                        var prefix = finding.category === 'decision' ? '待确认：'
+                            : (finding.category === 'info' ? '' : '待核实：');
+                        findingList.appendChild(el('li', null,
+                            prefix + (finding.message || '')));
                     });
                     findingsBox.appendChild(findingList);
                     workingCard.appendChild(findingsBox);

@@ -275,6 +275,82 @@
     };
   }
 
+  /* 工作稿尚未生成报告时的卡片文案：服务端 report_readiness 是唯一判定，
+   * 旧接口缺字段时才回退到缺失日期判断。返回结构供 DOM 层直接渲染。 */
+  function draftReportCard(options) {
+    var opts = options || {};
+    var delivery = opts.delivery || null;
+    var missingDays = Array.isArray(opts.missingDays) ? opts.missingDays : [];
+    var plannedDays = Array.isArray(opts.plannedDays) ? opts.plannedDays : [];
+    var findings = Array.isArray(opts.findings) ? opts.findings : [];
+    var requestedDays = Array.isArray(opts.requestedDays) ? opts.requestedDays : null;
+    var readiness;
+    if (delivery && delivery.report_readiness) readiness = delivery.report_readiness;
+    else if (delivery && delivery.can_generate_report === false) readiness = 'blocked';
+    else if (delivery && delivery.itinerary_state === 'needs_review') readiness = 'needs_decision';
+    else if ((delivery && delivery.itinerary_state === 'partial') || missingDays.length) readiness = 'partial';
+    else if (requestedDays && !requestedDays.length) readiness = 'partial';
+    else readiness = 'complete';
+    var formatDayList = function (values) {
+      var sorted = Array.from(new Set(values)).sort(function (a, b) { return a - b; });
+      var groups = [];
+      sorted.forEach(function (value) {
+        var last = groups[groups.length - 1];
+        if (last && value === last[1] + 1) last[1] = value;
+        else groups.push([value, value]);
+      });
+      return groups.map(function (group) {
+        return group[0] === group[1] ? String(group[0]) : group[0] + '–' + group[1];
+      }).join('、');
+    };
+    var preview = readiness === 'partial';
+    var result = {
+      readiness: readiness,
+      headline: '全部日期已安排，制作一份旅行攻略',
+      buttonText: '生成攻略',
+      note: '',
+      prompt: '帮我生成攻略',
+      secondary: false,
+    };
+    if (readiness === 'blocked') {
+      result.headline = '当前行程还不能生成攻略';
+      result.buttonText = '';
+      result.prompt = '';
+      return result;
+    }
+    if (preview) {
+      var plannedText = plannedDays.length
+        ? '已安排第 ' + formatDayList(plannedDays) + ' 天'
+        : '还没有安排日期';
+      result.buttonText = '生成预览稿';
+      result.prompt = '帮我生成攻略预览';
+      result.secondary = true;
+      if (requestedDays && !requestedDays.length && !missingDays.length) {
+        result.headline = '行程天数尚未确定，可先生成预览稿';
+        result.note = '可先在对话中确认行程天数并继续完善；也可按当前范围生成预览稿，报告会标注未确定项。';
+      } else if (missingDays.length) {
+        result.headline = '行程尚未排完：' + plannedText + '，还缺第 '
+          + formatDayList(missingDays) + ' 天';
+        result.note = '可先在对话中继续完善行程；也可按当前范围生成预览稿，报告会标注缺失日期与待核实项。';
+      } else {
+        result.headline = '行程日期已覆盖，但仍有缺口待核实';
+        result.note = '可按当前范围生成预览稿，报告会如实标注未测量路线与待核实项；也可先在对话中继续完善。';
+      }
+    } else if (readiness === 'needs_decision') {
+      var conflicts = findings
+        .filter(function (item) { return item.category === 'decision'; })
+        .map(function (item) { return item.message; })
+        .filter(Boolean);
+      result.headline = conflicts.length
+        ? '行程有需要确认的安排：' + conflicts[0]
+        : '行程有需要确认的安排，可先生成待确认版攻略';
+      result.buttonText = '生成待确认版攻略';
+      result.note = '报告会按待确认版保存；可先在对话中处理这些冲突，再生成完整攻略。';
+      result.secondary = true;
+    }
+    return result;
+  }
+
   /* SSE 事件去重：按 run 维护已见 event_id；迟到重复帧直接丢弃。 */
   function createEventTracker() {
     var seen = {};
@@ -328,6 +404,7 @@
     progressLabel: progressLabel,
     reportCardModel: reportCardModel,
     reportActionFor: reportActionFor,
+    draftReportCard: draftReportCard,
     createEventTracker: createEventTracker,
   };
 });

@@ -95,11 +95,6 @@ class AgentLoopState(AgentState, total=False):
     #: 的 planning_delivery_nudged 分离；Ask 恢复后重置一次）。
     planning_delivery_note_sent: bool
     planning_has_revision: bool
-    #: 本 Run 最近一次成功保存的工作稿已无覆盖缺口（planning_gap()==None）。
-    #: 首次进入该状态后最多再开放 1 轮研究/润色，随后收窄工具面强制交付。
-    planning_saved_complete: bool
-    #: 进入 planning_saved_complete 之后已完成的工具轮数（0=保存轮本身）。
-    planning_post_save_rounds: int
     #: 非任务轮墙钟收尾提示已注入（进入收尾窗口后只提醒一次）。
     deadline_nudged: bool
     # 终答声明协议（本 Run）：baseline 在首个模型/工具步之前由 owner 快照
@@ -197,8 +192,6 @@ def initial_agent_state(
         "planning_active": bool(planning_active),
         **({"planning_delivery_requested": True} if planning_active else {}),
         "planning_has_revision": False,
-        "planning_saved_complete": False,
-        "planning_post_save_rounds": 0,
         "planning_delivery_note_sent": False,
         "deadline_nudged": False,
         "turn_claim_baseline": dict(planning_claim_baseline or {}),

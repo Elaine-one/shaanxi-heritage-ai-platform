@@ -427,8 +427,6 @@ class PersistentHeritageHarness:
         failure_notice: bool = True,
         counters: "ThreadCounters | None" = None,
         budget_exhausted: bool = False,
-        planning_active: bool = False,
-        planning_delivery_requested: bool = False,
     ) -> None:
         """唯一的状态终结路径（镜像 InMemory 语义）。
 
@@ -574,10 +572,6 @@ class PersistentHeritageHarness:
             run_coordination={"run_id": run_id, "status": status.value,
                               "budget_exhausted": bool(budget_exhausted),
                               "planning_incomplete": planning_incomplete,
-                              # 规划上下文快照（含技术失败/取消的 Run）：
-                              # 下一次「继续」按状态识别规划续作，不依赖正则。
-                              "planning_active": bool(planning_active),
-                              "planning_delivery_requested": bool(planning_delivery_requested),
                               # 内核显式恢复契约（无契约的旧终端不带此键）
                               **({"resume_kind": completion["resume_kind"]}
                                  if completion.get("resume_kind") else {})},
@@ -637,29 +631,16 @@ class PersistentHeritageHarness:
         check_gap = self._planning_gap_provider
         if not explicit and (not check_gap or not intent or not EDIT_TOOL_NAMES.intersection(allowed_tools)):
             return False
-        try:
-            draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
-            if draft is None:
-                return intent == "new_trip"
-            if check_gap is None:
-                return not any(plan.working_revision_id for plan in
-                               self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
-            if not check_gap(run.thread_id, run.user_id):
-                return False
-            if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:
-                return True
+        def previous_plan_requested():
+            """上一次技术失败/预算中断确实来自规划请求时，允许「继续」续跑。"""
             if recovery is None:
                 return False
             previous = recovery.run_coordination or {}
-            if intent == "continue_previous" and previous.get("planning_active"):
-                return True
             if previous.get("planning_incomplete"):
                 return True
             # 显式恢复契约优先于下方历史回查：内核终态已声明恢复模式。
             if previous.get("resume_kind") in {"planning_budget", "planning_continue"}:
                 return True
-            # Older runs have no planning outcome. Require an actual plan request
-            # from the immediately preceding run before using its budget signal.
             if ((previous.get("budget_exhausted") or previous.get("status") == RunStatus.FAILED.value)
                     and previous.get("run_id")):
                 messages = self._transcript_repo.get_messages_by_ids(
@@ -668,6 +649,27 @@ class PersistentHeritageHarness:
                         and messages[0].run_id == previous["run_id"]
                         and itinerary_request(messages[0].content or "")
                         in {"new_trip", "arrange_now", "continue_trip"})
+            return False
+        try:
+            draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
+            if draft is None:
+                if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:
+                    return True
+                # 首次规划在草稿建立前技术失败：没有草稿可看缺口，但上一次
+                # 请求是规划时「继续」仍应回到规划上下文（不依赖单槽恢复字段）。
+                return intent == "continue_previous" and previous_plan_requested()
+            if check_gap is None:
+                return not any(plan.working_revision_id for plan in
+                               self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
+            if not check_gap(run.thread_id, run.user_id):
+                return False
+            if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:
+                return True
+            if intent == "continue_previous":
+                # 草稿+缺口是持久工作状态，优先于单槽 RecoveryState：
+                # 即使中间穿插过无关问答，用户说「继续」仍续上已有规划。
+                return True
+            return previous_plan_requested()
         except Exception as exc:
             _LOG.warning("planning startup unavailable thread=%s type=%s", run.thread_id, type(exc).__name__)
             return False
@@ -920,9 +922,6 @@ class PersistentHeritageHarness:
                 expected_execution_token=execution_token,
                 terminal_payload=result.terminal_payload,
                 budget_exhausted=bool(getattr(result, "budget_exhausted", False)),
-                planning_active=bool(getattr(result, "planning_active", False)),
-                planning_delivery_requested=bool(
-                    getattr(result, "planning_delivery_requested", False)),
                 # T2-9：LoopResult 既有字段 + 本 Run 问答轮数（question_count
                 # 在 T2 阶段等于 interaction_rounds——批量问题 T3 才引入）。
                 counters=ThreadCounters(

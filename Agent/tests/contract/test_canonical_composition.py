@@ -328,3 +328,62 @@ class TestPlanningGuidanceProvider:
     def test_missing_actor_yields_none(self):
         """未认证 actor 不注入（与既有 fail-closed 语义一致）。"""
         assert self._provider_for(None)("t1", None) is None
+
+
+class TestPlanningGuidanceWorkingDraftState:
+    """guidance 按权威工作稿区分未保存/缺日期/预览/完整，不自行推导。"""
+
+    @staticmethod
+    def _draft(version=1):
+        from Agent.domain.planning_draft.planning import (
+            PlanningDraft, PlanningDraftStatus, PlanningRequirements,
+        )
+        requirements = (PlanningRequirements()
+                        .with_update("departure_location", "西安", "user_input")
+                        .with_update("travel_days", 2, "user_input")
+                        .with_update("travel_mode", "public_transport", "user_input"))
+        return PlanningDraft(
+            draft_id="d1", thread_id="t1", actor_user_id="u1",
+            status=PlanningDraftStatus.COLLECTING, requirements=requirements,
+            manual_preferences=(), favorite_preferences=(), version=version,
+            created_at="2026-09-28T00:00:00+00:00", updated_at="2026-09-28T00:00:00+00:00")
+
+    def _provider(self, draft, payload=None):
+        from types import SimpleNamespace
+
+        class _Store:
+            def get_by_thread(self, thread_id, actor_user_id):
+                return draft
+
+        class _Plans:
+            def list_plans_by_thread(self, thread_id, actor_user_id):
+                if payload is None:
+                    return []
+                return [SimpleNamespace(plan_id="p1", working_revision_id="r1",
+                                        latest_report_id=None)]
+
+            def get_revision(self, revision_id, actor_user_id):
+                return SimpleNamespace(revision_id=revision_id, payload=payload)
+
+        return _planning_guidance_provider(_Store(), _Plans())
+
+    def test_unsaved_guidance_requires_framework_before_full_details(self):
+        text = self._provider(self._draft())("t1", "u1")
+        assert "尚未保存行程" in text
+        assert "replace_itinerary_days" in text
+        assert "不要等所有细节查全再保存" in text
+
+    def test_partial_guidance_reports_missing_days_and_preview_scope(self):
+        draft = self._draft()
+        payload = {
+            "schema_version": 10, "requirements_version": draft.version,
+            "requested_days": 2, "departure": {"place_id": "西安", "name": "西安"},
+            "round_trip_required": False,
+            "days": [{"day_index": 1, "items": [{
+                "activity_id": "a1", "kind": "rest", "title": "休息",
+                "provenance": {"source": "model"}}]}],
+        }
+        text = self._provider(draft, payload)("t1", "u1")
+        assert "已安排第 1 天，还缺第 2 天" in text
+        assert "只能生成预览稿" in text
+        assert "完整攻略需先补齐" in text

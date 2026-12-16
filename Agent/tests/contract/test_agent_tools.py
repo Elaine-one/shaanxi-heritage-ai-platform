@@ -190,8 +190,8 @@ class TestUpdateDraftTool:
 
 
 class TestPlanningToolReadiness:
-    def test_update_draft_exposes_critical_readiness_separately(self):
-        """关键路线条件（出发地/天数/方式）具备即 critical_ready，即使预算/偏好未齐。"""
+    def test_update_draft_ready_depends_only_on_critical_route_fields(self):
+        """关键路线条件齐备即 ready；预算/偏好/同行人数等只留作建议补充项。"""
         store = FakeDraftStore(_make_draft())
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
@@ -200,10 +200,11 @@ class TestPlanningToolReadiness:
                     "travel_mode": "public_transport"},
             actor_user_id="u1",
         ))
-        assert out["ready"] is False
-        assert out["critical_ready"] is True
-        assert out["critical_missing"] == []
+        assert out["ready"] is True
+        assert out["status"] == "ready"
+        assert "critical_ready" not in out
         assert "全程总预算范围" in out["missing"]
+        assert "同行人数" in out["missing"]
 
 
 class TestStartPlanningTool:

@@ -191,20 +191,6 @@ def _stage_allowed_tools(rt, task):
     return tuple(name for name in allowed if name in stage)
 
 
-def _effective_allowed_tools(rt, task, state: Mapping[str, Any]):
-    """阶段工具面 + 规划保存后的交付收尾收窄。
-
-    工作稿已完整保存并过了一轮润色窗口后，不再向模型披露任何业务工具：
-    模型只能直接给出交付说明。执行门的 effective_tools 使用同一函数，
-    披露与执行不会分叉（空元组同样拒绝全部调用）。
-    """
-    effective = _stage_allowed_tools(rt, task)
-    if (task is None and bool(state.get("planning_saved_complete"))
-            and int(state.get("planning_post_save_rounds") or 0) >= 1):
-        return ()
-    return effective
-
-
 def _reject_disallowed_calls(calls, effective_tools):
     """拒绝超出阶段权限的调用，包括直接从检查点恢复的批次。"""
     if effective_tools is None:
@@ -744,8 +730,6 @@ class AgentStepsMiddleware(AgentMiddleware):
         # planning_gap 会凭旧计数误判“本轮最后一次行程修改未保存”。
         streaks = dict(working.get("tool_failure_streaks") or {})
         edit_ok_this_round = False
-        edit_failed_this_round = False
-        saved_edit_this_round = False
         for result in results:
             if result.tool_call_id in rejected_ids:
                 # 执行门拒绝的调用从未执行，不代表编辑失败或连败。
@@ -754,13 +738,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 streaks[result.name] = 0
                 if result.name in EDIT_TOOL_NAMES:
                     edit_ok_this_round = True
-                    content = result.content if isinstance(result.content, Mapping) else {}
-                    if content.get("working_revision_id"):
-                        saved_edit_this_round = True
             else:
                 streaks[result.name] = int(streaks.get(result.name, 0)) + 1
-                if result.name in EDIT_TOOL_NAMES:
-                    edit_failed_this_round = True
         if edit_ok_this_round:
             for edit_name in EDIT_TOOL_NAMES:
                 streaks.pop(edit_name, None)
@@ -795,10 +774,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 planning_active = True
             if (result.ok and call.name in {"start_planning", "update_draft"}
                     and isinstance(result.content, dict)
-                    and (result.content.get("ready") is True
-                         or result.content.get("critical_ready") is True)):
-                # 关键路线条件已具备即进入规划交付义务；不要求预算/偏好等
-                # 非关键项全部齐备（此前 ready=False 使整轮没有初稿提示）。
+                    and result.content.get("ready") is True):
+                # 关键路线条件已具备（ready 仅由关键条件决定）即进入规划
+                # 交付义务；预算/偏好等非关键建议项不再阻塞。
                 planning_delivery_requested = True
             if result.ok and call.name in {"start_planning", "update_draft"}:
                 # 规划草稿已在本 Run 建立/更新：即使还没有工作版本，也进入
@@ -872,27 +850,6 @@ class AgentStepsMiddleware(AgentMiddleware):
         no_progress_rounds = (
             0 if advanced else int(working.get("no_progress_rounds") or 0) + 1)
 
-        # 规划保存后的交付收尾状态：以权威 planning_gap 为准，只认成功
-        # 写入工作稿（带 working_revision_id）且已无覆盖缺口的保存。
-        planning_saved_complete = bool(working.get("planning_saved_complete"))
-        planning_post_save_rounds = int(working.get("planning_post_save_rounds") or 0)
-        if planning_saved_complete:
-            planning_post_save_rounds += 1
-        if edit_failed_this_round:
-            # 失败写入不能被“此前已完整保存”掩盖成无需修复：退出收尾态，
-            # 让模型按既有失败纠偏/补稿流程处理。
-            planning_saved_complete = False
-            planning_post_save_rounds = 0
-        elif saved_edit_this_round and rt.planning_gap is not None:
-            if rt.planning_gap() is None:
-                if not planning_saved_complete:
-                    planning_saved_complete = True
-                    planning_post_save_rounds = 0
-            else:
-                # 本轮保存又引入了缺口：退出已完整状态，继续正常补稿。
-                planning_saved_complete = False
-                planning_post_save_rounds = 0
-
         history = history_from_state(
             working, decode_call=_tool_call_from_dict,
             decode_result=_tool_result_from_dict,
@@ -906,6 +863,15 @@ class AgentStepsMiddleware(AgentMiddleware):
             results=apply_tool_spill(rt, ctx, results),
             continuation=working.get("pending_tool_continuation"),
         ))
+        if (planning_active and not planning_has_revision
+                and any(call.name not in _PLANNING_TOOL_NAMES
+                        | {"ask_user", "load_skill", "search_tools"} for call in calls)):
+            # 工作稿还是空的：把“先落框架”放在刚结束的工具结果之后（紧邻下一次
+            # 模型决策），而不是只在系统提醒里重复；一旦有首个工作版本即停止。
+            history.append(system_note_entry(
+                "工作稿尚未保存。请先调用 replace_itinerary_days 保存框架：可用已知条件"
+                "先排城市/主题级锚点（每天至少一条，地点或项目未核实可留空并标待核实），"
+                "保存后再针对具体缺口补查资料和增量更新；不要先批量检索所有日期再一次性落稿。"))
         if reused_calls:
             identifiers: list[str] = []
             for identity in reused_calls:
@@ -948,8 +914,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             "planning_active": planning_active,
             "planning_has_revision": planning_has_revision,
             "planning_delivery_requested": planning_delivery_requested,
-            "planning_saved_complete": planning_saved_complete,
-            "planning_post_save_rounds": planning_post_save_rounds,
             "turn_claim_active": claim_active,
             "turn_claim_receipts": claim_receipts,
             "batch_plan": {},
@@ -1006,12 +970,12 @@ class AgentStepsMiddleware(AgentMiddleware):
         if _lookup_task(ctx) is None:
             if bool(working.get("planning_active")):
                 history.append(system_note_entry(
-                    "已从中断恢复，用户已回答澄清问题。接下来直接完成规划，"
+                    "已从中断恢复，用户已回答澄清问题。接下来继续推进规划，"
                     "不要再重复研究：若会话已有工作稿，先用 read_working_draft"
-                    " 确认当前版本与要改的活动，再按返回的 expected_revision_id"
-                    " 逐项提交修改；若还没有工作稿，立即用 start_planning 建立"
-                    "规划并按已确认条件排稿。已查过的资料用 read_thread_research"
-                    " 复用，不要重新查询同一内容。"))
+                    " 确认当前版本、已覆盖日期与待核实项，再按返回的 expected_revision_id"
+                    " 增量补齐缺口；若还没有工作稿，先用 start_planning 建立规划，"
+                    "再用 replace_itinerary_days 保存可讨论的框架，随后逐日补充细节。"
+                    "已查过的资料用 read_thread_research 复用，不要重新查询同一内容。"))
             else:
                 history.append(system_note_entry(
                     "已从中断恢复。本会话已查过的资料用 read_thread_research "
@@ -1031,8 +995,6 @@ class AgentStepsMiddleware(AgentMiddleware):
                          or working.get("turn_claim_active")))),
             "planning_delivery_nudged": False,
             "planning_delivery_note_sent": False,
-            "planning_saved_complete": False,
-            "planning_post_save_rounds": 0,
             "deadline_nudged": False,
             "deadline": _extend_deadline_over_pause(working),
             "suspended_at": None,
@@ -1130,7 +1092,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             context_checkpoint=checkpoint, auxiliary_usage=rt.auxiliary,
             usage_receipts=rt.usage_receipts,
             remaining_model_steps=step_limit - steps, is_cancelled=rt.is_cancelled,
-            context_event_sink=event, allowed_tools=_effective_allowed_tools(rt, task, working),
+            context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
             budget=ModelBudget(remaining, task.output_tokens if task else derived_output_limit(remaining),
                 lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
@@ -1332,20 +1294,17 @@ class AgentStepsMiddleware(AgentMiddleware):
             # 规划意图时同样要收到「先落稿、再补查」的提醒（此前只在
             # model_steps==0 注入，Ask 之后恢复的会话永远收不到）。
             request_notes.append(system_note_entry(
-                "用户委托你排定这趟行程。先用现有资料形成可用安排并保存，再查会改变安排的事实。"
-                "明确留作休息或自由活动的日期用 rest 保存，时间和地点可留空；尚未想好怎么排的日期不要拿休息占位。"
-                "普通待核实事项可以保留说明，只有影响行程且无法合理代用户决定时才提问。"))
+                "用户委托你排定这趟行程。若还没有工作稿，先调用 replace_itinerary_days 保存日期框架"
+                "（每天至少一条城市/主题锚点，地点或项目未核实可留空标待核实），保存后再围绕缺口"
+                "逐日补查和补充；不要在保存前批量检索所有日期，也不要等所有细节查全再一次性保存。"
+                "明确留作休息或自由活动的日期用 rest 保存，时间和地点可留空；尚未想好怎么排的日期"
+                "不要拿休息占位。普通待核实事项可以保留说明，只有影响行程且无法合理代用户决定时才提问。"))
             planning_delivery_note_sent = True
         if (planning_delivery and rt.planning_gap is not None and "sterile" in progress_nudged
                 and "sterile" not in (state.get("no_progress_nudged") or [])):
             gap = rt.planning_gap()
             if gap:
                 request_notes.append(system_note_entry(f"当前已保存的行程：{gap}"))
-        if (task is None and state.get("planning_saved_complete")
-                and int(state.get("planning_post_save_rounds") or 0) >= 1):
-            request_notes.append(system_note_entry(
-                "完整行程已经保存。请不要再调用工具或继续检索，直接用简短的话向用户交付："
-                "说明已保存的安排，并提醒出发前需要核实的事项；然后结束本轮。"))
         # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
         # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
         if int(state.get("model_steps", 0)) <= 3:
@@ -1410,7 +1369,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             remaining_wall_clock_seconds=max(
                 0.0, (deadline - utc_now()).total_seconds()),
             usage_receipts=rt.usage_receipts,
-            allowed_tools=_effective_allowed_tools(rt, task, state),
+            allowed_tools=_stage_allowed_tools(rt, task),
             turn_claim_enabled=claim_active,
             stream_sink=(emit_stream_delta if stream_visible else None),
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
@@ -2084,7 +2043,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 只按运行期全量放行会让报告阶段仍可执行白名单外的
         # update_draft/start_planning——白名单形同虚设。
         # task 由 after_model 传入：避免每轮重复查库（含 digest 读取）。
-        effective_tools = _effective_allowed_tools(rt, task, state)
+        effective_tools = _stage_allowed_tools(rt, task)
         call_objs = [
             ToolCallRequest(tool_call_id=str(call["tool_call_id"]),
                             name=str(call["name"]),

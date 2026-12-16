@@ -1,6 +1,7 @@
 """Owner-scoped read model for immutable working revisions."""
 from Agent.core.contracts import ErrorCode
 from Agent.domain.itinerary.activity_plan import (
+    REQUIRED_ROUTE_MEASUREMENT_MODES,
     ActivityPlan,
     Place,
     analyze_position_chain,
@@ -11,6 +12,26 @@ from Agent.runtime import HarnessRuntimeError
 
 def _error(code, message):
     return HarnessRuntimeError.from_error(code=code, message=message)
+
+
+#: 发现项分类（读模型派生，不写入不可变工作稿 payload）：
+#: - ``decision``：需要用户决定或动作的事项（含返程缺失）；是否让报告
+#:   进入 needs_decision 仍由 report_readiness/报告评估独立判定；
+#: - ``verification``：待核实/待补事实（候选地点、未测量路线、返程归属等），
+#:   不阻塞保存、继续完善或生成预览稿；
+#: - ``info``：结构性提示。
+FINDING_CATEGORIES = {
+    "opening_hours_conflict": "decision",
+    "return_missing": "decision",
+    "place_unknown": "verification",
+    "route_unmeasured": "verification",
+    "return_unverified": "verification",
+    "return_place_unverified": "verification",
+    "empty_itinerary": "info",
+}
+
+def finding_category(code: str) -> str:
+    return FINDING_CATEGORIES.get(str(code), "verification")
 
 
 def _active_plan(store, thread_id, actor):
@@ -77,19 +98,29 @@ def planning_completion_gap(draft, itinerary) -> str | None:
                         f"{group[0]}–{group[-1]}" for group in groups)
         return f"已保存目前的安排，第 {days} 天还没有排好。"
     if itinerary is not None:
+        item_kinds = {
+            item.activity_id: item.kind
+            for day in itinerary.days for item in day.items
+        }
         conflicts = [finding.message for finding in itinerary.findings()
-                     if finding.code == "opening_hours_conflict"]
+                     if finding.code == "opening_hours_conflict"
+                     and item_kinds.get(finding.activity_id) != "optional"]
         if conflicts:
             return "；".join(conflicts[:3])
     return None
 
 
-def delivery_status(draft, revision, itinerary) -> dict:
-    """报告交付资格的**唯一**服务端判定。
+def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=None) -> dict:
+    """工作稿状态与报告就绪的**唯一**服务端判定。
 
-    硬门槛：存在非空工作版本，且已按当前需求版本核对。
-    需求字段缺失（预算、偏好等）是 advisory：允许生成，报告按 partial /
-    needs_decision 如实标注。前端只显示本结果，不再各自判断。
+    分清几个维度：
+    - 保存成功/日期覆盖：由 revision 存在、``itinerary_state`` 与缺失日期表达；
+    - 安排确定性/事实核实：由 findings 分类（decision / verification）表达；
+    - 报告就绪：``report_readiness`` 镜像报告三态预测（blocked / needs_decision /
+      partial / complete），``can_generate_report`` 仍表示“可开始报告任务（含预览）”；
+    - 预算/偏好等建议项缺失只是 advisory，不阻塞规划推进或预览。
+
+    前端只显示本结果，不再各自推导完整性。
     """
     readiness = compute_readiness(draft)
     missing = list(planning_missing_labels(readiness))
@@ -97,6 +128,30 @@ def delivery_status(draft, revision, itinerary) -> dict:
     item_count = sum(len(day.items) for day in itinerary.days) if itinerary else 0
     blockers = []
     state = itinerary_state(draft, itinerary) if revision is not None else "empty"
+    if findings is None and itinerary is not None:
+        findings = [item.model_dump() for item in itinerary.findings(return_fact=return_fact)]
+    finding_rows = list(findings or ())
+    item_kinds = {
+        item.activity_id: item.kind
+        for day in (itinerary.days if itinerary else ())
+        for item in day.items
+    }
+    decision_conflicts = [
+        item for item in finding_rows
+        if item.get("code") == "opening_hours_conflict"
+        and item_kinds.get(item.get("activity_id")) != "optional"
+    ]
+    route_gap = bool(itinerary is not None and any(
+        item.kind == "transport"
+        and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES
+        and not item.route_record_id
+        for day in itinerary.days for item in day.items))
+    if itinerary is not None and return_fact is None:
+        return_fact = itinerary.return_fact()
+    return_gap = bool(
+        itinerary is not None and itinerary.round_trip_required
+        and return_fact is not None and return_fact.status != "known")
+
     # blocker 文案写给游客——用"当前行程"而非内部对象名；诊断定位由
     # code 承担。
     if revision is None or itinerary is None:
@@ -119,39 +174,75 @@ def delivery_status(draft, revision, itinerary) -> dict:
             "message": "条件已更新，当前行程还没按最新条件重新核对。",
             "next_step": "先按最新条件重新核对行程，再生成攻略。",
         })
+    if blockers:
+        report_readiness = "blocked"
+    elif decision_conflicts:
+        report_readiness = "needs_decision"
+    elif missing_days or route_gap or return_gap or not requested:
+        report_readiness = "partial"
+    else:
+        report_readiness = "complete"
+
     # 返程未闭环/归属未核实：**advisory 而非 blocker**。此类行程可以
     # partial 保存；但当用户核心主张引用返程事实时，plan_fact_missing 会
     # 终止。提示在前，失败时由 _guard_draft_issue 给出同一句缺口（两层
     # 配合，都不静默）。
     return_advisory = None
     if itinerary is not None and revision is not None:
-        fact = itinerary.return_fact()
+        fact = return_fact if return_fact is not None else itinerary.return_fact()
         if fact is not None and fact.status in {"unclosed", "ambiguous"}:
             return_advisory = {
                 "code": "return_unclosed",
+                "label": "返程尚未闭环",
                 "message": "返程还没有闭环（部分日期的地点归属未核实，或最后一天没有回到出发地）；"
                            "报告可能只保存为 partial，或因引用返程事实而保存失败。",
                 "next_step": "在对话中补一条从最后一站返回出发地的交通活动，或明确最后一天休息。",
             }
-    advisories = [{
-        "code": "requirement_missing",
-        "label": label,
-        "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
-    } for label in missing]
+    advisories = []
     if itinerary is not None and missing_days:
         planned = "、".join(str(index) for index in day_indices) or "无"
+        missing_text = "、".join(str(index) for index in missing_days)
         advisories.append({
             "code": "requested_days_incomplete",
+            "label": f"第 {missing_text} 天未安排",
             "message": f"用户要求 {len(requested)} 天，当前有安排的日期为第 {planned} 天；"
                        "可以生成预览，但不能视为完整规划。",
             "next_step": "补齐缺失日期并重新提交工作稿后再生成最终攻略。",
         })
+    route_rows = [item for item in finding_rows
+                  if item.get("code") == "route_unmeasured"]
+    if route_gap:
+        advisories.append({
+            "code": "route_unmeasured",
+            "label": f"{len(route_rows) or 1} 段交通路线未测量",
+            "message": "部分交通活动尚无路线测量依据；报告会如实标注，不阻塞生成预览。",
+            "next_step": "补齐路线查询后绑定 route_record_id，或保留待核实并在报告中标注。",
+        })
+    other_verification = [
+        item for item in finding_rows
+        if finding_category(item.get("code")) == "verification"
+        and item.get("code") != "route_unmeasured"
+    ]
+    if other_verification:
+        advisories.append({
+            "code": "verification_pending",
+            "label": f"{len(other_verification)} 项待核实",
+            "message": "部分活动地点或返程归属尚未核实；报告会如实标注，不阻塞保存或生成。",
+        })
+    advisories.extend({
+        "code": "requirement_missing",
+        "label": label,
+        "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
+    } for label in missing)
     if return_advisory is not None:
         advisories.append(return_advisory)
     return {
         "itinerary_state": state,
-        "state_label": {"empty": "待形成行程", "needs_review": "行程待核对",
-                        "partial": "部分行程已保存", "ready": "行程已保存"}[state],
+        "state_label": (
+            "行程天数未确定" if state == "partial" and not requested else
+            {"empty": "待形成行程", "needs_review": "行程待核对",
+             "partial": "部分日期已安排", "ready": "全部日期已安排"}[state]),
+        "report_readiness": report_readiness,
         "can_generate_report": not blockers,
         "phase": "candidate" if not blockers else "collecting",
         "revision_id": revision.revision_id if revision else None,
@@ -165,7 +256,30 @@ def delivery_status(draft, revision, itinerary) -> dict:
     }
 
 
-def working_view(draft, plan, revision, itinerary, place_scope=None):
+def _delivery_with_prediction(delivery, report_prediction):
+    """用报告层的同一三态预测校准报告就绪，避免前后端各自推导。
+
+    预测只覆盖工作稿来源本身（路线/开放时间/日期/返程）；用户在报告请求中
+    新增的核心要求属于“用户目标满足”，由报告目标形成与报告评估判定。
+    """
+    if not isinstance(report_prediction, dict) or delivery.get("blockers"):
+        return delivery
+    readiness = report_prediction.get("readiness")
+    if readiness not in {"complete", "partial", "needs_decision"}:
+        return delivery
+    if (readiness == "complete" and delivery.get("report_readiness") == "partial"
+            and delivery.get("state_label") == "行程天数未确定"):
+        # 行程天数未知时报告层也没有完整依据，不能由预测覆盖成 complete。
+        return delivery
+    delivery["report_readiness"] = readiness
+    reason = report_prediction.get("reason")
+    if reason:
+        delivery["report_readiness_reason"] = reason
+    return delivery
+
+
+def working_view(draft, plan, revision, itinerary, place_scope=None,
+                 report_prediction=None):
     """工作稿权威视图。
 
     ``place_scope`` 由调用方从已核实的 provider 记录构建（地点归属是
@@ -177,9 +291,14 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
     departure_name = draft.requirements.value_of("departure_location")
     departure = itinerary.departure if itinerary else (
         Place(place_id=departure_name, name=departure_name) if departure_name else None)
+    return_fact = None
     if itinerary is not None:
         return_fact = itinerary.return_fact(place_scope)
-        findings = [x.model_dump() for x in itinerary.findings(return_fact=return_fact)]
+        findings = []
+        for item in itinerary.findings(return_fact=return_fact):
+            row = item.model_dump()
+            row["category"] = finding_category(item.code)
+            findings.append(row)
         return_day = return_fact.day_index
         _, _, implicit_moves, omitted_implicit = analyze_position_chain(
             itinerary.days, itinerary.departure)
@@ -203,7 +322,10 @@ def working_view(draft, plan, revision, itinerary, place_scope=None):
         "latest_report_id": plan.latest_report_id if plan else None,
         "requested_days": requested, "planned_day_indices": planned,
         "missing_day_indices": missing,
-        "delivery": delivery_status(draft, revision, itinerary),
+        "delivery": _delivery_with_prediction(
+            delivery_status(draft, revision, itinerary, findings=findings,
+                            return_fact=return_fact),
+            report_prediction),
         "user_selected_heritage_ids": [p.heritage_id for p in draft.manual_preferences],
         "favorite_preferences": [{key: getattr(p, key) for key in (
             "heritage_id", "name", "category", "region")} for p in draft.favorite_preferences],

@@ -41,7 +41,8 @@ def read_working_draft_descriptor():
         timeout_seconds=10, idempotent=True, finalization=True, recovery_safe=True)
 
 
-def build_read_working_draft_tool(resolver, place_scope_provider=None):
+def build_read_working_draft_tool(resolver, place_scope_provider=None,
+                                  report_readiness_provider=None):
     async def read(*, actor_user_id=None, thread_id=None):
         if not actor_user_id or not thread_id:
             raise _error(ErrorCode.VALIDATION_ERROR, "缺少可信的会话执行上下文")
@@ -51,7 +52,12 @@ def build_read_working_draft_tool(resolver, place_scope_provider=None):
         scope = (place_scope_provider(
             thread_id=thread_id, actor_user_id=actor_user_id, plan=itinerary)
             if place_scope_provider is not None else None)
-        return working_view(draft, plan, revision, itinerary, place_scope=scope)
+        prediction = (report_readiness_provider(
+            thread_id=thread_id, actor_user_id=actor_user_id,
+            plan_payload=revision.payload if revision is not None else None)
+            if report_readiness_provider is not None and revision is not None else None)
+        return working_view(draft, plan, revision, itinerary, place_scope=scope,
+                            report_prediction=prediction)
     return AsyncTool(read_working_draft_descriptor(), read)
 
 
@@ -332,7 +338,8 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                          "next_step": "重新查询路线；能力不可用时如实说明，不要编造距离或耗时。"})
 
 
-def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None):
+def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None,
+                                   report_readiness_provider=None):
     def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
         """本 Run 最早的 read_working_draft 返回的 working_revision_id。
 
@@ -934,7 +941,12 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 _LOG.warning(
                     "整轮变化基线加载失败(回执缺 since_run_start): run=%s thread=%s err=%s",
                     run_id, thread_id, type(exc).__name__)
-        return {**working_view(draft, plan, new_revision, updated, place_scope=scope),
+        prediction = (report_readiness_provider(
+            thread_id=thread_id, actor_user_id=actor_user_id,
+            plan_payload=new_revision.payload)
+            if report_readiness_provider is not None else None)
+        return {**working_view(draft, plan, new_revision, updated, place_scope=scope,
+                               report_prediction=prediction),
                 "activity_ids": added_ids,
                 "change_summary": change_summary}
 

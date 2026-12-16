@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from Agent.domain.itinerary.working_plan import delivery_status
+from Agent.domain.itinerary.working_plan import delivery_status, working_view
 from Agent.tools.working_draft import (
     build_edit_working_draft_tools, build_read_working_draft_tool,
     edit_working_draft_descriptors,
@@ -1416,3 +1416,279 @@ def test_edit_operation_value_error_keeps_specific_reason(composition):
     assert result.details["kind"] == "edit_request_invalid"
     assert "重复指定日期" in result.error_message
     assert "重复指定日期" in result.details["reason"]
+
+
+def _requirements(**fields):
+    requirements = PlanningRequirements()
+    for field, value in fields.items():
+        requirements = requirements.with_update(field, value, "user_input")
+    return requirements
+
+
+def _working_payload(day_items, *, requested_days=1, plan_date="2026-12-14",
+                     requirements_version=1):
+    return {
+        "schema_version": 10,
+        "requirements_version": requirements_version,
+        "requested_days": requested_days,
+        "departure": place("西安"),
+        "round_trip_required": False,
+        "days": [{"day_index": 1, "plan_date": plan_date, "items": day_items}],
+    }
+
+
+def test_report_readiness_distinguishes_coverage_from_arrangement_and_verification(composition):
+    """日期覆盖（partial）、事实核实（verification）与报告就绪是不同维度。"""
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=2, travel_mode="public_transport"))
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "rest", "title": "休息",
+        "provenance": {"source": "model"},
+    }], requested_days=2, requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev-partial", payload=payload)
+    status = delivery_status(draft, revision, plan)
+    assert status["can_generate_report"] is True
+    assert status["itinerary_state"] == "partial"
+    assert status["state_label"] == "部分日期已安排"
+    assert status["report_readiness"] == "partial"
+    assert status["planned_days"] == [1]
+    advisory = next(item for item in status["advisories"]
+                    if item["code"] == "requested_days_incomplete")
+    assert advisory["label"] == "第 2 天未安排"
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan)
+    assert view["missing_day_indices"] == [2]
+    assert view["delivery"]["report_readiness"] == "partial"
+
+
+def test_complete_day_coverage_has_complete_readiness_without_claiming_verification(composition):
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "rest", "title": "休息",
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    status = delivery_status(draft, SimpleNamespace(revision_id="rev", payload=payload), plan)
+    assert status["can_generate_report"] is True
+    assert status["itinerary_state"] == "ready"
+    assert status["state_label"] == "全部日期已安排"
+    assert status["report_readiness"] == "complete"
+    # 非关键建议项缺失仍在 advisories 中提示，但不阻塞就绪
+    assert any(item["code"] == "requirement_missing" for item in status["advisories"])
+
+
+def test_opening_hours_conflict_separates_decision_from_optional_candidate(composition):
+    from Agent.domain.itinerary.working_plan import planning_completion_gap, working_view
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=1, travel_mode="public_transport"))
+    museum = {**place("博物馆"), "opening_hours": "周一至周日 09:00-12:00,15:00-18:00"}
+
+    def build(kind):
+        payload = _working_payload([{
+            "activity_id": "a1", "kind": kind, "title": "参观博物馆",
+            "place": museum, "start_time": "13:30", "duration_minutes": 120,
+            "provenance": {"source": "model"},
+        }], requirements_version=draft.version)
+        plan = ActivityPlan.from_payload(payload)
+        revision = SimpleNamespace(revision_id="rev", payload=payload)
+        return payload, plan, revision
+
+    payload, plan, revision = build("poi")
+    status = delivery_status(draft, revision, plan)
+    assert status["report_readiness"] == "needs_decision"
+    assert status["state_label"] == "全部日期已安排"
+    assert planning_completion_gap(draft, plan) is not None
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan)
+    row = next(item for item in view["findings"]
+               if item["code"] == "opening_hours_conflict")
+    assert row["category"] == "decision"
+
+    optional_payload, optional_plan, optional_revision = build("optional")
+    optional_status = delivery_status(draft, optional_revision, optional_plan)
+    assert optional_status["report_readiness"] == "complete"
+    assert planning_completion_gap(draft, optional_plan) is None
+
+
+def test_unmeasured_route_is_partial_and_verification_not_decision(composition):
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([{
+        "activity_id": "t1", "kind": "transport", "title": "西安 → 华阴",
+        "origin": place("西安"), "destination": place("华阴"),
+        "mode": "public_transit", "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev-route", payload=payload)
+    status = delivery_status(draft, revision, plan)
+    assert status["can_generate_report"] is True
+    assert status["report_readiness"] == "partial"
+    route_advisory = next(item for item in status["advisories"]
+                          if item["code"] == "route_unmeasured")
+    assert "1 段交通路线未测量" in route_advisory["label"]
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan)
+    route = next(item for item in view["findings"] if item["code"] == "route_unmeasured")
+    assert route["category"] == "verification"
+
+
+@pytest.mark.asyncio
+async def test_incremental_update_preserves_activity_identity_fields_and_revision_lineage(composition):
+    first = await submit(composition, "add_many", revision=None, activities=[
+        {"day_index": 1, "kind": "rest", "title": "休息", "description": "原说明",
+         "start_time": "12:00", "duration_minutes": 30},
+        {"day_index": 2, "kind": "rest", "title": "第二天休息"},
+    ])
+    assert first.ok, first.error_message
+    before = saved(composition, first)
+    day1_id = first.content["days"][0]["items"][0]["activity_id"]
+    before_activity = ActivityPlan.from_payload(before.payload).days[0].items[0]
+    updated = await submit(composition, "update", revision=before.revision_id,
+                           activity_id=day1_id, title="午间休息")
+    assert updated.ok, updated.error_message
+    after = saved(composition, updated)
+    after_plan = ActivityPlan.from_payload(after.payload)
+    after_activity = after_plan.days[0].items[0]
+    assert after_activity.activity_id == before_activity.activity_id == day1_id
+    assert after_activity.title == "午间休息"
+    assert after_activity.description == "原说明"
+    assert after_activity.start_time == "12:00"
+    assert after_activity.duration_minutes == 30
+    assert after_activity.provenance == before_activity.provenance
+    assert after_plan.days[1] == ActivityPlan.from_payload(before.payload).days[1]
+    assert after.based_on_revision_id == before.revision_id
+    assert after.revision_id != before.revision_id
+    assert composition.persistence.plan_store.get_revision(before.revision_id, ACTOR) == before
+
+
+def test_missing_return_is_partial_like_report_assessment(composition):
+    """返程未闭环与报告层 assess_report 同口径：预览 partial，而非 needs_decision。"""
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "rest", "title": "休息",
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    payload["round_trip_required"] = True
+    payload["requested_days"] = 1
+    plan = ActivityPlan.from_payload(payload)
+    status = delivery_status(draft, SimpleNamespace(revision_id="rev-return", payload=payload), plan)
+    assert status["report_readiness"] == "partial"
+    assert status["can_generate_report"] is True
+
+
+def test_verification_findings_surface_as_advisory_without_blocking(composition):
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "poi", "title": "待核实活动",
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    status = delivery_status(draft, SimpleNamespace(revision_id="rev-verify", payload=payload), plan)
+    assert status["report_readiness"] == "complete"
+    advisory = next(item for item in status["advisories"]
+                    if item["code"] == "verification_pending")
+    assert "1 项待核实" in advisory["label"]
+
+
+def test_unknown_travel_days_never_claims_complete(composition):
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_mode="public_transport"))
+    payload = {
+        "schema_version": 10, "requirements_version": draft.version,
+        "departure": place("西安"), "round_trip_required": False,
+        "days": [{"day_index": 1, "items": [{
+            "activity_id": "a1", "kind": "rest", "title": "休息",
+            "provenance": {"source": "model"}}]}],
+    }
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev-unknown-days", payload=payload)
+    status = delivery_status(draft, revision, plan)
+    assert status["itinerary_state"] == "partial"
+    assert status["state_label"] == "行程天数未确定"
+    assert status["report_readiness"] == "partial"
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan,
+                        report_prediction={"readiness": "complete", "reason": "x"})
+    assert view["delivery"]["report_readiness"] == "partial"
+
+
+def test_report_readiness_uses_report_layer_prediction_for_records_and_routes():
+    """P1 跨层对齐：记录中的开放时间与无效路线记录与报告层判定一致。"""
+    from Agent.orchestration.report_readiness import predict_report_readiness
+    from Agent.domain.planning_draft.planning import (
+        PlanningDraft, PlanningDraftStatus, PlanningRequirements,
+    )
+    requirements = _requirements(
+        departure_location="西安", travel_days=1, travel_mode="public_transport")
+    draft = PlanningDraft(
+        draft_id="d1", thread_id=THREAD, actor_user_id=ACTOR,
+        status=PlanningDraftStatus.COLLECTING, requirements=requirements,
+        manual_preferences=(), favorite_preferences=(), version=1,
+        created_at="2026-09-28T00:00:00+00:00", updated_at="2026-09-28T00:00:00+00:00")
+
+    # 1) 营业时间只在研究记录里：工作稿自身 findings 看不到，报告层会判 needs_decision
+    hours_payload = _working_payload([{
+        "activity_id": "a1", "kind": "poi", "title": "参观博物馆",
+        "place": {"place_id": "p1", "name": "社火博物馆"},
+        "start_time": "13:00", "duration_minutes": 75,
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    hours_records = [{
+        "record_id": "r-hours", "source": "amap_maps_search_detail",
+        "result": {"name": "社火博物馆", "open_time": "08:30-12:00 14:00-18:00"},
+    }]
+    prediction = predict_report_readiness(hours_payload, hours_records)
+    assert prediction["readiness"] == "needs_decision"
+    hours_plan = ActivityPlan.from_payload(hours_payload)
+    hours_revision = SimpleNamespace(revision_id="rev-hours", payload=hours_payload)
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        hours_revision, hours_plan, report_prediction=prediction)
+    assert view["delivery"]["report_readiness"] == "needs_decision"
+
+    # 2) 绑定了非路线测量记录：报告层判路线不可用 partial
+    route_payload = _working_payload([{
+        "activity_id": "t1", "kind": "transport", "title": "西安 → 渭南",
+        "origin": place("西安"), "destination": place("渭南"),
+        "mode": "public_transit", "route_record_id": "r-bad",
+        "observation_ids": ["r-bad"], "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    bad_records = [{
+        "record_id": "r-bad", "source": "lookup_travel_location",
+        "result": {"name": "渭南"}, "provider_verified": True,
+    }]
+    route_prediction = predict_report_readiness(route_payload, bad_records)
+    assert route_prediction["readiness"] == "partial"
+    route_plan = ActivityPlan.from_payload(route_payload)
+    route_revision = SimpleNamespace(revision_id="rev-route-bad", payload=route_payload)
+    route_view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                              route_revision, route_plan,
+                              report_prediction=route_prediction)
+    assert route_view["delivery"]["report_readiness"] == "partial"
+
+    # 3) 返程未闭环：两边一致为 partial
+    return_payload = _working_payload([{
+        "activity_id": "a2", "kind": "rest", "title": "休息",
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    return_payload["round_trip_required"] = True
+    assert predict_report_readiness(return_payload, [])["readiness"] == "partial"

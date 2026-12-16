@@ -2255,7 +2255,9 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
                 assert requests[next_request].budget.remaining_tokens == 128000
                 next_request = len(requests)
                 await send("继续")
-                assert requests[next_request].budget.remaining_tokens == 128000
+                # 草稿仍缺日期（持久工作状态）：即使中间穿插过知识问答，
+                # 「继续」按工作稿缺口续上规划，不依赖易被覆盖的单槽恢复字段。
+                assert requests[next_request].budget.remaining_tokens == 819200
         finally:
             await harness.aclose()
 
@@ -2509,8 +2511,8 @@ def test_claim_snapshot_provider_returns_bounded_owner_view():
     assert draft_only["gap"]
 
 
-def test_continue_after_failed_planning_uses_recovery_state_not_phrase_regex():
-    """「继续」续跑依据上一 Run 的规划上下文，而不是只回查用户上一句话正则。"""
+def test_continue_with_draft_gap_uses_persistent_state_not_recovery_slot():
+    """「继续」依据草稿+缺口这一持久工作状态；单槽恢复被无关任务覆盖也不丢规划续跑。"""
     from types import SimpleNamespace
     from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
     from Agent.threads.recovery import RecoveryState
@@ -2535,11 +2537,10 @@ def test_continue_after_failed_planning_uses_recovery_state_not_phrase_regex():
         tools=(make_tool("replace_itinerary_days", save),),
         planning_gap_provider=lambda thread_id, actor_user_id: "第 2 天还没有排好。")
     tid = _seed_thread(thread_repo, user_id="u1")
+    # 模拟单槽曾被无关任务覆盖：恢复记录只剩普通完成状态。
     recovery_store.save(tid, RecoveryState(
         thread_id=tid,
-        run_coordination={"run_id": "r0", "status": "failed",
-                          "planning_active": True,
-                          "planning_delivery_requested": False}))
+        run_coordination={"run_id": "r0", "status": "completed"}))
 
     async def scenario():
         try:
@@ -2547,8 +2548,6 @@ def test_continue_after_failed_planning_uses_recovery_state_not_phrase_regex():
                 thread_id=tid, user_input="继续", actor_user_id="u1"))
             await _wait_run_converged(harness, _store, handle.run_id)
             assert snapshot.status is RunStatus.COMPLETED
-            row = recovery_store.load(tid)
-            assert row.run_coordination.get("planning_active") is True
         finally:
             await harness.aclose()
 
@@ -2556,38 +2555,45 @@ def test_continue_after_failed_planning_uses_recovery_state_not_phrase_regex():
     assert seen and seen[0] == 819200
 
 
-def test_failed_planning_run_records_planning_context_for_resume():
-    """技术失败（墙钟等）也要保留规划上下文，供下一次续跑识别。"""
-    from Agent.core.contracts import ErrorCode
-    from Agent.runtime.errors import HarnessRuntimeError
+def test_continue_before_first_draft_restores_planning_from_failed_request():
+    """首次规划在草稿建立前失败：无草稿缺口时，「继续」仍按上一次请求续跑。"""
+    from types import SimpleNamespace
+    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
+    from Agent.threads.models import MessageRole, TranscriptMessage
+    from Agent.threads.recovery import RecoveryState
 
-    async def start(**kwargs):
-        return {"ready": False, "critical_ready": True}
+    class _NoDraft:
+        def get_by_thread(self, thread_id, actor_user_id):
+            return None
 
-    class _FailSecond(FakeModel):
-        async def step(self, request):
-            if self.steps_taken >= 1:
-                raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_LIMIT_EXCEEDED, message="本轮执行时间已到")
-            return await super().step(request)
+    seen = []
+    model = FakeModel(
+        [ModelResponse(content="继续安排。", done=True, token_usage=4)],
+        on_step=lambda request: seen.append(request.budget.remaining_tokens))
+    limits = for_testing().model_copy(update={"planning_token_budget": 819200})
 
-    model = _FailSecond([
-        ModelResponse(tool_calls=[tool_call("start", "start_planning")], token_usage=1),
-    ])
-    harness, store, thread_repo, _transcript, recovery_store = _build_harness(
-        model=model, tools=(make_tool("start_planning", start),))
+    async def save(**kwargs):
+        return {"working_revision_id": "rev-1"}
+
+    harness, _store, thread_repo, transcript_repo, recovery_store = _build_harness(
+        model=model, planning_store=_NoDraft(), plan_repo=InMemoryPlanRepository(),
+        limits=limits, tools=(make_tool("replace_itinerary_days", save),),
+        planning_gap_provider=lambda thread_id, actor_user_id: "还没有规划")
     tid = _seed_thread(thread_repo, user_id="u1")
+    transcript_repo.append(TranscriptMessage(
+        message_id="msg-r0-u", thread_id=tid, sequence=1,
+        role=MessageRole.USER, content="帮我安排两天行程", run_id="r0"))
+    recovery_store.save(tid, RecoveryState(
+        thread_id=tid,
+        run_coordination={"run_id": "r0", "status": RunStatus.FAILED.value}))
 
     async def scenario():
         try:
-            handle, snapshot = await _start_and_wait(harness, StartRunCommand(
-                thread_id=tid, user_input="先排行程", actor_user_id="u1"))
-            await _wait_run_converged(harness, store, handle.run_id)
-            assert snapshot.status is RunStatus.FAILED
-            coord = recovery_store.load(tid).run_coordination
-            assert coord.get("planning_active") is True
-            assert coord.get("planning_delivery_requested") is True
+            handle, _snapshot = await _start_and_wait(harness, StartRunCommand(
+                thread_id=tid, user_input="继续", actor_user_id="u1"))
+            await _wait_run_converged(harness, _store, handle.run_id)
         finally:
             await harness.aclose()
 
     _run(scenario())
+    assert seen and seen[0] == 819200

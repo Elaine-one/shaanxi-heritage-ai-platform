@@ -36,7 +36,6 @@ from Agent.domain.planning_draft.planning import (
     FIELD_LABELS,
     FIELD_INPUT_VALUES,
     INTEREST_LABELS,
-    critical_missing_labels,
     planning_missing_labels,
     validate_controlled_field_value,
     FieldSpecError,
@@ -310,15 +309,12 @@ def build_update_draft_tool(
             ) from None
         stored = store.update(updated, expected_version=current.version)
         readiness = compute_readiness(stored)
-        critical_missing = critical_missing_labels(readiness)
         return {
             "ok": True,
             "draft_id": stored.draft_id,
             "version": stored.version,
             "status": getattr(stored.status, "value", str(stored.status)),
             "ready": readiness.ready,
-            "critical_ready": not critical_missing,
-            "critical_missing": list(critical_missing),
             "readiness_stage": "requirements_collected" if readiness.ready else "collecting_requirements",
             "summary": list(readiness.summary_lines),
             "missing": list(planning_missing_labels(readiness)),
@@ -419,7 +415,6 @@ def build_start_planning_tool(
                         code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
                 stored = store.update(updated, expected_version=stored.version)
         readiness = compute_readiness(stored)
-        critical_missing = critical_missing_labels(readiness)
         return {
             "ok": True,
             "created": created,
@@ -427,8 +422,6 @@ def build_start_planning_tool(
             "version": stored.version,
             "status": getattr(stored.status, "value", str(stored.status)),
             "ready": readiness.ready,
-            "critical_ready": not critical_missing,
-            "critical_missing": list(critical_missing),
             "readiness_stage": "requirements_collected" if readiness.ready else "collecting_requirements",
             "summary": list(readiness.summary_lines),
             "missing": list(planning_missing_labels(readiness)),

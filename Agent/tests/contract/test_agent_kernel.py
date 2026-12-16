@@ -1929,14 +1929,19 @@ class TestPlanningSaveWrapup:
         assert visible == "已保存修改。"
         assert "本轮最后一次行程修改未保存" not in visible
 
-    def test_complete_save_allows_one_polish_round_then_hides_tools(self):
-        """完整保存后最多一轮润色；随后工具面收窄为空，模型只能直接交付。"""
+    def test_complete_save_keeps_tools_available_for_incremental_refinement(self):
+        """保存不结束执行：完整覆盖后仍允许研究/继续编辑，不隐藏工具。"""
         from dataclasses import replace
 
-        research_calls = []
+        saved, refined, research_calls = [], [], []
 
         async def save_replace(**kwargs):
+            saved.append(kwargs)
             return {"working_revision_id": "rev-1"}
+
+        async def update_activity(**kwargs):
+            refined.append(kwargs)
+            return {"working_revision_id": "rev-2"}
 
         async def research(**kwargs):
             research_calls.append(kwargs)
@@ -1949,29 +1954,29 @@ class TestPlanningSaveWrapup:
 
         responses = [
             ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("u1", "update_activity", activity_id="a1")], token_usage=1),
             ModelResponse(tool_calls=[tool_call("r1", "research_extra", query="补充")], token_usage=1),
-            ModelResponse(tool_calls=[tool_call("r2", "research_extra", query="再补")], token_usage=1),
             ModelResponse(content="行程已保存。", done=True, token_usage=1),
         ]
         graph, adapter, ctx, store = _make_kernel(
             FakeModel(responses, on_step=capture), tools=[
                 make_tool("replace_itinerary_days", save_replace),
+                make_tool("update_activity", update_activity),
                 make_tool("research_extra", research),
             ])
         ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
                             run_id=ctx.run_id, thread_id=ctx.thread_id)
         adapter.kernel = ctx
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
-        assert final["planning_saved_complete"] is True
-        assert final["planning_post_save_rounds"] >= 1
-        assert len(research_calls) == 1
-        assert seen_allowed[0] is None and seen_allowed[1] is None
-        assert seen_allowed[2] == () and seen_allowed[3] == ()
+        assert len(saved) == 1 and len(refined) == 1 and len(research_calls) == 1
+        assert all(allowed is None for allowed in seen_allowed)
+        assert "planning_saved_complete" not in final
+        assert "planning_post_save_rounds" not in final
         assert final["terminal_payload"]["business_outcome"] == "complete"
         assert final["content_parts"][-1] == "行程已保存。"
 
-    def test_rejected_edit_after_wrapup_does_not_reopen_tools_or_reset_state(self):
-        """收尾后模型再发编辑工具调用只会被拒绝，不产生连败也不打开工具面。"""
+    def test_edit_after_complete_save_executes_without_hidden_tools(self):
+        """完整保存后的下一轮编辑仍正常执行并产生新版本。"""
         from dataclasses import replace
 
         update_calls = []
@@ -1983,47 +1988,35 @@ class TestPlanningSaveWrapup:
             update_calls.append(kwargs)
             return {"working_revision_id": "rev-2"}
 
-        seen_allowed = []
-
-        def capture(request):
-            seen_allowed.append(request.allowed_tools)
-
         responses = [
             ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
-            ModelResponse(tool_calls=[tool_call("r1", "research_extra", query="补充")], token_usage=1),
             ModelResponse(tool_calls=[tool_call("u1", "update_activity", activity_id="a1")], token_usage=1),
-            ModelResponse(content="行程已保存。", done=True, token_usage=1),
+            ModelResponse(content="已补充细节。", done=True, token_usage=1),
         ]
         graph, adapter, ctx, store = _make_kernel(
-            FakeModel(responses, on_step=capture), tools=[
+            FakeModel(responses), tools=[
                 make_tool("replace_itinerary_days", save_replace),
-                make_tool("research_extra", lambda **kw: {"hits": []}),
                 make_tool("update_activity", update_activity),
             ])
         ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
                             run_id=ctx.run_id, thread_id=ctx.thread_id)
         adapter.kernel = ctx
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
-        assert update_calls == []
-        assert seen_allowed[2] == () and seen_allowed[3] == ()
-        assert final["planning_saved_complete"] is True
-        assert final["planning_post_save_rounds"] >= 2
-        assert "update_activity" not in final["tool_failure_streaks"]
+        assert len(update_calls) == 1
+        assert final["content_parts"][-1] == "已补充细节。"
         assert final["terminal_payload"]["business_outcome"] == "complete"
-        assert final["content_parts"][-1] == "行程已保存。"
 
 
-def test_critical_ready_planning_mutation_starts_delivery_obligation():
-    """关键路线条件具备（即使预算/偏好未齐）也要进入初稿交付核对。"""
+def test_not_ready_planning_mutation_does_not_start_delivery_obligation():
+    """关键条件未齐（ready=False）时只记录草稿，不升格为交付义务。"""
     from dataclasses import replace
 
     async def start(**kwargs):
-        return {"ready": False, "critical_ready": True}
+        return {"ready": False}
 
     model = FakeModel([
         ModelResponse(tool_calls=[tool_call("start", "start_planning")], token_usage=1),
-        ModelResponse(content="准备查询并排行程。", done=True, token_usage=1),
-        ModelResponse(content="确实还没排。", done=True, token_usage=1),
+        ModelResponse(content="先记录一下条件。", done=True, token_usage=1),
     ])
     graph, adapter, ctx, store = _make_kernel(
         model, tools=[make_tool("start_planning", start)])
@@ -2031,9 +2024,8 @@ def test_critical_ready_planning_mutation_starts_delivery_obligation():
                         run_id=ctx.run_id, thread_id=ctx.thread_id)
     adapter.kernel = ctx
     final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
-    assert final["planning_delivery_requested"] is True
-    assert final["terminal_payload"] == {
-        "business_outcome": "incomplete", "resume_kind": "planning_continue"}
+    assert not final.get("planning_delivery_requested")
+    assert not final.get("terminal_payload")
 
 
 def test_ask_resume_in_planning_context_sets_delivery_obligation():
@@ -2076,3 +2068,36 @@ def test_ask_resume_after_skill_only_does_not_claim_delivery_obligation():
     final = asyncio.run(graph.ainvoke(Command(resume="3"), _config(), context=ctx2))
     assert not final.get("planning_delivery_requested")
     assert final["content_parts"][-1] == "可以先聊条件。"
+
+
+class TestProgressiveFrameworkNudge:
+    """首个工作稿保存前的检索批次要在工具结果后给出“先落框架”提示一次。"""
+
+    def test_research_before_first_save_gets_framework_note_then_stops(self):
+        async def research(**kwargs):
+            return {"ok": True, "matches": []}
+
+        async def edit(**kwargs):
+            return {"ok": True, "working_revision_id": "rev-1"}
+
+        model = FakeModel([
+            ModelResponse(content="先查项目", tool_calls=[
+                tool_call("c1", "query_heritage_graph", region="陕西")]),
+            ModelResponse(content="保存框架", tool_calls=[
+                tool_call("c2", "replace_itinerary_days", days=[])]),
+            ModelResponse(content="继续补查", tool_calls=[
+                tool_call("c3", "query_heritage_graph", region="陕西")]),
+            ModelResponse(content="已保存", done=True, token_usage=4),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[
+            make_tool("query_heritage_graph", research),
+            make_tool("replace_itinerary_days", edit)])
+        seed = _initial("安排两天行程")
+        seed["planning_active"] = True
+        final = asyncio.run(graph.ainvoke(seed, _config(), context=ctx))
+        notes = [entry["content"] for entry in final["model_history"]
+                 if entry.get("kind") == "system_note"
+                 and "工作稿尚未保存" in entry.get("content", "")]
+        assert len(notes) == 1
+        assert "replace_itinerary_days" in notes[0]
+        assert final["planning_has_revision"] is True

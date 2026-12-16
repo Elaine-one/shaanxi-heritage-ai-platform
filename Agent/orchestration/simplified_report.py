@@ -19,7 +19,10 @@ from datetime import date
 
 import markdown
 
-from Agent.domain.itinerary.activity_plan import ActivityPlan
+from Agent.domain.itinerary.activity_plan import (
+    REQUIRED_ROUTE_MEASUREMENT_MODES,
+    ActivityPlan,
+)
 from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
 from Agent.domain.itinerary.place_identity import same_route_endpoint
 from Agent.domain.itinerary.return_facts import derive_return_fact
@@ -46,9 +49,8 @@ _PERFORMANCE_TIME = re.compile(
     r"(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])"
     r"|(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])[^。；\n]{0,16}?(?:开演|场次|演出)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
-#: 只有这两类活动有 provider 路线测量契约；步行/骑行/铁路/航班没有可绑定
-#: 的路线工具，缺路线记录只是工作稿已声明的 advisory，不应让报告永久 partial。
-_REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
+#: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
+#: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
 _ROUTE_WARNING_TEXT = {
     "route_record_wrong_tool": "所引用的记录不是路线测量，未计入总里程；出发前用导航确认即可。",
     "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入总里程；出发前用导航确认即可。",
@@ -293,7 +295,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 continue
             transport_count += 1
             if (not item.route_record_id
-                    and item.mode not in _REQUIRED_ROUTE_MEASUREMENT_MODES):
+                    and item.mode not in REQUIRED_ROUTE_MEASUREMENT_MODES):
                 advisory.append({
                     "day": day.day_index, "activity_id": item.activity_id,
                     "title": item.title,

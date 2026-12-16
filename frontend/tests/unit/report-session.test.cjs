@@ -316,3 +316,68 @@ test('saved card cannot hide review gaps or unavailable review behind success', 
   });
   assert.strictEqual(accepted.reviewText, '');
 });
+
+
+test('draft report card distinguishes preview, decision and complete states', () => {
+  const partial = session.draftReportCard({
+    delivery: { report_readiness: 'partial', advisories: [] },
+    missingDays: [2, 3], plannedDays: [1], findings: [],
+  });
+  assert.equal(partial.readiness, 'partial');
+  assert.match(partial.headline, /行程尚未排完/);
+  assert.match(partial.headline, /已安排第 1 天/);
+  assert.match(partial.headline, /还缺第 2–3 天/);
+  assert.equal(partial.buttonText, '生成预览稿');
+  assert.equal(partial.prompt, '帮我生成攻略预览');
+  assert.equal(partial.secondary, true);
+  assert.match(partial.note, /继续完善行程/);
+
+  // 日期已覆盖但仍有路线/核实缺口：不能误写成“尚未排完”
+  const gap = session.draftReportCard({
+    delivery: { report_readiness: 'partial' },
+    plannedDays: [1, 2, 3, 4, 5, 6], missingDays: [], requestedDays: [1, 2, 3, 4, 5, 6],
+  });
+  assert.equal(gap.readiness, 'partial');
+  assert.match(gap.headline, /日期已覆盖/);
+  assert.match(gap.headline, /缺口待核实/);
+  assert.doesNotMatch(gap.headline, /尚未排完/);
+  assert.equal(gap.buttonText, '生成预览稿');
+
+  const decision = session.draftReportCard({
+    delivery: { report_readiness: 'needs_decision' },
+    findings: [{ code: 'opening_hours_conflict', category: 'decision',
+      message: '第 1 天「博物馆」13:30 不开放' }],
+  });
+  assert.equal(decision.readiness, 'needs_decision');
+  assert.match(decision.headline, /需要确认的安排：第 1 天/);
+  assert.equal(decision.buttonText, '生成待确认版攻略');
+  assert.equal(decision.prompt, '帮我生成攻略');
+
+  const complete = session.draftReportCard({
+    delivery: { report_readiness: 'complete' },
+  });
+  assert.equal(complete.readiness, 'complete');
+  assert.match(complete.headline, /全部日期已安排/);
+  assert.equal(complete.buttonText, '生成攻略');
+  assert.equal(complete.secondary, false);
+
+  // 非连续日期按连续段展示，不能把缺口藏在看似连续的范围里
+  const nonContiguous = session.draftReportCard({
+    delivery: { report_readiness: 'partial' },
+    plannedDays: [1, 2, 4], missingDays: [3], requestedDays: [1, 2, 3, 4],
+  });
+  assert.match(nonContiguous.headline, /已安排第 1–2、4 天/);
+  assert.match(nonContiguous.headline, /还缺第 3 天/);
+
+  const daysUnknown = session.draftReportCard({
+    delivery: { report_readiness: 'partial' },
+    plannedDays: [1], missingDays: [], requestedDays: [],
+  });
+  assert.match(daysUnknown.headline, /行程天数尚未确定/);
+
+  // 旧接口缺 report_readiness 时按缺失日期回退为预览
+  const fallback = session.draftReportCard({
+    delivery: { itinerary_state: 'partial' }, missingDays: [2],
+  });
+  assert.equal(fallback.readiness, 'partial');
+});
