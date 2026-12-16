@@ -747,6 +747,9 @@ class AgentStepsMiddleware(AgentMiddleware):
         edit_failed_this_round = False
         saved_edit_this_round = False
         for result in results:
+            if result.tool_call_id in rejected_ids:
+                # 执行门拒绝的调用从未执行，不代表编辑失败或连败。
+                continue
             if result.ok:
                 streaks[result.name] = 0
                 if result.name in EDIT_TOOL_NAMES:
@@ -771,13 +774,13 @@ class AgentStepsMiddleware(AgentMiddleware):
         planning_delivery_requested = bool(working.get("planning_delivery_requested"))
         claim_draft_touched = False
         for call, result in zip(calls, results):
+            if call.tool_call_id in rejected_ids:
+                continue  # 拒绝结果参与完成核对，未执行的调用不计作进度
             if call.name in EDIT_TOOL_NAMES:
                 # 编辑意图已经明确，修正非法参数仍属于规划执行；保存进度
                 # 则只由成功回执决定，不能把失败当成已推进。
                 planning_active = True
                 planning_delivery_requested = True
-            if call.tool_call_id in rejected_ids:
-                continue  # 拒绝结果参与完成核对，未执行的调用不计作进度
             signature = tool_call_signature(
                 {"name": call.name, "arguments": call.arguments})
             signatures[signature] = int(signatures.get(signature, 0)) + 1

@@ -1969,3 +1969,45 @@ class TestPlanningSaveWrapup:
         assert seen_allowed[2] == () and seen_allowed[3] == ()
         assert final["terminal_payload"]["business_outcome"] == "complete"
         assert final["content_parts"][-1] == "行程已保存。"
+
+    def test_rejected_edit_after_wrapup_does_not_reopen_tools_or_reset_state(self):
+        """收尾后模型再发编辑工具调用只会被拒绝，不产生连败也不打开工具面。"""
+        from dataclasses import replace
+
+        update_calls = []
+
+        async def save_replace(**kwargs):
+            return {"working_revision_id": "rev-1"}
+
+        async def update_activity(**kwargs):
+            update_calls.append(kwargs)
+            return {"working_revision_id": "rev-2"}
+
+        seen_allowed = []
+
+        def capture(request):
+            seen_allowed.append(request.allowed_tools)
+
+        responses = [
+            ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("r1", "research_extra", query="补充")], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("u1", "update_activity", activity_id="a1")], token_usage=1),
+            ModelResponse(content="行程已保存。", done=True, token_usage=1),
+        ]
+        graph, adapter, ctx, store = _make_kernel(
+            FakeModel(responses, on_step=capture), tools=[
+                make_tool("replace_itinerary_days", save_replace),
+                make_tool("research_extra", lambda **kw: {"hits": []}),
+                make_tool("update_activity", update_activity),
+            ])
+        ctx = KernelContext(rt=replace(ctx.rt, planning_gap=lambda: None),
+                            run_id=ctx.run_id, thread_id=ctx.thread_id)
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert update_calls == []
+        assert seen_allowed[2] == () and seen_allowed[3] == ()
+        assert final["planning_saved_complete"] is True
+        assert final["planning_post_save_rounds"] >= 2
+        assert "update_activity" not in final["tool_failure_streaks"]
+        assert final["terminal_payload"]["business_outcome"] == "complete"
+        assert final["content_parts"][-1] == "行程已保存。"
