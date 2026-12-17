@@ -340,11 +340,6 @@ async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,
     绝不盲目覆盖最新版本。返回 ``{call_id: (ToolResult, reused)}``。
     """
     rt = ctx.rt
-    if rt.tool_journal is not None:
-        for call in call_objs:
-            await reconcile_journal_unknown(ctx, call, state=dict(state),
-                round_index=round_index, tool_execution_context=tool_execution_context,
-                prior_usage=prior_usage)
     _MISSING = object()
     first_args = dict(call_objs[0].arguments or {})
     base_revision = first_args.get("expected_revision_id", _MISSING)
@@ -373,6 +368,12 @@ async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,
                     effective = ToolCallRequest(
                         tool_call_id=call.tool_call_id, name=call.name,
                         arguments=args)
+        # 重入时前序缓存结果先还原，再按同一 effective 参数做 reconcile，
+        # 保证 journal 指纹与首次执行一致（不能拿原始参数预校准）。
+        if rt.tool_journal is not None:
+            await reconcile_journal_unknown(ctx, effective, state=dict(state),
+                round_index=round_index, tool_execution_context=tool_execution_context,
+                prior_usage=prior_usage)
         result = await execute_journaled_call(
             ctx, effective, state=dict(state), round_index=round_index,
             emitted=emitted, tool_execution_context=tool_execution_context,

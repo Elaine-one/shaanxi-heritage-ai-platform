@@ -26,7 +26,6 @@ from Agent.core.contracts import ErrorCode, EventType, utc_now
 
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ModelRequest, ToolCallRequest
-from Agent.runtime.run_context import ExecutionHistoryReader, iter_history_entries
 from Agent.runtime.model_accounting import (
     RESERVATION_SHORTFALL_MESSAGE,
     ModelBudget,
@@ -681,19 +680,21 @@ class AgentStepsMiddleware(AgentMiddleware):
                 continue
             content = result.content if isinstance(result.content, Mapping) else {}
             revision = content.get("working_revision_id")
-            rejected = False
             if call.name in {"start_planning", "update_draft"}:
                 # 规划工具成功回执也是模型已掌握的快照：草稿版本来自回执，
                 # 当前工作版本沿用此前已知值（首次为空）。后续编辑省略版本
                 # 参数时据此对齐；若外部再次改变需求版本仍会 CAS 失败。
                 if result.ok and isinstance(content, Mapping) and "version" in content:
                     new_version = content.get("version")
-                    known_revision = None
-                    for key in ("write", "read"):
-                        record = receipts.get(key)
-                        if isinstance(record, Mapping):
-                            known_revision = record.get("revision_id")
-                            break
+                    basis = receipts.get("basis")
+                    known_revision = (basis.get("revision_id")
+                                      if isinstance(basis, Mapping) else None)
+                    if known_revision is None:
+                        for key in ("write", "read"):
+                            record = receipts.get(key)
+                            if isinstance(record, Mapping):
+                                known_revision = record.get("revision_id")
+                                break
                     for key in ("read", "write"):
                         record = receipts.get(key)
                         if isinstance(record, Mapping):
@@ -707,7 +708,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 continue
             if call.name in EDIT_TOOL_NAMES:
                 receipts["edit_attempts"] = int(receipts.get("edit_attempts") or 0) + 1
-                if (rejected or not result.ok
+                if (not result.ok
                         or not isinstance(revision, str) or not revision):
                     receipts["edit_failures"] = int(receipts.get("edit_failures") or 0) + 1
                     receipts["write_status"] = "failed"
@@ -717,7 +718,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     failures.append({"tool": call.name,
                                      "targets": sorted(_edit_call_targets(call)),
                                      "error": error_text})
-                    receipts["unresolved_edit_failures"] = failures[-8:]
+                    receipts["unresolved_edit_failures"] = failures
                     continue
                 receipts["edit_successes"] = int(receipts.get("edit_successes") or 0) + 1
                 change = content.get("change_summary")
@@ -752,7 +753,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 else:
                     receipts.pop("unresolved_edit_failures", None)
             else:
-                if rejected or not result.ok or not isinstance(content, Mapping):
+                if not result.ok or not isinstance(content, Mapping):
                     continue
                 if "requirements_version" not in content:
                     continue
@@ -1674,8 +1675,6 @@ class AgentStepsMiddleware(AgentMiddleware):
                 updates["batch_plan"] = await self._plan_tool_batch(state, ctx, real_calls, task)
                 return updates
             # 硬停：本批调度整体拒绝（不执行），模型基于已有结果收尾。
-            from Agent.runtime.stage_journal import digest as _dg
-
             stop_note = str(loop_updates.pop("loop_hard_stop_message"))
             updates.pop("loop_hard_stop", None)
             plan: dict[str, Any] = {}
@@ -1823,6 +1822,11 @@ class AgentStepsMiddleware(AgentMiddleware):
             allowed_tool_names=effective_tools)
         if rt.tool_journal is not None:
             for call in call_objs:
+                descriptor = rt.executor.get_descriptor(call.name)
+                # working_plan 链内调用由 execute_working_plan_chain 按改写后
+                # 的 effective 参数逐个 reconcile/执行，不能在此用原始参数预校准。
+                if descriptor is not None and descriptor.mutation_scope == "working_plan":
+                    continue
                 await reconcile_journal_unknown(ctx, call, state=dict(state),
                     round_index=round_index, tool_execution_context=tool_execution_context,
                     prior_usage=prior_usage)

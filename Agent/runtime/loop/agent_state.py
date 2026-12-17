@@ -21,7 +21,6 @@ checkpointer 的 serde 处理；执行键全部保持 JSON 兼容
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 

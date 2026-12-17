@@ -48,7 +48,6 @@ from Agent.threads import (
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
 from Agent.runtime.research_digest import build_research_digest
-from Agent.runtime.tool_names import EDIT_TOOL_NAMES
 
 from .context_binding import (
     assemble_run_context,

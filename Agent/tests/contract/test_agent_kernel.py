@@ -1025,6 +1025,31 @@ class TestReceiptBasedCompletion:
         assert "系统核对" not in visible
         assert "已按你的要求保存好。" in visible
 
+    def test_more_than_eight_unresolved_failures_are_not_truncated(self):
+        async def edit(**kwargs):
+            if kwargs.get("activity_id") != "good":
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message="活动引用不存在")
+            return {"working_revision_id": "rev-final"}
+
+        responses = []
+        for index in range(9):
+            responses.append(ModelResponse(tool_calls=[
+                tool_call(f"bad{index}", "update_activity", activity_id=f"bad{index}")],
+                token_usage=1))
+        responses.append(ModelResponse(tool_calls=[
+            tool_call("unrelated", "update_activity", activity_id="good")], token_usage=1))
+        responses.append(ModelResponse(content="已全部改好并保存。", done=True, token_usage=1))
+        graph, adapter, ctx, store = _make_kernel(
+            FakeModel(responses), tools=[make_tool("update_activity", edit)])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        failures = final["working_receipts"]["unresolved_edit_failures"]
+        assert len(failures) == 9
+        assert {row["targets"][0] for row in failures} == {f"activity:bad{i}" for i in range(9)}
+        visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
+                          if e.type is EventType.CONTENT_DELTA)
+        assert "未成功保存" in visible
+
     def test_empty_final_after_saved_edit_uses_saved_statement(self):
         async def edit(**kwargs):
             return {"working_revision_id": "rev-2", "requirements_version": 1,
@@ -1347,6 +1372,60 @@ def test_same_batch_chain_does_not_override_explicit_other_version():
                       _working_plan_tool("add_activities", edit_b)])
     asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
     assert calls[1][1]["expected_revision_id"] == "rev-old"
+
+
+def test_working_plan_chain_replay_reuses_effective_args_and_journal_receipts():
+    """链执行后重入：第二次仍按改写后的 effective 参数命中回执，不误报指纹冲突。"""
+    from datetime import datetime, timedelta, timezone
+    from Agent.runtime.loop.agent_kernel.execution import execute_working_plan_chain
+    from Agent.runtime.loop.support import LoopRuntimeContext
+    from Agent.runtime.model import ToolCallRequest
+    from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
+
+    calls = []
+
+    async def edit_a(**kwargs):
+        calls.append(("a", dict(kwargs)))
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    async def edit_b(**kwargs):
+        calls.append(("b", dict(kwargs)))
+        return {"working_revision_id": "rev-3", "requirements_version": 1}
+
+    store = InMemoryRuntimeEventStore()
+    journal = InMemoryToolExecutionJournal()
+    rt = LoopRuntimeContext(
+        model=None,
+        executor=ToolExecutor([
+            _working_plan_tool("update_activity", edit_a),
+            _working_plan_tool("add_activities", edit_b),
+        ], default_timeout_seconds=10),
+        projector=RuntimeEventProjector(store), limits=for_testing(),
+        is_cancelled=lambda: False, actor_user_id="u1", execution_context={},
+        tool_journal=journal, execution_attempt="att-1")
+    ctx = KernelContext(rt=rt, run_id="r-chain", thread_id="t1")
+    state = {"deadline": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
+    original = [
+        ToolCallRequest("e1", "update_activity", {
+            "activity_id": "a1", "expected_revision_id": "rev-1",
+            "expected_draft_version": 1}),
+        ToolCallRequest("e2", "add_activities", {
+            "activities": [{"day_index": 1, "kind": "rest", "title": "x"}],
+            "expected_revision_id": "rev-1", "expected_draft_version": 1}),
+    ]
+    first = asyncio.run(execute_working_plan_chain(
+        ctx, state, original, round_index=0, emitted=set(),
+        tool_execution_context={}, prior_usage={}))
+    assert all(result.ok for result, _ in first.values())
+    assert calls[1][1]["expected_revision_id"] == "rev-2"
+
+    calls.clear()
+    second = asyncio.run(execute_working_plan_chain(
+        ctx, state, original, round_index=0, emitted=set(),
+        tool_execution_context={}, prior_usage={}))
+    assert all(result.ok for result, _ in second.values())
+    assert calls == []
+    assert second["e2"][0].content["working_revision_id"] == "rev-3"
 
 
 def test_read_receipt_without_working_revision_is_recorded_for_version_alignment():
