@@ -56,8 +56,20 @@ def _trip_facts_text(facts) -> str:
     elif lodging.get("status") == "unconfirmed":
         parts.append("住宿夜次未在工作稿锁定，不要写成已确定的城市分布")
     if route.get("status") == "complete":
-        parts.append(f"路线 {route.get('provider_verified_count', route.get('verified_count'))} 段均已由真实地图服务验证，"
-                     f"合计约 {route.get('provider_total_km', route.get('verified_total_km'))} 公里")
+        provider_count = int(route.get("provider_verified_count", route.get("verified_count")) or 0)
+        provider_km = float(route.get("provider_total_km", route.get("verified_total_km")) or 0)
+        total_minutes = int(round(float(route.get("verified_total_minutes") or 0)))
+        details = []
+        if provider_km > 0:
+            details.append(f"约 {provider_km:g} 公里")
+        if total_minutes > 0:
+            details.append(f"耗时合计约 {total_minutes} 分钟")
+        detail_text = ("（" + "，".join(details) + "）") if details else ""
+        boundary = ("起终点为城市/区域级估算，不含站点、线路与班次，不能写成站点交通已核验"
+                    if route.get("region_level_only") else "不含实时班次与换乘，不能写成已核验站点交通")
+        extra = (f"；另有 {int(route.get('advisory_count') or 0)} 段步行等未测量"
+                 if int(route.get("advisory_count") or 0) else "")
+        parts.append(f"路线 {provider_count} 段已由地图服务返回估算{detail_text}；{boundary}{extra}")
     elif route.get("status") == "synthetic_only":
         parts.append(f"路线数据为测试构造，合计约 {route.get('synthetic_total_km')} 公里，"
                      "未调用真实地图服务，不能写成已验证或已核验")
@@ -67,9 +79,11 @@ def _trip_facts_text(facts) -> str:
         parts.append("步行/铁路/航班等路段未提供路线测量，不要自行估算里程")
     elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
         unverified = route.get("unverified") or []
-        parts.append(f"路线仅 {route.get('provider_verified_count', route.get('verified_count'))} 段由真实服务验证，"
-                     f"合计约 {route.get('provider_total_km', route.get('verified_total_km'))} 公里；"
-                     f"{len(unverified)} 段未验证，不能写成全程总里程")
+        provider_count = int(route.get("provider_verified_count", route.get("verified_count")) or 0)
+        provider_km = float(route.get("provider_total_km", route.get("verified_total_km")) or 0)
+        extent = f"，约 {provider_km:g} 公里" if provider_km > 0 else ""
+        parts.append(f"路线仅 {provider_count} 段取得地图服务估算{extent}；"
+                     f"{len(unverified)} 段未核实，不能写成全程总里程")
         if route.get("synthetic_count"):
             parts.append(f"另有 {route.get('synthetic_count')} 段为测试构造，不能写成真实核验")
         if unverified:

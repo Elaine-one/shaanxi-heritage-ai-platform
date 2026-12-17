@@ -164,8 +164,19 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
     # 公共交通路线 provider 只给耗时（distance_km=null）；两者都无才视为无测量。
     if distance is None and duration is None:
         return None, "route_measurement_missing"
+    endpoints = payload.get("endpoints") if isinstance(payload.get("endpoints"), Mapping) else {}
+    capability = payload.get("capability") if isinstance(payload.get("capability"), Mapping) else {}
+
+    def _precision(side):
+        node = endpoints.get(side) if isinstance(endpoints.get(side), Mapping) else {}
+        value = node.get("precision")
+        return str(value) if isinstance(value, str) and value else "unknown"
+
     return {"distance_km": distance, "duration_minutes": duration,
             "information_status": payload.get("information_status"),
+            "endpoint_precision": {"origin": _precision("origin"),
+                                   "destination": _precision("destination")},
+            "provider": capability.get("provider") if isinstance(capability.get("provider"), str) else None,
             "provenance": _record_provenance(record)}, None
 
 
@@ -346,6 +357,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                                "distance_km": route["distance_km"],
                                "duration_minutes": route.get("duration_minutes"),
                                "information_status": route.get("information_status"),
+                               "endpoint_precision": route.get("endpoint_precision"),
+                               "provider": route.get("provider"),
                                "provenance": provenance})
     if transport_count == 0:
         route_status = "not_applicable"
@@ -364,6 +377,12 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     else:
         route_status = "mixed_provenance"
     delivery_gaps = list(plan.delivery_gaps())
+    region_level_only = bool(route_rows) and all(
+        isinstance(row.get("endpoint_precision"), Mapping)
+        and row["endpoint_precision"].get("origin") == "region"
+        and row["endpoint_precision"].get("destination") == "region"
+        for row in route_rows)
+    providers = sorted({row["provider"] for row in route_rows if row.get("provider")})
     return {
         "_place_scope": place_scope,
         "day_count": day_count,
@@ -383,7 +402,9 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "unknown_count": unknown_count,
                   "unknown_total_km": round(unknown_km, 1),
                   "rows": route_rows, "unverified": unverified,
-                  "advisory": advisory, "advisory_count": len(advisory)},
+                  "advisory": advisory, "advisory_count": len(advisory),
+                  "region_level_only": region_level_only,
+                  "providers": providers},
         "structure": {"gap_count": len(delivery_gaps),
                       "gaps": delivery_gaps[:8]},
     }
@@ -627,8 +648,10 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
             total_km = round(float(route.get("verified_total_km") or 0))
             if total_km > 0:
                 parts.append(f"路线约 {total_km} 公里")
+            elif route.get("region_level_only"):
+                parts.append("路线耗时已估算（区域级）")
             else:
-                parts.append("路线已核验")
+                parts.append("路线耗时已估算")
         elif route.get("status") == "synthetic_only":
             parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
                          "（未调用真实地图服务）")
@@ -641,9 +664,9 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
             if route.get("provider_verified_count"):
                 provider_km = round(float(route.get("provider_total_km") or 0))
                 if provider_km > 0:
-                    parts.append(f"已验证路线约 {provider_km} 公里（{count} 段待核实）")
+                    parts.append(f"已获取地图路线约 {provider_km} 公里（{count} 段待核实）")
                 else:
-                    parts.append(f"已验证路线 {int(route.get('provider_verified_count') or 0)} 段"
+                    parts.append(f"已获取地图路线 {int(route.get('provider_verified_count') or 0)} 段"
                                  f"（{count} 段待核实）")
             elif route.get("synthetic_count"):
                 parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"

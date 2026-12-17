@@ -518,7 +518,7 @@ def test_trip_facts_excludes_reversed_route_from_verified_total():
     assert facts["route"]["verified_total_km"] == 300.0
     assert facts["route"]["unverified"][0]["reason"] == "route_record_direction_mismatch"
     meta = build_report_meta(payload, {}, facts)
-    assert "已验证路线约 300 公里" in meta and "1 段待核实" in meta
+    assert "已获取地图路线约 300 公里" in meta and "1 段待核实" in meta
     assert "路线约 350 公里" not in meta
 
 
@@ -875,8 +875,45 @@ def test_public_transit_duration_only_route_is_verified_without_zero_km_claim():
     assert "35 分钟" in route and "公里" not in route and "None" not in route
     meta = build_report_meta(
         payload, {"budget_range": {"value": "2500–4000 元"}}, facts)
-    assert "路线已核验" in meta and "0 公里" not in meta
+    assert "路线耗时已估算" in meta and "已核验" not in meta and "0 公里" not in meta
     assert "2500–4000 元" in meta and "左右" not in meta
+
+
+def test_region_level_duration_route_is_labelled_estimate_not_verified():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import build_report_meta
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["mode"] = "public_transit"
+    item["route_record_id"] = "r1"
+    item["observation_ids"] = ["r1"]
+    records = [records[0]]
+    records[0]["query"]["transport_mode"] = "public_transport"
+    records[0]["result"]["result"].update({
+        "distance_km": None, "duration_minutes": 102,
+        "endpoints": {
+            "origin": {"name": "陕西省西安市", "precision": "region"},
+            "destination": {"name": "陕西省渭南市", "precision": "region"},
+        },
+    })
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["region_level_only"] is True
+    meta = build_report_meta(payload, {}, facts)
+    assert "路线耗时已估算（区域级）" in meta and "已核验" not in meta
+    days = build_report_days(payload, records, facts=facts)
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=meta, assessment="complete", facts=facts)
+    assert "地图路线估算已获取" in html
+    assert "区域级估算" in html and "站点" in html
+    assert "全程路线已核验" not in html
+    facts_text = _trip_facts_text(facts)
+    assert "区域级估算" in facts_text and "站点交通已核验" in facts_text
+    assert "0 公里" not in facts_text and "0.0 公里" not in facts_text
 
 
 def test_rail_activity_accepts_bound_public_transport_route_like_edit_layer():
@@ -1001,7 +1038,7 @@ def test_professional_template_maps_dynamic_days_facts_and_status():
     assert "&lt;b&gt;" in html
     assert "最终" not in html
     assert "预览 · 部分安排待补齐" in html
-    assert "已核验路线 4 段" in html
+    assert "已获取地图路线估算 4 段" in html
     assert "另有 1 段路线待核实" in html
     assert "路线为编辑示意" in html
     assert "DAY 05" in html and "DAY 01" in html

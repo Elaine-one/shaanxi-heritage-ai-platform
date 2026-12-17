@@ -137,21 +137,27 @@ def _route_summary(facts) -> str:
     status = route.get("status")
     provider_count = int(route.get("provider_verified_count") or 0)
     provider_km = float(route.get("provider_total_km") or 0)
+    total_minutes = int(round(float(route.get("verified_total_minutes") or 0)))
+    advisory_count = int(route.get("advisory_count") or 0)
     unverified = route.get("unverified") or []
+    region_only = bool(route.get("region_level_only"))
     if status == "complete":
+        details = []
         if provider_km > 0:
-            return (f"全程路线已核验：{provider_count} 段，约 {provider_km:g} 公里。"
-                    "出发前仍建议用地图应用确认实时路况。")
-        return (f"全程路线已核验：{provider_count} 段（已核对耗时与出行方式）。"
-                "出发前仍建议用地图应用确认实时路况。")
+            details.append(f"约 {provider_km:g} 公里")
+        if total_minutes > 0:
+            details.append(f"耗时合计约 {total_minutes} 分钟")
+        suffix = f"（{'，'.join(details)}）" if details else ""
+        boundary = ("起终点为城市/区域级估算，不含站点、线路与班次"
+                    if region_only else "不含实时班次与换乘")
+        extra = f"；另有 {advisory_count} 段步行等未计入测量" if advisory_count else ""
+        return (f"地图路线估算已获取：{provider_count} 段{suffix}；{boundary}{extra}。"
+                "出发前请用导航与官方班次确认。")
     if status in {"partial", "unavailable", "mixed_provenance"}:
         if provider_count:
-            if provider_km > 0:
-                text = (f"已核验路线 {provider_count} 段，约 {provider_km:g} 公里；"
-                        f"另有 {len(unverified)} 段路线待核实，不计入总里程。")
-            else:
-                text = (f"已核验路线 {provider_count} 段；"
-                        f"另有 {len(unverified)} 段路线待核实，不计入总里程。")
+            details = f"约 {provider_km:g} 公里" if provider_km > 0 else "已有耗时估算"
+            text = (f"已获取地图路线估算 {provider_count} 段（{details}）；"
+                    f"另有 {len(unverified)} 段路线待核实，不计入总里程。")
         else:
             text = f"路线尚未核验：{len(unverified)} 段路线待核实，不计入总里程。"
         if unverified:
