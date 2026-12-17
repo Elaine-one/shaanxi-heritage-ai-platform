@@ -364,64 +364,42 @@ def test_save_simplified_rejects_empty_content_before_publish():
     assert published == []
 
 
-@pytest.mark.parametrize("text,expected", [
-    ("第 1 天的午餐预算再省一点，其他安排保持不变", True),
-    ("把第2天住宿换成便宜一点的酒店", True),
-    ("把总览写得更简洁，不要改行程", False),
-    ("把第4天说明写详细一点", False),
-    ("重新生成一版攻略，行程不变", False),
-])
-def test_itinerary_change_intent_is_narrow(text, expected):
-    from Agent.runtime.planning_intent import itinerary_change_requested
-    assert itinerary_change_requested(text) is expected
-
-
-def test_save_rejects_itinerary_change_when_source_revision_is_unchanged():
-    from types import SimpleNamespace
-
+def test_report_guard_is_receipt_driven_not_user_text_based():
+    """报告前置条件只看本 Run 真实失败回执的目标覆盖，不再从用户措辞猜意图。"""
     from Agent.core.contracts import ErrorCode
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
     from Agent.runtime import HarnessRuntimeError
 
-    payload = _payload(start="14:00", duration=30)
-    goal = _goal(kind="include_heritage").model_dump(mode="json")
-    operation = {
-        "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
-        "source_revision_id": "rev-1", "requirements_version": 1,
-        "goal_state": "formed", "status": "open", "run_id": "run-1",
-        "execution_token": "tok", "owner_user_id": "u-1", "goal": goal,
-        "expected_latest_report_id": "art-1",
-        "requirements_snapshot": {"requirements": {}},
+    # 部分成功（一个目标失败未被覆盖）→ 拒绝
+    partial = {
+        "edit_attempts": 2, "edit_successes": 1, "edit_failures": 1,
+        "write_status": "ok",
+        "unresolved_edit_failures": [
+            {"tool": "update_activity", "targets": ["activity:a2"],
+             "error": "活动引用不存在"}],
     }
-    published = []
-
-    class _Ops:
-        def get(self, operation_id, actor):
-            return operation
-
-        def publish(self, **kwargs):
-            published.append(kwargs)
-            return {"status": "saved"}
-
-    persistence = SimpleNamespace(
-        report_store=_Ops(),
-        plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
-        research_store=SimpleNamespace(list_for_thread=lambda **kwargs: []),
-        artifact_store=SimpleNamespace(
-            get=lambda artifact_id, actor: SimpleNamespace(
-                metadata={"source_revision_id": "rev-1"})),
-        event_store=SimpleNamespace())
-    service = ReportDeliveryService(persistence)
     with pytest.raises(HarnessRuntimeError) as error:
-        service.save_simplified(
-            operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
-            execution_token="tok", title="标题",
-            content="## 总览\n概述\n### 第 1 天\n内容",
-            is_cancelled=lambda: False,
-            user_input="第 1 天的午餐预算再省一点，其他安排保持不变")
+        ensure_no_unresolved_edits(partial)
     assert error.value.error.code is ErrorCode.VALIDATION_ERROR
-    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
-    assert published == []
+    assert error.value.error.details["kind"] == "report_unresolved_edits"
+    assert error.value.error.details["failed_targets"] == ["activity:a2"]
+
+    # 全部失败 → 拒绝
+    failed = {"write_status": "failed", "unresolved_edit_failures": [
+        {"tool": "replace_itinerary_days", "targets": ["day:2"], "error": "校验失败"}]}
+    with pytest.raises(HarnessRuntimeError):
+        ensure_no_unresolved_edits(failed)
+
+    # 无关编辑成功但有未解决失败 → 仍拒绝（不能凭任意一次成功编辑放行）
+    unrelated = {"write_status": "ok", "unresolved_edit_failures": [
+        {"tool": "update_activity", "targets": ["activity:a2"], "error": "x"}]}
+    with pytest.raises(HarnessRuntimeError):
+        ensure_no_unresolved_edits(unrelated)
+
+    # 无未解决失败 → 放行（含 Ask 恢复后 state 里保留的成功回执）
+    ensure_no_unresolved_edits({"write_status": "ok", "edit_attempts": 1,
+                                "edit_successes": 1})
+    ensure_no_unresolved_edits({})
 
 
 def test_optional_opening_conflict_moves_to_alternatives_not_timeline():
@@ -1679,69 +1657,11 @@ def test_matching_date_in_search_snippet_is_performance_schedule_evidence():
     assert days[0]["items"][0]["schedule_note"] == ""
 
 
-def _tool_event(name, *, ok=True):
-    from types import SimpleNamespace
-    from Agent.core.contracts import EventType
-    return SimpleNamespace(
-        type=EventType.TOOL_RESULT,
-        payload={"name": name, "ok": ok, "tool_call_id": f"call-{name}"})
-
-
-def _report_service_with_events(events):
+def _report_service_with_operation(published, operation=None):
     from types import SimpleNamespace
     from Agent.orchestration.report_delivery import ReportDeliveryService
-    event_store = SimpleNamespace(list_tool_results=lambda run_id: list(events))
-    return ReportDeliveryService(SimpleNamespace(
-        report_store=SimpleNamespace(), event_store=event_store))
-
-
-def test_composite_edit_report_requires_saved_edit_before_activation():
-    from Agent.core.contracts import ErrorCode
-    from Agent.runtime import HarnessRuntimeError
-    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
-    service = _report_service_with_events([])
-    with pytest.raises(HarnessRuntimeError) as error:
-        service._resolve_request_edit_outcome(run_id="r1", user_input=message)
-    assert error.value.error.code is ErrorCode.VALIDATION_ERROR
-    assert error.value.error.details["kind"] == "report_requires_edit_first"
-
-    service = _report_service_with_events([_tool_event("update_activity")])
-    assert service._resolve_request_edit_outcome(run_id="r1", user_input=message) == "applied"
-
-    service = _report_service_with_events([_tool_event("update_activity", ok=False)])
-    with pytest.raises(HarnessRuntimeError) as error:
-        service._resolve_request_edit_outcome(run_id="r1", user_input=message)
-    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
-
-
-def test_composite_edit_report_already_satisfied_requires_read_and_no_edit_attempt():
-    from Agent.runtime import HarnessRuntimeError
-    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
-    service = _report_service_with_events([])
-    with pytest.raises(HarnessRuntimeError) as error:
-        service._resolve_request_edit_outcome(
-            run_id="r1", user_input=message, declared="already_satisfied")
-    assert error.value.error.details["kind"] == "report_requires_edit_first"
-
-    service = _report_service_with_events([_tool_event("read_working_draft")])
-    assert service._resolve_request_edit_outcome(
-        run_id="r1", user_input=message, declared="already_satisfied") == "already_satisfied"
-
-    service = _report_service_with_events([
-        _tool_event("read_working_draft"), _tool_event("update_activity", ok=False)])
-    with pytest.raises(HarnessRuntimeError) as error:
-        service._resolve_request_edit_outcome(
-            run_id="r1", user_input=message, declared="already_satisfied")
-    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
-
-
-def test_composite_edit_report_save_rejects_first_report_without_edit_evidence():
-    from types import SimpleNamespace
-    from Agent.core.contracts import ErrorCode
-    from Agent.orchestration.report_delivery import ReportDeliveryService
-    from Agent.runtime import HarnessRuntimeError
     payload = _payload(start="14:00", duration=30)
-    operation = {
+    operation = operation or {
         "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
         "source_revision_id": "rev-1", "requirements_version": 1,
         "goal_state": "formed", "status": "open", "run_id": "run-1",
@@ -1751,7 +1671,6 @@ def test_composite_edit_report_save_rejects_first_report_without_edit_evidence()
         "requirements_snapshot": {"requirements": {}},
         "expected_latest_report_id": None,
     }
-    published = []
 
     class _Ops:
         def get(self, operation_id, actor):
@@ -1766,107 +1685,62 @@ def test_composite_edit_report_save_rejects_first_report_without_edit_evidence()
         plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
         research_store=SimpleNamespace(list_for_thread=lambda **kwargs: []),
         artifact_store=SimpleNamespace(),
-        event_store=SimpleNamespace(list_tool_results=lambda run_id: []))
+        event_store=SimpleNamespace())
     service = ReportDeliveryService(persistence)
+    service._project_saved = lambda result: None
+    service.result = lambda operation: {"assessment": "partial", "saved": True}
+    return service, operation
+
+
+def test_save_simplified_blocks_unresolved_edit_failure():
+    """保存报告：有未解决失败修改时拒绝且不发布；不能把未保存改动写进报告。"""
+    from Agent.core.contracts import ErrorCode
+    from Agent.runtime import HarnessRuntimeError
+
+    published = []
+    service, _op = _report_service_with_operation(published)
+    receipts = {
+        "edit_attempts": 2, "edit_successes": 1, "edit_failures": 1,
+        "write_status": "ok",
+        "unresolved_edit_failures": [
+            {"tool": "update_activity", "targets": ["activity:a2"],
+             "error": "活动引用不存在"}],
+    }
     with pytest.raises(HarnessRuntimeError) as error:
         service.save_simplified(
             operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
             execution_token="tok", title="标题",
             content="## 总览\n概述\n### 第 1 天\n内容",
-            is_cancelled=lambda: False,
-            user_input="把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略")
+            is_cancelled=lambda: False, working_receipts=receipts)
     assert error.value.error.code is ErrorCode.VALIDATION_ERROR
-    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+    assert error.value.error.details["kind"] == "report_unresolved_edits"
     assert published == []
 
 
-def test_composite_report_can_save_after_edit_saved_or_already_satisfied():
-    from types import SimpleNamespace
-    from Agent.orchestration.report_delivery import ReportDeliveryService
-    payload = _payload(start="14:00", duration=30)
-    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
-
-    def run(events, edit_outcome):
-        operation = {
-            "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
-            "source_revision_id": "rev-1", "requirements_version": 1,
-            "goal_state": "formed", "status": "open", "run_id": "run-1",
-            "execution_token": "tok", "owner_user_id": "u-1",
-            "goal": {"purpose": "draft", "source_message_id": "msg-u",
-                     "core_requirements": [], "style": "professional-handbook",
-                     **({"edit_outcome": edit_outcome} if edit_outcome else {})},
-            "requirements_snapshot": {"requirements": {}},
-            "expected_latest_report_id": None,
-        }
-        published = []
-
-        class _Ops:
-            def get(self, operation_id, actor):
-                return operation
-
-            def publish(self, **kwargs):
-                published.append(kwargs)
-                return {"status": "saved"}
-
-        persistence = SimpleNamespace(
-            report_store=_Ops(),
-            plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
-            research_store=SimpleNamespace(list_for_thread=lambda **kwargs: []),
-            artifact_store=SimpleNamespace(),
-            event_store=SimpleNamespace(list_tool_results=lambda run_id: list(events)))
-        service = ReportDeliveryService(persistence)
-        service._project_saved = lambda result: None
-        service.result = lambda operation: {"assessment": "partial", "saved": True}
-        result = service.save_simplified(
-            operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
-            execution_token="tok", title="标题",
-            content="## 总览\n概述\n### 第 1 天\n内容",
-            is_cancelled=lambda: False, user_input=message)
-        assert result["assessment"] in {"complete", "partial"}
-        assert len(published) == 1
-
-    run([_tool_event("update_activity")], "applied")
-    run([_tool_event("read_working_draft")], "already_satisfied")
+def test_save_simplified_proceeds_without_unresolved_failures():
+    """无未解决失败回执（含 Ask 恢复后成功回执）时可以保存。"""
+    published = []
+    service, _op = _report_service_with_operation(published)
+    result = service.save_simplified(
+        operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
+        execution_token="tok", title="标题",
+        content="## 总览\n概述\n### 第 1 天\n内容",
+        is_cancelled=lambda: False,
+        working_receipts={"edit_attempts": 1, "edit_successes": 1,
+                          "write_status": "ok"})
+    assert result["saved"] is True
+    assert len(published) == 1
 
 
-def test_composite_edit_saved_then_failed_attempt_is_not_deadlocked():
-    """已成功保存的编辑不因后续失败/阶段拒绝被否定，否则只读报告阶段无法补救。"""
-    from Agent.runtime import HarnessRuntimeError
-    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
-    events = [_tool_event("update_activity"), _tool_event("update_activity", ok=False)]
-    service = _report_service_with_events(events)
-    assert service._resolve_request_edit_outcome(run_id="r1", user_input=message) == "applied"
-    # 保存期同样不被后续失败尝试卡死
-    operation = {"goal": {"edit_outcome": "applied"}}
-    assert service._check_save_edit_outcome(
-        operation=operation, run_id="r1", user_input=message) is None
-    # 只有失败尝试、没有任何成功保存时仍 fail-closed
-    only_failed = _report_service_with_events([_tool_event("update_activity", ok=False)])
-    with pytest.raises(HarnessRuntimeError) as error:
-        only_failed._resolve_request_edit_outcome(run_id="r1", user_input=message)
-    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
-    with pytest.raises(HarnessRuntimeError) as error:
-        only_failed._check_save_edit_outcome(
-            operation={"goal": {"edit_outcome": "applied"}},
-            run_id="r1", user_input=message)
-    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+def test_legacy_goal_with_edit_outcome_still_loads():
+    """历史操作 goal 里的退役字段 edit_outcome 仍可读取，不做数据破坏。"""
+    from Agent.domain.plan_artifacts.report_operation import ReportGoal
 
-
-def test_idempotent_no_change_message_does_not_require_edit():
-    from Agent.runtime.planning_intent import edit_requested
-    from Agent.runtime.planning_intent import itinerary_change_requested
-    assert edit_requested("重新生成一版攻略，行程不变") is False
-    assert itinerary_change_requested("重新生成一版攻略，行程不变") is False
-    assert edit_requested("把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略") is True
-    assert edit_requested("怎么调整行程比较合理？") is False
-    # 明确祈使的礼貌问句仍是修改请求；纯咨询/能力询问不算
-    assert edit_requested("把第三天的午餐改成面馆，然后生成攻略，可以吗？") is True
-    assert edit_requested("把博物馆换成东湖公园，然后生成攻略") is True
-    assert edit_requested("预算调整到5000可以吗？") is False
-    assert edit_requested("继续规划，然后生成攻略") is True
-
-    assert itinerary_change_requested("把第三天的午餐改成面馆，然后生成攻略，可以吗？") is True
-    assert itinerary_change_requested("把博物馆换成东湖公园，然后生成攻略") is True
+    goal = ReportGoal.model_validate_json(
+        '{"purpose":"draft","source_message_id":"msg-u","core_requirements":[],'
+        '"style":"professional-handbook","edit_outcome":"applied"}')
+    assert goal.purpose == "draft"
+    assert goal.edit_outcome == "applied"
 
 
 def test_meal_coverage_is_per_day_and_free_dining_is_not_a_place_gap():

@@ -144,17 +144,6 @@ def response_to_ai_message(response: Any) -> AIMessage:
         ]
     continuation = getattr(response, "continuation", None)
     token_usage = int(getattr(response, "token_usage", 0) or 0)
-    claim = getattr(response, "turn_claim", None)
-    claim_metadata = (
-        {
-            "mode": claim.mode,
-            "revision_id": claim.revision_id,
-            "reason": claim.reason,
-            "summary": claim.summary,
-        }
-        if claim is not None else None
-    )
-    claim_issue = getattr(response, "turn_claim_issue", None)
     return AIMessage(
         # id 留空：add_messages 自动分配唯一 id（固定 id 会在同通道内互相
         # 覆盖，跨步历史会被折叠成一条）。
@@ -174,12 +163,6 @@ def response_to_ai_message(response: Any) -> AIMessage:
                if getattr(response, "degraded_error_code", None) else {}),
             **({"heritage_continuation": dict(continuation)}
                if continuation is not None else {}),
-            **({"heritage_turn_claim": claim_metadata}
-               if claim_metadata is not None else {}),
-            # 声明未被采纳的安全原因：随消息持久化，恢复后内核仍能区分
-            # “缺失”与“无效”，不依赖进程内槽位。
-            **({"heritage_turn_claim_issue": str(claim_issue)}
-               if claim_issue else {}),
         },
     )
 
@@ -208,6 +191,4 @@ def response_view_from_message(message: AIMessage) -> dict[str, Any]:
         "continuation": meta.get("heritage_continuation"),
         "token_usage": int(meta.get("heritage_token_usage") or 0),
         "finish_reason": str(meta.get("finish_reason") or ""),
-        "turn_claim": meta.get("heritage_turn_claim"),
-        "turn_claim_issue": meta.get("heritage_turn_claim_issue"),
     }

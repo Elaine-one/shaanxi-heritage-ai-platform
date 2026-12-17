@@ -49,12 +49,7 @@ from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现�
 from Agent.runtime.model import (
     ModelRequest,
     ModelResponse,
-    TURN_CLAIM_TOOL_DESCRIPTION,
-    TURN_CLAIM_TOOL_NAME,
-    TURN_CLAIM_TOOL_SCHEMA,
     ToolCallRequest,
-    TurnClaim,
-    parse_turn_claim,
 )
 from Agent.runtime.tools import ToolResult
 from Agent.runtime.model_accounting import AttemptAccounting
@@ -69,8 +64,6 @@ __all__ = [
     "build_canonical_production_model",
     # B07-C22 二期：ask_user 工具名（描述符与 transport 拦截共用）
     "ASK_USER_TOOL_NAME",
-    # 内部协议：内部终答声明工具名（与 schema 同源）
-    "TURN_CLAIM_TOOL_NAME",
     # 数据模型
     "ModelCallMessage",
     "ModelToolSpec",
@@ -659,12 +652,6 @@ class ModelCallResult:
     finish_reason: str | None = None
     interaction: ModelInteractionRequest | None = None
     reasoning_content: str | None = field(default=None, repr=False)
-    # 内部协议：仅在 provider 拦截到合法独立终答声明时非空；不作为
-    # 业务完成凭证，内核后续切片负责与回执/领域状态核对。
-    turn_claim: TurnClaim | None = None
-    # 声明存在但未被采纳的安全原因（与 ModelResponse 同源枚举）。缺失
-    # 声明保持 None：内核必须能区分“没有声明”和“声明了但无效”。
-    turn_claim_issue: str | None = None
 
 
 # ── 流式协议（canonical 侧规范化事件） ──────────────────────────────────
@@ -1984,8 +1971,7 @@ class ProviderRuntimeModel:
             return ModelCallRequest(
                 messages=tuple(messages),
                 tools=self._resolve_tool_specs(
-                    request.allowed_tools, request.discovered_tool_names,
-                    turn_claim_enabled=request.turn_claim_enabled),
+                    request.allowed_tools, request.discovered_tool_names),
                 run_id=request.run_id,
                 thread_id=request.thread_id,
             )
@@ -2086,8 +2072,7 @@ class ProviderRuntimeModel:
         return ModelCallRequest(
             messages=tuple(messages),
             tools=self._resolve_tool_specs(
-                request.allowed_tools, request.discovered_tool_names,
-                turn_claim_enabled=request.turn_claim_enabled),
+                request.allowed_tools, request.discovered_tool_names),
             run_id=request.run_id,
             thread_id=request.thread_id,
         )
@@ -2095,7 +2080,6 @@ class ProviderRuntimeModel:
     def _resolve_tool_specs(
         self, allowed_tools: tuple[str, ...] | None,
         discovered_tool_names: tuple[str, ...] = (),
-        *, turn_claim_enabled: bool = False,
     ) -> tuple[ModelToolSpec, ...]:
         specs: list[ModelToolSpec] = []
         entries = (
@@ -2135,21 +2119,6 @@ class ProviderRuntimeModel:
                     description=descriptor.description,
                     input_schema=dict(descriptor.input_schema),
                 ))
-        if turn_claim_enabled:
-            if any(spec.name == TURN_CLAIM_TOOL_NAME for spec in specs):
-                # 保留名与业务目录冲突时必须拒绝：既不能发重复 schema，
-                # 也不能用内部定义静默覆盖真实工具。
-                raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    message="工具目录占用了内部终答声明保留名",
-                )
-            # 内部终答协议不来自业务目录、不受 allowed_tools 过滤；只有请求
-            # 显式启用才暴露。它不是可执行工具，由 provider 拦截。
-            specs.append(ModelToolSpec(
-                name=TURN_CLAIM_TOOL_NAME,
-                description=TURN_CLAIM_TOOL_DESCRIPTION,
-                input_schema=dict(TURN_CLAIM_TOOL_SCHEMA),
-            ))
         return tuple(specs)
 
     # ── 调用与重试 ──────────────────────────────────────────────────────
@@ -2289,10 +2258,7 @@ class ProviderRuntimeModel:
             result = await self._invoke(call_request, stream_sink, thinking_sink,
                                         accounting, retry_key=request.run_id or "provider")
         response = self._to_model_response(
-            self._extract_turn_claim(
-                self._extract_ask_user(result),
-                enabled=request.turn_claim_enabled,
-            ),
+            self._extract_ask_user(result),
             streamed=self._use_streaming,
         )
         return replace(response,
@@ -2367,74 +2333,6 @@ class ProviderRuntimeModel:
                 # 模型给错类型就 fail 掉整个交互（与 options 的宽松校验一致）。
                 field=field.strip() if isinstance(field, str) else "",
             ),
-        )
-
-    def _extract_turn_claim(
-        self, result: ModelCallResult, *, enabled: bool,
-    ) -> ModelCallResult:
-        """拦截内部终答声明。
-
-        - 未启用：同名调用保持为普通工具调用，不能被解释为声明；
-        - 只有正常结束（stop/tool_calls）、无交互且声明是唯一调用时接受；
-        - 与真实工具混用或非正常停答：声明移出公开工具序列（它不是可执行
-          工具，不能进入 executor），保留真实调用及其结果配对；同时用
-          ``turn_claim_issue`` 标记未被采纳的安全原因，供内核区分“缺失”
-          与“无效”并给出可纠正提示；
-        - 解析失败：不产生 ``turn_claim``，也不保留合成调用。
-        """
-        if not enabled:
-            return result
-        claims = tuple(
-            call for call in result.tool_calls if call.name == TURN_CLAIM_TOOL_NAME
-        )
-        if not claims:
-            return result
-        rest = tuple(
-            call for call in result.tool_calls
-            if call.name != TURN_CLAIM_TOOL_NAME
-        )
-        issue: str | None = None
-        if result.interaction is not None:
-            # 当前 ``_extract_ask_user`` 已在交互命中时清空工具序列；这里保留
-            # 分支防御未来顺序变化：用户澄清优先于任何终答声明。
-            issue = "with_interaction"
-        elif len(claims) > 1:
-            # 一次终答只能声明一次；多份声明无法判断哪份解释本轮。
-            issue = "invalid_arguments"
-        elif rest:
-            issue = "mixed_with_tools"
-        elif result.finish_reason not in {"stop", "tool_calls"}:
-            # OpenAI-compatible 的正常函数调用回合以 tool_calls 结束；
-            # length、缺失或未知结束原因均不能产生成功声明。
-            issue = "nonterminal_finish"
-        if issue is not None:
-            return ModelCallResult(
-                content=result.content,
-                tool_calls=rest,
-                usage=result.usage,
-                finish_reason=result.finish_reason,
-                interaction=result.interaction,
-                reasoning_content=result.reasoning_content,
-                turn_claim_issue=issue,
-            )
-        try:
-            claim = parse_turn_claim(claims[0].arguments)
-        except ValueError:
-            return ModelCallResult(
-                content=result.content,
-                tool_calls=(),
-                usage=result.usage,
-                finish_reason=result.finish_reason,
-                reasoning_content=result.reasoning_content,
-                turn_claim_issue="invalid_arguments",
-            )
-        return ModelCallResult(
-            content=result.content,
-            tool_calls=(),
-            usage=result.usage,
-            finish_reason=result.finish_reason,
-            reasoning_content=result.reasoning_content,
-            turn_claim=claim,
         )
 
     @staticmethod
@@ -2678,7 +2576,6 @@ class ProviderRuntimeModel:
                 token_usage=token_usage,
                 streamed=streamed,
                 continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
-                turn_claim_issue=result.turn_claim_issue,
             )
         if result.tool_calls:
             # 文本与工具调用并存时维持 loop 既有语义（工具轮次优先，
@@ -2697,14 +2594,11 @@ class ProviderRuntimeModel:
                 token_usage=token_usage,
                 streamed=streamed,
                 continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
-                turn_claim_issue=result.turn_claim_issue,
             )
         return ModelResponse(
             content=result.content, done=True, token_usage=token_usage,
             streamed=streamed,
             continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
-            turn_claim=result.turn_claim,
-            turn_claim_issue=result.turn_claim_issue,
         )
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:

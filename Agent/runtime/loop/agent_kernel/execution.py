@@ -83,6 +83,11 @@ def build_tool_execution_context(
     original_input = state.get("initial_user_input")
     if isinstance(original_input, str) and original_input.strip():
         tool_execution_context["_original_user_input"] = original_input
+    # 本 Run 真实工具回执（读/写/失败目标）：供报告工具核对未完成修改等
+    # 事实前置条件；不含模型声明，不进入持久历史。
+    receipts = state.get("working_receipts")
+    if isinstance(receipts, Mapping):
+        tool_execution_context["_working_receipts"] = dict(receipts)
     reader_archive = rt.execution_archive if state.get("execution_archive_version") == 1 else None
     tool_execution_context["_execution_history_reader"] = ExecutionHistoryReader(
         [] if reader_archive is not None else history_from_state(

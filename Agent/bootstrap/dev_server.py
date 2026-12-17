@@ -437,6 +437,7 @@ def _load_dev_model_and_verify_url(
         "amap_maps_regeocode", "amap_maps_direction_walking",
         "amap_maps_direction_bicycling", "amap_maps_around_search",
         "amap_maps_text_search", "amap_maps_search_detail",
+        "begin_report_task", "save_travel_report",
     })
     tool_catalog = StaticToolCatalog([
         build_ask_user_descriptor(),

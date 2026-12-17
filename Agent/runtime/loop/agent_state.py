@@ -90,31 +90,13 @@ class AgentLoopState(AgentState, total=False):
     no_progress_rounds: int
     no_progress_nudged: list[str]
     planning_active: bool
-    planning_delivery_requested: bool
-    planning_delivery_nudged: bool
-    #: 规划交付段的「先落稿、再补查」提醒已注入（与 _after_model 缺口补稿
-    #: 的 planning_delivery_nudged 分离；Ask 恢复后重置一次）。
-    planning_delivery_note_sent: bool
     planning_has_revision: bool
     #: 非任务轮墙钟收尾提示已注入（进入收尾窗口后只提醒一次）。
     deadline_nudged: bool
-    # 终答声明协议（本 Run）：baseline 在首个模型/工具步之前由 owner 快照
-    # 捕获（有界 identity/version/digest，可带 exists/unverifiable 标记）；
-    # receipts 只记录本 Run 成功的读/写回执；active 随规划上下文出现置位，
-    # 恢复沿用 checkpoint 值（不被重建时的新快照覆盖）。
-    turn_claim_baseline: dict[str, Any]
-    turn_claim_active: bool
-    turn_claim_receipts: dict[str, Any]
-    #: 终答声明缺失/无效后的专用一次性提示已用（与覆盖缺口补稿的
-    #: ``planning_delivery_nudged`` 分离：两者共享标记会让模型从未被要求
-    #: 声明就被判“无法核对”）。
-    turn_claim_nudged: bool
-    #: 下一模型步前消费的声明协议纠正注（例如上一轮声明与普通工具同轮
-    #: 被忽略）；空串=无待注入内容。
-    turn_claim_note: str
-    #: 本轮有成功保存但终答正文为空时，已提示模型补一句面向用户的确认
-    #:（只用一次；再次为空由回执保存表述兜底，不循环提示）。
-    empty_final_nudged: bool
+    #: 本 Run 真实工具回执（只记执行事实，不是模型声明）：last read_working_draft
+    #: 的 revision/需求版本；最近一次编辑尝试的成败与保存版本、变更摘要；
+    #: 编辑尝试/成功/失败计数。用户可见结果与报告闸门据此核对，不由模型自报。
+    working_receipts: dict[str, Any]
     #: 长度触顶自动续写已用次数（上限 2 次；仍触顶则截断终态收尾）。
     length_continuations: int
     #: 本 Run 以预算收尾话术结束（≠业务完成）。由预算耗尽分支写入，门面
@@ -166,22 +148,17 @@ def initial_agent_state(
     *, user_input: str, deadline_seconds: int,
     max_tool_rounds: int = 15, max_model_steps: int = 16,
     planning_active: bool = False,
-    planning_claim_baseline: dict[str, Any] | None = None,
-    planning_claim_active: bool = False,
+    planning_has_revision: bool = False,
 ) -> dict[str, Any]:
     """首次执行（非 resume）的初始状态。
 
     ``messages`` 以首条 user 消息起步（LC 结构视图）；其余执行键的初值
     由契约测试逐字段锁定（``test_agent_state_schema``）。
 
-    ``planning_active``：组装方按仓储状态预置（需求草稿已建、工作稿未落）
-    ——规划前的必要研究直接用规划段预算，不靠模型先调规划工具。
-
-    ``planning_has_revision``：已有工作版本是 owner 持久状态，不是本 Run
-    的局部事实；从首个模型步前的权威基线预置，避免后续轮次（增量完善/
-    继续）误判“工作稿尚未保存”而给出错误的落稿提示。
+    ``planning_active`` / ``planning_has_revision``：组装方按 owner 仓储
+    状态预置（已有草稿/工作版本，或恢复未完成的规划段）——只决定预算档与
+    状态展示，不表示任何意图分类或交付义务。
     """
-    baseline = planning_claim_baseline if isinstance(planning_claim_baseline, Mapping) else {}
     return {
         "messages": [HumanMessage(content=user_input)],
         "user_input": user_input,
@@ -196,16 +173,9 @@ def initial_agent_state(
         "no_progress_rounds": 0,
         "no_progress_nudged": [],
         "planning_active": bool(planning_active),
-        **({"planning_delivery_requested": True} if planning_active else {}),
-        "planning_has_revision": bool(baseline.get("revision_id")),
-        "planning_delivery_note_sent": False,
+        "planning_has_revision": bool(planning_has_revision),
         "deadline_nudged": False,
-        "turn_claim_baseline": dict(planning_claim_baseline or {}),
-        "turn_claim_active": bool(planning_claim_active),
-        "turn_claim_receipts": {},
-        "turn_claim_nudged": False,
-        "turn_claim_note": "",
-        "empty_final_nudged": False,
+        "working_receipts": {},
         "length_continuations": 0,
         "budget_exhausted": False,
         "task_policy_key": "",

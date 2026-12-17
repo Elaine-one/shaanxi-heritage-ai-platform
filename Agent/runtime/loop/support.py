@@ -92,16 +92,6 @@ class LoopRuntimeContext:
     # T2-8①：本 Run 的用量收据（门面每次 run()/resume 新建；record 闭包
     # 喂入、随 ModelRequest 传给上下文层做压缩触发的精确口径）。
     usage_receipts: Any | None = None
-    planning_gap: Callable[[], str | None] | None = None
-    # 终答声明协议（可选）：owner 权威快照是运行期回调（harness 闭包绑定
-    # thread/actor），不进入 execution_context，避免 live callable 被归档/
-    # 序列化。请求开始基线是检查点状态（见 turn_claim_baseline），运行时
-    # 不保留第二份。未装配回调时协议保持关闭。
-    planning_claim_snapshot: Callable[[], Mapping[str, Any] | None] | None = None
-
-    @property
-    def planning_claim_configured(self) -> bool:
-        return self.planning_claim_snapshot is not None
 
 
 # ── 序列化边界（图状态 ↔ 运行时对象） ────────────────────────────────────

@@ -47,9 +47,9 @@ class TestSchemaParity:
         assert EXECUTION_STATE_KEYS == (
             frozenset(AgentLoopState.__annotations__) - _AGENT_STATE_OWN_KEYS)
         # 内核自有通道键必须在执行集内（防注解增减漂移）
-        for key in ("batch_plan", "budget_exhausted", "turn_claim_nudged",
-                    "turn_claim_note", "empty_final_nudged", "length_continuations",
-                    "deadline_nudged", "planning_delivery_note_sent"):
+        for key in ("batch_plan", "budget_exhausted", "working_receipts",
+                    "length_continuations", "deadline_nudged",
+                    "planning_active", "planning_has_revision"):
             assert key in EXECUTION_STATE_KEYS
 
     def test_messages_channel_inherits_add_messages(self):
@@ -90,7 +90,6 @@ class TestInitialStateParity:
             "content_parts": [],
             "conversation_context_checkpoint": {},
             "deadline_nudged": False,
-            "empty_final_nudged": False,
             "initial_user_input": user_input,
             "interaction": None,
             "interaction_count": 0,
@@ -108,7 +107,6 @@ class TestInitialStateParity:
             "pending_calls": [],
             "pending_tool_results": [],
             "planning_active": False,
-            "planning_delivery_note_sent": False,
             "planning_has_revision": False,
             "prior_tool_calls": [],
             "promoted_tools": {"catalog_hash": "", "tools": []},
@@ -125,12 +123,8 @@ class TestInitialStateParity:
             "tool_rounds": 0,
             "tool_signature_record_ids": {},
             "total_tokens": 0,
-            "turn_claim_active": False,
-            "turn_claim_baseline": {},
-            "turn_claim_note": "",
-            "turn_claim_nudged": False,
-            "turn_claim_receipts": {},
             "user_input": user_input,
+            "working_receipts": {},
         }
 
     def test_initial_values_are_json_compatible(self):
@@ -146,12 +140,12 @@ class TestInitialStateParity:
         assert plain["planning_has_revision"] is False
         seeded = initial_agent_state(
             user_input="继续", deadline_seconds=60,
-            planning_claim_baseline={"exists": True, "revision_id": "rev-1"},
+            planning_has_revision=True,
         )
         assert seeded["planning_has_revision"] is True
         empty = initial_agent_state(
             user_input="继续", deadline_seconds=60,
-            planning_claim_baseline={"exists": True, "revision_id": None},
+            planning_has_revision=False,
         )
         assert empty["planning_has_revision"] is False
 
@@ -258,13 +252,13 @@ class TestCreateAgentCarriesCustomChannels:
         seed["total_tokens"] = 123
         seed["planning_active"] = True
         seed["deadline_nudged"] = True
-        seed["planning_delivery_note_sent"] = True
+        seed["working_receipts"] = {"write_status": "ok"}
         final = asyncio.run(agent.ainvoke(seed, config))
         assert final["model_steps"] == 5
         assert final["total_tokens"] == 123
         assert final["planning_active"] is True
         assert final["deadline_nudged"] is True
-        assert final["planning_delivery_note_sent"] is True
+        assert final["working_receipts"] == {"write_status": "ok"}
 
         snap = asyncio.run(agent.aget_state(config))
         assert snap.values["model_steps"] == 5

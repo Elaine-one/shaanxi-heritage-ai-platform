@@ -6,18 +6,6 @@ from Agent.prompts.travel_assistant_v1 import (
     travel_assistant_date_reminder,
 )
 from Agent.context.step_context import assemble_step
-from .model import TURN_CLAIM_TOOL_NAME
-
-#: 终答声明协议的一次性输入契约：工具描述只说明“是什么”，这里补上
-#: “本 Run 何时必须提交”。只在请求显式启用协议时注入，且走动态 reminder
-#: 通道（不影响静态核前缀）；失败后的具体纠正仍由内核 nudge 承担。
-_TURN_CLAIM_REMINDER = (
-    "终答声明协议已启用：若本轮给出最终答复，必须同时只调用 "
-    f"{TURN_CLAIM_TOOL_NAME} 提交一次结构化声明（changed/no_change/answer_only），"
-    "不得与其它工具同轮；它不是保存操作，保存状态仍以系统回执为准。"
-)
-
-
 class PlanningStateModel:
     def __init__(self, inner, guidance_provider, *, character_limit=None):
         self._inner = inner
@@ -42,8 +30,6 @@ class PlanningStateModel:
             # 缀缓存计费基础，§8.2.g）；日期与规划 guidance 走 reminder 通
             # 道（独立 system 消息、稳定次序，原位替换不破坏静态核前缀）。
             reminders = [travel_assistant_date_reminder()]
-            if getattr(request, "turn_claim_enabled", False):
-                reminders.append(_TURN_CLAIM_REMINDER)
             if guidance:
                 reminders.append(guidance)
             projected = assemble_step(request, travel_assistant_core_instruction(),

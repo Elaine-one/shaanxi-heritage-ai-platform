@@ -320,7 +320,7 @@ def _build_harness(
     model=None, checkpointer=None, checkpoint_db=None,
     knowledge_retrieval=None, research_store=None,
     planning_store=None, plan_repo=None, limits=None, tool_catalog=None,
-    tools=(), planning_gap_provider=None, planning_claim_snapshot_provider=None,
+    tools=(), planning_snapshot_provider=None,
     task_policy=None,
 ):
     store = store if store is not None else FakeRunLifecycleStore()
@@ -354,8 +354,7 @@ def _build_harness(
         checkpoint_db=checkpoint_db,
         research_store=research_store,
         planning_store=planning_store,
-        planning_gap_provider=planning_gap_provider,
-        planning_claim_snapshot_provider=planning_claim_snapshot_provider,
+        planning_snapshot_provider=planning_snapshot_provider,
         plan_repo=plan_repo,
     )
     return harness, store, thread_repo, transcript_repo, recovery_store
@@ -1946,9 +1945,8 @@ def test_ask_resume_tool_surface_through_harness():
     """Ask 恢复入口的实际工具面（真机 2026-11-07 复核）。
 
     经 Harness 挂起→恢复现场，捕获恢复后模型请求的真实 allowed_tools：
-    - 普通规划 Ask 回答：报告工具被移除，规划/编辑能力保留；
-    - 报告任务 Ask 回答（TaskContract 存在）：报告工具保留（任务面不被剥离）。
-    不直接调用过滤辅助函数。
+    普通规划 Ask 回答不再按措辞剥离报告工具（模型自主决定是否使用，工具
+    是否可调用由阶段/权限与业务前置条件决定）；报告任务仍按任务白名单收窄。
     """
     from Agent.core.contracts import ToolDescriptor
     from Agent.runtime.task_policy import TaskContract
@@ -1987,10 +1985,9 @@ def test_ask_resume_tool_surface_through_harness():
         interaction_id=waiting.interaction.interaction_id,
         answer="西安市", actor_user_id="u1", run_id=handle.run_id)))
     resumed_tools = captured[-1]
-    assert "begin_report_task" not in resumed_tools
-    assert "save_travel_report" not in resumed_tools
     for needed in ("ask_user", "replace_itinerary_days", "update_draft",
-                   "read_working_draft"):
+                   "read_working_draft", "begin_report_task",
+                   "save_travel_report"):
         assert needed in resumed_tools, needed
     _run(harness.aclose())
 
@@ -2035,131 +2032,17 @@ def test_ask_resume_tool_surface_through_harness():
     _run(harness.aclose())
 
 
-def test_tool_surface_narrows_report_tools_without_intent():
-    """无报告意图的 Run 不下发报告工具；报告意图/报告任务照常（真机 2026-11-07）。
-
-    报告工具的执行门控本来就要求报告卡或显式生成请求——不可调用的工具
-    每步白占 schema（wire 口径 1,816 tokens）。收窄后工具可见性与可调用性
-    同源；不新增工具发现步骤。
-    """
-    harness, _store, _thread_repo, _transcript, _recovery = _build_harness()
-    tools = ("ask_user", "replace_itinerary_days", "begin_report_task",
-             "save_travel_report", "update_draft")
-
-    # 普通规划/知识请求：两个报告工具被移除，其余保留
-    narrowed = harness._narrow_tool_surface(
-        tools, user_input="帮我安排两天行程", execution_context={},
-        run_id="r1", thread_id="t1", actor_user_id="u1")
-    assert narrowed == ("ask_user", "replace_itinerary_days", "update_draft")
-
-    # 显式生成请求：完整保留
-    explicit = harness._narrow_tool_surface(
-        tools, user_input="帮我生成攻略", execution_context={},
-        run_id="r1", thread_id="t1", actor_user_id="u1")
-    assert explicit == tools
-
-    # 报告卡动作：完整保留
-    action = harness._narrow_tool_surface(
-        tools, user_input="继续", execution_context={"report_action": {"x": 1}},
-        run_id="r1", thread_id="t1", actor_user_id="u1")
-    assert action == tools
-
-    # 报告任务进行中（TaskContract 存在）：完整保留——恢复/继续轮不能被剥离
-    class _Policy:
-        def current(self, **kwargs):
-            return SimpleNamespace()
-    object.__setattr__(harness._deps, "task_policy", _Policy())
-    in_task = harness._narrow_tool_surface(
-        tools, user_input="继续", execution_context={},
-        run_id="r1", thread_id="t1", actor_user_id="u1")
-    assert in_task == tools
-
-    # 无收窄面（None=不限）时保持 None
-    assert harness._narrow_tool_surface(
-        None, user_input="继续", execution_context={},
-        run_id="r1", thread_id="t1", actor_user_id="u1") is None
-
-
-def _unused_placeholder():  # pragma: no cover
-    pass
-
-
-@pytest.mark.parametrize("text,expected", [
-    ("请继续完善行程，补充尚未确认的地点和项目细节；已有的框架和安排尽量保留，只更新需要补充的项。", "refine_trip"),
-    ("请只做一处调整：把第 1 天晚上的安排改成轻松的城墙根散步，其他日期和已有安排保持不变。", "refine_trip"),
-    ("把第3天的餐厅调整到晚上", "refine_trip"),
-    ("第二天改去兵马俑", "refine_trip"),
-    ("把行程改短一天", "refine_trip"),
-    ("重新规划行程", "refine_trip"),
-    ("继续完善", "refine_trip"),
-    ("酒店安排能改吗", ""),
-    ("这个行程可以怎么改？", ""),
-    ("酒店可以怎么调整", ""),
-    ("帮我看看行程有没有可以优化的地方", ""),
-    ("不要修改行程", ""),
-    ("先不要调整路线", ""),
-    ("请解释一下这个行程为什么这样调整", ""),
-    ("请告诉我如何修改行程日期", ""),
-    ("帮我看看行程怎么优化", ""),
-    ("怎么调整行程比较合理？", ""),
-    ("第2天能不能改去别的地方？", "refine_trip"),
-    ("把返程改到晚上", "refine_trip"),
-    ("第2天加一个演出", "refine_trip"),
-    ("皮影戏有什么艺术特色？", ""),
-    ("帮我安排三天行程", "new_trip"),
-    ("继续规划", "continue_trip"),
-    ("继续", "continue_previous"),
-])
-def test_itinerary_request_refinement_detection(text, expected):
-    from Agent.runtime.planning_intent import itinerary_request
-    assert itinerary_request(text) == expected
-
-
-def test_planning_in_progress_treats_refinement_request_as_planning_delivery():
-    from types import SimpleNamespace
-
-    class _DraftByThread:
-        def get_by_thread(self, thread_id, actor_user_id):
-            return SimpleNamespace(draft_id="d1", thread_id=thread_id,
-                                   actor_user_id=actor_user_id, version=1)
-
-    plan_repo = SimpleNamespace(list_plans_by_thread=lambda tid, uid: [
-        SimpleNamespace(working_revision_id="rev-1")])
-    harness, *_ = _build_harness(
-        planning_store=_DraftByThread(), plan_repo=plan_repo,
-        planning_gap_provider=lambda tid, uid: None)
+def test_planning_context_seeded_from_explicit_signals_only():
+    """规划预算档只由显式继续/未完成规划恢复预置；用户措辞不参与路由。"""
+    harness, *_ = _build_harness()
     run = SimpleNamespace(thread_id="t1", user_id="u1")
-    allowed = ("update_activity",)
-    assert harness._planning_in_progress(
-        run, "请继续完善行程，补充尚未确认的地点和项目细节；已有的框架和安排尽量保留，只更新需要补充的项。",
-        {}, None, allowed) is True
-    assert harness._planning_in_progress(
-        run, "请只做一处调整：把第 1 天晚上的安排改成轻松的城墙根散步，其他日期和已有安排保持不变。",
-        {}, None, allowed) is True
-    assert harness._planning_in_progress(
-        run, "怎么调整行程比较合理？", {}, None, allowed) is False
-    assert harness._planning_in_progress(
-        run, "皮影戏有什么艺术特色？", {}, None, allowed) is False
-    assert harness._planning_in_progress(
-        run, "这个行程可以怎么改？", {}, None, allowed) is False
-    # 混合请求“修改后生成攻略”必须先走规划交付，不能让报告路由抢占；
-    # 纯报告请求仍不进入规划。
-    assert harness._planning_in_progress(
-        run,
-        "把第2天下午的凤翔区博物馆改成东湖公园散步，然后帮我生成攻略。",
-        {}, None, allowed) is True
-    assert harness._planning_in_progress(
-        run, "帮我生成攻略", {}, None, allowed) is False
-
-    class _NoDraft:
-        def get_by_thread(self, thread_id, actor_user_id):
-            return None
-
-    empty_harness, *_ = _build_harness(
-        planning_store=_NoDraft(), plan_repo=plan_repo,
-        planning_gap_provider=lambda tid, uid: None)
-    assert empty_harness._planning_in_progress(
-        run, "重新规划行程", {}, None, allowed) is True
+    assert harness._planning_context_seeded(run, {}, None) is False
+    assert harness._planning_context_seeded(
+        run, {"planning_continue": True}, None) is True
+    assert harness._planning_context_seeded(
+        run, {}, SimpleNamespace(run_coordination={"planning_incomplete": True})) is True
+    assert harness._planning_context_seeded(
+        run, {}, SimpleNamespace(run_coordination={"resume_kind": "planning_budget"})) is True
 
 
 def test_planning_in_progress_requires_explicit_continue_request():
@@ -2225,125 +2108,54 @@ def test_planning_in_progress_requires_explicit_continue_request():
                           planning_continue=True) == [819200]
 
 
-@pytest.mark.parametrize("repair", [False, True])
-def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
-    from Agent.bootstrap.composition import _planning_gap_provider
-    from Agent.domain.itinerary.working_plan import working_snapshot
+def test_planning_tool_switches_budget_and_plain_final_answer_completes():
+    """规划预算在模型真正使用规划工具后启用；普通终答不再因缺口判未完成。"""
     from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
     from Agent.domain.planning_draft.planning import PlanningRequirements
-    from Agent.runtime.completion import decode_completion
-    from Agent.tools.working_draft import build_edit_working_draft_tools
 
     requests = []
-    requirements = (PlanningRequirements().with_update("travel_days", 7, "user_input")
-                    .with_update("departure_location", "兴平", "user_input"))
-    draft = SimpleNamespace(draft_id="d1", version=1, requirements=requirements,
+    draft = SimpleNamespace(draft_id="d1", version=1, requirements=PlanningRequirements(),
                             manual_preferences=(), favorite_preferences=())
     planning = SimpleNamespace(get_by_thread=lambda thread, owner: draft)
     plans = InMemoryPlanRepository(requirements_reader=planning.get_by_thread)
 
-    def validate_ids(*, thread_id, actor_user_id, record_ids):
-        assert thread_id == tid and actor_user_id == "u1" and not record_ids
+    async def edit(**kwargs):
+        return {"working_revision_id": "rev-1", "requirements_version": 1,
+                "change_summary": {"saved_statement": "已保存更新后的行程。"}}
 
-    composition = SimpleNamespace(persistence=SimpleNamespace(
-        plan_store=plans, planning_store=planning,
-        research_store=SimpleNamespace(validate_ids=validate_ids)))
-    edit_tools = build_edit_working_draft_tools(lambda: composition)
     limits = for_testing().model_copy(update={"planning_token_budget": 819200})
-
-    class TripModel(FakeModel):
-        async def step(self, request):
-            requests.append(request)
-            if len(requests) == 2:
-                result = next(entry for entry in request.model_history if entry["kind"] == "tool_exchange")["results"][0]
-                assert result["ok"], result.get("error_message")
-            if repair and len(requests) == 3:
-                _, _, revision, _ = working_snapshot(planning, plans, request.thread_id, "u1")
-                return ModelResponse(tool_calls=[tool_call(
-                    "fill-days", "replace_itinerary_days", expected_draft_version=1,
-                    expected_revision_id=revision.revision_id,
-                    days=[{"day_index": day, "items": [
-                        {"kind": "rest", "title": "留在当地休息，自由活动"} if day in (3, 4)
-                        else {"kind": "poi", "title": "当地走访", "start_time": "10:00",
-                              "place": {"place_id": "西安", "name": "西安"}},
-                        {"kind": "lodging", "title": "住宿",
-                         "place": {"place_id": "西安", "name": "西安"}},
-                    ]} for day in range(1, 7)])], token_usage=4)
-            return await super().step(request)
-
-    model = TripModel([
-        ModelResponse(tool_calls=[tool_call(
-            "save-return", "replace_itinerary_days", expected_draft_version=1,
-            expected_revision_id=None,
-            days=[{"day_index": 7, "items": [{"kind": "transport", "title": "返程",
-                "start_time": "18:00",
-                "origin": {"place_id": "西安", "name": "西安"},
-                "destination": {"place_id": "兴平", "name": "兴平"}, "mode": "driving"}]}])], token_usage=4),
-        ModelResponse(content="七天都安排好了。", done=True, token_usage=4),
-        ModelResponse(content="已保存行程，第 3–4 天留作休息。" if repair else "可以直接出发了。",
-                      done=True, token_usage=4, streamed=True),
-        *[ModelResponse(content="这轮结束。", done=True, token_usage=4) for _ in range(5)],
-    ])
-    harness, store, thread_repo, transcript, recovery = _build_harness(
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")]),
+        ModelResponse(content="可以按这个框架继续补充细节。", done=True, token_usage=4),
+    ], on_step=lambda request: requests.append(request.budget.remaining_tokens))
+    harness, _store, thread_repo, transcript, recovery = _build_harness(
         model=model, planning_store=planning, plan_repo=plans, limits=limits,
-        tools=tuple(edit_tools), planning_gap_provider=_planning_gap_provider(planning, plans))
+        tools=(make_tool("replace_itinerary_days", edit),),
+        planning_snapshot_provider=lambda tid, uid: {"revision_id": None,
+                                                     "requirements_version": 1})
     tid = _seed_thread(thread_repo, user_id="u1")
     draft.thread_id = tid
 
-    async def send(text):
-        handle, snapshot = await _start_and_wait(harness, StartRunCommand(
-            thread_id=tid, user_input=text, actor_user_id="u1"))
-        assert snapshot.status is RunStatus.COMPLETED
-        return handle, await _wait_run_converged(harness, store, handle.run_id)
-
     async def scenario():
         try:
-            handle, row = await send("先排出来吧")
-            outcome = "complete" if repair else "incomplete"
-            expected_completion = {"business_outcome": outcome}
-            if not repair:
-                expected_completion["resume_kind"] = "planning_continue"
-            assert decode_completion(row.completion_event) == expected_completion
-            assert requests[0].budget.remaining_tokens == 819200
-            assert len(requests) == (4 if repair else 3)
-            assert "第 1–6 天还没有排好" in str(requests[2].model_history)
-            assert recovery.load(tid).run_coordination["planning_incomplete"] is not repair
-            body = "".join(m.content or "" for m in transcript.list_messages(tid) if m.run_id == handle.run_id)
-            events = harness._deps.event_store.list_events(handle.run_id)
-            visible = "".join(e.payload["text"] for e in events if e.type is EventType.CONTENT_DELTA)
-            assert "七天都安排好了" not in body and "七天都安排好了" not in visible
-            _, _, _, itinerary = working_snapshot(planning, plans, tid, "u1")
-            if repair:
-                assert [day.day_index for day in itinerary.days] == list(range(1, 8))
-                assert all(day.items[0].kind == "rest" and day.items[0].start_time is None
-                           for day in itinerary.days[2:4])
-                assert "第 3–4 天留作休息" in body and "第 3–4 天留作休息" in visible
-            else:
-                assert [day.day_index for day in itinerary.days] == [7]
-                # 模型原话保留、缺口紧随其后追加（业务态仍 incomplete）：
-                # 用户能同时看到模型结论与系统更正，而不是只剩缺口句。
-                assert "第 1–6 天还没有排好" in body and "可以直接出发了" in visible
-                assert visible.index("可以直接出发了") < visible.index("第 1–6 天还没有排好")
-                # 恢复契约落入协调状态：「继续」按契约走规划段（上方断言已验证）
-                assert recovery.load(tid).run_coordination.get("resume_kind") == "planning_continue"
-                next_request = len(requests)
-                await send("继续")
-                assert requests[next_request].budget.remaining_tokens == 819200
-                next_request = len(requests)
-                await send("帮我安排最后一天的行程")
-                assert requests[next_request].budget.remaining_tokens == 128000
-                next_request = len(requests)
-                await send("皮影戏的影偶一般用什么材料制作？")
-                assert requests[next_request].budget.remaining_tokens == 128000
-                next_request = len(requests)
-                await send("继续")
-                # 草稿仍缺日期（持久工作状态）：即使中间穿插过知识问答，
-                # 「继续」按工作稿缺口续上规划，不依赖易被覆盖的单槽恢复字段。
-                assert requests[next_request].budget.remaining_tokens == 819200
+            handle, snapshot = await _start_and_wait(harness, StartRunCommand(
+                thread_id=tid, user_input="先排出来吧", actor_user_id="u1"))
+            await _wait_run_converged(harness, _store, handle.run_id)
+            assert snapshot.status is RunStatus.COMPLETED
+            return handle
         finally:
             await harness.aclose()
 
-    _run(scenario())
+    handle = _run(scenario())
+    # 首个模型步尚未发生规划工具调用：普通预算；调用编辑工具后进入规划段。
+    assert requests[0] == 128000
+    assert requests[1] == 819200
+    assert recovery.load(tid).run_coordination["planning_incomplete"] is False
+    events = harness._deps.event_store.list_events(handle.run_id)
+    visible = "".join(e.payload["text"] for e in events
+                      if e.type is EventType.CONTENT_DELTA)
+    assert "可以按这个框架继续补充细节。" in visible
+    assert "还没有排好" not in visible
 
 
 def test_research_digest_provider_absent_without_store():
@@ -2381,177 +2193,8 @@ def test_research_digest_formats_route_queries_as_readable_terms():
     assert '"transport_mode"' not in text
 
 
-def test_claim_protocol_injects_owner_snapshot_before_writing():
-    """真实 Harness 路径：首个模型步前读取 owner 基线，终答按本 Run 回执裁决。"""
-    from Agent.runtime.model import TurnClaim
-
-    calls, flags = [], []
-    current = {"snapshot": {"revision_id": "rev-1", "requirements_version": 1,
-                            "payload_digest": "digest-1", "gap": None}}
-
-    def provider(thread_id, actor_user_id):
-        assert actor_user_id == "u1"
-        calls.append(dict(current["snapshot"]))
-        return dict(current["snapshot"])
-
-    async def edit(**_kwargs):
-        current["snapshot"] = {"revision_id": "rev-2", "requirements_version": 1,
-                               "payload_digest": "digest-2", "gap": None}
-        return {"working_revision_id": "rev-2", "requirements_version": 1,
-                "change_summary": {}}
-
-    async def read(**_kwargs):
-        return {"working_revision_id": "rev-1", "requirements_version": 1}
-
-    model = FakeModel([
-        ModelResponse(tool_calls=[tool_call("save", "replace_itinerary_days")],
-                      token_usage=1),
-        ModelResponse(content="第二天已调整好。", done=True,
-                      turn_claim=TurnClaim("changed", revision_id="rev-2"),
-                      token_usage=1),
-    ], on_step=lambda request: flags.append(request.turn_claim_enabled))
-    harness, _store, thread_repo, _transcript, _recovery = _build_harness(
-        model=model,
-        tools=(make_tool("read_working_draft", read),
-               make_tool("replace_itinerary_days", edit)),
-        planning_claim_snapshot_provider=provider,
-    )
-    tid = _seed_thread(thread_repo)
-
-    async def scenario():
-        handle, snapshot = await _start_and_wait(harness, StartRunCommand(
-            thread_id=tid, user_input="帮我改第二天的行程", actor_user_id="u1"))
-        try:
-            assert snapshot.status is RunStatus.COMPLETED
-            events = harness._deps.event_store.list_events(handle.run_id)
-            return "".join(event.payload.get("text", "") for event in events
-                           if event.type is EventType.CONTENT_DELTA)
-        finally:
-            await harness.aclose()
-
-    visible = _run(scenario())
-    # 基线在首个模型步之前读取；终答裁决再读一次当前权威版本。
-    assert calls[0]["revision_id"] == "rev-1"
-    assert calls[-1]["revision_id"] == "rev-2"
-    assert len(calls) == 2
-    assert flags == [True, True]
-    assert "第二天已调整好" in visible
-    assert "没有成功保存" not in visible
-
-
-def test_claim_snapshot_failure_is_not_legacy_success_path():
-    """已装配 provider 但读取失败：不能静默回退旧成功路径。"""
-    flags = []
-
-    def provider(thread_id, actor_user_id):
-        raise RuntimeError("owner store unavailable")
-
-    async def read(**_kwargs):
-        return {"working_revision_id": "rev-1", "requirements_version": 1}
-
-    async def edit(**_kwargs):
-        return {"working_revision_id": "rev-2", "requirements_version": 1}
-
-    model = FakeModel([
-        ModelResponse(content="已经保存好了。", done=True, token_usage=1),
-    ], on_step=lambda request: flags.append(request.turn_claim_enabled))
-    harness, _store, thread_repo, _transcript, _recovery = _build_harness(
-        model=model,
-        tools=(make_tool("read_working_draft", read),
-               make_tool("replace_itinerary_days", edit)),
-        planning_claim_snapshot_provider=provider,
-    )
-    tid = _seed_thread(thread_repo)
-
-    async def scenario():
-        handle, snapshot = await _start_and_wait(harness, StartRunCommand(
-            thread_id=tid, user_input="帮我改第二天的行程", actor_user_id="u1"))
-        try:
-            assert snapshot.status is RunStatus.COMPLETED
-            events = harness._deps.event_store.list_events(handle.run_id)
-            return "".join(event.payload.get("text", "") for event in events
-                           if event.type is EventType.CONTENT_DELTA)
-        finally:
-            await harness.aclose()
-
-    visible = _run(scenario())
-    assert flags == [True]
-    assert "无法读取行程的权威状态" in visible
-    # 权威状态不可读只否定保存结论；模型的可读终答仍应投影给用户。
-    assert "已经保存好了" in visible
-    assert "没有成功保存的行程修改" in visible
-
-
-def test_claim_protocol_stays_off_without_planning_tools():
-    """知识面没有规划工具：provider 可选，但不进入声明协议（保持原行为）。"""
-    calls, flags = [], []
-
-    def provider(thread_id, actor_user_id):
-        calls.append((thread_id, actor_user_id))
-        return {"revision_id": "rev-1", "requirements_version": 1,
-                "payload_digest": "digest-1", "gap": None}
-
-    model = FakeModel([
-        ModelResponse(content="影偶多用牛皮制作。", done=True, token_usage=1),
-    ], on_step=lambda request: flags.append(request.turn_claim_enabled))
-    harness, _store, thread_repo, _transcript, _recovery = _build_harness(
-        model=model, planning_claim_snapshot_provider=provider)
-    tid = _seed_thread(thread_repo)
-
-    async def scenario():
-        handle, snapshot = await _start_and_wait(harness, StartRunCommand(
-            thread_id=tid, user_input="皮影的影偶一般用什么材料制作？",
-            actor_user_id="u1"))
-        try:
-            assert snapshot.status is RunStatus.COMPLETED
-            events = harness._deps.event_store.list_events(handle.run_id)
-            return "".join(event.payload.get("text", "") for event in events
-                           if event.type is EventType.CONTENT_DELTA)
-        finally:
-            await harness.aclose()
-
-    visible = _run(scenario())
-    assert calls == []
-    assert flags == [False]
-    assert "影偶多用牛皮制作" in visible
-    assert "没有成功保存的行程修改" not in visible
-
-
-def test_claim_seed_skips_report_actions_and_active_tasks():
-    """报告动作/活动任务不进入普通对话的终答声明协议。"""
-    calls = []
-
-    def provider(thread_id, actor_user_id):
-        calls.append((thread_id, actor_user_id))
-        return {"revision_id": "rev-1", "requirements_version": 1,
-                "payload_digest": "digest-1", "gap": None}
-
-    class ActiveTaskPolicy:
-        def current(self, **_kwargs):
-            return object()
-
-    async def read(**_kwargs):
-        return {"working_revision_id": "rev-1", "requirements_version": 1}
-
-    async def edit(**_kwargs):
-        return {"working_revision_id": "rev-2", "requirements_version": 1}
-
-    harness, *_ = _build_harness(
-        tools=(make_tool("read_working_draft", read),
-               make_tool("replace_itinerary_days", edit)),
-        planning_claim_snapshot_provider=provider,
-        task_policy=ActiveTaskPolicy(),
-    )
-    run = SimpleNamespace(run_id="r1", thread_id="t1", user_id="u1")
-    names = ("read_working_draft", "replace_itinerary_days")
-    assert harness._planning_claim_seed(
-        run, {"report_action": {"operation_id": "op-1"}}, names) == (None, False)
-    assert harness._planning_claim_seed(run, {}, names) == (None, False)
-    assert calls == []
-
-
-def test_claim_snapshot_provider_returns_bounded_owner_view():
-    from Agent.bootstrap.composition import _planning_claim_snapshot_provider
+def test_planning_snapshot_provider_returns_bounded_owner_view():
+    from Agent.bootstrap.composition import _planning_snapshot_provider
     from Agent.domain.itinerary.activity_plan import ActivityPlan
     from Agent.domain.planning_draft.planning import PlanningRequirements
 
@@ -2571,111 +2214,41 @@ def test_claim_snapshot_provider_returns_bounded_owner_view():
     plans = SimpleNamespace(
         list_plans_by_thread=lambda thread, actor: [plan],
         get_revision=lambda revision_id, actor: revision)
-    provider = _planning_claim_snapshot_provider(planning, plans)
+    provider = _planning_snapshot_provider(planning, plans)
 
-    snapshot = provider("t-claim", "u1")
+    snapshot = provider("t-plan", "u1")
     assert set(snapshot) == {"revision_id", "requirements_version",
                              "payload_digest", "itinerary_state", "gap"}
     assert snapshot["revision_id"] == "rev-7"
     assert snapshot["requirements_version"] == 3
     assert len(snapshot["payload_digest"]) == 64
-    # owner 隔离：另一个用户没有草稿 → 不启用协议
-    assert provider("t-claim", "u2") is None
-    # 只有需求草稿、还没有工作版本：仍是规划上下文，协议应启用。
+    # owner 隔离：另一个用户没有草稿 → 无快照
+    assert provider("t-plan", "u2") is None
+    # 只有需求草稿、还没有工作版本：快照仍可读，revision_id 为空
     plans_empty = SimpleNamespace(
         list_plans_by_thread=lambda thread, actor: [],
         get_revision=lambda revision_id, actor: None)
-    draft_only = _planning_claim_snapshot_provider(planning, plans_empty)(
-        "t-claim", "u1")
+    draft_only = _planning_snapshot_provider(planning, plans_empty)("t-plan", "u1")
     assert draft_only["revision_id"] is None
     assert draft_only["payload_digest"] is None
     assert draft_only["requirements_version"] == 3
     assert draft_only["gap"]
 
 
-def test_continue_with_draft_gap_uses_persistent_state_not_recovery_slot():
-    """「继续」依据草稿+缺口这一持久工作状态；单槽恢复被无关任务覆盖也不丢规划续跑。"""
-    from types import SimpleNamespace
-    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
-    from Agent.threads.recovery import RecoveryState
+def test_planning_has_revision_seed_reads_owner_snapshot():
+    calls = []
 
-    class _DraftByThread:
-        def get_by_thread(self, thread_id, actor_user_id):
-            return SimpleNamespace(draft_id="d1", thread_id=thread_id,
-                                   actor_user_id=actor_user_id, version=1)
+    def provider(thread_id, actor_user_id):
+        calls.append((thread_id, actor_user_id))
+        return {"revision_id": "rev-1", "requirements_version": 1}
 
-    async def save(**kwargs):
-        return {"working_revision_id": "rev-1"}
+    harness, *_ = _build_harness(planning_snapshot_provider=provider)
+    run = SimpleNamespace(thread_id="t1", user_id="u1")
+    assert harness._planning_has_revision_seed(run) is True
+    assert calls == [("t1", "u1")]
 
-    seen = []
-    model = FakeModel([
-        ModelResponse(content="继续排程。", done=True, token_usage=4),
-        ModelResponse(content="还没有排完。", done=True, token_usage=4),
-    ], on_step=lambda request: seen.append(request.budget.remaining_tokens))
-    limits = for_testing().model_copy(update={"planning_token_budget": 819200})
-    harness, _store, thread_repo, _transcript, recovery_store = _build_harness(
-        model=model, planning_store=_DraftByThread(),
-        plan_repo=InMemoryPlanRepository(), limits=limits,
-        tools=(make_tool("replace_itinerary_days", save),),
-        planning_gap_provider=lambda thread_id, actor_user_id: "第 2 天还没有排好。")
-    tid = _seed_thread(thread_repo, user_id="u1")
-    # 模拟单槽曾被无关任务覆盖：恢复记录只剩普通完成状态。
-    recovery_store.save(tid, RecoveryState(
-        thread_id=tid,
-        run_coordination={"run_id": "r0", "status": "completed"}))
+    def broken(thread_id, actor_user_id):
+        raise RuntimeError("unavailable")
 
-    async def scenario():
-        try:
-            handle, snapshot = await _start_and_wait(harness, StartRunCommand(
-                thread_id=tid, user_input="继续", actor_user_id="u1"))
-            await _wait_run_converged(harness, _store, handle.run_id)
-            assert snapshot.status is RunStatus.COMPLETED
-        finally:
-            await harness.aclose()
-
-    _run(scenario())
-    assert seen and seen[0] == 819200
-
-
-def test_continue_before_first_draft_restores_planning_from_failed_request():
-    """首次规划在草稿建立前失败：无草稿缺口时，「继续」仍按上一次请求续跑。"""
-    from types import SimpleNamespace
-    from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
-    from Agent.threads.models import MessageRole, TranscriptMessage
-    from Agent.threads.recovery import RecoveryState
-
-    class _NoDraft:
-        def get_by_thread(self, thread_id, actor_user_id):
-            return None
-
-    seen = []
-    model = FakeModel(
-        [ModelResponse(content="继续安排。", done=True, token_usage=4)],
-        on_step=lambda request: seen.append(request.budget.remaining_tokens))
-    limits = for_testing().model_copy(update={"planning_token_budget": 819200})
-
-    async def save(**kwargs):
-        return {"working_revision_id": "rev-1"}
-
-    harness, _store, thread_repo, transcript_repo, recovery_store = _build_harness(
-        model=model, planning_store=_NoDraft(), plan_repo=InMemoryPlanRepository(),
-        limits=limits, tools=(make_tool("replace_itinerary_days", save),),
-        planning_gap_provider=lambda thread_id, actor_user_id: "还没有规划")
-    tid = _seed_thread(thread_repo, user_id="u1")
-    transcript_repo.append(TranscriptMessage(
-        message_id="msg-r0-u", thread_id=tid, sequence=1,
-        role=MessageRole.USER, content="帮我安排两天行程", run_id="r0"))
-    recovery_store.save(tid, RecoveryState(
-        thread_id=tid,
-        run_coordination={"run_id": "r0", "status": RunStatus.FAILED.value}))
-
-    async def scenario():
-        try:
-            handle, _snapshot = await _start_and_wait(harness, StartRunCommand(
-                thread_id=tid, user_input="继续", actor_user_id="u1"))
-            await _wait_run_converged(harness, _store, handle.run_id)
-        finally:
-            await harness.aclose()
-
-    _run(scenario())
-    assert seen and seen[0] == 819200
+    bad, *_ = _build_harness(planning_snapshot_provider=broken)
+    assert bad._planning_has_revision_seed(run) is False

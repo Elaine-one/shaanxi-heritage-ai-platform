@@ -381,8 +381,8 @@ def _system_text(request) -> str:
                      if _source_value(section) == "system_instruction")
 
 
-def test_planning_projection_preserves_turn_claim_request_flag():
-    """声明工具开关是运行期请求字段；规划引导包装不得丢弃（provider 依据）。"""
+def test_planning_projection_injects_guidance_and_date_without_claim_flag():
+    """规划引导包装注入静态核/日期/guidance；已无终答声明协议开关。"""
     seen = []
 
     class Model:
@@ -390,16 +390,18 @@ def test_planning_projection_preserves_turn_claim_request_flag():
             seen.append(request)
             return ModelResponse(content="ok", done=True)
 
-    wrapped = PlanningStateModel(Model(), lambda thread_id, actor_user_id: None)
+    wrapped = PlanningStateModel(Model(), lambda thread_id, actor_user_id: "当前工作稿状态：x")
     ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[
         {"source": "system_instruction", "text": "old",
          "provenance": {"planning_draft": True}},
     ])
     request = ModelRequest(thread_id="t1", run_id="r1", context=ctx,
-                           actor_user_id="u1", turn_claim_enabled=True)
+                           actor_user_id="u1")
     asyncio.run(wrapped.step(request))
-    assert seen[-1].turn_claim_enabled is True
+    assert not hasattr(seen[-1], "turn_claim_enabled")
     assert seen[-1].context is not ctx  # 经过组装投影，不是原对象
+    texts = [str(section.get("text") or "") for section in seen[-1].context.sections]
+    assert any("当前工作稿状态" in text for text in texts)
 
 
 def test_report_task_skips_planning_guidance_but_keeps_core_and_date():

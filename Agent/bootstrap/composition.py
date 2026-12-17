@@ -91,33 +91,12 @@ from Agent.orchestration.planning_interaction import (
 )
 
 
-def _planning_gap_provider(planning_store, plan_store):
-    from Agent.core.contracts import ErrorCode
-    from Agent.domain.itinerary.working_plan import planning_completion_gap, working_snapshot
-    from Agent.runtime.errors import HarnessRuntimeError
+def _planning_snapshot_provider(planning_store, plan_store):
+    """规划工作空间的 owner 只读快照（有界）。
 
-    def gap(thread_id, actor_user_id):
-        try:
-            draft, _, _, itinerary = working_snapshot(planning_store, plan_store, thread_id, actor_user_id)
-            return planning_completion_gap(draft, itinerary)
-        except HarnessRuntimeError as exc:
-            if exc.code is ErrorCode.PLANNING_DRAFT_NOT_FOUND:
-                return planning_completion_gap(None, None)
-            _LOG.warning("planning coverage unavailable thread=%s code=%s", thread_id, exc.code.value)
-            return "这次还无法核对行程是否已完整保存。"
-        except Exception as exc:
-            _LOG.warning("planning coverage unavailable thread=%s type=%s", thread_id, type(exc).__name__)
-            return "这次还无法核对行程是否已完整保存。"
-    return gap
-
-
-def _planning_claim_snapshot_provider(planning_store, plan_store):
-    """终答声明协议的 owner 权威快照（有界只读）。
-
- 只返回身份、需求版本、内容指纹与缺口，不把整份工作稿放进执行上下文。
- 无需求草稿或无工作版本时返回 None——没有规划上下文的普通咨询保持原
- 行为；provider 已装配但读取失败由 harness 记为无法核实，不静默降级。
- """
+    只返回身份、需求版本、内容指纹与缺口，不把整份工作稿放进执行上下文；
+    用于启动时预置 ``planning_has_revision`` 与状态展示，不做意图判断。
+    """
     from Agent.core.contracts import ErrorCode
     from Agent.domain.itinerary.working_plan import (
         itinerary_state,
@@ -677,8 +656,7 @@ def build_canonical_persistent_composition(
             report_open_lookup=persistence.report_store.has_open_for_run,
             summary_store=persistence.conversation_summary_store,
             planning_store=persistence.planning_store,
-            planning_gap_provider=_planning_gap_provider(persistence.planning_store, persistence.plan_store),
-            planning_claim_snapshot_provider=_planning_claim_snapshot_provider(
+            planning_snapshot_provider=_planning_snapshot_provider(
                 persistence.planning_store, persistence.plan_store),
             research_store=getattr(persistence, "research_store", None),
             thread_deletion_store=persistence.thread_deletion_store,

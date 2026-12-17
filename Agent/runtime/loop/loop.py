@@ -120,8 +120,6 @@ class ControlledLoop:
         spill_store=None,
         tool_catalog=None,
         research_digest_provider=None,
-        planning_gap: Callable[[], str | None] | None = None,
-        planning_claim_snapshot: Callable[[], Mapping[str, Any] | None] | None = None,
     ) -> None:
         # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
         self._expose_thinking = expose_thinking
@@ -132,10 +130,6 @@ class ControlledLoop:
         # C-a：本会话已查资料摘要的提供者 (thread_id, actor) -> str | None；
         # 运行期在前 3 个模型步注入请求级注记，消除跨 Run 重查。
         self._research_digest_provider = research_digest_provider
-        self._planning_gap = planning_gap
-        # 运行期 owner 快照回调（harness 闭包绑定 thread/actor）；未装配时
-        # 终答声明协议保持关闭。baseline 随 run() 的有界 JSON 进入状态。
-        self._planning_claim_snapshot = planning_claim_snapshot
         if execution_archive is not None and getattr(tool_journal, "stage_receipts", None) is None:
             raise ValueError("An execution archive requires explicit stage receipts")
         self._execution_archive = execution_archive
@@ -182,8 +176,6 @@ class ControlledLoop:
             execution_attempt=uuid4().hex,
             spill_store=self._spill_store,
             tool_catalog=self._tool_catalog,
-            planning_gap=self._planning_gap,
-            planning_claim_snapshot=self._planning_claim_snapshot,
         )
 
     def _kernel_context(
@@ -317,25 +309,22 @@ class ControlledLoop:
         restore_tool_round: bool = False,
         restore_execution: bool = False,
         planning_active: bool = False,
-        planning_claim_baseline: Mapping[str, Any] | None = None,
-        planning_claim_active: bool = False,
+        planning_has_revision: bool = False,
         execution_site=None,
     ) -> LoopResult:
         """Execute or resume one Run; tool-only recovery requires an owned journal site.
 
-        ``planning_active``：组装方按仓储状态预置规划段预算（需求草稿已建、
-        工作稿未落）；resume/恢复路径不经过 initial state，该参数自然无效。
-        ``planning_claim_baseline``/``planning_claim_active``：owner 快照在
-        首个模型/工具步前捕获的有界基线；同样只进入新的 initial state，
-        恢复沿用 checkpoint 中已有的基线。
+        ``planning_active`` / ``planning_has_revision``：组装方按 owner 仓储
+        状态预置（已有草稿/工作版本，或恢复未完成的规划段）；只决定预算档
+        与状态展示，不表示意图分类或交付义务。resume/恢复路径不经过
+        initial state，这两个参数自然无效。
         """
         arguments = dict(run_id=run_id, thread_id=thread_id, user_input=user_input,
             recovery=recovery, context=context, allowed_tools=allowed_tools,
             resume_answer=resume_answer, resume_answers=resume_answers,
             restore_tool_round=restore_tool_round, restore_execution=restore_execution,
             planning_active=planning_active,
-            planning_claim_baseline=planning_claim_baseline,
-            planning_claim_active=planning_claim_active)
+            planning_has_revision=planning_has_revision)
         if execution_site is not None:
             if self._tool_journal is None:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE, message="缺少执行回执站点")
@@ -431,8 +420,7 @@ class ControlledLoop:
         restore_tool_round: bool = False,
         restore_execution: bool = False,
         planning_active: bool = False,
-        planning_claim_baseline: Mapping[str, Any] | None = None,
-        planning_claim_active: bool = False,
+        planning_has_revision: bool = False,
     ) -> LoopResult:
         """执行有界循环，返回 terminal 结果。
 
@@ -484,8 +472,7 @@ class ControlledLoop:
                 max_tool_rounds=self._limits.max_tool_rounds,
                 max_model_steps=self._limits.max_model_steps,
                 planning_active=planning_active,
-                planning_claim_baseline=planning_claim_baseline,
-                planning_claim_active=planning_claim_active,
+                planning_has_revision=planning_has_revision,
             )
             graph_input["execution_scope"] = scope
             if getattr(self._tool_journal, "stage_receipts", None) is not None:

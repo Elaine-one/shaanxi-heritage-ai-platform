@@ -47,9 +47,7 @@ from Agent.threads import (
 )
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
-from Agent.runtime.planning_intent import edit_requested, itinerary_request
 from Agent.runtime.research_digest import build_research_digest
-from Agent.runtime.report_intent import REPORT_TOOL_NAMES, report_intent_allowed
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES
 
 from .context_binding import (
@@ -125,8 +123,7 @@ class PersistentHeritageHarness:
         report_open_lookup=None,
         summary_store=None,
         planning_store=None,
-        planning_gap_provider=None,
-        planning_claim_snapshot_provider=None,
+        planning_snapshot_provider=None,
         research_store=None,
         thread_deletion_store=None,
         report_store=None,
@@ -159,10 +156,10 @@ class PersistentHeritageHarness:
         self._report_open_lookup = report_open_lookup
         self._summary_store = summary_store
         self._planning_store = planning_store
-        self._planning_gap_provider = planning_gap_provider
-        # 终答声明协议的 owner 权威快照来源（thread_id, actor_user_id）→
-        # 有界 mapping/None。None=历史装配未启用该协议（保持原行为）。
-        self._planning_claim_snapshot_provider = planning_claim_snapshot_provider
+        # 规划工作空间的只读 owner 快照（thread_id, actor_user_id）→ 有界
+        # mapping/None；只用于启动时预置 planning_has_revision（预算/状态
+        # 展示），不含意图判断。
+        self._planning_snapshot_provider = planning_snapshot_provider
         self._research_store = research_store
         self._thread_deletion_store = thread_deletion_store
         self._report_store = report_store
@@ -619,141 +616,38 @@ class PersistentHeritageHarness:
                     )
         return self._checkpointer
 
-    def _planning_in_progress(self, run, user_input, execution_context, recovery, allowed_tools) -> bool:
-        """Use the current request and owner-scoped state to route the first model step."""
-        if self._planning_store is None or self._plan_repo is None:
-            return False
-        context = execution_context or {}
-        intent = itinerary_request(user_input)
-        edit_first = edit_requested(user_input)
-        # 混合请求“修改行程后生成攻略”：先走规划完成修改，再生成报告；
-        # 只有纯报告请求（无编辑意图）才由报告路由直接承接。
-        if report_intent_allowed({**context, "_user_input": user_input}) and not edit_first:
-            return False
-        effective_intent = intent
-        if edit_first and intent not in {"new_trip", "arrange_now", "continue_trip"}:
-            effective_intent = "refine_trip"
-        intent = effective_intent
-        explicit = bool(context.get("planning_continue"))
-        check_gap = self._planning_gap_provider
-        if not explicit and (not check_gap or not intent or not EDIT_TOOL_NAMES.intersection(allowed_tools)):
-            return False
-        def previous_plan_requested():
-            """上一次技术失败/预算中断确实来自规划请求时，允许「继续」续跑。"""
-            if recovery is None:
-                return False
+    def _planning_context_seeded(self, run, execution_context, recovery) -> bool:
+        """Whether the Run starts in the planning budget tier.
+
+        Only explicit/resumable signals seed the tier: an explicit UI
+        ``planning_continue`` request context or resuming an interrupted
+        planning run. Fresh natural-language requests need no intent
+        classification at all: the model enters planning by calling the
+        planning skill/tools, which switches the budget tier in the
+        tool-round settlement.
+        """
+        context = dict(execution_context or {})
+        if context.get("planning_continue"):
+            return True
+        if recovery is not None:
             previous = recovery.run_coordination or {}
-            if previous.get("planning_incomplete"):
+            if (previous.get("planning_incomplete")
+                    or previous.get("resume_kind") in {"planning_budget", "planning_continue"}):
                 return True
-            # 显式恢复契约优先于下方历史回查：内核终态已声明恢复模式。
-            if previous.get("resume_kind") in {"planning_budget", "planning_continue"}:
-                return True
-            if ((previous.get("budget_exhausted") or previous.get("status") == RunStatus.FAILED.value)
-                    and previous.get("run_id")):
-                messages = self._transcript_repo.get_messages_by_ids(
-                    run.thread_id, [f'msg-{previous["run_id"]}-u'])
-                return (len(messages) == 1 and messages[0].role is MessageRole.USER
-                        and messages[0].run_id == previous["run_id"]
-                        and itinerary_request(messages[0].content or "")
-                        in {"new_trip", "arrange_now", "continue_trip", "refine_trip"})
-            return False
-        try:
-            draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
-            if draft is None:
-                if explicit or intent in {"new_trip", "arrange_now", "continue_trip",
-                                          "refine_trip"}:
-                    return True
-                # 首次规划在草稿建立前技术失败：没有草稿可看缺口，但上一次
-                # 请求是规划时「继续」仍应回到规划上下文（不依赖单槽恢复字段）。
-                return intent == "continue_previous" and previous_plan_requested()
-            has_working_revision = None
-
-            def has_revision():
-                nonlocal has_working_revision
-                if has_working_revision is None:
-                    has_working_revision = any(
-                        plan.working_revision_id for plan in
-                        self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
-                return has_working_revision
-
-            if check_gap is None:
-                if intent == "refine_trip":
-                    return has_revision()
-                return not has_revision()
-            if not check_gap(run.thread_id, run.user_id):
-                # 日期覆盖完整且无开放冲突时，已有工作版本的完善/调整请求
-                # 仍是规划交付义务（不要求缺口存在才能继续核对保存）。
-                return intent == "refine_trip" and has_revision()
-            if explicit or intent in {"new_trip", "arrange_now", "continue_trip",
-                                      "refine_trip"}:
-                return True
-            if intent == "continue_previous":
-                # 草稿+缺口是持久工作状态，优先于单槽 RecoveryState：
-                # 即使中间穿插过无关问答，用户说「继续」仍续上已有规划。
-                return True
-            return previous_plan_requested()
-        except Exception as exc:
-            _LOG.warning("planning startup unavailable thread=%s type=%s", run.thread_id, type(exc).__name__)
-            return False
         return False
 
-    def _planning_claim_seed(self, run, execution_context, allowed_tools):
-        """首个模型/工具步前捕获有界基线，并决定本 Run 是否启用终答声明协议。
-
-        provider 未装配=历史装配，保持原行为；已装配但读取失败不能静默降级
-        为旧成功路径——返回 ``{"unverifiable": True}`` 并启用协议，由内核在
-        终答时给出无法核实的如实结果。无现存草稿的普通咨询维持原行为；
-        草稿可在本 Run 由规划工具建立，内核结算时再激活。
-        """
-        provider = self._planning_claim_snapshot_provider
-        if provider is None or allowed_tools is None:
-            return None, False
-        if ("read_working_draft" not in allowed_tools
-                or not EDIT_TOOL_NAMES.intersection(allowed_tools)):
-            return None, False
-        context = dict(execution_context or {})
-        if context.get("report_action"):
-            return None, False
-        policy = self._deps.task_policy
-        if policy is not None:
-            try:
-                if policy.current(run_id=run.run_id, thread_id=run.thread_id,
-                                  actor_user_id=run.user_id,
-                                  execution_context=context) is not None:
-                    return None, False
-            except Exception:  # noqa: BLE001 — 无法证明无任务时按报告路径处理
-                return None, False
+    def _planning_has_revision_seed(self, run) -> bool:
+        """Owner-side working-revision presence for initial_run state."""
+        provider = self._planning_snapshot_provider
+        if provider is None:
+            return False
         try:
-            baseline = provider(run.thread_id, run.user_id)
-        except Exception as exc:  # noqa: BLE001 — 已装配却不能核实：fail closed
-            _LOG.warning("planning claim snapshot unavailable thread=%s type=%s",
+            snapshot = provider(run.thread_id, run.user_id)
+        except Exception as exc:  # noqa: BLE001 — 展示状态读取失败按未保存处理
+            _LOG.warning("planning snapshot unavailable thread=%s type=%s",
                          run.thread_id, type(exc).__name__)
-            return {"unverifiable": True}, True
-        if not isinstance(baseline, Mapping):
-            return {"exists": False}, False
-        return {**dict(baseline), "exists": True}, True
-
-    def _narrow_tool_surface(self, allowed_tools, *, user_input, execution_context,
-                             run_id, thread_id, actor_user_id):
-        """根据请求意图和报告任务状态收窄对话的工具目录。"""
-        if allowed_tools is None:
-            return None
-        context = dict(execution_context or {})
-        if report_intent_allowed(
-                {"report_action": context.get("report_action"),
-                 "_user_input": str(user_input or "")}):
-            return allowed_tools
-        policy = self._deps.task_policy
-        if policy is not None:
-            try:
-                if policy.current(run_id=run_id, thread_id=thread_id,
-                                  actor_user_id=actor_user_id,
-                                  execution_context=context) is not None:
-                    return allowed_tools
-            except Exception:  # noqa: BLE001 — 探测失败按无任务处理（保守过滤）
-                pass
-        return tuple(
-            name for name in allowed_tools if name not in REPORT_TOOL_NAMES)
+            return False
+        return bool(isinstance(snapshot, Mapping) and snapshot.get("revision_id"))
 
     def _make_loop(
         self, run: PersistedRun, *, checkpointer: BaseCheckpointSaver,
@@ -785,11 +679,6 @@ class PersistentHeritageHarness:
             spill_store=self._spill_store,
             tool_catalog=self._deps.require("tool_catalog"),
             research_digest_provider=self._research_digest_provider,
-            planning_gap=(partial(self._planning_gap_provider, run.thread_id, run.user_id)
-                          if self._planning_gap_provider is not None else None),
-            planning_claim_snapshot=(
-                partial(self._planning_claim_snapshot_provider, run.thread_id, run.user_id)
-                if self._planning_claim_snapshot_provider is not None else None),
             defer_terminal=True,
         )
 
@@ -908,8 +797,7 @@ class PersistentHeritageHarness:
                 thread_id=run.thread_id,
                 evidence=knowledge_evidence,
             )
-            claim_baseline, claim_active = self._planning_claim_seed(
-                run, execution_context, allowed_tools)
+            planning_has_revision = self._planning_has_revision_seed(run)
             loop = self._make_loop(
                 run, checkpointer=await self._runtime_checkpointer(),
                 execution_context=execution_context,
@@ -921,15 +809,11 @@ class PersistentHeritageHarness:
                 user_input=user_input,
                 recovery=recovery,
                 context=context,
-                allowed_tools=self._narrow_tool_surface(
-                    allowed_tools, user_input=user_input,
-                    execution_context=execution_context, run_id=run_id,
-                    thread_id=run.thread_id, actor_user_id=run.user_id),
+                allowed_tools=allowed_tools,
                 planning_active=(resume_answer is None and not (restore_tool_round or restore_execution)
-                                 and self._planning_in_progress(run, user_input, execution_context,
-                                                                recovery, allowed_tools)),
-                planning_claim_baseline=claim_baseline,
-                planning_claim_active=claim_active,
+                                 and self._planning_context_seeded(run, execution_context,
+                                                                   recovery)),
+                planning_has_revision=planning_has_revision,
                 resume_answer=resume_answer, resume_answers=resume_answers,
                 restore_tool_round=restore_tool_round,
                 restore_execution=restore_execution,

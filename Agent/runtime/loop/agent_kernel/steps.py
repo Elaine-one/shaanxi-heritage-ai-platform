@@ -25,7 +25,7 @@ _LOG = logging.getLogger(__name__)
 from Agent.core.contracts import ErrorCode, EventType, utc_now
 
 from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model import ModelRequest, ToolCallRequest, parse_turn_claim
+from Agent.runtime.model import ModelRequest, ToolCallRequest
 from Agent.runtime.run_context import ExecutionHistoryReader, iter_history_entries
 from Agent.runtime.model_accounting import (
     RESERVATION_SHORTFALL_MESSAGE,
@@ -34,7 +34,12 @@ from Agent.runtime.model_accounting import (
 )
 from Agent.runtime.stage_journal import STAGE_VERSION, digest
 from Agent.runtime.tools import ToolResult
-from Agent.runtime.task_policy import SAVED_TASK_STATUSES, task_saved_before_provider_failure, task_terminal_content
+from Agent.runtime.task_policy import (
+    SAVED_TASK_STATUSES,
+    task_saved_before_provider_failure,
+    task_terminal_content,
+    visible_claim_correction,
+)
 from Agent.runtime.visible_text import VisibleTextRedactor, redact_visible_text
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 from Agent.runtime.types import InteractionRequest
@@ -290,6 +295,42 @@ def _validate_stage_output(state: Mapping[str, Any], output: Mapping[str, Any],
 
 
 
+def _edit_call_targets(call: ToolCallRequest) -> set[str]:
+    """Extract stable target identifiers of an edit call (for failure tracking)."""
+    args = dict(call.arguments or {})
+    name = call.name
+    targets: set[str] = set()
+
+    def add_day(value) -> None:
+        if isinstance(value, int) and not isinstance(value, bool):
+            targets.add(f"day:{value}")
+
+    if name == "replace_itinerary_days":
+        for day in args.get("days") or ():
+            if isinstance(day, Mapping):
+                add_day(day.get("day_index"))
+    elif name == "add_activities":
+        add_day(args.get("day_index"))
+        for act in args.get("activities") or ():
+            if isinstance(act, Mapping):
+                add_day(act.get("day_index"))
+    elif name in {"update_activity", "remove_activities", "reorder_activities", "move_activity"}:
+        activity_ids = []
+        if isinstance(args.get("activity_id"), str) and args.get("activity_id"):
+            activity_ids.append(args["activity_id"])
+        if isinstance(args.get("activity_ids"), (list, tuple)):
+            activity_ids.extend(str(item) for item in args["activity_ids"] if item)
+        if activity_ids:
+            targets.update(f"activity:{item}" for item in activity_ids)
+        else:
+            add_day(args.get("day_index"))
+        if name == "move_activity":
+            add_day(args.get("target_day_index"))
+    if not targets:
+        targets.add(f"tool:{name}")
+    return targets
+
+
 def _loop_config(rt) -> LoopDetectionConfig:
     """读取全局循环阈值并校验每个工具生效的覆盖值。"""
     overrides, _ignored = parse_overrides(
@@ -303,158 +344,9 @@ def _loop_config(rt) -> LoopDetectionConfig:
     ))
 
 
-def _claim_issue_nudge(issue: str | None) -> str | None:
-    """声明存在但未被采纳时的可纠正提示（安全枚举，不含模型原文）。"""
-    if issue == "mixed_with_tools":
-        return (
-            "上一轮的 submit_turn_claim 与普通工具同轮提交，未被采纳。"
-            "请先完成工具轮，再在最终回答中单独调用 submit_turn_claim。")
-    if issue == "with_interaction":
-        return (
-            "上一轮的 submit_turn_claim 与 ask_user 同轮提交，用户澄清优先。"
-            "收到回答后，请在最终回答中单独调用 submit_turn_claim。")
-    if issue == "nonterminal_finish":
-        return (
-            "上一轮回复没有正常结束，submit_turn_claim 未被采纳。"
-            "请重新给出完整终答并单独提交声明。")
-    if issue == "invalid_arguments":
-        return (
-            "submit_turn_claim 参数不合法：mode 只能为 changed/no_change/"
-            "answer_only；changed 必须给出本 Run 成功保存返回的 revision_id，"
-            "no_change 必须给出已登记 reason，answer_only 不带 revision_id 或 "
-            "reason；一次终答只能声明一次。")
-    return None
-
-
-def _planning_claim_decision(ctx: KernelContext, state: Mapping[str, Any],
-                             raw: Any, issue: str | None = None) -> dict[str, Any]:
-    """终答声明 → 系统裁决（唯一语义入口）。
-
-    声明只解释本轮；保存状态、版本与最终呈现由本 Run 回执与当前 owner
-    权威快照决定。无法读取权威状态时 fail closed，不把旧成功路径当默认。
-    ``raw`` 缺失但 ``issue`` 存在表示模型提交了未被采纳的声明：必须与
-    “完全没有声明”区分，否则模型只会收到重复的同一提示。
-    """
-    rt = ctx.rt
-    receipts = state.get("turn_claim_receipts")
-    receipts = receipts if isinstance(receipts, Mapping) else {}
-    read = receipts.get("read") if isinstance(receipts.get("read"), Mapping) else None
-    write = receipts.get("write") if isinstance(receipts.get("write"), Mapping) else None
-    write_status = receipts.get("write_status")
-    snapshot = None
-    provider = getattr(rt, "planning_claim_snapshot", None)
-    if provider is not None:
-        try:
-            snapshot = provider()
-        except Exception as exc:  # noqa: BLE001 — 权威读取失败不得降级为成功
-            _LOG.warning("turn claim snapshot unavailable: %s", type(exc).__name__)
-            snapshot = None
-    baseline = state.get("turn_claim_baseline")
-    baseline = baseline if isinstance(baseline, Mapping) else {}
-    if not isinstance(snapshot, Mapping):
-        return {"kind": "incomplete", "facts": {},
-                "text": "当前无法读取行程的权威状态，本轮不能确认保存结果。"}
-    current_revision = snapshot.get("revision_id")
-    current_version = snapshot.get("requirements_version")
-    facts = {"gap": snapshot.get("gap")}
-
-    # 强义务：明确交付接续、本 Run 实际编辑尝试、或需求版本已变化。
-    # planning_active 只是预算档（加载规划技能也会置位），不独立构成强义务。
-    strong = bool(state.get("planning_delivery_requested"))
-    if write is not None or write_status == "failed":
-        strong = True
-    if (baseline.get("exists") and baseline.get("requirements_version") is not None
-            and current_version != baseline.get("requirements_version")):
-        strong = True
-
-    if raw is None:
-        nudge = _claim_issue_nudge(issue)
-        if nudge is None:
-            if not strong:
-                # 弱上下文（有工作稿但本轮无交付义务）：普通咨询按原语义
-                # 完成，不要求声明，也不声称已交付/已保存。
-                return {"kind": "complete", "facts": facts}
-            return {"kind": "no_claim", "facts": facts, "nudge": (
-                "本轮是终答：必须同时调用 submit_turn_claim 声明本轮结果。"
-                "changed 需给出本 Run 成功保存返回的 revision_id；no_change 需给出 "
-                "reason（已满足/有意回退/受阻）；本轮没有写入时用 answer_only。"
-                "没有本 Run 保存回执不得声称已修改。")}
-        if not strong:
-            return {"kind": "complete", "facts": facts}
-        return {"kind": "invalid", "facts": facts, "nudge": nudge}
-    claim = None
-    if isinstance(raw, Mapping):
-        try:
-            claim = parse_turn_claim(raw)
-        except (TypeError, ValueError):
-            claim = None
-    if claim is None:
-        if not strong:
-            return {"kind": "complete", "facts": facts}
-        return {"kind": "invalid", "facts": facts, "nudge": (
-            "submit_turn_claim 参数不合法：mode 只能为 changed/no_change/"
-            "answer_only；changed 必须给 revision_id，no_change 必须给已登记 "
-            "reason，answer_only 不带其它字段。")}
-
-    if claim.mode == "answer_only":
-        if strong:
-            return {"kind": "incomplete", "facts": facts, "text": (
-                "本轮仍有未完成的行程交付（接续排程、实际编辑或条件已更新），"
-                "不能按普通咨询结束。")}
-        return {"kind": "complete", "facts": facts}
-
-    if claim.mode == "changed":
-        if write is None:
-            text = "本轮没有成功保存的记录，无法确认行程修改已保存。"
-        elif write_status != "ok":
-            text = "本轮最后一次保存没有成功，无法确认行程修改已保存。"
-        elif claim.revision_id != write.get("revision_id"):
-            text = "本轮提交的工作版本不是成功保存的版本，无法确认修改已保存。"
-        elif current_revision != claim.revision_id:
-            text = "本轮提交的工作版本不是当前行程版本，请以最新行程为准。"
-        elif write.get("requirements_version") != current_version:
-            text = "保存后行程条件又有更新，需要按最新条件重新核对。"
-        else:
-            return {"kind": "complete", "facts": facts}
-        return {"kind": "incomplete", "facts": facts, "text": text}
-
-    # no_change(reason=blocked)：本轮未完成交付，如实收尾但不能算保存完成。
-    if claim.reason == "blocked":
-        return {"kind": "incomplete", "facts": facts, "text": (
-            "本轮没有完成行程修改；当前行程仍是上一次保存的版本。")}
-
-    if claim.reason == "already_satisfied":
-        if read is None:
-            text = "本轮没有成功读取当前行程，无法确认行程已满足要求。"
-        elif read.get("revision_id") != current_revision:
-            text = "本轮读取的行程已不是当前版本，不能据此确认状态。"
-        elif read.get("requirements_version") != current_version:
-            text = "行程条件已更新，本轮读取的内容已过期。"
-        else:
-            return {"kind": "complete", "facts": facts}
-        return {"kind": "incomplete", "facts": facts, "text": text}
-
-    # intentional_revert：真实本 Run 写回执 + 最终内容指纹回到请求开始版本。
-    if write is None or write_status != "ok":
-        text = "本轮没有成功保存修改，无法确认回到原版本。"
-    elif write.get("revision_id") != current_revision:
-        text = "回退后的行程不是当前版本，不能确认最终状态。"
-    elif (not baseline.get("payload_digest")
-            or snapshot.get("payload_digest") != baseline.get("payload_digest")):
-        text = "当前行程内容与本次请求开始时的版本不一致，不能算回到原状。"
-    elif write.get("requirements_version") != current_version:
-        text = "保存后行程条件又有更新，需要按最新条件重新核对。"
-    else:
-        return {"kind": "complete", "facts": facts}
-    return {"kind": "incomplete", "facts": facts, "text": text}
-
-
 #: 一次性提示状态位映射（kind → state 键）：新增提示只加一行映射与
 #: 对应分支，不再散写字段名。列表型提示（按工具/按标记）不在此列。
 _NUDGE_FIELDS = {
-    "planning_delivery": "planning_delivery_nudged",
-    "turn_claim": "turn_claim_nudged",
-    "empty_final": "empty_final_nudged",
     "task_completion": "task_completion_nudged",
     "silent_done": "silent_done_nudged",
 }
@@ -475,11 +367,12 @@ def _continuation_reserve_seconds(rt) -> float:
 
 
 def _wall_clock_call_limits(rt, deadline, base_output_limit: int) -> tuple[bool, int]:
-    """统一墙钟收尾/输出上限：剩余不足安全下限则不发起下一次模型调用。
+    """墙钟闸门：剩余不足安全下限则不发起下一次模型调用。
 
-    以当前 Run 墙钟上限推导一个最小收尾余量，并用保守吞吐（35 token/s）
-    把单步输出上限压到剩余可用时间内能完成的量；避免 16k 输出/思考在只剩
-    十几秒时仍发起调用、被 deadline 杀死而零产出。
+    只做“是否还有时间发起一次调用”的闸门，不再按保守吞吐压缩单步输出
+    上限。旧实现用 ``35 tok/s * 剩余时间`` 压低输出额度，遇到慢推理模型时
+    额度很快被 reasoning 吃掉，造成正文截断与工具参数截断；单步输出由
+    预算派生的 ``base_output_limit`` 决定。
     """
     wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
     # 极小墙钟（测试/受控场景）下限不得高于总预算的一半，否则首次调用即被拦。
@@ -493,14 +386,11 @@ def _wall_clock_limits_for_remaining(remaining: float, floor: float,
     base = max(1, int(base_output_limit or 4096))
     if remaining <= floor:
         return True, 0
-    available = max(1.0, remaining - floor)
-    # 保守按 35 tok/s 估算可完成输出；下限 256 防止工具参数被折断。
-    cap = max(256, int(available * 35))
-    return False, max(256, min(base, cap))
+    return False, base
 
 
 def _wall_clock_gate_note(task, state: Mapping[str, Any]) -> str:
-    receipts = state.get("turn_claim_receipts")
+    receipts = state.get("working_receipts")
     write = receipts.get("write") if isinstance(receipts, Mapping) else None
     write_ok = (isinstance(receipts, Mapping) and receipts.get("write_status") == "ok"
                 and isinstance(write, Mapping))
@@ -534,67 +424,40 @@ def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: in
                   > _continuation_reserve_seconds(rt))
 
 
-def _visible_stream_active(*, task: Any, planning_delivery: bool,
-                           claim_active: bool) -> bool:
-    """可见正文 sink 是否打开（唯一判据）。
+def _visible_stream_active(*, task: Any, planning_active: bool) -> bool:
+    """可见正文 sink 是否打开。
 
-    provider 的 ``streamed`` 只表示该次调用使用流式传输，不表示增量已经
-    投影给用户：规划交付核对、终答声明核对与报告任务都会关闭可见 sink。
-    这些路径必须由 after_model 在裁决后整段投影，不能依赖 ``streamed``。
+    报告任务与规划上下文的终答需要在投影前做事实核对（错误成功宣言纠正、
+    保存回执兜底），因此关闭可见 sink 由 after_model 整段投影；普通对话
+    维持流式。provider 的 ``streamed`` 只表示传输方式，不能证明已投影。
     """
-    return task is None and not planning_delivery and not claim_active
+    return task is None and not planning_active
 
 
-def _decide_terminal(*, task_present: bool = False, planning_delivery: bool,
-                     claim_active: bool, gap: str | None, truncated: bool,
-                     budget_exhausted: bool = False,
-                     claim_kind: str | None = None) -> dict[str, Any] | None:
-    """终态裁决（纯函数；规则自上而下，第一条命中生效）。
+def _decide_terminal(*, task_present: bool = False, planning_active: bool = False,
+                     truncated: bool = False,
+                     budget_exhausted: bool = False) -> dict[str, Any] | None:
+    """终态事实（纯函数）。
 
-    1. 任务路径不归本裁决器（终态由任务策略在调用方自建）→ None；
-    2. 声明核对未完成（claim_kind == "incomplete"）→ incomplete；
-    3. 预算/长度中断：声明激活一律 incomplete；规划交付截断一律
-       incomplete，未截断按覆盖缺口（有缺口 incomplete、无缺口
-       complete）；纯普通对话保持原空载荷语义；
-    4. 无中断且规划交付无缺口、声明未激活 → complete。
-
-    规划上下文的 incomplete 附带恢复契约 ``resume_kind``：预算收尾为
-    planning_budget，其余未完成为 planning_continue；门面据此落
-    RecoveryState，下一次「继续」优先读契约（旧终端无契约时保留
-    历史回查兜底）。
-
-    优先级注记：``claim_kind`` 结论短路于中断口径——调用方须保证
-    complete 只在非截断终答上产生（现有守卫如此）；未知 claim_kind
-    属编程错误，直接拒绝而不是静默落入中断规则。
+    任务路径由任务策略自建终态；任务外只有预算/长度中断会标记未完成并
+    附带规划恢复契约（供「继续」恢复规划段预算）。正常终答不写业务裁决：
+    本轮任务是否完成、工作稿是否保存、行程成熟度与报告可执行性分别由
+    模型回应、真实工具回执与 owner 状态呈现，不由程序按缺口替用户判定。
     """
-    if claim_kind not in (None, "complete", "incomplete"):
-        raise ValueError(f"未知终态声明类别: {claim_kind!r}")
     if task_present:
         return None
-    if claim_kind == "complete":
-        return {"business_outcome": "complete"}
-    if claim_kind == "incomplete":
-        result = {"business_outcome": "incomplete"}
-    elif claim_active:
-        result = {"business_outcome": "incomplete"}
-    elif planning_delivery:
-        result = {"business_outcome": (
-            "incomplete" if (truncated or gap) else "complete")}
-    else:
+    if not (truncated or budget_exhausted):
         return {}
-    if result.get("business_outcome") == "incomplete" and (planning_delivery or claim_active):
-        result["resume_kind"] = ("planning_budget" if budget_exhausted
-                                 else "planning_continue")
-    return result
+    if not planning_active:
+        return {}
+    return {"business_outcome": "incomplete",
+            "resume_kind": "planning_budget" if budget_exhausted else "planning_continue"}
 
 
-def _interrupted_terminal_payload(*, planning_delivery: bool,
-                                  claim_active: bool, gap: str | None,
-                                  truncated: bool,
+def _interrupted_terminal_payload(*, planning_active: bool, truncated: bool,
                                   budget_exhausted: bool = False) -> dict[str, Any]:
     """预算/长度中断的业务结算（_decide_terminal 的任务外薄包装）。"""
-    result = _decide_terminal(planning_delivery=planning_delivery,
-                              claim_active=claim_active, gap=gap,
+    result = _decide_terminal(planning_active=planning_active,
                               truncated=truncated,
                               budget_exhausted=budget_exhausted)
     return result or {}
@@ -631,26 +494,6 @@ def _project_final_answer(rt, ctx: KernelContext, state: Mapping[str, Any],
     if visible_content:
         content_parts.append(visible_content)
     return content_parts
-
-
-def _planning_claim_summary(ctx: KernelContext, state: Mapping[str, Any],
-                            decision: Mapping[str, Any]) -> str:
-    """无声明/声明不成立时的用户可读收尾（不含内部协议词汇）。"""
-    receipts = state.get("turn_claim_receipts")
-    receipts = receipts if isinstance(receipts, Mapping) else {}
-    write = receipts.get("write") if isinstance(receipts.get("write"), Mapping) else None
-    write_ok = write is not None and receipts.get("write_status") == "ok"
-    lines: list[str] = []
-    text = str(decision.get("text") or "").strip()
-    if text:
-        lines.append(text)
-    write_line = "本轮行程修改已保存。" if write_ok else "本轮没有成功保存的行程修改。"
-    if write_line not in lines:
-        lines.append(write_line)
-    gap = (decision.get("facts") or {}).get("gap")
-    if gap and str(gap) not in lines:
-        lines.append(str(gap))
-    return "\n".join(lines)
 
 
 class AgentStepsMiddleware(AgentMiddleware):
@@ -775,8 +618,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 correlation_id=fatal.tool_call_id)
 
         # 按已结算结果统计连败，成功后清零。任一编辑工具保存成功即视为
-        # 本轮工作稿修改已落定：其它编辑工具的旧失败计数随之过期，否则
-        # planning_gap 会凭旧计数误判“本轮最后一次行程修改未保存”。
+        # 本轮工作稿修改已落定：其它编辑工具的旧失败计数随之过期，避免
+        # 旧失败计数继续污染失败止损提示。
         streaks = dict(working.get("tool_failure_streaks") or {})
         edit_ok_this_round = False
         for result in results:
@@ -799,16 +642,13 @@ class AgentStepsMiddleware(AgentMiddleware):
         advanced = False
         planning_active = bool(working.get("planning_active"))
         planning_has_revision = bool(working.get("planning_has_revision"))
-        planning_delivery_requested = bool(working.get("planning_delivery_requested"))
-        claim_draft_touched = False
+        receipts = dict(working.get("working_receipts") or {})
         for call, result in zip(calls, results):
             if call.tool_call_id in rejected_ids:
                 continue  # 拒绝结果参与完成核对，未执行的调用不计作进度
             if call.name in EDIT_TOOL_NAMES:
-                # 编辑意图已经明确，修正非法参数仍属于规划执行；保存进度
-                # 则只由成功回执决定，不能把失败当成已推进。
+                # 使用编辑工具即进入规划预算档（失败也说明在改稿）。
                 planning_active = True
-                planning_delivery_requested = True
             signature = tool_call_signature(
                 {"name": call.name, "arguments": call.arguments})
             signatures[signature] = int(signatures.get(signature, 0)) + 1
@@ -821,16 +661,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             if (result.ok and call.name == "load_skill" and isinstance(result.content, dict)
                     and result.content.get("name") in {"travel-planning", "plan-revision"}):
                 planning_active = True
-            if (result.ok and call.name in {"start_planning", "update_draft"}
-                    and isinstance(result.content, dict)
-                    and result.content.get("ready") is True):
-                # 关键路线条件已具备（ready 仅由关键条件决定）即进入规划
-                # 交付义务；预算/偏好等非关键建议项不再阻塞。
-                planning_delivery_requested = True
-            if result.ok and call.name in {"start_planning", "update_draft"}:
-                # 规划草稿已在本 Run 建立/更新：即使还没有工作版本，也进入
-                # 终答声明协议（首次规划不能漏）。
-                claim_draft_touched = True
             if (result.ok and call.name in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
                     and isinstance(result.content, dict)
                     and result.content.get("working_revision_id")):
@@ -838,60 +668,68 @@ class AgentStepsMiddleware(AgentMiddleware):
             descriptor = rt.executor.get_descriptor(result.name)
             if result.ok and descriptor is not None and descriptor.mutation_scope and not descriptor.task_activation:
                 advanced = True
-        # 终答声明回执：只记本 Run 真实执行过的读/写结果，不把模型文字或
-        # 历史轮次当成凭证。写入失败同样记录（最后一次尝试失败时，旧成功
-        # 不能冒充最终保存）。规划上下文在本 Run 首次出现时激活协议。
-        claim_receipts = dict(working.get("turn_claim_receipts") or {})
-        allowed = getattr(rt, "allowed_tools", None)
-        claim_configured = bool(
-            getattr(rt, "planning_claim_configured", False)
-            and (allowed is None
-                 or ({READ_WORKING_DRAFT} <= set(allowed)
-                     and bool(EDIT_TOOL_NAMES & set(allowed)))))
-        if claim_configured:
-            for call, result in zip(calls, results):
-                if call.name not in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}:
+        # 工具回执：只记本 Run 真实执行过的读/写结果，不把模型文字或历史
+        # 轮次当成凭证。写入失败同样记录（最后一次尝试失败时，旧成功不能
+        # 冒充最终保存）；下游据此核对用户可见结果与报告前置条件。
+        for call, result in zip(calls, results):
+            if call.name not in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}:
+                continue
+            if call.tool_call_id in rejected_ids:
+                # 被阶段/权限门拒绝的调用从未执行，不计作真实编辑回执。
+                continue
+            content = result.content if isinstance(result.content, Mapping) else {}
+            revision = content.get("working_revision_id")
+            rejected = False
+            if call.name in EDIT_TOOL_NAMES:
+                receipts["edit_attempts"] = int(receipts.get("edit_attempts") or 0) + 1
+                if (rejected or not result.ok
+                        or not isinstance(revision, str) or not revision):
+                    receipts["edit_failures"] = int(receipts.get("edit_failures") or 0) + 1
+                    receipts["write_status"] = "failed"
+                    error_text = str(result.error_message or result.error_code or "")[:300]
+                    receipts["last_edit_failure"] = error_text
+                    failures = list(receipts.get("unresolved_edit_failures") or ())
+                    failures.append({"tool": call.name,
+                                     "targets": sorted(_edit_call_targets(call)),
+                                     "error": error_text})
+                    receipts["unresolved_edit_failures"] = failures[-8:]
                     continue
-                content = result.content if isinstance(result.content, Mapping) else {}
-                revision = content.get("working_revision_id")
-                rejected = call.tool_call_id in rejected_ids
-                if call.name in EDIT_TOOL_NAMES:
-                    if (rejected or not result.ok
-                            or not isinstance(revision, str) or not revision):
-                        claim_receipts["write_status"] = "failed"
+                receipts["edit_successes"] = int(receipts.get("edit_successes") or 0) + 1
+                change = content.get("change_summary")
+                since = (change.get("since_run_start")
+                         if isinstance(change, Mapping) else None)
+                receipts["write"] = {
+                    "revision_id": revision,
+                    "requirements_version": content.get("requirements_version"),
+                    "baseline_revision_id": (since.get("baseline_revision_id")
+                                             if isinstance(since, Mapping) else None),
+                    "saved_statement": (change.get("saved_statement")
+                                        if isinstance(change, Mapping)
+                                        and isinstance(change.get("saved_statement"), str)
+                                        else None),
+                }
+                receipts["write_status"] = "ok"
+                # 目标级失败消解：只有覆盖了失败目标的成功编辑才算解决，
+                # 无关的成功编辑不能抹掉仍未完成的修改（复合请求正确性）。
+                success_targets = _edit_call_targets(call)
+                remaining = []
+                for failure in receipts.get("unresolved_edit_failures") or ():
+                    failed_targets = set(failure.get("targets") or ()) if isinstance(failure, Mapping) else set()
+                    if failed_targets and failed_targets <= success_targets:
                         continue
-                    change = content.get("change_summary")
-                    since = (change.get("since_run_start")
-                             if isinstance(change, Mapping) else None)
-                    claim_receipts["write"] = {
-                        "revision_id": revision,
-                        "requirements_version": content.get("requirements_version"),
-                        "baseline_revision_id": (since.get("baseline_revision_id")
-                                                 if isinstance(since, Mapping) else None),
-                        "saved_statement": (change.get("saved_statement")
-                                            if isinstance(change, Mapping)
-                                            and isinstance(change.get("saved_statement"), str)
-                                            else None),
-                    }
-                    claim_receipts["write_status"] = "ok"
+                    remaining.append(failure)
+                if remaining:
+                    receipts["unresolved_edit_failures"] = remaining
                 else:
-                    if (rejected or not result.ok
-                            or not isinstance(revision, str) or not revision):
-                        continue
-                    claim_receipts["read"] = {
-                        "revision_id": revision,
-                        "requirements_version": content.get("requirements_version"),
-                    }
-        claim_active = bool(working.get("turn_claim_active"))
-        if claim_configured and not claim_active:
-            baseline = working.get("turn_claim_baseline")
-            if ((isinstance(baseline, Mapping) and baseline.get("exists"))
-                    or claim_receipts.get("read")
-                    or claim_receipts.get("write")
-                    or claim_receipts.get("write_status")
-                    or planning_has_revision
-                    or claim_draft_touched):
-                claim_active = True
+                    receipts.pop("unresolved_edit_failures", None)
+            else:
+                if (rejected or not result.ok
+                        or not isinstance(revision, str) or not revision):
+                    continue
+                receipts["read"] = {
+                    "revision_id": revision,
+                    "requirements_version": content.get("requirements_version"),
+                }
         if len(signatures) > _MAX_TRACKED_SIGNATURES:
             for stale in list(signatures)[:-_MAX_TRACKED_SIGNATURES]:
                 signatures.pop(stale, None)
@@ -912,15 +750,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             results=apply_tool_spill(rt, ctx, results),
             continuation=working.get("pending_tool_continuation"),
         ))
-        if (planning_active and not planning_has_revision
-                and any(call.name not in _PLANNING_TOOL_NAMES
-                        | {"ask_user", "load_skill", "search_tools"} for call in calls)):
-            # 工作稿还是空的：把“先落框架”放在刚结束的工具结果之后（紧邻下一次
-            # 模型决策），而不是只在系统提醒里重复；一旦有首个工作版本即停止。
-            history.append(system_note_entry(
-                "工作稿尚未保存。请先调用 replace_itinerary_days 保存框架：可用已知条件"
-                "先排城市/主题级锚点（每天至少一条，地点或项目未核实可留空并标待核实），"
-                "保存后再针对具体缺口补查资料和增量更新；不要先批量检索所有日期再一次性落稿。"))
         if reused_calls:
             identifiers: list[str] = []
             for identity in reused_calls:
@@ -962,9 +791,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             "no_progress_rounds": no_progress_rounds,
             "planning_active": planning_active,
             "planning_has_revision": planning_has_revision,
-            "planning_delivery_requested": planning_delivery_requested,
-            "turn_claim_active": claim_active,
-            "turn_claim_receipts": claim_receipts,
+            "working_receipts": receipts,
             "batch_plan": {},
         }
         # 辅助审阅调用的用量并入同一 Run 计数。
@@ -1015,35 +842,16 @@ class AgentStepsMiddleware(AgentMiddleware):
             prompt=str(payload.get("prompt") or ""),
             answer=answer_text,
         ))
-        # 报告任务由阶段策略提供指导。规划优先接续工作稿，普通咨询复用研究记录。
+        # 报告任务由阶段策略提供指导；非任务轮只给事实性恢复说明。
         if _lookup_task(ctx) is None:
-            if bool(working.get("planning_active")):
-                history.append(system_note_entry(
-                    "已从中断恢复，用户已回答澄清问题。接下来继续推进规划，"
-                    "不要再重复研究：若会话已有工作稿，先用 read_working_draft"
-                    " 确认当前版本、已覆盖日期与待核实项，再按返回的 expected_revision_id"
-                    " 增量补齐缺口；若还没有工作稿，先用 start_planning 建立规划，"
-                    "再用 replace_itinerary_days 保存可讨论的框架，随后逐日补充细节。"
-                    "已查过的资料用 read_thread_research 复用，不要重新查询同一内容。"))
-            else:
-                history.append(system_note_entry(
-                    "已从中断恢复。本会话已查过的资料用 read_thread_research "
-                    "复用，不要重新查询同一内容。"))
+            history.append(system_note_entry(
+                "已从中断恢复，用户已回答澄清问题；本会话已查过的资料可用 "
+                "read_thread_research 复用，避免重复查询同一内容。"))
         return {
             "user_input": answer_text,
             "interaction_history": qa_history,
             "model_history": _jsonable(history),
             "interaction": None,
-            # 规划草稿/工作稿已在本 Run 建立时的用户回答 = 继续排程的授权：
-            # 即使此前没有编辑尝试或 ready=False，也建立交付义务。仅加载技能
-            # 而未触碰草稿的纯条件讨论不因 Ask 升级为交付义务。
-            "planning_delivery_requested": bool(
-                working.get("planning_delivery_requested")
-                or (working.get("planning_active")
-                    and (working.get("planning_has_revision")
-                         or working.get("turn_claim_active")))),
-            "planning_delivery_nudged": False,
-            "planning_delivery_note_sent": False,
             "deadline_nudged": False,
             "deadline": _extend_deadline_over_pause(working),
             "suspended_at": None,
@@ -1242,7 +1050,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     command=Command(update={
                         key: output[key] for key in
                         ("model_steps", "total_tokens", "task_finalizing",
-                         "deadline_nudged", "planning_delivery_note_sent",
+                         "deadline_nudged",
                          "tool_failure_nudged", "no_progress_nudged",
                          "loop_warning_pending",
                          "conversation_context_checkpoint")
@@ -1342,37 +1150,12 @@ class AgentStepsMiddleware(AgentMiddleware):
             failure_nudged.add(tool_name)
         progress_notes, progress_nudged = _progress_notes(state, task)
         loop_note = [system_note_entry(loop_pending)] if loop_pending else []
-        claim_note = (system_note_entry(str(state.get("turn_claim_note") or ""))
-                      if state.get("turn_claim_note") else None)
         request_notes = ([budget_nudge] if budget_nudge else []) + (
             [deadline_nudge] if deadline_nudge else []) + loop_note + failure_notes + progress_notes
-        if claim_note is not None:
-            request_notes.append(claim_note)
         # C71 §5：任务状态每步注入（临时注，不进持久历史）。
         request_notes = _current_task_note(task) + request_notes
-        planning_delivery = task is None and state.get("planning_delivery_requested")
-        claim_active = (bool(state.get("turn_claim_active"))
-                        and getattr(rt, "planning_claim_configured", False))
-        stream_visible = _visible_stream_active(
-            task=task, planning_delivery=bool(planning_delivery),
-            claim_active=claim_active)
-        planning_delivery_note_sent = bool(state.get("planning_delivery_note_sent"))
-        if planning_delivery and not planning_delivery_note_sent:
-            # 每个规划交付段只提示一次：Ask 恢复后 start_planning 才激活本轮
-            # 规划意图时同样要收到「先落稿、再补查」的提醒（此前只在
-            # model_steps==0 注入，Ask 之后恢复的会话永远收不到）。
-            request_notes.append(system_note_entry(
-                "用户委托你排定这趟行程。若还没有工作稿，先调用 replace_itinerary_days 保存日期框架"
-                "（每天至少一条城市/主题锚点，地点或项目未核实可留空标待核实），保存后再围绕缺口"
-                "逐日补查和补充；不要在保存前批量检索所有日期，也不要等所有细节查全再一次性保存。"
-                "明确留作休息或自由活动的日期用 rest 保存，时间和地点可留空；尚未想好怎么排的日期"
-                "不要拿休息占位。普通待核实事项可以保留说明，只有影响行程且无法合理代用户决定时才提问。"))
-            planning_delivery_note_sent = True
-        if (planning_delivery and rt.planning_gap is not None and "sterile" in progress_nudged
-                and "sterile" not in (state.get("no_progress_nudged") or [])):
-            gap = rt.planning_gap()
-            if gap:
-                request_notes.append(system_note_entry(f"当前已保存的行程：{gap}"))
+        planning_active = bool(state.get("planning_active"))
+        stream_visible = _visible_stream_active(task=task, planning_active=planning_active)
         # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
         # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
         if int(state.get("model_steps", 0)) <= 3 and task is None:
@@ -1439,7 +1222,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             usage_receipts=rt.usage_receipts,
             allowed_tools=_stage_allowed_tools(rt, task),
             task_key=task.key if task else None,
-            turn_claim_enabled=claim_active,
             stream_sink=(emit_stream_delta if stream_visible else None),
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
         )
@@ -1523,13 +1305,9 @@ class AgentStepsMiddleware(AgentMiddleware):
                 + carried,
             "task_finalizing": finalizing,
             "deadline_nudged": bool(state.get("deadline_nudged")) or deadline_nudge is not None,
-            "planning_delivery_note_sent": planning_delivery_note_sent,
             "tool_failure_nudged": sorted(failure_nudged),
             "no_progress_nudged": list(progress_nudged),
         }
-        if state.get("turn_claim_note"):
-            # 一次性纠正注只进入刚刚结束的模型调用，不留在持久历史里。
-            model_step_update["turn_claim_note"] = ""
         if loop_pending:
             model_step_update["loop_warning_pending"] = ""
         if overflow_retried and overflow_checkpoint is not None:
@@ -1600,43 +1378,24 @@ class AgentStepsMiddleware(AgentMiddleware):
         meta = dict(last.response_metadata or {})
         task = _lookup_task(ctx)
         updates: dict[str, Any] = {}
-        check_planning = task is None and state.get("planning_delivery_requested")
-        claim_active = (task is None and bool(state.get("turn_claim_active"))
-                        and getattr(rt, "planning_claim_configured", False))
+        planning_active = task is None and bool(state.get("planning_active"))
         truncated = view["finish_reason"] == "length"
-        # 只有可见 sink 真正打开时，provider 的 streamed 增量才等于
-        # “用户已经看到”；核对/报告任务关闭 sink，正文必须在此补投影。
+        # 报告任务与规划上下文的终答在投影前需按回执核对事实，因此关闭可见
+        # sink 由此处整段投影；普通对话维持流式。provider 的 streamed 只
+        # 表示传输方式，不能证明已投影。
         stream_visible = _visible_stream_active(
-            task=task, planning_delivery=bool(check_planning),
-            claim_active=claim_active)
+            task=task, planning_active=planning_active)
         streamed_to_user = bool(view["streamed"]) and stream_visible
-        # 迁移投影的结构消息（heritage_projected）已由旧 model_step 投影过
-        # 同文；声明核对失败时同样不能重复投影。
+        # 迁移投影的结构消息（heritage_projected）已由旧 model_step 投影过同文。
         projected = bool(meta.get("heritage_projected"))
-
-        def planning_gap():
-            # 工具结算写入失败计数，恢复时沿用同一结果。
-            _streaks = state.get("tool_failure_streaks") or {}
-            edit_failed = any(_streaks.get(name) for name in EDIT_TOOL_NAMES)
-            coverage_gap = rt.planning_gap() if rt.planning_gap is not None else None
-            if not edit_failed:
-                return coverage_gap
-            failed_edit = "本轮最后一次行程修改未保存。"
-            return failed_edit + (coverage_gap or "")
 
         # 模型节点可在实际调用之前结束，此时沿用节点附带的终态。
         if meta.get("heritage_note") is not None:
             _check_cancelled(ctx)
             note = str(meta.get("heritage_note") or "")
             if meta.get("heritage_budget_exhausted"):
-                gap = planning_gap() if check_planning else None
-                if check_planning and gap:
-                    note += "\n\n" + gap
-                # 与长度截断共用同一结算口径：规划交付按覆盖缺口，声明协议
-                # 已激活但终答未能核对时不得落到默认 complete。
                 outcome = _interrupted_terminal_payload(
-                    planning_delivery=bool(check_planning),
-                    claim_active=claim_active, gap=gap, truncated=False,
+                    planning_active=bool(planning_active), truncated=False,
                     budget_exhausted=True)
                 if outcome:
                     updates["terminal_payload"] = outcome
@@ -1663,126 +1422,28 @@ class AgentStepsMiddleware(AgentMiddleware):
         model_steps = int(state.get("model_steps", 0))
         total_tokens = int(state.get("total_tokens", 0))
 
-        if check_planning and not truncated and view["done"] and not view["tool_calls"]:
-            _check_cancelled(ctx)
-            gap = planning_gap()
-            if gap:
-                can_continue = (
-                    not _nudge_used(state, "planning_delivery")
-                    and _can_continue_one_more_step(
-                        rt, state, model_steps=model_steps, total_tokens=total_tokens))
-                if can_continue:
-                    history = history_from_state(state, decode_call=_tool_call_from_dict,
-                                                 decode_result=_tool_result_from_dict)
-                    history.append(system_note_entry(
-                        f"核对实际保存的行程：{gap} 优先用已有事实补齐并保存；"
-                        "没有依据的具体地点或时间不要编造，可保留待核实并在答复中说明；"
-                        "有意留白可记为休息；确实需要用户决定才能推进时用 ask_user 询问。"))
-                    return {"model_history": _jsonable(history), "planning_delivery_nudged": True,
-                            "jump_to": "model"}
-                # 缺口提示只能追加，不能替换模型已经给出的可读回答：
-                # 先投影本轮终答正文（与下方声明核对失败分支同一口径），
-                # 再追加系统缺口；否则用户只看到一条无上下文的缺口句。
-                parts = _project_final_answer(
-                    rt, ctx, state, view, projected=projected,
-                    streamed_to_user=streamed_to_user)
-                text = "\n\n" + gap if parts else gap
-                rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                                  type=EventType.CONTENT_DELTA, payload={"text": text})
-                return {"content_parts": parts + [text],
-                        "terminal_payload": _decide_terminal(
-                            task_present=task is not None,
-                            planning_delivery=True, claim_active=claim_active,
-                            gap=gap, truncated=False)}
-            # 声明协议激活时由下方声明裁决唯一决定终态，避免覆盖缺口
-            # 与声明各写一次 complete/incomplete 互相覆盖。
-            if not claim_active:
-                updates["terminal_payload"] = _decide_terminal(
-                    task_present=task is not None,
-                    planning_delivery=True, claim_active=False, gap=None,
-                    truncated=False)
-
-        # 终答声明协议：已有规划上下文时，纯文本终答不能直接宣称交付；声明
-        # 只解释本轮，完成仍由本 Run 回执与当前 owner 快照裁决。
-        if (task is None and claim_active
-                and not truncated and view["done"] and not view["tool_calls"]):
-            _check_cancelled(ctx)
-            decision = _planning_claim_decision(
-                ctx, state, view.get("turn_claim"),
-                issue=view.get("turn_claim_issue"))
-            if decision["kind"] in {"no_claim", "invalid"}:
-                # 声明提示与覆盖缺口补稿提示分离：覆盖缺口可能已经消耗过
-                # 自己的 nudge，不能让模型从未被要求声明就被判“无法核对”。
-                if (not _nudge_used(state, "turn_claim")
-                        and _can_continue_one_more_step(
-                            rt, state, model_steps=model_steps, total_tokens=total_tokens)):
-                    history = history_from_state(
-                        state, decode_call=_tool_call_from_dict,
-                        decode_result=_tool_result_from_dict)
-                    history.append(system_note_entry(
-                        decision.get("nudge")
-                        or "本轮终答必须调用 submit_turn_claim 提交结构化声明；"
-                           "没有本 Run 保存回执不得声称已修改。"))
-                    return {"model_history": _jsonable(history),
-                            "turn_claim_nudged": True, "jump_to": "model"}
-                decision = {"kind": "incomplete",
-                            "facts": decision.get("facts") or {},
-                            "text": decision.get("text")}
-            if decision["kind"] == "incomplete":
-                # 声明核对失败不能抹掉模型已经给出的可读回答：正文照常
-                # 投影，系统事实摘要追加在后，而不是替换正文。
-                content_parts = _project_final_answer(
-                    rt, ctx, state, view, projected=projected,
-                    streamed_to_user=streamed_to_user)
-                text = _planning_claim_summary(ctx, state, decision)
-                if content_parts:
-                    text = "\n\n" + text
-                rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                                  type=EventType.CONTENT_DELTA, payload={"text": text})
-                return {"content_parts": content_parts + [text],
-                        "terminal_payload": _decide_terminal(
-                            task_present=task is not None,
-                            planning_delivery=bool(check_planning),
-                            claim_active=True, gap=None, truncated=False,
-                            claim_kind="incomplete")}
-            if decision["kind"] == "complete":
-                # 本轮确有成功保存但终答正文为空（模型只提交了声明）：
-                # 先提示模型用面向用户的文字确认改动，避免已完成却沉默
-                # 收尾；再次为空时由下方回执保存表述兜底，不循环提示。
-                _receipts = state.get("turn_claim_receipts")
-                _receipts = _receipts if isinstance(_receipts, Mapping) else {}
-                _write = _receipts.get("write")
-                if (not state.get("content_parts") and not view.get("content")
-                        and isinstance(_write, Mapping)
-                        and _receipts.get("write_status") == "ok"
-                        and not _nudge_used(state, "empty_final")
-                        and _can_continue_one_more_step(
-                            rt, state, model_steps=model_steps, total_tokens=total_tokens)):
-                    history = history_from_state(
-                        state, decode_call=_tool_call_from_dict,
-                        decode_result=_tool_result_from_dict)
-                    history.append(system_note_entry(
-                        "本轮行程修改已成功保存。请用 2–3 句自然中文告诉用户："
-                        "行程已保存、主要安排或改动了什么、还有哪些待核实事项；"
-                        "不要只提交声明，也不要复述回执原文或字段名。"))
-                    return {"model_history": _jsonable(history),
-                            "empty_final_nudged": True, "jump_to": "model"}
-                updates["terminal_payload"] = _decide_terminal(
-                    task_present=task is not None,
-                    planning_delivery=bool(check_planning), claim_active=claim_active,
-                    gap=None, truncated=False, claim_kind="complete")
-
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。迁移投影的结构消息
         # （heritage_projected）不再投影——旧 model_step 已投影过同文。
         if (view["content"] and not projected
                 and (task is None or view["request_interaction"])
-                and not (truncated and (check_planning or task or claim_active))):
+                and not (truncated and (planning_active or task))):
+            # 模型正文声称已保存/已修改但本 Run 没有对应成功回执时，追加
+            # 确定性事实说明（不替换模型有用回答，不虚构改动细节）。
+            content_for_visible = view["content"]
+            if task is None and (planning_active or state.get("working_receipts")):
+                receipts = state.get("working_receipts")
+                correction = visible_claim_correction(
+                    content_for_visible,
+                    receipts if isinstance(receipts, Mapping) else {})
+                if correction:
+                    text = str(content_for_visible).rstrip()
+                    content_for_visible = (text + "\n\n" + correction) if text else correction
             visible = ctx.visible if isinstance(ctx.visible, VisibleTextRedactor) else VisibleTextRedactor()
             # Provider 的 streamed 只是传输方式；核对/报告路径关闭了可见
             # sink，这些路径即使 streamed=True 也必须整段缓冲后投影。
             if not streamed_to_user:
-                safe = visible.feed(view["content"])
+                safe = visible.feed(content_for_visible)
                 if safe:
                     rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                         type=EventType.CONTENT_DELTA, payload={"text": safe})
@@ -1790,7 +1451,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             if tail:
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                     type=EventType.CONTENT_DELTA, payload={"text": tail})
-            visible_content = visible.text or redact_visible_text(view["content"])
+            visible_content = visible.text or redact_visible_text(content_for_visible)
             # 整段都是开头过程叙述（如「我先看看条件」）时守卫会丢掉全部
             # 正文——不能往 content_parts 塞空串，否则 Transcript 里多一条
             # 空白气泡。
@@ -1803,7 +1464,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         _parts_now = updates.get(
             "content_parts", list(state.get("content_parts") or []))
         if not _parts_now and not truncated and view.get("done") and not view.get("tool_calls"):
-            _receipts = state.get("turn_claim_receipts")
+            _receipts = state.get("working_receipts")
             _receipts = _receipts if isinstance(_receipts, Mapping) else {}
             _write = _receipts.get("write")
             _stmt = _write.get("saved_statement") if isinstance(_write, Mapping) else None
@@ -1847,20 +1508,14 @@ class AgentStepsMiddleware(AgentMiddleware):
                         "jump_to": "model"}
             note = ("回复达到长度上限，未能完整输出。" if not continuations
                     else "回复达到长度上限，仍未写完，可直接说继续。")
-            gap = planning_gap() if check_planning else None
-            # 截断不采信声明，也不按覆盖缺口默认完成；声明协议激活时同样
-            # 必须落未完成，不能因 check_planning=False 退回空载荷。
             terminal = _interrupted_terminal_payload(
-                planning_delivery=bool(check_planning),
-                claim_active=claim_active, gap=gap, truncated=True)
+                planning_active=bool(planning_active), truncated=True)
             if task:
                 note = task_terminal_content(task, note)
                 terminal = {"operation_id": task.operation_id,
                             "business_outcome": "incomplete" if task.status == "pending" else task.status}
                 if task.status in SAVED_TASK_STATUSES:
                     terminal["assessment"] = task.status
-            elif gap:
-                note += gap
             parts = updates.get("content_parts")
             if parts is None:
                 # 未投影过的截断正文在终态前补投影（与声明失败分支同口径：
@@ -1966,14 +1621,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             _scope_stage(ctx, state, "tool_step", int(state.get("tool_rounds", 0)))
             rt = ctx.rt
             updates["pending_tool_content"] = str(view["content"] or "")
-            # 声明与普通工具同轮时 provider 会移出声明；模型看不到被丢弃的
-            # 调用，必须在下一模型步明确告知，否则它以为本轮已声明并在
-            # 最终纯文本轮不再提交。
-            issue = view.get("turn_claim_issue")
-            if claim_active and issue:
-                claim_note = _claim_issue_nudge(issue)
-                if claim_note:
-                    updates["turn_claim_note"] = claim_note
             # 投影消息无响应侧续传标记：保留迁移来的旧现场续传元数据。
             continuation = view["continuation"]
             if continuation is None and projected:

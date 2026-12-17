@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""E1：报告任务授权边界（规划轮不得自行开始报告）。
+"""报告工具边界：模型自主决定 + 真实回执前置条件（无正则意图门）。
 
-报告只允许由报告卡（``execution_context.report_action``）或用户明确生成请求
-（当前 Run 的 ``_user_input``）触发。这是工具授权，不是提示词纪律；"帮我安排
-一下/继续"必须被拒绝，且拒绝不得产生报告操作。
+旧实现用关键词正则判定用户“是否明确要求报告”并硬拦工具；现已取消。
+报告工具是否可用由阶段工具面/权限与真实业务前置条件决定（源版本匹配、
+工作稿可报告、无未解决失败修改等）。复合请求的正确性不靠“任意一次成功
+编辑”，而靠目标级失败回执：无关编辑成功不能抹掉仍未完成的修改。
 """
 from types import SimpleNamespace
 
@@ -12,40 +13,22 @@ import pytest
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import HarnessRuntimeError
 from Agent.tools.report_preparation import (
-    build_report_task_tool, build_simplified_report_tool, explicit_report_request,
+    build_report_task_tool, build_simplified_report_tool,
 )
-
-
-@pytest.mark.parametrize("text,expected", [
-    ("帮我安排一下", False),
-    ("帮我规划五天行程", False),
-    ("继续", False),
-    ("怎么生成攻略", False),
-    ("不要生成攻略", False),
-    ("需要攻略吗", False),
-    ("帮我生成攻略", True),
-    ("帮我生成一份 5 天非遗自驾攻略，能直接照着走。", True),
-    ("给我出一份行程单", True),
-    ("更新一下攻略", True),
-    ("能帮我生成攻略吗", True),
-    ("我想要一份可以直接照着走的攻略", True),
-])
-def test_explicit_report_request_is_conservative(text, expected):
-    assert explicit_report_request(text) is expected
 
 
 def _service():
     class _Service:
         def __init__(self):
             self.activated = []
-            self.saved = 0
+            self.saved = []
 
         def activate(self, **kwargs):
             self.activated.append(kwargs)
             return {"operation_id": "op-1"}
 
         def save_simplified(self, **kwargs):
-            self.saved += 1
+            self.saved.append(kwargs)
             return {"saved": True, "operation_id": kwargs.get("operation_id")}
 
     service = _Service()
@@ -54,10 +37,10 @@ def _service():
     return service, resolver
 
 
-def _context(user_input=None, *, report_action=None):
+def _context(*, receipts=None, report_action=None):
     context = {"_run_execution_token": "tok"}
-    if user_input is not None:
-        context["_user_input"] = user_input
+    if receipts is not None:
+        context["_working_receipts"] = receipts
     if report_action is not None:
         context["report_action"] = report_action
     return context
@@ -70,61 +53,68 @@ async def _begin(resolver, context):
         run_id="r1", execution_context=context, is_cancelled=lambda: False)
 
 
-@pytest.mark.asyncio
-async def test_planning_request_cannot_start_report():
-    service, resolver = _service()
-    with pytest.raises(HarnessRuntimeError) as error:
-        await _begin(resolver, _context("帮我安排一下"))
-    assert error.value.error.code is ErrorCode.VALIDATION_ERROR
-    assert error.value.error.details["kind"] == "report_intent_required"
-    assert service.activated == []
-
-
-@pytest.mark.asyncio
-async def test_continue_after_failed_report_cannot_start_report():
-    service, resolver = _service()
-    with pytest.raises(HarnessRuntimeError) as error:
-        await _begin(resolver, _context("继续"))
-    assert error.value.error.details["kind"] == "report_intent_required"
-    assert service.activated == []
-
-
-@pytest.mark.asyncio
-async def test_explicit_generation_request_can_start_report():
-    service, resolver = _service()
-    result = await _begin(resolver, _context("帮我生成攻略"))
-    assert result == {"operation_id": "op-1"}
-    assert len(service.activated) == 1
-
-
-@pytest.mark.asyncio
-async def test_report_card_action_can_start_report():
-    service, resolver = _service()
-    result = await _begin(resolver, _context(None, report_action={"purpose": "draft"}))
-    assert result == {"operation_id": "op-1"}
-    assert len(service.activated) == 1
-
-
-@pytest.mark.asyncio
-async def test_save_is_also_blocked_without_report_intent():
-    service, resolver = _service()
+async def _save(resolver, context):
     tool = build_simplified_report_tool(resolver)
-    with pytest.raises(HarnessRuntimeError) as error:
-        await tool.func(
-            "op-1", "行程", "## 总览\n测试", actor_user_id="u1", thread_id="t1",
-            run_id="r1", execution_context=_context("帮我安排一下"),
-            is_cancelled=lambda: False)
-    assert error.value.error.details["kind"] == "report_intent_required"
-    assert service.saved == 0
-
-
-@pytest.mark.asyncio
-async def test_save_passes_guard_with_explicit_request():
-    service, resolver = _service()
-    tool = build_simplified_report_tool(resolver)
-    result = await tool.func(
+    return await tool.func(
         "op-1", "行程", "## 总览\n测试", actor_user_id="u1", thread_id="t1",
-        run_id="r1", execution_context=_context("帮我生成攻略"),
-        is_cancelled=lambda: False)
-    assert result["saved"] is True
-    assert service.saved == 1
+        run_id="r1", execution_context=context, is_cancelled=lambda: False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phrase", [
+    "帮我安排一下",
+    "继续",
+    "把这趟做成一份攻略带走吧",
+    "路线定下来后出个行程单",
+    "帮我生成攻略",
+])
+async def test_model_choice_not_blocked_by_user_phrasing(phrase):
+    """工具调用不再被正则按键词拦截：模型判断 + 服务端业务前置条件。"""
+    service, resolver = _service()
+    context = _context(report_action=None)
+    await _begin(resolver, context)
+    await _save(resolver, context)
+    assert len(service.activated) == 1
+    assert len(service.saved) == 1
+    # 不再向服务层传递 user_input / edit_outcome 这类语义声明
+    assert "user_input" not in service.activated[0]
+    assert "edit_outcome" not in service.activated[0]
+
+
+@pytest.mark.asyncio
+async def test_report_card_action_still_works():
+    service, resolver = _service()
+    result = await _begin(resolver, _context(report_action={"purpose": "draft"}))
+    assert result == {"operation_id": "op-1"}
+    assert len(service.activated) == 1
+
+
+@pytest.mark.asyncio
+async def test_tools_forward_working_receipts_to_service():
+    service, resolver = _service()
+    receipts = {"edit_attempts": 1, "edit_successes": 1, "write_status": "ok"}
+    await _begin(resolver, _context(receipts=receipts))
+    await _save(resolver, _context(receipts=receipts))
+    assert service.activated[0]["working_receipts"] == receipts
+    assert service.saved[0]["working_receipts"] == receipts
+
+
+@pytest.mark.asyncio
+async def test_unresolved_edit_failure_blocks_begin_and_save():
+    """服务层守卫：未解决失败回执拒绝生成/保存（工具透传 receipts）。"""
+    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    service, resolver = _service()
+    receipts = {
+        "edit_attempts": 2, "edit_successes": 1, "edit_failures": 1,
+        "write_status": "ok",
+        "unresolved_edit_failures": [
+            {"tool": "update_activity", "targets": ["activity:a2"],
+             "error": "活动引用不存在"},
+        ],
+    }
+    with pytest.raises(HarnessRuntimeError) as error:
+        ensure_no_unresolved_edits(receipts)
+    assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+    assert error.value.error.details["kind"] == "report_unresolved_edits"
+    # 已被成功编辑覆盖（无未解决失败）时不拦
+    ensure_no_unresolved_edits({"write_status": "ok", "unresolved_edit_failures": []})

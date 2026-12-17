@@ -6,25 +6,12 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.report_intent import (
-    REPORT_SAVE_TOOL, REPORT_TASK_TOOL, explicit_report_request, report_intent_allowed,
-)
 from Agent.runtime.tools import AsyncTool, ProvenToolOutcome
 
 _LOG = logging.getLogger(__name__)
 
-#: 报告只允许由**报告卡**或**明确的生成请求**触发。判定下沉在
-#: ``Agent.runtime.report_intent``（工具授权边界 + 工具面组装共用同一判据）。
-_report_intent_allowed = report_intent_allowed
-
-
-def _report_intent_required() -> HarnessRuntimeError:
-    return HarnessRuntimeError.from_error(
-        code=ErrorCode.VALIDATION_ERROR,
-        message="报告任务只能由报告卡或明确的生成请求发起；当前请求是规划/讨论，请先完成行程。",
-        details={"kind": "report_intent_required",
-                 "next_step": "需要生成攻略时，请点击报告卡上的「生成攻略」，"
-                              "或明确说“生成攻略/更新报告”。"})
+REPORT_TASK_TOOL = "begin_report_task"
+REPORT_SAVE_TOOL = "save_travel_report"
 
 
 def report_task_descriptor():
@@ -53,9 +40,6 @@ def report_task_descriptor():
             "purpose": goal["properties"]["purpose"],
             "core_requirements": goal["properties"]["core_requirements"],
             "style": goal["properties"]["style"],
-            "edit_outcome": {"type": ["string", "null"],
-                             "enum": ["applied", "already_satisfied", None],
-                             "description": "请求同时要求先修改行程时，确认修改已在本 Run 保存成功填 applied；当前工作稿已满足用户要求、无需重复修改时填 already_satisfied（需已读取核对工作稿）。"},
         }, "required": ["expected_revision_id", "expected_draft_version", "purpose"],
             "additionalProperties": False},
         timeout_seconds=15, idempotent=True, task_activation=True,
@@ -113,20 +97,16 @@ def _trusted(resolver, actor, thread, run, context, cancelled):
 
 
 def build_report_task_tool(resolver):
-    async def begin(expected_revision_id, expected_draft_version, purpose, core_requirements=(), supersedes_operation_id=None, style=None, edit_outcome=None, *,
+    async def begin(expected_revision_id, expected_draft_version, purpose, core_requirements=(), supersedes_operation_id=None, style=None, *,
                     actor_user_id=None, thread_id=None, run_id=None, execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id, execution_context, is_cancelled)
-        if not _report_intent_allowed(execution_context):
-            raise _report_intent_required()
         try:
             return service.activate(actor=actor_user_id, thread_id=thread_id, run_id=run_id, execution_token=token,
                 expected_revision_id=expected_revision_id, expected_requirements_version=expected_draft_version,
                 purpose=purpose, core_requirements=unfreeze_json(core_requirements),
                 request_key=execution_context.get("report_request_key"), supersedes_operation_id=supersedes_operation_id,
                 style=style,
-                user_input=str(execution_context.get("_original_user_input")
-                               or execution_context.get("_user_input") or ""),
-                edit_outcome=edit_outcome)
+                working_receipts=execution_context.get("_working_receipts"))
         except ValueError as exc:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="报告目标契约不合法",
@@ -140,14 +120,11 @@ def build_simplified_report_tool(resolver):
                    run_id=None, execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id,
                                   execution_context, is_cancelled)
-        if not _report_intent_allowed(execution_context):
-            raise _report_intent_required()
         return service.save_simplified(
             operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
             run_id=run_id, execution_token=token, title=title, content=content,
             is_cancelled=is_cancelled,
-            user_input=str((execution_context or {}).get("_original_user_input")
-                           or (execution_context or {}).get("_user_input") or ""))
+            working_receipts=(execution_context or {}).get("_working_receipts"))
 
     async def reconcile(operation_id, title, content, *, actor_user_id=None, thread_id=None,
                         run_id=None, execution_context=None, is_cancelled=None):

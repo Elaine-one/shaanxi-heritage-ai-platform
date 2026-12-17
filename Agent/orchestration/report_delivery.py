@@ -27,7 +27,6 @@ from Agent.orchestration.simplified_report import (
 )
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.events import RuntimeEventProjector
-from Agent.runtime.planning_intent import edit_requested
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 
 _LOG = logging.getLogger(__name__)
@@ -36,122 +35,41 @@ _LOG = logging.getLogger(__name__)
 def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
 
+def unresolved_edit_failures(working_receipts) -> list:
+    """本 Run 尚未被成功编辑覆盖的失败修改（来自真实工具回执，非模型声明）。"""
+    data = working_receipts if isinstance(working_receipts, Mapping) else {}
+    failures = data.get("unresolved_edit_failures") or []
+    return [dict(item) for item in failures if isinstance(item, Mapping)]
+
+
+def ensure_no_unresolved_edits(working_receipts) -> None:
+    """复合请求正确性：本轮还有未保存成功的修改时不得生成/保存报告。
+
+    只看真实回执与目标覆盖（见 steps._edit_call_targets）：无关的成功
+    编辑不能抹掉未完成的修改；Ask 恢复后的回执同样保留在 Run 状态里。
+    """
+    failures = unresolved_edit_failures(working_receipts)
+    if not failures:
+        return
+    last = failures[-1]
+    targets = [str(item) for item in (last.get("targets") or ())][:4]
+    raise _error(
+        ErrorCode.VALIDATION_ERROR,
+        "本轮还有未成功保存的行程修改，不能基于未完成的修改生成或保存报告；"
+        "请先修正并保存这些修改，或如实告知用户哪些修改未完成后再结束本轮。",
+        details={"kind": "report_unresolved_edits",
+                 "failed_count": len(failures),
+                 "failed_targets": targets,
+                 "next_step": "按失败回执逐项修正并成功保存，或向用户如实说明未完成的修改；"
+                              "不要把未保存的改动写成已落实。"})
+
+
 class ReportDeliveryService:
     """报告操作激活 + 融合版保存 + 现有 Artifact 投影。"""
 
     def __init__(self, persistence):
         self.persistence = persistence
         self.operations = persistence.report_store
-
-    def _run_tool_outcomes(self, run_id):
-        """只读本 Run 已落库的工具结果，证明编辑/读取是否真实发生。"""
-        event_store = getattr(self.persistence, "event_store", None)
-        if event_store is None or not run_id:
-            return {"edits": [], "read_draft": False, "has_edit_attempt": False,
-                    "has_successful_edit": False, "last_edit_ok": False,
-                    "last_edit_failed": False}
-        reader = getattr(event_store, "list_tool_results", None)
-        try:
-            events = (reader(run_id) if callable(reader)
-                      else event_store.list_events(run_id))
-        except Exception:  # noqa: BLE001 — 证据读取失败按无证据（fail-closed）
-            events = []
-        edits = []
-        read_draft = False
-        for event in events or ():
-            if getattr(event, "type", None) not in (EventType.TOOL_RESULT, "tool_result"):
-                continue
-            payload = getattr(event, "payload", None) or {}
-            if not isinstance(payload, Mapping):
-                continue
-            name = str(payload.get("name") or "")
-            ok = payload.get("ok") is True
-            if name in EDIT_TOOL_NAMES:
-                edits.append((name, ok))
-            elif name == READ_WORKING_DRAFT and ok:
-                read_draft = True
-        return {
-            "edits": edits,
-            "read_draft": read_draft,
-            "has_edit_attempt": bool(edits),
-            # 已有成功编辑即满足“修改已落稿”；之后的失败尝试（例如报告阶段
-            # 拒绝非法的同批编辑）不推翻已保存版本，否则用户会被卡死在只读阶段。
-            "has_successful_edit": any(ok for _, ok in edits),
-            "last_edit_ok": bool(edits and edits[-1][1]),
-            "last_edit_failed": bool(edits and not edits[-1][1]),
-        }
-
-    def _resolve_request_edit_outcome(self, *, run_id, user_input, declared=None):
-        """“修改后生成攻略”请求：激活前核对本 Run 编辑回执，不静默用旧版本。"""
-        if not edit_requested(user_input):
-            return None
-        if declared not in (None, "applied", "already_satisfied"):
-            raise _error(ErrorCode.VALIDATION_ERROR,
-                         "edit_outcome 只能是 applied 或 already_satisfied",
-                         details={"kind": "report_edit_outcome_invalid"})
-        evidence = self._run_tool_outcomes(run_id)
-        if declared == "already_satisfied" and not evidence["has_edit_attempt"]:
-            if not evidence["read_draft"]:
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    "当前请求要求先修改或确认行程；请先读取当前工作稿，"
-                    "如已满足用户要求再以 edit_outcome=already_satisfied 激活报告。",
-                    details={"kind": "report_requires_edit_first",
-                             "next_step": "先 read_working_draft 核对当前安排；"
-                                          "若确实已满足，再次调用 begin_report_task 并传 "
-                                          "edit_outcome=\"already_satisfied\"。"})
-            return "already_satisfied"
-        if evidence["has_successful_edit"]:
-            return "applied"
-        if evidence["has_edit_attempt"]:
-            raise _error(
-                ErrorCode.VALIDATION_ERROR,
-                "本轮行程修改尝试尚未保存成功，不能基于未完成修改生成报告；"
-                "请先修正并成功保存，或如实向用户说明并等待确认。",
-                details={"kind": "report_requires_work_draft_update",
-                         "next_step": "修正失败的编辑并成功保存最新工作稿，再重新生成报告。"})
-        raise _error(
-            ErrorCode.VALIDATION_ERROR,
-            "当前请求要求先修改行程再生成攻略，但本 Run 还没有成功保存的修改；"
-            "请先完成修改并保存最新工作稿。若当前工作稿已满足用户要求，"
-            "请读取核对后传 edit_outcome=\"already_satisfied\"。",
-            details={"kind": "report_requires_edit_first",
-                     "next_step": "先调用编辑工具完成并保存用户要求的修改；"
-                                  "若确认已满足，读取工作稿后传 edit_outcome=\"already_satisfied\"。"})
-
-    def _check_save_edit_outcome(self, *, operation, run_id, user_input):
-        if not edit_requested(user_input):
-            return
-        goal = operation.get("goal") or {}
-        outcome = goal.get("edit_outcome")
-        evidence = self._run_tool_outcomes(run_id)
-        if outcome == "already_satisfied" and not evidence["has_edit_attempt"]:
-            if not evidence["read_draft"]:
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    "报告请求包含行程修改，但本 Run 没有成功保存的修改证据；"
-                    "不能用旧版本生成并声称已按要求完成。",
-                    details={"kind": "report_requires_work_draft_update",
-                             "next_step": "回到规划对话修改并保存最新工作稿后再生成报告。"})
-            return
-        if outcome == "applied":
-            if not evidence["has_successful_edit"]:
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    "报告请求包含行程修改，但本 Run 没有成功保存的修改回执；"
-                    "不能用旧版本生成并声称已按要求完成。",
-                    details={"kind": "report_requires_work_draft_update",
-                             "next_step": "先完成并保存用户要求的修改，再重新生成报告。"})
-            return
-        if evidence["has_successful_edit"]:
-            return
-        raise _error(
-            ErrorCode.VALIDATION_ERROR,
-            "用户要求修改行程事实（价格/时间/地点/交通/活动等），但本 Run 没有成功保存的"
-            "工作稿修改。报告阶段不能改工作稿，也不能用旧版本声称已改；请先完成修改并保存，"
-            "再重新生成报告。",
-            details={"kind": "report_requires_work_draft_update",
-                     "next_step": "回到规划对话修改对应活动，确认工作稿更新后重新生成。"})
 
     @staticmethod
     def _operation_view(operation):
@@ -160,17 +78,23 @@ class ReportDeliveryService:
     def activate(self, *, actor, thread_id, run_id, execution_token, expected_revision_id,
                  expected_requirements_version, purpose, core_requirements=(), request_key=None,
                  supersedes_operation_id=None, goal_pending=False, style=None,
-                 user_input=None, edit_outcome=None):
+                 working_receipts=None):
         source_message_id = f"msg-{run_id}-u"
 
-        def _goal(style_value, edit_outcome_value=None):
+        ensure_no_unresolved_edits(working_receipts)
+
+        def _goal(style_value):
             payload = dict(
                 purpose=purpose, source_message_id=source_message_id,
                 core_requirements=list(core_requirements),
                 style=style_value or "professional-handbook")
-            if edit_outcome_value is not None:
-                payload["edit_outcome"] = edit_outcome_value
             return ReportGoal.model_validate_json(json.dumps(payload, ensure_ascii=False))
+
+        def _comparable(goal_value):
+            # 旧操作可能带有已退役的 edit_outcome 字段；比较目标时忽略它。
+            data = dict(goal_value or {})
+            data.pop("edit_outcome", None)
+            return data
 
         parent = None
         if supersedes_operation_id:
@@ -182,14 +106,7 @@ class ReportDeliveryService:
             if (not core_requirements and parent.get("goal_state") == "formed"
                     and purpose == (parent.get("goal") or {}).get("purpose")):
                 core_requirements = list((parent.get("goal") or {}).get("core_requirements") or ())
-        resolved_edit_outcome = None
-        if user_input is not None:
-            resolved_edit_outcome = self._resolve_request_edit_outcome(
-                run_id=run_id, user_input=user_input, declared=edit_outcome)
-        if resolved_edit_outcome is None and parent is not None:
-            resolved_edit_outcome = (parent.get("goal") or {}).get("edit_outcome")
-        goal = _goal(style or (parent.get("goal") or {}).get("style") if parent else style,
-                     resolved_edit_outcome)
+        goal = _goal(style or (parent.get("goal") or {}).get("style") if parent else style)
         goal_dump = goal.model_dump(mode="json", exclude_none=True)
         request_key = request_key or f"message:{source_message_id}:report"
         if supersedes_operation_id:
@@ -201,7 +118,7 @@ class ReportDeliveryService:
                     raise _error(ErrorCode.PLAN_REVISION_CONFLICT,
                         f"来源重绑定须保持同一请求与用途（用户已固定 {fixed}）；"
                         "已结束的操作不能形成目标")
-            elif parent["goal"] != goal_dump:
+            elif _comparable(parent["goal"]) != goal_dump:
                 raise _error(ErrorCode.PLAN_REVISION_CONFLICT,
                     "来源重绑定须保持同一请求、用途与核心目标；"
                     "只改 expected_revision_id/expected_draft_version，不要改写用户要求")
@@ -219,8 +136,7 @@ class ReportDeliveryService:
                 existing = self.operations.find_open_for_run(thread_id, actor, run_id)
         if existing and style is None:
             # 同一请求重试时允许省略风格：沿用已形成/预激活的风格，不当作改写。
-            goal = _goal((existing.get("goal") or {}).get("style"),
-                         resolved_edit_outcome or (existing.get("goal") or {}).get("edit_outcome"))
+            goal = _goal((existing.get("goal") or {}).get("style"))
             goal_dump = goal.model_dump(mode="json", exclude_none=True)
         if existing:
             source_changed = (
@@ -239,7 +155,7 @@ class ReportDeliveryService:
                     f"报告用途已由用户请求固定为 {fixed}，不能改换；"
                     f"请保持 purpose=\"{fixed}\" 并重试")
             if existing["goal_state"] == "formed":
-                if existing["goal"] != goal_dump:
+                if _comparable(existing["goal"]) != goal_dump:
                     raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "同一报告请求不能改换输入或核心目标")
                 return self._operation_view(existing)
             if existing["status"] != "open" or goal_pending:
@@ -262,9 +178,7 @@ class ReportDeliveryService:
             formed = self.operations.form_goal(existing["operation_id"], actor=actor,
                 run_id=run_id, execution_token=execution_token, purpose=purpose,
                 core_requirements=core_requirements,
-                style=style or (existing.get("goal") or {}).get("style"),
-                edit_outcome=(resolved_edit_outcome
-                              or (existing.get("goal") or {}).get("edit_outcome")))
+                style=style or (existing.get("goal") or {}).get("style"))
             return self._operation_view(formed)
         draft, plan, revision, itinerary = working_snapshot(self.persistence.planning_store,
             self.persistence.plan_store, thread_id, actor)
@@ -364,7 +278,7 @@ class ReportDeliveryService:
             return []
 
     def save_simplified(self, *, operation_id, actor, thread_id, run_id, execution_token,
-                        title, content, is_cancelled, user_input=""):
+                        title, content, is_cancelled, working_receipts=None):
         """融合版报告核心：模型写完整解说，服务端渲染事实并走现有 publish。
 
         不生成 ReportNotes、不调用独立审阅；来源/版本/幂等仍由
@@ -383,8 +297,7 @@ class ReportDeliveryService:
             raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "报告执行尝试已失效")
         if callable(is_cancelled) and is_cancelled():
             raise _error(ErrorCode.RUN_CANCELLED, "报告生成已取消")
-        self._check_save_edit_outcome(
-            operation=operation, run_id=run_id, user_input=user_input)
+        ensure_no_unresolved_edits(working_receipts)
         text = str(content or "").strip()
         if not text:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文为空")
