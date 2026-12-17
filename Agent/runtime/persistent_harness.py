@@ -658,9 +658,15 @@ class PersistentHeritageHarness:
                 # 首次规划在草稿建立前技术失败：没有草稿可看缺口，但上一次
                 # 请求是规划时「继续」仍应回到规划上下文（不依赖单槽恢复字段）。
                 return intent == "continue_previous" and previous_plan_requested()
+            has_working_revision = any(
+                plan.working_revision_id for plan in
+                self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
+            if intent == "refine_trip" and has_working_revision:
+                # 已有工作版本上的完善/调整请求就是本轮规划交付义务；不要求
+                # 日期覆盖缺口存在（完整覆盖的框架仍需增量完善与核对保存）。
+                return True
             if check_gap is None:
-                return not any(plan.working_revision_id for plan in
-                               self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
+                return not has_working_revision
             if not check_gap(run.thread_id, run.user_id):
                 return False
             if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:

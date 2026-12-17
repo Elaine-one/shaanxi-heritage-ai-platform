@@ -113,7 +113,9 @@ def edit_working_draft_descriptors():
             + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props,
-                "round_trip_required": {"type": "boolean"},
+                "round_trip_required": {"type": "boolean", "description": (
+                    "行程是否要求最后回到出发地：用户玩完返程时设为 true（常见情形），"
+                    "仅用户明确单程不返回才设 false；未传沿用当前值。")},
                 "days": {"type": "array", "description": 'JSON 日列表，直接传数组值。例：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]。实际活动按已确认安排填写。', "minItems": 1, "maxItems": 366, "items": {
                     "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
                         "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},

@@ -272,6 +272,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         "missing_labels": missing,
         "blockers": blockers,
         "advisories": advisories,
+        "arrangement_gaps": delivery_gaps[:20],
     }
 
 

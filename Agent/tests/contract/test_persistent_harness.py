@@ -2084,6 +2084,47 @@ def _unused_placeholder():  # pragma: no cover
     pass
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("请继续完善行程，补充尚未确认的地点和项目细节；已有的框架和安排尽量保留，只更新需要补充的项。", "refine_trip"),
+    ("请只做一处调整：把第 1 天晚上的安排改成轻松的城墙根散步，其他日期和已有安排保持不变。", "refine_trip"),
+    ("怎么调整行程比较合理？", ""),
+    ("皮影戏有什么艺术特色？", ""),
+    ("帮我安排三天行程", "new_trip"),
+    ("继续规划", "continue_trip"),
+    ("继续", "continue_previous"),
+])
+def test_itinerary_request_refinement_detection(text, expected):
+    from Agent.runtime.planning_intent import itinerary_request
+    assert itinerary_request(text) == expected
+
+
+def test_planning_in_progress_treats_refinement_request_as_planning_delivery():
+    from types import SimpleNamespace
+
+    class _DraftByThread:
+        def get_by_thread(self, thread_id, actor_user_id):
+            return SimpleNamespace(draft_id="d1", thread_id=thread_id,
+                                   actor_user_id=actor_user_id, version=1)
+
+    plan_repo = SimpleNamespace(list_plans_by_thread=lambda tid, uid: [
+        SimpleNamespace(working_revision_id="rev-1")])
+    harness, *_ = _build_harness(
+        planning_store=_DraftByThread(), plan_repo=plan_repo,
+        planning_gap_provider=lambda tid, uid: None)
+    run = SimpleNamespace(thread_id="t1", user_id="u1")
+    allowed = ("update_activity",)
+    assert harness._planning_in_progress(
+        run, "请继续完善行程，补充尚未确认的地点和项目细节；已有的框架和安排尽量保留，只更新需要补充的项。",
+        {}, None, allowed) is True
+    assert harness._planning_in_progress(
+        run, "请只做一处调整：把第 1 天晚上的安排改成轻松的城墙根散步，其他日期和已有安排保持不变。",
+        {}, None, allowed) is True
+    assert harness._planning_in_progress(
+        run, "怎么调整行程比较合理？", {}, None, allowed) is False
+    assert harness._planning_in_progress(
+        run, "皮影戏有什么艺术特色？", {}, None, allowed) is False
+
+
 def test_planning_in_progress_requires_explicit_continue_request():
     """预算档位请求边界：从 Harness 入口 + 受控模型捕获实际预算（真机 2026-11-07）。
 

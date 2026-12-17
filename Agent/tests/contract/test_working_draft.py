@@ -1611,6 +1611,7 @@ def test_verification_findings_surface_as_advisory_without_blocking(composition)
     arrangement = next(item for item in status["advisories"]
                        if item["code"] == "core_arrangements_incomplete")
     assert "1 项核心安排待补地点或时间" in arrangement["label"]
+    assert status["arrangement_gaps"][0]["missing"] == ["place", "start_time"]
     assert plan.delivery_gaps()[0]["missing"] == ["place", "start_time"]
 
 
