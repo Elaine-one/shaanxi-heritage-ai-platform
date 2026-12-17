@@ -1829,6 +1829,29 @@ def test_composite_report_can_save_after_edit_saved_or_already_satisfied():
     run([_tool_event("read_working_draft")], "already_satisfied")
 
 
+def test_composite_edit_saved_then_failed_attempt_is_not_deadlocked():
+    """已成功保存的编辑不因后续失败/阶段拒绝被否定，否则只读报告阶段无法补救。"""
+    from Agent.runtime import HarnessRuntimeError
+    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
+    events = [_tool_event("update_activity"), _tool_event("update_activity", ok=False)]
+    service = _report_service_with_events(events)
+    assert service._resolve_request_edit_outcome(run_id="r1", user_input=message) == "applied"
+    # 保存期同样不被后续失败尝试卡死
+    operation = {"goal": {"edit_outcome": "applied"}}
+    assert service._check_save_edit_outcome(
+        operation=operation, run_id="r1", user_input=message) is None
+    # 只有失败尝试、没有任何成功保存时仍 fail-closed
+    only_failed = _report_service_with_events([_tool_event("update_activity", ok=False)])
+    with pytest.raises(HarnessRuntimeError) as error:
+        only_failed._resolve_request_edit_outcome(run_id="r1", user_input=message)
+    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+    with pytest.raises(HarnessRuntimeError) as error:
+        only_failed._check_save_edit_outcome(
+            operation={"goal": {"edit_outcome": "applied"}},
+            run_id="r1", user_input=message)
+    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+
+
 def test_idempotent_no_change_message_does_not_require_edit():
     from Agent.runtime.planning_intent import edit_requested
     from Agent.runtime.planning_intent import itinerary_change_requested
@@ -1836,6 +1859,14 @@ def test_idempotent_no_change_message_does_not_require_edit():
     assert itinerary_change_requested("重新生成一版攻略，行程不变") is False
     assert edit_requested("把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略") is True
     assert edit_requested("怎么调整行程比较合理？") is False
+    # 明确祈使的礼貌问句仍是修改请求；纯咨询/能力询问不算
+    assert edit_requested("把第三天的午餐改成面馆，然后生成攻略，可以吗？") is True
+    assert edit_requested("把博物馆换成东湖公园，然后生成攻略") is True
+    assert edit_requested("预算调整到5000可以吗？") is False
+    assert edit_requested("继续规划，然后生成攻略") is True
+
+    assert itinerary_change_requested("把第三天的午餐改成面馆，然后生成攻略，可以吗？") is True
+    assert itinerary_change_requested("把博物馆换成东湖公园，然后生成攻略") is True
 
 
 def test_meal_coverage_is_per_day_and_free_dining_is_not_a_place_gap():

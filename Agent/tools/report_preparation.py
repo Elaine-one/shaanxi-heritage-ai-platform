@@ -123,7 +123,9 @@ def build_report_task_tool(resolver):
                 expected_revision_id=expected_revision_id, expected_requirements_version=expected_draft_version,
                 purpose=purpose, core_requirements=unfreeze_json(core_requirements),
                 request_key=execution_context.get("report_request_key"), supersedes_operation_id=supersedes_operation_id,
-                style=style, user_input=str(execution_context.get("_user_input") or ""),
+                style=style,
+                user_input=str(execution_context.get("_original_user_input")
+                               or execution_context.get("_user_input") or ""),
                 edit_outcome=edit_outcome)
         except ValueError as exc:
             raise HarnessRuntimeError.from_error(
@@ -144,7 +146,8 @@ def build_simplified_report_tool(resolver):
             operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
             run_id=run_id, execution_token=token, title=title, content=content,
             is_cancelled=is_cancelled,
-            user_input=str((execution_context or {}).get("_user_input") or ""))
+            user_input=str((execution_context or {}).get("_original_user_input")
+                           or (execution_context or {}).get("_user_input") or ""))
 
     async def reconcile(operation_id, title, content, *, actor_user_id=None, thread_id=None,
                         run_id=None, execution_context=None, is_cancelled=None):

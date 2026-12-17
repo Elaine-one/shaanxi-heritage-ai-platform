@@ -48,7 +48,8 @@ class ReportDeliveryService:
         event_store = getattr(self.persistence, "event_store", None)
         if event_store is None or not run_id:
             return {"edits": [], "read_draft": False, "has_edit_attempt": False,
-                    "last_edit_ok": False, "last_edit_failed": False}
+                    "has_successful_edit": False, "last_edit_ok": False,
+                    "last_edit_failed": False}
         reader = getattr(event_store, "list_tool_results", None)
         try:
             events = (reader(run_id) if callable(reader)
@@ -73,6 +74,9 @@ class ReportDeliveryService:
             "edits": edits,
             "read_draft": read_draft,
             "has_edit_attempt": bool(edits),
+            # 已有成功编辑即满足“修改已落稿”；之后的失败尝试（例如报告阶段
+            # 拒绝非法的同批编辑）不推翻已保存版本，否则用户会被卡死在只读阶段。
+            "has_successful_edit": any(ok for _, ok in edits),
             "last_edit_ok": bool(edits and edits[-1][1]),
             "last_edit_failed": bool(edits and not edits[-1][1]),
         }
@@ -97,12 +101,12 @@ class ReportDeliveryService:
                                           "若确实已满足，再次调用 begin_report_task 并传 "
                                           "edit_outcome=\"already_satisfied\"。"})
             return "already_satisfied"
-        if evidence["last_edit_ok"]:
+        if evidence["has_successful_edit"]:
             return "applied"
-        if evidence["last_edit_failed"]:
+        if evidence["has_edit_attempt"]:
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
-                "本轮最后一次行程修改尚未保存成功，不能基于未完成修改生成报告；"
+                "本轮行程修改尝试尚未保存成功，不能基于未完成修改生成报告；"
                 "请先修正并成功保存，或如实向用户说明并等待确认。",
                 details={"kind": "report_requires_work_draft_update",
                          "next_step": "修正失败的编辑并成功保存最新工作稿，再重新生成报告。"})
@@ -131,7 +135,7 @@ class ReportDeliveryService:
                              "next_step": "回到规划对话修改并保存最新工作稿后再生成报告。"})
             return
         if outcome == "applied":
-            if not evidence["last_edit_ok"]:
+            if not evidence["has_successful_edit"]:
                 raise _error(
                     ErrorCode.VALIDATION_ERROR,
                     "报告请求包含行程修改，但本 Run 没有成功保存的修改回执；"
@@ -139,7 +143,7 @@ class ReportDeliveryService:
                     details={"kind": "report_requires_work_draft_update",
                              "next_step": "先完成并保存用户要求的修改，再重新生成报告。"})
             return
-        if evidence["last_edit_ok"]:
+        if evidence["has_successful_edit"]:
             return
         raise _error(
             ErrorCode.VALIDATION_ERROR,

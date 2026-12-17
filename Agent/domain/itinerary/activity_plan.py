@@ -600,7 +600,10 @@ class ActivityPlan(Value):
                 if item.kind == "transport" and item.route_record_id is None:
                     findings.append(Finding(code="route_unmeasured", day_index=day.day_index,
                                             activity_id=item.activity_id, message="计划交通尚无路线测量依据"))
-                elif item.place is None and item.kind not in {"transport", "rest", "lodging"}:
+                elif (item.place is None and item.kind not in
+                      {"transport", "rest", "lodging", "dining"}):
+                    # 餐饮允许自由用餐/区域候选，不强制具体 POI（与
+                    # _DELIVERABLE_PLACE_KINDS 同一口径）。
                     # 同一句话重复三条时用户不知道该补哪一项：
                     # 待落实项必须能定位到具体一天、一个活动。
                     findings.append(Finding(code="place_unknown", day_index=day.day_index,

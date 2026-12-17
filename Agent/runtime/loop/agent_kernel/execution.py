@@ -78,6 +78,11 @@ def build_tool_execution_context(
     user_input = state.get("user_input") or state.get("initial_user_input")
     if isinstance(user_input, str) and user_input.strip():
         tool_execution_context["_user_input"] = user_input
+    # 交互（Ask）恢复会把 state["user_input"] 换成用户回答；报告编辑守卫
+    # 需要的是本轮原始请求，否则“修改后生成攻略”的校验会在回答后静默跳过。
+    original_input = state.get("initial_user_input")
+    if isinstance(original_input, str) and original_input.strip():
+        tool_execution_context["_original_user_input"] = original_input
     reader_archive = rt.execution_archive if state.get("execution_archive_version") == 1 else None
     tool_execution_context["_execution_history_reader"] = ExecutionHistoryReader(
         [] if reader_archive is not None else history_from_state(

@@ -327,6 +327,46 @@ def _draft_exchange(call_id, revision_id, title):
             "days": [{"day_index": 1, "items": [{"title": title}]}]})])
 
 
+def test_stale_working_draft_read_is_not_pinned_after_successful_mutation():
+    """成功编辑/需求变更后，旧完整工作稿读取不能继续当作当前状态钉住。"""
+    old = _draft_exchange("draft-old", "rev-1", "旧版工作稿")
+    edit = tool_exchange_entry(content="", calls=[ToolCallRequest(
+        "edit-1", "update_activity", {"activity_id": "a1", "title": "新版工作稿"})],
+        results=[ToolResult("edit-1", "update_activity", True, {
+            "saved": True, "working_revision_id": "rev-2",
+            "change_summary": {"changed_activities": [{"activity_id": "a1", "change": "updated"}]}})])
+    history = [old, edit] + [exchange(i, "后续资料" * 2000) for i in range(4)]
+    projected = project_history(history, character_limit=6000, keep_recent_exchanges=2)
+    messages = decode_history_messages(projected)
+    assert not [m for m in messages if m.get("tool_name") == "read_working_draft"]
+    assert "旧版工作稿" not in json.dumps(projected, ensure_ascii=False)
+
+    # 编辑后的新完整读取仍应被钉住一次，且旧读取不残留。
+    fresh = _draft_exchange("draft-new", "rev-2", "新版工作稿")
+    history = [old, edit, fresh] + [exchange(i, "后续资料" * 2000) for i in range(4)]
+    projected = project_history(history, character_limit=6000, keep_recent_exchanges=2)
+    messages = decode_history_messages(projected)
+    reads = [m for m in messages if m.get("tool_name") == "read_working_draft"]
+    assert len(reads) == 1
+    content = json.loads(reads[0]["content"])
+    assert content["working_revision_id"] == "rev-2"
+    assert "旧版工作稿" not in json.dumps(projected, ensure_ascii=False)
+
+
+def test_failed_mutation_keeps_latest_working_draft_pin():
+    old = _draft_exchange("draft-old", "rev-1", "当前工作稿")
+    failed = tool_exchange_entry(content="", calls=[ToolCallRequest(
+        "edit-fail", "update_activity", {"activity_id": "a1"})],
+        results=[ToolResult("edit-fail", "update_activity", False, {
+            "kind": "position_chain_conflict"})])
+    history = [old, failed] + [exchange(i, "后续资料" * 2000) for i in range(4)]
+    projected = project_history(history, character_limit=6000, keep_recent_exchanges=2)
+    messages = decode_history_messages(projected)
+    reads = [m for m in messages if m.get("tool_name") == "read_working_draft"]
+    assert len(reads) == 1
+    assert json.loads(reads[0]["content"])["working_revision_id"] == "rev-1"
+
+
 def test_latest_working_draft_read_is_pinned_once_after_age_out():
     old = _draft_exchange("draft-old", "rev-1", "旧版工作稿")
     new = _draft_exchange("draft-new", "rev-2", "最新工作稿")

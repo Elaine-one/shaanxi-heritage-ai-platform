@@ -54,13 +54,21 @@ def test_return_without_explicit_transport_is_not_known():
     assert any(x.code == "return_missing" for x in plan.findings())
 
 
+def test_free_dining_without_place_is_not_a_place_finding():
+    plan = parse([dict(day_index=1, items=[
+        activity("dining", "午餐：自由用餐/区域候选"),
+        activity("rest", "午后休息"),
+    ])], departure=place("甲城"))
+    assert not [f for f in plan.findings() if f.code == "place_unknown"]
+
+
 def test_actionable_findings_count_only_user_actionable_codes():
     # pending_count 口径：时段冲突/缺地点/缺返程计入；路线未测量不计。
     museum = {**place("博物馆"), "opening_hours": "周一至周日 09:00-12:00,15:00-18:00"}
     plan = parse([dict(day_index=1, plan_date="2026-12-14", items=[
         transport("甲城", "乙城"),
         activity("poi", "参观博物馆", place=museum, start_time="13:30", duration_minutes=120),
-        activity("dining", "晚餐"),
+        activity("poi", "待定参观"),
     ])], departure=place("甲城"))
     codes = [f.code for f in plan.findings()]
     assert "route_unmeasured" in codes

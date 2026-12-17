@@ -1908,3 +1908,20 @@ def test_working_view_does_not_reuse_stale_theme_for_rest_only_day(composition):
                         revision, plan)
     assert view["days"][0]["display_title"] == "午间休息"
     assert "博物馆" not in str(view["days"][0])
+
+
+@pytest.mark.asyncio
+async def test_update_from_lodging_to_rest_clears_lodging_arrangement(composition):
+    first = await submit(composition, "add", day_index=1, kind="lodging",
+                         title="夜间火车", lodging_arrangement="none")
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
+    updated = await submit(composition, "update", revision=revision.revision_id,
+                           day_index=1, activity_id=identity, kind="rest", title="改为休息")
+    assert updated.ok, updated.error_message
+    plan = ActivityPlan.from_payload(saved(composition, updated).payload)
+    item = plan.days[0].items[0]
+    assert item.kind == "rest" and item.lodging_arrangement is None
+    changed = updated.content["change_summary"]["changed_fields"]
+    assert "kind" in changed and "lodging_arrangement" in changed

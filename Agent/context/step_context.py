@@ -14,6 +14,7 @@ from Agent.runtime.token_estimation import estimate_text_tokens
 from Agent.runtime.loop.model_history import research_record_id, tool_call_signature
 from Agent.domain.research.projection import project_record, encoded
 from Agent.runtime.tool_catalog import discovered_tools
+from Agent.runtime.tool_names import WORKING_VIEW_MUTATION_TOOLS
 
 #: 单条省略注的字符上限（保留调用签名与**完整**回读引用，不保留工具正文）。
 _NOTE_MAX_CHARS = 600
@@ -227,15 +228,23 @@ def _research_working_set(entries, *, preserve, character_limit):
 
 def _latest_working_draft_pin(entries, *, preserve, character_limit):
     """保留最近一次完整 read_working_draft 结果（只一份），避免内容被折叠后
-    模型以相同调用反复重读整份工作稿。已有更新版本或结果过大时返回 None。
+    模型以相同调用反复重读整份工作稿。该读取之后若已有成功的工作稿/需求/
+    报告指针变更，旧读取不再是当前状态，不钉住（也不向前回退到更旧读取）。
     """
+    stale = False
     for index in range(len(entries) - 1, -1, -1):
         entry = entries[index]
         if entry.get("kind") != "tool_exchange":
             continue
+        results = entry.get("results") or []
+        # 同一工具批也可能并行混有编辑与读取，保守视为读取可能早于变更。
+        if any(isinstance(result, dict) and result.get("ok") is True
+               and str(result.get("name") or "") in WORKING_VIEW_MUTATION_TOOLS
+               for result in results):
+            stale = True
         calls = {call.get("tool_call_id"): call
                  for call in (entry.get("calls") or []) if isinstance(call, dict)}
-        for result in entry.get("results") or []:
+        for result in results:
             if not isinstance(result, dict) or not result.get("ok"):
                 continue
             call = calls.get(result.get("tool_call_id"))
@@ -244,6 +253,8 @@ def _latest_working_draft_pin(entries, *, preserve, character_limit):
             content = result.get("content")
             if not isinstance(content, dict) or "days" not in content:
                 continue
+            if stale:
+                return None  # 之后已有成功变更：旧完整读取不能当当前工作稿。
             if index in preserve:
                 return None  # 原生最近轮已完整保留，不需要重复钉一份。
             if len(encoded(content)) > character_limit:

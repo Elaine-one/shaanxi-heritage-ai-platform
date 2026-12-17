@@ -13,6 +13,11 @@ EDIT_TOOL_NAMES = frozenset({
     "move_activity",
 })
 
+#: 编辑工具及会改变工作稿读模型（revision/需求版本/最新报告）的成功工具。
+WORKING_VIEW_MUTATION_TOOLS = EDIT_TOOL_NAMES | frozenset({
+    "start_planning", "update_draft", "save_travel_report",
+})
+
 #: 内部编辑操作与对外工具名的绑定（工具层装配与测试翻译共用）。
 EDIT_TOOL_BY_OPERATION = {
     "replace_days": "replace_itinerary_days",

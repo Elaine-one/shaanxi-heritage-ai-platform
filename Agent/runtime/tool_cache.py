@@ -31,10 +31,11 @@ import copy
 import hashlib
 import json
 from dataclasses import replace
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from typing import Any
 
 from Agent.runtime.middlewares.loop_detection import extract_fingerprint
+from Agent.runtime.tool_names import WORKING_VIEW_MUTATION_TOOLS
 
 __all__ = [
     "CachingToolExecutor", "CACHEABLE_TOOLS", "VERSIONED_READ_TOOLS",
@@ -56,13 +57,6 @@ CACHEABLE_TOOLS = frozenset({
 #: 工作稿/研究记录读取：同一 Run 同一状态下重复读取只返回紧凑说明，
 #: 完整正文只在首次读取或显式 force 时返回（避免反复注入相同长结果）。
 VERSIONED_READ_TOOLS = frozenset({"read_working_draft", "read_thread_research"})
-
-#: 会使工作稿读模型（revision/需求版本/收藏/最新报告）变化或失效的成功工具。
-WORKING_VIEW_MUTATION_TOOLS = frozenset({
-    "replace_itinerary_days", "add_activities", "update_activity",
-    "remove_activities", "reorder_activities", "move_activity",
-    "start_planning", "update_draft", "save_travel_report",
-})
 
 #: 读取缓存返回的紧凑结果提示（避免把"内容在先前结果中"误当作未查到）。
 _WORKING_UNCHANGED_NOTE = (
@@ -198,12 +192,21 @@ class CachingToolExecutor:
             "不要凭记忆编造记录内容。")
         return compact
 
-    def _mark_versioned_hit(self, cached: Any, call: Any):
+    def _mark_versioned_hit(self, cached: Any, call: Any, *, delivery_stale: bool = False):
         content = self._compact_read_content(
             str(getattr(cached, "name", "") or ""),
             getattr(cached, "content", None),
             getattr(call, "arguments", None),
         )
+        if (delivery_stale and isinstance(content, MutableMapping)
+                and getattr(cached, "name", None) == "read_working_draft"):
+            content["delivery_stale"] = True
+            content["cache_note"] = (
+                "工作稿版本未变，但本运行在读取后有新增研究记录；交付/就绪状态可能已变化，"
+                "完整逐日正文仍见先前结果。")
+            content["note"] = (
+                "研究记录有新增，先前工作稿读取的交付/就绪状态可能已过期；"
+                "需要最新交付状态或完整正文时调用 read_working_draft(force=true) 重新读取。")
         try:
             return replace(cached, tool_call_id=getattr(call, "tool_call_id", ""),
                            content=content)
@@ -293,6 +296,10 @@ class CachingToolExecutor:
         if isinstance(status, Mapping) and status.get("status") == "persisted":
             for key in [key for key in self._versioned if key[1] == "read_thread_research"]:
                 self._stale.add(key)
+            # 工作稿读模型含交付/就绪状态（由研究记录派生）：研究记录新增后
+            # 不丢弃完整正文，但必须标记交付状态可能过期，不能继续宣称未变化。
+            for key in [key for key in self._versioned if key[1] == "read_working_draft"]:
+                self._stale.add(key)
 
     async def execute_one(self, call: Any, **kwargs: Any):
         name = str(getattr(call, "name", "") or "")
@@ -301,9 +308,11 @@ class CachingToolExecutor:
             force = self._force_requested(call)
             cached = self._versioned.get(key) if key is not None else None
             stale = key in self._stale if key is not None else False
-            if cached is not None and not force and not stale:
+            if cached is not None and not force and (
+                    not stale or name == "read_working_draft"):
                 self.cache_hits += 1
-                return self._mark_versioned_hit(cached, call)
+                return self._mark_versioned_hit(
+                    cached, call, delivery_stale=stale)
             result = await self._inner.execute_one(call, **kwargs)
             if bool(getattr(result, "ok", False)):
                 returned = result

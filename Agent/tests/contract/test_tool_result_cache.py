@@ -356,6 +356,26 @@ async def test_versioned_research_index_repeat_returns_compact_directory_and_inv
 
 
 @pytest.mark.asyncio
+async def test_research_persisted_marks_working_draft_hit_delivery_stale():
+    inner = _VersionedInner()
+    executor = CachingToolExecutor(inner)
+    first = await executor.execute_one(_Call("read_working_draft", {}, "d1"), **ACTOR_RUN)
+    assert first.content["delivery"]["readiness"] == "partial"
+    await executor.execute_one(_Call("internet_search", {"query": "东湖"}, "s1"), **ACTOR_RUN)
+    second = await executor.execute_one(_Call("read_working_draft", {}, "d2"), **ACTOR_RUN)
+    # 工作稿版本未变：不重读完整正文，但不能再声称交付状态未变化。
+    assert inner.calls == ["d1", "s1"]
+    assert second.content.get("delivery_stale") is True
+    assert second.content.get("unchanged") is True
+    assert "force=true" in second.content["note"]
+    forced = await executor.execute_one(
+        _Call("read_working_draft", {"force": True}, "d3"), **ACTOR_RUN)
+    assert "days" in forced.content
+    assert "delivery_stale" not in forced.content
+    assert inner.calls == ["d1", "s1", "d3"]
+
+
+@pytest.mark.asyncio
 async def test_versioned_research_unchanged_filter_after_unrelated_new_record_returns_compact():
     inner = _VersionedInner()
     executor = CachingToolExecutor(inner)

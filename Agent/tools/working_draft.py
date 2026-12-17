@@ -393,7 +393,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         baseline_payload = unfreeze_json(baseline_payload) or {}
         fields = ("kind", "title", "description", "start_time", "duration_minutes",
                   "origin", "destination", "mode", "place", "heritage_id",
-                  "observation_ids", "route_record_id")
+                  "observation_ids", "route_record_id", "lodging_arrangement")
         old_payload_days = {day.get("day_index"): day
                             for day in baseline_payload.get("days") or []}
         old_days = {index: list(day.get("items") or [])
@@ -624,6 +624,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 raise _error(ErrorCode.VALIDATION_ERROR, "模型不得写入来源身份")
             requested_id = value.pop("activity_id", None)
             obs_explicit = "observation_ids" in value
+            lodging_explicit = "lodging_arrangement" in value
             if old is None and requested_id not in (None, ""):
                 # 新活动不能自造编号：旧实现会把未知 activity_id 当“已有活动引用”
                 # 抛无细节的“活动引用不存在”，导致首次框架提交被整批拒绝。
@@ -649,6 +650,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 data["observation_ids"] = [
                     key for key in data.get("observation_ids", []) if key != old_route]
             data.update(value)
+            if data.get("kind") != "lodging" and not lodging_explicit:
+                # 从住宿改成其他类型时，旧住宿方式不再适用；不能因此让
+                # 合法的 kind 变更撞校验器“只有住宿活动可声明住宿方式”。
+                data.pop("lodging_arrangement", None)
             new_identity = (data.get("kind"), _place_key(data.get("place")),
                             data.get("heritage_id"))
             identity_changed = bool(old) and (
@@ -915,7 +920,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             compared_fields = ("kind", "title", "description", "start_time",
                                "duration_minutes", "origin", "destination", "mode",
                                "place", "heritage_id", "observation_ids",
-                               "route_record_id")
+                               "route_record_id", "lodging_arrangement")
             changed_fields = {
                 key: {"old": old_item.get(key), "new": new_item.get(key)}
                 for key in compared_fields if old_item.get(key) != new_item.get(key)
