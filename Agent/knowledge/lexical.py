@@ -4,17 +4,22 @@ import math
 import re
 
 
-#: 检索短语中的泛化描述词：整词去掉后只保留查询主体，避免“历史/技艺/特色”
-#: 等词面撞到任意文档就冒充有证据。仅用于召回相关性门槛，不改语料正文。
-#: 单字虚词只在短语首尾剥离，不删正文名称内部的字（如“太和山”保持完整）。
-_QUERY_STOPWORDS = re.compile(
-    r"(?:历史|技艺|特色|工艺|特点|文化|传统|非遗|介绍|区别|什么|怎么|如何|"
-    r"有哪些|哪些|内容|资料|信息|情况|详情|分布|传承|包括|以及|主要|可以|"
-    r"是否|有没有|一下|说说|讲讲|请问|详细|具体|相关|方面|知识|了解|知道|"
-    r"看看|给我|帮我)")
-_EDGE_PARTICLES = re.compile(
-    r"^(?:的|了|与|和|有|是|在|吗|呢|吧|请|问|哪|些|什|么)+|"
-    r"(?:的|了|与|和|有|是|在|吗|呢|吧)+$")
+#: 检索短语中的泛化描述词/问句词：作为分隔符切分，而不是在名称内部按子串删除，
+#: 避免“传承人”退化成“人”、“文化馆”退化成“馆”或制造跨缺口的噪音 bigram。
+_QUERY_STOPWORDS = tuple(sorted({
+    "历史", "技艺", "特色", "工艺", "特点", "文化", "传统", "非遗", "介绍",
+    "区别", "什么", "怎么", "如何", "有哪些", "哪些", "是谁", "哪个", "哪里",
+    "内容", "资料", "信息", "情况", "详情", "分布", "传承人", "传承", "包括",
+    "以及", "主要", "可以", "是否", "有没有", "一下", "说说", "讲讲", "请问",
+    "详细", "具体", "相关", "方面", "知识", "了解", "知道", "看看", "给我",
+    "帮我",
+}, key=lambda word: (-len(word), word)))
+#: 单字连接/虚词：只在两侧都有内容（>=2 字）或句尾时作为分隔，保留“和县/太和山/和平区”
+#: 这类名称内部字。
+_SINGLE_DELIMITERS = frozenset("的了与和及或跟有是在吗呢吧啊呀")
+_TRAILING_PARTICLES = frozenset("的了吗呢吧啊呀有是在")
+_EDGE_TRIM = re.compile(
+    r"^(?:的|了|吗|呢|吧|啊|呀)+|(?:的|了|吗|呢|吧|啊|呀|有|是|在)+$")
 _SPLIT = re.compile(r"[\s，。！？、,.!?：:；;（）()\[\]【】]+")
 
 
@@ -28,15 +33,55 @@ def terms(text):
     return frozenset(tokens)
 
 
+def _split_fragments(part: str) -> list[str]:
+    """按泛化词/问句词和受保护的单字连接词切出主体片段（不跨片段造 bigram）。"""
+    fragments: list[str] = []
+    buffer: list[str] = []
+
+    def flush() -> None:
+        text = _EDGE_TRIM.sub("", "".join(buffer).strip())
+        buffer.clear()
+        if len(text) >= 2 or (text.isascii() and text):
+            fragments.append(text)
+
+    i, size = 0, len(part)
+    while i < size:
+        matched = next((word for word in _QUERY_STOPWORDS if part.startswith(word, i)), None)
+        if matched is not None:
+            flush()
+            i += len(matched)
+            continue
+        char = part[i]
+        if char in _SINGLE_DELIMITERS:
+            rest = size - (i + 1)
+            if not buffer and rest == 0:
+                i += 1
+                continue
+            if buffer and rest >= 2 and len("".join(buffer).strip()) >= 2:
+                flush()
+                i += 1
+                continue
+            if buffer and rest == 0 and char in _TRAILING_PARTICLES:
+                flush()
+                i += 1
+                continue
+        buffer.append(char)
+        i += 1
+    flush()
+    return fragments
+
+
 def subject_terms(text):
-    """查询主体词：按空白/标点分词后去掉泛化描述词，再取中文 bigram。"""
-    parts = []
-    for part in _SPLIT.split(str(text or "").lower()):
-        cleaned = _QUERY_STOPWORDS.sub("", part)
-        cleaned = _EDGE_PARTICLES.sub("", cleaned)
-        if cleaned:
-            parts.append(cleaned)
-    return terms(" ".join(parts))
+    """查询主体词：按空白/标点及泛化词切分主体片段，只在片段内部取中文 bigram。"""
+    wanted = set()
+    raw = str(text or "").lower()
+    for part in _SPLIT.split(raw):
+        if not part:
+            continue
+        fragments = _split_fragments(part)
+        for fragment in fragments:
+            wanted.update(terms(fragment))
+    return frozenset(wanted)
 
 
 def lexical_hits(chunks, query, top_k, allowed_scopes):
@@ -50,6 +95,11 @@ def lexical_hits(chunks, query, top_k, allowed_scopes):
     frequency = Counter(term for _, words in candidates for term in words & wanted)
     present = {term for term in wanted if frequency[term] > 0}
     if not present:
+        return []
+    if len(wanted) >= 2 and len(present) < 2:
+        # 查询主体由多个词面组成，却只撞到语料里一个泛化词面（如问“咸阳
+        # 茯茶”只剩“咸阳”、“西秦刺绣”只剩“刺绣”）：不足以证明文档在讲
+        # 该主体，按未命中处理，避免把无关项目当证据。
         return []
     weights = {term: math.log(1 + (len(candidates) + 0.5) / (frequency[term] + 0.5))
                for term in present}
@@ -71,7 +121,8 @@ def lexical_hits(chunks, query, top_k, allowed_scopes):
         if doc_id not in eligible_docs:
             continue
         matched = words & present
-        if not matched:
+        # chunk 自身也要覆盖至少一个关键主体词，避免同文档无关片段被当证据。
+        if not matched or not (matched & required):
             continue
         hits.append(ChunkHit(chunk, sum(weights[term] for term in matched) / total))
     return sorted(hits, key=lambda hit: (-hit.score, hit.chunk.chunk_id))[:top_k]

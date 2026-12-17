@@ -690,6 +690,35 @@ async def test_subject_terms_survive_question_filler_for_relevant_lexical_match(
     assert [e.heritage_id for e in result.evidence] == ["heritage-22"]
 
 
+async def test_single_generic_term_overlap_does_not_match_unknown_entity():
+    """多词主体名只撞到语料里一个泛化词面时，不能把无关项目当证据。"""
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("painting", "户县农民画 民间绘画 刺绣纹样 历史", doc_id="d1", heritage_id="heritage-11"),
+        _chunk("xianyang", "咸阳 地方小吃 美食", doc_id="d2", heritage_id="heritage-3"),
+    ], [[0.5, 0.866], [0.5, 0.866]])
+    retriever = CorpusKnowledgeRetriever(embedding_provider=emb, index=index)
+    embroidery = await retriever.retrieve(RetrievalRequest(
+        query="西秦刺绣 历史 技艺", mode=RetrievalMode.VECTOR, top_k=4))
+    assert embroidery.evidence == () and embroidery.no_match is True
+    tea = await retriever.retrieve(RetrievalRequest(
+        query="咸阳茯茶 历史 特色", mode=RetrievalMode.VECTOR, top_k=4))
+    assert tea.evidence == () and tea.no_match is True
+
+
+async def test_single_term_query_still_matches_when_short_name_exists():
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("qinqiang", "秦腔 传统戏剧 国家级 陕西", doc_id="d1", heritage_id="heritage-21"),
+    ], [[0.5, 0.866]])
+    result = await CorpusKnowledgeRetriever(embedding_provider=emb, index=index).retrieve(
+        RetrievalRequest(query="秦腔", mode=RetrievalMode.VECTOR, top_k=3))
+    assert result.no_match is False
+    assert [e.heritage_id for e in result.evidence] == ["heritage-21"]
+
+
 async def test_subject_terms_keep_proper_noun_inner_characters():
     """清理泛化词时不得删名称内部单字（如“太和山”不能变成“太山”）。"""
     from Agent.knowledge.lexical import subject_terms

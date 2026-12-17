@@ -207,6 +207,20 @@ class TestWebsiteKnowledgeAnswer:
         assert payload["evidence"][0]["text"] == "华州皮影使用碗碗腔。"
         assert not model.requests[0].allowed_tools
 
+    def test_new_topic_does_not_reuse_previous_question_for_retrieval(self):
+        """新主题问题只按当前问题检索，不把上一轮问题拼入造成证据被旧主题占据。"""
+        retriever = FixedKnowledgeRetrieval(evidence=())
+        app, _, _, model = _build(knowledge_retrieval=retriever)
+        turn = {"question": "安塞腰鼓的历史是什么？", "answer": "安塞腰鼓是传统舞蹈。"}
+        with TestClient(app) as client:
+            reply = client.post("/api/v1/knowledge/answer", json={
+                "question": "碗碗腔与弦板腔有什么区别？", "previous_turns": [turn]})
+        assert reply.status_code == 200, reply.text
+        assert retriever.received[0].query == "碗碗腔与弦板腔有什么区别？"
+        payload = json.loads(model.requests[0].user_input)
+        # 生成阶段仍能看到上一轮对话以理解自然追问；仅检索查询不混入旧主题。
+        assert payload["previous_turns"] == [turn]
+
     @pytest.mark.parametrize("has_evidence", [False, True])
     def test_model_resolves_conversation_without_returning_sources(self, has_evidence):
         class ConversationModel(CapturingModel):

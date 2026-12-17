@@ -166,8 +166,8 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
             else:
                 result["note"] = (
                     "图谱未查到匹配项目（count=0），这不表示该项目不存在或未列入名录；"
-                    "可换用官方名称/常用简称，或改用 search_heritage_knowledge 与公开来源核实；"
-                    "未核实前不要编造项目编号、级别或批次。")
+                    "如用户提供了具体项目名，可改用 search_heritage_knowledge 查已发布资料；"
+                    "不要反复更换名称/条件空查图谱或循环检索；未核实前不要编造项目编号、级别或批次。")
             return result
         full = [asdict(profile) for profile in profiles]
         items = []
@@ -184,7 +184,7 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
                 "items": items,
                 "verification_note": ("图谱是平台维护的未独立核验资料；引用名称/级别/批次/编号/归属时"
                                       "必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实"
-                                      "或官方认证，并优先用官方来源复核。"),
+                                      "或官方认证；不要为每个细节反复联网核查。"),
                 "_full_result": {"ok": True, "source": "heritage_knowledge_graph",
                                  "count": len(full), "items": full}}
     if not heritage_id and not name:
@@ -227,7 +227,8 @@ def rag_descriptor() -> ToolDescriptor:
             "从已发布的陕西非遗知识库按语义检索资料，用于历史、技艺、传承等问题；"
             "结果是带来源的证据片段，不等于联网搜索或最新营业信息。没有证据时"
             "如实说明。知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/编号/归属时"
-            "必须注明资料口径、不得直接断言为确定事实或官方认证，并优先用官方来源复核。"
+            "必须注明资料口径、不得直接断言为确定事实或官方认证；有可用证据就直接回答，"
+            "只有用户要求官方核实或问题涉及时效/最新名录时才用公开来源核对。"
         ),
         input_schema={"type": "object", "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 500},
@@ -265,23 +266,27 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
             ))
         except Exception:
             raise _knowledge_unavailable() from None
+        matched = bool(result.evidence) and not result.no_match
+        evidence = [item.model_dump(mode="json") for item in result.evidence] if matched else []
         payload = {
             "status": result.status.value,
             "degraded_backends": list(result.degraded_backends),
-            "count": len(result.evidence),
-            "match_status": ("matched" if result.evidence else "no_match"),
-            "evidence": [item.model_dump(mode="json") for item in result.evidence],
+            "count": len(evidence),
+            "match_status": "matched" if matched else "no_match",
+            "evidence": evidence,
         }
-        if result.evidence:
+        if matched:
             payload["verification_note"] = (
                 "知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/编号/归属时必须写明"
-                "“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证，"
-                "并优先用官方来源复核。")
+                "“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证。"
+                "拿到可用证据就直接回答；只有用户明确要求官方核实或问题涉及时效/最新名录时，"
+                "才用公开来源做一次必要核对，不要为补齐细节反复检索。")
         else:
             payload["note"] = (
                 "未检索到可靠匹配的非遗资料证据（no_match）。不要据此编造项目名称、"
-                "级别、批次、编号或归属；如问题确实需要，请明确说明资料库未覆盖/未查到，"
-                "或改用更具体的项目名查询图谱/公开来源。")
+                "级别、批次、编号或归属；请直接说明资料库未覆盖/未查到并保留不确定性，"
+                "不要换措辞反复查询同一项目。只有用户明确要求联网核实或问题涉及时效/最新官方口径时，"
+                "才用公开来源查询/抓取一次；仍查不到就收尾说明缺口。")
         return payload
 
     return AsyncTool(descriptor, search_heritage_knowledge)

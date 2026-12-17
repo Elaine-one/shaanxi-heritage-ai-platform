@@ -89,4 +89,5 @@ class InMemoryKnowledgeRetrieval(KnowledgeRetrieval):
             status=status,
             degraded_backends=failed,
             requested_mode=request.mode,
+            no_match=bool(query and not matched),
         )
