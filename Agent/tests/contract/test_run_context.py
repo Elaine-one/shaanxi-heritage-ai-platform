@@ -225,6 +225,70 @@ def test_long_execution_pressure_is_monotonic_bounded_and_preserves_archive(entr
     decode_history_messages(view.model_history)
 
 
+def test_merge_previous_body_preserves_dropped_key_items_and_rewrites():
+    from Agent.runtime.run_context import RunSummaryBody, _merge_previous_body
+
+    previous = RunSummaryBody.model_validate({"items": [
+        {"kind": "user_constraint", "text": "第6天回西安", "source_entries": [0]},
+        {"kind": "decision", "text": "不去华山", "source_entries": [1]},
+        {"kind": "failure", "text": "查询场地关闭失败", "source_entries": [2]},
+        {"kind": "pending", "text": "待确认住宿", "source_entries": [3]},
+    ]})
+    dropped = RunSummaryBody.model_validate({"items": [
+        {"kind": "fact", "text": "新证据", "source_entries": [4]}]})
+    merged = _merge_previous_body(previous, dropped)
+    texts = [item.text for item in merged.items]
+    assert texts[:4] == ["第6天回西安", "不去华山", "查询场地关闭失败", "待确认住宿"]
+    assert "新证据" in texts
+    # 显式改写保留原 source_entries 时旧条目被覆盖，不重复保留。
+    rewritten = RunSummaryBody.model_validate({"items": [
+        {"kind": "user_constraint", "text": "第6天改第7天回西安",
+         "source_entries": [0]},
+        {"kind": "fact", "text": "补充事实", "source_entries": [4]}]})
+    merged = _merge_previous_body(previous, rewritten)
+    texts = [item.text for item in merged.items]
+    assert "第6天回西安" not in texts and "第6天改第7天回西安" in texts
+    assert "不去华山" in texts and "补充事实" in texts
+
+
+def test_run_level_double_compaction_preserves_previous_constraints_when_model_drops_them():
+    class DroppingSecond(Model):
+        async def step(self, request):
+            self.calls.append(request)
+            assert request.context_mode == "isolated"
+            data = json.loads(request.user_input)
+            previous = data.get("previous_summary")
+            if previous is None:
+                items = [{"kind": "user_constraint", "text": "第6天回西安，第7天休息",
+                          "source_entries": [0]}]
+            else:
+                last = (data.get("entries") or [{"entry_index": 0}])[-1]["entry_index"]
+                items = [{"kind": "fact", "text": "第二次压缩的新事实",
+                          "source_entries": [last]}]
+            return ModelResponse(content=json.dumps({"items": items}), token_usage=123)
+
+    request = fixture()
+    model = DroppingSecond()
+    lifecycle = manager(model)
+    asyncio.run(lifecycle.prepare(request))
+    first = request.context_checkpoint.get("run_summary")
+    assert first is not None
+    through = first["through_entry"]
+    entries = list(request.model_history)
+    entries.extend(assistant_entry(f"第二段新增背景{i}：" + "新内容" * 200)
+                   for i in range(6))
+    request = replace(request, model_history=tuple(entries),
+                      raw_history_length=len(entries))
+    asyncio.run(lifecycle.prepare(request))
+    second = request.context_checkpoint.get("run_summary")
+    assert second is not None and second["through_entry"] > through
+    texts = [item["text"] for item in second["body"]["items"]]
+    assert "第6天回西安，第7天休息" in texts
+    assert "第二次压缩的新事实" in texts
+    restored = lifecycle.project(request)
+    assert "第6天回西安" in restored.context.ordered_text
+
+
 def test_pressure_that_does_not_shrink_full_wire_rejects_candidate():
     class Fixed(Model):
         def measure_input(self, request):
