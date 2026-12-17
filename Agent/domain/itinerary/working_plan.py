@@ -265,6 +265,16 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
             "message": "后续部分交通以未确定的备选活动地点为起点；备选未成行时该段路线不成立。",
             "next_step": "把相关交通改为从上一条确定安排出发，或不要把备选活动当作必经站点。",
         })
+    if (itinerary is not None and len(itinerary.days) >= 2
+            and not any(item.kind == "dining"
+                        for day in itinerary.days for item in day.items)):
+        advisories.append({
+            "code": "meal_uncovered",
+            "label": "未安排餐饮锚点",
+            "message": "多日行程没有餐饮活动；可在工作稿补充区域级餐饮候选，"
+                       "或在报告中给出各天用餐区域与候选建议。",
+            "next_step": "补一处餐饮安排或明确自由用餐，不要把餐饮选择全部留给用户。",
+        })
     advisories.extend({
         "code": "requirement_missing",
         "label": label,

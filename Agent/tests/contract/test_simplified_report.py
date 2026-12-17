@@ -833,6 +833,48 @@ def test_optional_activity_dependency_is_surfaced_and_prevents_complete():
     assert "已核验" not in build_report_meta(payload, {}, facts)
 
 
+def test_heritage_facts_and_practical_coverage_are_grounded_in_records():
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    payload = {
+        "schema_version": 10, "requested_days": 2,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-18", "items": [{
+                "activity_id": "h1", "kind": "heritage", "title": "华州皮影文化园",
+                "start_time": "13:30", "duration_minutes": 150,
+                "place": {"name": "华州皮影文化园", "place_id": "P1"},
+                "heritage_id": "heritage-22", "observation_ids": ["rec-h"],
+                "provenance": {"source": "model"},
+            }]},
+            {"day_index": 2, "plan_date": "2026-12-19", "items": [{
+                "activity_id": "r1", "kind": "rest", "title": "休整",
+                "provenance": {"source": "model"},
+            }]},
+        ],
+    }
+    records = [{
+        "record_id": "rec-h", "source": "query_heritage_graph",
+        "result": {"items": [{
+            "heritage_id": "heritage-22", "name": "陕西皮影戏",
+            "level": "国家级", "batch": "国家级第一批（2006年）",
+            "category": "传统戏剧", "region": "渭南市",
+        }]},
+    }]
+    facts = build_trip_facts(payload, records)
+    assert facts["heritage"] == [{
+        "heritage_id": "heritage-22", "name": "陕西皮影戏",
+        "level": "国家级", "batch": "国家级第一批（2006年）",
+        "category": "传统戏剧", "region": "渭南市",
+    }]
+    assert facts["coverage"] == {"dining_days": [], "meal_uncovered": True}
+    facts["budget"] = {"value": "暂不确定"}
+    text = _trip_facts_text(facts)
+    assert "已绑定非遗项目事实" in text
+    assert "heritage-22 陕西皮影戏（国家级，国家级第一批（2006年）" in text
+    assert "餐饮安排" in text and "未安排餐饮锚点" in text
+    assert "预算未定" in text
+
+
 def test_route_verification_failure_makes_report_partial_not_needs_decision():
     from Agent.orchestration.simplified_report import (
         assess_report, build_report_days, build_trip_facts,

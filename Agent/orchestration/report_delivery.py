@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+from typing import Mapping
 
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
@@ -230,9 +231,17 @@ class ReportDeliveryService:
         try:
             revision = self.persistence.plan_store.get_revision(
                 operation["source_revision_id"], operation["owner_user_id"])
-            return build_simplified_trip_facts(
+            facts = build_simplified_trip_facts(
                 revision.payload,
                 self._research_records(operation["thread_id"], operation["owner_user_id"]))
+            snapshot = operation.get("requirements_snapshot")
+            requirements = snapshot.get("requirements") if isinstance(snapshot, Mapping) else None
+            budget = requirements.get("budget_range") if isinstance(requirements, Mapping) else None
+            if isinstance(budget, Mapping):
+                budget = budget.get("value")
+            if isinstance(facts, dict):
+                facts["budget"] = {"value": budget}
+            return facts
         except Exception as exc:  # noqa: BLE001 — 聚合失败不阻断任务
             _LOG.warning("trip facts skipped (%s)", type(exc).__name__)
             return None

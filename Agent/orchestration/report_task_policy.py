@@ -95,6 +95,22 @@ def _trip_facts_text(facts) -> str:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
+    heritage = (facts or {}).get("heritage") or []
+    if heritage:
+        rows = []
+        for row in heritage[:6]:
+            rows.append(f"{row.get('heritage_id')} {row.get('name')}（{row.get('level')}"
+                        f"，{row.get('batch')}，{row.get('category')}，{row.get('region')}）")
+        parts.append("已绑定非遗项目事实：" + "；".join(rows)
+                     + "；级别/批次/名称只按已绑定项目表述，不要把其他名称套用同一级别")
+    coverage = (facts or {}).get("coverage") or {}
+    if coverage.get("meal_uncovered"):
+        parts.append("餐饮安排：工作稿未安排餐饮锚点；正文需给出各天用餐区域/候选或明确写自由用餐"
+                     "（可先用只读工具查公开餐饮信息），不能只写丰俭由人把选择全部推给用户")
+    budget = ((facts or {}).get("budget") or {}).get("value")
+    if not budget or str(budget).strip() in {"暂不确定", "不确定", "未定", "待定", "还没想好", "未知"}:
+        parts.append("预算未定：正文需给出费用口径与有依据的分项参考；能查到的公开票价/交通/餐饮"
+                     "参考范围先查，查不到标待核实并说明估算方法；不要虚构总价，也不要把全部价格项推给用户")
     structure = (facts or {}).get("structure") or {}
     dependencies = structure.get("optional_dependencies") or []
     if dependencies:

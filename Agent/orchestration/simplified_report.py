@@ -382,6 +382,41 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         route_status = "mixed_provenance"
     delivery_gaps = list(plan.delivery_gaps())
     optional_dependencies = list(plan.optional_dependencies())
+    heritage_facts = []
+    seen_heritage = set()
+    for day in plan.days:
+        for item in day.items:
+            if item.kind != "heritage" or not item.heritage_id:
+                continue
+            if item.heritage_id in seen_heritage:
+                continue
+            info = None
+            for record_id in item.observation_ids:
+                record = records.get(record_id)
+                if not record:
+                    continue
+                payload = _record_payload(record)
+                rows = payload.get("items") if isinstance(payload, Mapping) else None
+                if not isinstance(rows, list):
+                    continue
+                info = next((row for row in rows if isinstance(row, Mapping)
+                             and row.get("heritage_id") == item.heritage_id), None)
+                if info is not None:
+                    break
+            if info is None:
+                continue
+            seen_heritage.add(item.heritage_id)
+            heritage_facts.append({
+                "heritage_id": item.heritage_id,
+                "name": str(info.get("name") or ""),
+                "level": str(info.get("level") or ""),
+                "batch": str(info.get("batch") or ""),
+                "category": str(info.get("category") or ""),
+                "region": str(info.get("region") or ""),
+            })
+    dining_days = [day.day_index for day in plan.days
+                   if any(item.kind == "dining" for item in day.items)]
+    meal_uncovered = len(plan.days) >= 2 and not dining_days
     region_level_only = bool(route_rows) and all(
         isinstance(row.get("endpoint_precision"), Mapping)
         and row["endpoint_precision"].get("origin") == "region"
@@ -414,6 +449,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         "structure": {"gap_count": len(delivery_gaps),
                       "gaps": delivery_gaps[:8],
                       "optional_dependencies": optional_dependencies[:8]},
+        "heritage": heritage_facts,
+        "coverage": {"dining_days": dining_days, "meal_uncovered": meal_uncovered},
     }
 
 
