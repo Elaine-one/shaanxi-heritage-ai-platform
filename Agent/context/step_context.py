@@ -201,8 +201,13 @@ def _research_working_set(entries, *, preserve, character_limit):
             if observation is not None:
                 rows = [observation]
             elif call["name"] == _RESEARCH_READER and isinstance(content, dict):
-                rows = [row for row in content.get("records", [])
-                        if isinstance(row, dict) and isinstance(row.get("record_id"), str)]
+                arguments = (calls_by_position.get((index, result["tool_call_id"]), {}) or {}).get("arguments") or {}
+                if str(arguments.get("view") or "summary") != "index":
+                    # index 只是目录定位信息，不是事实；钉进工作集会把整页
+                    # 索引在后续每步重复注入（且常未被消费）。需要时目录可由
+                    # 省略注中的 record_id 重新读取。
+                    rows = [row for row in content.get("records", [])
+                            if isinstance(row, dict) and isinstance(row.get("record_id"), str)]
             for row in rows:
                 latest[row["record_id"]] = (index, call["tool_call_id"], row)
     chosen, used = {}, 0

@@ -277,6 +277,21 @@ def test_cross_run_reader_facts_are_deduplicated_and_stay_available():
     assert json.loads(retained[0]["content"])["records"][0]["result"]["weather"] == "雨"
 
 
+def test_index_directory_is_not_pinned_into_working_set():
+    index_entry = tool_exchange_entry(content="", calls=[ToolCallRequest(
+        "idx", "read_thread_research", {"view": "index", "limit": 20})],
+        results=[ToolResult("idx", "read_thread_research", True, {
+            "records": [{"record_id": "record-index-1", "source": "query_heritage",
+                         "result_summary": {"excerpt": "目录摘要" * 600}}],
+            "projection": {"view": "index"}})])
+    history = [index_entry] + [exchange(i, "后续资料" * 2000) for i in range(4)]
+    result = project_history(history, character_limit=6000,
+                             working_set_character_limit=6000)
+    messages = decode_history_messages(result)
+    assert all(message.get("tool_call_id") != "idx" for message in messages)
+    assert "目录摘要" * 100 not in json.dumps(result, ensure_ascii=False)
+
+
 def test_first_large_live_query_is_bounded_before_it_can_flood_the_next_step():
     record_id = str(_uuid.uuid4())
     payload = {"result": {"items": [{"heritage_id": f"heritage-{index}", "name": f"项目{index}",
