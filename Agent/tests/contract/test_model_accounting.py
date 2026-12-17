@@ -80,9 +80,12 @@ def test_unknown_window_oversize_input_or_insufficient_reservation_never_reaches
 def test_unknown_retry_cannot_exceed_total_authorized_budget():
     provider = Provider([ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE)] * 3)
     model, request, receipts = execute(provider, remaining=2000)
-    with pytest.raises(HarnessRuntimeError) as caught:
+    with pytest.raises(ModelProviderFailureError) as caught:
         asyncio.run(model.step(request))
-    assert caught.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
+    # 保守预留不允许再发起第三次尝试；报错保留供应商失败语义而非伪装成预算上限。
+    assert caught.value.kind is ModelProviderFailureKind.UNAVAILABLE
+    assert caught.value.retries_exhausted is True
+    assert caught.value.code is ErrorCode.MODEL_PROVIDER_UNAVAILABLE
     assert len(provider.calls) == 1
     assert receipts[0]["reserved_tokens"] > 1000
 

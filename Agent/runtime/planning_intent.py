@@ -65,7 +65,9 @@ def itinerary_request(text: str) -> str:
 
 #: 句中出现明确的行程事实修改动词（用于混合“修改…然后生成攻略”的守卫）。
 _ITINERARY_CHANGE = re.compile(
-    r"(?:改|调整|换成|下调|上调|减少|增加|删掉|取消|加一个|省一点|便宜)"
+    r"(?:把|将).{1,24}?(?:改成|改为|换成|换到|改到|调到|调整到|变成|删掉|去掉|"
+    r"取消|加进|加入|增加|减少)"
+    r"|(?:改|调整|换成|下调|上调|减少|增加|删掉|取消|加一个|省一点|便宜)"
     r".{0,16}(?:午餐|晚餐|早餐|住宿|酒店|房间|活动|景点|时间|价格|预算|人数|车辆|行程|"
     r"第[一二三四五六七八九十0-9]+天)"
     r"|(?:午餐|晚餐|早餐|住宿|酒店|房间|活动|景点|时间|价格|预算|人数|车辆|行程|"
@@ -88,9 +90,20 @@ def edit_requested(text: str) -> bool:
     咨询问句（怎么改/如何调整等）不算编辑意图；含明确动作/祈使由
     ``itinerary_request`` 先判为 refine/new/arrange。
     """
-    intent = itinerary_request(text)
+    value = str(text or "")
+    intent = itinerary_request(value)
     if intent in {"refine_trip", "new_trip", "arrange_now"}:
         return True
-    if _REFINE_CONSULT.search(str(text or "")) or _REFINE_QUESTION.search(str(text or "")):
-        return False
-    return itinerary_change_requested(text)
+    if (re.match(r"^(?:请)?(?:继续|接着)(?:规划|排行程|安排行程|完善|补全|补充|细化|优化|修改|调整)", value)
+            and not _REFINE_QUESTION.search(value)):
+        return True
+    if itinerary_change_requested(value):
+        if _REFINE_CONSULT.search(value) or re.search(
+                r"是否|能不能|可不可以|要不要|有没有", value):
+            return False
+        # 明确祈使的“改…然后生成攻略，可以吗？”是混合请求，不能因句尾问号
+        # 降级为纯报告/纯咨询；无祈使的问句仍按咨询处理。
+        if _REFINE_QUESTION.search(value):
+            return bool(re.search(r"(?:把|将|帮我|给我|请|麻烦)", value))
+        return True
+    return False

@@ -421,6 +421,30 @@ class TestDegradeBudgetAndClock:
             user_input="x", budget=ModelBudget(1500, 200, lambda r: None))))
         assert ok.content == "次模型"
 
+    def test_retry_reservation_shortfall_preserves_provider_failure(self):
+        """重试因预留不足无法发起时，保留供应商失败语义而非误报执行上限。"""
+        from Agent.runtime.model_accounting import ModelBudget
+        from Agent.runtime.model_provider import ProviderRuntimeModel
+
+        provider = _FakeProvider([
+            ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE),
+            ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE),
+            _ok("不会调用"),
+        ])
+        model = ProviderRuntimeModel(
+            provider, max_retries=2, retry_backoff_seconds=0.001,
+            retry_jitter=False, context_window_tokens=100000)
+        request = _request(
+            user_input="x",
+            budget=ModelBudget(5000, 1000, lambda receipt: None))
+        with pytest.raises(ModelProviderFailureError) as exc:
+            asyncio.run(model.step(request))
+        assert exc.value.kind is ModelProviderFailureKind.UNAVAILABLE
+        assert exc.value.retries_exhausted is True
+        assert exc.value.code is not ErrorCode.RUN_LIMIT_EXCEEDED
+        # 两次真实尝试后，第三次预留不足直接以供应商失败收尾，不再发网络调用。
+        assert provider.calls == 2
+
     def test_fallback_shares_rate_limiter(self):
         """接线断言：工厂为次模型传入同一 rate_limiter（构造源码级）。"""
         import inspect

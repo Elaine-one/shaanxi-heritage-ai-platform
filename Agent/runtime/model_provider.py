@@ -2527,20 +2527,36 @@ class ProviderRuntimeModel:
             jitter=self._retry_jitter,
         )
 
+    @staticmethod
+    def _reserve_retry(accounting, last_failure: ModelProviderFailureError | None) -> None:
+        """重试前预留：若因上次失败已占用的保守预留而额度不足，应保留真实的
+        供应商失败语义（retries_exhausted），不能把预算短路伪装成执行上限。"""
+        if not accounting:
+            return
+        try:
+            accounting.reserve()
+        except HarnessRuntimeError:
+            if last_failure is not None:
+                raise ModelProviderFailureError(
+                    last_failure.kind, retries_exhausted=True
+                ) from last_failure
+            raise
+
     async def _complete_with_retries(
         self, call_request: ModelCallRequest, accounting=None,
         retry_key: str = "provider",
     ) -> ModelCallResult:
         attempt = 0
+        last_failure: ModelProviderFailureError | None = None
         while True:
-            if accounting:
-                accounting.reserve()
+            self._reserve_retry(accounting, last_failure)
             try:
                 await self._acquire_rate_slot()
                 result = await self._provider.complete(call_request)
                 if accounting:
                     accounting.settle(result.usage)
             except ModelProviderFailureError as exc:
+                last_failure = exc
                 if accounting:
                     accounting.unknown()
                 # 可重试类别且有剩余次数 → 退避后重试：供应方 Retry-After
@@ -2589,9 +2605,9 @@ class ProviderRuntimeModel:
         retry_key: str = "provider",
     ) -> ModelCallResult:
         attempt = 0
+        last_failure: ModelProviderFailureError | None = None
         while True:
-            if accounting:
-                accounting.reserve()
+            self._reserve_retry(accounting, last_failure)
             emitted = 0
 
             def _sink(text: str, *, _thinking: bool = False) -> None:
@@ -2619,6 +2635,7 @@ class ProviderRuntimeModel:
                     accounting.settle(result.usage)
                 return result
             except ModelProviderFailureError as exc:
+                last_failure = exc
                 if accounting:
                     accounting.unknown()
                 if (
