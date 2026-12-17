@@ -145,3 +145,19 @@ async def test_begin_without_receipts_or_explicit_versions_fails_with_clear_hint
     assert error.value.error.code is ErrorCode.VALIDATION_ERROR
     assert error.value.error.details["kind"] == "report_source_version_required"
     assert service.activated == []
+
+
+@pytest.mark.asyncio
+async def test_begin_prefers_latest_basis_over_older_write_and_read():
+    """读后写/写后读的最新快照优先，不倒退到旧回执。"""
+    service, resolver = _service()
+    context = _context(receipts={
+        "basis": {"revision_id": "rev-3", "requirements_version": 2},
+        "write": {"revision_id": "rev-2", "requirements_version": 1},
+        "read": {"revision_id": "rev-1", "requirements_version": 1},
+    })
+    tool = build_report_task_tool(resolver)
+    await tool.func(purpose="draft", actor_user_id="u1", thread_id="t1", run_id="r1",
+                    execution_context=context, is_cancelled=lambda: False)
+    assert service.activated[0]["expected_revision_id"] == "rev-3"
+    assert service.activated[0]["expected_requirements_version"] == 2

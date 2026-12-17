@@ -590,11 +590,16 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         receipts = context.get("_working_receipts")
         basis = None
         if isinstance(receipts, Mapping):
-            for key in ("write", "read"):
-                candidate = receipts.get(key)
-                if isinstance(candidate, Mapping):
-                    basis = candidate
-                    break
+            # 最新已读/已保存快照优先（read-after-write 不得倒回旧写回执）。
+            candidate = receipts.get("basis")
+            if isinstance(candidate, Mapping):
+                basis = candidate
+            else:
+                for key in ("read", "write"):
+                    candidate = receipts.get(key)
+                    if isinstance(candidate, Mapping):
+                        basis = candidate
+                        break
         if (basis is None and (expected_draft_version is _UNSET
                                or expected_revision_id is _UNSET)):
             raise _error(

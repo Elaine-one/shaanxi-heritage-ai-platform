@@ -702,6 +702,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                     if not isinstance(receipts.get("read"), Mapping):
                         receipts["read"] = {"revision_id": known_revision,
                                             "requirements_version": new_version}
+                    receipts["basis"] = {"revision_id": known_revision,
+                                         "requirements_version": new_version}
                 continue
             if call.name in EDIT_TOOL_NAMES:
                 receipts["edit_attempts"] = int(receipts.get("edit_attempts") or 0) + 1
@@ -732,6 +734,10 @@ class AgentStepsMiddleware(AgentMiddleware):
                                         else None),
                 }
                 receipts["write_status"] = "ok"
+                receipts["basis"] = {
+                    "revision_id": revision,
+                    "requirements_version": content.get("requirements_version"),
+                }
                 # 目标级失败消解：只有覆盖了失败目标的成功编辑才算解决，
                 # 无关的成功编辑不能抹掉仍未完成的修改（复合请求正确性）。
                 success_targets = _edit_call_targets(call)
@@ -758,6 +764,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     "revision_id": revision,
                     "requirements_version": content.get("requirements_version"),
                 }
+                receipts["basis"] = dict(receipts["read"])
         if len(signatures) > _MAX_TRACKED_SIGNATURES:
             for stale in list(signatures)[:-_MAX_TRACKED_SIGNATURES]:
                 signatures.pop(stale, None)

@@ -91,11 +91,15 @@ def build_report_task_tool(resolver):
         receipts = (execution_context or {}).get("_working_receipts")
         basis = None
         if isinstance(receipts, Mapping):
-            for key in ("write", "read"):
-                candidate = receipts.get(key)
-                if isinstance(candidate, Mapping):
-                    basis = candidate
-                    break
+            candidate = receipts.get("basis")
+            if isinstance(candidate, Mapping):
+                basis = candidate
+            else:
+                for key in ("read", "write"):
+                    candidate = receipts.get(key)
+                    if isinstance(candidate, Mapping):
+                        basis = candidate
+                        break
         if (basis is None and (expected_revision_id is _UNSET
                                or expected_draft_version is _UNSET)):
             raise HarnessRuntimeError.from_error(
