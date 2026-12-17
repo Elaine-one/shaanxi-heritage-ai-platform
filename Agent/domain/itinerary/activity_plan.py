@@ -322,7 +322,8 @@ def lodging_coverage(plan, expected_nights: int, *,
     """
     expected = max(0, int(expected_nights or 0))
     explicit = []
-    by_night: dict[int, list] = {}
+    # 每晚候选保留（来源日, 活动）；来源日等于当晚的条目是“当晚锚定”。
+    by_night: dict[int, list[tuple[int, object]]] = {}
     for day in plan.days:
         for item in day.items:
             if item.kind != "lodging":
@@ -332,7 +333,7 @@ def lodging_coverage(plan, expected_nights: int, *,
             for offset in range(span):
                 night = day.day_index + offset
                 if 1 <= night <= expected:
-                    by_night.setdefault(night, []).append(item)
+                    by_night.setdefault(night, []).append((day.day_index, item))
 
     def classify(items):
         if not items:
@@ -354,9 +355,31 @@ def lodging_coverage(plan, expected_nights: int, *,
                 return "area", item
         return "unplaced", items[0]
 
+    def identity(item):
+        place = item.place
+        return (item.activity_id, item.lodging_arrangement,
+                place.place_id if place is not None else None,
+                (place.name or "").strip() if place is not None else None)
+
     slots = []
+    overlaps = []
     for night_day in range(1, expected + 1):
-        status, item = classify(by_night.get(night_day, []))
+        candidates = by_night.get(night_day, [])
+        # 当晚明确写下的住宿优先于前一日跨夜住宿；不因插入顺序被跨夜条目覆盖。
+        anchored = [item for day_index, item in candidates
+                    if day_index == night_day]
+        selected = anchored or [item for _, item in candidates]
+        distinct = []
+        for _, item in candidates:
+            if identity(item) not in [identity(row) for row in distinct]:
+                distinct.append(item)
+        if len(distinct) > 1:
+            overlaps.append({
+                "night": night_day,
+                "activity_ids": [item.activity_id for item in distinct],
+                "chosen_activity_id": selected[0].activity_id,
+            })
+        status, item = classify(selected)
         place = item.place if item is not None else None
         slots.append({
             "night": night_day,
@@ -430,6 +453,8 @@ def lodging_coverage(plan, expected_nights: int, *,
         "area_only": placed > 0 and counts["hotel"] == 0,
         "stays": stays,
         "night_slots": slots,
+        "overlaps": overlaps,
+        "overlap_nights": len(overlaps),
         "coverage_complete": expected == 0 or unresolved == 0,
     }
 

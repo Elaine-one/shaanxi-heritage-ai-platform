@@ -268,6 +268,27 @@ def test_lodging_area_without_place_and_nights_span_cover_expected_nights():
     assert cov["stays"][0]["nights"] == 2
 
 
+def test_lodging_night_span_anchor_wins_and_overlap_is_reported():
+    from Agent.domain.itinerary.activity_plan import lodging_coverage
+    first = activity("lodging", title="区域两晚", lodging_arrangement="area", nights=2)
+    second = activity("lodging", title="第二晚酒店", lodging_arrangement="hotel",
+                      place=place("西安"))
+    plan = parse([
+        {"day_index": 1, "items": [first]},
+        {"day_index": 2, "items": [second]},
+        {"day_index": 3, "items": [transport("西安", "西安")]},
+    ], requested_days=3, round_trip_required=True, departure=place("西安"))
+    cov = lodging_coverage(plan, 2)
+    # 第二晚有当晚锚定的酒店，不能被前一日 nights=2 跨夜条目静默覆盖。
+    assert cov["area_nights"] == 1
+    assert cov["hotel_nights"] == 1
+    assert cov["overlap_nights"] == 1
+    assert cov["overlaps"][0]["night"] == 2
+    assert cov["overlaps"][0]["chosen_activity_id"] == second["activity_id"]
+    assert cov["stays"][0]["status"] == "area"
+    assert cov["stays"][1]["status"] == "hotel"
+
+
 def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodging():
     from Agent.domain.itinerary.activity_plan import lodging_coverage
     plan = parse([{"day_index": 1, "items": [activity(
