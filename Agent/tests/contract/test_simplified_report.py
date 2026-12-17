@@ -792,6 +792,47 @@ def test_area_lodging_is_not_rendered_as_confirmed_hotel_booking():
     assert "已确认" not in build_report_meta(payload, {}, facts)
 
 
+def test_optional_activity_dependency_is_surfaced_and_prevents_complete():
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import build_report_meta
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-20", "items": [
+            {"activity_id": "m1", "kind": "poi", "title": "中国秦腔艺术博物馆",
+             "start_time": "13:30", "duration_minutes": 90,
+             "place": {"name": "中国秦腔艺术博物馆", "place_id": "M"},
+             "provenance": {"source": "model"}},
+            {"activity_id": "o1", "kind": "optional", "title": "秦风源剧场（场次待核实）",
+             "place": {"name": "秦风源非遗剧场", "place_id": "T"},
+             "provenance": {"source": "model"}},
+            {"activity_id": "w1", "kind": "transport", "title": "易俗社步行前往永宁门",
+             "start_time": "18:30", "mode": "walking",
+             "origin": {"name": "秦风源非遗剧场", "place_id": "T"},
+             "destination": {"name": "西安城墙永宁门", "place_id": "W"},
+             "provenance": {"source": "model"}},
+        ]}],
+    }
+    plan = ActivityPlan.from_payload(payload)
+    dependencies = plan.optional_dependencies()
+    assert len(dependencies) == 1
+    assert dependencies[0]["activity_id"] == "w1"
+    assert dependencies[0]["optional_title"] == "秦风源剧场（场次待核实）"
+    facts = build_trip_facts(payload, [])
+    assert facts["route"]["status"] == "advisory_only"
+    assert facts["structure"]["gap_count"] == 0
+    assert len(facts["structure"]["optional_dependencies"]) == 1
+    days = build_report_days(payload, [], facts=facts)
+    walking = next(item for item in days[0]["items"] if item["kind"] == "transport")
+    assert any("起点依赖备选活动" in gap for gap in walking["structure_gaps"])
+    assert "起点依赖备选活动" in walking["warning"]
+    assessment, details = assess_report(plan, days, facts=facts)
+    assert assessment == "partial"
+    assert details["reason"] == "optional_activity_dependency"
+    assert "备选依赖" in _trip_facts_text(facts)
+    assert "已核验" not in build_report_meta(payload, {}, facts)
+
+
 def test_route_verification_failure_makes_report_partial_not_needs_decision():
     from Agent.orchestration.simplified_report import (
         assess_report, build_report_days, build_trip_facts,

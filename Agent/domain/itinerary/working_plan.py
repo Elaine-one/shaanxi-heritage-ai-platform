@@ -25,6 +25,7 @@ FINDING_CATEGORIES = {
     "return_missing": "decision",
     "place_unknown": "verification",
     "route_unmeasured": "verification",
+    "optional_dependency": "verification",
     "return_unverified": "verification",
     "return_place_unverified": "verification",
     "empty_itinerary": "info",
@@ -109,6 +110,12 @@ def planning_completion_gap(draft, itinerary) -> str | None:
                      and item_kinds.get(finding.activity_id) != "optional"]
         if conflicts:
             return "；".join(conflicts[:3])
+        dependencies = list(itinerary.optional_dependencies())
+        if dependencies:
+            first = dependencies[0]
+            return (f"已保存目前的安排，但第 {first['day']} 天「{first['title']}」从备选活动"
+                    f"「{first['optional_title']}」出发；备选未确定时该段不成立，"
+                    "请改为从上一条确定安排出发。")
         gaps = list(itinerary.delivery_gaps())
         if gaps:
             first = gaps[0]
@@ -162,6 +169,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         itinerary is not None and itinerary.round_trip_required
         and return_fact is not None and return_fact.status != "known")
     delivery_gaps = list(itinerary.delivery_gaps()) if itinerary is not None else []
+    optional_dependencies = (list(itinerary.optional_dependencies())
+                             if itinerary is not None else [])
 
     # blocker 文案写给游客——用"当前行程"而非内部对象名；诊断定位由
     # code 承担。
@@ -189,7 +198,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         report_readiness = "blocked"
     elif decision_conflicts:
         report_readiness = "needs_decision"
-    elif missing_days or route_gap or return_gap or delivery_gaps or not requested:
+    elif (missing_days or route_gap or return_gap or delivery_gaps
+          or optional_dependencies or not requested):
         report_readiness = "partial"
     else:
         report_readiness = "complete"
@@ -248,6 +258,13 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
                        "报告会按预览标注，不阻塞继续完善。",
             "next_step": "补齐核心活动的地点与建议时间后再生成最终攻略。",
         })
+    if optional_dependencies:
+        advisories.append({
+            "code": "optional_dependency",
+            "label": f"{len(optional_dependencies)} 处行程依赖备选活动",
+            "message": "后续部分交通以未确定的备选活动地点为起点；备选未成行时该段路线不成立。",
+            "next_step": "把相关交通改为从上一条确定安排出发，或不要把备选活动当作必经站点。",
+        })
     advisories.extend({
         "code": "requirement_missing",
         "label": label,
@@ -273,6 +290,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         "blockers": blockers,
         "advisories": advisories,
         "arrangement_gaps": delivery_gaps[:20],
+        "optional_dependencies": optional_dependencies[:20],
     }
 
 

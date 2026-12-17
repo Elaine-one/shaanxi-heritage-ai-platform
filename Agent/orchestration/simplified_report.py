@@ -381,6 +381,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     else:
         route_status = "mixed_provenance"
     delivery_gaps = list(plan.delivery_gaps())
+    optional_dependencies = list(plan.optional_dependencies())
     region_level_only = bool(route_rows) and all(
         isinstance(row.get("endpoint_precision"), Mapping)
         and row["endpoint_precision"].get("origin") == "region"
@@ -411,7 +412,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "region_level_only": region_level_only,
                   "providers": providers},
         "structure": {"gap_count": len(delivery_gaps),
-                      "gaps": delivery_gaps[:8]},
+                      "gaps": delivery_gaps[:8],
+                      "optional_dependencies": optional_dependencies[:8]},
     }
 
 
@@ -533,6 +535,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                   ((facts or {}).get("route") or {}).get("unverified", [])}
     advisory = {row["activity_id"]: row for row in
                 ((facts or {}).get("route") or {}).get("advisory", [])}
+    dependency_rows = {
+        (row.get("day"), row.get("activity_id")): row
+        for row in ((facts or {}).get("structure") or {}).get("optional_dependencies") or ()
+        if isinstance(row, Mapping)
+    }
     days = []
     for day in (plan_payload or {}).get("days") or []:
         raw_items = day.get("items") or []
@@ -588,6 +595,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 structure_gaps.append("缺少具体地点，出发前需确认")
             if (item.get("kind") in {"heritage", "poi", "transport"} and start is None):
                 structure_gaps.append("建议时间未定")
+            dependency = dependency_rows.get((day.get("day_index"), item.get("activity_id")))
+            if dependency:
+                structure_gaps.append(
+                    f"起点依赖备选活动「{dependency.get('optional_title') or ''}」；"
+                    "备选未成行时需改为从上一项确定安排出发")
             warning = "；".join(value for value in (
                 opening_warning, route_warning, *structure_gaps) if value)
             optional = item.get("kind") == "optional"
@@ -855,6 +867,12 @@ def assess_report(plan: ActivityPlan, days: list[dict],
         return "partial", {"reason": "core_arrangements_incomplete",
                            "gap_count": len(delivery_gaps),
                            "gaps": delivery_gaps[:10],
+                           "optional_conflicts": [item for item in conflicts if item["optional"]],
+                           "advisories": advisories}
+    optional_dependencies = list(plan.optional_dependencies())
+    if optional_dependencies:
+        return "partial", {"reason": "optional_activity_dependency",
+                           "dependencies": optional_dependencies[:8],
                            "optional_conflicts": [item for item in conflicts if item["optional"]],
                            "advisories": advisories}
     return "complete", {"reason": "core_requirements_satisfied",

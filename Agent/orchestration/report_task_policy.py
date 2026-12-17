@@ -96,6 +96,14 @@ def _trip_facts_text(facts) -> str:
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
     structure = (facts or {}).get("structure") or {}
+    dependencies = structure.get("optional_dependencies") or []
+    if dependencies:
+        rows = []
+        for row in dependencies[:4]:
+            rows.append(f"第{row.get('day')}天「{row.get('title')}」起点是备选"
+                        f"「{row.get('optional_title')}」")
+        parts.append("备选依赖：" + "；".join(rows)
+                     + "；备选未确定时该段不成立，正文须如实标注条件或建议改为从上一项确定安排出发")
     gap_count = int(structure.get("gap_count") or 0)
     if gap_count:
         labels = {"place": "具体地点", "start_time": "建议时间"}

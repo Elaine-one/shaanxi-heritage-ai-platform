@@ -1633,6 +1633,37 @@ def test_working_view_does_not_upgrade_partial_readiness_to_predicted_complete(c
     assert view["delivery"]["report_readiness"] == "partial"
 
 
+def test_optional_dependency_is_partial_without_blocking_preview(composition):
+    from Agent.domain.itinerary.working_plan import planning_completion_gap
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安市", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([
+        {"activity_id": "m1", "kind": "poi", "title": "秦腔博物馆",
+         "start_time": "13:30", "duration_minutes": 90,
+         "place": {"place_id": "M", "name": "中国秦腔艺术博物馆"},
+         "provenance": {"source": "model"}},
+        {"activity_id": "o1", "kind": "optional", "title": "秦风源剧场（场次待核实）",
+         "place": {"place_id": "T", "name": "秦风源非遗剧场"},
+         "provenance": {"source": "model"}},
+        {"activity_id": "w1", "kind": "transport", "title": "步行前往永宁门",
+         "start_time": "18:30", "mode": "walking",
+         "origin": {"place_id": "T", "name": "秦风源非遗剧场"},
+         "destination": {"place_id": "W", "name": "西安城墙永宁门"},
+         "provenance": {"source": "model"}},
+    ], requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    status = delivery_status(draft, SimpleNamespace(revision_id="rev-dep", payload=payload), plan)
+    assert status["can_generate_report"] is True
+    assert status["report_readiness"] == "partial"
+    assert status["optional_dependencies"][0]["activity_id"] == "w1"
+    advisory = next(item for item in status["advisories"]
+                    if item["code"] == "optional_dependency")
+    assert "依赖备选活动" in advisory["label"]
+    assert "从备选活动" in planning_completion_gap(draft, plan)
+
+
 def test_unknown_travel_days_never_claims_complete(composition):
     draft = copy_draft(
         composition.persistence.planning_store.draft,

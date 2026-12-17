@@ -383,12 +383,44 @@ class ActivityPlan(Value):
                             code="opening_hours_conflict", day_index=day.day_index,
                             activity_id=item.activity_id,
                             message=f"第 {day.day_index} 天「{item.title}」{conflict}"))
+        for dep in self.optional_dependencies():
+            findings.append(Finding(
+                code="optional_dependency", day_index=dep["day"],
+                activity_id=dep["activity_id"],
+                message=(f"第 {dep['day']} 天「{dep['title']}」的起点是备选活动"
+                         f"「{dep['optional_title']}」的地点；备选未成行时该段不成立，"
+                         "请改为从上一项确定安排出发")))
         return tuple(findings)
 
     def actionable_findings(self, return_fact=None) -> tuple[Finding, ...]:
         """需用户动作才能消除的发现项（报告卡 pending_count 的唯一口径）。"""
         return tuple(f for f in self.findings(return_fact=return_fact)
                      if f.code in _ACTIONABLE_FINDING_CODES)
+
+    def optional_dependencies(self) -> tuple[dict, ...]:
+        """后续正式交通以同日前序备选（optional）活动地点为起点时的依赖行。
+
+        备选活动未确定是否参加；transport 起点引用它的地点意味着：一旦备选
+        被跳过，后续路线起点就不成立。这里只做派生提示，不改变既有位置链
+        校验（历史已保存 payload 仍可读）。
+        """
+        rows = []
+        for day in self.days:
+            optional_places = {}
+            for position, item in enumerate(day.items, start=1):
+                if item.kind == "optional" and item.place is not None:
+                    optional_places[item.place.place_id] = item
+                elif item.kind == "transport" and item.origin is not None:
+                    hit = optional_places.get(item.origin.place_id)
+                    if hit is not None:
+                        rows.append({
+                            "day": day.day_index, "position": position,
+                            "activity_id": item.activity_id, "title": item.title,
+                            "optional_activity_id": hit.activity_id,
+                            "optional_title": hit.title,
+                            "origin": item.origin.model_dump(),
+                        })
+        return tuple(rows)
 
     def delivery_gaps(self) -> tuple[dict, ...]:
         """正式交付前仍需补齐的核心结构化缺口（只读派生，不改 schema）。
