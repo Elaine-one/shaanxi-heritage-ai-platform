@@ -486,6 +486,27 @@ def test_task_terminal_content_preserves_model_explanation():
     assert task_terminal_content(saved, "攻略已保存。") == "攻略已生成并保存。"
 
 
+def test_visible_claim_guard_handles_context_words_and_failed_receipts():
+    from Agent.runtime.task_policy import visible_claim_correction
+
+    # 上下文词（上一版/原稿/历史）不再免检虚假成功声明。
+    note = visible_claim_correction("已按上一版建议帮你改好了，已保存。", {})
+    assert note is not None and "没有成功保存" in note
+    note = visible_claim_correction("我帮你把第2天的安排调整好了。", {})
+    assert note is not None and "没有成功保存" in note
+    # 失败/未消解回执是权威事实：正文夹带“尚未保存”等词也追加事实说明。
+    receipts = {
+        "write_status": "failed",
+        "unresolved_edit_failures": [
+            {"tool": "update_activity", "targets": ["activity:a1"], "error": "冲突"}],
+    }
+    note = visible_claim_correction("已按原稿改好，但尚未保存成功。", receipts)
+    assert note is not None and "未成功保存" in note
+    # 诚实的否定/提问不追加。
+    assert visible_claim_correction("尚未保存，需要先确认日期。", {}) is None
+    assert visible_claim_correction("第2天改好了吗？", {}) is None
+
+
 def test_provider_failure_after_saved_task_keeps_business_outcome():
     from types import SimpleNamespace
 

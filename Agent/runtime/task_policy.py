@@ -34,12 +34,18 @@ class TaskContract:
 
 
 _UNSAFE_SUCCESS_CLAIM = re.compile(
-    r"(已保存|已经保存|已保存好|已修改|已经修改|已改好|已经改好|改好了|"
-    r"已调整|已经调整|已生成|已经生成|已更新|已经更新|已完成|已经完成|"
-    r"可以下载|可下载|已(?:经)?[^，。！？\n]{0,8}(?:保存|修改|更新|生成|改好|完成))")
+    r"(?:已|已经)(?:帮你|为你|替你)?[^，。！？\n]{0,16}"
+    r"(?:保存|修改|更新|生成|改好|改完|调整|完成|写好|处理|添加|删除|写入|落稿)|"
+    r"(?:帮你|为你|替你|把|将)[^，。！？\n]{0,12}"
+    r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|处理好了|搞定|落稿)了(?![吗么？?])|"
+    r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|搞定|落稿)了(?![吗么？?])")
 _REFUSAL_MARKER = re.compile(
-    r"(未保存|没有保存|没有成功|未能|不能|不保存|无法|尚未|保存失败|需要先|"
-    r"回规划对话|工作稿|上一版|上一份|此前|先前|上次|原有|原稿|历史)")
+    r"(?:尚未|未|没有|没|暂未|暂不)(?:成功)?(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
+    r"(?:无法|不能|未能|没能)(?:直接|自动|立即|一次性)?"
+    r"(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
+    r"保存失败|修改失败|更新失败|生成失败|改稿失败|未生效|没有生效|"
+    r"还没(?:有)?(?:保存|修改|更新|完成|生成)|"
+    r"改好了吗|保存了吗|完成了吗")
 SAVED_TASK_STATUSES = frozenset({"complete", "partial", "needs_decision"})
 
 
@@ -105,18 +111,20 @@ def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = Non
     visible = str(text or "")
     if not visible.strip() or not _UNSAFE_SUCCESS_CLAIM.search(visible):
         return None
-    if _REFUSAL_MARKER.search(visible):
-        return None
     data = receipts if isinstance(receipts, Mapping) else {}
     unresolved = data.get("unresolved_edit_failures") or []
+    # 失败/未消解回执是权威事实：即使用户正文夹带“上一版/原稿/未保存”
+    # 等词，也不能让虚假成功声明通过而不加事实说明。
     if isinstance(unresolved, (list, tuple)) and unresolved:
         return ("（系统核对：本轮还有行程修改未成功保存，当前行程不包含这些未保存的改动；"
                 "请以实际保存的版本为准。）")
-    if data.get("write_status") == "ok" and isinstance(data.get("write"), Mapping):
-        return None
     if data.get("write_status") == "failed":
         return ("（系统核对：本轮最后一次行程修改未保存成功，"
                 "当前行程仍以最近一次成功保存的版本为准。）")
+    if data.get("write_status") == "ok" and isinstance(data.get("write"), Mapping):
+        return None
+    if _REFUSAL_MARKER.search(visible):
+        return None
     return "（系统核对：本轮没有成功保存的行程修改，当前行程未发生变化。）"
 
 
