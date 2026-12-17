@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import logging
 import os
 import sys
 import threading
@@ -139,6 +140,92 @@ from Agent.runtime.tools import ToolExecutor
 
 #: 活跃的自动退休调度器（dev_server 单实例语义；close 时统一停止）。
 _ACTIVE_AUTO_RETIREMENT: list = []
+#: 活跃的 MCP 薄工具后台重发现任务（task, stop_event；close 时统一停止）。
+_ACTIVE_MCP_REFRESH: list[tuple[asyncio.Task, asyncio.Event]] = []
+_MCP_REDISCOVERY_INITIAL_SECONDS = 5.0
+_MCP_REDISCOVERY_MAX_SECONDS = 60.0
+_LOG = logging.getLogger(__name__)
+
+
+async def _refresh_mcp_tools_until_ready(
+    *, stop: asyncio.Event, travel_generation, executor, tool_catalog,
+    composition_ref,
+) -> None:
+    """装配期 MCP 发现失败时后台按退避重试；恢复后注册薄工具。
+
+    通用注册路径：发现结果就绪后经 ``ToolExecutor.register`` 与
+    ``StaticToolCatalog.register`` 原子追加，下一次 Run 的 allowed_tools
+    解析与模型步工具列表即可看到新工具；不重启进程、不覆盖已有工具。
+    """
+    delay = _MCP_REDISCOVERY_INITIAL_SECONDS
+    _LOG.warning("高德 MCP 薄工具未发现，后台按退避重试")
+    while True:
+        if stop.is_set() or asyncio.current_task().cancelling():
+            return
+        try:
+            specs = await travel_generation.discover_mcp_read_tools()
+        except asyncio.CancelledError:
+            if stop.is_set() or asyncio.current_task().cancelling():
+                return
+            continue
+        except Exception:  # noqa: BLE001 - discover 已降级；防御
+            specs = ()
+        if travel_generation.mcp_read_specs is not None and not specs:
+            _LOG.info("高德 MCP 远端未暴露可注册工具，结束刷新")
+            return
+        if specs:
+            try:
+                mcp_read = build_amap_mcp_tools(travel_generation)
+                names = [tool.descriptor.name for tool in mcp_read.tools]
+                # 单事件循环内预检+同步注册（两 register 内无 await）：
+                # 要么目录与执行器同时追加，要么都不改，避免半注册失步。
+                if (any(tool_catalog.get(name) is not None for name in names)
+                        or any(name in executor.names() for name in names)):
+                    _LOG.warning("高德 MCP 工具已存在，跳过恢复注册")
+                    return
+                wrapped = tuple(
+                    capture_research_tool(tool, lambda: composition_ref[0])
+                    for tool in mcp_read.tools
+                )
+                executor.register(wrapped)
+                tool_catalog.register(mcp_read.descriptors)
+            except Exception as exc:  # noqa: BLE001 - 本地注册失败不无限重试
+                _LOG.warning("高德 MCP 工具恢复注册失败：%s", type(exc).__name__)
+                return
+            else:
+                _LOG.info("高德 MCP 薄工具已恢复注册：%d 个", len(wrapped))
+                return
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            delay = min(delay * 2.0, _MCP_REDISCOVERY_MAX_SECONDS)
+
+
+async def _stop_mcp_refresh_tasks() -> bool:
+    """停止全部后台 MCP 重发现任务并回收异常；返回是否全部有界退出。"""
+    complete = True
+    while _ACTIVE_MCP_REFRESH:
+        task, stop = _ACTIVE_MCP_REFRESH.pop()
+        stop.set()
+        if not task.done():
+            try:
+                done, _ = await asyncio.wait(
+                    {task}, timeout=_MCP_REDISCOVERY_INITIAL_SECONDS)
+                if not done:
+                    task.cancel()
+                    done, _ = await asyncio.wait({task}, timeout=1.0)
+                    if not done:
+                        complete = False
+                        continue
+            except asyncio.CancelledError:
+                task.cancel()
+                raise
+        if not task.cancelled():
+            try:
+                task.exception()
+            except BaseException:  # noqa: BLE001 - 取回异常，避免未检索告警
+                pass
+    return complete
 
 __all__ = [
     "DevServerConfigError",
@@ -699,48 +786,49 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         # update_draft 的存储依赖在组合根构建 persistence 后才存在：
         # 惰性解析（首次工具调用时取值），组合根成功后立即填充。
         planning_store_ref: list = []
+        executor = ToolExecutor(
+            [
+                build_start_planning_tool(
+                    lambda: planning_store_ref[0] if planning_store_ref else None
+                ),
+                build_update_draft_tool(
+                    lambda: planning_store_ref[0] if planning_store_ref else None
+                ),
+                build_favorites_tool(),
+                *(capture_research_tool(tool, lambda: composition_ref[0])
+                  for tool in (*graph_read.tools,
+                               *travel_read.tools, *mcp_read.tools,
+                               *rag_read.tools,
+                               *web_research.tools)),
+                build_research_reader(lambda: composition_ref[0]),
+                build_conversation_history_reader(lambda: composition_ref[0]),
+                build_execution_history_reader(),
+                # 读回工具：组合根惰性解析（composition_ref 装配后
+                # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
+                build_read_spill_tool(
+                    lambda: getattr(composition_ref[0], "spill_store", None)
+                    if composition_ref else None),
+                build_load_skill_tool(skill_loader),
+                build_search_tools_tool(tool_catalog),
+                build_read_working_draft_tool(
+                    lambda: composition_ref[0] if composition_ref else None,
+                    _working_place_scope_provider(composition_ref),
+                    _working_report_readiness_provider(composition_ref)),
+                *build_edit_working_draft_tools(
+                    lambda: composition_ref[0] if composition_ref else None,
+                    _working_place_scope_provider(composition_ref),
+                    poi_provider=lambda: getattr(travel_generation, "poi", None),
+                    report_readiness_provider=_working_report_readiness_provider(
+                        composition_ref)),
+                build_report_task_tool(lambda: composition_ref[0]),
+                build_simplified_report_tool(lambda: composition_ref[0]),
+            ],
+            default_timeout_seconds=10,
+        )
         composition_kwargs = {
             "env": env,
             "model": model,
-            "executor": ToolExecutor(
-                [
-                    build_start_planning_tool(
-                        lambda: planning_store_ref[0] if planning_store_ref else None
-                    ),
-                    build_update_draft_tool(
-                        lambda: planning_store_ref[0] if planning_store_ref else None
-                    ),
-                    build_favorites_tool(),
-                    *(capture_research_tool(tool, lambda: composition_ref[0])
-                      for tool in (*graph_read.tools,
-                                   *travel_read.tools, *mcp_read.tools,
-                                   *rag_read.tools,
-                                   *web_research.tools)),
-                    build_research_reader(lambda: composition_ref[0]),
-                    build_conversation_history_reader(lambda: composition_ref[0]),
-                    build_execution_history_reader(),
-                    # 读回工具：组合根惰性解析（composition_ref 装配后
-                    # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
-                    build_read_spill_tool(
-                        lambda: getattr(composition_ref[0], "spill_store", None)
-                        if composition_ref else None),
-                    build_load_skill_tool(skill_loader),
-                    build_search_tools_tool(tool_catalog),
-                    build_read_working_draft_tool(
-                        lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref),
-                        _working_report_readiness_provider(composition_ref)),
-                    *build_edit_working_draft_tools(
-                        lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref),
-                        poi_provider=lambda: getattr(travel_generation, "poi", None),
-                        report_readiness_provider=_working_report_readiness_provider(
-                            composition_ref)),
-                    build_report_task_tool(lambda: composition_ref[0]),
-                    build_simplified_report_tool(lambda: composition_ref[0]),
-                ],
-                default_timeout_seconds=10,
-            ),
+            "executor": executor,
             "tool_catalog": tool_catalog,
             "identity_provider": identity,
             "favorites_provider": DjangoFavoritesProvider(
@@ -786,6 +874,22 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             _ACTIVE_AUTO_RETIREMENT.append(scheduler)
         composition_ref.append(composition)
         app = create_app(composition.deps)
+        # 装配期 MCP 发现失败（mcp_read_specs 仍是 None）时，后台重试并在
+        # 恢复后追加薄工具；不阻断启动，也不需要重启进程。
+        if (getattr(travel_generation, "mcp_client", None) is not None
+                and getattr(travel_generation, "mcp_read_specs", None) is None):
+            stop = asyncio.Event()
+            refresh_task = asyncio.create_task(
+                _refresh_mcp_tools_until_ready(
+                    stop=stop,
+                    travel_generation=travel_generation,
+                    executor=executor,
+                    tool_catalog=tool_catalog,
+                    composition_ref=composition_ref,
+                ),
+                name="amap-mcp-tool-refresh",
+            )
+            _ACTIVE_MCP_REFRESH.append((refresh_task, stop))
     except Exception:
         # 装配失败即释放已构造的资源（清理失败不掩盖原始装配异常）。
         # -1（ 复核）：已启动的自动退休调度必须一并停止——否则它持有
@@ -794,8 +898,12 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
             try:
                 await scheduler.stop()
-            except Exception:  # noqa: BLE001 — 停止失败不掩盖原始异常
+            except Exception:  # noqa: BLE001 - 停止失败不掩盖原始异常
                 pass
+        try:
+            await _stop_mcp_refresh_tasks()
+        except Exception:  # noqa: BLE001 - 清理尽力而为
+            pass
         try:
             if composition is not None:
                 await _close_composition_async(composition)
@@ -856,13 +964,15 @@ async def close_dev_composition_async(composition, http_client) -> bool:
  正在传播的原始异常、不阻断其余清理项（stderr 一行类型名提示）。
  """
     complete = True
-    # 先停自动退休调度（后台任务不得跨装配存活）。
+    # 先停后台调度/刷新任务（后台任务不得跨装配存活）。
     while _ACTIVE_AUTO_RETIREMENT:
         scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
         try:
             await scheduler.stop()
         except Exception:  # noqa: BLE001 — 停止失败不阻断其余清理
             complete = False
+    if not await _stop_mcp_refresh_tasks():
+        complete = False
     for name, action, timeout in (
         ("composition.close", lambda: _close_composition_async(composition),
          _DEV_COMPOSITION_CLOSE_TIMEOUT_SECONDS),

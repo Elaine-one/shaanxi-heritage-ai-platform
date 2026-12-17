@@ -147,7 +147,8 @@ async def test_discover_degrades_on_client_failure_without_raising():
 
     bundle = _bundle(_Boom())
     assert await bundle.discover_mcp_read_tools() == ()
-    assert await bundle.discover_mcp_read_tools() == ()  # 幂等：失败结果被缓存
+    assert await bundle.discover_mcp_read_tools() == ()
+    assert bundle.mcp_read_specs is None  # 失败不记终态，允许重试
 
 
 @pytest.mark.asyncio
@@ -181,6 +182,30 @@ async def test_discover_success_is_cached():
     assert await bundle.discover_mcp_read_tools() == specs
     assert await bundle.discover_mcp_read_tools() == specs
     assert client.count == 1
+
+
+@pytest.mark.asyncio
+async def test_discover_failure_not_cached_and_recovers_on_retry():
+    specs = (_spec("maps_text_search"),)
+
+    class _Flaky:
+        def __init__(self):
+            self.count = 0
+
+        async def list_tools(self, *, capability="poi"):
+            self.count += 1
+            if self.count == 1:
+                raise RuntimeError("transient startup failure")
+            return specs
+
+    client = _Flaky()
+    bundle = _bundle(client)
+    assert await bundle.discover_mcp_read_tools() == ()
+    assert bundle.mcp_read_specs is None
+    assert await bundle.discover_mcp_read_tools() == specs
+    assert bundle.mcp_read_specs == specs
+    assert await bundle.discover_mcp_read_tools() == specs
+    assert client.count == 2  # 第二次成功后缓存，不再查询
 
 
 # ── client 层：list_tools 翻页 / 坏条目 / 失败归一 ─────────────────────

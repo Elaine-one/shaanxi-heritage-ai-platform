@@ -96,16 +96,17 @@ class LocalTravelProviderBundle:
         self.meal_poi_lookup = self.build_meal_poi_lookup()
         self._closables = tuple(closables)
         self._close_task: asyncio.Task | None = None
-        # 公开属性（与 poi 等同风格）：None=未发现；()=已发现但
-        # 缺席/失败降级；非空=可注册的远端工具清单（薄包装层读取它）。
+        # 公开属性（与 poi 等同风格）：None=未发现/发现失败（可重试）；
+        # ()=已发现但没有可注册条目；非空=可注册的远端工具清单。
         self.mcp_read_specs: tuple | None = None
 
     async def discover_mcp_read_tools(self) -> tuple:
-        """装配期发现薄注册工具面（幂等，失败降级为空元组）。
+        """装配期发现薄注册工具面（成功结果幂等缓存，失败不缓存）。
 
         薄注册工具必须在目录构建前拿到 ``list_tools`` 清单，否则模型永远
         看不到它们。失败降级为能力缺席（固定 warning，进程照常），不阻断
-        启动、不静默换实现。结果幂等缓存：重复调用零开销。
+        启动、不静默换实现；失败结果不记为终态，调用方可以再次发现（装配
+        期重试或后续刷新），成功结果幂等缓存、重复调用零开销。
         """
         if self.mcp_read_specs is not None:
             return self.mcp_read_specs
@@ -116,21 +117,18 @@ class LocalTravelProviderBundle:
         try:
             specs = await client.list_tools()
         except asyncio.CancelledError:
-            # 仅装配期成立：本方法无外部取消源，CancelledError 归因于握手
-            # 内部的 AnyIO task group 收尾（端点不可达时 ExceptionGroup 内含
-            # CancelledError，穿透 client 的 ``except Exception``）。按失败
-            # 降级缺席；运行期 ``call_tool`` 的取消穿透纪律不受影响。
+            # 常见形态：端点不可达时 AnyIO 收尾抛出的取消会穿透 client 的
+            # ``except Exception``。按发现失败降级（不缓存失败）；运行期
+            # ``call_tool`` 的取消穿透纪律不受影响。
             logging.getLogger(__name__).warning(
                 "高德 MCP 握手在收尾中被取消（端点不可达的常见形态），"
                 "按失败降级：薄注册工具缺席",
             )
-            self.mcp_read_specs = ()
             return ()
         except Exception as exc:  # noqa: BLE001 - 降级是本方法的语义
             logging.getLogger(__name__).warning(
                 "高德 MCP 工具发现失败，薄注册工具缺席：%s", type(exc).__name__,
             )
-            self.mcp_read_specs = ()
             return ()
         self.mcp_read_specs = tuple(specs)
         return self.mcp_read_specs

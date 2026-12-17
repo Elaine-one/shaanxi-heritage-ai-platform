@@ -22,7 +22,7 @@ import time
 import json
 from itertools import islice
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Mapping, Protocol
+from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 from jsonschema import FormatChecker, validators
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, utc_now
@@ -146,11 +146,17 @@ class ToolExecutor:
         }
         self._validators = {}
         for tool in tools:
-            schema = unfreeze_json(tool.descriptor.input_schema)
-            self._reject_external_refs(schema)
-            validator = validators.validator_for(schema)
-            validator.check_schema(schema)
-            self._validators[tool.descriptor.name] = validator(schema, format_checker=FormatChecker())
+            validator, _ = self._compile_tool(tool)
+            self._validators[tool.descriptor.name] = validator
+
+    def _compile_tool(self, tool: AsyncTool) -> tuple[Any, frozenset[str]]:
+        """校验一份工具 schema 并编译校验器与可注入形参集合（单一实现）。"""
+        schema = unfreeze_json(tool.descriptor.input_schema)
+        self._reject_external_refs(schema)
+        validator = validators.validator_for(schema)
+        validator.check_schema(schema)
+        return (validator(schema, format_checker=FormatChecker()),
+                _declared_injectables(tool.func))
 
     @staticmethod
     def _reject_external_refs(value):
@@ -165,6 +171,29 @@ class ToolExecutor:
 
     def names(self) -> list[str]:
         return sorted(self._tools)
+
+    def register(self, tools: Sequence[AsyncTool]) -> None:
+        """装配后追加可执行工具（例如延迟恢复的远端工具）；重名 fail-closed。"""
+        items = tuple(tools)
+        if not items:
+            return
+        names = [t.descriptor.name for t in items]
+        if len(set(names)) != len(names) or any(name in self._tools for name in names):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="工具执行器存在重复名称",
+            )
+        compiled = {tool.descriptor.name: self._compile_tool(tool) for tool in items}
+        # 一次性换入新映射（同一事件循环内无 await 交错）。
+        self._tools = {**self._tools, **{t.descriptor.name: t for t in items}}
+        self._validators = {
+            **self._validators,
+            **{name: pair[0] for name, pair in compiled.items()},
+        }
+        self._injectables = {
+            **self._injectables,
+            **{name: pair[1] for name, pair in compiled.items()},
+        }
 
     def _injectable(self, tool: AsyncTool) -> frozenset[str]:
         return self._injectables.get(tool.descriptor.name, frozenset())

@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""静态工具目录。
+"""工具目录。
 
-显式注入、构造后不可变的 ``ToolCatalog`` 实现：目录内容在装配期由组合根
-给定；未注入任何工具时为空目录——"当前无可用工具"是诚实状态，不是缺失
-依赖。
+显式注入的 ``ToolCatalog`` 实现：目录内容在装配期由组合根给定，并允许
+通过 :meth:`StaticToolCatalog.register` 追加延迟恢复的远端工具；未注入
+任何工具时为空目录——"当前无可用工具"是诚实状态，不是缺失依赖。
 
-非法输入 fail-closed：名字重复的目录在构造期拒绝（目录自相矛盾不该等到
-Run 期才发现）。
+非法输入 fail-closed：名字重复的目录在构造期与追加时拒绝（目录自相矛盾
+不该等到 Run 期才发现）。
 """
 
 from __future__ import annotations
@@ -91,3 +91,21 @@ class StaticToolCatalog:
 
     def get(self, name: str) -> ToolDescriptor | None:
         return self._by_name.get(name)
+
+    def register(self, descriptors: Sequence[ToolDescriptor]) -> None:
+        """装配后追加描述符（例如延迟恢复的远端工具）；重名 fail-closed。
+
+        延迟名单 ``_deferred`` 仍由构造期给出；追加工具若已在延迟名单中
+        则按延迟形态暴露（只给名字），否则给完整描述符。
+        """
+        items = tuple(descriptors)
+        if not items:
+            return
+        names = [d.name for d in items]
+        if len(set(names)) != len(names) or any(name in self._by_name for name in names):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="工具目录存在重复名称",
+            )
+        self._by_name = {**self._by_name, **{d.name: d for d in items}}
+        self._descriptors = self._descriptors + items
