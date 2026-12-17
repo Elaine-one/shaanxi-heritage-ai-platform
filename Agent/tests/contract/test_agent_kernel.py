@@ -1364,3 +1364,19 @@ def test_read_receipt_without_working_revision_is_recorded_for_version_alignment
     final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
     assert final["working_receipts"]["read"] == {
         "revision_id": None, "requirements_version": 1}
+
+
+def test_start_planning_receipt_seeds_empty_draft_version_for_edits():
+    """start_planning 成功回执提供需求版本与空工作稿基线，编辑可省略版本参数。"""
+    async def start(**kwargs):
+        return {"ok": True, "created": True, "draft_id": "d1", "version": 2}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("s1", "start_planning")], token_usage=1),
+        ModelResponse(content="已记录，可以继续。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(
+        model, tools=[make_tool("start_planning", start)])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    assert final["working_receipts"]["read"] == {
+        "revision_id": None, "requirements_version": 2}

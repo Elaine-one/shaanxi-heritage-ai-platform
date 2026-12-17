@@ -673,7 +673,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 轮次当成凭证。写入失败同样记录（最后一次尝试失败时，旧成功不能
         # 冒充最终保存）；下游据此核对用户可见结果与报告前置条件。
         for call, result in zip(calls, results):
-            if call.name not in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}:
+            if call.name not in EDIT_TOOL_NAMES | {READ_WORKING_DRAFT} | {
+                    "start_planning", "update_draft"}:
                 continue
             if call.tool_call_id in rejected_ids:
                 # 被阶段/权限门拒绝的调用从未执行，不计作真实编辑回执。
@@ -681,6 +682,27 @@ class AgentStepsMiddleware(AgentMiddleware):
             content = result.content if isinstance(result.content, Mapping) else {}
             revision = content.get("working_revision_id")
             rejected = False
+            if call.name in {"start_planning", "update_draft"}:
+                # 规划工具成功回执也是模型已掌握的快照：草稿版本来自回执，
+                # 当前工作版本沿用此前已知值（首次为空）。后续编辑省略版本
+                # 参数时据此对齐；若外部再次改变需求版本仍会 CAS 失败。
+                if result.ok and isinstance(content, Mapping) and "version" in content:
+                    new_version = content.get("version")
+                    known_revision = None
+                    for key in ("write", "read"):
+                        record = receipts.get(key)
+                        if isinstance(record, Mapping):
+                            known_revision = record.get("revision_id")
+                            break
+                    for key in ("read", "write"):
+                        record = receipts.get(key)
+                        if isinstance(record, Mapping):
+                            receipts[key] = {**record,
+                                             "requirements_version": new_version}
+                    if not isinstance(receipts.get("read"), Mapping):
+                        receipts["read"] = {"revision_id": known_revision,
+                                            "requirements_version": new_version}
+                continue
             if call.name in EDIT_TOOL_NAMES:
                 receipts["edit_attempts"] = int(receipts.get("edit_attempts") or 0) + 1
                 if (rejected or not result.ok
