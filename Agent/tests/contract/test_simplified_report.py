@@ -1174,6 +1174,34 @@ def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
     assert ".cover-art svg text{display:none}" not in template
 
 
+def test_route_map_labels_stay_inside_viewbox_and_wrap_naturally():
+    from Agent.orchestration.professional_report import _route_map_svg, _svg_label
+    long_theme = ("西安出发经过咸阳机场换乘前往宝鸡凤翔六营村体验泥塑手作然后返回西安老城"
+                  "并品尝西府臊子面再顺路看看城墙夜景和回民街最后在钟楼附近轻松散步收尾")
+    lines, raw = _svg_label({"day": 1, "theme": long_theme, "items": []})
+    assert raw == long_theme
+    assert len(lines) >= 6
+    assert max(len(line) for line in lines) <= 13
+    assert all(len(line) > 1 for line in lines)
+    svg = _route_map_svg([
+        {"day": 1, "theme": long_theme, "items": []},
+        {"day": 2, "theme": "六营村凤翔泥塑手作体验 + 凤翔区博物馆", "items": []},
+    ])
+    import re
+    view = re.search(r'viewBox="0 0 (\d+) (\d+)"', svg)
+    width, height = int(view.group(1)), int(view.group(2))
+    ys = [float(y) for y in re.findall(r'<tspan x="[0-9.]+" y="(-?[0-9.]+)">', svg)]
+    assert ys and min(ys) >= 14 and max(ys) <= height - 6
+    lines2, _ = _svg_label({"day": 2, "theme": "六营村凤翔泥塑手作体验 + 凤翔区博物馆", "items": []})
+    assert lines2 == ["六营村凤翔泥塑手作体验", "凤翔区博物馆"]
+    assert all(len(line) > 1 for line in lines)
+    # 9 字单段整行保留；13 字地名也整行保留（左右 pad 同步加宽）
+    lines3, _ = _svg_label({"day": 3, "theme": "凤翔老城与民俗人文", "items": []})
+    assert lines3 == ["凤翔老城与民俗人文"]
+    lines4, _ = _svg_label({"day": 4, "theme": "渭南市华州区明清皮影博物馆", "items": []})
+    assert lines4 == ["渭南市华州区明清皮影博物馆"]
+
+
 def test_professional_template_maps_dynamic_days_facts_and_status():
     payload, records = _trip_payload(reverse_day4=True)
     for record in records:

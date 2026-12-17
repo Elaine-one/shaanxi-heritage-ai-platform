@@ -116,13 +116,27 @@ def _route_line_html(days: list[dict]) -> str:
     return "".join(rows)
 
 
-_SVG_LABEL_SEPARATORS = re.compile(r"\s*[·:：→，,、/]\s*")
-_SVG_LABEL_MAX_CHARS = 8
+_SVG_LABEL_SEPARATORS = re.compile(r"\s*[·:：→，,、/+＋]\s*")
+_SVG_LABEL_MAX_CHARS = 13
 _SVG_LINE_HEIGHT = 16
 
 
+def _svg_part_chunks(part: str) -> list[str]:
+    """过长且无分隔符的单段按均衡长度切开，避免 8+1 产生孤字/断词。"""
+    if len(part) <= _SVG_LABEL_MAX_CHARS:
+        return [part]
+    count = (len(part) + _SVG_LABEL_MAX_CHARS - 1) // _SVG_LABEL_MAX_CHARS
+    size, extra = divmod(len(part), count)
+    chunks, start = [], 0
+    for index in range(count):
+        end = start + size + (1 if index < extra else 0)
+        chunks.append(part[start:end])
+        start = end
+    return chunks
+
+
 def _svg_label(day: dict) -> tuple[list[str], str]:
-    """路线图标签：优先用当日主题；按分隔符/长度换行，不硬截断名称。"""
+    """路线图标签：优先用当日主题；按分隔符/均衡长度换行，不硬截断名称。"""
     raw = str(day.get("theme") or "").strip()
     if not raw:
         raw = _day_primary(day) or f"第 {day.get('day')} 天"
@@ -132,8 +146,7 @@ def _svg_label(day: dict) -> tuple[list[str], str]:
     lines: list[str] = []
     current = ""
     for part in parts:
-        chunks = [part[index:index + _SVG_LABEL_MAX_CHARS]
-                  for index in range(0, len(part), _SVG_LABEL_MAX_CHARS)] or [part]
+        chunks = _svg_part_chunks(part)
         for chunk in chunks:
             if not current:
                 current = chunk
@@ -151,13 +164,20 @@ def _route_map_svg(days: list[dict]) -> str:
     if not days:
         return ""
     count = max(2, len(days))
-    width = max(420, 120 * count + 80)
     label_rows = [_svg_label(day) for day in days]
-    max_lines = max((len(lines) for lines, _raw in label_rows), default=1)
-    height = 220 + max(0, max_lines - 5) * _SVG_LINE_HEIGHT
-    step = (width - 120) / max(1, count - 1)
-    xs = [60 + i * step for i in range(count)]
-    center = 110
+    # 标签变长时同步加宽左右留白，避免首个/末个节点文字被 viewBox 裁掉。
+    max_chars = max((len(line) for lines, _raw in label_rows for line in lines), default=1)
+    pad = max(60.0, max_chars * 6.5 + 12)
+    width = max(420, 120 * count + 80, int(pad * 2 + 120 * (count - 1)))
+    top_lines = max((len(lines) for index, (lines, _raw) in enumerate(label_rows)
+                     if index % 2 == 0), default=1)
+    bottom_lines = max((len(lines) for index, (lines, _raw) in enumerate(label_rows)
+                        if index % 2 == 1), default=1)
+    # 上方标签基线从 center-22 向上排列；为顶部留出字形空间，必要时下移中心线。
+    center = max(110, 37 + max(0, top_lines - 1) * _SVG_LINE_HEIGHT)
+    height = max(220, center + 38 + max(0, bottom_lines - 1) * _SVG_LINE_HEIGHT + 8)
+    step = (width - 2 * pad) / max(1, count - 1)
+    xs = [pad + i * step for i in range(count)]
     path = "M" + " L".join(f"{x:.1f} {center}" for x in xs)
     dots, labels = [], []
     for index, (x, (lines, raw)) in enumerate(zip(xs, label_rows)):
