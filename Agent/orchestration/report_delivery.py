@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import re
-from datetime import datetime, timezone
 
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
@@ -56,18 +55,6 @@ def itinerary_change_requested(text) -> bool:
 
 def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
-
-
-def _utc_time(value):
-    """研究时间/事件时间统一为 UTC；格式不合法返回 None。"""
-    if isinstance(value, datetime):
-        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
-    return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
 
 class ReportDeliveryService:
     """报告操作激活 + 融合版保存 + 现有 Artifact 投影。"""
@@ -220,22 +207,16 @@ class ReportDeliveryService:
         return self._research_records(thread_id, actor)
 
     def _research_records(self, thread_id, actor):
-        """读取本会话研究记录；读取失败只降级事实视图，不阻断保存。"""
+        """读取本会话研究记录；与就绪预测共用同一读取与来源核验实现。"""
+        from Agent.orchestration.report_readiness import (
+            load_thread_research_records, verify_provider_records,
+        )
+
         store = getattr(self.persistence, "research_store", None)
         if store is None:
             return []
-        records, offset = [], 0
-        try:
-            while offset < 200:
-                batch = store.list_for_thread(thread_id=thread_id, actor_user_id=actor,
-                                              limit=20, offset=offset)
-                records.extend(batch)
-                if len(batch) < 20:
-                    break
-                offset += 20
-        except Exception as exc:  # noqa: BLE001 — 研究读取失败不伪造研究结论
-            _LOG.warning("simplified report research read skipped (%s)", type(exc).__name__)
-        return self._verify_provider_records(records)
+        records = load_thread_research_records(store, thread_id, actor)
+        return verify_provider_records(records, getattr(self.persistence, "event_store", None))
 
     def _verify_provider_records(self, records):
         from Agent.orchestration.report_readiness import verify_provider_records

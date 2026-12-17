@@ -54,6 +54,12 @@ class InMemoryRuntimeEventStore:
             self._by_run.setdefault(event.run_id, []).append(stored)
             return stored
 
+    def list_tool_results(self, run_id: str) -> list[RuntimeEvent]:
+        """只返回工具结果事件（与 MySQL 实现同一过滤语义）。"""
+        with self._lock:
+            events = list(self._by_run.get(run_id, ()))
+        return [e for e in events if e.type is EventType.TOOL_RESULT]
+
     def list_events(
         self,
         run_id: str,

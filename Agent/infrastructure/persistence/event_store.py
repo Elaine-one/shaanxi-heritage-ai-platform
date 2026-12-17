@@ -148,6 +148,18 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
                 )
         return event.with_event_id(next_id)
 
+    def list_tool_results(self, run_id: str) -> list[RuntimeEvent]:
+        """只取工具结果事件（来源核验只需 TOOL_RESULT，避免全量事件投影）。"""
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT {_COLUMNS} FROM runtime_events "
+                    "WHERE run_id = %s AND type = %s ORDER BY event_id",
+                    (run_id, EventType.TOOL_RESULT.value),
+                )
+                rows = cur.fetchall()
+        return [_row_to_event(row) for row in rows]
+
     def list_events(self, run_id: str,
                     after_event_id: int = 0) -> list[RuntimeEvent]:
         with self._pool.connection() as conn:

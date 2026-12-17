@@ -7,6 +7,7 @@ return 等）只在报告请求形成目标后评估，不属于这里。
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from Agent.core.contracts import EventType
@@ -18,6 +19,7 @@ from Agent.orchestration.simplified_report import (
 )
 
 _MAX_RESEARCH_RECORDS = 200
+_LOG = logging.getLogger(__name__)
 
 
 def _utc_time(value):
@@ -45,9 +47,13 @@ def verify_provider_records(records, event_store):
     if event_store is not None:
         run_ids = {str(row.get("run_id")) for row in records if row.get("run_id")}
         for run_id in run_ids:
+            reader = getattr(event_store, "list_tool_results", None)
             try:
-                events = event_store.list_events(run_id)
-            except Exception:  # noqa: BLE001 — 事件缺失只降级来源
+                events = (reader(run_id) if callable(reader)
+                          else event_store.list_events(run_id))
+            except Exception as exc:  # noqa: BLE001 — 事件缺失只降级来源，但留痕
+                _LOG.warning("provider verification event read failed run=%s type=%s",
+                             run_id, type(exc).__name__)
                 continue
             for event in events:
                 if event.type is not EventType.TOOL_RESULT:
@@ -113,7 +119,9 @@ def load_thread_research_records(store, thread_id, actor_user_id, *,
             if len(batch) < 20:
                 break
             offset += len(batch)
-    except Exception:  # noqa: BLE001 — 读模型降级，不阻断阅读/编辑
+    except Exception as exc:  # noqa: BLE001 — 读模型降级，不阻断阅读/编辑
+        _LOG.warning("thread research read failed thread=%s type=%s",
+                     thread_id, type(exc).__name__)
         return []
     return records
 

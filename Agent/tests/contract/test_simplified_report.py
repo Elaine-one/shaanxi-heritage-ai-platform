@@ -777,6 +777,37 @@ def test_missing_route_measurement_is_not_marked_unexecutable():
     assert details["reason"] == "route_facts_incomplete"
 
 
+def test_verification_uses_filtered_tool_result_reader_when_available():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from Agent.core.contracts import EventType
+    from Agent.orchestration.report_readiness import verify_provider_records
+    base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
+    event = SimpleNamespace(
+        type=EventType.TOOL_RESULT,
+        payload={"name": "lookup_travel_route", "ok": True,
+                 "tool_call_id": "call-1"},
+        timestamp=(base + timedelta(seconds=0.2)).isoformat())
+
+    class _Store:
+        def __init__(self):
+            self.calls = []
+
+        def list_tool_results(self, run_id):
+            self.calls.append(run_id)
+            return [event]
+
+        def list_events(self, run_id):
+            raise AssertionError("全量事件扫描不应被调用")
+
+    store = _Store()
+    records = [{"run_id": "run-1", "source": "lookup_travel_route",
+                "queried_at": base.isoformat()}]
+    verified = verify_provider_records(records, store)
+    assert verified[0]["provider_verified"] is True
+    assert store.calls == ["run-1"]
+
+
 def test_readiness_prediction_verifies_provider_records_from_tool_events():
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
