@@ -702,6 +702,15 @@ def test_unplaced_lodging_is_partial_and_never_renders_unknown():
     assert "2 晚尚未确定地点" in facts_text
 
 
+def test_budget_unspecified_is_not_rendered_as_approximate_amount():
+    from Agent.orchestration.simplified_report import build_report_meta
+    payload = _payload(start="14:00", duration=30)
+    meta = build_report_meta(payload, {"budget_range": {"value": "暂不确定"}})
+    assert "预算暂不确定" in meta and "暂不确定 左右" not in meta
+    meta_fixed = build_report_meta(payload, {"budget_range": {"value": "3000 元以内"}})
+    assert "预算 3000 元以内" in meta_fixed and "左右" not in meta_fixed
+
+
 def test_core_schedule_gaps_make_report_partial_but_keep_preview_usable():
     payload = _payload(start=None, duration=30)
     payload["days"][0]["items"][0].pop("place")

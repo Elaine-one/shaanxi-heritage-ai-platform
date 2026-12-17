@@ -662,8 +662,12 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
     budget = _requirement_value(requirements, "budget_range")
     if budget:
         label = str(budget) if "预算" in str(budget) else f"预算 {budget}"
-        has_range = any(token in label for token in ("左右", "以内", "以上", "至", "–", "-"))
-        parts.append(label if has_range else f"{label} 左右")
+        if str(budget).strip() in {"暂不确定", "不确定", "未定", "待定", "还没想好", "未知"}:
+            parts.append("预算暂不确定")
+        elif any(token in label for token in ("左右", "以内", "以上", "至", "–", "-")):
+            parts.append(label)
+        else:
+            parts.append(f"{label} 左右")
     return " · ".join(parts)
 
 
