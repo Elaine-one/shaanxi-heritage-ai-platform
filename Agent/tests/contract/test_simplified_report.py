@@ -649,8 +649,13 @@ def test_trip_facts_confirms_lodging_only_from_explicit_lodging_activities():
     facts = build_trip_facts(payload, records)
     assert facts["lodging"]["status"] == "confirmed"
     assert facts["lodging"]["confirmed_nights"] == 4
+    assert facts["lodging"]["area_only"] is True
     assert {row["city"]: row["nights"] for row in facts["lodging"]["by_city"]} == {
         "宝鸡市凤翔区": 1, "宝鸡市陈仓区": 2, "宝鸡市陇县": 1}
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    facts_text = _trip_facts_text(facts)
+    assert "住宿仅锁定区域与晚数" in facts_text
+    assert "已确认酒店" in facts_text and "不要写成已确认酒店" in facts_text
 
 
 def test_unplaced_lodging_is_partial_and_never_renders_unknown():
@@ -741,6 +746,50 @@ def test_optional_candidate_without_place_does_not_downgrade_complete():
     assessment, details = assess_report(plan, days)
     assert assessment == "complete"
     assert details["reason"] == "core_requirements_satisfied"
+
+
+def test_area_lodging_is_not_rendered_as_confirmed_hotel_booking():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.simplified_report import build_report_meta
+    payload = {
+        "schema_version": 10, "requested_days": 2,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-18", "items": [{
+                "activity_id": "t0", "kind": "transport", "title": "西安 → 渭南市",
+                "start_time": "09:00", "duration_minutes": 60,
+                "provenance": {"source": "model"},
+                "origin": {"name": "西安", "place_id": "西安"},
+                "destination": {"name": "渭南市", "place_id": "渭南市"},
+                "mode": "rail",
+            }, {
+                "activity_id": "l1", "kind": "lodging", "title": "住宿（华州区）",
+                "provenance": {"source": "model"},
+                "place": {"name": "华州区", "place_id": "华州区"},
+            }]},
+            {"day_index": 2, "plan_date": "2026-12-19", "items": [{
+                "activity_id": "t1", "kind": "transport", "title": "华州区 → 西安",
+                "start_time": "18:00", "duration_minutes": 60,
+                "provenance": {"source": "model"},
+                "origin": {"name": "华州区", "place_id": "华州区"},
+                "destination": {"name": "西安", "place_id": "西安"},
+                "mode": "rail",
+            }]},
+        ],
+    }
+    facts = build_trip_facts(payload, [])
+    assert facts["lodging"]["status"] == "confirmed"
+    assert facts["lodging"]["area_only"] is True
+    days = build_report_days(payload, [], facts=facts)
+    sections = parse_commentary(
+        "## 总览" + chr(10) + "概述" + chr(10) + "### 第 1 天" + chr(10) + "内容"
+        + chr(10) + "### 第 2 天" + chr(10) + "内容", required_days=2)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="complete", facts=facts)
+    assert "行程已列入住宿区域：华州区1晚" in html
+    assert "具体酒店未定、未预订" in html
+    assert "住宿已确认" not in html and "已确认 2 晚" not in html
+    assert "已确认" not in build_report_meta(payload, {}, facts)
 
 
 def test_route_verification_failure_makes_report_partial_not_needs_decision():

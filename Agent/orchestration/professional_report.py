@@ -186,6 +186,8 @@ def _lodging_summary(facts) -> str:
             for row in lodging.get("by_city") or []
             if row.get("city") and row.get("city") != "unknown")
         if rows:
+            if lodging.get("area_only"):
+                return f"行程已列入住宿区域：{rows}（仅锁定区域与晚数，具体酒店未定、未预订）。"
             return f"行程中已列入住宿：{rows}；是否已预订请以订单为准。"
     if status == "partial":
         confirmed = int(lodging.get("confirmed_nights") or 0)

@@ -294,6 +294,10 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             by_city.append(row)
         row["nights"] += 1
     confirmed_nights = len(explicit_lodging) - unassigned_nights
+    # 行政区/区域名（华州区/西安市…）只算锁定区域与晚数，不等于具体酒店/预订。
+    area_suffixes = ("省", "市", "区", "县", "镇", "乡", "村", "州", "旗", "盟")
+    area_only = bool(by_city) and all(
+        str(row.get("city") or "").strip().endswith(area_suffixes) for row in by_city)
     if not explicit_lodging:
         lodging_status = "unconfirmed"
     elif (nights_value is not None and len(explicit_lodging) == nights_value
@@ -390,7 +394,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         "date_end": dates[-1] if dates else None,
         "nights": {"value": nights_value, "status": nights_status},
         "lodging": {"status": lodging_status, "confirmed_nights": confirmed_nights,
-                    "unassigned_nights": unassigned_nights, "by_city": by_city},
+                    "unassigned_nights": unassigned_nights, "by_city": by_city,
+                    "area_only": area_only},
         "route": {"status": route_status, "transport_count": transport_count,
                   "verified_count": len(route_rows),
                   "verified_total_km": round(verified_km, 1),
