@@ -1621,7 +1621,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                     history = history_from_state(state, decode_call=_tool_call_from_dict,
                                                  decode_result=_tool_result_from_dict)
                     history.append(system_note_entry(
-                        f"核对实际保存的行程：{gap} 优先用已有事实补齐真实安排并保存。"
+                        f"核对实际保存的行程：{gap} 优先用已有事实补齐并保存；"
+                        "没有依据的具体地点或时间不要编造，可保留待核实并在答复中说明；"
                         "有意留白可记为休息；确实需要用户决定才能推进时用 ask_user 询问。"))
                     return {"model_history": _jsonable(history), "planning_delivery_nudged": True,
                             "jump_to": "model"}
