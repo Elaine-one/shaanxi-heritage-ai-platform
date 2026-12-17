@@ -140,6 +140,36 @@ class TestInitialStateParity:
 
         json.dumps(json_only, ensure_ascii=False, default=str)
 
+    def test_initial_state_seeds_existing_revision_from_owner_baseline(self):
+        """已有工作版本是 owner 持久状态：从 run 前基线预置，而非固定 False。"""
+        plain = initial_agent_state(user_input="继续", deadline_seconds=60)
+        assert plain["planning_has_revision"] is False
+        seeded = initial_agent_state(
+            user_input="继续", deadline_seconds=60,
+            planning_claim_baseline={"exists": True, "revision_id": "rev-1"},
+        )
+        assert seeded["planning_has_revision"] is True
+        empty = initial_agent_state(
+            user_input="继续", deadline_seconds=60,
+            planning_claim_baseline={"exists": True, "revision_id": None},
+        )
+        assert empty["planning_has_revision"] is False
+
+    def test_progress_notes_use_seeded_revision_status(self):
+        from Agent.runtime.loop.support import _progress_notes
+        base = {
+            "planning_active": True, "no_progress_rounds": 2,
+            "no_progress_nudged": [], "tool_call_signatures": {},
+            "tool_signature_record_ids": {},
+        }
+        notes, _ = _progress_notes({**base, "planning_has_revision": True}, None)
+        text = "\n".join(str(note) for note in notes)
+        assert "已连续多轮只检索" in text
+        assert "工作稿目前还没有任何行程活动" not in text
+        notes, _ = _progress_notes({**base, "planning_has_revision": False}, None)
+        text = "\n".join(str(note) for note in notes)
+        assert "工作稿目前还没有任何行程活动" in text
+
 
 class TestMessagesProjection:
     def test_assistant_entry_maps_to_ai_message(self):

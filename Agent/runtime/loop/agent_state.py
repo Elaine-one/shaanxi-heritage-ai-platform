@@ -21,6 +21,7 @@ checkpointer 的 serde 处理；执行键全部保持 JSON 兼容
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -175,7 +176,12 @@ def initial_agent_state(
 
     ``planning_active``：组装方按仓储状态预置（需求草稿已建、工作稿未落）
     ——规划前的必要研究直接用规划段预算，不靠模型先调规划工具。
+
+    ``planning_has_revision``：已有工作版本是 owner 持久状态，不是本 Run
+    的局部事实；从首个模型步前的权威基线预置，避免后续轮次（增量完善/
+    继续）误判“工作稿尚未保存”而给出错误的落稿提示。
     """
+    baseline = planning_claim_baseline if isinstance(planning_claim_baseline, Mapping) else {}
     return {
         "messages": [HumanMessage(content=user_input)],
         "user_input": user_input,
@@ -191,7 +197,7 @@ def initial_agent_state(
         "no_progress_nudged": [],
         "planning_active": bool(planning_active),
         **({"planning_delivery_requested": True} if planning_active else {}),
-        "planning_has_revision": False,
+        "planning_has_revision": bool(baseline.get("revision_id")),
         "planning_delivery_note_sent": False,
         "deadline_nudged": False,
         "turn_claim_baseline": dict(planning_claim_baseline or {}),
