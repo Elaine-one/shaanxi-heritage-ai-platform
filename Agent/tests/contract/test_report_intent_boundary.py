@@ -118,3 +118,30 @@ async def test_unresolved_edit_failure_blocks_begin_and_save():
     assert error.value.error.details["kind"] == "report_unresolved_edits"
     # 已被成功编辑覆盖（无未解决失败）时不拦
     ensure_no_unresolved_edits({"write_status": "ok", "unresolved_edit_failures": []})
+
+
+@pytest.mark.asyncio
+async def test_begin_derives_source_versions_from_run_receipts_when_omitted():
+    service, resolver = _service()
+    context = _context(receipts={"read": {"revision_id": "rev-1",
+                                          "requirements_version": 3}})
+    tool = build_report_task_tool(resolver)
+    result = await tool.func(
+        purpose="draft", actor_user_id="u1", thread_id="t1", run_id="r1",
+        execution_context=context, is_cancelled=lambda: False)
+    assert result == {"operation_id": "op-1"}
+    assert service.activated[0]["expected_revision_id"] == "rev-1"
+    assert service.activated[0]["expected_requirements_version"] == 3
+
+
+@pytest.mark.asyncio
+async def test_begin_without_receipts_or_explicit_versions_fails_with_clear_hint():
+    service, resolver = _service()
+    tool = build_report_task_tool(resolver)
+    with pytest.raises(HarnessRuntimeError) as error:
+        await tool.func(
+            purpose="draft", actor_user_id="u1", thread_id="t1", run_id="r1",
+            execution_context=_context(), is_cancelled=lambda: False)
+    assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+    assert error.value.error.details["kind"] == "report_source_version_required"
+    assert service.activated == []

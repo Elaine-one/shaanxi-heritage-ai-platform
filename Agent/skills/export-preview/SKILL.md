@@ -36,7 +36,7 @@ metadata:
 ## 流程
 
 1. 读取当前工作稿，核对行程、时间、地点与已绑定的证据；需要定位某天/某项时以实际版本为准。
-2. 调用 `begin_report_task` 声明 `purpose`（`draft` 意向建议 / `executable` 要落实核心安排）与 `core_requirements`（来自用户目标与需求快照；如第 N 天返回/某安排）。用户未指定版式时不传 `style`（默认专业手册）；明确说“旅行杂志风/杂志感”时传 `style=travel-magazine`。`begin_report_task` 成功后直接使用返回的 `operation_id`，不要重复声明或改写核心目标；工作稿来源变化时传 `supersedes_operation_id` + 当前 `expected_revision_id`/`expected_draft_version` 重新绑定，`purpose` 与核心目标不变。
+2. 调用 `begin_report_task` 声明 `purpose`（`draft` 意向建议 / `executable` 要落实核心安排）与 `core_requirements`（来自用户目标与需求快照；如第 N 天返回/某安排）。用户未指定版式时不传 `style`（默认专业手册）；明确说“旅行杂志风/杂志感”时传 `style=travel-magazine`。`begin_report_task` 成功后直接使用返回的 `operation_id`，不要重复声明或改写核心目标；工作稿来源变化时传 `supersedes_operation_id` 重新绑定（版本参数可省略，服务端按本 Run 最近读取/保存的版本对齐；显式传入需用当前版本），`purpose` 与核心目标不变。
 3. 复用本会话研究记录：`read_thread_research(view="index")` 看目录，再按 `record_ids` 取所需内容；同一查询不重复读取。只补影响核心到访、交通与预约的缺口，不为逐项补齐反复检索。写作规范见 `references/report-writing-spec.md`。
 4. 撰写完整 Markdown 解说，包含 `## 总览`、`### 第 1 天` 到 `### 第 N 天`、`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认`。逐日的具体时间、地点、交通与开放冲突由服务端按工作稿事实渲染：只解释现有安排，不新增/删除/调换活动或改写时间；只使用工作稿与研究记录中的事实，未知写“待核实”并说明，不编造店名、价格、场次、电话或链接。
 5. 调用 `save_travel_report(operation_id, title, content)` 保存（生成后自动保存，不需要用户另点保存）。`saved=true` 只表示版本已保存；`assessment=complete` 才是最终攻略，`partial`/`needs_decision` 是待补齐/待确认预览，不能称为最终完成或可直接执行。失败时旧报告保留，不能宣称已生成。

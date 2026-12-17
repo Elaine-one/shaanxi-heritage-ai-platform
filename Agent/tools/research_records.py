@@ -15,7 +15,7 @@ RESEARCH_TOOL = "read_thread_research"
 def research_descriptor():
     return ToolDescriptor(
         name=RESEARCH_TOOL,
-        description="读取本会话真实研究。默认按时间倒序返回最近记录，**不按出发地/日期隐藏过滤**；先 view=\"index\" 看目录，再按 record_ids 取正文；可按工具、记录、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。关键词可用空格/逗号分隔，按任一关键词匹配（OR）；需要精确范围时用 targets/tool_name/record_ids。next_offset 非空时按该值继续读取下一页，不要用重叠 offset；next_offset=null 才表示没有更多匹配记录。需要完整原文时，对**单条** record_id 用 view=\"fields\"+fields 一次取字段全文（先看 projection.available_fields 的字段名），或 view=\"text\"+text_offset 续读单条正文。同一 Run 内记录未新增时重复读取相同参数只返回目录/未变化说明，不重复注入相同正文；先前结果被折叠且确需正文时传 force=true 重读。",
+        description="读取本会话真实研究记录（按时间倒序，不按出发地/日期隐藏过滤）。先 view=\"index\" 看目录，再按 record_ids 取正文；可按 tool_name/query_text/targets/target_date 过滤；next_offset 非空时按该值续页，不要用重叠 offset。每条最多2000字、总计12000字，原始记录保留。单条完整原文用 view=\"fields\"+fields（字段名见 projection.available_fields）或 view=\"text\"+text_offset 续读。同一 Run 内记录未新增时重复相同读取只返回紧凑说明；先前结果被折叠且确需正文时传 force=true。",
         input_schema={"type": "object", "properties": {
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "force": {"type": "boolean", "description": "为 true 时忽略本次运行内的不变缓存，重新返回所选视图的完整记录内容。"},

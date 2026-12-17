@@ -327,6 +327,65 @@ async def execute_scheduled_batch(ctx, state, call_objs, *, round_index: int,
             for call, result in zip(call_objs, results)}
 
 
+async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,
+                                      emitted: set,
+                                      tool_execution_context: Mapping[str, Any],
+                                      prior_usage: Mapping[str, tuple[int, int]],
+                                      reuse_by_call: dict | None = None) -> dict:
+    """同一批次的多个 working_plan 写调用按模型顺序串行应用。
+
+    服务端机械对齐版本链：模型基于同一快照并行提交多条编辑时，后续调用
+    若省略版本参数、或显式版本与首条调用相同，则自动改写为该条成功保存
+    后的新 revision/需求版本；显式不同的期望版本保持原样交给 CAS 失败，
+    绝不盲目覆盖最新版本。返回 ``{call_id: (ToolResult, reused)}``。
+    """
+    rt = ctx.rt
+    if rt.tool_journal is not None:
+        for call in call_objs:
+            await reconcile_journal_unknown(ctx, call, state=dict(state),
+                round_index=round_index, tool_execution_context=tool_execution_context,
+                prior_usage=prior_usage)
+    _MISSING = object()
+    first_args = dict(call_objs[0].arguments or {})
+    base_revision = first_args.get("expected_revision_id", _MISSING)
+    base_version = first_args.get("expected_draft_version", _MISSING)
+    results: dict = {}
+    previous = None
+    for index, call in enumerate(call_objs):
+        effective = call
+        if index > 0 and previous is not None and getattr(previous, "ok", False):
+            content = previous.content if isinstance(previous.content, Mapping) else {}
+            new_revision = content.get("working_revision_id")
+            new_version = content.get("requirements_version")
+            if new_revision is not None and new_version is not None:
+                args = dict(call.arguments or {})
+                revision_matches = (
+                    "expected_revision_id" not in args
+                    or (base_revision is not _MISSING
+                        and args.get("expected_revision_id") == base_revision))
+                version_matches = (
+                    "expected_draft_version" not in args
+                    or (base_version is not _MISSING
+                        and args.get("expected_draft_version") == base_version))
+                if revision_matches and version_matches:
+                    args["expected_revision_id"] = new_revision
+                    args["expected_draft_version"] = new_version
+                    effective = ToolCallRequest(
+                        tool_call_id=call.tool_call_id, name=call.name,
+                        arguments=args)
+        result = await execute_journaled_call(
+            ctx, effective, state=dict(state), round_index=round_index,
+            emitted=emitted, tool_execution_context=tool_execution_context,
+            reuse_box=None if reuse_by_call is None else
+            reuse_by_call.setdefault(call.tool_call_id, []))
+        results[call.tool_call_id] = (
+            result,
+            bool(reuse_by_call.get(call.tool_call_id))
+            if reuse_by_call is not None else False)
+        previous = result
+    return results
+
+
 async def prior_round_usage(ctx, *, round_index: int, prior_events: list,
                             charge: bool = True) -> dict[str, tuple[int, int]]:
     """已付费先于可见：上一现场同轮的辅助用量并账（与旧图一致）。

@@ -56,8 +56,8 @@ metadata:
 ## 工作稿协作
 
 - 先看当前工作稿确认已保存内容与待核实项；已有工作稿时只修改受影响的日期或活动，不重写未受影响的日期。
-- 首次形成行程或整日重排用 `replace_itinerary_days`；补活动用 `add_activities`；改单条用 `update_activity`；移动/删除/排序用 `move_activity` / `remove_activities` / `reorder_activities`。每次用最新 `expected_revision_id` 与 `expected_draft_version`。
-- 绑定非遗项目身份时使用 `query_heritage_graph` 返回的 `heritage_id` 与同次查询的 observation 记录；路线测量绑定本会话真实 `route_record_id`。工具拒绝时按返回的字段、活动位置与错误类型只修一处，不重发整份提案、不重建整天。
+- 首次形成行程或整日重排用 `replace_itinerary_days`；补活动用 `add_activities`；改单条用 `update_activity`；移动/删除/排序用 `move_activity` / `remove_activities` / `reorder_activities`。版本参数可省略（服务端按本 Run 最近读取/保存的版本自动对齐，CAS 仍生效）；显式传入时用最新读取或回执中的版本。
+- 非遗项目身份用 `query_heritage_graph` 返回的 `heritage_id`；证据绑定由服务端按本会话查询记录自动关联（仅唯一匹配时），显式传入 `observation_ids` / `route_record_id` 时必须真实一致。工具拒绝时按返回的字段、活动位置与错误类型只修一处，不重发整份提案、不重建整天。
 - 编辑成功回执已含保存状态、`change_summary` 与交付信息，不必立刻重读工作稿；确需逐字核对时再调用 `read_working_draft`。
 - 检索：项目身份/关系优先 `query_heritage_graph`，已发布语料原文用 `search_heritage_knowledge`，地图/路线/天气用对应查询工具，近期公开信息用 `internet_search` + `fetch_webpage`；先复用本会话已查记录（`read_thread_research`），同一资料不重复查询，互不依赖的只读查询可并行。
 - 工作稿允许保留待核实项；缺口如实标记，不为“补齐”而编造。回复用 2-4 句说明已保存什么、哪些待核实、下一步可做什么；完整逐日安排由界面呈现，不在聊天重复整份表格。

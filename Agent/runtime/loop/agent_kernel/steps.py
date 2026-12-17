@@ -99,6 +99,7 @@ from .execution import (
     build_tool_execution_context,
     execute_journaled_call,
     execute_scheduled_batch,
+    execute_working_plan_chain,
     prior_round_usage,
     reconcile_journal_unknown,
     record_tool_result,
@@ -1823,13 +1824,15 @@ class AgentStepsMiddleware(AgentMiddleware):
                                        "确认该工具可用与参数，再发起查询。"),
                         error_code=ErrorCode.VALIDATION_ERROR, retryable=False)),
                 }
-        # mutation_scope 批级互斥 + 收尾暂停。
+        # 非 working_plan 的 mutation_scope 批级互斥保持原语义；working_plan
+        # 同批多个写调用由执行段串行链式应用（服务端对齐版本）。
         scopes: dict[str, list[ToolCallRequest]] = {}
         for call in call_objs:
             if plan[call.tool_call_id]["kind"] != "scheduled":
                 continue
             descriptor = rt.executor.get_descriptor(call.name)
-            if descriptor and descriptor.mutation_scope:
+            if (descriptor and descriptor.mutation_scope
+                    and descriptor.mutation_scope != "working_plan"):
                 scopes.setdefault(descriptor.mutation_scope, []).append(call)
         conflicting_ids = {call.tool_call_id for group in scopes.values()
                            if len(group) > 1 for call in group}
@@ -1905,16 +1908,35 @@ class AgentStepsMiddleware(AgentMiddleware):
                      if plan[call.tool_call_id]["kind"] == "scheduled"]
         if scheduled:
             reuse_by_call: dict = {}
-            batch_results = await execute_scheduled_batch(
-                ctx, state, scheduled, round_index=round_index, emitted=emitted,
-                tool_execution_context=tool_execution_context,
-                prior_usage=prior_usage, reuse_by_call=reuse_by_call)
+            plan_calls, parallel_calls = [], []
             for call in scheduled:
-                result, reused = batch_results[call.tool_call_id]
-                plan[call.tool_call_id] = {
-                    "kind": "executed", "call": _tool_call_to_dict(call),
-                    "result": _tool_result_to_dict(result),
-                    **({"reused": True} if reused else {})}
+                descriptor = rt.executor.get_descriptor(call.name)
+                if descriptor is not None and descriptor.mutation_scope == "working_plan":
+                    plan_calls.append(call)
+                else:
+                    parallel_calls.append(call)
+            if parallel_calls:
+                batch_results = await execute_scheduled_batch(
+                    ctx, state, parallel_calls, round_index=round_index, emitted=emitted,
+                    tool_execution_context=tool_execution_context,
+                    prior_usage=prior_usage, reuse_by_call=reuse_by_call)
+                for call in parallel_calls:
+                    result, reused = batch_results[call.tool_call_id]
+                    plan[call.tool_call_id] = {
+                        "kind": "executed", "call": _tool_call_to_dict(call),
+                        "result": _tool_result_to_dict(result),
+                        **({"reused": True} if reused else {})}
+            if plan_calls:
+                chain_results = await execute_working_plan_chain(
+                    ctx, state, plan_calls, round_index=round_index, emitted=emitted,
+                    tool_execution_context=tool_execution_context,
+                    prior_usage=prior_usage, reuse_by_call=reuse_by_call)
+                for call in plan_calls:
+                    result, reused = chain_results[call.tool_call_id]
+                    plan[call.tool_call_id] = {
+                        "kind": "executed", "call": _tool_call_to_dict(call),
+                        "result": _tool_result_to_dict(result),
+                        **({"reused": True} if reused else {})}
         # 被拒调用的事件投影（执行类事件已在 execute_journaled_call 内）。
         for call in call_objs:
             entry = plan[call.tool_call_id]

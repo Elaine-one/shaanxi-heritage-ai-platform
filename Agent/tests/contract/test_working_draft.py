@@ -678,21 +678,23 @@ async def test_queried_heritage_without_observation_ids_reports_the_exact_record
         result={"ok": True, "count": 1, ("evidence" if source == "search_heritage_knowledge" else "items"): [
             {"heritage_id": "heritage-19", "name": "凤翔木版年画传习场所"}]},
     )
-    denied = await submit(composition, day_index=1, kind="heritage",
-                          title="凤翔木版年画传习场所", heritage_id="heritage-19")
-    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
-    assert "observation_ids" in denied.error_message
-    assert record_id in denied.error_message
-    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
-
+    # 证据绑定收回服务端：唯一匹配的本会话查询记录自动绑定，不再要求模型抄 ID。
     accepted = await submit(composition, day_index=1, kind="heritage",
-                            title="凤翔木版年画传习场所", heritage_id="heritage-19",
-                            observation_ids=[record_id])
+                            title="凤翔木版年画传习场所", heritage_id="heritage-19")
     assert accepted.ok, accepted.error_message
     plan = ActivityPlan.from_payload(saved(composition, accepted).payload)
     item = plan.days[0].items[0]
     assert item.heritage_id == "heritage-19"
     assert item.observation_ids == (record_id,)
+
+
+@pytest.mark.asyncio
+async def test_heritage_without_any_session_record_still_requires_query_first(composition):
+    denied = await submit(composition, day_index=1, kind="heritage",
+                          title="凤翔木版年画传习场所", heritage_id="heritage-19")
+    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+    assert "observation_ids" in denied.error_message
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
 
 
 @pytest.mark.asyncio
@@ -912,14 +914,12 @@ async def test_synthetic_replay_of_the_real_edit_failures_converges(composition)
         tool_name="query_heritage", query={"heritage_id": "heritage-19"},
         result={"ok": True, "items": [{"heritage_id": "heritage-19",
                                        "name": "凤翔木版年画传习场所"}]})
-    denied = await submit(composition, "add", day_index=1, kind="heritage",
-        title="凤翔木版年画传习场所", heritage_id="heritage-19")
-    assert not denied.ok and heritage in denied.error_message
     first = await submit(composition, "add", day_index=1, kind="heritage",
-        title="凤翔木版年画传习场所", heritage_id="heritage-19",
-        place=place("西安"), observation_ids=[heritage])
+        title="凤翔木版年画传习场所", heritage_id="heritage-19", place=place("西安"))
     assert first.ok, first.error_message
     revision = saved(composition, first)
+    bound = ActivityPlan.from_payload(revision.payload).days[0].items[0]
+    assert bound.observation_ids == (heritage,)
 
     route = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
@@ -1350,12 +1350,16 @@ async def test_edit_enriches_opening_hours_and_surfaces_conflict():
     assert gap is not None and "不开放" in gap
 
 
-def test_edit_descriptors_require_revision_and_new_items_forbid_activity_id():
-    """编辑工具契约：CAS 必填；新活动不暴露 activity_id（由服务端生成）。"""
+def test_edit_descriptors_keep_version_optional_and_new_items_forbid_activity_id():
+    """编辑工具契约：版本参数可选（服务端按 Run 快照对齐，执行期 CAS 不变）；
+    新活动不暴露 activity_id（由服务端生成）。"""
     descriptors = {d.name: d for d in edit_working_draft_descriptors()}
     for name in ("replace_itinerary_days", "add_activities", "update_activity",
                  "remove_activities", "reorder_activities", "move_activity"):
-        assert "expected_revision_id" in descriptors[name].input_schema["required"], name
+        schema = descriptors[name].input_schema
+        assert "expected_revision_id" not in schema.get("required", []), name
+        assert "expected_revision_id" in schema["properties"], name
+        assert "expected_draft_version" in schema["properties"], name
     replace_item = (descriptors["replace_itinerary_days"].input_schema["properties"]
                     ["days"]["items"]["properties"]["items"]["items"])
     add_item = (descriptors["add_activities"].input_schema["properties"]
@@ -1925,3 +1929,87 @@ async def test_update_from_lodging_to_rest_clears_lodging_arrangement(compositio
     assert item.kind == "rest" and item.lodging_arrangement is None
     changed = updated.content["change_summary"]["changed_fields"]
     assert "kind" in changed and "lodging_arrangement" in changed
+
+
+@pytest.mark.asyncio
+async def test_edit_version_omitted_uses_run_receipt_snapshot(composition):
+    """版本对齐收回服务端：省略 expected_* 时使用本 Run 最近读取/保存快照。"""
+    executor = _executor(composition)
+    view = (await read_view(composition)).content
+    read_ctx = {"_working_receipts": {"read": {
+        "revision_id": view["working_revision_id"],
+        "requirements_version": view["requirements_version"]}}}
+    first = await executor.execute_one(ToolCallRequest(
+        tool_call_id="omit-version-1", name="add_activities",
+        arguments={"activities": [{"day_index": 1, "kind": "rest", "title": "休息"}]},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False, execution_context=read_ctx)
+    assert first.ok, first.error_message
+    write_ctx = {"_working_receipts": {"write": {
+        "revision_id": first.content["working_revision_id"],
+        "requirements_version": first.content["requirements_version"]}}}
+    second = await executor.execute_one(ToolCallRequest(
+        tool_call_id="omit-version-2", name="update_activity",
+        arguments={"activity_id": first.content["activity_ids"][0],
+                   "title": "调整后的休息"},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False, execution_context=write_ctx)
+    assert second.ok, second.error_message
+    assert second.content["working_revision_id"] != first.content["working_revision_id"]
+
+
+@pytest.mark.asyncio
+async def test_edit_version_omitted_without_or_with_stale_receipt_fails_safely(composition):
+    executor = _executor(composition)
+    missing = await executor.execute_one(ToolCallRequest(
+        tool_call_id="no-receipt", name="add_activities",
+        arguments={"activities": [{"day_index": 1, "kind": "rest", "title": "休息"}]},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
+    assert not missing.ok
+    assert missing.details["kind"] == "edit_version_required"
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
+
+    first = await submit(composition, day_index=1, kind="rest", title="初始")
+    assert first.ok
+    stale = await executor.execute_one(ToolCallRequest(
+        tool_call_id="stale-receipt", name="add_activities",
+        arguments={"activities": [{"day_index": 1, "kind": "rest", "title": "追加"}]},
+    ), actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False,
+        execution_context={"_working_receipts": {"read": {
+            "revision_id": None, "requirements_version": 1}}})
+    assert not stale.ok and stale.error_code is ErrorCode.PLAN_REVISION_CONFLICT
+
+
+@pytest.mark.asyncio
+async def test_route_evidence_is_auto_bound_when_unambiguous(composition):
+    store = composition.persistence.research_store
+    route_id = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"}, "duration_minutes": 120}})
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴")]}])
+    assert result.ok, result.error_message
+    item = ActivityPlan.from_payload(saved(composition, result).payload).days[0].items[0]
+    assert item.route_record_id == route_id
+    assert route_id in item.observation_ids
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_route_evidence_is_not_auto_bound(composition):
+    store = composition.persistence.research_store
+    for origin, destination in (("西安", "华阴"), ("西安市", "华阴市")):
+        store.record(
+            thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+            tool_name="lookup_travel_route",
+            query={"origin": origin, "destination": destination,
+                   "transport_mode": "self_driving"},
+            result={"result": {"capability": {"state": "available"},
+                               "duration_minutes": 120}})
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴")]}])
+    assert result.ok, result.error_message
+    item = ActivityPlan.from_payload(saved(composition, result).payload).days[0].items[0]
+    assert item.route_record_id is None

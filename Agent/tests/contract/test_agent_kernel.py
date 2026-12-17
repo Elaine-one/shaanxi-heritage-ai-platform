@@ -1275,3 +1275,75 @@ class TestWallClockGateBehavior:
         assert _wall_clock_limits_for_remaining(46, 36, 16384) == (False, 16384)
         assert _wall_clock_limits_for_remaining(10.2, 10, 4096) == (False, 4096)
         assert _wall_clock_limits_for_remaining(100, 10, 512) == (False, 512)
+
+
+def _working_plan_tool(name, func):
+    from dataclasses import replace
+    tool = make_tool(name, func, input_schema={"type": "object"})
+    return replace(tool, descriptor=tool.descriptor.model_copy(
+        update={"mutation_scope": "working_plan"}))
+
+
+def test_two_working_plan_edits_in_one_batch_are_chained_serially():
+    """同批多条工作稿编辑：服务端按顺序串行应用并自动对齐版本链。"""
+    calls = []
+
+    async def edit_a(**kwargs):
+        calls.append(("a", dict(kwargs)))
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    async def edit_b(**kwargs):
+        calls.append(("b", dict(kwargs)))
+        return {"working_revision_id": "rev-3", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[
+            tool_call("e1", "update_activity", expected_revision_id="rev-1",
+                      expected_draft_version=1),
+            tool_call("e2", "add_activities", expected_revision_id="rev-1",
+                      expected_draft_version=1),
+        ], token_usage=1),
+        ModelResponse(content="两处都已改好。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(
+        model, tools=[_working_plan_tool("update_activity", edit_a),
+                      _working_plan_tool("add_activities", edit_b)])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    assert [name for name, _ in calls] == ["a", "b"]
+    assert calls[0][1]["expected_revision_id"] == "rev-1"
+    assert calls[1][1]["expected_revision_id"] == "rev-2"
+    assert calls[1][1]["expected_draft_version"] == 1
+    receipts = final["working_receipts"]
+    assert receipts["write"]["revision_id"] == "rev-3"
+    assert receipts["edit_successes"] == 2
+    visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
+                      if e.type is EventType.CONTENT_DELTA)
+    assert "两处都已改好。" in visible
+
+
+def test_same_batch_chain_does_not_override_explicit_other_version():
+    """显式传入不同版本时不被链式改写，交给 CAS 失败（不盲目覆盖）。"""
+    calls = []
+
+    async def edit_a(**kwargs):
+        calls.append(("a", dict(kwargs)))
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    async def edit_b(**kwargs):
+        calls.append(("b", dict(kwargs)))
+        return {"working_revision_id": "rev-3", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[
+            tool_call("e1", "update_activity", expected_revision_id="rev-1",
+                      expected_draft_version=1),
+            tool_call("e2", "add_activities", expected_revision_id="rev-old",
+                      expected_draft_version=1),
+        ], token_usage=1),
+        ModelResponse(content="已处理。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(
+        model, tools=[_working_plan_tool("update_activity", edit_a),
+                      _working_plan_tool("add_activities", edit_b)])
+    asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    assert calls[1][1]["expected_revision_id"] == "rev-old"

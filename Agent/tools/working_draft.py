@@ -24,6 +24,9 @@ from Agent.runtime.tools import AsyncTool
 
 _LOG = logging.getLogger(__name__)
 
+#: 参数缺省哨兵：区分"模型没传"与"显式传 null"（后者表示首次无工作版本）。
+_UNSET = object()
+
 
 def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
@@ -63,16 +66,14 @@ def build_read_working_draft_tool(resolver, place_scope_provider=None,
     return AsyncTool(read_working_draft_descriptor(), read)
 
 
-#: 六个编辑工具共享的绑定规则（各工具说明的后缀，单一来源防漂移）。
+#: 六个编辑工具共享的规则（各工具说明后缀，单一来源防漂移）。
 _EDIT_COMMON_RULES = (
-    "传当前 expected_revision_id 与 expected_draft_version；首次没有工作版本时 "
-    "expected_revision_id 必须传 JSON null。新增活动不要传 activity_id（由服务端生成），"
-    "修改/移动/删除已有活动用 activity_id 定位；编辑不增加需求版本，手选收藏不可静默删替。"
-    "heritage/route 证据绑定、位置链、失败修复与最终回复口径见规划/修订技能、"
-    "工具返回的 next_step 与成功回执：成功结果含 saved_statement 与 change_summary，"
-    "同一轮多次提交以最后一次成功回执为准，变化描述以 change_summary.since_run_start 为准；"
-    "回执不含完整逐日正文，需要最新完整工作稿时调用 read_working_draft（同版本重复读取只返回紧凑说明）；"
-    "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。")
+    "活动字段见 schema；新活动不要传 activity_id（服务端生成）。"
+    "版本参数可省略：服务端按本 Run 最近读取/保存的版本自动对齐，显式传入时做 CAS 校验。"
+    "heritage/route 证据可省略：服务端按本会话查询记录自动关联（仅唯一匹配时）；显式传入时严格校验。"
+    "成功回执含 working_revision_id、requirements_version、change_summary 与 saved_statement。"
+)
+
 
 def _edit_item_schema(properties, *, require_day: bool = False):
     # 新活动的 activity_id 由服务端生成：replace/add 的 item 不暴露该字段，
@@ -91,20 +92,20 @@ def edit_working_draft_descriptors():
     properties = {key: value for key, value in schema["properties"].items()
                   if key not in {"provenance", "activity_id"}}
     properties["heritage_id"] = {**properties.get("heritage_id", {}), "description": (
-        "非遗项目稳定编号。只有手选/收藏项目可直接写入；查询得到的项目还必须在 "
-        "observation_ids 中绑定同一项目的知识查询记录。")}
+        "非遗项目稳定编号（仅 kind=heritage）。手选/收藏项目可直接写入；"
+        "查询得到的项目由服务端自动关联本会话查询记录，无法唯一匹配时必须提供 observation_ids。")}
     properties["observation_ids"] = {**properties.get("observation_ids", {}), "description": (
-        "真实研究记录 ID。heritage 活动未在手选/收藏中时，至少一条记录必须来自本会话 "
-        "知识查询工具且其结果包含同一 heritage_id；把该查询返回的 "
-        "research_record_status.record_id（或 read_thread_research 的 record_id）填在这里。")}
+        "可选研究记录 ID。省略时服务端按本会话查询记录自动关联（仅唯一匹配）；"
+        "显式传入时必须包含同一 heritage 项目的知识查询记录。")}
     properties["lodging_arrangement"] = {**properties.get("lodging_arrangement", {}), "description": (
-        "仅 lodging 可用：hotel=具体酒店；area=住宿区域；self_arranged=用户自行安排；"
-        "none=无需住宿（如夜间交通）。可选，未填写时按地点证据保守派生。")}
+        "仅 lodging 可用：hotel=具体酒店；area=住宿区域；self_arranged=自行安排；"
+        "none=无需住宿。省略时按地点证据保守派生。")}
     item = _edit_item_schema(properties)
     version_props = {
-        "expected_draft_version": {"type": "integer", "minimum": 1},
+        "expected_draft_version": {"type": "integer", "minimum": 1,
+            "description": "可选；省略时按本 Run 最近读取/保存的版本对齐。"},
         "expected_revision_id": {"type": ["string", "null"], "minLength": 1,
-            "description": "read_working_draft 返回的 working_revision_id 原值；首次没有工作版本时必须传 JSON null，不能省略、传空字符串或字符串 None。"},
+            "description": "可选；省略时按本 Run 最近读取/保存的 working_revision_id 对齐；显式传入时按 CAS 校验（首次保存可传 null）。"},
     }
     base = {"timeout_seconds": 15, "idempotent": False,
             "mutation_scope": "working_plan", "finalization": True}
@@ -113,68 +114,59 @@ def edit_working_draft_descriptors():
     descriptors = [
         ToolDescriptor(name="replace_itinerary_days", description=(
             "整日替换：提交若干天的完整安排（days 数组），只替换显式列出的日期。"
-            "首次规划先用本工具存锚点框架（已确定的关键活动、城际交通与住宿），"
-            "细节随后逐日补齐；被拒绝时按反馈修正错误活动，可先提交从第 1 天起"
-            "已排好且能衔接的部分。前序日期尚未安排时，当日开头的衔接待核对。"
+            "首次排程可先存锚点框架再逐日补齐；被拒绝时按反馈修正错误项，可先提交能衔接的已排部分。"
             + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props,
                 "round_trip_required": {"type": "boolean", "description": (
                     "行程是否要求最后回到出发地：用户玩完返程时设为 true（常见情形），"
                     "仅用户明确单程不返回才设 false；未传沿用当前值。")},
-                "days": {"type": "array", "description": 'JSON 日列表，直接传数组值。例：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]。实际活动按已确认安排填写。', "minItems": 1, "maxItems": 366, "items": {
+                "days": {"type": "array", "description": 'JSON 日列表数组，例如：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]', "minItems": 1, "maxItems": 366, "items": {
                     "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
                         "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},
                         "items": {"type": "array", "items": item, "maxItems": 100}},
                     "required": ["day_index", "items"], "additionalProperties": False}},
-            }, "required": ["days", "expected_draft_version", "expected_revision_id"], "additionalProperties": False},
+            }, "required": ["days"], "additionalProperties": False},
             **base),
         ToolDescriptor(name="add_activities", description=(
-            "批量加活动：activities 数组，每项带完整活动字段与 day_index"
-            "（单个活动也用本工具，数组放一项；每项缺 day_index 时用顶层 day_index）。"
-            "在框架之上逐日补细节时用。"
-            + _EDIT_COMMON_RULES),
+            "批量新增活动：activities 数组，每项带完整活动字段与 day_index（单个活动也用本工具，数组放一项）；"
+            "在已有框架上逐日补充时用。" + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props,
                 "day_index": {"type": "integer", "minimum": 1},
-                "activities": {"type": "array", "description": "JSON 活动数组，直接传数组值，不能传序列化后的字符串。", "items": item, "minItems": 1, "maxItems": 100},
-            }, "required": ["activities", "expected_draft_version", "expected_revision_id"], "additionalProperties": False},
+                "activities": {"type": "array", "description": "JSON 活动数组（不是序列化字符串）。", "items": item, "minItems": 1, "maxItems": 100},
+            }, "required": ["activities"], "additionalProperties": False},
             **base),
         ToolDescriptor(name="update_activity", description=(
-            "逐项修改单个活动：用 activity_id 定位，只为该活动提供变化字段；"
-            "不要为改一处重建整日。定位只需 activity_id（工具按其所属日定位），"
-            "也可显式传 day_index。" + _EDIT_COMMON_RULES),
+            "修改单个活动：用 activity_id 定位，只为该活动提供变化字段；不要为改一处重建整天。"
+            + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props, **properties,
                 "activity_id": revision_id_prop,
                 "day_index": {"type": "integer", "minimum": 1},
-            }, "required": ["activity_id", "expected_draft_version", "expected_revision_id"], "additionalProperties": False},
+            }, "required": ["activity_id"], "additionalProperties": False},
             **base),
         ToolDescriptor(name="remove_activities", description=(
-            "删除活动：activity_ids 批量删除（一次一个或多个）；"
-            "也可传单个 activity_id。定位只需 activity_id（工具按其所属日定位）。")
-            + _EDIT_COMMON_RULES,
+            "删除活动：activity_ids 批量删除，或 activity_id 单个。" + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "properties": {
                 **version_props,
                 "activity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "activity_id": revision_id_prop,
                 "day_index": {"type": "integer", "minimum": 1},
-            }, "required": ["expected_draft_version", "expected_revision_id"], "additionalProperties": False,
+            }, "additionalProperties": False,
                 "anyOf": [{"required": ["activity_ids"]}, {"required": ["activity_id"]}]},
             **base),
         ToolDescriptor(name="reorder_activities", description=(
-            "调整某天内全部活动的顺序：day_index + activity_ids 按新顺序"
-            "全量列出该日全部活动（不多不少）。" + _EDIT_COMMON_RULES),
+            "调整某天内全部活动顺序：day_index + activity_ids 按新顺序全量列出该日全部活动。"
+            + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "properties": {
                 **version_props,
                 "day_index": {"type": "integer", "minimum": 1},
                 "activity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-            }, "required": ["day_index", "activity_ids", "expected_draft_version", "expected_revision_id"],
-                "additionalProperties": False},
+            }, "required": ["day_index", "activity_ids"], "additionalProperties": False},
             **base),
         ToolDescriptor(name="move_activity", description=(
-            "跨天移动单个活动：activity_id 定位（工具按其所属日定位），"
-            "target_day_index 为目标日期，position 可选（目标日插入位置）。"
+            "跨天移动单个活动：activity_id 定位，target_day_index 目标日，position 可选。"
             + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "properties": {
                 **version_props,
@@ -182,8 +174,7 @@ def edit_working_draft_descriptors():
                 "day_index": {"type": "integer", "minimum": 1},
                 "target_day_index": {"type": "integer", "minimum": 1},
                 "position": {"type": "integer", "minimum": 0},
-            }, "required": ["activity_id", "target_day_index", "expected_draft_version", "expected_revision_id"],
-                "additionalProperties": False},
+            }, "required": ["activity_id", "target_day_index"], "additionalProperties": False},
             **base),
     ]
     return tuple(descriptors)
@@ -217,6 +208,73 @@ def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
     return [row["record_id"] for row in rows
             if _is_project_record(row)
             and _contains_identity(row.get("result"), heritage_id)]
+
+
+
+def _auto_route_record_id(persistence, draft, actor, data):
+    """Find one unambiguous in-thread route measurement matching this transport.
+
+    Returns None when no record matches or when multiple distinct queries
+    disagree (ambiguity must never bind an unproven record).
+    """
+    lister = getattr(getattr(persistence, "research_store", None), "list_for_thread", None)
+    if lister is None:
+        return None
+    expected_mode = {"driving": "self_driving",
+                     "public_transit": "public_transport"}.get(data.get("mode"))
+    if expected_mode is None:
+        return None
+    origin = data.get("origin") if isinstance(data.get("origin"), Mapping) else {}
+    dest = data.get("destination") if isinstance(data.get("destination"), Mapping) else {}
+    expected_origin, expected_dest = origin.get("name"), dest.get("name")
+    if not expected_origin or not expected_dest:
+        return None
+    try:
+        rows = lister(thread_id=draft.thread_id, actor_user_id=actor,
+                      tool_name="lookup_travel_route", limit=20)
+    except Exception:  # noqa: BLE001 — 自动绑定读取失败时保持缺省（不阻断编辑）
+        return None
+    matches, signatures = [], set()
+    for row in rows or ():
+        query = row.get("query") if isinstance(row, Mapping) else None
+        if not isinstance(query, Mapping):
+            continue
+        if not (same_route_endpoint(query.get("origin"), expected_origin)
+                and same_route_endpoint(query.get("destination"), expected_dest)
+                and query.get("transport_mode", "self_driving") == expected_mode):
+            continue
+        result = row.get("result") if isinstance(row.get("result"), Mapping) else {}
+        payload = result.get("result", result) if isinstance(result, Mapping) else {}
+        capability = payload.get("capability") if isinstance(payload, Mapping) else None
+        if isinstance(capability, Mapping) and capability.get("state") not in {"available", "degraded"}:
+            continue
+        matches.append(row)
+        signatures.add(json.dumps(query, sort_keys=True, ensure_ascii=False, default=str))
+    if not matches or len(signatures) != 1:
+        return None
+    return matches[0].get("record_id")
+
+
+def _auto_bind_observations(persistence, draft, actor, data):
+    """Bind unambiguous evidence from this thread when the model omitted IDs.
+
+    Explicit IDs are never overridden. Missing or ambiguous evidence is left
+    unbound so validation answers with the available record IDs / guidance.
+    """
+    if (not data.get("observation_ids") and data.get("kind") == "heritage"
+            and data.get("heritage_id")):
+        ids = _heritage_query_record_ids(
+            persistence, draft, actor, str(data["heritage_id"]))
+        if ids:
+            data["observation_ids"] = [ids[0]]
+    if data.get("kind") == "transport" and not data.get("route_record_id"):
+        route_id = _auto_route_record_id(persistence, draft, actor, data)
+        if route_id:
+            data["route_record_id"] = route_id
+            observations = list(data.get("observation_ids") or ())
+            if route_id not in observations:
+                observations.append(route_id)
+            data["observation_ids"] = observations
 
 
 def _heritage_source_error(item, *, day_index, position, available, provided):
@@ -491,7 +549,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 "已按新增/删除列出；不要据此断言这些活动的时长或时间变化。")
         return result
 
-    async def edit(operation, expected_draft_version, expected_revision_id=None,
+    async def edit(operation, expected_draft_version=_UNSET, expected_revision_id=_UNSET,
                    days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,
                    position=None, target_day_index=None, round_trip_required=None, *, actor_user_id=None, thread_id=None,
                    run_id=None, is_cancelled=None, execution_context=None, **fields):
@@ -525,6 +583,29 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         _cancel(is_cancelled)
         persistence = resolver().persistence
         draft, plan, revision, current = working_snapshot(persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)
+        # 版本对齐：省略 expected_* 时使用本 Run 实际读取/保存过的快照
+        # （服务端回执），显式传入时仍按 CAS 校验；绝不自动取最新版本覆盖。
+        receipts = context.get("_working_receipts")
+        basis = None
+        if isinstance(receipts, Mapping):
+            for key in ("write", "read"):
+                candidate = receipts.get(key)
+                if isinstance(candidate, Mapping):
+                    basis = candidate
+                    break
+        if (basis is None and (expected_draft_version is _UNSET
+                               or expected_revision_id is _UNSET)):
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                "尚未在本 Run 读取或保存工作稿；先调用 read_working_draft 获取当前版本，"
+                "或显式传入 expected_revision_id 与 expected_draft_version。",
+                details={"kind": "edit_version_required",
+                         "next_step": "调用 read_working_draft 读取当前版本后重试；"
+                                      "省略版本参数时服务端会按本 Run 最近读取/保存的版本对齐。"})
+        if expected_draft_version is _UNSET:
+            expected_draft_version = basis.get("requirements_version")
+        if expected_revision_id is _UNSET:
+            expected_revision_id = basis.get("revision_id")
         if isinstance(expected_draft_version, bool) or expected_draft_version != draft.version:
             raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT, "需求版本已变化，请读取最新工作稿",
                          details={"current_draft_version": draft.version,
@@ -696,6 +777,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 if route_id not in observation_ids:
                     observation_ids.append(route_id)
                 data["observation_ids"] = observation_ids
+            _auto_bind_observations(persistence, draft, actor_user_id, data)
             try:
                 parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
             except ValidationError as exc:
@@ -1010,7 +1092,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
     def _bind(operation):
         # 显式声明可注入形参（执行器按签名判定注入）：与 edit() 同签名，
         # 仅 operation 由工具自身绑定，模型不再传 operation 字段。
-        async def _tool(expected_draft_version=None, expected_revision_id=None,
+        async def _tool(expected_draft_version=_UNSET, expected_revision_id=_UNSET,
                         days=None, activities=None, day_index=None, activity_id=None,
                         activity_ids=None, position=None, target_day_index=None,
                         round_trip_required=None, *, actor_user_id=None, thread_id=None,
