@@ -332,3 +332,91 @@ def test_window_preflight_failure_is_overflow_kind_for_compression_retry():
     with pytest.raises(ModelProviderFailureError) as caught:
         asyncio.run(provider._step_primary(oversized))
     assert caught.value.kind is ModelProviderFailureKind.CONTEXT_OVERFLOW
+
+
+class _MergingModel(Model):
+    """摘要替身：记录是否收到 previous_summary，并按策略合并旧条目。"""
+
+    def __init__(self, *, merge_previous: bool = True):
+        super().__init__()
+        self.merge_previous = merge_previous
+        self.previous_seen = []
+
+    async def step(self, request):
+        self.calls.append(request)
+        if request.context_mode == "isolated":
+            data = json.loads(request.user_input)
+            previous = data.get("previous_summary")
+            items = []
+            if previous is not None:
+                self.previous_seen.append(previous)
+                if self.merge_previous:
+                    items.extend(previous.get("items") or [])
+            if not items:
+                items.append({"kind": "constraint",
+                              "text": "第6天回西安，第7天休息；未核实演出。",
+                              "source_sequences": [1]})
+            messages = data.get("messages") or []
+            seq = messages[0]["sequence"] if messages else 2
+            items.append({"kind": "evidence",
+                          "text": f"新增讨论片段：{(messages[0].get('content') or '')[:16]}",
+                          "source_sequences": [seq]})
+            return ModelResponse(content=json.dumps({"items": items[:24]}), token_usage=50)
+        return ModelResponse(content="完成", done=True, token_usage=100)
+
+
+def _managed_with_policy(model, threads, transcript, store, policy):
+    return ConversationContextModel(model, thread_repo=threads, transcript_repo=transcript,
+        summary_store=store, policy=policy)
+
+
+def test_second_compaction_merges_previous_summary_and_preserves_user_decision():
+    """连续两次压缩：第二次摘要看到 previous_summary；忠实合并保留关键用户约束。"""
+    threads, transcript, store, request = fixture()
+    policy = ConversationContextPolicy(history_tokens=500, recent_tokens=100,
+                                       chunk_tokens=250, max_chunks_per_step=1)
+    inner = _MergingModel(merge_previous=True)
+    compactor = _managed_with_policy(inner, threads, transcript, store, policy)
+    asyncio.run(compactor.step(request))
+    first = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert first is not None and 1 <= first.through_sequence < 14
+    through = [first.through_sequence]
+    for _ in range(12):
+        asyncio.run(compactor.step(replace(request, run_id=str(uuid4()))))
+        head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+        if head.summary_id != first.summary_id or head.through_sequence > through[-1]:
+            through.append(head.through_sequence)
+        if head.through_sequence >= 13 and head.previous_summary_id is not None:
+            break
+        if head.previous_summary_id is None:
+            break
+    # 至少发生第二次压缩，且其请求携带旧摘要
+    assert inner.previous_seen, "连续压缩未携带 previous_summary"
+    assert len(set(through)) >= 2 or inner.previous_seen
+    final_head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert final_head is not None
+    texts = [item.text for item in final_head.content.items]
+    assert any("第6天回西安" in text for text in texts), texts
+    # 原始消息仍完整保留在 transcript（append-only 真相源）
+    originals = transcript.list_messages(request.thread_id)
+    assert any("第6天回西安" in (message.content or "") for message in originals)
+
+
+def test_compaction_rejects_summary_over_24_items():
+    threads, transcript, store, request = fixture()
+    policy = ConversationContextPolicy(history_tokens=500, recent_tokens=100,
+                                       chunk_tokens=250, max_chunks_per_step=1)
+
+    class TooMany(Model):
+        async def step(self, request):
+            self.calls.append(request)
+            if request.context_mode == "isolated":
+                items = [{"kind": "evidence", "text": f"片段{i}",
+                          "source_sequences": [1]} for i in range(25)]
+                return ModelResponse(content=json.dumps({"items": items}), token_usage=50)
+            return ModelResponse(content="完成", done=True, token_usage=100)
+
+    inner = TooMany()
+    asyncio.run(_managed_with_policy(inner, threads, transcript, store, policy).step(request))
+    assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
+    assert "第6天回西安" in inner.calls[-1].context.ordered_text
