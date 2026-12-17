@@ -315,6 +315,9 @@ def _edit_call_targets(call: ToolCallRequest) -> set[str]:
             if isinstance(act, Mapping):
                 add_day(act.get("day_index"))
     elif name in {"update_activity", "remove_activities", "reorder_activities", "move_activity"}:
+        # day_index 是工具定位/归属目标；保留它，后续整日 replace 才能
+        # 证明覆盖了当日失败的 activity 修改（复合请求按目标消解）。
+        add_day(args.get("day_index"))
         activity_ids = []
         if isinstance(args.get("activity_id"), str) and args.get("activity_id"):
             activity_ids.append(args["activity_id"])
@@ -322,8 +325,6 @@ def _edit_call_targets(call: ToolCallRequest) -> set[str]:
             activity_ids.extend(str(item) for item in args["activity_ids"] if item)
         if activity_ids:
             targets.update(f"activity:{item}" for item in activity_ids)
-        else:
-            add_day(args.get("day_index"))
         if name == "move_activity":
             add_day(args.get("target_day_index"))
     if not targets:
@@ -742,10 +743,21 @@ class AgentStepsMiddleware(AgentMiddleware):
                 # 目标级失败消解：只有覆盖了失败目标的成功编辑才算解决，
                 # 无关的成功编辑不能抹掉仍未完成的修改（复合请求正确性）。
                 success_targets = _edit_call_targets(call)
+                success_days = {target for target in success_targets
+                                if target.startswith("day:")}
                 remaining = []
                 for failure in receipts.get("unresolved_edit_failures") or ():
                     failed_targets = set(failure.get("targets") or ()) if isinstance(failure, Mapping) else set()
-                    if failed_targets and failed_targets <= success_targets:
+                    failed_days = {target for target in failed_targets
+                                   if target.startswith("day:")}
+                    resolved = (bool(failed_targets)
+                                and failed_targets <= success_targets)
+                    # 整日 replace 重写了该日全部活动，覆盖当日失败的局部
+                    # 编辑目标；只替换其它日或无 day 归属的失败仍保留。
+                    if (not resolved and call.name == "replace_itinerary_days"
+                            and failed_days and failed_days <= success_days):
+                        resolved = True
+                    if resolved:
                         continue
                     remaining.append(failure)
                 if remaining:

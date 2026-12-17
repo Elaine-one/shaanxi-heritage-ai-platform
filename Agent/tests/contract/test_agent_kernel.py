@@ -1050,6 +1050,69 @@ class TestReceiptBasedCompletion:
                           if e.type is EventType.CONTENT_DELTA)
         assert "未成功保存" in visible
 
+    def test_replace_day_resolves_failed_activity_edits_on_that_day(self):
+        async def remove_activities(**kwargs):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="位置链冲突")
+
+        async def replace_itinerary_days(**kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call(
+                "bad", "remove_activities", activity_id="a1", day_index=2)], token_usage=1),
+            ModelResponse(tool_calls=[tool_call(
+                "fix", "replace_itinerary_days", days=[
+                    {"day_index": 2, "items": [{"kind": "rest", "title": "x"}]}])], token_usage=1),
+            ModelResponse(content="第2天已改好并保存。", done=True, token_usage=1),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[
+            make_tool("remove_activities", remove_activities),
+            make_tool("replace_itinerary_days", replace_itinerary_days),
+        ])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        receipts = final["working_receipts"]
+        assert "unresolved_edit_failures" not in receipts
+        assert receipts["write_status"] == "ok"
+        visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
+                          if e.type is EventType.CONTENT_DELTA)
+        assert "系统核对" not in visible
+
+    def test_replace_day_keeps_failures_on_other_days_unresolved(self):
+        async def remove_activities(**kwargs):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="位置链冲突")
+
+        async def update_activity(**kwargs):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="活动时间重叠")
+
+        async def replace_itinerary_days(**kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call(
+                "bad2", "remove_activities", activity_id="a1", day_index=2)], token_usage=1),
+            ModelResponse(tool_calls=[tool_call(
+                "bad3", "update_activity", activity_id="b1", day_index=3)], token_usage=1),
+            ModelResponse(tool_calls=[tool_call(
+                "fix", "replace_itinerary_days", days=[
+                    {"day_index": 2, "items": [{"kind": "rest", "title": "x"}]}])], token_usage=1),
+            ModelResponse(content="已保存全部修改。", done=True, token_usage=1),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[
+            make_tool("remove_activities", remove_activities),
+            make_tool("update_activity", update_activity),
+            make_tool("replace_itinerary_days", replace_itinerary_days),
+        ])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        failures = final["working_receipts"]["unresolved_edit_failures"]
+        assert len(failures) == 1
+        assert set(failures[0]["targets"]) == {"activity:b1", "day:3"}
+        visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
+                          if e.type is EventType.CONTENT_DELTA)
+        assert "未成功保存" in visible
+
     def test_empty_final_after_saved_edit_uses_saved_statement(self):
         async def edit(**kwargs):
             return {"working_revision_id": "rev-2", "requirements_version": 1,
