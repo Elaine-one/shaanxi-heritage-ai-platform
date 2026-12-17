@@ -1130,6 +1130,27 @@ class TestTurnClaimProtocol:
         assert any("参数不合法" in str(note) for note in notes)
         assert final["terminal_payload"] == {"business_outcome": "complete"}
 
+    def test_saved_write_without_valid_claim_uses_plain_saved_summary(self):
+        """已有本 Run 保存回执但声明未核对成功：用户可见摘要只说已保存，不泄露内部协议词。"""
+        model = FakeModel([
+            ModelResponse(content="先说明一下。", done=True,
+                          turn_claim_issue="invalid_arguments", token_usage=1),
+            ModelResponse(content="第二天已保存更新。", done=True, token_usage=1),
+        ])
+        graph, _adapter, ctx, _store = _claim_kernel(
+            model, snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
+        final = asyncio.run(graph.ainvoke(_claim_state(
+            planning_delivery_requested=True,
+            turn_claim_receipts={
+                "write": {"revision_id": "rev-2", "requirements_version": 1},
+                "write_status": "ok",
+            }), _config(), context=ctx))
+        visible = "".join(final["content_parts"])
+        assert "第二天已保存更新。" in visible
+        assert "本轮行程修改已保存。" in visible
+        assert "声明" not in visible and "模型" not in visible
+        assert "没有成功保存的行程修改" not in visible
+
     def test_weak_context_invalid_claim_does_not_force_incomplete(self):
         """弱上下文没有交付义务：非法声明不把普通咨询升级为未完成。"""
         model = FakeModel([
@@ -1181,7 +1202,7 @@ class TestTurnClaimProtocol:
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
         visible = "".join(final["content_parts"])
-        assert "没有成功的保存回执" in visible
+        assert "没有成功保存的记录" in visible
         assert "第二天已经改好并保存" in visible
 
     def test_changed_with_matching_run_receipt_completes(self):
@@ -1280,7 +1301,7 @@ class TestTurnClaimProtocol:
             snapshot=_claim_snapshot(revision="rev-2", digest="digest-2"))
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
-        assert "不是本轮成功保存返回的版本" in "".join(final["content_parts"])
+        assert "不是成功保存的版本" in "".join(final["content_parts"])
 
     def test_failed_write_then_success_uses_last_receipt(self):
         attempts = []
@@ -1361,7 +1382,9 @@ class TestTurnClaimProtocol:
             model, snapshot=_claim_snapshot())
         final = asyncio.run(graph.ainvoke(_claim_state(), _config(), context=ctx))
         assert final["terminal_payload"] == {"business_outcome": "incomplete", "resume_kind": "planning_continue"}
-        assert "没有完成行程交付" in "".join(final["content_parts"])
+        visible = "".join(final["content_parts"])
+        assert "没有完成行程修改" in visible
+        assert "声明" not in visible and "受阻" not in visible
 
     def test_answer_only_weak_context_completes(self):
         flags = []

@@ -405,13 +405,13 @@ def _planning_claim_decision(ctx: KernelContext, state: Mapping[str, Any],
 
     if claim.mode == "changed":
         if write is None:
-            text = "本轮没有成功的保存回执，不能确认行程修改已保存。"
+            text = "本轮没有成功保存的记录，无法确认行程修改已保存。"
         elif write_status != "ok":
-            text = "本轮最后一次保存尝试未成功，不能确认行程修改已保存。"
+            text = "本轮最后一次保存没有成功，无法确认行程修改已保存。"
         elif claim.revision_id != write.get("revision_id"):
-            text = "声明的工作版本不是本轮成功保存返回的版本。"
+            text = "本轮提交的工作版本不是成功保存的版本，无法确认修改已保存。"
         elif current_revision != claim.revision_id:
-            text = "声明的工作版本不是当前行程版本，保存结论已过期。"
+            text = "本轮提交的工作版本不是当前行程版本，请以最新行程为准。"
         elif write.get("requirements_version") != current_version:
             text = "保存后行程条件又有更新，需要按最新条件重新核对。"
         else:
@@ -421,11 +421,11 @@ def _planning_claim_decision(ctx: KernelContext, state: Mapping[str, Any],
     # no_change(reason=blocked)：本轮未完成交付，如实收尾但不能算保存完成。
     if claim.reason == "blocked":
         return {"kind": "incomplete", "facts": facts, "text": (
-            "本轮没有完成行程交付（模型声明受阻）；当前行程仍是上一次保存的版本。")}
+            "本轮没有完成行程修改；当前行程仍是上一次保存的版本。")}
 
     if claim.reason == "already_satisfied":
         if read is None:
-            text = "本轮没有成功读取当前行程的回执，不能确认行程已满足要求。"
+            text = "本轮没有成功读取当前行程，无法确认行程已满足要求。"
         elif read.get("revision_id") != current_revision:
             text = "本轮读取的行程已不是当前版本，不能据此确认状态。"
         elif read.get("requirements_version") != current_version:
@@ -436,7 +436,7 @@ def _planning_claim_decision(ctx: KernelContext, state: Mapping[str, Any],
 
     # intentional_revert：真实本 Run 写回执 + 最终内容指纹回到请求开始版本。
     if write is None or write_status != "ok":
-        text = "本轮没有成功的写入回执，不能确认是有意回退。"
+        text = "本轮没有成功保存修改，无法确认回到原版本。"
     elif write.get("revision_id") != current_revision:
         text = "回退后的行程不是当前版本，不能确认最终状态。"
     elif (not baseline.get("payload_digest")
@@ -588,18 +588,20 @@ def _project_final_answer(rt, ctx: KernelContext, state: Mapping[str, Any],
 
 def _planning_claim_summary(ctx: KernelContext, state: Mapping[str, Any],
                             decision: Mapping[str, Any]) -> str:
-    """无声明/声明不成立时的系统事实收尾（读者语言，不含内部编号）。"""
+    """无声明/声明不成立时的用户可读收尾（不含内部协议词汇）。"""
     receipts = state.get("turn_claim_receipts")
     receipts = receipts if isinstance(receipts, Mapping) else {}
     write = receipts.get("write") if isinstance(receipts.get("write"), Mapping) else None
-    lines = [str(decision.get("text")
-                 or "本轮没有可核对的保存声明，不能确认行程修改已经完成。")]
-    if write is not None and receipts.get("write_status") == "ok":
-        lines.append("本轮有成功保存的行程修改记录。")
-    else:
-        lines.append("本轮没有成功保存的行程修改。")
+    write_ok = write is not None and receipts.get("write_status") == "ok"
+    lines: list[str] = []
+    text = str(decision.get("text") or "").strip()
+    if text:
+        lines.append(text)
+    write_line = "本轮行程修改已保存。" if write_ok else "本轮没有成功保存的行程修改。"
+    if write_line not in lines:
+        lines.append(write_line)
     gap = (decision.get("facts") or {}).get("gap")
-    if gap:
+    if gap and str(gap) not in lines:
         lines.append(str(gap))
     return "\n".join(lines)
 
@@ -1659,7 +1661,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                             "turn_claim_nudged": True, "jump_to": "model"}
                 decision = {"kind": "incomplete",
                             "facts": decision.get("facts") or {},
-                            "text": decision.get("text") or "本轮终答声明无法核对。"}
+                            "text": decision.get("text")}
             if decision["kind"] == "incomplete":
                 # 声明核对失败不能抹掉模型已经给出的可读回答：正文照常
                 # 投影，系统事实摘要追加在后，而不是替换正文。
