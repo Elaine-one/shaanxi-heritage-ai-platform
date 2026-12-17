@@ -468,6 +468,14 @@ class TestAskSuspendResume:
         expired = _init(user_input="x", deadline_seconds=-1)
         assert _can_continue_one_more_step(
             rt, expired, model_steps=0, total_tokens=0) is False
+        # 剩余墙钟不足收尾预留（测试 limits wall=300 → 预留 60s）不得再续跑：
+        # 续跑会在模型调用中被 deadline 截断，丢失已保存成果与终答。
+        near_deadline = _init(user_input="x", deadline_seconds=30)
+        assert _can_continue_one_more_step(
+            rt, near_deadline, model_steps=0, total_tokens=0) is False
+        enough = _init(user_input="x", deadline_seconds=120)
+        assert _can_continue_one_more_step(
+            rt, enough, model_steps=0, total_tokens=0) is True
         # nudge 字段映射与状态位一致
         marked = {**fresh, "silent_done_nudged": True}
         assert _nudge_used(marked, "silent_done") is True

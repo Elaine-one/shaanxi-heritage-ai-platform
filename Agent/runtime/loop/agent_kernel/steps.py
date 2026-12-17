@@ -464,9 +464,19 @@ def _nudge_used(state: Mapping[str, Any], kind: str) -> bool:
     return bool(state.get(_NUDGE_FIELDS[kind]))
 
 
-#: 「再走一步」续跑所需的最小墙钟余量：剩余时间连一次正常模型响应都放不下
-#: 时，不再把已产出的终答丢弃去续跑（续跑只会被 deadline 打断并落成失败）。
+#: 「再走一步」续跑所需的最小墙钟余量下限。实际预留按 Run 墙钟上限的 20%
+#: 计算（与 deadline 收尾提示同一预留口径，30–90s）：模型单步延迟实测
+#: 30–100s，剩余不足该预留时再续跑只会被 deadline 截断并丢失已经保存的
+#: 成果/终答（dc2e0079：剩余 <40s 仍续两步，最后一步被墙钟杀死）。
 _MIN_CONTINUATION_SECONDS = 10.0
+
+
+def _continuation_reserve_seconds(rt) -> float:
+    """续跑/收尾的墙钟预留：与 deadline_nudge 同一口径，至少 30s。"""
+    wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
+    if wall <= 0:
+        return max(_MIN_CONTINUATION_SECONDS, 30.0)
+    return max(30.0, min(90.0, wall * 0.2))
 
 
 def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: int,
@@ -484,7 +494,8 @@ def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: in
     return (model_steps < int(state.get("model_step_limit", rt.limits.max_model_steps))
             and int(state.get("tool_rounds", 0)) < _tool_round_limit(rt, state, task)
             and segment_used < _segment_budget(rt, state, task)
-            and (_deadline(state) - utc_now()).total_seconds() > _MIN_CONTINUATION_SECONDS)
+            and (_deadline(state) - utc_now()).total_seconds()
+                  > _continuation_reserve_seconds(rt))
 
 
 def _visible_stream_active(*, task: Any, planning_delivery: bool,
@@ -1248,7 +1259,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         if (task is None and not state.get("deadline_nudged")
                 and (state.get("planning_active") or int(state.get("tool_rounds", 0)) > 0)):
             remaining_seconds = (deadline - utc_now()).total_seconds()
-            reserve_seconds = max(30.0, min(90.0, rt.limits.wall_clock_deadline_seconds * 0.2))
+            reserve_seconds = _continuation_reserve_seconds(rt)
             if remaining_seconds <= reserve_seconds:
                 deadline_nudge = system_note_entry(
                     "本轮剩余时间不多：不要开始新的检索或扩展内容；优先把已确认的"
