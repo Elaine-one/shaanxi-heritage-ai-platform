@@ -648,7 +648,7 @@ class PersistentHeritageHarness:
                 return (len(messages) == 1 and messages[0].role is MessageRole.USER
                         and messages[0].run_id == previous["run_id"]
                         and itinerary_request(messages[0].content or "")
-                        in {"new_trip", "arrange_now", "continue_trip"})
+                        in {"new_trip", "arrange_now", "continue_trip", "refine_trip"})
             return False
         try:
             draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
@@ -658,18 +658,26 @@ class PersistentHeritageHarness:
                 # 首次规划在草稿建立前技术失败：没有草稿可看缺口，但上一次
                 # 请求是规划时「继续」仍应回到规划上下文（不依赖单槽恢复字段）。
                 return intent == "continue_previous" and previous_plan_requested()
-            has_working_revision = any(
-                plan.working_revision_id for plan in
-                self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
-            if intent == "refine_trip" and has_working_revision:
-                # 已有工作版本上的完善/调整请求就是本轮规划交付义务；不要求
-                # 日期覆盖缺口存在（完整覆盖的框架仍需增量完善与核对保存）。
-                return True
+            has_working_revision = None
+
+            def has_revision():
+                nonlocal has_working_revision
+                if has_working_revision is None:
+                    has_working_revision = any(
+                        plan.working_revision_id for plan in
+                        self._plan_repo.list_plans_by_thread(run.thread_id, run.user_id))
+                return has_working_revision
+
             if check_gap is None:
-                return not has_working_revision
+                if intent == "refine_trip":
+                    return has_revision()
+                return not has_revision()
             if not check_gap(run.thread_id, run.user_id):
-                return False
-            if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:
+                # 日期覆盖完整且无开放冲突时，已有工作版本的完善/调整请求
+                # 仍是规划交付义务（不要求缺口存在才能继续核对保存）。
+                return intent == "refine_trip" and has_revision()
+            if explicit or intent in {"new_trip", "arrange_now", "continue_trip",
+                                      "refine_trip"}:
                 return True
             if intent == "continue_previous":
                 # 草稿+缺口是持久工作状态，优先于单槽 RecoveryState：
