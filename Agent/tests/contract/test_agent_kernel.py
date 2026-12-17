@@ -1347,3 +1347,20 @@ def test_same_batch_chain_does_not_override_explicit_other_version():
                       _working_plan_tool("add_activities", edit_b)])
     asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
     assert calls[1][1]["expected_revision_id"] == "rev-old"
+
+
+def test_read_receipt_without_working_revision_is_recorded_for_version_alignment():
+    """首次规划 work draft 为空：read_working_draft 的 revision=None 也计入回执。"""
+    async def read_draft(**kwargs):
+        return {"stage": "empty_working_draft", "days": [],
+                "working_revision_id": None, "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("r1", "read_working_draft")], token_usage=1),
+        ModelResponse(content="ok", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(
+        model, tools=[make_tool("read_working_draft", read_draft)])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    assert final["working_receipts"]["read"] == {
+        "revision_id": None, "requirements_version": 1}

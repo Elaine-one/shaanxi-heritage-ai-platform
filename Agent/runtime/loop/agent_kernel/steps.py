@@ -724,8 +724,13 @@ class AgentStepsMiddleware(AgentMiddleware):
                 else:
                     receipts.pop("unresolved_edit_failures", None)
             else:
-                if (rejected or not result.ok
-                        or not isinstance(revision, str) or not revision):
+                if rejected or not result.ok or not isinstance(content, Mapping):
+                    continue
+                if "requirements_version" not in content:
+                    continue
+                # 首次规划时工作稿为空：working_revision_id 为 None 也是有效
+                # 的读取快照（证明模型已读取当前需求版本），必须记录。
+                if revision is not None and (not isinstance(revision, str) or not revision):
                     continue
                 receipts["read"] = {
                     "revision_id": revision,
