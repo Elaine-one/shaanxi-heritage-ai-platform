@@ -502,9 +502,11 @@ def test_visible_claim_guard_handles_context_words_and_failed_receipts():
     }
     note = visible_claim_correction("已按原稿改好，但尚未保存成功。", receipts)
     assert note is not None and "未成功保存" in note
-    # 诚实的否定/提问不追加。
+    # 诚实的否定/提问与“建议/方案”名词不追加。
     assert visible_claim_correction("尚未保存，需要先确认日期。", {}) is None
     assert visible_claim_correction("第2天改好了吗？", {}) is None
+    assert visible_claim_correction("已为你整理了以下调整建议，供参考。", {}) is None
+    assert visible_claim_correction("已为你整理了以下修改建议：", {}) is None
 
 
 def test_provider_failure_after_saved_task_keeps_business_outcome():
