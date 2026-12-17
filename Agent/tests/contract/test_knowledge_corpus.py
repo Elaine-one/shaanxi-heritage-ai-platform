@@ -655,3 +655,51 @@ async def test_chroma_empty_scope_allowlist_returns_no_evidence(tmp_path):
     await index.add([_chunk("private", "皮影戏", scope="internal")], [[1.0, 0.0]])
     assert await index.query([1.0, 0.0], top_k=5, allowed_scopes=frozenset()) == []
     assert await index.lexical_query("皮影戏", top_k=5, allowed_scopes=frozenset()) == []
+
+
+class _WeakQueryEmbedding:
+    async def embed_query(self, query):
+        return [1.0, 0.0]
+
+
+async def test_generic_descriptor_word_overlap_is_no_match():
+    """查询主体词“凤翔泥塑”未被任一文档同时覆盖时，不能把泛化词面撞中的文档当证据。"""
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    # dense 相似度 0.5 < 0.78，只有 lexical 可能命中；两个文档分别只覆盖“凤翔”或“泥塑”。
+    await index.add([
+        _chunk("fenghuang", "凤翔木版年画 历史 技艺 特色", doc_id="d1", heritage_id="heritage-19"),
+        _chunk("noodle", "当地面食与泥塑 历史 技艺 特色", doc_id="d2", heritage_id="heritage-3"),
+    ], [[0.5, 0.866], [0.5, 0.866]])
+    result = await CorpusKnowledgeRetriever(embedding_provider=emb, index=index).retrieve(
+        RetrievalRequest(query="凤翔泥塑 历史 技艺 特色", mode=RetrievalMode.VECTOR, top_k=4))
+    assert result.evidence == ()
+    assert result.no_match is True
+
+
+async def test_subject_terms_survive_question_filler_for_relevant_lexical_match():
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("shadow", "陕西皮影戏 碗碗腔与弦板腔是华县皮影唱腔",
+               doc_id="d1", heritage_id="heritage-22"),
+    ], [[0.5, 0.866]])
+    result = await CorpusKnowledgeRetriever(embedding_provider=emb, index=index).retrieve(
+        RetrievalRequest(query="碗碗腔与弦板腔有什么区别", mode=RetrievalMode.VECTOR, top_k=3))
+    assert result.no_match is False
+    assert [e.heritage_id for e in result.evidence] == ["heritage-22"]
+
+
+async def test_subject_terms_keep_proper_noun_inner_characters():
+    """清理泛化词时不得删名称内部单字（如“太和山”不能变成“太山”）。"""
+    from Agent.knowledge.lexical import subject_terms
+    assert "和山" in subject_terms("太和山 历史文化")
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([_chunk("taihe", "太和山位于陕西，历史文化悠久",
+                            doc_id="d1", heritage_id="heritage-custom")],
+                    [[0.5, 0.866]])
+    result = await CorpusKnowledgeRetriever(embedding_provider=emb, index=index).retrieve(
+        RetrievalRequest(query="太和山 历史文化", mode=RetrievalMode.VECTOR, top_k=3))
+    assert result.no_match is False
+    assert [row.heritage_id for row in result.evidence] == ["heritage-custom"]

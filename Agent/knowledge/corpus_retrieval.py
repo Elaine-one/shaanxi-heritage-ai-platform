@@ -78,6 +78,10 @@ class CorpusKnowledgeRetriever:
             raise ValueError(f"top_k 必须为正整数: {request.top_k}")
         vector = await self._embedding.embed_query(query)
         hits = await self._rank(query, vector, request.top_k)
+        if not hits:
+            return RetrievalResult(
+                evidence=(), status=EvidenceStatus.FRESH,
+                requested_mode=request.mode, no_match=True)
         evidence: list[KnowledgeEvidence] = []
         for hit in hits:
             scope = hit.chunk.metadata.get("scope")
@@ -111,6 +115,7 @@ class CorpusKnowledgeRetriever:
             evidence=evidence,
             status=EvidenceStatus.FRESH,
             requested_mode=request.mode,
+            no_match=False,
         )
 
     async def _rank(self, query, vector, top_k):

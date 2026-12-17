@@ -435,3 +435,32 @@ async def test_rag_observation_binding_uses_actual_content_schema():
     assert reread.ok
     text = json.dumps(reread.content, ensure_ascii=False)
     assert "第一条皮影原文" in text and "第二条皮影原文" in text
+
+
+@pytest.mark.asyncio
+async def test_rag_tool_no_match_reports_semantics_and_no_observation_binding():
+    from Agent.knowledge.protocols import EvidenceStatus, RetrievalResult
+    from Agent.tools.knowledge_tools import build_rag_tool
+
+    persistence = SimpleNamespace(research_store=FakeResearchStore(),
+                                  planning_store=FakePlanningStore(),
+                                  plan_store=InMemoryPlanRepository())
+
+    class _Retrieval:
+        async def retrieve(self, request):
+            return RetrievalResult(evidence=(), status=EvidenceStatus.FRESH,
+                                   requested_mode=request.mode, no_match=True)
+
+    composition = SimpleNamespace(persistence=persistence,
+                                  deps=SimpleNamespace(knowledge_retrieval=_Retrieval()))
+    tool = capture_research_tool(build_rag_tool(lambda: composition), lambda: composition)
+    executor = ToolExecutor([tool], default_timeout_seconds=3)
+    result = await executor.execute_one(
+        ToolCallRequest("rag-none", "search_heritage_knowledge",
+                        {"query": "凤翔泥塑 历史 技艺 特色", "top_k": 4}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN1)
+    assert result.ok
+    assert result.content["match_status"] == "no_match"
+    assert result.content["count"] == 0 and result.content["evidence"] == []
+    assert "未检索到可靠匹配" in result.content["note"]
+    assert "observation_binding" not in result.content

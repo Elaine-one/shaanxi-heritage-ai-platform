@@ -30,6 +30,7 @@ def graph_descriptor() -> ToolDescriptor:
             "inheritors/lineage：查传承人/师承路径；其余模式查历史朝代及地域关联。"
             "朝代关联源于历史资料提及，不直接证明起源年代。只读；图谱"
             "没有数据时会如实返回空结果。heritage_id 使用 heritage-数字。"
+            "图谱是平台维护的未独立核验资料；引用名称/级别/批次/编号/归属时必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证，并优先用官方来源复核。"
         ),
         input_schema={"type": "object", "properties": {
             "mode": {"type": "string", "enum": [
@@ -162,6 +163,11 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
                     "图谱暂无项目数据（可能尚未同步）；请改用 "
                     "search_heritage_knowledge 查询已发布的非遗资料，"
                     "不要用不同条件反复查询图谱。")
+            else:
+                result["note"] = (
+                    "图谱未查到匹配项目（count=0），这不表示该项目不存在或未列入名录；"
+                    "可换用官方名称/常用简称，或改用 search_heritage_knowledge 与公开来源核实；"
+                    "未核实前不要编造项目编号、级别或批次。")
             return result
         full = [asdict(profile) for profile in profiles]
         items = []
@@ -175,8 +181,12 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
                 item["truncated_fields"] = clipped
             items.append(item)
         return {"ok": True, "source": "heritage_knowledge_graph", "count": len(items),
-                "items": items, "_full_result": {"ok": True, "source": "heritage_knowledge_graph",
-                                                     "count": len(full), "items": full}}
+                "items": items,
+                "verification_note": ("图谱是平台维护的未独立核验资料；引用名称/级别/批次/编号/归属时"
+                                      "必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实"
+                                      "或官方认证，并优先用官方来源复核。"),
+                "_full_result": {"ok": True, "source": "heritage_knowledge_graph",
+                                 "count": len(full), "items": full}}
     if not heritage_id and not name:
         raise ValueError("邻近查询需要项目编号或名称")
     if max_distance_km is not None and (isinstance(max_distance_km, bool)
@@ -216,7 +226,8 @@ def rag_descriptor() -> ToolDescriptor:
         description=(
             "从已发布的陕西非遗知识库按语义检索资料，用于历史、技艺、传承等问题；"
             "结果是带来源的证据片段，不等于联网搜索或最新营业信息。没有证据时"
-            "如实说明。"
+            "如实说明。知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/编号/归属时"
+            "必须注明资料口径、不得直接断言为确定事实或官方认证，并优先用官方来源复核。"
         ),
         input_schema={"type": "object", "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 500},
@@ -254,12 +265,24 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
             ))
         except Exception:
             raise _knowledge_unavailable() from None
-        return {
+        payload = {
             "status": result.status.value,
             "degraded_backends": list(result.degraded_backends),
             "count": len(result.evidence),
+            "match_status": ("matched" if result.evidence else "no_match"),
             "evidence": [item.model_dump(mode="json") for item in result.evidence],
         }
+        if result.evidence:
+            payload["verification_note"] = (
+                "知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/编号/归属时必须写明"
+                "“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证，"
+                "并优先用官方来源复核。")
+        else:
+            payload["note"] = (
+                "未检索到可靠匹配的非遗资料证据（no_match）。不要据此编造项目名称、"
+                "级别、批次、编号或归属；如问题确实需要，请明确说明资料库未覆盖/未查到，"
+                "或改用更具体的项目名查询图谱/公开来源。")
+        return payload
 
     return AsyncTool(descriptor, search_heritage_knowledge)
 

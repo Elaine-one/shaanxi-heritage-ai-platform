@@ -116,6 +116,9 @@ class RetrievalResult:
     status: EvidenceStatus = EvidenceStatus.FRESH
     degraded_backends: tuple[str, ...] = field(default_factory=tuple)
     requested_mode: RetrievalMode = RetrievalMode.HYBRID
+    # 非空查询经过相关性门槛后没有任何可靠证据时为 True；调用方/工具必须
+    # 显式给出“未检索到可靠资料”语义，不能把空结果说成已查证。
+    no_match: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evidence", tuple(self.evidence))

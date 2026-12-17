@@ -15,9 +15,10 @@ RESEARCH_TOOL = "read_thread_research"
 def research_descriptor():
     return ToolDescriptor(
         name=RESEARCH_TOOL,
-        description="读取本会话真实研究。默认按时间倒序返回最近记录，**不按出发地/日期隐藏过滤**；先 view=\"index\" 看目录，再按 record_ids 取正文；可按工具、记录、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。关键词可用空格/逗号分隔，按任一关键词匹配（OR）；需要精确范围时用 targets/tool_name/record_ids。next_offset 非空时按该值继续读取下一页，不要用重叠 offset；next_offset=null 才表示没有更多匹配记录。需要完整原文时，对**单条** record_id 用 view=\"fields\"+fields 一次取字段全文（先看 projection.available_fields 的字段名），或 view=\"text\"+text_offset 续读单条正文。",
+        description="读取本会话真实研究。默认按时间倒序返回最近记录，**不按出发地/日期隐藏过滤**；先 view=\"index\" 看目录，再按 record_ids 取正文；可按工具、记录、关键词和日期读取。每条最多2000字，总计12000字；原始记录保留。关键词可用空格/逗号分隔，按任一关键词匹配（OR）；需要精确范围时用 targets/tool_name/record_ids。next_offset 非空时按该值继续读取下一页，不要用重叠 offset；next_offset=null 才表示没有更多匹配记录。需要完整原文时，对**单条** record_id 用 view=\"fields\"+fields 一次取字段全文（先看 projection.available_fields 的字段名），或 view=\"text\"+text_offset 续读单条正文。同一 Run 内记录未新增时重复读取相同参数只返回目录/未变化说明，不重复注入相同正文；先前结果被折叠且确需正文时传 force=true 重读。",
         input_schema={"type": "object", "properties": {
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            "force": {"type": "boolean", "description": "为 true 时忽略本次运行内的不变缓存，重新返回所选视图的完整记录内容。"},
             "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
             "record_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 20, "uniqueItems": True},
             "query_text": {"type": "string", "maxLength": 200,
@@ -69,7 +70,8 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
         return best
 
     async def read(limit=20, tool_name=None, record_ids=None, query_text=None, targets=None,
-                   target_date=None, offset=0, text_offset=0, view="summary", fields=None, *,
+                   target_date=None, offset=0, text_offset=0, view="summary", fields=None,
+                   force=False, *,
                    actor_user_id=None, thread_id=None, run_id=None,
                    execution_context=None):
         if not actor_user_id or not thread_id:
@@ -178,7 +180,9 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                 status = {"status": "persisted", "record_id": record_id}
             if isinstance(result, dict):
                 captured = {**result, "research_record_status": status}
-                if tool.descriptor.name in {"query_heritage_graph", "search_heritage_knowledge"} and status.get("status") == "persisted":
+                if (tool.descriptor.name in {"query_heritage_graph", "search_heritage_knowledge"}
+                        and status.get("status") == "persisted"
+                        and result.get("match_status") != "no_match"):
                     identities = heritage_ids(stored_result)
                     if identities:
                         payload = stored_result.get("result", stored_result)
