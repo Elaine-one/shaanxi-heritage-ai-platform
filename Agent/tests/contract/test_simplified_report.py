@@ -653,6 +653,55 @@ def test_trip_facts_confirms_lodging_only_from_explicit_lodging_activities():
         "宝鸡市凤翔区": 1, "宝鸡市陈仓区": 2, "宝鸡市陇县": 1}
 
 
+def test_unplaced_lodging_is_partial_and_never_renders_unknown():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 3,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-17", "items": [{
+                "activity_id": "t0", "kind": "transport", "title": "西安 → 渭南",
+                "provenance": {"source": "model"},
+                "origin": {"name": "西安", "place_id": "西安"},
+                "destination": {"name": "渭南市华州区", "place_id": "渭南市华州区"},
+                "mode": "rail",
+            }, {
+                "activity_id": "l1", "kind": "lodging", "title": "住宿（地点待核实）",
+                "provenance": {"source": "model"}, "place": None,
+            }]},
+            {"day_index": 2, "plan_date": "2026-12-18", "items": [{
+                "activity_id": "l2", "kind": "lodging", "title": "住宿（地点待核实）",
+                "provenance": {"source": "model"}, "place": None,
+            }]},
+            {"day_index": 3, "plan_date": "2026-12-19", "items": [{
+                "activity_id": "t1", "kind": "transport", "title": "渭南 → 西安",
+                "provenance": {"source": "model"},
+                "origin": {"name": "渭南市华州区", "place_id": "渭南市华州区"},
+                "destination": {"name": "西安", "place_id": "西安"}, "mode": "rail",
+            }]},
+        ],
+    }
+    facts = build_trip_facts(payload, [])
+    assert facts["nights"] == {"value": 2, "status": "estimated_from_return"}
+    assert facts["lodging"]["status"] == "partial"
+    assert facts["lodging"]["confirmed_nights"] == 0
+    assert facts["lodging"]["unassigned_nights"] == 2
+    assert facts["lodging"]["by_city"] == []
+    days = build_report_days(payload, [], facts=facts)
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容\n### 第 2 天\n内容\n### 第 3 天\n内容",
+        required_days=3)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="partial", facts=facts)
+    assert "unknown" not in html.lower()
+    assert "2 晚还没有确定住宿地点" in html
+    facts_text = _trip_facts_text(facts)
+    assert "unknown" not in facts_text.lower()
+    assert "2 晚尚未确定地点" in facts_text
+
+
 def test_route_verification_failure_makes_report_partial_not_needs_decision():
     from Agent.orchestration.simplified_report import (
         assess_report, build_report_days, build_trip_facts,

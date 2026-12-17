@@ -271,16 +271,22 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         item for day in plan.days for item in day.items if item.kind == "lodging"
     ]
     by_city = []
+    unassigned_nights = 0
     for item in explicit_lodging:
-        city = item.place.name if item.place is not None else "unknown"
+        if item.place is None or not item.place.name.strip():
+            unassigned_nights += 1
+            continue
+        city = item.place.name.strip()
         row = next((entry for entry in by_city if entry["city"] == city), None)
         if row is None:
             row = {"city": city, "nights": 0}
             by_city.append(row)
         row["nights"] += 1
+    confirmed_nights = len(explicit_lodging) - unassigned_nights
     if not explicit_lodging:
         lodging_status = "unconfirmed"
-    elif nights_value is not None and len(explicit_lodging) == nights_value:
+    elif (nights_value is not None and len(explicit_lodging) == nights_value
+            and unassigned_nights == 0):
         lodging_status = "confirmed"
     else:
         lodging_status = "partial"
@@ -363,8 +369,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         "date_start": dates[0] if dates else None,
         "date_end": dates[-1] if dates else None,
         "nights": {"value": nights_value, "status": nights_status},
-        "lodging": {"status": lodging_status, "confirmed_nights": len(explicit_lodging),
-                    "by_city": by_city},
+        "lodging": {"status": lodging_status, "confirmed_nights": confirmed_nights,
+                    "unassigned_nights": unassigned_nights, "by_city": by_city},
         "route": {"status": route_status, "transport_count": transport_count,
                   "verified_count": len(route_rows),
                   "verified_total_km": round(verified_km, 1),

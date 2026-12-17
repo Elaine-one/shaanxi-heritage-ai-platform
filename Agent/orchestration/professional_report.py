@@ -177,10 +177,21 @@ def _lodging_summary(facts) -> str:
     if status == "confirmed":
         rows = "、".join(
             f"{row.get('city')}{row.get('nights')}晚"
-            for row in lodging.get("by_city") or [])
-        return f"行程中已列入住宿：{rows}；是否已预订请以订单为准。"
+            for row in lodging.get("by_city") or []
+            if row.get("city") and row.get("city") != "unknown")
+        if rows:
+            return f"行程中已列入住宿：{rows}；是否已预订请以订单为准。"
     if status == "partial":
-        return "行程中已列入部分住宿夜次；以下为区域建议，未列入行程的夜次请按实际预订核实。"
+        confirmed = int(lodging.get("confirmed_nights") or 0)
+        unassigned = int(lodging.get("unassigned_nights") or 0)
+        parts = []
+        if confirmed:
+            parts.append(f"已列入 {confirmed} 晚住宿")
+        if unassigned:
+            parts.append(f"{unassigned} 晚还没有确定住宿地点")
+        prefix = "；".join(parts)
+        lead = (prefix + "。") if prefix else "行程已列入部分住宿。"
+        return lead + "以下为区域建议，未列入行程的夜次请按实际预订核实。"
     return "尚未选定具体酒店。本手册只给区域建议，不代订、不报价。"
 
 

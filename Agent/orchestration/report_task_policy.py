@@ -45,7 +45,14 @@ def _trip_facts_text(facts) -> str:
         parts.append("住宿晚数未确认")
     if lodging.get("status") == "confirmed":
         parts.append("住宿已确认：" + "、".join(
-            f"{row['city']}{row['nights']}晚" for row in lodging.get("by_city") or []))
+            f"{row['city']}{row['nights']}晚" for row in lodging.get("by_city") or []
+            if row.get("city") and row.get("city") != "unknown"))
+    elif lodging.get("status") == "partial":
+        unassigned = int(lodging.get("unassigned_nights") or 0)
+        if unassigned:
+            parts.append(f"住宿仅部分落位：{unassigned} 晚尚未确定地点，不要写成已确定城市分布")
+        else:
+            parts.append("住宿夜次仅部分已列入工作稿，不要写成已确定的城市分布")
     elif lodging.get("status") == "unconfirmed":
         parts.append("住宿夜次未在工作稿锁定，不要写成已确定的城市分布")
     if route.get("status") == "complete":
