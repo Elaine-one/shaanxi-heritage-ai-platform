@@ -32,9 +32,9 @@ def test_weather_consultation_gets_advisor_instruction_without_draft():
     text = "\n".join(str(section.get("text") or "")
                      for section in requests[0].context.sections
                      if _source_value(section) == "system_instruction")
-    assert "不需要开启规划" in text
+    assert "ask_user" in text
     assert "天气查游览地点与对应行程日期" in text
-    assert "可用工具不支持时坦诚说明" in text
+    assert "不得虚构未调用过的工具结果" in text
     assert "没有草稿" in text
     assert not request.context.sections
 
@@ -69,4 +69,4 @@ def test_draft_instructions_are_state_specific_and_shorter():
     assert "update_draft 一次记录" not in text
     # 技能里包含该 SOP（单一来源）
     skill = FileSystemSkillLoader().load("travel-planning")
-    assert "不靠加项目填满天数" in skill.body
+    assert "不按天数平均分配项目" in skill.body

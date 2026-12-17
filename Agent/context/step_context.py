@@ -52,9 +52,8 @@ def _reader_call(record_ids):
 def _reading_tail(cited, omitted):
     """单轮省略注的尾部：引用完整优先，再说明未列出的数量与后续读法。"""
     if not cited:
-        return "。该轮调用没有可回读的研究记录；需要时换一种查法或重试一次。"
-    tail = (f"。仅在确需核对某条原文精确字段时按记录 ID 回读："
-            f"{_reader_call(cited)}；不要为补齐上下文逐条读回全部研究记录。")
+        return "。该轮没有可回读的研究记录；需要时换一种查法或重试一次。"
+    tail = f"。确需原文时按记录 ID 回读：{_reader_call(cited)}；不要整批读回。"
     if omitted:
         tail += f"同轮另有 {omitted} 条记录未列出；{_OMITTED_HINT}。"
     return tail
@@ -71,7 +70,7 @@ def _elided_note(entry):
         # 展示层去掉签名尾部的判重哈希（只保留可读的调用描述）。
         pairs.append((f"{tool_call_signature(call).split('#', 1)[0]} → {_outcome(result)}",
                       research_record_id(result)))
-    head = "较早工具轮已从本次输入省略（调用均已执行，不是未查，也不要重复相同查询）"
+    head = "较早工具轮已从本次输入省略（均已执行，不是未查，勿重复）"
     all_ids = [record_id for _line, record_id in pairs if record_id]
     cited = all_ids[:_MAX_CITED_RECORDS]
 
@@ -106,8 +105,7 @@ def _elided_note(entry):
 
 def _merged_tail(cited, omitted):
     if cited:
-        tail = (f"。仅在确需核对某条原文精确字段时按记录 ID 回读："
-                f"{_reader_call(cited)}；不要整批读回。")
+        tail = f"。确需原文时按记录 ID 回读：{_reader_call(cited)}；不要整批读回。"
     else:
         tail = f"。需要原文时用 {_RESEARCH_READER} 按关键词读取，但不要整批读回。"
     if omitted:
@@ -122,7 +120,7 @@ def _merged_note(items):
         record_ids.extend(ids)
     unique_ids = list(dict.fromkeys(record_ids))
     cited = unique_ids[:_MAX_MERGED_CITED_RECORDS]
-    head = f"较早 {len(items)} 轮工具调用已从本次输入省略（均已执行，不是未查）。不要重复相同查询"
+    head = f"较早 {len(items)} 轮工具调用已从本次输入省略（均已执行）；勿重复相同查询"
     note = head + _merged_tail(cited, len(unique_ids) - len(cited))
     while len(note) > _MERGED_NOTE_MAX_CHARS and cited:
         cited = cited[:-1]

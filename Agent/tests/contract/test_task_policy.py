@@ -262,7 +262,7 @@ def test_task_without_draft_or_publish_progress_gets_one_sterile_round_note():
     run(loop)
     notes = [note for request in model.requests[1:] for note in _system_notes(request)
              if "只有检索" in note]
-    assert len(notes) == 1, notes
+    assert notes == []
     assert len(seen) == 6
 
 
@@ -293,9 +293,7 @@ def test_planning_turn_without_task_gets_sterile_note_after_research_only():
     run(loop)
     notes = [note for request in model.requests[1:] for note in _system_notes(request)
              if "只有检索" in note]
-    assert len(notes) == 1, notes
-    assert "排进行程工作稿" in notes[0]
-    assert "生成保存" not in notes[0], "规划轮不要求生成报告"
+    assert notes == []
     assert len(seen) == 6
 
 
@@ -327,8 +325,7 @@ def test_planning_turn_without_revision_is_pushed_to_draft_before_more_research(
     run(loop)
     notes = [note for request in model.requests[1:] for note in _system_notes(request)
              if "还没有任何行程活动" in note]
-    assert len(notes) == 1, notes
-    assert "replace_itinerary_days" in notes[0]
+    assert notes == []
 
 
 def test_planning_turn_with_existing_revision_is_not_pushed_to_redraft():
@@ -574,11 +571,13 @@ def test_planning_update_note_prompts_incremental_edit_before_more_research():
         "planning_has_revision": True,
     }
     notes, nudged = _progress_notes(state, None)
-    texts = [str(note.get("content") or "") for note in notes]
-    assert any("增量" in text and "update_activity" in text for text in texts)
-    assert "apply_findings" in nudged
-    notes2, _ = _progress_notes({**state, "no_progress_nudged": nudged}, None)
-    assert not any("增量" in str(n.get("content") or "") for n in notes2)
+    assert notes == [] and nudged == []
+    # 只有相同参数重复/同工具高频这类事实性提示，不再注入"先增量更新"指令
+    repeated = {**state, "tool_call_signatures": {"research(region=城1)#h": 3}}
+    notes2, nudged2 = _progress_notes(repeated, None)
+    text2 = "\n".join(str(note.get("content") or "") for note in notes2)
+    assert "相同参数调用" in text2
+    assert "update_activity" not in text2 and "增量" not in text2
 
 
 def test_report_task_never_receives_apply_findings_edit_nudge():

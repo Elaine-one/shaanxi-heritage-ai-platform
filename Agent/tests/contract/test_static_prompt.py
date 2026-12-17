@@ -40,7 +40,7 @@ class TestStaticCore:
         second = travel_assistant_core_instruction()
         assert first == second
         assert "今天是" not in first  # 日期不在静态核内
-        assert first.startswith("你是陕西非遗旅行顾问。")
+        assert first.startswith("你是陕西非遗旅行顾问")
 
     def test_date_moves_to_reminder(self):
         reminder = travel_assistant_date_reminder()

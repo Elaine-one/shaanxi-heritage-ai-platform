@@ -44,7 +44,6 @@ _TOOL_FAILURE_NUDGE_THRESHOLD = 3
 # 识别"一直在查、从没推进"。以下是**有界提示**而不是硬禁：只注入系统
 # 说明，重复调用照常执行（模型可能有意重试），每条/紧凑上限各一次。
 _REPEAT_CALL_THRESHOLD = 3
-_STERILE_ROUND_THRESHOLD = 5
 _MAX_PROGRESS_NOTES_PER_RUN = 3
 # 同类工具变参高频兜底阈值（参数各不相同、形不成相同签名时按工具累计）
 _TOOL_FREQ_THRESHOLD = 30
@@ -363,12 +362,12 @@ def _budget_exhausted_note(task: Any) -> str:
 
 
 def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], list[str]]:
-    """无进展研究的**有界**提示（每 Run 至多 ``_MAX_PROGRESS_NOTES_PER_RUN`` 条）。
+    """资料复用提示（有界，每 Run 至多 ``_MAX_PROGRESS_NOTES_PER_RUN`` 条）。
 
-    - 相同参数重复调用：告诉模型已有结果与可回读记录，不要把它当成未查；
-    - 报告任务连续多轮只有检索、没有工作稿/交付推进：要求整理已有资料后
-      推进，或准确说明缺口。只在任务存在时提示（普通问答没有交付义务）。
+    只陈述可核对的事实（相同参数重复调用、同工具高频调用、可回读的记录），
+    不规定研究、编辑或交付节奏；是否继续检索由模型自行判断。
     """
+    del task  # 提示只含资料事实，不按任务/阶段区别对待
     nudged = [str(item) for item in (state.get("no_progress_nudged") or [])]
     notes: list[dict] = []
     if len(nudged) >= _MAX_PROGRESS_NOTES_PER_RUN:
@@ -384,12 +383,9 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
         record_id = record_ids.get(signature)
         reader = (f'read_thread_research(record_ids=["{record_id}"])' if record_id
                   else "read_thread_research")
-        advance = ("请基于已有资料推进工作稿或交付；确实缺少条件时，直接说明缺什么并向用户确认。"
-                   if task is not None else
-                   "请基于已有资料回答用户，或说明还缺什么；不要重复相同查询。")
         notes.append(system_note_entry(
-            f"你已用相同参数调用 {signature} {int(count)} 次，资料没有变化。"
-            f"已有结果用 {reader} 读取，不要重复相同查询。" + advance))
+            f"你已用相同参数调用 {signature} {int(count)} 次，结果没有变化；"
+            f"已有结果可用 {reader} 读取，无须重复相同查询。"))
         nudged.append(marker)
     # 同类高频兜底：变参反复检索（换日期/换关键词）不形成相同签名，
     # 按工具名累计计数提醒（每工具每 Run 至多一条，受总上限约束）。
@@ -404,49 +400,7 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
         if len(nudged) >= _MAX_PROGRESS_NOTES_PER_RUN:
             break
         notes.append(system_note_entry(
-            f"本轮已调用 {tool_name} 共 {total} 次（参数各不相同）。继续检索前先用"
-            "已有结果推进回答或工作稿；确实缺少的事实按项补查，不要整批重复检索。"))
+            f"本轮已调用 {tool_name} 共 {total} 次（参数各不相同）；"
+            "继续检索前可先复用已有结果，只补确实缺少的事实。"))
         nudged.append(marker)
-    rounds = int(state.get("no_progress_rounds") or 0)
-    # 真实现场（2026-10-27）：普通规划轮没有报告任务，模型把候选项目的
-    # 详情一条条查完才准备落稿，400,000 预算在落稿前耗尽。工作稿还没有
-    # 任何行程版本时，尽早提示先落稿、再补细节（每 Run 一次）。
-    if (state.get("planning_active") and not state.get("planning_has_revision")
-            and rounds >= 2 and "no_revision" not in nudged
-            and len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN):
-        notes.append(system_note_entry(
-            "工作稿目前还没有任何行程活动。请先按已查到的项目建立框架行程"
-            "（调用 replace_itinerary_days 提交锚点安排，地点复用真实 place_id，地点变化写显式 transport），"
-            "再逐日补细节；不要把所有候选的详情都查完才开始落稿。"))
-        nudged.append("no_revision")
-    # 已有工作稿但连续多轮只检索、不更新：先增量应用已有事实，再继续补缺口。
-    # 不强制落稿、不限制检索轮次；仅把研究拉回工作稿缺口，避免所有查证
-    # 攒到最后一次编辑（预算/墙钟耗尽时工作稿仍停在首版）。每 Run 一次。
-    if (task is None and state.get("planning_active")
-            and state.get("planning_has_revision")
-            and rounds >= 2 and "apply_findings" not in nudged
-            and len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN):
-        notes.append(system_note_entry(
-            "已连续多轮只检索、没有更新工作稿。请先把已查到的可用事实增量写入当前"
-            "工作稿（update_activity/add_activities 只改受影响的日期或活动），"
-            "再继续补剩余缺口；不要等所有细节查完再一次性更新，也不要重复查询已有记录。"))
-        nudged.append("apply_findings")
-    # 报告任务有明确交付义务；普通对话只有在已经动过规划工具（本轮确实
-    # 在排工作稿）时才有同样义务。纯咨询轮不提示，避免把问答推向交付。
-    owing_delivery = task is not None or bool(state.get("planning_active"))
-    if owing_delivery and rounds >= _STERILE_ROUND_THRESHOLD and "sterile" not in nudged:
-        if len(nudged) < _MAX_PROGRESS_NOTES_PER_RUN:
-            if task is not None:
-                text = (f"已连续 {rounds} 轮只有检索、没有推进任务或交付。请停下来整理已有资料："
-                        "按当前阶段契约直接推进并保存/交付（报告任务基于现有工作稿与研究记录"
-                        "撰写并调用保存工具，不能修改工作稿或重复读取同一批记录）；若资料确实不足，"
-                        "说明缺口并向用户确认，不要继续用新关键词检索。")
-            else:
-                text = (f"已连续 {rounds} 轮只有检索、没有推进工作稿。请停下来整理已有资料："
-                        "先把已查到的项目排进行程工作稿，再补关键细节；若资料确实不足，"
-                        "说明缺口并向用户确认，不要继续用新关键词检索。")
-            notes.append(system_note_entry(text))
-            nudged.append("sterile")
     return notes, nudged
-
-

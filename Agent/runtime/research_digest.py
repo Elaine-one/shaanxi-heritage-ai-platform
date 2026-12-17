@@ -75,9 +75,5 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
     if not terms:
         return None
     shown = "；".join(dict.fromkeys(terms).keys())[:max_chars]
-    return (f"本会话已查资料 {len(rows)} 条（{shown}）。引用前先用 "
-            "read_thread_research(view=summary) 核对 record_id，"
-            "不要凭印象重新查询同一内容。若用户要求修改行程：先用 "
-            "read_working_draft 读取当前版本与要改的活动，再按返回的 "
-            "expected_revision_id 逐项提交修改——恢复/继续场景不要带着"
-            "模糊记忆直接发起检索或改稿。")
+    return (f"本会话已查资料 {len(rows)} 条（{shown}）。已有结果可引用 record_id，"
+            "确需原文时用 read_thread_research 取回，不要凭印象重新查询同一内容。")

@@ -95,7 +95,6 @@ def test_no_preference_never_announces_ready():
     result = create(store, {"departure_location": "成都", "travel_days": 5})
     assert not result["ready"] and "出行偏好" in result["missing"]
     text = render_planning_guidance(store._draft, compute_readiness(store._draft))
-    assert "条件收集：仍有建议补充项" in text
     assert "建议补充（不阻塞）" in text
     assert "必需条件已齐备。" not in text
     assert "出行偏好" in text
@@ -140,13 +139,13 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
         {"interests": ["crafts"]}, actor_user_id="u1"))
     asyncio.run(wrapped.step(req))
     assert compute_readiness(store._draft).ready
-    assert "条件收集：主要条件已记录" in _system_text(seen[-1])
-    assert "不要求逐项勾选" in _system_text(seen[-1])
+    assert "已记录：" in _system_text(seen[-1])
+    assert "关键条件未确认" not in _system_text(seen[-1])
     asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
         {}, actor_user_id="u1", selected_heritage_ids=["heritage-1"],
         execution_context=context()))
     asyncio.run(wrapped.step(req))
-    assert "条件收集：主要条件已记录" in _system_text(seen[-1])
+    assert "手选 1 项" in _system_text(seen[-1])
     # T2-4 分段形态：静态核 + 日期 reminder + guidance reminder（各一段）
     assert len(seen[-1].context.sections) == 3
     assert seen[-1].context.sections[0]["provenance"]["prompt_kind"] == "system_core"
@@ -207,15 +206,13 @@ def test_guidance_builds_working_plan_before_report_declaration():
     create(store, {"departure_location": "西安", "travel_days": 7})
     store.get_by_thread = lambda thread, actor: store._draft if actor == "u1" else None
     text = _planning_guidance_provider(store)("t1", "u1")
-    assert "当前草稿编号" in text
-    assert "当前需求版本" in text
-    assert "报告只渲染工作稿" in text
-    assert "不阻塞" in text
-    # guidance 不再给出与阶段相关的工具步骤（由技能按当前工具面承担）。
+    assert "当前规划状态" in text and "草稿 " in text and "需求版本" in text
+    assert "建议补充（不阻塞）" in text
+    # guidance 只给状态，不给出与阶段相关的工具步骤。
     assert "replace_itinerary_days" not in text
     assert "read_working_draft" not in text
     from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
-    assert "先形成至少一个行程日与活动" in travel_assistant_core_instruction()
+    assert "报告只渲染工作稿" in travel_assistant_core_instruction()
 
 
 def test_working_view_uses_verified_place_scope_for_return_day():

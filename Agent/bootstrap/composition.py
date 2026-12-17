@@ -127,42 +127,17 @@ def _planning_snapshot_provider(planning_store, plan_store):
 def _planning_guidance_provider(planning_store, plan_store=None, *,
                                 itinerary_refresh_available=False, research_store=None,
                                 event_store=None):
-    """Project requirements and working facts; never infer report from approval."""
+    """Project requirements and working facts as compact state; never instruct workflow."""
+    from Agent.domain.planning_draft.planning import render_planning_guidance
+
     def provider(thread_id, actor_user_id):
         if not actor_user_id:
             return None
         draft = planning_store.get_by_thread(thread_id, actor_user_id)
         if draft is None:
             return render_no_draft_guidance()
-        import json
         readiness = compute_readiness(draft)
-        lines = ["当前草稿编号（update_draft 的 draft_id）：" + draft.draft_id,
-                 "当前需求版本：" + str(draft.version),
-                 "需求（保留字段来源）：" + json.dumps(draft.requirements.as_storage_dict(), ensure_ascii=False),
-                 "手选项目必须保留：" + ", ".join(item.heritage_id for item in draft.manual_preferences)]
-        lines.extend(readiness.summary_lines)
-        lines.append("条件收集：" + ("主要条件已记录" if readiness.ready else "仍有建议补充项"))
-        from Agent.domain.planning_draft.planning import (
-            critical_missing_labels, planning_missing_labels,
-        )
-        missing = planning_missing_labels(readiness)
-        critical = critical_missing_labels(readiness)
-        if critical:
-            # ：关键条件（出发地/天数/交通）决定具体路线与
-            # 排程，晚问会先做出假定方案再被用户答案推翻（c272829f 在问这些
-            # 条件前已完成 7 次路线查询与 2 次整稿提交）。
-            lines.append(
-                "关键条件未确认（影响具体路线与排程）：" + "、".join(critical)
-                + "。先用 ask_user 向用户确认；得到回答前不要批量查询具体路线/"
-                  "天气/地点，也不要先提交完整行程。")
-        soft_missing = [label for label in missing if label not in critical]
-        if soft_missing:
-            lines.append("建议补充（不阻塞）：" + "、".join(soft_missing))
-        # 交付顺序：报告与工作稿是两件事；具体工具步骤由技能承担。
-        # 旧实现把先用编辑工具写进每步引导，在报告任务里与
-        # 阶段工具面直接矛盾（契约审计 C1）。
-        lines.append("报告只渲染工作稿，不在报告任务里排行程；"
-                     "预算/偏好等建议项未定不阻塞，报告中如实标注。")
+        working: list[str] = []
         if plan_store is not None:
             from Agent.domain.itinerary.working_plan import working_snapshot, working_view
             from Agent.runtime import HarnessRuntimeError
@@ -197,51 +172,26 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
             except HarnessRuntimeError as error:
                 if error.code.value != "PLAN_REVISION_CONFLICT":
                     raise
-                lines.append("旧工作稿需显式转换；不要重排或覆盖历史。")
+                working.append("工作稿版本需显式转换；未重排或覆盖历史。")
             else:
-                # 完整逐日工作稿正文不每步重复注入提醒通道：guidance 只给版本与
-                # 交付状态，具体活动由 read_working_draft 按需读取（同 Run 版本
-                # 感知缓存避免重复正文），编辑后变化由精简回执说明。
                 planned_text = "、".join(
                     str(day) for day in (view.get("planned_day_indices") or ())) or "无"
                 missing_text = "、".join(
                     str(day) for day in (view.get("missing_day_indices") or ())) or "无"
-                lines.append(
-                    f"当前工作稿版本：{view.get('working_revision_id') or '尚未保存'}"
-                    f"（需求版本 {view.get('requirements_version')}；已安排第 {planned_text} 天，"
-                    f"缺第 {missing_text} 天）。完整逐日正文不在此重复，"
-                    "需要核对活动/地点/时间时按本轮技能读取当前工作稿。")
+                working.append(
+                    f"当前工作稿：{view.get('working_revision_id') or '尚未保存'}"
+                    f"（需求版本 {view.get('requirements_version')}；"
+                    f"已安排第 {planned_text} 天，缺第 {missing_text} 天）")
                 delivery = view.get("delivery") or {}
-                missing_days = view.get("missing_day_indices") or []
-                if not view.get("working_revision_id"):
-                    lines.append(
-                        "工作稿状态：尚未保存行程。规划时先用 replace_itinerary_days 保存已确定日期的"
-                        "框架（每日锚点、城际交通与住宿落点；未定地点/细节可留空或在描述标待核实），"
-                        "不要等所有细节查全再保存；保存后再按缺口逐日补充，不要一次写完超出稳定提交规模的全稿。")
-                elif missing_days:
-                    lines.append(
-                        f"日期覆盖：已安排第 {planned_text} 天，还缺第 {missing_text} 天；"
-                        "缺日期时只能生成预览稿，不能称规划完整；需要先在规划对话中补齐（报告阶段不可改稿）。")
                 if not delivery.get("can_generate_report"):
-                    blockers = "；".join(item["message"] for item in delivery.get("blockers", []))
-                    lines.append("当前不能生成攻略：" + blockers
-                                 + " 不得提示用户点击尚不可用的生成入口。条件刚更新时，"
-                                   "先按最新版本核对并保存行程；不要仅复述旧安排就宣布完成。")
+                    blockers = "；".join(
+                        str(item.get("message") or "")
+                        for item in (delivery.get("blockers") or [])[:2])
+                    working.append("当前不可生成报告：" + blockers)
                 else:
-                    readiness_state = delivery.get("report_readiness") or "complete"
-                    if readiness_state == "needs_decision":
-                        lines.append("当前可生成待确认版攻略，但存在需要用户确认的核心安排冲突"
-                                     "（开放时间冲突等）；不得称无需确认或已核实。")
-                    elif readiness_state == "partial":
-                        lines.append("当前可生成攻略预览稿（行程尚未完整覆盖、路线/返程信息不完整"
-                                     "或仍有未核实项）；完整攻略需先补齐缺失日期/待核实项，"
-                                     "不得称规划已完整或可直接执行。")
-                    else:
-                        lines.append("当前日期已覆盖，可生成攻略；待核实项由报告如实标注，"
-                                     "已保存不等于全部核实或可直接执行。")
-        lines.append("活动写入与报告是两件事：活动按 travel-planning 形成；"
-                     "报告使用独立操作并自动保存，已保存不等于核心安排已落实。")
-        return "\n".join(lines)
+                    state = delivery.get("report_readiness") or "complete"
+                    working.append("报告就绪状态：" + state)
+        return render_planning_guidance(draft, readiness, working=working)
     return provider
 
 

@@ -149,20 +149,30 @@ class TestInitialStateParity:
         )
         assert empty["planning_has_revision"] is False
 
-    def test_progress_notes_use_seeded_revision_status(self):
+    def test_progress_notes_only_report_research_facts(self):
         from Agent.runtime.loop.support import _progress_notes
         base = {
-            "planning_active": True, "no_progress_rounds": 2,
+            "planning_active": True, "no_progress_rounds": 5,
             "no_progress_nudged": [], "tool_call_signatures": {},
             "tool_signature_record_ids": {},
         }
-        notes, _ = _progress_notes({**base, "planning_has_revision": True}, None)
-        text = "\n".join(str(note) for note in notes)
-        assert "已连续多轮只检索" in text
-        assert "工作稿目前还没有任何行程活动" not in text
-        notes, _ = _progress_notes({**base, "planning_has_revision": False}, None)
-        text = "\n".join(str(note) for note in notes)
-        assert "工作稿目前还没有任何行程活动" in text
+        # 不再注入"先落稿/整理资料"等流程指令：纯状态无提示
+        notes, nudged = _progress_notes({**base, "planning_has_revision": False}, None)
+        assert notes == [] and nudged == []
+        notes, nudged = _progress_notes({**base, "planning_has_revision": True}, None)
+        assert notes == [] and nudged == []
+        # 相同参数重复调用仍给出事实性提示与可回读记录
+        sig = "lookup_travel_weather(city=西安)#x"
+        notes, nudged = _progress_notes({
+            **base,
+            "tool_call_signatures": {sig: 3},
+            "tool_signature_record_ids": {sig: "rec-1"},
+        }, None)
+        assert len(notes) == 1
+        content = str(notes[0].get("content") or "")
+        assert "相同参数调用" in content and "rec-1" in content
+        assert "工作稿" not in content
+        assert f"repeat:{sig}" in nudged
 
 
 class TestMessagesProjection:

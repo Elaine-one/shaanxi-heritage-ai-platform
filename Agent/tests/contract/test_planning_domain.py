@@ -404,7 +404,7 @@ class TestReadiness:
         cleared = _apply(chosen, manual_entries=(), favorite_entries=(_entry(),))
         assert compute_readiness(cleared).ready
         assert compute_readiness(cleared).missing_labels == ()
-        assert "不要求逐项勾选" in render_planning_guidance(
+        assert "收藏是偏好参考" in render_planning_guidance(
             cleared, compute_readiness(cleared))
 
     def test_fresh_draft_missing_five_fields_in_fixed_order(self):
@@ -898,23 +898,23 @@ class TestGuidanceAndStartGate:
                 == render_planning_guidance(draft, readiness))
 
     def test_guidance_contains_summary_missing_and_rules(self):
+        """状态文本只陈述事实；不再规定提问/检索/编辑顺序。"""
         draft = _draft(favorites=[_entry()])
         text = render_planning_guidance(draft, compute_readiness(draft))
         assert "出发日期：2026-09-17" in text
         assert "建议补充（不阻塞）：" in text
-        assert "不要为了补齐字段而阻塞用户" in text
+        assert "关键条件未确认" in text
         # 工作流 SOP 已移交技能；domain 只留状态事实与 UI 事实
+        assert "ask_user" not in text and "不要批量查询" not in text
         assert "真实工具" not in text and "相关工具" not in text
         assert "生成攻略" in text
-        assert "expected_version" in text
 
     def test_guidance_does_not_leak_draft_json(self):
         draft = _draft(favorites=[_entry()])
         text = render_planning_guidance(draft, compute_readiness(draft))
         # 二期：draft_id（系统生成 UUID，update_draft 工具定位用）
         # 是引导文本的唯一显式标识，不算泄漏；草稿 JSON 原文仍禁止输出。
-        assert "draft_id" in text
-        assert "draft-1" in text
+        assert "草稿 draft-1" in text
         assert "{" not in text and "}" not in text
         assert "requirements" not in text
 
@@ -951,8 +951,8 @@ class TestGuidanceAndStartGate:
         # 制作攻略不再次排程，也不是首次获得路线的前提。
         assert "不重新排程" in text
         assert "自动保存" in text
-        assert "不要为了补齐字段而阻塞用户" in text
-        # 工作流 SOP 已移交技能
+        # 状态文本不含工具步骤与工作流 SOP
+        assert "ask_user" not in text
         assert "edit_working_draft" not in render_no_draft_guidance()
 
     def test_planning_ui_affordance_names_match_frontend(self):
@@ -1074,14 +1074,15 @@ class TestCriticalConditionGuidance:
  不阻塞；用户回答后 guidance 使用实际值而非假定方案。
  """
 
-    def test_missing_critical_fields_require_confirmation_first(self):
+    def test_missing_critical_fields_are_listed_without_ordering_workflow(self):
         draft = _draft(favorites=[_entry()])  # 五字段全缺
         text = render_planning_guidance(draft, compute_readiness(draft))
         assert "关键条件未确认" in text
         assert "出发地" in text and "出行方式" in text and "行程天数" in text
-        assert "先" in text and "ask_user" in text
-        assert "不要批量查询具体路线" in text
-        assert "不要先提交完整行程" in text
+        # 只列事实：不再要求"先问再查"或禁止先提交行程
+        assert "ask_user" not in text
+        assert "不要批量查询具体路线" not in text
+        assert "不要先提交完整行程" not in text
 
     def test_only_soft_fields_missing_stay_non_blocking(self):
         # 只填关键字段（出发地/天数/交通），人数与预算（软条件）留空

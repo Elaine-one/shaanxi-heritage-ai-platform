@@ -306,7 +306,7 @@ class TestPlanningGuidanceProvider:
 
     def test_existing_draft_yields_draft_guidance(self):
         text = self._provider_for(self._draft())("t1", "u1")
-        assert "当前草稿编号" in text
+        assert "当前规划状态" in text and "草稿 d1" in text
 
     def test_refresh_rule_only_when_the_tool_is_assembled(self):
         """说明书与装配同源：refresh 工具没注册时，引导文本不得提它。
@@ -323,7 +323,7 @@ class TestPlanningGuidanceProvider:
         from Agent.prompts.skill_loader import FileSystemSkillLoader
         skill = FileSystemSkillLoader().load("travel-planning")
         assert "refresh_working_itinerary" not in skill.body
-        assert "replace_itinerary_days" in skill.body and "days/items" in skill.body
+        assert "replace_itinerary_days" in skill.body
 
     def test_missing_actor_yields_none(self):
         """未认证 actor 不注入（与既有 fail-closed 语义一致）。"""
@@ -367,11 +367,11 @@ class TestPlanningGuidanceWorkingDraftState:
 
         return _planning_guidance_provider(_Store(), _Plans())
 
-    def test_unsaved_guidance_requires_framework_before_full_details(self):
+    def test_unsaved_guidance_states_no_saved_draft_without_workflow(self):
         text = self._provider(self._draft())("t1", "u1")
-        assert "尚未保存行程" in text
-        assert "replace_itinerary_days" in text
-        assert "不要等所有细节查全再保存" in text
+        assert "当前工作稿：尚未保存" in text
+        assert "replace_itinerary_days" not in text
+        assert "不要等所有细节查全" not in text
 
     def test_partial_guidance_reports_missing_days_and_preview_scope(self):
         draft = self._draft()
@@ -384,6 +384,6 @@ class TestPlanningGuidanceWorkingDraftState:
                 "provenance": {"source": "model"}}]}],
         }
         text = self._provider(draft, payload)("t1", "u1")
-        assert "已安排第 1 天，还缺第 2 天" in text
-        assert "只能生成预览稿" in text
-        assert "完整攻略需先补齐" in text
+        assert "已安排第 1 天，缺第 2 天" in text
+        assert "报告就绪状态：partial" in text
+        assert "只能生成预览稿" not in text

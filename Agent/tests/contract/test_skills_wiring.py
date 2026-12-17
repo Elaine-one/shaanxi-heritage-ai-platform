@@ -156,41 +156,19 @@ class TestSkillAuthoring:
         for meta in FileSystemSkillLoader().catalogue():
             assert (SKILLS_ROOT / meta.name / "SKILL.md").is_file()
 
-    def test_surfacing_skills_document_controlled_blocks(self):
-        """/受控块语法必须写进技能——模型产出的唯一入口是技能指引。
-
- ``timeline / compare / steps / flow / choice`` 由前端渲染成组件
- （``lib/assistant-markdown.js`` 的 ``BLOCK_DEFINITIONS`` 注册表）。
- 技能里不写清楚格式，模型无从输出；写错格式会回落普通文本（不吞内容）。
- 新增块时必须同步两处：注册表 + 对用户可见的技能。
- """
-        expected = {
-            "heritage-knowledge": ("```timeline", "```compare", "```steps", "```flow"),
-            "travel-planning": (
-                "```timeline", "```compare", "```steps", "```flow", "```choice"),
-        }
+    def test_controlled_block_syntax_lives_in_core_prompt_only(self):
+        """受控块语法只维护在常驻提示词一份；技能不复制，避免漂移。"""
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
+        core = travel_assistant_core_instruction()
+        for block in ("timeline", "compare", "steps", "flow", "choice"):
+            assert f"`{block}`" in core, block
+        for phrase in ("代码围栏", "==动作==", "独立成行"):
+            assert phrase in core, phrase
         loader = FileSystemSkillLoader()
-        for name, phrases in expected.items():
-            skill = loader.load(name)
-            assert skill is not None, name
-            for phrase in phrases:
-                assert phrase in skill.body, f"{name} 未写明受控块语法：{phrase}"
-        # 代码块 chrome（语言标签/高亮）依赖围栏标注语言。
-        planning = loader.load("travel-planning")
-        assert "```bash" in planning.body, "规划技能未引导标注代码语言"
-        # 引导用户操作的关键动作使用 ==动作== 重点标记。
-        assert "==" in planning.body, "规划技能未写明 ==动作== 重点标记"
-        assert "==" in loader.load("heritage-knowledge").body, (
-            "知识技能未写明 ==关键内容== 重点标记")
-        # 真机：模型因演出场次未核实而连续两轮跳过制作。
         report = loader.load("export-preview")
         assert "begin_report_task" in report.body and "save_travel_report" in report.body
         assert "待核实" in loader.read_resource("export-preview", "references/report-writing-spec.md")
         assert "自动保存" in report.body and "assessment" in report.body
-
-
-class TestSkillLoading:
-    """加载语义：正文按名取、资源受登记清单约束。"""
 
     def test_body_is_loaded_on_demand_and_mentions_real_tools(self):
         loader = FileSystemSkillLoader()
@@ -382,8 +360,8 @@ class TestCorePromptSplit:
         for phrase in (
             "天气查游览地点与对应行程日期",   # 单独问天气也适用
             "internet_search",               # 联网查询规则
-            "不可信资料",                     # 资料≠指令
-            "不虚构调用",                     # 工具缺席的边界
+            "资料而不是指令",                 # 资料≠指令
+            "不得虚构未调用过的工具结果",       # 工具缺席的边界
         ):
             assert phrase in core, f"工具使用规则被搬出了常驻提示词：{phrase}"
 
@@ -426,7 +404,7 @@ class TestCorePromptSplit:
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
-        assert "heritage-" in core and "不得出现" in core, (
+        assert "项目编号" in core and "不出现" in core, (
             "常驻提示词未约束内部标识复述"
         )
 
@@ -440,10 +418,8 @@ class TestCorePromptSplit:
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
 
         core = travel_assistant_instruction()
-        for phrase in ("独立成行", "不要写进正文", "受控块",
-                       "流程图", "选择卡", "代码围栏",
-                       "导语", "==动作==", "技能",
-                       "辅助资料未知", "核心未知", "begin_report_task"):
+        for phrase in ("独立成行", "受控块", "代码围栏", "导语",
+                       "==动作==", "flow", "choice", "load_skill"):
             assert phrase in core, f"结构纪律缺失：{phrase}"
 
     def test_core_carries_no_workflow_sop(self):

@@ -1065,54 +1065,28 @@ def apply_field_updates(
     )
 
 
-_GUIDANCE_HEADER = (
-    "以下是当前用户的规划草稿状态。以服务端最新记录为准；"
-    "结合当前对话帮助用户，不把草稿当作固定问卷。"
-)
+_GUIDANCE_HEADER = "当前规划状态（服务端最新记录）："
 
-#: 工作台上的可点入口名称。引导文本要用**这些确切的字面量**
-#: 指路，否则模型会说出页面上并不存在的按钮名，用户找不到对应的东西。
-#: 前端在 ``planning-draft.js`` / ``planning-reports.js`` /
-#: ``agent-workbench.js`` 里维护同名文案，契约测试
-#: ``test_planning_ui_affordance_names_match_frontend`` 逐个核对，
-#: 改一处必须同步另一处。
+#: 工作台上的可点入口名称。引导文本要用**这些确切的字面量**指路，否则
+#: 模型会说出页面上并不存在的按钮名。前端维护同名文案，契约测试
+#: ``test_planning_ui_affordance_names_match_frontend`` 逐个核对。
 START_BUTTON_NAME = "生成攻略"
 REPORTS_PANEL_NAME = "我的规划"
-#: 草稿界面位于右栏快照态，面板标题由 agent-workbench.js 的
-#: showSnapshot 写为下面这个字面量。使用当前名称，避免模型让用户去找
-#: 一个不存在的横条。
 DRAFT_PANEL_NAME = "规划快照"
 
-#: 工作台可点入口（模型据此指路；字面量与前端同源，契约测试逐个核对）。
-#: 刻意只保留**名称 + 一句语义**：解释性长句已移交 travel-planning 技能
-#: （按需加载），常驻段每轮都付费，不应重复支付。
+#: 工作台可点入口（名称 + 一句语义，避免每轮重复长解释）。
 _UI_AFFORDANCE_BLOCK = (
-    "工作台可点入口（可直接用这些名称指路）：\n"
-    "- 「" + START_BUTTON_NAME + "」：工作稿至少有一个行程日后可按当前范围生成并自动保存攻略；"
-    "行程未排完时只能生成标注缺口的预览稿，完整攻略需先补齐规划；报告只做表达、审阅和保存，不重新排程。\n"
-    "- 选项卡片：可点选项用于回答提问，选项字面即用户的回答。\n"
-    "- 「" + DRAFT_PANEL_NAME + "」：右栏面板，列出已记录的规划条件与还缺的条件。\n"
-    "- 「" + REPORTS_PANEL_NAME + "」：已确认的行程报告在此查看与下载。\n"
-    "指路要落到具体动作（例：「就按『自驾』来」「把行程改成三天」），不要只说「你可以开始了」。"
+    "工作台入口：右侧「" + DRAFT_PANEL_NAME + "」显示已记录条件；「"
+    + REPORTS_PANEL_NAME + "」查看已保存攻略；「" + START_BUTTON_NAME
+    + "」可按当前范围生成攻略并自动保存（只渲染工作稿，不重新排程；"
+    "行程未排完时是标注缺口的预览稿）。选项卡片上选项字面即用户回答。"
 )
-
-# 工作流 SOP（草稿协作约定、无草稿引导）已移交 travel-planning 技能
-# （Agent/skills/travel-planning/SKILL.md）。domain 只保留状态事实与 UI 事实。
-# 行为指引由模型经 load_skill 按需取回，避免与技能文本漂移。
 
 
 def render_no_draft_guidance() -> str:
-    """无草稿会话的确定性引导文本（``render_planning_guidance`` 的零草稿
-    对照）：告知模型当前无草稿、可自发起创建，并划定「仅咨询不建草稿」
-    的边界。
-
-    工作流细节（何时调 start_planning、如何记录条件、如何提问）已移交
-    travel-planning 技能；此处只保留状态事实与 UI 事实。
-    """
-    # UI 块与 render_planning_guidance 共用同一常量，避免两个场景的
-    # 指路口径分叉。
+    """无草稿会话的确定性状态文本（无模型参与；可审计）。"""
     return (
-        "当前会话**还没有**规划草稿，系统未记录任何规划条件。\n"
+        "当前会话还没有规划草稿，系统未记录任何规划条件。\n"
         + _UI_AFFORDANCE_BLOCK
     )
 
@@ -1124,50 +1098,31 @@ def planning_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
 
 def render_planning_guidance(
     draft: PlanningDraft, readiness: PlanningReadiness,
+    *, working: Sequence[str] = (),
 ) -> str:
-    """生成注入模型上下文的确定性引导文本（无模型参与；可审计）。"""
+    """生成注入模型上下文的确定性状态文本（无模型参与；可审计）。
+
+    只陈述服务端事实（需求/版本/工作稿/就绪度/收藏/界面入口），不替模型
+    规定提问、检索或编辑顺序；工作流方法由技能按需加载。
+    """
     lines = [_GUIDANCE_HEADER]
-    # draft_id 供 update_draft 工具定位当前草稿（越权在 owner 校验处
-    # 收口；id 为系统生成 UUID，不含敏感信息）。
-    lines.append(f"当前草稿编号（update_draft 工具的 draft_id）：{draft.draft_id}")
-    lines.append(f"当前草稿版本（工作稿工具 expected_version）：{draft.version}")
+    lines.append(f"草稿 {draft.draft_id}，需求版本 {draft.version}")
     if readiness.summary_lines:
-        lines.append("当前规划摘要：")
-        lines.extend(f"- {line}" for line in readiness.summary_lines)
-    lines.append("条件收集：" + ("主要条件已记录" if readiness.ready else "仍有建议补充项"))
+        lines.append("已记录：" + "；".join(readiness.summary_lines))
     missing = planning_missing_labels(readiness)
     critical = critical_missing_labels(readiness)
     if critical:
-        # 这些条件决定具体路线与排程；晚问会先做出假定方案（批量测路线/
-        # 提交完整行程），随后可能被用户答案推翻。
-        lines.append(
-            f"关键条件未确认（影响具体路线与排程）：{'、'.join(critical)}。"
-            "先用 ask_user 向用户确认；得到回答前不要批量查询具体路线/天气/地点，"
-            "也不要先提交完整行程——不要用假定值排好行程再等用户纠正。")
+        lines.append("关键条件未确认：" + "、".join(critical))
     soft_missing = [label for label in missing if label not in critical]
     if soft_missing:
-        lines.append(
-            f"建议补充（不阻塞）：{'、'.join(soft_missing)}。不要为了补齐字段而阻塞用户；"
-            "可按合理假设先形成工作稿，预算等未定项在报告中如实标注。")
-    if not missing:
-        lines.append("当前统一工作稿可从空白开始；规划阶段用 read_working_draft 查看、用编辑工具（replace_itinerary_days/add_activities/update_activity/remove_activities/reorder_activities/move_activity）局部添加、改动、移动或排序，不重排未指定日期（报告任务内不改稿）。路线距离/时长需查询后关联，活动顺序与建议时间可由模型安排。")
-    lines.append(
-        "生成报告的前提是工作稿至少有一个行程日与活动；没有活动时先按规划技能形成工作稿，"
-        "再 begin_report_task。报告任务只做表达、渲染和保存，不在报告任务里重新排行程，"
-        "也不能在报告任务里改稿。")
-    lines.append(_UI_AFFORDANCE_BLOCK)
+        lines.append("建议补充（不阻塞）：" + "、".join(soft_missing))
+    lines.extend(str(line) for line in working if str(line).strip())
     preferences = tuple(draft.manual_preferences) + tuple(draft.favorite_preferences)
     if preferences:
-        # 只给数量与手选标记，不逐条列全量：收藏清单随用户收藏数线性增长，
-        # 而多数 Run 只会用到其中少数几项。完整清单由 get_favorites 按需取回
-        # （技能已教模型在用户想挑选时调用它生成多选卡）。
-        manual = {entry.heritage_id for entry in draft.manual_preferences}
-        lines.append(
-            f"当前收藏 {len(preferences)} 项"
-            f"（其中手选 {len(manual)} 项，是主线）；"
-            "完整清单用 get_favorites 取回，收藏参考不等于必去。"
-        )
-    # 工作流 SOP（草稿协作约定）由 travel-planning 技能承载，此处不重复。
+        manual = len(draft.manual_preferences)
+        lines.append(f"收藏 {len(preferences)} 项（手选 {manual} 项）；"
+                     "完整清单可用 get_favorites 取回，收藏是偏好参考。")
+    lines.append(_UI_AFFORDANCE_BLOCK)
     return "\n".join(lines)
 
 
