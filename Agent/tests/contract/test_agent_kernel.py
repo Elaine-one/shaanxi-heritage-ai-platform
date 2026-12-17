@@ -2132,3 +2132,48 @@ class TestProgressiveFrameworkNudge:
         assert len(notes) == 1
         assert "replace_itinerary_days" in notes[0]
         assert final["planning_has_revision"] is True
+
+
+class TestWallClockGateBehavior:
+    """墙钟收尾闸门：剩余不足安全下限不发起下一次模型调用；余量偏紧时压低输出上限。"""
+
+    def test_near_deadline_stops_before_model_and_keeps_saved_write_notice(self):
+        from datetime import datetime, timedelta, timezone
+
+        model = FakeModel([ModelResponse(content="不应被调用", done=True)])
+        graph, adapter, ctx, store = _make_kernel(model)
+        state = initial_agent_state(user_input="继续完善行程", deadline_seconds=10)
+        state["turn_claim_receipts"] = {
+            "write": {"revision_id": "rev-saved"},
+            "write_status": "ok",
+        }
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        assert model.steps_taken == 0
+        assert final["budget_exhausted"] is True
+        note = final["content_parts"][-1]
+        assert "剩余时间不足" in note and "已成功保存的行程修改仍然有效" in note
+        assert "继续" in note
+        # 仍在活动墙钟内（10s 后到期），不是被过期检查抛错
+        assert final.get("__error__") is None
+
+    def test_remaining_time_caps_single_step_output_tokens(self):
+        seen = []
+        model = FakeModel(
+            [ModelResponse(content="收尾回答", done=True, token_usage=4)],
+            on_step=lambda request: seen.append(request.budget.max_output_tokens))
+        graph, adapter, ctx, store = _make_kernel(model)
+        state = initial_agent_state(user_input="查询天气", deadline_seconds=60)
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        assert model.steps_taken == 1
+        assert len(seen) == 1 and 256 <= seen[0] < 16384
+        assert final["content_parts"][-1] == "收尾回答"
+
+    def test_wall_clock_limit_calculation_has_stop_floor_and_output_lower_bound(self):
+        from Agent.runtime.loop.agent_kernel.steps import _wall_clock_limits_for_remaining
+        assert _wall_clock_limits_for_remaining(36, 36, 16384) == (True, 0)
+        gate, cap = _wall_clock_limits_for_remaining(46, 36, 16384)
+        assert gate is False and cap == 350
+        gate, cap = _wall_clock_limits_for_remaining(10.2, 10, 4096)
+        assert gate is False and cap == 256
+        gate, cap = _wall_clock_limits_for_remaining(100, 10, 512)
+        assert gate is False and cap == 512

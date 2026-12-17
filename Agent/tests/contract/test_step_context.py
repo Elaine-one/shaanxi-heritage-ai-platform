@@ -317,3 +317,27 @@ def test_loaded_skill_resource_survives_with_its_parent_skill():
                exchange("large", "后续资料" * 2000)]
     messages = decode_history_messages(project_history(history, character_limit=500, keep_recent_exchanges=0))
     assert {message["tool_call_id"] for message in messages if message.get("tool_name") == "load_skill"} == {"parent", "reference"}
+
+
+def _draft_exchange(call_id, revision_id, title):
+    return tool_exchange_entry(content="", calls=[ToolCallRequest(
+        call_id, "read_working_draft", {})],
+        results=[ToolResult(call_id, "read_working_draft", True, {
+            "working_revision_id": revision_id, "requirements_version": 1,
+            "days": [{"day_index": 1, "items": [{"title": title}]}]})])
+
+
+def test_latest_working_draft_read_is_pinned_once_after_age_out():
+    old = _draft_exchange("draft-old", "rev-1", "旧版工作稿")
+    new = _draft_exchange("draft-new", "rev-2", "最新工作稿")
+    history = [old, new] + [exchange(i, "后续资料" * 2000) for i in range(4)]
+    projected = project_history(history, character_limit=6000, keep_recent_exchanges=2)
+    messages = decode_history_messages(projected)
+    draft_messages = [message for message in messages
+                      if message.get("tool_name") == "read_working_draft"]
+    assert len(draft_messages) == 1
+    assert draft_messages[0]["tool_call_id"] == "draft-new"
+    content = json.loads(draft_messages[0]["content"])
+    assert content["working_revision_id"] == "rev-2"
+    assert content["days"][0]["items"][0]["title"] == "最新工作稿"
+    assert "旧版工作稿" not in json.dumps(projected, ensure_ascii=False)

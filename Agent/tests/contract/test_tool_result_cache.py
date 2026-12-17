@@ -52,6 +52,7 @@ class _Inner:
 
 
 RUN = {"run_id": "run-1", "thread_id": "thread-1"}
+ACTOR_RUN = {**RUN, "actor_user_id": "actor-1"}
 
 
 @pytest.mark.asyncio
@@ -209,3 +210,160 @@ async def test_rag_top_k_changes_do_not_reuse_truncated_results():
     for top_k in (1, 5):
         await executor.execute_one(_Call("search_heritage_knowledge", {"query": "皮影", "top_k": top_k}, str(top_k)), **RUN)
     assert inner.calls == ["1", "5"]
+
+
+class _VersionedInner:
+    """按调用类型返回工作稿/研究记录；可模拟编辑与新增研究记录。"""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.revision = "rev-1"
+        self.records: list[dict] = [
+            {"record_id": "record-1", "source": "internet_search",
+             "query": {"query": "凤翔泥塑"}, "queried_at": "2026-12-17T00:00:00Z",
+             "result_summary": {"excerpt": "摘" * 500}},
+        ]
+
+    async def execute_one(self, call, **kwargs):
+        self.calls.append(call.tool_call_id)
+        if call.name == "read_working_draft":
+            return ToolResult(call.tool_call_id, call.name, True, {
+                "working_revision_id": self.revision,
+                "requirements_version": 2,
+                "days": [{"day_index": 1, "theme": "日报正文" * 100}],
+                "delivery": {"readiness": "partial"},
+            })
+        if call.name == "update_activity":
+            self.revision = "rev-2"
+            return ToolResult(call.tool_call_id, call.name, True, {
+                "working_revision_id": "rev-2", "requirements_version": 2,
+                "change_summary": {"saved_statement": "已保存"}})
+        if call.name == "read_thread_research":
+            rows = list(self.records)
+            wanted = call.arguments.get("record_ids")
+            if wanted:
+                rows = [row for row in rows if row.get("record_id") in set(wanted)]
+            return ToolResult(call.tool_call_id, call.name, True, {
+                "records": rows, "applied_filters": {},
+                "next_offset": None, "projection": {"view": call.arguments.get("view", "summary")},
+            })
+        if call.name == "internet_search":
+            record = {"record_id": "record-2", "source": "internet_search",
+                      "query": {"query": call.arguments.get("query")},
+                      "queried_at": "2026-12-17T00:00:01Z"}
+            self.records = [record] + self.records
+            return ToolResult(call.tool_call_id, call.name, True, {
+                "results": [], "research_record_status": {"status": "persisted", "record_id": "record-2"}})
+        return ToolResult(call.tool_call_id, call.name, True, {"ok": True})
+
+    async def execute_parallel(self, calls, **kwargs):
+        return [await self.execute_one(call, **kwargs) for call in calls]
+
+
+@pytest.mark.asyncio
+async def test_versioned_working_draft_repeat_returns_compact_metadata_and_force_bypasses():
+    inner = _VersionedInner()
+    executor = CachingToolExecutor(inner)
+    first = await executor.execute_one(_Call("read_working_draft", {}, "d1"), **ACTOR_RUN)
+    second = await executor.execute_one(_Call("read_working_draft", {}, "d2"), **ACTOR_RUN)
+    assert inner.calls == ["d1"]
+    assert first.content["days"][0]["day_index"] == 1
+    assert "days" not in second.content
+    assert second.content["unchanged"] is True and second.content["cache_hit"] is True
+    assert second.content["working_revision_id"] == "rev-1"
+    assert second.content["requirements_version"] == 2
+    assert "force=true" in second.content["note"]
+    assert second.tool_call_id == "d2"
+    forced = await executor.execute_one(
+        _Call("read_working_draft", {"force": True}, "d3"), **ACTOR_RUN)
+    assert "days" in forced.content
+    assert inner.calls == ["d1", "d3"]
+    assert executor.cache_hits == 1
+
+
+@pytest.mark.asyncio
+async def test_versioned_working_draft_cache_invalidates_after_edit_success():
+    inner = _VersionedInner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(_Call("read_working_draft", {}, "d1"), **ACTOR_RUN)
+    await executor.execute_one(_Call("update_activity", {"activity_id": "a1"}, "e1"), **ACTOR_RUN)
+    updated = await executor.execute_one(_Call("read_working_draft", {}, "d2"), **ACTOR_RUN)
+    assert updated.content["working_revision_id"] == "rev-2"
+    assert "days" in updated.content
+    assert inner.calls == ["d1", "e1", "d2"]
+    # 编辑失败不失效：旧工作稿仍可作为未变化缓存命中
+    await executor.execute_one(_Call("read_working_draft", {"force": True}, "d3"), **ACTOR_RUN)
+    assert inner.calls == ["d1", "e1", "d2", "d3"]
+
+
+@pytest.mark.asyncio
+async def test_versioned_reads_are_isolated_by_run_thread_and_actor():
+    inner = _VersionedInner()
+    executor = CachingToolExecutor(inner)
+    kwargs = {"run_id": "r1", "thread_id": "t1", "actor_user_id": "u1"}
+    await executor.execute_one(_Call("read_working_draft", {}, "d1"), **kwargs)
+    await executor.execute_one(_Call("read_working_draft", {}, "d2"),
+                               **{**kwargs, "run_id": "r2"})
+    await executor.execute_one(_Call("read_working_draft", {}, "d3"),
+                               **{**kwargs, "thread_id": "t2"})
+    await executor.execute_one(_Call("read_working_draft", {}, "d4"),
+                               **{**kwargs, "actor_user_id": "u2"})
+    # 缺少任一作用域维度时不启用版本化缓存
+    await executor.execute_one(_Call("read_working_draft", {}, "d5"),
+                               run_id="r1", thread_id="t1")
+    assert inner.calls == ["d1", "d2", "d3", "d4", "d5"]
+
+
+@pytest.mark.asyncio
+async def test_versioned_research_index_repeat_returns_compact_directory_and_invalidates_on_new_record():
+    inner = _VersionedInner()
+    executor = CachingToolExecutor(inner)
+    call = _Call("read_thread_research", {"view": "index", "limit": 20}, "r1")
+    first = await executor.execute_one(call, **ACTOR_RUN)
+    second = await executor.execute_one(_Call("read_thread_research", {"view": "index", "limit": 20}, "r2"), **ACTOR_RUN)
+    assert first.content["records"][0]["result_summary"]["excerpt"].startswith("摘")
+    assert second.content["unchanged"] is True and second.content["cache_hit"] is True
+    assert second.content["records"] == [{
+        "record_id": "record-1", "source": "internet_search",
+        "query": {"query": "凤翔泥塑"}, "queried_at": "2026-12-17T00:00:00Z"}]
+    assert "result_summary" not in second.content["records"][0]
+    # 同一查询不同参数（如 view 不同）不能复用
+    summary = await executor.execute_one(
+        _Call("read_thread_research", {"view": "summary", "limit": 20}, "r3"), **ACTOR_RUN)
+    assert summary.content["records"][0]["result_summary"]["excerpt"].startswith("摘")
+    # 非 index 视图命中只返回记录标识并明确需要 force
+    again = await executor.execute_one(
+        _Call("read_thread_research", {"view": "summary", "limit": 20}, "r3b"), **ACTOR_RUN)
+    assert again.content.get("unchanged") is True
+    assert "result_summary" not in again.content["records"][0]
+    assert "force=true" in again.content["note"]
+    # 新研究记录落库后，旧查询缓存失效：只返回新增记录 + 旧记录目录标识（增量）
+    await executor.execute_one(_Call("internet_search", {"query": "东湖"}, "s1"), **ACTOR_RUN)
+    refreshed = await executor.execute_one(
+        _Call("read_thread_research", {"view": "index", "limit": 20}, "r4"), **ACTOR_RUN)
+    assert refreshed.content["incremental"] is True
+    assert refreshed.content["unchanged"] is False
+    assert [row["record_id"] for row in refreshed.content["records"]] == ["record-2"]
+    assert [row["record_id"] for row in refreshed.content["prior_records"]] == ["record-1"]
+    assert "result_summary" not in refreshed.content["prior_records"][0]
+    assert "force=true" in refreshed.content["note"]
+    assert inner.calls == ["r1", "r3", "s1", "r4"]
+    # force 重读仍可取完整目录（包含全部新老记录）
+    full = await executor.execute_one(
+        _Call("read_thread_research", {"view": "index", "limit": 20, "force": True}, "r4f"), **ACTOR_RUN)
+    assert [row["record_id"] for row in full.content["records"]] == ["record-2", "record-1"]
+    assert "result_summary" in full.content["records"][1]
+
+
+@pytest.mark.asyncio
+async def test_versioned_research_unchanged_filter_after_unrelated_new_record_returns_compact():
+    inner = _VersionedInner()
+    executor = CachingToolExecutor(inner)
+    args = {"view": "summary", "record_ids": ["record-1"]}
+    first = await executor.execute_one(_Call("read_thread_research", args, "a1"), **ACTOR_RUN)
+    assert first.content["records"][0]["result_summary"]
+    await executor.execute_one(_Call("internet_search", {"query": "东湖"}, "s1"), **ACTOR_RUN)
+    again = await executor.execute_one(_Call("read_thread_research", args, "a2"), **ACTOR_RUN)
+    assert again.content["unchanged"] is True and again.content["cache_hit"] is True
+    assert "incremental" not in again.content
+    assert inner.calls == ["a1", "s1", "a2"]

@@ -5,6 +5,11 @@
 前缀）。``loop_detection.extract_fingerprint`` 负责识别同一查询，本模块
 负责识别后直接复用上次结果，避免重复执行与重复计费。
 
+工作稿与研究记录的重复读取按运行内版本复用：首次或显式 ``force=true``
+返回完整正文；状态未变化时再次读取只返回紧凑说明（避免相同的长篇正文
+在后续步骤反复注入上下文）。任何改变工作稿/需求/报告指针的成功工具、
+或新落库的研究记录都会使对应读取缓存失效。
+
 生命周期：执行器在组合根创建一次、整个进程共用，缓存键必须带 Run/Thread
 维度——否则第二个会话会拿到上一个会话的结果（证据链污染、天气/网页跨天
 复用）。没有 Run/Thread 上下文的调用一律不缓存。
@@ -23,12 +28,18 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
+import json
 from dataclasses import replace
+from collections.abc import Mapping
 from typing import Any
 
 from Agent.runtime.middlewares.loop_detection import extract_fingerprint
 
-__all__ = ["CachingToolExecutor", "CACHEABLE_TOOLS"]
+__all__ = [
+    "CachingToolExecutor", "CACHEABLE_TOOLS", "VERSIONED_READ_TOOLS",
+    "WORKING_VIEW_MUTATION_TOOLS",
+]
 
 #: 可缓存工具：只读、幂等、单 Run 内结果不会变。
 CACHEABLE_TOOLS = frozenset({
@@ -41,6 +52,28 @@ CACHEABLE_TOOLS = frozenset({
     "amap_maps_search_detail",
     "internet_search", "fetch_webpage",
 })
+
+#: 工作稿/研究记录读取：同一 Run 同一状态下重复读取只返回紧凑说明，
+#: 完整正文只在首次读取或显式 force 时返回（避免反复注入相同长结果）。
+VERSIONED_READ_TOOLS = frozenset({"read_working_draft", "read_thread_research"})
+
+#: 会使工作稿读模型（revision/需求版本/收藏/最新报告）变化或失效的成功工具。
+WORKING_VIEW_MUTATION_TOOLS = frozenset({
+    "replace_itinerary_days", "add_activities", "update_activity",
+    "remove_activities", "reorder_activities", "move_activity",
+    "start_planning", "update_draft", "save_travel_report",
+})
+
+#: 读取缓存返回的紧凑结果提示（避免把"内容在先前结果中"误当作未查到）。
+_WORKING_UNCHANGED_NOTE = (
+    "工作稿自本次运行上次读取后未变化；完整内容已在先前的 read_working_draft 结果中，"
+    "直接使用该结果继续，不要重复分析或改写。若先前结果已被上下文折叠、确需重新查看"
+    "完整活动正文，调用 read_working_draft(force=true) 一次。"
+)
+_RESEARCH_UNCHANGED_NOTE = (
+    "本次运行已读取过相同查询且期间没有新增研究记录；完整结果已在先前结果中。"
+    "若先前结果已被上下文折叠，确需正文时用 force=true 重新读取；不要凭记忆编造记录内容。"
+)
 
 # 技能与工具目录在本服务实例内不变；知识和收藏按 Run 隔离，避免人工更新后继续命中旧资料。
 THREAD_SCOPED_TOOLS = frozenset({"load_skill", "search_tools"})
@@ -56,6 +89,9 @@ class CachingToolExecutor:
         self._inner = inner
         self._max_entries = max_entries
         self._cache: dict[tuple[str, str, str], Any] = {}
+        self._versioned: dict[tuple[str, str, str], Any] = {}
+        #: 研究记录新增后旧版本读取结果暂不删除：下次相同查询可用它算增量。
+        self._stale: set[tuple[str, str, str]] = set()
         self.cache_hits = 0
 
     @staticmethod
@@ -68,6 +104,16 @@ class CachingToolExecutor:
         if run_id:
             return f"run:{run_id}"
         return ""
+
+    @staticmethod
+    def _read_scope(kwargs: dict[str, Any]) -> str:
+        """版本化读取只在同一 Run、会话与用户内复用（权限/状态隔离）。"""
+        run_id = str(kwargs.get("run_id") or "")
+        thread_id = str(kwargs.get("thread_id") or "")
+        actor_user_id = str(kwargs.get("actor_user_id") or "")
+        if not (run_id and thread_id and actor_user_id):
+            return ""
+        return f"run:{run_id}|thread:{thread_id}|actor:{actor_user_id}"
 
     def _key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
         name = str(getattr(call, "name", "") or "")
@@ -83,10 +129,205 @@ class CachingToolExecutor:
             return None
         return (scope, name, fingerprint)
 
+    def _versioned_key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
+        name = str(getattr(call, "name", "") or "")
+        if name not in VERSIONED_READ_TOOLS:
+            return None
+        scope = self._read_scope(kwargs)
+        if not scope:
+            return None
+        arguments = getattr(call, "arguments", None) or {}
+        if not isinstance(arguments, Mapping):
+            return None
+        # 读取结果按精确参数区分（view/record_ids/limit 等语义不同不能合并）；
+        # force 只控制是否绕过命中，不参与身份。
+        identity = {key: value for key, value in arguments.items() if key != "force"}
+        try:
+            digest = json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            return None
+        return (scope, name, hashlib.sha256(digest.encode("utf-8")).hexdigest())
+
+    @staticmethod
+    def _force_requested(call: Any) -> bool:
+        arguments = getattr(call, "arguments", None) or {}
+        return isinstance(arguments, Mapping) and arguments.get("force") is True
+
+    @staticmethod
+    def _compact_read_content(name: str, content: Any, arguments: Any) -> Any:
+        if not isinstance(content, Mapping):
+            return content
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        if name == "read_working_draft":
+            compact = {key: content.get(key) for key in (
+                "working_revision_id", "requirements_version", "draft_id",
+                "plan_id", "latest_report_id", "schema_version", "stage",
+            ) if key in content}
+            compact["unchanged"] = True
+            compact["cache_hit"] = True
+            compact["cache_note"] = "同一工作版本在本运行内已读取，本次只返回版本标识，不重复注入完整工作稿。"
+            compact["note"] = _WORKING_UNCHANGED_NOTE
+            return compact
+        compact = {key: copy.deepcopy(content.get(key)) for key in (
+            "applied_filters", "next_offset", "projection",
+        ) if key in content}
+        view = str(arguments.get("view") or "summary")
+        compact["projection"] = {
+            **compact.get("projection", {}), "view": view,
+            **({"content_omitted": True} if view != "index" else {}),
+        }
+        rows = content.get("records")
+        if isinstance(rows, list):
+            compact_rows = []
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                item = {key: row.get(key) for key in (
+                    "record_id", "source", "tool_name", "queried_at", "query",
+                ) if key in row}
+                if view != "index":
+                    item["content_omitted"] = True
+                compact_rows.append(item)
+            compact["records"] = compact_rows
+        compact["unchanged"] = True
+        compact["cache_hit"] = True
+        compact["cache_note"] = "同一研究记录查询在本运行内已读取且记录未新增，本次不重复注入相同正文。"
+        compact["note"] = (_RESEARCH_UNCHANGED_NOTE if view == "index" else
+            "本次运行已读取过相同查询且期间没有新增研究记录；正文未重复返回。"
+            "若先前结果已被上下文折叠，调用 read_thread_research(force=true) 重新读取；"
+            "不要凭记忆编造记录内容。")
+        return compact
+
+    def _mark_versioned_hit(self, cached: Any, call: Any):
+        content = self._compact_read_content(
+            str(getattr(cached, "name", "") or ""),
+            getattr(cached, "content", None),
+            getattr(call, "arguments", None),
+        )
+        try:
+            return replace(cached, tool_call_id=getattr(call, "tool_call_id", ""),
+                           content=content)
+        except TypeError:
+            return cached
+
+    @staticmethod
+    def _content_status(result: Any) -> Mapping[str, Any]:
+        content = getattr(result, "content", None)
+        return content if isinstance(content, Mapping) else {}
+
+    @staticmethod
+    def _row_identity(row: Mapping[str, Any]) -> str:
+        record_id = row.get("record_id")
+        if isinstance(record_id, str) and record_id:
+            return record_id
+        return hashlib.sha256(json.dumps(
+            row, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _compact_identity_row(row: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: copy.deepcopy(row.get(key)) for key in (
+            "record_id", "source", "tool_name", "queried_at", "query",
+        ) if key in row}
+
+    def _incremental_research_content(self, old_content: Any, new_content: Any,
+                                      arguments: Any) -> Any:
+        """研究记录新增后的增量读取：只返回新增/变化记录 + 旧记录目录标识。"""
+        if not isinstance(new_content, Mapping):
+            return new_content
+        if not isinstance(old_content, Mapping) or new_content == old_content:
+            return self._compact_read_content(
+                "read_thread_research", new_content, arguments)
+        old_rows, new_rows = old_content.get("records"), new_content.get("records")
+        if not isinstance(old_rows, list) or not isinstance(new_rows, list):
+            return self._compact_read_content(
+                "read_thread_research", new_content, arguments)
+        old_by_id = {}
+        for row in old_rows:
+            if isinstance(row, Mapping):
+                old_by_id[self._row_identity(row)] = row
+        delta, prior = [], []
+        for row in new_rows:
+            if not isinstance(row, Mapping):
+                continue
+            identity = self._row_identity(row)
+            old = old_by_id.get(identity)
+            if old is not None and old == row:
+                prior.append(self._compact_identity_row(row))
+            else:
+                delta.append(row)
+        if not delta:
+            return self._compact_read_content(
+                "read_thread_research", new_content, arguments)
+        compact = {key: copy.deepcopy(new_content.get(key)) for key in (
+            "applied_filters", "next_offset", "projection",
+        ) if key in new_content}
+        view = str((arguments or {}).get("view") or "summary") if isinstance(
+            arguments, Mapping) else "summary"
+        compact["projection"] = {**compact.get("projection", {}), "view": view}
+        compact["records"] = copy.deepcopy(delta)
+        if prior:
+            compact["prior_records"] = prior
+        compact["incremental"] = True
+        compact["unchanged"] = False
+        compact["cache_hit"] = True
+        compact["cache_note"] = (
+            f"相同查询在本运行有新研究记录；本次只返回新增 {len(delta)} 条，"
+            f"复用先前 {len(prior)} 条记录的目录标识。")
+        compact["note"] = (
+            "自本运行上次相同读取后研究记录有新增，以上只返回新增部分，旧记录未重复注入。"
+            "若先前结果已被上下文折叠或需完整目录/正文，调用 read_thread_research(force=true) 重读。")
+        return compact
+
+    def _drop_versioned(self, key: tuple[str, str, str]) -> None:
+        self._versioned.pop(key, None)
+        self._stale.discard(key)
+
+    def _invalidate_after_success(self, name: str, result: Any) -> None:
+        """状态变化后失效对应版本化读取缓存（成功才失效，失败不污染缓存）。"""
+        if not bool(getattr(result, "ok", False)):
+            return
+        if name in WORKING_VIEW_MUTATION_TOOLS:
+            for key in [key for key in self._versioned if key[1] == "read_working_draft"]:
+                self._drop_versioned(key)
+        status = self._content_status(result).get("research_record_status")
+        if isinstance(status, Mapping) and status.get("status") == "persisted":
+            for key in [key for key in self._versioned if key[1] == "read_thread_research"]:
+                self._stale.add(key)
+
     async def execute_one(self, call: Any, **kwargs: Any):
+        name = str(getattr(call, "name", "") or "")
+        if name in VERSIONED_READ_TOOLS:
+            key = self._versioned_key(call, kwargs)
+            force = self._force_requested(call)
+            cached = self._versioned.get(key) if key is not None else None
+            stale = key in self._stale if key is not None else False
+            if cached is not None and not force and not stale:
+                self.cache_hits += 1
+                return self._mark_versioned_hit(cached, call)
+            result = await self._inner.execute_one(call, **kwargs)
+            if bool(getattr(result, "ok", False)):
+                returned = result
+                if (name == "read_thread_research" and cached is not None
+                        and stale and not force):
+                    returned = replace(result, content=self._incremental_research_content(
+                        getattr(cached, "content", None), getattr(result, "content", None),
+                        getattr(call, "arguments", None)))
+                if key is not None:
+                    if key not in self._versioned and len(self._versioned) >= self._max_entries:
+                        oldest = next(iter(self._versioned))
+                        self._drop_versioned(oldest)
+                    self._versioned[key] = result
+                    self._stale.discard(key)
+                    self._invalidate_after_success(name, result)
+                else:
+                    self._invalidate_after_success(name, result)
+                return returned
+            return result
         key = self._key(call, kwargs)
         if key is None:
-            return await self._inner.execute_one(call, **kwargs)
+            result = await self._inner.execute_one(call, **kwargs)
+            self._invalidate_after_success(name, result)
+            return result
         cached = self._cache.get(key)
         if cached is not None:
             self.cache_hits += 1
@@ -97,6 +338,7 @@ class CachingToolExecutor:
                 # 满则整体清空（FIFO 语义会淘汰热条目；清空简单且不会长期膨胀）。
                 self._cache.clear()
             self._cache[key] = result
+            self._invalidate_after_success(name, result)
         return result
 
     async def execute_parallel(self, calls: list[Any], **kwargs: Any):
@@ -109,11 +351,31 @@ class CachingToolExecutor:
         if not calls:
             return []
         on_result = kwargs.pop("on_result", None)
+        names = {str(getattr(call, "name", "") or "") for call in calls}
+        # 同批混有工作稿/研究写入时，读取结果取决于写入后的状态：本批不命中
+        # 旧缓存也不写入新缓存，写入成功后在批次末端统一失效，避免并发竞态。
+        batch_mutates_working = bool(names & WORKING_VIEW_MUTATION_TOOLS)
+        # 同批混有研究检索类工具时，read_thread_research 可能读取到新落库记录：
+        # 本批读取绕过旧缓存，待结果产生 persisted 记录后再统一失效。
+        research_producers = CACHEABLE_TOOLS - {"load_skill", "search_tools", "get_favorites"}
+        batch_may_add_research = bool(
+            (names & research_producers)
+            or (names - VERSIONED_READ_TOOLS - {"load_skill", "search_tools", "get_favorites", "ask_user"}))
+        if batch_mutates_working:
+            for key in [key for key in self._versioned if key[1] == "read_working_draft"]:
+                self._drop_versioned(key)
+        bypass_versioned = batch_mutates_working or batch_may_add_research
         seen: set[tuple[str, str, str]] = set()
         unique: list[tuple[int, Any]] = []
         repeated: list[tuple[int, Any]] = []
         for index, call in enumerate(calls):
-            key = self._key(call, kwargs)
+            name = str(getattr(call, "name", "") or "")
+            if name in VERSIONED_READ_TOOLS:
+                key = self._versioned_key(call, kwargs)
+                if key is not None and (bypass_versioned or self._force_requested(call)):
+                    key = None
+            else:
+                key = self._key(call, kwargs)
             if key is not None and key in seen:
                 repeated.append((index, call))
                 continue
@@ -123,7 +385,10 @@ class CachingToolExecutor:
         results: dict[int, Any] = {}
 
         async def _one(index: int, call: Any) -> None:
-            result = await self.execute_one(call, **kwargs)
+            if bypass_versioned and str(getattr(call, "name", "") or "") in VERSIONED_READ_TOOLS:
+                result = await self._inner.execute_one(call, **kwargs)
+            else:
+                result = await self.execute_one(call, **kwargs)
             if on_result is not None:
                 on_result(result)
             results[index] = result
@@ -131,6 +396,10 @@ class CachingToolExecutor:
         await asyncio.gather(*(_one(index, call) for index, call in unique))
         if repeated:
             await asyncio.gather(*(_one(index, call) for index, call in repeated))
+        if batch_mutates_working or batch_may_add_research:
+            for result in results.values():
+                self._invalidate_after_success(
+                    str(getattr(result, "name", "") or ""), result)
         return [results[index] for index in range(len(calls))]
 
     def _mark_hit(self, cached: Any, call: Any):

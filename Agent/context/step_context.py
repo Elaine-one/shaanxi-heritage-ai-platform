@@ -23,6 +23,8 @@ _MERGED_NOTE_MAX_CHARS = 1200
 _MERGE_THRESHOLD = 10
 #: 研究记录回读工具名（默认过滤读取器）。
 _RESEARCH_READER = "read_thread_research"
+#: 工作稿读取工具名：最新完整读模型是后续步骤的权威事实，保留一次。
+_WORKING_DRAFT_READER = "read_working_draft"
 #: 单条/合并省略注最多直接列出的记录数；超出的必须写明数量与后续读取方式。
 _MAX_CITED_RECORDS = 6
 _MAX_MERGED_CITED_RECORDS = 12
@@ -189,9 +191,9 @@ def _research_working_set(entries, *, preserve, character_limit):
     for index, entry in enumerate(entries):
         if entry.get("kind") != "tool_exchange":
             continue
-        calls = {call["tool_call_id"]: call for call in entry["calls"]}
+        calls = {call["tool_call_id"]: call for call in entry.get("calls", [])}
         calls_by_position.update({(index, call_id): call for call_id, call in calls.items()})
-        for result in entry["results"]:
+        for result in entry.get("results", []):
             if not result.get("ok"):
                 continue
             call = calls[result["tool_call_id"]]
@@ -223,6 +225,33 @@ def _research_working_set(entries, *, preserve, character_limit):
     return chosen
 
 
+def _latest_working_draft_pin(entries, *, preserve, character_limit):
+    """保留最近一次完整 read_working_draft 结果（只一份），避免内容被折叠后
+    模型以相同调用反复重读整份工作稿。已有更新版本或结果过大时返回 None。
+    """
+    for index in range(len(entries) - 1, -1, -1):
+        entry = entries[index]
+        if entry.get("kind") != "tool_exchange":
+            continue
+        calls = {call.get("tool_call_id"): call
+                 for call in (entry.get("calls") or []) if isinstance(call, dict)}
+        for result in entry.get("results") or []:
+            if not isinstance(result, dict) or not result.get("ok"):
+                continue
+            call = calls.get(result.get("tool_call_id"))
+            if not call or call.get("name") != _WORKING_DRAFT_READER:
+                continue
+            content = result.get("content")
+            if not isinstance(content, dict) or "days" not in content:
+                continue
+            if index in preserve:
+                return None  # 原生最近轮已完整保留，不需要重复钉一份。
+            if len(encoded(content)) > character_limit:
+                return None
+            return index, result.get("tool_call_id"), content
+    return None
+
+
 def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
                     working_set_character_limit=12000, pin_skills=True):
     entries = _bound_live_observations([unfreeze_json(entry) for entry in entries])
@@ -236,6 +265,8 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
     active_skills = _active_skill_calls(entries) if pin_skills else set()
     facts = _research_working_set(entries, preserve=preserve,
         character_limit=min(working_set_character_limit, character_limit // 2))
+    draft_pin = _latest_working_draft_pin(
+        entries, preserve=preserve, character_limit=min(12000, character_limit // 2))
     projected, elided = [], []
     for index, entry in enumerate(entries):
         if index in preserve or entry.get("kind") != "tool_exchange":
@@ -244,6 +275,8 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
         pinned = {call["tool_call_id"] for call in entry["calls"]
                   if (index, call["tool_call_id"]) in active_skills}
         pinned |= {call["tool_call_id"] for call in entry["calls"] if (index, call["tool_call_id"]) in facts}
+        if draft_pin is not None and draft_pin[0] == index:
+            pinned.add(draft_pin[1])
         if pinned:
             retained = _subset_exchange(entry, pinned)
             retained["results"] = [{**result, "content": (

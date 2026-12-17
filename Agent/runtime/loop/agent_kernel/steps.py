@@ -464,19 +464,55 @@ def _nudge_used(state: Mapping[str, Any], kind: str) -> bool:
     return bool(state.get(_NUDGE_FIELDS[kind]))
 
 
-#: 「再走一步」续跑所需的最小墙钟余量下限。实际预留按 Run 墙钟上限的 20%
-#: 计算（与 deadline 收尾提示同一预留口径，30–90s）：模型单步延迟实测
-#: 30–100s，剩余不足该预留时再续跑只会被 deadline 截断并丢失已经保存的
-#: 成果/终答（dc2e0079：剩余 <40s 仍续两步，最后一步被墙钟杀死）。
-_MIN_CONTINUATION_SECONDS = 10.0
-
-
+#: 续跑/收尾的墙钟预留（与 deadline_nudge 同一口径，30–90s）：模型单步延迟
+#: 实测 30–100s，剩余不足该预留时再续跑只会被 deadline 截断并丢失已经保存
+#: 的成果/终答（dc2e0079：剩余 <40s 仍续两步，最后一步被墙钟杀死）。
 def _continuation_reserve_seconds(rt) -> float:
-    """续跑/收尾的墙钟预留：与 deadline_nudge 同一口径，至少 30s。"""
     wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
     if wall <= 0:
-        return max(_MIN_CONTINUATION_SECONDS, 30.0)
+        return 30.0
     return max(30.0, min(90.0, wall * 0.2))
+
+
+def _wall_clock_call_limits(rt, deadline, base_output_limit: int) -> tuple[bool, int]:
+    """统一墙钟收尾/输出上限：剩余不足安全下限则不发起下一次模型调用。
+
+    以当前 Run 墙钟上限推导一个最小收尾余量，并用保守吞吐（35 token/s）
+    把单步输出上限压到剩余可用时间内能完成的量；避免 16k 输出/思考在只剩
+    十几秒时仍发起调用、被 deadline 杀死而零产出。
+    """
+    wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
+    # 极小墙钟（测试/受控场景）下限不得高于总预算的一半，否则首次调用即被拦。
+    floor = min(max(20.0, min(45.0, wall * 0.08)), wall * 0.5) if wall > 0 else 20.0
+    remaining = (deadline - utc_now()).total_seconds()
+    return _wall_clock_limits_for_remaining(remaining, floor, base_output_limit)
+
+
+def _wall_clock_limits_for_remaining(remaining: float, floor: float,
+                                     base_output_limit: int) -> tuple[bool, int]:
+    base = max(1, int(base_output_limit or 4096))
+    if remaining <= floor:
+        return True, 0
+    available = max(1.0, remaining - floor)
+    # 保守按 35 tok/s 估算可完成输出；下限 256 防止工具参数被折断。
+    cap = max(256, int(available * 35))
+    return False, max(256, min(base, cap))
+
+
+def _wall_clock_gate_note(task, state: Mapping[str, Any]) -> str:
+    receipts = state.get("turn_claim_receipts")
+    write = receipts.get("write") if isinstance(receipts, Mapping) else None
+    write_ok = (isinstance(receipts, Mapping) and receipts.get("write_status") == "ok"
+                and isinstance(write, Mapping))
+    if task is not None:
+        text = ("这次攻略处理到时间上限前剩余时间不足，已停止继续调用模型；"
+                "攻略是否已保存以攻略卡的实际状态为准。")
+    else:
+        text = ("本轮处理到时间上限前剩余时间不足，已停止继续调用模型；"
+                "已记录/已保存的内容不会丢失。")
+    if write_ok:
+        text += "本轮已成功保存的行程修改仍然有效。"
+    return text + "如还有未完成事项，可回复「继续」接着处理。"
 
 
 def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: int,
@@ -1098,6 +1134,12 @@ class AgentStepsMiddleware(AgentMiddleware):
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.CONTEXT_STATUS, payload=payload)
 
+        base_output_limit = task.output_tokens if task else derived_output_limit(remaining)
+        gate, capped_output_limit = _wall_clock_call_limits(rt, deadline, base_output_limit)
+        if gate:
+            # 剩余墙钟已不足安全收尾：不刷新上下文，也不发起任何辅助摘要调用；
+            # 模型闸门会直接落可读收尾说明。
+            return {**policy}
         request = ModelRequest(thread_id=ctx.thread_id, run_id=ctx.run_id,
             actor_user_id=rt.actor_user_id, context=rt.context,
             user_input=str(working.get("user_input") or ""),
@@ -1108,7 +1150,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
             task_key=task.key if task else None,
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
-            budget=ModelBudget(remaining, task.output_tokens if task else derived_output_limit(remaining),
+            budget=ModelBudget(remaining, capped_output_limit,
                 lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
                     thread_id=ctx.thread_id, model_step=steps + 1)))
         await prepare(request)
@@ -1225,6 +1267,18 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "heritage_terminal": terminal,
                 # 无任务预算收尾同样是"预算中断"（≠业务完成）：标记随
                 # state 落库，下一次「继续」据此恢复规划段预算。
+                "heritage_budget_exhausted": True})
+        base_output_limit = (task.output_tokens if task
+                             else derived_output_limit(max(0, token_budget - segment_used)))
+        wall_gate, wall_output_limit = _wall_clock_call_limits(
+            rt, deadline, base_output_limit)
+        if wall_gate:
+            note = _wall_clock_gate_note(task, state)
+            terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
+                        if task else {})
+            return AIMessage(content=note, response_metadata={
+                "heritage_done": True, "heritage_note": note,
+                "heritage_terminal": terminal,
                 "heritage_budget_exhausted": True})
         finalizing = bool(task and (
             token_budget - total_tokens <= task.reserve_tokens
@@ -1372,7 +1426,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.CONTEXT_STATUS, payload=payload),
             budget=ModelBudget(remaining_tokens=token_budget - segment_used,
-                max_output_tokens=task.output_tokens if task else derived_output_limit(token_budget - segment_used),
+                max_output_tokens=wall_output_limit,
                 record=record_model_usage),
             thread_id=ctx.thread_id,
             run_id=ctx.run_id,
