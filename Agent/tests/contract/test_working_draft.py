@@ -1664,6 +1664,33 @@ def test_optional_dependency_is_partial_without_blocking_preview(composition):
     assert "从备选活动" in planning_completion_gap(draft, plan)
 
 
+def test_optional_at_already_confirmed_place_is_not_a_dependency(composition):
+    from Agent.domain.itinerary.working_plan import delivery_status
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安市", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([
+        {"activity_id": "m1", "kind": "poi", "title": "秦腔博物馆",
+         "start_time": "09:00", "duration_minutes": 90,
+         "place": {"place_id": "T", "name": "秦风源非遗剧场"},
+         "provenance": {"source": "model"}},
+        {"activity_id": "o1", "kind": "optional", "title": "可选演出",
+         "place": {"place_id": "T", "name": "秦风源非遗剧场"},
+         "provenance": {"source": "model"}},
+        {"activity_id": "w1", "kind": "transport", "title": "步行前往永宁门",
+         "start_time": "18:30", "mode": "walking",
+         "origin": {"place_id": "T", "name": "秦风源非遗剧场"},
+         "destination": {"place_id": "W", "name": "西安城墙永宁门"},
+         "provenance": {"source": "model"}},
+    ], requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    assert plan.optional_dependencies() == ()
+    status = delivery_status(draft, SimpleNamespace(revision_id="rev-same-place", payload=payload), plan)
+    assert status["optional_dependencies"] == []
+    assert not any(item["code"] == "optional_dependency" for item in status["advisories"])
+
+
 def test_unknown_travel_days_never_claims_complete(composition):
     draft = copy_draft(
         composition.persistence.planning_store.draft,

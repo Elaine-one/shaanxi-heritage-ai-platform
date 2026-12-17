@@ -417,20 +417,33 @@ class ActivityPlan(Value):
         """
         rows = []
         for day in self.days:
-            optional_places = {}
+            current_place_id = None
+            current_optional = None
             for position, item in enumerate(day.items, start=1):
-                if item.kind == "optional" and item.place is not None:
-                    optional_places[item.place.place_id] = item
-                elif item.kind == "transport" and item.origin is not None:
-                    hit = optional_places.get(item.origin.place_id)
-                    if hit is not None:
+                if item.kind == "transport":
+                    if (item.origin is not None and current_optional is not None
+                            and item.origin.place_id == current_place_id):
                         rows.append({
                             "day": day.day_index, "position": position,
                             "activity_id": item.activity_id, "title": item.title,
-                            "optional_activity_id": hit.activity_id,
-                            "optional_title": hit.title,
+                            "optional_activity_id": current_optional.activity_id,
+                            "optional_title": current_optional.title,
                             "origin": item.origin.model_dump(),
                         })
+                    if item.destination is not None:
+                        current_place_id = item.destination.place_id
+                        current_optional = None
+                elif item.place is not None:
+                    if item.kind == "optional":
+                        # 同一地点已由确定活动建立时，跳过备选仍在该处，不构成依赖；
+                        # 只有备选把当前落点带到一个尚未确定的位置时才记录依赖。
+                        if not (current_place_id == item.place.place_id
+                                and current_optional is None):
+                            current_place_id = item.place.place_id
+                            current_optional = item
+                    else:
+                        current_place_id = item.place.place_id
+                        current_optional = None
         return tuple(rows)
 
     def delivery_gaps(self) -> tuple[dict, ...]:
