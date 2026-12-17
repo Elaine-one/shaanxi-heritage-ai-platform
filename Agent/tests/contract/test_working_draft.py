@@ -1602,10 +1602,32 @@ def test_verification_findings_surface_as_advisory_without_blocking(composition)
     }], requirements_version=draft.version)
     plan = ActivityPlan.from_payload(payload)
     status = delivery_status(draft, SimpleNamespace(revision_id="rev-verify", payload=payload), plan)
-    assert status["report_readiness"] == "complete"
-    advisory = next(item for item in status["advisories"]
-                    if item["code"] == "verification_pending")
-    assert "1 项待核实" in advisory["label"]
+    # 无地点/无时间的核心活动：待核实不阻塞保存或生成预览，但不能判为最终完整。
+    assert status["can_generate_report"] is True
+    assert status["report_readiness"] == "partial"
+    assert any(item["code"] == "verification_pending" for item in status["advisories"])
+    arrangement = next(item for item in status["advisories"]
+                       if item["code"] == "core_arrangements_incomplete")
+    assert "1 项核心安排待补地点或时间" in arrangement["label"]
+    assert plan.delivery_gaps()[0]["missing"] == ["place", "start_time"]
+
+
+def test_working_view_does_not_upgrade_partial_readiness_to_predicted_complete(composition):
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = copy_draft(
+        composition.persistence.planning_store.draft,
+        requirements=_requirements(
+            departure_location="西安", travel_days=1, travel_mode="public_transport"))
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "poi", "title": "待核实活动",
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    plan = ActivityPlan.from_payload(payload)
+    view = working_view(
+        draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+        SimpleNamespace(revision_id="rev-gap", payload=payload), plan,
+        report_prediction={"readiness": "complete", "reason": "core_requirements_satisfied"})
+    assert view["delivery"]["report_readiness"] == "partial"
 
 
 def test_unknown_travel_days_never_claims_complete(composition):

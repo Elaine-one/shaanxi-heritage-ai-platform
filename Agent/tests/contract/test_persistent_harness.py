@@ -2185,8 +2185,9 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
                     "fill-days", "replace_itinerary_days", expected_draft_version=1,
                     expected_revision_id=revision.revision_id,
                     days=[{"day_index": day, "items": [
-                        {"kind": "rest" if day in (3, 4) else "poi", "title": (
-                            "留在当地休息，自由活动" if day in (3, 4) else "当地走访")}
+                        {"kind": "rest", "title": "留在当地休息，自由活动"} if day in (3, 4)
+                        else {"kind": "poi", "title": "当地走访", "start_time": "10:00",
+                              "place": {"place_id": "西安", "name": "西安"}}
                     ]} for day in range(1, 7)])], token_usage=4)
             return await super().step(request)
 
@@ -2195,6 +2196,7 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
             "save-return", "replace_itinerary_days", expected_draft_version=1,
             expected_revision_id=None,
             days=[{"day_index": 7, "items": [{"kind": "transport", "title": "返程",
+                "start_time": "18:00",
                 "origin": {"place_id": "西安", "name": "西安"},
                 "destination": {"place_id": "兴平", "name": "兴平"}, "mode": "driving"}]}])], token_usage=4),
         ModelResponse(content="七天都安排好了。", done=True, token_usage=4),

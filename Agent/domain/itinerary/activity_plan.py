@@ -216,6 +216,12 @@ _ACTIONABLE_FINDING_CODES = frozenset({
 #: 报告与工作稿共同口径：只有这两类交通方式有 provider 路线测量契约。
 REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
 
+#: 正式交付的核心结构化缺口口径（框架阶段允许保留，报告与就绪据此降级预览）：
+#: - 需要具体地点：heritage/poi/dining/lodging；optional 是可跳过候选，rest 无需地点；
+#: - 需要建议时间：heritage/poi/transport；dining/lodging/rest 可灵活安排。
+_DELIVERABLE_PLACE_KINDS = frozenset({"heritage", "poi", "dining", "lodging"})
+_DELIVERABLE_TIME_KINDS = frozenset({"heritage", "poi", "transport"})
+
 _IMPLICIT_MOVE_LIMIT = 20
 
 
@@ -383,6 +389,28 @@ class ActivityPlan(Value):
         """需用户动作才能消除的发现项（报告卡 pending_count 的唯一口径）。"""
         return tuple(f for f in self.findings(return_fact=return_fact)
                      if f.code in _ACTIONABLE_FINDING_CODES)
+
+    def delivery_gaps(self) -> tuple[dict, ...]:
+        """正式交付前仍需补齐的核心结构化缺口（只读派生，不改 schema）。
+
+        与 ``findings`` 的区别：``findings`` 面向工作稿/用户待核实（含可选/餐饮等
+        宽口径）；这里只回答“现在能否称为完整可执行攻略”，供报告评估、工作稿
+        就绪与规划完成缺口共用同一口径。框架阶段允许这些缺口存在并可保存；
+        真实未知只保留提示，不逼模型虚构地点/时间。
+        """
+        gaps = []
+        for day in self.days:
+            for item in day.items:
+                missing = []
+                if item.kind in _DELIVERABLE_PLACE_KINDS and item.place is None:
+                    missing.append("place")
+                if item.kind in _DELIVERABLE_TIME_KINDS and item.start_time is None:
+                    missing.append("start_time")
+                if missing:
+                    gaps.append({"day": day.day_index, "activity_id": item.activity_id,
+                                 "title": item.title, "kind": item.kind,
+                                 "missing": missing})
+        return tuple(gaps)
 
     def return_fact(self, scope=None):
         """统一返程推导；未注入 scope 时按结构性身份假设，结果显式标记。"""

@@ -30,6 +30,8 @@ FINDING_CATEGORIES = {
     "empty_itinerary": "info",
 }
 
+_DELIVERY_GAP_LABELS = {"place": "具体地点", "start_time": "建议时间"}
+
 def finding_category(code: str) -> str:
     return FINDING_CATEGORIES.get(str(code), "verification")
 
@@ -107,6 +109,14 @@ def planning_completion_gap(draft, itinerary) -> str | None:
                      and item_kinds.get(finding.activity_id) != "optional"]
         if conflicts:
             return "；".join(conflicts[:3])
+        gaps = list(itinerary.delivery_gaps())
+        if gaps:
+            first = gaps[0]
+            missing = "、".join(
+                _DELIVERY_GAP_LABELS.get(field, field)
+                for field in first.get("missing") or ())
+            return (f"已保存目前的安排，还有 {len(gaps)} 项核心安排缺具体地点或建议时间"
+                    f"（如第 {first['day']} 天「{first['title']}」缺{missing}）。")
     return None
 
 
@@ -151,6 +161,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     return_gap = bool(
         itinerary is not None and itinerary.round_trip_required
         and return_fact is not None and return_fact.status != "known")
+    delivery_gaps = list(itinerary.delivery_gaps()) if itinerary is not None else []
 
     # blocker 文案写给游客——用"当前行程"而非内部对象名；诊断定位由
     # code 承担。
@@ -178,7 +189,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         report_readiness = "blocked"
     elif decision_conflicts:
         report_readiness = "needs_decision"
-    elif missing_days or route_gap or return_gap or not requested:
+    elif missing_days or route_gap or return_gap or delivery_gaps or not requested:
         report_readiness = "partial"
     else:
         report_readiness = "complete"
@@ -229,6 +240,14 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
             "label": f"{len(other_verification)} 项待核实",
             "message": "部分活动地点或返程归属尚未核实；报告会如实标注，不阻塞保存或生成。",
         })
+    if delivery_gaps:
+        advisories.append({
+            "code": "core_arrangements_incomplete",
+            "label": f"{len(delivery_gaps)} 项核心安排待补地点或时间",
+            "message": "部分核心活动还没有具体地点或建议时间；可以先保存框架并继续补齐，"
+                       "报告会按预览标注，不阻塞继续完善。",
+            "next_step": "补齐核心活动的地点与建议时间后再生成最终攻略。",
+        })
     advisories.extend({
         "code": "requirement_missing",
         "label": label,
@@ -256,20 +275,23 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     }
 
 
-def _delivery_with_prediction(delivery, report_prediction):
-    """用报告层的同一三态预测校准报告就绪，避免前后端各自推导。
+_READINESS_RANK = {"complete": 0, "partial": 1, "needs_decision": 2}
 
-    预测只覆盖工作稿来源本身（路线/开放时间/日期/返程）；用户在报告请求中
-    新增的核心要求属于“用户目标满足”，由报告目标形成与报告评估判定。
+
+def _delivery_with_prediction(delivery, report_prediction):
+    """用报告层的同一三态预测校准报告就绪，取两者中更保守的结论。
+
+    预测覆盖工作稿来源本身（路线/开放时间/日期/返程/核心计划缺口）；
+    报告用户核心要求由报告目标形成与报告评估判定。预测不得把本地已判
+    partial/needs_decision 的工作稿覆盖回 complete。
     """
     if not isinstance(report_prediction, dict) or delivery.get("blockers"):
         return delivery
     readiness = report_prediction.get("readiness")
-    if readiness not in {"complete", "partial", "needs_decision"}:
+    if readiness not in _READINESS_RANK:
         return delivery
-    if (readiness == "complete" and delivery.get("report_readiness") == "partial"
-            and delivery.get("state_label") == "行程天数未确定"):
-        # 行程天数未知时报告层也没有完整依据，不能由预测覆盖成 complete。
+    current = delivery.get("report_readiness")
+    if _READINESS_RANK[readiness] < _READINESS_RANK.get(current, 0):
         return delivery
     delivery["report_readiness"] = readiness
     reason = report_prediction.get("reason")

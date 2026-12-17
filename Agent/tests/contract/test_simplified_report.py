@@ -702,6 +702,38 @@ def test_unplaced_lodging_is_partial_and_never_renders_unknown():
     assert "2 晚尚未确定地点" in facts_text
 
 
+def test_core_schedule_gaps_make_report_partial_but_keep_preview_usable():
+    payload = _payload(start=None, duration=30)
+    payload["days"][0]["items"][0].pop("place")
+    plan = ActivityPlan.from_payload(payload)
+    days = build_report_days(payload, _records())
+    shown = days[0]["items"][0]
+    assert shown["time"] == "时间未定"
+    assert "缺少具体地点" in shown["warning"]
+    assert "建议时间未定" in shown["warning"]
+    assert plan.delivery_gaps()[0]["missing"] == ["place", "start_time"]
+    assessment, details = assess_report(plan, days)
+    assert assessment == "partial"
+    assert details["reason"] == "core_arrangements_incomplete"
+    assert details["gap_count"] == 1
+    facts = build_trip_facts(payload, _records())
+    assert facts["structure"]["gap_count"] == 1
+
+
+def test_optional_candidate_without_place_does_not_downgrade_complete():
+    payload = _payload(start="14:00", duration=30)
+    payload["days"][0]["items"].append({
+        "activity_id": "opt1", "kind": "optional", "title": "晚间演出（场次待核实）",
+        "provenance": {"source": "model"},
+    })
+    plan = ActivityPlan.from_payload(payload)
+    assert plan.delivery_gaps() == ()
+    days = build_report_days(payload, _records())
+    assessment, details = assess_report(plan, days)
+    assert assessment == "complete"
+    assert details["reason"] == "core_requirements_satisfied"
+
+
 def test_route_verification_failure_makes_report_partial_not_needs_decision():
     from Agent.orchestration.simplified_report import (
         assess_report, build_report_days, build_trip_facts,

@@ -363,6 +363,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         route_status = "unverified_source"
     else:
         route_status = "mixed_provenance"
+    delivery_gaps = list(plan.delivery_gaps())
     return {
         "_place_scope": place_scope,
         "day_count": day_count,
@@ -383,6 +384,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "unknown_total_km": round(unknown_km, 1),
                   "rows": route_rows, "unverified": unverified,
                   "advisory": advisory, "advisory_count": len(advisory)},
+        "structure": {"gap_count": len(delivery_gaps),
+                      "gaps": delivery_gaps[:8]},
     }
 
 
@@ -553,13 +556,23 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     route_text = _route_of(item, records)
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
             schedule_note = _performance_schedule_note(item, records, day.get("plan_date"))
-            warning = "；".join(value for value in (opening_warning, route_warning) if value)
+            structure_gaps = []
+            if (item.get("kind") in {"heritage", "poi", "dining", "lodging"}
+                    and item.get("place") is None):
+                structure_gaps.append("缺少具体地点，出发前需确认")
+            if (item.get("kind") in {"heritage", "poi", "transport"} and start is None):
+                structure_gaps.append("建议时间未定")
+            warning = "；".join(value for value in (
+                opening_warning, route_warning, *structure_gaps) if value)
             optional = item.get("kind") == "optional"
+            fixed_time_kind = item.get("kind") in {"heritage", "poi", "transport"}
             entry = {
                 "kind": item.get("kind"),
                 "kind_cn": _KIND_CN.get(item.get("kind"), item.get("kind")),
                 "title": item.get("title"), "place": place,
-                "time": _hhmm(start) if start is not None else "灵活",
+                "time": (_hhmm(start) if start is not None else
+                         ("时间未定" if fixed_time_kind else "灵活")),
+                "structure_gaps": structure_gaps,
                 "time_label": "建议" if schedule_note and start is not None else "",
                 "end_time": _hhmm(end) if end is not None else "",
                 "route": route_text,
@@ -805,6 +818,13 @@ def assess_report(plan: ActivityPlan, days: list[dict],
             advisories.append(requirement.statement)
     if plan.round_trip_required and fact.status != "known":
         return "partial", {"reason": "return_unverified"}
+    delivery_gaps = list(plan.delivery_gaps())
+    if delivery_gaps:
+        return "partial", {"reason": "core_arrangements_incomplete",
+                           "gap_count": len(delivery_gaps),
+                           "gaps": delivery_gaps[:10],
+                           "optional_conflicts": [item for item in conflicts if item["optional"]],
+                           "advisories": advisories}
     return "complete", {"reason": "core_requirements_satisfied",
                         "optional_conflicts": [item for item in conflicts if item["optional"]],
                         "advisories": advisories}

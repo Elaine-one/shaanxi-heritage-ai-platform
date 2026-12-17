@@ -76,6 +76,17 @@ def _trip_facts_text(facts) -> str:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
+    structure = (facts or {}).get("structure") or {}
+    gap_count = int(structure.get("gap_count") or 0)
+    if gap_count:
+        labels = {"place": "具体地点", "start_time": "建议时间"}
+        rows = []
+        for row in (structure.get("gaps") or [])[:4]:
+            missing = "、".join(labels.get(field, field)
+                               for field in row.get("missing") or ())
+            rows.append(f"第{row.get('day')}天「{row.get('title')}」缺{missing}")
+        parts.append(f"核心安排仍有 {gap_count} 项缺口（" + "；".join(rows) + "），"
+                     "正文必须如实标注为待补齐，不要写成已可执行")
     return " 服务端行程事实（只读，正文必须原样使用，不要自行加减或估算）：" + "；".join(parts) + "。"
 
 
