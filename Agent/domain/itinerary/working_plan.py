@@ -1,6 +1,7 @@
 """Owner-scoped read model for immutable working revisions."""
 from Agent.core.contracts import ErrorCode
 from Agent.domain.itinerary.activity_plan import (
+    DELIVERY_GAP_LABELS,
     REQUIRED_ROUTE_MEASUREMENT_MODES,
     ActivityPlan,
     Place,
@@ -31,7 +32,6 @@ FINDING_CATEGORIES = {
     "empty_itinerary": "info",
 }
 
-_DELIVERY_GAP_LABELS = {"place": "具体地点", "start_time": "建议时间"}
 
 def finding_category(code: str) -> str:
     return FINDING_CATEGORIES.get(str(code), "verification")
@@ -120,7 +120,7 @@ def planning_completion_gap(draft, itinerary) -> str | None:
         if gaps:
             first = gaps[0]
             missing = "、".join(
-                _DELIVERY_GAP_LABELS.get(field, field)
+                DELIVERY_GAP_LABELS.get(field, field)
                 for field in first.get("missing") or ())
             return (f"已保存目前的安排，还有 {len(gaps)} 项核心安排缺具体地点或建议时间"
                     f"（如第 {first['day']} 天「{first['title']}」缺{missing}）。")

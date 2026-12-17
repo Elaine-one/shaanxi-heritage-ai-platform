@@ -5,6 +5,7 @@ import logging
 from Agent.runtime.task_policy import TaskContract
 
 _LOG = logging.getLogger(__name__)
+from Agent.domain.itinerary.activity_plan import DELIVERY_GAP_LABELS
 from Agent.domain.plan_artifacts.report_operation import settlement_operation_outcome
 
 
@@ -122,10 +123,9 @@ def _trip_facts_text(facts) -> str:
                      + "；备选未确定时该段不成立，正文须如实标注条件或建议改为从上一项确定安排出发")
     gap_count = int(structure.get("gap_count") or 0)
     if gap_count:
-        labels = {"place": "具体地点", "start_time": "建议时间"}
         rows = []
         for row in (structure.get("gaps") or [])[:4]:
-            missing = "、".join(labels.get(field, field)
+            missing = "、".join(DELIVERY_GAP_LABELS.get(field, field)
                                for field in row.get("missing") or ())
             rows.append(f"第{row.get('day')}天「{row.get('title')}」缺{missing}")
         parts.append(f"核心安排仍有 {gap_count} 项缺口（" + "；".join(rows) + "），"

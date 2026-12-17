@@ -221,6 +221,17 @@ REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
 #: - 需要建议时间：heritage/poi/transport；dining/lodging/rest 可灵活安排。
 _DELIVERABLE_PLACE_KINDS = frozenset({"heritage", "poi", "dining", "lodging"})
 _DELIVERABLE_TIME_KINDS = frozenset({"heritage", "poi", "transport"})
+DELIVERY_GAP_LABELS = {"place": "具体地点", "start_time": "建议时间"}
+
+
+def delivery_gap_fields(kind: str | None) -> tuple[str, ...]:
+    """某一活动类型需要哪些交付结构化字段（地点/建议时间）。"""
+    fields = []
+    if kind in _DELIVERABLE_PLACE_KINDS:
+        fields.append("place")
+    if kind in _DELIVERABLE_TIME_KINDS:
+        fields.append("start_time")
+    return tuple(fields)
 
 _IMPLICIT_MOVE_LIMIT = 20
 
@@ -434,9 +445,10 @@ class ActivityPlan(Value):
         for day in self.days:
             for item in day.items:
                 missing = []
-                if item.kind in _DELIVERABLE_PLACE_KINDS and item.place is None:
+                fields = delivery_gap_fields(item.kind)
+                if "place" in fields and item.place is None:
                     missing.append("place")
-                if item.kind in _DELIVERABLE_TIME_KINDS and item.start_time is None:
+                if "start_time" in fields and item.start_time is None:
                     missing.append("start_time")
                 if missing:
                     gaps.append({"day": day.day_index, "activity_id": item.activity_id,

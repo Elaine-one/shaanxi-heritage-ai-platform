@@ -22,6 +22,7 @@ import markdown
 from Agent.domain.itinerary.activity_plan import (
     REQUIRED_ROUTE_MEASUREMENT_MODES,
     ActivityPlan,
+    delivery_gap_fields,
 )
 from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
 from Agent.domain.itinerary.place_identity import same_route_endpoint
@@ -626,11 +627,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     route_text = _route_of(item, records)
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
             schedule_note = _performance_schedule_note(item, records, day.get("plan_date"))
+            gap_fields = delivery_gap_fields(item.get("kind"))
             structure_gaps = []
-            if (item.get("kind") in {"heritage", "poi", "dining", "lodging"}
-                    and item.get("place") is None):
+            if "place" in gap_fields and item.get("place") is None:
                 structure_gaps.append("缺少具体地点，出发前需确认")
-            if (item.get("kind") in {"heritage", "poi", "transport"} and start is None):
+            if "start_time" in gap_fields and start is None:
                 structure_gaps.append("建议时间未定")
             dependency = dependency_rows.get((day.get("day_index"), item.get("activity_id")))
             if dependency:
@@ -640,7 +641,7 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             warning = "；".join(value for value in (
                 opening_warning, route_warning, *structure_gaps) if value)
             optional = item.get("kind") == "optional"
-            fixed_time_kind = item.get("kind") in {"heritage", "poi", "transport"}
+            fixed_time_kind = "start_time" in gap_fields
             entry = {
                 "kind": item.get("kind"),
                 "kind_cn": _KIND_CN.get(item.get("kind"), item.get("kind")),
