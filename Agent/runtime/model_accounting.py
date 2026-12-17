@@ -93,13 +93,17 @@ class AttemptAccounting:
                 actual_tokens=usage.total_tokens, reserved_tokens=self.reservation))
             raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED,
                 message="模型实际用量超过受控预留，任务已停止")
-        self.budget.record(dict(phase="settled", call_id=self.call_id, attempt=self.attempt,
+        settled = dict(phase="settled", call_id=self.call_id, attempt=self.attempt,
             actual_tokens=usage.total_tokens, prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             # 计费口径：provider 前缀缓存命中必须随用量落库，否则只能看到
             # prompt 总数，无法区分"重复注入"与"实际计费输入"。
             cached_tokens=getattr(usage, "cached_tokens", None),
-            reserved_tokens=self.reservation))
+            reserved_tokens=self.reservation)
+        reasoning = getattr(usage, "reasoning_tokens", None)
+        if reasoning is not None:
+            settled["reasoning_tokens"] = reasoning
+        self.budget.record(settled)
         self.charged += usage.total_tokens - self.reservation
         self.consumed = usage.total_tokens
 

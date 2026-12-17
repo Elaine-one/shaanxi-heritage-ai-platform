@@ -152,6 +152,20 @@ class TestResponsesComplete:
             "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150,
         }
 
+    async def test_usage_details_cache_and_reasoning_are_preserved(self):
+        transport = _transport(lambda req: httpx.Response(200, json={
+            "status": "completed", "output": [], "usage": {
+                "input_tokens": 120, "output_tokens": 30, "total_tokens": 150,
+                "input_tokens_details": {"cached_tokens": 96},
+                "output_tokens_details": {"reasoning_tokens": 12},
+            }}))
+        result = await transport.complete(_ModelHttpPayload({"input": []}, "t"))
+        assert result["usage"] == {
+            "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150,
+            "prompt_tokens_details": {"cached_tokens": 96},
+            "completion_tokens_details": {"reasoning_tokens": 12},
+        }
+
     async def test_incomplete_maps_to_length(self):
         transport = _transport(lambda req: httpx.Response(200, json={
             "status": "incomplete",

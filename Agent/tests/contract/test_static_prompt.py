@@ -161,6 +161,18 @@ class TestCachedTokens:
                          "total_tokens": 110,
                          "prompt_cache_hit_tokens": 200})
 
+    def test_reasoning_tokens_whitelist_and_bounds(self):
+        usage = self._parse({"prompt_tokens": 100, "completion_tokens": 10,
+                             "total_tokens": 110,
+                             "completion_tokens_details": {"reasoning_tokens": 7}})
+        assert usage.reasoning_tokens == 7
+        assert self._parse({"prompt_tokens": 100, "completion_tokens": 10,
+                            "total_tokens": 110}).reasoning_tokens is None
+        with pytest.raises(ModelProviderFailureError):
+            self._parse({"prompt_tokens": 100, "completion_tokens": 10,
+                         "total_tokens": 110,
+                         "completion_tokens_details": {"reasoning_tokens": 11}})
+
     def test_model_response_compat_with_cached_usage(self):
         usage = ModelTokenUsage(prompt_tokens=10, completion_tokens=1,
                                 total_tokens=11, cached_tokens=9)

@@ -624,6 +624,8 @@ class ModelTokenUsage:
     completion_tokens: int
     total_tokens: int
     cached_tokens: int | None = None
+    #: 输出中的推理 token（provider 上报时记录；completion_tokens 的子集）。
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1372,11 +1374,26 @@ class ResponsesTransport:
         }
         usage = data.get("usage")
         if isinstance(usage, dict):
-            result["usage"] = {
+            mapped = {
                 "prompt_tokens": usage.get("input_tokens"),
                 "completion_tokens": usage.get("output_tokens"),
                 "total_tokens": usage.get("total_tokens"),
             }
+            input_details = usage.get("input_tokens_details")
+            if (isinstance(input_details, dict)
+                    and isinstance(input_details.get("cached_tokens"), int)
+                    and not isinstance(input_details.get("cached_tokens"), bool)
+                    and input_details.get("cached_tokens") >= 0):
+                mapped["prompt_tokens_details"] = {
+                    "cached_tokens": input_details["cached_tokens"]}
+            output_details = usage.get("output_tokens_details")
+            if (isinstance(output_details, dict)
+                    and isinstance(output_details.get("reasoning_tokens"), int)
+                    and not isinstance(output_details.get("reasoning_tokens"), bool)
+                    and output_details.get("reasoning_tokens") >= 0):
+                mapped["completion_tokens_details"] = {
+                    "reasoning_tokens": output_details["reasoning_tokens"]}
+            result["usage"] = mapped
         return result
 
     async def stream(self, payload: Mapping[str, Any]):
@@ -1698,11 +1715,21 @@ class OpenAICompatibleProvider:
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.USAGE_INVALID
             )
+        reasoning: int | None = None
+        completion_details = raw.get("completion_tokens_details")
+        if isinstance(completion_details, dict):
+            reasoning = self._cached_tokens_value(
+                completion_details.get("reasoning_tokens"))
+        if reasoning is not None and reasoning > values[1]:
+            raise ModelProviderFailureError(
+                ModelProviderFailureKind.USAGE_INVALID
+            )
         return ModelTokenUsage(
             prompt_tokens=values[0],
             completion_tokens=values[1],
             total_tokens=values[2],
             cached_tokens=cached,
+            reasoning_tokens=reasoning,
         )
 
     @staticmethod
