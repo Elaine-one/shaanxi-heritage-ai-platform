@@ -348,14 +348,14 @@ class _MergingModel(Model):
             data = json.loads(request.user_input)
             previous = data.get("previous_summary")
             items = []
-            if previous is not None:
-                self.previous_seen.append(previous)
-                if self.merge_previous:
-                    items.extend(previous.get("items") or [])
-            if not items:
+            if previous is None:
                 items.append({"kind": "constraint",
                               "text": "第6天回西安，第7天休息；未核实演出。",
                               "source_sequences": [1]})
+            else:
+                self.previous_seen.append(previous)
+                if self.merge_previous:
+                    items.extend(previous.get("items") or [])
             messages = data.get("messages") or []
             seq = messages[0]["sequence"] if messages else 2
             items.append({"kind": "evidence",
@@ -370,42 +370,85 @@ def _managed_with_policy(model, threads, transcript, store, policy):
         summary_store=store, policy=policy)
 
 
+def _long_policy():
+    return ConversationContextPolicy(history_tokens=300, recent_tokens=30,
+                                     chunk_tokens=4000, max_chunks_per_step=1)
+
+
+def _append_dialogue(transcript, thread_id, pairs):
+    seq = len(transcript.list_messages(thread_id)) + 1
+    for user_text, assistant_text in pairs:
+        transcript.append(TranscriptMessage(thread_id=thread_id, message_id=str(uuid4()),
+            sequence=seq, role="user", content=user_text))
+        seq += 1
+        transcript.append(TranscriptMessage(thread_id=thread_id, message_id=str(uuid4()),
+            sequence=seq, role="assistant", content=assistant_text))
+        seq += 1
+
+
 def test_second_compaction_merges_previous_summary_and_preserves_user_decision():
     """连续两次压缩：第二次摘要看到 previous_summary；忠实合并保留关键用户约束。"""
     threads, transcript, store, request = fixture()
-    policy = ConversationContextPolicy(history_tokens=500, recent_tokens=100,
-                                       chunk_tokens=250, max_chunks_per_step=1)
+    policy = _long_policy()
     inner = _MergingModel(merge_previous=True)
     compactor = _managed_with_policy(inner, threads, transcript, store, policy)
     asyncio.run(compactor.step(request))
     first = store.head(thread_id=request.thread_id, actor_user_id="owner")
     assert first is not None and 1 <= first.through_sequence < 14
-    through = [first.through_sequence]
-    for _ in range(12):
+    _append_dialogue(transcript, request.thread_id, [
+        ("继续：第7天休息，不去华山。", "好的，已记录。"),
+        ("补充：预算控制在1500元。", "已记录。"),
+        ("同行两人。", "已记录。"),
+        ("第7天下午回西安。", "已记录。"),
+    ])
+    for _ in range(6):
         asyncio.run(compactor.step(replace(request, run_id=str(uuid4()))))
         head = store.head(thread_id=request.thread_id, actor_user_id="owner")
-        if head.summary_id != first.summary_id or head.through_sequence > through[-1]:
-            through.append(head.through_sequence)
-        if head.through_sequence >= 13 and head.previous_summary_id is not None:
+        if head is not None and head.previous_summary_id is not None:
             break
-        if head.previous_summary_id is None:
-            break
-    # 至少发生第二次压缩，且其请求携带旧摘要
     assert inner.previous_seen, "连续压缩未携带 previous_summary"
-    assert len(set(through)) >= 2 or inner.previous_seen
     final_head = store.head(thread_id=request.thread_id, actor_user_id="owner")
     assert final_head is not None
+    assert final_head.previous_summary_id is not None
     texts = [item.text for item in final_head.content.items]
     assert any("第6天回西安" in text for text in texts), texts
-    # 原始消息仍完整保留在 transcript（append-only 真相源）
-    originals = transcript.list_messages(request.thread_id)
-    assert any("第6天回西安" in (message.content or "") for message in originals)
+    main_calls = [call for call in inner.calls if call.context_mode != "isolated"]
+    assert "第6天回西安" in main_calls[-1].context.ordered_text
+    assert "已压缩范围内的最近用户原话" in main_calls[-1].context.ordered_text
+
+
+def test_user_message_fidelity_survives_dropped_summary_merge():
+    """即使摘要模型丢弃旧条目（drop_old），近期用户原话保真层仍保留关键否决。"""
+    threads, transcript, store, request = fixture()
+    policy = _long_policy()
+    asyncio.run(_managed_with_policy(
+        _MergingModel(merge_previous=True), threads, transcript, store, policy).step(request))
+    first = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert first is not None
+    _append_dialogue(transcript, request.thread_id, [
+        ("否决：不去华山，改为东湖公园散步。", "好的，已记录不去华山。"),
+        ("补充：第7天下午回西安。", "已记录。"),
+        ("预算控制在1500元。", "已记录。"),
+        ("同行两人。", "已记录。"),
+    ])
+    inner = _MergingModel(merge_previous=False)
+    compactor = _managed_with_policy(inner, threads, transcript, store, policy)
+    for _ in range(6):
+        asyncio.run(compactor.step(replace(request, run_id=str(uuid4()))))
+    main_calls = [call for call in inner.calls if call.context_mode != "isolated"]
+    visible = main_calls[-1].context.ordered_text
+    assert "否决：不去华山" in visible
+    assert "已压缩范围内的最近用户原话" in visible
+    final_head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert final_head is not None
+    # 摘要（drop_old）已丢掉旧约束，但用户原话层仍可恢复该否决与近期决定
+    assert not any("第6天回西安" in item.text for item in final_head.content.items)
+    assert "预算控制在1500元" in visible
 
 
 def test_compaction_rejects_summary_over_24_items():
     threads, transcript, store, request = fixture()
-    policy = ConversationContextPolicy(history_tokens=500, recent_tokens=100,
-                                       chunk_tokens=250, max_chunks_per_step=1)
+    policy = _long_policy()
 
     class TooMany(Model):
         async def step(self, request):
