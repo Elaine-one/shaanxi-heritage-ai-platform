@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import hashlib
 import html as html_lib
 from pathlib import Path
@@ -20,7 +21,14 @@ from Agent.orchestration.simplified_report import (
 )
 
 PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-1"
-_INTERNAL_TERMS = (("工作稿", "行程"), ("研究记录", "资料"), ("冻结行程", "当前行程"))
+_INTERNAL_TERMS = (
+    ("本会话路线查询", "地图路线查询"),
+    ("本会话天气查询", "天气预报查询"),
+    ("本会话", "本次行程"),
+    ("工作稿", "行程"),
+    ("研究记录", "资料"),
+    ("冻结行程", "当前行程"),
+)
 
 
 def _public_text(text) -> str:
@@ -108,25 +116,65 @@ def _route_line_html(days: list[dict]) -> str:
     return "".join(rows)
 
 
+_SVG_LABEL_SEPARATORS = re.compile(r"\s*[·:：→，,、/]\s*")
+_SVG_LABEL_MAX_CHARS = 8
+_SVG_LINE_HEIGHT = 16
+
+
+def _svg_label(day: dict) -> tuple[list[str], str]:
+    """路线图标签：优先用当日主题；按分隔符/长度换行，不硬截断名称。"""
+    raw = str(day.get("theme") or "").strip()
+    if not raw:
+        raw = _day_primary(day) or f"第 {day.get('day')} 天"
+    parts = [part.strip() for part in _SVG_LABEL_SEPARATORS.split(raw) if part.strip()]
+    if not parts:
+        parts = [raw]
+    lines: list[str] = []
+    current = ""
+    for part in parts:
+        chunks = [part[index:index + _SVG_LABEL_MAX_CHARS]
+                  for index in range(0, len(part), _SVG_LABEL_MAX_CHARS)] or [part]
+        for chunk in chunks:
+            if not current:
+                current = chunk
+            elif len(current) + 1 + len(chunk) <= _SVG_LABEL_MAX_CHARS:
+                current = current + "·" + chunk
+            else:
+                lines.append(current)
+                current = chunk
+    if current:
+        lines.append(current)
+    return lines, raw
+
+
 def _route_map_svg(days: list[dict]) -> str:
     if not days:
         return ""
     count = max(2, len(days))
     width = max(420, 120 * count + 80)
-    height = 220
+    label_rows = [_svg_label(day) for day in days]
+    max_lines = max((len(lines) for lines, _raw in label_rows), default=1)
+    height = 220 + max(0, max_lines - 5) * _SVG_LINE_HEIGHT
     step = (width - 120) / max(1, count - 1)
     xs = [60 + i * step for i in range(count)]
-    path = "M" + " L".join(f"{x:.1f} {height//2}" for x in xs)
+    center = 110
+    path = "M" + " L".join(f"{x:.1f} {center}" for x in xs)
     dots, labels = [], []
-    for index, (day, x) in enumerate(zip(days, xs)):
-        label = _day_primary(day)
-        dots.append(f'<circle cx="{x:.1f}" cy="{height//2}" r="5" fill="currentColor"/>')
-        dots.append(f'<circle cx="{x:.1f}" cy="{height//2}" r="12" fill="none" '
+    for index, (x, (lines, raw)) in enumerate(zip(xs, label_rows)):
+        dots.append(f'<circle cx="{x:.1f}" cy="{center}" r="5" fill="currentColor"/>')
+        dots.append(f'<circle cx="{x:.1f}" cy="{center}" r="12" fill="none" '
                     f'stroke="currentColor"/>')
-        label_y = height//2 - 22 if index % 2 == 0 else height//2 + 38
-        labels.append(f'<text x="{x:.1f}" y="{label_y}" text-anchor="middle" '
-                      f'font-family="Songti SC, STSong, serif" font-size="14" '
-                      f'fill="#26231d">{html_lib.escape(label[:12])}</text>')
+        if index % 2 == 0:
+            first_y = center - 22 - (len(lines) - 1) * _SVG_LINE_HEIGHT
+        else:
+            first_y = center + 38
+        spans = "".join(
+            f'<tspan x="{x:.1f}" y="{first_y + row * _SVG_LINE_HEIGHT}">'
+            f'{html_lib.escape(line)}</tspan>'
+            for row, line in enumerate(lines))
+        labels.append(f'<text text-anchor="middle" font-family="Songti SC, STSong, serif" '
+                      f'font-size="13" fill="#26231d"><title>{html_lib.escape(raw)}</title>'
+                      f'{spans}</text>')
     return (f'<svg viewBox="0 0 {width:.0f} {height}" role="img" aria-label="路线示意">'
             f'<g fill="none" stroke="#d7cbb8"><path d="{path}" stroke="currentColor" '
             f'stroke-width="1.4"/>{"".join(dots)}</g>{"".join(labels)}</svg>')

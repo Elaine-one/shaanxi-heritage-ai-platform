@@ -1108,6 +1108,30 @@ def test_qinqiang_venue_gets_suggestion_label_and_museum_is_not_a_performance():
     assert museum_days[0]["items"][0]["schedule_note"] == ""
 
 
+def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
+    from pathlib import Path
+    from Agent.orchestration.professional_report import render_professional_report_html
+    days = [{
+        "day": 1, "date": "2026-12-18", "theme": "西安出发 · 抵达华州区 · 休整",
+        "items": [{"kind": "poi", "kind_cn": "地点", "title": "渭南市华州区明清皮影博物馆",
+                   "place": "渭南市华州区明清皮影博物馆", "time": "09:30", "time_label": "",
+                   "end_time": "", "route": "", "warning": "", "schedule_note": "",
+                   "optional": False, "executable": True}],
+        "inactive_items": [],
+    }]
+    sections = parse_commentary("## 总览" + chr(10) + "概述" + chr(10) + "### 第 1 天" + chr(10) + "内容",
+                                required_days=1)
+    html = render_professional_report_html(days, sections, title="标题", meta="",
+                                           assessment="complete")
+    assert "<tspan" in html
+    assert "西安出发" in html and "抵达华州区" in html
+    assert "西安出发，公共交通前往渭" not in html
+    assert "<title>西安出发 · 抵达华州区 · 休整</title>" in html
+    template = (Path(__file__).resolve().parents[2]
+                / "infrastructure" / "rendering" / "templates" / "professional_report.html").read_text(encoding="utf-8")
+    assert ".cover-art svg text{display:none}" not in template
+
+
 def test_professional_template_maps_dynamic_days_facts_and_status():
     payload, records = _trip_payload(reverse_day4=True)
     for record in records:
