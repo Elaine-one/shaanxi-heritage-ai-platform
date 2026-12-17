@@ -251,3 +251,29 @@ def test_out_of_order_time_error_names_previous_activity_and_start():
         ])], departure=place("甲城"))
     message = str(error.value)
     assert "09:00" in message and "09:30" in message and "上午活动" in message
+
+
+def test_lodging_area_without_place_and_nights_span_cover_expected_nights():
+    from Agent.domain.itinerary.activity_plan import lodging_coverage
+    plan = parse([
+        {"day_index": 1, "items": [activity(
+            "lodging", title="住宿区域待定", lodging_arrangement="area", nights=2)]},
+        {"day_index": 3, "items": [transport("西安", "西安")]},
+    ], requested_days=3, round_trip_required=True, departure=place("西安"))
+    cov = lodging_coverage(plan, 2)
+    assert cov["expected_nights"] == 2
+    assert cov["area_nights"] == 2
+    assert cov["unresolved_nights"] == 0
+    assert cov["status"] == "confirmed"
+    assert cov["stays"][0]["nights"] == 2
+
+
+def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodging():
+    from Agent.domain.itinerary.activity_plan import lodging_coverage
+    plan = parse([{"day_index": 1, "items": [activity(
+        "lodging", title="酒店待定", lodging_arrangement="hotel")]}],
+        requested_days=2, round_trip_required=False, departure=place("西安"))
+    cov = lodging_coverage(plan, 1)
+    assert cov["unplaced_nights"] == 1
+    with pytest.raises(ValidationError):
+        parse([{"day_index": 1, "items": [activity("rest", title="休息", nights=2)]}])

@@ -108,6 +108,9 @@ class Activity(Value):
     # 仅 lodging 使用：显式区分具体酒店/住宿区域/用户自行安排/无需住宿
     # （夜间交通等）；未声明时由地点证据与保守规则派生，不猜已确认酒店。
     lodging_arrangement: Literal["hotel", "area", "self_arranged", "none"] | None = None
+    # 仅 lodging 使用：本条住宿连续覆盖的晚数（默认 1）。连续同地点住宿
+    # 可一次写 nights=2，不必逐晚重复条目；起算夜仍是该活动所在日。
+    nights: int | None = Field(default=None, ge=1, le=60)
 
     @field_validator("start_time")
     @classmethod
@@ -134,6 +137,8 @@ class Activity(Value):
             raise ValueError("非遗身份只能用于非遗活动")
         if self.lodging_arrangement is not None and self.kind != "lodging":
             raise ValueError("只有住宿活动可以声明住宿方式")
+        if self.nights is not None and self.kind != "lodging":
+            raise ValueError("只有住宿活动可以声明连续晚数 nights")
         if self.kind == "transport":
             if self.origin is None or self.destination is None or self.mode is None:
                 raise ValueError("交通活动需要起点、终点和方式")
@@ -308,19 +313,26 @@ def lodging_coverage(plan, expected_nights: int, *,
                      hotel_place_keys=frozenset()) -> dict:
     """按实际夜次派生住宿覆盖；区分酒店/区域/未定地点/未安排/自行安排。
 
-    第 i 天的 lodging 活动只覆盖第 i 晚（出发日之后的连续夜晚）。连续同地点
-    住宿合并为 stay 展示，不凭空推断未写出的夜次；没有 lodging 活动的夜晚
-    记为 missing，而不是当作已覆盖。``hotel_place_keys`` 为外部证据已确认的
-    酒店地点身份集合；无证据一律按“区域/地点（酒店未定）”保守展示。
+    第 i 天的 lodging 活动默认覆盖第 i 晚；声明 ``nights=N`` 时连续覆盖
+    i..i+N-1 晚（连续同地点住宿可一次表达，不必逐晚重复）。显式声明
+    ``lodging_arrangement=area`` 即视为已声明住宿区域——只写城市/区域
+    或暂未填具体地点都不再计为“未定地点”；``hotel`` 需要具体地点否则
+    仍记 unplaced。``hotel_place_keys`` 为外部证据已确认的酒店地点身份
+    集合；无证据一律按“区域/地点（酒店未定）”保守展示。
     """
     expected = max(0, int(expected_nights or 0))
     explicit = []
-    by_day: dict[int, list] = {}
+    by_night: dict[int, list] = {}
     for day in plan.days:
         for item in day.items:
-            if item.kind == "lodging":
-                explicit.append(item)
-                by_day.setdefault(day.day_index, []).append(item)
+            if item.kind != "lodging":
+                continue
+            explicit.append(item)
+            span = int(item.nights or 1)
+            for offset in range(span):
+                night = day.day_index + offset
+                if 1 <= night <= expected:
+                    by_night.setdefault(night, []).append(item)
 
     def classify(items):
         if not items:
@@ -329,11 +341,13 @@ def lodging_coverage(plan, expected_nights: int, *,
             arrangement = item.lodging_arrangement
             if arrangement in {"self_arranged", "none"}:
                 return arrangement, item
-            if item.place is not None and str(item.place.name or "").strip():
-                if arrangement == "hotel":
-                    return "hotel", item
-                if arrangement == "area":
-                    return "area", item
+            has_place = (item.place is not None
+                         and bool(str(item.place.name or "").strip()))
+            if arrangement == "area":
+                return "area", item
+            if arrangement == "hotel":
+                return ("hotel", item) if has_place else ("unplaced", item)
+            if has_place:
                 if (item.place.place_id in hotel_place_keys
                         or item.place.name.strip() in hotel_place_keys):
                     return "hotel", item
@@ -342,7 +356,7 @@ def lodging_coverage(plan, expected_nights: int, *,
 
     slots = []
     for night_day in range(1, expected + 1):
-        status, item = classify(by_day.get(night_day, []))
+        status, item = classify(by_night.get(night_day, []))
         place = item.place if item is not None else None
         slots.append({
             "night": night_day,
@@ -685,7 +699,10 @@ class ActivityPlan(Value):
                 missing = []
                 fields = delivery_gap_fields(item.kind)
                 if "place" in fields and item.place is None:
-                    missing.append("place")
+                    lodging_region = (item.kind == "lodging"
+                                      and item.lodging_arrangement in {"area", "self_arranged", "none"})
+                    if not lodging_region:
+                        missing.append("place")
                 if "start_time" in fields and item.start_time is None:
                     missing.append("start_time")
                 if missing:

@@ -98,8 +98,10 @@ def edit_working_draft_descriptors():
         "可选研究记录 ID。省略时服务端按本会话查询记录自动关联（仅唯一匹配）；"
         "显式传入时必须包含同一 heritage 项目的知识查询记录。")}
     properties["lodging_arrangement"] = {**properties.get("lodging_arrangement", {}), "description": (
-        "仅 lodging 可用：hotel=具体酒店；area=住宿区域；self_arranged=自行安排；"
-        "none=无需住宿。省略时按地点证据保守派生。")}
+        "仅 lodging 可用：hotel=具体酒店（需 place）；area=住宿区域/城市（可不填具体地点）；"
+        "self_arranged=自行安排；none=无需住宿。省略时按地点证据保守派生。")}
+    properties["nights"] = {**properties.get("nights", {}), "description": (
+        "仅 lodging：连续覆盖晚数（默认 1）；连住同处可写 nights=2，不必逐晚重复条目。")}
     item = _edit_item_schema(properties)
     version_props = {
         "expected_draft_version": {"type": "integer", "minimum": 1,
@@ -451,7 +453,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         baseline_payload = unfreeze_json(baseline_payload) or {}
         fields = ("kind", "title", "description", "start_time", "duration_minutes",
                   "origin", "destination", "mode", "place", "heritage_id",
-                  "observation_ids", "route_record_id", "lodging_arrangement")
+                  "observation_ids", "route_record_id", "lodging_arrangement", "nights")
         old_payload_days = {day.get("day_index"): day
                             for day in baseline_payload.get("days") or []}
         old_days = {index: list(day.get("items") or [])
@@ -1002,7 +1004,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             compared_fields = ("kind", "title", "description", "start_time",
                                "duration_minutes", "origin", "destination", "mode",
                                "place", "heritage_id", "observation_ids",
-                               "route_record_id", "lodging_arrangement")
+                               "route_record_id", "lodging_arrangement", "nights")
             changed_fields = {
                 key: {"old": old_item.get(key), "new": new_item.get(key)}
                 for key in compared_fields if old_item.get(key) != new_item.get(key)
