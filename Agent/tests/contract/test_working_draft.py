@@ -1372,8 +1372,10 @@ async def test_new_item_activity_id_is_rejected_by_tool_schema(composition):
     assert not result.ok
     assert result.error_code is ErrorCode.VALIDATION_ERROR
     assert result.details["violations"]
-    assert any(v["constraint"] == "additionalProperties"
-               for v in result.details["violations"])
+    violations = result.details["violations"]
+    extra = next(v for v in violations if v["constraint"] == "additionalProperties")
+    assert extra["unexpected_fields"] == ["activity_id"]
+    assert "unexpected_fields" in result.details["next_step"]
     assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
 
 

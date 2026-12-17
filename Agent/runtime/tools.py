@@ -282,12 +282,21 @@ class ToolExecutor:
                         "minLength", "maxLength", "minItems", "maxItems", "format", "additionalProperties"}
                         and len(json.dumps(expected, ensure_ascii=False)) <= 300):
                     issue["expected"] = expected
+                if (error.validator == "additionalProperties"
+                        and isinstance(getattr(error, "instance", None), Mapping)
+                        and isinstance(getattr(error, "schema", None), Mapping)):
+                    declared = set((error.schema.get("properties") or {}).keys())
+                    extras = sorted(str(key)[:80] for key in error.instance
+                                    if key not in declared)[:8]
+                    if extras:
+                        # 只回传模型自己多传的字段名（有界），让“整项回填被拒”可一次修正。
+                        issue["unexpected_fields"] = extras
                 violations.append(issue)
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                 message=f"工具 {tool.descriptor.name} 参数不符合完整契约",
                 details={"tool": tool.descriptor.name, "violations": violations,
                          "more_violations": len(errors) > 5,
-                         "next_step": "按字段路径和 schema 约束修正参数；需要完整参数说明时使用 search_tools。"})
+                         "next_step": "按字段路径和 schema 约束修正参数（unexpected_fields 需移除或改用对应编辑工具）；需要完整参数说明时使用 search_tools。"})
 
     def preflight(self, call: ToolCallRequest, *, actor_user_id=None) -> ToolResult | None:
         """The same authorization/schema gate applies before execution and receipt reuse."""

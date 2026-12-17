@@ -189,6 +189,10 @@ class ResearchFakeCursor:
             count = sum(1 for row in self.pool.rows if row[0] in wanted
                         and row[1] == params[0] and row[2] == params[1])
             self.result = (count,)
+        elif normalized.startswith("select record_id from thread_research_records"):
+            wanted = set(params[2:])
+            self.result = [(row[0],) for row in self.pool.rows if row[0] in wanted
+                           and row[1] == params[0] and row[2] == params[1]]
         elif normalized.startswith("select record_id, run_id, tool_name"):
             rows = [row for row in self.pool.rows
                     if row[1] == params[0] and row[2] == params[1]
@@ -213,6 +217,18 @@ def test_mysql_research_store_owner_scope_time_source_and_selected_record_valida
     assert rows[0]["query"] == {"place": "回民街"}
     assert rows[0]["result"]["items"][0]["name"] == "小吃"
     store.validate_ids(thread_id=THREAD, actor_user_id=ACTOR, record_ids=(record_id,))
+    missing = str(uuid4())
+    with pytest.raises(HarnessRuntimeError) as bad:
+        store.validate_ids(thread_id=THREAD, actor_user_id=ACTOR,
+                           record_ids=(record_id, missing))
+    assert bad.value.code is ErrorCode.VALIDATION_ERROR
+    details = bad.value.error.details or {}
+    assert details["invalid_record_ids"] == [missing]
+    assert details["valid_record_ids"] == [record_id]
+    with pytest.raises(HarnessRuntimeError) as dup:
+        store.validate_ids(thread_id=THREAD, actor_user_id=ACTOR,
+                           record_ids=(record_id, record_id))
+    assert (dup.value.error.details or {})["duplicate_record_ids"] == [record_id]
     with pytest.raises(HarnessRuntimeError) as err:
         store.list_for_thread(thread_id=THREAD, actor_user_id=str(uuid4()), limit=5)
     assert err.value.code is ErrorCode.THREAD_FORBIDDEN

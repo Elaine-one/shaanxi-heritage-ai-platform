@@ -101,27 +101,39 @@ class MySqlThreadResearchStore:
                      record_ids: tuple[str, ...]) -> None:
         if not record_ids:
             return
+        ids = list(record_ids)
+        unique_ids = list(dict.fromkeys(ids))
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT COUNT(*) FROM thread_research_records "
+                    "SELECT record_id FROM thread_research_records "
                     "WHERE thread_id=%s AND owner_user_id=%s AND record_id IN (" +
-                    ",".join(["%s"] * len(record_ids)) + ")",
-                    (thread_id, actor_user_id, *record_ids),
+                    ",".join(["%s"] * len(unique_ids)) + ")",
+                    (thread_id, actor_user_id, *unique_ids),
                 )
-                row = cur.fetchone()
-        if not row or int(row[0]) != len(set(record_ids)) or len(set(record_ids)) != len(record_ids):
+                found = {str(row[0]) for row in cur.fetchall()}
+        duplicates = [rid for rid in unique_ids if ids.count(rid) > 1]
+        invalid = [rid for rid in unique_ids if rid not in found]
+        if invalid or duplicates:
+            next_step = (
+                "先在本会话调用 query_heritage_graph / lookup_travel_location / "
+                "lookup_travel_route 等工具取得真实 record_id，再把返回的 "
+                "record_id 填入 observation_ids；不要编造 ID 或复用其他会话的记录。")
+            if invalid:
+                next_step += "本次无效的 record_id 见 invalid_record_ids，移除或替换这些 ID 后重试。"
+            if duplicates:
+                next_step += "同一条记录不要重复写入；见 duplicate_record_ids。"
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
                 message="研究记录引用不存在或不属于当前会话",
                 details={
                     "kind": "research_record_reference",
-                    "record_ids": list(record_ids)[:5],
-                    "record_count": len(record_ids),
-                    "next_step": (
-                        "先在本会话调用 query_heritage_graph / lookup_travel_location / "
-                        "lookup_travel_route 等工具取得真实 record_id，再把返回的 "
-                        "record_id 填入 observation_ids；不要编造 ID 或复用其他会话的记录。"),
+                    "record_ids": ids[:5],
+                    "record_count": len(ids),
+                    "invalid_record_ids": invalid[:5],
+                    "duplicate_record_ids": duplicates[:5],
+                    "valid_record_ids": [rid for rid in unique_ids if rid in found][:5],
+                    "next_step": next_step,
                 },
             )
 
