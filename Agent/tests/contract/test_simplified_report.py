@@ -768,6 +768,50 @@ def test_missing_route_measurement_is_not_marked_unexecutable():
     assert details["reason"] == "route_facts_incomplete"
 
 
+def test_readiness_prediction_verifies_provider_records_from_tool_events():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from Agent.core.contracts import EventType
+    from Agent.orchestration.report_readiness import (
+        predict_thread_report_readiness, verify_provider_records,
+    )
+    payload, records = _trip_payload()
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    raw = []
+    events = []
+    for index, record in enumerate(records):
+        at = base + timedelta(seconds=index)
+        item = {key: value for key, value in record.items()
+                if key not in {"provider_verified", "provider_tool_call_id"}}
+        item["run_id"] = "run-provider-1"
+        item["queried_at"] = at.isoformat()
+        raw.append(item)
+        events.append(SimpleNamespace(
+            type=EventType.TOOL_RESULT,
+            payload={"ok": True, "tool_call_id": f"call-{index}",
+                     "name": "lookup_travel_route"},
+            timestamp=(at + timedelta(seconds=0.2)).isoformat()))
+
+    class _EventStore:
+        def list_events(self, run_id):
+            return events if run_id == "run-provider-1" else []
+
+    class _ResearchStore:
+        def list_for_thread(self, *, thread_id, actor_user_id, limit=20, offset=0):
+            return raw if offset == 0 else []
+
+    # 原始持久化记录没有来源核验标记：未验证前不能算 provider 核验
+    unverified = build_trip_facts(payload, [dict(item) for item in raw])
+    assert unverified["route"]["status"] == "unverified_source"
+    verified = verify_provider_records([dict(item) for item in raw], _EventStore())
+    assert all(row["provider_verified"] is True for row in verified)
+    assert build_trip_facts(payload, verified)["route"]["status"] == "complete"
+    prediction = predict_thread_report_readiness(
+        _ResearchStore(), "thread-1", "actor-1", payload,
+        event_store=_EventStore())
+    assert prediction["readiness"] == "complete"
+
+
 def test_public_transit_duration_only_route_is_verified_without_zero_km_claim():
     from Agent.orchestration.simplified_report import build_report_meta
     payload, records = _trip_payload()

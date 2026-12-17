@@ -215,6 +215,10 @@ class ReportDeliveryService:
             goal_state="pending" if goal_pending else "formed")
         return self._operation_view(operation)
 
+    def research_records(self, thread_id, actor):
+        """公开只读入口：工作稿就绪预测与报告保存使用同一份已验证研究记录。"""
+        return self._research_records(thread_id, actor)
+
     def _research_records(self, thread_id, actor):
         """读取本会话研究记录；读取失败只降级事实视图，不阻断保存。"""
         store = getattr(self.persistence, "research_store", None)
@@ -234,69 +238,9 @@ class ReportDeliveryService:
         return self._verify_provider_records(records)
 
     def _verify_provider_records(self, records):
-        """把研究记录对到具体 ``tool_call_id``，不能只看 run_id + 工具名。
+        from Agent.orchestration.report_readiness import verify_provider_records
 
-        ``capture_research_tool`` 在工具结果返回后立即落研究记录；执行事件
-        流里的成功 ``TOOL_RESULT`` 带有具体 tool_call_id。这里按同一
-        run_id/工具、记录时间与事件时间的先后顺序做一对一配对；记录时间
-        缺失、事件不足、时间窗口不匹配或存在近似并列时，一律保持未核实。
-        这是复用现有执行留痕，不新增来源存储。
-        """
-        if not records:
-            return records
-        event_store = getattr(self.persistence, "event_store", None)
-        successful: dict[str, list[tuple[datetime, str, str]]] = {}
-        if event_store is not None:
-            run_ids = {str(row.get("run_id")) for row in records if row.get("run_id")}
-            for run_id in run_ids:
-                try:
-                    events = event_store.list_events(run_id)
-                except Exception:  # noqa: BLE001 — 事件缺失只降级来源
-                    continue
-                for event in events:
-                    if event.type is not EventType.TOOL_RESULT:
-                        continue
-                    payload = event.payload or {}
-                    call_id = str(payload.get("tool_call_id") or "")
-                    name = str(payload.get("name") or "")
-                    event_at = _utc_time(event.timestamp)
-                    if (payload.get("ok") is not True or not call_id or not name
-                            or payload.get("reconciled") is True or event_at is None):
-                        continue
-                    successful.setdefault(run_id, []).append((event_at, call_id, name))
-        groups: dict[tuple[str, str], list[dict]] = {}
-        for row in records:
-            run_id = str(row.get("run_id") or "")
-            source = str(row.get("source") or row.get("tool_name") or "")
-            if run_id and source:
-                groups.setdefault((run_id, source), []).append(row)
-        for (run_id, source), rows in groups.items():
-            candidates = [item for item in successful.get(run_id, ())
-                          if item[2] == source]
-            used: set[str] = set()
-            for row in sorted(rows, key=lambda item: str(item.get("queried_at") or "")):
-                record_at = _utc_time(row.get("queried_at"))
-                if record_at is None:
-                    continue
-                choices = []
-                for event_at, call_id, _name in candidates:
-                    if call_id in used:
-                        continue
-                    delta = (event_at - record_at).total_seconds()
-                    if -1.0 <= delta <= 5.0:
-                        choices.append((abs(delta), call_id))
-                if not choices:
-                    continue
-                choices.sort()
-                if len(choices) > 1 and choices[1][0] - choices[0][0] < 0.0005:
-                    continue  # 同一批次两个同工具结果无法唯一对应
-                used.add(choices[0][1])
-                row["provider_verified"] = True
-                row["provider_tool_call_id"] = choices[0][1]
-        for row in records:
-            row.setdefault("provider_verified", False)
-            row.setdefault("provider_tool_call_id", None)
-        return records
+        return verify_provider_records(records, getattr(self.persistence, "event_store", None))
 
     def current_trip_facts(self, operation):
         """报告写作/渲染共用的只读聚合事实；失败返回 None，不伪造。"""

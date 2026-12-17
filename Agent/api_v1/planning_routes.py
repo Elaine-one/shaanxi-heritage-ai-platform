@@ -71,7 +71,10 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
     from Agent.orchestration.report_readiness import (
         load_thread_research_records, predict_report_readiness,
     )
-    records = load_thread_research_records(research_store, thread_id, actor)
+    report_service = getattr(deps, "report_service", None)
+    records = (report_service.research_records(thread_id, actor)
+               if report_service is not None and hasattr(report_service, "research_records")
+               else load_thread_research_records(research_store, thread_id, actor))
     scope_records = (load_place_scope_records(
         research_store, thread_id=thread_id, actor_user_id=actor)
         if research_store is not None else None)

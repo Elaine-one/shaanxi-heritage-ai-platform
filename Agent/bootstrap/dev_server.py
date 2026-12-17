@@ -118,7 +118,8 @@ def _working_report_readiness_provider(composition_ref):
         from Agent.orchestration.report_readiness import predict_thread_report_readiness
         return predict_thread_report_readiness(
             getattr(persistence, "research_store", None),
-            thread_id, actor_user_id, plan_payload)
+            thread_id, actor_user_id, plan_payload,
+            event_store=getattr(persistence, "event_store", None))
     return provide
 from Agent.tools.report_preparation import (
     build_report_task_tool, build_simplified_report_tool,

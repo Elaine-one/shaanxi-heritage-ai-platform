@@ -146,7 +146,8 @@ def _planning_claim_snapshot_provider(planning_store, plan_store):
 
 
 def _planning_guidance_provider(planning_store, plan_store=None, *,
-                                itinerary_refresh_available=False, research_store=None):
+                                itinerary_refresh_available=False, research_store=None,
+                                event_store=None):
     """Project requirements and working facts; never infer report from approval."""
     def provider(thread_id, actor_user_id):
         if not actor_user_id:
@@ -194,9 +195,12 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                 )
                 from Agent.orchestration.report_readiness import (
                     predict_report_readiness, load_thread_research_records,
+                    verify_provider_records,
                 )
                 records = load_thread_research_records(
                     research_store, thread_id, actor_user_id)
+                if event_store is not None:
+                    records = verify_provider_records(records, event_store)
                 scope_records = (load_place_scope_records(
                     research_store, thread_id=thread_id,
                     actor_user_id=actor_user_id)
@@ -601,6 +605,7 @@ def build_canonical_persistent_composition(
                         persistence.planning_store, persistence.plan_store,
                         itinerary_refresh_available=travel_generation is not None,
                         research_store=getattr(persistence, "research_store", None),
+                        event_store=getattr(persistence, "event_store", None),
                     ),
                 )
             ),
@@ -645,6 +650,7 @@ def build_canonical_persistent_composition(
                 persistence.planning_store, persistence.plan_store,
                 itinerary_refresh_available=travel_generation is not None,
                 research_store=getattr(persistence, "research_store", None),
+                event_store=getattr(persistence, "event_store", None),
                 ),
                 character_limit=resolve_context_budgets(
                     deps_bundle.limits.context_window_tokens).project_characters),
