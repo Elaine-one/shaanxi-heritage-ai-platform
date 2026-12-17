@@ -40,7 +40,7 @@
 
 **上下文与契约（回归测试为主）**
 - 真实请求分项 token（静态核/工具 schema/历史/研究/工作稿/注记）
-- 关键行为回归：见 `Agent/tests/contract/` 中 `test_autonomy_*`、`test_report_delivery_*` 等新增测试
+- 关键行为回归：见 `Agent/tests/contract/` 中 `test_agent_kernel.py`（回执/声明纠正/同批链式编辑）、`test_report_intent_boundary.py`（自然报告与未消解编辑门）、`test_report_stage_tools.py`（报告阶段只读）、`test_working_draft.py`（版本对齐/证据自动绑定）、`test_activity_plan.py`（住宿 nights/area）、`test_conversation_context.py` 与 `test_run_context.py`（压缩连续性与摘要合并）等测试
 
 ## 记录方式
 
