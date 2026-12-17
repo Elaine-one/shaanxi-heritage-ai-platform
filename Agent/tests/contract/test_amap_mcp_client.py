@@ -215,3 +215,293 @@ async def test_concurrent_mcp_calls_are_serialized_by_shared_throttle(monkeypatc
         assert peak == 1
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_call_tool_transport_failure_recreates_dead_session(monkeypatch):
+    sessions = []
+
+    class _Session:
+        def __init__(self, index):
+            self.index = index
+
+        async def initialize(self):
+            return None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def call_tool(self, name, arguments):
+            if self.index == 1:
+                raise ConnectionError("stream closed")
+            return SimpleNamespace(
+                isError=False,
+                content=[SimpleNamespace(type="text", text='{"ok": true}')],
+            )
+
+    @asynccontextmanager
+    async def transport(_url, **_kwargs):
+        yield object(), object(), None
+
+    @asynccontextmanager
+    async def sse(_url, **_kwargs):
+        yield object(), object()
+
+    def factory(_read, _write):
+        session = _Session(len(sessions) + 1)
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(
+        client_module, "_mcp_sdk", lambda: (factory, sse, transport),
+    )
+    client = AmapMcpClient(api_key="offline-test")
+    try:
+        with pytest.raises(HarnessRuntimeError) as caught:
+            await client.call_tool("maps_text_search", {"city": "西安"},
+                                   capability="poi")
+        assert caught.value.error.details == {
+            "capability": "poi", "reason": "transport_error"}
+        # 失效会话已作废，下一次调用重新握手而不是复用死连接。
+        assert await client.call_tool("maps_text_search", {"city": "西安"},
+                                      capability="poi") == {"ok": True}
+        assert len(sessions) == 2
+        assert client.is_open
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_handshake_failure_can_retry_on_next_call(monkeypatch):
+    sessions = []
+
+    class _Handshake:
+        def __init__(self, index):
+            self.index = index
+
+        async def initialize(self):
+            if self.index == 1:
+                raise RuntimeError("handshake failed")
+            return None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def call_tool(self, name, arguments):
+            return SimpleNamespace(
+                isError=False,
+                content=[SimpleNamespace(type="text", text='{"ok": true}')],
+            )
+
+    @asynccontextmanager
+    async def transport(_url, **_kwargs):
+        yield object(), object(), None
+
+    @asynccontextmanager
+    async def sse(_url, **_kwargs):
+        yield object(), object()
+
+    def factory(_read, _write):
+        session = _Handshake(len(sessions) + 1)
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(
+        client_module, "_mcp_sdk", lambda: (factory, sse, transport),
+    )
+    client = AmapMcpClient(api_key="offline-test")
+    try:
+        with pytest.raises(HarnessRuntimeError):
+            await client.call_tool("maps_text_search", {"city": "西安"},
+                                   capability="poi")
+        assert await client.call_tool("maps_text_search", {"city": "西安"},
+                                      capability="poi") == {"ok": True}
+        assert len(sessions) == 2
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_handshake_wait_is_bounded_when_owner_hangs(monkeypatch):
+    class _HangSession:
+        async def initialize(self):
+            await asyncio.sleep(5)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    @asynccontextmanager
+    async def transport(_url, **_kwargs):
+        yield object(), object(), None
+
+    @asynccontextmanager
+    async def sse(_url, **_kwargs):
+        yield object(), object()
+
+    monkeypatch.setattr(
+        client_module, "_mcp_sdk",
+        lambda: ((lambda read, write: _HangSession()), sse, transport),
+    )
+    monkeypatch.setattr(client_module, "_MCP_HANDSHAKE_WAIT_GRACE_SECONDS", 0.01)
+    client = AmapMcpClient(api_key="offline-test", handshake_timeout=0.01)
+    try:
+        with pytest.raises(HarnessRuntimeError) as caught:
+            await asyncio.wait_for(
+                client.call_tool("maps_text_search", {"city": "西安"},
+                                 capability="poi"),
+                timeout=1.0,
+            )
+        assert caught.value.error.details == {
+            "capability": "poi", "reason": "timeout"}
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_waiting_on_cancelled_handshake_is_capability_error_not_cancel():
+    client = AmapMcpClient(api_key="offline-test")
+    ready = asyncio.get_running_loop().create_future()
+    ready.cancel()
+    with pytest.raises(HarnessRuntimeError) as caught:
+        await client._await_handshake(ready, None, "poi")
+    assert caught.value.error.details == {
+        "capability": "poi", "reason": "transport_error"}
+
+
+def test_invalid_response_is_not_retryable():
+    response = SimpleNamespace(
+        isError=False,
+        content=[SimpleNamespace(type="text", text='["unexpected"]')],
+    )
+    with pytest.raises(HarnessRuntimeError) as caught:
+        AmapMcpClient._extract_object("maps_test", response, "poi")
+    assert caught.value.error.details == {
+        "capability": "poi", "reason": "invalid_response"}
+    assert caught.value.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_open_after_failed_owner_creates_single_session(monkeypatch):
+    sessions = []
+    transport_calls = [0]
+    release = asyncio.Event()
+
+    class _Session:
+        def __init__(self, index):
+            self.index = index
+
+        async def initialize(self):
+            if self.index == 1:
+                raise RuntimeError("handshake failed")
+            return None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def call_tool(self, name, arguments):
+            return SimpleNamespace(
+                isError=False,
+                content=[SimpleNamespace(type="text", text='{"ok": true}')],
+            )
+
+    @asynccontextmanager
+    async def transport(_url, **_kwargs):
+        index = transport_calls[0]
+        transport_calls[0] += 1
+        try:
+            yield object(), object(), None
+        finally:
+            if index == 0:
+                await release.wait()
+
+    @asynccontextmanager
+    async def sse(_url, **_kwargs):
+        yield object(), object()
+
+    def factory(_read, _write):
+        session = _Session(len(sessions) + 1)
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(client_module, "_mcp_sdk", lambda: (factory, sse, transport))
+    monkeypatch.setattr(client_module, "_MCP_HANDSHAKE_WAIT_GRACE_SECONDS", 0.02)
+    client = AmapMcpClient(api_key="offline-test")
+    try:
+        with pytest.raises(HarnessRuntimeError):
+            await asyncio.wait_for(client.open(capability="poi"), timeout=1.0)
+        # 第一个 owner 仍在清理（被 release 阻塞）时并发发起两次 open：
+        # 修复前会各自创建 owner 互相覆盖；修复后只建立一个新会话。
+        t1 = asyncio.create_task(client.open(capability="poi"))
+        t2 = asyncio.create_task(client.open(capability="poi"))
+        await asyncio.sleep(0.02)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(t1, t2), timeout=1.0)
+        assert len(sessions) == 2
+        assert client.is_open
+    finally:
+        release.set()
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_aclose_during_handshake_prevents_open_success(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class _SlowSession:
+        async def initialize(self):
+            started.set()
+            await release.wait()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    @asynccontextmanager
+    async def transport(_url, **_kwargs):
+        yield object(), object(), None
+
+    @asynccontextmanager
+    async def sse(_url, **_kwargs):
+        yield object(), object()
+
+    monkeypatch.setattr(
+        client_module, "_mcp_sdk",
+        lambda: ((lambda read, write: _SlowSession()), sse, transport),
+    )
+    client = AmapMcpClient(api_key="offline-test")
+    open_task = asyncio.create_task(client.open(capability="poi"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        close_task = asyncio.create_task(client.aclose())
+        await asyncio.sleep(0.01)
+        release.set()
+        await asyncio.wait_for(close_task, timeout=2.0)
+        with pytest.raises(HarnessRuntimeError) as caught:
+            await asyncio.wait_for(open_task, timeout=2.0)
+        assert caught.value.code is ErrorCode.VALIDATION_ERROR
+        assert client.is_open is False
+        # 关闭后不得再创建新会话。
+        with pytest.raises(HarnessRuntimeError):
+            await client.open(capability="poi")
+        assert client.is_open is False
+    finally:
+        release.set()
+        if not open_task.done():
+            open_task.cancel()
+            await asyncio.gather(open_task, return_exceptions=True)
+        await client.aclose()

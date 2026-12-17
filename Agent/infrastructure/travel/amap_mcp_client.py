@@ -85,6 +85,7 @@ MCP_CALL_TIMEOUT_SECONDS = 25.0
 
 _MCP_SHUTDOWN_TIMEOUT_SECONDS = 5.0
 _MCP_CANCEL_JOIN_TIMEOUT_SECONDS = 1.0
+_MCP_HANDSHAKE_WAIT_GRACE_SECONDS = 5.0
 
 
 def _classify_upstream_error(text: str) -> str:
@@ -162,6 +163,19 @@ class AmapMcpClient:
         self._owner: asyncio.Task | None = None
         self._ready: asyncio.Future | None = None
         self._stop: asyncio.Event | None = None
+        self._slot_lock: asyncio.Lock | None = None
+
+    def _get_slot_lock(self) -> asyncio.Lock:
+        """串行化 owner 槽位的状态切换（open/aclose/invalidate）。"""
+        if self._slot_lock is None:
+            self._slot_lock = asyncio.Lock()
+        return self._slot_lock
+
+    @staticmethod
+    def _closed_error() -> HarnessRuntimeError:
+        return HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="地图服务会话已关闭",
+        )
 
     @property
     def is_open(self) -> bool:
@@ -181,6 +195,70 @@ class AmapMcpClient:
             return sse_client(url, timeout=self._handshake_timeout)
         return streamablehttp_client(url, timeout=self._handshake_timeout)
 
+    async def _wait_owner_exit(self, owner: asyncio.Task) -> None:
+        """有界等待会话 owner 退出；不抛业务异常，外取消仍穿透。"""
+        if owner.done():
+            return
+        try:
+            await asyncio.wait({owner}, timeout=_MCP_SHUTDOWN_TIMEOUT_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        if not owner.done():
+            _LOG.warning("地图服务会话 owner 关闭超时，发送取消")
+            owner.cancel()
+            try:
+                await asyncio.wait({owner}, timeout=_MCP_CANCEL_JOIN_TIMEOUT_SECONDS)
+            except asyncio.CancelledError:
+                raise
+        if owner.done() and not owner.cancelled():
+            try:
+                owner.exception()
+            except BaseException:  # noqa: BLE001 - 取回异常，避免未检索告警
+                pass
+
+    async def _invalidate_session(self, *, session, owner) -> None:
+        """作废失效会话（不置 ``_closed``），下一次 open 重新握手。
+
+        ``session``/``owner`` 是调用时使用的实例：若期间已切换到新会话，
+        只结束旧 owner，不清掉新会话的状态。
+        """
+        async with self._get_slot_lock():
+            if self._session is session and self._owner is owner:
+                self._session = None
+                if self._stop is not None:
+                    self._stop.set()
+        if owner is not None:
+            await self._wait_owner_exit(owner)
+
+    async def _await_handshake(
+        self, ready: asyncio.Future, owner: asyncio.Task | None,
+        capability: str,
+    ) -> bool:
+        """等待共享握手完成；超时有界收口，避免 owner 异常早退时永久挂起。"""
+        if ready is None:
+            raise provider_unavailable_error(details={"capability": capability})
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(ready),
+                timeout=self._handshake_timeout + _MCP_HANDSHAKE_WAIT_GRACE_SECONDS,
+            )
+        except asyncio.CancelledError:
+            # owner 被取消时 ready 也会被取消；这对等待者是能力失败，不是
+            # 调用方取消。仅在当前任务本身未被取消时转换。
+            current = asyncio.current_task()
+            if ready.cancelled() and (current is None or current.cancelling() == 0):
+                raise provider_unavailable_error(
+                    details={"capability": capability}, reason="transport_error",
+                ) from None
+            raise
+        except asyncio.TimeoutError:
+            _LOG.warning("地图服务会话握手等待超时")
+            if owner is not None and not owner.done():
+                owner.cancel()
+            raise provider_unavailable_error(
+                details={"capability": capability}, reason="timeout",
+            ) from None
+
     async def open(self, *, capability: str) -> None:
         """建立会话并完成 MCP 握手（幂等）。
 
@@ -194,21 +272,46 @@ class AmapMcpClient:
         """
         validate_unavailable_capability(capability)
         if self._closed:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR, message="地图服务会话已关闭",
-            )
-        if self._session is not None:
-            return
-        if self._owner is None or self._owner.done():
-            self._ready = asyncio.get_running_loop().create_future()
-            self._stop = asyncio.Event()
-            self._owner = asyncio.create_task(self._own_session(), name="amap-mcp-owner")
-        # 取消单个请求不能取消共享会话的生命周期。
-        ok = await asyncio.shield(self._ready)
-        if not ok:
-            raise provider_unavailable_error(details={"capability": capability})
+            raise self._closed_error()
+        while True:
+            wait_ready: asyncio.Future | None = None
+            wait_owner: asyncio.Task | None = None
+            async with self._get_slot_lock():
+                if self._closed:
+                    raise self._closed_error()
+                if self._session is not None:
+                    return
+                owner = self._owner
+                if owner is not None and not owner.done():
+                    ready = self._ready
+                    if ready is not None and not ready.done():
+                        # 并发请求共享同一次握手；不重复创建 owner。
+                        wait_ready, wait_owner = ready, owner
+                else:
+                    ready = asyncio.get_running_loop().create_future()
+                    stop = asyncio.Event()
+                    self._ready, self._stop = ready, stop
+                    owner = asyncio.create_task(
+                        self._own_session(ready, stop), name="amap-mcp-owner")
+                    self._owner = owner
+                    wait_ready, wait_owner = ready, owner
+            if wait_ready is not None:
+                ok = await self._await_handshake(wait_ready, wait_owner, capability)
+                if self._closed:
+                    raise self._closed_error()
+                if ok:
+                    return
+                raise provider_unavailable_error(details={"capability": capability})
+            # 旧 owner 正在收尾（握手失败或会话已作废）：等它退出后重试槽位。
+            await self._wait_owner_exit(owner)
+            if self._closed:
+                raise self._closed_error()
+            if not owner.done():
+                raise provider_unavailable_error(
+                    details={"capability": capability}, reason="timeout",
+                )
 
-    async def _own_session(self) -> None:
+    async def _own_session(self, ready: asyncio.Future, stop: asyncio.Event) -> None:
         """同一宿主任务进入和退出 SDK 的 AnyIO task group/cancel scope。"""
         stack = AsyncExitStack()
         try:
@@ -221,16 +324,17 @@ class AmapMcpClient:
             )
             await session.initialize()
             self._stack, self._session = stack, session
-            self._ready.set_result(True)
-            await self._stop.wait()
+            if not ready.done():
+                ready.set_result(True)
+            await stop.wait()
         except asyncio.CancelledError:
-            if not self._ready.done():
-                self._ready.cancel()
+            if not ready.done():
+                ready.cancel()
             raise
         except Exception as exc:
             _LOG.warning("地图服务会话建立失败：%s", type(exc).__name__)
-            if not self._ready.done():
-                self._ready.set_result(False)
+            if not ready.done():
+                ready.set_result(False)
         finally:
             self._session = None
             # 退出也必须在 owner 内完成，不能 create_task(stack.aclose())。
@@ -247,17 +351,21 @@ class AmapMcpClient:
         调用方取消仍穿透，但不取消共享 owner 的正常收尾。
         """
         self._closed = True
-        owner = self._owner
+        async with self._get_slot_lock():
+            owner = self._owner
+            stop = self._stop
+        if stop is not None:
+            stop.set()
         if owner is None:
             return
-        self._stop.set()
         # 握手中关闭也须有界；取消 owner 后由它在原任务中退出上下文。
         try:
             done, _ = await asyncio.wait(
                 {owner}, timeout=_MCP_SHUTDOWN_TIMEOUT_SECONDS
             )
             if done:
-                owner.result()
+                if not owner.cancelled():
+                    owner.result()
                 return
             _LOG.warning("地图服务会话 owner 关闭超时，发送取消")
             owner.cancel()
@@ -294,6 +402,7 @@ class AmapMcpClient:
             )
         await self.open(capability=capability)
         session = self._session
+        owner = self._owner
         try:
             # 与 REST 共用同一高德 key 的节流槽：高德 QPS 很低，模型一批并发
             # 调用会瞬时触发 CUQPS_HAS_EXCEEDED_THE_LIMIT；串行化起点并保持
@@ -307,11 +416,13 @@ class AmapMcpClient:
             raise
         except asyncio.TimeoutError:
             _LOG.warning("地图工具 %s 调用超时", name)
+            await self._invalidate_session(session=session, owner=owner)
             raise provider_unavailable_error(
                 details={"capability": capability}, reason="timeout",
             ) from None
         except Exception as exc:
             _LOG.warning("地图工具 %s 调用失败：%s", name, type(exc).__name__)
+            await self._invalidate_session(session=session, owner=owner)
             raise provider_unavailable_error(
                 details={"capability": capability}, reason="transport_error",
             ) from None
@@ -333,6 +444,7 @@ class AmapMcpClient:
         validate_unavailable_capability(capability)
         await self.open(capability=capability)
         session = self._session
+        owner = self._owner
         specs: list[McpToolSpec] = []
         cursor: str | None = None
         while True:
@@ -345,11 +457,13 @@ class AmapMcpClient:
                 raise
             except asyncio.TimeoutError:
                 _LOG.warning("地图工具清单获取超时")
+                await self._invalidate_session(session=session, owner=owner)
                 raise provider_unavailable_error(
                     details={"capability": capability}, reason="timeout",
                 ) from None
             except Exception as exc:
                 _LOG.warning("地图工具清单获取失败：%s", type(exc).__name__)
+                await self._invalidate_session(session=session, owner=owner)
                 raise provider_unavailable_error(
                     details={"capability": capability}, reason="transport_error",
                 ) from None
@@ -400,6 +514,7 @@ class AmapMcpClient:
             _LOG.warning("地图工具 %s 未返回文本内容", name)
             raise provider_unavailable_error(
                 details={"capability": capability}, reason="invalid_response",
+                retryable=False,
             )
         try:
             payload = json.loads(text)
@@ -407,10 +522,12 @@ class AmapMcpClient:
             _LOG.warning("地图工具 %s 正文非 JSON", name)
             raise provider_unavailable_error(
                 details={"capability": capability}, reason="invalid_response",
+                retryable=False,
             )
         if not isinstance(payload, dict):
             _LOG.warning("地图工具 %s 正文非 JSON 对象", name)
             raise provider_unavailable_error(
                 details={"capability": capability}, reason="invalid_response",
+                retryable=False,
             )
         return payload
