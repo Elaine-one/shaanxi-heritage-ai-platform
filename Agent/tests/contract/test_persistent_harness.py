@@ -2092,13 +2092,19 @@ def _unused_placeholder():  # pragma: no cover
     ("把行程改短一天", "refine_trip"),
     ("重新规划行程", "refine_trip"),
     ("继续完善", "refine_trip"),
-    ("酒店安排能改吗", "refine_trip"),
+    ("酒店安排能改吗", ""),
+    ("这个行程可以怎么改？", ""),
+    ("酒店可以怎么调整", ""),
+    ("帮我看看行程有没有可以优化的地方", ""),
     ("不要修改行程", ""),
     ("先不要调整路线", ""),
     ("请解释一下这个行程为什么这样调整", ""),
     ("请告诉我如何修改行程日期", ""),
     ("帮我看看行程怎么优化", ""),
     ("怎么调整行程比较合理？", ""),
+    ("第2天能不能改去别的地方？", "refine_trip"),
+    ("把返程改到晚上", "refine_trip"),
+    ("第2天加一个演出", "refine_trip"),
     ("皮影戏有什么艺术特色？", ""),
     ("帮我安排三天行程", "new_trip"),
     ("继续规划", "continue_trip"),
@@ -2134,6 +2140,18 @@ def test_planning_in_progress_treats_refinement_request_as_planning_delivery():
         run, "怎么调整行程比较合理？", {}, None, allowed) is False
     assert harness._planning_in_progress(
         run, "皮影戏有什么艺术特色？", {}, None, allowed) is False
+    assert harness._planning_in_progress(
+        run, "这个行程可以怎么改？", {}, None, allowed) is False
+
+    class _NoDraft:
+        def get_by_thread(self, thread_id, actor_user_id):
+            return None
+
+    empty_harness, *_ = _build_harness(
+        planning_store=_NoDraft(), plan_repo=plan_repo,
+        planning_gap_provider=lambda tid, uid: None)
+    assert empty_harness._planning_in_progress(
+        run, "重新规划行程", {}, None, allowed) is True
 
 
 def test_planning_in_progress_requires_explicit_continue_request():

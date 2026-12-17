@@ -653,7 +653,8 @@ class PersistentHeritageHarness:
         try:
             draft = self._planning_store.get_by_thread(run.thread_id, run.user_id)
             if draft is None:
-                if explicit or intent in {"new_trip", "arrange_now", "continue_trip"}:
+                if explicit or intent in {"new_trip", "arrange_now", "continue_trip",
+                                          "refine_trip"}:
                     return True
                 # 首次规划在草稿建立前技术失败：没有草稿可看缺口，但上一次
                 # 请求是规划时「继续」仍应回到规划上下文（不依赖单槽恢复字段）。

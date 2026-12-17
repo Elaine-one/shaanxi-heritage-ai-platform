@@ -20,22 +20,26 @@ _REFINE_NEGATIVE = re.compile(
     r"(?:修改|调整|更新|完善|补充|细化|优化|重排|改动|改|换|删|挪|移)")
 _REFINE_CONSULT = re.compile(
     r"(?:怎么|如何|为什么|为何|是什么|什么意思|有什么区别|介绍一下|解释一下|"
-    r"讲讲|说说|告诉我|有啥区别|有何区别)")
-_REFINE_REQUEST = re.compile(
+    r"讲讲|说说|告诉我|有啥区别|有何区别|有没有|哪里|哪些)")
+_REFINE_EXPLICIT_REQUEST = re.compile(
     r"(?:请|帮我|给我|麻烦)(?:直接|马上|现在|再)?"
-    r"(?:把|将|完善|补充|补全|细化|优化|修改|调整|更新|重排|改|换|删|挪|移|安排|规划)"
-    r"|(?:能|能否|可以).{0,4}(?:把|将|改|换|删|调整|修改|更新|完善|补充|优化|重排|挪|移)")
+    r"(?:把|将|完善|补充|补全|细化|优化|修改|调整|更新|重排|改|换|删|挪|移|安排|规划)")
+_REFINE_REQUEST = re.compile(
+    _REFINE_EXPLICIT_REQUEST.pattern
+    + r"|(?:能|能否|可以).{0,6}(?:帮我|给我|请|把|将|"
+      r"改去|改成|改为|换成|换到|调整到|调到|移[到至]|挪[到至]|"
+      r"删掉|去掉|加上|增加|补上|补齐|重排)")
 _REFINE_MODIFIER = (
     r"(?:完善|补充|补全|细化|优化|修改|调整|更新|重排|重新(?:规划|安排|排)|"
-    r"删掉|删除|去掉|添加|增加|补上|改成|改为|换成|改到|换到|调到|移[到至]|挪[到至]|"
+    r"删掉|删除|去掉|添加|增加|补上|加一个|加上|加进|改成|改为|换成|改到|换到|调到|移[到至]|挪[到至]|"
     r"改|换|删|挪|移)")
 _REFINE_TARGET = (
-    r"(?:行程|安排|计划|路线|日程|第\s*[0-9一二两三四五六七八九十]+\s*[天日]|"
+    r"(?:行程|安排|计划|路线|日程|返程|交通|第\s*[0-9一二两三四五六七八九十]+\s*[天日]|"
     r"酒店|住宿|午餐|晚餐|早餐|餐饮|餐厅|演出|活动|景点|地点|房间)")
 _REFINE_PROXIMITY = re.compile(
     _REFINE_MODIFIER + r".{0,14}" + _REFINE_TARGET
     + r"|" + _REFINE_TARGET + r".{0,14}" + _REFINE_MODIFIER)
-_REFINE_QUESTION = re.compile(r"(怎么|如何|为什么|是否|能不能|可不可以|要不要|吗)")
+_REFINE_QUESTION = re.compile(r"(怎么|如何|为什么|是否|能不能|可不可以|要不要|吗|有没有)")
 _REFINE_IMPERATIVE = re.compile(r"(请|帮我|给我|把|将|继续|只做)")
 
 
@@ -50,7 +54,7 @@ def itinerary_request(text: str) -> str:
         return "refine_trip"
     if (_REFINE_PROXIMITY.search(text)
             and not _REFINE_NEGATIVE.search(text)
-            and not (_REFINE_CONSULT.search(text) and not _REFINE_REQUEST.search(text))
+            and not (_REFINE_CONSULT.search(text) and not _REFINE_EXPLICIT_REQUEST.search(text))
             and not (_REFINE_QUESTION.search(text) and not _REFINE_REQUEST.search(text))):
         return "refine_trip"
     if _ARRANGE_NOW.fullmatch(text):
