@@ -10,6 +10,7 @@ import html as html_lib
 import re
 from pathlib import Path
 
+from Agent.domain.itinerary.activity_plan import day_display_title
 from Agent.orchestration.professional_report import (
     _ASSESSMENT_LABELS,
     _budget_total,
@@ -101,7 +102,7 @@ def _day_html(day: dict, sections) -> str:
         f'<div class="day-number">{_esc(str(day.get("day")).zfill(2))}</div>'
         '<div class="day-title">'
         f'<p class="eyebrow">DAY {_esc(day.get("day"))} / {_esc(day.get("date") or "日期待定")}</p>'
-        f'<h2>{_esc(day.get("theme") or "")}</h2>'
+        f'<h2>{_esc(day_display_title(day))}</h2>'
         f'<p class="day-route">{_esc(" → ".join(stops))}</p>'
         '</div></div>'
         '<div class="day-grid"><div class="day-schedule">'
@@ -116,12 +117,12 @@ def _route_rows_html(days: list[dict]) -> str:
     rows = []
     for day in days:
         stops = _day_stops(day)
-        detail = " → ".join(stops[1:3]) if len(stops) > 1 else str(day.get("theme") or "")
+        detail = " → ".join(stops[1:3]) if len(stops) > 1 else day_display_title(day)
         rows.append(
             '<div class="route-row">'
             f'<span class="route-row-date">DAY {_esc(str(day.get("day")).zfill(2))} · '
             f'{_esc(day.get("date") or "日期待定")}</span>'
-            f'<strong>{_esc(day.get("theme") or "")}</strong>'
+            f'<strong>{_esc(day_display_title(day))}</strong>'
             f'<span>{_esc(detail)}</span></div>')
     return "".join(rows)
 
@@ -167,7 +168,7 @@ def render_magazine_report_html(days: list[dict], sections, *,
     """旅行杂志风正式渲染；只做展示层映射，不改变事实或评估。"""
     overview_first, overview_rest = _split_overview(sections.overview)
     amount, suffix = _amount_parts(_budget_total(requirements))
-    day_titles = " / ".join(str(day.get("theme") or "") for day in days)
+    day_titles = " / ".join(day_display_title(day) for day in days)
     route_deck = " · ".join(dict.fromkeys(_day_primary(day) for day in days))
     replacements = {
         "{{title}}": _esc(title),

@@ -146,7 +146,8 @@ async def test_split_write_after_time_conflict_keeps_unknown_prior_day_open(comp
     second_day["items"][1]["start_time"] = "13:30"
     partial = await submit(composition, "replace_days", days=[second_day])
     assert partial.ok, partial.error_message
-    assert partial.content["positions"][0]["start"] is None
+    partial_view = await read_view(composition)
+    assert partial_view.content["positions"][0]["start"] is None
     revision = partial.content["working_revision_id"]
 
     mismatch = await submit(composition, "replace_days", revision=revision,
@@ -158,7 +159,8 @@ async def test_split_write_after_time_conflict_keeps_unknown_prior_day_open(comp
 
     joined = await submit(composition, "replace_days", revision=revision, days=[first_day])
     assert joined.ok, joined.error_message
-    assert joined.content["positions"][1]["start"]["place_id"] == "凤翔"
+    joined_view = await read_view(composition)
+    assert joined_view.content["positions"][1]["start"]["place_id"] == "凤翔"
 
 
 def test_unknown_lodging_without_place_keeps_previous_location(composition):
@@ -305,6 +307,12 @@ def _executor(composition):
         build_read_working_draft_tool(resolver),
         *build_edit_working_draft_tools(resolver),
     ], default_timeout_seconds=3)
+
+
+async def read_view(composition):
+    return await _executor(composition).execute_one(ToolCallRequest(
+        tool_call_id=str(uuid4()), name="read_working_draft", arguments={}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN, is_cancelled=lambda: False)
 
 
 async def submit(composition, operation="add", *, revision=None, actor=ACTOR, cancelled=False, **arguments):
@@ -518,7 +526,7 @@ async def test_local_update_keeps_other_day_and_rejects_stale_revision(compositi
     ])
     assert first.ok, first.error_message
     first_revision = saved(composition, first)
-    identity = first.content["days"][0]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     second = await submit(composition, "update", revision=first_revision.revision_id, day_index=1, activity_id=identity, title="稍作休息")
     assert second.ok, second.error_message
     second_revision = saved(composition, second)
@@ -540,7 +548,7 @@ async def test_successful_edit_returns_change_summary_for_final_reply(compositio
     ])
     assert first.ok, first.error_message
     revision = saved(composition, first)
-    identity = first.content["days"][0]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     second = await submit(composition, "update", revision=revision.revision_id,
                           day_index=1, activity_id=identity,
                           start_time="09:30", duration_minutes=180)
@@ -571,7 +579,7 @@ async def test_route_reference_must_match_endpoints_and_invalidates_only_changed
         {"day_index": 2, "kind": "rest", "title": "休息"}])
     assert first.ok, first.error_message
     before = saved(composition, first)
-    identity = first.content["days"][0]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     # E2：端点变化后模型仍携带旧 route_record_id。旧路线必须被确定性清掉，
     # 不能把"改起点就撞位置链、改回起点就撞路线"的循环留给模型。
     stale = await submit(composition, "update", revision=before.revision_id, day_index=1, activity_id=identity,
@@ -614,7 +622,7 @@ async def test_user_selected_identity_protection_and_trusted_removal(composition
     first = await submit(composition, day_index=1, kind="heritage", title="手选项目", heritage_id="heritage-1")
     assert first.ok, first.error_message
     revision = first.content["working_revision_id"]
-    identity = first.content["days"][0]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     for op, fields in [("remove", {}), ("update", {"kind": "poi", "heritage_id": None})]:
         denied = await submit(composition, op, revision=revision, day_index=1, activity_id=identity, **fields)
         assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
@@ -1074,7 +1082,7 @@ async def test_fail_then_success_keeps_saved_revision_and_success_receipt(compos
     ])
     assert first.ok, first.error_message
     revision = saved(composition, first)
-    identity = first.content["days"][0]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     # 失败尝试：把交通开始时间改到与午饭重叠（12:40 前未结束）
     failed = await submit(composition, "update", revision=revision.revision_id,
                           day_index=1, activity_id=identity,
@@ -1111,7 +1119,7 @@ async def test_success_then_failure_keeps_saved_revision(composition):
     ])
     assert first.ok, first.error_message
     revision = saved(composition, first)
-    identity = first.content["days"][0]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     # 成功：09:30 出发
     success = await submit(composition, "update", revision=revision.revision_id,
                            day_index=1, activity_id=identity,
@@ -1154,7 +1162,7 @@ async def test_change_summary_reports_whole_run_against_baseline(composition):
     ])
     assert first.ok, first.error_message
     baseline = saved(composition, first).revision_id
-    identity = first.content["days"][1]["items"][0]["activity_id"]
+    identity = saved(composition, first).payload["days"][1]["items"][0]["activity_id"]
 
     class _Reader:
         def read(self, **kwargs):
@@ -1555,7 +1563,7 @@ async def test_incremental_update_preserves_activity_identity_fields_and_revisio
     ])
     assert first.ok, first.error_message
     before = saved(composition, first)
-    day1_id = first.content["days"][0]["items"][0]["activity_id"]
+    day1_id = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
     before_activity = ActivityPlan.from_payload(before.payload).days[0].items[0]
     updated = await submit(composition, "update", revision=before.revision_id,
                            activity_id=day1_id, title="午间休息")
@@ -1775,3 +1783,128 @@ def test_report_readiness_uses_report_layer_prediction_for_records_and_routes():
     }], requirements_version=draft.version)
     return_payload["round_trip_required"] = True
     assert predict_report_readiness(return_payload, [])["readiness"] == "partial"
+
+
+def test_working_view_projects_stale_theme_to_item_derived_title(composition):
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = composition.persistence.planning_store.draft
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "poi", "title": "东湖公园轻松散步",
+        "place": place("东湖"), "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    payload["days"][0]["theme"] = "六营村凤翔泥塑手作体验 + 凤翔区博物馆"
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev", payload=payload)
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan)
+    assert view["days"][0]["display_title"] == "东湖公园轻松散步"
+    assert view["days"][0]["theme"] == "东湖公园轻松散步"
+    assert "凤翔区博物馆" not in str(view["days"][0])
+
+
+@pytest.mark.asyncio
+async def test_update_place_clears_stale_evidence_and_reports_place_and_description(composition):
+    store = composition.persistence.research_store
+    obs = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_location", query={"place": "博物馆"},
+        result={"result": {"location": {"name": "博物馆", "latitude": "34.5",
+                                        "longitude": "107.4"}}})
+    first = await submit(composition, "add", day_index=1, kind="poi",
+                         title="博物馆参观", place=place("博物馆"),
+                         observation_ids=[obs])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    activity_id = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
+    updated = await submit(
+        composition, "update", revision=revision.revision_id,
+        activity_id=activity_id, title="东湖公园轻松散步",
+        place=place("东湖"), description="转去东湖沿湖散步")
+    assert updated.ok, updated.error_message
+    plan = ActivityPlan.from_payload(saved(composition, updated).payload)
+    item = plan.days[0].items[0]
+    assert item.place.name == "东湖"
+    assert list(item.observation_ids) == []
+    fields = updated.content["change_summary"]["changed_fields"]
+    assert fields["place"]["old"]["name"] == "博物馆"
+    assert fields["place"]["new"]["name"] == "东湖"
+    assert fields["description"] == {"old": "", "new": "转去东湖沿湖散步"}
+    assert "observation_ids" in fields and list(fields["observation_ids"]["new"]) == []
+
+
+@pytest.mark.asyncio
+async def test_update_title_only_preserves_bound_evidence(composition):
+    store = composition.persistence.research_store
+    obs = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_location", query={"place": "博物馆"},
+        result={"result": {"location": {"name": "博物馆"}}})
+    first = await submit(composition, "add", day_index=1, kind="poi",
+                         title="博物馆参观", place=place("博物馆"),
+                         observation_ids=[obs])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    activity_id = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
+    updated = await submit(composition, "update", revision=revision.revision_id,
+                           activity_id=activity_id, title="博物馆参观（已核对）")
+    assert updated.ok, updated.error_message
+    plan = ActivityPlan.from_payload(saved(composition, updated).payload)
+    assert list(plan.days[0].items[0].observation_ids) == [obs]
+    assert "observation_ids" not in updated.content["change_summary"]["changed_fields"]
+
+
+@pytest.mark.asyncio
+async def test_update_kind_change_clears_evidence_unless_new_requested(composition):
+    store = composition.persistence.research_store
+    obs = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_location", query={"place": "博物馆"},
+        result={"result": {"location": {"name": "博物馆"}}})
+    first = await submit(composition, "add", day_index=1, kind="poi",
+                         title="博物馆参观", place=place("博物馆"),
+                         observation_ids=[obs])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    activity_id = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
+    updated = await submit(composition, "update", revision=revision.revision_id,
+                           activity_id=activity_id, kind="rest",
+                           title="在博物馆附近休息")
+    assert updated.ok, updated.error_message
+    plan = ActivityPlan.from_payload(saved(composition, updated).payload)
+    item = plan.days[0].items[0]
+    assert item.kind == "rest"
+    assert list(item.observation_ids) == []
+    assert "kind" in updated.content["change_summary"]["changed_fields"]
+
+
+@pytest.mark.asyncio
+async def test_successful_edit_receipt_is_slim_and_full_view_read_on_demand(composition):
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": "午间休息"}]},
+    ])
+    assert first.ok, first.error_message
+    assert first.content["saved"] is True
+    assert first.content["change_summary"]["saved_statement"]
+    assert first.content["delivery"]["can_generate_report"] in {True, False}
+    assert "days" not in first.content and "positions" not in first.content
+    assert "read_working_draft" in first.content["view_note"]
+    view = await read_view(composition)
+    assert view.ok
+    assert view.content["working_revision_id"] == first.content["working_revision_id"]
+    assert view.content["days"][0]["items"][0]["title"] == "午间休息"
+
+
+def test_working_view_does_not_reuse_stale_theme_for_rest_only_day(composition):
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = composition.persistence.planning_store.draft
+    payload = _working_payload([{
+        "activity_id": "r1", "kind": "rest", "title": "午间休息",
+        "provenance": {"source": "model"},
+    }], requirements_version=draft.version)
+    payload["days"][0]["theme"] = "凤翔区博物馆参观"
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev", payload=payload)
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan)
+    assert view["days"][0]["display_title"] == "午间休息"
+    assert "博物馆" not in str(view["days"][0])

@@ -18,6 +18,10 @@ allowed-tools:
   - lookup_travel_location
   - lookup_travel_weather
   - lookup_travel_route
+  - lookup_travel_transit
+  - internet_search
+  - fetch_webpage
+  - search_tools
   - amap_maps_around_search
   - amap_maps_text_search
   - amap_maps_search_detail
@@ -53,7 +57,7 @@ metadata:
    如实说明，不要用印象补。查项目身份与特色优先用 `query_heritage_graph`；
    若它返回空结果或不可用，用 `search_heritage_knowledge` 查已发布资料原文，
    不要换不同条件反复空查图谱。查当前演出/营业须进一步读原文。
-4. **提出统一活动**。**只有查到的项目才标 heritage**：`query_heritage_graph` 返回过该项目（有 heritage_id）才用 `kind=heritage` 并绑定观察记录；资料库里没有的手艺/村落体验按 `poi` 安排（写清 place），不要为一个查不到的项目反复提交同一份提案。用 `read_working_draft` 的实际版本和地点身份提交各编辑工具的 days/items；由当前主 Agent 决定节奏、交通、住宿和留白。**先保存框架，再补细节**：条件确认后，第一项写操作应是 replace_itinerary_days——先于批量路线/项目详情检索；用已知城市、日期和主题排一版可讨论的日期骨架（每天至少一条锚点活动，城际交通写清两端与方式，住宿落点可写到城市/区域；候选或未定地点/项目可留空 place，kind 用 poi/dining/optional，标题/描述标明待核实，不要求等所有细节查全）。保存成功后再按缺口逐日查证并用 update_activity/add_activities 增量补充；不要一次把整趟行程所有细节写完，也不要重写未受影响的日期。缺失地点、未核实路线和开放时间会作为待核实项保留，不阻塞保存、继续完善或生成预览攻略。用户点名改某一天/某一项时用 update_activity。编辑工具的返回已包含最新工作稿视图，**不要紧接着再 read_working_draft**；read_thread_research 同一份资料不要反复回读，记住 record_id 即可。**选项目先看 view="index"/默认摘要的目录字段（名称/类别/级别/区域/简介），需要引用原文再用 view="fields" 按字段取；确实要通读长正文时用 view="text" 并按 projection.pagination_note / next_text_offset 递增续读，到末尾（next_text_offset=null）即停，不要回到 text_offset=0 重读已读部分。** 地点已知就复用其 place_id/name，实际地点变化写显式 transport；未知保留具体缺口，不能为绕过位置校验删空已知地点。**交通 origin 必须等于前一落点（含隐式移动后的落点）的 place_id/name，城际返程也不能改写成行政区名**；被位置链拒绝时按返回的 next_step 只改冲突项。允许倒数第二天返回、最后一天休息。
+4. **提出统一活动**。**只有查到的项目才标 heritage**：`query_heritage_graph` 返回过该项目（有 heritage_id）才用 `kind=heritage` 并绑定观察记录；资料库里没有的手艺/村落体验按 `poi` 安排（写清 place），不要为一个查不到的项目反复提交同一份提案。用 `read_working_draft` 的实际版本和地点身份提交各编辑工具的 days/items；由当前主 Agent 决定节奏、交通、住宿和留白。**先保存框架，再补细节**：条件确认后，第一项写操作应是 replace_itinerary_days——先于批量路线/项目详情检索；用已知城市、日期和主题排一版可讨论的日期骨架（每天至少一条锚点活动，城际交通写清两端与方式，住宿落点可写到城市/区域；候选或未定地点/项目可留空 place，kind 用 poi/dining/optional，标题/描述标明待核实，不要求等所有细节查全）。保存成功后再按缺口逐日查证并用 update_activity/add_activities 增量补充；不要一次把整趟行程所有细节写完，也不要重写未受影响的日期。缺失地点、未核实路线和开放时间会作为待核实项保留，不阻塞保存、继续完善或生成预览攻略。用户点名改某一天/某一项时用 update_activity。编辑工具的返回已含保存状态与变化摘要（不含完整逐日正文），同轮不要为确认保存立刻重复读取工作稿；需要完整正文时再调用 read_working_draft，并利用同版本重复读取的紧凑说明避免反复注入；read_thread_research 同一份资料不要反复回读，记住 record_id 即可（同 Run 重复读取同一查询只返回目录/不变说明，需要正文时按 record_ids 读取或传 force=true）。**选项目先看 view="index"/默认摘要的目录字段（名称/类别/级别/区域/简介），需要引用原文再用 view="fields" 按字段取；确实要通读长正文时用 view="text" 并按 projection.pagination_note / next_text_offset 递增续读，到末尾（next_text_offset=null）即停，不要回到 text_offset=0 重读已读部分。** 地点已知就复用其 place_id/name，实际地点变化写显式 transport；未知保留具体缺口，不能为绕过位置校验删空已知地点。住宿到达日后的每一晚都应有一条 lodging 活动（可写到城市/区域）；用户明确自行解决住宿或某晚无需住宿时，用 `lodging_arrangement=self_arranged`/`none` 如实表达，不编造酒店或预订状态。编辑成功回执含保存状态、change_summary 与 delivery/findings，**不含完整逐日正文，不要为了确认保存立刻再读一遍**；只有后续确实需要完整活动正文（例如继续改未涉及的活动、逐字核对）时才用 `read_working_draft`（同版本首次读取返回完整内容，同 Run 重复读取只返回紧凑不变说明；先前结果被折叠确需正文时传 force=true）。**交通 origin 必须等于前一落点（含隐式移动后的落点）的 place_id/name，城际返程也不能改写成行政区名**；被位置链拒绝时按返回的 next_step 只改冲突项。允许倒数第二天返回、最后一天休息。
 5. **对照草稿与目标**。把新查到的结果与最新工作稿、用户目标对照；发现矛盾就继续
    调查或问关键取舍，而不是宣布完成。需要时用 `read_working_draft` 看当前版本。
 
@@ -149,4 +153,4 @@ metadata:
 
 活动时间是计划建议，演出场次、开放、预约须对应日期的原文核实；历史活动和地图地点不是当前可用性证据。建议时长和查询测量分别保留，不把未知当零。
 
-餐饮、住宿、休息和自由探索使用同一活动序列；真实查询店名可供候选，未核实营业/房态不能说已落实。天气用于解释选择和条件性备选，不因缺天气把所有核心安排判为失败。发现时间重叠或地点链冲突先改活动，再写解释。
+餐饮、住宿、休息和自由探索使用同一活动序列；真实查询店名可供候选，未核实营业/房态不能说已落实。餐饮可按天自由用餐/区域建议，不强制每顿绑定具体 POI；需要具体候选时再查地图或公开资料，不凭标题关键词把休息当成已安排餐饮。住宿按实际夜次核对，缺失夜次在补稿或如实注明自理安排。天气用于解释选择和条件性备选，不因缺天气把所有核心安排判为失败。发现时间重叠或地点链冲突先改活动，再写解释。

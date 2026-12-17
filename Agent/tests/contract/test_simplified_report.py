@@ -2,6 +2,8 @@
 """简化融合版报告核心的契约测试。"""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan
@@ -370,7 +372,7 @@ def test_save_simplified_rejects_empty_content_before_publish():
     ("重新生成一版攻略，行程不变", False),
 ])
 def test_itinerary_change_intent_is_narrow(text, expected):
-    from Agent.orchestration.report_delivery import itinerary_change_requested
+    from Agent.runtime.planning_intent import itinerary_change_requested
     assert itinerary_change_requested(text) is expected
 
 
@@ -497,6 +499,20 @@ def _trip_payload(*, reverse_day4=False, lodging=False):
             "days": days}, records
 
 
+def _complete_area_lodging(payload: dict) -> dict:
+    """给多日测试行程补齐每晚区域住宿（沿用当日终点，不制造位置链冲突）。"""
+    for day in payload["days"][:-1]:
+        transports = [item for item in day["items"] if item.get("kind") == "transport"]
+        destination = (transports[-1].get("destination") if transports else None) \
+            or {"name": "住宿区域", "place_id": "lodging-area"}
+        day["items"].append({
+            "activity_id": f"l{day['day_index']}", "kind": "lodging",
+            "title": "住宿区域", "provenance": {"source": "model"},
+            "place": {"name": destination["name"], "place_id": destination["place_id"]},
+        })
+    return payload
+
+
 def test_trip_facts_distinguishes_estimated_nights_and_unconfirmed_lodging():
     from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
     payload, records = _trip_payload()
@@ -583,7 +599,8 @@ def test_execution_events_can_verify_research_provider_source():
         {"run_id": "run-1", "source": "amap_maps_search_detail",
          "queried_at": base.isoformat()},
     ]
-    service._verify_provider_records(records)
+    from Agent.orchestration.report_readiness import verify_provider_records
+    verify_provider_records(records, service.persistence.event_store)
     assert records[0]["provider_verified"] is True
     assert records[0]["provider_tool_call_id"] == "call-1"
     assert records[1]["provider_verified"] is False
@@ -617,7 +634,8 @@ def test_same_tool_records_pair_to_distinct_tool_call_ids():
         {"run_id": "run-1", "source": "lookup_travel_route",
          "queried_at": (base + timedelta(seconds=0.01)).isoformat()},
     ]
-    service._verify_provider_records(records)
+    from Agent.orchestration.report_readiness import verify_provider_records
+    verify_provider_records(records, service.persistence.event_store)
     assert [row["provider_tool_call_id"] for row in records] == ["call-1", "call-2"]
 
 
@@ -638,7 +656,8 @@ def test_ambiguous_same_tool_events_are_not_claimed_as_verified():
         event_store=SimpleNamespace(list_events=lambda run_id: [event, event])))
     records = [{"run_id": "run-1", "source": "lookup_travel_route",
                 "queried_at": base.isoformat()}]
-    service._verify_provider_records(records)
+    from Agent.orchestration.report_readiness import verify_provider_records
+    verify_provider_records(records, service.persistence.event_store)
     assert records[0]["provider_verified"] is False
     assert records[0]["provider_tool_call_id"] is None
 
@@ -787,7 +806,8 @@ def test_area_lodging_is_not_rendered_as_confirmed_hotel_booking():
     html = render_professional_report_html(
         days, sections, title="标题", meta="", assessment="complete", facts=facts)
     assert "行程已列入住宿区域：华州区1晚" in html
-    assert "具体酒店未定、未预订" in html
+    assert "具体酒店未定；预订状态以订单为准" in html
+    assert "未预订" not in html
     assert "住宿已确认" not in html and "已确认 2 晚" not in html
     assert "已确认" not in build_report_meta(payload, {}, facts)
 
@@ -865,14 +885,56 @@ def test_heritage_facts_and_practical_coverage_are_grounded_in_records():
         "heritage_id": "heritage-22", "name": "陕西皮影戏",
         "level": "国家级", "batch": "国家级第一批（2006年）",
         "category": "传统戏剧", "region": "渭南市",
+        "source": "knowledge_graph",
     }]
-    assert facts["coverage"] == {"dining_days": [], "meal_uncovered": True}
+    assert facts["coverage"] == {
+        "dining_days": [], "meal_gap_days": [1, 2], "meal_uncovered": True}
     facts["budget"] = {"value": "暂不确定"}
     text = _trip_facts_text(facts)
-    assert "已绑定非遗项目事实" in text
+    assert "已绑定项目资料" in text and "不等于独立核实" in text
     assert "heritage-22 陕西皮影戏（国家级，国家级第一批（2006年）" in text
     assert "餐饮安排" in text and "未安排餐饮锚点" in text
     assert "预算未定" in text
+
+
+def test_heritage_facts_consume_rag_evidence_without_fabricating_missing_fields():
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-18", "items": [{
+            "activity_id": "h1", "kind": "heritage", "title": "东湖非遗体验",
+            "start_time": "09:00", "duration_minutes": 90,
+            "place": {"name": "东湖", "place_id": "P1"},
+            "heritage_id": "heritage-22", "observation_ids": ["rec-rag"],
+            "provenance": {"source": "model"},
+        }]}],
+    }
+    records = [{
+        "record_id": "rec-rag", "source": "search_heritage_knowledge",
+        "result": {"match_status": "matched", "status": "fresh", "count": 1, "evidence": [{
+            "heritage_id": "heritage-22", "source_type": "vector",
+            "provenance": {"title": "陕西皮影戏"},
+            "content": "《陕西皮影戏》 级别：国家级｜类别：传统戏剧｜地区：渭南市｜批次：国家级第一批（2006年） 正文内容",
+        }]},
+    }]
+    facts = build_trip_facts(payload, records)
+    assert facts["heritage"] == [{
+        "heritage_id": "heritage-22", "name": "陕西皮影戏",
+        "level": "国家级", "category": "传统戏剧", "region": "渭南市",
+        "batch": "国家级第一批（2006年）", "source": "rag_evidence",
+    }]
+    # 缺少结构化字段时保持空串，不猜测/拼接。
+    payload2 = json.loads(json.dumps(payload))
+    records2 = [{
+        "record_id": "rec-rag", "source": "search_heritage_knowledge",
+        "result": {"match_status": "matched", "evidence": [{
+            "heritage_id": "heritage-22", "content": "《陕西皮影戏》正文",
+            "provenance": {"title": "陕西皮影戏"},
+        }]},
+    }]
+    fact2 = build_trip_facts(payload2, records2)["heritage"][0]
+    assert fact2["name"] == "陕西皮影戏"
+    assert fact2["level"] == "" and fact2["batch"] == ""
 
 
 def test_route_verification_failure_makes_report_partial_not_needs_decision():
@@ -948,6 +1010,7 @@ def test_readiness_prediction_verifies_provider_records_from_tool_events():
         predict_thread_report_readiness, verify_provider_records,
     )
     payload, records = _trip_payload()
+    _complete_area_lodging(payload)
     base = datetime(2026, 11, 1, tzinfo=timezone.utc)
     raw = []
     events = []
@@ -1108,6 +1171,7 @@ def test_non_measurable_transport_without_route_is_advisory(mode):
 
 def test_missing_rail_on_other_measured_days_does_not_make_report_partial():
     payload, records = _trip_payload()
+    _complete_area_lodging(payload)
     payload["days"][0]["items"][0].update({
         "mode": "rail", "route_record_id": None, "observation_ids": []})
     facts = build_trip_facts(payload, records)
@@ -1154,7 +1218,9 @@ def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
     from pathlib import Path
     from Agent.orchestration.professional_report import render_professional_report_html
     days = [{
-        "day": 1, "date": "2026-12-18", "theme": "西安出发 · 抵达华州区 · 休整",
+        "day": 1, "date": "2026-12-18",
+        "display_title": "西安出发 · 抵达华州区 · 休整",
+        "culture_theme_should_not_override": "old",
         "items": [{"kind": "poi", "kind_cn": "地点", "title": "渭南市华州区明清皮影博物馆",
                    "place": "渭南市华州区明清皮影博物馆", "time": "09:30", "time_label": "",
                    "end_time": "", "route": "", "warning": "", "schedule_note": "",
@@ -1291,6 +1357,129 @@ def test_report_summaries_do_not_claim_verified_route_or_all_lodging():
     assert "路线尚未核验" in html
     assert "已核验路线 0 段" not in html
     assert "以下为区域建议" in html
+
+
+def test_lodging_coverage_counts_unplaced_and_missing_nights():
+    from Agent.orchestration.professional_report import _lodging_summary
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload, records = _trip_payload()
+    payload["days"][0]["items"].append({
+        "activity_id": "l1", "kind": "lodging", "title": "住宿（地点待核实）",
+        "provenance": {"source": "model"}, "place": None,
+    })
+    for record in records:
+        record["provider_verified"] = True
+    facts = build_trip_facts(payload, records)
+    lodging = facts["lodging"]
+    assert lodging["expected_nights"] == 4
+    assert lodging["unassigned_nights"] == 1
+    assert lodging["missing_nights"] == 3
+    assert lodging["unresolved_nights"] == 4
+    assert [slot["status"] for slot in lodging["night_slots"]] == [
+        "unplaced", "missing", "missing", "missing"]
+    summary = _lodging_summary(facts)
+    assert "1 晚还没有确定住宿地点" in summary
+    assert "3 晚未安排住宿" in summary
+    assert "未预订" not in summary
+    text = _trip_facts_text(facts)
+    assert "住宿覆盖 4 晚" in text and "1 晚尚未确定地点" in text and "3 晚未安排住宿" in text
+    days = build_report_days(payload, records, facts=facts)
+    assessment, details = assess_report(ActivityPlan.from_payload(payload), days, facts=facts)
+    assert assessment == "partial"
+    assert details["reason"] in {"core_arrangements_incomplete",
+                                 "lodging_coverage_incomplete"}
+
+
+def test_lodging_coverage_distinguishes_hotel_area_and_self_arranged_nights():
+    from Agent.orchestration.professional_report import _lodging_summary
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 3,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-18", "items": [{
+                "activity_id": "l1", "kind": "lodging", "title": "入住东湖酒店",
+                "lodging_arrangement": "hotel",
+                "place": {"name": "东湖酒店", "place_id": "H1"},
+                "provenance": {"source": "model"},
+            }]},
+            {"day_index": 2, "plan_date": "2026-12-19", "items": [{
+                "activity_id": "l2", "kind": "lodging", "title": "自行解决住宿",
+                "lodging_arrangement": "self_arranged",
+                "provenance": {"source": "model"},
+            }]},
+            {"day_index": 3, "plan_date": "2026-12-20", "items": [{
+                "activity_id": "t1", "kind": "transport", "title": "返回西安",
+                "origin": {"name": "东湖酒店", "place_id": "H1"},
+                "destination": {"name": "西安市", "place_id": "西安市"},
+                "mode": "public_transit", "provenance": {"source": "model"},
+            }]},
+        ],
+    }
+    facts = build_trip_facts(payload, [])
+    lodging = facts["lodging"]
+    assert lodging["expected_nights"] == 2
+    assert lodging["hotel_nights"] == 1
+    assert lodging["self_arranged_nights"] == 1
+    assert lodging["missing_nights"] == 0 and lodging["unassigned_nights"] == 0
+    assert lodging["area_only"] is False
+    assert lodging["status"] == "arranged"
+    summary = _lodging_summary(facts)
+    assert "东湖酒店1晚" in summary and "自行安排 1 晚" in summary
+    assert "未预订" not in summary
+    assert "以实际订单为准" in summary
+
+
+def test_lodging_no_items_is_missing_and_does_not_claim_hotel_or_booking():
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload, records = _trip_payload()
+    for record in records:
+        record["provider_verified"] = True
+    facts = build_trip_facts(payload, records)
+    assert facts["lodging"]["expected_nights"] == 4
+    assert facts["lodging"]["missing_nights"] == 4
+    assert facts["lodging"]["status"] == "unconfirmed"
+    days = build_report_days(payload, records, facts=facts)
+    assert assess_report(ActivityPlan.from_payload(payload), days, facts=facts)[1]["reason"] == "lodging_coverage_incomplete"
+
+
+def test_report_day_titles_and_maps_follow_current_items_not_stale_theme():
+    from Agent.orchestration.magazine_report import render_magazine_report_html
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [{
+            "day_index": 1, "plan_date": "2026-12-19",
+            "theme": "六营村凤翔泥塑手作体验 + 凤翔区博物馆",
+            "items": [
+                {"activity_id": "a1", "kind": "poi", "title": "六营村泥塑体验（接待方式待核实）",
+                 "place": {"name": "泥塑村", "place_id": "B0FFJQSNIL"},
+                 "start_time": "09:40", "duration_minutes": 150,
+                 "provenance": {"source": "model"}, "observation_ids": []},
+                {"activity_id": "a2", "kind": "rest", "title": "午间休息与用餐",
+                 "start_time": "12:20", "duration_minutes": 80,
+                 "provenance": {"source": "model"}, "observation_ids": []},
+                {"activity_id": "a3", "kind": "poi", "title": "东湖公园轻松散步",
+                 "place": {"name": "东湖", "place_id": "B039500B78"},
+                 "start_time": "14:30", "duration_minutes": 90,
+                 "provenance": {"source": "model"}, "observation_ids": []},
+            ],
+        }],
+    }
+    days = build_report_days(payload, [])
+    assert "博物馆" not in days[0]["display_title"]
+    assert "东湖公园轻松散步" in days[0]["display_title"]
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    professional = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="partial")
+    magazine = render_magazine_report_html(
+        days, sections, title="标题", meta="", assessment="partial")
+    for html in (professional, magazine):
+        assert "凤翔区博物馆" not in html
+        assert "东湖公园轻松散步" in html
+        assert "六营村泥塑体验" in html
 
 
 def test_magazine_renderer_keeps_alternatives_and_schedule_note():
@@ -1488,3 +1677,266 @@ def test_matching_date_in_search_snippet_is_performance_schedule_evidence():
     days = build_report_days(payload, records)
     assert days[0]["items"][0]["time_label"] == ""
     assert days[0]["items"][0]["schedule_note"] == ""
+
+
+def _tool_event(name, *, ok=True):
+    from types import SimpleNamespace
+    from Agent.core.contracts import EventType
+    return SimpleNamespace(
+        type=EventType.TOOL_RESULT,
+        payload={"name": name, "ok": ok, "tool_call_id": f"call-{name}"})
+
+
+def _report_service_with_events(events):
+    from types import SimpleNamespace
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+    event_store = SimpleNamespace(list_tool_results=lambda run_id: list(events))
+    return ReportDeliveryService(SimpleNamespace(
+        report_store=SimpleNamespace(), event_store=event_store))
+
+
+def test_composite_edit_report_requires_saved_edit_before_activation():
+    from Agent.core.contracts import ErrorCode
+    from Agent.runtime import HarnessRuntimeError
+    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
+    service = _report_service_with_events([])
+    with pytest.raises(HarnessRuntimeError) as error:
+        service._resolve_request_edit_outcome(run_id="r1", user_input=message)
+    assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+    assert error.value.error.details["kind"] == "report_requires_edit_first"
+
+    service = _report_service_with_events([_tool_event("update_activity")])
+    assert service._resolve_request_edit_outcome(run_id="r1", user_input=message) == "applied"
+
+    service = _report_service_with_events([_tool_event("update_activity", ok=False)])
+    with pytest.raises(HarnessRuntimeError) as error:
+        service._resolve_request_edit_outcome(run_id="r1", user_input=message)
+    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+
+
+def test_composite_edit_report_already_satisfied_requires_read_and_no_edit_attempt():
+    from Agent.runtime import HarnessRuntimeError
+    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
+    service = _report_service_with_events([])
+    with pytest.raises(HarnessRuntimeError) as error:
+        service._resolve_request_edit_outcome(
+            run_id="r1", user_input=message, declared="already_satisfied")
+    assert error.value.error.details["kind"] == "report_requires_edit_first"
+
+    service = _report_service_with_events([_tool_event("read_working_draft")])
+    assert service._resolve_request_edit_outcome(
+        run_id="r1", user_input=message, declared="already_satisfied") == "already_satisfied"
+
+    service = _report_service_with_events([
+        _tool_event("read_working_draft"), _tool_event("update_activity", ok=False)])
+    with pytest.raises(HarnessRuntimeError) as error:
+        service._resolve_request_edit_outcome(
+            run_id="r1", user_input=message, declared="already_satisfied")
+    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+
+
+def test_composite_edit_report_save_rejects_first_report_without_edit_evidence():
+    from types import SimpleNamespace
+    from Agent.core.contracts import ErrorCode
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.runtime import HarnessRuntimeError
+    payload = _payload(start="14:00", duration=30)
+    operation = {
+        "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
+        "source_revision_id": "rev-1", "requirements_version": 1,
+        "goal_state": "formed", "status": "open", "run_id": "run-1",
+        "execution_token": "tok", "owner_user_id": "u-1",
+        "goal": {"purpose": "draft", "source_message_id": "msg-u",
+                 "core_requirements": [], "style": "professional-handbook"},
+        "requirements_snapshot": {"requirements": {}},
+        "expected_latest_report_id": None,
+    }
+    published = []
+
+    class _Ops:
+        def get(self, operation_id, actor):
+            return operation
+
+        def publish(self, **kwargs):
+            published.append(kwargs)
+            return {"status": "saved"}
+
+    persistence = SimpleNamespace(
+        report_store=_Ops(),
+        plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
+        research_store=SimpleNamespace(list_for_thread=lambda **kwargs: []),
+        artifact_store=SimpleNamespace(),
+        event_store=SimpleNamespace(list_tool_results=lambda run_id: []))
+    service = ReportDeliveryService(persistence)
+    with pytest.raises(HarnessRuntimeError) as error:
+        service.save_simplified(
+            operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
+            execution_token="tok", title="标题",
+            content="## 总览\n概述\n### 第 1 天\n内容",
+            is_cancelled=lambda: False,
+            user_input="把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略")
+    assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+    assert error.value.error.details["kind"] == "report_requires_work_draft_update"
+    assert published == []
+
+
+def test_composite_report_can_save_after_edit_saved_or_already_satisfied():
+    from types import SimpleNamespace
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+    payload = _payload(start="14:00", duration=30)
+    message = "把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略"
+
+    def run(events, edit_outcome):
+        operation = {
+            "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
+            "source_revision_id": "rev-1", "requirements_version": 1,
+            "goal_state": "formed", "status": "open", "run_id": "run-1",
+            "execution_token": "tok", "owner_user_id": "u-1",
+            "goal": {"purpose": "draft", "source_message_id": "msg-u",
+                     "core_requirements": [], "style": "professional-handbook",
+                     **({"edit_outcome": edit_outcome} if edit_outcome else {})},
+            "requirements_snapshot": {"requirements": {}},
+            "expected_latest_report_id": None,
+        }
+        published = []
+
+        class _Ops:
+            def get(self, operation_id, actor):
+                return operation
+
+            def publish(self, **kwargs):
+                published.append(kwargs)
+                return {"status": "saved"}
+
+        persistence = SimpleNamespace(
+            report_store=_Ops(),
+            plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
+            research_store=SimpleNamespace(list_for_thread=lambda **kwargs: []),
+            artifact_store=SimpleNamespace(),
+            event_store=SimpleNamespace(list_tool_results=lambda run_id: list(events)))
+        service = ReportDeliveryService(persistence)
+        service._project_saved = lambda result: None
+        service.result = lambda operation: {"assessment": "partial", "saved": True}
+        result = service.save_simplified(
+            operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
+            execution_token="tok", title="标题",
+            content="## 总览\n概述\n### 第 1 天\n内容",
+            is_cancelled=lambda: False, user_input=message)
+        assert result["assessment"] in {"complete", "partial"}
+        assert len(published) == 1
+
+    run([_tool_event("update_activity")], "applied")
+    run([_tool_event("read_working_draft")], "already_satisfied")
+
+
+def test_idempotent_no_change_message_does_not_require_edit():
+    from Agent.runtime.planning_intent import edit_requested
+    from Agent.runtime.planning_intent import itinerary_change_requested
+    assert edit_requested("重新生成一版攻略，行程不变") is False
+    assert itinerary_change_requested("重新生成一版攻略，行程不变") is False
+    assert edit_requested("把第2天下午的凤翔区博物馆改成东湖公园散步，然后生成攻略") is True
+    assert edit_requested("怎么调整行程比较合理？") is False
+
+
+def test_meal_coverage_is_per_day_and_free_dining_is_not_a_place_gap():
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 3,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-18", "items": [
+                {"activity_id": "p1", "kind": "poi", "title": "东湖散步",
+                 "place": {"name": "东湖", "place_id": "E1"},
+                 "provenance": {"source": "model"}},
+                {"activity_id": "l1", "kind": "lodging", "title": "住宿",
+                 "place": {"name": "东湖", "place_id": "E1"},
+                 "provenance": {"source": "model"}},
+            ]},
+            {"day_index": 2, "plan_date": "2026-12-19", "items": [
+                {"activity_id": "d1", "kind": "dining", "title": "午餐：自由用餐/区域候选",
+                 "provenance": {"source": "model"}},
+                {"activity_id": "r1", "kind": "rest", "title": "午间休息与用餐",
+                 "provenance": {"source": "model"}},
+                {"activity_id": "l2", "kind": "lodging", "title": "住宿",
+                 "place": {"name": "东湖", "place_id": "E1"},
+                 "provenance": {"source": "model"}},
+            ]},
+            {"day_index": 3, "plan_date": "2026-12-20", "items": [
+                {"activity_id": "t1", "kind": "transport", "title": "返回西安",
+                 "origin": {"name": "东湖", "place_id": "E1"},
+                 "destination": {"name": "西安市", "place_id": "西安市"},
+                 "mode": "public_transit", "provenance": {"source": "model"}},
+            ]},
+        ],
+    }
+    facts = build_trip_facts(payload, [])
+    assert facts["coverage"] == {
+        "dining_days": [2], "meal_gap_days": [1, 3], "meal_uncovered": True,
+    }
+    # dining 无具体 POI 不再作为核心地点缺口；rest 的标题不算餐饮锚点。
+    plan = ActivityPlan.from_payload(payload)
+    assert not any(gap["kind"] == "dining" for gap in plan.delivery_gaps())
+    text = _trip_facts_text(facts)
+    assert "第 1、3 天" in text and "餐饮锚点" in text
+
+
+def test_cross_city_implicit_move_enters_delivery_assessment():
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 2,
+        "departure": {"name": "西安市", "place_id": "西安市"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-18", "items": [
+                {"activity_id": "t1", "kind": "transport", "title": "西安→宝鸡",
+                 "origin": {"name": "西安市", "place_id": "西安市"},
+                 "destination": {"name": "宝鸡市", "place_id": "宝鸡市"},
+                 "mode": "public_transit", "route_record_id": "route-xb",
+                 "observation_ids": ["route-xb"], "start_time": "08:00",
+                 "duration_minutes": 90, "provenance": {"source": "model"}},
+                {"activity_id": "p1", "kind": "poi", "title": "宝鸡青铜器博物院",
+                 "place": {"name": "宝鸡市", "place_id": "宝鸡市"},
+                 "start_time": "10:30", "duration_minutes": 90,
+                 "provenance": {"source": "model"}},
+                {"activity_id": "r1", "kind": "rest", "title": "休息",
+                 "start_time": "12:30", "duration_minutes": 60,
+                 "provenance": {"source": "model"}},
+                {"activity_id": "l1", "kind": "lodging", "title": "住宿",
+                 "place": {"name": "宝鸡市", "place_id": "宝鸡市"},
+                 "provenance": {"source": "model"}},
+            ]},
+            {"day_index": 2, "plan_date": "2026-12-19", "items": [
+                {"activity_id": "p2", "kind": "poi", "title": "西安城墙",
+                 "place": {"name": "西安市", "place_id": "西安市"},
+                 "start_time": "10:00", "duration_minutes": 90,
+                 "provenance": {"source": "model"}},
+            ]},
+        ],
+    }
+    records = [
+        {"record_id": "route-xb", "run_id": "run-1", "provider_verified": True,
+         "source": "lookup_travel_route",
+         "query": {"origin": "西安市", "destination": "宝鸡市",
+                   "transport_mode": "public_transport"},
+         "result": {"result": {"capability": {"state": "available"},
+                               "duration_minutes": 90,
+                               "transport_mode": "public_transport"}}},
+        {"record_id": "loc-xa", "source": "lookup_travel_location",
+         "query": {"place": "西安市"},
+         "result": {"result": {"location": {"name": "陕西省西安市", "raw_text": "西安市",
+                                            "source": "provider", "admin_region": "陕西省西安市"}}}},
+        {"record_id": "loc-bj", "source": "lookup_travel_location",
+         "query": {"place": "宝鸡市"},
+         "result": {"result": {"location": {"name": "陕西省宝鸡市", "raw_text": "宝鸡市",
+                                            "source": "provider", "admin_region": "陕西省宝鸡市"}}}},
+    ]
+    facts = build_trip_facts(payload, records)
+    moves = facts["structure"]["important_implicit_moves"]
+    assert [(m["day_index"], m["from_city"], m["to_city"]) for m in moves] == [
+        (2, "宝鸡市", "西安市")]
+    days = build_report_days(payload, records, facts=facts)
+    assessment, details = assess_report(ActivityPlan.from_payload(payload), days, facts=facts)
+    assert assessment == "partial"
+    assert details["reason"] == "cross_city_implicit_move"
+    assert "跨城/跨行政区隐式移动" in _trip_facts_text(facts)

@@ -6,6 +6,10 @@ from Agent.domain.itinerary.activity_plan import (
     ActivityPlan,
     Place,
     analyze_position_chain,
+    day_display_title,
+    expected_trip_nights,
+    implicit_moves_with_scope,
+    lodging_coverage,
 )
 from Agent.domain.planning_draft.planning import compute_readiness, planning_missing_labels
 from Agent.runtime import HarnessRuntimeError
@@ -124,10 +128,19 @@ def planning_completion_gap(draft, itinerary) -> str | None:
                 for field in first.get("missing") or ())
             return (f"已保存目前的安排，还有 {len(gaps)} 项核心安排缺具体地点或建议时间"
                     f"（如第 {first['day']} 天「{first['title']}」缺{missing}）。")
+        lodging = lodging_coverage(
+            itinerary, expected_trip_nights(itinerary, itinerary.return_fact()))
+        if int(lodging.get("expected_nights") or 0) > 0 and int(lodging.get("unresolved_nights") or 0) > 0:
+            return (f"已保存目前的安排，住宿预计 {int(lodging.get('expected_nights') or 0)} 晚中"
+                    f"还有 {int(lodging.get('unresolved_nights') or 0)} 晚未落实"
+                    f"（{int(lodging.get('unplaced_nights') or 0)} 晚未定地点、"
+                    f"{int(lodging.get('missing_nights') or 0)} 晚未安排）；可补住宿活动，"
+                    "或在确有安排时标明自行安排/无需住宿。")
     return None
 
 
-def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=None) -> dict:
+def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=None,
+                    place_scope=None) -> dict:
     """工作稿状态与报告就绪的**唯一**服务端判定。
 
     分清几个维度：
@@ -171,6 +184,19 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     delivery_gaps = list(itinerary.delivery_gaps()) if itinerary is not None else []
     optional_dependencies = (list(itinerary.optional_dependencies())
                              if itinerary is not None else [])
+    lodging = (lodging_coverage(
+        itinerary, expected_trip_nights(itinerary, return_fact))
+        if itinerary is not None else {})
+    lodging_unresolved = int(lodging.get("unresolved_nights") or 0)
+    lodging_expected = int(lodging.get("expected_nights") or 0)
+    important_implicit = []
+    if itinerary is not None:
+        important_implicit = [row for row in implicit_moves_with_scope(itinerary, place_scope)
+                              if row.get("cross_city")]
+    meal_gap_days = []
+    if itinerary is not None:
+        meal_gap_days = [day.day_index for day in itinerary.days
+                         if day.items and not any(item.kind == "dining" for item in day.items)]
 
     # blocker 文案写给游客——用"当前行程"而非内部对象名；诊断定位由
     # code 承担。
@@ -199,7 +225,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     elif decision_conflicts:
         report_readiness = "needs_decision"
     elif (missing_days or route_gap or return_gap or delivery_gaps
-          or optional_dependencies or not requested):
+          or optional_dependencies or (lodging_expected and lodging_unresolved)
+          or important_implicit or not requested):
         report_readiness = "partial"
     else:
         report_readiness = "complete"
@@ -258,22 +285,41 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
                        "报告会按预览标注，不阻塞继续完善。",
             "next_step": "补齐核心活动的地点与建议时间后再生成最终攻略。",
         })
+    if lodging_expected and lodging_unresolved:
+        advisories.append({
+            "code": "lodging_coverage_incomplete",
+            "label": (f"住宿覆盖不足：{lodging_unresolved}/{lodging_expected} 晚未落实"),
+            "message": (f"预计 {lodging_expected} 晚中，"
+                        f"{int(lodging.get('unplaced_nights') or 0)} 晚尚未确定地点、"
+                        f"{int(lodging.get('missing_nights') or 0)} 晚未安排住宿；"
+                        "可补充住宿活动或标记自行安排/无需住宿。"),
+            "next_step": "补齐未落实夜次，或把自行安排/夜间交通明确写入住宿安排。",
+        })
+    if important_implicit:
+        rows = [f"第{row.get('day_index')}天「{row.get('title')}」"
+                f"{(row.get('from') or {}).get('name')} → {(row.get('to') or {}).get('name')}"
+                for row in important_implicit[:4]]
+        advisories.append({
+            "code": "cross_city_implicit_move",
+            "label": f"{len(important_implicit)} 处跨城/跨行政区移动未安排显式交通",
+            "message": "；".join(rows) + "；普通短距离换点可保留，但跨城移动缺少交通衔接需补齐或如实标注。",
+            "next_step": "补一条显式交通活动，或在报告/对话中明确说明交通未安排、需自行衔接。",
+        })
+    if meal_gap_days:
+        days_text = "、".join(str(day) for day in meal_gap_days[:10])
+        advisories.append({
+            "code": "meal_uncovered",
+            "label": f"第 {days_text} 天未安排餐饮锚点",
+            "message": "这些日期没有 dining 活动；可补充餐饮活动/区域候选或明确自由用餐，"
+                       "不强制每餐绑定具体 POI，rest 不自动当作餐饮。",
+            "next_step": "补餐饮活动或明确自由用餐/区域建议，不要把餐饮选择全部留给用户。",
+        })
     if optional_dependencies:
         advisories.append({
             "code": "optional_dependency",
             "label": f"{len(optional_dependencies)} 处行程依赖备选活动",
             "message": "后续部分交通以未确定的备选活动地点为起点；备选未成行时该段路线不成立。",
             "next_step": "把相关交通改为从上一条确定安排出发，或不要把备选活动当作必经站点。",
-        })
-    if (itinerary is not None and len(itinerary.days) >= 2
-            and not any(item.kind == "dining"
-                        for day in itinerary.days for item in day.items)):
-        advisories.append({
-            "code": "meal_uncovered",
-            "label": "未安排餐饮锚点",
-            "message": "多日行程没有餐饮活动；可在工作稿补充区域级餐饮候选，"
-                       "或在报告中给出各天用餐区域与候选建议。",
-            "next_step": "补一处餐饮安排或明确自由用餐，不要把餐饮选择全部留给用户。",
         })
     advisories.extend({
         "code": "requirement_missing",
@@ -301,6 +347,9 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         "advisories": advisories,
         "arrangement_gaps": delivery_gaps[:20],
         "optional_dependencies": optional_dependencies[:20],
+        "lodging_coverage": lodging,
+        "important_implicit_moves": important_implicit[:8],
+        "meal_gap_days": meal_gap_days,
     }
 
 
@@ -356,12 +405,20 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
     else:
         findings, return_day = [], None
         implicit_moves, omitted_implicit = [], 0
+    view_days = []
+    for raw_day in (itinerary.to_payload()["days"] if itinerary else []):
+        projected = dict(raw_day)
+        # 读模型把可能陈旧的编辑性 theme 统一投影为当前 items 派生的展示标题，
+        # 防止模型/前端把旧主题当作当前安排。持久化 payload 不改写。
+        projected["display_title"] = day_display_title(raw_day)
+        projected["theme"] = projected["display_title"]
+        view_days.append(projected)
     return {
         "stage": "working_draft" if revision else "empty_working_draft",
         "draft_id": draft.draft_id, "requirements_version": draft.version,
         "plan_id": plan.plan_id if plan else None,
         "working_revision_id": revision.revision_id if revision else None,
-        "schema_version": 10, "days": itinerary.to_payload()["days"] if itinerary else [],
+        "schema_version": 10, "days": view_days,
         "departure": departure.model_dump() if departure else None,
         "findings": findings,
         # 隐式移动（非交通活动的地点变化，按顺序停留推进落点）：派生视图，
@@ -375,7 +432,7 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
         "missing_day_indices": missing,
         "delivery": _delivery_with_prediction(
             delivery_status(draft, revision, itinerary, findings=findings,
-                            return_fact=return_fact),
+                            return_fact=return_fact, place_scope=place_scope),
             report_prediction),
         "user_selected_heritage_ids": [p.heritage_id for p in draft.manual_preferences],
         "favorite_preferences": [{key: getattr(p, key) for key in (

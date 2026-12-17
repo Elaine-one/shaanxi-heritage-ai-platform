@@ -40,7 +40,6 @@ _REFINE_PROXIMITY = re.compile(
     _REFINE_MODIFIER + r".{0,14}" + _REFINE_TARGET
     + r"|" + _REFINE_TARGET + r".{0,14}" + _REFINE_MODIFIER)
 _REFINE_QUESTION = re.compile(r"(怎么|如何|为什么|是否|能不能|可不可以|要不要|吗|有没有)")
-_REFINE_IMPERATIVE = re.compile(r"(请|帮我|给我|把|将|继续|只做)")
 
 
 def itinerary_request(text: str) -> str:
@@ -62,3 +61,36 @@ def itinerary_request(text: str) -> str:
     if _FULL_TRIP.search(text) and not _SPECIFIC_DAY.search(text):
         return "new_trip"
     return ""
+
+
+#: 句中出现明确的行程事实修改动词（用于混合“修改…然后生成攻略”的守卫）。
+_ITINERARY_CHANGE = re.compile(
+    r"(?:改|调整|换成|下调|上调|减少|增加|删掉|取消|加一个|省一点|便宜)"
+    r".{0,16}(?:午餐|晚餐|早餐|住宿|酒店|房间|活动|景点|时间|价格|预算|人数|车辆|行程|"
+    r"第[一二三四五六七八九十0-9]+天)"
+    r"|(?:午餐|晚餐|早餐|住宿|酒店|房间|活动|景点|时间|价格|预算|人数|车辆|行程|"
+    r"第[一二三四五六七八九十0-9]+天).{0,16}(?:改|调整|换成|下调|上调|减少|增加|"
+    r"删掉|取消|省一点|便宜)")
+_ITINERARY_NEGATIVE = re.compile(
+    r"(不要|不用|别|先不|不需要).{0,6}(改|调整|换|动)")
+
+
+def itinerary_change_requested(text) -> bool:
+    value = str(text or "")
+    if _ITINERARY_NEGATIVE.search(value):
+        return False
+    return bool(_ITINERARY_CHANGE.search(value))
+
+
+def edit_requested(text: str) -> bool:
+    """请求是否包含要落地到工作稿的修改/排程意图（含“修改后生成攻略”）。
+
+    咨询问句（怎么改/如何调整等）不算编辑意图；含明确动作/祈使由
+    ``itinerary_request`` 先判为 refine/new/arrange。
+    """
+    intent = itinerary_request(text)
+    if intent in {"refine_trip", "new_trip", "arrange_now"}:
+        return True
+    if _REFINE_CONSULT.search(str(text or "")) or _REFINE_QUESTION.search(str(text or "")):
+        return False
+    return itinerary_change_requested(text)

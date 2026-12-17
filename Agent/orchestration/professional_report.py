@@ -12,6 +12,7 @@ import hashlib
 import html as html_lib
 from pathlib import Path
 
+from Agent.domain.itinerary.activity_plan import day_display_title
 from Agent.orchestration.simplified_report import (
     _ASSESSMENT_LABELS,
     _human_value,
@@ -69,9 +70,16 @@ def _day_stops(day: dict) -> list[str]:
     return stops[:4]
 
 
+def _day_title(day: dict) -> str:
+    """日标题：优先 fact 视图已派生的 display_title，否则由当前 items 派生。
+
+    不把持久化的编辑性 ``theme`` 当事实；只有没有任何活动可派生时才回退。
+    """
+    return day_display_title(day)
+
+
 def _day_primary(day: dict) -> str:
-    stops = _day_stops(day)
-    return stops[0] if stops else str(day.get("theme") or f"第 {day.get('day')} 天")
+    return _day_title(day)
 
 
 def _budget_total(requirements) -> str:
@@ -106,7 +114,7 @@ def _route_line_html(days: list[dict]) -> str:
     rows = []
     for day in days:
         stops = _day_stops(day)
-        detail = " → ".join(stops[1:3]) if len(stops) > 1 else str(day.get("theme") or "")
+        detail = " → ".join(stops[1:3]) if len(stops) > 1 else _day_title(day)
         rows.append(
             f'<div class="route-stop"><span class="route-date">'
             f'DAY {html_lib.escape(str(day.get("day")).zfill(2))}'
@@ -137,9 +145,9 @@ def _svg_part_chunks(part: str) -> list[str]:
 
 def _svg_label(day: dict) -> tuple[list[str], str]:
     """路线图标签：优先用当日主题；按分隔符/均衡长度换行，不硬截断名称。"""
-    raw = str(day.get("theme") or "").strip()
+    raw = _day_title(day).strip()
     if not raw:
-        raw = _day_primary(day) or f"第 {day.get('day')} 天"
+        raw = f"第 {day.get('day')} 天"
     parts = [part.strip() for part in _SVG_LABEL_SEPARATORS.split(raw) if part.strip()]
     if not parts:
         parts = [raw]
@@ -248,27 +256,61 @@ def _route_summary(facts) -> str:
 def _lodging_summary(facts) -> str:
     lodging = (facts or {}).get("lodging") or {}
     status = lodging.get("status")
+    expected = int(lodging.get("expected_nights") or 0)
+    if status == "not_needed":
+        return "本行程无需住宿。"
+    if expected <= 0:
+        # 旧 facts 最小形状（只给 status）保持保守提示，不伪造已确认。
+        if status == "confirmed":
+            return "行程已列入住宿；预订状态以订单为准。"
+        if status == "partial":
+            return ("住宿夜次尚未完整覆盖；以下为区域建议，预订与房态以实际订单为准，"
+                    "未列入行程的夜次请自行核实。")
+        return "尚未选定具体酒店。本手册只给区域建议，不代订、不报价。"
+    stayed = []
+    for stay in lodging.get("stays") or []:
+        place = str(stay.get("place") or "").strip()
+        nights = int(stay.get("nights") or 0)
+        kind = stay.get("status")
+        if kind == "hotel":
+            label = f"{place or '具体酒店'}{nights}晚（具体酒店）"
+        elif kind == "area":
+            label = f"{place or '住宿地点'}{nights}晚"
+        else:
+            continue
+        stayed.append(label)
+    parts = []
+    if stayed:
+        parts.append("已列入住宿" + "、".join(stayed))
+    self_n = int(lodging.get("self_arranged_nights") or 0)
+    if self_n:
+        parts.append(f"自行安排 {self_n} 晚")
+    none_n = int(lodging.get("no_lodging_nights") or 0)
+    if none_n:
+        parts.append(f"无需住宿 {none_n} 晚")
+    unplaced = int(lodging.get("unassigned_nights") or 0)
+    if unplaced:
+        parts.append(f"{unplaced} 晚还没有确定住宿地点")
+    missing = int(lodging.get("missing_nights") or 0)
+    if missing:
+        parts.append(f"{missing} 晚未安排住宿")
     if status == "confirmed":
-        rows = "、".join(
-            f"{row.get('city')}{row.get('nights')}晚"
-            for row in lodging.get("by_city") or []
-            if row.get("city") and row.get("city") != "unknown")
-        if rows:
-            if lodging.get("area_only"):
-                return f"行程已列入住宿区域：{rows}（仅锁定区域与晚数，具体酒店未定、未预订）。"
-            return f"行程中已列入住宿：{rows}；是否已预订请以订单为准。"
-    if status == "partial":
-        confirmed = int(lodging.get("confirmed_nights") or 0)
-        unassigned = int(lodging.get("unassigned_nights") or 0)
-        parts = []
-        if confirmed:
-            parts.append(f"已列入 {confirmed} 晚住宿")
-        if unassigned:
-            parts.append(f"{unassigned} 晚还没有确定住宿地点")
-        prefix = "；".join(parts)
-        lead = (prefix + "。") if prefix else "行程已列入部分住宿。"
-        return lead + "以下为区域建议，未列入行程的夜次请按实际预订核实。"
-    return "尚未选定具体酒店。本手册只给区域建议，不代订、不报价。"
+        rows = "、".join(stayed)
+        if lodging.get("area_only"):
+            lead = (f"行程已列入住宿区域：{rows}"
+                    "（仅锁定区域与晚数，具体酒店未定；预订状态以订单为准）。")
+        else:
+            lead = f"行程中已列入住宿：{rows}；预订状态以订单为准。"
+    elif status == "arranged":
+        lead = ("住宿安排已全部明确：" + "、".join(parts) + "。"
+                if parts else "住宿安排已全部明确。")
+    else:
+        body = "；".join(parts) if parts else "尚无住宿安排"
+        if status == "unconfirmed":
+            lead = f"预计 {expected} 晚住宿尚未选定具体酒店（{body}）。"
+        else:
+            lead = f"住宿覆盖 {expected} 晚：{body}。"
+    return lead + "本手册只提供区域/候选建议，不代订，预订与房态以实际订单为准。"
 
 
 def _handbook_item_html(item: dict, *, inactive: bool = False) -> str:
@@ -322,7 +364,7 @@ def _handbook_day_html(day: dict, sections: ReportSections) -> str:
     if note.strip():
         reading = (f'<aside class="day-reading" aria-label="当日解说">'
                    f'<h4>当日解说</h4>{note}</aside>')
-    theme = day.get("theme") or _day_primary(day)
+    theme = _day_title(day)
     return (
         f'<article class="day" id="day{esc(day.get("day"))}">'
         f'<div class="day-head"><div class="day-number" aria-hidden="true">'

@@ -7,6 +7,7 @@ import pytest
 
 from test_working_draft import (
     ACTOR, RUN, THREAD, Composition, DraftStore, ResearchStore, _draft, _executor,
+    saved,
 )
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
 from Agent.domain.planning_draft.planning import FavoritePreference
@@ -73,6 +74,6 @@ async def test_favorite_heritage_can_be_added_without_fabricated_query_record(co
         is_cancelled=lambda: False)
 
     assert result.ok, result.error_message
-    item = result.content["days"][0]["items"][0]
+    item = saved(composition, result).payload["days"][0]["items"][0]
     assert item["heritage_id"] == "heritage-999"
     assert item["provenance"]["source"] == "model"

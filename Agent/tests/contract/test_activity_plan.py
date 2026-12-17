@@ -43,6 +43,17 @@ def test_seventh_day_rest_does_not_move_sixth_day_return():
     assert not {"stops", "blocks", "legs", "return_journey"} & plan.to_payload().keys()
 
 
+def test_return_without_explicit_transport_is_not_known():
+    plan = parse([
+        dict(day_index=1, items=[transport("甲城", "乙城")]),
+        dict(day_index=2, items=[activity("poi", "回到甲城参观", place=place("甲城"))]),
+    ], departure=place("甲城"), requested_days=2, round_trip_required=True)
+    fact = plan.return_fact()
+    assert fact.status == "unclosed"
+    assert fact.reason == "return_activity_missing"
+    assert any(x.code == "return_missing" for x in plan.findings())
+
+
 def test_actionable_findings_count_only_user_actionable_codes():
     # pending_count 口径：时段冲突/缺地点/缺返程计入；路线未测量不计。
     museum = {**place("博物馆"), "opening_hours": "周一至周日 09:00-12:00,15:00-18:00"}

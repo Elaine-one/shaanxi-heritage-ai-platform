@@ -2142,6 +2142,14 @@ def test_planning_in_progress_treats_refinement_request_as_planning_delivery():
         run, "皮影戏有什么艺术特色？", {}, None, allowed) is False
     assert harness._planning_in_progress(
         run, "这个行程可以怎么改？", {}, None, allowed) is False
+    # 混合请求“修改后生成攻略”必须先走规划交付，不能让报告路由抢占；
+    # 纯报告请求仍不进入规划。
+    assert harness._planning_in_progress(
+        run,
+        "把第2天下午的凤翔区博物馆改成东湖公园散步，然后帮我生成攻略。",
+        {}, None, allowed) is True
+    assert harness._planning_in_progress(
+        run, "帮我生成攻略", {}, None, allowed) is False
 
     class _NoDraft:
         def get_by_thread(self, thread_id, actor_user_id):
@@ -2257,7 +2265,9 @@ def test_arrange_trip_uses_planning_budget_and_checks_saved_days(repair):
                     days=[{"day_index": day, "items": [
                         {"kind": "rest", "title": "留在当地休息，自由活动"} if day in (3, 4)
                         else {"kind": "poi", "title": "当地走访", "start_time": "10:00",
-                              "place": {"place_id": "西安", "name": "西安"}}
+                              "place": {"place_id": "西安", "name": "西安"}},
+                        {"kind": "lodging", "title": "住宿",
+                         "place": {"place_id": "西安", "name": "西安"}},
                     ]} for day in range(1, 7)])], token_usage=4)
             return await super().step(request)
 

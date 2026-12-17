@@ -44,23 +44,35 @@ def _trip_facts_text(facts) -> str:
         parts.append(f"{prefix}{nights['value']} 晚")
     else:
         parts.append("住宿晚数未确认")
-    if lodging.get("status") == "confirmed":
+    expected_nights = int(lodging.get("expected_nights") or 0)
+    if lodging.get("status") == "confirmed" and lodging.get("area_only"):
         rows = "、".join(
             f"{row['city']}{row['nights']}晚" for row in lodging.get("by_city") or []
             if row.get("city") and row.get("city") != "unknown")
-        if lodging.get("area_only"):
-            parts.append(f"住宿仅锁定区域与晚数：{rows}（具体酒店与是否预订未确认，"
-                         "不要写成已确认酒店或已预订）")
-        else:
-            parts.append(f"住宿已列入：{rows}（是否已预订未确认，不要写成已预订）")
-    elif lodging.get("status") == "partial":
-        unassigned = int(lodging.get("unassigned_nights") or 0)
-        if unassigned:
-            parts.append(f"住宿仅部分落位：{unassigned} 晚尚未确定地点，不要写成已确定城市分布")
-        else:
-            parts.append("住宿夜次仅部分已列入工作稿，不要写成已确定的城市分布")
-    elif lodging.get("status") == "unconfirmed":
-        parts.append("住宿夜次未在工作稿锁定，不要写成已确定的城市分布")
+        parts.append(f"住宿仅锁定区域与晚数：{rows}（具体酒店未定，不要写成已确认酒店；"
+                     "预订状态以订单为准，不要断言已预订或未预订）")
+    elif lodging.get("status") == "confirmed":
+        rows = "、".join(
+            f"{row.get('city')}{row.get('nights')}晚"
+            for row in lodging.get("by_city") or []
+            if row.get("city") and row.get("city") != "unknown")
+        parts.append(f"住宿已列入：{rows}（预订状态以订单为准，不要写成已预订，也不要断言未预订）")
+    elif expected_nights > 0 or lodging.get("status") in {"partial", "unconfirmed", "arranged"}:
+        bits = []
+        if int(lodging.get("confirmed_nights") or 0):
+            bits.append(f"已列入 {int(lodging.get('confirmed_nights') or 0)} 晚住宿")
+        if int(lodging.get("unassigned_nights") or 0):
+            bits.append(f"{int(lodging.get('unassigned_nights'))} 晚尚未确定地点")
+        if int(lodging.get("missing_nights") or 0):
+            bits.append(f"{int(lodging.get('missing_nights'))} 晚未安排住宿")
+        if int(lodging.get("self_arranged_nights") or 0):
+            bits.append(f"{int(lodging.get('self_arranged_nights'))} 晚自行安排住宿")
+        if int(lodging.get("no_lodging_nights") or 0):
+            bits.append(f"{int(lodging.get('no_lodging_nights'))} 晚无需住宿")
+        if expected_nights > 0:
+            summary = "；".join(bits) if bits else "尚无住宿安排"
+            parts.append(f"住宿覆盖 {expected_nights} 晚：{summary}；"
+                         "不要写成已确定的城市分布或已确认酒店")
     if route.get("status") == "complete":
         provider_count = int(route.get("provider_verified_count", route.get("verified_count")) or 0)
         provider_km = float(route.get("provider_total_km", route.get("verified_total_km")) or 0)
@@ -71,8 +83,10 @@ def _trip_facts_text(facts) -> str:
         if total_minutes > 0:
             details.append(f"耗时合计约 {total_minutes} 分钟")
         detail_text = ("（" + "，".join(details) + "）") if details else ""
-        boundary = ("起终点为城市/区域级估算，不含站点、线路与班次，不能写成站点交通已核验"
-                    if route.get("region_level_only") else "不含实时班次与换乘，不能写成已核验站点交通")
+        boundary = ("起终点含城市/区域级估算，不含站点、线路与班次，不能写成站点交通已核验"
+                    if (route.get("region_level_only")
+                        or int(route.get("region_endpoint_count") or 0) > 0)
+                    else "不含实时班次与换乘，不能写成已核验站点交通")
         extra = (f"；另有 {int(route.get('advisory_count') or 0)} 段步行等未测量"
                  if int(route.get("advisory_count") or 0) else "")
         parts.append(f"路线 {provider_count} 段已由地图服务返回估算{detail_text}；{boundary}{extra}")
@@ -96,23 +110,47 @@ def _trip_facts_text(facts) -> str:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
+    referenced = ((facts or {}).get("research") or {}).get("referenced_record_ids") or []
+    if referenced:
+        parts.append("当前工作稿引用的研究记录 ID：" + "、".join(str(x) for x in referenced[:20])
+                     + "；未出现在这些引用中的历史研究记录只是背景资料，不能当作当前行程安排、"
+                       "已替换活动或待核实事项的依据")
     heritage = (facts or {}).get("heritage") or []
     if heritage:
         rows = []
         for row in heritage[:6]:
-            rows.append(f"{row.get('heritage_id')} {row.get('name')}（{row.get('level')}"
-                        f"，{row.get('batch')}，{row.get('category')}，{row.get('region')}）")
-        parts.append("已绑定非遗项目事实：" + "；".join(rows)
-                     + "；级别/批次/名称只按已绑定项目表述，不要把其他名称套用同一级别")
+            details = [str(row.get(key) or "") for key in
+                       ("level", "batch", "category", "region") if row.get(key)]
+            detail = "，".join(details)
+            rows.append(f"{row.get('heritage_id')} {row.get('name')}"
+                        + (f"（{detail}）" if detail else ""))
+        parts.append("已绑定项目资料（来自平台知识库/图谱，不等于独立核实或官方认证）："
+                     + "；".join(rows)
+                     + "；名称/级别/批次只按已绑定项目表述，不要把其他名称套用同一级别；"
+                       "未绑定项目不得当作非遗名录项目，也不得编造项目编号、级别或归属")
     coverage = (facts or {}).get("coverage") or {}
     if coverage.get("meal_uncovered"):
-        parts.append("餐饮安排：工作稿未安排餐饮锚点；正文需给出各天用餐区域/候选或明确写自由用餐"
-                     "（可先用只读工具查公开餐饮信息），不能只写丰俭由人把选择全部推给用户")
+        gaps = [str(day) for day in (coverage.get("meal_gap_days") or [])[:10]]
+        gap_text = ("第 " + "、".join(gaps) + " 天") if gaps else "部分日期"
+        parts.append(f"餐饮安排：{gap_text}未安排餐饮锚点；正文需给出各天用餐区域/候选或明确写自由用餐"
+                     "（可用 dining 活动/区域候选表达，不强制具体 POI，可先用只读工具查公开餐饮信息），"
+                     "不能只写丰俭由人把选择全部推给用户")
     budget = ((facts or {}).get("budget") or {}).get("value")
-    if not budget or str(budget).strip() in {"暂不确定", "不确定", "未定", "待定", "还没想好", "未知"}:
+    uncertain_budget = (not budget or str(budget).strip() in {
+        "暂不确定", "不确定", "未定", "待定", "还没想好", "未知"})
+    if uncertain_budget:
         parts.append("预算未定：正文需给出费用口径与有依据的分项参考；能查到的公开票价/交通/餐饮"
                      "参考范围先查，查不到标待核实并说明估算方法；不要虚构总价，也不要把全部价格项推给用户")
+    else:
+        parts.append(f"用户预算为「{budget}」：区分用户预算与实际费用估算；有可靠证据时给出分项参考"
+                     "与总额区间并说明人数、单位和来源，证据不足时保留待核实，不编造总价")
     structure = (facts or {}).get("structure") or {}
+    important_implicit = structure.get("important_implicit_moves") or []
+    if important_implicit:
+        rows = [f"第{m.get('day_index')}天「{m.get('title')}」{m.get('from', {}).get('name')}"
+                f" → {m.get('to', {}).get('name')}" for m in important_implicit[:4]]
+        parts.append("重要跨城/跨行政区隐式移动（未安排显式交通，路线未测量）："
+                     + "；".join(rows) + "；正文须提示此段交通未安排/需自行衔接，不能写成已核验交通")
     dependencies = structure.get("optional_dependencies") or []
     if dependencies:
         rows = []
@@ -264,42 +302,16 @@ class ReportTaskPolicy:
         if operation and operation.get("expected_latest_report_id"):
             # 明确更新请求：报告阶段只能改解说；改行程事实必须先回规划链路。
             pending_instruction += (
-                " 本次是对已保存报告的明确更新。报告阶段只能更新解说、结构和表达，"
-                "不能修改工作稿里的价格、时间、地点、交通、活动或顺序。"
-                "如果用户要求改这些行程事实：不要保存新版，先用一句话说明需要回到规划对话"
-                "修改工作稿，等 revision 更新后再重新生成；不得在正文里声称已经改好。"
-                "只有纯内容改写（不动行程事实）才直接保存新版；未变化的行程事实由服务端渲染，"
-                "不要重写逐日时间表。")
+                " 本次是对已保存报告的明确更新：报告阶段不得修改工作稿里的"
+                "价格、时间、地点、交通、活动或顺序；需要改时不要保存新版，先说明需回到"
+                "规划对话修改工作稿、等 revision 更新后再生成。")
         if operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
             pending_instruction += (
-                " 生成攻略时先用 read_working_draft 核对活动与时间；再用 "
-                "read_thread_research(view=index, limit=20) 取目录，"
-                "next_offset 非空时按该值继续；再用 record_ids 取需要的 summary/fields，"
-                "不要用重叠 offset。需要具体主题时用 targets/query_text/tool_name 精确查；报告阶段允许使用地图、"
-                "互联网工具补查。先按 export-preview 的公开实用信息查证流程，完成影响核心到访和交通的公开查询；"
-                "在 `## 实用信息` 写已查到的结论，来源、查询日期和时效说明用 Markdown 引用行附注。"
-                "“出发前确认”保留实际联系/预订、实时变化或确实未读到可靠资料的事项，不能把可查的营业规则整项推给用户。"
-                "也可使用 RAG、图谱等只读研究工具补充背景。先把能查到的地址、开放时间、"
-                "酒店候选和路线写进正文；只有确实需要预约、实时价格或场次确认的信息才放进"
-                "“出发前确认”，不要把已有资料也写成待核实。"
-                "演出/剧场类活动必须区分场馆营业时间与演出场次：先用地图、官网、票务或"
-                "互联网工具查当日排期；只有查到与行程日期一致的具体开演/场次时间，才算已确认；"
-                "只提到“有排期/有演出”或只有场馆营业时间都不算，工作稿时间只能写成建议，"
-                "并说明以官方排期为准，不得把营业时间当成演出时间，也不得写成已确认场次。"
-                "工作稿中仍标为待核实/待定的地点、场馆和路线按现有信息如实表述并标注缺口，"
-                "不要为了逐项补齐这些待核实项反复查询或重复 read_thread_research；"
-                "核心公开信息（已定活动的开放时间、路线是否可测）确实缺失时做一次必要核对即可。"
-                "各日解说简洁完整，控制在单步输出上限内，随后立即通过 "
-                "save_travel_report(operation_id, title, content) 保存完整内容。"
-                "单步输出上限 16384 tokens（含思考过程）：不要为了追求篇幅写到超限，"
-                "优先保证结构完整、可一次保存；重复套话和逐日流水账一律省略。"
-                "只写用户明确给出的数量；不要推断车辆数、座位数、门票张数等未明确条件。"
-                "content 用 Markdown，包含 `## 总览`、`### 第 1 天` 到 `### 第 N 天`、"
-                "`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认`；逐日部分只写解说、看点、"
-                "建议和取舍，具体时间/地点/交通由服务端渲染，不要另写时间表。"
-                "只有资料没有明确覆盖且只读工具也查不到的价格、预约、场次才写“待核实”；已有资料写事实，不要编造。"
-                "服务端发现冻结行程冲突时只做标记，正文要如实说明并请用户决定，"
-                "不能自行改时间或把调整后的时间写成既定安排。")
+                " 本次报告任务尚未交付：按本轮 export-preview 技能完成只读核对、"
+                "必要补查与完整写作，并以本操作 operation_id 调用 save_travel_report 保存；"
+                "工作稿活动/需求变化时用 begin_report_task + supersedes_operation_id 重绑定并保持"
+                "purpose/core_requirements 不变。内容一次保存完整，控制在单步输出上限内；"
+                "细化的正文结构、查证和冲突处理规范以 export-preview 技能/参考规范为准。")
             conflicts = (self.service.current_report_conflicts(operation)
                          if hasattr(self.service, "current_report_conflicts") else [])
             if conflicts:

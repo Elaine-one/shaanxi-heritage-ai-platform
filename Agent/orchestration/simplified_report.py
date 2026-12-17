@@ -22,7 +22,11 @@ import markdown
 from Agent.domain.itinerary.activity_plan import (
     REQUIRED_ROUTE_MEASUREMENT_MODES,
     ActivityPlan,
+    day_display_title,
     delivery_gap_fields,
+    expected_trip_nights,
+    implicit_moves_with_scope,
+    lodging_coverage,
 )
 from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
 from Agent.domain.itinerary.place_identity import same_route_endpoint
@@ -133,6 +137,56 @@ def _record_payload(record: dict) -> dict:
     if isinstance(value, dict) and isinstance(value.get("result"), dict):
         return value["result"]
     return value if isinstance(value, dict) else {}
+
+
+_HOTEL_PLACE_HINT = re.compile(r"(住宿服务|酒店|宾馆|旅馆|民宿|客栈|青年旅舍|招待所|旅店)")
+
+
+def _hotel_place_keys(records: Mapping) -> frozenset:
+    """从地图详情/检索证据识别酒店类 POI；无证据不把任意地点名当酒店。"""
+    keys = set()
+    for record in (records or {}).values():
+        if _record_source(record) not in {"amap_maps_search_detail", "amap_maps_text_search"}:
+            continue
+        payload = _record_payload(record)
+        rows = payload.get("pois") if isinstance(payload, Mapping) else None
+        if not isinstance(rows, list):
+            rows = [payload]
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            type_text = " ".join(str(row.get(key) or "")
+                                 for key in ("type", "typecode", "category"))
+            typecode = str(row.get("typecode") or "")
+            if not (_HOTEL_PLACE_HINT.search(type_text) or typecode.startswith("1001")):
+                continue
+            for key in ("id", "name"):
+                value = str(row.get(key) or "").strip()
+                if value:
+                    keys.add(value)
+    return frozenset(keys)
+
+
+_HERITAGE_FIELD_LABELS = {"level": "级别", "category": "类别",
+                          "region": "地区", "batch": "批次"}
+
+
+def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
+    """从 RAG evidence 提取结构化身份事实；字段缺失保持空，不补猜。"""
+    provenance = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
+    content = str(row.get("content") or "")
+    title = str(provenance.get("title") or "").strip()
+    if not title:
+        match = re.search(r"《([^》]{1,80})》", content[:200])
+        title = match.group(1).strip() if match else ""
+    if not title:
+        return None
+    facts = {"heritage_id": heritage_id, "name": title}
+    for key, label in _HERITAGE_FIELD_LABELS.items():
+        match = re.search(rf"{label}[:：]\s*([^｜|\s\n]{{1,80}})", content[:500])
+        facts[key] = match.group(1).strip() if match else ""
+    facts["source"] = "rag_evidence"
+    return facts
 
 
 def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
@@ -277,35 +331,26 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     fact = derive_return_fact(plan, place_scope)
     last_day = plan.days[-1].day_index if plan.days else None
     nights_value, nights_status = None, "unconfirmed"
-    if fact.status == "known" and last_day is not None and fact.day_index == last_day and day_count > 1:
-        nights_value, nights_status = day_count - 1, "estimated_from_return"
+    if fact.status == "known" and fact.day_index is not None and day_count > 1:
+        nights_value = max(0, int(fact.day_index) - 1)
+        nights_status = "estimated_from_return"
+    expected_nights = nights_value if nights_value is not None else expected_trip_nights(plan)
+    lodging = lodging_coverage(
+        plan, expected_nights, hotel_place_keys=_hotel_place_keys(records))
     explicit_lodging = [
         item for day in plan.days for item in day.items if item.kind == "lodging"
     ]
-    by_city = []
-    unassigned_nights = 0
-    for item in explicit_lodging:
-        if item.place is None or not item.place.name.strip():
-            unassigned_nights += 1
-            continue
-        city = item.place.name.strip()
-        row = next((entry for entry in by_city if entry["city"] == city), None)
-        if row is None:
-            row = {"city": city, "nights": 0}
-            by_city.append(row)
-        row["nights"] += 1
-    confirmed_nights = len(explicit_lodging) - unassigned_nights
-    # 行政区/区域名（华州区/西安市…）只算锁定区域与晚数，不等于具体酒店/预订。
-    area_suffixes = ("省", "市", "区", "县", "镇", "乡", "村", "州", "旗", "盟")
-    area_only = bool(by_city) and all(
-        str(row.get("city") or "").strip().endswith(area_suffixes) for row in by_city)
-    if not explicit_lodging:
+    lodging_status = lodging["status"]
+    if not explicit_lodging and expected_nights > 0:
         lodging_status = "unconfirmed"
-    elif (nights_value is not None and len(explicit_lodging) == nights_value
-            and unassigned_nights == 0):
-        lodging_status = "confirmed"
-    else:
-        lodging_status = "partial"
+        lodging["status"] = lodging_status
+    elif expected_nights == 0:
+        lodging_status = "not_needed"
+        lodging["status"] = lodging_status
+    by_city = lodging["by_city"]
+    confirmed_nights = lodging["confirmed_nights"]
+    unassigned_nights = lodging["unassigned_nights"]
+    area_only = lodging["area_only"]
     route_rows, unverified, advisory = [], [], []
     verified_km = verified_minutes = 0.0
     provider_km = synthetic_km = unknown_km = 0.0
@@ -385,8 +430,10 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     optional_dependencies = list(plan.optional_dependencies())
     heritage_facts = []
     seen_heritage = set()
+    referenced_observations = set()
     for day in plan.days:
         for item in day.items:
+            referenced_observations.update(item.observation_ids)
             if item.kind != "heritage" or not item.heritage_id:
                 continue
             if item.heritage_id in seen_heritage:
@@ -397,13 +444,25 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 if not record:
                     continue
                 payload = _record_payload(record)
-                rows = payload.get("items") if isinstance(payload, Mapping) else None
-                if not isinstance(rows, list):
+                if not isinstance(payload, Mapping):
                     continue
-                info = next((row for row in rows if isinstance(row, Mapping)
-                             and row.get("heritage_id") == item.heritage_id), None)
-                if info is not None:
-                    break
+                graph_rows = payload.get("items")
+                rag_rows = payload.get("evidence")
+                if isinstance(graph_rows, list):
+                    match = next((row for row in graph_rows if isinstance(row, Mapping)
+                                  and row.get("heritage_id") == item.heritage_id), None)
+                    if match is not None:
+                        info = {key: str(match.get(key) or "") for key in
+                                ("heritage_id", "name", "level", "batch", "category", "region")}
+                        info["source"] = "knowledge_graph"
+                        break
+                elif isinstance(rag_rows, list):
+                    match = next((row for row in rag_rows if isinstance(row, Mapping)
+                                  and row.get("heritage_id") == item.heritage_id), None)
+                    if match is not None:
+                        info = _rag_heritage_fact(match, item.heritage_id)
+                        if info is not None:
+                            break
             if info is None:
                 continue
             seen_heritage.add(item.heritage_id)
@@ -414,16 +473,25 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 "batch": str(info.get("batch") or ""),
                 "category": str(info.get("category") or ""),
                 "region": str(info.get("region") or ""),
+                "source": str(info.get("source") or ""),
             })
     dining_days = [day.day_index for day in plan.days
                    if any(item.kind == "dining" for item in day.items)]
-    meal_uncovered = len(plan.days) >= 2 and not dining_days
+    meal_gap_days = [day.day_index for day in plan.days
+                     if day.items and not any(item.kind == "dining" for item in day.items)]
+    meal_uncovered = bool(meal_gap_days)
     region_level_only = bool(route_rows) and all(
         isinstance(row.get("endpoint_precision"), Mapping)
         and row["endpoint_precision"].get("origin") == "region"
         and row["endpoint_precision"].get("destination") == "region"
         for row in route_rows)
-    providers = sorted({row["provider"] for row in route_rows if row.get("provider")})
+    region_endpoint_count = sum(
+        1 for row in route_rows
+        if isinstance(row.get("endpoint_precision"), Mapping)
+        and (row["endpoint_precision"].get("origin") == "region"
+             or row["endpoint_precision"].get("destination") == "region"))
+    implicit_moves = implicit_moves_with_scope(plan, place_scope)
+    important_implicit_moves = [row for row in implicit_moves if row.get("cross_city")]
     return {
         "_place_scope": place_scope,
         "day_count": day_count,
@@ -432,7 +500,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         "nights": {"value": nights_value, "status": nights_status},
         "lodging": {"status": lodging_status, "confirmed_nights": confirmed_nights,
                     "unassigned_nights": unassigned_nights, "by_city": by_city,
-                    "area_only": area_only},
+                    "area_only": area_only, **lodging},
         "route": {"status": route_status, "transport_count": transport_count,
                   "verified_count": len(route_rows),
                   "verified_total_km": round(verified_km, 1),
@@ -446,12 +514,16 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "rows": route_rows, "unverified": unverified,
                   "advisory": advisory, "advisory_count": len(advisory),
                   "region_level_only": region_level_only,
-                  "providers": providers},
+                  "region_endpoint_count": region_endpoint_count},
         "structure": {"gap_count": len(delivery_gaps),
                       "gaps": delivery_gaps[:8],
-                      "optional_dependencies": optional_dependencies[:8]},
+                      "optional_dependencies": optional_dependencies[:8],
+                      "implicit_moves": implicit_moves[:20],
+                      "important_implicit_moves": important_implicit_moves[:8]},
         "heritage": heritage_facts,
-        "coverage": {"dining_days": dining_days, "meal_uncovered": meal_uncovered},
+        "research": {"referenced_record_ids": sorted(referenced_observations)},
+        "coverage": {"dining_days": dining_days, "meal_gap_days": meal_gap_days,
+                     "meal_uncovered": meal_uncovered},
     }
 
 
@@ -663,8 +735,10 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     optional and bool(schedule_note)),
             }
             (inactive_items if optional and not entry["executable"] else items).append(entry)
+        display_title = day_display_title(day)
         days.append({"day": day.get("day_index"), "date": day.get("plan_date"),
-                     "theme": day.get("theme") or "", "items": items,
+                     "display_title": display_title,
+                     "theme": display_title, "items": items,
                      "inactive_items": inactive_items})
     return days
 
@@ -705,6 +779,8 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                 parts.append(f"路线约 {total_km} 公里")
             elif route.get("region_level_only"):
                 parts.append("路线耗时已估算（区域级）")
+            elif int(route.get("region_endpoint_count") or 0) > 0:
+                parts.append("路线耗时已估算（含区域级估算）")
             else:
                 parts.append("路线耗时已估算")
         elif route.get("status") == "synthetic_only":
@@ -905,6 +981,25 @@ def assess_report(plan: ActivityPlan, days: list[dict],
         return "partial", {"reason": "core_arrangements_incomplete",
                            "gap_count": len(delivery_gaps),
                            "gaps": delivery_gaps[:10],
+                           "optional_conflicts": [item for item in conflicts if item["optional"]],
+                           "advisories": advisories}
+    lodging = (facts or {}).get("lodging") or {}
+    expected_nights = int(lodging.get("expected_nights") or 0)
+    unresolved_nights = int(lodging.get("unresolved_nights") or 0)
+    if expected_nights > 0 and unresolved_nights > 0:
+        return "partial", {"reason": "lodging_coverage_incomplete",
+                           "expected_nights": expected_nights,
+                           "unresolved_nights": unresolved_nights,
+                           "unplaced_nights": int(lodging.get("unplaced_nights") or 0),
+                           "missing_nights": int(lodging.get("missing_nights") or 0),
+                           "night_slots": lodging.get("night_slots") or [],
+                           "optional_conflicts": [item for item in conflicts if item["optional"]],
+                           "advisories": advisories}
+    important_implicit = (
+        ((facts or {}).get("structure") or {}).get("important_implicit_moves") or [])
+    if important_implicit:
+        return "partial", {"reason": "cross_city_implicit_move",
+                           "moves": important_implicit[:8],
                            "optional_conflicts": [item for item in conflicts if item["optional"]],
                            "advisories": advisories}
     optional_dependencies = list(plan.optional_dependencies())

@@ -36,14 +36,16 @@ def _cancel(check):
 
 def read_working_draft_descriptor():
     return ToolDescriptor(name=READ_WORKING_DRAFT,
-        description="读取当前会话不可变工作版本、需求版本、统一活动和待核实项；不启动排程或生成报告。",
-        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        description="读取当前会话不可变工作版本、需求版本、统一活动和待核实项；不启动排程或生成报告。同一 Run 内工作稿未变化时重复调用只返回版本标识与不变说明（不重复注入完整正文）；先前结果被上下文折叠且确需查看完整正文时传 force=true 重新读取一次。",
+        input_schema={"type": "object", "properties": {
+            "force": {"type": "boolean", "description": "为 true 时忽略本次运行内的不变缓存，重新返回完整工作稿正文。"},
+        }, "additionalProperties": False},
         timeout_seconds=10, idempotent=True, finalization=True, recovery_safe=True)
 
 
 def build_read_working_draft_tool(resolver, place_scope_provider=None,
                                   report_readiness_provider=None):
-    async def read(*, actor_user_id=None, thread_id=None):
+    async def read(*, actor_user_id=None, thread_id=None, force=False):
         if not actor_user_id or not thread_id:
             raise _error(ErrorCode.VALIDATION_ERROR, "缺少可信的会话执行上下文")
         persistence = resolver().persistence
@@ -69,6 +71,7 @@ _EDIT_COMMON_RULES = (
     "heritage/route 证据绑定、位置链、失败修复与最终回复口径见规划/修订技能、"
     "工具返回的 next_step 与成功回执：成功结果含 saved_statement 与 change_summary，"
     "同一轮多次提交以最后一次成功回执为准，变化描述以 change_summary.since_run_start 为准；"
+    "回执不含完整逐日正文，需要最新完整工作稿时调用 read_working_draft（同版本重复读取只返回紧凑说明）；"
     "不要把“想改”说成“已改”，也不要把已落稿说成“未保存”。")
 
 def _edit_item_schema(properties, *, require_day: bool = False):
@@ -94,6 +97,9 @@ def edit_working_draft_descriptors():
         "真实研究记录 ID。heritage 活动未在手选/收藏中时，至少一条记录必须来自本会话 "
         "知识查询工具且其结果包含同一 heritage_id；把该查询返回的 "
         "research_record_status.record_id（或 read_thread_research 的 record_id）填在这里。")}
+    properties["lodging_arrangement"] = {**properties.get("lodging_arrangement", {}), "description": (
+        "仅 lodging 可用：hotel=具体酒店；area=住宿区域；self_arranged=用户自行安排；"
+        "none=无需住宿（如夜间交通）。可选，未填写时按地点证据保守派生。")}
     item = _edit_item_schema(properties)
     version_props = {
         "expected_draft_version": {"type": "integer", "minimum": 1},
@@ -385,12 +391,16 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         """
         from Agent.core.contracts.immutable import unfreeze_json
         baseline_payload = unfreeze_json(baseline_payload) or {}
-        fields = ("kind", "title", "start_time", "duration_minutes",
-                  "origin", "destination", "mode", "place")
-        old_days = {day.get("day_index"): list(day.get("items") or [])
-                    for day in baseline_payload.get("days") or []}
+        fields = ("kind", "title", "description", "start_time", "duration_minutes",
+                  "origin", "destination", "mode", "place", "heritage_id",
+                  "observation_ids", "route_record_id")
+        old_payload_days = {day.get("day_index"): day
+                            for day in baseline_payload.get("days") or []}
+        old_days = {index: list(day.get("items") or [])
+                    for index, day in old_payload_days.items()}
         new_days = {day.day_index: [item.model_dump(mode="json") for item in day.items]
                     for day in final_plan.days}
+        day_fields = ("plan_date", "theme")
 
         def _content(items):
             # 活动 id 会随整日重建而变化；ID 不同但内容相同不算用户可见变化。
@@ -401,14 +411,26 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             return (json.dumps(_content(left), sort_keys=True, ensure_ascii=False)
                     == json.dumps(_content(right), sort_keys=True, ensure_ascii=False))
 
-        unchanged_days, changed_days, activities = [], [], []
+        unchanged_days, changed_days, activities, day_changes = [], [], [], {}
         unreliable = 0
         for day_index in sorted(new_days):
             old_items, new_items = old_days.get(day_index, []), new_days[day_index]
+            old_day = old_payload_days.get(day_index) or {}
+            new_day = next((day.model_dump(mode="json") for day in final_plan.days
+                            if day.day_index == day_index), {})
+            day_diff = {key: {"old": old_day.get(key), "new": new_day.get(key)}
+                        for key in day_fields
+                        if old_day.get(key) != new_day.get(key)}
             if same_day(old_items, new_items):
-                unchanged_days.append(day_index)
+                if day_diff:
+                    changed_days.append(day_index)
+                    day_changes[day_index] = day_diff
+                else:
+                    unchanged_days.append(day_index)
                 continue
             changed_days.append(day_index)
+            if day_diff:
+                day_changes[day_index] = day_diff
             old_by_id = {item.get("activity_id"): item for item in old_items
                          if item.get("activity_id")}
             used_old = set()
@@ -461,6 +483,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                    "change": "removed"})
         result = {"changed_days": changed_days, "unchanged_days": unchanged_days,
                   "changed_activities": activities}
+        if day_changes:
+            result["changed_day_fields"] = day_changes
         if unreliable:
             result["pairing_note"] = (
                 f"{unreliable} 个同类别活动无法可靠配对（标题无共同证据），"
@@ -587,6 +611,11 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 by_day[number] = dict(day_index=number, plan_date=target_date, theme="", items=[])
             return by_day[number]
 
+        def _place_key(place):
+            if not isinstance(place, dict):
+                return None
+            return (place.get("place_id"), place.get("name"))
+
         def proposal(value, *, old=None, day_index=None, position=None):
             value = unfreeze_json(value)
             value.pop("day_index", None)
@@ -594,6 +623,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             if "provenance" in value:
                 raise _error(ErrorCode.VALIDATION_ERROR, "模型不得写入来源身份")
             requested_id = value.pop("activity_id", None)
+            obs_explicit = "observation_ids" in value
             if old is None and requested_id not in (None, ""):
                 # 新活动不能自造编号：旧实现会把未知 activity_id 当“已有活动引用”
                 # 抛无细节的“活动引用不存在”，导致首次框架提交被整批拒绝。
@@ -608,6 +638,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                           "如需更新已有活动，用 update_activity 并只传变化字段。"})
             data = old.model_dump(mode="json") if old else dict(activity_id=str(uuid4()), provenance={"source": "model"})
             old_route = data.get("route_record_id")
+            old_identity = (data.get("kind"), _place_key(data.get("place")),
+                            data.get("heritage_id"))
             endpoints_changed = bool(old) and any(
                 key in value and value[key] != data.get(key)
                 for key in ("origin", "destination", "mode"))
@@ -617,6 +649,20 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 data["observation_ids"] = [
                     key for key in data.get("observation_ids", []) if key != old_route]
             data.update(value)
+            new_identity = (data.get("kind"), _place_key(data.get("place")),
+                            data.get("heritage_id"))
+            identity_changed = bool(old) and (
+                endpoints_changed or old_identity != new_identity)
+            # 地点、活动类型、非遗项目或交通端点变化后，旧的 observation 证据
+            # 不再属于当前活动事实；模型未显式提供新引用时确定性清空，
+            # 而不是等模型记得传 []（真实会话曾静默保留旧地点定位记录）。
+            # heritage 仅换地点时项目证据仍属于同一项目，保留。
+            if identity_changed and not obs_explicit:
+                same_heritage_project = (
+                    old_identity[0] == new_identity[0] == "heritage"
+                    and old_identity[2] == new_identity[2])
+                if not same_heritage_project:
+                    data["observation_ids"] = []
             if endpoints_changed and old_route and data.get("route_record_id") == old_route:
                 # 关键修复（E2）：模型经常在改端点后继续携带旧 route_record_id；
                 # 上面的清理会被 data.update(value) 重新写回，随后在路线校验处
@@ -866,8 +912,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             new_item = next(
                 (item.model_dump(mode="json") for day in updated.days for item in day.items
                  if item.activity_id == activity_id), {})
-            compared_fields = ("kind", "title", "start_time", "duration_minutes",
-                               "origin", "destination", "mode")
+            compared_fields = ("kind", "title", "description", "start_time",
+                               "duration_minutes", "origin", "destination", "mode",
+                               "place", "heritage_id", "observation_ids",
+                               "route_record_id")
             changed_fields = {
                 key: {"old": old_item.get(key), "new": new_item.get(key)}
                 for key in compared_fields if old_item.get(key) != new_item.get(key)
@@ -929,10 +977,30 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             thread_id=thread_id, actor_user_id=actor_user_id,
             plan_payload=new_revision.payload)
             if report_readiness_provider is not None else None)
-        return {**working_view(draft, plan, new_revision, updated, place_scope=scope,
-                               report_prediction=prediction),
-                "activity_ids": added_ids,
-                "change_summary": change_summary}
+        view = working_view(draft, plan, new_revision, updated, place_scope=scope,
+                            report_prediction=prediction)
+        # 成功回执只携带版本/变化摘要/交付状态；完整逐日活动不随每次编辑重复
+        # 注入上下文——需要完整视图时由 read_working_draft 按需读取。
+        return {
+            "saved": True,
+            "stage": view["stage"],
+            "draft_id": view["draft_id"],
+            "plan_id": view["plan_id"],
+            "working_revision_id": view["working_revision_id"],
+            "requirements_version": view["requirements_version"],
+            "latest_report_id": view["latest_report_id"],
+            "requested_days": view["requested_days"],
+            "planned_day_indices": view["planned_day_indices"],
+            "missing_day_indices": view["missing_day_indices"],
+            "delivery": view["delivery"],
+            "findings": view["findings"],
+            "activity_ids": added_ids,
+            "change_summary": change_summary,
+            "view_note": (
+                "回执已含保存状态与变化摘要，不含完整逐日工作稿；继续修改未涉及的活动、"
+                "逐字核对或重新生成报告前，如缺少当前正文，调用 read_working_draft 读取"
+                "当前版本（同版本首次读取返回完整内容）。"),
+        }
 
     def _bind(operation):
         # 显式声明可注入形参（执行器按签名判定注入）：与 edit() 同签名，

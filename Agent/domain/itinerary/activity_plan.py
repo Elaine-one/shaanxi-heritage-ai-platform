@@ -105,6 +105,9 @@ class Activity(Value):
     destination: Place | None = None
     mode: Literal["driving", "walking", "bicycling", "public_transit", "rail", "flight"] | None = None
     route_record_id: str | None = None
+    # 仅 lodging 使用：显式区分具体酒店/住宿区域/用户自行安排/无需住宿
+    # （夜间交通等）；未声明时由地点证据与保守规则派生，不猜已确认酒店。
+    lodging_arrangement: Literal["hotel", "area", "self_arranged", "none"] | None = None
 
     @field_validator("start_time")
     @classmethod
@@ -129,6 +132,8 @@ class Activity(Value):
             raise ValueError("非遗活动需要真实项目引用（只有 query_heritage_graph 返回过的项目才能标 heritage；库外体验请用 poi）")
         if self.kind != "heritage" and self.heritage_id is not None:
             raise ValueError("非遗身份只能用于非遗活动")
+        if self.lodging_arrangement is not None and self.kind != "lodging":
+            raise ValueError("只有住宿活动可以声明住宿方式")
         if self.kind == "transport":
             if self.origin is None or self.destination is None or self.mode is None:
                 raise ValueError("交通活动需要起点、终点和方式")
@@ -205,6 +210,71 @@ class Finding(Value):
     message: str
 
 
+def _as_mapping(value) -> dict:
+    if isinstance(value, dict):
+        return value
+    dump = getattr(value, "model_dump", None)
+    result = dump(mode="json") if callable(dump) else None
+    return result if isinstance(result, dict) else {}
+
+
+def day_display_title(day) -> str:
+    """日展示标题：只从当前活动 items 派生，编辑性 theme 不覆盖活动事实。
+
+    历史实现把模型整日替换时写下的 ``Day.theme`` 当作日标题；局部修改活动
+    后 theme 不会更新，真实会话出现“活动已换东湖、标题/路线图仍写博物馆”。
+    展示标题与报告/前端统一由本函数从当前 items 派生；theme 仅在没有任何
+    活动可派生时作为空日占位，不再代表已发生安排。
+    """
+    data = _as_mapping(day)
+    projected = str(data.get("display_title") or "").strip()
+    if projected:
+        return projected
+    items = data.get("items") or ()
+    labels: list[str] = []
+    transport_labels: list[str] = []
+
+    def add(target: list[str], text: str) -> None:
+        text = str(text or "").strip()
+        if text and text not in target:
+            target.append(text)
+
+    for raw in items:
+        item = _as_mapping(raw)
+        kind = item.get("kind")
+        if kind == "transport":
+            origin = _as_mapping(item.get("origin")).get("name")
+            destination = _as_mapping(item.get("destination")).get("name")
+            add(transport_labels, str(item.get("title") or "")
+                or (f"{origin} → {destination}" if origin and destination else ""))
+            continue
+        if kind in {"rest", "lodging"}:
+            continue
+        add(labels, str(item.get("title") or ""))
+    if not labels:
+        for raw in items:
+            item = _as_mapping(raw)
+            if item.get("kind") == "transport":
+                continue
+            add(labels, str(item.get("title") or ""))
+    if not labels:
+        labels = transport_labels
+    if not labels:
+        for raw in items:
+            item = _as_mapping(raw)
+            add(labels, str(item.get("title") or ""))
+    if labels:
+        return " · ".join(labels[:2])
+    # 有活动但都不可作为标题（例如整日只有休息/住宿）：不再用可能陈旧的
+    # 编辑性 theme 冒充当前安排；无任何活动时才允许 theme 占位。
+    if not items:
+        theme = str(data.get("theme") or "").strip()
+        if theme:
+            return theme
+    index = data.get("day_index") or data.get("day")
+    return f"第 {index} 天" if index else ""
+
+
 #: 需用户动作（改期/补地点/补返程）才能消除的发现项代码。
 #: 路线未测量（route_unmeasured）与归属未核实（return_*_unverified）
 #: 是服务端核实状态，由报告如实标注，不计入待确认数量。
@@ -218,10 +288,136 @@ REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
 
 #: 正式交付的核心结构化缺口口径（框架阶段允许保留，报告与就绪据此降级预览）：
 #: - 需要具体地点：heritage/poi/dining/lodging；optional 是可跳过候选，rest 无需地点；
+#:   dining 允许自由用餐/区域候选（不强制具体 POI），故不列为硬性地点缺口；
 #: - 需要建议时间：heritage/poi/transport；dining/lodging/rest 可灵活安排。
-_DELIVERABLE_PLACE_KINDS = frozenset({"heritage", "poi", "dining", "lodging"})
+_DELIVERABLE_PLACE_KINDS = frozenset({"heritage", "poi", "lodging"})
 _DELIVERABLE_TIME_KINDS = frozenset({"heritage", "poi", "transport"})
 DELIVERY_GAP_LABELS = {"place": "具体地点", "start_time": "建议时间"}
+
+
+def expected_trip_nights(plan, return_fact=None) -> int:
+    """行程实际需要住宿的夜数：返程日之前每一晚；未知时按已排天数估计。"""
+    if return_fact is not None and getattr(return_fact, "status", None) == "known":
+        day = getattr(return_fact, "day_index", None)
+        if day is not None:
+            return max(0, int(day) - 1)
+    return max(0, len(plan.days) - 1) if plan.days else 0
+
+
+def lodging_coverage(plan, expected_nights: int, *,
+                     hotel_place_keys=frozenset()) -> dict:
+    """按实际夜次派生住宿覆盖；区分酒店/区域/未定地点/未安排/自行安排。
+
+    第 i 天的 lodging 活动只覆盖第 i 晚（出发日之后的连续夜晚）。连续同地点
+    住宿合并为 stay 展示，不凭空推断未写出的夜次；没有 lodging 活动的夜晚
+    记为 missing，而不是当作已覆盖。``hotel_place_keys`` 为外部证据已确认的
+    酒店地点身份集合；无证据一律按“区域/地点（酒店未定）”保守展示。
+    """
+    expected = max(0, int(expected_nights or 0))
+    explicit = []
+    by_day: dict[int, list] = {}
+    for day in plan.days:
+        for item in day.items:
+            if item.kind == "lodging":
+                explicit.append(item)
+                by_day.setdefault(day.day_index, []).append(item)
+
+    def classify(items):
+        if not items:
+            return "missing", None
+        for item in items:
+            arrangement = item.lodging_arrangement
+            if arrangement in {"self_arranged", "none"}:
+                return arrangement, item
+            if item.place is not None and str(item.place.name or "").strip():
+                if arrangement == "hotel":
+                    return "hotel", item
+                if arrangement == "area":
+                    return "area", item
+                if (item.place.place_id in hotel_place_keys
+                        or item.place.name.strip() in hotel_place_keys):
+                    return "hotel", item
+                return "area", item
+        return "unplaced", items[0]
+
+    slots = []
+    for night_day in range(1, expected + 1):
+        status, item = classify(by_day.get(night_day, []))
+        place = item.place if item is not None else None
+        slots.append({
+            "night": night_day,
+            "day_index": night_day,
+            "status": status,
+            "activity_id": item.activity_id if item is not None else None,
+            "title": item.title if item is not None else None,
+            "place": place.name if place is not None else None,
+            "place_id": place.place_id if place is not None else None,
+        })
+
+    counts = {key: sum(1 for slot in slots if slot["status"] == key)
+              for key in ("hotel", "area", "unplaced", "missing",
+                          "self_arranged", "none")}
+    placed = counts["hotel"] + counts["area"]
+    covered = placed + counts["self_arranged"] + counts["none"]
+    unresolved = counts["unplaced"] + counts["missing"]
+    by_city = []
+    for slot in slots:
+        if slot["status"] not in {"hotel", "area"} or not slot["place"]:
+            continue
+        city = slot["place"].strip()
+        row = next((entry for entry in by_city if entry["city"] == city), None)
+        if row is None:
+            row = {"city": city, "nights": 0, "kind": slot["status"]}
+            by_city.append(row)
+        row["nights"] += 1
+        if slot["status"] == "hotel":
+            row["kind"] = "hotel"
+
+    stays = []
+    for slot in slots:
+        if slot["status"] not in {"hotel", "area", "self_arranged", "none"}:
+            continue
+        identity = (slot["status"], slot["place_id"], slot["place"])
+        if (stays and stays[-1]["identity"] == identity
+                and stays[-1]["days"][-1] + 1 == slot["day_index"]):
+            stays[-1]["days"].append(slot["day_index"])
+        else:
+            stays.append({"identity": identity, "status": slot["status"],
+                          "place": slot["place"], "place_id": slot["place_id"],
+                          "days": [slot["day_index"]]})
+    for stay in stays:
+        stay["nights"] = len(stay["days"])
+        stay.pop("identity", None)
+
+    if expected == 0:
+        status = "not_needed"
+    elif not explicit:
+        status = "unconfirmed"
+    elif unresolved == 0 and placed == expected:
+        status = "confirmed"
+    elif unresolved == 0:
+        status = "arranged"
+    else:
+        status = "partial"
+    return {
+        "status": status,
+        "expected_nights": expected,
+        "covered_nights": covered,
+        "confirmed_nights": placed,
+        "hotel_nights": counts["hotel"],
+        "area_nights": counts["area"],
+        "unassigned_nights": counts["unplaced"],
+        "unplaced_nights": counts["unplaced"],
+        "missing_nights": counts["missing"],
+        "unresolved_nights": unresolved,
+        "self_arranged_nights": counts["self_arranged"],
+        "no_lodging_nights": counts["none"],
+        "by_city": by_city,
+        "area_only": placed > 0 and counts["hotel"] == 0,
+        "stays": stays,
+        "night_slots": slots,
+        "coverage_complete": expected == 0 or unresolved == 0,
+    }
 
 
 def delivery_gap_fields(kind: str | None) -> tuple[str, ...]:
@@ -290,6 +486,33 @@ def analyze_position_chain(days, departure):
                 current = None
     omitted = max(0, implicit_count - len(implicit_moves))
     return conflicts, conflict_count, implicit_moves, omitted
+
+
+def implicit_moves_with_scope(plan, place_scope=None) -> tuple[dict, ...]:
+    """附带跨城判定的隐式移动（普通短距离移动保留为提示，不阻断）。
+
+    只有两端归属都经已核实 scope 解析到不同城市时才标 ``cross_city``；
+    归属未知时不猜测跨城，交由报告标注未核实。
+    """
+    _, _, moves, _ = analyze_position_chain(plan.days, plan.departure)
+    rows = []
+    for move in moves:
+        row = dict(move)
+        row["cross_city"] = False
+        row["from_city"] = None
+        row["to_city"] = None
+        if place_scope is not None and hasattr(place_scope, "region_of"):
+            try:
+                from_region = place_scope.region_of(Place.model_validate(move["from"]))
+                to_region = place_scope.region_of(Place.model_validate(move["to"]))
+            except Exception:  # noqa: BLE001 — 判定失败只保留未知，不误报
+                from_region = to_region = None
+            from_city = (from_region.city if from_region is not None and from_region.known else None)
+            to_city = (to_region.city if to_region is not None and to_region.known else None)
+            row["from_city"], row["to_city"] = from_city, to_city
+            row["cross_city"] = bool(from_city and to_city and from_city != to_city)
+        rows.append(row)
+    return tuple(rows)
 
 
 class ActivityPlan(Value):
@@ -426,7 +649,6 @@ class ActivityPlan(Value):
                         rows.append({
                             "day": day.day_index, "position": position,
                             "activity_id": item.activity_id, "title": item.title,
-                            "optional_activity_id": current_optional.activity_id,
                             "optional_title": current_optional.title,
                             "origin": item.origin.model_dump(),
                         })

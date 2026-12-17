@@ -316,8 +316,14 @@ def derive_return_fact(plan: ActivityPlan, scope: PlaceScope | None = None) -> R
         status = "ambiguous"
         reason = "return_place_unknown"
     elif segments:
-        status = "known"
-        reason = "final_return"
+        if last.get("status") == "activity_missing":
+            # 日终回到出发城市但没有任何一条进入出发城市的显式交通：
+            # 不满足“往返须有显式返程交通”，按未闭环进入交付评估。
+            status = "unclosed"
+            reason = "return_activity_missing"
+        else:
+            status = "known"
+            reason = "final_return"
     else:
         status = "absent"
         reason = "no_return"

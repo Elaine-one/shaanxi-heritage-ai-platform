@@ -220,7 +220,18 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                     raise
                 lines.append("旧工作稿需显式转换；不要重排或覆盖历史。")
             else:
-                lines.append("权威工作稿：" + json.dumps(view, ensure_ascii=False))
+                # 完整逐日工作稿正文不每步重复注入提醒通道：guidance 只给版本与
+                # 交付状态，具体活动由 read_working_draft 按需读取（同 Run 版本
+                # 感知缓存避免重复正文），编辑后变化由精简回执说明。
+                planned_text = "、".join(
+                    str(day) for day in (view.get("planned_day_indices") or ())) or "无"
+                missing_text = "、".join(
+                    str(day) for day in (view.get("missing_day_indices") or ())) or "无"
+                lines.append(
+                    f"当前工作稿版本：{view.get('working_revision_id') or '尚未保存'}"
+                    f"（需求版本 {view.get('requirements_version')}；已安排第 {planned_text} 天，"
+                    f"缺第 {missing_text} 天）。完整逐日正文不在此重复，"
+                    "需要核对活动/地点/时间时按本轮技能读取当前工作稿。")
                 delivery = view.get("delivery") or {}
                 missing_days = view.get("missing_day_indices") or []
                 if not view.get("working_revision_id"):
@@ -229,9 +240,6 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                         "框架（每日锚点、城际交通与住宿落点；未定地点/细节可留空或在描述标待核实），"
                         "不要等所有细节查全再保存；保存后再按缺口逐日补充，不要一次写完超出稳定提交规模的全稿。")
                 elif missing_days:
-                    planned_text = "、".join(
-                        str(day) for day in (view.get("planned_day_indices") or ())) or "无"
-                    missing_text = "、".join(str(day) for day in missing_days)
                     lines.append(
                         f"日期覆盖：已安排第 {planned_text} 天，还缺第 {missing_text} 天；"
                         "缺日期时只能生成预览稿，不能称规划完整；需要先在规划对话中补齐（报告阶段不可改稿）。")

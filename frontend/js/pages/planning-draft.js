@@ -332,7 +332,7 @@
                     });
                     var dayHead = el('summary', 'ph-plan-working-day-title');
                     dayHead.appendChild(el('strong', null, '第 ' + day.day_index + ' 天'));
-                    dayHead.appendChild(el('span', 'ph-plan-working-day-theme', day.theme || day.plan_date || '当天安排'));
+                    dayHead.appendChild(el('span', 'ph-plan-working-day-theme', day.display_title || day.theme || day.plan_date || '当天安排'));
                     block.appendChild(dayHead);
                     var timeline = el('ol', 'ph-plan-working-timeline');
                     (day.items || []).forEach(function (item) {

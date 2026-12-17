@@ -47,7 +47,7 @@ from Agent.threads import (
 )
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
-from Agent.runtime.planning_intent import itinerary_request
+from Agent.runtime.planning_intent import edit_requested, itinerary_request
 from Agent.runtime.research_digest import build_research_digest
 from Agent.runtime.report_intent import REPORT_TOOL_NAMES, report_intent_allowed
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES
@@ -624,10 +624,17 @@ class PersistentHeritageHarness:
         if self._planning_store is None or self._plan_repo is None:
             return False
         context = execution_context or {}
-        if report_intent_allowed({**context, "_user_input": user_input}):
-            return False
-        explicit = bool(context.get("planning_continue"))
         intent = itinerary_request(user_input)
+        edit_first = edit_requested(user_input)
+        # 混合请求“修改行程后生成攻略”：先走规划完成修改，再生成报告；
+        # 只有纯报告请求（无编辑意图）才由报告路由直接承接。
+        if report_intent_allowed({**context, "_user_input": user_input}) and not edit_first:
+            return False
+        effective_intent = intent
+        if edit_first and intent not in {"new_trip", "arrange_now", "continue_trip"}:
+            effective_intent = "refine_trip"
+        intent = effective_intent
+        explicit = bool(context.get("planning_continue"))
         check_gap = self._planning_gap_provider
         if not explicit and (not check_gap or not intent or not EDIT_TOOL_NAMES.intersection(allowed_tools)):
             return False
