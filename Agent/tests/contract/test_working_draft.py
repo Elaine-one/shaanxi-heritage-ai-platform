@@ -2123,3 +2123,21 @@ async def test_numeric_draft_fields_accept_digit_strings(composition):
     for field, raw in (("companion_count", "2"), ("travel_days", "3")):
         updated = requirements.with_update(field, raw, "user_input")
         assert updated.value_of(field) == int(raw), (field, raw)
+
+
+@pytest.mark.asyncio
+async def test_numeric_draft_fields_accept_unit_and_chinese_forms(composition):
+    from Agent.domain.planning_draft.planning import PlanningRequirements
+    requirements = PlanningRequirements()
+    for field, raw, expected in (("companion_count", "2人", 2),
+                                 ("companion_count", "两位", 2),
+                                 ("travel_days", "3天", 3),
+                                 ("travel_days", "两", 2)):
+        updated = requirements.with_update(field, raw, "user_input")
+        assert updated.value_of(field) == expected, (field, raw)
+    for field, raw in (("companion_count", "两三个"), ("travel_days", "3天左右")):
+        try:
+            requirements.with_update(field, raw, "user_input")
+            raise AssertionError(f"{raw} 应当被拒绝")
+        except Exception as exc:
+            assert "类型不合法" in str(exc) or "范围" in str(exc)

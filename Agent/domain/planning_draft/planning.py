@@ -267,14 +267,25 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
         return values
 
     if field in _INT_RANGES:
-        # 机械归一：模型常把"2 人/两天"传成字符串（真机 2026-12-18 journey：
-        # companion_count="2" 直接 VALIDATION_ERROR 打断规划）。精确数字
-        # 字符串归一为 int；其余类型仍拒绝。
-        if isinstance(value, str) and value.strip().isdigit():
-            value = int(value.strip())
+        # 机械归一（真机 2026-12-18 journey）：模型常把人数/天数写成
+        # "2"、"2人"、"两位"——与 resolve_field_answer 同一套去单位规则
+        # （声明的单位后缀剥离，不猜测区间）；中文数字不在归一范围，
+        # 无法解析时仍拒绝并给出可执行示例。
+        if isinstance(value, str):
+            digits = value.strip()
+            for suffix in _INT_UNIT_SUFFIXES.get(field, ()):
+                if digits.endswith(suffix):
+                    digits = digits[: -len(suffix)].strip()
+                    break
+            _CN_DIGITS = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
+                          "六": 6, "七": 7, "八": 8, "九": 9}
+            if digits in _CN_DIGITS:
+                value = _CN_DIGITS[digits]
+            elif digits.isdigit():
+                value = int(digits)
         if isinstance(value, bool) or not isinstance(value, int):
             raise FieldSpecError(f"字段值类型不合法: {field}（{field} 为数字字段，"
-                                 "请传数字，例如 2）")
+                                 "请传数字，例如 2 或 2人）")
         low, high = _INT_RANGES[field]
         if not low <= value <= high:
             raise FieldSpecError(f"字段取值超出范围: {field}")
