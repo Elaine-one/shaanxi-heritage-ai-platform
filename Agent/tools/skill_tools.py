@@ -25,8 +25,8 @@ _QUERY_SEPARATOR = re.compile(r"[\s,，、;；:：/\\|()（）\[\]【】]+")
 #: 连续中文与 ASCII 词片段（中文自然语句通常无空格，整句做子串必然零命中）。
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
 _ASCII_WORD = re.compile(r"[a-z0-9_]+")
-_MAX_QUERY_TERMS = 24
-_MAX_CJK_BIGRAMS = 16
+_MAX_QUERY_TERMS = 64
+_MAX_CJK_BIGRAMS = 48
 #: 整串命中优先于单词命中（例：直接搜工具名）。
 _EXACT_QUERY_BONUS = 100
 #: 一次最多返回多少个 schema：够用即可，避免把目录整体灌回上下文。
@@ -135,7 +135,11 @@ def _query_terms(query: str) -> tuple[str, ...]:
         if len(run) < 2:
             continue
         bigrams.extend(run[index:index + 2] for index in range(len(run) - 1))
-    terms.extend(bigrams[:_MAX_CJK_BIGRAMS])
+    if len(bigrams) > _MAX_CJK_BIGRAMS:
+        # 长中文句：等距采样覆盖整句，不能只取前缀丢掉句尾的“附近/酒店/停车”。
+        step = len(bigrams) / _MAX_CJK_BIGRAMS
+        bigrams = [bigrams[int(index * step)] for index in range(_MAX_CJK_BIGRAMS)]
+    terms.extend(bigrams)
     return tuple(dict.fromkeys(term for term in terms if len(term) >= 2))[:_MAX_QUERY_TERMS]
 
 
@@ -166,7 +170,8 @@ def _tool_score(*, exact: str, terms: tuple[str, ...],
     """名称 > 领域发现元数据 > 描述/参数面；词元命中越多越靠前。"""
     name = descriptor.name.lower()
     description = f"{descriptor.description or ''} {_schema_terms(descriptor)}".lower()
-    meta = " ".join(TOOL_DISCOVERY_TERMS.get(descriptor.name, ())).lower()
+    meta_terms = TOOL_DISCOVERY_TERMS.get(descriptor.name, ())
+    meta = " ".join(meta_terms).lower()
     score = 0
     for term in terms:
         if term in name:
@@ -175,6 +180,10 @@ def _tool_score(*, exact: str, terms: tuple[str, ...],
             score += 3
         if term in description:
             score += 1
+    if exact:
+        # 长句里领域短语可能落在抽样词元之外：直接按完整查询匹配元数据短语。
+        score += 3 * sum(1 for phrase in meta_terms
+                         if phrase and phrase.lower() in exact)
     if exact and (exact in name or exact in description or (meta and exact in meta)):
         score += _EXACT_QUERY_BONUS
     return score

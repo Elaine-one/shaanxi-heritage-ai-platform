@@ -202,6 +202,9 @@ def real_travel_catalog():
     ("最近有什么非遗新闻", "internet_search"),
     ("帮我打开这个网页原文", "fetch_webpage"),
     ("之前查过的路线记录再看看", "lookup_travel_route"),
+    # 长中文句：句尾的领域短语不能被词元前缀截断丢掉
+    ("我们一家老小从西安出发去宝鸡玩两天想找个附近的酒店停车方便吗",
+     "amap_maps_around_search"),
 ])
 def test_travel_discovery_matches_relevant_tool_for_natural_language(query, expected):
     """自然语言需求必须命中相关工具（可发现性+相关性），兜底清单不算通过。"""
@@ -209,6 +212,9 @@ def test_travel_discovery_matches_relevant_tool_for_natural_language(query, expe
     result = asyncio.run(build_search_tools_tool(tools).func(query=query))
     matched = {row["name"] for row in result["matches"]}
     assert expected in matched, (query, sorted(matched))
+    # 相关性必须靠前：目标工具进入前 2（避免只靠兜底/凑数进 8 条）。
+    assert expected in [row["name"] for row in result["matches"][:2]], (
+        query, [row["name"] for row in result["matches"]])
     assert len(result["matches"]) <= 8
 
 
