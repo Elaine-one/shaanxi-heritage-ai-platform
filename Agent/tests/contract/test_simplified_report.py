@@ -1845,3 +1845,71 @@ def test_cross_city_implicit_move_enters_delivery_assessment():
     assert assessment == "partial"
     assert details["reason"] == "cross_city_implicit_move"
     assert "跨城/跨行政区隐式移动" in _trip_facts_text(facts)
+
+
+def _coordinate_route_payload(records):
+    """单日单段交通 + 给定研究记录（含坐标路线与其 POI 证据）。"""
+    payload, _ = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["route_record_id"] = "r1"
+    item["observation_ids"] = ["r1"]
+    return payload, records
+
+
+def _coordinate_route_record(origin, destination):
+    return {"record_id": "r1", "run_id": "run-provider-1", "provider_verified": True,
+            "source": "lookup_travel_route",
+            "query": {"origin": origin, "destination": destination,
+                      "transport_mode": "self_driving"},
+            "result": {"result": {"capability": {"state": "available"},
+                                  "distance_km": 100, "duration_minutes": 60,
+                                  "transport_mode": "self_driving",
+                                  "information_status": "estimated",
+                                  "endpoints": {"origin": {"name": origin, "admin_region": ""},
+                                                "destination": {"name": destination,
+                                                                "admin_region": ""}}}}}
+
+
+def test_trip_facts_binds_coordinate_route_to_verified_places():
+    """POI 详情坐标 → 路线端点坐标 → 报告事实：同名关联可核验该段路线。"""
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload, _ = _coordinate_route_payload([
+        _coordinate_route_record("108.939645,34.343207", "107.195212,34.347405"),
+        {"record_id": "d1", "source": "amap_maps_search_detail",
+         "query": {"id": "XY"}, "result": {"name": "咸阳市",
+                                          "location": "108.939645,34.343207"}},
+        {"record_id": "d2", "source": "amap_maps_search_detail",
+         "query": {"id": "FX"}, "result": {"name": "宝鸡市凤翔区",
+                                          "location": "107.195212,34.347405"}},
+    ])
+    facts = build_trip_facts(payload, _)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["rows"][0]["distance_km"] == 100
+
+
+def test_trip_facts_rejects_coordinate_route_for_unverified_place():
+    """端点坐标没有对应的 POI 证据时，报告不得采信该段路线测量。"""
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload, records = _coordinate_route_payload([
+        _coordinate_route_record("108.939645,34.343207", "107.195212,34.347405"),
+        {"record_id": "d1", "source": "amap_maps_search_detail",
+         "query": {"id": "XY"}, "result": {"name": "咸阳市",
+                                          "location": "108.939645,34.343207"}},
+    ])
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "unavailable"
+    assert facts["route"]["unverified"][0]["reason"] == "route_record_direction_mismatch"
+
+
+def test_trip_facts_rejects_route_after_mode_change():
+    """出行方式改变后旧路线证据在报告侧同样失效。"""
+    from Agent.orchestration.simplified_report import build_trip_facts
+    record = _coordinate_route_record("咸阳市", "宝鸡市凤翔区")
+    record["query"]["transport_mode"] = "public_transport"
+    record["result"]["result"]["transport_mode"] = "public_transport"
+    payload, records = _coordinate_route_payload([record])
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "unavailable"
+    assert facts["route"]["unverified"][0]["reason"] == "route_record_mode_mismatch"

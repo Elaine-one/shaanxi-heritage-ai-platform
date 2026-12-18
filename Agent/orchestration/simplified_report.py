@@ -201,7 +201,9 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
     query = _record_query(record)
     # 与工作稿编辑层同源：端点以 provider 实际解析结果为准，查询原文
     # 同名巧合不能把别处的测量安到这段上。
-    from Agent.domain.research.usability import route_endpoint_compatible, route_query_endpoints
+    from Agent.domain.itinerary.place_identity import normalize_coordinate_text
+    from Agent.domain.research.usability import (
+        place_coordinate_index, route_endpoint_compatible, route_query_endpoints)
     endpoints_query = route_query_endpoints({"query": query, "result": record.get("result")})
     # 只有 driving/public_transit 有对应 provider 模式；rail/walking/flight
     # 与工作稿编辑层同口径（编辑层只核对起终点、不做模式比较），否则这些
@@ -210,9 +212,17 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
                      "public_transit": "public_transport"}.get(item.get("mode"))
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
-    _records = list(records.values()) if isinstance(records, dict) else list(records or ())
-    if (not route_endpoint_compatible(endpoints_query.get("origin"), origin, _records)
-            or not route_endpoint_compatible(endpoints_query.get("destination"), destination, _records)):
+    pairs = ((endpoints_query.get("origin"), origin),
+             (endpoints_query.get("destination"), destination))
+    # 只有端点里真的出现坐标时才需要建索引；索引一次建成，起终点共用。
+    index = None
+    if any(normalize_coordinate_text(recorded) is not None
+           or normalize_coordinate_text(expected) is not None
+           for recorded, expected in pairs):
+        index = place_coordinate_index(
+            records.values() if isinstance(records, Mapping) else records or ())
+    if not all(route_endpoint_compatible(recorded, expected, index=index)
+               for recorded, expected in pairs):
         return None, "route_record_direction_mismatch"
     if expected_mode is not None and query.get("transport_mode") != expected_mode:
         return None, "route_record_mode_mismatch"
