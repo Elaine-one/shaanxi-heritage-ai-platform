@@ -1985,6 +1985,18 @@ class ProviderRuntimeModel:
             try:
                 history_messages = decode_history_messages(request.model_history)
             except (TypeError, ValueError):
+                # 统一安全文案不泄露模型可见内容，但根因必须可取证
+                # （真机 2026-12-18：Beam thinking 内容恢复成 str 后多次
+                # 杀死 Run，traceback 是唯一定位手段）。
+                import logging as _logging
+                bad = next(({"index": i, "type": type(item).__name__,
+                             "len": len(item) if isinstance(item, (str, list, dict)) else None,
+                             "head": repr(item)[:60] if isinstance(item, str) else None}
+                            for i, item in enumerate(request.model_history or ())
+                            if not isinstance(item, Mapping)), None)
+                _logging.getLogger("Agent.runtime.provider").exception(
+                    "model tool history invalid run_id=%s bad_entry=%s",
+                    request.run_id, json.dumps(bad, ensure_ascii=False))
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.VALIDATION_ERROR,
                     message=_TOOL_HISTORY_INVALID_MESSAGE,

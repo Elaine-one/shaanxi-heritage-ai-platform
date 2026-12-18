@@ -1242,12 +1242,12 @@ class AgentStepsMiddleware(AgentMiddleware):
         else:
             digest_note = None
         if digest_note:
-            request_notes.append(digest_note)
+            request_notes.append(system_note_entry(digest_note))
         # A′执行事实（纯回执派生）：当前工作成果/本轮写入与未消解失败/剩余
         # 时间。让模型不回读自身记录也知道进度，资源有限时优先保住已有价值。
         facts_note = None if task is not None else _execution_facts_note(state, deadline)
         if facts_note:
-            request_notes.append(facts_note)
+            request_notes.append(system_note_entry(facts_note))
 
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
         # 跟踪模型调用中尚无终态回执的预留，用于失败后的保守记账。

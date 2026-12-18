@@ -1543,7 +1543,7 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
         },
     }
     note = _execution_facts_note(planning_state, deadline)
-    assert note is not None
+    assert note is not None and isinstance(note, str)
     assert "rev=abcd1234" in note and "需求v2" in note and "已保存第 1-2 天" in note
     assert "未消解的修改失败 1 项" in note and "活动时间重叠" in note
     assert "剩余约 200s" in note
