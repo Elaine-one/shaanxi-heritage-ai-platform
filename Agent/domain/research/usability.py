@@ -14,7 +14,9 @@ from Agent.domain.itinerary.place_identity import (
 )
 
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
-            "place_coordinate_index", "route_endpoint_compatible"]
+            "place_coordinate_index", "route_endpoint_compatible",
+            "coordinate_evidence_rows", "coordinate_for_name", "coordinates_for_name",
+            "COORDINATE_EVIDENCE_TOOLS"]
 
 
 def _route_payload(row) -> Mapping:
@@ -142,13 +144,71 @@ def _coordinate_for_name(index: Mapping, name: str) -> str | None:
     return matches.pop() if len(matches) == 1 else None
 
 
-def route_endpoint_compatible(recorded, expected, records=None, *, index=None):
+#: 能证明“地名 ↔ 坐标”同一实体的研究工具：POI 详情与地点解析。
+COORDINATE_EVIDENCE_TOOLS = ("amap_maps_search_detail", "lookup_travel_location")
+
+#: 单页读取上限（研究存储单页上限 20）与单个查询的最大扫描量。
+EVIDENCE_PAGE_SIZE = 20
+MAX_EVIDENCE_RECORDS = 200
+
+
+def coordinates_for_name(records, name) -> set[str]:
+    """记录中与 ``name`` 同一身份的地点给出的全部坐标（规范化去重）。"""
+    index = place_coordinate_index(records)
+    return {coord for key, coord in index.items()
+            if key == name or _same_coordinate_identity(key, name)}
+
+
+def coordinate_evidence_rows(lister, name, *, tool_names=COORDINATE_EVIDENCE_TOOLS,
+                             page_size=EVIDENCE_PAGE_SIZE,
+                             max_records=MAX_EVIDENCE_RECORDS, keep=None):
+    """按地名定向分页读取坐标证据记录；返回 ``(rows, complete)``。
+
+    ``lister`` 接受 ``tool_name/query_text/limit/offset`` 并返回 newest-first
+    的一页记录。每个工具独立分页：
+
+    - 读尽（不足一页）→ 该工具完整；
+    - 已出现 ≥2 个不同坐标 → 歧义已确定，提前结束；
+    - 达到 ``max_records`` 仍有更多 → ``complete=False``：调用方不得只凭
+      已读页认定唯一。
+
+    ``keep`` 在累计前过滤（如只保留冻结时点之前的记录），但分页仍按原始
+    页长度推进，不会把“整页都被过滤”误当成已读尽。
+    """
+    rows: list[dict] = []
+    for tool_name in tool_names:
+        offset = 0
+        while offset < max_records:
+            batch = lister(tool_name=tool_name, query_text=name,
+                           limit=page_size, offset=offset) or ()
+            rows.extend(row for row in batch if keep is None or keep(row))
+            if len(batch) < page_size:
+                break
+            offset += page_size
+            if len(coordinates_for_name(rows, name)) >= 2:
+                break
+        else:
+            return rows, False
+    return rows, True
+
+
+def coordinate_for_name(lister, name, **options) -> str | None:
+    """地名 → 唯一坐标；分页不完整或多坐标时返回 None（保守不绑定）。"""
+    rows, complete = coordinate_evidence_rows(lister, name, **options)
+    if not complete:
+        return None
+    coords = coordinates_for_name(rows, name)
+    return coords.pop() if len(coords) == 1 else None
+
+
+def route_endpoint_compatible(recorded, expected, records=None, *, index=None, lookup=None):
     """路线端点兼容判定，允许坐标与 POI 详情核实过的地点名关联。
 
     优先使用 :func:`same_route_endpoint` 的名称语义；当一侧是坐标、另一侧
     是地点名时，仅在研究记录里存在同坐标的 POI/地点解析证据时才视为兼容。
     ``index`` 可传入已构建的 :func:`place_coordinate_index`（批量判定时
-    避免重复扫描），未传时按需从 ``records`` 构建。
+    避免重复扫描），未传时按需从 ``records`` 构建；``lookup`` 是“地名 →
+    坐标”的可调用对象（可按需定向读取并自行缓存），提供时优先于 ``index``。
     """
     if same_route_endpoint(recorded, expected):
         return True
@@ -156,11 +216,17 @@ def route_endpoint_compatible(recorded, expected, records=None, *, index=None):
     expected_coord = normalize_coordinate_text(expected)
     if recorded_coord is None and expected_coord is None:
         return False
-    if index is None:
+    if index is None and lookup is None:
         index = place_coordinate_index(records) if records is not None else {}
+
+    def resolve(name: str) -> str | None:
+        if lookup is not None:
+            return lookup(name)
+        return _coordinate_for_name(index or {}, name)
+
     if recorded_coord is not None and expected_coord is None and isinstance(expected, str):
-        expected_coord = _coordinate_for_name(index, expected.strip())
+        expected_coord = resolve(expected.strip())
     elif recorded_coord is None and expected_coord is not None and isinstance(recorded, str):
-        recorded_coord = _coordinate_for_name(index, recorded.strip())
+        recorded_coord = resolve(recorded.strip())
     return (recorded_coord is not None and expected_coord is not None
             and recorded_coord == expected_coord)

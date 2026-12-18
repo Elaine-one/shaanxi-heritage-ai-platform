@@ -2437,3 +2437,55 @@ async def test_coordinate_evidence_flows_from_research_to_saved_draft_and_report
     facts = build_trip_facts(revision.payload, records)
     assert facts["route"]["status"] == "complete"
     assert facts["route"]["rows"][0]["distance_km"] == 12.3
+
+
+def _set_record_time(composition, record_id, value):
+    composition.persistence.research_store.rows[record_id]["queried_at"] = value
+
+
+@pytest.mark.asyncio
+async def test_coordinate_evidence_second_page_conflict_prevents_binding(composition):
+    """首页只有一个坐标、第二页出现同名异地：不得只凭首页绑定。"""
+    for index in range(20):
+        record_id = _record_detail(composition, "钟楼", "108.948000,34.260000",
+                                   record_id=f"XA{index}")
+        _set_record_time(composition, record_id, "2026-12-18T10:00:00+00:00")
+    conflict = _record_detail(composition, "钟楼", "108.710000,34.330000", record_id="LY")
+    _set_record_time(composition, conflict, "2026-12-18T09:00:00+00:00")
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    _record_route(composition, "108.948000,34.260000", "106.872525,34.890975")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "钟楼", "place": place("钟楼")},
+            transport("钟楼", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][1]
+    assert item["route_record_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_coordinate_evidence_queries_cached_across_activities(composition):
+    """同一地名在一次编辑里只查一次：重复活动不放大查询（无 N+1）。"""
+    for index in range(25):
+        _record_detail(composition, "西安", "108.939645,34.343207", record_id=f"XA{index}")
+        _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id=f"LX{index}")
+    _record_route(composition, "108.939645,34.343207", "106.872525,34.890975")
+    calls = []
+    store = composition.persistence.research_store
+    original = store.list_for_thread
+
+    def counting(**kwargs):
+        calls.append(kwargs)
+        return original(**kwargs)
+
+    store.list_for_thread = counting
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            transport("西安", "陇县社火广场"),
+            transport("陇县社火广场", "西安"),
+            transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    detail_calls = [call for call in calls
+                    if call.get("tool_name") == "amap_maps_search_detail"
+                    and call.get("query_text") == "西安"]
+    assert [call.get("offset") for call in detail_calls] == [0, 20]

@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """坐标与地点身份的关联判定（路线端点 ↔ POI 详情/地点解析）。"""
+import json
+
 from Agent.domain.itinerary.place_identity import place_relation
-from Agent.domain.research.usability import place_coordinate_index, route_endpoint_compatible
+from Agent.domain.research.usability import (
+    coordinate_for_name, place_coordinate_index, route_endpoint_compatible,
+)
 
 
 def _detail(name, location):
@@ -130,3 +134,81 @@ def test_route_endpoint_compatible_shared_suffix_museum_not_bound():
     """共享通名「博物馆」的不同场馆不是同一身份，不得借坐标关联。"""
     records = [_detail("宝鸡民俗博物馆", "107.148419,34.353612")]
     assert route_endpoint_compatible("107.148419,34.353612", "社火博物馆", records) is False
+
+
+class _PagedLister:
+    """模拟研究存储：newest-first、单页上限、tool_name/query_text 过滤、offset 分页。"""
+
+    def __init__(self, rows):
+        self.rows = list(rows)
+        self.calls = []
+
+    def __call__(self, *, tool_name=None, query_text=None, limit=20, offset=0):
+        self.calls.append((tool_name, query_text, limit, offset))
+        rows = [row for row in self.rows
+                if tool_name is None or (row.get("tool_name") or row.get("source")) == tool_name]
+        if query_text:
+            rows = [row for row in rows if query_text in json.dumps(
+                [row.get("query"), row.get("result")], ensure_ascii=False, default=str)]
+        return rows[offset:offset + limit]
+
+
+def _detail_rows(name, location, count):
+    return [_detail(name, location) for _ in range(count)]
+
+
+def test_coordinate_evidence_pages_past_first_page_to_prove_ambiguity():
+    """首页只有一个坐标时，必须继续翻页：第二页的同名异地记录决定歧义。"""
+    lister = _PagedLister(_detail_rows("钟楼", "108.948000,34.260000", 20)
+                          + [_detail("钟楼", "108.710000,34.330000")])
+    # 只看首页会误以为唯一（这正是修复前的错误结论）。
+    assert place_coordinate_index(lister.rows[:20]) == {"钟楼": "108.948000,34.260000"}
+    assert coordinate_for_name(lister, "钟楼") is None
+    assert [call[3] for call in lister.calls
+            if call[0] == "amap_maps_search_detail"] == [0, 20]
+
+
+def test_coordinate_evidence_pages_to_exhaustion_when_unique():
+    lister = _PagedLister(_detail_rows("社火博物馆", "107.386532,34.355989", 25))
+    assert coordinate_for_name(lister, "社火博物馆") == "107.386532,34.355989"
+    assert [call[3] for call in lister.calls
+            if call[0] == "amap_maps_search_detail"] == [0, 20]
+
+
+def test_coordinate_evidence_truncation_is_not_treated_as_unique():
+    """达到扫描上限仍有更多匹配：不能凭已读页认定唯一。"""
+    lister = _PagedLister(_detail_rows("钟楼", "108.948000,34.260000", 60))
+    assert coordinate_for_name(lister, "钟楼", max_records=40) is None
+
+
+def test_coordinate_evidence_keep_filter_does_not_fake_exhaustion():
+    """整页被 keep 过滤时仍按原始页长度推进分页。"""
+    lister = _PagedLister(_detail_rows("钟楼", "108.948000,34.260000", 39))
+    state = {"seen": 0}
+
+    def keep(_row):
+        state["seen"] += 1
+        return state["seen"] > 20
+
+    assert coordinate_for_name(lister, "钟楼", keep=keep) == "108.948000,34.260000"
+    assert [call[3] for call in lister.calls
+            if call[0] == "amap_maps_search_detail"] == [0, 20]
+
+
+def test_place_coordinate_index_indexes_query_and_resolved_names():
+    """查询原文与 provider 解析名都进入索引（工作稿可能用其中任一写法）。"""
+    records = [{"tool_name": "lookup_travel_location", "query": {"place": "青铜器博物院"},
+                "result": {"result": {"location": {
+                    "name": "陕西省宝鸡市渭滨区宝鸡青铜器博物院",
+                    "longitude": "107.195212", "latitude": "34.347405"}}}}]
+    index = place_coordinate_index(records)
+    assert index == {"青铜器博物院": "107.195212,34.347405",
+                     "陕西省宝鸡市渭滨区宝鸡青铜器博物院": "107.195212,34.347405"}
+
+
+def test_place_coordinate_index_uses_detail_name_for_id_query():
+    """POI 详情按 ID 查询：关联依据是结果里的自然名称，不是查询 ID。"""
+    records = [{"tool_name": "amap_maps_search_detail", "query": {"id": "B0MRZX5G4M"},
+                "result": {"id": "B0MRZX5G4M", "name": "社火博物馆",
+                           "location": "107.386532,34.355989"}}]
+    assert place_coordinate_index(records) == {"社火博物馆": "107.386532,34.355989"}

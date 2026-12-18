@@ -15,8 +15,7 @@ from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
 )
-from Agent.domain.itinerary.place_identity import normalize_coordinate_text
-from Agent.domain.research.usability import (place_coordinate_index, route_endpoint_compatible,
+from Agent.domain.research.usability import (coordinate_for_name, route_endpoint_compatible,
     route_observation_usable, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
@@ -242,52 +241,47 @@ def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
 
 
 
-#: 能证明“地名 ↔ 坐标”同一实体的研究工具：POI 详情与地点解析。
-_COORDINATE_EVIDENCE_TOOLS = ("amap_maps_search_detail", "lookup_travel_location")
-
-#: 单次证据查询的读取上限（store 单页上限 20）与路线记录的最大扫描量。
-_EVIDENCE_PAGE_LIMIT = 20
+#: 路线记录的最大扫描量（自动绑定按工具过滤分页，读到不足一页即停）。
 _MAX_EVIDENCE_SCAN = 200
 
 
-def _coordinate_evidence_names(*pairs):
-    """一侧是坐标、另一侧是地名时，返回需要坐标证据的地名集合。"""
-    names = set()
-    for recorded, expected in pairs:
-        recorded_coord = normalize_coordinate_text(recorded)
-        expected_coord = normalize_coordinate_text(expected)
-        if (recorded_coord is None) == (expected_coord is None):
-            continue  # 两侧都是坐标（直接比较）或都不是（名称语义判定）
-        name = expected if recorded_coord is not None else recorded
-        if isinstance(name, str) and name.strip():
-            names.add(name.strip())
-    return names
+class _CoordinateEvidence:
+    """一次编辑内共享的坐标证据缓存（按地名只查一次，避免逐活动重复查询）。
 
-
-def _coordinate_evidence_index(persistence, draft, actor, names):
-    """按地名定向读取 POI 详情/地点解析记录，构建坐标关联索引。
-
-    只在端点确实出现坐标时调用；服务端按 ``tool_name + query_text`` 过滤，
-    每次编辑的读取量固定（至多 2 个地名 × 2 个工具页），不随会话历史增长
-    而全量扫描。
+    每个地名按工具分页读取研究记录（:func:`coordinate_evidence_rows`）：
+    读尽才采信；出现多个坐标或达到读取上限时保守返回 ``None``，不凭已读
+    首页认定唯一。
     """
-    lister = getattr(getattr(persistence, "research_store", None), "list_for_thread", None)
-    wanted = sorted(name for name in names if isinstance(name, str) and name.strip())
-    if lister is None or not wanted:
-        return {}
-    rows = []
-    for name in wanted:
-        for tool_name in _COORDINATE_EVIDENCE_TOOLS:
-            try:
-                rows.extend(lister(thread_id=draft.thread_id, actor_user_id=actor,
-                                   tool_name=tool_name, query_text=name,
-                                   limit=_EVIDENCE_PAGE_LIMIT) or ())
-            except Exception:  # noqa: BLE001 — 证据读取失败按缺失处理（保守不绑定）
-                continue
-    return place_coordinate_index(rows)
+
+    def __init__(self, persistence, draft, actor):
+        self._store = getattr(persistence, "research_store", None)
+        self._thread_id = draft.thread_id
+        self._actor = actor
+        self._coords: dict[str, str | None] = {}
+
+    def coordinate(self, name):
+        if not isinstance(name, str) or not name.strip():
+            return None
+        name = name.strip()
+        if name not in self._coords:
+            self._coords[name] = self._resolve(name)
+        return self._coords[name]
+
+    def _resolve(self, name):
+        lister = getattr(self._store, "list_for_thread", None)
+        if lister is None:
+            return None
+
+        def bound(**filters):
+            return lister(thread_id=self._thread_id, actor_user_id=self._actor, **filters)
+
+        try:
+            return coordinate_for_name(bound, name)
+        except Exception:  # noqa: BLE001 — 证据读取失败按缺失处理（保守不绑定）
+            return None
 
 
-def _auto_route_record_id(persistence, draft, actor, data):
+def _auto_route_record_id(persistence, draft, actor, data, evidence):
     """Find one unambiguous in-thread route measurement matching this transport.
 
     Returns None when no record matches or when multiple distinct queries
@@ -327,19 +321,14 @@ def _auto_route_record_id(persistence, draft, actor, data):
         if query.get("transport_mode", "self_driving") != expected_mode:
             continue
         candidates.append((row, route_query_endpoints(row)))
-    needed = set()
-    for _row, endpoints in candidates:
-        needed |= _coordinate_evidence_names(
-            (endpoints.get("origin"), expected_origin),
-            (endpoints.get("destination"), expected_dest))
-    index = (_coordinate_evidence_index(persistence, draft, actor, needed)
-             if needed else {})
     matches, signatures = [], set()
     for row, endpoints in candidates:
         # 端点以 provider 实际解析结果为准：查询原文微调不算新查询，但
         # 同名地点被解析到别的城市时不能被当成同一段路线。
-        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin, index=index)
-                and route_endpoint_compatible(endpoints.get("destination"), expected_dest, index=index)):
+        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin,
+                                          lookup=evidence.coordinate)
+                and route_endpoint_compatible(endpoints.get("destination"), expected_dest,
+                                              lookup=evidence.coordinate)):
             continue
         # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
         # 的歧义查询）或能力不可用的记录跳过——查失败不得毒化后续编辑；
@@ -355,7 +344,7 @@ def _auto_route_record_id(persistence, draft, actor, data):
     return matches[0].get("record_id")
 
 
-def _auto_bind_observations(persistence, draft, actor, data):
+def _auto_bind_observations(persistence, draft, actor, data, evidence):
     """Bind unambiguous evidence from this thread when the model omitted IDs.
 
     Explicit IDs are never overridden. Missing or ambiguous evidence is left
@@ -368,7 +357,7 @@ def _auto_bind_observations(persistence, draft, actor, data):
         if ids:
             data["observation_ids"] = [ids[0]]
     if data.get("kind") == "transport" and not data.get("route_record_id"):
-        route_id = _auto_route_record_id(persistence, draft, actor, data)
+        route_id = _auto_route_record_id(persistence, draft, actor, data, evidence)
         if route_id:
             data["route_record_id"] = route_id
             observations = list(data.get("observation_ids") or ())
@@ -416,7 +405,8 @@ def _heritage_source_error(item, *, day_index, position, available, provided):
     raise _error(ErrorCode.VALIDATION_ERROR, message, details=details)
 
 
-def _validate_observations(persistence, draft, actor, item, *, day_index=None, position=None):
+def _validate_observations(persistence, draft, actor, item, *, evidence,
+                           day_index=None, position=None):
     store = persistence.research_store
     try:
         store.validate_ids(thread_id=draft.thread_id, actor_user_id=actor,
@@ -457,16 +447,11 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                     "origin": resolved.get("origin") or query.get("origin"),
                     "destination": resolved.get("destination") or query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
-        index = {}
-        if record and record["tool_name"] == "lookup_travel_route":
-            needed = _coordinate_evidence_names(
-                (recorded["origin"], expected["origin"]),
-                (recorded["destination"], expected["destination"]))
-            if needed:
-                index = _coordinate_evidence_index(persistence, draft, actor, needed)
         if (not record or record["tool_name"] != "lookup_travel_route"
-                or not route_endpoint_compatible(recorded["origin"], expected["origin"], index=index)
-                or not route_endpoint_compatible(recorded["destination"], expected["destination"], index=index)
+                or not route_endpoint_compatible(recorded["origin"], expected["origin"],
+                                                 lookup=evidence.coordinate)
+                or not route_endpoint_compatible(recorded["destination"], expected["destination"],
+                                                 lookup=evidence.coordinate)
                 or (expected_mode is not None
                     and recorded["transport_mode"] != expected_mode)):
             raise _error(
@@ -692,6 +677,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         _cancel(is_cancelled)
         persistence = resolver().persistence
         draft, plan, revision, current = working_snapshot(persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)
+        # 一次编辑内共享坐标证据缓存：同一地名只查一次，不随活动数放大。
+        evidence = _CoordinateEvidence(persistence, draft, actor_user_id)
         # 版本对齐：省略 expected_* 时使用本 Run 实际读取/保存过的快照
         # （服务端回执），显式传入时仍按 CAS 校验；绝不自动取最新版本覆盖。
         receipts = context.get("_working_receipts")
@@ -897,7 +884,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 if route_id not in observation_ids:
                     observation_ids.append(route_id)
                 data["observation_ids"] = observation_ids
-            _auto_bind_observations(persistence, draft, actor_user_id, data)
+            _auto_bind_observations(persistence, draft, actor_user_id, data, evidence)
             try:
                 parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
             except ValidationError as exc:
@@ -926,7 +913,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                             for error in exc.errors()[:8]],
                              "next_step": next_step}) from None
             _validate_observations(persistence, draft, actor_user_id, parsed,
-                                   day_index=day_index, position=position)
+                                   evidence=evidence, day_index=day_index, position=position)
             if old is None:
                 added_ids.append(parsed.activity_id)
             return parsed.model_dump(mode="json")
