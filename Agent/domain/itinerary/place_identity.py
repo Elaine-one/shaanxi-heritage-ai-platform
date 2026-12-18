@@ -296,6 +296,12 @@ def place_relation(left, right) -> str:
     调用方再看两侧解析出的 ``anchor``。
     """
 
+    left_coord = _normalize_coord_text(left)
+    right_coord = _normalize_coord_text(right)
+    if left_coord is not None or right_coord is not None:
+        if left_coord is not None and right_coord is not None:
+            return "same" if left_coord == right_coord else "different"
+        return "unknown"
     first, second = parse_place_name(left), parse_place_name(right)
     if not (first.province or first.city or first.district or first.core) and not (
             second.province or second.city or second.district or second.core):
