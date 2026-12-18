@@ -414,7 +414,7 @@ def test_second_compaction_merges_previous_summary_and_preserves_user_decision()
     assert any("第6天回西安" in text for text in texts), texts
     main_calls = [call for call in inner.calls if call.context_mode != "isolated"]
     assert "第6天回西安" in main_calls[-1].context.ordered_text
-    assert "已压缩范围内的最近用户原话" in main_calls[-1].context.ordered_text
+    assert "已压缩范围内的用户原话" in main_calls[-1].context.ordered_text
 
 
 def test_user_message_fidelity_survives_dropped_summary_merge():
@@ -438,7 +438,7 @@ def test_user_message_fidelity_survives_dropped_summary_merge():
     main_calls = [call for call in inner.calls if call.context_mode != "isolated"]
     visible = main_calls[-1].context.ordered_text
     assert "否决：不去华山" in visible
-    assert "已压缩范围内的最近用户原话" in visible
+    assert "已压缩范围内的用户原话" in visible
     final_head = store.head(thread_id=request.thread_id, actor_user_id="owner")
     assert final_head is not None
     # 摘要（drop_old）已丢掉旧约束，但用户原话层仍可恢复该否决与近期决定
@@ -446,7 +446,8 @@ def test_user_message_fidelity_survives_dropped_summary_merge():
     assert "预算控制在1500元" in visible
 
 
-def test_compaction_rejects_summary_over_24_items():
+def test_compaction_installs_candidate_over_old_24_cap():
+    """超旧 24 项上限的合法候选照常安装（拒绝会让摘要停滞）。"""
     threads, transcript, store, request = fixture()
     policy = _long_policy()
 
@@ -461,5 +462,29 @@ def test_compaction_rejects_summary_over_24_items():
 
     inner = TooMany()
     asyncio.run(_managed_with_policy(inner, threads, transcript, store, policy).step(request))
-    assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
-    assert "第6天回西安" in inner.calls[-1].context.ordered_text
+    head = store.head(thread_id=request.thread_id, actor_user_id="owner")
+    assert head is not None and len(head.content.items) == 25
+    # 摘要（含压缩范围与条目）进入下一次主调用上下文
+    assert "片段0" in inner.calls[-1].context.ordered_text
+    assert "覆盖 sequence=1..13" in inner.calls[-1].context.ordered_text
+
+
+def test_degrade_summary_items_drops_lowest_priority_and_never_user_critical():
+    """确定性降级：fact/evidence 最先淘汰，goal/constraint 不淘汰；超字数
+    从最旧开始截断文本；产出始终 ≤32 项且 ≤max_chars。"""
+    from Agent.runtime.conversation_context import _degrade_summary_items
+    from Agent.threads.context_checkpoint import SummaryItem
+
+    items = (
+        [SummaryItem(kind="evidence", text=f"片段{i}", source_sequences=[i + 1])
+         for i in range(40)]
+        + [SummaryItem(kind="goal", text="去宝鸡看社火脸谱，两人自驾", source_sequences=[1]),
+           SummaryItem(kind="constraint", text="预算 1500 元，不早起", source_sequences=[2])]
+    )
+    degraded = _degrade_summary_items(items, max_chars=2400)
+    assert len(degraded) <= 32
+    assert sum(len(item.text) for item in degraded) <= 2400
+    kinds = {item.kind for item in degraded}
+    assert {"goal", "constraint"} <= kinds
+    assert all(item.kind != "evidence" or item.source_sequences[0] >= 10
+               for item in degraded[-2:])

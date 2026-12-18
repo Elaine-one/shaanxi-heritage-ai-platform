@@ -1521,3 +1521,39 @@ def test_start_planning_receipt_seeds_empty_draft_version_for_edits():
     final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
     assert final["working_receipts"]["read"] == {
         "revision_id": None, "requirements_version": 2}
+
+
+def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
+    """A′执行事实注记：纯回执派生；非规划轮/空回执不注入。"""
+    from datetime import timedelta
+    from Agent.core.contracts import utc_now
+    from Agent.runtime.loop.agent_kernel.steps import _execution_facts_note
+
+    deadline = utc_now() + timedelta(seconds=200)
+    planning_state = {
+        "planning_active": True,
+        "working_receipts": {
+            "write": {"revision_id": "abcd1234-1111-2222-3333-444444444444",
+                      "requirements_version": 2,
+                      "saved_statement": "已保存第 1-2 天"},
+            "write_status": "ok",
+            "unresolved_edit_failures": [
+                {"tool": "add_activities", "targets": ["day:2:add"],
+                 "error": "活动时间重叠"}],
+        },
+    }
+    note = _execution_facts_note(planning_state, deadline)
+    assert note is not None
+    assert "rev=abcd1234" in note and "需求v2" in note and "已保存第 1-2 天" in note
+    assert "未消解的修改失败 1 项" in note and "活动时间重叠" in note
+    assert "剩余约 200s" in note
+    # 本轮无成功写入时如实说明，不冒充已有成果
+    empty_note = _execution_facts_note(
+        {"planning_active": True, "working_receipts": {"read": {}}}, deadline)
+    assert "本轮尚无成功保存的工作稿修改" in empty_note
+    # 非规划轮 / 空回执不注入
+    assert _execution_facts_note(
+        {"planning_active": False, "working_receipts": planning_state["working_receipts"]},
+        deadline) is None
+    assert _execution_facts_note({"planning_active": True, "working_receipts": {}},
+                                 deadline) is None

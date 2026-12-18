@@ -2193,6 +2193,36 @@ def test_research_digest_formats_route_queries_as_readable_terms():
     assert '"transport_mode"' not in text
 
 
+def test_research_digest_includes_record_ids_and_unusable_marker():
+    """摘要带 record_id 与路线可用性标记：模型直接引用/按需回读，不再
+    为定位记录反复 read_thread_research，也不把失败查询当可用测量。"""
+    from Agent.runtime.research_digest import build_research_digest
+
+    class _Store:
+        def list_for_thread(self, **kwargs):
+            return [
+                {"record_id": "aaaaaaaa-1111-2222-3333-444444444444",
+                 "tool_name": "lookup_travel_route",
+                 "query": {"origin": "西安", "destination": "华阴",
+                           "transport_mode": "self_driving"},
+                 "result": {"result": {"capability": {"state": "available"},
+                                       "duration_minutes": 120}}},
+                {"record_id": "bbbbbbbb-1111-2222-3333-444444444444",
+                 "tool_name": "lookup_travel_route",
+                 "query": {"origin": "西安", "destination": "陇县",
+                           "transport_mode": "self_driving"},
+                 "result": {"result": {"status": "needs_clarification"}}},
+            ]
+
+    text = build_research_digest(_Store(), "t-1", "u1")
+    assert text is not None
+    assert "西安→华阴" in text
+    assert "aaaaaaaa" in text
+    assert "〔不可用〕西安→陇县" in text
+    assert "bbbbbbbb" in text
+    assert "不要凭印象重新查询同一内容" in text
+
+
 def test_planning_snapshot_provider_returns_bounded_owner_view():
     from Agent.bootstrap.composition import _planning_snapshot_provider
     from Agent.domain.itinerary.activity_plan import ActivityPlan

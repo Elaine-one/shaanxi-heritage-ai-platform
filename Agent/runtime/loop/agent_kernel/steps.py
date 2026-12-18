@@ -164,6 +164,43 @@ async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
     rt.pending_model_usage.charge(max(0, tokens - existing_tokens), max(0, 1 - existing_steps))
 
 
+def _execution_facts_note(state, deadline) -> str | None:
+    """规划轮的执行事实注记（纯服务端回执派生，每步至多一条、≤4 行）。
+
+    让模型不必回读自身执行记录就知道：当前工作成果与版本、本轮写入状态
+    与未消解的修改失败、剩余墙钟。不含模型声明，不构成任何交付义务。
+    """
+    if not state.get("planning_active"):
+        return None
+    receipts = state.get("working_receipts")
+    if not isinstance(receipts, Mapping) or not receipts:
+        return None
+    rows = []
+    write = receipts.get("write")
+    write = write if isinstance(write, Mapping) else None
+    if write is not None and write.get("revision_id"):
+        statement = str(write.get("saved_statement") or "").strip()
+        rows.append(f"已保存工作稿 rev={str(write['revision_id'])[:8]}"
+                    f" 需求v{write.get('requirements_version')}"
+                    + (f"：{statement[:120]}" if statement else ""))
+    else:
+        rows.append("本轮尚无成功保存的工作稿修改")
+    unresolved = [item for item in (receipts.get("unresolved_edit_failures") or ())
+                  if isinstance(item, Mapping)]
+    if unresolved:
+        last = unresolved[-1]
+        rows.append(f"未消解的修改失败 {len(unresolved)} 项"
+                    f"（最近：{str(last.get('error') or '')[:120]}）"
+                    "——按失败回执修正后重试或如实说明；生成攻略前必须先解决")
+    try:
+        remaining = max(0, int((deadline - utc_now()).total_seconds()))
+    except (TypeError, ValueError):
+        remaining = None
+    if remaining is not None:
+        rows.append(f"本轮剩余约 {remaining}s：不足时优先保存已有把握的内容并简短收尾")
+    return "〔执行事实〕" + "；".join(rows)
+
+
 def _research_digest_note(rt, thread_id):
     """本会话已查资料摘要（前 3 个模型步注入；provider 结果缓存在 rt）。"""
     provider = getattr(rt, "research_digest_provider", None)
@@ -1198,14 +1235,22 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = _current_task_note(task) + request_notes
         planning_active = bool(state.get("planning_active"))
         stream_visible = _visible_stream_active(task=task, planning_active=planning_active)
-        # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）。
-        # provider 每 Run 查一次 DB 并缓存在 rt 上，避免每步查询。
-        if int(state.get("model_steps", 0)) <= 3 and task is None:
+        # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）；规划
+        # 轮此后每 5 步重注入一次（跨 Run 记录会新增，摘要随 rt 缓存每 Run
+        # 刷新一次，避免模型为找回 record_id 反复 read_thread_research）。
+        model_steps_now = int(state.get("model_steps", 0))
+        if task is None and (model_steps_now <= 3
+                or (planning_active and model_steps_now % 5 == 0)):
             digest_note = _research_digest_note(rt, ctx.thread_id)
         else:
             digest_note = None
         if digest_note:
             request_notes.append(digest_note)
+        # A′执行事实（纯回执派生）：当前工作成果/本轮写入与未消解失败/剩余
+        # 时间。让模型不回读自身记录也知道进度，资源有限时优先保住已有价值。
+        facts_note = None if task is not None else _execution_facts_note(state, deadline)
+        if facts_note:
+            request_notes.append(facts_note)
 
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
         # 跟踪模型调用中尚无终态回执的预留，用于失败后的保守记账。

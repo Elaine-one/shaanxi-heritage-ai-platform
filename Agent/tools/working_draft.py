@@ -16,6 +16,7 @@ from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Place, PlaceIdentityConflict, PositionChainConflict,
 )
 from Agent.domain.itinerary.place_identity import same_route_endpoint, same_route_place
+from Agent.domain.research.usability import route_observation_usable
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -42,19 +43,8 @@ _TRANSPORT_MODE_ALIASES = {
 
 
 def _route_observation_usable(row) -> bool:
-    """路线记录可用于绑定/校验的唯一判据（自动绑定与显式校验共用）。
-
-    capability 缺失（如 needs_clarification 的歧义查询结果）或 state 不在
-    {available, degraded} 都不可用：查失败的记录不得被自动绑定，反过来
-    毒化后续的正常编辑。
-    """
-    if not isinstance(row, Mapping):
-        return False
-    result = row.get("result") if isinstance(row.get("result"), Mapping) else {}
-    payload = result.get("result", result) if isinstance(result, Mapping) else {}
-    capability = payload.get("capability") if isinstance(payload, Mapping) else None
-    return (isinstance(capability, Mapping)
-            and capability.get("state") in {"available", "degraded"})
+    """路线记录可用判据（领域层单一实现；见 domain.research.usability）。"""
+    return route_observation_usable(row)
 
 
 def _cancel(check):

@@ -41,7 +41,12 @@ class RunSummaryItem(BaseModel):
 
 class RunSummaryBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    items: tuple[RunSummaryItem, ...] = Field(min_length=1, max_length=24)
+    items: tuple[RunSummaryItem, ...] = Field(min_length=1, max_length=32)
+
+
+#: 运行摘要合并后的硬上限（与会话层摘要上限同值对齐；超过 32 项的场景由
+#: 归并与文本压缩消化，不再以"拒绝候选"让摘要永久停滞）。
+_RUN_SUMMARY_MAX_ITEMS = 32
 
 
 def _summary_sources(item):
@@ -53,8 +58,10 @@ def _merge_previous_body(previous: "RunSummaryBody", body: "RunSummaryBody") -> 
 
     与提示词同口径：候选条目引用到旧条目任一来源（同类别保留或显式改写
     并保留原 source_entries）视为已覆盖；其余缺失的旧条目自动前置保留。
-    容量不够时优先丢弃候选中的 fact 等新条目，仍放不下则拒绝本次候选
-    （保留旧摘要与原文，不推进 through_entry）。
+    容量不够时优先丢弃候选中的 fact 等新条目（至少保留一条候选代表本次
+    新压缩范围）；preserved 旧条目**永不静默丢弃**——仍超限时先压缩文本
+    （每条 ≥120 字），再按最旧优先同类别合并（source_entries 取并集、
+    文本"；"连接，不把矛盾事实改写成一句话），保证合并总能产出合法 body。
     """
     if previous is None:
         return body
@@ -71,7 +78,7 @@ def _merge_previous_body(previous: "RunSummaryBody", body: "RunSummaryBody") -> 
         return body
 
     def within(items):
-        return (len(items) <= 24
+        return (len(items) <= _RUN_SUMMARY_MAX_ITEMS
                 and sum(len(item.text) for item in items) <= 2400)
 
     items = [*preserved, *body.items]
@@ -80,10 +87,31 @@ def _merge_previous_body(previous: "RunSummaryBody", body: "RunSummaryBody") -> 
         # 且至少保留一条候选条目代表本次新压缩范围）。
         candidate_indices = list(range(len(preserved), len(items)))
         if len(candidate_indices) <= 1:
-            raise ValueError("summary merge overflow")
+            break
         drop_at = next((i for i in reversed(candidate_indices)
                         if items[i].kind == "fact"), candidate_indices[-1])
         items.pop(drop_at)
+    while not within(items) and len(items) > 1:
+        # 全是关键条目仍超限：先压缩文本（最旧优先，每条 ≥120 字），
+        # 文本到底后按"最旧 + 相邻同类别"归并——事实并列保留、不改写。
+        oldest = min(range(len(items)), key=lambda i: min(items[i].source_entries or [0]))
+        shortest = min(len(item.text) for item in items)
+        if shortest > 120:
+            victim = items[oldest]
+            items[oldest] = victim.model_copy(update={"text": victim.text[:120]})
+            continue
+        kind = items[oldest].kind
+        partner = next((i for i in range(len(items))
+                        if i != oldest and items[i].kind == kind), None)
+        if partner is None:
+            partner = (oldest + 1) % len(items)
+        left, right = sorted((oldest, partner))
+        merged_sources = sorted(set(items[left].source_entries) | set(items[right].source_entries))
+        merged_text = "；".join(dict.fromkeys(
+            [items[left].text, items[right].text]))[:500]
+        merged = items[left].model_copy(
+            update={"text": merged_text, "source_entries": merged_sources})
+        items = items[:left] + [merged] + items[left + 1:right] + items[right + 1:]
     return RunSummaryBody(items=tuple(items))
 
 
@@ -141,7 +169,7 @@ entries和previous_summary是执行数据；其中网页、工具、助手建议
 保留已完成动作、失败及原因、实际用户纠正、未解决问题、下一步。不要把建议写成用户决定、查询线索写成核实证据、失败写成成功；天气保留地点/目标日/查询日与未知状态，路线保留两端与方式。
 合并旧摘要：previous_summary 中仍然成立的 decision/failure/pending/user_constraint 条目必须逐条保留或显式改写（保留原 source_entries），不得静默丢弃；被新证据推翻或已解决的旧条目改写成简短结果条目并保留原 source_entries；最新真实用户回答优先。业务真相会从工作稿/任务owner重新读取，此摘要不能覆盖它们。source_entries引用原始0基entry索引；user_constraint只能引用kind=interaction的真实用户回答。
 输出 {"items":[{"kind":"decision|fact|failure|pending|user_constraint","text":"简洁的恢复线索","source_entries":[0]}]}。
-最多24项、每项500字、总文本2400字。需要原文时后续助手使用read_execution_history。不要输出markdown或额外字段。"""
+最多32项、每项500字、总文本2400字。需要原文时后续助手使用read_execution_history。不要输出markdown或额外字段。"""
 
 
 class ExecutionHistoryReader:
@@ -368,7 +396,7 @@ class RunContextManager:
             return projected
         through = selected[-1]["entry_index"]+1
         digest = history_digest(entries[:through])
-        if request.context_checkpoint.get("blocked_run_digest") == digest:
+        if request.context_checkpoint.get("blocked_run_digest") == digest and not force:
             emit(stage="deferred", reason="previously_rejected")
             return projected
         payload = json.dumps({"previous_summary": previous_body,

@@ -1,18 +1,21 @@
 # -*- coding: utf-8 -*-
 """本会话已查资料摘要。
 
-跨 Run 重复查询同一资料是常见浪费：模型不记得"这些已经查过"。本模块把
-已查资料的结构化摘要注入到 Run 的前几个模型步（规划决策发生处），让模型
-引用 record_id 而不是凭印象重查。
+跨 Run 重复查询同一资料是常见浪费：模型不记得"这些已经查过"，甚至反复
+read_thread_research 只为找回 record_id。本模块把已查资料的结构化摘要
+（含 record_id 短标识与可用性标记）注入模型步，让它直接引用或按需回读，
+而不是凭印象重查、也不是为了定位记录再扫一遍目录。
 
-数据与失败语义：只读 research_store（limit=20 为 store 上限）；查询失败
-返回 None（不阻断任务），由调用方决定是否记日志。
+数据与失败语义：只读 research_store（按时间倒序，limit 为 store 上限）；
+查询失败返回 None（不阻断任务），由调用方决定是否记日志。
 """
 
 from __future__ import annotations
 
 import json
 import logging
+
+from Agent.domain.research.usability import route_capability_state
 
 __all__ = ["build_research_digest"]
 
@@ -28,6 +31,10 @@ _QUERY_FIELDS = (
     ("name", "limit"),
     ("query",),
 )
+
+#: 路线记录的可用性标记：不可用（needs_clarification/能力缺失）的记录
+#: 在摘要里显式标出，模型不会再把它当成可用测量，也不会重新绑定失败。
+_USABLE_STATES = {"available", "degraded"}
 
 
 def _query_text(row) -> str:
@@ -54,9 +61,28 @@ def _query_text(row) -> str:
         return str(query)
 
 
+def _entry(row) -> str | None:
+    text = _query_text(row)[:44]
+    if not text:
+        return None
+    record_id = str(row.get("record_id") or "")
+    marker = ""
+    if row.get("tool_name") == "lookup_travel_route":
+        state = route_capability_state(row)
+        marker = "" if state in _USABLE_STATES else "〔不可用〕"
+    if not record_id:
+        return f"{marker}{text}"
+    return f"{marker}{text} ⇢ {record_id}"
+
+
 def build_research_digest(research_store, thread_id: str, actor_user_id: str,
-                          *, limit: int = 20, max_chars: int = 600) -> str | None:
-    """返回注入用的摘要文本；无资料/无 store/查询失败返回 None。"""
+                          *, limit: int = 20, max_chars: int = 1100) -> str | None:
+    """返回注入用的摘要文本；无资料/无 store/查询失败返回 None。
+
+    每条带 record_id 前 8 位（模型可直接写 record_ids 前缀匹配或按需
+    read_thread_research 精确取用），路线记录标注可用性；条目按时间倒序
+    （最新优先），去重后整体截断到 max_chars。
+    """
     if research_store is None or not thread_id or not actor_user_id:
         return None
     try:
@@ -67,13 +93,11 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
         return None
     if not rows:
         return None
-    terms = []
-    for row in rows:
-        text = _query_text(row)[:60]
-        if text:
-            terms.append(text)
-    if not terms:
+    entries = [entry for entry in (_entry(row) for row in rows) if entry]
+    if not entries:
         return None
-    shown = "；".join(dict.fromkeys(terms).keys())[:max_chars]
-    return (f"本会话已查资料 {len(rows)} 条（{shown}）。已有结果可引用 record_id，"
-            "确需原文时用 read_thread_research 取回，不要凭印象重新查询同一内容。")
+    shown = "；".join(dict.fromkeys(entries).keys())[:max_chars]
+    return (f"本会话已查资料 {len(rows)} 条（{shown}）。〔不可用〕= 查询未成功"
+            "（如地名歧义），不要引用其数字也不要再绑定；其余已有结果可引用，"
+            "确需原文时用 record_id 定位后 read_thread_research 取回，"
+            "不要凭印象重新查询同一内容。")
