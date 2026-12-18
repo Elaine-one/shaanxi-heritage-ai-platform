@@ -202,14 +202,17 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
     return "〔执行事实〕" + "；".join(rows)
 
 
+_RESEARCH_DIGEST_CACHE_MISSING = object()
+
+
 def _research_digest_note(rt, thread_id):
-    """本会话已查资料摘要（前 3 个模型步注入；provider 结果缓存在 rt）。"""
+    """本会话已查资料摘要（跨 Run 研究记录的紧凑索引；provider 结果缓存在 rt）。"""
     provider = getattr(rt, "research_digest_provider", None)
     if provider is None:
         return None
     cache_key = "_research_digest_cache"
-    cached = getattr(rt, cache_key, None)
-    if cached is None:
+    cached = getattr(rt, cache_key, _RESEARCH_DIGEST_CACHE_MISSING)
+    if cached is _RESEARCH_DIGEST_CACHE_MISSING:
         try:
             cached = provider(thread_id, rt.actor_user_id)
         except Exception as error:  # noqa: BLE001 — 摘要失败不阻断
@@ -2035,7 +2038,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             status = content.get("research_record_status")
             if isinstance(status, dict) and status.get("status") == "persisted":
                 try:
-                    object.__setattr__(rt, "_research_digest_cache", None)
+                    object.__setattr__(rt, "_research_digest_cache", _RESEARCH_DIGEST_CACHE_MISSING)
                 except Exception:  # noqa: BLE001
                     pass
                 break
