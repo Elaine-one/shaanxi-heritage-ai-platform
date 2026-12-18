@@ -58,7 +58,8 @@ def _normalize_numeric_fields(fields):
                 if digits.endswith(suffix):
                     digits = digits[: -len(suffix)].strip()
                     break
-            if digits.isdigit():
+            # isdecimal 而非 isdigit：上标数字（²）isdigit 为真但 int() 会抛。
+            if digits.isdecimal():
                 fields[key] = int(digits)
             elif digits in cn:
                 fields[key] = cn[digits]

@@ -184,3 +184,25 @@ def test_working_place_scope_preserves_unwired_semantics_and_reuses_records():
     assert scope is not None
     assert scope.fallback == "structural"
     assert store.calls == []
+
+
+def detail_row(record_id, poi_id, name, city):
+    return {"record_id": record_id, "thread_id": THREAD, "owner": ACTOR,
+            "run_id": "run-1", "tool_name": "amap_maps_search_detail",
+            "queried_at": "2026-12-18T06:50:00+00:00", "query": {"id": poi_id},
+            "result": {"queried_at": "2026-12-18T06:50:00+00:00", "result": {
+                "id": poi_id, "name": name, "city": city,
+                "location": "106.872525,34.890975"}}}
+
+
+def test_poi_detail_region_beats_semantic_route_fallback():
+    """POI 详情归属优先：不能因为同名路线原文把宝鸡的 POI 归到长沙。"""
+    value = plan(["宝鸡市", "社火广场"])
+    store = Store([
+        location_row("loc-bj", "宝鸡市", "宝鸡市"),
+        route_row("route-wrong", "陇县社火广场", "宝鸡青铜器博物院",
+                  "湖南省长沙市宁乡市", "陕西省宝鸡市渭滨区"),
+        detail_row("poi-1", "B0MRZX5G4M", "社火广场", "宝鸡市"),
+    ])
+    scope = build_place_scope(store, thread_id=THREAD, actor_user_id=ACTOR, plan=value)
+    assert scope.region_of(value.days[0].items[0].destination).city == "宝鸡市"

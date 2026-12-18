@@ -22,7 +22,8 @@ __all__ = ["build_place_scope", "load_place_scope_records",
            "place_scope_from_records", "verify_plan_places", "working_place_scope"]
 
 _LOCATION_TOOLS = ("lookup_travel_location", "lookup_travel_route",
-                   "lookup_travel_transit", "lookup_travel_weather")
+                   "lookup_travel_transit", "lookup_travel_weather",
+                   "amap_maps_search_detail")
 _MAX_ROWS_PER_TOOL = 60
 _MAX_PLACES_TO_VERIFY = 24
 
@@ -97,6 +98,20 @@ def _record_evidence(row):
                 evidence.append((query_text, region))
                 evidence.append((str(endpoint.get("raw_text") or "").strip(), region))
         return [(name, region) for name, region in evidence if name]
+    if tool_name == "amap_maps_search_detail":
+        # POI 详情自带 city/坐标：这是 POI 名称最权威的归属证据。没有它时，
+        # 同名地点只能靠路线原文做语义回退（「社火广场」曾被归到
+        # 「陇县社火广场」解析出的长沙市）。
+        name = str(result.get("name") or "").strip()
+        city = str(result.get("city") or "").strip()
+        if name and city:
+            region = _region(city, source="provider_poi", record_id=record_id,
+                             queried_at=queried_at,
+                             raw_text=str(query.get("id") or ""),
+                             resolved_name=name)
+            if region is not None:
+                evidence.append((name, region))
+        return evidence
     if tool_name == "lookup_travel_weather":
         query_text = str(query.get("place") or "").strip()
         # 真实天气 payload 的归属在 result["location"]（admin_region/name）；

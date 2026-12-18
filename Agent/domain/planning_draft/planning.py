@@ -744,7 +744,7 @@ def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
             if digits.endswith(suffix):
                 digits = digits[: -len(suffix)].strip()
                 break
-        if not digits.isdigit():
+        if not digits.isdecimal():  # 上标数字 isdigit 为真但 int() 会抛
             return False, None
         value = int(digits)
         low, high = _INT_RANGES[field]
