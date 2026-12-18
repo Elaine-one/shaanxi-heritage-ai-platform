@@ -270,7 +270,8 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
         # 严格 int（API 契约：非法类型走 422 不静默）；模型工具层的
         # 数字/单位/中文数字归一在 agent_tools 归一后写入。
         if isinstance(value, bool) or not isinstance(value, int):
-            raise FieldSpecError(f"字段值类型不合法: {field}")
+            raise FieldSpecError(f"字段值类型不合法: {field}（{field} 为数字字段，"
+                                 "请传数字，例如 2 或 2人）")
         low, high = _INT_RANGES[field]
         if not low <= value <= high:
             raise FieldSpecError(f"字段取值超出范围: {field}")
