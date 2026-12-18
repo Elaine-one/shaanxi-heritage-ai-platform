@@ -5,6 +5,7 @@
 工具调用和结果仍保存在执行检查点中。
 """
 import json
+from typing import Mapping
 from dataclasses import replace
 
 from Agent.core.contracts import ContextOutput
@@ -168,9 +169,16 @@ def _observation_view(call, result):
 
 
 def _bound_live_observations(entries):
-    """刚返回的大结果也必须有界，不能只修剪两轮以前的数据。"""
+    """刚返回的大结果也必须有界，不能只修剪两轮以前的数据。
+
+    恢复后的 model_history 可能含非对象条目（真机 2026-12-18：Beam
+    thinking 内容以 str 入档）——原样保留跳过，不崩溃。
+    """
     bounded = []
     for entry in entries:
+        if not isinstance(entry, Mapping):
+            bounded.append(entry)
+            continue
         if entry.get("kind") != "tool_exchange":
             bounded.append(entry)
             continue
