@@ -85,6 +85,12 @@ class StaticToolCatalog:
         #: 用 tuple 而非 set/frozenset：``ToolDescriptor`` 是含 dict 字段的
         #: frozen dataclass，不可哈希。
         self._deferred = tuple(deferred)
+        #: 目录内容版本：``register`` 追加工具后递增，供缓存键识别目录变化。
+        self._revision = 0
+
+    @property
+    def revision(self) -> int:
+        return self._revision
 
     def list_tools(self) -> Sequence[str] | Sequence[ToolDescriptor]:
         if not self._deferred:
@@ -114,3 +120,4 @@ class StaticToolCatalog:
             )
         self._by_name = {**self._by_name, **{d.name: d for d in items}}
         self._descriptors = self._descriptors + items
+        self._revision += 1

@@ -16,9 +16,27 @@ _QUERY_FIELDS = (
     ("origin", "destination"),
     ("keywords",),
     ("place",),
-    ("name", "limit"),
+    ("name",),
+    ("subject",),
     ("query",),
 )
+
+#: 摘要里的来源短标签：让模型一眼区分路线/公交/天气/图谱/知识等记录类型，
+#: 同时比完整工具名节省大量字符预算（同样 1800 字内可容纳更多不同查询）。
+_TOOL_LABELS = {
+    "lookup_travel_route": "路线",
+    "lookup_travel_transit": "公交",
+    "lookup_travel_weather": "天气",
+    "lookup_travel_location": "定位",
+    "query_heritage_graph": "图谱",
+    "search_heritage_knowledge": "知识",
+    "amap_maps_search_detail": "详情",
+    "amap_maps_text_search": "搜索",
+    "amap_maps_around_search": "周边",
+    "amap_maps_regeocode": "逆地理",
+    "internet_search": "网页",
+    "fetch_webpage": "网页",
+}
 
 _USABLE_STATES = {"available", "degraded"}
 
@@ -27,8 +45,33 @@ _PAGE_SIZE = 20
 _MAX_SCAN_RECORDS = 200
 
 
+def _tool_name(row) -> str:
+    return str(row.get("source") or row.get("tool_name") or "")
+
+
+def _tool_label(row) -> str:
+    tool = _tool_name(row)
+    return _TOOL_LABELS.get(tool, tool)
+
+
+def _result_payload(row):
+    result = row.get("result")
+    return result.get("result", result) if isinstance(result, dict) else result
+
+
+def _detail_name(row) -> str:
+    """详情记录的结果里带 POI 名称：用它代替 {"id": ...} 作为摘要标识。"""
+    if _tool_name(row) != "amap_maps_search_detail":
+        return ""
+    payload = _result_payload(row)
+    if not isinstance(payload, dict):
+        return ""
+    name = payload.get("name")
+    return name.strip() if isinstance(name, str) else ""
+
+
 def _query_text(row) -> str:
-    tool = str(row.get("source") or row.get("tool_name") or "")
+    tool = _tool_name(row)
     query = row.get("query")
     if isinstance(query, str):
         return query.strip()
@@ -39,12 +82,36 @@ def _query_text(row) -> str:
             return json.dumps(query, ensure_ascii=False)
         except (TypeError, ValueError):
             return str(query)
+    detail_name = _detail_name(row)
+    if detail_name:
+        return detail_name
+    if tool == "lookup_travel_weather":
+        place = query.get("place")
+        if isinstance(place, str) and place.strip():
+            start, end = query.get("date_start"), query.get("date_end")
+            span = ""
+            if isinstance(start, str) and start:
+                end_text = end[:10] if isinstance(end, str) and end else ""
+                span = f" {start[:10]}" + (f"~{end_text}" if end_text and end_text != start[:10] else "")
+            elif isinstance(end, str) and end:
+                span = f" ~{end[:10]}"
+            return place.strip() + span
+    if tool == "lookup_travel_route":
+        origin, destination = query.get("origin"), query.get("destination")
+        if (isinstance(origin, str) and origin.strip()
+                and isinstance(destination, str) and destination.strip()):
+            mode = query.get("transport_mode")
+            label = {"self_driving": "自驾", "public_transport": "公交"}.get(
+                mode if isinstance(mode, str) else "", "")
+            text = f"{origin.strip()}→{destination.strip()}"
+            return f"{text}（{label}）" if label else text
     for fields in _QUERY_FIELDS:
         values = [str(query[key]) for key in fields
                   if query.get(key) not in (None, "")]
         if values:
-            text = "→".join(values)
-            return f"{text}（{tool}）" if tool else text
+            return "→".join(values)
+    if query.get("id") not in (None, ""):
+        return f"id={query['id']}"
     try:
         return json.dumps(query, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -95,7 +162,8 @@ def _result_brief(row) -> str:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             snippets.append(f"{value:g}{label}")
     status = payload.get("status") or payload.get("information_status")
-    if isinstance(status, str) and status and status not in {"ok", "available"}:
+    if (isinstance(status, str) and status
+            and status not in {"ok", "available", "fresh"}):
         snippets.append(status)
     value = payload.get("count")
     if isinstance(value, int) and not isinstance(value, bool):
@@ -108,25 +176,31 @@ def _result_brief(row) -> str:
     return "，".join(unique)[:48]
 
 
-def _entry(row, repeat_count: int = 1, mixed_unusable: bool = False) -> str | None:
-    text = _query_text(row)[:52]
+def _entry(row, repeat_count: int = 1, mixed_unusable: bool = False,
+           *, include_time: bool = True) -> str | None:
+    text = _query_text(row)[:48]
     if not text:
         return None
     record_id = str(row.get("record_id") or "")
     marker = ""
-    if (row.get("source") or row.get("tool_name")) == "lookup_travel_route":
+    if _tool_name(row) == "lookup_travel_route":
         state = route_capability_state(row)
         marker = "" if state in _USABLE_STATES else "〔不可用〕"
     if mixed_unusable and marker == "":
         marker = "〔部分不可用〕"
+    label = _tool_label(row)
+    prefix = f"[{label}] " if label else ""
     repeat = f" ×{repeat_count}轮" if repeat_count > 1 else ""
     brief = _result_brief(row)
     brief_text = f"（{brief}）" if brief else ""
-    queried_at = row.get("queried_at")
-    time_text = f" @{str(queried_at)[:10]}" if isinstance(queried_at, str) and queried_at else ""
+    time_text = ""
+    if include_time:
+        queried_at = row.get("queried_at")
+        time_text = f" @{str(queried_at)[:10]}" if isinstance(queried_at, str) and queried_at else ""
+    body = f"{prefix}{marker}{text}{repeat}{brief_text}{time_text}"
     if not record_id:
-        return f"{marker}{text}{repeat}{brief_text}{time_text}"
-    return f"{marker}{text}{repeat}{brief_text}{time_text} ⇢ {record_id}"
+        return body
+    return f"{body} ⇢ {record_id}"
 
 
 def _fetch_rows(research_store, thread_id, actor_user_id):
@@ -178,7 +252,7 @@ def _fetch_rows(research_store, thread_id, actor_user_id):
 
 def build_research_digest(research_store, thread_id: str, actor_user_id: str,
                           *, limit: int = _DEFAULT_MAX_ENTRIES,
-                          max_chars: int = 1800) -> str | None:
+                          max_chars: int = 2000) -> str | None:
     if research_store is None or not thread_id or not actor_user_id:
         return None
     try:
@@ -188,6 +262,14 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
         return None
     if not rows:
         return None
+
+    dates = {
+        str(row.get("queried_at"))[:10] for row in rows
+        if isinstance(row.get("queried_at"), str) and row.get("queried_at")
+    }
+    # 全部记录同一日期时只在头部标一次（避免每条重复 12 字符的日期）；
+    # 跨日期时逐条保留完整日期，防止把旧记录误当最新。
+    single_date = next(iter(dates)) if len(dates) == 1 else ""
 
     groups: dict[str, list[dict]] = {}
     group_order: list[str] = []
@@ -212,7 +294,7 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
         mixed = any(_usability_score(row) == 0 for row in group) and any(
             _usability_score(row) > 0 for row in group)
         entry = _entry(representative, repeat_count=len(group),
-                       mixed_unusable=mixed)
+                       mixed_unusable=mixed, include_time=not single_date)
         if entry:
             entries.append(entry)
         if len(entries) >= limit:
@@ -231,8 +313,9 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
     if not shown_entries:
         shown_entries = [entries[0][:max_chars]]
     shown = "；".join(dict.fromkeys(shown_entries).keys())
+    date_note = f" @{single_date}" if single_date else ""
     return (f"本会话已查资料 {len(rows)} 条、{len(shown_entries)} 个不同查询"
-            f"（{shown}）。〔不可用〕= 查询未成功（如地名歧义），不要引用其"
-            "数字也不要再绑定；×N轮=同一查询在多轮中重复出现，优先复用最新"
-            "记录，不要重新查询同一内容；其余已有结果可引用，确需原文时用"
-            "record_id 定位后 read_thread_research 取回，不要凭印象重新查询同一内容。")
+            f"{date_note}（{shown}）。〔不可用〕=查询未成功（如地名歧义），"
+            "勿引用其数字或绑定；×N轮=同查询重复出现，优先用最新记录；"
+            "其余可引用，需原文用 record_id 调 read_thread_research 取回，"
+            "不要凭印象重新查询同一内容。")

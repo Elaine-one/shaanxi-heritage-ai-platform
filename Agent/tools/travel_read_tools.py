@@ -8,7 +8,12 @@ from dataclasses import asdict, is_dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
 
-from Agent.core.contracts import ToolDescriptor, utc_now
+from Agent.core.contracts import (
+    ErrorCode,
+    HarnessRuntimeError,
+    ToolDescriptor,
+    utc_now,
+)
 from Agent.domain.itinerary.travel_planning import (
     LocationPrecision,
     LocationRef,
@@ -112,22 +117,37 @@ def build_travel_read_tools(bundle):
         fallback = await geocoding.resolve_location(text)
         return fallback if (fallback.location is not None or fallback.candidates) else hinted
 
+    def clarification(text, result):
+        return {"status": "needs_clarification", "resolution": _public(result),
+                "next_step": _clarification_step(text)}
+
     async def resolve(text):
         coordinate = _coordinate_location(text)
         if coordinate is not None:
             return coordinate, None
         result = await resolve_location(_text(text, "地点"))
         if result.location is None:
-            return None, {"status": "needs_clarification",
-                          "resolution": _public(result)}
+            return None, clarification(text, result)
         return result.location, None
 
     def register(name, description, properties, required, handler, capability):
         async def safe(**kwargs):
             try:
                 result = await handler(**kwargs)
-            except (ValueError, TypeError):
-                raise ValueError("旅行查询参数不合法，请修正地点、日期或交通方式") from None
+            except HarnessRuntimeError:
+                raise
+            except ValueError as exc:
+                # 保留具体输入原因（如日期窗口无效/交通方式无效），而不是泛化成
+                # “参数不合法”；模型按原文能直接改对参数。
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message=str(exc).strip() or "旅行查询参数不合法，请修正地点、日期或交通方式",
+                    details={"capability": capability}) from None
+            except TypeError:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="旅行查询参数不合法，请修正地点、日期或交通方式",
+                    details={"capability": capability}) from None
             except Exception:
                 raise provider_unavailable_error(details={"capability": capability}) from None
             return {"queried_at": utc_now().isoformat(), "result": _public(result)}
@@ -142,7 +162,11 @@ def build_travel_read_tools(bundle):
     text = {"type": "string", "minLength": 1, "maxLength": 300}
     if geocoding is not None:
         async def lookup_location(place):
-            return await resolve_location(_text(place, "地点"))
+            value = _text(place, "地点")
+            result = await resolve_location(value)
+            if result.location is None:
+                return clarification(value, result)
+            return result
         register("lookup_travel_location", "解析城市、行政区或具体地点；多候选时澄清，不编造精确坐标。",
                  {"place": text}, ["place"], lookup_location, "geocoding")
 
@@ -163,8 +187,11 @@ def build_travel_read_tools(bundle):
                 payload = {**payload, "location": serialize_provider_result(location)}
             return payload
         register("lookup_travel_weather", "查询指定地点天气；未给日期查今天。超预报期如实说明，不能编造天气。",
-                 {"place": text, "date_start": {"type": "string", "format": "date"},
-                  "date_end": {"type": "string", "format": "date"}},
+                 {"place": text,
+                  "date_start": {"type": "string", "format": "date",
+                                 "description": "窗口起始日期 YYYY-MM-DD；缺省为今天"},
+                  "date_end": {"type": "string", "format": "date",
+                               "description": "窗口结束日期 YYYY-MM-DD（含）；缺省同起始日期"}},
                  ["place"], lookup_weather, "weather")
 
     for attr, name, description in (
@@ -212,7 +239,9 @@ def build_travel_read_tools(bundle):
         properties = {"origin": text, "destination": text}
         handler = make_handler(provider, attr)
         if attr == "route":
-            properties["transport_mode"] = {"type": "string", "enum": ["self_driving", "public_transport"]}
+            properties["transport_mode"] = {
+                "type": "string", "enum": ["self_driving", "public_transport"],
+                "description": "交通方式：self_driving=自驾（默认），public_transport=公共交通（起终点需城市或地点名，不能只给坐标）"}
         register(name, description, properties, ["origin", "destination"], handler, attr)
 
     # lookup_travel_places（经厚 PoiSearchProvider 的模型侧 POI 工具）已

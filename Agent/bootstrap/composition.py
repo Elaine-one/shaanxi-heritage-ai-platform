@@ -148,11 +148,17 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                     load_place_scope_records, working_place_scope,
                 )
                 from Agent.orchestration.report_readiness import (
-                    predict_report_readiness, load_thread_research_records,
-                    verify_provider_records,
+                    predict_report_readiness, load_report_research_records,
+                    load_thread_research_records, verify_provider_records,
                 )
-                records = load_thread_research_records(
-                    research_store, thread_id, actor_user_id)
+                revision = snapshot[2]
+                records = (
+                    load_report_research_records(
+                        research_store, thread_id, actor_user_id, revision.payload)
+                    if revision is not None
+                    else load_thread_research_records(
+                        research_store, thread_id, actor_user_id)
+                )
                 if event_store is not None:
                     records = verify_provider_records(records, event_store)
                 scope_records = (load_place_scope_records(
@@ -163,7 +169,6 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                     research_store, thread_id=thread_id,
                     actor_user_id=actor_user_id, plan=snapshot[3],
                     records=scope_records)
-                revision = snapshot[2]
                 prediction = (
                     predict_report_readiness(revision.payload, records)
                     if revision is not None else None)
@@ -481,6 +486,9 @@ def build_canonical_persistent_composition(
     # 工具边界同点包装：RecordingToolExecutor 追加写同一 JSONL（kind=tool），
     # ReplayToolExecutor 只读走 fixture、写工具仍真实执行；注入点即组合根
     # 回放模式装配处。
+    resolved_tool_catalog = (
+        tool_catalog if tool_catalog is not None else StaticToolCatalog()
+    )
     if replay_path is not None and replay_mode == "record":
         from Agent.runtime.replay import RecordingToolExecutor
         executor = RecordingToolExecutor(executor, replay_path)
@@ -493,7 +501,7 @@ def build_canonical_persistent_composition(
         # 48 次工具调用耗尽 409,600 token 预算）。record/replay 模式不启用：
         # 回放要求每次都命中录制序列，缓存会打乱。
         from Agent.runtime.tool_cache import CachingToolExecutor
-        executor = CachingToolExecutor(executor)
+        executor = CachingToolExecutor(executor, catalog=resolved_tool_catalog)
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations,
@@ -525,9 +533,7 @@ def build_canonical_persistent_composition(
             limits=load_runtime_limits(env),
             event_store=persistence.event_store,
             checkpoint_provider=persistence.checkpoint_provider,
-            tool_catalog=(
-                tool_catalog if tool_catalog is not None else StaticToolCatalog()
-            ),
+            tool_catalog=resolved_tool_catalog,
             context_assembler=(
                 context_assembler
                 if context_assembler is not None

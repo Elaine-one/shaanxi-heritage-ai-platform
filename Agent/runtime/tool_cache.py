@@ -80,9 +80,11 @@ _MAX_ENTRIES = 256
 class CachingToolExecutor:
     """包装 ``ToolExecutor``：同 Run 内同一归一化查询复用结果。"""
 
-    def __init__(self, inner: Any, *, max_entries: int = _MAX_ENTRIES) -> None:
+    def __init__(self, inner: Any, *, max_entries: int = _MAX_ENTRIES,
+                 catalog: Any = None) -> None:
         self._inner = inner
         self._max_entries = max_entries
+        self._catalog = catalog
         self._cache: dict[tuple[str, str, str], Any] = {}
         self._versioned: dict[tuple[str, str, str], Any] = {}
         #: 研究记录新增后旧版本读取结果暂不删除：下次相同查询可用它算增量。
@@ -122,7 +124,22 @@ class CachingToolExecutor:
             fingerprint = extract_fingerprint(name, arguments)
         except Exception:  # noqa: BLE001 — 指纹异常退化为"不缓存"，不影响执行
             return None
+        if name == "search_tools":
+            # search_tools 的结果取决于当前允许工具集与目录版本：不同权限
+            # 视图或目录追加工具后不能复用旧 matches。
+            fingerprint = self._search_tools_fingerprint(fingerprint, kwargs)
         return (scope, name, fingerprint)
+
+    def _search_tools_fingerprint(self, fingerprint: str, kwargs: dict[str, Any]) -> str:
+        execution_context = kwargs.get("execution_context")
+        allowed = (execution_context.get("_allowed_tool_names")
+                   if isinstance(execution_context, Mapping) else None)
+        allowed_key = (sorted(str(item) for item in allowed)
+                       if isinstance(allowed, (list, tuple, set, frozenset)) else None)
+        identity = json.dumps(
+            [fingerprint, allowed_key, getattr(self._catalog, "revision", None)],
+            ensure_ascii=False, default=str)
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     def _versioned_key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
         name = str(getattr(call, "name", "") or "")

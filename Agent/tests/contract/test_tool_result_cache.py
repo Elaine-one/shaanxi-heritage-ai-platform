@@ -389,3 +389,63 @@ async def test_versioned_research_unchanged_filter_after_unrelated_new_record_re
     assert again.content["unchanged"] is True and again.content["cache_hit"] is True
     assert "incremental" not in again.content
     assert inner.calls == ["a1", "s1", "a2"]
+
+
+@pytest.mark.asyncio
+async def test_weather_dates_and_transit_endpoints_do_not_share_cache():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(_Call("lookup_travel_weather", {
+        "place": "西安", "date_start": "2026-12-20"}, "w1"), **RUN)
+    await executor.execute_one(_Call("lookup_travel_weather", {
+        "place": "西安", "date_start": "2026-12-21"}, "w2"), **RUN)
+    await executor.execute_one(_Call("lookup_travel_transit", {
+        "origin": "西安", "destination": "宝鸡"}, "t1"), **RUN)
+    await executor.execute_one(_Call("lookup_travel_transit", {
+        "origin": "西安", "destination": "华阴"}, "t2"), **RUN)
+    assert inner.calls == ["w1", "w2", "t1", "t2"]
+
+
+@pytest.mark.asyncio
+async def test_load_skill_resource_and_citylimit_change_cache_identity():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(_Call("load_skill", {
+        "name": "travel-planning"}, "l1"), **RUN)
+    resource = await executor.execute_one(_Call("load_skill", {
+        "name": "travel-planning", "resource": "report-style.md"}, "l2"), **RUN)
+    assert resource.content.get("cache_hit") is None
+    await executor.execute_one(_Call("amap_maps_text_search", {
+        "keywords": "文化馆", "city": "西安", "citylimit": True}, "c1"), **RUN)
+    await executor.execute_one(_Call("amap_maps_text_search", {
+        "keywords": "文化馆", "city": "西安", "citylimit": False}, "c2"), **RUN)
+    assert inner.calls == ["l1", "l2", "c1", "c2"]
+
+
+@pytest.mark.asyncio
+async def test_search_tools_cache_separates_allowed_tools_and_catalog_revision():
+    from Agent.core.contracts import ToolDescriptor
+    from Agent.runtime.tool_catalog import StaticToolCatalog
+
+    def tool(name):
+        return ToolDescriptor(name=name, description=f"{name} 测试能力",
+                              input_schema={"type": "object"}, timeout_seconds=10)
+
+    inner = _Inner()
+    catalog = StaticToolCatalog([tool("a"), tool("b")], deferred=("a", "b"))
+    executor = CachingToolExecutor(inner, catalog=catalog)
+    first_ctx = {"execution_context": {"_allowed_tool_names": ["a"]}}
+    second_ctx = {"execution_context": {"_allowed_tool_names": ["a", "b"]}}
+    await executor.execute_one(_Call("search_tools", {"query": "a"}, "s1"),
+                               **RUN, **first_ctx)
+    hit = await executor.execute_one(_Call("search_tools", {"query": "a"}, "s2"),
+                                     **RUN, **first_ctx)
+    assert hit.content.get("cache_hit") is True
+    other = await executor.execute_one(_Call("search_tools", {"query": "a"}, "s3"),
+                                       **RUN, **second_ctx)
+    assert other.content.get("cache_hit") is None
+    catalog.register([tool("c")])
+    after = await executor.execute_one(_Call("search_tools", {"query": "a"}, "s4"),
+                                       **RUN, **first_ctx)
+    assert after.content.get("cache_hit") is None
+    assert inner.calls == ["s1", "s3", "s4"]

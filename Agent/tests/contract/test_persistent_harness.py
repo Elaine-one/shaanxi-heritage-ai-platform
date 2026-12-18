@@ -2177,7 +2177,9 @@ def test_research_digest_formats_route_queries_as_readable_terms():
             return [
                 {"source": "lookup_travel_route",
                  "query": {"origin": "太平国家森林公园", "destination": "西安市",
-                           "transport_mode": "self_driving"}},
+                           "transport_mode": "self_driving"},
+                 "result": {"result": {"capability": {"state": "available"},
+                                       "duration_minutes": 90}}},
                 {"source": "lookup_travel_location",
                  "query": {"place": "太平国家森林公园"}},
                 {"source": "query_heritage", "query": "华阴老腔"},
@@ -2186,7 +2188,9 @@ def test_research_digest_formats_route_queries_as_readable_terms():
     text = build_research_digest(_Store(), "t-1", "u1")
     assert text is not None
     assert "太平国家森林公园→西安市" in text
-    assert "太平国家森林公园（lookup_travel_location）" in text
+    # 来源用短标签标出记录类型（路线/定位/…），同时压缩字符预算
+    assert "[定位] 太平国家森林公园" in text
+    assert "[路线] 太平国家森林公园→西安市（自驾）（90min）" in text
     assert "华阴老腔" in text
     # JSON 碎片形态不再出现（origin/destination 键名泄漏）
     assert '{"origin"' not in text

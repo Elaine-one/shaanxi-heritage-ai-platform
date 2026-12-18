@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from Agent.tools.travel_read_tools import build_travel_read_tools, infer_admin_hint
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.domain.itinerary.travel_planning import LocationRef
 
 
@@ -56,10 +57,36 @@ async def test_weather_without_draft_uses_provider_dates():
 @pytest.mark.asyncio
 async def test_invalid_window_does_not_query_weather():
     b = bundle()
-    with pytest.raises(ValueError):
+    with pytest.raises(HarnessRuntimeError) as caught:
         await handler(b, "lookup_travel_weather")(
             place="西安", date_start="2026-10-10", date_end="2026-09-28")
+    # 具体原因必须原样到达模型（工具错误只透传 HarnessRuntimeError.message）。
+    assert "天气日期窗口无效" in caught.value.error.message
     b.weather.get_weather_window.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_weather_and_location_return_status_and_next_step():
+    """歧义结果统一带 status 与可行动 next_step（不只给 candidates）。"""
+    b = bundle()
+    b.geocoding.resolve_location.return_value = SimpleNamespace(
+        location=None, candidates=[{"name": "西安市钟楼"}, {"name": "洛阳市钟楼"}])
+    weather = await handler(b, "lookup_travel_weather")(place="钟楼")
+    assert weather["result"]["status"] == "needs_clarification"
+    assert "区县" in weather["result"]["next_step"]
+    location = await handler(b, "lookup_travel_location")(place="钟楼")
+    assert location["result"]["status"] == "needs_clarification"
+    assert "区县" in location["result"]["next_step"]
+    b.weather.get_weather_window.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_weather_and_route_schema_describe_dates_and_mode():
+    tools = {t.descriptor.name: t.descriptor for t in build_travel_read_tools(bundle()).tools}
+    weather = tools["lookup_travel_weather"].input_schema["properties"]
+    assert weather["date_start"]["description"] and weather["date_end"]["description"]
+    route = tools["lookup_travel_route"].input_schema["properties"]
+    assert "public_transport" in route["transport_mode"]["description"]
 
 
 @pytest.mark.asyncio

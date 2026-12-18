@@ -64,11 +64,18 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     **{name: ("expected_draft_version", "expected_revision_id", "day_index")
        for name in EDIT_TOOL_NAMES},
     "lookup_travel_location": ("place",),
+    # 天气窗口日期不同是不同查询（明天/后天不能复用今天结果）。
+    "lookup_travel_weather": ("place", "date_start", "date_end"),
+    # 公交查询起终点不同是不同查询（此前落通用字段导致全部折叠）。
+    "lookup_travel_transit": ("origin", "destination"),
+    # 技能资源（正文 vs resource）是不同读取。
+    "load_skill": ("name", "resource"),
     # 知识检索：查询串
     "search_heritage_knowledge": ("query", "top_k"),
     "search_tools": ("query",),
+    "internet_search": ("query", "count"),
     # 城市限定区分不同地区的同名地点。
-    "amap_maps_text_search": ("city", "keywords", "types"),
+    "amap_maps_text_search": ("city", "keywords", "types", "citylimit"),
     "amap_maps_around_search": ("location", "keywords", "types", "radius"),
     "amap_maps_search_detail": ("id",),
 }
