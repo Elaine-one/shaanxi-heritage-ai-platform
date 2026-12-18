@@ -1233,12 +1233,10 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = _current_task_note(task) + request_notes
         planning_active = bool(state.get("planning_active"))
         stream_visible = _visible_stream_active(task=task, planning_active=planning_active)
-        # C-a：已查资料摘要（前 3 个模型步注入——规划决策发生处）；规划
-        # 轮此后每 5 步重注入一次（跨 Run 记录会新增，摘要随 rt 缓存每 Run
-        # 刷新一次，避免模型为找回 record_id 反复 read_thread_research）。
-        model_steps_now = int(state.get("model_steps", 0))
-        if task is None and (model_steps_now <= 3
-                or (planning_active and model_steps_now % 5 == 0)):
+        # C-a：已查资料摘要（跨 Run 研究记录的紧凑索引）。规划阶段每步
+        # 注入，让模型直接复用已有查询与 record_id，避免反复 read_thread_research；
+        # 摘要折叠重复查询并保留可用性/时间，rt 缓存会在新研究记录落库后失效。
+        if task is None:
             digest_note = _research_digest_note(rt, ctx.thread_id)
         else:
             digest_note = None
@@ -2024,6 +2022,23 @@ class AgentStepsMiddleware(AgentMiddleware):
                         "kind": "executed", "call": _tool_call_to_dict(call),
                         "result": _tool_result_to_dict(result),
                         **({"reused": True} if reused else {})}
+        # 新增研究记录后失效研究摘要缓存，使下一轮模型看到最新跨 Run 索引。
+        for entry in plan.values():
+            if not isinstance(entry, dict):
+                continue
+            result_dict = entry.get("result")
+            if not isinstance(result_dict, dict):
+                continue
+            content = result_dict.get("content")
+            if not isinstance(content, dict):
+                continue
+            status = content.get("research_record_status")
+            if isinstance(status, dict) and status.get("status") == "persisted":
+                try:
+                    object.__setattr__(rt, "_research_digest_cache", None)
+                except Exception:  # noqa: BLE001
+                    pass
+                break
         # 被拒调用的事件投影（执行类事件已在 execute_journaled_call 内）。
         for call in call_objs:
             entry = plan[call.tool_call_id]

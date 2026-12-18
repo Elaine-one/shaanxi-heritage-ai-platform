@@ -210,37 +210,20 @@ class ReportTaskPolicy:
     def _research_digest(self, thread_id, actor_user_id) -> str:
         """本会话已查资料摘要：注入任务注记，避免跨 Run 重查。
 
-        一次性给出条数与查询词，让模型引用前先核对 record_id。
-        只读、有界（最多 20 条 / 每词 60 字符，与 store 上限一致），
-        查询失败不阻断报告任务。
+        复用 research_digest.build_research_digest，折叠重复查询并保留
+        record_id、可用性与时间；只读、有界，查询失败不阻断报告任务。
         """
         research_store = getattr(getattr(self.service, "persistence", None),
                                  "research_store", None)
         if research_store is None:
             return ""
         try:
-            # store 上限 20（research_store.py 校验 1..20）；超限会 ValueError
-            # 被下面的 except 吞掉 → digest 恒空。
-            rows = research_store.list_for_thread(
-                thread_id=thread_id, actor_user_id=actor_user_id, limit=20)
+            from Agent.runtime.research_digest import build_research_digest
+            digest = build_research_digest(research_store, thread_id, actor_user_id)
         except Exception as error:  # noqa: BLE001 — 摘要失败不阻断任务
             _LOG.warning("research digest skipped: %s", type(error).__name__)
             return ""
-        if not rows:
-            return ""
-        terms = []
-        for row in rows:
-            query = row.get("query")
-            text = query.strip() if isinstance(query, str) else json.dumps(
-                query, ensure_ascii=False) if query else ""
-            if text:
-                terms.append(text[:60])
-        if not terms:
-            return ""
-        shown = "；".join(dict.fromkeys(terms).keys())[:600]
-        return (f"本会话已查资料 {len(rows)} 条（{shown}）。引用前先用 "
-                "read_thread_research(view=summary) 核对 record_id，"
-                "不要凭印象重新查询同一内容。")
+        return digest or ""
 
     def current(self, *, run_id, thread_id, actor_user_id, execution_context=None):
         operation = self.service.operations.latest_for_run(run_id, actor_user_id)
