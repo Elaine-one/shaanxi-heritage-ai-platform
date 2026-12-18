@@ -166,6 +166,17 @@ def build_search_tools_tool(catalog: Any) -> AsyncTool:
             "description": descriptor.description,
             "input_schema": dict(descriptor.input_schema),
         } for _, _, descriptor in scored[:_MAX_TOOL_MATCHES]]
-        return {"query": query, "matches": matches}
+        if matches:
+            return {"query": query, "matches": matches}
+        # 零命中不等于没有能力：返回有界的工具名清单作为目录下限，模型可
+        # 用精确名称再搜（取得完整 schema）或加载对应技能。只给名字，
+        # 不把未请求的 schema 灌进上下文。
+        available = [name for name in (
+            entry if isinstance(entry, str) else entry.name for entry in entries)
+            if permitted is None or name in permitted]
+        return {"query": query, "matches": [],
+                "available_tools": available[:_MAX_TOOL_MATCHES * 5],
+                "note": ("没有按关键词匹配到工具；以上是当前可发现的工具名，"
+                         "可用工具名精确搜索以取得参数说明，或先 load_skill 查看相应技能。")}
 
     return AsyncTool(build_search_tools_descriptor(), search)

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
-    Activity, ActivityPlan, Place, PlaceIdentityConflict, PositionChainConflict,
+    Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
 )
 from Agent.domain.itinerary.place_identity import same_route_endpoint, same_route_place
 from Agent.domain.research.usability import route_observation_usable, route_query_endpoints
@@ -953,6 +953,35 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                 _hours_cache[_pid] = ""
                         if _hours_cache[_pid]:
                             _place["opening_hours"] = _hours_cache[_pid]
+            # 多天提案先逐日校验并聚合错误：一处时间重叠不应让模型只知道
+            # 第一个错误、反复重发整份提案。原子性不变——这里只提前报告，
+            # 最终仍由 ActivityPlan 做整体校验，不提交任何部分内容。
+            day_errors = []
+            for key in sorted(by_day):
+                try:
+                    # JSON 模式与 ActivityPlan.from_payload 同口径（数组→不可变元组）。
+                    Day.model_validate_json(json.dumps(by_day[key], ensure_ascii=False))
+                except ValidationError as exc:
+                    first = exc.errors(include_input=False)[0]
+                    day_errors.append({"day_index": key,
+                                       "reason": str(first.get("msg") or "")[:300]})
+            if day_errors:
+                raise _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    "活动提案不合法：" + "；".join(
+                        f"第 {row['day_index']} 天：{row['reason']}"
+                        for row in day_errors[:4]),
+                    details={
+                        "kind": "activity_validation", "operation": "replace_days",
+                        "violations": [{"path": ["days", row["day_index"]],
+                                        "reason": row["reason"]}
+                                       for row in day_errors[:8]],
+                        "more_violations": len(day_errors) > 8,
+                        "next_step": (
+                            "只修列出的日期/活动后重发；已通过校验的日期可先用 replace_itinerary_days "
+                            "单日提交，再补其余日期。时间重叠把 start_time 调到前一活动结束时刻"
+                            "或之后，或缩短前一活动时长。失败提案不会成为工作稿，"
+                            "本次未保存任何内容。")})
             updated = ActivityPlan.from_payload(raw)
         except ValidationError as exc:
             errors = exc.errors(include_input=False)

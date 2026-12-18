@@ -2166,6 +2166,27 @@ async def test_place_identity_admin_prefix_variants_ok(composition):
     assert result.ok, result.error_message
 
 
+@pytest.mark.asyncio
+async def test_multi_day_replace_reports_every_bad_day_and_saves_nothing(composition):
+    """一处时间重叠不再是唯一可见错误：逐日聚合，且不做部分提交。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "rest", "title": "上午休息", "start_time": "09:00", "duration_minutes": 90},
+            {"kind": "rest", "title": "重叠休息", "start_time": "10:00", "duration_minutes": 30},
+        ]},
+        {"day_index": 2, "items": [
+            {"kind": "rest", "title": "下午休息", "start_time": "14:00", "duration_minutes": 90},
+            {"kind": "rest", "title": "另一处重叠", "start_time": "15:00", "duration_minutes": 30},
+        ]},
+    ])
+    assert not result.ok
+    assert "第 1 天" in result.error_message and "第 2 天" in result.error_message
+    # 原子性：失败提案不产生任何工作稿修订（回执只有错误与可执行的下一步）
+    assert result.details["kind"] == "activity_validation"
+    assert {row["path"][1] for row in result.details["violations"]} == {1, 2}
+    assert "未保存任何内容" in result.details["next_step"]
+
+
 def test_route_endpoint_identity_prefers_resolved_provider_endpoint():
     """路线端点以 provider 实际解析结果为准，不被查询原文的同名巧合掩盖。"""
     from Agent.domain.research.usability import route_query_endpoints
