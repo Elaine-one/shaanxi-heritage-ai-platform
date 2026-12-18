@@ -1338,7 +1338,7 @@ class TestWallClockGateBehavior:
         assert model.steps_taken == 0
         assert final["budget_exhausted"] is True
         note = final["content_parts"][-1]
-        assert "剩余时间不足" in note and "已成功保存的行程修改仍然有效" in note
+        assert "剩余时间不足" in note and "本轮的修改已成功保存进你的行程" in note
         assert "继续" in note
         # 仍在活动墙钟内（10s 后到期），不是被过期检查抛错
         assert final.get("__error__") is None

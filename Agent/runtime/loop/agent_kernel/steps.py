@@ -428,19 +428,16 @@ def _wall_clock_limits_for_remaining(remaining: float, floor: float,
 
 
 def _wall_clock_gate_note(task, state: Mapping[str, Any]) -> str:
-    receipts = state.get("working_receipts")
-    write = receipts.get("write") if isinstance(receipts, Mapping) else None
-    write_ok = (isinstance(receipts, Mapping) and receipts.get("write_status") == "ok"
-                and isinstance(write, Mapping))
     if task is not None:
-        text = ("这次攻略处理到时间上限前剩余时间不足，已停止继续调用模型；"
-                "攻略是否已保存以攻略卡的实际状态为准。")
-    else:
-        text = ("本轮处理到时间上限前剩余时间不足，已停止继续调用模型；"
-                "已记录/已保存的内容不会丢失。")
-    if write_ok:
-        text += "本轮已成功保存的行程修改仍然有效。"
-    return text + "如还有未完成事项，可回复「继续」接着处理。"
+        return ("这次攻略处理到时间上限前剩余时间不足，已停止继续调用模型；"
+                "攻略是否已保存以攻略卡的实际状态为准。"
+                "如还有未完成事项，可回复「继续」接着处理。")
+    # 非任务轮按真实成果状态措辞（与预算收尾同一六态口径）：
+    # 零保存不得说"已保存的内容不会丢失"。
+    from ..support import _planning_stop_clause
+    outcome = _planning_stop_clause(state)
+    return ("本轮处理到时间上限前剩余时间不足，已停止继续调用模型；"
+            f"{outcome}如还有未完成事项，可回复「继续」接着处理。")
 
 
 def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: int,
@@ -1146,7 +1143,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         if task:
             segment_used = total_tokens
         if segment_used > token_budget:
-            note = _budget_exhausted_note(task)
+            note = _budget_exhausted_note(task, state)
             terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
                         if task else {})
             return AIMessage(content=note, response_metadata={
@@ -1364,7 +1361,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     await _retain_stage_costs(ctx, model_steps + 1)
                     raise
             else:
-                note = _budget_exhausted_note(task)
+                note = _budget_exhausted_note(task, state)
                 terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
                             if task else {})
                 return AIMessage(content=note, response_metadata={

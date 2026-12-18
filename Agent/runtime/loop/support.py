@@ -345,19 +345,58 @@ def _extend_deadline_over_pause(state: Mapping[str, Any]) -> str:
     return (deadline + paused).isoformat()
 
 
-def _budget_exhausted_note(task: Any) -> str:
+def _planning_stop_state(state: Mapping[str, Any]) -> str:
+    """规划/普通轮停止时的真实成果状态（纯回执派生，供用户可见文案）。
+
+    返回 saved_clean / unresolved_failures / has_revision / no_revision /
+    chat 五态之一——禁止"零保存却暗示已有成果"的措辞。
+    """
+    receipts = state.get("working_receipts")
+    receipts = receipts if isinstance(receipts, Mapping) else {}
+    unresolved = [item for item in (receipts.get("unresolved_edit_failures") or ())
+                  if isinstance(item, Mapping)]
+    if unresolved:
+        return "unresolved_failures"
+    if receipts.get("write_status") == "ok":
+        return "saved_clean"
+    if not state.get("planning_active"):
+        return "chat"
+    return "has_revision" if state.get("planning_has_revision") else "no_revision"
+
+
+def _planning_stop_clause(state: Mapping[str, Any]) -> str:
+    """按成果状态给出停止文案的成果子句（游客话术，不暴露工具名）。"""
+    state_kind = _planning_stop_state(state)
+    if state_kind == "saved_clean":
+        return "本轮的修改已成功保存进你的行程。"
+    if state_kind == "unresolved_failures":
+        receipts = state.get("working_receipts")
+        count = len([item for item in ((receipts or {}).get("unresolved_edit_failures") or ())
+                     if isinstance(item, Mapping)])
+        return (f"这轮有 {count} 处修改没有保存成功，此前已保存的内容不受影响；"
+                "继续后请按提示逐处修正。")
+    if state_kind == "has_revision":
+        return "此前保存的行程都还在；这一轮没有新的修改保存成功。"
+    if state_kind == "no_revision":
+        return "这轮还没有保存任何行程安排。"
+    return "已记录的内容不会丢。"
+
+
+def _budget_exhausted_note(task: Any, state: Mapping[str, Any] | None = None) -> str:
     """预算用尽时的用户可见说明（体面收束；不虚构旧报告或输入回滚）。
 
-    无任务版向用户说明继续的路径（真机 2026-11-07：此前只说「回复继续」，
-    实际下一轮模型不看现场再碎查询，再次耗尽毫无落稿——反复给无法推进
-    的承诺）；面向用户的表述不暴露内部工具名，执行细节由模型侧注记承担。
+    无任务版按真实成果状态区分措辞（2026-12-18：零保存时不得暗示已有
+    成果）；面向用户的表述不暴露内部工具名，执行细节由模型侧注记承担。
     """
     # 2026-11-08 阅读统一：不再把执行限制说成"预算/额度耗尽"；
     # 上限、保留物与下一步用游客能理解的话说明。
-    return ("这次攻略处理到执行上限就停了，还没做完的部分会保留；"
-            "攻略是否已保存以攻略卡的实际状态为准。" if task else
-            # 纯咨询轮没有行程与"未完成的修改"，措辞不虚构前提。
-            "（系统：这次处理到执行上限就停了；已记录的内容不会丢——"
+    if task:
+        return ("这次攻略处理到执行上限就停了，还没做完的部分会保留；"
+                "攻略是否已保存以攻略卡的实际状态为准。")
+    if state is None:
+        state = {}
+    outcome = _planning_stop_clause(state)
+    return (f"（系统：这次处理到执行上限就停了；{outcome} "
             "回复「继续」即可接着处理。）")
 
 

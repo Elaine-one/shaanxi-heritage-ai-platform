@@ -29,6 +29,9 @@ def report_task_descriptor():
         "style 仅在用户明确说“旅行杂志风/杂志感”时传 travel-magazine。"
         "版本参数可省略（服务端按本 Run 最近读取/保存的版本对齐）；显式传入时做 CAS 校验。"
         "工作稿来源变化后用 supersedes_operation_id + 当前版本重新绑定，purpose 与核心目标保持不变。"
+        "成功回执含 run_facts（本轮用户请求原文、已保存的修改、未消解失败、来源版本）："
+        "保存前逐项对照用户请求与已保存修改，未落实的要求先结束本任务回规划处理，或如实说明未完成；"
+        "不得把一次无关编辑当成用户全部要求已完成。"
         "成功后直接使用返回的 operation_id 调用 save_travel_report，不要重复 begin 或改写已形成目标；此动作不保存正文。"),
         input_schema={"type": "object", "$defs": goal.get("$defs", {}), "properties": {
             "expected_revision_id": {"type": ["string", "null"],
@@ -79,6 +82,34 @@ def _trusted(resolver, actor, thread, run, context, cancelled):
     return service, context["_run_execution_token"]
 
 
+def _run_facts(execution_context, source_revision_id, requirements_version) -> dict:
+    """begin 回执附带的轻量事实（纯回执派生，帮助模型自查复合请求）。
+
+    用户本轮请求原文 + 本 Run 已保存/未消解的修改 + 报告来源版本。模型
+    据此对照"用户要求 vs 已落实"，不构成任何判定或义务。
+    """
+    context = execution_context or {}
+    receipts = context.get("_working_receipts")
+    receipts = receipts if isinstance(receipts, Mapping) else {}
+    write = receipts.get("write") if isinstance(receipts.get("write"), Mapping) else {}
+    saved = (str(write.get("saved_statement") or "").strip()
+             or "本 Run 尚无成功保存的工作稿修改")
+    unresolved = []
+    for item in (receipts.get("unresolved_edit_failures") or ())[:4]:
+        if isinstance(item, Mapping):
+            unresolved.append({"tool": item.get("tool"),
+                               "targets": list(item.get("targets") or ())[:4],
+                               "error": str(item.get("error") or "")[:160]})
+    user_request = str(context.get("_original_user_input")
+                       or context.get("_user_input") or "")[:300]
+    facts = {"user_request": user_request, "saved_this_run": saved,
+             "source_revision_id": source_revision_id,
+             "requirements_version": requirements_version}
+    if unresolved:
+        facts["unresolved_edit_failures"] = unresolved
+    return facts
+
+
 def build_report_task_tool(resolver):
     async def begin(expected_revision_id=_UNSET, expected_draft_version=_UNSET,
                     purpose=None, core_requirements=(), supersedes_operation_id=None, style=None, *,
@@ -114,7 +145,7 @@ def build_report_task_tool(resolver):
         if expected_draft_version is _UNSET:
             expected_draft_version = basis.get("requirements_version")
         try:
-            return service.activate(actor=actor_user_id, thread_id=thread_id, run_id=run_id, execution_token=token,
+            receipt = service.activate(actor=actor_user_id, thread_id=thread_id, run_id=run_id, execution_token=token,
                 expected_revision_id=expected_revision_id, expected_requirements_version=expected_draft_version,
                 purpose=purpose, core_requirements=unfreeze_json(core_requirements),
                 request_key=execution_context.get("report_request_key"), supersedes_operation_id=supersedes_operation_id,
@@ -124,6 +155,12 @@ def build_report_task_tool(resolver):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="报告目标契约不合法",
                 details={"reason": type(exc).__name__}) from None
+        if isinstance(receipt, dict):
+            # 复合请求轻量核对事实：模型对照"用户请求 vs 已保存修改"自查，
+            # 服务端不做语义判定，也不阻断。
+            receipt = {**receipt, "run_facts": _run_facts(
+                execution_context, expected_revision_id, expected_draft_version)}
+        return receipt
     return AsyncTool(report_task_descriptor(), begin)
 
 

@@ -85,7 +85,10 @@ async def test_model_choice_not_blocked_by_user_phrasing(phrase):
 async def test_report_card_action_still_works():
     service, resolver = _service()
     result = await _begin(resolver, _context(report_action={"purpose": "draft"}))
-    assert result == {"operation_id": "op-1"}
+    assert result["operation_id"] == "op-1"
+    # begin 回执附带 run_facts（复合请求自查事实，纯回执派生）
+    assert set(result["run_facts"]) >= {"user_request", "saved_this_run",
+                                        "source_revision_id", "requirements_version"}
     assert len(service.activated) == 1
 
 
@@ -129,7 +132,10 @@ async def test_begin_derives_source_versions_from_run_receipts_when_omitted():
     result = await tool.func(
         purpose="draft", actor_user_id="u1", thread_id="t1", run_id="r1",
         execution_context=context, is_cancelled=lambda: False)
-    assert result == {"operation_id": "op-1"}
+    assert result["operation_id"] == "op-1"
+    # begin 回执附带 run_facts（复合请求自查事实，纯回执派生）
+    assert set(result["run_facts"]) >= {"user_request", "saved_this_run",
+                                        "source_revision_id", "requirements_version"}
     assert service.activated[0]["expected_revision_id"] == "rev-1"
     assert service.activated[0]["expected_requirements_version"] == 3
 
