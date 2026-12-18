@@ -2043,6 +2043,22 @@ def test_report_records_cutoff_fails_closed_on_missing_timestamps():
         _WindowStore(rows), "thread-1", "actor-1", payload,
         cutoff="2026-12-18T08:30:00+00:00")
     assert [row["record_id"] for row in records] == ["ok"]
+    # cutoff 自身非法也 fail-closed：不能因解析失败退化为不过滤。
+    assert load_report_research_records(
+        _WindowStore(rows), "thread-1", "actor-1", payload,
+        cutoff="not-a-valid-cutoff") == []
+
+
+def test_route_record_without_explicit_mode_defaults_to_self_driving():
+    """路线记录省略 transport_mode 时编辑/自动绑定与报告都按 self_driving。"""
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    records = [records[0]]
+    records[0]["query"].pop("transport_mode", None)
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["rows"][0]["distance_km"] == 100
 
 
 def test_coordinate_evidence_names_are_bidirectional():

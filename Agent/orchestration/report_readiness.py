@@ -219,7 +219,10 @@ def load_report_research_records(store, thread_id, actor_user_id, plan_payload,
             seen.add(identity)
             records.append(row)
 
-    cutoff_at = _utc_time(cutoff) if cutoff else None
+    cutoff_at = _utc_time(cutoff) if cutoff is not None else None
+    if cutoff is not None and cutoff_at is None:
+        # 冻结时点存在但不可解析：fail-closed，不纳入任何记录。
+        cutoff_at = datetime.min.replace(tzinfo=timezone.utc)
 
     def keep(row):
         if cutoff_at is None:

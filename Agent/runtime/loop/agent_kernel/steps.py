@@ -756,16 +756,20 @@ class AgentStepsMiddleware(AgentMiddleware):
                     receipts["basis"] = {"revision_id": known_revision,
                                          "requirements_version": new_version}
                     # 需求条件已在成功回执中更新：此前针对旧需求版本的失败
-                    # 修改不再作为当前阻断项（保留记录，标记 stale；新失败照常跟踪）。
+                    # 修改不再作为当前阻断项（保留记录，标记 stale；新失败照常跟踪。
+                    # 版本未推进（如幂等 start_planning/同版回执）不标 stale）。
                     failures = receipts.get("unresolved_edit_failures")
-                    if failures:
-                        receipts["unresolved_edit_failures"] = [
-                            ({**item, "stale": True,
-                              "stale_reason": "requirements_version_changed"}
-                             if isinstance(item, Mapping) and not item.get("stale")
-                             else item)
-                            for item in failures
-                        ]
+                    if failures and new_version is not None:
+                        updated_failures = []
+                        for item in failures:
+                            if (isinstance(item, Mapping) and not item.get("stale")
+                                    and (item.get("requirements_version") is None
+                                         or item.get("requirements_version") != new_version)):
+                                updated_failures.append({**item, "stale": True,
+                                    "stale_reason": "requirements_version_changed"})
+                            else:
+                                updated_failures.append(item)
+                        receipts["unresolved_edit_failures"] = updated_failures
                 continue
             if call.name in EDIT_TOOL_NAMES:
                 receipts["edit_attempts"] = int(receipts.get("edit_attempts") or 0) + 1
@@ -776,9 +780,23 @@ class AgentStepsMiddleware(AgentMiddleware):
                     error_text = str(result.error_message or result.error_code or "")[:300]
                     receipts["last_edit_failure"] = error_text
                     failures = list(receipts.get("unresolved_edit_failures") or ())
-                    failures.append({"tool": call.name,
-                                     "targets": sorted(_edit_call_targets(call)),
-                                     "error": error_text})
+                    failure_version = None
+                    basis = receipts.get("basis")
+                    if isinstance(basis, Mapping):
+                        failure_version = basis.get("requirements_version")
+                    if failure_version is None:
+                        for key in ("read", "write"):
+                            record = receipts.get(key)
+                            if (isinstance(record, Mapping)
+                                    and record.get("requirements_version") is not None):
+                                failure_version = record.get("requirements_version")
+                                break
+                    entry = {"tool": call.name,
+                             "targets": sorted(_edit_call_targets(call)),
+                             "error": error_text}
+                    if failure_version is not None:
+                        entry["requirements_version"] = failure_version
+                    failures.append(entry)
                     receipts["unresolved_edit_failures"] = failures
                     continue
                 receipts["edit_successes"] = int(receipts.get("edit_successes") or 0) + 1
@@ -824,9 +842,20 @@ class AgentStepsMiddleware(AgentMiddleware):
                             target.startswith("tool:") for target in failed_targets):
                         resolved = call.name == failed_tool
                     elif failed_tool == "replace_itinerary_days":
-                        resolved = (call.name == "replace_itinerary_days"
-                                    and bool(failed_days)
-                                    and failed_days <= success_days)
+                        if call.name == "replace_itinerary_days" and failed_days:
+                            leftover = failed_days - success_days
+                            if not leftover:
+                                resolved = True
+                            elif leftover != failed_days:
+                                # 多日整批替换失败后逐日修复：本次成功覆盖的
+                                # 日期从失败目标移除，剩余日期继续跟踪。
+                                remaining.append({**failure,
+                                                  "targets": sorted(leftover)})
+                                continue
+                            else:
+                                resolved = False
+                        else:
+                            resolved = False
                     elif (call.name == "replace_itinerary_days"
                           and failed_days and failed_days <= success_days):
                         resolved = True
@@ -1536,9 +1565,10 @@ class AgentStepsMiddleware(AgentMiddleware):
         if meta.get("heritage_note") is not None:
             _check_cancelled(ctx)
             note = str(meta.get("heritage_note") or "")
-            if meta.get("heritage_deadline_timeout") and rt.pending_model_usage is not None:
-                # 调用中途撞上墙钟：预留回执已由 _retain_stage_costs 记入
-                # pending 账本，这里并入本轮真实用量，避免预算账本漏记。
+            if rt.pending_model_usage is not None:
+                # 调用中断/任务已保存后收尾：预留回执可能已由
+                # _retain_stage_costs 记入 pending 账本，这里并入本轮真实
+                # 用量，避免预算账本漏记（正常完成路径 pending 为空则无影响）。
                 pending_tokens, pending_steps = rt.pending_model_usage.drain()
                 if pending_tokens or pending_steps:
                     updates["total_tokens"] = int(state.get("total_tokens", 0)) + pending_tokens

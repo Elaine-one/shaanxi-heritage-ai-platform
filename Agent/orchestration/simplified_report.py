@@ -211,15 +211,15 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
     expected_mode = {"driving": "self_driving",
                      "public_transit": "public_transport",
                      "rail": "public_transport"}.get(item.get("mode"))
-    if expected_mode is None:
-        return None, "route_record_mode_mismatch"
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
     if not all(route_endpoint_compatible(recorded, expected, index=coordinate_index)
                for recorded, expected in ((endpoints_query.get("origin"), origin),
                                           (endpoints_query.get("destination"), destination))):
         return None, "route_record_direction_mismatch"
-    if query.get("transport_mode") != expected_mode:
+    # 与编辑/自动绑定层同口径：缺省 transport_mode 即 self_driving。
+    recorded_mode = query.get("transport_mode", "self_driving")
+    if recorded_mode != expected_mode:
         return None, "route_record_mode_mismatch"
     payload = _record_payload(record)
     if (payload.get("capability") or {}).get("state") not in {"available", "degraded"}:

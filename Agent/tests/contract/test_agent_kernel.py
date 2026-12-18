@@ -1736,3 +1736,62 @@ def test_update_draft_success_marks_old_failures_stale_and_unblocks_report():
     failures = receipts["unresolved_edit_failures"]
     assert failures and all(item.get("stale") is True for item in failures)
     ensure_no_unresolved_edits(receipts)
+
+
+def test_multi_day_replace_failure_resolved_by_sequential_day_replaces():
+    """多日整批替换失败后逐日成功替换：覆盖的日期从失败目标移除，剩余继续跟踪。"""
+    async def replace_itinerary_days(**kwargs):
+        days = kwargs.get("days") or []
+        if len(days) > 1:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="第2天时间重叠")
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(
+            "bad", "replace_itinerary_days", days=[
+                {"day_index": 1, "items": []}, {"day_index": 2, "items": []}])], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "fix1", "replace_itinerary_days", days=[
+                {"day_index": 1, "items": [{"kind": "rest", "title": "x"}]}])], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "fix2", "replace_itinerary_days", days=[
+                {"day_index": 2, "items": [{"kind": "rest", "title": "y"}]}])], token_usage=1),
+        ModelResponse(content="两天都已重排并保存。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model, tools=[
+        make_tool("replace_itinerary_days", replace_itinerary_days)])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    receipts = final["working_receipts"]
+    assert "unresolved_edit_failures" not in receipts
+    assert receipts["edit_successes"] == 2
+
+
+def test_idempotent_update_draft_same_version_does_not_hide_failure():
+    """版本没有推进的 update_draft/start_planning 回执不能把旧失败标 stale。"""
+    async def read_working_draft(**kwargs):
+        return {"working_revision_id": "rev-1", "requirements_version": 1}
+
+    async def update_activity(**kwargs):
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="活动引用不存在")
+
+    async def update_draft(**kwargs):
+        return {"version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("rd", "read_working_draft")], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "bad", "update_activity", activity_id="a1", day_index=1)], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "req", "update_draft", budget_range="5000 元")], token_usage=1),
+        ModelResponse(content="已记录。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model, tools=[
+        make_tool("read_working_draft", read_working_draft),
+        make_tool("update_activity", update_activity),
+        make_tool("update_draft", update_draft),
+    ])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    failures = final["working_receipts"]["unresolved_edit_failures"]
+    assert failures and not any(item.get("stale") for item in failures)
