@@ -303,6 +303,8 @@ def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodgin
 @pytest.mark.parametrize("left,right,expected", [
     # 同一地点的不同行政区写法（本轮 ACCEPT2 真实冲突）
     ("西安", "西安市", "same"),
+    ("西安市雁塔区", "陕西省西安市雁塔区", "same"),
+    ("宝鸡市陇县", "陕西省宝鸡市陇县", "same"),
     ("西安市", "陕西省西安市", "same"),
     ("咸阳市", "咸阳", "same"),
     # 行政区前缀 + 自然名（复审指出的过严回归）
@@ -339,6 +341,8 @@ def test_route_endpoint_accepts_containment_but_not_province_scope():
     assert same_route_endpoint("陕西省西安市雁塔区", "西安") is True
     # 省级范围太粗，不能把「陕西省」的测量安到「西安市」
     assert same_route_endpoint("陕西省", "西安市") is False
+    assert same_route_endpoint("陕西省", "陕西省西安市") is False
+    assert same_route_endpoint("陕西省", "陕西省西安市雁塔区") is False
     # 分支与同名区县仍拒绝
     assert same_route_endpoint("陕西历史博物馆", "陕西历史博物馆秦汉馆") is False
     assert same_route_endpoint("北京市朝阳区", "长春市朝阳区") is False
@@ -364,3 +368,25 @@ def test_position_chain_allows_poi_within_city_but_not_admin_containment():
     with pytest.raises(ValidationError):
         parse([dict(day_index=1, items=[transport("宝鸡市凤翔区", "陇县")])],
               departure=place("宝鸡市"))
+
+
+def test_location_disambiguation_never_picks_on_tie_or_zero_score():
+    from Agent.domain.itinerary.location_disambiguation import disambiguate_candidates
+    from Agent.domain.itinerary.travel_planning import (
+        LocationRef, LocationPrecision, LocationSource)
+    def ref(name, region):
+        return LocationRef(raw_text=name, name=name, admin_region=region,
+                           precision=LocationPrecision.REGION,
+                           source=LocationSource.PROVIDER)
+    # 并列：两个同省同级别的区县 → 不定
+    tie = [ref("陕西省西安市雁塔区", "陕西省西安市雁塔区"),
+           ref("陕西省西安市碑林区", "陕西省西安市碑林区")]
+    assert disambiguate_candidates(tie).resolved is False
+    # 全零分：都没有结构化信号 → 不定
+    zero = [ref("甲地", "未知地区"), ref("乙地", "未知地区二")]
+    assert disambiguate_candidates(zero).resolved is False
+    # 唯一可判定：地级市 vs 同名市辖区
+    city = [ref("陕西省西安市", "陕西省西安市"),
+            ref("黑龙江省牡丹江市西安区", "黑龙江省牡丹江市西安区")]
+    decision = disambiguate_candidates(city)
+    assert decision.resolved and decision.location.admin_region == "陕西省西安市"

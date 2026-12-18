@@ -412,9 +412,16 @@ class RunContextManager:
         if request.context_checkpoint.get("blocked_run_digest") == digest and not force:
             emit(stage="deferred", reason="previously_rejected")
             return projected
+        payload = json.dumps({"previous_summary": previous_body,
+                              "entries": selected}, ensure_ascii=False)
+        reserve = footprint.input_tokens+request.budget.max_output_tokens
+        needed = estimate_wire_tokens(payload+_INSTRUCTION)+1024+self.policy.completion_tokens
+        if request.budget.remaining_tokens < reserve+needed:
+            emit(stage="deferred", reason="insufficient_budget")
+            return projected
         if force:
             # 与会话层同一纪律：force 不是无限通行证，同一跨度连续强制压缩
-            # 仍无收益时停止重复计费。
+            # 仍无收益时停止重复计费（只在真正会发起调用时计数）。
             attempts = request.context_checkpoint.get("force_run_attempts")
             attempts = dict(attempts) if isinstance(attempts, Mapping) else {}
             if int(attempts.get(digest, 0)) >= MAX_FORCE_ATTEMPTS_PER_SPAN:
@@ -424,13 +431,6 @@ class RunContextManager:
                 attempts.pop(next(iter(attempts)))
             attempts[digest] = int(attempts.get(digest, 0)) + 1
             request.context_checkpoint["force_run_attempts"] = attempts
-        payload = json.dumps({"previous_summary": previous_body,
-                              "entries": selected}, ensure_ascii=False)
-        reserve = footprint.input_tokens+request.budget.max_output_tokens
-        needed = estimate_wire_tokens(payload+_INSTRUCTION)+1024+self.policy.completion_tokens
-        if request.budget.remaining_tokens < reserve+needed:
-            emit(stage="deferred", reason="insufficient_budget")
-            return projected
         emit(stage="started", through_entry=through, input_tokens=footprint.input_tokens)
         gateway = BoundedAuxiliaryGateway(model=self.model, ledger=request.auxiliary_usage,
             run_id=request.run_id, thread_id=request.thread_id, actor_user_id=request.actor_user_id,

@@ -251,8 +251,10 @@ def _chain_relation_one(left: list[str], right: list[str]) -> str:
     last = left[-1]
     if last in right:
         index = right.index(last)
-        # 最深单元相同：其上的祖先不得互相矛盾（同名区县跨城市）。
-        for ancestor_left, ancestor_right in zip(left[:-1], right[:index]):
+        # 最深单元相同：其上的祖先不得互相矛盾（同名区县跨城市）。从最深
+        # 祖先向前对齐：一侧没写省前缀时不能把「西安市」对上「陕西省」。
+        for ancestor_left, ancestor_right in zip(
+                reversed(left[:-1]), reversed(right[:index])):
             if ancestor_left != ancestor_right:
                 return "different"
         return "contains" if index < len(right) - 1 else "same"
@@ -357,8 +359,7 @@ def same_route_endpoint(recorded, expected) -> bool:
     if relation != "contains":
         return False
     first, second = parse_place_name(recorded), parse_place_name(expected)
-    # 较空的一侧是"范围"，较满的一侧是"具体点"；范围是省级则过粗。
-    empty, filled = (first, second) if not first.core else (second, first)
-    if filled.core:
-        return empty.anchor in {"city", "district"}
-    return True
+    # 较空的一侧是"范围"，较满的一侧是"具体点"；范围是省级则过粗，不能把
+    # 「陕西省」的测量安到「西安市」一段上（即使两侧都只有行政区名）。
+    empty, _filled = (first, second) if not first.core else (second, first)
+    return empty.anchor in {"city", "district"}

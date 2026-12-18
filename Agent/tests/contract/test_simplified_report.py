@@ -1068,8 +1068,8 @@ def test_region_level_duration_route_is_labelled_estimate_not_verified():
     records[0]["result"]["result"].update({
         "distance_km": None, "duration_minutes": 102,
         "endpoints": {
-            "origin": {"name": "陕西省西安市", "precision": "region"},
-            "destination": {"name": "陕西省渭南市", "precision": "region"},
+            "origin": {"name": "陕西省咸阳市", "precision": "region"},
+            "destination": {"name": "陕西省宝鸡市凤翔区", "precision": "region"},
         },
     })
     facts = build_trip_facts(payload, records)

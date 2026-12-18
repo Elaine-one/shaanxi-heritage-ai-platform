@@ -97,7 +97,9 @@ def task_terminal_content(task: TaskContract, model_content: str) -> str:
     if task.status in {"complete", "partial", "needs_decision"}:
         if task.status == "complete":
             return visible
-        if summary and summary not in visible and not _REFUSAL_MARKER.search(visible):
+        # 非完整保存：正文保留在前，真实状态摘要始终补上（正文里的“无法…”
+        # 可能说的是别的事，不能据此丢掉评估结论）。
+        if summary and summary not in visible:
             return f"{visible}\n\n{summary}"
         return visible
     if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):

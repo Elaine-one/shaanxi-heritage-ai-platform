@@ -74,9 +74,9 @@ def infer_admin_hint(text: str) -> str | None:
 
 def _clarification_step(text) -> str:
     """歧义结果的下一步：告诉模型怎么把查询收窄，而不是重复同一查询。"""
-    return (f"「{text}」有多个同名候选：改用更具体的行政区名（如带省市前缀）"
-            "或具体 POI 名称重试；候选见 resolution.candidates。交通方式、"
-            "起终点不同的查询才算新查询，原文微调会被缓存复用。")
+    return (f"「{text}」有多个同名候选：在名称前加上地级市或区县（如「宝鸡市陇县…」）"
+            "或改用具体 POI 名称重试；候选见 resolution.candidates。只去掉/改写"
+            "省市前缀会被缓存复用，交通方式或起终点不同才算新查询。")
 
 
 _COORD_PAIR = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,2}(?:\.\d+)?)\s*$")

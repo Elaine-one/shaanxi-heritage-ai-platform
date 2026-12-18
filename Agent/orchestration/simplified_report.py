@@ -199,6 +199,10 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
     if source != "lookup_travel_route":
         return None, "route_record_wrong_tool"
     query = _record_query(record)
+    # 与工作稿编辑层同源：端点以 provider 实际解析结果为准，查询原文
+    # 同名巧合不能把别处的测量安到这段上。
+    from Agent.domain.research.usability import route_query_endpoints
+    endpoints_query = route_query_endpoints({"query": query, "result": record.get("result")})
     # 只有 driving/public_transit 有对应 provider 模式；rail/walking/flight
     # 与工作稿编辑层同口径（编辑层只核对起终点、不做模式比较），否则这些
     # 分支在报告阶段恒定 mode_mismatch。
@@ -206,8 +210,8 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
                      "public_transit": "public_transport"}.get(item.get("mode"))
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
-    if (not same_route_endpoint(query.get("origin"), origin)
-            or not same_route_endpoint(query.get("destination"), destination)):
+    if (not same_route_endpoint(endpoints_query.get("origin"), origin)
+            or not same_route_endpoint(endpoints_query.get("destination"), destination)):
         return None, "route_record_direction_mismatch"
     if expected_mode is not None and query.get("transport_mode") != expected_mode:
         return None, "route_record_mode_mismatch"

@@ -548,9 +548,11 @@ def analyze_position_chain(days, departure):
                             "proposed_place": origin.model_dump(),
                             "next_step": (
                                 "把这条交通的 origin 改成 expected_place（前一个落点，"
-                                "含隐式移动后的落点），place_id 逐字一致，不要换行政区"
-                                "层级写法（如 区县名 ↔ 地级市名）；需要从别处出发时，"
-                                "先在该活动之前按顺序补一条起点正确的交通。")})
+                                "含隐式移动后的落点）：同一地点可用 西安/西安市/"
+                                "陕西省西安市 等等价写法；具体点落在城市内也允许"
+                                "（如 西安市 → 西安北站）。区县与城市之间的行政包含"
+                                "不是同一落点；需要从别处出发时，先在该活动之前按顺序"
+                                "补一条起点正确的交通。")})
                 current = item.destination
                 continue
             place = item.place
