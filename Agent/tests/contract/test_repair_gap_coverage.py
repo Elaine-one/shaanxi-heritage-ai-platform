@@ -149,6 +149,13 @@ def test_stop_note_states_cover_six_real_outcomes():
                                        {"tool": "add_activities", "error": "重叠"}]}}
     note = _budget_exhausted_note(None, failed)
     assert "1 处修改没有保存成功" in note and "此前已保存的内容不受影响" in note
+    # 4b 首次保存即失败（从未保存过任何工作稿）：不得声称“此前已保存的内容不受影响”
+    never_saved = {**base, "planning_has_revision": False,
+                   "working_receipts": {"unresolved_edit_failures": [
+                       {"tool": "replace_itinerary_days", "error": "时间重叠"}]}}
+    note = _budget_exhausted_note(None, never_saved)
+    assert "1 处修改没有保存成功" in note and "还没有已保存的行程安排" in note
+    assert "此前已保存的内容不受影响" not in note
     # 5 纯咨询轮
     note = _budget_exhausted_note(None, {"planning_active": False, "working_receipts": {}})
     assert "已记录的内容不会丢" in note

@@ -1364,6 +1364,101 @@ class TestWallClockGateBehavior:
         assert _wall_clock_limits_for_remaining(100, 10, 512) == (False, 512)
 
 
+class TestWallClockMidCallDeadline:
+    """模型调用中途撞上墙钟截止点：体面 incomplete 收尾，不落 FAILED。
+
+    历史真机 48d041a9 的单次生成耗时接近墙钟，若调用再慢几秒会被
+    provider 的 asyncio 超时截断并整轮 FAILED；现在应与调用前闸门同口径：
+    保留已保存成果、记入已发生预留费用、输出时间不足说明并允许「继续」。
+    """
+
+    class _DeadlineModel(FakeModel):
+        async def step(self, request):
+            self._cursor += 1
+            if request.budget is not None:
+                request.budget.record({"phase": "reserved", "call_id": "c-deadline",
+                                       "reserved_tokens": 100})
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.RUN_LIMIT_EXCEEDED,
+                message="本轮执行时间已到，尚未完成",
+                details={"reason": "wall_clock_deadline"})
+
+    @staticmethod
+    def _run(planning):
+        from Agent.core.contracts import for_testing
+        from Agent.runtime import RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.support import LoopRuntimeContext
+        from Agent.runtime.auxiliary_model import AuxiliaryUsage
+
+        model = TestWallClockMidCallDeadline._DeadlineModel([])
+        store = InMemoryRuntimeEventStore()
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=for_testing(),
+            is_cancelled=lambda: False, pending_model_usage=AuxiliaryUsage())
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        state = initial_agent_state(user_input="继续完善行程", deadline_seconds=600,
+                                    planning_active=planning)
+        state["working_receipts"] = {
+            "write": {"revision_id": "rev-saved", "requirements_version": 1},
+            "write_status": "ok",
+        }
+        return asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+    def test_planning_deadline_timeout_stops_gracefully_with_saved_notice(self):
+        final = self._run(planning=True)
+        assert final["budget_exhausted"] is True
+        assert final["terminal_payload"] == {
+            "business_outcome": "incomplete", "resume_kind": "planning_budget"}
+        note = final["content_parts"][-1]
+        assert "时间上限前剩余时间不足" in note
+        assert "本轮的修改已成功保存进你的行程" in note
+        assert "继续" in note
+        # 调用中已发生的预留费用并入本轮用量，不因体面收尾漏记。
+        assert final["total_tokens"] == 100
+        assert final["model_steps"] == 1
+
+    def test_non_planning_deadline_timeout_keeps_plain_stop_notice(self):
+        final = self._run(planning=False)
+        assert final["budget_exhausted"] is True
+        assert final.get("terminal_payload") == {}
+        note = final["content_parts"][-1]
+        assert "时间上限前剩余时间不足" in note and "继续" in note
+        assert "已保存的内容不会丢失" not in note
+
+
+class TestEmptyFinalDelivery:
+    """模型提示一次后仍空终答：completed 不得留下空回复。"""
+
+    def test_second_empty_done_gets_truthful_system_note(self):
+        # 第一步空终答触发一次提示；第二步仍空终答 → 给出确定性事实说明。
+        model = FakeModel([
+            ModelResponse(content="", done=True, token_usage=2),
+            ModelResponse(content="", done=True, token_usage=2),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        state = initial_agent_state(user_input="帮我规划两天行程", deadline_seconds=600,
+                                    planning_active=True)
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        assert model.steps_taken == 2
+        assert len(final["content_parts"]) == 1
+        note = final["content_parts"][0]
+        assert "本轮没有生成可展示的回复" in note
+        assert "还没有保存任何行程安排" in note
+        assert "继续" in note
+        assert final.get("terminal_payload") == {}
+
+    def test_non_empty_final_has_no_empty_delivery_note(self):
+        model = FakeModel([ModelResponse(content="两天行程建议如下。", done=True, token_usage=2)])
+        graph, adapter, ctx, store = _make_kernel(model)
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert final["content_parts"] == ["两天行程建议如下。"]
+        assert "本轮没有生成可展示的回复" not in "".join(final["content_parts"])
+
+
 def _working_plan_tool(name, func):
     from dataclasses import replace
     tool = make_tool(name, func, input_schema={"type": "object"})
@@ -1559,3 +1654,85 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
         deadline) is None
     assert _execution_facts_note({"planning_active": True, "working_receipts": {}},
                                  deadline) is None
+
+
+def test_replace_day_failure_not_resolved_by_narrow_activity_update():
+    """整天替换失败只能由成功的整天替换消解；局部单条更新不能冒充整日已重排。"""
+    async def replace_itinerary_days(**kwargs):
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="时间重叠")
+
+    async def update_activity(**kwargs):
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(
+            "bad", "replace_itinerary_days", days=[
+                {"day_index": 2, "items": [{"kind": "rest", "title": "x"}]}])], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "fix", "update_activity", activity_id="a1", day_index=2)], token_usage=1),
+        ModelResponse(content="第2天已改好并保存。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model, tools=[
+        make_tool("replace_itinerary_days", replace_itinerary_days),
+        make_tool("update_activity", update_activity),
+    ])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    failures = final["working_receipts"]["unresolved_edit_failures"]
+    assert len(failures) == 1 and failures[0]["tool"] == "replace_itinerary_days"
+    assert failures[0]["targets"] == ["day:2"]
+    visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
+                      if e.type is EventType.CONTENT_DELTA)
+    assert "未成功保存" in visible
+
+
+def test_replace_tool_level_failure_resolved_by_same_tool_success():
+    """失败调用未提取到日目标（tool:replace...）时，同工具后续成功可消解。"""
+    async def replace_itinerary_days(**kwargs):
+        if isinstance(kwargs.get("days"), str):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="参数不合法")
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(
+            "bad", "replace_itinerary_days", days="不是数组")], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "fix", "replace_itinerary_days", days=[
+                {"day_index": 2, "items": [{"kind": "rest", "title": "x"}]}])], token_usage=1),
+        ModelResponse(content="第2天已改好并保存。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model, tools=[
+        make_tool("replace_itinerary_days", replace_itinerary_days)])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    receipts = final["working_receipts"]
+    assert "unresolved_edit_failures" not in receipts
+
+
+def test_update_draft_success_marks_old_failures_stale_and_unblocks_report():
+    """需求版本更新成功后旧失败标 stale：不阻断报告门槛与停止文案。"""
+    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+
+    async def update_activity(**kwargs):
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="活动引用不存在")
+
+    async def update_draft(**kwargs):
+        return {"version": 2}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(
+            "bad", "update_activity", activity_id="a1", day_index=1)], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "req", "update_draft", budget_range="5000 元")], token_usage=1),
+        ModelResponse(content="需求已更新。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model, tools=[
+        make_tool("update_activity", update_activity),
+        make_tool("update_draft", update_draft),
+    ])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    receipts = final["working_receipts"]
+    failures = receipts["unresolved_edit_failures"]
+    assert failures and all(item.get("stale") is True for item in failures)
+    ensure_no_unresolved_edits(receipts)

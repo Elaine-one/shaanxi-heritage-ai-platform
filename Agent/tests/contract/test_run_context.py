@@ -439,3 +439,24 @@ def test_force_attempts_are_capped_per_span():
     assert "force_attempts_exhausted" in reasons, reasons
     # 前几次 force 真正发起辅助压缩，耗尽后不再调用模型。
     assert len(inner.calls) == MAX_FORCE_ATTEMPTS_PER_SPAN
+
+
+def test_merge_previous_body_keeps_source_entries_within_schema_bound():
+    """合并后 source_entries 仍须 ≤32：超出会导致恢复读取校验失败。"""
+    from Agent.runtime.run_context import (
+        RunSummaryBody, RunSummaryItem, _merge_previous_body,
+    )
+
+    previous_items = tuple(
+        RunSummaryItem(
+            kind="failure", text="旧" * 240,
+            source_entries=list(range(index + 1, index + 33)))
+        for index in range(10)
+    )
+    previous = RunSummaryBody(items=previous_items)
+    body = RunSummaryBody(items=(RunSummaryItem(
+        kind="failure", text="新" * 240, source_entries=[99]),))
+    merged = _merge_previous_body(previous, body)
+    assert len(merged.items) <= 32
+    assert all(len(item.source_entries) <= 32 for item in merged.items)
+    assert all(item.text for item in merged.items)

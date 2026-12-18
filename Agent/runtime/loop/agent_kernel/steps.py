@@ -186,8 +186,8 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
                     + (f"：{statement[:120]}" if statement else ""))
     else:
         rows.append("本轮尚无成功保存的工作稿修改")
-    unresolved = [item for item in (receipts.get("unresolved_edit_failures") or ())
-                  if isinstance(item, Mapping)]
+    from ..support import active_unresolved_edit_failures
+    unresolved = active_unresolved_edit_failures(receipts)
     if unresolved:
         last = unresolved[-1]
         rows.append(f"未消解的修改失败 {len(unresolved)} 项"
@@ -443,6 +443,18 @@ def _wall_clock_gate_note(task, state: Mapping[str, Any]) -> str:
     outcome = _planning_stop_clause(state)
     return ("本轮处理到时间上限前剩余时间不足，已停止继续调用模型；"
             f"{outcome}如还有未完成事项，可回复「继续」接着处理。")
+
+
+def _wall_clock_deadline_error(error: HarnessRuntimeError) -> bool:
+    """模型调用中途撞上 Run 墙钟截止点（provider 侧 asyncio 超时归一）。
+
+    与供应方故障、用户取消、token 预算不足区分：这是执行时限到达，
+    已保存成果与已发生费用必须保留，收尾文案与调用前闸门同一口径。
+    """
+    if error.code is not ErrorCode.RUN_LIMIT_EXCEEDED:
+        return False
+    details = error.error.details
+    return isinstance(details, Mapping) and details.get("reason") == "wall_clock_deadline"
 
 
 def _can_continue_one_more_step(rt, state: Mapping[str, Any], *, model_steps: int,
@@ -743,6 +755,17 @@ class AgentStepsMiddleware(AgentMiddleware):
                                             "requirements_version": new_version}
                     receipts["basis"] = {"revision_id": known_revision,
                                          "requirements_version": new_version}
+                    # 需求条件已在成功回执中更新：此前针对旧需求版本的失败
+                    # 修改不再作为当前阻断项（保留记录，标记 stale；新失败照常跟踪）。
+                    failures = receipts.get("unresolved_edit_failures")
+                    if failures:
+                        receipts["unresolved_edit_failures"] = [
+                            ({**item, "stale": True,
+                              "stale_reason": "requirements_version_changed"}
+                             if isinstance(item, Mapping) and not item.get("stale")
+                             else item)
+                            for item in failures
+                        ]
                 continue
             if call.name in EDIT_TOOL_NAMES:
                 receipts["edit_attempts"] = int(receipts.get("edit_attempts") or 0) + 1
@@ -777,23 +800,40 @@ class AgentStepsMiddleware(AgentMiddleware):
                     "revision_id": revision,
                     "requirements_version": content.get("requirements_version"),
                 }
-                # 目标级失败消解：只有覆盖了失败目标的成功编辑才算解决，
-                # 无关的成功编辑不能抹掉仍未完成的修改（复合请求正确性）。
+                # 目标级失败消解（覆盖语义）：
+                # - 失败调用没有稳定目标（tool:<name>）时，只有同一工具再次
+                #   成功才算解决；
+                # - 整日替换是最宽的编辑，其失败只能由另一次成功的整日替换
+                #   覆盖同一批日期来消解（局部单条更新不能证明整日已重排）；
+                # - 成功的整日替换覆盖该日所有活动，可消解该日内的局部失败；
+                # - 其它局部失败只由同一工具对相同目标的成功调用消解。
                 success_targets = _edit_call_targets(call)
                 success_days = {target for target in success_targets
                                 if target.startswith("day:")}
                 remaining = []
                 for failure in receipts.get("unresolved_edit_failures") or ():
-                    failed_targets = set(failure.get("targets") or ()) if isinstance(failure, Mapping) else set()
+                    if isinstance(failure, Mapping) and failure.get("stale"):
+                        continue
+                    failed_targets = (set(failure.get("targets") or ())
+                                      if isinstance(failure, Mapping) else set())
+                    failed_tool = (str(failure.get("tool") or "")
+                                   if isinstance(failure, Mapping) else "")
                     failed_days = {target for target in failed_targets
                                    if target.startswith("day:")}
-                    resolved = (bool(failed_targets)
-                                and failed_targets <= success_targets)
-                    # 整日 replace 重写了该日全部活动，覆盖当日失败的局部
-                    # 编辑目标；只替换其它日或无 day 归属的失败仍保留。
-                    if (not resolved and call.name == "replace_itinerary_days"
-                            and failed_days and failed_days <= success_days):
+                    if failed_targets and all(
+                            target.startswith("tool:") for target in failed_targets):
+                        resolved = call.name == failed_tool
+                    elif failed_tool == "replace_itinerary_days":
+                        resolved = (call.name == "replace_itinerary_days"
+                                    and bool(failed_days)
+                                    and failed_days <= success_days)
+                    elif (call.name == "replace_itinerary_days"
+                          and failed_days and failed_days <= success_days):
                         resolved = True
+                    else:
+                        resolved = (call.name == failed_tool
+                                    and bool(failed_targets)
+                                    and failed_targets <= success_targets)
                     if resolved:
                         continue
                     remaining.append(failure)
@@ -1362,6 +1402,20 @@ class AgentStepsMiddleware(AgentMiddleware):
                             "assessment": task.status,
                         },
                     })
+                elif _wall_clock_deadline_error(error):
+                    # 模型调用中途撞上墙钟截止点：不是供应方故障，按与调用前
+                    # 闸门相同的“时间不足”口径体面收尾（已保存成果保留、已
+                    # 发生费用记入账本），避免整轮落成 FAILED 或丢失终态说明。
+                    await _retain_stage_costs(ctx, model_steps + 1)
+                    note = _wall_clock_gate_note(task, state)
+                    terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
+                                if task else {})
+                    return AIMessage(content=note, response_metadata={
+                        "heritage_done": True, "heritage_note": note,
+                        "heritage_terminal": terminal,
+                        "heritage_budget_exhausted": True,
+                        "heritage_deadline_timeout": True,
+                    })
                 else:
                     await _retain_stage_costs(ctx, model_steps + 1)
                     raise
@@ -1482,6 +1536,13 @@ class AgentStepsMiddleware(AgentMiddleware):
         if meta.get("heritage_note") is not None:
             _check_cancelled(ctx)
             note = str(meta.get("heritage_note") or "")
+            if meta.get("heritage_deadline_timeout") and rt.pending_model_usage is not None:
+                # 调用中途撞上墙钟：预留回执已由 _retain_stage_costs 记入
+                # pending 账本，这里并入本轮真实用量，避免预算账本漏记。
+                pending_tokens, pending_steps = rt.pending_model_usage.drain()
+                if pending_tokens or pending_steps:
+                    updates["total_tokens"] = int(state.get("total_tokens", 0)) + pending_tokens
+                    updates["model_steps"] = int(state.get("model_steps", 0)) + pending_steps
             if meta.get("heritage_budget_exhausted"):
                 outcome = _interrupted_terminal_payload(
                     planning_active=bool(planning_active), truncated=False,
@@ -1804,6 +1865,20 @@ class AgentStepsMiddleware(AgentMiddleware):
                 updates["silent_done_nudged"] = True
                 updates["jump_to"] = "model"
                 return updates
+            # 空交付护栏：提示机会用尽后模型仍直接结束、本轮没有任何可见
+            # 正文（既无回答也无保存回执兜底）时，给出确定性事实说明，
+            # 不让 Run 以 completed 状态留下空回复；只陈述真实成果，不编造。
+            parts_now = updates.get("content_parts")
+            if parts_now is None:
+                parts_now = list(state.get("content_parts") or [])
+            if not parts_now:
+                from ..support import _planning_stop_clause
+                outcome = _planning_stop_clause(state)
+                note = ("（系统：本轮没有生成可展示的回复；" + outcome
+                        + "可回复「继续」重试，或换个说法再问。）")
+                rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
+                    type=EventType.CONTENT_DELTA, payload={"text": note})
+                updates["content_parts"] = [note]
             updates.setdefault("terminal_payload", {})
             return updates
         # 继续下一次模型调用，重新准备上下文。

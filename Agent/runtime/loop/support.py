@@ -345,6 +345,13 @@ def _extend_deadline_over_pause(state: Mapping[str, Any]) -> str:
     return (deadline + paused).isoformat()
 
 
+def active_unresolved_edit_failures(receipts: Mapping[str, Any] | None) -> list[dict]:
+    """仍有效的未消解修改失败（排除需求版本变更后标记为 stale 的旧失败）。"""
+    data = receipts if isinstance(receipts, Mapping) else {}
+    return [dict(item) for item in (data.get("unresolved_edit_failures") or ())
+            if isinstance(item, Mapping) and not item.get("stale")]
+
+
 def _planning_stop_state(state: Mapping[str, Any]) -> str:
     """规划/普通轮停止时的真实成果状态（纯回执派生，供用户可见文案）。
 
@@ -353,9 +360,7 @@ def _planning_stop_state(state: Mapping[str, Any]) -> str:
     """
     receipts = state.get("working_receipts")
     receipts = receipts if isinstance(receipts, Mapping) else {}
-    unresolved = [item for item in (receipts.get("unresolved_edit_failures") or ())
-                  if isinstance(item, Mapping)]
-    if unresolved:
+    if active_unresolved_edit_failures(receipts):
         return "unresolved_failures"
     if receipts.get("write_status") == "ok":
         return "saved_clean"
@@ -371,9 +376,13 @@ def _planning_stop_clause(state: Mapping[str, Any]) -> str:
         return "本轮的修改已成功保存进你的行程。"
     if state_kind == "unresolved_failures":
         receipts = state.get("working_receipts")
-        count = len([item for item in ((receipts or {}).get("unresolved_edit_failures") or ())
-                     if isinstance(item, Mapping)])
-        return (f"这轮有 {count} 处修改没有保存成功，此前已保存的内容不受影响；"
+        count = len(active_unresolved_edit_failures(receipts))
+        if state.get("planning_has_revision"):
+            return (f"这轮有 {count} 处修改没有保存成功，此前已保存的内容不受影响；"
+                    "继续后请按提示逐处修正。")
+        # 从未保存过任何工作稿时不能说“此前已保存的内容不受影响”（历史
+        # 48d041a9：两天行程首次保存失败后停止，实际上没有任何已保存内容）。
+        return (f"这轮有 {count} 处修改没有保存成功，当前还没有已保存的行程安排；"
                 "继续后请按提示逐处修正。")
     if state_kind == "has_revision":
         return "此前保存的行程都还在；这一轮没有新的修改保存成功。"

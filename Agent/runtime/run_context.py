@@ -83,7 +83,8 @@ def _merge_previous_body(previous: "RunSummaryBody", body: "RunSummaryBody") -> 
 
     def within(items):
         return (len(items) <= _RUN_SUMMARY_MAX_ITEMS
-                and sum(len(item.text) for item in items) <= 2400)
+                and sum(len(item.text) for item in items) <= 2400
+                and all(len(item.source_entries) <= 32 for item in items))
 
     items = [*preserved, *body.items]
     while not within(items):
@@ -111,6 +112,10 @@ def _merge_previous_body(previous: "RunSummaryBody", body: "RunSummaryBody") -> 
             partner = (oldest + 1) % len(items)
         left, right = sorted((oldest, partner))
         merged_sources = sorted(set(items[left].source_entries) | set(items[right].source_entries))
+        if len(merged_sources) > 32:
+            # source_entries 单条硬上限 32：合并取首尾各 16 个锚点，避免
+            # 归并后越过模型校验导致恢复读取 CHECKPOINT_FAILURE。
+            merged_sources = merged_sources[:16] + merged_sources[-16:]
         merged_text = "；".join(dict.fromkeys(
             [items[left].text, items[right].text]))[:500]
         merged = items[left].model_copy(

@@ -122,6 +122,9 @@ def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = Non
         return None
     data = receipts if isinstance(receipts, Mapping) else {}
     unresolved = data.get("unresolved_edit_failures") or []
+    if isinstance(unresolved, (list, tuple)):
+        unresolved = [item for item in unresolved
+                      if isinstance(item, Mapping) and not item.get("stale")]
     # 失败/未消解回执是权威事实：即使用户正文夹带“上一版/原稿/未保存”
     # 等词，也不能让虚假成功声明通过而不加事实说明。
     if isinstance(unresolved, (list, tuple)) and unresolved:
