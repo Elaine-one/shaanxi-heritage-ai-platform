@@ -10,6 +10,7 @@ import base64
 import re
 import hashlib
 import html as html_lib
+from collections.abc import Mapping
 from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
@@ -282,6 +283,8 @@ def _lodging_summary(facts) -> str:
     if status == "not_needed":
         return "本行程无需住宿。"
     if expected <= 0:
+        if int(lodging.get("explicit_count") or 0) > 0:
+            return "行程已列入住宿安排；预订状态以订单为准，具体以行程条目为准。"
         # 旧 facts 最小形状（只给 status）保持保守提示，不伪造已确认。
         if status == "confirmed":
             return "行程已列入住宿；预订状态以订单为准。"
@@ -420,6 +423,27 @@ def _movement_caption(days: list[dict]) -> str:
             "确认换乘、班次与实时路况。")
 
 
+def _heritage_facts_html(facts) -> str:
+    """已绑定非遗项目资料（仅展示平台已核实绑定到的名称/级别/批次等）。"""
+    rows = [row for row in ((facts or {}).get("heritage") or [])
+            if isinstance(row, Mapping) and str(row.get("name") or "").strip()]
+    if not rows:
+        return ""
+    items = []
+    for row in rows[:8]:
+        details = [str(row.get(key) or "").strip()
+                   for key in ("level", "batch", "category", "region")]
+        detail = " · ".join(part for part in details if part)
+        items.append(
+            f'<li><strong>{html_lib.escape(str(row["name"]), quote=True)}</strong>'
+            + (f'<span>{html_lib.escape(detail, quote=True)}</span>' if detail else '')
+            + '</li>')
+    return ('<div class="practical-block heritage-facts"><h3>非遗项目资料</h3>'
+            f'<ul>{"".join(items)}</ul>'
+            '<p class="heritage-note">名称、级别与批次来自平台已绑定项目资料，'
+            '出发前以官方公布为准。</p></div>')
+
+
 def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
     lodging_html = _public_markdown(sections.lodging)
     return (
@@ -434,7 +458,9 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
         '<div class="practical-block"><h3>住哪里</h3>'
         f'<p>{_lodging_summary(facts)}</p>'
         f'{lodging_html}'
-        '</div></div>')
+        '</div>'
+        f'{_heritage_facts_html(facts)}'
+        '</div>')
 
 
 def _prepare_html(sections: ReportSections) -> str:

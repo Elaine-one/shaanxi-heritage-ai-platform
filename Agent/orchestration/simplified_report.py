@@ -203,21 +203,23 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
         return None, "route_record_wrong_tool"
     query = _record_query(record)
     # 与工作稿编辑层同源：端点以 provider 实际解析结果为准，查询原文
-    # 同名巧合不能把别处的测量安到这段上。
+    # 同名巧合不能把别处的测量安到这段上。只有 driving/public_transit/rail
+    # 有对应测量语义（rail 与 public_transport 互认）；步行/骑行/航班不得
+    # 绑定路线测量，即使旧绑定残留也不计入事实。
     from Agent.domain.research.usability import route_endpoint_compatible, route_query_endpoints
     endpoints_query = route_query_endpoints({"query": query, "result": record.get("result")})
-    # 只有 driving/public_transit 有对应 provider 模式；rail/walking/flight
-    # 与工作稿编辑层同口径（编辑层只核对起终点、不做模式比较），否则这些
-    # 分支在报告阶段恒定 mode_mismatch。
     expected_mode = {"driving": "self_driving",
-                     "public_transit": "public_transport"}.get(item.get("mode"))
+                     "public_transit": "public_transport",
+                     "rail": "public_transport"}.get(item.get("mode"))
+    if expected_mode is None:
+        return None, "route_record_mode_mismatch"
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
     if not all(route_endpoint_compatible(recorded, expected, index=coordinate_index)
                for recorded, expected in ((endpoints_query.get("origin"), origin),
                                           (endpoints_query.get("destination"), destination))):
         return None, "route_record_direction_mismatch"
-    if expected_mode is not None and query.get("transport_mode") != expected_mode:
+    if query.get("transport_mode") != expected_mode:
         return None, "route_record_mode_mismatch"
     payload = _record_payload(record)
     if (payload.get("capability") or {}).get("state") not in {"available", "degraded"}:
@@ -352,7 +354,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     if not explicit_lodging and expected_nights > 0:
         lodging_status = "unconfirmed"
         lodging["status"] = lodging_status
-    elif expected_nights == 0:
+    elif expected_nights == 0 and not explicit_lodging:
+        # 有显式住宿活动时保持 coverage 的状态，不覆盖成"无需住宿"。
         lodging_status = "not_needed"
         lodging["status"] = lodging_status
     by_city = lodging["by_city"]
@@ -372,6 +375,17 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             if item.kind != "transport":
                 continue
             transport_count += 1
+            # 步行/骑行/航班没有可绑定的路线测量：无论是否残留旧绑定都按
+            # 未测量提示处理，不引用自驾/公交数字，也不因此判报告不完整。
+            if item.mode not in {"driving", "public_transit", "rail"}:
+                advisory.append({
+                    "day": day.day_index, "activity_id": item.activity_id,
+                    "title": item.title,
+                    "origin": item.origin.name if item.origin else None,
+                    "destination": item.destination.name if item.destination else None,
+                    "reason": "route_record_missing",
+                })
+                continue
             if (not item.route_record_id
                     and item.mode not in REQUIRED_ROUTE_MEASUREMENT_MODES):
                 advisory.append({

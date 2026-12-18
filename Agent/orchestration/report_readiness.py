@@ -158,7 +158,11 @@ def referenced_record_ids(plan_payload) -> list[str]:
 
 
 def _coordinate_evidence_names(plan_payload, records) -> list[str]:
-    """冻结工作稿中“路线端点是坐标、工作稿端点是地名”的地名（去重保序）。"""
+    """冻结工作稿中“一侧是坐标、另一侧是地名”的地名（去重保序）。
+
+    双向：路线记录端点是坐标/工作稿端点是地名，或路线记录端点是地名/
+    工作稿端点是坐标（如模型直接写坐标），都按地名定向取回坐标证据。
+    """
     by_id = {row.get("record_id"): row for row in records
              if isinstance(row, Mapping) and row.get("record_id")}
     try:
@@ -172,13 +176,19 @@ def _coordinate_evidence_names(plan_payload, records) -> list[str]:
                 continue
             endpoints = route_query_endpoints(by_id.get(item.route_record_id) or {})
             for side, place in (("origin", item.origin), ("destination", item.destination)):
-                if place is None or not place.name.strip():
+                plan_name = place.name.strip() if place is not None and place.name else ""
+                recorded = endpoints.get(side)
+                recorded_name = recorded.strip() if isinstance(recorded, str) else ""
+                recorded_is_coord = normalize_coordinate_text(recorded_name) is not None
+                plan_is_coord = normalize_coordinate_text(plan_name) is not None
+                if recorded_is_coord and not plan_is_coord:
+                    candidate = plan_name
+                elif not recorded_is_coord and plan_is_coord and recorded_name:
+                    candidate = recorded_name
+                else:
                     continue
-                name = place.name.strip()
-                if (normalize_coordinate_text(endpoints.get(side)) is not None
-                        and normalize_coordinate_text(name) is None
-                        and name not in names):
-                    names.append(name)
+                if candidate and candidate not in names:
+                    names.append(candidate)
     return names
 
 
@@ -209,23 +219,25 @@ def load_report_research_records(store, thread_id, actor_user_id, plan_payload,
             seen.add(identity)
             records.append(row)
 
-    referenced = referenced_record_ids(plan_payload)
-    for start in range(0, len(referenced), 20):
-        chunk = referenced[start:start + 20]
-        try:
-            append(store.list_for_thread(thread_id=thread_id, actor_user_id=actor_user_id,
-                                         record_ids=chunk, limit=20))
-        except Exception as exc:  # noqa: BLE001 — 引用证据读取失败按缺失处理
-            _LOG.warning("report evidence read failed thread=%s type=%s",
-                         thread_id, type(exc).__name__)
-
     cutoff_at = _utc_time(cutoff) if cutoff else None
 
     def keep(row):
         if cutoff_at is None:
             return True
         row_at = _utc_time(row.get("queried_at"))
-        return row_at is None or row_at <= cutoff_at
+        # 缺失/非法时间戳无法证明早于冻结时点：fail-closed 不纳入。
+        return row_at is not None and row_at <= cutoff_at
+
+    referenced = referenced_record_ids(plan_payload)
+    for start in range(0, len(referenced), 20):
+        chunk = referenced[start:start + 20]
+        try:
+            append(row for row in (store.list_for_thread(
+                thread_id=thread_id, actor_user_id=actor_user_id,
+                record_ids=chunk, limit=20) or ()) if keep(row))
+        except Exception as exc:  # noqa: BLE001 — 引用证据读取失败按缺失处理
+            _LOG.warning("report evidence read failed thread=%s type=%s",
+                         thread_id, type(exc).__name__)
 
     def lister(**filters):
         return store.list_for_thread(thread_id=thread_id, actor_user_id=actor_user_id,

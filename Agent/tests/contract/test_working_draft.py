@@ -775,23 +775,56 @@ async def test_public_transit_route_uses_the_provider_mode_name(composition):
 
 
 @pytest.mark.asyncio
-async def test_walking_route_binding_skips_mode_comparison(composition):
-    """步行/骑行/铁路/航班没有可绑定的路线测量：只核对起终点，不比较 mode。
-
- lookup_travel_route 只产出 self_driving / public_transport（provider 契约），
- 活动侧允许 walking 等自然名。旧实现把 walking 原样去比 recorded mode，
- 这些分支恒 mismatch → 用户提交必然被拒。
- """
+async def test_walking_route_binding_rejected_as_not_measurable(composition):
+    """步行/骑行/航班没有可绑定的路线测量：不得把自驾/公交记录绑到它们上。"""
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
         query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
         result={"result": {"capability": {"state": "available"}}})
-    accepted = await submit(composition, "add", day_index=1,
+    denied = await submit(composition, "add", day_index=1,
         **transport(route_record_id=key, observation_ids=[key], mode="walking"))
+    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+    assert denied.details["kind"] == "route_observation_mismatch"
+    assert denied.details["expected"]["transport_mode"] == "walking"
+    assert "步行" in denied.details["next_step"]
+
+
+@pytest.mark.asyncio
+async def test_walking_transport_saves_unmeasured_without_auto_binding(composition):
+    """步行不绑定（也不自动绑定）任何路线测量，编辑照常保存。"""
+    store = composition.persistence.research_store
+    store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"}}})
+    accepted = await submit(composition, "add", day_index=1,
+        **transport(mode="walking"))
     assert accepted.ok, accepted.error_message
     item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
-    assert item.mode == "walking" and item.route_record_id == key
+    assert item.mode == "walking" and item.route_record_id is None
+
+
+@pytest.mark.asyncio
+async def test_rail_route_binds_public_transport_and_rejects_driving(composition):
+    """铁路与公共交通同源互认；不得借用自驾测量。"""
+    store = composition.persistence.research_store
+    driving = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"}}})
+    transit = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "public_transport"},
+        result={"result": {"capability": {"state": "available"}}})
+    denied = await submit(composition, "add", day_index=1,
+        **transport(route_record_id=driving, observation_ids=[driving], mode="rail"))
+    assert not denied.ok and denied.details["kind"] == "route_observation_mismatch"
+    accepted = await submit(composition, "add", day_index=1,
+        **transport(route_record_id=transit, observation_ids=[transit], mode="rail"))
+    assert accepted.ok, accepted.error_message
+    item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
+    assert item.mode == "rail" and item.route_record_id == transit
 
 
 @pytest.mark.asyncio

@@ -122,6 +122,16 @@ def test_route_endpoint_compatible_alias_conflict_not_bound():
     assert route_endpoint_compatible("108.948000,34.260000", "钟楼", index=index) is False
 
 
+def test_ambiguous_name_does_not_leak_through_consistent_alias():
+    """同名歧义被排除后，不能经一个恰好指向其中一方的别名绕回绑定。"""
+    records = [_detail("钟楼", "108.948000,34.260000"),
+               _detail("钟楼", "108.710000,34.330000"),
+               _detail("西安市钟楼", "108.948000,34.260000")]
+    index = place_coordinate_index(records)
+    assert "西安市钟楼" not in index and "钟楼" not in index
+    assert route_endpoint_compatible("108.948000,34.260000", "钟楼", index=index) is False
+
+
 def test_route_endpoint_compatible_admin_prefix_agrees():
     """行政前缀别名与短名指向同一坐标时正常关联。"""
     records = [_detail("宝鸡青铜器博物院", "107.195212,34.347405"),

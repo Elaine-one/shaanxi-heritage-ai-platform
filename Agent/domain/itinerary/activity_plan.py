@@ -449,7 +449,11 @@ def lodging_coverage(plan, expected_nights: int, *,
         stay.pop("identity", None)
 
     if expected == 0:
-        status = "not_needed"
+        # 单日/当日往返通常无需住宿；但行程里若有明确的非"无需住宿"住宿活动，
+        # 不得反过来说"无需住宿"（尊重显式安排）。
+        status = ("not_needed" if not explicit or all(
+            item.lodging_arrangement == "none" for item in explicit)
+            else "arranged")
     elif not explicit:
         status = "unconfirmed"
     elif unresolved == 0 and placed == expected:
@@ -461,6 +465,7 @@ def lodging_coverage(plan, expected_nights: int, *,
     return {
         "status": status,
         "expected_nights": expected,
+        "explicit_count": len(explicit),
         "covered_nights": covered,
         "confirmed_nights": placed,
         "hotel_nights": counts["hotel"],

@@ -111,8 +111,20 @@ def place_coordinate_index(records) -> dict:
             for name in (place, resolved_name):
                 if isinstance(name, str) and name.strip() and coord:
                     collected.setdefault(name.strip(), set()).add(coord)
-    return {name: next(iter(coords)) for name, coords in collected.items()
-            if len(coords) == 1}
+    # 别名一致性：同一身份的其他名称（包括自身已多坐标的歧义名）若给出
+    # 不同坐标，该名称也不得保留唯一坐标——否则被丢弃的歧义名可经别名
+    # 绕回另一个坐标，跨城同名地点会被静默错绑。
+    unique = {name: next(iter(coords)) for name, coords in collected.items()
+              if len(coords) == 1}
+    consistent: dict[str, str] = {}
+    for name in unique:
+        matches: set[str] = set()
+        for key, coords in collected.items():
+            if key == name or _same_coordinate_identity(key, name):
+                matches.update(coords)
+        if len(matches) == 1:
+            consistent[name] = next(iter(matches))
+    return consistent
 
 
 def _same_coordinate_identity(left: str, right: str) -> bool:

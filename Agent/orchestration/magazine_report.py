@@ -17,6 +17,7 @@ from Agent.orchestration.professional_report import (
     _cover_meta,
     _day_primary,
     _day_stops,
+    _heritage_facts_html,
     _lodging_summary,
     _public_markdown,
     _public_text,
@@ -142,7 +143,9 @@ def _practical_html(days: list[dict], facts, sections) -> str:
         '<h3>住哪里</h3>'
         f'<p>{_lodging_summary(facts)}</p>'
         f'{_public_markdown(sections.lodging)}'
-        '</div></div>')
+        '</div>'
+        f'{_heritage_facts_html(facts)}'
+        '</div>')
 
 
 def _prepare_html(sections) -> str:

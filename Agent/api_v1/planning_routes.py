@@ -69,12 +69,22 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
     research_store = getattr(deps, "research_store", None)
     from Agent.orchestration.place_scope import load_place_scope_records
     from Agent.orchestration.report_readiness import (
-        load_thread_research_records, predict_report_readiness,
+        load_report_research_records, load_thread_research_records,
+        predict_report_readiness,
     )
     report_service = getattr(deps, "report_service", None)
-    records = (report_service.research_records(thread_id, actor)
-               if report_service is not None and hasattr(report_service, "research_records")
-               else load_thread_research_records(research_store, thread_id, actor))
+    revision = snapshot[2]
+    # 就绪预测与报告保存同源：冻结工作稿引用的证据优先取回、再按窗口补充，
+    # 不能只读最新 200 条（长会话中已引用的路线/坐标证据会被窗口漏掉）。
+    if report_service is not None and hasattr(report_service, "research_records"):
+        records = report_service.research_records(
+            thread_id, actor,
+            plan_payload=revision.payload if revision is not None else None)
+    elif revision is not None:
+        records = load_report_research_records(
+            research_store, thread_id, actor, revision.payload)
+    else:
+        records = load_thread_research_records(research_store, thread_id, actor)
     scope_records = (load_place_scope_records(
         research_store, thread_id=thread_id, actor_user_id=actor)
         if research_store is not None else None)
@@ -82,7 +92,6 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
         research_store,
         thread_id=thread_id, actor_user_id=actor, plan=snapshot[3],
         records=scope_records)
-    revision = snapshot[2]
     prediction = (predict_report_readiness(revision.payload, records)
                   if revision is not None else None)
     return working_view(*snapshot, place_scope=scope, report_prediction=prediction)

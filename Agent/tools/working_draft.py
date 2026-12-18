@@ -281,6 +281,14 @@ class _CoordinateEvidence:
             return None
 
 
+#: 能绑定 lookup_travel_route 测量的活动方式 → provider 查询方式。
+#: 步行/骑行/航班没有对应测量工具（provider 只产出自驾/公共交通），不得借用
+#: 自驾或公交测量冒充自身耗时；rail 与 public_transport 同源可互认。
+_ROUTE_QUERY_MODE = {"driving": "self_driving",
+                     "public_transit": "public_transport",
+                     "rail": "public_transport"}
+
+
 def _auto_route_record_id(persistence, draft, actor, data, evidence):
     """Find one unambiguous in-thread route measurement matching this transport.
 
@@ -290,8 +298,7 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
     lister = getattr(getattr(persistence, "research_store", None), "list_for_thread", None)
     if lister is None:
         return None
-    expected_mode = {"driving": "self_driving",
-                     "public_transit": "public_transport"}.get(data.get("mode"))
+    expected_mode = _ROUTE_QUERY_MODE.get(data.get("mode"))
     if expected_mode is None:
         return None
     origin = data.get("origin") if isinstance(data.get("origin"), Mapping) else {}
@@ -434,12 +441,10 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
     if item.route_record_id:
         record = store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=item.route_record_id)
         query = record["query"] if record else {}
-        # lookup_travel_route 只接受 self_driving / public_transport 两种
-        # provider 模式（travel_read_tools 的契约）；活动侧用 driving /
-        # public_transit 等自然名。步行/骑行/铁路/航班**没有**可绑定的路线测量，
-        # 因此只核对起终点、不做模式比较——否则这些分支恒 mismatch。
-        expected_mode = {"driving": "self_driving",
-                         "public_transit": "public_transport"}.get(item.mode)
+        # 只有 driving/public_transit/rail 有对应 provider 测量方式；步行/骑行/航班
+        # 没有可绑定的路线测量，不得借用自驾/公交记录。铁路/公交互认同一
+        # public_transport 测量，其余方式必须与记录方式一致。
+        expected_mode = _ROUTE_QUERY_MODE.get(item.mode)
         expected = {"origin": item.origin.name, "destination": item.destination.name,
                     "transport_mode": expected_mode or item.mode}
         resolved = route_query_endpoints(record) if record else {}
@@ -447,13 +452,15 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                     "origin": resolved.get("origin") or query.get("origin"),
                     "destination": resolved.get("destination") or query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
+        not_applicable = (record is not None and record["tool_name"] == "lookup_travel_route"
+                          and expected_mode is None)
         if (not record or record["tool_name"] != "lookup_travel_route"
                 or not route_endpoint_compatible(recorded["origin"], expected["origin"],
                                                  lookup=evidence.coordinate)
                 or not route_endpoint_compatible(recorded["destination"], expected["destination"],
                                                  lookup=evidence.coordinate)
-                or (expected_mode is not None
-                    and recorded["transport_mode"] != expected_mode)):
+                or not_applicable
+                or recorded["transport_mode"] != expected_mode):
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
                 "路线观察与当前交通起终点、方式不一致：" + str(recorded),

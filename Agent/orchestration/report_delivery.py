@@ -35,10 +35,12 @@ def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
 
 def unresolved_edit_failures(working_receipts) -> list:
-    """本 Run 尚未被成功编辑覆盖的失败修改（来自真实工具回执，非模型声明）。"""
-    data = working_receipts if isinstance(working_receipts, Mapping) else {}
-    failures = data.get("unresolved_edit_failures") or []
-    return [dict(item) for item in failures if isinstance(item, Mapping)]
+    """本 Run 尚未被成功编辑覆盖的失败修改（来自真实工具回执，非模型声明）。
+
+    需求版本更新成功回执后标记 stale 的旧失败不计入当前阻断项。
+    """
+    from Agent.runtime.loop.support import active_unresolved_edit_failures
+    return active_unresolved_edit_failures(working_receipts)
 
 
 def ensure_no_unresolved_edits(working_receipts) -> None:
@@ -219,9 +221,10 @@ class ReportDeliveryService:
             goal_state="pending" if goal_pending else "formed")
         return self._operation_view(operation)
 
-    def research_records(self, thread_id, actor):
+    def research_records(self, thread_id, actor, *, plan_payload=None, cutoff=None):
         """公开只读入口：工作稿就绪预测与报告保存使用同一份已验证研究记录。"""
-        return self._research_records(thread_id, actor)
+        return self._research_records(
+            thread_id, actor, plan_payload=plan_payload, cutoff=cutoff)
 
     def _research_records(self, thread_id, actor, *, plan_payload=None, cutoff=None):
         """读取本会话研究记录；与就绪预测共用同一读取与来源核验实现。

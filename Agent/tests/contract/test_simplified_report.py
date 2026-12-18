@@ -2022,3 +2022,113 @@ def test_report_records_supplement_scan_is_bounded():
     plain = _WindowStore(rows)
     assert len(load_report_research_records(plain, "thread-1", "actor-1", payload)) == 200
     assert len(plain.calls) == 10
+
+
+def test_report_records_cutoff_fails_closed_on_missing_timestamps():
+    """冻结时点过滤：缺失/非法 queried_at 无法证明早于冻结点 → 不纳入。"""
+    from Agent.orchestration.report_readiness import load_report_research_records
+
+    payload = _payload()
+    rows = [
+        {"record_id": "no-time", "source": "amap_maps_text_search",
+         "query": {"keywords": "无时间"}, "result": {"pois": []}},
+        {"record_id": "bad-time", "source": "amap_maps_text_search",
+         "queried_at": "not-a-time", "query": {"keywords": "坏时间"},
+         "result": {"pois": []}},
+        {"record_id": "ok", "source": "amap_maps_text_search",
+         "queried_at": "2026-12-18T07:00:00+00:00",
+         "query": {"keywords": "正常"}, "result": {"pois": []}},
+    ]
+    records = load_report_research_records(
+        _WindowStore(rows), "thread-1", "actor-1", payload,
+        cutoff="2026-12-18T08:30:00+00:00")
+    assert [row["record_id"] for row in records] == ["ok"]
+
+
+def test_coordinate_evidence_names_are_bidirectional():
+    """工作稿坐标/路线地名与反向组合都定向取回坐标证据。"""
+    from Agent.orchestration.report_readiness import _coordinate_evidence_names
+
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    route = records[0]
+    item["origin"] = {"name": "108.939645,34.343207",
+                      "place_id": "108.939645,34.343207"}
+    payload["departure"] = {"name": "108.939645,34.343207",
+                            "place_id": "108.939645,34.343207"}
+    route["query"]["origin"] = "咸阳市"
+    route["result"]["result"]["endpoints"] = {
+        "origin": {"name": "咸阳市"}, "destination": {"name": "宝鸡市凤翔区"}}
+    assert _coordinate_evidence_names(payload, [route]) == ["咸阳市"]
+    item["origin"] = {"name": "咸阳市", "place_id": "咸阳市"}
+    payload["departure"] = {"name": "咸阳市", "place_id": "咸阳市"}
+    route["query"]["origin"] = "108.939645,34.343207"
+    route["result"]["result"]["endpoints"] = {
+        "origin": {"name": "108.939645,34.343207"},
+        "destination": {"name": "宝鸡市凤翔区"}}
+    assert _coordinate_evidence_names(payload, [route]) == ["咸阳市"]
+
+
+@pytest.mark.parametrize("mode", ["walking", "bicycling", "flight"])
+def test_non_measurable_transport_does_not_use_stale_driving_measurement(mode):
+    """历史残留绑定：步行/骑行/航班不得把自驾测量当自身耗时计入报告。"""
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["mode"] = mode
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["rows"] == []
+    assert facts["route"]["verified_count"] == 0
+    assert facts["route"]["status"] == "advisory_only"
+    days = build_report_days(payload, records, facts=facts)
+    assert "路线尚未测量" in days[0]["items"][0]["route"]
+    assert assess_report(ActivityPlan.from_payload(payload), days, facts=facts)[0] == "complete"
+
+
+def test_single_day_explicit_lodging_is_not_reported_as_not_needed():
+    """单日行程含显式住宿活动时不得写“本行程无需住宿”。"""
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.simplified_report import build_report_meta
+
+    payload = _payload()
+    payload["days"][0]["items"].append({
+        "activity_id": "l1", "kind": "lodging", "title": "住宿区域",
+        "start_time": "20:00", "duration_minutes": 30,
+        "place": {"name": "西安钟楼附近", "place_id": "lodging-1"},
+        "lodging_arrangement": "area", "provenance": {"source": "model"},
+    })
+    facts = build_trip_facts(payload, [])
+    assert facts["lodging"]["status"] != "not_needed"
+    meta = build_report_meta(payload, {}, facts)
+    days = build_report_days(payload, [], facts=facts)
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=meta, assessment="complete", facts=facts)
+    assert "本行程无需住宿" not in html
+
+
+def test_heritage_binding_facts_reach_final_html():
+    """已绑定非遗项目资料（名称/级别/批次）必须进入最终 HTML 消费面。"""
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.simplified_report import build_report_meta
+
+    payload = _payload()
+    payload["days"][0]["items"][0]["observation_ids"] = ["h1"]
+    records = [{
+        "record_id": "h1", "source": "query_heritage_graph",
+        "query": {"mode": "projects", "heritage_id": "h1"},
+        "result": {"result": {"items": [{
+            "heritage_id": "h1", "name": "凤翔木版年画", "level": "国家级",
+            "batch": "第一批", "category": "传统美术", "region": "宝鸡市凤翔区"}]}},
+    }]
+    facts = build_trip_facts(payload, records)
+    assert facts["heritage"][0]["name"] == "凤翔木版年画"
+    meta = build_report_meta(payload, {}, facts)
+    days = build_report_days(payload, records, facts=facts)
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=meta, assessment="complete", facts=facts)
+    assert "非遗项目资料" in html and "凤翔木版年画" in html and "国家级" in html
