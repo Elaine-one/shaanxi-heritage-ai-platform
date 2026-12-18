@@ -1530,6 +1530,8 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
     from Agent.runtime.loop.agent_kernel.steps import _execution_facts_note
 
     deadline = utc_now() + timedelta(seconds=200)
+    # 固定参考时刻：剩余秒数取整不得依赖执行耗时（200s 边界会抖成 199s）。
+    fixed_now = deadline - timedelta(seconds=200)
     planning_state = {
         "planning_active": True,
         "working_receipts": {
@@ -1542,7 +1544,7 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
                  "error": "活动时间重叠"}],
         },
     }
-    note = _execution_facts_note(planning_state, deadline)
+    note = _execution_facts_note(planning_state, deadline, now=fixed_now)
     assert note is not None and isinstance(note, str)
     assert "rev=abcd1234" in note and "需求v2" in note and "已保存第 1-2 天" in note
     assert "未消解的修改失败 1 项" in note and "活动时间重叠" in note

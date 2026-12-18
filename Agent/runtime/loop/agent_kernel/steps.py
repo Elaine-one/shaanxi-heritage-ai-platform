@@ -164,11 +164,12 @@ async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
     rt.pending_model_usage.charge(max(0, tokens - existing_tokens), max(0, 1 - existing_steps))
 
 
-def _execution_facts_note(state, deadline) -> str | None:
+def _execution_facts_note(state, deadline, *, now=None) -> str | None:
     """规划轮的执行事实注记（纯服务端回执派生，每步至多一条、≤4 行）。
 
     让模型不必回读自身执行记录就知道：当前工作成果与版本、本轮写入状态
     与未消解的修改失败、剩余墙钟。不含模型声明，不构成任何交付义务。
+    ``now`` 仅用于确定性测试，生产调用保持默认。
     """
     if not state.get("planning_active"):
         return None
@@ -193,7 +194,7 @@ def _execution_facts_note(state, deadline) -> str | None:
                     f"（最近：{str(last.get('error') or '')[:120]}）"
                     "——按失败回执修正后重试或如实说明；生成攻略前必须先解决")
     try:
-        remaining = max(0, int((deadline - utc_now()).total_seconds()))
+        remaining = max(0, int((deadline - (now or utc_now())).total_seconds()))
     except (TypeError, ValueError):
         remaining = None
     if remaining is not None:
