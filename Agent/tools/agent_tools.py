@@ -37,14 +37,20 @@ def _normalize_numeric_fields(fields):
 
     仅模型工具路径使用（API PATCH 保持严格 422 契约）；规则与
     ``resolve_field_answer`` 同源（声明后缀剥离，不猜测区间）。
-    就地修改并返回 fields。
+    就地修改并返回 fields（入参可能是 frozen mappingproxy——复制后处理）。
     """
+    fields = dict(fields)
     from Agent.domain.planning_draft.planning import _INT_UNIT_SUFFIXES
     cn = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
           "六": 6, "七": 7, "八": 8, "九": 9}
     for key, value in fields.items():
         suffixes = _INT_UNIT_SUFFIXES.get(key)
         if not suffixes:
+            continue
+        # JSON 数字归一：模型/网关常把整数发成 float（2.0）；JSON Schema
+        # 视 2.0 为 integer，pydantic strict 拒绝——工具层归一为 int。
+        if isinstance(value, float) and value.is_integer():
+            fields[key] = int(value)
             continue
         if isinstance(value, str):
             digits = value.strip()

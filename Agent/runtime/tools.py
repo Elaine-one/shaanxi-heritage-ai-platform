@@ -401,6 +401,11 @@ class ToolExecutor:
                 if not exc.retryable:
                     break
             except Exception as exc:  # noqa: BLE001 — 工具错误统一归一化为 TOOL_ERROR
+                # 非领域异常没有可行动信息，必须有 traceback 可取证
+                # （真机 2026-12-18：start_planning TypeError 无从定位）。
+                import logging as _logging
+                _logging.getLogger("Agent.runtime.tools").exception(
+                    "tool %s raised unexpected exception", call.name)
                 last_error = exc
         return ToolResult(
             tool_call_id=call.tool_call_id, name=call.name, ok=False,

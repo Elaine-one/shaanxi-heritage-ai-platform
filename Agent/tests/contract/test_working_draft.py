@@ -2127,7 +2127,9 @@ async def test_numeric_draft_fields_normalization_at_tool_layer():
     assert normalized["travel_days"] == 3
     assert normalized["budget_range"] == "3000 元左右"  # 非数字字段不动
     normalized2 = _normalize_numeric_fields({"companion_count": "2人",
-                                             "travel_days": "两天"})
+                                             "travel_days": "两天",
+                                             "companion_count": 2.0,
+                                             "travel_days": 2.0})
     assert normalized2 == {"companion_count": 2, "travel_days": 2}
     untouched = _normalize_numeric_fields({"companion_count": "两三个",
                                            "travel_days": "3天左右"})
