@@ -108,18 +108,16 @@ def _degrade_summary_items(items, *, max_chars: int):
             _SUMMARY_KEEP_PRIORITY.get(item.kind, 0),
             min(item.source_sequences or [0])))
         items.remove(victim)
-    # 硬保证收敛：反复从最旧截断（下限 60 字），保证 ≤max_chars；
-    # 极端全 goal/constraint 场景允许内容压缩（原文可回读），不失败。
+    # 硬保证收敛：反复从最旧且仍可截断的条目截断（下限 60 字），保证
+    # ≤max_chars；极端全 goal/constraint 场景允许内容压缩（原文可回读），
+    # 不失败。每轮必须缩短被选条目，否则会在 60 字下限上原地打转（死循环）。
     while total(items) > max_chars and items:
-        oldest = min(items, key=lambda item: min(item.source_sequences or [0]))
-        target = max(60, len(oldest.text) // 2)
-        if len(oldest.text) <= target:
-            idx = items.index(oldest)
-            items[idx] = items[idx].model_copy(update={"text": oldest.text[:60]})
-        else:
-            items[items.index(oldest)] = oldest.model_copy(update={"text": oldest.text[:target]})
-        if all(len(item.text) <= 60 for item in items) and total(items) > max_chars:
+        truncatable = [item for item in items if len(item.text) > 60]
+        if not truncatable:
             break
+        oldest = min(truncatable, key=lambda item: min(item.source_sequences or [0]))
+        target = max(60, len(oldest.text) // 2)
+        items[items.index(oldest)] = oldest.model_copy(update={"text": oldest.text[:target]})
     return items
 
 

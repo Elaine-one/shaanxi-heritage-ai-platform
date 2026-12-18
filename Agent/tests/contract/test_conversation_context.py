@@ -488,3 +488,31 @@ def test_degrade_summary_items_drops_lowest_priority_and_never_user_critical():
     assert {"goal", "constraint"} <= kinds
     assert all(item.kind != "evidence" or item.source_sequences[0] >= 10
                for item in degraded[-2:])
+
+
+def test_degrade_summary_items_terminates_on_all_protected_over_capacity():
+    """全 goal/constraint 且超容量时必须收敛。
+
+    回归：截断循环曾反复选中已到 60 字下限的最旧条目原地打转，永不返回，
+    卡死事件循环。这里用带超时的线程把「不收敛」变成断言失败而非挂起。
+    """
+    import threading
+    from Agent.runtime.conversation_context import _degrade_summary_items
+    from Agent.threads.context_checkpoint import SummaryItem
+
+    for count in (7, 15):
+        items = [SummaryItem(kind="goal", text=f"目标{i}：" + "细节" * 195,
+                             source_sequences=[i + 1]) for i in range(count)]
+        result = {}
+
+        def work():
+            result["value"] = _degrade_summary_items(items, max_chars=2400)
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive(), f"{count} 项全 goal 候选未收敛（死循环回归）"
+        degraded = result["value"]
+        assert len(degraded) == count
+        assert sum(len(item.text) for item in degraded) <= 2400
+        assert all(item.text.startswith("目标") for item in degraded)
