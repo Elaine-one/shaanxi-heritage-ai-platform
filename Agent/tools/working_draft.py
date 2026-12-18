@@ -15,9 +15,9 @@ from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
 )
-
-from Agent.domain.research.usability import (route_endpoint_compatible, route_observation_usable,
-    route_query_endpoints)
+from Agent.domain.itinerary.place_identity import normalize_coordinate_text
+from Agent.domain.research.usability import (place_coordinate_index, route_endpoint_compatible,
+    route_observation_usable, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -242,6 +242,51 @@ def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
 
 
 
+#: 能证明“地名 ↔ 坐标”同一实体的研究工具：POI 详情与地点解析。
+_COORDINATE_EVIDENCE_TOOLS = ("amap_maps_search_detail", "lookup_travel_location")
+
+#: 单次证据查询的读取上限（store 单页上限 20）与路线记录的最大扫描量。
+_EVIDENCE_PAGE_LIMIT = 20
+_MAX_EVIDENCE_SCAN = 200
+
+
+def _coordinate_evidence_names(*pairs):
+    """一侧是坐标、另一侧是地名时，返回需要坐标证据的地名集合。"""
+    names = set()
+    for recorded, expected in pairs:
+        recorded_coord = normalize_coordinate_text(recorded)
+        expected_coord = normalize_coordinate_text(expected)
+        if (recorded_coord is None) == (expected_coord is None):
+            continue  # 两侧都是坐标（直接比较）或都不是（名称语义判定）
+        name = expected if recorded_coord is not None else recorded
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
+    return names
+
+
+def _coordinate_evidence_index(persistence, draft, actor, names):
+    """按地名定向读取 POI 详情/地点解析记录，构建坐标关联索引。
+
+    只在端点确实出现坐标时调用；服务端按 ``tool_name + query_text`` 过滤，
+    每次编辑的读取量固定（至多 2 个地名 × 2 个工具页），不随会话历史增长
+    而全量扫描。
+    """
+    lister = getattr(getattr(persistence, "research_store", None), "list_for_thread", None)
+    wanted = sorted(name for name in names if isinstance(name, str) and name.strip())
+    if lister is None or not wanted:
+        return {}
+    rows = []
+    for name in wanted:
+        for tool_name in _COORDINATE_EVIDENCE_TOOLS:
+            try:
+                rows.extend(lister(thread_id=draft.thread_id, actor_user_id=actor,
+                                   tool_name=tool_name, query_text=name,
+                                   limit=_EVIDENCE_PAGE_LIMIT) or ())
+            except Exception:  # noqa: BLE001 — 证据读取失败按缺失处理（保守不绑定）
+                continue
+    return place_coordinate_index(rows)
+
+
 def _auto_route_record_id(persistence, draft, actor, data):
     """Find one unambiguous in-thread route measurement matching this transport.
 
@@ -263,28 +308,38 @@ def _auto_route_record_id(persistence, draft, actor, data):
     rows = []
     try:
         offset = 0
-        while offset < 200:
+        while offset < _MAX_EVIDENCE_SCAN:
             batch = lister(thread_id=draft.thread_id, actor_user_id=actor,
-                           limit=20, offset=offset)
+                           tool_name="lookup_travel_route", limit=20, offset=offset)
             rows.extend(batch or ())
             if not batch or len(batch) < 20:
                 break
             offset += 20
     except Exception:  # noqa: BLE001 — 自动绑定读取失败时保持缺省（不阻断编辑）
         return None
-    route_rows = [row for row in rows if isinstance(row, Mapping)
-                  and (row.get("tool_name") or row.get("source")) == "lookup_travel_route"]
-    matches, signatures = [], set()
-    for row in route_rows:
-        query = row.get("query") if isinstance(row, Mapping) else None
+    candidates = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        query = row.get("query")
         if not isinstance(query, Mapping):
             continue
+        if query.get("transport_mode", "self_driving") != expected_mode:
+            continue
+        candidates.append((row, route_query_endpoints(row)))
+    needed = set()
+    for _row, endpoints in candidates:
+        needed |= _coordinate_evidence_names(
+            (endpoints.get("origin"), expected_origin),
+            (endpoints.get("destination"), expected_dest))
+    index = (_coordinate_evidence_index(persistence, draft, actor, needed)
+             if needed else {})
+    matches, signatures = [], set()
+    for row, endpoints in candidates:
         # 端点以 provider 实际解析结果为准：查询原文微调不算新查询，但
         # 同名地点被解析到别的城市时不能被当成同一段路线。
-        endpoints = route_query_endpoints(row)
-        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin, rows)
-                and route_endpoint_compatible(endpoints.get("destination"), expected_dest, rows)
-                and query.get("transport_mode", "self_driving") == expected_mode):
+        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin, index=index)
+                and route_endpoint_compatible(endpoints.get("destination"), expected_dest, index=index)):
             continue
         # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
         # 的歧义查询）或能力不可用的记录跳过——查失败不得毒化后续编辑；
@@ -292,6 +347,7 @@ def _auto_route_record_id(persistence, draft, actor, data):
         if not _route_observation_usable(row):
             continue
         matches.append(row)
+        query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
         signatures.add(json.dumps({**endpoints, "transport_mode": query.get("transport_mode")},
                                   sort_keys=True, ensure_ascii=False, default=str))
     if not matches or len(signatures) != 1:
@@ -401,21 +457,16 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                     "origin": resolved.get("origin") or query.get("origin"),
                     "destination": resolved.get("destination") or query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
-        thread_records = []
-        try:
-            offset = 0
-            while offset < 200:
-                batch = persistence.research_store.list_for_thread(
-                    thread_id=draft.thread_id, actor_user_id=actor, limit=20, offset=offset)
-                thread_records.extend(batch or ())
-                if not batch or len(batch) < 20:
-                    break
-                offset += 20
-        except Exception:  # noqa: BLE001
-            thread_records = []
+        index = {}
+        if record and record["tool_name"] == "lookup_travel_route":
+            needed = _coordinate_evidence_names(
+                (recorded["origin"], expected["origin"]),
+                (recorded["destination"], expected["destination"]))
+            if needed:
+                index = _coordinate_evidence_index(persistence, draft, actor, needed)
         if (not record or record["tool_name"] != "lookup_travel_route"
-                or not route_endpoint_compatible(recorded["origin"], expected["origin"], thread_records)
-                or not route_endpoint_compatible(recorded["destination"], expected["destination"], thread_records)
+                or not route_endpoint_compatible(recorded["origin"], expected["origin"], index=index)
+                or not route_endpoint_compatible(recorded["destination"], expected["destination"], index=index)
                 or (expected_mode is not None
                     and recorded["transport_mode"] != expected_mode)):
             raise _error(

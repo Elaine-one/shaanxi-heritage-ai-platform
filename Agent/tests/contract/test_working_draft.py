@@ -2257,3 +2257,183 @@ async def test_coordinate_route_evidence_wrong_place_not_bound(composition):
     assert result.ok, result.error_message
     item = saved(composition, result).payload["days"][0]["items"][0]
     assert item["route_record_id"] is None
+
+
+def _record_detail(composition, name, location, *, run_id=RUN, record_id="X"):
+    return composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=run_id,
+        tool_name="amap_maps_search_detail", query={"id": record_id},
+        result={"id": record_id, "name": name, "city": "宝鸡市", "location": location})
+
+
+def _record_route(composition, origin, destination, *, mode="self_driving", run_id=RUN):
+    return composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=run_id,
+        tool_name="lookup_travel_route",
+        query={"origin": origin, "destination": destination, "transport_mode": mode},
+        result={"queried_at": "2026-12-18T07:00:00+00:00", "result": {
+            "endpoints": {"origin": {"name": origin, "admin_region": ""},
+                          "destination": {"name": destination, "admin_region": ""}},
+            "capability": {"state": "available"},
+            "distance_km": 12.3, "duration_minutes": 20}})
+
+
+@pytest.mark.asyncio
+async def test_coordinate_route_evidence_reused_across_runs_with_real_shapes(composition):
+    """真实记录形状（详情顶层 name/location；解析在 result.location）+ 跨 Run 复用。"""
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975",
+                   run_id="previous-run")
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id="previous-run",
+        tool_name="lookup_travel_location", query={"place": "西安"},
+        result={"queried_at": "2026-12-18T06:50:00+00:00", "result": {
+            "location": {"name": "陕西省西安市", "longitude": "108.939645",
+                         "latitude": "34.343207", "admin_region": "陕西省西安市",
+                         "precision": "city", "source": "provider"},
+            "candidates": [], "capability": {"state": "available"}}})
+    route_id = _record_route(composition, "108.939645,34.343207",
+                             "106.872525,34.890975", run_id="previous-run")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["route_record_id"] == route_id
+
+
+@pytest.mark.asyncio
+async def test_coordinate_route_evidence_ambiguous_same_name_not_bound(composition):
+    """同名地点有两座城市的坐标证据：歧义，不得任选一个绑定。"""
+    _record_detail(composition, "钟楼", "108.948000,34.260000", record_id="XA")
+    _record_detail(composition, "钟楼", "108.710000,34.330000", record_id="LY")
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    _record_route(composition, "108.948000,34.260000", "106.872525,34.890975")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "钟楼", "place": place("钟楼")},
+            transport("钟楼", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][1]
+    assert item["route_record_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_coordinate_route_evidence_beyond_scan_window_still_binds(composition):
+    """证据早于大量后续记录时仍可定向找到（不依赖固定条数的历史扫描窗口）。"""
+    _record_detail(composition, "西安", "108.939645,34.343207", record_id="XA")
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    for index in range(250):
+        composition.persistence.research_store.record(
+            thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+            tool_name="amap_maps_text_search", query={"keywords": f"无关检索{index}"},
+            result={"pois": []})
+    route_id = _record_route(composition, "108.939645,34.343207", "106.872525,34.890975")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["route_record_id"] == route_id
+
+
+@pytest.mark.asyncio
+async def test_route_mode_change_invalidates_previous_evidence(composition):
+    """出行方式改变后旧路线证据失效：自驾记录不能绑到公交活动。"""
+    route_id = _record_route(composition, "西安", "华阴")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴", mode="public_transit")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["route_record_id"] is None
+    denied = await submit(composition, operation="replace_days",
+                          revision=saved(composition, result).revision_id, days=[
+        {"day_index": 1, "items": [transport("西安", "华阴", mode="public_transit",
+                                             route_record_id=route_id)]}])
+    assert not denied.ok
+    assert (denied.details or {}).get("kind") == "route_observation_mismatch", (
+        denied.error_message, denied.details)
+
+
+@pytest.mark.asyncio
+async def test_coordinate_route_evidence_wrong_endpoint_explicitly_rejected(composition):
+    """显式引用坐标路线证据时，端点无核实关联必须拒绝而不是静默接受。"""
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    route_id = _record_route(composition, "106.872525,34.890975", "108.940000,34.260000")
+    denied = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场",
+                                             route_record_id=route_id)]}])
+    assert not denied.ok
+    assert denied.details["kind"] == "route_observation_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_named_route_validation_does_not_scan_research_history(composition):
+    """名称端点直接按身份判定，不为坐标关联读取研究历史。"""
+    route_id = _record_route(composition, "西安", "华阴")
+    calls = []
+    store = composition.persistence.research_store
+    original = store.list_for_thread
+
+    def counting(**kwargs):
+        calls.append(kwargs)
+        return original(**kwargs)
+
+    store.list_for_thread = counting
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴", route_record_id=route_id)]}])
+    assert result.ok, result.error_message
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_coordinate_evidence_reads_are_targeted_and_bounded(composition):
+    """坐标关联只按地名定向读取证据页（offset 恒为 0），不逐页扫描全部历史。"""
+    _record_detail(composition, "西安", "108.939645,34.343207", record_id="XA")
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    _record_route(composition, "108.939645,34.343207", "106.872525,34.890975")
+    calls = []
+    store = composition.persistence.research_store
+    original = store.list_for_thread
+
+    def counting(**kwargs):
+        calls.append(kwargs)
+        return original(**kwargs)
+
+    store.list_for_thread = counting
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    evidence_calls = [call for call in calls if call.get("tool_name") != "lookup_travel_route"]
+    assert evidence_calls
+    # 只查坐标证据工具、只按地名定向、只读第一页；量级与历史记录数无关。
+    assert all(call.get("offset", 0) == 0 for call in evidence_calls)
+    assert all(call.get("query_text") for call in evidence_calls)
+    assert all(call.get("tool_name") in {"amap_maps_search_detail", "lookup_travel_location"}
+               for call in evidence_calls)
+    assert len(evidence_calls) <= 8
+
+
+@pytest.mark.asyncio
+async def test_coordinate_evidence_flows_from_research_to_saved_draft_and_report(composition):
+    """贯通：POI 详情坐标 → 路线记录 → 自动绑定 → 工作稿保存 → 报告事实消费。"""
+    from Agent.orchestration.simplified_report import build_trip_facts
+
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_location", query={"place": "西安"},
+        result={"result": {"location": {
+            "name": "陕西省西安市", "longitude": "108.939645", "latitude": "34.343207",
+            "admin_region": "陕西省西安市", "source": "provider"}}})
+    route_id = _record_route(composition, "108.939645,34.343207", "106.872525,34.890975")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    revision = saved(composition, result)
+    assert revision.payload["days"][0]["items"][0]["route_record_id"] == route_id
+    records = [dict(row, source=row["tool_name"])
+               for row in composition.persistence.research_store.rows.values()]
+    for row in records:
+        if row["tool_name"] == "lookup_travel_route":
+            row["provider_verified"] = True  # 报告侧来源核验由执行事件提供，测试直接标记
+    facts = build_trip_facts(revision.payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["rows"][0]["distance_km"] == 12.3
