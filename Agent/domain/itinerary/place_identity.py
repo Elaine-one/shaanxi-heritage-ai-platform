@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 __all__ = [
     "ParsedPlace",
+    "normalize_coordinate_text",
     "parse_place_name",
     "place_relation",
     "same_place_identity",
@@ -280,7 +281,12 @@ def _chain_relation(left: list[str], right: list[str]) -> str | None:
 _COORD_PAIR = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,2}(?:\.\d+)?)\s*$")
 
 
-def _normalize_coord_text(value) -> str | None:
+def normalize_coordinate_text(value) -> str | None:
+    """坐标文本「经度,纬度」→ 六位小数的规范形式；非坐标返回 None。
+
+    provider 不同接口可能给出不同小数位（``108.94`` 与 ``108.940000``），
+    同一物理点的字符串并不稳定；规范化后比较才不会被精度差异拆散。
+    """
     if not isinstance(value, str):
         return None
     match = _COORD_PAIR.match(value)
@@ -296,8 +302,8 @@ def place_relation(left, right) -> str:
     调用方再看两侧解析出的 ``anchor``。
     """
 
-    left_coord = _normalize_coord_text(left)
-    right_coord = _normalize_coord_text(right)
+    left_coord = normalize_coordinate_text(left)
+    right_coord = normalize_coordinate_text(right)
     if left_coord is not None or right_coord is not None:
         if left_coord is not None and right_coord is not None:
             return "same" if left_coord == right_coord else "different"
