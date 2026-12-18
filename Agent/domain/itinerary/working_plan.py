@@ -325,6 +325,9 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         "code": "requirement_missing",
         "label": label,
         "message": f"{label}未确定；报告会如实标注，不阻塞生成。",
+        **({"next_step": "若行程已按某种方式安排，这只是可调整的假设：回复里说明当前假设，"
+                         "用户确认后再写入需求；用户改口时重排受影响的路线、时间、住宿与预算。"}
+           if label == "出行方式" else {}),
     } for label in missing)
     if return_advisory is not None:
         advisories.append(return_advisory)

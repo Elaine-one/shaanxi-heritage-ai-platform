@@ -82,18 +82,24 @@ def task_saved_before_provider_failure(
 
 
 def task_terminal_content(task: TaskContract, model_content: str) -> str:
-    """报告任务的终态可见正文：保留模型最后解释，再补任务状态摘要。
+    """报告任务的终态可见正文：优先保留模型自然终答，摘要只补事实。
 
-    保存态以任务摘要为状态权威；未保存/失败态保留模型解释，只有在正文
-    不含成功宣言时才追加摘要，避免把模型自称“已保存”当成事实，也避免
-    刷新会话后只剩一句通用摘要。
+    保存态（complete/partial/needs_decision）不再用固定摘要覆盖模型正文：
+    模型会自然说明本轮实际做了什么、改了什么、还有什么待确认，两个不同
+    请求不应得到同一句模板话术。完整保存直接保留正文；非完整保存时，
+    若正文没有提到限制，再补一行真实状态摘要（正文仍在前）。
+    未保存/失败态保持原逻辑：正文为空或不含回执支持的成功宣言时用摘要。
     """
     summary = str(task.summary or "").strip()
-    if task.status in {"complete", "partial", "needs_decision"}:
-        return summary
     visible = str(model_content or "").strip()
     if not visible:
         return summary
+    if task.status in {"complete", "partial", "needs_decision"}:
+        if task.status == "complete":
+            return visible
+        if summary and summary not in visible and not _REFUSAL_MARKER.search(visible):
+            return f"{visible}\n\n{summary}"
+        return visible
     if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
         return summary
     if summary and summary not in visible:

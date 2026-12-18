@@ -84,9 +84,12 @@ def test_activation_precedes_parallel_research_and_upgrades_before_next_model_st
     ], on_step=lambda request: budgets.append(request.budget.remaining_tokens))
     loop, events = build_loop(model, policy, [activation, make_tool("research", research), make_tool("publish", publish)])
     result = run(loop)
-    assert result.status is RunStatus.COMPLETED and result.content == "已保存"
+    # 保存态保留模型自然终答；任务状态由 terminal_payload 承载，不被正文改写。
+    assert result.status is RunStatus.COMPLETED and result.content == "助手成功宣言"
+    assert result.terminal_payload == {"operation_id": "op-test",
+                                       "business_outcome": "complete",
+                                       "assessment": "complete"}
     assert order == ["activation", "research"] and budgets == [100, 380, 280]
-    assert "模型成功宣言" not in str([event.payload for event in events.list_events("run")])
 
 
 def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
@@ -107,7 +110,10 @@ def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
 def test_saved_partial_never_becomes_complete_from_model_prose():
     policy = Policy(contract(status="partial", summary="已保存，核心场次待核实"))
     loop, _ = build_loop(FakeModel([ModelResponse(content="场次全部查实", done=True)]), policy)
-    assert run(loop).content == "已保存，核心场次待核实"
+    content = run(loop).content
+    # 模型正文保留在前，真实状态摘要补充在后：正文不能把 partial 说成 complete。
+    assert content.startswith("场次全部查实")
+    assert "已保存，核心场次待核实" in content
 
 
 def test_task_input_state_is_immutable_and_refreshed_on_every_step():
@@ -483,7 +489,7 @@ def test_task_terminal_content_preserves_model_explanation():
         wall_seconds=1, reserve_tokens=0, reserve_steps=0,
         reserve_seconds=0, output_tokens=1, pending_instruction="",
         status="complete", summary="攻略已生成并保存。")
-    assert task_terminal_content(saved, "攻略已保存。") == "攻略已生成并保存。"
+    assert task_terminal_content(saved, "攻略已保存。") == "攻略已保存。"
 
 
 def test_visible_claim_guard_handles_context_words_and_failed_receipts():

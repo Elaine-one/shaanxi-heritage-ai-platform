@@ -254,7 +254,8 @@ def day_display_title(day) -> str:
     if projected:
         return projected
     items = data.get("items") or ()
-    labels: list[str] = []
+    primary: list[str] = []
+    secondary: list[str] = []
     transport_labels: list[str] = []
 
     def add(target: list[str], text: str) -> None:
@@ -273,7 +274,10 @@ def day_display_title(day) -> str:
             continue
         if kind in {"rest", "lodging"}:
             continue
-        add(labels, str(item.get("title") or ""))
+        # 餐饮不是一天的标题性内容：有展馆/景点/体验时优先它们。
+        add(secondary if kind == "dining" else primary,
+            str(item.get("title") or ""))
+    labels = primary or secondary
     if not labels:
         for raw in items:
             item = _as_mapping(raw)
@@ -439,7 +443,7 @@ def lodging_coverage(plan, expected_nights: int, *,
         else:
             stays.append({"identity": identity, "status": slot["status"],
                           "place": slot["place"], "place_id": slot["place_id"],
-                          "days": [slot["day_index"]]})
+                          "title": slot["title"], "days": [slot["day_index"]]})
     for stay in stays:
         stay["nights"] = len(stay["days"])
         stay.pop("identity", None)

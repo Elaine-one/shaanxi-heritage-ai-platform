@@ -94,13 +94,35 @@ def _cover_dates(days: list[dict]) -> str:
     return dates[0] if len(dates) == 1 else f"{dates[0]} — {dates[-1]}"
 
 
+_TRAVEL_MODE_LABELS = {"driving": "自驾", "public_transit": "公共交通",
+                       "walking": "步行", "bicycling": "骑行",
+                       "rail": "铁路", "flight": "航班"}
+
+
+def _used_travel_modes(days: list[dict]) -> str:
+    """行程里实际出现过的交通方式（用户未确认需求时如实呈现假设）。"""
+    modes = []
+    for day in days or ():
+        for item in day.get("items") or ():
+            mode = item.get("mode")
+            if item.get("kind") == "transport" and mode and mode not in modes:
+                modes.append(mode)
+    return "、".join(_TRAVEL_MODE_LABELS.get(mode, mode) for mode in modes)
+
+
 def _cover_meta(requirements, days: list[dict]) -> str:
     def cell(label, value):
         return (f'<div><span>{html_lib.escape(label)}</span>'
                 f'<strong>{html_lib.escape(str(value or "待定"))}</strong></div>')
 
     party = _requirement_value(requirements, "companion_count")
-    mode = _human_value("travel_mode", _requirement_value(requirements, "travel_mode"))
+    mode_value = _requirement_value(requirements, "travel_mode")
+    mode = _human_value("travel_mode", mode_value)
+    if not mode_value:
+        # 需求未定但行程按某种方式排了：封面必须同时说清“当前按什么排”
+        # 与“尚未确认”，不能一边写待定一边整篇按自驾展开。
+        used = _used_travel_modes(days)
+        mode = f"{used}（当前安排，未确认）" if used else None
     budget = _requirement_value(requirements, "budget_range")
     return "".join((
         cell("Dates", _cover_dates(days)),
@@ -270,12 +292,13 @@ def _lodging_summary(facts) -> str:
     stayed = []
     for stay in lodging.get("stays") or []:
         place = str(stay.get("place") or "").strip()
+        title = str(stay.get("title") or "").strip()
         nights = int(stay.get("nights") or 0)
         kind = stay.get("status")
         if kind == "hotel":
-            label = f"{place or '具体酒店'}{nights}晚（具体酒店）"
+            label = f"{place or title or '具体酒店'}{nights}晚（具体酒店）"
         elif kind == "area":
-            label = f"{place or '住宿地点'}{nights}晚"
+            label = f"{place or title or '住宿地点'}{nights}晚"
         else:
             continue
         stayed.append(label)
@@ -378,6 +401,25 @@ def _handbook_day_html(day: dict, sections: ReportSections) -> str:
         f'{reading}</div></article>')
 
 
+def _movement_caption(days: list[dict]) -> str:
+    """路线示意的说明：按行程里真实出现过的交通方式措辞，不假设地铁。"""
+    modes = {str(item.get("mode") or "").strip()
+             for day in days or ()
+             for item in day.get("items") or ()
+             if item.get("kind") == "transport" and item.get("mode")}
+    if not modes:
+        return "路线为编辑示意，不替代导航。"
+    if modes == {"driving"}:
+        return "路线为编辑示意，不替代导航；自驾路段出发前用导航确认实时路况与停车。"
+    if modes <= {"walking", "bicycling"}:
+        return "路线为编辑示意，不替代导航；步行/骑行路段出发前用地图确认距离与路口。"
+    labels = {"driving": "自驾", "walking": "步行", "bicycling": "骑行",
+              "public_transit": "公共交通", "rail": "铁路", "flight": "航班"}
+    shown = "、".join(labels.get(mode, mode) for mode in sorted(modes))
+    return (f"路线为编辑示意，不替代导航；{shown}路段出发前用地图应用"
+            "确认换乘、班次与实时路况。")
+
+
 def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
     lodging_html = _public_markdown(sections.lodging)
     return (
@@ -387,7 +429,7 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
         '<div class="practical-block"><h3>怎么走</h3>'
         f'<p>{_route_summary(facts)}</p>'
         f'<figure class="route-map">{_route_map_svg(days)}'
-        '<figcaption>路线为编辑示意，不替代导航；出发前用地图应用确认步行与地铁换乘。</figcaption>'
+        f'<figcaption>{_movement_caption(days)}</figcaption>'
         '</figure></div>'
         '<div class="practical-block"><h3>住哪里</h3>'
         f'<p>{_lodging_summary(facts)}</p>'

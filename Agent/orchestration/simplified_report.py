@@ -717,6 +717,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             entry = {
                 "kind": item.get("kind"),
                 "kind_cn": _KIND_CN.get(item.get("kind"), item.get("kind")),
+                # 交通方式供模板按真实方式措辞（不假设地铁/换乘）。
+                "mode": item.get("mode"),
                 "title": item.get("title"), "place": place,
                 "time": (_hhmm(start) if start is not None else
                          ("时间未定" if fixed_time_kind else "灵活")),
@@ -753,7 +755,8 @@ def _requirement_value(requirements, key):
 def _human_value(key: str, value):
     maps = {
         "travel_mode": {"self_driving": "自驾", "public_transport": "公共交通",
-                        "high_speed_rail": "高铁", "chartered": "包车"},
+                        "high_speed_rail": "高铁", "chartered": "包车",
+                        "charter": "包车", "undecided": "待定"},
         "pace": {"balanced": "劳逸结合", "relaxed": "轻松悠闲", "packed": "紧凑深度"},
     }
     if isinstance(value, str):
