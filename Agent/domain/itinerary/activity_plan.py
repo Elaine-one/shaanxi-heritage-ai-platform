@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .opening_hours import opening_conflict
-from .place_identity import same_route_place
+from .place_identity import _place_variants
 
 
 class PositionChainConflict(ValueError):
@@ -594,7 +594,9 @@ class ActivityPlan(Value):
                 # 西安市是同一地点的不同写法；用户原表达保留在各条目里，不做
                 # 字符串改写）。带分支限定词（大雁塔南/北广场）仍判冲突——
                 # place_id 相同而分支不同说明有一处用错了地点。
-                if registered != place.name and not same_route_place(registered, place.name):
+                reg_variants = set(_place_variants(registered))
+                name_variants = set(_place_variants(place.name))
+                if registered != place.name and not (reg_variants & name_variants):
                     row = next((item for item in identity_conflicts
                                 if item["place_id"] == place.place_id), None)
                     if row is None:

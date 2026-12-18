@@ -30,6 +30,34 @@ from datetime import date
 from typing import Any, Callable, Mapping
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, new_draft_id
+
+
+def _normalize_numeric_fields(fields):
+    """模型工具层机械归一：数字字段接受精确数字串/单位后缀/单个中文数字。
+
+    仅模型工具路径使用（API PATCH 保持严格 422 契约）；规则与
+    ``resolve_field_answer`` 同源（声明后缀剥离，不猜测区间）。
+    就地修改并返回 fields。
+    """
+    from Agent.domain.planning_draft.planning import _INT_UNIT_SUFFIXES
+    cn = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
+          "六": 6, "七": 7, "八": 8, "九": 9}
+    for key, value in fields.items():
+        suffixes = _INT_UNIT_SUFFIXES.get(key)
+        if not suffixes:
+            continue
+        if isinstance(value, str):
+            digits = value.strip()
+            for suffix in suffixes:
+                if digits.endswith(suffix):
+                    digits = digits[: -len(suffix)].strip()
+                    break
+            if digits.isdigit():
+                fields[key] = int(digits)
+            elif digits in cn:
+                fields[key] = cn[digits]
+    return fields
+
 from Agent.domain.planning_draft.planning import (
     FIELD_ANSWER_FIELDS,
     FIELD_CHOICE_OPTIONS,
@@ -259,6 +287,7 @@ def build_update_draft_tool(
                 code=ErrorCode.VALIDATION_ERROR, message="缺少执行身份，无法更新草稿",
             )
         current = store.get(draft_id, actor_user_id)
+        fields = _normalize_numeric_fields(fields)
         updates = [
             {"field": field, "value": value, "source": "user_input"}
             for field, value in fields.items()
@@ -355,7 +384,7 @@ def build_start_planning_tool(
             try:
                 draft = TravelPlanningCoordinator.apply_updates(draft, [
                     {'field': key, 'value': value, 'source': 'user_input'}
-                    for key, value in fields.items()
+                    for key, value in _normalize_numeric_fields(fields).items()
                 ])
             except FieldSpecError as error:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None

@@ -174,10 +174,12 @@ def test_begin_run_facts_deliver_compound_request_truth():
 
     service = _Service()
     composition.deps = SimpleNamespace(report_service=service)
+    # Ask 恢复后 _user_input=用户回答、_original_user_input=原始复合请求：
+    # run_facts 必须取**原始请求**，否则模型无从对照未落实项。
     context = {
         "_run_execution_token": "token",
         "_original_user_input": "把第 2 天改成博物院，然后生成攻略保存。",
-        "_user_input": "把第 2 天改成博物院，然后生成攻略保存。",
+        "_user_input": "① 青铜器博物院 ② 周末下午都可以",
         "_working_receipts": {"write_status": "ok",
                               "write": {"revision_id": "rev-8",
                                         "requirements_version": 3,
@@ -197,3 +199,37 @@ def test_begin_run_facts_deliver_compound_request_truth():
     assert facts["source_revision_id"] == "rev-8"
     # 描述明确要求逐项对照（模型侧自查指令存在）
     assert "逐项对照" in report_task_descriptor().description
+
+
+@pytest.mark.asyncio
+async def test_begin_run_facts_lists_unresolved_failures():
+    composition = _composition()
+    resolver = lambda: composition  # noqa: E731
+
+    class _Service:
+        def activate(self, **kwargs):
+            return {"operation_id": "op-2", "source_revision_id": "rev-7",
+                    "requirements_version": 3}
+
+    composition.deps = SimpleNamespace(report_service=_Service())
+    context = {
+        "_run_execution_token": "token",
+        "_original_user_input": "改第 2 天并生成攻略。",
+        "_working_receipts": {"write_status": "ok",
+                              "write": {"revision_id": "rev-7",
+                                        "requirements_version": 3},
+                              "basis": {"revision_id": "rev-7",
+                                        "requirements_version": 3},
+                              "unresolved_edit_failures": [
+                                  {"tool": "update_activity", "targets": ["day:2"],
+                                   "error": "时间重叠"}]},
+    }
+    executor = ToolExecutor([build_report_task_tool(resolver)], default_timeout_seconds=5)
+    result = await executor.execute_one(ToolCallRequest(
+        tool_call_id="begin-2", name="begin_report_task",
+        arguments={"purpose": "draft"}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+        is_cancelled=lambda: False, execution_context=context)
+    assert result.ok, result.error_message
+    failures = result.content["run_facts"]["unresolved_edit_failures"]
+    assert failures and "时间重叠" in failures[0]["error"]

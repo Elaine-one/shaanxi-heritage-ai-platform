@@ -28,16 +28,31 @@ def _admin_suffixes(text: str) -> tuple[str, ...]:
 
 
 def _place_variants(value) -> tuple[str, ...]:
-    """一个地点名的可比较形态（原名 + 去尾缀 + 丢行政区前缀的各级核心）。"""
+    """一个地点名的可比较形态（原名 + 去尾缀 + 丢行政区前缀的各级核心）。
+
+    迭代到不动点：``陕西省西安市`` → 西安市 → 西安（去省前缀后再去市尾缀），
+    使 ``西安``/``西安市``/``陕西省西安市`` 互相等价；其他用法（路线端点）
+    的防误合分支不受影响（方位/分支标记、2 字短名规则照旧）。
+    """
     text = "".join(str(value or "").split())
     if not text:
         return ()
     variants = [text]
-    if len(text) > 2 and text[-1] in "市区县":
-        variants.append(text[:-1])
-    variants.extend(_admin_suffixes(text))
-    # 去重保序
-    return tuple(dict.fromkeys(variants))
+    seen = {text}
+    changed = True
+    while changed:
+        changed = False
+        for base in tuple(variants):
+            candidates = [base]
+            if len(base) > 2 and base[-1] in "市区县":
+                candidates.append(base[:-1])
+            candidates.extend(_admin_suffixes(base))
+            for candidate in candidates:
+                if candidate and candidate not in seen:
+                    seen.add(candidate)
+                    variants.append(candidate)
+                    changed = True
+    return tuple(variants)
 
 
 def _longest_common_substring(left: str, right: str) -> str:

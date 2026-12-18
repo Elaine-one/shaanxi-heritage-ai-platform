@@ -67,7 +67,7 @@ def _entry(row) -> str | None:
         return None
     record_id = str(row.get("record_id") or "")
     marker = ""
-    if row.get("tool_name") == "lookup_travel_route":
+    if (row.get("tool_name") or row.get("source")) == "lookup_travel_route":
         state = route_capability_state(row)
         marker = "" if state in _USABLE_STATES else "〔不可用〕"
     if not record_id:

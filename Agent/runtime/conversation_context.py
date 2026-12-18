@@ -66,7 +66,7 @@ _SUMMARY_INSTRUCTION = """压缩历史对话，输出供后续助手恢复任务
 合并旧摘要而非只总结新消息：previous_summary 中仍然成立的 goal/constraint/decision/open_question 条目必须逐条保留或显式改写（保留原 source_sequences），不得因新内容挤占而静默丢弃；只有被新消息明确推翻或已被用户纠正的旧条目才可以删除，并保留演变以最新用户纠正为准。source_sequences 必须引用原文的 sequence，不编造来源。
 同一字段的值被用户改变（预算/天数/人数/日期/否决重选等）时，改写原条目为**含演变的单条**（如"预算 1500→2000（12-18 改，以 2000 为准）"）或删除被推翻的旧条目，不得让新旧两个值作为两条并列生效；用户原话保真层会另行保留原文。
 只输出一个完整 JSON 对象：{"items":[{"kind":"goal|constraint|decision|open_question|evidence|next_action","text":"有来源的简洁事实或待办","source_sequences":[1]}]}。
-最多32项，每项不超过400字，总文本不超过2800字。省略重复背景介绍，将重点留给用户取舍与未完成事项。不得输出 markdown、额外字段或已交付等未经证实的成功宣告。"""
+最多32项，每项不超过400字，总文本不超过2400字。省略重复背景介绍，将重点留给用户取舍与未完成事项。不得输出 markdown、额外字段或已交付等未经证实的成功宣告。"""
 
 
 class SummaryCandidateRejected(AuxiliaryOutputUnavailable):
@@ -108,12 +108,18 @@ def _degrade_summary_items(items, *, max_chars: int):
             _SUMMARY_KEEP_PRIORITY.get(item.kind, 0),
             min(item.source_sequences or [0])))
         items.remove(victim)
+    # 硬保证收敛：反复从最旧截断（下限 60 字），保证 ≤max_chars；
+    # 极端全 goal/constraint 场景允许内容压缩（原文可回读），不失败。
     while total(items) > max_chars and items:
         oldest = min(items, key=lambda item: min(item.source_sequences or [0]))
-        floor = max(80, len(oldest.text) // 2)
-        if len(oldest.text) <= floor:
+        target = max(60, len(oldest.text) // 2)
+        if len(oldest.text) <= target:
+            idx = items.index(oldest)
+            items[idx] = items[idx].model_copy(update={"text": oldest.text[:60]})
+        else:
+            items[items.index(oldest)] = oldest.model_copy(update={"text": oldest.text[:target]})
+        if all(len(item.text) <= 60 for item in items) and total(items) > max_chars:
             break
-        items[items.index(oldest)] = oldest.model_copy(update={"text": oldest.text[:floor]})
     return items
 
 

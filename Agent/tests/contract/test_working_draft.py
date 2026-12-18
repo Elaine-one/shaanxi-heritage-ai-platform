@@ -2115,29 +2115,47 @@ async def test_schema_violation_error_names_field_path_and_expected(composition)
 
 
 @pytest.mark.asyncio
-async def test_numeric_draft_fields_accept_digit_strings(composition):
-    """start_planning/update_draft 的数字字段（companion_count/travel_days）
-    接受精确数字字符串（机械归一），不把"2"当类型错误打断规划。"""
-    from Agent.domain.planning_draft.planning import PlanningRequirements
-    requirements = PlanningRequirements()
-    for field, raw in (("companion_count", "2"), ("travel_days", "3")):
-        updated = requirements.with_update(field, raw, "user_input")
-        assert updated.value_of(field) == int(raw), (field, raw)
+async def test_numeric_draft_fields_normalization_at_tool_layer():
+    """start_planning/update_draft 工具层机械归一：数字串/单位后缀/单个
+    中文数字 → int；无法解析（两三个/3天左右）保持原样交领域 422。
+    API PATCH 不走此路径，仍严格 422（契约 test_travel_days_string_rejected_422）。"""
+    from Agent.tools.agent_tools import _normalize_numeric_fields
+    normalized = _normalize_numeric_fields({
+        "companion_count": "2", "travel_days": "3",
+        "budget_range": "3000 元左右", "departure_location": "西安"})
+    assert normalized["companion_count"] == 2
+    assert normalized["travel_days"] == 3
+    assert normalized["budget_range"] == "3000 元左右"  # 非数字字段不动
+    normalized2 = _normalize_numeric_fields({"companion_count": "2人",
+                                             "travel_days": "两天"})
+    assert normalized2 == {"companion_count": 2, "travel_days": 2}
+    untouched = _normalize_numeric_fields({"companion_count": "两三个",
+                                           "travel_days": "3天左右"})
+    assert untouched == {"companion_count": "两三个", "travel_days": "3天左右"}
+
 
 
 @pytest.mark.asyncio
-async def test_numeric_draft_fields_accept_unit_and_chinese_forms(composition):
-    from Agent.domain.planning_draft.planning import PlanningRequirements
-    requirements = PlanningRequirements()
-    for field, raw, expected in (("companion_count", "2人", 2),
-                                 ("companion_count", "两位", 2),
-                                 ("travel_days", "3天", 3),
-                                 ("travel_days", "两", 2)):
-        updated = requirements.with_update(field, raw, "user_input")
-        assert updated.value_of(field) == expected, (field, raw)
-    for field, raw in (("companion_count", "两三个"), ("travel_days", "3天左右")):
-        try:
-            requirements.with_update(field, raw, "user_input")
-            raise AssertionError(f"{raw} 应当被拒绝")
-        except Exception as exc:
-            assert "类型不合法" in str(exc) or "范围" in str(exc)
+async def test_place_identity_same_city_districts_still_conflict(composition):
+    """同一 place_id 下"宝鸡市陈仓区"与"宝鸡市陇县"是不同地点：不得合并。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "陈仓区点",
+             "place": {"place_id": "bj", "name": "宝鸡市陈仓区"}},
+            {"kind": "poi", "title": "陇县点",
+             "place": {"place_id": "bj", "name": "宝鸡市陇县"}},
+        ]}])
+    assert not result.ok
+    assert "地点身份" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_place_identity_admin_prefix_variants_ok(composition):
+    """陕西省西安市/西安市/西安 为同一地点的不同行政区前缀写法。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "a",
+             "place": {"place_id": "xa", "name": "陕西省西安市"}},
+            {"kind": "poi", "title": "b", "place": {"place_id": "xa", "name": "西安"}},
+        ]}])
+    assert result.ok, result.error_message
