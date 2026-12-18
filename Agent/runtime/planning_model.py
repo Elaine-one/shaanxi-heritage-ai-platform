@@ -36,12 +36,15 @@ class PlanningStateModel:
                 reminders=reminders,
                 project_execution=not callable(getattr(self._inner, "prepare_context", None)),
                 character_limit=self._character_limit)
-        except Exception:
+        except Exception as exc:
             # 静默吞掉原始异常会让真机故障无法取证（2026-12-18 journey：
-            # 连续 5 次"规划状态读取失败"无一例留下根因）；记录类型与
-            # 消息（不含用户内容）后仍然统一对外。
+            # 连续 5 次"规划状态读取失败"无一例留下根因）。只记录类型与
+            # 栈帧位置：异常消息可能带 pydantic input_value 等用户内容。
             import logging as _logging
-            _logging.getLogger(__name__).exception("planning guidance read failed")
+            import traceback as _traceback
+            _logging.getLogger(__name__).error(
+                "planning guidance read failed: %s\n%s", type(exc).__name__,
+                "".join(_traceback.format_tb(exc.__traceback__))[-2000:])
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
                 message="规划状态读取失败，请稍后重试",

@@ -16,6 +16,10 @@ from .model_provider import estimate_wire_tokens
 from .tool_catalog import discovered_tools
 
 ARCHIVE_READER = "read_execution_history"
+
+#: 同一压缩跨度最多被 force（超窗恢复）尝试几次；之后即使仍超窗也不再
+#: 重复支付辅助压缩调用，让上层按真实失败收束。
+MAX_FORCE_ATTEMPTS_PER_SPAN = 2
 _SKILL_MANIFEST_NOTE = "技能资产清单：未激活的整份省略；可用load_skill按name/resource重新选择。超出单份上限时按source_entry用read_execution_history分页核对，不重复加载同一超大资产。"
 
 
@@ -248,13 +252,19 @@ class RunContextManager:
         for item in body.items:
             if any(type(i) is not int or not 0 <= i < through for i in item.source_entries):
                 raise ValueError("invalid entry reference")
-            if item.kind == "user_constraint" and not any(entries[i].get("kind") == "interaction" for i in item.source_entries):
+            if item.kind == "user_constraint" and not any(
+                    isinstance(entries[i], Mapping)
+                    and entries[i].get("kind") == "interaction"
+                    for i in item.source_entries):
                 raise ValueError("missing real user provenance")
 
     def _skills(self, entries):
-        entries = [entry for entry in entries if isinstance(entry, Mapping)]
         selected = {}
+        # 保留归档原始下标：先过滤再 enumerate 会让 manifest 的 source_entry
+        # 整体偏移，指向错误的归档条目。
         for entry_index, entry in enumerate(entries):
+            if not isinstance(entry, Mapping):
+                continue
             if entry.get("kind") != "tool_exchange":
                 continue
             results = {r["tool_call_id"]: r for r in entry["results"]}
@@ -402,6 +412,18 @@ class RunContextManager:
         if request.context_checkpoint.get("blocked_run_digest") == digest and not force:
             emit(stage="deferred", reason="previously_rejected")
             return projected
+        if force:
+            # 与会话层同一纪律：force 不是无限通行证，同一跨度连续强制压缩
+            # 仍无收益时停止重复计费。
+            attempts = request.context_checkpoint.get("force_run_attempts")
+            attempts = dict(attempts) if isinstance(attempts, Mapping) else {}
+            if int(attempts.get(digest, 0)) >= MAX_FORCE_ATTEMPTS_PER_SPAN:
+                emit(stage="deferred", reason="force_attempts_exhausted")
+                return projected
+            if len(attempts) >= 8:
+                attempts.pop(next(iter(attempts)))
+            attempts[digest] = int(attempts.get(digest, 0)) + 1
+            request.context_checkpoint["force_run_attempts"] = attempts
         payload = json.dumps({"previous_summary": previous_body,
                               "entries": selected}, ensure_ascii=False)
         reserve = footprint.input_tokens+request.budget.max_output_tokens
@@ -436,6 +458,11 @@ class RunContextManager:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="执行上下文整理已取消")
             request.context_checkpoint["run_summary"] = candidate.model_dump(mode="json")
             request.context_checkpoint.pop("blocked_run_digest", None)
+            attempts = request.context_checkpoint.get("force_run_attempts")
+            if isinstance(attempts, Mapping):
+                attempts = dict(attempts)
+                attempts.pop(digest, None)
+                request.context_checkpoint["force_run_attempts"] = attempts
             emit(stage="candidate_ready", through_entry=through, input_tokens=after, source_digest=digest)
             return replacement
         except HarnessRuntimeError as error:

@@ -133,7 +133,7 @@ def _active_skill_calls(entries):
     """执行指令与可回读资料分层；每个技能只固定最后一次成功加载。"""
     active = {}
     for index, entry in enumerate(entries):
-        if entry.get("kind") != "tool_exchange":
+        if not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
             continue
         results = {result.get("tool_call_id"): result
                    for result in entry.get("results", []) if isinstance(result, dict)}
@@ -196,7 +196,7 @@ def _research_working_set(entries, *, preserve, character_limit):
     """从已发生的观察派生事实工作集；回读更新访问顺序，不新建记忆状态。"""
     latest, calls_by_position = {}, {}
     for index, entry in enumerate(entries):
-        if entry.get("kind") != "tool_exchange":
+        if not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
             continue
         calls = {call["tool_call_id"]: call for call in entry.get("calls", [])}
         calls_by_position.update({(index, call_id): call for call_id, call in calls.items()})
@@ -240,7 +240,7 @@ def _latest_working_draft_pin(entries, *, preserve, character_limit):
     stale = False
     for index in range(len(entries) - 1, -1, -1):
         entry = entries[index]
-        if entry.get("kind") != "tool_exchange":
+        if not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
             continue
         results = entry.get("results") or []
         # 同一工具批也可能并行混有编辑与读取，保守视为读取可能早于变更。
@@ -274,7 +274,8 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
     entries = _bound_live_observations([unfreeze_json(entry) for entry in entries])
     if _size(entries) <= character_limit:
         return entries
-    indices = [i for i, entry in enumerate(entries) if entry.get("kind") == "tool_exchange"]
+    indices = [i for i, entry in enumerate(entries)
+               if isinstance(entry, Mapping) and entry.get("kind") == "tool_exchange"]
     # ``indices[-0:]`` 等于整个列表（-0 == 0）：keep=0 必须显式处理，
     # 否则"不保留最近轮"会静默变成"全部保留"。
     preserve = (set(indices[len(indices) - keep_recent_exchanges:])
@@ -286,7 +287,7 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
         entries, preserve=preserve, character_limit=min(12000, character_limit // 2))
     projected, elided = [], []
     for index, entry in enumerate(entries):
-        if index in preserve or entry.get("kind") != "tool_exchange":
+        if index in preserve or not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
             projected.append(entry)
             continue
         pinned = {call["tool_call_id"] for call in entry["calls"]

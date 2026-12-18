@@ -85,8 +85,9 @@ def _trusted(resolver, actor, thread, run, context, cancelled):
 def _run_facts(execution_context, source_revision_id, requirements_version) -> dict:
     """begin 回执附带的轻量事实（纯回执派生，帮助模型自查复合请求）。
 
-    用户本轮请求原文 + 本 Run 已保存/未消解的修改 + 报告来源版本。模型
-    据此对照"用户要求 vs 已落实"，不构成任何判定或义务。
+    用户本轮请求原文 + 本 Run 已保存的修改 + 报告来源版本。模型据此对照
+    "用户要求 vs 已落实"，不构成任何判定或义务。未消解的编辑失败不在这里：
+    activate 的更硬门槛（ensure_no_unresolved_edits）会先拒绝，回执不会生成。
     """
     context = execution_context or {}
     receipts = context.get("_working_receipts")
@@ -94,20 +95,11 @@ def _run_facts(execution_context, source_revision_id, requirements_version) -> d
     write = receipts.get("write") if isinstance(receipts.get("write"), Mapping) else {}
     saved = (str(write.get("saved_statement") or "").strip()
              or "本 Run 尚无成功保存的工作稿修改")
-    unresolved = []
-    for item in (receipts.get("unresolved_edit_failures") or ())[:4]:
-        if isinstance(item, Mapping):
-            unresolved.append({"tool": item.get("tool"),
-                               "targets": list(item.get("targets") or ())[:4],
-                               "error": str(item.get("error") or "")[:160]})
     user_request = str(context.get("_original_user_input")
                        or context.get("_user_input") or "")[:300]
-    facts = {"user_request": user_request, "saved_this_run": saved,
-             "source_revision_id": source_revision_id,
-             "requirements_version": requirements_version}
-    if unresolved:
-        facts["unresolved_edit_failures"] = unresolved
-    return facts
+    return {"user_request": user_request, "saved_this_run": saved,
+            "source_revision_id": source_revision_id,
+            "requirements_version": requirements_version}
 
 
 def build_report_task_tool(resolver):

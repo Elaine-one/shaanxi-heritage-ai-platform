@@ -2126,11 +2126,14 @@ async def test_numeric_draft_fields_normalization_at_tool_layer():
     assert normalized["companion_count"] == 2
     assert normalized["travel_days"] == 3
     assert normalized["budget_range"] == "3000 元左右"  # 非数字字段不动
-    normalized2 = _normalize_numeric_fields({"companion_count": "2人",
-                                             "travel_days": "两天",
-                                             "companion_count": 2.0,
-                                             "travel_days": 2.0})
-    assert normalized2 == {"companion_count": 2, "travel_days": 2}
+    # 字符串+单位归一与 float 归一分开断言：同一 dict 里重复键会让后者覆盖
+    # 前者，测试看似覆盖实际只验证了一种形态。
+    assert _normalize_numeric_fields(
+        {"companion_count": "2人", "travel_days": "两天"}) == {
+        "companion_count": 2, "travel_days": 2}
+    assert _normalize_numeric_fields(
+        {"companion_count": 2.0, "travel_days": 2.0}) == {
+        "companion_count": 2, "travel_days": 2}
     untouched = _normalize_numeric_fields({"companion_count": "两三个",
                                            "travel_days": "3天左右"})
     assert untouched == {"companion_count": "两三个", "travel_days": "3天左右"}

@@ -202,34 +202,19 @@ def test_begin_run_facts_deliver_compound_request_truth():
 
 
 @pytest.mark.asyncio
-async def test_begin_run_facts_lists_unresolved_failures():
-    composition = _composition()
-    resolver = lambda: composition  # noqa: E731
+async def test_begin_rejects_unresolved_failures_before_run_facts():
+    """未消解的修改失败由 activate 的硬门槛拒绝：不会生成带 run_facts 的回执。
 
-    class _Service:
-        def activate(self, **kwargs):
-            return {"operation_id": "op-2", "source_revision_id": "rev-7",
-                    "requirements_version": 3}
+    门槛本身在 test_report_intent_boundary/test_simplified_report 有直接覆盖；
+    这里锁住工具层的真实拒绝路径（不再用绕过门槛的桩服务制造不可达分支）。
+    """
+    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    from Agent.runtime import HarnessRuntimeError as RuntimeError
 
-    composition.deps = SimpleNamespace(report_service=_Service())
-    context = {
-        "_run_execution_token": "token",
-        "_original_user_input": "改第 2 天并生成攻略。",
-        "_working_receipts": {"write_status": "ok",
-                              "write": {"revision_id": "rev-7",
-                                        "requirements_version": 3},
-                              "basis": {"revision_id": "rev-7",
-                                        "requirements_version": 3},
-                              "unresolved_edit_failures": [
-                                  {"tool": "update_activity", "targets": ["day:2"],
-                                   "error": "时间重叠"}]},
-    }
-    executor = ToolExecutor([build_report_task_tool(resolver)], default_timeout_seconds=5)
-    result = await executor.execute_one(ToolCallRequest(
-        tool_call_id="begin-2", name="begin_report_task",
-        arguments={"purpose": "draft"}),
-        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
-        is_cancelled=lambda: False, execution_context=context)
-    assert result.ok, result.error_message
-    failures = result.content["run_facts"]["unresolved_edit_failures"]
-    assert failures and "时间重叠" in failures[0]["error"]
+    receipts = {"write_status": "failed",
+                "unresolved_edit_failures": [
+                    {"tool": "update_activity", "targets": ["day:2"],
+                     "error": "时间重叠"}]}
+    with pytest.raises(RuntimeError) as caught:
+        ensure_no_unresolved_edits(receipts)
+    assert "未成功保存" in str(caught.value)

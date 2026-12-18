@@ -381,3 +381,12 @@ def test_latest_working_draft_read_is_pinned_once_after_age_out():
     assert content["working_revision_id"] == "rev-2"
     assert content["days"][0]["items"][0]["title"] == "最新工作稿"
     assert "旧版工作稿" not in json.dumps(projected, ensure_ascii=False)
+
+
+def test_non_mapping_history_entry_never_crashes_projection():
+    """恢复后的 str 条目（真机 2026-12-18）在任何投影分支都不崩溃。"""
+    history = ["thinking str entry", exchange(1, "公开资料" * 3000)]
+    result = project_history(history, character_limit=1000,
+                             working_set_character_limit=0)
+    assert isinstance(result, list) and result
+    assert "thinking str entry" in result

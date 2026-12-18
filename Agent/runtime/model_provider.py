@@ -1990,8 +1990,7 @@ class ProviderRuntimeModel:
                 # 杀死 Run，traceback 是唯一定位手段）。
                 import logging as _logging
                 bad = next(({"index": i, "type": type(item).__name__,
-                             "len": len(item) if isinstance(item, (str, list, dict)) else None,
-                             "head": repr(item)[:60] if isinstance(item, str) else None}
+                             "len": len(item) if isinstance(item, (str, list, dict)) else None}
                             for i, item in enumerate(request.model_history or ())
                             if not isinstance(item, Mapping)), None)
                 _logging.getLogger("Agent.runtime.provider").exception(

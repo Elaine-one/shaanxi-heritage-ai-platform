@@ -259,11 +259,27 @@ def test_summary_that_increases_input_is_rejected_before_install():
                 return replace(response, content=json.dumps({"items": [{"kind": "constraint",
                     "text": "冗余摘要"*170, "source_sequences": [1]}]}))
             return response
-    model = ConversationContextModel(Verbose(), thread_repo=threads, transcript_repo=transcript,
+    inner = Verbose()
+    model = ConversationContextModel(inner, thread_repo=threads, transcript_repo=transcript,
         summary_store=store, policy=ConversationContextPolicy(history_tokens=800, recent_tokens=600))
-    asyncio.run(model.step(replace(request, context_event_sink=events.append)))
+    checkpoint = {}
+    base = replace(request, context_event_sink=events.append,
+                   context_checkpoint=checkpoint)
+    asyncio.run(model.step(base))
     assert store.head(thread_id=request.thread_id, actor_user_id="owner") is None
     assert any(e.get("reason") == "no_input_reduction" for e in events)
+
+    def isolated_calls():
+        return sum(1 for call in inner.calls if call.context_mode == "isolated")
+
+    before = isolated_calls()
+    # force 是超窗恢复通道：允许穿透 blocked，但同一跨度不是无限通行证。
+    for _ in range(4):
+        asyncio.run(model.prepare_context(base, force=True))
+    exhausted = [e for e in events if e.get("reason") == "force_attempts_exhausted"]
+    assert exhausted, "force 重复无收益时必须停止并留下可观测事件"
+    # 只有前几次 force 真正发起辅助压缩调用，耗尽后零调用。
+    assert 0 < isolated_calls() - before < 4
 
 
 def test_failed_summary_unknown_reservation_is_charged_once():
@@ -516,3 +532,18 @@ def test_degrade_summary_items_terminates_on_all_protected_over_capacity():
         assert len(degraded) == count
         assert sum(len(item.text) for item in degraded) <= 2400
         assert all(item.text.startswith("目标") for item in degraded)
+
+
+def test_user_layer_gives_latest_message_priority_share():
+    """长会话下最新用户原文不能被均摊成几十字：它拿到优先份额。"""
+    from Agent.runtime.conversation_context import _user_layer_text
+    messages = [SimpleNamespace(role=SimpleNamespace(value="user"), sequence=seq,
+                                content=f"消息{seq}：" + "内容" * 200,
+                                structured_content=None)
+                for seq in range(1, 41)]
+    text = _user_layer_text(messages, 1600)
+    rows = [line for line in text.splitlines() if line.startswith("{")]
+    latest = next(row for row in rows if '"sequence":40' in row)
+    older = next(row for row in rows if '"sequence":39' in row)
+    assert len(latest) > len(older)
+    assert len(latest) > 300

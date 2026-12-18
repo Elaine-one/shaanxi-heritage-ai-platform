@@ -12,7 +12,8 @@ from Agent.runtime.auxiliary_model import AuxiliaryUsage
 from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
 from Agent.runtime.model_accounting import ModelBudget
 from Agent.runtime.loop.model_history import assistant_entry, interaction_entry, tool_exchange_entry, decode_history_messages
-from Agent.runtime.run_context import RunContextManager, RunContextPolicy, ExecutionHistoryReader
+from Agent.runtime.run_context import (MAX_FORCE_ATTEMPTS_PER_SPAN, ExecutionHistoryReader,
+                                       RunContextManager, RunContextPolicy)
 from Agent.runtime.tools import ToolResult
 
 PRIVATE = "private-continuation-must-not-enter-summary"
@@ -394,3 +395,47 @@ def test_sqlite_summary_is_durable_before_main_and_survives_new_runtime(tmp_path
                 assert result.status is RunStatus.COMPLETED
                 assert result.total_tokens == first.total_tokens+3
     asyncio.run(exercise())
+
+
+def test_skill_manifest_source_entry_keeps_archive_position():
+    """非映射条目被跳过时，manifest 的 source_entry 仍指向原始归档下标。"""
+    manager = RunContextManager(None)
+    skill_exchange = {
+        "kind": "tool_exchange",
+        "calls": [{"tool_call_id": "c1", "name": "load_skill",
+                   "arguments": {"name": "travel-planning"}}],
+        "results": [{"tool_call_id": "c1", "name": "load_skill", "ok": True,
+                     "content": {"body": "技能正文"}}],
+    }
+    assets, manifest = manager._skills(["非映射历史条目", skill_exchange])
+    assert manifest and manifest[0]["source_entry"] == 1
+    assert assets
+
+
+def test_force_attempts_are_capped_per_span():
+    """同一跨度 force 压缩连续无收益时停止重复计费（跨步计数在 checkpoint）。"""
+    events = []
+    request = fixture()
+    request = replace(
+        request,
+        model_history=(interaction_entry(content="", prompt="短问题", answer="短回答"),
+                       assistant_entry("背景" * 500)),
+        raw_history_length=2, context_checkpoint={},
+        context_event_sink=events.append)
+
+    class Verbose(Model):
+        async def step(self, req):
+            response = await super().step(req)
+            return replace(response, content=json.dumps({"items": [
+                {"kind": "user_constraint", "text": "冗余" * 300,
+                 "source_entries": [0]}]}))
+
+    inner = Verbose()
+    manager_ = RunContextManager(
+        inner, policy=RunContextPolicy(history_tokens=600, retain_tokens=300))
+    for _ in range(5):
+        asyncio.run(manager_.prepare(request, force=True))
+    reasons = [event.get("reason") for event in events]
+    assert "force_attempts_exhausted" in reasons, reasons
+    # 前几次 force 真正发起辅助压缩，耗尽后不再调用模型。
+    assert len(inner.calls) == MAX_FORCE_ATTEMPTS_PER_SPAN

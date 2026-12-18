@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from uuid import uuid4
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ from Agent.threads.context_checkpoint import (
 )
 from .auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
 from .model_provider import estimate_wire_tokens
+from .run_context import MAX_FORCE_ATTEMPTS_PER_SPAN as _MAX_FORCE_ATTEMPTS_PER_SPAN
 from .run_context import RunContextManager
 from .conversation_titles import ConversationTitleGenerator
 
@@ -161,13 +163,20 @@ def _user_layer_text(messages, character_limit):
             user_rows.append((message.sequence, content))
     if not user_rows:
         return ""
-    # 每行 = JSON 信封（≈60 字符）+ 内容切片；份额按"全部用户消息均摊"，
-    # 保证消息数不超过预算容量时每条都保留（早期约束不整体退出）。
-    per_row = max(100, (character_limit - len(_USER_LAYER_HEADER)) // len(user_rows))
+    # 每行 = JSON 信封（≈60 字符）+ 内容切片。最新一条用户消息是当前意图
+    # 与最新纠正的唯一权威，先给它优先份额（最多三分之一预算、至多单条
+    # 上限）；余下预算在其余消息间均摊，消息数不超过预算容量时每条都保留。
+    budget = max(0, character_limit - len(_USER_LAYER_HEADER))
+    latest_share = min(_USER_LAYER_MAX_SINGLE, max(budget // 3, 40))
+    rest_budget = max(0, budget - (latest_share + 60))
+    per_row = rest_budget // max(1, len(user_rows) - 1) if len(user_rows) > 1 else 0
     chosen = []
     used = 0
     for index, (sequence, content) in enumerate(user_rows):  # 最新 → 最旧
-        slice_chars = min(max(40, per_row - 60), _USER_LAYER_MAX_SINGLE)
+        if index == 0:
+            slice_chars = latest_share
+        else:
+            slice_chars = min(max(40, per_row - 60), _USER_LAYER_MAX_SINGLE)
         piece = content[:slice_chars]
         row = json.dumps({"sequence": sequence, "role": "user",
                           "content": piece}, ensure_ascii=False,
@@ -339,6 +348,18 @@ class ConversationContextModel:
                 # 通道）必须穿透一次——先前的拒绝可能只是容量死锁，降级
                 # 合并后同一跨度可以成功（否则溢出恢复被永久焊死）。
                 break
+            if force:
+                # force 不是无限通行证：同一跨度连续强制压缩仍无收益时，
+                # 每步重试只会重复支付辅助模型调用，必须在跨步计数后停止。
+                attempts = checkpoint.get("force_attempts")
+                attempts = dict(attempts) if isinstance(attempts, Mapping) else {}
+                if int(attempts.get(fingerprint, 0)) >= _MAX_FORCE_ATTEMPTS_PER_SPAN:
+                    self._emit(request, stage="rejected", reason="force_attempts_exhausted")
+                    break
+                if len(attempts) >= 8:
+                    attempts.pop(next(iter(attempts)))
+                attempts[fingerprint] = int(attempts.get(fingerprint, 0)) + 1
+                checkpoint["force_attempts"] = attempts
             self._emit(request, stage="started", from_sequence=1, through_sequence=through,
                        input_tokens=footprint.input_tokens if footprint else None,
                        window_tokens=footprint.window_tokens if footprint else None)
@@ -390,6 +411,11 @@ class ConversationContextModel:
                     break
                 head = candidate
                 checkpoint.pop("blocked_fingerprint", None)
+                attempts = checkpoint.get("force_attempts")
+                if isinstance(attempts, Mapping):
+                    attempts = dict(attempts)
+                    attempts.pop(fingerprint, None)
+                    checkpoint["force_attempts"] = attempts
                 checkpoint["active_summary_id"] = head.summary_id
                 self._emit(request, stage="installed", summary_id=head.summary_id,
                            through_sequence=through, elapsed_ms=int((time.monotonic()-started)*1000))
