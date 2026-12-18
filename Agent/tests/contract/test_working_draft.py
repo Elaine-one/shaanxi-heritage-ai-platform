@@ -2204,3 +2204,56 @@ def test_route_endpoint_identity_prefers_resolved_provider_endpoint():
     assert endpoints["destination"] == "陕西省宝鸡市渭滨区宝鸡青铜器博物院"
     # 解析结果缺失时退回查询原文，不伪造。
     assert route_query_endpoints({"query": {"origin": "西安"}})["origin"] == "西安"
+
+
+@pytest.mark.asyncio
+async def test_coordinate_route_evidence_binds_to_verified_place(composition):
+    """POI 详情坐标 → 路线查询坐标 → 工作稿地点：同一份路线证据可自动绑定。"""
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="amap_maps_search_detail",
+        query={"id": "XIAN"},
+        result={"result": {"name": "西安", "location": "108.940000,34.260000"}})
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="amap_maps_search_detail",
+        query={"id": "LONGXIAN"},
+        result={"result": {"name": "陇县社火广场", "location": "106.872525,34.890975"}})
+    route_id = composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "108.940000,34.260000", "destination": "106.872525,34.890975",
+               "transport_mode": "self_driving"},
+        result={"result": {"endpoints": {
+            "origin": {"name": "108.940000,34.260000", "admin_region": ""},
+            "destination": {"name": "106.872525,34.890975", "admin_region": ""}},
+            "capability": {"state": "available"}, "distance_km": 12.3, "duration_minutes": 20}})
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["route_record_id"] == route_id
+
+
+@pytest.mark.asyncio
+async def test_coordinate_route_evidence_wrong_place_not_bound(composition):
+    """坐标与工作稿地点无核实关联时，不得自动绑定路线证据。"""
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="amap_maps_search_detail",
+        query={"id": "B0MRZX5G4M"},
+        result={"result": {"name": "陇县社火广场", "location": "106.872525,34.890975"}})
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "106.872525,34.890975", "destination": "108.940000,34.260000",
+               "transport_mode": "self_driving"},
+        result={"result": {"endpoints": {
+            "origin": {"name": "106.872525,34.890975", "admin_region": ""},
+            "destination": {"name": "108.940000,34.260000", "admin_region": ""}},
+            "capability": {"state": "available"}, "distance_km": 12.3, "duration_minutes": 20}})
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "宝鸡")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["route_record_id"] is None
