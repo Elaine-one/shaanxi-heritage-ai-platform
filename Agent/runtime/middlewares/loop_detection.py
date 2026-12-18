@@ -90,13 +90,16 @@ def _normalize_argument(key: str, value: Any) -> Any:
         return value
     text = unicodedata.normalize("NFKC", value).strip()
     if key in _PLACE_FIELDS:
-        # 保留区县和地点前缀，以区分不同城市的同名地点。
+        # 保留区县和地点前缀，以区分不同城市的同名地点。省级前缀可以安全
+        # 剥离（"陕西省西安市" 与 "西安市" 仍指同一城市级地点）；但**不得**
+        # 剥离末尾的 "市"： "西安" 与 "西安市" 在 provider 侧可能对应不同
+        # 候选（城市 vs 同名区县），折叠后补充行政区的纠正查询会被缓存/
+        # 循环检测误判为重复，导致无法纠错。
         for prefix in ("陕西省", "陕西"):
             if text.startswith(prefix) and len(text) > len(prefix):
                 text = text[len(prefix):]
                 break
-        if len(text) > 2 and text.endswith("市"):
-            text = text[:-1]
+        text = text.strip()
     if key in _QUERY_FIELDS:
         text = re.sub(r"\s+", "", text)
     return text

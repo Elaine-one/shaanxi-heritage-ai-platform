@@ -277,12 +277,32 @@ def _chain_relation(left: list[str], right: list[str]) -> str | None:
     return "unknown"
 
 
+_COORD_PAIR = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,2}(?:\.\d+)?)\s*$")
+
+
+def _normalize_coord_text(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _COORD_PAIR.match(value)
+    if not match:
+        return None
+    return f"{float(match.group(1)):.6f},{float(match.group(2)):.6f}"
+
+
 def place_relation(left, right) -> str:
     """两个地点名的关系：``same``/``contains``/``different``/``unknown``。
 
     ``contains`` 只表达"一方是另一方的上级范围"，不区分方向；需要方向的
     调用方再看两侧解析出的 ``anchor``。
     """
+    left_coord = _normalize_coord_text(left)
+    right_coord = _normalize_coord_text(right)
+    if left_coord is not None or right_coord is not None:
+        # 坐标是精确端点：完全相同的坐标才是同一地点；不同坐标不能
+        # 无条件判定为同点（坐标相近不证明同一地点），缺坐标的一侧证据不足。
+        if left_coord is not None and right_coord is not None:
+            return "same" if left_coord == right_coord else "different"
+        return "unknown"
     first, second = parse_place_name(left), parse_place_name(right)
     if not (first.province or first.city or first.district or first.core) and not (
             second.province or second.city or second.district or second.core):
@@ -330,6 +350,14 @@ def same_landing_point(left, right) -> bool:
         return True
     if relation != "contains":
         return False
+    left_coord = _normalize_coord_text(left)
+    right_coord = _normalize_coord_text(right)
+    if left_coord is not None or right_coord is not None:
+        # 坐标是精确端点：完全相同的坐标才是同一地点；不同坐标不能
+        # 无条件判定为同点（坐标相近不证明同一地点），缺坐标的一侧证据不足。
+        if left_coord is not None and right_coord is not None:
+            return "same" if left_coord == right_coord else "different"
+        return "unknown"
     first, second = parse_place_name(left), parse_place_name(right)
     empty, filled = (first, second) if not first.core else (second, first)
     return bool(filled.core) and empty.anchor in {"city", "district"}

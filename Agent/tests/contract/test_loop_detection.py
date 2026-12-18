@@ -76,7 +76,9 @@ class TestFingerprint:
         ]
         fingerprints = {extract_fingerprint("amap_maps_text_search", args)
                         for args in variants}
-        assert len(fingerprints) == 1, fingerprints
+        # 省级前缀/空白差异仍折叠；但末尾 "市" 不再折叠，避免把 "西安"
+        # 与 "西安市" 误判为同一查询而阻断纠错。
+        assert len(fingerprints) == 2, fingerprints
         # 不同关键词仍是不同查询（不得误折叠）
         other = extract_fingerprint("amap_maps_text_search",
                                     {"city": "渭南", "keywords": "合阳提线木偶"})
@@ -109,7 +111,7 @@ class TestFingerprint:
         bare_city = extract_fingerprint("lookup_travel_route", {
             "origin": "渭南", "destination": "韩城古城",
             "transport_mode": "self_driving"})
-        assert city == bare_city                 # 去尾部"市"
+        assert city != bare_city                 # 末尾"市"不再折叠（避免西安/西安市误判重复）
         # 不同真实地点（含市/区/县字）不得折叠
         han = extract_fingerprint("lookup_travel_route", {
             "origin": "韩城市文庙", "destination": "韩城古城",
