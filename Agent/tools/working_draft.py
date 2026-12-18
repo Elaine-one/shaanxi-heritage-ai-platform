@@ -16,7 +16,7 @@ from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Place, PlaceIdentityConflict, PositionChainConflict,
 )
 from Agent.domain.itinerary.place_identity import same_route_endpoint, same_route_place
-from Agent.domain.research.usability import route_observation_usable
+from Agent.domain.research.usability import route_observation_usable, route_query_endpoints
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -269,8 +269,11 @@ def _auto_route_record_id(persistence, draft, actor, data):
         query = row.get("query") if isinstance(row, Mapping) else None
         if not isinstance(query, Mapping):
             continue
-        if not (same_route_endpoint(query.get("origin"), expected_origin)
-                and same_route_endpoint(query.get("destination"), expected_dest)
+        # 端点以 provider 实际解析结果为准：查询原文微调不算新查询，但
+        # 同名地点被解析到别的城市时不能被当成同一段路线。
+        endpoints = route_query_endpoints(row)
+        if not (same_route_endpoint(endpoints.get("origin"), expected_origin)
+                and same_route_endpoint(endpoints.get("destination"), expected_dest)
                 and query.get("transport_mode", "self_driving") == expected_mode):
             continue
         # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
@@ -279,7 +282,8 @@ def _auto_route_record_id(persistence, draft, actor, data):
         if not _route_observation_usable(row):
             continue
         matches.append(row)
-        signatures.add(json.dumps(query, sort_keys=True, ensure_ascii=False, default=str))
+        signatures.add(json.dumps({**endpoints, "transport_mode": query.get("transport_mode")},
+                                  sort_keys=True, ensure_ascii=False, default=str))
     if not matches or len(signatures) != 1:
         return None
     return matches[0].get("record_id")
@@ -382,9 +386,10 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                          "public_transit": "public_transport"}.get(item.mode)
         expected = {"origin": item.origin.name, "destination": item.destination.name,
                     "transport_mode": expected_mode or item.mode}
+        resolved = route_query_endpoints(record) if record else {}
         recorded = {"tool_name": record["tool_name"] if record else None,
-                    "origin": query.get("origin"),
-                    "destination": query.get("destination"),
+                    "origin": resolved.get("origin") or query.get("origin"),
+                    "destination": resolved.get("destination") or query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
         if (not record or record["tool_name"] != "lookup_travel_route"
                 or not same_route_endpoint(recorded["origin"], expected["origin"])

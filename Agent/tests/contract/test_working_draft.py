@@ -2164,3 +2164,22 @@ async def test_place_identity_admin_prefix_variants_ok(composition):
             {"kind": "poi", "title": "b", "place": {"place_id": "xa", "name": "西安"}},
         ]}])
     assert result.ok, result.error_message
+
+
+def test_route_endpoint_identity_prefers_resolved_provider_endpoint():
+    """路线端点以 provider 实际解析结果为准，不被查询原文的同名巧合掩盖。"""
+    from Agent.domain.research.usability import route_query_endpoints
+    row = {"query": {"origin": "陇县社火广场", "destination": "宝鸡青铜器博物院",
+                     "transport_mode": "self_driving"},
+           "result": {"result": {
+               "endpoints": {
+                   "origin": {"name": "湖南省长沙市宁乡市社火广场",
+                              "admin_region": "湖南省长沙市宁乡市"},
+                   "destination": {"name": "陕西省宝鸡市渭滨区宝鸡青铜器博物院",
+                                   "admin_region": "陕西省宝鸡市渭滨区"}},
+               "capability": {"state": "available"}}}}
+    endpoints = route_query_endpoints(row)
+    assert endpoints["origin"] == "湖南省长沙市宁乡市社火广场"
+    assert endpoints["destination"] == "陕西省宝鸡市渭滨区宝鸡青铜器博物院"
+    # 解析结果缺失时退回查询原文，不伪造。
+    assert route_query_endpoints({"query": {"origin": "西安"}})["origin"] == "西安"
