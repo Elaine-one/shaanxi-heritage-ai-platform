@@ -34,7 +34,7 @@ class TitleModel:
     async def step(self, request):
         self.calls.append(request)
         assert request.context_mode == "isolated" and request.allowed_tools == ()
-        assert request.budget.max_output_tokens == 128
+        assert request.budget.max_output_tokens == 512
         if self.action:
             self.action()
         return ModelResponse(content=self.content, token_usage=25, done=True)

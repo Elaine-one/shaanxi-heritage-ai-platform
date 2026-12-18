@@ -59,8 +59,12 @@ class ConversationTitleGenerator:
             remaining_tokens=remaining, remaining_wall_clock_seconds=seconds,
             record=request.budget.record, is_cancelled=request.is_cancelled)
         try:
+            # completion 上限必须容纳推理型模型的思考开销：2026-12-18 真机
+            # （beam-contributor，effort 默认）128 上限被 reasoning 全额吃满
+            # （finish=length、正文为空，OpenCode 请求日志 01a28703 佐证），
+            # 标题永远生成失败；512 实测 stop 且正文 20 字内。
             result = await gateway.call(purpose="conversation_title", instruction=_INSTRUCTION,
-                payload=payload, completion_tokens=128, max_response_characters=200)
+                payload=payload, completion_tokens=512, max_response_characters=200)
             title = result.content.strip()
             if (not 4 <= len(title) <= 24 or title.startswith(('#', '`', '{', '[', '"'))
                     or any(not char.isprintable() for char in title)):

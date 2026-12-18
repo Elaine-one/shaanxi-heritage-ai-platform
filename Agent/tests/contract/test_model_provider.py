@@ -1827,3 +1827,44 @@ class TestLifecycle:
             ProviderRuntimeModel(provider, max_retries=-1)
         with pytest.raises(ValueError):
             ProviderRuntimeModel(provider, retry_backoff_seconds=0)
+
+
+class TestReasoningEffortConfig:
+    """``LLM_REASONING_EFFORT``：档位解析 fail-closed；仅配置时注入 wire。
+
+    背景：OpenCode Go chat/completions 网关按 ``reasoning_effort`` 路由
+    beam-contributor 的推理预算（2026-12-18 控制台日志与容器实测）；
+    缺省不得发送该字段——不推断其他供应商的兼容性。
+    """
+
+    def test_valid_effort_is_parsed(self):
+        for value in ("low", "medium", "high", "max", "MAX"):
+            config = load_canonical_llm_config(_env(LLM_REASONING_EFFORT=value))
+            assert config.reasoning_effort == value.lower()
+
+    def test_unset_effort_is_none(self):
+        assert load_canonical_llm_config(_env()).reasoning_effort is None
+
+    @pytest.mark.parametrize("bad", ["minimal", "2", "extreme", "off"])
+    def test_invalid_effort_fails_closed(self, bad):
+        with pytest.raises(CanonicalLlmConfigError):
+            load_canonical_llm_config(_env(LLM_REASONING_EFFORT=bad))
+
+    async def test_payload_injects_effort_only_when_configured(self):
+        responder = _json_responder({"choices": [{"message": {"content": "ok"},
+                                                   "finish_reason": "stop"}]})
+
+        async def scenario(effort):
+            transport = CapturingTransport(responder)
+            try:
+                provider = OpenAICompatibleProvider(
+                    transport, model_name="m", reasoning_effort=effort)
+                await provider.complete(ModelCallRequest(
+                    messages=(), tools=(), run_id=new_run_id(),
+                    thread_id=new_thread_id()))
+                return json.loads(transport.requests[0].content)
+            finally:
+                await transport.aclose()
+
+        assert (await scenario("low"))["reasoning_effort"] == "low"
+        assert "reasoning_effort" not in (await scenario(None))

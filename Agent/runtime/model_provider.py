@@ -135,6 +135,30 @@ def _parse_enable_thinking(
         "LLM_ENABLE_THINKING 非法（仅接受 0/1 或留空）"
     )
 
+
+#: 推理努力档位键（可选；缺省**不传参数**——对任何通道零副作用）。
+#: OpenCode Go 等 chat/completions 网关按 ``reasoning_effort`` 路由推理
+#: 预算（2026-12-18 控制台请求日志证实 beam-contributor 以 effort max
+#: 运行、且该端点拒绝 ``thinking`` 参数）；档位集合以网关实测接受值为准。
+_REASONING_EFFORT_ENV_KEY = "LLM_REASONING_EFFORT"
+_REASONING_EFFORT_VALUES = frozenset({"low", "medium", "high", "max"})
+
+
+def _parse_reasoning_effort(source: Mapping[str, str]) -> str | None:
+    """解析 ``LLM_REASONING_EFFORT``（缺省 None=不传参数）。
+
+    仅接受 low/medium/high/max（其余值 fail-closed）；None 不发字段，
+    行为交给供应方默认——不推断、不猜测兼容性。
+    """
+    raw = (source.get(_REASONING_EFFORT_ENV_KEY) or "").strip().lower()
+    if not raw:
+        return None
+    if raw in _REASONING_EFFORT_VALUES:
+        return raw
+    raise CanonicalLlmConfigError(
+        "LLM_REASONING_EFFORT 非法（仅接受 low/medium/high/max 或留空）"
+    )
+
 # 模型名上限（防御超长输入；字符集以外的合法性由 provider 服务自行判定）。
 _MODEL_NAME_MAX_CHARS = 128
 
@@ -173,6 +197,9 @@ class CanonicalLlmConfig:
     # None=不传参数；True/False=显式 thinking.enabled/disabled。
     # 与公开思考投影 AGENT_STREAM_THINKING 独立。
     enable_thinking: bool | None = None
+    # None=不传参数；low/medium/high/max=显式推理努力档。仅注入 chat
+    # completions wire（Responses wire 的 reasoning 字段形状不同且未验证）。
+    reasoning_effort: str | None = None
     # T2-3 错误韧性：次模型（同 provider 同 base_url/key 换 model，跨厂商
     # 明确不做）与熔断参数。fallback None=不启用降级。
     fallback_model: str | None = None
@@ -356,6 +383,7 @@ def load_canonical_llm_config(
         max_tokens=max_tokens,
         context_window_tokens=context_window,
         enable_thinking=_parse_enable_thinking(source),
+        reasoning_effort=_parse_reasoning_effort(source),
         fallback_model=fallback_model,
         breaker_threshold=breaker_threshold,
         breaker_recovery_seconds=breaker_recovery,
@@ -1068,9 +1096,13 @@ class OpenAICompatibleTransport:
             "Content-Type": "application/json",
         }
         endpoint = urlsplit(self._base_url)
-        if endpoint.hostname == "opencode.ai" and endpoint.path == "/zen/go/v1":
-            # payload 是 OpenAICompatibleProvider 包好的 _ModelHttpPayload（按
-            # thread_id 派生 64 位哈希）；缺 session 必须 fail-closed、不发网络请求。
+        if endpoint.hostname == "opencode.ai":
+            # 与 ResponsesTransport 同一闸门：opencode.ai 全部网关路径
+            # （/zen/go/v1、/inference/go/openai/v1 等）都强制路由会话头——
+            # 2026-12-18 实测 /inference/go/openai/v1/chat/completions 缺头
+            # 即 400 MissingSessionID。payload 是 OpenAICompatibleProvider
+            # 包好的 _ModelHttpPayload（按 thread_id 派生 64 位哈希）；缺
+            # session 必须 fail-closed、不发网络请求。
             session = getattr(payload, "session_id", None)
             if not isinstance(session, str) or not session:
                 raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
@@ -1536,12 +1568,16 @@ class OpenAICompatibleProvider:
 
     def __init__(self, transport: ModelTransport, *, model_name: str,
                  temperature: float = 0.7, max_tokens: int = 4096,
-                 enable_thinking: bool | None = None) -> None:
+                 enable_thinking: bool | None = None,
+                 reasoning_effort: str | None = None) -> None:
         self._transport = transport
         self._model_name = model_name
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._enable_thinking = enable_thinking
+        # 仅 chat/completions wire 注入（Responses 的 reasoning 字段形状
+        # 不同且未验证；工厂按端点类别决定是否下发）。
+        self._reasoning_effort = reasoning_effort
 
     def _payload(self, request: ModelCallRequest) -> dict[str, Any]:
         payload = _ModelHttpPayload(
@@ -1556,6 +1592,8 @@ class OpenAICompatibleProvider:
             payload["max_tokens"] = self._max_tokens
         if self._enable_thinking is not None:
             payload["thinking"] = {"type": "enabled" if self._enable_thinking else "disabled"}
+        if self._reasoning_effort:
+            payload["reasoning_effort"] = self._reasoning_effort
         return payload
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
@@ -2676,6 +2714,9 @@ def build_canonical_production_model(
     is_responses = config.base_url.rstrip("/").endswith("/responses")
     transport_cls = ResponsesTransport if is_responses else OpenAICompatibleTransport
     effective_streaming = config.streaming
+    # reasoning_effort 仅在 chat/completions wire 注入（Responses wire 的
+    # reasoning 字段形状不同，未验证前不下发）。
+    reasoning_effort = None if is_responses else config.reasoning_effort
     transport = transport_cls(
         base_url=config.base_url,
         api_key=config.api_key,
@@ -2686,6 +2727,7 @@ def build_canonical_production_model(
         transport, model_name=config.model,
         temperature=config.temperature, max_tokens=config.max_tokens,
         enable_thinking=config.enable_thinking,
+        reasoning_effort=reasoning_effort,
     )
     # T1-6：仅在显式开启时构造令牌桶（默认关 = 零对象、零开销）。
     rate_limiter = None
@@ -2711,6 +2753,7 @@ def build_canonical_production_model(
             transport, model_name=config.fallback_model,
             temperature=config.temperature, max_tokens=config.max_tokens,
             enable_thinking=config.enable_thinking,
+            reasoning_effort=reasoning_effort,
         )
         fallback_model = ProviderRuntimeModel(
             fallback_provider,
