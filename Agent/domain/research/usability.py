@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from Agent.domain.itinerary.place_identity import same_route_endpoint
+
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints"]
 
 
@@ -56,3 +58,94 @@ def route_query_endpoints(row) -> dict:
     payload = _route_payload(row)
     return {"origin": _endpoint_name(payload, "origin", query),
             "destination": _endpoint_name(payload, "destination", query)}
+
+
+def _unwrap_record_result(row):
+    result = row.get("result") if isinstance(row, Mapping) else None
+    if isinstance(result, Mapping) and isinstance(result.get("result"), Mapping):
+        result = result["result"]
+    return result if isinstance(result, Mapping) else {}
+
+
+def _coord_text_from_location(value):
+    if isinstance(value, Mapping):
+        longitude = value.get("longitude")
+        latitude = value.get("latitude")
+        if isinstance(longitude, str) and isinstance(latitude, str) and longitude and latitude:
+            return f"{longitude.strip()},{latitude.strip()}"
+        location = value.get("location")
+        if isinstance(location, str) and _COORD_PAIR.match(location.strip()):
+            return location.strip()
+        return None
+    if isinstance(value, str) and _COORD_PAIR.match(value.strip()):
+        return value.strip()
+    return None
+
+
+_COORD_PAIR = None
+import re as _re
+_COORD_PAIR = _re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,2}(?:\.\d+)?)\s*$")
+
+
+def place_coordinate_index(records) -> dict:
+    """从线程研究记录中提取“地点名 → 坐标”索引。
+
+    只接受 provider 已核实的 POI 详情或地点解析记录；坐标字符串本身不
+    能证明实体相同，但可作为路线端点与工作稿地点之间的**候选关联**。
+    """
+    index = {}
+    for row in records or ():
+        tool_name = row.get("tool_name") if isinstance(row, Mapping) else None
+        if not isinstance(tool_name, str):
+            tool_name = row.get("source") if isinstance(row, Mapping) else None
+        result = _unwrap_record_result(row)
+        if not isinstance(result, Mapping):
+            continue
+        if tool_name == "amap_maps_search_detail":
+            name = result.get("name")
+            coord = _coord_text_from_location(result)
+            if isinstance(name, str) and name.strip() and coord:
+                index[name.strip()] = coord
+        elif tool_name in {"lookup_travel_location"}:
+            query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
+            place = query.get("place")
+            location = result.get("location") if isinstance(result.get("location"), Mapping) else result
+            coord = _coord_text_from_location(location)
+            resolved_name = location.get("name") if isinstance(location, Mapping) else None
+            if isinstance(place, str) and place.strip() and coord:
+                index[place.strip()] = coord
+            if isinstance(resolved_name, str) and resolved_name.strip() and coord:
+                index[resolved_name.strip()] = coord
+    return index
+
+
+def _normalize_coord_key(value):
+    if not isinstance(value, str):
+        return None
+    match = _COORD_PAIR.match(value.strip()) if _COORD_PAIR else None
+    if not match:
+        return None
+    try:
+        return f"{float(match.group(1)):.6f},{float(match.group(2)):.6f}"
+    except ValueError:
+        return value.strip()
+
+
+def route_endpoint_compatible(recorded, expected, records=None):
+    """路线端点兼容判定，允许坐标与 POI 详情核实过的地点名关联。
+
+    优先使用 :func:`same_route_endpoint` 的名称语义；当一侧是坐标、另一侧
+    是地点名时，仅在研究记录里存在同坐标的 POI/地点解析证据时才视为兼容。
+    """
+    if same_route_endpoint(recorded, expected):
+        return True
+    recorded_coord = _normalize_coord_key(recorded)
+    expected_coord = _normalize_coord_key(expected)
+    index = place_coordinate_index(records) if records is not None else {}
+    if recorded_coord is not None and expected_coord is None:
+        expected_coord = _normalize_coord_key(index.get(str(expected).strip())) if isinstance(expected, str) else None
+    if recorded_coord is None and expected_coord is not None and isinstance(recorded, str):
+        recorded_coord = _normalize_coord_key(index.get(recorded.strip()))
+    if recorded_coord is not None and expected_coord is not None:
+        return recorded_coord == expected_coord
+    return False
