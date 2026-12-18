@@ -1,5 +1,4 @@
 """Report business policy; the generic runtime never inspects report tool names."""
-import json
 import logging
 
 from Agent.runtime.task_policy import TaskContract
@@ -211,19 +210,37 @@ class ReportTaskPolicy:
         """本会话已查资料摘要：注入任务注记，避免跨 Run 重查。
 
         复用 research_digest.build_research_digest，折叠重复查询并保留
-        record_id、可用性与时间；只读、有界，查询失败不阻断报告任务。
+        record_id、可用性与时间；按最新研究记录版本缓存，避免报告阶段
+        每个钩子重复扫描研究库；只读、有界，查询失败不阻断报告任务。
         """
         research_store = getattr(getattr(self.service, "persistence", None),
                                  "research_store", None)
         if research_store is None:
             return ""
+        cache = getattr(self, "_research_digest_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._research_digest_cache = cache
+        version = None
+        try:
+            latest = research_store.list_for_thread(
+                thread_id=thread_id, actor_user_id=actor_user_id, limit=1)
+            if isinstance(latest, list) and latest:
+                row = latest[0]
+                version = row.get("record_id") or row.get("queried_at")
+        except Exception:  # noqa: BLE001 — 版本探测失败时退化为不缓存
+            version = object()
+        key = (thread_id, actor_user_id, version)
+        if key in cache:
+            return cache[key]
         try:
             from Agent.runtime.research_digest import build_research_digest
-            digest = build_research_digest(research_store, thread_id, actor_user_id)
+            digest = build_research_digest(research_store, thread_id, actor_user_id) or ""
         except Exception as error:  # noqa: BLE001 — 摘要失败不阻断任务
             _LOG.warning("research digest skipped: %s", type(error).__name__)
-            return ""
-        return digest or ""
+            digest = ""
+        cache[key] = digest
+        return digest
 
     def current(self, *, run_id, thread_id, actor_user_id, execution_context=None):
         operation = self.service.operations.latest_for_run(run_id, actor_user_id)

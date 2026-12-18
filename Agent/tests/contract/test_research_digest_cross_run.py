@@ -69,7 +69,8 @@ def test_cross_run_digest_scans_beyond_single_page():
 
     text = build_research_digest(_Store(), "t-1", "u-1")
     assert text is not None
-    assert "25 条、25 个不同查询" in text
+    assert "25 条" in text
+    assert "25 个不同查询" in text
 
 
 def test_cross_run_digest_failure_returns_none():
@@ -96,3 +97,35 @@ def test_cross_run_digest_preserves_queried_time():
     text = build_research_digest(_Store(), "t-1", "u-1")
     assert text is not None
     assert "@2026-12-16" in text
+
+
+def test_digest_preserves_full_record_id():
+    rid = "12345678-1234-1234-1234-123456789abc"
+    class _Store:
+        def list_for_thread(self, **kwargs):
+            return [{"record_id": rid, "run_id": "run-1", "source": "query_heritage",
+                     "queried_at": "2026-12-17T10:00:00", "query": "测试",
+                     "result": {"result": {"count": 1}}}]
+
+    text = build_research_digest(_Store(), "t-1", "u-1")
+    assert text is not None
+    assert rid in text
+
+
+def test_digest_does_not_merge_distinct_route_modes():
+    class _Store:
+        def list_for_thread(self, **kwargs):
+            return [
+                {"record_id": "r1", "run_id": "run-1", "source": "lookup_travel_route",
+                 "queried_at": "2026-12-17T10:00:00",
+                 "query": {"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+                 "result": {"result": {"capability": {"state": "available"}}}},
+                {"record_id": "r2", "run_id": "run-1", "source": "lookup_travel_route",
+                 "queried_at": "2026-12-17T10:00:00",
+                 "query": {"origin": "西安", "destination": "华阴", "transport_mode": "transit"},
+                 "result": {"result": {"capability": {"state": "available"}}}},
+            ]
+
+    text = build_research_digest(_Store(), "t-1", "u-1")
+    assert text is not None
+    assert "2 个不同查询" in text

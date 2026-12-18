@@ -205,20 +205,21 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
 _RESEARCH_DIGEST_CACHE_MISSING = object()
 
 
-def _research_digest_note(rt, thread_id):
-    """本会话已查资料摘要（跨 Run 研究记录的紧凑索引；provider 结果缓存在 rt）。"""
+def _research_digest_note(ctx):
+    """本会话已查资料摘要（跨 Run 研究记录的紧凑索引；缓存在 ctx，避免
+    frozen rt 在阶段作用域重建时丢失）。"""
+    rt = ctx.rt
     provider = getattr(rt, "research_digest_provider", None)
     if provider is None:
         return None
-    cache_key = "_research_digest_cache"
-    cached = getattr(rt, cache_key, _RESEARCH_DIGEST_CACHE_MISSING)
+    cached = getattr(ctx, "_research_digest_cache", _RESEARCH_DIGEST_CACHE_MISSING)
     if cached is _RESEARCH_DIGEST_CACHE_MISSING:
         try:
-            cached = provider(thread_id, rt.actor_user_id)
+            cached = provider(ctx.thread_id, rt.actor_user_id)
         except Exception as error:  # noqa: BLE001 — 摘要失败不阻断
             _LOG.warning("research digest provider failed: %s", type(error).__name__)
             cached = None
-        object.__setattr__(rt, cache_key, cached)
+        ctx._research_digest_cache = cached
     return cached
 
 
@@ -1239,8 +1240,10 @@ class AgentStepsMiddleware(AgentMiddleware):
         # C-a：已查资料摘要（跨 Run 研究记录的紧凑索引）。规划阶段每步
         # 注入，让模型直接复用已有查询与 record_id，避免反复 read_thread_research；
         # 摘要折叠重复查询并保留可用性/时间，rt 缓存会在新研究记录落库后失效。
-        if task is None:
-            digest_note = _research_digest_note(rt, ctx.thread_id)
+        model_steps_now = int(state.get("model_steps", 0))
+        if task is None and (model_steps_now <= 3
+                or (planning_active and model_steps_now % 5 == 0)):
+            digest_note = _research_digest_note(ctx)
         else:
             digest_note = None
         if digest_note:
@@ -2038,7 +2041,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             status = content.get("research_record_status")
             if isinstance(status, dict) and status.get("status") == "persisted":
                 try:
-                    object.__setattr__(rt, "_research_digest_cache", _RESEARCH_DIGEST_CACHE_MISSING)
+                    ctx._research_digest_cache = _RESEARCH_DIGEST_CACHE_MISSING
                 except Exception:  # noqa: BLE001
                     pass
                 break

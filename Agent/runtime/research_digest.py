@@ -66,14 +66,22 @@ def _row_identity(row) -> str:
 def _query_key(row) -> str:
     tool = str(row.get("source") or row.get("tool_name") or "")
     query = row.get("query")
-    if isinstance(query, dict):
-        for fields in _QUERY_FIELDS:
-            values = [str(query[key]).strip() for key in fields
-                      if query.get(key) not in (None, "")]
-            if values:
-                return tool + ":" + "→".join(values)
-    text = query.strip() if isinstance(query, str) else ""
-    return tool + ":" + text
+    try:
+        return tool + ":" + json.dumps(query, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return tool + ":" + str(query)
+
+
+def _usability_score(row) -> int:
+    source = row.get("source") or row.get("tool_name")
+    if source == "lookup_travel_route":
+        state = route_capability_state(row)
+        if state == "available":
+            return 2
+        if state == "degraded":
+            return 1
+        return 0
+    return 1
 
 
 def _result_brief(row) -> str:
@@ -100,7 +108,7 @@ def _result_brief(row) -> str:
     return "，".join(unique)[:48]
 
 
-def _entry(row, repeat_count: int = 1) -> str | None:
+def _entry(row, repeat_count: int = 1, mixed_unusable: bool = False) -> str | None:
     text = _query_text(row)[:52]
     if not text:
         return None
@@ -109,6 +117,8 @@ def _entry(row, repeat_count: int = 1) -> str | None:
     if (row.get("source") or row.get("tool_name")) == "lookup_travel_route":
         state = route_capability_state(row)
         marker = "" if state in _USABLE_STATES else "〔不可用〕"
+    if mixed_unusable and marker == "":
+        marker = "〔部分不可用〕"
     repeat = f" ×{repeat_count}轮" if repeat_count > 1 else ""
     brief = _result_brief(row)
     brief_text = f"（{brief}）" if brief else ""
@@ -116,23 +126,33 @@ def _entry(row, repeat_count: int = 1) -> str | None:
     time_text = f" @{str(queried_at)[:10]}" if isinstance(queried_at, str) and queried_at else ""
     if not record_id:
         return f"{marker}{text}{repeat}{brief_text}{time_text}"
-    return f"{marker}{text}{repeat}{brief_text}{time_text} ⇢ {record_id[:8]}"
+    return f"{marker}{text}{repeat}{brief_text}{time_text} ⇢ {record_id}"
 
 
 def _fetch_rows(research_store, thread_id, actor_user_id):
     rows = []
     seen: set[str] = set()
     offset = 0
+    import inspect
+
+    try:
+        params = inspect.signature(research_store.list_for_thread).parameters
+        supports_offset = ("offset" in params or
+                           any(p.kind == inspect.Parameter.VAR_KEYWORD
+                               for p in params.values()))
+    except (TypeError, ValueError):
+        supports_offset = True
     while len(rows) < _MAX_SCAN_RECORDS:
         try:
-            page = research_store.list_for_thread(
-                thread_id=thread_id, actor_user_id=actor_user_id,
-                limit=_PAGE_SIZE, offset=offset)
-        except TypeError:
-            page = research_store.list_for_thread(
-                thread_id=thread_id, actor_user_id=actor_user_id,
-                limit=_PAGE_SIZE)
-            offset = _MAX_SCAN_RECORDS
+            if supports_offset:
+                page = research_store.list_for_thread(
+                    thread_id=thread_id, actor_user_id=actor_user_id,
+                    limit=_PAGE_SIZE, offset=offset)
+            else:
+                page = research_store.list_for_thread(
+                    thread_id=thread_id, actor_user_id=actor_user_id,
+                    limit=_PAGE_SIZE)
+                offset = _MAX_SCAN_RECORDS
         except Exception as error:  # noqa: BLE001
             _LOG.warning("research digest fetch skipped: %s", type(error).__name__)
             return rows
@@ -181,15 +201,37 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
     entries: list[str] = []
     for key in group_order:
         group = groups[key]
-        entry = _entry(group[0], repeat_count=len(group))
+        best_index = 0
+        best_score = _usability_score(group[0])
+        for idx, row in enumerate(group[1:], 1):
+            score = _usability_score(row)
+            if score > best_score:
+                best_score = score
+                best_index = idx
+        representative = group[best_index]
+        mixed = any(_usability_score(row) == 0 for row in group) and any(
+            _usability_score(row) > 0 for row in group)
+        entry = _entry(representative, repeat_count=len(group),
+                       mixed_unusable=mixed)
         if entry:
             entries.append(entry)
         if len(entries) >= limit:
             break
     if not entries:
         return None
-    shown = "；".join(dict.fromkeys(entries).keys())[:max_chars]
-    return (f"本会话已查资料 {len(rows)} 条、{len(entries)} 个不同查询"
+    # 按条目边界截断，避免切断 record_id/查询文本。
+    shown_entries: list[str] = []
+    used = 0
+    for entry in entries:
+        addition = len(entry) + (1 if shown_entries else 0)
+        if shown_entries and used + addition > max_chars:
+            break
+        shown_entries.append(entry)
+        used += addition
+    if not shown_entries:
+        shown_entries = [entries[0][:max_chars]]
+    shown = "；".join(dict.fromkeys(shown_entries).keys())
+    return (f"本会话已查资料 {len(rows)} 条、{len(shown_entries)} 个不同查询"
             f"（{shown}）。〔不可用〕= 查询未成功（如地名歧义），不要引用其"
             "数字也不要再绑定；×N轮=同一查询在多轮中重复出现，优先复用最新"
             "记录，不要重新查询同一内容；其余已有结果可引用，确需原文时用"
