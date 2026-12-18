@@ -317,8 +317,10 @@ def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodgin
     ("北京市朝阳区", "长春市朝阳区", "different"),
     ("兰州市城关区", "拉萨市城关区", "different"),
     ("宝鸡市凤翔区", "宝鸡市陈仓区", "different"),
+    ("苏州市姑苏区", "苏州市吴中区", "different"),
     # 分支/站点限定词
     ("陕西历史博物馆", "陕西历史博物馆(秦汉馆)", "different"),
+    ("南京博物院", "南京博物院民国馆", "different"),
     ("大雁塔南广场", "大雁塔北广场", "different"),
     ("西安", "西安北站", "different"),
     # 名称修饰（括号内只是行政/方位修饰）不是分支
