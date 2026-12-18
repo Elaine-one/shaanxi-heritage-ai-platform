@@ -223,16 +223,25 @@ class ReportDeliveryService:
         """公开只读入口：工作稿就绪预测与报告保存使用同一份已验证研究记录。"""
         return self._research_records(thread_id, actor)
 
-    def _research_records(self, thread_id, actor):
-        """读取本会话研究记录；与就绪预测共用同一读取与来源核验实现。"""
+    def _research_records(self, thread_id, actor, *, plan_payload=None, cutoff=None):
+        """读取本会话研究记录；与就绪预测共用同一读取与来源核验实现。
+
+        有冻结来源时按“引用证据优先、冻结时点补充”读取（长会话下引用证据
+        不会因最新记录窗口而丢失，后续新增记录也不改变事实依据）。
+        """
         from Agent.orchestration.report_readiness import (
-            load_thread_research_records, verify_provider_records,
+            load_report_research_records, load_thread_research_records,
+            verify_provider_records,
         )
 
         store = getattr(self.persistence, "research_store", None)
         if store is None:
             return []
-        records = load_thread_research_records(store, thread_id, actor)
+        if plan_payload is not None:
+            records = load_report_research_records(
+                store, thread_id, actor, plan_payload, cutoff=cutoff)
+        else:
+            records = load_thread_research_records(store, thread_id, actor)
         return verify_provider_records(records, getattr(self.persistence, "event_store", None))
 
     def current_trip_facts(self, operation):
@@ -244,7 +253,9 @@ class ReportDeliveryService:
                 operation["source_revision_id"], operation["owner_user_id"])
             facts = build_simplified_trip_facts(
                 revision.payload,
-                self._research_records(operation["thread_id"], operation["owner_user_id"]))
+                self._research_records(operation["thread_id"], operation["owner_user_id"],
+                                       plan_payload=revision.payload,
+                                       cutoff=operation.get("created_at")))
             snapshot = operation.get("requirements_snapshot")
             requirements = snapshot.get("requirements") if isinstance(snapshot, Mapping) else None
             budget = requirements.get("budget_range") if isinstance(requirements, Mapping) else None
@@ -264,7 +275,9 @@ class ReportDeliveryService:
         try:
             revision = self.persistence.plan_store.get_revision(
                 operation["source_revision_id"], operation["owner_user_id"])
-            records = self._research_records(operation["thread_id"], operation["owner_user_id"])
+            records = self._research_records(
+                operation["thread_id"], operation["owner_user_id"],
+                plan_payload=revision.payload, cutoff=operation.get("created_at"))
             facts = build_simplified_trip_facts(revision.payload, records)
             days = build_simplified_days(revision.payload, records, facts=facts)
             return [{"day": day["day"], "activity_title": item["title"],
@@ -317,7 +330,8 @@ class ReportDeliveryService:
                 "kind": "report_content_structure",
                 "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿`、`## 预算`、"
                              "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
-        research = self._research_records(thread_id, actor)
+        research = self._research_records(thread_id, actor, plan_payload=plan_payload,
+                                          cutoff=operation.get("created_at"))
         facts = build_simplified_trip_facts(plan_payload, research)
         days = build_simplified_days(plan_payload, research, facts=facts)
         assessment, assessment_details = assess_simplified_report(plan, days, goal, facts=facts)

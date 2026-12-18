@@ -1913,3 +1913,112 @@ def test_trip_facts_rejects_route_after_mode_change():
     facts = build_trip_facts(payload, records)
     assert facts["route"]["status"] == "unavailable"
     assert facts["route"]["unverified"][0]["reason"] == "route_record_mode_mismatch"
+
+
+class _WindowStore:
+    """模拟研究存储的 newest-first 分页与过滤（单页上限 20）。"""
+
+    def __init__(self, rows):
+        self.rows = sorted(rows, key=lambda row: str(row.get("queried_at") or ""),
+                           reverse=True)
+        self.calls = []
+
+    def list_for_thread(self, *, thread_id, actor_user_id, limit=20, offset=0,
+                        tool_name=None, record_ids=None, query_text=None, targets=(),
+                        target_date=None):
+        self.calls.append({"limit": limit, "offset": offset, "tool_name": tool_name,
+                           "record_ids": list(record_ids or ()), "query_text": query_text})
+        rows = list(self.rows)
+        if tool_name:
+            rows = [row for row in rows
+                    if (row.get("source") or row.get("tool_name")) == tool_name]
+        if record_ids:
+            wanted = set(record_ids)
+            rows = [row for row in rows if row.get("record_id") in wanted]
+        if query_text:
+            rows = [row for row in rows if query_text in json.dumps(
+                [row.get("query"), row.get("result")], ensure_ascii=False, default=str)]
+        return rows[offset:offset + limit]
+
+
+def _window_payload():
+    payload, records = _trip_payload()
+    payload["days"] = payload["days"][:1]
+    payload["requested_days"] = 1
+    item = payload["days"][0]["items"][0]
+    item["route_record_id"] = "r1"
+    item["observation_ids"] = ["r1"]
+    route = records[0]
+    route["queried_at"] = "2026-12-18T08:00:00+00:00"
+    route["query"].update({"origin": "108.939645,34.343207",
+                           "destination": "107.195212,34.347405"})
+    route["result"]["result"]["endpoints"] = {
+        "origin": {"name": "108.939645,34.343207", "admin_region": ""},
+        "destination": {"name": "107.195212,34.347405", "admin_region": ""}}
+    evidence = [
+        {"record_id": "d1", "source": "amap_maps_search_detail",
+         "queried_at": "2026-12-18T07:00:00+00:00", "query": {"id": "XY"},
+         "result": {"name": "咸阳市", "location": "108.939645,34.343207"}},
+        {"record_id": "d2", "source": "amap_maps_search_detail",
+         "queried_at": "2026-12-18T07:01:00+00:00", "query": {"id": "FX"},
+         "result": {"name": "宝鸡市凤翔区", "location": "107.195212,34.347405"}},
+    ]
+    return payload, route, evidence
+
+
+def test_report_records_keep_referenced_evidence_beyond_window():
+    """已冻结工作稿引用的路线与其坐标证据不在最新 200 条内，也必须取回。"""
+    from Agent.orchestration.report_readiness import (
+        load_report_research_records, load_thread_research_records)
+
+    payload, route, evidence = _window_payload()
+    decoys = [{"record_id": f"x{index}", "source": "amap_maps_text_search",
+               "queried_at": f"2026-12-18T09:{index // 60:02d}:{index % 60:02d}+00:00",
+               "query": {"keywords": f"无关{index}"}, "result": {"pois": []}}
+              for index in range(220)]
+    store = _WindowStore([route, *evidence, *decoys])
+    newest = load_thread_research_records(store, "thread-1", "actor-1")
+    assert "r1" not in {row["record_id"] for row in newest}
+    frozen = load_report_research_records(store, "thread-1", "actor-1", payload)
+    ids = {row["record_id"] for row in frozen}
+    assert {"r1", "d1", "d2"} <= ids
+    facts = build_trip_facts(payload, frozen)
+    assert facts["route"]["rows"][0]["distance_km"] == 100
+
+
+def test_report_records_exclude_post_freeze_research():
+    """冻结之后新增的同名异地记录不得改变已冻结报告的事实依据。"""
+    from Agent.orchestration.report_readiness import load_report_research_records
+
+    payload, route, evidence = _window_payload()
+    conflict = {"record_id": "d3", "source": "amap_maps_search_detail",
+                "queried_at": "2026-12-18T09:00:00+00:00", "query": {"id": "LY"},
+                "result": {"name": "咸阳市", "location": "112.454000,34.619000"}}
+    store = _WindowStore([route, *evidence, conflict])
+    frozen = load_report_research_records(
+        store, "thread-1", "actor-1", payload, cutoff="2026-12-18T08:30:00+00:00")
+    assert "d3" not in {row["record_id"] for row in frozen}
+    assert build_trip_facts(payload, frozen)["route"]["rows"][0]["distance_km"] == 100
+    unfrozen = load_report_research_records(store, "thread-1", "actor-1", payload)
+    assert "d3" in {row["record_id"] for row in unfrozen}
+    assert build_trip_facts(payload, unfrozen)["route"]["unverified"][0]["reason"] == (
+        "route_record_direction_mismatch")
+
+
+def test_report_records_supplement_scan_is_bounded():
+    """冻结时点过滤不得退化为无界扫描：原始读取量有上限。"""
+    from Agent.orchestration.report_readiness import load_report_research_records
+
+    payload = _payload()
+    rows = [{"record_id": f"x{index}", "source": "amap_maps_text_search",
+             "queried_at": f"2026-12-18T10:{index // 60 % 60:02d}:{index % 60:02d}+00:00",
+             "query": {"keywords": f"无关{index}"}, "result": {"pois": []}}
+            for index in range(1000)]
+    store = _WindowStore(rows)
+    records = load_report_research_records(
+        store, "thread-1", "actor-1", payload, cutoff="2026-12-01T00:00:00+00:00")
+    assert records == []
+    assert len(store.calls) == 20  # 400 条原始记录上限 / 每页 20
+    plain = _WindowStore(rows)
+    assert len(load_report_research_records(plain, "thread-1", "actor-1", payload)) == 200
+    assert len(plain.calls) == 10

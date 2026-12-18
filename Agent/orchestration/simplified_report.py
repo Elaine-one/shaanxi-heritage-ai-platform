@@ -189,8 +189,11 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     return facts
 
 
-def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
-    """验证一条交通路线记录；只有起终点/方式一致才返回距离。"""
+def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict | None, str | None]:
+    """验证一条交通路线记录；只有起终点/方式一致才返回距离。
+
+    ``coordinate_index`` 由调用方一次构建并共用（报告级，不是逐活动重建）。
+    """
     key = item.get("route_record_id")
     record = records.get(key) if key else None
     if not record:
@@ -201,9 +204,7 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
     query = _record_query(record)
     # 与工作稿编辑层同源：端点以 provider 实际解析结果为准，查询原文
     # 同名巧合不能把别处的测量安到这段上。
-    from Agent.domain.itinerary.place_identity import normalize_coordinate_text
-    from Agent.domain.research.usability import (
-        place_coordinate_index, route_endpoint_compatible, route_query_endpoints)
+    from Agent.domain.research.usability import route_endpoint_compatible, route_query_endpoints
     endpoints_query = route_query_endpoints({"query": query, "result": record.get("result")})
     # 只有 driving/public_transit 有对应 provider 模式；rail/walking/flight
     # 与工作稿编辑层同口径（编辑层只核对起终点、不做模式比较），否则这些
@@ -212,17 +213,9 @@ def _route_fact(item: dict, records: dict) -> tuple[dict | None, str | None]:
                      "public_transit": "public_transport"}.get(item.get("mode"))
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
-    pairs = ((endpoints_query.get("origin"), origin),
-             (endpoints_query.get("destination"), destination))
-    # 只有端点里真的出现坐标时才需要建索引；索引一次建成，起终点共用。
-    index = None
-    if any(normalize_coordinate_text(recorded) is not None
-           or normalize_coordinate_text(expected) is not None
-           for recorded, expected in pairs):
-        index = place_coordinate_index(
-            records.values() if isinstance(records, Mapping) else records or ())
-    if not all(route_endpoint_compatible(recorded, expected, index=index)
-               for recorded, expected in pairs):
+    if not all(route_endpoint_compatible(recorded, expected, index=coordinate_index)
+               for recorded, expected in ((endpoints_query.get("origin"), origin),
+                                          (endpoints_query.get("destination"), destination))):
         return None, "route_record_direction_mismatch"
     if expected_mode is not None and query.get("transport_mode") != expected_mode:
         return None, "route_record_mode_mismatch"
@@ -371,6 +364,9 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     provider_km = synthetic_km = unknown_km = 0.0
     provider_count = synthetic_count = unknown_count = 0
     transport_count = 0
+    # 坐标关联索引整篇只建一次（记录多时也不逐活动重复扫描）。
+    from Agent.domain.research.usability import place_coordinate_index
+    coordinate_index = place_coordinate_index(records.values())
     for day in plan.days:
         for item in day.items:
             if item.kind != "transport":
@@ -391,7 +387,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 "mode": item.mode,
                 "origin": item.origin.model_dump() if item.origin else None,
                 "destination": item.destination.model_dump() if item.destination else None,
-            }, records)
+            }, records, coordinate_index)
             if route is None:
                 unverified.append({"day": day.day_index, "activity_id": item.activity_id,
                                    "title": item.title,

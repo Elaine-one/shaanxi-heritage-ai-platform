@@ -2489,3 +2489,37 @@ async def test_coordinate_evidence_queries_cached_across_activities(composition)
                     if call.get("tool_name") == "amap_maps_search_detail"
                     and call.get("query_text") == "西安"]
     assert [call.get("offset") for call in detail_calls] == [0, 20]
+
+
+@pytest.mark.asyncio
+async def test_coordinate_evidence_survives_long_history_into_report(composition):
+    """>200 条后续记录后：工作稿绑定有效，报告读取仍取回该证据并消费。"""
+    from Agent.orchestration.report_readiness import (
+        load_report_research_records, load_thread_research_records)
+    from Agent.orchestration.simplified_report import build_trip_facts
+
+    _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_location", query={"place": "西安"},
+        result={"result": {"location": {
+            "name": "陕西省西安市", "longitude": "108.939645", "latitude": "34.343207",
+            "admin_region": "陕西省西安市", "source": "provider"}}})
+    route_id = _record_route(composition, "108.939645,34.343207", "106.872525,34.890975")
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "陇县社火广场")]}])
+    assert result.ok, result.error_message
+    revision = saved(composition, result)
+    assert revision.payload["days"][0]["items"][0]["route_record_id"] == route_id
+    for index in range(220):
+        composition.persistence.research_store.record(
+            thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+            tool_name="amap_maps_text_search", query={"keywords": f"无关检索{index}"},
+            result={"pois": []})
+    store = composition.persistence.research_store
+    newest = load_thread_research_records(store, THREAD, ACTOR)
+    assert route_id not in {row["record_id"] for row in newest}
+    frozen = load_report_research_records(store, THREAD, ACTOR, revision.payload)
+    assert route_id in {row["record_id"] for row in frozen}
+    facts = build_trip_facts(revision.payload, frozen)
+    assert facts["route"]["rows"][0]["distance_km"] == 12.3

@@ -8,10 +8,13 @@ return 等）只在报告请求形成目标后评估，不属于这里。
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from Agent.core.contracts import EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
+from Agent.domain.itinerary.place_identity import normalize_coordinate_text
+from Agent.domain.research.usability import coordinate_evidence_rows, route_query_endpoints
 from Agent.orchestration.simplified_report import (
     assess_report,
     build_report_days,
@@ -19,6 +22,8 @@ from Agent.orchestration.simplified_report import (
 )
 
 _MAX_RESEARCH_RECORDS = 200
+#: 补充记录的最大原始扫描量（冻结时点过滤时允许跳过至多同等数量的新记录）。
+_MAX_RESEARCH_SCAN = 2 * _MAX_RESEARCH_RECORDS
 _LOG = logging.getLogger(__name__)
 
 
@@ -126,6 +131,136 @@ def load_thread_research_records(store, thread_id, actor_user_id, *,
     return records
 
 
+def referenced_record_ids(plan_payload) -> list[str]:
+    """冻结工作稿中明确引用的研究记录 id（路线与观察证据，去重保序）。"""
+    ids: list[str] = []
+
+    def add(value):
+        if isinstance(value, str) and value.strip() and value.strip() not in ids:
+            ids.append(value.strip())
+
+    def walk(value):
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                if key == "route_record_id":
+                    add(item)
+                elif key == "observation_ids" and isinstance(item, (list, tuple)):
+                    for entry in item:
+                        add(entry)
+                else:
+                    walk(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+
+    walk(plan_payload)
+    return ids
+
+
+def _coordinate_evidence_names(plan_payload, records) -> list[str]:
+    """冻结工作稿中“路线端点是坐标、工作稿端点是地名”的地名（去重保序）。"""
+    by_id = {row.get("record_id"): row for row in records
+             if isinstance(row, Mapping) and row.get("record_id")}
+    try:
+        plan = ActivityPlan.from_payload(plan_payload)
+    except Exception:  # noqa: BLE001 — 非法历史载荷不做推断
+        return []
+    names: list[str] = []
+    for day in plan.days:
+        for item in day.items:
+            if item.kind != "transport" or not item.route_record_id:
+                continue
+            endpoints = route_query_endpoints(by_id.get(item.route_record_id) or {})
+            for side, place in (("origin", item.origin), ("destination", item.destination)):
+                if place is None or not place.name.strip():
+                    continue
+                name = place.name.strip()
+                if (normalize_coordinate_text(endpoints.get(side)) is not None
+                        and normalize_coordinate_text(name) is None
+                        and name not in names):
+                    names.append(name)
+    return names
+
+
+def load_report_research_records(store, thread_id, actor_user_id, plan_payload,
+                                 *, cutoff=None, limit=_MAX_RESEARCH_RECORDS):
+    """报告事实依据：冻结工作稿引用的证据优先，其余按冻结时点补充。
+
+    - 明确引用的 ``record_id`` 必须取回：长会话里它们可能已不在最新一页
+      窗口内，丢失会让已绑定的路线/项目证据在报告中变成“未核实”；
+    - 坐标关联依赖的 POI 详情/地点解析证据按地名定向读取，分页不完整时
+      不采信（:func:`coordinate_evidence_rows`）；
+    - ``cutoff``（报告冻结时点）之后新增的记录不参与，后续研究不得改变
+      已冻结报告的事实依据。
+    """
+    if store is None:
+        return []
+    records: list[dict] = []
+    seen: set[str] = set()
+
+    def append(rows):
+        for row in rows or ():
+            if not isinstance(row, Mapping):
+                continue
+            row = dict(row)
+            identity = str(row.get("record_id") or id(row))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            records.append(row)
+
+    referenced = referenced_record_ids(plan_payload)
+    for start in range(0, len(referenced), 20):
+        chunk = referenced[start:start + 20]
+        try:
+            append(store.list_for_thread(thread_id=thread_id, actor_user_id=actor_user_id,
+                                         record_ids=chunk, limit=20))
+        except Exception as exc:  # noqa: BLE001 — 引用证据读取失败按缺失处理
+            _LOG.warning("report evidence read failed thread=%s type=%s",
+                         thread_id, type(exc).__name__)
+
+    cutoff_at = _utc_time(cutoff) if cutoff else None
+
+    def keep(row):
+        if cutoff_at is None:
+            return True
+        row_at = _utc_time(row.get("queried_at"))
+        return row_at is None or row_at <= cutoff_at
+
+    def lister(**filters):
+        return store.list_for_thread(thread_id=thread_id, actor_user_id=actor_user_id,
+                                     **filters)
+
+    for name in _coordinate_evidence_names(plan_payload, records):
+        try:
+            rows, complete = coordinate_evidence_rows(lister, name, keep=keep)
+        except Exception as exc:  # noqa: BLE001
+            _LOG.warning("coordinate evidence read failed thread=%s type=%s",
+                         thread_id, type(exc).__name__)
+            continue
+        if complete:
+            append(rows)
+
+    # 补充其余记录：newest-first 读取并跳过冻结时点之后的新增记录。扫描量有界
+    # （引用证据与坐标证据已单独取回，补充信息可降级，不得退化为全表扫描）。
+    offset, added, scanned = 0, 0, 0
+    while added < limit and scanned < _MAX_RESEARCH_SCAN:
+        try:
+            batch = lister(limit=20, offset=offset)
+        except Exception:  # noqa: BLE001
+            break
+        if not batch:
+            break
+        scanned += len(batch)
+        before = len(records)
+        append(row for row in batch if keep(row))
+        added += len(records) - before
+        if len(batch) < 20:
+            break
+        offset += 20
+    return records
+
+
 def predict_report_readiness(plan_payload, research_records):
     """返回工作稿作为报告来源的三态预测（不含报告目标核心要求）。"""
     if not plan_payload:
@@ -148,7 +283,7 @@ def predict_report_readiness(plan_payload, research_records):
 
 def predict_thread_report_readiness(store, thread_id, actor_user_id, plan_payload,
                                    *, event_store=None):
-    records = load_thread_research_records(store, thread_id, actor_user_id)
+    records = load_report_research_records(store, thread_id, actor_user_id, plan_payload)
     if event_store is not None:
         records = verify_provider_records(records, event_store)
     return predict_report_readiness(plan_payload, records)
