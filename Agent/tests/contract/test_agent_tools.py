@@ -239,6 +239,19 @@ class TestStartPlanningTool:
         assert second["draft_id"] == first["draft_id"]
         assert second["version"] == 1
 
+    def test_existing_draft_accepts_same_numeric_forms_as_new_draft(self):
+        """同一输入不能因草稿是否已存在而时好时坏：`2人`/`两天` 在两个
+        分支都必须归一化后交给领域校验（回归：既有草稿分支曾用原始值）。"""
+        store = FakeDraftStore()
+        tool = build_start_planning_tool(lambda: store)
+        asyncio.run(tool.func(actor_user_id="u1", thread_id="t1"))
+        out = asyncio.run(tool.func(
+            actor_user_id="u1", thread_id="t1",
+            fields={"companion_count": "2人", "travel_days": "两天"}))
+        assert out["created"] is False
+        assert store._draft.requirements.value_of("companion_count") == 2
+        assert store._draft.requirements.value_of("travel_days") == 2
+
     @pytest.mark.parametrize("kwargs", [
         {"thread_id": "t1"},
         {"actor_user_id": "u1"},

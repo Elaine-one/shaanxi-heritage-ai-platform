@@ -387,10 +387,13 @@ def build_start_planning_tool(
             selected_ids=(), today=date.today(),
         )
         if fields:
+            # 两个分支（新建/既有草稿）必须看到同一份归一化值：否则
+            # `2人` 在新草稿可用、在既有草稿被领域严格校验拒绝。
+            fields = _normalize_numeric_fields(fields)
             try:
                 draft = TravelPlanningCoordinator.apply_updates(draft, [
                     {'field': key, 'value': value, 'source': 'user_input'}
-                    for key, value in _normalize_numeric_fields(fields).items()
+                    for key, value in fields.items()
                 ])
             except FieldSpecError as error:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
