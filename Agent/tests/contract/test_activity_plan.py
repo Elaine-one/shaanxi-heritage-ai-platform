@@ -298,3 +298,55 @@ def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodgin
     assert cov["unplaced_nights"] == 1
     with pytest.raises(ValidationError):
         parse([{"day_index": 1, "items": [activity("rest", title="休息", nights=2)]}])
+
+
+@pytest.mark.parametrize("left,right,expected", [
+    # 同一地点的不同行政区写法（本轮 ACCEPT2 真实冲突）
+    ("西安", "西安市", "same"),
+    ("西安市", "陕西省西安市", "same"),
+    ("咸阳市", "咸阳", "same"),
+    # 行政区前缀 + 自然名（复审指出的过严回归）
+    ("陕西省西安市碑林区城墙", "西安城墙", "same"),
+    ("陕西省渭南市韩城市韩城古城", "韩城古城", "same"),
+    # 上下级范围：城市 ⊃ 区县/POI，省 ⊃ 市
+    ("陕西省西安市雁塔区", "西安", "contains"),
+    ("宝鸡市", "宝鸡青铜器博物院", "contains"),
+    # 省名与市名之间没有显式行政归属：不猜测（由 provider 行政区证据判定）
+    ("陕西省", "西安市", "unknown"),
+    # 同名异地的行政区（复审指出的过宽）
+    ("北京市朝阳区", "长春市朝阳区", "different"),
+    ("兰州市城关区", "拉萨市城关区", "different"),
+    ("宝鸡市凤翔区", "宝鸡市陈仓区", "different"),
+    # 分支/站点限定词
+    ("陕西历史博物馆", "陕西历史博物馆(秦汉馆)", "different"),
+    ("大雁塔南广场", "大雁塔北广场", "different"),
+    ("西安", "西安北站", "different"),
+    # 名称修饰（括号内只是行政/方位修饰）不是分支
+    ("宝鸡民俗博物馆", "宝鸡民俗博物馆（市区）", "same"),
+])
+def test_place_relation_classifies_identity_containment_and_conflicts(left, right, expected):
+    from Agent.domain.itinerary.place_identity import place_relation
+    assert place_relation(left, right) == expected
+    assert place_relation(right, left) == expected
+
+
+def test_route_endpoint_accepts_containment_but_not_province_scope():
+    from Agent.domain.itinerary.place_identity import same_route_endpoint
+    # 到区县的测量可以用于以城市为端点的活动（返程绑定真实场景）
+    assert same_route_endpoint("陕西省西安市雁塔区", "西安") is True
+    # 省级范围太粗，不能把「陕西省」的测量安到「西安市」
+    assert same_route_endpoint("陕西省", "西安市") is False
+    # 分支与同名区县仍拒绝
+    assert same_route_endpoint("陕西历史博物馆", "陕西历史博物馆秦汉馆") is False
+    assert same_route_endpoint("北京市朝阳区", "长春市朝阳区") is False
+
+
+def test_position_chain_accepts_admin_equivalent_landing_and_rejects_branch():
+    # 西安 → 西安市：同一城市的不同写法不再阻断位置链
+    plan = parse([dict(day_index=1, items=[transport("西安市", "宝鸡市")])],
+                 departure=place("西安"))
+    assert plan.days[0].items[0].origin.name == "西安市"
+    # 同名的馆区分支仍是硬冲突
+    with pytest.raises(ValidationError):
+        parse([dict(day_index=1, items=[transport("陕西历史博物馆秦汉馆", "宝鸡市")])],
+              departure=place("陕西历史博物馆"))

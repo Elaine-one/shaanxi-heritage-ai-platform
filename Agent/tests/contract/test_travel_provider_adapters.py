@@ -353,6 +353,35 @@ class TestAmapGeocodingAdapter:
         assert resolution.location is None
         assert len(resolution.candidates) == 2
 
+    def test_same_name_district_candidates_resolve_to_city(self):
+        # 真实 ACCEPT2 候选形状：「西安」既可能是陕西省西安市，也可能是
+        # 黑龙江/吉林的同名市辖区。地级市候选唯一可判定，不该整体判歧义。
+        payload = {
+            "status": "1", "count": "3",
+            "geocodes": [
+                {"formatted_address": "陕西省西安市", "province": "陕西省",
+                 "city": "西安市", "location": "108.939645,34.343207"},
+                {"formatted_address": "黑龙江省牡丹江市西安区",
+                 "province": "黑龙江省", "city": "牡丹江市", "district": "西安区",
+                 "location": "129.616021,44.577611"},
+                {"formatted_address": "吉林省辽源市西安区",
+                 "province": "吉林省", "city": "辽源市", "district": "西安区",
+                 "location": "125.149488,42.927252"},
+            ],
+        }
+        async def run():
+            adapter = self._adapter(
+                lambda request: httpx.Response(200, json=payload)
+            )
+            resolution = await adapter.resolve_location("西安")
+            await adapter.aclose()
+            return resolution
+
+        resolution = asyncio.run(run())
+        assert resolution.capability.state is CapabilityState.AVAILABLE
+        assert resolution.location.admin_region == "陕西省西安市"
+        assert resolution.candidates == ()
+
     def test_zero_results_is_failed_resolution_not_fake(self):
         payload = {"status": "1", "count": "0", "geocodes": []}
         async def run():

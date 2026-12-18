@@ -10,8 +10,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+import re
+
 from .opening_hours import opening_conflict
-from .place_identity import _place_variants
+from .place_identity import same_place_identity, same_route_place
 
 
 class PositionChainConflict(ValueError):
@@ -486,6 +488,26 @@ def delivery_gap_fields(kind: str | None) -> tuple[str, ...]:
 
 _IMPLICIT_MOVE_LIMIT = 20
 
+#: 不透明地点标识（provider POI id、geo:坐标）：纯 ASCII 数字/字母/分隔符。
+#: 两个**不同**的不透明标识代表两个不同地点，名称只是标签，不能据此合并。
+_OPAQUE_PLACE_ID = re.compile(r"^[A-Za-z0-9:_.-]{4,}$")
+
+
+def same_place_reference(left: Place, right: Place) -> bool:
+    """同一地点的引用判定（位置链/落点比较用）。
+
+    逐字 place_id 相同 → 同一地点；两个不同的不透明 provider 标识 →
+    不同地点（同名的两个 POI 不能互相顶替）；其余（自然名/行政区名/
+    geo 坐标与名称混用）按名称的领域语义判定**同一地点**（``西安``/
+    ``西安市``/``陕西省西安市`` 等价；行政区上下级、分支限定词、
+    跨城市同名区县都不算同一点）。
+    """
+    if left.place_id == right.place_id:
+        return True
+    if _OPAQUE_PLACE_ID.match(left.place_id) and _OPAQUE_PLACE_ID.match(right.place_id):
+        return False
+    return same_place_identity(left.name, right.name)
+
 
 def analyze_position_chain(days, departure):
     """位置链分析：硬冲突（交通起点不符）与隐式移动分开返回。
@@ -511,7 +533,7 @@ def analyze_position_chain(days, departure):
             if item.kind == "transport":
                 origin = item.origin
                 if (current is not None and origin is not None
-                        and current.place_id != origin.place_id):
+                        and not same_place_reference(current, origin)):
                     conflict_count += 1
                     if len(conflicts) < 20:
                         conflicts.append({
@@ -529,7 +551,7 @@ def analyze_position_chain(days, departure):
                 continue
             place = item.place
             if place is not None:
-                if current is not None and current.place_id != place.place_id:
+                if current is not None and not same_place_reference(current, place):
                     implicit_count += 1
                     if len(implicit_moves) < _IMPLICIT_MOVE_LIMIT:
                         implicit_moves.append({
@@ -592,11 +614,11 @@ class ActivityPlan(Value):
             if registered is not None:
                 # 同一 place_id 的名称按领域语义等价判定（西安/西安市/陕西省
                 # 西安市是同一地点的不同写法；用户原表达保留在各条目里，不做
-                # 字符串改写）。带分支限定词（大雁塔南/北广场）仍判冲突——
-                # place_id 相同而分支不同说明有一处用错了地点。
-                reg_variants = set(_place_variants(registered))
-                name_variants = set(_place_variants(place.name))
-                if registered != place.name and not (reg_variants & name_variants):
+                # 字符串改写）。带分支限定词（大雁塔南/北广场、陕历博/秦汉馆）
+                # 或跨城市同名区县（北京朝阳区/长春朝阳区）仍判冲突——
+                # place_id 相同而地点不同说明有一处用错了地点。
+                if registered != place.name and not same_route_place(
+                        registered, place.name):
                     row = next((item for item in identity_conflicts
                                 if item["place_id"] == place.place_id), None)
                     if row is None:

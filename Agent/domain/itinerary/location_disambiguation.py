@@ -78,10 +78,16 @@ class AmbiguityDecision:
 
 
 def _is_city_level(candidate: LocationRef) -> bool:
-    """候选是否为市/省级结果（name 与 admin_region 相等，无下级区县）。"""
+    """候选是否为市/省级结果（name 与 admin_region 相等，无下级区县）。
+
+    ``admin_region`` 由 province+city+district 拼接，区县级的 name 也会与它
+    相等（``黑龙江省牡丹江市西安区``）；末级是区县/乡镇时不算城市级。
+    """
     region = (candidate.admin_region or "").strip()
     name = (candidate.name or "").strip()
-    return bool(region) and name == region
+    if not region or name != region:
+        return False
+    return not region.endswith(("区", "县", "旗", "镇", "乡"))
 
 
 def province_of(admin_region: str) -> str:

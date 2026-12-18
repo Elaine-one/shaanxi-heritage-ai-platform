@@ -25,6 +25,7 @@ from typing import Sequence
 import httpx
 
 from Agent.core.contracts import ErrorCode
+from Agent.domain.itinerary.location_disambiguation import disambiguate_candidates
 from Agent.domain.itinerary.travel_planning import (
     CapabilityState,
     CapabilityStatus,
@@ -241,6 +242,17 @@ class AmapGeocodingAdapter(_AmapRestBase):
                     CapabilityState.AVAILABLE, self.provider_name,
                 ),
                 location=candidates[0],
+            )
+        # 多候选不等于无解：同名市辖区（如「西安」的黑龙江省/吉林省「西安区」）
+        # 与地级市可以靠候选自身结构确定性区分。只有打分给不出唯一解时才把
+        # 决定权交回上游（模型仲裁或用户确认），绝不任选。
+        decision = disambiguate_candidates(candidates)
+        if decision.resolved:
+            return LocationResolution(
+                capability=_capability(
+                    CapabilityState.AVAILABLE, self.provider_name,
+                ),
+                location=decision.location,
             )
         return LocationResolution(
             capability=_capability(
