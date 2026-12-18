@@ -65,8 +65,10 @@ async def test_same_query_different_wording_reuses_result():
         _Call("amap_maps_text_search", {"city": "渭南市", "keywords": "华阴老腔"}, "c2"), **RUN)
     third = await executor.execute_one(
         _Call("amap_maps_text_search", {"city": "渭南", "keywords": " 华阴 老腔 "}, "c3"), **RUN)
-    assert inner.calls == ["c1"]          # 只真正执行一次
-    assert executor.cache_hits == 2
+    # 末尾 "市" 不再折叠：避免西安/西安市被误判为同一查询而阻断纠错；
+    # 空白差异仍折叠。
+    assert inner.calls == ["c1", "c2"]    # "渭南市" 不再命中 "渭南" 的缓存
+    assert executor.cache_hits == 1
     assert second.tool_call_id == "c2"    # 每次调用仍返回自己的 id
     assert third.content["cache_hit"] is True
     assert first.content.get("cache_hit") is None

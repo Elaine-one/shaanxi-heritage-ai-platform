@@ -15,7 +15,7 @@ from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
 )
-from Agent.domain.itinerary.place_identity import same_route_endpoint, same_route_place
+
 from Agent.domain.research.usability import (route_endpoint_compatible, route_observation_usable,
     route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
@@ -260,11 +260,20 @@ def _auto_route_record_id(persistence, draft, actor, data):
     expected_origin, expected_dest = origin.get("name"), dest.get("name")
     if not expected_origin or not expected_dest:
         return None
+    rows = []
     try:
-        rows = lister(thread_id=draft.thread_id, actor_user_id=actor, limit=100)
+        offset = 0
+        while offset < 200:
+            batch = lister(thread_id=draft.thread_id, actor_user_id=actor,
+                           limit=20, offset=offset)
+            rows.extend(batch or ())
+            if not batch or len(batch) < 20:
+                break
+            offset += 20
     except Exception:  # noqa: BLE001 — 自动绑定读取失败时保持缺省（不阻断编辑）
         return None
-    route_rows = [row for row in (rows or ()) if (row.get("tool_name") or row.get("source")) == "lookup_travel_route"]
+    route_rows = [row for row in rows if isinstance(row, Mapping)
+                  and (row.get("tool_name") or row.get("source")) == "lookup_travel_route"]
     matches, signatures = [], set()
     for row in route_rows:
         query = row.get("query") if isinstance(row, Mapping) else None
@@ -273,9 +282,8 @@ def _auto_route_record_id(persistence, draft, actor, data):
         # 端点以 provider 实际解析结果为准：查询原文微调不算新查询，但
         # 同名地点被解析到别的城市时不能被当成同一段路线。
         endpoints = route_query_endpoints(row)
-        all_rows = rows
-        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin, all_rows)
-                and route_endpoint_compatible(endpoints.get("destination"), expected_dest, all_rows)
+        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin, rows)
+                and route_endpoint_compatible(endpoints.get("destination"), expected_dest, rows)
                 and query.get("transport_mode", "self_driving") == expected_mode):
             continue
         # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
@@ -395,8 +403,14 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                     "transport_mode": query.get("transport_mode", "self_driving")}
         thread_records = []
         try:
-            thread_records = list(persistence.research_store.list_for_thread(
-                thread_id=draft.thread_id, actor_user_id=actor, limit=200))
+            offset = 0
+            while offset < 200:
+                batch = persistence.research_store.list_for_thread(
+                    thread_id=draft.thread_id, actor_user_id=actor, limit=20, offset=offset)
+                thread_records.extend(batch or ())
+                if not batch or len(batch) < 20:
+                    break
+                offset += 20
         except Exception:  # noqa: BLE001
             thread_records = []
         if (not record or record["tool_name"] != "lookup_travel_route"

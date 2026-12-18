@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """Run 内工具结果复用（tool result cache）。
 
-同一 Run 中常有同一查询的改写重复（如城市名带/不带"市"、地名加行政区
-前缀）。``loop_detection.extract_fingerprint`` 负责识别同一查询，本模块
+同一 Run 中常有同一查询的改写重复（如地名加行政区前缀；末尾"市"不再折叠，避免西安/西安市被误判同一查询）。``loop_detection.extract_fingerprint`` 负责识别同一查询，本模块
 负责识别后直接复用上次结果，避免重复执行与重复计费。
 
 工作稿与研究记录的重复读取按运行内版本复用：首次或显式 ``force=true``

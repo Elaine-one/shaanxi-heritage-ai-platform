@@ -29,7 +29,7 @@ from Agent.domain.itinerary.activity_plan import (
     lodging_coverage,
 )
 from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
-from Agent.domain.itinerary.place_identity import same_route_endpoint as _same_route_endpoint
+
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.orchestration.place_scope import place_scope_from_records

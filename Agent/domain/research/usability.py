@@ -11,7 +11,8 @@ from typing import Mapping
 
 from Agent.domain.itinerary.place_identity import same_route_endpoint
 
-__all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints"]
+__all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
+            "place_coordinate_index", "route_endpoint_compatible"]
 
 
 def _route_payload(row) -> Mapping:
@@ -93,7 +94,7 @@ def place_coordinate_index(records) -> dict:
     只接受 provider 已核实的 POI 详情或地点解析记录；坐标字符串本身不
     能证明实体相同，但可作为路线端点与工作稿地点之间的**候选关联**。
     """
-    index = {}
+    collected = {}
     for row in records or ():
         tool_name = row.get("tool_name") if isinstance(row, Mapping) else None
         if not isinstance(tool_name, str):
@@ -105,7 +106,7 @@ def place_coordinate_index(records) -> dict:
             name = result.get("name")
             coord = _coord_text_from_location(result)
             if isinstance(name, str) and name.strip() and coord:
-                index[name.strip()] = coord
+                collected.setdefault(name.strip(), set()).add(coord)
         elif tool_name in {"lookup_travel_location"}:
             query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
             place = query.get("place")
@@ -113,10 +114,12 @@ def place_coordinate_index(records) -> dict:
             coord = _coord_text_from_location(location)
             resolved_name = location.get("name") if isinstance(location, Mapping) else None
             if isinstance(place, str) and place.strip() and coord:
-                index[place.strip()] = coord
+                collected.setdefault(place.strip(), set()).add(coord)
             if isinstance(resolved_name, str) and resolved_name.strip() and coord:
-                index[resolved_name.strip()] = coord
-    return index
+                collected.setdefault(resolved_name.strip(), set()).add(coord)
+    # 同名地点对应多个不同坐标时视为歧义，不提供坐标关联，避免跨城/同名实体错绑。
+    return {name: next(iter(coords)) for name, coords in collected.items()
+            if len(coords) == 1}
 
 
 def _normalize_coord_key(value):
@@ -141,6 +144,8 @@ def route_endpoint_compatible(recorded, expected, records=None):
         return True
     recorded_coord = _normalize_coord_key(recorded)
     expected_coord = _normalize_coord_key(expected)
+    if recorded_coord is None and expected_coord is None:
+        return False
     index = place_coordinate_index(records) if records is not None else {}
     if recorded_coord is not None and expected_coord is None:
         expected_coord = _normalize_coord_key(index.get(str(expected).strip())) if isinstance(expected, str) else None
