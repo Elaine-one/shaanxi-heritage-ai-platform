@@ -390,3 +390,20 @@ def test_location_disambiguation_never_picks_on_tie_or_zero_score():
             ref("黑龙江省牡丹江市西安区", "黑龙江省牡丹江市西安区")]
     decision = disambiguate_candidates(city)
     assert decision.resolved and decision.location.admin_region == "陕西省西安市"
+
+
+def test_place_scope_semantic_fallback_accepts_city_suffix_variants_both_ways():
+    """归属键「西安」与计划写法「西安市」是同一城市；否则已核实的返程会退化成未知。"""
+    from Agent.domain.itinerary.activity_plan import Place
+    from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope
+
+    region = PlaceRegion(city="西安市", province="陕西省", confidence="verified",
+                         source="verified_research")
+    departure = Place(name="西安", place_id="西安")
+    destination = Place(name="西安市", place_id="xian")
+    scope = PlaceScope(regions={"西安": region})
+    assert scope.membership(destination, departure) == "departure"
+    assert scope.confidence_of(destination, departure) == "verified"
+    # 反向包含仍不得把城内具体地点误配到城市归属。
+    reverse = PlaceScope(regions={"西安市": region})
+    assert reverse.region_of(Place(name="西安市内酒店", place_id="hotel")) is None

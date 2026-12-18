@@ -126,12 +126,16 @@ class PlaceScope:
         name = self._key(place)
         if not name:
             return None
-        from Agent.domain.itinerary.place_identity import same_route_place
+        from Agent.domain.itinerary.place_identity import (
+            place_relation, same_route_place)
         # 只允许"provider 键更长/以计划名结尾"的方向：反向包含会把
-        # 「西安市内酒店」误配到「西安市」，等于替用户猜归属。
+        # 「西安市内酒店」误配到「西安市」，等于替用户猜归属。但同一地点
+        # 的「西安」/「西安市」是 same 关系，两个方向都应命中（否则计划写
+        # 「西安市」、归属键写「西安」时会把已核实的返程判成未知）。
         matched = [region for key, region in self.regions.items()
                    if same_route_place(key, name)
-                   and (len(str(key)) >= len(name) or str(key).endswith(name))]
+                   and (place_relation(key, name) == "same"
+                        or len(str(key)) >= len(name) or str(key).endswith(name))]
         cities = {region.city for region in matched}
         return matched[0] if len(matched) == 1 and len(cities) == 1 else None
 
