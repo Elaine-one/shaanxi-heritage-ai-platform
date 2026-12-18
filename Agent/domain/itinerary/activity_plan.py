@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import re
 
 from .opening_hours import opening_conflict
-from .place_identity import same_place_identity, same_route_place
+from .place_identity import same_landing_point, same_route_place
 
 
 class PositionChainConflict(ValueError):
@@ -510,7 +510,7 @@ def same_place_reference(left: Place, right: Place) -> bool:
         return True
     if _OPAQUE_PLACE_ID.match(left.place_id) and _OPAQUE_PLACE_ID.match(right.place_id):
         return False
-    return same_place_identity(left.name, right.name)
+    return same_landing_point(left.name, right.name)
 
 
 def analyze_position_chain(days, departure):

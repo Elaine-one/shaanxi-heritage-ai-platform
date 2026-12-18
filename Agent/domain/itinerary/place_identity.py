@@ -193,12 +193,17 @@ def _core_relation(left: str, right: str) -> str:
     if left_bracket is not None or right_bracket is not None:
         plain_left = _BRACKET_SEGMENT.sub("", left).strip()
         plain_right = _BRACKET_SEGMENT.sub("", right).strip()
+        content = left_bracket if left_bracket is not None else right_bracket
+        other_plain = plain_right if left_bracket is not None else plain_left
+        parsed = parse_place_name(content)
+        # 括号就是另一个名字（「人民街一带（社火博物馆）」/「社火博物馆」）：
+        # 这是同一地点的别名，不是分支。
+        if parsed.core and other_plain and _core_relation(parsed.core, other_plain) == "same":
+            return "same"
         base = (_core_relation(plain_left, plain_right)
                 if plain_left and plain_right else "same")
         if base != "same":
             return base
-        content = left_bracket if left_bracket is not None else right_bracket
-        parsed = parse_place_name(content)
         if parsed.core and any(char in _PLACE_DISTINGUISHERS for char in parsed.core):
             return "different"
         return "same"
@@ -309,6 +314,23 @@ def place_relation(left, right) -> str:
 def same_place_identity(left, right) -> bool:
     """同一地点身份（同一 place_id 登记名的一致性判据；不看包含关系）。"""
     return place_relation(left, right) == "same"
+
+
+def same_landing_point(left, right) -> bool:
+    """位置链落点判定：同一地点，或一个**具体点**落在城市/区县范围内。
+
+    「西安」→「西安北站」是同一城市内的细化，允许；「宝鸡市」→
+    「宝鸡市凤翔区」是行政区之间的包含（不是同一个落点），仍拒绝；
+    分支（南/北广场、馆区）与同名异地区县由 :func:`place_relation` 拒绝。
+    """
+    relation = place_relation(left, right)
+    if relation == "same":
+        return True
+    if relation != "contains":
+        return False
+    first, second = parse_place_name(left), parse_place_name(right)
+    empty, filled = (first, second) if not first.core else (second, first)
+    return bool(filled.core) and empty.anchor in {"city", "district"}
 
 
 def same_route_place(recorded, expected) -> bool:

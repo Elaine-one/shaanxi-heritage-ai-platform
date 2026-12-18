@@ -325,6 +325,7 @@ def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodgin
     ("西安", "西安北站", "different"),
     # 名称修饰（括号内只是行政/方位修饰）不是分支
     ("宝鸡民俗博物馆", "宝鸡民俗博物馆（市区）", "same"),
+    ("宝鸡市区人民街一带（社火博物馆）", "社火博物馆", "same"),
 ])
 def test_place_relation_classifies_identity_containment_and_conflicts(left, right, expected):
     from Agent.domain.itinerary.place_identity import place_relation
@@ -352,3 +353,14 @@ def test_position_chain_accepts_admin_equivalent_landing_and_rejects_branch():
     with pytest.raises(ValidationError):
         parse([dict(day_index=1, items=[transport("陕西历史博物馆秦汉馆", "宝鸡市")])],
               departure=place("陕西历史博物馆"))
+
+
+def test_position_chain_allows_poi_within_city_but_not_admin_containment():
+    # 同城内的具体点（车站）可作为前一落点（城市）的细化
+    plan = parse([dict(day_index=1, items=[transport("西安北站", "宝鸡南站")])],
+                 departure=place("西安市"))
+    assert plan.days[0].items[0].origin.name == "西安北站"
+    # 行政区之间的包含不是同一个落点（仍有 30 公里级差异）
+    with pytest.raises(ValidationError):
+        parse([dict(day_index=1, items=[transport("宝鸡市凤翔区", "陇县")])],
+              departure=place("宝鸡市"))
