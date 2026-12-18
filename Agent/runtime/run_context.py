@@ -252,6 +252,7 @@ class RunContextManager:
                 raise ValueError("missing real user provenance")
 
     def _skills(self, entries):
+        entries = [entry for entry in entries if isinstance(entry, Mapping)]
         selected = {}
         for entry_index, entry in enumerate(entries):
             if entry.get("kind") != "tool_exchange":
@@ -307,7 +308,9 @@ class RunContextManager:
         active_skills = {(m["name"], m["resource"])
                          for m in manifest if m.get("active")}
         for entry in tail:
-            if entry.get("kind") != "tool_exchange":
+            # 归档恢复可能产出非对象条目（真机 2026-12-18：thinking 内容
+            # 以 str 形态入档）；跳过，不让上下文装配崩溃杀掉整个 Run。
+            if not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
                 continue
             skill_ids = {c["tool_call_id"]: c for c in entry["calls"] if c["name"] == "load_skill"}
             for result in entry["results"]:

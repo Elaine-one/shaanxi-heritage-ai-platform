@@ -856,6 +856,9 @@ class PersistentHeritageHarness:
                              "reason": "pre_loop_failure"})
             self._finalize_run(run_id, RunStatus.FAILED, error=exc, expected_execution_token=execution_token)
         except Exception as exc:  # noqa: BLE001 — 兜底归一化，不产生未处理 Task 异常
+            import logging as _logging
+            _logging.getLogger("Agent.runtime.harness").exception(
+                "run execution crashed run_id=%s", run_id)
             error = HarnessRuntimeError.from_error(
                 code=ErrorCode.TOOL_ERROR,
                 message=f"Run 执行异常: {type(exc).__name__}: {exc}",
