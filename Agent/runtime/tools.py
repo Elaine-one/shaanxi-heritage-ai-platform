@@ -116,6 +116,28 @@ class ToolResult:
     reconciled: bool = False
 
 
+def _contract_violation_message(tool_name: str, violations: list[dict]) -> str:
+    """schema 违规的模型可见摘要：字段路径 + 约束 + 合法取值（有界）。
+
+    泛化文案（"参数不符合完整契约"）不带定位，模型只能盲改重试；结构化
+    violations 虽在 details 里，但摘要行让模型第一眼看到该改哪个字段。
+    """
+    rows = []
+    for issue in violations[:3]:
+        path = "/".join(str(part) for part in issue.get("path") or ()) or "(根)"
+        row = f"{path} {issue.get('constraint', '?')}"
+        expected = issue.get("expected")
+        if expected is not None:
+            row += f" 应为 {json.dumps(expected, ensure_ascii=False)[:80]}"
+        extras = issue.get("unexpected_fields")
+        if extras:
+            row += f" 多余字段 {list(extras)[:4]}"
+        rows.append(row)
+    summary = "；".join(rows)
+    more = f"（共 {len(violations)} 项）" if len(violations) > 1 else ""
+    return f"工具 {tool_name} 参数不符合完整契约{more}：{summary}"
+
+
 class ToolExecutor:
     """按 ``tool_call_id`` 关联结果的最小工具执行器（内存测试实现）。
 
@@ -293,7 +315,7 @@ class ToolExecutor:
                         issue["unexpected_fields"] = extras
                 violations.append(issue)
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
-                message=f"工具 {tool.descriptor.name} 参数不符合完整契约",
+                message=_contract_violation_message(tool.descriptor.name, violations),
                 details={"tool": tool.descriptor.name, "violations": violations,
                          "more_violations": len(errors) > 5,
                          "next_step": "按字段路径和 schema 约束修正参数（unexpected_fields 需移除或改用对应编辑工具）；需要完整参数说明时使用 search_tools。"})

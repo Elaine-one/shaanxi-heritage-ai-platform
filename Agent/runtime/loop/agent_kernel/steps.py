@@ -637,10 +637,10 @@ class AgentStepsMiddleware(AgentMiddleware):
             for edit_name in EDIT_TOOL_NAMES:
                 streaks.pop(edit_name, None)
         streaks = {name: count for name, count in streaks.items() if count > 0}
-        # 无进展研究识别（有界状态）；"推进"只认真实 mutation_scope 成功。
+        # 无进展研究识别（有界状态）；同签名/高频统计见 tool_call_signatures
+        # 与 support._progress_notes（no_progress_rounds 已随 sterile 注记退役）。
         signatures = dict(working.get("tool_call_signatures") or {})
         signature_records = dict(working.get("tool_signature_record_ids") or {})
-        advanced = False
         planning_active = bool(working.get("planning_active"))
         planning_has_revision = bool(working.get("planning_has_revision"))
         receipts = dict(working.get("working_receipts") or {})
@@ -667,8 +667,6 @@ class AgentStepsMiddleware(AgentMiddleware):
                     and result.content.get("working_revision_id")):
                 planning_has_revision = True
             descriptor = rt.executor.get_descriptor(result.name)
-            if result.ok and descriptor is not None and descriptor.mutation_scope and not descriptor.task_activation:
-                advanced = True
         # 工具回执：只记本 Run 真实执行过的读/写结果，不把模型文字或历史
         # 轮次当成凭证。写入失败同样记录（最后一次尝试失败时，旧成功不能
         # 冒充最终保存）；下游据此核对用户可见结果与报告前置条件。
@@ -782,9 +780,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             for stale in list(signatures)[:-_MAX_TRACKED_SIGNATURES]:
                 signatures.pop(stale, None)
                 signature_records.pop(stale, None)
-        no_progress_rounds = (
-            0 if advanced else int(working.get("no_progress_rounds") or 0) + 1)
-
         history = history_from_state(
             working, decode_call=_tool_call_from_dict,
             decode_result=_tool_result_from_dict,
@@ -836,7 +831,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             "tool_failure_streaks": streaks,
             "tool_call_signatures": signatures,
             "tool_signature_record_ids": signature_records,
-            "no_progress_rounds": no_progress_rounds,
             "planning_active": planning_active,
             "planning_has_revision": planning_has_revision,
             "working_receipts": receipts,

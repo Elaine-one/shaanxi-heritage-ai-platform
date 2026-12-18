@@ -86,7 +86,6 @@ class AgentLoopState(AgentState, total=False):
     pending_interaction_content: str
     tool_call_signatures: dict[str, int]
     tool_signature_record_ids: dict[str, str]
-    no_progress_rounds: int
     no_progress_nudged: list[str]
     planning_active: bool
     planning_has_revision: bool
@@ -169,7 +168,6 @@ def initial_agent_state(
         "tool_failure_nudged": [],
         "tool_call_signatures": {},
         "tool_signature_record_ids": {},
-        "no_progress_rounds": 0,
         "no_progress_nudged": [],
         "planning_active": bool(planning_active),
         "planning_has_revision": bool(planning_has_revision),

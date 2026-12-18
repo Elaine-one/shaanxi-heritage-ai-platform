@@ -464,3 +464,34 @@ async def test_rag_tool_no_match_reports_semantics_and_no_observation_binding():
     assert result.content["count"] == 0 and result.content["evidence"] == []
     assert "未检索到可靠匹配" in result.content["note"]
     assert "observation_binding" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_fields_view_accepts_multiple_records_with_bounded_output():
+    """fields 视图支持批量 record_ids（模型自然意图）：每条约 4000 字、
+    总量仍受既有 11600 编码上限约束；text 视图保持单条分页。"""
+    composition, _ = _composition()
+    resolver = lambda: composition
+    store = composition.persistence.research_store
+    ids = [store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN1,
+                        tool_name="lookup_travel_weather",
+                        query={"place": f"景点{i}"},
+                        result={"result": {"place": f"景点{i}", "hours": "09:00-17:00",
+                                           "text": "详情" * 2000}})
+           for i in range(2)]
+    executor = ToolExecutor([build_research_reader(resolver)], default_timeout_seconds=3)
+    multi = await executor.execute_one(ToolCallRequest(
+        tool_call_id="call-multi", name="read_thread_research",
+        arguments={"record_ids": ids, "view": "fields", "fields": "place,hours"}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2, is_cancelled=lambda: False)
+    assert multi.ok, multi.error_message
+    returned = multi.content["records"]
+    assert sorted(row["record_id"] for row in returned) == sorted(ids)
+    assert all(len(json.dumps(row, ensure_ascii=False)) < 4600 for row in returned)
+
+    text_multi = await executor.execute_one(ToolCallRequest(
+        tool_call_id="call-text", name="read_thread_research",
+        arguments={"record_ids": ids, "view": "text"}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2, is_cancelled=lambda: False)
+    assert not text_multi.ok
+    assert "只能一个" in text_multi.error_message

@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .opening_hours import opening_conflict
+from .place_identity import same_route_place
 
 
 class PositionChainConflict(ValueError):
@@ -47,8 +48,9 @@ class PlaceIdentityConflict(ValueError):
             "conflict_count": len(conflict_rows) or 1,
             "conflicts": conflict_rows[:8],
             "next_step": (
-                "同一 place_id 只能对应一个名称。两个地点不同就使用各自的真实 place_id；"
-                "同一地点则统一名称。不要把一个 POI 的 place_id 复用到另一个地点。"
+                "同一 place_id 只能对应一个地点。两个地点不同就使用各自的真实 place_id；"
+                "同一地点的行政区层级写法差异（如 西安/西安市/陕西省西安市）不算冲突。"
+                "不要把一个 POI 的 place_id 复用到另一个地点或其不同分支（如南广场/北广场）。"
                 "一次修正所有列出的冲突活动，不要重发整份行程。"),
         }
         super().__init__(
@@ -101,9 +103,17 @@ class Activity(Value):
     provenance: Provenance
     heritage_id: str | None = None
     observation_ids: tuple[str, ...] = ()
-    origin: Place | None = None
-    destination: Place | None = None
-    mode: Literal["driving", "walking", "bicycling", "public_transit", "rail", "flight"] | None = None
+    origin: Place | None = Field(default=None, description=(
+        "交通起点 {place_id, name}。kind=transport 时必填；place_id 必须等于"
+        "前一个落点的 place_id（含隐式移动后的落点）。"))
+    destination: Place | None = Field(default=None, description=(
+        "交通终点 {place_id, name}。kind=transport 时必填。"))
+    mode: Literal["driving", "walking", "bicycling", "public_transit", "rail", "flight"] | None = Field(
+        default=None, description=(
+            "交通方式，kind=transport 时必填：driving|walking|bicycling|"
+            "public_transit|rail|flight。自驾写 driving（勿写 self_driving）、"
+            "公共交通写 public_transit；兼容别名 self_driving/public_transport，"
+            "服务端自动归一。"))
     route_record_id: str | None = None
     # 仅 lodging 使用：显式区分具体酒店/住宿区域/用户自行安排/无需住宿
     # （夜间交通等）；未声明时由地点证据与保守规则派生，不猜已确认酒店。
@@ -141,7 +151,13 @@ class Activity(Value):
             raise ValueError("只有住宿活动可以声明连续晚数 nights")
         if self.kind == "transport":
             if self.origin is None or self.destination is None or self.mode is None:
-                raise ValueError("交通活动需要起点、终点和方式")
+                missing = "、".join(name for name, value in (
+                    ("origin(起点)", self.origin),
+                    ("destination(终点)", self.destination),
+                    ("mode(方式)", self.mode)) if value is None)
+                raise ValueError(
+                    f"交通活动缺少必填字段：{missing}；mode 合法取值 "
+                    "driving|walking|bicycling|public_transit|rail|flight")
             if self.place is not None:
                 raise ValueError("交通位置由两端派生，不另写 place")
         elif any(value is not None for value in (self.origin, self.destination, self.mode, self.route_record_id)):
@@ -572,13 +588,18 @@ class ActivityPlan(Value):
         names = {}
         identity_conflicts = []
         for place in places:
-            if place.place_id in names:
-                if names[place.place_id] != place.name:
+            registered = names.get(place.place_id)
+            if registered is not None:
+                # 同一 place_id 的名称按领域语义等价判定（西安/西安市/陕西省
+                # 西安市是同一地点的不同写法；用户原表达保留在各条目里，不做
+                # 字符串改写）。带分支限定词（大雁塔南/北广场）仍判冲突——
+                # place_id 相同而分支不同说明有一处用错了地点。
+                if registered != place.name and not same_route_place(registered, place.name):
                     row = next((item for item in identity_conflicts
                                 if item["place_id"] == place.place_id), None)
                     if row is None:
                         row = {"place_id": place.place_id,
-                               "names": [names[place.place_id]]}
+                               "names": [registered]}
                         identity_conflicts.append(row)
                     if place.name not in row["names"]:
                         row["names"].append(place.name)

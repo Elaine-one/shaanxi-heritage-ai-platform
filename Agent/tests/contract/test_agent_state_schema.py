@@ -103,7 +103,6 @@ class TestInitialStateParity:
             "model_step_limit": 9,
             "model_steps": 0,
             "no_progress_nudged": [],
-            "no_progress_rounds": 0,
             "pending_calls": [],
             "pending_tool_results": [],
             "planning_active": False,
@@ -152,7 +151,7 @@ class TestInitialStateParity:
     def test_progress_notes_only_report_research_facts(self):
         from Agent.runtime.loop.support import _progress_notes
         base = {
-            "planning_active": True, "no_progress_rounds": 5,
+            "planning_active": True,
             "no_progress_nudged": [], "tool_call_signatures": {},
             "tool_signature_record_ids": {},
         }

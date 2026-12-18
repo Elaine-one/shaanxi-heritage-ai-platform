@@ -568,7 +568,6 @@ class TestAskSuspendResume:
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
         assert budgets[:2] == [128000, 819199]
         assert final["planning_active"] is True
-        assert final.get("no_progress_rounds") == 1
         assert final["terminal_payload"] == {}
 
     def test_ask_resume_then_plain_final_answer_completes_without_obligation(self):

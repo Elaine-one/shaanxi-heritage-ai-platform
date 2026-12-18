@@ -20,7 +20,8 @@ def research_descriptor():
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "force": {"type": "boolean", "description": "为 true 时忽略本次运行内的不变缓存，重新返回所选视图的完整记录内容。"},
             "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
-            "record_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 20, "uniqueItems": True},
+            "record_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 20, "uniqueItems": True,
+                "description": "按记录精确定位。view=summary/fields 可批量（fields 多条时每条约 4000 字、总量 12000 字内）；view=text 只能单个（正文按 text_offset 单条分页）"},
             "query_text": {"type": "string", "maxLength": 200,
                 "description": "空格/逗号分隔的关键词；按任一关键词匹配"},
             "targets": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 300},
@@ -78,10 +79,14 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                                                   message="缺少可信的会话执行上下文")
         persistence = composition_resolver().persistence
-        if (text_offset or view in {"text", "fields"}) and (not record_ids or len(record_ids) != 1):
+        if view == "text" and (not record_ids or len(record_ids) != 1):
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
-                message="正文续读与 fields 读取必须指定单个记录"
-                        "（先 view=summary 找到 record_id，再精确取该记录的 fields）")
+                message="正文分页按单条记录：view=text 时 record_ids 只能一个，"
+                        "先 view=summary/index 定位，再用 text_offset 递增续读")
+        if view == "fields" and (text_offset or not record_ids):
+            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
+                message="view=fields 需要 record_ids（可批量；字段名先用 view=summary 查看），"
+                        "不支持 text_offset 分页")
         terms = []
         for value in (targets or ())[:8]:
             text = str(value or "").strip()
@@ -97,11 +102,15 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
         rows = persistence.research_store.list_for_thread(thread_id=thread_id,
             actor_user_id=actor_user_id, limit=min(20, limit + 1), tool_name=tool_name, **filters)
         records = []
+        # fields 批量时收紧单条预算（多条 ×4000，总量仍受 11600 编码上限
+        # 约束），避免第一条就吃满总量、后面记录被整体截掉。
+        multi_fields = view == "fields" and bool(record_ids) and len(record_ids) > 1
         for row in rows[:limit]:
             # P1-8：fields 输出曾被默认 2000 总截断（per_field 3000 永远达不到）
             projected = project_record(row, text_offset=text_offset, view=view,
                                        fields=fields,
-                                       character_limit=12000 if view == "fields" else 2000)
+                                       character_limit=4000 if multi_fields
+                                       else (12000 if view == "fields" else 2000))
             if len(encoded({"records": [*records, projected], "applied_filters": filters})) > 11600:
                 break
             records.append(projected)

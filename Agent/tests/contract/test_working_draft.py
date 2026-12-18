@@ -2013,3 +2013,102 @@ async def test_ambiguous_route_evidence_is_not_auto_bound(composition):
     assert result.ok, result.error_message
     item = ActivityPlan.from_payload(saved(composition, result).payload).days[0].items[0]
     assert item.route_record_id is None
+
+
+def _transport_between(origin, destination, **fields):
+    return {"kind": "transport", "title": "跨城交通", "origin": origin,
+            "destination": destination, "mode": "driving", **fields}
+
+
+@pytest.mark.asyncio
+async def test_transport_mode_alias_is_normalized(composition):
+    """研究查询词汇 self_driving 是活动枚举 driving 的同义词：服务端精确
+    别名归一，模型不必维护两套枚举。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴", mode="self_driving")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["mode"] == "driving"
+
+
+@pytest.mark.asyncio
+async def test_transport_missing_fields_error_names_fields_and_mode_values(composition):
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "transport", "title": "跨城交通"}]}])
+    assert not result.ok
+    message = result.error_message
+    for needle in ("origin(起点)", "destination(终点)", "mode(方式)",
+                   "driving|walking|bicycling|public_transit|rail|flight"):
+        assert needle in message, message
+
+
+@pytest.mark.asyncio
+async def test_place_identity_accepts_admin_prefix_variants(composition):
+    """同一 place_id 的行政区层级写法差异（西安/陕西省西安市）是同一地点：
+    不冲突、不要求改名，各自原表达保留。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "出发城市参考点",
+             "place": {"place_id": "西安", "name": "西安"}},
+            _transport_between({"place_id": "西安", "name": "陕西省西安市"},
+                               {"place_id": "宝鸡", "name": "宝鸡市"}),
+        ]}])
+    assert result.ok, result.error_message
+    items = saved(composition, result).payload["days"][0]["items"]
+    assert items[0]["place"]["name"] == "西安"
+    assert items[1]["origin"]["name"] == "陕西省西安市"
+
+
+@pytest.mark.asyncio
+async def test_place_identity_branch_names_still_conflict(composition):
+    """同一 place_id 写成同园区不同分支（南广场/北广场）仍是地点冲突。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [
+            {"kind": "poi", "title": "南广场",
+             "place": {"place_id": "dayanta", "name": "大雁塔南广场"}},
+            {"kind": "poi", "title": "北广场",
+             "place": {"place_id": "dayanta", "name": "大雁塔北广场"}},
+        ]}])
+    assert not result.ok
+    assert "地点身份" in result.error_message and "同时指向" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_auto_route_skips_needs_clarification_and_keeps_unmeasured(composition):
+    """查失败的路线记录（needs_clarification/无 capability）不得被自动绑定：
+    无有效证据时交通保持未测量，编辑照常保存（修复毒化绑定）。"""
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"status": "needs_clarification",
+                           "candidates": ["黑龙江省西安区", "陕西省西安市"]}})
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴")]}])
+    assert result.ok, result.error_message
+    item = saved(composition, result).payload["days"][0]["items"][0]
+    assert item["route_record_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_route_reference_to_failed_query_still_rejected(composition):
+    """显式引用失败查询记录仍被拒绝：自动绑定与显式校验共用同一判据。"""
+    bad_id = composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"status": "needs_clarification"}})
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "华阴", route_record_id=bad_id,
+                                             observation_ids=[bad_id])]}])
+    assert not result.ok
+    assert "路线观察没有有效结果" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_schema_violation_error_names_field_path_and_expected(composition):
+    result = await submit(composition, operation="replace_days", days="不是数组的字符串")
+    assert not result.ok
+    assert "参数不符合完整契约" in result.error_message
+    assert "days" in result.error_message
+    assert "array" in result.error_message

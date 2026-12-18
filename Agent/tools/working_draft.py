@@ -32,6 +32,31 @@ def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
 
 
+#: 交通方式别名 → 活动枚举（研究查询词汇与活动枚举的精确同义映射；
+#: 非法值不由别名表处理，仍由校验器报出合法取值）。
+_TRANSPORT_MODE_ALIASES = {
+    "self_driving": "driving",
+    "public_transport": "public_transit",
+    "transit": "public_transit",
+}
+
+
+def _route_observation_usable(row) -> bool:
+    """路线记录可用于绑定/校验的唯一判据（自动绑定与显式校验共用）。
+
+    capability 缺失（如 needs_clarification 的歧义查询结果）或 state 不在
+    {available, degraded} 都不可用：查失败的记录不得被自动绑定，反过来
+    毒化后续的正常编辑。
+    """
+    if not isinstance(row, Mapping):
+        return False
+    result = row.get("result") if isinstance(row.get("result"), Mapping) else {}
+    payload = result.get("result", result) if isinstance(result, Mapping) else {}
+    capability = payload.get("capability") if isinstance(payload, Mapping) else None
+    return (isinstance(capability, Mapping)
+            and capability.get("state") in {"available", "degraded"})
+
+
 def _cancel(check):
     if check():
         raise _error(ErrorCode.RUN_CANCELLED, "工作稿修改已取消")
@@ -91,6 +116,19 @@ def edit_working_draft_descriptors():
     schema = Activity.model_json_schema()
     properties = {key: value for key, value in schema["properties"].items()
                   if key not in {"provenance", "activity_id"}}
+    # mode 枚举在 wire 层同时接受研究查询词汇别名（self_driving/public_
+    # transport/transit）：执行器校验放行后，proposal 在入域校验前把别名
+    # 精确归一为 canonical（_TRANSPORT_MODE_ALIASES）。
+    properties["mode"] = {
+        "description": properties["mode"].get("description"),
+        "anyOf": [
+            {"type": "string", "enum": ["driving", "walking", "bicycling",
+                                        "public_transit", "rail", "flight",
+                                        "self_driving", "public_transport",
+                                        "transit"]},
+            {"type": "null"},
+        ],
+    }
     properties["heritage_id"] = {**properties.get("heritage_id", {}), "description": (
         "非遗项目稳定编号（仅 kind=heritage）。手选/收藏项目可直接写入；"
         "查询得到的项目由服务端自动关联本会话查询记录，无法唯一匹配时必须提供 observation_ids。")}
@@ -245,10 +283,10 @@ def _auto_route_record_id(persistence, draft, actor, data):
                 and same_route_endpoint(query.get("destination"), expected_dest)
                 and query.get("transport_mode", "self_driving") == expected_mode):
             continue
-        result = row.get("result") if isinstance(row.get("result"), Mapping) else {}
-        payload = result.get("result", result) if isinstance(result, Mapping) else {}
-        capability = payload.get("capability") if isinstance(payload, Mapping) else None
-        if isinstance(capability, Mapping) and capability.get("state") not in {"available", "degraded"}:
+        # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
+        # 的歧义查询）或能力不可用的记录跳过——查失败不得毒化后续编辑；
+        # 无任何可用匹配时返回 None，交通合法保持未测量状态。
+        if not _route_observation_usable(row):
             continue
         matches.append(row)
         signatures.add(json.dumps(query, sort_keys=True, ensure_ascii=False, default=str))
@@ -379,12 +417,13 @@ def _validate_observations(persistence, draft, actor, item, *, day_index=None, p
                         "若当前移动是步行/骑行/铁路/航班，不必绑定路线测量，"
                         "但必须显式写交通活动的两端与方式。"),
                 })
-        result = record["result"].get("result", {})
-        if result.get("capability", {}).get("state") not in {"available", "degraded"}:
+        if not _route_observation_usable(record):
+            record_result = record.get("result") if isinstance(record, Mapping) else {}
+            payload = record_result.get("result", record_result) if isinstance(record_result, Mapping) else {}
             raise _error(ErrorCode.VALIDATION_ERROR, "路线观察没有有效结果",
                 details={"kind": "route_observation_unavailable",
                          "route_record_id": item.route_record_id,
-                         "capability": result.get("capability"),
+                         "capability": payload.get("capability") if isinstance(payload, Mapping) else None,
                          "next_step": "重新查询路线；能力不可用时如实说明，不要编造距离或耗时。"})
 
 
@@ -713,6 +752,12 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             requested_id = value.pop("activity_id", None)
             obs_explicit = "observation_ids" in value
             lodging_explicit = "lodging_arrangement" in value
+            if "mode" in value:
+                # 交通方式枚举统一：研究查询词汇（self_driving/public_transport）
+                # 是活动枚举的同义词；精确别名表归一（在端点变化判定之前，
+                # 避免别名误清旧路线绑定），未知值仍由校验器报出合法取值。
+                value["mode"] = _TRANSPORT_MODE_ALIASES.get(
+                    value.get("mode"), value.get("mode"))
             if old is None and requested_id not in (None, ""):
                 # 新活动不能自造编号：旧实现会把未知 activity_id 当“已有活动引用”
                 # 抛无细节的“活动引用不存在”，导致首次框架提交被整批拒绝。
