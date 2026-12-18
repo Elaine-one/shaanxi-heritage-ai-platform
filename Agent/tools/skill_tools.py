@@ -12,20 +12,27 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime import HarnessRuntimeError
+from Agent.runtime.tool_discovery_index import TOOL_DISCOVERY_TERMS
 from Agent.runtime.tools import AsyncTool
 
 #: 检索词元分隔：空白与常见中英文标点。逐词匹配，不要求整串出现。
 _QUERY_SEPARATOR = re.compile(r"[\s,，、;；:：/\\|()（）\[\]【】]+")
-_MAX_QUERY_TERMS = 12
+#: 连续中文与 ASCII 词片段（中文自然语句通常无空格，整句做子串必然零命中）。
+_CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
+_ASCII_WORD = re.compile(r"[a-z0-9_]+")
+_MAX_QUERY_TERMS = 24
+_MAX_CJK_BIGRAMS = 16
 #: 整串命中优先于单词命中（例：直接搜工具名）。
 _EXACT_QUERY_BONUS = 100
 #: 一次最多返回多少个 schema：够用即可，避免把目录整体灌回上下文。
 _MAX_TOOL_MATCHES = 8
+#: 零命中时给目录下限的名字上限（带 truncated/total 标记，不静默）。
+_MAX_AVAILABLE_NAMES = 40
 
 __all__ = [
     "LOAD_SKILL_TOOL",
@@ -115,10 +122,62 @@ def _query_terms(query: str) -> tuple[str, ...]:
     """把模型给的检索词拆成可匹配的词元。
 
     模型常按用途搜索 "地图 地点 搜索 周边 交通 路线 天气"；要求整串出现
-    会必然零命中，延迟加载的工具因此事实上不可发现。
+    会必然零命中，延迟加载的工具因此事实上不可发现。中文自然语句没有
+    空白（"附近住哪里方便"），这里额外产出连续中文的二字词元与 ASCII
+    单词片段——纯通用词法切分，不建同义词表、不做意图路由。
     """
-    terms = [part for part in _QUERY_SEPARATOR.split(query.lower()) if len(part) >= 2]
-    return tuple(dict.fromkeys(terms))[:_MAX_QUERY_TERMS]
+    text = str(query or "").lower()
+    terms = [part for part in _QUERY_SEPARATOR.split(text) if len(part) >= 2]
+    terms.extend(match.group(0) for match in _ASCII_WORD.finditer(text)
+                 if len(match.group(0)) >= 2)
+    bigrams: list[str] = []
+    for run in _CJK_RUN.findall(text):
+        if len(run) < 2:
+            continue
+        bigrams.extend(run[index:index + 2] for index in range(len(run) - 1))
+    terms.extend(bigrams[:_MAX_CJK_BIGRAMS])
+    return tuple(dict.fromkeys(term for term in terms if len(term) >= 2))[:_MAX_QUERY_TERMS]
+
+
+def _schema_terms(descriptor: ToolDescriptor) -> str:
+    """参数面也可被搜索：属性名、说明、枚举值与必填名（如 citylimit、transport_mode）。"""
+    schema = descriptor.input_schema if isinstance(descriptor.input_schema, Mapping) else {}
+    parts: list[str] = []
+    properties = schema.get("properties")
+    if isinstance(properties, Mapping):
+        for key, value in properties.items():
+            parts.append(str(key))
+            if isinstance(value, Mapping):
+                for field in ("description", "title"):
+                    text = value.get(field)
+                    if isinstance(text, str) and text:
+                        parts.append(text)
+                enum = value.get("enum")
+                if isinstance(enum, (list, tuple)):
+                    parts.extend(str(item) for item in enum)
+    required = schema.get("required")
+    if isinstance(required, (list, tuple)):
+        parts.extend(str(item) for item in required)
+    return " ".join(parts).lower()
+
+
+def _tool_score(*, exact: str, terms: tuple[str, ...],
+                descriptor: ToolDescriptor) -> int:
+    """名称 > 领域发现元数据 > 描述/参数面；词元命中越多越靠前。"""
+    name = descriptor.name.lower()
+    description = f"{descriptor.description or ''} {_schema_terms(descriptor)}".lower()
+    meta = " ".join(TOOL_DISCOVERY_TERMS.get(descriptor.name, ())).lower()
+    score = 0
+    for term in terms:
+        if term in name:
+            score += 3
+        if meta and term in meta:
+            score += 3
+        if term in description:
+            score += 1
+    if exact and (exact in name or exact in description or (meta and exact in meta)):
+        score += _EXACT_QUERY_BONUS
+    return score
 
 
 def build_search_tools_tool(catalog: Any) -> AsyncTool:
@@ -153,13 +212,10 @@ def build_search_tools_tool(catalog: Any) -> AsyncTool:
                 continue
             if not descriptor.available or (permitted is not None and name not in permitted):
                 continue
-            haystack = f"{name} {descriptor.description}".lower()
-            score = sum(1 for term in terms if term in haystack)
-            if exact and exact in haystack:
-                score += _EXACT_QUERY_BONUS
+            score = _tool_score(exact=exact, terms=terms, descriptor=descriptor)
             if score:
                 scored.append((score, name, descriptor))
-        # 名称/描述命中词元越多越靠前；同分按名称稳定排序，结果有界。
+        # 名称/领域元数据/描述命中越多越靠前；同分按名称稳定排序，结果有界。
         scored.sort(key=lambda item: (-item[0], item[1]))
         matches = [{
             "name": descriptor.name,
@@ -168,15 +224,25 @@ def build_search_tools_tool(catalog: Any) -> AsyncTool:
         } for _, _, descriptor in scored[:_MAX_TOOL_MATCHES]]
         if matches:
             return {"query": query, "matches": matches}
-        # 零命中不等于没有能力：返回有界的工具名清单作为目录下限，模型可
-        # 用精确名称再搜（取得完整 schema）或加载对应技能。只给名字，
-        # 不把未请求的 schema 灌进上下文。
-        available = [name for name in (
-            entry if isinstance(entry, str) else entry.name for entry in entries)
-            if permitted is None or name in permitted]
+        # 零命中不等于没有能力：返回有界的工具名清单作为目录下限（只给
+        # 名字、不给未请求的 schema），并明确提示可操作的重试方式。
+        available: list[str] = []
+        for entry in entries:
+            name = entry if isinstance(entry, str) else entry.name
+            descriptor = catalog.get(name) if isinstance(entry, str) else entry
+            if descriptor is not None and not descriptor.available:
+                continue
+            if permitted is not None and name not in permitted:
+                continue
+            available.append(name)
+        shown = available[:_MAX_AVAILABLE_NAMES]
         return {"query": query, "matches": [],
-                "available_tools": available[:_MAX_TOOL_MATCHES * 5],
-                "note": ("没有按关键词匹配到工具；以上是当前可发现的工具名，"
-                         "可用工具名精确搜索以取得参数说明，或先 load_skill 查看相应技能。")}
+                "available_tools": shown,
+                "available_total": len(available),
+                "available_truncated": len(available) > len(shown),
+                "note": ("没有按关键词匹配到工具；以上是当前可发现的工具名"
+                         "（未列全时先用 2-4 字短关键词重试，如「附近」「步行」"
+                         "「天气」「路线」，或用工具名精确搜索取得参数说明），"
+                         "也可先 load_skill 查看相应技能。")}
 
     return AsyncTool(build_search_tools_descriptor(), search)

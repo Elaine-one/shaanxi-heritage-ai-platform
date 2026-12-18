@@ -20,6 +20,9 @@ allowed-tools:
   - amap_maps_text_search
   - amap_maps_search_detail
   - amap_maps_around_search
+  - amap_maps_regeocode
+  - amap_maps_direction_walking
+  - amap_maps_direction_bicycling
   - internet_search
   - fetch_webpage
   - ask_user

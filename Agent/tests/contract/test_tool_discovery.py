@@ -88,30 +88,90 @@ def test_zero_match_search_still_lists_discoverable_names():
     """自然任务词搜不到时仍给出目录下限（只名字，不给未请求的 schema）。"""
     tools = catalog()
     result = asyncio.run(build_search_tools_tool(tools).func(
-        query="附近住哪里方便 酒店 停车场",
+        query="qqqq zzzz",
         execution_context={"_allowed_tool_names": request().allowed_tools}))
     assert result["matches"] == []
     assert "lookup_travel_weather" in result["available_tools"]
     assert "secret" not in result["available_tools"]  # 未授权工具不泄露
-    assert "note" in result
+    assert result["available_total"] >= len(result["available_tools"])
+    assert result["available_truncated"] is (result["available_total"] > len(result["available_tools"]))
+    assert "短关键词" in result["note"]
+
+
+#: 贴近高德上游真实 schema/description 的薄工具样本（离线；不含网络调用）。
+#: 描述保留上游"通勤/技术"口径，用来检验领域发现元数据是否能让自然语言
+#: 需求在不必猜工具名的前提下进入 matches（而不是只靠 available 兜底）。
+_AMAP_SPECS = {
+    "amap_maps_around_search": (
+        "周边搜，根据用户传入关键词以及坐标location，搜索出radius半径范围的POI",
+        {"type": "object", "properties": {
+            "keywords": {"type": "string", "description": "搜索关键词"},
+            "location": {"type": "string", "description": "中心点经度纬度"},
+            "radius": {"type": "string", "description": "搜索半径"},
+            "strategy": {"type": "integer", "description": "召回策略"}},
+         "required": ["keywords", "location"]},
+    ),
+    "amap_maps_text_search": (
+        "关键字搜索 API 根据用户输入的关键字进行 POI 搜索，并返回相关的信息",
+        {"type": "object", "properties": {
+            "keywords": {"type": "string", "description": "查询关键字"},
+            "city": {"type": "string", "description": "查询城市"},
+            "citylimit": {"type": "boolean", "default": False,
+                          "description": "是否限制城市范围内搜索，默认不限制"}},
+         "required": ["keywords"]},
+    ),
+    "amap_maps_search_detail": (
+        "查询关键词搜或者周边搜获取到的POI ID的详细信息",
+        {"type": "object", "properties": {
+            "id": {"type": "string", "description": "关键词搜或者周边搜获取到的POI ID"}},
+         "required": ["id"]},
+    ),
+    "amap_maps_regeocode": (
+        "将一个高德经纬度坐标转换为行政区划地址信息",
+        {"type": "object", "properties": {
+            "location": {"type": "string", "description": "经纬度"}},
+         "required": ["location"]},
+    ),
+    "amap_maps_direction_walking": (
+        "根据输入起点终点经纬度坐标规划100km 以内的步行通勤方案，并且返回通勤方案的数据",
+        {"type": "object", "properties": {
+            "origin": {"type": "string", "description": "出发点经度，纬度，坐标格式为：经度，纬度"},
+            "destination": {"type": "string", "description": "目的地经度，纬度，坐标格式为：经度，纬度"}},
+         "required": ["origin", "destination"]},
+    ),
+    "amap_maps_direction_bicycling": (
+        "骑行路径规划用于规划骑行通勤方案，规划时会考虑天桥、单行线、封路等情况。最大支持 500km 的骑行路线规划",
+        {"type": "object", "properties": {
+            "origin": {"type": "string", "description": "出发点经纬度，坐标格式为：经度，纬度"},
+            "destination": {"type": "string", "description": "目的地经纬度，坐标格式为：经度，纬度"}},
+         "required": ["origin", "destination"]},
+    ),
+}
+
+
+def _amap_descriptors():
+    return [ToolDescriptor(name=name, description=text, input_schema=schema,
+                           timeout_seconds=10)
+            for name, (text, schema) in _AMAP_SPECS.items()]
 
 
 def real_travel_catalog():
     """真实旅行工具描述符 + 代表性延迟工具名（不联网）。"""
     from types import SimpleNamespace
     from Agent.domain.itinerary.travel_planning import LocationRef
+    from Agent.tools.knowledge_tools import graph_descriptor, rag_descriptor
+    from Agent.tools.research_records import research_descriptor
     from Agent.tools.travel_read_tools import build_travel_read_tools
+
     async def resolve(text, admin_hint=None):
         return SimpleNamespace(location=LocationRef(raw_text=text, name=text), candidates=())
     bundle = SimpleNamespace(geocoding=SimpleNamespace(resolve_location=resolve),
         route=SimpleNamespace(get_route=None), transit=SimpleNamespace(get_transit_options=None),
         weather=SimpleNamespace(get_weather_window=None), poi=None)
     travel = build_travel_read_tools(bundle)
-    extras = [descriptor(name) for name in (
-        "amap_maps_text_search", "amap_maps_search_detail", "amap_maps_around_search",
-        "amap_maps_regeocode", "amap_maps_direction_walking",
-        "amap_maps_direction_bicycling", "query_heritage_graph",
-        "search_heritage_knowledge", "read_thread_research", "internet_search")]
+    extras = [*_amap_descriptors(), graph_descriptor(), rag_descriptor(),
+              research_descriptor(), descriptor("internet_search"),
+              descriptor("fetch_webpage")]
     deferred = tuple(item.name for item in extras) + (
         "lookup_travel_location", "lookup_travel_weather",
         "lookup_travel_route", "lookup_travel_transit")
@@ -119,7 +179,7 @@ def real_travel_catalog():
 
 
 @pytest.mark.parametrize("query,expected", [
-    # 真实旅游自然语言需求（不提示工具名）
+    # 真实旅游自然语言需求（不含工具名；必须进入 matches，而不是 available 兜底）
     ("附近住哪里方便", "amap_maps_around_search"),
     ("找周边特色小吃和停车场", "amap_maps_around_search"),
     ("两个场馆能不能走过去", "amap_maps_direction_walking"),
@@ -133,11 +193,43 @@ def real_travel_catalog():
     ("下雨了还能去吗", "lookup_travel_weather"),
     ("老人小孩走不动", "amap_maps_direction_walking"),
     ("从西安到宝鸡坐高铁怎么走", "lookup_travel_transit"),
+    ("别人推荐附近好吃的", "amap_maps_around_search"),
+    ("这两个地方开车多远", "lookup_travel_route"),
+    ("骑共享单车去博物馆", "amap_maps_direction_bicycling"),
+    ("这个景点几点开门", "amap_maps_search_detail"),
+    ("秦腔的历史和流派", "search_heritage_knowledge"),
+    ("陕西皮影戏有什么传承人", "query_heritage_graph"),
+    ("最近有什么非遗新闻", "internet_search"),
+    ("帮我打开这个网页原文", "fetch_webpage"),
+    ("之前查过的路线记录再看看", "lookup_travel_route"),
 ])
-def test_travel_discovery_floor_every_need_has_a_discoverable_path(query, expected):
-    """零命中时目录清单兜底：任何自然需求都至少能发现相关工具名。"""
+def test_travel_discovery_matches_relevant_tool_for_natural_language(query, expected):
+    """自然语言需求必须命中相关工具（可发现性+相关性），兜底清单不算通过。"""
     tools = real_travel_catalog()
     result = asyncio.run(build_search_tools_tool(tools).func(query=query))
     matched = {row["name"] for row in result["matches"]}
-    available = set(result.get("available_tools") or ())
-    assert expected in matched or expected in available, (query, sorted(matched))
+    assert expected in matched, (query, sorted(matched))
+    assert len(result["matches"]) <= 8
+
+
+@pytest.mark.parametrize("query,expected", [
+    # 参数面也可搜索：模型不确定参数名/取值时能查到工具
+    ("citylimit 限定城市", "amap_maps_text_search"),
+    ("transport_mode 自驾还是公交", "lookup_travel_route"),
+    ("date_start 日期窗口 天气", "lookup_travel_weather"),
+    ("opening_hours 开放时间", "amap_maps_search_detail"),
+])
+def test_discovery_finds_tools_by_schema_parameters(query, expected):
+    tools = real_travel_catalog()
+    result = asyncio.run(build_search_tools_tool(tools).func(query=query))
+    matched = {row["name"] for row in result["matches"]}
+    assert expected in matched, (query, sorted(matched))
+
+
+def test_travel_discovery_zero_match_returns_bounded_catalog_floor():
+    """确实没有词面/元数据命中时，退回有界目录下限并告知如何重试。"""
+    tools = real_travel_catalog()
+    result = asyncio.run(build_search_tools_tool(tools).func(query="qqqq zzzz"))
+    assert result["matches"] == []
+    assert "lookup_travel_weather" in result["available_tools"]
+    assert result["available_truncated"] is False
