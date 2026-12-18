@@ -290,7 +290,7 @@ class TestFieldSpec:
                 "travel_mode", "rocket", "choice_card"
             )
 
-    @pytest.mark.parametrize("value", ["3", 3.0, True, None])
+    @pytest.mark.parametrize("value", [3.0, True, None])
     def test_travel_days_requires_int(self, value):
         with pytest.raises(Exception, match="类型不合法"):
             PlanningRequirements().with_update(

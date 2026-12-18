@@ -2112,3 +2112,14 @@ async def test_schema_violation_error_names_field_path_and_expected(composition)
     assert "参数不符合完整契约" in result.error_message
     assert "days" in result.error_message
     assert "array" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_numeric_draft_fields_accept_digit_strings(composition):
+    """start_planning/update_draft 的数字字段（companion_count/travel_days）
+    接受精确数字字符串（机械归一），不把"2"当类型错误打断规划。"""
+    from Agent.domain.planning_draft.planning import PlanningRequirements
+    requirements = PlanningRequirements()
+    for field, raw in (("companion_count", "2"), ("travel_days", "3")):
+        updated = requirements.with_update(field, raw, "user_input")
+        assert updated.value_of(field) == int(raw), (field, raw)
