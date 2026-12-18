@@ -67,6 +67,13 @@ def infer_admin_hint(text: str) -> str | None:
     return None
 
 
+def _clarification_step(text) -> str:
+    """歧义结果的下一步：告诉模型怎么把查询收窄，而不是重复同一查询。"""
+    return (f"「{text}」有多个同名候选：改用更具体的行政区名（如带省市前缀）"
+            "或具体 POI 名称重试；候选见 resolution.candidates。交通方式、"
+            "起终点不同的查询才算新查询，原文微调会被缓存复用。")
+
+
 def build_travel_read_tools(bundle):
     """Publish only installed capabilities; descriptors and handlers share owner."""
     if bundle is None:
@@ -151,10 +158,12 @@ def build_travel_read_tools(bundle):
                     raise ValueError("交通方式无效")
                 first, clarification = await resolve(origin)
                 if clarification:
-                    return {"endpoint": "origin", **clarification}
+                    return {"endpoint": "origin", **clarification,
+                            "next_step": _clarification_step(origin)}
                 last, clarification = await resolve(destination)
                 if clarification:
-                    return {"endpoint": "destination", **clarification}
+                    return {"endpoint": "destination", **clarification,
+                            "next_step": _clarification_step(destination)}
                 if attr == "route":
                     result = await provider.get_route(first, (last,), transport_mode=transport_mode)
                 else:
