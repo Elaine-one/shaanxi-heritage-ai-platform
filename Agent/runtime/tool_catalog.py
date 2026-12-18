@@ -22,10 +22,15 @@ __all__ = ["StaticToolCatalog", "ToolCatalog"]
 
 
 def discovered_tools(history) -> tuple[str, ...]:
-    """从可信发现工具的成功结果派生；不解析网页、技能正文或模型参数。"""
+    """从可信发现工具的成功结果派生；不解析网页、技能正文或模型参数。
+
+    历史条目形状异常（真机 2026-12-18：Beam 模型的 thinking 通道内容经
+    恢复后以 str 形态出现在 model_history）直接跳过——上下文装配崩溃
+    会把整个 Run 变成"规划状态读取失败"。
+    """
     names = set()
     for entry in history or ():
-        if entry.get("kind") != "tool_exchange":
+        if not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
             continue
         for result in entry.get("results", ()):
             content = result.get("content")
