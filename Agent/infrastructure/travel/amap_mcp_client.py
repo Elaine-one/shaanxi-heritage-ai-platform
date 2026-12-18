@@ -68,12 +68,13 @@ class McpToolSpec:
 
 _LOG = logging.getLogger(__name__)
 
-#: 高德 MCP Streamable HTTP 端点。实测 ``/mcp`` 是 ``/sse`` 的**超集**
+#: 高德 MCP Streamable HTTP 端点。历史上实测 ``/mcp`` 是 ``/sse`` 的**超集**
 #: （``maps_around_search`` 多一个 ``strategy`` 参数），故默认取 ``/mcp``。
+#: 高德已于 2026-03-17 下线通用级 SSE MCP 服务（官方 changelog）。
 DEFAULT_MCP_ENDPOINT = "https://mcp.amap.com/mcp"
 
-#: 可用传输。两个端点都实测可用；保留 ``sse`` 只为必要时回退做对照，
-#: 不同传输暴露的 schema 不同，切换会改变可用参数面。
+#: 可用传输。``sse`` 仅为对接其他自建 MCP 服务的兼容选项保留；高德公网
+#: 端点只支持 ``streamable_http``（SSE 已于 2026-03-17 下线）。
 MCP_TRANSPORTS: frozenset[str] = frozenset({"streamable_http", "sse"})
 
 #: 握手超时（秒）。实测握手约 2 秒，给足余量。

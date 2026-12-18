@@ -430,7 +430,7 @@ def _load_dev_model_and_verify_url(
     _DEFERRED_TOOLS = frozenset({
         "query_heritage_graph",
         "search_heritage_knowledge", "lookup_travel_location",
-        "lookup_travel_weather", "lookup_travel_places",
+        "lookup_travel_weather",
         "lookup_travel_route", "lookup_travel_transit",
         "internet_search", "fetch_webpage",
         *_EDIT_TOOL_NAMES,

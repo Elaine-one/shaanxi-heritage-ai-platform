@@ -101,18 +101,22 @@ def _index_summary(source, result):
                            ("heritage_id", "name", "category", "region", "level", "batch")
                            if item.get(key)} for item in items[:10]]}
     if source == "amap_maps_search_detail" and isinstance(payload, dict):
+        # 目录视图是“还能追问什么”的索引：id/city/location 是后续
+        # search_detail/around_search/路线查询的可用句柄，不能在这里丢。
         return {key: payload.get(key) for key in
-                ("name", "address", "open_time", "opentime2", "cost", "rating")
+                ("id", "name", "city", "address", "location", "typecode",
+                 "open_time", "opentime2", "cost", "rating")
                 if payload.get(key)}
     if source == "amap_maps_text_search" and isinstance(payload, dict):
         pois = [item for item in (payload.get("pois") or []) if isinstance(item, dict)]
         return {"count": len(pois),
-                "pois": [{"name": item.get("name"), "address": item.get("address")}
-                         for item in pois[:10]]}
+                "pois": [{key: item.get(key) for key in
+                          ("id", "name", "address", "city", "typecode")
+                          if item.get(key)} for item in pois[:10]]}
     if source == "lookup_travel_route" and isinstance(payload, dict):
         return {key: payload.get(key) for key in
                 ("origin", "destination", "distance_km", "duration_minutes",
-                 "transport_mode", "information_status")
+                 "transport_mode", "information_status", "endpoints")
                 if payload.get(key) is not None}
     if source == "lookup_travel_weather" and isinstance(payload, dict):
         windows = [row for row in (payload.get("windows") or []) if isinstance(row, dict)]

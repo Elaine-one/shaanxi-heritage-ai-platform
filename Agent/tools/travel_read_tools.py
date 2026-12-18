@@ -9,7 +9,12 @@ from datetime import date, datetime, timedelta
 from enum import Enum
 
 from Agent.core.contracts import ToolDescriptor, utc_now
-from Agent.domain.itinerary.travel_planning import provider_unavailable_error
+from Agent.domain.itinerary.travel_planning import (
+    LocationPrecision,
+    LocationRef,
+    LocationSource,
+    provider_unavailable_error,
+)
 from Agent.runtime.tools import AsyncTool
 from Agent.tools import ReadToolBundle
 
@@ -74,6 +79,20 @@ def _clarification_step(text) -> str:
             "起终点不同的查询才算新查询，原文微调会被缓存复用。")
 
 
+_COORD_PAIR = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,2}(?:\.\d+)?)\s*$")
+
+
+def _coordinate_location(text):
+    """「经度,纬度」直接作为精确地点（POI 详情返回的 location 可原样复用）。"""
+    match = _COORD_PAIR.match(text or "")
+    if not match:
+        return None
+    return LocationRef(
+        raw_text=text, name=text, longitude=match.group(1), latitude=match.group(2),
+        admin_region="", precision=LocationPrecision.EXACT,
+        source=LocationSource.PROVIDER)
+
+
 def build_travel_read_tools(bundle):
     """Publish only installed capabilities; descriptors and handlers share owner."""
     if bundle is None:
@@ -94,6 +113,9 @@ def build_travel_read_tools(bundle):
         return fallback if (fallback.location is not None or fallback.candidates) else hinted
 
     async def resolve(text):
+        coordinate = _coordinate_location(text)
+        if coordinate is not None:
+            return coordinate, None
         result = await resolve_location(_text(text, "地点"))
         if result.location is None:
             return None, {"status": "needs_clarification",
@@ -146,8 +168,8 @@ def build_travel_read_tools(bundle):
                  ["place"], lookup_weather, "weather")
 
     for attr, name, description in (
-        ("route", "lookup_travel_route", "查询两地点实际路线距离与耗时估算；不是完整行程生成。"),
-        ("transit", "lookup_travel_transit", "查询两地点交通可达性与交通候选；不承诺票价、余票或预订。"),
+        ("route", "lookup_travel_route", "查询两地点实际路线距离与耗时估算；不是完整行程生成。起终点写地点名，自驾也可直接写 POI 详情返回的「经度,纬度」。"),
+        ("transit", "lookup_travel_transit", "查询两地点交通可达性与交通候选；不承诺票价、余票或预订。起终点需为城市或具体地点名称（公共交通需要城市信息）。"),
     ):
         provider = getattr(bundle, attr, None)
         if provider is None or geocoding is None:
@@ -156,6 +178,16 @@ def build_travel_read_tools(bundle):
             async def lookup(origin, destination, transport_mode="self_driving"):
                 if transport_mode not in ("self_driving", "public_transport"):
                     raise ValueError("交通方式无效")
+                coordinate_needs_city = (
+                    (attr == "transit" or transport_mode == "public_transport")
+                    and (_coordinate_location(origin) is not None
+                         or _coordinate_location(destination) is not None))
+                if coordinate_needs_city:
+                    # 坐标没有城市上下文，公交整合接口必须知道起终城市；
+                    # 与其用平台默认省份猜，不如让模型改用带行政区的地点名。
+                    return {"status": "needs_clarification",
+                            "next_step": ("公共交通需要城市信息：请把起终点写成城市或"
+                                          "具体地点名称（坐标只用于自驾路线）。")}
                 first, clarification = await resolve(origin)
                 if clarification:
                     return {"endpoint": "origin", **clarification,

@@ -132,3 +132,30 @@ async def test_empty_hinted_geocode_falls_back_to_original_query():
     calls = b.geocoding.resolve_location.await_args_list
     assert calls[0].kwargs == {"admin_hint": "西安"}
     assert calls[1].kwargs == {}
+
+
+@pytest.mark.asyncio
+async def test_route_accepts_coordinates_from_poi_detail():
+    """POI 详情返回的「经度,纬度」可直接作为自驾起终点，不再二次地理编码。"""
+    b = bundle()
+    result = await handler(b, "lookup_travel_route")(
+        origin="107.195212,34.347405", destination="106.872525,34.890975",
+        transport_mode="self_driving")
+    assert result["result"]["distance_km"] == 20
+    b.geocoding.resolve_location.assert_not_awaited()
+    origin, destinations = b.route.get_route.await_args.args[:2]
+    destination = destinations[0]
+    assert (origin.longitude, origin.latitude) == ("107.195212", "34.347405")
+    assert destination.admin_region == ""
+
+
+@pytest.mark.asyncio
+async def test_public_transport_rejects_bare_coordinates_with_next_step():
+    """公共交通需要城市上下文：坐标请求给出可行动说明，不用默认省份猜。"""
+    b = bundle()
+    result = await handler(b, "lookup_travel_route")(
+        origin="107.195212,34.347405", destination="西安市",
+        transport_mode="public_transport")
+    assert result["result"]["status"] == "needs_clarification"
+    assert "城市" in result["result"]["next_step"]
+    b.route.get_route.assert_not_awaited()
