@@ -1109,7 +1109,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     route_text = _route_of(item, records)
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
             schedule_note = _performance_schedule_note(item, records, day.get("plan_date"))
-            gap_fields = delivery_gap_fields(item.get("kind"))
+            # lodging_arrangement=none 表示“无需住宿/行程结束”的说明项，
+            # 不是需要落点的住宿安排：不按住宿要求追要地点与时间。
+            lodging_none = (item.get("kind") == "lodging"
+                            and item.get("lodging_arrangement") == "none")
+            gap_fields = () if lodging_none else delivery_gap_fields(item.get("kind"))
             structure_gaps = []
             if "place" in gap_fields and item.get("place") is None:
                 structure_gaps.append("缺少具体地点，出发前需确认")
@@ -1126,7 +1130,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             fixed_time_kind = "start_time" in gap_fields
             entry = {
                 "kind": item.get("kind"),
-                "kind_cn": _KIND_CN.get(item.get("kind"), item.get("kind")),
+                "kind_cn": ("行程说明" if lodging_none
+                            else _KIND_CN.get(item.get("kind"), item.get("kind"))),
                 # 交通方式供模板按真实方式措辞（不假设地铁/换乘）；
                 # 起终点名供地图跳转（仅在有精确坐标时生成链接）。
                 "mode": item.get("mode"),
@@ -1170,7 +1175,13 @@ def _human_value(key: str, value):
         "travel_mode": {"self_driving": "自驾", "public_transport": "公共交通",
                         "high_speed_rail": "高铁", "chartered": "包车",
                         "charter": "包车", "undecided": "待定"},
-        "pace": {"balanced": "劳逸结合", "relaxed": "轻松悠闲", "packed": "紧凑深度"},
+        "companion_group": {"solo": "一个人", "couple": "两人同行",
+                            "family": "家庭出行", "friends": "朋友结伴",
+                            "group": "团体"},
+        "budget_tier": {"economy": "经济实惠", "standard": "标准",
+                        "comfort": "舒适", "premium": "品质优先"},
+        "pace": {"balanced": "劳逸结合", "relaxed": "轻松悠闲",
+                 "intensive": "紧凑深度", "packed": "紧凑深度"},
     }
     if isinstance(value, str):
         return maps.get(key, {}).get(value, value)

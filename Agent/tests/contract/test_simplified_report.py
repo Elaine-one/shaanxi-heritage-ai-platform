@@ -2492,6 +2492,27 @@ def test_single_day_explicit_lodging_is_not_reported_as_not_needed():
     assert "本行程无需住宿" not in html
 
 
+def test_cover_requirement_enums_and_trip_end_note_are_readable():
+    from Agent.orchestration.simplified_report import _human_value
+    assert _human_value("companion_group", "couple") == "两人同行"
+    assert _human_value("travel_mode", "public_transport") == "公共交通"
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-21", "items": [{
+            "activity_id": "end", "kind": "lodging", "title": "返抵西安，行程结束",
+            "start_time": "20:00", "duration_minutes": None,
+            "place": None, "lodging_arrangement": "none",
+            "provenance": {"source": "model"},
+        }]}],
+    }
+    days = build_report_days(payload, [])
+    entry = days[0]["items"][0]
+    assert entry["kind_cn"] == "行程说明"
+    assert entry["structure_gaps"] == []
+    assert entry["warning"] == ""
+
+
 def test_no_lodging_section_does_not_repeat_the_same_sentence():
     from Agent.orchestration.professional_report import render_professional_report_html
     from Agent.orchestration.simplified_report import build_report_meta
