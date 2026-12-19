@@ -155,29 +155,46 @@ def _used_travel_modes(days: list[dict]) -> str:
 
 
 def _cover_meta(requirements, days: list[dict]) -> str:
+    def source_of(key: str) -> str:
+        entry = requirements.get(key) if isinstance(requirements, Mapping) else None
+        return str(entry.get("source") or "") if isinstance(entry, Mapping) else ""
+
+    def annotated(value, *keys: str) -> str:
+        """推测值（source=inferred）必须标明来源，不能被当成用户确认。"""
+        text = str(value or "").strip()
+        if not text or text == "待定":
+            return text
+        if any(source_of(key) == "inferred" for key in keys):
+            return f"{text}（系统推测，尚未确认）"
+        return text
+
     def cell(label, value):
         return (f'<div><span>{html_lib.escape(label)}</span>'
                 f'<strong>{html_lib.escape(str(value or "待定"))}</strong></div>')
 
-    party = _requirement_value(requirements, "companion_count")
-    group = _human_value("companion_group",
-                         _requirement_value(requirements, "companion_group"))
+    party = annotated(_requirement_value(requirements, "companion_count"),
+                      "companion_count")
+    group = annotated(_human_value("companion_group",
+                                   _requirement_value(requirements, "companion_group")),
+                      "companion_group")
     party_text = " · ".join(str(part) for part in (party, group) if part) or "待定"
     mode_value = _requirement_value(requirements, "travel_mode")
-    mode = _human_value("travel_mode", mode_value)
+    mode = annotated(_human_value("travel_mode", mode_value), "travel_mode")
     if not mode_value:
         # 需求未定但行程按某种方式排了：封面必须同时说清“当前按什么排”
         # 与“尚未确认”，不能一边写待定一边整篇按自驾展开。
         used = _used_travel_modes(days)
         mode = f"{used}（当前安排，未确认）" if used else None
-    budget = _requirement_value(requirements, "budget_range")
+    budget = annotated(_requirement_value(requirements, "budget_range"),
+                       "budget_range")
     date_text = _cover_dates(days)
-    plan_date_entry = (requirements.get("plan_date")
-                       if isinstance(requirements, Mapping) else None)
-    if (isinstance(plan_date_entry, Mapping)
-            and plan_date_entry.get("source") == "default"):
+    date_source = source_of("plan_date")
+    if date_source == "default":
         # 默认出发日期是服务端建议值，不是用户明确日期：在用户可见封面标明。
         date_text = f"{date_text}（建议日期，可调整）"
+    elif date_source == "inferred":
+        # 推测日期同样不能显示成确定日期：连“建议”的来源一起说清。
+        date_text = f"{date_text}（建议日期，系统推测，尚未确认，可调整）"
     return "".join((
         cell("行程日期", date_text),
         cell("同行", party_text),
@@ -566,6 +583,10 @@ def _handbook_item_html(item: dict, *, inactive: bool = False,
                if item.get("warning") else "")
     schedule = (f'<p class="schedule-note">{esc(_public_text(item.get("schedule_note")))}</p>'
                 if item.get("schedule_note") else "")
+    # 建议时段说明：时间列只放短标记，完整 time_note（规划层建议）在
+    # 正文渲染；复用 schedule-note 样式（金色说明文字，移动端/打印可读）。
+    time_note = (f'<p class="schedule-note">{esc(_public_text(item.get("time_note")))}</p>'
+                 if item.get("time_note") else "")
     route = (f'<p class="item-route">{esc(_public_text(item.get("route")))}</p>'
              if item.get("route") else "")
     end = f"–{esc(item.get('end_time'))}" if item.get("end_time") else ""
@@ -586,11 +607,11 @@ def _handbook_item_html(item: dict, *, inactive: bool = False,
                 f'{place}'
                 f'<p class="muted">原计划时间：{esc(item.get("time_label"))} '
                 f'{esc(item.get("time"))}{end}（不排入正式时间线）</p>'
-                f'{route}{schedule}{warning}</li>')
+                f'{route}{time_note}{schedule}{warning}</li>')
     li_class = ' class="not-executable"' if not executable else ""
     return (f'<li{li_class}><time>{label}{esc(item.get("time"))}{end}</time>'
             f'<div class="item-body"><h4>{badge}{esc(item.get("title"))}</h4>'
-            f'{place}{route}{schedule}{warning}</div></li>')
+            f'{place}{route}{time_note}{schedule}{warning}</div></li>')
 
 
 def _handbook_day_html(day: dict, sections: ReportSections, *,
@@ -686,8 +707,7 @@ def _heritage_facts_html(facts) -> str:
                     f'{html_lib.escape(text, quote=True)}</p>')
         cards.append(
             '<article class="heritage-card">'
-            '<header><p class="heritage-eyebrow">非遗项目资料</p>'
-            f'<h4>{name}</h4></header>'
+            f'<header><h4>{name}</h4></header>'
             + (f'<ul class="heritage-meta">{"".join(chips)}</ul>' if chips else '')
             + (f'<div class="heritage-notes">{"".join(notes)}</div>' if notes else '')
             + '<p class="heritage-caveat">项目身份与背景来自现有资料，尚未逐项与官方名录核对；'
@@ -740,13 +760,14 @@ def _supplementary_html(supplementary) -> str:
     return f'<aside class="supplementary" aria-label="补查记录">{"".join(blocks)}</aside>' if blocks else ""
 
 
-def _map_atlas_html(days: list[dict], facts) -> str:
-    """按已查询坐标绘制的位置关系示意 + 地点地图链接（无坐标则返回空，退回示意图）。"""
-    places = _map_places(facts)
-    if not places:
-        return ""
-    day_entries: list[dict] = []
-    all_points: list[tuple[float, float]] = []
+def _movement_day_entries(days: list[dict], places: Mapping | None) -> list[dict]:
+    """按天收集动线站点（位置示意图与文本动线共用同一口径）。
+
+    只收正式时间线上的核心地点：跳过交通/休息/备选，未定位的餐饮不算
+    地理站点；同一地点同日去重，并带上上一段交通的路线估算说明。
+    """
+    places = places if isinstance(places, Mapping) else {}
+    entries: list[dict] = []
     for day in days or ():
         stops: list[dict] = []
         seen: set[str] = set()
@@ -760,20 +781,75 @@ def _map_atlas_html(days: list[dict], facts) -> str:
             if item.get("kind") in {"rest", "optional"}:
                 continue
             if item.get("kind") == "dining" and not str(item.get("place") or "").strip():
-                # 未定位餐饮不是地图上的地理站点，避免示意图被“未定位”占满。
+                # 未定位餐饮不是地图上的地理站点，避免示意被“未定位”占满。
                 continue
             name = str(item.get("place") or item.get("title") or "").strip()
             if not name or name in seen:
                 continue
             seen.add(name)
-            coord = _valid_coord(places.get(name))
-            stops.append({"name": name, "coord": coord,
+            stops.append({"name": name, "place_row": places.get(name),
+                          "coord": _valid_coord(places.get(name)),
                           "route_from_prev": pending_route})
             pending_route = ""
-            if coord is not None:
-                all_points.append(coord)
         if stops:
-            day_entries.append({"day": day, "stops": stops})
+            entries.append({"day": day, "stops": stops})
+    return entries
+
+
+def _movement_list_html(days: list[dict], places: Mapping | None = None) -> str:
+    """无足够精确坐标时的文本动线：按天列地点、路线估算与地图链接。
+
+    取代旧的装饰性直线“路线图”：没有地理信息时不再画假路线，改为逐天
+    文本列表；无坐标的地点明确标注待核实。
+    """
+    entries = _movement_day_entries(days, places)
+    if not entries:
+        return ""
+    day_blocks: list[str] = []
+    for index, entry in enumerate(entries):
+        day = entry["day"]
+        color = _DAY_COLORS[index % len(_DAY_COLORS)]
+        day_no = str(day.get("day")).zfill(2)
+        rows: list[str] = []
+        for stop in entry["stops"]:
+            leg = str(stop.get("route_from_prev") or "").strip()
+            if leg.startswith("路线估算："):
+                leg = "路程 " + leg[len("路线估算："):]
+            leg_html = (f'<small class="atlas-leg">{html_lib.escape(leg, quote=True)}</small>'
+                        if leg else "")
+            name_html = html_lib.escape(stop["name"], quote=True)
+            if stop["coord"] is not None:
+                link = _map_link_html(
+                    _amap_marker_url(stop["place_row"]), "地图 ↗",
+                    title=f"在高德地图查看「{stop['name']}」（外部链接）")
+                rows.append(f'<li><span class="atlas-name">{name_html}{leg_html}</span>'
+                            f'{link}</li>')
+            else:
+                rows.append(
+                    f'<li class="is-unlocated"><span class="atlas-name">{name_html}'
+                    f'{leg_html}</span>'
+                    '<span class="atlas-hint">坐标/位置待核实，出发前用地图确认</span></li>')
+        day_blocks.append(
+            f'<div class="atlas-day"><h4><span class="atlas-day-dot" '
+            f'style="--atlas-color:{color}"></span>DAY {day_no}'
+            f'<span class="atlas-day-date">{html_lib.escape(str(day.get("date") or ""), quote=True)}'
+            '</span></h4>'
+            f'<ol>{"".join(rows)}</ol></div>')
+    return (f'<div class="movement-list" aria-label="按天整理的文本动线">'
+            f'<div class="atlas-legend">{"".join(day_blocks)}</div></div>')
+
+
+def _map_atlas_html(days: list[dict], facts) -> str:
+    """按已查询坐标绘制的位置关系示意 + 地点地图链接（无坐标则返回空，退回文本动线）。"""
+    places = _map_places(facts)
+    if not places:
+        return ""
+    day_entries = _movement_day_entries(days, places)
+    all_points: list[tuple[float, float]] = []
+    for entry in day_entries:
+        for stop in entry["stops"]:
+            if stop["coord"] is not None:
+                all_points.append(stop["coord"])
     if len(all_points) < 2:
         return ""
     lons = [point[0] for point in all_points]
@@ -912,8 +988,7 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
         route_visual = atlas
         route_lede = "按已查询坐标标出当日顺序；未取得坐标的地点列在图例中。"
     else:
-        route_visual = (f'<figure class="route-map">{_route_map_svg(days)}'
-                        f'<figcaption>{_movement_caption(days)}</figcaption></figure>')
+        route_visual = _movement_list_html(days, _map_places(facts))
         route_lede = _movement_caption(days)
     evidence = (
         '<div class="practical-evidence"><div class="block-head"><h3>实用信息与查证</h3>'

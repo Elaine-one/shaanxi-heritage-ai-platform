@@ -8,6 +8,7 @@ import pytest
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import CoreRequirement, ReportGoal
+from Agent.domain.research.fact_credibility import UNVERIFIED_INHERITORS_PLACEHOLDER
 from Agent.orchestration.professional_report import (
     PROFESSIONAL_REPORT_SCRIPT,
     PROFESSIONAL_TEMPLATE_PATH,
@@ -1032,12 +1033,16 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     ]
     facts = build_trip_facts(payload, records)
     row = facts["heritage"][0]
-    assert row["name"] == "陕北说书" and row["protection_unit"] == "延安市曲艺馆"
+    # 保护单位属整值名录断言：旧记录裸值按字段名降级，不当真实单位展示。
+    assert row["name"] == "陕北说书" and row["protection_unit"] == ""
     assert row["batch"] == "第一批"
     labels = [note["label"] for note in row["notes"]]
     assert "项目简介" not in labels  # 没有简介字段时不编造
     assert "历史渊源" in labels and "艺术与技艺特色" in labels
     assert "文化价值" in labels and "保护与传承" in labels
+    inheritors = next(note for note in row["notes"]
+                      if note["label"] == "代表性传承人")
+    assert UNVERIFIED_INHERITORS_PLACEHOLDER in inheritors["text"]
     assert "短摘要" not in [note["text"] for note in row["notes"]]
     assert len(row["notes"]) <= 6
     assert "knowledge_graph" in row["source"] and "rag_evidence" in row["source"]
@@ -1046,7 +1051,7 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     html = render_professional_report_html(
         days, sections, title="标题", meta="", assessment="complete",
         purpose="draft", facts=facts)
-    assert "延安市曲艺馆" in html
+    assert "延安市曲艺馆" not in html
     assert "陕北说书是流行于陕北的说唱艺术" in html
     assert "表演以三弦伴奏" in html
     assert "项目存在不等于当天有演出" in html
@@ -1077,7 +1082,8 @@ def test_heritage_facts_include_projects_mentioned_in_poi_activities():
     ]
     facts = build_trip_facts(payload, records)
     assert [row["name"] for row in facts["heritage"]] == ["陕北说书"]
-    assert facts["heritage"][0]["protection_unit"] == "延安市曲艺馆"
+    # 整值名录断言字段按字段名降级：旧记录裸值不当真实单位展示。
+    assert facts["heritage"][0]["protection_unit"] == ""
 
 
 def test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects():
@@ -1308,9 +1314,12 @@ def test_core_schedule_gaps_make_report_partial_but_keep_preview_usable():
     plan = ActivityPlan.from_payload(payload)
     days = build_report_days(payload, _records())
     shown = days[0]["items"][0]
-    assert shown["time"] == "时间未定"
+    assert shown["time"] == "时间待补"
+    assert shown["time_status"] == "missing"
     assert "缺少具体地点" in shown["warning"]
-    assert "建议时间未定" in shown["warning"]
+    # 时间缺失只由 time_status 与 readiness gaps 体现，warning 不再重复。
+    assert "建议时间未定" not in shown["warning"]
+    assert "时间未定" not in shown["warning"]
     assert plan.delivery_gaps()[0]["missing"] == ["place", "start_time"]
     assessment, details = assess_report(plan, days)
     assert assessment == "partial"
@@ -1808,8 +1817,8 @@ def test_report_css_wraps_long_evidence_text_on_mobile():
     assert "overflow-wrap:anywhere" in template.split(".budget-detail{", 1)[1].split("}", 1)[0]
 
 
-def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
-    from pathlib import Path
+def test_professional_without_precise_coordinates_uses_text_movement_not_svg():
+    """精确坐标不足时不再画装饰性路线 SVG，改为文本动线列表。"""
     from Agent.orchestration.professional_report import render_professional_report_html
     days = [{
         "day": 1, "date": "2026-12-18",
@@ -1817,6 +1826,7 @@ def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
         "culture_theme_should_not_override": "old",
         "items": [{"kind": "poi", "kind_cn": "地点", "title": "渭南市华州区明清皮影博物馆",
                    "place": "渭南市华州区明清皮影博物馆", "time": "09:30", "time_label": "",
+                   "time_status": "scheduled",
                    "end_time": "", "route": "", "warning": "", "schedule_note": "",
                    "optional": False, "executable": True}],
         "inactive_items": [],
@@ -1825,13 +1835,10 @@ def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
                                 required_days=1)
     html = render_professional_report_html(days, sections, title="标题", meta="",
                                            assessment="complete")
-    assert "<tspan" in html
-    assert "西安出发" in html and "抵达华州区" in html
-    assert "西安出发，公共交通前往渭" not in html
-    assert "<title>西安出发 · 抵达华州区 · 休整</title>" in html
-    template = (Path(__file__).resolve().parents[2]
-                / "infrastructure" / "rendering" / "templates" / "professional_report.html").read_text(encoding="utf-8")
-    assert ".cover-art svg text{display:none}" not in template
+    assert "<svg" not in html
+    assert "movement-list" in html
+    assert "渭南市华州区明清皮影博物馆" in html
+    assert "坐标/位置待核实，出发前用地图确认" in html
 
 
 def test_route_map_labels_stay_inside_viewbox_and_wrap_naturally():
@@ -2904,6 +2911,41 @@ def test_cover_requirement_enums_and_trip_end_note_are_readable():
     explicit_cover = _cover_meta(
         {"plan_date": {"value": "2026-12-21", "source": "user_input"}}, days)
     assert "建议日期" not in explicit_cover
+
+
+def test_cover_meta_marks_inferred_values_as_not_user_confirmed():
+    """封面推测值（source=inferred）必须标注“系统推测，尚未确认”，
+    不能被当成用户确认；magazine 复用同一 _cover_meta 口径。"""
+    from Agent.orchestration.magazine_report import render_magazine_report_html
+    from Agent.orchestration.professional_report import _cover_meta
+    days = build_report_days(_payload(), [])
+    inferred = {
+        "plan_date": {"value": "2026-12-21", "source": "inferred"},
+        "companion_count": {"value": 2, "source": "inferred"},
+        "travel_mode": {"value": "self_driving", "source": "inferred"},
+        "budget_range": {"value": "2000 元", "source": "inferred"},
+    }
+    cover = _cover_meta(inferred, days)
+    # 同行/交通/预算加“系统推测，尚未确认”；日期用“建议日期”口径连
+    # 来源一起说清。
+    assert cover.count("（系统推测，尚未确认）") == 3
+    assert "建议日期，系统推测，尚未确认，可调整" in cover
+    explicit = {
+        "plan_date": {"value": "2026-12-21", "source": "user_input"},
+        "companion_count": {"value": 2, "source": "user_input"},
+        "travel_mode": {"value": "self_driving", "source": "user_input"},
+        "budget_range": {"value": "2000 元", "source": "user_input"},
+    }
+    user_cover = _cover_meta(explicit, days)
+    assert "系统推测" not in user_cover
+    assert "建议日期" not in user_cover
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    magazine = render_magazine_report_html(
+        days, sections, title="杂志", meta="", assessment="complete",
+        requirements=inferred)
+    assert magazine.count("（系统推测，尚未确认）") == 3
+    assert "建议日期，系统推测，尚未确认，可调整" in magazine
 
 
 def test_no_lodging_section_does_not_repeat_the_same_sentence():

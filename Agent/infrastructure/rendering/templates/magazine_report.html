@@ -48,7 +48,6 @@ a{color:inherit}
 .route-page p{font-size:14px;line-height:1.95;color:#403a30;margin:0 0 18px}
 .route-status{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border-top:1px solid var(--line);padding-top:14px;margin-top:26px}
 .route-map{background:var(--paper);border:1px solid var(--line);padding:26px 24px 16px;box-shadow:10px 10px 0 rgba(27,26,23,.05)}
-.route-map svg{display:block;width:100%;height:auto;max-height:290px}
 .route-map figcaption{font-size:11px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
 .route-rows{margin-top:30px;border-top:1px solid var(--line)}
 .route-row{display:grid;grid-template-columns:125px minmax(0,.75fr) minmax(0,1.25fr);gap:16px;padding:12px 0;border-bottom:1px solid var(--line);font-size:12px;line-height:1.7}
@@ -87,8 +86,40 @@ a{color:inherit}
 .service-card>p{font-size:13px;line-height:1.9;color:#403a30;margin:0 0 16px}
 .service-card ul{margin:0;padding-left:18px}
 .service-card li{font-size:12px;line-height:1.85;margin-bottom:10px;color:#403a30}
-.service-card .route-map{box-shadow:none;margin-top:18px;padding:12px;background:var(--paper2)}
-.service-card .route-map figcaption{display:none}
+/* 非遗资料卡与文本动线（与专业手册同构内容，杂志风配色） */
+.service-card .block-head{margin:0 0 12px}
+.service-card .block-head h3{margin:0 0 6px;font-family:var(--display);font-size:30px;font-weight:400}
+.service-card .block-lede{margin:0;color:var(--muted);font-size:12px;line-height:1.8}
+.heritage-facts{grid-column:1 / -1}
+.heritage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.heritage-card{background:var(--paper);color:var(--ink);border:1px solid var(--line);
+border-top:3px solid var(--accent);padding:18px 20px 15px;min-width:0;
+break-inside:avoid;page-break-inside:avoid}
+.heritage-card header{margin-bottom:8px}
+.heritage-card h4{font-family:var(--display);font-size:21px;font-weight:400;line-height:1.45;margin:0;overflow-wrap:anywhere}
+.heritage-meta{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:5px}
+.heritage-meta li{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);
+border-radius:4px;padding:1px 7px;font-size:11px;line-height:1.7;background:var(--paper2)}
+.heritage-meta li span{color:var(--muted)}
+.heritage-meta li strong{font-weight:600;color:var(--ink)}
+.heritage-notes p{margin:0 0 8px;font-size:12.5px;line-height:1.85;color:#332f28;overflow-wrap:anywhere}
+.heritage-notes p strong{display:block;margin-bottom:1px;color:var(--moss);font-size:11px;letter-spacing:.06em}
+.heritage-caveat{margin:8px 0 0;padding-top:8px;border-top:1px dashed var(--line);color:var(--muted);font-size:11px;line-height:1.7}
+.movement-list{margin-top:16px}
+.movement-list .atlas-legend{display:grid;grid-template-columns:1fr;gap:12px;margin-top:0}
+.movement-list .atlas-day h4{display:flex;align-items:center;gap:7px;margin:0 0 5px;
+font-size:11px;letter-spacing:.1em;color:var(--ink);font-weight:600}
+.movement-list .atlas-day-dot{width:8px;height:8px;border-radius:50%;
+background:var(--atlas-color,var(--accent));flex:0 0 8px}
+.movement-list .atlas-day-date{margin-left:auto;color:var(--muted);font-size:10px;
+letter-spacing:.04em;font-weight:400;white-space:nowrap}
+.movement-list .atlas-day ol{list-style:none;margin:0;padding:0}
+.movement-list .atlas-day li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;
+padding:4px 0;border-bottom:1px dashed var(--line);font-size:12px;line-height:1.7;color:#403a30}
+.movement-list .atlas-day li:last-child{border-bottom:0}
+.movement-list .atlas-name{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.movement-list .atlas-leg{display:block;color:var(--muted);font-size:10.5px;line-height:1.5}
+.movement-list .atlas-hint{color:var(--muted);font-size:10.5px;white-space:normal;overflow-wrap:anywhere}
 .budget{padding:92px 0 86px}
 .budget-grid{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:64px;align-items:start}
 .budget-total{display:flex;align-items:flex-end;gap:10px;color:var(--accent);letter-spacing:-.06em;line-height:.9}
@@ -165,6 +196,19 @@ a{color:inherit}
   .supp{padding:8mm 0 0;break-inside:auto}
   .practical .lede{color:var(--muted)}
   .service-card{border:1px solid var(--line);border-top:3px solid var(--accent)}
+  .heritage-card{padding:4mm 4.5mm 3.5mm}
+  .heritage-card h4{font-size:13pt}
+  .heritage-notes p,.heritage-meta li{font-size:9pt}
+  .heritage-notes p{line-height:1.8;margin-bottom:2.6mm}
+  .heritage-meta li{font-size:8.5pt}
+  .heritage-caveat{font-size:8pt;line-height:1.7;margin-top:3mm;padding-top:2.5mm}
+  .movement-list{margin-top:3mm}
+  .movement-list .atlas-day{break-inside:avoid;page-break-inside:avoid}
+  .movement-list .atlas-day h4{font-size:8.5pt}
+  .movement-list .atlas-day-dot{width:2.2mm;height:2.2mm;flex:0 0 2.2mm}
+  .movement-list .atlas-day-date{font-size:7.5pt}
+  .movement-list .atlas-day li{font-size:8.5pt}
+  .movement-list .atlas-leg,.movement-list .atlas-hint{font-size:7.5pt}
   .prepare h2{margin-bottom:5mm}
   .prepare .note-card{padding:5mm}
   .prepare .note-body p,.prepare .note-body li{font-size:8.6pt;line-height:1.55}
@@ -236,7 +280,7 @@ a{color:inherit}
       </div>
       <figure class="route-map">
         {{route_map}}
-        <figcaption>路线骨架取自已保存行程；路线图为示意，不替代导航地图。</figcaption>
+        <figcaption>动线按当前行程整理；具体位置与实际路线出发前用地图确认。</figcaption>
       </figure>
     </div>
     <div class="shell route-list"><div class="route-rows">{{route_rows}}</div></div>

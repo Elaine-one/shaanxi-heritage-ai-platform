@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 from collections.abc import Mapping
@@ -33,6 +34,11 @@ from Agent.domain.itinerary.route_timing import route_schedule_issues
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
+from Agent.domain.research.fact_credibility import (
+    UNVERIFIED_INHERITORS_PLACEHOLDER,
+    UNVERIFIED_PROTECTION_PLACEHOLDER,
+    sanitize_heritage_text,
+)
 from Agent.orchestration.place_scope import place_scope_from_records
 
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
@@ -224,32 +230,149 @@ _HERITAGE_NOTE_PRIORITY = (
 )
 
 
+def _normalized_note_text(text: str) -> str:
+    return re.sub(r"\s+", "", str(text or ""))
+
+
+def _dedupe_heritage_notes(notes) -> list[dict]:
+    """跨标签按规范化正文去重：完全相同或互为前缀（同一正文在不同来源
+    以不同上限截断）只保留信息量更长的一条，避免“艺术与技艺特色”与
+    “基本内容与特征”双份近似内容。"""
+    kept: list[dict] = []
+    for note in notes:
+        if not isinstance(note, Mapping):
+            continue
+        text = str(note.get("text") or "").strip()
+        label = str(note.get("label") or "").strip()
+        if not text:
+            continue
+        key = _normalized_note_text(text)
+        duplicate = None
+        for index, row in enumerate(kept):
+            existing = _normalized_note_text(str(row.get("text") or ""))
+            if existing and (key == existing
+                             or key.startswith(existing)
+                             or existing.startswith(key)):
+                duplicate = index
+                break
+        if duplicate is None:
+            kept.append({"label": label, "text": text})
+        elif len(key) > len(_normalized_note_text(str(kept[duplicate].get("text") or ""))):
+            kept[duplicate] = {"label": label, "text": text}
+    return kept
+
+
 def _ordered_heritage_notes(notes, limit: int = 6) -> list[dict]:
-    """按阅读价值排序并限量，避免报告卡片过长影响分页。"""
+    """按阅读价值排序、跨标签去重并限量，避免报告卡片过长影响分页。"""
     rows = [note for note in (notes or ()) if isinstance(note, Mapping)]
     rank = {label: index for index, label in enumerate(_HERITAGE_NOTE_PRIORITY)}
     rows.sort(key=lambda note: rank.get(str(note.get("label") or ""), len(rank)))
+    deduped = _dedupe_heritage_notes(rows)
     return [{"label": str(note.get("label") or ""),
-             "text": str(note.get("text") or "")} for note in rows[:limit]]
+             "text": str(note.get("text") or "")} for note in deduped[:limit]]
+
+
+#: 摘录的“完整保留”上限：文本不超过这个长度时不截断，避免为省几十
+#: 字丢掉一条完整资料；超过才按 limit 窗口收敛。
+_EXCERPT_FULL_LIMIT = 220
+#: 英文词/URL/数字等不可分割连续段（用于避免把省略号加在半个词后）。
+_ASCII_RUN_CHARS = r"A-Za-z0-9._~/?:#&=+%$@!\-,()\[\]"
+_ASCII_TAIL_RUN = re.compile(rf"[{_ASCII_RUN_CHARS}]+$")
+_ASCII_RUN_CHAR = re.compile(rf"[{_ASCII_RUN_CHARS}]")
+#: 截断点不得落在未闭合的括号/书名号/引号结构内。
+_BRACKET_CLOSE = {"(": ")", "（": "）", "【": "】", "《": "》",
+                  "“": "”", "「": "」", "『": "』"}
+
+
+def _balanced_prefix_end(window: str) -> int:
+    """最后一个所有已开括号/引号全部闭合的前缀长度；未闭合则返回该位置。"""
+    pending: list[str] = []
+    last_balanced = 0
+    for index, char in enumerate(window):
+        if char in _BRACKET_CLOSE:
+            pending.append(_BRACKET_CLOSE[char])
+        elif pending and char == pending[-1]:
+            pending.pop()
+            if not pending:
+                last_balanced = index + 1
+    return len(window) if not pending else last_balanced
 
 
 def _smart_excerpt(text, limit: int = 140) -> str:
-    """按句读边界收敛摘录，避免在词句中间截断；只有确实截断才加省略号。"""
+    """按句读边界收敛摘录，避免在词句中间截断；只有确实截断才加省略号。
+
+    无标点时按空格/英文词边界回退，绝不把「…」加在半个英文词、半个 URL
+    或未闭合括号结构后；文本可完整放进 ``_EXCERPT_FULL_LIMIT`` 时直接
+    完整保留。窗口内不存在完全平衡的安全边界（整段超长 URL、从头未闭合
+    的引号等）时输出也必须有界：退化为窗口内最后的句读/空格边界，其次
+    退到越过边界的 ASCII 连续段之前，都没有时按 limit 硬截，绝不返回
+    远超 limit 的全文。
+    """
     cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
-    if len(cleaned) <= limit:
+    if len(cleaned) <= limit or len(cleaned) <= _EXCERPT_FULL_LIMIT:
         return cleaned
     window = cleaned[:limit]
+    run = _ASCII_TAIL_RUN.search(window)
+    # 连续段（英文词/URL/数字）越过窗口边界时，窗口内任何更晚的截点
+    # （包括 URL 里的点号）都会切出半个词/半个 URL：只允许在段首之前
+    # 截断；段前没有安全边界时退到段首（见下方退化路径）。
+    run_overflows = bool(run) and bool(
+        _ASCII_RUN_CHAR.match(cleaned[limit:limit + 1] or ""))
+    max_cut = run.start() if run_overflows else limit
+
+    def safe(segment: str) -> bool:
+        return bool(segment) and _balanced_prefix_end(segment) == len(segment)
+
+    def allowed(cut: int) -> bool:
+        if run is None:
+            return True
+        return cut <= run.start() or (cut == limit and not run_overflows)
+
+    candidates = []
     boundary = max(window.rfind(mark) for mark in "。；！？!?;.")
     if boundary >= int(limit * 0.45):
-        return window[:boundary + 1].rstrip() + "…"
+        candidates.append(boundary + 1)
     comma = max(window.rfind(mark) for mark in "，,、")
     if comma >= int(limit * 0.55):
-        return window[:comma].rstrip() + "…"
+        candidates.append(comma)
+    space = window.rfind(" ")
+    if space >= int(limit * 0.45):
+        candidates.append(space)
+    ordered = sorted({value for value in candidates
+                      if 0 < value <= max_cut and allowed(value)}, reverse=True)
+    for cut in ordered:
+        segment = window[:cut].rstrip()
+        if safe(segment):
+            return segment + "…"
+    cut = _balanced_prefix_end(window)
+    if not allowed(cut):
+        cut = run.start() if run else 0
+    if cut >= int(limit * 0.3):
+        segment = window[:cut].rstrip()
+        if segment:
+            return segment + "…"
+    # 退化路径：窗口内不存在完全平衡的安全边界（如整段超长 URL、从头
+    # 未闭合的引号）。输出必须是有界的，不返回远超 limit 的全文：先回
+    # 退到窗口内最后的句读/空格边界（即使整体仍处于未闭合引号内，也不
+    # 在词句中间截断）；再退到越过边界的 ASCII 连续段之前；连这些都没
+    # 有时按 limit 硬截——这是唯一可能落在半个 URL 之后的兜底，用来
+    # 换取输出有界。
+    for cut in ordered:
+        segment = window[:cut].rstrip()
+        if segment:
+            return segment + "…"
+    if run is not None and run_overflows and run.start() > 0:
+        return window[:run.start()].rstrip() + "…"
     return window.rstrip() + "…"
 
 
 def _rag_heritage_notes(content: str) -> list[dict]:
-    """把 RAG 资料按【小节】转成可读摘录；无小节时保留一段摘要。"""
+    """把 RAG 资料按【小节】转成可读摘录；无小节时保留一段摘要。
+
+    未核验的编号/保护单位/传承人先降级为占位，报告不复述旧记录里的
+    错误具体值。
+    """
+    content = sanitize_heritage_text(str(content or ""))
     normalized = re.sub(r"(?m)(^|\n)\s*([^【】\n]{1,14})】", r"\1【\2】", content)
     notes: list[dict] = []
     for match in re.finditer(r"【([^】]{1,14})】\s*([^【]+)", normalized):
@@ -267,9 +390,13 @@ def _rag_heritage_notes(content: str) -> list[dict]:
 
 
 def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
-    """从 RAG evidence 提取结构化身份事实；字段缺失保持空，不补猜。"""
+    """从 RAG evidence 提取结构化身份事实；字段缺失保持空，不补猜。
+
+    正文先做可信度降级：未核验编号/保护单位/传承人不再当作真实值
+    抽取或展示；protection_unit 只剩未核验占位时保持空。
+    """
     provenance = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
-    content = str(row.get("content") or "")
+    content = sanitize_heritage_text(str(row.get("content") or ""))
     title = str(provenance.get("title") or "").strip()
     if not title:
         match = re.search(r"《([^》]{1,80})》", content[:200])
@@ -279,7 +406,10 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     facts = {"heritage_id": heritage_id, "name": title}
     for key, label in _HERITAGE_FIELD_LABELS.items():
         match = re.search(rf"{label}[:：]\s*([^｜|\s\n]{{1,80}})", content[:500])
-        facts[key] = match.group(1).strip() if match else ""
+        value = match.group(1).strip() if match else ""
+        if key == "protection_unit" and UNVERIFIED_PROTECTION_PLACEHOLDER in value:
+            value = ""
+        facts[key] = value
     facts["source"] = "rag_evidence"
     notes = _rag_heritage_notes(content)
     if notes:
@@ -302,13 +432,26 @@ def _graph_heritage_rows(payload: Mapping) -> list:
 
 
 def _graph_heritage_fact(match: Mapping, heritage_id: str) -> dict:
-    info = {key: str(match.get(key) or "") for key in
-            ("heritage_id", "name", "level", "batch", "category", "region",
-             "protection_unit")}
+    def clean(key: str) -> str:
+        value = sanitize_heritage_text(str(match.get(key) or ""))
+        return str(value or "").strip()
+
+    info = {key: clean(key) for key in
+            ("name", "level", "batch", "category", "region")}
+    # 整值名录断言字段按字段名降级：旧研究记录里可能是裸值（无
+    # “保护单位：”前缀），文本正则识别不到；渲染层没有核验状态可用，
+    # 宁可隐藏也不把未核验值当真实单位展示，边界由卡片 caveat 说明。
+    info["protection_unit"] = ""
     info["heritage_id"] = heritage_id
     notes = []
     for field, label in _GRAPH_HERITAGE_NOTE_FIELDS:
-        text = _smart_excerpt(match.get(field), 170)
+        raw = str(match.get(field) or "")
+        if field == "inheritors":
+            # 传承人名单同样是整值名录断言：按字段名降级为占位说明，
+            # 不复述旧记录里的具体名单。
+            text = UNVERIFIED_INHERITORS_PLACEHOLDER if raw.strip() else ""
+        else:
+            text = _smart_excerpt(sanitize_heritage_text(raw), 170)
         if text and text not in {note["text"] for note in notes}:
             notes.append({"label": label, "text": text})
     info["notes"] = notes
@@ -1274,8 +1417,21 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             structure_gaps = []
             if "place" in gap_fields and item.get("place") is None:
                 structure_gaps.append("缺少具体地点，出发前需确认")
-            if "start_time" in gap_fields and start is None:
-                structure_gaps.append("建议时间未定")
+            # 时间状态的单一权威来源：scheduled=已排时刻；flex=餐饮/住宿/
+            # 休息/可选等本身不限时刻的项；suggested=规划层给了建议时段
+            # （time_note）但未确认；missing=必须时段却没有时刻，需规划层
+            # 补齐。渲染层消费 time/time_label/time_note，entry 保留
+            # time_status 供契约/下游判断；warning 不重复时间状态（避免
+            # 同一项两处说“时间未定”）。
+            time_note = str(item.get("time_note") or "").strip()
+            if start is not None:
+                time_status = "scheduled"
+            elif "start_time" not in gap_fields:
+                time_status = "flex"
+            elif time_note:
+                time_status = "suggested"
+            else:
+                time_status = "missing"
             dependency = dependency_rows.get((day.get("day_index"), item.get("activity_id")))
             if dependency:
                 structure_gaps.append(
@@ -1284,9 +1440,13 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             warning = "；".join(value for value in (
                 opening_warning, route_warning, route_time_warning, *structure_gaps) if value)
             optional = item.get("kind") == "optional"
-            fixed_time_kind = "start_time" in gap_fields
             experience_kind = item.get("kind") in {"heritage", "poi", "optional"}
-            if start is None:
+            if time_status == "suggested":
+                # 时间列只放短标记：完整 time_note（最长 160 字）进入条目
+                # 正文（time_note 字段），不再塞进约 92px 的窄时间列；
+                # time_label 置空，避免渲染成“建议 建议”。
+                time_label = ""
+            elif time_status != "scheduled":
                 time_label = ""
             elif is_rail or schedule_note:
                 time_label = "建议"
@@ -1296,6 +1456,14 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 time_label = "建议"
             else:
                 time_label = ""
+            if time_status == "scheduled":
+                time_text = _hhmm(start)
+            elif time_status == "flex":
+                time_text = "灵活"
+            elif time_status == "suggested":
+                time_text = "建议时段"
+            else:
+                time_text = "时间待补"
             entry = {
                 "activity_id": activity_id,
                 "kind": item.get("kind"),
@@ -1307,8 +1475,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 "origin": (item.get("origin") or {}).get("name") or "",
                 "destination": (item.get("destination") or {}).get("name") or "",
                 "title": item.get("title"), "place": place,
-                "time": (_hhmm(start) if start is not None else
-                         ("时间未定" if fixed_time_kind else "灵活")),
+                "time": time_text,
+                # 完整建议时段说明只在正文渲染（professional/magazine 的
+                # 条目说明区）；非 suggested 状态不外露，避免与已排时刻重复。
+                "time_note": time_note if time_status == "suggested" else "",
+                "time_status": time_status,
                 "structure_gaps": structure_gaps,
                 "time_label": time_label,
                 "end_time": _hhmm(end) if end is not None else "",
@@ -1724,11 +1895,92 @@ def assess_report(plan: ActivityPlan, days: list[dict],
                         "advisories": advisories}
 
 
+_LIST_ITEM_LINE = re.compile(r"^\s{0,3}(?:[-*+]|\d{1,9}\.)\s+")
+_FENCE_LINE = re.compile(r"^\s*```")
+_TAG_SPLIT = re.compile(r"(<[^>]+>)")
+#: URL 只认 RFC3986 ASCII 字符；紧贴的中文正文（无空格）不算 URL 的一部分。
+_BARE_URL_TOKEN = re.compile(
+    r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.IGNORECASE)
+_URL_ENTITY_TAIL = re.compile(r"(?:&(?:amp|lt|gt|quot|#39);)+$")
+#: URL 尾部不该进入链接的标点（中文收尾括号等不可能是 URL 的一部分）。
+_URL_TRAILING_PUNCT = ".,;:!?、。！？；：）】」》〉”’…"
+
+
+def _ensure_list_breaks(text: str) -> str:
+    """在普通段落/加粗标题行与紧随的列表行之间补空行。
+
+    模型正文常把「**小标题**」下一行直接写列表，Python-Markdown 会把列表
+    当作段落延续行渲染成纯文本；插入空行让 `-/*/1.` 正常生成
+    ``<ul>/<ol>``。表格后紧跟列表时也补空行，避免列表被吸进表格；
+    引用行、标题行、代码围栏与已有空行不动。
+    """
+    lines = str(text or "").splitlines()
+    out: list[str] = []
+    in_fence = False
+    for line in lines:
+        if _FENCE_LINE.match(line):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        if (not in_fence and _LIST_ITEM_LINE.match(line) and out
+                and out[-1].strip()
+                and not _LIST_ITEM_LINE.match(out[-1])
+                and not out[-1].lstrip().startswith((">", "#", "    ", "\t"))):
+            out.append("")
+        out.append(line)
+    return "\n".join(out)
+
+
+def _linkify_bare_urls(rendered: str) -> str:
+    """把正文文本节点里的裸 http(s) URL 转成可点击 <a>。
+
+    只处理标签之间的文本（不碰已有 href/代码块）；尾部标点与转义实体
+    不进入链接；以 ``...``/``…`` 结尾的 URL 属于被硬截断的地址，渲染层
+    无法还原完整记录，保留原文不加链接（不伪造目标）。
+    """
+    parts = _TAG_SPLIT.split(rendered)
+    skip_depth = 0
+    for index, part in enumerate(parts):
+        if index % 2:
+            lowered = part.lower()
+            if lowered.startswith(("<pre", "<code")) and not lowered.endswith("/>"):
+                skip_depth += 1
+            elif lowered.startswith(("</pre", "</code")) and skip_depth:
+                skip_depth -= 1
+            continue
+        if skip_depth:
+            continue
+
+        def _replace(match: re.Match) -> str:
+            url = match.group(0)
+            if url.endswith(("...", "…")):
+                # 被硬截断的 URL：渲染层无法还原完整记录，保留原文不加
+                # 链接（不伪造目标）。
+                return match.group(0)
+            trail = ""
+            entity = _URL_ENTITY_TAIL.search(url)
+            if entity:
+                trail, url = url[entity.start():], url[:entity.start()]
+            while url and url[-1] in _URL_TRAILING_PUNCT:
+                trail, url = url[-1] + trail, url[:-1]
+            while url.endswith(")") and url.count("(") < url.count(")"):
+                trail, url = ")" + trail, url[:-1]
+            href = html_lib.escape(url.replace("&amp;", "&"), quote=True)
+            return (f'<a href="{href}" target="_blank" rel="noopener noreferrer">'
+                    f'{url}</a>{trail}')
+
+        parts[index] = _BARE_URL_TOKEN.sub(_replace, part)
+    return "".join(parts)
+
+
 def _markdown_html(text: str) -> str:
     # 先转义原始 `<`，避免模型正文里的 HTML 标签直接进入 artifact；Markdown
-    # 自身的强调/列表/表格仍正常生成。图片会引入外部资源，直接移除。
-    rendered = markdown.markdown(str(text or "").replace("<", "&lt;"),
+    # 自身的强调/列表/表格仍正常生成。图片会引入外部资源，直接移除；
+    # 裸 URL 在标签文本节点内补成可点击链接。
+    escaped = str(text or "").replace("<", "&lt;")
+    rendered = markdown.markdown(_ensure_list_breaks(escaped),
                                  extensions=_MARKDOWN_EXTENSIONS)
     rendered = _IMG_TAG.sub("", rendered)
+    rendered = _linkify_bare_urls(rendered)
     return _UNSAFE_URL.sub(r'\1="about:blank"', rendered)
 

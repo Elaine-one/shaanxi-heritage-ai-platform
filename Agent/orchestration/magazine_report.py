@@ -18,6 +18,8 @@ from Agent.orchestration.professional_report import (
     _day_stops,
     _heritage_facts_html,
     _lodging_summary,
+    _map_places,
+    _movement_list_html,
     _public_markdown,
     _public_text,
     _route_map_svg,
@@ -64,7 +66,8 @@ def _item_notes(item: dict, *, inactive: bool) -> str:
     notes = []
     if inactive:
         notes.append("不排入正式时间线")
-    for key in ("route", "schedule_note", "warning"):
+    # 建议时段说明进正文（.item-note），不进窄时间列；与专业手册同口径。
+    for key in ("route", "time_note", "schedule_note", "warning"):
         value = _public_text(item.get(key))
         if value:
             notes.append(_esc(value))
@@ -130,7 +133,7 @@ def _route_rows_html(days: list[dict]) -> str:
 
 
 def _practical_html(days: list[dict], facts, sections) -> str:
-    route_map = _route_map_svg(days)
+    movement = _movement_list_html(days, _map_places(facts))
     return (
         ('<div class="practical-evidence"><h3>实用信息与查证</h3>'
          + _public_markdown(sections.practical) + '</div>' if sections.practical else '') +
@@ -138,7 +141,7 @@ def _practical_html(days: list[dict], facts, sections) -> str:
         '<div class="service-card">'
         '<h3>怎么走</h3>'
         f'<p>{_route_summary(facts)}</p>'
-        f'<figure class="route-map">{route_map}</figure>'
+        f'{movement}'
         '</div>'
         '<div class="service-card">'
         '<h3>住哪里</h3>'
@@ -190,7 +193,7 @@ def render_magazine_report_html(days: list[dict], sections, *,
         "{{day_titles}}": _esc(day_titles),
         "{{day_count}}": _esc(str(len(days))),
         "{{budget_total}}": _esc(_budget_total(requirements)),
-        "{{route_map}}": _route_map_svg(days),
+        "{{route_map}}": _movement_list_html(days, _map_places(facts)),
         "{{route_rows}}": _route_rows_html(days),
         "{{days}}": "".join(_day_html(day, sections) for day in days),
         "{{practical}}": _practical_html(days, facts, sections),
