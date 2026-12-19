@@ -78,16 +78,31 @@ def _execution_user_text(execution_context) -> str:
     return "\n".join(parts)
 
 
-def _validate_explicit_fields(fields: Mapping[str, Any], execution_context) -> None:
+def _validate_explicit_fields(fields: Mapping[str, Any], execution_context,
+                              current=None) -> None:
     """拒绝把模型推断的关系/日期/方式写成用户明确输入。
 
     执行上下文没有用户原话（纯单测/内部调用）时不阻断；生产 Run 始终由
-    执行器注入原话，边界在工具写库前生效。
+    执行器注入原话，边界在工具写库前生效。多轮会话里重发当前草稿已经由
+    用户明确确认（source=user_input/choice_card）且值未变化的字段是幂等的，
+    不要求本轮原话再次提及；但若本轮原话明确否定该值，仍然拒绝。
     """
     user_text = _execution_user_text(execution_context)
     if not user_text:
         return
     issues = unsupported_explicit_updates(fields, user_text)
+    if current is not None and issues:
+        requirements = getattr(current, "requirements", None)
+        if requirements is not None:
+            remaining = []
+            for issue in issues:
+                field = str(issue.get("field") or "")
+                if (not issue.get("negated")
+                        and requirements.source_of(field) in {"user_input", "choice_card"}
+                        and requirements.value_of(field) == issue.get("value")):
+                    continue
+                remaining.append(issue)
+            issues = remaining
     if not issues:
         return
     labels = "、".join(str(item.get("label") or item.get("field")) for item in issues)
@@ -343,7 +358,7 @@ def build_update_draft_tool(
             )
         current = store.get(draft_id, actor_user_id)
         fields = _normalize_numeric_fields(fields)
-        _validate_explicit_fields(fields, execution_context)
+        _validate_explicit_fields(fields, execution_context, current=current)
         updates = [
             {"field": field, "value": value, "source": "user_input"}
             for field, value in fields.items()
@@ -438,7 +453,14 @@ def build_start_planning_tool(
             # 两个分支（新建/既有草稿）必须看到同一份归一化值：否则
             # `2人` 在新草稿可用、在既有草稿被领域严格校验拒绝。
             fields = _normalize_numeric_fields(fields)
-            _validate_explicit_fields(fields, execution_context)
+            current = None
+            get_by_thread = getattr(store, "get_by_thread", None)
+            if callable(get_by_thread):
+                try:
+                    current = get_by_thread(thread_id, actor_user_id)
+                except Exception:  # noqa: BLE001 — 既有稿查询失败时按新建严格校验
+                    current = None
+            _validate_explicit_fields(fields, execution_context, current=current)
         draft = TravelPlanningCoordinator.create_draft(
             draft_id=new_draft_id(), thread_id=thread_id,
             actor_user_id=actor_user_id,

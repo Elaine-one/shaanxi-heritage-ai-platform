@@ -38,6 +38,11 @@ from Agent.domain.planning_draft.planning import (
     FIELD_LABELS,
     TravelPlanningCoordinator,
 )
+from Agent.domain.planning_draft.explicit_input import (
+    companion_group_supported,
+    plan_date_supported,
+    travel_mode_supported,
+)
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.tools import ToolExecutor
 
@@ -72,6 +77,11 @@ class FakeDraftStore:
                 code=ErrorCode.THREAD_FORBIDDEN, message="无权访问该规划草稿",
             )
         return self._draft
+
+    def get_by_thread(self, thread_id, actor_user_id):
+        if self._draft is None or self._draft.thread_id != thread_id:
+            return None
+        return self.get(self._draft.draft_id, actor_user_id)
 
     def update(self, draft, *, expected_version):
         if self._draft.version != expected_version:
@@ -316,6 +326,57 @@ class TestExplicitRequirementBoundary:
         assert req.value_of("companion_count") == 2
         assert req.value_of("companion_group") is None
         assert req.source_of("plan_date") == "default"
+
+    def test_explicit_input_regex_rejects_ranges_negations_and_accepts_common_phrases(self):
+        # 数字区间不是日期；具体日/号/月日才是。
+        assert plan_date_supported("玩2-3天") is False
+        assert plan_date_supported("预算1000-2000元") is False
+        assert plan_date_supported("25号出发") is True
+        assert plan_date_supported("12/20出发") is True
+        assert plan_date_supported("2026年12月25日出发") is True
+        # 日期都可以不是对出行方式的回答；明确谈交通的“还没想好”才算。
+        assert travel_mode_supported("undecided", "日期都可以") is False
+        assert travel_mode_supported("undecided", "交通方式还没想好") is True
+        assert travel_mode_supported("public_transport", "坐飞机去") is True
+        # 否定句不能被当作明确支持。
+        assert companion_group_supported("couple", "两口子一起去") is True
+        assert companion_group_supported("couple", "我们不是情侣") is False
+        assert travel_mode_supported("self_driving", "不要自驾") is False
+
+    def test_resubmitting_confirmed_fields_is_idempotent_across_turns(self):
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        first = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"companion_group": "couple", "plan_date": "2026-12-25"},
+            actor_user_id="u1",
+            execution_context={
+                "_original_user_input": "2026年12月25日和女朋友去延安",
+                "_user_input": "2026年12月25日和女朋友去延安",
+            },
+        ))
+        assert first["ok"] is True
+        version = store._draft.version
+        # 下一轮只谈预算，模型把已确认字段原样重发：不应误拒，也不白增版本。
+        second = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"companion_group": "couple", "plan_date": "2026-12-25"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "预算大概3000元"},
+        ))
+        assert second["ok"] is True and second["changed"] is False
+        assert store._draft.version == version
+        # 本轮明确否定旧值时必须拒绝，不能借幂等放行。
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(tool.func(
+                draft_id="draft-1",
+                fields={"companion_group": "couple"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "我们不是情侣，是朋友"},
+            ))
+        assert error.value.error.details["kind"] == "requirement_source_unconfirmed"
+        assert store._draft.version == version
 
 
 class TestPlanningToolReadiness:
