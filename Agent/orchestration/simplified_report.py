@@ -339,6 +339,95 @@ def _merge_heritage_info(info: dict, incoming: Mapping | None) -> None:
     info["notes"] = notes
 
 
+def _collect_heritage_info(records: Mapping, heritage_id: str) -> dict:
+    """按 heritage_id 合并会话内全部已冻结研究记录（图谱优先，RAG 补充）。
+
+    同一项目可能被绑定到区域列表记录，而完整详情/RAG 证据在同一会话的
+    其他研究记录里；报告事实按 heritage_id 汇总，不只读取活动
+    observation_ids 指向的第一条。
+    """
+    info: dict = {}
+    for record in (records or {}).values():
+        payload = _record_payload(record)
+        if not isinstance(payload, Mapping):
+            continue
+        graph_rows = _graph_heritage_rows(payload)
+        if graph_rows:
+            for row in graph_rows:
+                if isinstance(row, Mapping) and row.get("heritage_id") == heritage_id:
+                    _merge_heritage_info(info, _graph_heritage_fact(row, heritage_id))
+            continue
+        rag_rows = payload.get("evidence")
+        if isinstance(rag_rows, list):
+            for row in rag_rows:
+                if not isinstance(row, Mapping):
+                    continue
+                if row.get("heritage_id") != heritage_id:
+                    continue
+                _merge_heritage_info(info, _rag_heritage_fact(row, heritage_id))
+    return info
+
+
+def _heritage_fact_entry(info: Mapping) -> dict:
+    return {
+        "heritage_id": str(info.get("heritage_id") or ""),
+        "name": str(info.get("name") or ""),
+        "level": str(info.get("level") or ""),
+        "batch": str(info.get("batch") or ""),
+        "category": str(info.get("category") or ""),
+        "region": str(info.get("region") or ""),
+        "protection_unit": str(info.get("protection_unit") or ""),
+        "source": "+".join(info.get("_sources") or ()) or str(info.get("source") or ""),
+        "notes": _ordered_heritage_notes(info.get("notes")),
+    }
+
+
+def _research_heritage_catalog(records: Mapping) -> dict[str, str]:
+    """从图谱/RAG 记录列出可用的非遗项目（heritage_id -> 名称）。"""
+    catalog: dict[str, str] = {}
+    for record in (records or {}).values():
+        payload = _record_payload(record)
+        if not isinstance(payload, Mapping):
+            continue
+        graph_rows = _graph_heritage_rows(payload)
+        if graph_rows:
+            for row in graph_rows:
+                if not isinstance(row, Mapping):
+                    continue
+                heritage_id = str(row.get("heritage_id") or "").strip()
+                name = str(row.get("name") or "").strip()
+                if heritage_id and name:
+                    catalog.setdefault(heritage_id, name)
+            continue
+        rag_rows = payload.get("evidence")
+        if isinstance(rag_rows, list):
+            for row in rag_rows:
+                if not isinstance(row, Mapping):
+                    continue
+                heritage_id = str(row.get("heritage_id") or "").strip()
+                if not heritage_id:
+                    continue
+                fact = _rag_heritage_fact(row, heritage_id)
+                name = str((fact or {}).get("name") or "").strip()
+                if name:
+                    catalog.setdefault(heritage_id, name)
+    return catalog
+
+
+def _plan_activity_texts(plan: ActivityPlan) -> list[str]:
+    texts: list[str] = []
+    for day in plan.days:
+        for item in day.items:
+            values = [item.title, getattr(item, "description", "") or "",
+                      item.place.name if item.place else "",
+                      item.origin.name if item.origin else "",
+                      item.destination.name if item.destination else ""]
+            text = " ".join(str(value) for value in values if value)
+            if text:
+                texts.append(text)
+    return texts
+
+
 def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict | None, str | None]:
     """验证一条交通路线记录；只有起终点/方式一致才返回距离。
 
@@ -757,42 +846,27 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 continue
             if item.heritage_id in seen_heritage:
                 continue
-            info: dict = {}
-            # 同一项目可能被绑定到区域列表记录，而完整详情/RAG 证据在同一
-            # 会话的其他研究记录里：按 heritage_id 合并全部已冻结记录，
-            # 不只读取活动 observation_ids 指向的第一条。
-            for record in records.values():
-                payload = _record_payload(record)
-                if not isinstance(payload, Mapping):
-                    continue
-                graph_rows = _graph_heritage_rows(payload)
-                if graph_rows:
-                    for row in graph_rows:
-                        if isinstance(row, Mapping) and row.get("heritage_id") == item.heritage_id:
-                            _merge_heritage_info(info, _graph_heritage_fact(row, item.heritage_id))
-                    continue
-                rag_rows = payload.get("evidence")
-                if isinstance(rag_rows, list):
-                    for row in rag_rows:
-                        if not isinstance(row, Mapping):
-                            continue
-                        if row.get("heritage_id") != item.heritage_id:
-                            continue
-                        _merge_heritage_info(info, _rag_heritage_fact(row, item.heritage_id))
+            info = _collect_heritage_info(records, item.heritage_id)
             if not info or not str(info.get("name") or "").strip():
                 continue
             seen_heritage.add(item.heritage_id)
-            heritage_facts.append({
-                "heritage_id": item.heritage_id,
-                "name": str(info.get("name") or ""),
-                "level": str(info.get("level") or ""),
-                "batch": str(info.get("batch") or ""),
-                "category": str(info.get("category") or ""),
-                "region": str(info.get("region") or ""),
-                "protection_unit": str(info.get("protection_unit") or ""),
-                "source": "+".join(info.get("_sources") or ()) or str(info.get("source") or ""),
-                "notes": _ordered_heritage_notes(info.get("notes")),
-            })
+            info["heritage_id"] = item.heritage_id
+            heritage_facts.append(_heritage_fact_entry(info))
+    # 行程把非遗项目写成 poi（如“延安曲艺馆 · 陕北说书”）时，项目资料
+    # 不会通过 heritage_id 绑定：只要研究记录里的项目名称出现在行程活动
+    # 文本中，就纳入报告事实；名称匹配是通用规则，不针对具体项目。
+    activity_texts = _plan_activity_texts(plan)
+    for heritage_id, name in _research_heritage_catalog(records).items():
+        if heritage_id in seen_heritage or len(name) < 2:
+            continue
+        if not any(name in text for text in activity_texts):
+            continue
+        info = _collect_heritage_info(records, heritage_id)
+        if not info or not str(info.get("name") or "").strip():
+            continue
+        seen_heritage.add(heritage_id)
+        info["heritage_id"] = heritage_id
+        heritage_facts.append(_heritage_fact_entry(info))
     for day in plan.days:
         for item in day.items:
             if item.kind == "transport" and item.route_record_id:

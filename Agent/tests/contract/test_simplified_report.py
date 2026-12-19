@@ -680,6 +680,59 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     assert "项目存在不等于当天有演出" in html
 
 
+def test_heritage_facts_include_projects_mentioned_in_poi_activities():
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-21", "items": [{
+            "activity_id": "p1", "kind": "poi", "title": "延安曲艺馆 · 陕北说书",
+            "start_time": "14:30", "duration_minutes": 90,
+            "place": {"name": "延安曲艺馆", "place_id": "P1"},
+            "heritage_id": None, "observation_ids": [],
+            "provenance": {"source": "model"},
+        }]}],
+    }
+    records = [
+        {"record_id": "g1", "source": "query_heritage_graph",
+         "result": {"items": [{"heritage_id": "heritage-99", "name": "陕北说书",
+                               "level": "国家级", "batch": "第一批",
+                               "category": "曲艺", "region": "延安市",
+                               "protection_unit": "延安市曲艺馆"}]}},
+        {"record_id": "g2", "source": "query_heritage_graph",
+         "result": {"items": [{"heritage_id": "heritage-1", "name": "安塞腰鼓",
+                               "level": "国家级", "category": "传统舞蹈"}]}},
+    ]
+    facts = build_trip_facts(payload, records)
+    assert [row["name"] for row in facts["heritage"]] == ["陕北说书"]
+    assert facts["heritage"][0]["protection_unit"] == "延安市曲艺馆"
+
+
+def test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects():
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-21", "items": [{
+            "activity_id": "h1", "kind": "heritage", "title": "陕北说书体验",
+            "start_time": "14:30", "duration_minutes": 90,
+            "place": {"name": "延安曲艺馆", "place_id": "P1"},
+            "heritage_id": "heritage-99", "observation_ids": ["g1"],
+            "provenance": {"source": "model"},
+        }]}],
+    }
+    records = [
+        {"record_id": "g1", "source": "query_heritage_graph",
+         "result": {"items": [{"heritage_id": "heritage-99", "name": "陕北说书",
+                               "level": "国家级"}]}},
+        {"record_id": "g2", "source": "query_heritage_graph",
+         "result": {"items": [{"heritage_id": "heritage-1", "name": "安塞腰鼓",
+                               "level": "国家级"}]}},
+    ]
+    facts = build_trip_facts(payload, records)
+    assert [row["heritage_id"] for row in facts["heritage"]] == ["heritage-99"]
+
+
 def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
     from Agent.orchestration.simplified_report import (
         assess_report, build_report_days, build_report_meta, build_trip_facts,
