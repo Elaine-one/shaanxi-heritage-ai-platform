@@ -70,13 +70,13 @@ def route_schedule_issues(plan: ActivityPlan,
                     "message": (
                         f"第 {day.day_index} 天「{item.title}」填写时长 "
                         f"{int(item.duration_minutes)} 分钟，与绑定路线估算 "
-                        f"{duration} 分钟不一致；请统一为路线耗时或省略活动时长，"
+                        f"{duration} 分钟不一致；请统一为路线耗时（或清除活动时长），"
                         "再核对后续活动时间"),
                 })
             if item.start_minute is None:
                 continue
             arrival = item.start_minute + duration
-            if arrival > 1440:
+            if arrival >= 1440:
                 issues.append({
                     **base,
                     "kind": "route_time_overflow",
@@ -84,7 +84,7 @@ def route_schedule_issues(plan: ActivityPlan,
                     "estimated_arrival": _hhmm(arrival),
                     "message": (
                         f"第 {day.day_index} 天「{item.title}」{item.start_time} 出发，"
-                        f"按绑定路线 {duration} 分钟将跨过午夜，请调整出发时间或拆分行程"),
+                        f"按绑定路线 {duration} 分钟将到达或跨过午夜，请调整出发时间或拆分行程"),
                 })
                 continue
             next_item = next(

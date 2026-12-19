@@ -1201,8 +1201,11 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                     "不要继续使用已失效的路线耗时。本次未保存工作稿。")
             elif kind == "route_duration_mismatch":
                 next_step = (
-                    "把该交通活动的 duration_minutes 改为绑定路线估算耗时，或省略活动时长"
-                    "由路线证据提供有效时长；同时检查后续活动开始时间。本次未保存工作稿。")
+                    "把该交通活动的 duration_minutes 改为绑定路线估算耗时；"
+                    "update_activity 修改已有活动时省略 duration_minutes 会保留旧值，"
+                    "必须显式传 duration_minutes: null 清除旧值或传路线估算耗时；"
+                    "replace_days 新活动可省略时长由路线证据提供有效时长；"
+                    "同时检查后续活动开始时间。本次未保存工作稿。")
             else:
                 next_step = (
                     "按路线耗时调整该交通出发时间，或把下一项活动开始时间改到预计到达时刻"

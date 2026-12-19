@@ -640,6 +640,7 @@ async def test_route_duration_mismatch_and_local_update_revalidate_schedule(comp
     }])
     assert not mismatch.ok and mismatch.details["kind"] == "route_duration_mismatch"
     assert mismatch.details["issues"][0]["activity_duration_minutes"] == 30
+    assert "duration_minutes: null" in mismatch.details["next_step"]
 
     accepted = await submit(composition, operation="replace_days", days=[{
         "day_index": 1, "items": [
