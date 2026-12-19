@@ -311,12 +311,18 @@ class ReportTaskPolicy:
                 "必要补查与完整写作，并以本操作 operation_id 调用 save_travel_report 保存；"
                 "工作稿活动/需求变化时用 begin_report_task + supersedes_operation_id 重绑定并保持"
                 "purpose/core_requirements 不变。内容一次保存完整，控制在单步输出上限内；"
-                "细化的正文结构、查证和冲突处理规范以 export-preview 技能/参考规范为准。")
+                "细化的正文结构、查证和冲突处理规范以 export-preview 技能/参考规范为准。"
+                "报告阶段允许为文化背景与实用建议做只读补查，但须在正文标注来源与查询时间；"
+                "不得改动冻结工作稿的路线、预算、住宿、时间与行程事实。")
             conflicts = (self.service.current_report_conflicts(operation)
                          if hasattr(self.service, "current_report_conflicts") else [])
-            if conflicts:
-                core = [row for row in conflicts if not row.get("optional")]
-                optional = [row for row in conflicts if row.get("optional")]
+            frozen_conflicts = [row for row in conflicts
+                                if row.get("scope") != "supplementary"]
+            supplementary_conflicts = [row for row in conflicts
+                                       if row.get("scope") == "supplementary"]
+            if frozen_conflicts:
+                core = [row for row in frozen_conflicts if not row.get("optional")]
+                optional = [row for row in frozen_conflicts if row.get("optional")]
                 pending_instruction += (
                     " 服务端已检测到以下冻结行程冲突，必须在对应日解说里逐条写明："
                     "原安排时间、资料开放时段、调整后会与什么重叠。"
@@ -325,6 +331,15 @@ class ReportTaskPolicy:
                     + "；".join(f"第 {row['day']} 天「{row['activity_title']}」"
                                 f"{'（可选）' if row.get('optional') else '（核心）'}：{row['message']}"
                                 for row in (core + optional)[:5]))
+            if supplementary_conflicts:
+                pending_instruction += (
+                    " 报告阶段补查新发现以下与冻结行程安排不一致的信息（冻结工作稿未被改动）："
+                    + "；".join(f"第 {row['day']} 天「{row['activity_title']}」"
+                                f"{'（可选）' if row.get('optional') else '（核心）'}：{row['message']}"
+                                for row in supplementary_conflicts[:5])
+                    + "。正文必须写明该补查结论及其来源与查询时间，说明行程仍按冻结原安排未改动、"
+                      "需用户决定是否回到规划对话调整；核心冲突时本报告会被标为待确认（needs_decision），"
+                      "不得写成最终可执行或已按补查结果改好。")
             facts = (self.service.current_trip_facts(operation)
                      if hasattr(self.service, "current_trip_facts") else None)
             pending_instruction += _trip_facts_text(facts)

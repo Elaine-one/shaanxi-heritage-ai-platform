@@ -24,6 +24,7 @@ from Agent.orchestration.simplified_report import (
     build_report_meta as build_simplified_meta,
     build_trip_facts as build_simplified_trip_facts,
     parse_commentary as parse_simplified_commentary,
+    supplementary_conflicts as detect_supplementary_conflicts,
 )
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.events import RuntimeEventProjector
@@ -247,6 +248,29 @@ class ReportDeliveryService:
             records = load_thread_research_records(store, thread_id, actor)
         return verify_provider_records(records, getattr(self.persistence, "event_store", None))
 
+    def _supplementary_records(self, thread_id, actor, *, cutoff, limit=40):
+        """冻结时点之后报告阶段补查的记录（只读、有界；不进入冻结事实）。"""
+        from Agent.orchestration.report_readiness import (
+            load_supplementary_research_records,
+        )
+        store = getattr(self.persistence, "research_store", None)
+        if store is None:
+            return []
+        return load_supplementary_research_records(
+            store, thread_id, actor, cutoff=cutoff, limit=limit)
+
+    def _supplementary_citations(self, records) -> list[dict]:
+        from Agent.runtime.research_digest import record_citation
+        citations, seen = [], set()
+        for row in records or ():
+            citation = record_citation(row)
+            key = (citation.get("source"), citation.get("query"), citation.get("queried_at"))
+            if not citation.get("query") or key in seen:
+                continue
+            seen.add(key)
+            citations.append(citation)
+        return citations[:8]
+
     def current_trip_facts(self, operation):
         """报告写作/渲染共用的只读聚合事实；失败返回 None，不伪造。"""
         if not operation or operation.get("status") != "open":
@@ -283,11 +307,19 @@ class ReportDeliveryService:
                 plan_payload=revision.payload, cutoff=operation.get("created_at"))
             facts = build_simplified_trip_facts(revision.payload, records)
             days = build_simplified_days(revision.payload, records, facts=facts)
-            return [{"day": day["day"], "activity_title": item["title"],
-                     "message": item["opening_warning"], "optional": bool(item.get("optional"))}
-                    for day in days
-                    for item in (*day["items"], *day.get("inactive_items", ()))
-                    if item.get("opening_warning")]
+            conflicts = [{"day": day["day"], "activity_title": item["title"],
+                          "message": item["opening_warning"],
+                          "optional": bool(item.get("optional")), "scope": "frozen"}
+                         for day in days
+                         for item in (*day["items"], *day.get("inactive_items", ()))
+                         if item.get("opening_warning")]
+            supplementary = self._supplementary_records(
+                operation["thread_id"], operation["owner_user_id"],
+                cutoff=operation.get("created_at"))
+            for row in detect_supplementary_conflicts(
+                    revision.payload, records, supplementary, facts=facts):
+                conflicts.append({**row, "scope": "supplementary"})
+            return conflicts
         except Exception as exc:  # noqa: BLE001 — 冲突提示失败不阻断任务
             _LOG.warning("report conflict digest skipped (%s)", type(exc).__name__)
             return []
@@ -333,27 +365,56 @@ class ReportDeliveryService:
                 "kind": "report_content_structure",
                 "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿`、`## 预算`、"
                              "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
+        cutoff = operation.get("created_at")
         research = self._research_records(thread_id, actor, plan_payload=plan_payload,
-                                          cutoff=operation.get("created_at"))
+                                          cutoff=cutoff)
         facts = build_simplified_trip_facts(plan_payload, research)
         days = build_simplified_days(plan_payload, research, facts=facts)
+        supplementary = self._supplementary_records(thread_id, actor, cutoff=cutoff)
+        supplementary_conflicts = detect_supplementary_conflicts(
+            plan_payload, research, supplementary, facts=facts)
         assessment, assessment_details = assess_simplified_report(plan, days, goal, facts=facts)
+        if supplementary_conflicts:
+            core_supp = [row for row in supplementary_conflicts
+                         if not row.get("optional")]
+            optional_supp = [row for row in supplementary_conflicts
+                             if row.get("optional")]
+            details = dict(assessment_details or {})
+            details["supplementary_conflicts"] = core_supp
+            details["optional_supplementary_conflicts"] = optional_supp
+            if core_supp:
+                # 补查发现核心冲突：不能保持最终/完成口径；冻结行程事实不变。
+                assessment = "needs_decision"
+                details["reason"] = "supplementary_research_conflict"
+            assessment_details = details
+        supplementary_view = {
+            "records": self._supplementary_citations(supplementary),
+            "conflicts": supplementary_conflicts,
+        }
         requirements = (operation.get("requirements_snapshot") or {}).get("requirements")
         style = goal.style or "professional-handbook"
         if style == "travel-magazine":
             html = render_magazine_report_html(
                 days, sections, title=clean_title,
                 meta=build_simplified_meta(plan_payload, requirements, facts=facts),
-                assessment=assessment, facts=facts, requirements=requirements)
+                assessment=assessment, facts=facts, requirements=requirements,
+                supplementary=supplementary_view)
             template_version = MAGAZINE_TEMPLATE_VERSION
         else:
             html = render_professional_report_html(
                 days, sections, title=clean_title,
                 meta=build_simplified_meta(plan_payload, requirements, facts=facts),
-                assessment=assessment, facts=facts, requirements=requirements)
+                assessment=assessment, facts=facts, requirements=requirements,
+                supplementary=supplementary_view)
             template_version = PROFESSIONAL_TEMPLATE_VERSION
         if callable(is_cancelled) and is_cancelled():
             raise _error(ErrorCode.RUN_CANCELLED, "报告生成已取消")
+        supplementary_metadata = [
+            {"record_id": row.get("record_id"),
+             "source": row.get("source") or row.get("tool_name"),
+             "queried_at": row.get("queried_at"),
+             "run_id": row.get("run_id")}
+            for row in supplementary[:50] if isinstance(row, Mapping)]
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
@@ -361,6 +422,9 @@ class ReportDeliveryService:
                       "style": style,
                       "template_version": template_version,
                       "generator": "simplified-hybrid",
+                      "frozen_research_cutoff": cutoff,
+                      "supplementary_research": supplementary_metadata,
+                      "supplementary_conflict_count": len(supplementary_conflicts),
                       "fact_provenance": {
                           "route_status": (facts.get("route") or {}).get("status"),
                           "route_provider_verified_count":
@@ -379,7 +443,8 @@ class ReportDeliveryService:
         self._project_saved(result)
         response = self.result(result)
         response.update(assessment_details=assessment_details,
-                        trip_facts=facts, generator="simplified-hybrid")
+                        trip_facts=facts, generator="simplified-hybrid",
+                        supplementary_research_count=len(supplementary))
         return response
 
     def _project_saved(self, operation, *, reconciled=False):

@@ -171,6 +171,39 @@ _HERITAGE_FIELD_LABELS = {"level": "级别", "category": "类别",
                           "region": "地区", "batch": "批次"}
 
 
+def _smart_excerpt(text, limit: int = 140) -> str:
+    """按句读边界收敛摘录，避免在词句中间截断；只有确实截断才加省略号。"""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    window = cleaned[:limit]
+    boundary = max(window.rfind(mark) for mark in "。；！？!?;.")
+    if boundary >= int(limit * 0.45):
+        return window[:boundary + 1].rstrip() + "…"
+    comma = max(window.rfind(mark) for mark in "，,、")
+    if comma >= int(limit * 0.55):
+        return window[:comma].rstrip() + "…"
+    return window.rstrip() + "…"
+
+
+def _rag_heritage_notes(content: str) -> list[dict]:
+    """把 RAG 资料按【小节】转成可读摘录；无小节时保留一段摘要。"""
+    normalized = re.sub(r"(?m)(^|\n)\s*([^【】\n]{1,14})】", r"\1【\2】", content)
+    notes: list[dict] = []
+    for match in re.finditer(r"【([^】]{1,14})】\s*([^【]+)", normalized):
+        label = re.sub(r"\s+", " ", match.group(1)).strip(" ：:·")
+        body = _smart_excerpt(match.group(2), 140)
+        if label and body and body not in {note["text"] for note in notes}:
+            notes.append({"label": label, "text": body})
+        if len(notes) >= 3:
+            break
+    if notes:
+        return notes
+    cleaned = re.sub(r"【[^】]{1,14}】", " ", content)
+    cleaned = _smart_excerpt(cleaned, 160)
+    return [{"label": "资料摘要", "text": cleaned}] if cleaned else []
+
+
 def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     """从 RAG evidence 提取结构化身份事实；字段缺失保持空，不补猜。"""
     provenance = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
@@ -186,6 +219,9 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
         match = re.search(rf"{label}[:：]\s*([^｜|\s\n]{{1,80}})", content[:500])
         facts[key] = match.group(1).strip() if match else ""
     facts["source"] = "rag_evidence"
+    notes = _rag_heritage_notes(content)
+    if notes:
+        facts["notes"] = notes
     return facts
 
 
@@ -328,6 +364,109 @@ def _opening_warning(item: dict, next_item: dict | None, records: dict,
     return warning
 
 
+def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str, dict]:
+    """报告展示用的地点坐标索引（仅用于位置示意与地图跳转，不参与事实判定）。
+
+    来源与优先级：地图详情/地点解析（精确坐标）> 已核验路线 provider 端点
+    （仅精确/近似精度；城市/区域中心点不当作具体地点坐标）。只按计划
+    地点全名匹配，同名不猜；无证据不生成坐标。
+    """
+    wanted: set[str] = set()
+    for day in plan.days:
+        for item in day.items:
+            if item.kind == "transport":
+                for side in (item.origin, item.destination):
+                    if side is not None and side.name.strip():
+                        wanted.add(side.name.strip())
+            elif item.place is not None and item.place.name.strip():
+                wanted.add(item.place.name.strip())
+    if not wanted:
+        return {}
+    ranks = {"exact": 3, "approximate": 2, "region": 1}
+    coords: dict[str, dict] = {}
+
+    def add(name, lon, lat, precision, region=""):
+        name = str(name or "").strip()
+        precision = str(precision or "exact").strip().lower() or "exact"
+        if name not in wanted or precision not in {"exact", "approximate", "region"}:
+            return
+        try:
+            lon_f, lat_f = float(lon), float(lat)
+        except (TypeError, ValueError):
+            return
+        if not (-180.0 <= lon_f <= 180.0 and -90.0 <= lat_f <= 90.0):
+            return
+        current = coords.get(name)
+        if current is not None and current["_rank"] >= ranks[precision]:
+            return
+        coords[name] = {"name": name, "longitude": round(lon_f, 6),
+                        "latitude": round(lat_f, 6), "precision": precision,
+                        "admin_region": str(region or ""), "_rank": ranks[precision]}
+
+    def parse_location_text(value):
+        text = str(value or "").strip()
+        if "," not in text:
+            return None
+        lon, _, lat = text.partition(",")
+        try:
+            return float(lon), float(lat)
+        except ValueError:
+            return None
+
+    for record in (records or {}).values():
+        source = _record_source(record)
+        payload = _record_payload(record)
+        if not isinstance(payload, Mapping):
+            continue
+        if source in {"amap_maps_search_detail", "amap_maps_text_search"}:
+            rows = payload.get("pois") if isinstance(payload.get("pois"), list) else [payload]
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                name = str(row.get("name") or "").strip()
+                pair = parse_location_text(row.get("location"))
+                if name in wanted and pair is not None:
+                    add(name, pair[0], pair[1], "exact",
+                        str(row.get("city") or row.get("district") or ""))
+        elif source == "lookup_travel_location":
+            node = payload.get("location") if isinstance(payload.get("location"), Mapping) else payload
+            name = str(node.get("raw_text") or "").strip()
+            if name not in wanted:
+                full = str(node.get("name") or "").strip()
+                name = full if full in wanted else ""
+            lon = node.get("longitude", node.get("lon"))
+            lat = node.get("latitude", node.get("lat"))
+            if name and lon not in (None, "") and lat not in (None, ""):
+                precision = str(node.get("precision") or "approximate")
+                add(name, lon, lat, precision, node.get("admin_region") or "")
+    for day in plan.days:
+        for item in day.items:
+            if item.kind != "transport" or not item.route_record_id:
+                continue
+            if str((verified_route_records or {}).get(item.route_record_id) or "") != "provider":
+                continue
+            record = (records or {}).get(item.route_record_id)
+            payload = _record_payload(record) if record else {}
+            endpoints = payload.get("endpoints") if isinstance(payload, Mapping) else None
+            if not isinstance(endpoints, Mapping):
+                continue
+            for side, place in (("origin", item.origin), ("destination", item.destination)):
+                node = endpoints.get(side)
+                if place is None or not isinstance(node, Mapping):
+                    continue
+                precision = str(node.get("precision") or "unknown").lower()
+                if precision not in {"exact", "approximate"}:
+                    continue
+                lon = node.get("longitude", node.get("lon"))
+                lat = node.get("latitude", node.get("lat"))
+                if lon not in (None, "") and lat not in (None, ""):
+                    add(place.name, lon, lat, precision, node.get("admin_region") or "")
+    result = {}
+    for name, row in coords.items():
+        result[name] = {key: value for key, value in row.items() if key != "_rank"}
+    return result
+
+
 def build_trip_facts(plan_payload: dict, research_records) -> dict:
     """轻量只读聚合：晚数/住宿确认/路线可信度；不持久化、不推断住宿城市。"""
     plan = ActivityPlan.from_payload(plan_payload)
@@ -456,6 +595,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     heritage_facts = []
     seen_heritage = set()
     referenced_observations = set()
+    verified_route_records: dict[str, str] = {}
     for day in plan.days:
         for item in day.items:
             referenced_observations.update(item.observation_ids)
@@ -479,6 +619,13 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                     if match is not None:
                         info = {key: str(match.get(key) or "") for key in
                                 ("heritage_id", "name", "level", "batch", "category", "region")}
+                        info["notes"] = [
+                            {"label": label, "text": _smart_excerpt(match.get(field), 130)}
+                            for field, label in (
+                                ("value", "项目价值"), ("features", "特色与看点"),
+                                ("history", "历史脉络"), ("protection", "保护传承"))
+                            if str(match.get(field) or "").strip()
+                        ]
                         info["source"] = "knowledge_graph"
                         break
                 elif isinstance(rag_rows, list):
@@ -499,7 +646,17 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 "category": str(info.get("category") or ""),
                 "region": str(info.get("region") or ""),
                 "source": str(info.get("source") or ""),
+                "notes": list(info.get("notes") or ()),
             })
+    for day in plan.days:
+        for item in day.items:
+            if item.kind == "transport" and item.route_record_id:
+                row = next((r for r in route_rows
+                            if r.get("activity_id") == item.activity_id), None)
+                if row is not None:
+                    verified_route_records[item.route_record_id] = str(
+                        row.get("provenance") or "")
+    place_coordinates = _place_coordinates(plan, records, verified_route_records)
     dining_days = [day.day_index for day in plan.days
                    if any(item.kind == "dining" for item in day.items)]
     meal_gap_days = [day.day_index for day in plan.days
@@ -546,6 +703,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                       "implicit_moves": implicit_moves[:20],
                       "important_implicit_moves": important_implicit_moves[:8]},
         "heritage": heritage_facts,
+        "places": place_coordinates,
         "research": {"referenced_record_ids": sorted(referenced_observations)},
         "coverage": {"dining_days": dining_days, "meal_gap_days": meal_gap_days,
                      "meal_uncovered": meal_uncovered},
@@ -742,8 +900,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             entry = {
                 "kind": item.get("kind"),
                 "kind_cn": _KIND_CN.get(item.get("kind"), item.get("kind")),
-                # 交通方式供模板按真实方式措辞（不假设地铁/换乘）。
+                # 交通方式供模板按真实方式措辞（不假设地铁/换乘）；
+                # 起终点名供地图跳转（仅在有精确坐标时生成链接）。
                 "mode": item.get("mode"),
+                "origin": (item.get("origin") or {}).get("name") or "",
+                "destination": (item.get("destination") or {}).get("name") or "",
                 "title": item.get("title"), "place": place,
                 "time": (_hhmm(start) if start is not None else
                          ("时间未定" if fixed_time_kind else "灵活")),
@@ -939,6 +1100,54 @@ def parse_commentary(markdown_text: str, *, required_days: int) -> ReportSection
         uncertain="\n".join(buckets["uncertain"]).strip(),
         practical="\n".join(buckets["practical"]).strip(),
     )
+
+
+def _conflict_rows(day: dict, items: list[dict]) -> list[dict]:
+    return [
+        {"day": day.get("day"), "activity_title": item.get("title"),
+         "kind": "opening_hours" if item.get("opening_warning") else "schedule",
+         "message": item.get("opening_warning") or item.get("schedule_note"),
+         "optional": bool(item.get("optional"))}
+        for item in items
+        if item.get("opening_warning") or item.get("schedule_note")
+    ]
+
+
+def supplementary_conflicts(plan_payload: dict, frozen_records,
+                            supplementary_records, facts: dict | None = None) -> list[dict]:
+    """报告阶段补查记录与冻结行程的确定性冲突（开放时段/演出排期）。
+
+    冻结事实（路线/住宿/预算/逐日安排）不因补查改变；这里只对比在
+    冻结记录集与“冻结+补查”记录集下新出现的开放/排期提示。返回空表示
+    补查未与冻结安排冲突；非空由调用方明确标注并把核心冲突降级为
+    needs_decision。
+    """
+    supplementary = list(supplementary_records or ())
+    if not supplementary:
+        return []
+    frozen = list(frozen_records or ())
+    frozen_days = build_report_days(plan_payload, frozen, facts=facts)
+    # 补查记录在前：同一地点的最新详情优先于冻结前旧详情（不改变冻结行程事实）。
+    merged_days = build_report_days(
+        plan_payload, list(supplementary) + frozen, facts=facts)
+    existing: set[tuple] = set()
+    for day in frozen_days:
+        for row in _conflict_rows(day, list(day.get("items") or ())
+                                  + list(day.get("inactive_items") or ())):
+            existing.add((row["day"], row["activity_title"], row["kind"],
+                          row["message"], row["optional"]))
+    conflicts: list[dict] = []
+    seen: set[tuple] = set()
+    for day in merged_days:
+        for row in _conflict_rows(day, list(day.get("items") or ())
+                                  + list(day.get("inactive_items") or ())):
+            key = (row["day"], row["activity_title"], row["kind"],
+                   row["message"], row["optional"])
+            if key in existing or key in seen:
+                continue
+            seen.add(key)
+            conflicts.append(row)
+    return conflicts
 
 
 def assess_report(plan: ActivityPlan, days: list[dict],

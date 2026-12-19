@@ -863,7 +863,7 @@ def test_heritage_facts_and_practical_coverage_are_grounded_in_records():
         "heritage_id": "heritage-22", "name": "陕西皮影戏",
         "level": "国家级", "batch": "国家级第一批（2006年）",
         "category": "传统戏剧", "region": "渭南市",
-        "source": "knowledge_graph",
+        "source": "knowledge_graph", "notes": [],
     }]
     assert facts["coverage"] == {
         "dining_days": [], "meal_gap_days": [1, 2], "meal_uncovered": True}
@@ -900,6 +900,8 @@ def test_heritage_facts_consume_rag_evidence_without_fabricating_missing_fields(
         "heritage_id": "heritage-22", "name": "陕西皮影戏",
         "level": "国家级", "category": "传统戏剧", "region": "渭南市",
         "batch": "国家级第一批（2006年）", "source": "rag_evidence",
+        "notes": [{"label": "资料摘要",
+                   "text": "《陕西皮影戏》 级别：国家级｜类别：传统戏剧｜地区：渭南市｜批次：国家级第一批（2006年） 正文内容"}],
     }]
     # 缺少结构化字段时保持空串，不猜测/拼接。
     payload2 = json.loads(json.dumps(payload))
@@ -1295,7 +1297,7 @@ def test_professional_template_keeps_alternative_and_schedule_status():
 
 def test_professional_template_is_self_contained_and_retired_template_is_gone():
     assert PROFESSIONAL_TEMPLATE_PATH.exists()
-    assert PROFESSIONAL_TEMPLATE_VERSION == "professional-handbook-1"
+    assert PROFESSIONAL_TEMPLATE_VERSION == "professional-handbook-2"
     template = PROFESSIONAL_TEMPLATE_PATH.read_text(encoding="utf-8")
     assert "http://" not in template and "https://" not in template
     assert "{{script}}" in template
@@ -1732,6 +1734,140 @@ def test_save_simplified_proceeds_without_unresolved_failures():
     assert len(published) == 1
 
 
+class _FakeResearchStore:
+    """按查询时间倒序的最小研究库替身（支持 record_ids 过滤与分页）。"""
+
+    def __init__(self, rows):
+        self.rows = sorted(rows, key=lambda row: str(row.get("queried_at") or ""),
+                           reverse=True)
+
+    def list_for_thread(self, *, thread_id, actor_user_id, record_ids=None,
+                        limit=20, offset=0, **kwargs):
+        if record_ids is not None:
+            wanted = set(record_ids)
+            return [dict(row) for row in self.rows
+                    if row.get("record_id") in wanted][:limit]
+        return [dict(row) for row in self.rows[offset:offset + limit]]
+
+
+def _report_service_with_research(rows, *, created_at="2026-12-19T09:00:00+00:00"):
+    from types import SimpleNamespace
+    from Agent.orchestration.report_delivery import ReportDeliveryService
+
+    payload = _payload(start="14:00", duration=30)
+    operation = {
+        "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
+        "source_revision_id": "rev-1", "requirements_version": 1,
+        "goal_state": "formed", "status": "open", "run_id": "run-1",
+        "execution_token": "tok", "owner_user_id": "u-1", "created_at": created_at,
+        "goal": {"purpose": "draft", "source_message_id": "msg-u",
+                 "core_requirements": [], "style": "professional-handbook"},
+        "requirements_snapshot": {"requirements": {}},
+        "expected_latest_report_id": None,
+    }
+    published = []
+
+    class _Ops:
+        def get(self, operation_id, actor):
+            return operation
+
+        def publish(self, **kwargs):
+            published.append(kwargs)
+            return {"status": "saved"}
+
+    persistence = SimpleNamespace(
+        report_store=_Ops(),
+        plan_store=SimpleNamespace(get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
+        research_store=_FakeResearchStore(rows),
+        artifact_store=SimpleNamespace(),
+        event_store=SimpleNamespace())
+    service = ReportDeliveryService(persistence)
+    service._project_saved = lambda result: None
+    service.result = lambda operation: {"assessment": "partial", "saved": True}
+    return service, published
+
+
+def _frozen_record():
+    return {"record_id": "r1", "source": "amap_maps_search_detail",
+            "queried_at": "2026-12-18T10:00:00+00:00", "run_id": "run-0",
+            "query": {"id": "p1"},
+            "result": {"name": "社火博物馆",
+                       "open_time": "08:30-12:00 14:00-18:00"}}
+
+
+def _supplementary_record():
+    return {"record_id": "r2", "source": "amap_maps_search_detail",
+            "queried_at": "2026-12-19T09:30:00+00:00", "run_id": "run-1",
+            "query": {"id": "p1"},
+            "result": {"name": "社火博物馆", "open_time": "09:00-12:00"}}
+
+
+def test_supplementary_research_conflict_is_traceable_and_keeps_frozen_facts():
+    """报告阶段补查与冻结安排冲突：冻结时间不变、状态降为待确认、来源/时间/版本归档。"""
+    from Agent.orchestration.simplified_report import supplementary_conflicts
+
+    payload = _payload(start="14:00", duration=30)
+    conflict_rows = supplementary_conflicts(
+        payload, [_frozen_record()], [_supplementary_record()])
+    assert len(conflict_rows) == 1
+    assert conflict_rows[0]["kind"] == "opening_hours"
+    assert conflict_rows[0]["optional"] is False
+    assert "09:00-12:00" in conflict_rows[0]["message"]
+
+    service, published = _report_service_with_research(
+        [_frozen_record(), _supplementary_record()])
+    result = service.save_simplified(
+        operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
+        execution_token="tok", title="标题",
+        content="## 总览\n概述\n### 第 1 天\n内容",
+        is_cancelled=lambda: False)
+    assert result["saved"] is True
+    assert result["supplementary_research_count"] == 1
+    assert len(published) == 1
+    published_call = published[0]
+    assert published_call["assessment"] == "needs_decision"
+    metadata = published_call["metadata"]
+    assert metadata["frozen_research_cutoff"] == "2026-12-19T09:00:00+00:00"
+    assert metadata["supplementary_conflict_count"] == 1
+    assert metadata["supplementary_research"] == [{
+        "record_id": "r2", "source": "amap_maps_search_detail",
+        "queried_at": "2026-12-19T09:30:00+00:00", "run_id": "run-1"}]
+    html = published_call["content"]
+    # 冻结事实（14:00 开始）未被改写，冲突与补查来源/查询时间明确可见。
+    assert "本版补查发现的冲突" in html and "本版补查记录" in html
+    assert "09:00-12:00" in html
+    assert "2026-12-19 17:30" in html
+    assert "14:00" in html
+    assert "&lt;script" not in html
+
+
+def test_report_without_supplementary_research_renders_no_supplement_section():
+    service, published = _report_service_with_research([_frozen_record()])
+    service.save_simplified(
+        operation_id="op-1", actor="u-1", thread_id="t-1", run_id="run-1",
+        execution_token="tok", title="标题",
+        content="## 总览\n概述\n### 第 1 天\n内容",
+        is_cancelled=lambda: False)
+    metadata = published[0]["metadata"]
+    assert metadata["supplementary_research"] == []
+    assert metadata["supplementary_conflict_count"] == 0
+    assert published[0]["assessment"] == "complete"
+    assert "本版补查记录" not in published[0]["content"]
+
+
+def test_load_supplementary_research_records_only_after_cutoff():
+    from Agent.orchestration.report_readiness import (
+        load_supplementary_research_records,
+    )
+    store = _FakeResearchStore([_frozen_record(), _supplementary_record()])
+    rows = load_supplementary_research_records(
+        store, "t-1", "u-1", cutoff="2026-12-19T09:00:00+00:00")
+    assert [row["record_id"] for row in rows] == ["r2"]
+    # cutoff 缺失/非法无法证明补查范围 → 返回空
+    assert load_supplementary_research_records(store, "t-1", "u-1", cutoff=None) == []
+    assert load_supplementary_research_records(store, "t-1", "u-1", cutoff="bad") == []
+
+
 def test_legacy_goal_with_edit_outcome_still_loads():
     """历史操作 goal 里的退役字段 edit_outcome 仍可读取，不做数据破坏。"""
     from Agent.domain.plan_artifacts.report_operation import ReportGoal
@@ -2148,3 +2284,61 @@ def test_heritage_binding_facts_reach_final_html():
     html = render_professional_report_html(
         days, sections, title="标题", meta=meta, assessment="complete", facts=facts)
     assert "非遗项目资料" in html and "凤翔木版年画" in html and "国家级" in html
+
+
+def test_report_map_links_and_atlas_follow_verified_coordinates():
+    """地图跳转与示意图只用已核实坐标；无坐标不给假链接或伪造点位。"""
+    from Agent.orchestration.professional_report import (
+        _amap_marker_url, _amap_navigation_url, _cover_route_board_html,
+        _map_atlas_html,
+    )
+
+    place = {"name": "测试馆", "longitude": "107.240000",
+             "latitude": "34.360000", "precision": "exact"}
+    marker = _amap_marker_url(place)
+    assert marker.startswith("https://uri.amap.com/marker?position=107.240000,34.360000")
+    assert "coordinate=gaode" in marker
+    assert _amap_marker_url({**place, "precision": "region"}) == ""
+    origin = {"name": "西安", "longitude": "108.94", "latitude": "34.26", "precision": "exact"}
+    destination = {"name": "宝鸡", "longitude": "107.24", "latitude": "34.36", "precision": "exact"}
+    assert "mode=car" in _amap_navigation_url(origin, destination, "driving")
+    assert "mode=bus" in _amap_navigation_url(origin, destination, "public_transit")
+    assert "mode=walk" in _amap_navigation_url(origin, destination, "walking")
+    assert _amap_navigation_url(origin, {"name": "无坐标"}, "driving") == ""
+
+    days = [{
+        "day": 1, "date": "2026-12-19",
+        "items": [
+            {"kind": "heritage", "title": "测试馆", "place": "测试馆"},
+            {"kind": "poi", "title": "测试公园", "place": "测试公园"},
+            {"kind": "dining", "title": "午餐", "place": "未定位餐馆"},
+        ],
+    }]
+    facts = {"places": {
+        "测试馆": {**place},
+        "测试公园": {**place, "name": "测试公园", "longitude": "107.26",
+                     "latitude": "34.38", "precision": "exact"},
+    }}
+    atlas = _map_atlas_html(days, facts)
+    assert "atlas-pin" in atlas and "uri.amap.com/marker" in atlas
+    assert "未定位：未定位餐馆" in atlas
+    assert "位置关系示意" in atlas and "非地图底图" in atlas
+    assert "uri.amap.com/navigation" not in atlas
+    # 没有两个以上已知坐标时不画伪位置图。
+    assert _map_atlas_html(days, {"places": {"测试馆": {**place}}}) == ""
+    board = _cover_route_board_html(days)
+    assert "cover-board" in board and "DAY 01" in board and "<svg" not in board
+
+
+def test_rag_heritage_notes_are_structured_and_not_truncated_mid_sentence():
+    from Agent.orchestration.simplified_report import _rag_heritage_notes
+
+    content = ("特征】西府社火以“万人空巷”为特色。一、12种形式；二、全民参与。"
+               "【重要价值】西府社火是北方社火民俗核心代表。承载三千余年传统。"
+               "【存续状况】存续状况相对稳定。宝鸡各县区保有活跃社火队。")
+    notes = _rag_heritage_notes(content)
+    assert [note["label"] for note in notes] == ["特征", "重要价值", "存续状况"]
+    assert notes[0]["text"].startswith("西府社火以“万人空巷”为特色")
+    assert "特征】" not in notes[0]["text"]
+    long_text = _rag_heritage_notes("【特色】" + "很长的介绍。" * 40)[0]["text"]
+    assert long_text.endswith("…") and "。…" in long_text

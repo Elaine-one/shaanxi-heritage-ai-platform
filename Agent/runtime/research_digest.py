@@ -8,7 +8,7 @@ import logging
 
 from Agent.domain.research.usability import route_capability_state
 
-__all__ = ["build_research_digest"]
+__all__ = ["build_research_digest", "record_citation"]
 
 _LOG = logging.getLogger(__name__)
 
@@ -201,6 +201,32 @@ def _entry(row, repeat_count: int = 1, mixed_unusable: bool = False,
     if not record_id:
         return body
     return f"{body} ⇢ {record_id}"
+
+
+def record_citation(row) -> dict:
+    """单条研究记录的面向用户来源摘要（来源标签、查询内容、查询时间）。
+
+    不输出内部工具名与 record_id；供报告“本版补查记录”等展示使用。
+    """
+    from datetime import datetime, timedelta, timezone
+
+    if not isinstance(row, dict):
+        return {"source": "公开资料", "query": "", "queried_at": ""}
+    raw_at = row.get("queried_at")
+    when = ""
+    if isinstance(raw_at, str) and raw_at:
+        try:
+            parsed = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            when = parsed.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            when = raw_at[:10]
+    return {
+        "source": _tool_label(row) or "公开资料",
+        "query": _query_text(row)[:90],
+        "queried_at": when,
+    }
 
 
 def _fetch_rows(research_store, thread_id, actor_user_id):

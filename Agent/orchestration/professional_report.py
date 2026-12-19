@@ -22,7 +22,7 @@ from Agent.orchestration.simplified_report import (
     ReportSections,
 )
 
-PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-1"
+PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-2"
 _INTERNAL_TERMS = (
     ("本会话路线查询", "地图路线查询"),
     ("本会话天气查询", "天气预报查询"),
@@ -88,11 +88,33 @@ def _budget_total(requirements) -> str:
     return str(value or "待定")
 
 
-def _cover_dates(days: list[dict]) -> str:
-    dates = [str(day.get("date")) for day in days if day.get("date")]
-    if not dates:
+def _pretty_dates(days: list[dict]) -> str:
+    """封面日期：紧凑中文格式，避免在窄栏/移动端把年份拆行。"""
+    values = [str(day.get("date") or "").strip() for day in days if day.get("date")]
+    values = [value for value in values if value]
+    if not values:
         return "日期待定"
-    return dates[0] if len(dates) == 1 else f"{dates[0]} — {dates[-1]}"
+    parsed = []
+    for value in (values[0], values[-1]):
+        try:
+            year, month, day = (int(part) for part in value.split("-"))
+            parsed.append((year, month, day))
+        except (TypeError, ValueError):
+            parsed.append(None)
+    start, end = parsed
+    if start is None or end is None:
+        return values[0] if len(values) == 1 or values[0] == values[-1] else f"{values[0]} 起"
+    if len(values) == 1 or start == end:
+        return f"{start[0]}.{start[1]:02d}.{start[2]:02d}"
+    if start[0] == end[0]:
+        if start[1] == end[1]:
+            return f"{start[0]}.{start[1]:02d}.{start[2]:02d}–{end[2]:02d}"
+        return f"{start[0]}.{start[1]:02d}.{start[2]:02d}–{end[1]:02d}.{end[2]:02d}"
+    return f"{start[0]}.{start[1]:02d}.{start[2]:02d}–{end[0]}.{end[1]:02d}.{end[2]:02d}"
+
+
+def _cover_dates(days: list[dict]) -> str:
+    return _pretty_dates(days)
 
 
 _TRAVEL_MODE_LABELS = {"driving": "自驾", "public_transit": "公共交通",
@@ -117,6 +139,9 @@ def _cover_meta(requirements, days: list[dict]) -> str:
                 f'<strong>{html_lib.escape(str(value or "待定"))}</strong></div>')
 
     party = _requirement_value(requirements, "companion_count")
+    group = _human_value("companion_group",
+                         _requirement_value(requirements, "companion_group"))
+    party_text = " · ".join(str(part) for part in (party, group) if part) or "待定"
     mode_value = _requirement_value(requirements, "travel_mode")
     mode = _human_value("travel_mode", mode_value)
     if not mode_value:
@@ -126,10 +151,10 @@ def _cover_meta(requirements, days: list[dict]) -> str:
         mode = f"{used}（当前安排，未确认）" if used else None
     budget = _requirement_value(requirements, "budget_range")
     return "".join((
-        cell("Dates", _cover_dates(days)),
-        cell("Party", party),
-        cell("Getting around", mode),
-        cell("Budget", budget),
+        cell("行程日期", _cover_dates(days)),
+        cell("同行", party_text),
+        cell("交通", mode),
+        cell("预算", budget),
     ))
 
 
@@ -145,6 +170,36 @@ def _route_line_html(days: list[dict]) -> str:
             f'<strong>{html_lib.escape(_day_primary(day))}</strong>'
             f'<span>{html_lib.escape(detail)}</span></div>')
     return "".join(rows)
+
+
+def _cover_route_board_html(days: list[dict]) -> str:
+    """封面逐日路线栏：使用可换行的 HTML 节点，避免窄屏缩放后字号过小。"""
+    cards = []
+    for index, day in enumerate(days or ()):
+        stops = _day_stops(day)
+        shown = stops[:4]
+        chips = []
+        for stop_index, stop in enumerate(shown):
+            if stop_index:
+                chips.append('<span class="cover-board-arrow" aria-hidden="true">→</span>')
+            chips.append(f'<span class="cover-board-stop">'
+                         f'{html_lib.escape(stop)}</span>')
+        if len(stops) > len(shown):
+            chips.append(f'<span class="cover-board-more">等 {len(stops)} 站</span>')
+        if not chips:
+            chips.append(f'<span class="cover-board-stop">'
+                         f'{html_lib.escape(_day_title(day))}</span>')
+        color = _DAY_COLORS[index % len(_DAY_COLORS)]
+        day_no = html_lib.escape(str(day.get("day")).zfill(2))
+        cards.append(
+            f'<div class="cover-board-day" style="--day-color:{color}">'
+            f'<span class="cover-board-tag">DAY {day_no}'
+            f'<em>{html_lib.escape(str(day.get("date") or "日期待定"))}</em></span>'
+            f'<div class="cover-board-stops">{"".join(chips)}</div></div>')
+    if not cards:
+        return ""
+    return ('<div class="cover-board" role="img" aria-label="逐日行程路线概览">'
+            + "".join(cards) + '</div>')
 
 
 _SVG_LABEL_SEPARATORS = re.compile(r"\s*[·:：→，,、/+＋]\s*")
@@ -339,10 +394,90 @@ def _lodging_summary(facts) -> str:
     return lead + "本手册只提供区域/候选建议，不代订，预订与房态以实际订单为准。"
 
 
-def _handbook_item_html(item: dict, *, inactive: bool = False) -> str:
+from urllib.parse import quote as url_quote
+
+_DAY_COLORS = ("#9c3d2e", "#45594c", "#8a6a3f", "#5c5470", "#2f6f73")
+_MAP_ROUTE_MODES = {"driving": "car", "public_transit": "bus",
+                    "walking": "walk", "rail": "bus"}
+
+
+def _map_places(facts) -> dict:
+    places = (facts or {}).get("places") if isinstance(facts, Mapping) else None
+    if not isinstance(places, Mapping):
+        return {}
+    return {str(name): row for name, row in places.items()
+            if isinstance(row, Mapping)
+            and str(row.get("precision") or "") in {"exact", "approximate"}}
+
+
+def _valid_coord(place) -> tuple[float, float] | None:
+    if not isinstance(place, Mapping):
+        return None
+    if str(place.get("precision") or "") not in {"exact", "approximate"}:
+        return None
+    try:
+        lon, lat = float(place.get("longitude")), float(place.get("latitude"))
+    except (TypeError, ValueError):
+        return None
+    if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
+        return None
+    return lon, lat
+
+
+def _amap_marker_url(place) -> str:
+    coord = _valid_coord(place)
+    if coord is None:
+        return ""
+    position = f"{coord[0]:.6f},{coord[1]:.6f}"
+    name = str(place.get("name") or "").strip()
+    return ("https://uri.amap.com/marker?position=" + url_quote(position, safe=",")
+            + "&name=" + url_quote(name, safe="")
+            + "&coordinate=gaode&callnative=0&src=heritage-handbook")
+
+
+def _amap_navigation_url(origin, destination, mode) -> str:
+    map_mode = _MAP_ROUTE_MODES.get(str(mode or ""))
+    origin_coord, dest_coord = _valid_coord(origin), _valid_coord(destination)
+    if not map_mode or origin_coord is None or dest_coord is None:
+        return ""
+    from_text = (f"{origin_coord[0]:.6f},{origin_coord[1]:.6f},"
+                 f"{str(origin.get('name') or '').strip()}")
+    to_text = (f"{dest_coord[0]:.6f},{dest_coord[1]:.6f},"
+               f"{str(destination.get('name') or '').strip()}")
+    return ("https://uri.amap.com/navigation?from=" + url_quote(from_text, safe=",")
+            + "&to=" + url_quote(to_text, safe=",")
+            + f"&mode={map_mode}&callnative=0&src=heritage-handbook")
+
+
+def _map_link_html(href: str, label: str, *, title: str = "") -> str:
+    if not href:
+        return ""
+    title_attr = f' title="{html_lib.escape(title, quote=True)}"' if title else ""
+    return (f'<a class="map-link" href="{html_lib.escape(href, quote=True)}" '
+            f'target="_blank" rel="noopener noreferrer"{title_attr}>'
+            f'{html_lib.escape(label)}</a>')
+
+
+def _item_map_link(item: dict, places: Mapping) -> str:
+    kind = str(item.get("kind") or "")
+    if kind == "transport":
+        origin = places.get(str(item.get("origin") or "").strip())
+        destination = places.get(str(item.get("destination") or "").strip())
+        url = _amap_navigation_url(origin, destination, item.get("mode"))
+        return _map_link_html(url, "地图确认路线 ↗",
+                              title="在高德地图打开该段路线确认（外部链接，非已核验导航）")
+    name = str(item.get("place") or "").strip()
+    place = places.get(name)
+    url = _amap_marker_url(place)
+    return _map_link_html(url, "地图 ↗", title=f"在高德地图查看「{name}」（外部链接）")
+
+
+def _handbook_item_html(item: dict, *, inactive: bool = False,
+                        places: Mapping | None = None) -> str:
     def esc(value) -> str:
         return html_lib.escape(str(value or ""), quote=True)
 
+    places = places if isinstance(places, Mapping) else {}
     badge = f'<span class="badge">{esc(item.get("kind_cn"))}</span>' if item.get("kind_cn") else ""
     executable = bool(item.get("executable", True))
     if inactive:
@@ -352,31 +487,44 @@ def _handbook_item_html(item: dict, *, inactive: bool = False) -> str:
     warn_class = "warn optional" if item.get("optional") else "warn"
     warning = (f'<p class="{warn_class}">{esc(_public_text(item.get("warning")))}</p>'
                if item.get("warning") else "")
-    schedule = (f'<p class="muted schedule">{esc(_public_text(item.get("schedule_note")))}</p>'
+    schedule = (f'<p class="schedule-note">{esc(_public_text(item.get("schedule_note")))}</p>'
                 if item.get("schedule_note") else "")
-    route = (f'<p class="muted">{esc(_public_text(item.get("route")))}</p>'
+    route = (f'<p class="item-route">{esc(_public_text(item.get("route")))}</p>'
              if item.get("route") else "")
     end = f"–{esc(item.get('end_time'))}" if item.get("end_time") else ""
     label = f'{esc(item.get("time_label"))} ' if item.get("time_label") else ""
+    map_link = _item_map_link(item, places)
+    place_text = str(item.get("place") or "").strip()
+    title_text = str(item.get("title") or "").strip()
+    show_place = bool(place_text) and place_text not in title_text
+    if show_place:
+        place = (f'<p class="place">{esc(place_text)}'
+                 f'{(" " + map_link) if map_link else ""}</p>')
+    elif map_link:
+        place = f'<p class="place">{map_link}</p>'
+    else:
+        place = ""
     if inactive:
         return (f'<li><h4>{badge}{esc(item.get("title"))}</h4>'
-                f'<p class="place">{esc(item.get("place"))}</p>'
-                f'<p class="muted">原计划时间：{label}{esc(item.get("time"))}{end}'
-                "（不排入正式时间线）</p>"
+                f'{place}'
+                f'<p class="muted">原计划时间：{esc(item.get("time_label"))} '
+                f'{esc(item.get("time"))}{end}（不排入正式时间线）</p>'
                 f'{route}{schedule}{warning}</li>')
     li_class = ' class="not-executable"' if not executable else ""
     return (f'<li{li_class}><time>{label}{esc(item.get("time"))}{end}</time>'
-            f'<div><h4>{badge}{esc(item.get("title"))}</h4>'
-            f'<p class="place">{esc(item.get("place"))}</p>'
-            f'{route}{schedule}{warning}</div></li>')
+            f'<div class="item-body"><h4>{badge}{esc(item.get("title"))}</h4>'
+            f'{place}{route}{schedule}{warning}</div></li>')
 
 
-def _handbook_day_html(day: dict, sections: ReportSections) -> str:
+def _handbook_day_html(day: dict, sections: ReportSections, *,
+                       places: Mapping | None = None) -> str:
     def esc(value) -> str:
         return html_lib.escape(str(value or ""), quote=True)
 
-    rows = [_handbook_item_html(item) for item in day.get("items") or ()]
-    inactive = [_handbook_item_html(item, inactive=True)
+    places = places if isinstance(places, Mapping) else {}
+    rows = [_handbook_item_html(item, places=places)
+            for item in day.get("items") or ()]
+    inactive = [_handbook_item_html(item, inactive=True, places=places)
                 for item in day.get("inactive_items") or ()]
     alternatives = ""
     if inactive:
@@ -391,14 +539,23 @@ def _handbook_day_html(day: dict, sections: ReportSections) -> str:
         reading = (f'<aside class="day-reading" aria-label="当日解说">'
                    f'<h4>当日解说</h4>{note}</aside>')
     theme = _day_title(day)
+    day_no = esc(str(day.get("day")).zfill(2))
+    stops = _day_stops(day)
+    if stops:
+        chips = "".join(f'<span class="route-stop-chip">{esc(stop)}</span>'
+                        for stop in stops)
+    else:
+        chips = f'<span class="route-stop-chip">{esc(theme)}</span>'
     return (
         f'<article class="day" id="day{esc(day.get("day"))}">'
-        f'<div class="day-head"><div class="day-number" aria-hidden="true">'
-        f'{esc(str(day.get("day")).zfill(2))}</div>'
-        f'<div><h3>{esc(theme)}</h3>'
-        f'<p class="day-date">{esc(day.get("date") or "日期待定")}</p></div>'
-        f'<p class="day-route"><strong>当日路线</strong><br>'
-        f'{esc(" → ".join(_day_stops(day)))}</p></div>'
+        '<header class="day-head">'
+        f'<div class="day-number" aria-hidden="true">{day_no}</div>'
+        '<div class="day-title">'
+        f'<p class="day-kicker"><span>DAY {day_no}</span>'
+        f'<span class="day-date">{esc(day.get("date") or "日期待定")}</span></p>'
+        f'<h3>{esc(theme)}</h3>'
+        f'<p class="day-route"><span class="day-route-label">当日动线</span>'
+        f'{chips}</p></div></header>'
         f'<div class="day-body"><div class="day-main"><ol class="schedule">'
         f'{"".join(rows)}</ol>{alternatives}</div>'
         f'{reading}</div></article>')
@@ -424,43 +581,256 @@ def _movement_caption(days: list[dict]) -> str:
 
 
 def _heritage_facts_html(facts) -> str:
-    """已绑定非遗项目资料（仅展示平台已核实绑定到的名称/级别/批次等）。"""
+    """已绑定非遗项目资料：项目身份、背景摘要与体验真实性边界。"""
     rows = [row for row in ((facts or {}).get("heritage") or [])
             if isinstance(row, Mapping) and str(row.get("name") or "").strip()]
     if not rows:
         return ""
-    items = []
+    cards = []
     for row in rows[:8]:
-        details = [str(row.get(key) or "").strip()
-                   for key in ("level", "batch", "category", "region")]
-        detail = " · ".join(part for part in details if part)
-        items.append(
-            f'<li><strong>{html_lib.escape(str(row["name"]), quote=True)}</strong>'
-            + (f'<span>{html_lib.escape(detail, quote=True)}</span>' if detail else '')
-            + '</li>')
-    return ('<div class="practical-block heritage-facts"><h3>非遗项目资料</h3>'
-            f'<ul>{"".join(items)}</ul>'
-            '<p class="heritage-note">名称、级别与批次来自平台已绑定项目资料，'
-            '出发前以官方公布为准。</p></div>')
+        name = html_lib.escape(str(row["name"]), quote=True)
+        chips = []
+        for key, label in (("category", "类别"), ("level", "级别"),
+                           ("region", "地区"), ("batch", "批次")):
+            value = str(row.get(key) or "").strip()
+            if value:
+                chips.append(
+                    f'<li><span>{label}</span>'
+                    f'<strong>{html_lib.escape(value, quote=True)}</strong></li>')
+        notes = []
+        for note in row.get("notes") or ():
+            if not isinstance(note, Mapping):
+                continue
+            text = str(note.get("text") or "").strip()
+            if text:
+                notes.append(
+                    f'<p><strong>{html_lib.escape(str(note.get("label") or ""), quote=True)}</strong>'
+                    f'{html_lib.escape(text, quote=True)}</p>')
+        cards.append(
+            '<article class="heritage-card">'
+            '<header><p class="heritage-eyebrow">非遗项目资料</p>'
+            f'<h4>{name}</h4></header>'
+            + (f'<ul class="heritage-meta">{"".join(chips)}</ul>' if chips else '')
+            + (f'<div class="heritage-notes">{"".join(notes)}</div>' if notes else '')
+            + '<p class="heritage-caveat">项目身份与背景来自平台已绑定非遗资料，'
+              '未与官方名录独立核验；项目存在不代表当地当天有演出、开放体验或可预约场次，'
+              '出发前请以官方渠道确认。</p></article>')
+    return ('<div class="practical-block heritage-facts">'
+            '<div class="block-head"><h3>非遗项目资料</h3>'
+            '<p class="block-lede">行程中已绑定的非遗项目背景与看点，'
+            '帮助理解体验内容；具体开放、演出与预约以官方渠道为准。</p></div>'
+            f'<div class="heritage-grid">{"".join(cards)}</div></div>')
+
+
+def _supplementary_html(supplementary) -> str:
+    """报告阶段补查的来源/查询时间/版本归属与冲突提示（确定性展示）。
+
+    冻结行程事实不变：冲突只提示、不改写时间与安排；无补查时返回空串。
+    """
+    data = supplementary if isinstance(supplementary, Mapping) else {}
+    records = [row for row in (data.get("records") or ()) if isinstance(row, Mapping)]
+    conflicts = [row for row in (data.get("conflicts") or ()) if isinstance(row, Mapping)]
+    blocks: list[str] = []
+    if conflicts:
+        items = []
+        for row in conflicts[:8]:
+            tag = "可选项目" if row.get("optional") else "核心安排"
+            items.append(
+                f'<li><span class="supp-tag">{html_lib.escape(tag, quote=True)}</span>'
+                f'第 {html_lib.escape(str(row.get("day") or ""), quote=True)} 天'
+                f'「{html_lib.escape(str(row.get("activity_title") or ""), quote=True)}」：'
+                f'{html_lib.escape(str(row.get("message") or ""), quote=True)}</li>')
+        blocks.append(
+            '<div class="supp-conflicts"><h3>本版补查发现的冲突</h3>'
+            '<p class="supp-lead">以下为报告阶段补查公开资料时发现、与当前行程安排不一致的信息。'
+            '本手册未改动行程的时间、地点与安排；出发前请核实，并决定是否调整行程。</p>'
+            f'<ul>{"".join(items)}</ul></div>')
+    if records:
+        items = []
+        for row in records[:8]:
+            source = html_lib.escape(str(row.get("source") or "公开资料"), quote=True)
+            query = html_lib.escape(str(row.get("query") or ""), quote=True)
+            when = html_lib.escape(str(row.get("queried_at") or ""), quote=True)
+            items.append(
+                '<li><strong>' + source + '</strong>'
+                + (f'<span>{query}</span>' if query else '')
+                + (f'<time>{when}</time>' if when else '') + '</li>')
+        blocks.append(
+            '<div class="supp-records"><h3>本版补查记录</h3>'
+            '<p class="supp-lead">报告阶段补充查询的公开资料，仅用于文化背景与实用建议，'
+            '不改动行程事实；来源与查询时间随本报告版本一并归档。</p>'
+            f'<ul>{"".join(items)}</ul></div>')
+    return f'<aside class="supplementary" aria-label="补查记录">{"".join(blocks)}</aside>' if blocks else ""
+
+
+def _map_atlas_html(days: list[dict], facts) -> str:
+    """按已查询坐标绘制的位置关系示意 + 地点地图链接（无坐标则返回空，退回示意图）。"""
+    places = _map_places(facts)
+    if not places:
+        return ""
+    day_entries: list[dict] = []
+    all_points: list[tuple[float, float]] = []
+    for day in days or ():
+        stops: list[dict] = []
+        seen: set[str] = set()
+        for item in day.get("items") or ():
+            if item.get("kind") in {"transport", "rest", "optional"}:
+                continue
+            name = str(item.get("place") or item.get("title") or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            coord = _valid_coord(places.get(name))
+            stops.append({"name": name, "coord": coord})
+            if coord is not None:
+                all_points.append(coord)
+        if stops:
+            day_entries.append({"day": day, "stops": stops})
+    if len(all_points) < 2:
+        return ""
+    lons = [point[0] for point in all_points]
+    lats = [point[1] for point in all_points]
+    min_lon, max_lon = min(lons), max(lons)
+    min_lat, max_lat = min(lats), max(lats)
+    if max_lon - min_lon < 0.012:
+        center = (min_lon + max_lon) / 2
+        min_lon, max_lon = center - 0.006, center + 0.006
+    if max_lat - min_lat < 0.012:
+        center = (min_lat + max_lat) / 2
+        min_lat, max_lat = center - 0.006, center + 0.006
+    width, height = 760.0, 320.0
+    pad_x, pad_y = 64.0, 58.0
+
+    def project(coord):
+        x = pad_x + (coord[0] - min_lon) / (max_lon - min_lon) * (width - 2 * pad_x)
+        y = pad_y + (max_lat - coord[1]) / (max_lat - min_lat) * (height - 2 * pad_y)
+        return round(x, 1), round(y, 1)
+
+    svg_paths: list[str] = []
+    pin_html: list[str] = []
+    legend_days: list[str] = []
+    placed: list[tuple[float, float]] = []
+    for index, entry in enumerate(day_entries):
+        day = entry["day"]
+        color = _DAY_COLORS[index % len(_DAY_COLORS)]
+        day_no = str(day.get("day")).zfill(2)
+        markers: list[dict] = []
+        for stop in entry["stops"]:
+            coord = stop["coord"]
+            if coord is None:
+                markers.append({"stop": stop, "xy": None})
+                continue
+            x, y = project(coord)
+            # 相近坐标（同街区/同馆区）错开少量距离，避免编号圆点互相遮挡；
+            # 以 760x320 坐标系预留手机端最小可点尺寸。
+            for _ in range(8):
+                if all(abs(x - px) > 44 or abs(y - py) > 34 for px, py in placed):
+                    break
+                candidates = ((52, 0), (-52, 0), (0, 44), (0, -44),
+                              (42, 34), (-42, 34), (42, -34), (-42, -34))
+                moved = False
+                for step_x, step_y in candidates:
+                    nx = max(pad_x, min(width - pad_x, round(x + step_x, 1)))
+                    ny = max(24.0, min(height - 24.0, round(y + step_y, 1)))
+                    if all(abs(nx - px) > 44 or abs(ny - py) > 34 for px, py in placed):
+                        x, y, moved = nx, ny, True
+                        break
+                if not moved:
+                    x = max(pad_x, min(width - pad_x, round(x + 52, 1)))
+                    y = max(24.0, min(height - 24.0, round(y, 1)))
+            placed.append((x, y))
+            markers.append({"stop": stop, "xy": (x, y)})
+        points = [m["xy"] for m in markers if m["xy"] is not None]
+        if len(points) >= 2:
+            path = " ".join(f"{'M' if i == 0 else 'L'}{x} {y}"
+                            for i, (x, y) in enumerate(points))
+            dash = ' stroke-dasharray="6 5"' if index else ""
+            svg_paths.append(
+                f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2.2" '
+                f'stroke-linecap="round" stroke-linejoin="round" opacity=".85" '
+                f'vector-effect="non-scaling-stroke"{dash}/>')
+        legend_rows = []
+        number = 0
+        unlocated: list[str] = []
+        for marker in markers:
+            stop = marker["stop"]
+            place = places.get(stop["name"]) if marker["xy"] is not None else None
+            link = _map_link_html(
+                _amap_marker_url(place), "地图 ↗",
+                title=f"在高德地图查看「{stop['name']}」（外部链接）")
+            if marker["xy"] is not None:
+                number += 1
+                x, y = marker["xy"]
+                pin_html.append(
+                    f'<span class="atlas-pin" style="left:{x / width * 100:.2f}%;'
+                    f'top:{y / height * 100:.2f}%;--atlas-color:{color}" '
+                    f'title="{html_lib.escape(stop["name"], quote=True)}">{number}</span>')
+                legend_rows.append(
+                    f'<li><span class="atlas-num" style="--atlas-color:{color}">{number}</span>'
+                    f'<span class="atlas-name">{html_lib.escape(stop["name"], quote=True)}</span>'
+                    f'{link}</li>')
+            else:
+                unlocated.append(stop["name"])
+        if unlocated:
+            shown = "、".join(unlocated[:4])
+            if len(unlocated) > 4:
+                shown += f" 等 {len(unlocated)} 项"
+            legend_rows.append(
+                '<li class="is-unlocated"><span class="atlas-num">–</span>'
+                f'<span class="atlas-name">未定位：{html_lib.escape(shown, quote=True)}</span>'
+                '<span class="atlas-hint">坐标待核实</span></li>')
+        legend_days.append(
+            f'<div class="atlas-day"><h4><span class="atlas-day-dot" '
+            f'style="--atlas-color:{color}"></span>DAY {day_no}'
+            f'<span class="atlas-day-date">{html_lib.escape(str(day.get("date") or ""), quote=True)}'
+            '</span></h4>'
+            f'<ol>{"".join(legend_rows)}</ol></div>')
+    canvas = (
+        f'<div class="atlas-canvas" role="img" aria-label="按已查询坐标绘制的位置关系示意">'
+        f'<svg class="atlas-lines" viewBox="0 0 {int(width)} {int(height)}" '
+        'preserveAspectRatio="none" aria-hidden="true">'
+        + "".join(svg_paths) + '</svg>'
+        '<span class="atlas-north">北 ↑</span>'
+        + "".join(pin_html) + '</div>')
+    return (
+        '<figure class="atlas-map">'
+        + canvas +
+        '<figcaption class="atlas-caption">位置关系示意：按已查询到的地点坐标绘制，'
+        '非地图底图、不构成导航路线；连线只表示当日先后顺序，出发前请用地图应用确认路线与位置。</figcaption>'
+        f'<div class="atlas-legend">{"".join(legend_days)}</div>'
+        '</figure>')
 
 
 def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
     lodging_html = _public_markdown(sections.lodging)
+    atlas = _map_atlas_html(days, facts)
+    if atlas:
+        route_visual = atlas
+        route_lede = ("按已查询到的地点坐标呈现位置关系与当日顺序；"
+                      "未取得坐标的地点列在动线下方。")
+    else:
+        route_visual = (f'<figure class="route-map">{_route_map_svg(days)}'
+                        f'<figcaption>{_movement_caption(days)}</figcaption></figure>')
+        route_lede = _movement_caption(days)
+    evidence = (
+        '<div class="practical-evidence"><div class="block-head"><h3>实用信息与查证</h3>'
+        '<p class="block-lede">来源、查询时间与时效说明随文标注；固定规则与动态信息分开看。</p></div>'
+        + _public_markdown(sections.practical) + '</div>'
+        if sections.practical else '')
     return (
-        ('<div class="practical-evidence"><h3>实用信息与查证</h3>'
-         + _public_markdown(sections.practical) + '</div>' if sections.practical else '') +
+        '<div class="practical-route"><div class="block-head"><h3>位置与路线</h3>'
+        f'<p class="block-lede">{route_lede}</p></div>'
+        f'{route_visual}</div>'
         '<div class="practical-grid">'
-        '<div class="practical-block"><h3>怎么走</h3>'
-        f'<p>{_route_summary(facts)}</p>'
-        f'<figure class="route-map">{_route_map_svg(days)}'
-        f'<figcaption>{_movement_caption(days)}</figcaption>'
-        '</figure></div>'
-        '<div class="practical-block"><h3>住哪里</h3>'
+        '<div class="practical-block"><div class="block-head"><h3>怎么走</h3></div>'
+        f'<p class="route-summary">{_route_summary(facts)}</p></div>'
+        '<div class="practical-block"><div class="block-head"><h3>住哪里</h3></div>'
         f'<p>{_lodging_summary(facts)}</p>'
         f'{lodging_html}'
         '</div>'
-        f'{_heritage_facts_html(facts)}'
-        '</div>')
+        '</div>' +
+        evidence +
+        _heritage_facts_html(facts))
 
 
 def _prepare_html(sections: ReportSections) -> str:
@@ -469,10 +839,10 @@ def _prepare_html(sections: ReportSections) -> str:
     columns = []
     if checklist.strip():
         columns.append('<div class="prepare-col"><h3>固定行前动作</h3>'
-                       f'<div class="prepare-list">{checklist}</div></div>')
+                       f'<div class="prepare-list checklist">{checklist}</div></div>')
     if uncertain.strip():
         columns.append('<div class="prepare-col"><h3>需要确认的事项</h3>'
-                       f'<div class="prepare-list">{uncertain}</div></div>')
+                       f'<div class="prepare-list confirm">{uncertain}</div></div>')
     if not columns:
         columns.append('<div class="prepare-col"><h3>行前准备</h3>'
                        '<p>当前行程没有额外固定动作；出发前请核对预约、票价与天气。</p></div>')
@@ -482,35 +852,35 @@ def _prepare_html(sections: ReportSections) -> str:
 def render_professional_report_html(days: list[dict], sections: ReportSections, *,
                                     title: str, meta: str, assessment: str,
                                     facts=None, requirements=None,
-                                    template_path: Path | str | None = None) -> str:
-    """专业手册默认模板；只做展示层映射，不新增报告协议。"""
+                                    template_path: Path | str | None = None,
+                                    supplementary=None) -> str:
+    """专业手册默认模板（陕西非遗行走手册）；只做展示层映射，不新增报告协议。"""
     def esc(value) -> str:
         return html_lib.escape(str(value or ""), quote=True)
 
-    title_short = title
-    title_long = "旅行手册"
-    days_html = "".join(_handbook_day_html(day, sections) for day in days)
+    places = _map_places(facts)
+    days_html = "".join(_handbook_day_html(day, sections, places=places)
+                        for day in days)
     replacements = {
         "{{status}}": esc(_ASSESSMENT_LABELS.get(assessment, assessment)),
         "{{title}}": esc(title),
-        "{{title_short}}": esc(title_short),
-        "{{title_long}}": esc(title_long),
         "{{meta}}": esc(meta),
         "{{cover_kicker}}": esc("行程阅读版"),
-        "{{cover_region}}": esc("当前行程"),
-        "{{cover_subtitle}}": esc("根据当前行程整理的旅行手册；时间与顺序取自行程安排，"
+        "{{cover_region}}": esc("陕西非遗旅行"),
+        "{{cover_subtitle}}": esc("根据当前行程整理的行走手册；时间与顺序取自行程安排，"
                                   "预约、票价与天气以官方渠道为准。"),
         "{{cover_meta}}": _cover_meta(requirements, days),
-        "{{cover_art}}": _route_map_svg(days),
+        "{{cover_art}}": _cover_route_board_html(days),
+        "{{cover_caption}}": esc(_movement_caption(days)),
         "{{cover_note}}": esc("为当前行程整理的阅读版"),
         "{{rail_brand}}": esc(title),
+        "{{rail_foot}}": esc("当前行程 · 阅读版"),
         "{{rail_nav}}": "".join(
             f'<li><a href="#{key}"><span>{index:02d}</span>{label}</a></li>'
             for index, (key, label) in enumerate((
                 ("overview", "行程概览"), ("itinerary", "逐日行程"),
                 ("practical", "实用信息"), ("budget", "预算"),
                 ("prepare", "行前准备")), 1)),
-        "{{rail_foot}}": esc("当前行程 · 阅读版"),
         "{{mobile_nav}}": "".join(
             f'<li><a href="#{key}">{label}</a></li>'
             for key, label in (("overview", "概览"), ("itinerary", "逐日行程"),
@@ -520,13 +890,14 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
         "{{route_line}}": _route_line_html(days),
         "{{days}}": days_html,
         "{{practical}}": _practical_html(days, facts, sections),
+        "{{supplementary}}": _supplementary_html(supplementary),
         "{{budget}}": _public_markdown(sections.budget),
         "{{budget_total}}": esc(_budget_total(requirements)),
         "{{budget_note}}": esc("预算只用于判断档位与取舍，不作为已发生的花费。"),
         "{{prepare}}": _prepare_html(sections),
         "{{footer_seal}}": esc("旅行手册"),
         "{{footer_theme}}": esc("当前行程 · 阅读版"),
-        "{{footer_note}}": esc("根据当前行程整理"),
+        "{{footer_note}}": esc("根据当前行程整理；开放时间、票价、预约与天气以官方渠道为准。"),
         "{{script}}": PROFESSIONAL_REPORT_SCRIPT.replace("</script", "<\/script"),
     }
     path = Path(template_path) if template_path is not None else PROFESSIONAL_TEMPLATE_PATH

@@ -131,6 +131,52 @@ def load_thread_research_records(store, thread_id, actor_user_id, *,
     return records
 
 
+def load_supplementary_research_records(store, thread_id, actor_user_id, *,
+                                        cutoff, limit=40):
+    """报告阶段（冻结时点之后）新增的补查记录，按最新优先有界读取。
+
+    只用于补查来源/查询时间/冲突核对与版本归档；不参与冻结行程事实
+    （``load_report_research_records`` 的截止口径不变）。``cutoff`` 缺失
+    或不可解析时返回空（无法证明记录属于补查范围）。
+    """
+    if store is None or not thread_id or not actor_user_id or cutoff is None:
+        return []
+    cutoff_at = _utc_time(cutoff)
+    if cutoff_at is None:
+        return []
+    records: list[dict] = []
+    scanned = 0
+    offset = 0
+    try:
+        while len(records) < limit and scanned < _MAX_RESEARCH_SCAN:
+            batch = store.list_for_thread(
+                thread_id=thread_id, actor_user_id=actor_user_id,
+                limit=20, offset=offset)
+            if not batch:
+                break
+            scanned += len(batch)
+            older_seen = False
+            for row in batch:
+                if not isinstance(row, Mapping):
+                    continue
+                row_at = _utc_time(row.get("queried_at"))
+                if row_at is None:
+                    continue
+                if row_at > cutoff_at:
+                    records.append(dict(row))
+                    if len(records) >= limit:
+                        break
+                else:
+                    older_seen = True
+            if len(batch) < 20 or older_seen:
+                break
+            offset += 20
+    except Exception as exc:  # noqa: BLE001 — 补充证据读取失败按无补查处理
+        _LOG.warning("supplementary research read failed thread=%s type=%s",
+                     thread_id, type(exc).__name__)
+    return records
+
+
 def referenced_record_ids(plan_payload) -> list[str]:
     """冻结工作稿中明确引用的研究记录 id（路线与观察证据，去重保序）。"""
     ids: list[str] = []

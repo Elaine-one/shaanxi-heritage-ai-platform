@@ -23,6 +23,7 @@ from Agent.orchestration.professional_report import (
     _public_text,
     _route_map_svg,
     _route_summary,
+    _supplementary_html,
 )
 
 MAGAZINE_TEMPLATE_VERSION = "travel-magazine-1"
@@ -167,7 +168,8 @@ def _prepare_html(sections) -> str:
 def render_magazine_report_html(days: list[dict], sections, *,
                                 title: str, meta: str, assessment: str,
                                 facts=None, requirements=None,
-                                template_path: Path | str | None = None) -> str:
+                                template_path: Path | str | None = None,
+                                supplementary=None) -> str:
     """旅行杂志风正式渲染；只做展示层映射，不改变事实或评估。"""
     overview_first, overview_rest = _split_overview(sections.overview)
     amount, suffix = _amount_parts(_budget_total(requirements))
@@ -196,6 +198,7 @@ def render_magazine_report_html(days: list[dict], sections, *,
         "{{budget_note}}": _esc("预算只用于判断档位与取舍，不作为已发生的花费。"),
         "{{budget}}": _public_markdown(sections.budget),
         "{{prepare}}": _prepare_html(sections),
+        "{{supplementary}}": _supplementary_html(supplementary),
         "{{footer_note}}": _esc("根据当前行程整理；预约、票价与天气以官方渠道为准。"),
     }
     path = Path(template_path) if template_path is not None else MAGAZINE_TEMPLATE_PATH
