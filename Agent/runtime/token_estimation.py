@@ -68,12 +68,19 @@ class ContextBudgetSpec:
     chunk_tokens: int
     assembly_tokens: int
     project_characters: int
+    #: 窗口扣除输出预留与安全余量后的可用量；供压缩策略收紧输出预算，
+    #: 与 window−reserved−safety 公式同源，避免各层重复计算而漂移。
+    available_tokens: int
+
+
+#: 输出预留缺省（未指定模型能力时的保守默认，与单步上限封顶一致）。
+_DEFAULT_RESERVED_OUTPUT_TOKENS = 16384
 
 
 def resolve_context_budgets(
     context_window_tokens: int | None,
     *,
-    reserved_output_tokens: int = 16384,
+    reserved_output_tokens: int | None = None,
     safety_tokens: int = 4096,
 ) -> ContextBudgetSpec:
     """由模型窗口派生各层预算上限（纯函数，借鉴单一推导思路）。
@@ -81,14 +88,18 @@ def resolve_context_budgets(
     窗口未知时返回现行缺省上限（行为不变）。窗口已知时：
     ``available = 窗口 − 预留输出 − 安全余量``，各层取现行上限与
     available 的较小者；available 过小（< 8192）属配置不可能，
-    fail-loud 而不是默默超窗。预留输出默认取派生单步上限的封顶值。
+    fail-loud 而不是默默超窗。``reserved_output_tokens`` 为 ``None`` 时
+    取保守缺省 16384；显式值（含 0）按实使用，供装配/压缩/投影同口径派生。
     """
     defaults = ContextBudgetSpec(
         history_tokens=16000, recent_tokens=4000, chunk_tokens=24000,
-        assembly_tokens=32768, project_characters=24000)
+        assembly_tokens=32768, project_characters=24000,
+        available_tokens=32768)  # 窗口未知的代表值（各层取缺省上限）
     if context_window_tokens is None:
         return defaults
-    available = int(context_window_tokens) - int(reserved_output_tokens) - int(safety_tokens)
+    reserved = (_DEFAULT_RESERVED_OUTPUT_TOKENS
+                if reserved_output_tokens is None else int(reserved_output_tokens))
+    available = int(context_window_tokens) - reserved - int(safety_tokens)
     if available < 8192:
         raise ValueError(
             f"上下文窗口 {context_window_tokens} 扣除预留输出与安全余量后不足 8192，配置不合法")
@@ -99,6 +110,7 @@ def resolve_context_budgets(
         chunk_tokens=min(defaults.chunk_tokens, available),
         assembly_tokens=min(defaults.assembly_tokens, available),
         project_characters=min(defaults.project_characters, available),
+        available_tokens=available,
     )
 
 

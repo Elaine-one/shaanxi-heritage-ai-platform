@@ -38,6 +38,7 @@ from Agent.runtime.conversation_titles import ConversationTitleGenerator
 from Agent.runtime.model_accounting import ModelBudget
 from Agent.runtime.model_capabilities import (
     ModelCapabilities,
+    context_reserved_output_tokens,
     resolve_provider_output_tokens,
 )
 from Agent.runtime.model_provider import (
@@ -151,6 +152,67 @@ def test_build_factory_exposes_capabilities():
     assert caps.reasoning_reserve_tokens == 8192
     assert caps.request_timeout_seconds == 120
     assert model.provider_output_tokens(512) == 512 + 8192
+
+
+def test_fallback_uses_independent_capability_objects():
+    """fallback 与主模型能力对象相互独立（不共享），缺省值继承主模型。"""
+    model = build_canonical_production_model(
+        _env(LLM_FALLBACK_MODEL="fallback-m",
+             LLM_CONTEXT_WINDOW_TOKENS="100000",
+             LLM_REASONING_EFFORT="high"),
+        limits=for_testing(), client=object(),
+    )
+    fb = model._fallback_model
+    assert fb is not None
+    assert fb.capabilities is not model.capabilities
+    assert fb.capabilities.context_window_tokens == 100000
+    assert fb.capabilities.max_output_tokens == model.capabilities.max_output_tokens
+    assert fb.capabilities.reasoning_reserve_tokens == 8192
+    assert fb._context_window_tokens == 100000
+
+
+def test_fallback_independent_output_cap_is_effective():
+    """fallback 专用输出上限生效：provider 硬上限与能力上限都用 fallback 值。"""
+    model = build_canonical_production_model(
+        _env(LLM_FALLBACK_MODEL="fallback-m",
+             LLM_CONTEXT_WINDOW_TOKENS="32768",
+             LLM_MAX_TOKENS="4096",
+             LLM_FALLBACK_MAX_TOKENS="512",
+             LLM_FALLBACK_CONTEXT_WINDOW_TOKENS="16384"),
+        limits=for_testing(), client=object(),
+    )
+    fb = model._fallback_model
+    assert model.capabilities.max_output_tokens == 4096
+    assert fb.capabilities.max_output_tokens == 512
+    assert fb.capabilities.context_window_tokens == 16384
+    assert fb.provider_output_tokens(3264) == 512  # 硬上限生效，不放大到主值
+    assert fb._provider._max_tokens == 512
+
+
+def test_fallback_reasoning_effort_independent_from_primary():
+    model = build_canonical_production_model(
+        _env(LLM_FALLBACK_MODEL="fallback-m",
+             LLM_REASONING_EFFORT="high",
+             LLM_FALLBACK_REASONING_EFFORT="low",
+             LLM_CONTEXT_WINDOW_TOKENS="960000"),
+        limits=for_testing(), client=object(),
+    )
+    assert model.capabilities.reasoning_effort == "high"
+    assert model._fallback_model.capabilities.reasoning_effort == "low"
+    assert model._fallback_model.capabilities.reasoning_reserve_tokens == 2048
+
+
+def test_context_reserved_output_tokens_is_single_source():
+    """装配/压缩共用的输出预留派生：缺省保守 16384，含推理预留并受硬上限。"""
+    assert context_reserved_output_tokens(None) == 16384
+    assert context_reserved_output_tokens(object()) == 16384
+    caps = ModelCapabilities(reasoning_output=True, reasoning_reserve_tokens=8192)
+    assert context_reserved_output_tokens(type("M", (), {"capabilities": caps})()) == 16384 + 8192
+    capped = ModelCapabilities(
+        reasoning_output=True, reasoning_reserve_tokens=8192, max_output_tokens=20000)
+    assert context_reserved_output_tokens(
+        type("M", (), {"capabilities": capped})()) == 20000
+    assert context_reserved_output_tokens(None, step_cap=4096) == 4096
 
 
 # ── 辅助网关：预算换算、截断、超时、取消 ─────────────────────────────────

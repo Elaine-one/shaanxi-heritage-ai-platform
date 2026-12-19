@@ -250,11 +250,27 @@ def load_runtime_limits(
     return config
 
 
-def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
+#: 上下文窗口可行性常量（与 resolve_context_budgets 同口径）。
+_CONTEXT_SAFETY_TOKENS = 4096
+_CONTEXT_MIN_AVAILABLE_TOKENS = 8192
+#: 未指定模型能力时输出预留的保守下限：按 0 预留只校验窗口能否容纳
+#: "安全余量 + 可用下限"，真实预留由组合根经模型能力派生后二次校验。
+_CONTEXT_RESERVED_MINIMAL_TOKENS = 0
+
+
+def validate_runtime_limits(
+    config: RuntimeLimitsConfig, *,
+    reserved_output_tokens: int | None = None,
+) -> None:
     """跨字段限制的显式校验入口（``load_runtime_limits`` 末尾调用）。
 
     字段级约束已排除负值与"无界默认"；跨字段规则（如 spill 阈值与循环
     检测 warn/hard 的相对关系）在此集中实现，避免分散到各消费方。
+
+    ``reserved_output_tokens`` 为模型能力派生的真实输出预留：组合根在模型
+    构造后传入做一次真实能力校验（fail-loud）；配置加载阶段未指定模型时按
+    ``_CONTEXT_RESERVED_MINIMAL_TOKENS`` 保守下限校验，避免小输出模型（如
+    LLM_MAX_TOKENS=4096）被旧 16384 硬编码误拒，又不放宽为不校验。
     """
     if (config.max_model_steps <= 0 or config.max_tool_rounds <= 0
             or config.max_planning_tool_rounds <= 0):
@@ -264,12 +280,18 @@ def validate_runtime_limits(config: RuntimeLimitsConfig) -> None:
     if (config.planning_token_budget is not None
             and config.planning_token_budget <= 0):
         raise ValueError("规划 token 预算必须为正数（否则等同于不限）")
-    # 窗口可行性：扣除派生预留（16384）与安全余量（4096）后可用量须 ≥8192，
-    # 与 resolve_context_budgets 的 fail-loud 下限同口径，启动期一次拒绝。
-    if (config.context_window_tokens is not None
-            and config.context_window_tokens < 16384 + 4096 + 8192):
-        raise RuntimeLimitsError(
-            "LLM_CONTEXT_WINDOW_TOKENS 过小：扣除预留输出与安全余量后不足可用下限")
+    # 窗口可行性：扣除输出预留与安全余量后可用量须 ≥ 可用下限，
+    # 与 resolve_context_budgets 的 fail-loud 下限同口径。
+    reserved = (_CONTEXT_RESERVED_MINIMAL_TOKENS
+                if reserved_output_tokens is None
+                else int(reserved_output_tokens))
+    if reserved < 0:
+        raise RuntimeLimitsError("输出预留不得为负数")
+    if config.context_window_tokens is not None:
+        available = config.context_window_tokens - reserved - _CONTEXT_SAFETY_TOKENS
+        if available < _CONTEXT_MIN_AVAILABLE_TOKENS:
+            raise RuntimeLimitsError(
+                "LLM_CONTEXT_WINDOW_TOKENS 过小：扣除输出预留与安全余量后不足可用下限")
     if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
         raise RuntimeLimitsError("spill 硬截断上限不得小于落盘阈值")
     # 循环检测基准阈值同理：hard < warn 会让首次重复直接硬停，越过覆盖

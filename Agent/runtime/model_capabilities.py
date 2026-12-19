@@ -19,9 +19,27 @@ from typing import Any
 
 __all__ = [
     "ModelCapabilities",
+    "context_reserved_output_tokens",
     "model_capabilities",
     "resolve_provider_output_tokens",
 ]
+
+#: 单步可见内容预算的封顶值：上下文预留据此派生（业务单步上限）。
+_CONTEXT_STEP_CAP_TOKENS = 16384
+
+
+def context_reserved_output_tokens(model: Any, step_cap: int = _CONTEXT_STEP_CAP_TOKENS) -> int:
+    """上下文装配/压缩/投影共用的输出预留派生（单一来源）。
+
+    = ``resolve_provider_output_tokens(model, step_cap)``：把业务单步可见
+    预算叠加模型隐藏推理预留、再受 provider 硬上限约束。窗口/能力未知的
+    替身返回 ``step_cap``（保守缺省，与既有 16384 口径一致）。
+
+    composition、build_context_request、压缩策略必须都经本函数取预留，
+    避免各处重复 ``resolve_provider_output_tokens(model, 16384)`` 后口径漂移
+    （曾出现装配预算比窗口策略多 8192 的实测矛盾）。
+    """
+    return resolve_provider_output_tokens(model, step_cap)
 
 
 @dataclass(frozen=True)

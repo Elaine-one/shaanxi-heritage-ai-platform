@@ -167,6 +167,7 @@ def build_context_request(
     knowledge_evidence: Sequence[Any] = (),
     skill_loader: Any | None = None,
     memory_facts: Sequence[Any] = (),
+    reserved_output_tokens: int | None = None,
 ) -> ContextRequest:
     """构造 :class:`ContextRequest`（只放合法 canonical 引用）。
 
@@ -188,14 +189,17 @@ def build_context_request(
     - ``knowledge_evidence`` 为检索结果（经 :func:`retrieve_run_knowledge`
       产出的合法 evidence，契约层再做一次 isinstance 收窄）。
     - ``budget``：独立的输入启动配额（窗口派生值，见 resolve_context_budgets），不再借用
-      Run 累计费用。limits 参数保留既有调用协议；完整窗口由 provider 测量。
+      Run 累计费用。``reserved_output_tokens`` 为当前模型派生输出预留
+      （见 context_reserved_output_tokens），缺省沿用保守 16384；必须与压缩/
+      投影层同口径，避免装配预算比窗口策略多出一个预留差。
     - ``actor_user_id``：透传进 :class:`ContextRequest`，作为 transcript
       窗口内容解析（resolver owner 校验）的授权输入（不承载正文）。
     """
-    # 装配配额由窗口派生（窗口未知时 resolve 返回缺省上限，与常量一致）。
+    # 装配配额由窗口派生，输出预留与压缩/投影层统一经调用方传入的派生值。
     budget = AssemblyBudget(
         total_tokens=resolve_context_budgets(
-            limits.context_window_tokens).assembly_tokens,
+            limits.context_window_tokens,
+            reserved_output_tokens=reserved_output_tokens).assembly_tokens,
         per_source_tokens={},
     )
     try:

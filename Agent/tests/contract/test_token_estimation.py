@@ -95,6 +95,22 @@ def test_resolve_context_budgets_defaults_and_window_derivation():
     spec = resolve_context_budgets(32768)
     assert (spec.history_tokens, spec.recent_tokens, spec.chunk_tokens,
             spec.assembly_tokens, spec.project_characters) == (12288, 3072, 12288, 12288, 12288)
+    assert spec.available_tokens == 12288
     # 配置不可能（可用量不足）fail-loud。
     with pytest.raises(ValueError):
         resolve_context_budgets(20000)
+
+
+@pytest.mark.parametrize("window,reserved,available", [
+    (32768, 16384, 12288),   # 保守缺省预留
+    (32768, 4096, 24576),    # 小输出模型（LLM_MAX_TOKENS=4096）不再误拒
+    (57344, 24576, 28672),   # 推理预留较大时按模型派生预留收紧
+])
+def test_resolve_context_budgets_reserved_is_single_source(window, reserved, available):
+    """预留显式值（含小输出/大推理）由同一公式派生，available 冻结。"""
+    spec = resolve_context_budgets(window, reserved_output_tokens=reserved)
+    assert spec.available_tokens == available
+    assert spec.assembly_tokens == min(32768, available)
+    assert spec.history_tokens == min(16000, available)
+    # 显式 0 预留按实使用（不被当作"未指定"回退到 16384）。
+    assert resolve_context_budgets(32768, reserved_output_tokens=0).available_tokens == 28672

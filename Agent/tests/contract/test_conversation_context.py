@@ -18,6 +18,29 @@ from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
 from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
 
 
+@pytest.mark.parametrize("window,reserved,available", [
+    (32768, 16384, 12288),   # 保守缺省预留
+    (32768, 4096, 24576),    # 小输出模型（LLM_MAX_TOKENS=4096）
+    (57344, 24576, 28672),   # 大推理预留
+])
+def test_conversation_policy_from_window_tightens_summary_by_available(window, reserved, available):
+    """会话压缩策略按窗口派生，summary_output_tokens 随可用量收紧。"""
+    policy = ConversationContextPolicy.from_window(
+        window, reserved_output_tokens=reserved)
+    assert policy.history_tokens == min(16000, available)
+    assert policy.chunk_tokens == min(24000, available)
+    assert policy.project_characters == min(24000, available)
+    assert policy.summary_output_tokens == min(8192, max(1024, available // 4))
+    # 小窗口下不再固定预留 8192 给摘要输出。
+    if available // 4 < 8192:
+        assert policy.summary_output_tokens < 8192
+
+
+def test_conversation_policy_from_window_rejects_infeasible_window():
+    with pytest.raises(ValueError):
+        ConversationContextPolicy.from_window(20000)
+
+
 def fixture():
     threads, transcript = InMemoryThreadRepository(), InMemoryTranscriptRepository()
     tid, actor = str(uuid4()), "owner"

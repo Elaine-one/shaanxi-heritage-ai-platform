@@ -16,6 +16,26 @@ from Agent.runtime.run_context import (MAX_FORCE_ATTEMPTS_PER_SPAN, ExecutionHis
                                        RunContextManager, RunContextPolicy)
 from Agent.runtime.tools import ToolResult
 
+
+@pytest.mark.parametrize("window,reserved,available", [
+    (32768, 16384, 12288),
+    (32768, 4096, 24576),
+    (57344, 24576, 28672),
+])
+def test_run_policy_from_window_tightens_by_available(window, reserved, available):
+    """执行压缩策略与 resolve_context_budgets 同口径（available 单一来源）。"""
+    policy = RunContextPolicy.from_window(window, reserved_output_tokens=reserved)
+    assert policy.history_tokens == min(24000, available)
+    assert policy.retain_tokens == min(8000, policy.history_tokens // 3)
+    assert policy.summary_input_tokens == min(24000, available)
+    assert policy.skill_tokens == min(8000, available)
+    assert policy.completion_tokens == min(8192, max(1024, available // 4))
+
+
+def test_run_policy_from_window_rejects_infeasible_window():
+    with pytest.raises(ValueError):
+        RunContextPolicy.from_window(20000)
+
 PRIVATE = "private-continuation-must-not-enter-summary"
 
 

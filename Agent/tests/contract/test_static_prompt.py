@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from Agent.core.contracts import ContextOutput, ContextSource
@@ -110,6 +112,29 @@ class TestSplitSystemMessages:
         call = model._build_call_request(request)
         system_messages = [m for m in call.messages if m.role == "system"]
         assert [m.content for m in system_messages] == ["静态核", "日期"]
+
+    def test_user_input_is_sent_only_as_user_message(self):
+        """USER_INPUT 段只是装配投影：system 消息不得重复一份当前输入。"""
+        from Agent.runtime.model_provider import ProviderRuntimeModel
+
+        sections = [
+            {"source": ContextSource.SYSTEM_INSTRUCTION, "text": "静态核",
+             "provenance": {"prompt_kind": "system_core"}},
+            {"source": ContextSource.USER_INPUT, "text": "我想去铜川看耀州窑",
+             "provenance": {"kind": "input"}},
+        ]
+        request = replace(assemble_step(_request(sections), "", reminders=[]),
+                          user_input="我想去铜川看耀州窑")
+        for static_reminder in (True, False):
+            model = ProviderRuntimeModel(
+                _FakeUsageProvider(), max_retries=0,
+                static_prompt_reminder=static_reminder)
+            call = model._build_call_request(request)
+            system_text = "\n".join(m.content for m in call.messages
+                                    if m.role == "system")
+            user_texts = [m.content for m in call.messages if m.role == "user"]
+            assert "我想去铜川看耀州窑" not in system_text
+            assert user_texts == ["我想去铜川看耀州窑"]
 
 
 class _FakeUsageProvider:

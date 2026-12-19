@@ -63,6 +63,7 @@ from .context_binding import (
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector, project_done_once
 from .interaction_batch import render_answer_for_model
+from .model_capabilities import context_reserved_output_tokens
 from .transcript_output import persist_failure_notice, persist_visible_output
 from .guard import ThreadRunGuard
 from .loop import ControlledLoop
@@ -407,6 +408,7 @@ class InMemoryHeritageHarness:
             knowledge_evidence=knowledge_evidence,
             skill_loader=self._deps.skill_loader,
             memory_facts=memory_facts,
+            reserved_output_tokens=context_reserved_output_tokens(self._model),
         )
         context = assemble_run_context(
             context_assembler=self._deps.require("context_assembler"),

@@ -52,15 +52,22 @@ class ConversationContextPolicy:
     @classmethod
     def from_window(cls, context_window_tokens: int | None,
                     *, reserved_output_tokens: int = 16384) -> "ConversationContextPolicy":
-        """由模型窗口派生分层预算（单一来源 resolve_context_budgets）。"""
+        """由模型窗口派生分层预算（单一来源 resolve_context_budgets）。
+
+        ``summary_output_tokens`` 参考 RunContextPolicy.from_window 按可用量
+        收紧（固定 8192 在小窗口预留过大），与装配/投影同口径。
+        """
         from .token_estimation import resolve_context_budgets
 
+        if context_window_tokens is None:
+            return cls()
         spec = resolve_context_budgets(
             context_window_tokens, reserved_output_tokens=reserved_output_tokens)
         return cls(history_tokens=spec.history_tokens,
                    recent_tokens=spec.recent_tokens,
                    chunk_tokens=spec.chunk_tokens,
-                   project_characters=spec.project_characters)
+                   project_characters=spec.project_characters,
+                   summary_output_tokens=min(8192, max(1024, spec.available_tokens // 4)))
 
 
 _SUMMARY_INSTRUCTION = """压缩历史对话，输出供后续助手恢复任务的结构化摘要，不回答用户、不调用工具。
@@ -486,5 +493,14 @@ class ConversationContextModel:
                 run_summary_through_entry=(request.context_checkpoint or {}).get("run_summary", {}).get("through_entry"),
                 execution_history_entries=request.raw_history_length,
                 skill_tokens=sum(estimate_wire_tokens(s["text"]) for s in projected.context.sections
-                                 if s.get("provenance", {}).get("kind") == "loaded_skills"))
+                                 if s.get("provenance", {}).get("kind") == "loaded_skills"),
+                # 分来源计量：只观测、不参与决策；用于定位固定成本与重复
+                # 注入（system/skill/transcript/work draft 等各自占多少）。
+                section_tokens={
+                    str(section.get("source") or "unknown"):
+                        estimate_wire_tokens(str(section.get("text") or ""))
+                    for section in projected.context.sections
+                    if section.get("text")},
+                history_tokens=estimate_wire_tokens(
+                    json.dumps(projected.model_history, ensure_ascii=False, default=str)))
         return projected

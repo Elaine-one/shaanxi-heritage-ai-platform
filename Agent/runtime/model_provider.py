@@ -210,6 +210,42 @@ def _parse_reasoning_reserve(
     return 0
 
 
+# ── fallback 独立能力（可选；缺省继承主模型，异构 fallback 用）──────────
+# 主模型能力三键（max_tokens/context_window/推理）对同构 fallback 够用；异构
+# fallback（窗口更小、输出上限不同、非推理模型）必须能独立声明，否则会因沿用
+# 主模型窗口/输出/推理预留而在预检或截断处失败。四键全部可选，留空 = 继承主值。
+_FALLBACK_MAX_TOKENS_ENV_KEY = "LLM_FALLBACK_MAX_TOKENS"
+_FALLBACK_CONTEXT_WINDOW_ENV_KEY = "LLM_FALLBACK_CONTEXT_WINDOW_TOKENS"
+_FALLBACK_REASONING_EFFORT_ENV_KEY = "LLM_FALLBACK_REASONING_EFFORT"
+_FALLBACK_REASONING_RESERVE_ENV_KEY = "LLM_FALLBACK_REASONING_RESERVE_TOKENS"
+
+
+def _parse_fallback_int(source: Mapping[str, str], key: str) -> int | None:
+    """fallback 专用非负整数 env；留空/缺省返回 None（继承主模型值）。"""
+    raw = source.get(key)
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        value = int(str(raw).strip())
+    except ValueError as exc:
+        raise CanonicalLlmConfigError(f"{key} 必须是非负整数") from exc
+    if value < 0:
+        raise CanonicalLlmConfigError(f"{key} 不得为负数")
+    return value
+
+
+def _parse_fallback_reasoning_effort(source: Mapping[str, str]) -> str | None:
+    """fallback 推理努力档；留空=继承主模型，非法值 fail-closed。"""
+    raw = (source.get(_FALLBACK_REASONING_EFFORT_ENV_KEY) or "").strip().lower()
+    if not raw:
+        return None
+    if raw in _REASONING_EFFORT_VALUES:
+        return raw
+    raise CanonicalLlmConfigError(
+        "LLM_FALLBACK_REASONING_EFFORT 非法（仅接受 low/medium/high/max 或留空）"
+    )
+
+
 # 模型名上限（防御超长输入；字符集以外的合法性由 provider 服务自行判定）。
 _MODEL_NAME_MAX_CHARS = 128
 
@@ -258,6 +294,12 @@ class CanonicalLlmConfig:
     fallback_model: str | None = None
     breaker_threshold: int = 5
     breaker_recovery_seconds: float = 60.0
+    # fallback 独立能力（load 时已完成继承解析；None=字段缺省，工厂再继承主值）。
+    # 与异构 fallback 的窗口/输出/推理口径分离，避免沿用主模型能力而误判/截断。
+    fallback_max_tokens: int | None = None
+    fallback_context_window_tokens: int | None = None
+    fallback_reasoning_effort: str | None = None
+    fallback_reasoning_reserve_tokens: int | None = None
     # T2-4：静态提示 + reminder 分轨开关（默认开；关=单 system 消息旧形态）。
     static_prompt_reminder: bool = True
 
@@ -438,6 +480,38 @@ def load_canonical_llm_config(
         raise CanonicalLlmConfigError(
             "LLM_REASONING_RESERVE_TOKENS 不得大于上下文窗口"
         )
+    # fallback 独立能力：缺省继承主模型（向后兼容），显式值按主模型同口径
+    # fail-closed 校验（非负整数 / effort 档位 / reserve < window 等）。
+    fb_max_raw = _parse_fallback_int(source, _FALLBACK_MAX_TOKENS_ENV_KEY)
+    fb_window_raw = _parse_fallback_int(source, _FALLBACK_CONTEXT_WINDOW_ENV_KEY)
+    fb_effort_raw = _parse_fallback_reasoning_effort(source)
+    fb_reserve_raw = _parse_fallback_int(source, _FALLBACK_REASONING_RESERVE_ENV_KEY)
+    if fb_effort_raw is not None and enable_thinking is False:
+        # 与主模型同口径：显式关闭 thinking 时既不下发 effort 也不推导预留。
+        fb_effort: str | None = None
+        fb_effort_reserve = 0
+    else:
+        fb_effort = fb_effort_raw
+        fb_effort_reserve = (
+            _REASONING_RESERVE_BY_EFFORT[fb_effort_raw]
+            if fb_effort_raw is not None else 0)
+    eff_max = max_tokens if fb_max_raw is None else fb_max_raw
+    eff_window = context_window if fb_window_raw is None else fb_window_raw
+    eff_reserve = reasoning_reserve_tokens
+    if fb_reserve_raw is not None:
+        eff_reserve = fb_reserve_raw
+    elif fb_effort_raw is not None:
+        eff_reserve = fb_effort_reserve
+    eff_effort = reasoning_effort if fb_effort_raw is None else fb_effort
+    if eff_window is not None and eff_window <= eff_max:
+        raise CanonicalLlmConfigError(
+            "LLM_FALLBACK_CONTEXT_WINDOW_TOKENS 必须大于输出上限")
+    if eff_max > 0 and eff_reserve > 0 and eff_max <= eff_reserve:
+        raise CanonicalLlmConfigError(
+            "LLM_FALLBACK_MAX_TOKENS 必须大于推理预留，否则没有正文输出空间")
+    if eff_window is not None and eff_reserve > eff_window:
+        raise CanonicalLlmConfigError(
+            "LLM_FALLBACK_REASONING_RESERVE_TOKENS 不得大于上下文窗口")
     return CanonicalLlmConfig(
         provider=provider,
         base_url=base_url,
@@ -461,6 +535,10 @@ def load_canonical_llm_config(
         fallback_model=fallback_model,
         breaker_threshold=breaker_threshold,
         breaker_recovery_seconds=breaker_recovery,
+        fallback_max_tokens=eff_max,
+        fallback_context_window_tokens=eff_window,
+        fallback_reasoning_effort=eff_effort,
+        fallback_reasoning_reserve_tokens=eff_reserve,
         static_prompt_reminder=reminder_raw == "1",
     )
 
@@ -2085,6 +2163,30 @@ class ProviderRuntimeModel:
     # ── 请求组装 ────────────────────────────────────────────────────────
 
     @staticmethod
+    def _system_section_texts(
+        context: ContextOutput, *, exclude_prompt_kinds: set[str] | None = None,
+    ) -> list[str]:
+        """系统消息可用的段落文本（不含 USER_INPUT）。
+
+        ``USER_INPUT`` 段是装配期的可审计投影，真正发送时已由下方第一条
+        user 消息承载；再并入 system 会在每次模型调用里重复一份当前输入
+        （上限 2000 token，30 步 Run 最坏约 6 万 token 纯浪费）。
+        """
+        excluded = exclude_prompt_kinds or set()
+        texts: list[str] = []
+        for section in context.sections:
+            provenance = section.get("provenance", {})
+            if provenance.get("prompt_kind") in excluded:
+                continue
+            if (provenance.get("kind") == "input"
+                    or str(section.get("source") or "") == "user_input"):
+                continue
+            text = str(section.get("text") or "")
+            if text.strip():
+                texts.append(text)
+        return texts
+
+    @staticmethod
     def _split_system_messages(context: ContextOutput) -> list[ModelCallMessage]:
         """T2-4 静态提示分轨：system_core 段为第一条 system 消息（逐字节
         稳定——provider 前缀缓存的计费基础，§8.2.g），dynamic_reminder 段
@@ -2096,15 +2198,14 @@ class ProviderRuntimeModel:
                           if section.get("provenance", {}).get("prompt_kind") == "dynamic_reminder"]
         if not core_texts:
             # 无静态核标记（旧装配/非规划入口）：退回单消息形态。
-            text = context.ordered_text
+            text = "\n".join(ProviderRuntimeModel._system_section_texts(context))
             return [ModelCallMessage(role="system", content=text)] if text.strip() else []
         messages = [ModelCallMessage(role="system", content="\n".join(core_texts))]
         messages.extend(ModelCallMessage(role="system", content=text)
                         for text in reminder_texts if text.strip())
-        rest_texts = [str(section.get("text") or "") for section in context.sections
-                      if section.get("provenance", {}).get("prompt_kind") not in
-                      {"system_core", "dynamic_reminder"}]
-        rest = "\n".join(text for text in rest_texts if text.strip())
+        rest_texts = ProviderRuntimeModel._system_section_texts(
+            context, exclude_prompt_kinds={"system_core", "dynamic_reminder"})
+        rest = "\n".join(rest_texts)
         if rest.strip():
             messages.append(ModelCallMessage(role="system", content=rest))
         return messages
@@ -2121,7 +2222,8 @@ class ProviderRuntimeModel:
             if self._static_prompt_reminder:
                 messages.extend(self._split_system_messages(context))
             else:
-                system_text = context.ordered_text
+                # 旧单 system 形态同样不得重复 USER_INPUT（由 user 消息承载）。
+                system_text = "\n".join(self._system_section_texts(context))
                 if system_text.strip():
                     messages.append(
                         ModelCallMessage(role="system", content=system_text)
@@ -2400,6 +2502,10 @@ class ProviderRuntimeModel:
     ) -> ModelResponse:
         """降级/熔断 fast-fail 共用：按扣减后的窗口调用次模型。
 
+        次模型是独立的 :class:`ProviderRuntimeModel`，拥有自己的窗口与输出
+        能力（可与主模型异构）。发起调用前用 fallback 自身窗口 + provider
+        输出硬上限预检：输入 + 输出超 fallback 窗口时直接判 CONTEXT_OVERFLOW
+        （与 ``_step_primary`` 同语义），不发起网络调用、不静默截断。
         次模型失败按原语义抛出（降级通道自身的失败不二次包装）。
         """
         shaped = request
@@ -2409,7 +2515,29 @@ class ProviderRuntimeModel:
                 0.0, float(remaining) - max(0.0, float(elapsed))))
         if carry_charged:
             shaped = replace(shaped, carry_charged=int(carry_charged))
-        return await self._fallback_model.step(shaped)
+        fallback = self._fallback_model
+        if fallback is not None and request.budget is not None:
+            caps = fallback.capabilities
+            window = getattr(fallback, "_context_window_tokens", None)
+            if window is None:
+                window = caps.context_window_tokens
+            # 输出预算不得超过 fallback 自身 provider 硬上限；据此收窄预算，
+            # 使预检与 payload 都用 fallback 能力口径（主模型预算可能更大）。
+            output_limit = request.budget.max_output_tokens
+            if caps.max_output_tokens > 0:
+                output_limit = min(output_limit, caps.max_output_tokens)
+            if output_limit < request.budget.max_output_tokens:
+                shaped = replace(shaped, budget=replace(
+                    request.budget, max_output_tokens=output_limit))
+            if window is not None:
+                try:
+                    input_estimate = fallback.measure_input(shaped).input_tokens
+                except Exception:  # noqa: BLE001 — 估算失败交给次模型自身门控
+                    input_estimate = 0
+                if input_estimate + output_limit > window:
+                    raise ModelProviderFailureError(
+                        ModelProviderFailureKind.CONTEXT_OVERFLOW)
+        return await fallback.step(shaped)
 
     async def _step_primary(self, request: ModelRequest) -> ModelResponse:
         call_request = self._build_call_request(request)
@@ -2932,6 +3060,33 @@ def build_canonical_production_model(
         reasoning_effort=config.reasoning_effort,
         request_timeout_seconds=config.timeout_seconds,
     )
+    # fallback 独立能力：缺省已由配置层继承主模型值；显式键则反映异构
+    # fallback 的窗口/输出/推理口径。构造独立 ModelCapabilities 对象，绝不
+    # 与主模型共享（共享会让 fallback 预检沿用主模型窗口而误放行/截断）。
+    fb_max = (config.fallback_max_tokens if config.fallback_max_tokens is not None
+              else config.max_tokens)
+    fb_window = (config.fallback_context_window_tokens
+                 if config.fallback_context_window_tokens is not None
+                 else config.context_window_tokens)
+    fb_effort = (config.fallback_reasoning_effort
+                 if config.fallback_reasoning_effort is not None
+                 else config.reasoning_effort)
+    fb_reserve = (config.fallback_reasoning_reserve_tokens
+                  if config.fallback_reasoning_reserve_tokens is not None
+                  else config.reasoning_reserve_tokens)
+    fb_reasoning_output = (
+        fb_reserve > 0
+        or config.enable_thinking is True
+        or (fb_effort is not None and config.enable_thinking is not False)
+    )
+    fallback_capabilities = ModelCapabilities(
+        context_window_tokens=fb_window,
+        max_output_tokens=fb_max,
+        reasoning_output=fb_reasoning_output,
+        reasoning_reserve_tokens=fb_reserve,
+        reasoning_effort=fb_effort,
+        request_timeout_seconds=config.timeout_seconds,
+    )
     # T1-6：仅在显式开启时构造令牌桶（默认关 = 零对象、零开销）。
     rate_limiter = None
     if config.rate_limit_enabled:
@@ -2952,11 +3107,13 @@ def build_canonical_production_model(
         recovery_seconds=config.breaker_recovery_seconds)
     fallback_model = None
     if config.fallback_model:
+        # reasoning_effort 仅在 chat/completions wire 注入，fallback 同口径。
+        fb_wire_effort = None if is_responses else fb_effort
         fallback_provider = OpenAICompatibleProvider(
             transport, model_name=config.fallback_model,
-            temperature=config.temperature, max_tokens=config.max_tokens,
+            temperature=config.temperature, max_tokens=fb_max,
             enable_thinking=config.enable_thinking,
-            reasoning_effort=reasoning_effort,
+            reasoning_effort=fb_wire_effort,
         )
         fallback_model = ProviderRuntimeModel(
             fallback_provider,
@@ -2968,10 +3125,10 @@ def build_canonical_production_model(
             retry_max_delay_seconds=config.retry_max_delay_seconds,
             retry_jitter=config.retry_jitter,
             use_streaming=effective_streaming,
-            context_window_tokens=config.context_window_tokens,
+            context_window_tokens=fb_window,
             # 主模型和备用模型共享同一端点及调用限额。
             rate_limiter=rate_limiter,
-            capabilities=capabilities,
+            capabilities=fallback_capabilities,
         )
     return ProviderRuntimeModel(
         provider,

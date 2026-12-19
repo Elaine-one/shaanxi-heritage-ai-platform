@@ -158,12 +158,14 @@ class RunContextPolicy:
         可用量与 resolve_context_budgets 同口径（窗口−预留−安全余量），
         本层独立的对象构造、共享同一公式语义。
         """
+        from .token_estimation import resolve_context_budgets
+
         if context_window_tokens is None:
             return cls()
-        available = int(context_window_tokens) - int(reserved_output_tokens) - 4096
-        if available < 8192:
-            raise ValueError(
-                f"上下文窗口 {context_window_tokens} 扣除预留输出与安全余量后不足 8192，配置不合法")
+        # available 由单一来源派生（窗口−预留−安全余量），不再各写一份公式。
+        spec = resolve_context_budgets(
+            context_window_tokens, reserved_output_tokens=reserved_output_tokens)
+        available = spec.available_tokens
         history = min(24000, available)
         return cls(
             history_tokens=history,

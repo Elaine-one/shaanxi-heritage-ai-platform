@@ -22,6 +22,72 @@ from Agent.bootstrap.composition import (
 from Agent.infrastructure.persistence import PersistenceConfigError
 
 
+def test_validate_runtime_limits_uses_capability_reserved_not_hardcoded():
+    """窗口校验：未指定模型按保守下限；模型派生预留二次校验，不放宽为不校验。"""
+    from Agent.core.contracts import (
+        RuntimeLimitsError,
+        for_testing,
+        validate_runtime_limits,
+    )
+
+    limits = for_testing().model_copy(update={"context_window_tokens": 24576})
+    # 旧实现按 16384 预留硬编码会误拒 24576（28672 下限）；小输出模型其实合法。
+    validate_runtime_limits(limits)
+    validate_runtime_limits(limits, reserved_output_tokens=4096)
+    # 真实能力派生预留过大时仍 fail-loud。
+    with pytest.raises(RuntimeLimitsError):
+        validate_runtime_limits(limits, reserved_output_tokens=16384)
+
+
+def test_context_assembly_budget_matches_capability_reserved_single_source():
+    """装配预算与 composition 的 resolve_context_budgets(window, reserved) 一致。
+
+    推理模型预留（16384+8192）下，57344 窗口的可用量为 28672；装配与压缩
+    必须同口径，否则曾出现装配预算比窗口策略多 8192 的实测矛盾。
+    """
+    from uuid import uuid4
+
+    from Agent.core.contracts import for_testing
+    from Agent.runtime.context_binding import build_context_request
+    from Agent.runtime.conversation_context import ConversationContextPolicy
+    from Agent.runtime.model_capabilities import (
+        ModelCapabilities,
+        context_reserved_output_tokens,
+    )
+    from Agent.runtime.run_context import RunContextPolicy
+    from Agent.runtime.token_estimation import resolve_context_budgets
+    from Agent.threads.memory_repository import InMemoryTranscriptRepository
+
+    caps = ModelCapabilities(reasoning_output=True, reasoning_reserve_tokens=8192)
+    model = type("CapableModel", (), {"capabilities": caps})()
+    reserve = context_reserved_output_tokens(model)
+    assert reserve == 24576
+    window = 57344
+    limits = for_testing().model_copy(update={"context_window_tokens": window})
+    spec = resolve_context_budgets(window, reserved_output_tokens=reserve)
+    assert spec.available_tokens == 28672
+
+    thread_id = str(uuid4())
+    request = build_context_request(
+        thread_id=thread_id, actor_user_id="u", user_input="x",
+        transcript_repo=InMemoryTranscriptRepository(), plan_repo=None,
+        limits=limits, reserved_output_tokens=reserve,
+    )
+    assert request.budget.total_tokens == spec.assembly_tokens
+    assert request.budget.total_tokens == 28672
+    # 压缩策略同口径（不再各自用缺省预留 16384 得出 32768）。
+    assert ConversationContextPolicy.from_window(
+        window, reserved_output_tokens=reserve).project_characters == spec.project_characters
+    assert RunContextPolicy.from_window(
+        window, reserved_output_tokens=reserve).history_tokens == min(24000, spec.available_tokens)
+    # 未显式传值时仍沿用保守缺省（向后兼容）。
+    default_request = build_context_request(
+        thread_id=thread_id, actor_user_id="u", user_input="x",
+        transcript_repo=InMemoryTranscriptRepository(), plan_repo=None, limits=limits,
+    )
+    assert default_request.budget.total_tokens == resolve_context_budgets(window).assembly_tokens
+
+
 class TestFailClosedComposition:
     def test_missing_env_raises_no_fallback(self):
         """凭据缺失：组合根直接抛 PersistenceConfigError，绝不回退内存替身。

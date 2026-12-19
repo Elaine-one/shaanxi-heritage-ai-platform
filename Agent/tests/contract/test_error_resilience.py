@@ -29,6 +29,7 @@ from Agent.runtime.middlewares.error_resilience import (
 )
 from Agent.runtime.model import ModelRequest
 from Agent.runtime.model_provider import (
+    CanonicalLlmConfigError,
     ModelProviderFailureError,
     ModelProviderFailureKind,
     load_canonical_llm_config,
@@ -188,6 +189,36 @@ class TestFallbackDegrade:
         response = asyncio.run(model.step(_request(user_input="你好")))
         assert response.degraded_error_code is None
 
+    def test_fallback_smaller_window_preflight_rejects_without_call(self):
+        """fallback 独立窗口更小：主模型可用、主调用失败后 fallback 预检拒绝，
+        不发起 fallback 网络请求（按 CONTEXT_OVERFLOW 语义，不静默截断）。"""
+        from dataclasses import replace as _replace
+
+        from Agent.runtime.model_accounting import ModelBudget
+        from Agent.runtime.model_capabilities import ModelCapabilities
+        from Agent.runtime.model_provider import ProviderRuntimeModel
+
+        fallback_provider = _FakeProvider([_ok("不应到达")])
+        # fallback 窗口 2000，主模型窗口 100000（异构）。
+        fallback = ProviderRuntimeModel(
+            fallback_provider, max_retries=0, context_window_tokens=2000,
+            capabilities=ModelCapabilities(context_window_tokens=2000))
+        primary = _FakeProvider([
+            ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE)])
+        model = ProviderRuntimeModel(
+            primary, max_retries=0, context_window_tokens=100000,
+            capabilities=ModelCapabilities(context_window_tokens=100000),
+            fallback_model=fallback)
+        # 输入估算远超 fallback 窗口，但主模型窗口足够。
+        request = _replace(
+            _request(user_input="陕西非遗" * 2000),
+            budget=ModelBudget(100000, 100, lambda _receipt: None))
+        with pytest.raises(ModelProviderFailureError) as exc:
+            asyncio.run(model.step(request))
+        assert exc.value.kind is ModelProviderFailureKind.CONTEXT_OVERFLOW
+        assert primary.calls == 1        # 主模型确实被调用
+        assert fallback_provider.calls == 0  # fallback 预检拦截，零网络调用
+
 
 class TestKernelDegradedTerminal:
     def test_degraded_response_fails_run_preserving_content(self):
@@ -285,6 +316,63 @@ class TestConfig:
             "AGENT_LLM_BREAKER_THRESHOLD": "0",
         }
         with pytest.raises(Exception):
+            load_canonical_llm_config(env)
+
+    def test_fallback_capabilities_default_inherit_primary(self):
+        """fallback 能力四键缺省继承主模型，向后兼容。"""
+        env = {
+            "LLM_PROVIDER": "openai", "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "k", "LLM_MODEL": "m1",
+            "LLM_FALLBACK_MODEL": "m2",
+            "LLM_CONTEXT_WINDOW_TOKENS": "100000",
+            "LLM_MAX_TOKENS": "16384",
+            "LLM_REASONING_EFFORT": "high",
+        }
+        config = load_canonical_llm_config(env)
+        assert config.fallback_max_tokens == 16384
+        assert config.fallback_context_window_tokens == 100000
+        assert config.fallback_reasoning_effort == "high"
+        assert config.fallback_reasoning_reserve_tokens == 8192
+
+    def test_fallback_capabilities_explicit_override(self):
+        env = {
+            "LLM_PROVIDER": "openai", "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "k", "LLM_MODEL": "m1",
+            "LLM_FALLBACK_MODEL": "m2",
+            "LLM_CONTEXT_WINDOW_TOKENS": "100000",
+            "LLM_REASONING_EFFORT": "high",
+            "LLM_FALLBACK_MAX_TOKENS": "4096",
+            "LLM_FALLBACK_CONTEXT_WINDOW_TOKENS": "32768",
+            "LLM_FALLBACK_REASONING_EFFORT": "low",
+        }
+        config = load_canonical_llm_config(env)
+        assert config.fallback_max_tokens == 4096
+        assert config.fallback_context_window_tokens == 32768
+        assert config.fallback_reasoning_effort == "low"
+        # effort 显式改为 low → 预留按 low 档推导（未显式给 reserve）。
+        assert config.fallback_reasoning_reserve_tokens == 2048
+
+    @pytest.mark.parametrize("overrides", [
+        {"LLM_FALLBACK_MAX_TOKENS": "-1"},
+        {"LLM_FALLBACK_MAX_TOKENS": "abc"},
+        {"LLM_FALLBACK_CONTEXT_WINDOW_TOKENS": "1.5"},
+        {"LLM_FALLBACK_REASONING_EFFORT": "extreme"},
+        {"LLM_FALLBACK_REASONING_RESERVE_TOKENS": "-1"},
+        {"LLM_FALLBACK_CONTEXT_WINDOW_TOKENS": "512",
+         "LLM_FALLBACK_MAX_TOKENS": "512"},
+        {"LLM_FALLBACK_MAX_TOKENS": "1024",
+         "LLM_FALLBACK_REASONING_RESERVE_TOKENS": "2048"},
+        {"LLM_FALLBACK_CONTEXT_WINDOW_TOKENS": "4096",
+         "LLM_FALLBACK_REASONING_RESERVE_TOKENS": "8192"},
+    ])
+    def test_fallback_capabilities_invalid_fail_closed(self, overrides):
+        env = {
+            "LLM_PROVIDER": "openai", "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "k", "LLM_MODEL": "m1",
+            "LLM_FALLBACK_MODEL": "m2",
+            **overrides,
+        }
+        with pytest.raises(CanonicalLlmConfigError):
             load_canonical_llm_config(env)
 
 

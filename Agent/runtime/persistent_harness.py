@@ -58,6 +58,7 @@ from .context_binding import (
 )
 from .checkpoint import open_sqlite_checkpointer
 from .interaction_batch import answer_hash, render_answer_for_model
+from .model_capabilities import context_reserved_output_tokens
 from .transcript_output import persist_failure_notice, persist_visible_output
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector
@@ -716,6 +717,7 @@ class PersistentHeritageHarness:
             knowledge_evidence=knowledge_evidence,
             skill_loader=self._deps.skill_loader,
             memory_facts=memory_facts,
+            reserved_output_tokens=context_reserved_output_tokens(self._model),
         )
         context = assemble_run_context(
             context_assembler=self._deps.require("context_assembler"),

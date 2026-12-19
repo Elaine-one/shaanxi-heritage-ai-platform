@@ -52,6 +52,7 @@ from Agent.core.contracts import (
     HarnessDependencies,
     ToolCatalog,
     load_runtime_limits,
+    validate_runtime_limits,
 )
 from Agent.knowledge.capability import require_production_knowledge_retrieval
 from Agent.infrastructure.object_store import build_report_object_store
@@ -66,7 +67,7 @@ from Agent.infrastructure.persistence import (
 from Agent.runtime import default_context_assembler, default_transcript_resolver
 from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
 from Agent.runtime.run_context import RunContextPolicy
-from Agent.runtime.model_capabilities import resolve_provider_output_tokens
+from Agent.runtime.model_capabilities import context_reserved_output_tokens
 from Agent.runtime.token_estimation import resolve_context_budgets
 from Agent.runtime.checkpoint import resolve_checkpoint_db
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
@@ -564,8 +565,16 @@ def build_canonical_persistent_composition(
         user_memory_store = ManagedAsyncSqliteStore(default_user_memory_db(env))
         user_memory = BaseStoreUserMemory(user_memory_store)
         async_closeables = (*async_closeables, user_memory_store.aclose)
+        limits = load_runtime_limits(env)
+        # 输出预留与上下文装配/压缩/投影共用同一派生值（单一来源）。
+        reserved_output_tokens = context_reserved_output_tokens(model)
+        # 真实能力校验（fail-loud）：load_runtime_limits 仅按"未指定模型的
+        # 保守下限"校验窗口，这里用模型派生预留复核可行性——LLM_MAX_TOKENS
+        # 很小（如 4096）的合法配置不再被 16384 硬编码误拒，但窗口确实不足时
+        # 仍在启动期一次拒绝，不放宽为不校验。
+        validate_runtime_limits(limits, reserved_output_tokens=reserved_output_tokens)
         deps_bundle = HarnessDependencies(
-            limits=load_runtime_limits(env),
+            limits=limits,
             event_store=persistence.event_store,
             checkpoint_provider=persistence.checkpoint_provider,
             tool_catalog=resolved_tool_catalog,
@@ -609,9 +618,8 @@ def build_canonical_persistent_composition(
         # 运行时限制；0=关闭，经工厂返回 None，不把 0 喂给拒绝 0 阈值的
         # SpillStore 构造。
         spill_store = build_spill_store(DEFAULT_SPILL_ROOT, deps_bundle.limits)
-        # 上下文预算派生使用与模型调用同一份输出预留（含隐藏推理预留），
-        # 避免压缩阈值按旧 16384 计算后与 provider 预检口径不一致。
-        reserved_output_tokens = resolve_provider_output_tokens(model, 16384)
+        # reserved_output_tokens 已在上方经 context_reserved_output_tokens(model)
+        # 统一派生；压缩阈值与 provider 预检、装配预算共用同一口径。
         harness = PersistentHeritageHarness(
             deps=deps_bundle,
             run_store=persistence.run_store,
