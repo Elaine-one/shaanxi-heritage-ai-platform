@@ -796,6 +796,23 @@ async def test_subject_fragment_allows_natural_verb_prefix():
     assert [row.heritage_id for row in result.evidence] == ["heritage-ansai"]
 
 
+async def test_multi_entity_query_returns_covered_entity_without_unknown_neighbor():
+    """多主体查询中一个项目本地缺失时，仍返回另一个已覆盖项目而非整条 no_match。"""
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("ansai", "安塞腰鼓是流行于陕北的民间鼓舞艺术。",
+               doc_id="d1", heritage_id="heritage-ansai"),
+        _chunk("luonan", "洛南静板书是说书曲艺。",
+               doc_id="d2", heritage_id="heritage-luonan"),
+    ], [[0.5, 0.866], [0.5, 0.866]])
+    result = await CorpusKnowledgeRetriever(embedding_provider=emb, index=index).retrieve(
+        RetrievalRequest(query="安塞腰鼓和陕北说书",
+                         mode=RetrievalMode.VECTOR, top_k=4))
+    assert result.no_match is False
+    assert {row.heritage_id for row in result.evidence} == {"heritage-ansai"}
+
+
 async def test_subject_terms_keep_proper_noun_inner_characters():
     """清理泛化词时不得删名称内部单字（如“太和山”不能变成“太山”）。"""
     from Agent.knowledge.lexical import subject_terms

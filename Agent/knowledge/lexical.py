@@ -15,6 +15,7 @@ _QUERY_STOPWORDS = tuple(sorted({
     "帮我", "代表剧目", "代表作品", "艺术特色", "表演特点", "文化背景",
     "地域关联", "体验建议", "保护单位", "申报地区", "分布地区", "表演形式",
     "历史渊源", "传承情况", "传承现状", "项目级别", "体验活动", "旅游攻略",
+    "流派", "唱腔", "伴奏", "乐器", "剧目", "表演",
 }, key=lambda word: (-len(word), word)))
 #: 单字连接/虚词：只在两侧都有内容（>=2 字）或句尾时作为分隔，保留“和县/太和山/和平区”
 #: 这类名称内部字。
@@ -105,8 +106,14 @@ def _cjk_fragment(fragment: str) -> bool:
 
 def primary_subject_fragments(text) -> tuple[str, ...]:
     """3 字以上中文主体片段：用于判断语料是否覆盖完整主体名。"""
-    return tuple(fragment for fragment, _words in subject_fragments(text)
-                 if len(fragment) >= 3 and _cjk_fragment(fragment))
+    fragments = []
+    for fragment, _words in subject_fragments(text):
+        # 单字连接词可能被切到片段开头（如“秦腔的历史和流派”切成“和流派”）：
+        # 仅去掉开头连接字后再判断，保留“和县/和平区”等名称内部字。
+        stripped = fragment.lstrip("与和及或跟")
+        if len(stripped) >= 3 and _cjk_fragment(stripped):
+            fragments.append(stripped)
+    return tuple(fragments)
 
 
 def _fragment_covered(fragment: str, document_text: str) -> bool:
@@ -151,35 +158,40 @@ def lexical_hits(chunks, query, top_k, allowed_scopes):
         doc_words.setdefault(doc_id, set()).update(words & present)
         text = (chunk.content + " " + str(chunk.metadata.get("title", ""))).lower()
         doc_texts[doc_id] = doc_texts.get(doc_id, "") + " " + text
-    if primary:
-        covered_docs = {
-            doc_id for doc_id, text in doc_texts.items()
-            if all(_fragment_covered(fragment, text) for fragment in primary)
-        }
-        doc_words = {
-            doc_id: words for doc_id, words in doc_words.items()
-            if doc_id in covered_docs
-        }
-        if not doc_words:
-            return []
     weights = {term: math.log(1 + (len(candidates) + 0.5) / (frequency[term] + 0.5))
                for term in present}
     total = sum(weights.values())
-    # 查询主体里最关键的（IDF 最高）1-2 个词必须在同一文档的检索范围中出现；
-    # 防止文档只撞到“凤翔”“历史”等单个词面或泛化词就被当作命中。
-    ranked = sorted(present, key=lambda term: (-weights[term], term))
-    required = set(ranked[:2])
-    eligible_docs = {doc_id for doc_id, words in doc_words.items() if required <= words}
-    if not eligible_docs:
-        return []
+    if primary:
+        covered_docs = {
+            doc_id for doc_id, text in doc_texts.items()
+            if any(_fragment_covered(fragment, text) for fragment in primary)
+        }
+        eligible_docs = covered_docs & set(doc_words)
+        if not eligible_docs:
+            return []
+    else:
+        # 查询主体里最关键的（IDF 最高）1-2 个词必须在同一文档的检索范围中出现；
+        # 防止文档只撞到“凤翔”“历史”等单个词面或泛化词就被当作命中。
+        ranked = sorted(present, key=lambda term: (-weights[term], term))
+        required = set(ranked[:2])
+        eligible_docs = {doc_id for doc_id, words in doc_words.items() if required <= words}
+        if not eligible_docs:
+            return []
     hits = []
     for chunk, words in candidates:
         doc_id = getattr(chunk, "doc_id", None) or chunk.chunk_id
         if doc_id not in eligible_docs:
             continue
         matched = words & present
-        # chunk 自身也要覆盖至少一个关键主体词，避免同文档无关片段被当证据。
-        if not matched or not (matched & required):
+        if not matched:
+            continue
+        if primary:
+            # 有完整主体名时，chunk 自身也要包含主体名片段，避免同文档无关片段。
+            chunk_text = (chunk.content + " "
+                          + str(chunk.metadata.get("title", ""))).lower()
+            if not any(_fragment_covered(fragment, chunk_text) for fragment in primary):
+                continue
+        elif not (matched & required):
             continue
         hits.append(ChunkHit(chunk, sum(weights[term] for term in matched) / total))
     return sorted(hits, key=lambda hit: (-hit.score, hit.chunk.chunk_id))[:top_k]
