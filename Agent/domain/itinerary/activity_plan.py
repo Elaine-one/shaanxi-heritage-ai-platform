@@ -607,6 +607,8 @@ def implicit_moves_with_scope(plan, place_scope=None) -> tuple[dict, ...]:
 _RAIL_ENTRY_BUFFER_MINUTES = 30
 _TRANSIT_ENTRY_BUFFER_MINUTES = 10
 _ARRIVAL_BUFFER_MINUTES = 20
+#: 休息项里写成餐食的标题也按餐饮核对地点，避免用改 kind 规避提示。
+_MEAL_TITLE_HINT = re.compile(r"(早餐|午餐|晚餐|早饭|午饭|晚饭)")
 
 
 def _known_place_lookup(plan) -> dict[str, Place]:
@@ -679,7 +681,9 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
         has_day_activity_place = False
         for index, item in enumerate(items, start=1):
             place = _resolve_activity_place(item, known)
-            if (item.kind == "dining" and item.place is None and place is None):
+            is_meal = (item.kind == "dining"
+                       or (item.kind == "rest" and bool(_MEAL_TITLE_HINT.search(item.title))))
+            if is_meal and item.place is None and place is None:
                 findings.append(Finding(
                     code="meal_place_unconfirmed", day_index=day.day_index,
                     activity_id=item.activity_id,

@@ -2645,6 +2645,18 @@ def test_continuity_findings_flag_backtracking_meals_buffers_and_day_boundary(co
     assert status["can_generate_report"] is True
 
 
+def test_rest_item_with_meal_title_still_requires_place():
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "days": [{"day_index": 1, "plan_date": "2026-12-20", "items": [
+            _continuity_activity("b1", "rest", "早餐与出发准备：酒店周边", "08:00", 40),
+            _continuity_activity("b2", "rest", "自由休息", "09:00", 30),
+        ]}],
+    }
+    findings = ActivityPlan.from_payload(payload).findings()
+    assert [f.activity_id for f in findings if f.code == "meal_place_unconfirmed"] == ["b1"]
+
+
 def test_continuity_findings_accept_placed_meals_and_adequate_buffers():
     payload = {
         "schema_version": 10, "requested_days": 2,
