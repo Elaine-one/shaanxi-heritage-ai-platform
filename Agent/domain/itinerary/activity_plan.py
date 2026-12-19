@@ -6,7 +6,7 @@ proposals. Position and return-day projections are derived from this sequence.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Literal
+from typing import Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -663,15 +663,30 @@ def _resolve_activity_place(item, known: dict[str, Place]) -> Place | None:
     return best
 
 
-def continuity_findings(plan) -> tuple[Finding, ...]:
+def continuity_findings(plan, route_durations: Mapping[str, object] | None = None) -> tuple[Finding, ...]:
     """通用行程连续性提示：折返、餐饮无地点、住宿后外出、换乘余量与跨日衔接。
 
     全部是派生 advisory（不修改 payload、不阻断保存）；用于编辑回执和
-    工作稿读模型提示模型自行调整，不针对具体目的地硬编码。
+    工作稿读模型提示模型自行调整，不针对具体目的地硬编码。绑定路线的
+    有效耗时以路线估算为准，供到达后的换乘余量提示使用。
     """
     known = _known_place_lookup(plan)
     findings: list[Finding] = []
     prev_day_last: Place | None = None
+
+    def effective_end(item):
+        if (item.kind == "transport" and item.route_record_id
+                and item.start_minute is not None and route_durations):
+            duration = route_durations.get(item.activity_id)
+            if duration is None:
+                duration = route_durations.get(item.route_record_id)
+            if duration is not None and not isinstance(duration, bool):
+                try:
+                    return item.start_minute + int(round(float(duration)))
+                except (TypeError, ValueError):
+                    pass
+        return item.end_minute
+
     for day in plan.days:
         items = list(day.items)
         current = prev_day_last
@@ -721,9 +736,10 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
                                      f"{'高铁进站、安检与换乘' if item.mode == 'rail' else '乘车换乘'}"
                                      f"余量偏紧；建议提前 {threshold}–45 分钟到站或调整前一项时间")))
                 next_item = items[index] if index < len(items) else None
-                if (item.end_minute is not None and next_item is not None
+                item_end = effective_end(item)
+                if (item_end is not None and next_item is not None
                         and next_item.start_minute is not None):
-                    gap = next_item.start_minute - item.end_minute
+                    gap = next_item.start_minute - item_end
                     if 0 <= gap < _ARRIVAL_BUFFER_MINUTES:
                         findings.append(Finding(
                             code="transfer_buffer_short", day_index=day.day_index,
@@ -733,10 +749,10 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
                                      "出站/步行/换乘衔接偏紧；建议留出至少 20 分钟余量")))
                 current = item.destination
                 day_last = item.destination
-                prev_item_end = item.end_minute
+                prev_item_end = item_end
                 continue
             if item.kind in {"rest", "optional"}:
-                prev_item_end = item.end_minute
+                prev_item_end = effective_end(item)
                 continue
             if place is not None:
                 has_day_activity_place = True
@@ -759,7 +775,7 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
                                      "建议把该活动调整到入住前，或改在住宿附近安排")))
                 current = place
                 day_last = place
-            prev_item_end = item.end_minute
+            prev_item_end = effective_end(item)
         # 同日折返：同一对地点往返 >=3 次，或同一地点出现 >=3 次。
         dedup: list[tuple[int, object, Place]] = []
         for row in sequence:
@@ -873,7 +889,7 @@ class ActivityPlan(Value):
             raise PositionChainConflict(conflict_count, conflicts)
         return self
 
-    def findings(self, return_fact=None) -> tuple[Finding, ...]:
+    def findings(self, return_fact=None, route_durations=None) -> tuple[Finding, ...]:
         findings = []
         if not any(day.items for day in self.days):
             findings.append(Finding(code="empty_itinerary", message="尚无有效行程活动"))
@@ -926,7 +942,7 @@ class ActivityPlan(Value):
                 message=(f"第 {dep['day']} 天「{dep['title']}」的起点是备选活动"
                          f"「{dep['optional_title']}」的地点；备选未成行时该段不成立，"
                          "请改为从上一项确定安排出发")))
-        findings.extend(continuity_findings(self))
+        findings.extend(continuity_findings(self, route_durations))
         return tuple(findings)
 
     def actionable_findings(self, return_fact=None) -> tuple[Finding, ...]:

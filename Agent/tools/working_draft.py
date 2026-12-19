@@ -14,7 +14,9 @@ from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
+    REQUIRED_ROUTE_MEASUREMENT_MODES,
 )
+from Agent.domain.itinerary.route_timing import route_schedule_issues
 from Agent.domain.research.usability import (coordinate_for_name, route_endpoint_compatible,
     route_observation_usable, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
@@ -127,7 +129,9 @@ def edit_working_draft_descriptors():
         "显式传入时必须包含同一 heritage 项目的知识查询记录。")}
     properties["lodging_arrangement"] = {**properties.get("lodging_arrangement", {}), "description": (
         "仅 lodging 可用：hotel=具体酒店（需 place）；area=住宿区域/城市（可不填具体地点）；"
-        "self_arranged=自行安排；none=无需住宿。省略时按地点证据保守派生。")}
+        "self_arranged=自行安排；none=当晚无需住宿（如夜车/返程），不是通用的行程结束说明。"
+        "返抵出发地后行程自然结束，不要另建 lodging 活动写“行程结束”。"
+        "省略时按地点证据保守派生。")}
     properties["nights"] = {**properties.get("nights", {}), "description": (
         "仅 lodging：连续覆盖晚数（默认 1）；连住同处可写 nights=2，不必逐晚重复条目。")}
     item = _edit_item_schema(properties)
@@ -486,6 +490,89 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                          "route_record_id": item.route_record_id,
                          "capability": payload.get("capability") if isinstance(payload, Mapping) else None,
                          "next_step": "重新查询路线；能力不可用时如实说明，不要编造距离或耗时。"})
+
+
+def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence):
+    """按当前工作稿全部绑定路线重新校验时长与日程衔接。
+
+    每次编辑（绑定、局部修改、换方式、移动/删除/重排）后都运行，不依赖
+    具体地点或时刻：绑定路线失效、活动时长与路线不一致、按路线耗时推算
+    的到达时刻与后续活动冲突，都返回结构化问题并拒绝本次保存。
+    """
+    store = persistence.research_store
+    durations: dict[str, object] = {}
+    issues: list[dict] = []
+    for day in plan.days:
+        for item in day.items:
+            if (item.kind != "transport" or not item.route_record_id
+                    or item.mode not in REQUIRED_ROUTE_MEASUREMENT_MODES):
+                continue
+            record = None
+            try:
+                record = store.get_owned_record(
+                    thread_id=draft.thread_id, actor_user_id=actor,
+                    record_id=item.route_record_id)
+            except Exception:  # noqa: BLE001 — 缺失/不可访问按绑定失效处理
+                record = None
+            query = record["query"] if record and isinstance(record.get("query"), Mapping) else {}
+            resolved = route_query_endpoints(record) if record else {}
+            recorded = {
+                "tool_name": record.get("tool_name") if record else None,
+                "origin": resolved.get("origin") or query.get("origin"),
+                "destination": resolved.get("destination") or query.get("destination"),
+                "transport_mode": query.get("transport_mode", "self_driving"),
+            }
+            expected_mode = _ROUTE_QUERY_MODE[item.mode]
+            mismatch = (
+                not record
+                or record.get("tool_name") != "lookup_travel_route"
+                or recorded["transport_mode"] != expected_mode
+                or not route_endpoint_compatible(
+                    recorded["origin"], item.origin.name, lookup=evidence.coordinate)
+                or not route_endpoint_compatible(
+                    recorded["destination"], item.destination.name,
+                    lookup=evidence.coordinate)
+            )
+            if mismatch:
+                issues.append({
+                    "kind": "route_binding_invalid",
+                    "reason": "route_record_missing" if not record else "route_observation_mismatch",
+                    "day_index": day.day_index, "day": day.day_index,
+                    "activity_id": item.activity_id, "title": item.title,
+                    "route_record_id": item.route_record_id,
+                    "expected": {
+                        "origin": item.origin.name,
+                        "destination": item.destination.name,
+                        "transport_mode": expected_mode,
+                    },
+                    "recorded": recorded,
+                    "message": (
+                        f"第 {day.day_index} 天「{item.title}」绑定的路线记录已失效，"
+                        "与当前起终点或交通方式不再一致"),
+                })
+                continue
+            if not _route_observation_usable(record):
+                payload = record.get("result") if isinstance(record, Mapping) else {}
+                payload = (payload.get("result", payload)
+                           if isinstance(payload, Mapping) else {})
+                issues.append({
+                    "kind": "route_binding_invalid",
+                    "reason": "route_observation_unavailable",
+                    "day_index": day.day_index, "day": day.day_index,
+                    "activity_id": item.activity_id, "title": item.title,
+                    "route_record_id": item.route_record_id,
+                    "capability": payload.get("capability") if isinstance(payload, Mapping) else None,
+                    "message": (
+                        f"第 {day.day_index} 天「{item.title}」绑定的路线记录没有可用测量结果"),
+                })
+                continue
+            result = record.get("result") if isinstance(record, Mapping) else {}
+            payload = (result.get("result", result)
+                       if isinstance(result, Mapping) else {})
+            if isinstance(payload, Mapping) and payload.get("duration_minutes") is not None:
+                durations[item.route_record_id] = payload.get("duration_minutes")
+    issues.extend(route_schedule_issues(plan, durations))
+    return issues
 
 
 def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None,
@@ -1102,6 +1189,34 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                         "交通活动起点须等于前一落点。这次编辑没有产生工作稿；修正后必须再次调用 "
                         "工作稿编辑工具落稿。"),
                 }) from None
+        route_issues = _route_schedule_validation_issues(
+            persistence, draft, actor_user_id, updated, evidence)
+        if route_issues:
+            first = route_issues[0]
+            kind = str(first.get("kind") or "route_time_conflict")
+            if kind == "route_binding_invalid":
+                next_step = (
+                    "重新查询与当前起终点、方式一致的路线并绑定新的 route_record_id；"
+                    "若路线能力不可用，清除失效绑定并如实按未测量标注，"
+                    "不要继续使用已失效的路线耗时。本次未保存工作稿。")
+            elif kind == "route_duration_mismatch":
+                next_step = (
+                    "把该交通活动的 duration_minutes 改为绑定路线估算耗时，或省略活动时长"
+                    "由路线证据提供有效时长；同时检查后续活动开始时间。本次未保存工作稿。")
+            else:
+                next_step = (
+                    "按路线耗时调整该交通出发时间，或把下一项活动开始时间改到预计到达时刻"
+                    "及之后；不要用缩短活动时长来掩盖路线耗时冲突。本次未保存工作稿。")
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                f"路线耗时与日程冲突：{first.get('message') or '路线时长与活动时间不一致'}",
+                details={
+                    "kind": kind,
+                    "operation": "replace_days" if days else operation,
+                    "issues": route_issues[:8],
+                    "conflict_count": len(route_issues),
+                    "next_step": next_step,
+                })
         protected = {pref.heritage_id for pref in draft.manual_preferences}
         before = {item.heritage_id for item in existing.values()} & protected
         after = {item.heritage_id for value in updated.days for item in value.items}

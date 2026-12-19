@@ -407,3 +407,18 @@ def test_place_scope_semantic_fallback_accepts_city_suffix_variants_both_ways():
     # 反向包含仍不得把城内具体地点误配到城市归属。
     reverse = PlaceScope(regions={"西安市": region})
     assert reverse.region_of(Place(name="西安市内酒店", place_id="hotel")) is None
+
+
+def test_route_duration_feeds_transfer_buffer_advisory():
+    from Agent.domain.itinerary.activity_plan import continuity_findings
+    plan = parse([dict(day_index=1, items=[
+        transport("甲城", "乙城", start_time="15:45", duration_minutes=None,
+                  route_record_id="r1", observation_ids=["r1"]),
+        activity("dining", "晚餐", start_time="16:55", duration_minutes=40,
+                 place=place("乙城")),
+    ])])
+    assert not [row for row in continuity_findings(plan)
+                if row.code == "transfer_buffer_short"]
+    findings = continuity_findings(plan, {"r1": 65})
+    buffer = next(row for row in findings if row.code == "transfer_buffer_short")
+    assert "仅 5 分钟" in buffer.message

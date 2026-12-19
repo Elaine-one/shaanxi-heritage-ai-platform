@@ -592,6 +592,112 @@ async def test_route_reference_must_match_endpoints_and_invalidates_only_changed
 
 
 @pytest.mark.asyncio
+async def test_bound_route_duration_conflicts_with_next_activity_are_rejected(composition):
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"},
+                           "duration_minutes": 65, "distance_km": 120}})
+    denied = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [
+            dict(transport(start_time="15:45", route_record_id=key, observation_ids=[key])),
+            {"kind": "dining", "title": "晚餐", "start_time": "16:45", "duration_minutes": 40},
+        ],
+    }])
+    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+    assert denied.details["kind"] == "route_time_conflict"
+    issue = denied.details["issues"][0]
+    assert issue["route_duration_minutes"] == 65
+    assert issue["estimated_arrival"] == "16:50"
+    assert issue["next_start"] == "16:45"
+    assert issue["suggested_next_start"] == "16:50"
+    assert composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR) == []
+
+    accepted = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [
+            dict(transport(start_time="15:45", route_record_id=key, observation_ids=[key])),
+            {"kind": "dining", "title": "晚餐", "start_time": "16:50", "duration_minutes": 40},
+        ],
+    }])
+    assert accepted.ok, accepted.error_message
+
+
+@pytest.mark.asyncio
+async def test_route_duration_mismatch_and_local_update_revalidate_schedule(composition):
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"},
+                           "duration_minutes": 65, "distance_km": 120}})
+    mismatch = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [
+            dict(transport(start_time="15:45", duration_minutes=30,
+                           route_record_id=key, observation_ids=[key])),
+            {"kind": "dining", "title": "晚餐", "start_time": "17:00"},
+        ],
+    }])
+    assert not mismatch.ok and mismatch.details["kind"] == "route_duration_mismatch"
+    assert mismatch.details["issues"][0]["activity_duration_minutes"] == 30
+
+    accepted = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [
+            dict(transport(start_time="15:45", route_record_id=key, observation_ids=[key])),
+            {"kind": "dining", "title": "晚餐", "start_time": "16:50"},
+        ],
+    }])
+    assert accepted.ok, accepted.error_message
+    revision = saved(composition, accepted)
+    dining_id = revision.payload["days"][0]["items"][1]["activity_id"]
+    # 局部修改后续活动时间也会重新校验当天已绑定路线。
+    denied = await submit(composition, "update", revision=revision.revision_id,
+                          day_index=1, activity_id=dining_id, start_time="16:45")
+    assert not denied.ok and denied.details["kind"] == "route_time_conflict"
+    unchanged = composition.persistence.plan_store.get_revision(revision.revision_id, ACTOR)
+    assert unchanged.payload == revision.payload
+
+
+@pytest.mark.asyncio
+async def test_route_mode_change_and_invalid_binding_are_revalidated(composition):
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "self_driving"},
+        result={"result": {"capability": {"state": "available"},
+                           "duration_minutes": 65, "distance_km": 120}})
+    accepted = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [
+            dict(transport(start_time="15:45", route_record_id=key, observation_ids=[key])),
+            {"kind": "dining", "title": "晚餐", "start_time": "16:50"},
+        ],
+    }])
+    assert accepted.ok, accepted.error_message
+    revision = saved(composition, accepted)
+    transport_id = revision.payload["days"][0]["items"][0]["activity_id"]
+    # 交通方式变化会清掉旧绑定，不再沿用旧路线耗时冲突。
+    changed = await submit(composition, "update", revision=revision.revision_id,
+                           day_index=1, activity_id=transport_id, mode="walking",
+                           route_record_id=key, observation_ids=[key])
+    assert changed.ok, changed.error_message
+    assert ActivityPlan.from_payload(saved(composition, changed).payload).days[0].items[0].route_record_id is None
+    revision = saved(composition, changed)
+    transport_id = revision.payload["days"][0]["items"][0]["activity_id"]
+    restored = await submit(composition, "update", revision=revision.revision_id,
+                            day_index=1, activity_id=transport_id, mode="driving",
+                            route_record_id=key, observation_ids=[key])
+    assert restored.ok, restored.error_message
+    revision = saved(composition, restored)
+    # 绑定路线记录被删除/失效后，后续任何编辑都要重新校验并拒绝落稿。
+    store.rows.pop(key)
+    denied = await submit(composition, "update", revision=revision.revision_id,
+                          day_index=1, activity_id=revision.payload["days"][0]["items"][1]["activity_id"],
+                          start_time="17:00")
+    assert not denied.ok and denied.details["kind"] == "route_binding_invalid"
+    assert composition.persistence.plan_store.get_revision(revision.revision_id, ACTOR).payload == revision.payload
+
+
+@pytest.mark.asyncio
 async def test_route_mismatch_with_a_different_record_is_still_rejected(composition):
     """E2 只清"同一个旧路线"；模型换一条不匹配的新路线仍必须拒绝。"""
     store = composition.persistence.research_store
@@ -1586,6 +1692,8 @@ def test_unmeasured_route_is_partial_and_verification_not_decision(composition):
     status = delivery_status(draft, revision, plan)
     assert status["can_generate_report"] is True
     assert status["report_readiness"] == "partial"
+    assert status["issue_counts"] == {
+        "pending_count": 0, "route_unmeasured_count": 1, "verification_count": 0}
     route_advisory = next(item for item in status["advisories"]
                           if item["code"] == "route_unmeasured")
     assert "1 段交通路线未测量" in route_advisory["label"]
