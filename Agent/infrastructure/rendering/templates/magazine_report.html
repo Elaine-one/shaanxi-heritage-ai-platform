@@ -112,6 +112,19 @@ a{color:inherit}
 .footer{background:var(--ink);color:var(--sand);padding:34px 0 44px;font-size:11px;line-height:1.8}
 .footer .shell{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
 .footer strong{display:block;color:var(--paper);font-family:var(--display);font-size:19px;font-weight:400;letter-spacing:.08em;margin-bottom:6px}
+.supp{padding:70px 0 50px}
+.supp .supplementary{margin:0}
+.supp-records h3,.supp-conflicts h3{font-family:var(--display);font-size:26px;font-weight:400;margin:0 0 8px}
+.supp-lead{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.8}
+.supp-conflicts{margin:0 0 20px;padding:14px 16px;border-left:3px solid var(--accent);background:rgba(178,58,42,.06)}
+.supp-conflicts ul,.supp-records ul{list-style:none;margin:0;padding:0}
+.supp-conflicts li{padding:6px 0;border-top:1px dashed var(--line);font-size:12.5px;line-height:1.75}
+.supp-conflicts li:first-child{border-top:0}
+.supp-tag{display:inline-block;margin-right:6px;color:var(--accent);font-size:10px;letter-spacing:.12em}
+.supp-records ul{border-top:1px solid var(--line)}
+.supp-records li{display:grid;grid-template-columns:80px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.supp-records li strong{color:var(--accent)}
+.supp-records li time{color:var(--muted);font-size:11px;white-space:nowrap}
 @media(max-width:900px){
   .shell{padding:0 20px}
   .cover h1{font-size:clamp(64px,18vw,120px)}
@@ -127,6 +140,7 @@ a{color:inherit}
   .day-number{font-size:86px}
   .day-section{padding:58px 0 20px}
   .budget-total .amount{font-size:72px}
+  .supp-records li{grid-template-columns:1fr;gap:2px}
 }
 @media print{
   @page{size:A4;margin:14mm}
@@ -148,6 +162,7 @@ a{color:inherit}
   .day-note p{font-size:9.4pt;line-height:1.7}
   .day-schedule li{padding:1.8mm 0}
   .practical{color:var(--ink);background:var(--paper2)}
+  .supp{padding:8mm 0 0;break-inside:auto}
   .practical .lede{color:var(--muted)}
   .service-card{border:1px solid var(--line);border-top:3px solid var(--accent)}
   .prepare h2{margin-bottom:5mm}
@@ -259,7 +274,9 @@ a{color:inherit}
       <div class="prepare-grid">{{prepare}}</div>
     </div>
   </section>
-  {{supplementary}}
+  <section class="supp" aria-label="补查记录">
+    <div class="shell">{{supplementary}}</div>
+  </section>
 </main>
 
 <footer class="footer">

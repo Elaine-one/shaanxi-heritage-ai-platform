@@ -1831,7 +1831,8 @@ def test_supplementary_research_conflict_is_traceable_and_keeps_frozen_facts():
     assert metadata["supplementary_conflict_count"] == 1
     assert metadata["supplementary_research"] == [{
         "record_id": "r2", "source": "amap_maps_search_detail",
-        "queried_at": "2026-12-19T09:30:00+00:00", "run_id": "run-1"}]
+        "queried_at": "2026-12-19T09:30:00+00:00", "run_id": "run-1",
+        "provider_verified": False}]
     html = published_call["content"]
     # 冻结事实（14:00 开始）未被改写，冲突与补查来源/查询时间明确可见。
     assert "本版补查发现的冲突" in html and "本版补查记录" in html
@@ -2342,3 +2343,72 @@ def test_rag_heritage_notes_are_structured_and_not_truncated_mid_sentence():
     assert "特征】" not in notes[0]["text"]
     long_text = _rag_heritage_notes("【特色】" + "很长的介绍。" * 40)[0]["text"]
     assert long_text.endswith("…") and "。…" in long_text
+
+
+def test_supplementary_html_escapes_injection_and_hides_internal_terms():
+    from Agent.orchestration.professional_report import _supplementary_html
+
+    html = _supplementary_html({
+        "conflicts": [{
+            "day": 1, "activity_title": "<script>alert(1)</script>",
+            "message": "开放时间冲突：工作稿排 14:00，<img src=x onerror=alert(1)>",
+            "optional": False,
+        }],
+        "records": [{
+            "source": "<b>来源</b>", "query": "\"<script>x</script>",
+            "queried_at": "2026-12-19 17:30",
+        }],
+    })
+    assert "<script>" not in html and "<img" not in html and "<b>" not in html
+    assert "&lt;script&gt;" in html and "&lt;img" in html
+    assert "工作稿" not in html and "行程排 14:00" in html
+
+
+
+def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
+    from Agent.orchestration.simplified_report import (
+        build_report_days, build_report_meta, build_trip_facts, parse_commentary,
+    )
+    from Agent.orchestration.professional_report import render_professional_report_html
+
+    payload, _ = _coordinate_route_payload([
+        _coordinate_route_record("108.939645,34.343207", "107.195212,34.347405"),
+        {"record_id": "d1", "run_id": "run-provider-1", "provider_verified": True,
+         "source": "amap_maps_search_detail", "query": {"id": "XY"},
+         "result": {"name": "咸阳市", "location": "108.939645,34.343207"}},
+        {"record_id": "d2", "run_id": "run-provider-1", "provider_verified": True,
+         "source": "amap_maps_search_detail", "query": {"id": "FX"},
+         "result": {"name": "宝鸡市凤翔区", "location": "107.195212,34.347405"}},
+        {"record_id": "z1", "run_id": "run-provider-1", "provider_verified": True,
+         "source": "amap_maps_text_search", "query": {"keywords": "钟楼"},
+         "result": {"pois": [{"name": "钟楼", "location": "108.94,34.26", "city": "西安市"}]}},
+        {"record_id": "z2", "run_id": "run-provider-1", "provider_verified": True,
+         "source": "amap_maps_text_search", "query": {"keywords": "钟楼"},
+         "result": {"pois": [{"name": "钟楼", "location": "107.24,34.36", "city": "宝鸡市"}]}},
+    ])
+    payload["days"][0]["items"].append({
+        "activity_id": "p-clock", "kind": "poi", "title": "钟楼",
+        "start_time": "14:00", "duration_minutes": 60,
+        "place": {"name": "钟楼", "place_id": "钟楼"},
+        "provenance": {"source": "model"},
+    })
+    payload["days"][0]["items"].append({
+        "activity_id": "p-city", "kind": "poi", "title": "咸阳市区",
+        "start_time": "15:30", "duration_minutes": 30,
+        "place": {"name": "咸阳市", "place_id": "咸阳市"},
+        "provenance": {"source": "model"},
+    })
+    facts = build_trip_facts(payload, _)
+    # 同名地点出现相距较远的两个坐标：不猜、不生成链接。
+    assert "钟楼" not in facts["places"]
+    assert facts["places"]["咸阳市"]["precision"] == "exact"
+    assert facts["places"]["宝鸡市凤翔区"]["precision"] == "exact"
+    days = build_report_days(payload, _, facts=facts)
+    sections = parse_commentary(
+        "## 总览" + chr(10) + "概述" + chr(10) + "### 第 1 天" + chr(10) + "内容",
+        required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=build_report_meta(payload, {}, facts),
+        assessment="complete", facts=facts)
+    assert "uri.amap.com/navigation" in html and "mode=car" in html
+    assert "uri.amap.com/marker" in html

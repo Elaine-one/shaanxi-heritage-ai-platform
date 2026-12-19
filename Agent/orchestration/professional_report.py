@@ -639,7 +639,7 @@ def _supplementary_html(supplementary) -> str:
                 f'<li><span class="supp-tag">{html_lib.escape(tag, quote=True)}</span>'
                 f'第 {html_lib.escape(str(row.get("day") or ""), quote=True)} 天'
                 f'「{html_lib.escape(str(row.get("activity_title") or ""), quote=True)}」：'
-                f'{html_lib.escape(str(row.get("message") or ""), quote=True)}</li>')
+                f'{html_lib.escape(_public_text(row.get("message")), quote=True)}</li>')
         blocks.append(
             '<div class="supp-conflicts"><h3>本版补查发现的冲突</h3>'
             '<p class="supp-lead">以下为报告阶段补查公开资料时发现、与当前行程安排不一致的信息。'
@@ -724,19 +724,19 @@ def _map_atlas_html(days: list[dict], facts) -> str:
             # 相近坐标（同街区/同馆区）错开少量距离，避免编号圆点互相遮挡；
             # 以 760x320 坐标系预留手机端最小可点尺寸。
             for _ in range(8):
-                if all(abs(x - px) > 44 or abs(y - py) > 34 for px, py in placed):
+                if all(abs(x - px) > 50 or abs(y - py) > 40 for px, py in placed):
                     break
-                candidates = ((52, 0), (-52, 0), (0, 44), (0, -44),
-                              (42, 34), (-42, 34), (42, -34), (-42, -34))
+                candidates = ((58, 0), (-58, 0), (0, 48), (0, -48),
+                              (48, 40), (-48, 40), (48, -40), (-48, -40))
                 moved = False
                 for step_x, step_y in candidates:
                     nx = max(pad_x, min(width - pad_x, round(x + step_x, 1)))
                     ny = max(24.0, min(height - 24.0, round(y + step_y, 1)))
-                    if all(abs(nx - px) > 44 or abs(ny - py) > 34 for px, py in placed):
+                    if all(abs(nx - px) > 50 or abs(ny - py) > 40 for px, py in placed):
                         x, y, moved = nx, ny, True
                         break
                 if not moved:
-                    x = max(pad_x, min(width - pad_x, round(x + 52, 1)))
+                    x = max(pad_x, min(width - pad_x, round(x + 58, 1)))
                     y = max(24.0, min(height - 24.0, round(y, 1)))
             placed.append((x, y))
             markers.append({"stop": stop, "xy": (x, y)})
@@ -898,7 +898,7 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
         "{{footer_seal}}": esc("旅行手册"),
         "{{footer_theme}}": esc("当前行程 · 阅读版"),
         "{{footer_note}}": esc("根据当前行程整理；开放时间、票价、预约与天气以官方渠道为准。"),
-        "{{script}}": PROFESSIONAL_REPORT_SCRIPT.replace("</script", "<\/script"),
+        "{{script}}": PROFESSIONAL_REPORT_SCRIPT.replace("</script", "<\\/script"),
     }
     path = Path(template_path) if template_path is not None else PROFESSIONAL_TEMPLATE_PATH
     html = path.read_text(encoding="utf-8")

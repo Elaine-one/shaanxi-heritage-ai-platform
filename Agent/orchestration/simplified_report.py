@@ -369,7 +369,7 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
 
     来源与优先级：地图详情/地点解析（精确坐标）> 已核验路线 provider 端点
     （仅精确/近似精度；城市/区域中心点不当作具体地点坐标）。只按计划
-    地点全名匹配，同名不猜；无证据不生成坐标。
+    地点全名匹配；同一名称出现多个相距较远的坐标时不猜、不生成坐标。
     """
     wanted: set[str] = set()
     for day in plan.days:
@@ -384,6 +384,7 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
         return {}
     ranks = {"exact": 3, "approximate": 2, "region": 1}
     coords: dict[str, dict] = {}
+    candidates: dict[str, list[tuple[float, float]]] = {}
 
     def add(name, lon, lat, precision, region=""):
         name = str(name or "").strip()
@@ -396,6 +397,7 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
             return
         if not (-180.0 <= lon_f <= 180.0 and -90.0 <= lat_f <= 90.0):
             return
+        candidates.setdefault(name, []).append((lon_f, lat_f))
         current = coords.get(name)
         if current is not None and current["_rank"] >= ranks[precision]:
             return
@@ -463,6 +465,12 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
                     add(place.name, lon, lat, precision, node.get("admin_region") or "")
     result = {}
     for name, row in coords.items():
+        points = candidates.get(name) or []
+        # 同名地点若出现相距超过约 2km 的多个坐标（例如不同城市的同名
+        # POI），无法证明是行程地点，宁可不给链接也不张冠李戴。
+        if any(abs(lon - points[0][0]) > 0.02 or abs(lat - points[0][1]) > 0.02
+               for lon, lat in points[1:]):
+            continue
         result[name] = {key: value for key, value in row.items() if key != "_rank"}
     return result
 
@@ -1115,10 +1123,12 @@ def _conflict_rows(day: dict, items: list[dict]) -> list[dict]:
 
 def supplementary_conflicts(plan_payload: dict, frozen_records,
                             supplementary_records, facts: dict | None = None) -> list[dict]:
-    """报告阶段补查记录与冻结行程的确定性冲突（开放时段/演出排期）。
+    """报告阶段补查记录与冻结行程的确定性冲突（仅开放时段冲突）。
 
     冻结事实（路线/住宿/预算/逐日安排）不因补查改变；这里只对比在
-    冻结记录集与“冻结+补查”记录集下新出现的开放/排期提示。返回空表示
+    冻结记录集与“冻结+补查”记录集下新出现的开放时段冲突，与冻结
+    ``assess_report`` 只看 opening_warning 的口径一致。演出排期未确认
+    仍由逐日 schedule_note 呈现，不因补查先后被升级为冲突。返回空表示
     补查未与冻结安排冲突；非空由调用方明确标注并把核心冲突降级为
     needs_decision。
     """
@@ -1134,6 +1144,8 @@ def supplementary_conflicts(plan_payload: dict, frozen_records,
     for day in frozen_days:
         for row in _conflict_rows(day, list(day.get("items") or ())
                                   + list(day.get("inactive_items") or ())):
+            if row["kind"] != "opening_hours":
+                continue
             existing.add((row["day"], row["activity_title"], row["kind"],
                           row["message"], row["optional"]))
     conflicts: list[dict] = []
@@ -1141,6 +1153,8 @@ def supplementary_conflicts(plan_payload: dict, frozen_records,
     for day in merged_days:
         for row in _conflict_rows(day, list(day.get("items") or ())
                                   + list(day.get("inactive_items") or ())):
+            if row["kind"] != "opening_hours":
+                continue
             key = (row["day"], row["activity_title"], row["kind"],
                    row["message"], row["optional"])
             if key in existing or key in seen:

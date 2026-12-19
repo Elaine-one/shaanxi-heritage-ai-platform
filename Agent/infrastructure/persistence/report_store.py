@@ -536,10 +536,6 @@ class MySqlReportStore:
         return base64.urlsafe_b64encode(json.dumps([created_at, plan_id]).encode("utf-8")).decode("ascii")
 
     @staticmethod
-    def _versions_cursor_key(report_version, created_at, artifact_id):
-        return (int(report_version or 0), str(created_at or ""), str(artifact_id or ""))
-
-    @staticmethod
     def _decode_versions_cursor(cursor):
         """版本历史游标：(report_version, created_at, artifact_id) 键集。
 

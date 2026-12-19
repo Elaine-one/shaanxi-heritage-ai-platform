@@ -249,15 +249,22 @@ class ReportDeliveryService:
         return verify_provider_records(records, getattr(self.persistence, "event_store", None))
 
     def _supplementary_records(self, thread_id, actor, *, cutoff, limit=40):
-        """冻结时点之后报告阶段补查的记录（只读、有界；不进入冻结事实）。"""
+        """冻结时点之后报告阶段补查的记录（只读、有界；不进入冻结事实）。
+
+        与冻结记录同一来源核验口径：用同 Run 成功 TOOL_RESULT 事件配对，
+        元数据显式记录是否完成 provider 核验。
+        """
         from Agent.orchestration.report_readiness import (
             load_supplementary_research_records,
+            verify_provider_records,
         )
         store = getattr(self.persistence, "research_store", None)
         if store is None:
             return []
-        return load_supplementary_research_records(
+        records = load_supplementary_research_records(
             store, thread_id, actor, cutoff=cutoff, limit=limit)
+        return verify_provider_records(
+            records, getattr(self.persistence, "event_store", None))
 
     def _supplementary_citations(self, records) -> list[dict]:
         from Agent.runtime.research_digest import record_citation
@@ -413,7 +420,8 @@ class ReportDeliveryService:
             {"record_id": row.get("record_id"),
              "source": row.get("source") or row.get("tool_name"),
              "queried_at": row.get("queried_at"),
-             "run_id": row.get("run_id")}
+             "run_id": row.get("run_id"),
+             "provider_verified": bool(row.get("provider_verified"))}
             for row in supplementary[:50] if isinstance(row, Mapping)]
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
