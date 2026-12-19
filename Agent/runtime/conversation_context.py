@@ -208,14 +208,6 @@ class ConversationContextModel:
             thread_repo, transcript_repo, trip_reader=trip_reader)
             if generate_titles else None)
 
-    @property
-    def capabilities(self):
-        """模型能力透传（输出预算换算/推理预留由最内层 provider 拥有）。"""
-        return getattr(self._inner, "capabilities", None)
-
-    def provider_output_tokens(self, content_tokens: int) -> int:
-        return resolve_provider_output_tokens(self._inner, content_tokens)
-
     def _emit(self, request, **payload):
         if request.context_event_sink:
             request.context_event_sink(payload)

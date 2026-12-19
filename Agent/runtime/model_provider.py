@@ -420,11 +420,20 @@ def load_canonical_llm_config(
         raise CanonicalLlmConfigError("AGENT_STATIC_PROMPT_REMINDER 只能是 0 或 1")
     enable_thinking = _parse_enable_thinking(source)
     reasoning_effort = _parse_reasoning_effort(source)
+    if enable_thinking is False:
+        # 显式关闭思考优先于残留的 effort 配置：避免同时下发
+        # thinking=disabled 与 reasoning_effort，造成“有隐藏推理但预留为 0”。
+        reasoning_effort = None
     reasoning_reserve_tokens = _parse_reasoning_reserve(
         source,
         enable_thinking=enable_thinking,
         reasoning_effort=reasoning_effort,
     )
+    if (max_tokens > 0 and reasoning_reserve_tokens > 0
+            and max_tokens <= reasoning_reserve_tokens):
+        raise CanonicalLlmConfigError(
+            "LLM_MAX_TOKENS 必须大于推理预留，否则没有正文输出空间"
+        )
     if context_window is not None and reasoning_reserve_tokens > context_window:
         raise CanonicalLlmConfigError(
             "LLM_REASONING_RESERVE_TOKENS 不得大于上下文窗口"
@@ -516,6 +525,7 @@ _KIND_MESSAGES: dict[ModelProviderFailureKind, str] = {
 #: 可进一步区分的失败原因文案（仅显式提供 reason 时使用；不改变 kind 映射）。
 _REASON_MESSAGES: dict[str, str] = {
     "rate_limited": "模型服务请求繁忙，请稍后重试",
+    "context_overflow_preflight": "请求超出模型上下文窗口",
 }
 
 
@@ -2807,7 +2817,8 @@ class ProviderRuntimeModel:
         output_tokens = request.max_output_tokens or 0
         if input_estimate + output_tokens > self._context_window_tokens:
             raise ModelProviderFailureError(
-                ModelProviderFailureKind.CONTEXT_OVERFLOW)
+                ModelProviderFailureKind.CONTEXT_OVERFLOW,
+                reason="context_overflow_preflight")
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
         """单轮补全直通（B07-C21 管线内辅助步的显式出口）。

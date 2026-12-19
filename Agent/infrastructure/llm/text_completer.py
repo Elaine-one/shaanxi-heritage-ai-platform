@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import asyncio
 
+from Agent.runtime.auxiliary_model import AuxiliaryOutputUnavailable
 from Agent.runtime.model_capabilities import resolve_provider_output_tokens
 from Agent.runtime.model_provider import (
     ModelCallMessage,
     ModelCallRequest,
     ModelProvider,
+    ModelStreamDone,
     ModelStreamTextDelta,
 )
 
@@ -59,6 +61,8 @@ class ModelTextCompleter:
             max_output_tokens=resolve_provider_output_tokens(
                 self._provider, self._content_tokens),
         ))
+        if getattr(result, "finish_reason", None) == "length":
+            raise AuxiliaryOutputUnavailable("output_truncated")
         content = getattr(result, "content", "")
         return content if isinstance(content, str) else ""
 
@@ -108,10 +112,15 @@ class ModelStreamTextCompleter:
                 self._provider, self._content_tokens),
         )
         chunks: list[str] = []
+        truncated = False
         async with asyncio.timeout(self.STREAM_DEADLINE_SECONDS):
             async for frame in self._provider.stream(request):
                 if isinstance(frame, ModelStreamTextDelta):
                     chunks.append(frame.text)
+                elif isinstance(frame, ModelStreamDone) and frame.finish_reason == "length":
+                    truncated = True
+        if truncated:
+            raise AuxiliaryOutputUnavailable("output_truncated")
         return "".join(chunks)
 
     async def aclose(self) -> None:

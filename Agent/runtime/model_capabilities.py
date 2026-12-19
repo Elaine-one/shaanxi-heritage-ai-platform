@@ -8,8 +8,8 @@
 能力来源是本项目显式的 ``LLM_*`` 配置（``LLM_CONTEXT_WINDOW_TOKENS``、
 ``LLM_MAX_TOKENS``、``LLM_REASONING_EFFORT``、``LLM_REASONING_RESERVE_TOKENS``），
 不依赖 models.dev 对自定义网关模型名的识别。LangChain 的 ``ModelProfile``
-是 beta TypedDict，这里只做字段投影（供 ``RuntimeModelChatAdapter.profile``），
-权威来源仍是 provider 配置。
+当前在本地 ``create_agent`` 图里没有消费者（仅 response_format / 摘要中间件
+读取），因此不做无消费方的投影，能力权威来源保持 provider 配置。
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from typing import Any
 
 __all__ = [
     "ModelCapabilities",
-    "langchain_model_profile",
     "model_capabilities",
     "resolve_provider_output_tokens",
 ]
@@ -57,22 +56,6 @@ class ModelCapabilities:
             total = min(total, int(self.max_output_tokens))
         return total
 
-    def langchain_profile(self) -> dict[str, Any]:
-        """投影为 langchain-core ``ModelProfile`` 已声明字段（避免未知键告警）。"""
-        profile: dict[str, Any] = {
-            "tool_calling": True,
-            "text_outputs": True,
-        }
-        if self.context_window_tokens is not None:
-            profile["max_input_tokens"] = int(self.context_window_tokens)
-        if self.max_output_tokens > 0:
-            profile["max_output_tokens"] = int(self.max_output_tokens)
-        if self.reasoning_output:
-            profile["reasoning_output"] = True
-            if self.reasoning_effort:
-                profile["reasoning_effort_default"] = self.reasoning_effort
-        return profile
-
 
 def model_capabilities(model: Any) -> ModelCapabilities | None:
     """读取模型能力；没有能力声明的测试替身返回 ``None``（按原值处理）。"""
@@ -102,9 +85,3 @@ def resolve_provider_output_tokens(model: Any, content_tokens: int) -> int:
     ):
         raise ValueError("content_tokens 必须为正整数")
     return content_tokens
-
-
-def langchain_model_profile(model: Any) -> dict[str, Any] | None:
-    """模型能力 → LangChain ``ModelProfile`` 字典；未知模型返回 ``None``。"""
-    caps = model_capabilities(model)
-    return caps.langchain_profile() if caps is not None else None

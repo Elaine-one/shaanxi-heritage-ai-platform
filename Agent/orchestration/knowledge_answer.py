@@ -202,10 +202,11 @@ class KnowledgeAnswerService:
                 code=ErrorCode.KNOWLEDGE_RATE_LIMITED,
                 message="非遗问答请求较多，请稍后再试。", retryable=True,
             )
-        self._started_at.append(now)
-        self._active += 1
+        # 先解析任务时限再占用并发槽：策略配置非法时不得泄漏 _active。
         timeout_seconds = self._policy.resolved_timeout_seconds(self._model)
         deadline = monotonic() + timeout_seconds
+        self._started_at.append(now)
+        self._active += 1
         try:
             async with asyncio.timeout(timeout_seconds):
                 return await self._answer(

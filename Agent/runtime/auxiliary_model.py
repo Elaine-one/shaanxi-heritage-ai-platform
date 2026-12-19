@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from Agent.core.contracts import ContextOutput, ContextSource, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
-from .errors import wall_clock_deadline_error
 from .model import ModelRequest
 from .model_accounting import ModelBudget, ModelUsageReceipts
 from .model_capabilities import model_capabilities, resolve_provider_output_tokens
@@ -87,10 +86,10 @@ class BoundedAuxiliaryGateway:
             raise AuxiliaryOutputUnavailable("deadline")
         if parent_remaining is not None and parent_remaining <= cap_seconds:
             seconds = float(parent_remaining)
-            task_deadline_governs = True
+            parent_deadline_governs = True
         else:
             seconds = cap_seconds
-            task_deadline_governs = False
+            parent_deadline_governs = False
         # One value per call_id: reserved/unknown is conservative, settled/exceeded
         # replaces it. Retries have distinct call IDs; a successful response
         # reports its settled actual usage, while failure paths fall back to
@@ -115,19 +114,19 @@ class BoundedAuxiliaryGateway:
                             "source": ContextSource.SYSTEM_INSTRUCTION, "text": instruction,
                             "provenance": {"owner": purpose}}], total_tokens=0)))
             except TimeoutError:
-                if task_deadline_governs:
-                    # 父任务墙钟到期：与主 Run 同一“执行时限”语义，不触发
-                    # 降级/重试，也不是模型服务不可用。
-                    raise wall_clock_deadline_error() from None
-                # 辅助调用自身的时间上限：交由调用方降级（摘要/标题等）。
-                raise AuxiliaryOutputUnavailable("timeout") from None
+                # 辅助调用自身的时间上限或父任务剩余时间用尽：统一交给
+                # 调用方按封闭原因降级/映射任务时限；不冒充供应方故障，
+                # 也不从上下文准备路径抛 RUN_LIMIT 中止整个 Run（主循环
+                # 墙钟闸门仍会给出可读收尾）。
+                raise AuxiliaryOutputUnavailable(
+                    "deadline" if parent_deadline_governs else "timeout") from None
             except HarnessRuntimeError as exc:
                 details = exc.error.details
-                if (not task_deadline_governs
-                        and exc.code is ErrorCode.RUN_LIMIT_EXCEEDED
+                if (exc.code is ErrorCode.RUN_LIMIT_EXCEEDED
                         and isinstance(details, dict)
                         and details.get("reason") == "wall_clock_deadline"):
-                    raise AuxiliaryOutputUnavailable("timeout") from None
+                    raise AuxiliaryOutputUnavailable(
+                        "deadline" if parent_deadline_governs else "timeout") from None
                 raise
             charged = response.token_usage
             self._cancel()

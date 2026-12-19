@@ -13,7 +13,7 @@ from Agent.runtime.model_provider import CanonicalLlmConfigError, build_canonica
 def environment(thinking, streaming):
     return dict(LLM_PROVIDER="custom", LLM_BASE_URL="https://model.example.test/v1",
         LLM_API_KEY="synthetic-key", LLM_MODEL="deepseek-v4-1-flash-economy-261017",
-        LLM_CONTEXT_WINDOW_TOKENS="65536", LLM_MAX_TOKENS="256", LLM_TIMEOUT_SECONDS="20",
+        LLM_CONTEXT_WINDOW_TOKENS="65536", LLM_MAX_TOKENS="16384", LLM_TIMEOUT_SECONDS="20",
         LLM_ENABLE_THINKING=thinking, LLM_STREAMING=str(int(streaming)))
 
 

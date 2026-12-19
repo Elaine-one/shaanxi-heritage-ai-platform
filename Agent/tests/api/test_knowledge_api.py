@@ -743,3 +743,41 @@ class TestWebsiteKnowledgeAnswerFailureSemantics:
         assert request.budget.remaining_tokens == policy.max_input_tokens + expected_output
         # 任务时限由模型请求超时推导，且不超过任务 ceiling（90s）。
         assert 0 < request.remaining_wall_clock_seconds <= policy.task_timeout_ceiling_seconds
+
+    def test_policy_timeout_derives_from_model_request_timeout_with_ceiling(self):
+        class ModelWithTimeout:
+            def __init__(self, timeout):
+                self.capabilities = ModelCapabilities(request_timeout_seconds=timeout)
+
+        policy = KnowledgeAnswerPolicy()
+        assert policy.resolved_timeout_seconds(ModelWithTimeout(60)) == 60.0
+        assert policy.resolved_timeout_seconds(ModelWithTimeout(120)) == 90.0
+        assert policy.resolved_timeout_seconds(ModelWithTimeout(300)) == 90.0
+
+    def test_invalid_timeout_policy_does_not_leak_active_slots(self):
+        service = KnowledgeAnswerService(
+            FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            CapturingModel(),
+            policy=KnowledgeAnswerPolicy(task_timeout_seconds=0))
+        with pytest.raises(ValueError):
+            asyncio.run(service.answer(question="安塞腰鼓有哪些表演特点"))
+        assert service._active == 0
+        assert len(service._started_at) == 0
+
+    def test_incomplete_answer_is_rejected_not_reported_unavailable(self):
+        class IncompleteModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                return ModelResponse(
+                    content="answered\n尚未写完", done=False, token_usage=5)
+
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=IncompleteModel())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 502, response.text
+        body = response.json()
+        assert body["code"] == "MODEL_PROVIDER_REJECTED"
+        assert body["details"] == {"reason": "incomplete_answer"}

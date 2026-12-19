@@ -5,7 +5,7 @@
 - LLM_REASONING_RESERVE_TOKENS 解析/缺省推导/校验；
 - 业务内容预算 → provider 输出上限换算（含推理预留与硬上限）；
 - 辅助网关 / 主 Agent 内核 / 标题 / 摘要 / 纯文本补全的输出预算换算；
-- LangChain ModelProfile 投影；
+- 直通出口上下文预检与截断语义；
 - 流式与非流式下推理输出计入输出上限与预留结算。
 """
 from __future__ import annotations
@@ -38,11 +38,11 @@ from Agent.runtime.conversation_titles import ConversationTitleGenerator
 from Agent.runtime.model_accounting import ModelBudget
 from Agent.runtime.model_capabilities import (
     ModelCapabilities,
-    langchain_model_profile,
     resolve_provider_output_tokens,
 )
 from Agent.runtime.model_provider import (
     CanonicalLlmConfigError,
+    ModelCallMessage,
     ModelCallResult,
     ModelCallRequest,
     ModelProviderFailureKind,
@@ -105,6 +105,22 @@ def test_reasoning_reserve_larger_than_context_window_is_rejected():
             LLM_REASONING_EFFORT="high", LLM_CONTEXT_WINDOW_TOKENS="4096"))
 
 
+def test_thinking_disabled_suppresses_reasoning_effort_and_reserve():
+    config = load_canonical_llm_config(
+        _env(LLM_REASONING_EFFORT="high", LLM_ENABLE_THINKING="0"))
+    assert config.reasoning_effort is None
+    assert config.reasoning_reserve_tokens == 0
+
+
+def test_max_tokens_must_leave_visible_content_after_reasoning_reserve():
+    with pytest.raises(CanonicalLlmConfigError, match="LLM_MAX_TOKENS"):
+        load_canonical_llm_config(_env(
+            LLM_REASONING_EFFORT="high", LLM_MAX_TOKENS="8192"))
+    config = load_canonical_llm_config(_env(
+        LLM_REASONING_EFFORT="high", LLM_MAX_TOKENS="8193"))
+    assert config.reasoning_reserve_tokens == 8192
+
+
 def test_provider_output_tokens_separates_content_and_reasoning_reserve():
     caps = ModelCapabilities(reasoning_output=True, reasoning_reserve_tokens=8192)
     assert caps.provider_output_tokens(3264) == 3264 + 8192
@@ -121,7 +137,7 @@ def test_provider_output_tokens_separates_content_and_reasoning_reserve():
             caps.provider_output_tokens(bad)
 
 
-def test_build_factory_exposes_capabilities_and_langchain_profile():
+def test_build_factory_exposes_capabilities():
     model = build_canonical_production_model(
         _env(
             LLM_REASONING_EFFORT="high",
@@ -135,15 +151,6 @@ def test_build_factory_exposes_capabilities_and_langchain_profile():
     assert caps.reasoning_reserve_tokens == 8192
     assert caps.request_timeout_seconds == 120
     assert model.provider_output_tokens(512) == 512 + 8192
-    profile = langchain_model_profile(model)
-    assert profile == {
-        "tool_calling": True,
-        "text_outputs": True,
-        "max_input_tokens": 960000,
-        "reasoning_output": True,
-        "reasoning_effort_default": "high",
-    }
-    assert langchain_model_profile(object()) is None
 
 
 # ── 辅助网关：预算换算、截断、超时、取消 ─────────────────────────────────
@@ -202,14 +209,24 @@ def test_auxiliary_gateway_maps_truncation_to_distinct_reason():
     assert caught.value.reason == "output_truncated"
 
 
-def test_auxiliary_gateway_task_deadline_is_wall_clock_not_provider_unavailable():
+def test_auxiliary_gateway_parent_deadline_degrades_without_provider_error():
     model = _GatewayModel(delay=0.2)
-    with pytest.raises(HarnessRuntimeError) as caught:
+    with pytest.raises(AuxiliaryOutputUnavailable) as caught:
         asyncio.run(_gateway(model, remaining_seconds=0.05).call(
             purpose="test", instruction="系统", payload="输入",
             completion_tokens=512))
-    assert caught.value.code is ErrorCode.RUN_LIMIT_EXCEEDED
-    assert caught.value.error.details == {"reason": "wall_clock_deadline"}
+    assert caught.value.reason == "deadline"
+
+
+def test_auxiliary_cap_seconds_scales_with_model_request_timeout():
+    from Agent.runtime.auxiliary_model import _auxiliary_cap_seconds
+
+    assert _auxiliary_cap_seconds(_GatewayModel(
+        capabilities=ModelCapabilities(request_timeout_seconds=60))) == 90.0
+    assert _auxiliary_cap_seconds(_GatewayModel(
+        capabilities=ModelCapabilities(request_timeout_seconds=120))) == 150.0
+    assert _auxiliary_cap_seconds(_GatewayModel(
+        capabilities=ModelCapabilities(request_timeout_seconds=300))) == 330.0
 
 
 def test_auxiliary_gateway_own_timeout_degrades_without_provider_error(monkeypatch):
@@ -378,11 +395,9 @@ def test_main_loop_converts_derived_content_budget_with_reasoning_reserve():
     assert result.error is None and result.content == "收尾回答"
     # derived_output_limit(128000) = 16384（可见内容预算）+ 8192 推理预留。
     assert model.seen == [16384 + 8192]
-    assert loop._adapter.profile["max_input_tokens"] == 960000
-    assert loop._adapter.profile["reasoning_output"] is True
 
 
-def test_loop_without_capability_keeps_plain_provider_budget_and_no_profile():
+def test_loop_without_capability_keeps_plain_provider_budget():
     class PlainModel:
         async def step(self, request):
             return ModelResponse(content="回答", done=True, token_usage=1)
@@ -394,8 +409,7 @@ def test_loop_without_capability_keeps_plain_provider_budget_and_no_profile():
     result = asyncio.run(loop.run(
         run_id="run", thread_id="thread", user_input="你好",
         context=ContextOutput(thread_id="thread", sections=[], total_tokens=0)))
-    assert result.error is None
-    assert loop._adapter.profile is None
+    assert result.error is None and result.content == "回答"
 
 
 def test_title_admission_and_budget_include_reasoning_reserve():
@@ -510,6 +524,62 @@ def test_text_completers_apply_capability_output_budget():
     assert provider.requests[-1].max_output_tokens == 4096 + 8192
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_text_completers_reject_truncated_output(stream):
+    from Agent.infrastructure.llm import ModelStreamTextCompleter, ModelTextCompleter
+
+    class TruncatedProvider:
+        capabilities = ModelCapabilities(
+            reasoning_output=True, reasoning_reserve_tokens=8192)
+
+        async def complete(self, request):
+            return ModelCallResult(content="部分", finish_reason="length")
+
+        async def stream(self, request):
+            yield ModelStreamTextDelta(text="部分")
+            yield ModelStreamDone(usage=None, finish_reason="length")
+
+    provider = TruncatedProvider()
+    completer = (
+        ModelStreamTextCompleter(provider) if stream
+        else ModelTextCompleter(provider))
+    with pytest.raises(AuxiliaryOutputUnavailable) as caught:
+        asyncio.run(completer("问题"))
+    assert caught.value.reason == "output_truncated"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_direct_completer_preflight_rejects_context_overflow(stream):
+    class UnusedProvider:
+        async def complete(self, request):
+            raise AssertionError("预检失败不得到达 provider")
+
+        def stream(self, request):
+            raise AssertionError("预检失败不得到达 provider")
+
+        async def aclose(self):
+            pass
+
+    model = ProviderRuntimeModel(
+        UnusedProvider(), max_retries=0, context_window_tokens=1000)
+    request = ModelCallRequest(
+        messages=(ModelCallMessage("user", "很长的问题" * 100),),
+        tools=(), run_id="run", thread_id="thread", max_output_tokens=100)
+
+    async def run():
+        if stream:
+            async for _ in model.stream(request):
+                pass
+        else:
+            await model.complete(request)
+
+    with pytest.raises(HarnessRuntimeError) as caught:
+        asyncio.run(run())
+    assert caught.value.code is ErrorCode.MODEL_PROVIDER_REJECTED
+    assert caught.value.error.details == {"reason": "context_overflow_preflight"}
+    assert "已尝试压缩" not in caught.value.error.message
+
+
 def test_conversation_summary_budget_includes_reasoning_reserve():
     from uuid import uuid4
 
@@ -556,7 +626,7 @@ def test_conversation_summary_budget_includes_reasoning_reserve():
         summary_store=store,
         policy=ConversationContextPolicy(
             history_tokens=1800, recent_tokens=600, chunk_tokens=8000))
-    assert manager.provider_output_tokens(512) == 512 + 8192
+    assert resolve_provider_output_tokens(manager, 512) == 512 + 8192
     request = ModelRequest(
         thread_id=tid, run_id=str(uuid4()), actor_user_id=actor,
         user_input="现在生成攻略",
