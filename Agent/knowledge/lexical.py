@@ -12,7 +12,9 @@ _QUERY_STOPWORDS = tuple(sorted({
     "内容", "资料", "信息", "情况", "详情", "分布", "传承人", "传承", "包括",
     "以及", "主要", "可以", "是否", "有没有", "一下", "说说", "讲讲", "请问",
     "详细", "具体", "相关", "方面", "知识", "了解", "知道", "看看", "给我",
-    "帮我",
+    "帮我", "代表剧目", "代表作品", "艺术特色", "表演特点", "文化背景",
+    "地域关联", "体验建议", "保护单位", "申报地区", "分布地区", "表演形式",
+    "历史渊源", "传承情况", "传承现状", "项目级别", "体验活动", "旅游攻略",
 }, key=lambda word: (-len(word), word)))
 #: 单字连接/虚词：只在两侧都有内容（>=2 字）或句尾时作为分隔，保留“和县/太和山/和平区”
 #: 这类名称内部字。
@@ -71,17 +73,37 @@ def _split_fragments(part: str) -> list[str]:
     return fragments
 
 
-def subject_terms(text):
-    """查询主体词：按空白/标点及泛化词切分主体片段，只在片段内部取中文 bigram。"""
-    wanted = set()
+def subject_fragments(text):
+    """查询主体片段（保留片段边界）：用于检查完整主体名是否被同一文档覆盖。"""
+    fragments = []
     raw = str(text or "").lower()
     for part in _SPLIT.split(raw):
         if not part:
             continue
-        fragments = _split_fragments(part)
-        for fragment in fragments:
-            wanted.update(terms(fragment))
+        for fragment in _split_fragments(part):
+            words = terms(fragment)
+            if words:
+                fragments.append((fragment, words))
+    return tuple(fragments)
+
+
+def subject_terms(text):
+    """查询主体词：按空白/标点及泛化词切分主体片段，只在片段内部取中文 bigram。"""
+    wanted = set()
+    for _fragment, words in subject_fragments(text):
+        wanted.update(words)
     return frozenset(wanted)
+
+
+def _cjk_fragment(fragment: str) -> bool:
+    return any("\u3400" <= char <= "\u9fff" or "\U00020000" <= char <= "\U0003134f"
+               for char in fragment)
+
+
+def primary_subject_fragments(text) -> tuple[frozenset[str], ...]:
+    """3 字以上中文主体片段：用于判断语料是否覆盖完整主体名。"""
+    return tuple(words for fragment, words in subject_fragments(text)
+                 if len(fragment) >= 3 and _cjk_fragment(fragment))
 
 
 def lexical_hits(chunks, query, top_k, allowed_scopes):
@@ -101,6 +123,25 @@ def lexical_hits(chunks, query, top_k, allowed_scopes):
         # 茯茶”只剩“咸阳”、“西秦刺绣”只剩“刺绣”）：不足以证明文档在讲
         # 该主体，按未命中处理，避免把无关项目当证据。
         return []
+    # 3 字以上的中文主体片段必须被同一文档完整覆盖（所有 bigram 都在该文档
+    # 出现），否则语料只是在讲同类别/同地区的另一个项目：例如查询“陕北说书”
+    # 不能因为“洛南静板书”正文含“说书/曲艺”就当成命中。语料没有“北说”
+    # 这一 bigram 即说明文档没有出现完整主体名。
+    primary = primary_subject_fragments(query)
+    doc_words = {}
+    doc_all_words = {}
+    for chunk, words in candidates:
+        doc_id = getattr(chunk, "doc_id", None) or chunk.chunk_id
+        doc_words.setdefault(doc_id, set()).update(words & present)
+        doc_all_words.setdefault(doc_id, set()).update(words)
+    if primary:
+        doc_words = {
+            doc_id: words for doc_id, words in doc_words.items()
+            if all(fragment_words <= doc_all_words.get(doc_id, set())
+                   for fragment_words in primary)
+        }
+        if not doc_words:
+            return []
     weights = {term: math.log(1 + (len(candidates) + 0.5) / (frequency[term] + 0.5))
                for term in present}
     total = sum(weights.values())
@@ -108,10 +149,6 @@ def lexical_hits(chunks, query, top_k, allowed_scopes):
     # 防止文档只撞到“凤翔”“历史”等单个词面或泛化词就被当作命中。
     ranked = sorted(present, key=lambda term: (-weights[term], term))
     required = set(ranked[:2])
-    doc_words = {}
-    for chunk, words in candidates:
-        doc_id = getattr(chunk, "doc_id", None) or chunk.chunk_id
-        doc_words.setdefault(doc_id, set()).update(words & present)
     eligible_docs = {doc_id for doc_id, words in doc_words.items() if required <= words}
     if not eligible_docs:
         return []

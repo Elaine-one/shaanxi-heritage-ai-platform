@@ -132,6 +132,16 @@ class CorpusKnowledgeRetriever:
 
         dense = [hit for hit in dense if visible(hit)]
         lexical = [hit for hit in lexical if visible(hit)]
+        # 查询含 3 字以上中文主体名时，只接受覆盖完整主体名的文档：
+        # 语料没有任何文档覆盖主体名 → 语义近邻只是同类别/同地区的别的项目
+        # （例如查“陕北说书”却返回“洛南静板书/秦腔”），按 no_match 处理；
+        # 有覆盖主体名的文档时，也不把 dense-only 的其他项目混进证据。
+        from .lexical import primary_subject_fragments
+        if primary_subject_fragments(query):
+            if not lexical:
+                return []
+            allowed_docs = {hit.chunk.doc_id for hit in lexical}
+            dense = [hit for hit in dense if hit.chunk.doc_id in allowed_docs]
         semantic_scores = {hit.chunk.chunk_id: hit.score for hit in dense}
         lexical_scores = {hit.chunk.chunk_id: hit.score for hit in lexical}
         ranks, chunks = {}, {}

@@ -719,6 +719,68 @@ async def test_single_term_query_still_matches_when_short_name_exists():
     assert [e.heritage_id for e in result.evidence] == ["heritage-21"]
 
 
+async def test_unknown_entity_with_shared_category_words_is_no_match():
+    """未知项目名不能因同类词面（说书/曲艺/三弦/陕北）误召回另一个项目。"""
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("luonan", "洛南静板书 说书 曲艺 三弦 陕北 历史 特点",
+               doc_id="d1", heritage_id="heritage-luonan"),
+    ], [[0.5, 0.866]])
+    retriever = CorpusKnowledgeRetriever(embedding_provider=emb, index=index)
+    missing = await retriever.retrieve(RetrievalRequest(
+        query="陕北说书 曲艺 历史 特点 三弦 延安",
+        mode=RetrievalMode.VECTOR, top_k=4))
+    assert missing.evidence == () and missing.no_match is True
+    # 语料确实收录该项目时，完整主体名覆盖即可正常命中。
+    await index.add([
+        _chunk("shaanbei", "陕北说书是流行于延安、榆林一带的说唱艺术，以三弦伴奏。",
+               doc_id="d2", heritage_id="heritage-shaanbei"),
+    ], [[0.5, 0.866]])
+    matched = await retriever.retrieve(RetrievalRequest(
+        query="陕北说书 曲艺 历史 特点 三弦 延安",
+        mode=RetrievalMode.VECTOR, top_k=4))
+    assert matched.no_match is False
+    assert [row.heritage_id for row in matched.evidence] == ["heritage-shaanbei"]
+
+
+async def test_unknown_entity_suppresses_high_dense_neighbor():
+    """未知项目即使语义近邻相似度很高，也不能凭 dense 结果冒充该项目证据。"""
+    class DenseNeighbor:
+        async def embed_query(self, query):
+            return [1.0, 0.0]
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("luonan", "洛南静板书 说书 曲艺 三弦 陕北 历史 特点",
+               doc_id="d1", heritage_id="heritage-luonan"),
+    ], [[1.0, 0.0]])
+    retriever = CorpusKnowledgeRetriever(embedding_provider=DenseNeighbor(), index=index)
+    result = await retriever.retrieve(RetrievalRequest(
+        query="陕北说书 曲艺 历史 特点 三弦 延安",
+        mode=RetrievalMode.VECTOR, top_k=4))
+    assert result.evidence == () and result.no_match is True
+
+
+async def test_known_entity_excludes_dense_only_other_project():
+    """主体名被语料覆盖时，dense-only 的同类其他项目也不混入证据。"""
+    class DenseNeighbor:
+        async def embed_query(self, query):
+            return [1.0, 0.0]
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("ansai", "安塞腰鼓 历史 表演形式 特点 陕北",
+               doc_id="d1", heritage_id="heritage-ansai"),
+        _chunk("hancheng", "韩城行鼓 历史 表演形式 特点 陕北",
+               doc_id="d2", heritage_id="heritage-hancheng"),
+    ], [[1.0, 0.0], [1.0, 0.0]])
+    retriever = CorpusKnowledgeRetriever(embedding_provider=DenseNeighbor(), index=index)
+    result = await retriever.retrieve(RetrievalRequest(
+        query="安塞腰鼓 历史 表演形式 特点 陕北",
+        mode=RetrievalMode.VECTOR, top_k=4))
+    assert result.no_match is False
+    assert [row.heritage_id for row in result.evidence] == ["heritage-ansai"]
+
+
 async def test_subject_terms_keep_proper_noun_inner_characters():
     """清理泛化词时不得删名称内部单字（如“太和山”不能变成“太山”）。"""
     from Agent.knowledge.lexical import subject_terms
