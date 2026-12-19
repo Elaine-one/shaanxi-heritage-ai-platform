@@ -9,7 +9,8 @@ from typing import Mapping
 
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
-from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
+from Agent.domain.itinerary.return_facts import derive_return_fact
+from Agent.domain.itinerary.working_plan import delivery_status, finding_counts, working_snapshot
 from Agent.domain.plan_artifacts.report_operation import ReportGoal, public_operation
 from Agent.orchestration.magazine_report import (
     MAGAZINE_TEMPLATE_VERSION,
@@ -39,6 +40,43 @@ def _error(code, message, *, details=None):
 
 
 _TITLE_STATUS_MARKERS = r"(?:意向预览|最终攻略|完整攻略|行程攻略|预览版|预览|已保存)"
+
+
+def _report_issue_counts(plan: ActivityPlan, facts, days) -> dict:
+    """报告卡/工作台统一的待确认、未测量交通、待核实数量。"""
+    fact = derive_return_fact(plan, (facts or {}).get("_place_scope"))
+    route_durations = {
+        row.get("activity_id"): row.get("duration_minutes")
+        for row in ((facts or {}).get("route") or {}).get("rows") or ()
+        if isinstance(row, Mapping)
+        and row.get("activity_id")
+        and row.get("duration_minutes") is not None
+    }
+    rows = [item.model_dump() for item in plan.findings(
+        return_fact=fact, route_durations=route_durations)]
+    for row in ((facts or {}).get("route") or {}).get("route_time_conflicts") or ():
+        if isinstance(row, Mapping):
+            rows.append({
+                "code": "route_time_conflict",
+                "day_index": row.get("day_index", row.get("day")),
+                "activity_id": row.get("activity_id"),
+                "message": row.get("message"),
+            })
+    for day in days or ():
+        for item in (*day.get("items", ()), *day.get("inactive_items", ())):
+            if (item.get("schedule_note")
+                    and item.get("kind") in {"heritage", "poi", "optional"}):
+                rows.append({
+                    "code": "core_experience_unverified",
+                    "day_index": day.get("day"),
+                    "activity_id": item.get("activity_id"),
+                    "message": item.get("schedule_note"),
+                })
+    optional_ids = {
+        item.activity_id for day in plan.days for item in day.items
+        if item.kind == "optional"
+    }
+    return finding_counts(rows, optional_activity_ids=optional_ids)
 
 
 def _clean_report_title(title) -> str:
@@ -340,6 +378,14 @@ class ReportDeliveryService:
                          for day in days
                          for item in (*day["items"], *day.get("inactive_items", ()))
                          if item.get("opening_warning")]
+            for row in ((facts.get("route") or {}).get("route_time_conflicts") or []):
+                conflicts.append({
+                    "day": row.get("day"),
+                    "activity_title": row.get("title"),
+                    "message": row.get("message"),
+                    "optional": False,
+                    "scope": "frozen",
+                })
             supplementary = self._supplementary_records(
                 operation["thread_id"], operation["owner_user_id"],
                 cutoff=operation.get("created_at"))
@@ -444,6 +490,7 @@ class ReportDeliveryService:
              "run_id": row.get("run_id"),
              "provider_verified": bool(row.get("provider_verified"))}
             for row in supplementary[:50] if isinstance(row, Mapping)]
+        issue_counts = _report_issue_counts(plan, facts, days)
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
@@ -456,6 +503,7 @@ class ReportDeliveryService:
                       "frozen_research_cutoff": cutoff,
                       "supplementary_research": supplementary_metadata,
                       "supplementary_conflict_count": len(supplementary_conflicts),
+                      "issue_counts": issue_counts,
                       "fact_provenance": {
                           "route_status": (facts.get("route") or {}).get("status"),
                           "route_transport_count":
@@ -514,6 +562,7 @@ class ReportDeliveryService:
                 report_version=artifact.metadata.get("report_version"),
                 assessment_label=(artifact.metadata.get("assessment_label")
                                   or response.get("assessment_label")),
+                issue_counts=artifact.metadata.get("issue_counts"),
                 content_url=f"/api/v1/artifacts/{artifact.artifact_id}/content",
                 report_ready=True, saved=True)
         else:

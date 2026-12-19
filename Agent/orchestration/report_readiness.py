@@ -339,6 +339,27 @@ def predict_report_readiness(plan_payload, research_records):
         "reason": details.get("reason"),
         "conflicts": list(details.get("conflicts") or ()),
         "optional_conflicts": list(details.get("optional_conflicts") or ()),
+        "route_time_conflicts": list(
+            ((facts.get("route") or {}).get("route_time_conflicts") or ())),
+        "route_durations": {
+            row.get("activity_id"): row.get("duration_minutes")
+            for row in ((facts.get("route") or {}).get("rows") or ())
+            if isinstance(row, Mapping)
+            and row.get("activity_id")
+            and row.get("duration_minutes") is not None
+        },
+        "performance_unverified": [
+            {
+                "day": day.get("day"),
+                "activity_id": item.get("activity_id"),
+                "title": item.get("title"),
+                "schedule_note": item.get("schedule_note"),
+            }
+            for day in days
+            for item in (*day.get("items", ()), *day.get("inactive_items", ()))
+            if item.get("schedule_note")
+            and item.get("kind") in {"heritage", "poi", "optional"}
+        ],
     }
 
 

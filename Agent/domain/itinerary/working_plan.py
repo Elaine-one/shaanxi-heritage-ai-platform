@@ -1,4 +1,6 @@
 """Owner-scoped read model for immutable working revisions."""
+from typing import Mapping
+
 from Agent.core.contracts import ErrorCode
 from Agent.domain.itinerary.activity_plan import (
     DELIVERY_GAP_LABELS,
@@ -27,6 +29,7 @@ def _error(code, message):
 #: - ``info``：结构性提示。
 FINDING_CATEGORIES = {
     "opening_hours_conflict": "decision",
+    "route_time_conflict": "decision",
     "return_missing": "decision",
     "place_unknown": "verification",
     "route_unmeasured": "verification",
@@ -39,6 +42,7 @@ FINDING_CATEGORIES = {
     "transfer_buffer_short": "verification",
     "day_boundary_gap": "verification",
     "route_continuity_mismatch": "verification",
+    "core_experience_unverified": "verification",
     "empty_itinerary": "info",
 }
 
@@ -51,6 +55,47 @@ _CONTINUITY_CODES = frozenset({
 
 def finding_category(code: str) -> str:
     return FINDING_CATEGORIES.get(str(code), "verification")
+
+
+def finding_counts(findings, *, optional_activity_ids=()) -> dict[str, int]:
+    """统一工作台/报告卡的数量口径，避免把待确认、未测量交通混成一个数。
+
+    - ``pending_count``：需要用户确认/动作的 decision 项（可选项目冲突不计）；
+    - ``route_unmeasured_count``：尚未绑定路线测量的必需交通段；
+    - ``verification_count``：其他待核实事项（地点/返程归属/核心体验场次等）。
+    """
+    optional_ids = set(optional_activity_ids or ())
+    pending = route_unmeasured = verification = 0
+    for row in findings or ():
+        if not isinstance(row, Mapping):
+            continue
+        code = str(row.get("code") or "")
+        category = row.get("category") or finding_category(code)
+        if category == "decision":
+            if row.get("activity_id") in optional_ids:
+                continue
+            pending += 1
+        elif category == "verification":
+            if code == "route_unmeasured":
+                route_unmeasured += 1
+            else:
+                verification += 1
+    return {
+        "pending_count": pending,
+        "route_unmeasured_count": route_unmeasured,
+        "verification_count": verification,
+    }
+
+
+def plan_issue_counts(plan, *, return_fact=None, extra_findings=()) -> dict[str, int]:
+    """由工作稿自身 findings 汇总统一数量（可附加报告层冲突/核心体验提示）。"""
+    rows = [item.model_dump() for item in plan.findings(return_fact=return_fact)]
+    rows.extend(extra_findings or ())
+    optional_ids = {
+        item.activity_id for day in plan.days for item in day.items
+        if item.kind == "optional"
+    }
+    return finding_counts(rows, optional_activity_ids=optional_ids)
 
 
 def _active_plan(store, thread_id, actor):
@@ -180,7 +225,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     }
     decision_conflicts = [
         item for item in finding_rows
-        if item.get("code") == "opening_hours_conflict"
+        if item.get("code") in {"opening_hours_conflict", "route_time_conflict"}
         and item_kinds.get(item.get("activity_id")) != "optional"
     ]
     route_gap = bool(itinerary is not None and any(
@@ -278,11 +323,36 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
             "message": "部分交通活动尚无路线测量依据；报告会如实标注，不阻塞生成预览。",
             "next_step": "补齐路线查询后绑定 route_record_id，或保留待核实并在报告中标注。",
         })
+    route_conflicts = [item for item in finding_rows
+                       if item.get("code") == "route_time_conflict"]
+    if route_conflicts:
+        advisories.append({
+            "code": "route_time_conflict",
+            "label": f"{len(route_conflicts)} 处路线耗时与日程冲突",
+            "message": "；".join(
+                str(item.get("message") or "").strip()
+                for item in route_conflicts[:4] if item.get("message")),
+            "next_step": "按绑定路线耗时调整交通出发时间，或把后续活动开始时间改到预计到达"
+                         "时刻及之后；不要用缩短活动时长掩盖路线冲突。",
+        })
+    experience_rows = [item for item in finding_rows
+                       if item.get("code") == "core_experience_unverified"]
+    if experience_rows:
+        advisories.append({
+            "code": "core_experience_unverified",
+            "label": f"{len(experience_rows)} 项核心体验场次未核实",
+            "message": "；".join(
+                str(item.get("message") or "").strip()
+                for item in experience_rows[:4] if item.get("message")),
+            "next_step": "先查官方排期/可预约信息；无法核实时主动研究同城或同片区的可行替代"
+                         "体验，说明替代方案的证据与不确定性；若影响成行或需改路线/日期，"
+                         "用 ask_user 让用户选择，不要虚构演出场次。",
+        })
     other_verification = [
         item for item in finding_rows
         if finding_category(item.get("code")) == "verification"
-        and item.get("code") != "route_unmeasured"
-        and item.get("code") not in _CONTINUITY_CODES
+        and item.get("code") not in {
+            "route_unmeasured", "core_experience_unverified", *_CONTINUITY_CODES}
     ]
     if other_verification:
         advisories.append({
@@ -358,6 +428,9 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     } for label in missing)
     if return_advisory is not None:
         advisories.append(return_advisory)
+    issue_counts = finding_counts(
+        finding_rows,
+        optional_activity_ids={aid for aid, kind in item_kinds.items() if kind == "optional"})
     return {
         "itinerary_state": state,
         "state_label": (
@@ -374,6 +447,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         "readiness_ready": readiness.ready,
         "missing_labels": missing,
         "blockers": blockers,
+        "issue_counts": issue_counts,
         "advisories": advisories,
         "arrangement_gaps": delivery_gaps[:20],
         "optional_dependencies": optional_dependencies[:20],
@@ -425,10 +499,37 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
     if itinerary is not None:
         return_fact = itinerary.return_fact(place_scope)
         findings = []
-        for item in itinerary.findings(return_fact=return_fact):
+        route_durations = (report_prediction.get("route_durations")
+                           if isinstance(report_prediction, dict) else None)
+        for item in itinerary.findings(return_fact=return_fact,
+                                       route_durations=route_durations):
             row = item.model_dump()
             row["category"] = finding_category(item.code)
             findings.append(row)
+        if isinstance(report_prediction, dict):
+            for issue in report_prediction.get("route_time_conflicts") or ():
+                if not isinstance(issue, dict):
+                    continue
+                findings.append({
+                    "code": "route_time_conflict",
+                    "day_index": issue.get("day_index", issue.get("day")),
+                    "activity_id": issue.get("activity_id"),
+                    "message": str(issue.get("message") or "路线耗时与后续日程冲突"),
+                    "category": finding_category("route_time_conflict"),
+                })
+            for row in report_prediction.get("performance_unverified") or ():
+                if not isinstance(row, dict):
+                    continue
+                title = str(row.get("title") or "").strip()
+                findings.append({
+                    "code": "core_experience_unverified",
+                    "day_index": row.get("day"),
+                    "activity_id": row.get("activity_id"),
+                    "message": (f"第 {row.get('day')} 天「{title}」的演出/场次尚未核实；"
+                                "请先查官方排期或可预约信息，无法核实时主动研究可行替代"
+                                "方案并说明证据与不确定性"),
+                    "category": finding_category("core_experience_unverified"),
+                })
         return_day = return_fact.day_index
         _, _, implicit_moves, omitted_implicit = analyze_position_chain(
             itinerary.days, itinerary.departure)

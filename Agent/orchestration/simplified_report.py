@@ -29,6 +29,7 @@ from Agent.domain.itinerary.activity_plan import (
     lodging_coverage,
 )
 from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
+from Agent.domain.itinerary.route_timing import route_schedule_issues
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
@@ -68,8 +69,10 @@ _UNSAFE_URL = re.compile(r"""(href|src)\s*=\s*(["'])\s*(?:javascript|data|vbscri
 _IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 #: 演出/剧场类活动：场馆营业时间不是演出场次；只有查到指定日期的
 #: 具体场次时间时才取消“建议时间”标记。
-_PERFORMANCE_HINT = re.compile(r"(演出|剧场|剧院|戏楼|戏台|皮影戏|看戏|听戏|秦腔|戏曲)")
-_EXHIBITION_HINT = re.compile(r"(博物馆|纪念馆|美术馆|展览馆|文化馆|展馆)")
+_PERFORMANCE_HINT = re.compile(
+    r"(演出|剧场|剧院|戏楼|戏台|皮影戏|看戏|听戏|秦腔|戏曲|说书|腰鼓|展演|表演|民歌|秧歌)")
+_EXHIBITION_HINT = re.compile(
+    r"(博物馆|纪念馆|美术馆|展览馆|文化馆|文物馆|陈列馆|非遗馆|民俗馆|展馆|展陈)")
 _PERFORMANCE_TIME = re.compile(
     r"(?:场次|开演|演出时间|演出场次|演出安排)[^。；\n]{0,24}?"
     r"(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])"
@@ -730,6 +733,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     unassigned_nights = lodging["unassigned_nights"]
     area_only = lodging["area_only"]
     route_rows, unverified, advisory = [], [], []
+    route_durations: dict[str, object] = {}
     verified_km = verified_minutes = 0.0
     distance_count = duration_count = 0
     provider_km = synthetic_km = unknown_km = 0.0
@@ -817,6 +821,10 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                                "endpoint_precision": route.get("endpoint_precision"),
                                "provider": route.get("provider"),
                                "provenance": provenance})
+            if (item.route_record_id and route.get("duration_minutes") is not None
+                    and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES):
+                route_durations[item.route_record_id] = route["duration_minutes"]
+    route_time_conflicts = route_schedule_issues(plan, route_durations)
     if transport_count == 0:
         route_status = "not_applicable"
     elif unverified:
@@ -922,6 +930,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "rail_advisory_count": sum(
                       1 for row in advisory
                       if row.get("reason") == "rail_schedule_unverified"),
+                  "route_time_conflicts": route_time_conflicts,
+                  "route_time_conflict_count": len(route_time_conflicts),
                   "region_level_only": region_level_only,
                   "region_endpoint_count": region_endpoint_count},
         "structure": {"gap_count": len(delivery_gaps),
@@ -1013,33 +1023,35 @@ def _specific_performance_evidence(blob: str, plan_date: str | None) -> bool:
     return False
 
 
-def _performance_schedule_note(item: dict, records: dict,
-                               plan_date: str | None = None) -> str:
-    """演出类活动只查到场馆营业时间时，明确场次仍未核实。
-
-    营业时间只说明场馆开放，不等于演出开演时间。这里不新增硬校验，也不
-    推断场次；只把工作稿时间降级为“建议时间”，提醒以官方排期为准。
-    """
+def _performance_schedule_state(item: dict, records: dict,
+                                plan_date: str | None = None) -> tuple[str, bool]:
+    """返回 (未确认说明, 是否已核实到指定日期的具体场次)。"""
     if str(item.get("kind") or "") in {"dining", "lodging", "transport", "rest"}:
         # 餐饮/住宿/交通/休息不是演出活动；店名/片区名带“易俗社/秦腔”
         # 等词（如“饺子馆易俗社店”）不能被当成演出场次。
-        return ""
+        return "", False
     title = str(item.get("title") or "")
     place = str((item.get("place") or {}).get("name") or "")
     label = f"{title} {place}"
     if not _PERFORMANCE_HINT.search(label):
-        return ""
+        return "", False
     if _EXHIBITION_HINT.search(label) and not re.search(r"(剧场|剧院|演出|戏楼|戏台)", label):
         # 博物馆/展馆里的“听戏/看戏”叙述不是演出场次，不能降级成建议时间。
-        return ""
+        return "", False
     for record in records.values():
         for evidence in _performance_evidence_texts(record.get("result") or {}):
             if place and place not in evidence and title and title not in evidence:
                 continue
             if _specific_performance_evidence(evidence, plan_date):
-                return ""
+                return "", True
     return ("演出场次未确认：资料只覆盖场馆地址、营业时间或未指定日期的排期；"
-            "工作稿时间仅作建议，出发前以剧场官方排期为准。")
+            "工作稿时间仅作建议，出发前以剧场官方排期为准。"), False
+
+
+def _performance_schedule_note(item: dict, records: dict,
+                               plan_date: str | None = None) -> str:
+    """演出类活动只查到场馆营业时间时，明确场次仍未核实。"""
+    return _performance_schedule_state(item, records, plan_date)[0]
 
 
 def build_report_days(plan_payload: dict, research_records, facts: dict | None = None) -> list[dict]:
@@ -1055,6 +1067,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                   ((facts or {}).get("route") or {}).get("unverified", [])}
     advisory = {row["activity_id"]: row for row in
                 ((facts or {}).get("route") or {}).get("advisory", [])}
+    route_time_issues = {
+        row.get("activity_id"): row
+        for row in ((facts or {}).get("route") or {}).get("route_time_conflicts", [])
+        if isinstance(row, Mapping)
+    }
     dependency_rows = {
         (row.get("day"), row.get("activity_id")): row
         for row in ((facts or {}).get("structure") or {}).get("optional_dependencies") or ()
@@ -1067,11 +1084,21 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
         for index, item in enumerate(raw_items):
             start = _minutes(item.get("start_time"))
             duration = item.get("duration_minutes")
+            activity_id = item.get("activity_id")
             # 铁路车次与时长以 12306 为准：即使工作稿残留估算时长，也不在
             # 报告里据此推导结束时间，避免把综合公交耗时显示成铁路区间。
             is_rail = item.get("kind") == "transport" and item.get("mode") == "rail"
-            end = (None if is_rail else
-                   start + int(duration) if start is not None and duration else None)
+            route_row = route_rows.get(activity_id) if facts is not None else None
+            route_duration = route_row.get("duration_minutes") if route_row else None
+            if is_rail:
+                end = None
+            elif start is not None and route_duration is not None:
+                # 绑定路线有效时以路线证据耗时为有效时长，不只看活动字段。
+                end = start + int(round(float(route_duration)))
+            elif start is not None and duration:
+                end = start + int(duration)
+            else:
+                end = None
             if item.get("kind") == "transport":
                 place = (f"{(item.get('origin') or {}).get('name')} → "
                          f"{(item.get('destination') or {}).get('name')}")
@@ -1080,7 +1107,6 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             next_item = raw_items[index + 1] if index + 1 < len(raw_items) else None
             route_text, route_warning = "", ""
             if item.get("kind") == "transport":
-                activity_id = item.get("activity_id")
                 if facts is not None:
                     row = route_rows.get(activity_id)
                     if row is not None:
@@ -1113,7 +1139,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 else:
                     route_text = _route_of(item, records)
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
-            schedule_note = _performance_schedule_note(item, records, day.get("plan_date"))
+            schedule_note, performance_confirmed = _performance_schedule_state(
+                item, records, day.get("plan_date"))
+            route_time_issue = route_time_issues.get(activity_id)
+            route_time_warning = (str(route_time_issue.get("message") or "")
+                                  if route_time_issue else "")
             # lodging_arrangement=none 表示“无需住宿/行程结束”的说明项，
             # 不是需要落点的住宿安排：不按住宿要求追要地点与时间。
             lodging_none = (item.get("kind") == "lodging"
@@ -1130,10 +1160,22 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     f"起点依赖备选活动「{dependency.get('optional_title') or ''}」；"
                     "备选未成行时需改为从上一项确定安排出发")
             warning = "；".join(value for value in (
-                opening_warning, route_warning, *structure_gaps) if value)
+                opening_warning, route_warning, route_time_warning, *structure_gaps) if value)
             optional = item.get("kind") == "optional"
             fixed_time_kind = "start_time" in gap_fields
+            experience_kind = item.get("kind") in {"heritage", "poi", "optional"}
+            if start is None:
+                time_label = ""
+            elif is_rail or schedule_note:
+                time_label = "建议"
+            elif experience_kind and not performance_confirmed:
+                # 核心体验/场馆的入场时段未经预约或官方排期确认时，也如实
+                # 标为建议；只有查到指定日期的具体场次证据才取消标记。
+                time_label = "建议"
+            else:
+                time_label = ""
             entry = {
+                "activity_id": activity_id,
                 "kind": item.get("kind"),
                 "kind_cn": ("行程说明" if lodging_none
                             else _KIND_CN.get(item.get("kind"), item.get("kind"))),
@@ -1146,12 +1188,13 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 "time": (_hhmm(start) if start is not None else
                          ("时间未定" if fixed_time_kind else "灵活")),
                 "structure_gaps": structure_gaps,
-                "time_label": "建议" if schedule_note and start is not None else "",
+                "time_label": time_label,
                 "end_time": _hhmm(end) if end is not None else "",
                 "route": route_text,
                 "warning": warning,
                 "opening_warning": opening_warning,
                 "route_warning": route_warning,
+                "route_time_warning": route_time_warning,
                 "schedule_note": schedule_note,
                 "optional": optional,
                 # 路线未核实是行程可执行性的提示，不应把必须乘坐的交通标成
@@ -1180,7 +1223,7 @@ def _human_value(key: str, value):
         "travel_mode": {"self_driving": "自驾", "public_transport": "公共交通",
                         "high_speed_rail": "高铁", "chartered": "包车",
                         "charter": "包车", "undecided": "待定"},
-        "companion_group": {"solo": "一个人", "couple": "两人同行",
+        "companion_group": {"solo": "一个人", "couple": "情侣/夫妻",
                             "family": "家庭出行", "friends": "朋友结伴",
                             "group": "团体"},
         "budget_tier": {"economy": "经济实惠", "standard": "标准",
@@ -1465,6 +1508,14 @@ def assess_report(plan: ActivityPlan, days: list[dict],
                                   "conflicts": core_conflicts,
                                   "optional_conflicts": [item for item in conflicts if item["optional"]]}
     route = (facts or {}).get("route") or {}
+    route_time_conflicts = list(route.get("route_time_conflicts") or ())
+    if route_time_conflicts:
+        return "needs_decision", {
+            "reason": "route_time_conflict",
+            "conflicts": route_time_conflicts,
+            "route_time_conflicts": route_time_conflicts,
+            "optional_conflicts": [item for item in conflicts if item["optional"]],
+        }
     if route.get("status") in {"partial", "unavailable"}:
         return "partial", {"reason": "route_facts_incomplete",
                            "unverified": (route.get("unverified") or [])[:8]}

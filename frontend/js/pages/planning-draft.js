@@ -364,12 +364,26 @@
                    与逐日时间轴同卡呈现，文案自带天与活动定位。 */
                 if (working.findings && working.findings.length) {
                     var findingsBox = el('div', 'ph-plan-working-findings');
+                    var counts = (working.delivery && working.delivery.issue_counts) || {};
+                    var countParts = [];
+                    if (counts.pending_count) {
+                        countParts.push('待确认 ' + counts.pending_count + ' 项');
+                    }
+                    if (counts.route_unmeasured_count) {
+                        countParts.push('未测量交通 ' + counts.route_unmeasured_count + ' 段');
+                    }
+                    if (counts.verification_count) {
+                        countParts.push('待核实 ' + counts.verification_count + ' 项');
+                    }
                     findingsBox.appendChild(el('p', 'ph-plan-working-findings-title',
-                        '待核实 / 待确认'));
+                        countParts.length
+                            ? '待核实 / 待确认（' + countParts.join(' · ') + '）'
+                            : '待核实 / 待确认'));
                     var findingList = el('ul', 'ph-plan-working-findings-list');
                     working.findings.forEach(function (finding) {
                         var prefix = finding.category === 'decision' ? '待确认：'
-                            : (finding.category === 'info' ? '' : '待核实：');
+                            : (finding.code === 'route_unmeasured' ? '未测量交通：'
+                                : (finding.category === 'info' ? '' : '待核实：'));
                         findingList.appendChild(el('li', null,
                             prefix + (finding.message || '')));
                     });

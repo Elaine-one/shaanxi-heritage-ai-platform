@@ -585,6 +585,8 @@ class PlanningReportRowResponse(BaseModel):
     stop_count: int | None = None
     heritage_names: list[str] = Field(default_factory=list)
     pending_count: int | None = None
+    route_unmeasured_count: int | None = None
+    verification_count: int | None = None
     content_url: str
 
 

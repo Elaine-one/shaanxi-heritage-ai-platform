@@ -30,6 +30,7 @@ from .errors import OPENAPI_ERROR_RESPONSES
 from .routes import (
     _artifact_svc,
     _deps,
+    _fallback_issue_counts,
     _find_plan_by_thread,
     _plan_repo,
     _require_thread_owner,
@@ -118,18 +119,25 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
         run = await deps.harness.get_run(operation["run_id"])
         result["run"] = {"run_id": run.run_id, "status": run.status.value}
     if operation["status"] == "saved":
-        # 待确认事项数量来自行程本身（与 /plans 列表同一口径
-        # actionable_findings()：只需用户动作的时段冲突/缺地点/缺返程），
-        # 卡片据此区分"已保存"与"还有待确认事项"，不再用笼统组合词。
+        # 待确认/未测量交通/待核实数量统一取自保存时的报告元数据（与工作稿
+        # 读模型同一口径：route_unmeasured 与 decision 分开，不混成一个数）；
+        # 历史 artifact 无元数据时按工作稿与已核实返程归属回退计算。
         try:
             from Agent.domain.itinerary.activity_plan import ActivityPlan
 
-            revision = deps.plan_repo.get_revision(
-                operation["source_revision_id"], actor)
-            result["pending_count"] = len(
-                ActivityPlan.from_payload(revision.payload).actionable_findings())
+            counts = result.get("issue_counts")
+            if not isinstance(counts, dict):
+                revision = deps.plan_repo.get_revision(
+                    operation["source_revision_id"], actor)
+                plan = ActivityPlan.from_payload(revision.payload)
+                counts = _fallback_issue_counts(deps, actor, thread_id, plan)
+            result["pending_count"] = counts.get("pending_count")
+            result["route_unmeasured_count"] = counts.get("route_unmeasured_count")
+            result["verification_count"] = counts.get("verification_count")
         except Exception:  # noqa: BLE001 — 历史/损坏 payload 不伪造数量
             result["pending_count"] = None
+            result["route_unmeasured_count"] = None
+            result["verification_count"] = None
     if operation["status"] != "saved":
         # 更新失败/未完成时，最新**成功**报告的入口仍可恢复——前端不猜测、
         # 不翻历史列表，服务端单点给出 last_saved 摘要。独立审阅已退役，
@@ -139,6 +147,9 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
             artifact = deps.artifact_service.get(plan.latest_report_id, actor)
             if artifact is not None:
                 metadata = artifact.metadata or {}
+                saved_counts = metadata.get("issue_counts")
+                if not isinstance(saved_counts, dict):
+                    saved_counts = {}
                 result["last_saved"] = {
                     "artifact_id": artifact.artifact_id,
                     "source_revision_id": artifact.revision_id,
@@ -146,6 +157,9 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
                     "assessment": metadata.get("assessment"),
                     "assessment_label": metadata.get("assessment_label"),
                     "purpose": metadata.get("purpose"),
+                    "pending_count": saved_counts.get("pending_count"),
+                    "route_unmeasured_count": saved_counts.get("route_unmeasured_count"),
+                    "verification_count": saved_counts.get("verification_count"),
                     "content_url": f"/api/v1/artifacts/{artifact.artifact_id}/content",
                 }
     return result

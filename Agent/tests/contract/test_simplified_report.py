@@ -288,8 +288,20 @@ def test_museum_with_listening_wording_is_not_treated_as_performance():
         "result": {"name": "中国秦腔艺术博物馆", "open_time": "10:00-18:00"},
     }]
     days = build_report_days(payload, records)
-    assert days[0]["items"][0]["time_label"] == ""
+    assert days[0]["items"][0]["time_label"] == "建议"
     assert days[0]["items"][0]["schedule_note"] == ""
+
+
+def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
+    from Agent.orchestration.simplified_report import build_report_days
+    payload = _payload(start="09:30", duration=90, heritage=False)
+    item = payload["days"][0]["items"][0]
+    item["title"] = "安塞区文化文物馆（腰鼓展陈）"
+    item["place"] = {"name": "安塞区文化文物馆", "place_id": "p5"}
+    days = build_report_days(payload, [])
+    entry = days[0]["items"][0]
+    assert entry["schedule_note"] == ""
+    assert entry["time_label"] == "建议"
 
 
 def test_save_simplified_does_not_report_success_when_publish_is_superseded():
@@ -446,7 +458,8 @@ def _trip_payload(*, reverse_day4=False, lodging=False):
         items = [{
             "activity_id": f"a{index}", "kind": "transport",
             "title": f"{origin}→{destination}", "provenance": {"source": "model"},
-            "start_time": "09:00", "duration_minutes": 60,
+            "start_time": "09:00",
+            "duration_minutes": 60 if index in (1, 5) else 30,
             "origin": {"name": origin, "place_id": origin},
             "destination": {"name": destination, "place_id": destination},
             "mode": "driving", "route_record_id": route_id,
@@ -660,7 +673,89 @@ def test_rail_duration_does_not_render_estimated_end_time():
     days = build_report_days(payload, records, facts=facts)
     rails = [item for day in days for item in day["items"] if item.get("mode") == "rail"]
     assert rails and all(item["end_time"] == "" for item in rails)
+    assert all(item["time_label"] == "建议" for item in rails)
     assert [item["time"] for item in rails] == ["08:00", "18:00"]
+
+
+def test_bound_route_duration_drives_end_time_and_conflict_assessment():
+    from Agent.orchestration.simplified_report import (
+        assess_report, build_report_days, build_trip_facts,
+    )
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{
+            "day_index": 1, "plan_date": "2026-12-21",
+            "items": [
+                {
+                    "activity_id": "t1", "kind": "transport",
+                    "title": "交通：甲 → 乙", "start_time": "15:45",
+                    "duration_minutes": None,
+                    "origin": {"name": "西安", "place_id": "西安"},
+                    "destination": {"name": "华阴", "place_id": "华阴"},
+                    "mode": "driving", "route_record_id": "r1",
+                    "observation_ids": ["r1"], "provenance": {"source": "model"},
+                },
+                {
+                    "activity_id": "d1", "kind": "dining", "title": "晚餐",
+                    "start_time": "16:45", "duration_minutes": 40,
+                    "place": {"name": "华阴", "place_id": "华阴"},
+                    "provenance": {"source": "model"},
+                },
+            ],
+        }],
+    }
+    records = [{
+        "record_id": "r1", "run_id": "run-provider-1", "provider_verified": True,
+        "source": "lookup_travel_route",
+        "query": {"origin": "西安", "destination": "华阴",
+                  "transport_mode": "self_driving"},
+        "result": {"result": {
+            "capability": {"state": "available", "provider": "amap"},
+            "distance_km": 120, "duration_minutes": 65,
+            "information_status": "estimated",
+        }},
+    }]
+    facts = build_trip_facts(payload, records)
+    issues = facts["route"]["route_time_conflicts"]
+    assert facts["route"]["route_time_conflict_count"] == 1
+    assert issues[0]["kind"] == "route_time_conflict"
+    assert issues[0]["route_duration_minutes"] == 65
+    assert issues[0]["estimated_arrival"] == "16:50"
+    assert issues[0]["next_start"] == "16:45"
+    days = build_report_days(payload, records, facts=facts)
+    transport = days[0]["items"][0]
+    assert transport["end_time"] == "16:50"
+    assert "16:50" in transport["warning"] and "16:45" in transport["warning"]
+    plan = ActivityPlan.from_payload(payload)
+    assessment, details = assess_report(plan, days, facts=facts)
+    assert assessment == "needs_decision"
+    assert details["reason"] == "route_time_conflict"
+    from Agent.orchestration.report_readiness import predict_report_readiness
+    prediction = predict_report_readiness(payload, records)
+    assert prediction["readiness"] == "needs_decision"
+    assert prediction["reason"] == "route_time_conflict"
+    assert prediction["route_time_conflicts"][0]["estimated_arrival"] == "16:50"
+
+    # 后续活动移到路线到达时刻之后：同一路线证据不再构成冲突，结束时刻仍来自路线耗时。
+    payload["days"][0]["items"][1]["start_time"] = "16:50"
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["route_time_conflicts"] == []
+    days = build_report_days(payload, records, facts=facts)
+    assert days[0]["items"][0]["end_time"] == "16:50"
+    assert days[0]["items"][0]["warning"] == ""
+    assert assess_report(ActivityPlan.from_payload(payload), days, facts=facts)[1]["reason"] != "route_time_conflict"
+
+
+def test_route_duration_mismatch_with_activity_duration_is_reported():
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload, records = _partial_route_payload_and_records()
+    # dr1 路线 40 分钟，把活动时长改成 20 分钟应被识别为不一致。
+    day2 = payload["days"][1]["items"]
+    day2[0]["duration_minutes"] = 20
+    facts = build_trip_facts(payload, records)
+    kinds = [row["kind"] for row in facts["route"]["route_time_conflicts"]]
+    assert "route_duration_mismatch" in kinds
 
 
 def test_destination_label_excludes_departure_and_strips_ethnic_suffix():
@@ -1491,7 +1586,7 @@ def test_qinqiang_venue_gets_suggestion_label_and_museum_is_not_a_performance():
         "result": {"name": "中国秦腔艺术博物馆", "open_time": "10:00-18:00"},
     }]
     museum_days = build_report_days(museum_payload, museum_records)
-    assert museum_days[0]["items"][0]["time_label"] == ""
+    assert museum_days[0]["items"][0]["time_label"] == "建议"
     assert museum_days[0]["items"][0]["schedule_note"] == ""
 
 
@@ -2566,7 +2661,7 @@ def test_single_day_explicit_lodging_is_not_reported_as_not_needed():
 
 def test_cover_requirement_enums_and_trip_end_note_are_readable():
     from Agent.orchestration.simplified_report import _human_value
-    assert _human_value("companion_group", "couple") == "两人同行"
+    assert _human_value("companion_group", "couple") == "情侣/夫妻"
     assert _human_value("travel_mode", "public_transport") == "公共交通"
     payload = {
         "schema_version": 10, "requested_days": 1,
@@ -2583,6 +2678,14 @@ def test_cover_requirement_enums_and_trip_end_note_are_readable():
     assert entry["kind_cn"] == "行程说明"
     assert entry["structure_gaps"] == []
     assert entry["warning"] == ""
+
+    from Agent.orchestration.professional_report import _cover_meta
+    default_cover = _cover_meta(
+        {"plan_date": {"value": "2026-12-21", "source": "default"}}, days)
+    assert "建议日期" in default_cover
+    explicit_cover = _cover_meta(
+        {"plan_date": {"value": "2026-12-21", "source": "user_input"}}, days)
+    assert "建议日期" not in explicit_cover
 
 
 def test_no_lodging_section_does_not_repeat_the_same_sentence():

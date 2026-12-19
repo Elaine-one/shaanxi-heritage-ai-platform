@@ -141,6 +141,14 @@ def _trip_facts_text(facts) -> str:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
+    route_conflicts = route.get("route_time_conflicts") or []
+    if route_conflicts:
+        parts.append(
+            "路线耗时与日程冲突：" + "；".join(
+                f"第{row.get('day')}天「{row.get('title')}」{row.get('message')}"
+                for row in route_conflicts[:4])
+            + "；这些是冻结行程中的真实时间冲突，报告状态为待确认，"
+              "正文必须如实写明冲突与需要调整的地方，不能写成可直接执行或已改好")
     referenced = ((facts or {}).get("research") or {}).get("referenced_record_ids") or []
     if referenced:
         parts.append("当前工作稿引用的研究记录 ID：" + "、".join(str(x) for x in referenced[:20])
@@ -162,7 +170,10 @@ def _trip_facts_text(facts) -> str:
                        "若本地资料缺少项目或缺少文化背景、保护单位等关键信息，可按技能用 "
                        "internet_search/fetch_webpage 优先查 ihchina.cn、政府/文旅官方做一次补充核实，"
                        "注明来源与查询日期，区分项目身份、保护单位与当天演出场次；"
-                       "项目存在不代表当天有演出、开放体验或可预约")
+                       "项目存在不代表当天有演出、开放体验或可预约；"
+                       "若核心体验/演出场次无法核实，正文须标明建议时间与不确定性，"
+                       "并给出有证据的可行替代或备选（同城/同片区同类体验），"
+                       "不得虚构演出或把未核实场次写成已确认")
     coverage = (facts or {}).get("coverage") or {}
     if coverage.get("meal_uncovered"):
         gaps = [str(day) for day in (coverage.get("meal_gap_days") or [])[:10]]

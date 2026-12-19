@@ -24,13 +24,35 @@
     needs_decision: '攻略已保存（待确认版）：还需要你确认几项核心安排，再生成最终版。',
   };
 
-  /* 已保存 ≠ 没有待确认：pending_count 来自行程 actionable_findings
-     （服务端与 /plans 列表同一口径，只数需用户动作项），有多少说多少。 */
-  function assessmentTextFor(assessment, pendingCount) {
-    if (assessment === 'partial'
-        && Number.isInteger(pendingCount) && pendingCount > 0) {
-      return '攻略已保存；其中 ' + pendingCount
-        + ' 项安排还需要核实或确认。';
+  /* 已保存 ≠ 没有待确认/待核实：三类数量分开表达，避免把未测量交通
+     混进“待确认事项”，也避免与工作稿面板口径不一致。
+     - pendingCount：需要用户确认/动作的事项；
+     - routeUnmeasuredCount：尚未测量路线的交通段；
+     - verificationCount：其他待核实信息。 */
+  function issueSummaryParts(pendingCount, routeUnmeasuredCount, verificationCount) {
+    var parts = [];
+    if (Number.isInteger(pendingCount) && pendingCount > 0) {
+      parts.push(pendingCount + ' 项安排待确认');
+    }
+    if (Number.isInteger(routeUnmeasuredCount) && routeUnmeasuredCount > 0) {
+      parts.push(routeUnmeasuredCount + ' 段交通路线未测量');
+    }
+    if (Number.isInteger(verificationCount) && verificationCount > 0) {
+      parts.push(verificationCount + ' 项其他信息待核实');
+    }
+    return parts;
+  }
+
+  function assessmentTextFor(assessment, pendingCount, routeUnmeasuredCount,
+                              verificationCount) {
+    var parts = issueSummaryParts(
+      pendingCount, routeUnmeasuredCount, verificationCount);
+    if (parts.length && assessment === 'needs_decision') {
+      return '攻略已保存（待确认版）：' + parts.join('、')
+        + '，确认后再生成最终版。';
+    }
+    if (parts.length && assessment === 'partial') {
+      return '攻略已保存；其中 ' + parts.join('、') + '。';
     }
     return ASSESSMENT_TEXT[assessment] || '';
   }
@@ -236,12 +258,22 @@
     var lastSaved = latest.last_saved || null;
     var artifactSource = saved ? latest.source_revision_id : lastSaved?.source_revision_id;
     var review = latest.review || (lastSaved && lastSaved.review) || null;
+    var countSource = saved ? latest : (lastSaved || {});
+    var countValue = function (key) {
+      return Number.isInteger(countSource[key]) ? countSource[key] : null;
+    };
+    var pendingCount = countValue('pending_count');
+    var routeUnmeasuredCount = countValue('route_unmeasured_count');
+    var verificationCount = countValue('verification_count');
     var model = {
       operationId: latest.operation_id,
       saved: saved,
       assessment: saved ? (latest.assessment || null) : (lastSaved ? lastSaved.assessment : null),
-      pendingCount: saved && Number.isInteger(latest.pending_count) ? latest.pending_count : null,
-      assessmentText: saved ? assessmentTextFor(latest.assessment, latest.pending_count) : '',
+      pendingCount: pendingCount,
+      routeUnmeasuredCount: routeUnmeasuredCount,
+      verificationCount: verificationCount,
+      assessmentText: saved ? assessmentTextFor(
+        latest.assessment, pendingCount, routeUnmeasuredCount, verificationCount) : '',
       review: review,
       reviewText: reviewTextFor(review),
       reportVersion: saved ? (latest.report_version || null) : (lastSaved ? lastSaved.report_version : null),

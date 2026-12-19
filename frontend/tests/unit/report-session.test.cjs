@@ -241,7 +241,18 @@ test('report card separates saved state from assessment and builds stable urls',
     pending_count: 5,
   });
   assert.strictEqual(counted.pendingCount, 5);
-  assert.match(counted.assessmentText, /5 项安排还需要核实或确认/);
+  assert.match(counted.assessmentText, /5 项安排待确认/);
+  const mixed = session.reportCardModel({
+    operation_id: 'op-1m', status: 'saved', assessment: 'needs_decision',
+    report_version: 4, content_url: '/api/v1/artifacts/a-1m/content',
+    pending_count: 1, route_unmeasured_count: 2, verification_count: 1,
+  });
+  assert.strictEqual(mixed.routeUnmeasuredCount, 2);
+  assert.strictEqual(mixed.verificationCount, 1);
+  assert.match(mixed.assessmentText, /1 项安排待确认/);
+  assert.match(mixed.assessmentText, /2 段交通路线未测量/);
+  assert.match(mixed.assessmentText, /1 项其他信息待核实/);
+  assert.ok(!/2 项安排/.test(mixed.assessmentText), '未测量交通不混入待确认数量');
 
   const running = session.reportCardModel({ operation_id: 'op-2', status: 'open',
     run: { run_id: 'r2', status: 'running' } });

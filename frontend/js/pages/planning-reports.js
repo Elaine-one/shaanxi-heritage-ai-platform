@@ -288,7 +288,13 @@
                     metaParts.push(plan.stop_count + ' 项安排');
                 }
                 if (plan.pending_count) {
-                    metaParts.push('含 ' + plan.pending_count + ' 项待确认');
+                    metaParts.push(plan.pending_count + ' 项待确认');
+                }
+                if (plan.route_unmeasured_count) {
+                    metaParts.push(plan.route_unmeasured_count + ' 段交通未测量');
+                }
+                if (plan.verification_count) {
+                    metaParts.push(plan.verification_count + ' 项信息待核实');
                 }
             }
             row.appendChild(el('p', 'ph-reports-item-meta',

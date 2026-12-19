@@ -773,10 +773,27 @@ def _report_assessment_label(assessment, metadata) -> str | None:
         return str(assessment)
 
 
+def _fallback_issue_counts(deps: CanonicalDeps, actor: str, thread_id: str, plan):
+    """无 artifact 元数据时，按工作稿+已核实返程归属汇总统一数量。"""
+    from Agent.domain.itinerary.return_facts import derive_return_fact
+    from Agent.domain.itinerary.working_plan import plan_issue_counts
+    scope = None
+    try:
+        store = getattr(deps, "research_store", None)
+        if store is not None and thread_id:
+            from Agent.orchestration.place_scope import working_place_scope
+            scope = working_place_scope(
+                store, thread_id=thread_id, actor_user_id=actor, plan=plan)
+    except Exception:  # noqa: BLE001 — 地点归属读取失败回退结构性身份
+        scope = None
+    return plan_issue_counts(plan, return_fact=derive_return_fact(plan, scope))
+
+
 def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRowResponse:
     metadata = row["metadata"] or {}
     summary = dict(summary_available=True, origin_name=None, day_count=None,
-                   stop_count=None, heritage_names=[], pending_count=None)
+                   stop_count=None, heritage_names=[], pending_count=None,
+                   route_unmeasured_count=None, verification_count=None)
     try:
         revision = deps.plan_repo.get_revision(row["source_revision_id"], actor)
         plan = ActivityPlan.from_payload(revision.payload)
@@ -787,11 +804,16 @@ def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRow
                 if name and name not in seen:
                     seen.add(name)
                     names.append(name)
+        counts = metadata.get("issue_counts")
+        if not isinstance(counts, dict):
+            counts = _fallback_issue_counts(deps, actor, row.get("thread_id"), plan)
         summary.update(origin_name=plan.departure.name if plan.departure else None,
                        day_count=len(plan.days),
                        stop_count=sum(len(day.items) for day in plan.days),
                        heritage_names=names[:20],
-                       pending_count=len(plan.actionable_findings()))
+                       pending_count=counts.get("pending_count"),
+                       route_unmeasured_count=counts.get("route_unmeasured_count"),
+                       verification_count=counts.get("verification_count"))
     except Exception:
         # 历史/损坏 payload：最小呈现，不伪造行程摘要。
         summary["summary_available"] = False
