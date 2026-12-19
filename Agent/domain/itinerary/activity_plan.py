@@ -609,6 +609,8 @@ _TRANSIT_ENTRY_BUFFER_MINUTES = 10
 _ARRIVAL_BUFFER_MINUTES = 20
 #: 休息项里写成餐食的标题也按餐饮核对地点，避免用改 kind 规避提示。
 _MEAL_TITLE_HINT = re.compile(r"(早餐|午餐|晚餐|早饭|午饭|晚饭)")
+#: 明确写“自由用餐/区域候选/自行解决”的餐饮不要求具体 POI（与交付缺口同口径）。
+_FREE_MEAL_HINT = re.compile(r"(自由用餐|自由解决|自行解决|随意吃|随便吃|区域候选)")
 
 
 def _known_place_lookup(plan) -> dict[str, Place]:
@@ -677,13 +679,16 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
         prev_item_end: int | None = None
         sequence: list[tuple[int, object, Place]] = []
         lodging_entry: tuple[int, object, Place] | None = None
+        before_lodging_places: list[Place] = []
         lodging_return_reported = False
         has_day_activity_place = False
         for index, item in enumerate(items, start=1):
             place = _resolve_activity_place(item, known)
             is_meal = (item.kind == "dining"
                        or (item.kind == "rest" and bool(_MEAL_TITLE_HINT.search(item.title))))
-            if is_meal and item.place is None and place is None:
+            is_free_meal = bool(_FREE_MEAL_HINT.search(
+                f"{item.title} {getattr(item, 'description', '') or ''}"))
+            if is_meal and not is_free_meal and item.place is None and place is None:
                 findings.append(Finding(
                     code="meal_place_unconfirmed", day_index=day.day_index,
                     activity_id=item.activity_id,
@@ -735,18 +740,23 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
                 continue
             if place is not None:
                 has_day_activity_place = True
-                sequence.append((index, item, place))
                 if item.kind == "lodging":
                     lodging_entry = (index, item, place)
-                elif (lodging_entry is not None and not lodging_return_reported
-                      and not same_place_reference(lodging_entry[2], place)):
-                    lodging_return_reported = True
-                    findings.append(Finding(
-                        code="lodging_return_trip", day_index=day.day_index,
-                        activity_id=item.activity_id,
-                        message=(f"第 {day.day_index} 天入住「{lodging_entry[2].name}」后还安排了"
-                                 f"「{item.title}」（{place.name}），当天可能需要往返；"
-                                 "建议把该活动调整到入住前，或改在住宿附近安排")))
+                    before_lodging_places = [row[2] for row in sequence]
+                else:
+                    sequence.append((index, item, place))
+                    # 只有回到入住前已经去过的地点才算“入住后折返”；
+                    # 入住后去一个新地点吃晚饭/看演出是正常安排。
+                    if (lodging_entry is not None and not lodging_return_reported
+                            and any(same_place_reference(prev, place)
+                                    for prev in before_lodging_places)):
+                        lodging_return_reported = True
+                        findings.append(Finding(
+                            code="lodging_return_trip", day_index=day.day_index,
+                            activity_id=item.activity_id,
+                            message=(f"第 {day.day_index} 天入住「{lodging_entry[2].name}」后还安排了"
+                                     f"「{item.title}」（{place.name}），当天可能需要往返；"
+                                     "建议把该活动调整到入住前，或改在住宿附近安排")))
                 current = place
                 day_last = place
             prev_item_end = item.end_minute
@@ -781,7 +791,18 @@ def continuity_findings(plan) -> tuple[Finding, ...]:
                                  "路线可能折返；建议按片区顺序重排")))
                     break
         prev_day_last = day_last if items else None
-    return tuple(findings)
+    # 同一活动同一代码只保留一条提示（例如连续交通边界同时命中出发与到达余量），
+    # 避免模型收到重复回执后反复改稿。
+    unique: list[Finding] = []
+    seen: set[tuple[str, int | None, str | None]] = set()
+    for finding in findings:
+        if finding.activity_id is not None:
+            key = (finding.code, finding.day_index, finding.activity_id)
+            if key in seen:
+                continue
+            seen.add(key)
+        unique.append(finding)
+    return tuple(unique)
 
 
 class ActivityPlan(Value):
@@ -873,7 +894,9 @@ class ActivityPlan(Value):
                     message="返程日期按当前行程安排推导，返程地点归属尚未全部核实"))
         for day in self.days:
             for item in day.items:
-                if item.kind == "transport" and item.route_record_id is None:
+                if (item.kind == "transport"
+                        and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES
+                        and item.route_record_id is None):
                     findings.append(Finding(code="route_unmeasured", day_index=day.day_index,
                                             activity_id=item.activity_id, message="计划交通尚无路线测量依据"))
                 elif (item.place is None and item.kind not in

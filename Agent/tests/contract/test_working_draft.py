@@ -2657,6 +2657,39 @@ def test_rest_item_with_meal_title_still_requires_place():
     assert [f.activity_id for f in findings if f.code == "meal_place_unconfirmed"] == ["b1"]
 
 
+def test_continuity_findings_avoid_hotel_false_positives_and_duplicate_buffers():
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "days": [{"day_index": 1, "plan_date": "2026-12-20", "items": [
+            _continuity_activity("m0", "dining", "午餐 · 自由用餐/区域候选", "12:00", 45),
+            _continuity_activity("l1", "dining", "午餐 · 酒店", "13:00", 45,
+                                 "延安民俗文化酒店"),
+            _continuity_activity("l2", "dining", "晚餐 · 酒店", "18:00", 45,
+                                 "延安民俗文化酒店"),
+            _continuity_activity("l3", "lodging", "入住延安民俗文化酒店", "19:00", 20,
+                                 "延安民俗文化酒店"),
+            _continuity_activity("p1", "poi", "夜市", "20:00", 60, "延州二道街夜市"),
+        ]}],
+    }
+    codes = [f.code for f in ActivityPlan.from_payload(payload).findings()]
+    assert "meal_place_unconfirmed" not in codes
+    assert "route_backtracking" not in codes
+    assert "lodging_return_trip" not in codes
+
+    tight = {
+        "schema_version": 10, "requested_days": 1,
+        "days": [{"day_index": 1, "plan_date": "2026-12-20", "items": [
+            _continuity_transport("t1", "公交：甲 → 乙", "08:00", 10,
+                                  "甲", "乙", "public_transit"),
+            _continuity_transport("t2", "公交：乙 → 丙", "08:15", 10,
+                                  "乙", "丙", "public_transit"),
+        ]}],
+    }
+    findings = [f for f in ActivityPlan.from_payload(tight).findings()
+                if f.code == "transfer_buffer_short"]
+    assert [f.activity_id for f in findings] == ["t2"]
+
+
 def test_continuity_findings_accept_placed_meals_and_adequate_buffers():
     payload = {
         "schema_version": 10, "requested_days": 2,
