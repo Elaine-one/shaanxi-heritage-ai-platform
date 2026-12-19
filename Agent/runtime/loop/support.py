@@ -201,7 +201,8 @@ def derived_output_limit(remaining_tokens: int) -> int:
     """
     if remaining_tokens <= 0:
         return 4096
-    return max(4096, min(16384, int(remaining_tokens) // 4))
+    from Agent.runtime.model_capabilities import CONTENT_STEP_CAP_TOKENS
+    return max(4096, min(CONTENT_STEP_CAP_TOKENS, int(remaining_tokens) // 4))
 
 
 def _tool_round_limit(rt, state, task=None) -> int:
@@ -310,6 +311,7 @@ def _check_limits(
     model_step_limit: int,
     deadline: datetime,
     total_tokens: int,
+    check_wall_clock: bool = True,
 ) -> None:
     limits = rt.limits
     if model_steps >= model_step_limit:
@@ -318,7 +320,7 @@ def _check_limits(
             message=f"达到最大模型步数上限 {model_step_limit}",
             run_id=run_id,
         )
-    if utc_now() > deadline:
+    if check_wall_clock and utc_now() > deadline:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.RUN_LIMIT_EXCEEDED,
             message=f"超过墙钟截止时间 {limits.wall_clock_deadline_seconds}s",

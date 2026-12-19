@@ -19,13 +19,15 @@ from typing import Any
 
 __all__ = [
     "ModelCapabilities",
+    "CONTENT_STEP_CAP_TOKENS",
     "context_reserved_output_tokens",
     "model_capabilities",
     "resolve_provider_output_tokens",
 ]
 
-#: 单步可见内容预算的封顶值：上下文预留据此派生（业务单步上限）。
-_CONTEXT_STEP_CAP_TOKENS = 16384
+#: 单步可见内容预算的封顶值（上下文预留与输出派生共用同一来源）。
+CONTENT_STEP_CAP_TOKENS = 16384
+_CONTEXT_STEP_CAP_TOKENS = CONTENT_STEP_CAP_TOKENS
 
 
 def context_reserved_output_tokens(model: Any, step_cap: int = _CONTEXT_STEP_CAP_TOKENS) -> int:

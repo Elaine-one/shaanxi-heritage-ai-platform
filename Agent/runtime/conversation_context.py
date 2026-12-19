@@ -487,6 +487,14 @@ class ConversationContextModel:
         measure = getattr(self._inner, "measure_input", None)
         if callable(measure):
             footprint = measure(projected)
+            section_tokens: dict[str, int] = {}
+            for section in projected.context.sections:
+                text = str(section.get("text") or "")
+                if not text:
+                    continue
+                key = str(section.get("source") or "unknown")
+                section_tokens[key] = (section_tokens.get(key, 0)
+                                       + estimate_wire_tokens(text))
             self._emit(request, stage="assembled", input_tokens=footprint.input_tokens,
                 window_tokens=footprint.window_tokens, output_tokens=footprint.output_tokens,
                 summary_id=head.summary_id if head else None,
@@ -496,11 +504,8 @@ class ConversationContextModel:
                                  if s.get("provenance", {}).get("kind") == "loaded_skills"),
                 # 分来源计量：只观测、不参与决策；用于定位固定成本与重复
                 # 注入（system/skill/transcript/work draft 等各自占多少）。
-                section_tokens={
-                    str(section.get("source") or "unknown"):
-                        estimate_wire_tokens(str(section.get("text") or ""))
-                    for section in projected.context.sections
-                    if section.get("text")},
+                # 同 source 多段必须求和，不能只保留最后一段。
+                section_tokens=section_tokens,
                 history_tokens=estimate_wire_tokens(
                     json.dumps(projected.model_history, ensure_ascii=False, default=str)))
         return projected

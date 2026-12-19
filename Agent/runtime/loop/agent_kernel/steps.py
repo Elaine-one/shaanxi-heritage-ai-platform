@@ -260,7 +260,11 @@ _SAVE_WINDOW_TOOLS = frozenset({
 
 
 def _save_window_active(rt, state: Mapping[str, Any], deadline) -> bool:
-    """是否进入“先保存再研究”窗口（仅规划激活且零工作版本）。"""
+    """是否进入“先保存再研究”窗口（仅无任务的规划且零工作版本）。"""
+    # 任务（报告/其他 TaskContract）有自己的阶段白名单与收尾预留；保存窗口
+    # 只服务普通规划轮，不能把报告阶段的 save_travel_report 隐藏掉。
+    if state.get("task_policy_key"):
+        return False
     if not state.get("planning_active") or state.get("planning_has_revision"):
         return False
     wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
@@ -1227,7 +1231,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 **({} if saved_task else {"heritage_budget_exhausted": True})})
         _check_limits(rt, run_id=ctx.run_id, model_steps=model_steps,
                       model_step_limit=model_step_limit, deadline=deadline,
-                      total_tokens=int(state.get("total_tokens", 0)))
+                      total_tokens=int(state.get("total_tokens", 0)),
+                      check_wall_clock=False)
         # 归档前置同步 + ahead 检查（旧 recorded_stage 对 durable 阶段的
         # 语义：归档领先于状态即 corruption，先于模型调用拦截）。
         archived = sync_execution_archive(ctx, state,
