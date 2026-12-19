@@ -752,6 +752,59 @@ def _append_message(deps, thread_id, sequence, *, role="user",
     ))
 
 
+class TestThreadTitleUpdate:
+    """用户手动重命名：服务端持久、owner 隔离、自动标题优先权依据。"""
+
+    def test_patch_title_persists_and_wins_in_list(self):
+        app, trepo = _build_app_and_repo()
+        with TestClient(app) as c:
+            tid = _create_thread(c)
+            _append_message(app.state.deps, tid, 1, content="帮我规划宝鸡两日游")
+            r = c.patch(f"/api/v1/threads/{tid}",
+                        json={"title": "  我的宝鸡非遗行  "},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+            assert r.status_code == 200, r.text
+            assert r.json()["title"] == "我的宝鸡非遗行"
+            meta = trepo.get(tid)
+            assert meta.display_metadata["title"] == "我的宝鸡非遗行"
+            assert meta.display_metadata["title_source"] == "user"
+            listed = c.get("/api/v1/threads",
+                           headers=SessionIdentityProviderStub.headers("u1")).json()
+            row = next(t for t in listed["threads"] if t["thread_id"] == tid)
+            # 手动命名优先于首条消息摘要
+            assert row["title"] == "我的宝鸡非遗行"
+
+    def test_patch_title_owner_isolation_and_validation(self):
+        app, trepo = _build_app_and_repo()
+        with TestClient(app) as c:
+            tid = _create_thread(c)
+            other = c.patch(f"/api/v1/threads/{tid}", json={"title": "越权改名"},
+                            headers=SessionIdentityProviderStub.headers("intruder"))
+            assert other.status_code in {403, 404}
+            assert trepo.get(tid).display_metadata.get("title") is None
+            no_session = c.patch(f"/api/v1/threads/{tid}", json={"title": "未登录"})
+            assert no_session.status_code == 401
+            for bad in ("", "   ", "x" * 121):
+                r = c.patch(f"/api/v1/threads/{tid}", json={"title": bad},
+                            headers=SessionIdentityProviderStub.headers("u1"))
+                assert r.status_code == 422, (bad, r.text)
+            extra = c.patch(f"/api/v1/threads/{tid}", json={"title": "有效", "x": 1},
+                            headers=SessionIdentityProviderStub.headers("u1"))
+            assert extra.status_code == 422
+
+    def test_patch_title_deleted_thread_rejected(self):
+        app, trepo = _build_app_and_repo()
+        with TestClient(app) as c:
+            tid = _create_thread(c)
+        with TestClient(app) as c:
+            deleted = c.delete(f"/api/v1/threads/{tid}",
+                               headers=SessionIdentityProviderStub.headers("u1"))
+            assert deleted.status_code in {200, 202}
+            r = c.patch(f"/api/v1/threads/{tid}", json={"title": "改名"},
+                        headers=SessionIdentityProviderStub.headers("u1"))
+            assert r.status_code in {404, 409}
+
+
 class TestThreadList:
     """GET /threads（ 历史列表语义）：仅本人未删除 Thread，
  ``(updated_at, thread_id)`` 倒序稳定排序 + keyset 分页（limit/cursor

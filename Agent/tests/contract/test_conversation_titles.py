@@ -86,6 +86,82 @@ async def test_title_does_not_override_explicit_title_or_run_on_another_owner():
 
 
 @pytest.mark.asyncio
+async def test_model_title_refreshes_only_when_trip_revision_changes():
+    threads, transcript, request = fixture()
+    topic = {"revision_id": "rev-1", "days": 2, "departure": "西安",
+             "day_themes": ["宝鸡社火"]}
+    generator = ConversationTitleGenerator(
+        threads, transcript, trip_reader=lambda _tid, _actor: topic)
+    first = TitleModel("宝鸡社火两日游")
+    await generator.generate(replace(request, context_checkpoint={}),
+                             ModelResponse(content="回答", done=True), first)
+    metadata = threads.get(request.thread_id).display_metadata
+    assert metadata["title"] == "宝鸡社火两日游"
+    assert metadata["title_source"] == "model"
+    assert metadata["title_trip_revision"] == "rev-1"
+    payload = json.loads(first.calls[0].user_input)
+    assert payload["current_trip"]["revision_id"] == "rev-1"
+
+    # 同一行程版本：不重复调用模型
+    same = TitleModel("不应覆盖")
+    await generator.generate(replace(request, context_checkpoint={}),
+                             ModelResponse(content="回答", done=True), same)
+    assert not same.calls
+
+    # 行程被修改（版本变化）：自动标题更新为当前行程主题
+    topic["revision_id"] = "rev-2"
+    topic["departure"] = "渭南"
+    topic["day_themes"] = ["华阴老腔"]
+    refreshed = TitleModel("渭南老腔两日游")
+    await generator.generate(replace(request, context_checkpoint={}),
+                             ModelResponse(content="已改为渭南", done=True), refreshed)
+    assert len(refreshed.calls) == 1
+    metadata = threads.get(request.thread_id).display_metadata
+    assert metadata["title"] == "渭南老腔两日游"
+    assert metadata["title_trip_revision"] == "rev-2"
+
+
+@pytest.mark.asyncio
+async def test_user_named_title_wins_over_auto_refresh():
+    threads, transcript, request = fixture()
+    current = threads.get(request.thread_id)
+    current.display_metadata = {"title": "我的私有行程名", "title_source": "user",
+                                "title_trip_revision": "rev-0"}
+    threads.update(current)
+    topic = {"revision_id": "rev-9", "days": 3, "departure": "西安"}
+    model = TitleModel("自动标题不应写入")
+    await ConversationTitleGenerator(
+        threads, transcript, trip_reader=lambda _tid, _actor: topic).generate(
+            replace(request, context_checkpoint={}),
+            ModelResponse(content="回答", done=True), model)
+    assert not model.calls
+    metadata = threads.get(request.thread_id).display_metadata
+    assert metadata["title"] == "我的私有行程名"
+    assert metadata["title_source"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_late_title_generation_cannot_override_concurrent_user_rename():
+    threads, transcript, request = fixture()
+    generator = ConversationTitleGenerator(
+        threads, transcript,
+        trip_reader=lambda _tid, _actor: {"revision_id": "rev-1"})
+
+    def rename():
+        current = threads.get(request.thread_id)
+        current.display_metadata = {**current.display_metadata,
+                                    "title": "用户刚改名", "title_source": "user"}
+        threads.update(current)
+
+    model = TitleModel("模型稍后生成的标题", action=rename)
+    await generator.generate(replace(request, context_checkpoint={}),
+                             ModelResponse(content="回答", done=True), model)
+    metadata = threads.get(request.thread_id).display_metadata
+    assert metadata["title"] == "用户刚改名"
+    assert metadata["title_source"] == "user"
+
+
+@pytest.mark.asyncio
 async def test_late_title_cannot_revive_a_deleted_thread():
     threads, transcript, request = fixture()
     def delete():

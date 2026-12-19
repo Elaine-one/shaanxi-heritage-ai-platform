@@ -193,7 +193,8 @@ def _user_layer_text(messages, character_limit):
 
 class ConversationContextModel:
     def __init__(self, inner, *, thread_repo, transcript_repo, summary_store,
-                 policy=None, run_policy=None, skill_loader=None, generate_titles=False):
+                 policy=None, run_policy=None, skill_loader=None, generate_titles=False,
+                 trip_reader=None):
         self._inner = inner
         self._threads = thread_repo
         self._transcript = transcript_repo
@@ -202,7 +203,9 @@ class ConversationContextModel:
         self._run_context = RunContextManager(
             inner, policy=run_policy, skill_loader=skill_loader,
             character_limit=self._policy.project_characters)
-        self._titles = ConversationTitleGenerator(thread_repo, transcript_repo) if generate_titles else None
+        self._titles = (ConversationTitleGenerator(
+            thread_repo, transcript_repo, trip_reader=trip_reader)
+            if generate_titles else None)
 
     def _emit(self, request, **payload):
         if request.context_event_sink:

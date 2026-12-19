@@ -66,6 +66,7 @@ from .schemas import (
     ThreadCreateRequest,
     ThreadListResponse,
     ThreadResponse,
+    ThreadTitleUpdateRequest,
     TranscriptMessageResponse,
     TranscriptResponse,
 )
@@ -207,6 +208,35 @@ async def get_thread(
         thread_id=meta.thread_id, user_id=meta.user_id,
         status=meta.status, created_at=meta.created_at.isoformat(),
         updated_at=meta.updated_at.isoformat(),
+        title=(meta.display_metadata or {}).get("title"),
+    )
+
+
+@router.patch("/threads/{thread_id}", response_model=ThreadResponse)
+async def update_thread_title(
+    thread_id: str,
+    body: ThreadTitleUpdateRequest,
+    actor: str = Depends(require_actor),
+    deps: CanonicalDeps = Depends(_deps),
+):
+    """用户手动重命名对话：持久化到 owner Thread，自动标题不得覆盖。
+
+    仅修改展示标题（``display_metadata.title`` + ``title_source=user``）；
+    不改变 transcript、规划草稿、报告或执行状态。
+    """
+    validate_id("thread_id", thread_id)
+    meta = _require_thread_owner(deps, thread_id, actor)
+    meta.display_metadata = {
+        **(meta.display_metadata or {}),
+        "title": body.title,
+        "title_source": "user",
+    }
+    meta.touch()
+    updated = deps.thread_repo.update(meta)
+    return ThreadResponse(
+        thread_id=updated.thread_id, user_id=updated.user_id,
+        status=updated.status, created_at=updated.created_at.isoformat(),
+        updated_at=updated.updated_at.isoformat(), title=body.title,
     )
 
 

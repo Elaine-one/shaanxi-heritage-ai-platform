@@ -124,6 +124,40 @@ def _planning_snapshot_provider(planning_store, plan_store):
     return snapshot
 
 
+def _conversation_trip_topic_provider(plan_store):
+    """会话自动标题用：当前行程实际主题摘要（版本变化时供标题随行程更新）。
+
+    只读、失败返回 None；不参与任何业务判定。
+    """
+    def provider(thread_id, actor_user_id):
+        if plan_store is None or not actor_user_id:
+            return None
+        plans = plan_store.list_plans_by_thread(thread_id, actor_user_id)
+        if not plans:
+            return None
+        plan = plans[0]
+        if not plan.working_revision_id:
+            return None
+        revision = plan_store.get_revision(plan.working_revision_id, actor_user_id)
+        payload = revision.payload or {}
+        from Agent.domain.itinerary.activity_plan import day_display_title
+        days = payload.get("days") or []
+        themes: list[str] = []
+        for day in days:
+            title = day_display_title(day)
+            if title and title not in themes:
+                themes.append(title)
+        info = {
+            "revision_id": plan.working_revision_id,
+            "days": len(days),
+            "departure": ((payload.get("departure") or {}).get("name") or ""),
+            "day_themes": themes[:6],
+        }
+        return {key: value for key, value in info.items()
+                if value not in (None, "", [])}
+    return provider
+
+
 def _planning_guidance_provider(planning_store, plan_store=None, *,
                                 itinerary_refresh_available=False, research_store=None,
                                 event_store=None):
@@ -588,7 +622,9 @@ def build_canonical_persistent_composition(
                     deps_bundle.limits.context_window_tokens),
                 run_policy=RunContextPolicy.from_window(
                     deps_bundle.limits.context_window_tokens),
-                generate_titles=env.get("AGENT_GENERATE_TITLES") == "1"),
+                generate_titles=env.get("AGENT_GENERATE_TITLES") == "1",
+                trip_reader=_conversation_trip_topic_provider(
+                    getattr(persistence, "plan_store", None))),
                 _planning_guidance_provider(
                 persistence.planning_store, persistence.plan_store,
                 itinerary_refresh_available=travel_generation is not None,

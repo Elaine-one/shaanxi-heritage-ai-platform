@@ -24,6 +24,7 @@ from Agent.threads import MessageRole
 
 __all__ = [
     "ThreadCreateRequest",
+    "ThreadTitleUpdateRequest",
     "ThreadResponse",
     "ThreadListResponse",
     "TranscriptMessageResponse",
@@ -56,6 +57,23 @@ class ThreadCreateRequest(BaseModel):
 
     # owner 来自认证后的 actor，不在 body 指定（禁止伪造他人创建）。
     display_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ThreadTitleUpdateRequest(BaseModel):
+    """用户手动重命名对话（服务端持久，优先于自动标题）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str) -> str:
+        cleaned = " ".join(str(value or "").split()).strip()
+        if (not cleaned or len(cleaned) > 120
+                or any(not char.isprintable() for char in cleaned)):
+            raise ValueError("对话标题需为 1–120 个可见字符")
+        return cleaned
 
 
 class ThreadResponse(BaseModel):
