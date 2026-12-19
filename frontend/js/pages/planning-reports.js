@@ -64,8 +64,9 @@
             });
     }
 
-    function requestPlanVersions(planId) {
-        var path = '/plans/' + encodeURIComponent(planId) + '/reports?limit=50';
+    function requestPlanVersions(planId, cursor) {
+        var path = '/plans/' + encodeURIComponent(planId) + '/reports?limit=50'
+            + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
         return fetch(API_BASE + path, { credentials: 'include' })
             .then(function (response) {
                 if (response.status === 200) return response.json();
@@ -220,26 +221,52 @@
                             '正在读取历史版本…'));
                         row.appendChild(historyBox);
                         historyButton.textContent = '收起版本';
-                        requestPlanVersions(plan.plan_id).then(function (body) {
-                            if (!historyBox || !historyBox.isConnected) return;
-                            clearNode(historyBox);
-                            var versions = body.reports || [];
-                            if (!versions.length) {
-                                historyBox.appendChild(el('p', 'ph-reports-versions-empty',
-                                    '还没有可回看的历史版本。'));
-                                return;
-                            }
-                            var list = el('ul', 'ph-reports-version-list');
-                            versions.forEach(function (version) {
-                                list.appendChild(renderVersionItem(plan, version));
+                        var versionCursor = null;
+                        var versionList = null;
+                        var versionMore = null;
+                        function loadVersions(append) {
+                            requestPlanVersions(plan.plan_id, append ? versionCursor : null)
+                                .then(function (body) {
+                                if (!historyBox || !historyBox.isConnected) return;
+                                var versions = body.reports || [];
+                                if (!append) {
+                                    clearNode(historyBox);
+                                    versionList = el('ul', 'ph-reports-version-list');
+                                    historyBox.appendChild(versionList);
+                                    if (!versions.length) {
+                                        historyBox.appendChild(el('p', 'ph-reports-versions-empty',
+                                            '还没有可回看的历史版本。'));
+                                    }
+                                }
+                                versions.forEach(function (version) {
+                                    versionList.appendChild(renderVersionItem(plan, version));
+                                });
+                                versionCursor = body.next_cursor || null;
+                                if (versionMore) { versionMore.remove(); versionMore = null; }
+                                if (versionCursor) {
+                                    versionMore = el('button',
+                                        'ph-plan-button is-secondary ph-reports-versions-more',
+                                        '加载更早版本');
+                                    versionMore.type = 'button';
+                                    versionMore.addEventListener('click', function () {
+                                        loadVersions(true);
+                                    });
+                                    historyBox.appendChild(versionMore);
+                                }
+                            }).catch(function (error) {
+                                if (!historyBox || !historyBox.isConnected) return;
+                                var message = error && error.status === 401
+                                    ? '请先登录后再查看历史版本。'
+                                    : userErrorText(error, '历史版本暂时无法读取，请稍后重试。');
+                                if (append && versionList) {
+                                    historyBox.appendChild(el('p', 'ph-reports-versions-empty', message));
+                                } else {
+                                    clearNode(historyBox);
+                                    historyBox.appendChild(el('p', 'ph-reports-versions-empty', message));
+                                }
                             });
-                            historyBox.appendChild(list);
-                        }).catch(function (error) {
-                            if (!historyBox || !historyBox.isConnected) return;
-                            clearNode(historyBox);
-                            historyBox.appendChild(el('p', 'ph-reports-versions-empty',
-                                userErrorText(error, '历史版本暂时无法读取，请稍后重试。')));
-                        });
+                        }
+                        loadVersions(false);
                     });
                     actions.appendChild(historyButton);
                 }

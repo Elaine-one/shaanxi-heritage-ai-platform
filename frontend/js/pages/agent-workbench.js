@@ -767,7 +767,10 @@
                 if (thread) thread.title = savedTitle;
                 renderThreads();
                 if (targetId === state.activeThreadId) syncConversationTitle();
-            }).catch(() => { /* 本地标题已生效；服务端不可达时保留本地命名 */ });
+            }).catch(() => {
+                // 本地标题已生效；服务端不可达时保留本地命名，但明确告知尚未同步。
+                setNotice('标题已在本机更新，但暂未同步到服务器；当前浏览器会保留本地显示。', false);
+            });
         });
         elements.pinAction.addEventListener('click', () => {
             if (!threadAction) return;
