@@ -215,3 +215,15 @@ def test_digest_shows_weather_window_dates_and_route_mode():
     assert text is not None
     assert "西安 2026-12-20~2026-12-22" in text
     assert "西安→宝鸡（自驾）" in text and "西安→宝鸡（公交）" in text
+
+def test_record_citation_formats_webpage_url_without_raw_json():
+    from Agent.runtime.research_digest import record_citation
+    citation = record_citation({
+        "record_id": "eeeeeeee-5555", "source": "fetch_webpage",
+        "query": {"url": "https://example.com/heritage"},
+        "queried_at": "2026-12-19T04:21:00+00:00",
+    })
+    assert citation["source"] == "网页"
+    assert citation["query"] == "https://example.com/heritage"
+    assert "{" not in citation["query"] and "record_id" not in citation["query"]
+    assert citation["queried_at"] == "2026-12-19 12:21"
