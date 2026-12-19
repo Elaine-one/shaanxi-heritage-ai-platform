@@ -77,6 +77,12 @@ _PERFORMANCE_TIME = re.compile(
     r"(?:场次|开演|演出时间|演出场次|演出安排)[^。；\n]{0,24}?"
     r"(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])"
     r"|(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])[^。；\n]{0,16}?(?:开演|场次|演出)")
+#: 走强演出线索（区别于展馆叙述里的“听戏/腰鼓展陈”）。
+_STRONG_PERFORMANCE_HINT = re.compile(
+    r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)")
+#: 闭馆/停演必须有明确措辞且与计划日期或场馆名同段，不得凭猜测推断。
+_CLOSED_OR_STOPPED_HINT = re.compile(r"(停演|无演出|闭馆|不开放|暂停|休馆)")
+_RESERVATION_HINT = re.compile(r"(需预约|不接受预约|不接待散客|仅限团队)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
 #: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
@@ -788,7 +794,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             }, records, coordinate_index)
             if route is None:
                 unverified.append({"day": day.day_index, "activity_id": item.activity_id,
-                                   "title": item.title,
+                                   "title": item.title, "mode": item.mode,
                                    "origin": item.origin.name if item.origin else None,
                                    "destination": item.destination.name if item.destination else None,
                                    "reason": reason})
@@ -947,6 +953,40 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     }
 
 
+def route_coverage_summary(facts) -> dict:
+    """工作台/报告共用的路线覆盖口径。
+
+    只有 driving/public_transit 段有 provider 路线测量契约：它们没有有效
+    测量（缺记录、有记录但缺距离/耗时或记录不可用等）才算“未测量”；铁路、
+    步行、骑行与航班只进 advisory，不计入未测量。返回 ``rows`` 供工作稿
+    读模型按同一批活动生成 findings，避免两处各自数出不同数字。
+    """
+    route = (facts or {}).get("route") or {}
+    advisory_rows = [row for row in (route.get("advisory") or ())
+                     if isinstance(row, Mapping)]
+    unverified_rows = []
+    for row in (route.get("unverified") or ()):
+        if not isinstance(row, Mapping):
+            continue
+        mode = row.get("mode")
+        # 兼容未带 mode 的历史 facts：build_trip_facts 只会把必需测量模式
+        # 的失败段放进 unverified，因此缺省按必需测量模式处理。
+        if mode is not None and mode not in REQUIRED_ROUTE_MEASUREMENT_MODES:
+            continue
+        unverified_rows.append(row)
+    reasons = [str(row.get("reason") or "") for row in unverified_rows]
+    return {
+        "route_unmeasured_count": len(unverified_rows),
+        "route_record_missing_count": reasons.count("route_record_missing"),
+        "route_measurement_missing_count": reasons.count("route_measurement_missing"),
+        "rail_advisory_count": sum(
+            1 for row in advisory_rows
+            if row.get("reason") == "rail_schedule_unverified"),
+        "advisory_count": len(advisory_rows),
+        "rows": unverified_rows,
+    }
+
+
 def _plan_date_variants(plan_date: str | None) -> tuple[str, ...]:
     if not plan_date:
         return ()
@@ -1023,30 +1063,86 @@ def _specific_performance_evidence(blob: str, plan_date: str | None) -> bool:
     return False
 
 
-def _performance_schedule_state(item: dict, records: dict,
-                                plan_date: str | None = None) -> tuple[str, bool]:
-    """返回 (未确认说明, 是否已核实到指定日期的具体场次)。"""
+def _closed_evidence(evidence: str, plan_date: str | None, place: str, title: str) -> bool:
+    """同一条证据的同一句里，闭馆/停演措辞须与计划日期或场馆名同段。"""
+    variants = _plan_date_variants(plan_date)
+    for segment in re.split(r"[。；\n！？!?]", str(evidence)):
+        if not _CLOSED_OR_STOPPED_HINT.search(segment):
+            continue
+        if any(value in segment for value in variants):
+            return True
+        if place and place in segment:
+            return True
+        if title and title in segment:
+            return True
+    return False
+
+
+#: 核心体验场次状态 → 用户向说明。只陈述已见证据与不确定性，不写执行指令。
+_PERFORMANCE_STATE_NOTES = {
+    "exhibition_only": (
+        "场馆以展陈为主，当天是否有演出或讲解尚未核实，时间仅供参考，"
+        "出发前以场馆公告为准。"),
+    "performance_unconfirmed": (
+        "演出场次未确认：资料只覆盖场馆地址、营业时间或未指定日期的排期；"
+        "工作稿时间仅作建议，出发前以剧场官方排期为准。"),
+    "closed_or_stopped": (
+        "资料显示当天可能闭馆或无演出，请出发前向场馆确认；"
+        "如无法确认，可考虑同城其他展陈或活动作为备选。"),
+}
+
+
+def _performance_schedule_kind(item: dict, records: Mapping,
+                               plan_date: str | None = None) -> tuple[str, bool]:
+    """返回 (状态, 是否已核实到指定日期的具体场次)。
+
+    状态：``''``（非演出/展陈类）、``exhibition_only``、``performance_unconfirmed``、
+    ``closed_or_stopped``。只消费同一条研究记录的正文证据，不凭猜测升级。
+    """
     if str(item.get("kind") or "") in {"dining", "lodging", "transport", "rest"}:
-        # 餐饮/住宿/交通/休息不是演出活动；店名/片区名带“易俗社/秦腔”
-        # 等词（如“饺子馆易俗社店”）不能被当成演出场次。
         return "", False
     title = str(item.get("title") or "")
     place = str((item.get("place") or {}).get("name") or "")
     label = f"{title} {place}"
-    if not _PERFORMANCE_HINT.search(label):
+    is_exhibition = bool(_EXHIBITION_HINT.search(label))
+    has_performance = bool(_PERFORMANCE_HINT.search(label))
+    if not has_performance and not is_exhibition:
         return "", False
-    if _EXHIBITION_HINT.search(label) and not re.search(
-            r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)", label):
-        # 博物馆/展馆里的“听戏/看戏”叙述不是演出场次，不能降级成建议时间。
-        return "", False
-    for record in records.values():
-        for evidence in _performance_evidence_texts(record.get("result") or {}):
+    strong = bool(_STRONG_PERFORMANCE_HINT.search(label))
+    evidence_texts = [
+        evidence
+        for record in records.values()
+        for evidence in _performance_evidence_texts(record.get("result") or {})
+    ]
+    # 闭馆/停演优先：必须同一条证据内与计划日期或场馆名同段出现。
+    if any(_closed_evidence(text, plan_date, place, title)
+           for text in evidence_texts):
+        return "closed_or_stopped", False
+    # 展馆里的“听戏/腰鼓展陈”叙述不等于演出排期：保持展陈口径，不据泛泛
+    # 时间证据取消建议时间标记。
+    if is_exhibition and not strong:
+        return "exhibition_only", False
+    if has_performance:
+        for evidence in evidence_texts:
             if place and place not in evidence and title and title not in evidence:
                 continue
             if _specific_performance_evidence(evidence, plan_date):
                 return "", True
-    return ("演出场次未确认：资料只覆盖场馆地址、营业时间或未指定日期的排期；"
-            "工作稿时间仅作建议，出发前以剧场官方排期为准。"), False
+    return "performance_unconfirmed", False
+
+
+def _performance_schedule_state(item: dict, records: Mapping,
+                                plan_date: str | None = None) -> tuple[str, bool]:
+    """返回 (未确认说明, 是否已核实到指定日期的具体场次)；兼容原调用形状。"""
+    kind, confirmed = _performance_schedule_kind(item, records, plan_date)
+    if not kind or confirmed:
+        return "", confirmed
+    note = _PERFORMANCE_STATE_NOTES.get(kind, "")
+    if note and any(_RESERVATION_HINT.search(evidence)
+                    for record in records.values()
+                    for evidence in _performance_evidence_texts(record.get("result") or {})):
+        note = note.rstrip("。") + "；预约方式待确认。"
+    return note, False
 
 
 def _performance_schedule_note(item: dict, records: dict,

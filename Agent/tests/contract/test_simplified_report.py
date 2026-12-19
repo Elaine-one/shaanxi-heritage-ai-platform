@@ -289,7 +289,9 @@ def test_museum_with_listening_wording_is_not_treated_as_performance():
     }]
     days = build_report_days(payload, records)
     assert days[0]["items"][0]["time_label"] == "建议"
-    assert days[0]["items"][0]["schedule_note"] == ""
+    # 展馆里“听戏”叙述不是演出场次：给展陈提示，不冒充演出排期。
+    assert "场馆以展陈为主" in days[0]["items"][0]["schedule_note"]
+    assert "演出场次未确认" not in days[0]["items"][0]["schedule_note"]
 
 
 def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
@@ -300,7 +302,8 @@ def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
     item["place"] = {"name": "安塞区文化文物馆", "place_id": "p5"}
     days = build_report_days(payload, [])
     entry = days[0]["items"][0]
-    assert entry["schedule_note"] == ""
+    assert "场馆以展陈为主" in entry["schedule_note"]
+    assert "演出场次未确认" not in entry["schedule_note"]
     assert entry["time_label"] == "建议"
     # 同样是场馆名称，明确写“表演/演出”时不能被展陈豁免吞掉场次提示。
     item["title"] = "安塞区文化文物馆（腰鼓表演）"
@@ -308,6 +311,53 @@ def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
     entry = days[0]["items"][0]
     assert "场次未确认" in entry["schedule_note"]
     assert entry["time_label"] == "建议"
+
+
+def test_performance_schedule_kind_distinguishes_evidence_states():
+    from Agent.orchestration.simplified_report import (
+        _performance_schedule_kind, _performance_schedule_state,
+    )
+    date = "2026-12-20"
+    exhibition = {"kind": "heritage", "title": "安塞民间艺术馆：民间艺术展陈",
+                  "place": {"name": "安塞民间艺术馆"}}
+    show = {"kind": "heritage", "title": "易俗大剧院看秦腔演出",
+            "place": {"name": "易俗大剧院"}}
+
+    kind, confirmed = _performance_schedule_kind(exhibition, {}, date)
+    assert (kind, confirmed) == ("exhibition_only", False)
+    note, _ = _performance_schedule_state(exhibition, {}, date)
+    assert "场馆以展陈为主" in note
+    assert "演出场次未确认" not in note
+
+    opening = {"r1": {"result": {"name": "易俗大剧院", "open_time": "10:30-23:00"}}}
+    kind, confirmed = _performance_schedule_kind(show, opening, date)
+    assert (kind, confirmed) == ("performance_unconfirmed", False)
+
+    specific = {"r1": {"result": {"name": "易俗大剧院",
+                                  "content": "12 月 20 日演出场次 14:00 开演"}}}
+    kind, confirmed = _performance_schedule_kind(show, specific, date)
+    assert (kind, confirmed) == ("", True)
+
+    stopped = {"r1": {"result": {"name": "易俗大剧院",
+                                 "content": "12 月 20 日易俗大剧院停演"}}}
+    kind, confirmed = _performance_schedule_kind(show, stopped, date)
+    assert (kind, confirmed) == ("closed_or_stopped", False)
+    note, _ = _performance_schedule_state(show, stopped, date)
+    assert "可能闭馆或无演出" in note
+    assert "可考虑同城其他展陈或活动作为备选" in note
+
+    # 闭馆措辞与日期/场馆不同段时不得据此判定停演。
+    unrelated = {"r1": {"result": {"content": "12 月 20 日正常开放。附近停车场暂停使用。"}}}
+    assert _performance_schedule_kind(show, unrelated, date)[0] == "performance_unconfirmed"
+
+    reservation = {"r1": {"result": {"content": "12 月 20 日演出安排，需预约"}}}
+    note, _ = _performance_schedule_state(show, reservation, date)
+    assert "预约方式待确认" in note
+
+    # 无证据不得编造：非演出/展陈活动保持无 note。
+    kind, confirmed = _performance_schedule_kind(
+        {"kind": "rest", "title": "休息"}, {}, date)
+    assert (kind, confirmed) == ("", False)
 
 
 def test_report_issue_counts_includes_opening_and_supplementary_conflicts():
@@ -614,6 +664,94 @@ def _partial_route_payload_and_records():
         record("rail2", "public_transport", 276, None, "延安站", "西安北站"),
     ]
     return payload, records
+
+
+def _route_coverage_payload_and_records():
+    """1 段缺记录 + 1 段有记录但缺测量 + 1 段铁路（只进 advisory）。"""
+    def t(activity_id, title, start, origin, destination, mode, route_id):
+        return {
+            "activity_id": activity_id, "kind": "transport", "title": title,
+            "start_time": start, "duration_minutes": 30,
+            "origin": {"name": origin, "place_id": origin},
+            "destination": {"name": destination, "place_id": destination},
+            "mode": mode, "route_record_id": route_id,
+            "observation_ids": [route_id] if route_id else [],
+            "provenance": {"source": "model"},
+        }
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-20", "items": [
+            t("t1", "公交：西安 → 华阴", "09:00", "西安", "华阴", "public_transit", None),
+            t("t2", "打车：华阴 → 华山", "10:00", "华阴", "华山", "driving", "r2"),
+            t("t3", "高铁：华山 → 西安北", "18:00", "华山", "西安北", "rail", "rail1"),
+        ]}],
+    }
+    records = [{
+        "record_id": "r2", "source": "lookup_travel_route",
+        "run_id": "run-provider-1", "provider_verified": True,
+        "query": {"origin": "华阴", "destination": "华山",
+                  "transport_mode": "self_driving"},
+        "result": {"result": {
+            "distance_km": None, "duration_minutes": None,
+            "capability": {"state": "available", "provider": "amap"},
+            "endpoints": {"origin": {"precision": "exact"},
+                          "destination": {"precision": "exact"}},
+        }},
+    }]
+    return payload, records
+
+
+def test_workbench_and_report_share_route_unmeasured_count():
+    from types import SimpleNamespace
+
+    from Agent.domain.itinerary.activity_plan import ActivityPlan
+    from Agent.domain.itinerary.working_plan import working_view
+    from Agent.orchestration.professional_report import _route_summary
+    from Agent.orchestration.report_delivery import _report_issue_counts
+    from Agent.orchestration.report_readiness import predict_report_readiness
+    from Agent.orchestration.simplified_report import route_coverage_summary
+
+    payload, records = _route_coverage_payload_and_records()
+    facts = build_trip_facts(payload, records)
+    coverage = route_coverage_summary(facts)
+    assert coverage["route_unmeasured_count"] == 2
+    assert coverage["route_record_missing_count"] == 1
+    assert coverage["route_measurement_missing_count"] == 1
+    assert coverage["rail_advisory_count"] == 1
+    assert coverage["advisory_count"] == 1
+
+    prediction = predict_report_readiness(payload, records)
+    assert prediction["route_coverage"]["route_unmeasured_count"] == 2
+
+    summary = _route_summary(facts)
+    assert "2 段路线未测量（1 段缺路线记录，1 段有记录但缺有效测量）" in summary
+    assert "铁路 1 段以 12306 为准，未纳入统计" in summary
+    assert "路线待核实" not in summary
+
+    days = build_report_days(payload, records, facts=facts)
+    report_counts = _report_issue_counts(
+        ActivityPlan.from_payload(payload), facts, days)
+    assert report_counts["route_unmeasured_count"] == 2
+
+    draft = SimpleNamespace(
+        draft_id="d", version=1, manual_preferences=[], favorite_preferences=[],
+        requirements=SimpleNamespace(
+            entries={},
+            value_of=lambda key: "西安" if key == "departure_location" else None))
+    plan = SimpleNamespace(plan_id="p1", latest_report_id=None)
+    revision = SimpleNamespace(revision_id="rev-route", payload=payload)
+    view = working_view(draft, plan, revision, ActivityPlan.from_payload(payload),
+                        report_prediction=prediction)
+    workbench_count = view["delivery"]["issue_counts"]["route_unmeasured_count"]
+    assert workbench_count == report_counts["route_unmeasured_count"] == 2
+    route_findings = [item for item in view["findings"]
+                      if item["code"] == "route_unmeasured"]
+    assert len(route_findings) == 2
+    assert len({item["activity_id"] for item in route_findings}) == 2
+    assert all("第 1 天" in item["message"] for item in route_findings)
+    # 铁路只进 advisory，不计入未测量。
+    assert not any(item.get("activity_id") == "t3" for item in route_findings)
 
 
 def test_route_stats_never_present_partial_segments_as_full_total():
@@ -1647,7 +1785,8 @@ def test_qinqiang_venue_gets_suggestion_label_and_museum_is_not_a_performance():
     }]
     museum_days = build_report_days(museum_payload, museum_records)
     assert museum_days[0]["items"][0]["time_label"] == "建议"
-    assert museum_days[0]["items"][0]["schedule_note"] == ""
+    assert "场馆以展陈为主" in museum_days[0]["items"][0]["schedule_note"]
+    assert "演出场次未确认" not in museum_days[0]["items"][0]["schedule_note"]
 
 
 def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
@@ -1725,7 +1864,7 @@ def test_professional_template_maps_dynamic_days_facts_and_status():
     assert "最终" not in html
     assert "预览 · 部分安排待补齐" in html
     assert "已获取地图路线估算 4 段" in html
-    assert "另有 1 段路线待核实" in html
+    assert "另有 1 段路线未测量（0 段缺路线记录，1 段有记录但缺有效测量）" in html
     assert "路线为编辑示意" in html
     assert "DAY 05" in html and "DAY 01" in html
     assert "第 5 天" not in html

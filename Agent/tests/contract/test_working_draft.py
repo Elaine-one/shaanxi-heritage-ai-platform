@@ -460,6 +460,37 @@ async def test_return_unclosed_is_report_blocker_before_generation(composition):
     assert "出发地" in status["advisories"][-1]["next_step"]
 
 
+def test_return_endpoint_unverified_is_verification_not_decision(composition):
+    """有返程交通但终点归属未核实：advisory 改写且不计入 pending_count。"""
+    from Agent.domain.itinerary.return_facts import PlaceScope
+    draft = copy_draft(composition.persistence.planning_store.draft)
+    payload = {
+        "schema_version": 10, "requested_days": 2, "round_trip_required": True,
+        "departure": place("西安市"),
+        "days": [
+            {"day_index": 1, "items": [transport("西安市", "延安站", mode="rail",
+                activity_id="t1", provenance={"source": "model"})]},
+            {"day_index": 2, "items": [transport("延安站", "西安北站", mode="rail",
+                activity_id="t2", provenance={"source": "model"})]},
+        ],
+    }
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev-return", payload=payload)
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan,
+                        place_scope=PlaceScope.structural(departure_city="西安市"))
+    finding_codes = [item["code"] for item in view["findings"]]
+    assert "return_unverified" in finding_codes
+    assert "return_missing" not in finding_codes
+    assert view["delivery"]["issue_counts"]["pending_count"] == 0
+    advisory = next(item for item in view["delivery"]["advisories"]
+                    if item["code"] == "return_unclosed")
+    assert advisory["label"] == "返程地点归属待核实"
+    assert "返程交通已安排" in advisory["message"]
+    assert "归属尚未核实" in advisory["message"]
+    assert "尚未安排返回出发地的明确交通" not in advisory["message"]
+
+
 def test_requested_days_incomplete_is_visible_as_advisory(composition):
     payload = {
         "schema_version": 10, "requested_days": 2,
@@ -1702,6 +1733,78 @@ def test_unmeasured_route_is_partial_and_verification_not_decision(composition):
                         revision, plan)
     route = next(item for item in view["findings"] if item["code"] == "route_unmeasured")
     assert route["category"] == "verification"
+
+
+def test_core_experience_finding_message_is_user_facing_only(composition):
+    """核心体验 finding 是用户提示；模型执行指引只留在 advisory.next_step。"""
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = copy_draft(composition.persistence.planning_store.draft)
+    payload = _working_payload([{
+        "activity_id": "a1", "kind": "poi", "title": "延安曲艺馆：陕北说书",
+        "place": place("延安曲艺馆"), "start_time": "14:00",
+        "provenance": {"source": "model"},
+    }])
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev-exp", payload=payload)
+    prediction = {
+        "readiness": "partial",
+        "performance_unverified": [{
+            "day": 1, "activity_id": "a1", "title": "延安曲艺馆：陕北说书",
+            "schedule_note": "演出场次未确认：资料只覆盖场馆地址与营业时间",
+        }],
+    }
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan, report_prediction=prediction)
+    row = next(item for item in view["findings"]
+               if item["code"] == "core_experience_unverified")
+    assert "第 1 天" in row["message"] and "延安曲艺馆" in row["message"]
+    assert "出发前请以场馆官方公告为准" in row["message"]
+    for banned in ("请先查", "主动研究", "ask_user", "编辑工具", "补齐记录",
+                   "说明证据与不确定性", "替代方案"):
+        assert banned not in row["message"]
+    advisory = next(item for item in view["delivery"]["advisories"]
+                    if item["code"] == "core_experience_unverified")
+    assert "ask_user" in advisory["next_step"]
+    assert "主动研究" in advisory["next_step"]
+
+
+def test_working_view_route_coverage_counts_both_kinds_without_duplicates(composition):
+    """传入报告 route_coverage 时，工作台与报告共用同一未测量口径。"""
+    from Agent.domain.itinerary.working_plan import working_view
+    draft = copy_draft(composition.persistence.planning_store.draft)
+    payload = _working_payload([
+        {"activity_id": "t1", "kind": "transport", "title": "公交：西安 → 华阴",
+         "origin": place("西安"), "destination": place("华阴"),
+         "mode": "public_transit", "route_record_id": None,
+         "provenance": {"source": "model"}},
+        {"activity_id": "t2", "kind": "transport", "title": "打车：华阴 → 华山",
+         "origin": place("华阴"), "destination": place("华山"),
+         "mode": "driving", "route_record_id": "r2",
+         "observation_ids": ["r2"], "provenance": {"source": "model"}},
+    ])
+    plan = ActivityPlan.from_payload(payload)
+    revision = SimpleNamespace(revision_id="rev-coverage", payload=payload)
+    prediction = {
+        "readiness": "partial",
+        "route_coverage": {
+            "route_unmeasured_count": 2, "route_record_missing_count": 1,
+            "route_measurement_missing_count": 1, "rail_advisory_count": 0,
+            "advisory_count": 0,
+            "rows": [
+                {"day": 1, "activity_id": "t1", "title": "公交：西安 → 华阴",
+                 "reason": "route_record_missing"},
+                {"day": 1, "activity_id": "t2", "title": "打车：华阴 → 华山",
+                 "reason": "route_measurement_missing"},
+            ],
+        },
+    }
+    view = working_view(draft, SimpleNamespace(plan_id="p1", latest_report_id=None),
+                        revision, plan, report_prediction=prediction)
+    assert view["delivery"]["issue_counts"]["route_unmeasured_count"] == 2
+    rows = [item for item in view["findings"] if item["code"] == "route_unmeasured"]
+    assert len(rows) == 2
+    assert {item["activity_id"] for item in rows} == {"t1", "t2"}
+    assert all("第 1 天" in item["message"] for item in rows)
 
 
 @pytest.mark.asyncio

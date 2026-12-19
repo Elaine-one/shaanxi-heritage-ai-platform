@@ -228,7 +228,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         if item.get("code") in {"opening_hours_conflict", "route_time_conflict"}
         and item_kinds.get(item.get("activity_id")) != "optional"
     ]
-    route_gap = bool(itinerary is not None and any(
+    route_gap = bool(any(item.get("code") == "route_unmeasured"
+                         for item in finding_rows)) or bool(itinerary is not None and any(
         item.kind == "transport"
         and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES
         and not item.route_record_id
@@ -295,14 +296,28 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     return_advisory = None
     if itinerary is not None and revision is not None:
         fact = return_fact if return_fact is not None else itinerary.return_fact()
+        endpoint_unverified = any(
+            item.get("code") == "return_unverified" for item in finding_rows)
         if fact is not None and fact.status in {"unclosed", "ambiguous"}:
-            return_advisory = {
-                "code": "return_unclosed",
-                "label": "返程尚未闭环",
-                "message": "返程还没有闭环（部分日期的地点归属未核实，或最后一天没有回到出发地）；"
-                           "报告可能只保存为 partial，或因引用返程事实而保存失败。",
-                "next_step": "在对话中补一条从最后一站返回出发地的交通活动，或明确最后一天休息。",
-            }
+            if endpoint_unverified:
+                # 有返程交通但终点城市归属未核实：如实标注，不催用户补返程，
+                # 也不计入 pending_count（return_unverified 属 verification）。
+                return_advisory = {
+                    "code": "return_unclosed",
+                    "label": "返程地点归属待核实",
+                    "message": "返程交通已安排，但返程终点的城市归属尚未核实；"
+                               "报告会如实标注，不阻塞生成预览。",
+                    "next_step": "在对话中明确返程终点城市，或补充该地点的核实记录；"
+                                 "若返程确有调整，请更新最后一天的返程交通。",
+                }
+            else:
+                return_advisory = {
+                    "code": "return_unclosed",
+                    "label": "返程尚未闭环",
+                    "message": "最后一天没有回到出发地，也没有明确的返程交通；"
+                               "报告可能只保存为 partial，或因引用返程事实而保存失败。",
+                    "next_step": "在对话中补一条从最后一站返回出发地的交通活动，或明确最后一天休息。",
+                }
     advisories = []
     if itinerary is not None and missing_days:
         planned = "、".join(str(index) for index in day_indices) or "无"
@@ -352,7 +367,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         item for item in finding_rows
         if finding_category(item.get("code")) == "verification"
         and item.get("code") not in {
-            "route_unmeasured", "core_experience_unverified", *_CONTINUITY_CODES}
+            "route_unmeasured", "core_experience_unverified",
+            "return_unverified", "return_place_unverified", *_CONTINUITY_CODES}
     ]
     if other_verification:
         advisories.append({
@@ -507,6 +523,31 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
             row["category"] = finding_category(item.code)
             findings.append(row)
         if isinstance(report_prediction, dict):
+            coverage = report_prediction.get("route_coverage")
+            if isinstance(coverage, Mapping) and coverage.get("rows") is not None:
+                # 与报告同一口径：itinerary.findings() 只按“无 route_record_id”
+                # 生成 route_unmeasured，这里改用报告侧的未测量活动重建，把
+                # “有记录但缺有效测量”的段也计入，同一活动不重复计数。
+                findings = [item for item in findings
+                            if item.get("code") != "route_unmeasured"]
+                seen_ids = set()
+                for row in coverage.get("rows") or ():
+                    if not isinstance(row, Mapping):
+                        continue
+                    activity_id = row.get("activity_id")
+                    if activity_id and activity_id in seen_ids:
+                        continue
+                    if activity_id:
+                        seen_ids.add(activity_id)
+                    day = row.get("day", row.get("day_index"))
+                    title = str(row.get("title") or "交通").strip()
+                    findings.append({
+                        "code": "route_unmeasured",
+                        "day_index": day,
+                        "activity_id": activity_id,
+                        "message": f"第 {day} 天「{title}」尚无有效路线测量依据",
+                        "category": finding_category("route_unmeasured"),
+                    })
             for issue in report_prediction.get("route_time_conflicts") or ():
                 if not isinstance(issue, dict):
                     continue
@@ -525,9 +566,8 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
                     "code": "core_experience_unverified",
                     "day_index": row.get("day"),
                     "activity_id": row.get("activity_id"),
-                    "message": (f"第 {row.get('day')} 天「{title}」的演出/场次尚未核实；"
-                                "请先查官方排期或可预约信息，无法核实时主动研究可行替代"
-                                "方案并说明证据与不确定性"),
+                    "message": (f"第 {row.get('day')} 天「{title}」的演出/场次尚未核实，"
+                                "行程时间仅供参考，出发前请以场馆官方公告为准"),
                     "category": finding_category("core_experience_unverified"),
                 })
         return_day = return_fact.day_index

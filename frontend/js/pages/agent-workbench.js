@@ -1028,8 +1028,9 @@
                 box.replaceChildren();
                 const blocked = document.createElement('p');
                 blocked.className = 'c71-report-blocker';
-                blocked.textContent = blockers[0].message
-                    + (blockers[0].next_step ? `（${blockers[0].next_step}）` : '');
+                // next_step 是给模型的内部执行指引，不渲染给用户；只有 blocker
+                // 没有 message 时才用它兜底，避免把内部指令泄露到页面。
+                blocked.textContent = blockers[0].message || blockers[0].next_step || '';
                 box.append(blocked);
                 return;
             }
@@ -1096,7 +1097,8 @@
                 const blocker = delivery.blockers[0];
                 const note = document.createElement('p');
                 note.className = 'c71-report-blocker';
-                note.textContent = `${blocker.message}${blocker.next_step ? ' ' + blocker.next_step : ''}`;
+                // 同上：只显示用户向 message，next_step 仅供模型执行。
+                note.textContent = blocker.message || blocker.next_step || '';
                 box.append(note);
             }
             if (model.assessmentText) {

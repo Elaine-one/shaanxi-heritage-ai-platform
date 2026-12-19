@@ -313,6 +313,74 @@ _ACTIONABLE_FINDING_CODES = frozenset({
 #: 报告与工作稿共同口径：只有这两类交通方式有 provider 路线测量契约。
 REQUIRED_ROUTE_MEASUREMENT_MODES = frozenset({"driving", "public_transit"})
 
+
+def _place_core_name(name) -> str:
+    """轻量地名核心：只去掉末尾的 市/区/县，不做联网归属解析。"""
+    value = str(name or "").strip()
+    for suffix in ("市", "区", "县"):
+        if value.endswith(suffix) and len(value) > len(suffix):
+            return value[:-len(suffix)]
+    return value
+
+
+def _return_attempt_destination(plan: "ActivityPlan", departure: Place | None) -> str | None:
+    """识别“返程交通已安排、终点归属未核实”的终点名。
+
+    结构性归属回退把未知归属按地点身份当异地，返程段因此不会进入
+    ``segments``，相关记录落在 ``structural_days`` 而非 ``unverified_days``。
+    这里只识别“存在一条以出发地城市为意图终点的交通段”，不把城市归属
+    当作已知；没有这种交通段时保持 ``None``，让调用方继续报“尚未安排返程”。
+
+    判定只用地名本身：去掉末尾 市/区/县 后，目的地核心名以出发地核心名
+    开头（如「西安北站」以「西安」开头）且两者不完全相同，即视为返程意图
+    终点。这不依赖 provider 归属记录，也不宣称终点已核实属于出发地城市。
+    """
+    if departure is None:
+        return None
+    dep_name = str(departure.name or "").strip()
+    dep_id = str(departure.place_id or "").strip()
+    if not dep_name:
+        return None
+    dep_core = _place_core_name(dep_name)
+    from Agent.domain.itinerary.place_identity import place_relation
+    last = None
+    for day in plan.days:
+        for item in day.items:
+            if item.kind != "transport" or item.destination is None:
+                continue
+            name = str(item.destination.name or "").strip()
+            if not name or (dep_id and str(item.destination.place_id or "").strip() == dep_id):
+                continue
+            dest_core = _place_core_name(name)
+            starts_with = bool(dep_core and dest_core.startswith(dep_core))
+            if name == dep_name:
+                continue  # 与出发地完全相同，不属于“归属未核实的返程尝试”
+            if (starts_with or place_relation(dep_name, name) in {"same", "contains"}):
+                last = name
+    return last
+
+
+def _return_unverified_place(plan: "ActivityPlan", fact, departure: Place | None) -> str | None:
+    """返程终点名：最后一段 return_place → 未核实/歧义日 place → 返程尝试终点。"""
+    for row in reversed(tuple(getattr(fact, "segments", ()) or ())):
+        place = str(row.get("return_place") or "").strip()
+        if place:
+            return place
+    for group in (getattr(fact, "ambiguous_days", ()) or (),
+                  getattr(fact, "unverified_days", ()) or ()):
+        for row in reversed(tuple(group)):
+            place = str(row.get("place") or "").strip()
+            if place:
+                return place
+    attempt = _return_attempt_destination(plan, departure)
+    if attempt:
+        return attempt
+    for row in reversed(tuple(getattr(fact, "structural_days", ()) or ())):
+        place = str(row.get("place") or "").strip()
+        if place:
+            return place
+    return None
+
 #: 正式交付的核心结构化缺口口径（框架阶段允许保留，报告与就绪据此降级预览）：
 #: - 需要具体地点：heritage/poi/dining/lodging；optional 是可跳过候选，rest 无需地点；
 #:   dining 允许自由用餐/区域候选（不强制具体 POI），故不列为硬性地点缺口；
@@ -898,8 +966,22 @@ class ActivityPlan(Value):
         elif self.round_trip_required:
             fact = return_fact if return_fact is not None else self.return_fact()
             if fact.status in {"absent", "unclosed"}:
-                findings.append(Finding(code="return_missing",
-                    message="尚未安排返回出发地的明确交通"))
+                # 有返程交通/到达尝试但终点归属未核实，与真正没有返程安排
+                # 是两回事：前者是 verification，后者才是需要用户动作的 decision。
+                unverified_endpoint = (
+                    fact.status == "unclosed"
+                    and fact.reason == "trip_unclosed"
+                    and bool(fact.ambiguous_days or fact.unverified_days
+                             or _return_attempt_destination(self, self.departure)))
+                if unverified_endpoint:
+                    place = _return_unverified_place(self, fact, self.departure)
+                    findings.append(Finding(
+                        code="return_unverified",
+                        message=(f"返程交通已安排，但返程终点「{place or '目的地'}」"
+                                 "的城市归属尚未核实；报告会如实标注")))
+                else:
+                    findings.append(Finding(code="return_missing",
+                        message="尚未安排返回出发地的明确交通"))
             elif fact.status == "ambiguous":
                 places = "、".join(sorted({str(row.get("place") or "未知地点")
                                           for row in fact.ambiguous_days or fact.unverified_days}))[:200]

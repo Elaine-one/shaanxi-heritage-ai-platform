@@ -80,6 +80,25 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
                     "activity_id": item.get("activity_id"),
                     "message": item.get("schedule_note"),
                 })
+    # 报告侧的未测量口径包含“有路线记录但缺有效测量”的段；工作台读模型
+    # 用同一份报告事实重建 findings，这里补进计数，避免 artifact metadata
+    # 比工作台少算。同一活动只计一次。
+    counted_route_ids = {row.get("activity_id") for row in rows
+                         if row.get("code") == "route_unmeasured"}
+    for row in ((facts or {}).get("route") or {}).get("unverified") or ():
+        if not isinstance(row, Mapping):
+            continue
+        activity_id = row.get("activity_id")
+        if not activity_id or activity_id in counted_route_ids:
+            continue
+        counted_route_ids.add(activity_id)
+        rows.append({
+            "code": "route_unmeasured",
+            "day_index": row.get("day", row.get("day_index")),
+            "activity_id": activity_id,
+            "message": (f"第 {row.get('day')} 天「{row.get('title') or '交通'}」"
+                        "尚无有效路线测量依据"),
+        })
     for row in supplementary_conflicts or ():
         if isinstance(row, Mapping) and not row.get("optional"):
             rows.append({

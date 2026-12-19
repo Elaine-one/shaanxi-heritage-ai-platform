@@ -19,6 +19,7 @@ from Agent.orchestration.simplified_report import (
     assess_report,
     build_report_days,
     build_trip_facts,
+    route_coverage_summary,
 )
 
 _MAX_RESEARCH_RECORDS = 200
@@ -341,6 +342,7 @@ def predict_report_readiness(plan_payload, research_records):
         "optional_conflicts": list(details.get("optional_conflicts") or ()),
         "route_time_conflicts": list(
             ((facts.get("route") or {}).get("route_time_conflicts") or ())),
+        "route_coverage": route_coverage_summary(facts),
         "route_durations": {
             row.get("activity_id"): row.get("duration_minutes")
             for row in ((facts.get("route") or {}).get("rows") or ())

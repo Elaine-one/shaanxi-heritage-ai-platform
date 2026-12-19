@@ -22,7 +22,8 @@ def activity(kind="rest", title="休息", **fields):
 
 
 def transport(origin, destination, **fields):
-    return activity("transport", "移动", origin=place(origin), destination=place(destination), mode="driving", **fields)
+    fields.setdefault("mode", "driving")
+    return activity("transport", "移动", origin=place(origin), destination=place(destination), **fields)
 
 
 def parse(days, **fields):
@@ -52,6 +53,74 @@ def test_return_without_explicit_transport_is_not_known():
     assert fact.status == "unclosed"
     assert fact.reason == "return_activity_missing"
     assert any(x.code == "return_missing" for x in plan.findings())
+
+
+def test_trip_unclosed_with_return_attempt_is_unverified_not_missing():
+    """已有返程铁路但终点城市归属未核实：不再误报“尚未安排返程”。"""
+    from Agent.domain.itinerary.return_facts import PlaceScope, derive_return_fact
+    plan = parse([
+        dict(day_index=1, items=[transport("西安", "延安站", mode="rail")]),
+        dict(day_index=2, items=[
+            activity("poi", "延安市区游览", place=place("延安市区")),
+            transport("延安站", "西安北站", mode="rail"),
+        ]),
+    ], departure=place("西安"), requested_days=2, round_trip_required=True)
+    fact = derive_return_fact(plan, PlaceScope.structural(departure_city="西安"))
+    assert fact.status == "unclosed" and fact.reason == "trip_unclosed"
+    findings = plan.findings(return_fact=fact)
+    missing = [f for f in findings if f.code == "return_missing"]
+    assert not missing
+    unverified = next(f for f in findings if f.code == "return_unverified")
+    assert "返程交通已安排" in unverified.message
+    assert "西安北站" in unverified.message
+    assert "归属尚未核实" in unverified.message
+    assert "尚未安排返回出发地的明确交通" not in unverified.message
+
+
+def test_structural_fallback_destination_station_is_return_unverified():
+    """验收现场：departure=西安市、终点=西安北站、无归属记录（structural）。"""
+    from Agent.domain.itinerary.return_facts import PlaceScope, derive_return_fact
+    plan = parse([
+        dict(day_index=1, items=[transport("西安市", "延安站", mode="rail")]),
+        dict(day_index=2, items=[transport("延安站", "西安北站", mode="rail")]),
+    ], departure=place("西安市"), requested_days=2, round_trip_required=True)
+    fact = derive_return_fact(plan, PlaceScope.structural(departure_city="西安市"))
+    assert fact.status == "unclosed" and fact.reason == "trip_unclosed"
+    messages = [f.message for f in plan.findings(return_fact=fact)]
+    assert not any("尚未安排返回出发地的明确交通" in m for m in messages)
+    assert any(f.code == "return_unverified" and "西安北站" in f.message
+               for f in plan.findings(return_fact=fact))
+
+
+def test_truly_missing_return_keeps_return_missing_wording():
+    plan = parse([
+        dict(day_index=1, items=[transport("西安", "延安站")]),
+        dict(day_index=2, items=[activity("rest", "住宿延安", place=place("延安市区"))]),
+    ], departure=place("西安"), requested_days=2, round_trip_required=True)
+    fact = plan.return_fact()
+    assert fact.status == "unclosed" and fact.reason == "trip_unclosed"
+    missing = next(f for f in plan.findings(return_fact=fact)
+                   if f.code == "return_missing")
+    assert "尚未安排返回出发地的明确交通" in missing.message
+
+
+def test_verified_return_endpoint_is_known_without_finding():
+    from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope, derive_return_fact
+    plan = parse([
+        dict(day_index=1, items=[transport("西安", "延安站", mode="rail")]),
+        dict(day_index=2, items=[transport("延安站", "西安北站", mode="rail")]),
+    ], departure=place("西安"), requested_days=2, round_trip_required=True)
+    scope = PlaceScope(
+        regions={
+            "西安": PlaceRegion(city="西安", province="陕西省", confidence="verified"),
+            "延安站": PlaceRegion(city="延安", province="陕西省", confidence="verified"),
+            "西安北站": PlaceRegion(city="西安", province="陕西省", confidence="verified"),
+        },
+        departure_city="西安", departure_province="陕西省", fallback="unknown")
+    fact = derive_return_fact(plan, scope)
+    assert fact.status == "known"
+    assert not [f for f in plan.findings(return_fact=fact)
+                if f.code in {"return_missing", "return_unverified"}]
 
 
 def test_free_dining_without_place_is_not_a_place_finding():

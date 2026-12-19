@@ -20,6 +20,7 @@ from Agent.orchestration.simplified_report import (
     _requirement_value,
     assessment_label,
     ReportSections,
+    route_coverage_summary,
 )
 
 PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-2"
@@ -327,6 +328,19 @@ def _route_summary(facts) -> str:
     rail_count = int(route.get("rail_advisory_count") or 0)
     unverified = route.get("unverified") or []
     region_only = bool(route.get("region_level_only"))
+    coverage = route_coverage_summary(facts)
+    # 有记录但缺有效测量 = 全部未测量 - 完全缺路线记录，覆盖 measurement_missing、
+    # unavailable、mode/direction mismatch 等，保证 N = X + Y。
+    with_record_count = (coverage["route_unmeasured_count"]
+                         - coverage["route_record_missing_count"])
+    unmeasured_detail = (
+        f"{coverage['route_unmeasured_count']} 段路线未测量"
+        f"（{coverage['route_record_missing_count']} 段缺路线记录，"
+        f"{with_record_count} 段有记录但缺有效测量）")
+    if coverage["rail_advisory_count"]:
+        unmeasured_detail += (
+            f"；铁路 {coverage['rail_advisory_count']} 段以 12306 为准，未纳入统计")
+    unmeasured_detail += "。"
     measured = []
     if distance_count:
         measured.append(f"{distance_count} 段有里程，合计约 {total_km:g} 公里")
@@ -359,7 +373,7 @@ def _route_summary(facts) -> str:
             detail_text = f"（{'，'.join(details)}）" if details else ""
             if provider_count == verified_count:
                 text = (f"已获取地图路线估算 {provider_count} 段{detail_text}；"
-                        f"另有 {len(unverified)} 段路线待核实，不计入统计。")
+                        f"另有 {unmeasured_detail}")
             else:
                 unknown_count = int(route.get("unknown_count") or 0)
                 synthetic_count = int(route.get("synthetic_count") or 0)
@@ -371,9 +385,9 @@ def _route_summary(facts) -> str:
                 if synthetic_count:
                     mix.append(f"测试构造 {synthetic_count} 段")
                 text = (f"已测量 {verified_count} 段（{'，'.join(mix)}）{detail_text}；"
-                        f"另有 {len(unverified)} 段路线待核实，不计入统计。")
+                        f"另有 {unmeasured_detail}")
         else:
-            text = f"路线尚未核验：{len(unverified)} 段路线待核实，不计入统计。"
+            text = f"路线尚未核验：{unmeasured_detail}"
         if unverified:
             sample = "；".join(
                 f"第 {row.get('day')} 天「{row.get('title')}」" for row in unverified[:3])
