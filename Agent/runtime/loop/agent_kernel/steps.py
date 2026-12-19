@@ -94,6 +94,7 @@ from Agent.runtime.middlewares.loop_detection import (
     parse_overrides,
 )
 from .adapter import ASK_USER_TOOL_NAME, response_view_from_message
+from .ask import invalid_ask_result
 from .context import KernelContext
 from .execution import (
     build_tool_execution_context,
@@ -242,6 +243,43 @@ def _stage_allowed_tools(rt, task):
         # 运行期不限制时，阶段白名单就是唯一限制（不能因为 None 而放行全量）。
         return stage
     return tuple(name for name in allowed if name in stage)
+
+
+#: 保存窗口可用的工具面：编辑、读取当前工作稿、提问与收藏。
+#: 规划已激活且尚无任何工作版本、墙钟已过半时，研究类工具暂时收起，
+#: 先把已经掌握的内容保存成可继续编辑的行程，再恢复研究补齐细节。
+#: 这不是固定轮次：只看 owner 状态（有无工作版本）与本 Run 剩余墙钟。
+_SAVE_WINDOW_TOOLS = frozenset({
+    *EDIT_TOOL_NAMES,
+    "start_planning",
+    "update_draft",
+    READ_WORKING_DRAFT,
+    ASK_USER_TOOL_NAME,
+    "get_favorites",
+})
+
+
+def _save_window_active(rt, state: Mapping[str, Any], deadline) -> bool:
+    """是否进入“先保存再研究”窗口（仅规划激活且零工作版本）。"""
+    if not state.get("planning_active") or state.get("planning_has_revision"):
+        return False
+    wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
+    if wall <= 0:
+        return False
+    try:
+        remaining = (deadline - utc_now()).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return remaining <= wall * 0.5
+
+
+def _save_window_tools(allowed, *, active: bool):
+    """保存窗口内的工具面；窗口外原样返回（不增加任何限制）。"""
+    if not active:
+        return allowed
+    if allowed is None:
+        return tuple(sorted(_SAVE_WINDOW_TOOLS))
+    return tuple(sorted(set(allowed) & _SAVE_WINDOW_TOOLS))
 
 
 def _reject_disallowed_calls(calls, effective_tools):
@@ -604,9 +642,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         working = dict(state)
         # 先同步原始历史，即使为空也创建归档头。暂停时间不计入执行截止时间。
         history_now = working.get("model_history") or []
-        archived = sync_execution_archive(ctx, working, history_now,
-                                          deadline=datetime.fromisoformat(
-                                              _extend_deadline_over_pause(working)))
+        archived = sync_execution_archive(ctx, working, history_now)
         if archived > len(history_now):
             from Agent.runtime.execution_archive import archive_error
 
@@ -1070,11 +1106,10 @@ class AgentStepsMiddleware(AgentMiddleware):
 
                 output = unpack_output(dict(working), cached)
                 _validate_stage_output(dict(working), output, node="context_step")
-                # 旧 cached 分支同款：时限已到不重放阶段结果。
+                # 旧 cached 分支同款：时限已到不重放阶段结果。交由模型前
+                # 闸门体面收尾，不能把已提交的阶段结果变成 FAILED。
                 if _deadline(working) <= utc_now():
-                    raise HarnessRuntimeError.from_error(
-                        code=ErrorCode.RUN_LIMIT_EXCEEDED,
-                        message="原执行时限已到，未重放阶段结果")
+                    return {}
                 return output
         output = await self._run_prepare_context(working, ctx)
         if receipt_key is not None:
@@ -1130,6 +1165,9 @@ class AgentStepsMiddleware(AgentMiddleware):
             return {**policy}
         provider_output_limit = resolve_provider_output_tokens(
             rt.model, capped_output_limit)
+        prepare_tools = _save_window_tools(
+            _stage_allowed_tools(rt, task),
+            active=_save_window_active(rt, working, deadline))
         request = ModelRequest(thread_id=ctx.thread_id, run_id=ctx.run_id,
             actor_user_id=rt.actor_user_id, context=rt.context,
             user_input=str(working.get("user_input") or ""),
@@ -1137,7 +1175,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             context_checkpoint=checkpoint, auxiliary_usage=rt.auxiliary,
             usage_receipts=rt.usage_receipts,
             remaining_model_steps=step_limit - steps, is_cancelled=rt.is_cancelled,
-            context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
+            context_event_sink=event, allowed_tools=prepare_tools,
             task_key=task.key if task else None,
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
             budget=ModelBudget(remaining, provider_output_limit,
@@ -1177,13 +1215,23 @@ class AgentStepsMiddleware(AgentMiddleware):
         _scope_stage(ctx, state, "model_step", model_steps)
         rt = ctx.rt
         deadline = _deadline(state)
+        if utc_now() > deadline:
+            # 步骤之间（例如工具批或归档提交）耗尽墙钟：与调用前闸门同一
+            # 体面收尾口径，不能把已提交的成果/恢复契约落成 FAILED。
+            note = _wall_clock_gate_note(task, state)
+            terminal = _gate_terminal_payload(task)
+            saved_task = task is not None and task.status in SAVED_TASK_STATUSES
+            return AIMessage(content=note, response_metadata={
+                "heritage_done": True, "heritage_note": note,
+                "heritage_terminal": terminal,
+                **({} if saved_task else {"heritage_budget_exhausted": True})})
         _check_limits(rt, run_id=ctx.run_id, model_steps=model_steps,
                       model_step_limit=model_step_limit, deadline=deadline,
                       total_tokens=int(state.get("total_tokens", 0)))
         # 归档前置同步 + ahead 检查（旧 recorded_stage 对 durable 阶段的
         # 语义：归档领先于状态即 corruption，先于模型调用拦截）。
         archived = sync_execution_archive(ctx, state,
-                                          state.get("model_history") or [], deadline=deadline)
+                                          state.get("model_history") or [])
         if archived > len(state.get("model_history") or []):
             from Agent.runtime.execution_archive import archive_error
 
@@ -1357,6 +1405,12 @@ class AgentStepsMiddleware(AgentMiddleware):
         facts_note = None if task is not None else _execution_facts_note(state, deadline)
         if facts_note:
             request_notes.append(system_note_entry(facts_note))
+        save_window = _save_window_active(rt, state, deadline)
+        if save_window:
+            request_notes.append(system_note_entry(
+                "〔先保存再研究〕本轮已用超过一半时间且尚无已保存行程："
+                "研究类工具暂时收起。请立即用编辑工具保存当前可用框架"
+                "（缺口可留待核实，不要保存空白占位），保存成功后再继续补充。"))
 
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
         # 跟踪模型调用中尚无终态回执的预留，用于失败后的保守记账。
@@ -1413,7 +1467,8 @@ class AgentStepsMiddleware(AgentMiddleware):
             remaining_wall_clock_seconds=max(
                 0.0, (deadline - utc_now()).total_seconds()),
             usage_receipts=rt.usage_receipts,
-            allowed_tools=_stage_allowed_tools(rt, task),
+            allowed_tools=_save_window_tools(
+                _stage_allowed_tools(rt, task), active=save_window),
             task_key=task.key if task else None,
             stream_sink=(emit_stream_delta if stream_visible else None),
             thinking_sink=(emit_thinking_delta if rt.expose_thinking else None),
@@ -1572,7 +1627,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         if history is None:
             history = state.get("model_history") or []
         if history:
-            sync_execution_archive(ctx, state, history, deadline=_deadline(state))
+            sync_execution_archive(ctx, state, history)
         return updates or None
 
     async def _after_model(self, state, runtime):
@@ -1986,7 +2041,11 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 只按运行期全量放行会让报告阶段仍可执行白名单外的
         # update_draft/start_planning——白名单形同虚设。
         # task 由 after_model 传入：避免每轮重复查库（含 digest 读取）。
-        effective_tools = _stage_allowed_tools(rt, task)
+        # schema 披露与执行门使用同一保存窗口投影：窗口内模型即使从旧历史
+        # 发出研究调用，也不会绕过执行门真正联网查询。
+        effective_tools = _save_window_tools(
+            _stage_allowed_tools(rt, task),
+            active=_save_window_active(rt, state, _deadline(state)))
         call_objs = [
             ToolCallRequest(tool_call_id=str(call["tool_call_id"]),
                             name=str(call["name"]),
@@ -2026,6 +2085,19 @@ class AgentStepsMiddleware(AgentMiddleware):
         plan: dict[str, Any] = {}
         for call in call_objs:
             plan[call.tool_call_id] = {"kind": "scheduled", "call": _tool_call_to_dict(call)}
+        # 模型直调 ask_user 且参数未通过 provider 校验：批计划必须回传与
+        # AskInterceptMiddleware 相同的可纠正文案，不能落到 executor 的
+        # “工具不存在”（否则模型会误判提问能力不可用）。
+        for call in call_objs:
+            if call.name != ASK_USER_TOOL_NAME:
+                continue
+            plan[call.tool_call_id] = {
+                "kind": "reject", "call": _tool_call_to_dict(call),
+                "result": _tool_result_to_dict(ToolResult(
+                    tool_call_id=call.tool_call_id, name=call.name, ok=False,
+                    error_message=json.dumps(invalid_ask_result(), ensure_ascii=False),
+                    error_code=ErrorCode.VALIDATION_ERROR, retryable=False)),
+            }
         # capability 策略（B07-C4）：不在阶段允许集合的调用不到达 executor。
         # 必须用 effective_tools（阶段交集），不能用 rt.allowed_tools（运行期
         # 全量）——否则报告阶段可执行白名单外的 update_draft/start_planning。

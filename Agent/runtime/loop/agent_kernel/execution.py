@@ -132,9 +132,14 @@ def resolve_archive(ctx, state: Mapping[str, Any]):
     return archive
 
 
-def sync_execution_archive(ctx, state: Mapping[str, Any], entries, *, deadline) -> int:
+def sync_execution_archive(ctx, state: Mapping[str, Any], entries) -> int:
     """归档同步（旧 ``sync_archive`` 的逐条对应：前缀冲突即 corruption、
-    提交后复查取消与时限；失败一律 archive_error，不静默降级）。
+    提交后复查取消；失败一律 archive_error，不静默降级）。
+
+    归档已经提交后再以墙钟超限抛错，会把已提交的历史连同同节点的终态/
+    恢复契约一起变成 FAILED（真实验收 2026-12-19：正文已提示可「继续」，
+    Run 却因归档提交后超时落成 failed）。时限由下一次模型调用前的统一
+    闸门负责体面收尾，这里只保证归档与取消语义。
 
     返回归档当前条数（供 ahead 检查）。"""
     rt = ctx.rt
@@ -147,9 +152,6 @@ def sync_execution_archive(ctx, state: Mapping[str, Any], entries, *, deadline) 
             execution_token=(rt.execution_context or {}).get("_run_execution_token"),
             entries=list(entries or []))
         _check_cancelled(ctx)
-        if utc_now() > deadline:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED,
-                message="执行归档提交时已超过本轮时限，原记录及费用已保留")
         return head.count
     except HarnessRuntimeError:
         raise
@@ -232,12 +234,16 @@ async def execute_journaled_call(
             record_tool_result(ctx, result, round_index=round_index, emitted=emitted)
             return result
         context = dict(tool_execution_context)
+        # 工具超时/重试不得越过 Run 墙钟：留 10s 给收尾投影与终态提交。
+        tool_deadline_seconds = max(
+            0.1, (deadline - utc_now()).total_seconds() - 10.0)
         result = await rt.executor.execute_one(call, retry_limit=rt.limits.tool_retry_limit,
             retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
             retry_factor=float(rt.limits.tool_retry_factor),
             retry_max_delay_seconds=float(rt.limits.tool_retry_max_delay_seconds),
             actor_user_id=rt.actor_user_id, thread_id=ctx.thread_id, run_id=ctx.run_id,
-            execution_context=context, is_cancelled=rt.is_cancelled)
+            execution_context=context, is_cancelled=rt.is_cancelled,
+            deadline_seconds=tool_deadline_seconds)
         if rt.tool_journal is not None:
             await rt.tool_journal.finish(key, fingerprint=fingerprint, attempt_id=rt.execution_attempt,
                 outcome={"result": _tool_result_to_dict(result), "auxiliary_tokens": local_usage.tokens,

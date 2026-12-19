@@ -914,6 +914,13 @@ class TestDirectAskUserIsCorrectable:
         assert tool_messages, "模型直调 ask_user 必须收到工具错误结果"
         content = str(tool_messages[-1].content)
         assert "参数未通过校验" in content and "questions" in content
+        # 模型实际看到的历史（pending_tool_results 投影）也必须是纠正文案；
+        # executor 的“工具不存在”会让模型误判提问能力不可用。
+        exchange = [entry for entry in final["model_history"]
+                    if entry.get("kind") == "tool_exchange"][-1]
+        result = exchange["results"][-1]
+        visible = str(result.get("error_message") or result.get("content") or "")
+        assert "提问卡能力正常" in visible and "工具不存在" not in visible
 
     def test_synthetic_ask_user_without_site_still_fails_closed(self):
         """合成调用（ask_user_ 前缀）缺现场 = 真装配错误 → CHECKPOINT_FAILURE。"""
@@ -1342,6 +1349,23 @@ class TestWallClockGateBehavior:
         assert "继续" in note
         # 仍在活动墙钟内（10s 后到期），不是被过期检查抛错
         assert final.get("__error__") is None
+
+    def test_expired_deadline_between_steps_stops_gracefully(self):
+        """步骤之间已过截止点（工具批/归档耗时）也必须体面收尾，不落 FAILED。
+
+        历史真机：正文已提示可「继续」，但归档提交后的时限复查抛错，
+        整个 Run 被映射为 failed 并丢失 resume_kind。现在统一由模型前
+        闸门输出时间不足说明与预算中断标记。
+        """
+        model = FakeModel([ModelResponse(content="不应被调用", done=True)])
+        graph, adapter, ctx, store = _make_kernel(model)
+        state = initial_agent_state(user_input="继续完善行程", deadline_seconds=-1)
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        assert model.steps_taken == 0
+        assert final.get("__error__") is None
+        assert final["budget_exhausted"] is True
+        note = final["content_parts"][-1]
+        assert "时间上限前剩余时间不足" in note and "继续" in note
 
     def test_remaining_time_keeps_full_step_output_budget(self):
         """墙钟只做是否发起调用的闸门；不再按 35 tok/s 压缩单步输出。"""
@@ -1926,3 +1950,70 @@ def test_nonexistent_update_activity_target_resolved_by_later_success():
     receipts = final["working_receipts"]
     assert "unresolved_edit_failures" not in receipts
     ensure_no_unresolved_edits(receipts)
+
+
+class TestPlanningSaveWindow:
+    """规划已激活且零工作版本、墙钟过半：先保存再研究（状态派生，非固定轮次）。"""
+
+    @staticmethod
+    def _run(initial, responses, tools=None, capture=None):
+        model = FakeModel(responses, on_step=capture)
+        graph, adapter, ctx, store = _make_kernel(model, tools=tools or [])
+        final = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
+        return final, store
+
+    def test_window_hides_research_tools_and_adds_note(self):
+        seen = []
+        final, store = self._run(
+            initial_agent_state(user_input="帮我规划两日行程",
+                                deadline_seconds=100, planning_active=True),
+            [ModelResponse(content="先保存框架。", done=True, token_usage=1)],
+            tools=[make_tool("replace_itinerary_days",
+                             lambda **kwargs: {"working_revision_id": "rev-1"}),
+                   make_tool("lookup_travel_route", lambda **kwargs: {"ok": True})],
+            capture=lambda request: seen.append(request),
+        )
+        allowed = seen[0].allowed_tools
+        assert allowed is not None
+        assert "replace_itinerary_days" in allowed
+        assert "lookup_travel_route" not in allowed
+        history = seen[0].model_history or ()
+        assert "先保存再研究" in "".join(
+            str(entry.get("content") or "") for entry in history
+            if isinstance(entry, dict))
+        assert final["terminal_payload"] == {}
+
+    def test_window_does_not_apply_when_revision_exists(self):
+        seen = []
+        final, store = self._run(
+            initial_agent_state(user_input="继续完善行程", deadline_seconds=100,
+                                planning_active=True, planning_has_revision=True),
+            [ModelResponse(content="继续研究。", done=True, token_usage=1)],
+            tools=[make_tool("lookup_travel_route", lambda **kwargs: {"ok": True})],
+            capture=lambda request: seen.append(request),
+        )
+        assert seen[0].allowed_tools is None
+        assert final["terminal_payload"] == {}
+
+    def test_window_rejects_research_call_at_execution_gate(self):
+        research_calls = []
+
+        async def research(**kwargs):
+            research_calls.append(kwargs)
+            return {"ok": True}
+
+        final, store = self._run(
+            initial_agent_state(user_input="帮我规划两日行程",
+                                deadline_seconds=100, planning_active=True),
+            [ModelResponse(tool_calls=[tool_call("r1", "lookup_travel_route",
+                                                origin="西安", destination="延安")],
+                           token_usage=1),
+             ModelResponse(content="先保存已有安排。", done=True, token_usage=1)],
+            tools=[make_tool("lookup_travel_route", research),
+                   make_tool("replace_itinerary_days",
+                             lambda **kwargs: {"working_revision_id": "rev-1"})],
+        )
+        assert research_calls == []
+        results = [event.payload for event in store.list_events("r1")
+                   if event.type is EventType.TOOL_RESULT]
+        assert results and results[0].get("ok") is False

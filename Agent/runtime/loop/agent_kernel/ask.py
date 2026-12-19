@@ -29,7 +29,26 @@ from Agent.runtime.errors import HarnessRuntimeError
 from ..support import _answer_text
 from .adapter import ASK_USER_TOOL_NAME
 
-__all__ = ["AskInterceptMiddleware"]
+__all__ = ["AskInterceptMiddleware", "invalid_ask_result"]
+
+
+def invalid_ask_result() -> dict:
+    """模型直调 ask_user 参数不合法时的可纠正结果（单一文案源）。
+
+    批计划直接执行工具时不经过 ``AskInterceptMiddleware``；若不在此处
+    复用同一文案，模型会收到 executor 的“工具不存在”，从而误判提问能力
+    不可用（真机 2026-10-31 复现）。"""
+    return {
+        "ok": False,
+        "error": "这次提问没有建立：参数未通过校验（提问卡能力正常）",
+        "next_step": (
+            "请二选一：单题用 question（字符串）；"
+            "一次问多个条件用 questions 数组，每项至少含 "
+            "id（本批唯一）与 prompt；options 为字符串数组"
+            "（最多 6 个），field 可选；**一批最多 4 题**，"
+            "条件更多就分两次问。不要同时给 question "
+            "和 questions。修正后立刻重试，不要在正文里列问题。"),
+    }
 
 
 class AskInterceptMiddleware(AgentMiddleware):
@@ -62,17 +81,7 @@ class AskInterceptMiddleware(AgentMiddleware):
             # 文案必须点明"能力可用、只是本次参数没通过"：否则模型会推断
             # "提问卡不可用"，退化成在正文里列问题（真机 2026-10-31 复现）。
             return ToolMessage(
-                content=json.dumps({
-                    "ok": False,
-                    "error": "这次提问没有建立：参数未通过校验（提问卡能力正常）",
-                    "next_step": (
-                        "请二选一：单题用 question（字符串）；"
-                        "一次问多个条件用 questions 数组，每项至少含 "
-                        "id（本批唯一）与 prompt；options 为字符串数组"
-                        "（最多 6 个），field 可选；**一批最多 4 题**，"
-                        "条件更多就分两次问。不要同时给 question "
-                        "和 questions。修正后立刻重试，不要在正文里列问题。"),
-                }, ensure_ascii=False),
+                content=json.dumps(invalid_ask_result(), ensure_ascii=False),
                 tool_call_id=call_id,
                 name=ASK_USER_TOOL_NAME,
             )

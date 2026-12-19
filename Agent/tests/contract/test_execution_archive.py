@@ -152,7 +152,13 @@ def test_waiting_checkpoint_requires_original_archive_or_preserves_legacy_mode(o
     asyncio.run(scenario())
 
 
-def test_archive_commit_cannot_hide_an_expired_execution_deadline(monkeypatch):
+def test_archive_commit_after_wall_clock_expiry_does_not_fail_completed_run(monkeypatch):
+    """归档提交耗时越过墙钟：已完成的模型结果必须保留，不能被翻成 FAILED。
+
+    真实验收 2026-12-19：正文已提示可「继续」，归档提交后的时限复查却把
+    Run 映射为 failed 并丢失终态/恢复契约。墙钟由下一次模型调用前闸门
+    负责体面收尾；归档提交本身成功即保留结果。
+    """
     from datetime import timedelta
     # A：归档同步的时钟源在内核 execution 模块。
     from Agent.core.contracts import utc_now as _utc_now
@@ -176,8 +182,8 @@ def test_archive_commit_cannot_hide_an_expired_execution_deadline(monkeypatch):
                 projector=RuntimeEventProjector(InMemoryRuntimeEventStore()), limits=for_testing(), is_cancelled=lambda: False,
                 actor_user_id="owner", tool_journal=journal, execution_archive=archive).run(
                     run_id="run", thread_id="thread", user_input="测试", context=ContextOutput(thread_id="thread", sections=[], total_tokens=0))
-            assert result.status is RunStatus.FAILED and result.total_tokens == 7
-            assert result.error.code.value == "RUN_LIMIT_EXCEEDED"
+            assert result.status is RunStatus.COMPLETED and result.total_tokens == 7
+            assert result.content == "原结果"
             assert archive.page(**SCOPE, start_index=0, limit=1).head.count == 1
         finally:
             await journal.aclose()

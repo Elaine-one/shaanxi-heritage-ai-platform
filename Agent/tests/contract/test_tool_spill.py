@@ -94,6 +94,39 @@ class TestApplyToolSpill:
         assert research_record_id({"content": preview}) == "rec-9f"
         assert not (store.root / "t1").exists()  # 不重复落盘
 
+    def test_search_tools_spill_keeps_names_for_promotion(self, tmp_path):
+        """search_tools 超阈值落盘后，matches 的名字仍可供工具晋升。
+
+        历史缺陷：spill 把整个发现结果换成预览，结算期再扫描已替换历史，
+        discovered_tools 找不到 matches[].name —— 模型看得到名字却永远
+        调不了（搜到但不可用）。schema 正文可以落盘，名字必须有界保留。
+        """
+        store = _store(tmp_path, threshold_chars=2000)
+        matches = [{
+            "name": f"tool_{index}",
+            "description": "D" * 600,
+            "input_schema": {"type": "object", "properties": {
+                "payload": {"type": "string", "description": "P" * 600}}},
+        } for index in range(8)]
+        found = ToolResult(tool_call_id="c1", name="search_tools", ok=True,
+                           content={"query": "编辑行程", "matches": matches})
+        content = apply_tool_spill(_stub_rt(store, threshold=2000),
+                                   _stub_ctx(), [found])[0].content
+        assert isinstance(content, dict) and content["spilled"] is True
+        assert [row["name"] for row in content["matches"]] == [
+            f"tool_{index}" for index in range(8)]
+        assert all("input_schema" not in row for row in content["matches"])
+        assert content["preview"]  # 完整 schema 仍可经 read_spill 读回
+        files = list((store.root / "t1" / "r1").glob("*.txt"))
+        assert len(files) == 1 and files[0].stem in content["preview"]
+
+        from Agent.runtime.tool_catalog import discovered_tools
+
+        history = [{"kind": "tool_exchange", "results": [{
+            "name": "search_tools", "ok": True, "content": content}]}]
+        assert discovered_tools(history) == tuple(
+            f"tool_{index}" for index in range(8))
+
     def test_read_tools_are_exempt(self, tmp_path):
         """组二审核 -1：读取类工具豁免——读回通道本身不得被二次 spill。"""
         store = _store(tmp_path)

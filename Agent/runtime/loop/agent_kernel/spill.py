@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Mapping
 
 from Agent.runtime.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
 from Agent.runtime.tools import ToolResult
@@ -92,6 +93,29 @@ def apply_tool_spill(rt, ctx, results: list[ToolResult]) -> list[ToolResult]:
         rendered = _rendered(result)
         if len(rendered) <= threshold:
             outgoing.append(result)
+            continue
+        if result.name == "search_tools" and isinstance(result.content, Mapping):
+            # 发现结果是工具晋升的唯一可信来源（``discovered_tools`` 只认
+            # ``matches[].name``）。整包落盘会把 matches 一起换掉，模型看得到
+            # 工具名却永远晋升不了它（搜到但调不了）。这里保留有界的
+            # name/description 供晋升，schema 正文照常落盘可 read_spill 读回。
+            spilled = store.spill(thread_id=ctx.thread_id, run_id=ctx.run_id,
+                                  content=rendered)
+            if spilled.kind == "inline":  # 防御：阈值口径不一致时不替换
+                outgoing.append(result)
+                continue
+            compact_matches = [
+                {"name": row["name"],
+                 **({"description": row["description"]}
+                    if isinstance(row.get("description"), str) else {})}
+                for row in result.content.get("matches", ())
+                if isinstance(row, Mapping) and isinstance(row.get("name"), str)
+            ]
+            compact = {key: value for key, value in result.content.items()
+                       if key != "matches"}
+            compact.update({"spilled": True, "preview": spilled.content,
+                            "matches": compact_matches})
+            outgoing.append(dataclasses.replace(result, content=compact))
             continue
         record_id = research_record_id({"content": result.content})
         if record_id is not None:

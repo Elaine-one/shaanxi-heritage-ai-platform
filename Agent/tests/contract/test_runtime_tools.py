@@ -69,6 +69,26 @@ class TestToolTimeoutAndRetry:
         assert result.ok is False
         assert "超时" in result.error_message
 
+    def test_deadline_caps_total_retry_chain(self):
+        """Run 剩余墙钟是工具调用（含重试/退避）的总预算，不能越过后硬失败。"""
+        import time
+
+        async def slow(**kwargs):
+            await asyncio.sleep(5)
+            return {}
+
+        ex = ToolExecutor([make_tool("slow", slow, timeout_seconds=30,
+                                     retryable=True)], default_timeout_seconds=30)
+        started = time.perf_counter()
+        result = asyncio.run(ex.execute_one(
+            tool_call("id1", "slow"), retry_limit=5,
+            retry_backoff_seconds=0.05, deadline_seconds=0.2))
+        elapsed = time.perf_counter() - started
+        assert result.ok is False
+        assert "超时" in result.error_message
+        assert elapsed < 1.5  # 远小于 5s×6 次尝试
+        assert result.attempt_count == 1  # 总预算耗尽后不再发起重试
+
     def test_retryable_tool_retries_then_succeeds(self):
         attempts = {"n": 0}
 

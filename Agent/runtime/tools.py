@@ -355,12 +355,18 @@ class ToolExecutor:
         execution_context: Mapping[str, Any] | None = None,
         run_id: str | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        deadline_seconds: float | None = None,
     ) -> ToolResult:
         """执行一次工具调用；timeout/retryable/关联键/授权全部在此集中。
 
         授权检查：若工具声明 ``permission_required``，执行前必须经
         ``PermissionProvider`` 判定通过；否则**不调用工具实现**、不产生成功
         TOOL_RESULT、不产生业务副作用，返回统一 ``THREAD_FORBIDDEN`` 错误。
+
+        ``deadline_seconds`` 是本次调用（含重试与退避）可用的总时长：调用方
+        传入 Run 剩余墙钟减去收尾预留，避免工具超时/重试链越过 Run 截止点，
+        把本可体面收尾的 Run 拖成硬失败。每次尝试的超时取工具声明值与剩余
+        总时长的较小者；总时长耗尽后不再发起新尝试。
         """
         rejection = self.preflight(call, actor_user_id=actor_user_id)
         if rejection is not None:
@@ -372,28 +378,48 @@ class ToolExecutor:
         max_delay = (retry_max_delay_seconds if retry_max_delay_seconds is not None
                      else self._retry_max_delay)
         timeout = timeout_seconds or tool.descriptor.timeout_seconds or self._default_timeout
+        deadline_at = (time.perf_counter() + max(0.0, float(deadline_seconds))
+                       if deadline_seconds is not None else None)
 
         kwargs = self._arguments(call.arguments, self._injectable(tool), actor_user_id=actor_user_id,
             thread_id=thread_id, run_id=run_id, execution_context=execution_context, is_cancelled=is_cancelled)
 
         last_error: Exception | None = None
         overall_started = time.perf_counter()
+        attempts = 0
         for attempt in range(limit + 1):
             if attempt > 0:
-                await asyncio.sleep(retry_delay_seconds(
+                delay = retry_delay_seconds(
                     attempt, initial=backoff, factor=factor, max_delay=max_delay,
                     key=call.tool_call_id or call.name,
-                ))
+                )
+                if deadline_at is not None:
+                    remaining = deadline_at - time.perf_counter()
+                    if remaining <= 0.01:
+                        last_error = TimeoutError(
+                            f"工具重试超出本轮剩余时间: {call.name}")
+                        break
+                    delay = min(delay, remaining)
+                await asyncio.sleep(delay)
+            attempt_timeout = timeout
+            if deadline_at is not None:
+                remaining = deadline_at - time.perf_counter()
+                if remaining <= 0.01:
+                    last_error = TimeoutError(
+                        f"工具执行超出本轮剩余时间: {call.name}")
+                    break
+                attempt_timeout = min(float(timeout), remaining)
+            attempts += 1
             try:
-                content = await asyncio.wait_for(tool.func(**kwargs), timeout=timeout)
+                content = await asyncio.wait_for(tool.func(**kwargs), timeout=attempt_timeout)
                 return ToolResult(
                     tool_call_id=call.tool_call_id, name=call.name, ok=True,
                     content=content,
                     duration_seconds=time.perf_counter() - overall_started,
-                    attempt_count=attempt + 1,
+                    attempt_count=attempts,
                 )
             except asyncio.TimeoutError:
-                last_error = TimeoutError(f"工具超时({timeout}s): {call.name}")
+                last_error = TimeoutError(f"工具超时({attempt_timeout}s): {call.name}")
             except HarnessRuntimeError as exc:
                 # Preserve actionable domain failures (version conflict, invalid
                 # reference, unavailable provider), not an opaque Python string.
@@ -421,7 +447,7 @@ class ToolExecutor:
             retryable=(last_error.retryable if isinstance(last_error, HarnessRuntimeError)
                        else tool.descriptor.retryable),
             duration_seconds=time.perf_counter() - overall_started,
-            attempt_count=attempt + 1,
+            attempt_count=max(1, attempts),
             details=(last_error.error.details if isinstance(last_error, HarnessRuntimeError)
                      else None),
         )
