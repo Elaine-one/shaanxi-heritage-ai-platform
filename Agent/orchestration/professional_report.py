@@ -314,7 +314,6 @@ def _route_summary(facts) -> str:
     transport_count = int(route.get("transport_count") or 0)
     distance_count = int(route.get("distance_count") or 0)
     duration_count = int(route.get("duration_count") or 0)
-    provider_km = float(route.get("provider_total_km") or 0)
     total_km = float(route.get("verified_total_km") or 0)
     total_minutes = float(route.get("verified_total_minutes") or 0)
     advisory_count = int(route.get("advisory_count") or 0)
@@ -347,12 +346,25 @@ def _route_summary(facts) -> str:
         if provider_count:
             details = []
             if distance_count:
-                details.append(f"{distance_count} 段有里程，约 {provider_km:g} 公里")
+                details.append(f"{distance_count} 段有里程，合计约 {total_km:g} 公里")
             if duration_count:
-                details.append(f"{duration_count} 段有耗时")
+                details.append(f"{duration_count} 段有耗时，合计约 {total_minutes:g} 分钟")
             detail_text = f"（{'，'.join(details)}）" if details else ""
-            text = (f"已获取地图路线估算 {provider_count} 段{detail_text}；"
-                    f"另有 {len(unverified)} 段路线待核实，不计入统计。")
+            if provider_count == verified_count:
+                text = (f"已获取地图路线估算 {provider_count} 段{detail_text}；"
+                        f"另有 {len(unverified)} 段路线待核实，不计入统计。")
+            else:
+                unknown_count = int(route.get("unknown_count") or 0)
+                synthetic_count = int(route.get("synthetic_count") or 0)
+                mix = []
+                if provider_count:
+                    mix.append(f"地图服务 {provider_count} 段")
+                if unknown_count:
+                    mix.append(f"来源未核实 {unknown_count} 段")
+                if synthetic_count:
+                    mix.append(f"测试构造 {synthetic_count} 段")
+                text = (f"已测量 {verified_count} 段（{'，'.join(mix)}）{detail_text}；"
+                        f"另有 {len(unverified)} 段路线待核实，不计入统计。")
         else:
             text = f"路线尚未核验：{len(unverified)} 段路线待核实，不计入统计。"
         if unverified:
@@ -818,11 +830,13 @@ def _map_atlas_html(days: list[dict], facts) -> str:
                 x, y = marker["xy"]
                 short_name = (stop["name"] if len(stop["name"]) <= 12
                               else stop["name"][:11] + "…")
+                label_class = ("atlas-pin-label is-above"
+                               if y > height * 0.78 else "atlas-pin-label")
                 pin_html.append(
                     f'<span class="atlas-pin" style="left:{x / width * 100:.2f}%;'
                     f'top:{y / height * 100:.2f}%;--atlas-color:{color}" '
                     f'title="{html_lib.escape(stop["name"], quote=True)}">{number}</span>'
-                    f'<span class="atlas-pin-label" style="left:{x / width * 100:.2f}%;'
+                    f'<span class="{label_class}" style="left:{x / width * 100:.2f}%;'
                     f'top:{y / height * 100:.2f}%">'
                     f'{html_lib.escape(short_name, quote=True)}</span>')
                 leg = str(stop.get("route_from_prev") or "").strip()
@@ -920,12 +934,36 @@ def _prepare_html(sections: ReportSections) -> str:
     return f'{priority}<div class="prepare-grid">{"".join(columns)}</div>'
 
 
+_ETHNIC_GROUPS = (
+    "维吾尔", "柯尔克孜", "哈萨克", "塔吉克", "乌孜别克", "俄罗斯", "鄂温克",
+    "鄂伦春", "达斡尔", "撒拉", "保安", "裕固", "土家", "朝鲜", "蒙古",
+    "回", "藏", "壮", "苗", "彝", "白", "傣", "黎", "傈僳", "景颇", "羌",
+    "哈尼", "布依", "侗", "瑶", "满", "水", "佤", "纳西", "拉祜", "土",
+    "仫佬", "毛南", "布朗", "怒", "德昂", "京", "独龙", "赫哲", "基诺",
+    "锡伯", "仡佬", "阿昌", "普米", "门巴", "珞巴", "塔塔尔",
+)
+
+
 def _city_from_region(region) -> str:
     text = str(region or "").strip()
     if "省" in text:
         text = text.split("省", 1)[1]
-    match = re.match(r"([\u4e00-\u9fa5]{2,6}?)(?:市|地区|自治州)", text)
-    return match.group(1) if match else ""
+    if "自治区" in text:
+        text = text.split("自治区", 1)[1]
+    match = re.match(r"([\u4e00-\u9fa5]{2,10}?)(?:市|地区|自治州|盟)", text)
+    if not match:
+        return ""
+    city = match.group(1)
+    # “临夏回族自治州/延边朝鲜族自治州”去掉民族名称后缀，保留地名主体；
+    # 至少保留 2 字，避免把整个地名误删。
+    while True:
+        stripped = next((city[: -len(group + "族")] for group in _ETHNIC_GROUPS
+                         if city.endswith(group + "族")
+                         and len(city) - len(group + "族") >= 2), None)
+        if stripped is None:
+            break
+        city = stripped
+    return city or match.group(1)
 
 
 def _destination_label(facts, requirements=None) -> str:
@@ -942,7 +980,8 @@ def _destination_label(facts, requirements=None) -> str:
             city = _city_from_region(row.get("region"))
             if city:
                 counts[city] = counts.get(city, 0) + 1
-    departure = str(_requirement_value(requirements, "departure_location") or "").strip()
+    departure = str(_requirement_value(requirements, "departure_location")
+                    or (facts or {}).get("departure") or "").strip()
     departure = departure.removesuffix("市")
     candidates = [(city, count) for city, count in counts.items()
                   if not (departure and city == departure)]

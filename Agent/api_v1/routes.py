@@ -760,6 +760,19 @@ async def list_saved_plans(
     return PlanningReportListResponse(reports=reports, next_cursor=next_cursor)
 
 
+def _report_assessment_label(assessment, metadata) -> str | None:
+    if not assessment:
+        return None
+    metadata = metadata or {}
+    if metadata.get("assessment_label"):
+        return metadata["assessment_label"]
+    try:
+        from Agent.orchestration.simplified_report import assessment_label
+        return assessment_label(str(assessment), metadata.get("purpose"))
+    except Exception:  # noqa: BLE001
+        return str(assessment)
+
+
 def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRowResponse:
     metadata = row["metadata"] or {}
     summary = dict(summary_available=True, origin_name=None, day_count=None,
@@ -786,6 +799,8 @@ def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRow
         plan_id=row["plan_id"], thread_id=row["thread_id"],
         artifact_id=row["artifact_id"], source_revision_id=row["source_revision_id"],
         report_version=row["report_version"], assessment=row["assessment"],
+        assessment_label=_report_assessment_label(row["assessment"], metadata),
+        purpose=metadata.get("purpose"),
         report_outdated=row["report_outdated"], created_at=row["created_at"],
         title=metadata.get("title"), content_url=f"/api/v1/artifacts/{row['artifact_id']}/content",
         **summary)
@@ -814,6 +829,8 @@ async def list_plan_reports(
     reports = [PlanningReportVersionResponse(
         artifact_id=row["artifact_id"], source_revision_id=row["source_revision_id"],
         report_version=row["report_version"], assessment=row["assessment"],
+        assessment_label=_report_assessment_label(row["assessment"], row["metadata"]),
+        purpose=(row["metadata"] or {}).get("purpose"),
         legacy_unassessed=row["legacy_unassessed"],
         report_outdated=row["source_revision_id"] != plan.working_revision_id,
         created_at=row["created_at"],

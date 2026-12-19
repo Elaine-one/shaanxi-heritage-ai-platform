@@ -37,6 +37,24 @@ _LOG = logging.getLogger(__name__)
 def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
 
+
+_TITLE_STATUS_MARKERS = r"(?:意向预览|最终攻略|完整攻略|行程攻略|预览版|预览|已保存)"
+
+
+def _clean_report_title(title) -> str:
+    """标题只保留行程主题；保存状态/用途由状态标签统一表达。
+
+    无论模型把状态词写在标题开头、结尾、括号里还是用分隔符连接，都清除，
+    避免正文标题与状态标签再次冲突。
+    """
+    value = "".join(char for char in str(title or "").strip()
+                    if char.isprintable())[:160]
+    value = re.sub(rf"[（(]\s*{_TITLE_STATUS_MARKERS}\s*[）)]", "", value)
+    value = re.sub(rf"^\s*{_TITLE_STATUS_MARKERS}\s*(?:[:：·\-—|]\s*|\s+)", "", value)
+    value = re.sub(rf"\s*(?:[:：·\-—|]\s*|\s+){_TITLE_STATUS_MARKERS}\s*$", "", value)
+    value = re.sub(r"\s+", " ", value).strip(" ·-—:：|")
+    return value[:120].strip() or "旅行攻略"
+
 def unresolved_edit_failures(working_receipts) -> list:
     """本 Run 尚未被成功编辑覆盖的失败修改（来自真实工具回执，非模型声明）。
 
@@ -359,13 +377,7 @@ class ReportDeliveryService:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文为空")
         if len(text) > 60000:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文过长，请压缩到 60000 字以内")
-        clean_title = "".join(char for char in str(title or "").strip()
-                              if char.isprintable())[:120] or "旅行攻略"
-        # 标题只保留行程主题；保存状态/用途由状态标签统一表达，避免标题写
-        # “（意向预览）”而状态又写“完整攻略”的冲突。
-        clean_title = re.sub(
-            r"\s*[（(]\s*(?:意向预览|最终攻略|预览|已保存)\s*[）)]\s*$",
-            "", clean_title).strip() or "旅行攻略"
+        clean_title = _clean_report_title(title)
         revision = self.persistence.plan_store.get_revision(
             operation["source_revision_id"], actor)
         plan_payload = revision.payload
@@ -500,6 +512,8 @@ class ReportDeliveryService:
                 operation["result_artifact_id"], operation["owner_user_id"])
             response.update(artifact_id=artifact.artifact_id,
                 report_version=artifact.metadata.get("report_version"),
+                assessment_label=(artifact.metadata.get("assessment_label")
+                                  or response.get("assessment_label")),
                 content_url=f"/api/v1/artifacts/{artifact.artifact_id}/content",
                 report_ready=True, saved=True)
         else:

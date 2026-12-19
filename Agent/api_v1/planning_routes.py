@@ -144,6 +144,8 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
                     "source_revision_id": artifact.revision_id,
                     "report_version": metadata.get("report_version"),
                     "assessment": metadata.get("assessment"),
+                    "assessment_label": metadata.get("assessment_label"),
+                    "purpose": metadata.get("purpose"),
                     "content_url": f"/api/v1/artifacts/{artifact.artifact_id}/content",
                 }
     return result

@@ -109,13 +109,32 @@ def _trip_facts_text(facts) -> str:
     elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
         unverified = route.get("unverified") or []
         provider_count = int(route.get("provider_verified_count", route.get("verified_count")) or 0)
+        verified_count = int(route.get("verified_count") or 0)
         distance_count = int(route.get("distance_count") or 0)
         duration_count = int(route.get("duration_count") or 0)
-        provider_km = float(route.get("provider_total_km", route.get("verified_total_km")) or 0)
-        extent = (f"，{distance_count} 段有里程约 {provider_km:g} 公里" if distance_count and provider_km > 0
-                  else (f"，{duration_count} 段有耗时" if duration_count else ""))
-        parts.append(f"路线仅 {provider_count} 段取得地图服务估算{extent}；"
-                     f"{len(unverified)} 段未核实，不能写成全程总里程")
+        total_km = float(route.get("verified_total_km", route.get("provider_total_km")) or 0)
+        total_minutes = float(route.get("verified_total_minutes") or 0)
+        extent_parts = []
+        if distance_count and total_km > 0:
+            extent_parts.append(f"{distance_count} 段有里程合计约 {total_km:g} 公里")
+        if duration_count:
+            extent_parts.append(f"{duration_count} 段有耗时合计约 {total_minutes:g} 分钟")
+        extent = ("，" + "，".join(extent_parts)) if extent_parts else ""
+        if provider_count == verified_count:
+            parts.append(f"路线仅 {provider_count} 段取得地图服务估算{extent}；"
+                         f"{len(unverified)} 段未核实，不能写成全程总里程")
+        else:
+            unknown_count = int(route.get("unknown_count") or 0)
+            synthetic_count = int(route.get("synthetic_count") or 0)
+            mix = []
+            if provider_count:
+                mix.append(f"地图服务 {provider_count} 段")
+            if unknown_count:
+                mix.append(f"来源未核实 {unknown_count} 段")
+            if synthetic_count:
+                mix.append(f"测试构造 {synthetic_count} 段")
+            parts.append(f"路线已测量 {verified_count} 段（{'，'.join(mix)}）{extent}；"
+                         f"{len(unverified)} 段未核实，不能写成全程总里程")
         if route.get("synthetic_count"):
             parts.append(f"另有 {route.get('synthetic_count')} 段为测试构造，不能写成真实核验")
         if unverified:

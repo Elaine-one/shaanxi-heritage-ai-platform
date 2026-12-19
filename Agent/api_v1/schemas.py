@@ -574,6 +574,8 @@ class PlanningReportRowResponse(BaseModel):
     source_revision_id: str
     report_version: int | None = None
     assessment: str | None = None
+    assessment_label: str | None = None
+    purpose: str | None = None
     report_outdated: bool = False
     created_at: str
     title: str | None = None
@@ -604,6 +606,8 @@ class PlanningReportVersionResponse(BaseModel):
     source_revision_id: str
     report_version: int | None = None
     assessment: str | None = None
+    assessment_label: str | None = None
+    purpose: str | None = None
     legacy_unassessed: bool = False
     report_outdated: bool = False
     created_at: str

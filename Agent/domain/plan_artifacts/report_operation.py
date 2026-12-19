@@ -65,11 +65,25 @@ class ReportGoal(Value):
     edit_outcome: Literal["applied", "already_satisfied"] | None = None
 
 
+def _public_assessment_label(assessment, purpose) -> str | None:
+    if not assessment:
+        return None
+    try:
+        from Agent.orchestration.simplified_report import assessment_label
+        return assessment_label(str(assessment), purpose)
+    except Exception:  # noqa: BLE001 — 投影失败时退回原始 assessment，不伪造标签
+        return str(assessment)
+
+
 def public_operation(record: dict) -> dict:
     """An allowlist projection; execution tokens and goal provenance stay private."""
     result = {key: record[key] for key in (
         "operation_id", "thread_id", "plan_id", "source_revision_id", "requirements_version",
         "status", "assessment", "result_artifact_id", "reason_code", "run_id", "created_at",
         "updated_at")}
-    result["style"] = (record.get("goal") or {}).get("style") or "professional-handbook"
+    goal = record.get("goal") or {}
+    result["style"] = goal.get("style") or "professional-handbook"
+    result["purpose"] = goal.get("purpose")
+    result["assessment_label"] = _public_assessment_label(
+        result.get("assessment"), result.get("purpose"))
     return result

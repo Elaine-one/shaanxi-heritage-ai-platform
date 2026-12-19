@@ -82,10 +82,15 @@
     }
 
     var VERSION_ASSESSMENT = {
-        complete: '完整',
-        partial: '部分待核实',
-        needs_decision: '待确认',
+        complete: '内容已保存',
+        partial: '部分安排待补齐',
+        needs_decision: '需要先确认',
     };
+
+    function versionAssessmentLabel(version) {
+        if (version && version.assessment_label) return version.assessment_label;
+        return VERSION_ASSESSMENT[version && version.assessment] || '';
+    }
 
     function versionTitle(plan, version) {
         var name = version.title || plan.title || plan.origin_name || '行程报告';
@@ -110,7 +115,7 @@
         var tags = [label];
         if (version.is_latest) tags.push('当前');
         if (version.legacy_unassessed) tags.push('未评估');
-        else if (VERSION_ASSESSMENT[version.assessment]) tags.push(VERSION_ASSESSMENT[version.assessment]);
+        else if (versionAssessmentLabel(version)) tags.push(versionAssessmentLabel(version));
         if (version.report_outdated) tags.push('基于旧行程');
         info.appendChild(el('p', 'ph-reports-version-title', tags.join(' · ')));
         info.appendChild(el('p', 'ph-reports-version-meta',

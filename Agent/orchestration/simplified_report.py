@@ -895,6 +895,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     important_implicit_moves = [row for row in implicit_moves if row.get("cross_city")]
     return {
         "_place_scope": place_scope,
+        "departure": str((plan_payload.get("departure") or {}).get("name") or "").strip(),
         "day_count": day_count,
         "date_start": dates[0] if dates else None,
         "date_end": dates[-1] if dates else None,
@@ -1066,7 +1067,11 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
         for index, item in enumerate(raw_items):
             start = _minutes(item.get("start_time"))
             duration = item.get("duration_minutes")
-            end = start + int(duration) if start is not None and duration else None
+            # 铁路车次与时长以 12306 为准：即使工作稿残留估算时长，也不在
+            # 报告里据此推导结束时间，避免把综合公交耗时显示成铁路区间。
+            is_rail = item.get("kind") == "transport" and item.get("mode") == "rail"
+            end = (None if is_rail else
+                   start + int(duration) if start is not None and duration else None)
             if item.get("kind") == "transport":
                 place = (f"{(item.get('origin') or {}).get('name')} → "
                          f"{(item.get('destination') or {}).get('name')}")
@@ -1248,16 +1253,31 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
             count = len(route.get("unverified") or [])
             if route.get("provider_verified_count"):
                 provider_count = int(route.get("provider_verified_count") or 0)
+                verified_count = int(route.get("verified_count") or 0)
+                unknown_count = int(route.get("unknown_count") or 0)
+                synthetic_count = int(route.get("synthetic_count") or 0)
                 details = []
                 if distance_count:
-                    provider_km = round(float(route.get("provider_total_km") or 0), 1)
-                    if provider_km > 0:
-                        details.append(f"{distance_count} 段有里程，约 {provider_km:g} 公里")
+                    total_km = round(float(route.get("verified_total_km") or 0), 1)
+                    if total_km > 0:
+                        details.append(f"{distance_count} 段有里程，约 {total_km:g} 公里")
                 if duration_count:
-                    details.append(f"{duration_count} 段有耗时")
+                    total_minutes = round(float(route.get("verified_total_minutes") or 0))
+                    details.append(f"{duration_count} 段有耗时，合计约 {total_minutes:g} 分钟")
                 detail_text = ("：" + "，".join(details)) if details else ""
-                parts.append(f"已获取地图路线 {provider_count} 段{detail_text}"
-                             f"（{count} 段待核实）")
+                if provider_count == verified_count:
+                    parts.append(f"已获取地图路线 {provider_count} 段{detail_text}"
+                                 f"（{count} 段待核实）")
+                else:
+                    mix = []
+                    if provider_count:
+                        mix.append(f"地图服务 {provider_count} 段")
+                    if unknown_count:
+                        mix.append(f"来源未核实 {unknown_count} 段")
+                    if synthetic_count:
+                        mix.append(f"测试构造 {synthetic_count} 段")
+                    parts.append(f"已测量 {verified_count} 段（{'，'.join(mix)}）"
+                                 f"{detail_text}（{count} 段待核实）")
             elif route.get("synthetic_count"):
                 parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
                              "（未调用真实地图服务）")

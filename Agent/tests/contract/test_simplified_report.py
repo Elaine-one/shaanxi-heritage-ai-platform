@@ -619,6 +619,78 @@ def test_route_stats_never_present_partial_segments_as_full_total():
     assert "完整攻略" not in html and "最终攻略" not in html
 
 
+def test_mixed_provenance_route_uses_measured_totals_and_discloses_sources():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.simplified_report import (
+        build_report_days, build_report_meta, build_trip_facts,
+    )
+    payload, records = _partial_route_payload_and_records()
+    for record in records:
+        if record["record_id"] == "dr2":
+            record["provider_verified"] = False
+    facts = build_trip_facts(payload, records)
+    route = facts["route"]
+    assert route["status"] == "mixed_provenance"
+    assert route["verified_count"] == 4 and route["provider_verified_count"] == 3
+    assert route["unknown_count"] == 1
+    assert route["distance_count"] == 2 and route["verified_total_km"] == 64.5
+    meta = build_report_meta(payload, {}, facts)
+    assert "已测量 4 段（地图服务 3 段，来源未核实 1 段）" in meta
+    assert "2 段有里程，约 64.5 公里" in meta
+    assert "29.4" not in meta
+    days = build_report_days(payload, records, facts=facts)
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容\n### 第 2 天\n内容", required_days=2)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=meta, assessment="partial",
+        purpose="draft", facts=facts)
+    assert "已测量 4 段（地图服务 3 段，来源未核实 1 段）" in html
+    assert "2 段有里程，合计约 64.5 公里" in html
+    assert "合计约 29.4" not in html
+    policy_text = _trip_facts_text(facts)
+    assert "已测量 4 段（地图服务 3 段，来源未核实 1 段）" in policy_text
+    assert "64.5 公里" in policy_text and "29.4" not in policy_text
+
+
+def test_rail_duration_does_not_render_estimated_end_time():
+    from Agent.orchestration.simplified_report import build_report_days, build_trip_facts
+    payload, records = _partial_route_payload_and_records()
+    facts = build_trip_facts(payload, records)
+    days = build_report_days(payload, records, facts=facts)
+    rails = [item for day in days for item in day["items"] if item.get("mode") == "rail"]
+    assert rails and all(item["end_time"] == "" for item in rails)
+    assert [item["time"] for item in rails] == ["08:00", "18:00"]
+
+
+def test_destination_label_excludes_departure_and_strips_ethnic_suffix():
+    from Agent.orchestration.professional_report import _city_from_region, _destination_label
+    assert _city_from_region("甘肃省临夏回族自治州") == "临夏"
+    assert _city_from_region("吉林省延边朝鲜族自治州") == "延边"
+    facts = {
+        "departure": "西安",
+        "places": {
+            "a": {"admin_region": "陕西省西安市"},
+            "b": {"admin_region": "陕西省延安市"},
+        },
+        "heritage": [],
+    }
+    assert _destination_label(facts, {}) == "延安"
+    assert _destination_label({"places": {"a": {"admin_region": "甘肃省临夏回族自治州"}},
+                              "heritage": []}, {}) == "临夏"
+
+
+def test_report_title_strips_status_markers_anywhere():
+    from Agent.orchestration.report_delivery import _clean_report_title
+    assert _clean_report_title("延安两日（意向预览）") == "延安两日"
+    assert _clean_report_title("（意向预览）延安两日") == "延安两日"
+    assert _clean_report_title("意向预览：延安两日") == "延安两日"
+    assert _clean_report_title("延安两日 · 意向预览") == "延安两日"
+    assert _clean_report_title("最终攻略 延安两日") == "延安两日"
+    assert _clean_report_title("延安两日") == "延安两日"
+    assert _clean_report_title("（已保存）") == "旅行攻略"
+
+
 def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     from Agent.orchestration.professional_report import render_professional_report_html
     from Agent.orchestration.simplified_report import build_trip_facts
