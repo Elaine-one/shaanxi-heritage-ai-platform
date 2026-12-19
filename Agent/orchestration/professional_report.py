@@ -868,6 +868,10 @@ def _map_atlas_html(days: list[dict], facts) -> str:
 
 def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
     lodging_html = _public_markdown(sections.lodging)
+    lodging_status = ((facts or {}).get("lodging") or {}).get("status")
+    lodging_summary = ""
+    if not (lodging_status == "not_needed" and lodging_html.strip()):
+        lodging_summary = f'<p>{_lodging_summary(facts)}</p>'
     atlas = _map_atlas_html(days, facts)
     if atlas:
         route_visual = atlas
@@ -889,7 +893,7 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
         '<div class="practical-block"><div class="block-head"><h3>怎么走</h3></div>'
         f'<p class="route-summary">{_route_summary(facts)}</p></div>'
         '<div class="practical-block"><div class="block-head"><h3>住哪里</h3></div>'
-        f'<p>{_lodging_summary(facts)}</p>'
+        f'{lodging_summary}'
         f'{lodging_html}'
         '</div>'
         '</div>' +

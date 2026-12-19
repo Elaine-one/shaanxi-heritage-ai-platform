@@ -2492,6 +2492,22 @@ def test_single_day_explicit_lodging_is_not_reported_as_not_needed():
     assert "本行程无需住宿" not in html
 
 
+def test_no_lodging_section_does_not_repeat_the_same_sentence():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.simplified_report import build_report_meta
+
+    payload = _payload()
+    facts = build_trip_facts(payload, [])
+    assert facts["lodging"]["status"] == "not_needed"
+    days = build_report_days(payload, [], facts=facts)
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容\n## 住宿\n无需住宿。", required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=build_report_meta(payload, {}, facts),
+        assessment="complete", facts=facts)
+    assert html.count("无需住宿") == 1
+
+
 def test_heritage_binding_facts_reach_final_html():
     """已绑定非遗项目资料（名称/级别/批次）必须进入最终 HTML 消费面。"""
     from Agent.orchestration.professional_report import render_professional_report_html
