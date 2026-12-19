@@ -826,3 +826,30 @@ async def test_subject_terms_keep_proper_noun_inner_characters():
         RetrievalRequest(query="太和山 历史文化", mode=RetrievalMode.VECTOR, top_k=3))
     assert result.no_match is False
     assert [row.heritage_id for row in result.evidence] == ["heritage-custom"]
+
+
+async def test_subject_gate_normalizes_separators_and_rejects_partial_mentions():
+    """分隔写法不绕过主体门；局部提及/近名项目不冒充完整主体。"""
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("luonan", "洛南静板书是陕西商洛的曲艺，又称洛南说书。",
+               doc_id="d1", heritage_id="heritage-luonan"),
+        _chunk("ansai", "安塞腰鼓队形包括九连环、马步跳跃等。",
+               doc_id="d2", heritage_id="heritage-ansai"),
+        _chunk("shuochang", "陕北说唱是陕北地区的曲艺形式。",
+               doc_id="d3", heritage_id="heritage-shuochang"),
+    ], [[0.5, 0.866], [0.5, 0.866], [0.5, 0.866]])
+    retriever = CorpusKnowledgeRetriever(embedding_provider=emb, index=index)
+    for query in ("陕北 说书 曲艺 历史", "陕北的说书 特点", "说书（陕北） 曲艺"):
+        result = await retriever.retrieve(RetrievalRequest(
+            query=query, mode=RetrievalMode.VECTOR, top_k=4))
+        assert result.evidence == () and result.no_match is True, query
+    # “九连环制作技艺”不能因文档提到“九连环”就召回安塞腰鼓。
+    partial = await retriever.retrieve(RetrievalRequest(
+        query="九连环制作技艺 历史", mode=RetrievalMode.VECTOR, top_k=4))
+    assert partial.evidence == () and partial.no_match is True
+    # 近名“陕北说唱”不能顶替“陕北说书”。
+    near_name = await retriever.retrieve(RetrievalRequest(
+        query="陕北说书 历史 表演", mode=RetrievalMode.VECTOR, top_k=4))
+    assert near_name.evidence == () and near_name.no_match is True

@@ -74,6 +74,24 @@ def _split_fragments(part: str) -> list[str]:
     return fragments
 
 
+def _merge_short_cjk(fragments: list[str]) -> list[str]:
+    """把被空白/“的”拆开的短中文片段拼回一个主体（如“陕北 说书/陕北的说书”）。
+
+    只合并两侧都短于 3 字且合起来不超过 6 字的纯中文片段，避免把
+    “安塞腰鼓 陕北说书”两个完整项目名误并成一个。
+    """
+    merged: list[str] = []
+    for fragment in fragments:
+        if (merged and len(fragment) < 3 and len(merged[-1]) < 3
+                and re.fullmatch(r"[\u3400-\u9fff]+", fragment)
+                and re.fullmatch(r"[\u3400-\u9fff]+", merged[-1])
+                and len(merged[-1]) + len(fragment) <= 6):
+            merged[-1] += fragment
+        else:
+            merged.append(fragment)
+    return merged
+
+
 def subject_fragments(text):
     """查询主体片段（保留片段边界）：用于检查完整主体名是否被同一文档覆盖。"""
     fragments = []
@@ -81,7 +99,7 @@ def subject_fragments(text):
     for part in _SPLIT.split(raw):
         if not part:
             continue
-        for fragment in _split_fragments(part):
+        for fragment in _merge_short_cjk(_split_fragments(part)):
             words = terms(fragment)
             if words:
                 fragments.append((fragment, words))
@@ -117,20 +135,28 @@ def primary_subject_fragments(text) -> tuple[str, ...]:
 
 
 def _fragment_covered(fragment: str, document_text: str) -> bool:
-    """主体片段至少有一个 3 字连续片段出现在文档里，才算文档在讲该主体。
+    """判断文档是否真正覆盖查询主体名。
 
-    比“全部 bigram 都出现”更稳健：名称前后带自然语言动词（如“看安塞
-    腰鼓”）仍可命中，而“陕北说书”不会仅因“陕北/说书”分散出现就匹配到
-    讲“洛南静板书”的文档（缺少“陕北说/北说书”）。
+    - 短主体（≤6 字）：要求至少 80% 长度的连续子串出现（如“陕北说书”要求
+      完整 4 字，不能只靠“陕北说唱”或分散的“陕北/说书”命中；“看安塞腰鼓”
+      仍可命中“安塞腰鼓”）。
+    - 长描述性查询（>6 字）：要求至少两个不同的 3 字连续片段出现，避免
+      “九连环制作技艺”仅因文档提到“九连环”就被当成在讲该项目。
     """
-    grams = []
-    for index in range(len(fragment) - 2):
-        gram = fragment[index:index + 3]
-        if all(_is_cjk(char) for char in gram):
-            grams.append(gram)
+    text = str(document_text or "").lower()
+    fragment = str(fragment or "").lower()
+    if len(fragment) <= 6:
+        threshold = max(3, math.ceil(len(fragment) * 0.8))
+        return any(fragment[index:index + threshold] in text
+                   for index in range(len(fragment) - threshold + 1))
+    grams = {
+        fragment[index:index + 3]
+        for index in range(len(fragment) - 2)
+        if all(_is_cjk(char) for char in fragment[index:index + 3])
+    }
     if not grams:
-        return fragment in document_text
-    return any(gram in document_text for gram in grams)
+        return fragment in text
+    return sum(1 for gram in grams if gram in text) >= 2
 
 
 def lexical_hits(chunks, query, top_k, allowed_scopes):
