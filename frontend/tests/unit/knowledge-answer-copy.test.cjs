@@ -49,6 +49,11 @@ test('未知 code / reason 与空输入回到通用兜底', () => {
     assert.strictEqual(copy.answerError(null, 0), generic);
     assert.strictEqual(copy.answerError(undefined, undefined, undefined), generic);
     assert.strictEqual(copy.answerError('', 400, ''), generic);
+    // 原型键不能被普通对象查表命中（constructor/toString/__proto__）。
+    for (const key of ['constructor', 'toString', '__proto__']) {
+        assert.strictEqual(copy.answerError(key, 0), generic, key);
+        assert.strictEqual(copy.answerError(null, 0, key), generic, key);
+    }
 });
 
 test('内部异常/推理文本绝不回显', () => {

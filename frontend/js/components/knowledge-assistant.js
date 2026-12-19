@@ -219,12 +219,17 @@
     let answerCopyReady;
     function ensureAnswerCopy() {
         if (window.C71KnowledgeAnswerCopy) return Promise.resolve(window.C71KnowledgeAnswerCopy);
-        answerCopyReady ??= new Promise((resolve, reject) => {
+        if (answerCopyReady) return answerCopyReady;
+        // 失败不能永久缓存 rejected Promise：一次网络抖动后本页仍可重试。
+        answerCopyReady = new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = '/js/shared/knowledge-answer-copy.js';
             script.onload = () => resolve(window.C71KnowledgeAnswerCopy);
             script.onerror = reject;
             document.head.append(script);
+        }).catch((error) => {
+            answerCopyReady = undefined;
+            throw error;
         });
         return answerCopyReady;
     }

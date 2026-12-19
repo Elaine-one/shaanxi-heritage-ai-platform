@@ -36,12 +36,16 @@
   var GENERIC = '问答暂时不可用，请稍后再试。';
   var RATE_LIMIT_429 = '现在提问的人较多，请稍后再试。';
 
+  function ownCopy(map, key) {
+    return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+  }
+
   function answerError(code, status, reason) {
     // reason 优先于 code（details.reason 是同类错误码的更精确区分）。
-    if (reason && REASON_COPY[reason]) return REASON_COPY[reason];
+    if (reason && ownCopy(REASON_COPY, reason)) return ownCopy(REASON_COPY, reason);
     if (status === 429 && !code) return RATE_LIMIT_429;
     var key = String(code || '');
-    return CODE_COPY[key] || GENERIC;
+    return ownCopy(CODE_COPY, key) || GENERIC;
   }
 
   function deadlineMessage() {
