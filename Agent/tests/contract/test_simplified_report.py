@@ -302,6 +302,32 @@ def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
     entry = days[0]["items"][0]
     assert entry["schedule_note"] == ""
     assert entry["time_label"] == "建议"
+    # 同样是场馆名称，明确写“表演/演出”时不能被展陈豁免吞掉场次提示。
+    item["title"] = "安塞区文化文物馆（腰鼓表演）"
+    days = build_report_days(payload, [])
+    entry = days[0]["items"][0]
+    assert "场次未确认" in entry["schedule_note"]
+    assert entry["time_label"] == "建议"
+
+
+def test_report_issue_counts_includes_opening_and_supplementary_conflicts():
+    from Agent.domain.itinerary.activity_plan import ActivityPlan
+    from Agent.orchestration.report_delivery import _report_issue_counts
+    payload = _payload(start="09:30", duration=90, heritage=False)
+    plan = ActivityPlan.from_payload(payload)
+    item_id = payload["days"][0]["items"][0]["activity_id"]
+    days = [{
+        "day": 1,
+        "items": [{
+            "activity_id": item_id, "kind": "poi",
+            "opening_warning": "预计到达时场馆已闭馆",
+        }],
+        "inactive_items": [],
+    }]
+    counts = _report_issue_counts(
+        plan, {"_place_scope": {}, "route": {}}, days,
+        [{"day": 1, "activity_id": item_id, "message": "补充研究冲突"}])
+    assert counts["pending_count"] >= 2
 
 
 def test_save_simplified_does_not_report_success_when_publish_is_superseded():
@@ -756,6 +782,40 @@ def test_route_duration_mismatch_with_activity_duration_is_reported():
     facts = build_trip_facts(payload, records)
     kinds = [row["kind"] for row in facts["route"]["route_time_conflicts"]]
     assert "route_duration_mismatch" in kinds
+
+
+def test_route_arrival_at_or_past_midnight_is_overflow():
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{
+            "day_index": 1, "plan_date": "2026-12-20", "items": [{
+                "activity_id": "t1", "kind": "transport", "title": "夜车",
+                "start_time": "23:00", "duration_minutes": 60,
+                "origin": {"name": "西安", "place_id": "西安"},
+                "destination": {"name": "延安", "place_id": "延安"},
+                "mode": "driving", "route_record_id": "r1",
+                "observation_ids": ["r1"], "provenance": {"source": "model"},
+            }],
+        }],
+    }
+    records = [{
+        "record_id": "r1", "source": "lookup_travel_route",
+        "run_id": "run-provider-1", "provider_verified": True,
+        "query": {"origin": "西安", "destination": "延安",
+                  "transport_mode": "self_driving"},
+        "result": {"result": {
+            "capability": {"state": "available", "provider": "amap"},
+            "distance_km": 300, "duration_minutes": 60,
+            "information_status": "estimated",
+            "endpoints": {"origin": {"precision": "exact"},
+                          "destination": {"precision": "exact"}},
+        }},
+    }]
+    facts = build_trip_facts(payload, records)
+    kinds = [row["kind"] for row in facts["route"]["route_time_conflicts"]]
+    assert "route_time_overflow" in kinds
 
 
 def test_destination_label_excludes_departure_and_strips_ethnic_suffix():

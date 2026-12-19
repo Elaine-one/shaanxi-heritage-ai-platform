@@ -42,7 +42,8 @@ def _error(code, message, *, details=None):
 _TITLE_STATUS_MARKERS = r"(?:意向预览|最终攻略|完整攻略|行程攻略|预览版|预览|已保存)"
 
 
-def _report_issue_counts(plan: ActivityPlan, facts, days) -> dict:
+def _report_issue_counts(plan: ActivityPlan, facts, days,
+                         supplementary_conflicts=()) -> dict:
     """报告卡/工作台统一的待确认、未测量交通、待核实数量。"""
     fact = derive_return_fact(plan, (facts or {}).get("_place_scope"))
     route_durations = {
@@ -64,6 +65,13 @@ def _report_issue_counts(plan: ActivityPlan, facts, days) -> dict:
             })
     for day in days or ():
         for item in (*day.get("items", ()), *day.get("inactive_items", ())):
+            if item.get("opening_warning"):
+                rows.append({
+                    "code": "opening_hours_conflict",
+                    "day_index": day.get("day"),
+                    "activity_id": item.get("activity_id"),
+                    "message": item.get("opening_warning"),
+                })
             if (item.get("schedule_note")
                     and item.get("kind") in {"heritage", "poi", "optional"}):
                 rows.append({
@@ -72,6 +80,15 @@ def _report_issue_counts(plan: ActivityPlan, facts, days) -> dict:
                     "activity_id": item.get("activity_id"),
                     "message": item.get("schedule_note"),
                 })
+    for row in supplementary_conflicts or ():
+        if isinstance(row, Mapping) and not row.get("optional"):
+            rows.append({
+                "code": "supplementary_research_conflict",
+                "category": "decision",
+                "day_index": row.get("day"),
+                "activity_id": row.get("activity_id"),
+                "message": row.get("message"),
+            })
     optional_ids = {
         item.activity_id for day in plan.days for item in day.items
         if item.kind == "optional"
@@ -490,7 +507,8 @@ class ReportDeliveryService:
              "run_id": row.get("run_id"),
              "provider_verified": bool(row.get("provider_verified"))}
             for row in supplementary[:50] if isinstance(row, Mapping)]
-        issue_counts = _report_issue_counts(plan, facts, days)
+        issue_counts = _report_issue_counts(
+            plan, facts, days, supplementary_conflicts)
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,

@@ -1035,7 +1035,8 @@ def _performance_schedule_state(item: dict, records: dict,
     label = f"{title} {place}"
     if not _PERFORMANCE_HINT.search(label):
         return "", False
-    if _EXHIBITION_HINT.search(label) and not re.search(r"(剧场|剧院|演出|戏楼|戏台)", label):
+    if _EXHIBITION_HINT.search(label) and not re.search(
+            r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)", label):
         # 博物馆/展馆里的“听戏/看戏”叙述不是演出场次，不能降级成建议时间。
         return "", False
     for record in records.values():
