@@ -95,15 +95,35 @@ def subject_terms(text):
     return frozenset(wanted)
 
 
+def _is_cjk(char: str) -> bool:
+    return "\u3400" <= char <= "\u9fff" or "\U00020000" <= char <= "\U0003134f"
+
+
 def _cjk_fragment(fragment: str) -> bool:
-    return any("\u3400" <= char <= "\u9fff" or "\U00020000" <= char <= "\U0003134f"
-               for char in fragment)
+    return any(_is_cjk(char) for char in fragment)
 
 
-def primary_subject_fragments(text) -> tuple[frozenset[str], ...]:
+def primary_subject_fragments(text) -> tuple[str, ...]:
     """3 字以上中文主体片段：用于判断语料是否覆盖完整主体名。"""
-    return tuple(words for fragment, words in subject_fragments(text)
+    return tuple(fragment for fragment, _words in subject_fragments(text)
                  if len(fragment) >= 3 and _cjk_fragment(fragment))
+
+
+def _fragment_covered(fragment: str, document_text: str) -> bool:
+    """主体片段至少有一个 3 字连续片段出现在文档里，才算文档在讲该主体。
+
+    比“全部 bigram 都出现”更稳健：名称前后带自然语言动词（如“看安塞
+    腰鼓”）仍可命中，而“陕北说书”不会仅因“陕北/说书”分散出现就匹配到
+    讲“洛南静板书”的文档（缺少“陕北说/北说书”）。
+    """
+    grams = []
+    for index in range(len(fragment) - 2):
+        gram = fragment[index:index + 3]
+        if all(_is_cjk(char) for char in gram):
+            grams.append(gram)
+    if not grams:
+        return fragment in document_text
+    return any(gram in document_text for gram in grams)
 
 
 def lexical_hits(chunks, query, top_k, allowed_scopes):
@@ -123,22 +143,22 @@ def lexical_hits(chunks, query, top_k, allowed_scopes):
         # 茯茶”只剩“咸阳”、“西秦刺绣”只剩“刺绣”）：不足以证明文档在讲
         # 该主体，按未命中处理，避免把无关项目当证据。
         return []
-    # 3 字以上的中文主体片段必须被同一文档完整覆盖（所有 bigram 都在该文档
-    # 出现），否则语料只是在讲同类别/同地区的另一个项目：例如查询“陕北说书”
-    # 不能因为“洛南静板书”正文含“说书/曲艺”就当成命中。语料没有“北说”
-    # 这一 bigram 即说明文档没有出现完整主体名。
     primary = primary_subject_fragments(query)
     doc_words = {}
-    doc_all_words = {}
+    doc_texts = {}
     for chunk, words in candidates:
         doc_id = getattr(chunk, "doc_id", None) or chunk.chunk_id
         doc_words.setdefault(doc_id, set()).update(words & present)
-        doc_all_words.setdefault(doc_id, set()).update(words)
+        text = (chunk.content + " " + str(chunk.metadata.get("title", ""))).lower()
+        doc_texts[doc_id] = doc_texts.get(doc_id, "") + " " + text
     if primary:
+        covered_docs = {
+            doc_id for doc_id, text in doc_texts.items()
+            if all(_fragment_covered(fragment, text) for fragment in primary)
+        }
         doc_words = {
             doc_id: words for doc_id, words in doc_words.items()
-            if all(fragment_words <= doc_all_words.get(doc_id, set())
-                   for fragment_words in primary)
+            if doc_id in covered_docs
         }
         if not doc_words:
             return []

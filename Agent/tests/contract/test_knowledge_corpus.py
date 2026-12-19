@@ -781,6 +781,21 @@ async def test_known_entity_excludes_dense_only_other_project():
     assert [row.heritage_id for row in result.evidence] == ["heritage-ansai"]
 
 
+async def test_subject_fragment_allows_natural_verb_prefix():
+    """自然语言里“看安塞腰鼓”不应因动词前缀被主体门误杀。"""
+    emb = _WeakQueryEmbedding()
+    index = InMemoryVectorIndex()
+    await index.add([
+        _chunk("ansai", "安塞腰鼓是流行于陕北的民间鼓舞艺术。",
+               doc_id="d1", heritage_id="heritage-ansai"),
+    ], [[0.5, 0.866]])
+    result = await CorpusKnowledgeRetriever(embedding_provider=emb, index=index).retrieve(
+        RetrievalRequest(query="延安哪里可以看安塞腰鼓",
+                         mode=RetrievalMode.VECTOR, top_k=4))
+    assert result.no_match is False
+    assert [row.heritage_id for row in result.evidence] == ["heritage-ansai"]
+
+
 async def test_subject_terms_keep_proper_noun_inner_characters():
     """清理泛化词时不得删名称内部单字（如“太和山”不能变成“太山”）。"""
     from Agent.knowledge.lexical import subject_terms
