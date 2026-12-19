@@ -66,6 +66,7 @@ from Agent.infrastructure.persistence import (
 from Agent.runtime import default_context_assembler, default_transcript_resolver
 from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
 from Agent.runtime.run_context import RunContextPolicy
+from Agent.runtime.model_capabilities import resolve_provider_output_tokens
 from Agent.runtime.token_estimation import resolve_context_budgets
 from Agent.runtime.checkpoint import resolve_checkpoint_db
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
@@ -608,6 +609,9 @@ def build_canonical_persistent_composition(
         # 运行时限制；0=关闭，经工厂返回 None，不把 0 喂给拒绝 0 阈值的
         # SpillStore 构造。
         spill_store = build_spill_store(DEFAULT_SPILL_ROOT, deps_bundle.limits)
+        # 上下文预算派生使用与模型调用同一份输出预留（含隐藏推理预留），
+        # 避免压缩阈值按旧 16384 计算后与 provider 预检口径不一致。
+        reserved_output_tokens = resolve_provider_output_tokens(model, 16384)
         harness = PersistentHeritageHarness(
             deps=deps_bundle,
             run_store=persistence.run_store,
@@ -619,9 +623,11 @@ def build_canonical_persistent_composition(
                 thread_repo=persistence.thread_store, transcript_repo=persistence.transcript_store,
                 summary_store=persistence.conversation_summary_store, skill_loader=skill_loader,
                 policy=ConversationContextPolicy.from_window(
-                    deps_bundle.limits.context_window_tokens),
+                    deps_bundle.limits.context_window_tokens,
+                    reserved_output_tokens=reserved_output_tokens),
                 run_policy=RunContextPolicy.from_window(
-                    deps_bundle.limits.context_window_tokens),
+                    deps_bundle.limits.context_window_tokens,
+                    reserved_output_tokens=reserved_output_tokens),
                 generate_titles=env.get("AGENT_GENERATE_TITLES") == "1",
                 trip_reader=_conversation_trip_topic_provider(
                     getattr(persistence, "plan_store", None))),
@@ -632,7 +638,8 @@ def build_canonical_persistent_composition(
                 event_store=getattr(persistence, "event_store", None),
                 ),
                 character_limit=resolve_context_budgets(
-                    deps_bundle.limits.context_window_tokens).project_characters),
+                    deps_bundle.limits.context_window_tokens,
+                    reserved_output_tokens=reserved_output_tokens).project_characters),
             executor=executor,
             plan_repo=persistence.plan_store,
             permission_provider=permission_provider,

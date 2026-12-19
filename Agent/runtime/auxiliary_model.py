@@ -9,11 +9,15 @@ from uuid import uuid4
 
 from Agent.core.contracts import ContextOutput, ContextSource, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
+from .errors import wall_clock_deadline_error
 from .model import ModelRequest
 from .model_accounting import ModelBudget, ModelUsageReceipts
+from .model_capabilities import model_capabilities, resolve_provider_output_tokens
 
 AUXILIARY_MAX_SECONDS = 90
 AUXILIARY_PUBLISH_GRACE_SECONDS = 5
+#: 辅助调用相对模型单次请求超时的宽限（覆盖一次完整请求 + 少量收尾）。
+AUXILIARY_TIMEOUT_GRACE_SECONDS = 30
 
 
 @dataclass
@@ -34,6 +38,25 @@ class AuxiliaryUsage:
 class AuxiliaryOutputUnavailable(ValueError):
     """Closed reason; contains no model output."""
 
+    def __init__(self, reason: str) -> None:
+        self.reason = str(reason)
+        super().__init__(self.reason)
+
+
+def _auxiliary_cap_seconds(model) -> float:
+    """辅助调用自身的时间上限：至少容纳一次完整模型请求。
+
+    旧实现固定 90s，短于默认 ``LLM_TIMEOUT_SECONDS=120``，会先于 provider
+    的请求超时触发并把原因误归为模型服务不可用。现在按模型配置的请求
+    超时推导（+ 宽限），调用方传入的更小任务预算仍然优先。
+    """
+    caps = model_capabilities(model)
+    request_timeout = (
+        float(caps.request_timeout_seconds) if caps is not None else 120.0
+    )
+    return max(float(AUXILIARY_MAX_SECONDS),
+               request_timeout + float(AUXILIARY_TIMEOUT_GRACE_SECONDS))
+
 
 class BoundedAuxiliaryGateway:
     def __init__(self, *, model, ledger, run_id, thread_id, actor_user_id,
@@ -52,10 +75,22 @@ class BoundedAuxiliaryGateway:
     async def call(self, *, purpose, instruction, payload, completion_tokens,
                    max_response_characters=16000, stream_sink=None):
         self._cancel()
-        seconds = min(AUXILIARY_MAX_SECONDS, self.remaining_seconds) if self.remaining_seconds is not None else AUXILIARY_MAX_SECONDS
-        if seconds <= 0:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_LIMIT_EXCEEDED,
-                                                 message="辅助调用没有剩余执行时间")
+        # completion_tokens 是业务可见内容预算；provider 输出上限由模型
+        # 能力层叠加隐藏推理预留（普通模型缺省为 0，行为不变）。
+        provider_output_tokens = resolve_provider_output_tokens(
+            self.model, completion_tokens)
+        cap_seconds = _auxiliary_cap_seconds(self.model)
+        parent_remaining = self.remaining_seconds
+        if parent_remaining is not None and parent_remaining <= 0:
+            # 父任务已无剩余时间：交由调用方按“输出不可用/任务时限”降级，
+            # 不伪装成模型服务故障。
+            raise AuxiliaryOutputUnavailable("deadline")
+        if parent_remaining is not None and parent_remaining <= cap_seconds:
+            seconds = float(parent_remaining)
+            task_deadline_governs = True
+        else:
+            seconds = cap_seconds
+            task_deadline_governs = False
         # One value per call_id: reserved/unknown is conservative, settled/exceeded
         # replaces it. Retries have distinct call IDs; a successful response
         # reports its settled actual usage, while failure paths fall back to
@@ -69,19 +104,31 @@ class BoundedAuxiliaryGateway:
             self.record({**value, "phase": f"{purpose}:{phase}", "logical_call_id": logical_call_id})
         try:
             try:
-                async with asyncio.timeout(max(0, seconds)):
+                async with asyncio.timeout(max(0.0, seconds)):
                     response = await self.model.step(ModelRequest(
                         thread_id=self.thread_id, run_id=self.run_id, actor_user_id=self.actor,
                         context_mode="isolated", allowed_tools=(), model_history=(),
                         stream_sink=stream_sink,
                         user_input=payload, remaining_wall_clock_seconds=seconds,
-                        budget=ModelBudget(self.remaining_tokens, completion_tokens, record),
+                        budget=ModelBudget(self.remaining_tokens, provider_output_tokens, record),
                         context=ContextOutput(thread_id=self.thread_id, sections=[{
                             "source": ContextSource.SYSTEM_INSTRUCTION, "text": instruction,
                             "provenance": {"owner": purpose}}], total_tokens=0)))
             except TimeoutError:
-                raise HarnessRuntimeError.from_error(code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
-                    message="辅助模型调用超时", details={"reason": "auxiliary_deadline"}) from None
+                if task_deadline_governs:
+                    # 父任务墙钟到期：与主 Run 同一“执行时限”语义，不触发
+                    # 降级/重试，也不是模型服务不可用。
+                    raise wall_clock_deadline_error() from None
+                # 辅助调用自身的时间上限：交由调用方降级（摘要/标题等）。
+                raise AuxiliaryOutputUnavailable("timeout") from None
+            except HarnessRuntimeError as exc:
+                details = exc.error.details
+                if (not task_deadline_governs
+                        and exc.code is ErrorCode.RUN_LIMIT_EXCEEDED
+                        and isinstance(details, dict)
+                        and details.get("reason") == "wall_clock_deadline"):
+                    raise AuxiliaryOutputUnavailable("timeout") from None
+                raise
             charged = response.token_usage
             self._cancel()
             if response.finish_reason == "length":

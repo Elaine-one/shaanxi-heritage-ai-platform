@@ -1,6 +1,7 @@
 """每个模型步骤刷新规划引导；草稿仓储仍是唯一权威状态。"""
 from Agent.core.contracts import ContextOutput, ErrorCode
 from .errors import HarnessRuntimeError
+from .model_capabilities import resolve_provider_output_tokens
 from Agent.prompts.travel_assistant_v1 import (
     travel_assistant_core_instruction,
     travel_assistant_date_reminder,
@@ -11,6 +12,14 @@ class PlanningStateModel:
         self._inner = inner
         self._guidance_provider = guidance_provider
         self._character_limit = character_limit
+
+    @property
+    def capabilities(self):
+        """模型能力透传（与内层 ProviderRuntimeModel 同一份能力配置）。"""
+        return getattr(self._inner, "capabilities", None)
+
+    def provider_output_tokens(self, content_tokens: int) -> int:
+        return resolve_provider_output_tokens(self._inner, content_tokens)
 
     def _project(self, request):
         # 审阅的事实来自已固定的交付包；重新加载主工作稿会混入另一版本，

@@ -43,7 +43,7 @@ from Agent.core.contracts import (
     ToolDescriptor,
 )
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.errors import HarnessRuntimeError, wall_clock_deadline_error
 from Agent.runtime.loop.model_history import decode_history_messages
 from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现（T1-1），本模块再导出
 from Agent.runtime.model import (
@@ -51,6 +51,7 @@ from Agent.runtime.model import (
     ModelResponse,
     ToolCallRequest,
 )
+from Agent.runtime.model_capabilities import ModelCapabilities
 from Agent.runtime.tools import ToolResult
 from Agent.runtime.model_accounting import AttemptAccounting
 
@@ -143,6 +144,20 @@ def _parse_enable_thinking(
 _REASONING_EFFORT_ENV_KEY = "LLM_REASONING_EFFORT"
 _REASONING_EFFORT_VALUES = frozenset({"low", "medium", "high", "max"})
 
+#: 隐藏推理输出预留（模型能力配置，不是业务内容预算）。
+#: 推理型模型的 max_tokens/completion_tokens 同时包含隐藏推理与可见正文；
+#: 业务调用方只声明可见内容预算，由这里按模型能力叠加推理预留。
+#: 缺省按 effort 档位给有界预留；显式 LLM_REASONING_RESERVE_TOKENS 可覆盖
+#: （0=不预留，仅当确认模型不产生隐藏推理时使用）。
+_REASONING_RESERVE_ENV_KEY = "LLM_REASONING_RESERVE_TOKENS"
+_REASONING_RESERVE_BY_EFFORT = {
+    "low": 2048,
+    "medium": 4096,
+    "high": 8192,
+    "max": 16384,
+}
+_DEFAULT_THINKING_RESERVE_TOKENS = 4096
+
 
 def _parse_reasoning_effort(source: Mapping[str, str]) -> str | None:
     """解析 ``LLM_REASONING_EFFORT``（缺省 None=不传参数）。
@@ -158,6 +173,42 @@ def _parse_reasoning_effort(source: Mapping[str, str]) -> str | None:
     raise CanonicalLlmConfigError(
         "LLM_REASONING_EFFORT 非法（仅接受 low/medium/high/max 或留空）"
     )
+
+
+def _parse_reasoning_reserve(
+    source: Mapping[str, str],
+    *,
+    enable_thinking: bool | None,
+    reasoning_effort: str | None,
+) -> int:
+    """解析隐藏推理输出预留（模型能力配置，非负整数）。
+
+    显式 ``LLM_REASONING_RESERVE_TOKENS`` 优先；缺省按思考开关/努力档位
+    推导（显式关闭 thinking 时为 0，未启用任何推理配置时为 0，保持普通
+    模型行为不变）。
+    """
+    raw = source.get(_REASONING_RESERVE_ENV_KEY)
+    if raw is not None and str(raw).strip() != "":
+        text = str(raw).strip()
+        try:
+            value = int(text)
+        except ValueError as exc:
+            raise CanonicalLlmConfigError(
+                "LLM_REASONING_RESERVE_TOKENS 必须是非负整数"
+            ) from exc
+        if value < 0:
+            raise CanonicalLlmConfigError(
+                "LLM_REASONING_RESERVE_TOKENS 不得为负数"
+            )
+        return value
+    if enable_thinking is False:
+        return 0
+    if reasoning_effort is not None:
+        return _REASONING_RESERVE_BY_EFFORT[reasoning_effort]
+    if enable_thinking is True:
+        return _DEFAULT_THINKING_RESERVE_TOKENS
+    return 0
+
 
 # 模型名上限（防御超长输入；字符集以外的合法性由 provider 服务自行判定）。
 _MODEL_NAME_MAX_CHARS = 128
@@ -200,6 +251,8 @@ class CanonicalLlmConfig:
     # None=不传参数；low/medium/high/max=显式推理努力档。仅注入 chat
     # completions wire（Responses wire 的 reasoning 字段形状不同且未验证）。
     reasoning_effort: str | None = None
+    # 隐藏推理输出预留（模型能力配置；见 _parse_reasoning_reserve）。
+    reasoning_reserve_tokens: int = 0
     # T2-3 错误韧性：次模型（同 provider 同 base_url/key 换 model，跨厂商
     # 明确不做）与熔断参数。fallback None=不启用降级。
     fallback_model: str | None = None
@@ -365,6 +418,17 @@ def load_canonical_llm_config(
     reminder_raw = str(source.get("AGENT_STATIC_PROMPT_REMINDER", "1")).strip()
     if reminder_raw not in {"0", "1"}:
         raise CanonicalLlmConfigError("AGENT_STATIC_PROMPT_REMINDER 只能是 0 或 1")
+    enable_thinking = _parse_enable_thinking(source)
+    reasoning_effort = _parse_reasoning_effort(source)
+    reasoning_reserve_tokens = _parse_reasoning_reserve(
+        source,
+        enable_thinking=enable_thinking,
+        reasoning_effort=reasoning_effort,
+    )
+    if context_window is not None and reasoning_reserve_tokens > context_window:
+        raise CanonicalLlmConfigError(
+            "LLM_REASONING_RESERVE_TOKENS 不得大于上下文窗口"
+        )
     return CanonicalLlmConfig(
         provider=provider,
         base_url=base_url,
@@ -382,8 +446,9 @@ def load_canonical_llm_config(
         temperature=temperature,
         max_tokens=max_tokens,
         context_window_tokens=context_window,
-        enable_thinking=_parse_enable_thinking(source),
-        reasoning_effort=_parse_reasoning_effort(source),
+        enable_thinking=enable_thinking,
+        reasoning_effort=reasoning_effort,
+        reasoning_reserve_tokens=reasoning_reserve_tokens,
         fallback_model=fallback_model,
         breaker_threshold=breaker_threshold,
         breaker_recovery_seconds=breaker_recovery,
@@ -448,16 +513,10 @@ _KIND_MESSAGES: dict[ModelProviderFailureKind, str] = {
 }
 
 
-_RUN_DEADLINE_MESSAGE = "本轮执行时间已到，尚未完成"
-
-
-def _run_deadline_error() -> HarnessRuntimeError:
-    """Run 的 wall-clock 截止点到期（与供应方故障区分，不触发降级/重试）。"""
-    return HarnessRuntimeError.from_error(
-        code=ErrorCode.RUN_LIMIT_EXCEEDED,
-        message=_RUN_DEADLINE_MESSAGE,
-        details={"reason": "wall_clock_deadline"},
-    )
+#: 可进一步区分的失败原因文案（仅显式提供 reason 时使用；不改变 kind 映射）。
+_REASON_MESSAGES: dict[str, str] = {
+    "rate_limited": "模型服务请求繁忙，请稍后重试",
+}
 
 
 class ModelProviderFailureError(HarnessRuntimeError):
@@ -465,7 +524,9 @@ class ModelProviderFailureError(HarnessRuntimeError):
 
     ``message`` 恒为类别对应的固定安全文案；``retryable`` 由类别唯一决定。
     ``retries_exhausted`` 标记"可重试失败已耗尽重试次数"（终态仍是原类别，
-    供调用方/可观测性区分，不产生第三种错误码）。
+    供调用方/可观测性区分，不产生第三种错误码）。``reason`` 在不改变
+    ``kind``/``ErrorCode`` 映射的前提下区分同类子因（如 429 限流 vs 5xx
+    服务不可用）；显式 reason 同时写入安全 ``details.reason``。
     """
 
     def __init__(
@@ -475,6 +536,7 @@ class ModelProviderFailureError(HarnessRuntimeError):
         retries_exhausted: bool = False,
         retry_after_seconds: int | None = None,
         provider_error_code: str | None = None,
+        reason: str | None = None,
     ) -> None:
         self.kind = kind
         self.retries_exhausted = retries_exhausted
@@ -482,7 +544,12 @@ class ModelProviderFailureError(HarnessRuntimeError):
         # 供应方建议的等待秒数（T1-3）。只带数值：不含原始头/正文/URL，
         # 不构成新的泄漏面；None = 未提供或非法。
         self.retry_after_seconds = retry_after_seconds
-        message = _KIND_MESSAGES[kind]
+        self.explicit_reason = reason
+        self.reason = reason or kind.value
+        message = (
+            _REASON_MESSAGES.get(reason, _KIND_MESSAGES[kind])
+            if reason is not None else _KIND_MESSAGES[kind]
+        )
         if retries_exhausted:
             message += "（重试已耗尽）"
         super().__init__(
@@ -490,6 +557,7 @@ class ModelProviderFailureError(HarnessRuntimeError):
                 code=_KIND_ERROR_CODES[kind],
                 message=message,
                 retryable=kind in _RETRYABLE_KINDS,
+                details={"reason": reason} if reason is not None else None,
             )
         )
 
@@ -565,6 +633,33 @@ def _classify_failure(status_code: int, provider_code: str | None) -> ModelProvi
             and status_code == 400):
         return ModelProviderFailureKind.CONTEXT_OVERFLOW
     return _kind_for_status(status_code)
+
+
+#: 以 429/400 等状态返回但结构化码明确表示限流的码（保持 kind=UNAVAILABLE，
+#: 仅细化 reason/文案；不改变配额/认证分类）。
+_RATE_LIMIT_PROVIDER_CODES = frozenset({
+    "rate_limit_exceeded",
+    "rate_limit_error",
+    "too_many_requests",
+    "requests_rate_limit_exceeded",
+})
+
+
+def _failure_reason(
+    kind: ModelProviderFailureKind,
+    *,
+    status_code: int | None = None,
+    provider_code: str | None = None,
+) -> str | None:
+    """同类失败的子因区分：目前只把限流从一般不可用中拆出。"""
+    if kind is not ModelProviderFailureKind.UNAVAILABLE:
+        return None
+    if status_code == 429 or (
+        provider_code is not None
+        and provider_code.strip().lower() in _RATE_LIMIT_PROVIDER_CODES
+    ):
+        return "rate_limited"
+    return None
 
 
 # ── 数据模型（递归不可变、JSON 安全） ───────────────────────────────────
@@ -999,6 +1094,18 @@ def _response_failure_kind(payload: Any) -> ModelProviderFailureKind:
     return ModelProviderFailureKind.REQUEST_REJECTED
 
 
+def _response_failure_reason(
+    payload: Any, kind: ModelProviderFailureKind,
+) -> str | None:
+    """Responses 失败事件的子因（目前仅区分限流）。"""
+    error = payload.get("error") if isinstance(payload, Mapping) else None
+    code = None
+    if isinstance(error, Mapping):
+        code = error.get("code") or error.get("type")
+    return _failure_reason(
+        kind, provider_code=code if isinstance(code, str) else None)
+
+
 def serialize_chat_payload(request: ModelCallRequest) -> dict[str, Any]:
     """序列化为 ``/chat/completions`` payload（仅登记字段，未知字段不透传）。
 
@@ -1128,14 +1235,18 @@ class OpenAICompatibleTransport:
             ) from None
         if response.status_code >= 400:
             provider_code = await _provider_error_code(response)
+            kind = _classify_failure(response.status_code, provider_code)
             raise ModelProviderFailureError(
-                _classify_failure(response.status_code, provider_code),
+                kind,
                 retry_after_seconds=(
                     _retry_after_seconds(response)
                     if response.status_code in _RETRY_AFTER_STATUSES else None),
                 # 组二审核 P2-11：专用码随异常携带（只带码不带正文），
                 # 超窗恢复的 allow-list 命中依赖它可达。
                 provider_error_code=provider_code or None,
+                reason=_failure_reason(
+                    kind, status_code=response.status_code,
+                    provider_code=provider_code),
             ) from None
         try:
             data = response.json()
@@ -1162,13 +1273,17 @@ class OpenAICompatibleTransport:
             ) as response:
                 if response.status_code >= 400:
                     provider_code = await _provider_error_code(response)
+                    kind = _classify_failure(response.status_code, provider_code)
                     raise ModelProviderFailureError(
-                        _classify_failure(response.status_code, provider_code),
+                        kind,
                         retry_after_seconds=(
                             _retry_after_seconds(response)
                             if response.status_code in _RETRY_AFTER_STATUSES else None),
                         # 组二审核 P2-11：专用码随异常携带（同 complete 路径）。
                         provider_error_code=provider_code or None,
+                        reason=_failure_reason(
+                            kind, status_code=response.status_code,
+                            provider_code=provider_code),
                     ) from None
                 async for frame in self._iter_sse_frames(response):
                     yield frame
@@ -1332,12 +1447,16 @@ class ResponsesTransport:
             raise ModelProviderFailureError(ModelProviderFailureKind.UNAVAILABLE) from None
         if response.status_code >= 400:
             provider_code = await _provider_error_code(response)
+            kind = _classify_failure(response.status_code, provider_code)
             raise ModelProviderFailureError(
-                _classify_failure(response.status_code, provider_code),
+                kind,
                 retry_after_seconds=(
                     _retry_after_seconds(response)
                     if response.status_code in _RETRY_AFTER_STATUSES else None),
                 provider_error_code=provider_code or None,
+                reason=_failure_reason(
+                    kind, status_code=response.status_code,
+                    provider_code=provider_code),
             ) from None
         try:
             data = response.json()
@@ -1352,7 +1471,9 @@ class ResponsesTransport:
         if not isinstance(data, dict):
             raise ModelProviderFailureError(ModelProviderFailureKind.MALFORMED_RESPONSE)
         if data.get("status") == "failed":
-            raise ModelProviderFailureError(_response_failure_kind(data))
+            kind = _response_failure_kind(data)
+            raise ModelProviderFailureError(
+                kind, reason=_response_failure_reason(data, kind))
         texts: list[str] = []
         calls: list[dict[str, Any]] = []
         for item in data.get("output") or []:
@@ -1426,13 +1547,17 @@ class ResponsesTransport:
             ) as response:
                 if response.status_code >= 400:
                     provider_code = await _provider_error_code(response)
+                    kind = _classify_failure(response.status_code, provider_code)
                     raise ModelProviderFailureError(
-                        _classify_failure(response.status_code, provider_code),
+                        kind,
                         retry_after_seconds=(
                             _retry_after_seconds(response)
                             if response.status_code in _RETRY_AFTER_STATUSES else None
                         ),
                         provider_error_code=provider_code or None,
+                        reason=_failure_reason(
+                            kind, status_code=response.status_code,
+                            provider_code=provider_code),
                     ) from None
                 async def _iter_events():
                     buffer: list[str] = []
@@ -1490,9 +1615,14 @@ class ResponsesTransport:
                         break
                     elif kind == "response.failed":
                         failed_response = event.get("response")
-                        raise ModelProviderFailureError(_response_failure_kind(
-                            failed_response if isinstance(failed_response, Mapping) else {}
-                        ))
+                        failed_payload = (
+                            failed_response
+                            if isinstance(failed_response, Mapping) else {})
+                        failure_kind = _response_failure_kind(failed_payload)
+                        raise ModelProviderFailureError(
+                            failure_kind,
+                            reason=_response_failure_reason(
+                                failed_payload, failure_kind))
         except httpx.TimeoutException:
             raise ModelProviderFailureError(ModelProviderFailureKind.TIMEOUT) from None
         except httpx.TransportError:
@@ -1902,6 +2032,7 @@ class ProviderRuntimeModel:
         breaker=None,
         static_prompt_reminder: bool = True,
         max_questions_per_batch: int = 4,
+        capabilities: ModelCapabilities | None = None,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries 不得为负数")
@@ -1918,6 +2049,10 @@ class ProviderRuntimeModel:
         self._rate_limiter = rate_limiter
         self._use_streaming = use_streaming
         self._context_window_tokens = context_window_tokens
+        # 模型能力（输出预算换算/推理预留）；直接构造的测试替身缺省
+        # reserve=0，保持“传入值即 provider 输出上限”的既有语义。
+        self._capabilities = capabilities or ModelCapabilities(
+            context_window_tokens=context_window_tokens)
         # T2-3：次模型与熔断器（None=不启用）。次模型自身不带 fallback/
         # breaker（不级联）；熔断器只统计可降级类别。
         self._fallback_model = fallback_model
@@ -1927,6 +2062,15 @@ class ProviderRuntimeModel:
         self._static_prompt_reminder = static_prompt_reminder
         # 每批提问上限由装配层注入，与内核使用同一 limits 值。
         self._max_questions_per_batch = max_questions_per_batch
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        """模型能力（输出预算/推理预留/窗口/请求超时）。"""
+        return self._capabilities
+
+    def provider_output_tokens(self, content_tokens: int) -> int:
+        """业务可见内容预算 → provider 输出上限（含推理预留）。"""
+        return self._capabilities.provider_output_tokens(content_tokens)
 
     # ── 请求组装 ────────────────────────────────────────────────────────
 
@@ -2292,7 +2436,7 @@ class ProviderRuntimeModel:
             ):
                 # 这是 Run 的 wall-clock 截止点，不是 provider 故障：必须如实
                 # 归类为执行上限，不能误导用户以为模型服务不可用。
-                raise _run_deadline_error()
+                raise wall_clock_deadline_error()
             try:
                 # 这是 Run 唯一 wall-clock deadline 的剩余预算，不是 provider
                 # 自己的新限制。它包住完整重试链（请求 + backoff + 流聚合），
@@ -2302,7 +2446,7 @@ class ProviderRuntimeModel:
                         call_request, stream_sink, thinking_sink, accounting,
                         retry_key=request.run_id or "provider")
             except TimeoutError:
-                raise _run_deadline_error() from None
+                raise wall_clock_deadline_error() from None
         else:
             result = await self._invoke(call_request, stream_sink, thinking_sink,
                                         accounting, retry_key=request.run_id or "provider")
@@ -2485,7 +2629,8 @@ class ProviderRuntimeModel:
         except HarnessRuntimeError:
             if last_failure is not None:
                 raise ModelProviderFailureError(
-                    last_failure.kind, retries_exhausted=True
+                    last_failure.kind, retries_exhausted=True,
+                    reason=last_failure.explicit_reason,
                 ) from last_failure
             raise
 
@@ -2513,7 +2658,8 @@ class ProviderRuntimeModel:
                 if not exc.retryable or attempt >= self._max_retries:
                     if exc.retryable:
                         raise ModelProviderFailureError(
-                            exc.kind, retries_exhausted=True
+                            exc.kind, retries_exhausted=True,
+                            reason=exc.explicit_reason,
                         ) from exc
                     raise
                 delay = self._retry_delay(exc, attempt + 1, retry_key)
@@ -2592,7 +2738,8 @@ class ProviderRuntimeModel:
                 ):
                     if exc.retryable:
                         raise ModelProviderFailureError(
-                            exc.kind, retries_exhausted=True
+                            exc.kind, retries_exhausted=True,
+                            reason=exc.explicit_reason,
                         ) from exc
                     raise
                 delay = self._retry_delay(exc, attempt + 1, retry_key)
@@ -2650,15 +2797,28 @@ class ProviderRuntimeModel:
             continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
         )
 
+    def _preflight_request_window(self, request: ModelCallRequest) -> None:
+        """直通出口的上下文预检（与 ``step`` 同一口径；无窗口配置时跳过）。"""
+        if self._context_window_tokens is None:
+            return
+        payload = serialize_chat_payload(request)
+        input_estimate = (
+            estimate_wire_tokens(json.dumps(payload, ensure_ascii=False)) + 1024)
+        output_tokens = request.max_output_tokens or 0
+        if input_estimate + output_tokens > self._context_window_tokens:
+            raise ModelProviderFailureError(
+                ModelProviderFailureKind.CONTEXT_OVERFLOW)
+
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
         """单轮补全直通（B07-C21 管线内辅助步的显式出口）。
 
         供 ``ModelTextCompleter``（出发地歧义仲裁 / 行程叙述撰写）使用：
         复用 provider 的有界重试链，但**不经** ``step``——不带 Run 级
         wall-clock 预算、不做工具历史构造（请求方自带 ``tools=()``）。
-        调用方对失败自有降级路径（仲裁回落"如实呈现歧义"、叙述回落
-        确定性呈现），本方法不吞异常。
+        仍做上下文窗口预检；调用方对失败自有降级路径（仲裁回落"如实呈现
+        歧义"、叙述回落确定性呈现），本方法不吞异常。
         """
+        self._preflight_request_window(request)
         return await self._complete_with_retries(
             request, retry_key=request.run_id or "provider")
 
@@ -2671,7 +2831,12 @@ class ProviderRuntimeModel:
         约束**分块间隔**而非整体解码时长，慢解码不再被误杀；终止校验
         （finish_reason 缺失 fail-closed）仍由 provider 承担。
         """
-        return self._provider.stream(request)
+        async def _frames():
+            self._preflight_request_window(request)
+            async for frame in self._provider.stream(request):
+                yield frame
+
+        return _frames()
 
     async def aclose(self) -> None:
         """释放 provider 底层资源（幂等；所有权归构造方/工厂的调用方）。"""
@@ -2740,6 +2905,22 @@ def build_canonical_production_model(
         enable_thinking=config.enable_thinking,
         reasoning_effort=reasoning_effort,
     )
+    # 模型能力配置（与业务任务预算分离）：业务只给可见内容预算，能力层
+    # 负责叠加隐藏推理预留、执行 provider 硬上限并供上下文预算派生使用。
+    reasoning_output = (
+        config.reasoning_reserve_tokens > 0
+        or config.enable_thinking is True
+        or (config.reasoning_effort is not None
+            and config.enable_thinking is not False)
+    )
+    capabilities = ModelCapabilities(
+        context_window_tokens=config.context_window_tokens,
+        max_output_tokens=config.max_tokens,
+        reasoning_output=reasoning_output,
+        reasoning_reserve_tokens=config.reasoning_reserve_tokens,
+        reasoning_effort=config.reasoning_effort,
+        request_timeout_seconds=config.timeout_seconds,
+    )
     # T1-6：仅在显式开启时构造令牌桶（默认关 = 零对象、零开销）。
     rate_limiter = None
     if config.rate_limit_enabled:
@@ -2779,6 +2960,7 @@ def build_canonical_production_model(
             context_window_tokens=config.context_window_tokens,
             # 主模型和备用模型共享同一端点及调用限额。
             rate_limiter=rate_limiter,
+            capabilities=capabilities,
         )
     return ProviderRuntimeModel(
         provider,
@@ -2795,4 +2977,5 @@ def build_canonical_production_model(
         fallback_model=fallback_model,
         breaker=breaker,
         static_prompt_reminder=config.static_prompt_reminder,
+        capabilities=capabilities,
     )

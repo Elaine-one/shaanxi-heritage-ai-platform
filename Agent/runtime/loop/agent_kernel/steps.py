@@ -26,6 +26,7 @@ from Agent.core.contracts import ErrorCode, EventType, utc_now
 
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ModelRequest, ToolCallRequest
+from Agent.runtime.model_capabilities import resolve_provider_output_tokens
 from Agent.runtime.model_accounting import (
     RESERVATION_SHORTFALL_MESSAGE,
     ModelBudget,
@@ -1127,6 +1128,8 @@ class AgentStepsMiddleware(AgentMiddleware):
             # 剩余墙钟已不足安全收尾：不刷新上下文，也不发起任何辅助摘要调用；
             # 模型闸门会直接落可读收尾说明。
             return {**policy}
+        provider_output_limit = resolve_provider_output_tokens(
+            rt.model, capped_output_limit)
         request = ModelRequest(thread_id=ctx.thread_id, run_id=ctx.run_id,
             actor_user_id=rt.actor_user_id, context=rt.context,
             user_input=str(working.get("user_input") or ""),
@@ -1137,7 +1140,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             context_event_sink=event, allowed_tools=_stage_allowed_tools(rt, task),
             task_key=task.key if task else None,
             remaining_wall_clock_seconds=max(0, (deadline - utc_now()).total_seconds()),
-            budget=ModelBudget(remaining, capped_output_limit,
+            budget=ModelBudget(remaining, provider_output_limit,
                 lambda receipt: _record_usage(rt, receipt, run_id=ctx.run_id,
                     thread_id=ctx.thread_id, model_step=steps + 1)))
         await prepare(request)
@@ -1268,6 +1271,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "heritage_done": True, "heritage_note": note,
                 "heritage_terminal": terminal,
                 **({} if saved_task else {"heritage_budget_exhausted": True})})
+        provider_output_limit = resolve_provider_output_tokens(
+            rt.model, wall_output_limit)
         finalizing = bool(task and (
             token_budget - total_tokens <= task.reserve_tokens
             or model_step_limit - model_steps <= task.reserve_steps
@@ -1397,7 +1402,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 run_id=ctx.run_id, thread_id=ctx.thread_id,
                 type=EventType.CONTEXT_STATUS, payload=payload),
             budget=ModelBudget(remaining_tokens=token_budget - segment_used,
-                max_output_tokens=wall_output_limit,
+                max_output_tokens=provider_output_limit,
                 record=record_model_usage),
             thread_id=ctx.thread_id,
             run_id=ctx.run_id,

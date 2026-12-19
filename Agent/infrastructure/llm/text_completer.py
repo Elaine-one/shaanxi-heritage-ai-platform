@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 
+from Agent.runtime.model_capabilities import resolve_provider_output_tokens
 from Agent.runtime.model_provider import (
     ModelCallMessage,
     ModelCallRequest,
@@ -33,8 +34,10 @@ __all__ = ["ModelStreamTextCompleter", "ModelTextCompleter"]
 class ModelTextCompleter:
     """``ModelProvider`` → 纯文本补全（无工具、单轮）。"""
 
-    def __init__(self, provider: ModelProvider) -> None:
+    def __init__(self, provider: ModelProvider, *, content_tokens: int = 4096) -> None:
         self._provider = provider
+        #: 业务可见内容预算（默认 4096）；推理预留由模型能力层叠加。
+        self._content_tokens = content_tokens
         #: correlation 标识的最小占位（canonical ID 形态；本层无 Run 上下文）
         self._correlation = "planning-aux"
 
@@ -53,6 +56,8 @@ class ModelTextCompleter:
             tools=(),
             run_id=self._correlation,
             thread_id=self._correlation,
+            max_output_tokens=resolve_provider_output_tokens(
+                self._provider, self._content_tokens),
         ))
         content = getattr(result, "content", "")
         return content if isinstance(content, str) else ""
@@ -66,8 +71,8 @@ class ModelStreamTextCompleter:
     """流式纯文本补全（长输出的叙述层专用）。
 
     为什么不直接复用 :class:`ModelTextCompleter`：真实 provider 对长
-    输出的**解码耗时**波动大（实测 38~183s），而非流式调用的读取超时
-    （``LLM_TIMEOUT_SECONDS``，60s）约束的是「整个
+    输出的**解码耗时**波动大，而非流式调用的读取超时
+    （``LLM_TIMEOUT_SECONDS``）约束的是「整个
     响应到达前的等待」——慢解码必然超时。流式分块持续到达，读取超时
     只约束**分块间隔**，解码再慢也不会误杀。
 
@@ -80,8 +85,9 @@ class ModelStreamTextCompleter:
     #: 流式补全的整体时长上限（秒）。正常解码远低于此值；兜住病态情况。
     STREAM_DEADLINE_SECONDS = 300.0
 
-    def __init__(self, provider: ModelProvider) -> None:
+    def __init__(self, provider: ModelProvider, *, content_tokens: int = 4096) -> None:
         self._provider = provider
+        self._content_tokens = content_tokens
         self._correlation = "planning-aux"
 
     @property
@@ -98,6 +104,8 @@ class ModelStreamTextCompleter:
             tools=(),
             run_id=self._correlation,
             thread_id=self._correlation,
+            max_output_tokens=resolve_provider_output_tokens(
+                self._provider, self._content_tokens),
         )
         chunks: list[str] = []
         async with asyncio.timeout(self.STREAM_DEADLINE_SECONDS):

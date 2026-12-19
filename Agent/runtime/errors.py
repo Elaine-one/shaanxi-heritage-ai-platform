@@ -12,6 +12,18 @@ runtime（依赖倒置）。本模块保留为再导出垫片，使既有两种�
 
 from __future__ import annotations
 
+from Agent.core.contracts import ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 
-__all__ = ["HarnessRuntimeError"]
+__all__ = ["HarnessRuntimeError", "RUN_DEADLINE_MESSAGE", "wall_clock_deadline_error"]
+
+RUN_DEADLINE_MESSAGE = "本轮执行时间已到，尚未完成"
+
+
+def wall_clock_deadline_error() -> HarnessRuntimeError:
+    """Run / 任务墙钟截止点到期（与供应方故障、用户取消区分）。"""
+    return HarnessRuntimeError.from_error(
+        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+        message=RUN_DEADLINE_MESSAGE,
+        details={"reason": "wall_clock_deadline"},
+    )

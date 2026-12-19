@@ -12,6 +12,7 @@ from Agent.core.contracts.immutable import unfreeze_json
 from Agent.context.step_context import project_history
 from .auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
 from .loop.model_history import decode_history_messages
+from .model_capabilities import resolve_provider_output_tokens
 from .model_provider import estimate_wire_tokens
 from .tool_catalog import discovered_tools
 
@@ -420,7 +421,9 @@ class RunContextManager:
         payload = json.dumps({"previous_summary": previous_body,
                               "entries": selected}, ensure_ascii=False)
         reserve = footprint.input_tokens+request.budget.max_output_tokens
-        needed = estimate_wire_tokens(payload+_INSTRUCTION)+1024+self.policy.completion_tokens
+        summary_output_limit = resolve_provider_output_tokens(
+            self.model, self.policy.completion_tokens)
+        needed = estimate_wire_tokens(payload+_INSTRUCTION)+1024+summary_output_limit
         if request.budget.remaining_tokens < reserve+needed:
             emit(stage="deferred", reason="insufficient_budget")
             return projected

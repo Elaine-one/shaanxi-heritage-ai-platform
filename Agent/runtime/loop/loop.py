@@ -49,6 +49,7 @@ from ..events import RuntimeEventProjector, project_done_once
 from .agent_state import initial_agent_state
 from .support import LoopRuntimeContext, interaction_from_value
 from ..model import RuntimeModel
+from ..model_capabilities import langchain_model_profile
 from ..auxiliary_model import AuxiliaryUsage
 from ..model_accounting import ModelUsageReceipts
 from ..stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
@@ -147,6 +148,12 @@ class ControlledLoop:
         _KernelContext, build_agent_loop_graph = _kernel()
         self._graph, self._adapter = build_agent_loop_graph(
             checkpointer=self._checkpointer)
+        # LangChain 原生 ModelProfile 投影（beta）：复用适配器既有字段，
+        # 能力权威来源仍是 provider 的 LLM_* 配置。
+        profile = langchain_model_profile(self._model)
+        if profile is not None:
+            self._adapter.profile = profile
+
     def _runtime(
         self,
         *,
