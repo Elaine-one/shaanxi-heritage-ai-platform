@@ -381,6 +381,47 @@ class TestFieldSpec:
                 "interests", ["shopping"], "user_input"
             )
 
+    @pytest.mark.parametrize("value, expected", [
+        ("安塞腰鼓", ("安塞腰鼓",)),
+        (["安塞腰鼓", "陕北说书"], ("安塞腰鼓", "陕北说书")),
+        ([" 安塞腰鼓 ", "陕北说书"], ("安塞腰鼓", "陕北说书")),
+    ])
+    def test_heritage_interests_string_and_array_written(self, value, expected):
+        updated = PlanningRequirements().with_update(
+            "heritage_interests", value, "user_input"
+        )
+        assert updated.value_of("heritage_interests") == expected
+
+    @pytest.mark.parametrize("value", [
+        [], (), "", "   ", [""], ["  "], ["安塞腰鼓", "安塞腰鼓"],
+        ["安塞腰鼓", " 安塞腰鼓 "], ["x" * 41], [123],
+        [f"项目{i}" for i in range(11)], 123,
+    ])
+    def test_heritage_interests_invalid_values_rejected(self, value):
+        with pytest.raises(FieldSpecError):
+            PlanningRequirements().with_update(
+                "heritage_interests", value, "user_input"
+            )
+
+    def test_heritage_interests_max_ten_items_accepted(self):
+        values = [f"项目{i}" for i in range(10)]
+        updated = PlanningRequirements().with_update(
+            "heritage_interests", values, "user_input"
+        )
+        assert updated.value_of("heritage_interests") == tuple(values)
+
+    def test_heritage_interests_storage_round_trip_and_legacy_without_field(self):
+        req = PlanningRequirements().with_update(
+            "heritage_interests", ["安塞腰鼓", "陕北说书"], "user_input")
+        restored = PlanningRequirements.from_storage(req.as_storage_dict())
+        assert restored == req
+        assert restored.value_of("heritage_interests") == ("安塞腰鼓", "陕北说书")
+        # 旧数据没有该字段：正常加载，值为 None。
+        legacy = {"travel_mode": {"value": "self_driving", "source": "user_input"}}
+        old = PlanningRequirements.from_storage(legacy)
+        assert old.value_of("heritage_interests") is None
+        assert "heritage_interests" not in old.as_storage_dict()
+
     def test_storage_round_trip(self):
         req = PlanningRequirements({
             "plan_date": {"value": "2026-09-17", "source": "default"},
@@ -482,6 +523,18 @@ class TestReadiness:
                  if line.startswith("主题偏好")]
         assert lines and "美食" in lines[0] and "摄影" in lines[0]
         assert "food" not in lines[0] and "photography" not in lines[0]
+
+    def test_heritage_interests_summary_shows_names_after_interests(self):
+        draft = _draft(favorites=[_entry()])
+        draft = _apply(draft,
+                       ("interests", "performance", "user_input"),
+                       ("heritage_interests", ["安塞腰鼓", "陕北说书"], "user_input"))
+        lines = compute_readiness(draft).summary_lines
+        names = [line for line in lines if line.startswith("具体非遗项目兴趣")]
+        assert names == ["具体非遗项目兴趣：安塞腰鼓、陕北说书"]
+        assert lines.index(names[0]) > next(
+            i for i, line in enumerate(lines) if line.startswith("主题偏好"))
+        assert compute_readiness(draft).has_preference_source is True
 
     def test_rest_favorites_count_as_preference_source(self):
         draft = _draft(favorites=[_entry("heritage-2"), _entry("heritage-1")])
@@ -664,6 +717,27 @@ class TestResolveFieldAnswer:
         assert resolve_field_answer("interests", "摄影、随便") == (False, None)
         assert resolve_field_answer("interests", "摄影、摄影") == (False, None)
 
+    def test_heritage_interests_answer_is_recorded_as_text_array(self):
+        """具体项目名逐项 strip/去重后整体写入，不映射枚举、不编造 ID。"""
+        assert resolve_field_answer("heritage_interests", "安塞腰鼓") == (
+            True, ("安塞腰鼓",))
+        assert resolve_field_answer(
+            "heritage_interests", "安塞腰鼓、陕北说书") == (
+                True, ("安塞腰鼓", "陕北说书"))
+        assert resolve_field_answer("heritage_interests", " 安塞腰鼓 , 陕北说书 ") == (
+            True, ("安塞腰鼓", "陕北说书"))
+        assert resolve_field_answer("heritage_interests", "安塞腰鼓/陕北说书") == (
+            True, ("安塞腰鼓", "陕北说书"))
+        assert resolve_field_answer("heritage_interests", "安塞腰鼓  陕北说书") == (
+            True, ("安塞腰鼓", "陕北说书"))
+
+    @pytest.mark.parametrize("answer", [
+        "", "   ", "安塞腰鼓、安塞腰鼓", "安塞腰鼓、" + "x" * 41,
+        "、".join(f"项目{i}" for i in range(11)),
+    ])
+    def test_heritage_interests_answer_rejects_bad_values(self, answer):
+        assert resolve_field_answer("heritage_interests", answer) == (False, None)
+
     def test_declared_recordable_set_matches_actual_behaviour(self):
         """``FIELD_ANSWER_FIELDS`` 是描述符对模型承诺的「能自动记录」集合，
  必须与本函数实际接受的范围逐字一致——两者一旦脱节，模型就会为
@@ -673,7 +747,8 @@ class TestResolveFieldAnswer:
             "budget_tier": "标准", "pace": "轻松悠闲",
             "travel_days": "3", "companion_count": "2",
             "departure_location": "西安市", "special_requests": "少爬山",
-            "interests": "摄影", "plan_date": "2026-10-01",
+            "interests": "摄影", "heritage_interests": "安塞腰鼓",
+            "plan_date": "2026-10-01",
             "budget_range": "全程预算暂不确定",
         }
         assert set(probes) == set(FIELD_LABELS)

@@ -172,6 +172,15 @@ _FIELD_OPTION_MENU = "\n".join(
     for field, options in FIELD_CHOICE_OPTIONS.items()
 )
 
+# 具体非遗项目兴趣是开放文本数组：不进 FIELD_INPUT_VALUES（没有固定词表），
+# 由字段菜单展示字段名，并在此明确写入边界，避免模型自造 ID 或塞进收藏字段。
+_HERITAGE_INTERESTS_GUIDANCE = (
+    "用户明确说出具体非遗项目名称（如「安塞腰鼓」「陕北说书」）时，"
+    "用 heritage_interests（具体非遗项目兴趣）写入这些项目名（字符串数组，最多 10 项，"
+    "每项 1-40 字）；不要编造项目 ID，也不要把项目名塞进 selected_heritage_ids。"
+    "具体项目名用文本写 heritage_interests，收藏 ID 仍用 selected_heritage_ids。"
+)
+
 _ASK_USER_DESCRIPTION = (
     "需要用户补充关键信息时用提问卡；不要重复问已给出或已记录的条件。"
     "缺多个条件时用 questions 一次问 2-4 题（一次提交全部答案）；只缺一个用 question。"
@@ -186,7 +195,8 @@ _ASK_USER_DESCRIPTION = (
     "不要带单位或「左右」；文本字段（departure_location / budget_range / special_requests）自由输入即可，"
     "预算可照原话记「暂不确定」。\n"
     "挑非遗项目可用 field=selected_heritage_ids、multi_select=true，选项取自 get_favorites 的真实数据，"
-    "保持「名称 · 类别 · 地区」并另提供「按我的收藏推荐」；不能编造名称或 ID。"
+    "保持「名称 · 类别 · 地区」并另提供「按我的收藏推荐」；不能编造名称或 ID。\n"
+    + _HERITAGE_INTERESTS_GUIDANCE
 )
 
 _UPDATE_DRAFT_DESCRIPTION = (
@@ -201,8 +211,9 @@ _UPDATE_DRAFT_DESCRIPTION = (
     "用户只说“两个人同行”时只写 companion_count=2，不能推断为 couple；"
     "plan_date 只在用户明确给出具体日期或某一天时填写，不要用推断日期覆盖默认日期；"
     "travel_mode 同理只在用户明确说明出行方式时填写。"
-    "预算等文本字段照用户原话记录（暂不确定、不限制等），不要自行推断档位。"
-    "draft_id 使用引导文本中的当前草稿编号；非法更新会返回原因。"
+    "预算等文本字段照用户原话记录（暂不确定、不限制等），不要自行推断档位。\n"
+    + _HERITAGE_INTERESTS_GUIDANCE
+    + "draft_id 使用引导文本中的当前草稿编号；非法更新会返回原因。"
     "用户没有明确表达变更意图时不要调用。"
 )
 
@@ -213,8 +224,9 @@ _START_PLANNING_DESCRIPTION = (
     + _FIELD_MENU + "。\n受控值：\n"
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
     + "\n明确提供的日期用 plan_date（YYYY-MM-DD），优先于默认日期；用户没有明确日期时不要写 plan_date，保留默认日期（界面会标明建议性质）。"
-    "只写用户原话明确说过的条件：同行关系只在明确提到情侣/夫妻、朋友、家人、独自等关系时写 companion_group，只说人数时只写 companion_count。"
-    "纯咨询非遗知识、赏鉴、历史等且未表达出行意愿时不要调用。"
+    "只写用户原话明确说过的条件：同行关系只在明确提到情侣/夫妻、朋友、家人、独自等关系时写 companion_group，只说人数时只写 companion_count。\n"
+    + _HERITAGE_INTERESTS_GUIDANCE
+    + "纯咨询非遗知识、赏鉴、历史等且未表达出行意愿时不要调用。"
 )
 
 

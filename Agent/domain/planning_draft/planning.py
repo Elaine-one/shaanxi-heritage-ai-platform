@@ -129,6 +129,7 @@ FIELD_LABELS: Mapping[str, str] = {
     "companion_count": "同行人数",
     "pace": "节奏偏好",
     "interests": "主题偏好",
+    "heritage_interests": "具体非遗项目兴趣",
     "special_requests": "特殊限制",
     "plan_date": "出发日期",
 }
@@ -207,7 +208,7 @@ def critical_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
 #: 不因改为按需补充而从摘要中消失。
 _SUMMARY_FIELD_ORDER: tuple[str, ...] = _REQUIRED_FIELD_NAMES + (
     "companion_group", "budget_tier", "pace", "interests",
-    "special_requests", "plan_date",
+    "heritage_interests", "special_requests", "plan_date",
 )
 
 REQUIRED_FIELD_NAMES = _REQUIRED_FIELD_NAMES
@@ -217,6 +218,11 @@ _TEXT_MAX_LENGTHS: Mapping[str, int] = {
     "budget_range": 80,
     "special_requests": 200,
 }
+
+#: 具体非遗项目兴趣是开放文本数组：不复制固定词表（项目名由用户说出），
+#: 但条目数、逐项长度与去重必须受控，避免把整段话塞进一个字段。
+_HERITAGE_INTERESTS_MAX_ITEMS = 10
+_HERITAGE_INTERESTS_ITEM_MAX_LENGTH = 40
 
 _INT_RANGES: Mapping[str, tuple[int, int]] = {
     "travel_days": (1, 15),
@@ -265,6 +271,32 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
             if not isinstance(item, str) or item not in _INTEREST_VALUES:
                 raise FieldSpecError(f"字段取值不在受控词表内: {field}")
         return values
+
+    if field == "heritage_interests":
+        # 开放文本数组：用户明确说出的项目名原样记录（strip 后），不映射到
+        # 枚举 ID，也不凭收藏补全；字符串按单项归一，其余走数组校验。
+        if isinstance(value, str):
+            values: tuple[Any, ...] = (value,)
+        elif isinstance(value, (list, tuple)):
+            values = tuple(value)
+        else:
+            raise FieldSpecError(f"字段值类型不合法: {field}")
+        if not values:
+            raise FieldSpecError(f"字段取值不能为空: {field}")
+        if len(values) > _HERITAGE_INTERESTS_MAX_ITEMS:
+            raise FieldSpecError(
+                f"字段取值超过 {_HERITAGE_INTERESTS_MAX_ITEMS} 项: {field}")
+        cleaned: list[str] = []
+        for item in values:
+            if not isinstance(item, str):
+                raise FieldSpecError(f"字段值类型不合法: {field}")
+            name = item.strip()
+            if not name or len(name) > _HERITAGE_INTERESTS_ITEM_MAX_LENGTH:
+                raise FieldSpecError(f"字段取值长度不合法: {field}")
+            if name in cleaned:
+                raise FieldSpecError(f"字段取值重复: {field}")
+            cleaned.append(name)
+        return tuple(cleaned)
 
     if field in _INT_RANGES:
         # 严格 int（API 契约：非法类型走 422 不静默）；模型工具层的
@@ -679,12 +711,14 @@ _CUSTOM_CARD_FIELDS: tuple[tuple[str, str], ...] = (
 # 答案反查共用同一份词表，不复制第二套。
 FIELD_CHOICE_OPTIONS: Mapping[str, tuple[tuple[str, str], ...]] = _CARD_ENUM_OPTIONS
 
-# ``resolve_field_answer`` 能自动落库的字段集合。枚举/整数/文本受控表
-# 与 ``interests``（按标准中文标签或受控值逐项反查）可自动写入；仅
-# ``plan_date``（日期格式）不在其中。``ask_user`` 描述符据此如实告知
-# 模型「哪些字段可以只提问不自己写」，避免模型声明了 field 却写不进草稿。
+# ``resolve_field_answer`` 能自动落库的字段集合。枚举/整数/文本受控表、
+# ``interests``（按标准中文标签或受控值逐项反查）与 ``heritage_interests``
+# （开放文本数组，逐项 strip/去重/长度校验）可自动写入；仅 ``plan_date``
+# （日期格式）不在其中。``ask_user`` 描述符据此如实告知模型「哪些字段可以
+# 只提问不自己写」，避免模型声明了 field 却写不进草稿。
 FIELD_ANSWER_FIELDS: frozenset[str] = frozenset(
-    set(_ENUM_FIELDS) | set(_INT_RANGES) | set(_TEXT_MAX_LENGTHS) | {"interests"}
+    set(_ENUM_FIELDS) | set(_INT_RANGES) | set(_TEXT_MAX_LENGTHS)
+    | {"interests", "heritage_interests"}
 )
 
 # 整数字段的单位后缀白名单。模型给天数/人数选项时习惯带单位
@@ -712,7 +746,9 @@ def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
     文本字段原样返回：长度与控制字符由 ``_validate_field_value`` 把关，
     本函数不做清洗（该函数的「不清洗不猜测」原则不回退）。
     ``interests`` 接受标准中文标签或受控值，用「、/，,/;；空白」分隔的多选
-    文本逐项反查；任一项无法识别或有重复即整体不写。日期不做转换。
+    文本逐项反查；任一项无法识别或有重复即整体不写。``heritage_interests``
+    同样分隔，但逐项作为开放文本项目名 strip/去重/长度校验，不映射枚举。
+    日期不做转换。
     """
     if field not in FIELD_ANSWER_FIELDS:
         return False, None
@@ -729,6 +765,23 @@ def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
                 return False, None
             values.append(value)
         return (True, tuple(values)) if values else (False, None)
+
+    if field == "heritage_interests":
+        parts = [part.strip() for part in re.split(r"[、,，/;；\s]+", raw) if part.strip()]
+        values: list[str] = []
+        for part in parts:
+            if (not part or len(part) > _HERITAGE_INTERESTS_ITEM_MAX_LENGTH
+                    or part in values):
+                return False, None
+            values.append(part)
+        if not values or len(values) > _HERITAGE_INTERESTS_MAX_ITEMS:
+            return False, None
+        # 与 _validate_field_value 同一把尺子：这里合法才整体写入。
+        try:
+            return True, validate_controlled_field_value(
+                field, tuple(values), "user_input")
+        except FieldSpecError:
+            return False, None
 
     if field in _ENUM_FIELDS:
         if raw in _ENUM_FIELDS[field]:
@@ -843,6 +896,7 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
         draft.manual_preferences
         or draft.favorite_preferences
         or entries.get("interests")
+        or entries.get("heritage_interests")
     )
     ready = not any(field in _CRITICAL_ROUTE_FIELDS for field in missing)
 
@@ -875,6 +929,8 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
                     _INTEREST_LABELS.get(item, item) for item in value
                 )
             )
+        elif field == "heritage_interests":
+            summary_lines.append(FIELD_LABELS[field] + "：" + "、".join(value))
         else:
             summary_lines.append(f"{FIELD_LABELS[field]}：{value}")
 

@@ -519,6 +519,21 @@ class TestToolDescriptors:
         assert "required" not in d.input_schema
         assert d.idempotent is True
 
+    def test_descriptions_separate_heritage_interests_from_favorite_ids(self):
+        from Agent.domain.planning_draft.planning import FIELD_INPUT_VALUES
+        from Agent.tools.agent_tools import (
+            _ASK_USER_DESCRIPTION, _START_PLANNING_DESCRIPTION,
+            _UPDATE_DRAFT_DESCRIPTION,
+        )
+        # 开放文本数组不进枚举受控值表，避免模型以为只能填固定词表。
+        assert "heritage_interests" not in FIELD_INPUT_VALUES
+        for description in (_ASK_USER_DESCRIPTION, _START_PLANNING_DESCRIPTION,
+                            _UPDATE_DRAFT_DESCRIPTION):
+            assert "heritage_interests" in description
+            assert "具体非遗项目兴趣" in description
+            assert "selected_heritage_ids" in description
+            assert "不要编造" in description
+
 
 class TestAskUserBatchSchema:
     """ 批量提问必须在**工具 schema** 中可见（浏览器真机验收抓到的缺口）。
