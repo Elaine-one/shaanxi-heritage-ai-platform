@@ -451,7 +451,11 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .section{padding-top:6mm;scroll-margin-top:0;break-inside:auto}
   .section+.section{margin-top:5mm}
   .section-head{grid-template-columns:minmax(0,1fr) minmax(45mm,62mm);gap:6mm;
-  margin-bottom:3mm;break-after:avoid}
+  margin-bottom:3mm;break-after:avoid;break-inside:avoid}
+  .section-keep{break-inside:avoid}
+  .section-tight{padding-top:2mm}
+  .section-tight.section+.section{margin-top:0}
+  .section-tight .section-head{margin-bottom:1mm}
   .section-index{margin-bottom:2mm;font-size:8.5pt}
   .section h2{font-size:20pt}
   .section-lede{font-size:9pt;line-height:1.65}
@@ -497,7 +501,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .route-map{padding:2mm 0 1.5mm}
   .route-map svg{max-height:none}
   .atlas-map{break-inside:avoid}
-  .atlas-canvas{aspect-ratio:760/260}
+  .atlas-canvas{aspect-ratio:760/240}
   .atlas-pin{width:6.2mm;height:6.2mm;font-size:8.5pt;border-width:1.2pt}
   .atlas-north{font-size:8pt;right:3mm;top:2mm}
   .atlas-caption{font-size:8pt}
@@ -514,9 +518,9 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .supplementary{break-inside:auto}
   .supp-records li{font-size:8.5pt}
   .supp-conflicts li{font-size:8.5pt}
-  .budget{grid-template-columns:minmax(40mm,.55fr) minmax(0,1.45fr);gap:7mm;padding-top:3mm;
+  .budget{grid-template-columns:minmax(48mm,.55fr) minmax(0,1.45fr);gap:7mm;padding-top:3mm;
   break-inside:avoid}
-  .budget-total{font-size:32pt}
+  .budget-total{font-size:22pt;letter-spacing:-.04em;word-break:keep-all;overflow-wrap:anywhere}
   .budget-detail{font-size:9.5pt}
   .budget-detail table{font-size:8.5pt}
   .prepare-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:3mm;padding-top:3mm;break-inside:auto}
@@ -613,7 +617,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
       <div class="section-body">{{days}}</div>
     </section>
 
-    <section class="section" id="practical" aria-labelledby="practicalTitle">
+    <section class="section section-tight" id="practical" aria-labelledby="practicalTitle">
       <div class="section-head">
         <div>
           <p class="section-index">03 · 实用信息</p>
@@ -624,7 +628,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
       <div class="section-body">{{practical}}{{supplementary}}</div>
     </section>
 
-    <section class="section" id="budget" aria-labelledby="budgetTitle">
+    <section class="section section-keep" id="budget" aria-labelledby="budgetTitle">
       <div class="section-head">
         <div>
           <p class="section-index">04 · 预算</p>
@@ -643,7 +647,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
       </div>
     </section>
 
-    <section class="section" id="prepare" aria-labelledby="prepareTitle">
+    <section class="section section-keep" id="prepare" aria-labelledby="prepareTitle">
       <div class="section-head">
         <div>
           <p class="section-index">05 · 出行准备</p>

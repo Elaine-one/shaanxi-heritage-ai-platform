@@ -2412,3 +2412,13 @@ def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
         assessment="complete", facts=facts)
     assert "uri.amap.com/navigation" in html and "mode=car" in html
     assert "uri.amap.com/marker" in html
+
+
+def test_complete_label_and_distance_rounding_do_not_overclaim():
+    from Agent.orchestration.simplified_report import _ASSESSMENT_LABELS, _format_distance
+    assert _ASSESSMENT_LABELS["complete"] == "完整攻略 · 已保存"
+    assert "最终" not in _ASSESSMENT_LABELS["complete"]
+    assert _format_distance(29.353) == "29.4"
+    assert _format_distance(35.171) == "35.2"
+    assert _format_distance(6.0) == "6"
+    assert _format_distance(None) == "—"

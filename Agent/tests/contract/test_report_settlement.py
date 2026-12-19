@@ -224,3 +224,14 @@ def test_formed_task_projection_keeps_the_fixed_purpose_on_rebind():
     assert "用途已固定为 draft" in contract.pending_instruction
     assert "保持 purpose/核心目标一致" in contract.pending_instruction
 
+
+
+def test_complete_draft_report_does_not_claim_final_guide():
+    draft = _summary(_operation(status="saved", assessment="complete",
+                                result_artifact_id="artifact-1"))
+    executable = _summary(_operation(
+        status="saved", assessment="complete", result_artifact_id="artifact-1",
+        goal={"purpose": "executable", "source_message_id": "m-1",
+              "core_requirements": []}))
+    assert "内容已完整" in draft and "最终攻略" not in draft
+    assert "可作为最终攻略使用" in executable

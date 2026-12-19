@@ -58,7 +58,9 @@ def simplified_report_descriptor():
         "不另写逐日时间表，不新增/删除/调换活动或改写时间。"
         "只使用工作稿和本会话研究记录中的事实；资料没有覆盖的价格、开放、预约、场次等写“待核实”，不编造店名或数字。"
         "报告阶段不能修改工作稿；用户要求改行程时说明需回到规划对话修改，不保存新版。"
-        "返回 saved=true 才表示已保存；assessment=complete 为最终攻略，partial/needs_decision 为待补齐/待确认预览，不能称为已完成或最终可执行。"),
+        "返回 saved=true 才表示已保存；assessment=complete 表示按本次 purpose 的核心要求完整交付"
+        "（draft 是完整意向预览，executable 且 complete 才是可直接执行的最终攻略）；"
+        "partial/needs_decision 为待补齐/待确认预览，不能称为已完成或最终可执行。"),
         input_schema={"type": "object", "properties": {
             "operation_id": {"type": "string"},
             "title": {"type": "string", "minLength": 1, "maxLength": 120},

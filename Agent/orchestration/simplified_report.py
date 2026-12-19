@@ -37,7 +37,7 @@ from Agent.orchestration.place_scope import place_scope_from_records
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
             "poi": "地点", "rest": "休息", "optional": "可选", "lodging": "住宿"}
 _ASSESSMENT_LABELS = {
-    "complete": "最终攻略 · 已保存",
+    "complete": "完整攻略 · 已保存",
     "partial": "预览 · 部分安排待补齐",
     "needs_decision": "预览 · 需要先确认",
 }
@@ -281,6 +281,17 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
             "provenance": _record_provenance(record)}, None
 
 
+def _format_distance(value) -> str:
+    if value is None:
+        return "—"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    text = f"{round(number, 1):.1f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
 def _route_of(item: dict, records: dict) -> str:
     key = item.get("route_record_id")
     record = records.get(key) if key else None
@@ -291,7 +302,7 @@ def _route_of(item: dict, records: dict) -> str:
     distance, duration = payload.get("distance_km"), payload.get("duration_minutes")
     if distance is None and duration is None:
         return ""
-    return (f"路线估算：{distance if distance is not None else '—'} 公里 · "
+    return (f"路线估算：{_format_distance(distance)} 公里 · "
             f"{duration if duration is not None else '—'} 分钟")
 
 
@@ -869,7 +880,7 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                             prefix = "路线估算"
                         parts = []
                         if row.get("distance_km") is not None:
-                            parts.append(f"{row['distance_km']} 公里")
+                            parts.append(f"{_format_distance(row['distance_km'])} 公里")
                         if row.get("duration_minutes") is not None:
                             parts.append(f"{row['duration_minutes']} 分钟")
                         route_text = (f"{prefix}：" + " · ".join(parts)

@@ -278,7 +278,11 @@ class ReportTaskPolicy:
                 # needs_decision 也会以 saved 落库（预览语义），措辞必须与
                 # 卡片"攻略已保存"一致，不得写"还未保存"；partial 不承诺
                 # "报告里已逐条标注"（缺日/核心未验证类 partial 只有状态条）。
-                summary = {"complete": "攻略已生成并保存，可作为最终攻略使用。",
+                purpose = (operation.get("goal") or {}).get("purpose")
+                complete_summary = ("攻略已生成并保存，可作为最终攻略使用。"
+                                    if purpose == "executable"
+                                    else "攻略已生成并保存，内容已完整。")
+                summary = {"complete": complete_summary,
                            "partial": "攻略已保存；其中部分安排还需要核实或确认。",
                            "needs_decision": "攻略已保存（待确认版）：还需要你确认"
                                              "几项核心安排，再生成最终版。"}[status]
