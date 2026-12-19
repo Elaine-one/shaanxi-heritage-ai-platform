@@ -1,6 +1,11 @@
 """Bounded model view, separate from immutable full research observations."""
 import json
 from Agent.core.contracts.immutable import unfreeze_json
+from Agent.domain.research.fact_credibility import (
+    credibility_metadata_for_payload,
+    sanitize_heritage_payload,
+)
+from Agent.domain.research.freshness import record_freshness
 
 IMAGE_FIELDS = {"photos", "images", "image", "image_urls", "photo", "pictures", "icon", "image_ref"}
 # 完整上游原文只供审计，进模型视图会让投影预算失效。
@@ -141,10 +146,25 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     """
     raw = unfreeze_json(row)
     omitted = set()
+    source_name = str(raw.get("source") or raw.get("tool_name") or "")
     raw_result = raw.get("result")
     raw_full = (raw_result.get("full_result")
                 if isinstance(raw_result, dict) and isinstance(raw_result.get("full_result"), (dict, list))
                 else None)
+    heritage_source = source_name in {
+        "query_heritage_graph", "search_heritage_knowledge", "query_heritage",
+    }
+    if heritage_source:
+        # 旧研究记录同样可能含未核验名录事实：读取投影时统一降级，不能
+        # 只保护新工具返回而让历史记录绕过。元数据按降级前的原始内容
+        # 提取，才能如实反映被隐去的字段与同项目编号冲突。
+        heritage_meta = credibility_metadata_for_payload(
+            raw_full if isinstance(raw_full, (dict, list)) else raw_result,
+            compact=True)
+        raw_result = sanitize_heritage_payload(raw_result)
+        if isinstance(raw_full, (dict, list)):
+            raw_full = sanitize_heritage_payload(raw_full)
+        raw["result"] = raw_result
     # 超限结果在持久化处被替换为截断标记（不是原文）。标记当原文用会让
     # view="text" 返回一段标记 JSON，且引用匹配把它当"完整原文"。
     source_truncated = (isinstance(raw_full, dict)
@@ -157,6 +177,15 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     output_view = view
     view = {key: raw[key] for key in ("record_id", "run_id", "queried_at", "query") if key in raw}
     view["source"] = raw.get("source", raw.get("tool_name"))
+    if heritage_source:
+        # 每条研究记录都带完整说明会挤占分页预算；投影层用紧凑元数据，
+        # 完整核实指引在工具返回的 verification_note / payload 中。
+        view["fact_credibility"] = heritage_meta
+    # 新鲜度元数据在所有视图一致可见（index/summary/text/fields 同源）：
+    # 只提示"需重查"，不删记录、不判假，让模型不把旧测量当最新事实。
+    freshness = record_freshness(raw)
+    if freshness is not None:
+        view["freshness"] = freshness
     if output_view == "index":
         query = view.get("query")
         if len(encoded(query)) > 240:

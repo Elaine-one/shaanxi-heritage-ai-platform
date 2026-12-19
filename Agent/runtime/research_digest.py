@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 
+from Agent.domain.research.freshness import record_freshness
 from Agent.domain.research.usability import route_capability_state
 
 __all__ = ["build_research_digest", "record_citation"]
@@ -40,6 +41,10 @@ _TOOL_LABELS = {
 }
 
 _USABLE_STATES = {"available", "degraded"}
+
+#: 过期条目标记：该记录超过其工具类别的新鲜窗口（判据唯一来源是
+#: ``Agent.domain.research.freshness``），不能当最新事实，需要时重新查询。
+STALE_MARKER = "〔过期/需重查〕"
 
 _DEFAULT_MAX_ENTRIES = 30
 _PAGE_SIZE = 20
@@ -177,6 +182,11 @@ def _result_brief(row) -> str:
     return "，".join(unique)[:48]
 
 
+def _row_is_stale(row) -> bool:
+    freshness = record_freshness(row)
+    return isinstance(freshness, dict) and freshness.get("state") == "stale"
+
+
 def _entry(row, repeat_count: int = 1, mixed_unusable: bool = False,
            *, include_time: bool = True) -> str | None:
     text = _query_text(row)[:48]
@@ -189,6 +199,8 @@ def _entry(row, repeat_count: int = 1, mixed_unusable: bool = False,
         marker = "" if state in _USABLE_STATES else "〔不可用〕"
     if mixed_unusable and marker == "":
         marker = "〔部分不可用〕"
+    if _row_is_stale(row):
+        marker += STALE_MARKER
     label = _tool_label(row)
     prefix = f"[{label}] " if label else ""
     repeat = f" ×{repeat_count}轮" if repeat_count > 1 else ""
@@ -308,6 +320,7 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
         groups[key].append(row)
 
     entries: list[str] = []
+    stale_flags: list[bool] = []
     for key in group_order:
         group = groups[key]
         best_index = 0
@@ -324,25 +337,35 @@ def build_research_digest(research_store, thread_id: str, actor_user_id: str,
                        mixed_unusable=mixed, include_time=not single_date)
         if entry:
             entries.append(entry)
+            stale_flags.append(_row_is_stale(representative))
         if len(entries) >= limit:
             break
     if not entries:
         return None
     # 按条目边界截断，避免切断 record_id/查询文本。
     shown_entries: list[str] = []
+    shown_stale = False
     used = 0
-    for entry in entries:
+    for entry, stale in zip(entries, stale_flags):
         addition = len(entry) + (1 if shown_entries else 0)
         if shown_entries and used + addition > max_chars:
             break
         shown_entries.append(entry)
+        shown_stale = shown_stale or stale
         used += addition
     if not shown_entries:
         shown_entries = [entries[0][:max_chars]]
+        shown_stale = bool(stale_flags) and stale_flags[0]
     shown = "；".join(dict.fromkeys(shown_entries).keys())
     date_note = f" @{single_date}" if single_date else ""
-    return (f"本会话已查资料 {len(rows)} 条、{len(shown_entries)} 个不同查询"
-            f"{date_note}（{shown}）。〔不可用〕=查询未成功（如地名歧义），"
+    head = (f"本会话已查资料 {len(rows)} 条、{len(shown_entries)} 个不同查询"
+            f"{date_note}")
+    if shown_stale:
+        # 头部提示：过期记录不能当最新事实（判据见 domain/research/freshness），
+        # 但记录本身与 record_id 保留，仍可回读原文。
+        head += (f"；标注{STALE_MARKER}的记录已超过新鲜窗口（天气/路线/公交类），"
+                 "不能当最新事实，涉及时效需重新查询")
+    return (f"{head}（{shown}）。〔不可用〕=查询未成功（如地名歧义），"
             "勿引用其数字或绑定；×N轮=同查询重复出现，优先用最新记录；"
             "其余可引用，需原文用 record_id 调 read_thread_research 取回，"
             "不要凭印象重新查询同一内容。")

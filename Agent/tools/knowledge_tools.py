@@ -12,6 +12,11 @@ from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_
 from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
 from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
 from Agent.domain.itinerary.travel_planning import rank_by_distance
+from Agent.domain.research.fact_credibility import (
+    FACT_CREDIBILITY_NOTE,
+    credibility_metadata_for_payload,
+    sanitize_heritage_payload,
+)
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
 from Agent.runtime import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
@@ -30,7 +35,8 @@ def graph_descriptor() -> ToolDescriptor:
             "inheritors/lineage：查传承人/师承路径；其余模式查历史朝代及地域关联。"
             "朝代关联源于历史资料提及，不直接证明起源年代。只读；图谱"
             "没有数据时会如实返回空结果。heritage_id 使用 heritage-数字。"
-            "图谱是平台维护的未独立核验资料；引用名称/级别/批次/编号/归属时必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证，并优先用官方来源复核。"
+            "图谱是平台维护的未独立核验资料；引用名称/级别/批次/归属时必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证，并优先用官方来源复核。"
+            "项目编号、保护单位、代表性传承人的未核验具体值在返回中已隐去；不要猜测或补全，用户追问时请查官方来源并注明查询日期。"
         ),
         input_schema={"type": "object", "properties": {
             "mode": {"type": "string", "enum": [
@@ -49,6 +55,7 @@ def graph_descriptor() -> ToolDescriptor:
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
         }, "required": ["mode"], "additionalProperties": False},
         timeout_seconds=15, idempotent=True, retryable=True,
+        recovery_safe=True,
     )
 
 
@@ -126,14 +133,17 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> Async
         if breaker is not None:
             breaker.record_success()
         # 图谱整数 ID 在工具出口统一为领域稳定身份。
-        items = []
+        raw_items = []
         for row in rows:
             item = dict(row) if isinstance(row, dict) else {"value": row}
             if item.get("heritage_id") is None and item.get("id") is not None:
                 item["heritage_id"] = f"heritage-{item['id']}"
-            items.append(item)
+            raw_items.append(item)
+        items = [sanitize_heritage_payload(item, include_metadata=False)
+                 for item in raw_items]
         result = {"ok": True, "count": len(items), "items": items,
-                  "source": "heritage_knowledge_graph"}
+                  "source": "heritage_knowledge_graph",
+                  "fact_credibility": credibility_metadata_for_payload(raw_items)}
         if mode in {"dynasty", "timeline", "project_dynasties"}:
             result["relation_semantics"] = "historical_association"
             result["note"] = "历史资料关联的朝代不等于项目起源年代；具体起源须结合原文与来源判读。"
@@ -174,7 +184,11 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
                     "并区分平台资料与官方资料；"
                     "不要反复更换名称/条件空查图谱或循环检索；未核实前不要编造项目编号、级别或批次。")
             return result
-        full = [asdict(profile) for profile in profiles]
+        # 平台名录事实未独立核验：进入模型/研究记录前统一降级（原始库不改）。
+        raw_profiles = [asdict(profile) for profile in profiles]
+        credibility = credibility_metadata_for_payload(raw_profiles)
+        full = [sanitize_heritage_payload(profile, include_metadata=False)
+                for profile in raw_profiles]
         items = []
         for profile in full:
             item = {key: value for key, value in profile.items()
@@ -187,12 +201,14 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
             items.append(item)
         return {"ok": True, "source": "heritage_knowledge_graph", "count": len(items),
                 "items": items,
-                "verification_note": ("图谱是平台维护的未独立核验资料；引用名称/级别/批次/编号/归属时"
+                "fact_credibility": credibility,
+                "verification_note": ("图谱是平台维护的未独立核验资料；引用名称/级别/批次/归属时"
                                       "必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实"
                                       "或官方认证；本地资料缺少关键信息（如项目编号、保护单位、官方名录级别/批次）"
                                       "或用户要求官方核实时，可用 internet_search/fetch_webpage 优先查 "
                                       "ihchina.cn、政府/文旅官方做一次必要核对并注明来源与查询日期；"
-                                      "不要为每个细节反复联网核查。"),
+                                      "不要为每个细节反复联网核查。"
+                                      + FACT_CREDIBILITY_NOTE),
                 "_full_result": {"ok": True, "source": "heritage_knowledge_graph",
                                  "count": len(full), "items": full}}
     if not heritage_id and not name:
@@ -234,15 +250,18 @@ def rag_descriptor() -> ToolDescriptor:
         description=(
             "从已发布的陕西非遗知识库按语义检索资料，用于历史、技艺、传承等问题；"
             "结果是带来源的证据片段，不等于联网搜索或最新营业信息。没有证据时"
-            "如实说明。知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/编号/归属时"
+            "如实说明。知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/归属时"
             "必须注明资料口径、不得直接断言为确定事实或官方认证；有可用证据就直接回答，"
             "只有用户要求官方核实或问题涉及时效/最新名录时才用公开来源核对。"
+            "项目编号、保护单位、代表性传承人的未核验具体值在返回中已隐去；不要猜测或补全，"
+            "用户追问时请查官方来源并注明查询日期。"
         ),
         input_schema={"type": "object", "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 500},
             "top_k": {"type": "integer", "minimum": 1, "maximum": 8},
         }, "required": ["query"], "additionalProperties": False},
         timeout_seconds=30, idempotent=True, retryable=True,
+        recovery_safe=True,
     )
 
 
@@ -275,22 +294,27 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
         except Exception:
             raise _knowledge_unavailable() from None
         matched = bool(result.evidence) and not result.no_match
-        evidence = [item.model_dump(mode="json") for item in result.evidence] if matched else []
+        raw_evidence = [item.model_dump(mode="json")
+                        for item in result.evidence] if matched else []
+        credibility = credibility_metadata_for_payload(raw_evidence)
+        evidence = [sanitize_heritage_payload(item, include_metadata=False)
+                    for item in raw_evidence]
         payload = {
             "status": result.status.value,
             "degraded_backends": list(result.degraded_backends),
             "count": len(evidence),
             "match_status": "matched" if matched else "no_match",
             "evidence": evidence,
+            "fact_credibility": credibility,
         }
         if matched:
             payload["verification_note"] = (
-                "知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/编号/归属时必须写明"
+                "知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/归属时必须写明"
                 "“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证。"
                 "拿到可用证据就直接回答；本地资料缺少关键信息（如项目编号、保护单位、官方名录"
                 "级别/批次）或问题涉及时效/最新官方口径时，可用 internet_search/fetch_webpage 优先查 "
                 "ihchina.cn、政府/文旅官方做一次必要核对，并注明来源与查询日期；"
-                "不要为补齐细节反复检索。")
+                "不要为补齐细节反复检索。" + FACT_CREDIBILITY_NOTE)
         else:
             payload["note"] = (
                 "未检索到可靠匹配的非遗资料证据（no_match）。不要据此编造项目名称、"
