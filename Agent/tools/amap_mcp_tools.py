@@ -64,6 +64,23 @@ AMAP_MCP_REGISTERED_DETAIL = "amap_maps_search_detail"
 _RESULT_JSON_LIMIT = 20000
 
 
+def _strip_reference_cost(value):
+    """递归剥离地图 POI 的 ``cost`` 字段（平台参考消费，不是可信价格）。
+
+    高德详情返回的 ``cost`` 是平台侧的参考消费，既不是门票/体验费，也不是
+    可核算的预算事实；薄注册若原样透传，模型会把它当成已确认价格写进
+    行程或预算。厚 adapter 早已丢弃该字段，这里让模型可见的薄通道同口径；
+    ``rating`` 等展示字段不受影响。
+    """
+    if isinstance(value, dict):
+        return {key: _strip_reference_cost(item)
+                for key, item in value.items()
+                if str(key).strip().lower() != "cost"}
+    if isinstance(value, list):
+        return [_strip_reference_cost(item) for item in value]
+    return value
+
+
 def build_amap_mcp_tools(bundle) -> ReadToolBundle:
     """由能力包的发现结果构建薄注册只读工具（未发现/失败 → 空工具包）。"""
     specs = tuple(getattr(bundle, "mcp_read_specs", None) or ()) if bundle is not None else ()
@@ -98,6 +115,7 @@ def build_amap_mcp_tools(bundle) -> ReadToolBundle:
         def make_handler(remote_name: str, cap: str):
             async def handler(**kwargs):
                 payload = await client.call_tool(remote_name, kwargs, capability=cap)
+                payload = _strip_reference_cost(payload)
                 if len(json.dumps(payload, ensure_ascii=False)) > _RESULT_JSON_LIMIT:
                     # 模型只拿有界投影，完整原文交给研究 owner 落库
                     # （``_full_result`` 由 capture wrapper 剥离后持久化）。

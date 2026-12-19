@@ -106,6 +106,22 @@ async def test_handler_uses_remote_name_and_grouped_capability():
 
 
 @pytest.mark.asyncio
+async def test_reference_cost_is_stripped_from_model_visible_payload():
+    """地图 ``cost`` 是平台参考消费，不是门票/体验费/预算事实。
+
+    薄注册直接透传远端 JSON；若不剥离，模型会把它当可信价格写进行程。
+    """
+    bundle = _specs_bundle([_spec("maps_search_detail")],
+                           client=_RecordingClient(payload={
+                               "id": "poi-1", "name": "社火博物馆", "cost": "80",
+                               "rating": "4.5", "pois": [{"name": "A", "cost": "30"}]}))
+    tool = _tool_map(bundle)[AMAP_MCP_TOOL_PREFIX + "maps_search_detail"]
+    payload = await tool.func(id="poi-1")
+    assert "cost" not in payload
+    assert payload["name"] == "社火博物馆" and payload["rating"] == "4.5"
+    assert "cost" not in payload["pois"][0]
+
+@pytest.mark.asyncio
 async def test_oversized_result_is_truncated_not_passed_through():
     bundle = _specs_bundle([_spec("maps_regeocode")],
                            client=_RecordingClient(payload={"big": "x" * 25000}))

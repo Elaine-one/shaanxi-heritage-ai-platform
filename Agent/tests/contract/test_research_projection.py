@@ -163,3 +163,13 @@ def test_index_view_keeps_amap_open_hours_for_discovery():
     result = project_record(raw, view="index")
     assert result["result_summary"]["name"] == "社火博物馆"
     assert "08:30-12:00" in result["result_summary"]["open_time"]
+
+
+def test_index_view_does_not_expose_map_reference_cost():
+    """目录视图不能把地图参考消费当成可信价格事实暴露给模型。"""
+    raw = record({"name": "社火博物馆", "address": "人民街", "cost": "80",
+                  "rating": "4.5", "open_time": "08:30-12:00"})
+    raw["source"] = "amap_maps_search_detail"
+    result = project_record(raw, view="index")
+    assert "cost" not in result["result_summary"]
+    assert result["result_summary"]["rating"] == "4.5"

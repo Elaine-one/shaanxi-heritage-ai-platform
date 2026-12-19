@@ -105,7 +105,7 @@ def _index_summary(source, result):
         # search_detail/around_search/路线查询的可用句柄，不能在这里丢。
         return {key: payload.get(key) for key in
                 ("id", "name", "city", "address", "location", "typecode",
-                 "open_time", "opentime2", "cost", "rating")
+                 "open_time", "opentime2", "rating")
                 if payload.get(key)}
     if source == "amap_maps_text_search" and isinstance(payload, dict):
         pois = [item for item in (payload.get("pois") or []) if isinstance(item, dict)]
