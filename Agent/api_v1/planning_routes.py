@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -126,7 +127,7 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
             from Agent.domain.itinerary.activity_plan import ActivityPlan
 
             counts = result.get("issue_counts")
-            if not isinstance(counts, dict):
+            if not isinstance(counts, Mapping):
                 revision = deps.plan_repo.get_revision(
                     operation["source_revision_id"], actor)
                 plan = ActivityPlan.from_payload(revision.payload)
@@ -148,7 +149,7 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
             if artifact is not None:
                 metadata = artifact.metadata or {}
                 saved_counts = metadata.get("issue_counts")
-                if not isinstance(saved_counts, dict):
+                if not isinstance(saved_counts, Mapping):
                     saved_counts = {}
                 result["last_saved"] = {
                     "artifact_id": artifact.artifact_id,

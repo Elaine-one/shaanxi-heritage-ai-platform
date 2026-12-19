@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -805,7 +806,7 @@ def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRow
                     seen.add(name)
                     names.append(name)
         counts = metadata.get("issue_counts")
-        if not isinstance(counts, dict):
+        if not isinstance(counts, Mapping):
             counts = _fallback_issue_counts(deps, actor, row.get("thread_id"), plan)
         summary.update(origin_name=plan.departure.name if plan.departure else None,
                        day_count=len(plan.days),

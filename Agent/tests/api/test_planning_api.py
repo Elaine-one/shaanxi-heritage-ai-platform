@@ -1087,3 +1087,40 @@ class TestActiveRunEndpoint:
             assert r.status_code == 403, r.text
 
 
+
+
+def test_report_row_reads_frozen_artifact_issue_counts():
+    """Artifact metadata 是冻结 Mapping；数量投影不能被 isinstance(dict) 误判回退。"""
+    from types import MappingProxyType, SimpleNamespace
+    from Agent.api_v1.routes import _report_row
+
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{"day_index": 1, "items": [{
+            "activity_id": "a1", "kind": "rest", "title": "休息",
+            "provenance": {"source": "model"},
+        }]}],
+    }
+    deps = SimpleNamespace(
+        plan_repo=SimpleNamespace(
+            get_revision=lambda revision_id, actor: SimpleNamespace(payload=payload)),
+        research_store=None,
+    )
+    metadata = MappingProxyType({
+        "purpose": "draft",
+        "issue_counts": MappingProxyType({
+            "pending_count": 1,
+            "route_unmeasured_count": 2,
+            "verification_count": 3,
+        }),
+    })
+    row = _report_row(deps, "u1", {
+        "plan_id": "p1", "thread_id": "t1", "artifact_id": "a1",
+        "source_revision_id": "r1", "report_version": 1,
+        "assessment": "partial", "metadata": metadata,
+        "report_outdated": False, "created_at": "2026-12-19T00:00:00+00:00",
+    })
+    assert row.pending_count == 1
+    assert row.route_unmeasured_count == 2
+    assert row.verification_count == 3
