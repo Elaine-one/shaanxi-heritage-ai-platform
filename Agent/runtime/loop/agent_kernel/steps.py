@@ -1476,13 +1476,13 @@ class AgentStepsMiddleware(AgentMiddleware):
                     raise
             else:
                 note = _budget_exhausted_note(task, state)
-                terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
-                            if task else {})
+                terminal = _gate_terminal_payload(task)
+                saved_task = task is not None and task.status in SAVED_TASK_STATUSES
                 return AIMessage(content=note, response_metadata={
                     "heritage_done": True, "heritage_note": note,
                     "heritage_terminal": terminal,
-                    # 预留不足的体面收尾同样是预算中断（≠业务完成）。
-                    "heritage_budget_exhausted": True})
+                    # 预留不足的体面收尾：未保存任务按预算中断；已保存成果不被降级。
+                    **({} if saved_task else {"heritage_budget_exhausted": True})})
         # 模型响应、用量和任务限额随同一节点更新提交。
         response_view = _pack_response(result)
         # 备用模型响应保留降级原因，主服务故障沿既有失败路径结算。

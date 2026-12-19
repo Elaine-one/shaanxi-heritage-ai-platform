@@ -1210,3 +1210,18 @@ class TestCompanionConsistency:
         )
         readiness = compute_readiness(updated)
         assert "同行人数" not in readiness.missing_labels
+
+
+def test_same_value_user_confirmation_upgrades_source_without_lying():
+    """同值但来源由 default 升级为 user_input 是有效变化，应推进版本。"""
+    draft = _draft()
+    plan_date = draft.requirements.entries["plan_date"]["value"]
+    same = apply_field_updates(draft, [
+        {"field": "plan_date", "value": plan_date, "source": "default"},
+    ])
+    assert same.version == draft.version
+    confirmed = apply_field_updates(draft, [
+        {"field": "plan_date", "value": plan_date, "source": "user_input"},
+    ])
+    assert confirmed.version == draft.version + 1
+    assert confirmed.requirements.entries["plan_date"]["source"] == "user_input"

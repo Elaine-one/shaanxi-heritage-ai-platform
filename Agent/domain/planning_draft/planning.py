@@ -1058,11 +1058,11 @@ def apply_field_updates(
     # 同值更新语义：值、偏好与就绪态都没有变化时返回原草稿（版本不推进）。
     # 版本是乐观并发与“需求已变更”判定凭据，无意义的 +1 会让依赖版本
     # 变化的记录（如未消解编辑失败的 stale 标记、报告来源校验）误判。
-    old_values = {field: payload["value"]
-                  for field, payload in draft.requirements.entries.items()}
-    new_values = {field: payload["value"]
-                  for field, payload in requirements.entries.items()}
-    if (status == draft.status and old_values == new_values
+    old_entries = {field: (payload.get("value"), payload.get("source"))
+                   for field, payload in draft.requirements.entries.items()}
+    new_entries = {field: (payload.get("value"), payload.get("source"))
+                   for field, payload in requirements.entries.items()}
+    if (status == draft.status and old_entries == new_entries
             and manual == draft.manual_preferences
             and favorite == draft.favorite_preferences):
         return draft

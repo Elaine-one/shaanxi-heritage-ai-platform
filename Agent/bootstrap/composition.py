@@ -135,8 +135,8 @@ def _conversation_trip_topic_provider(plan_store):
         plans = plan_store.list_plans_by_thread(thread_id, actor_user_id)
         if not plans:
             return None
-        plan = plans[0]
-        if not plan.working_revision_id:
+        plan = next((item for item in plans if item.working_revision_id), None)
+        if plan is None:
             return None
         revision = plan_store.get_revision(plan.working_revision_id, actor_user_id)
         payload = revision.payload or {}
