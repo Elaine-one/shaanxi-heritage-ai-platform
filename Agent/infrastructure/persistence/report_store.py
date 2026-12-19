@@ -535,6 +535,44 @@ class MySqlReportStore:
     def _encode_report_cursor(created_at, plan_id):
         return base64.urlsafe_b64encode(json.dumps([created_at, plan_id]).encode("utf-8")).decode("ascii")
 
+    @staticmethod
+    def _versions_cursor_key(report_version, created_at, artifact_id):
+        return (int(report_version or 0), str(created_at or ""), str(artifact_id or ""))
+
+    @staticmethod
+    def _decode_versions_cursor(cursor):
+        """版本历史游标：(report_version, created_at, artifact_id) 键集。
+
+        旧客户端可能仍持有历史 ``str(report_version)`` 数值游标：继续按
+        “版本严格小于该值”解释（下一轮响应返回新格式），避免升级瞬间翻页失败。
+        """
+        if not isinstance(cursor, str) or not cursor:
+            raise _error(ErrorCode.VALIDATION_ERROR, "分页参数不合法")
+        if cursor.isascii() and cursor.isdecimal():
+            version = int(cursor)
+            if version <= 0:
+                raise _error(ErrorCode.VALIDATION_ERROR, "分页参数不合法")
+            return None, version
+        try:
+            raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, list) or len(payload) != 3:
+                raise ValueError
+            version, created_at, artifact_id = payload
+            if (isinstance(version, bool) or not isinstance(version, int) or version < 0
+                    or not isinstance(created_at, str) or not created_at
+                    or not isinstance(artifact_id, str) or not artifact_id):
+                raise ValueError
+            return (version, created_at, artifact_id), None
+        except Exception:
+            raise _error(ErrorCode.VALIDATION_ERROR, "分页参数不合法") from None
+
+    @staticmethod
+    def _encode_versions_cursor(report_version, created_at, artifact_id):
+        raw = json.dumps([int(report_version or 0), str(created_at or ""),
+                          str(artifact_id or "")], ensure_ascii=False)
+        return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
     def list_latest_reports(self, actor, *, limit=20, cursor=None):
         """每个 Plan 一条最新保存报告（owner 分页，keyset created_at+plan_id）。"""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
@@ -583,14 +621,19 @@ class MySqlReportStore:
             params = [plan_id, actor]
             where = ["plan_id=%s", "owner_user_id=%s", "format='html'", "status='ready'"]
             if cursor is not None:
-                try:
-                    offset = int(cursor)
-                    if offset < 0:
-                        raise ValueError
-                except (TypeError, ValueError):
-                    raise _error(ErrorCode.VALIDATION_ERROR, "分页参数不合法") from None
-                where.append("COALESCE(report_version,0) < %s")
-                params.append(offset)
+                key, legacy_below = self._decode_versions_cursor(cursor)
+                if legacy_below is not None:
+                    where.append("COALESCE(report_version,0) < %s")
+                    params.append(legacy_below)
+                else:
+                    version, boundary_at, boundary_id = key
+                    # 同版本/legacy(NULL→0) 多行按 created_at + artifact_id 继续翻页，
+                    # 不再用“版本严格小于”丢失同版本行或提前结束。
+                    where.append(
+                        "(COALESCE(report_version,0) < %s OR "
+                        "(COALESCE(report_version,0) = %s AND "
+                        "(created_at < %s OR (created_at = %s AND artifact_id < %s))))")
+                    params.extend([version, version, boundary_at, boundary_at, boundary_id])
             params.append(limit + 1)
             db.execute("SELECT artifact_id,revision_id,report_version,created_at,metadata,"
                        "COALESCE(report_version,0) FROM artifacts "
@@ -600,7 +643,8 @@ class MySqlReportStore:
             rows = db.fetchall()
         has_more = len(rows) > limit
         rows = rows[:limit]
-        next_cursor = str(rows[-1][5]) if has_more and rows and rows[-1][5] > 0 else None
+        next_cursor = (self._encode_versions_cursor(rows[-1][5], rows[-1][3], rows[-1][0])
+                       if has_more and rows else None)
         return [dict(artifact_id=row[0], source_revision_id=row[1],
                      report_version=row[2], assessment=_metadata(row[4]).get("assessment"),
                      legacy_unassessed=row[2] is None, created_at=row[3],

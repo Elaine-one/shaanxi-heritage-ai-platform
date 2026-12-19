@@ -233,6 +233,71 @@ def test_report_versions_history_marks_legacy_and_latest(listing):
         asyncio.run(composition.aclose())
 
 
+def test_report_versions_pagination_keeps_legacy_rows_beyond_first_page(listing):
+    """B9：版本历史按键集翻页，legacy(NULL→0) 多行不再提前终止或丢失。"""
+    data = listing["create_report"](day_title="第一版",
+        created_at="2026-02-01T00:00:00+00:00")
+    persistence = listing["persistence"]
+
+    def add(artifact_id, version, created_at, title):
+        with persistence.pool.transaction() as cursor:
+            cursor.execute(
+                "INSERT INTO artifacts (artifact_id,revision_id,plan_id,thread_id,"
+                "owner_user_id,format,status,request_parameters,metadata,created_at,"
+                "updated_at,content,report_version) VALUES (%s,%s,%s,%s,%s,'html','ready',"
+                "'{}',%s,%s,%s,%s,%s)",
+                (artifact_id, data["revision_id"], data["plan_id"], data["thread_id"],
+                 listing["actor"], json.dumps({"title": title}), created_at, created_at,
+                 f"<!doctype html><p>{title}</p>", version))
+
+    ids = {"v3": str(uuid4()), "v2": str(uuid4()),
+           "l1": str(uuid4()), "l2": str(uuid4())}
+    add(ids["v3"], 3, "2026-02-04T00:00:00+00:00", "第三版")
+    add(ids["v2"], 2, "2026-02-03T00:00:00+00:00", "第二版")
+    add(ids["l1"], None, "2026-01-02T00:00:00+00:00", "旧正文一")
+    add(ids["l2"], None, "2026-01-01T00:00:00+00:00", "旧正文二")
+    composition, client = listing["client"]()
+    try:
+        with client:
+            headers = _headers(listing["actor"])
+            seen, cursor, pages = [], None, 0
+            while True:
+                params = {"limit": 2}
+                if cursor:
+                    params["cursor"] = cursor
+                response = client.get(
+                    f"/api/v1/plans/{data['plan_id']}/reports",
+                    headers=headers, params=params)
+                assert response.status_code == 200, response.text
+                body = response.json()
+                seen.extend(body["reports"])
+                cursor = body["next_cursor"]
+                pages += 1
+                assert pages <= 5
+                if not cursor:
+                    break
+            assert [row["report_version"] for row in seen] == [3, 2, 1, None, None]
+            assert [row["artifact_id"] for row in seen] == [
+                ids["v3"], ids["v2"], seen[2]["artifact_id"], ids["l1"], ids["l2"]]
+            assert [row["legacy_unassessed"] for row in seen] == [False, False, False, True, True]
+            assert len({row["artifact_id"] for row in seen}) == 5
+
+            # 旧版数值游标仍按“版本严格小于”解释，且下一轮返回新格式游标。
+            legacy = client.get(
+                f"/api/v1/plans/{data['plan_id']}/reports",
+                headers=headers, params={"limit": 10, "cursor": "2"})
+            assert legacy.status_code == 200, legacy.text
+            assert [row["report_version"] for row in legacy.json()["reports"]] == [1, None, None]
+            assert legacy.json()["next_cursor"] is None
+
+            bad = client.get(
+                f"/api/v1/plans/{data['plan_id']}/reports",
+                headers=headers, params={"limit": 10, "cursor": "not-a-cursor"})
+            assert bad.status_code == 422
+    finally:
+        asyncio.run(composition.aclose())
+
+
 def test_other_owner_cannot_read_versions(listing):
     data = listing["create_report"]()
     composition, client = listing["client"]()
