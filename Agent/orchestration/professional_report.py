@@ -60,9 +60,9 @@ def professional_report_script_csp_source() -> str:
 
 
 def _day_stops(day: dict) -> list[str]:
-    """当日动线站点：优先核心体验/地点，餐饮与住宿作为补充，避免封面只剩三餐。"""
-    primary: list[str] = []
-    secondary: list[str] = []
+    """当日动线站点：按时间顺序；有核心体验/地点时不把餐饮住宿塞满封面。"""
+    primary: set[str] = set()
+    fallback: list[str] = []
     for item in day.get("items") or ():
         kind = item.get("kind")
         if kind in {"transport", "rest", "optional"}:
@@ -70,10 +70,19 @@ def _day_stops(day: dict) -> list[str]:
         label = str(item.get("place") or item.get("title") or "").strip()
         if not label:
             continue
-        target = primary if kind in {"heritage", "poi"} else secondary
-        if label not in target:
-            target.append(label)
-    stops = primary + [label for label in secondary if label not in primary]
+        if kind in {"heritage", "poi"}:
+            primary.add(label)
+        elif label not in fallback:
+            fallback.append(label)
+    allowed = primary if primary else set(fallback)
+    stops: list[str] = []
+    for item in day.get("items") or ():
+        kind = item.get("kind")
+        if kind in {"transport", "rest", "optional"}:
+            continue
+        label = str(item.get("place") or item.get("title") or "").strip()
+        if label and label in allowed and label not in stops:
+            stops.append(label)
     if not stops:
         for item in day.get("items") or ():
             label = str(item.get("title") or "").strip()

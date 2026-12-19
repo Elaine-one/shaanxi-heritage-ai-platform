@@ -2564,6 +2564,19 @@ def test_report_map_links_and_atlas_follow_verified_coordinates():
     assert _map_atlas_html(days, {"places": {"测试馆": {**place}}}) == ""
     board = _cover_route_board_html(days)
     assert "cover-board" in board and "DAY 01" in board and "<svg" not in board
+    from Agent.orchestration.professional_report import _day_stops
+    assert _day_stops(days[0]) == ["测试馆", "测试公园", "未定位点"]
+    ordered = {"items": [
+        {"kind": "heritage", "title": "展馆", "place": "展馆"},
+        {"kind": "dining", "title": "午餐", "place": "面馆"},
+        {"kind": "poi", "title": "夜市", "place": "夜市"},
+    ]}
+    assert _day_stops(ordered) == ["展馆", "夜市"]
+    meal_only = {"items": [
+        {"kind": "dining", "title": "午餐", "place": "面馆"},
+        {"kind": "lodging", "title": "住宿", "place": "酒店"},
+    ]}
+    assert _day_stops(meal_only) == ["面馆", "酒店"]
 
 
 def test_rag_heritage_notes_are_structured_and_not_truncated_mid_sentence():
