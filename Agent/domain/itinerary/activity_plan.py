@@ -334,6 +334,10 @@ def _return_attempt_destination(plan: "ActivityPlan", departure: Place | None) -
     判定只用地名本身：去掉末尾 市/区/县 后，目的地核心名以出发地核心名
     开头（如「西安北站」以「西安」开头）且两者不完全相同，即视为返程意图
     终点。这不依赖 provider 归属记录，也不宣称终点已核实属于出发地城市。
+
+    只看整条行程最后一段交通：返程是旅程的终点动作。中途经过「西安北站」
+    再换乘去汉中的站内换乘不是返程；若最后一笔移动的目的地不是出发城市，
+    必须继续报 ``return_missing``，让用户补返程。
     """
     if departure is None:
         return None
@@ -343,21 +347,27 @@ def _return_attempt_destination(plan: "ActivityPlan", departure: Place | None) -
         return None
     dep_core = _place_core_name(dep_name)
     from Agent.domain.itinerary.place_identity import place_relation
-    last = None
-    for day in plan.days:
-        for item in day.items:
-            if item.kind != "transport" or item.destination is None:
-                continue
-            name = str(item.destination.name or "").strip()
-            if not name or (dep_id and str(item.destination.place_id or "").strip() == dep_id):
-                continue
-            dest_core = _place_core_name(name)
-            starts_with = bool(dep_core and dest_core.startswith(dep_core))
-            if name == dep_name:
-                continue  # 与出发地完全相同，不属于“归属未核实的返程尝试”
-            if (starts_with or place_relation(dep_name, name) in {"same", "contains"}):
-                last = name
-    return last
+
+    last_transport = None
+    for day in reversed(plan.days):
+        for item in reversed(day.items):
+            if item.kind == "transport" and item.destination is not None:
+                last_transport = item
+                break
+        if last_transport is not None:
+            break
+    if last_transport is None:
+        return None
+    name = str(last_transport.destination.name or "").strip()
+    if not name or (dep_id and str(last_transport.destination.place_id or "").strip() == dep_id):
+        return None
+    dest_core = _place_core_name(name)
+    starts_with = bool(dep_core and dest_core.startswith(dep_core))
+    if name == dep_name:
+        return None  # 与出发地完全相同，不属于“归属未核实的返程尝试”
+    if starts_with or place_relation(dep_name, name) in {"same", "contains"}:
+        return name
+    return None
 
 
 def _return_unverified_place(plan: "ActivityPlan", fact, departure: Place | None) -> str | None:

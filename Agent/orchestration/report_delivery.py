@@ -73,6 +73,7 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
                     "message": item.get("opening_warning"),
                 })
             if (item.get("schedule_note")
+                    and item.get("schedule_state") != "exhibition_only"
                     and item.get("kind") in {"heritage", "poi", "optional"}):
                 rows.append({
                     "code": "core_experience_unverified",

@@ -104,6 +104,30 @@ def test_truly_missing_return_keeps_return_missing_wording():
     assert "尚未安排返回出发地的明确交通" in missing.message
 
 
+def test_departure_station_transfer_mid_trip_is_not_a_return_attempt():
+    """出发城市站内换乘后继续去异地结束，不能误报“返程已安排”。
+
+    反例：西安市区→西安北站→汉中，最后停在汉中；最后一段交通目的地
+    不是出发城市，必须报 return_missing，而不是 return_unverified。
+    """
+    from Agent.domain.itinerary.return_facts import PlaceScope, derive_return_fact
+    plan = parse([
+        dict(day_index=1, items=[
+            transport("西安市区", "西安北站", mode="rail"),
+            transport("西安北站", "汉中", mode="rail"),
+            activity("poi", "汉中市区游览", place=place("汉中市区")),
+        ]),
+        dict(day_index=2, items=[
+            activity("rest", "住宿汉中", place=place("汉中市区")),
+        ]),
+    ], departure=place("西安"), requested_days=2, round_trip_required=True)
+    fact = derive_return_fact(plan, PlaceScope.structural(departure_city="西安"))
+    assert fact.status == "unclosed" and fact.reason == "trip_unclosed"
+    findings = plan.findings(return_fact=fact)
+    assert any(f.code == "return_missing" for f in findings)
+    assert not any(f.code == "return_unverified" for f in findings)
+
+
 def test_verified_return_endpoint_is_known_without_finding():
     from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope, derive_return_fact
     plan = parse([

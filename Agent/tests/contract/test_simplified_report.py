@@ -350,6 +350,13 @@ def test_performance_schedule_kind_distinguishes_evidence_states():
     unrelated = {"r1": {"result": {"content": "12 月 20 日正常开放。附近停车场暂停使用。"}}}
     assert _performance_schedule_kind(show, unrelated, date)[0] == "performance_unconfirmed"
 
+    # 周期性闭馆说明只有与计划日期星期匹配才算当天停业。
+    weekly = {"r1": {"result": {"content": "陕西历史博物馆每周一闭馆（法定节假日除外）。"}}}
+    museum = {"kind": "heritage", "title": "陕西历史博物馆",
+              "place": {"name": "陕西历史博物馆"}}
+    assert _performance_schedule_kind(museum, weekly, "2026-12-22")[0] == "exhibition_only"
+    assert _performance_schedule_kind(museum, weekly, "2026-12-21")[0] == "closed_or_stopped"
+
     reservation = {"r1": {"result": {"content": "12 月 20 日演出安排，需预约"}}}
     note, _ = _performance_schedule_state(show, reservation, date)
     assert "预约方式待确认" in note

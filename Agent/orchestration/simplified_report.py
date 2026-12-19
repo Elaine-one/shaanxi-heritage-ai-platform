@@ -82,6 +82,10 @@ _STRONG_PERFORMANCE_HINT = re.compile(
     r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)")
 #: 闭馆/停演必须有明确措辞且与计划日期或场馆名同段，不得凭猜测推断。
 _CLOSED_OR_STOPPED_HINT = re.compile(r"(停演|无演出|闭馆|不开放|暂停|休馆)")
+#: 周期性闭馆表述（“每周一闭馆/法定节假日除外”）只有与计划日期星期匹配时
+#: 才算当天停业；否则“每周一闭馆”会被误当周二也闭馆。
+_PERIODIC_CLOSED_HINT = re.compile(r"(每周|每星期|周[一二三四五六日天]|节假日除外)")
+_WEEKDAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 _RESERVATION_HINT = re.compile(r"(需预约|不接受预约|不接待散客|仅限团队)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
@@ -1063,14 +1067,33 @@ def _specific_performance_evidence(blob: str, plan_date: str | None) -> bool:
     return False
 
 
+def _plan_weekday(plan_date: str | None) -> str | None:
+    """计划日期 → 「周一..周日」；非法/缺失返回 None（不猜测）。"""
+    if not plan_date:
+        return None
+    try:
+        return _WEEKDAY_NAMES[date.fromisoformat(str(plan_date)).weekday()]
+    except (TypeError, ValueError):
+        return None
+
+
 def _closed_evidence(evidence: str, plan_date: str | None, place: str, title: str) -> bool:
     """同一条证据的同一句里，闭馆/停演措辞须与计划日期或场馆名同段。"""
     variants = _plan_date_variants(plan_date)
+    weekday = _plan_weekday(plan_date)
     for segment in re.split(r"[。；\n！？!?]", str(evidence)):
         if not _CLOSED_OR_STOPPED_HINT.search(segment):
             continue
         if any(value in segment for value in variants):
             return True
+        if _PERIODIC_CLOSED_HINT.search(segment):
+            # “每周一闭馆”只有计划日期确实是周一且同段提到场馆时才成立；
+            # 周二看到周一的周期性停业说明不能判当天闭馆。
+            venue_mentioned = ((place and place in segment)
+                               or (title and title in segment))
+            if venue_mentioned and weekday and weekday in segment:
+                return True
+            continue
         if place and place in segment:
             return True
         if title and title in segment:
@@ -1238,6 +1261,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
             schedule_note, performance_confirmed = _performance_schedule_state(
                 item, records, day.get("plan_date"))
+            schedule_kind, _ = _performance_schedule_kind(
+                item, records, day.get("plan_date"))
             route_time_issue = route_time_issues.get(activity_id)
             route_time_warning = (str(route_time_issue.get("message") or "")
                                   if route_time_issue else "")
@@ -1293,6 +1318,7 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 "route_warning": route_warning,
                 "route_time_warning": route_time_warning,
                 "schedule_note": schedule_note,
+                "schedule_state": schedule_kind,
                 "optional": optional,
                 # 路线未核实是行程可执行性的提示，不应把必须乘坐的交通标成
                 # “不执行”；只有开放时间冲突或需改期的可选演出才移出/标记。

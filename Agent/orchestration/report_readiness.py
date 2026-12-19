@@ -360,6 +360,7 @@ def predict_report_readiness(plan_payload, research_records):
             for day in days
             for item in (*day.get("items", ()), *day.get("inactive_items", ()))
             if item.get("schedule_note")
+            and item.get("schedule_state") != "exhibition_only"
             and item.get("kind") in {"heritage", "poi", "optional"}
         ],
     }
