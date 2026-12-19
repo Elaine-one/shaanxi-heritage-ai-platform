@@ -108,6 +108,32 @@ class TestUpdateDraftTool:
         assert entry["value"] == "西安市区"
         assert entry["source"] == "user_input"
 
+    def test_same_value_update_does_not_bump_version(self):
+        """同值 update_draft 不产生无意义新版本（否则会误判需求变更）。"""
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        first = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"departure_location": "西安市"},
+            actor_user_id="u1",
+        ))
+        assert first["changed"] is True and first["version"] == 2
+        stored_before = store._draft
+        repeat = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"departure_location": "西安市"},
+            actor_user_id="u1",
+        ))
+        assert repeat["ok"] is True
+        assert repeat["version"] == 2
+        assert repeat["changed"] is False
+        assert "版本未推进" in repeat["note"]
+        assert store._draft is stored_before
+        # 真正修改一个字段仍然推进版本
+        changed = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 3}, actor_user_id="u1",
+        ))
+        assert changed["version"] == 3 and changed["changed"] is True
+
     def test_owner_boundary_rejects_foreign_actor(self):
         store = FakeDraftStore(_make_draft())
         tool = build_update_draft_tool(lambda: store)

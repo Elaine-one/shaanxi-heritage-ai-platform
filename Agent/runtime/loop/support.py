@@ -400,6 +400,11 @@ def _budget_exhausted_note(task: Any, state: Mapping[str, Any] | None = None) ->
     # 2026-11-08 阅读统一：不再把执行限制说成"预算/额度耗尽"；
     # 上限、保留物与下一步用游客能理解的话说明。
     if task:
+        from Agent.runtime.task_policy import SAVED_TASK_STATUSES
+        if getattr(task, "status", None) in SAVED_TASK_STATUSES:
+            summary = str(getattr(task, "summary", "") or "").strip()
+            return ((summary + " ") if summary else "") + (
+                "本轮处理到执行上限；已保存的成果不受影响，如需补充或修改可继续说明。")
         return ("这次攻略处理到执行上限就停了，还没做完的部分会保留；"
                 "攻略是否已保存以攻略卡的实际状态为准。")
     if state is None:

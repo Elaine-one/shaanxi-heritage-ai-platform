@@ -186,6 +186,11 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
                     + (f"：{statement[:120]}" if statement else ""))
     else:
         rows.append("本轮尚无成功保存的工作稿修改")
+        if not state.get("planning_has_revision"):
+            # 进度认知（仅陈述事实与建议，不固定步骤/强制保存）：避免把
+            # 全部细节研究完才首次落稿；缺口可先保留待核实。
+            rows.append("尚未保存任何工作稿：如已有可用的行程框架或核心安排，"
+                        "先用编辑工具保存（缺口可留待补充），再继续查证完善")
     from ..support import active_unresolved_edit_failures
     unresolved = active_unresolved_edit_failures(receipts)
     if unresolved:
@@ -434,6 +439,10 @@ def _wall_clock_limits_for_remaining(remaining: float, floor: float,
 
 def _wall_clock_gate_note(task, state: Mapping[str, Any]) -> str:
     if task is not None:
+        if task.status in SAVED_TASK_STATUSES:
+            summary = str(task.summary or "").strip()
+            return ((summary + " ") if summary else "") + (
+                "本轮处理到时间上限；已保存的成果不受影响，如需补充或修改可继续说明。")
         return ("这次攻略处理到时间上限前剩余时间不足，已停止继续调用模型；"
                 "攻略是否已保存以攻略卡的实际状态为准。"
                 "如还有未完成事项，可回复「继续」接着处理。")
@@ -443,6 +452,21 @@ def _wall_clock_gate_note(task, state: Mapping[str, Any]) -> str:
     outcome = _planning_stop_clause(state)
     return ("本轮处理到时间上限前剩余时间不足，已停止继续调用模型；"
             f"{outcome}如还有未完成事项，可回复「继续」接着处理。")
+
+
+def _gate_terminal_payload(task) -> dict:
+    """Pre-call 预算/墙钟闸门终态：已保存任务保留真实业务状态与评估。
+
+    未保存（pending）或非任务才记 incomplete；已保存的完成/部分结果
+    不能因后续无法再调用模型而被终态投影改写。
+    """
+    if task is None:
+        return {}
+    payload = {"operation_id": task.operation_id,
+               "business_outcome": "incomplete" if task.status == "pending" else task.status}
+    if task.status in SAVED_TASK_STATUSES:
+        payload["assessment"] = task.status
+    return payload
 
 
 def _wall_clock_deadline_error(error: HarnessRuntimeError) -> bool:
@@ -1218,26 +1242,27 @@ class AgentStepsMiddleware(AgentMiddleware):
             segment_used = total_tokens
         if segment_used > token_budget:
             note = _budget_exhausted_note(task, state)
-            terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
-                        if task else {})
+            terminal = _gate_terminal_payload(task)
+            saved_task = task is not None and task.status in SAVED_TASK_STATUSES
             return AIMessage(content=note, response_metadata={
                 "heritage_done": True, "heritage_note": note,
                 "heritage_terminal": terminal,
                 # 无任务预算收尾同样是"预算中断"（≠业务完成）：标记随
-                # state 落库，下一次「继续」据此恢复规划段预算。
-                "heritage_budget_exhausted": True})
+                # state 落库，下一次「继续」据此恢复规划段预算；已保存
+                # 任务不再追记预算中断/结算。
+                **({} if saved_task else {"heritage_budget_exhausted": True})})
         base_output_limit = (task.output_tokens if task
                              else derived_output_limit(max(0, token_budget - segment_used)))
         wall_gate, wall_output_limit = _wall_clock_call_limits(
             rt, deadline, base_output_limit)
         if wall_gate:
             note = _wall_clock_gate_note(task, state)
-            terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
-                        if task else {})
+            terminal = _gate_terminal_payload(task)
+            saved_task = task is not None and task.status in SAVED_TASK_STATUSES
             return AIMessage(content=note, response_metadata={
                 "heritage_done": True, "heritage_note": note,
                 "heritage_terminal": terminal,
-                "heritage_budget_exhausted": True})
+                **({} if saved_task else {"heritage_budget_exhausted": True})})
         finalizing = bool(task and (
             token_budget - total_tokens <= task.reserve_tokens
             or model_step_limit - model_steps <= task.reserve_steps
@@ -1437,14 +1462,15 @@ class AgentStepsMiddleware(AgentMiddleware):
                     # 发生费用记入账本），避免整轮落成 FAILED 或丢失终态说明。
                     await _retain_stage_costs(ctx, model_steps + 1)
                     note = _wall_clock_gate_note(task, state)
-                    terminal = ({"operation_id": task.operation_id, "business_outcome": "incomplete"}
-                                if task else {})
+                    terminal = _gate_terminal_payload(task)
+                    saved_task = task is not None and task.status in SAVED_TASK_STATUSES
                     return AIMessage(content=note, response_metadata={
                         "heritage_done": True, "heritage_note": note,
                         "heritage_terminal": terminal,
-                        "heritage_budget_exhausted": True,
-                        "heritage_deadline_timeout": True,
-                    })
+                        **({} if saved_task else {
+                            "heritage_budget_exhausted": True,
+                            "heritage_deadline_timeout": True,
+                        })})
                 else:
                     await _retain_stage_costs(ctx, model_steps + 1)
                     raise
@@ -1869,9 +1895,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                     type=EventType.CONTENT_DELTA, payload={"text": final_text})
                 updates["content_parts"] = list(state.get("content_parts") or []) + [final_text]
-                updates["terminal_payload"] = {"operation_id": task.operation_id,
-                        "business_outcome": "incomplete" if task.status == "pending" else task.status,
-                        **({"assessment": task.status} if task.status in SAVED_TASK_STATUSES else {})}
+                updates["terminal_payload"] = _gate_terminal_payload(task)
                 return updates
             # 静默收尾护栏（每 Run 一次；再次收尾如实放行）。
             content = (view["content"] or "").strip()

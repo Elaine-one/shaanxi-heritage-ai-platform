@@ -316,15 +316,20 @@ def build_update_draft_tool(
             ) from None
         stored = store.update(updated, expected_version=current.version)
         readiness = compute_readiness(stored)
+        changed = stored.version != current.version
         return {
             "ok": True,
             "draft_id": stored.draft_id,
             "version": stored.version,
+            "changed": changed,
             "status": getattr(stored.status, "value", str(stored.status)),
             "ready": readiness.ready,
             "readiness_stage": "requirements_collected" if readiness.ready else "collecting_requirements",
             "summary": list(readiness.summary_lines),
             "missing": list(planning_missing_labels(readiness)),
+            **({} if changed else {
+                "note": "提交的字段值与当前草稿一致，内容未变化、版本未推进；无需重复提交相同字段。"
+            }),
         }
 
     return AsyncTool(descriptor=descriptor, func=_update_draft)

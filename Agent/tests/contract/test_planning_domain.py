@@ -854,7 +854,9 @@ class TestSelectionReplacementSemantics:
         cleared = self._rebuild(draft, [], favorites=[])
         assert cleared.manual_preferences == ()
         assert cleared.favorite_preferences == ()
-        assert cleared.version == draft.version + 1
+        # 同值更新（空收藏提交空勾选）不推进版本；确有变化时才由
+        # test_empty_list_clears_all_manual_selections 覆盖 +1。
+        assert cleared.version == draft.version
 
     def test_no_selection_update_keeps_snapshot_untouched(self):
         draft = _draft(favorites=self.FAVORITES, selected=["heritage-1"])

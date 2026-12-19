@@ -1430,6 +1430,99 @@ class TestWallClockMidCallDeadline:
         assert "已保存的内容不会丢失" not in note
 
 
+class TestSavedTaskWallClockUsage:
+    """已保存任务触发墙钟限制：保留业务终态、不误记预算中断、pending 用量并入。"""
+
+    @staticmethod
+    def _task():
+        from Agent.runtime.task_policy import TaskContract
+        return TaskContract(
+            key="report", token_budget=600000, model_steps=35, tool_rounds=30,
+            wall_seconds=900, reserve_tokens=64000, reserve_steps=3,
+            reserve_seconds=90, output_tokens=16384,
+            pending_instruction="", status="complete",
+            summary="攻略已生成并保存，可作为最终攻略使用。",
+            operation_id="op-saved",
+            input_state={"source_revision_id": "rev-src",
+                         "result_artifact_id": "art-1"},
+        )
+
+    class _Policy:
+        def __init__(self, task):
+            self.task = task
+            self.settled = []
+
+        def current(self, **kwargs):
+            return self.task
+
+        def activate_run(self, **kwargs):
+            pass
+
+        def rebind_open_operations(self, **kwargs):
+            pass
+
+        def settle(self, **kwargs):
+            self.settled.append(kwargs)
+
+        def recover(self):
+            return []
+
+    @classmethod
+    def _run(cls, *, deadline_seconds, mid_call):
+        from Agent.runtime import RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.auxiliary_model import AuxiliaryUsage
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.support import LoopRuntimeContext
+
+        task = cls._task()
+        policy = cls._Policy(task)
+        pending = AuxiliaryUsage()
+        pending.charge(37, 1)
+        model = (TestWallClockMidCallDeadline._DeadlineModel([]) if mid_call
+                 else FakeModel([ModelResponse(content="不应被调用", done=True)]))
+        store = InMemoryRuntimeEventStore()
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=for_testing(),
+            is_cancelled=lambda: False, pending_model_usage=pending,
+            task_policy=policy)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        state = initial_agent_state(user_input="继续完善攻略",
+                                    deadline_seconds=deadline_seconds)
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        return final, model, policy
+
+    def test_pre_call_wall_clock_gate_keeps_saved_outcome_and_pending_usage(self):
+        final, model, policy = self._run(deadline_seconds=10, mid_call=False)
+        assert model.steps_taken == 0
+        assert final["terminal_payload"] == {
+            "operation_id": "op-saved", "business_outcome": "complete",
+            "assessment": "complete"}
+        assert not final.get("budget_exhausted")
+        assert policy.settled == []
+        note = final["content_parts"][-1]
+        assert "攻略已生成并保存" in note
+        assert "已保存的成果不受影响" in note
+        # pending 账本并入本轮真实用量（37 tokens / 1 step），漏记会被测出。
+        assert final["total_tokens"] == 37
+        assert final["model_steps"] == 1
+
+    def test_mid_call_wall_clock_deadline_keeps_saved_outcome_and_usage(self):
+        final, model, policy = self._run(deadline_seconds=600, mid_call=True)
+        assert model.steps_taken == 1
+        assert final["terminal_payload"] == {
+            "operation_id": "op-saved", "business_outcome": "complete",
+            "assessment": "complete"}
+        assert not final.get("budget_exhausted")
+        assert policy.settled == []
+        assert final["content_parts"][-1] == "攻略已生成并保存，可作为最终攻略使用。"
+        # 调用中断时已发生的预留费用（100）并入 pending 账本后在本轮结算。
+        assert final["total_tokens"] == 100
+        assert final["model_steps"] == 1
+
+
 class TestEmptyFinalDelivery:
     """模型提示一次后仍空终答：completed 不得留下空回复。"""
 
@@ -1648,6 +1741,17 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
     empty_note = _execution_facts_note(
         {"planning_active": True, "working_receipts": {"read": {}}}, deadline)
     assert "本轮尚无成功保存的工作稿修改" in empty_note
+    # 首次规划尚无任何工作稿版本：提示先保存可用框架再继续查证；
+    # 已有工作稿版本时不再重复该提示。
+    no_revision_note = _execution_facts_note(
+        {"planning_active": True, "working_receipts": {"read": {}},
+         "planning_has_revision": False}, deadline)
+    assert "尚未保存任何工作稿" in no_revision_note
+    assert "缺口可留待补充" in no_revision_note
+    with_revision_note = _execution_facts_note(
+        {"planning_active": True, "working_receipts": {"read": {}},
+         "planning_has_revision": True}, deadline)
+    assert "尚未保存任何工作稿" not in with_revision_note
     # 非规划轮 / 空回执不注入
     assert _execution_facts_note(
         {"planning_active": False, "working_receipts": planning_state["working_receipts"]},
