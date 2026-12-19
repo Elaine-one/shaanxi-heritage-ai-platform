@@ -23,6 +23,19 @@ from Agent.runtime.model_capabilities import model_capabilities, resolve_provide
 from Agent.runtime.profile import heritage_qa_policy
 
 
+#: ── 问答时限链条（跨层不变量；test_knowledge_deadline_chain.py 从各层常量/
+#: 配置文件读取并锁定，改任一层超时都会让该测试失败）────────────────────
+#:   Agent QA task ceiling 90  <  Django 非流式代理 read 100
+#:                            <  gunicorn worker 120  <  nginx 300
+#: - 本层：KnowledgeAnswerPolicy.task_timeout_ceiling_seconds = 90（问答任务
+#:   上限，取 min(LLM 请求超时, 90)）；调大它而不同步上层会先撞 gunicorn。
+#: - Django：backend/heritage_api/api/canonical_proxy.py
+#:   `_KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS = 100`（非流式分支）；
+#:   SSE 分支 read=None（长连接流式，不按 HTTP 读取超时截断）。
+#: - gunicorn：docker/backend.Dockerfile `--timeout 120`。
+#: - nginx：docker/nginx/locations.conf `proxy_read_timeout 300s`。
+#: 前端 AbortController 110_000ms 略高于本层 90s，使服务端先产出 task_deadline
+#: 文案，而不是浏览器先断开；不要在本模块硬编码上层数值，测试读真实来源。
 #: 站点问答是独立于 Run 的一次性任务：任务预算由业务显式声明，模型能力
 #: （推理预留/请求超时）由模型层换算，不在业务模块写死 provider 参数。
 @dataclass(frozen=True)

@@ -327,6 +327,19 @@ python manage.py makemigrations --check --dry-run --settings=heritage_project.te
 
 本机 Conda `langchain_v1`：51 项测试通过（含 6 项新闻/政策计数测试），迁移检查无变化。测试使用隔离 SQLite 和 Redis 替身，覆盖落库、Redis 不可用、列表不计数、旧实例不会覆盖其他增量、HEAD/OPTIONS、无效详情及旧任务退役；未执行真实 MySQL 并发压测或服务重启测试。
 
+### 跨栈 canonical HTTP 测试（默认跳过）
+
+`heritage_api.tests.test_canonical_stack_http.CanonicalHttpStackTests` 会在 Django 测试进程内导入 Agent 栈（langgraph/fastapi），需要**同时具备 Django 与 Agent 依赖**的环境；backend 默认虚拟环境只有 Django 依赖，直接运行会导入报错。该模块默认 skip，纯 Django 的 verify endpoint 测试仍保留在 `test_agent_auth_verify.py`，不含任何 Agent 导入。
+
+仅在具备两套依赖的环境中显式开启（从 `backend/` 运行）：
+
+```bash
+CANONICAL_STACK_TESTS=1 ./.venv/Scripts/python.exe manage.py test \
+  heritage_api.tests.test_canonical_stack_http --settings=heritage_project.test_settings
+```
+
+未设置开关时运行上述命令会显示 1 skipped；`test_agent_auth_verify` 无需开关，始终运行 19 项纯 Django 测试。
+
 ---
 
 ## 🛠️ 开发指南

@@ -214,6 +214,21 @@
         }
     }
 
+    // 问答文案单一来源：HTML 未显式加载该共享模块，组件首次提问前按需注入；
+    // 与 loadMarkdown 同风格，Promise 缓存避免重复插入脚本。
+    let answerCopyReady;
+    function ensureAnswerCopy() {
+        if (window.C71KnowledgeAnswerCopy) return Promise.resolve(window.C71KnowledgeAnswerCopy);
+        answerCopyReady ??= new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = '/js/shared/knowledge-answer-copy.js';
+            script.onload = () => resolve(window.C71KnowledgeAnswerCopy);
+            script.onerror = reject;
+            document.head.append(script);
+        });
+        return answerCopyReady;
+    }
+
     function paintAnswer(answer, markdown, final) {
         if (window.AssistantMarkdown) {
             window.AssistantMarkdown.schedulePaint(answer, markdown, {
@@ -344,69 +359,67 @@
     }
 
     function answerError(code, status, reason) {
-        // 轻量问答是无状态、无工具、无 Run 的一次性请求；不复用工作台
-        // 「发继续/已记录内容不会丢」等 Harness 语义文案，保持独立措辞。
-        if (status === 429 && !code) return '现在提问的人较多，请稍后再试。';
-        // 服务端 details.reason 区分同类错误（输出截断/任务超时/模型限流），
-        // 不向用户暴露内部异常或模型推理内容。
-        const reasonMessages = {
-            output_truncated: '回答达到长度上限，请缩短问题或分步提问。',
-            task_deadline: '这次回答等得太久，先停下来了，请稍后重试。',
-            rate_limited: '回答服务正忙，请稍后再试。',
-        };
-        if (reasonMessages[reason]) return reasonMessages[reason];
-        const messages = {
-            KNOWLEDGE_RATE_LIMITED: '现在提问的人较多，请稍后再试。',
-            KNOWLEDGE_DEGRADED: '知识库暂时无法访问，请稍后再试。',
-            MODEL_PROVIDER_UNAVAILABLE: '回答服务暂时不可用，请稍后再试。',
-            MODEL_PROVIDER_REJECTED: '这次没能回答上来，换个问法再试试。',
-            RUN_LIMIT_EXCEEDED: '回答超过本次处理上限，请缩短问题或稍后再试。',
-            RUN_FAILED: '回答没能完成，请稍后再试。',
-        };
-        return messages[code] || '问答暂时不可用，请稍后再试。';
+        // 文案单一来源：shared/knowledge-answer-copy.js（Node 单测直接覆盖）。
+        // ask() 发起前已 await ensureAnswerCopy()；此处兜底仅在模块注入失败时。
+        const copy = window.C71KnowledgeAnswerCopy;
+        return copy ? copy.answerError(code, status, reason)
+            : '问答暂时不可用，请稍后再试。';
     }
 
     async function ask(question, onDelta) {
-        const response = await fetch('/api/v1/knowledge/answer', {
-            method: 'POST',
-            credentials: 'omit',
-            headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: JSON.stringify({ question, previous_turns: previousTurns.slice(-3) }),
-        });
-        if (!response.ok) {
-            const failure = await response.json().catch(() => null);
-            throw new Error(answerError(
-                failure?.code, response.status, failure?.details?.reason));
-        }
-        if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
-            return response.json();
-        }
-
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-        let buffer = '';
+        const copy = await ensureAnswerCopy();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), copy.REQUEST_TIMEOUT_MS);
         try {
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-                buffer += value;
-                let separator;
-                while ((separator = buffer.indexOf('\n\n')) >= 0) {
-                    const frame = buffer.slice(0, separator);
-                    buffer = buffer.slice(separator + 2);
-                    const lines = frame.split('\n');
-                    const event = lines.find(line => line.startsWith('event: '))?.slice(7);
-                    const data = lines.find(line => line.startsWith('data: '))?.slice(6);
-                    if (!data) continue;
-                    const payload = JSON.parse(data);
-                    if (event === 'content_delta') onDelta(payload.delta);
-                    if (event === 'error') throw new Error(
-                        answerError(payload.code, 0, payload.details?.reason));
-                    if (event === 'done') return payload;
-                }
+            const response = await fetch('/api/v1/knowledge/answer', {
+                method: 'POST',
+                credentials: 'omit',
+                signal: controller.signal,
+                headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+                body: JSON.stringify({ question, previous_turns: previousTurns.slice(-3) }),
+            });
+            if (!response.ok) {
+                const failure = await response.json().catch(() => null);
+                throw new Error(answerError(
+                    failure?.code, response.status, failure?.details?.reason));
             }
-            throw new Error('回答中断了，请再试一次。');
+            if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+                return response.json();
+            }
+
+            const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+            let buffer = '';
+            try {
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += value;
+                    let separator;
+                    while ((separator = buffer.indexOf('\n\n')) >= 0) {
+                        const frame = buffer.slice(0, separator);
+                        buffer = buffer.slice(separator + 2);
+                        const lines = frame.split('\n');
+                        const event = lines.find(line => line.startsWith('event: '))?.slice(7);
+                        const data = lines.find(line => line.startsWith('data: '))?.slice(6);
+                        if (!data) continue;
+                        const payload = JSON.parse(data);
+                        if (event === 'content_delta') onDelta(payload.delta);
+                        if (event === 'error') throw new Error(
+                            answerError(payload.code, 0, payload.details?.reason));
+                        if (event === 'done') return payload;
+                    }
+                }
+                throw new Error('回答中断了，请再试一次。');
+            } finally {
+                await reader.cancel().catch(() => {});
+            }
+        } catch (error) {
+            // 客户端 abort 与服务端 task_deadline 同一文案，不让浏览器先断开
+            // 覆盖服务端更准确的失败说明；其余错误按原语义上抛。
+            if (copy.isAbortError(error)) throw new Error(copy.deadlineMessage());
+            throw error;
         } finally {
-            await reader.cancel().catch(() => {});
+            clearTimeout(timer);
         }
     }
 

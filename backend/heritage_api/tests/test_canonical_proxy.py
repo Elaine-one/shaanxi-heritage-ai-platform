@@ -106,6 +106,7 @@ class CanonicalProxyTests(TestCase):
         self.assertNotIn("canonical.test", text)
 
     @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
+    @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
     def test_sse_is_streamed_and_preserves_cursor_header(self):
         observed = {}
 
@@ -117,9 +118,15 @@ class CanonicalProxyTests(TestCase):
                 content=b"id: 4\nevent: done\ndata: {}\n\n",
             )
 
+        client_params = {}
+
+        def new_client(**kwargs):
+            client_params.update(kwargs)
+            return self._mock_client(handler)
+
         with patch(
             "heritage_api.api.canonical_proxy._new_http_client",
-            side_effect=lambda **_: self._mock_client(handler),
+            side_effect=new_client,
         ):
             response = self.client.get(
                 "/api/v1/runs/run-1/events",
@@ -132,6 +139,14 @@ class CanonicalProxyTests(TestCase):
         self.assertEqual(response["X-Accel-Buffering"], "no")
         self.assertEqual(observed["headers"]["last-event-id"], "3")
         self.assertEqual(body, b"id: 4\nevent: done\ndata: {}\n\n")
+        # SSE 分支用 stream=True 建连；读超时必须为 None（长连接流式），
+        # 不套非流式问答的 read 超时，由任务级 deadline/前端 abort 收口。
+        self.assertIs(client_params.get("stream"), True)
+        from heritage_api.api.canonical_proxy import _new_http_client
+
+        streamed = _new_http_client(stream=True)
+        self.assertIsNone(streamed.timeout.read)
+        streamed.close()
 
     @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
     def test_sse_upstream_error_is_returned_before_response_stream_starts(self):
@@ -173,6 +188,30 @@ class CanonicalProxyTests(TestCase):
         # worker timeout（120s），避免代理先于上游截断或 worker 先被杀。
         self.assertGreaterEqual(timeout["read"], 90.0)
         self.assertLess(timeout["read"], 120.0)
+        from heritage_api.api.canonical_proxy import _KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS
+
+        self.assertEqual(timeout["read"], _KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS)
+
+    @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
+    def test_non_answer_non_sse_uses_default_client_timeout(self):
+        """非问答、非 SSE 的普通代理调用不走 100s read 扩展（用客户端默认超时）。"""
+        observed = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            observed["timeout"] = request.extensions.get("timeout")
+            return httpx.Response(200, json={"threads": []})
+
+        with patch(
+            "heritage_api.api.canonical_proxy._new_http_client",
+            side_effect=lambda **_: self._mock_client(handler),
+        ):
+            response = self.client.get("/api/v1/threads/")
+
+        from heritage_api.api.canonical_proxy import _KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(
+            observed["timeout"]["read"], _KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS)
 
 
 class CanonicalProxyPatchTests(TestCase):
