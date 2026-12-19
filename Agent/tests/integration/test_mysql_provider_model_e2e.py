@@ -28,9 +28,9 @@ from Agent.runtime.model_provider import (
     ProviderRuntimeModel,
 )
 
-from test_canonical_persistent_e2e import e2e_session
+from test_canonical_persistent_e2e import e2e_session, requires_mysql
 
-pytestmark = [pytest.mark.integration]
+pytestmark = [pytest.mark.integration, requires_mysql]
 
 
 class FakeProvider:
