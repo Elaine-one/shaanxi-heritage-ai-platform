@@ -170,8 +170,15 @@ def _cover_meta(requirements, days: list[dict]) -> str:
         used = _used_travel_modes(days)
         mode = f"{used}（当前安排，未确认）" if used else None
     budget = _requirement_value(requirements, "budget_range")
+    date_text = _cover_dates(days)
+    plan_date_entry = (requirements.get("plan_date")
+                       if isinstance(requirements, Mapping) else None)
+    if (isinstance(plan_date_entry, Mapping)
+            and plan_date_entry.get("source") == "default"):
+        # 默认出发日期是服务端建议值，不是用户明确日期：在用户可见封面标明。
+        date_text = f"{date_text}（建议日期，可调整）"
     return "".join((
-        cell("行程日期", _cover_dates(days)),
+        cell("行程日期", date_text),
         cell("同行", party_text),
         cell("交通", mode),
         cell("预算", budget),

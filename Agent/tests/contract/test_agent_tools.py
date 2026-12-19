@@ -215,6 +215,109 @@ class TestUpdateDraftTool:
         assert result.content["version"] == 2
 
 
+class TestExplicitRequirementBoundary:
+    def test_two_people_does_not_become_couple_user_input(self):
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(tool.func(
+                draft_id="draft-1",
+                fields={"companion_count": 2, "companion_group": "couple"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "我们两个人去延安玩两天，坐高铁"},
+            ))
+        assert error.value.error.code is ErrorCode.VALIDATION_ERROR
+        details = error.value.error.details
+        assert details["kind"] == "requirement_source_unconfirmed"
+        assert [row["field"] for row in details["unsupported_fields"]] == ["companion_group"]
+        # 原子拒绝：同次提交的 companion_count 也不得部分写入。
+        assert store._draft.version == 1
+        assert store._draft.requirements.value_of("companion_count") is None
+
+    def test_two_people_records_count_only_and_keeps_default_date_source(self):
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"companion_count": 2, "travel_days": 2,
+                    "travel_mode": "public_transport"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "我们两个人去延安玩两天，坐高铁"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("companion_count") == 2
+        assert req.source_of("companion_count") == "user_input"
+        assert req.value_of("companion_group") is None
+        assert req.source_of("plan_date") == "default"
+
+    def test_unconfirmed_date_and_mode_are_rejected(self):
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(tool.func(
+                draft_id="draft-1",
+                fields={"plan_date": "2026-12-20", "travel_mode": "self_driving"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "我们两个人去延安玩两天，日期都可以"},
+            ))
+        details = error.value.error.details
+        assert details["kind"] == "requirement_source_unconfirmed"
+        assert {row["field"] for row in details["unsupported_fields"]} == {
+            "plan_date", "travel_mode"}
+        assert store._draft.version == 1
+        assert store._draft.requirements.source_of("plan_date") == "default"
+
+    def test_explicit_relationship_and_date_are_accepted(self):
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"companion_group": "couple", "plan_date": "2026-12-25"},
+            actor_user_id="u1",
+            execution_context={
+                "_original_user_input": "2026年12月25日出发",
+                "_user_input": "我和女朋友一起去",
+            },
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("companion_group") == "couple"
+        assert req.value_of("companion_count") == 2
+        assert req.source_of("plan_date") == "user_input"
+
+    def test_start_planning_rejects_inferred_relationship_before_creating(self):
+        store = FakeDraftStore()
+        tool = build_start_planning_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(tool.func(
+                actor_user_id="u1", thread_id="t1",
+                fields={"companion_group": "couple"},
+                execution_context={"_user_input": "我们两个人去延安玩两天"},
+            ))
+        assert error.value.error.details["kind"] == "requirement_source_unconfirmed"
+        assert store._draft is None
+
+        out = asyncio.run(tool.func(
+            actor_user_id="u1", thread_id="t1",
+            fields={"companion_count": 2, "travel_days": 2},
+            execution_context={
+                "_user_input": "我们两个人去延安玩两天",
+                "planning_favorites": {
+                    "actor_user_id": "u1", "status": "available", "items": []},
+            },
+        ))
+        assert out["ok"] is True and out["created"] is True
+        req = store._draft.requirements
+        assert req.value_of("companion_count") == 2
+        assert req.value_of("companion_group") is None
+        assert req.source_of("plan_date") == "default"
+
+
 class TestPlanningToolReadiness:
     def test_update_draft_ready_depends_only_on_critical_route_fields(self):
         """关键路线条件齐备即 ready；预算/偏好/同行人数等只留作建议补充项。"""

@@ -361,20 +361,25 @@ class TestBatchFieldAnswersPreservePreferences:
 
     def test_companion_group_answer_fills_derived_count(self):
         store = _Store(_draft())
-        _apply(store, "companion_group", "两人同行", options=["一个人", "两人同行"])
+        _apply(store, "companion_group", "情侣/夫妻", options=["一个人", "情侣/夫妻"])
         updated = store.writes[0][0]
         assert updated.requirements.value_of("companion_group") == "couple"
         assert updated.requirements.value_of("companion_count") == 2
+
+    def test_companion_group_does_not_infer_couple_from_two_people_wording(self):
+        store = _Store(_draft())
+        _apply(store, "companion_group", "两人同行", options=["一个人", "情侣/夫妻"])
+        assert store.writes == []
 
     def test_batch_companion_group_answer_fills_derived_count(self):
         store = _Store(_draft())
         sink = build_interaction_answer_sink(store)
         interaction = _batch_interaction([
             {"id": "companion", "prompt": "和谁一起去？", "field": "companion_group",
-             "options": ["一个人", "两人同行", "家庭出行"]},
+             "options": ["一个人", "情侣/夫妻", "家庭出行"]},
         ])
         asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
-            {"id": "companion", "answer": "两人同行"},
+            {"id": "companion", "answer": "情侣/夫妻"},
         )))
         updated = store.writes[0][0]
         assert updated.requirements.value_of("companion_count") == 2

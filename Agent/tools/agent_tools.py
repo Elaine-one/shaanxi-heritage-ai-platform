@@ -30,6 +30,7 @@ from datetime import date
 from typing import Any, Callable, Mapping
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, new_draft_id
+from Agent.domain.planning_draft.explicit_input import unsupported_explicit_updates
 
 
 def _normalize_numeric_fields(fields):
@@ -64,6 +65,48 @@ def _normalize_numeric_fields(fields):
             elif digits in cn:
                 fields[key] = cn[digits]
     return fields
+
+def _execution_user_text(execution_context) -> str:
+    """本轮用户原话（含 Ask 回答与最初请求），用于校验字段是否明确。"""
+    if not isinstance(execution_context, Mapping):
+        return ""
+    parts: list[str] = []
+    for key in ("_original_user_input", "_user_input"):
+        value = execution_context.get(key)
+        if isinstance(value, str) and value.strip() and value.strip() not in parts:
+            parts.append(value.strip())
+    return "\n".join(parts)
+
+
+def _validate_explicit_fields(fields: Mapping[str, Any], execution_context) -> None:
+    """拒绝把模型推断的关系/日期/方式写成用户明确输入。
+
+    执行上下文没有用户原话（纯单测/内部调用）时不阻断；生产 Run 始终由
+    执行器注入原话，边界在工具写库前生效。
+    """
+    user_text = _execution_user_text(execution_context)
+    if not user_text:
+        return
+    issues = unsupported_explicit_updates(fields, user_text)
+    if not issues:
+        return
+    labels = "、".join(str(item.get("label") or item.get("field")) for item in issues)
+    raise HarnessRuntimeError.from_error(
+        code=ErrorCode.VALIDATION_ERROR,
+        message=f"以下条件未在用户原话中明确，不能记录为用户明确输入：{labels}",
+        details={
+            "kind": "requirement_source_unconfirmed",
+            "unsupported_fields": issues,
+            "next_step": (
+                "只写入用户原话明确支持的值：用户只说人数时只写 companion_count；"
+                "同行关系（companion_group）仅在明确提到情侣/夫妻、朋友、家人、"
+                "独自等关系时填写；出发日期仅在用户给出具体日期或明确某一天时"
+                "写 plan_date，否则保留默认日期（来源 default，用户可见处会标明"
+                "建议性质）；出行方式同理。缺少时用 ask_user 询问，不要自行推断。"
+                "本次未修改草稿。"),
+        },
+    )
+
 
 from Agent.domain.planning_draft.planning import (
     FIELD_ANSWER_FIELDS,
@@ -139,6 +182,10 @@ _UPDATE_DRAFT_DESCRIPTION = (
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
     + "\n允许 fields={} 配合 selected_heritage_ids 更新用户明确选中的收藏；"
     "companion_group 为 solo/couple 时同步 companion_count 1/2，两者矛盾会被拒绝；"
+    "companion_group 只在用户明确说出关系（情侣/夫妻、朋友、家人、独自等）时填写，"
+    "用户只说“两个人同行”时只写 companion_count=2，不能推断为 couple；"
+    "plan_date 只在用户明确给出具体日期或某一天时填写，不要用推断日期覆盖默认日期；"
+    "travel_mode 同理只在用户明确说明出行方式时填写。"
     "预算等文本字段照用户原话记录（暂不确定、不限制等），不要自行推断档位。"
     "draft_id 使用引导文本中的当前草稿编号；非法更新会返回原因。"
     "用户没有明确表达变更意图时不要调用。"
@@ -150,7 +197,8 @@ _START_PLANNING_DESCRIPTION = (
     "用 fields 一次写入用户已明确的受控条件，自动纳入授权收藏。字段及取值："
     + _FIELD_MENU + "。\n受控值：\n"
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
-    + "\n明确提供的日期用 plan_date（YYYY-MM-DD），优先于默认日期。"
+    + "\n明确提供的日期用 plan_date（YYYY-MM-DD），优先于默认日期；用户没有明确日期时不要写 plan_date，保留默认日期（界面会标明建议性质）。"
+    "只写用户原话明确说过的条件：同行关系只在明确提到情侣/夫妻、朋友、家人、独自等关系时写 companion_group，只说人数时只写 companion_count。"
     "纯咨询非遗知识、赏鉴、历史等且未表达出行意愿时不要调用。"
 )
 
@@ -295,6 +343,7 @@ def build_update_draft_tool(
             )
         current = store.get(draft_id, actor_user_id)
         fields = _normalize_numeric_fields(fields)
+        _validate_explicit_fields(fields, execution_context)
         updates = [
             {"field": field, "value": value, "source": "user_input"}
             for field, value in fields.items()
@@ -385,6 +434,11 @@ def build_start_planning_tool(
             )
         if fields is not None and not isinstance(fields, Mapping):
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message='fields 必须是对象')
+        if fields:
+            # 两个分支（新建/既有草稿）必须看到同一份归一化值：否则
+            # `2人` 在新草稿可用、在既有草稿被领域严格校验拒绝。
+            fields = _normalize_numeric_fields(fields)
+            _validate_explicit_fields(fields, execution_context)
         draft = TravelPlanningCoordinator.create_draft(
             draft_id=new_draft_id(), thread_id=thread_id,
             actor_user_id=actor_user_id,
@@ -393,9 +447,6 @@ def build_start_planning_tool(
             selected_ids=(), today=date.today(),
         )
         if fields:
-            # 两个分支（新建/既有草稿）必须看到同一份归一化值：否则
-            # `2人` 在新草稿可用、在既有草稿被领域严格校验拒绝。
-            fields = _normalize_numeric_fields(fields)
             try:
                 draft = TravelPlanningCoordinator.apply_updates(draft, [
                     {'field': key, 'value': value, 'source': 'user_input'}

@@ -174,8 +174,8 @@ _INTEREST_VALUE_BY_LABEL: Mapping[str, str] = {
     **{label: value for value, label in _INTEREST_LABELS.items()},
 }
 
-#: 「一个人」「两人同行」这类选项本身含明确人数语义；保留同行人群与同行
-#: 人数两个字段的领域含义，同时据此派生/校验一致性，避免重复询问。
+#: 「一个人」明确人数；「情侣/夫妻」表示同行关系（对应 2 人），
+#: 「两人同行」只是人数描述，不能自动当成情侣关系。
 _COMPANION_GROUP_COUNTS: Mapping[str, int] = {"solo": 1, "couple": 2}
 
 FIELD_INPUT_VALUES = freeze_immutable_value({
@@ -650,7 +650,7 @@ _CARD_ENUM_OPTIONS: Mapping[str, tuple[tuple[str, str], ...]] = {
     ),
     "companion_group": (
         ("solo", "一个人"),
-        ("couple", "两人同行"),
+        ("couple", "情侣/夫妻"),
         ("family", "家庭出行"),
         ("friends", "朋友结伴"),
         ("group", "团体"),
@@ -946,9 +946,9 @@ def _normalize_companion_requirements(
 ) -> PlanningRequirements:
     """同行人群/人数一致性：无歧义时同步派生，明确矛盾时拒绝。
 
-    - ``solo``/``couple`` 对应选项文案「一个人」「两人同行」，本身就给出人数；
+    - ``solo``/``couple`` 对应选项文案「一个人」「情侣/夫妻」，本身就给出人数；
       缺少 ``companion_count`` 或本次明确改选了人群时，按同源补齐/更新人数，
-      避免已答“两人同行”仍提示待确认，也允许用户改人设时直接切换；
+      避免已答「情侣/夫妻」仍提示待确认，也允许用户改人设时直接切换；
     - 同一次更新同时给出矛盾的两个值，或只改人数导致与现有人群矛盾时拒绝；
     - 其余人群（family/friends/group）不推断人数；只有 1 人时人群应为 solo。
     """
@@ -974,7 +974,7 @@ def _normalize_companion_requirements(
                 return requirements
             if ("companion_group" in updated_fields
                     and "companion_count" not in updated_fields):
-                # 用户改选「一个人/两人同行」：人群标签已给出新的人数语义，
+                # 用户改选「一个人/情侣夫妻」：人群标签已给出新的人数语义，
                 # 同步人数而不是要求再改一次（避免从两人切一人被旧值拒绝）。
                 return requirements.with_update(
                     "companion_count", expected, _group_source())
