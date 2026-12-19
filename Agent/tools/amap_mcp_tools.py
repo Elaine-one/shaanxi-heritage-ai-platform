@@ -142,5 +142,7 @@ def build_amap_mcp_tools(bundle) -> ReadToolBundle:
             # 工具超时须容纳同批多路排队与单次调用上限（仍受 Run 墙钟约束）。
             timeout_seconds=int(MCP_CALL_TIMEOUT_SECONDS * 4) + 10,
             idempotent=True, retryable=True,
+            # 白名单六工具均为无副作用的远端只读查询：崩溃后未知回执可安全重试。
+            recovery_safe=True,
         ), make_safe(make_handler(spec.name, capability), capability)))
     return ReadToolBundle(tuple(t.descriptor for t in tools), tuple(tools))

@@ -42,6 +42,10 @@ from Agent.core.contracts import (
     ToolCatalog,
     ToolDescriptor,
 )
+from Agent.core.contracts.limits import (
+    RuntimeLimitsError,
+    validate_context_window,
+)
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
 from Agent.runtime.errors import HarnessRuntimeError, wall_clock_deadline_error
 from Agent.runtime.loop.model_history import decode_history_messages
@@ -51,7 +55,7 @@ from Agent.runtime.model import (
     ModelResponse,
     ToolCallRequest,
 )
-from Agent.runtime.model_capabilities import ModelCapabilities
+from Agent.runtime.model_capabilities import CONTENT_STEP_CAP_TOKENS, ModelCapabilities
 from Agent.runtime.tools import ToolResult
 from Agent.runtime.model_accounting import AttemptAccounting
 
@@ -512,6 +516,19 @@ def load_canonical_llm_config(
     if eff_window is not None and eff_reserve > eff_window:
         raise CanonicalLlmConfigError(
             "LLM_FALLBACK_REASONING_RESERVE_TOKENS 不得大于上下文窗口")
+    if fallback_model and eff_window is not None:
+        # 与组合根对主模型的运行限制校验同口径：fallback 也有独立的
+        # 窗口/输出上限/推理预留，必须为真实输入保留最低可用空间，不能
+        # 出现"配置合法但每次降级都必然超窗"的伪可用 fallback。
+        fb_reserved = (
+            min(eff_max, CONTENT_STEP_CAP_TOKENS + eff_reserve)
+            if eff_max > 0 else CONTENT_STEP_CAP_TOKENS + eff_reserve)
+        try:
+            validate_context_window(
+                eff_window, fb_reserved,
+                label="LLM_FALLBACK_CONTEXT_WINDOW_TOKENS")
+        except RuntimeLimitsError as exc:
+            raise CanonicalLlmConfigError(str(exc)) from None
     return CanonicalLlmConfig(
         provider=provider,
         base_url=base_url,
@@ -1878,7 +1895,11 @@ class OpenAICompatibleProvider:
             )
         for index in sorted(accumulated_tool_calls):
             fragment = accumulated_tool_calls[index]
-            arguments = self._parse_arguments(fragment.get("arguments_buffer", ""))
+            # 长度截断时参数 JSON 往往不完整；保留为明确的截断占位，交给
+            # 内核按“未执行工具调用”安全处理，而不是伪装成协议畸形。
+            arguments = self._parse_arguments(
+                fragment.get("arguments_buffer", ""),
+                allow_incomplete=finish_reason == "length")
             yield ModelStreamToolCall(
                 tool_call_id=fragment["tool_call_id"],
                 name=fragment["name"],
@@ -1919,16 +1940,26 @@ class OpenAICompatibleProvider:
             if isinstance(arguments_delta, str):
                 entry["arguments_buffer"] += arguments_delta
 
-    def _parse_arguments(self, buffer: str) -> dict[str, Any]:
+    def _parse_arguments(self, buffer: str, *, allow_incomplete: bool = False) -> dict[str, Any]:
         if not buffer.strip():
             return {}
         try:
             parsed = json.loads(buffer)
         except (ValueError, TypeError) as exc:
+            if allow_incomplete:
+                return {
+                    "__truncated_arguments__": True,
+                    "__truncated_preview__": str(buffer)[:120],
+                }
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.TOOL_CALL_INVALID
             ) from exc
         if not isinstance(parsed, dict):
+            if allow_incomplete:
+                return {
+                    "__truncated_arguments__": True,
+                    "__truncated_preview__": str(buffer)[:120],
+                }
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.TOOL_CALL_INVALID
             )
@@ -2010,12 +2041,14 @@ class OpenAICompatibleProvider:
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.MALFORMED_RESPONSE
             )
-        tool_calls = self._parse_tool_calls(message.get("tool_calls"))
         finish_reason = first.get("finish_reason")
         if finish_reason is not None and not isinstance(finish_reason, str):
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.MALFORMED_RESPONSE
             )
+        tool_calls = self._parse_tool_calls(
+            message.get("tool_calls"),
+            allow_incomplete=finish_reason == "length")
         raw_usage = raw.get("usage")
         usage = (
             None if raw_usage is None else self._parse_usage(raw_usage)
@@ -2030,7 +2063,7 @@ class OpenAICompatibleProvider:
         validate_model_call_result(result)
         return result
 
-    def _parse_tool_calls(self, raw: Any) -> tuple[ModelToolCall, ...]:
+    def _parse_tool_calls(self, raw: Any, *, allow_incomplete: bool = False) -> tuple[ModelToolCall, ...]:
         if raw is None:
             return ()
         if not isinstance(raw, list):
@@ -2058,7 +2091,8 @@ class OpenAICompatibleProvider:
                     ModelProviderFailureKind.TOOL_CALL_INVALID
                 )
             arguments = self._parse_arguments(
-                function.get("arguments") or ""
+                function.get("arguments") or "",
+                allow_incomplete=allow_incomplete,
             )
             calls.append(ModelToolCall(
                 tool_call_id=tool_call_id, name=name, arguments=arguments
@@ -2428,13 +2462,26 @@ class ProviderRuntimeModel:
 
     # ── 调用与重试 ──────────────────────────────────────────────────────
 
-    def measure_input(self, request: ModelRequest):
-        """One wire serializer owns preflight and transport, including schemas/reasoning."""
+    def _measure_call_request(
+        self, request: ModelCallRequest, *, output_tokens: int = 0,
+    ):
+        """精确序列化后的输入计量（所有预检/观测/实际调用的唯一来源）。
+
+        ``measure_input`` 与 ``_step_primary`` 必须先得到同一个
+        ``ModelCallRequest``，再由本函数序列化计量；否则上下文事件与真正
+        发出的请求可能因消息/工具组装差异而口径漂移。
+        """
         from .model import ModelInputFootprint
-        payload = serialize_chat_payload(self._build_call_request(request))
+        payload = serialize_chat_payload(request)
         return ModelInputFootprint(
             input_tokens=estimate_wire_tokens(json.dumps(payload, ensure_ascii=False)) + 1024,
             window_tokens=self._context_window_tokens,
+            output_tokens=output_tokens)
+
+    def measure_input(self, request: ModelRequest):
+        """One wire serializer owns preflight and transport, including schemas/reasoning."""
+        return self._measure_call_request(
+            self._build_call_request(request),
             output_tokens=request.budget.max_output_tokens if request.budget else 0)
 
     async def step(self, request: ModelRequest) -> ModelResponse:
@@ -2550,7 +2597,11 @@ class ProviderRuntimeModel:
             # escaping and tool schemas. One serializer owns both HTTP and preflight.
             # 口径是 token 而非字节（中文 3 字节/字会高估约 4 倍，见
             # ``estimate_wire_tokens``）；1024 为结构/分词差异的固定余量。
-            input_estimate = self.measure_input(request).input_tokens
+            # 先把输出上限写入同一 call_request，再对同一对象计量：预检、
+            # CONTEXT_STATUS 观测与实际 HTTP payload 不得各自重建请求。
+            call_request = replace(
+                call_request, max_output_tokens=request.budget.max_output_tokens)
+            input_estimate = self._measure_call_request(call_request).input_tokens
             if input_estimate + request.budget.max_output_tokens > self._context_window_tokens:
                 # 预检超窗归类 CONTEXT_OVERFLOW：内核据此强制压缩后重试
                 # 一次，而不是直接判失败（输出上限派生后此路径更常触达）。
@@ -2561,7 +2612,6 @@ class ProviderRuntimeModel:
             carry = int(getattr(request, "carry_charged", 0) or 0)
             if carry > 0:
                 accounting.charged += carry
-            call_request = replace(call_request, max_output_tokens=request.budget.max_output_tokens)
         remaining = request.remaining_wall_clock_seconds
         stream_sink = request.stream_sink
         thinking_sink = request.thinking_sink
@@ -2939,10 +2989,9 @@ class ProviderRuntimeModel:
         """直通出口的上下文预检（与 ``step`` 同一口径；无窗口配置时跳过）。"""
         if self._context_window_tokens is None:
             return
-        payload = serialize_chat_payload(request)
-        input_estimate = (
-            estimate_wire_tokens(json.dumps(payload, ensure_ascii=False)) + 1024)
         output_tokens = request.max_output_tokens or 0
+        input_estimate = self._measure_call_request(
+            request, output_tokens=output_tokens).input_tokens
         if input_estimate + output_tokens > self._context_window_tokens:
             raise ModelProviderFailureError(
                 ModelProviderFailureKind.CONTEXT_OVERFLOW,

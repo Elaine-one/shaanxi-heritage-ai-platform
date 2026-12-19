@@ -132,9 +132,9 @@ class ToolDescriptor(BaseModel):
 
     描述符携带执行所需的元数据：JSON Schema、超时、可重试/幂等分类、
     可用性，以及权限/风险与同批调度约束（``task_activation``/
-    ``mutation_scope``/``finalization``/``recovery_safe``）。执行前授权与
-    结果核对由运行时消费这些字段。``input_schema``/``output_schema`` 使用
-    JSON Schema dict 表达。
+    ``mutation_scope``/``finalization``/``recovery_safe``）与研究落库声明
+    （``persists_research``）。执行前授权与结果核对由运行时消费这些字段。
+    ``input_schema``/``output_schema`` 使用 JSON Schema dict 表达。
     """
 
     model_config = ConfigDict(frozen=True)
@@ -165,6 +165,9 @@ class ToolDescriptor(BaseModel):
     finalization: bool = Field(default=False, description="任务收尾预留阶段仍可调用的能力")
     recovery_safe: bool = Field(default=False,
         description="显式允许在结果未知后重新执行的无副作用读取；仍须幂等且不含mutation_scope")
+    persists_research: bool = Field(default=False,
+        description="执行成功会写入会话研究记录（capture 包装的读取工具）；"
+                    "同批合并/跳过重复执行不得应用于此类工具，否则会丢失研究记录")
 
     @model_validator(mode="after")
     def validate_recovery_safety(self):

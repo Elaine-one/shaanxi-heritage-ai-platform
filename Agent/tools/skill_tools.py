@@ -63,6 +63,7 @@ def build_load_skill_descriptor() -> ToolDescriptor:
                          "description": "可选：该技能下要读的资源相对路径"},
         }, "required": ["name"], "additionalProperties": False},
         timeout_seconds=10, idempotent=True,
+        recovery_safe=True,  # 只读技能文档，崩溃后未知回执可安全重读
     )
 
 
@@ -115,6 +116,7 @@ def build_search_tools_descriptor() -> ToolDescriptor:
                       "description": "搜索关键词（工具名或用途描述）"},
         }, "required": ["query"], "additionalProperties": False},
         timeout_seconds=10, idempotent=True,
+        recovery_safe=True,  # 只读目录搜索，崩溃后未知回执可安全重试
     )
 
 

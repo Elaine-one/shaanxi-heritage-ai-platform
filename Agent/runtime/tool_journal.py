@@ -39,9 +39,14 @@ def journal_error(reason):
 
 
 def call_fingerprint(*, run_id, thread_id, actor_user_id, round_index, call, descriptor):
+    # persists_research 是执行分类元数据，不参与调用身份：排除它可保持与
+    # 旧版本持久回执的指纹兼容（否则升级部署时在途 Run 会因字段新增而
+    # identity_mismatch fail-closed）。
+    descriptor_payload = descriptor.model_dump(
+        mode="json", exclude={"persists_research"})
     value = dict(run_id=run_id, thread_id=thread_id, actor_user_id=actor_user_id,
         round_index=round_index, call=dict(tool_call_id=call.tool_call_id, name=call.name,
-        arguments=unfreeze_json(call.arguments)), descriptor=descriptor.model_dump(mode="json"))
+        arguments=unfreeze_json(call.arguments)), descriptor=descriptor_payload)
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
 

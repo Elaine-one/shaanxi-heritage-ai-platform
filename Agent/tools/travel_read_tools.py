@@ -157,6 +157,8 @@ def build_travel_read_tools(bundle):
             input_schema={"type": "object", "properties": properties,
                           "required": required, "additionalProperties": False},
             timeout_seconds=30, idempotent=True,
+            # 四个旅行查询均为无副作用的 provider 读取：崩溃后未知回执可安全重试。
+            recovery_safe=True,
         ), safe))
 
     text = {"type": "string", "minLength": 1, "maxLength": 300}

@@ -28,6 +28,7 @@ __all__ = [
     "RuntimeLimitsConfig",
     "RuntimeLimitsError",
     "load_runtime_limits",
+    "validate_context_window",
     "validate_runtime_limits",
     "for_testing",
 ]
@@ -258,6 +259,22 @@ _CONTEXT_MIN_AVAILABLE_TOKENS = 8192
 _CONTEXT_RESERVED_MINIMAL_TOKENS = 0
 
 
+def validate_context_window(
+    window_tokens: int | None, reserved_output_tokens: int = 0, *,
+    label: str = "LLM_CONTEXT_WINDOW_TOKENS",
+) -> None:
+    """窗口可行性单一校验：扣除输出预留与安全余量后须保留可用下限。"""
+    reserved = int(reserved_output_tokens)
+    if reserved < 0:
+        raise RuntimeLimitsError("输出预留不得为负数")
+    if window_tokens is None:
+        return
+    available = int(window_tokens) - reserved - _CONTEXT_SAFETY_TOKENS
+    if available < _CONTEXT_MIN_AVAILABLE_TOKENS:
+        raise RuntimeLimitsError(
+            f"{label} 过小：扣除输出预留与安全余量后不足可用下限")
+
+
 def validate_runtime_limits(
     config: RuntimeLimitsConfig, *,
     reserved_output_tokens: int | None = None,
@@ -285,13 +302,7 @@ def validate_runtime_limits(
     reserved = (_CONTEXT_RESERVED_MINIMAL_TOKENS
                 if reserved_output_tokens is None
                 else int(reserved_output_tokens))
-    if reserved < 0:
-        raise RuntimeLimitsError("输出预留不得为负数")
-    if config.context_window_tokens is not None:
-        available = config.context_window_tokens - reserved - _CONTEXT_SAFETY_TOKENS
-        if available < _CONTEXT_MIN_AVAILABLE_TOKENS:
-            raise RuntimeLimitsError(
-                "LLM_CONTEXT_WINDOW_TOKENS 过小：扣除输出预留与安全余量后不足可用下限")
+    validate_context_window(config.context_window_tokens, reserved)
     if config.tool_spill_fallback_chars < config.tool_spill_threshold_chars:
         raise RuntimeLimitsError("spill 硬截断上限不得小于落盘阈值")
     # 循环检测基准阈值同理：hard < warn 会让首次重复直接硬停，越过覆盖

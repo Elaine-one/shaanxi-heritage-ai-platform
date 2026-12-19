@@ -1,7 +1,8 @@
 """Capture actual read-tool results and expose owner-scoped cross-Run lookup."""
 import json
 import re
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Mapping
 from inspect import signature
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
@@ -147,6 +148,10 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
 
     Persistence proves which tool ran and when; it does not independently prove
     the provider's returned claims true.
+
+    幂等（P2-11）：journal 执行上下文携带 ``_tool_call_id`` 时按
+    ``uuid5`` 生成确定性 record_id 落库——同一 tool_call_id 的未知回执重试
+    只产生一条研究记录；无该上下文的调用保持随机 UUID（行为不变）。
     """
     original = tool.func
     parameters = signature(original).parameters
@@ -175,12 +180,35 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                 if oversized else private_full)})
             result = public
         if actor_user_id and thread_id and run_id:
+            # 幂等键（P2-11）：journal 执行路径在 execution_context 注入本调用
+            # 的 tool_call_id；崩溃后未知回执重试时同一 tool_call_id 生成同一
+            # 确定性 record_id，store 侧 ON DUPLICATE KEY 保证只落一条记录。
+            context = execution_context if isinstance(execution_context, Mapping) else {}
+            tool_call_id = context.get("_tool_call_id")
+            query_key = json.dumps(
+                kwargs, ensure_ascii=False, sort_keys=True, default=str)
+            deterministic_id = (
+                str(uuid.uuid5(uuid.NAMESPACE_URL,
+                               f"{thread_id}|{actor_user_id}|{run_id}"
+                               f"|{tool_call_id}|{tool.descriptor.name}|{query_key}"))
+                if tool_call_id else None)
             try:
-                record_id = composition_resolver().persistence.research_store.record(
-                    thread_id=thread_id, actor_user_id=actor_user_id,
-                    run_id=run_id, tool_name=tool.descriptor.name,
-                    query=kwargs, result=stored_result,
-                )
+                store = composition_resolver().persistence.research_store
+                if (deterministic_id is not None
+                        and "record_id" in signature(store.record).parameters):
+                    record_id = store.record(
+                        thread_id=thread_id, actor_user_id=actor_user_id,
+                        run_id=run_id, tool_name=tool.descriptor.name,
+                        query=kwargs, result=stored_result,
+                        record_id=deterministic_id,
+                    )
+                else:
+                    # 旧契约/测试替身：store 不接受 record_id，保持原调用形态。
+                    record_id = store.record(
+                        thread_id=thread_id, actor_user_id=actor_user_id,
+                        run_id=run_id, tool_name=tool.descriptor.name,
+                        query=kwargs, result=stored_result,
+                    )
             except Exception:
                 # The live provider answer remains usable; make loss of durable
                 # continuity explicit without returning storage exception text.
@@ -218,4 +246,7 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                 return captured
             return {"result": result, "research_record_status": status}
         return result
-    return AsyncTool(tool.descriptor, captured, reconcile=tool.reconcile)
+    # 显式声明该包装会落研究记录：同批合并/跳过重复执行的资格判定以本字段
+    # 为准（原描述符的 recovery_safe 只表达崩溃恢复可重试，不表达研究生产）。
+    return AsyncTool(tool.descriptor.model_copy(update={"persists_research": True}),
+                     captured, reconcile=tool.reconcile)

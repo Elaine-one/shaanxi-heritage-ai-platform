@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from Agent.core.contracts import ToolDescriptor
 from Agent.runtime.tool_cache import CachingToolExecutor
 from Agent.runtime.tools import ToolResult
 
@@ -449,3 +450,188 @@ async def test_search_tools_cache_separates_allowed_tools_and_catalog_revision()
                                        **RUN, **first_ctx)
     assert after.content.get("cache_hit") is None
     assert inner.calls == ["s1", "s3", "s4"]
+
+
+# ── 同批相同只读调用的安全合并（描述符判据；白名单外补充覆盖） ───────────
+
+
+class _Catalog:
+    """最小目录替身：按名取描述符（同批合并以描述符为分类依据）。"""
+
+    def __init__(self, *descriptors):
+        self._descriptors = {descriptor.name: descriptor for descriptor in descriptors}
+
+    def get(self, name):
+        return self._descriptors.get(name)
+
+
+def _read_descriptor(name):
+    return ToolDescriptor(name=name, description=f"{name} 无副作用只读",
+                          input_schema={"type": "object"}, timeout_seconds=10,
+                          idempotent=True, recovery_safe=True)
+
+
+@pytest.mark.asyncio
+async def test_same_batch_duplicate_read_only_calls_execute_once():
+    """白名单外的无副作用只读（回读历史原文类）：同批 name+参数完全相同的
+    调用只真正执行一次，各结果保留自己的 tool_call_id 且内容一致。"""
+    inner = _Inner(delay=0.02)
+    executor = CachingToolExecutor(
+        inner, catalog=_Catalog(_read_descriptor("read_conversation_history")))
+    calls = [
+        _Call("read_conversation_history", {"start_sequence": 1, "limit": 10}, "h1"),
+        _Call("read_conversation_history", {"start_sequence": 1, "limit": 10}, "h2"),
+        _Call("read_conversation_history", {"start_sequence": 40, "limit": 10}, "h3"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert sorted(inner.calls) == ["h1", "h3"]   # h2 与 h1 完全相同 → 复用
+    assert [item.tool_call_id for item in results] == ["h1", "h2", "h3"]
+    bare = {key: value for key, value in results[1].content.items()
+            if key not in {"cache_hit", "cache_note"}}
+    assert bare == results[0].content            # 相同参数拿到相同内容
+    assert results[1].content["cache_hit"] is True
+    assert results[0].content.get("cache_hit") is None
+    assert executor.cache_hits == 1
+
+
+@pytest.mark.asyncio
+async def test_batch_with_write_tool_does_not_merge_reads():
+    """同批含写工具（mutation_scope 声明）时读取不合并，避免同批状态依赖。"""
+    inner = _Inner()
+    executor = CachingToolExecutor(inner, catalog=_Catalog(
+        _read_descriptor("read_conversation_history"),
+        ToolDescriptor(name="update_activity", description="写工作稿",
+                       input_schema={"type": "object"}, timeout_seconds=10,
+                       idempotent=True, mutation_scope="working_draft")))
+    calls = [
+        _Call("read_conversation_history", {"start_sequence": 1}, "h1"),
+        _Call("read_conversation_history", {"start_sequence": 1}, "h2"),
+        _Call("update_activity", {"activity_id": "a1"}, "w1"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert sorted(inner.calls) == ["h1", "h2", "w1"]
+    assert results[1].content.get("cache_hit") is None
+
+
+@pytest.mark.asyncio
+async def test_batch_with_unverified_side_effect_tool_does_not_merge():
+    """幂等但未声明 recovery_safe 的写路径工具（如草稿受控更新）按可能写
+    处理：同批读取保持现状，不合并。"""
+    inner = _Inner()
+    executor = CachingToolExecutor(inner, catalog=_Catalog(
+        _read_descriptor("read_conversation_history"),
+        ToolDescriptor(name="update_draft", description="受控字段更新",
+                       input_schema={"type": "object"}, timeout_seconds=10,
+                       idempotent=True)))
+    calls = [
+        _Call("read_conversation_history", {"start_sequence": 1}, "h1"),
+        _Call("read_conversation_history", {"start_sequence": 1}, "h2"),
+        _Call("update_draft", {"fields": {}}, "u1"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert sorted(inner.calls) == ["h1", "h2", "u1"]
+
+
+@pytest.mark.asyncio
+async def test_failed_first_read_does_not_merge_duplicates():
+    """失败不合并：首查失败时同批完全相同的重复调用照常真实执行。"""
+    inner = _Inner(delay=0.02)
+    executor = CachingToolExecutor(
+        inner, catalog=_Catalog(_read_descriptor("read_conversation_history")))
+    calls = [
+        _Call("read_conversation_history",
+              {"start_sequence": 1, "force_fail": True}, "f1"),
+        _Call("read_conversation_history",
+              {"start_sequence": 1, "force_fail": True}, "f2"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert inner.calls == ["f1", "f2"]
+    assert all(item.ok is False for item in results)
+
+
+@pytest.mark.asyncio
+async def test_batch_with_research_producer_keeps_reads_unmerged():
+    """同批含研究生产工具（检索落库）时不做读取合并，保持现状。"""
+    inner = _Inner()
+    executor = CachingToolExecutor(inner, catalog=_Catalog(
+        _read_descriptor("read_conversation_history"),
+        _read_descriptor("internet_search")))
+    calls = [
+        _Call("internet_search", {"query": "华阴老腔"}, "s1"),
+        _Call("read_conversation_history", {"start_sequence": 1}, "h1"),
+        _Call("read_conversation_history", {"start_sequence": 1}, "h2"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert sorted(inner.calls) == ["h1", "h2", "s1"]
+    assert results[2].content.get("cache_hit") is None
+
+
+@pytest.mark.asyncio
+async def test_without_catalog_same_batch_reads_stay_unmerged():
+    """目录缺席时无法核对描述符：保守不合并（行为与改动前一致）。"""
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    calls = [
+        _Call("read_conversation_history", {"start_sequence": 1}, "h1"),
+        _Call("read_conversation_history", {"start_sequence": 1}, "h2"),
+    ]
+    await executor.execute_parallel(calls, **RUN)
+    assert inner.calls == ["h1", "h2"]
+
+
+# ── 描述符显式 persists_research：合并资格以执行器侧描述符为准 ───────────
+
+
+class _DescriptorInner(_Inner):
+    """带描述符解析的执行体替身：模拟生产 ``ToolExecutor.get_descriptor``。"""
+
+    def __init__(self, descriptors, delay: float = 0.0) -> None:
+        super().__init__(delay)
+        self._descriptors = {descriptor.name: descriptor
+                             for descriptor in descriptors}
+
+    def get_descriptor(self, name):
+        return self._descriptors.get(name)
+
+
+def _amap_walking_descriptor():
+    """高德 walking 类工具：recovery_safe 幂等读取，但会落研究记录。"""
+    return ToolDescriptor(name="amap_maps_walking", description="高德步行路线",
+                          input_schema={"type": "object"}, timeout_seconds=10,
+                          idempotent=True, recovery_safe=True)
+
+
+@pytest.mark.asyncio
+async def test_capture_marked_descriptor_via_executor_blocks_batch_merge():
+    """执行器侧描述符显式 persists_research=True（capture 包装产物）时，
+    同批重复调用不再合并；目录里未标记的旧描述符不能覆盖执行器事实。
+    （P1-1：recovery_safe 不再代理"不落研究记录"判定。）"""
+    inner = _DescriptorInner(
+        [_amap_walking_descriptor().model_copy(update={"persists_research": True})],
+        delay=0.02)
+    executor = CachingToolExecutor(inner, catalog=_Catalog(_amap_walking_descriptor()))
+    calls = [
+        _Call("amap_maps_walking", {"origin": "a", "destination": "b"}, "w1"),
+        _Call("amap_maps_walking", {"origin": "a", "destination": "b"}, "w2"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert inner.calls == ["w1", "w2"]      # 各自真实执行（各自落研究记录）
+    assert all(item.content.get("cache_hit") is None for item in results)
+    assert executor.cache_hits == 0
+
+
+@pytest.mark.asyncio
+async def test_executor_descriptor_safe_read_merges_without_catalog():
+    """执行器描述符声明无副作用纯读取（persists_research=False）时，无目录
+    也可同批合并——描述符解析优先执行器、目录兜底。"""
+    inner = _DescriptorInner([_read_descriptor("read_conversation_history")],
+                             delay=0.02)
+    executor = CachingToolExecutor(inner)   # catalog=None
+    calls = [
+        _Call("read_conversation_history", {"start_sequence": 1}, "h1"),
+        _Call("read_conversation_history", {"start_sequence": 1}, "h2"),
+    ]
+    results = await executor.execute_parallel(calls, **RUN)
+    assert inner.calls == ["h1"]
+    assert results[1].tool_call_id == "h2"
+    assert results[1].content["cache_hit"] is True

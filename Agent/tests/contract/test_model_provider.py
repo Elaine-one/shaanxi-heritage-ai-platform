@@ -528,6 +528,24 @@ class TestCompletionAndFailures:
         assert excinfo.value.kind is ModelProviderFailureKind.TOOL_CALL_INVALID
         await _shutdown(transport)
 
+    async def test_length_truncated_tool_arguments_become_explicit_marker(self):
+        """finish_reason=length 时未完整 JSON 不是协议畸形，交给内核安全处理。"""
+        payload = {
+            "choices": [{
+                "message": {"content": "正在写报告", "tool_calls": [{
+                    "id": "c", "function": {"name": "save_travel_report",
+                                            "arguments": "{\"content\": \"很长"}}]},
+                "finish_reason": "length",
+            }],
+        }
+        transport = _make_transport(_VALID_ENV, _json_responder(payload))
+        provider = OpenAICompatibleProvider(transport, model_name="m1")
+        result = await provider.complete(_call_request())
+        assert result.finish_reason == "length"
+        assert result.tool_calls[0].name == "save_travel_report"
+        assert result.tool_calls[0].arguments["__truncated_arguments__"] is True
+        await _shutdown(transport)
+
     def test_duplicate_tool_call_ids_rejected(self):
         result = ModelCallResult(tool_calls=(
             ModelToolCall(tool_call_id="dup", name="t", arguments={}),

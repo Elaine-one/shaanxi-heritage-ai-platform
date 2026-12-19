@@ -32,6 +32,7 @@ class WebResearchTools:
                 "count": {"type": "integer", "minimum": 1, "maximum": 6},
             }, "required": ["query"], "additionalProperties": False},
             timeout_seconds=20, idempotent=True, retryable=True,
+            recovery_safe=True,  # 只读搜索：崩溃后未知回执可安全重试
         )
 
     @staticmethod
@@ -44,6 +45,7 @@ class WebResearchTools:
                 "url": {"type": "string", "minLength": 8, "maxLength": 2048},
             }, "required": ["url"], "additionalProperties": False},
             timeout_seconds=25, idempotent=True, retryable=True,
+            recovery_safe=True,  # 只读公开网页读取：崩溃后未知回执可安全重试
         )
 
     async def search(self, query, count=5):

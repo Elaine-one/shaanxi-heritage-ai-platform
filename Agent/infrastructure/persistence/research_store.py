@@ -14,8 +14,14 @@ class MySqlThreadResearchStore:
         self._pool = pool
 
     def record(self, *, thread_id: str, actor_user_id: str, run_id: str,
-               tool_name: str, query, result) -> str:
-        record_id = str(uuid4())
+               tool_name: str, query, result, record_id: str | None = None) -> str:
+        """记录一次真实工具研究结果。
+
+        ``record_id`` 可由调用方传入确定性 ID（如崩溃重试同一 tool_call_id）：
+        ``ON DUPLICATE KEY`` 保持已有记录不重复插入，返回同一 ID，避免未知
+        回执重跑时复制研究记录。未传时保持随机 UUID。
+        """
+        record_id = str(record_id or uuid4())
         with self._pool.transaction() as cur:
             cur.execute("SELECT user_id,status FROM threads WHERE thread_id = %s FOR UPDATE",
                         (thread_id,))
@@ -27,7 +33,8 @@ class MySqlThreadResearchStore:
             cur.execute(
                 "INSERT INTO thread_research_records "
                 "(record_id, thread_id, owner_user_id, run_id, tool_name, queried_at, query, result) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON DUPLICATE KEY UPDATE record_id=VALUES(record_id)",
                 (record_id, thread_id, actor_user_id, run_id, tool_name,
                  utc_now().isoformat(), json.dumps(query, ensure_ascii=False, default=str),
                  json.dumps(result, ensure_ascii=False, default=str)),

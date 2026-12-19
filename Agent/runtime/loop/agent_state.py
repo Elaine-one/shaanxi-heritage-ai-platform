@@ -73,6 +73,7 @@ class AgentLoopState(AgentState, total=False):
     interaction_history: list[dict[str, Any]]
     model_history: list[dict[str, Any]]
     silent_done_nudged: bool
+    planning_gaps_nudged: bool
     segment_token_base: int
     tool_failure_streaks: dict[str, int]
     tool_failure_nudged: list[str]

@@ -244,6 +244,11 @@ def test_fingerprint_covers_scope_call_parameters_and_tool_contract():
         dict(call=replace(call, tool_call_id="other")), dict(call=replace(call, arguments={"query": "乙"})),
         dict(descriptor=descriptor.model_copy(update={"timeout_seconds": 11}))]
     assert all(call_fingerprint(**{**original, **change}) != base for change in changes)
+    # persists_research 是分类元数据，不参与调用身份：升级新增该字段不得
+    # 改变既有工具指纹（否则在途 Run 的持久回执会 identity_mismatch）。
+    assert call_fingerprint(
+        **{**original, "descriptor": descriptor.model_copy(
+            update={"persists_research": True})}) == base
 
 
 def test_unknown_tool_is_a_tool_result_instead_of_dispatcher_attribute_error():

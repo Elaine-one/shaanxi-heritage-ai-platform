@@ -22,6 +22,15 @@
 - 键 = (run_id|thread_id, 工具名, 归一化指纹)，与循环检测同源；
 - record/replay 模式不启用（回放要求每次命中录制序列）；
 - 同批并行里重复的调用会**等首批执行完再取缓存**（否则并发全 miss）；
+- 白名单之外、但描述符声明为无副作用只读（幂等 + 无 mutation_scope +
+  非任务激活 + ``recovery_safe=True`` + 显式 ``persists_research=False``）
+  的工具，在**整批都不含写/研究生产工具**时也做同批去重：name+规范化参数
+  完全相同的调用只执行一次，其余复用结果副本；任一批含写/研究生产工具时
+  保持现状，不做合并（避免同批状态依赖）；首查失败不合并；
+- ``recovery_safe`` 只表达崩溃恢复可重试，**不**再作为"不落研究记录"的
+  代理判定：研究生产资格以描述符显式 ``persists_research`` 字段为准
+  （capture 包装的读取工具在描述符上显式标记），避免把高德 walking 等
+  ``recovery_safe`` 但落研究记录的工具误当纯读取合并而丢失研究记录；
 - 命中返回副本并带 ``cache_hit`` 标记（dict 结果）；缓存满时整体清空。
 """
 
@@ -140,6 +149,68 @@ class CachingToolExecutor:
             [fingerprint, allowed_key, getattr(self._catalog, "revision", None)],
             ensure_ascii=False, default=str)
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def _resolved_descriptor(self, name: str) -> Any | None:
+        """描述符解析：优先执行器（capture 包装后的真实契约），目录兜底。
+
+        生产装配里 ``capture_research_tool`` 在**执行器**侧以
+        ``model_copy`` 标记 ``persists_research=True``，目录注册的可能是
+        包装前描述符；执行器缺席（测试替身）时退回目录。两处都取不到时
+        返回 ``None``（按未知工具保守处理）。
+        """
+        getter = getattr(self._inner, "get_descriptor", None)
+        if callable(getter):
+            try:
+                descriptor = getter(name)
+            except Exception:  # noqa: BLE001 — 执行器异常按未知工具处理
+                descriptor = None
+            if descriptor is not None:
+                return descriptor
+        if self._catalog is None:
+            return None
+        try:
+            return self._catalog.get(name)
+        except Exception:  # noqa: BLE001 — 目录异常按未知工具处理，不阻断执行
+            return None
+
+    def _persists_research(self, name: str) -> bool:
+        """描述符显式声明的研究生产判定；未知工具一律按可能落库保守处理。"""
+        descriptor = self._resolved_descriptor(name)
+        if descriptor is None:
+            return False
+        return bool(getattr(descriptor, "persists_research", False))
+
+    def _descriptor_safe_read(self, name: str) -> bool:
+        """描述符判据：无副作用、幂等、非任务激活、显式 recovery_safe 且
+        显式声明不落研究记录的读取。
+
+        分类依据是装配处声明的工具描述符本身，不做运行时按名通配或集中改写；
+        目录缺席、描述符未知或判据不满足时一律按"可能写"处理（保守不合并）。
+        ``recovery_safe`` 只用于崩溃恢复语义，这里额外要求
+        ``persists_research=False``：高德 walking 等 recovery_safe 工具会
+        落研究记录，不能当纯读取合并（否则丢失 record_id / 研究审计）。
+        """
+        descriptor = self._resolved_descriptor(name)
+        if descriptor is None:
+            return False
+        return (bool(getattr(descriptor, "idempotent", False))
+                and getattr(descriptor, "mutation_scope", "unset") is None
+                and not getattr(descriptor, "task_activation", True)
+                and bool(getattr(descriptor, "recovery_safe", False))
+                and not bool(getattr(descriptor, "persists_research", False)))
+
+    @staticmethod
+    def _merge_identity(call: Any) -> str | None:
+        """同批合并身份：name + 规范化参数（键序归一，值精确匹配）。"""
+        arguments = getattr(call, "arguments", None)
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, Mapping):
+            return None
+        try:
+            return json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            return None
 
     def _versioned_key(self, call: Any, kwargs: dict[str, Any]) -> tuple[str, str, str] | None:
         name = str(getattr(call, "name", "") or "")
@@ -374,6 +445,10 @@ class CachingToolExecutor:
         内层 ``execute_parallel`` 不经过本包装器；若直接 gather 全部调用，
         同批重复的调用会并发 miss。这里先把首次出现的调用并发执行，再把
         同批重复的调用放到第二批（此时缓存已写入，直接命中）。
+
+        白名单外的无副作用只读（描述符判据）在整批不含写/研究生产工具时，
+        同批 name+规范化参数完全相同的调用同样只执行一次，其余复用首查
+        结果副本（``_merged``）；首查失败不合并。
         """
         if not calls:
             return []
@@ -385,24 +460,52 @@ class CachingToolExecutor:
         # 同批混有研究检索类工具时，read_thread_research 可能读取到新落库记录：
         # 本批读取绕过旧缓存，待结果产生 persisted 记录后再统一失效。
         research_producers = CACHEABLE_TOOLS - {"load_skill", "search_tools", "get_favorites"}
+        # 白名单之外的未知工具按"可能写/可能落研究记录"保守处理；有描述符
+        # 佐证的无副作用只读（幂等、无 mutation_scope、非任务激活、
+        # recovery_safe、显式 persists_research=False）不算研究生产，避免纯
+        # 读取批误伤版本化缓存。描述符显式声明 persists_research 的工具
+        # （含白名单外 recovery_safe 的 capture 包装读取）一律算研究生产。
+        unclassified = (names - VERSIONED_READ_TOOLS
+                        - {"load_skill", "search_tools", "get_favorites", "ask_user"})
         batch_may_add_research = bool(
             (names & research_producers)
-            or (names - VERSIONED_READ_TOOLS - {"load_skill", "search_tools", "get_favorites", "ask_user"}))
+            or any(self._persists_research(name) for name in unclassified)
+            or any(not self._descriptor_safe_read(name) for name in unclassified))
         if batch_mutates_working:
             for key in [key for key in self._versioned if key[1] == "read_working_draft"]:
                 self._drop_versioned(key)
         bypass_versioned = batch_mutates_working or batch_may_add_research
+        # 同批安全合并：整批都无写/研究生产工具时，白名单外但描述符声明为
+        # 无副作用只读的调用允许按 name+规范化参数折叠成一次执行；混批保持
+        # 现状（读取可能与写/研究生产存在同批状态依赖，不跨调用合并）。
+        batch_merges_reads = not batch_mutates_working and not batch_may_add_research
         seen: set[tuple[str, str, str]] = set()
+        merge_first: dict[tuple[str, str], int] = {}
+        merged: list[tuple[int, Any, tuple[str, str]]] = []
         unique: list[tuple[int, Any]] = []
         repeated: list[tuple[int, Any]] = []
         for index, call in enumerate(calls):
             name = str(getattr(call, "name", "") or "")
+            merge_key = None
             if name in VERSIONED_READ_TOOLS:
                 key = self._versioned_key(call, kwargs)
                 if key is not None and (bypass_versioned or self._force_requested(call)):
                     key = None
             else:
                 key = self._key(call, kwargs)
+                # 白名单工具的同批去重走 seen/repeated（key 非空）；这里只补
+                # 覆盖 key 为空的无副作用只读（如回读历史原文类工具）。
+                if key is None and batch_merges_reads and self._descriptor_safe_read(name):
+                    identity = self._merge_identity(call)
+                    if identity is not None:
+                        merge_key = (name, identity)
+            if merge_key is not None:
+                if merge_key in merge_first:
+                    merged.append((index, call, merge_key))
+                    continue
+                merge_first[merge_key] = index
+                unique.append((index, call))
+                continue
             if key is not None and key in seen:
                 repeated.append((index, call))
                 continue
@@ -421,6 +524,21 @@ class CachingToolExecutor:
             results[index] = result
 
         await asyncio.gather(*(_one(index, call) for index, call in unique))
+        if merged:
+            async def _merged(index: int, call: Any, merge_key: tuple[str, str]) -> None:
+                first = results.get(merge_first[merge_key])
+                if first is not None and bool(getattr(first, "ok", False)):
+                    # 复用首查结果副本：更新本调用的 tool_call_id 并标注命中。
+                    self.cache_hits += 1
+                    result = self._mark_hit(first, call)
+                else:
+                    # 失败不合并：首查失败/无结果时重复调用照常真实执行。
+                    result = await self.execute_one(call, **kwargs)
+                if on_result is not None:
+                    on_result(result)
+                results[index] = result
+            await asyncio.gather(*(_merged(index, call, merge_key)
+                                   for index, call, merge_key in merged))
         if repeated:
             await asyncio.gather(*(_one(index, call) for index, call in repeated))
         if batch_mutates_working or batch_may_add_research:

@@ -1547,6 +1547,132 @@ class TestSavedTaskWallClockUsage:
         assert final["model_steps"] == 1
 
 
+class TestReportTruncatedToolCallRetry:
+    """报告保存调用被长度截断：不得把未执行工具当业务失败，应在任务内压缩重试。"""
+
+    def test_truncated_report_tool_call_retries_once_without_user_visible_half_text(self):
+        from Agent.runtime import RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.support import LoopRuntimeContext
+        from Agent.runtime.task_policy import TaskContract
+
+        task = TaskContract(
+            key="report", token_budget=600000, model_steps=35, tool_rounds=30,
+            wall_seconds=900, reserve_tokens=64000, reserve_steps=3,
+            reserve_seconds=90, output_tokens=16384,
+            pending_instruction="", status="pending",
+            summary="攻略还未保存。", operation_id="op-open",
+            input_state={"source_revision_id": "rev-src"},
+        )
+        policy = TestSavedTaskWallClockUsage._Policy(task)
+        model = FakeModel([
+            ModelResponse(
+                content="这里是尚未完成的报告正文",
+                tool_calls=[tool_call("cutoff", "save_travel_report")],
+                done=False, finish_reason="length", token_usage=8),
+            ModelResponse(content="已按压缩要求重新组织报告。", done=True,
+                          token_usage=4),
+        ])
+        store = InMemoryRuntimeEventStore()
+        ctx_rt = LoopRuntimeContext(
+            model=model,
+            executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store),
+            limits=for_testing(), is_cancelled=lambda: False,
+            task_policy=policy)
+        ctx = KernelContext(rt=ctx_rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        state = initial_agent_state(user_input="生成攻略", deadline_seconds=600)
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+        assert model.steps_taken == 2
+        assert EventType.TOOL_CALL not in _events(store)
+        # 半截报告正文不投影给用户；第二次模型能看到压缩重试说明。
+        assert "这里是尚未完成的报告正文" not in "".join(final["content_parts"])
+        notes = [entry.get("content") for entry in final.get("model_history") or []
+                 if entry.get("kind") == "system_note"]
+        assert any("save_travel_report" in str(note) and "单步输出上限" in str(note)
+                   for note in notes)
+        assert final["length_continuations"] == 1
+
+    def test_truncated_non_save_tool_names_actual_tool_in_retry_note(self):
+        """报告阶段被截断的是其他只读工具时，提示不能误称 save_travel_report。"""
+        from Agent.runtime import RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.support import LoopRuntimeContext
+        from Agent.runtime.task_policy import TaskContract
+
+        task = TaskContract(
+            key="report", token_budget=600000, model_steps=35, tool_rounds=30,
+            wall_seconds=900, reserve_tokens=64000, reserve_steps=3,
+            reserve_seconds=90, output_tokens=16384,
+            pending_instruction="", status="pending",
+            summary="攻略还未保存。", operation_id="op-open",
+            input_state={"source_revision_id": "rev-src"},
+        )
+        policy = TestSavedTaskWallClockUsage._Policy(task)
+        model = FakeModel([
+            ModelResponse(
+                content="正在读取资料",
+                tool_calls=[tool_call("cutoff", "read_thread_research")],
+                done=False, finish_reason="length", token_usage=8),
+            ModelResponse(content="已重新整理。", done=True, token_usage=4),
+        ])
+        store = InMemoryRuntimeEventStore()
+        ctx_rt = LoopRuntimeContext(
+            model=model,
+            executor=ToolExecutor([], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store),
+            limits=for_testing(), is_cancelled=lambda: False,
+            task_policy=policy)
+        ctx = KernelContext(rt=ctx_rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        state = initial_agent_state(user_input="生成攻略", deadline_seconds=600)
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        notes = [entry.get("content") for entry in final.get("model_history") or []
+                 if entry.get("kind") == "system_note"]
+        assert any("read_thread_research" in str(note)
+                   and "save_travel_report" in str(note)
+                   for note in notes)
+        assert not any("在准备调用 save_travel_report 时" in str(note)
+                       for note in notes)
+
+
+class TestPlanningGapFinishGuard:
+    """首次保存后仍有核心缺口：收尾前提醒一次，不把粗糙框架直接当终答。"""
+
+    def test_saved_plan_with_gaps_gets_one_nudge_before_final_answer(self):
+        model = FakeModel([
+            ModelResponse(content="框架已保存，先这样。", done=True, token_usage=2),
+            ModelResponse(content="已补充建议时间，无法确认的已说明。", done=True,
+                          token_usage=2),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        state = initial_agent_state(
+            user_input="帮我规划两天行程", deadline_seconds=600,
+            planning_active=True, planning_has_revision=True)
+        state["working_receipts"] = {
+            "write": {"revision_id": "rev-1", "requirements_version": 1},
+            "write_status": "ok",
+            "delivery": {
+                "arrangement_gaps": [{
+                    "day": 1, "title": "前往耀州窑", "missing": ["start_time"],
+                }],
+            },
+        }
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+        assert model.steps_taken == 2
+        assert final.get("planning_gaps_nudged") is True
+        # 首次终答不投影；第二次终答才是用户可见正文。
+        assert final["content_parts"] == ["已补充建议时间，无法确认的已说明。"]
+        notes = [entry.get("content") for entry in final.get("model_history") or []
+                 if entry.get("kind") == "system_note"]
+        assert any("核心安排缺具体地点或时间" in str(note)
+                   and "不要仅保存粗糙框架就收尾" in str(note) for note in notes)
+
+
 class TestEmptyFinalDelivery:
     """模型提示一次后仍空终答：completed 不得留下空回复。"""
 
@@ -2017,3 +2143,59 @@ class TestPlanningSaveWindow:
         results = [event.payload for event in store.list_events("r1")
                    if event.type is EventType.TOOL_RESULT]
         assert results and results[0].get("ok") is False
+
+    def test_slow_research_crossing_half_deadline_activates_window(self, monkeypatch):
+        """慢执行验证：窗口按每一步的剩余墙钟派生，单次慢工具跨过半程后生效。"""
+        from datetime import datetime, timedelta
+        from Agent.runtime.loop.agent_kernel import steps as steps_module
+        from Agent.runtime.loop.support import LoopRuntimeContext
+
+        state = initial_agent_state(user_input="帮我规划两日行程",
+                                    deadline_seconds=100, planning_active=True)
+        base = datetime.fromisoformat(state["deadline"]) - timedelta(seconds=100)
+        clock = {"offset": 0.0}
+        monkeypatch.setattr(
+            steps_module, "utc_now",
+            lambda: base + timedelta(seconds=clock["offset"]))
+        seen, research_calls = [], []
+
+        async def slow_research(**kwargs):
+            research_calls.append(kwargs)
+            clock["offset"] = 60.0  # 单次慢研究跨过 50% 墙钟
+            return {"ok": True}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call(
+                "r1", "lookup_travel_route", origin="西安", destination="延安")],
+                token_usage=1),
+            ModelResponse(content="先保存已有框架。", done=True, token_usage=1),
+        ], on_step=seen.append)
+        store = InMemoryRuntimeEventStore()
+        limits = for_testing().model_copy(
+            update={"wall_clock_deadline_seconds": 100})
+        rt = LoopRuntimeContext(
+            model=model,
+            executor=ToolExecutor([
+                make_tool("lookup_travel_route", slow_research),
+                make_tool("replace_itinerary_days",
+                          lambda **kwargs: {"working_revision_id": "rev-1"}),
+            ], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=limits,
+            is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+        assert len(research_calls) == 1
+        assert len(seen) == 2
+        assert seen[0].allowed_tools is None
+        assert seen[1].allowed_tools is not None
+        assert "replace_itinerary_days" in seen[1].allowed_tools
+        assert "lookup_travel_route" not in seen[1].allowed_tools
+        history_text = "".join(
+            str(entry.get("content") or "")
+            for entry in (seen[1].model_history or ())
+            if isinstance(entry, dict))
+        assert "先保存再研究" in history_text
+        assert final["terminal_payload"] == {}

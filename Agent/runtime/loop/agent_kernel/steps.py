@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any, Mapping
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, RemoveMessage
 from langgraph.types import Command
 
 import logging
@@ -200,6 +200,10 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
         rows.append(f"未消解的修改失败 {len(unresolved)} 项"
                     f"（最近：{str(last.get('error') or '')[:120]}）"
                     "——按失败回执修正后重试或如实说明；生成攻略前必须先解决")
+    delivery = receipts.get("delivery")
+    gaps = _delivery_gaps(delivery)
+    if gaps:
+        rows.append(_delivery_gaps_text(gaps))
     try:
         remaining = max(0, int((deadline - (now or utc_now())).total_seconds()))
     except (TypeError, ValueError):
@@ -207,6 +211,40 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
     if remaining is not None:
         rows.append(f"本轮剩余约 {remaining}s：不足时优先保存已有把握的内容并简短收尾")
     return "〔执行事实〕" + "；".join(rows)
+
+
+def _delivery_gaps(delivery) -> list[Mapping]:
+    if not isinstance(delivery, Mapping):
+        return []
+    rows = delivery.get("arrangement_gaps")
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, Mapping)]
+
+
+def _delivery_gaps_text(gaps: list[Mapping]) -> str:
+    first = gaps[0]
+    missing = "、".join(
+        {"place": "具体地点", "start_time": "建议时间"}.get(str(field), str(field))
+        for field in (first.get("missing") or ()))
+    return (f"当前工作稿仍有 {len(gaps)} 项核心安排缺具体地点或时间说明"
+            f"（如第 {first.get('day')} 天「{first.get('title')}」缺{missing}）；"
+            "能查到的先补齐，无法确定具体时刻可用 time_note 标明建议时段或待核实原因，"
+            "不要仅保存粗糙框架就收尾")
+
+
+def _planning_gaps_nudge_text(state) -> str | None:
+    """首次保存后存在核心缺口时的单次收尾前提醒（不固定步数/不强制继续）。"""
+    if not state.get("planning_active") or not state.get("planning_has_revision"):
+        return None
+    receipts = state.get("working_receipts")
+    gaps = _delivery_gaps(receipts.get("delivery") if isinstance(receipts, Mapping) else None)
+    if not gaps:
+        return None
+    return ("收尾前核对：" + _delivery_gaps_text(gaps) + "。"
+            "若还有可补齐或可核实的信息，请继续调用工具改进；"
+            "只有证据确实不足或需要用户决定时才结束，并在回复中如实说明未确认项，"
+            "不要把框架说成完整或最终攻略。")
 
 
 _RESEARCH_DIGEST_CACHE_MISSING = object()
@@ -440,6 +478,7 @@ def _loop_config(rt) -> LoopDetectionConfig:
 _NUDGE_FIELDS = {
     "task_completion": "task_completion_nudged",
     "silent_done": "silent_done_nudged",
+    "planning_gaps": "planning_gaps_nudged",
 }
 
 
@@ -795,6 +834,10 @@ class AgentStepsMiddleware(AgentMiddleware):
                 continue
             content = result.content if isinstance(result.content, Mapping) else {}
             revision = content.get("working_revision_id")
+            if result.ok and isinstance(content.get("delivery"), Mapping):
+                # 编辑/读稿回执里的交付状态是服务端派生事实：供后续执行
+                # 事实注记与收尾前核对复用，不依赖模型记忆。
+                receipts["delivery"] = dict(content["delivery"])
             if call.name in {"start_planning", "update_draft"}:
                 # 规划工具成功回执也是模型已掌握的快照：草稿版本来自回执，
                 # 当前工作版本沿用此前已知值（首次为空）。后续编辑省略版本
@@ -1697,11 +1740,20 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 模型节点已经记账，此处只读取已提交用量。
         model_steps = int(state.get("model_steps", 0))
         total_tokens = int(state.get("total_tokens", 0))
+        # 规划保存后仍有核心缺口且模型准备直接收尾：先不投影这条终答，
+        # 给一次核对提醒后再决定是否收尾（与 task 完成提醒同型）。
+        planning_gap_pending = bool(
+            task is None and planning_active and view["done"]
+            and not view["tool_calls"] and not truncated and not projected
+            and _planning_gaps_nudge_text(state)
+            and not _nudge_used(state, "planning_gaps")
+            and _can_continue_one_more_step(
+                rt, state, model_steps=model_steps, total_tokens=total_tokens))
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。迁移投影的结构消息
         # （heritage_projected）不再投影——旧 model_step 已投影过同文。
-        if (view["content"] and not projected
+        if (view["content"] and not projected and not planning_gap_pending
                 and (task is None or view["request_interaction"])
                 and not (truncated and (planning_active or task))):
             # 模型正文声称已保存/已修改但本 Run 没有对应成功回执时，追加
@@ -1739,7 +1791,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 保存表述收尾，保证用户看到确认而不是沉默；不编造改动细节。
         _parts_now = updates.get(
             "content_parts", list(state.get("content_parts") or []))
-        if not _parts_now and not truncated and view.get("done") and not view.get("tool_calls"):
+        if (not _parts_now and not truncated and not planning_gap_pending
+                and view.get("done") and not view.get("tool_calls")):
             _receipts = state.get("working_receipts")
             _receipts = _receipts if isinstance(_receipts, Mapping) else {}
             _write = _receipts.get("write")
@@ -1753,13 +1806,72 @@ class AgentStepsMiddleware(AgentMiddleware):
 
         if truncated:
             _check_cancelled(ctx)
-            # 长度触顶先自动续写（最多 2 次）：保留已生成正文并投影，
-            # 再让模型从中断处继续；未完整的工具调用不进入续写（响应含
-            # tool_calls 时直接走截断终态，正文仍按下方口径投影）。
             continuations = int(state.get("length_continuations") or 0)
+            # 报告任务是单次整篇保存：正文或 save_travel_report 参数被单步
+            # 输出上限截断时，工具不会执行、报告尚未保存。直接在任务内重试
+            # 一次并明确要求压缩下一次正文；不能把“未执行的截断工具调用”
+            # 当成报告业务失败，也不能把半截正文展示给用户。
+            report_retry = (
+                task is not None
+                and str(getattr(task, "key", "") or "") == "report"
+                and str(getattr(task, "status", "") or "") == "pending"
+                and continuations < 2
+                and _can_continue_one_more_step(
+                    rt, state, model_steps=model_steps, total_tokens=total_tokens,
+                    task=task))
+            if report_retry:
+                history = history_from_state(
+                    state, decode_call=_tool_call_from_dict,
+                    decode_result=_tool_result_from_dict)
+                if view["content"] and not (
+                        history and history[-1].get("kind") == "assistant"
+                        and history[-1].get("content") == view["content"]):
+                    history.append(assistant_entry(
+                        view["content"], continuation=view["continuation"]))
+                truncated_names = [
+                    str(call.get("name") if isinstance(call, Mapping)
+                        else getattr(call, "name", "") or "")
+                    for call in view["tool_calls"]
+                ]
+                if view["tool_calls"] and "save_travel_report" not in truncated_names:
+                    tool_label = "、".join(
+                        name for name in truncated_names if name) or "工具"
+                    note = (
+                        f"上一条响应在调用 {tool_label} 时因单步输出上限被截断，"
+                        "工具未执行。请不要重复已输出的内容；下一次压缩输出长度后"
+                        "重新完整调用所需工具，报告尚未保存时最终须以完整 "
+                        "save_travel_report 调用落库。")
+                else:
+                    note = (
+                        "上一条响应在准备调用 save_travel_report 时因单步输出上限"
+                        "被截断，工具未执行、报告未保存。请不要重复已输出的内容；"
+                        "下一次把报告正文压缩到单步可完整输出的长度，保留总览、"
+                        "逐日解说要点与关键风险，删去重复铺陈，然后重新完整调用 "
+                        "save_travel_report。"
+                        if view["tool_calls"] else
+                        "上一条报告回复因长度上限未写完。请不要重复已经输出的内容，"
+                        "从中断处继续前先压缩后续篇幅；报告尚未保存，最终须以完整 "
+                        "save_travel_report 调用落库。")
+                history.append(system_note_entry(note))
+                retry_update: dict[str, Any] = {
+                    "model_history": _jsonable(history),
+                    # 任务路径关闭了可见流；半截报告正文不得作为用户消息投影。
+                    "content_parts": list(state.get("content_parts") or []),
+                    "length_continuations": continuations + 1,
+                    "jump_to": "model",
+                }
+                if view["tool_calls"] and getattr(last, "id", None):
+                    # 截断的工具调用从未进入 tool 执行，也不得作为悬空调用
+                    # 留在 LC 结构消息里；从结构视图移除，原文仍保存在
+                    # model_history 的 assistant 条目中供模型看见已写部分。
+                    retry_update["messages"] = [RemoveMessage(id=last.id)]
+                return retry_update
+            # 纯对话长度触顶先自动续写（最多 2 次）：保留已生成正文并投影，
+            # 再让模型从中断处继续；任务路径的未完整工具调用不进入通用续写。
             if (task is None and not view["tool_calls"] and continuations < 2
                     and _can_continue_one_more_step(
-                        rt, state, model_steps=model_steps, total_tokens=total_tokens)):
+                        rt, state, model_steps=model_steps, total_tokens=total_tokens,
+                        task=task)):
                 # 纯对话路径上方通用投影可能已投影本段正文：优先复用
                 # updates，避免对同一 redactor 二次 feed 造成双投影。
                 parts = updates.get("content_parts")
@@ -1966,6 +2078,21 @@ class AgentStepsMiddleware(AgentMiddleware):
                     type=EventType.CONTENT_DELTA, payload={"text": final_text})
                 updates["content_parts"] = list(state.get("content_parts") or []) + [final_text]
                 updates["terminal_payload"] = _gate_terminal_payload(task)
+                return updates
+            # 规划保存后的单次收尾前核对：有服务端派生的核心缺口时提醒
+            # 模型先补齐可补齐项；只提醒一次，证据不足仍可如实收尾。
+            gap_note = _planning_gaps_nudge_text(state) if planning_gap_pending else None
+            if gap_note:
+                history = history_from_state(
+                    state, decode_call=_tool_call_from_dict,
+                    decode_result=_tool_result_from_dict)
+                if view["content"]:
+                    history.append(assistant_entry(
+                        view["content"], continuation=view["continuation"]))
+                history.append(system_note_entry(gap_note))
+                updates["model_history"] = _jsonable(history)
+                updates["planning_gaps_nudged"] = True
+                updates["jump_to"] = "model"
                 return updates
             # 静默收尾护栏（每 Run 一次；再次收尾如实放行）。
             content = (view["content"] or "").strip()

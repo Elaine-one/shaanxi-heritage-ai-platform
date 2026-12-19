@@ -15,7 +15,9 @@ reconcile 发生在各调用执行入口；并行批次中兄弟调用可能先�
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
@@ -30,6 +32,7 @@ from Agent.runtime.source_projection import (
     RAG_SEARCH_TOOL_NAME,
     emit_sources_event_from_tool_content,
 )
+from Agent.runtime.tool_cache import VERSIONED_READ_TOOLS
 from Agent.runtime.tool_journal import call_fingerprint, journal_error
 from Agent.runtime.tools import ToolResult
 
@@ -186,15 +189,76 @@ def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: se
             thread_id=ctx.thread_id, content=result.content)
 
 
+#: 同批合并复用结果的内容标注（模型可见：该结果是同批同调用首查的副本）。
+_BATCH_REUSE_NOTE = "同批存在完全相同的只读调用，本结果复用首查副本，未重复执行。"
+
+
+def _batch_merge_identity(call: ToolCallRequest) -> str | None:
+    """同批合并身份：工具名 + 键序归一参数（值精确匹配）。
+
+    必须包含工具名：不同只读工具可能接受相同参数名（如两个历史读取工具
+    都有 text_offset/limit），只按参数折叠会把 A 工具结果冒充成 B 工具
+    结果。参数不可 JSON 序列化时返回 ``None``（不合并，照常真实执行）。
+    """
+    try:
+        arguments = json.dumps(call.arguments or {}, ensure_ascii=False,
+                               sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return None
+    return json.dumps([call.name, arguments], ensure_ascii=False)
+
+
+def _batch_reads_mergeable(rt, call_objs: Sequence[ToolCallRequest]) -> bool:
+    """整批同批合并资格：**全部**调用均为描述符声明的无副作用纯读取。
+
+    按描述符显式字段判定：recovery_safe 幂等读取、无 mutation_scope、
+    非任务激活、且显式 ``persists_research=False``。capture 包装的研究
+    落库工具（含高德 walking 等 recovery_safe 读取）不满足末条，不得
+    合并——否则跳过执行会丢失研究记录/record_id。版本化读取
+    （read_working_draft/read_thread_research）有独立复用契约，同样排除。
+    任一调用是写工具、任务激活或未知工具时整批不合并，保持逐调用真实
+    执行（读取可能与同批写/研究生产存在状态依赖）。
+    """
+    if not call_objs:
+        return False
+    for call in call_objs:
+        descriptor = rt.executor.get_descriptor(call.name)
+        if descriptor is None or call.name in VERSIONED_READ_TOOLS:
+            return False
+        if not (descriptor.recovery_safe and descriptor.idempotent
+                and descriptor.mutation_scope is None
+                and not descriptor.task_activation
+                and not getattr(descriptor, "persists_research", False)):
+            return False
+    return True
+
+
+def _merge_reuse_result(first: ToolResult, call: ToolCallRequest) -> ToolResult:
+    """同批合并复用：以首查结果副本作为本调用的结果。
+
+    ``tool_call_id`` 归本调用（回执/事件/历史关联键不变），dict 内容标注
+    ``cache_hit``；副本独立深拷贝，两个结果互不共享可变内容。
+    """
+    content = copy.deepcopy(first.content)
+    if isinstance(content, dict):
+        content["cache_hit"] = True
+        content["cache_note"] = _BATCH_REUSE_NOTE
+    return replace(first, tool_call_id=call.tool_call_id, content=content)
+
+
 async def execute_journaled_call(
     ctx, call: ToolCallRequest, *, state: Mapping[str, Any], round_index: int,
     emitted: set, tool_execution_context: Mapping[str, Any], reuse_box: list[str] | None = None,
+    precomputed: ToolResult | None = None,
 ) -> ToolResult:
     """journal 化执行单个调用。
 
     - preflight（权限/可用性）失败直接返回拒绝结果（不写回执）；
     - 回执 begin 命中缓存 → 返回缓存结果并标记 reused（恢复路径的
-      "不是重新查询"语义）；
+      "不是重新查询"语义）——**既有回执优先于同批预计算结果**；
+    - ``precomputed`` 非空（同批合并：本调用与先执行的兄弟调用 name+参数
+      完全相同且首查成功）时不再真实执行，复用其结果副本并 finish 回执、
+      标记 reused；回执照常写入（恢复重跑时本调用有自己的完成回执）；
     - 执行经 ``ToolExecutor.execute_one``（超时/重试/schema 校验由其负责），
       成功/失败都 finish 回执；
     - 每次执行前检查取消。
@@ -233,21 +297,32 @@ async def execute_journaled_call(
                 reuse_box.append(call.tool_call_id)
             record_tool_result(ctx, result, round_index=round_index, emitted=emitted)
             return result
-        context = dict(tool_execution_context)
-        # 工具超时/重试不得越过 Run 墙钟：留 10s 给收尾投影与终态提交。
-        tool_deadline_seconds = max(
-            0.1, (deadline - utc_now()).total_seconds() - 10.0)
-        result = await rt.executor.execute_one(call, retry_limit=rt.limits.tool_retry_limit,
-            retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
-            retry_factor=float(rt.limits.tool_retry_factor),
-            retry_max_delay_seconds=float(rt.limits.tool_retry_max_delay_seconds),
-            actor_user_id=rt.actor_user_id, thread_id=ctx.thread_id, run_id=ctx.run_id,
-            execution_context=context, is_cancelled=rt.is_cancelled,
-            deadline_seconds=tool_deadline_seconds)
+        if precomputed is not None:
+            # 同批合并复用：不真实执行，但回执/事件/reused 记账照常。此处
+            # 只在 journal begin 未命中（无既有回执）时到达——恢复路径的
+            # 既有回执已在上一个分支优先返回。
+            result = _merge_reuse_result(precomputed, call)
+        else:
+            context = dict(tool_execution_context)
+            # 本调用的执行身份（P2-11）：capture 包装据此生成确定性研究记录
+            # ID——未知回执重试时同一 tool_call_id 落同一条记录，不重复插入。
+            context["_tool_call_id"] = call.tool_call_id
+            # 工具超时/重试不得越过 Run 墙钟：留 10s 给收尾投影与终态提交。
+            tool_deadline_seconds = max(
+                0.1, (deadline - utc_now()).total_seconds() - 10.0)
+            result = await rt.executor.execute_one(call, retry_limit=rt.limits.tool_retry_limit,
+                retry_backoff_seconds=float(rt.limits.tool_retry_backoff_seconds),
+                retry_factor=float(rt.limits.tool_retry_factor),
+                retry_max_delay_seconds=float(rt.limits.tool_retry_max_delay_seconds),
+                actor_user_id=rt.actor_user_id, thread_id=ctx.thread_id, run_id=ctx.run_id,
+                execution_context=context, is_cancelled=rt.is_cancelled,
+                deadline_seconds=tool_deadline_seconds)
         if rt.tool_journal is not None:
             await rt.tool_journal.finish(key, fingerprint=fingerprint, attempt_id=rt.execution_attempt,
                 outcome={"result": _tool_result_to_dict(result), "auxiliary_tokens": local_usage.tokens,
                          "auxiliary_steps": local_usage.model_steps})
+        if precomputed is not None and reuse_box is not None:
+            reuse_box.append(call.tool_call_id)
         record_tool_result(ctx, result, round_index=round_index, emitted=emitted)
         return result
     finally:
@@ -301,6 +376,11 @@ async def execute_scheduled_batch(ctx, state, call_objs, *, round_index: int,
 
     - reconcile 整批的 journal-unknown 调用**先于**任何兄弟启动；
     - 单个失败取消全部兄弟（不确定结果的调用不得假装未发生）；
+    - 整批均为描述符声明的无副作用纯读取（``_batch_reads_mergeable``）时，
+      同批 name+规范化参数完全相同的调用只真实执行一次，其余复用首查
+      结果副本（``reused`` 标记；回执 begin/finish、TOOL_RESULT 事件与
+      preflight 照常逐调用发生；首查失败不合并）；同批混有写/任务激活/
+      研究落库工具时不合并，保持逐调用真实执行；
     - 事件投影在各 execute_journaled_call 内完成；prior 用量整轮一次性
       入账（调用方保证只入一次）。
 
@@ -313,24 +393,61 @@ async def execute_scheduled_batch(ctx, state, call_objs, *, round_index: int,
                 round_index=round_index, tool_execution_context=tool_execution_context,
                 prior_usage=prior_usage)
 
-    async def _one(call: ToolCallRequest):
+    # 同批安全合并（生产路径）：整批均为无副作用纯读取时按 name+规范化参数
+    # 折叠重复调用；首查真实执行完成后，重复调用带 precomputed 复用副本。
+    unique_calls: list[ToolCallRequest] = []
+    duplicate_calls: list[tuple[ToolCallRequest, str]] = []
+    if _batch_reads_mergeable(rt, call_objs):
+        first_by_identity: dict[str, str] = {}
+        for call in call_objs:
+            identity = _batch_merge_identity(call)
+            first_id = first_by_identity.get(identity) if identity is not None else None
+            if first_id is None:
+                if identity is not None:
+                    first_by_identity[identity] = call.tool_call_id
+                unique_calls.append(call)
+            else:
+                duplicate_calls.append((call, first_id))
+    else:
+        unique_calls = list(call_objs)
+
+    async def _one(call: ToolCallRequest, *, precomputed: ToolResult | None = None):
         return await execute_journaled_call(ctx, call, state=dict(state),
             round_index=round_index, emitted=emitted,
             tool_execution_context=tool_execution_context,
             reuse_box=None if reuse_by_call is None else
-            reuse_by_call.setdefault(call.tool_call_id, []))
+            reuse_by_call.setdefault(call.tool_call_id, []),
+            precomputed=precomputed)
 
-    children = [asyncio.create_task(_one(call)) for call in call_objs]
-    try:
-        results = await asyncio.gather(*children)
-    except BaseException:
-        for child in children:
-            child.cancel()
-        await asyncio.gather(*children, return_exceptions=True)
-        raise
+    async def _gather(children: list) -> list:
+        try:
+            return await asyncio.gather(*children)
+        except BaseException:
+            for child in children:
+                child.cancel()
+            await asyncio.gather(*children, return_exceptions=True)
+            raise
+
+    children = [asyncio.create_task(_one(call)) for call in unique_calls]
+    unique_results = await _gather(children)
+    ordered_calls, ordered_results = list(unique_calls), list(unique_results)
+    if duplicate_calls:
+        first_results = {call.tool_call_id: result
+                         for call, result in zip(unique_calls, unique_results)}
+
+        async def _duplicate(call: ToolCallRequest, first_id: str):
+            first = first_results.get(first_id)
+            # 失败不合并：首查失败/无结果时重复调用照常真实执行。
+            precomputed = first if (first is not None and bool(first.ok)) else None
+            return await _one(call, precomputed=precomputed)
+
+        children = [asyncio.create_task(_duplicate(call, first_id))
+                    for call, first_id in duplicate_calls]
+        ordered_results.extend(await _gather(children))
+        ordered_calls.extend(call for call, _first_id in duplicate_calls)
     return {call.tool_call_id: (result, bool(reuse_by_call.get(call.tool_call_id))
                                 if reuse_by_call is not None else False)
-            for call, result in zip(call_objs, results)}
+            for call, result in zip(ordered_calls, ordered_results)}
 
 
 async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,

@@ -202,6 +202,30 @@ def test_fallback_reasoning_effort_independent_from_primary():
     assert model._fallback_model.capabilities.reasoning_reserve_tokens == 2048
 
 
+def test_fallback_window_validation_uses_fallback_output_reserve():
+    """fallback 也须为真实输入保留可用空间，不能配置成每次降级必超窗。"""
+    with pytest.raises(CanonicalLlmConfigError):
+        load_canonical_llm_config(_env(
+            LLM_FALLBACK_MODEL="fallback-m",
+            LLM_CONTEXT_WINDOW_TOKENS="960000",
+            LLM_MAX_TOKENS="32000",
+            LLM_REASONING_EFFORT="high",
+            LLM_FALLBACK_MAX_TOKENS="32000",
+            LLM_FALLBACK_CONTEXT_WINDOW_TOKENS="32768",
+            LLM_FALLBACK_REASONING_RESERVE_TOKENS="8192",
+        ))
+    valid = load_canonical_llm_config(_env(
+        LLM_FALLBACK_MODEL="fallback-m",
+        LLM_CONTEXT_WINDOW_TOKENS="960000",
+        LLM_MAX_TOKENS="32000",
+        LLM_REASONING_EFFORT="high",
+        LLM_FALLBACK_MAX_TOKENS="32000",
+        LLM_FALLBACK_CONTEXT_WINDOW_TOKENS="65536",
+        LLM_FALLBACK_REASONING_RESERVE_TOKENS="8192",
+    ))
+    assert valid.fallback_context_window_tokens == 65536
+
+
 def test_context_reserved_output_tokens_is_single_source():
     """装配/压缩共用的输出预留派生：缺省保守 16384，含推理预留并受硬上限。"""
     assert context_reserved_output_tokens(None) == 16384
@@ -362,6 +386,30 @@ class _RecordingProvider:
 
     async def aclose(self):
         pass
+
+
+def test_preflight_measurement_and_transport_use_the_exact_same_call_request():
+    """上下文计量与实际 HTTP 请求必须共用同一个 ModelCallRequest 对象。"""
+    measured = []
+
+    class _SameSourceModel(ProviderRuntimeModel):
+        def _measure_call_request(self, request, *, output_tokens=0):
+            measured.append(request)
+            return super()._measure_call_request(
+                request, output_tokens=output_tokens)
+
+    provider = _RecordingProvider([ModelCallResult(
+        content="ok", usage=ModelTokenUsage(10, 2, 12), finish_reason="stop")])
+    model = _SameSourceModel(
+        provider, max_retries=0, context_window_tokens=100000)
+    request = ModelRequest(
+        run_id="run", thread_id="thread", user_input="问题",
+        budget=ModelBudget(100000, 2048, lambda _: None))
+    asyncio.run(model.step(request))
+
+    assert measured and provider.calls
+    assert measured[-1] is provider.calls[0]
+    assert measured[-1].max_output_tokens == 2048
 
 
 @pytest.mark.parametrize("stream", [False, True])
