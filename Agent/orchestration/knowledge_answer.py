@@ -19,11 +19,36 @@ from Agent.runtime.auxiliary_model import AuxiliaryOutputUnavailable, AuxiliaryU
 from Agent.runtime.context_binding import retrieve_run_knowledge
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import RuntimeModel
+from Agent.runtime.model_capabilities import model_capabilities, resolve_provider_output_tokens
 from Agent.runtime.profile import heritage_qa_policy
 
 
-_QUESTION_TIMEOUT = 30
-_ANSWER_CHARACTERS = 3200
+#: 站点问答是独立于 Run 的一次性任务：任务预算由业务显式声明，模型能力
+#: （推理预留/请求超时）由模型层换算，不在业务模块写死 provider 参数。
+@dataclass(frozen=True)
+class KnowledgeAnswerPolicy:
+    answer_characters: int = 3200
+    #: 可见正文预算（约等于字符上限 + 状态行/格式余量）；推理预留由模型能力层叠加。
+    content_output_tokens: int = 3264
+    #: 有界输入预算（证据 3×1600 字符 + 历史 3 轮 + 问题）；总预算 = 输入 + 输出上限。
+    max_input_tokens: int = 12000
+    #: 任务墙钟；None = 按模型请求超时推导（并受 ceiling 约束，保持在反代/worker 时限内）。
+    task_timeout_seconds: float | None = None
+    task_timeout_ceiling_seconds: float = 90.0
+
+    def resolved_timeout_seconds(self, model) -> float:
+        if self.task_timeout_seconds is not None:
+            value = float(self.task_timeout_seconds)
+            if value <= 0:
+                raise ValueError("task_timeout_seconds 必须为正数")
+            return value
+        caps = model_capabilities(model)
+        request_timeout = (
+            float(caps.request_timeout_seconds) if caps is not None else 120.0
+        )
+        return min(request_timeout, float(self.task_timeout_ceiling_seconds))
+
+
 AnswerStatus = Literal["answered", "not_found", "conversation"]
 _ANSWER_STATES: tuple[AnswerStatus, ...] = ("answered", "not_found", "conversation")
 _INSTRUCTION = """你是陕西非遗问答助手。先理解当前用户的话和上下文，再用简明中文回复。
@@ -114,13 +139,52 @@ def _record_receipt(receipt: dict) -> None:
     record_ops_run("knowledge_answer", safe)
 
 
+def _task_timeout_error() -> HarnessRuntimeError:
+    return HarnessRuntimeError.from_error(
+        code=ErrorCode.RUN_LIMIT_EXCEEDED,
+        message="回答处理超时，请稍后重试。",
+        details={"reason": "task_deadline"},
+    )
+
+
+def _output_failure(error: AuxiliaryOutputUnavailable) -> HarnessRuntimeError:
+    """把辅助网关的封闭输出原因映射为可区分的用户错误（不冒充服务不可用）。"""
+    if error.reason == "output_truncated":
+        return HarnessRuntimeError.from_error(
+            code=ErrorCode.RUN_LIMIT_EXCEEDED,
+            message="回答达到长度上限，未能完整输出，请缩短问题后重试。",
+            details={"reason": "output_truncated"},
+        )
+    if error.reason in {"timeout", "deadline"}:
+        return _task_timeout_error()
+    return HarnessRuntimeError.from_error(
+        code=ErrorCode.MODEL_PROVIDER_REJECTED,
+        message="暂时无法完成回答，请稍后重试。",
+        details={"reason": error.reason},
+    )
+
+
+def _is_wall_clock_deadline(error: HarnessRuntimeError) -> bool:
+    if error.code is not ErrorCode.RUN_LIMIT_EXCEEDED:
+        return False
+    details = error.error.details
+    return isinstance(details, dict) and details.get("reason") == "wall_clock_deadline"
+
+
 class KnowledgeAnswerService:
     """用当前对话理解追问，用已发布的公开证据生成答案。"""
 
-    def __init__(self, retrieval: KnowledgeRetrieval, model: RuntimeModel):
+    def __init__(
+        self,
+        retrieval: KnowledgeRetrieval,
+        model: RuntimeModel,
+        *,
+        policy: KnowledgeAnswerPolicy | None = None,
+    ):
         self._retrieval = retrieval
         self._model = model
-        self._policy = heritage_qa_policy()
+        self._policy = policy or KnowledgeAnswerPolicy()
+        self._profile_policy = heritage_qa_policy()
         self._started_at: deque[float] = deque()
         self._active = 0
 
@@ -140,64 +204,79 @@ class KnowledgeAnswerService:
             )
         self._started_at.append(now)
         self._active += 1
+        timeout_seconds = self._policy.resolved_timeout_seconds(self._model)
+        deadline = monotonic() + timeout_seconds
         try:
-            async with asyncio.timeout(_QUESTION_TIMEOUT):
-                return await self._answer(question, previous_turns, on_delta)
-        except (TimeoutError, AuxiliaryOutputUnavailable) as exc:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
-                message="暂时无法完成回答，请稍后重试。",
-            ) from exc
+            async with asyncio.timeout(timeout_seconds):
+                return await self._answer(
+                    question, previous_turns, on_delta, deadline=deadline)
+        except TimeoutError:
+            raise _task_timeout_error() from None
+        except AuxiliaryOutputUnavailable as exc:
+            raise _output_failure(exc) from exc
+        except HarnessRuntimeError as exc:
+            if _is_wall_clock_deadline(exc):
+                raise _task_timeout_error() from exc
+            raise
         finally:
             self._active -= 1
 
     async def _answer(
         self, question: str, previous_turns: tuple[tuple[str, str], ...],
-        on_delta: Callable[[str], None] | None,
+        on_delta: Callable[[str], None] | None, *, deadline: float,
     ) -> KnowledgeAnswer:
         call_id = str(uuid4())
         query = _retrieval_query(question, previous_turns)
         evidence = await retrieve_run_knowledge(
-            knowledge_retrieval=self._retrieval, profile_policy=self._policy,
+            knowledge_retrieval=self._retrieval, profile_policy=self._profile_policy,
             user_input=query, thread_id=call_id, actor_user_id=None,
         )
         selected = [item for item in evidence if item.provenance.get("scope") == "public"][:3]
         sources = tuple(_to_source(number, item) for number, item in enumerate(selected, 1))
         valid_states = _ANSWER_STATES if sources else ("not_found", "conversation")
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise _task_timeout_error()
+        output_limit = resolve_provider_output_tokens(
+            self._model, self._policy.content_output_tokens)
+        token_budget = self._policy.max_input_tokens + output_limit
         gateway = BoundedAuxiliaryGateway(
             model=self._model, ledger=AuxiliaryUsage(), run_id=call_id, thread_id=call_id,
-            actor_user_id=None, remaining_tokens=12000,
-            remaining_wall_clock_seconds=_QUESTION_TIMEOUT, record=_record_receipt,
+            actor_user_id=None, remaining_tokens=token_budget,
+            remaining_wall_clock_seconds=max(0.0, remaining), record=_record_receipt,
         )
         streamed = ""
         emitted = 0
+        answer_characters = self._policy.answer_characters
 
         def publish(delta: str) -> None:
             nonlocal streamed, emitted
             if on_delta is None:
                 return
-            streamed += delta[:_ANSWER_CHARACTERS + 32 - len(streamed)]
+            streamed += delta[:answer_characters + 32 - len(streamed)]
             state, newline, body = streamed.lstrip().partition("\n")
             if newline and state.strip() in valid_states:
-                text = body[:_ANSWER_CHARACTERS]
+                text = body[:answer_characters]
                 if len(text) > emitted:
                     on_delta(text[emitted:])
                     emitted = len(text)
 
         try:
             response = await gateway.call(
-                purpose="knowledge_answer", instruction=_INSTRUCTION, completion_tokens=2048,
+                purpose="knowledge_answer", instruction=_INSTRUCTION,
+                completion_tokens=self._policy.content_output_tokens,
                 payload=json.dumps({
                     "question": question,
                     "previous_turns": [{"question": q, "answer": a} for q, a in previous_turns],
                     "evidence": [{"number": source.number, "title": source.title, "text": item.content[:1600]}
                                  for item, source in zip(selected, sources)],
                 }, ensure_ascii=False),
-                max_response_characters=_ANSWER_CHARACTERS + 32,
+                max_response_characters=answer_characters + 32,
                 stream_sink=publish if on_delta is not None else None,
             )
         except HarnessRuntimeError as exc:
-            if exc.code == ErrorCode.RUN_LIMIT_EXCEEDED:
+            if (exc.code == ErrorCode.RUN_LIMIT_EXCEEDED
+                    and not _is_wall_clock_deadline(exc)):
                 _LOG.warning(
                     "knowledge_answer 预留拒绝: evidence=%d evidence_chars=%d "
                     "question_len=%d turns=%d",
@@ -205,11 +284,17 @@ class KnowledgeAnswerService:
                     sum(len(i.content[:1600]) for i in selected),
                     len(question), len(previous_turns))
             raise
-        if response.degraded_error_code or not response.done:
+        if response.degraded_error_code:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
+                message="暂时无法完成回答，请稍后重试。",
+                details={"reason": "degraded"},
+            )
+        if not response.done:
             raise AuxiliaryOutputUnavailable("incomplete_answer")
         state_name, _, body = response.content.strip().partition("\n")
         status = next((state for state in valid_states if state == state_name.strip()), None)
         answer = body.strip()
-        if status is None or not answer or len(answer) > _ANSWER_CHARACTERS:
+        if status is None or not answer or len(answer) > answer_characters:
             raise AuxiliaryOutputUnavailable("invalid_answer")
         return KnowledgeAnswer(status, answer, sources if status == "answered" else ())

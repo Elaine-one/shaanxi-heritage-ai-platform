@@ -147,6 +147,33 @@ class CanonicalProxyTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json(), {"code": "RUN_NOT_FOUND"})
 
+    @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
+    def test_knowledge_answer_read_timeout_covers_agent_task_ceiling(self):
+        observed = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            observed["timeout"] = request.extensions.get("timeout")
+            return httpx.Response(200, json={
+                "status": "conversation", "answer": "你好", "sources": [],
+            })
+
+        with patch(
+            "heritage_api.api.canonical_proxy._new_http_client",
+            side_effect=lambda **_: self._mock_client(handler),
+        ):
+            response = self.client.post(
+                "/api/v1/knowledge/answer",
+                data='{"question":"你好"}',
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        timeout = observed["timeout"]
+        # 必须覆盖 agent 侧问答任务上限（90s ceiling），又不能超过 gunicorn
+        # worker timeout（120s），避免代理先于上游截断或 worker 先被杀。
+        self.assertGreaterEqual(timeout["read"], 90.0)
+        self.assertLess(timeout["read"], 120.0)
+
 
 class CanonicalProxyPatchTests(TestCase):
     """PATCH 同源转发（B07-C10.1）：规划草稿受控更新经网关抵达 canonical。

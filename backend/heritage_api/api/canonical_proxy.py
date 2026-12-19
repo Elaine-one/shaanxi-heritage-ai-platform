@@ -35,6 +35,9 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 _SERVICE_SETTING: Final = "CANONICAL_AGENT_SERVICE_URL"
+#: 站点问答非流式代理读取上限：略高于 agent 侧问答任务上限（90s ceiling），
+#: 低于 gunicorn worker timeout（120s），避免代理先于上游截断。
+_KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS: Final = 100.0
 _FORWARDABLE_REQUEST_HEADERS: Final = frozenset({
     "accept",
     "content-type",
@@ -181,8 +184,13 @@ def proxy_canonical_request(request, path: str):
             return response
 
         with _new_http_client() as client:
-            # 站点问答在一次请求内完成检索和模型调用，等待其有界执行结束。
-            options = {"timeout": httpx.Timeout(15.0, read=35.0)} if path == "knowledge/answer" else {}
+            # 站点问答在一次请求内完成检索和模型调用，等待其有界执行结束；
+            # 读取上限与 agent 任务上限对齐（旧 35s 会早于模型推理超时）。
+            options = (
+                {"timeout": httpx.Timeout(
+                    15.0, read=_KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS)}
+                if path == "knowledge/answer" else {}
+            )
             upstream = client.request(
                 request.method,
                 target_url,

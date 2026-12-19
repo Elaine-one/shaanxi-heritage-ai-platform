@@ -38,7 +38,14 @@ from Agent.knowledge import (
     RetrievalResult,
     RetrievalMode,
 )
-from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
+from Agent.orchestration.knowledge_answer import KnowledgeAnswerPolicy, KnowledgeAnswerService
+from Agent.runtime.model_capabilities import ModelCapabilities
+from Agent.runtime.model_provider import (
+    ModelCallResult,
+    ModelProviderFailureError,
+    ModelProviderFailureKind,
+    ProviderRuntimeModel,
+)
 from Agent.runtime import (
     AgentProfilePolicy,
     InMemoryHeritageHarness,
@@ -105,6 +112,7 @@ def _build(
     knowledge_retrieval=None,
     profile_policy=None,
     model=None,
+    answer_policy=None,
 ):
     """构建 app（ 组合根注入位）并返回关键对象。"""
     model = model or CapturingModel()
@@ -135,7 +143,8 @@ def _build(
         harness=harness, thread_repo=trepo, transcript_repo=tr,
         plan_repo=plan_repo, artifact_service=InMemoryArtifactService(plan_repo),
         identity_provider=stub,
-        knowledge_answer=(KnowledgeAnswerService(knowledge_retrieval, model)
+        knowledge_answer=(KnowledgeAnswerService(
+            knowledge_retrieval, model, policy=answer_policy)
                           if knowledge_retrieval is not None else None),
     )
     return create_app(deps), trepo, tr, model
@@ -538,3 +547,199 @@ class TestApiBgeKnowledgeE2E:
         assert knowledge["provenance"] == {"evidence": ("h-py",)}
         assert recording.received[0].query == "幕布后面灯光操纵影人表演故事"
         assert recording.received[0].mode == RetrievalMode.VECTOR
+
+
+# ── 模型适配与调用治理：问答失败语义与能力预算 ─────────────────────
+
+_PUBLIC_EVIDENCE = KnowledgeEvidence(
+    source_type="vector", heritage_id="heritage-12",
+    content="安塞腰鼓以集体表演为主，鼓点刚健。",
+    provenance={"title": "安塞腰鼓", "chunk_id": "c-1", "scope": "public"},
+    score=0.9,
+)
+
+
+class TestWebsiteKnowledgeAnswerFailureSemantics:
+    def test_truncated_answer_is_a_length_limit_not_service_unavailable(self):
+        class TruncatedModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                return ModelResponse(
+                    content="answered\n安塞腰鼓的表演特点包括",
+                    done=True, finish_reason="length", token_usage=2048)
+
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=TruncatedModel())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["code"] == "RUN_LIMIT_EXCEEDED"
+        assert "长度上限" in body["message"]
+        assert body["details"] == {"reason": "output_truncated"}
+
+    def test_sse_error_frame_carries_distinct_reason_without_internal_text(self):
+        class TruncatedModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                return ModelResponse(
+                    content="answered\n部分内容", done=True,
+                    finish_reason="length", token_usage=2048)
+
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=TruncatedModel())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer",
+                headers={"Accept": "text/event-stream"},
+                json={"question": "安塞腰鼓有哪些表演特点"})
+        assert "event: error" in response.text
+        frame = next(
+            json.loads(line[len("data: "):])
+            for line in response.text.splitlines()
+            if line.startswith("data: ") and "RUN_LIMIT_EXCEEDED" in line)
+        assert frame["code"] == "RUN_LIMIT_EXCEEDED"
+        assert frame["details"] == {"reason": "output_truncated"}
+        assert "长度上限" in frame["message"]
+        assert "traceback" not in response.text.lower()
+        assert "reasoning" not in response.text.lower()
+
+    def test_task_timeout_is_distinguished_from_provider_unavailable(self):
+        class SlowModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                await asyncio.sleep(0.2)
+                return ModelResponse(content="answered\n迟到的回答", done=True)
+
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=SlowModel(),
+            answer_policy=KnowledgeAnswerPolicy(task_timeout_seconds=0.05))
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["code"] == "RUN_LIMIT_EXCEEDED"
+        assert "超时" in body["message"]
+        assert body["details"] == {"reason": "task_deadline"}
+
+    def test_rate_limited_provider_error_has_distinct_safe_message(self):
+        class RateLimitedModel(CapturingModel):
+            async def step(self, request):
+                raise ModelProviderFailureError(
+                    ModelProviderFailureKind.UNAVAILABLE, reason="rate_limited")
+
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=RateLimitedModel())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 503, response.text
+        body = response.json()
+        assert body["code"] == "MODEL_PROVIDER_UNAVAILABLE"
+        assert body["retryable"] is True
+        assert body["message"] == "模型服务请求繁忙，请稍后重试"
+        assert body["details"] == {"reason": "rate_limited"}
+
+    def test_auth_failure_maps_to_rejected_with_auth_message(self):
+        class AuthFailedModel(CapturingModel):
+            async def step(self, request):
+                raise ModelProviderFailureError(
+                    ModelProviderFailureKind.AUTH_FAILED)
+
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=AuthFailedModel())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 502, response.text
+        body = response.json()
+        assert body["code"] == "MODEL_PROVIDER_REJECTED"
+        assert body["retryable"] is False
+        assert "认证失败" in body["message"]
+
+    def test_missing_usage_fails_closed_without_fake_success(self):
+        class NoUsageProvider:
+            async def complete(self, request):
+                return ModelCallResult(
+                    content="answered\n不应交付", finish_reason="stop", usage=None)
+
+            def stream(self, request):
+                raise NotImplementedError
+
+            async def aclose(self):
+                pass
+
+        model = ProviderRuntimeModel(
+            NoUsageProvider(), context_window_tokens=100000, max_retries=0)
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=model)
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 502, response.text
+        body = response.json()
+        assert body["code"] == "MODEL_PROVIDER_REJECTED"
+        assert "用量" in body["message"]
+
+    def test_context_window_preflight_rejects_insufficient_window(self):
+        class UnusedProvider:
+            async def complete(self, request):
+                raise AssertionError("预检失败不得到达 provider")
+
+            def stream(self, request):
+                raise AssertionError("预检失败不得到达 provider")
+
+            async def aclose(self):
+                pass
+
+        model = ProviderRuntimeModel(
+            UnusedProvider(), context_window_tokens=1000, max_retries=0)
+        app, _, _, _ = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=model)
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 502, response.text
+        body = response.json()
+        assert body["code"] == "MODEL_PROVIDER_REJECTED"
+        assert "上下文窗口" in body["message"]
+
+    def test_reasoning_capability_expands_provider_budget_not_business_content(self):
+        class CapabilityModel(CapturingModel):
+            capabilities = ModelCapabilities(
+                context_window_tokens=960000,
+                reasoning_output=True,
+                reasoning_reserve_tokens=8192,
+                reasoning_effort="high",
+                request_timeout_seconds=120,
+            )
+
+            async def step(self, request):
+                self.requests.append(request)
+                return ModelResponse(
+                    content="answered\n安塞腰鼓以集体表演为主。[1]", done=True,
+                    token_usage=12)
+
+        app, _, _, model = _build(
+            knowledge_retrieval=FixedKnowledgeRetrieval(evidence=(_PUBLIC_EVIDENCE,)),
+            model=CapabilityModel())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": "安塞腰鼓有哪些表演特点"})
+        assert response.status_code == 200, response.text
+        request = model.requests[0]
+        policy = KnowledgeAnswerPolicy()
+        expected_output = policy.content_output_tokens + 8192
+        assert request.budget.max_output_tokens == expected_output
+        assert request.budget.remaining_tokens == policy.max_input_tokens + expected_output
+        # 任务时限由模型请求超时推导，且不超过任务 ceiling（90s）。
+        assert 0 < request.remaining_wall_clock_seconds <= policy.task_timeout_ceiling_seconds

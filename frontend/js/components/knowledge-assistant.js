@@ -343,10 +343,18 @@
         }
     }
 
-    function answerError(code, status) {
+    function answerError(code, status, reason) {
         // 轻量问答是无状态、无工具、无 Run 的一次性请求；不复用工作台
         // 「发继续/已记录内容不会丢」等 Harness 语义文案，保持独立措辞。
         if (status === 429 && !code) return '现在提问的人较多，请稍后再试。';
+        // 服务端 details.reason 区分同类错误（输出截断/任务超时/模型限流），
+        // 不向用户暴露内部异常或模型推理内容。
+        const reasonMessages = {
+            output_truncated: '回答达到长度上限，请缩短问题或分步提问。',
+            task_deadline: '这次回答等得太久，先停下来了，请稍后重试。',
+            rate_limited: '回答服务正忙，请稍后再试。',
+        };
+        if (reasonMessages[reason]) return reasonMessages[reason];
         const messages = {
             KNOWLEDGE_RATE_LIMITED: '现在提问的人较多，请稍后再试。',
             KNOWLEDGE_DEGRADED: '知识库暂时无法访问，请稍后再试。',
@@ -367,7 +375,8 @@
         });
         if (!response.ok) {
             const failure = await response.json().catch(() => null);
-            throw new Error(answerError(failure?.code, response.status));
+            throw new Error(answerError(
+                failure?.code, response.status, failure?.details?.reason));
         }
         if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
             return response.json();
@@ -390,7 +399,8 @@
                     if (!data) continue;
                     const payload = JSON.parse(data);
                     if (event === 'content_delta') onDelta(payload.delta);
-                    if (event === 'error') throw new Error(answerError(payload.code));
+                    if (event === 'error') throw new Error(
+                        answerError(payload.code, 0, payload.details?.reason));
                     if (event === 'done') return payload;
                 }
             }
