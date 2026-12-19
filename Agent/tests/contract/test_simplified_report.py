@@ -501,7 +501,10 @@ def test_trip_facts_distinguishes_estimated_nights_and_unconfirmed_lodging():
     assert facts["route"]["status"] == "complete"
     assert facts["route"]["verified_total_km"] == 350.0
     meta = build_report_meta(payload, {}, facts)
-    assert "预计 4 晚" in meta and "路线约 350 公里" in meta
+    assert "预计 4 晚" in meta
+    assert "路线估算（全程交通段）" in meta
+    assert "5 段有里程，合计约 350 公里" in meta
+    assert "5 段有耗时，合计约 210 分钟" in meta
 
 
 def test_trip_facts_excludes_reversed_route_from_verified_total():
@@ -512,8 +515,169 @@ def test_trip_facts_excludes_reversed_route_from_verified_total():
     assert facts["route"]["verified_total_km"] == 300.0
     assert facts["route"]["unverified"][0]["reason"] == "route_record_direction_mismatch"
     meta = build_report_meta(payload, {}, facts)
-    assert "已获取地图路线约 300 公里" in meta and "1 段待核实" in meta
+    assert "已获取地图路线 4 段" in meta and "1 段待核实" in meta
+    assert "4 段有里程，约 300 公里" in meta
     assert "路线约 350 公里" not in meta
+
+
+def _partial_route_payload_and_records():
+    def transport(activity_id, title, start, duration, origin, destination, mode, route_id):
+        return {
+            "activity_id": activity_id, "kind": "transport", "title": title,
+            "start_time": start, "duration_minutes": duration,
+            "origin": {"name": origin, "place_id": origin},
+            "destination": {"name": destination, "place_id": destination},
+            "mode": mode, "route_record_id": route_id,
+            "observation_ids": [route_id], "provenance": {"source": "model"},
+        }
+    payload = {
+        "schema_version": 10, "requested_days": 2,
+        "departure": {"name": "西安北站", "place_id": "西安北站"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-20", "items": [
+                transport("t1", "高铁：西安北站 → 延安站", "08:00", 220,
+                          "西安北站", "延安站", "rail", "rail1"),
+                transport("t2", "公交：延安站 → 金延安", "13:00", 76,
+                          "延安站", "金延安", "public_transit", "pt1"),
+            ]},
+            {"day_index": 2, "plan_date": "2026-12-21", "items": [
+                transport("t3", "打车：金延安 → 安塞大舞台", "09:00", 40,
+                          "金延安", "安塞大舞台", "driving", "dr1"),
+                transport("t4", "打车：安塞大舞台 → 延安曲艺馆", "13:30", 42,
+                          "安塞大舞台", "延安曲艺馆", "driving", "dr2"),
+                transport("t5", "公交：延安曲艺馆 → 延安站", "16:30", 63,
+                          "延安曲艺馆", "延安站", "public_transit", "pt2"),
+                transport("t6", "高铁：延安站 → 西安北站", "18:00", 276,
+                          "延安站", "西安北站", "rail", "rail2"),
+            ]},
+        ],
+    }
+    def record(record_id, mode, duration, distance, origin, destination):
+        return {
+            "record_id": record_id, "source": "lookup_travel_route",
+            "run_id": "run-provider-1", "provider_verified": True,
+            "query": {"origin": origin, "destination": destination,
+                      "transport_mode": mode},
+            "result": {"result": {
+                "distance_km": distance, "duration_minutes": duration,
+                "capability": {"state": "available", "provider": "amap"},
+                "information_status": "estimated",
+                "endpoints": {"origin": {"precision": "exact"},
+                              "destination": {"precision": "exact"}},
+            }},
+        }
+    records = [
+        record("rail1", "public_transport", 219, None, "西安北站", "延安站"),
+        record("pt1", "public_transport", 76, None, "延安站", "金延安"),
+        record("dr1", "self_driving", 40, 29.353, "金延安", "安塞大舞台"),
+        record("dr2", "self_driving", 42, 35.171, "安塞大舞台", "延安曲艺馆"),
+        record("pt2", "public_transport", 63, None, "延安曲艺馆", "延安站"),
+        record("rail2", "public_transport", 276, None, "延安站", "西安北站"),
+    ]
+    return payload, records
+
+
+def test_route_stats_never_present_partial_segments_as_full_total():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.simplified_report import (
+        build_report_days, build_report_meta, build_trip_facts,
+    )
+    payload, records = _partial_route_payload_and_records()
+    facts = build_trip_facts(payload, records)
+    route = facts["route"]
+    assert route["status"] == "complete"
+    assert route["transport_count"] == 6
+    assert route["verified_count"] == 4
+    assert route["distance_count"] == 2 and route["duration_count"] == 4
+    assert route["verified_total_km"] == 64.5
+    # 铁路 219/276 不纳入耗时合计（否则会变成 716 分钟）。
+    assert route["verified_total_minutes"] == 221.0
+    assert route["advisory_count"] == 2 and route["rail_advisory_count"] == 2
+    meta = build_report_meta(payload, {}, facts)
+    assert "2 段有里程，合计约 64.5 公里" in meta
+    assert "4 段有耗时，合计约 221 分钟" in meta
+    assert "非全程合计" in meta
+    assert "铁路 2 段以 12306 为准" in meta
+    assert "716" not in meta and "路线约 64 公里" not in meta
+    days = build_report_days(payload, records, facts=facts)
+    sections = parse_commentary(
+        "## 总览\n概述\n### 第 1 天\n内容\n### 第 2 天\n内容", required_days=2)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta=meta, assessment="complete",
+        purpose="draft", facts=facts)
+    assert "地图路线估算 4 段" in html
+    assert "2 段有里程，合计约 64.5 公里" in html
+    assert "4 段有耗时，合计约 221 分钟" in html
+    assert "不代表全程合计" in html
+    assert "另有 2 段未纳入统计（铁路 2 段以 12306 为准）" in html
+    assert "716" not in html and "路线约 64 公里" not in html
+    rail_routes = [item["route"] for day in days for item in day["items"]
+                   if item.get("mode") == "rail"]
+    assert rail_routes and all("12306" in text for text in rail_routes)
+    assert all("219" not in text and "276" not in text for text in rail_routes)
+    assert "意向预览 · 内容已保存" in html
+    assert "完整攻略" not in html and "最终攻略" not in html
+
+
+def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
+    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.simplified_report import build_trip_facts
+    payload = {
+        "schema_version": 10, "requested_days": 1,
+        "departure": {"name": "西安", "place_id": "西安"},
+        "days": [{"day_index": 1, "plan_date": "2026-12-21", "items": [{
+            "activity_id": "h1", "kind": "heritage", "title": "陕北说书",
+            "start_time": "14:30", "duration_minutes": 90,
+            "place": {"name": "延安曲艺馆", "place_id": "P1"},
+            "heritage_id": "heritage-99", "observation_ids": ["region-rec"],
+            "provenance": {"source": "model"},
+        }]}],
+    }
+    clipped = "短摘要"
+    records = [
+        {"record_id": "region-rec", "source": "query_heritage_graph",
+         "result": {"items": [{"heritage_id": "heritage-99", "name": "陕北说书",
+                               "level": "国家级", "category": "曲艺", "region": "延安市"}]}},
+        {"record_id": "detail-rec", "source": "query_heritage_graph",
+         "result": {"items": [{"heritage_id": "heritage-99", "name": "陕北说书",
+                               "features": clipped}],
+                    "full_result": {"items": [{
+                        "heritage_id": "heritage-99", "name": "陕北说书",
+                        "level": "国家级", "batch": "第一批", "category": "曲艺",
+                        "region": "陕西省延安市", "protection_unit": "延安市曲艺馆",
+                        "history": "陕北说书是流行于陕北的说唱艺术，历史渊源悠久。",
+                        "features": "表演以三弦伴奏、说唱结合为特色，节奏鲜明。",
+                        "value": "具有重要的民间文化价值。",
+                        "protection": "已列入国家级非遗名录并有保护传承措施。",
+                        "inheritors": "有国家级代表性传承人。",
+                    }]}}},
+        {"record_id": "rag-rec", "source": "search_heritage_knowledge",
+         "result": {"match_status": "matched", "evidence": [{
+             "heritage_id": "heritage-99", "source_type": "vector",
+             "provenance": {"title": "陕北说书"},
+             "content": "《陕北说书》\n级别：国家级｜类别：曲艺｜地区：陕西省延安市｜批次：第一批\n【历史渊源】陕北说书流行于延安、榆林一带。",
+         }]}},
+    ]
+    facts = build_trip_facts(payload, records)
+    row = facts["heritage"][0]
+    assert row["name"] == "陕北说书" and row["protection_unit"] == "延安市曲艺馆"
+    assert row["batch"] == "第一批"
+    labels = [note["label"] for note in row["notes"]]
+    assert "项目简介" not in labels  # 没有简介字段时不编造
+    assert "历史渊源" in labels and "艺术与技艺特色" in labels
+    assert "文化价值" in labels and "保护与传承" in labels
+    assert "短摘要" not in [note["text"] for note in row["notes"]]
+    assert len(row["notes"]) <= 6
+    assert "knowledge_graph" in row["source"] and "rag_evidence" in row["source"]
+    days = build_report_days(payload, records, facts=facts)
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    html = render_professional_report_html(
+        days, sections, title="标题", meta="", assessment="complete",
+        purpose="draft", facts=facts)
+    assert "延安市曲艺馆" in html
+    assert "陕北说书是流行于陕北的说唱艺术" in html
+    assert "表演以三弦伴奏" in html
+    assert "项目存在不等于当天有演出" in html
 
 
 def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
@@ -863,6 +1027,7 @@ def test_heritage_facts_and_practical_coverage_are_grounded_in_records():
         "heritage_id": "heritage-22", "name": "陕西皮影戏",
         "level": "国家级", "batch": "国家级第一批（2006年）",
         "category": "传统戏剧", "region": "渭南市",
+        "protection_unit": "",
         "source": "knowledge_graph", "notes": [],
     }]
     assert facts["coverage"] == {
@@ -899,7 +1064,8 @@ def test_heritage_facts_consume_rag_evidence_without_fabricating_missing_fields(
     assert facts["heritage"] == [{
         "heritage_id": "heritage-22", "name": "陕西皮影戏",
         "level": "国家级", "category": "传统戏剧", "region": "渭南市",
-        "batch": "国家级第一批（2006年）", "source": "rag_evidence",
+        "batch": "国家级第一批（2006年）", "protection_unit": "",
+        "source": "rag_evidence",
         "notes": [{"label": "资料摘要",
                    "text": "《陕西皮影戏》 级别：国家级｜类别：传统戏剧｜地区：渭南市｜批次：国家级第一批（2006年） 正文内容"}],
     }]
@@ -1083,7 +1249,7 @@ def test_region_level_duration_route_is_labelled_estimate_not_verified():
     sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
     html = render_professional_report_html(
         days, sections, title="标题", meta=meta, assessment="complete", facts=facts)
-    assert "地图路线估算已获取" in html
+    assert "地图路线估算 1 段" in html
     assert "区域级估算" in html and "站点" in html
     assert "全程路线已核验" not in html
     facts_text = _trip_facts_text(facts)
@@ -1091,7 +1257,8 @@ def test_region_level_duration_route_is_labelled_estimate_not_verified():
     assert "0 公里" not in facts_text and "0.0 公里" not in facts_text
 
 
-def test_rail_activity_accepts_bound_public_transport_route_like_edit_layer():
+def test_rail_activity_does_not_treat_public_transport_estimate_as_rail_measurement():
+    """综合公交/自驾估算不能绑定到铁路；旧绑定残留也只作为 advisory，不计入统计。"""
     payload, records = _trip_payload()
     payload["days"] = payload["days"][:1]
     payload["requested_days"] = 1
@@ -1104,9 +1271,17 @@ def test_rail_activity_accepts_bound_public_transport_route_like_edit_layer():
         "transport_mode": "public_transport",
     })
     facts = build_trip_facts(payload, records)
-    assert facts["route"]["status"] == "complete"
-    assert facts["route"]["verified_count"] == 1
-    assert facts["route"]["rows"][0]["duration_minutes"] == 715
+    assert facts["route"]["status"] == "advisory_only"
+    assert facts["route"]["verified_count"] == 0
+    assert facts["route"]["duration_count"] == 0
+    assert facts["route"]["rows"] == []
+    assert facts["route"]["unverified"] == []
+    assert facts["route"]["advisory"][0]["reason"] == "rail_schedule_unverified"
+    assert facts["route"]["advisory"][0]["reason"] != "route_record_missing"
+    days = build_report_days(payload, records, facts=facts)
+    route = days[0]["items"][0]["route"]
+    assert "12306" in route and "715" not in route and "公里" not in route
+    assert "路线估算" not in route
 
 
 def test_missing_rail_route_is_advisory_not_silently_skipped_or_permanent_partial():
@@ -1120,11 +1295,11 @@ def test_missing_rail_route_is_advisory_not_silently_skipped_or_permanent_partia
     facts = build_trip_facts(payload, [])
     assert facts["route"]["status"] == "advisory_only"
     assert facts["route"]["unverified"] == []
-    assert facts["route"]["advisory"][0]["reason"] == "route_record_missing"
+    assert facts["route"]["advisory"][0]["reason"] == "rail_schedule_unverified"
     days = build_report_days(payload, [], facts=facts)
     shown = days[0]["items"][0]
     assert shown["executable"] is True
-    assert "路线尚未测量" in shown["route"]
+    assert "12306" in shown["route"]
     assert shown["warning"] == ""
     plan = ActivityPlan.from_payload(payload)
     assert assess_report(plan, days, facts=facts)[0] == "complete"
@@ -1159,7 +1334,8 @@ def test_missing_rail_on_other_measured_days_does_not_make_report_partial():
     assert facts["route"]["verified_count"] == 4
     assert facts["route"]["advisory_count"] == 1
     days = build_report_days(payload, records, facts=facts)
-    assert "路线尚未测量" in days[0]["items"][0]["route"]
+    assert "12306" in days[0]["items"][0]["route"]
+    assert "路线估算" not in days[0]["items"][0]["route"]
     assert "路线" in days[1]["items"][0]["route"]
     plan = ActivityPlan.from_payload(payload)
     assert assess_report(plan, days, facts=facts)[0] == "complete"
@@ -1275,7 +1451,7 @@ def test_professional_template_maps_dynamic_days_facts_and_status():
     assert "第 5 天" not in html
     assert "尚未选定具体酒店" in html
     assert "固定行前动作" in html
-    assert "需要确认的事项" in html
+    assert "再确认：影响成行的事项" in html
     assert "路线记录的起终点与行程不一致" in html
     assert "路线估算" in html
     assert "<script>alert" not in html
@@ -2311,8 +2487,11 @@ def test_report_map_links_and_atlas_follow_verified_coordinates():
         "day": 1, "date": "2026-12-19",
         "items": [
             {"kind": "heritage", "title": "测试馆", "place": "测试馆"},
+            {"kind": "transport", "title": "前往测试公园",
+             "route": "路线估算：29.4 公里 · 40 分钟"},
             {"kind": "poi", "title": "测试公园", "place": "测试公园"},
-            {"kind": "dining", "title": "午餐", "place": "未定位餐馆"},
+            {"kind": "dining", "title": "午餐", "place": ""},
+            {"kind": "poi", "title": "未定位点", "place": "未定位点"},
         ],
     }]
     facts = {"places": {
@@ -2322,8 +2501,11 @@ def test_report_map_links_and_atlas_follow_verified_coordinates():
     }}
     atlas = _map_atlas_html(days, facts)
     assert "atlas-pin" in atlas and "uri.amap.com/marker" in atlas
-    assert "未定位：未定位餐馆" in atlas
-    assert "位置关系示意" in atlas and "非地图底图" in atlas
+    assert "atlas-pin-label" in atlas and "测试馆" in atlas
+    assert "路程 29.4 公里 · 40 分钟" in atlas
+    assert "未定位：未定位点" in atlas
+    assert "未定位餐馆" not in atlas
+    assert "位置示意" in atlas and "地图应用" in atlas
     assert "uri.amap.com/navigation" not in atlas
     # 没有两个以上已知坐标时不画伪位置图。
     assert _map_atlas_html(days, {"places": {"测试馆": {**place}}}) == ""
@@ -2415,9 +2597,18 @@ def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
 
 
 def test_complete_label_and_distance_rounding_do_not_overclaim():
-    from Agent.orchestration.simplified_report import _ASSESSMENT_LABELS, _format_distance
-    assert _ASSESSMENT_LABELS["complete"] == "完整攻略 · 已保存"
+    from Agent.orchestration.simplified_report import (
+        _ASSESSMENT_LABELS, _format_distance, assessment_label,
+    )
+    assert _ASSESSMENT_LABELS["complete"] == "行程攻略 · 内容已保存"
     assert "最终" not in _ASSESSMENT_LABELS["complete"]
+    assert assessment_label("complete", "draft") == "意向预览 · 内容已保存"
+    assert "完整攻略" not in assessment_label("complete", "draft")
+    assert "最终" not in assessment_label("complete", "draft")
+    assert assessment_label("partial", "draft") == "意向预览 · 部分安排待补齐"
+    assert assessment_label("needs_decision", "draft") == "意向预览 · 需要先确认"
+    assert assessment_label("complete", "executable") == "最终攻略 · 内容已保存"
+    assert assessment_label("partial", "executable") == "出行攻略 · 部分安排待补齐"
     assert _format_distance(29.353) == "29.4"
     assert _format_distance(35.171) == "35.2"
     assert _format_distance(6.0) == "6"

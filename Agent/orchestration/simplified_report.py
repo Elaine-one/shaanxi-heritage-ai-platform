@@ -37,10 +37,31 @@ from Agent.orchestration.place_scope import place_scope_from_records
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
             "poi": "地点", "rest": "休息", "optional": "可选", "lodging": "住宿"}
 _ASSESSMENT_LABELS = {
-    "complete": "完整攻略 · 已保存",
+    "complete": "行程攻略 · 内容已保存",
     "partial": "预览 · 部分安排待补齐",
     "needs_decision": "预览 · 需要先确认",
 }
+
+
+def assessment_label(assessment: str, purpose: str | None = None) -> str:
+    """状态标签同时表达用途（意向/出行）与保存完整性，避免互相矛盾。
+
+    draft 永远是“意向预览”（完整也不叫最终攻略）；executable 仅在
+    complete 时叫“最终攻略”，partial/needs_decision 仍是待补齐/待确认。
+    """
+    assessment = str(assessment or "")
+    if assessment not in {"complete", "partial", "needs_decision"}:
+        return _ASSESSMENT_LABELS.get(assessment, assessment)
+    if purpose == "draft":
+        prefix = "意向预览"
+    elif purpose == "executable":
+        prefix = "最终攻略" if assessment == "complete" else "出行攻略"
+    else:
+        prefix = "行程攻略" if assessment == "complete" else "预览"
+    suffix = {"complete": "内容已保存",
+              "partial": "部分安排待补齐",
+              "needs_decision": "需要先确认"}[assessment]
+    return f"{prefix} · {suffix}"
 _MARKDOWN_EXTENSIONS = ["tables", "fenced_code", "sane_lists"]
 _UNSAFE_URL = re.compile(r"""(href|src)\s*=\s*(["'])\s*(?:javascript|data|vbscript):[^"']*\2""",
                          re.IGNORECASE)
@@ -57,12 +78,16 @@ _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
 #: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
 _ROUTE_WARNING_TEXT = {
-    "route_record_wrong_tool": "所引用的记录不是路线测量，未计入总里程；出发前用导航确认即可。",
-    "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入总里程；出发前用导航确认即可。",
-    "route_record_mode_mismatch": "路线记录的交通方式与当前安排不一致，未计入总里程；出发前用导航确认即可。",
-    "route_record_unavailable": "路线查询当时没有可用结果，未计入总里程；出发前用导航确认即可。",
-    "route_measurement_missing": "路线记录缺少距离和耗时，未计入总里程；出发前用导航确认即可。",
-    "route_distance_missing": "路线记录缺少距离和耗时，未计入总里程；出发前用导航确认即可。",
+    "route_record_wrong_tool": "所引用的记录不是路线测量，未计入路线统计；出发前用导航确认即可。",
+    "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入路线统计；出发前用导航确认即可。",
+    "route_record_mode_mismatch": "路线记录的交通方式与当前安排不一致，未计入路线统计；出发前用导航确认即可。",
+    "route_record_unavailable": "路线查询当时没有可用结果，未计入路线统计；出发前用导航确认即可。",
+    "route_measurement_missing": "路线记录缺少距离和耗时，未计入路线统计；出发前用导航确认即可。",
+    "route_distance_missing": "路线记录缺少距离和耗时，未计入路线统计；出发前用导航确认即可。",
+}
+_ROUTE_ADVISORY_TEXT = {
+    "rail_schedule_unverified": "铁路车次与时长以 12306 为准；未计入路线里程与耗时统计",
+    "route_record_missing": "路线尚未测量（未计入路线统计）；出发前用导航确认",
 }
 
 
@@ -168,7 +193,31 @@ def _hotel_place_keys(records: Mapping) -> frozenset:
 
 
 _HERITAGE_FIELD_LABELS = {"level": "级别", "category": "类别",
-                          "region": "地区", "batch": "批次"}
+                          "region": "地区", "batch": "批次",
+                          "protection_unit": "保护单位"}
+_GRAPH_HERITAGE_NOTE_FIELDS = (
+    ("introduction", "项目简介"),
+    ("history", "历史渊源"),
+    ("features", "艺术与技艺特色"),
+    ("value", "文化价值"),
+    ("protection", "保护与传承"),
+    ("inheritors", "代表性传承人"),
+    ("transmission_status", "存续状况"),
+    ("related_works", "代表作品"),
+)
+_HERITAGE_NOTE_PRIORITY = (
+    "项目简介", "历史渊源", "艺术与技艺特色", "基本内容与特征", "文化价值",
+    "保护与传承", "存续状况", "代表性传承人", "代表作品", "保护单位",
+)
+
+
+def _ordered_heritage_notes(notes, limit: int = 6) -> list[dict]:
+    """按阅读价值排序并限量，避免报告卡片过长影响分页。"""
+    rows = [note for note in (notes or ()) if isinstance(note, Mapping)]
+    rank = {label: index for index, label in enumerate(_HERITAGE_NOTE_PRIORITY)}
+    rows.sort(key=lambda note: rank.get(str(note.get("label") or ""), len(rank)))
+    return [{"label": str(note.get("label") or ""),
+             "text": str(note.get("text") or "")} for note in rows[:limit]]
 
 
 def _smart_excerpt(text, limit: int = 140) -> str:
@@ -192,15 +241,15 @@ def _rag_heritage_notes(content: str) -> list[dict]:
     notes: list[dict] = []
     for match in re.finditer(r"【([^】]{1,14})】\s*([^【]+)", normalized):
         label = re.sub(r"\s+", " ", match.group(1)).strip(" ：:·")
-        body = _smart_excerpt(match.group(2), 140)
+        body = _smart_excerpt(match.group(2), 160)
         if label and body and body not in {note["text"] for note in notes}:
             notes.append({"label": label, "text": body})
-        if len(notes) >= 3:
+        if len(notes) >= 4:
             break
     if notes:
         return notes
     cleaned = re.sub(r"【[^】]{1,14}】", " ", content)
-    cleaned = _smart_excerpt(cleaned, 160)
+    cleaned = _smart_excerpt(cleaned, 180)
     return [{"label": "资料摘要", "text": cleaned}] if cleaned else []
 
 
@@ -225,6 +274,71 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     return facts
 
 
+def _graph_heritage_rows(payload: Mapping) -> list:
+    """图谱记录可能带 full_result（完整字段）；优先使用未截断版本。"""
+    for container in (payload.get("full_result"), payload.get("_full_result"), payload):
+        if not isinstance(container, Mapping):
+            continue
+        nested = container.get("result")
+        if isinstance(nested, Mapping) and isinstance(nested.get("items"), list):
+            return list(nested["items"])
+        rows = container.get("items")
+        if isinstance(rows, list):
+            return list(rows)
+    return []
+
+
+def _graph_heritage_fact(match: Mapping, heritage_id: str) -> dict:
+    info = {key: str(match.get(key) or "") for key in
+            ("heritage_id", "name", "level", "batch", "category", "region",
+             "protection_unit")}
+    info["heritage_id"] = heritage_id
+    notes = []
+    for field, label in _GRAPH_HERITAGE_NOTE_FIELDS:
+        text = _smart_excerpt(match.get(field), 170)
+        if text and text not in {note["text"] for note in notes}:
+            notes.append({"label": label, "text": text})
+    info["notes"] = notes
+    info["source"] = "knowledge_graph"
+    return info
+
+
+def _merge_heritage_info(info: dict, incoming: Mapping | None) -> None:
+    """合并同一项目的多条资料记录：身份字段取首个非空，摘录按标签去重。"""
+    if not isinstance(incoming, Mapping):
+        return
+    for key in ("name", "level", "batch", "category", "region", "protection_unit"):
+        value = str(incoming.get(key) or "").strip()
+        if value and not str(info.get(key) or "").strip():
+            info[key] = value
+    sources = list(info.get("_sources") or ())
+    source = str(incoming.get("source") or "").strip()
+    if source and source not in sources:
+        sources.append(source)
+    info["_sources"] = sources
+    notes = list(info.get("notes") or ())
+    by_label = {str(note.get("label") or ""): index for index, note in enumerate(notes)}
+    for note in incoming.get("notes") or ():
+        if not isinstance(note, Mapping):
+            continue
+        label = str(note.get("label") or "").strip()
+        text = str(note.get("text") or "").strip()
+        if not label or not text:
+            continue
+        # 同一段资料可能同时出现在图谱和 RAG 小节里，换标签也不重复展示。
+        if any(text == str(existing.get("text") or "").strip() for existing in notes):
+            continue
+        if label in by_label:
+            current = notes[by_label[label]]
+            # 同一标签保留信息量更大的摘录，避免区域记录的空泛摘要盖过详情。
+            if len(text) > len(str(current.get("text") or "")):
+                notes[by_label[label]] = {"label": label, "text": text}
+            continue
+        by_label[label] = len(notes)
+        notes.append({"label": label, "text": text})
+    info["notes"] = notes
+
+
 def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict | None, str | None]:
     """验证一条交通路线记录；只有起终点/方式一致才返回距离。
 
@@ -239,14 +353,16 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
         return None, "route_record_wrong_tool"
     query = _record_query(record)
     # 与工作稿编辑层同源：端点以 provider 实际解析结果为准，查询原文
-    # 同名巧合不能把别处的测量安到这段上。只有 driving/public_transit/rail
-    # 有对应测量语义（rail 与 public_transport 互认）；步行/骑行/航班不得
-    # 绑定路线测量，即使旧绑定残留也不计入事实。
+    # 同名巧合不能把别处的测量安到这段上。只有 driving/public_transit
+    # 有对应测量语义；rail 不得借用综合公交/自驾记录（高铁车次与时长
+    # 以 12306 为准），步行/骑行/航班也不得绑定路线测量，即使旧绑定
+    # 残留也不计入事实。
     from Agent.domain.research.usability import route_endpoint_compatible, route_query_endpoints
     endpoints_query = route_query_endpoints({"query": query, "result": record.get("result")})
     expected_mode = {"driving": "self_driving",
-                     "public_transit": "public_transport",
-                     "rail": "public_transport"}.get(item.get("mode"))
+                     "public_transit": "public_transport"}.get(item.get("mode"))
+    if expected_mode is None:
+        return None, "route_record_mode_mismatch"
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
     if not all(route_endpoint_compatible(recorded, expected, index=coordinate_index)
@@ -302,8 +418,12 @@ def _route_of(item: dict, records: dict) -> str:
     distance, duration = payload.get("distance_km"), payload.get("duration_minutes")
     if distance is None and duration is None:
         return ""
-    return (f"路线估算：{_format_distance(distance)} 公里 · "
-            f"{duration if duration is not None else '—'} 分钟")
+    parts = []
+    if distance is not None:
+        parts.append(f"{_format_distance(distance)} 公里")
+    if duration is not None:
+        parts.append(f"{duration} 分钟")
+    return "路线估算：" + " · ".join(parts)
 
 
 def _hours_text_from_records(place: str, records: dict) -> str:
@@ -522,6 +642,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     area_only = lodging["area_only"]
     route_rows, unverified, advisory = [], [], []
     verified_km = verified_minutes = 0.0
+    distance_count = duration_count = 0
     provider_km = synthetic_km = unknown_km = 0.0
     provider_count = synthetic_count = unknown_count = 0
     transport_count = 0
@@ -533,9 +654,21 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             if item.kind != "transport":
                 continue
             transport_count += 1
+            # 铁路不借用综合公交/自驾路线估算：车次与时长以 12306 为准。
+            # 无论是否残留旧绑定都按未测量 advisory 处理，不引用
+            # public_transport 数字，也不因此把整篇判成 partial。
+            if item.mode == "rail":
+                advisory.append({
+                    "day": day.day_index, "activity_id": item.activity_id,
+                    "title": item.title,
+                    "origin": item.origin.name if item.origin else None,
+                    "destination": item.destination.name if item.destination else None,
+                    "reason": "rail_schedule_unverified",
+                })
+                continue
             # 步行/骑行/航班没有可绑定的路线测量：无论是否残留旧绑定都按
             # 未测量提示处理，不引用自驾/公交数字，也不因此判报告不完整。
-            if item.mode not in {"driving", "public_transit", "rail"}:
+            if item.mode not in {"driving", "public_transit"}:
                 advisory.append({
                     "day": day.day_index, "activity_id": item.activity_id,
                     "title": item.title,
@@ -571,8 +704,10 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             distance_km = float(distance_value) if distance_value is not None else 0.0
             if distance_value is not None:
                 verified_km += distance_km
+                distance_count += 1
             if route.get("duration_minutes") is not None:
                 verified_minutes += float(route["duration_minutes"])
+                duration_count += 1
             provenance = route.get("provenance") or "unknown"
             if provenance == "provider":
                 provider_km += distance_km
@@ -622,39 +757,29 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 continue
             if item.heritage_id in seen_heritage:
                 continue
-            info = None
-            for record_id in item.observation_ids:
-                record = records.get(record_id)
-                if not record:
-                    continue
+            info: dict = {}
+            # 同一项目可能被绑定到区域列表记录，而完整详情/RAG 证据在同一
+            # 会话的其他研究记录里：按 heritage_id 合并全部已冻结记录，
+            # 不只读取活动 observation_ids 指向的第一条。
+            for record in records.values():
                 payload = _record_payload(record)
                 if not isinstance(payload, Mapping):
                     continue
-                graph_rows = payload.get("items")
+                graph_rows = _graph_heritage_rows(payload)
+                if graph_rows:
+                    for row in graph_rows:
+                        if isinstance(row, Mapping) and row.get("heritage_id") == item.heritage_id:
+                            _merge_heritage_info(info, _graph_heritage_fact(row, item.heritage_id))
+                    continue
                 rag_rows = payload.get("evidence")
-                if isinstance(graph_rows, list):
-                    match = next((row for row in graph_rows if isinstance(row, Mapping)
-                                  and row.get("heritage_id") == item.heritage_id), None)
-                    if match is not None:
-                        info = {key: str(match.get(key) or "") for key in
-                                ("heritage_id", "name", "level", "batch", "category", "region")}
-                        info["notes"] = [
-                            {"label": label, "text": _smart_excerpt(match.get(field), 130)}
-                            for field, label in (
-                                ("value", "项目价值"), ("features", "特色与看点"),
-                                ("history", "历史脉络"), ("protection", "保护传承"))
-                            if str(match.get(field) or "").strip()
-                        ]
-                        info["source"] = "knowledge_graph"
-                        break
-                elif isinstance(rag_rows, list):
-                    match = next((row for row in rag_rows if isinstance(row, Mapping)
-                                  and row.get("heritage_id") == item.heritage_id), None)
-                    if match is not None:
-                        info = _rag_heritage_fact(match, item.heritage_id)
-                        if info is not None:
-                            break
-            if info is None:
+                if isinstance(rag_rows, list):
+                    for row in rag_rows:
+                        if not isinstance(row, Mapping):
+                            continue
+                        if row.get("heritage_id") != item.heritage_id:
+                            continue
+                        _merge_heritage_info(info, _rag_heritage_fact(row, item.heritage_id))
+            if not info or not str(info.get("name") or "").strip():
                 continue
             seen_heritage.add(item.heritage_id)
             heritage_facts.append({
@@ -664,8 +789,9 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 "batch": str(info.get("batch") or ""),
                 "category": str(info.get("category") or ""),
                 "region": str(info.get("region") or ""),
-                "source": str(info.get("source") or ""),
-                "notes": list(info.get("notes") or ()),
+                "protection_unit": str(info.get("protection_unit") or ""),
+                "source": "+".join(info.get("_sources") or ()) or str(info.get("source") or ""),
+                "notes": _ordered_heritage_notes(info.get("notes")),
             })
     for day in plan.days:
         for item in day.items:
@@ -704,8 +830,12 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                     "area_only": area_only, **lodging},
         "route": {"status": route_status, "transport_count": transport_count,
                   "verified_count": len(route_rows),
+                  "distance_count": distance_count,
+                  "duration_count": duration_count,
                   "verified_total_km": round(verified_km, 1),
                   "verified_total_minutes": round(verified_minutes, 1),
+                  "distance_total_km": round(verified_km, 1),
+                  "duration_total_minutes": round(verified_minutes, 1),
                   "provider_verified_count": provider_count,
                   "provider_total_km": round(provider_km, 1),
                   "synthetic_count": synthetic_count,
@@ -714,6 +844,9 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "unknown_total_km": round(unknown_km, 1),
                   "rows": route_rows, "unverified": unverified,
                   "advisory": advisory, "advisory_count": len(advisory),
+                  "rail_advisory_count": sum(
+                      1 for row in advisory
+                      if row.get("reason") == "rail_schedule_unverified"),
                   "region_level_only": region_level_only,
                   "region_endpoint_count": region_endpoint_count},
         "structure": {"gap_count": len(delivery_gaps),
@@ -888,14 +1021,15 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     elif activity_id in unverified or activity_id in advisory:
                         reason = (unverified.get(activity_id)
                                   or advisory[activity_id]).get("reason")
-                        if reason == "route_record_missing":
+                        if reason in _ROUTE_ADVISORY_TEXT:
                             # 没测量不等于不能按计划出行；不要用“不执行”把
-                            # 正常公共交通段从正式时间线里打掉。
-                            route_text = "路线尚未测量（未计入总里程）；出发前用导航确认"
+                            # 正常交通段从正式时间线里打掉。铁路以 12306 为准，
+                            # 不引用综合公交估算，也不计入里程/耗时统计。
+                            route_text = _ROUTE_ADVISORY_TEXT[reason]
                         else:
                             route_warning = _ROUTE_WARNING_TEXT.get(
                                 str(reason),
-                                "路线资料待核实，未计入总里程；出发前用导航确认即可。",
+                                "路线资料待核实，未计入路线统计；出发前用导航确认即可。",
                             )
                 else:
                     route_text = _route_of(item, records)
@@ -981,10 +1115,34 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
             parts.append(f"{'预计 ' if nights.get('status') != 'confirmed' else ''}"
                          f"{nights['value']} 晚")
         route = (facts.get("route") or {})
+        distance_count = int(route.get("distance_count") or 0)
+        duration_count = int(route.get("duration_count") or 0)
+        route_km = round(float(route.get("verified_total_km") or 0), 1)
+        route_minutes = round(float(route.get("verified_total_minutes") or 0))
+        measured_details = []
+        if distance_count:
+            measured_details.append(f"{distance_count} 段有里程，合计约 {route_km:g} 公里")
+        if duration_count:
+            measured_details.append(f"{duration_count} 段有耗时，合计约 {route_minutes:g} 分钟")
         if route.get("status") == "complete":
-            total_km = round(float(route.get("verified_total_km") or 0))
-            if total_km > 0:
-                parts.append(f"路线约 {total_km} 公里")
+            verified_count = int(route.get("verified_count") or 0)
+            advisory_count = int(route.get("advisory_count") or 0)
+            if measured_details:
+                if route.get("region_level_only"):
+                    parts.append("路线耗时已估算（区域级）")
+                elif not distance_count:
+                    parts.append("路线耗时已估算（" + "，".join(measured_details) + "）")
+                else:
+                    coverage = ("全程交通段" if verified_count
+                                and verified_count == int(route.get("transport_count") or 0)
+                                and not advisory_count and not route.get("unverified")
+                                else f"{verified_count} 段已测量，非全程合计")
+                    parts.append(f"路线估算（{coverage}）：" + "，".join(measured_details))
+                if advisory_count:
+                    rail_count = int(route.get("rail_advisory_count") or 0)
+                    suffix = (f"（铁路 {rail_count} 段以 12306 为准）" if rail_count
+                              else "")
+                    parts.append(f"另有 {advisory_count} 段未纳入测量{suffix}")
             elif route.get("region_level_only"):
                 parts.append("路线耗时已估算（区域级）")
             elif int(route.get("region_endpoint_count") or 0) > 0:
@@ -997,16 +1155,24 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
         elif route.get("status") == "unverified_source":
             parts.append("路线来源未核实")
         elif route.get("status") == "advisory_only":
-            parts.append("部分步行、铁路或航班路段未纳入路线里程统计")
+            if int(route.get("rail_advisory_count") or 0):
+                parts.append("铁路以 12306 为准，未纳入路线里程/耗时统计")
+            else:
+                parts.append("部分步行、铁路或航班路段未纳入路线里程统计")
         elif route.get("status") in {"partial", "unavailable", "mixed_provenance"}:
             count = len(route.get("unverified") or [])
             if route.get("provider_verified_count"):
-                provider_km = round(float(route.get("provider_total_km") or 0))
-                if provider_km > 0:
-                    parts.append(f"已获取地图路线约 {provider_km} 公里（{count} 段待核实）")
-                else:
-                    parts.append(f"已获取地图路线 {int(route.get('provider_verified_count') or 0)} 段"
-                                 f"（{count} 段待核实）")
+                provider_count = int(route.get("provider_verified_count") or 0)
+                details = []
+                if distance_count:
+                    provider_km = round(float(route.get("provider_total_km") or 0), 1)
+                    if provider_km > 0:
+                        details.append(f"{distance_count} 段有里程，约 {provider_km:g} 公里")
+                if duration_count:
+                    details.append(f"{duration_count} 段有耗时")
+                detail_text = ("：" + "，".join(details)) if details else ""
+                parts.append(f"已获取地图路线 {provider_count} 段{detail_text}"
+                             f"（{count} 段待核实）")
             elif route.get("synthetic_count"):
                 parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
                              "（未调用真实地图服务）")
@@ -1014,7 +1180,11 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                 parts.append("路线待核实")
     companion = _requirement_value(requirements, "companion_count")
     if companion:
-        parts.append(f"{companion} 人")
+        companion_text = str(companion).strip()
+        if companion_text and not companion_text.endswith("人"):
+            companion_text += " 人"
+        if companion_text:
+            parts.append(companion_text)
     mode = _human_value("travel_mode", _requirement_value(requirements, "travel_mode"))
     if mode:
         parts.append(str(mode))

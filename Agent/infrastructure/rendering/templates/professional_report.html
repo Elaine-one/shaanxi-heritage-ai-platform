@@ -260,7 +260,14 @@ font-size:11px;letter-spacing:.08em;line-height:1}
 align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;
 background:var(--atlas-color,#9c3d2e);color:#fff;border:2px solid #fbf8f1;
 font-family:var(--sans);font-size:11.5px;font-weight:600;line-height:1;
-box-shadow:0 2px 6px rgba(70,50,25,.18)}
+box-shadow:0 2px 6px rgba(70,50,25,.18);z-index:2}
+.atlas-pin-label{position:absolute;transform:translate(-50%,10px);z-index:3;
+max-width:118px;padding:2px 6px;border-radius:4px;background:rgba(251,248,242,.92);
+border:1px solid var(--line-soft);color:var(--ink-soft);font-family:var(--sans);
+font-size:10px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+pointer-events:none}
+.atlas-leg{display:block;color:var(--muted);font-family:var(--sans);font-size:10.5px;
+line-height:1.5;margin-top:1px}
 .atlas-caption{margin:7px 0 0;color:var(--muted);font-size:10.5px;line-height:1.65}
 .atlas-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));
 gap:12px 24px;margin-top:12px}
@@ -338,6 +345,8 @@ vertical-align:top}
 background:var(--paper-light);color:var(--ink-soft)}
 
 /* 行前准备 */
+.prepare-priority{margin:0 0 12px;padding:8px 12px;border-left:3px solid var(--accent);
+background:var(--paper-light);color:var(--ink-soft);font-size:12.5px;line-height:1.7}
 .prepare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;
 border-top:1px solid var(--line);padding-top:22px}
 .prepare-col{background:var(--card);border:1px solid var(--line);border-radius:10px;
@@ -410,6 +419,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .cover-board-stops{font-size:13.5px}
   .atlas-canvas{aspect-ratio:4/3}
   .atlas-pin{width:22px;height:22px;font-size:10.5px;border-width:1.5px}
+  .atlas-pin-label{display:none}
   .atlas-legend{grid-template-columns:1fr;gap:10px}
   .schedule li{grid-template-columns:1fr;gap:2px}
   .schedule time{display:flex;align-items:center;gap:5px}
@@ -503,6 +513,9 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .atlas-map{break-inside:avoid}
   .atlas-canvas{aspect-ratio:760/240}
   .atlas-pin{width:6.2mm;height:6.2mm;font-size:8.5pt;border-width:1.2pt}
+  .atlas-pin-label{font-size:6.5pt;max-width:30mm;transform:translate(-50%,4mm);
+  padding:0.4mm 1.2mm;line-height:1.25}
+  .atlas-leg{font-size:7pt;line-height:1.35}
   .atlas-north{font-size:8pt;right:3mm;top:2mm}
   .atlas-caption{font-size:8pt}
   .atlas-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:3mm 6mm}
@@ -524,6 +537,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .budget-detail{font-size:9pt;line-height:1.65}
   .budget-detail p{margin:0 0 8px}
   .budget-detail table{font-size:8.5pt}
+  .prepare-priority{font-size:8pt;line-height:1.45;margin-bottom:2mm;padding:1.2mm 2mm}
   .prepare-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:2mm;padding-top:1.5mm;break-inside:auto}
   .prepare-col{padding:1.6mm 2.2mm 1.2mm}
   .prepare-col li,.prepare-col p{font-size:7.5pt;line-height:1.45}
@@ -599,9 +613,9 @@ color:var(--muted);font-size:11px;line-height:1.8}
           <div class="overview-main">{{overview}}</div>
           <aside class="overview-side">
             <h3>这本手册怎么用</h3>
-            <p>行程时间与顺序取自当前行程；本手册只做标记和建议，不会自行改动行程。</p>
-            <p>标着“建议”的时间表示具体场次或时段还没有官方确认，出发前请以场馆或官方渠道的排期为准。</p>
-            <p>住宿、票价和预约方式放在实用信息里，避免和每日行程重复。</p>
+            <p>先看路线与每日动线，再翻到对应日期查看时间、地点与衔接。</p>
+            <p>标着“建议”的时间表示场次或时段还未确认，出发前以场馆或官方排期为准。</p>
+            <p>住宿、交通查证与预算集中在后半本，方便出发前统一确认。</p>
           </aside>
         </div>
         <div class="route-line" aria-label="路线骨架">{{route_line}}</div>
@@ -625,7 +639,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
           <p class="section-index">03 · 实用信息</p>
           <h2 id="practicalTitle">实用信息与位置</h2>
         </div>
-        <p class="section-lede">路线状态、地点位置、住宿建议与实际交通方式分开展示，避免把建议当成已确认预订。</p>
+        <p class="section-lede">位置示意、交通查证、住宿与非遗看点集中在这里，方便出发前统一核对。</p>
       </div>
       <div class="section-body">{{practical}}{{supplementary}}</div>
     </section>
@@ -636,12 +650,12 @@ color:var(--muted);font-size:11px;line-height:1.8}
           <p class="section-index">04 · 预算</p>
           <h2 id="budgetTitle">预算框架</h2>
         </div>
-        <p class="section-lede">先看总额，再看交通、住宿、门票和餐饮的分配口径。</p>
+        <p class="section-lede">先看预算口径与已明确的价格，再按交通、住宿、门票和餐饮判断哪里需要预留。</p>
       </div>
       <div class="section-body">
         <div class="budget">
           <div>
-            <div class="budget-total">{{budget_total}}<small>行程预算</small></div>
+            <div class="budget-total">{{budget_total}}<small>你的预算口径</small></div>
             <p class="budget-note">{{budget_note}}</p>
           </div>
           <div class="budget-detail">{{budget}}</div>
@@ -655,12 +669,12 @@ color:var(--muted);font-size:11px;line-height:1.8}
           <p class="section-index">05 · 出行准备</p>
           <h2 id="prepareTitle">行前准备与确认</h2>
         </div>
-        <p class="section-lede">固定行前动作和需要你确认的事项分开；不确定的信息保留为缺口。</p>
+        <p class="section-lede">先处理会影响成行的预约、票务与交通，再补齐其余准备；不确定的信息保留为缺口。</p>
       </div>
       <div class="section-body">{{prepare}}</div>
     </section>
 
-    <p class="system-note"><strong>使用说明</strong>：本手册根据当前行程与公开资料整理。开放时间、票价、预约政策和场次安排可能变化，出发前请以官方渠道为准；路线与位置示意不替代导航地图。</p>
+    <p class="system-note"><strong>使用说明</strong>：开放时间、票价、预约与场次可能变化，出发前请以官方渠道为准；位置与路线为示意，不替代导航地图。</p>
 
     <footer class="footer">
       <div>

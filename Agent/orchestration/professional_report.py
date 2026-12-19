@@ -15,10 +15,10 @@ from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
 from Agent.orchestration.simplified_report import (
-    _ASSESSMENT_LABELS,
     _human_value,
     _markdown_html,
     _requirement_value,
+    assessment_label,
     ReportSections,
 )
 
@@ -26,6 +26,10 @@ PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-2"
 _INTERNAL_TERMS = (
     ("本会话路线查询", "地图路线查询"),
     ("本会话天气查询", "天气预报查询"),
+    ("平台路线估算", "路线估算"),
+    ("平台知识库", "现有资料"),
+    ("平台估算", "路线估算"),
+    ("平台资料", "现有资料"),
     ("本会话", "本次行程"),
     ("工作稿", "行程"),
     ("研究记录", "资料"),
@@ -56,13 +60,20 @@ def professional_report_script_csp_source() -> str:
 
 
 def _day_stops(day: dict) -> list[str]:
-    stops = []
+    """当日动线站点：优先核心体验/地点，餐饮与住宿作为补充，避免封面只剩三餐。"""
+    primary: list[str] = []
+    secondary: list[str] = []
     for item in day.get("items") or ():
-        if item.get("kind") in {"transport", "rest", "lodging", "optional"}:
+        kind = item.get("kind")
+        if kind in {"transport", "rest", "optional"}:
             continue
         label = str(item.get("place") or item.get("title") or "").strip()
-        if label and label not in stops:
-            stops.append(label)
+        if not label:
+            continue
+        target = primary if kind in {"heritage", "poi"} else secondary
+        if label not in target:
+            target.append(label)
+    stops = primary + [label for label in secondary if label not in primary]
     if not stops:
         for item in day.get("items") or ():
             label = str(item.get("title") or "").strip()
@@ -290,38 +301,62 @@ def _route_summary(facts) -> str:
     route = (facts or {}).get("route") or {}
     status = route.get("status")
     provider_count = int(route.get("provider_verified_count") or 0)
+    verified_count = int(route.get("verified_count") or 0)
+    transport_count = int(route.get("transport_count") or 0)
+    distance_count = int(route.get("distance_count") or 0)
+    duration_count = int(route.get("duration_count") or 0)
     provider_km = float(route.get("provider_total_km") or 0)
-    total_minutes = int(round(float(route.get("verified_total_minutes") or 0)))
+    total_km = float(route.get("verified_total_km") or 0)
+    total_minutes = float(route.get("verified_total_minutes") or 0)
     advisory_count = int(route.get("advisory_count") or 0)
+    rail_count = int(route.get("rail_advisory_count") or 0)
     unverified = route.get("unverified") or []
     region_only = bool(route.get("region_level_only"))
+    measured = []
+    if distance_count:
+        measured.append(f"{distance_count} 段有里程，合计约 {total_km:g} 公里")
+    if duration_count:
+        measured.append(f"{duration_count} 段有耗时，合计约 {total_minutes:g} 分钟")
+    measured_text = "，".join(measured)
     if status == "complete":
-        details = []
-        if provider_km > 0:
-            details.append(f"约 {provider_km:g} 公里")
-        if total_minutes > 0:
-            details.append(f"耗时合计约 {total_minutes} 分钟")
-        suffix = f"（{'，'.join(details)}）" if details else ""
+        scope = ("覆盖行程全部交通段"
+                 if verified_count and verified_count == transport_count
+                 and not advisory_count and not unverified
+                 else f"仅统计已测量的 {verified_count} 段，不代表全程合计")
         boundary = ("起终点为城市/区域级估算，不含站点、线路与班次"
                     if region_only else "不含实时班次与换乘")
-        extra = f"；另有 {advisory_count} 段步行等未计入测量" if advisory_count else ""
-        return (f"地图路线估算已获取：{provider_count} 段{suffix}；{boundary}{extra}。"
-                "出发前请用导航与官方班次确认。")
+        text = f"地图路线估算 {verified_count} 段"
+        if measured_text:
+            text += f"（{measured_text}）"
+        text += f"；{scope}；{boundary}。"
+        if advisory_count:
+            rail_note = (f"铁路 {rail_count} 段以 12306 为准" if rail_count
+                         else "步行/铁路/航班等段未测量")
+            text += f"另有 {advisory_count} 段未纳入统计（{rail_note}）。"
+        return text
     if status in {"partial", "unavailable", "mixed_provenance"}:
         if provider_count:
-            details = f"约 {provider_km:g} 公里" if provider_km > 0 else "已有耗时估算"
-            text = (f"已获取地图路线估算 {provider_count} 段（{details}）；"
-                    f"另有 {len(unverified)} 段路线待核实，不计入总里程。")
+            details = []
+            if distance_count:
+                details.append(f"{distance_count} 段有里程，约 {provider_km:g} 公里")
+            if duration_count:
+                details.append(f"{duration_count} 段有耗时")
+            detail_text = f"（{'，'.join(details)}）" if details else ""
+            text = (f"已获取地图路线估算 {provider_count} 段{detail_text}；"
+                    f"另有 {len(unverified)} 段路线待核实，不计入统计。")
         else:
-            text = f"路线尚未核验：{len(unverified)} 段路线待核实，不计入总里程。"
+            text = f"路线尚未核验：{len(unverified)} 段路线待核实，不计入统计。"
         if unverified:
             sample = "；".join(
                 f"第 {row.get('day')} 天「{row.get('title')}」" for row in unverified[:3])
             text += f"例如：{sample}。"
-        return text + "出发前用导航确认即可。"
+        return text
     if status == "advisory_only":
-        return ("步行、铁路或航班等路段未纳入路线里程测量；班次与换乘请以官方渠道为准，"
-                "出发前用地图应用确认。")
+        if rail_count:
+            return ("铁路车次与时长以 12306 为准，未纳入路线里程与耗时统计；"
+                    "其余路段请以地图应用确认。")
+        return ("步行、铁路或航班等路段未纳入路线里程测量；"
+                "班次与换乘请以官方渠道为准。")
     if status == "not_applicable":
         return "本行程没有需要单独测量的长途路线；市内移动请以地图应用确认。"
     if status == "synthetic_only":
@@ -344,9 +379,9 @@ def _lodging_summary(facts) -> str:
         if status == "confirmed":
             return "行程已列入住宿；预订状态以订单为准。"
         if status == "partial":
-            return ("住宿夜次尚未完整覆盖；以下为区域建议，预订与房态以实际订单为准，"
+            return ("住宿夜次尚未完整覆盖；以下为区域建议，"
                     "未列入行程的夜次请自行核实。")
-        return "尚未选定具体酒店。本手册只给区域建议，不代订、不报价。"
+        return "尚未选定具体酒店；以下为区域建议，预订以实际订单为准。"
     stayed = []
     for stay in lodging.get("stays") or []:
         place = str(stay.get("place") or "").strip()
@@ -391,7 +426,7 @@ def _lodging_summary(facts) -> str:
             lead = f"预计 {expected} 晚住宿尚未选定具体酒店（{body}）。"
         else:
             lead = f"住宿覆盖 {expected} 晚：{body}。"
-    return lead + "本手册只提供区域/候选建议，不代订，预订与房态以实际订单为准。"
+    return lead + ("" if "预订" in lead else "预订与房态以实际订单为准。")
 
 
 from urllib.parse import quote as url_quote
@@ -591,7 +626,8 @@ def _heritage_facts_html(facts) -> str:
         name = html_lib.escape(str(row["name"]), quote=True)
         chips = []
         for key, label in (("category", "类别"), ("level", "级别"),
-                           ("region", "地区"), ("batch", "批次")):
+                           ("batch", "批次"), ("region", "地区"),
+                           ("protection_unit", "保护单位")):
             value = str(row.get(key) or "").strip()
             if value:
                 chips.append(
@@ -612,13 +648,12 @@ def _heritage_facts_html(facts) -> str:
             f'<h4>{name}</h4></header>'
             + (f'<ul class="heritage-meta">{"".join(chips)}</ul>' if chips else '')
             + (f'<div class="heritage-notes">{"".join(notes)}</div>' if notes else '')
-            + '<p class="heritage-caveat">项目身份与背景来自平台已绑定非遗资料，'
-              '未与官方名录独立核验；项目存在不代表当地当天有演出、开放体验或可预约场次，'
-              '出发前请以官方渠道确认。</p></article>')
+            + '<p class="heritage-caveat">项目身份与背景来自现有资料，尚未逐项与官方名录核对；'
+              '项目存在不等于当天有演出或可预约场次，出发前请确认官方排期。</p></article>')
     return ('<div class="practical-block heritage-facts">'
             '<div class="block-head"><h3>非遗项目资料</h3>'
-            '<p class="block-lede">行程中已绑定的非遗项目背景与看点，'
-            '帮助理解体验内容；具体开放、演出与预约以官方渠道为准。</p></div>'
+            '<p class="block-lede">文化背景、艺术特色与现场看点，帮助理解体验内容；'
+            '演出与预约以官方渠道为准。</p></div>'
             f'<div class="heritage-grid">{"".join(cards)}</div></div>')
 
 
@@ -673,15 +708,26 @@ def _map_atlas_html(days: list[dict], facts) -> str:
     for day in days or ():
         stops: list[dict] = []
         seen: set[str] = set()
+        pending_route = ""
         for item in day.get("items") or ():
-            if item.get("kind") in {"transport", "rest", "optional"}:
+            if item.get("kind") == "transport":
+                route_text = str(item.get("route") or "").strip()
+                if route_text:
+                    pending_route = route_text
+                continue
+            if item.get("kind") in {"rest", "optional"}:
+                continue
+            if item.get("kind") == "dining" and not str(item.get("place") or "").strip():
+                # 未定位餐饮不是地图上的地理站点，避免示意图被“未定位”占满。
                 continue
             name = str(item.get("place") or item.get("title") or "").strip()
             if not name or name in seen:
                 continue
             seen.add(name)
             coord = _valid_coord(places.get(name))
-            stops.append({"name": name, "coord": coord})
+            stops.append({"name": name, "coord": coord,
+                          "route_from_prev": pending_route})
+            pending_route = ""
             if coord is not None:
                 all_points.append(coord)
         if stops:
@@ -761,14 +807,24 @@ def _map_atlas_html(days: list[dict], facts) -> str:
             if marker["xy"] is not None:
                 number += 1
                 x, y = marker["xy"]
+                short_name = (stop["name"] if len(stop["name"]) <= 12
+                              else stop["name"][:11] + "…")
                 pin_html.append(
                     f'<span class="atlas-pin" style="left:{x / width * 100:.2f}%;'
                     f'top:{y / height * 100:.2f}%;--atlas-color:{color}" '
-                    f'title="{html_lib.escape(stop["name"], quote=True)}">{number}</span>')
+                    f'title="{html_lib.escape(stop["name"], quote=True)}">{number}</span>'
+                    f'<span class="atlas-pin-label" style="left:{x / width * 100:.2f}%;'
+                    f'top:{y / height * 100:.2f}%">'
+                    f'{html_lib.escape(short_name, quote=True)}</span>')
+                leg = str(stop.get("route_from_prev") or "").strip()
+                if leg.startswith("路线估算："):
+                    leg = "路程 " + leg[len("路线估算："):]
+                leg_html = (f'<small class="atlas-leg">{html_lib.escape(leg, quote=True)}</small>'
+                            if leg else "")
                 legend_rows.append(
                     f'<li><span class="atlas-num" style="--atlas-color:{color}">{number}</span>'
-                    f'<span class="atlas-name">{html_lib.escape(stop["name"], quote=True)}</span>'
-                    f'{link}</li>')
+                    f'<span class="atlas-name">{html_lib.escape(stop["name"], quote=True)}'
+                    f'{leg_html}</span>{link}</li>')
             else:
                 unlocated.append(stop["name"])
         if unlocated:
@@ -795,8 +851,8 @@ def _map_atlas_html(days: list[dict], facts) -> str:
     return (
         '<figure class="atlas-map">'
         + canvas +
-        '<figcaption class="atlas-caption">位置关系示意：按已查询到的地点坐标绘制，'
-        '非地图底图、不构成导航路线；连线只表示当日先后顺序，出发前请用地图应用确认路线与位置。</figcaption>'
+        '<figcaption class="atlas-caption">位置示意：按已查询坐标标注当日先后顺序，'
+        '路段距离与时间随图例列出；出发前请用地图应用确认实际路线。</figcaption>'
         f'<div class="atlas-legend">{"".join(legend_days)}</div>'
         '</figure>')
 
@@ -806,15 +862,14 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
     atlas = _map_atlas_html(days, facts)
     if atlas:
         route_visual = atlas
-        route_lede = ("按已查询到的地点坐标呈现位置关系与当日顺序；"
-                      "未取得坐标的地点列在动线下方。")
+        route_lede = "按已查询坐标标出当日顺序；未取得坐标的地点列在图例中。"
     else:
         route_visual = (f'<figure class="route-map">{_route_map_svg(days)}'
                         f'<figcaption>{_movement_caption(days)}</figcaption></figure>')
         route_lede = _movement_caption(days)
     evidence = (
         '<div class="practical-evidence"><div class="block-head"><h3>实用信息与查证</h3>'
-        '<p class="block-lede">来源、查询时间与时效说明随文标注；固定规则与动态信息分开看。</p></div>'
+        '<p class="block-lede">来源与查询时间随文标注，固定规则和动态信息分开看。</p></div>'
         + _public_markdown(sections.practical) + '</div>'
         if sections.practical else '')
     return (
@@ -838,19 +893,55 @@ def _prepare_html(sections: ReportSections) -> str:
     uncertain = _public_markdown(sections.uncertain)
     columns = []
     if checklist.strip():
-        columns.append('<div class="prepare-col"><h3>固定行前动作</h3>'
+        columns.append('<div class="prepare-col"><h3>先做：固定行前动作</h3>'
                        f'<div class="prepare-list checklist">{checklist}</div></div>')
     if uncertain.strip():
-        columns.append('<div class="prepare-col"><h3>需要确认的事项</h3>'
+        columns.append('<div class="prepare-col"><h3>再确认：影响成行的事项</h3>'
                        f'<div class="prepare-list confirm">{uncertain}</div></div>')
     if not columns:
         columns.append('<div class="prepare-col"><h3>行前准备</h3>'
                        '<p>当前行程没有额外固定动作；出发前请核对预约、票价与天气。</p></div>')
-    return f'<div class="prepare-grid">{"".join(columns)}</div>'
+    priority = ('<p class="prepare-priority">优先确认：演出/开放场次与预约、往返车票、'
+                '包车或接送、住宿与取暖；其余按出发时间补齐。</p>'
+                if uncertain.strip() or checklist.strip() else "")
+    return f'{priority}<div class="prepare-grid">{"".join(columns)}</div>'
+
+
+def _city_from_region(region) -> str:
+    text = str(region or "").strip()
+    if "省" in text:
+        text = text.split("省", 1)[1]
+    match = re.match(r"([\u4e00-\u9fa5]{2,6}?)(?:市|地区|自治州)", text)
+    return match.group(1) if match else ""
+
+
+def _destination_label(facts, requirements=None) -> str:
+    """封面目的地：从已查询地点的行政归属统计，排除出发城市。"""
+    counts: dict[str, int] = {}
+    for row in ((facts or {}).get("places") or {}).values():
+        if not isinstance(row, Mapping):
+            continue
+        city = _city_from_region(row.get("admin_region"))
+        if city:
+            counts[city] = counts.get(city, 0) + 1
+    for row in (facts or {}).get("heritage") or ():
+        if isinstance(row, Mapping):
+            city = _city_from_region(row.get("region"))
+            if city:
+                counts[city] = counts.get(city, 0) + 1
+    departure = str(_requirement_value(requirements, "departure_location") or "").strip()
+    departure = departure.removesuffix("市")
+    candidates = [(city, count) for city, count in counts.items()
+                  if not (departure and city == departure)]
+    if not candidates:
+        candidates = list(counts.items())
+    candidates.sort(key=lambda item: (-item[1], item[0]))
+    return " · ".join(city for city, _count in candidates[:2])
 
 
 def render_professional_report_html(days: list[dict], sections: ReportSections, *,
                                     title: str, meta: str, assessment: str,
+                                    purpose: str | None = None,
                                     facts=None, requirements=None,
                                     template_path: Path | str | None = None,
                                     supplementary=None) -> str:
@@ -861,17 +952,19 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
     places = _map_places(facts)
     days_html = "".join(_handbook_day_html(day, sections, places=places)
                         for day in days)
+    destination = _destination_label(facts, requirements)
+    cover_region = f"陕西非遗 · {destination}" if destination else "陕西非遗旅行"
     replacements = {
-        "{{status}}": esc(_ASSESSMENT_LABELS.get(assessment, assessment)),
+        "{{status}}": esc(assessment_label(assessment, purpose)),
         "{{title}}": esc(title),
         "{{meta}}": esc(meta),
         "{{cover_kicker}}": esc("行程阅读版"),
-        "{{cover_region}}": esc("陕西非遗旅行"),
-        "{{cover_subtitle}}": esc("根据当前行程整理的行走手册；时间与顺序取自行程安排，"
-                                  "预约、票价与天气以官方渠道为准。"),
+        "{{cover_region}}": esc(cover_region),
+        "{{cover_subtitle}}": esc("把路线、非遗看点与行前准备收进一本小册子；"
+                                  "时间与顺序按当前行程整理。"),
         "{{cover_meta}}": _cover_meta(requirements, days),
         "{{cover_art}}": _cover_route_board_html(days),
-        "{{cover_caption}}": esc(_movement_caption(days)),
+        "{{cover_caption}}": esc("按日主题串联的行程骨架；具体时间与衔接见逐日行程。"),
         "{{cover_note}}": esc("为当前行程整理的阅读版"),
         "{{rail_brand}}": esc(title),
         "{{rail_foot}}": esc("当前行程 · 阅读版"),
@@ -893,11 +986,11 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
         "{{supplementary}}": _supplementary_html(supplementary),
         "{{budget}}": _public_markdown(sections.budget),
         "{{budget_total}}": esc(_budget_total(requirements)),
-        "{{budget_note}}": esc("预算只用于判断档位与取舍，不作为已发生的花费。"),
+        "{{budget_note}}": esc("预算按你给的口径展示；已明确的价格与待核实项分开看。"),
         "{{prepare}}": _prepare_html(sections),
         "{{footer_seal}}": esc("旅行手册"),
         "{{footer_theme}}": esc("当前行程 · 阅读版"),
-        "{{footer_note}}": esc("根据当前行程整理；开放时间、票价、预约与天气以官方渠道为准。"),
+        "{{footer_note}}": esc("根据当前行程与公开资料整理"),
         "{{script}}": PROFESSIONAL_REPORT_SCRIPT.replace("</script", "<\\/script"),
     }
     path = Path(template_path) if template_path is not None else PROFESSIONAL_TEMPLATE_PATH

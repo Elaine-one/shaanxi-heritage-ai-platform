@@ -12,7 +12,6 @@ from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
 from Agent.orchestration.professional_report import (
-    _ASSESSMENT_LABELS,
     _budget_total,
     _cover_meta,
     _day_primary,
@@ -25,6 +24,7 @@ from Agent.orchestration.professional_report import (
     _route_summary,
     _supplementary_html,
 )
+from Agent.orchestration.simplified_report import assessment_label
 
 MAGAZINE_TEMPLATE_VERSION = "travel-magazine-1"
 MAGAZINE_TEMPLATE_PATH = (
@@ -167,6 +167,7 @@ def _prepare_html(sections) -> str:
 
 def render_magazine_report_html(days: list[dict], sections, *,
                                 title: str, meta: str, assessment: str,
+                                purpose: str | None = None,
                                 facts=None, requirements=None,
                                 template_path: Path | str | None = None,
                                 supplementary=None) -> str:
@@ -177,8 +178,8 @@ def render_magazine_report_html(days: list[dict], sections, *,
     route_deck = " · ".join(dict.fromkeys(_day_primary(day) for day in days))
     replacements = {
         "{{title}}": _esc(title),
-        "{{subtitle}}": _esc(meta or "根据当前行程整理的旅行杂志；预约、票价与天气以官方渠道为准。"),
-        "{{status}}": _esc(_ASSESSMENT_LABELS.get(assessment, assessment)),
+        "{{subtitle}}": _esc(meta or "按当前行程整理的旅行杂志"),
+        "{{status}}": _esc(assessment_label(assessment, purpose)),
         "{{cover_meta}}": _cover_meta(requirements, days),
         "{{cover_route}}": _esc(route_deck),
         "{{cover_day_count}}": _esc(str(len(days))),
@@ -195,7 +196,7 @@ def render_magazine_report_html(days: list[dict], sections, *,
         "{{practical}}": _practical_html(days, facts, sections),
         "{{budget_amount}}": _esc(amount),
         "{{budget_suffix}}": _esc(suffix),
-        "{{budget_note}}": _esc("预算只用于判断档位与取舍，不作为已发生的花费。"),
+        "{{budget_note}}": _esc("预算按你给的口径展示；已明确的价格与待核实项分开看。"),
         "{{budget}}": _public_markdown(sections.budget),
         "{{prepare}}": _prepare_html(sections),
         "{{supplementary}}": _supplementary_html(supplementary),

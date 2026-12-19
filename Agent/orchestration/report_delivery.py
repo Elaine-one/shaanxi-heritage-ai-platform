@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from typing import Mapping
 
 from Agent.core.contracts import ErrorCode, EventType
@@ -19,6 +20,7 @@ from Agent.orchestration.professional_report import (
     render_professional_report_html,
 )
 from Agent.orchestration.simplified_report import (
+    assessment_label,
     assess_report as assess_simplified_report,
     build_report_days as build_simplified_days,
     build_report_meta as build_simplified_meta,
@@ -359,6 +361,11 @@ class ReportDeliveryService:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文过长，请压缩到 60000 字以内")
         clean_title = "".join(char for char in str(title or "").strip()
                               if char.isprintable())[:120] or "旅行攻略"
+        # 标题只保留行程主题；保存状态/用途由状态标签统一表达，避免标题写
+        # “（意向预览）”而状态又写“完整攻略”的冲突。
+        clean_title = re.sub(
+            r"\s*[（(]\s*(?:意向预览|最终攻略|预览|已保存)\s*[）)]\s*$",
+            "", clean_title).strip() or "旅行攻略"
         revision = self.persistence.plan_store.get_revision(
             operation["source_revision_id"], actor)
         plan_payload = revision.payload
@@ -404,14 +411,16 @@ class ReportDeliveryService:
             html = render_magazine_report_html(
                 days, sections, title=clean_title,
                 meta=build_simplified_meta(plan_payload, requirements, facts=facts),
-                assessment=assessment, facts=facts, requirements=requirements,
+                assessment=assessment, purpose=goal.purpose,
+                facts=facts, requirements=requirements,
                 supplementary=supplementary_view)
             template_version = MAGAZINE_TEMPLATE_VERSION
         else:
             html = render_professional_report_html(
                 days, sections, title=clean_title,
                 meta=build_simplified_meta(plan_payload, requirements, facts=facts),
-                assessment=assessment, facts=facts, requirements=requirements,
+                assessment=assessment, purpose=goal.purpose,
+                facts=facts, requirements=requirements,
                 supplementary=supplementary_view)
             template_version = PROFESSIONAL_TEMPLATE_VERSION
         if callable(is_cancelled) and is_cancelled():
@@ -430,11 +439,23 @@ class ReportDeliveryService:
                       "style": style,
                       "template_version": template_version,
                       "generator": "simplified-hybrid",
+                      "purpose": goal.purpose,
+                      "assessment_label": assessment_label(assessment, goal.purpose),
                       "frozen_research_cutoff": cutoff,
                       "supplementary_research": supplementary_metadata,
                       "supplementary_conflict_count": len(supplementary_conflicts),
                       "fact_provenance": {
                           "route_status": (facts.get("route") or {}).get("status"),
+                          "route_transport_count":
+                              (facts.get("route") or {}).get("transport_count", 0),
+                          "route_verified_count":
+                              (facts.get("route") or {}).get("verified_count", 0),
+                          "route_distance_count":
+                              (facts.get("route") or {}).get("distance_count", 0),
+                          "route_duration_count":
+                              (facts.get("route") or {}).get("duration_count", 0),
+                          "route_advisory_count":
+                              (facts.get("route") or {}).get("advisory_count", 0),
                           "route_provider_verified_count":
                               (facts.get("route") or {}).get("provider_verified_count", 0),
                           "route_synthetic_count":
