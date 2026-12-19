@@ -1300,3 +1300,247 @@ def test_same_value_user_confirmation_upgrades_source_without_lying():
     ])
     assert confirmed.version == draft.version + 1
     assert confirmed.requirements.entries["plan_date"]["source"] == "user_input"
+
+
+# ── inferred 来源与 basis（系统推测边界） ─────────────────────────────────
+
+class TestInferredSourceAndBasis:
+    def test_inferred_allowed_for_non_date_fields(self):
+        updated = PlanningRequirements().with_update(
+            "travel_mode", "public_transport", "inferred", "model_assumption")
+        assert updated.source_of("travel_mode") == "inferred"
+        assert updated.entries["travel_mode"]["basis"] == "model_assumption"
+
+    def test_inferred_plan_date_allowed_with_basis(self):
+        updated = PlanningRequirements().with_update(
+            "plan_date", "2026-12-26", "inferred", "weekend_range")
+        assert updated.source_of("plan_date") == "inferred"
+        assert updated.entries["plan_date"]["basis"] == "weekend_range"
+
+    def test_basis_only_allowed_on_inferred(self):
+        with pytest.raises(FieldSpecError, match="仅适用于 inferred"):
+            PlanningRequirements().with_update(
+                "travel_mode", "charter", "user_input", "model_assumption")
+        with pytest.raises(FieldSpecError, match="仅适用于 inferred"):
+            PlanningRequirements().with_update(
+                "plan_date", "2026-12-26", "default", "weekend_range")
+
+    @pytest.mark.parametrize("basis", [
+        "weekend", "Weekend_Range", "weekend_range ", "", 123, "day_range!",
+        "x" * 41,
+    ])
+    def test_basis_outside_controlled_vocabulary_rejected(self, basis):
+        with pytest.raises(FieldSpecError, match="受控词表"):
+            PlanningRequirements().with_update(
+                "travel_days", 2, "inferred", basis)
+
+    def test_storage_round_trip_keeps_basis(self):
+        req = (PlanningRequirements()
+               .with_update("plan_date", "2026-12-26", "inferred", "weekend_range")
+               .with_update("travel_days", 2, "inferred", "day_range"))
+        restored = PlanningRequirements.from_storage(req.as_storage_dict())
+        assert restored == req
+        assert restored.entries["plan_date"]["basis"] == "weekend_range"
+        assert restored.entries["travel_days"]["basis"] == "day_range"
+
+    def test_legacy_storage_without_basis_loads(self):
+        """旧存储条目没有 basis：正常加载，投影不补 basis。"""
+        legacy = {"travel_days": {"value": 2, "source": "inferred"}}
+        old = PlanningRequirements.from_storage(legacy)
+        assert old.value_of("travel_days") == 2
+        assert old.source_of("travel_days") == "inferred"
+        assert "basis" not in old.as_storage_dict()["travel_days"]
+
+
+class TestSourcePriority:
+    """低来源（default/inferred）永不覆盖用户明确来源。"""
+
+    def test_inferred_never_overrides_user_input(self):
+        req = PlanningRequirements().with_update("travel_days", 3, "user_input")
+        assert req.with_update(
+            "travel_days", 4, "inferred", "day_range") is req
+        assert req.value_of("travel_days") == 3
+
+    def test_default_never_overrides_choice_card(self):
+        req = PlanningRequirements().with_update(
+            "travel_mode", "charter", "choice_card")
+        assert req.with_update("travel_mode", "self_driving", "default") is req
+
+    def test_inferred_over_default_allowed(self):
+        req = PlanningRequirements({
+            "plan_date": {"value": "2026-09-17", "source": "default"}})
+        updated = req.with_update(
+            "plan_date", "2026-12-26", "inferred", "weekend_range")
+        assert updated is not req
+        assert updated.value_of("plan_date") == "2026-12-26"
+
+    def test_user_input_overrides_inferred_and_drops_basis(self):
+        req = PlanningRequirements().with_update(
+            "travel_days", 2, "inferred", "weekend_range")
+        updated = req.with_update("travel_days", 3, "user_input")
+        assert updated.value_of("travel_days") == 3
+        assert updated.source_of("travel_days") == "user_input"
+        assert "basis" not in updated.entries["travel_days"]
+
+
+class TestClearInferredEntries:
+    def test_without_field_removes_entry(self):
+        req = PlanningRequirements().with_update(
+            "travel_days", 2, "inferred", "weekend_range")
+        cleared = req.without_field("travel_days")
+        assert cleared.value_of("travel_days") is None
+        assert "travel_days" not in cleared.as_storage_dict()
+
+    def test_without_missing_field_returns_same_object(self):
+        req = PlanningRequirements()
+        assert req.without_field("travel_days") is req
+
+    def test_clear_update_removes_field_and_bumps_version(self):
+        draft = _draft(favorites=[_entry()])
+        seeded = apply_field_updates(draft, [
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        cleared = apply_field_updates(
+            seeded, [{"field": "travel_days", "clear": True}])
+        assert cleared.requirements.value_of("travel_days") is None
+        assert cleared.version == seeded.version + 1
+
+    def test_same_inferred_value_does_not_bump_version(self):
+        draft = _draft(favorites=[_entry()])
+        first = apply_field_updates(draft, [
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        repeat = apply_field_updates(first, [
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        assert repeat.version == first.version
+
+    def test_basis_change_bumps_version(self):
+        draft = _draft(favorites=[_entry()])
+        first = apply_field_updates(draft, [
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        changed = apply_field_updates(first, [
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "model_assumption"},
+        ])
+        assert changed.version == first.version + 1
+
+
+class TestInferredReadinessNotes:
+    """摘要对系统推测诚实标注：可修改、尚未确认。"""
+
+    def test_inferred_date_and_days_annotated(self):
+        draft = _draft(favorites=[_entry()])
+        updated = apply_field_updates(draft, [
+            {"field": "plan_date", "value": "2026-12-26", "source": "inferred",
+             "basis": "weekend_range"},
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        lines = compute_readiness(updated).summary_lines
+        assert next(
+            l for l in lines if l.startswith("出发日期")
+        ) == "出发日期：2026-12-26（系统推测，尚未确认，可修改）"
+        assert next(
+            l for l in lines if l.startswith("行程天数")
+        ) == "行程天数：2（系统推测，尚未确认，可修改）"
+
+    def test_inferred_enum_annotated(self):
+        draft = _draft(favorites=[_entry()])
+        updated = apply_field_updates(draft, [
+            {"field": "travel_mode", "value": "public_transport",
+             "source": "inferred", "basis": "model_assumption"},
+        ])
+        line = next(
+            l for l in compute_readiness(updated).summary_lines
+            if l.startswith("出行方式"))
+        assert "公共交通" in line and "系统推测" in line
+
+    def test_default_date_note_unchanged(self):
+        draft = _draft(today=date(2026, 9, 16))
+        line = next(
+            l for l in compute_readiness(draft).summary_lines
+            if l.startswith("出发日期"))
+        assert line == "出发日期：2026-09-17（暂按默认安排，可随时修改）"
+
+    def test_inferred_critical_field_keeps_not_ready_and_asks_card(self):
+        """关键路线条件只有系统推测时不能 READY，选卡仍需确认该字段。"""
+        draft = apply_field_updates(_draft(favorites=[_entry()]), [
+            {"field": "departure_location", "value": "西安市区", "source": "user_input"},
+            {"field": "travel_mode", "value": "public_transport", "source": "user_input"},
+            {"field": "travel_days", "value": 2, "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        readiness = compute_readiness(draft)
+        assert readiness.ready is False
+        assert "travel_days" in readiness.missing_fields
+        assert "行程天数" in readiness.missing_labels
+        cards = build_choice_cards(draft, ())
+        assert any(card.field == "travel_days" for card in cards)
+
+        confirmed = apply_field_updates(draft, [
+            {"field": "travel_days", "value": 2, "source": "user_input"},
+        ])
+        assert compute_readiness(confirmed).ready is True
+        assert confirmed.status is PlanningDraftStatus.READY
+
+    def test_clear_and_write_same_field_in_one_batch_write_wins(self):
+        draft = apply_field_updates(_draft(), [
+            {"field": "plan_date", "value": "2026-12-19", "source": "inferred",
+             "basis": "weekend_range"},
+        ])
+        updated = apply_field_updates(draft, [
+            {"field": "plan_date", "value": "2027-01-05", "source": "user_input"},
+            {"field": "plan_date", "clear": True},
+        ])
+        assert updated.requirements.value_of("plan_date") == "2027-01-05"
+        assert updated.requirements.source_of("plan_date") == "user_input"
+
+    def test_ignored_inferred_update_does_not_touch_companion_fields(self):
+        """低来源被 with_update 忽略时不算真实改动：不触发一致性归一误报/改写。"""
+        base = _draft()
+        legacy = PlanningDraft(
+            draft_id=base.draft_id, thread_id=base.thread_id,
+            actor_user_id=base.actor_user_id, status=base.status,
+            requirements=PlanningRequirements({
+                "companion_group": {"value": "solo", "source": "user_input"},
+                "companion_count": {"value": 2, "source": "user_input"},
+            }),
+            manual_preferences=base.manual_preferences,
+            favorite_preferences=base.favorite_preferences,
+            version=base.version, created_at=base.created_at,
+            updated_at=base.updated_at,
+        )
+        updated = apply_field_updates(legacy, [
+            {"field": "companion_count", "value": 5, "source": "inferred",
+             "basis": "model_assumption"},
+            {"field": "companion_group", "value": "solo", "source": "inferred",
+             "basis": "model_assumption"},
+        ])
+        assert updated is legacy
+        assert updated.requirements.value_of("companion_count") == 2
+
+
+class TestInferredCompanionGroup:
+    def test_inferred_group_does_not_fight_user_count(self):
+        """推测人群不对抗用户明确人数：矛盾时保留人数、不拒绝、不改写。"""
+        updated = apply_field_updates(_draft(), [
+            {"field": "companion_count", "value": 3, "source": "user_input"},
+            {"field": "companion_group", "value": "couple", "source": "inferred",
+             "basis": "model_assumption"},
+        ])
+        assert updated.requirements.value_of("companion_count") == 3
+        assert updated.requirements.source_of("companion_group") == "inferred"
+
+    def test_inferred_group_derives_count_as_inferred(self):
+        updated = apply_field_updates(_draft(), [
+            {"field": "companion_group", "value": "couple", "source": "inferred",
+             "basis": "model_assumption"},
+        ])
+        assert updated.requirements.value_of("companion_count") == 2
+        assert updated.requirements.source_of("companion_count") == "inferred"

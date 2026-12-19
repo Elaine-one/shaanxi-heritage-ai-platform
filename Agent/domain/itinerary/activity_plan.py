@@ -100,7 +100,14 @@ class Activity(Value):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=1000)
     place: Place | None = None
-    start_time: str | None = None
+    start_time: str | None = Field(default=None, description=(
+        "建议开始时刻 HH:MM（24 小时制）。与已确认场次/班次区分：用户未定日期时"
+        "可写合理建议时段，但不得把推测写成已确认演出、开放或班次时间；"
+        "无法给出具体时刻时用 time_note 说明建议时段或待核实原因。"))
+    time_note: str | None = Field(default=None, max_length=160, description=(
+        "无具体 start_time 时的时间说明：建议时段（如“建议上午出发，班次待查”）、"
+        "证据不足（如“演出场次未公布，待核实”）或有意灵活安排；"
+        "与 start_time 二选一即可，不得虚构已确认场次/班次/开放时间。"))
     duration_minutes: int | None = Field(default=None, ge=0)
     provenance: Provenance
     heritage_id: str | None = None
@@ -1097,7 +1104,8 @@ class ActivityPlan(Value):
                                       and item.lodging_arrangement in {"area", "self_arranged", "none"})
                     if not lodging_region:
                         missing.append("place")
-                if "start_time" in fields and item.start_time is None:
+                if ("start_time" in fields and item.start_time is None
+                        and not str(item.time_note or "").strip()):
                     missing.append("start_time")
                 if missing:
                     gaps.append({"day": day.day_index, "activity_id": item.activity_id,

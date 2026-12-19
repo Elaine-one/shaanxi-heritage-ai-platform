@@ -44,7 +44,16 @@ def travel_assistant_core_instruction() -> str:
 
 def travel_assistant_date_reminder() -> str:
     """动态日期 reminder：独立消息通道，原位替换不破坏静态核前缀。"""
-    return f"今天是 {date.today().isoformat()}。"
+    today = date.today()
+    weekday = "周" + "一二三四五六日"[today.weekday()]
+    return (
+        f"今天是 {today.isoformat()}（{weekday}）。"
+        "用户模糊的时间表达（如「找个周末」「玩几天」）只能作为建议处理，"
+        "并向用户说明是按什么推测的、可以调整；不要把自己的推断写成用户明确条件，"
+        "也不要据此宣称行程已经排好。确需按推测推进时，把推测值放进 "
+        "start_planning / update_draft 的 assumptions 中声明，系统会以"
+        "「系统推测，可修改」标注保存；用户原话明确说过的条件才放 fields。"
+    )
 
 
 def travel_assistant_instruction() -> str:

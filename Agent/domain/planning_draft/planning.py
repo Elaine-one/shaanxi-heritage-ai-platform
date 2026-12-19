@@ -47,6 +47,7 @@ __all__ = [
     "TravelPlanningCoordinator",
     "REQUIRED_FIELD_NAMES",
     "FIELD_LABELS",
+    "FIELD_SOURCE_BASES",
     "INTEREST_LABELS",
     "HERITAGE_ID_PATTERN",
     "validate_heritage_id",
@@ -229,7 +230,27 @@ _INT_RANGES: Mapping[str, tuple[int, int]] = {
     "companion_count": (1, 50),
 }
 
-_FIELD_SOURCES = frozenset({"user_input", "choice_card", "default"})
+#: 字段来源词表。``inferred`` 只能由服务端/工具内部产生（模型工具层把
+#: 无用户明确证据的值自动降级为 inferred，并在摘要标注"系统推测"）；
+#: API 客户端仍只能提交 ``user_input`` / ``choice_card``。
+_FIELD_SOURCES = frozenset(
+    {"user_input", "choice_card", "default", "inferred"})
+
+#: 用户明确来源：只有这两类代表"用户决定"；低来源（default/inferred）
+#: 永不覆盖它们。
+_CONFIRMED_SOURCES = frozenset({"user_input", "choice_card"})
+#: 服务端产生来源：优先级低于用户明确来源（见 ``with_update``）。
+_SERVER_SOURCES = frozenset({"default", "inferred"})
+
+#: ``inferred`` 条目可选 ``basis`` 的受控词表（短字符串；仅 inferred 使用，
+#: 记录推测依据，供摘要与否定清除按依据定位）。API 客户端不能提交
+#: inferred；模型经工具 ``assumptions`` 显式声明推测时也受此词表约束。
+FIELD_SOURCE_BASES = frozenset({
+    "weekend_range",     # 按"找个周末"类周末意图推断（下一完整周末）
+    "relative_day",      # 按今天/明天/周X 等相对日期推断
+    "day_range",         # 按"3到5天"类天数范围推断
+    "model_assumption",  # 模型常识假设（用户原话无对应证据）
+})
 
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -332,6 +353,17 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
 def default_plan_date(today: date) -> str:
     """默认出发日期 = 明日（ISO）。可追踪：草稿记录来源 ``default``。"""
     return (today + timedelta(days=1)).isoformat()
+
+
+def _validate_basis(source: str, basis: Any) -> str:
+    """``basis`` 仅允许出现在 ``inferred`` 条目且取值受控。"""
+    if source != "inferred":
+        raise FieldSpecError("basis 仅适用于 inferred 来源")
+    if (not isinstance(basis, str) or not basis
+            or len(basis) > 40 or not re.fullmatch(r"[a-z][a-z0-9_]*", basis)
+            or basis not in FIELD_SOURCE_BASES):
+        raise FieldSpecError("推测依据（basis）不在受控词表内")
+    return basis
 
 
 def validate_controlled_field_value(field: str, value: Any, source: str) -> Any:
@@ -519,7 +551,9 @@ class PlanningRequirements:
     """已收集字段及其来源（不可变值对象；仅存已设置字段）。
 
     ``entries``：``{field: {"value": …, "source": user_input|choice_card|
-    default}}``；更新即产生新实例，不改原对象（草稿版本链语义）。
+    default|inferred}}``；``inferred`` 条目可附带可选 ``basis``（推测依据，
+    见 ``FIELD_SOURCE_BASES``）；更新即产生新实例，不改原对象（草稿版本
+    链语义）。旧存储条目没有 ``basis``（``from_storage`` 兼容）。
     """
 
     __slots__ = ("_entries",)
@@ -527,13 +561,25 @@ class PlanningRequirements:
     def __init__(self, entries: Mapping[str, Any] | None = None) -> None:
         checked: dict[str, dict[str, Any]] = {}
         for field, payload in (entries or {}).items():
-            if not isinstance(payload, Mapping) or set(payload) != {"value", "source"}:
+            if not isinstance(payload, Mapping):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="字段记录结构不合法",
+                )
+            keys = set(payload)
+            if (not {"value", "source"} <= keys
+                    or keys - {"value", "source", "basis"}):
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.VALIDATION_ERROR,
                     message="字段记录结构不合法",
                 )
             value = _validate_field_value(field, payload["value"], payload["source"])
-            checked[field] = {"value": value, "source": payload["source"]}
+            entry: dict[str, Any] = {"value": value, "source": payload["source"]}
+            basis = payload.get("basis")
+            if basis is not None:
+                _validate_basis(payload["source"], basis)
+                entry["basis"] = basis
+            checked[field] = entry
         object.__setattr__(self, "_entries", freeze_immutable_value(checked))
 
     def __setattr__(self, name: str, value: Any) -> None:  # noqa: D105
@@ -554,18 +600,51 @@ class PlanningRequirements:
         payload = self._entries.get(field)
         return payload["source"] if payload else None
 
-    def with_update(self, field: str, value: Any, source: str) -> "PlanningRequirements":
+    def with_update(self, field: str, value: Any, source: str,
+                    basis: str | None = None) -> "PlanningRequirements":
+        """单字段更新（返回新实例；低来源永不覆盖用户明确来源）。
+
+        覆盖优先级：``user_input`` / ``choice_card`` 是用户决定，
+        ``default`` / ``inferred``（系统建议/推测）永不覆盖它们——用户新
+        的明确值可覆盖推断，系统推测只能在无用户明确值处落位。
+        """
+        if basis is not None:
+            _validate_basis(source, basis)
+        existing = self._entries.get(field)
+        if (existing is not None and source in _SERVER_SOURCES
+                and existing["source"] in _CONFIRMED_SOURCES):
+            return self
         checked = _validate_field_value(field, value, source)
         merged = dict(self._entries)
-        merged[field] = {"value": checked, "source": source}
+        entry: dict[str, Any] = {"value": checked, "source": source}
+        if basis is not None:
+            entry["basis"] = basis
+        merged[field] = entry
+        return PlanningRequirements(merged)
+
+    def without_field(self, field: str) -> "PlanningRequirements":
+        """移除字段记录（返回新实例；字段不存在时返回原对象）。
+
+        供"用户否定推断"路径清除 ``inferred`` 条目（如否定周末建议后
+        清掉 inferred 的 plan_date/travel_days）；不删除用户明确输入。
+        """
+        if field not in self._entries:
+            return self
+        if self._entries[field].get("source") != "inferred":
+            return self  # 用户明确输入/默认值不能经内部清除路径删除
+        merged = dict(self._entries)
+        del merged[field]
         return PlanningRequirements(merged)
 
     def as_storage_dict(self) -> dict[str, Any]:
-        """持久化投影（JSON 安全；unfreeze 后的结构）。"""
-        return {
-            field: {"value": payload["value"], "source": payload["source"]}
-            for field, payload in self._entries.items()
-        }
+        """持久化投影（JSON 安全；unfreeze 后的结构；basis 仅 inferred 有）。"""
+        projected: dict[str, Any] = {}
+        for field, payload in self._entries.items():
+            entry = {"value": payload["value"], "source": payload["source"]}
+            if payload.get("basis") is not None:
+                entry["basis"] = payload["basis"]
+            projected[field] = entry
+        return projected
 
     @classmethod
     def from_storage(cls, data: Mapping[str, Any]) -> "PlanningRequirements":
@@ -880,6 +959,11 @@ def ready_or_collecting(draft: PlanningDraft) -> PlanningDraftStatus:
     )
 
 
+#: 摘要中 ``inferred`` 条目的统一标注：来源诚实（推测非用户决定）且提示
+#: 可修改，避免"系统推测"被当成"用户已确认条件"。
+_INFERRED_NOTE = "（系统推测，尚未确认，可修改）"
+
+
 def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
     """规划就绪判定（缺失清单仍按固定字段序列出全部未填项）。
 
@@ -887,10 +971,19 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
     出行方式）。同行人数/预算/偏好等是非关键建议项：照常列入
     ``missing_fields``/``missing_labels`` 供提示与 Ask 使用，但不阻塞
     规划推进或草稿进入 READY。偏好来源仍用于摘要提示。
-    日期默认次日；来源为 ``default`` 时摘要明确标注可随时修改。
+    ``inferred`` 条目在摘要中明确标注"系统推测/尚未确认，可修改"；
+    日期默认次日（来源 ``default``）仍标注"建议日期，可随时修改"。
     """
     entries = draft.requirements.entries
-    missing = [f for f in _REQUIRED_FIELD_NAMES if f not in entries]
+    # 关键路线条件只有用户明确来源（user_input/choice_card）才算已确认；
+    # 系统推测（inferred）保留在摘要里但不得让草稿进入 READY，也不得
+    # 让选卡把它当作已答完跳过。
+    unconfirmed_critical = {
+        f for f in _CRITICAL_ROUTE_FIELDS
+        if f in entries and entries[f].get("source") not in _CONFIRMED_SOURCES
+    }
+    missing = [f for f in _REQUIRED_FIELD_NAMES
+               if f not in entries or f in unconfirmed_critical]
     missing_labels = [FIELD_LABELS[f] for f in missing]
     has_preference_source = bool(
         draft.manual_preferences
@@ -906,33 +999,45 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
         if not payload:
             continue
         value = payload["value"]
+        source = payload["source"]
+        inferred_note = _INFERRED_NOTE if source == "inferred" else ""
         if field == "plan_date":
-            note = "（暂按默认安排，可随时修改）" if payload["source"] == "default" else ""
+            if source == "default":
+                note = "（暂按默认安排，可随时修改）"
+            elif source == "inferred":
+                note = _INFERRED_NOTE
+            else:
+                note = ""
             summary_lines.append(f"出发日期：{value}{note}")
         elif field == "travel_mode":
             label_map = dict(_CARD_ENUM_OPTIONS["travel_mode"])
-            summary_lines.append(f"出行方式：{label_map.get(value, value)}")
+            summary_lines.append(
+                f"出行方式：{label_map.get(value, value)}{inferred_note}")
         elif field == "companion_group":
             label_map = dict(_CARD_ENUM_OPTIONS["companion_group"])
-            summary_lines.append(f"同行人群：{label_map.get(value, value)}")
+            summary_lines.append(
+                f"同行人群：{label_map.get(value, value)}{inferred_note}")
         elif field == "budget_tier":
             label_map = dict(_CARD_ENUM_OPTIONS["budget_tier"])
-            summary_lines.append(f"预算档位：{label_map.get(value, value)}")
+            summary_lines.append(
+                f"预算档位：{label_map.get(value, value)}{inferred_note}")
         elif field == "budget_range":
-            summary_lines.append(f"全程总预算范围：{value}")
+            summary_lines.append(f"全程总预算范围：{value}{inferred_note}")
         elif field == "pace":
             label_map = dict(_CARD_ENUM_OPTIONS["pace"])
-            summary_lines.append(f"节奏偏好：{label_map.get(value, value)}")
+            summary_lines.append(
+                f"节奏偏好：{label_map.get(value, value)}{inferred_note}")
         elif field == "interests":
             summary_lines.append(
                 "主题偏好：" + "、".join(
                     _INTEREST_LABELS.get(item, item) for item in value
-                )
+                ) + inferred_note
             )
         elif field == "heritage_interests":
-            summary_lines.append(FIELD_LABELS[field] + "：" + "、".join(value))
+            summary_lines.append(
+                FIELD_LABELS[field] + "：" + "、".join(value) + inferred_note)
         else:
-            summary_lines.append(f"{FIELD_LABELS[field]}：{value}")
+            summary_lines.append(f"{FIELD_LABELS[field]}：{value}{inferred_note}")
 
     if draft.manual_preferences:
         names = "、".join(p.name for p in draft.manual_preferences)
@@ -967,7 +1072,9 @@ def build_choice_cards(
     cards: list[PlanningChoiceCard] = []
     entries = draft.requirements.entries
     for field in _REQUIRED_FIELD_NAMES:
-        if field in entries:
+        if (field in entries
+                and (field not in _CRITICAL_ROUTE_FIELDS
+                     or entries[field].get("source") in _CONFIRMED_SOURCES)):
             continue
         options = _CARD_ENUM_OPTIONS.get(field)
         if options:
@@ -1006,6 +1113,8 @@ def _normalize_companion_requirements(
       缺少 ``companion_count`` 或本次明确改选了人群时，按同源补齐/更新人数，
       避免已答「情侣/夫妻」仍提示待确认，也允许用户改人设时直接切换；
     - 同一次更新同时给出矛盾的两个值，或只改人数导致与现有人群矛盾时拒绝；
+      但**模型推测**（``inferred``）的人群不得与用户明确人数对抗：矛盾时
+      保留用户人数、跳过派生（推测条目在摘要标注，可修改）；
     - 其余人群（family/friends/group）不推断人数；只有 1 人时人群应为 solo。
     """
     group = requirements.value_of("companion_group")
@@ -1013,6 +1122,8 @@ def _normalize_companion_requirements(
     expected = _COMPANION_GROUP_COUNTS.get(group)
     companion_touched = bool(
         updated_fields & {"companion_group", "companion_count"})
+    # 推测人群不派生、不对抗：人数冲突时保留用户明确值，不静默改写。
+    group_inferred = requirements.source_of("companion_group") == "inferred"
 
     def _group_source() -> str:
         source = requirements.source_of("companion_group") or "user_input"
@@ -1028,6 +1139,10 @@ def _normalize_companion_requirements(
                 # 历史草稿可能已带矛盾（旧版本无交叉校验）：仅改其它字段或
                 # 收藏时不得因此被永久卡死；真正触碰同行字段时再要求更正。
                 return requirements
+            if group_inferred:
+                # 推测人群不与用户明确人数对抗：保留用户人数，推测照实落库
+                # （摘要可见、可修改），不要求用户改人数、也不改写用户值。
+                return requirements
             if ("companion_group" in updated_fields
                     and "companion_count" not in updated_fields):
                 # 用户改选「一个人/情侣夫妻」：人群标签已给出新的人数语义，
@@ -1041,6 +1156,8 @@ def _normalize_companion_requirements(
             )
     elif count == 1 and group is not None and group != "solo":
         if not companion_touched:
+            return requirements
+        if group_inferred:
             return requirements
         raise FieldSpecError(
             "同行人数为 1 时同行人群应为「一个人」；请一并更正"
@@ -1057,8 +1174,11 @@ def apply_field_updates(
 ) -> PlanningDraft:
     """应用受控字段更新与偏好快照重建（返回新草稿；原对象不变）。
 
-    - ``updates``：``[{field, value, source}]``，逐项按 spec 校验；同行
-      人群/人数做一致性归一（见 :func:`_normalize_companion_requirements`）；
+    - ``updates``：``[{field, value, source, basis?}]``，逐项按 spec 校验
+      （``basis`` 仅 ``inferred`` 来源可用，见 ``FIELD_SOURCE_BASES``）；
+      同行人群/人数做一致性归一（见 :func:`_normalize_companion_requirements`）；
+    - ``{"field": …, "clear": True}`` 记录移除该字段（服务端在用户否定
+      推断时清除对应 ``inferred`` 条目；API 客户端经 schema 无法提交）；
     - ``manual_entries``/``favorite_entries``：由服务层从实时 allow-list
       构建（勾选 + 其余收藏）。三态语义：``None`` = 本次请求未更新勾选
       （保留草稿现值）；空序列 = 用户明确提交空勾选，全量清空（原手动
@@ -1070,21 +1190,38 @@ def apply_field_updates(
     """
     requirements = draft.requirements
     updated_fields: set[str] = set()
-    for update in updates:
+    # 先清后写：同一批里服务端清除推断值与新写入（如「不要周末了，改
+    # 1月5日」）同时出现时，明确的新写入必须赢，不能被后执行的清除删掉。
+    ordered = sorted(
+        enumerate(updates),
+        key=lambda item: (0 if item[1].get("clear") is True else 1, item[0]),
+    )
+    for _index, update in ordered:
         field = update.get("field")
         if not isinstance(field, str):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="字段更新结构不合法",
             )
+        if update.get("clear") is True:
+            before_requirements = requirements
+            requirements = requirements.without_field(field)
+            if requirements is not before_requirements:
+                updated_fields.add(field)
+            continue
         source = update.get("source")
         if not isinstance(source, str):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="字段更新结构不合法",
             )
+        before_entry = requirements.entries.get(field)
         requirements = requirements.with_update(
-            field, update.get("value"), source
+            field, update.get("value"), source, update.get("basis"),
         )
-        updated_fields.add(field)
+        # 低来源被 with_update 静默忽略时不算“真实改动”：否则后续同行
+        # 一致性归一/冲突校验会把被忽略的推测值当作已触碰字段，改写用户
+        # 已确认值或误报错。
+        if requirements.entries.get(field) != before_entry:
+            updated_fields.add(field)
     requirements = _normalize_companion_requirements(
         requirements, frozenset(updated_fields))
     manual = (
@@ -1111,12 +1248,16 @@ def apply_field_updates(
     )
     if status is not draft.status:  # 同态幂等（如 READY 内微调）不经转移表
         validate_status_transition(draft.status, status)
-    # 同值更新语义：值、偏好与就绪态都没有变化时返回原草稿（版本不推进）。
-    # 版本是乐观并发与“需求已变更”判定凭据，无意义的 +1 会让依赖版本
-    # 变化的记录（如未消解编辑失败的 stale 标记、报告来源校验）误判。
-    old_entries = {field: (payload.get("value"), payload.get("source"))
+    # 同值更新语义：值、来源、推断依据、偏好与就绪态都没有变化时返回原
+    # 草稿（版本不推进）。版本是乐观并发与“需求已变更”判定凭据，无意义
+    # 的 +1 会让依赖版本变化的记录（如未消解编辑失败的 stale 标记、报告
+    # 来源校验）误判。
+    def _entry_key(payload: Mapping[str, Any]) -> tuple[Any, Any, Any]:
+        return (payload.get("value"), payload.get("source"), payload.get("basis"))
+
+    old_entries = {field: _entry_key(payload)
                    for field, payload in draft.requirements.entries.items()}
-    new_entries = {field: (payload.get("value"), payload.get("source"))
+    new_entries = {field: _entry_key(payload)
                    for field, payload in requirements.entries.items()}
     if (status == draft.status and old_entries == new_entries
             and manual == draft.manual_preferences

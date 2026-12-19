@@ -30,7 +30,29 @@ from datetime import date
 from typing import Any, Callable, Mapping
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor, new_draft_id
-from Agent.domain.planning_draft.explicit_input import unsupported_explicit_updates
+from Agent.domain.planning_draft.explicit_input import (
+    field_evidence_state,
+    parse_evidence_intent,
+    parse_evidence_negations,
+    unsupported_field_reason,
+)
+from Agent.domain.planning_draft.planning import (
+    FIELD_CHOICE_OPTIONS,
+    FIELD_LABELS,
+    FIELD_INPUT_VALUES,
+    FIELD_SOURCE_BASES,
+    INTEREST_LABELS,
+    planning_missing_labels,
+    FieldSpecError,
+    TravelPlanningCoordinator,
+    compute_readiness,
+    rebuild_preference_snapshot,
+)
+from Agent.domain.planning_draft.time_intent import TimeIntentKind
+from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.model_provider import ASK_USER_TOOL_NAME
+from Agent.runtime.tools import AsyncTool
+from Agent.tools.planning_context import execution_favorites
 
 
 def _normalize_numeric_fields(fields):
@@ -78,68 +100,289 @@ def _execution_user_text(execution_context) -> str:
     return "\n".join(parts)
 
 
-def _validate_explicit_fields(fields: Mapping[str, Any], execution_context,
-                              current=None) -> None:
-    """拒绝把模型推断的关系/日期/方式写成用户明确输入。
+def _execution_today(execution_context) -> date:
+    """基准日期：执行上下文可注入 ``_today``（受控调用/测试）；生产缺省今天。"""
+    if isinstance(execution_context, Mapping):
+        raw = execution_context.get("_today")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                return date.fromisoformat(raw.strip())
+            except ValueError:
+                pass
+        if isinstance(raw, date):
+            return raw
+    return date.today()
 
-    执行上下文没有用户原话（纯单测/内部调用）时不阻断；生产 Run 始终由
-    执行器注入原话，边界在工具写库前生效。多轮会话里重发当前草稿已经由
-    用户明确确认（source=user_input/choice_card）且值未变化的字段是幂等的，
-    不要求本轮原话再次提及；但若本轮原话明确否定该值，仍然拒绝。
+
+def _assumption_updates(assumptions: Mapping[str, Any] | None,
+                        submitted: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """模型显式声明的推测（``assumptions``）→ ``inferred`` 更新记录。
+
+    仅接受结构完整的 ``{value, basis?}``；``fields`` 已包含的字段不重复
+    写（其来源判定走 fields 路径，声明 basis 在该路径内生效）。basis
+    不在受控词表时按 ``model_assumption`` 落库，不拒绝——降级宁可诚实
+    也不阻断。
+    """
+    if not isinstance(assumptions, Mapping):
+        return []
+    updates: list[dict[str, Any]] = []
+    for field, declared in assumptions.items():
+        if not isinstance(field, str) or field in submitted:
+            continue
+        if not isinstance(declared, Mapping) or "value" not in declared:
+            continue
+        value = _normalize_numeric_fields({field: declared["value"]}).get(field)
+        if value is None:
+            continue
+        basis = declared.get("basis")
+        if basis not in FIELD_SOURCE_BASES:
+            basis = "model_assumption"
+        updates.append({"field": field, "value": value,
+                        "source": "inferred", "basis": basis})
+    return updates
+
+
+def _resolve_inferred_basis(field: str, value: Any,
+                            assumptions: Mapping[str, Any] | None,
+                            intent) -> str:
+    """降级落库时的推测依据：模型显式声明 > 时间意图派生 > 常识假设。"""
+    declared = assumptions.get(field) if isinstance(assumptions, Mapping) else None
+    if (isinstance(declared, Mapping) and declared.get("value") == value
+            and declared.get("basis") in FIELD_SOURCE_BASES):
+        return str(declared["basis"])
+    if intent is not None:
+        if (field == "plan_date" and intent.kind is TimeIntentKind.WEEKEND
+                and intent.needs_confirmation and intent.start_date == value):
+            return "weekend_range"
+        if field == "travel_days":
+            if (intent.kind is TimeIntentKind.WEEKEND and intent.needs_confirmation
+                    and intent.day_count == value):
+                return "weekend_range"
+            if intent.covers_day_count(value):
+                return "day_range"
+    return "model_assumption"
+
+
+def _time_intent_suggestions(intent, current, submitted_fields: set[str]) -> list[dict[str, Any]]:
+    """泛化周末意图（「找个周末」）→ inferred 的 plan_date/travel_days 建议。
+
+    只在证据是**模糊**周末表达时产生；明确日期/带前缀周末由 fields 证据
+    判定走 user_input，不在此生成。建议永不覆盖用户明确来源
+    （``with_update`` 兜底），这里先按现值来源预过滤，避免无谓版本推进。
+    """
+    if intent is None or intent.kind is not TimeIntentKind.WEEKEND:
+        return []
+    if not intent.needs_confirmation or not intent.start_date:
+        return []
+    suggestions: list[dict[str, Any]] = []
+    sources = getattr(getattr(current, "requirements", None), "entries", None) or {}
+    if "plan_date" not in submitted_fields:
+        source = (sources.get("plan_date") or {}).get("source")
+        if source in (None, "default", "inferred"):
+            suggestions.append({
+                "field": "plan_date", "value": intent.start_date,
+                "source": "inferred", "basis": "weekend_range",
+            })
+    if intent.day_count and "travel_days" not in submitted_fields:
+        source = (sources.get("travel_days") or {}).get("source")
+        if source in (None, "default", "inferred"):
+            suggestions.append({
+                "field": "travel_days", "value": intent.day_count,
+                "source": "inferred", "basis": "weekend_range",
+            })
+    return suggestions
+
+
+def _explicit_time_fill(intent, current, submitted_fields: set[str],
+                        today: date) -> list[dict[str, Any]]:
+    """用户明确锚定日期而模型漏写 plan_date 时，服务端按原话落库。
+
+    口径与「明确相对日期=user_input」一致（``intent.pins_date`` 成立：
+    明确相对日/周X/带前缀周末，泛化周末不算）；仅当本轮未提交 plan_date、
+    锚定日期不早于今天、且草稿现值不是用户明确来源时补写，不与用户既有
+    决定冲突（``with_update`` 再兜底一次）。
+    """
+    if intent is None or "plan_date" in submitted_fields:
+        return []
+    value = intent.start_date
+    if not value or not intent.pins_date(value) or value < today.isoformat():
+        return []
+    entries = getattr(getattr(current, "requirements", None), "entries", None) or {}
+    source = (entries.get("plan_date") or {}).get("source")
+    if source in ("user_input", "choice_card"):
+        return []
+    return [{"field": "plan_date", "value": value, "source": "user_input"}]
+
+
+def _negated_inferred_clears(current, negated,
+                             submitted_fields: set[str]) -> list[dict[str, Any]]:
+    """用户否定的时间推断 → 清除对应 ``inferred`` 条目（日期/天数）。
+
+    只清 ``inferred``（用户明确输入即使被否定也由拒绝路径处理，不静默
+    删除）；本轮正在写入的字段交给写入判定，不重复清除。
+    """
+    if current is None or not negated:
+        return []
+    entries = getattr(current.requirements, "entries", None) or {}
+    clears: list[dict[str, Any]] = []
+    for field in ("plan_date", "travel_days"):
+        if field in submitted_fields:
+            continue
+        payload = entries.get(field)
+        if not payload or payload.get("source") != "inferred":
+            continue
+        basis = payload.get("basis")
+        value = payload.get("value")
+        hit = (
+            (basis == "weekend_range" and bool(negated.get("weekend")))
+            or (field == "plan_date" and value in negated.get("dates", frozenset()))
+            or (field == "travel_days"
+                and value in negated.get("day_counts", frozenset()))
+        )
+        if hit:
+            clears.append({"field": field, "clear": True})
+    return clears
+
+
+def _is_weekend_date(value: Any) -> bool:
+    """ISO 日期是否落在周六/周日（用于用户明确否定周末后的推测拦截）。"""
+    if not isinstance(value, str):
+        return False
+    try:
+        return date.fromisoformat(value).weekday() >= 5
+    except ValueError:
+        return False
+
+
+def _prepare_field_updates(fields: Mapping[str, Any],
+                           assumptions: Mapping[str, Any] | None,
+                           execution_context, current) -> list[dict[str, Any]]:
+    """fields + assumptions → 带来源的受控更新记录（唯一证据源=用户原话）。
+
+    - 用户原话明确支持 → ``user_input``；
+    - 原话明确否定 → 整体拒绝（``requirement_source_unconfirmed``）；
+    - 无证据但草稿已有同值用户明确来源 → 幂等保持 ``user_input``；
+    - 其余 → 安全降级 ``inferred``（basis 见
+      :func:`_resolve_inferred_basis`），绝不冒名 ``user_input``；
+    - 追加泛化周末的 ``inferred`` 建议与被否定推断的清除记录；
+      用户明确锚定日期而模型漏写 plan_date 时由服务端补写
+      （:func:`_explicit_time_fill`，user_input）。
+
+    执行上下文没有用户原话（纯单测/内部调用）时保持既有 ``user_input``
+    语义；生产 Run 始终由执行器注入原话。
     """
     user_text = _execution_user_text(execution_context)
+    submitted = dict(fields)
     if not user_text:
-        return
-    issues = unsupported_explicit_updates(fields, user_text)
-    if current is not None and issues:
-        requirements = getattr(current, "requirements", None)
-        if requirements is not None:
-            remaining = []
-            for issue in issues:
-                field = str(issue.get("field") or "")
-                if (not issue.get("negated")
-                        and requirements.source_of(field) in {"user_input", "choice_card"}
-                        and requirements.value_of(field) == issue.get("value")):
-                    continue
-                remaining.append(issue)
-            issues = remaining
-    if not issues:
-        return
-    labels = "、".join(str(item.get("label") or item.get("field")) for item in issues)
-    raise HarnessRuntimeError.from_error(
-        code=ErrorCode.VALIDATION_ERROR,
-        message=f"以下条件未在用户原话中明确，不能记录为用户明确输入：{labels}",
-        details={
-            "kind": "requirement_source_unconfirmed",
-            "unsupported_fields": issues,
-            "next_step": (
-                "只写入用户原话明确支持的值：用户只说人数时只写 companion_count；"
-                "同行关系（companion_group）仅在明确提到情侣/夫妻、朋友、家人、"
-                "独自等关系时填写；出发日期仅在用户给出具体日期或明确某一天时"
-                "写 plan_date，否则保留默认日期（来源 default，用户可见处会标明"
-                "建议性质）；出行方式同理。缺少时用 ask_user 询问，不要自行推断。"
-                "本次未修改草稿。"),
-        },
-    )
+        updates = [
+            {"field": field, "value": value, "source": "user_input"}
+            for field, value in submitted.items()
+        ]
+        updates.extend(_assumption_updates(assumptions, submitted))
+        return updates
+    today = _execution_today(execution_context)
+    intent = parse_evidence_intent(user_text, today)
+    negated = parse_evidence_negations(user_text, today)
+    rejected: list[dict[str, Any]] = []
+    updates: list[dict[str, Any]] = []
+    requirements = getattr(current, "requirements", None)
+    entries = getattr(requirements, "entries", None) or {}
+    for field, value in submitted.items():
+        state = field_evidence_state(
+            field, value, user_text, intent=intent, negated=negated)
+        if state == "explicit":
+            updates.append({"field": field, "value": value, "source": "user_input"})
+            continue
+        payload = entries.get(field)
+        if (bool(negated.get("weekend")) and field == "plan_date"
+                and _is_weekend_date(value)):
+            # 用户明确否定周末后，模型仍提交周末日期（无论 basis 写什么）
+            # 都不能降级为 inferred 重新写入。
+            rejected.append({
+                "field": field,
+                "label": FIELD_LABELS.get(field, field),
+                "value": value,
+                "reason": "用户原话已否定周末安排，不能写入落在周六/周日的日期",
+                "negated": True,
+            })
+            continue
+        if state == "negated":
+            rejected.append({
+                "field": field,
+                "label": FIELD_LABELS.get(field, field),
+                "value": value,
+                "reason": (
+                    f"用户原话明确否定了该值，不能写入（含 inferred）："
+                    f"{unsupported_field_reason(field)}"),
+                "negated": True,
+            })
+            continue
+        # unsupported：已确认同值幂等重发保持 user_input；否则降级 inferred。
+        if (payload is not None
+                and payload.get("source") in ("user_input", "choice_card")
+                and payload.get("value") == value):
+            updates.append({"field": field, "value": value, "source": "user_input"})
+            continue
+        if (payload is not None and payload.get("source") == "inferred"
+                and payload.get("basis") == "weekend_range"
+                and payload.get("value") == value
+                and bool(negated.get("weekend"))):
+            # 用户刚否定周末，模型原样重发该周末推断值：拒绝。
+            rejected.append({
+                "field": field,
+                "label": FIELD_LABELS.get(field, field),
+                "value": value,
+                "reason": "用户原话已否定按周末安排的推测，不能重复写入该值",
+                "negated": True,
+            })
+            continue
+        updates.append({
+            "field": field, "value": value, "source": "inferred",
+            "basis": _resolve_inferred_basis(field, value, assumptions, intent),
+        })
+    if rejected:
+        labels = "、".join(str(item.get("label") or item.get("field"))
+                           for item in rejected)
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR,
+            message=f"以下条件被用户原话明确否定或与已否定推测冲突，不能写入：{labels}",
+            details={
+                "kind": "requirement_source_unconfirmed",
+                "unsupported_fields": rejected,
+                "next_step": (
+                    "用户明确否定过的值不要再提交；推断值请放入 assumptions "
+                    "声明（服务端按 inferred 保存并在摘要标注可修改），"
+                    "或先用 ask_user 确认。本次未修改草稿。"),
+            },
+        )
+    submitted_fields = set(submitted)
+    for item in _assumption_updates(assumptions, submitted):
+        # 用户已明确否定的时间推测（周末/具体日期/天数）不得经 assumptions
+        # 再次写回，避免清除与写入互相抵消。
+        if item.get("source") == "inferred":
+            field, value = item.get("field"), item.get("value")
+            if ((item.get("basis") == "weekend_range" and bool(negated.get("weekend")))
+                    or (field == "plan_date"
+                        and bool(negated.get("weekend"))
+                        and _is_weekend_date(value))
+                    or (field == "plan_date"
+                        and value in negated.get("dates", frozenset()))
+                    or (field == "travel_days"
+                        and value in negated.get("day_counts", frozenset()))):
+                continue
+        updates.append(item)
+    updates.extend(_time_intent_suggestions(intent, current, submitted_fields))
+    updates.extend(_explicit_time_fill(intent, current, submitted_fields, today))
+    # 同一批已有明确写入（用户原话支持的字段或服务端补写的明确日期）时，
+    # 不得再为同一字段追加清除记录，否则会删掉刚写入的用户决定。
+    confirmed_written = {
+        str(item.get("field")) for item in updates
+        if item.get("source") in ("user_input", "choice_card")
+    }
+    updates.extend(_negated_inferred_clears(
+        current, negated, submitted_fields | confirmed_written))
+    return updates
 
-
-from Agent.domain.planning_draft.planning import (
-    FIELD_ANSWER_FIELDS,
-    FIELD_CHOICE_OPTIONS,
-    FIELD_LABELS,
-    FIELD_INPUT_VALUES,
-    INTEREST_LABELS,
-    planning_missing_labels,
-    validate_controlled_field_value,
-    FieldSpecError,
-    TravelPlanningCoordinator,
-    compute_readiness,
-)
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model_provider import ASK_USER_TOOL_NAME
-from Agent.runtime.tools import AsyncTool
-from Agent.tools.planning_context import execution_favorites
-from Agent.domain.planning_draft.planning import rebuild_preference_snapshot
 
 __all__ = [
     "ASK_USER_TOOL_NAME",
@@ -205,7 +448,7 @@ _UPDATE_DRAFT_DESCRIPTION = (
     + _FIELD_MENU + "。\n"
     "受控值（必须用值而非显示名）：\n"
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
-    + "\n允许 fields={} 配合 selected_heritage_ids 更新用户明确选中的收藏；"
+    + "\n允许 fields={} 配合 selected_heritage_ids 或 assumptions 更新；"
     "companion_group 为 solo/couple 时同步 companion_count 1/2，两者矛盾会被拒绝；"
     "companion_group 只在用户明确说出关系（情侣/夫妻、朋友、家人、独自等）时填写，"
     "用户只说“两个人同行”时只写 companion_count=2，不能推断为 couple；"
@@ -213,20 +456,27 @@ _UPDATE_DRAFT_DESCRIPTION = (
     "travel_mode 同理只在用户明确说明出行方式时填写。"
     "预算等文本字段照用户原话记录（暂不确定、不限制等），不要自行推断档位。\n"
     + _HERITAGE_INTERESTS_GUIDANCE
-    + "draft_id 使用引导文本中的当前草稿编号；非法更新会返回原因。"
+    + "\n来源边界：fields 中的值只有用户原话明确支持才记为用户输入；无依据的值会被"
+    "服务端自动降级为 inferred（系统推测，摘要标注可修改），不会当成用户条件；被用户明确"
+    "否定的值提交会被拒绝。确需按推测推进时，用 assumptions（字段名 → {value, basis}）"
+    "显式声明：basis 取 model_assumption（常识假设）/ weekend_range（按周末安排）/ "
+    "day_range（按天数范围）/ relative_day（按相对日期）。"
+    "draft_id 使用引导文本中的当前草稿编号；非法更新会返回原因。"
     "用户没有明确表达变更意图时不要调用。"
 )
 
 _START_PLANNING_DESCRIPTION = (
     "用户明确表达要规划行程的意愿时（如「帮我规划三天行程」「想去西安玩几天」），为当前会话创建规划草稿。"
-    "每个会话至多一份草稿：已存在时把 fields 中尚未记录或有变化的字段合并进既有草稿。"
+    "每个会话至多一份草稿：已存在时把 fields/assumptions 中尚未记录或有变化的字段合并进既有草稿。"
     "用 fields 一次写入用户已明确的受控条件，自动纳入授权收藏。字段及取值："
     + _FIELD_MENU + "。\n受控值：\n"
     + "\n".join(f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items())
     + "\n明确提供的日期用 plan_date（YYYY-MM-DD），优先于默认日期；用户没有明确日期时不要写 plan_date，保留默认日期（界面会标明建议性质）。"
     "只写用户原话明确说过的条件：同行关系只在明确提到情侣/夫妻、朋友、家人、独自等关系时写 companion_group，只说人数时只写 companion_count。\n"
     + _HERITAGE_INTERESTS_GUIDANCE
-    + "纯咨询非遗知识、赏鉴、历史等且未表达出行意愿时不要调用。"
+    + "\n来源边界与 update_draft 一致：无用户依据的 fields 值自动降级为 inferred（摘要标注"
+    "可修改）；按推测推进的值放 assumptions（字段 → {value, basis}）显式声明。"
+    "纯咨询非遗知识、赏析、历史等且未表达出行意愿时不要调用。"
 )
 
 
@@ -325,6 +575,32 @@ def build_update_draft_descriptor() -> ToolDescriptor:
                         "；字段名必须取自工具说明中列出的受控词表"
                     ),
                 },
+                "assumptions": {
+                    "type": "object",
+                    "description": (
+                        "模型推测、用户未明确条件的显式声明：字段名 → "
+                        '{value, basis}。值词表同 fields；basis 取 '
+                        "model_assumption / weekend_range / day_range / "
+                        "relative_day。推测值以 inferred 来源保存并在摘要"
+                        "标注“系统推测，可修改”，不会当成用户明确条件。"
+                        "用户原话明确支持的值请放 fields。"
+                    ),
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "value": {
+                                "description": "推测的字段值（词表同 fields）",
+                            },
+                            "basis": {
+                                "type": "string",
+                                "enum": sorted(FIELD_SOURCE_BASES),
+                                "description": "推测依据；缺省按 model_assumption 记录",
+                            },
+                        },
+                        "required": ["value"],
+                        "additionalProperties": False,
+                    },
+                },
             },
             "required": ["draft_id", "fields"],
         },
@@ -347,6 +623,7 @@ def build_update_draft_tool(
 
     async def _update_draft(
         draft_id: str, fields: Mapping[str, Any],
+        assumptions: Mapping[str, Any] | None = None,
         actor_user_id: str | None = None,
         selected_heritage_ids: list[str] | None = None,
         execution_context: Mapping[str, Any] | None = None,
@@ -360,9 +637,13 @@ def build_update_draft_tool(
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="draft_id 不能为空",
             )
-        if not isinstance(fields, Mapping) or (not fields and selected_heritage_ids is None):
+        if not isinstance(fields, Mapping) or (not fields and selected_heritage_ids is None and not isinstance(assumptions, Mapping)):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="fields 必须是非空对象",
+            )
+        if assumptions is not None and not isinstance(assumptions, Mapping):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message="assumptions 必须是对象",
             )
         if actor_user_id is None:
             raise HarnessRuntimeError.from_error(
@@ -370,11 +651,7 @@ def build_update_draft_tool(
             )
         current = store.get(draft_id, actor_user_id)
         fields = _normalize_numeric_fields(fields)
-        _validate_explicit_fields(fields, execution_context, current=current)
-        updates = [
-            {"field": field, "value": value, "source": "user_input"}
-            for field, value in fields.items()
-        ]
+        updates = _prepare_field_updates(fields, assumptions, execution_context, current)
         try:
             manual = rest = None
             if selected_heritage_ids is not None:
@@ -421,6 +698,28 @@ def build_start_planning_descriptor() -> ToolDescriptor:
         # 业务 fields 可选；身份与收藏上下文只由执行器注入。
         input_schema={"type": "object", "properties": {
             "fields": {"type": "object", "description": "用户已明确的受控条件，一次写入多个字段；明确日期写 plan_date（YYYY-MM-DD）；不编造缺失值"},
+            "assumptions": {
+                "type": "object",
+                "description": (
+                    "模型推测、用户未明确条件的显式声明：字段名 → {value, basis}；"
+                    "basis 取 model_assumption / weekend_range / day_range / "
+                    "relative_day。推测值以 inferred 来源保存并在摘要标注可修改。"
+                    "词表与来源边界见 update_draft 描述。"
+                ),
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "value": {"description": "推测的字段值（词表同 fields）"},
+                        "basis": {
+                            "type": "string",
+                            "enum": sorted(FIELD_SOURCE_BASES),
+                            "description": "推测依据；缺省按 model_assumption 记录",
+                        },
+                    },
+                    "required": ["value"],
+                    "additionalProperties": False,
+                },
+            },
         }},
         timeout_seconds=10,
         # create-or-get 幂等：同会话重复调用返回同一草稿。
@@ -444,6 +743,7 @@ def build_start_planning_tool(
         actor_user_id: str | None = None,
         thread_id: str | None = None,
         fields: Mapping[str, Any] | None = None,
+        assumptions: Mapping[str, Any] | None = None,
         execution_context: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         store = store_resolver()
@@ -461,58 +761,42 @@ def build_start_planning_tool(
             )
         if fields is not None and not isinstance(fields, Mapping):
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message='fields 必须是对象')
-        if fields:
-            # 两个分支（新建/既有草稿）必须看到同一份归一化值：否则
-            # `2人` 在新草稿可用、在既有草稿被领域严格校验拒绝。
-            fields = _normalize_numeric_fields(fields)
-            current = None
-            get_by_thread = getattr(store, "get_by_thread", None)
-            if callable(get_by_thread):
-                try:
-                    current = get_by_thread(thread_id, actor_user_id)
-                except Exception:  # noqa: BLE001 — 既有稿查询失败时按新建严格校验
-                    current = None
-            _validate_explicit_fields(fields, execution_context, current=current)
+        if assumptions is not None and not isinstance(assumptions, Mapping):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR, message='assumptions 必须是对象')
+        fields = _normalize_numeric_fields(fields or {})
+        current = None
+        get_by_thread = getattr(store, "get_by_thread", None)
+        if callable(get_by_thread):
+            try:
+                current = get_by_thread(thread_id, actor_user_id)
+            except Exception:  # noqa: BLE001 — 既有稿查询失败时按新建严格校验
+                current = None
+        # 来源判定与既有草稿分支看到同一份证据（含"找个周末"类建议与
+        # 否定清除），新建/合并两条路径行为一致。
+        updates = _prepare_field_updates(fields, assumptions, execution_context, current)
         draft = TravelPlanningCoordinator.create_draft(
             draft_id=new_draft_id(), thread_id=thread_id,
             actor_user_id=actor_user_id,
             favorites=(execution_favorites(execution_context, actor_user_id)
                        if execution_context is not None else ()),
-            selected_ids=(), today=date.today(),
+            selected_ids=(), today=_execution_today(execution_context),
         )
-        if fields:
+        if updates:
             try:
-                draft = TravelPlanningCoordinator.apply_updates(draft, [
-                    {'field': key, 'value': value, 'source': 'user_input'}
-                    for key, value in fields.items()
-                ])
+                draft = TravelPlanningCoordinator.apply_updates(draft, updates)
             except FieldSpecError as error:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
         stored, created = store.create_or_get(draft, actor_user_id)
-        if not created and fields:
-            # 既有草稿：create_or_get 返回旧稿，不能静默丢掉本次 fields。
-            # 只把值确实变化的字段写回；值相同则保持幂等（不白增版本）。
-            pending = []
-            for key, value in fields.items():
-                try:
-                    normalized = validate_controlled_field_value(key, value, "user_input")
-                except FieldSpecError as error:
-                    raise HarnessRuntimeError.from_error(
-                        code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
-                same_value = stored.requirements.value_of(key) == normalized
-                needs_derived_count = (
-                    key == "companion_group"
-                    and stored.requirements.value_of("companion_count") is None
-                )
-                if same_value and not needs_derived_count:
-                    continue
-                pending.append({'field': key, 'value': value, 'source': 'user_input'})
-            if pending:
-                try:
-                    updated = TravelPlanningCoordinator.apply_updates(stored, pending)
-                except FieldSpecError as error:
-                    raise HarnessRuntimeError.from_error(
-                        code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
+        if not created and updates:
+            # 既有草稿：create_or_get 返回旧稿，不能静默丢掉本次更新。
+            # 值/来源/依据都没变化的字段经 apply_updates 幂等跳过（版本不推进）。
+            try:
+                updated = TravelPlanningCoordinator.apply_updates(stored, updates)
+            except FieldSpecError as error:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
+            if updated.version != stored.version:
                 stored = store.update(updated, expected_version=stored.version)
         readiness = compute_readiness(stored)
         return {
@@ -536,6 +820,7 @@ def build_favorites_descriptor() -> ToolDescriptor:
         name="get_favorites", description="读取当前用户的公开收藏项目，供推荐或选择。不能臆造收藏；不返回账户数据。",
         input_schema={"type": "object", "properties": {}}, timeout_seconds=10,
         idempotent=True,
+        recovery_safe=True,  # 只读收藏快照，崩溃后未知回执可安全重读
     )
 
 

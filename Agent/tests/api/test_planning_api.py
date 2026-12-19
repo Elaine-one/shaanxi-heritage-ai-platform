@@ -702,6 +702,20 @@ class TestPatchDraft:
         )
         assert r.status_code == 422
 
+    def test_inferred_source_rejected_422(self, env):
+        """``inferred`` 只能由服务端/工具内部产生；客户端提交一律拒绝。"""
+        client, _ = env
+        thread_id = _create_thread(client)
+        created = _create_draft(client, thread_id)
+        r = client.patch(
+            f"/api/v1/planning/drafts/{created['draft_id']}",
+            headers=SessionIdentityProviderStub.headers("u1"),
+            json={"set_fields": [
+                {"field": "travel_days", "value": 2, "source": "inferred"},
+            ]},
+        )
+        assert r.status_code == 422
+
     def test_user_input_plan_date_allowed(self, env):
         """日期可被用户修改（覆盖默认值；来源如实记录 user_input）。"""
         client, _ = env

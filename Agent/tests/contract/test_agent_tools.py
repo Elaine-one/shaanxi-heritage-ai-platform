@@ -226,24 +226,27 @@ class TestUpdateDraftTool:
 
 
 class TestExplicitRequirementBoundary:
-    def test_two_people_does_not_become_couple_user_input(self):
+    def test_two_people_demotes_couple_to_inferred(self):
+        """用户只说人数：companion_group 无证据 → inferred（不冒名 user_input），
+        companion_count 明确 → user_input；摘要标注系统推测。"""
         draft = _make_draft()
         store = FakeDraftStore(draft)
         tool = build_update_draft_tool(lambda: store)
-        with pytest.raises(HarnessRuntimeError) as error:
-            asyncio.run(tool.func(
-                draft_id="draft-1",
-                fields={"companion_count": 2, "companion_group": "couple"},
-                actor_user_id="u1",
-                execution_context={"_user_input": "我们两个人去延安玩两天，坐高铁"},
-            ))
-        assert error.value.error.code is ErrorCode.VALIDATION_ERROR
-        details = error.value.error.details
-        assert details["kind"] == "requirement_source_unconfirmed"
-        assert [row["field"] for row in details["unsupported_fields"]] == ["companion_group"]
-        # 原子拒绝：同次提交的 companion_count 也不得部分写入。
-        assert store._draft.version == 1
-        assert store._draft.requirements.value_of("companion_count") is None
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"companion_count": 2, "companion_group": "couple"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "我们两个人去延安玩两天，坐高铁"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("companion_count") == 2
+        assert req.source_of("companion_count") == "user_input"
+        group = req.entries["companion_group"]
+        assert group["value"] == "couple"
+        assert group["source"] == "inferred"
+        assert group["basis"] == "model_assumption"
+        assert "系统推测" in "".join(out["summary"])
 
     def test_two_people_records_count_only_and_keeps_default_date_source(self):
         draft = _make_draft()
@@ -263,23 +266,39 @@ class TestExplicitRequirementBoundary:
         assert req.value_of("companion_group") is None
         assert req.source_of("plan_date") == "default"
 
-    def test_unconfirmed_date_and_mode_are_rejected(self):
+    def test_unsupported_date_and_mode_demoted_to_inferred(self):
+        """无证据的日期/方式不再拒绝，而是降级 inferred（摘要可修改）。"""
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"plan_date": "2026-12-20", "travel_mode": "self_driving"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "我们两个人去延安玩两天，日期都可以"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        for field in ("plan_date", "travel_mode"):
+            assert req.source_of(field) == "inferred"
+            assert req.entries[field]["basis"] == "model_assumption"
+        assert "系统推测" in "".join(out["summary"])
+
+    def test_negated_value_submission_is_still_rejected(self):
+        """用户明确否定过的值提交 → 仍整体拒绝（不降级、不冒名）。"""
         draft = _make_draft()
         store = FakeDraftStore(draft)
         tool = build_update_draft_tool(lambda: store)
         with pytest.raises(HarnessRuntimeError) as error:
             asyncio.run(tool.func(
                 draft_id="draft-1",
-                fields={"plan_date": "2026-12-20", "travel_mode": "self_driving"},
+                fields={"companion_group": "couple"},
                 actor_user_id="u1",
-                execution_context={"_user_input": "我们两个人去延安玩两天，日期都可以"},
+                execution_context={"_user_input": "我们不是情侣，是朋友"},
             ))
         details = error.value.error.details
         assert details["kind"] == "requirement_source_unconfirmed"
-        assert {row["field"] for row in details["unsupported_fields"]} == {
-            "plan_date", "travel_mode"}
         assert store._draft.version == 1
-        assert store._draft.requirements.source_of("plan_date") == "default"
 
     def test_explicit_relationship_and_date_are_accepted(self):
         draft = _make_draft()
@@ -300,18 +319,29 @@ class TestExplicitRequirementBoundary:
         assert req.value_of("companion_count") == 2
         assert req.source_of("plan_date") == "user_input"
 
-    def test_start_planning_rejects_inferred_relationship_before_creating(self):
+    def test_start_planning_demotes_inferred_relationship(self):
+        """无证据关系值降级 inferred 落库（不再阻断建草稿）。"""
         store = FakeDraftStore()
         tool = build_start_planning_tool(lambda: store)
-        with pytest.raises(HarnessRuntimeError) as error:
-            asyncio.run(tool.func(
-                actor_user_id="u1", thread_id="t1",
-                fields={"companion_group": "couple"},
-                execution_context={"_user_input": "我们两个人去延安玩两天"},
-            ))
-        assert error.value.error.details["kind"] == "requirement_source_unconfirmed"
-        assert store._draft is None
+        out = asyncio.run(tool.func(
+            actor_user_id="u1", thread_id="t1",
+            fields={"companion_group": "couple"},
+            execution_context={
+                "_user_input": "我们两个人去延安玩两天",
+                "planning_favorites": {
+                    "actor_user_id": "u1", "status": "available", "items": []},
+            },
+        ))
+        assert out["ok"] is True and out["created"] is True
+        req = store._draft.requirements
+        assert req.entries["companion_group"] == {
+            "value": "couple", "source": "inferred", "basis": "model_assumption"}
+        # 由推测人群派生的人数同为 inferred（摘要可修改）。
+        assert req.source_of("companion_count") == "inferred"
 
+    def test_start_planning_records_explicit_count_without_group(self):
+        store = FakeDraftStore()
+        tool = build_start_planning_tool(lambda: store)
         out = asyncio.run(tool.func(
             actor_user_id="u1", thread_id="t1",
             fields={"companion_count": 2, "travel_days": 2},
@@ -324,6 +354,7 @@ class TestExplicitRequirementBoundary:
         assert out["ok"] is True and out["created"] is True
         req = store._draft.requirements
         assert req.value_of("companion_count") == 2
+        assert req.source_of("companion_count") == "user_input"
         assert req.value_of("companion_group") is None
         assert req.source_of("plan_date") == "default"
 
@@ -377,6 +408,372 @@ class TestExplicitRequirementBoundary:
             ))
         assert error.value.error.details["kind"] == "requirement_source_unconfirmed"
         assert store._draft.version == version
+
+    def test_negated_budget_and_interests_never_written_as_user_input(self):
+        """否定感知覆盖文本/兴趣字段：被否定值拒绝，改口后的新值写入。"""
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"budget_range": "3000"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "预算不是3000，是3500"},
+            ))
+        assert error.value.error.details["kind"] == "requirement_source_unconfirmed"
+        assert store._draft.version == 1
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"budget_range": "3500"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "预算不是3000，是3500"},
+        ))
+        assert out["ok"] is True
+        assert store._draft.requirements.entries["budget_range"] == {
+            "value": "3500", "source": "user_input"}
+        # 兴趣否定：被否定项提交被拒；肯定项原样写入。
+        with pytest.raises(HarnessRuntimeError):
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"interests": "food"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "不要美食，看点别的"},
+            ))
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"interests": "crafts"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "不要美食，看手作工艺就行"},
+        ))
+        assert out["ok"] is True
+        assert store._draft.requirements.value_of("interests") == ("crafts",)
+        assert store._draft.requirements.source_of("interests") == "user_input"
+
+
+class TestWeekendInferenceAndTimeIntent:
+    """时间意图驱动的来源判定（冻结 today=2026-12-19 周六）。"""
+
+    CONTEXT = {
+        "_user_input": "我想找个周末去陕西看非遗，帮我安排一下。",
+        "_today": "2026-12-19",
+    }
+
+    def test_find_a_weekend_writes_inferred_suggestions(self):
+        """「找个周末」+模型只报 travel_days=2：天数/日期均 inferred 落库，
+        出发日期是周六起点的完整周末（不产生周日-周一）。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 2},
+            actor_user_id="u1",
+            execution_context=dict(self.CONTEXT),
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.entries["travel_days"] == {
+            "value": 2, "source": "inferred", "basis": "weekend_range"}
+        assert req.value_of("plan_date") == "2026-12-19"
+        assert req.source_of("plan_date") == "inferred"
+        assert req.entries["plan_date"]["basis"] == "weekend_range"
+        assert req.value_of("plan_date") not in ("2026-12-20", "2026-12-21")
+        assert "系统推测" in "".join(out["summary"])
+
+    def test_explicit_tomorrow_date_is_user_input(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"plan_date": "2026-12-20"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "明天出发", "_today": "2026-12-19"},
+        ))
+        req = store._draft.requirements
+        assert req.value_of("plan_date") == "2026-12-20"
+        assert req.source_of("plan_date") == "user_input"
+        assert "basis" not in req.entries["plan_date"]
+
+    def test_multiturn_answer_correction_is_user_input(self):
+        """原始请求 + Ask 回答改口：最新日期是用户明确输入，不是推断。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"plan_date": "2026-12-27"},
+            actor_user_id="u1",
+            execution_context={
+                "_original_user_input": "2026年12月25日出发去延安",
+                "_user_input": "改到27日",
+                "_today": "2026-12-19",
+            },
+        ))
+        req = store._draft.requirements
+        assert req.value_of("plan_date") == "2026-12-27"
+        assert req.source_of("plan_date") == "user_input"
+
+    def test_server_fills_pinned_date_when_model_omits_plan_date(self):
+        """用户明确说「下周末」而模型漏写 plan_date：服务端按原话落库
+        user_input（出发日期=下周六），不保留默认次日。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"departure_location": "延安"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "下周末出发去延安",
+                               "_today": "2026-12-19"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("plan_date") == "2026-12-26"
+        assert req.source_of("plan_date") == "user_input"
+
+    def test_sunday_this_weekend_clamps_to_today_and_keeps_user_confirmed(self):
+        """周日说「这周末」不补写过去的周六（只剩当天）；草稿已有用户明确
+        日期时服务端补写不覆盖。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={},
+            assumptions={"travel_days": {"value": 2, "basis": "day_range"}},
+            actor_user_id="u1",
+            execution_context={"_user_input": "这周末就在延安玩",
+                               "_today": "2026-12-20"},
+        ))
+        req = store._draft.requirements
+        assert req.value_of("plan_date") == "2026-12-20"
+        assert req.source_of("plan_date") == "user_input"
+
+        confirmed = TravelPlanningCoordinator.apply_updates(
+            _make_draft(),
+            [{"field": "plan_date", "value": "2027-01-01",
+              "source": "user_input"}],
+        )
+        store2 = FakeDraftStore(confirmed)
+        tool2 = build_update_draft_tool(lambda: store2)
+        asyncio.run(tool2.func(
+            draft_id="draft-1", fields={}, assumptions={}, actor_user_id="u1",
+            execution_context={"_user_input": "这周末出发", "_today": "2026-12-20"},
+        ))
+        assert store2._draft.requirements.value_of("plan_date") == "2027-01-01"
+        assert store2._draft.requirements.source_of("plan_date") == "user_input"
+
+    def test_departure_date_wins_over_return_date_and_fills(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={}, assumptions={}, actor_user_id="u1",
+            execution_context={"_user_input": "明天出发，12月26日回来",
+                               "_today": "2026-12-19"},
+        ))
+        req = store._draft.requirements
+        assert req.value_of("plan_date") == "2026-12-20"
+        assert req.source_of("plan_date") == "user_input"
+
+    def test_negating_weekend_and_giving_new_date_keeps_new_date(self):
+        """「不要周末了，我想1月5日去」：明确新日期不能被同批清除删掉。"""
+        draft = TravelPlanningCoordinator.apply_updates(
+            _make_draft(),
+            [{"field": "plan_date", "value": "2026-12-19",
+              "source": "inferred", "basis": "weekend_range"}],
+        )
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={}, assumptions={}, actor_user_id="u1",
+            execution_context={"_user_input": "不要周末了，我想1月5日去",
+                               "_today": "2026-12-19"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("plan_date") == "2027-01-05"
+        assert req.source_of("plan_date") == "user_input"
+
+    def test_enum_evidence_checks_only_submitted_value_label(self):
+        """提交 raw 值 relaxed 时，用户说「节奏劳逸结合」不能证明 relaxed。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"pace": "relaxed"}, actor_user_id="u1",
+            execution_context={"_user_input": "节奏劳逸结合", "_today": "2026-12-19"},
+        ))
+        assert store._draft.requirements.source_of("pace") == "inferred"
+
+        store2 = FakeDraftStore(_make_draft())
+        tool2 = build_update_draft_tool(lambda: store2)
+        asyncio.run(tool2.func(
+            draft_id="draft-1", fields={"pace": "relaxed"}, actor_user_id="u1",
+            execution_context={"_user_input": "节奏轻松悠闲", "_today": "2026-12-19"},
+        ))
+        assert store2._draft.requirements.source_of("pace") == "user_input"
+
+        store3 = FakeDraftStore(_make_draft())
+        tool3 = build_update_draft_tool(lambda: store3)
+        asyncio.run(tool3.func(
+            draft_id="draft-1", fields={"budget_tier": "comfort"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "预算标准一点", "_today": "2026-12-19"},
+        ))
+        assert store3._draft.requirements.source_of("budget_tier") == "inferred"
+
+    def test_companion_count_ignores_non_person_units(self):
+        from Agent.domain.planning_draft.explicit_input import companion_count_supported
+        assert companion_count_supported(3, "3个非遗项目") is False
+        assert companion_count_supported(3, "3个人") is True
+        assert companion_count_supported(2, "两位") is True
+
+    def test_negated_weekend_blocks_inferred_weekend_date_via_fields_and_assumptions(self):
+        """用户否定周末后，模型用 fields/assumptions 写周末日期都不得落库。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={},
+            assumptions={"plan_date": {"value": "2026-12-26",
+                                       "basis": "model_assumption"}},
+            actor_user_id="u1",
+            execution_context={"_user_input": "不要周末了", "_today": "2026-12-19"},
+        ))
+        assert store._draft.requirements.value_of("plan_date") != "2026-12-26"
+
+        store2 = FakeDraftStore(_make_draft())
+        tool2 = build_update_draft_tool(lambda: store2)
+        with pytest.raises(HarnessRuntimeError):
+            asyncio.run(tool2.func(
+                draft_id="draft-1", fields={"plan_date": "2026-12-26"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "不要周末了",
+                                   "_today": "2026-12-19"},
+            ))
+
+    def test_day_range_value_demoted_with_day_range_basis(self):
+        """「玩3到5天」中的 4 不是明确单值：inferred/day_range，不冒名。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 4},
+            actor_user_id="u1",
+            execution_context={"_user_input": "玩3到5天", "_today": "2026-12-19"},
+        ))
+        entry = store._draft.requirements.entries["travel_days"]
+        assert entry == {"value": 4, "source": "inferred", "basis": "day_range"}
+
+    def test_explicit_days_stay_user_input(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 2},
+            actor_user_id="u1",
+            execution_context={"_user_input": "去铜川玩两天", "_today": "2026-12-19"},
+        ))
+        req = store._draft.requirements
+        assert req.value_of("travel_days") == 2
+        assert req.source_of("travel_days") == "user_input"
+        assert "basis" not in req.entries["travel_days"]
+
+    def test_user_confirmation_overrides_inferred_across_turns(self):
+        """多轮覆盖：inferred 建议之后用户改口「玩三天」→ user_input。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 2},
+            actor_user_id="u1", execution_context=dict(self.CONTEXT),
+        ))
+        assert store._draft.requirements.source_of("travel_days") == "inferred"
+        second = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 3},
+            actor_user_id="u1",
+            execution_context={"_user_input": "改成玩三天吧", "_today": "2026-12-19"},
+        ))
+        assert second["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("travel_days") == 3
+        assert req.source_of("travel_days") == "user_input"
+        assert "basis" not in req.entries["travel_days"]
+
+    def test_negating_weekend_clears_inferred_suggestions(self):
+        """用户否定周末 → 清除 inferred 的 plan_date/travel_days。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 2},
+            actor_user_id="u1", execution_context=dict(self.CONTEXT),
+        ))
+        assert store._draft.requirements.source_of("plan_date") == "inferred"
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={}, assumptions={},
+            actor_user_id="u1",
+            execution_context={"_user_input": "不要周末了，换个时间",
+                               "_today": "2026-12-19"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("plan_date") is None
+        assert req.value_of("travel_days") is None
+
+    def test_resubmitting_negated_weekend_value_is_rejected(self):
+        """否定周末后模型原样重发该推断值 → 拒绝（不借降级放行）。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"travel_days": 2},
+            actor_user_id="u1", execution_context=dict(self.CONTEXT),
+        ))
+        version = store._draft.version
+        with pytest.raises(HarnessRuntimeError) as error:
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"plan_date": "2026-12-19"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "不要周末了", "_today": "2026-12-19"},
+            ))
+        assert error.value.error.details["kind"] == "requirement_source_unconfirmed"
+        assert store._draft.version == version
+
+    def test_assumptions_declare_inferred_with_basis(self):
+        """assumptions 显式声明的推测 → inferred 落库；缺省 basis 记
+        model_assumption；fields 之外的假设才生效。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"departure_location": "西安市区"},
+            assumptions={"travel_days": {"value": 3, "basis": "day_range"},
+                         "companion_count": {"value": 2}},
+            actor_user_id="u1",
+            execution_context={"_user_input": "帮我从西安市区安排一下行程"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.entries["departure_location"] == {
+            "value": "西安市区", "source": "user_input"}
+        assert req.entries["travel_days"] == {
+            "value": 3, "source": "inferred", "basis": "day_range"}
+        assert req.entries["companion_count"] == {
+            "value": 2, "source": "inferred", "basis": "model_assumption"}
+
+    def test_assumptions_only_update_allowed(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={},
+            assumptions={"travel_days": {"value": 4, "basis": "day_range"}},
+            actor_user_id="u1",
+            execution_context={"_user_input": "先按个大概来吧"},
+        ))
+        assert out["ok"] is True
+        entry = store._draft.requirements.entries["travel_days"]
+        assert entry == {"value": 4, "source": "inferred", "basis": "day_range"}
+
+    def test_start_planning_writes_weekend_suggestions(self):
+        store = FakeDraftStore()
+        tool = build_start_planning_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            actor_user_id="u1", thread_id="t1",
+            fields={"travel_days": 2},
+            execution_context={
+                **self.CONTEXT,
+                "planning_favorites": {
+                    "actor_user_id": "u1", "status": "available", "items": []},
+            },
+        ))
+        assert out["ok"] is True and out["created"] is True
+        req = store._draft.requirements
+        assert req.entries["travel_days"]["basis"] == "weekend_range"
+        assert req.source_of("travel_days") == "inferred"
+        assert req.value_of("plan_date") == "2026-12-19"
+        assert req.source_of("plan_date") == "inferred"
 
 
 class TestPlanningToolReadiness:
@@ -510,12 +907,18 @@ class TestToolDescriptors:
         d = build_update_draft_descriptor()
         assert d.name == UPDATE_DRAFT_TOOL_NAME
         assert d.input_schema["required"] == ["draft_id", "fields"]
+        # assumptions（模型推测显式声明）在 schema 中可见。
+        assert "assumptions" in d.input_schema["properties"]
+        basis_enum = (d.input_schema["properties"]["assumptions"]
+                      ["additionalProperties"]["properties"]["basis"]["enum"])
+        assert set(basis_enum) == {
+            "model_assumption", "weekend_range", "day_range", "relative_day"}
 
     def test_start_planning_descriptor_shape(self):
         d = build_start_planning_descriptor()
         assert d.name == START_PLANNING_TOOL_NAME
-        # 无业务参数（线程归属走执行器注入），故无 required 键。
-        assert set(d.input_schema["properties"]) == {"fields"}
+        # fields/assumptions 业务参数可选（线程归属走执行器注入）。
+        assert set(d.input_schema["properties"]) == {"fields", "assumptions"}
         assert "required" not in d.input_schema
         assert d.idempotent is True
 

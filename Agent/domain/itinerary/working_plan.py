@@ -380,9 +380,11 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         advisories.append({
             "code": "core_arrangements_incomplete",
             "label": f"{len(delivery_gaps)} 项核心安排待补地点或时间",
-            "message": "部分核心活动还没有具体地点或建议时间；可以先保存框架并继续补齐，"
-                       "报告会按预览标注，不阻塞继续完善。",
-            "next_step": "补齐核心活动的地点与建议时间后再生成最终攻略。",
+            "message": "部分核心活动还没有具体地点或时间说明；可以先保存框架，"
+                       "但收尾前应继续补齐能确认的内容；报告会按预览标注，"
+                       "不会把粗糙框架当作完整攻略。",
+            "next_step": "补齐核心活动的地点与建议时间（无法确定具体时刻时用 time_note "
+                         "写明建议时段或待核实原因），再生成最终攻略。",
         })
     if lodging_expected and lodging_unresolved:
         advisories.append({

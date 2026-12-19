@@ -86,6 +86,9 @@ def build_read_working_draft_tool(resolver, place_scope_provider=None,
 #: 六个编辑工具共享的规则（各工具说明后缀，单一来源防漂移）。
 _EDIT_COMMON_RULES = (
     "活动字段见 schema；新活动不要传 activity_id（服务端生成）。"
+    "核心交通/非遗/地点活动尽量写 start_time（HH:MM 建议开始时刻）或 time_note"
+    "（无具体时刻时的建议时段/待核实原因）；不要因为用户未定日期就把时间留空，"
+    "也不得虚构已确认班次、演出场次或开放时间。"
     "版本参数可省略：服务端按本 Run 最近读取/保存的版本自动对齐，显式传入时做 CAS 校验。"
     "heritage/route 证据可省略：服务端按本会话查询记录自动关联（仅唯一匹配时）；显式传入时严格校验。"
     "成功回执含 working_revision_id、requirements_version、change_summary 与 saved_statement。"
@@ -148,7 +151,9 @@ def edit_working_draft_descriptors():
     descriptors = [
         ToolDescriptor(name="replace_itinerary_days", description=(
             "整日替换：提交若干天的完整安排（days 数组），只替换显式列出的日期。"
-            "首次排程可先存锚点框架再逐日补齐；被拒绝时按反馈修正错误项，可先提交能衔接的已排部分。"
+            "首次排程可先保存可用框架，但核心交通/非遗/地点活动应尽量带建议时间"
+            "（start_time 或 time_note）；保存后按回执缺口继续补齐，不要停在粗糙框架。"
+            "被拒绝时按反馈修正错误项，可先提交能衔接的已排部分。"
             + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props,
@@ -164,7 +169,8 @@ def edit_working_draft_descriptors():
             **base),
         ToolDescriptor(name="add_activities", description=(
             "批量新增活动：activities 数组，每项带完整活动字段与 day_index（单个活动也用本工具，数组放一项）；"
-            "在已有框架上逐日补充时用。" + _EDIT_COMMON_RULES),
+            "在已有框架上逐日补充时用；保存后按回执 delivery.arrangement_gaps 继续补齐核心时间/地点，"
+            "不要保存框架后直接收尾。" + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props,
                 "day_index": {"type": "integer", "minimum": 1},
@@ -638,7 +644,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         """
         from Agent.core.contracts.immutable import unfreeze_json
         baseline_payload = unfreeze_json(baseline_payload) or {}
-        fields = ("kind", "title", "description", "start_time", "duration_minutes",
+        fields = ("kind", "title", "description", "start_time", "time_note", "duration_minutes",
                   "origin", "destination", "mode", "place", "heritage_id",
                   "observation_ids", "route_record_id", "lodging_arrangement", "nights")
         old_payload_days = {day.get("day_index"): day
@@ -1262,7 +1268,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 (item.model_dump(mode="json") for day in updated.days for item in day.items
                  if item.activity_id == activity_id), {})
             compared_fields = ("kind", "title", "description", "start_time",
-                               "duration_minutes", "origin", "destination", "mode",
+                               "time_note", "duration_minutes", "origin", "destination", "mode",
                                "place", "heritage_id", "observation_ids",
                                "route_record_id", "lodging_arrangement", "nights")
             changed_fields = {
@@ -1274,6 +1280,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 "activity_id": activity_id,
                 "title": new_item.get("title"),
                 "start_time": new_item.get("start_time"),
+                "time_note": new_item.get("time_note"),
                 "duration_minutes": new_item.get("duration_minutes"),
                 "changed_fields": changed_fields,
             })

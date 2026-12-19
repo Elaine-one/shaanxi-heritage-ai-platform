@@ -515,3 +515,17 @@ def test_route_duration_feeds_transfer_buffer_advisory():
     findings = continuity_findings(plan, {"r1": 65})
     buffer = next(row for row in findings if row.code == "transfer_buffer_short")
     assert "仅 5 分钟" in buffer.message
+
+
+def test_time_note_resolves_delivery_time_gap_without_fabricating_start_time():
+    """无具体时刻但已说明建议时段/待核实原因：不算漏填，也不伪造 HH:MM。"""
+    plan = parse([dict(day_index=1, items=[
+        transport("甲城", "乙城", time_note="建议上午出发，班次以 12306 为准"),
+        activity("poi", "博物馆", place=place("乙城"), time_note="建议午后，开放时间待核实"),
+    ])])
+    assert plan.days[0].items[0].start_time is None
+    assert plan.days[0].items[0].time_note
+    assert plan.delivery_gaps() == ()
+    # 未写 start_time 也没有 time_note 时仍如实计入缺口。
+    missing = parse([dict(day_index=1, items=[transport("甲城", "乙城")])])
+    assert missing.delivery_gaps()[0]["missing"] == ["start_time"]
