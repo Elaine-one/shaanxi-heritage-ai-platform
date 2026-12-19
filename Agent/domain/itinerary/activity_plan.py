@@ -689,7 +689,7 @@ class ActivityPlan(Value):
                     message=f"返程日无法确认：{places or '部分地点'}的城市归属尚未核实"))
             elif fact.basis != "verified_city":
                 findings.append(Finding(code="return_place_unverified",
-                    message="返程日期按工作稿身份推导，地点归属尚未全部核实"))
+                    message="返程日期按当前行程安排推导，返程地点归属尚未全部核实"))
         for day in self.days:
             for item in day.items:
                 if item.kind == "transport" and item.route_record_id is None:

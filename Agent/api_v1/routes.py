@@ -467,7 +467,7 @@ def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str,
             raise
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR,
-            message="尚无规划工作稿，请先在对话中说明需求",
+            message="尚无行程草稿，请先在对话中说明需求",
         ) from None
     current_revision_id = revision.revision_id if revision else None
     if action.expected_revision_id is not None and (

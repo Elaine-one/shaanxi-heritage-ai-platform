@@ -160,7 +160,7 @@
             if (nodes.startNote) {
                 nodes.startNote.hidden = nodes.start.hidden;
                 nodes.startNote.textContent = state.starting
-                    ? '助手正在基于当前工作稿补查和整理，完成后自动保存为新版本。'
+                    ? '助手正在基于当前行程补查和整理，完成后自动保存为新版本。'
                     : '生成成功后自动保存，可随时继续与助手讨论修改。';
             }
         }
