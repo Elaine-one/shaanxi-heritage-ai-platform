@@ -283,10 +283,10 @@ class _CoordinateEvidence:
 
 #: 能绑定 lookup_travel_route 测量的活动方式 → provider 查询方式。
 #: 步行/骑行/航班没有对应测量工具（provider 只产出自驾/公共交通），不得借用
-#: 自驾或公交测量冒充自身耗时；rail 与 public_transport 同源可互认。
+#: 自驾或公交测量冒充自身耗时；铁路同样不得借用综合公交估算（车次与时长
+#: 以 12306 为准），因此不在此映射内。
 _ROUTE_QUERY_MODE = {"driving": "self_driving",
-                     "public_transit": "public_transport",
-                     "rail": "public_transport"}
+                     "public_transit": "public_transport"}
 
 
 def _auto_route_record_id(persistence, draft, actor, data, evidence):
@@ -441,9 +441,9 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
     if item.route_record_id:
         record = store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=item.route_record_id)
         query = record["query"] if record else {}
-        # 只有 driving/public_transit/rail 有对应 provider 测量方式；步行/骑行/航班
-        # 没有可绑定的路线测量，不得借用自驾/公交记录。铁路/公交互认同一
-        # public_transport 测量，其余方式必须与记录方式一致。
+        # 只有 driving/public_transit 有对应 provider 测量方式；步行/骑行/
+        # 铁路/航班没有可绑定的路线测量，不得借用自驾/公交记录（铁路车次
+        # 与时长以 12306 为准，综合公交估算不是铁路车程）。
         expected_mode = _ROUTE_QUERY_MODE.get(item.mode)
         expected = {"origin": item.origin.name, "destination": item.destination.name,
                     "transport_mode": expected_mode or item.mode}
@@ -475,7 +475,8 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                         "视为同一地点）；把同一条 record_id 同时写入 "
                         "route_record_id 与 observation_ids；不要提交测量数字。"
                         "若当前移动是步行/骑行/铁路/航班，不必绑定路线测量，"
-                        "但必须显式写交通活动的两端与方式。"),
+                        "但必须显式写交通活动的两端与方式；铁路车次与时长请用 "
+                        "12306 或权威公开资料核实，不得绑定综合公交估算。"),
                 })
         if not _route_observation_usable(record):
             record_result = record.get("result") if isinstance(record, Mapping) else {}

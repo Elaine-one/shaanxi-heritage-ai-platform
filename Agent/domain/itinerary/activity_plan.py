@@ -603,6 +603,183 @@ def implicit_moves_with_scope(plan, place_scope=None) -> tuple[dict, ...]:
     return tuple(rows)
 
 
+#: 行程连续性与换乘余量的提示阈值（仅作 advisory，不阻断保存）。
+_RAIL_ENTRY_BUFFER_MINUTES = 30
+_TRANSIT_ENTRY_BUFFER_MINUTES = 10
+_ARRIVAL_BUFFER_MINUTES = 20
+
+
+def _known_place_lookup(plan) -> dict[str, Place]:
+    known: dict[str, Place] = {}
+    if plan.departure is not None and plan.departure.name.strip():
+        known[plan.departure.name.strip()] = plan.departure
+    for day in plan.days:
+        for item in day.items:
+            for place in (item.place, item.origin, item.destination):
+                if place is not None and place.name.strip():
+                    known.setdefault(place.name.strip(), place)
+    return known
+
+
+def _longest_common_cjk(left: str, right: str) -> str:
+    best = ""
+    previous = [0] * (len(right) + 1)
+    for i, char in enumerate(left, start=1):
+        current = [0] * (len(right) + 1)
+        for j, other in enumerate(right, start=1):
+            if char == other:
+                current[j] = previous[j - 1] + 1
+                if current[j] > len(best):
+                    best = left[i - current[j]:i]
+        previous = current
+    return best
+
+
+def _resolve_activity_place(item, known: dict[str, Place]) -> Place | None:
+    """餐饮未写 place 时，若标题明确提到已知地点名，用它核对衔接（不写回 payload）。
+
+    支持完整地点名包含或至少 3 个连续汉字的共同片段（如“金延安”），
+    避免把仅共享 2 字地名（“安塞”）的城区餐饮误当成具体景点。
+    """
+    if item.place is not None:
+        return item.place
+    if item.kind != "dining":
+        return None
+    title = str(item.title or "")
+    best: Place | None = None
+    for name, place in known.items():
+        if len(name) < 2:
+            continue
+        matched = name in title
+        if not matched and len(name) >= 3:
+            shared = _longest_common_cjk(title, name)
+            matched = len(shared) >= 3
+        if matched and (best is None or len(name) > len(best.name)):
+            best = place
+    return best
+
+
+def continuity_findings(plan) -> tuple[Finding, ...]:
+    """通用行程连续性提示：折返、餐饮无地点、住宿后外出、换乘余量与跨日衔接。
+
+    全部是派生 advisory（不修改 payload、不阻断保存）；用于编辑回执和
+    工作稿读模型提示模型自行调整，不针对具体目的地硬编码。
+    """
+    known = _known_place_lookup(plan)
+    findings: list[Finding] = []
+    prev_day_last: Place | None = None
+    for day in plan.days:
+        items = list(day.items)
+        current = prev_day_last
+        day_last = prev_day_last
+        prev_item_end: int | None = None
+        sequence: list[tuple[int, object, Place]] = []
+        lodging_entry: tuple[int, object, Place] | None = None
+        lodging_return_reported = False
+        has_day_activity_place = False
+        for index, item in enumerate(items, start=1):
+            place = _resolve_activity_place(item, known)
+            if (item.kind == "dining" and item.place is None and place is None):
+                findings.append(Finding(
+                    code="meal_place_unconfirmed", day_index=day.day_index,
+                    activity_id=item.activity_id,
+                    message=(f"第 {day.day_index} 天「{item.title}」未写具体地点或片区，"
+                             "无法核对与前后行程的衔接；请补充地点/片区，"
+                             "或把后续交通起点写成用餐后所在位置")))
+            if item.kind == "transport":
+                if (current is not None and item.origin is not None
+                        and not same_place_reference(current, item.origin)):
+                    boundary = prev_day_last is not None and not has_day_activity_place
+                    findings.append(Finding(
+                        code="day_boundary_gap" if boundary else "route_continuity_mismatch",
+                        day_index=day.day_index, activity_id=item.activity_id,
+                        message=(
+                            f"第 {day.day_index} 天「{item.title}」从「{item.origin.name}」出发，"
+                            f"但{'前一日最后位置' if boundary else '前一项位置'}为"
+                            f"「{current.name}」；请核对前一晚落脚点，"
+                            "或把交通起点改为实际出发位置")))
+                if item.start_minute is not None and prev_item_end is not None:
+                    gap = item.start_minute - prev_item_end
+                    threshold = (None if item.mode in {"driving", "walking", "bicycling", "flight"}
+                                 else (_RAIL_ENTRY_BUFFER_MINUTES if item.mode == "rail"
+                                       else _TRANSIT_ENTRY_BUFFER_MINUTES))
+                    if threshold is not None and 0 <= gap < threshold:
+                        findings.append(Finding(
+                            code="transfer_buffer_short", day_index=day.day_index,
+                            activity_id=item.activity_id,
+                            message=(f"第 {day.day_index} 天「{item.title}」距上一项结束仅 "
+                                     f"{gap} 分钟，"
+                                     f"{'高铁进站、安检与换乘' if item.mode == 'rail' else '乘车换乘'}"
+                                     f"余量偏紧；建议提前 {threshold}–45 分钟到站或调整前一项时间")))
+                next_item = items[index] if index < len(items) else None
+                if (item.end_minute is not None and next_item is not None
+                        and next_item.start_minute is not None):
+                    gap = next_item.start_minute - item.end_minute
+                    if 0 <= gap < _ARRIVAL_BUFFER_MINUTES:
+                        findings.append(Finding(
+                            code="transfer_buffer_short", day_index=day.day_index,
+                            activity_id=next_item.activity_id,
+                            message=(f"第 {day.day_index} 天「{item.title}」到达后距"
+                                     f"「{next_item.title}」开始仅 {gap} 分钟，"
+                                     "出站/步行/换乘衔接偏紧；建议留出至少 20 分钟余量")))
+                current = item.destination
+                day_last = item.destination
+                prev_item_end = item.end_minute
+                continue
+            if item.kind in {"rest", "optional"}:
+                prev_item_end = item.end_minute
+                continue
+            if place is not None:
+                has_day_activity_place = True
+                sequence.append((index, item, place))
+                if item.kind == "lodging":
+                    lodging_entry = (index, item, place)
+                elif (lodging_entry is not None and not lodging_return_reported
+                      and not same_place_reference(lodging_entry[2], place)):
+                    lodging_return_reported = True
+                    findings.append(Finding(
+                        code="lodging_return_trip", day_index=day.day_index,
+                        activity_id=item.activity_id,
+                        message=(f"第 {day.day_index} 天入住「{lodging_entry[2].name}」后还安排了"
+                                 f"「{item.title}」（{place.name}），当天可能需要往返；"
+                                 "建议把该活动调整到入住前，或改在住宿附近安排")))
+                current = place
+                day_last = place
+            prev_item_end = item.end_minute
+        # 同日折返：同一对地点往返 >=3 次，或同一地点出现 >=3 次。
+        dedup: list[tuple[int, object, Place]] = []
+        for row in sequence:
+            if dedup and same_place_reference(dedup[-1][2], row[2]):
+                continue
+            dedup.append(row)
+        pair_counts: dict[tuple[str, str], int] = {}
+        for left, right in zip(dedup, dedup[1:]):
+            names = tuple(sorted((left[2].name.strip(), right[2].name.strip())))
+            pair_counts[names] = pair_counts.get(names, 0) + 1
+        reported = False
+        for (name_a, name_b), count in pair_counts.items():
+            if count >= 3:
+                reported = True
+                findings.append(Finding(
+                    code="route_backtracking", day_index=day.day_index,
+                    message=(f"第 {day.day_index} 天在「{name_a}」与「{name_b}」之间往返 "
+                             f"{count} 次，存在折返；建议把同一片区活动排在一起，减少来回移动")))
+                break
+        if not reported:
+            name_counts: dict[str, int] = {}
+            for _index, _item, place in dedup:
+                name_counts[place.name.strip()] = name_counts.get(place.name.strip(), 0) + 1
+            for name, count in name_counts.items():
+                if count >= 3:
+                    findings.append(Finding(
+                        code="route_backtracking", day_index=day.day_index,
+                        message=(f"第 {day.day_index} 天多次回到「{name}」（{count} 次），"
+                                 "路线可能折返；建议按片区顺序重排")))
+                    break
+        prev_day_last = day_last if items else None
+    return tuple(findings)
+
+
 class ActivityPlan(Value):
     schema_version: Literal[10] = 10
     requirements_version: int | None = Field(default=None, ge=1)
@@ -722,6 +899,7 @@ class ActivityPlan(Value):
                 message=(f"第 {dep['day']} 天「{dep['title']}」的起点是备选活动"
                          f"「{dep['optional_title']}」的地点；备选未成行时该段不成立，"
                          "请改为从上一项确定安排出发")))
+        findings.extend(continuity_findings(self))
         return tuple(findings)
 
     def actionable_findings(self, return_fact=None) -> tuple[Finding, ...]:

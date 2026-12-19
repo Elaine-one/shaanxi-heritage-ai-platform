@@ -33,8 +33,20 @@ FINDING_CATEGORIES = {
     "optional_dependency": "verification",
     "return_unverified": "verification",
     "return_place_unverified": "verification",
+    "meal_place_unconfirmed": "verification",
+    "route_backtracking": "verification",
+    "lodging_return_trip": "verification",
+    "transfer_buffer_short": "verification",
+    "day_boundary_gap": "verification",
+    "route_continuity_mismatch": "verification",
     "empty_itinerary": "info",
 }
+
+#: 行程连续性与换乘余量提示：进入 advisories 供模型在编辑回执中直接看到。
+_CONTINUITY_CODES = frozenset({
+    "meal_place_unconfirmed", "route_backtracking", "lodging_return_trip",
+    "transfer_buffer_short", "day_boundary_gap", "route_continuity_mismatch",
+})
 
 
 def finding_category(code: str) -> str:
@@ -270,6 +282,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         item for item in finding_rows
         if finding_category(item.get("code")) == "verification"
         and item.get("code") != "route_unmeasured"
+        and item.get("code") not in _CONTINUITY_CODES
     ]
     if other_verification:
         advisories.append({
@@ -313,6 +326,20 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
             "message": "这些日期没有 dining 活动；可补充餐饮活动/区域候选或明确自由用餐，"
                        "不强制每餐绑定具体 POI，rest 不自动当作餐饮。",
             "next_step": "补餐饮活动或明确自由用餐/区域建议，不要把餐饮选择全部留给用户。",
+        })
+    continuity_rows = [
+        item for item in finding_rows
+        if item.get("code") in _CONTINUITY_CODES
+    ]
+    if continuity_rows:
+        advisories.append({
+            "code": "route_continuity",
+            "label": f"{len(continuity_rows)} 处行程衔接需核对",
+            "message": "；".join(
+                str(item.get("message") or "").strip()
+                for item in continuity_rows[:4] if item.get("message")),
+            "next_step": "按提示补齐餐饮地点/片区、调整同日折返或住宿后外出、"
+                         "预留高铁进站与换乘余量，并统一跨日交通起点后再落稿。",
         })
     if optional_dependencies:
         advisories.append({

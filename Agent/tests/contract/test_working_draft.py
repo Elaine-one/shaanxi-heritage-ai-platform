@@ -806,8 +806,8 @@ async def test_walking_transport_saves_unmeasured_without_auto_binding(compositi
 
 
 @pytest.mark.asyncio
-async def test_rail_route_binds_public_transport_and_rejects_driving(composition):
-    """铁路与公共交通同源互认；不得借用自驾测量。"""
+async def test_rail_does_not_bind_public_transport_and_saves_unmeasured(composition):
+    """铁路不得借用综合公交/自驾估算；不绑定路线时按未测量保存。"""
     store = composition.persistence.research_store
     driving = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
@@ -817,14 +817,18 @@ async def test_rail_route_binds_public_transport_and_rejects_driving(composition
         tool_name="lookup_travel_route",
         query={"origin": "西安", "destination": "华阴", "transport_mode": "public_transport"},
         result={"result": {"capability": {"state": "available"}}})
-    denied = await submit(composition, "add", day_index=1,
-        **transport(route_record_id=driving, observation_ids=[driving], mode="rail"))
-    assert not denied.ok and denied.details["kind"] == "route_observation_mismatch"
+    for key in (driving, transit):
+        denied = await submit(composition, "add", day_index=1,
+            **transport(route_record_id=key, observation_ids=[key], mode="rail"))
+        assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+        assert denied.details["kind"] == "route_observation_mismatch"
+        assert denied.details["expected"]["transport_mode"] == "rail"
+        assert "12306" in denied.details["next_step"]
     accepted = await submit(composition, "add", day_index=1,
-        **transport(route_record_id=transit, observation_ids=[transit], mode="rail"))
+        **transport(mode="rail"))
     assert accepted.ok, accepted.error_message
     item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
-    assert item.mode == "rail" and item.route_record_id == transit
+    assert item.mode == "rail" and item.route_record_id is None
 
 
 @pytest.mark.asyncio
@@ -2556,3 +2560,134 @@ async def test_coordinate_evidence_survives_long_history_into_report(composition
     assert route_id in {row["record_id"] for row in frozen}
     facts = build_trip_facts(revision.payload, frozen)
     assert facts["route"]["rows"][0]["distance_km"] == 12.3
+
+
+def _continuity_transport(activity_id, title, start, duration, origin, destination, mode):
+    return {
+        "activity_id": activity_id, "kind": "transport", "title": title,
+        "start_time": start, "duration_minutes": duration,
+        "origin": {"name": origin, "place_id": origin},
+        "destination": {"name": destination, "place_id": destination},
+        "mode": mode, "provenance": {"source": "model"},
+    }
+
+
+def _continuity_activity(activity_id, kind, title, start=None, duration=None, place=None):
+    item = {"activity_id": activity_id, "kind": kind, "title": title,
+            "provenance": {"source": "model"}}
+    if start:
+        item["start_time"] = start
+    if duration is not None:
+        item["duration_minutes"] = duration
+    if place:
+        item["place"] = {"name": place, "place_id": place}
+    return item
+
+
+def _continuity_problem_payload():
+    return {
+        "schema_version": 10, "requested_days": 2,
+        "departure": {"name": "西安北站", "place_id": "西安北站"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-20", "items": [
+                _continuity_transport("a1", "高铁：西安北站 → 延安站", "08:00", 220,
+                                      "西安北站", "延安站", "rail"),
+                _continuity_activity("a2", "dining", "午餐 · 车站附近", "11:50", 60),
+                _continuity_transport("a3", "公交：延安站 → 金延安", "13:00", 76,
+                                      "延安站", "金延安", "public_transit"),
+                _continuity_activity("a4", "poi", "金延安园区", "14:30", 90,
+                                     "金延安园区"),
+                _continuity_activity("a5", "lodging", "入住延安民俗文化酒店", "16:30", 30,
+                                     "延安民俗文化酒店"),
+                _continuity_activity("a6", "rest", "自由休息", "17:30", 60),
+                _continuity_activity("a7", "dining", "晚餐 · 金延安园区", "18:30", 90),
+            ]},
+            {"day_index": 2, "plan_date": "2026-12-21", "items": [
+                _continuity_activity("b1", "dining", "早餐 · 民宿/园区", "08:00", 45),
+                _continuity_transport("b2", "打车：酒店 → 安塞大舞台", "09:00", 40,
+                                      "延安民俗文化酒店", "安塞腰鼓大舞台", "driving"),
+                _continuity_activity("b3", "poi", "安塞腰鼓大舞台", "10:00", 90,
+                                     "安塞腰鼓大舞台"),
+                _continuity_activity("b4", "dining", "午餐 · 安塞城区", "12:00", 60),
+                _continuity_transport("b5", "打车：安塞大舞台 → 延安曲艺馆", "13:30", 42,
+                                      "安塞腰鼓大舞台", "延安曲艺馆", "driving"),
+                _continuity_activity("b6", "poi", "延安曲艺馆", "14:30", 90,
+                                     "延安曲艺馆"),
+                _continuity_transport("b7", "公交：延安曲艺馆 → 延安站", "16:30", 63,
+                                      "延安曲艺馆", "延安站", "public_transit"),
+                _continuity_transport("b8", "高铁：延安站 → 西安北站", "18:00", 137,
+                                      "延安站", "西安北站", "rail"),
+            ]},
+        ],
+    }
+
+
+def test_continuity_findings_flag_backtracking_meals_buffers_and_day_boundary(composition):
+    payload = _continuity_problem_payload()
+    plan = ActivityPlan.from_payload(payload)
+    findings = plan.findings()
+    codes = [finding.code for finding in findings]
+    assert codes.count("meal_place_unconfirmed") == 3
+    assert "lodging_return_trip" in codes
+    assert "day_boundary_gap" in codes
+    assert codes.count("transfer_buffer_short") >= 4
+    messages = "；".join(finding.message for finding in findings)
+    assert "12306" not in messages
+    assert "高铁进站" in messages
+    assert "入住「延安民俗文化酒店」后还安排了" in messages
+    revision = SimpleNamespace(revision_id="rev-continuity", payload=payload)
+    draft = composition.persistence.planning_store.draft
+    status = delivery_status(draft, revision, plan)
+    advisory = next(item for item in status["advisories"]
+                    if item["code"] == "route_continuity")
+    assert "处行程衔接需核对" in advisory["label"]
+    assert "餐饮" in advisory["next_step"] and "折返" in advisory["next_step"]
+    assert status["can_generate_report"] is True
+
+
+def test_continuity_findings_accept_placed_meals_and_adequate_buffers():
+    payload = {
+        "schema_version": 10, "requested_days": 2,
+        "departure": {"name": "西安北站", "place_id": "西安北站"},
+        "days": [
+            {"day_index": 1, "plan_date": "2026-12-20", "items": [
+                _continuity_transport("a1", "高铁：西安北站 → 延安站", "08:00", 220,
+                                      "西安北站", "延安站", "rail"),
+                _continuity_activity("a2", "dining", "午餐 · 延安站", "12:10", 60, "延安站"),
+                _continuity_transport("a3", "公交：延安站 → 金延安", "13:30", 76,
+                                      "延安站", "金延安", "public_transit"),
+                _continuity_activity("a4", "poi", "金延安园区", "15:10", 90,
+                                     "金延安园区"),
+                _continuity_transport("a5", "打车：金延安园区 → 酒店", "17:00", 20,
+                                      "金延安园区", "延安民俗文化酒店", "driving"),
+                _continuity_activity("a6", "dining", "晚餐 · 酒店", "17:50", 60,
+                                     "延安民俗文化酒店"),
+                _continuity_activity("a7", "lodging", "入住延安民俗文化酒店", "19:30", 30,
+                                     "延安民俗文化酒店"),
+            ]},
+            {"day_index": 2, "plan_date": "2026-12-21", "items": [
+                _continuity_activity("b1", "dining", "早餐 · 酒店", "08:00", 45,
+                                     "延安民俗文化酒店"),
+                _continuity_transport("b2", "打车：酒店 → 安塞大舞台", "09:30", 40,
+                                      "延安民俗文化酒店", "安塞腰鼓大舞台", "driving"),
+                _continuity_activity("b3", "poi", "安塞腰鼓大舞台", "10:30", 90,
+                                     "安塞腰鼓大舞台"),
+                _continuity_activity("b4", "dining", "午餐 · 安塞城区", "12:00", 60,
+                                     "安塞城区"),
+                _continuity_transport("b5", "打车：安塞城区 → 延安曲艺馆", "13:30", 40,
+                                      "安塞城区", "延安曲艺馆", "driving"),
+                _continuity_activity("b6", "poi", "延安曲艺馆", "14:40", 90,
+                                     "延安曲艺馆"),
+                _continuity_transport("b7", "公交：延安曲艺馆 → 延安站", "16:20", 63,
+                                      "延安曲艺馆", "延安站", "public_transit"),
+                _continuity_transport("b8", "高铁：延安站 → 西安北站", "18:00", 137,
+                                      "延安站", "西安北站", "rail"),
+            ]},
+        ],
+    }
+    plan = ActivityPlan.from_payload(payload)
+    codes = {finding.code for finding in plan.findings()}
+    assert not codes & {
+        "meal_place_unconfirmed", "route_backtracking", "lodging_return_trip",
+        "transfer_buffer_short", "day_boundary_gap", "route_continuity_mismatch",
+    }
