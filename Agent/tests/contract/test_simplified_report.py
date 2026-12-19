@@ -1789,6 +1789,18 @@ def test_qinqiang_venue_gets_suggestion_label_and_museum_is_not_a_performance():
     assert "演出场次未确认" not in museum_days[0]["items"][0]["schedule_note"]
 
 
+def test_report_css_wraps_long_evidence_text_on_mobile():
+    """移动端 390px：长链接/无空格证据文本不得把页面撑出横向滚动。"""
+    from pathlib import Path
+
+    template = (Path(__file__).resolve().parents[2]
+                / "infrastructure" / "rendering" / "templates" / "professional_report.html"
+                ).read_text(encoding="utf-8")
+    assert ".practical-evidence{" in template
+    assert "overflow-wrap:anywhere" in template.split(".practical-evidence{", 1)[1].split("}", 1)[0]
+    assert "overflow-wrap:anywhere" in template.split(".budget-detail{", 1)[1].split("}", 1)[0]
+
+
 def test_route_map_labels_wrap_without_hard_truncation_and_print_keeps_text():
     from pathlib import Path
     from Agent.orchestration.professional_report import render_professional_report_html
