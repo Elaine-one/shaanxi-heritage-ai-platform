@@ -63,3 +63,17 @@ test('fromPayload 从错误体提取 message 并把关', () => {
         '请求未能完成，请稍后重试。');
     assert.strictEqual(copy.fromPayload(null), '请求未能完成，请稍后重试。');
 });
+
+test('errorText 隐藏原始 JS 异常与内部术语，保留产品文案', () => {
+    const fallback = '对话暂时无法继续，请稍后重试。';
+    const typeError = new TypeError("Cannot read properties of undefined (reading 'x')");
+    assert.strictEqual(copy.errorText(typeError, fallback), fallback);
+    assert.strictEqual(copy.errorText(new Error('Unexpected token < in JSON'), fallback), fallback);
+    assert.strictEqual(copy.errorText(new ReferenceError('foo is not defined'), fallback), fallback);
+    assert.strictEqual(copy.errorText(new Error('Run 执行异常: boom'), fallback), fallback);
+    assert.strictEqual(copy.errorText({}, fallback), fallback);
+    assert.strictEqual(copy.errorText(new Error('连接中断，任务仍在后台运行；刷新会话可恢复。'), fallback),
+        '连接中断，任务仍在后台运行；刷新会话可恢复。');
+    assert.strictEqual(copy.errorText(new Error('请先完成当前对话，再制作攻略。'), fallback),
+        '请先完成当前对话，再制作攻略。');
+});

@@ -59,10 +59,28 @@
       ? payload.message : '');
   }
 
+  var RAW_JS_ERROR = /^(TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError)\b|Cannot read|is not a function|is not defined|Unexpected token|Failed to fetch|NetworkError/i;
+
+  /* 任意 catch 到的错误 → 游客可读文案：原始 JS 异常、未包装的英文
+     错误或内部术语不回显；页面统一走这里，不让 error.message 裸奔。 */
+  function errorText(error, fallback) {
+    var safeFallback = fallback || GENERIC;
+    var value = typeof error === 'string'
+      ? error
+      : (error && typeof error.message === 'string' ? error.message : '');
+    if (!value) return safeFallback;
+    if (error && error.name && error.name !== 'Error'
+        && !/RequestError$/.test(String(error.name))) return safeFallback;
+    if (RAW_JS_ERROR.test(value)) return safeFallback;
+    var safe = displayMessage(value);
+    return safe === GENERIC ? safeFallback : safe;
+  }
+
   return {
     statusCopy: statusCopy,
     displayMessage: displayMessage,
     fromPayload: fromPayload,
+    errorText: errorText,
     _technicalDetail: TECHNICAL_DETAIL,
   };
 }));

@@ -208,11 +208,18 @@
             elements.notice.classList.toggle('is-error', isError);
         }
 
+        function userErrorText(error, fallback) {
+            if (window.C71NoticeCopy?.errorText) {
+                return window.C71NoticeCopy.errorText(error, fallback || '请求未能完成，请稍后重试。');
+            }
+            return fallback || '请求未能完成，请稍后重试。';
+        }
+
         function showCanonicalError(error) {
             const requiresLogin = error instanceof CanonicalRequestError && error.status === 401;
             setNotice(
-                requiresLogin ? '请先登录后再使用智能规划。' :
-                    (error?.message || '对话暂时无法继续，请稍后重试。'),
+                requiresLogin ? '请先登录后再使用智能规划。'
+                    : userErrorText(error, '对话暂时无法继续，请稍后重试。'),
                 true,
             );
             setConnection('error', requiresLogin ? '需要登录' : '服务连接异常');
@@ -355,7 +362,7 @@
                 setNotice('连接中断，任务状态未核实；已保留原 Run，可刷新核对。', false);
                 setConnection('warn', '状态未核实');
             } else {
-                setNotice(error?.message || '连接中断，后台仍在运行。', false);
+                setNotice(userErrorText(error, '连接中断，后台仍在运行。'), false);
                 setConnection('warn', waiting ? '连接中断，等待回答' : '连接中断，后台仍在运行');
             }
             if (!state.reconciling) {
@@ -725,11 +732,12 @@
         elements.renameForm.addEventListener('submit', (event) => {
             event.preventDefault();
             const title = elements.renameInput.value.trim();
+            const targetId = renamingThreadId;
             let error = '';
             if (!title || title.length > elements.renameInput.maxLength) {
                 error = '请输入 1–' + elements.renameInput.maxLength + ' 个字符的标题。';
             } else {
-                try { window.localStorage.setItem('thread-title-' + renamingThreadId, title); }
+                try { window.localStorage.setItem('thread-title-' + targetId, title); }
                 catch (_) { error = '当前浏览器无法保存标题，请检查存储设置后再试。'; }
             }
             if (error) {
@@ -740,6 +748,26 @@
             }
             elements.renameDialog.close();
             renderThreads();
+            if (targetId === state.activeThreadId) syncConversationTitle();
+            // 手动命名持久化到服务端（title_source=user）：自动标题不再覆盖，跨入口/设备一致。
+            // 请求失败时保留本地标题作为降级，不打断当前操作。
+            canonicalRequest(`/threads/${encodeURIComponent(targetId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ title }),
+            }).then(async (response) => {
+                let savedTitle = title;
+                try {
+                    const payload = await response.json();
+                    if (payload && typeof payload.title === 'string' && payload.title.trim()) {
+                        savedTitle = payload.title;
+                    }
+                } catch (_) { /* 响应体不可读时沿用已校验标题 */ }
+                try { window.localStorage.removeItem('thread-title-' + targetId); } catch (_) {}
+                const thread = state.threads.find(item => item.thread_id === targetId);
+                if (thread) thread.title = savedTitle;
+                renderThreads();
+                if (targetId === state.activeThreadId) syncConversationTitle();
+            }).catch(() => { /* 本地标题已生效；服务端不可达时保留本地命名 */ });
         });
         elements.pinAction.addEventListener('click', () => {
             if (!threadAction) return;
@@ -1817,7 +1845,8 @@
                 setReportPanelOpen(true);
                 showSnapshot();
             }
-            return new Promise((resolve, reject) => {
+            let hintTimer = null;
+            const streamOutcome = new Promise((resolve, reject) => {
                 // 挂起等答时流式占位让位于交互卡（bubble=null），resume 后
                 // 重建占位继续接 content_delta——同一 SSE 连接不重开。
                 let bubble = initialBubble || appendStreamingBubble();
@@ -1828,6 +1857,23 @@
                 let thinkingFirstAt = 0;
                 let thinkingLastAt = 0;
                 let lastSources = [];
+                const startedAt = Date.now();
+                let currentHint = '正在回复…';
+                const hintWithElapsed = (text) => {
+                    const elapsed = window.AgentProcess?.duration
+                        ? window.AgentProcess.duration(Date.now() - startedAt)
+                        : `${Math.max(0, Math.floor((Date.now() - startedAt) / 1000))} 秒`;
+                    return `${text} · 已用时 ${elapsed}`;
+                };
+                const setActiveHint = (text) => {
+                    currentHint = text;
+                    if (!bubble?.hint) return;
+                    setStreamingHint(bubble.hint, hintWithElapsed(currentHint));
+                    // 复用原节点与间距，只替换文案。
+                    bubble.hint.style.display = '';
+                };
+                setActiveHint(currentHint);
+                hintTimer = setInterval(() => setActiveHint(currentHint), 1000);
                 const closeStream = openRunStream(runId, {
                     onToolCall: (payload) => {
                         // 并行工具按 ID 记录，显示最后一项仍在进行的工作。
@@ -1840,9 +1886,7 @@
                         bubble.process.tool(payload);
                         const label = toolActivityLabel(payload.name);
                         bubble.inflightCalls.set(String(payload.tool_call_id || payload.name), label);
-                        setStreamingHint(bubble.hint, label);
-                        // 复用原节点与间距，只替换文案。
-                        bubble.hint.style.display = '';
+                        setActiveHint(label);
                         scrollMessagesToBottom();
                     },
                     onReportSaved: () => {
@@ -1856,8 +1900,7 @@
                             bubble.process.tool(payload, true);
                             bubble.inflightCalls.delete(String(payload?.tool_call_id || ''));
                             const remaining = [...bubble.inflightCalls.values()];
-                            setStreamingHint(bubble.hint, remaining.at(-1) || '正在整理回复…');
-                            bubble.hint.style.display = '';
+                            setActiveHint(remaining.at(-1) || '正在整理回复…');
                         }
                         const effect = window.C71Session.planningToolEffect(payload);
                         if (effect && state.activeThreadId === threadId) {
@@ -1898,7 +1941,7 @@
                             replayPrefixRemaining = delta.remaining;
                             if (!delta.text) return;
                             // 同一状态行随正文向下推进，不因工具阶段交替插删节点。
-                            if (!bubble.raw && !bubble.inflightCalls.size) setStreamingHint(bubble.hint, '正在回复…');
+                            if (!bubble.raw && !bubble.inflightCalls.size) setActiveHint('正在回复…');
                             // 流式节流增量 Markdown 渲染（源文本缓冲，
                             // dataset 仍存源文本以保持 transcript 校准语义）。
                             bubble.raw = (bubble.raw || '') + delta.text;
@@ -1935,20 +1978,20 @@
                         renderInteractionCard(runId, payload, {
                             onAnswered: () => {
                                 bubble = appendStreamingBubble();
-                                setStreamingHint(bubble.hint, '正在继续…');
+                                setActiveHint('正在继续…');
                             },
                             onStale: () => {
                                 // 过期卡自毁后，本 Run 订阅仍在（挂起等待中）：
                                 // 重建流式占位接住恢复后的增量，不让内容落空。
                                 if (state.running && !bubble) {
                                     bubble = appendStreamingBubble();
-                                    setStreamingHint(bubble.hint, '正在继续…');
+                                    setActiveHint('正在继续…');
                                 }
                             },
                         });
                     },
                     onOpen: () => {
-                        if (bubble) setStreamingHint(bubble.hint, '正在回复…');
+                        if (bubble) setActiveHint('正在回复…');
                         // 订阅真正打开才是「已恢复连通」的证据；此前对未核实
                         // 的再次核对只是核对，不算回到运行中。
                         if (threadId && state.activeThreadId === threadId
@@ -1962,7 +2005,7 @@
                             }
                         }
                     },
-                    onReconnecting: () => { if (bubble) setStreamingHint(bubble.hint, '连接中断，正在重连…'); },
+                    onReconnecting: () => { if (bubble) setActiveHint('连接中断，正在重连…'); },
                     onLost: async () => {
                         dismissInteractionCard();
                         // Transport loss is not a Run result. Read the
@@ -2052,8 +2095,10 @@
                     reject(new CanonicalRequestError('会话已切换', 0, 'STREAM_DETACHED'));
                 } };
                 state.streamBinding = binding;
-            }).finally(() => {
+            });
+            return streamOutcome.finally(() => {
                 if (state.streamBinding === binding) state.streamBinding = null;
+                if (hintTimer) clearInterval(hintTimer);
             });
         }
 
@@ -2331,7 +2376,7 @@
                     });
                     try { await loadTranscript(threadId); } catch (_) { /* 尽力校准 */ }
                     if (error?.code === 'STREAM_LOST') {
-                        setNotice(error.message, true);
+                        setNotice(userErrorText(error, '请求未能完成，请稍后重试。'), true);
                         setConnection('error', '状态未核实');
                     } else {
                         showCanonicalError(error);
@@ -2462,11 +2507,11 @@
                     // 尽力校准：Run 可能已完成或已失败，Transcript 是唯一正文真相。
                     try { await loadTranscript(threadId); } catch (_) { /* 保留错误提示 */ }
                     if (error?.code === 'STREAM_LOST') {
-                        setNotice(error.message, true);
+                        setNotice(userErrorText(error, '请求未能完成，请稍后重试。'), true);
                         setConnection('error', '状态未核实');
                     } else if (options.reportAction && error?.code === 'PLAN_REVISION_CONFLICT') {
                         await window.HeritagePlanningDraft?.sync(threadId);
-                        if (state.activeThreadId === threadId) setNotice(error.message, true);
+                        if (state.activeThreadId === threadId) setNotice(userErrorText(error, '请求未能完成，请稍后重试。'), true);
                     } else {
                         showCanonicalError(error);
                     }

@@ -32,6 +32,13 @@
     /* 候选期三态标题与横幅（；接受与最终确认拆为两段动作）。 */
     var SNAPSHOT_POLL_INTERVAL_MS = 2000;
 
+    function userErrorText(error, fallback) {
+        if (window.C71NoticeCopy && window.C71NoticeCopy.errorText) {
+            return window.C71NoticeCopy.errorText(error, fallback || '请求未能完成，请稍后重试。');
+        }
+        return fallback || '请求未能完成，请稍后重试。';
+    }
+
     function request(path, options) {
         options = options || {};
         var headers = new Headers(options.headers || {});
@@ -483,7 +490,7 @@
                     setStatus('攻略处理完成；保存结果以报告卡与右侧面板为准。');
                 }).catch(function (error) {
                     if (state.draft?.thread_id === reportThread) {
-                        setStatus(error.message || '攻略制作未完成，原行程仍保留。', true);
+                        setStatus(userErrorText(error, '攻略制作未完成，原行程仍保留。'), true);
                     }
                 }).finally(function () { state.starting = false; setStartButton(); });
         }
@@ -532,7 +539,7 @@
             }).catch(function (error) {
                 if (epoch !== loadEpoch) return;
                 setStatus(error.status === 401 ? '请先登录后再使用智能规划。'
-                    : (error.message || '加载失败'), true);
+                    : userErrorText(error, '加载失败，请稍后重试。'), true);
             });
         }
 

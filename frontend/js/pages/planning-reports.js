@@ -24,6 +24,13 @@
     var PAGE_SIZE = 20;
     var FRAME_SANDBOX = 'allow-scripts';
 
+    function userErrorText(error, fallback) {
+        if (window.C71NoticeCopy && window.C71NoticeCopy.errorText) {
+            return window.C71NoticeCopy.errorText(error, fallback || '请求未能完成，请稍后重试。');
+        }
+        return fallback || '请求未能完成，请稍后重试。';
+    }
+
     function el(tag, className, text) {
         var node = document.createElement(tag);
         if (className) node.className = className;
@@ -57,9 +64,69 @@
             });
     }
 
+    function requestPlanVersions(planId) {
+        var path = '/plans/' + encodeURIComponent(planId) + '/reports?limit=50';
+        return fetch(API_BASE + path, { credentials: 'include' })
+            .then(function (response) {
+                if (response.status === 200) return response.json();
+                var error = new Error('历史版本暂时无法读取，请稍后重试。');
+                error.status = response.status;
+                throw error;
+            });
+    }
+
     function reportUrl(artifactId) {
         return API_BASE + '/artifacts/' + encodeURIComponent(artifactId)
             + '/content';
+    }
+
+    var VERSION_ASSESSMENT = {
+        complete: '完整',
+        partial: '部分待核实',
+        needs_decision: '待确认',
+    };
+
+    function versionTitle(plan, version) {
+        var name = version.title || plan.title || plan.origin_name || '行程报告';
+        return name;
+    }
+
+    function openVersionReport(plan, version) {
+        var url = version.content_url || reportUrl(version.artifact_id);
+        var title = versionTitle(plan, version);
+        var panel = window.WorkbenchReportPanel;
+        if (panel && panel.open(url, title)) return;
+        window.open(url, '_blank', 'noopener');
+    }
+
+    function renderVersionItem(plan, version) {
+        var item = el('li', 'ph-reports-version');
+        if (version.is_latest) item.classList.add('is-latest');
+        var info = el('div', 'ph-reports-version-info');
+        var label = version.report_version !== null && version.report_version !== undefined
+            ? '第 ' + version.report_version + ' 版'
+            : '早期版本';
+        var tags = [label];
+        if (version.is_latest) tags.push('当前');
+        if (version.legacy_unassessed) tags.push('未评估');
+        else if (VERSION_ASSESSMENT[version.assessment]) tags.push(VERSION_ASSESSMENT[version.assessment]);
+        if (version.report_outdated) tags.push('基于旧行程');
+        info.appendChild(el('p', 'ph-reports-version-title', tags.join(' · ')));
+        info.appendChild(el('p', 'ph-reports-version-meta',
+            formatSavedAt(version.created_at) + ' 保存'));
+        item.appendChild(info);
+        var actions = el('div', 'ph-reports-version-actions');
+        var view = el('button', 'ph-reports-version-view', '查看');
+        view.type = 'button';
+        view.addEventListener('click', function () { openVersionReport(plan, version); });
+        actions.appendChild(view);
+        var download = el('a', 'ph-reports-download', '下载');
+        download.href = (version.content_url || reportUrl(version.artifact_id)) + '?download=1';
+        download.setAttribute('download', '');
+        if (window.HeritageReportDownload) window.HeritageReportDownload.bindLink(download);
+        actions.appendChild(download);
+        item.appendChild(actions);
+        return item;
     }
 
     function renderReportPreview(plan) {
@@ -110,6 +177,7 @@
                         + (plan.day_count ? ' · ' + plan.day_count + '日行程' : ''))
                     : '行程摘要暂不可用'));
             var artifactId = plan.artifact_id || (plan.artifact && plan.artifact.artifact_id);
+            var actions = el('div', 'ph-reports-actions');
             if (artifactId) {
                 var toggle = el('button',
                     'ph-plan-button is-secondary ph-reports-toggle',
@@ -133,8 +201,50 @@
                     state.openToggle = toggle;
                     toggle.textContent = '收起攻略';
                 });
-                head.appendChild(toggle);
+                actions.appendChild(toggle);
+                if (plan.plan_id) {
+                    var historyButton = el('button',
+                        'ph-plan-button is-secondary ph-reports-history-toggle',
+                        '历史版本');
+                    historyButton.type = 'button';
+                    var historyBox = null;
+                    historyButton.addEventListener('click', function () {
+                        if (historyBox && historyBox.isConnected) {
+                            historyBox.remove();
+                            historyBox = null;
+                            historyButton.textContent = '历史版本';
+                            return;
+                        }
+                        historyBox = el('div', 'ph-reports-versions');
+                        historyBox.appendChild(el('p', 'ph-reports-versions-empty',
+                            '正在读取历史版本…'));
+                        row.appendChild(historyBox);
+                        historyButton.textContent = '收起版本';
+                        requestPlanVersions(plan.plan_id).then(function (body) {
+                            if (!historyBox || !historyBox.isConnected) return;
+                            clearNode(historyBox);
+                            var versions = body.reports || [];
+                            if (!versions.length) {
+                                historyBox.appendChild(el('p', 'ph-reports-versions-empty',
+                                    '还没有可回看的历史版本。'));
+                                return;
+                            }
+                            var list = el('ul', 'ph-reports-version-list');
+                            versions.forEach(function (version) {
+                                list.appendChild(renderVersionItem(plan, version));
+                            });
+                            historyBox.appendChild(list);
+                        }).catch(function (error) {
+                            if (!historyBox || !historyBox.isConnected) return;
+                            clearNode(historyBox);
+                            historyBox.appendChild(el('p', 'ph-reports-versions-empty',
+                                userErrorText(error, '历史版本暂时无法读取，请稍后重试。')));
+                        });
+                    });
+                    actions.appendChild(historyButton);
+                }
             }
+            head.appendChild(actions);
             row.appendChild(head);
 
             var metaParts = [];
@@ -199,7 +309,7 @@
                 listNode.appendChild(el('p', 'ph-reports-error',
                     error.status === 401
                         ? '请先登录后再查看我的规划。'
-                        : (error.message || '加载失败，请稍后重试。')));
+                        : userErrorText(error, '加载失败，请稍后重试。')));
                 if (moreNode) moreNode.hidden = true;
             });
         }

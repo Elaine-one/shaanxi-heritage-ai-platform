@@ -118,6 +118,13 @@
         return r;
     }
 
+    function userErrorText(error, fallback) {
+        if (window.C71NoticeCopy && window.C71NoticeCopy.errorText) {
+            return window.C71NoticeCopy.errorText(error, fallback || '请求未能完成，请稍后重试。');
+        }
+        return fallback || '请求未能完成，请稍后重试。';
+    }
+
     // ── 输入区自增高：单行起，随输入增高，到上限后容器内滚动 ──────
     function autosizeInput() {
         const input = $('planning-compact-input');
@@ -218,9 +225,11 @@
             button.className = `planning-compact-thread${id === threads.activeId ? ' is-active' : ''}`;
             const title = document.createElement('span');
             title.className = 'planning-compact-thread-title';
+            let customTitle = null;
+            try { customTitle = window.localStorage.getItem('thread-title-' + id); } catch (_) { /* 存储不可用时用服务端标题 */ }
             const titleText = window.C71Session?.threadTitle
-                ? window.C71Session.threadTitle(thread)
-                : (thread.title || thread.display_metadata?.title || '非遗对话');
+                ? window.C71Session.threadTitle(thread, customTitle)
+                : (customTitle || thread.title || thread.display_metadata?.title || '非遗对话');
             title.textContent = titleText;
             button.title = titleText;
             const time = document.createElement('time');
@@ -560,7 +569,8 @@
             waitingSpinner.className = 'planning-compact-spinner';
             waitingSpinner.setAttribute('aria-hidden', 'true');
             const waitingLabel = document.createElement('span');
-            waitingLabel.textContent = '正在回复…';
+            const waitingBase = '正在回复…';
+            waitingLabel.textContent = waitingBase;
             waitingRow.append(waitingSpinner, waitingLabel);
             const clearWaiting = () => { waitingRow.remove(); };
             bubble.before(thinking.row);
@@ -569,6 +579,23 @@
             let raw = '';
             let replayPrefixRemaining = Math.max(0, Number(persistedOutputEnd) || 0);
             box.appendChild(row); box.scrollTop = box.scrollHeight;
+            const startedAt = Date.now();
+            let activityBase = '';
+            let elapsedTimer = null;
+            const elapsedSuffix = () => {
+                const elapsed = window.AgentProcess?.duration
+                    ? window.AgentProcess.duration(Date.now() - startedAt)
+                    : `${Math.max(0, Math.floor((Date.now() - startedAt) / 1000))} 秒`;
+                return ` · 已用时 ${elapsed}`;
+            };
+            const refreshElapsed = () => {
+                if (waitingRow.isConnected) waitingLabel.textContent = waitingBase + elapsedSuffix();
+                if (activityRow.style.display !== 'none' && activityBase) {
+                    activityLabel.textContent = activityBase + elapsedSuffix();
+                }
+            };
+            refreshElapsed();
+            elapsedTimer = setInterval(refreshElapsed, 1000);
             let lastEventId = 0; let errorStreak = 0; let closed = false; let settledRun = false;
             let es = null; let binding = null;
             const streamErrorLimit = Math.max(
@@ -576,6 +603,7 @@
             const close = () => {
                 if (closed) return;
                 closed = true;
+                if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
                 es?.close();
                 if (activeStreamBinding === binding) activeStreamBinding = null;
             };
@@ -702,7 +730,7 @@
                         $('planning-compact-status').textContent = '正在回复…';
                         $('planning-compact-input').focus({ preventScroll: true });
                     },
-                    onError: (error) => { $('planning-compact-status').textContent = error.message; },
+                    onError: (error) => { $('planning-compact-status').textContent = userErrorText(error, '未能完成该操作。'); },
                     onCancel: cancelRun,
                 });
                 state.setSendBusy?.(false);
@@ -758,7 +786,8 @@
                     const follow = nearBottom(box);
                     clearWaiting();
                     inflightCalls.add(String(p.tool_call_id || p.name));
-                    activityLabel.textContent = toolActivityLabel(p.name);
+                    activityBase = toolActivityLabel(p.name);
+                    refreshElapsed();
                     activityRow.style.display = '';
                     if (follow) box.scrollTop = box.scrollHeight;
                 }
@@ -1218,7 +1247,7 @@
                             ? 'waiting_for_user' : 'unverified');
                     if (state.threadId === threadId) {
                         document.getElementById('planning-compact-streaming')?.remove();
-                        $('planning-compact-status').textContent = err.message;
+                        $('planning-compact-status').textContent = userErrorText(err, '连接状态暂未核实，请稍后刷新。');
                         showCancel(true);
                         setSendBusy(true);
                     }
@@ -1281,7 +1310,7 @@
                         err?.code === 'STREAM_LOST_WAITING'
                             ? 'waiting_for_user' : 'unverified');
                     if (state.threadId === runThreadId) {
-                        $('planning-compact-status').textContent = err.message;
+                        $('planning-compact-status').textContent = userErrorText(err, '连接状态暂未核实，请稍后刷新。');
                         showCancel(true);
                         setSendBusy(true);
                         if (err?.code === 'STREAM_LOST_WAITING') {
@@ -1291,7 +1320,7 @@
                 } else if (state.threadId === runThreadId) {
                     // 失败是产品通知，不冒充助手正文：
                     // 简短说明进状态行，不再往对话流里插一条"助手"气泡。
-                    $('planning-compact-status').textContent = err.message || '发送失败，请重试';
+                    $('planning-compact-status').textContent = userErrorText(err, '发送失败，请重试');
                 }
             } finally {
                 window.C71Session.endSend(sessionEntry);

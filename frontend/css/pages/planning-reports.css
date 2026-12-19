@@ -10,9 +10,23 @@
 .ph-reports-label { margin-top:4px; }
 .ph-reports-list { list-style:none; margin:0; padding:0; display:grid; gap:14px; }
 .ph-reports-item { min-width:0; padding:18px; border:1px solid #e7e1d7; border-radius:12px; background:#fffefa; }
-.ph-reports-item-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:10px; }
-.ph-reports-item-title { min-width:0; margin:0; font-size:14px; font-weight:650; line-height:1.6; color:#504638; overflow-wrap:anywhere; }
-.ph-reports-item-head .ph-reports-toggle { flex:none; min-height:32px; padding:6px 10px; border-radius:7px; font-size:12px; font-weight:500; color:#887044; background:#f9f5ed; border-color:#e8dfcd; }
+.ph-reports-item-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:10px; flex-wrap:wrap; }
+.ph-reports-item-title { min-width:0; flex:1 1 140px; margin:0; font-size:14px; font-weight:650; line-height:1.6; color:#504638; overflow-wrap:anywhere; }
+.ph-reports-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; flex:none; }
+.ph-reports-item-head .ph-reports-toggle,
+.ph-reports-item-head .ph-reports-history-toggle { flex:none; min-height:32px; padding:6px 10px; border-radius:7px; font-size:12px; font-weight:500; color:#887044; background:#f9f5ed; border-color:#e8dfcd; }
+.ph-reports-versions { margin:0 0 12px; padding:10px 12px; border:1px solid #ece4d6; border-radius:8px; background:#faf7f0; }
+.ph-reports-versions-empty { margin:0; color:#978876; font-size:12px; line-height:1.6; }
+.ph-reports-version-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.ph-reports-version { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:8px; border-top:1px dashed #e4dbcb; }
+.ph-reports-version:first-child { padding-top:0; border-top:0; }
+.ph-reports-version-info { min-width:0; }
+.ph-reports-version-title { margin:0; font-size:12.5px; font-weight:600; color:#5c5040; line-height:1.55; }
+.ph-reports-version.is-latest .ph-reports-version-title { color:#8a3a2c; }
+.ph-reports-version-meta { margin:2px 0 0; color:#9c8b73; font-size:11px; }
+.ph-reports-version-actions { display:flex; align-items:center; gap:6px; flex:none; }
+.ph-reports-version-view { padding:3px 8px; border:1px solid #e3d8c4; border-radius:6px; background:#fffefa; color:#7e6843; font-size:11.5px; cursor:pointer; }
+.ph-reports-version-view:hover { border-color:#b7a17e; color:#5c4a2b; }
 .ph-reports-item-meta { margin:0 0 12px; color:#9c8b73; font-size:12px; line-height:1.6; }
 .ph-reports-summary { margin:0 0 14px; color:#8b7d6a; font-size:12px; }
 .ph-reports-summary > summary { padding:4px 0; cursor:pointer; }
