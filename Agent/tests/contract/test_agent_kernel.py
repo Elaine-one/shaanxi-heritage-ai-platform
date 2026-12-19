@@ -1899,3 +1899,30 @@ def test_idempotent_update_draft_same_version_does_not_hide_failure():
     final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
     failures = final["working_receipts"]["unresolved_edit_failures"]
     assert failures and not any(item.get("stale") for item in failures)
+
+
+def test_nonexistent_update_activity_target_resolved_by_later_success():
+    """无效 activity_id 的失败不永久阻断：同工具后续成功修正后报告门槛放行。"""
+    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+
+    async def update_activity(**kwargs):
+        if kwargs.get("activity_id") == "ghost":
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call(
+            "bad", "update_activity", activity_id="ghost")], token_usage=1),
+        ModelResponse(tool_calls=[tool_call(
+            "fix", "update_activity", activity_id="real", day_index=2,
+            route_record_id="r2")], token_usage=1),
+        ModelResponse(content="已修正并保存。", done=True, token_usage=1),
+    ])
+    graph, adapter, ctx, store = _make_kernel(model, tools=[
+        make_tool("update_activity", update_activity)])
+    final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    receipts = final["working_receipts"]
+    assert "unresolved_edit_failures" not in receipts
+    ensure_no_unresolved_edits(receipts)

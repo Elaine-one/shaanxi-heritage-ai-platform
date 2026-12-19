@@ -815,8 +815,13 @@ class AgentStepsMiddleware(AgentMiddleware):
                                     and record.get("requirements_version") is not None):
                                 failure_version = record.get("requirements_version")
                                 break
+                    targets = sorted(_edit_call_targets(call))
+                    if call.name == "update_activity" and "目标活动不存在" in error_text:
+                        # 指向不存在的 activity_id 是无效目标而非可等待覆盖的
+                        # 业务修改：按工具级失败跟踪，同工具后续成功即视为已修正。
+                        targets = [f"tool:{call.name}"]
                     entry = {"tool": call.name,
-                             "targets": sorted(_edit_call_targets(call)),
+                             "targets": targets,
                              "error": error_text}
                     if failure_version is not None:
                         entry["requirements_version"] = failure_version
