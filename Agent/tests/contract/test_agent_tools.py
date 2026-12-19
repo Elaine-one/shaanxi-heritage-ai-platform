@@ -300,6 +300,31 @@ class TestExplicitRequirementBoundary:
         assert details["kind"] == "requirement_source_unconfirmed"
         assert store._draft.version == 1
 
+    def test_departure_location_administrative_suffix_is_explicit_evidence(self):
+        """用户说「西安」、模型写「西安市」：同一出发地的行政后缀不算推测。"""
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"departure_location": "西安市"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "从西安出发去榆林",
+                               "_today": "2026-12-19"},
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("departure_location") == "西安市"
+        assert req.source_of("departure_location") == "user_input"
+
+        store2 = FakeDraftStore(_make_draft())
+        tool2 = build_update_draft_tool(lambda: store2)
+        with pytest.raises(HarnessRuntimeError):
+            asyncio.run(tool2.func(
+                draft_id="draft-1", fields={"departure_location": "西安市"},
+                actor_user_id="u1",
+                execution_context={"_user_input": "不要从西安出发",
+                                   "_today": "2026-12-19"},
+            ))
+
     def test_explicit_relationship_and_date_are_accepted(self):
         draft = _make_draft()
         store = FakeDraftStore(draft)

@@ -208,6 +208,36 @@ def _text_value_state(value: str, text: str) -> str:
     return _match_state(re.compile(re.escape(normalized)), text)
 
 
+_LOCATION_SUFFIXES = ("自治区", "自治州", "地区", "省", "市", "县", "区", "镇")
+
+
+def _location_variants(value: str) -> tuple[str, ...]:
+    """出发地行政后缀归一（西安市→西安→…），仅用于同义行政层级证据。"""
+    normalized = _normalize_text(value)
+    variants = [normalized] if normalized else []
+    current = normalized
+    for _ in range(3):
+        for suffix in _LOCATION_SUFFIXES:
+            if current.endswith(suffix) and len(current) - len(suffix) >= 2:
+                current = current[: -len(suffix)]
+                if current not in variants:
+                    variants.append(current)
+                break
+        else:
+            break
+    return tuple(variants)
+
+
+def _location_value_state(value: str, text: str) -> str:
+    states = [_match_state(re.compile(re.escape(variant)), text)
+              for variant in _location_variants(value)]
+    if "positive" in states:
+        return "positive"
+    if "negated" in states:
+        return "negated"
+    return "none"
+
+
 def field_evidence_state(
     field: str,
     value: Any,
@@ -312,7 +342,10 @@ def field_evidence_state(
     # 文本字段（出发地/预算/特殊要求等）：值原样出现在用户原话中才算明确；
     # 被否定（「预算不是3000」）的值判 negated，不得写成 user_input。
     if isinstance(value, str):
-        state = _text_value_state(value, text)
+        if field == "departure_location":
+            state = _location_value_state(value, text)
+        else:
+            state = _text_value_state(value, text)
         if state == "positive":
             return "explicit"
         if state == "negated":
