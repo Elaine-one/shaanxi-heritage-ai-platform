@@ -101,7 +101,11 @@ def _trip_facts_text(facts) -> str:
     elif route.get("status") == "unverified_source":
         parts.append("路线记录来源不明，未核实，不能写成已验证")
     elif route.get("status") == "advisory_only":
-        if int(route.get("rail_advisory_count") or 0):
+        scheduled_count = int(route.get("scheduled_count") or 0)
+        if scheduled_count:
+            parts.append(f"班次时刻：{scheduled_count} 段采用结构化班次证据（未计入路线里程/耗时统计）；"
+                         "正文对时刻、车次与依据等级的表述必须与下方班次事实一致")
+        elif int(route.get("rail_advisory_count") or 0):
             parts.append("铁路段未纳入路线统计，车次与时长以 12306 为准，"
                          "不得把综合公交估算当高铁车程或硬编码最快时长")
         else:
@@ -141,6 +145,30 @@ def _trip_facts_text(facts) -> str:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
+    schedule_rows = route.get("schedule_rows") or []
+    if schedule_rows:
+        basis_labels = {"reference": "参考班次", "target_date": "目标日期班次",
+                        "confirmed": "已确认班次"}
+        rows = []
+        for row in schedule_rows[:8]:
+            if not isinstance(row, dict):
+                continue
+            basis = str(row.get("basis") or "reference")
+            date_text = str(row.get("service_date") or "未注日期")
+            rows.append(
+                f"第{row.get('day')}天 {row.get('service')} "
+                f"{row.get('departure_time')}–{row.get('arrival_time')}"
+                f"（{basis_labels.get(basis, '参考班次')}；{date_text}）")
+        if rows:
+            parts.append("结构化班次时刻（报告时间表已按此渲染）：" + "；".join(rows)
+                         + "；不得把参考日期班次写成目标日已确认班次，"
+                           "也不得另写一套与之冲突的车次/时刻")
+    schedule_issues = route.get("schedule_issues") or []
+    if schedule_issues:
+        rows = [f"第{row.get('day')}天「{row.get('title')}」{row.get('message')}"
+                for row in schedule_issues[:4] if isinstance(row, dict)]
+        parts.append("班次证据与行程日期或来源不符（报告标为待确认，正文必须如实说明并交用户核实）："
+                     + "；".join(rows))
     route_conflicts = route.get("route_time_conflicts") or []
     if route_conflicts:
         parts.append(
@@ -306,7 +334,9 @@ class ReportTaskPolicy:
                 f"本次报告任务已激活但核心目标尚未形成（操作 {operation['operation_id']}）。"
                 + purpose_rule +
                 "读取当前工作稿与真实用户消息/需求快照，调用 begin_report_task 声明 purpose 与 "
-                "core_requirements；形成后目标冻结，不能删改用户要求。若工作稿在激活后已变化，"
+                "core_requirements；purpose=executable 时至少一条来自用户/需求快照的明确核心目标"
+                "（日期/天数、必看非遗/体验、指定到访、返程或其他明确安排），不可传空列表；"
+                "形成后目标冻结，不能删改用户要求。若工作稿在激活后已变化，"
                 "不传空目标的静默替换——用当前 expected_revision_id/expected_draft_version 并传 "
                 f"supersedes_operation_id={operation['operation_id']} 重新绑定并形成目标。"
                 "begin_report_task 成功后直接使用返回的 operation_id 调用 save_travel_report，不要重复 begin 或改写已形成目标。"
@@ -314,7 +344,9 @@ class ReportTaskPolicy:
         else:
             pending_instruction = (
                 "本次报告任务已激活但核心目标尚未形成：读取当前工作稿与真实用户消息/需求快照，"
-                "先调用 begin_report_task 声明 purpose 与 core_requirements；形成后目标冻结。"
+                "先调用 begin_report_task 声明 purpose 与 core_requirements（executable 至少一条"
+                "用户明确的日期/天数、必看非遗/体验、指定到访、返程或其他安排；仅 draft 可空）；"
+                "形成后目标冻结。"
                 "begin_report_task 成功后直接使用返回的 operation_id 调用 save_travel_report，不要重复 begin 或改写已形成目标。"
                 "不能只在对话中宣称完成；无法落实时准确说明缺口。")
         if operation:

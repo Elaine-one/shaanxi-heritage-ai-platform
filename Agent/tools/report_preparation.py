@@ -24,8 +24,12 @@ def report_task_descriptor():
         "工作稿至少有一个行程日与活动才能激活；空工作稿先按规划技能形成，报告任务内不能改稿。"
         "若已有 UI 预建操作（任务注记给出 operation_id/goal.purpose），必须沿用其 purpose；"
         "否则按用户原话声明 purpose=draft（意向建议）或 executable（要落实核心安排）。"
-        "core_requirements 只写用户明确的行程目标（如第 N 天返回/某安排，kind=return/date 时填 day_index）；"
-        "没有额外核心要求时显式传 []，不要把文风/格式写进去。"
+        "core_requirements 只写用户明确的行程目标（如第 N 天返回/某安排，kind=return/date 时填 day_index），"
+        "statement 用真实用户消息/需求快照中的原话，不要把文风/格式写进去。"
+        "purpose=executable 时 core_requirements 不可为空：从用户已明确的目标中至少填一条"
+        "（如出行日期/天数 kind=date、必看非遗或体验 kind=include_heritage、指定到访 kind=visit、"
+        "返程 kind=return、其他明确安排 kind=other）；只有 purpose=draft 且没有额外核心要求时才传 []。"
+        "若服务端提示核心目标缺失，按回执 next_step 补全后重试，不要反复原样提交空列表。"
         "style 仅在用户明确说“旅行杂志风/杂志感”时传 travel-magazine。"
         "版本参数可省略（服务端按本 Run 最近读取/保存的版本对齐）；显式传入时做 CAS 校验。"
         "工作稿来源变化后用 supersedes_operation_id + 当前版本重新绑定，purpose 与核心目标保持不变。"
@@ -61,6 +65,9 @@ def simplified_report_descriptor():
         "优先查 ihchina.cn、政府/文旅官方做一次补充核实，并注明来源与查询日期；"
         "区分项目身份、保护单位与当天实际演出场次，不能由项目存在推断当天有演出或可预约。"
         "铁路车次与时长以 12306/官方为准，不得把综合公交估算写成高铁车程或硬编码最快时长；"
+        "结构化班次时刻由服务端按工作稿班次证据渲染（参考班次/目标日期班次分级；"
+        "confirmed 需服务端可核验的用户确认依据，模型不得把参考班次写成已确认班次），"
+        "正文引用车次与时刻必须与其一致，不得把参考日期班次写成出行日已确认班次或另写一套冲突时刻；"
         "路线统计只表述已测量路段，不把部分里程/耗时写成全程合计。"
         "预算要区分用户预算口径与已可估算的支出，给出先订什么、预留多少与价格缺口，"
         "不要写成已核算的“全程总预算”。"
@@ -69,7 +76,9 @@ def simplified_report_descriptor():
         "报告阶段不能修改工作稿；用户要求改行程时说明需回到规划对话修改，不保存新版。"
         "返回 saved=true 才表示已保存；assessment=complete 表示按本次 purpose 的核心要求完整交付"
         "（draft 是完整意向预览，executable 且 complete 才是可直接执行的最终攻略）；"
-        "partial/needs_decision 为待补齐/待确认预览，不能称为已完成或最终可执行。"),
+        "partial/needs_decision 为待补齐/待确认预览，不能称为已完成或最终可执行。"
+        "面向用户只说已保存/已生成新版攻略或 assessment_label，不复述 report_version、"
+        "版本序号、artifact/operation ID 等内部字段。"),
         input_schema={"type": "object", "properties": {
             "operation_id": {"type": "string"},
             "title": {"type": "string", "minLength": 1, "maxLength": 120},
@@ -173,11 +182,18 @@ def build_simplified_report_tool(resolver):
                    run_id=None, execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id,
                                   execution_context, is_cancelled)
-        return service.save_simplified(
+        result = service.save_simplified(
             operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
             run_id=run_id, execution_token=token, title=title, content=content,
             is_cancelled=is_cancelled,
             working_receipts=(execution_context or {}).get("_working_receipts"))
+        if isinstance(result, dict):
+            # 模型工具回执不需要内部版本/诊断字段，避免把 report_version 等
+            # 内部编号写进面向用户的回复；API/SSE 投影仍由服务层保留。
+            result = {key: value for key, value in result.items()
+                      if key not in {"report_version", "template_version", "generator",
+                                     "fact_provenance", "trip_facts"}}
+        return result
 
     async def reconcile(operation_id, title, content, *, actor_user_id=None, thread_id=None,
                         run_id=None, execution_context=None, is_cancelled=None):

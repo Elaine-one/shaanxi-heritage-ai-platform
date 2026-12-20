@@ -14,6 +14,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
+from Agent.domain.research.fact_credibility import (
+    UNVERIFIED_INHERITORS_PLACEHOLDER,
+    UNVERIFIED_NUMBER_PLACEHOLDER,
+    UNVERIFIED_PROTECTION_PLACEHOLDER,
+)
 from Agent.orchestration.simplified_report import (
     _human_value,
     _markdown_html,
@@ -38,8 +43,29 @@ _INTERNAL_TERMS = (
 )
 
 
-def _public_text(text) -> str:
+_DISPLAY_PLACEHOLDER_PATTERNS = (
+    (re.compile(r"(?:项目)?编号\s*[:：]?\s*" + re.escape(UNVERIFIED_NUMBER_PLACEHOLDER)),
+     "项目编号待官方名录核实"),
+    (re.compile(r"保护单位\s*[:：]?\s*" + re.escape(UNVERIFIED_PROTECTION_PLACEHOLDER)),
+     "保护单位待官方名录核实"),
+    (re.compile(r"(?:代表性传承人|项目传承人|传承人名单)\s*(?:包括|有|为|是)?\s*[:：]?\s*"
+                + re.escape(UNVERIFIED_INHERITORS_PLACEHOLDER)),
+     "代表性传承人名单待官方核实"),
+)
+
+
+def _naturalize_placeholders(text) -> str:
+    """把未核验占位转成自然表达，报告里不暴露方括号内部占位文本。"""
     value = str(text or "")
+    for pattern, replacement in _DISPLAY_PLACEHOLDER_PATTERNS:
+        value = pattern.sub(replacement, value)
+    return (value.replace(UNVERIFIED_NUMBER_PLACEHOLDER, "项目编号待官方名录核实")
+            .replace(UNVERIFIED_PROTECTION_PLACEHOLDER, "保护单位待官方名录核实")
+            .replace(UNVERIFIED_INHERITORS_PLACEHOLDER, "代表性传承人名单待官方核实"))
+
+
+def _public_text(text) -> str:
+    value = _naturalize_placeholders(str(text or ""))
     for internal, public in _INTERNAL_TERMS:
         value = value.replace(internal, public)
     return value
@@ -376,8 +402,10 @@ def _route_summary(facts) -> str:
             text += f"（{measured_text}）"
         text += f"；{scope}；{boundary}。"
         if advisory_count:
+            scheduled_count = int(route.get("scheduled_count") or 0)
             rail_note = (f"铁路 {rail_count} 段以 12306 为准" if rail_count
-                         else "步行/铁路/航班等段未测量")
+                         else (f"班次时刻证据 {scheduled_count} 段（参考/目标日期/已确认分别标注）"
+                               if scheduled_count else "步行/铁路/航班等段未测量"))
             text += f"另有 {advisory_count} 段未纳入统计（{rail_note}）。"
         return text
     if status in {"partial", "unavailable", "mixed_provenance"}:
@@ -411,6 +439,10 @@ def _route_summary(facts) -> str:
             text += f"例如：{sample}。"
         return text
     if status == "advisory_only":
+        scheduled_count = int(route.get("scheduled_count") or 0)
+        if scheduled_count:
+            return ("班次时刻来自结构化班次证据（参考/目标日期/已确认分别标注），"
+                    "未纳入路线里程与耗时统计；实际车次、余票与换乘以 12306 或官方为准。")
         if rail_count:
             return ("铁路车次与时长以 12306 为准，未纳入路线里程与耗时统计；"
                     "其余路段请以地图应用确认。")
@@ -700,7 +732,7 @@ def _heritage_facts_html(facts) -> str:
         for note in row.get("notes") or ():
             if not isinstance(note, Mapping):
                 continue
-            text = str(note.get("text") or "").strip()
+            text = _naturalize_placeholders(str(note.get("text") or "").strip())
             if text:
                 notes.append(
                     f'<p><strong>{html_lib.escape(str(note.get("label") or ""), quote=True)}</strong>'
@@ -710,12 +742,14 @@ def _heritage_facts_html(facts) -> str:
             f'<header><h4>{name}</h4></header>'
             + (f'<ul class="heritage-meta">{"".join(chips)}</ul>' if chips else '')
             + (f'<div class="heritage-notes">{"".join(notes)}</div>' if notes else '')
-            + '<p class="heritage-caveat">项目身份与背景来自现有资料，尚未逐项与官方名录核对；'
-              '项目存在不等于当天有演出或可预约场次，出发前请确认官方排期。</p></article>')
+            + '<p class="heritage-caveat">以上名称、级别、批次、类别与地区仅为平台资料记录，'
+              '尚未逐项与官方名录独立核对，可能与正式名录项目或地方代表性项目混同；'
+              '请以官方名录为准。项目存在不等于当天有演出、开放体验或可预约场次，'
+              '出发前请确认官方排期。</p></article>')
     return ('<div class="practical-block heritage-facts">'
             '<div class="block-head"><h3>非遗项目资料</h3>'
-            '<p class="block-lede">文化背景、艺术特色与现场看点，帮助理解体验内容；'
-            '演出与预约以官方渠道为准。</p></div>'
+            '<p class="block-lede">以下为平台资料记录的文化背景、艺术特色与现场看点（尚未与官方名录独立核验），'
+            '帮助理解体验内容；演出、开放体验与预约以官方渠道为准。</p></div>'
             f'<div class="heritage-grid">{"".join(cards)}</div></div>')
 
 
@@ -1011,7 +1045,7 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
         _heritage_facts_html(facts))
 
 
-def _prepare_html(sections: ReportSections) -> str:
+def _prepare_html(sections: ReportSections, days: list[dict] | None = None) -> str:
     checklist = _public_markdown(sections.checklist)
     uncertain = _public_markdown(sections.uncertain)
     columns = []
@@ -1024,9 +1058,32 @@ def _prepare_html(sections: ReportSections) -> str:
     if not columns:
         columns.append('<div class="prepare-col"><h3>行前准备</h3>'
                        '<p>当前行程没有额外固定动作；出发前请核对预约、票价与天气。</p></div>')
-    priority = ('<p class="prepare-priority">优先确认：演出/开放场次与预约、往返车票、'
-                '包车或接送、住宿与取暖；其余按出发时间补齐。</p>'
-                if uncertain.strip() or checklist.strip() else "")
+    modes = {
+        str(item.get("mode") or "")
+        for day in (days or ())
+        for item in day.get("items") or ()
+        if item.get("kind") == "transport" and item.get("mode")
+    }
+    has_lodging = any(
+        item.get("kind") == "lodging"
+        for day in (days or ())
+        for item in (*day.get("items", ()), *day.get("inactive_items", ())))
+    has_experience = any(
+        item.get("kind") in {"heritage", "poi", "optional"}
+        for day in (days or ())
+        for item in (*day.get("items", ()), *day.get("inactive_items", ())))
+    confirm = []
+    if has_experience:
+        confirm.append("演出/开放场次与预约")
+    if modes & {"public_transit", "rail", "flight"}:
+        confirm.append("往返车票/班次")
+    elif "driving" in modes:
+        confirm.append("自驾路况与停车")
+    if has_lodging:
+        confirm.append("住宿")
+    priority = ('<p class="prepare-priority">优先确认：' + "、".join(confirm)
+                + '；其余按出发时间补齐。</p>'
+                if confirm and (uncertain.strip() or checklist.strip()) else "")
     return f'{priority}<div class="prepare-grid">{"".join(columns)}</div>'
 
 
@@ -1065,17 +1122,14 @@ def _city_from_region(region) -> str:
 def _destination_label(facts, requirements=None) -> str:
     """封面目的地：从已查询地点的行政归属统计，排除出发城市。"""
     counts: dict[str, int] = {}
+    # 只从行程实际到访地点的行政归属统计目的地；非遗项目的资料归属
+    # （如项目核心在延安）不是旅行目的地，不能写进封面。
     for row in ((facts or {}).get("places") or {}).values():
         if not isinstance(row, Mapping):
             continue
         city = _city_from_region(row.get("admin_region"))
         if city:
             counts[city] = counts.get(city, 0) + 1
-    for row in (facts or {}).get("heritage") or ():
-        if isinstance(row, Mapping):
-            city = _city_from_region(row.get("region"))
-            if city:
-                counts[city] = counts.get(city, 0) + 1
     departure = str(_requirement_value(requirements, "departure_location")
                     or (facts or {}).get("departure") or "").strip()
     departure = departure.removesuffix("市")
@@ -1135,7 +1189,7 @@ def render_professional_report_html(days: list[dict], sections: ReportSections, 
         "{{budget}}": _public_markdown(sections.budget),
         "{{budget_total}}": esc(_budget_total(requirements)),
         "{{budget_note}}": esc("预算按你给的口径展示；已明确的价格与待核实项分开看。"),
-        "{{prepare}}": _prepare_html(sections),
+        "{{prepare}}": _prepare_html(sections, days),
         "{{footer_seal}}": esc("旅行手册"),
         "{{footer_theme}}": esc("当前行程 · 阅读版"),
         "{{footer_note}}": esc("根据当前行程与公开资料整理"),

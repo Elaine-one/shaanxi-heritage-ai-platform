@@ -30,7 +30,13 @@ from Agent.domain.itinerary.activity_plan import (
     lodging_coverage,
 )
 from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening_hours
-from Agent.domain.itinerary.route_timing import route_schedule_issues
+from Agent.domain.itinerary.route_timing import (
+    date_in_evidence, route_schedule_issues, schedule_evidence_issues,
+)
+from Agent.domain.research.usability import (
+    record_evidence_text, route_endpoint_compatible, route_evidence_purpose,
+    route_query_endpoints,
+)
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
@@ -88,11 +94,30 @@ _STRONG_PERFORMANCE_HINT = re.compile(
     r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)")
 #: 闭馆/停演必须有明确措辞且与计划日期或场馆名同段，不得凭猜测推断。
 _CLOSED_OR_STOPPED_HINT = re.compile(r"(停演|无演出|闭馆|不开放|暂停|休馆)")
-#: 周期性闭馆表述（“每周一闭馆/法定节假日除外”）只有与计划日期星期匹配时
-#: 才算当天停业；否则“每周一闭馆”会被误当周二也闭馆。
-_PERIODIC_CLOSED_HINT = re.compile(r"(每周|每星期|周[一二三四五六日天]|节假日除外)")
+#: 周期性闭馆表述（“每周一闭馆”“周一、周二闭馆/法定节假日除外”）只有与
+#: 计划日期星期匹配时才算当天停业；否则“每周一闭馆”会被误当周二也闭馆。
+_PERIODIC_CLOSED_WORD = re.compile(r"(?:闭馆|休馆|停演|不开放|暂停开放|休息)")
+_PERIODIC_WEEKDAY = re.compile(r"(?:每周|每星期|周|星期)([一二三四五六日天])")
 _WEEKDAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def _periodic_closed_weekdays(segment: str) -> set[str]:
+    """从闭馆子句提取周期停业日；顿号/及/至列举都纳入，且不跨“开放”子句。"""
+    days: set[str] = set()
+    for clause in re.split(r"[，。；;,\n]", str(segment or "")):
+        for closure in _PERIODIC_CLOSED_WORD.finditer(clause):
+            prefix = clause[:closure.start()]
+            open_marks = [(prefix.rfind(token), token) for token in
+                          ("开放", "营业", "接待", "开馆", "正常")
+                          if prefix.rfind(token) >= 0]
+            if open_marks:
+                cut, token = max(open_marks)
+                prefix = prefix[cut + len(token):]
+            for match in _PERIODIC_WEEKDAY.finditer(prefix):
+                days.add("周" + match.group(1).replace("天", "日"))
+    return days
 _RESERVATION_HINT = re.compile(r"(需预约|不接受预约|不接待散客|仅限团队)")
+_HANDS_ON_HINT = re.compile(r"(亲手|手作|手工|制作|体验课|工坊|研习|体验)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
 #: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
@@ -107,6 +132,8 @@ _ROUTE_WARNING_TEXT = {
 _ROUTE_ADVISORY_TEXT = {
     "rail_schedule_unverified": "铁路车次与时长以 12306 为准；未计入路线里程与耗时统计",
     "route_record_missing": "路线尚未测量（未计入路线统计）；出发前用导航确认",
+    "schedule_times_only": "班次时刻来自结构化班次证据，未计入路线里程与耗时统计",
+    "schedule_evidence_invalid": "班次证据与行程日期或来源不符，未计入路线统计；请按资料核实后再出行",
 }
 
 
@@ -231,7 +258,10 @@ _HERITAGE_NOTE_PRIORITY = (
 
 
 def _normalized_note_text(text: str) -> str:
-    return re.sub(r"\s+", "", str(text or ""))
+    value = re.sub(r"\s+", "", str(text or ""))
+    # 同一正文在不同字段以不同上限截断时末尾省略号不同；比较前去掉尾省略号，
+    # 使“基本内容与特征”这类近似/前缀摘录能按正文归并。
+    return re.sub(r"(?:…|⋯|\.{3,}|。{2,})+$", "", value)
 
 
 def _dedupe_heritage_notes(notes) -> list[dict]:
@@ -250,9 +280,11 @@ def _dedupe_heritage_notes(notes) -> list[dict]:
         duplicate = None
         for index, row in enumerate(kept):
             existing = _normalized_note_text(str(row.get("text") or ""))
+            comparable_prefix = min(len(key), len(existing)) >= 12
             if existing and (key == existing
-                             or key.startswith(existing)
-                             or existing.startswith(key)):
+                             or (comparable_prefix and (
+                                 key.startswith(existing)
+                                 or existing.startswith(key)))):
                 duplicate = index
                 break
         if duplicate is None:
@@ -298,6 +330,40 @@ def _balanced_prefix_end(window: str) -> int:
     return len(window) if not pending else last_balanced
 
 
+_TERMINAL_SENTENCE_MARKS = "。；！？!?;"
+
+
+def _last_sentence_boundary(window: str) -> int:
+    """最后一个句读边界；排除数字后的点号（列表序数「3.」「5.」/小数）。"""
+    boundary = -1
+    for index, char in enumerate(window):
+        if char in _TERMINAL_SENTENCE_MARKS:
+            boundary = index
+        elif char == ".":
+            if index > 0 and window[index - 1].isdigit():
+                continue
+            boundary = index
+    return boundary
+
+
+def _tidy_short_truncated_tail(cleaned: str) -> str:
+    """原始字段被上游截断时，避免以半句/半个词结尾。
+
+    只处理未以句末/省略号结束且长度足以判断的文本：优先退到最后完整句，
+    否则加省略号表明截断；短词与完整句子不改动。
+    """
+    if not cleaned or cleaned[-1] in "。！？；!?;…」』）”’":
+        return cleaned
+    last_end = max(cleaned.rfind(mark) for mark in _TERMINAL_SENTENCE_MARKS)
+    if last_end >= 0:
+        # 已有完整句、末尾拖着被上游截断的半句：退到最后的完整句。
+        if len(cleaned) >= 24 and last_end >= int(len(cleaned) * 0.6):
+            return cleaned[:last_end + 1]
+    if len(cleaned) >= 60:
+        return cleaned.rstrip() + "…"
+    return cleaned
+
+
 def _smart_excerpt(text, limit: int = 140) -> str:
     """按句读边界收敛摘录，避免在词句中间截断；只有确实截断才加省略号。
 
@@ -309,7 +375,9 @@ def _smart_excerpt(text, limit: int = 140) -> str:
     远超 limit 的全文。
     """
     cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
-    if len(cleaned) <= limit or len(cleaned) <= _EXCERPT_FULL_LIMIT:
+    if len(cleaned) <= _EXCERPT_FULL_LIMIT:
+        return _tidy_short_truncated_tail(cleaned)
+    if len(cleaned) <= limit:
         return cleaned
     window = cleaned[:limit]
     run = _ASCII_TAIL_RUN.search(window)
@@ -323,33 +391,37 @@ def _smart_excerpt(text, limit: int = 140) -> str:
     def safe(segment: str) -> bool:
         return bool(segment) and _balanced_prefix_end(segment) == len(segment)
 
+    def not_ordinal_cut(segment: str) -> bool:
+        # 不在“3.”“5.”等列表序数后截断，避免出现孤立编号加省略号。
+        return not re.search(r"(?:^|[。；;:：\s])\d+\.$", segment)
+
     def allowed(cut: int) -> bool:
         if run is None:
             return True
         return cut <= run.start() or (cut == limit and not run_overflows)
 
     candidates = []
-    boundary = max(window.rfind(mark) for mark in "。；！？!?;.")
+    boundary = _last_sentence_boundary(window)
     if boundary >= int(limit * 0.45):
         candidates.append(boundary + 1)
-    comma = max(window.rfind(mark) for mark in "，,、")
-    if comma >= int(limit * 0.55):
-        candidates.append(comma)
-    space = window.rfind(" ")
-    if space >= int(limit * 0.45):
-        candidates.append(space)
+    for mark_group in ("，,、", " "):
+        position = max(window.rfind(mark) for mark in mark_group)
+        if position >= int(limit * 0.45):
+            # 列表序数后的空格/逗号不是句读边界。
+            if not re.search(r"\d+\.$", window[:position]):
+                candidates.append(position)
     ordered = sorted({value for value in candidates
                       if 0 < value <= max_cut and allowed(value)}, reverse=True)
     for cut in ordered:
         segment = window[:cut].rstrip()
-        if safe(segment):
+        if safe(segment) and not_ordinal_cut(segment):
             return segment + "…"
     cut = _balanced_prefix_end(window)
     if not allowed(cut):
         cut = run.start() if run else 0
     if cut >= int(limit * 0.3):
         segment = window[:cut].rstrip()
-        if segment:
+        if segment and not_ordinal_cut(segment):
             return segment + "…"
     # 退化路径：窗口内不存在完全平衡的安全边界（如整段超长 URL、从头
     # 未闭合的引号）。输出必须是有界的，不返回远超 limit 的全文：先回
@@ -359,7 +431,7 @@ def _smart_excerpt(text, limit: int = 140) -> str:
     # 换取输出有界。
     for cut in ordered:
         segment = window[:cut].rstrip()
-        if segment:
+        if segment and not_ordinal_cut(segment):
             return segment + "…"
     if run is not None and run_overflows and run.start() > 0:
         return window[:run.start()].rstrip() + "…"
@@ -602,7 +674,6 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
     # 有对应测量语义；rail 不得借用综合公交/自驾记录（高铁车次与时长
     # 以 12306 为准），步行/骑行/航班也不得绑定路线测量，即使旧绑定
     # 残留也不计入事实。
-    from Agent.domain.research.usability import route_endpoint_compatible, route_query_endpoints
     endpoints_query = route_query_endpoints({"query": query, "result": record.get("result")})
     expected_mode = {"driving": "self_driving",
                      "public_transit": "public_transport"}.get(item.get("mode"))
@@ -636,6 +707,7 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
 
     return {"distance_km": distance, "duration_minutes": duration,
             "information_status": payload.get("information_status"),
+            "evidence_purpose": route_evidence_purpose(record),
             "endpoint_precision": {"origin": _precision("origin"),
                                    "destination": _precision("destination")},
             "provider": capability.get("provider") if isinstance(capability.get("provider"), str) else None,
@@ -651,6 +723,51 @@ def _format_distance(value) -> str:
         return str(value)
     text = f"{round(number, 1):.1f}".rstrip("0").rstrip(".")
     return text or "0"
+
+
+_SCHEDULE_BASIS_LABELS = {
+    "reference": "参考班次",
+    "target_date": "目标日期班次",
+    "confirmed": "已确认班次",
+}
+
+
+def _schedule_row_from_item(item: Mapping) -> dict | None:
+    schedule = item.get("schedule")
+    if not isinstance(schedule, Mapping):
+        return None
+    departure = _minutes(str(schedule.get("departure_time") or ""))
+    arrival = _minutes(str(schedule.get("arrival_time") or ""))
+    service = str(schedule.get("service") or "").strip()
+    if departure is None or arrival is None or arrival <= departure or not service:
+        return None
+    basis = str(schedule.get("basis") or "reference")
+    if basis not in _SCHEDULE_BASIS_LABELS:
+        basis = "reference"
+    return {
+        "service": service,
+        "departure_time": _hhmm(departure),
+        "arrival_time": _hhmm(arrival),
+        "basis": basis,
+        "service_date": schedule.get("service_date"),
+        "record_id": schedule.get("record_id"),
+    }
+
+
+def _schedule_route_text(row: Mapping) -> str:
+    """结构化班次的来源等级说明：参考/目标日期/已确认不混称。"""
+    basis = str(row.get("basis") or "reference")
+    service = str(row.get("service") or "")
+    date_text = str(row.get("service_date") or "").strip()
+    if basis == "confirmed":
+        return f"已确认班次 {service}（{date_text or '日期待核'}）"
+    if basis == "target_date":
+        return (f"目标日期班次 {service}（来源显示 {date_text or '出行日'}；"
+                "出行前仍以 12306/官方实际班次为准）")
+    suffix = (f"来源显示日期 {date_text}，非出行日" if date_text
+              else "来源未注明适用日期")
+    return (f"参考班次 {service}（{suffix}；实际车次时刻与余票以 12306/官方为准，"
+            "不冒充目标日已确认班次）")
 
 
 def _route_of(item: dict, records: dict) -> str:
@@ -886,7 +1003,22 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     unassigned_nights = lodging["unassigned_nights"]
     area_only = lodging["area_only"]
     route_rows, unverified, advisory = [], [], []
+    schedule_rows: list[dict] = []
     route_durations: dict[str, object] = {}
+    referenced_schedule_ids = {
+        item.schedule.record_id
+        for day in plan.days for item in day.items
+        if item.kind == "transport" and item.schedule is not None
+    }
+    schedule_texts = {
+        record_id: record_evidence_text(records.get(record_id))
+        for record_id in referenced_schedule_ids if records.get(record_id)
+    }
+    schedule_issues = schedule_evidence_issues(plan, schedule_texts)
+    schedule_issue_by_activity = {
+        str(row.get("activity_id")): row for row in schedule_issues
+        if row.get("activity_id")
+    }
     verified_km = verified_minutes = 0.0
     distance_count = duration_count = 0
     provider_km = synthetic_km = unknown_km = 0.0
@@ -900,6 +1032,33 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             if item.kind != "transport":
                 continue
             transport_count += 1
+            # 结构化班次证据（有具体班次/时刻及依据记录）：结构化时刻与报告
+            # 使用同一适用事实，不再引用综合公交估算；参考/目标日期/已确认
+            # 分别标注，避免样本日参考班次冒充目标日或已确认班次。
+            if item.schedule is not None:
+                schedule = item.schedule
+                issue = schedule_issue_by_activity.get(item.activity_id)
+                schedule_rows.append({
+                    "day": day.day_index, "activity_id": item.activity_id,
+                    "title": item.title,
+                    "service": schedule.service,
+                    "departure_time": schedule.departure_time,
+                    "arrival_time": schedule.arrival_time,
+                    "basis": schedule.basis,
+                    "service_date": schedule.service_date,
+                    "record_id": schedule.record_id,
+                    "plan_date": day.plan_date,
+                })
+                reason = "schedule_evidence_invalid" if issue else "schedule_times_only"
+                advisory.append({
+                    "day": day.day_index, "activity_id": item.activity_id,
+                    "title": item.title,
+                    "origin": item.origin.name if item.origin else None,
+                    "destination": item.destination.name if item.destination else None,
+                    "reason": reason,
+                    **({"issue": issue} if issue else {}),
+                })
+                continue
             # 铁路不借用综合公交/自驾路线估算：车次与时长以 12306 为准。
             # 无论是否残留旧绑定都按未测量 advisory 处理，不引用
             # public_transport 数字，也不因此把整篇判成 partial。
@@ -971,6 +1130,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                                "distance_km": route["distance_km"],
                                "duration_minutes": route.get("duration_minutes"),
                                "information_status": route.get("information_status"),
+                               "evidence_purpose": route.get("evidence_purpose"),
                                "endpoint_precision": route.get("endpoint_precision"),
                                "provider": route.get("provider"),
                                "provenance": provenance})
@@ -1078,7 +1238,13 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "synthetic_total_km": round(synthetic_km, 1),
                   "unknown_count": unknown_count,
                   "unknown_total_km": round(unknown_km, 1),
-                  "rows": route_rows, "unverified": unverified,
+                  "rows": route_rows, "schedule_rows": schedule_rows,
+                  "scheduled_count": len(schedule_rows),
+                  "schedule_issues": schedule_issues,
+                  "schedule_advisory_count": sum(
+                      1 for row in advisory if row.get("reason") in {
+                          "schedule_times_only", "schedule_evidence_invalid"}),
+                  "unverified": unverified,
                   "advisory": advisory, "advisory_count": len(advisory),
                   "rail_advisory_count": sum(
                       1 for row in advisory
@@ -1134,22 +1300,6 @@ def route_coverage_summary(facts) -> dict:
     }
 
 
-def _plan_date_variants(plan_date: str | None) -> tuple[str, ...]:
-    if not plan_date:
-        return ()
-    try:
-        year, month, day = (int(part) for part in str(plan_date).split("-"))
-    except (TypeError, ValueError):
-        return (str(plan_date),)
-    return tuple(dict.fromkeys((
-        f"{year}-{month:02d}-{day:02d}",
-        f"{year}年{month}月{day}日",
-        f"{month}月{day}日",
-        f"{month}/{day}",
-        f"{month:02d}-{day:02d}",
-    )))
-
-
 #: 搜索/查询信封字段：查询时间与查询词不是演出内容证据；它们带入日期会
 #: 把无关场次误判成“指定日期已有排期”。
 _EVIDENCE_METADATA_KEYS = frozenset({
@@ -1200,12 +1350,11 @@ def _specific_performance_evidence(blob: str, plan_date: str | None) -> bool:
     if not plan_date or not blob:
         return False
     compact = re.sub(r"\s+", "", blob)
-    variants = _plan_date_variants(plan_date)
-    if not any(value in compact for value in variants):
+    if not date_in_evidence(compact, plan_date):
         return False
     for match in _PERFORMANCE_TIME.finditer(compact):
         window = compact[max(0, match.start() - 100):match.end() + 100]
-        if any(value in window for value in variants):
+        if date_in_evidence(window, plan_date):
             return True
     return False
 
@@ -1222,19 +1371,19 @@ def _plan_weekday(plan_date: str | None) -> str | None:
 
 def _closed_evidence(evidence: str, plan_date: str | None, place: str, title: str) -> bool:
     """同一条证据的同一句里，闭馆/停演措辞须与计划日期或场馆名同段。"""
-    variants = _plan_date_variants(plan_date)
     weekday = _plan_weekday(plan_date)
     for segment in re.split(r"[。；\n！？!?]", str(evidence)):
         if not _CLOSED_OR_STOPPED_HINT.search(segment):
             continue
-        if any(value in segment for value in variants):
+        if date_in_evidence(segment, plan_date):
             return True
-        if _PERIODIC_CLOSED_HINT.search(segment):
-            # “每周一闭馆”只有计划日期确实是周一且同段提到场馆时才成立；
-            # 周二看到周一的周期性停业说明不能判当天闭馆。
+        periodic_days = _periodic_closed_weekdays(segment)
+        if periodic_days:
+            # 只有闭馆措辞对应的星期与计划日期一致且同段提到场馆时才算
+            # 当天停业；“周二至周日开放，周一闭馆”不能把周日判成闭馆。
             venue_mentioned = ((place and place in segment)
                                or (title and title in segment))
-            if venue_mentioned and weekday and weekday in segment:
+            if venue_mentioned and weekday and weekday in periodic_days:
                 return True
             continue
         if place and place in segment:
@@ -1255,6 +1404,9 @@ _PERFORMANCE_STATE_NOTES = {
     "closed_or_stopped": (
         "资料显示当天可能闭馆或无演出，请出发前向场馆确认；"
         "如无法确认，可考虑同城其他展陈或活动作为备选。"),
+    "hands_on_unconfirmed": (
+        "亲手体验/工坊是否开放、场次与预约方式尚未核实：项目或场馆存在不等于"
+        "可参与体验，时间仅供参考，出发前请确认体验安排与预约。"),
 }
 
 
@@ -1272,8 +1424,9 @@ def _performance_schedule_kind(item: dict, records: Mapping,
     label = f"{title} {place}"
     is_exhibition = bool(_EXHIBITION_HINT.search(label))
     has_performance = bool(_PERFORMANCE_HINT.search(label))
+    is_hands_on = bool(_HANDS_ON_HINT.search(label))
     if not has_performance and not is_exhibition:
-        return "", False
+        return ("hands_on_unconfirmed", False) if is_hands_on else ("", False)
     strong = bool(_STRONG_PERFORMANCE_HINT.search(label))
     evidence_texts = [
         evidence
@@ -1294,6 +1447,8 @@ def _performance_schedule_kind(item: dict, records: Mapping,
                 continue
             if _specific_performance_evidence(evidence, plan_date):
                 return "", True
+    if is_hands_on and not strong:
+        return "hands_on_unconfirmed", False
     return "performance_unconfirmed", False
 
 
@@ -1330,6 +1485,16 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                   ((facts or {}).get("route") or {}).get("unverified", [])}
     advisory = {row["activity_id"]: row for row in
                 ((facts or {}).get("route") or {}).get("advisory", [])}
+    schedule_rows = {
+        row["activity_id"]: row
+        for row in ((facts or {}).get("route") or {}).get("schedule_rows", [])
+        if isinstance(row, Mapping) and row.get("activity_id")
+    }
+    schedule_issues = {
+        row.get("activity_id"): row
+        for row in ((facts or {}).get("route") or {}).get("schedule_issues", [])
+        if isinstance(row, Mapping) and row.get("activity_id")
+    }
     route_time_issues = {
         row.get("activity_id"): row
         for row in ((facts or {}).get("route") or {}).get("route_time_conflicts", [])
@@ -1351,9 +1516,25 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             # 铁路车次与时长以 12306 为准：即使工作稿残留估算时长，也不在
             # 报告里据此推导结束时间，避免把综合公交耗时显示成铁路区间。
             is_rail = item.get("kind") == "transport" and item.get("mode") == "rail"
+            schedule_issue = schedule_issues.get(activity_id)
+            schedule_invalid = item.get("kind") == "transport" and schedule_issue is not None
+            schedule_row = None
+            if item.get("kind") == "transport":
+                schedule_row = schedule_rows.get(activity_id) or _schedule_row_from_item(item)
+                if schedule_issue is not None:
+                    # 证据日期/依据不成立时 fail-closed：不把该班次当作已适用时刻
+                    schedule_row = None
             route_row = route_rows.get(activity_id) if facts is not None else None
             route_duration = route_row.get("duration_minutes") if route_row else None
-            if is_rail:
+            schedule_active = schedule_row is not None
+            if schedule_active:
+                start = _minutes(str(schedule_row.get("departure_time")))
+                end = _minutes(str(schedule_row.get("arrival_time")))
+            elif schedule_invalid:
+                # 班次证据不适用（日期/来源/依据不成立）时 fail-closed：
+                # 无论活动 mode，都不按无效班次/残留时长推导到达时刻。
+                end = None
+            elif is_rail:
                 end = None
             elif start is not None and route_duration is not None:
                 # 绑定路线有效时以路线证据耗时为有效时长，不只看活动字段。
@@ -1370,7 +1551,9 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             next_item = raw_items[index + 1] if index + 1 < len(raw_items) else None
             route_text, route_warning = "", ""
             if item.get("kind") == "transport":
-                if facts is not None:
+                if schedule_active:
+                    route_text = _schedule_route_text(schedule_row)
+                elif facts is not None:
                     row = route_rows.get(activity_id)
                     if row is not None:
                         if row.get("provenance") == "synthetic_fixture":
@@ -1409,6 +1592,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
             route_time_issue = route_time_issues.get(activity_id)
             route_time_warning = (str(route_time_issue.get("message") or "")
                                   if route_time_issue else "")
+            schedule_warning = (str(schedule_issue.get("message") or "")
+                                if isinstance(schedule_issue, Mapping) else "")
             # lodging_arrangement=none 表示“无需住宿/行程结束”的说明项，
             # 不是需要落点的住宿安排：不按住宿要求追要地点与时间。
             lodging_none = (item.get("kind") == "lodging"
@@ -1438,9 +1623,12 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     f"起点依赖备选活动「{dependency.get('optional_title') or ''}」；"
                     "备选未成行时需改为从上一项确定安排出发")
             warning = "；".join(value for value in (
-                opening_warning, route_warning, route_time_warning, *structure_gaps) if value)
+                opening_warning, route_warning, route_time_warning, schedule_warning,
+                *structure_gaps) if value)
             optional = item.get("kind") == "optional"
             experience_kind = item.get("kind") in {"heritage", "poi", "optional"}
+            schedule_unconfirmed = bool(schedule_active
+                                        and schedule_row.get("basis") != "confirmed")
             if time_status == "suggested":
                 # 时间列只放短标记：完整 time_note（最长 160 字）进入条目
                 # 正文（time_note 字段），不再塞进约 92px 的窄时间列；
@@ -1448,7 +1636,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 time_label = ""
             elif time_status != "scheduled":
                 time_label = ""
-            elif is_rail or schedule_note:
+            elif (schedule_invalid or schedule_unconfirmed
+                  or (is_rail and not schedule_active) or schedule_note):
                 time_label = "建议"
             elif experience_kind and not performance_confirmed:
                 # 核心体验/场馆的入场时段未经预约或官方排期确认时，也如实
@@ -1484,6 +1673,9 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 "time_label": time_label,
                 "end_time": _hhmm(end) if end is not None else "",
                 "route": route_text,
+                "schedule": schedule_row if schedule_active else None,
+                "schedule_issue": (dict(schedule_issue)
+                                   if isinstance(schedule_issue, Mapping) else None),
                 "warning": warning,
                 "opening_warning": opening_warning,
                 "route_warning": route_warning,
@@ -1567,8 +1759,10 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                     parts.append(f"路线估算（{coverage}）：" + "，".join(measured_details))
                 if advisory_count:
                     rail_count = int(route.get("rail_advisory_count") or 0)
+                    scheduled_count = int(route.get("scheduled_count") or 0)
                     suffix = (f"（铁路 {rail_count} 段以 12306 为准）" if rail_count
-                              else "")
+                              else (f"（含 {scheduled_count} 段班次时刻证据）"
+                                    if scheduled_count else ""))
                     parts.append(f"另有 {advisory_count} 段未纳入测量{suffix}")
             elif route.get("region_level_only"):
                 parts.append("路线耗时已估算（区域级）")
@@ -1582,7 +1776,11 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
         elif route.get("status") == "unverified_source":
             parts.append("路线来源未核实")
         elif route.get("status") == "advisory_only":
-            if int(route.get("rail_advisory_count") or 0):
+            scheduled_count = int(route.get("scheduled_count") or 0)
+            if scheduled_count:
+                parts.append(f"班次时刻来自查证资料（{scheduled_count} 段），"
+                             "未纳入路线里程/耗时统计")
+            elif int(route.get("rail_advisory_count") or 0):
                 parts.append("铁路以 12306 为准，未纳入路线里程/耗时统计")
             else:
                 parts.append("部分步行、铁路或航班路段未纳入路线里程统计")
@@ -1802,6 +2000,13 @@ def assess_report(plan: ActivityPlan, days: list[dict],
                                   "conflicts": core_conflicts,
                                   "optional_conflicts": [item for item in conflicts if item["optional"]]}
     route = (facts or {}).get("route") or {}
+    schedule_issues = list(route.get("schedule_issues") or ())
+    if schedule_issues:
+        return "needs_decision", {
+            "reason": "schedule_evidence_invalid",
+            "schedule_issues": schedule_issues[:8],
+            "optional_conflicts": [item for item in conflicts if item["optional"]],
+        }
     route_time_conflicts = list(route.get("route_time_conflicts") or ())
     if route_time_conflicts:
         return "needs_decision", {

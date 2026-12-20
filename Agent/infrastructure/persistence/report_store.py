@@ -26,8 +26,29 @@ _COLUMNS = ", ".join(_FIELDS)
 
 
 
-def _error(code, message):
-    return HarnessRuntimeError.from_error(code=code, message=message)
+def _error(code, message, details=None):
+    return HarnessRuntimeError.from_error(code=code, message=message,
+                                          details=details)
+
+
+def _core_requirements_required():
+    """可执行报告必须有来自用户的明确核心目标；返回可执行的修正指引。
+
+    自然语言请求没有 UI 预建目标时，模型需要从真实用户消息/需求快照
+    抽取明确目标，而不是反复提交空 core_requirements。
+    """
+    return _error(
+        ErrorCode.VALIDATION_ERROR, "可执行攻略必须声明来自用户的核心目标",
+        details={
+            "kind": "report_core_requirements_required",
+            "purpose": "executable",
+            "next_step": (
+                "读取真实用户消息与需求快照，至少在 core_requirements 填入一条"
+                "用户明确提出的目标：日期/天数用 kind=date，必看非遗或体验用 "
+                "kind=include_heritage，指定到访用 kind=visit，返程用 kind=return，"
+                "其他明确安排用 kind=other，并填写用户原话 statement；不要把文风/"
+                "格式当核心要求，也不要只传 []。若用户没有明确可执行核心目标、只想看"
+                "意向预览，改为 purpose=draft。本次未创建或形成报告操作。")})
 
 
 def _dump(value):
@@ -257,7 +278,7 @@ class MySqlReportStore:
         if goal_state not in GOAL_STATES:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告目标状态不合法")
         if goal_state == "formed" and goal.purpose == "executable" and not goal.core_requirements:
-            raise _error(ErrorCode.VALIDATION_ERROR, "可执行攻略必须声明来自用户的核心目标")
+            raise _core_requirements_required()
         goal_dump = goal.model_dump(mode="json", exclude_none=True)
         input_fingerprint = self._fingerprint(source_revision_id=source_revision_id,
             requirements_version=requirements_version, expected_latest_report_id=expected_latest_report_id,
@@ -358,7 +379,7 @@ class MySqlReportStore:
         except ValueError:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告目标契约不合法") from None
         if purpose == "executable" and not goal.core_requirements:
-            raise _error(ErrorCode.VALIDATION_ERROR, "可执行攻略必须声明来自用户的核心目标")
+            raise _core_requirements_required()
         goal_dump = goal.model_dump(mode="json", exclude_none=True)
         if scope["goal_state"] == "formed":
             if scope["goal"] == goal_dump:

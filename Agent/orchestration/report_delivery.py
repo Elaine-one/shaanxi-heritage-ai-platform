@@ -63,6 +63,15 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
                 "activity_id": row.get("activity_id"),
                 "message": row.get("message"),
             })
+    for row in ((facts or {}).get("route") or {}).get("schedule_issues") or ():
+        if isinstance(row, Mapping):
+            rows.append({
+                "code": "schedule_evidence_invalid",
+                "category": "decision",
+                "day_index": row.get("day_index", row.get("day")),
+                "activity_id": row.get("activity_id"),
+                "message": row.get("message"),
+            })
     for day in days or ():
         for item in (*day.get("items", ()), *day.get("inactive_items", ())):
             if item.get("opening_warning"):
