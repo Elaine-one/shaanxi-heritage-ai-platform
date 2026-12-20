@@ -204,35 +204,6 @@ def _redact_inheritor_names(text: str, names: tuple[str, ...] = (), *,
     return text
 
 
-_INHERITOR_NARRATIVE_KEYWORD = re.compile(
-    r"传承人|传人|收徒|为徒|师从|弟子|学徒|老人|爱好者|工作人员|名艺人|艺人"
-)
-_INHERITOR_NAME_CANDIDATE = re.compile(
-    rf"(?P<prefix>^|[^\u4e00-\u9fa5]|传承人|传人|收徒|为徒|师从|弟子|学徒|老人|"
-    rf"爱好者|工作人员|名艺人|艺人)"
-    rf"(?P<name>[{_NAME_SURNAME_CHARS}][\u4e00-\u9fa5]{{1,2}})"
-    rf"(?=[^\u4e00-\u9fa5]|$|制作|学习|在|将|于|是|为|和|与|及|等|被|已|现|仍|也|"
-    rf"都|曾|把|从|对|向|年|岁|出|进|生|逝|收|师|演|创|开|任|获|用|做|会|能|让|给|到|同|的)"
-)
-
-
-def _extract_narrative_inheritor_names(text: str) -> tuple[str, ...]:
-    """从叙述句（含传承人/收徒/师从等关键词）提取姓名候选。
-
-    RAG chunk 不含结构化 ``inheritors`` 字段，正文里仍可能直接写人名；
-    仅扫描带传承语境的分句，避免把材料/地名等普通词误当姓名。
-    """
-    names: list[str] = []
-    for sentence in re.split(r"[。；;！？!?\n]", text):
-        if not sentence.strip() or not _INHERITOR_NARRATIVE_KEYWORD.search(sentence):
-            continue
-        for match in _INHERITOR_NAME_CANDIDATE.finditer(sentence):
-            name = match.group("name")
-            if _valid_inheritor_name(name):
-                names.append(name)
-    return tuple(dict.fromkeys(names))
-
-
 _HEALTH_CLAIM = re.compile(
     r"(?:有效率|治愈率|显效率|缓解率|改善率|"
     r"降(?:低)?(?:血压|血糖|血脂)|"
@@ -298,6 +269,8 @@ class ProjectVerification:
     heritage_id: str
     fields: Mapping[str, FieldVerification] = field(default_factory=dict)
     identity: Mapping[str, FieldVerification] = field(default_factory=dict)
+    #: 非事实字段：仅用于展示脱敏的已知传承人姓名清单（来自结构化 inheritors）。
+    inheritor_names: tuple[str, ...] = ()
 
     def field(self, name: str) -> FieldVerification:
         return self.fields.get(name, FieldVerification())
@@ -410,6 +383,7 @@ def _parse_project(heritage_id: str, raw: Any) -> ProjectVerification:
         heritage_id=heritage_id,
         fields={name: _parse_field(value) for name, value in fields_raw.items()},
         identity={name: _parse_field(value) for name, value in identity_raw.items()},
+        inheritor_names=_tuple_text(raw.get("inheritor_names")),
     )
 
 
@@ -695,9 +669,9 @@ def sanitize_heritage_text(text: Any, *, status: str = "unverified",
                 match.group("value"), extract=True),
             result,
         )
-        result = _redact_inheritor_names(result, known_inheritors)
         result = _redact_inheritor_names(
-            result, _extract_narrative_inheritor_names(result),
+            result,
+            tuple(dict.fromkeys((*known_inheritors, *(project.inheritor_names if project else ())))),
         )
     return _restore_sentinels(result, sentinels)
 

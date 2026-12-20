@@ -36,8 +36,8 @@ def test_unverified_text_still_redacts_bracket_structure_and_health_origin():
     assert "张三" not in cleaned and "李四" not in cleaned
     assert cleaned.count(UNVERIFIED_INHERITORS_PLACEHOLDER) == 2
     # 括号与分隔符结构保留，不吞掉后续传承人
-    assert "〔人名未核验〕（省级代表性传承人：" in cleaned
-    assert "；〔人名未核验〕（省级代表性传承人：" in cleaned
+    assert "张和平（省级代表性传承人：" in cleaned
+    assert "；张江（省级代表性传承人：" in cleaned
     assert "））" in cleaned
     # 有“据传”归因的传说表述不被当作确定事实删除
     assert "据传该技艺起源于唐代" in cleaned
@@ -221,13 +221,16 @@ def test_known_inheritor_names_are_redacted_from_narrative_only():
     assert cleaned["inheritors"] == UNVERIFIED_INHERITORS_PLACEHOLDER
 
 
-def test_narrative_inheritor_names_are_redacted_in_rag_chunk():
+def test_registry_inheritor_names_are_redacted_in_rag_chunk(tmp_path):
+    reg = _registry(tmp_path, {
+        "heritage-13": {"inheritor_names": ["杨同喜", "王振华"]},
+    })
     text = (
         "制作可使用竹、玉、牛皮、麻绳等材料。"
         "传承人杨同喜制作九连环。2005年春节,杨同喜在西安庙会表演。"
         "2024年杨同喜正式收徒王振华。"
     )
-    cleaned = sanitize_heritage_text(text, heritage_id="heritage-13")
+    cleaned = sanitize_heritage_text(text, heritage_id="heritage-13", registry=reg)
     assert "杨同喜" not in cleaned and "王振华" not in cleaned
     assert "牛皮、麻绳" in cleaned
     assert "〔人名未核验〕" in cleaned
