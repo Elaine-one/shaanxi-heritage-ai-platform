@@ -53,7 +53,10 @@ class PlaceIdentityConflict(ValueError):
                 "同一 place_id 只能对应一个地点。两个地点不同就使用各自的真实 place_id；"
                 "同一地点的行政区层级写法差异（如 西安/西安市/陕西省西安市）不算冲突。"
                 "不要把一个 POI 的 place_id 复用到另一个地点或其不同分支（如南广场/北广场）。"
-                "一次修正所有列出的冲突活动，不要重发整份行程。"),
+                "若同一 place_id 只是同一地点的站名/简称差异（如「榆林」与「榆林站」），"
+                "按本次已查询/研究记录中的正式名称统一全稿引用（含交通 origin/destination），"
+                "一次改完并保留接驳/交通活动，不要删除活动绕过。一次修正所有列出的冲突活动，"
+                "不要重发整份行程。"),
         }
         super().__init__(
             f"地点身份 {place_id} 同时指向「{'」「'.join(list(names)[:4])}」；"
@@ -94,6 +97,90 @@ class Provenance(Value):
         return self
 
 
+def _validate_clock_value(value: str) -> bool:
+    if len(value) != 5 or value[2] != ":" or not value[:2].isascii() \
+            or not value[3:].isascii() or not value[:2].isdigit() \
+            or not value[3:].isdigit() or not 0 <= int(value[:2]) < 24 \
+            or not 0 <= int(value[3:]) < 60:
+        return False
+    return True
+
+
+def _schedule_stop_base(value: str) -> str:
+    """班次站点/端点比较基准：去空白标点，并去掉“火车站/汽车站/站/机场”后缀。"""
+    text = re.sub(r"[\s·•,，:：()（）\[\]【】「」『』\"'“”‘’]", "", str(value or ""))
+    for suffix in ("火车站", "高铁站", "汽车站", "客运站", "机场", "站"):
+        if text.endswith(suffix) and len(text) > len(suffix):
+            return text[:-len(suffix)]
+    return text
+
+
+class TransportSchedule(Value):
+    """固定班次的结构化时刻证据（车次/班次、站点、时刻、适用日期与依据）。
+
+    综合公交路线估算（``route_record_id``）与班次证据用途不同：班次证据
+    独立于估算，必须是研究记录中真实出现的班次、站点与时刻；样本日期
+    不是出行日时只能记为 ``reference``，不能把参考班次写成目标日或已确认
+    班次。班次起终点必须与该交通活动两端一致；从市区到车站的接驳应单独
+    成段，不能把市区出发时刻直接当成班次发车时刻。
+    """
+
+    service: str = Field(min_length=1, max_length=60)
+    origin: str = Field(min_length=1, max_length=80, description=(
+        "班次实际出发站/城市（如「西安站」「西安」），须与交通活动 origin 一致。"))
+    destination: str = Field(min_length=1, max_length=80, description=(
+        "班次实际到达站/城市（如「榆林站」「榆林」），须与交通活动 destination 一致。"))
+    departure_time: str
+    arrival_time: str
+    basis: Literal["reference", "target_date", "confirmed"] = "reference"
+    service_date: str | None = Field(default=None, description=(
+        "来源显示的适用日期 YYYY-MM-DD。参考班次可填样本日；目标日期班次"
+        "必须等于行程日。"))
+    record_id: str = Field(min_length=1, max_length=100, description=(
+        "包含该班次与时刻的研究记录 ID；须同时列入 observation_ids。"))
+
+    @field_validator("service", "origin", "destination", "record_id")
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError("班次名、班次起终点与研究记录引用不得为空白")
+        return value.strip()
+
+    @field_validator("departure_time", "arrival_time")
+    @classmethod
+    def valid_clock(cls, value):
+        if not _validate_clock_value(value):
+            raise ValueError("班次时刻须为合法 HH:MM")
+        return value
+
+    @field_validator("service_date")
+    @classmethod
+    def valid_date(cls, value):
+        if value is not None and date.fromisoformat(value).isoformat() != value:
+            raise ValueError("班次适用日期须为 YYYY-MM-DD")
+        return value
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.arrival_minute <= self.departure_minute:
+            raise ValueError("到达时刻必须晚于出发时刻；跨午夜班次请拆分")
+        if self.basis in {"target_date", "confirmed"} and not self.service_date:
+            raise ValueError("目标日期班次或已确认班次必须填写 service_date")
+        return self
+
+    @property
+    def departure_minute(self) -> int:
+        return int(self.departure_time[:2]) * 60 + int(self.departure_time[3:])
+
+    @property
+    def arrival_minute(self) -> int:
+        return int(self.arrival_time[:2]) * 60 + int(self.arrival_time[3:])
+
+    @property
+    def duration_minutes(self) -> int:
+        return self.arrival_minute - self.departure_minute
+
+
 class Activity(Value):
     activity_id: str = Field(min_length=1, max_length=100)
     kind: Literal["heritage", "poi", "dining", "transport", "lodging", "rest", "optional"]
@@ -124,6 +211,13 @@ class Activity(Value):
             "公共交通写 public_transit；兼容别名 self_driving/public_transport，"
             "服务端自动归一。"))
     route_record_id: str | None = None
+    schedule: TransportSchedule | None = Field(default=None, description=(
+        "固定班次结构化时刻证据 {service, origin, destination, departure_time, "
+        "arrival_time, basis, service_date, record_id}。origin/destination 为班次"
+        "实际发到站点，须与活动两端一致（市区到车站的接驳请单独成段）。"
+        "basis=reference（来源显示日期非出行日，仅参考）/target_date（来源明确"
+        "覆盖出行日）；confirmed 需用户确认/购票的服务端依据，模型不得自填。"
+        "填 schedule 时不得再保留 route_record_id；start_time 与班次出发时刻一致。"))
     # 仅 lodging 使用：显式区分具体酒店/住宿区域/用户自行安排/无需住宿
     # （夜间交通等）；未声明时由地点证据与保守规则派生，不猜已确认酒店。
     lodging_arrangement: Literal["hotel", "area", "self_arranged", "none"] | None = None
@@ -134,11 +228,8 @@ class Activity(Value):
     @field_validator("start_time")
     @classmethod
     def valid_clock(cls, value):
-        if value is not None:
-            if (len(value) != 5 or value[2] != ":" or not value[:2].isascii()
-                    or not value[3:].isascii() or not value[:2].isdigit() or not value[3:].isdigit()
-                    or not 0 <= int(value[:2]) < 24 or not 0 <= int(value[3:]) < 60):
-                raise ValueError("计划时刻须为合法 HH:MM")
+        if value is not None and not _validate_clock_value(value):
+            raise ValueError("计划时刻须为合法 HH:MM")
         return value
 
     @field_validator("title")
@@ -169,8 +260,41 @@ class Activity(Value):
                     "driving|walking|bicycling|public_transit|rail|flight")
             if self.place is not None:
                 raise ValueError("交通位置由两端派生，不另写 place")
-        elif any(value is not None for value in (self.origin, self.destination, self.mode, self.route_record_id)):
-            raise ValueError("只有交通活动可以持有交通两端和路线引用")
+            if self.schedule is not None:
+                if self.mode not in {"rail", "public_transit", "flight"}:
+                    raise ValueError(
+                        "schedule 班次证据只适用于 rail/public_transit/flight；"
+                        "驾车、步行、骑行不是固定班次，不填写 schedule")
+                if self.route_record_id is not None:
+                    raise ValueError(
+                        "班次证据与综合路线估算用途不同，不能同时作为同一交通段的权威证据："
+                        "填写 schedule 时请清除 route_record_id")
+                if self.start_time is None:
+                    raise ValueError(
+                        "填写班次证据时须同时给出 start_time（等于班次出发时刻）")
+                if self.start_time != self.schedule.departure_time:
+                    raise ValueError(
+                        f"start_time（{self.start_time}）应与班次出发时刻 "
+                        f"{self.schedule.departure_time} 一致")
+                if (self.duration_minutes is not None
+                        and self.duration_minutes != self.schedule.duration_minutes):
+                    raise ValueError(
+                        f"duration_minutes 应与班次运行时长 "
+                        f"{self.schedule.duration_minutes} 分钟一致（或省略）")
+                if self.schedule.record_id not in self.observation_ids:
+                    raise ValueError("班次证据引用必须属于已绑定的观察集合")
+                if (_schedule_stop_base(self.schedule.origin)
+                        != _schedule_stop_base(self.origin.name)
+                        or _schedule_stop_base(self.schedule.destination)
+                        != _schedule_stop_base(self.destination.name)):
+                    raise ValueError(
+                        "schedule 的班次起终点必须与该交通活动 origin/destination 一致"
+                        f"（班次 {self.schedule.origin}→{self.schedule.destination}；"
+                        f"活动 {self.origin.name}→{self.destination.name}）；"
+                        "从市区到车站的接驳请先单独安排交通段")
+        elif any(value is not None for value in (
+                self.origin, self.destination, self.mode, self.route_record_id, self.schedule)):
+            raise ValueError("只有交通活动可以持有交通两端、路线引用或班次证据")
         if self.route_record_id and self.route_record_id not in self.observation_ids:
             raise ValueError("路线引用必须属于已绑定的观察集合")
         if self.end_minute is not None and self.end_minute > 1440:
@@ -183,6 +307,8 @@ class Activity(Value):
 
     @property
     def end_minute(self) -> int | None:
+        if self.schedule is not None and self.start_minute is not None:
+            return self.schedule.arrival_minute
         if self.start_minute is None or self.duration_minutes is None:
             return None
         return self.start_minute + self.duration_minutes
@@ -261,9 +387,14 @@ def day_display_title(day) -> str:
     if projected:
         return projected
     items = data.get("items") or ()
-    primary: list[str] = []
-    secondary: list[str] = []
+    core: list[str] = []
     transport_labels: list[str] = []
+    lodging_labels: list[str] = []
+    dining_labels: list[str] = []
+    optional_labels: list[str] = []
+    rest_labels: list[str] = []
+    other_labels: list[str] = []
+    last_destination = ""
 
     def add(target: list[str], text: str) -> None:
         text = str(text or "").strip()
@@ -273,32 +404,37 @@ def day_display_title(day) -> str:
     for raw in items:
         item = _as_mapping(raw)
         kind = item.get("kind")
+        title = str(item.get("title") or "")
         if kind == "transport":
             origin = _as_mapping(item.get("origin")).get("name")
             destination = _as_mapping(item.get("destination")).get("name")
-            add(transport_labels, str(item.get("title") or "")
+            add(transport_labels, title
                 or (f"{origin} → {destination}" if origin and destination else ""))
-            continue
-        if kind in {"rest", "lodging"}:
-            continue
-        # 餐饮不是一天的标题性内容：有展馆/景点/体验时优先它们。
-        add(secondary if kind == "dining" else primary,
-            str(item.get("title") or ""))
-    labels = primary or secondary
-    if not labels:
-        for raw in items:
-            item = _as_mapping(raw)
-            if item.get("kind") == "transport":
-                continue
-            add(labels, str(item.get("title") or ""))
-    if not labels:
-        labels = transport_labels
-    if not labels:
-        for raw in items:
-            item = _as_mapping(raw)
-            add(labels, str(item.get("title") or ""))
-    if labels:
-        return " · ".join(labels[:2])
+            if destination:
+                last_destination = str(destination)
+        elif kind == "lodging":
+            add(lodging_labels, title)
+        elif kind == "rest":
+            add(rest_labels, title)
+        elif kind == "dining":
+            # 餐饮不是一天的标题性内容：有展馆/景点/体验时优先它们。
+            add(dining_labels, title)
+        elif kind == "optional":
+            # 可选项目不能无条件成为整天主标题（到达/住宿/休息日尤其如此）。
+            add(optional_labels, title)
+        elif kind in {"heritage", "poi"}:
+            add(core, title)
+        else:
+            add(other_labels, title)
+    if core:
+        return " · ".join(core[:2])
+    # 到达/住宿日：交通与住宿是当天主体，优先据此派生标题。
+    if transport_labels and lodging_labels and last_destination:
+        return f"抵达{last_destination} · {lodging_labels[0]}"
+    for labels in (transport_labels, lodging_labels, optional_labels,
+                   dining_labels, other_labels, rest_labels):
+        if labels:
+            return " · ".join(labels[:2])
     # 有活动但都不可作为标题（例如整日只有休息/住宿）：不再用可能陈旧的
     # 编辑性 theme 冒充当前安排；无任何活动时才允许 theme 占位。
     if not items:
@@ -810,7 +946,8 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                 if item.start_minute is not None and prev_item_end is not None:
                     gap = item.start_minute - prev_item_end
                     threshold = (None if item.mode in {"driving", "walking", "bicycling", "flight"}
-                                 else (_RAIL_ENTRY_BUFFER_MINUTES if item.mode == "rail"
+                                 else (_RAIL_ENTRY_BUFFER_MINUTES
+                                       if item.mode == "rail" or item.schedule is not None
                                        else _TRANSIT_ENTRY_BUFFER_MINUTES))
                     if threshold is not None and 0 <= gap < threshold:
                         findings.append(Finding(
@@ -818,8 +955,9 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                             activity_id=item.activity_id,
                             message=(f"第 {day.day_index} 天「{item.title}」距上一项结束仅 "
                                      f"{gap} 分钟，"
-                                     f"{'高铁进站、安检与换乘' if item.mode == 'rail' else '乘车换乘'}"
-                                     f"余量偏紧；建议提前 {threshold}–45 分钟到站或调整前一项时间")))
+                                     f"{'高铁进站、安检与换乘' if item.mode == 'rail' else '进站、安检与换乘'}"
+                                     f"余量偏紧；建议提前 {threshold}–45 分钟到站/候车或调整前一项时间；"
+                                     "请用已有资料或路线查询核实后直接调整到可行安排，不要只在回复承认紧张")))
                 next_item = items[index] if index < len(items) else None
                 item_end = effective_end(item)
                 if (item_end is not None and next_item is not None
@@ -831,7 +969,8 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                             activity_id=next_item.activity_id,
                             message=(f"第 {day.day_index} 天「{item.title}」到达后距"
                                      f"「{next_item.title}」开始仅 {gap} 分钟，"
-                                     "出站/步行/换乘衔接偏紧；建议留出至少 20 分钟余量")))
+                                     "出站/步行/换乘衔接偏紧；建议留出至少 20 分钟余量，"
+                                     "按已有距离/路线资料直接调整到达或下一项时间")))
                 current = item.destination
                 day_last = item.destination
                 prev_item_end = item_end
@@ -1011,7 +1150,8 @@ class ActivityPlan(Value):
             for item in day.items:
                 if (item.kind == "transport"
                         and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES
-                        and item.route_record_id is None):
+                        and item.route_record_id is None
+                        and item.schedule is None):
                     findings.append(Finding(code="route_unmeasured", day_index=day.day_index,
                                             activity_id=item.activity_id, message="计划交通尚无路线测量依据"))
                 elif (item.place is None and item.kind not in

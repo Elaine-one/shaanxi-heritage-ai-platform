@@ -14,11 +14,12 @@ from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
-    REQUIRED_ROUTE_MEASUREMENT_MODES,
+    REQUIRED_ROUTE_MEASUREMENT_MODES, _schedule_stop_base,
 )
-from Agent.domain.itinerary.route_timing import route_schedule_issues
-from Agent.domain.research.usability import (coordinate_for_name, route_endpoint_compatible,
-    route_observation_usable, route_query_endpoints)
+from Agent.domain.itinerary.route_timing import route_schedule_issues, schedule_evidence_issues
+from Agent.domain.research.usability import (coordinate_for_name, record_evidence_text,
+    route_endpoint_compatible, route_evidence_purpose, route_observation_usable,
+    route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -308,6 +309,8 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
     lister = getattr(getattr(persistence, "research_store", None), "list_for_thread", None)
     if lister is None:
         return None
+    if isinstance(data.get("schedule"), Mapping):
+        return None
     expected_mode = _ROUTE_QUERY_MODE.get(data.get("mode"))
     if expected_mode is None:
         return None
@@ -361,7 +364,8 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
     return matches[0].get("record_id")
 
 
-def _auto_bind_observations(persistence, draft, actor, data, evidence):
+def _auto_bind_observations(persistence, draft, actor, data, evidence,
+                            *, include_route=True):
     """Bind unambiguous evidence from this thread when the model omitted IDs.
 
     Explicit IDs are never overridden. Missing or ambiguous evidence is left
@@ -373,7 +377,8 @@ def _auto_bind_observations(persistence, draft, actor, data, evidence):
             persistence, draft, actor, str(data["heritage_id"]))
         if ids:
             data["observation_ids"] = [ids[0]]
-    if data.get("kind") == "transport" and not data.get("route_record_id"):
+    if (include_route and data.get("kind") == "transport"
+            and not data.get("route_record_id") and not data.get("schedule")):
         route_id = _auto_route_record_id(persistence, draft, actor, data, evidence)
         if route_id:
             data["route_record_id"] = route_id
@@ -482,11 +487,14 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                     "next_step": (
                         "用与当前 origin/destination/transport_mode 语义一致的 "
                         "lookup_travel_route 记录（provider 的省市前缀与活动自然名"
-                        "视为同一地点）；把同一条 record_id 同时写入 "
+                        "视为同一地点）；若路线端点是活动端点的正式全名/同 place_id "
+                        "的简称差异（如「榆林站」与「榆林」），先统一活动端点名称再绑定，"
+                        "并保留接驳/交通活动，不要删除绕开。把同一条 record_id 同时写入 "
                         "route_record_id 与 observation_ids；不要提交测量数字。"
                         "若当前移动是步行/骑行/铁路/航班，不必绑定路线测量，"
                         "但必须显式写交通活动的两端与方式；铁路车次与时长请用 "
-                        "12306 或权威公开资料核实，不得绑定综合公交估算。"),
+                        "12306 或权威公开资料核实并写入结构化 schedule 班次证据，"
+                        "不得绑定综合公交估算。"),
                 })
         if not _route_observation_usable(record):
             record_result = record.get("result") if isinstance(record, Mapping) else {}
@@ -507,6 +515,7 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
     """
     store = persistence.research_store
     durations: dict[str, object] = {}
+    route_purposes: dict[str, str] = {}
     issues: list[dict] = []
     for day in plan.days:
         for item in day.items:
@@ -577,7 +586,35 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
                        if isinstance(result, Mapping) else {})
             if isinstance(payload, Mapping) and payload.get("duration_minutes") is not None:
                 durations[item.route_record_id] = payload.get("duration_minutes")
-    issues.extend(route_schedule_issues(plan, durations))
+                route_purposes[item.route_record_id] = route_evidence_purpose(record)
+    route_issues = route_schedule_issues(plan, durations)
+    for issue in route_issues:
+        purpose = route_purposes.get(str(issue.get("route_record_id") or ""))
+        if purpose:
+            issue["route_evidence_purpose"] = purpose
+            if purpose == "regional_transit_estimate":
+                issue["message"] = (
+                    f"{issue.get('message') or ''}；该路线为城市/区域级综合公交估算，"
+                    "不是铁路运行时长或具体班次时刻")
+    issues.extend(route_issues)
+    # 结构化班次证据：逐条核对来源记录、日期与依据等级；不把“正文提到车次”
+    # 或综合公交估算当成已核实班次。
+    schedule_texts: dict[str, str] = {}
+    for day in plan.days:
+        for item in day.items:
+            schedule = item.schedule
+            if schedule is None or schedule.record_id in schedule_texts:
+                continue
+            record = None
+            try:
+                record = store.get_owned_record(
+                    thread_id=draft.thread_id, actor_user_id=actor,
+                    record_id=schedule.record_id)
+            except Exception:  # noqa: BLE001 — 缺失/不可访问按无依据处理
+                record = None
+            schedule_texts[schedule.record_id] = (
+                record_evidence_text(record) if record else "")
+    issues.extend(schedule_evidence_issues(plan, schedule_texts))
     return issues
 
 
@@ -928,11 +965,23 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                           "如需更新已有活动，用 update_activity 并只传变化字段。"})
             data = old.model_dump(mode="json") if old else dict(activity_id=str(uuid4()), provenance={"source": "model"})
             old_route = data.get("route_record_id")
+            old_schedule = data.get("schedule") if isinstance(data.get("schedule"), Mapping) else None
+            old_schedule_record = (old_schedule.get("record_id")
+                                   if isinstance(old_schedule, Mapping) else None)
             old_identity = (data.get("kind"), _place_key(data.get("place")),
                             data.get("heritage_id"))
             endpoints_changed = bool(old) and any(
                 key in value and value[key] != data.get(key)
                 for key in ("origin", "destination", "mode"))
+            title_changed = bool(old) and "title" in value and value.get("title") != data.get("title")
+            if old_schedule_record and (endpoints_changed or title_changed) \
+                    and "schedule" not in value:
+                # 端点/方式/标题变化会改变班次适用语义；未显式提交新班次时
+                # 旧班次证据失效并清出观察集合，不能继续按旧车次时刻出行。
+                data["schedule"] = None
+                data["observation_ids"] = [
+                    key for key in data.get("observation_ids", [])
+                    if key != old_schedule_record]
             if endpoints_changed:
                 # 端点/方式变了，旧路线测量不再适用：先清掉旧绑定。
                 data["route_record_id"] = None
@@ -965,6 +1014,115 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 data["route_record_id"] = None
                 data["observation_ids"] = [
                     key for key in data.get("observation_ids", []) if key != old_route]
+            if isinstance(data.get("schedule"), Mapping):
+                schedule = data["schedule"]
+                activity_origin = data.get("origin") if isinstance(data.get("origin"), Mapping) else {}
+                activity_destination = (data.get("destination")
+                                        if isinstance(data.get("destination"), Mapping) else {})
+                schedule_origin = schedule.get("origin")
+                schedule_destination = schedule.get("destination")
+                activity_origin_name = str(activity_origin.get("name") or "")
+                activity_destination_name = str(activity_destination.get("name") or "")
+                if (isinstance(schedule_origin, str) and schedule_origin.strip()
+                        and isinstance(schedule_destination, str) and schedule_destination.strip()
+                        and activity_origin_name and activity_destination_name
+                        and (_schedule_stop_base(schedule_origin)
+                             != _schedule_stop_base(activity_origin_name)
+                             or _schedule_stop_base(schedule_destination)
+                             != _schedule_stop_base(activity_destination_name))):
+                    raise _error(
+                        ErrorCode.VALIDATION_ERROR,
+                        "班次起终点与该交通活动两端不一致："
+                        f"班次 {schedule_origin}→{schedule_destination}；"
+                        f"活动 {activity_origin_name}→{activity_destination_name}",
+                        details={
+                            "kind": "schedule_endpoint_mismatch",
+                            "activity": {"day_index": day_index, "position": position,
+                                         "title": data.get("title")},
+                            "schedule": {
+                                "origin": schedule_origin,
+                                "destination": schedule_destination,
+                            },
+                            "activity_endpoints": {
+                                "origin": activity_origin_name,
+                                "destination": activity_destination_name,
+                            },
+                            "next_step": (
+                                "让 schedule.origin/destination 等于该交通段的实际出发/"
+                                "到达站点（可与活动端点同名或同城同站，如活动「西安」对应"
+                                "班次「西安站」）；若实际从市区/酒店先去车站，请保留或新增"
+                                "一段接驳交通，再把本段起点改为实际发车站并让 start_time"
+                                "等于班次出发时刻。本次未保存工作稿。"),
+                        })
+                explicit_route = (value.get("route_record_id")
+                                  if "route_record_id" in value else None)
+                if explicit_route and explicit_route != old_route:
+                    raise _error(
+                        ErrorCode.VALIDATION_ERROR,
+                        "同一交通段不能同时填写结构化班次 schedule 与路线估算 route_record_id；"
+                        "班次时刻以 schedule 的资料来源为准，请清除 route_record_id 后重试",
+                        details={
+                            "kind": "schedule_route_conflict",
+                            "activity": {"day_index": day_index, "position": position,
+                                         "title": data.get("title")},
+                            "route_record_id": explicit_route,
+                            "next_step": (
+                                "去掉 route_record_id（保留 observation_ids 中班次依据记录），"
+                                "用 schedule 记录车次/班次、出发到达时刻、basis 与 service_date。"
+                                "本次未保存工作稿。"),
+                        })
+
+                def _clock(text):
+                    if isinstance(text, str) and re.fullmatch(
+                            r"(?:[01]\d|2[0-3]):[0-5]\d", text):
+                        return int(text[:2]) * 60 + int(text[3:])
+                    return None
+
+                departure = _clock(schedule.get("departure_time"))
+                arrival = _clock(schedule.get("arrival_time"))
+                if departure is not None and arrival is not None and arrival > departure:
+                    # 结构化班次时刻是权威：start_time 与运行时长自动对齐；模型显式
+                    # 提交冲突值时直接说明字段问题，避免两套时间并存。
+                    if ("start_time" in value and value.get("start_time") is not None
+                            and value.get("start_time") != schedule.get("departure_time")):
+                        raise _error(
+                            ErrorCode.VALIDATION_ERROR,
+                            f"start_time（{value.get('start_time')}）与班次出发时刻 "
+                            f"{schedule.get('departure_time')} 不一致",
+                            details={
+                                "kind": "schedule_time_mismatch",
+                                "field": "start_time",
+                                "expected": schedule.get("departure_time"),
+                                "next_step": ("让 start_time 等于 schedule.departure_time，"
+                                              "或省略由班次出发时刻自动对齐。本次未保存工作稿。"),
+                            })
+                    if ("duration_minutes" in value
+                            and value.get("duration_minutes") is not None
+                            and value.get("duration_minutes") != arrival - departure):
+                        raise _error(
+                            ErrorCode.VALIDATION_ERROR,
+                            f"duration_minutes（{value.get('duration_minutes')}）与班次运行时长 "
+                            f"{arrival - departure} 分钟不一致",
+                            details={
+                                "kind": "schedule_duration_mismatch",
+                                "field": "duration_minutes",
+                                "expected": arrival - departure,
+                                "next_step": ("让 duration_minutes 等于班次到达减出发分钟数，"
+                                              "或省略由班次时刻自动对齐。本次未保存工作稿。"),
+                            })
+                    data["start_time"] = schedule.get("departure_time")
+                    data["duration_minutes"] = arrival - departure
+                record_id = schedule.get("record_id")
+                observations = list(data.get("observation_ids") or ())
+                if (old_schedule_record and old_schedule_record != record_id):
+                    observations = [key for key in observations if key != old_schedule_record]
+                if isinstance(record_id, str) and record_id and record_id not in observations:
+                    observations.append(record_id)
+                if old_route or data.get("route_record_id"):
+                    stale = old_route or data.get("route_record_id")
+                    observations = [key for key in observations if key != stale]
+                    data["route_record_id"] = None
+                data["observation_ids"] = observations
             if data.get("kind") != "heritage" and data.get("heritage_id"):
                 if old is None:
                     raise _error(ErrorCode.VALIDATION_ERROR,
@@ -985,7 +1143,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 if route_id not in observation_ids:
                     observation_ids.append(route_id)
                 data["observation_ids"] = observation_ids
-            _auto_bind_observations(persistence, draft, actor_user_id, data, evidence)
+            include_route=not (old_schedule_record and data.get("schedule") is None
+                               and not data.get("route_record_id"))
+            _auto_bind_observations(persistence, draft, actor_user_id, data, evidence,
+                                    include_route=include_route)
             try:
                 parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
             except ValidationError as exc:
@@ -1200,6 +1361,47 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         if route_issues:
             first = route_issues[0]
             kind = str(first.get("kind") or "route_time_conflict")
+            if kind.startswith("schedule_"):
+                if kind in {"schedule_evidence_missing", "schedule_evidence_unmatched"}:
+                    next_step = (
+                        "把该交通活动的 schedule.record_id 改为本会话已读取、正文确实包含"
+                        "该班次、班次起终点（origin/destination）与出发/到达时刻的研究记录，"
+                        "并把记录 ID 同时写入 observation_ids；schedule 起终点必须等于活动"
+                        "实际发到站点，从市区/酒店去车站请单独安排接驳交通。不得凭模型记忆"
+                        "或正文提及填写班次。若只有综合公交估算，改回绑定 route_record_id "
+                        "或如实标注未测量。本次未保存工作稿。")
+                elif kind in {"schedule_date_mismatch", "schedule_date_not_in_evidence",
+                              "schedule_date_unverifiable"}:
+                    next_step = (
+                        "按依据资料实际显示的日期填写 schedule.service_date，并把日期不符、"
+                        "未覆盖行程日的班次标为 basis=reference（参考班次）；仅当资料明确覆盖"
+                        "行程日时才能用 target_date（必须等于行程日）。模型不能自认证 "
+                        "confirmed，请改为 target_date 或 reference。本次未保存工作稿。")
+                elif kind == "schedule_confirmation_unverified":
+                    next_step = (
+                        "当前没有可核验的用户确认/购票依据，不要填 basis=confirmed；"
+                        "资料明确覆盖出行日时改 target_date，否则用 reference。"
+                        "本次未保存工作稿。")
+                elif kind in {"schedule_time_mismatch", "schedule_duration_mismatch"}:
+                    next_step = (
+                        "start_time 与 duration_minutes 必须和班次出发/到达时刻一致（可省略让"
+                        "服务端按 schedule 自动对齐），不要另写一套时间。本次未保存工作稿。")
+                elif kind == "schedule_route_conflict":
+                    next_step = (
+                        "同一交通段只保留结构化班次 schedule，去掉 route_record_id；"
+                        "不要同时绑定城市级综合公交估算。本次未保存工作稿。")
+                else:
+                    next_step = "按回执修正 schedule 班次证据后重试。本次未保存工作稿。"
+                raise _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"班次证据与行程不一致：{first.get('message') or '班次证据不适用'}",
+                    details={
+                        "kind": kind,
+                        "operation": "replace_days" if days else operation,
+                        "issues": route_issues[:8],
+                        "conflict_count": len(route_issues),
+                        "next_step": next_step,
+                    })
             if kind == "route_binding_invalid":
                 next_step = (
                     "重新查询与当前起终点、方式一致的路线并绑定新的 route_record_id；"
@@ -1215,7 +1417,9 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             else:
                 next_step = (
                     "按路线耗时调整该交通出发时间，或把下一项活动开始时间改到预计到达时刻"
-                    "及之后；不要用缩短活动时长来掩盖路线耗时冲突。本次未保存工作稿。")
+                    "及之后；不要用缩短活动时长来掩盖路线耗时冲突。若本段实际是准点铁路/班车，"
+                    "请改用对应 mode + 结构化 schedule（引用含班次时刻的研究记录）并清除"
+                    "route_record_id，不要沿用城市级综合公交估算。本次未保存工作稿。")
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
                 f"路线耗时与日程冲突：{first.get('message') or '路线时长与活动时间不一致'}",

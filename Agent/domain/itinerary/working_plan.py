@@ -233,6 +233,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         item.kind == "transport"
         and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES
         and not item.route_record_id
+        and item.schedule is None
         for day in itinerary.days for item in day.items))
     if itinerary is not None and return_fact is None:
         return_fact = itinerary.return_fact()

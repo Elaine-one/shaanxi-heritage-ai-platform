@@ -2948,3 +2948,113 @@ def test_continuity_findings_accept_placed_meals_and_adequate_buffers():
         "meal_place_unconfirmed", "route_backtracking", "lodging_return_trip",
         "transfer_buffer_short", "day_boundary_gap", "route_continuity_mismatch",
     }
+
+
+@pytest.mark.asyncio
+async def test_schedule_evidence_aligns_times_clears_stale_route_and_enforces_applicability(composition):
+    """结构化班次证据替代城市级公交估算，并按来源日期分级校验。"""
+    store = composition.persistence.research_store
+    page_key = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="fetch_webpage",
+        query={"url": "https://trains.example.test/xian-yulin"},
+        result={"url": "https://trains.example.test/xian-yulin",
+                "text": "西安-榆林单程 2026-12-21 共19车次 08:00西安4时40分D180 "
+                        "12:40榆林 09:02西安4时41分C196 13:43榆林"})
+    route_key = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "榆林", "transport_mode": "public_transport"},
+        result={"result": {
+            "capability": {"state": "available", "provider": "amap_route"},
+            "duration_minutes": 488, "distance_km": None,
+            "information_status": "estimated",
+            "endpoints": {"origin": {"name": "西安", "precision": "region"},
+                          "destination": {"name": "榆林", "precision": "region"}}}})
+    first = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "plan_date": "2026-12-26", "items": [
+            dict(transport("西安", "榆林", mode="public_transit", start_time="08:00",
+                           route_record_id=route_key, observation_ids=[route_key])),
+            {"kind": "lodging", "title": "入住榆林市区", "place": place("榆林市区"),
+             "start_time": "17:00", "duration_minutes": 30},
+        ]}])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    item_id = revision.payload["days"][0]["items"][0]["activity_id"]
+    schedule = {"service": "D180", "origin": "西安", "destination": "榆林",
+                "departure_time": "08:00", "arrival_time": "12:40",
+                "basis": "reference", "service_date": "2026-12-21",
+                "record_id": page_key}
+    updated = await submit(composition, "update", revision=revision.revision_id,
+                           day_index=1, activity_id=item_id, schedule=schedule)
+    assert updated.ok, updated.error_message
+    plan = ActivityPlan.from_payload(saved(composition, updated).payload)
+    item = plan.days[0].items[0]
+    assert item.schedule is not None and item.schedule.service == "D180"
+    assert item.start_time == "08:00" and item.duration_minutes == 280
+    assert item.route_record_id is None
+    assert page_key in item.observation_ids and route_key not in item.observation_ids
+    # 旧估算已失效，后续住宿改到 12:40 前不再按 488 分钟估算，而按班次到达时刻冲突。
+    with pytest.raises(ValueError, match="活动时间重叠"):
+        from Agent.domain.itinerary.activity_plan import Day
+        Day.model_validate_json(json.dumps({**plan.days[0].model_dump(mode="json"),
+            "items": [item.model_dump(mode="json"), {
+                "activity_id": "x", "kind": "dining", "title": "午餐",
+                "provenance": {"source": "model"}, "start_time": "12:10",
+                "duration_minutes": 30}]}, ensure_ascii=False))
+    revision2 = saved(composition, updated)
+    mismatch = await submit(composition, "update", revision=revision2.revision_id,
+                            day_index=1, activity_id=item_id,
+                            schedule={**schedule, "basis": "target_date"})
+    assert not mismatch.ok and mismatch.details["kind"] == "schedule_date_mismatch"
+    hallucinated = await submit(composition, "update", revision=revision2.revision_id,
+                                day_index=1, activity_id=item_id,
+                                schedule={**schedule, "basis": "target_date",
+                                          "service_date": "2026-12-26"})
+    assert not hallucinated.ok
+    assert hallucinated.details["kind"] == "schedule_date_not_in_evidence"
+    unmatched = await submit(composition, "update", revision=revision2.revision_id,
+                             day_index=1, activity_id=item_id,
+                             schedule={**schedule, "service": "D999"})
+    assert not unmatched.ok and unmatched.details["kind"] == "schedule_evidence_unmatched"
+    both = await submit(composition, "update", revision=revision2.revision_id,
+                        day_index=1, activity_id=item_id,
+                        schedule=schedule, route_record_id=route_key)
+    assert not both.ok and both.details["kind"] == "schedule_route_conflict"
+    reversed_schedule = await submit(
+        composition, "update", revision=revision2.revision_id,
+        day_index=1, activity_id=item_id,
+        schedule={**schedule, "origin": "榆林", "destination": "西安"})
+    assert not reversed_schedule.ok
+    assert reversed_schedule.details["kind"] == "schedule_endpoint_mismatch"
+    self_confirmed = await submit(
+        composition, "update", revision=revision2.revision_id,
+        day_index=1, activity_id=item_id,
+        schedule={**schedule, "basis": "confirmed", "service_date": "2026-12-26"})
+    assert not self_confirmed.ok
+    assert self_confirmed.details["kind"] == "schedule_confirmation_unverified"
+    # 日期/服务未被错误修改，仍停在 reference 证据版本
+    assert composition.persistence.plan_store.get_revision(
+        revision2.revision_id, ACTOR).payload == revision2.payload
+    # 标题变化后旧班次证据必须失效，并从 observation_ids 清出该记录。
+    renamed = await submit(composition, "update", revision=revision2.revision_id,
+                           day_index=1, activity_id=item_id,
+                           title="西安 → 榆林（动车）")
+    assert renamed.ok, renamed.error_message
+    renamed_item = ActivityPlan.from_payload(saved(composition, renamed).payload).days[0].items[0]
+    assert renamed_item.schedule is None
+    assert page_key not in renamed_item.observation_ids
+    # 换成另一条班次记录后旧班次记录不得残留在 observation_ids。
+    page2_key = store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="fetch_webpage",
+        query={"url": "https://trains.example.test/xian-yulin-2"},
+        result={"url": "https://trains.example.test/xian-yulin-2",
+                "text": "西安-榆林 2026-12-21 09:02西安 C196 13:43榆林"})
+    swapped = await submit(
+        composition, "update", revision=saved(composition, renamed).revision_id,
+        day_index=1, activity_id=item_id,
+        schedule={**schedule, "service": "C196", "departure_time": "09:02",
+                  "arrival_time": "13:43", "record_id": page2_key})
+    assert swapped.ok, swapped.error_message
+    swapped_item = ActivityPlan.from_payload(saved(composition, swapped).payload).days[0].items[0]
+    assert swapped_item.schedule.service == "C196"
+    assert page2_key in swapped_item.observation_ids
+    assert page_key not in swapped_item.observation_ids

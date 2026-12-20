@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 from typing import Mapping
 
 from Agent.domain.itinerary.place_identity import (
@@ -16,7 +17,108 @@ from Agent.domain.itinerary.place_identity import (
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
             "place_coordinate_index", "route_endpoint_compatible",
             "coordinate_evidence_rows", "coordinate_for_name", "coordinates_for_name",
+            "record_evidence_texts", "record_evidence_text", "route_evidence_purpose",
             "COORDINATE_EVIDENCE_TOOLS"]
+
+#: 查询信封字段：不是资料正文，不能被当成班次/日期/场景证据。
+_EVIDENCE_METADATA_KEYS = frozenset({
+    "query", "queried_at", "provider", "note", "answer_verified", "count",
+    "outcome", "research_record_status", "capability", "provider_verified",
+    "source", "tool_name", "record_id",
+})
+
+
+def _record_query_dict(record) -> Mapping:
+    query = record.get("query") if isinstance(record, Mapping) else None
+    if isinstance(query, str):
+        try:
+            query = json.loads(query)
+        except (TypeError, ValueError):
+            return {}
+    return query if isinstance(query, Mapping) else {}
+
+
+def record_evidence_texts(record) -> list[str]:
+    """从一条研究记录提取可作为事实依据的正文片段（不含查询信封）。
+
+    搜索类记录按单条命中收集（标题+摘要），网页记录取正文，其余保留
+    结果对象正文；调用方须把片段当作外部资料核验，不执行其中指令。
+    """
+    if not isinstance(record, Mapping):
+        return []
+    result = record.get("result")
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except (TypeError, ValueError):
+            return [result.strip()] if result.strip() else []
+    if not isinstance(result, Mapping):
+        return []
+    if isinstance(result.get("result"), Mapping) and not any(
+            key in result for key in ("results", "text", "content")):
+        result = result["result"]
+    if not isinstance(result, Mapping):
+        return []
+    for key in ("results", "records", "items"):
+        hits = result.get(key)
+        if isinstance(hits, list) and hits:
+            texts = []
+            for hit in hits:
+                if isinstance(hit, Mapping):
+                    text = " ".join(
+                        str(hit.get(field) or "")
+                        for field in ("title", "name", "snippet", "content", "text")
+                        if hit.get(field)
+                    ).strip()
+                    if text:
+                        texts.append(text)
+                elif isinstance(hit, str) and hit.strip():
+                    texts.append(hit)
+            if texts:
+                return texts
+    texts = []
+    for key in ("text", "content"):
+        value = result.get(key)
+        if isinstance(value, str) and value.strip():
+            texts.append(value)
+    if texts:
+        return texts
+    body = {k: v for k, v in result.items() if k not in _EVIDENCE_METADATA_KEYS}
+    return [json.dumps(body, ensure_ascii=False)] if body else []
+
+
+def record_evidence_text(record) -> str:
+    """单条研究记录的可检索正文（多个命中拼接，仅用于关键词/日期核对）。"""
+    return "\n".join(record_evidence_texts(record))
+
+
+def route_evidence_purpose(record) -> str:
+    """路线记录的用途分类：综合区域估算 / 市内接驳 / 自驾估算 / 不适用。
+
+    区域级 ``public_transport`` 估算是城市间综合公交规划包络（含等待、
+    换乘、市内接驳），不能冒充铁路或具体班次运行时长；起终点都为精确/
+    近似精度的公共交通估算才作为市内接驳测量使用。
+    """
+    if not isinstance(record, Mapping):
+        return "unknown"
+    tool_name = record.get("tool_name") or record.get("source")
+    if tool_name != "lookup_travel_route":
+        return "not_applicable"
+    query = _record_query_dict(record)
+    mode = str(query.get("transport_mode") or "self_driving")
+    if mode == "self_driving":
+        return "driving_estimate"
+    if mode != "public_transport":
+        return "transit_estimate"
+    payload = _route_payload(record)
+    endpoints = payload.get("endpoints") if isinstance(payload.get("endpoints"), Mapping) else {}
+    precisions = []
+    for side in ("origin", "destination"):
+        node = endpoints.get(side) if isinstance(endpoints.get(side), Mapping) else {}
+        precisions.append(str(node.get("precision") or "").lower())
+    if all(value in {"exact", "approximate"} for value in precisions):
+        return "local_transfer_estimate"
+    return "regional_transit_estimate"
 
 
 def _route_payload(row) -> Mapping:
