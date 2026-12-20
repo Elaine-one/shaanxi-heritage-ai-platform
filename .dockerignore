@@ -21,6 +21,7 @@ logs/
 nginx_logs/
 pdf_cache/
 data/
+private-data/
 
 # Agent 本地运行态（data/logs 经 compose bind mount 提供）
 Agent/data/
@@ -33,7 +34,7 @@ Agent/.pytest_cache
 # 本机 TLS 私钥与证书（仅经 compose 卷挂载给 nginx，不进构建上下文）
 docker/nginx/certs/
 
-# 两个镜像只 COPY Agent/ 与 backend/，其余顶层目录不进上下文
+# 两个镜像只 COPY shared/、Agent/ 与 backend/，其余顶层目录不进上下文
 frontend/
 admin-frontend/
 docs/
