@@ -3,6 +3,7 @@ import json
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.research.fact_credibility import (
     credibility_metadata_for_payload,
+    project_graph_people,
     sanitize_heritage_payload,
 )
 from Agent.domain.research.freshness import record_freshness
@@ -137,6 +138,57 @@ def _index_summary(source, result):
             "excerpt": text[:180]}
 
 
+def _compact_sources(meta, character_limit):
+    """同一来源核验多个字段时保留一份完整来源，用字段引用避免挤掉分页正文。"""
+    sources = meta.get("sources")
+    if not sources or len(encoded(meta)) <= character_limit // 2:
+        return meta
+    unique, refs, first = {}, {}, {}
+    for field, source in sources.items():
+        key = encoded(source)
+        if key in first:
+            refs[field] = first[key]
+        else:
+            first[key] = field
+            unique[field] = source
+    return {**meta, "sources": unique, "source_refs": refs} if refs else meta
+
+
+def _graph_people_view(payload, query):
+    """旧记录可能只存了人物行，没有 mode，也可能把原文包装在 full_result 中。"""
+    if isinstance(query, str):
+        try:
+            query = json.loads(query)
+        except ValueError:
+            query = {}
+    query = query if isinstance(query, dict) else {}
+
+    def containers(value):
+        if isinstance(value, list):
+            yield {"items": value}
+        if isinstance(value, dict):
+            for key in ("full_result", "_full_result", "result"):
+                yield from containers(value.get(key))
+            if isinstance(value.get("items"), list):
+                yield value
+
+    for result in containers(payload):
+        rows = result["items"]
+        mode = query.get("mode") or result.get("mode")
+        if mode not in ("inheritors", "lineage"):
+            if any(isinstance(r, dict) and ("inheritor" in r or "teacher" in r) for r in rows):
+                mode = "lineage"
+            elif any(isinstance(r, dict) and "name" in r and
+                     ("birth_year" in r or "biography" in r) for r in rows):
+                mode = "inheritors"
+            else:
+                continue
+        return project_graph_people(
+            rows, mode=mode, heritage_id=query.get("heritage_id") or result.get("heritage_id"),
+        )
+    return None
+
+
 def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
                    fields=None):
     """``view="fields"`` + ``fields`` 参数：按字段一次性取全文。
@@ -154,7 +206,15 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     heritage_source = source_name in {
         "query_heritage_graph", "search_heritage_knowledge", "query_heritage",
     }
-    if heritage_source:
+    people = (_graph_people_view(raw_result, raw.get("query"))
+              if source_name in {"query_heritage_graph", "query_heritage"} else None)
+    if people is not None:
+        raw_result = people
+        heritage_meta = people["fact_credibility"]
+        if not (isinstance(raw_full, dict) and raw_full.get("truncated_at_source") is True):
+            raw_full = people if raw_full is not None else None
+        raw["result"] = raw_result
+    elif heritage_source:
         # 旧研究记录同样可能含未核验名录事实：读取投影时统一降级，不能
         # 只保护新工具返回而让历史记录绕过。元数据按降级前的原始内容
         # 提取，才能如实反映被隐去的字段与同项目编号冲突。
@@ -180,7 +240,7 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     if heritage_source:
         # 每条研究记录都带完整说明会挤占分页预算；投影层用紧凑元数据，
         # 完整核实指引在工具返回的 verification_note / payload 中。
-        view["fact_credibility"] = heritage_meta
+        view["fact_credibility"] = _compact_sources(heritage_meta, character_limit)
     # 新鲜度元数据在所有视图一致可见（index/summary/text/fields 同源）：
     # 只提示"需重查"，不删记录、不判假，让模型不把旧测量当最新事实。
     freshness = record_freshness(raw)
@@ -257,6 +317,12 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
             else (result.get("result", result) if isinstance(result, dict) else None))
     is_page = isinstance(page, dict) and isinstance(page.get("text"), str)
     text = page["text"] if is_page else encoded(page)
+    if heritage_source and len(encoded({**view, "result": None})) + 500 > character_limit:
+        # 极长的不同来源无法去重时，把完整核验信息移入可分页的正文，避免零进度。
+        meta = view.pop("fact_credibility")
+        text = encoded({"result": page, "fact_credibility": meta})
+        is_page = False
+        view["fact_credibility"] = {"status": meta["status"], "details_in_text": True}
     available = max(0, character_limit - len(encoded({**view, "result": None})) - 240)
     while True:
         excerpt = text[text_offset:text_offset + available]
@@ -275,6 +341,10 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
                    if end_inclusive >= len(text) else
                    f"续读请用 text_offset={end_inclusive}（不要回到 0 重读已读部分）。")))
         excess = len(encoded(view)) - character_limit
-        if excess <= 0:
+        if excess <= 0 and (excerpt or text_offset >= len(text)):
             return view
-        available = max(0, available - excess)
+        if not available:
+            return {"record_id": raw.get("record_id"), "source": view["source"],
+                    "projection": {"truncated": True, "next_text_offset": None,
+                                   "note": "当前字符预算不足以展示正文，请增大读取上限。"}}
+        available = max(0, available - max(1, excess))

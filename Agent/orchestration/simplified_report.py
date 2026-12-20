@@ -42,7 +42,7 @@ from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.domain.research.fact_credibility import (
     UNVERIFIED_PROTECTION_PLACEHOLDER,
-    credibility_metadata_for_payload,
+    sanitize_heritage_payload,
     sanitize_heritage_record,
     sanitize_heritage_text,
 )
@@ -496,8 +496,12 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     抽取或展示；protection_unit 只剩未核验占位时保持空。
     """
     provenance = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
-    raw_content = str(row.get("content") or "")
-    content = sanitize_heritage_text(raw_content, heritage_id=heritage_id)
+    # 续块可能缺少表头。正文和结构化身份均由工具使用的同一策略生成。
+    evidence = sanitize_heritage_payload({
+        "heritage_id": heritage_id, "content": str(row.get("content") or ""),
+        "provenance": provenance,
+    })
+    content = evidence["content"]
     title = str(provenance.get("title") or "").strip()
     if not title:
         match = re.search(r"《([^》]{1,80})》", content[:200])
@@ -507,14 +511,12 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     facts = {"heritage_id": heritage_id, "name": title}
     for key, label in _HERITAGE_FIELD_LABELS.items():
         match = re.search(rf"{label}[:：]\s*([^｜|\s\n]{{1,80}})", content[:500])
-        value = match.group(1).strip() if match else ""
+        value = evidence.get(key) or (match.group(1).strip() if match else "")
         if key == "protection_unit" and UNVERIFIED_PROTECTION_PLACEHOLDER in value:
             value = ""
         facts[key] = value
     if not facts.get("protection_unit"):
-        meta = credibility_metadata_for_payload(
-            {"heritage_id": heritage_id, "content": raw_content}, compact=True,
-        )
+        meta = evidence["fact_credibility"]
         canonical = (meta.get("verified_values") or {}).get("protection_unit")
         if isinstance(canonical, str) and canonical.strip():
             facts["protection_unit"] = canonical.strip()
@@ -614,6 +616,7 @@ def _collect_heritage_info(records: Mapping, heritage_id: str) -> dict:
     observation_ids 指向的第一条。
     """
     info: dict = {}
+    rag_matches = []
     for record in (records or {}).values():
         payload = _record_payload(record)
         if not isinstance(payload, Mapping):
@@ -631,7 +634,9 @@ def _collect_heritage_info(records: Mapping, heritage_id: str) -> dict:
                     continue
                 if row.get("heritage_id") != heritage_id:
                     continue
-                _merge_heritage_info(info, _rag_heritage_fact(row, heritage_id))
+                rag_matches.append(row)
+    for row in rag_matches:
+        _merge_heritage_info(info, _rag_heritage_fact(row, heritage_id))
     return info
 
 

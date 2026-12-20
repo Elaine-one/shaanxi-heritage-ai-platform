@@ -13,7 +13,7 @@ from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritagePro
 from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
 from Agent.domain.itinerary.travel_planning import rank_by_distance
 from Agent.domain.research.fact_credibility import (
-    FACT_CREDIBILITY_NOTE,
+    project_graph_people,
     credibility_metadata_for_payload,
     sanitize_heritage_payload,
 )
@@ -32,10 +32,10 @@ def graph_descriptor() -> ToolDescriptor:
         description=(
             "查询人工维护的陕西非遗知识图谱。projects：按编号、名称、类别、地区取项目详情；"
             "nearby：查询项目的同地区邻近项目（直线距离，不是车程）；"
-            "inheritors/lineage：查传承人/师承路径；其余模式查历史朝代及地域关联。"
+            "inheritors/lineage：查传承人/师承路径，仅展示已核验姓名，未核验关系隐去。其余模式查历史朝代及地域关联。"
             "朝代关联源于历史资料提及，不直接证明起源年代。只读；图谱"
             "没有数据时会如实返回空结果。heritage_id 使用 heritage-数字。"
-            "图谱是平台维护的未独立核验资料；引用名称/级别/批次/归属时必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证，并优先用官方来源复核。"
+            "按项目和字段引用核验值并注明来源，未核验的名称/级别/批次/归属只作平台记录。"
             "项目编号、保护单位、代表性传承人的未核验具体值在返回中已隐去；不要猜测或补全，用户追问时请查官方来源并注明查询日期。"
         ),
         input_schema={"type": "object", "properties": {
@@ -132,6 +132,8 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> Async
             raise
         if breaker is not None:
             breaker.record_success()
+        if mode in {"inheritors", "lineage"}:
+            return project_graph_people(rows, mode=mode, heritage_id=heritage_id)
         # 图谱整数 ID 在工具出口统一为领域稳定身份。
         raw_items = []
         for row in rows:
@@ -184,7 +186,7 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
                     "并区分平台资料与官方资料；"
                     "不要反复更换名称/条件空查图谱或循环检索；未核实前不要编造项目编号、级别或批次。")
             return result
-        # 平台名录事实未独立核验：进入模型/研究记录前统一降级（原始库不改）。
+        # 名录事实在进入模型和研究记录前按项目、字段核验状态投影。
         raw_profiles = [asdict(profile) for profile in profiles]
         credibility = credibility_metadata_for_payload(raw_profiles)
         full = [sanitize_heritage_payload(profile, include_metadata=False)
@@ -202,13 +204,11 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
         return {"ok": True, "source": "heritage_knowledge_graph", "count": len(items),
                 "items": items,
                 "fact_credibility": credibility,
-                "verification_note": ("图谱是平台维护的未独立核验资料；引用名称/级别/批次/归属时"
-                                      "必须写明“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实"
-                                      "或官方认证；本地资料缺少关键信息（如项目编号、保护单位、官方名录级别/批次）"
+                "verification_note": ("按项目和字段引用 identity 和 verified_values 中的核验值并标注来源。"
+                                      "未核验身份仅说明平台记录，隐去的值不得补猜。本地资料缺少关键信息（如项目编号、保护单位、官方名录级别/批次）"
                                       "或用户要求官方核实时，可用 internet_search/fetch_webpage 优先查 "
                                       "ihchina.cn、政府/文旅官方做一次必要核对并注明来源与查询日期；"
-                                      "不要为每个细节反复联网核查。"
-                                      + FACT_CREDIBILITY_NOTE),
+                                      "不要为每个细节反复联网核查。"),
                 "_full_result": {"ok": True, "source": "heritage_knowledge_graph",
                                  "count": len(full), "items": full}}
     if not heritage_id and not name:
@@ -250,8 +250,8 @@ def rag_descriptor() -> ToolDescriptor:
         description=(
             "从已发布的陕西非遗知识库按语义检索资料，用于历史、技艺、传承等问题；"
             "结果是带来源的证据片段，不等于联网搜索或最新营业信息。没有证据时"
-            "如实说明。知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/归属时"
-            "必须注明资料口径、不得直接断言为确定事实或官方认证；有可用证据就直接回答，"
+            "如实说明。按项目和字段引用核验值并注明来源，未核验的名称/级别/批次/归属只作平台记录。"
+            "有可用证据就直接回答，"
             "只有用户要求官方核实或问题涉及时效/最新名录时才用公开来源核对。"
             "项目编号、保护单位、代表性传承人的未核验具体值在返回中已隐去；不要猜测或补全，"
             "用户追问时请查官方来源并注明查询日期。"
@@ -322,7 +322,7 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
                 "拿到可用证据就直接回答；本地资料缺少关键信息（如项目编号、保护单位、官方名录"
                 "级别/批次）或问题涉及时效/最新官方口径时，可用 internet_search/fetch_webpage 优先查 "
                 "ihchina.cn、政府/文旅官方做一次必要核对，并注明来源与查询日期；"
-                "不要为补齐细节反复检索。" + FACT_CREDIBILITY_NOTE)
+                "不要为补齐细节反复检索。")
         else:
             payload["note"] = (
                 "未检索到可靠匹配的非遗资料证据（no_match）。不要据此编造项目名称、"

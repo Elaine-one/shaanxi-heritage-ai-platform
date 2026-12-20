@@ -14,7 +14,7 @@ from typing import Literal
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.research.fact_credibility import sanitize_heritage_text
+from Agent.domain.research.fact_credibility import sanitize_heritage_evidence_text
 from shared.fact_policy import credibility_metadata_for_payload
 from Agent.knowledge.protocols import KnowledgeEvidence, KnowledgeRetrieval
 from Agent.runtime.auxiliary_model import AuxiliaryOutputUnavailable, AuxiliaryUsage, BoundedAuxiliaryGateway
@@ -125,8 +125,8 @@ def _retrieval_query(question: str, previous_turns: tuple[tuple[str, str], ...])
 
 def _safe_evidence_text(item: KnowledgeEvidence) -> str:
     """模型/来源摘要只看到经过名录事实降级/核验纠正的证据文本。"""
-    return str(sanitize_heritage_text(
-        item.content, heritage_id=item.heritage_id,
+    return str(sanitize_heritage_evidence_text(
+        item.content, heritage_id=item.heritage_id, provenance=item.provenance,
     ) or "")
 
 

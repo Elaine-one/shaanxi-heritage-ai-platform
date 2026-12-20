@@ -41,6 +41,8 @@ __all__ = [
     "normalize_roman_number",
     "extract_heritage_facts",
     "sanitize_heritage_text",
+    "sanitize_heritage_evidence_text",
+    "project_graph_people",
     "sanitize_heritage_payload",
     "sanitize_heritage_record",
     "credibility_metadata",
@@ -50,7 +52,7 @@ __all__ = [
 ]
 
 FACT_CREDIBILITY_NOTE = (
-    "平台资料中的项目编号、保护单位、代表性传承人、健康功效与起源年代断言尚未与官方名录/权威来源独立核验；"
+    "项目编号、保护单位、代表性传承人、健康功效与起源年代等按字段核验，已核验值可注明来源引用。"
     "为避免把错误或冲突值当成确定事实，未核验具体值已隐去。"
     "需要引用时请用 internet_search/fetch_webpage 查 ihchina.cn 或政府/文旅官方来源，"
     "并注明来源与查询日期；不要凭模型记忆补全。"
@@ -402,7 +404,11 @@ def registry_from_mapping(payload: Any) -> VerificationRegistry:
     projects: dict[str, ProjectVerification] = {}
     for key, value in projects_raw.items():
         normalized = normalize_heritage_id(key)
-        if not normalized:
+        if not normalized or not isinstance(value, Mapping):
+            continue
+        # 显式空字段表代表已入库但尚无核验值，损坏或无关的记录不能作为分块脱敏依据。
+        if not (isinstance(value.get("fields"), Mapping) or isinstance(value.get("identity"), Mapping)
+                or value.get("inheritor_names") or any(k in value for k in (*SUPPORTED_FIELDS, *IDENTITY_FIELDS))):
             continue
         projects[normalized] = _parse_project(normalized, value)
     return VerificationRegistry(
@@ -576,6 +582,28 @@ def _field_state(project: ProjectVerification | None, name: str) -> FieldVerific
     return project.field(name) if project else FieldVerification()
 
 
+# 仅匹配语料身份栏，不改写叙述中的“级别”等普通词语。
+_IDENTITY_LABELS = {"级别": "level", "类别": "category", "地区": "region", "批次": "batch"}
+_IDENTITY_CELL = re.compile(
+    r"(?m)(?P<prefix>(?:^|[｜|])[ \t]*(?P<label>级别|类别|地区|批次)[：:][ \t]*)[^\r\n｜|]*"
+)
+
+
+def sanitize_heritage_evidence_text(text: str, *, heritage_id: Any, provenance: Mapping,
+                                    registry: VerificationRegistry | Mapping | None = None) -> str:
+    """规范库续块可能从人名中间开始，缺少对应项目的核验记录时仅保留标准表头。"""
+    reg = _resolve_registry(registry)
+    project = reg.project(heritage_id)
+    chunk_id = str(provenance.get("chunk_id") or "")
+    if re.fullmatch(r"heritage-\d+::c\d+", chunk_id) and project is None:
+        header = re.match(
+            r"\A《[^《》\r\n]+》\r?\n级别：[^\r\n｜]+｜类别：[^\r\n｜]+｜地区：[^\r\n｜]+｜批次：[^\r\n]+",
+            text,
+        )
+        text = (header[0] + "\n" if header else "") + "〔缺少项目核验记录，原文可能包含未核验人名，已隐去〕"
+    return sanitize_heritage_text(text, heritage_id=heritage_id, registry=reg)
+
+
 def sanitize_heritage_text(text: Any, *, status: str = "unverified",
                            heritage_id: Any = None,
                            registry: VerificationRegistry | Mapping | None = None,
@@ -595,6 +623,15 @@ def sanitize_heritage_text(text: Any, *, status: str = "unverified",
     reg = _resolve_registry(registry)
     project = reg.project(heritage_id)
     allowed = set(fields) if fields is not None else set(SUPPORTED_FIELDS)
+    if project and project.identity:
+        identity: dict[str, Any] = {}
+        _apply_identity_policy(identity, project)
+
+        def replace_cell(match: re.Match) -> str:
+            value = identity.get(_IDENTITY_LABELS[match["label"]])
+            return match["prefix"] + value if value else match[0]
+
+        text = _IDENTITY_CELL.sub(replace_cell, text)
     result, sentinels = _protect_placeholders(text)
 
     def state(name: str) -> FieldVerification:
@@ -793,6 +830,7 @@ def _metadata_from_fields(fields: list[str], *, conflict: bool, compact: bool,
             "policy": "platform_unverified_fields_redacted",
             "note": (
                 FACT_CREDIBILITY_CONFLICT_NOTE if status == "conflict"
+                else FACT_CREDIBILITY_VERIFIED_NOTE if status == "verified"
                 else FACT_CREDIBILITY_SHORT_NOTE
             ),
         })
@@ -809,6 +847,31 @@ def _metadata_from_fields(fields: list[str], *, conflict: bool, compact: bool,
     return meta
 
 
+def project_graph_people(rows: list, *, mode: str, heritage_id: Any,
+                         registry: VerificationRegistry | Mapping | None = None) -> dict[str, Any]:
+    """人物姓名只按当前项目的已核验值放行。师承边、个人级别和生平没有独立核验字段。"""
+    unit_id = normalize_heritage_id(heritage_id)
+    state = _resolve_registry(registry).field(unit_id, "inheritors")
+    items = []
+    if mode == "inheritors" and state.status == "verified":
+        for row in rows:
+            name = row.get("name") if isinstance(row, Mapping) else None
+            if isinstance(name, str) and name.strip() and state.accepts(name):
+                items.append({"name": name.strip()})
+    hidden = ["inheritors"] if len(items) < len(rows) else []
+    if rows and mode == "lineage":
+        hidden.append("lineage")
+    meta = _metadata_from_fields(
+        hidden, conflict=False, compact=True, unverified_fields=hidden,
+        verified_fields=["inheritors"] if items else [],
+        verified_values={"inheritors": [item["name"] for item in items]} if items else None,
+        sources={"inheritors": state.source} if items and state.source else None,
+    )
+    return {"ok": True, "mode": mode, "heritage_id": unit_id, "source": "heritage_knowledge_graph",
+            "items": items, "count": len(items), "fact_credibility": meta,
+            "verification_note": "仅展示本项目已核验的传承人姓名。未核验的个人资料与师承关系已隐去，不能据此推断不存在。"}
+
+
 def _identity_meta(project: ProjectVerification | None) -> tuple[dict[str, Any], dict[str, Any]]:
     if project is None:
         return {}, {}
@@ -820,7 +883,8 @@ def _identity_meta(project: ProjectVerification | None) -> tuple[dict[str, Any],
         identity[name] = {
             "status": state.status,
             **({"value": state.canonical} if state.canonical else {}),
-            **({"note": state.note} if state.note else {}),
+            # 冲突说明可能逐字包含平台旧值，只在私有注册表保留原文。
+            **({"note": state.note} if state.note and state.status != "conflict" else {}),
         }
         if state.source is not None:
             sources[f"identity.{name}"] = state.source
@@ -1092,6 +1156,12 @@ def sanitize_heritage_payload(value: Any, *, key: str | None = None,
             key_text = str(item_key)
             if key_text in {"fact_credibility"}:
                 continue
+            if (key_text == "content" and isinstance(item_value, str)
+                    and isinstance(value.get("provenance"), Mapping)):
+                result[key_text] = sanitize_heritage_evidence_text(
+                    item_value, heritage_id=unit_id, provenance=value["provenance"], registry=reg,
+                )
+                continue
             if key_text in _WHOLE_VALUE_KEYS and isinstance(item_value, (str, list, tuple)):
                 field_name = _WHOLE_KEY_TO_FIELD[key_text]
                 result[key_text] = _whole_value_display(item_value, field_name, project)
@@ -1101,7 +1171,7 @@ def sanitize_heritage_payload(value: Any, *, key: str | None = None,
                 include_metadata=include_metadata, _nested=True,
                 _heritage_id=unit_id, _known_inheritors=known_inheritors, registry=reg,
             )
-        if unit_id and _is_heritage_unit(result):
+        if unit_id and key != "provenance" and _is_heritage_unit(result):
             _apply_identity_policy(result, project)
         if meta is not None:
             result["fact_credibility"] = meta
