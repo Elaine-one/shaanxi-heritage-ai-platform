@@ -134,7 +134,8 @@ services:
     volumes:
       - ./Agent/data:/app/Agent/data
       - ./Agent/logs:/app/Agent/logs
-      - ${HERITAGE_PRIVATE_DIR:-./private-data}:/private:ro
+      - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
+      - ${HERITAGE_PRIVATE_DIR:-./private-data}/eval:/private/eval:ro
     ports:
       - "127.0.0.1:8011:8010"  # direct agent access for debugging
     depends_on:
@@ -192,7 +193,7 @@ services:
       - ./backend/media:/app/backend/media
       - ./backend/logs:/app/backend/logs
       - backend-staticfiles:/app/backend/staticfiles
-      - ${HERITAGE_PRIVATE_DIR:-./private-data}:/private:ro
+      - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
     # Apply migrations on first start, then serve through gunicorn.
     command: >
       sh -c "python manage.py migrate --noinput &&
