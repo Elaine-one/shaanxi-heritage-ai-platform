@@ -4,7 +4,8 @@
 背景：``sync_heritage_graph`` 只 upsert（MERGE/SET），从不删除。当一个非遗
 项目从 heritage_db 消失、或坐标移动导致原本邻近的一对超出 100 km 时，
 旧边会残留成"旧版本冗余"。本命令把期望集合（按当前源坐标确定性重算）
-与图谱现有边对比，**只删**期望集合之外的边，逐条按精确端点对删除。
+与图谱中**导入管理**的现有边对比，**只删**期望集合之外的边，逐条按精确
+端点对删除；人工 NEAR 边不进入预览与删除范围。
 
 - dry-run 默认；``--apply`` 才删；
 - 只处理 ``(:Heritage)-[:NEAR]->(:Heritage)``；不触碰任何节点、也不触碰
@@ -26,7 +27,7 @@ from Agent.infrastructure.knowledge_graph import create_local_neo4j_driver
 from Agent.infrastructure.knowledge_graph.mysql_sync_source import MySqlHeritageGraphSource
 from Agent.infrastructure.knowledge_graph.near_reader import (
     delete_near_relation,
-    read_near_relations,
+    read_imported_near_relations,
 )
 from Agent.infrastructure.knowledge_graph.near_relations import iter_near_pairs, plan_prune
 from Agent.knowledge.heritage_source import read_ro_db_config
@@ -42,7 +43,7 @@ async def _run(apply: bool, log_dir: Path | None) -> int:
 
     driver = create_local_neo4j_driver(env)
     try:
-        actual = read_near_relations(driver)
+        actual = read_imported_near_relations(driver)
         stale, missing, mismatched = plan_prune(expected, actual)
         base = {
             "source_rows": len(rows),

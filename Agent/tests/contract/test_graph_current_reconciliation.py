@@ -95,6 +95,10 @@ def _install(monkeypatch):
 
 def test_log_failure_blocks_relation_deletion(monkeypatch, tmp_path):
     driver = _install(monkeypatch)
+    monkeypatch.setattr(
+        command, "load_local_dev_environment",
+        lambda **kwargs: {"NEO4J_URI": "bolt://isolated:7687"},
+    )
     class Sync:
         def __init__(self, driver): pass
         def obsolete_current_relations(self, rows): return [_change()]
@@ -102,6 +106,23 @@ def test_log_failure_blocks_relation_deletion(monkeypatch, tmp_path):
     monkeypatch.setattr(command, "HeritageGraphSynchronizer", Sync)
     monkeypatch.setattr(command, "record_ops_run", lambda *args, **kwargs: None)
     with pytest.raises(ValueError, match="保存"):
+        asyncio.run(command._run(
+            True, False, tmp_path, reconcile_current=True,
+            confirm_target="bolt://isolated:7687",
+        ))
+    assert driver.closed
+
+
+def test_reconcile_current_apply_requires_confirmed_target(monkeypatch, tmp_path):
+    driver = _install(monkeypatch)
+    class Sync:
+        def __init__(self, driver): pass
+        def obsolete_current_relations(self, rows): return [_change()]
+        def remove_obsolete_current_relations(self, changes):
+            pytest.fail("未确认目标时不应清理")
+    monkeypatch.setattr(command, "HeritageGraphSynchronizer", Sync)
+    monkeypatch.setattr(command, "record_ops_run", lambda *args, **kwargs: {})
+    with pytest.raises(ValueError, match="confirm-target"):
         asyncio.run(command._run(True, False, tmp_path, reconcile_current=True))
     assert driver.closed
 

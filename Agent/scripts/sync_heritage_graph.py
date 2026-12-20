@@ -274,6 +274,7 @@ async def _run(apply: bool, force: bool, log_dir: Path | None, *,
             # Preserve the exact public-data preview before any deletion.
             preview_log = record_ops_run(COMMAND, payload, directory=log_dir)
             if apply:
+                ensure_confirmed_target(env, confirm_target)
                 if changes and preview_log is None:
                     raise ValueError("无法保存关系变更预览，拒绝清理")
                 payload["removed"] = synchronizer.remove_obsolete_current_relations(changes)
