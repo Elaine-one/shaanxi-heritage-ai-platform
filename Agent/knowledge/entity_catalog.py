@@ -3,10 +3,9 @@
 
 职责（通用机制，不含针对单个查询案例的特判）：
 
-- **目录来源二选一**：治理 JSON（env ``AGENT_KNOWLEDGE_ENTITY_CATALOG``，
-  私有数据，不进仓库）或基础目录——后者在检索期从可见索引文档的
-  title/heritage_id 元数据注册（``observe_documents``），保证无治理目录
-  时生产可用（官方名即标题）。
+- **目录来源**：治理 JSON（env ``AGENT_KNOWLEDGE_ENTITY_CATALOG``，
+  私有数据，不进仓库）；未配置时目录为空，检索退回旧的通用语义
+  （不构建基础目录）。
 - **轻量规范化**：全半角（NFKC）、大小写、空白与常见标点剔除；只做
   形态层规范化，不做任何单案例硬编码改写。
 - **主体识别**：对查询片段做实体消解（整片别名/官方名匹配 > 项目官方
@@ -25,8 +24,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Mapping as ABCMapping
-from typing import Iterable, Mapping, Sequence
+from typing import Mapping, Sequence
 
 __all__ = [
     "ENTITY_CATALOG_ENV_KEY",
@@ -194,27 +192,6 @@ class EntityCatalog:
             ids = self._by_surface.setdefault(norm, [])
             if entry.entity_id not in ids:
                 ids.append(entry.entity_id)
-
-    def observe_documents(self, chunks: Iterable[object]) -> None:
-        """从可见 chunk 元数据注册基础项目条目（title + heritage_id）。
-
-        幂等：重复 chunk/同文档多 chunk 只注册一次；治理条目优先不覆盖。
-        """
-        for chunk in chunks:
-            metadata = getattr(chunk, "metadata", None)
-            if not isinstance(metadata, ABCMapping):
-                continue
-            title = metadata.get("title")
-            if not isinstance(title, str) or not title.strip():
-                continue
-            entity_id = metadata.get("heritage_id")
-            entity_id = entity_id if isinstance(entity_id, str) and entity_id else ""
-            entry = EntityEntry(
-                entity_id=entity_id or f"title:{normalize_name(title)}",
-                name=title,
-                kind="project",
-            )
-            self._register(entry)
 
     # -- 加载 --
 
