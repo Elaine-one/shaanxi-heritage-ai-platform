@@ -144,14 +144,34 @@ def print_results(results):
 
 
 def import_to_neo4j(results):
-    """将审核后的匹配通过新版非破坏性写入器写入 Neo4j。"""
+    """将人工确认过的审核记录通过新版写入器写入 Neo4j。
+
+    新策略：写入器只接受含 source/verified_at/certainty='verified' 的审核
+    记录；裸朝代名列表已停用。--import 必须配合 --confirm-reviewed 使用，
+    表示操作者已人工复核过打印结果。
+    """
+    from datetime import datetime, timezone
+
     from Agent.infrastructure.knowledge_graph import create_local_neo4j_driver
     from Agent.infrastructure.knowledge_graph.sync_service import HeritageGraphSynchronizer
 
-    matches = {r['id']: r.get('verified', r['matched_dynasties']) for r in results}
+    verified_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    records = []
+    for r in results:
+        for name in sorted(set(r.get('verified', r['matched_dynasties']))):
+            records.append({
+                'heritage_id': r['id'],
+                'dynasty': name,
+                'source': 'scripts/match_dynasties.py rule+llm review (human confirmed)',
+                'verified_at': verified_at,
+                'certainty': 'verified',
+            })
+    if not records:
+        print("\n无可导入的审核记录")
+        return {"dynasty_nodes": 0, "originated_in_relations": 0, "failed_operations": 0}
     driver = create_local_neo4j_driver()
     try:
-        stats = HeritageGraphSynchronizer(driver).sync_verified_dynasties(matches)
+        stats = HeritageGraphSynchronizer(driver).sync_verified_dynasties(records)
     finally:
         driver.close()
     print(f"\n导入完成: {stats['dynasty_nodes']} 个 Dynasty 节点, {stats['originated_in_relations']} 条 ORIGINATED_IN 关系")
@@ -164,8 +184,13 @@ def main():
     parser = argparse.ArgumentParser(description='朝代匹配脚本')
     parser.add_argument('--llm', action='store_true', help='启用 LLM 复核')
     parser.add_argument('--import', dest='do_import', action='store_true',
-                        help='匹配后导入 Neo4j')
+                        help='匹配后导入 Neo4j（须同时提供 --confirm-reviewed）')
+    parser.add_argument('--confirm-reviewed', dest='confirm_reviewed', action='store_true',
+                        help='人工确认已复核打印结果；--import 必须配合本开关')
     args = parser.parse_args()
+
+    if args.do_import and not args.confirm_reviewed:
+        parser.error("--import 需要人工复核后显式传入 --confirm-reviewed（起源关系只接受审核记录）")
 
     print("加载数据...")
     heritage_list = load_data()

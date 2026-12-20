@@ -180,8 +180,13 @@ def test_graph_reader_failure_is_safe_and_sync_is_non_destructive():
     }
     summary = HeritageGraphSynchronizer(graph).sync([row])
     assert summary.heritage_nodes_written == 1
-    assert summary.originated_in_relations >= 1
+    # 文本词面命中只记为 MENTIONS_DYNASTY（mention_only），绝不冒充起源。
+    assert summary.originated_in_relations == 0
+    assert summary.mentions_relations == 1
     assert all("MERGE" in query for query, _ in graph.calls)
+    assert not any("ORIGINATED_IN" in query for query, _ in graph.calls)
+    assert all("MENTIONS_DYNASTY" not in query or "mention_only" in query
+               for query, _ in graph.calls)
     assert not any(token in query.upper() for query, _ in graph.calls for token in (" DELETE ", " DROP ", "DETACH DELETE"))
     assert not any("NEAR" in query for query, _ in graph.calls)
 
@@ -278,6 +283,7 @@ def test_graph_maintenance_writer_upserts_reviewed_inheritors_and_dynasties():
             self.driver.calls.append((query, params))
             return self
         def consume(self): return None
+        def single(self): return {"relation_id": "edge-1"}
 
     class _Driver:
         def __init__(self): self.calls = []
@@ -288,7 +294,11 @@ def test_graph_maintenance_writer_upserts_reviewed_inheritors_and_dynasties():
     inheritors = writer.upsert_inheritor_people({
         4: [{"name": "刘延河", "level": "国家级", "teacher": "张师傅"}]
     })
-    dynasties = writer.sync_verified_dynasties({4: ["唐", "伪造朝代"]})
+    # ORIGINATED_IN 只接受显式审核记录（含来源与审核时间）；裸朝代名列表已停用。
+    dynasties = writer.sync_verified_dynasties([{
+        "heritage_id": 4, "dynasty": "唐", "source": "registry#1",
+        "verified_at": "2026-12-20T00:00:00+00:00", "certainty": "verified",
+    }])
 
     assert inheritors == {
         "inheritor_nodes": 1, "has_inheritor_relations": 1,
@@ -298,6 +308,12 @@ def test_graph_maintenance_writer_upserts_reviewed_inheritors_and_dynasties():
         "dynasty_nodes": 1, "originated_in_relations": 1,
         "failed_operations": 0,
     }
+    origin_query, origin_params = next(
+        (query, params) for query, params in driver.calls if "ORIGINATED_IN" in query)
+    assert "certainty = 'verified'" in origin_query
+    assert origin_params["origin_source"] == "registry#1"
+    with pytest.raises(ValueError, match="审核记录"):
+        writer.sync_verified_dynasties({4: ["唐", "伪造朝代"]})
     assert all("MERGE" in query for query, _ in driver.calls)
     assert all("DELETE" not in query.upper() and "DROP" not in query.upper()
                for query, _ in driver.calls)

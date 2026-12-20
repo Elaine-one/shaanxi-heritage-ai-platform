@@ -14,13 +14,14 @@ class GraphReadError(RuntimeError):
 _QUERIES = {
     "dynasty": """
         MATCH (h:Heritage)-[:ORIGINATED_IN]->(d:Dynasty {name: $subject})
+        WHERE coalesce(h.delisted, false) = false
         RETURN h.id AS id, h.name AS name, h.category AS category,
                h.region AS region, h.level AS level
         ORDER BY h.name LIMIT $limit
     """,
     "timeline": """
         MATCH (h:Heritage)-[:ORIGINATED_IN]->(d:Dynasty)
-        WHERE d.start_year IS NOT NULL
+        WHERE d.start_year IS NOT NULL AND coalesce(h.delisted, false) = false
         RETURN h.id AS id, h.name AS name, h.category AS category,
                h.region AS region, h.level AS level,
                d.name AS dynasty, d.start_year AS dynasty_start
@@ -28,6 +29,7 @@ _QUERIES = {
     """,
     "project_dynasties": """
         MATCH (h:Heritage {id: $heritage_id})-[:ORIGINATED_IN]->(d:Dynasty)
+        WHERE coalesce(h.delisted, false) = false
         RETURN d.name AS name, d.start_year AS start_year,
                d.end_year AS end_year, d.capital AS capital
         ORDER BY d.start_year LIMIT $limit
@@ -35,13 +37,14 @@ _QUERIES = {
     "related_category": """
         MATCH (h1:Heritage {id: $heritage_id})-[:BELONGS_TO]->(c:Category)<-[:BELONGS_TO]-(h2:Heritage)
         WHERE h1 <> h2 AND c.name = h1.category AND c.name = h2.category
+          AND coalesce(h2.delisted, false) = false
         RETURN DISTINCT h2.id AS id, h2.name AS name, h2.category AS category,
                h2.region AS region, h2.level AS level
         ORDER BY h2.name LIMIT $limit
     """,
     "related_region": """
         MATCH (h1:Heritage {id: $heritage_id})-[:LOCATED_AT]->(r:Region)<-[:LOCATED_AT]-(h2:Heritage)
-        WHERE h1 <> h2
+        WHERE h1 <> h2 AND coalesce(h2.delisted, false) = false
         RETURN DISTINCT h2.id AS id, h2.name AS name, h2.category AS category,
                h2.region AS region, h2.level AS level
         ORDER BY h2.name LIMIT $limit
@@ -49,25 +52,29 @@ _QUERIES = {
     "related_level": """
         MATCH (h1:Heritage {id: $heritage_id})-[:HAS_LEVEL]->(l:Level)<-[:HAS_LEVEL]-(h2:Heritage)
         WHERE h1 <> h2 AND l.name = h1.level AND l.name = h2.level
+          AND coalesce(h2.delisted, false) = false
         RETURN DISTINCT h2.id AS id, h2.name AS name, h2.category AS category,
                h2.region AS region, h2.level AS level
         ORDER BY h2.name LIMIT $limit
     """,
     "region": """
         MATCH (h:Heritage)-[:LOCATED_AT]->(r:Region)-[:PART_OF*0..2]->(parent:Region)
-        WHERE r.name CONTAINS $subject OR parent.name CONTAINS $subject
+        WHERE (r.name CONTAINS $subject OR parent.name CONTAINS $subject)
+          AND coalesce(h.delisted, false) = false
         RETURN DISTINCT h.id AS id, h.name AS name, h.category AS category,
                h.level AS level, h.region AS region
         ORDER BY h.name LIMIT $limit
     """,
     "inheritors": """
         MATCH (h:Heritage {id: $heritage_id})-[:HAS_INHERITOR]->(p:Inheritor)
+        WHERE coalesce(h.delisted, false) = false
         RETURN p.name AS name, p.level AS level, p.birth_year AS birth_year,
                p.bio AS biography
         ORDER BY p.name LIMIT $limit
     """,
     "lineage": """
         MATCH (h:Heritage {id: $heritage_id})-[:HAS_INHERITOR]->(p:Inheritor)
+        WHERE coalesce(h.delisted, false) = false
         MATCH chain=(p)-[:STUDIED_UNDER*1..3]->(teacher:Inheritor)
         RETURN p.name AS inheritor, teacher.name AS teacher,
                [person IN nodes(chain) | person.name] AS path
@@ -118,28 +125,37 @@ class Neo4jHeritageGraphReader:
         return self._read(query, params)
 
     def read_projects(self, *, ids=None, name=None, category=None, region=None,
-                      limit=200) -> list[dict]:
-        """Read curated project properties; identifiers and filters remain parameters."""
+                      limit=200, include_delisted=False) -> list[dict]:
+        """Read curated project properties; identifiers and filters remain parameters.
+
+        下架项目（``delisted=true``）默认排除——它们不再是当前在架事实；
+        显式传 ``include_delisted=True`` 才会返回（供治理/审计用途）。
+        """
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
             raise ValueError("项目查询上限不合法")
+        if not isinstance(include_delisted, bool):
+            raise ValueError("include_delisted 必须是布尔值")
         if ids is not None and (not isinstance(ids, (list, tuple)) or len(ids) > 2000
                 or any(isinstance(key, bool) or not isinstance(key, int) or key <= 0 for key in ids)):
             raise ValueError("非遗项目编号无效")
         for value in (name, category, region):
             if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > 32):
                 raise ValueError("项目筛选条件无效")
-        return self._read("""
+        delisted_filter = "" if include_delisted else "AND coalesce(h.delisted, false) = false\n"
+        return self._read(f"""
             MATCH (h:Heritage)
             WHERE ($ids IS NULL OR h.id IN $ids)
               AND ($name IS NULL OR h.name CONTAINS $name)
               AND ($category IS NULL OR h.category CONTAINS $category)
               AND ($region IS NULL OR h.region CONTAINS $region)
-            RETURN properties(h) AS project ORDER BY h.id LIMIT $limit
+              {delisted_filter}RETURN properties(h) AS project ORDER BY h.id LIMIT $limit
         """, {"ids": ids, "name": name, "category": category,
               "region": region, "limit": limit})
 
     def project_ids(self) -> tuple[str, ...]:
-        rows = self._read("MATCH (h:Heritage) RETURN h.id AS id ORDER BY h.id", {})
+        rows = self._read(
+            "MATCH (h:Heritage) WHERE coalesce(h.delisted, false) = false "
+            "RETURN h.id AS id ORDER BY h.id", {})
         return tuple(f"heritage-{row['id']}" for row in rows
                      if isinstance(row.get("id"), int) and not isinstance(row["id"], bool) and row["id"] > 0)
 

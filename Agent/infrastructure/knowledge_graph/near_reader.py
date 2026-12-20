@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-__all__ = ["read_near_relations", "delete_near_relation"]
+__all__ = ["read_near_relations", "read_imported_near_relations", "delete_near_relation"]
 
 
 def read_near_relations(driver) -> dict[tuple[int, int], float | None]:
@@ -25,12 +25,31 @@ def read_near_relations(driver) -> dict[tuple[int, int], float | None]:
         }
 
 
+def read_imported_near_relations(driver) -> dict[tuple[int, int], float | None]:
+    """只读**导入管理**的 NEAR 边（``managed_by`` 为 heritage_import 或缺省）。
+
+    人工创建的 NEAR 边（``managed_by='manual'`` 等）不出现在结果里，因此
+    基于该视图的对账永远不会把它们当作失效边删除。
+    """
+    with driver.session() as session:
+        records = session.run(
+            "MATCH (a:Heritage)-[r:NEAR]->(b:Heritage) "
+            "WHERE coalesce(r.managed_by, 'heritage_import') = 'heritage_import' "
+            "RETURN a.id AS from_id, b.id AS to_id, r.distance_km AS distance_km"
+        )
+        return {
+            (int(record["from_id"]), int(record["to_id"])): record["distance_km"]
+            for record in records
+        }
+
+
 def delete_near_relation(driver, from_id: int, to_id: int) -> bool:
     """按精确端点对删除一条 NEAR 边；不存在时返回 ``False``（不算失败）。"""
     with driver.session() as session:
         result = session.run(
             "MATCH (a:Heritage {id: $from_id})-[r:NEAR]->(b:Heritage {id: $to_id}) "
-            "DELETE r RETURN count(r) AS deleted",
+            "WHERE coalesce(r.managed_by, 'heritage_import') = 'heritage_import' "
+            "DELETE r RETURN count(*) AS deleted",
             from_id=int(from_id), to_id=int(to_id),
         ).single()
     return bool(result and result["deleted"])

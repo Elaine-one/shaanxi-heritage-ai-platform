@@ -49,7 +49,8 @@ def test_preview_does_not_mutate_and_excludes_manual_or_history():
     assert all("DELETE" not in query for query, _ in driver.calls)
     for query, params in driver.calls:
         assert "coalesce(r.managed_by, 'heritage_import') = 'heritage_import'" in query
-        assert "all(key IN keys(r) WHERE key IN ['updated_at', 'managed_by'])" in query
+        assert ("all(key IN keys(r) WHERE key IN "
+                "['updated_at', 'managed_by', 'source', 'certainty'])") in query
         assert "properties(r) AS properties" in query  # 可恢复关系属性留在预览中。
         assert params["projects"][0]["id"] == 1
 

@@ -19,9 +19,11 @@ __all__ = [
     "EARTH_RADIUS_KM",
     "NEAR_MAX_DISTANCE_KM",
     "FINGERPRINT_VERSION",
+    "DISTANCE_TOLERANCE",
     "NearPair",
     "haversine_km",
     "iter_near_pairs",
+    "plan_prune",
     "source_fingerprint",
     "SYNCED_FIELDS",
 ]
@@ -108,6 +110,32 @@ def iter_near_pairs(
 
 def _normalize(value: Any) -> str:
     return "" if value is None else str(value).strip()
+
+
+#: 距离比对容差（与 ``round(...,2)`` 的写入精度一致）。
+DISTANCE_TOLERANCE = 0.011
+
+
+def plan_prune(
+    expected: dict[tuple[int, int], float],
+    actual: dict[tuple[int, int], float | None],
+    *,
+    tolerance: float = DISTANCE_TOLERANCE,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]], list[tuple[int, int]]]:
+    """对比期望 NEAR 集合与图谱现状，返回 ``(失效, 缺失, 距离不一致)`` 三类端点对。
+
+    - 失效（图谱有、期望无）→ 由显式对账命令删除；
+    - 缺失（期望有、图谱无）→ 由 ``sync_heritage_graph --apply`` 补齐；
+    - 距离不一致（端点对相同、值不同）→ 由 sync 的 MERGE SET 刷新。
+    """
+    stale = sorted(set(actual) - set(expected))
+    missing = sorted(set(expected) - set(actual))
+    mismatched = sorted(
+        pair for pair in set(actual) & set(expected)
+        if actual[pair] is None
+        or abs(float(actual[pair]) - expected[pair]) > tolerance
+    )
+    return stale, missing, mismatched
 
 
 def source_fingerprint(rows: Collection[Mapping[str, Any]]) -> str:
