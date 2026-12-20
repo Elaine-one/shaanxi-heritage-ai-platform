@@ -51,6 +51,7 @@ from Agent.knowledge import (
     require_production_knowledge_retrieval,
 )
 from Agent.knowledge.vector_index import _cosine
+from Agent.knowledge.entity_catalog import EntityCatalog, EntityEntry
 
 pytestmark = pytest.mark.asyncio
 
@@ -853,3 +854,36 @@ async def test_subject_gate_normalizes_separators_and_rejects_partial_mentions()
     near_name = await retriever.retrieve(RetrievalRequest(
         query="陕北说书 历史 表演", mode=RetrievalMode.VECTOR, top_k=4))
     assert near_name.evidence == () and near_name.no_match is True
+
+
+async def test_project_binding_without_eligible_evidence_reports_no_match():
+    """项目已绑定但所有候选都低于融合阈值时，不能返回 matched + 空证据。"""
+    class LowScoreEmbedding:
+        async def embed_query(self, query):
+            return [0.5, 0.8660254]
+
+    class LowScoreIndex:
+        async def query(self, vector, top_k, *, allowed_scopes=None):
+            return [ChunkHit(_chunk(
+                "b", "与查询无关的正文", doc_id="d1",
+                heritage_id="heritage-b", title="丙鼓乐",
+            ), 0.5)]
+
+        async def lexical_query(self, query, top_k, *, allowed_scopes):
+            return []
+
+    catalog = EntityCatalog([
+        EntityEntry(entity_id="heritage-b", name="丙鼓乐", kind="project"),
+    ])
+    retriever = CorpusKnowledgeRetriever(
+        embedding_provider=LowScoreEmbedding(), index=LowScoreIndex(),
+        catalog=catalog,
+    )
+    result = await retriever.retrieve(RetrievalRequest(
+        query="丙鼓乐 历史", mode=RetrievalMode.VECTOR, top_k=3))
+    assert result.evidence == ()
+    assert result.no_match is True
+    assert result.match_status == "no_match"
+    assert result.matched_subjects == ()
+    assert "丙鼓乐" in result.missing_subjects
+    assert result.feedback

@@ -547,6 +547,7 @@ class CorpusKnowledgeRetriever:
         )
         selected: list[ChunkHit] = []
         seen_contents: set[str] = set()
+        evidenced_keys: list[str] = []
         # 每个主体先保证一条证据，再按融合分数补齐，避免多实体被单项目挤占。
         for subject, coverage in subject_rows:
             subject_hits = [hit for hit in hits if hit.chunk.doc_id in coverage["evidence_docs"]]
@@ -555,6 +556,9 @@ class CorpusKnowledgeRetriever:
                     continue
                 selected.append(hit)
                 seen_contents.add(hit.chunk.content)
+                coverage_key = subject.entity_id or subject.name
+                if coverage_key not in evidenced_keys:
+                    evidenced_keys.append(coverage_key)
                 break
         for hit in hits:
             if len(selected) >= top_k:
@@ -565,14 +569,38 @@ class CorpusKnowledgeRetriever:
             seen_contents.add(hit.chunk.content)
         selected.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         evidence = self._evidence_for_hits(selected[:top_k])
-        if missing:
-            status = "partial" if evidence else "no_match"
+        project_keys = list(dict.fromkeys(
+            subject.entity_id or subject.name for subject in all_projects
+        ))
+        if not evidence:
+            # 覆盖判定可能来自低于融合阈值的命中；最终状态必须由实际证据反推，
+            # 不能把“候选文档存在”误报成 matched。
+            status = "no_match"
+            matched_names = []
+            missing = list(dict.fromkeys(
+                [*missing, *(subject.surface for subject, _ in subject_rows)]
+            ))
+            feedback = "检索到相关线索，但未达到可引用的证据阈值。"
+        elif missing or len(evidenced_keys) < len(project_keys):
+            status = "partial"
+            missing = list(dict.fromkeys(
+                [*missing, *(subject.surface for subject in all_projects
+                             if (subject.entity_id or subject.name) not in evidenced_keys)]
+            ))
+            matched_names = list(dict.fromkeys(
+                subject.name for subject, _ in subject_rows
+                if (subject.entity_id or subject.name) in evidenced_keys
+            ))
             feedback = (
                 f"已检索到：{'、'.join(matched_names) or '无'}；"
                 f"本地知识库未覆盖：{'、'.join(missing)}。"
             )
         else:
             status = "matched"
+            matched_names = list(dict.fromkeys(
+                subject.name for subject, _ in subject_rows
+                if (subject.entity_id or subject.name) in evidenced_keys
+            ))
             feedback = ""
         return RetrievalResult(
             evidence=tuple(evidence), status=EvidenceStatus.FRESH,
