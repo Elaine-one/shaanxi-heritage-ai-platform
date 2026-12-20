@@ -419,3 +419,42 @@ def test_invalid_schedule_on_public_transit_is_fail_closed_without_end_time():
     assessment, details = assess_report(plan, days, goal=None, facts=facts)
     assert assessment == "needs_decision"
     assert details["reason"] == "schedule_evidence_invalid"
+
+
+def test_legacy_schedule_without_endpoints_still_loads_for_history_reads():
+    from Agent.domain.itinerary.activity_plan import ActivityPlan
+
+    legacy = _schedule_payload()
+    schedule = legacy["days"][0]["items"][0]["schedule"]
+    schedule.pop("origin")
+    schedule.pop("destination")
+    plan = ActivityPlan.from_payload(legacy)
+    item = plan.days[0].items[0]
+    assert item.schedule is not None
+    assert item.schedule.origin == "西安"
+    assert item.schedule.destination == "榆林"
+
+
+def test_schedule_stop_aliases_and_same_city_station_tokens_are_distinct():
+    from Agent.domain.itinerary.activity_plan import _schedule_stop_compatible
+
+    assert _schedule_stop_compatible("西安市", "西安站")
+    assert _schedule_stop_compatible("西安北客站", "西安北站")
+    assert _schedule_stop_compatible("西安咸阳国际机场", "咸阳机场")
+    assert _schedule_stop_compatible("榆林榆阳机场", "榆林机场")
+    assert not _schedule_stop_compatible("西安站", "西安北站")
+    assert not _schedule_stop_compatible("西安老街", "西安站")
+
+    payload = _schedule_payload()
+    item = payload["days"][0]["items"][0]
+    item["schedule"].update({"origin": "西安站", "destination": "榆林站"})
+    record = {"record_id": "page1", "tool_name": "fetch_webpage",
+              "result": {"text": "D180 08:00 西安北站 12:40 榆林站 2026-12-21"}}
+    facts = build_trip_facts(payload, [record])
+    kinds = [row["kind"] for row in facts["route"]["schedule_issues"]]
+    assert "schedule_evidence_unmatched" in kinds
+
+    bare = {"record_id": "page1", "tool_name": "fetch_webpage",
+            "result": {"text": "D180 08:00 西安 12:40 榆林 2026-12-21"}}
+    bare_facts = build_trip_facts(payload, [bare])
+    assert bare_facts["route"]["schedule_issues"] == []

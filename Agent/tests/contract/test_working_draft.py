@@ -118,6 +118,8 @@ def test_position_chain_error_names_previous_and_proposed_places(composition):
     assert not result.ok and result.details["kind"] == "position_chain_conflict"
     assert "华阴" in result.error_message and "西安" in result.error_message
     assert "rest/lodging" in result.details["next_step"]
+    assert "接驳交通" in result.details["next_step"]
+    assert "schedule.origin/destination" in result.details["next_step"]
     assert "不要重发整份行程" in result.details["next_step"]
 
 
@@ -3019,6 +3021,16 @@ async def test_schedule_evidence_aligns_times_clears_stale_route_and_enforces_ap
                         day_index=1, activity_id=item_id,
                         schedule=schedule, route_record_id=route_key)
     assert not both.ok and both.details["kind"] == "schedule_route_conflict"
+    missing_endpoints = await submit(
+        composition, "update", revision=revision2.revision_id,
+        day_index=1, activity_id=item_id,
+        schedule={key: value for key, value in schedule.items()
+                  if key not in {"origin", "destination"}})
+    assert not missing_endpoints.ok
+    assert (missing_endpoints.details.get("kind") == "schedule_endpoint_required"
+            or "schedule" in str(missing_endpoints.error_message)
+            or "origin" in str(missing_endpoints.error_message)
+            or "destination" in str(missing_endpoints.error_message))
     reversed_schedule = await submit(
         composition, "update", revision=revision2.revision_id,
         day_index=1, activity_id=item_id,
@@ -3058,3 +3070,12 @@ async def test_schedule_evidence_aligns_times_clears_stale_route_and_enforces_ap
     assert swapped_item.schedule.service == "C196"
     assert page2_key in swapped_item.observation_ids
     assert page_key not in swapped_item.observation_ids
+    cleared = await submit(
+        composition, "update", revision=saved(composition, swapped).revision_id,
+        day_index=1, activity_id=item_id, schedule=None)
+    assert cleared.ok, cleared.error_message
+    cleared_item = ActivityPlan.from_payload(saved(composition, cleared).payload).days[0].items[0]
+    assert cleared_item.schedule is None
+    assert page2_key not in cleared_item.observation_ids
+    assert cleared_item.start_time is None
+    assert cleared_item.duration_minutes is None

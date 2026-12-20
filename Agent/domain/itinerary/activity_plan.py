@@ -25,7 +25,11 @@ class PositionChainConflict(ValueError):
                             "只改冲突的那条交通或前一项地点：交通 origin 必须等于前一落点；"
                             "rest/lodging 无 place 不会改变落点。住宿未定时不要编造酒店 POI；"
                             "可用已知城市/区域名作为 rest/lodging 的 place，或保持该项无 place，"
-                            "把下一条交通的 origin 写成前一落点。不要重发整份行程，先局部修正。")}
+                            "把下一条交通的 origin 写成前一落点。若班次实际从车站/机场出发而"
+                            "前一落点不是该站，请新增一段接驳交通（前一落点→车站/机场），"
+                            "再把班次所在交通段的端点与 schedule.origin/destination 写成实际"
+                            "站点；不要为了通过位置链校验把班次起点改回前一落点而丢弃 schedule。"
+                            "不要重发整份行程，先局部修正。")}
         first = conflicts[0] if conflicts else None
         detail = ""
         if isinstance(first, dict):
@@ -107,12 +111,35 @@ def _validate_clock_value(value: str) -> bool:
 
 
 def _schedule_stop_base(value: str) -> str:
-    """班次站点/端点比较基准：去空白标点，并去掉“火车站/汽车站/站/机场”后缀。"""
+    """班次站点/端点比较基准：去空白标点、站点别名与常见后缀。"""
     text = re.sub(r"[\s·•,，:：()（）\[\]【】「」『』\"'“”‘’]", "", str(value or ""))
-    for suffix in ("火车站", "高铁站", "汽车站", "客运站", "机场", "站"):
+    text = text.replace("客站", "站")
+    for suffix in ("火车站", "高铁站", "汽车客运站", "汽车站", "客运站",
+                   "机场", "站"):
         if text.endswith(suffix) and len(text) > len(suffix):
-            return text[:-len(suffix)]
+            text = text[:-len(suffix)]
+            if suffix == "机场":
+                text = text.replace("国际", "")
+            break
+    if len(text) > 1 and text[-1] in {"市", "县", "区"}:
+        text = text[:-1]
     return text
+
+
+def _schedule_stop_compatible(left: str, right: str) -> bool:
+    """活动端点与班次站点是否指同一地点（同站/同城；不同站不混同）。"""
+    a, b = _schedule_stop_base(left), _schedule_stop_base(right)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    # 机场常见“城市+机场名”与“城市+机场”变体（如西安咸阳国际机场/咸阳机场）；
+    # 火车站不做包含匹配，避免把“西安站”和“西安北站”混成同一站。
+    left_is_airport = str(left or "").strip().endswith("机场")
+    right_is_airport = str(right or "").strip().endswith("机场")
+    if left_is_airport and right_is_airport:
+        return a.endswith(b) or b.endswith(a) or a.startswith(b) or b.startswith(a)
+    return False
 
 
 class TransportSchedule(Value):
@@ -283,10 +310,10 @@ class Activity(Value):
                         f"{self.schedule.duration_minutes} 分钟一致（或省略）")
                 if self.schedule.record_id not in self.observation_ids:
                     raise ValueError("班次证据引用必须属于已绑定的观察集合")
-                if (_schedule_stop_base(self.schedule.origin)
-                        != _schedule_stop_base(self.origin.name)
-                        or _schedule_stop_base(self.schedule.destination)
-                        != _schedule_stop_base(self.destination.name)):
+                if (not _schedule_stop_compatible(
+                        self.schedule.origin, self.origin.name)
+                        or not _schedule_stop_compatible(
+                            self.schedule.destination, self.destination.name)):
                     raise ValueError(
                         "schedule 的班次起终点必须与该交通活动 origin/destination 一致"
                         f"（班次 {self.schedule.origin}→{self.schedule.destination}；"
@@ -1289,7 +1316,28 @@ class ActivityPlan(Value):
         # scalar validation (not Pydantic's permissive Python coercion).
         import json
         from Agent.core.contracts.immutable import unfreeze_json
-        return cls.model_validate_json(json.dumps(unfreeze_json(payload), ensure_ascii=False))
+        raw = unfreeze_json(payload)
+        # 兼容本字段引入前的历史 revision：旧 schedule 没有 origin/destination，
+        # 读取时按活动端点补齐；新写入仍由编辑工具要求显式提供班次起终点。
+        if isinstance(raw, Mapping):
+            for day in raw.get("days") or ():
+                if not isinstance(day, Mapping):
+                    continue
+                for item in day.get("items") or ():
+                    if not isinstance(item, Mapping):
+                        continue
+                    schedule = item.get("schedule")
+                    if not isinstance(schedule, dict):
+                        continue
+                    for field in ("origin", "destination"):
+                        if str(schedule.get(field) or "").strip():
+                            continue
+                        endpoint = item.get(field)
+                        name = (endpoint.get("name")
+                                if isinstance(endpoint, Mapping) else endpoint)
+                        if isinstance(name, str) and name.strip():
+                            schedule[field] = name.strip()
+        return cls.model_validate_json(json.dumps(raw, ensure_ascii=False))
 
     def to_payload(self):
         return self.model_dump(mode="json")

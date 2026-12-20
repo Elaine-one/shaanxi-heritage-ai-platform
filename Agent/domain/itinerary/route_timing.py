@@ -166,6 +166,48 @@ def date_in_evidence(text: str | None, value: str | None) -> bool:
     return False
 
 
+def _endpoint_token_present(normalized: str, value: str) -> bool:
+    """班次站点在正文中的出现判定。
+
+    带站/机场后缀可以匹配资料中的裸城市名（如「西安站」对应正文
+    「08:00 西安」），但不得被同城另一站（如「西安北站」）的子串满足。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return False
+    full = _normalize_evidence(raw)
+    if full and full in normalized:
+        return True
+    base = _normalize_evidence(_schedule_stop_base(raw))
+    if not base:
+        return False
+    if raw.endswith("站"):
+        start = 0
+        while True:
+            pos = normalized.find(base, start)
+            if pos < 0:
+                return False
+            suffix = normalized[pos + len(base):pos + len(base) + 8]
+            if suffix.startswith(("站", "火车站", "高铁站", "动车站", "城际站")):
+                return True
+            if re.match(r"^[\u4e00-\u9fff]{1,4}站", suffix):
+                start = pos + 1
+                continue
+            return True
+    if raw.endswith("机场"):
+        start = 0
+        while True:
+            pos = normalized.find(base, start)
+            if pos < 0:
+                return False
+            suffix = normalized[pos + len(base):pos + len(base) + 8]
+            if "机场" in suffix:
+                return True
+            start = pos + 1
+        return False
+    return base in normalized
+
+
 def schedule_evidence_issues(plan: ActivityPlan,
                              record_texts: Mapping[str, str] | None) -> list[dict]:
     """校验结构化班次证据的适用性（记录出现、日期、依据等级）。
@@ -212,9 +254,7 @@ def schedule_evidence_issues(plan: ActivityPlan,
                     missing_tokens.append(label)
             for label, value in (("班次起点", schedule.origin),
                                  ("班次终点", schedule.destination)):
-                base_token = _normalize_evidence(_schedule_stop_base(value))
-                if (_normalize_evidence(value) not in normalized
-                        and (not base_token or base_token not in normalized)):
+                if not _endpoint_token_present(normalized, value):
                     missing_tokens.append(label)
             if missing_tokens:
                 issues.append({

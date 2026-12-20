@@ -14,7 +14,7 @@ from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
-    REQUIRED_ROUTE_MEASUREMENT_MODES, _schedule_stop_base,
+    REQUIRED_ROUTE_MEASUREMENT_MODES, _schedule_stop_compatible,
 )
 from Agent.domain.itinerary.route_timing import route_schedule_issues, schedule_evidence_issues
 from Agent.domain.research.usability import (coordinate_for_name, record_evidence_text,
@@ -988,6 +988,26 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 data["observation_ids"] = [
                     key for key in data.get("observation_ids", []) if key != old_route]
             data.update(value)
+            if old_schedule_record and data.get("schedule") is None:
+                data["observation_ids"] = [
+                    key for key in data.get("observation_ids") or ()
+                    if key != old_schedule_record]
+                # 班次失效后，先前由班次时刻自动对齐的出发时间/时长也不再有
+                # 证据依据；仅当本次未显式给出且仍等于旧班次推导值时清除。
+                old_departure = old_schedule.get("departure_time")
+                old_arrival = old_schedule.get("arrival_time")
+                old_duration = None
+                try:
+                    old_duration = (
+                        int(str(old_arrival)[:2]) * 60 + int(str(old_arrival)[3:])
+                        - int(str(old_departure)[:2]) * 60 - int(str(old_departure)[3:]))
+                except (TypeError, ValueError):
+                    pass
+                if "start_time" not in value and data.get("start_time") == old_departure:
+                    data["start_time"] = None
+                if ("duration_minutes" not in value and old_duration is not None
+                        and data.get("duration_minutes") == old_duration):
+                    data["duration_minutes"] = None
             if data.get("kind") != "lodging" and not lodging_explicit:
                 # 从住宿改成其他类型时，旧住宿方式不再适用；不能因此让
                 # 合法的 kind 变更撞校验器“只有住宿活动可声明住宿方式”。
@@ -1023,13 +1043,30 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 schedule_destination = schedule.get("destination")
                 activity_origin_name = str(activity_origin.get("name") or "")
                 activity_destination_name = str(activity_destination.get("name") or "")
-                if (isinstance(schedule_origin, str) and schedule_origin.strip()
-                        and isinstance(schedule_destination, str) and schedule_destination.strip()
-                        and activity_origin_name and activity_destination_name
-                        and (_schedule_stop_base(schedule_origin)
-                             != _schedule_stop_base(activity_origin_name)
-                             or _schedule_stop_base(schedule_destination)
-                             != _schedule_stop_base(activity_destination_name))):
+                missing_endpoint = [
+                    name for name, endpoint in (
+                        ("origin", schedule_origin), ("destination", schedule_destination))
+                    if not isinstance(endpoint, str) or not endpoint.strip()]
+                if missing_endpoint:
+                    raise _error(
+                        ErrorCode.VALIDATION_ERROR,
+                        f"schedule 缺少班次站点字段：{'、'.join(missing_endpoint)}",
+                        details={
+                            "kind": "schedule_endpoint_required",
+                            "activity": {"day_index": day_index, "position": position,
+                                         "title": data.get("title")},
+                            "missing_fields": missing_endpoint,
+                            "next_step": (
+                                "填写 schedule.origin 与 schedule.destination（班次实际"
+                                "出发/到达站，如「西安站」「榆林站」或记录正文中的城市名），"
+                                "并确保与活动实际发到站点一致；从市区/酒店到车站需单独"
+                                "安排接驳段。本次未保存工作稿。"),
+                        })
+                if (activity_origin_name and activity_destination_name
+                        and (not _schedule_stop_compatible(
+                                schedule_origin, activity_origin_name)
+                             or not _schedule_stop_compatible(
+                                 schedule_destination, activity_destination_name))):
                     raise _error(
                         ErrorCode.VALIDATION_ERROR,
                         "班次起终点与该交通活动两端不一致："
