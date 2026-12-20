@@ -10,6 +10,7 @@ from Agent.domain.itinerary.activity_plan import (
     analyze_position_chain,
     day_display_title,
     expected_trip_nights,
+    fixed_departure,
     implicit_moves_with_scope,
     lodging_coverage,
 )
@@ -40,6 +41,7 @@ FINDING_CATEGORIES = {
     "route_backtracking": "verification",
     "lodging_return_trip": "verification",
     "transfer_buffer_short": "verification",
+    "departure_access_unverified": "verification",
     "day_boundary_gap": "verification",
     "route_continuity_mismatch": "verification",
     "core_experience_unverified": "verification",
@@ -49,12 +51,23 @@ FINDING_CATEGORIES = {
 #: 行程连续性与换乘余量提示：进入 advisories 供模型在编辑回执中直接看到。
 _CONTINUITY_CODES = frozenset({
     "meal_place_unconfirmed", "route_backtracking", "lodging_return_trip",
-    "transfer_buffer_short", "day_boundary_gap", "route_continuity_mismatch",
+    "transfer_buffer_short", "departure_access_unverified", "day_boundary_gap", "route_continuity_mismatch",
 })
 
 
 def finding_category(code: str) -> str:
     return FINDING_CATEGORIES.get(str(code), "verification")
+
+
+def classify_findings(plan, rows):
+    """定时出发的已知时间冲突需处理，普通短换乘保留为提示。"""
+    departures = {item.activity_id for day in (plan.days if plan else ())
+                  for item in day.items if fixed_departure(item)}
+    for row in rows:
+        if row.get("code") == "transfer_buffer_short" and row.get("activity_id") in departures:
+            yield {**row, "category": "decision"}
+        else:
+            yield row
 
 
 def finding_counts(findings, *, optional_activity_ids=()) -> dict[str, int]:
@@ -95,7 +108,7 @@ def plan_issue_counts(plan, *, return_fact=None, extra_findings=()) -> dict[str,
         item.activity_id for day in plan.days for item in day.items
         if item.kind == "optional"
     }
-    return finding_counts(rows, optional_activity_ids=optional_ids)
+    return finding_counts(classify_findings(plan, rows), optional_activity_ids=optional_ids)
 
 
 def _active_plan(store, thread_id, actor):
@@ -217,7 +230,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     state = itinerary_state(draft, itinerary) if revision is not None else "empty"
     if findings is None and itinerary is not None:
         findings = [item.model_dump() for item in itinerary.findings(return_fact=return_fact)]
-    finding_rows = list(findings or ())
+    finding_rows = list(classify_findings(itinerary, findings or ()))
     item_kinds = {
         item.activity_id: item.kind
         for day in (itinerary.days if itinerary else ())
@@ -225,7 +238,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     }
     decision_conflicts = [
         item for item in finding_rows
-        if item.get("code") in {"opening_hours_conflict", "route_time_conflict"}
+        if (item.get("code") in {"opening_hours_conflict", "route_time_conflict"}
+            or (item.get("code") == "transfer_buffer_short" and item.get("category") == "decision"))
         and item_kinds.get(item.get("activity_id")) != "optional"
     ]
     route_gap = bool(any(item.get("code") == "route_unmeasured"
@@ -285,7 +299,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
         report_readiness = "needs_decision"
     elif (missing_days or route_gap or return_gap or delivery_gaps
           or optional_dependencies or (lodging_expected and lodging_unresolved)
-          or important_implicit or not requested):
+          or important_implicit or not requested
+          or any(row.get("code") == "departure_access_unverified" for row in finding_rows)):
         report_readiness = "partial"
     else:
         report_readiness = "complete"
@@ -525,6 +540,7 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
             row = item.model_dump()
             row["category"] = finding_category(item.code)
             findings.append(row)
+        findings = list(classify_findings(itinerary, findings))
         if isinstance(report_prediction, dict):
             coverage = report_prediction.get("route_coverage")
             if isinstance(coverage, Mapping) and coverage.get("rows") is not None:

@@ -169,6 +169,10 @@ def _trip_facts_text(facts) -> str:
                 for row in schedule_issues[:4] if isinstance(row, dict)]
         parts.append("班次证据与行程日期或来源不符（报告标为待确认，正文必须如实说明并交用户核实）："
                      + "；".join(rows))
+    departures = route.get("departure_issues") or []
+    if departures:
+        parts.append("出发衔接待处理：" + "；".join(row["message"] for row in departures[:4])
+                     + "。不得另编灵活活动的结束时间、假定已经到站或声称可以从容赶上。")
     route_conflicts = route.get("route_time_conflicts") or []
     if route_conflicts:
         parts.append(
@@ -385,15 +389,22 @@ class ReportTaskPolicy:
         if operation and operation.get("expected_latest_report_id"):
             # 明确更新请求：报告阶段只能改解说；改行程事实必须先回规划链路。
             pending_instruction += (
-                " 本次是对已保存报告的明确更新：报告阶段不得修改工作稿里的"
+                " 本次是对已保存报告的明确更新：仅改标题或文案时在 begin_report_task 指定 edit_sections，"
+                "用 edits 或新标题保存，不提交全文。报告阶段不得修改工作稿里的"
                 "价格、时间、地点、交通、活动或顺序；需要改时不要保存新版，先说明需回到"
                 "规划对话修改工作稿、等 revision 更新后再生成。")
-        if operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
+        scope = ((operation or {}).get("goal") or {}).get("edit_sections")
+        if scope and operation["status"] == "open" and operation.get("goal_state") == "formed":
+            pending_instruction = (
+                f"已绑定上一版攻略。仅修改 {', '.join(scope)}，使用本操作 {operation['operation_id']} "
+                "调用 save_travel_report 一次提交指定的新标题或 edits，不传 content，不重写其他章节。"
+                "沿用冻结的行程事实，旧文片段仅作编辑资料。需调整行程时交回规划，不在正文中改写时间。")
+        elif operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
             pending_instruction += (
                 " 本次报告任务尚未交付：按本轮 export-preview 技能完成只读核对、"
-                "必要补查与完整写作，并以本操作 operation_id 调用 save_travel_report 保存；"
+                "必要补查与写作，并以本操作 operation_id 调用 save_travel_report 保存；"
                 "工作稿活动/需求变化时用 begin_report_task + supersedes_operation_id 重绑定并保持"
-                "purpose/core_requirements 不变。内容一次保存完整，控制在单步输出上限内；"
+                "purpose/core_requirements 不变。一次提交本轮修改，控制在单步输出上限内；"
                 "细化的正文结构、查证和冲突处理规范以 export-preview 技能/参考规范为准。"
                 "报告阶段允许为文化背景与实用建议做只读补查，但须在正文标注来源与查询时间；"
                 "本地资料缺少非遗项目或关键信息时，优先用 internet_search/fetch_webpage 查 ihchina.cn、"
@@ -429,7 +440,7 @@ class ReportTaskPolicy:
             facts = (self.service.current_trip_facts(operation)
                      if hasattr(self.service, "current_trip_facts") else None)
             pending_instruction += _trip_facts_text(facts)
-        digest = self._research_digest(thread_id, actor_user_id)
+        digest = "" if scope else self._research_digest(thread_id, actor_user_id)
         if digest:
             pending_instruction += " " + digest
         return TaskContract(key="report",

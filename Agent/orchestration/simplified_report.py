@@ -24,6 +24,7 @@ from Agent.domain.itinerary.activity_plan import (
     REQUIRED_ROUTE_MEASUREMENT_MODES,
     ActivityPlan,
     day_display_title,
+    departure_findings,
     delivery_gap_fields,
     expected_trip_nights,
     implicit_moves_with_scope,
@@ -194,6 +195,53 @@ class ReportSections:
     checklist: str = ""
     uncertain: str = ""
     practical: str = ""
+
+
+_COMMENTARY_FIELDS = ("overview", "lodging", "budget", "practical", "checklist", "uncertain")
+
+
+def commentary_snapshot(sections: ReportSections) -> dict[str, str]:
+    """保留经解析的模型输入，不从最终 HTML 反推正文或复制时间表。"""
+    return {**{field: getattr(sections, field) for field in _COMMENTARY_FIELDS},
+            **{f"day:{day}": note for day, note in sections.day_notes.items()}}
+
+
+def edit_commentary(source: Mapping, scope, edits, *, required_days: int) -> ReportSections:
+    """精确编辑同一版本的指定章节。章节内容不重新解析成其他章节。"""
+    values = dict(source)
+    days = range(1, required_days + 1)
+    if (set(values) != set(_COMMENTARY_FIELDS) | {f"day:{i}" for i in days}
+            or not all(isinstance(v, str) for v in values.values())):
+        raise ValueError("旧版缺少完整章节，不能局部修改")
+    changed = set()
+    for edit in edits:
+        key = edit.get("section")
+        if key not in scope or key not in values:
+            raise ValueError("编辑目标不在本次指定章节内")
+        text = edit.get("text")
+        if not isinstance(text, str):
+            raise ValueError("编辑必须提供 text")
+        before = values[key]
+        if "find" in edit:
+            target = edit["find"]
+            if (not isinstance(target, str) or not target.strip()
+                    or before.find(target) < 0 or before.find(target) != before.rfind(target)):
+                raise ValueError("find 须在目标章节中恰好出现一次，请带上相邻原文再试")
+            after = before.replace(target, text, 1)
+        else:
+            if not text.strip():
+                raise ValueError("追加文字不能为空")
+            after = (before + "\n\n" if before else "") + text.strip()
+        if not after.strip() or after == before:
+            raise ValueError("编辑未产生有效变更或清空了章节")
+        values[key] = after
+        changed.add(key)
+    if changed != set(scope) - {"title"}:
+        raise ValueError("请一次提交所有指定章节的修改")
+    if sum(map(len, values.values())) > 60000:
+        raise ValueError("合并后的攻略解说超过 60000 字")
+    return ReportSections(day_notes={i: values[f"day:{i}"] for i in days},
+                          **{key: values[key] for key in _COMMENTARY_FIELDS})
 
 
 def _minutes(value: str | None) -> int | None:
@@ -1293,6 +1341,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "rail_advisory_count": sum(
                       1 for row in advisory
                       if row.get("reason") == "rail_schedule_unverified"),
+                  "departure_issues": [row.model_dump() for row in departure_findings(plan, route_durations)],
                   "route_time_conflicts": route_time_conflicts,
                   "route_time_conflict_count": len(route_time_conflicts),
                   "region_level_only": region_level_only,
@@ -1539,6 +1588,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
         for row in ((facts or {}).get("route") or {}).get("schedule_issues", [])
         if isinstance(row, Mapping) and row.get("activity_id")
     }
+    departures = {row["activity_id"]: row["message"]
+                  for row in ((facts or {}).get("route") or {}).get("departure_issues", [])}
     route_time_issues = {
         row.get("activity_id"): row
         for row in ((facts or {}).get("route") or {}).get("route_time_conflicts", [])
@@ -1668,6 +1719,7 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     "备选未成行时需改为从上一项确定安排出发")
             warning = "；".join(value for value in (
                 opening_warning, route_warning, route_time_warning, schedule_warning,
+                departures.get(activity_id),
                 *structure_gaps) if value)
             optional = item.get("kind") == "optional"
             experience_kind = item.get("kind") in {"heritage", "poi", "optional"}
@@ -2059,6 +2111,12 @@ def assess_report(plan: ActivityPlan, days: list[dict],
             "route_time_conflicts": route_time_conflicts,
             "optional_conflicts": [item for item in conflicts if item["optional"]],
         }
+    departures = route.get("departure_issues")
+    if departures is None:
+        departures = [row.model_dump() for row in departure_findings(plan)]
+    tight = [row for row in departures if row["code"] == "transfer_buffer_short"]
+    if tight:
+        return "needs_decision", {"reason": "transfer_buffer_short", "departure_issues": departures[:8]}
     if route.get("status") in {"partial", "unavailable"}:
         return "partial", {"reason": "route_facts_incomplete",
                            "unverified": (route.get("unverified") or [])[:8]}
@@ -2139,6 +2197,8 @@ def assess_report(plan: ActivityPlan, days: list[dict],
                            "dependencies": optional_dependencies[:8],
                            "optional_conflicts": [item for item in conflicts if item["optional"]],
                            "advisories": advisories}
+    if departures:
+        return "partial", {"reason": "departure_access_unverified", "departure_issues": departures[:8]}
     return "complete", {"reason": "core_requirements_satisfied",
                         "optional_conflicts": [item for item in conflicts if item["optional"]],
                         "advisories": advisories}

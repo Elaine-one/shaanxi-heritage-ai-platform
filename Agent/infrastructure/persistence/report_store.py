@@ -353,7 +353,7 @@ class MySqlReportStore:
             return result
 
     def form_goal(self, operation_id, *, actor, run_id, execution_token, purpose,
-                  core_requirements=(), style=None, edit_outcome=None):
+                  core_requirements=(), style=None, edit_outcome=None, edit_sections=None):
         """把 UI 预激活的 pending 目标一次性形成并冻结。
 
         只允许同一 Run/执行尝试、同一来源指针与需求版本。工作稿在激活后
@@ -371,7 +371,7 @@ class MySqlReportStore:
         try:
             goal_kwargs = dict(
                 purpose=purpose, source_message_id=current_goal["source_message_id"],
-                core_requirements=payload,
+                core_requirements=payload, edit_sections=edit_sections,
                 style=style or current_goal.get("style") or "professional-handbook")
             if edit_outcome is not None:
                 goal_kwargs["edit_outcome"] = edit_outcome
@@ -436,7 +436,7 @@ class MySqlReportStore:
                     "updated_at": now}
 
     def publish(self, *, operation_id, actor, run_id, execution_token, content, metadata,
-                assessment):
+                assessment, request_parameters=None):
         if not isinstance(content, str) or not content.strip() or assessment not in {"complete", "partial", "needs_decision"}:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文或业务评估不合法")
         # Read scope without a lock; all mutating checks are repeated under the
@@ -476,9 +476,9 @@ class MySqlReportStore:
                               "source_revision_id": operation["source_revision_id"],
                               "requirements_version": operation["requirements_version"], "assessment": assessment}
             cursor.execute("INSERT INTO artifacts (artifact_id,revision_id,plan_id,thread_id,owner_user_id,format,status,request_parameters,metadata,error_summary,created_at,updated_at,content,operation_id,report_version) "
-                           "VALUES (%s,%s,%s,%s,%s,'html','ready','{}',%s,NULL,%s,%s,%s,%s,%s)",
+                           "VALUES (%s,%s,%s,%s,%s,'html','ready',%s,%s,NULL,%s,%s,%s,%s,%s)",
                            (artifact_id, operation["source_revision_id"], operation["plan_id"], operation["thread_id"], actor,
-                            _dump(bound_metadata), now, now, content, operation_id, version))
+                            _dump(request_parameters or {}), _dump(bound_metadata), now, now, content, operation_id, version))
             cursor.execute("UPDATE report_operations SET status='saved',assessment=%s,result_artifact_id=%s,"
                            "updated_at=%s WHERE operation_id=%s",
                            (assessment, artifact_id, now, operation_id))

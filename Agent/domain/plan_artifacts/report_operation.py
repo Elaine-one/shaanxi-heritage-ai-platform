@@ -60,6 +60,7 @@ class ReportGoal(Value):
     source_message_id: str = Field(min_length=1, max_length=128)
     core_requirements: tuple[CoreRequirement, ...] = ()
     style: Literal["professional-handbook", "travel-magazine"] = "professional-handbook"
+    edit_sections: tuple[str, ...] | None = Field(default=None, min_length=1, max_length=12)
     # 请求同时包含“先修改行程再生成攻略”时，激活前由服务端核对本 Run 的编辑
     # 回执；already_satisfied 表示当前工作稿已满足要求且无需重复修改。
     edit_outcome: Literal["applied", "already_satisfied"] | None = None

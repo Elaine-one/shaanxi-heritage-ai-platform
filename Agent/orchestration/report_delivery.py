@@ -10,7 +10,9 @@ from typing import Mapping
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.return_facts import derive_return_fact
-from Agent.domain.itinerary.working_plan import delivery_status, finding_counts, working_snapshot
+from Agent.domain.itinerary.working_plan import (
+    classify_findings, delivery_status, finding_counts, working_snapshot,
+)
 from Agent.domain.plan_artifacts.report_operation import ReportGoal, public_operation
 from Agent.orchestration.magazine_report import (
     MAGAZINE_TEMPLATE_VERSION,
@@ -22,6 +24,8 @@ from Agent.orchestration.professional_report import (
 )
 from Agent.orchestration.simplified_report import (
     assessment_label,
+    commentary_snapshot,
+    edit_commentary,
     assess_report as assess_simplified_report,
     build_report_days as build_simplified_days,
     build_report_meta as build_simplified_meta,
@@ -122,7 +126,7 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
         item.activity_id for day in plan.days for item in day.items
         if item.kind == "optional"
     }
-    return finding_counts(rows, optional_activity_ids=optional_ids)
+    return finding_counts(classify_findings(plan, rows), optional_activity_ids=optional_ids)
 
 
 def _clean_report_title(title) -> str:
@@ -177,14 +181,42 @@ class ReportDeliveryService:
         self.persistence = persistence
         self.operations = persistence.report_store
 
-    @staticmethod
-    def _operation_view(operation):
-        return public_operation(operation)
+    def _edit_base(self, operation, actor):
+        # 只读操作激活时锁定的上一版。最终并发检查仍在 publish 的事务中完成。
+        key = operation.get("expected_latest_report_id")
+        if not key:
+            raise _error(ErrorCode.VALIDATION_ERROR, "没有上一版攻略，无法局部修改")
+        base = self.persistence.artifact_store.get(key, actor)
+        if (base.artifact_id != key or base.owner_user_id != actor
+                or base.thread_id != operation["thread_id"] or base.plan_id != operation["plan_id"]
+                or base.revision_id != operation["source_revision_id"]
+                or base.metadata.get("requirements_version") != operation["requirements_version"]):
+            raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "攻略来源已变化，不能将旧解说直接套用到新行程")
+        source = base.request_parameters.get("commentary")
+        if not isinstance(source, Mapping) or not all(isinstance(v, str) for v in source.values()):
+            raise _error(ErrorCode.VALIDATION_ERROR, "旧版没有可编辑章节，无法保证其余原文不变，请勿自动重写")
+        scope = operation["goal"]["edit_sections"]
+        if not set(scope) <= set(source) | {"title"} or len(set(scope)) != len(scope):
+            raise _error(ErrorCode.VALIDATION_ERROR, "指定的编辑章节不存在或重复")
+        return base
+
+    def _operation_view(self, operation, *, base=None):
+        view = public_operation(operation)
+        scope = operation["goal"].get("edit_sections")
+        if scope and operation["status"] == "open":
+            base = base or self._edit_base(operation, operation["owner_user_id"])
+            source = base.request_parameters["commentary"]
+            limit = min(1600, 4000 // max(1, len(scope) - int("title" in scope)))
+            view["edit_sections"] = {
+                key: {"text": source[key][:limit], "truncated": len(source[key]) > limit}
+                for key in scope if key != "title"}
+            view["title"] = base.metadata.get("title")
+        return view
 
     def activate(self, *, actor, thread_id, run_id, execution_token, expected_revision_id,
                  expected_requirements_version, purpose, core_requirements=(), request_key=None,
                  supersedes_operation_id=None, goal_pending=False, style=None,
-                 working_receipts=None):
+                 working_receipts=None, edit_sections=None):
         source_message_id = f"msg-{run_id}-u"
 
         ensure_no_unresolved_edits(working_receipts)
@@ -192,7 +224,7 @@ class ReportDeliveryService:
         def _goal(style_value):
             payload = dict(
                 purpose=purpose, source_message_id=source_message_id,
-                core_requirements=list(core_requirements),
+                core_requirements=list(core_requirements), edit_sections=edit_sections,
                 style=style_value or "professional-handbook")
             return ReportGoal.model_validate_json(json.dumps(payload, ensure_ascii=False))
 
@@ -281,11 +313,13 @@ class ReportDeliveryService:
                              "current_draft_version": draft.version,
                              "supersedes_operation_id": existing["operation_id"],
                              "next_step": "用错误中的当前 revision/版本原样重试，并传 supersedes_operation_id。"})
+            base = self._edit_base({**existing, "goal": goal_dump}, actor) if edit_sections else None
             formed = self.operations.form_goal(existing["operation_id"], actor=actor,
                 run_id=run_id, execution_token=execution_token, purpose=purpose,
                 core_requirements=core_requirements,
-                style=style or (existing.get("goal") or {}).get("style"))
-            return self._operation_view(formed)
+                style=(base.metadata.get("style") if base else style) or (existing.get("goal") or {}).get("style"),
+                **({"edit_sections": edit_sections} if edit_sections else {}))
+            return self._operation_view(formed, base=base)
         draft, plan, revision, itinerary = working_snapshot(self.persistence.planning_store,
             self.persistence.plan_store, thread_id, actor)
         current_revision_id = revision.revision_id if revision else None
@@ -318,13 +352,20 @@ class ReportDeliveryService:
                     "current_draft_version": draft.version,
                     "next_step": blocker["next_step"],
                 })
+        # 先校验可编辑基线，避免错误章节或历史报告留下无法履行的已冻结目标。
+        base = None
+        if edit_sections:
+            base = self._edit_base(dict(thread_id=thread_id, plan_id=plan.plan_id,
+                expected_latest_report_id=plan.latest_report_id, source_revision_id=revision.revision_id,
+                requirements_version=draft.version, goal=goal_dump), actor)
+            goal = _goal(base.metadata.get("style"))
         operation = self.operations.begin(actor=actor, thread_id=thread_id, plan_id=plan.plan_id,
             request_key=request_key, source_revision_id=revision.revision_id,
             requirements_version=draft.version, expected_latest_report_id=plan.latest_report_id,
             goal=goal, run_id=run_id, execution_token=execution_token,
             supersedes_operation_id=supersedes_operation_id,
             goal_state="pending" if goal_pending else "formed")
-        return self._operation_view(operation)
+        return self._operation_view(operation, base=base)
 
     def research_records(self, thread_id, actor, *, plan_payload=None, cutoff=None):
         """公开只读入口：工作稿就绪预测与报告保存使用同一份已验证研究记录。"""
@@ -444,8 +485,8 @@ class ReportDeliveryService:
             return []
 
     def save_simplified(self, *, operation_id, actor, thread_id, run_id, execution_token,
-                        title, content, is_cancelled, working_receipts=None):
-        """融合版报告核心：模型写完整解说，服务端渲染事实并走现有 publish。
+                        title=None, content=None, edits=None, is_cancelled, working_receipts=None):
+        """合并局部修改或解析完整解说，服务端渲染事实并走现有 publish。
 
         不生成 ReportNotes、不调用独立审阅；来源/版本/幂等仍由
         ``MySqlReportStore.publish`` 的 CAS 与执行租约保证。
@@ -465,25 +506,45 @@ class ReportDeliveryService:
             raise _error(ErrorCode.RUN_CANCELLED, "报告生成已取消")
         ensure_no_unresolved_edits(working_receipts)
         text = str(content or "").strip()
-        if not text:
-            raise _error(ErrorCode.VALIDATION_ERROR, "报告正文为空")
-        if len(text) > 60000:
-            raise _error(ErrorCode.VALIDATION_ERROR, "报告正文过长，请压缩到 60000 字以内")
-        clean_title = _clean_report_title(title)
+        if not (operation.get("goal") or {}).get("edit_sections"):
+            if edits is not None:
+                raise _error(ErrorCode.VALIDATION_ERROR, "局部修改需要先在 begin_report_task 指定 edit_sections")
+            if not text:
+                raise _error(ErrorCode.VALIDATION_ERROR, "报告正文为空")
+            if len(text) > 60000:
+                raise _error(ErrorCode.VALIDATION_ERROR, "报告正文过长，请压缩到 60000 字以内")
         revision = self.persistence.plan_store.get_revision(
             operation["source_revision_id"], actor)
         plan_payload = revision.payload
         plan = ActivityPlan.from_payload(plan_payload)
         goal = ReportGoal.model_validate_json(
             json.dumps(operation["goal"], ensure_ascii=False))
-        try:
-            sections = parse_simplified_commentary(text, required_days=len(plan.days))
-        except ValueError as exc:
-            raise _error(ErrorCode.VALIDATION_ERROR, str(exc), details={
-                "kind": "report_content_structure",
-                "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿`、`## 预算`、"
-                             "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
         cutoff = operation.get("created_at")
+        style = goal.style
+        if goal.edit_sections:
+            base = self._edit_base(operation, actor)
+            if content is not None or ("title" in goal.edit_sections) != (title is not None):
+                raise _error(ErrorCode.VALIDATION_ERROR, "局部修改不得传全文，只有指定 title 时才需传新标题")
+            style = base.metadata.get("style") or style
+            cutoff = base.metadata.get("frozen_research_cutoff") or cutoff
+            try:
+                sections = edit_commentary(base.request_parameters["commentary"], goal.edit_sections,
+                                           edits or (), required_days=len(plan.days))
+            except ValueError as exc:
+                raise _error(ErrorCode.VALIDATION_ERROR, str(exc),
+                             details={"kind": "report_edit_conflict"}) from None
+            title = title if title is not None else base.metadata.get("title")
+        else:
+            try:
+                sections = parse_simplified_commentary(text, required_days=len(plan.days))
+            except ValueError as exc:
+                raise _error(ErrorCode.VALIDATION_ERROR, str(exc), details={
+                    "kind": "report_content_structure",
+                    "next_step": "按 `## 总览`、`### 第 N 天`、`## 住宿`、`## 预算`、"
+                                 "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
+        if not isinstance(title, str) or not title.strip():
+            raise _error(ErrorCode.VALIDATION_ERROR, "报告标题不能为空")
+        clean_title = _clean_report_title(title)
         research = self._research_records(thread_id, actor, plan_payload=plan_payload,
                                           cutoff=cutoff)
         facts = build_simplified_trip_facts(plan_payload, research)
@@ -510,7 +571,6 @@ class ReportDeliveryService:
             "conflicts": supplementary_conflicts,
         }
         requirements = (operation.get("requirements_snapshot") or {}).get("requirements")
-        style = goal.style or "professional-handbook"
         if style == "travel-magazine":
             html = render_magazine_report_html(
                 days, sections, title=clean_title,
@@ -541,6 +601,7 @@ class ReportDeliveryService:
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
+            request_parameters={"commentary": commentary_snapshot(sections)},
             metadata={"title": clean_title,
                       "style": style,
                       "template_version": template_version,

@@ -852,7 +852,8 @@ def implicit_moves_with_scope(plan, place_scope=None) -> tuple[dict, ...]:
 
 
 #: 行程连续性与换乘余量的提示阈值（仅作 advisory，不阻断保存）。
-_RAIL_ENTRY_BUFFER_MINUTES = 30
+# 规划提示下限，不能据此宣称班次一定赶得上。
+_FIXED_DEPARTURE_BUFFER_MINUTES = 30
 _TRANSIT_ENTRY_BUFFER_MINUTES = 10
 _ARRIVAL_BUFFER_MINUTES = 20
 #: 休息项里写成餐食的标题也按餐饮核对地点，避免用改 kind 规避提示。
@@ -911,6 +912,71 @@ def _resolve_activity_place(item, known: dict[str, Place]) -> Place | None:
     return best
 
 
+def fixed_departure(item: Activity) -> bool:
+    return (item.kind == "transport" and item.start_minute is not None
+            and (item.mode in {"rail", "flight"} or item.schedule is not None))
+
+
+def _effective_end(item, route_durations):
+    if (item.kind == "transport" and item.route_record_id
+            and item.start_minute is not None and route_durations):
+        duration = route_durations.get(item.activity_id)
+        if duration is None:
+            duration = route_durations.get(item.route_record_id)
+        if duration is not None and not isinstance(duration, bool):
+            try:
+                return item.start_minute + int(round(float(duration)))
+            except (TypeError, ValueError):
+                pass
+    return item.end_minute
+
+
+def departure_findings(plan, route_durations=None) -> tuple[Finding, ...]:
+    """核对当日活动与定时出发的衔接。留白不消耗假定时长，也不能抹掉已知时间下界。"""
+    findings = []
+    for day in plan.days:
+        last_end = None
+        location = None
+        has_previous = False
+        arrival_known = False
+        for item in day.items:
+            if item.kind == "optional":
+                continue
+            if fixed_departure(item) and has_previous:
+                gap = item.start_minute - last_end if last_end is not None else None
+                stop = item.origin
+                station_suffixes = {"rail": ("站",), "flight": ("机场", "航站楼")}.get(
+                    item.mode, ("站", "码头"))
+                at_stop = (location is not None and same_place_reference(location, stop)
+                           and location.name.strip().endswith(station_suffixes))
+                buffer = {"rail": "铁路或高铁进站、安检", "flight": "值机、安检与登机"}.get(
+                    item.mode, "进站与换乘")
+                label = f"第 {day.day_index} 天「{item.title}」{item.start_time} 出发"
+                # 班次仅给出城市时无法从同城关系推出人已经在车站。
+                if gap is not None and gap < _FIXED_DEPARTURE_BUFFER_MINUTES:
+                    timing = f"最多仅 {gap} 分钟" if gap >= 0 else f"已重叠 {-gap} 分钟"
+                    findings.append(Finding(
+                        code="transfer_buffer_short", day_index=day.day_index,
+                        activity_id=item.activity_id,
+                        message=f"{label}，与前段安排衔接{timing}。请提前结束前段活动或调整班次，预留接驳及{buffer}时间。"))
+                elif not at_stop or not arrival_known:
+                    findings.append(Finding(
+                        code="departure_access_unverified", day_index=day.day_index,
+                        activity_id=item.activity_id,
+                        message=f"{label}，到达出发地点的时间待核实。请核对接驳耗时，预留{buffer}时间，再确定前一项的结束时间。"))
+            end = _effective_end(item, route_durations)
+            if end is not None:
+                last_end = max(last_end or 0, end)
+            elif item.start_minute is not None:
+                last_end = max(last_end or 0, item.start_minute)
+            # 站内等候等无地点、无时长的休息沿用到站事实。新落点需要自身的到达依据。
+            if item.kind != "rest" or item.place is not None or item.start_minute is not None:
+                location = item.destination if item.kind == "transport" else item.place
+                arrival_known = end is not None
+            has_previous = True
+    return tuple(findings)
+
+
 def continuity_findings(plan, route_durations: Mapping[str, object] | None = None) -> tuple[Finding, ...]:
     """通用行程连续性提示：折返、餐饮无地点、住宿后外出、换乘余量与跨日衔接。
 
@@ -919,21 +985,8 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
     有效耗时以路线估算为准，供到达后的换乘余量提示使用。
     """
     known = _known_place_lookup(plan)
-    findings: list[Finding] = []
+    findings = list(departure_findings(plan, route_durations))
     prev_day_last: Place | None = None
-
-    def effective_end(item):
-        if (item.kind == "transport" and item.route_record_id
-                and item.start_minute is not None and route_durations):
-            duration = route_durations.get(item.activity_id)
-            if duration is None:
-                duration = route_durations.get(item.route_record_id)
-            if duration is not None and not isinstance(duration, bool):
-                try:
-                    return item.start_minute + int(round(float(duration)))
-                except (TypeError, ValueError):
-                    pass
-        return item.end_minute
 
     for day in plan.days:
         items = list(day.items)
@@ -972,23 +1025,21 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                             "或把交通起点改为实际出发位置")))
                 if item.start_minute is not None and prev_item_end is not None:
                     gap = item.start_minute - prev_item_end
-                    threshold = (None if item.mode in {"driving", "walking", "bicycling", "flight"}
-                                 else (_RAIL_ENTRY_BUFFER_MINUTES
-                                       if item.mode == "rail" or item.schedule is not None
-                                       else _TRANSIT_ENTRY_BUFFER_MINUTES))
+                    threshold = (_TRANSIT_ENTRY_BUFFER_MINUTES
+                                 if item.mode == "public_transit" and not fixed_departure(item) else None)
                     if threshold is not None and 0 <= gap < threshold:
                         findings.append(Finding(
                             code="transfer_buffer_short", day_index=day.day_index,
                             activity_id=item.activity_id,
                             message=(f"第 {day.day_index} 天「{item.title}」距上一项结束仅 "
                                      f"{gap} 分钟，"
-                                     f"{'高铁进站、安检与换乘' if item.mode == 'rail' else '进站、安检与换乘'}"
+                                     "进站、安检与换乘"
                                      f"余量偏紧；建议提前 {threshold}–45 分钟到站/候车或调整前一项时间；"
                                      "请用已有资料或路线查询核实后直接调整到可行安排，不要只在回复承认紧张")))
                 next_item = items[index] if index < len(items) else None
-                item_end = effective_end(item)
+                item_end = _effective_end(item, route_durations)
                 if (item_end is not None and next_item is not None
-                        and next_item.start_minute is not None):
+                        and next_item.start_minute is not None and not fixed_departure(next_item)):
                     gap = next_item.start_minute - item_end
                     if 0 <= gap < _ARRIVAL_BUFFER_MINUTES:
                         findings.append(Finding(
@@ -1003,7 +1054,7 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                 prev_item_end = item_end
                 continue
             if item.kind in {"rest", "optional"}:
-                prev_item_end = effective_end(item)
+                prev_item_end = _effective_end(item, route_durations)
                 continue
             if place is not None:
                 has_day_activity_place = True
@@ -1026,7 +1077,7 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                                      "建议把该活动调整到入住前，或改在住宿附近安排")))
                 current = place
                 day_last = place
-            prev_item_end = effective_end(item)
+            prev_item_end = _effective_end(item, route_durations)
         # 同日折返：同一对地点往返 >=3 次，或同一地点出现 >=3 次。
         dedup: list[tuple[int, object, Place]] = []
         for row in sequence:
