@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""RAG 工具主体匹配反馈：部分命中/歧义/缺失必须显式返回。"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from Agent.knowledge.protocols import (
+    EvidenceStatus,
+    KnowledgeEvidence,
+    RetrievalMode,
+    RetrievalResult,
+)
+from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
+from Agent.runtime import ModelResponse
+from Agent.tools.knowledge_tools import build_rag_tool
+
+
+def _evidence(heritage_id="heritage-1", content="某项目资料"):
+    return KnowledgeEvidence(
+        source_type="vector", heritage_id=heritage_id, content=content,
+        provenance={"doc_id": f"doc-{heritage_id}", "chunk_id": "c0", "scope": "public"},
+        score=0.9, status=EvidenceStatus.FRESH,
+    )
+
+
+def _run(result):
+    class _Retrieval:
+        async def retrieve(self, request):
+            return result
+
+    composition = SimpleNamespace(deps=SimpleNamespace(knowledge_retrieval=_Retrieval()))
+    tool = build_rag_tool(lambda: composition)
+    return asyncio.run(tool.func(
+        query="安塞腰鼓和陕北说书", top_k=3,
+        actor_user_id="user-1", thread_id="thread-1",
+    ))
+
+
+def test_partial_match_reports_missing_subject_without_hiding_evidence():
+    result = RetrievalResult(
+        evidence=(_evidence(),), status=EvidenceStatus.FRESH,
+        requested_mode=RetrievalMode.VECTOR,
+        match_status="partial", matched_subjects=("安塞腰鼓",),
+        missing_subjects=("陕北说书",), feedback="仅命中部分主体",
+    )
+    payload = _run(result)
+    assert payload["match_status"] == "partial"
+    assert payload["matched_subjects"] == ["安塞腰鼓"]
+    assert payload["missing_subjects"] == ["陕北说书"]
+    assert payload["feedback"] == "仅命中部分主体"
+    assert payload["count"] == 1
+    assert "陕北说书" in payload["note"]
+
+
+def test_ambiguous_subjects_are_explicitly_surfaced():
+    result = RetrievalResult(
+        evidence=(_evidence("heritage-22"),), status=EvidenceStatus.FRESH,
+        requested_mode=RetrievalMode.VECTOR,
+        match_status="ambiguous", ambiguous_subjects=("皮影",),
+        feedback="主体存在歧义",
+    )
+    payload = _run(result)
+    assert payload["match_status"] == "ambiguous"
+    assert payload["ambiguous_subjects"] == ["皮影"]
+    assert "歧义" in payload["note"]
+
+
+def test_no_match_with_missing_subjects_keeps_no_match_semantics():
+    result = RetrievalResult(
+        evidence=(), status=EvidenceStatus.FRESH,
+        requested_mode=RetrievalMode.VECTOR, no_match=True,
+        match_status="no_match", missing_subjects=("陕北说书",),
+        feedback="未覆盖",
+    )
+    payload = _run(result)
+    assert payload["match_status"] == "no_match"
+    assert payload["missing_subjects"] == ["陕北说书"]
+    assert payload["count"] == 0
+    assert "no_match" in payload["note"]
+
+
+class _Model:
+    def __init__(self):
+        self.payload = None
+
+    async def step(self, request):
+        self.payload = __import__("json").loads(request.user_input)
+        return ModelResponse(content="answered\n部分资料已覆盖。[1]", done=True, token_usage=1)
+
+
+def test_knowledge_answer_passes_partial_match_feedback_to_model():
+    result = RetrievalResult(
+        evidence=(_evidence(),), status=EvidenceStatus.FRESH,
+        requested_mode=RetrievalMode.VECTOR,
+        match_status="partial", matched_subjects=("安塞腰鼓",),
+        missing_subjects=("陕北说书",), feedback="本地资料未覆盖陕北说书",
+    )
+
+    class _Retrieval:
+        async def retrieve(self, request):
+            return result
+
+    model = _Model()
+    service = KnowledgeAnswerService(_Retrieval(), model)
+    answer = asyncio.run(service.answer(question="安塞腰鼓和陕北说书分别是什么？"))
+    assert answer.status == "answered"
+    feedback = model.payload["retrieval_feedback"]
+    assert feedback["match_status"] == "partial"
+    assert feedback["missing_subjects"] == ["陕北说书"]
+    assert "陕北说书" in feedback["feedback"]

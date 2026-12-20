@@ -119,10 +119,22 @@ class RetrievalResult:
     # 非空查询经过相关性门槛后没有任何可靠证据时为 True；调用方/工具必须
     # 显式给出“未检索到可靠资料”语义，不能把空结果说成已查证。
     no_match: bool = False
+    #: 主体级匹配结论（与 no_match 并存的显式反馈，不改变旧调用方语义）：
+    #: matched=全部主体有证据；partial=部分主体命中；no_match=未命中；
+    #: ambiguous=主体存在歧义；generic=区域/类别等宽查询。
+    match_status: str = "matched"
+    matched_subjects: tuple[str, ...] = ()
+    missing_subjects: tuple[str, ...] = ()
+    ambiguous_subjects: tuple[str, ...] = ()
+    #: 面向调用方/用户的确定性说明（缺失/歧义/证据不足时非空）。
+    feedback: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evidence", tuple(self.evidence))
         object.__setattr__(self, "degraded_backends", tuple(self.degraded_backends))
+        object.__setattr__(self, "matched_subjects", tuple(self.matched_subjects))
+        object.__setattr__(self, "missing_subjects", tuple(self.missing_subjects))
+        object.__setattr__(self, "ambiguous_subjects", tuple(self.ambiguous_subjects))
 
     @property
     def is_empty(self) -> bool:

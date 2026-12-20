@@ -59,6 +59,7 @@ __all__ = [
     "assemble_run_context",
     "load_user_memory_facts",
     "retrieve_run_knowledge",
+    "retrieve_run_knowledge_result",
     "resolve_allowed_tools",
     "default_transcript_resolver",
     "default_context_assembler",
@@ -269,14 +270,14 @@ async def load_user_memory_facts(
     return tuple(facts or ())
 
 
-async def retrieve_run_knowledge(
+async def retrieve_run_knowledge_result(
     *,
     knowledge_retrieval: Any | None,
     profile_policy: AgentProfilePolicy | None,
     user_input: str,
     thread_id: str,
     actor_user_id: str | None,
-) -> tuple[KnowledgeEvidence, ...]:
+) -> RetrievalResult | None:
     """Run 期知识检索（三态失败语义的唯一实现点）。
 
     - 三态①：检索器未装配（None）→ 空 evidence（Run 正常继续，对齐其他
@@ -301,15 +302,15 @@ async def retrieve_run_knowledge(
     if knowledge_retrieval is None:
         if policy_requires_knowledge:
             raise _knowledge_error()
-        return ()
+        return None
     # Profile 策略是检索的开关：显式关闭（如 default 工作台档）时跳过装配期
     # 检索。知识问答的来源由检索工具路径投影（执行内核的 RAG 工具
     # sources 投影）；否则任意消息都会以原话做向量检索并投影弱相关来源。
     if profile_policy is not None and not policy_requires_knowledge:
-        return ()
+        return None
     query = user_input.strip()
     if not query:
-        return ()
+        return None
     try:
         result = await knowledge_retrieval.retrieve(
             RetrievalRequest(
@@ -342,7 +343,26 @@ async def retrieve_run_knowledge(
         if key in seen:
             raise _knowledge_error()  # 重复 evidence 不注入
         seen.add(key)
-    return tuple(evidence)
+    return result
+
+
+
+async def retrieve_run_knowledge(
+    *, knowledge_retrieval: Any | None,
+    profile_policy: AgentProfilePolicy | None,
+    user_input: str,
+    thread_id: str,
+    actor_user_id: str | None,
+) -> tuple[KnowledgeEvidence, ...]:
+    """兼容入口：仅返回 evidence 元组；需要主体匹配反馈时用 result 版本。"""
+    result = await retrieve_run_knowledge_result(
+        knowledge_retrieval=knowledge_retrieval,
+        profile_policy=profile_policy,
+        user_input=user_input,
+        thread_id=thread_id,
+        actor_user_id=actor_user_id,
+    )
+    return tuple(result.evidence) if result is not None else ()
 
 
 def assemble_run_context(

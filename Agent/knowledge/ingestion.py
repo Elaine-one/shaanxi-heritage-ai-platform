@@ -758,4 +758,9 @@ class PublishedCorpusKnowledgeRetriever:
             degraded_backends=result.degraded_backends,
             requested_mode=result.requested_mode,
             no_match=result.no_match,
+            match_status=result.match_status,
+            matched_subjects=result.matched_subjects,
+            missing_subjects=result.missing_subjects,
+            ambiguous_subjects=result.ambiguous_subjects,
+            feedback=result.feedback,
         )

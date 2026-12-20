@@ -294,6 +294,9 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
         except Exception:
             raise _knowledge_unavailable() from None
         matched = bool(result.evidence) and not result.no_match
+        match_status = result.match_status or ("matched" if matched else "no_match")
+        if not matched and match_status == "matched":
+            match_status = "no_match"
         raw_evidence = [item.model_dump(mode="json")
                         for item in result.evidence] if matched else []
         credibility = credibility_metadata_for_payload(raw_evidence)
@@ -303,14 +306,19 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
             "status": result.status.value,
             "degraded_backends": list(result.degraded_backends),
             "count": len(evidence),
-            "match_status": "matched" if matched else "no_match",
+            "match_status": match_status,
+            "matched_subjects": list(result.matched_subjects),
+            "missing_subjects": list(result.missing_subjects),
+            "ambiguous_subjects": list(result.ambiguous_subjects),
             "evidence": evidence,
             "fact_credibility": credibility,
         }
+        if result.feedback:
+            payload["feedback"] = result.feedback
         if matched:
             payload["verification_note"] = (
-                "知识库为平台已发布但未独立核验的资料；引用名称/级别/批次/归属时必须写明"
-                "“平台资料记录为…、尚未与官方名录独立核验”，不得直接断言为确定事实或官方认证。"
+                "知识库为平台已发布资料；名称/级别/批次/归属等字段若在核验注册表中已核验，"
+                "按核验值展示并保留来源；未核验字段已隐去，不得直接断言为确定事实或官方认证。"
                 "拿到可用证据就直接回答；本地资料缺少关键信息（如项目编号、保护单位、官方名录"
                 "级别/批次）或问题涉及时效/最新官方口径时，可用 internet_search/fetch_webpage 优先查 "
                 "ihchina.cn、政府/文旅官方做一次必要核对，并注明来源与查询日期；"
@@ -322,6 +330,16 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
                 "不要换措辞反复查询同一项目。如项目名明确或用户需要权威信息，可用 "
                 "internet_search/fetch_webpage 优先查 ihchina.cn、政府/文旅官方做一次补充核实，"
                 "注明来源与查询日期，区分平台资料与官方资料；仍查不到就收尾说明缺口。")
+        if match_status == "partial":
+            missing = "、".join(result.missing_subjects) or "部分主体"
+            payload["note"] = (
+                f"本次只检索到部分主体的证据，未覆盖：{missing}。请明确说明哪些主体已查到、"
+                "哪些本地资料库未覆盖，不要用已查到项目的资料代替缺失主体作答，也不要编造缺失主体信息。")
+        elif match_status == "ambiguous":
+            ambiguous = "、".join(result.ambiguous_subjects) or "该名称"
+            payload["note"] = (
+                f"检索到主体存在歧义：{ambiguous}。请列出可能对应的项目并请用户确认具体项目，"
+                "不要默认选择其中一个。")
         return payload
 
     return AsyncTool(descriptor, search_heritage_knowledge)
