@@ -36,8 +36,8 @@ def test_unverified_text_still_redacts_bracket_structure_and_health_origin():
     assert "张三" not in cleaned and "李四" not in cleaned
     assert cleaned.count(UNVERIFIED_INHERITORS_PLACEHOLDER) == 2
     # 括号与分隔符结构保留，不吞掉后续传承人
-    assert "张和平（省级代表性传承人：" in cleaned
-    assert "；张江（省级代表性传承人：" in cleaned
+    assert "〔人名未核验〕（省级代表性传承人：" in cleaned
+    assert "；〔人名未核验〕（省级代表性传承人：" in cleaned
     assert "））" in cleaned
     # 有“据传”归因的传说表述不被当作确定事实删除
     assert "据传该技艺起源于唐代" in cleaned
@@ -185,3 +185,49 @@ def test_payload_sanitization_is_idempotent_with_registry(tmp_path):
     assert "Ⅷ-8" in once["history"]
     assert twice["history"] == once["history"]
     assert twice["fact_credibility"]["status"] == "conflict"
+
+
+def test_record_sanitization_is_fully_idempotent_with_placeholder_metadata(tmp_path):
+    reg = _registry(tmp_path, {
+        "heritage-9": {
+            "fields": {
+                "official_number": {"status": "verified", "value": "Ⅷ-8"},
+                "health_claims": {"status": "unverified"},
+            },
+        },
+    })
+    record = {
+        "id": 9, "name": "某项目", "official_number": "Ⅷ-8",
+        "value": "长期食用可健脾养胃。",
+        "inheritors": "张三(省级传承人,1960年生)；李四(市级传承人)",
+        "description": "传承人张三长期从事制作。",
+    }
+    once = sanitize_heritage_record(record, heritage_id="heritage-9", registry=reg)
+    twice = sanitize_heritage_record(once, heritage_id="heritage-9", registry=reg)
+    assert twice == once
+
+
+def test_known_inheritor_names_are_redacted_from_narrative_only():
+    record = {
+        "id": 1, "name": "某项目",
+        "inheritors": "张三(省级传承人,1960年生)",
+        "description": "传承人张三制作作品。支持传承人收徒传艺。",
+    }
+    cleaned = sanitize_heritage_record(record, heritage_id="heritage-1", registry={})
+    assert "张三" not in cleaned["description"]
+    assert "〔人名未核验〕" in cleaned["description"]
+    # 非人名的普通“传承人”表述保留，避免整句误删。
+    assert "支持传承人收徒传艺" in cleaned["description"]
+    assert cleaned["inheritors"] == UNVERIFIED_INHERITORS_PLACEHOLDER
+
+
+def test_narrative_inheritor_names_are_redacted_in_rag_chunk():
+    text = (
+        "制作可使用竹、玉、牛皮、麻绳等材料。"
+        "传承人杨同喜制作九连环。2005年春节,杨同喜在西安庙会表演。"
+        "2024年杨同喜正式收徒王振华。"
+    )
+    cleaned = sanitize_heritage_text(text, heritage_id="heritage-13")
+    assert "杨同喜" not in cleaned and "王振华" not in cleaned
+    assert "牛皮、麻绳" in cleaned
+    assert "〔人名未核验〕" in cleaned

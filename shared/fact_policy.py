@@ -110,6 +110,128 @@ _INHERITORS = re.compile(
     r"|传承人\s*[:：]\s*)"
     r"(?P<value>[^\n；;。，,()（）.)）]+)"
 )
+# 语料小节标题【传承人】后的整行名单：用于 RAG chunk 等没有结构化字段的场景。
+_INHERITOR_SECTION = re.compile(
+    r"(?P<prefix>【(?:代表性)?传承人】)(?P<value>[^\n]*)"
+)
+UNVERIFIED_INHERITOR_NAME_PLACEHOLDER = "〔人名未核验〕"
+# 常见姓氏用于从结构化名单字段中识别姓名；只作为“可能为人名”的边界，
+# 最终仍以字段核验状态决定是否展示。
+_NAME_SURNAME_CHARS = (
+    "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章"
+    "云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳酆鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常"
+    "乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞"
+    "熊纪舒屈项祝董梁杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍"
+    "虞万支柯昝管卢莫经房裘缪干解应宗丁宣贲邓郁单杭洪包诸左石崔吉钮龚程嵇邢滑裴陆荣翁"
+    "荀羊於惠甄曲家封芮羿储靳汲邴糜松井段富巫乌焦巴弓牧隗山谷车侯宓蓬全郗班仰秋仲伊宫"
+    "宁仇栾暴甘钭厉戎祖武符刘景詹束龙叶幸司韶郜黎蓟薄印宿白怀蒲邰从鄂索咸籍赖卓蔺屠蒙"
+    "池乔阴郁胥能苍双闻莘党翟谭贡劳逄姬申扶堵冉宰郦雍却璩桑桂濮牛寿通边扈燕冀郏浦尚农"
+    "温别庄晏柴瞿阎充慕连茹习宦艾鱼容向古易慎戈廖庾终暨居衡步都耿满弘匡国文寇广禄阙东"
+    "欧殳沃利蔚越夔隆师巩厍聂晁勾敖融冷訾辛阚那简饶空曾毋沙乜养鞠须丰巢关蒯相查后荆红"
+    "游竺权逯盖益桓公雒缤寻肖"
+)
+_INHERITOR_NAME_STOP_SUFFIXES = frozenset("为是在的了等路村社班营庄寨县区市镇街巷户族鼓钗记传曲戏剧目会")
+_INHERITOR_NAME_STOPWORDS = frozenset({
+    "文旅", "扶持", "余人", "余名", "余种", "万元", "亿元", "余万人", "公里",
+    "平方米", "毫米", "千克", "从业", "从艺", "从艺者", "融合",
+    "融合提", "国家级", "省级", "市级", "县级", "传承", "保护", "发展", "建设",
+    "管理", "服务", "活动", "工作", "计划", "项目", "政策", "措施", "体系",
+    "队伍", "人才", "培训", "教学", "展示", "交流", "宣传", "推广", "创新",
+    "研究", "调查", "记录", "整理", "出版", "演出", "表演", "制作", "技艺",
+    "工艺", "文化", "产业", "单位", "基地", "中心", "博物馆", "工作室", "学校",
+    "学院", "协会", "公司", "工坊", "传承人", "代表性",
+})
+
+
+def _valid_inheritor_name(name: str) -> bool:
+    return bool(name) and name not in _INHERITOR_NAME_STOPWORDS and (
+        name[-1] not in _INHERITOR_NAME_STOP_SUFFIXES
+    )
+
+
+def _extract_inheritor_names(value: Any) -> tuple[str, ...]:
+    """从结构化传承人字段提取姓名候选（只用于文本降级，不改变字段值）。
+
+    只认条目开头或紧邻括号的姓名，避免把正文中的材料/器物词（如“牛皮、
+    麻绳”）误当成人名。
+    """
+    if isinstance(value, (list, tuple)):
+        text = "\n".join(str(item) for item in value if str(item or "").strip())
+    elif isinstance(value, str):
+        text = value
+    else:
+        return ()
+    names: list[str] = []
+    for part in re.split(r"[;；\n]", text):
+        part = part.strip()
+        if not part:
+            continue
+        stripped = re.sub(
+            r"^(?:早期|当代|另有|以及|其中|现有|现存)?(?:代表性)?(?:传承人|传人)?\s*[:：]?\s*",
+            "", part,
+        )
+        leading = re.match(
+            rf"^[{_NAME_SURNAME_CHARS}][\u4e00-\u9fa5]{{1,2}}"
+            rf"(?:[、，,][{_NAME_SURNAME_CHARS}][\u4e00-\u9fa5]{{1,2}})*"
+            rf"(?=[（(、，,;；\n]|等|$)",
+            stripped,
+        )
+        if leading:
+            names.extend(re.split(r"[、，,]", leading.group(0)))
+        names.extend(
+            match.group(1)
+            for match in re.finditer(
+                rf"(?<![\u4e00-\u9fa5])([{_NAME_SURNAME_CHARS}][\u4e00-\u9fa5]{{1,2}})(?=[（(])",
+                part,
+            )
+        )
+    cleaned: list[str] = []
+    for name in names:
+        if not _valid_inheritor_name(name):
+            continue
+        cleaned.append(name)
+    return tuple(dict.fromkeys(cleaned))
+
+
+def _redact_inheritor_names(text: str, names: tuple[str, ...] = (), *,
+                            extract: bool = False) -> str:
+    candidates = set(names)
+    if extract:
+        candidates.update(_extract_inheritor_names(text))
+    for name in sorted(candidates, key=len, reverse=True):
+        if name:
+            text = text.replace(name, UNVERIFIED_INHERITOR_NAME_PLACEHOLDER)
+    return text
+
+
+_INHERITOR_NARRATIVE_KEYWORD = re.compile(
+    r"传承人|传人|收徒|为徒|师从|弟子|学徒|老人|爱好者|工作人员|名艺人|艺人"
+)
+_INHERITOR_NAME_CANDIDATE = re.compile(
+    rf"(?P<prefix>^|[^\u4e00-\u9fa5]|传承人|传人|收徒|为徒|师从|弟子|学徒|老人|"
+    rf"爱好者|工作人员|名艺人|艺人)"
+    rf"(?P<name>[{_NAME_SURNAME_CHARS}][\u4e00-\u9fa5]{{1,2}})"
+    rf"(?=[^\u4e00-\u9fa5]|$|制作|学习|在|将|于|是|为|和|与|及|等|被|已|现|仍|也|"
+    rf"都|曾|把|从|对|向|年|岁|出|进|生|逝|收|师|演|创|开|任|获|用|做|会|能|让|给|到|同|的)"
+)
+
+
+def _extract_narrative_inheritor_names(text: str) -> tuple[str, ...]:
+    """从叙述句（含传承人/收徒/师从等关键词）提取姓名候选。
+
+    RAG chunk 不含结构化 ``inheritors`` 字段，正文里仍可能直接写人名；
+    仅扫描带传承语境的分句，避免把材料/地名等普通词误当姓名。
+    """
+    names: list[str] = []
+    for sentence in re.split(r"[。；;！？!?\n]", text):
+        if not sentence.strip() or not _INHERITOR_NARRATIVE_KEYWORD.search(sentence):
+            continue
+        for match in _INHERITOR_NAME_CANDIDATE.finditer(sentence):
+            name = match.group("name")
+            if _valid_inheritor_name(name):
+                names.append(name)
+    return tuple(dict.fromkeys(names))
+
 
 _HEALTH_CLAIM = re.compile(
     r"(?:有效率|治愈率|显效率|缓解率|改善率|"
@@ -475,7 +597,8 @@ def _field_state(project: ProjectVerification | None, name: str) -> FieldVerific
 def sanitize_heritage_text(text: Any, *, status: str = "unverified",
                            heritage_id: Any = None,
                            registry: VerificationRegistry | Mapping | None = None,
-                           fields: tuple[str, ...] | None = None) -> Any:
+                           fields: tuple[str, ...] | None = None,
+                           known_inheritors: tuple[str, ...] = ()) -> Any:
     """把模型可见文本中的未核验/冲突具体值替换为占位或官方核验值。
 
     - 未核验字段：替换为明确占位；
@@ -563,6 +686,19 @@ def sanitize_heritage_text(text: Any, *, status: str = "unverified",
         lambda match: match.group("prefix") + inheritors_display(match.group("value")),
         result,
     )
+    if inheritors.status != "verified":
+        # 结构化名单里的姓名可能散落在简介/历史等正文中；已降级字段的
+        # 人名同样不应在叙述文本里明文展示。RAG chunk 自带【传承人】
+        # 小节时，也从该小节提取姓名并替换。
+        result = _INHERITOR_SECTION.sub(
+            lambda match: match.group("prefix") + _redact_inheritor_names(
+                match.group("value"), extract=True),
+            result,
+        )
+        result = _redact_inheritor_names(result, known_inheritors)
+        result = _redact_inheritor_names(
+            result, _extract_narrative_inheritor_names(result),
+        )
     return _restore_sentinels(result, sentinels)
 
 
@@ -710,7 +846,20 @@ def _identity_meta(project: ProjectVerification | None) -> tuple[dict[str, Any],
     return identity, sources
 
 
+def _existing_credibility(unit: Mapping[str, Any]) -> dict[str, Any] | None:
+    """已降级载荷再次清洗时沿用原元数据，避免从占位文本重算导致状态翻转。"""
+    meta = unit.get("fact_credibility")
+    if isinstance(meta, Mapping) and str(meta.get("status") or "") in {
+        "verified", "partial", "conflict", "unverified",
+    }:
+        return dict(meta)
+    return None
+
+
 def _unit_metadata(unit: Mapping[str, Any], registry: VerificationRegistry) -> dict[str, Any]:
+    existing = _existing_credibility(unit)
+    if existing is not None:
+        return existing
     heritage_id = _unit_heritage_id(unit)
     project = registry.project(heritage_id)
     raw_text = "\n".join(_unit_strings(unit))
@@ -938,6 +1087,7 @@ def sanitize_heritage_payload(value: Any, *, key: str | None = None,
                               include_metadata: bool = True,
                               _nested: bool = False,
                               _heritage_id: str | None = None,
+                              _known_inheritors: tuple[str, ...] = (),
                               registry: VerificationRegistry | Mapping | None = None) -> Any:
     """递归降级/纠正图谱、RAG、API 载荷中的名录事实，返回可序列化新值。
 
@@ -948,6 +1098,11 @@ def sanitize_heritage_payload(value: Any, *, key: str | None = None,
     if isinstance(value, Mapping):
         unit_id = _unit_heritage_id(value) or _heritage_id
         project = reg.project(unit_id)
+        local_inheritors = (
+            _extract_inheritor_names(value.get("inheritors"))
+            if "inheritors" in value else ()
+        )
+        known_inheritors = tuple(dict.fromkeys((*_known_inheritors, *local_inheritors)))
         meta = None
         if include_metadata and not _nested and _is_heritage_unit(value):
             meta = credibility_metadata_for_payload(value, compact=compact_metadata, registry=reg)
@@ -963,7 +1118,7 @@ def sanitize_heritage_payload(value: Any, *, key: str | None = None,
             result[key_text] = sanitize_heritage_payload(
                 item_value, key=key_text, compact_metadata=compact_metadata,
                 include_metadata=include_metadata, _nested=True,
-                _heritage_id=unit_id, registry=reg,
+                _heritage_id=unit_id, _known_inheritors=known_inheritors, registry=reg,
             )
         if unit_id and _is_heritage_unit(result):
             _apply_identity_policy(result, project)
@@ -974,13 +1129,16 @@ def sanitize_heritage_payload(value: Any, *, key: str | None = None,
         return [sanitize_heritage_payload(
             item, key=key, compact_metadata=compact_metadata,
             include_metadata=include_metadata, _nested=True,
-            _heritage_id=_heritage_id, registry=reg,
+            _heritage_id=_heritage_id, _known_inheritors=_known_inheritors, registry=reg,
         ) for item in value]
     if isinstance(value, str):
         if key in _WHOLE_VALUE_KEYS:
             project = reg.project(_heritage_id)
             return _whole_value_display(value, _WHOLE_KEY_TO_FIELD[key], project)
-        return sanitize_heritage_text(value, heritage_id=_heritage_id, registry=reg)
+        return sanitize_heritage_text(
+            value, heritage_id=_heritage_id, registry=reg,
+            known_inheritors=_known_inheritors,
+        )
     return value
 
 
@@ -993,6 +1151,7 @@ def sanitize_heritage_record(record: Mapping[str, Any], *, heritage_id: Any = No
     if not unit_id and isinstance(raw.get("id"), (int, str)):
         unit_id = normalize_heritage_id(raw.get("id"))
     project = reg.project(unit_id)
+    known_inheritors = _extract_inheritor_names(raw.get("inheritors"))
     result: dict[str, Any] = {}
     for key, value in raw.items():
         key_text = str(key)
@@ -1001,10 +1160,14 @@ def sanitize_heritage_record(record: Mapping[str, Any], *, heritage_id: Any = No
         if key_text in _WHOLE_VALUE_KEYS and isinstance(value, (str, list, tuple)):
             result[key_text] = _whole_value_display(value, _WHOLE_KEY_TO_FIELD[key_text], project)
         elif isinstance(value, str):
-            result[key_text] = sanitize_heritage_text(value, heritage_id=unit_id, registry=reg)
+            result[key_text] = sanitize_heritage_text(
+                value, heritage_id=unit_id, registry=reg,
+                known_inheritors=known_inheritors,
+            )
         elif isinstance(value, (Mapping, list, tuple)):
             result[key_text] = sanitize_heritage_payload(
-                value, include_metadata=False, _heritage_id=unit_id, registry=reg,
+                value, include_metadata=False, _heritage_id=unit_id,
+                _known_inheritors=known_inheritors, registry=reg,
             )
         else:
             result[key_text] = value
