@@ -101,20 +101,47 @@ _PERIODIC_WEEKDAY = re.compile(r"(?:每周|每星期|周|星期)([一二三四�
 _WEEKDAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 
+_WEEKDAY_NUMBER = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4,
+                   "六": 5, "日": 6, "天": 6}
+
+
+def _periodic_clause_views(segment: str) -> list[str]:
+    """括号内容与主句分别解析，避免去掉括号时切断“周一至周三”或“每周一”的上下文。"""
+    text = str(segment or "")
+    inner = re.findall(r"[（(]([^（）()]*)[）)]", text)
+    outer = re.sub(r"[（(][^（）()]*[）)]", "", text)
+    return [outer, *inner]
+
+
 def _periodic_closed_weekdays(segment: str) -> set[str]:
-    """从闭馆子句提取周期停业日；顿号/及/至列举都纳入，且不跨“开放”子句。"""
+    """从闭馆子句提取周期停业日；支持顿号/及/至范围，括号内外分别判断。"""
     days: set[str] = set()
-    for clause in re.split(r"[，。；;,\n]", str(segment or "")):
-        for closure in _PERIODIC_CLOSED_WORD.finditer(clause):
-            prefix = clause[:closure.start()]
-            open_marks = [(prefix.rfind(token), token) for token in
-                          ("开放", "营业", "接待", "开馆", "正常")
-                          if prefix.rfind(token) >= 0]
-            if open_marks:
-                cut, token = max(open_marks)
-                prefix = prefix[cut + len(token):]
-            for match in _PERIODIC_WEEKDAY.finditer(prefix):
-                days.add("周" + match.group(1).replace("天", "日"))
+    for view in _periodic_clause_views(segment):
+        for clause in re.split(r"[，。；;,\n]", view):
+            if not _PERIODIC_CLOSED_WORD.search(clause):
+                continue
+            for closure in _PERIODIC_CLOSED_WORD.finditer(clause):
+                prefix = clause[:closure.start()]
+                open_marks = [(prefix.rfind(token), token) for token in
+                              ("开放", "营业", "接待", "开馆", "正常")
+                              if prefix.rfind(token) >= 0]
+                if open_marks:
+                    cut, token = max(open_marks)
+                    prefix = prefix[cut + len(token):]
+                tokens = list(_PERIODIC_WEEKDAY.finditer(prefix))
+                for index, match in enumerate(tokens):
+                    start = _WEEKDAY_NUMBER[match.group(1)]
+                    if index + 1 < len(tokens):
+                        next_match = tokens[index + 1]
+                        between = prefix[match.end():next_match.start()]
+                        if re.search(r"[至到]", between):
+                            end = _WEEKDAY_NUMBER[next_match.group(1)]
+                            span = (range(start, end + 1) if start <= end
+                                    else list(range(start, 7)) + list(range(0, end + 1)))
+                            for value in span:
+                                days.add(_WEEKDAY_NAMES[value])
+                            continue
+                    days.add(_WEEKDAY_NAMES[start])
     return days
 _RESERVATION_HINT = re.compile(r"(需预约|不接受预约|不接待散客|仅限团队)")
 _HANDS_ON_HINT = re.compile(r"(亲手|手作|手工|制作|体验课|工坊|研习|体验)")

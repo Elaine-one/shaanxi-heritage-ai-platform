@@ -374,6 +374,20 @@ def test_periodic_closed_weekdays_handles_listed_days_without_cross_sentence_lea
                                 "某某博物馆", "博物馆")
     assert _closed_evidence("某某博物馆周二至周日开放（周一闭馆）。", "2026-12-21",
                             "某某博物馆", "博物馆")
+    assert not _closed_evidence("某某博物馆周二至周日 09:00-17:00（周一闭馆）。",
+                                "2026-12-27", "某某博物馆", "博物馆")
+    assert _closed_evidence("某某博物馆周一至周三闭馆。", "2026-12-22",
+                            "某某博物馆", "博物馆")
+    assert not _closed_evidence("某某博物馆周一至周三闭馆。", "2026-12-24",
+                                "某某博物馆", "博物馆")
+    assert not _closed_evidence("某某博物馆每周一（法定节假日除外）闭馆。",
+                                "2026-12-22", "某某博物馆", "博物馆")
+    assert _closed_evidence("某某博物馆每周一（法定节假日除外）闭馆。",
+                            "2026-12-21", "某某博物馆", "博物馆")
+    assert _closed_evidence("某某博物馆周一（上午）至周三闭馆。", "2026-12-22",
+                            "某某博物馆", "博物馆")
+    assert not _closed_evidence("某某博物馆周一（上午）至周三闭馆。", "2026-12-24",
+                                "某某博物馆", "博物馆")
 
 
 def test_day_title_keeps_optional_experience_above_dining():
