@@ -234,3 +234,10 @@ def test_registry_inheritor_names_are_redacted_in_rag_chunk(tmp_path):
     assert "杨同喜" not in cleaned and "王振华" not in cleaned
     assert "牛皮、麻绳" in cleaned
     assert "〔人名未核验〕" in cleaned
+
+
+def test_unverified_inheritor_section_is_fail_closed_even_for_unparsed_names():
+    text = "【传承人】第一代(1921-1947年生):马有弟、马孝娃、马存弟、马虎哲等14人。"
+    cleaned = sanitize_heritage_text(text, heritage_id="heritage-4")
+    assert "马有弟" not in cleaned and "马孝娃" not in cleaned
+    assert cleaned.startswith("【传承人】" + UNVERIFIED_INHERITORS_PLACEHOLDER)

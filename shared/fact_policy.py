@@ -185,6 +185,17 @@ def _extract_inheritor_names(value: Any) -> tuple[str, ...]:
                 part,
             )
         )
+    # 叙述式名单：“第一代(1921-1947年生):马有弟、马孝娃…”等。
+    for match in re.finditer(
+        r"(?:第[一二三四五六七八九十百0-9]+代|传承人|传人)[^:：\n]{0,24}[:：]\s*([^\n。；;]+)",
+        text,
+    ):
+        for token in re.split(r"[、，,]", match.group(1)):
+            name = re.match(
+                rf"^\s*([{_NAME_SURNAME_CHARS}][\u4e00-\u9fa5]{{1,2}})", token,
+            )
+            if name:
+                names.append(name.group(1))
     cleaned: list[str] = []
     for name in names:
         if not _valid_inheritor_name(name):
@@ -193,11 +204,8 @@ def _extract_inheritor_names(value: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(cleaned))
 
 
-def _redact_inheritor_names(text: str, names: tuple[str, ...] = (), *,
-                            extract: bool = False) -> str:
+def _redact_inheritor_names(text: str, names: tuple[str, ...] = ()) -> str:
     candidates = set(names)
-    if extract:
-        candidates.update(_extract_inheritor_names(text))
     for name in sorted(candidates, key=len, reverse=True):
         if name:
             text = text.replace(name, UNVERIFIED_INHERITOR_NAME_PLACEHOLDER)
@@ -661,12 +669,11 @@ def sanitize_heritage_text(text: Any, *, status: str = "unverified",
         result,
     )
     if inheritors.status != "verified":
-        # 结构化名单里的姓名可能散落在简介/历史等正文中；已降级字段的
-        # 人名同样不应在叙述文本里明文展示。RAG chunk 自带【传承人】
-        # 小节时，也从该小节提取姓名并替换。
+        # 未核验传承人名单必须 fail-closed：RAG chunk 的【传承人】小节
+        # 可能使用任意叙述格式，不能依赖姓名抽取是否完整，整段按字段
+        # 策略替换为占位/官方核验值。
         result = _INHERITOR_SECTION.sub(
-            lambda match: match.group("prefix") + _redact_inheritor_names(
-                match.group("value"), extract=True),
+            lambda match: match.group("prefix") + inheritors_display(match.group("value")),
             result,
         )
         result = _redact_inheritor_names(
