@@ -77,6 +77,21 @@ function showErrorMessage(message) {
     }
 }
 
+function renderFactCredibilityNotice(meta) {
+    if (!meta || typeof meta !== 'object') return '';
+    const status = String(meta.status || 'unverified');
+    if (status === 'verified') return '';
+    const labels = {
+        conflict: '部分字段与官方记录不一致，已按核验来源展示或隐去原值。',
+        partial: '部分字段已按官方来源核验，其余未核验具体值已隐去。',
+        unverified: '平台资料尚未与官方名录独立核验，未核验具体值已隐去。',
+    };
+    const text = labels[status] || labels.unverified;
+    const verified = Array.isArray(meta.verified_fields) ? meta.verified_fields.length : 0;
+    const extra = verified ? ` 已核验字段：${verified} 项。` : '';
+    return `<div class="heritage-credibility-note" role="note">${escapeHtml(text + extra)}</div>`;
+}
+
 // 渲染项目详情
 function renderHeritageDetail(item) {
     console.log('开始渲染项目详情:', item.name);
@@ -109,7 +124,9 @@ function renderHeritageDetail(item) {
                     <div class="heritage-meta-item"><strong>级别:</strong> ${escapeHtml(item.level)}</div>
                     <div class="heritage-meta-item"><strong>类别:</strong> ${escapeHtml(item.category)}</div>
                     <div class="heritage-meta-item"><strong>地区:</strong> ${escapeHtml(item.region)}</div>
+                    ${item.official_name && item.official_name !== item.name ? `<div class="heritage-meta-item"><strong>官方名录名称:</strong> ${escapeHtml(item.official_name)}</div>` : ''}
                 </div>
+                ${renderFactCredibilityNotice(item.fact_credibility)}
             
                 <div class="heritage-description">
                     ${escapeHtml(item.description).replace(/\n/g, '<br>')}

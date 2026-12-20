@@ -26,6 +26,7 @@ class AdminImageURLField(serializers.CharField):
 
 
 class AdminHeritageSerializer(HeritageSerializer):
+    apply_fact_policy = False
     main_image_url = AdminImageURLField(max_length=500, required=False, allow_blank=True, allow_null=True)
     gallery_image_urls = serializers.ListField(child=AdminImageURLField(max_length=500), required=False, allow_empty=True)
     lat = serializers.FloatField(source='latitude', read_only=True)

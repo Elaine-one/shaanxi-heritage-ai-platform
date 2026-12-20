@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from shared.fact_policy import sanitize_heritage_record
 from ..models import Heritage, UserFavorite, UserHistory, News, Policy
 from ..creation_models import (
     UserCreation, CreationLike, CreationComment,
@@ -18,6 +19,9 @@ class HeritageSerializer(serializers.ModelSerializer):
     lat = serializers.FloatField(source='latitude')
     lng = serializers.FloatField(source='longitude')
 
+    #: 后台编辑接口继承本序列化器但关闭展示策略，避免把占位符写回数据库。
+    apply_fact_policy = True
+
     class Meta:
         model = Heritage
         # 更新字段列表以匹配 models.py 中的 Heritage 模型
@@ -30,6 +34,12 @@ class HeritageSerializer(serializers.ModelSerializer):
             'main_image_url',  # 添加主图片 URL
             'gallery_image_urls'  # 添加图库图片URL列表
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self.apply_fact_policy:
+            return data
+        return sanitize_heritage_record(data, heritage_id=f'heritage-{instance.pk}')
 
     def get_main_image_url(self, obj):
         """获取主图片的完整 URL，如果不存在则返回默认图片 URL"""

@@ -41,8 +41,9 @@ from Agent.domain.research.usability import (
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.domain.research.fact_credibility import (
-    UNVERIFIED_INHERITORS_PLACEHOLDER,
     UNVERIFIED_PROTECTION_PLACEHOLDER,
+    credibility_metadata_for_payload,
+    sanitize_heritage_record,
     sanitize_heritage_text,
 )
 from Agent.orchestration.place_scope import place_scope_from_records
@@ -465,13 +466,13 @@ def _smart_excerpt(text, limit: int = 140) -> str:
     return window.rstrip() + "…"
 
 
-def _rag_heritage_notes(content: str) -> list[dict]:
+def _rag_heritage_notes(content: str, heritage_id: str | None = None) -> list[dict]:
     """把 RAG 资料按【小节】转成可读摘录；无小节时保留一段摘要。
 
     未核验的编号/保护单位/传承人先降级为占位，报告不复述旧记录里的
-    错误具体值。
+    错误具体值；已核验字段按注册表正常展示。
     """
-    content = sanitize_heritage_text(str(content or ""))
+    content = sanitize_heritage_text(str(content or ""), heritage_id=heritage_id)
     normalized = re.sub(r"(?m)(^|\n)\s*([^【】\n]{1,14})】", r"\1【\2】", content)
     notes: list[dict] = []
     for match in re.finditer(r"【([^】]{1,14})】\s*([^【]+)", normalized):
@@ -495,7 +496,8 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     抽取或展示；protection_unit 只剩未核验占位时保持空。
     """
     provenance = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
-    content = sanitize_heritage_text(str(row.get("content") or ""))
+    raw_content = str(row.get("content") or "")
+    content = sanitize_heritage_text(raw_content, heritage_id=heritage_id)
     title = str(provenance.get("title") or "").strip()
     if not title:
         match = re.search(r"《([^》]{1,80})》", content[:200])
@@ -509,8 +511,15 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
         if key == "protection_unit" and UNVERIFIED_PROTECTION_PLACEHOLDER in value:
             value = ""
         facts[key] = value
+    if not facts.get("protection_unit"):
+        meta = credibility_metadata_for_payload(
+            {"heritage_id": heritage_id, "content": raw_content}, compact=True,
+        )
+        canonical = (meta.get("verified_values") or {}).get("protection_unit")
+        if isinstance(canonical, str) and canonical.strip():
+            facts["protection_unit"] = canonical.strip()
     facts["source"] = "rag_evidence"
-    notes = _rag_heritage_notes(content)
+    notes = _rag_heritage_notes(content, heritage_id=heritage_id)
     if notes:
         facts["notes"] = notes
     return facts
@@ -531,26 +540,29 @@ def _graph_heritage_rows(payload: Mapping) -> list:
 
 
 def _graph_heritage_fact(match: Mapping, heritage_id: str) -> dict:
+    sanitized = sanitize_heritage_record(dict(match), heritage_id=heritage_id)
+    meta = sanitized.get("fact_credibility") or {}
+
     def clean(key: str) -> str:
-        value = sanitize_heritage_text(str(match.get(key) or ""))
-        return str(value or "").strip()
+        return str(sanitized.get(key) or "").strip()
 
     info = {key: clean(key) for key in
             ("name", "level", "batch", "category", "region")}
-    # 整值名录断言字段按字段名降级：旧研究记录里可能是裸值（无
-    # “保护单位：”前缀），文本正则识别不到；渲染层没有核验状态可用，
-    # 宁可隐藏也不把未核验值当真实单位展示，边界由卡片 caveat 说明。
-    info["protection_unit"] = ""
+    info["protection_unit"] = clean("protection_unit")
+    if UNVERIFIED_PROTECTION_PLACEHOLDER in info["protection_unit"]:
+        info["protection_unit"] = ""
+    if not info["protection_unit"]:
+        canonical = (meta.get("verified_values") or {}).get("protection_unit")
+        if isinstance(canonical, str) and canonical.strip():
+            info["protection_unit"] = canonical.strip()
     info["heritage_id"] = heritage_id
     notes = []
     for field, label in _GRAPH_HERITAGE_NOTE_FIELDS:
         raw = str(match.get(field) or "")
         if field == "inheritors":
-            # 传承人名单同样是整值名录断言：按字段名降级为占位说明，
-            # 不复述旧记录里的具体名单。
-            text = UNVERIFIED_INHERITORS_PLACEHOLDER if raw.strip() else ""
+            text = clean("inheritors") if raw.strip() else ""
         else:
-            text = _smart_excerpt(sanitize_heritage_text(raw), 170)
+            text = _smart_excerpt(clean(field), 170)
         if text and text not in {note["text"] for note in notes}:
             notes.append({"label": label, "text": text})
     info["notes"] = notes
