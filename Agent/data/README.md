@@ -44,3 +44,27 @@ AGENT_DEV_KNOWLEDGE_MODEL_PATH=Agent/data/models/bge-small-zh
 - 新版知识索引持久化目录**不得**等于或位于 `legacy/chromadb` 内——`ChromaVectorIndex` 构造期 fail-closed 拒绝。
 - `legacy/chromadb` 是本地历史存档（不属于公开仓库数据边界）。只读守卫测试在**存档存在时**锁定文件集合与字节数，内容变化即判红；本地未保存该存档时测试自动 skip，不阻止干净环境运行测试。
 - 本目录除 `README.md` 外均为本地数据，不随公开仓库分发。
+
+## 私有基础数据包与离线恢复（仓库外）
+
+公开仓库只保留代码、迁移、契约、工具与合成测试数据；真实基础数据包、真实媒体、
+字段核验注册表与评测样本存放在仓库外私有目录，不进入 Git。
+
+- 原始快照（不可变 `raw_snapshot`，v0）：`<private>/base-data/snapshots/raw-v0/`，
+  含 `manifest.json`、`projects.jsonl` 与 `media/`（32 项目、178 个被引用媒体、210 个引用）；
+  内容哈希只由项目规范化 JSON 与媒体 path/size/sha256 决定。
+- 字段核验注册表：通过 `HERITAGE_VERIFICATION_REGISTRY` 指向私有 JSON；未配置时全部字段
+  按未核验降级。注册表/纠正建议集不覆盖当前业务库。
+- 实体目录（可选）：`AGENT_KNOWLEDGE_ENTITY_CATALOG` 指向私有实体/别名目录；未配置时
+  退化为旧的通用检索语义（不构建主体目录），不影响基础 RAG 可用性。
+- 恢复/部署命令（默认 dry-run；显式隔离目标，拒绝 `heritage_db`/`heritage_agent_v1`/当前索引）：
+  - `python -m Agent.scripts.base_data_pack validate --pack-dir <pack>`
+  - `python -m Agent.scripts.base_data_pack restore-media --pack-dir <pack> --target-media-dir <目标backend/media> --apply`（仅复制缺失文件，不覆盖不同内容）
+  - `python -m Agent.scripts.base_data_pack import --pack-dir <pack> --target-database <隔离库> --apply`
+  - `python -m Agent.scripts.base_data_pack rebuild-corpus --pack-dir <pack> --kb-database <隔离kb库> --chroma-dir <隔离目录> --corpus-id <id> --apply`
+  - `python -m Agent.scripts.base_data_pack verify --pack-dir <pack> --target-database <隔离库> --kb-database <隔离kb库> --chroma-dir <隔离目录> --corpus-id <id> [--neo4j-uri bolt://...]`
+  - `python -m Agent.scripts.base_data_pack publish --kb-database <隔离kb库> --chroma-dir <隔离目录> --corpus-id <id> --revision-id <旧ready revision> --apply`（回滚）
+  - 媒体文件按包内 `media/` 相对路径复制到目标 `backend/media/`；不要覆盖现有媒体。
+- 索引溯源（只读，输出到索引目录之外）：
+  `python -m Agent.scripts.index_provenance --persist-dir <索引目录> --collection <集合名> --model-path <BGE模型目录> --output <外部JSON>`
+  记录模型文件 SHA256、维度、500/50 切块参数与语料内容校验和；不修改索引。
