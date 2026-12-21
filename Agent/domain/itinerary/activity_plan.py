@@ -954,7 +954,8 @@ def _departure_checks(plan, route_durations):
     """核对当日活动与定时出发的衔接。留白不消耗假定时长，也不能抹掉已知时间下界。"""
     findings, windows = [], []
     for day in plan.days:
-        access = None
+        access = previous = None
+        approach = {}
         last_end = None
         location = None
         has_previous = False
@@ -982,6 +983,7 @@ def _departure_checks(plan, route_durations):
                 window = dict(day_index=day.day_index, departure=item.start_time,
                               stop=stop.name if stop else None, latest_arrival=_deadline(latest),
                               buffer_minutes=_FIXED_DEPARTURE_BUFFER_MINUTES, status="unverified")
+                window.update(approach)
                 windows.append(window)
                 limit = ""
                 if at_stop and access is not None:
@@ -989,7 +991,7 @@ def _departure_checks(plan, route_durations):
                     if arrival is not None:
                         minutes = arrival - access.start_minute
                         leave = _deadline(latest - minutes)
-                        window.update({"from": access.origin.name, "transfer_minutes": minutes,
+                        window.update({"transfer_minutes": minutes,
                                        "latest_leave": leave, "slack_minutes": latest - arrival})
                         limit = (f"按当前路线从「{access.origin.name}」最迟 {leave} 动身，"
                                  "另留步行、等车时间。")
@@ -1001,16 +1003,28 @@ def _departure_checks(plan, route_durations):
                         code="transfer_buffer_short", day_index=day.day_index,
                         activity_id=item.activity_id,
                         message=f"{label}，与前段安排衔接{timing}。{limit}请提前结束前段活动或调整班次，预留接驳及{buffer}时间。"))
-                elif not at_stop or not arrival_known:
+                elif not at_stop or not arrival_known or (access is not None and "latest_leave" not in window):
                     findings.append(Finding(
                         code="departure_access_unverified", day_index=day.day_index,
                         activity_id=item.activity_id,
                         message=f"{label}，到达出发地点的时间待核实。请核对接驳耗时，预留{buffer}时间，再确定前一项的结束时间。"))
-                elif access is None or "latest_leave" in window:
+                else:
                     window["status"] = "within_window"
             access = (item if item.kind == "transport" and item.origin is not None
                       and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES and not fixed_departure(item)
                       else None)
+            # 提供接驳之前的实际占用区间，改班次也不会消除前段重叠。
+            approach = {}
+            if access is not None:
+                approach = {"from": access.origin.name, "transfer_start": access.start_time}
+                if previous is not None:
+                    approach["previous_activity"] = previous.title
+                    prior_end = _effective_end(previous, route_durations)
+                    if prior_end is not None and prior_end < 1440:
+                        approach["previous_end"] = _deadline(prior_end)
+                        if access.start_minute is not None:
+                            approach["gap_before_transfer_minutes"] = access.start_minute - prior_end
+            previous = item
             end = _effective_end(item, route_durations)
             if end is not None:
                 last_end = max(last_end or 0, end)

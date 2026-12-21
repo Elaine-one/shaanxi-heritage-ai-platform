@@ -2325,6 +2325,22 @@ async def test_place_identity_branch_names_still_conflict(composition):
 
 
 @pytest.mark.asyncio
+async def test_regional_route_cannot_bind_to_a_specific_place(composition):
+    key = composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "甲市机场"},
+        result={"result": {"capability": {"state": "available"}, "duration_minutes": 21,
+                           "endpoints": {"origin": {"name": "西安", "precision": "exact"},
+                                         "destination": {"name": "甲市", "precision": "region"}}}})
+    denied = await submit(composition, "add", day_index=1, **transport(
+        "西安", "甲市机场", route_record_id=key, observation_ids=[key]))
+    assert not denied.ok and denied.details["kind"] == "route_endpoint_too_coarse"
+    result = await submit(composition, "add", day_index=1, **transport("西安", "甲市机场"))
+    assert result.ok, result.error_message
+    assert saved(composition, result).payload["days"][0]["items"][0]["route_record_id"] is None
+
+
+@pytest.mark.asyncio
 async def test_auto_route_skips_needs_clarification_and_keeps_unmeasured(composition):
     """查失败的路线记录（needs_clarification/无 capability）不得被自动绑定：
     无有效证据时交通保持未测量，编辑照常保存（修复毒化绑定）。"""

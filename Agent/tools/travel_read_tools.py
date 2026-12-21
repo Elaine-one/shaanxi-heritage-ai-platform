@@ -20,6 +20,7 @@ from Agent.domain.itinerary.travel_planning import (
     LocationSource,
     provider_unavailable_error,
 )
+from Agent.domain.research.usability import coarse_route_endpoint
 from Agent.runtime.tools import AsyncTool
 from Agent.tools import ReadToolBundle
 
@@ -226,6 +227,15 @@ def build_travel_read_tools(bundle):
                     return {"endpoint": "destination", **clarification,
                             "next_step": _clarification_step(destination)}
                 if attr == "route":
+                    endpoints = {"origin": serialize_provider_result(first),
+                                 "destination": serialize_provider_result(last)}
+                    side = coarse_route_endpoint(endpoints, origin, destination)
+                    if side:
+                        return {"status": "needs_clarification", "endpoint": side,
+                                "endpoints": endpoints,
+                                "next_step": ("地点只解析到行政区域，不能据此推算具体接驳。"
+                                              "用带区县的完整地点名重查，自驾也可用已核实的 POI 详情坐标。"
+                                              "无法定位时保留原地点，标明耗时待核实。")}
                     result = await provider.get_route(first, (last,), transport_mode=transport_mode)
                 else:
                     result = await provider.get_transit_options(first, last)

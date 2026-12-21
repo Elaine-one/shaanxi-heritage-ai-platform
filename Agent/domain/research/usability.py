@@ -15,7 +15,8 @@ from Agent.domain.itinerary.place_identity import (
 )
 
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
-            "place_coordinate_index", "route_endpoint_compatible",
+            "place_coordinate_index", "route_endpoint_compatible", "coarse_route_endpoint",
+            "route_precision_issue",
             "coordinate_evidence_rows", "coordinate_for_name", "coordinates_for_name",
             "record_evidence_texts", "record_evidence_text", "route_evidence_purpose",
             "COORDINATE_EVIDENCE_TOOLS"]
@@ -138,8 +139,30 @@ def route_capability_state(row):
 
 
 def route_observation_usable(row) -> bool:
-    """路线记录可用于绑定/校验的唯一判据（与显式校验同源，防漂移）。"""
+    """检查查询能力；绑定时另需校验目标、端点精度及方式。"""
     return route_capability_state(row) in {"available", "degraded"}
+
+
+def coarse_route_endpoint(endpoints, origin, destination):
+    """返回被降为行政范围的端点。区域同名/简称仍可用于区域间粗估。"""
+    if not isinstance(endpoints, Mapping):
+        return None
+    for side, expected in (("origin", origin), ("destination", destination)):
+        node = endpoints.get(side)
+        if not isinstance(node, Mapping) or not expected:
+            continue
+        name = node.get("name")
+        regional = str(node.get("precision") or "").lower() == "region"
+        # 旧记录有时只有解析地名。城市包含某个 POI 并不代表量到了该 POI。
+        if regional or (name and not parse_place_name(name).core):
+            area = node.get("admin_region") if regional else None
+            if place_relation(area or name, expected) != "same":
+                return side
+    return None
+
+
+def route_precision_issue(record, origin, destination):
+    return coarse_route_endpoint(_route_payload(record).get("endpoints"), origin, destination)
 
 
 def _endpoint_name(payload: Mapping, side: str, query: Mapping) -> str | None:
@@ -208,6 +231,9 @@ def place_coordinate_index(records) -> dict:
             query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
             place = query.get("place")
             location = result.get("location") if isinstance(result.get("location"), Mapping) else result
+            # 区域中心不能反向证明查询中的具体地点与该坐标同一。
+            if str(location.get("precision") or "").lower() == "region":
+                continue
             coord = _coord_text_from_location(location)
             resolved_name = location.get("name") if isinstance(location, Mapping) else None
             for name in (place, resolved_name):

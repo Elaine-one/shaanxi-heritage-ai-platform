@@ -23,6 +23,7 @@ from Agent.orchestration.professional_report import (
     render_professional_report_html,
 )
 from Agent.orchestration.simplified_report import (
+    point_route_durations,
     assessment_label,
     commentary_snapshot,
     edit_commentary,
@@ -50,13 +51,7 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
                          supplementary_conflicts=()) -> dict:
     """报告卡/工作台统一的待确认、未测量交通、待核实数量。"""
     fact = derive_return_fact(plan, (facts or {}).get("_place_scope"))
-    route_durations = {
-        row.get("activity_id"): row.get("duration_minutes")
-        for row in ((facts or {}).get("route") or {}).get("rows") or ()
-        if isinstance(row, Mapping)
-        and row.get("activity_id")
-        and row.get("duration_minutes") is not None
-    }
+    route_durations = point_route_durations(((facts or {}).get("route") or {}).get("rows"))
     rows = [item.model_dump() for item in plan.findings(
         return_fact=fact, route_durations=route_durations)]
     for row in ((facts or {}).get("route") or {}).get("route_time_conflicts") or ():

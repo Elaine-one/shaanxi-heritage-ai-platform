@@ -565,7 +565,9 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
                         "code": "route_unmeasured",
                         "day_index": day,
                         "activity_id": activity_id,
-                        "message": f"第 {day} 天「{title}」尚无有效路线测量依据",
+                        "message": (f"第 {day} 天「{title}」只定位到行政区域，需重查具体地点，不能据此推算到站时间"
+                                    if row.get("reason") == "route_endpoint_too_coarse"
+                                    else f"第 {day} 天「{title}」尚无有效路线测量依据"),
                         "category": finding_category("route_unmeasured"),
                     })
             for issue in report_prediction.get("route_time_conflicts") or ():

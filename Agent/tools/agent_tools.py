@@ -427,7 +427,7 @@ _HERITAGE_INTERESTS_GUIDANCE = (
 _ASK_USER_DESCRIPTION = (
     "需要用户补充关键信息时用提问卡；不要重复问已给出或已记录的条件。"
     "涉及定时出发时，按工作稿 delivery.departure_windows 逐项核对新方案；"
-    "latest_leave 是同起点同方式的最迟动身上限，另扣步行和等车，不能推荐超时或未核实的选项。"
+    "先看 previous_end 能否赶上新增活动，再按 latest_leave 倒推结束时间，另扣步行和等车。不能推荐超时或未核实的选项。"
     "缺多个条件时用 questions 一次问 2-4 题（一次提交全部答案）；只缺一个用 question。"
     "两种形态二选一，不要同时给。选项具体可点，开放问题 options 留空；多选题答案以「、」拼接。\n"
     "若问题对应规划字段，用 field 声明该字段名；系统自动记录能无歧义解析的单字段"

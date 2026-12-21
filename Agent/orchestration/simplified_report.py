@@ -35,7 +35,7 @@ from Agent.domain.itinerary.route_timing import (
     date_in_evidence, route_schedule_issues, schedule_evidence_issues,
 )
 from Agent.domain.research.usability import (
-    record_evidence_text, route_endpoint_compatible, route_evidence_purpose,
+    coarse_route_endpoint, record_evidence_text, route_endpoint_compatible, route_evidence_purpose,
     route_query_endpoints,
 )
 
@@ -152,6 +152,7 @@ _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
 _ROUTE_WARNING_TEXT = {
     "route_record_wrong_tool": "所引用的记录不是路线测量，未计入路线统计；出发前用导航确认即可。",
+    "route_endpoint_too_coarse": "路线仅定位到行政区域，具体地点间的耗时与距离待核实。",
     "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入路线统计；出发前用导航确认即可。",
     "route_record_mode_mismatch": "路线记录的交通方式与当前安排不一致，未计入路线统计；出发前用导航确认即可。",
     "route_record_unavailable": "路线查询当时没有可用结果，未计入路线统计；出发前用导航确认即可。",
@@ -748,6 +749,17 @@ def _plan_activity_texts(plan: ActivityPlan) -> list[str]:
     return texts
 
 
+def point_route_durations(rows):
+    """只用来源可核实、两端均定位到点的估算倒推接驳上限。"""
+    return {row["activity_id"]: row["duration_minutes"]
+            for row in rows or ()
+            if isinstance(row, Mapping) and row.get("activity_id")
+            and row.get("duration_minutes") is not None
+            and row.get("provenance") == "provider"
+            and all((row.get("endpoint_precision") or {}).get(side) in {"exact", "approximate"}
+                    for side in ("origin", "destination"))}
+
+
 def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict | None, str | None]:
     """验证一条交通路线记录；只有起终点/方式一致才返回距离。
 
@@ -773,6 +785,8 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
         return None, "route_record_mode_mismatch"
     origin = (item.get("origin") or {}).get("name")
     destination = (item.get("destination") or {}).get("name")
+    if coarse_route_endpoint(_record_payload(record).get("endpoints"), origin, destination):
+        return None, "route_endpoint_too_coarse"
     if not all(route_endpoint_compatible(recorded, expected, index=coordinate_index)
                for recorded, expected in ((endpoints_query.get("origin"), origin),
                                           (endpoints_query.get("destination"), destination))):
@@ -795,7 +809,7 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
     def _precision(side):
         node = endpoints.get(side) if isinstance(endpoints.get(side), Mapping) else {}
         value = node.get("precision")
-        return str(value) if isinstance(value, str) and value else "unknown"
+        return value.lower() if isinstance(value, str) and value else "unknown"
 
     return {"distance_km": distance, "duration_minutes": duration,
             "information_status": payload.get("information_status"),
@@ -1025,7 +1039,8 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
             lat = node.get("latitude", node.get("lat"))
             if name and lon not in (None, "") and lat not in (None, ""):
                 precision = str(node.get("precision") or "approximate")
-                add(name, lon, lat, precision, node.get("admin_region") or "")
+                if not coarse_route_endpoint({"origin": node}, name, None):
+                    add(name, lon, lat, precision, node.get("admin_region") or "")
     for day in plan.days:
         for item in day.items:
             if item.kind != "transport" or not item.route_record_id:
@@ -1341,7 +1356,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "rail_advisory_count": sum(
                       1 for row in advisory
                       if row.get("reason") == "rail_schedule_unverified"),
-                  "departure_issues": [row.model_dump() for row in departure_findings(plan, route_durations)],
+                  "departure_issues": [row.model_dump() for row in departure_findings(
+                      plan, point_route_durations(route_rows))],
                   "route_time_conflicts": route_time_conflicts,
                   "route_time_conflict_count": len(route_time_conflicts),
                   "region_level_only": region_level_only,

@@ -145,6 +145,8 @@ def _trip_facts_text(facts) -> str:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"
                 for row in unverified[:5]))
+    if any(row.get("reason") == "route_endpoint_too_coarse" for row in route.get("unverified") or ()):
+        parts.append("区域坐标不能代表具体地点。相关路段须重新定位，勿沿用旧稿中的车程、到站时间或赶车保证。")
     schedule_rows = route.get("schedule_rows") or []
     if schedule_rows:
         basis_labels = {"reference": "参考班次", "target_date": "目标日期班次",

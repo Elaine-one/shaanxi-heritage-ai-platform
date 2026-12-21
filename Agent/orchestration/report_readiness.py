@@ -16,6 +16,7 @@ from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.place_identity import normalize_coordinate_text
 from Agent.domain.research.usability import coordinate_evidence_rows, route_query_endpoints
 from Agent.orchestration.simplified_report import (
+    point_route_durations,
     assess_report,
     build_report_days,
     build_trip_facts,
@@ -343,13 +344,7 @@ def predict_report_readiness(plan_payload, research_records):
         "route_time_conflicts": list(
             ((facts.get("route") or {}).get("route_time_conflicts") or ())),
         "route_coverage": route_coverage_summary(facts),
-        "route_durations": {
-            row.get("activity_id"): row.get("duration_minutes")
-            for row in ((facts.get("route") or {}).get("rows") or ())
-            if isinstance(row, Mapping)
-            and row.get("activity_id")
-            and row.get("duration_minutes") is not None
-        },
+        "route_durations": point_route_durations((facts.get("route") or {}).get("rows")),
         "performance_unverified": [
             {
                 "day": day.get("day"),

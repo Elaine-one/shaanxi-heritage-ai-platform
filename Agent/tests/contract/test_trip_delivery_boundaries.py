@@ -113,6 +113,72 @@ def test_read_and_edit_receipts_show_latest_start_even_when_plan_is_feasible(sta
     assert window["status"] == ("tight" if slack < 0 else "within_window")
 
 
+@pytest.mark.parametrize("side", ["origin", "destination"])
+def test_region_measurement_never_sets_a_point_deadline(side):
+    from Agent.domain.itinerary.activity_plan import departure_windows
+    payload = _connection(wait=False)
+    items = payload["days"][0]["items"]
+    items.insert(0, _item("手作", "poi", place=_place("工坊"), start_time="15:00", duration_minutes=40))
+    endpoints = {"origin": {"name": "工坊", "precision": "exact"},
+                 "destination": {"name": "甲北站", "precision": "exact"}}
+    record = dict(record_id="r", tool_name="lookup_travel_route", provider_verified=True,
+                  query={"origin": "工坊", "destination": "甲北站"},
+                  result={"result": {"endpoints": endpoints, "duration_minutes": 31,
+                                     "capability": {"state": "available", "provider": "amap_route"}}})
+    plan = ActivityPlan.from_payload(payload)
+    exact = predict_report_readiness(payload, [record])
+    w, = departure_windows(plan, exact["route_durations"])
+    assert w["latest_leave"] == "15:59" and w["previous_end"] == "15:40"
+    assert w["gap_before_transfer_minutes"] == 0
+    unverified = predict_report_readiness(payload, [{**record, "provider_verified": False}])
+    assert not unverified["route_durations"]
+    endpoints[side].pop("precision")
+    assert not predict_report_readiness(payload, [record])["route_durations"]
+    endpoints[side] = {"name": "甲市", "precision": "region"}
+    facts = build_trip_facts(payload, [record])
+    assert facts["route"]["unverified"][0]["reason"] == "route_endpoint_too_coarse"
+    assert not facts["route"]["rows"]
+    prediction = predict_report_readiness(payload, [record])
+    w, = departure_windows(plan, prediction["route_durations"])
+    assert "latest_leave" not in w and w["status"] == "unverified"
+    assert w["previous_end"] == "15:40" and w["previous_activity"] == "手作"
+
+
+@pytest.mark.asyncio
+async def test_route_tool_declines_region_for_poi_before_requesting_distance():
+    from Agent.domain.itinerary.travel_planning import LocationPrecision, LocationRef, LocationSource
+    from Agent.tools.travel_read_tools import build_travel_read_tools
+
+    class Provider:
+        calls = 0
+
+        async def resolve_location(self, text, admin_hint=None):
+            return SimpleNamespace(location=LocationRef(
+                raw_text=text, name="甲市", admin_region="甲市",
+                precision=LocationPrecision.REGION, source=LocationSource.PROVIDER))
+
+        async def get_route(self, *args, **kwargs):
+            self.calls += 1
+            return {"duration_minutes": 20}
+
+    provider = Provider()
+    tools = build_travel_read_tools(SimpleNamespace(geocoding=provider, route=provider))
+    lookup = next(t.func for t in tools.tools if t.descriptor.name == "lookup_travel_route")
+    result = (await lookup(origin="甲市", destination="甲市美术馆"))["result"]
+    assert result["status"] == "needs_clarification" and result["endpoint"] == "destination"
+    assert "duration_minutes" not in result and provider.calls == 0
+    await lookup(origin="甲市", destination="甲市")
+    assert provider.calls == 1
+
+
+def test_regional_location_cannot_supply_coordinate_alias():
+    from Agent.domain.research.usability import place_coordinate_index
+    record = {"tool_name": "lookup_travel_location", "query": {"place": "甲市美术馆"},
+              "result": {"location": {"name": "甲市", "precision": "region",
+                                      "longitude": "110.123", "latitude": "32.456"}}}
+    assert "甲市美术馆" not in place_coordinate_index([record])
+
+
 def test_unmeasured_or_changed_endpoint_cannot_supply_latest_leave():
     from Agent.domain.itinerary.activity_plan import departure_windows
     payload = _connection(wait=False)

@@ -19,7 +19,7 @@ from Agent.domain.itinerary.activity_plan import (
 from Agent.domain.itinerary.route_timing import route_schedule_issues, schedule_evidence_issues
 from Agent.domain.research.usability import (coordinate_for_name, record_evidence_text,
     route_endpoint_compatible, route_evidence_purpose, route_observation_usable,
-    route_query_endpoints)
+    route_precision_issue, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -340,7 +340,8 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
             continue
         if query.get("transport_mode", "self_driving") != expected_mode:
             continue
-        candidates.append((row, route_query_endpoints(row)))
+        if not route_precision_issue(row, expected_origin, expected_dest):
+            candidates.append((row, route_query_endpoints(row)))
     matches, signatures = [], set()
     for row, endpoints in candidates:
         # 端点以 provider 实际解析结果为准：查询原文微调不算新查询，但
@@ -467,6 +468,13 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                     "origin": resolved.get("origin") or query.get("origin"),
                     "destination": resolved.get("destination") or query.get("destination"),
                     "transport_mode": query.get("transport_mode", "self_driving")}
+        side = route_precision_issue(record, item.origin.name, item.destination.name) if record else None
+        if side:
+            raise _error(ErrorCode.VALIDATION_ERROR,
+                "路线只定位到行政区域，无法证明具体地点间的接驳耗时。",
+                details={"kind": "route_endpoint_too_coarse", "endpoint": side,
+                         "expected": expected, "recorded": recorded,
+                         "next_step": "用完整地点名或已核实的自驾 POI 坐标重查；也可不绑定路线，保留原地点和待核实状态。"})
         not_applicable = (record is not None and record["tool_name"] == "lookup_travel_route"
                           and expected_mode is None)
         if (not record or record["tool_name"] != "lookup_travel_route"
@@ -584,6 +592,9 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
             result = record.get("result") if isinstance(record, Mapping) else {}
             payload = (result.get("result", result)
                        if isinstance(result, Mapping) else {})
+            if route_precision_issue(record, item.origin.name, item.destination.name):
+                # 旧稿可继续编辑，但旧的区域估算不能参与接驳时间校验。
+                continue
             if isinstance(payload, Mapping) and payload.get("duration_minutes") is not None:
                 durations[item.route_record_id] = payload.get("duration_minutes")
                 route_purposes[item.route_record_id] = route_evidence_purpose(record)
