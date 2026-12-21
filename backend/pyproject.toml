@@ -13,7 +13,6 @@ dependencies = [
     "Pillow>=10",
     "httpx>=0.25",
     "python-dotenv>=1.0",
-    "pypinyin>=0.55",
     "zhdate>=0.1",
     # Production WSGI server for the container image (Linux only).
     "gunicorn>=21; sys_platform != 'win32'",
