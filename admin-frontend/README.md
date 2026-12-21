@@ -5,7 +5,6 @@
 ![Vue](https://img.shields.io/badge/Vue-3.5.32-4FC08D?style=flat&logo=vue.js&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8.0.10-646CFF?style=flat&logo=vite&logoColor=white)
 ![Element Plus](https://img.shields.io/badge/Element%20Plus-2.14.0-409EFF?style=flat&logo=element&logoColor=white)
-![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-red.svg)
 
 </div>
 
@@ -290,9 +289,9 @@ location /api/ {
 
 ---
 
-## 📄 版权声明
+## 作品展示与授权
 
-**© 2025 版权所有** - 本项目仅用于个人作品集展示，**禁止任何形式的使用、修改、分发或商业利用**。
+本模块用于个人技术作品展示，欢迎浏览学习。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见[根目录权利声明](../LICENSE)。
 
 ---
 

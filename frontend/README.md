@@ -9,7 +9,6 @@
 ![HTML5](https://img.shields.io/badge/HTML5-E34F26?style=flat&logo=html5&logoColor=white)
 ![CSS3](https://img.shields.io/badge/CSS3-1572B6?style=flat&logo=css3&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-F7DF1E?style=flat&logo=javascript&logoColor=black)
-![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-red.svg)
 
 </div>
 
@@ -585,13 +584,9 @@ API.userProfile.uploadUserAvatar(file)  // 上传头像
 
 ---
 
-## 版权声明
+## 作品展示与授权
 
-**© 2025 版权所有** - 本项目仅用于个人作品集展示，**禁止任何形式的使用、修改、分发或商业利用**。
-
-- 本项目代码仅供学习和参考，不得用于任何实际项目
-- 未经授权，禁止复制或引用本项目的任何代码
-- 所有权利保留，侵权必究
+本模块用于个人技术作品展示，欢迎浏览学习。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见[根目录权利声明](../LICENSE)。
 
 ---
 

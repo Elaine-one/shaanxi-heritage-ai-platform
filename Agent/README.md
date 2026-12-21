@@ -2,6 +2,8 @@
 
 Agent 为非遗问答、旅行规划和 HTML 攻略提供对话服务。运行入口是 `Agent.bootstrap.dev_server`，HTTP/SSE 位于 `api_v1`，模型工具位于 `tools`。文档见 [v1.0 文档导航](docs/v1.0/README.md)。
 
+> 本模块用于个人技术作品展示，欢迎浏览学习。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见[根目录权利声明](../LICENSE)。
+
 ## 启动
 
 主运行方式是仓库根目录的 Docker Compose（见[根目录说明](../README.md)）。本地直接运行 Agent 仅用于开发调试，依赖用 [uv](https://docs.astral.sh/uv/) 管理（`pyproject.toml` + `uv.lock`），按 [.env.example](.env.example) 配置 `Agent/.env`：

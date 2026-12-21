@@ -9,7 +9,6 @@
 ![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)
 ![Django](https://img.shields.io/badge/Django-4.2-green.svg)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.134+-orange.svg)
-![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 ![GitHub Stars](https://img.shields.io/github/stars/Elaine-one/shaanxi-heritage-ai-platform?style=social)
 ![GitHub Forks](https://img.shields.io/github/forks/Elaine-one/shaanxi-heritage-ai-platform?style=social)
 
@@ -315,31 +314,6 @@ NEO4J_PASSWORD=...
 
 ***
 
-## 🤝 贡献指南
+## 作品展示与授权
 
-欢迎提交 Issue 和 Pull Request！
-
-1. Fork 本仓库
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建 Pull Request
-
-***
-
-## 📄 许可证
-
-本项目以 **GNU General Public License v3.0** 发布，见根目录 [`LICENSE`](LICENSE)。
-
-***
-
-## 📬 联系方式
-
-- **项目维护者**: elaine
-- **项目链接**: [GitHub Repository](https://github.com/Elaine-one/shaanxi-heritage-ai-platform)
-
-***
-
-<p align="center">
-  <sub>Built with ❤️ for Shaanxi Intangible Cultural Heritage</sub>
-</p>
+本项目用于个人技术作品展示，欢迎浏览学习。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见[根目录权利声明](LICENSE)。
