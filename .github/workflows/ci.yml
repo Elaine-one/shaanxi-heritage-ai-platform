@@ -25,8 +25,25 @@ jobs:
             test ! -e "$file"
             cp "$file.example" "$file"
           done
-          git check-ignore -q private-data/eval/entity_catalog.json
+          for path in private-data/eval/entity_catalog.json Agent/tests/e2e/test.env \
+              backend/media/new.jpg backend/staticfiles/probe.css docker/nginx/certs/privkey.pem; do
+            git check-ignore -q "$path"
+          done
           docker compose config --quiet
+      - name: Check local certificate setup on fresh and partial directories
+        run: |
+          certs="$(mktemp -d)"
+          trap 'rm -f "$certs"/{fullchain.pem,privkey.pem,original,saved.pem}; rmdir "$certs"' EXIT
+          bash scripts/generate-local-cert.sh "$certs"
+          openssl x509 -in "$certs/fullchain.pem" -noout -checkend 0
+          cp "$certs/privkey.pem" "$certs/original"
+          bash scripts/generate-local-cert.sh "$certs"
+          mv "$certs/fullchain.pem" "$certs/saved.pem"
+          if bash scripts/generate-local-cert.sh "$certs"; then
+            exit 1
+          fi
+          cmp "$certs/original" "$certs/privkey.pem"
+          test ! -e "$certs/fullchain.pem"
       - name: Check the effective Docker context without installing dependencies
         run: |
           mkdir -p Agent/.venv backend/admin_static private-data

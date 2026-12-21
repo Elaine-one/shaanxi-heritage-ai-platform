@@ -1,5 +1,8 @@
 # 环境变量文件
 .env*
+test.env
+test.env.*
+!test.env.example
 !.env.example
 !**/.env.example
 !**/.env.maintenance.example
@@ -44,7 +47,7 @@ nginx_logs/
 !/scripts/test_inheritor_parser.py
 # 部署辅助脚本（公开资产）：生成本机自签 TLS 证书
 !/scripts/generate-local-cert.sh
-# 工程结构重构工具（B07 结构批次；保留可复现的迁移过程与引用清单）
+# 工程结构迁移工具和引用清单
 !/scripts/refactor_structure/
 !/scripts/refactor_structure/**
 /backend/scripts/
@@ -57,13 +60,9 @@ __pycache__/
 
 # 文档
 docs/
-# 仅追踪 Agent v1.0 的版本化开发记录；基线文档继续忽略
+# 保留现有版本化资料，新增的内部研发记录默认不入库
 !Agent/docs/
 Agent/docs/*
-!Agent/docs/v1.0/
-!Agent/docs/v1.0/**
-# 设计与实施文档暂缓公开；本地保留，后续经明确验收后再移除此规则
-Agent/docs/v1.0/**
 
 # 测试缓存
 .pytest_cache/
@@ -104,6 +103,8 @@ dist/
 
 # Vue3 管理后台构建产物
 backend/admin_static/
+# Django collectstatic 输出
+/backend/staticfiles/
 
 # Node.js
 node_modules/

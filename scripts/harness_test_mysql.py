@@ -19,7 +19,10 @@ import pymysql
 
 def start(binary: Path, root: Path, port: int) -> None:
     root = root.resolve()
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    # The caller chooses the location. Keep credentials and database files private
+    # even if the new instance lives inside a checkout.
+    (root / ".gitignore").write_text("*\n", encoding="utf-8")
     data = root / "data"
     data.mkdir()
     with socket.socket() as sock:
