@@ -1,58 +1,43 @@
-# Agent/data —— 本地运行数据
+# Agent 运行数据与恢复
 
-本目录存放 **canonical Agent 的本地数据**（模型、索引、运行状态、旧系统存档）。
-分类依据是"**这份东西丢了会怎样**"：可重下 / 可重建 / 不可恢复 / 只回查。
+[Agent 服务](../README.md) · [配置模板](../.env.example) · [维护命令](../scripts/)
 
-`Agent/data/` 由 `.gitignore` 忽略（本地数据资产不随仓库分发）。公开仓库只包含 `Agent/data/README.md`；模型、语料索引、checkpoint、旧库存档等全部保持在本地，部署方按本文件说明自行准备或重建。
+本目录只跟踪说明文件。运行时状态、模型和检索索引由部署环境提供。恢复服务时，先区分可重建的知识资产与只能从备份恢复的用户状态。
 
-## 目录一览
+| 资产 | 配置 | 恢复条件 |
+| --- | --- | --- |
+| 本地嵌入模型 | `AGENT_DEV_KNOWLEDGE_MODEL_PATH` | 准备与索引匹配的模型版本 |
+| Chroma 索引 | `AGENT_DEV_KNOWLEDGE_PERSIST_DIR` | 需要语料来源、发布记录、嵌入模型与切块配置 |
+| 执行检查点 | `AGENT_CHECKPOINT_DB` | 从一致性备份恢复，业务资料无法还原挂起的对话执行状态 |
+| 个人偏好 | `AGENT_USER_MEMORY_DB` | 如启用本地持久化，需单独备份并限制访问 |
 
-| 目录 | 内容 | 体积 | 丢了会怎样 | 配置键 |
-|---|---|---|---|---|
-| `models/bge-small-zh/` | 本地 BGE 嵌入模型（CPU 推理） | ~92M | 可重新下载 | `AGENT_DEV_KNOWLEDGE_MODEL_PATH` |
-| `knowledge/canonical/` | 已发布语料的向量索引（Chroma，collection `kb-<revision_id>`） | ~2.8M | **可从 heritage_db 重建**（32 文档 / 142 chunk） | `AGENT_DEV_KNOWLEDGE_PERSIST_DIR` |
-| `runtime/checkpoint.db` | 挂起 Run 的持久化现场（langgraph checkpointer：`checkpoints` / `writes` 两表） | ~17M | **不可恢复**——挂起的 Run 现场丢失 | `AGENT_CHECKPOINT_DB` |
-| `reference/city_coords.json` | 城市经纬度对照表（68 城，`[纬度, 经度]`，本地数据，不入库） | 2.5K | 无代码引用；可按需自行重建 | 暂无 |
-| `legacy/` | 旧 Agent 栈数据**存档**（只回查，canonical 不读） | ~16M | 见 [`legacy/README.md`](legacy/README.md) | 无 |
+## 本地路径
 
-## 配置对应
+以下为从仓库根目录运行时的配置示例。Compose 会将本目录挂载到 Agent 容器，具体覆盖项见[服务配置](../../compose.yaml)。
 
-路径**只在** `Agent/.env` 与 `Agent/.env.example` 里出现，代码零硬编码（改动只需改这两处，改完重启进程生效）：
-
-```
+```dotenv
 AGENT_CHECKPOINT_DB=Agent/data/runtime/checkpoint.db
 AGENT_DEV_KNOWLEDGE_PERSIST_DIR=Agent/data/knowledge/canonical
 AGENT_DEV_KNOWLEDGE_MODEL_PATH=Agent/data/models/bge-small-zh
 ```
 
-相对路径以**仓库根目录**为基准 → 运维命令请从仓库根执行。
+启用知识检索还需配置 `AGENT_DEV_PUBLISHED_CORPUS_ID`。先按[维护指南](../README.md#知识查询与人工维护)核对发布状态，再检查对应集合与模型。仅有空目录或安装了依赖，无法提供检索结果。
 
-## 重建与恢复
+## 备份与恢复
 
-| 丢的东西 | 恢复方式 |
-|---|---|
-| 语料索引 `knowledge/canonical/` | `python -m Agent.scripts.sync_heritage_corpus sync --apply`（走 repair：下架 → 重建索引 → 重新发布，**revision 身份不变**） |
-| 图谱（不在此目录，在 Docker Neo4j） | `python -m Agent.scripts.sync_heritage_graph --apply` |
-| 嵌入模型 `models/`（若已下载） | 重新获取模型文件到该目录 |
-| `runtime/checkpoint.db` | **无法恢复**；重启服务后新的会话会生成新的现场，旧的挂起 Run 需重跑 |
+- 检查点使用 SQLite。优先采用 SQLite 一致性备份；离线复制前停止写入并核对 WAL 状态，避免遗漏尚未合并到主库的记录。
+- 向量索引可根据原始资料重建。重建前保留旧版本及发布信息，在隔离目录中先验证检索效果。历史归档 `legacy/chromadb` 不得用作新索引目录。
+- Neo4j 图谱独立存储，复制本目录不会备份图谱。图谱的同步与关系核对需要独立的维护权限。
 
-运维命令都在 `Agent/scripts/`（`python -m Agent.scripts.<name>`），**默认只读预览，写入必须显式 `--apply`**；每次运行追加留痕到 `Agent/logs/ops/*.jsonl`。
+## 私有基础数据包
 
-## 注意事项
+基础数据包包含清单、项目记录和媒体文件，独立于 Git 管理。使用 [base_data_pack](../scripts/base_data_pack.py) 前先核对目标库和目录。下面的命令只查看帮助。
 
-- **移动 `runtime/checkpoint.db` 必须连 `-wal` / `-shm` 一起移**。SQLite 靠文件名关联这三个文件，只移主库会损坏挂起现场。（正常关闭一次即会把 WAL 合并进主库并清理这两件套。）
-- 新版知识索引持久化目录**不得**等于或位于 `legacy/chromadb` 内——`ChromaVectorIndex` 构造期 fail-closed 拒绝。
-- `legacy/chromadb` 是本地历史存档（不属于公开仓库数据边界）。只读守卫测试在**存档存在时**锁定文件集合与字节数，内容变化即判红；本地未保存该存档时测试自动 skip，不阻止干净环境运行测试。
-- 本目录除 `README.md` 外均为本地数据，不随公开仓库分发。
+```bash
+python -m Agent.scripts.base_data_pack --help
+python -m Agent.scripts.index_provenance --help
+```
 
-## 私有基础数据包与离线恢复（仓库外）
-
-公开仓库只保留代码、迁移、契约、工具与合成测试数据；真实基础数据包、真实媒体、
-字段核验注册表与评测样本存放在仓库外私有目录，不进入 Git。
-
-- 原始快照（不可变 `raw_snapshot`，v0）：`<private>/base-data/snapshots/raw-v0/`，
-  含 `manifest.json`、`projects.jsonl` 与 `media/`（32 项目、178 个被引用媒体、210 个引用）；
-  内容哈希只由项目规范化 JSON 与媒体 path/size/sha256 决定。
 - 字段核验注册表：通过 `HERITAGE_VERIFICATION_REGISTRY` 指向私有 JSON；未配置时全部字段
   按未核验降级。注册表/纠正建议集不覆盖当前业务库。
 - 实体目录（可选）：`AGENT_KNOWLEDGE_ENTITY_CATALOG` 指向私有实体/别名目录；未配置时

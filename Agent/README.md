@@ -1,25 +1,23 @@
-# 陕西非遗 Agent
+# 非遗问答与旅行规划服务
 
-Agent 为非遗问答、旅行规划和 HTML 攻略提供对话服务。运行入口是 `Agent.bootstrap.dev_server`，HTTP/SSE 位于 `api_v1`，模型工具位于 `tools`。文档见 [v1.0 文档导航](docs/v1.0/README.md)。
+[平台总览](../README.md) · [业务服务](../backend/README.md) · [运行数据](data/README.md) · [测试指南](tests/README.md)
 
-> 本模块用于个人技术作品展示，欢迎浏览学习。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见[根目录权利声明](../LICENSE)。
+访客通过网站上的悬浮助手查询非遗资料。登录后，可以进入旅行工作台提出出行需求、调整行程并生成 HTML 攻略。FastAPI 提供请求和事件流接口，LangGraph 管理执行状态，用户身份由 Django 校验。
 
-## 启动
+## 本地开发
 
-主运行方式是仓库根目录的 Docker Compose（见[根目录说明](../README.md)）。本地直接运行 Agent 仅用于开发调试，依赖用 [uv](https://docs.astral.sh/uv/) 管理（`pyproject.toml` + `uv.lock`），按 [.env.example](.env.example) 配置 `Agent/.env`：
+完整部署见[整站启动](../README.md#快速开始)。单独调试服务时，使用 Python 3.11 和 uv，从仓库根目录运行。先准备 [Django 身份服务](../backend/README.md#本地开发)和 Agent 专用 MySQL 数据库。
 
 ```bash
-# 从仓库根执行（Agent 包位于仓库根下，不能在 Agent/ 目录直接 -m Agent...）
-uv sync --project Agent --extra knowledge   # 知识检索依赖（本地 BGE 嵌入 + Chroma）
-Agent/.venv/bin/python -m Agent.bootstrap.dev_server
+cp -n Agent/.env.example Agent/.env
+uv sync --project Agent --locked --group dev
 ```
 
-启动前准备：
+根据[配置模板](.env.example)填写模型参数，并通过 `AGENT_DB_HOST`、`AGENT_DB_PORT`、`AGENT_DB_USER`、`AGENT_DB_PASSWORD` 指定状态库连接。库名固定为 `heritage_agent_v1`，不能指向 Django 业务库。数据库参数见[配置读取器](infrastructure/persistence/config.py)。宿主机连接 Compose 中的 MySQL 时使用端口 3307。需要本地向量检索时，在同步命令末尾追加 `--extra knowledge`，并准备[模型和已发布索引](data/README.md)。
 
-- Django 网站与身份服务默认运行在 `127.0.0.1:8000`，按[根目录说明](../README.md)配置。
-- `AGENT_DB_*` 默认 `localhost:3306` + `heritage_agent_v1`，只需提供用户名与密码。
-- `LLM_*` 配置对话模型；地图、知识与图谱能力按配置启用。
-- 使用 RAG 时在本地准备已发布 collection 和 BGE 模型（数据资产不随仓库分发，见 [data/README.md](data/README.md)），然后取消 `Agent/.env` 中知识三键的注释；不配置时知识能力不装配、服务仍可启动。使用图谱时准备只读 Neo4j 连接。
+```bash
+uv run --project Agent --no-sync python -m Agent.bootstrap.dev_server
+```
 
 默认监听 8010：[API 文档](http://127.0.0.1:8010/api/v1/docs)、[live](http://127.0.0.1:8010/api/v1/health/live)、[ready](http://127.0.0.1:8010/api/v1/health/ready)。网站登录后进入[工作台](http://127.0.0.1:8000/pages/agent-workbench.html)。健康探针表示服务装配状态，供应方实际调用需单独验证。
 
@@ -40,6 +38,18 @@ Agent/.venv/bin/python -m Agent.bootstrap.dev_server
 
 ## 对话执行与规划交付
 
+```mermaid
+flowchart LR
+    ui["网站与工作台"] --> api["FastAPI"]
+    api --> run["执行内核"]
+    run --> read["检索与研究"]
+    run --> plan["行程工作稿"]
+    plan --> report["HTML 攻略"]
+    run -->|进度与提问| ui
+```
+
+模型按任务选择工具和提问时机。执行内核约束调用预算与权限，负责保存状态并处理恢复。工具返回的原始结果由[研究记录](tools/research_records.py)保留，供后续步骤核对。
+
 1. [HTTP 入口](api_v1/routes.py)校验登录和会话归属，为消息创建 Run。工作台通过 SSE 查看进度，通过 Transcript 恢复正文。
 2. [执行内核](runtime/loop/agent_kernel/steps.py)控制调用预算、工具调度、提问暂停和终止。[模型适配器](runtime/model_provider.py)处理供应方协议及用量，[上下文投影](context/step_context.py)为每次调用选取所需历史和研究引用。
 3. 规划工具保存带版本的工作稿。攻略以工作稿和出行条件版本为输入，发布后形成独立的 HTML 成果。对话、规划快照和下载入口读取对应的服务端结果。
@@ -50,7 +60,7 @@ Agent/.venv/bin/python -m Agent.bootstrap.dev_server
 
 浏览首页、名录、项目详情、地图、资讯、政策和论坛时，点击右下角的悬浮角色即可提问。找到相关资料后，可在回答下展开出处。旅行规划从个人中心进入工作台，需要登录。
 
-在线工具和规划消费者读取人工维护的知识资产：
+问答与规划共用以下查询能力：
 
 - `search_heritage_knowledge`：已发布语料的词面/向量召回、融合、去重及相关性筛选，返回可定位原文。
 - `query_heritage_graph`：固定参数化模板，读取项目详情、邻近、地域、类别/级别关联、传承人与师承路径。直线距离不代表车程；历史朝代关联不能直接证明起源年代。
@@ -58,7 +68,7 @@ Agent/.venv/bin/python -m Agent.bootstrap.dev_server
 
 复制 [.env.maintenance.example](.env.maintenance.example)为 `Agent/.env.maintenance`，配置业务库 SELECT 账号；需要时覆盖独立 Neo4j 写账号。该文件只由显式维护命令加载。Agent 状态库与业务资料库权限分开管理。
 
-从 Git 根目录预览：
+以下命令均在仓库根目录执行，`python` 指 Agent 虚拟环境中的解释器。先预览当前状态：
 
 ```powershell
 python -m Agent.scripts.sync_heritage_corpus status
@@ -66,7 +76,7 @@ python -m Agent.scripts.sync_heritage_graph
 python -m Agent.scripts.sync_heritage_graph --reconcile-current
 ```
 
-确认预览后执行：
+以下操作会写入索引或图谱。先核对目标和预览结果，仅执行本次维护所需的一项：
 
 ```powershell
 python -m Agent.scripts.sync_heritage_corpus sync --apply
@@ -90,10 +100,14 @@ python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/te
 
 | 现象 | 先检查 |
 | --- | --- |
-| 网站连接失败 | Django 代理、Agent live/ready、身份地址与登录状态 |
+| 网站连接失败 | Compose 检查 Nginx 路由，独立开发检查 Django 代理，再核对 Agent 就绪状态和登录身份 |
 | 模型额度或鉴权失败 | 当前有效模型配置、厂商额度及端点；修改后重启 |
 | 知识能力不可用 | 发布指针、collection、本地模型路径、Neo4j 可达性 |
 | 成功但证据为空 | 语料覆盖与相关性；先测召回，再查回答模型 |
 | 更新后内容仍旧 | 是否实际人工同步/发布；新 Run 会重读，已保存历史记录保持原样 |
 
-行为约束见[知识访问与人工发布契约](docs/v1.0/05-正式规格/知识访问与人工发布契约.md)。
+进一步阅读：[技能组织](skills/README.md) · [测试说明](tests/README.md) · [知识访问与人工发布契约](docs/v1.0/05-正式规格/知识访问与人工发布契约.md)。
+
+## 授权
+
+本模块用于作品展示。使用范围与例外见[根目录权利声明](../LICENSE)，第三方内容适用各自条款。

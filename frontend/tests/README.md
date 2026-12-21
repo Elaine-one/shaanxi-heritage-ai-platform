@@ -1,13 +1,27 @@
-# 新闻与政策浏览量回归
+# 访客网站测试
 
-使用 Node.js 内置测试运行器，无额外 npm 依赖。在项目根目录运行：
+[访客网站](../README.md) · [持续集成](../../.github/workflows/ci.yml)
+
+在仓库根目录使用 Node.js 22 和 Bash 执行。测试使用 Node 内置运行器，无需构建前端或启动 Django。
+
+```bash
+node --test frontend/tests/unit/*.test.cjs
+```
+
+## 按问题选择测试
+
+| 需要验证的行为 | 测试入口 |
+| --- | --- |
+| 资讯和政策的重复点击、响应乱序、计数同步 | [浏览量](unit/view-counts.test.cjs) |
+| 地图展示和筛选控件 | [地图](unit/heritage-map.test.cjs)、[下拉选项](unit/unified-select.test.cjs) |
+| 论坛详情与作品管理 | [帖子详情](unit/forum-detail-surface.test.cjs)、[创作中心](unit/creation-center.test.cjs) |
+| 流式消息、历史恢复和工作稿同步 | [事件流](unit/sse-stream.test.cjs)、[记录合并](unit/transcript-merge.test.cjs)、[工作稿](unit/planning-draft-sync.test.cjs) |
+| 攻略交付 | [会话状态](unit/report-session.test.cjs)、[下载](unit/report-download.test.cjs) |
+
+只运行一组测试时，将通配符换成文件路径，例如：
 
 ```bash
 node --test frontend/tests/unit/view-counts.test.cjs
 ```
 
-测试运行真实 `NewsPage`、`PolicyPage` 类，隔离 DOM、网络和计时器；覆盖连续点击只发一次请求、明确关闭后重新阅读、关闭后迟到响应不重开、请求乱序、各处计数同步、迟到列表不覆盖新计数，以及接口失败提示和重试。测试不启动服务、不写业务数据库。
-
-2026-10-03 验证：20 项通过。另用临时静态服务器加载现有 HTML，在无界面 Edge 中验证实际普通卡片、推荐卡片、头条入口、关闭/重开、刷新和错误提示；API 返回隔离测试数据，无页面脚本异常。该浏览器检查不代表真实后端服务与业务数据库的端到端验收。
-
-本次未修改 HTML、CSS、字体、配色、布局或预览样式。
+单元测试通过替身或静态检查验证页面逻辑。涉及真实 Cookie、地图 SDK、跨页跳转、移动端布局或文件下载的改动，需要在浏览器中再验证对应流程。管理后台使用[独立测试入口](../../admin-frontend/README.md#测试与构建)。

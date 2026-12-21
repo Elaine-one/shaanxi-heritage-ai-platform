@@ -78,7 +78,7 @@ cp -n Agent/.env.example Agent/.env
 | [业务服务](backend/.env.example) | Django 签名密钥、站点域名、地图和邮件服务 |
 | [Agent 服务](Agent/.env.example) | 模型接口、地图与天气服务、知识检索配置 |
 
-启动前请设置独立的服务口令和 Django 签名密钥，按需填写外部服务凭据。已有配置文件不会被上述命令覆盖。
+启动前请设置独立的服务口令和 Django 签名密钥。Django 要求 `BAIDU_MAP_AK` 非空，地图展示还需有效的密钥和匹配的域名配置。对话功能需要可用的模型接口。已有配置文件不会被上述命令覆盖。
 
 ### 2. 构建管理后台并启动服务
 
@@ -101,6 +101,8 @@ docker compose up --build
 | [`backend/`](backend/) | [业务服务](backend/README.md) | Django、Django REST Framework、MySQL、Redis |
 | [`admin-frontend/`](admin-frontend/) | [管理后台](admin-frontend/README.md) | Vue 3、Vite、Pinia、Element Plus |
 | [`Agent/`](Agent/) | [智能助手与旅行规划](Agent/README.md) | FastAPI、LangGraph、Chroma、Neo4j |
+
+[访客端测试](frontend/tests/README.md) · [后端测试](backend/README.md#测试) · [管理端测试](admin-frontend/README.md#测试与构建) · [Agent 测试](Agent/tests/README.md)
 
 [部署配置](compose.yaml) · [Nginx 路由](docker/nginx/locations.conf) · [共享数据核验规则](shared/fact_policy.py) · [持续集成与测试](.github/workflows/ci.yml)
 

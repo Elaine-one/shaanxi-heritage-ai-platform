@@ -1,308 +1,50 @@
-# 🖥️ 陕西非遗管理后台（Vue3）
+# 管理后台
 
-<div align="center">
+[平台总览](../README.md) · [业务服务](../backend/README.md) · [访客网站](../frontend/README.md)
 
-![Vue](https://img.shields.io/badge/Vue-3.5.32-4FC08D?style=flat&logo=vue.js&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-8.0.10-646CFF?style=flat&logo=vite&logoColor=white)
-![Element Plus](https://img.shields.io/badge/Element%20Plus-2.14.0-409EFF?style=flat&logo=element&logoColor=white)
+管理后台使用 Vue 3、Vite、Pinia 和 Element Plus，面向平台管理人员。入口为 `/vue-admin/`，与 Django 自带的 `/admin/` 分开。
 
-</div>
+## 运行方式
 
----
+| 场景 | 访问入口 | 后端连接 |
+| --- | --- | --- |
+| 整站运行 | [https://localhost/vue-admin/](https://localhost/vue-admin/) | Nginx 分发静态资源并转发 API |
+| 前端开发 | [http://localhost:3000/vue-admin/](http://localhost:3000/vue-admin/) | Vite 将 `/api`、`/media`、`/static` 代理到 `http://localhost:8000` |
 
-## 📖 项目概述
-
-基于 **Vue 3.5** + **Vite 8.0** + **Element Plus 2.14** 构建的现代化管理后台前端，替代 Django Admin 界面，提供直观友好的管理操作界面。
-
----
-
-## ✨ 核心功能
-
-| 功能 | 说明 |
-|:---|:---|
-| 🔐 **管理员认证** | 用户名密码登录、Session + Cookie 认证、速率限制 |
-| 📊 **仪表盘** | 统计数据展示、操作记录、快捷操作入口 |
-| 👥 **用户管理** | 用户列表、创建用户、编辑信息、重置密码 |
-| 🏛️ **非遗管理** | 非遗项目 CRUD、分类筛选、搜索 |
-| 📰 **资讯政策** | 新闻资讯管理、政策法规管理 |
-| 💬 **论坛管理** | 帖子管理、标签管理、公告管理、版规管理、举报处理 |
-| 🎨 **创作管理** | 用户创作内容审核、状态管理 |
-| 📝 **操作日志** | 管理操作记录、Django Admin 日志合并展示 |
-
----
-
-## 🎨 UI 特性
-
-| 特性 | 说明 |
-|:---|:---|
-| 🏮 **传统文化风格** | 朱砂红 + 金色主题，中国印章风格图标 |
-| 📜 **滚动条美化** | 自定义滚动条样式，平滑滚动效果 |
-| 🌙 **暗色侧边栏** | 护眼暗色导航，金色高亮 |
-| 📱 **响应式布局** | 适配不同屏幕尺寸 |
-| ⚡ **Element Plus** | 丰富的 UI 组件，开箱即用 |
-
----
-
-## 🏗️ 技术架构
-
-### 技术栈
-
-| 类别 | 技术 |
-|:---|:---|
-| **框架** | Vue 3.5.32 |
-| **构建工具** | Vite 8.0.10 |
-| **UI 组件** | Element Plus 2.14.0 |
-| **状态管理** | Pinia 3.0.4 |
-| **路由** | Vue Router 4.6.4 |
-| **HTTP 客户端** | Axios 1.16.0 |
-| **样式** | SCSS + CSS Variables |
-| **图标** | Element Plus Icons |
-
----
-
-## 📂 项目结构
-
-```
-admin-frontend/
-├── public/                     # 📁 静态资源
-│   ├── favicon.svg            # 网站图标（印章风格）
-│   └── icons.svg              # Element Plus 图标集合
-│
-├── src/
-│   ├── api/                   # 🔌 API 接口封装
-│   │   ├── admin.js           # 管理后台 API
-│   │   ├── auth.js            # 认证 API
-│   │   ├── heritage.js        # 非遗 API
-│   │   ├── news.js            # 新闻 API
-│   │   ├── policy.js          # 政策 API
-│   │   ├── forum.js           # 论坛 API
-│   │   ├── creation.js        # 创作 API
-│   │   ├── user.js            # 用户 API
-│   │   └── request.js         # Axios 实例配置
-│   │
-│   ├── layouts/               # 📐 布局组件
-│   │   ├── AdminLayout.vue    # 主布局
-│   │   ├── Header.vue         # 顶部导航
-│   │   └── Sidebar.vue        # 侧边栏菜单
-│   │
-│   ├── router/                # 🛤️ 路由配置
-│   │   └── index.js
-│   │
-│   ├── stores/                # 📦 状态管理
-│   │   ├── app.js             # 应用状态
-│   │   └── auth.js            # 认证状态
-│   │
-│   ├── styles/                # 🎨 全局样式
-│   │   └── element-override.scss  # Element Plus 主题覆盖
-│   │
-│   ├── utils/                 # 🔧 工具函数
-│   │   ├── csrf.js            # CSRF Token 处理
-│   │   └── format.js          # 格式化工具
-│   │
-│   ├── views/                 # 📄 页面组件
-│   │   ├── dashboard/
-│   │   │   └── DashboardView.vue
-│   │   ├── heritage/
-│   │   │   ├── HeritageList.vue
-│   │   │   └── HeritageDetail.vue
-│   │   ├── news/
-│   │   │   ├── NewsList.vue
-│   │   │   └── NewsDetail.vue
-│   │   ├── policy/
-│   │   │   ├── PolicyList.vue
-│   │   │   └── PolicyDetail.vue
-│   │   ├── forum/
-│   │   │   ├── PostList.vue
-│   │   │   ├── TagList.vue
-│   │   │   ├── AnnouncementList.vue
-│   │   │   ├── RuleList.vue
-│   │   │   └── ReportList.vue
-│   │   ├── creation/
-│   │   │   ├── CreationList.vue
-│   │   │   └── CreationDetail.vue
-│   │   ├── user/
-│   │   │   ├── UserList.vue
-│   │   │   └── UserDetail.vue
-│   │   └── login/
-│   │       └── LoginView.vue
-│   │
-│   ├── App.vue                # 根组件
-│   └── main.js                # 入口文件
-│
-├── index.html                 # HTML 入口
-├── vite.config.js             # Vite 配置
-├── package.json               # 依赖配置
-└── README.md                  # 项目文档
-```
-
----
-
-## 🚀 快速开始
-
-### 环境要求
-
-| 组件 | 版本 | 用途 |
-|:---|:---|:---|
-| Node.js | 18.0+ | 运行环境 |
-| npm | 9.0+ | 包管理器 |
-
-### 安装依赖
+本地开发需要 Node.js 22、npm 和可用的 [Django 服务](../backend/README.md#本地开发)。从仓库根目录进入本模块。
 
 ```bash
 cd admin-frontend
-npm install
-```
-
-### 开发模式
-
-```bash
+npm ci
 npm run dev
 ```
 
-访问 http://localhost:3000
+[Vite 配置](vite.config.js)默认连接独立运行的 Django。Compose 将 Django 映射到宿主机的 `8001` 端口。使用 Compose 时优先从整站入口访问；若要同时使用热更新，需将三个代理目标指向实际的后端地址。
 
-### 构建生产版本
+## 功能与目录
+
+| 功能 | 代码入口 |
+| --- | --- |
+| 工作台和统计概览 | [Dashboard](src/views/dashboard/DashboardView.vue) |
+| 非遗项目、资讯与政策维护 | [名录](src/views/heritage/)、[新闻](src/views/news/)、[政策](src/views/policy/) |
+| 作品审核与社区治理 | [用户创作](src/views/creation/)、[论坛、举报与公告](src/views/forum/) |
+| 用户与账号 | [用户管理](src/views/user/)、[登录状态](src/stores/auth.js) |
+
+## 会话与权限
+
+[路由守卫](src/router/index.js)在进入受保护页面前恢复登录信息并检查管理身份。[请求客户端](src/api/request.js)携带会话和 CSRF 信息，后端独立检查权限。若登录后被重定向，检查账号的管理权限、请求命中的后端及浏览器是否发送会话 Cookie。
+
+## 测试与构建
+
+在 `admin-frontend/` 下执行：
 
 ```bash
+npm test
 npm run build
 ```
 
-构建产物自动输出到 `../backend/admin_static/`
+[测试](tests/)覆盖接口响应、表单、富文本与工作台等行为。构建会清空并重新生成 `backend/admin_static/`，请勿在该目录存放手工维护的文件。整站入口显示旧页面时，检查构建时间和 Nginx 挂载目录。
 
-### 预览构建结果
+## 授权
 
-```bash
-npm run preview
-```
-
----
-
-## 📡 API 端点
-
-### 认证接口
-
-| 端点 | 方法 | 描述 |
-|:---|:---:|:---|
-| `/api/admin/login/` | POST | 管理员登录（速率限制 5次/分钟/IP） |
-
-### 统计 & 日志接口
-
-| 端点 | 方法 | 描述 |
-|:---|:---:|:---|
-| `/api/admin/stats/` | GET | 获取统计数据 |
-| `/api/admin/operation-logs/` | GET | 操作记录列表（合并 Django LogEntry） |
-
-### 用户管理接口
-
-| 端点 | 方法 | 描述 |
-|:---|:---:|:---|
-| `/api/admin/users/` | GET | 用户列表（支持搜索、筛选、分页） |
-| `/api/admin/users/create/` | POST | 创建用户 |
-| `/api/admin/users/{id}/` | GET/PATCH | 用户详情/更新 |
-| `/api/admin/users/{id}/reset-password/` | POST | 重置用户密码 |
-
-### 论坛管理接口
-
-| 端点 | 方法 | 描述 |
-|:---|:---:|:---|
-| `/api/admin/forum/posts/` | GET | 帖子列表（所有状态） |
-| `/api/admin/forum/posts/{id}/` | GET/PATCH/DELETE | 帖子详情/状态变更/删除 |
-| `/api/admin/forum/tags/` | GET/POST | 标签列表/创建 |
-| `/api/admin/forum/tags/{id}/` | GET/PUT/DELETE | 标签详情/更新/删除 |
-| `/api/admin/forum/announcements/` | GET/POST | 公告列表/创建 |
-| `/api/admin/forum/rules/` | GET/POST | 版规列表/创建 |
-| `/api/admin/forum/reports/` | GET | 举报列表 |
-| `/api/admin/forum/reports/{id}/` | GET/PATCH | 举报详情/处理 |
-
-### 创作管理接口
-
-| 端点 | 方法 | 描述 |
-|:---|:---:|:---|
-| `/api/admin/creations/` | GET | 创作列表（支持类型、状态筛选） |
-| `/api/admin/creations/{id}/` | GET/PATCH/DELETE | 创作详情/状态变更/删除 |
-
----
-
-## 🔐 安全特性
-
-| 特性 | 说明 |
-|:---|:---|
-| **CSRF 防护** | 自动获取并注入 CSRF Token |
-| **登录速率限制** | 5次/分钟/IP，超限返回 429 |
-| **权限分级** | 超级管理员 > 管理员 > 普通用户 |
-| **is_staff 保护** | 仅超级管理员可修改用户的 is_staff 字段 |
-| **操作日志** | 所有写操作自动记录到 AdminOperationLog |
-
----
-
-## 📦 部署说明
-
-### 开发环境
-
-前端运行在 `localhost:3000`，通过 Vite proxy 代理请求到 Django 后端 `localhost:8000`。
-
-### 生产环境
-
-1. 执行 `npm run build` 构建前端
-2. 构建产物自动输出到 `backend/admin_static/`
-3. Django 通过静态文件配置提供服务
-4. 访问 `http://your-domain/vue-admin/`
-
-### Nginx 配置示例
-
-```nginx
-location /vue-admin/ {
-    alias /path/to/backend/admin_static/;
-    try_files $uri $uri/ /vue-admin/index.html;
-}
-
-location /api/ {
-    proxy_pass http://127.0.0.1:8000;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-}
-```
-
----
-
-## 📝 更新日志
-
-### v1.0.0 (2026-05-12)
-
-- ✨ 初始版本发布
-- ✅ 完成所有核心管理功能
-- 🎨 实现中国传统文化风格 UI
-- 📝 添加操作日志记录（AdminOperationLog）
-- 🐛 修复前端收藏功能分页数据解析问题
-- 🧹 清理数据库中残留的 TravelPlan 幽灵表
-- 🎨 美化滚动条样式，新增印章风格 favicon 图标
-
----
-
-## 🔗 相关链接
-
-- [Vue 3 文档](https://vuejs.org/)
-- [Element Plus 文档](https://element-plus.org/)
-- [Vite 文档](https://vitejs.dev/)
-- [Pinia 文档](https://pinia.vuejs.org/)
-- [Vue Router 文档](https://router.vuejs.org/)
-
----
-
-## 作品展示与授权
-
-本模块用于个人技术作品展示，欢迎浏览学习。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见[根目录权利声明](../LICENSE)。
-
----
-
-## 📬 联系方式
-
-- **项目维护者**: elaine
-- **邮箱**: l2135772908@gmail.com
-- **项目链接**: [GitHub Repository](https://github.com/Elaine-one/shaanxi-heritage-ai-platform)
-
----
-
-<p align="center">
-  <sub>Built with ❤️ for Shaanxi Intangible Cultural Heritage</sub>
-</p>
+本模块用于作品展示。使用范围与例外见[根目录权利声明](../LICENSE)，第三方内容适用各自条款。
