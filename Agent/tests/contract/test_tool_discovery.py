@@ -57,6 +57,24 @@ def test_deferred_schema_is_absent_until_discovered_then_survives_history_projec
     assert wire_names(model, assemble_step(replace(request(), run_id="next-run"), "状态")) == initial
 
 
+def test_search_schema_sent_once_and_untouched_in_replay():
+    import json
+    from Agent.runtime.loop.model_history import decode_history_messages
+    tools = catalog()
+    model = ProviderRuntimeModel(object(), tool_catalog=tools)
+    result = asyncio.run(build_search_tools_tool(tools).func(query="query_heritage",
+        execution_context={"_allowed_tool_names": request().allowed_tools}))
+    history = [exchange("search_tools", result)]
+    req = assemble_step(request(history), "状态")
+    wire = serialize_chat_payload(model._build_call_request(req))
+    names = {t["function"]["name"] for t in wire["tools"]}
+    assert "query_heritage" in names
+    tool = next(m for m in wire["messages"] if m["role"] == "tool")
+    assert json.loads(tool["content"])["matches"] == [{"name": "query_heritage"}]
+    assert json.loads(decode_history_messages(history)[-1]["content"]) == result
+    assert "input_schema" in result["matches"][0]
+
+
 def test_successful_skill_load_discovers_declared_tools_without_loading_arbitrary_body_text():
     loaded = asyncio.run(build_load_skill_tool(FileSystemSkillLoader()).func(name="travel-planning"))
     assert "lookup_travel_weather" in loaded["tools"]

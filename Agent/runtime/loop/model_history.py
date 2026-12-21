@@ -108,7 +108,8 @@ def history_from_state(state: Mapping[str, Any], *, decode_call, decode_result) 
     )
 
 
-def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def decode_history_messages(entries: Sequence[Mapping[str, Any]], *,
+                            supplied_tools: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """验证历史 entry，并投影为不依赖 Provider 类型的有序消息 envelope。"""
     messages: list[dict[str, Any]] = []
     for entry in entries:
@@ -179,8 +180,18 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]]) -> list[dict[s
         })
         for call_id, call in calls.items():
             result = results[call_id]
+            value = result.get("content")
+            # 本次请求已附带完整工具声明。只在模型视图删去同名工具的重复定义，
+            # 保留发现顺序、其他字段和原始检查点，未附带的工具仍保留参数说明。
+            if (supplied_tools and result["ok"] and call["name"] == "search_tools"
+                    and isinstance(value, Mapping) and isinstance(value.get("matches"), (list, tuple))):
+                value = {**value, "matches": [
+                    {k: v for k, v in row.items() if k not in {"description", "input_schema"}}
+                    if isinstance(row, Mapping) and isinstance(row.get("name"), str)
+                    and row["name"] in supplied_tools else row
+                    for row in value["matches"]]}
             rendered = (
-                json.dumps(result.get("content"), ensure_ascii=False, default=str)
+                json.dumps(value, ensure_ascii=False, default=str)
                 if result["ok"]
                 else result.get("error_message") or "工具执行失败"
             )

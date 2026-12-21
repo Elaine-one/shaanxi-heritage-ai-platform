@@ -2272,8 +2272,10 @@ class ProviderRuntimeModel:
         if request.model_history is not None:
             # 新格式是完整、有序的 Run 内模型历史；旧的 recent-only 字段仅
             # 在 model_history=None 时使用，避免同一结果被兼容字段重复追加。
+            specs = self._resolve_tool_specs(request.allowed_tools, request.discovered_tool_names)
             try:
-                history_messages = decode_history_messages(request.model_history)
+                history_messages = decode_history_messages(
+                    request.model_history, supplied_tools=frozenset(spec.name for spec in specs))
             except (TypeError, ValueError):
                 # 统一安全文案不泄露模型可见内容，但根因必须可取证
                 # （真机 2026-12-18：Beam thinking 内容恢复成 str 后多次
@@ -2309,8 +2311,7 @@ class ProviderRuntimeModel:
                 ))
             return ModelCallRequest(
                 messages=tuple(messages),
-                tools=self._resolve_tool_specs(
-                    request.allowed_tools, request.discovered_tool_names),
+                tools=specs,
                 run_id=request.run_id,
                 thread_id=request.thread_id,
             )
