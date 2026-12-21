@@ -917,7 +917,7 @@ def fixed_departure(item: Activity) -> bool:
             and (item.mode in {"rail", "flight"} or item.schedule is not None))
 
 
-def _effective_end(item, route_durations):
+def _measured_end(item, route_durations):
     if (item.kind == "transport" and item.route_record_id
             and item.start_minute is not None and route_durations):
         duration = route_durations.get(item.activity_id)
@@ -925,16 +925,36 @@ def _effective_end(item, route_durations):
             duration = route_durations.get(item.route_record_id)
         if duration is not None and not isinstance(duration, bool):
             try:
-                return item.start_minute + int(round(float(duration)))
-            except (TypeError, ValueError):
+                minutes = int(round(float(duration)))
+                if minutes > 0:
+                    return item.start_minute + minutes
+            except (TypeError, ValueError, OverflowError):
                 pass
-    return item.end_minute
+    return None
 
 
-def departure_findings(plan, route_durations=None) -> tuple[Finding, ...]:
+def _effective_end(item, route_durations):
+    return _measured_end(item, route_durations) or item.end_minute
+
+
+def _station_wait(item, location):
+    return (item.kind == "rest" and location is not None and item.place is not None
+            and location.name.strip().endswith(("站", "机场", "航站楼", "码头"))
+            and same_place_reference(location, item.place)
+            and not _MEAL_TITLE_HINT.search(item.title) and "用餐" not in item.title
+            and any(word in item.title for word in ("候车", "候机", "候船", "候乘", "安检", "等车")))
+
+
+def _deadline(minutes):
+    hours, minute = divmod(minutes % 1440, 60)
+    return ("前日 " if minutes < 0 else "") + f"{hours:02d}:{minute:02d}"
+
+
+def _departure_checks(plan, route_durations):
     """核对当日活动与定时出发的衔接。留白不消耗假定时长，也不能抹掉已知时间下界。"""
-    findings = []
+    findings, windows = [], []
     for day in plan.days:
+        access = None
         last_end = None
         location = None
         has_previous = False
@@ -942,39 +962,72 @@ def departure_findings(plan, route_durations=None) -> tuple[Finding, ...]:
         for item in day.items:
             if item.kind == "optional":
                 continue
+            # 同站安检、候乘就是到站余量的一部分，保留到站依据。
+            if _station_wait(item, location):
+                continue
+            if (has_previous and item.kind == "rest"
+                    and item.place is None and item.start_minute is None):
+                continue
             if fixed_departure(item) and has_previous:
                 gap = item.start_minute - last_end if last_end is not None else None
                 stop = item.origin
                 station_suffixes = {"rail": ("站",), "flight": ("机场", "航站楼")}.get(
                     item.mode, ("站", "码头"))
-                at_stop = (location is not None and same_place_reference(location, stop)
+                at_stop = (location is not None and stop is not None and same_place_reference(location, stop)
                            and location.name.strip().endswith(station_suffixes))
                 buffer = {"rail": "铁路或高铁进站、安检", "flight": "值机、安检与登机"}.get(
                     item.mode, "进站与换乘")
                 label = f"第 {day.day_index} 天「{item.title}」{item.start_time} 出发"
+                latest = item.start_minute - _FIXED_DEPARTURE_BUFFER_MINUTES
+                window = dict(day_index=day.day_index, departure=item.start_time,
+                              stop=stop.name if stop else None, latest_arrival=_deadline(latest),
+                              buffer_minutes=_FIXED_DEPARTURE_BUFFER_MINUTES, status="unverified")
+                windows.append(window)
+                limit = ""
+                if at_stop and access is not None:
+                    arrival = _measured_end(access, route_durations)
+                    if arrival is not None:
+                        minutes = arrival - access.start_minute
+                        leave = _deadline(latest - minutes)
+                        window.update({"from": access.origin.name, "transfer_minutes": minutes,
+                                       "latest_leave": leave, "slack_minutes": latest - arrival})
+                        limit = (f"按当前路线从「{access.origin.name}」最迟 {leave} 动身，"
+                                 "另留步行、等车时间。")
                 # 班次仅给出城市时无法从同城关系推出人已经在车站。
                 if gap is not None and gap < _FIXED_DEPARTURE_BUFFER_MINUTES:
+                    window["status"] = "tight"
                     timing = f"最多仅 {gap} 分钟" if gap >= 0 else f"已重叠 {-gap} 分钟"
                     findings.append(Finding(
                         code="transfer_buffer_short", day_index=day.day_index,
                         activity_id=item.activity_id,
-                        message=f"{label}，与前段安排衔接{timing}。请提前结束前段活动或调整班次，预留接驳及{buffer}时间。"))
+                        message=f"{label}，与前段安排衔接{timing}。{limit}请提前结束前段活动或调整班次，预留接驳及{buffer}时间。"))
                 elif not at_stop or not arrival_known:
                     findings.append(Finding(
                         code="departure_access_unverified", day_index=day.day_index,
                         activity_id=item.activity_id,
                         message=f"{label}，到达出发地点的时间待核实。请核对接驳耗时，预留{buffer}时间，再确定前一项的结束时间。"))
+                elif access is None or "latest_leave" in window:
+                    window["status"] = "within_window"
+            access = (item if item.kind == "transport" and item.origin is not None
+                      and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES and not fixed_departure(item)
+                      else None)
             end = _effective_end(item, route_durations)
             if end is not None:
                 last_end = max(last_end or 0, end)
             elif item.start_minute is not None:
                 last_end = max(last_end or 0, item.start_minute)
-            # 站内等候等无地点、无时长的休息沿用到站事实。新落点需要自身的到达依据。
-            if item.kind != "rest" or item.place is not None or item.start_minute is not None:
-                location = item.destination if item.kind == "transport" else item.place
-                arrival_known = end is not None
+            location = item.destination if item.kind == "transport" else item.place
+            arrival_known = end is not None
             has_previous = True
-    return tuple(findings)
+    return tuple(findings), tuple(windows)
+
+
+def departure_findings(plan, route_durations=None) -> tuple[Finding, ...]:
+    return _departure_checks(plan, route_durations)[0]
+
+
+def departure_windows(plan, route_durations=None):
+    return _departure_checks(plan, route_durations)[1]
 
 
 def continuity_findings(plan, route_durations: Mapping[str, object] | None = None) -> tuple[Finding, ...]:
@@ -1039,7 +1092,8 @@ def continuity_findings(plan, route_durations: Mapping[str, object] | None = Non
                 next_item = items[index] if index < len(items) else None
                 item_end = _effective_end(item, route_durations)
                 if (item_end is not None and next_item is not None
-                        and next_item.start_minute is not None and not fixed_departure(next_item)):
+                        and next_item.start_minute is not None and not fixed_departure(next_item)
+                        and not _station_wait(next_item, item.destination)):
                     gap = next_item.start_minute - item_end
                     if 0 <= gap < _ARRIVAL_BUFFER_MINUTES:
                         findings.append(Finding(

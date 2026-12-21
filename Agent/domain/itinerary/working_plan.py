@@ -9,6 +9,7 @@ from Agent.domain.itinerary.activity_plan import (
     Place,
     analyze_position_chain,
     day_display_title,
+    departure_windows,
     expected_trip_nights,
     fixed_departure,
     implicit_moves_with_scope,
@@ -595,6 +596,12 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
     else:
         findings, return_day = [], None
         implicit_moves, omitted_implicit = [], 0
+    delivery = _delivery_with_prediction(
+        delivery_status(draft, revision, itinerary, findings=findings,
+                        return_fact=return_fact, place_scope=place_scope),
+        report_prediction)
+    if itinerary is not None and (windows := departure_windows(itinerary, route_durations)):
+        delivery["departure_windows"] = list(windows)
     view_days = []
     for raw_day in (itinerary.to_payload()["days"] if itinerary else []):
         projected = dict(raw_day)
@@ -620,10 +627,7 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
         "latest_report_id": plan.latest_report_id if plan else None,
         "requested_days": requested, "planned_day_indices": planned,
         "missing_day_indices": missing,
-        "delivery": _delivery_with_prediction(
-            delivery_status(draft, revision, itinerary, findings=findings,
-                            return_fact=return_fact, place_scope=place_scope),
-            report_prediction),
+        "delivery": delivery,
         "user_selected_heritage_ids": [p.heritage_id for p in draft.manual_preferences],
         "favorite_preferences": [{key: getattr(p, key) for key in (
             "heritage_id", "name", "category", "region")} for p in draft.favorite_preferences],

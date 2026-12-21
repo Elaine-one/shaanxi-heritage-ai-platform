@@ -74,6 +74,69 @@ def test_measured_arrival_takes_priority_and_sufficient_wait_is_allowed():
                    for f in ActivityPlan.from_payload(_trip(_departure())).findings())
 
 
+def _connection(start="15:40", wait=True):
+    items = [_item("接驳", "transport", origin=_place("工坊"), destination=_place("甲北站"),
+                   mode="driving", start_time=start, route_record_id="r", observation_ids=["r"])]
+    if wait:
+        items.append(_item("候车", "rest", place=_place("甲北站"),
+                           start_time="16:12", duration_minutes=43))
+    return _trip(*items, _departure())
+
+
+def test_station_wait_counts_toward_buffer_and_keeps_measured_arrival():
+    from Agent.domain.itinerary.activity_plan import departure_findings
+    plan = ActivityPlan.from_payload(_connection())
+    assert not departure_findings(plan, {"r": 31})
+    assert not any(f.code == "transfer_buffer_short" for f in plan.findings(route_durations={"r": 31}))
+    assert "仅 24 分钟" in departure_findings(plan, {"r": 56})[0].message
+    assert departure_findings(plan)[0].code == "departure_access_unverified"
+    late = _connection()
+    late["days"][0]["items"][1]["duration_minutes"] = 55
+    with pytest.raises(ValueError, match="活动时间重叠"):
+        ActivityPlan.from_payload(late)
+
+
+@pytest.mark.parametrize("start,slack", [("15:40", 19), ("15:59", 0), ("16:11", -12)])
+def test_read_and_edit_receipts_show_latest_start_even_when_plan_is_feasible(start, slack):
+    from Agent.domain.itinerary.working_plan import working_view
+    payload = _connection(start, wait=False)
+    plan = ActivityPlan.from_payload(payload)
+    draft = _draft()
+    draft.draft_id = "d"
+    view = working_view(draft, SimpleNamespace(plan_id="p", latest_report_id=None),
+                        SimpleNamespace(revision_id="r", payload=payload), plan,
+                        report_prediction={"route_durations": {"接驳": 31}})
+    window, = view["delivery"]["departure_windows"]
+    assert window["latest_leave"] == "15:59" and window["slack_minutes"] == slack
+    assert window["latest_arrival"] == "16:30"
+    assert window["from"] == "工坊"
+    assert window["status"] == ("tight" if slack < 0 else "within_window")
+
+
+def test_unmeasured_or_changed_endpoint_cannot_supply_latest_leave():
+    from Agent.domain.itinerary.activity_plan import departure_windows
+    payload = _connection(wait=False)
+    for durations in ({}, {"unrelated": 20}):
+        w, = departure_windows(ActivityPlan.from_payload(payload), durations)
+        assert "latest_leave" not in w and w["status"] == "unverified"
+    payload["days"][0]["items"].insert(1, _item(
+        "用餐", "dining", place=_place("甲北站"), start_time="16:30", duration_minutes=20))
+    w, = departure_windows(ActivityPlan.from_payload(payload), {"r": 31})
+    assert "latest_leave" not in w and w["status"] == "tight"
+
+
+def test_changed_stop_and_unmeasured_clock_do_not_authorize_a_recommendation():
+    from Agent.domain.itinerary.activity_plan import departure_windows
+    payload = _connection(wait=False)
+    ride, train = payload["days"][0]["items"]
+    ride["duration_minutes"] = 30
+    w, = departure_windows(ActivityPlan.from_payload(payload))
+    assert w["status"] == "unverified" and "latest_leave" not in w
+    ride["destination"] = train["origin"] = _place("甲市")
+    w, = departure_windows(ActivityPlan.from_payload(payload), {"r": 31})
+    assert w["status"] == "unverified" and "latest_leave" not in w
+
+
 _TEXT = """## 总览
 沿江慢行。
 
@@ -171,8 +234,19 @@ def test_unsafe_patch_never_publishes(case):
     assert len(writes) == 1
 
 
+def test_scoped_edit_rejects_unrelated_publishing_operation():
+    service, op, base, _, writes = _service()
+    base.metadata["operation_id"] = "one"
+    op.update(operation_id="one", status="saved", result_artifact_id="other",
+              goal={"core_requirements": []})
+    with pytest.raises(HarnessRuntimeError, match="核心要求"):
+        service._edit_requirements(base, "u")
+    assert len(writes) == 1
+
+
 @pytest.mark.asyncio
-async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch):
+@pytest.mark.parametrize("pending", [False, True])
+async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch, pending):
     from Agent.core.contracts.immutable import freeze_immutable_value
     from Agent.orchestration.report_task_policy import ReportTaskPolicy
     from Agent.tools.report_preparation import build_report_task_tool, build_simplified_report_tool
@@ -180,6 +254,12 @@ async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch):
     service, op, base, _, writes = _service()
     base.request_parameters = freeze_immutable_value(base.request_parameters)
     base.metadata["style"] = "travel-magazine"
+    base.metadata["operation_id"] = "one"
+    original = [{"kind": "visit", "statement": "去展馆", "day_index": 1},
+                {"kind": "other", "statement": "与朋友会面"}]
+    previous = {**op, "status": "saved", "result_artifact_id": "a", "operation_id": "one",
+                "goal": {**op["goal"], "core_requirements": original}}
+    service.operations.get = lambda key, actor: previous if key == "one" else op
     op.update(assessment=None, reason_code=None, updated_at=op["created_at"], result_artifact_id=None)
     plan = ActivityPlan.from_payload(service.persistence.plan_store.get_revision("r", "u").payload)
     monkeypatch.setattr("Agent.orchestration.report_delivery.working_snapshot", lambda *args: (
@@ -193,14 +273,30 @@ async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch):
         op["goal"] = kwargs["goal"].model_dump(mode="json", exclude_none=True)
         return op
     service.operations.begin = begin
+    if pending:
+        op.update(goal_state="pending", goal={"purpose": "draft"})
+        service.operations.find_request = lambda *args: op
+        def form_goal(key, **kwargs):
+            op.update(goal_state="formed", goal=dict(
+                purpose=kwargs["purpose"], source_message_id="msg-run-u",
+                core_requirements=kwargs["core_requirements"], edit_sections=kwargs["edit_sections"],
+                style=kwargs["style"]))
+            return op
+        service.operations.form_goal = form_goal
     def resolver():
         return SimpleNamespace(deps=SimpleNamespace(report_service=service))
     context = dict(actor_user_id="u", thread_id="t", run_id="run", is_cancelled=lambda: False,
                    execution_context={"_run_execution_token": "token"})
     activation = build_report_task_tool(resolver)
     receipt = await activation.func("r", 1, "draft", edit_sections=["overview"], **context)
+    assert op["goal"]["core_requirements"] == original
+    assert op["goal"]["source_message_id"] == "msg-run-u"
     assert receipt["edit_sections"] == {"overview": {"text": "沿江慢行。", "truncated": False}}
     assert "第二段" not in str(receipt)
+    service.operations.find_request = lambda *args: op
+    retry = await activation.func("r", 1, "draft", edit_sections=["overview"],
+                                  core_requirements=original[:1], **context)
+    assert retry == receipt and op["goal"]["core_requirements"] == original
     task = ReportTaskPolicy(service).current(run_id="run", thread_id="t", actor_user_id="u")
     assert "overview" in task.pending_instruction and "不传 content" in task.pending_instruction
     tool = build_simplified_report_tool(resolver)

@@ -200,6 +200,19 @@ class ReportDeliveryService:
             raise _error(ErrorCode.VALIDATION_ERROR, "指定的编辑章节不存在或重复")
         return base
 
+    def _edit_requirements(self, base, actor):
+        """纯文案编辑沿用发布该版本的冻结目标，不能让模型重新概括。"""
+        key = base.metadata.get("operation_id")
+        previous = self.operations.get(key, actor) if key else None
+        if (not previous or previous["status"] != "saved"
+                or previous["operation_id"] != key or previous["result_artifact_id"] != base.artifact_id
+                or previous["thread_id"] != base.thread_id or previous["plan_id"] != base.plan_id
+                or previous["source_revision_id"] != base.revision_id
+                or previous["requirements_version"] != base.metadata["requirements_version"]
+                or "core_requirements" not in previous["goal"]):
+            raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "无法核对上一版攻略的核心要求，请勿自动重写")
+        return previous["goal"]["core_requirements"]
+
     def _operation_view(self, operation, *, base=None):
         view = public_operation(operation)
         scope = operation["goal"].get("edit_sections")
@@ -241,7 +254,7 @@ class ReportDeliveryService:
                 raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "来源重绑定须保持同一请求与核心目标")
             # 已形成的目标是冻结的：重绑定只更换来源，不要求模型重新抄写
             # core_requirements。省略时沿用父操作；显式改写仍会被拒绝。
-            if (not core_requirements and parent.get("goal_state") == "formed"
+            if ((not core_requirements or edit_sections) and parent.get("goal_state") == "formed"
                     and purpose == (parent.get("goal") or {}).get("purpose")):
                 core_requirements = list((parent.get("goal") or {}).get("core_requirements") or ())
         goal = _goal(style or (parent.get("goal") or {}).get("style") if parent else style)
@@ -272,11 +285,12 @@ class ReportDeliveryService:
             # revision 校验复用旧来源的操作。
             if expected_revision_id is not None:
                 existing = self.operations.find_open_for_run(thread_id, actor, run_id)
-        if existing and style is None:
-            # 同一请求重试时允许省略风格：沿用已形成/预激活的风格，不当作改写。
-            goal = _goal((existing.get("goal") or {}).get("style"))
-            goal_dump = goal.model_dump(mode="json", exclude_none=True)
         if existing:
+            # 局部编辑重试沿用首次冻结的目标，不再读取可能变化的最新版本。
+            if edit_sections and existing["goal_state"] == "formed":
+                core_requirements = existing["goal"]["core_requirements"]
+            goal = _goal(style or (existing.get("goal") or {}).get("style"))
+            goal_dump = goal.model_dump(mode="json", exclude_none=True)
             source_changed = (
                 (expected_revision_id is not None and existing["source_revision_id"] != expected_revision_id)
                 or existing["requirements_version"] != expected_requirements_version)
@@ -314,6 +328,8 @@ class ReportDeliveryService:
                              "supersedes_operation_id": existing["operation_id"],
                              "next_step": "用错误中的当前 revision/版本原样重试，并传 supersedes_operation_id。"})
             base = self._edit_base({**existing, "goal": goal_dump}, actor) if edit_sections else None
+            if base:
+                core_requirements = self._edit_requirements(base, actor)
             formed = self.operations.form_goal(existing["operation_id"], actor=actor,
                 run_id=run_id, execution_token=execution_token, purpose=purpose,
                 core_requirements=core_requirements,
@@ -358,6 +374,7 @@ class ReportDeliveryService:
             base = self._edit_base(dict(thread_id=thread_id, plan_id=plan.plan_id,
                 expected_latest_report_id=plan.latest_report_id, source_revision_id=revision.revision_id,
                 requirements_version=draft.version, goal=goal_dump), actor)
+            core_requirements = self._edit_requirements(base, actor)
             goal = _goal(base.metadata.get("style"))
         operation = self.operations.begin(actor=actor, thread_id=thread_id, plan_id=plan.plan_id,
             request_key=request_key, source_revision_id=revision.revision_id,
