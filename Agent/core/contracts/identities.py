@@ -44,8 +44,8 @@ _ID_KIND_DOC: Final[dict[str, str]] = {
     "revision_id": "一个不可变工作稿 Plan Revision",
     "artifact_id": "一个 Revision 所属 Artifact",
     "message_id": "一条 Transcript Message（稳定、有序、可被 provenance 引用）",
-    "draft_id": "一份交互式规划草稿（每 Thread 至多一份；B07-C10）",
-    "report_operation_id": "一次持久化攻略生成/更新请求（C71）",
+    "draft_id": "一份交互式规划草稿（每 Thread 至多一份）",
+    "report_operation_id": "一次持久化攻略生成/更新请求",
 }
 
 

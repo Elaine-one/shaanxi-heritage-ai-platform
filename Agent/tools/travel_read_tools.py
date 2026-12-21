@@ -256,9 +256,8 @@ def build_travel_read_tools(bundle):
                 "description": "交通方式：self_driving=自驾（默认），public_transport=公共交通（起终点需城市或地点名，不能只给坐标）"}
         register(name, description, properties, ["origin", "destination"], handler, attr)
 
-    # lookup_travel_places（经厚 PoiSearchProvider 的模型侧 POI 工具）已
-    # 退役——模型面 POI 检索由薄注册的 amap_maps_around_search /
-    # amap_maps_text_search 承接（tools/amap_mcp_tools.py，替换不并存）。
-    # bundle.poi 仍保留：它是确定性引擎（用餐落点）的依赖注入端口，
-    # 与 MCP/模型面正交。
+    # 模型面 POI 检索由薄注册的 amap_maps_around_search /
+    # amap_maps_text_search 承接（tools/amap_mcp_tools.py，不并存
+    # lookup_travel_places）。bundle.poi 保留：它是确定性引擎（用餐落点）
+    # 的依赖注入端口，与 MCP/模型面正交。
     return ReadToolBundle(tuple(t.descriptor for t in tools), tuple(tools))

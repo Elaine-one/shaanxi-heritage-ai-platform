@@ -18,8 +18,8 @@ FastAPI 服务。它不是旧 ``/api/agent/`` 代理的扩展：
 * SSE 仅流式透传已建立的 canonical event stream，不缓冲也不伪造事件。
 
 本模块不管理上游进程、不读取旧 Agent 配置，也不记录 Cookie、CSRF 或任何
-请求正文。Nginx 生产直连与灰度切流仍属于后续部署批次；本模块用于同源本地
-开发和受控验证。
+请求正文。本模块用于同源本地开发和受控验证；生产部署由 Nginx 直接代理
+``/api/v1/``。
 """
 
 from __future__ import annotations

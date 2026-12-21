@@ -47,7 +47,7 @@ __all__ = [
     "render_answer_for_model",
 ]
 
-#: 题目字段的冻结集合（新增字段须同步本表与正式规格）。
+#: 题目字段的冻结集合（新增字段须同步更新本表与参数校验）。
 QUESTION_FIELDS = ("id", "prompt", "options", "multi_select",
                    "allow_free_text", "field")
 

@@ -135,12 +135,12 @@
                         <button type="button" class="suggestion" data-prompt="如果想了解秦腔，可以从哪些角度开始？">怎样开始了解秦腔？</button>
                     </div>
                     <!-- 规划入口（空态）——建立草稿后草稿条出现、
-                         队首卡片入流；有消息后常驻入口转到底部操作条（§4.4）。 -->
+                         队首卡片入流；有消息后常驻入口转到底部操作条。 -->
                     <button type="button" class="suggestion" data-prompt="我想规划一次陕西非遗旅行，你能陪我一起安排吗？">一起规划非遗旅行</button>
                 </section>
 
                 <div class="transcript" id="transcript" aria-live="polite"></div>
-                <!-- C71 §7：报告会话卡——放在对话列内（不占输入区）。
+                <!-- 报告会话卡——放在对话列内（不占输入区）。
                      有工作稿而无报告时提供「生成攻略」；已保存后承载
                      查看/更新/下载；状态与右侧面板/列表同源。 -->
                 <div class="c71-report-card" id="c71-report-card" hidden></div>
@@ -192,7 +192,7 @@
                  title="左右拖动调整报告宽度；双击复位"></div>
             <header class="report-panel-head">
                 <h2 class="report-panel-title" id="report-panel-title">我的规划</h2>
-                <!-- 快照态头部的列表入口（§5.2）：报告/列表入口保留在快照态。 -->
+                <!-- 快照态头部的列表入口：报告/列表入口保留在快照态。 -->
                 <button class="report-panel-list-link" id="report-panel-list-link" type="button" hidden>
                     我的规划列表
                 </button>
@@ -202,7 +202,7 @@
                 </button>
             </header>
             <div class="report-panel-body">
-                <!-- 规划快照态（§5.1）：草稿摘要/就绪缺口/候选概要/待确认项，
+                <!-- 规划快照态：草稿摘要/就绪缺口/候选概要/待确认项，
                      数据全部来自 planning-draft.js 已加载的草稿状态，由其渲染
                      （同源数据，双处呈现一致）；可见期间 2s 轮询草稿版本。 -->
                 <div class="report-panel-snapshot" id="report-panel-snapshot" hidden></div>

@@ -56,9 +56,9 @@ _COLUMNS = (
     "run_kind, completion_event"
 )
 
-# §5 非 terminal 状态词表（同 Thread 单 nonterminal Run 守卫的检查范围）。
+# 非终态状态集合（同 Thread 单 nonterminal Run 守卫的检查范围）。
 _NONTERMINAL = ("queued", "running", "waiting_for_user")
-# §5 终态：terminal 行不可再转换（从 terminal 出发的任何 expected 均拒绝）。
+# 终态集合：terminal 行不可再转换（从 terminal 出发的任何 expected 均拒绝）。
 _TERMINAL = ("completed", "failed", "cancelled")
 
 # transition 可选字段的"未提供"哨兵（区别于显式 None=清除）。

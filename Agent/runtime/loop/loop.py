@@ -424,7 +424,7 @@ class ControlledLoop:
         """执行有界循环，返回 terminal 结果。
 
         Args:
-            recovery: 保留参数（B02 ``RecoveryState`` 边界；循环不使用）。
+            recovery: 保留参数（``RecoveryState`` 边界；循环不使用）。
             context: ContextAssembler 输出（由 Harness 经
                 ``context_binding`` 组装传入）。
             allowed_tools: 本次运行允许模型调用的工具名集合（``None``=

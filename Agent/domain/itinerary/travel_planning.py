@@ -3,8 +3,7 @@
 
 定位：**最小可扩展领域契约层**——只定义接口与不可变值对象，不调用任何
 真实外部服务（地图/路线/天气/交通），不生成真实路线，不接生产入口。
-真实 provider adapter 位于 ``infrastructure/``（provider adapter 职责，见
-《目标架构》包边界），由组合根显式注入（先例：
+真实 provider adapter 位于 ``infrastructure/``，由组合根显式注入（先例：
 ``build_canonical_persistent_composition`` 的 ``favorites_provider``
 ——缺省 None 时端点 fail-closed 503，不伪造空能力）。
 

@@ -1136,7 +1136,7 @@ def _normalize_companion_requirements(
             return requirements.with_update("companion_count", expected, _group_source())
         if count != expected:
             if not companion_touched:
-                # 历史草稿可能已带矛盾（旧版本无交叉校验）：仅改其它字段或
+                # 历史草稿可能已带矛盾（早期版本未做交叉校验）：仅改其它字段或
                 # 收藏时不得因此被永久卡死；真正触碰同行字段时再要求更正。
                 return requirements
             if group_inferred:

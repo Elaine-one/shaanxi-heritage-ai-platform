@@ -29,7 +29,7 @@
         transport: '交通衔接', lodging: '住宿', rest: '休息',
         optional: '可选安排',
     };
-    /* 候选期三态标题与横幅（；接受与最终确认拆为两段动作）。 */
+    /* 候选期三态标题与横幅：接受与最终确认拆为两段动作。 */
     var SNAPSHOT_POLL_INTERVAL_MS = 2000;
 
     function userErrorText(error, fallback) {
@@ -117,7 +117,7 @@
             autoOpenedSnapshotFor: null,
         };
         var loadEpoch = 0;
-        /* 草稿状态变化监听（ §4.4）：工作台据此切换常驻入口
+        /* 草稿状态变化监听：工作台据此切换常驻入口
          * chip 的文案与行为（renderDraftState 是草稿显隐的唯一汇聚点）。 */
         var draftListeners = [];
 
@@ -137,7 +137,7 @@
             start: root.querySelector('[data-ph-plan="start"]'),
             cancelRun: root.querySelector('[data-ph-plan="cancel-run"]'),
             startNote: root.querySelector('[data-ph-plan="start-note"]'),
-            /* §4.3：动作按钮条（输入框上方固定层）。 */
+            /* 动作按钮条（输入框上方固定层）。 */
             actionBar: root.querySelector('[data-ph-plan="action-bar"]'),
         };
         /* 单卡槽所在的一问一答容器：空槽时整块收起，
@@ -181,7 +181,7 @@
                 openSnapshotPanel();
             }
             if (!workingRevision) state.autoOpenedSnapshotFor = null;
-            /* §4.3：固定操作条（开始/取消/候选动作）随草稿显隐。 */
+            /* 固定操作条（开始/取消/候选动作）随草稿显隐。 */
             if (nodes.actionBar) nodes.actionBar.hidden = !hasDraft;
             /* 有草稿时收起欢迎卡（其内「开始规划」入口随之隐藏），
              * 由 CSS 承接，避免与 agent-workbench.js 的显隐逻辑打架。 */
@@ -191,7 +191,7 @@
 
         function hasDraft() { return !!state.draft; }
 
-        /* 摘要构建（ #2； §5 起草稿条与右栏快照共用同一
+        /* 摘要构建：草稿条与右栏快照共用同一
          * 投影逻辑）。
          * 数据来自服务端 readiness.summary_lines 的受控投影——不新增
          * 字段、不编造，只在渲染层按全角冒号切分；不含量词的行（如
@@ -220,12 +220,11 @@
             return { grid: cards, notes: notes };
         }
 
-        /* ── 右栏「规划快照」（ §5）──────────────────────────
+        /* ── 右栏「规划快照」────────────────────────────────
          * 面板默认态（有草稿时）：草稿摘要/就绪缺口/候选概要/待确认项，
          * 数据全部来自本面板已加载的草稿状态——同源数据，双处呈现一致。
          * 可见期间 2s 轮询草稿版本：版本未变不动任何 UI（用户可能正填
-         * 问答卡输入框）；变了走 refreshDraft 全量校准。二期 update_draft
-         * 通电后改为事件驱动为主、轮询兜底不变。 */
+         * 问答卡输入框）；变了走 refreshDraft 全量校准。 */
         var snapshotPanel = { node: null, active: false, busy: false, timer: null };
 
         /* 只读快照：条件可折叠，逐日行程分开浏览；保留用户展开状态，
@@ -584,7 +583,7 @@
             workingView: function (threadId) {
                 return state.threadId === threadId ? state.workingPlan : null;
             },
-            /* §4.4：草稿状态变化订阅；注册即回调一次当前状态，
+            /* 草稿状态变化订阅；注册即回调一次当前状态，
              * 注册方无需等下一次变化才知道初始值。 */
             onDraftChange: function (fn) {
                 if (typeof fn !== 'function' || draftListeners.indexOf(fn) !== -1) return;
@@ -592,7 +591,7 @@
                 try { fn({ threadId: state.threadId, hasDraft: !!state.draft,
                            status: state.draft ? state.draft.status : null }); } catch (_) {}
             },
-            /* §5：右栏规划快照的渲染与轮询（数据同源于本面板）。 */
+            /* 右栏规划快照的渲染与轮询（数据同源于本面板）。 */
             bindSnapshot: bindSnapshot,
             setSnapshotActive: setSnapshotActive,
         };
@@ -653,14 +652,14 @@
             }
             return null;
         },
-        /* 草稿状态变化广播（ §4.4）：注册即由各面板回调一次当前
+        /* 草稿状态变化广播：注册即由各面板回调一次当前
          * 状态（单面板宿主下等价于一次回调）。 */
         onDraftChange: function (fn) {
             if (typeof fn !== 'function' || _globalDraftListeners.indexOf(fn) !== -1) return;
             _globalDraftListeners.push(fn);
             _panels.forEach(function (panel) { panel.onDraftChange(fn); });
         },
-        /* 右栏规划快照（ §5）：渲染与 2s 轮询委托给各面板
+        /* 右栏规划快照：渲染与 2s 轮询委托给各面板
          * （现役宿主单面板；数据同源，多面板重复渲染无害）。 */
         bindSnapshot: function (node) {
             _panels.forEach(function (panel) { panel.bindSnapshot(node); });

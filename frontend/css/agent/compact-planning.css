@@ -121,7 +121,7 @@
 .planning-compact-message.assistant pre code { padding: 0; background: transparent; }
 /* 受控流式：流式节点与取消按钮（终态后以 Transcript 校准替换）。 */
 .planning-compact-message.assistant.is-streaming { color: #756a5a; font-style: italic; }
-/* 乐观回声（ §4.5）：本地先显示的用户消息，未经服务端 Transcript 校准前轻微降透明度；与工作台 .message.is-pending 同语义。 */
+/* 乐观回声：本地先显示的用户消息，未经服务端 Transcript 校准前轻微降透明度；与工作台 .message.is-pending 同语义。 */
 .planning-compact-row.is-pending .planning-compact-message { opacity: .7; }
 
 /* ── 交互提问固定层：贴输入框上方，不随消息流滚走 ─────────── */

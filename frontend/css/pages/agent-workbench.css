@@ -143,7 +143,7 @@ body.is-resizing * {
     padding: 12px 14px 14px;
 }
 
-/* 规划快照态（ §5）：草稿摘要/缺口/候选概要/待确认项的投影， 由 planning-draft.js 渲染（数据同源）。 */
+/* 规划快照态：草稿摘要/缺口/候选概要/待确认项的投影，由 planning-draft.js 渲染（数据同源）。 */
 .report-panel-snapshot {
     flex: 1 1 auto;
     min-height: 0;
@@ -153,7 +153,7 @@ body.is-resizing * {
 
 .report-panel-snapshot[hidden] { display: none; }
 
-/* 快照态头部的「我的规划列表」入口（§5.2：列表/报告入口保留在快照态）。 */
+/* 快照态头部的「我的规划列表」入口（列表/报告入口保留在快照态）。 */
 .report-panel-list-link {
     flex: 0 0 auto;
     padding: 4px 9px;
@@ -370,7 +370,7 @@ body.is-resizing * {
     outline-offset: 2px;
 }
 
-/* ── 侧栏收起态（ #3）───────────────────────────── 收起为 72px 图标条，与个人中心历史栏同一套交互（方向性图标， 收起/展开各一个按钮互斥显示）。 */
+/* ── 侧栏收起态 ─────────────────────────────────── 收起为 72px 图标条，与个人中心历史栏同一套交互（方向性图标， 收起/展开各一个按钮互斥显示）。 */
 .sidebar-toggle,
 .rail-button {
     display: inline-flex; align-items: center; justify-content: center;
@@ -451,7 +451,11 @@ body.is-resizing * {
 .message-list > * { max-width: var(--wb-content-width); width: 100%; margin-inline: auto; }
 .transcript { display: flex; flex-direction: column; gap: 12px; }
 
-/* ── 输入框上方固定层（ §4.3）──────────────────────── 生成状态条、建议确认卡、常驻规划入口、动作按钮条与一问一答卡片 统一固定在 message-list 与 composer 之间：与输入框同一 860px 列 （与输入框同一内容列对齐）、贴输入框上方，不随消息流滚动——原先问答卡 落在消息流内，长对话里会随消息滚出视野。内容超高时层内自滚 （上限 420px 与右栏快照的滚动口径同档，一屏内不同时滚两个深容器）。 */
+/* ── 输入框上方固定层 ────────────────────────
+   生成状态条、建议确认卡、常驻规划入口、动作按钮条与一问一答卡片统一固定在
+   message-list 与 composer 之间：与输入框同列对齐、贴输入框上方，不随消息流
+   滚动。内容超高时层内自滚（上限 420px，与右栏快照同档，一屏内不同时滚两个
+   深容器）。 */
 .composer-annex {
     flex: 0 0 auto;
     display: flex;
@@ -466,7 +470,7 @@ body.is-resizing * {
 .composer-annex > .ph-plan-status:empty,
 .composer-annex > .ph-plan-proposals:empty { display: none; }
 .composer-annex > .interaction-card-box:empty { display: none; }
-/* 模型 ask_user 交互卡（ 二期 §3.3）：与一问一答卡同一位置语言 （贴输入框上方、不随消息流滚动），答案经 resume 回注后转已答态。 */
+/* 模型 ask_user 交互卡：与一问一答卡同一位置语言（贴输入框上方、不随消息流滚动），答案经 resume 回注后转已答态。 */
 .interaction-card {
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
     padding: 11px 14px;
@@ -497,7 +501,7 @@ body.is-resizing * {
 }
 .interaction-card-answer { flex: 1 1 100%; margin: 0; font-size: 13px; color: #544b3c; }
 .ph-plan-entry-row { display: flex; justify-content: center; }
-/* 常驻规划入口 chip（§4.4）：与欢迎卡入口同一套视觉语言（虚线描边）。 */
+/* 常驻规划入口 chip：与欢迎卡入口同一套视觉语言（虚线描边）。 */
 .planning-entry-chip {
     display: inline-flex; gap: 8px; align-items: center; justify-content: center;
     padding: 9px 16px;
@@ -643,7 +647,7 @@ body.is-resizing * {
 /* 受控块（timeline / compare / steps / flow / choice）与代码块 chrome 的 样式统一在 css/components/assistant-blocks.css 维护，本文件不再复制。 */
 /* .cancel-run-button 已于 #6 移除：取消与发送合并成同一个 .send-button（生成中图标换成 ■，见 agent-workbench.js setSendMode）。 */
 
-/* 一问一答卡片固定层（ §4.3 迁入 .composer-annex）：层内超高 自滚时卡片吸附在可视底部，保证「正在问的那一张」始终可见。 */
+/* 一问一答卡片固定层（在 .composer-annex 内）：层内超高自滚时卡片吸附在可视底部，保证「正在问的那一张」始终可见。 */
 .planning-cards { position: sticky; bottom: 0; z-index: 2; }
 /* 空槽由 planning-draft.js 置 hidden（不依赖 :has 等较新选择器）。 */
 .planning-cards[hidden] { display: none; }
@@ -660,15 +664,18 @@ body.is-resizing * {
 .composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 0; color: #9a8d73; font-size: 12px; }
 .composer-footer p { margin: 0; color: #8d806a; font-size: 12px; }
 .send-button { display: inline-flex; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 50%; font-size: 13px; }
-/* 停止态：同一位置同一颗红色圆钮，图标换成实心方块（ #6）。 底色压深一档，让「点下去会中断生成」比「点下去会发送」更醒目。 */
+/* 停止态：同一位置同一颗红色圆钮，图标换成实心方块。底色压深一档，
+   让「点下去会中断生成」比「点下去会发送」更醒目。 */
 .send-button.is-stop { background: #8d2925; }
 .send-button.is-stop:hover:not(:disabled) { background: #7a2220; }
-/* 乐观回声（ #5）：本地先显示的用户消息，尚未经 Transcript 校准，轻微降透明度；跑完被服务端真相整体替换后即恢复。 */
+/* 乐观回声：本地先显示的用户消息，尚未经 Transcript 校准，轻微降透明度；跑完被服务端真相整体替换后即恢复。 */
 .message.is-user.is-pending .message-content { opacity: .7; }
 .send-button:disabled, .new-thread-button:disabled { cursor: wait; opacity: .62; transform: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-/* 超长回答折叠已于 后续撤销：本项目的对外事件契约 不暴露隐藏推理（见 tests/contract/test_events.py 的 test_no_hidden_reasoning_semantics 与正式规格「progress 绝不能是 hidden reasoning」），前端没有可折叠的「思考过程」，被折叠的只能是 用户要读的答案本身。当初加它是为了控制整页长度，而消息区已改为框内 滚动，该理由不再成立。将来若做过程折叠，应落在 status/progress 层。 */
+/* 超长回答折叠已撤销：对外事件契约不暴露隐藏推理，前端没有可折叠的
+   「思考过程」；消息区已改为框内滚动，不再需要靠折叠控制整页长度。
+   将来若做过程折叠，应落在 status/progress 层。 */
 
 /* ── 交互反馈：所有可点元素必须有按下态 ───────────────────── 原先只有 hover 变色、没有 :active，点击瞬间没有任何下沉反馈， 是可点区域「像贴图、不像按钮」的主因。 */
 .suggestion,
@@ -734,7 +741,7 @@ body.is-resizing * {
 .transcript::-webkit-scrollbar-thumb:hover,
 .composer-box textarea::-webkit-scrollbar-thumb:hover { background-color: rgba(140, 110, 60, .5); }
 
-/* 展开态侧栏的「我的规划与报告」入口（；替代原折叠 details）。 */
+/* 展开态侧栏的「我的规划与报告」入口。 */
 .workbench-reports-entry {
     display: flex;
     flex: 0 0 auto;

@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
 """图谱同步状态（源指纹元节点）的读写。
 
-旧栈把同步状态放在本地文件 ``sync_status.json``（``data_hash`` +
-``last_sync``）；本实现把同一语义写进图谱自身的元节点
-``(:GraphSyncMeta {key: 'heritage_facts'})``，随图谱一起被复制/重建，
-不再依赖工作目录里的散落文件。
+同步状态写进图谱自身的元节点 ``(:GraphSyncMeta {key: 'heritage_facts'})``，
+随图谱一起被复制/重建，不依赖工作目录里的散落文件。
 
 只读写这一个元节点；不触碰任何事实节点或关系。
 """

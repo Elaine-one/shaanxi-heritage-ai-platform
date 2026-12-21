@@ -3,8 +3,8 @@
 
 **边界**：
 - 这是本地开发/验证用的 canonical 组合入口，不是生产进程管理配置；
- Nginx 的新版 Agent 路由使用 8010；旧 ``Agent.api.app`` 网络入口已退役，
- 此处不提供旧 API 兼容服务；
+ Nginx 的 Agent 路由使用 8010；此处只提供 canonical 入口，不提供旧
+ ``Agent.api.app`` 兼容服务；
 - canonical 无默认模型路径（组合根 fail-closed，禁止伪生产化）：本地启动
  必须显式提供 ``AGENT_DEV_MODEL_FACTORY`` 测试工厂，或统一的 ``LLM_*``
  真实 provider 配置；
@@ -414,7 +414,7 @@ def _load_dev_model_and_verify_url(
             "本地开发启动缺少必需环境变量: " + ", ".join(missing)
             + "（canonical 无默认模型路径；env 清单见 Agent/.env.example）"
         )
-    # 二期：模型侧交互工具（ask_user 提问 / update_draft 写草稿）
+    # 模型侧交互工具（ask_user 提问 / update_draft 写草稿）
     # 的描述符目录——真实 canonical 模型经它获得工具 schema；同一目录
     # 也传给组合根（allowed_tools 解析与 executor 授权同源）。fake 工厂
     # 路径（测试）不消费目录，但传入保持装配路径单一。

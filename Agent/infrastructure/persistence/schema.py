@@ -153,7 +153,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
         [
             # v2（受限非破坏性加列）：Transcript 是无损审计真相源，
             # TranscriptMessage.created_at（消息真实创建时间）必须持久化，
-            # 否则读回时会被重建为回读时刻，违反 D-16 往返语义。
+            # 否则读回时会被重建为回读时刻，破坏往返一致性。
             # 仅追加可空列，不改写、不删除任何既有数据。
             """
             ALTER TABLE transcript_messages
@@ -165,12 +165,12 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
         3,
         [
             # v3（仅建表）：Run 生命周期持久化 owner。
-            # 只保存正式定义的 Run 元数据：canonical ID、状态（§5 状态机词表）、
-            # 时间、关联 Thread/User、pending interaction（§6 正式可序列化
-            # schema）与终态错误摘要；不保存完整 Transcript（Transcript 归
+            # 只保存正式定义的 Run 元数据：canonical ID、状态（RunStatus 词表）、
+            # 时间、关联 Thread/User、pending interaction（InteractionRequest
+            # 的正式序列化 schema）与终态错误摘要；不保存完整 Transcript（Transcript 归
             # transcript_messages）、HTTP request、auth object、service client、
             # raw SSE、模型/工具对象——不产生第二真相源。
-            # pending_interaction 为 NULL（无交互）/ §6 InteractionRequest 的
+            # pending_interaction 为 NULL（无交互）/ InteractionRequest 的
             # JSON 序列化（model_dump(mode="json")）；恢复按 interaction_id
             # 精确参数化查询。
             """
@@ -316,7 +316,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         9,
         [
-            # v9 原为 candidate_audit 建表；候选审批链退役后该表不再创建。
+            # v9 保留为空号：原候选审批表已随旧审批流程移除，不再创建。
             # 保留空迁移使账本版本连续（1..N），已应用过 v9 的库账本不变、
             # 表保留但无读写方；新库不建表。
         ],
@@ -324,8 +324,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         10,
         [
-            # C53：Thread/owner scoped actual read-tool results for on-demand
-            # cross-Run research. This is private agent context, never Transcript.
+            # Thread/owner 范围的读取工具结果，供按需跨 Run 研究复用。
             """
             CREATE TABLE thread_research_records (
                 record_id VARCHAR(64) NOT NULL,
@@ -379,7 +378,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     # 独立语义审阅：审阅冲突次数跨进程持久，保证"最多一次有界修正"
     # 在崩溃/恢复后仍成立（不靠内存计数）。
     (20, ["ALTER TABLE report_operations ADD COLUMN review_state JSON NULL"]),
-    # C71 D2：UI 动作先建操作、后由模型声明目标。pending 表示"任务已激活、
+    # UI 动作先建操作、后由模型声明目标。pending 表示"任务已激活、
     # 核心目标尚未形成"；formed 后冻结。历史操作按既有语义视为已形成。
     (21, ["ALTER TABLE report_operations ADD COLUMN goal_state VARCHAR(16) NOT NULL DEFAULT 'formed'"]),
     (22, ["""
@@ -455,17 +454,16 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             KEY idx_thread_deletions_phase (phase)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     """]),
-    # D-38: current steps separated from cumulative counts and historical failures.
+    # 当前步骤计数与累计计数、历史失败分开存储。
     (30, ["ALTER TABLE thread_deletions ADD COLUMN counts JSON NULL AFTER steps"]),
     (31, ["ALTER TABLE thread_deletions ADD COLUMN failures JSON NULL AFTER counts"]),
     (32, ["ALTER TABLE thread_deletions ADD COLUMN attempts INT NULL AFTER failures"]),
-    # D-39: the durable work scope must outlive the Run rows it describes;
-    # unknowable historical counts are listed instead of being written as 0.
+    # 持久工作范围必须比它所描述的 Run 行活得更久；无法得知的历史计数
+    # 显式列出，不写成 0。
     (33, ["ALTER TABLE thread_deletions ADD COLUMN manifest JSON NULL AFTER attempts"]),
     (34, ["ALTER TABLE thread_deletions ADD COLUMN unknown_counts JSON NULL AFTER manifest"]),
-    # D-39 boundary closure: the manifest parser's 512-id bound is a page
-    # bound, not a legal-Thread limit. New scopes live in a bounded per-Run
-    # detail table; ``scope_kind='detail'`` marks that authority.
+    # manifest 解析器的 512-id 上限只是分页上限，不是合法 Thread 上限。
+    # 新范围存放在按 Run 分页的明细表中；``scope_kind='detail'`` 标记该权威来源。
     (35, ["ALTER TABLE thread_deletions ADD COLUMN scope_kind VARCHAR(16) NULL AFTER unknown_counts"]),
     (36, ["""
         CREATE TABLE IF NOT EXISTS thread_deletion_runs (
@@ -554,7 +552,7 @@ def _assert_forward_safe(statements: list[str]) -> None:
     for stmt in statements:
         normalized = " ".join(stmt.split()).upper()
         if normalized in {_C71_REPLACED_CONSTRAINT, _TRANSCRIPT_CAPACITY_WIDENING}:
-            continue  # C71 reviewed constraint replacement; no general DROP permission
+            continue  # 已审阅的约束替换白名单；不开放通用 DROP 权限
         if normalized.startswith(_ALLOWED_PREFIXES):
             _assert_no_forbidden_tokens(normalized)
             continue

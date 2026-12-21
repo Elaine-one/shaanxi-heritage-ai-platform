@@ -22,7 +22,7 @@ from Agent.infrastructure.knowledge_graph import create_local_neo4j_driver
 
 COMMAND = "prune-legacy-user-nodes"
 
-#: 旧栈用户侧标签（canonical 写入器从不产生）。
+#: 旧系统用户侧标签（canonical 写入器从不产生）。
 LEGACY_USER_LABELS = ("User", "Preference")
 
 # 逐标签显式计数与删除：标签只来自本模块常量，不拼装任何外部输入，
@@ -78,7 +78,7 @@ def _run(apply: bool, log_dir: Path | None) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="删除旧栈遗留在导数图谱中的用户侧节点（User / Preference）"
+        description="删除旧系统遗留在导数图谱中的用户侧节点（User / Preference）"
     )
     parser.add_argument("--apply", action="store_true",
                         help="执行 DETACH DELETE；只删 User / Preference 两类标签，"

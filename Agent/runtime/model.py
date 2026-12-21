@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""运行时模型接口（B03 最小协议；不依赖真实 LLM）。
+"""运行时模型接口：loop 与模型之间的最小步骤协议。
 
-正式规格 §4 的 ``ModelFactory`` 负责构造模型（B01 协议）；本模块定义 loop
-与模型交互的**最小步骤协议** ``RuntimeModel``。B03 仅用确定性 fake 模型
-驱动测试（绝不调用真实模型）；真实 provider 接入属 B03 之后、且须以
-Model Contract 收窄（D-15 不引入 DeerFlow 依赖）。
+``ModelFactory`` 负责构造模型；本模块只定义 ``RuntimeModel`` 及其请求/响应
+值对象。测试用确定性 fake 模型驱动，不调用真实模型；生产实现由
+``model_provider`` 提供。
 """
 
 from __future__ import annotations
@@ -49,7 +48,7 @@ class ModelRequest:
 
     thread_id: str
     run_id: str
-    context: Any | None = None                 # ContextAssembler 输出（B04 收窄）
+    context: Any | None = None                 # ContextAssembler 输出（ContextOutput）
     user_input: str = ""
     # 首次输入：``user_input`` 会被 resume 答案改写成「最近
     # 一次输入」，原始输入需单独承载，才能在多轮里作为第一条 user 消息。
@@ -125,7 +124,7 @@ class ModelInputFootprint:
 
 @dataclass(frozen=True)
 class ModelResponse:
-    """单次模型步骤的输出（B03 最小语义）。"""
+    """单次模型步骤的输出。"""
 
     content: str = ""
     tool_calls: list[ToolCallRequest] = field(default_factory=list)
@@ -163,5 +162,5 @@ class RuntimeModel(Protocol):
     """模型步骤协议：给定输入返回一次确定性响应。"""
 
     async def step(self, request: ModelRequest) -> ModelResponse:
-        """执行一次模型步骤。B03 仅用 fake 实现；真实模型接入需收窄协议。"""
+        """执行一次模型步骤（测试用 fake 或生产适配实现）。"""
         ...  # pragma: no cover

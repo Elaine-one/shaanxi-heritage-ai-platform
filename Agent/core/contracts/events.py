@@ -43,14 +43,14 @@ class RuntimeEvent(BaseModel):
     )
     run_id: str = Field(min_length=1, description="关联的一次执行尝试")
     thread_id: str = Field(min_length=1, description="关联的持久 Thread")
-    type: EventType = Field(description="语义事件类型（§8 词表）")
+    type: EventType = Field(description="语义事件类型（EventType 枚举值之一）")
     timestamp: datetime = Field(
         default_factory=utc_now,
         description="UTC 时间戳（带时区）",
     )
     payload: dict[str, Any] = Field(
         default_factory=dict,
-        description="safe payload；禁止隐藏思维链与内部 prompt 文本（§6/§8）",
+        description="safe payload；禁止隐藏思维链与内部 prompt 文本",
     )
     correlation_id: str | None = Field(
         default=None,

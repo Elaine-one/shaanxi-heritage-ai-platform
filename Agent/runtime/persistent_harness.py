@@ -84,7 +84,7 @@ from .types import (
 
 __all__ = ["PersistentHeritageHarness"]
 
-# §5 终态词表（RunStatus 枚举无 is_terminal 属性；终态判定用集合归属）。
+# 终态集合（RunStatus 枚举无 is_terminal 属性；终态判定用集合归属）。
 _TERMINAL_STATUSES = frozenset({
     RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED,
 })
@@ -165,7 +165,7 @@ class PersistentHeritageHarness:
         self._report_store = report_store
         # spill owner（内核结算 + read_spill + 删除/退休清理共用）。
         self._spill_store = spill_store
-        # T5-1：运行期录制目录（按 Thread 清理；None=未接线）
+        # 运行期录制目录（按 Thread 清理；None=未接线）
         self._recordings_root = recordings_root
         # 计数能力探测——run_store 是持久化协议（生产/内存替身共用
         # 接口），能力按签名/方法存在性判定，缺失时跳过（不破坏替身）。
@@ -318,7 +318,7 @@ class PersistentHeritageHarness:
         target: RunStatus,
         **extra,
     ) -> PersistedRun:
-        """经 §5 状态机验证后持久化推进（乐观并发）。
+        """经 Run 状态机验证后持久化推进（乐观并发）。
 
         expected 不匹配时读回现状：已 terminal → 幂等接受（跨实例 cancel 与
         本地 finalize 的竞态收敛于此）；否则属未预期并发，显式失败不静默。
@@ -687,15 +687,15 @@ class PersistentHeritageHarness:
     ) -> tuple[Any, tuple[str, ...], tuple]:
         """模型调用前必经的上下文组装与能力筛选。
 
-        先执行 Run 期知识检索（正式规格 §7.3 失败三态），再组装 Context
+        先执行 Run 期知识检索（失败三态：可用/降级/失败），再组装 Context
         与筛选工具。组装/检索/筛选的任何失败（依赖缺失/异常/非法结果）抛
         ``HarnessRuntimeError``，由调用方既有 except 路径统一落为 Run
         FAILED，不产生部分写入。``plan_repo`` 为 structural 协议（需
         ``list_plans_by_thread``）；None=该装配无 Plan 引用能力。
 
         返回 ``(context, allowed_tools, knowledge_evidence)``——evidence
-        供调用方在组装全部成功后投影 ``sources`` 来源引用事件（
-        正式规格 §8；emit 失败沿既有异常路径 FAILED，不吞）。
+        供调用方在组装全部成功后投影 ``sources`` 来源引用事件
+        （emit 失败沿既有异常路径 FAILED，不吞）。
         """
         knowledge_evidence = await retrieve_run_knowledge(
             knowledge_retrieval=self._deps.knowledge_retrieval,
@@ -1094,7 +1094,7 @@ class PersistentHeritageHarness:
                 status=run.status,
             )
 
-        # model work 前追加当前 user message 到 Transcript（§4）。
+        # 模型调用前追加当前 user message 到 Transcript。
         try:
             self._transcript_repo.append(
                 TranscriptMessage(
@@ -1267,7 +1267,7 @@ class PersistentHeritageHarness:
                 details={"interaction_id": command.interaction_id,
                          "command_run_id": command.run_id},
             )
-        # 4.5 过期判定（§6：interaction 携带 expiry policy）。置于 owner 与
+        # 4.5 过期判定（interaction 携带 expiry policy）。置于 owner 与
         #     run_id 之后——未授权者不得据此得知任何交互信息；也置于
         #     acquire_resume 之前——过期拒绝不得产生任何状态改写。
         #     ``expiry_at`` 为空 = 不自动过期，当前装配点均为空，故本判定
@@ -1432,7 +1432,7 @@ class PersistentHeritageHarness:
         - 本进程活动 Task：cooperative 取消（标志 + 等待自然停止 + 统一
           终结路径）；
         - 非本地执行（跨实例执行中/停放 waiting/重启后孤儿）：直接经
-          乐观并发转换 current→CANCELLED（§5 合法转换）；expected 与现状
+          乐观并发转换 current→CANCELLED（合法状态转换）；expected 与现状
           并发漂移时按现状重读后有界重试，terminal 幂等收敛。原执行实例
           的循环在最近取消检查点回读 owner 感知取消（``_make_loop``），
           不再继续投影成功语义。
@@ -1477,7 +1477,7 @@ class PersistentHeritageHarness:
                 )
         else:
             # 非本地执行（跨实例执行中/停放 waiting/重启后孤儿）：直接经
-            # 乐观并发转换 current→CANCELLED（§5 合法转换）；原执行进程的
+            # 乐观并发转换 current→CANCELLED（合法状态转换）；原执行进程的
             # loop 在最近取消检查点感知（见 _persistent_cancelled）。
             # expected 可能与本分支装载后的现状漂移（如原实例并发把 Run
             # 停放为 waiting），按现状重读后有界重试；terminal 幂等收敛。
@@ -1540,7 +1540,7 @@ class PersistentHeritageHarness:
             # A live/legacy/missing site is not proof of abandonment.
             return
 
-    # ── 执行现场退休（D-35） ────────────────────────────────────────────
+    # ── 执行现场退休 ────────────────────────────────────────────────────
     def _retirement_coordinator(self, checkpointer):
         from .retirement import RunRetirementCoordinator, retirement_error
         if (self._retirement_ledger is None or self._execution_archive is None
@@ -1597,7 +1597,7 @@ class PersistentHeritageHarness:
                 "site_missing", message="当前装配缺少退休台账或原始归档")
         return await coordinator.retire(run_id=run_id, actor_user_id=actor_user_id)
 
-    # ── Thread 删除（D-37） ─────────────────────────────────────────────
+    # ── Thread 删除 ─────────────────────────────────────────────────────
     def _thread_deletion_coordinator(self, checkpointer):
         from .thread_deletion import ThreadDeletionCoordinator, ThreadDeletionOwners
         from .checkpoint_journal import checkpoint_site_matches
@@ -1619,7 +1619,7 @@ class PersistentHeritageHarness:
             archive=self._execution_archive, retirement_store=self._retirement_ledger,
             report_store=self._report_store, journal=self._tool_journal,
             checkpoint_matches=matches, spill_store=self._spill_store,
-            # T5-1：运行期录制按 Thread 清理（冻结 fixture 不含在内）。
+            # 运行期录制按 Thread 清理（冻结 fixture 不含在内）。
             recordings_root=getattr(self, "_recordings_root", None),
             # 长期记忆：删除 Thread 时按 provenance 回收偏好事实。
             user_memory=getattr(self._deps, "user_memory", None))
@@ -1670,11 +1670,11 @@ class PersistentHeritageHarness:
     # ── 孤儿终态策略（显式调用） ────────────────────────────────────────
 
     def list_retireable_runs(self, *, cutoff, limit: int):
-        """**只读**列候选自动退休 Run（T4-3；资格由既有退休路径再判）。"""
+        """**只读**列候选自动退休 Run（资格由既有退休路径再判）。"""
         return self._run_store.list_retireable_runs(cutoff=cutoff, limit=limit)
 
     def list_inflight_runs(self) -> list[str]:
-        """**只读**列在途 Run（T4-1 启动扫描 report 模式；不改任何状态）。"""
+        """**只读**列在途 Run（启动扫描只读模式；不改任何状态）。"""
         return self._run_store.list_inflight_runs()
 
     def fail_orphaned_executing_runs(self) -> list[str]:

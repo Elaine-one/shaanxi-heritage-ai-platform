@@ -420,7 +420,7 @@ def build_canonical_deps_from_env(
 
 
 def _parse_expose_thinking(env: dict[str, str] | None) -> bool:
-    """解析 ``AGENT_STREAM_THINKING``（；fail-closed）。
+    """解析 ``AGENT_STREAM_THINKING``（fail-closed）。
 
  缺省 ``False``——思考增量是内部过程文本，"不暴露"是安全态；``1`` 时
  ``thinking_delta`` 事件投影给客户端（开发者调试）；其余值拒绝启动。
@@ -455,7 +455,7 @@ def build_canonical_persistent_composition(
     favorites_provider: Any | None = None,
     travel_generation: Any | None = None,
 ) -> CanonicalComposition:
-    """装配 **persistent-harness** canonical 组合（本批次的明确装配入口）。
+    """装配 **persistent-harness** canonical 组合（canonical 持久化装配入口）。
 
  与 :func:`build_canonical_deps_from_env` 的差异：harness 不再由调用方
  预构造塞入，而是本入口用持久化组件显式构造
@@ -474,7 +474,7 @@ def build_canonical_persistent_composition(
  - ``context_assembler``/``tool_catalog``：Run 期模型输入组装
  与能力筛选依赖；缺省装配 canonical 默认实现（``PriorityContextAssembler``
  + ``OwnerBoundTranscriptResolver``——经本组合的 Thread/Transcript
- owner 仓储只读解析同 Thread 已授权窗口正文（ 修正批次）
+ owner 仓储只读解析同 Thread 已授权窗口正文
  + ``StaticToolCatalog`` 显式空目录），显式传入覆盖。缺省不是静默
  降级：两者均为 canonical 实现、无旧系统依赖；harness 构造期仍对
  ``None`` 依赖 fail-closed。

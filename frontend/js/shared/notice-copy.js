@@ -20,7 +20,7 @@
     RUN_CANCELLED: '已按你的请求取消本次处理。',
     PLANNING_CAPABILITY_UNAVAILABLE: '行程生成能力还没就绪，请稍后再试。',
     MODEL_PROVIDER_UNAVAILABLE: '对话服务暂时不可用，请稍后重试。',
-    // T4-2：图谱断路期（open）工具直接返回该码——仅该查询跳过，对话可继续。
+    // 图谱断路期（open）工具直接返回该码——仅该查询跳过，对话可继续。
     KNOWLEDGE_DEGRADED: '非遗知识图谱暂时查不了，这次查询已跳过；可以继续对话，稍后再问或换一种问法。',
     MODEL_PROVIDER_REJECTED: '助手这一轮的操作没能执行，已停止；已记录的内容不会丢，直接继续或换一种说法即可。',
     REPORT_DRAFT_INVALID: '这份攻略没有生成：行程里还缺必要的信息（日期、时间、交通或返程等）。请先补充行程再重新生成；已记录的内容不会丢失。',

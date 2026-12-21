@@ -290,8 +290,7 @@ frontend/
 - **js/pages/planning-draft.js**: 规划草稿面板（受控建议/候选/收藏勾选）
 
 > 旧 agent 栈（`js/agent/` 目录、`css/agent/` 旧样式两文件、`js/components/floating-ai-assistant.js`）
-> 已于 C16 功能性退役并于 C18 删除（删除前整文件备份于批次证据 archive 目录）。
-> `css/agent/` 目录本身保留，现役 `compact-planning.css`（profile.html 简略对话样式）仍在其中。
+> 已删除；`css/agent/` 目录保留，现役 `compact-planning.css`（profile.html 简略对话样式）仍在其中。
 
 ### 第三方嵌入占位符
 

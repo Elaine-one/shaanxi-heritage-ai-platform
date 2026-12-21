@@ -1,4 +1,4 @@
-/* C71 共享会话控制器行为测试：真实生产模块，不伪造 DOM。 */
+/* 共享会话控制器行为测试：真实生产模块，不伪造 DOM。 */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -261,7 +261,7 @@ test('report card separates saved state from assessment and builds stable urls',
 
   const failed = session.reportCardModel({ operation_id: 'op-3', status: 'failed' });
   assert.strictEqual(failed.saved, false);
-  // C71 §6：服务端 latest 端点为非 saved 状态携带 last_saved——
+  // 服务端 latest 端点为非 saved 状态携带 last_saved——
   // 前端入口指向最新成功报告（更新失败不丢成果）。
   assert.match(failed.headline, /未完成保存/);
   const failedWithLast = session.reportCardModel({ operation_id: 'op-4', status: 'failed',

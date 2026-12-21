@@ -588,7 +588,7 @@ _FALLBACK_ELIGIBLE_KINDS = frozenset({
     ModelProviderFailureKind.TIMEOUT,
 })
 
-# 类别 → 统一 ErrorCode（正式规格 §8.2：两码最小扩展）。
+# 失败类别 → 统一 ErrorCode（对外只暴露两类模型供应方错误码）。
 _KIND_ERROR_CODES: dict[ModelProviderFailureKind, ErrorCode] = {
     ModelProviderFailureKind.UNAVAILABLE: ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
     ModelProviderFailureKind.TIMEOUT: ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
@@ -772,7 +772,7 @@ def _failure_reason(
 class ModelCallMessage:
     """进入 provider 的一条消息（role 词表：system/user/assistant/tool）。
 
-    ``role="tool"`` 时 ``tool_call_id`` 必填（工具结果按 D-05 的
+    ``role="tool"`` 时 ``tool_call_id`` 必填（工具结果按
     ``tool_call_id`` 关联回填）；``content`` 是已渲染的安全文本；
     ``role="assistant"`` 时 ``tool_calls`` 携带完整、不可变的
     :class:`ModelToolCall` 序列。适配层只接受与 tool result 同轮、按
@@ -928,7 +928,7 @@ def validate_model_call_result(result: ModelCallResult) -> None:
 
     - ``content`` 必须是 ``str``；
     - 每个工具调用必须带非空 ``tool_call_id``/``name``、dict 型且 JSON 可
-      序列化的 ``arguments``、Run 内唯一 id（重复 id 无法按 D-05 关联）；
+      序列化的 ``arguments``、Run 内唯一 id（重复 id 无法关联）；
     - usage（若给出）必须全部是非负 int；
     - 未知额外字段在规范化层已被丢弃（数据类无 extra 字段），此处防御
       字段类型本身。
@@ -2116,7 +2116,7 @@ class ProviderRuntimeModel:
 
     职责与不变量：
 
-    - 仅接受 B04 :class:`ContextOutput` 作为 ``ModelRequest.context``（其他
+    - 仅接受 :class:`ContextOutput` 作为 ``ModelRequest.context``（其他
       对象一律 fail-closed）——授权 context 边界在进入 provider 前保持；
     - ``pending_tool_results`` 仅接受 :class:`ToolResult`，按 ``tool_call_id``
       回填为 tool 消息（不引入 ``pending_tool_calls``/内容匹配）；
@@ -2218,7 +2218,7 @@ class ProviderRuntimeModel:
     @staticmethod
     def _split_system_messages(context: ContextOutput) -> list[ModelCallMessage]:
         """静态提示分轨：system_core 段为第一条 system 消息（逐字节
-        稳定——provider 前缀缓存的计费基础，§8.2.g），dynamic_reminder 段
+        稳定——provider 前缀缓存的计费基础），dynamic_reminder 段
         各成一条、稳定次序紧随其后；其余段并入末条 system 消息（与既有
         ordered_text 语义一致的动态尾部）。任一形态缺失时回退单消息。"""
         core_texts = [str(section.get("text") or "") for section in context.sections

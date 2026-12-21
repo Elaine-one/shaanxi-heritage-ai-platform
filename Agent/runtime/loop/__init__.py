@@ -3,8 +3,7 @@
 
 承载受控执行循环：``ControlledLoop`` 门面（内部由 ``create_agent`` 内核
 ``agent_kernel`` 承载）、Run 内消息历史投影（``model_history``）、单模型
-阶段执行器（``controlled_model_stage``）。旧图执行体与检查点迁移器已
-退役删除（未上线，无存量现场）。
+阶段执行器（``controlled_model_stage``）。
 
 边界：checkpoint、事件投影、模型协议与 provider、工具执行机制仍在上一级
 ``Agent.runtime``；本包不引入新的外部依赖，只组织既有机制。

@@ -165,7 +165,7 @@
         const box = $('planning-compact-messages');
         box.querySelector('.planning-compact-empty')?.remove();
         const { row, bubble } = buildRow(role);
-        // 乐观回声标记（ §4.5）：本地先显示、尚未经 Transcript 校准
+        // 乐观回声标记：本地先显示、尚未经 Transcript 校准
         // 的用户消息，与工作台 .is-pending 同语义（样式降透明度）。
         if (isPending) row.classList.add('is-pending');
         // 交互卡作答的现场气泡（批量卡是合并文本，权威 Transcript 逐题一行）：
@@ -411,7 +411,7 @@
     // 工具活动固定文案（与工作台同源）：只映射人类可读类别，不显示
     // 工具注册名等内部标识。
     function toolActivityLabel(name) {
-        /* §7：与完整工作台共用同一用户语义进度词表（共享控制器）。 */
+        /* 与完整工作台共用同一用户语义进度词表（共享控制器）。 */
         return window.C71Session.progressLabel(name);
     }
 
@@ -879,7 +879,7 @@
         state.pendingQuestion?.destroy(); state.pendingQuestion = null; state.pendingQuestionKey = null;
         state.activeRunId = null; showCancel(false);
         const seen = await renderTranscript(threadId);
-        // 乐观回声防护（ §4.5）：服务端在 POST /runs 内同步落库用户
+        // 乐观回声防护：服务端在 POST /runs 内同步落库用户
         // 消息后才返回（时序已核实），重读结果应必然含它；极端时序下若缺
         // 失，保留 pending 回声等下一轮校准，不让刚发的话从屏幕上消失。
         if (pendingText && !(seen || []).some(m => m.role === 'user' && (m.content || '') === pendingText)) {
@@ -1072,7 +1072,7 @@
         const runThreadId = state.threadId;
         state.lastRunThreadId = runThreadId;
         const body = { user_input: text };
-        /* §6：报告卡「更新攻略」走 typed action，不由前端注入保存文字。 */
+        /* 报告卡「更新攻略」走 typed action，不由前端注入保存文字。 */
         if (options.reportAction) body.report_action = options.reportAction;
         const run = await request(`/threads/${runThreadId}/runs`, { method: 'POST', body: JSON.stringify(body) });
         const info = await run.json();
@@ -1093,7 +1093,7 @@
     }
     document.addEventListener('DOMContentLoaded', () => {
         const form = $('planning-compact-form'); if (!form) return;
-        /* §7：与完整工作台共用同一会话状态控制器。 */
+        /* 与完整工作台共用同一会话状态控制器。 */
         const c71 = { state: sessionState || window.C71Session.createSessionState() };
         const input = $('planning-compact-input');
         const button = $('planning-compact-send');
@@ -1284,7 +1284,7 @@
                 }
                 return;
             }
-            /* §7：点击与 Enter 共用同一守卫；提交中/运行中一律拒绝。 */
+            /* 点击与 Enter 共用同一守卫；提交中/运行中一律拒绝。 */
             const sessionEntry = window.C71Session.stateFor(c71.state, state.threadId || 'pending');
             if (!window.C71Session.tryBeginSend(sessionEntry)) return;
             state.running = true; setSendBusy(true);

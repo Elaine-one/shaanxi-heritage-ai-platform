@@ -141,8 +141,7 @@ async def latest_report_operation(thread_id: str, actor: str = Depends(require_a
             result["verification_count"] = None
     if operation["status"] != "saved":
         # 更新失败/未完成时，最新**成功**报告的入口仍可恢复——前端不猜测、
-        # 不翻历史列表，服务端单点给出 last_saved 摘要。独立审阅已退役，
-        # review 投影随之删除，前端按可选字段处理。
+        # 不翻历史列表，服务端单点给出 last_saved 摘要。
         plan = deps.plan_repo.get_plan(operation["plan_id"], actor)
         if plan is not None and plan.latest_report_id:
             artifact = deps.artifact_service.get(plan.latest_report_id, actor)

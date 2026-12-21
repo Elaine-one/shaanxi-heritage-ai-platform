@@ -3,8 +3,7 @@
 
 与 :mod:`near_relations`（纯函数：算期望值）配对：这里只负责"图谱里现在
 有什么"，以及按**精确端点对**删除一条边。没有"清空全部 NEAR"的能力——
-旧栈那种 ``MATCH (:Heritage)-[r:NEAR]->(:Heritage) DELETE r`` 的破坏性写法
-刻意不提供。
+禁止 ``MATCH (:Heritage)-[r:NEAR]->(:Heritage) DELETE r`` 这类批量删除写法。
 """
 
 from __future__ import annotations

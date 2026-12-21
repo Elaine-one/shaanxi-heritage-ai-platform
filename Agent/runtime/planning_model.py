@@ -27,7 +27,7 @@ class PlanningStateModel:
                         else self._guidance_provider(
                             request.thread_id, request.actor_user_id))
             # 静态核与动态部分分离——core 段逐字节稳定（provider 前
-            # 缀缓存计费基础，§8.2.g）；日期与规划 guidance 走 reminder 通
+            # 缀缓存计费基础）；日期与规划 guidance 走 reminder 通
             # 道（独立 system 消息、稳定次序，原位替换不破坏静态核前缀）。
             reminders = [travel_assistant_date_reminder()]
             if guidance:

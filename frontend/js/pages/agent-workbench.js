@@ -86,7 +86,7 @@
     }
 
     function setupWorkbench() {
-        /* §7：共享会话状态控制器（草稿/发送守卫/报告卡模型）——
+        /* 共享会话状态控制器（草稿/发送守卫/报告卡模型）——
            两入口共用，页面只做布局适配。 */
         const c71 = { state: window.C71Session.createSessionState() };
         const elements = {
@@ -116,13 +116,12 @@
             railThreads: document.getElementById('rail-threads'),
             railReports: document.getElementById('rail-reports'),
             reportsEntry: document.getElementById('reports-entry'),
-            /* §4.4：常驻规划入口 chip（输入框上方固定层）。 */
-            /* 二期 §3.3：模型 ask_user 交互卡（composer-annex 内）。 */
+            /* 常驻规划入口 chip（输入框上方固定层）。 */
+            /* 模型 ask_user 交互卡（composer-annex 内）。 */
             interactionCardBox: document.getElementById('interaction-card-box'),
             composerAnnex: document.getElementById('composer-annex'),
             /* 我的规划与报告查看：右侧整幅面板。
-                §5：增规划快照态（有草稿时默认）与快照态头部的
-               列表入口。 */
+               规划快照态（有草稿时默认）与快照态头部的列表入口。 */
             reportPanel: document.getElementById('workbench-report-panel'),
             reportPanelTitle: document.getElementById('report-panel-title'),
             reportPanelSnapshot: document.getElementById('report-panel-snapshot'),
@@ -133,7 +132,7 @@
             reportPanelViewer: document.getElementById('report-panel-viewer'),
             reportPanelFrame: document.getElementById('report-panel-frame'),
             reportPanelToggle: document.getElementById('report-panel-toggle'),
-            /* §7：输入区上方的报告卡（查看/更新/下载；报告操作不在
+            /* 输入区上方的报告卡（查看/更新/下载；报告操作不在
                输入框区域堆按钮，卡片只承载成果入口）。 */
             reportCard: document.getElementById('c71-report-card'),
             resizer: document.getElementById('workbench-resizer'),
@@ -157,7 +156,7 @@
             // 发送键形态：'send'（↑ 发送）/ 'waiting'（请求在途、尚无
             // run_id）/ 'stop'（Run 在跑，■ 停止）。见 setSendMode。
             sendMode: 'send',
-            // 常驻规划入口（ §4.4）：消息有无由 Transcript 渲染
+            // 常驻规划入口：消息有无由 Transcript 渲染
             // 维护；草稿状态由规划模块 onDraftChange 推送。
             hasMessages: false,
             draftInfo: { hasDraft: false, status: null },
@@ -258,7 +257,7 @@
                 });
         }
 
-        /* 发送键的三态（ #6）：发送与「取消生成」合并成同一位置
+        /* 发送键的三态：发送与「取消生成」合并成同一位置
            的一个按钮，像 GPT 那样只换图标——
              send ：↑ 发送，可点（点击走表单提交）；
              waiting ：请求在途但还没有 run_id，禁用 + 转圈（此时点它只会
@@ -281,7 +280,7 @@
         }
 
         function setBusy(busy) {
-            /* §7：canEdit 恒真——回复期间用户可以编辑下一条消息。
+            /* canEdit 恒真——回复期间用户可以编辑下一条消息。
                页面 busy 只表示"当前正在提交/订阅"；服务端 Run 的在途状态
                由共享会话条目的 beginRun/markRunUnverified/endRun 管理。 */
             state.running = busy;
@@ -970,7 +969,7 @@
             await recoverActiveRun(threadId);
         }
 
-        /* §7：报告卡——读取最新保存操作，查看/更新/下载各有稳定入口；
+        /* 报告卡——读取最新保存操作，查看/更新/下载各有稳定入口；
            查看不触发生成，更新走 typed action，刷新/重进按服务端恢复。 */
         async function refreshReportCard(threadId = state.activeThreadId) {
             if (!threadId || state.activeThreadId !== threadId || !elements.reportCard) return;
@@ -1326,7 +1325,7 @@
             }
         }
 
-        /* 用户消息的乐观回声（ #5）：服务端要等 Run 建立才落这条
+        /* 用户消息的乐观回声：服务端要等 Run 建立才落这条
            消息，而 Run 一建立就开始推助手增量——不先把它插进对话流的话，
            屏幕上会先冒出助手气泡，用户消息得等整轮跑完的收尾 loadTranscript
            才补上（实测顺序是反的）。
@@ -1410,11 +1409,11 @@
             if (bubble.thinkingDot) bubble.thinkingDot.style.display = line ? '' : 'none';
         }
 
-        // 工具活动的固定文案（/，对齐 deepseek-harness 的
+        // 工具活动的固定文案（对齐 deepseek-harness 的
         // “正在读取文件/正在搜索网页”活动行）：只映射成人类可读类别，
         // 不显示工具注册名等内部标识。
         function toolActivityLabel(name) {
-            /* §7：进度只使用用户能理解的动作摘要；共享控制器统一映射，
+            /* 进度只使用用户能理解的动作摘要；共享控制器统一映射，
                两入口不各自复制词表。 */
             return window.C71Session.progressLabel(name);
         }
@@ -1649,12 +1648,12 @@
                 const payload = accept(event);
                 if (payload) handlers.onSources?.(payload);
             });
-            // 二期：模型经 ask_user 发起结构化提问，Run 挂起等答。
+            // 模型经 ask_user 发起结构化提问，Run 挂起等答。
             source.addEventListener('interaction_request', (event) => {
                 const payload = accept(event);
                 if (payload) handlers.onInteraction?.(payload);
             });
-            // §6：保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
+            // 保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
             source.addEventListener('report_saved', (event) => {
                 const payload = accept(event);
                 if (payload) handlers.onReportSaved?.(payload);
@@ -1699,7 +1698,7 @@
             return close;
         }
 
-        // ── 二期：模型 ask_user 交互卡 ─────────────────────────
+        // ── 模型 ask_user 交互卡 ───────────────────────────────
         // 提交答案：POST resume。成功前卡片保持待答（按钮禁用防双发），
         // 失败恢复可重试；成功后 onSubmitted 由调用方重建流式占位。
         async function submitInteractionAnswer(runId, payload, answer, meta) {
@@ -2252,7 +2251,7 @@
 
         // 刷新/切换 Thread 恢复：发现进行中的对话 Run 则重建订阅继续呈现；
         // 生成 Run 由规划面板的恢复链接管，这里不重复订阅。
-        // 二期：挂起等答的 Run 重建待答交互卡（不订阅流——挂起
+        // 挂起等答的 Run 重建待答交互卡（不订阅流——挂起
         // 期间无事件产生），提交后经 resume 恢复并转入正常流式收尾。
         async function recoverActiveRun(threadId, { force = false } = {}) {
             if (!threadId || state.activeThreadId !== threadId) return;
@@ -2413,7 +2412,7 @@
                 if (answered && elements.input.value.trim() === text) clearInput();
                 return;
             }
-            /* §7：点击发送、Enter、双击共用同一守卫——提交中或运行中
+            /* 点击发送、Enter、双击共用同一守卫——提交中或运行中
                一律拒绝，不产生第二个 Run；IME 组合态在 keydown 里拦截。 */
             const guardKey = state.activeThreadId || 'pending';
             // 收尾串行化：假/真模型回复完成后，上一条 send 仍在做 transcript
@@ -2475,7 +2474,7 @@
                 // 拿到 run_id 后同一气泡交给 streamRun 继续接增量，不重建。
                 preRunBubble = appendStreamingBubble();
                 const body = { user_input: text };
-                /* §6：报告卡「更新攻略」走 typed action——服务端建操作，
+                /* 报告卡「更新攻略」走 typed action——服务端建操作，
                    前端不注入"保存/不要保存"之类的流程文字。 */
                 if (options.reportAction) body.report_action = options.reportAction;
                 const response = await canonicalRequest(`/threads/${encodeURIComponent(threadId)}/runs`, {
@@ -2562,7 +2561,7 @@
                 elements.form.requestSubmit();
             }
         });
-        /* 侧栏收起/展开（ #3）：收起为 72px 图标条。收起态的
+        /* 侧栏收起/展开：收起为 72px 图标条。收起态的
            三个图标分别对应展开后的「新建对话 / 历史对话 / 我的规划」，
            后两个顺手把侧栏展回去——否则点了图标也看不到内容。 */
         function setSidebarCollapsed(collapsed) {
@@ -2590,10 +2589,10 @@
         elements.railReports?.addEventListener('click', () => { openReportList(); });
         elements.reportsEntry?.addEventListener('click', () => { openReportList(); });
 
-        /* ── 我的规划与报告查看（； §5 起三态）─────────
+        /* ── 我的规划与报告查看（三态）─────────
            右侧整幅面板：规划快照（有草稿时默认）/ 我的规划列表 / 报告
            正文三态互斥切换。报告正文用同源 iframe（sandbox="allow-scripts"，
-            起放行报告自身脚本）以整幅高度呈现——原先嵌在 292px
+            只放行报告自身脚本）以整幅高度呈现——原先嵌在 292px
            侧栏里的 420px 预览既小又常因 loading="lazy" 不进入视口而
            根本不加载。快照渲染与轮询委托给规划模块（数据同源）；面板
            隐藏/切走即停。 */
@@ -2828,7 +2827,7 @@
 
         function openReportList() {
             setReportPanelOpen(true);
-            // §5.2：有草稿时面板默认呈现规划快照；列表经快照态头部入口进入。
+            // 有草稿时面板默认呈现规划快照；列表经快照态头部入口进入。
             const drafting = window.HeritagePlanningDraft;
             if (drafting && typeof drafting.hasDraft === 'function' && drafting.hasDraft()
                     && elements.reportPanelSnapshot) {
@@ -2973,7 +2972,7 @@
         });
         // 「开始规划」：走规划模块既有的幂等 create-or-get
         // 建草稿；成功即固定操作条出现、收藏问答卡入流，不新增端点。
-        // §4.4 起欢迎卡入口与底部 chip 共用同一路径。
+        // 欢迎卡入口与底部 chip 共用同一路径。
         document.querySelectorAll('.suggestion').forEach((button) => button.addEventListener('click', () => {
             elements.input.value = button.dataset.prompt || '';
             elements.input.dispatchEvent(new Event('input'));
@@ -2986,7 +2985,7 @@
             document.querySelectorAll('[data-ph-plan-panel="1"]'),
             { autoLoad: false, getThreadId: () => state.activeThreadId },
         );
-        // 右栏规划快照（ §5）：渲染委托给规划模块（数据同源），
+        // 右栏规划快照：渲染委托给规划模块（数据同源），
         // 显隐与轮询启停由本模块的三态切换驱动。
         window.HeritagePlanningDraft?.bindSnapshot?.(elements.reportPanelSnapshot);
         window.HeritagePlanningDraft?.onDraftChange?.(info => {

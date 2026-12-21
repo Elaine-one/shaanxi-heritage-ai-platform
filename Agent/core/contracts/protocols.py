@@ -149,7 +149,7 @@ class ToolDescriptor(BaseModel):
     retryable: bool = Field(default=False)
     idempotent: bool = Field(
         default=False,
-        description="幂等分类：interrupt/resume 前的副作用必须幂等或推迟（§6）",
+        description="幂等分类：interrupt/resume 前的副作用必须幂等或推迟",
     )
     available: bool = Field(default=True, description="可用性（调度前检查）")
     permission_required: str | None = Field(

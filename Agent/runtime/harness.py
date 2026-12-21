@@ -594,8 +594,8 @@ class InMemoryHeritageHarness:
         task = run.task
         if task is not None and not task.done():
             # cooperative：等待 task 响应取消标志并自然停止。
-            # 注意：内存实现不强制中断挂起的 model/tool（真实模型长调用需外部
-            # 超时兜底，见实施记录未完成边界）；测试用可控 fake 保证可停。
+            # 注意：内存实现不强制中断挂起的 model/tool（真实模型长调用依赖
+            # provider 侧超时兜底）；测试用可控 fake 保证可停。
             try:
                 await task
             except asyncio.CancelledError:

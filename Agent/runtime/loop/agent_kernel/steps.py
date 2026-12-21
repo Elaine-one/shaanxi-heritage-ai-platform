@@ -793,7 +793,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 streaks.pop(edit_name, None)
         streaks = {name: count for name, count in streaks.items() if count > 0}
         # 无进展研究识别（有界状态）；同签名/高频统计见 tool_call_signatures
-        # 与 support._progress_notes（no_progress_rounds 已随 sterile 注记退役）。
+        # 与 support._progress_notes。
         signatures = dict(working.get("tool_call_signatures") or {})
         signature_records = dict(working.get("tool_signature_record_ids") or {})
         planning_active = bool(working.get("planning_active"))

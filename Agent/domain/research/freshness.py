@@ -6,9 +6,8 @@
 基于记录 ``queried_at``（UTC ISO）计算新鲜度；**不删除记录、不把旧记录
 直接判假**，只输出"需重查"提示，让模型知道这条记录不能当最新事实使用。
 
-- TTL 常量此前不存在（各读取面只显示 queried_at）；这里是唯一来源，摘要
-  与 ``read_thread_research`` 投影都必须经 :func:`record_freshness` 取值，
-  防止两处口径漂移；
+- TTL 常量只在此处定义；摘要与 ``read_thread_research`` 投影都必须经
+  :func:`record_freshness` 取值，防止多处口径漂移；
 - 时区缺失按 UTC 解释（存储口径为 ``utc_now().isoformat()``）；
 - 时间戳缺失/解析失败/明显异常（晚于当前时间）按 ``unknown`` 保守处理，
   不抛异常、不武断标过期；

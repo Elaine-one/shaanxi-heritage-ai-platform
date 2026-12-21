@@ -4,7 +4,7 @@
 | 模块 | 用途 |
 |---|---|
 | ``sync_heritage_graph`` | 从 heritage_db 同步派生图谱（源指纹一致即跳过；``--force`` 重放） |
-| ``prune_graph_legacy_user_nodes`` | 删除旧栈遗留在图谱里的用户侧节点（User / Preference） |
+| ``prune_graph_legacy_user_nodes`` | 删除旧系统遗留在图谱里的用户侧节点（User / Preference） |
 | ``prune_graph_stale_near_relations`` | 删除已不成立的 NEAR 邻近关系 |
 | ``sync_heritage_corpus`` | 知识语料索引的查看 / 同步 / 重建 / 下架 |
 | ``ops_log`` | 上述命令共用的运行留痕（``Agent/logs/ops/*.jsonl``） |

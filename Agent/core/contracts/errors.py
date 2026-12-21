@@ -29,7 +29,7 @@ class HarnessError(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    code: ErrorCode = Field(description="稳定 machine code（§8 + §8.1 必需码之一）")
+    code: ErrorCode = Field(description="稳定 machine code（ErrorCode 枚举值之一）")
     message: str = Field(min_length=1, description="面向用户的安全 human message")
     retryable: bool = Field(
         default=False,

@@ -175,10 +175,9 @@ class CorpusRevisionStore(Protocol):
 def _utc_now_iso() -> str:
     """revision 元数据时间戳：**UTC**（与项目唯一时钟 ``utc_now()`` 同源）。
 
-    此前实现是 ``datetime.now().astimezone()``——返回**本地时区偏移**的时间，
-    函数名却声明 UTC；同一包里 ``heritage_source`` 的同名函数返回的是真 UTC，
-    两处口径不一致会让同一批时间戳列混入不同基准。保留原本的微秒精度，
-    只把基准改回 UTC。
+    必须与 ``utc_now()`` 同源：``datetime.now().astimezone()`` 返回本地时区
+    偏移，与 ``heritage_source`` 的同名函数口径不一致，会让同一批时间戳列
+    混入不同基准。保留微秒精度。
     """
     return utc_now().isoformat(timespec="microseconds")
 
@@ -342,7 +341,7 @@ class CorpusIngestionService:
         """预检并创建 draft revision（预检失败零副作用；同 hash 幂等）。
 
         相同 corpus + 相同清单字节的重复导入返回既有非 failed revision
-        （不新建版本）；此前失败的清单重试将创建新 revision（失败 revision
+        （不新建版本）；失败清单重试将创建新 revision（失败 revision
         不可复活）。清单 scope 白名单默认与检索默认一致（public），可显式
         收紧；预检失败抛 ``ManifestValidationError``，不触碰 store。
         """
