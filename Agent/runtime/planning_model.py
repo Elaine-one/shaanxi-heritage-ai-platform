@@ -26,7 +26,7 @@ class PlanningStateModel:
             guidance = (None if getattr(request, "task_key", None) == "report"
                         else self._guidance_provider(
                             request.thread_id, request.actor_user_id))
-            # T2-4：静态核与动态部分分离——core 段逐字节稳定（provider 前
+            # 静态核与动态部分分离——core 段逐字节稳定（provider 前
             # 缀缓存计费基础，§8.2.g）；日期与规划 guidance 走 reminder 通
             # 道（独立 system 消息、稳定次序，原位替换不破坏静态核前缀）。
             reminders = [travel_assistant_date_reminder()]
@@ -37,9 +37,7 @@ class PlanningStateModel:
                 project_execution=not callable(getattr(self._inner, "prepare_context", None)),
                 character_limit=self._character_limit)
         except Exception as exc:
-            # 静默吞掉原始异常会让真机故障无法取证（2026-12-18 journey：
-            # 连续 5 次"规划状态读取失败"无一例留下根因）。只记录类型与
-            # 栈帧位置：异常消息可能带 pydantic input_value 等用户内容。
+            # 异常正文可能包含用户输入，日志只保留类型与栈帧。
             import logging as _logging
             import traceback as _traceback
             _logging.getLogger(__name__).error(
@@ -52,7 +50,7 @@ class PlanningStateModel:
         return projected
 
     async def prepare_context(self, request, *, force: bool = False):
-        # force 通道必须贯通（组二审核 P1-1）：T2-7 超窗恢复的
+        # force 通道必须贯通：超窗恢复的
         # ``prepare_context(force=True)`` 打在最外层 wrapper 上——不转发
         # 会在生产装配下 TypeError，整条恢复路径不可达。
         prepare = getattr(self._inner, "prepare_context", None)

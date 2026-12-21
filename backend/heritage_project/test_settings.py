@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Django 测试专用设置（B07-C1 内部身份验证 endpoint 测试）。
+"""Django 测试专用设置。
 
 覆盖数据库为 sqlite 内存库，避免连接真实 MySQL；其余继承项目 settings。
 运行方式（从 backend/ 目录）：

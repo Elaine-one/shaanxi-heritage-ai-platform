@@ -171,8 +171,7 @@ def _observation_view(call, result):
 def _bound_live_observations(entries):
     """刚返回的大结果也必须有界，不能只修剪两轮以前的数据。
 
-    恢复后的 model_history 可能含非对象条目（真机 2026-12-18：Beam
-    thinking 内容以 str 入档）——原样保留跳过，不崩溃。
+    恢复的历史可能包含纯文本，保留原文，只裁剪有结构的工具结果。
     """
     bounded = []
     for entry in entries:

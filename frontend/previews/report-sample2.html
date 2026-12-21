@@ -133,7 +133,7 @@ section > h2 {
   margin-bottom: 14px; padding-left: 10px;
   border-left: 4px solid var(--red);
 }
-/* B07-C37：回纹带由 _section() 挂在标题之后（`.has-band` 由渲染器给出，
+/* 回纹带由 _section() 挂在标题之后（`.has-band` 由渲染器给出，
    不用 `:has()`——选择器支持面窄，而这条是纯视觉微调，退化即可）。
    标题的下边距交给纹带，避免标题与纹带之间出现双重留白。 */
 section.has-band > h2 { margin-bottom: 6px; }
@@ -337,7 +337,7 @@ section.has-band > h2 { margin-bottom: 6px; }
 }
 .stop-highlight { background: #fdf3e8; border-left: 3px solid var(--gold); }
 .stop-tip { background: #f1f5ec; border-left: 3px solid var(--jade); }
-/* ⑨ 非遗装饰（B07-C37）：类别标识与回纹分隔带，纯装饰、零插值。
+/* ⑨ 非遗装饰：类别标识与回纹分隔带，纯装饰、零插值。
       图形不承载可读数据，文本标签始终并存（见 _heritage_mark 纪律）。 */
 .heritage-mark {
   display: inline-block; width: 19px; height: 19px;
@@ -349,14 +349,14 @@ section.has-band > h2 { margin-bottom: 6px; }
   display: block; width: 100%; height: 8px; margin: 0 0 14px;
   fill: none; stroke: var(--line); stroke-width: 1;
 }
-/* B07-C37：带子按 `width: 100%` 横向拉伸（viewBox 120×8 铺到约 860px
+/* 带子按 `width: 100%` 横向拉伸（viewBox 120×8 铺到约 860px
    宽 ⇒ X 方向放大约 7 倍、Y 方向 1 倍）。非等比缩放下 SVG 描边会随
    变换矩阵变形：竖线被拉成粗条、横线仍是细线，回纹会变成一排粗竖杠。
    `non-scaling-stroke` 让描边宽度按屏幕像素计，与缩放解耦。 */
 .fret-band path { vector-effect: non-scaling-stroke; }
 section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
 
-/* ⑩ 返回顶部（B07-C37）：滚动才显形，打印时隐藏。 */
+/* ⑩ 返回顶部：滚动才显形，打印时隐藏。 */
 .to-top {
   position: fixed; right: 18px; bottom: 18px; z-index: 12;
   width: 40px; height: 40px; border-radius: 50%;
@@ -368,7 +368,7 @@ section > h2 + .fret-band { margin-top: -2px; margin-bottom: 12px; }
 .to-top.is-on { opacity: 1; visibility: visible; }
 .to-top:hover { border-color: var(--gold); color: var(--red); }
 
-/* ⑪ 出行清单勾选（B07-C37 补条目）：条目是静态通用事项，
+/* ⑪ 出行清单勾选：条目是静态通用事项，
       勾选态仅内存；`aria-pressed` 与 `is-done` 同源切换。 */
 .check-list { list-style: none; margin-bottom: 10px; }
 .check-item {
@@ -424,7 +424,7 @@ section.unverified > h2 { border-left-color: #a4471f; color: #a4471f; }
   section, .day-card { break-inside: avoid; box-shadow: none; }
   .day-head { cursor: auto; }
   a { text-decoration: none; }
-  /* B07-C37：封面深色渐变在打印时耗墨且多数打印机不出背景色，原样打印
+  /* 封面深色渐变在打印时耗墨且多数打印机不出背景色，原样打印
      往往是一整块黑。只在 @media print 内改浅色，站内视觉不动。 */
   .hero {
     border-radius: 0; border: 1px solid var(--line);
@@ -579,7 +579,7 @@ section.unverified > h2 { border-left-color: #a4471f; color: #a4471f; }
         打开是一张空白页（正文全折叠），按钮文案还停在「展开全部」。
         痕迹清单必须**与实际运行态一一对应**：`.is-folded`（每日折叠）、
         `.is-done`（清单勾选）、`.is-on`（返回顶部的滚动显形）。
-        B07-C37 起原 `.is-open` 已移除——那是灯箱的运行态，灯箱随图集
+        起原 `.is-open` 已移除——那是灯箱的运行态，灯箱随图集
         整体下线后无处产生，留着是永不命中的死代码。 */
   each('[data-act="download"]', function (button) {
     button.addEventListener('click', function () {

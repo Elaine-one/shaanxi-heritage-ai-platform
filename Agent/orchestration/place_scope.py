@@ -251,7 +251,7 @@ async def verify_plan_places(research_store, geocoder, *, thread_id, actor_user_
     """用既有 geocoding 能力补核实计划地点，并写回研究 owner。
 
     已有 verified/ambiguous 记录不重复请求；失败只计未知，不影响工作稿或
-    报告生成。返回有界摘要供验收记录，不包含地址全文。
+    报告生成。返回有界摘要供诊断，不包含地址全文。
     """
     if geocoder is None:
         return {"state": "unavailable", "resolved": 0, "skipped": 0, "failed": 0}

@@ -139,10 +139,8 @@ def sync_execution_archive(ctx, state: Mapping[str, Any], entries) -> int:
     """归档同步（旧 ``sync_archive`` 的逐条对应：前缀冲突即 corruption、
     提交后复查取消；失败一律 archive_error，不静默降级）。
 
-    归档已经提交后再以墙钟超限抛错，会把已提交的历史连同同节点的终态/
-    恢复契约一起变成 FAILED（真实验收 2026-12-19：正文已提示可「继续」，
-    Run 却因归档提交后超时落成 failed）。时限由下一次模型调用前的统一
-    闸门负责体面收尾，这里只保证归档与取消语义。
+    归档提交后再判超时会使历史与恢复状态矛盾。这里检查提交和取消，
+    时间限制由下一次模型调用前的统一检查处理。
 
     返回归档当前条数（供 ahead 检查）。"""
     rt = ctx.rt
@@ -304,7 +302,7 @@ async def execute_journaled_call(
             result = _merge_reuse_result(precomputed, call)
         else:
             context = dict(tool_execution_context)
-            # 本调用的执行身份（P2-11）：capture 包装据此生成确定性研究记录
+            # 本调用的执行身份：capture 包装据此生成确定性研究记录
             # ID——未知回执重试时同一 tool_call_id 落同一条记录，不重复插入。
             context["_tool_call_id"] = call.tool_call_id
             # 工具超时/重试不得越过 Run 墙钟：留 10s 给收尾投影与终态提交。

@@ -28,7 +28,7 @@
 <script src="../js/api/user-profile-api.js" defer></script>
 <!-- Markdown处理库 - 不使用defer，确保先加载 -->
 <script src="../lib/vendor/marked.min.js"></script>
-<!-- Markdown 白名单净化（B07-C18 D-2：marked 渲染必经 sanitize） -->
+<!-- Markdown 白名单净化（marked 渲染必经 sanitize） -->
 <script src="../js/core/sanitizer.js"></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261215-process">
@@ -234,7 +234,7 @@
                         </form>
                     </div>
                 </div>
-                <!-- B07-C19 D-1：简略入口只保留对话。规划面板、草稿明细与
+                <!-- 简略入口只保留对话。规划面板、草稿明细与
                      「我的规划」已收敛至完整工作台（右上角箭头进入，链接
                      携带当前 Thread）。 -->
 
@@ -319,9 +319,7 @@
 <!-- API工具模块 -->
 <script src="../js/core/api-utils.js" defer></script>
 <script src="../js/pages/user/profile.js?v=20261216-ux2" defer></script>
-<!-- C16 旧旅游规划脚本栈的 UI 链已退役；B07-C19 D-1 进一步收敛：
-     个人中心只保留简略对话（规划面板与「我的规划」移至完整工作台）。
-     旧服务端 API 与旧 Agent 服务端未触碰。 -->
+<!-- 个人中心只提供简略对话，行程编辑与报告查看由工作台承载。 -->
 <link rel="stylesheet" href="../css/agent/compact-planning.css?v=20261216-ux2">
 <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
 <script src="../lib/assistant-markdown.js?v=20261205-headings" defer></script>

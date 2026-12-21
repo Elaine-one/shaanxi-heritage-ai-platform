@@ -49,7 +49,7 @@ from Agent.core.contracts.limits import (
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
 from Agent.runtime.errors import HarnessRuntimeError, wall_clock_deadline_error
 from Agent.runtime.loop.model_history import decode_history_messages
-from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现（T1-1），本模块再导出
+from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现，本模块再导出
 from Agent.runtime.model import (
     ModelRequest,
     ModelResponse,
@@ -67,7 +67,7 @@ __all__ = [
     "CanonicalLlmConfigError",
     "load_canonical_llm_config",
     "build_canonical_production_model",
-    # B07-C22 二期：ask_user 工具名（描述符与 transport 拦截共用）
+    # ask_user 工具名（描述符与 transport 拦截共用）
     "ASK_USER_TOOL_NAME",
     # 数据模型
     "ModelCallMessage",
@@ -110,11 +110,11 @@ CANONICAL_LLM_ENV_KEYS: dict[str, str] = {
 #: 第一版唯一支持的 provider 形态（通用 OpenAI-compatible HTTP）。
 SUPPORTED_LLM_PROVIDER_KIND = "openai_compatible"
 
-#: 流式开关键（B07-C16；可选键，不进模型主键事实表——缺省开启，非法值
+#: 流式开关键（可选键，不进模型主键事实表——缺省开启，非法值
 #: fail-closed 拒绝）。
 _STREAMING_ENV_KEY = "LLM_STREAMING"
 
-#: 思考模式键（B07-D22；可选三态键：缺省**不传任何思考参数**——对任何通道
+#: 思考模式键（可选三态键：缺省**不传任何思考参数**——对任何通道
 #: 零副作用；"1" 按官方 DeepSeek 形态传 ``thinking: {"type": "enabled"}``；
 #: "0" 发送 ``thinking: {"type": "disabled"}``；留空沿用通道默认。
 #: 显式配置仅用于支持该参数的通道，不能假设所有兼容服务都会接受或忽略。
@@ -142,9 +142,7 @@ def _parse_enable_thinking(
 
 
 #: 推理努力档位键（可选；缺省**不传参数**——对任何通道零副作用）。
-#: OpenCode Go 等 chat/completions 网关按 ``reasoning_effort`` 路由推理
-#: 预算（2026-12-18 控制台请求日志证实 beam-contributor 以 effort max
-#: 运行、且该端点拒绝 ``thinking`` 参数）；档位集合以网关实测接受值为准。
+#: 部分兼容网关只接受 reasoning_effort，避免混用不同供应方的思考参数。
 _REASONING_EFFORT_ENV_KEY = "LLM_REASONING_EFFORT"
 _REASONING_EFFORT_VALUES = frozenset({"low", "medium", "high", "max"})
 
@@ -269,14 +267,14 @@ class CanonicalLlmConfig:
     timeout_seconds: int
     max_retries: int
     retry_backoff_seconds: float
-    # T1-3：退避曲线调优（可选带界默认——只影响节奏，不是安全上限）
+    # 退避曲线调优（可选带界默认——只影响节奏，不是安全上限）
     retry_max_delay_seconds: float = 8.0
     retry_jitter: bool = True
-    # T1-6：模型级令牌桶限流（默认关；单进程语义，与 InMemoryRateLimiter 对齐）
+    # 模型级令牌桶限流（默认关；单进程语义，与 InMemoryRateLimiter 对齐）
     rate_limit_enabled: bool = False
     rate_limit_rps: float = 1.0
     rate_limit_burst: int = 1
-    # 流式开关（B07-C16）：可选键 ``LLM_STREAMING``，
+    # 流式开关：可选键 ``LLM_STREAMING``，
     # 仅接受 "0"/"1"；缺省 "1"（流式增量是目标形态）。不属于模型主键——
     # 模型主键全缺时本键不独立触发 provider 构造。
     streaming: bool = True
@@ -293,7 +291,7 @@ class CanonicalLlmConfig:
     reasoning_effort: str | None = None
     # 隐藏推理输出预留（模型能力配置；见 _parse_reasoning_reserve）。
     reasoning_reserve_tokens: int = 0
-    # T2-3 错误韧性：次模型（同 provider 同 base_url/key 换 model，跨厂商
+    # 错误韧性：次模型（同 provider 同 base_url/key 换 model，跨厂商
     # 明确不做）与熔断参数。fallback None=不启用降级。
     fallback_model: str | None = None
     breaker_threshold: int = 5
@@ -304,7 +302,7 @@ class CanonicalLlmConfig:
     fallback_context_window_tokens: int | None = None
     fallback_reasoning_effort: str | None = None
     fallback_reasoning_reserve_tokens: int | None = None
-    # T2-4：静态提示 + reminder 分轨开关（默认开；关=单 system 消息旧形态）。
+    # 静态提示 + reminder 分轨开关（默认开；关=单 system 消息旧形态）。
     static_prompt_reminder: bool = True
 
 
@@ -445,7 +443,7 @@ def load_canonical_llm_config(
                 f"{_STREAMING_ENV_KEY} 仅接受 \"0\" 或 \"1\""
             )
         streaming = value == "1"
-    # T2-3：LLM_FALLBACK_MODEL（空=不启用）与熔断参数（fail-closed）。
+    # LLM_FALLBACK_MODEL（空=不启用）与熔断参数（fail-closed）。
     fallback_raw = str(source.get("LLM_FALLBACK_MODEL", "") or "").strip()
     fallback_model = fallback_raw or None
     if fallback_model == model:
@@ -646,7 +644,7 @@ class ModelProviderFailureError(HarnessRuntimeError):
         self.kind = kind
         self.retries_exhausted = retries_exhausted
         self.provider_error_code = provider_error_code
-        # 供应方建议的等待秒数（T1-3）。只带数值：不含原始头/正文/URL，
+        # 供应方建议的等待秒数。只带数值：不含原始头/正文/URL，
         # 不构成新的泄漏面；None = 未提供或非法。
         self.retry_after_seconds = retry_after_seconds
         self.explicit_reason = reason
@@ -667,7 +665,7 @@ class ModelProviderFailureError(HarnessRuntimeError):
         )
 
 
-#: 配额耗尽的**结构化**错误码 allow-list（T1-3）。
+#: 配额耗尽的**结构化**错误码 allow-list。
 #:
 #: 只登记厂商文档里明确表示"余额/配额不足"的码；状态码 402 本身已能判配额，
 #: 此处覆盖"以 400/429 返回但 code 表明配额"的厂商。**未登记的一律按状态码
@@ -724,7 +722,7 @@ async def _provider_error_code(response) -> str | None:
 
 
 #: 上下文超窗专用码 allow-list（每 provider 只登记其文档的专用码；
-#: 通用码如 invalid_parameter 一律不入表——防误判，T2-7）。
+#: 通用码如 invalid_parameter 一律不入表——防止把普通请求错误误判为超出上下文窗口。
 _CONTEXT_OVERFLOW_CODES = frozenset({
     "context_length_exceeded",   # openai
     "context_length_exceeded_error",  # openai 兼容（部分网关）
@@ -836,10 +834,7 @@ class ModelToolCall:
 class ModelTokenUsage:
     """provider 用量聚合（非负整数；缺失时整个对象为 ``None``）。
 
-    ``cached_tokens``：provider 前缀缓存命中（T2-4/T5 8.2.g 计费对比口径）；
-    按 provider 白名单键读取（OpenAI ``prompt_tokens_details.cached_tokens``、
-    DashScope/千问 ``prompt_cache_hit_tokens``），provider 未回 → ``None``
-    （此时 T2-4 计费验收降级为"请求体 diff 为空 + 输入增量下降"）。"""
+    缓存用量只读取供应方明确报告的值。None 表示未报告，与零命中区分。"""
 
     prompt_tokens: int
     completion_tokens: int
@@ -853,7 +848,7 @@ class ModelTokenUsage:
 class ModelInteractionRequest:
     """provider 层的结构化 interaction 请求。
 
-    B07-C22 二期起由 transport 层拦截模型的 ``ask_user`` 工具调用产出
+    由 transport 层拦截模型的 ``ask_user`` 工具调用产出
     （模型请求交互的唯一入口）；``multi_select``/``allow_free_text``
     为前端呈现元数据（多选编码约定：答案以「、」拼接，见提示词护栏）。"""
 
@@ -861,11 +856,11 @@ class ModelInteractionRequest:
     options: tuple[str, ...] = ()
     multi_select: bool = False
     allow_free_text: bool = True
-    # B07-C28：本问题对应的规划字段名（模型自报，可选）。本层只做字符串
+    # 本问题对应的规划字段名（模型自报，可选）。本层只做字符串
     # 透传、不做词表校验——字段合法性、答案到受控值的映射由 api_v1/domain
     # 在写入草稿时收口（runtime 不依赖 domain）。
     field: str = ""
-    # T3 多问题批量：questions[]（空 = 单题旧形态）。每项为
+    # 多问题批量：questions[]（空 = 单题旧形态）。每项为
     # {id, prompt, options, multi_select, allow_free_text, field}。
     questions: tuple[dict[str, Any], ...] = ()
 
@@ -894,7 +889,7 @@ class ModelStreamTextDelta:
 
 @dataclass(frozen=True)
 class ModelStreamThinkingDelta:
-    """一段思考通道增量（B07-D22；provider 思考字段的原生流式输出）。
+    """一段思考通道增量（provider 思考字段的原生流式输出）。
 
     来源是 provider 思考通道（如千问/方舟 ``reasoning_content``、DeepSeek
     官方 ``thinking`` 输出）——过程/回答的分离由 provider 原生承载，服务端
@@ -1003,7 +998,7 @@ async def accumulate_stream_events(
     """把规范化流事件聚合为一个 :class:`ModelCallResult`。
 
     - 文本增量按到达顺序拼接；
-    - ``on_text_delta``（B07-C16）在每段文本增量到达时被同步调用（无
+    - ``on_text_delta``在每段文本增量到达时被同步调用（无
       观察者时为零开销路径）；聚合语义与回调存在与否无关；
     - 工具调用必须在 ``done`` 之前完整给出（经 ``validate_model_call_result``
       同一校验）；
@@ -1153,7 +1148,7 @@ def _retry_after_seconds(response) -> int | None:
     text = raw.strip()
     # 必须 ASCII 十进制：``"²".isdigit()`` 为 True 但 ``int("²")`` 抛
     # ValueError——那会让任意外部响应头突破"provider 失败一律固定文案"
-    # 的边界（审核 P1 实测）。
+    # 的边界。
     if not (text.isascii() and text.isdigit()):
         return None
     value = int(text)
@@ -1311,7 +1306,7 @@ class OpenAICompatibleTransport:
         if endpoint.hostname == "opencode.ai":
             # 与 ResponsesTransport 同一闸门：opencode.ai 全部网关路径
             # （/zen/go/v1、/inference/go/openai/v1 等）都强制路由会话头——
-            # 2026-12-18 实测 /inference/go/openai/v1/chat/completions 缺头
+            # /inference/go/openai/v1/chat/completions 缺头
             # 即 400 MissingSessionID。payload 是 OpenAICompatibleProvider
             # 包好的 _ModelHttpPayload（按 thread_id 派生 64 位哈希）；缺
             # session 必须 fail-closed、不发网络请求。
@@ -1346,7 +1341,7 @@ class OpenAICompatibleTransport:
                 retry_after_seconds=(
                     _retry_after_seconds(response)
                     if response.status_code in _RETRY_AFTER_STATUSES else None),
-                # 组二审核 P2-11：专用码随异常携带（只带码不带正文），
+                # 专用码随异常携带（只带码不带正文），
                 # 超窗恢复的 allow-list 命中依赖它可达。
                 provider_error_code=provider_code or None,
                 reason=_failure_reason(
@@ -1384,7 +1379,7 @@ class OpenAICompatibleTransport:
                         retry_after_seconds=(
                             _retry_after_seconds(response)
                             if response.status_code in _RETRY_AFTER_STATUSES else None),
-                        # 组二审核 P2-11：专用码随异常携带（同 complete 路径）。
+                        # 专用码随异常携带（同 complete 路径）。
                         provider_error_code=provider_code or None,
                         reason=_failure_reason(
                             kind, status_code=response.status_code,
@@ -1864,7 +1859,7 @@ class OpenAICompatibleProvider:
                 if isinstance(delta, dict):
                     thinking = delta.get("reasoning_content")
                     if isinstance(thinking, str) and thinking:
-                        # B07-D22：provider 思考通道原生增量（方舟/千问
+                        # provider 思考通道原生增量（方舟/千问
                         # reasoning_content、DeepSeek thinking 输出）。独立
                         # 规范化事件，不混入 content。
                         yield ModelStreamThinkingDelta(text=thinking)
@@ -1978,7 +1973,7 @@ class OpenAICompatibleProvider:
                     ModelProviderFailureKind.USAGE_INVALID
                 )
             values.append(value)
-        # T2-4：缓存命中按白名单键读取（可缺）；为负/非整数即 USAGE_INVALID。
+        # 缓存命中按白名单键读取（可缺）；为负/非整数即 USAGE_INVALID。
         cached: int | None = None
         details = raw.get("prompt_tokens_details")
         if isinstance(details, dict):
@@ -2106,7 +2101,7 @@ class OpenAICompatibleProvider:
 # ── RuntimeModel 生产适配 ───────────────────────────────────────────────
 
 _CONTEXT_INVALID_MESSAGE = "模型输入上下文非法，运行已安全终止"
-# B07-C22 二期：模型侧澄清提问工具（transport 层拦截，永不进入 tool_step）。
+# 模型侧澄清提问工具（transport 层拦截，永不进入 tool_step）。
 # 公开常量：工具描述符（api_v1.agent_tools）与拦截逻辑共用同一名字真相源。
 ASK_USER_TOOL_NAME = "ask_user"
 _ASK_USER_TOOL_NAME = ASK_USER_TOOL_NAME
@@ -2117,7 +2112,7 @@ _TOOL_SPEC_INVALID_MESSAGE = "模型工具契约非法，运行已安全终止"
 
 
 class ProviderRuntimeModel:
-    """:class:`Agent.runtime.model.RuntimeModel` 的生产适配实现（B07-C7）。
+    """:class:`Agent.runtime.model.RuntimeModel` 的生产适配实现。
 
     职责与不变量：
 
@@ -2126,7 +2121,7 @@ class ProviderRuntimeModel:
     - ``pending_tool_results`` 仅接受 :class:`ToolResult`，按 ``tool_call_id``
       回填为 tool 消息（不引入 ``pending_tool_calls``/内容匹配）；
     - 暴露给模型的工具 schema 仅来自注入的 :class:`ToolCatalog`，并按
-      ``ModelRequest.allowed_tools`` 名称过滤（C4 capability 决策不变；
+      ``ModelRequest.allowed_tools`` 名称过滤（权限由上游决定；
       本类只做"已过滤集合 → schema 列表"的投影）；
     - 重试/backoff 在 :meth:`step` 统一控制（仅 retryable 类别；
       ``CancelledError`` 原样穿透，不重试取消）；单次调用超时由 transport
@@ -2166,7 +2161,7 @@ class ProviderRuntimeModel:
         self._retry_backoff_seconds = retry_backoff_seconds
         self._retry_max_delay_seconds = retry_max_delay_seconds
         self._retry_jitter = retry_jitter
-        # T1-6：可选模型级限流（None=不限流）。装配层决定是否注入；
+        # 可选模型级限流（None=不限流）。装配层决定是否注入；
         # 单进程令牌桶，语义对齐 langchain InMemoryRateLimiter。
         self._rate_limiter = rate_limiter
         self._use_streaming = use_streaming
@@ -2175,11 +2170,11 @@ class ProviderRuntimeModel:
         # reserve=0，保持“传入值即 provider 输出上限”的既有语义。
         self._capabilities = capabilities or ModelCapabilities(
             context_window_tokens=context_window_tokens)
-        # T2-3：次模型与熔断器（None=不启用）。次模型自身不带 fallback/
+        # 次模型与熔断器（None=不启用）。次模型自身不带 fallback/
         # breaker（不级联）；熔断器只统计可降级类别。
         self._fallback_model = fallback_model
         self._breaker = breaker
-        # T2-4：静态提示 + reminder 分轨（AGENT_STATIC_PROMPT_REMINDER，
+        # 静态提示 + reminder 分轨（AGENT_STATIC_PROMPT_REMINDER，
         # 默认开；关=退回单 system 消息的既有形态）。
         self._static_prompt_reminder = static_prompt_reminder
         # 每批提问上限由装配层注入，与内核使用同一 limits 值。
@@ -2222,7 +2217,7 @@ class ProviderRuntimeModel:
 
     @staticmethod
     def _split_system_messages(context: ContextOutput) -> list[ModelCallMessage]:
-        """T2-4 静态提示分轨：system_core 段为第一条 system 消息（逐字节
+        """静态提示分轨：system_core 段为第一条 system 消息（逐字节
         稳定——provider 前缀缓存的计费基础，§8.2.g），dynamic_reminder 段
         各成一条、稳定次序紧随其后；其余段并入末条 system 消息（与既有
         ordered_text 语义一致的动态尾部）。任一形态缺失时回退单消息。"""
@@ -2277,9 +2272,7 @@ class ProviderRuntimeModel:
                 history_messages = decode_history_messages(
                     request.model_history, supplied_tools=frozenset(spec.name for spec in specs))
             except (TypeError, ValueError):
-                # 统一安全文案不泄露模型可见内容，但根因必须可取证
-                # （真机 2026-12-18：Beam thinking 内容恢复成 str 后多次
-                # 杀死 Run，traceback 是唯一定位手段）。
+                # 对外只返回统一错误，内部保留异常位置与类型，避免泄露对话正文。
                 import logging as _logging
                 bad = next(({"index": i, "type": type(item).__name__,
                              "len": len(item) if isinstance(item, (str, list, dict)) else None}
@@ -2315,13 +2308,13 @@ class ProviderRuntimeModel:
                 run_id=request.run_id,
                 thread_id=request.thread_id,
             )
-        # B07-C26：已完成的问答按时间序还原为 **assistant 提问 → user 回答**
+        # 已完成的问答按时间序还原为 **assistant 提问 → user 回答**
         # 的消息对，接在原始输入之后，与真实对话顺序一致。
         # 角色不可写反：ask_user 是助手向用户发问，写反会让模型以为「用户
         # 在问我」，于是仍然重复追问同一条件（实测第 3 轮重复问天数）。
         # 末条 answer 即当前 ``user_input``（loop 在拿到答案后才追加），
         # 故此处不再单独追加 ``user_input``，避免同一答案出现两次。
-        # 空历史 = 单轮行为与 C22 前完全一致。
+        # 没有历史问答时只发送本轮输入。
         for question, answer in request.interaction_history:
             if not str(question).strip():
                 continue
@@ -2486,7 +2479,7 @@ class ProviderRuntimeModel:
             output_tokens=request.budget.max_output_tokens if request.budget else 0)
 
     async def step(self, request: ModelRequest) -> ModelResponse:
-        """模型步入口（T2-3 熔断 + 降级包裹）。
+        """模型步入口（熔断 + 降级包裹）。
 
         - closed：主模型照常；成功 → record_success；可降级类别失败 →
           record_failure 并转次模型（响应带 ``degraded_error_code``，
@@ -2495,7 +2488,7 @@ class ProviderRuntimeModel:
           ``degraded_error_code`` 取最近失败类别；
         - 次模型失败按原语义抛出（降级通道自身的失败不二次包装）；
         - 非可降级类别（4xx 语义 = 服务可达）：重置熔断计数后原样抛出。
-        - **探针释放（组三审核 P1-1）**：半开探针被占用后，任何非 provider
+        - **探针释放**：半开探针被占用后，任何非 provider
           失败（预算预扣不足、请求非法）都不会走到 record_* ——必须显式
           放弃探针，否则 `_probe_taken` 永久为 True、状态永久 half_open，
           此后全部流量 fast-fail 前进降级，进程级不可自愈。
@@ -2649,15 +2642,11 @@ class ProviderRuntimeModel:
                        finish_reason=result.finish_reason)
 
     def _extract_ask_user(self, result: ModelCallResult) -> ModelCallResult:
-        """把模型的 ``ask_user`` 工具调用转成结构化 interaction（C22 二期）。
+        """把模型的 ``ask_user`` 工具调用转成结构化 interaction。
 
-        ``ask_user`` 是模型请求用户澄清的唯一入口：命中即**不执行、不回
-        工具结果**——挂起后 resume 的答案经 ``user_input`` 进入下一模型步
-        （C23 durable-interrupt 语义），因此该调用不能进 tool_step 历史。
-        取第一个 ``ask_user``（提示词护栏约定一次只问一个）；参数非法
-        （question 空 / options 超 6 项或含空项）时原样保留为普通工具
-        调用——T2A 起该调用在内核 fail-closed（CHECKPOINT_FAILURE，整个
-        Run 失败）；provider schema 过滤是第一道防线。
+        每轮只处理首个 ask_user，它可以包含多道题。有效提问走挂起与恢复，
+        不进入外部工具执行路径。参数不合法时保留原调用，由交互中间件
+        返回可供模型修正的错误。
         """
         call = next(
             (c for c in result.tool_calls if c.name == _ASK_USER_TOOL_NAME),
@@ -2731,8 +2720,7 @@ class ProviderRuntimeModel:
         :class:`ModelToolCall` 在 ``__post_init__`` 里把参数
         ``freeze_immutable_value`` 成 ``mappingproxy``（生产恒为此形态），
         用 ``isinstance(..., dict)`` 会让批量形态**永远**解析失败、退化为
-        普通工具调用（真机 2026-10-31：模型发出合法 4 题批量卡被拒，随后
-        误判"提问卡不可用"，全程改用正文列问题）。
+        普通工具调用，无法进入等待用户回答的分支。
         """
         from .interaction_batch import (
             InteractionAnswersInvalid,
@@ -2745,16 +2733,10 @@ class ProviderRuntimeModel:
         if raw is None:
             return None
         try:
-            # 每批题数用契约默认值（4，与 DEFAULT_MAX_QUESTIONS_PER_BATCH
-            # 一致）；生产上限（AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH）
-            # 由内核在挂起前按装配配置再校验一次——provider 侧偏宽、内核侧
-            # 严格（P2-2 审核：装配上限大于 4 时 provider 会先把 5-8 题
-            # 降级为单题调用，属已知边界，登记于实施记录）。
+            # 使用装配时传入的批量上限，内核在写入挂起状态前独立复核。
             specs = normalize_questions(raw, max_questions=max_questions)
         except InteractionAnswersInvalid as error:
-            # 诊断：非法 questions 会被降级为"普通工具调用"，最终由内核
-            # fail-closed（Run 失败）——必须留下可定位的结构摘要（题数/键集/
-            # 原因，不含正文），否则生产上无法诊断模型为何被拒。
+            # 记录结构和原因，便于区分字段错误和批量上限，避免记录问题正文。
             _LOG.warning(
                 "ask_user questions 归一化失败（reason=%s，题数=%s，"
                 "首题键=%s）——已降级为普通调用",
@@ -2778,7 +2760,7 @@ class ProviderRuntimeModel:
         return await self._complete_with_retries(call_request, accounting, retry_key)
 
     async def _acquire_rate_slot(self) -> None:
-        """模型级限流（T1-6）：每次真实 provider 调用前取一个令牌。
+        """模型级限流：每次真实 provider 调用前取一个令牌。
 
         未注入限流器时零开销；注入时由 ``InMemoryRateLimiter`` 的令牌桶
         阻塞等待（单进程语义，跨进程限流不在本期范围）。取消穿透：等待
@@ -2875,7 +2857,7 @@ class ProviderRuntimeModel:
 
         # 流聚合内的失败同样适用重试语义（生成器在聚合前完整消费）；
         # 但已对外发出 delta 的尝试不得重试——delta 投影是外部可见
-        # 副作用，重试会产生重复投影（B07-C16）。
+        # 副作用，重试会产生重复投影。
         return await self._complete_with_retries_stream(
             _events, stream_sink, thinking_sink, accounting, retry_key)
 
@@ -2895,7 +2877,7 @@ class ProviderRuntimeModel:
             def _sink(text: str, *, _thinking: bool = False) -> None:
                 # 只有**真正对外发出**的 delta 才算外部可见副作用：报告任务
                 # 等场景 stream_sink=None，解析到的增量从未投影给用户——把它们
-                # 误记成"已输出"会让一次瞬时失败直接失去重试（真机观察项）。
+                # 误记成"已输出"会让一次瞬时失败直接失去重试。
                 nonlocal emitted
                 if _thinking:
                     if on_thinking_delta is not None:
@@ -2999,7 +2981,7 @@ class ProviderRuntimeModel:
                 reason="context_overflow_preflight")
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
-        """单轮补全直通（B07-C21 管线内辅助步的显式出口）。
+        """单轮补全直通（管线内辅助步的显式出口）。
 
         供 ``ModelTextCompleter``（出发地歧义仲裁 / 行程叙述撰写）使用：
         复用 provider 的有界重试链，但**不经** ``step``——不带 Run 级
@@ -3012,7 +2994,7 @@ class ProviderRuntimeModel:
             request, retry_key=request.run_id or "provider")
 
     def stream(self, request: ModelCallRequest):
-        """流式单轮直通（B07-C21 叙述层：长输出的分块读取语义）。
+        """流式单轮直通（叙述层：长输出的分块读取语义）。
 
         与 :meth:`complete` 同边界——不经 ``step``、不做工具历史构造；
         逐帧产出内层 provider 的规范化流事件（``ModelStreamTextDelta``/
@@ -3049,7 +3031,7 @@ def build_canonical_production_model(
     tool_catalog: ToolCatalog | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> ProviderRuntimeModel:
-    """唯一显式的 canonical 生产模型构造入口（B07-C7）。
+    """唯一显式的 canonical 生产模型构造入口。
 
     - 由显式生产装配或 dev_server 调用，统一读取 ``LLM_*``；
       import、普通组合根与 Harness 不自动创建网络 client；
@@ -3137,7 +3119,7 @@ def build_canonical_production_model(
         reasoning_effort=fb_effort,
         request_timeout_seconds=config.timeout_seconds,
     )
-    # T1-6：仅在显式开启时构造令牌桶（默认关 = 零对象、零开销）。
+    # 仅在显式开启时构造令牌桶（默认关 = 零对象、零开销）。
     rate_limiter = None
     if config.rate_limit_enabled:
         from langchain_core.rate_limiters import InMemoryRateLimiter
@@ -3147,7 +3129,7 @@ def build_canonical_production_model(
             check_every_n_seconds=0.05,
             max_bucket_size=config.rate_limit_burst,
         )
-    # T2-3：LLM_FALLBACK_MODEL 非空 → 同 transport（同 base_url/key/client，
+    # LLM_FALLBACK_MODEL 非空 → 同 transport（同 base_url/key/client，
     # 仅换 model 名）构造次模型（自身不带 fallback/breaker，不级联）；熔断
     # 器挂主模型（只统计可降级类别）。
     from .middlewares.error_resilience import ProviderCircuitBreaker

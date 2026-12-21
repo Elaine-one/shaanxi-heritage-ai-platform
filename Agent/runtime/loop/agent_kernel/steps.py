@@ -1005,7 +1005,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             working, decode_call=_tool_call_from_dict,
             decode_result=_tool_result_from_dict,
         )
-        # T2-2 落盘外置：模型可见历史里超阈值结果替换为预览（capture 只读
+        # 落盘外置：模型可见历史里超阈值结果替换为预览（capture 只读
         # 工具引用 record_id、其余落盘 + read_spill 读回）；pending_tool_
         # results 与回执保持全量——此处替换只影响模型视图。
         history.append(tool_exchange_entry(
@@ -1025,7 +1025,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "不能把旧天气或路线当成刚刚核实。恢复的call_id："
                 + json.dumps(identifiers, ensure_ascii=False)
                 + f"；共{len(reused_calls)}项。"))
-        # T2-5 工具目录晋升：本步可信发现（search_tools matches / load_skill
+        # 工具目录晋升：本步可信发现（search_tools matches / load_skill
         # tools）并入持久通道；目录 hash 变化时旧晋升整体作废（merge 内部
         # 归一）。catalog 未装配时短路（兼容直接构造）。
         catalog = getattr(rt, "tool_catalog", None)
@@ -1433,7 +1433,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         loop_note = [system_note_entry(loop_pending)] if loop_pending else []
         request_notes = ([budget_nudge] if budget_nudge else []) + (
             [deadline_nudge] if deadline_nudge else []) + loop_note + failure_notes + progress_notes
-        # C71 §5：任务状态每步注入（临时注，不进持久历史）。
+        # 任务状态每步注入（临时注，不进持久历史）。
         request_notes = _current_task_note(task) + request_notes
         planning_active = bool(state.get("planning_active"))
         stream_visible = _visible_stream_active(task=task, planning_active=planning_active)
@@ -2230,7 +2230,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     error_message=json.dumps(invalid_ask_result(), ensure_ascii=False),
                     error_code=ErrorCode.VALIDATION_ERROR, retryable=False)),
             }
-        # capability 策略（B07-C4）：不在阶段允许集合的调用不到达 executor。
+        # capability 策略：不在阶段允许集合的调用不到达 executor。
         # 必须用 effective_tools（阶段交集），不能用 rt.allowed_tools（运行期
         # 全量）——否则报告阶段可执行白名单外的 update_draft/start_planning。
         plan.update(_reject_disallowed_calls(call_objs, effective_tools))
@@ -2409,7 +2409,7 @@ from ..support import (  # noqa: E402
 
 
 def _answer_text(value: Any) -> str:
-    """resume 值 → 下一模型步的 user_input（C23 契约为字符串）。"""
+    """resume 值 → 下一模型步的 user_input（按字符串传递）。"""
     if isinstance(value, str):
         return value
     if isinstance(value, Mapping) and "answer" in value:

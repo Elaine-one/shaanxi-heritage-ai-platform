@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
-"""受控执行循环门面（正式规格 §5 执行循环语义）。
+"""内存和持久化运行时共用的执行入口。
 
-T2A 起执行内核由 ``create_agent`` + 中间件组承载（``agent_kernel``；
-P0 spike 判定 GO-with-conditions 的六条件在此收口）。本模块保留对外门面：
-``ControlledLoop.run()`` 签名与 ``LoopResult`` 语义不变，Harness（内存/
-持久化）消费面零改动。
+ControlledLoop 负责恢复执行现场并返回统一的 LoopResult。模型调用、
+用户交互和工具执行由 agent_kernel 中的中间件按图节点分派。
 
 循环形态：recover/load → 模型前钩子（结算/答案消费/上下文准备）→ 模型步
 → 零个或多个 typed tool call（委托执行）→ 下一次模型步 / terminal。
@@ -82,13 +80,13 @@ class LoopResult:
     total_tokens: int = 0
     terminal_payload: dict | None = None
     #: 本 Run 以预算收尾结束（≠业务完成）；随 RecoveryState 落库，下一次
-    #: 「继续」据此恢复规划段预算（真机 2026-11-07）。
+    #: 「继续」据此恢复规划段预算。
     budget_exhausted: bool = False
-    #: 本 Run 已完成的问答轮数（T2-9 跨 Thread 计数的结算来源之一）。
+    #: 本 Run 已完成的问答轮数（跨 Thread 计数的结算来源之一）。
     interaction_count: int = 0
-    #: 本 Run 已提出的**问题数**（批量卡按题计；T3 起与批数不同）。
-    #: T2-9 的 ``AGENT_THREAD_MAX_QUESTIONS`` 必须按题数结算——此前用
-    #: interaction_count 顶替，多题批上限语义被低估（审核 2026-11-01）。
+    #: 本 Run 已提出的**问题数**（批量卡按题计）。
+    #: 的 ``AGENT_THREAD_MAX_QUESTIONS`` 必须按题数结算——此前用
+    #: interaction_count 顶替，多题批上限语义被低估。
     question_count: int = 0
 
 
@@ -121,7 +119,7 @@ class ControlledLoop:
         tool_catalog=None,
         research_digest_provider=None,
     ) -> None:
-        # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
+        # 思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析）。
         self._expose_thinking = expose_thinking
         self._task_policy = task_policy
         self._tool_journal = tool_journal
@@ -166,11 +164,11 @@ class ControlledLoop:
             allowed_tools=allowed_tools,
             expose_thinking=self._expose_thinking,
             task_policy=self._task_policy,
-            # C71 §7：每次执行（含 resume）新建账本；已并入 checkpoint 的
+            # 每次执行（含 resume）新建账本；已并入 checkpoint 的
             # 计数不会重复收账（账本只在同一执行实例的工具轮内累计）。
             auxiliary=AuxiliaryUsage(),
             pending_model_usage=AuxiliaryUsage(),
-            # T2-8①：本 Run 用量收据（record 闭包喂入；随请求传上下文层）。
+            # 本 Run 用量收据（record 闭包喂入；随请求传上下文层）。
             usage_receipts=ModelUsageReceipts(),
             tool_journal=self._tool_journal,
             execution_archive=self._execution_archive,
@@ -433,7 +431,7 @@ class ControlledLoop:
                 未接线不过滤）。
             resume_answer: 非 ``None`` 时从该 Run 的挂起 checkpoint 恢复，
                 经 ``Command(resume=answer)`` 交由内核的模型前钩子统一消费。
-            resume_answers: T3 批量答案（``[{id, answer}]``；与
+            resume_answers: 批量答案（``[{id, answer}]``；与
                 ``resume_answer`` **互斥**）。挂起现场被校验（数量/id 配对
                 /上限）后渲染为单段文本喂下一模型步；校验失败 → 
                 ``VALIDATION_ERROR`` 且**现场保持挂起**（同批可重试）。
@@ -459,7 +457,7 @@ class ControlledLoop:
                     message="执行现场不可读，不能恢复工具轮") from None
             if (resume_answer is not None or resume_answers is not None
                     or restore_tool_round and restore_execution):
-                # P2-7（审核）：批量答案同样不得与工具轮恢复混用（否则
+                # 批量答案同样不得与工具轮恢复混用（否则
                 # resume_answers 会被静默丢弃）。
                 raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                     message="不能同时恢复交互和工具轮")
@@ -503,7 +501,7 @@ class ControlledLoop:
             # 直穿到 harness 的 cooperative-cancel 分支）。语义保持 1.0 等价：
             # 一律 CANCELLED 终态——该语义由既有契约测试
             # test_no_unretrieved_task_exception 固化（无取消请求的模型内
-            # CancelledError 也落 CANCELLED；用户裁定 2026-10-30 维持）。
+            # CancelledError 也落 CANCELLED）。
             self._projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.ERROR,
                 payload={"code": ErrorCode.RUN_CANCELLED.value, "message": "Run 已被取消"},

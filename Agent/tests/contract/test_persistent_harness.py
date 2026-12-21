@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""PersistentHeritageHarness 契约测试（B07-C2 持久化接线）。
+"""PersistentHeritageHarness 契约测试（持久化接线）。
 
 用进程内 FakeRunLifecycleStore（语义镜像 MySqlRunStore：乐观并发转换、
 ``create_if_thread_free`` 原子守卫、孤儿终态策略、按 Thread 定向删除）+
@@ -83,7 +83,7 @@ class FakeRunLifecycleStore:
 
     def __init__(self) -> None:
         self._runs: dict[str, PersistedRun] = {}
-        # T2-9：镜像 MySqlRunStore 的线程计数（transition 同事务累加）。
+        # 镜像 MySqlRunStore 的线程计数（transition 同事务累加）。
         self._counters: dict[str, ThreadCounters] = {}
         self._lock = threading.Lock()
 
@@ -364,7 +364,7 @@ class SharedComponents:
     """共享全部持久化 owner 的进程内组件（镜像生产组合根：两个 Harness
     实例指向同一组 store，各持有各自 model/executor 与进程内 task）。
 
-    B07-C23：执行现场（LangGraph checkpoint）也是跨实例共享的 durable
+    执行现场（LangGraph checkpoint）也是跨实例共享的 durable
     站点——生产为 ``AGENT_CHECKPOINT_DB`` 指向的 SQLite 文件，
     测试以同一 ``InMemorySaver`` 实例模拟"同一站点被两个实例访问"。
     """
@@ -838,7 +838,7 @@ class _TouchBoomRepo(InMemoryThreadRepository):
 
 
 class TestPersistentHarnessTouch:
-    """B07-C3.1：Run 活动（新 Run/用户消息/状态推进）内部接线 touch
+    """Run 活动（新 Run/用户消息/状态推进）内部接线 touch
     Thread ``updated_at``（历史列表排序提示）；无公开 API 面。"""
 
     def test_start_and_finalize_touch_thread_updated_at(self):
@@ -964,7 +964,7 @@ class TestPersistentHarnessInteraction:
         assert len({message.message_id for message in answers}) == len(answers)
 
     def test_interaction_transcript_double_write(self):
-        """B07-C22 二期 transcript 双落：挂起时问句落 assistant、resume 时
+        """transcript 双落：挂起时问句落 assistant、resume 时
         答案落 user——问-答对进对话流（刷新后由 Transcript 承载已答历史），
         模型 resume 后经上下文窗口看到自己问了什么。"""
         harness, _, trepo, transcript, _ = _build_harness(_interaction_script())
@@ -1687,7 +1687,7 @@ class TestPersistentHarnessExecutionLease:
 
 
 class TestRunTerminationEventProjections:
-    """终止帧事件投影（B07-C16 D-2/D-3：所有终态路径都有事件驱动终止帧）。
+    """终止帧事件投影（所有终态路径都有事件驱动终止帧）。
 
     现状缺口（本批修复）：生成 Run 完成/失败/取消与 parked Run 取消此前
     只落 Run 状态、不投影任何事件——SSE 流在轮询观察到 terminal 后静默
@@ -1767,7 +1767,7 @@ class TestRunTerminationEventProjections:
 
 
 class TestFindActiveRun:
-    """按 Thread 发现进行中 Run（B07-C16 D-3 刷新恢复基础）。"""
+    """按 Thread 发现进行中 Run（刷新恢复基础）。"""
 
     def test_returns_active_run(self):
         harness, store, trepo, _, _ = _build_harness(model=SlowFakeModel(
@@ -1846,7 +1846,7 @@ class TestPersistentHeritageHarnessShutdown:
 
 
 class TestPreLoopFailureErrorFrame:
-    """P-G（B07-D22 呈现批次）：循环启动前失败同样投影 error 终止帧。
+    """循环启动前失败同样投影 error 终止帧。
 
     此前该阶段（组装/检索/工具解析）失败零帧，SSE 消费者只能永远
     "正在回复…"（真机 P-A 的呈现层缺陷）。修复后 error 帧先于 settle
@@ -2046,7 +2046,7 @@ def test_planning_context_seeded_from_explicit_signals_only():
 
 
 def test_planning_in_progress_requires_explicit_continue_request():
-    """预算档位请求边界：从 Harness 入口 + 受控模型捕获实际预算（真机 2026-11-07）。
+    """预算档位请求边界：从 Harness 入口 + 受控模型捕获实际预算。
 
     三场景都必须经过实际判定链路（RunCreateRequest → execution_context →
     _planning_in_progress → initial state → _segment_budget），不手工指定
@@ -2164,7 +2164,7 @@ def test_research_digest_provider_absent_without_store():
 
 
 def test_research_digest_formats_route_queries_as_readable_terms():
-    """dict 查询按工具语义抽端点，不再 JSON dump 碎片（真机 2026-11-07）。
+    """dict 查询按工具语义抽端点，不再 JSON dump 碎片。
 
     恢复 Run 重查同批路线的直接原因之一：digest 把
     ``{"origin": "太平国家森林公园", "destination": ...}`` 整体 dump 截

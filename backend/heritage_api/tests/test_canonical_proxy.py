@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B07-F2 同源 canonical 网关测试。
+"""同源 canonical 网关测试。
 
 全部上游调用使用 httpx.MockTransport，不启动 canonical 服务、不连接真实
 数据库或旧 Agent。重点是网关边界：显式地址、最小头转发、安全故障和 SSE
@@ -215,7 +215,7 @@ class CanonicalProxyTests(TestCase):
 
 
 class CanonicalProxyPatchTests(TestCase):
-    """PATCH 同源转发（B07-C10.1）：规划草稿受控更新经网关抵达 canonical。
+    """PATCH 同源转发：规划草稿受控更新经网关抵达 canonical。
 
     缺陷回归背景：旧白名单仅 GET/POST，前端 PATCH 被网关 405 拦截，
     规划条件/勾选更新无法抵达 canonical FastAPI。
@@ -302,7 +302,7 @@ class CanonicalProxyPatchTests(TestCase):
 
 
 class CanonicalProxyReportHeaderTests(TestCase):
-    """B07-C14 HTML 报告网关契约：断言**经网关后实际存活**的头集合
+    """HTML 报告网关契约：断言**经网关后实际存活**的头集合
     （只断言上游发了什么不够——allow-list 剥除对浏览器不可见）。"""
 
     def _mock_client(self, handler):

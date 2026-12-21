@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Agent → Django 内部身份验证 endpoint 测试（B07-C1；安全修正后契约）。
+"""Agent → Django 内部身份验证 endpoint 测试。
 
-覆盖（对应 B07-C1 强制场景 ⑨ 与安全修正的来源三态）：
+覆盖（请求来源的三种状态）：
 - 未认证（无 session）→ 401，payload 最小；
 - unsafe（POST）缺 CSRF / 错误 CSRF → 403（真实 ``CsrfViewMiddleware``
   拒绝；``Client(enforce_csrf_checks=True)`` 使中间件真实执行——默认

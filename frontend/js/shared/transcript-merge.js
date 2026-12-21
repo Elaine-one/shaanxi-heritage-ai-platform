@@ -1,6 +1,6 @@
 /* 批量提问答案的展示合并（纯函数，Node 可测）。
  *
- * 背景（真机 2026-11-01）：批量卡的每个答案在权威 Transcript 里是**一条独立
+ * 背景：批量卡的每个答案在权威 Transcript 里是**一条独立
  * user 消息**（provenance kind=interaction_answer + 同一 interaction_id）。
  * 现场提交时前端用一条合并文本画气泡，刷新/重连后若按逐条重建，就会从
  * 一条变成 N 条——用户看到的是"抖动几下答案就散开了"。
@@ -55,10 +55,10 @@
     return merged;
   }
 
-  /* 逐题答案映射（2026-11-08 回归锁）：interaction_id → Map(question_id
+  /* 逐题答案映射：interaction_id → Map(question_id
    * → 答案文本）。**必须作用于合并前的原始消息**——展示合并把同一次
    * 交互的逐题答案折成一条、只保留首条 question_id，合并后建映射会把
-   * 整段合并文本挂到第一题上（真机复现）。工作台回看勾选用它按
+   * 整段合并文本挂到第一题上（回放时会丢失题目对应关系）。工作台回看勾选用它按
    * question_id 对回 interaction_question.questions[].id。 */
   function collectAnswersByQuestion(messages) {
     var map = new Map();

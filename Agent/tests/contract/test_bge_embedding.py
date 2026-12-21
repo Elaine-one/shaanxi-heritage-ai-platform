@@ -71,7 +71,7 @@ pytestmark = [pytestmark, pytest.mark.slow, requires_bge]
 
 _BGE_DIM = 512
 
-# 测试/验收夹具语料（synthetic，互不混淆；非真实语料导入）。
+# 使用合成语料隔离测试，避免依赖真实语料导入。
 _CORPUS = [
     KnowledgeChunk(
         chunk_id="c-py", doc_id="d-py", chunk_index=0,

@@ -164,7 +164,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         3,
         [
-            # v3（仅建表）：Run 生命周期持久化 owner（B07-C2 持久化 Harness）。
+            # v3（仅建表）：Run 生命周期持久化 owner。
             # 只保存正式定义的 Run 元数据：canonical ID、状态（§5 状态机词表）、
             # 时间、关联 Thread/User、pending interaction（§6 正式可序列化
             # schema）与终态错误摘要；不保存完整 Transcript（Transcript 归
@@ -210,7 +210,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         5,
         [
-            # v5（仅建表）：知识语料版本管理元数据 owner（B07-C5.4）。
+            # v5（仅建表）：知识语料版本管理元数据 owner。
             # 真相源分工：本组表只存 corpus/revision **元数据与发布指针**
             # （ID、状态、清单 hash、chunk/doc 计数、collection 名、时间、
             # 失败摘要）；chunk 正文与 embedding 唯一存于独立知识索引
@@ -258,10 +258,8 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         6,
         [
-            # v6（仅建表）：交互式非遗旅行规划的 PlanningDraft owner
-            # （B07-C10）。Plan/Revision 是不可变历史 + candidate 单活 +
-            # Artifact 绑定语义，无法安全承载 COLLECTING→READY 的渐进
-            # 对话草稿，故新增独立 owner 表；thread_id 全库唯一支撑
+            # v6：草稿记录仍在收集的需求，行程修订保存不可变历史。
+            # 两者分开，避免每次澄清都产生一个行程版本。thread_id 的唯一约束保证
             # create-or-get 幂等（每 Thread 至多一份草稿）。requirements/
             # manual_heritage_ids/favorite_snapshot 均为 allow-list 投影
             # JSON：不含用户名、邮箱、Cookie、会话或完整收藏业务行。
@@ -287,7 +285,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         7,
         [
-            # v7（受限非破坏性加列）：Run 种类列（B07-C11-E）。"开始生成
+            # v7（受限非破坏性加列）：Run 种类列。"开始生成
             # 路线"复用 canonical Run 生命周期（不另造脱离 Run 的后台任务
             # 系统）；``run_kind`` 区分生成 Run 与普通对话 Run（存量行
             # NULL = 对话语义，与升级前行为等价），支撑"最近一次生成
@@ -302,7 +300,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (
         8,
         [
-            # v8（受限非破坏性加列）：Artifact 正文列（B07-C14）。HTML
+            # v8（受限非破坏性加列）：Artifact 正文列。HTML
             # 报告由最终确认动作在同一事务内渲染落库（渲染失败整体回滚）；
             # 正文唯一存于本列，不进入 plan_revisions.payload（payload 仍
             # 只承载结构化行程事实）。存量行 NULL = 无正文（与升级前等价：
@@ -378,7 +376,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (17, ["CREATE UNIQUE INDEX uq_artifact_plan_report_version ON artifacts (plan_id, report_version, format)"]),
     (18, ["ALTER TABLE artifacts DROP INDEX uq_artifact_revision_format"]),
     (19, ["ALTER TABLE report_operations ADD COLUMN requirements_snapshot JSON NULL"]),
-    # C71 §7 独立语义审阅：审阅冲突次数跨进程持久，保证"最多一次有界修正"
+    # 独立语义审阅：审阅冲突次数跨进程持久，保证"最多一次有界修正"
     # 在崩溃/恢复后仍成立（不靠内存计数）。
     (20, ["ALTER TABLE report_operations ADD COLUMN review_state JSON NULL"]),
     # C71 D2：UI 动作先建操作、后由模型声明目标。pending 表示"任务已激活、
@@ -486,7 +484,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             KEY idx_thread_deletion_runs_state (thread_id, state)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     """]),
-    # T2-9：跨 Thread 持久执行计数（任务卡）。四个计数四类上限（上限值为 0
+    # 跨 Thread 持久执行计数（任务卡）。四个计数四类上限（上限值为 0
     # 表示不启用，见 AGENT_THREAD_MAX_*）；计数随 Run 终态在 transition 的
     # 同一事务内累加（waiting 分支不结算——挂起→恢复不得重复累加）。
     # 无 TTL：上限即护栏，开新会话即重置。

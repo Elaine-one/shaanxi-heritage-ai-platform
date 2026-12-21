@@ -427,9 +427,7 @@ class ToolExecutor:
                 if not exc.retryable:
                     break
             except Exception as exc:  # noqa: BLE001 — 工具错误统一归一化为 TOOL_ERROR
-                # 非领域异常没有可行动信息，必须有栈帧可取证
-                # （真机 2026-12-18：start_planning TypeError 无从定位）。
-                # 只记类型与栈帧：异常消息可能含用户正文片段。
+                # 非领域异常可能携带用户正文。日志只记录异常类型和栈帧。
                 import logging as _logging
                 import traceback as _traceback
                 _logging.getLogger("Agent.runtime.tools").error(

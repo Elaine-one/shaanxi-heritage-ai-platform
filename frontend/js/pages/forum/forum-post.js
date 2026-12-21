@@ -994,8 +994,7 @@ class ForumPostManager {
     
     // 管理员操作方法
     async editPost() {
-        // 编辑页从未实现（/pages/forum-edit.html 不存在，B07-C18 D-1
-        // 死链治理）：诚实降级提示，不跳转不存在的页面。
+        // 编辑入口暂未开放，保留提示以免用户进入无效页面。
         if (window.notify) window.notify('帖子编辑功能暂未开放', 'info');
     }
     

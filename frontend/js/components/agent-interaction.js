@@ -2,7 +2,7 @@
     'use strict';
 
     /* 两个聊天入口共用的 Agent 提问视图。
-       统一规则（2026-11-08）：
+       统一规则：
        - 单选：点击选中、再点取消、点他项替换；不自动提交。
        - 多选：再次点击取消，题目标注"可多选"。
        - 自定义填写："其他：[输入框]"与预设选项同组同层级、输入框直接
@@ -29,8 +29,7 @@
     }
 
     function mountCard({ container, payload, onSubmit, onAnswered, onError, onBusy, onCancel, onStale }, questions, isBatch) {
-        // 收藏项目选择：按**每题自己的 field** 判定（2026-11-08 批量缺口：
-        // 此前只看顶层、只支持单题，批量内的项目题丢布局与收藏互斥）。
+        // 同一批问题可以对应不同字段，收藏互斥规则只适用于项目选择题。
         const isProjectQuestion = question => question
             && question.field === 'selected_heritage_ids';
         const favoriteDefault = '按我的收藏推荐';
@@ -72,10 +71,7 @@
             const selection = row.selection;
             if (selection.mode === 'custom') return selection.text.trim();
             if (selection.mode === 'option' && selection.options.size) {
-                // 确定性编码顺序：按题目原选项顺序拼接，与回看还原
-                // （ask-review 按同一顺序枚举子集）严格可逆——不用点击
-                // 顺序，否则"先选木版年画再选皮影戏"的记录回看会认不出
-                // （2026-11-08 顺序不一致缺陷）。
+                // 按原选项顺序编码，使回看时能还原多选结果，不依赖点击顺序。
                 const ordered = (Array.isArray(row.question.options)
                     ? row.question.options : [])
                     .filter(option => selection.options.has(option));
@@ -84,7 +80,7 @@
             return '';
         }
 
-        /* 选中状态属性与角色一一对应（2026-11-08 可访问状态修复）：
+        /* 选中状态属性与角色一一对应：
            role=checkbox → aria-checked；toggle button → aria-pressed。
            不再用 checkbox 角色混挂 aria-pressed。 */
         function setPickedState(element, picked) {
@@ -161,7 +157,7 @@
             syncState();
         }
 
-        /* 「其他」是同组的一个选项（2026-11-08）：点击即选中并聚焦输入框；
+        /* 「其他」是同组的一个选项：点击即选中并聚焦输入框；
            单选重复点击保持选中（与预设选项同一规则），多选再次点击取消。 */
         function pickCustom(row) {
             if (busy || answered || disposed) return;
@@ -210,7 +206,7 @@
             if (row.projectSelection) item.classList.add('is-project-selection');
             const freeTextAllowed = question.allow_free_text !== false;
             if (optionList.length || freeTextAllowed) {
-                // 预设选项与「其他」同组同层级（2026-11-08）：
+                // 预设选项与「其他」同组同层级：
                 // 其他：[输入框] 直接可见，不再是单独展开的链接。
                 const choices = document.createElement('div');
                 choices.className = 'agent-question-choices';

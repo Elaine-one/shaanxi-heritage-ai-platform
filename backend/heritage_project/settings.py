@@ -21,10 +21,7 @@ REPO_ROOT = BASE_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-# 加载环境变量
-# 使用dotenv库加载.env文件，确保配置与代码分离
-# （B07-C25 起单文件管理：同源网关地址 CANONICAL_AGENT_SERVICE_URL 也在
-#   本文件配置，原 backend/.env.canonical 片段已并入并停用二级加载）
+# Django 与同源代理共用后端配置文件，避免重复加载覆盖上游地址。
 env_path = BASE_DIR / '.env'
 if env_path.exists():
     loaded = load_dotenv(env_path, override=False)
@@ -60,7 +57,7 @@ CORS_ALLOWED_ORIGINS = os.getenv('CORS_ALLOWED_ORIGINS').split(',') if os.getenv
 # CSRF信任的来源列表，用于跨域POST请求
 CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS').split(',') if os.getenv('CSRF_TRUSTED_ORIGINS') else []
 
-# B07-F2 canonical 同源开发网关的唯一上游。空值表示能力未装配，网关安全
+# canonical 同源开发网关的唯一上游。空值表示能力未装配，网关安全
 # 返回 503；不得回退旧 AGENT_SERVICE_URL。生产 Nginx 直连/切流另行决策。
 CANONICAL_AGENT_SERVICE_URL = os.getenv('CANONICAL_AGENT_SERVICE_URL', '').strip()
 

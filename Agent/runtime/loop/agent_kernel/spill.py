@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工具结果落盘外置的内核挂载（T2-2，方案 §5.2）。
+"""工具结果过大时只向模型传递预览和读取凭据。
 
 挂载点裁定：本内核里模型看工具结果的**唯一**路径是
 ``decode_history_messages`` 对 ``model_history`` 的语义投影（LC
@@ -33,7 +33,7 @@ from ..model_history import research_record_id
 
 __all__ = ["apply_tool_spill", "SPILL_EXEMPT_TOOLS"]
 
-#: 读取类工具豁免（方案 §5.2 T2-2"读取类工具豁免"；组二审核 P0-1/P1-8）。
+#: 读取工具自行限制输出，避免读取预览时再次生成预览。
 #: 这些工具的结果是**读回/救援通道本身**或有界自管内容，二次 spill 会让
 #: 读回链路断裂（read_spill 的全文再被 spill 成新 locator）、技能正文脱离
 #: ``_skills`` 资产区（它只认 dict content）；豁免工具的体量由各自内部的
@@ -54,7 +54,7 @@ def _rendered(result: ToolResult) -> str:
 def _record_preview(rendered: str, record_id: str) -> str:
     """capture 只读工具的预览：引用 research_records 已有的 record_id。
 
-    窗口语义与 ``SpillStore.spill`` 同型（组二第三轮 P2-3）：原文 >
+    窗口语义与 ``SpillStore.spill`` 同型：原文 >
     head+tail 才切头尾窗；中窗给全文 + 指引（切尾窗会重复尾段）。"""
     original = len(rendered)
     pointer = (f'用 read_thread_research(record_ids=["{record_id}"], '
@@ -74,7 +74,7 @@ def apply_tool_spill(rt, ctx, results: list[ToolResult]) -> list[ToolResult]:
     只处理成功结果；读取类工具豁免（``SPILL_EXEMPT_TOOLS``）。超阈值时按
     capture 顺序规则二选一：有 record_id → 引用 record_id 的预览（不落
     盘；预览保留 dict 结构让 ``research_record_id`` 在后续结算中仍可取到
-    record_id——组二审核 P2-8 的链路保持）；否则经 ``SpillStore`` 落盘
+    record_id）；否则经 ``SpillStore`` 落盘
     （预览 + locator）。``tool_exchange_entry`` 的其他消费方（签名统计、
     sources 事件、回执）已在执行期拿到全量结果，此处替换只影响模型视图。
     """

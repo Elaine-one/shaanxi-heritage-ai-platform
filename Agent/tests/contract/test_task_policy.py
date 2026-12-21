@@ -361,7 +361,7 @@ def test_planning_turn_with_existing_revision_is_not_pushed_to_redraft():
 
 
 def test_planning_turn_switches_to_planning_token_budget():
-    """真实现场（2026-10-27）：新会话规划请求在落稿前用尽普通问答段额度。
+    """真实现场：新会话规划请求在落稿前用尽普通问答段额度。
 
     limits 契约声明「出现规划/攻略工具调用后本段改用 planning_token_budget」，
     循环此前从未接线。规划工具成功执行后，下一次模型请求必须看到更高预算。

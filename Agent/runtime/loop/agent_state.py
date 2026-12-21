@@ -1,22 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T2A 执行内核的新状态 schema（``create_agent`` 承载的执行图）。
+"""执行图的持久化状态。
 
-设计依据：P0 spike 报告 §4 六条件与 §5 状态映射清单。
+messages 用于框架的工具配对和中断恢复，model_history 才是模型输入的依据。
+系统提示由供应方适配器统一装配，避免在两个通道中重复。
 
-- **messages 通道**沿用 ``AgentState`` 的 ``add_messages``，是 LC 侧的**结构
-  视图**（工具调用/结果配对、interrupt 载荷回填都靠它）；语义历史仍以
-  ``model_history`` 为唯一权威——模型输入由中间件从 state 的
-  ``model_history`` 装配，create_agent 以 ``system_prompt=None`` 运行
-  （单一 system 来源，P0-8）。
-- **执行键**全部声明在本 schema（LangGraph 静默丢弃未声明键）；
-  契约测试锁定执行键集与初值覆盖，防新增键只写消费方不写声明。
-- 其余通道维持 LangGraph 默认 LastValue：执行逻辑在中间件中顺序执行且每
-  次返回完整替换值，无需额外 reducer；``messages`` 是唯一
-  带 reducer 的通道。
-
-序列化边界：``messages`` 通道持有 LC ``BaseMessage`` 对象，由
-checkpointer 的 serde 处理；执行键全部保持 JSON 兼容
-（``initial_agent_state`` 不引入非 JSON 值）。
+LangGraph 不保存未声明的键。新增执行状态时需同时维护声明和初值。
+只有 messages 使用追加合并，其余通道由顺序执行的中间件完整替换。
+消息对象交给检查点序列化器，其余状态保持 JSON 兼容。
 """
 
 from __future__ import annotations
@@ -100,21 +90,20 @@ class AgentLoopState(AgentState, total=False):
     length_continuations: int
     #: 本 Run 以预算收尾话术结束（≠业务完成）。由预算耗尽分支写入，门面
     #: 投影到 LoopResult 并随 RecoveryState 落库——下一次「继续」据此判断
-    #: 是否恢复规划段预算（真机 2026-11-07：仓储状态无法区分继续规划与
-    #: 转问知识，恢复上下文可以）。
+    #: 恢复上下文决定是否沿用规划预算，已有行程无法区分继续规划和转问知识。
     budget_exhausted: bool
     terminal_payload: dict[str, Any]
     stage_journal_version: int
     execution_archive_version: int
     execution_scope: dict[str, Any]
-    # ── 新内核批级通道（旧图无对应；T2A 内核专用） ──────────────────────
+    # ── 批量工具执行状态 ──────────────────────
     # after_model（批规划）写入：call_id → 决策
     # {"kind": "reject"|"activation"|"scheduled", ...}；工具节点消费，
     # 下一模型步前的 before_model 结算后清空（在场即「未结算」的守卫）。
     # 委托执行的结构化结果不另设通道：随 ToolMessage.artifact 走 messages
     # 通道（add_messages 语义下无并发写冲突，且随 checkpoint 崩溃安全）。
     batch_plan: dict[str, Any]
-    # ── 循环检测（T2-1；状态入 checkpoint 持久通道——跨 resume 连续） ──
+    # ── 循环检测（状态入 checkpoint 持久通道——跨 resume 连续） ──
     # 批指纹滑动窗口（最近 20 轮，FIFO）
     loop_call_window: list[str]
     # 工具名 → 全 Run 累计调用次数（频率层）
@@ -126,7 +115,7 @@ class AgentLoopState(AgentState, total=False):
     loop_recorded_round: int
     # T3：本 Run 累计提问数（多题批次按题数累计；挂起前校验每 Run 上限）。
     question_count: int
-    # ── 工具目录晋升（T2-5） ─────────────────────────────────────────────
+    # ── 工具目录晋升 ─────────────────────────────────────────────
     # {"catalog_hash": str, "tools": [name, ...]}：已确认可用的延迟披露工具；
     # 目录变化（catalog_hash 不符）时旧晋升整体作废（下一次并入时重置）。
     # 未晋升的延迟工具调用 → VALIDATION_ERROR（先经 search_tools 确认可用）。
@@ -218,7 +207,7 @@ def project_messages_from_history(
     - ``tool_exchange`` → ``AIMessage``（tool_calls）+ 每调用一条
       ``ToolMessage``（严格按 tool_call_id 配对）；
     - ``system_note`` → **跳过**：system 由 provider 从 ``model_history``
-      装配（单一来源，P0-8），LC 结构视图不重复携带，避免双 system。
+      装配，LC 结构视图不重复携带，避免双 system。
     """
     messages: list[AnyMessage] = []
     for envelope in decode_history_messages(model_history):

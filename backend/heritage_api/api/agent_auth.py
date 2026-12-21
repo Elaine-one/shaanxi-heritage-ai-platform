@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Agent → Django 内部 Session/CSRF 身份验证 endpoint（B07-C1；2026-09-02 安全修正后）。
+"""Agent → Django 内部 Session/CSRF 身份验证 endpoint。
 
 canonical API（Agent 进程）对本 endpoint 的调用分两段（见 Agent ``auth.py``）：
 
@@ -78,7 +78,7 @@ def verify_agent_identity(request):
     return JsonResponse({"user_id": str(user.pk)}, status=200)
 
 
-# ── 收藏 allow-list bridge（B07-C10） ────────────────────────────────────
+# ── 收藏 allow-list bridge ────────────────────────────────────
 
 _FAVORITE_ALLOW_LIST_FIELDS = (
     "heritage_id", "name", "category", "region", "image", "is_public",

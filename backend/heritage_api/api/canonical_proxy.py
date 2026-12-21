@@ -1,11 +1,11 @@
-"""同源 canonical API 开发网关（B07-F2）。
+"""同源 canonical API 开发网关。
 
 浏览器访问 ``/api/v1/...`` 时，本模块把请求转给独立运行的 canonical
 FastAPI 服务。它不是旧 ``/api/agent/`` 代理的扩展：
 
 * 服务地址必须显式由 ``CANONICAL_AGENT_SERVICE_URL`` 配置；缺失或上游
   不可达均返回不含内部详情的 503，不会回退到旧 Agent；
-* 方法白名单为 ``GET``/``POST``/``PATCH``（B07-C10.1 扩展 PATCH：规划
+* 方法白名单为 ``GET``/``POST``/``PATCH``（扩展 PATCH：规划
   草稿受控更新；仅限本条 ``/api/v1/`` 上游路径，不扩大到旧
   ``/api/agent/``，也不提供 DELETE/PUT/OPTIONS）；
 * unsafe 请求在这里被 ``csrf_exempt``，原因是 canonical 服务的
@@ -95,7 +95,7 @@ def _copy_response_headers(source: httpx.Response, target: HttpResponse) -> None
     for name, value in source.headers.items():
         if name.lower() in _FORWARDABLE_RESPONSE_HEADERS:
             target[name] = value
-    # HTML 报告直出（B07-C14）：iframe 挂载依赖 XFO SAMEORIGIN。上游若
+    # HTML 报告直出：iframe 挂载依赖 XFO SAMEORIGIN。上游若
     # 已带 X-Frame-Options 则经 allow-list 原样转发（防劫持语义不放松、
     # 不降级）；仅缺失时对 text/html 显式补置 SAMEORIGIN——允许同源
     # profile 页 iframe 挂载，同时保留同站防点击劫持；其余 JSON 端点不
@@ -134,7 +134,7 @@ def _iter_open_event_stream(
 def proxy_canonical_request(request, path: str):
     """受限同源网关；下游 canonical 是认证、授权和资源 owner。
 
-    ``PATCH`` 仅供 canonical 规划草稿等受控更新端点使用（B07-C10.1）；
+    ``PATCH`` 仅供 canonical 规划草稿等受控更新端点使用；
     unsafe 语义与 POST 相同：本层豁免，由 canonical 侧
     ``DjangoSessionIdentityProvider`` 执行真实 Session/CSRF 校验。
     不新增 DELETE/PUT/OPTIONS 等不需要的方法。

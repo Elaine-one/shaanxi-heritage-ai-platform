@@ -35,7 +35,7 @@
     <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
 </head>
 <body class="workbench-body">
-    <!-- B07-C19 D-2：工作台是独立整页——不承载站点 header/nav/footer，
+    <!-- 工作台是独立整页——不承载站点 header/nav/footer，
          高度占满视口（不再 calc(100vh - 站点外壳高度)）。
          面板根节点仍在 <main> 上，planning-draft.js 的 root.querySelector
          照旧能找到对话流内的卡片与固定层节点。 -->
@@ -47,7 +47,7 @@
                     <p class="eyebrow">陕西非遗知识与规划</p>
                     <h2>非遗对话工作台</h2>
                 </div>
-                <!-- B07-C19.1 #3：侧栏可收起为 72px 图标条（与个人中心历史栏
+                <!-- 侧栏可收起为 72px 图标条（与个人中心历史栏
                      同一套交互：方向性图标，收起/展开各一个按钮互斥显示）。 -->
                 <button id="sidebar-toggle" class="sidebar-toggle" type="button"
                         title="收起侧边栏" aria-label="收起侧边栏" aria-expanded="true"
@@ -81,7 +81,7 @@
                 <div id="thread-list" class="thread-list" aria-live="polite">
                     <div class="thread-placeholder">正在连接…</div>
                 </div>
-                <!-- 我的规划已迁至右侧整幅面板（B07-C20）：侧栏过窄，
+                <!-- 我的规划已迁至右侧整幅面板：侧栏过窄，
                      420px 高的内嵌预览读不了正文；报告改在右侧以整幅
                      高度打开。展开态与收起态（rail-reports）各留一个入口。 -->
                 <button class="workbench-reports-entry" id="reports-entry" type="button">
@@ -105,7 +105,7 @@
                     <span class="connection-state" id="connection-state" data-state="checking">
                         <i class="fa-solid fa-circle-notch fa-spin"></i> 正在检查服务
                     </span>
-                    <!-- 右栏开关（B07-C31）：草稿与报告都在右栏，原先只有
+                    <!-- 右栏开关：草稿与报告都在右栏，原先只有
                          侧栏底部与 rail 两个入口，会话进行中要跨屏去点。
                          aria-expanded 由 setReportPanelOpen 同步。 -->
                     <button class="report-panel-toggle" id="report-panel-toggle" type="button"
@@ -118,7 +118,7 @@
 
             <div class="conversation-notice" id="conversation-notice" hidden></div>
 
-            <!-- 规划草稿界面（B07-C32）：原先是对话面板顶部的 <details>
+            <!-- 规划草稿界面：原先是对话面板顶部的 <details>
                  「规划草稿条」，与右侧规划快照同源重复——顶部横条夹在标题
                  与消息流之间，既把对话挤下一截，又因为同屏两份摘要而读不
                  出主次。草稿与候选明细现只在右栏快照（#report-panel-snapshot）
@@ -134,7 +134,7 @@
                         <button type="button" class="suggestion" data-prompt="介绍一下陕西皮影戏的历史与艺术特色。">陕西皮影戏有什么特色？</button>
                         <button type="button" class="suggestion" data-prompt="如果想了解秦腔，可以从哪些角度开始？">怎样开始了解秦腔？</button>
                     </div>
-                    <!-- B07-C19 D-5：规划入口（空态）——建立草稿后草稿条出现、
+                    <!-- 规划入口（空态）——建立草稿后草稿条出现、
                          队首卡片入流；有消息后常驻入口转到底部操作条（§4.4）。 -->
                     <button type="button" class="suggestion" data-prompt="我想规划一次陕西非遗旅行，你能陪我一起安排吗？">一起规划非遗旅行</button>
                 </section>
@@ -146,26 +146,15 @@
                 <div class="c71-report-card" id="c71-report-card" hidden></div>
             </div>
 
-            <!-- 输入框上方固定层（B07-C22 §4.3）：生成状态条、建议确认卡、
-                 常驻规划入口、动作按钮条与一问一答卡片统一固定在此，与输入框
-                 同列对齐、不随消息流滚走。原先卡片落在 message-list 内部，
-                 长对话里会随消息滚出视野。 -->
+            <!-- 操作与提问固定在输入框上方，长对话滚动时仍可提交。 -->
             <div class="composer-annex" id="composer-annex">
                 <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
                 <div class="ph-plan-proposals" data-ph-plan="proposals"></div>
-                <!-- 模型交互卡（B07-C22 二期 §3.3）：agent 经 ask_user 工具
-                     发起结构化提问时由 agent-workbench.js 渲染；贴输入框上方
-                     固定显示，不随消息流滚走。 -->
+                <!-- 每次只展示当前待答交互，刷新时从服务端恢复。 -->
                 <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
-                <!-- 一问一答卡片（B07-C19 D-4）：一次只出现一张，由
-                     planning-draft.js 依服务端草稿状态推进；卡片不是
-                     Transcript 的一部分，刷新后按草稿状态重建。 -->
+                <!-- 已提交的答案由对话记录展示。 -->
                 
-                <!-- 模型交互卡（B07-C22 二期 §3.3）：agent 经 ask_user 工具
-                     发起结构化提问时由 agent-workbench.js 渲染；提交走
-                     resume 端点，答案落 Transcript。单卡容器，新交互替换
-                     旧已答卡；刷新后由 runs/active 的 pending_interaction
-                     重建待答卡。 -->
+                <!-- 交互提交通过 resume 继续原任务。 -->
 
             </div>
 
@@ -173,7 +162,7 @@
                 <label class="sr-only" for="message-input">输入想问的内容</label>
                 <div class="composer-box">
                     <textarea id="message-input" rows="1" maxlength="4000" placeholder="例如：我想了解秦腔的起源与代表剧目…"></textarea>
-                    <!-- B07-C19.1 #6：发送与「取消生成」合并成同一个按钮，
+                    <!-- 发送与「取消生成」合并成同一个按钮，
                          生成中由 JS 把图标换成 ■ 并改走取消（见
                          agent-workbench.js 的 setSendMode）。原先另有一个
                          「取消生成」文字钮，窄屏下会被挤成两行。 -->
@@ -188,19 +177,11 @@
             </form>
         </section>
 
-        <!-- 我的规划与报告查看（B07-C20）：右侧整幅面板，默认收起。
-             B07-C22 §5 起为三态：规划快照（有草稿时默认）/ 我的规划列表 /
-             报告正文。列表来自 owner-scoped GET /plans；报告正文经同源
-             GET /artifacts/{id}/content 直出，iframe 固定
-             sandbox="allow-scripts"（B07-C29 起放行脚本以支撑目录跳转、
-             折叠、放大、打印与下载；**不带 allow-same-origin**，文档源
-             仍为不透明源，且响应 CSP 以内容哈希只放行报告自身那一段脚本）。
-             安全边界见 planning-reports.js 头注。
-             原先嵌在左侧 292px 侧栏里的 420px 预览在物理上读不了正文，
-             且 loading="lazy" 的 iframe 在可滚动容器里不滚进视口不加载。 -->
+        <!-- 规划快照、列表和报告共用右栏。报告允许脚本驱动目录和打印，
+             但不授予同源权限，避免报告脚本访问工作台。 -->
         <aside class="workbench-report-panel" id="workbench-report-panel" hidden
                aria-label="我的规划与行程报告">
-            <!-- 拖动把手（B07-C30）：报告窄了读正文费劲，宽了又挤对话。
+            <!-- 拖动把手：报告窄了读正文费劲，宽了又挤对话。
                  绝对定位于面板左边框上，因此无需 JS 计算列偏移；宽度经
                  --report-panel-width 落到根节点的 grid-template-columns。
                  键盘可用（←/→ 调宽窄、Home 复位），双击也复位。 -->

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 边界契约测试（B07-C7）。
+"""canonical 模型 provider 边界契约测试。
 
 覆盖（全部使用 MockTransport / 脚本化替身，**零真实网络、零真实模型**）：
 
@@ -556,7 +556,7 @@ class TestCompletionAndFailures:
         assert excinfo.value.kind is ModelProviderFailureKind.TOOL_CALL_INVALID
 
     def test_frozen_nested_arguments_pass_validation(self):
-        """冻结语义的嵌套 arguments 是合法工具调用（B07-C22 二期冒烟回归）。
+        """冻结语义的嵌套 arguments 是合法工具调用（冒烟回归）。
 
         ``ModelToolCall.__post_init__`` 把 arguments 冻结为映射代理（嵌套
         dict → mappingproxy、list → tuple）；可序列化校验必须与请求侧
@@ -749,7 +749,7 @@ class TestRetryAndCancellation:
         assert excinfo.value.retries_exhausted is True
         assert excinfo.value.kind is ModelProviderFailureKind.UNAVAILABLE
         assert AlwaysUnavailable.calls == 3  # 首次 + 2 次重试
-        # T1-3：线性退避 → 指数退避 + ±25% 抖动（硬封顶 8s）。
+        # 线性退避 → 指数退避 + ±25% 抖动（硬封顶 8s）。
         # 抖动是确定性的（按 run_id+attempt 派生），因此这里断言包络而非精确值。
         assert len(delays) == 2
         assert 0.00075 <= delays[0] <= 0.00125, delays
@@ -778,7 +778,7 @@ class TestRetryAndCancellation:
         assert AuthFailed.calls == 1
 
     async def test_complete_passthrough_reuses_retry_chain(self):
-        """B07-C21 辅助步出口：``complete`` 直通底层 provider，仍走
+        """辅助步出口：``complete`` 直通底层 provider，仍走
         有界重试链（不吞异常，降级由调用方承担）。"""
         class FlakyProvider:
             def __init__(self):
@@ -807,7 +807,7 @@ class TestRetryAndCancellation:
         assert provider.calls == 2
 
     async def test_stream_passthrough_yields_provider_frames(self):
-        """B07-C21 叙述层出口：``stream`` 直通底层 provider 的流事件，
+        """叙述层出口：``stream`` 直通底层 provider 的流事件，
         不经 step 聚合（终止校验由 provider 承担，降级由调用方承担）。"""
         from Agent.runtime.model_provider import ModelStreamTextDelta
 
@@ -903,7 +903,7 @@ class TestRetryAndCancellation:
         assert NeverCalled.calls == 0
 
     async def test_streaming_retryable_failure_then_success(self):
-        # B07-C16 D-1：流失败发生在首个 delta 之前才可重试（delta 是
+        # 流失败发生在首个 delta 之前才可重试（delta 是
         # 外部可见投影，emitted>0 后重试会重复投影——见
         # test_retry_stops_after_delta_emitted）。本用例锁定零 delta
         # 失败的可重试语义：首次空流失败，重试成功聚合。
@@ -996,7 +996,7 @@ class TestStreamingProtocol:
         return OpenAICompatibleProvider(transport, model_name="m1")
 
     async def test_thinking_deltas_route_to_callback_not_content(self):
-        """B07-D22：思考增量走 on_thinking_delta 回调，**不进 content 聚合**。"""
+        """思考增量走 on_thinking_delta 回调，**不进 content 聚合**。"""
         events = []
         async def gen():
             yield ModelStreamThinkingDelta(text="思考一")
@@ -1123,11 +1123,11 @@ class TestStreamingProtocol:
         assert excinfo.value.kind is ModelProviderFailureKind.TOOL_CALL_INVALID
 
 
-# ── 6.1 流式 delta 上抛（B07-C16 D-1：经 loop 进 RuntimeEvent，非直通） ──
+# ── 6.1 流式 delta 上抛（经 loop 进 RuntimeEvent，非直通） ──
 
 
 class TestStreamingSinkForwarding:
-    """流式路径的文本 delta 上抛（B07-C16）。
+    """流式路径的文本 delta 上抛。
 
     - ``stream_sink`` 仅在 ``use_streaming=True`` 且请求携带 sink 时被逐
       delta 调用（per-call 注入，随 ``ModelRequest`` 传递，无跨 Run 全局
@@ -1303,7 +1303,7 @@ class TestStreamingSinkForwarding:
 
 
 class TestProductionFactoryStreamingEnv:
-    """流式开关 env 键（B07-C16 D-1）：缺省开启；非法值 fail-closed。"""
+    """流式开关 env 键：缺省开启；非法值 fail-closed。"""
 
     async def test_default_streaming_enabled(self):
         model = build_canonical_production_model(_env(), limits=for_testing())
@@ -1407,7 +1407,7 @@ class TestProviderRuntimeModelAdapter:
         assert call.messages[1].content == "用户输入"
 
     async def test_interaction_history_becomes_ordered_qa_messages(self):
-        """B07-C26：问答历史还原为「助手提问 → 用户回答」，接在原始输入之后。
+        """问答历史还原为「助手提问 → 用户回答」，接在原始输入之后。
 
         角色不可写反：``ask_user`` 是助手向用户发问。写反会让模型以为
         「用户在问我」，于是仍然重复追问同一条件（实测修复后第 3 轮重复
@@ -1612,7 +1612,7 @@ class TestProviderRuntimeModelAdapter:
         assert response.interaction_prompt == "需要确认"
         assert response.interaction_options == ["是", "否"]
 
-    # ── B07-C22 二期：ask_user 工具调用拦截 ────────────────────────────
+    # ── ask_user 工具调用拦截 ────────────────────────────
 
     async def test_ask_user_tool_call_becomes_interaction(self):
         provider = ScriptedProvider([ModelCallResult(
@@ -1635,10 +1635,10 @@ class TestProviderRuntimeModelAdapter:
         assert response.interaction_allow_free_text is True
         # ask_user 不进工具调度（不回工具结果——挂起等答）。
         assert response.tool_calls == []
-        # B07-C28：未声明 field（开放问题）→ 空串，服务端据此不写草稿。
+        # 未声明 field（开放问题）→ 空串，服务端据此不写草稿。
         assert response.interaction_field == ""
 
-    # ── B07-C28：ask_user 的 field 参数（规划字段声明） ─────────────────
+    # ── ask_user 的 field 参数（规划字段声明） ─────────────────
 
     async def test_ask_user_field_is_carried_to_response(self):
         provider = ScriptedProvider([ModelCallResult(
@@ -1710,7 +1710,7 @@ class TestProviderRuntimeModelAdapter:
     async def test_ask_user_batch_questions_become_interaction(self):
         """批量题在**生产参数形态**下必须被识别为交互。
 
-        回归（真机 2026-10-31）：``ModelToolCall.__post_init__`` 把 arguments
+        回归：``ModelToolCall.__post_init__`` 把 arguments
         冻结成 ``mappingproxy``，解析器旧判定 ``isinstance(arguments, dict)``
         恒为 False → 合法 4 题批量卡被降级成普通工具调用 → 内核回"参数
         不合法" → 模型误判"提问卡不可用"，全程改用正文列问题。这里用

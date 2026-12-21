@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Agent → Django 收藏 allow-list bridge endpoint 测试（B07-C10）。
+"""Agent → Django 收藏 allow-list bridge endpoint 测试。
 
 覆盖 ``/api/agent-auth/favorites/``（``agent_favorites_allowlist``）：
 - 未认证 GET → 401 最小 payload（不区分"未登录"与"session 过期"）；

@@ -146,7 +146,7 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
         execution_context=context()))
     asyncio.run(wrapped.step(req))
     assert "手选 1 项" in _system_text(seen[-1])
-    # T2-4 分段形态：静态核 + 日期 reminder + guidance reminder（各一段）
+    # 分段形态：静态核 + 日期 reminder + guidance reminder（各一段）
     assert len(seen[-1].context.sections) == 3
     assert seen[-1].context.sections[0]["provenance"]["prompt_kind"] == "system_core"
     assert all(section["provenance"]["prompt_kind"] == "dynamic_reminder"
@@ -364,7 +364,7 @@ def test_report_action_binds_viewed_working_revision_and_requirements_version():
 
 
 def _system_text(request) -> str:
-    """T2-4 后 system 提示分段（静态核 / reminder / 其余）：断言取全量连接。
+    """system 提示分段（静态核 / reminder / 其余）：断言取全量连接。
 
     分段是 provider 前缀缓存的计费形态（静态核逐字节稳定），不改变语义
     可见性——测试按"整段 system 正文"断言，与分段形态解耦。

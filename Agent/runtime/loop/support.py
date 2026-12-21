@@ -32,17 +32,10 @@ from ..types import InteractionRequest
 
 _MAX_INTERACTIONS_PER_RUN = 8
 
-# 同一工具连续失败达到该次数 → 向模型注入一次「换工具/换方式」提示。
-# 不硬禁：路线查询等工具本就需要多次调用，成功一次即清零；这里只打断
-# 「并行失败 → 立即重试 → 继续限流」的螺旋（真机 2026-10-19：高德 QPS
-# 被打满，6 次路线查询失败后模型仍重试，整轮拖到 92 秒后被 provider 拒绝）。
+# 连续失败时提示模型调整策略。成功即重置，避免误伤多段路线等正常重复查询。
 _TOOL_FAILURE_NUDGE_THRESHOLD = 3
 
-# 无进展研究（2026-10-24 真机 run 24fe22df）：400,000 预算的报告任务里
-# 17 个模型步、60 次工具调用、53 次相同参数重查，工作稿 0 次修改、0 次
-# 发布。原因是较早工具轮被投影省略后模型丢失已查事实，同时没有任何机制
-# 识别"一直在查、从没推进"。以下是**有界提示**而不是硬禁：只注入系统
-# 说明，重复调用照常执行（模型可能有意重试），每条/紧凑上限各一次。
+# 历史压缩可能隐藏先前的查询结果。只做有限次提醒，由模型决定是否重试。
 _REPEAT_CALL_THRESHOLD = 3
 _MAX_PROGRESS_NOTES_PER_RUN = 3
 # 同类工具变参高频兜底阈值（参数各不相同、形不成相同签名时按工具累计）
@@ -71,24 +64,24 @@ class LoopRuntimeContext:
     context: Any | None = None
     execution_context: Mapping[str, Any] | None = None
     allowed_tools: tuple[str, ...] | None = None
-    # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
+    # 思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
     # 默认 False=思考增量不产生任何事件）。经 ControlledLoop 构造透传。
     expose_thinking: bool = False
     task_policy: Any | None = None
-    # C71 §7：Run 内辅助模型调用（有限审阅）用量累加器。每次 run()/resume
+    # Run 内辅助模型调用（有限审阅）用量累加器。每次 run()/resume
     # 新建，工具轮结束时由本循环并入同一 Run 的计数与 model_usage。
     auxiliary: Any | None = None
     pending_model_usage: Any | None = None
     tool_journal: Any | None = None
     execution_archive: Any | None = None
     execution_attempt: str = ""
-    # T2-2：工具输出落盘外置 owner（结算期替换模型可见正文 + read_spill
+    # 工具输出落盘外置 owner（结算期替换模型可见正文 + read_spill
     # 读回 + 删除/退休清理共用同一实例）。None=未装配（spill 关闭）。
     spill_store: Any | None = None
-    # T2-5：工具目录（延迟披露名单 + catalog_hash 用途）。None=未装配
+    # 工具目录（延迟披露名单 + catalog_hash 用途）。None=未装配
     # （晋升校验短路，保持直接构造的兼容语义）。
     tool_catalog: Any | None = None
-    # T2-8①：本 Run 的用量收据（门面每次 run()/resume 新建；record 闭包
+    # 本 Run 的用量收据（门面每次 run()/resume 新建；record 闭包
     # 喂入、随 ModelRequest 传给上下文层做压缩触发的精确口径）。
     usage_receipts: Any | None = None
 
@@ -243,10 +236,10 @@ def _interaction_to_dict(interaction: InteractionRequest) -> dict[str, Any]:
             if interaction.expiry_at is not None
             else None
         ),
-        # B07-C22 二期：``ask_user`` 呈现元数据（checkpoint 往返保留）。
+        # ``ask_user`` 呈现元数据（checkpoint 往返保留）。
         "multi_select": interaction.multi_select,
         "allow_free_text": interaction.allow_free_text,
-        # B07-C28：模型自报的规划字段名（checkpoint 往返保留）。
+        # 模型自报的规划字段名（checkpoint 往返保留）。
         "field": interaction.field,
         # T3：批量题目（空 = 旧单题现场；checkpoint 往返保留原始映射）。
         "questions": [dict(item) for item in
@@ -291,7 +284,7 @@ def interaction_from_value(value: Any) -> InteractionRequest:
 
 
 def _answer_text(value: Any) -> str:
-    """resume 值 → 下一模型步的 user_input（C23 契约为字符串）。"""
+    """resume 值 → 下一模型步的 user_input（按字符串传递）。"""
     if isinstance(value, str):
         return value
     if isinstance(value, Mapping) and "answer" in value:
@@ -396,10 +389,10 @@ def _planning_stop_clause(state: Mapping[str, Any]) -> str:
 def _budget_exhausted_note(task: Any, state: Mapping[str, Any] | None = None) -> str:
     """预算用尽时的用户可见说明（体面收束；不虚构旧报告或输入回滚）。
 
-    无任务版按真实成果状态区分措辞（2026-12-18：零保存时不得暗示已有
+    无任务版按真实成果状态区分措辞（零保存时不得暗示已有
     成果）；面向用户的表述不暴露内部工具名，执行细节由模型侧注记承担。
     """
-    # 2026-11-08 阅读统一：不再把执行限制说成"预算/额度耗尽"；
+    # 不再把执行限制说成"预算/额度耗尽"；
     # 上限、保留物与下一步用游客能理解的话说明。
     if task:
         from Agent.runtime.task_policy import SAVED_TASK_STATUSES

@@ -638,7 +638,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
     # 真实模型验收（B6 LIVE）：显式 opt-in 时不注入假模型工厂，走 LLM_*
     # 生产工厂；默认（浏览器旅程）仍用确定性假模型，零额度消耗。
     if model_factory:
-        # 显式注入（ 小规模验收的零费用故障注入）：优先于默认假模型。
+        # 显式注入（离线故障注入）：优先于默认假模型。
         env["AGENT_DEV_MODEL_FACTORY"] = model_factory
     elif os.environ.get("AGENT_E2E_REAL_MODEL") != "1":
         env["AGENT_DEV_MODEL_FACTORY"] = (

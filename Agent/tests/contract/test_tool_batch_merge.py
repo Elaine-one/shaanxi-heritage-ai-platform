@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """生产内核同批合并（``execute_scheduled_batch``）契约。
 
-P1-1：``CachingToolExecutor.execute_parallel`` 的同批合并只在测试里被调用，
+``CachingToolExecutor.execute_parallel`` 的同批合并只在测试里被调用，
 生产内核 ``execute_scheduled_batch`` 是对每个调用并行 journal 化执行。本
 文件锁定合并接入生产路径后的语义：
 
@@ -15,7 +15,7 @@ P1-1：``CachingToolExecutor.execute_parallel`` 的同批合并只在测试里�
   persists_research=True 的 capture 包装读取，如高德 walking）时整批不
   合并——跳过执行会丢失研究记录/record_id；
 - 恢复重跑：既有回执优先于同批预计算结果；复用结果也写入自己的回执；
-- P2-11：capture 幂等——同 tool_call_id 重试只落一条研究记录。
+- capture 幂等——同 tool_call_id 重试只落一条研究记录。
 
 全部使用确定性 fake 工具/存储，绝不调用真实模型或外部服务。
 """
@@ -306,7 +306,7 @@ async def test_recovery_replay_prefers_journal_receipt_over_precomputed():
 @pytest.mark.asyncio
 async def test_capture_marked_walking_duplicates_still_persist_research():
     """AMap walking（recovery_safe=True 但 persists_research=True）：同批
-    重复调用不合并，各自执行并各自落研究记录（P1-1 核心回归）。"""
+    重复调用不合并，各自执行并各自落研究记录（核心回归）。"""
     store = _FakeResearchStore()
     ctx, _store = _kernel([_walking_tool(store)])
     calls = [
@@ -396,7 +396,7 @@ async def test_failed_first_read_does_not_merge_duplicates():
     assert results["f2"][1] is False
 
 
-# ── (d) 描述符显式标记 + P2-11 capture 幂等 ──────────────────────────────
+# ── (d) 描述符显式标记 + capture 幂等 ──────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -417,7 +417,7 @@ async def test_capture_wrapper_marks_descriptor_explicitly():
 
 @pytest.mark.asyncio
 async def test_same_tool_call_retry_persists_single_research_record():
-    """P2-11：未知回执重试（同一 tool_call_id 再次执行）只落一条研究记录。
+    """未知回执重试（同一 tool_call_id 再次执行）只落一条研究记录。
 
     未知回执重跑即同一调用原样再次 journal 化执行（recovery_safe 声明）：
     capture 依 ``_tool_call_id`` 生成确定性 record_id，store 幂等去重。

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T2A 执行内核契约（create_agent 图 + 中间件组的端到端语义）。
+"""执行内核契约（create_agent 图 + 中间件组的端到端语义）。
 
 驱动方式：``build_agent_loop_graph`` 编译新图，``KernelContext`` 承载既有
 ``LoopRuntimeContext``（FakeModel/ToolExecutor/projector 全部复用既有测试
@@ -171,7 +171,7 @@ class TestTextOnlyRun:
         assert final["terminal_payload"] == {}
         assert final["model_history"] == [{"kind": "assistant", "content": "已按西安安排"}]
         assert model.steps_taken == 1
-        # DONE 由门面在 COMPLETED 时投影（T2A-3 接线）；内核层以正文投影收尾
+        # DONE 由门面在 COMPLETED 时投影；内核层以正文投影收尾
         assert _events(store)[-1] is EventType.CONTENT_DELTA
 
     def test_plain_reply_then_done_counts_two_steps(self):
@@ -650,7 +650,7 @@ class TestAskSuspendResume:
         assert exc_info.value.code is ErrorCode.CHECKPOINT_FAILURE
 
     def test_resume_after_long_pause_passes_archive_deadline_check(self):
-        """挂起超过墙钟的 Ask 恢复不得被旧 deadline 拦在归档预同步（真机 2026-11-07）。
+        """挂起超过墙钟的 Ask 恢复不得被旧 deadline 拦在归档预同步。
 
         预同步发生在答案消费（deadline 延长）**之前**，此前用未延长的
         deadline 检查——挂起时长超过 wall_clock 的恢复必然报"执行归档

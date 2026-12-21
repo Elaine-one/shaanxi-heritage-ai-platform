@@ -131,7 +131,7 @@ class PersistentHeritageHarness:
         recordings_root=None,
         thread_deletion_deadline_seconds: float = 5.0,
     ) -> None:
-        # fail-closed（B07-C4）：模型输入组装与能力筛选是 Run 必经契约，
+        # fail-closed：模型输入组装与能力筛选是 Run 必经契约，
         # context_assembler/tool_catalog 缺失在构造期失败（不静默降级）。
         deps.require("context_assembler")
         deps.require("tool_catalog")
@@ -163,23 +163,23 @@ class PersistentHeritageHarness:
         self._research_store = research_store
         self._thread_deletion_store = thread_deletion_store
         self._report_store = report_store
-        # T2-2：spill owner（内核结算 + read_spill + 删除/退休清理共用）。
+        # spill owner（内核结算 + read_spill + 删除/退休清理共用）。
         self._spill_store = spill_store
         # T5-1：运行期录制目录（按 Thread 清理；None=未接线）
         self._recordings_root = recordings_root
-        # T2-9：计数能力探测——run_store 是持久化协议（生产/内存替身共用
+        # 计数能力探测——run_store 是持久化协议（生产/内存替身共用
         # 接口），能力按签名/方法存在性判定，缺失时跳过（不破坏替身）。
         self._store_supports_counters = (
             "counters" in inspect.signature(self._run_store.transition).parameters
             and callable(getattr(self._run_store, "thread_counters", None)))
         self._thread_deletion_deadline_seconds = thread_deletion_deadline_seconds
-        # B07-D22：思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
+        # 思考通道投影开关（装配期从 AGENT_STREAM_THINKING 解析，
         # 默认 False=思考增量不产生任何事件）。
         self._expose_thinking = expose_thinking
         self._executor = executor
         self._plan_repo = plan_repo
         self._permission_provider = permission_provider
-        # 执行现场 checkpointer（B07-C23）：显式注入优先；否则按
+        # 执行现场 checkpointer：显式注入优先；否则按
         # checkpoint_db（SQLite 文件路径）在事件循环内惰性打开并缓存——
         # 同一 Run 的首次执行与 resume 共享同一实例。两者都未提供时退化
         # 为实例级 InMemorySaver（重启后现场丢失；仅测试/本地语义，不满足
@@ -196,7 +196,7 @@ class PersistentHeritageHarness:
         # 进程内仅保留：活动 Task 句柄、cooperative 取消标志、终结标记。
         self._tasks: dict[str, asyncio.Task] = {}
         self._cancel_flags: dict[str, bool] = {}
-        # 生成 Run 的入口快照（B07-C13）：start 校验通过时刻的草稿状态，
+        # 生成 Run 的入口快照：start 校验通过时刻的草稿状态，
         # runner 以快照做入口 CAS（进程内传递；重启孤儿 Run 落 FAILED
         # 不重执行，无需持久化）。
         self._generation_entry_snapshots: dict[str, str] = {}
@@ -264,7 +264,7 @@ class PersistentHeritageHarness:
         if thread is None:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_NOT_FOUND,
-                # message 固定文案：不回显请求标识原文（B07-C3.3 安全边界）
+                # message 固定文案：不回显请求标识原文
                 message="Thread 不存在",
                 details={"thread_id": thread_id},
             )
@@ -287,7 +287,7 @@ class PersistentHeritageHarness:
         if run is None:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.RUN_NOT_FOUND,
-                # message 固定文案：不回显请求标识原文（B07-C3.3 安全边界）
+                # message 固定文案：不回显请求标识原文
                 message="Run 不存在",
                 details={"run_id": run_id},
             )
@@ -389,7 +389,7 @@ class PersistentHeritageHarness:
     # ── 内部：终结（唯一状态终结路径） ──────────────────────────────────
 
     def _touch_thread(self, thread_id: str) -> None:
-        """best-effort 刷新 Thread ``updated_at``（B07-C3.1 历史列表排序提示）。
+        """best-effort 刷新 Thread ``updated_at``（历史列表排序提示）。
 
         ``updated_at`` 仅服务 GET /threads 的"最近活动"排序，是派生展示
         数据而非真相源（Run 状态与 Transcript 才是）；失败不得改写已成功
@@ -483,7 +483,7 @@ class PersistentHeritageHarness:
         if status is RunStatus.COMPLETED:
             extra["completion_event"] = encode_completion(terminal_payload)
 
-        # T2-9：终态在同一 MySQL 事务内结算 Thread 计数（waiting 不结算——
+        # 终态在同一 MySQL 事务内结算 Thread 计数（waiting 不结算——
         # 挂起→恢复不得重复累加；调用方对 WAITING 一律传 None 再由此处兜底）。
         if status is RunStatus.WAITING_FOR_USER or not self._store_supports_counters:
             counters = None
@@ -520,7 +520,7 @@ class PersistentHeritageHarness:
                 # State and repair intent are already committed. Reconnect repairs.
 
         if status is RunStatus.WAITING_FOR_USER:
-            # B07-C22 二期：挂起时把模型的提问落 Transcript（assistant）。
+            # 挂起时把模型的提问落 Transcript（assistant）。
             # 问-答对进入对话流（前端刷新后由 Transcript 承载已答历史），
             # 并使 resume 后的下一模型步经上下文窗口看到「自己问了什么」。
             # 同 Run 多次挂起各自成行（message_id 带 uuid 后缀防撞）。
@@ -685,7 +685,7 @@ class PersistentHeritageHarness:
     async def _prepare_binding(
         self, *, thread_id: str, actor_user_id: str, user_input: str
     ) -> tuple[Any, tuple[str, ...], tuple]:
-        """B07-C4/C5 接线：模型调用前必经的上下文组装与能力筛选。
+        """模型调用前必经的上下文组装与能力筛选。
 
         先执行 Run 期知识检索（正式规格 §7.3 失败三态），再组装 Context
         与筛选工具。组装/检索/筛选的任何失败（依赖缺失/异常/非法结果）抛
@@ -694,7 +694,7 @@ class PersistentHeritageHarness:
         ``list_plans_by_thread``）；None=该装配无 Plan 引用能力。
 
         返回 ``(context, allowed_tools, knowledge_evidence)``——evidence
-        供调用方在组装全部成功后投影 ``sources`` 来源引用事件（B07-C17，
+        供调用方在组装全部成功后投影 ``sources`` 来源引用事件（
         正式规格 §8；emit 失败沿既有异常路径 FAILED，不吞）。
         """
         knowledge_evidence = await retrieve_run_knowledge(
@@ -742,13 +742,10 @@ class PersistentHeritageHarness:
     ) -> None:
         run = self._load_run(run_id)
         execution_context = {**dict(execution_context or {}), "_run_execution_token": execution_token}
-        # 循环是否真正启动：启动前的失败（报告任务激活冲突、组装异常）必须由
-        # 这里补 error 终止帧，否则 SSE 消费者永远停在"正在回复…"（真机
-        # 2026-11-01：需求变更后点生成攻略失败，前端卡 running，后续新建会话
-        # 被"仍有一条正在执行的回复"挡住）。
+        # 循环启动前的异常无法由循环发送终止事件。入口负责补发，让订阅方结束等待。
         loop_started = False
         try:
-            # C71 §6：UI 报告动作由服务端在首个模型步之前直接建操作——
+            # UI 报告动作由服务端在首个模型步之前直接建操作——
             # 不靠前端注入"保存"文字，也不靠模型迟到激活。运行时只调用
             # 注入的 TaskPolicy 协议，不识别领域工具或服务名。
             action = (execution_context or {}).get("report_action")
@@ -780,7 +777,7 @@ class PersistentHeritageHarness:
                     )
                 )
             except HarnessRuntimeError as exc:
-                # B07-D22/P-G：循环启动前的失败（组装/检索/工具解析）同样
+                # 循环启动前的失败（组装/检索/工具解析）同样
                 # 投影 error 终止帧——此前该阶段失败零帧，SSE 消费者只能
                 # 永远等待。循环内失败由 loop 自身投影（不重复补帧）。
                 self._projector.emit(
@@ -790,7 +787,7 @@ class PersistentHeritageHarness:
                              "message": exc.error.message},
                 )
                 raise
-            # B07-C17：组装全部成功后投影来源引用（evidence 为空不投影；
+            # 组装全部成功后投影来源引用（evidence 为空不投影；
             # emit 失败沿既有异常路径 FAILED，不吞）。
             emit_sources_event(
                 self._projector,
@@ -829,14 +826,11 @@ class PersistentHeritageHarness:
                 expected_execution_token=execution_token,
                 terminal_payload=result.terminal_payload,
                 budget_exhausted=bool(getattr(result, "budget_exhausted", False)),
-                # T2-9：LoopResult 既有字段 + 本 Run 问答轮数（question_count
-                # 在 T2 阶段等于 interaction_rounds——批量问题 T3 才引入）。
+                # 单次交互可以包含多道题，分别结算轮数和题数。
                 counters=ThreadCounters(
                     model_steps=int(result.model_steps or 0),
                     tool_rounds=int(result.tool_rounds or 0),
                     interaction_rounds=int(result.interaction_count or 0),
-                    # 题数按题计（批量卡 N 题 > 1 轮）；此前用批数顶替，
-                    # 跨 Thread 的题数护栏被低估（审核 2026-11-01）。
                     question_count=int(getattr(result, "question_count", 0) or 0)),
             )
         except (asyncio.CancelledError, NodeCancelledError):
@@ -1007,7 +1001,7 @@ class PersistentHeritageHarness:
             self._cleanup_local(run_id)
 
     def _enforce_thread_counters(self, thread_id: str) -> None:
-        """跨 Thread 上限拦截（T2-9）：任一超限拒绝新 Run，给可执行文案。
+        """跨 Thread 上限拦截：任一超限拒绝新 Run，给可执行文案。
 
         ``AGENT_THREAD_MAX_*`` 全 0 = 不启用（零查询开销：先看配置）。
         错误文案各自指明对应上限键与开新会话指引。
@@ -1035,7 +1029,7 @@ class PersistentHeritageHarness:
             if ceiling > 0 and int(getattr(counters, field)) >= ceiling:
                 raise HarnessRuntimeError.from_error(
                     code=ErrorCode.RUN_LIMIT_EXCEEDED,
-                    # 2026-11-08 措辞收口：内部计数名（模型步数/问答轮数）
+                    # 内部计数名（模型步数/问答轮数）
                     # 不进用户文案，label 移入 details 供诊断。
                     message=("这个账号在本会话的累计处理量已达上限。"
                              "请新开一个会话继续；新会话的计数从零开始。"),
@@ -1053,7 +1047,7 @@ class PersistentHeritageHarness:
         原子写入；无 task 启动的失败路径显式释放自己的租约。
         """
         self._get_thread(command.thread_id, command.actor_user_id)
-        # T2-9：跨 Thread 持久计数上限（新 Run 创建时拦截；四键全 0=不启用）。
+        # 跨 Thread 持久计数上限（新 Run 创建时拦截；四键全 0=不启用）。
         # 判定顺序：单 Run 上限先判（由 loop 内既有步数/轮数检查承担），
         # 跨 Thread 在此判——同时超限时先命中的是本处（Run 尚未创建）。
         self._enforce_thread_counters(command.thread_id)
@@ -1075,7 +1069,7 @@ class PersistentHeritageHarness:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_BUSY,
                 # message 固定文案：不回显请求标识原文；占用 Run 经
-                # details.active_run_id（服务端生成标识）传递（B07-C3.4）
+                # details.active_run_id（服务端生成标识）传递
                 message="对话正被另一个运行占用",
                 details={
                     "thread_id": command.thread_id,
@@ -1146,7 +1140,7 @@ class PersistentHeritageHarness:
         )
 
     async def find_active_run(self, thread_id: str) -> PersistedRun | None:
-        """返回该 Thread 最近一个非终态 Run（B07-C16 活动 Run 发现）。
+        """返回该 Thread 最近一个非终态 Run。
 
         供活动 Run 发现端点支撑前端刷新恢复（重建事件订阅）；owner
         校验由 HTTP 层按既有 Thread 边界执行，本方法不做归属判定。
@@ -1293,7 +1287,7 @@ class PersistentHeritageHarness:
         # T3：答案先校验（数量/id 配对/互斥/上限）再准入——非法答案不得把
         # Run 从 WAITING 推进（同批可重试）。
         answer_pairs = self._validate_resume_answers(run, command)
-        # T3 重复提交防护（P2-1 审核修正后的如实语义）：**不重复落 Transcript
+        # 重复提交防护：**不重复落 Transcript
         # 由 `acquire_resume` 的原子准入保证**（成功准入即清 pending
         # interaction，重复提交得到 INTERACTION_NOT_FOUND / INVALID_RESUME）。
         # 下面的答案行检查只覆盖一种现实中可达的窄场景——同一 interaction
@@ -1317,20 +1311,15 @@ class PersistentHeritageHarness:
         # 恢复开启新的本地生命周期（清理旧 task 句柄与终结标记）。
         self._cleanup_local(run.run_id)
         self._finalized.discard(run.run_id)
-        # B07-C22 二期：用户答案落 Transcript（user）——与挂起时的提问
-        # 成对（C23 §14.1 遗留项在本批处置）；append 失败则 Run 不得以
+        # 用户答案落 Transcript（user）——与挂起时的提问
+        # 成对；append 失败则 Run 不得以
         # 无答案现场恢复，异常向上传播（resume 端点 5xx，状态仍 running
         # 由 acquire_resume 的事务回滚语义保证？——本 append 在准入事务
         # 之外，失败时回滚无法自动完成；与 start 路径「transcript 失败
         # 安全终态」对齐，失败即终止恢复并以 FAILED 收敛）。
         try:
-            # T3：**每题一对**（provenance 带题 id 与幂等键），sequence 连续。
-            # message_id 只能用**定长/短标签**：``transcript_messages.message_id``
-            # 是 VARCHAR(64)，而 ``msg-{36 位 run_id}-r-{8}-`` 已占 52 字符——
-            # 拼上模型自报的 question_id（真机出现过 ``departure_from_city``
-            # 等 19 字符）会溢出 1406，resume 直接 500（批量卡首次真正可用后
-            # 的 2026-10-31 真机故障）。题 id 只留在 provenance，message_id
-            # 用 interaction 短标签 + 题序号保证同 Run 内唯一且确定。
+            # 每题独立写入，原题标识留在来源信息中。消息主键限长 64 字符，
+            # 用短交互标识与题序构造可重试的稳定键，避免依赖模型生成的标识长度。
             base_sequence = len(self._transcript_repo.list_messages(run.thread_id))
             digest = answer_hash(answer_pairs)
             resume_tag = str(command.interaction_id)[:8]
@@ -1410,7 +1399,7 @@ class PersistentHeritageHarness:
             ) from None
 
     def _resume_already_applied(self, run, answer_pairs: tuple) -> bool:
-        """T3 幂等：同 (interaction_id, answer_hash) 已落 Transcript → 已应用。
+        """幂等：同 (interaction_id, answer_hash) 已落 Transcript → 已应用。
 
         以 Transcript 的答案行作为幂等凭据（不新增表）：上一次成功 resume 已
         把答案落库，重复提交同一批直接返回当前 Run 状态，不重复写入。
@@ -1504,7 +1493,7 @@ class PersistentHeritageHarness:
                         error_code=ErrorCode.RUN_CANCELLED.value,
                         error_message="Run 已被取消",
                     )
-                    # B07-C16 终止帧：停放 waiting 取消此前只落状态不投影
+                    # 终止帧：停放 waiting 取消此前只落状态不投影
                     # 事件——SSE 消费者收不到任何终止帧。停放无原执行循环，
                     # 补投影是唯一终止帧来源。跨实例执行中（running）取消
                     # 不在此补投影：原执行循环在最近取消检查点回读 owner

@@ -107,7 +107,7 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
         # 约束），避免第一条就吃满总量、后面记录被整体截掉。
         multi_fields = view == "fields" and bool(record_ids) and len(record_ids) > 1
         for row in rows[:limit]:
-            # P1-8：fields 输出曾被默认 2000 总截断（per_field 3000 永远达不到）
+            # fields 输出曾被默认 2000 总截断（per_field 3000 永远达不到）
             projected = project_record(row, text_offset=text_offset, view=view,
                                        fields=fields,
                                        character_limit=4000 if multi_fields
@@ -149,7 +149,7 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
     Persistence proves which tool ran and when; it does not independently prove
     the provider's returned claims true.
 
-    幂等（P2-11）：journal 执行上下文携带 ``_tool_call_id`` 时按
+    幂等：journal 执行上下文携带 ``_tool_call_id`` 时按
     ``uuid5`` 生成确定性 record_id 落库——同一 tool_call_id 的未知回执重试
     只产生一条研究记录；无该上下文的调用保持随机 UUID（行为不变）。
     """
@@ -180,7 +180,7 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                 if oversized else private_full)})
             result = public
         if actor_user_id and thread_id and run_id:
-            # 幂等键（P2-11）：journal 执行路径在 execution_context 注入本调用
+            # 幂等键：journal 执行路径在 execution_context 注入本调用
             # 的 tool_call_id；崩溃后未知回执重试时同一 tool_call_id 生成同一
             # 确定性 record_id，store 侧 ON DUPLICATE KEY 保证只落一条记录。
             context = execution_context if isinstance(execution_context, Mapping) else {}

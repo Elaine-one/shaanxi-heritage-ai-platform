@@ -1,16 +1,9 @@
 # -*- coding: utf-8 -*-
-"""ask_user 合成调用的挂起/恢复拦截（P0-2c 形态 + 六条件 3/4/6）。
+"""在工具分发前挂起结构化提问。
 
-- 挂起：``wrap_tool_call`` 对合成 ``ask_user`` 调用直接 ``interrupt``——
-  本钩子**零副作用**（interrupt 之前不执行任何写操作；交互事件与状态
-  落账在 after_model 的 ask 分支完成，该钩子节点在 resume 时不重跑，
-  P0-2 实测），满足六条件 6「interrupt 前零副作用」。
-- 恢复：``interrupt`` 返回用户答案 → 以 ToolMessage 回填（LC 配对）；
-  答案的**权威消费**在下一个模型前钩子（读 ``ctx.resume_answer``），
-  与迁移现场同一入口。
-- fail-closed（六条件 4）：``ask_user`` 到达时 state 无交互现场 → 抛
-  ``CHECKPOINT_FAILURE``（绝不静默完成）；本中间件是 ask_user 的唯一
-  合法处理者，工具委托中间件再见到它即装配错误。
+挂起节点可能重放，因此交互事件和状态由上游模型步骤写入。这里仅用
+interrupt 取得答案并补齐工具消息，下一次模型调用前再消费答案。
+合成调用缺少交互状态说明检查点不完整，不能当成一次成功回答。
 """
 
 from __future__ import annotations
@@ -37,7 +30,7 @@ def invalid_ask_result() -> dict:
 
     批计划直接执行工具时不经过 ``AskInterceptMiddleware``；若不在此处
     复用同一文案，模型会收到 executor 的“工具不存在”，从而误判提问能力
-    不可用（真机 2026-10-31 复现）。"""
+    不可用。"""
     return {
         "ok": False,
         "error": "这次提问没有建立：参数未通过校验（提问卡能力正常）",
@@ -73,13 +66,7 @@ class AskInterceptMiddleware(AgentMiddleware):
                     message="ask_user 调用缺少交互现场（内核装配错误）",
                     run_id=ctx.run_id,
                 )
-            # **模型自主调用的 ask_user**（provider 未识别为合法交互，通常是
-            # 参数不合法）：不得让整个 Run 失败（真机 2026-10-31：模型想一次
-            # 问 4 题但参数字段不合规 → 用户看到"未能恢复执行现场"）。
-            # 以工具错误返回，让模型按指引修正后重试；livelock 由既有工具
-            # 失败计数 + 循环检测兜底。
-            # 文案必须点明"能力可用、只是本次参数没通过"：否则模型会推断
-            # "提问卡不可用"，退化成在正文里列问题（真机 2026-10-31 复现）。
+            # 将参数错误交还模型修正，避免被误判为能力缺失。重复失败由循环检测限制。
             return ToolMessage(
                 content=json.dumps(invalid_ask_result(), ensure_ascii=False),
                 tool_call_id=call_id,

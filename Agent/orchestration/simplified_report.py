@@ -174,7 +174,7 @@ _ROUTE_ADVISORY_TEXT = {
 def _record_provenance(record: dict) -> str:
     """研究记录来源：真实 provider / 测试构造 / 未核实来源。
 
-    研究仓库只持久化实际工具调用，但验收夹具会以 ``run_id=seed`` 直接
+    研究仓库只持久化实际工具调用，但测试夹具会以 ``run_id=seed`` 直接
     注入。普通 run_id 本身不能证明 Provider 调用；只有上游用执行事件
     成功核验过的记录才带 ``provider_verified=True``。缺少这个标记时一律
     当作未核实，不能按真实地图核验计入报告。

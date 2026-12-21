@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T2A 执行内核的单次执行上下文。
+"""执行内核的单次执行上下文。
 
 ``KernelContext`` 是 ``LoopRuntimeContext``（既有运行时依赖，不落
 checkpoint）的单 Run 包装：新增 resume 答案与少数跨钩子槽位。经

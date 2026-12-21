@@ -605,7 +605,7 @@ def _amap_walking_descriptor():
 async def test_capture_marked_descriptor_via_executor_blocks_batch_merge():
     """执行器侧描述符显式 persists_research=True（capture 包装产物）时，
     同批重复调用不再合并；目录里未标记的旧描述符不能覆盖执行器事实。
-    （P1-1：recovery_safe 不再代理"不落研究记录"判定。）"""
+    （recovery_safe 不再代理"不落研究记录"判定。）"""
     inner = _DescriptorInner(
         [_amap_walking_descriptor().model_copy(update={"persists_research": True})],
         delay=0.02)

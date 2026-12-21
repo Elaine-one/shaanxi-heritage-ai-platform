@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T2A 新执行状态 schema 契约。
+"""执行状态 schema 契约。
 
 锁定：
 1. ``EXECUTION_STATE_KEYS`` 由 ``AgentLoopState`` 注解派生（防手写清单漂移），
@@ -9,7 +9,7 @@
 3. ``initial_agent_state`` 初值齐备（含 messages 结构视图以首条 user 消息起步）；
 4. ``project_messages_from_history`` 与 provider 权威口径
    ``decode_history_messages`` 同源映射，system_note 不进 LC 结构视图；
-5. create_agent + 自定义 schema 下执行键真实持久化（整个 T2A 的地基假设）。
+5. create_agent + 自定义 schema 下执行键真实持久化。
 """
 
 from __future__ import annotations
@@ -184,7 +184,7 @@ class TestMessagesProjection:
 
     def test_system_note_is_excluded_single_system_source(self):
         """system_note 不进 LC 结构视图：system 由 provider 从 model_history
-        装配（单一来源，P0-8），LC 侧重复携带会造成双 system。"""
+        装配（单一来源），LC 侧重复携带会造成双 system。"""
         messages = project_messages_from_history([
             assistant_entry("你好"),
             system_note_entry("收尾提示"),

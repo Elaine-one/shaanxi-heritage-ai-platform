@@ -326,8 +326,7 @@ class RunContextManager:
         active_skills = {(m["name"], m["resource"])
                          for m in manifest if m.get("active")}
         for entry in tail:
-            # 归档恢复可能产出非对象条目（真机 2026-12-18：thinking 内容
-            # 以 str 形态入档）；跳过，不让上下文装配崩溃杀掉整个 Run。
+            # 恢复的历史可能混有纯文本，仅从结构化条目读取工具结果。
             if not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
                 continue
             skill_ids = {c["tool_call_id"]: c for c in entry["calls"] if c["name"] == "load_skill"}
