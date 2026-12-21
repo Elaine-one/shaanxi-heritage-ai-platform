@@ -58,6 +58,21 @@ jobs:
             Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract \
             -q --tb=short -o log_cli=false -p no:cacheprovider
 
+      - name: Verify Django session, CSRF and Agent streaming over HTTP
+        env:
+          CANONICAL_STACK_TESTS: "1"
+          DJANGO_SECRET_KEY: ci-test-secret-key
+          BAIDU_MAP_AK: ci-test-baidu-ak
+          ALLOWED_HOSTS: localhost,127.0.0.1
+        run: |
+          # This test uses SQLite and a fake model. Reuse the Agent environment.
+          uv sync --project backend --locked --group dev --no-install-package mysqlclient
+          PYTHONPATH="$(Agent/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          export PYTHONPATH
+          cd backend
+          .venv/bin/python manage.py test heritage_api.tests.test_canonical_stack_http \
+            --settings=heritage_project.test_settings
+
   backend:
     name: Django tests
     runs-on: ubuntu-latest
