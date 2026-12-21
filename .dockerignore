@@ -1,47 +1,41 @@
-# 构建卫生（G1）：宿主机本地状态只经下列显式挂载进入运行时，不得烤入镜像。
-# 运行时凭据由 compose 的 env_file 注入；数据由命名卷/bind mount 提供。
-.git
-.github
+# 两个服务从仓库根构建。只传递运行源码、锁文件和运行时读取的资源。
+# Dockerfile 由构建器单独读取；站点、媒体、私有数据和日志通过卷提供。
+**
+!shared/**/*.py
+!Agent/pyproject.toml
+!Agent/uv.lock
+!Agent/*.py
+!Agent/api_v1/**/*.py
+!Agent/bootstrap/**/*.py
+!Agent/context/**/*.py
+!Agent/core/**/*.py
+!Agent/domain/**/*.py
+!Agent/infrastructure/**/*.py
+!Agent/knowledge/**/*.py
+!Agent/observability/**/*.py
+!Agent/orchestration/**/*.py
+!Agent/personalization/**/*.py
+!Agent/prompts/**/*.py
+!Agent/runtime/**/*.py
+!Agent/scripts/**/*.py
+!Agent/threads/**/*.py
+!Agent/tools/**/*.py
+!Agent/skills/**/*.md
+!Agent/infrastructure/rendering/templates/**
+!backend/manage.py
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/heritage_project/**/*.py
+!backend/heritage_api/**/*.py
+!backend/heritage_api/fonts/**
+!backend/static/**
 
-# 环境文件与凭据备份（值只存于本机，由 compose 注入，不进构建上下文）
-**/.env
-**/.env.*
-**/.env.bak-*
-
-# 虚拟环境：镜像内由 uv sync 创建，禁止宿主机 venv 覆盖
-**/.venv
-
-# 缓存与本地产物
-**/__pycache__
-**/.pytest_cache
-**/.ruff_cache
-**/node_modules
-temp/
-logs/
-nginx_logs/
-pdf_cache/
-data/
-private-data/
-
-# Agent 本地运行态（data/logs 经 compose bind mount 提供）
-Agent/data/
-Agent/logs/
-Agent/temp/
-Agent/pdf_cache/
-Agent/.scratch/
-Agent/.pytest_cache
-
-# 本机 TLS 私钥与证书（仅经 compose 卷挂载给 nginx，不进构建上下文）
-docker/nginx/certs/
-
-# 两个镜像只 COPY shared/、Agent/ 与 backend/，其余顶层目录不进上下文
-frontend/
-admin-frontend/
-docs/
-html/
-
-# Backend 本地运行态（media 经 nginx 只读挂载宿主机目录提供；镜像内仅保留空目录）
-backend/media/
-backend/logs/
-backend/.scratch/
-backend/.pytest_cache
+# 不携带测试、虚拟环境和本机密钥，即使文件出现在允许的目录内。
+backend/heritage_api/tests/**
+**/.venv/**
+**/venv/**
+**/node_modules/**
+**/__pycache__/**
+**/.env*
+**/*.key
+**/*.pem

@@ -13,6 +13,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  packaging:
+    name: Compose and image inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment templates without starting services
+        run: |
+          for file in .env Agent/.env backend/.env; do
+            test ! -e "$file"
+            cp "$file.example" "$file"
+          done
+          git check-ignore -q private-data/eval/entity_catalog.json
+          docker compose config --quiet
+      - name: Check the effective Docker context without installing dependencies
+        run: |
+          mkdir -p Agent/.venv backend/admin_static private-data
+          touch Agent/.venv/probe.py backend/admin_static/probe.js private-data/probe.json
+          destination="$RUNNER_TEMP/image-inputs"
+          docker build --network=none --output "type=local,dest=$destination" -f - . <<'EOF'
+          FROM scratch
+          COPY . /
+          EOF
+          python3 .github/scripts/check_image_inputs.py "$destination"
+
   agent:
     name: Agent tests
     runs-on: ubuntu-latest
@@ -50,7 +75,7 @@ jobs:
       - name: Install uv
         run: pip install --no-cache-dir uv==0.12.2
       - name: Install backend dependencies
-        run: uv sync --project backend --frozen --group dev
+        run: uv sync --project backend --locked --group dev
       - name: Run Django tests
         working-directory: backend
         env:
@@ -58,7 +83,9 @@ jobs:
           DJANGO_SECRET_KEY: ci-test-secret-key
           BAIDU_MAP_AK: ci-test-baidu-ak
           ALLOWED_HOSTS: localhost,127.0.0.1
-        run: ./.venv/bin/python manage.py test heritage_api.tests --settings=heritage_project.test_settings
+        run: |
+          ./.venv/bin/python manage.py makemigrations --check --dry-run --noinput
+          ./.venv/bin/python manage.py test heritage_api.tests --settings=heritage_project.test_settings
 
   frontend:
     name: Frontend tests

@@ -224,7 +224,12 @@ services:
       - ./docker/nginx/default.conf:/etc/nginx/nginx.conf:ro
       - ./docker/nginx/locations.conf:/etc/nginx/locations.conf:ro
       - ./docker/nginx/certs:/etc/nginx/certs:ro
-      - ./frontend:/srv/frontend:ro
+      # 仅挂载站点入口和浏览器资源，测试、样稿与本地文件留在宿主机。
+      - ./frontend/index.html:/srv/frontend/index.html:ro
+      - ./frontend/pages:/srv/frontend/pages:ro
+      - ./frontend/css:/srv/frontend/css:ro
+      - ./frontend/js:/srv/frontend/js:ro
+      - ./frontend/lib:/srv/frontend/lib:ro
       - backend-staticfiles:/srv/backend-staticfiles:ro
       - ./backend/media:/srv/backend-media:ro
       - ./backend/admin_static:/srv/admin-static:ro
