@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 278" width="1200" height="278" role="img" aria-labelledby="title desc">
+  <title id="title">陕西非遗</title>
+  <desc id="desc">剪纸风格的秦岭山峦、城墙、楼阁、花窗和日轮。</desc>
+  <defs>
+    <pattern id="brick" width="42" height="16" patternUnits="userSpaceOnUse">
+      <path d="M0 0H42M0 8H42M10 0V8M31 8V16" fill="none" stroke="#f6d6a5" stroke-opacity=".18"/>
+    </pattern>
+    <pattern id="wall" width="30" height="18" patternUnits="userSpaceOnUse">
+      <path d="M0 18V0H21V11H30V18" fill="#8c2e26"/>
+      <path d="M6 4H15V9H6Z" fill="#f6d6a5"/>
+    </pattern>
+    <g id="leaf">
+      <path d="M0-15Q-29-39 0-69Q29-39 0-15" fill="currentColor"/>
+      <path d="M0-26Q-10-39 0-55Q10-39 0-26" fill="#faecd2"/>
+    </g>
+    <g id="flower">
+      <use xlink:href="#leaf"/><use xlink:href="#leaf" transform="rotate(45)"/>
+      <use xlink:href="#leaf" transform="rotate(90)"/><use xlink:href="#leaf" transform="rotate(135)"/>
+      <use xlink:href="#leaf" transform="rotate(180)"/><use xlink:href="#leaf" transform="rotate(225)"/>
+      <use xlink:href="#leaf" transform="rotate(270)"/><use xlink:href="#leaf" transform="rotate(315)"/>
+      <circle r="12" fill="currentColor"/><circle r="5" fill="#faecd2"/>
+    </g>
+    <g id="cloud" fill="none" stroke="#fff1d5" stroke-linecap="round" stroke-width="4">
+      <path d="M0 18H86a8 8 0 1 0-8-8M38 7h20a16 16 0 1 1 29-10h43M118 18h44"/>
+    </g>
+    <g id="floor">
+      <path d="M-87 0H87V39H-87Z" fill="#922e24"/>
+      <path d="M-75 8H75V31H-75Z" fill="#ffdea1"/>
+      <path d="M-64 7V32M-47 7V32M-30 7V32M-12 7V32M12 7V32M30 7V32M47 7V32M64 7V32" stroke="#922e24" stroke-width="7"/>
+      <path d="M-101 39H101" stroke="#742724" stroke-width="7"/>
+      <path d="M-115-25Q-100-12-61-22L-40-38H40L61-22Q100-12 115-25L92 1H-92Z" fill="#6e2923"/>
+      <path d="M-98-12Q0-3 98-12M-47-34H47" stroke="#f1ac63" stroke-width="3" fill="none"/>
+    </g>
+  </defs>
+  <path fill="#faecd2" d="M0 0H1200V278H0Z"/>
+  <circle cx="874" cy="133" r="111" fill="#e7633d"/>
+  <path fill="#ebbf88" d="M320 224L478 149 525 165 644 92 718 135 768 124 904 184 1037 78 1090 107 1200 51V278H320Z"/>
+  <path fill="#d88752" d="M360 251L593 169 633 177 736 138 802 175 938 138 991 155 1137 94 1200 120V278H360Z"/>
+  <path fill="#b54831" d="M294 278L502 218 562 222 681 181 728 190 866 140 977 184 1096 129 1200 161V278Z"/>
+  <use xlink:href="#cloud" x="643" y="55"/><use xlink:href="#cloud" x="945" y="67"/>
+  <g transform="translate(874 100)">
+    <path d="M0-62V-35M-40-37l-9-8M40-37l9-8" stroke="#6e2923" stroke-width="5"/>
+    <use xlink:href="#floor" transform="scale(.72)"/>
+    <use xlink:href="#floor" transform="translate(0 57)"/>
+  </g>
+  <path fill="#8c2e26" d="M557 234H1200V278H433ZM756 194H992L1011 278H737Z"/>
+  <path fill="url(#brick)" d="M557 234H1200V278H433ZM756 194H992L1011 278H737Z"/>
+  <path fill="url(#wall)" d="M564 216H750V234H564ZM996 216H1200V234H996Z"/>
+  <path d="M841 278V250a33 33 0 0 1 66 0V278" fill="#faecd2" stroke="#e7a85b" stroke-width="6"/>
+  <use xlink:href="#flower" color="#ba4129" transform="translate(0 0) scale(1.55)"/>
+  <use xlink:href="#flower" color="#ba4129" transform="translate(1196 8) scale(.95)"/>
+  <use xlink:href="#flower" color="#d78646" transform="translate(62 266) scale(.92)"/>
+  <g fill="#78281e" font-family="SimSun, STSong, Noto Serif CJK SC, serif" font-weight="bold">
+    <text x="127" y="151" font-size="78" letter-spacing="12">陕西非遗</text>
+    <text x="133" y="190" font-family="Georgia,serif" font-size="15" letter-spacing="4">SHAANXI HERITAGE</text>
+  </g>
+  <path d="M135 62H310" stroke="#c66a36" stroke-width="2"/>
+  <use xlink:href="#flower" color="#ba4129" transform="translate(332 62) scale(.2)"/>
+</svg>

@@ -1,83 +1,109 @@
-# 陕西非遗 · 从一门手艺到一段行程
+<p align="center">
+  <img src="docs/assets/heritage-cover.svg" alt="陕西非遗 · 剪纸花窗、秦岭与城楼" width="100%">
+</p>
 
-陕西非物质文化遗产展示与旅行规划平台。访客可以在地图上发现非遗项目，了解它的来历与传承，也可以把一次兴趣探索带进对话，和旅行 Agent 一起安排去哪里、何时出发、现场能体验什么。
+<h1 align="center">陕西非物质文化遗产展示平台</h1>
 
-[非遗地图](frontend/pages/heritage-map.html) · [旅行工作台](frontend/pages/agent-workbench.html) · [执行内核](Agent/runtime/loop/agent_kernel/) · [测试与验证](.github/workflows/ci.yml) · [作品声明](LICENSE)
+<p align="center">集非遗名录、文化地图、社区创作与智能旅行规划于一体的 Web 平台。</p>
 
-## 一场皮影戏，能不能排进周六下午？
+<p align="center">
+  <img src="https://img.shields.io/badge/Django-REST_Framework-245B48?style=flat-square" alt="Django REST Framework">
+  <img src="https://img.shields.io/badge/Vue-3-398568?style=flat-square" alt="Vue 3">
+  <img src="https://img.shields.io/badge/FastAPI-LangGraph-52677D?style=flat-square" alt="FastAPI · LangGraph">
+  <img src="https://img.shields.io/badge/Docker-Compose-34669C?style=flat-square" alt="Docker Compose">
+</p>
 
-> 我想带父母看看华县皮影，最好能看一场演出。下午从西安出发，晚上还要坐高铁，别让老人走太远。
+<p align="center">
+  <a href="#功能">功能</a> ·
+  <a href="#系统架构">系统架构</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#项目文档">项目文档</a>
+</p>
 
-这个问题里，最容易查到的是皮影戏的介绍。最影响出行决定的却是三个细节。
+平台以陕西非遗项目为核心，将项目档案、地理分布和公众创作联系起来。访客可以从名录中查找一项技艺，也可以从地图上了解一个地区的非遗；登录后可收藏项目、参与论坛、发表作品，或根据自己的兴趣规划旅行。管理人员通过独立后台维护平台内容和社区秩序。
 
-| 旅行者关心什么 | 规划时怎样判断 |
+## 功能
+
+| 模块 | 主要功能 |
 | --- | --- |
-| 到了能看到演出吗？ | 分开核对场馆开放、当日场次和预约条件。只有开放信息时，把演出列为待确认，并给出不依赖演出的备选。 |
-| 带父母走得动吗？ | 区分场馆、入口和附近同名地点。核对交通方案时，把下车后的步行也考虑进去。 |
-| 会不会误车？ | 从高铁出发时间倒推，给进站留出时间，再检查散场后能否赶到正确的车站。时间冲突时，优先保住返程。 |
+| 非遗名录 | 按地区、类别和级别筛选项目，查阅历史渊源、技艺特色、文化价值与保护传承资料 |
+| 非遗地图 | 在地图上浏览项目分布，通过点位和列表查看项目详情 |
+| 资讯与政策 | 浏览非遗动态、保护政策及相关公告 |
+| 论坛与创作 | 发布主题、参与讨论、关注用户，在创作中心管理个人作品 |
+| 个人中心 | 管理个人资料、收藏和浏览记录，查看已保存的旅行计划 |
+| 智能助手 | 非遗知识问答、行程规划、多轮修改与 HTML 攻略交付 |
+| 管理后台 | 用户与权限管理、名录维护、资讯与政策发布、作品审核、论坛举报处理和操作记录 |
 
-如果旅行者接着说“演出不看了，换成近一点的展馆”，工作台可以在原行程上修改这一段，重新检查前后的交通衔接。同行人、返程和其他已确认安排仍是这次修改的依据。
+## 系统架构
 
-*以上是规划场景示例。演出、预约和交通信息需要按实际出行日期查询。*
-
-## 从项目详情到随身攻略
-
-**出发前了解非遗。** [项目详情](frontend/pages/heritage-detail.html)承载历史渊源、技艺特色与保护传承。[地图](frontend/pages/heritage-map.html)把项目放回具体的地方，[社区](frontend/pages/forum.html)让访客分享自己的见闻和创作。
-
-**在对话里制定计划。** Agent 根据问题选择查询工具。遇到影响方案的缺失信息，可以暂停提问，收到回答后继续。旅行者可以先看工作稿，再决定是否调整行程或生成攻略。
-
-**路上快速查阅。** [HTML 攻略](Agent/orchestration/report_delivery.py)从已确认的行程版本生成，优先呈现出发时间、到达方式、现场看点、预约提醒和备选安排。想深入了解一门技艺时，可以回到项目详情继续阅读。
-
-## 系统如何协作
+访客网站和管理后台共用 Django 业务服务。旅行 Agent 独立运行，沿用平台的登录身份。Nginx 提供统一的 HTTPS 入口，按请求路径分发静态资源、业务 API 和对话事件流。
 
 ```mermaid
 flowchart TB
-    Web["访客网站 · 旅行工作台"] --> Gateway["Nginx"]
-    Admin["Vue 管理后台"] --> Gateway
-    Gateway -->|业务 API| Django["Django · 项目、用户与社区"]
-    Gateway -->|对话与进度流| Agent["FastAPI · LangGraph 执行内核"]
-    Agent -->|会话身份校验| Django
-    Agent --> Research["研究工具"]
-    Research --> Local["本地语料与知识图谱"]
-    Research --> Online["地图与在线检索"]
-    Agent --> Draft["版本化行程工作稿"]
-    Draft --> Guide["HTML 攻略"]
+    accTitle: 陕西非物质文化遗产展示平台架构
+    accDescr: 访客网站和管理后台通过 Nginx 访问 Django 业务服务。访客网站还可访问独立的 Agent 服务，Agent 向 Django 校验会话。
+    site["访客网站 · JavaScript"] --> gateway["Nginx · HTTPS"]
+    admin["管理后台 · Vue 3"] --> gateway
+    gateway -->|业务 API| web["Django REST Framework"]
+    gateway -->|对话 API · SSE| agent["FastAPI · LangGraph"]
+    agent -->|会话校验| web
+    web --> db[("MySQL")]
+    web --> redis[("Redis")]
+    agent --> db
+    agent --> knowledge["语料检索与图谱查询"]
+    agent --> tools["模型、地图与在线检索"]
+    knowledge --> chroma[("Chroma")]
+    knowledge --> neo[("Neo4j")]
 ```
 
-### 哪些信息可以写进行程？
+- **业务数据**：Django 管理非遗项目、用户、社区和内容审核。MySQL 分库保存平台业务数据与 Agent 运行数据，Redis 用于缓存和访问频率控制。
+- **身份与权限**：管理端使用 Vue Router 和 Pinia 管理登录状态，Django 在接口层校验操作权限。Agent 向 Django 核验用户会话，按用户隔离对话和计划。
+- **知识与旅行服务**：本地语料检索和知识图谱提供非遗资料与项目关系。开放时间、场次、预约和交通等动态信息按出行需求查询。平台详情页保留完整项目档案，旅行攻略聚焦行程与现场体验。
 
-项目资料可以说明一门技艺在哪里流传，却不能证明某个场馆周六有演出。系统把资料来源分开使用。
+## 快速开始
 
-- **项目与传承资料**由 Django 和 MySQL 管理。[本地检索](Agent/knowledge/)通过 BGE 与 Chroma 查找相关语料，[知识图谱](Agent/infrastructure/knowledge_graph/)通过 Neo4j 查询项目关系和邻近线索。
-- **当天的体验条件**由 Agent 按需查找。[研究记录](Agent/tools/research_records.py)保存工具实际返回的结果，供后续对话回查。没有查到场次时，攻略应保留不确定性。
-- **路线与时间**以工具观测为依据。假设工作稿给转场留了 20 分钟，路线查询却需要 35 分钟，[时间校验](Agent/domain/itinerary/route_timing.py)会将差异和可能的后续冲突交给 Agent 处理。
+本地运行需要 Docker Compose、Bash 和 OpenSSL。构建管理后台还需 Node.js 22 与 npm。以下步骤适用于获得授权的本地环境，请在仓库根目录执行。
 
-### 为什么修改一站不必重写整份攻略？
+### 1. 准备配置
 
-[行程工作稿](Agent/tools/working_draft.py)按活动保存，编辑时携带需求版本和工作稿修订号。这样可以识别基于旧版本的修改，也能在替换活动后重新核对相邻路段。[攻略交付](Agent/orchestration/report_delivery.py)单独保存生成结果，便于区分正在讨论的方案与已经交付的版本。
+```bash
+cp -n .env.example .env
+cp -n backend/.env.example backend/.env
+cp -n Agent/.env.example Agent/.env
+```
 
-### 长对话怎样接着做？
-
-[执行状态](Agent/runtime/loop/agent_state.py)分别维护工具调用、恢复所需的消息和供模型使用的历史。[上下文构建](Agent/context/step_context.py)按当前步骤选取信息，工作台通过 SSE 显示执行进度。提问暂停后，[持久化执行层](Agent/runtime/persistent_harness.py)负责从已保存的状态继续。
-
-## 工程导览
-
-| 阅读入口 | 值得关注的实现 |
+| 配置模板 | 配置内容 |
 | --- | --- |
-| [访客端](frontend/) · [管理端](admin-frontend/src/) | 原生 JavaScript 工作台、地图与社区，Vue 管理界面 |
-| [Django 业务接口](backend/heritage_api/api/) | 用户身份、非遗项目、社区与内容管理 |
-| [Agent 执行内核](Agent/runtime/loop/agent_kernel/) · [工具](Agent/tools/) | 模型调用、工具调度、交互暂停与恢复 |
-| [行程领域模型](Agent/domain/itinerary/) · [事实核验规则](shared/fact_policy.py) | 地点识别、时间冲突、返程约束和资料来源 |
-| [持续集成](.github/workflows/ci.yml) | Agent 契约与组件测试、Django 测试、访客端单测、管理端测试与构建 |
+| [根目录](.env.example) | MySQL、Redis、Neo4j、MinIO 的账号和口令，知识检索依赖开关 |
+| [业务服务](backend/.env.example) | Django 签名密钥、站点域名、地图和邮件服务 |
+| [Agent 服务](Agent/.env.example) | 模型接口、地图与天气服务、知识检索配置 |
 
-### 运行条件
+启动前请设置独立的服务口令和 Django 签名密钥，按需填写外部服务凭据。已有配置文件不会被上述命令覆盖。
 
-[Docker Compose](compose.yaml) 描述各服务的连接方式。[根配置](.env.example)管理基础设施参数，[Django 配置](backend/.env.example)和 [Agent 配置](Agent/.env.example)分别管理业务服务与模型工具。管理端由 Vite 单独构建。
+### 2. 构建管理后台并启动服务
 
-仓库提供数据库结构和迁移代码，不随附可还原线上内容的数据库备份。知识检索依赖另行准备的[模型与语料索引](Agent/data/README.md)，地图、在线检索和模型调用取决于相应的服务配置。仅启动服务无法复现完整的旅行规划体验。
+```bash
+(cd admin-frontend && npm ci && npm run build)
+bash scripts/generate-local-cert.sh
+docker compose config --quiet
+docker compose up --build
+```
 
-## 作品展示与授权
+服务就绪后，打开 [访客网站](https://localhost/) 或 [管理后台](https://localhost/vue-admin/)。本地 HTTPS 使用自签名证书。管理后台需要具备相应权限的账号。
 
-**Elaine-one · 个人技术作品**
+首次启动会初始化数据库结构。项目名录、业务内容和管理账号需要另行准备，仓库不提供业务数据库备份。启用本地知识检索还需准备[嵌入模型与语料索引](Agent/data/README.md)。
 
-欢迎浏览源码、了解设计思路。除法律、平台条款及既有有效许可允许的情形外，部署、使用、修改或分发须事先取得权利人书面许可。第三方内容适用各自条款。详见 [LICENSE](LICENSE)。
+## 项目文档
+
+| 目录 | 文档 | 主要技术 |
+| --- | --- | --- |
+| [`frontend/`](frontend/) | [访客网站](frontend/README.md) | HTML、CSS、JavaScript |
+| [`backend/`](backend/) | [业务服务](backend/README.md) | Django、Django REST Framework、MySQL、Redis |
+| [`admin-frontend/`](admin-frontend/) | [管理后台](admin-frontend/README.md) | Vue 3、Vite、Pinia、Element Plus |
+| [`Agent/`](Agent/) | [智能助手与旅行规划](Agent/README.md) | FastAPI、LangGraph、Chroma、Neo4j |
+
+[部署配置](compose.yaml) · [Nginx 路由](docker/nginx/locations.conf) · [共享数据核验规则](shared/fact_policy.py) · [持续集成与测试](.github/workflows/ci.yml)
+
+## 授权声明
+
+© Elaine-one。项目用于作品展示，欢迎浏览学习。部署、修改、分发及其他使用方式的授权范围与例外见 [LICENSE](LICENSE)。第三方内容适用各自的许可条款。
