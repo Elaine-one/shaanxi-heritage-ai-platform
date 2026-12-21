@@ -710,48 +710,6 @@ def _movement_caption(days: list[dict]) -> str:
             "确认换乘、班次与实时路况。")
 
 
-def _heritage_facts_html(facts) -> str:
-    """已绑定非遗项目资料：项目身份、背景摘要与体验真实性边界。"""
-    rows = [row for row in ((facts or {}).get("heritage") or [])
-            if isinstance(row, Mapping) and str(row.get("name") or "").strip()]
-    if not rows:
-        return ""
-    cards = []
-    for row in rows[:8]:
-        name = html_lib.escape(str(row["name"]), quote=True)
-        chips = []
-        for key, label in (("category", "类别"), ("level", "级别"),
-                           ("batch", "批次"), ("region", "地区"),
-                           ("protection_unit", "保护单位")):
-            value = str(row.get(key) or "").strip()
-            if value:
-                chips.append(
-                    f'<li><span>{label}</span>'
-                    f'<strong>{html_lib.escape(value, quote=True)}</strong></li>')
-        notes = []
-        for note in row.get("notes") or ():
-            if not isinstance(note, Mapping):
-                continue
-            text = _naturalize_placeholders(str(note.get("text") or "").strip())
-            if text:
-                notes.append(
-                    f'<p><strong>{html_lib.escape(str(note.get("label") or ""), quote=True)}</strong>'
-                    f'{html_lib.escape(text, quote=True)}</p>')
-        cards.append(
-            '<article class="heritage-card">'
-            f'<header><h4>{name}</h4></header>'
-            + (f'<ul class="heritage-meta">{"".join(chips)}</ul>' if chips else '')
-            + (f'<div class="heritage-notes">{"".join(notes)}</div>' if notes else '')
-            + '<p class="heritage-caveat">以上名称、级别、批次、类别与地区仅为平台资料记录，'
-              '尚未逐项与官方名录独立核对，可能与正式名录项目或地方代表性项目混同；'
-              '请以官方名录为准。项目存在不等于当天有演出、开放体验或可预约场次，'
-              '出发前请确认官方排期。</p></article>')
-    return ('<div class="practical-block heritage-facts">'
-            '<div class="block-head"><h3>非遗项目资料</h3>'
-            '<p class="block-lede">以下为平台资料记录的文化背景、艺术特色与现场看点（尚未与官方名录独立核验），'
-            '帮助理解体验内容；演出、开放体验与预约以官方渠道为准。</p></div>'
-            f'<div class="heritage-grid">{"".join(cards)}</div></div>')
-
 
 def _supplementary_html(supplementary) -> str:
     """报告阶段补查的来源/查询时间/版本归属与冲突提示（确定性展示）。
@@ -1041,8 +999,7 @@ def _practical_html(days: list[dict], facts, sections: ReportSections) -> str:
         f'{lodging_html}'
         '</div>'
         '</div>' +
-        evidence +
-        _heritage_facts_html(facts))
+        evidence)
 
 
 def _prepare_html(sections: ReportSections, days: list[dict] | None = None) -> str:

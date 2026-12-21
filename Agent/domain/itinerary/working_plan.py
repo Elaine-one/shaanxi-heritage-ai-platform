@@ -372,7 +372,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     if experience_rows:
         advisories.append({
             "code": "core_experience_unverified",
-            "label": f"{len(experience_rows)} 项核心体验场次未核实",
+            "label": f"{len(experience_rows)} 项体验或预约安排需确认",
             "message": "；".join(
                 str(item.get("message") or "").strip()
                 for item in experience_rows[:4] if item.get("message")),
@@ -584,13 +584,16 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
                 if not isinstance(row, dict):
                     continue
                 title = str(row.get("title") or "").strip()
+                note = str(row.get("schedule_note") or "体验安排待核实").rstrip("。；")
                 findings.append({
                     "code": "core_experience_unverified",
                     "day_index": row.get("day"),
                     "activity_id": row.get("activity_id"),
-                    "message": (f"第 {row.get('day')} 天「{title}」的演出/场次尚未核实，"
-                                "行程时间仅供参考，出发前请以场馆官方公告为准"),
-                    "category": finding_category("core_experience_unverified"),
+                    "message": (f"第 {row.get('day')} 天「{title}」"
+                                f"{note}"
+                                "；出发前请以场馆官方公告为准"),
+                    "category": ("decision" if row.get("schedule_state") in
+                                 {"closed_or_stopped", "booking_restricted"} else "verification"),
                 })
         return_day = return_fact.day_index
         _, _, implicit_moves, omitted_implicit = analyze_position_chain(

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from Agent.orchestration.professional_report import (
     _destination_label,
-    _heritage_facts_html,
+    _naturalize_placeholders,
     render_professional_report_html,
 )
 from Agent.orchestration.simplified_report import (
@@ -165,7 +165,7 @@ def test_report_note_placeholder_display_is_natural_not_bracket_text():
              "text": "传承谱系：" + UNVERIFIED_INHERITORS_PLACEHOLDER + "。"},
         ],
     }]}
-    html = _heritage_facts_html(facts)
+    html = _naturalize_placeholders("".join(n["text"] for n in facts["heritage"][0]["notes"]))
     assert UNVERIFIED_NUMBER_PLACEHOLDER not in html
     assert "项目编号待官方名录核实" in html
     assert "代表性传承人名单待官方核实" in html

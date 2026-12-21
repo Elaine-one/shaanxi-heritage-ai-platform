@@ -314,6 +314,49 @@ def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
     assert entry["time_label"] == "建议"
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("甲剧场11月4日营业时间14:00–18:00，晚间有演出", "performance_unconfirmed"),
+    ("甲剧场11月4日19:00开演", "performance_unconfirmed"),
+    ("甲剧场11月4日休息室开放，11月5日14:00开演", "performance_unconfirmed"),
+    ("乙剧场11月4日停演", "performance_unconfirmed"),
+    ("甲剧场11月3日停演", "performance_unconfirmed"),
+    ("甲剧场11月4日14:00开演，须提前预约", "reservation_required"),
+    ("甲剧场11月4日14:00开演，已售罄", "booking_restricted"),
+    ("甲剧场11月4日14:00开演。需提前预约。", "reservation_required"),
+    ("乙剧场11月4日14:00观看演出", "performance_unconfirmed"),
+    ("甲剧场11月4日14:00开演，无需预约", ""),
+    ("甲剧场11月4日14:00开演。乙剧场11月4日停演", ""),
+])
+def test_session_must_match_place_day_clock_and_booking(text, expected):
+    payload = _payload()
+    item = payload["days"][0]["items"][0]
+    item.update(title="观看演出", place={"name": "甲剧场", "place_id": "p"})
+    records = [{"record_id": "r", "source": "fetch_webpage",
+                "result": {"result": {"text": text}}}]
+    days = build_report_days(payload, records)
+    entry = days[0]["items"][0]
+    assert entry["schedule_state"] == expected
+    assert entry["time_label"] == ("建议" if expected else "")
+    if expected in {"booking_restricted", "reservation_required"}:
+        assert assess_report(ActivityPlan.from_payload(payload), days)[0] == (
+            "needs_decision" if expected == "booking_restricted" else "partial")
+
+
+def test_participation_is_distinct_from_exhibition_and_project_background():
+    payload = _payload()
+    item = payload["days"][0]["items"][0]
+    item["title"] = "亲手制作年画"
+    text = "社火博物馆11月4日14:00体验课"
+    record = {"record_id": "r", "source": "fetch_webpage", "result": {"text": text}}
+    for source, expected in [("fetch_webpage", "workshop_listed"),
+                             ("lookup_travel_location", "hands_on_unconfirmed"),
+                             ("knowledge_search", "hands_on_unconfirmed")]:
+        days = build_report_days(payload, [{**record, "source": source}])
+        entry = days[0]["items"][0]
+        assert entry["schedule_state"] == expected and entry["time_label"] == "建议"
+        assert assess_report(ActivityPlan.from_payload(payload), days)[0] == "partial"
+
+
 def test_performance_schedule_kind_distinguishes_evidence_states():
     from Agent.orchestration.simplified_report import (
         _performance_schedule_kind, _performance_schedule_state,
@@ -1052,9 +1095,10 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
         days, sections, title="标题", meta="", assessment="complete",
         purpose="draft", facts=facts)
     assert "延安市曲艺馆" not in html
-    assert "陕北说书是流行于陕北的说唱艺术" in html
-    assert "表演以三弦伴奏" in html
-    assert "项目存在不等于当天有演出" in html
+    for snippet in ("陕北说书是流行于陕北的说唱艺术", "表演以三弦伴奏"):
+        assert any(snippet in note["text"] for note in row["notes"])
+        assert snippet not in html
+    assert "heritage-caveat" not in html
 
 
 def test_heritage_facts_include_projects_mentioned_in_poi_activities():
@@ -1468,8 +1512,8 @@ def test_heritage_facts_and_practical_coverage_are_grounded_in_records():
         "dining_days": [], "meal_gap_days": [1, 2], "meal_uncovered": True}
     facts["budget"] = {"value": "暂不确定"}
     text = _trip_facts_text(facts)
-    assert "已绑定项目资料" in text and "不等于独立核实" in text
-    assert "heritage-22 陕西皮影戏（国家级，国家级第一批（2006年）" in text
+    assert "陕西皮影戏" in text and "项目存在不代表当天有演出" in text
+    assert "国家级第一批" not in text and "heritage-22" not in text
     assert "餐饮安排" in text and "未安排餐饮锚点" in text
     assert "预算未定" in text
 
@@ -2964,8 +3008,8 @@ def test_no_lodging_section_does_not_repeat_the_same_sentence():
     assert html.count("无需住宿") == 1
 
 
-def test_heritage_binding_facts_reach_final_html():
-    """已绑定非遗项目资料（名称/级别/批次）必须进入最终 HTML 消费面。"""
+def test_heritage_binding_stays_in_facts_without_a_project_profile_in_the_handbook():
+    """项目资料保留在事实层，出行手册只展示已安排的活动。"""
     from Agent.orchestration.professional_report import render_professional_report_html
     from Agent.orchestration.simplified_report import build_report_meta
 
@@ -2985,7 +3029,9 @@ def test_heritage_binding_facts_reach_final_html():
     sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
     html = render_professional_report_html(
         days, sections, title="标题", meta=meta, assessment="complete", facts=facts)
-    assert "非遗项目资料" in html and "凤翔木版年画" in html and "国家级" in html
+    assert facts["heritage"][0]["level"] == "国家级"
+    assert "年画体验" in html and "社火博物馆" in html
+    assert "非遗项目资料" not in html and "国家级" not in html
 
 
 def test_report_map_links_and_atlas_follow_verified_coordinates():

@@ -87,15 +87,18 @@ _PERFORMANCE_HINT = re.compile(
     r"(演出|剧场|剧院|戏楼|戏台|皮影戏|看戏|听戏|秦腔|戏曲|说书|腰鼓|展演|表演|民歌|秧歌)")
 _EXHIBITION_HINT = re.compile(
     r"(博物馆|纪念馆|美术馆|展览馆|文化馆|文物馆|陈列馆|非遗馆|民俗馆|展馆|展陈)")
+_CLOCK = r"(?<![\d–—~至-])([01]?\d|2[0-3])[:：]([0-5]\d)(?![\d–—~至-])"
 _PERFORMANCE_TIME = re.compile(
-    r"(?:场次|开演|演出时间|演出场次|演出安排)[^。；\n]{0,24}?"
-    r"(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])"
-    r"|(?<![-–~至])(\d{1,2}[:：]\d{2})(?!\s*[-–~至])[^。；\n]{0,16}?(?:开演|场次|演出)")
+    rf"(?:演出场次|演出时间|开演时间|场次|开演|演出安排)[:：为]?{_CLOCK}"
+    rf"|{_CLOCK}(?:正式|准时)?(?:开演|演出|场次)")
+_WORKSHOP_TIME = re.compile(
+    rf"(?:体验课|手作课|开课|体验时间|体验场次)[:：为]?{_CLOCK}"
+    rf"|{_CLOCK}(?:开始)?(?:开课|体验课|手作课)")
 #: 走强演出线索（区别于展馆叙述里的“听戏/腰鼓展陈”）。
 _STRONG_PERFORMANCE_HINT = re.compile(
     r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)")
 #: 闭馆/停演必须有明确措辞且与计划日期或场馆名同段，不得凭猜测推断。
-_CLOSED_OR_STOPPED_HINT = re.compile(r"(停演|无演出|闭馆|不开放|暂停|休馆)")
+_CLOSED_OR_STOPPED_HINT = re.compile(r"(停演|无演出|闭馆|不开放|暂停(?:演出|开放|营业|接待)|休馆)")
 #: 周期性闭馆表述（“每周一闭馆”“周一、周二闭馆/法定节假日除外”）只有与
 #: 计划日期星期匹配时才算当天停业；否则“每周一闭馆”会被误当周二也闭馆。
 _PERIODIC_CLOSED_WORD = re.compile(r"(?:闭馆|休馆|停演|不开放|暂停开放|休息)")
@@ -145,8 +148,9 @@ def _periodic_closed_weekdays(segment: str) -> set[str]:
                             continue
                     days.add(_WEEKDAY_NAMES[start])
     return days
-_RESERVATION_HINT = re.compile(r"(需预约|不接受预约|不接待散客|仅限团队)")
-_HANDS_ON_HINT = re.compile(r"(亲手|手作|手工|制作|体验课|工坊|研习|体验)")
+_RESERVATION_HINT = re.compile(r"(?<!无)(?:需|须|需要|必须)(?:提前|实名|线上|电话|网上)*预约|预约制")
+_BOOKING_BLOCKED = re.compile(r"已满|约满|售罄|满员|仅限团队|不接待散客|停止报名|名额已尽")
+_HANDS_ON_HINT = re.compile(r"(亲手|手作|手工|制作|体验课|工坊|研习|体验|动手)")
 _SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
 #: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
@@ -1409,15 +1413,6 @@ def route_coverage_summary(facts) -> dict:
     }
 
 
-#: 搜索/查询信封字段：查询时间与查询词不是演出内容证据；它们带入日期会
-#: 把无关场次误判成“指定日期已有排期”。
-_EVIDENCE_METADATA_KEYS = frozenset({
-    "query", "queried_at", "provider", "note", "answer_verified", "count",
-    "outcome", "research_record_status", "capability", "provider_verified",
-    "source", "tool_name", "record_id",
-})
-
-
 def _performance_evidence_texts(result: object) -> list[str]:
     """从一条研究结果提取可作为演出排期证据的正文片段。
 
@@ -1442,29 +1437,29 @@ def _performance_evidence_texts(result: object) -> list[str]:
                         texts.append(hit)
                 if texts:
                     return texts
-        body = {k: v for k, v in result.items() if k not in _EVIDENCE_METADATA_KEYS}
-        return [json.dumps(body, ensure_ascii=False)] if body else []
+        if isinstance(result.get("result"), Mapping):
+            return _performance_evidence_texts(result["result"])
+        text = " ".join(str(result.get(key) or "") for key in
+                        ("title", "name", "snippet", "content", "text")).strip()
+        return [text] if text else []
     if isinstance(result, str) and result.strip():
         return [result]
     return []
 
 
-def _specific_performance_evidence(blob: str, plan_date: str | None) -> bool:
-    """只有“指定日期 + 具体开演/场次时间”才算已确认演出。
-
-    场馆营业时间、泛泛提到“有演出/排期”、或只有别的日期，都不能取消
-    建议时间标记。日期与场次时间必须在同一命中/邻近上下文中出现，不能
-    把查询时间或另一条结果的日期拼成证据。
-    """
-    if not plan_date or not blob:
-        return False
-    compact = re.sub(r"\s+", "", blob)
-    if not date_in_evidence(compact, plan_date):
-        return False
-    for match in _PERFORMANCE_TIME.finditer(compact):
-        window = compact[max(0, match.start() - 100):match.end() + 100]
-        if date_in_evidence(window, plan_date):
-            return True
+def _matching_session(text, plan_date, start_time, pattern):
+    """同一条公告中的日期、活动和开场钟点必须对应，营业区间不算场次。"""
+    for clause in re.split(r"[。；;！!？?\n]", re.sub(r"[ \t]+", "", text)):
+        if re.search(r"待定|未定|未公布|另行通知|取消|以现场为准", clause):
+            continue
+        for match in pattern.finditer(clause):
+            hour, minute = [value for value in match.groups() if value is not None]
+            if start_time and f"{int(hour):02d}:{minute}" != start_time:
+                continue
+            # 同一行列出多日场次时，以场次前最近的日期为准。
+            dates = re.findall(r"(?:\d{4}[-/年])?\d{1,2}[-/月]\d{1,2}日?", clause[:match.start()])
+            if dates and date_in_evidence(dates[-1], plan_date):
+                return True
     return False
 
 
@@ -1479,26 +1474,25 @@ def _plan_weekday(plan_date: str | None) -> str | None:
 
 
 def _closed_evidence(evidence: str, plan_date: str | None, place: str, title: str) -> bool:
-    """同一条证据的同一句里，闭馆/停演措辞须与计划日期或场馆名同段。"""
+    """只看对应场馆的闭馆/停演公告，忽略明确属于其他日期的消息。"""
     weekday = _plan_weekday(plan_date)
     for segment in re.split(r"[。；\n！？!?]", str(evidence)):
         if not _CLOSED_OR_STOPPED_HINT.search(segment):
             continue
+        if not ((place and place in segment) or (title and title in segment)):
+            continue
         if date_in_evidence(segment, plan_date):
             return True
+        if re.search(r"\d{1,2}\s*[-/月]\s*\d{1,2}", segment):
+            continue
         periodic_days = _periodic_closed_weekdays(segment)
         if periodic_days:
             # 只有闭馆措辞对应的星期与计划日期一致且同段提到场馆时才算
             # 当天停业；“周二至周日开放，周一闭馆”不能把周日判成闭馆。
-            venue_mentioned = ((place and place in segment)
-                               or (title and title in segment))
-            if venue_mentioned and weekday and weekday in periodic_days:
+            if weekday and weekday in periodic_days:
                 return True
             continue
-        if place and place in segment:
-            return True
-        if title and title in segment:
-            return True
+        return True
     return False
 
 
@@ -1508,8 +1502,11 @@ _PERFORMANCE_STATE_NOTES = {
         "场馆以展陈为主，当天是否有演出或讲解尚未核实，时间仅供参考，"
         "出发前以场馆公告为准。"),
     "performance_unconfirmed": (
-        "演出场次未确认：资料只覆盖场馆地址、营业时间或未指定日期的排期；"
-        "工作稿时间仅作建议，出发前以剧场官方排期为准。"),
+        "演出场次未确认：场馆营业时间不能证明这一时段有演出。"
+        "计划时间仅作建议，实际开演时间与预约方式待确认。"),
+    "reservation_required": "查到对应场次，资料注明需要预约。请确认名额并完成预约后再安排行程。",
+    "booking_restricted": "对应场次有名额或接待限制，不能保证入场。请核实资格或另选场次。",
+    "workshop_listed": "查到对应体验课，尚未确认名额与参与条件，请向主办方确认。",
     "closed_or_stopped": (
         "资料显示当天可能闭馆或无演出，请出发前向场馆确认；"
         "如无法确认，可考虑同城其他展陈或活动作为备选。"),
@@ -1523,8 +1520,7 @@ def _performance_schedule_kind(item: dict, records: Mapping,
                                plan_date: str | None = None) -> tuple[str, bool]:
     """返回 (状态, 是否已核实到指定日期的具体场次)。
 
-    状态：``''``（非演出/展陈类）、``exhibition_only``、``performance_unconfirmed``、
-    ``closed_or_stopped``。只消费同一条研究记录的正文证据，不凭猜测升级。
+    只消费同一条研究记录的正文证据。排期、预约条件与实际可参与性分开判断。
     """
     if str(item.get("kind") or "") in {"dining", "lodging", "transport", "rest"}:
         return "", False
@@ -1534,45 +1530,50 @@ def _performance_schedule_kind(item: dict, records: Mapping,
     is_exhibition = bool(_EXHIBITION_HINT.search(label))
     has_performance = bool(_PERFORMANCE_HINT.search(label))
     is_hands_on = bool(_HANDS_ON_HINT.search(label))
-    if not has_performance and not is_exhibition:
-        return ("hands_on_unconfirmed", False) if is_hands_on else ("", False)
+    if not (has_performance or is_exhibition or is_hands_on):
+        return "", False
     strong = bool(_STRONG_PERFORMANCE_HINT.search(label))
-    evidence_texts = [
-        evidence
-        for record in records.values()
-        for evidence in _performance_evidence_texts(record.get("result") or {})
-    ]
-    # 闭馆/停演优先：必须同一条证据内与计划日期或场馆名同段出现。
-    if any(_closed_evidence(text, plan_date, place, title)
-           for text in evidence_texts):
+    # “参观体验”不等于报名上课。展馆/剧场中明确的动手活动才覆盖参观语义。
+    hands_on = is_hands_on and (not (is_exhibition or strong)
+                                or bool(re.search(r"亲手|手作|体验课|制作|动手", title)))
+    evidence_texts = []
+    for record in records.values():
+        # 项目资料、地图营业时间和工具查询信封均不构成当日场次。
+        if _record_source(record) not in {"", "internet_search", "fetch_webpage"}:
+            continue
+        for hit in _performance_evidence_texts(record.get("result") or {}):
+            segments = re.split(r"[。；;！？!?\n]", hit)
+            for index, segment in enumerate(segments):
+                if not (place in segment if place else title and title in segment):
+                    continue
+                # 同一命中的紧邻预约提示可限制已有场次，不能用来补日期或钟点。
+                if index + 1 < len(segments):
+                    following = segments[index + 1].strip()
+                    if _BOOKING_BLOCKED.match(following) or _RESERVATION_HINT.match(following):
+                        segment += "，" + following
+                evidence_texts.append(segment)
+    if any(_closed_evidence(text, plan_date, place, title) for text in evidence_texts):
         return "closed_or_stopped", False
-    # 展馆里的“听戏/腰鼓展陈”叙述不等于演出排期：保持展陈口径，不据泛泛
-    # 时间证据取消建议时间标记。
-    if is_exhibition and not strong:
+    if is_exhibition and not strong and not hands_on:
         return "exhibition_only", False
-    if has_performance:
-        for evidence in evidence_texts:
-            if place and place not in evidence and title and title not in evidence:
-                continue
-            if _specific_performance_evidence(evidence, plan_date):
-                return "", True
-    if is_hands_on and not strong:
-        return "hands_on_unconfirmed", False
-    return "performance_unconfirmed", False
+    pattern = _WORKSHOP_TIME if hands_on else _PERFORMANCE_TIME
+    matched = [text for text in evidence_texts
+               if _matching_session(text, plan_date, item.get("start_time"), pattern)]
+    if matched:
+        if any(_BOOKING_BLOCKED.search(text) for text in matched):
+            return "booking_restricted", False
+        if any(_RESERVATION_HINT.search(text) for text in matched):
+            return "reservation_required", False
+        if hands_on:
+            return "workshop_listed", False
+        return "", True
+    return ("hands_on_unconfirmed" if hands_on else "performance_unconfirmed"), False
 
 
 def _performance_schedule_state(item: dict, records: Mapping,
                                 plan_date: str | None = None) -> tuple[str, bool]:
-    """返回 (未确认说明, 是否已核实到指定日期的具体场次)；兼容原调用形状。"""
     kind, confirmed = _performance_schedule_kind(item, records, plan_date)
-    if not kind or confirmed:
-        return "", confirmed
-    note = _PERFORMANCE_STATE_NOTES.get(kind, "")
-    if note and any(_RESERVATION_HINT.search(evidence)
-                    for record in records.values()
-                    for evidence in _performance_evidence_texts(record.get("result") or {})):
-        note = note.rstrip("。") + "；预约方式待确认。"
-    return note, False
+    return _PERFORMANCE_STATE_NOTES.get(kind, ""), confirmed
 
 
 def _performance_schedule_note(item: dict, records: dict,
@@ -1696,10 +1697,9 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 else:
                     route_text = _route_of(item, records)
             opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
-            schedule_note, performance_confirmed = _performance_schedule_state(
+            schedule_kind, performance_confirmed = _performance_schedule_kind(
                 item, records, day.get("plan_date"))
-            schedule_kind, _ = _performance_schedule_kind(
-                item, records, day.get("plan_date"))
+            schedule_note = _PERFORMANCE_STATE_NOTES.get(schedule_kind, "")
             route_time_issue = route_time_issues.get(activity_id)
             route_time_warning = (str(route_time_issue.get("message") or "")
                                   if route_time_issue else "")
@@ -2101,10 +2101,11 @@ def assess_report(plan: ActivityPlan, days: list[dict],
                   goal: ReportGoal | None = None, facts: dict | None = None) -> tuple[str, dict]:
     """按现有三态语义判定；辅助“待核实”不改变状态。"""
     conflicts = [
-        {"day": day["day"], "title": item["title"], "warning": item["warning"],
+        {"day": day["day"], "title": item["title"], "warning": item["warning"] or item.get("schedule_note"),
          "optional": bool(item.get("optional"))}
         for day in days for item in (*day["items"], *day.get("inactive_items", ()))
         if item.get("opening_warning", item["warning"])
+        or item.get("schedule_state") in {"closed_or_stopped", "booking_restricted"}
     ]
     core_conflicts = [item for item in conflicts if not item["optional"]]
     if core_conflicts:
@@ -2213,6 +2214,10 @@ def assess_report(plan: ActivityPlan, days: list[dict],
                            "dependencies": optional_dependencies[:8],
                            "optional_conflicts": [item for item in conflicts if item["optional"]],
                            "advisories": advisories}
+    if any(item.get("schedule_state") in {"reservation_required", "workshop_listed",
+                                          "hands_on_unconfirmed", "performance_unconfirmed"}
+           for day in days for item in day["items"] if not item.get("optional")):
+        return "partial", {"reason": "core_experience_unverified"}
     if departures:
         return "partial", {"reason": "departure_access_unverified", "departure_issues": departures[:8]}
     return "complete", {"reason": "core_requirements_satisfied",

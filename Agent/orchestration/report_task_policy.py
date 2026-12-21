@@ -190,24 +190,10 @@ def _trip_facts_text(facts) -> str:
                        "已替换活动或待核实事项的依据")
     heritage = (facts or {}).get("heritage") or []
     if heritage:
-        rows = []
-        for row in heritage[:6]:
-            details = [str(row.get(key) or "") for key in
-                       ("level", "batch", "category", "region", "protection_unit") if row.get(key)]
-            detail = "，".join(details)
-            rows.append(f"{row.get('heritage_id')} {row.get('name')}"
-                        + (f"（{detail}）" if detail else ""))
-        parts.append("已绑定项目资料（来自现有知识库/图谱，不等于独立核实或官方认证）："
-                     + "；".join(rows)
-                     + "；名称/级别/批次只按已绑定项目表述，不要把其他名称套用同一级别；"
-                       "未绑定项目不得当作非遗名录项目，也不得编造项目编号、级别或归属；"
-                       "若本地资料缺少项目或缺少文化背景、保护单位等关键信息，可按技能用 "
-                       "internet_search/fetch_webpage 优先查 ihchina.cn、政府/文旅官方做一次补充核实，"
-                       "注明来源与查询日期，区分项目身份、保护单位与当天演出场次；"
-                       "项目存在不代表当天有演出、开放体验或可预约；"
-                       "若核心体验/演出场次无法核实，正文须标明建议时间与不确定性，"
-                       "并给出有证据的可行替代或备选（同城/同片区同类体验），"
-                       "不得虚构演出或把未核实场次写成已确认")
+        names = "、".join(str(row["name"]) for row in heritage[:6] if row.get("name"))
+        parts.append(f"行程关联项目（仅供辨认）：{names}。"
+                     "只在逐日行程说明现场看点、参与条件和备选，不写项目简介、历史或名录资料。"
+                     "项目存在不代表当天有演出、开放体验或可预约；不能把保护单位当作到访地点。")
     coverage = (facts or {}).get("coverage") or {}
     if coverage.get("meal_uncovered"):
         gaps = [str(day) for day in (coverage.get("meal_gap_days") or [])[:10]]
@@ -408,9 +394,8 @@ class ReportTaskPolicy:
                 "工作稿活动/需求变化时用 begin_report_task + supersedes_operation_id 重绑定并保持"
                 "purpose/core_requirements 不变。一次提交本轮修改，控制在单步输出上限内；"
                 "细化的正文结构、查证和冲突处理规范以 export-preview 技能/参考规范为准。"
-                "报告阶段允许为文化背景与实用建议做只读补查，但须在正文标注来源与查询时间；"
-                "本地资料缺少非遗项目或关键信息时，优先用 internet_search/fetch_webpage 查 ihchina.cn、"
-                "政府/文旅官方一次，并区分项目身份、保护单位与当天演出场次；"
+                "手册只写现场看点与出行安排，不写项目简介、历史、名录和保护资料。"
+                "只为影响到访的缺口补查场馆或主办方公告，注明来源与查询时间；"
                 "铁路车次与时长以 12306 为准，不能把综合公交估算当高铁车程；"
                 "不得改动冻结工作稿的路线、预算、住宿、时间与行程事实。")
             conflicts = (self.service.current_report_conflicts(operation)

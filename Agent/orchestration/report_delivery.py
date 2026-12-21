@@ -85,6 +85,8 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
                     and item.get("kind") in {"heritage", "poi", "optional"}):
                 rows.append({
                     "code": "core_experience_unverified",
+                    "category": ("decision" if item.get("schedule_state") in
+                                 {"closed_or_stopped", "booking_restricted"} else "verification"),
                     "day_index": day.get("day"),
                     "activity_id": item.get("activity_id"),
                     "message": item.get("schedule_note"),

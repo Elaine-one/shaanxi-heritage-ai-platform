@@ -1761,6 +1761,7 @@ def test_core_experience_finding_message_is_user_facing_only(composition):
                if item["code"] == "core_experience_unverified")
     assert "第 1 天" in row["message"] and "延安曲艺馆" in row["message"]
     assert "出发前请以场馆官方公告为准" in row["message"]
+    assert "资料只覆盖场馆地址与营业时间" in row["message"]
     for banned in ("请先查", "主动研究", "ask_user", "编辑工具", "补齐记录",
                    "说明证据与不确定性", "替代方案"):
         assert banned not in row["message"]

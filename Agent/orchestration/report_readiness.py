@@ -351,6 +351,7 @@ def predict_report_readiness(plan_payload, research_records):
                 "activity_id": item.get("activity_id"),
                 "title": item.get("title"),
                 "schedule_note": item.get("schedule_note"),
+                "schedule_state": item.get("schedule_state"),
             }
             for day in days
             for item in (*day.get("items", ()), *day.get("inactive_items", ()))

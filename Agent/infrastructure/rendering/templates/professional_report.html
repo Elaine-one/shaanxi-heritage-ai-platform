@@ -289,22 +289,6 @@ border:1px solid var(--line)}
 .movement-list{margin:10px 0 0}
 .movement-list .atlas-hint{white-space:normal;overflow-wrap:anywhere}
 .movement-list .atlas-legend{margin-top:0}
-.heritage-facts{margin-top:28px;border-top:1px solid var(--line);padding-top:22px}
-.heritage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
-.heritage-card{background:var(--card);border:1px solid var(--line);border-radius:10px;
-padding:15px 17px 13px;min-width:0;break-inside:avoid}
-.heritage-card header{margin-bottom:8px}
-.heritage-card h4{margin:0;font-family:var(--serif);font-size:18px;font-weight:600;line-height:1.45}
-.heritage-meta{list-style:none;margin:0 0 9px;padding:0;display:flex;flex-wrap:wrap;gap:5px}
-.heritage-meta li{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line-soft);
-border-radius:5px;padding:1px 7px;font-size:11px;line-height:1.7;background:var(--paper-light)}
-.heritage-meta li span{color:var(--muted)}
-.heritage-meta li strong{font-weight:600;color:var(--ink-soft)}
-.heritage-notes p{margin:0 0 7px;font-size:12.5px;line-height:1.8;color:var(--ink-soft)}
-.heritage-notes p strong{display:block;margin-bottom:1px;color:var(--sage);font-size:11px;
-letter-spacing:.06em}
-.heritage-caveat{margin:8px 0 0;padding-top:7px;border-top:1px dashed var(--line-soft);
-color:var(--muted);font-size:11px;line-height:1.65}
 
 /* 补查记录与冲突 */
 .supplementary{margin-top:26px;border-top:1px solid var(--line);padding-top:18px}
@@ -499,7 +483,7 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .day-reading h4{font-size:8.5pt}
   .alternatives{break-inside:avoid}
   .practical-route{margin-bottom:4mm;padding-top:4mm;break-inside:avoid;page-break-inside:avoid}
-  .practical-route .block-head,.heritage-facts .block-head{break-after:avoid}
+  .practical-route .block-head{break-after:avoid}
   .practical-evidence{margin:4mm 0 0;border-top:1px solid var(--line);padding-top:4mm}
   .practical-evidence p,.practical-evidence li{font-size:9pt;line-height:1.7}
   .practical-grid{grid-template-columns:1fr;gap:4mm;
@@ -523,14 +507,6 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .atlas-day li{font-size:8.5pt;padding:0.7mm 0}
   .atlas-day h4{font-size:8.5pt}
   .atlas-num{width:4.4mm;height:4.4mm;flex:0 0 4.4mm;font-size:7.5pt}
-  .heritage-facts{margin-top:3mm;padding-top:2.5mm;break-inside:avoid;page-break-inside:avoid}
-  .heritage-grid{grid-template-columns:repeat(auto-fit,minmax(75mm,1fr));gap:4mm}
-  .heritage-card{padding:4mm 4.5mm 3.5mm;break-inside:avoid;page-break-inside:avoid}
-  .heritage-card h4{font-size:12pt}
-  .heritage-notes p,.heritage-meta li{font-size:9pt}
-  .heritage-notes p{line-height:1.85;margin-bottom:2.6mm}
-  .heritage-meta li{font-size:8.5pt}
-  .heritage-caveat{font-size:8pt;line-height:1.7;margin-top:3mm;padding-top:2.5mm}
   .supplementary{break-inside:auto}
   .supp-records li{font-size:8.5pt}
   .supp-conflicts li{font-size:8.5pt}
@@ -548,6 +524,8 @@ color:var(--muted);font-size:11px;line-height:1.8}
   .prepare-col h3{font-size:13px;margin-bottom:6px}
   .prepare-col ul,.prepare-col ol{padding-left:16px}
   h3,h4{break-after:avoid}
+  #prepare,.system-note{break-after:avoid}
+  .system-note,.footer{break-before:avoid}
   .system-note{margin-top:1.5mm;padding-top:1mm;font-size:7pt;line-height:1.45}
   .footer{flex-direction:row;margin-top:1mm;padding-top:1mm;padding-bottom:0;font-size:7pt;
   break-inside:avoid}

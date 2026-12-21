@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""报告交付细节契约：时间状态、文本动线、非遗资料卡、Markdown 列表与裸 URL。
+"""报告交付细节契约：时间状态、文本动线、非遗资料边界、Markdown 列表与裸 URL。
 
 覆盖第五阶段收尾的展示层行为约定；不改动事实、assessment 或规划模型。
 """
@@ -14,7 +14,6 @@ from Agent.domain.research.fact_credibility import (
 )
 from Agent.orchestration.magazine_report import render_magazine_report_html
 from Agent.orchestration.professional_report import (
-    _heritage_facts_html,
     _movement_list_html,
     _public_markdown,
     render_professional_report_html,
@@ -228,7 +227,7 @@ def test_movement_list_marks_unmeasured_legs_and_avoids_fixed_width():
     assert "<img" not in movement
 
 
-def test_heritage_cards_render_without_fixed_width_or_images():
+def test_project_profiles_are_excluded_from_both_travel_styles():
     facts = {"heritage": [{
         "heritage_id": "h1", "name": "华州皮影", "level": "国家级",
         "batch": "第一批", "category": "传统戏剧", "region": "渭南市",
@@ -237,15 +236,16 @@ def test_heritage_cards_render_without_fixed_width_or_images():
                    "text": "https://example.com/very/long/unbroken/evidence/path"
                            "用于验证无空格长文本的换行口径"}],
     }]}
-    heritage = _heritage_facts_html(facts)
-    assert 'class="heritage-card"' in heritage
-    assert "非遗项目资料" in heritage
-    assert heritage.count("非遗项目资料") == 1
-    assert "<img" not in heritage and "width:" not in heritage
+    for render in (render_professional_report_html, render_magazine_report_html):
+        html = render([{"day": 1, "date": "2026-12-26", "items": [], "inactive_items": []}],
+                      _sections(), title="手册", meta="", assessment="complete", facts=facts)
+        assert "非遗项目资料" not in html and "heritage-card" not in html
+        assert "项目简介" not in html and "example.com/very/long" not in html
+        assert "国家级" not in html and "第一批" not in html
 
 
 # ---------------------------------------------------------------------------
-# 非遗资料卡：去重、摘录安全边界
+# 非遗资料边界：去重、摘录安全边界
 # ---------------------------------------------------------------------------
 
 
@@ -262,7 +262,7 @@ def test_heritage_note_dedupe_keeps_longer_variant_across_labels():
     assert kept[0]["text"].endswith("关中东部。")
 
 
-def test_heritage_facts_dedupe_cross_label_and_keep_single_block_title():
+def test_heritage_facts_dedupe_cross_label_without_exporting_background():
     graph_record = {
         "record_id": "rg1", "source": "heritage_knowledge_graph",
         "result": {"items": [{
@@ -295,12 +295,14 @@ def test_heritage_facts_dedupe_cross_label_and_keep_single_block_title():
     html = render_professional_report_html(
         build_report_days(payload, [graph_record, rag_record]), _sections(),
         title="手册", meta="", assessment="complete", facts=facts)
-    assert html.count("非遗项目资料") == 1
+    assert "非遗项目资料" not in html and "雕刻精细" not in html
+    assert "华州皮影传习所" in html
     assert "heritage-eyebrow" not in html
     magazine = render_magazine_report_html(
         build_report_days(payload, [graph_record, rag_record]), _sections(),
         title="杂志", meta="", assessment="complete", facts=facts)
-    assert magazine.count("非遗项目资料") == 1
+    assert "非遗项目资料" not in magazine and "雕刻精细" not in magazine
+    assert "华州皮影传习所" in magazine
     assert "heritage-eyebrow" not in magazine
 
 
@@ -430,7 +432,7 @@ def test_unverified_heritage_values_redacted_inside_note_texts():
         build_report_days(payload, [graph_record]), _sections(),
         title="手册", meta="", assessment="complete", facts=facts)
     assert "张三" not in html
-    assert "heritage-caveat" in html
+    assert "heritage-caveat" not in html and "非遗项目资料" not in html
 
 
 def test_rag_protection_unit_placeholder_keeps_field_empty():
@@ -457,7 +459,7 @@ def test_rag_protection_unit_placeholder_keeps_field_empty():
     assert "某县文化馆" not in html
 
 
-def test_graph_protection_unit_placeholder_is_blank_and_caveat_kept():
+def test_graph_protection_unit_placeholder_is_blank_and_profile_not_exported():
     graph_record = {
         "record_id": "rg1", "source": "heritage_knowledge_graph",
         "result": {"items": [{
@@ -474,7 +476,7 @@ def test_graph_protection_unit_placeholder_is_blank_and_caveat_kept():
         build_report_days(payload, [graph_record]), _sections(),
         title="手册", meta="", assessment="complete", facts=facts)
     assert UNVERIFIED_PROTECTION_PLACEHOLDER not in html
-    assert "heritage-caveat" in html
+    assert "heritage-caveat" not in html and "非遗项目资料" not in html
 
 
 def test_legacy_graph_bare_values_redacted_by_field_name():
@@ -502,7 +504,7 @@ def test_legacy_graph_bare_values_redacted_by_field_name():
         title="手册", meta="", assessment="complete", facts=facts)
     assert "某市文化馆" not in html
     assert "张三" not in html
-    assert "heritage-caveat" in html
+    assert "heritage-caveat" not in html and "非遗项目资料" not in html
 
 
 # ---------------------------------------------------------------------------
@@ -512,10 +514,7 @@ def test_legacy_graph_bare_values_redacted_by_field_name():
 
 def test_magazine_heritage_and_movement_css_support_mobile_and_print():
     template = (TEMPLATES / "magazine_report.html").read_text(encoding="utf-8")
-    card = template.split(".heritage-card{", 1)[1].split("}", 1)[0]
-    assert "break-inside:avoid" in card and "page-break-inside:avoid" in card
-    notes = template.split(".heritage-notes p{", 1)[1].split("}", 1)[0]
-    assert "overflow-wrap:anywhere" in notes
+    assert ".heritage-card" not in template and ".heritage-notes" not in template
     name_rule = template.split(".movement-list .atlas-name{", 1)[1].split("}", 1)[0]
     assert "overflow-wrap:anywhere" in name_rule
     # 动线日期头的圆点与日期必须有样式，且不引用未定义的 CSS 变量。
@@ -526,7 +525,7 @@ def test_magazine_heritage_and_movement_css_support_mobile_and_print():
     assert "margin-left:auto" in date_rule and "white-space:nowrap" in date_rule
     assert "var(--ink-soft)" not in template
     print_block = template.split("@media print{", 1)[1]
-    assert ".heritage-card{padding:4mm 4.5mm 3.5mm}" in print_block
+    assert ".heritage-card" not in print_block
     movement_print = print_block.split(
         ".movement-list .atlas-day{", 1)[1].split("}", 1)[0]
     assert "break-inside:avoid" in movement_print
@@ -540,13 +539,18 @@ def test_magazine_heritage_and_movement_css_support_mobile_and_print():
     assert "pt" in date_print
 
 
+def test_professional_print_keeps_footer_with_preparation():
+    css = (TEMPLATES / "professional_report.html").read_text(encoding="utf-8").split("@media print{")[1]
+    assert ".system-note,.footer{break-before:avoid}" in css
+    assert "#prepare,.system-note{break-after:avoid}" in css
+
+
 def test_professional_movement_css_supports_mobile_and_print():
     template = (TEMPLATES / "professional_report.html").read_text(
         encoding="utf-8")
     hint = template.split(".movement-list .atlas-hint{", 1)[1].split("}", 1)[0]
     assert "white-space:normal" in hint and "overflow-wrap:anywhere" in hint
-    card = template.split(".heritage-card{", 1)[1].split("}", 1)[0]
-    assert "break-inside:avoid" in card
+    assert ".heritage-card" not in template and ".heritage-facts" not in template
     print_block = template.split("@media print{", 1)[1]
     movement_print = print_block.split(
         ".movement-list .atlas-day{", 1)[1].split("}", 1)[0]
