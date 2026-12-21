@@ -1146,6 +1146,9 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+vector-tests = [
+    { name = "chromadb" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1180,6 +1183,7 @@ dev = [
     { name = "pytest", specifier = ">=7.4" },
     { name = "pytest-asyncio", specifier = ">=0.21" },
 ]
+vector-tests = [{ name = "chromadb", specifier = ">=0.4" }]
 
 [[package]]
 name = "hf-xet"

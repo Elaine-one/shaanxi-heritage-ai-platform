@@ -25,15 +25,8 @@ jobs:
       - name: Install uv
         run: pip install --no-cache-dir uv==0.12.2
       - name: Install Agent dependencies
-        # ChromaVectorIndex contract tests require the knowledge extra.
-        # torch/sentence-transformers are excluded to avoid CUDA wheels on
-        # Linux: the BGE tests skip themselves when the local model asset is
-        # absent (assets are not distributed with the repository).
-        run: |
-          uv sync --project Agent --frozen --group dev --extra knowledge \
-            --no-install-package torch \
-            --no-install-package sentence-transformers \
-            --no-install-package transformers
+        # Select the index alone. Excluding torch after resolution still pulls CUDA.
+        run: uv sync --project Agent --locked --group dev --group vector-tests
       - name: Run Agent default gate
         run: |
           Agent/.venv/bin/python -B -m pytest \

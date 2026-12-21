@@ -35,6 +35,8 @@ knowledge = [
 ]
 
 [dependency-groups]
+# Index contracts exercise Chroma without loading a local embedding model.
+vector-tests = ["chromadb>=0.4"]
 dev = [
     "pytest>=7.4",
     "pytest-asyncio>=0.21",
