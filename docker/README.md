@@ -58,6 +58,7 @@ docker compose -f compose.yaml -f compose.deploy.yaml up -d
 ```
 
 - 镜像可通过 `AGENT_IMAGE`、`BACKEND_IMAGE`、`NGINX_IMAGE` 固定到具体版本 tag，避免服务器上漂移。
+- 对外使用域名时，在根 `.env` 中设置 `HERITAGE_ALLOWED_HOSTS` 和 `HERITAGE_CSRF_TRUSTED_ORIGINS`；有跨站调用时再设置 `HERITAGE_CORS_ALLOWED_ORIGINS`。部署叠加始终开启登录限流。
 - `docker/nginx/Dockerfile` 需要 `backend/admin_static/` 已由管理端构建生成；仓库不提交该构建产物。
 - 运行时仅挂载证书、数据目录、日志和 `backend-staticfiles` 卷；nginx 配置、访客前端、错误页、管理端静态资源都在镜像内。
 - 部署默认只绑定 `127.0.0.1:80/443`；如需对外监听，设置 `HERITAGE_BIND_ADDRESS=0.0.0.0`，并自行配置防火墙/反向代理。

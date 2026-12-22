@@ -17,6 +17,8 @@ services:
 
   backend:
     restart: always
+    environment:
+      DISABLE_LOGIN_RATE_LIMIT: "False"
 
   nginx:
     restart: always
