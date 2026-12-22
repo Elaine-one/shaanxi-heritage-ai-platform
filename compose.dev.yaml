@@ -1,9 +1,4 @@
-# Development overlay: reuse the built runtime images, bind-mount source
-# subdirectories individually (so the baked venvs stay visible), mount the
-# frontend/nginx config from the host, and expose debug ports.
-#
-#   docker compose -f compose.yaml -f compose.dev.yaml up
-#
+# 开发配置：复用本地镜像，挂载源码与调试端口。首次准备运行 build agent backend，日常运行 up。
 services:
   mysql:
     ports:
@@ -24,11 +19,13 @@ services:
       - "127.0.0.1:9001:9001"
 
   agent:
-    # Reuse the already-built runtime image; source subdirectories are mounted
-    # below, so code changes never require rebuilding the 12.8 GB Agent image.
+    build:
+      context: .
+      dockerfile: docker/agent/Dockerfile
+      args:
+        INSTALL_KNOWLEDGE: ${INSTALL_KNOWLEDGE:-1}
     image: ${AGENT_IMAGE:-shaanxi-heritage-agent:latest}
     volumes:
-      # Mount source directories individually so the baked /app/Agent/.venv stays visible.
       - ./Agent/__init__.py:/app/Agent/__init__.py
       - ./Agent/api_v1:/app/Agent/api_v1
       - ./Agent/bootstrap:/app/Agent/bootstrap
@@ -55,9 +52,11 @@ services:
       - "127.0.0.1:8011:8010"  # direct agent access for debugging
 
   backend:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
     image: ${BACKEND_IMAGE:-shaanxi-heritage-backend:latest}
     volumes:
-      # Mount source directories individually so the baked /app/backend/.venv stays visible.
       - ./backend/manage.py:/app/backend/manage.py
       - ./backend/heritage_project:/app/backend/heritage_project
       - ./backend/heritage_api:/app/backend/heritage_api
@@ -75,14 +74,16 @@ services:
       python manage.py runserver 0.0.0.0:8000"
 
   nginx:
-    # Dev uses stock nginx with host-mounted config/frontend so edits are visible
-    # without rebuilding the production nginx image.
     image: nginx:1.27-alpine
     volumes:
       - ./docker/nginx/default.conf:/etc/nginx/nginx.conf:ro
       - ./docker/nginx/locations.conf:/etc/nginx/locations.conf:ro
       - ./docker/nginx/certs:/etc/nginx/certs:ro
-      - ./frontend:/srv/frontend:ro
+      - ./frontend/index.html:/srv/frontend/index.html:ro
+      - ./frontend/pages:/srv/frontend/pages:ro
+      - ./frontend/css:/srv/frontend/css:ro
+      - ./frontend/js:/srv/frontend/js:ro
+      - ./frontend/lib:/srv/frontend/lib:ro
       - backend-staticfiles:/srv/backend-staticfiles:ro
       - ./backend/media:/srv/backend-media:ro
       - ./backend/admin_static:/srv/admin-static:ro

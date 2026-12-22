@@ -1,17 +1,8 @@
-# Shared service definitions for the Shaanxi heritage stack.
-#
-# Deployment (immutable images, no source mounts):
-#   docker compose -f compose.yaml -f compose.deploy.yaml up -d
-# Development (source mounts + dev build targets):
-#   docker compose -f compose.yaml -f compose.dev.yaml up --build
-#
-# Infrastructure credentials come from the root .env (see .env.example);
-# application credentials stay in Agent/.env and backend/.env (never committed).
-# This base file deliberately has no source bind mounts and no debug ports.
+# 共享服务定义：与 compose.dev.yaml 或 compose.deploy.yaml 叠加使用。
+# 凭据来自本机环境文件，首次初始化依赖 docker/mysql/init 目录。
 
 name: shaanxi-heritage
 
-# Bounded container logs keep long-running debugging sessions readable.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -73,8 +64,6 @@ services:
     volumes:
       - minio-data:/data
 
-  # The agent creates the reports bucket on first use (bucket_exists/make_bucket),
-  # so no separate provisioning step is needed.
 
   # 启动前一次性准备可写目录：兼容全新 clone（bind 源目录不存在时由 Docker 以 root
   # 创建）与旧数据卷（历史 root 运行遗留属主），避免非 root 应用容器启动失败。
@@ -118,8 +107,6 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?根 .env 未设置 MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: heritage-reports
-      # Knowledge retrieval uses the corpus, index and BGE model under the
-      # mounted Agent/data (paths come from Agent/.env).
     volumes:
       - ./Agent/data:/app/Agent/data
       - ./Agent/logs:/app/Agent/logs
@@ -159,9 +146,7 @@ services:
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:?根 .env 未设置 REDIS_PASSWORD}
       CANONICAL_AGENT_SERVICE_URL: http://agent:8010
-      # The agent verifies sessions with Host=backend:8000 inside the network.
       ALLOWED_HOSTS: localhost,127.0.0.1,backend
-      # Origins added by the gateway port.
       CORS_ALLOWED_ORIGINS: http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1
       CSRF_TRUSTED_ORIGINS: http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1
       # 唯一运行方式的生产开关(覆盖 backend/.env 的开发态取值):
@@ -179,7 +164,6 @@ services:
       - ./backend/logs:/app/backend/logs
       - backend-staticfiles:/app/backend/staticfiles
       - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
-    # Apply migrations on first start, then serve through gunicorn.
     command: >
       sh -c "python manage.py migrate --noinput &&
       python manage.py collectstatic --noinput &&

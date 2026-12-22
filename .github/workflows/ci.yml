@@ -32,6 +32,7 @@ jobs:
           docker compose config --quiet
           docker compose -f compose.yaml -f compose.dev.yaml config --quiet
           docker compose -f compose.yaml -f compose.deploy.yaml config --quiet
+          python3 .github/scripts/check_compose.py
       - name: Check local certificate setup on fresh and partial directories
         run: |
           certs="$(mktemp -d)"
@@ -69,7 +70,7 @@ jobs:
       - name: Install uv
         run: pip install --no-cache-dir uv==0.12.2
       - name: Install Agent dependencies
-        # Select the index alone. Excluding torch after resolution still pulls CUDA.
+        # 按锁文件安装测试依赖。
         run: uv sync --project Agent --locked --group dev --group vector-tests
       - name: Run Agent default gate
         run: |
@@ -84,7 +85,7 @@ jobs:
           BAIDU_MAP_AK: ci-test-baidu-ak
           ALLOWED_HOSTS: localhost,127.0.0.1
         run: |
-          # This test uses SQLite and a fake model. Reuse the Agent environment.
+          # 使用 SQLite 和模拟模型验证跨服务契约，复用 Agent 测试环境。
           uv sync --project backend --locked --group dev --no-install-package mysqlclient
           PYTHONPATH="$(Agent/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
           export PYTHONPATH
@@ -151,3 +152,13 @@ jobs:
       - name: Build admin bundle
         working-directory: admin-frontend
         run: npm run build
+      - name: Check web image inputs without downloading a base image
+        run: |
+          mkdir -p frontend/tests frontend/previews
+          touch frontend/.env.local frontend/tests/probe.cjs frontend/previews/probe.html
+          context="$(mktemp -d)"
+          cp docker/nginx/Dockerfile.dockerignore "$context/Dockerfile.dockerignore"
+          printf 'FROM scratch\nCOPY . /\n' > "$context/Dockerfile"
+          destination="$RUNNER_TEMP/web-inputs"
+          docker build --network=none --output "type=local,dest=$destination" -f "$context/Dockerfile" .
+          python3 .github/scripts/check_image_inputs.py "$destination" --web

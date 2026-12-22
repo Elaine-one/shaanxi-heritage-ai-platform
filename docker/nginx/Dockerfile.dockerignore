@@ -1,8 +1,17 @@
-# Nginx image only needs nginx config, visitor frontend, error pages and the
-# built admin console. Everything else (source, secrets, local data) stays out.
+# 仅允许实际站点资源进入镜像，排除测试、样稿、本机凭据和依赖目录。
 **
 !docker/nginx/default.conf
 !docker/nginx/locations.conf
-!frontend/**
-!html/**
+!frontend/index.html
+!frontend/pages/**
+!frontend/css/**
+!frontend/js/**
+!frontend/lib/**
+!html/50x.html
 !backend/admin_static/**
+**/.env*
+**/*.key
+**/*.pem
+**/node_modules/**
+**/tests/**
+**/previews/**

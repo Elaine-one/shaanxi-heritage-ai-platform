@@ -1,5 +1,4 @@
-# Production nginx image: configuration, visitor site and error pages are baked
-# into the image so deployment needs no source bind mounts.
+# 部署镜像内置配置、前台、错误页和管理台，构建前先生成管理台静态资源。
 FROM nginx:1.27-alpine
 
 COPY docker/nginx/default.conf /etc/nginx/nginx.conf

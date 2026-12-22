@@ -22,8 +22,18 @@ def expected_inputs():
         yield path
 
 
-def main(destination):
-    expected = set(expected_inputs())
+def main(destination, web=False):
+    if web:
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--",
+            "frontend/index.html", "frontend/pages", "frontend/css", "frontend/js",
+            "frontend/lib", "html/50x.html",
+            "docker/nginx/default.conf", "docker/nginx/locations.conf"]).decode("utf-8")
+        expected = {p for p in tracked.split("\0") if p}
+        expected.update(p.as_posix() for p in Path("backend/admin_static").rglob("*") if p.is_file())
+        if "backend/admin_static/index.html" not in expected:
+            raise SystemExit("Build the admin frontend before checking web inputs.")
+    else:
+        expected = set(expected_inputs())
     actual = {
         item.relative_to(destination).as_posix()
         for item in destination.rglob("*") if item.is_file()
@@ -40,4 +50,4 @@ def main(destination):
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    sys.exit(main(Path(sys.argv[1]), web="--web" in sys.argv[2:]))
