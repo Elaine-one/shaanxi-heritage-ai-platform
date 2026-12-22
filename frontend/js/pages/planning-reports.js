@@ -5,9 +5,12 @@
  * （agent-workbench.html「我的规划」折叠区）——个人中心简略入口不承载
  * 规划写入与已保存列表。报告经 planning-draft.js 以新标签打开同一直出
  * URL，不引入第二套预览 UI。列表数据来自 owner-scoped
- * GET /plans（仅本人已保存行程、已删除 Thread 不入列）；报告正文经
+ * GET /plans（仅本人规划、已删除 Thread 不入列，可含尚未生成报告的
+ * 规划）；报告正文经
  * GET /artifacts/{id}/content 直出（服务端 nosniff/CSP/no-store，
- * 网关对 text/html 补 XFO SAMEORIGIN）。
+ * 网关对 text/html 补 XFO SAMEORIGIN）。列表也会包含只有工作稿、尚未
+ * 生成报告的规划：无报告行显示「尚未生成攻略」占位，不渲染查看/下载
+ * 等报告入口，不生成指向未定义 Artifact 的链接。
  *
  * 安全边界：服务端字段一律 createElement/textContent 渲染，不使用
  * innerHTML；iframe 挂载固定 sandbox="allow-scripts"（ 起放行脚本
@@ -87,6 +90,25 @@
         needs_decision: '需要先确认',
     };
 
+    /* 报告风格显示名：与后端 ReportGoal.style 的公开枚举对齐。style 与
+       thread_id 都是历史接口的可选字段——旧数据/未知值一律显示「—」或
+       整段省略，绝不猜测默认风格、不把旧版误标。 */
+    var VERSION_STYLES = {
+        'professional-handbook': '专业手册',
+        'travel-magazine': '旅行杂志',
+    };
+
+    function versionStyleLabel(style) {
+        return VERSION_STYLES[style] || '';
+    }
+
+    /* 来源会话只展示短标识：长 id 截前 8 位加省略号，短 id 原样。 */
+    function shortThreadId(threadId) {
+        var value = String(threadId || '').trim();
+        if (!value) return '';
+        return value.length <= 12 ? value : value.slice(0, 8) + '…';
+    }
+
     function versionAssessmentLabel(version) {
         if (version && version.assessment_label) return version.assessment_label;
         return VERSION_ASSESSMENT[version && version.assessment] || '';
@@ -118,8 +140,14 @@
         else if (versionAssessmentLabel(version)) tags.push(versionAssessmentLabel(version));
         if (version.report_outdated) tags.push('基于旧行程');
         info.appendChild(el('p', 'ph-reports-version-title', tags.join(' · ')));
+        var metaParts = [formatSavedAt(version.created_at) + ' 保存'];
+        // 风格：接口未提供或未知值显示「—」，不猜测默认风格。
+        metaParts.push('风格：' + (versionStyleLabel(version.style) || '—'));
+        var thread = shortThreadId(version.thread_id);
+        // 来源会话：旧版本可能没有该字段，整段省略而非显示空洞的「—」。
+        if (thread) metaParts.push('来源会话 #' + thread);
         info.appendChild(el('p', 'ph-reports-version-meta',
-            formatSavedAt(version.created_at) + ' 保存'));
+            metaParts.join(' · ')));
         item.appendChild(info);
         var actions = el('div', 'ph-reports-version-actions');
         var view = el('button', 'ph-reports-version-view', '查看');
@@ -176,15 +204,18 @@
 
         function renderRow(plan) {
             var row = el('li', 'ph-reports-item');
+            var artifactId = plan.artifact_id || (plan.artifact && plan.artifact.artifact_id);
+            /* /plans 会包含只有工作稿、尚未生成报告的规划：此时没有任何
+               Artifact 入口，绝不渲染指向 /artifacts/undefined 的无效链接。 */
+            var hasReport = !!(artifactId || plan.content_url);
             var head = el('div', 'ph-reports-item-head');
             head.appendChild(el('p', 'ph-reports-item-title',
                 plan.summary_available
                     ? (plan.title || (plan.origin_name ? plan.origin_name + '出发' : '非遗旅行')
                         + (plan.day_count ? ' · ' + plan.day_count + '日行程' : ''))
-                    : '行程摘要暂不可用'));
-            var artifactId = plan.artifact_id || (plan.artifact && plan.artifact.artifact_id);
+                    : (hasReport ? '行程摘要暂不可用' : '尚未生成攻略')));
             var actions = el('div', 'ph-reports-actions');
-            if (artifactId) {
+            if (hasReport) {
                 var toggle = el('button',
                     'ph-plan-button is-secondary ph-reports-toggle',
                     '查看攻略');
@@ -275,6 +306,8 @@
                     });
                     actions.appendChild(historyButton);
                 }
+            } else {
+                actions.appendChild(el('span', 'ph-reports-item-empty', '尚未生成攻略'));
             }
             head.appendChild(actions);
             row.appendChild(head);
@@ -297,6 +330,10 @@
                     metaParts.push(plan.verification_count + ' 项信息待核实');
                 }
             }
+            // 报告风格是 /plans 的可选字段：已保存报告且值已知才显示，
+            // 未知/旧数据不显示占位，避免整列「—」噪音。
+            var styleLabel = hasReport ? versionStyleLabel(plan.style) : '';
+            if (styleLabel) metaParts.push('风格：' + styleLabel);
             row.appendChild(el('p', 'ph-reports-item-meta',
                 metaParts.join(' · ')));
             if (plan.summary_available && plan.heritage_names
@@ -312,9 +349,13 @@
             }
             var foot = el('div', 'ph-reports-item-foot');
             foot.appendChild(el('time', 'ph-reports-saved-at', formatSavedAt(plan.created_at || plan.saved_at) + ' 保存'));
-            if (artifactId) {
+            var thread = shortThreadId(plan.thread_id);
+            if (thread) {
+                foot.appendChild(el('span', 'ph-reports-thread', '来源会话 #' + thread));
+            }
+            if (hasReport) {
                 var download = el('a', 'ph-reports-download', '下载 HTML');
-                download.href = reportUrl(artifactId) + '?download=1';
+                download.href = (plan.content_url || reportUrl(artifactId)) + '?download=1';
                 download.setAttribute('download', '');
                 if (window.HeritageReportDownload) window.HeritageReportDownload.bindLink(download);
                 foot.appendChild(download);

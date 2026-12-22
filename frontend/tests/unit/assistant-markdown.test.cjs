@@ -167,6 +167,84 @@ test('repair：==重点== 渲染为 mark.hl，代码围栏内不转换', () => {
     assert.equal(pipeline.repair('==第一行\n第二行=='), '==第一行\n第二行==');
 });
 
+/* ── ==动作== 升级为可点击动作节点（decorateActionMarks）──
+ * 升级发生在 sanitize 之后的 DOM 上：markdown 管线仍输出 <mark class="hl">
+ * （白名单内可完整存活），宿主通过 paint/schedulePaint 的 onAction 声明
+ * 处理器后才获得 data-action-text 与点击语义；无处理器保持普通高亮。 */
+function fakeMark(text) {
+    return {
+        textContent: text,
+        attrs: {},
+        setAttribute(name, value) { this.attrs[name] = String(value); },
+        getAttribute(name) { return this.attrs[name]; },
+    };
+}
+
+function fakeContent(marks) {
+    const listeners = {};
+    return {
+        dataset: {},
+        listeners,
+        addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+        querySelectorAll: (selector) => (selector === 'mark.hl' ? marks : []),
+        contains: (node) => marks.includes(node),
+        dispatch(type, event) { (listeners[type] || []).forEach((fn) => fn(event)); },
+    };
+}
+
+function clickTarget(mark) {
+    return { closest: (selector) => selector === 'mark[data-action-text]' ? mark : null };
+}
+
+test('decorateActionMarks：有 onAction 时升级为动作节点并转发点击与回车', () => {
+    const mark = fakeMark('  生成 HTML 攻略  ');
+    const calls = [];
+    const host = fakeContent([mark]);
+    const upgraded = pipeline.decorateActionMarks(host, {
+        onAction: (text, node) => calls.push([text, node]),
+    });
+    assert.equal(upgraded, 1);
+    // data-action-text 来自已消毒的 textContent，且两端空白被修剪。
+    assert.equal(mark.attrs['data-action-text'], '生成 HTML 攻略');
+    assert.equal(mark.attrs.role, 'button');
+    assert.equal(mark.attrs.tabindex, '0');
+
+    host.dispatch('click', { target: clickTarget(mark) });
+    assert.deepEqual(calls, [['生成 HTML 攻略', mark]]);
+
+    // role=button 的键盘语义：Enter/Space 触发，其他键不触发。
+    mark.closest = (selector) => selector === 'mark[data-action-text]' ? mark : null;
+    let prevented = 0;
+    host.dispatch('keydown', { key: 'Enter', target: mark,
+        preventDefault: () => { prevented += 1; } });
+    host.dispatch('keydown', { key: 'Escape', target: mark });
+    assert.equal(calls.length, 2);
+    assert.equal(prevented, 1);
+});
+
+test('decorateActionMarks：无处理器时保持普通高亮，不绑监听不加属性', () => {
+    const mark = fakeMark('生成攻略');
+    const host = fakeContent([mark]);
+    assert.equal(pipeline.decorateActionMarks(host, {}), 0);
+    assert.equal(pipeline.decorateActionMarks(host, { onAction: 'not-a-function' }), 0);
+    assert.equal(mark.attrs['data-action-text'], undefined);
+    assert.deepEqual(host.listeners, {});
+});
+
+test('decorateActionMarks：空白文本跳过；重复升级监听只绑一次且处理器取最新', () => {
+    const empty = fakeMark('   ');
+    const real = fakeMark('导出报告');
+    const host = fakeContent([empty, real]);
+    const seen = [];
+    pipeline.decorateActionMarks(host, { onAction: (text) => seen.push('first:' + text) });
+    pipeline.decorateActionMarks(host, { onAction: (text) => seen.push('second:' + text) });
+    assert.equal(Object.values(host.listeners)[0].length, 1, 'click 监听不随 paint 重复绑定');
+    host.dispatch('click', { target: clickTarget(real) });
+    assert.equal(real.attrs['data-action-text'], '导出报告');
+    assert.equal(empty.attrs['data-action-text'], undefined, '空白动作不升级');
+    assert.deepEqual(seen, ['second:导出报告']);
+});
+
 /* ── 流式节流器（schedulePaint）──
  * 真机缺陷（2026-10-19）：工作台副本在定时器触发后没有清空标志，第二次
  * 及以后的增量全部被开头守卫挡掉，正文冻结到终稿才整段出现。以下三条

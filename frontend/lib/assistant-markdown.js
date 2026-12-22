@@ -26,8 +26,13 @@
  * 4. decorateCodeBlocks 代码块 chrome：sanitize 之后遍历 pre > code，
  * 加语言标签与复制按钮，并对 shell/json/yaml 做轻量高亮。高亮同样
  * 零 innerHTML（逐 token 建 span + textContent），不引第三方库。
- * 5. paint 完整管线：闭合围栏（流式）→ repair → 提取受控块 → marked →
- * sanitize → 写回 → 组件替换 → 代码块装饰。
+ * 5. decorateActionMarks 动作节点：==动作== 在 repair 阶段仍写成
+ * <mark class="hl">（sanitizer 白名单内，可完整存活）；paint 尾部在此
+ * 统一升级——仅当宿主传入 onAction 处理器时给 mark 补 data-action-text
+ * 与 button 语义，点击/回车经 contentEl 上的委托监听转发给处理器；
+ * 没有处理器的宿主不升级，保持普通高亮、仍然可读。
+ * 6. paint 完整管线：闭合围栏（流式）→ repair → 提取受控块 → marked →
+ * sanitize → 写回 → 组件替换 → 代码块装饰 → 动作节点升级。
  */
 (function (global) {
     'use strict';
@@ -611,6 +616,58 @@
         });
     }
 
+    /* ── ==动作== 的点击语义 ──
+     * repair 阶段把 ==动作== 写成 <mark class="hl">：它本就在 sanitizer
+     * 白名单内，能带着 class 完整存活，因此升级放在 sanitize 之后的 DOM
+     * 上做，而不是往 markdown 里塞 button——那会被白名单拆掉。宿主通过
+     * paint/schedulePaint 的 opts.onAction(actionText, node) 声明处理器；
+     * 未声明的宿主（如简略对话）不升级，mark.hl 保持普通高亮、仍然可读。
+     * 升级只 setAttribute（data-action-text 来自已消毒的 textContent），
+     * 全程零 innerHTML；委托监听只绑一次，处理器取最新值以跟随宿主更新。 */
+    function decorateActionMarks(contentEl, options) {
+        const handler = options && typeof options.onAction === 'function'
+            ? options.onAction : null;
+        if (!handler || !contentEl || typeof contentEl.querySelectorAll !== 'function') return 0;
+        const marks = Array.prototype.slice.call(contentEl.querySelectorAll('mark.hl'));
+        let upgraded = 0;
+        marks.forEach(function (mark) {
+            const text = String(mark.textContent || '').trim();
+            if (!text) return;
+            mark.setAttribute('data-action-text', text);
+            mark.setAttribute('role', 'button');
+            mark.setAttribute('tabindex', '0');
+            upgraded += 1;
+        });
+        if (!upgraded) return 0;
+        if (contentEl.dataset.amActionBound !== '1') {
+            contentEl.dataset.amActionBound = '1';
+            const dispatch = function (node) {
+                const current = contentEl.__amActionHandler;
+                if (typeof current === 'function') {
+                    current(node.getAttribute('data-action-text'), node);
+                }
+            };
+            contentEl.addEventListener('click', function (event) {
+                const node = event.target.closest
+                    && event.target.closest('mark[data-action-text]');
+                if (!node || !contentEl.contains(node)) return;
+                dispatch(node);
+            });
+            contentEl.addEventListener('keydown', function (event) {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                const node = event.target.closest
+                    && event.target.closest('mark[data-action-text]');
+                // 键盘激活只响应动作节点自身（焦点在其上），不劫持容器内
+                // 其他可聚焦元素（如复制按钮）的回车。
+                if (!node || node !== event.target) return;
+                event.preventDefault();
+                dispatch(node);
+            });
+        }
+        contentEl.__amActionHandler = handler;
+        return upgraded;
+    }
+
     function paint(contentEl, markdownText, options) {
         if (!contentEl) return;
         const opts = options || {};
@@ -642,6 +699,7 @@
         });
         decorateCodeBlocks(contentEl);
         bindCopy(contentEl);
+        decorateActionMarks(contentEl, opts);
     }
 
     // 流式节流渲染器（两页共用，唯一实现）。
@@ -680,6 +738,7 @@
         extractBlocks: extractBlocks,
         buildBlockElement: buildBlockElement,
         decorateCodeBlocks: decorateCodeBlocks,
+        decorateActionMarks: decorateActionMarks,
         paint: paint,
         schedulePaint: schedulePaint,
     };

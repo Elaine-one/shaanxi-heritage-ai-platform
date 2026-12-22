@@ -284,9 +284,40 @@ test('report action submits only a report-eligible displayed source', () => {
     delivery: { can_generate_report: true } };
   assert.deepEqual(session.reportActionFor(view), {
     purpose: 'draft', expected_revision_id: 'revision-2', expected_draft_version: 5,
+    style: null,
   });
   assert.equal(session.reportActionFor({ ...view, requirements_version: null }), null);
   assert.equal(session.reportActionFor({ ...view, delivery: { can_generate_report: false } }), null);
+});
+
+test('report action and card carry the report style with safe degradation', () => {
+  const base = { working_revision_id: 'revision-3', requirements_version: 2,
+    delivery: { can_generate_report: true, style: 'travel-magazine' } };
+  assert.equal(session.reportActionFor(base).style, 'travel-magazine');
+  // 未知值不透传：归一为 null，由服务端按默认风格处理，前端不猜默认值。
+  assert.equal(session.reportActionFor(
+    { ...base, delivery: { can_generate_report: true, style: 'diy-scrapbook' } }).style, null);
+  // delivery 缺 style 字段（旧接口）时安全降级为 null。
+  assert.equal(session.reportActionFor(
+    { ...base, delivery: { can_generate_report: true } }).style, null);
+
+  const saved = session.reportCardModel({
+    operation_id: 'op-st1', status: 'saved', report_version: 7,
+    content_url: '/api/v1/artifacts/a-st1/content', style: 'professional-handbook',
+  });
+  assert.equal(saved.style, 'professional-handbook');
+  assert.equal(session.reportCardModel({
+    operation_id: 'op-st2', status: 'saved', report_version: 8, style: 'mystery-style',
+  }).style, null, '未知风格不透传');
+  // 未保存（更新失败）时风格跟随上一份成功报告，与查看入口同源。
+  const failed = session.reportCardModel({ operation_id: 'op-st3', status: 'failed',
+    last_saved: { report_version: 6, style: 'travel-magazine',
+                  content_url: '/api/v1/artifacts/a-st3/content' } });
+  assert.equal(failed.style, 'travel-magazine');
+  // 尚无任何成功报告（生成中）时没有风格可投影。
+  assert.equal(session.reportCardModel({
+    operation_id: 'op-st4', status: 'open', run: { status: 'running' },
+  }).style, null);
 });
 
 test('event tracker deduplicates replayed frames per run', () => {

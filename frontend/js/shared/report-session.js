@@ -250,6 +250,15 @@
     return parts.join('：');
   }
 
+  /* 报告风格公开枚举（与后端 ReportGoal.style 对齐）。风格是可选约定：
+     服务端未提供或值不在枚举内时一律投影 null，前端不猜默认值、不把
+     未知值透传给后端。 */
+  var REPORT_STYLES = ['professional-handbook', 'travel-magazine'];
+
+  function styleOrNull(value) {
+    return REPORT_STYLES.indexOf(value) >= 0 ? value : null;
+  }
+
   /* 报告卡片模型：saved 与 assessment 分开；report_outdated 表示工作稿
      又有修改；查看/下载入口永远指向已保存 Artifact，不依赖会失效的地址。 */
   function reportCardModel(latest, workingRevisionId) {
@@ -277,6 +286,10 @@
       review: review,
       reviewText: reviewTextFor(review),
       reportVersion: saved ? (latest.report_version || null) : (lastSaved ? lastSaved.report_version : null),
+      // 报告风格跟随入口所指的那份报告：未保存时与 contentUrl 一样取
+      // 上一份成功报告；缺失或未知值为 null。
+      style: saved ? styleOrNull(latest.style)
+                   : (lastSaved ? styleOrNull(lastSaved.style) : null),
       // 未保存（更新失败/未完成）时入口指向最新成功报告——成果不可丢失。
       contentUrl: saved ? (latest.content_url || null) : (lastSaved ? lastSaved.content_url : null),
       runStatus: latest.run ? latest.run.status : null,
@@ -304,6 +317,9 @@
       purpose: 'draft',
       expected_revision_id: view.working_revision_id,
       expected_draft_version: view.requirements_version,
+      // 当前报告/工作稿风格（后端可选约定）：delivery 未提供或未知时为
+      // null，由服务端按默认风格处理；前端不硬编码内部默认值。
+      style: styleOrNull(view.delivery.style),
     };
   }
 
