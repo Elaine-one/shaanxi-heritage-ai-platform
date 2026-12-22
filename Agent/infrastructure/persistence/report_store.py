@@ -436,7 +436,7 @@ class MySqlReportStore:
                     "updated_at": now}
 
     def publish(self, *, operation_id, actor, run_id, execution_token, content, metadata,
-                assessment, request_parameters=None):
+                assessment, request_parameters=None, actor_display_name=None):
         if not isinstance(content, str) or not content.strip() or assessment not in {"complete", "partial", "needs_decision"}:
             raise _error(ErrorCode.VALIDATION_ERROR, "报告正文或业务评估不合法")
         # Read scope without a lock; all mutating checks are repeated under the
@@ -487,17 +487,44 @@ class MySqlReportStore:
                       "result_artifact_id": artifact_id, "updated_at": now}
         # 发布已提交：旁路归档到对象存储（审计用，静默；失败不影响发布）。
         self._archive_report(owner=actor, created_at=now, plan_id=operation["plan_id"],
-                             report_version=version, content=content)
+                             report_version=version, content=content,
+                             artifact_id=artifact_id,
+                             title=(metadata or {}).get("title") or "",
+                             display_name=str(actor_display_name or ""))
         return result
 
-    def _archive_report(self, *, owner, created_at, plan_id, report_version, content):
-        """静默归档：只记日志，绝不向发布路径抛错（审计副本非业务真相）。"""
+    def _archive_report(self, *, owner, created_at, plan_id, report_version, content,
+                        artifact_id="", title="", display_name=""):
+        """静默归档：只记日志，绝不向发布路径抛错（审计副本非业务真相）。
+
+        现行键 ``出行报告/<用户名>_<用户ID>/<日期>/<标题_日期_V版本>.html``；
+        同名键已存在（另一份报告同用户同日同标题同版本）或探测失败时，
+        追加 artifact 短标识后缀——宁可键名加尾也不覆盖既有对象。归档
+        失败不阻断发布，仅记日志。
+        """
         if self._objects is None:
             return
-        from Agent.infrastructure.object_store import report_object_key
+        from Agent.infrastructure.object_store import (
+            ObjectStoreError,
+            report_archive_object_key,
+        )
 
         try:
-            key = report_object_key(owner, created_at, plan_id, report_version)
+            key = report_archive_object_key(
+                owner_user_id=owner, display_name=display_name,
+                created_at=created_at, title=title,
+                report_version=report_version, artifact_id=artifact_id)
+            try:
+                taken = self._objects.exists(key)
+            except (AttributeError, ObjectStoreError):
+                # 探测不可用/失败：按"可能已被占用"保守处理，加区分后缀。
+                taken = True
+            if taken:
+                key = report_archive_object_key(
+                    owner_user_id=owner, display_name=display_name,
+                    created_at=created_at, title=title,
+                    report_version=report_version, artifact_id=artifact_id,
+                    suffix=str(artifact_id)[:8])
             self._objects.put(key, content.encode("utf-8"),
                               content_type="text/html; charset=utf-8")
         except Exception as exc:  # noqa: BLE001 — 归档失败不阻断发布

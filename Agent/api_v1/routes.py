@@ -114,6 +114,9 @@ async def require_actor(
             message="X-Actor-User-Id 已退出 canonical 生产契约；身份由 Django Session 认证提供",
         )
     identity = await deps.identity_provider.resolve(request)
+    # 请求级显示名快照（仅供审计归档键等可读场景）：planning_execution_context
+    # 读取并注入执行上下文；不参与鉴权，缺省为空串。
+    request.state.actor_display_name = identity.display_name
     return identity.user_id
 
 

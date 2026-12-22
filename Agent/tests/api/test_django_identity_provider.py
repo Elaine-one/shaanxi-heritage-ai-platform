@@ -69,6 +69,29 @@ class TestCallSequence:
         assert calls == ["GET"]
         assert identity.user_id == "42"
 
+    def test_username_payload_maps_to_display_name_and_is_optional(self):
+        """可选 username → display_name（缺省/畸形回退空串，不影响身份）。"""
+        def named(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"user_id": "42", "username": "张三"})
+
+        identity = _resolve(
+            _provider(named), _request("GET", {"cookie": "sessionid=abc"}))
+        assert (identity.user_id, identity.display_name) == ("42", "张三")
+
+        def unnamed(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"user_id": "42"})
+
+        identity = _resolve(
+            _provider(unnamed), _request("GET", {"cookie": "sessionid=abc"}))
+        assert (identity.user_id, identity.display_name) == ("42", "")
+
+        def malformed(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"user_id": "42", "username": 7})
+
+        identity = _resolve(
+            _provider(malformed), _request("GET", {"cookie": "sessionid=abc"}))
+        assert (identity.user_id, identity.display_name) == ("42", "")
+
     def test_unsafe_method_calls_get_then_post(self):
         """unsafe：先 GET 验证 session，有效后才 POST 做 CSRF 校验。"""
         calls = []

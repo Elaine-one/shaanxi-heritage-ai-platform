@@ -72,10 +72,11 @@ def begin(state, key="request-1", **changes):
     return state.store.begin(request_key=key, **{**state.base, **changes})
 
 
-def publish(state, operation, *, content="<!doctype html><title>攻略</title>", store=None, token=None):
+def publish(state, operation, *, content="<!doctype html><title>攻略</title>", store=None, token=None,
+            metadata=None):
     return (store or state.store).publish(operation_id=operation["operation_id"], actor=state.actor,
         run_id=state.run_id, execution_token=token or state.token, content=content,
-        metadata={"template_version": "test-1"}, assessment="complete")
+        metadata=metadata or {"template_version": "test-1"}, assessment="complete")
 
 
 def artifact_count(state):
@@ -288,7 +289,7 @@ os._exit(71)
 
 
 def test_report_body_archived_silently_after_publish(state):
-    """发布成功后静默归档审计副本：读取链路不变，对象按用户/日期分层。"""
+    """发布成功后静默归档审计副本：读取链路不变，对象按用户/日期/文件名分层。"""
     import re
     from Agent.infrastructure.object_store import InMemoryReportObjectStore
     from Agent.infrastructure.object_store import ObjectStoreError
@@ -297,7 +298,8 @@ def test_report_body_archived_silently_after_publish(state):
     writer = MySqlReportStore(state.persistence.pool, objects=objects)
     operation = begin(state)
     body = "<!doctype html><p>审计归档正文</p>"
-    saved = publish(state, operation, store=writer, content=body)
+    saved = publish(state, operation, store=writer, content=body,
+                    metadata={"title": "关中非遗五日游"})
     artifact_id = saved["result_artifact_id"]
 
     # 应用读取仍以 MySQL content 列为准（MinIO 只做审计旁路）
@@ -307,12 +309,16 @@ def test_report_body_archived_silently_after_publish(state):
 
     keys = objects.keys()
     assert len(keys) == 1
+    # 现行键：出行报告/<用户ID>/<北京日期>/<标题_日期_V版本>.html（请求未带
+    # 显示名时用户名段退化为仅用户ID）；文件名与下载名同源、无精确时间戳。
+    key = keys[0]
+    parts = key.split("/")
+    assert parts[0] == "出行报告" and parts[1] == state.actor, key
+    assert len(parts) == 4, key
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[2]), key
     assert re.fullmatch(
-        rf"reports/{re.escape(state.actor)}/\d{{4}}/\d{{2}}/\d{{2}}/"
-        rf"{re.escape(state.plan.plan_id)}/v1\.html",
-        keys[0],
-    ), keys[0]
-    assert objects.get(keys[0]) == body.encode("utf-8")
+        rf"关中非遗五日游_{re.escape(parts[2])}_V1\.html", parts[3]), key
+    assert objects.get(key) == body.encode("utf-8")
 
     # 归档失败静默：发布仍 saved，读取不受影响
     class _BrokenStore:
@@ -326,3 +332,33 @@ def test_report_body_archived_silently_after_publish(state):
     assert saved2["status"] == "saved"
     assert state.persistence.artifact_store.get_content(
         saved2["result_artifact_id"], state.actor)[1] == "<p>第二轮</p>"
+
+
+def test_archive_same_name_collision_gets_artifact_suffix_not_overwrite():
+    """同名键已存在（探测命中）→ 追加 artifact 短后缀，不覆盖既有对象。"""
+    from Agent.infrastructure.object_store import (
+        InMemoryReportObjectStore,
+        report_archive_object_key,
+    )
+
+    objects = InMemoryReportObjectStore()
+    store = MySqlReportStore.__new__(MySqlReportStore)
+    store._objects = objects
+    created_at = "2026-12-22T12:00:00+00:00"
+    existing = report_archive_object_key(
+        owner_user_id="u1", display_name="张三", created_at=created_at,
+        title="关中非遗五日游", report_version=1)
+    objects.put(existing, "既有归档".encode("utf-8"))
+
+    store._archive_report(owner="u1", created_at=created_at, plan_id="p1",
+                          report_version=1, content="<p>新报告</p>",
+                          artifact_id="abcdef1234567890",
+                          title="关中非遗五日游", display_name="张三")
+    keys = objects.keys()
+    assert len(keys) == 2, keys
+    assert existing in keys
+    new_key = [k for k in keys if k != existing][0]
+    assert new_key.startswith("出行报告/张三_u1/2026-12-22/"), new_key
+    assert new_key.endswith("_abcdef12.html"), new_key
+    assert objects.get(existing) == "既有归档".encode("utf-8")
+    assert objects.get(new_key) == "<p>新报告</p>".encode("utf-8")

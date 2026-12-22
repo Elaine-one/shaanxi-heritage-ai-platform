@@ -12,6 +12,8 @@ from Agent.infrastructure.object_store import (
     MinioReportObjectStore,
     ObjectStoreError,
     build_report_object_store,
+    report_archive_object_key,
+    report_display_basename,
     report_object_key,
 )
 
@@ -34,9 +36,11 @@ class _FakeMinio:
         self.secure = secure
         self.objects: dict[str, tuple[bytes, str]] = {}
         self.buckets: list[str] = []
+        self.bucket_exists_calls = 0
         _FakeMinio.instances.append(self)
 
     def bucket_exists(self, bucket):
+        self.bucket_exists_calls += 1
         return bucket in self.buckets
 
     def make_bucket(self, bucket):
@@ -75,10 +79,14 @@ class TestBuildReportObjectStore:
         assert isinstance(store, MinioReportObjectStore)
         client = fake_minio.instances[-1]
         assert client.endpoint == "minio:9000"
-        assert DEFAULT_BUCKET in client.buckets  # 构造时确保 bucket 存在
+        # 归档是旁路能力：构造阶段不访问 MinIO，避免对象存储暂不可用时阻断启动。
+        assert client.buckets == []
+        assert client.bucket_exists_calls == 0
+        store.put(report_object_key("u", "2026-12-14T08:30:00+00:00", "p", 1), b"x")
+        assert DEFAULT_BUCKET in client.buckets
 
     def test_bucket_and_secure_override(self, fake_minio):
-        build_report_object_store({
+        store = build_report_object_store({
             "MINIO_ENDPOINT": "minio:9000",
             "MINIO_ACCESS_KEY": "ak",
             "MINIO_SECRET_KEY": "sk",
@@ -87,7 +95,22 @@ class TestBuildReportObjectStore:
         })
         client = fake_minio.instances[-1]
         assert client.secure is True
+        store.put(report_object_key("u", "2026-12-14T08:30:00+00:00", "p", 1), b"x")
         assert "custom-bucket" in client.buckets
+
+    def test_construction_survives_unavailable_minio_and_put_reports_error(
+            self, fake_minio, monkeypatch):
+        def unavailable(bucket):
+            raise RuntimeError("minio unavailable")
+        monkeypatch.setattr(_FakeMinio, "bucket_exists", unavailable)
+        store = build_report_object_store({
+            "MINIO_ENDPOINT": "minio:9000",
+            "MINIO_ACCESS_KEY": "ak",
+            "MINIO_SECRET_KEY": "sk",
+        })
+        assert isinstance(store, MinioReportObjectStore)
+        with pytest.raises(ObjectStoreError):
+            store.put(report_object_key("u", "2026-12-14T08:30:00+00:00", "p", 1), b"x")
 
 
 class TestObjectKeyLayout:
@@ -106,6 +129,49 @@ class TestObjectKeyLayout:
         assert report_object_key("u", "not-a-date", "p", 1).startswith(
             "reports/u/")
         assert report_object_key("u", "not-a-date", "p", 1).endswith("/v1.html")
+
+
+class TestArchiveKeyLayout:
+    """现行归档键：出行报告/<用户名>_<用户ID>/<北京日期>/<标题_日期_V版本>。"""
+
+    def test_display_name_and_user_id_segments(self):
+        key = report_archive_object_key(
+            owner_user_id="u1", display_name="张三",
+            created_at="2026-12-22T04:30:00+00:00",
+            title="关中非遗五日游", report_version=2)
+        # UTC 04:30 → 北京 12:30 → 归日 2026-12-22；文件名与下载名同源。
+        assert key == "出行报告/张三_u1/2026-12-22/关中非遗五日游_2026-12-22_V2.html"
+
+    def test_missing_display_name_falls_back_to_user_id_only(self):
+        key = report_archive_object_key(
+            owner_user_id="u1", display_name="",
+            created_at="2026-12-22T04:30:00+00:00",
+            title="关中非遗五日游", report_version=1)
+        assert key.split("/")[1] == "u1"
+
+    def test_legacy_artifact_without_version_omits_version_segment(self):
+        basename = report_display_basename(
+            title="旧版报告", created_at="2026-12-22T04:30:00+00:00",
+            report_version=None)
+        assert basename == "旧版报告_2026-12-22.html"
+
+    def test_special_characters_and_collision_suffix(self):
+        key = report_archive_object_key(
+            owner_user_id="u1", display_name="张/三:四",
+            created_at="2026-12-22T04:30:00+00:00",
+            title='攻略"上"篇', report_version=1, suffix="abcdef12")
+        # 用户名段内的路径字符替换为 _（不产生目录歧义）；标题禁用字符同净。
+        assert key == (
+            "出行报告/张_三_四_u1/2026-12-22/"
+            "攻略_上_篇_2026-12-22_V1_abcdef12.html")
+
+
+class TestInMemoryExists:
+    def test_exists_reflects_object_table(self):
+        store = InMemoryReportObjectStore()
+        assert store.exists("k") is False
+        store.put("k", b"v")
+        assert store.exists("k") is True
 
 
 class TestMinioPut:

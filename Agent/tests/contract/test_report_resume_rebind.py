@@ -5,9 +5,13 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+
+from Agent.core.contracts import ErrorCode
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.orchestration.report_delivery import ReportDeliveryService
 from Agent.orchestration.report_task_policy import ReportTaskPolicy
+from Agent.runtime.errors import HarnessRuntimeError
 
 
 def test_rebind_open_operations_binds_each_open_op():
@@ -64,6 +68,37 @@ def test_activate_reuses_open_op_when_request_key_misses():
         purpose="executable", core_requirements=(),
         request_key="ui:lost-after-resume")
     assert view["operation_id"] == "op1"
+
+
+def test_finished_report_operation_cannot_be_rebased():
+    """saved 等终态操作不能被同 Run 的 supersedes 重新绑成第二个 open 操作。"""
+    goal = ReportGoal.model_validate_json(json.dumps(dict(
+        purpose="draft", source_message_id="msg-r1-u",
+        core_requirements=[], style="professional-handbook")))
+    parent = {
+        "operation_id": "op-saved", "thread_id": "t1", "plan_id": "p1",
+        "source_revision_id": "rev1", "requirements_version": 1,
+        "status": "saved", "assessment": "partial", "result_artifact_id": "a1",
+        "reason_code": None, "run_id": "r1", "goal_state": "formed",
+        "goal": goal.model_dump(mode="json", exclude_none=True),
+        "created_at": "2026-12-14T00:00:00+00:00",
+        "updated_at": "2026-12-14T00:00:00+00:00",
+    }
+
+    class _Ops:
+        def get(self, operation_id, actor):
+            assert operation_id == "op-saved"
+            return parent
+
+    service = ReportDeliveryService(SimpleNamespace(
+        report_store=_Ops(), planning_store=None, plan_store=None))
+    with pytest.raises(HarnessRuntimeError) as exc:
+        service.activate(
+            actor="u1", thread_id="t1", run_id="r1", execution_token="T1",
+            expected_revision_id="rev1", expected_requirements_version=1,
+            purpose="draft", core_requirements=(),
+            request_key="ui:rebind", supersedes_operation_id="op-saved")
+    assert exc.value.code is ErrorCode.PLAN_REVISION_CONFLICT
 
 
 def test_explicit_rebase_not_blocked_by_open_op_fallback():

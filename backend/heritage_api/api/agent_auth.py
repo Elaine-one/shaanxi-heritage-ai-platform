@@ -21,14 +21,15 @@ canonical API（Agent 进程）对本 endpoint 的调用分两段（见 Agent ``
     请求 host），缺失或不合法 → 403。即：内部 http hop 的来源语义与
     secure hop 完全一致，不保留"非 secure hop 不校验 Referer"的缺口。
 
-响应只包含最小 actor identity（``user_id``）；绝不返回密码、session 内容、
-CSRF secret、用户资料或调试信息。安全边界说明：
+响应只包含最小 actor identity（``user_id``）与可选的自身 ``username``
+（供 Agent 侧审计归档键的可读用户名段；不参与身份判定）；绝不返回密码、
+session 内容、CSRF secret 或调试信息。安全边界说明：
 
 - Agent 只转发 ``Cookie``/``X-CSRFToken``/``Origin``/``Referer`` 四个头
   （转发白名单，见 Agent ``auth.py``），不转发任何其他头；本项目不存在
   "内部可信" header，外部无法伪造内部身份；
-- 即使外部调用者直接访问本 endpoint，得到的也只是"自己的" user_id
-  （信息量等价既有 ``/profile/me/``），无越权面；
+- 即使外部调用者直接访问本 endpoint，得到的也只是"自己的" user_id 与
+  username（信息量等价既有 ``/profile/me/``），无越权面；
 - 本视图不做 ``@csrf_exempt``：POST 的 CSRF token 与 Origin 校验由中间件
   真实执行；本 view 不做任何"检查 header 是否存在"式的伪造 CSRF 替代，
   也不自造字符串匹配——``Origin`` 缺失时的 Referer 校验直接调用 Django
@@ -75,7 +76,10 @@ def verify_agent_identity(request):
         # Referer 不符合中间件 secure 分支规则（非 https / host 不受信任）
         # → 403；内部 http hop 下的来源语义与 secure hop 一致。
         return JsonResponse({"error": "csrf_failure"}, status=403)
-    return JsonResponse({"user_id": str(user.pk)}, status=200)
+    # username 为可选附加段（与 /profile/me 的自身信息量等价）：仅供 Agent
+    # 侧报告归档键等审计可读场景使用；身份判定仍只以 user_id 为准。
+    return JsonResponse({"user_id": str(user.pk),
+                         "username": user.get_username()}, status=200)
 
 
 # ── 收藏 allow-list bridge ────────────────────────────────────

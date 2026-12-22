@@ -21,4 +21,10 @@ async def planning_execution_context(deps, request, actor: str) -> dict:
             snapshot["status"] = "available"
         except Exception:  # 收藏故障不阻断普通聊天；使用收藏的工具明确失败。
             pass
-    return {"planning_favorites": snapshot}
+    context = {"planning_favorites": snapshot}
+    # 请求级用户名快照（require_actor 暂存在 request.state）：报告归档键的
+    # 用户名段；缺省（旧验证端点/测试装配）时归档退化为仅用户ID。
+    display_name = getattr(getattr(request, "state", None), "actor_display_name", "")
+    if isinstance(display_name, str) and display_name.strip():
+        context["_actor_display_name"] = display_name.strip()
+    return context

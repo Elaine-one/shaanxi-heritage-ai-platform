@@ -249,6 +249,10 @@ class ReportDeliveryService:
             parent = self.operations.get(supersedes_operation_id, actor)
             if parent["thread_id"] != thread_id or parent["run_id"] != run_id:
                 raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "来源重绑定须保持同一请求与核心目标")
+            if parent["status"] != "open":
+                raise _error(ErrorCode.PLAN_REVISION_CONFLICT,
+                             "来源重绑定只适用于进行中的报告操作；"
+                             "已保存或已结束的操作请直接发起新的生成或更新请求")
             # 已形成的目标是冻结的：重绑定只更换来源，不要求模型重新抄写
             # core_requirements。省略时沿用父操作；显式改写仍会被拒绝。
             if ((not core_requirements or edit_sections) and parent.get("goal_state") == "formed"
@@ -499,11 +503,14 @@ class ReportDeliveryService:
             return []
 
     def save_simplified(self, *, operation_id, actor, thread_id, run_id, execution_token,
-                        title=None, content=None, edits=None, is_cancelled, working_receipts=None):
+                        title=None, content=None, edits=None, is_cancelled, working_receipts=None,
+                        actor_display_name=None):
         """合并局部修改或解析完整解说，服务端渲染事实并走现有 publish。
 
         不生成 ReportNotes、不调用独立审阅；来源/版本/幂等仍由
         ``MySqlReportStore.publish`` 的 CAS 与执行租约保证。
+        ``actor_display_name`` 仅用于归档键的用户名段（读失败/缺省时
+        归档退化为仅用户ID，不影响业务链路）。
         """
         operation = self.operations.get(operation_id, actor)
         if operation["thread_id"] != thread_id:
@@ -616,6 +623,7 @@ class ReportDeliveryService:
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
             request_parameters={"commentary": commentary_snapshot(sections)},
+            actor_display_name=actor_display_name,
             metadata={"title": clean_title,
                       "style": style,
                       "template_version": template_version,

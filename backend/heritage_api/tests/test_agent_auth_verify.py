@@ -56,23 +56,27 @@ class VerifyAgentIdentityTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"error": "unauthenticated"})
 
-    def test_get_authenticated_returns_only_user_id(self):
+    def test_get_authenticated_returns_user_id_and_own_username(self):
+        """200 载荷 = user_id + 自身 username（信息量等价 /profile/me；
+        username 仅供 Agent 侧审计归档键的可读段，不参与身份判定）。"""
         user = self._make_user()
         self.client.force_login(user)
         response = self.client.get(VERIFY_URL)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"user_id": str(user.pk)})
+        self.assertEqual(response.json(), {"user_id": str(user.pk),
+                                           "username": user.get_username()})
 
     def test_get_response_does_not_leak_user_data(self):
+        """不泄露敏感资料：email/密码/会话信息不出现；username 是调用者
+        自身信息（等价 /profile/me），不属敏感泄露。"""
         user = self._make_user()
         self.client.force_login(user)
         response = self.client.get(VERIFY_URL)
         text = response.content.decode()
-        self.assertNotIn(user.username, text)
         self.assertNotIn(user.email, text)
-        self.assertNotIn("username", text)
         self.assertNotIn("email", text)
         self.assertNotIn("password", text)
+        self.assertEqual(response.json().get("username"), user.get_username())
 
     def test_get_invalid_session_401(self):
         # 带一个伪造的 sessionid cookie（不对应任何 session）
@@ -96,7 +100,8 @@ class VerifyAgentIdentityTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_post_valid_csrf_and_session_returns_user_id(self):
-        """合法 session + 合法 CSRF + 同源 Origin → 200 且仅返回 user_id。
+        """合法 session + 合法 CSRF + 同源 Origin → 200 返回 user_id 与
+        自身 username。
 
         （安全修正后 POST 需携带可验证浏览器来源；Agent 转发白名单保证
         浏览器 Origin 被透传，真实浏览器对 unsafe 请求总会携带 Origin。）"""
@@ -106,7 +111,8 @@ class VerifyAgentIdentityTests(TestCase):
         response = client.post(VERIFY_URL, HTTP_X_CSRFTOKEN=token,
                                HTTP_ORIGIN=SAME_ORIGIN)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"user_id": str(user.pk)})
+        self.assertEqual(response.json(), {"user_id": str(user.pk),
+                                           "username": user.get_username()})
 
     def test_post_valid_csrf_without_session_401(self):
         """CSRF 合法但无 session → 401；view 内 session 判定先于来源门控，
@@ -183,7 +189,8 @@ class VerifyAgentOriginTests(TestCase):
         response = client.post(VERIFY_URL, HTTP_X_CSRFTOKEN=token,
                                HTTP_ORIGIN="http://testserver")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"user_id": str(user.pk)})
+        self.assertEqual(response.json(), {"user_id": str(user.pk),
+                                           "username": user.get_username()})
 
     def test_post_https_origin_on_http_hop_rejected_403(self):
         """⑦' scheme 不匹配的同 host Origin（https://testserver）在内部
@@ -202,7 +209,8 @@ class VerifyAgentOriginTests(TestCase):
         response = client.post(VERIFY_URL, HTTP_X_CSRFTOKEN=token,
                                HTTP_ORIGIN="https://heritage.example")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"user_id": str(user.pk)})
+        self.assertEqual(response.json(), {"user_id": str(user.pk),
+                                           "username": user.get_username()})
 
     def test_post_missing_origin_and_referer_403(self):
         """⑥' 有效 session + 有效 CSRF 但 Origin 与 Referer 均缺失 → 403。
@@ -225,7 +233,8 @@ class VerifyAgentOriginTests(TestCase):
         response = client.post(VERIFY_URL, HTTP_X_CSRFTOKEN=token,
                                HTTP_REFERER="https://testserver/plan")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"user_id": str(user.pk)})
+        self.assertEqual(response.json(), {"user_id": str(user.pk),
+                                           "username": user.get_username()})
 
     def test_post_insecure_referer_without_origin_403(self):
         """Origin 缺失 + http（非 secure）Referer → 403（REASON_INSECURE_REFERER
@@ -251,4 +260,5 @@ class VerifyAgentOriginTests(TestCase):
         client.force_login(user)
         response = client.get(VERIFY_URL)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"user_id": str(user.pk)})
+        self.assertEqual(response.json(), {"user_id": str(user.pk),
+                                           "username": user.get_username()})

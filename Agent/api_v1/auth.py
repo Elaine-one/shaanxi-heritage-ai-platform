@@ -65,9 +65,15 @@ _PROVIDER_UNAVAILABLE_MESSAGE = "身份验证服务暂不可用，请稍后重�
 
 @dataclass(frozen=True)
 class ActorIdentity:
-    """已认证 actor 的最小身份（canonical user_id）。"""
+    """已认证 actor 的最小身份（canonical user_id）。
+
+    ``display_name`` 是请求时快照的用户名（Django 验证响应附带，可缺省），
+    仅用于报告归档键等审计可读场景；身份判定仍只以 ``user_id`` 为准，
+    缺省/异常一律回退空串并按 user_id 兜底，不参与任何鉴权语义。
+    """
 
     user_id: str
+    display_name: str = ""
 
 
 def _unavailable() -> HarnessRuntimeError:
@@ -173,12 +179,17 @@ class DjangoSessionIdentityProvider:
             raise _unavailable() from None
         if response.status_code == 200:
             try:
-                user_id = response.json()["user_id"]
+                payload = response.json()
+                user_id = payload["user_id"]
             except (ValueError, KeyError, TypeError):
                 raise _unavailable() from None
             if not isinstance(user_id, (str, int)) or isinstance(user_id, bool):
                 raise _unavailable()
-            return ActorIdentity(user_id=str(user_id))
+            # 用户名是可选附加信息（旧验证端点不返回）：缺省/畸形回退空串，
+            # 不影响身份判定（display_name 不参与鉴权）。
+            raw_name = payload.get("username")
+            display_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            return ActorIdentity(user_id=str(user_id), display_name=display_name)
         if response.status_code == 401:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.UNAUTHENTICATED,

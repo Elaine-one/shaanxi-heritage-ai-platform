@@ -199,7 +199,9 @@ def build_simplified_report_tool(resolver):
             run_id=run_id, execution_token=token, title=title, content=content,
             edits=unfreeze_json(edits),
             is_cancelled=is_cancelled,
-            working_receipts=(execution_context or {}).get("_working_receipts"))
+            working_receipts=(execution_context or {}).get("_working_receipts"),
+            # 归档键用户名段（请求时快照，缺省时归档退化为仅用户ID）。
+            actor_display_name=(execution_context or {}).get("_actor_display_name"))
         if isinstance(result, dict):
             # 模型工具回执不需要内部版本/诊断字段，避免把 report_version 等
             # 内部编号写进面向用户的回复；API/SSE 投影仍由服务层保留。
