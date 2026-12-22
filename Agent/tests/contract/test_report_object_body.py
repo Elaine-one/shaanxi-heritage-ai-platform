@@ -1,4 +1,4 @@
-"""Object-backed publishing must retain version, ownership and legacy reads."""
+"""Object-backed reports retain version, ownership and readable content."""
 from contextlib import contextmanager
 import hashlib
 import json

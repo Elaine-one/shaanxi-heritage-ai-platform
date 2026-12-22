@@ -488,11 +488,15 @@ def test_publication_binds_edit_input_to_the_artifact_and_checks_latest():
     import json
     from contextlib import nullcontext
     from unittest.mock import Mock
+    from Agent.infrastructure.object_store import InMemoryReportObjectStore
     from Agent.infrastructure.persistence.report_store import MySqlReportStore
 
     _, op, _, _, writes = _service()
     cursor = Mock()
-    store = MySqlReportStore(SimpleNamespace(transaction=lambda: nullcontext(cursor)))
+    store = MySqlReportStore(
+        SimpleNamespace(transaction=lambda: nullcontext(cursor)),
+        objects=InMemoryReportObjectStore(),
+    )
     store.get = Mock(return_value=op)
     store._operation = Mock(return_value=op)
     store._lock_active_thread = Mock()
