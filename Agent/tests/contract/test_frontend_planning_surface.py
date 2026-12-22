@@ -302,11 +302,14 @@ def test_c39_chat_is_not_swallowed_by_old_proposals():
 
 def test_c50_report_creation_is_explicit_and_uses_chat_not_route_start():
     source = _read(PLANNING_JS)
-    body = _extract_function(source, "onStart")
-    assert "state.workingPlan" in body
-    assert "_globalReportRequests[0]" in body
-    assert "'/start'" not in body
-    assert "nodes.start.addEventListener('click', onStart)" in source
+    # 旧 start 按钮/onStart 已随死代码清理退役：报告请求统一经
+    # onReportRequest 注册的聊天入口（requestReport）分发，不由前端
+    # 调旧 /start 路由，也不再保留不可达的 start 节点。
+    assert "function onStart(" not in source
+    assert "nodes.start.addEventListener" not in source
+    assert "requestReport" in source
+    assert "onReportRequest" in source
+    assert "'/start'" not in source
     assert "function ensureThreadId(" not in source
 
 def test_c39_dead_frontend_preference_state_removed():

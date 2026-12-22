@@ -161,7 +161,10 @@
             hasMessages: false,
             draftInfo: { hasDraft: false, status: null },
             reportPanelView: null,      // 'snapshot' | 'list' | 'report'
-            reportPanelReport: null,    // {url, title}：关闭重开保持阅读态
+            // 报告阅读态：来源视图（from: 'snapshot'|'list'）与来源 Thread
+            // 一起记录——返回按来源走，跨 Thread 的旧报告由 Thread 切换
+            // 清理失效，重开不再读出别的会话内容。
+            reportPanelReport: null,    // {url, title, threadId, from}
             reportPanelReturnFocus: null,
         };
         /* 线程选择代际：初始化/建线程/切线程并发时，只有最新一次选择
@@ -235,7 +238,10 @@
 
         /* 唯一的选择权声明点：activeThreadId、URL 与代际同时推进。 */
         function claimThread(threadId) {
-            if (state.activeThreadId !== threadId) state.streamBinding?.detach();
+            if (state.activeThreadId !== threadId) {
+                state.streamBinding?.detach();
+                resetReportPanelForThreadSwitch();
+            }
             selectionEpoch += 1;
             state.reportRefreshEpoch += 1;
             state.activeThreadId = threadId;
@@ -499,8 +505,10 @@
                 }
             } else if (!isUser && window.AssistantMarkdown) {
                 // 统一渲染管线（中文修复 + 受控块组件 + marked + 白名单
-                // 净化；依赖缺失时管线内部降级纯文本，不裸奔， ）。
-                window.AssistantMarkdown.paint(content, rawContent, { final: true });
+                // 净化；依赖缺失时管线内部降级纯文本，不裸奔）。
+                // onAction：==动作== 渲染出的高亮标记可点，转报告请求。
+                window.AssistantMarkdown.paint(content, rawContent,
+                    { final: true, onAction: handleActionMark });
             } else {
                 content.textContent = rawContent;
             }
@@ -557,8 +565,10 @@
                 thinking.preview.textContent = presentation.thinking_truncated ? '部分内容已省略' : '';
                 process.body.prepend(thinking.row);
             }
-            if (window.AssistantMarkdown) window.AssistantMarkdown.paint(content, parts.answer, {final: true});
-            else content.textContent = parts.answer;
+            if (window.AssistantMarkdown) {
+                window.AssistantMarkdown.paint(content, parts.answer,
+                    { final: true, onAction: handleActionMark });
+            } else content.textContent = parts.answer;
             process.finish(presentation.status, presentation.elapsed_ms);
             body.prepend(process.root);
         }
@@ -580,6 +590,17 @@
             const answersByInteraction = window.C71TranscriptMerge
                 ? window.C71TranscriptMerge.collectAnswersByQuestion(rawMessages)
                 : new Map();
+            // 已答事实以权威 Transcript 为准：刷新/重连后把已落库的
+            // interaction_answer 回填内存集合，重放旧 interaction_request
+            // 时不会再弹出已回答的等待卡。
+            (rawMessages || []).forEach((message) => {
+                const provenance = message?.provenance;
+                if (provenance?.kind === 'interaction_answer'
+                        && provenance.interaction_id && message.run_id) {
+                    state.answeredQuestions.add(
+                        `${message.run_id}:${provenance.interaction_id}`);
+                }
+            });
             const messages = mergeInteractionAnswers(rawMessages);
             const existing = Array.from(elements.transcript.children);
             const transcriptReset = state.transcriptThreadId !== state.activeThreadId;
@@ -970,7 +991,12 @@
         }
 
         /* 报告卡——读取最新保存操作，查看/更新/下载各有稳定入口；
-           查看不触发生成，更新走 typed action，刷新/重进按服务端恢复。 */
+           查看不触发生成，更新走 typed action，刷新/重进按服务端恢复。
+           并发刷新只有「最新发起且 Thread 未变」的一次允许写回：epoch
+           在发起时推进（claimThread 切换会话时也会推进），写回前双重复
+           核；失败的刷新只丢弃自己，不回退到更旧的在途结果。上一
+           Thread 的 reportOperation 在 claimThread 清理，切回会话不会
+           先渲染出别的会话的旧卡。 */
         async function refreshReportCard(threadId = state.activeThreadId) {
             if (!threadId || state.activeThreadId !== threadId || !elements.reportCard) return;
             const refreshEpoch = ++state.reportRefreshEpoch;
@@ -980,7 +1006,8 @@
                     `/threads/${encodeURIComponent(threadId)}/report-operations/latest`);
                 latest = await response.json();
             } catch (_) { return; } // Only a successful read can replace the last report state.
-            if (refreshEpoch !== state.reportRefreshEpoch || state.activeThreadId !== threadId) return;
+            if (refreshEpoch !== state.reportRefreshEpoch
+                    || state.activeThreadId !== threadId) return;
             state.reportOperation = latest;
             state.reportOperationThreadId = threadId;
             renderCurrentReportCard(threadId);
@@ -1015,7 +1042,13 @@
             const delivery = options.delivery || null;
             const reportAction = options.reportAction;
             const canGenerate = !!reportAction;
-            const requestReport = (text) => sendMessage(text, { reportAction });
+            // 更新/重出攻略继承当前已保存报告的呈现风格；动作未显式
+            // 指定风格时不把已选的杂志风退回默认专业手册。
+            const requestReport = (text) => sendMessage(text, {
+                reportAction: reportAction && model?.style && !reportAction.style
+                    ? { ...reportAction, style: model.style }
+                    : reportAction,
+            });
             box.replaceChildren();
             // 后端是唯一判定：没有「可生成」资格时不出现生成入口；但若有
             // 明确的阻塞原因（如需求已更新、工作稿需重校验），要显示原因，
@@ -1152,6 +1185,48 @@
                 hint.textContent = '生成新版本会按当前行程重新制作，原版本保留。';
                 box.append(hint);
             }
+        }
+
+        // ── 快捷动作（==动作== → <mark class="hl">）──────────────
+        // 渲染管线（assistant-markdown.js）把高亮标记的点击回调交给
+        // paint/schedulePaint 的 opts.onAction，宿主只负责按动作文本分发。
+        // 两个纯函数供单测直接抽取：只有明确指向攻略/报告生成的文本才转
+        // 报告请求，其余动作保持纯文本，不代发消息。
+        function highlightReportPrompt(text) {
+            const value = String(text ?? '').trim();
+            if (!value || value.length > 60) return null;
+            if (!/(攻略|报告)/.test(value)) return null;
+            if (/更新|重新生成|新版本/.test(value)) return '根据最新行程更新攻略';
+            if (/生成|制作|做/.test(value)) return '帮我生成攻略';
+            return null;
+        }
+
+        /* 动作风格：动作文本点名「杂志」/「专业手册」时在 typed
+           report_action 上带 style 字段，服务端按模板渲染报告；未知/
+           缺失由服务端兜底（默认专业手册）。 */
+        function highlightReportStyle(text) {
+            const value = String(text ?? '');
+            if (value.includes('杂志')) return 'travel-magazine';
+            if (value.includes('专业') || value.includes('手册')) return 'professional-handbook';
+            return null;
+        }
+
+        function handleActionMark(actionText) {
+            const prompt = highlightReportPrompt(actionText);
+            if (!prompt) return;                 // 非报告动作：保持纯文本
+            const threadId = state.activeThreadId;
+            if (!threadId) return;
+            // typed report_action 由服务端校验（期望版本/工作稿一致），
+            // 没有可生成资格时不代发，标记保持纯文本。
+            const reportAction = window.C71Session?.reportActionFor(
+                window.HeritagePlanningDraft?.workingView(threadId));
+            if (!reportAction) return;
+            const style = highlightReportStyle(actionText);
+            if (style) reportAction.style = style;
+            // 走 onReportRequest 注册的既有报告请求入口（含运行中/会话
+            // 切换守卫）；守卫拒绝时如实提示，不静默吞掉点击。
+            window.HeritagePlanningDraft?.requestReport?.({ threadId, text: prompt, reportAction })
+                ?.catch((error) => setNotice(userErrorText(error, '请求未能完成，请稍后重试。'), true));
         }
 
         async function createThread() {
@@ -1556,7 +1631,10 @@
         function renderStreamMarkdown(contentEl, rawText, finalPass = false) {
             if (!contentEl) return;
             if (window.AssistantMarkdown) {
-                window.AssistantMarkdown.schedulePaint(contentEl, rawText, { final: finalPass });
+                // onAction：流式期间的 ==动作== 标记同样可点（点击时机由
+                // 渲染管线决定；宿主只提供动作分发）。
+                window.AssistantMarkdown.schedulePaint(contentEl, rawText,
+                    { final: finalPass, onAction: handleActionMark });
                 return;
             }
             contentEl.textContent = rawText;
@@ -2590,12 +2668,16 @@
         elements.reportsEntry?.addEventListener('click', () => { openReportList(); });
 
         /* ── 我的规划与报告查看（三态）─────────
-           右侧整幅面板：规划快照（有草稿时默认）/ 我的规划列表 / 报告
-           正文三态互斥切换。报告正文用同源 iframe（sandbox="allow-scripts"，
-            只放行报告自身脚本）以整幅高度呈现——原先嵌在 292px
-           侧栏里的 420px 预览既小又常因 loading="lazy" 不进入视口而
-           根本不加载。快照渲染与轮询委托给规划模块（数据同源）；面板
-           隐藏/切走即停。 */
+           右侧整幅面板：规划快照（工作稿出现时自动掀开）/ 我的规划列表 /
+           报告正文三态互斥切换。「我的规划」入口（侧栏、rail、快照头部
+           链接）始终打开列表——列表是跨 Thread 的已保存规划全集，不随
+           当前会话有无草稿而落到快照。报告正文用同源 iframe
+           （sandbox="allow-scripts"，只放行报告自身脚本）以整幅高度呈现
+           ——原先嵌在 292px 侧栏里的 420px 预览既小又常因
+           loading="lazy" 不进入视口而根本不加载。快照渲染与轮询委托给
+           规划模块（数据同源）；面板隐藏/切走即停。视图与报告的来源
+           Thread 一起记录：返回按来源走，跨 Thread 旧报告随 Thread
+           切换失效（见 resetReportPanelForThreadSwitch）。 */
         function isNarrowReportViewport() {
             return !!(window.matchMedia && window.matchMedia('(max-width: 820px)').matches);
         }
@@ -2825,16 +2907,10 @@
             state.reportPanelView = 'list';
         }
 
+        /* 「我的规划」入口：始终打开列表（跨 Thread 全集），随后刷新数据。 */
         function openReportList() {
             setReportPanelOpen(true);
-            // 有草稿时面板默认呈现规划快照；列表经快照态头部入口进入。
-            const drafting = window.HeritagePlanningDraft;
-            if (drafting && typeof drafting.hasDraft === 'function' && drafting.hasDraft()
-                    && elements.reportPanelSnapshot) {
-                showSnapshot();
-            } else {
-                showReportList();
-            }
+            showReportList();
             window.PlanningReports?.refresh();
         }
 
@@ -2845,6 +2921,9 @@
             if (/^\/api\/v1\/artifacts\//.test(url)) {
                 disposeReportDownload = window.HeritageReportDownload?.bind(elements.reportPanelFrame, url, title);
             }
+            // 记录来源视图与 Thread：面板当时落在快照态则返回快照，其余
+            // （列表态/面板未开）返回列表；返回与重开都不得跨 Thread。
+            const from = state.reportPanelView === 'snapshot' ? 'snapshot' : 'list';
             setReportPanelOpen(true);
             if (elements.reportPanelSnapshot) elements.reportPanelSnapshot.hidden = true;
             window.HeritagePlanningDraft?.setSnapshotActive?.(false);
@@ -2856,35 +2935,75 @@
             if (elements.reportPanelViewer) elements.reportPanelViewer.hidden = false;
             elements.reportPanelFrame.src = url;
             state.reportPanelView = 'report';
-            state.reportPanelReport = { url, title: title || '' };
+            state.reportPanelReport = {
+                url, title: title || '',
+                threadId: state.activeThreadId, from,
+            };
             return true;
         }
 
-        function reopenLastReportPanel() {
-            if (state.reportPanelView === 'report' && state.reportPanelReport) {
-                if (openReport(state.reportPanelReport.url, state.reportPanelReport.title)) return;
-            }
-            if (state.reportPanelView === 'snapshot') {
-                const drafting = window.HeritagePlanningDraft;
-                if (drafting && typeof drafting.hasDraft === 'function'
-                        && drafting.hasDraft() && elements.reportPanelSnapshot) {
-                    setReportPanelOpen(true);
-                    showSnapshot();
-                    window.PlanningReports?.refresh();
-                    return;
+        /* Thread 切换清理：上一 Thread 的报告阅读态与报告卡数据一律失效
+           ——返回/重开不得读出别的会话的报告。面板开着且正显示旧报告时
+           落回跨 Thread 的「我的规划」列表；snapshot/list 视图保持原样
+           （快照由 selectThread 的草稿同步与条件关闭处理，列表本就跨
+           Thread）。由 claimThread 在 Thread 真正变化时调用。 */
+        function resetReportPanelForThreadSwitch() {
+            state.reportPanelReport = null;
+            state.reportOperation = null;
+            state.reportOperationThreadId = null;
+            if (state.reportPanelView === 'report') {
+                if (elements.reportPanel && !elements.reportPanel.hidden) {
+                    showReportList();
+                } else {
+                    state.reportPanelView = null;
                 }
             }
-            if (state.reportPanelView === 'list') {
+        }
+
+        /* 报告查看器的返回：按打开时的来源视图走——从快照进入且报告仍
+           属当前会话（草稿还在）→ 回快照；否则回「我的规划」列表。 */
+        function closeReportViewer() {
+            const report = state.reportPanelReport;
+            if (report && report.from === 'snapshot'
+                    && report.threadId === state.activeThreadId
+                    && window.HeritagePlanningDraft?.hasDraft?.()
+                    && elements.reportPanelSnapshot) {
+                showSnapshot();
+                return;
+            }
+            showReportList();
+        }
+
+        /* 纯决策：头部开关重开面板时的目标视图。报告只在来源 Thread 仍
+           为当前会话时恢复；快照需要当前 Thread 仍有草稿；其余落到列表。
+           单测直接抽取本函数。 */
+        function reopenReportPanelTarget(view, report, currentThreadId, hasDraft) {
+            if (view === 'report') {
+                return report && report.threadId === currentThreadId
+                    ? 'report' : 'list';
+            }
+            if (view === 'snapshot') return hasDraft ? 'snapshot' : 'list';
+            return 'list';
+        }
+
+        function reopenLastReportPanel() {
+            const target = reopenReportPanelTarget(
+                state.reportPanelView, state.reportPanelReport,
+                state.activeThreadId,
+                !!window.HeritagePlanningDraft?.hasDraft?.());
+            if (target === 'report' && state.reportPanelReport) {
+                if (openReport(state.reportPanelReport.url, state.reportPanelReport.title)) return;
+            }
+            if (target === 'snapshot') {
                 setReportPanelOpen(true);
-                showReportList();
-                window.PlanningReports?.refresh();
+                showSnapshot();
                 return;
             }
             openReportList();
         }
 
         elements.reportPanelClose?.addEventListener('click', () => { closeReportPanel(); });
-        elements.reportPanelBack?.addEventListener('click', () => { showReportList(); });
+        elements.reportPanelBack?.addEventListener('click', () => { closeReportViewer(); });
         document.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape') return;
             if (!elements.reportPanel || elements.reportPanel.hidden) return;
@@ -2913,9 +3032,9 @@
             showReportList();
             window.PlanningReports?.refresh();
         });
-        /* 头部右栏开关：同一按钮开/关。开走 openReportList——
-           有草稿时它自会落到规划快照态；关与面板自带关闭键同路，顺带
-           停掉快照轮询。 */
+        /* 头部右栏开关：同一按钮开/关。开走 reopenLastReportPanel——
+           按 Thread 恢复关闭前的视图（报告/快照），无有效来源时落到
+           「我的规划」列表；关与面板自带关闭键同路，顺带停掉快照轮询。 */
         elements.reportPanelToggle?.addEventListener('click', () => {
             if (elements.reportPanel && !elements.reportPanel.hidden) {
                 closeReportPanel();

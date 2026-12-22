@@ -467,8 +467,7 @@ body.is-resizing * {
     margin: 0 auto;
     padding: 2px;
 }
-.composer-annex > .ph-plan-status:empty,
-.composer-annex > .ph-plan-proposals:empty { display: none; }
+.composer-annex > .ph-plan-status:empty { display: none; }
 .composer-annex > .interaction-card-box:empty { display: none; }
 /* 模型 ask_user 交互卡：与一问一答卡同一位置语言（贴输入框上方、不随消息流滚动），答案经 resume 回注后转已答态。 */
 .interaction-card {

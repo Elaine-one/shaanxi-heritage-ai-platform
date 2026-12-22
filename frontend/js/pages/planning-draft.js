@@ -8,8 +8,8 @@
  * 草稿真相在服务端：收藏经 Django session 认证的 allow-list bridge 读取；
  * 用户作答提交受控值，服务端返回的 readiness/摘要/卡片整体重绘。
  * 对话工具维护真实行程工作稿；生成攻略交给当前聊天：生成成功后自动保存
- * 并推进版本（旧的二段式保存链已退役）。
- * 恢复/取消观察器仍保留，供刷新时恢复迁移前的在途任务，不是新按钮入口。
+ * 并推进版本（旧的二段式保存链已退役，也没有前端「生成」按钮——报告
+ * 请求经 onReportRequest 注册的宿主入口分发，见 requestReport）。
  *
  * 本模块只投影服务端规划状态并承接受控生成/确认操作。
  * 意图识别、建草稿和条件补全由 Agent 工具完成；交互问题由共享组件承接。
@@ -29,7 +29,6 @@
         transport: '交通衔接', lodging: '住宿', rest: '休息',
         optional: '可选安排',
     };
-    /* 候选期三态标题与横幅：接受与最终确认拆为两段动作。 */
     var SNAPSHOT_POLL_INTERVAL_MS = 2000;
 
     function userErrorText(error, fallback) {
@@ -109,12 +108,15 @@
 
         var state = {
             threadId: null, draft: null,
-            readiness: null, starting: false, delivery: null,
+            readiness: null, delivery: null,
             workingPlan: null,
             conditionsExpanded: null, expandedDays: null,
-            /* 右栏快照最近一次因工作稿出现被自动掀开时所对应的工作版本
-             * （避免用户手动关掉面板后被重绘又弹出来）。 */
-            autoOpenedSnapshotFor: null,
+            /* 本页会话内已因工作稿自动掀开过快照的 Thread（每个只掀开
+             * 一次；用户手动关掉面板后同 Thread 的后续推进不再弹出）。
+             * Thread 失去工作稿时移除标记：同会话后续新建工作稿仍掀开。 */
+            autoOpenedThreads: new Set(),
+            /* 轮询失败提示只给一次，成功后自动清除并复位。 */
+            refreshErrorShown: false,
         };
         var loadEpoch = 0;
         /* 草稿状态变化监听：工作台据此切换常驻入口
@@ -134,55 +136,62 @@
 
         var nodes = {
             status: root.querySelector('[data-ph-plan="status"]'),
-            start: root.querySelector('[data-ph-plan="start"]'),
-            cancelRun: root.querySelector('[data-ph-plan="cancel-run"]'),
-            startNote: root.querySelector('[data-ph-plan="start-note"]'),
-            /* 动作按钮条（输入框上方固定层）。 */
-            actionBar: root.querySelector('[data-ph-plan="action-bar"]'),
         };
-        /* 单卡槽所在的一问一答容器：空槽时整块收起，
-         * 不在对话流末尾留空白条。 */
 
         function setStatus(text, isError) {
             if (!nodes.status) return;
+            nodes.status.replaceChildren();
             nodes.status.textContent = text || '';
             nodes.status.classList.toggle('is-error', !!isError);
         }
 
-        function setStartButton() {
-            if (!nodes.start) return;
-            var usable = !!(state.workingPlan && state.workingPlan.working_revision_id
-                && (state.workingPlan.days || []).length);
-            nodes.start.hidden = !usable && !state.starting;
-            nodes.start.disabled = !usable || state.starting;
-            nodes.start.textContent = state.starting ? '正在整理攻略…'
-                : (state.workingPlan && state.workingPlan.latest_report_id ? '更新攻略' : '生成攻略');
-            if (nodes.startNote) {
-                nodes.startNote.hidden = nodes.start.hidden;
-                nodes.startNote.textContent = state.starting
-                    ? '助手正在基于当前行程补查和整理，完成后自动保存为新版本。'
-                    : '生成成功后自动保存，可随时继续与助手讨论修改。';
+        /* 失败态：错误文案 + 内联「重试」。重试即重走 load()；任何一次
+         * 成功读取都会经 clearErrorStatus/setStatus('') 清掉失败 UI，
+         * 单条坏数据或瞬时失败不会永久卡住页面。 */
+        function setStatusError(text) {
+            if (!nodes.status) return;
+            nodes.status.classList.add('is-error');
+            nodes.status.replaceChildren(document.createTextNode(text));
+            var retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'ph-plan-status-retry';
+            retry.textContent = '重试';
+            retry.addEventListener('click', function () {
+                setStatus('正在读取收藏与规划草稿…');
+                load();
+            });
+            nodes.status.appendChild(retry);
+        }
+
+        function clearErrorStatus() {
+            if (nodes.status && nodes.status.classList.contains('is-error')) {
+                setStatus('');
             }
         }
 
-        /* ── 草稿显隐汇聚点（ ， 收窄职责）─────────
-         * 草稿的呈现已全部落在右栏快照，本函数不再画任何草稿界面，只剩
-         * 两件事：把「有没有草稿」同步给固定操作条与欢迎卡；在工作稿
-         * 首次出现（新工作版本）时掀开右栏——行程明细只在那边，不打开
-         * 就等于「存下了却看不见」。 */
-        function renderDraftState() {
+        /* ── 草稿显隐汇聚点 ─────────────────────────────────
+         * 草稿的呈现已全部落在右栏快照，本函数不画任何草稿界面，只做两
+         * 件事：把「有没有草稿」同步给欢迎卡（CSS 承接显隐）；在工作稿
+         * 出现时掀开右栏——行程明细只在那边，不打开就等于「存下了却
+         * 看不见」。自动掀开按 Thread 只触发一次：用户手动关掉面板后，
+         * 同 Thread 的后续工作稿推进不再反复弹出。preserveAutoOpen 由
+         * Thread 切换的清场重绘使用——此时新 Thread 的草稿尚未加载，
+         * 无草稿只是过渡态，不得据此移除「已掀开」标记。 */
+        function renderDraftState(preserveAutoOpen) {
             var hasDraft = !!state.draft;
-            /* 只在工作版本跃迁时开，其余推进不惊动已手动关掉的面板。 */
             var workingRevision = state.workingPlan
                 ? state.workingPlan.working_revision_id : null;
-            if (hasDraft && workingRevision
-                    && workingRevision !== state.autoOpenedSnapshotFor) {
-                state.autoOpenedSnapshotFor = workingRevision;
-                openSnapshotPanel();
+            if (hasDraft && workingRevision && state.threadId
+                    && !state.autoOpenedThreads.has(state.threadId)) {
+                /* 掀开失败（宿主无右栏/窄视口不允许自动掀开）不计入：
+                 * 等条件满足时仍补掀一次。 */
+                if (openSnapshotPanel()) {
+                    state.autoOpenedThreads.add(state.threadId);
+                }
             }
-            if (!workingRevision) state.autoOpenedSnapshotFor = null;
-            /* 固定操作条（开始/取消/候选动作）随草稿显隐。 */
-            if (nodes.actionBar) nodes.actionBar.hidden = !hasDraft;
+            if ((!hasDraft || !workingRevision) && !preserveAutoOpen) {
+                state.autoOpenedThreads.delete(state.threadId);
+            }
             /* 有草稿时收起欢迎卡（其内「开始规划」入口随之隐藏），
              * 由 CSS 承接，避免与 agent-workbench.js 的显隐逻辑打架。 */
             root.classList.toggle('has-draft', hasDraft);
@@ -429,13 +438,13 @@
         }
 
         /* 掀开右栏并落在快照态。面板显隐归工作台（
-         * agent-workbench.js）所有，规划模块只发请求；宿主没有右栏时
-         * 静默跳过，不报错也不降级出第二套 UI。 */
+         * agent-workbench.js）所有，规划模块只发请求；宿主没有右栏、
+         * 或当前视口不允许自动掀开时返回 false，调用方据此决定是否
+         * 记「已掀开」，不报错也不降级出第二套 UI。 */
         function openSnapshotPanel() {
             var panel = window.WorkbenchReportPanel;
-            if (panel && typeof panel.openSnapshot === 'function') {
-                panel.openSnapshot();
-            }
+            return !!(panel && typeof panel.openSnapshot === 'function'
+                && panel.openSnapshot());
         }
 
         /* ── 候选行程（-E）：只渲染服务端事实，缺数据如实标注 ── */
@@ -455,7 +464,6 @@
                     state.workingPlan = view || null;
                     state.delivery = view?.delivery || null;
                     renderDraftState();
-                    setStartButton();
                     renderSnapshot();
                     return state.delivery;
                 });
@@ -466,51 +474,26 @@
             var epoch = ++loadEpoch;
             return request('/planning/drafts/' + encodeURIComponent(state.draft.draft_id))
                 .then(function (draft) {
-                    if (epoch === loadEpoch) return applyDraftResponse(draft, epoch, polling);
-                }).catch(function () {});
-        }
-
-        function onStart() {
-            if (!state.draft || !state.workingPlan?.working_revision_id || state.starting) return;
-            if (!((state.workingPlan.days || []).length)) {
-                setStatus('先在行程里加上至少一天的安排，再生成攻略。', true); return;
-            }
-            if (!_globalReportRequests.length) {
-                setStatus('对话入口未加载，请刷新页面后重试。', true); return;
-            }
-            var reportAction = window.C71Session?.reportActionFor(state.workingPlan);
-            if (!reportAction) {
-                setStatus('请刷新并核对当前行程后再生成攻略。', true); return;
-            }
-            state.starting = true;
-            var reportThread = state.draft.thread_id;
-            setStartButton();
-            setStatus('正在整理攻略，完成后自动保存…');
-            Promise.resolve().then(function () {
-                return _globalReportRequests[0]({
-                    threadId: reportThread,
-                    text: '帮我生成攻略',
-                    reportAction: reportAction,
-                });
-            }).then(function () {
-                if (state.draft?.thread_id !== reportThread) return;
-                return refreshDraft();
-            })
-                .then(function () {
-                    if (state.draft?.thread_id !== reportThread) return;
-                    /* 保存结果由服务端 report_saved 事件驱动报告卡刷新；
-                       这里不再打开"未保存预览"。 */
-                    setStatus('攻略处理完成；保存结果以报告卡与右侧面板为准。');
+                    if (epoch !== loadEpoch) return;
+                    /* 成功读取即清错误态并复位提示标记（无论本次是否有
+                     * 变更需要应用）。 */
+                    state.refreshErrorShown = false;
+                    clearErrorStatus();
+                    return applyDraftResponse(draft, epoch, polling);
                 }).catch(function (error) {
-                    if (state.draft?.thread_id === reportThread) {
-                        setStatus(userErrorText(error, '攻略制作未完成，原行程仍保留。'), true);
-                    }
-                }).finally(function () { state.starting = false; setStartButton(); });
+                    /* 轮询失败保留最后一致视图（单条坏数据不会永久覆盖
+                     * 页面，下一轮 2s 轮询会继续重试）：状态区只给一次可
+                     * 重试提示，不逐帧刷屏；后续成功自动清除。 */
+                    if (epoch !== loadEpoch || state.refreshErrorShown) return;
+                    state.refreshErrorShown = true;
+                    setStatusError(userErrorText(error, '行程状态读取失败，请稍后重试。'));
+                });
         }
 
 
         function load() {
             var epoch = ++loadEpoch;
+            state.refreshErrorShown = false;
             setStatus('正在读取收藏与规划草稿…');
             /* 旧确认卡随重新加载失效（草稿可能已被更换）。 */
             renderSnapshot();
@@ -539,10 +522,8 @@
                 state.readiness = null;
                 state.delivery = null;
                 state.workingPlan = null;
-                state.autoOpenedSnapshotFor = null;
                 renderDraftState();
                 renderSnapshot();
-                setStartButton();
                 return null;
             }).then(function () {
                 if (epoch !== loadEpoch) return;
@@ -551,20 +532,22 @@
                 setStatus('');
             }).catch(function (error) {
                 if (epoch !== loadEpoch) return;
-                setStatus(error.status === 401 ? '请先登录后再使用智能规划。'
-                    : userErrorText(error, '加载失败，请稍后重试。'), true);
+                /* 失败态可重试：401 给登录指引，其余给通用失败文案；重试
+                 * 重走同一条 load 链，成功后由 setStatus('') 清空状态区。 */
+                setStatusError(error.status === 401
+                    ? '请先登录后再使用智能规划。'
+                    : userErrorText(error, '加载失败，请稍后重试。'));
             });
         }
 
-        if (nodes.start) nodes.start.addEventListener('click', onStart);
         /* 「刷新」不再是静态节点：它原先长在草稿条里，草稿条撤掉
            后由 renderSnapshot 每次重绘时现建现绑，故此处无绑定。 */
-        setStartButton();
         if (!options || options.autoLoad !== false) load();
 
         return {
             sync: function (threadId) {
-                /* 工作台 Thread 切换：同 thread 恢复同一草稿（无草稿则显示空态）。 */
+                /* 工作台 Thread 切换：同 thread 恢复同一草稿（无草稿则显示空态）。
+                 * autoOpenedThreads 跨切换保留：每个 Thread 本页会话内只自动掀开一次。 */
                 if (state.threadId === (threadId || null)) return load();
                 state.threadId = threadId || null;
                 state.conditionsExpanded = null;
@@ -573,9 +556,7 @@
                 state.readiness = null;
                 state.delivery = null;
                 state.workingPlan = null;
-                /* 收藏问答标记随 Thread 走（服务端不记录「问过没有」）。 */
-                state.autoOpenedSnapshotFor = null;
-                renderDraftState();
+                renderDraftState(true);
                 renderSnapshot();
                 return load();
             },
@@ -632,6 +613,16 @@
     window.HeritagePlanningDraft = {
         onReportRequest: function (fn) {
             if (typeof fn === 'function' && _globalReportRequests.indexOf(fn) === -1) _globalReportRequests.push(fn);
+        },
+        /* 报告请求入口（规划卡/快捷动作共用）：经宿主注册的处理器分发
+         * （onReportRequest 注册，含运行中/会话切换守卫）。宿主缺位或
+         * 未注册时如实拒绝，不伪造成功。 */
+        requestReport: function (payload) {
+            var handler = _globalReportRequests[0];
+            if (!handler) {
+                return Promise.reject(new Error('对话入口未加载，请刷新页面后重试。'));
+            }
+            return Promise.resolve().then(function () { return handler(payload); });
         },
         init: initAll,
         sync: function (threadId) {

@@ -28,8 +28,8 @@
     <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
     <script src="../js/components/agent-process.js?v=20261215-process" defer></script>
-    <script src="../js/pages/agent-workbench.js?v=20261219-ux3" defer></script>
-    <script src="../js/pages/planning-draft.js?v=20261219-ux4" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261221-cleanup1" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261221-cleanup1" defer></script>
     <script src="../js/pages/planning-reports.js?v=20261219-product" defer></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
     <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
@@ -149,13 +149,8 @@
             <!-- 操作与提问固定在输入框上方，长对话滚动时仍可提交。 -->
             <div class="composer-annex" id="composer-annex">
                 <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
-                <div class="ph-plan-proposals" data-ph-plan="proposals"></div>
                 <!-- 每次只展示当前待答交互，刷新时从服务端恢复。 -->
                 <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
-                <!-- 已提交的答案由对话记录展示。 -->
-                
-                <!-- 交互提交通过 resume 继续原任务。 -->
-
             </div>
 
             <form id="message-form" class="message-composer" novalidate>
@@ -211,8 +206,11 @@
                     <div class="ph-reports-more" data-ph-reports="more" hidden></div>
                 </div>
                 <div class="report-panel-viewer" id="report-panel-viewer" hidden>
-                    <button class="report-panel-back" id="report-panel-back" type="button">
-                        <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> 返回我的规划
+                    <!-- 返回按打开报告时的来源视图走（快照或我的规划列表），
+                         不固定回列表，见 agent-workbench.js 的 closeReportViewer。 -->
+                    <button class="report-panel-back" id="report-panel-back" type="button"
+                            title="返回上一视图">
+                        <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> 返回
                     </button>
                     <iframe class="report-panel-frame" id="report-panel-frame"
                             title="行程报告" sandbox="allow-scripts"></iframe>
