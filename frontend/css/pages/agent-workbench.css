@@ -153,8 +153,10 @@ body.is-resizing * {
 
 .report-panel-snapshot[hidden] { display: none; }
 
-/* 快照态头部的「我的规划列表」入口（列表/报告入口保留在快照态）。 */
-.report-panel-list-link {
+/* 面板头部互跳入口：快照态显示「我的规划列表」，列表态有草稿时显示
+   「当前会话规划」，让用户不依赖自动掀开也能进入规划快照。 */
+.report-panel-list-link,
+.report-panel-snapshot-link {
     flex: 0 0 auto;
     padding: 4px 9px;
     border: 1px solid rgba(212, 185, 106, 0.5);
@@ -165,9 +167,11 @@ body.is-resizing * {
     cursor: pointer;
 }
 
-.report-panel-list-link:hover { background: #f3ead3; color: #a62d2d; }
+.report-panel-list-link:hover,
+.report-panel-snapshot-link:hover { background: #f3ead3; color: #a62d2d; }
 
-.report-panel-list-link[hidden] { display: none; }
+.report-panel-list-link[hidden],
+.report-panel-snapshot-link[hidden] { display: none; }
 
 .report-panel-list {
     flex: 1 1 auto;

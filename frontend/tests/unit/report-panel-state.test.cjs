@@ -166,6 +166,14 @@ test('static invariants: list entry, thread cleanup, source-aware back, onAction
     '「我的规划」must always open the list, never fall back to the snapshot');
   assert.ok(openReportList.includes('showReportList()'));
 
+  const nav = extractFunction(source, 'syncReportPanelNav');
+  assert.ok(nav.includes("view === 'list' && hasDraft"),
+    '列表态有当前草稿时必须显示进入规划快照的入口');
+  assert.ok(html.includes('id="report-panel-snapshot-link"'),
+    'workbench header must expose a user-facing snapshot entry');
+  assert.ok(source.includes("elements.reportPanelSnapshotLink?.addEventListener('click'"),
+    'snapshot header button must open the current-thread snapshot');
+
   const claimThread = extractFunction(source, 'claimThread');
   assert.ok(claimThread.includes('resetReportPanelForThreadSwitch()'),
     'thread switch must run the report-panel cleanup');

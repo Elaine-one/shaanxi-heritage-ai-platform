@@ -125,6 +125,7 @@
             reportPanel: document.getElementById('workbench-report-panel'),
             reportPanelTitle: document.getElementById('report-panel-title'),
             reportPanelSnapshot: document.getElementById('report-panel-snapshot'),
+            reportPanelSnapshotLink: document.getElementById('report-panel-snapshot-link'),
             reportPanelListLink: document.getElementById('report-panel-list-link'),
             reportPanelClose: document.getElementById('report-panel-close'),
             reportPanelBack: document.getElementById('report-panel-back'),
@@ -2881,16 +2882,30 @@
             if (disposeReportDownload) disposeReportDownload();
             disposeReportDownload = null;
         }
+        /* 头部互跳按钮：快照态显示「我的规划列表」；列表态且当前会话有
+           草稿时显示「当前会话规划」，让用户主动进入规划快照，而不是只能
+           等 Agent 生成工作稿时自动掀开。 */
+        function syncReportPanelNav() {
+            const hasDraft = !!window.HeritagePlanningDraft?.hasDraft?.();
+            const view = state.reportPanelView;
+            if (elements.reportPanelListLink) {
+                elements.reportPanelListLink.hidden = view !== 'snapshot';
+            }
+            if (elements.reportPanelSnapshotLink) {
+                elements.reportPanelSnapshotLink.hidden = !(view === 'list' && hasDraft);
+            }
+        }
+
         function showSnapshot() {
             clearReportDownload();
             if (!elements.reportPanelSnapshot) { showReportList(); return; }
             elements.reportPanelViewer.hidden = true;
             if (elements.reportPanelList) elements.reportPanelList.hidden = true;
             elements.reportPanelSnapshot.hidden = false;
-            if (elements.reportPanelListLink) elements.reportPanelListLink.hidden = false;
             if (elements.reportPanelTitle) elements.reportPanelTitle.textContent = '规划快照';
             if (elements.reportPanelFrame) elements.reportPanelFrame.removeAttribute('src');
             state.reportPanelView = 'snapshot';
+            syncReportPanelNav();
             window.HeritagePlanningDraft?.setSnapshotActive?.(true);
         }
 
@@ -2901,10 +2916,10 @@
             if (elements.reportPanelSnapshot) elements.reportPanelSnapshot.hidden = true;
             window.HeritagePlanningDraft?.setSnapshotActive?.(false);
             if (elements.reportPanelList) elements.reportPanelList.hidden = false;
-            if (elements.reportPanelListLink) elements.reportPanelListLink.hidden = true;
             if (elements.reportPanelTitle) elements.reportPanelTitle.textContent = '我的规划';
             if (elements.reportPanelFrame) elements.reportPanelFrame.removeAttribute('src');
             state.reportPanelView = 'list';
+            syncReportPanelNav();
         }
 
         /* 「我的规划」入口：始终打开列表（跨 Thread 全集），随后刷新数据。 */
@@ -2927,7 +2942,6 @@
             setReportPanelOpen(true);
             if (elements.reportPanelSnapshot) elements.reportPanelSnapshot.hidden = true;
             window.HeritagePlanningDraft?.setSnapshotActive?.(false);
-            if (elements.reportPanelListLink) elements.reportPanelListLink.hidden = true;
             if (elements.reportPanelTitle) {
                 elements.reportPanelTitle.textContent = title || '行程报告';
             }
@@ -2939,6 +2953,7 @@
                 url, title: title || '',
                 threadId: state.activeThreadId, from,
             };
+            syncReportPanelNav();
             return true;
         }
 
@@ -2958,6 +2973,7 @@
                     state.reportPanelView = null;
                 }
             }
+            syncReportPanelNav();
         }
 
         /* 报告查看器的返回：按打开时的来源视图走——从快照进入且报告仍
@@ -3031,6 +3047,10 @@
         elements.reportPanelListLink?.addEventListener('click', () => {
             showReportList();
             window.PlanningReports?.refresh();
+        });
+        elements.reportPanelSnapshotLink?.addEventListener('click', () => {
+            setReportPanelOpen(true);
+            showSnapshot();
         });
         /* 头部右栏开关：同一按钮开/关。开走 reopenLastReportPanel——
            按 Thread 恢复关闭前的视图（报告/快照），无有效来源时落到
@@ -3108,7 +3128,10 @@
         // 显隐与轮询启停由本模块的三态切换驱动。
         window.HeritagePlanningDraft?.bindSnapshot?.(elements.reportPanelSnapshot);
         window.HeritagePlanningDraft?.onDraftChange?.(info => {
-            if (info.threadId === state.activeThreadId) renderCurrentReportCard(info.threadId);
+            if (info.threadId === state.activeThreadId) {
+                renderCurrentReportCard(info.threadId);
+                syncReportPanelNav();
+            }
         });
         window.HeritagePlanningDraft?.onReportRequest?.(async ({ threadId, text, reportAction }) => {
             if (state.running || state.pendingQuestion) throw new Error('请先完成当前对话，再制作攻略。');

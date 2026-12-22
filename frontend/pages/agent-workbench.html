@@ -9,7 +9,7 @@
          元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
     <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261213-panel2">
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261219-product">
-    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261219-ux3">
+    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261222-snapshot1">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261215-process">
     <!-- 图标字体非阻塞加载：受限网络下 CDN 挂起不再阻塞渲染与脚本执行
          （真机教训：cdnjs 挂起导致页面停在 interactive、点击永久不稳定）。 -->
@@ -28,7 +28,7 @@
     <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
     <script src="../js/components/agent-process.js?v=20261215-process" defer></script>
-    <script src="../js/pages/agent-workbench.js?v=20261221-cleanup1" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261222-snapshot1" defer></script>
     <script src="../js/pages/planning-draft.js?v=20261221-cleanup1" defer></script>
     <script src="../js/pages/planning-reports.js?v=20261219-product" defer></script>
     <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
@@ -187,7 +187,11 @@
                  title="左右拖动调整报告宽度；双击复位"></div>
             <header class="report-panel-head">
                 <h2 class="report-panel-title" id="report-panel-title">我的规划</h2>
-                <!-- 快照态头部的列表入口：报告/列表入口保留在快照态。 -->
+                <!-- 当前会话规划（快照）与我的规划列表的互跳入口。 -->
+                <button class="report-panel-snapshot-link" id="report-panel-snapshot-link" type="button"
+                        title="查看当前会话的规划快照" hidden>
+                    当前会话规划
+                </button>
                 <button class="report-panel-list-link" id="report-panel-list-link" type="button" hidden>
                     我的规划列表
                 </button>
