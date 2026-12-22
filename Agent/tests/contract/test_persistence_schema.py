@@ -17,6 +17,7 @@ from Agent.infrastructure.persistence import (
     SchemaMigrator,
 )
 from Agent.infrastructure.persistence.schema import (
+    _RETIRED_SCHEMA_CLEANUPS,
     _assert_forward_safe,
     _assert_restricted_add_column,
 )
@@ -109,7 +110,8 @@ class TestForwardSafety:
             _assert_forward_safe(statements)  # 不抛即通过
 
     def test_no_uncontrolled_alter(self):
-        """除受控单一动作 ADD COLUMN 外，任何 ALTER 形态都不得出现。"""
+        """除受控单一动作 ADD COLUMN 外，任何 ALTER 形态都不得出现；
+        退役清理 DROP 仅限 v38 已审阅白名单语句。"""
         for version, statements in MIGRATIONS:
             for stmt in statements:
                 normalized = " ".join(stmt.split()).upper()
@@ -124,10 +126,20 @@ class TestForwardSafety:
                         assert len(statements) == 1
                         _assert_forward_safe([stmt])
                         continue
+                    if version == 38:
+                        # 退役列清理：逐字白名单，不得出现其他 DROP/ALTER 形态
+                        assert normalized in _RETIRED_SCHEMA_CLEANUPS, normalized
+                        assert normalized == " ".join(stmt.split()).upper()
+                        _assert_forward_safe([stmt])
+                        continue
                     # 必须精确匹配受控加列形态（内部再校验禁词/结构字符）
                     _assert_restricted_add_column(normalized)
                 else:
-                    # 非 ALTER 语句维持 v1 全禁词表（含 ALTER）
+                    # 非 ALTER 语句维持 v1 全禁词表（含 ALTER），
+                    # 退役表清理的 DROP TABLE IF EXISTS 除外（v38 白名单）
+                    if version == 38 and normalized in _RETIRED_SCHEMA_CLEANUPS:
+                        _assert_forward_safe([stmt])
+                        continue
                     for token in ("DROP", "TRUNCATE", "ALTER", "DELETE",
                                   "UPDATE", "INSERT"):
                         assert f" {token} " not in f" {normalized} ", (
@@ -261,7 +273,7 @@ class TestSchemaShape:
 
     def test_v7_adds_run_kind_to_runs(self):
         """v7 受限加列：runs 补 run_kind（Run 种类；NULL = 存量行/对话
- 语义，与升级前行为等价）。仅追加可空列，不改写既有定义。"""
+        语义，与升级前行为等价）。仅追加可空列，不改写既有定义。"""
         v7_statements = next(stmts for v, stmts in MIGRATIONS if v == 7)
         assert len(v7_statements) == 1
         normalized = " ".join(v7_statements[0].split()).upper()
@@ -269,6 +281,43 @@ class TestSchemaShape:
             "ALTER TABLE RUNS ADD COLUMN RUN_KIND VARCHAR(32) NULL "
             "AFTER EXECUTION_TOKEN"
         )
+
+    def test_v1_no_longer_creates_retired_schema(self):
+        """v1 建表定义已随候选审批链退役收敛：plans 不再创建
+        committed_revision_id/candidate_revision_id，plan_revisions 不再
+        创建 committed_at；candidate_audit 旧表在任何版本都不再创建
+        （存量库由 v38 清理）。"""
+        v1_statements = next(stmts for v, stmts in MIGRATIONS if v == 1)
+        plans_ddl = " ".join(
+            " ".join(stmt.split()) for stmt in v1_statements
+        )
+        plans_start = plans_ddl.upper().index("CREATE TABLE PLANS ")
+        plans_end = plans_ddl.upper().index("ENGINE=INNODB", plans_start)
+        plans_section = plans_ddl[plans_start:plans_end].upper()
+        assert "COMMITTED_REVISION_ID" not in plans_section
+        assert "CANDIDATE_REVISION_ID" not in plans_section
+        revisions_start = plans_ddl.upper().index("CREATE TABLE PLAN_REVISIONS ")
+        revisions_end = plans_ddl.upper().index("ENGINE=INNODB", revisions_start)
+        revisions_section = plans_ddl[revisions_start:revisions_end].upper()
+        assert "COMMITTED_AT" not in revisions_section
+        # 工作版本/最新报告指针等现行列仍在
+        assert "WORKING_REVISION_ID" not in plans_section  # v11 受限加列补入
+        assert "CREATED_BY_USER_ID" in revisions_section
+        for _, statements in MIGRATIONS:
+            for stmt in statements:
+                assert "CREATE TABLE candidate_audit" not in stmt.lower()
+
+    def test_v38_retired_cleanup_statements(self):
+        """v38 退役清理：三列 DROP + 旧表 DROP IF EXISTS，逐字白名单登记。"""
+        v38_statements = next(stmts for v, stmts in MIGRATIONS if v == 38)
+        normalized = [" ".join(s.split()).upper() for s in v38_statements]
+        assert normalized == [
+            "ALTER TABLE PLANS DROP COLUMN COMMITTED_REVISION_ID",
+            "ALTER TABLE PLANS DROP COLUMN CANDIDATE_REVISION_ID",
+            "ALTER TABLE PLAN_REVISIONS DROP COLUMN COMMITTED_AT",
+            "DROP TABLE IF EXISTS CANDIDATE_AUDIT",
+        ]
+        assert set(normalized) == set(_RETIRED_SCHEMA_CLEANUPS)
 
     def test_charset_utf8mb4(self):
         for _, statements in MIGRATIONS:
@@ -319,7 +368,7 @@ class TestMigrationPaths:
             1 for s in executed if s.upper().startswith("ALTER TABLE")
         )
         assert create_count == 22  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
-        assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger
+        assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger（v38 退役列 DROP 因列未创建被 guard 跳过）
 
     def test_historical_v1_upgrade_adds_column(self):
         """历史 v1 库（未补列）：升级执行 v2/v4/v7/v8 加列、v3/v5/v6 建表，
@@ -366,7 +415,9 @@ class TestMigrationPaths:
             "SELECT ", "INSERT INTO schema_migrations",
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
-        assert len(executed) == 38  # archive + retirement + /38/39 deletion ledger + counters
+        # v38：新库（退役列从未创建）只执行 DROP TABLE IF EXISTS candidate_audit
+        assert len(executed) == 39
+        assert executed[-1].upper() == "DROP TABLE IF EXISTS CANDIDATE_AUDIT"
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
         assert "ADD COLUMN EXECUTION_TOKEN" in executed[1].upper()
         assert any(stmt.upper().startswith("CREATE TABLE THREAD_RESEARCH_RECORDS") for stmt in executed)
@@ -402,9 +453,64 @@ class TestMigrationPaths:
         migrator.apply_pending()
         guard_sqls = [s for s in pool.statements
                       if "INFORMATION_SCHEMA.COLUMNS" in s.upper()]
-        assert len(guard_sqls) == 19  # + v30-32, v33/34/35 deletion ledger columns
+        assert len(guard_sqls) == 22  # + v30-32, v33/34/35 deletion ledger columns; + v38 退役列 guard
         for guard_sql in guard_sqls:
             assert "TABLE_SCHEMA = DATABASE()" in guard_sql
+
+    def test_historical_database_executes_retired_cleanup(self):
+        """存量库（应用过旧版 v1，退役列/旧表仍在）：v38 逐语句执行
+        DROP COLUMN/DROP TABLE 并如实落账。"""
+        pool = FakePool(
+            applied=[v for v, _ in MIGRATIONS if v < 38],
+            columns=[
+                ("plans", "committed_revision_id"),
+                ("plans", "candidate_revision_id"),
+                ("plan_revisions", "committed_at"),
+            ],
+        )
+        migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
+        assert migrator.apply_pending() == [38]
+        executed = [s for s in pool.statements
+                    if not s.startswith(("CREATE TABLE IF NOT EXISTS schema_migrations",
+                                         "SELECT ", "INSERT INTO schema_migrations"))]
+        assert [" ".join(s.split()).upper() for s in executed] == [
+            "ALTER TABLE PLANS DROP COLUMN COMMITTED_REVISION_ID",
+            "ALTER TABLE PLANS DROP COLUMN CANDIDATE_REVISION_ID",
+            "ALTER TABLE PLAN_REVISIONS DROP COLUMN COMMITTED_AT",
+            "DROP TABLE IF EXISTS CANDIDATE_AUDIT",
+        ]
+        assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
+
+    def test_retired_cleanup_skips_missing_columns_still_records_version(self):
+        """退役列已不存在（新库按收敛后定义建表，或已人工清理）：对应
+        DROP 语句逐语句跳过、DROP TABLE IF EXISTS 照常执行、版本仍如实
+        落账——双向幂等，不伪造账目。"""
+        pool = FakePool(applied=[v for v, _ in MIGRATIONS if v < 38])
+        migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
+        assert migrator.apply_pending() == [38]
+        executed = [s for s in pool.statements
+                    if not s.startswith(("CREATE TABLE IF NOT EXISTS schema_migrations",
+                                         "SELECT ", "INSERT INTO schema_migrations"))]
+        assert [" ".join(s.split()).upper() for s in executed] == [
+            "DROP TABLE IF EXISTS CANDIDATE_AUDIT",
+        ]
+        assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
+
+    def test_retired_cleanup_partial_state_executes_remaining_drops(self):
+        """部分列已被人工清理的库：仍存在的列照常 DROP，已不存在的列
+        跳过——guard 按语句粒度生效，不做整版本跳过。"""
+        pool = FakePool(
+            applied=[v for v, _ in MIGRATIONS if v < 38],
+            columns=[("plans", "candidate_revision_id")],
+        )
+        migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
+        migrator.apply_pending()
+        drops = [s for s in pool.statements
+                 if s.upper().startswith(("ALTER TABLE", "DROP TABLE"))]
+        assert [" ".join(s.split()).upper() for s in drops] == [
+            "ALTER TABLE PLANS DROP COLUMN CANDIDATE_REVISION_ID",
+            "DROP TABLE IF EXISTS CANDIDATE_AUDIT",
+        ]
 
 
 @pytest.mark.parametrize("sql", [

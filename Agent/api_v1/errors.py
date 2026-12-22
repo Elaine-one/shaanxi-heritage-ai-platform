@@ -6,6 +6,10 @@ raw recovery state / 原始 provider 异常。FastAPI ``RequestValidationError``
 （query/path）与 pydantic ``ValidationError``（body）统一映射为 canonical
 422 错误形状；422 details 只保留 ``loc/msg/type``，不回显请求原文
 （``input``/``ctx``）。
+
+422 通道收窄：只有已知请求校验来源的 ``ValueError``（validate_id、cursor
+解码等）映射 422；仓储存量数据反序列化错误（``StorageDataError``）专属
+映射 500 ``TOOL_ERROR`` 固定安全文案，不伪装成请求校验错误。
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from Agent.core.contracts import HarnessError, http_status_for
+from Agent.infrastructure.persistence.planning_store import StorageDataError
 from Agent.runtime import HarnessRuntimeError
 
 __all__ = [
@@ -146,12 +151,32 @@ def error_response_from_runtime(error: HarnessRuntimeError) -> tuple[int, dict]:
 
 
 def register_error_handlers(app) -> None:
-    """为 canonical app 注册统一异常处理（不散落手写 HTTP status）。"""
+    """为 canonical app 注册统一异常处理（不散落手写 HTTP status）。
+
+    422 通道只承载**已知请求校验**的 ``ValueError``（validate_id、cursor
+    解码等输入校验）；仓储存量数据反序列化错误走 ``StorageDataError``
+    专属通道 → 500 固定安全文案，不伪装成请求校验错误。
+    """
 
     @app.exception_handler(HarnessRuntimeError)
     async def _harness_error_handler(request: Request, exc: HarnessRuntimeError):
         status, body = error_response_from_runtime(exc)
         return JSONResponse(status_code=status, content=body)
+
+    @app.exception_handler(StorageDataError)
+    async def _storage_data_error_handler(request: Request, exc: StorageDataError):
+        # 仓储存量数据反序列化失败（坏行/旧词表残留）是服务器内部数据
+        # 错误：恒 500 固定安全文案，忽略异常携带的 message/details，
+        # 不向客户端回显任何坏行内容（诊断细节只入服务端日志）。
+        _ = exc
+        return JSONResponse(
+            status_code=500,
+            content=HarnessError(
+                code="TOOL_ERROR",
+                message="服务器内部错误",
+                retryable=True,
+            ).model_dump(mode="json"),
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _request_validation_error_handler(
@@ -173,10 +198,13 @@ def register_error_handlers(app) -> None:
 
     @app.exception_handler(ValueError)
     async def _value_error_handler(request: Request, exc: ValueError):
-        # canonical ID 校验（validate_id）、cursor 解码等抛 ValueError →
-        # 统一 VALIDATION_ERROR 422。message 必须是固定文案：异常文本可能
-        # 含原始 path/query/cursor/非法 ID 原文（如 validate_id 与 cursor
-        # 校验的失败原因），一律不回显。
+        # 收窄后的请求校验通道：只有**已知请求校验**来源的 ValueError
+        # 走到这里（validate_id 的 canonical ID 校验、thread/report/event
+        # cursor 解码等输入校验），统一 VALIDATION_ERROR 422。message 必须
+        # 是固定文案：异常文本可能含原始 path/query/cursor/非法 ID 原文
+        # （如 validate_id 与 cursor 校验的失败原因），一律不回显。
+        # 仓储存量数据反序列化错误不得进入本通道——它们在仓储层已包装为
+        # StorageDataError（→ 500 固定文案），见 _storage_data_error_handler。
         return JSONResponse(
             status_code=422,
             content=HarnessError(

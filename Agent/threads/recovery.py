@@ -82,23 +82,6 @@ class RecoveryState(BaseModel):
         default_factory=utc_now, description="本状态更新时间（UTC 带时区）"
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _map_legacy_candidate_ref(cls, data: Any) -> Any:
-        """旧 checkpoint 兼容：``candidate_revision_id`` 键映射到工作版本字段。
-
-        旧审批链退役时该字段更名为 ``working_revision_id``；已持久化 JSON
-        （含 null 值）仍带旧键，extra="forbid" 会直接拒绝加载、令整个
-        Thread 的新 Run 失败。映射规则：旧值非空且新字段缺省时接管，
-        其余情况仅丢弃旧键。
-        """
-        if isinstance(data, dict) and "candidate_revision_id" in data:
-            data = dict(data)
-            legacy = data.pop("candidate_revision_id")
-            if legacy is not None and data.get("working_revision_id") is None:
-                data["working_revision_id"] = legacy
-        return data
-
     @model_validator(mode="after")
     def _freeze_nested_fields(self) -> "RecoveryState":
         """递归冻结嵌套字段（复用 core 冻结规则）。

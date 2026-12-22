@@ -21,6 +21,10 @@
 from __future__ import annotations
 
 import json
+import logging
+from contextlib import contextmanager
+
+from pydantic import ValidationError
 
 from Agent.core.contracts import ErrorCode, utc_now
 from Agent.domain.planning_draft.planning import (
@@ -34,12 +38,71 @@ from Agent.runtime import HarnessRuntimeError
 
 from .connection import PersistenceConnectionPool
 
-__all__ = ["MySqlPlanningDraftStore"]
+__all__ = [
+    "MySqlPlanningDraftStore", "StorageDataError", "storage_row",
+    "rows_with_isolation",
+]
+
+_LOG = logging.getLogger(__name__)
 
 _DRAFT_COLUMNS = (
     "draft_id, thread_id, actor_user_id, status, requirements, "
     "manual_preferences, favorite_snapshot, version, created_at, updated_at"
 )
+
+
+class StorageDataError(HarnessRuntimeError):
+    """仓储存量行数据反序列化失败（存储数据损坏/旧词表残留）。
+
+    这是**存储数据错误**通道，不是请求校验：payload 恒为 500 ``TOOL_ERROR``
+    固定安全文案（见 ``api_v1.errors`` 专属 handler），不得伪装成 422
+    ``VALIDATION_ERROR``。列表读取逐行隔离跳过坏行；单行读取按本错误
+    整读失败。
+    """
+
+
+@contextmanager
+def storage_row(kind: str, row_id, raw_status=None):
+    """仓储行反序列化边界：可识别数据错误 → ``StorageDataError``。
+
+    只隔离**可识别的存储数据错误**（JSON/枚举词表/键缺失/域值对象校验），
+    并记录含行标识与原始状态的告警；结构性错误（如 SELECT 列数与解包
+    不匹配）是代码/部署错误，原样抛出，绝不吞掉。供本层各
+    ``_row_to_*`` 行转换函数统一使用。
+    """
+    try:
+        yield
+    except (ValueError, KeyError, ValidationError) as exc:
+        _raise_storage_data_error(kind, row_id, raw_status, exc)
+    except HarnessRuntimeError as exc:
+        if exc.error.code is not ErrorCode.VALIDATION_ERROR:
+            raise
+        _raise_storage_data_error(kind, row_id, raw_status, exc)
+
+
+def _raise_storage_data_error(kind: str, row_id, raw_status, exc: Exception) -> None:
+    """记录坏行告警（draft/revision 标识 + 原始状态，仅入日志不回显）并抛
+    ``StorageDataError``。"""
+    _LOG.warning(
+        "存储行反序列化失败（列表读取将跳过该行，单行读取整读拒绝）: "
+        "table=%s id=%r status=%r cause=%r",
+        kind, row_id, raw_status, exc,
+    )
+    raise StorageDataError.from_error(
+        code=ErrorCode.TOOL_ERROR, message="服务器内部错误", retryable=True,
+    ) from exc
+
+
+def rows_with_isolation(rows, convert):
+    """行级异常隔离列表装配：坏行（``StorageDataError``）跳过——告警已在
+    ``storage_row`` 边界记录；结构性/编程错误原样抛出，不吞。"""
+    models: list = []
+    for row in rows:
+        try:
+            models.append(convert(row))
+        except StorageDataError:
+            continue
+    return models
 
 
 def _err(code: ErrorCode, message: str, **details) -> HarnessRuntimeError:
@@ -73,25 +136,27 @@ def _preferences_from_storage(data, *, priority: str):
 
 
 def _row_to_draft(row) -> PlanningDraft:
+    # 结构投影（列数/顺序）在边界外：与 SELECT 不匹配是代码错误，不隔离。
     (draft_id, thread_id, actor_user_id, status, requirements,
      manual_preferences, favorite_snapshot, version, created_at,
      updated_at) = row
-    return PlanningDraft(
-        draft_id=draft_id,
-        thread_id=thread_id,
-        actor_user_id=actor_user_id,
-        status=PlanningDraftStatus(status),
-        requirements=PlanningRequirements.from_storage(json.loads(requirements)),
-        manual_preferences=_preferences_from_storage(
-            json.loads(manual_preferences), priority="manual"
-        ),
-        favorite_preferences=_preferences_from_storage(
-            json.loads(favorite_snapshot), priority="favorites"
-        ),
-        version=version,
-        created_at=_iso(created_at),
-        updated_at=_iso(updated_at),
-    )
+    with storage_row("planning_drafts", draft_id, status):
+        return PlanningDraft(
+            draft_id=draft_id,
+            thread_id=thread_id,
+            actor_user_id=actor_user_id,
+            status=PlanningDraftStatus(status),
+            requirements=PlanningRequirements.from_storage(json.loads(requirements)),
+            manual_preferences=_preferences_from_storage(
+                json.loads(manual_preferences), priority="manual"
+            ),
+            favorite_preferences=_preferences_from_storage(
+                json.loads(favorite_snapshot), priority="favorites"
+            ),
+            version=version,
+            created_at=_iso(created_at),
+            updated_at=_iso(updated_at),
+        )
 
 
 def _draft_row_values(draft: PlanningDraft) -> tuple:
@@ -207,7 +272,12 @@ class MySqlPlanningDraftStore:
         return draft
 
     def list_by_actor(self, actor_user_id: str) -> list[PlanningDraft]:
-        """当前用户全部草稿（更新时间倒序；bootstrap 摘要用）。"""
+        """当前用户全部草稿（更新时间倒序；bootstrap 摘要用）。
+
+        行级异常隔离：单条无法反序列化的坏行（如旧状态词表残留）记录
+        告警后跳过，不阻断整个列表/Bootstrap；编程错误（结构性不匹配）
+        不在此隔离范围，原样抛出。
+        """
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -216,7 +286,7 @@ class MySqlPlanningDraftStore:
                     (actor_user_id,),
                 )
                 rows = cur.fetchall()
-        return [_row_to_draft(row) for row in rows]
+        return rows_with_isolation(rows, _row_to_draft)
 
     def update(
         self, draft: PlanningDraft, *, expected_version: int

@@ -421,6 +421,32 @@ class TestPlanningBootstrap:
         ).json()
         assert before == after  # 不创建 Thread/Run/草稿
 
+    def test_storage_data_error_maps_500_not_422(self):
+        """仓储存量数据反序列化错误是服务器内部错误通道：500 ``TOOL_ERROR``
+        固定安全文案，不得伪装成请求校验 422（errors.py 收窄后的边界）。"""
+        from Agent.infrastructure.persistence.planning_store import StorageDataError
+
+        class CorruptStorageRepoStub:
+            """模拟仓储层抛出的存储数据错误（坏行整读失败通道）。"""
+
+            def list_by_actor(self, actor_user_id):
+                raise StorageDataError.from_error(
+                    code=ErrorCode.TOOL_ERROR, message="服务器内部错误",
+                    retryable=True,
+                )
+
+        app, _model, _provider = _build_app(
+            planning_repo=CorruptStorageRepoStub())
+        with TestClient(app) as client:
+            r = client.get("/api/v1/planning/bootstrap",
+                           headers=SessionIdentityProviderStub.cookie("u1"))
+        assert r.status_code == 500, r.text
+        body = r.json()
+        assert body["code"] == ErrorCode.TOOL_ERROR.value
+        assert body["message"] == "服务器内部错误"
+        assert body["retryable"] is True
+        assert body["details"] is None
+
 
 # ── 创建草稿（幂等 create-or-get） ───────────────────────────────────────
 

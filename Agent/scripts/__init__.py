@@ -8,6 +8,7 @@
 | ``prune_graph_stale_near_relations`` | 删除已不成立的 NEAR 邻近关系 |
 | ``sync_heritage_corpus`` | 知识语料索引的查看 / 同步 / 重建 / 下架 |
 | ``ops_log`` | 上述命令共用的运行留痕（``Agent/logs/ops/*.jsonl``） |
+| ``audit_runtime_lifecycle`` | 只读审计 Run/Checkpoint/报告生命周期异常；显式 ``--compact-checkpoint --apply`` 压实 checkpoint.db |
 | ``download_model`` | 下载本地嵌入模型 |
 
 约定：所有命令**默认只读预览**，写入必须显式 ``--apply``；命令不读取除

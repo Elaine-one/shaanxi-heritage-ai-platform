@@ -2,8 +2,7 @@
 """canonical 持久化 schema 治理。
 
 - 版本化迁移：``schema_migrations`` 表记录已应用版本；幂等（已应用即跳过）；
-  已应用的版本定义不可事后改写——历史库可能已按旧定义建表，改写会让同一
-  版本号在不同环境产生不同 schema；后续变更一律新增版本；
+  常规变更一律新增版本，不事后改写历史定义（退役清理例外见下）；
 - 前向安全分层：
   * 「仅建表」迁移：语句只允许 ``CREATE TABLE`` / ``CREATE INDEX`` /
     ``CREATE UNIQUE INDEX`` 开头，禁止 DROP/TRUNCATE/ALTER/RENAME/DELETE/
@@ -11,7 +10,12 @@
   * 「受限非破坏性加列」迁移：只允许单一动作形态
     ``ALTER TABLE <表> ADD COLUMN <列> <定义>``（无逗号、无第二动作、禁词
     同上），其余任何 ALTER 形态一律拒绝；
-- 不自动 drop/truncate/重建/回退任何表；不伪造迁移账目；
+  * 「已审阅退役清理」迁移：仅限已确认无任何读写方的退役列/表
+    （``DROP COLUMN`` / ``DROP TABLE IF EXISTS``），逐语句白名单放行、
+    不开放通用 DROP 权限；同时从建表定义中移除对应列/表（新库不再创建，
+    存量库经清理迁移删除），并以「列不存在则跳过该语句、仍如实落账」
+    guard 保证两类库双向幂等收敛；
+- 不自动 truncate/重建/回退任何表；不伪造迁移账目；
 - 列已存在时的兼容 guard：迁移可声明「执行前若某列已存在则跳过语句、
   仍如实落账」（``_SKIP_IF_COLUMN_EXISTS``）——用于旧库经人工对齐补列的
   场景；此检查只确认列存在，列定义一致性须另行核对。查询以 ``DATABASE()``
@@ -100,14 +104,15 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
                 KEY idx_events_thread (thread_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
             """,
-            # 六类 owner 之 5：Plan 聚合 + Revision 历史
+            # 六类 owner 之 5：Plan 聚合 + Revision 历史。
+            # 退役列（committed_revision_id/candidate_revision_id/
+            # committed_at）已随候选审批链退役从本定义移除：新库不再创建；
+            # 应用过旧版 v1 的存量库由 v38 清理迁移删除（见下方版本 38）。
             """
             CREATE TABLE plans (
                 plan_id VARCHAR(64) NOT NULL,
                 thread_id VARCHAR(64) NOT NULL,
                 owner_user_id VARCHAR(255) NOT NULL,
-                committed_revision_id VARCHAR(64) NULL,
-                candidate_revision_id VARCHAR(64) NULL,
                 PRIMARY KEY (plan_id),
                 KEY idx_plans_thread (thread_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
@@ -122,7 +127,6 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
                 status VARCHAR(32) NOT NULL,
                 created_by_user_id VARCHAR(255) NOT NULL,
                 created_at VARCHAR(64) NOT NULL,
-                committed_at VARCHAR(64) NULL,
                 PRIMARY KEY (revision_id),
                 KEY idx_revisions_plan (plan_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
@@ -497,6 +501,22 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             PRIMARY KEY (thread_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     """]),
+    # v38（已审阅退役清理）：候选审批链退役后的存量 schema 清理。
+    # plans.committed_revision_id / plans.candidate_revision_id /
+    # plan_revisions.committed_at 已确认无任何业务读写方；candidate_audit
+    # 仅存在于应用过旧版 v9（当时建表）的历史库。v1 建表定义已同步移除
+    # 退役列（新库不再创建）；本版本删除存量库的退役列/旧表——列不存在
+    # （新库或已人工清理）则按 guard 跳过该语句、仍如实落账，两类库
+    # 经同一版本落账后 schema 收敛一致。
+    (38, ["""
+        ALTER TABLE plans DROP COLUMN committed_revision_id
+    """, """
+        ALTER TABLE plans DROP COLUMN candidate_revision_id
+    """, """
+        ALTER TABLE plan_revisions DROP COLUMN committed_at
+    """, """
+        DROP TABLE IF EXISTS candidate_audit
+    """]),
 ]
 
 # 列已存在兼容 guard：版本 → (表名, 列名)。
@@ -531,6 +551,30 @@ _INDEX_GUARDS = {
     18: ("artifacts", "uq_artifact_revision_format", False),
     26: ("runtime_events", "uq_runtime_completion", True),
 }
+
+# 退役列清理 guard：版本 → 该版本允许 DROP 的 (表, 列) 集合。执行时逐语句
+# 解析 ``ALTER TABLE <表> DROP COLUMN <列>``，目标列不存在（新库已按移除
+# 后的定义建表，或存量库已人工清理）则跳过该语句、仍如实落账——清理
+# 迁移在"列已创建"与"列从未创建"两类库上双向幂等。guard 外的 DROP 目标
+# 不经此跳过（fail loudly），不放宽前向安全断言。
+_SKIP_IF_COLUMN_MISSING: dict[int, tuple[tuple[str, str], ...]] = {
+    38: (
+        ("plans", "committed_revision_id"),
+        ("plans", "candidate_revision_id"),
+        ("plan_revisions", "committed_at"),
+    ),
+}
+
+# 已审阅退役清理白名单：与 _SKIP_IF_COLUMN_MISSING 配套的精确语句集合。
+# 只放行逐字匹配的已审阅 DROP 语句，不开放通用 DROP 权限（新增清理目标
+# 必须同时登记两处并配齐 guard 与测试）。
+_RETIRED_SCHEMA_CLEANUPS = frozenset({
+    "ALTER TABLE PLANS DROP COLUMN COMMITTED_REVISION_ID",
+    "ALTER TABLE PLANS DROP COLUMN CANDIDATE_REVISION_ID",
+    "ALTER TABLE PLAN_REVISIONS DROP COLUMN COMMITTED_AT",
+    "DROP TABLE IF EXISTS CANDIDATE_AUDIT",
+})
+
 _C71_REPLACED_CONSTRAINT = "ALTER TABLE ARTIFACTS DROP INDEX UQ_ARTIFACT_REVISION_FORMAT"
 _TRANSCRIPT_CAPACITY_WIDENING = "ALTER TABLE TRANSCRIPT_MESSAGES MODIFY COLUMN CONTENT MEDIUMTEXT NULL"
 
@@ -544,6 +588,10 @@ _FORBIDDEN_PATTERN = re.compile(
 _ADD_COLUMN_SHAPE = re.compile(
     r"^ALTER TABLE ([A-Z0-9_]+) ADD COLUMN ([A-Z0-9_]+) (.+)$"
 )
+# 退役清理的 DROP COLUMN 形态（仅用于 guard 解析目标，非放行通道）。
+_DROP_COLUMN_SHAPE = re.compile(
+    r"^ALTER TABLE ([A-Z0-9_]+) DROP COLUMN ([A-Z0-9_]+)$"
+)
 # 受控加列语句中额外禁止的结构字符：逗号（多动作分隔）、分号（语句拼接）
 _ADD_COLUMN_FORBIDDEN_CHARS = (",", ";")
 
@@ -551,8 +599,11 @@ _ADD_COLUMN_FORBIDDEN_CHARS = (",", ";")
 def _assert_forward_safe(statements: list[str]) -> None:
     for stmt in statements:
         normalized = " ".join(stmt.split()).upper()
-        if normalized in {_C71_REPLACED_CONSTRAINT, _TRANSCRIPT_CAPACITY_WIDENING}:
+        if normalized in {_C71_REPLACED_CONSTRAINT,
+                          _TRANSCRIPT_CAPACITY_WIDENING}:
             continue  # 已审阅的约束替换白名单；不开放通用 DROP 权限
+        if normalized in _RETIRED_SCHEMA_CLEANUPS:
+            continue  # 已审阅的退役清理白名单；不开放通用 DROP 权限
         if normalized.startswith(_ALLOWED_PREFIXES):
             _assert_no_forbidden_tokens(normalized)
             continue
@@ -636,6 +687,9 @@ class SchemaMigrator:
         已应用版本幂等跳过；声明了列 guard 的版本，若目标列已存在
         （如旧库经一次性人工对齐补列）则跳过本版本语句、仍如实落账
         ——最终 schema 状态与正常执行等价，不伪造、不回退任何版本。
+        退役清理版本（``_SKIP_IF_COLUMN_MISSING``）按语句粒度反向跳过：
+        目标列已不存在（新库/已清理库）的 DROP 语句跳过、其余语句照常
+        执行，两类库落账后收敛一致。
         """
         self._ensure_history_table()
         applied: list[int] = []
@@ -648,6 +702,7 @@ class SchemaMigrator:
                 )
                 if cur.fetchone():
                     continue  # 已应用：幂等跳过
+                statements_to_run: list[str] = []
                 skip_statements = False
                 if version in _SKIP_IF_COLUMN_EXISTS:
                     table, column = _SKIP_IF_COLUMN_EXISTS[version]
@@ -661,8 +716,11 @@ class SchemaMigrator:
                     exists = bool(index_row and index_row[0])
                     skip_statements = exists == skip_when_exists
                 if not skip_statements:
-                    for stmt in statements:
-                        cur.execute(stmt)
+                    statements_to_run = self._filter_missing_column_drops(
+                        cur, version, list(statements),
+                    )
+                for stmt in statements_to_run:
+                    cur.execute(stmt)
                 cur.execute(
                     "INSERT INTO schema_migrations (version, applied_at) "
                     "VALUES (%s, UTC_TIMESTAMP(6))",
@@ -670,3 +728,26 @@ class SchemaMigrator:
                 )
             applied.append(version)
         return applied
+
+    def _filter_missing_column_drops(
+        self, cur, version: int, statements: list[str],
+    ) -> list[str]:
+        """退役列清理 guard：目标列已不存在的 DROP COLUMN 语句按语句粒度
+        跳过（仍落账）；目标不在本版本 guard 登记范围内的语句不受影响。"""
+        missing_guard = _SKIP_IF_COLUMN_MISSING.get(version)
+        if not missing_guard:
+            return statements
+        runnable: list[str] = []
+        for stmt in statements:
+            match = _DROP_COLUMN_SHAPE.match(" ".join(stmt.split()).upper())
+            target = (
+                (match.group(1).lower(), match.group(2).lower()) if match else None
+            )
+            if (
+                target is not None
+                and target in missing_guard
+                and not self._column_exists(cur, *target)
+            ):
+                continue  # 列从未创建或已清理：跳过该语句，仍如实落账
+            runnable.append(stmt)
+        return runnable

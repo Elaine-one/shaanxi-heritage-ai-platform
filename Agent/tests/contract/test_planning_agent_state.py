@@ -274,7 +274,7 @@ def test_delivery_gate_is_the_only_report_eligibility_owner():
     create(store, {"departure_location": "西安市", "travel_days": 2})
     empty = working_view(store._draft, None, None, None)
     assert empty["delivery"]["can_generate_report"] is False
-    assert empty["delivery"]["phase"] == "collecting"
+    assert "phase" not in empty["delivery"]
     assert empty["delivery"]["blockers"][0]["code"] == "working_revision_missing"
     # 缺预算只是 advisory：不阻止“具备工作稿后”的生成。
     assert any(item["label"] == "全程总预算范围"
@@ -291,7 +291,7 @@ def test_delivery_gate_is_the_only_report_eligibility_owner():
     plan = SimpleNamespace(plan_id="plan-1", latest_report_id=None)
     ready = working_view(store._draft, plan, revision, itinerary)
     assert ready["delivery"]["can_generate_report"] is True
-    assert ready["delivery"]["phase"] == "candidate"
+    assert "phase" not in ready["delivery"]
     assert ready["delivery"]["revision_id"] == "rev-1"
     assert ready["delivery"]["activity_count"] == 1
     assert any(item["label"] == "全程总预算范围"

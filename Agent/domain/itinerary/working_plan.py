@@ -474,7 +474,6 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
              "partial": "部分日期已安排", "ready": "全部日期已安排"}[state]),
         "report_readiness": report_readiness,
         "can_generate_report": not blockers,
-        "phase": "candidate" if not blockers else "collecting",
         "revision_id": revision.revision_id if revision else None,
         "requirements_version": draft.version,
         "planned_days": day_indices,

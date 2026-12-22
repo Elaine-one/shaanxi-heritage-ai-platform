@@ -23,6 +23,7 @@ from Agent.runtime import HarnessRuntimeError
 from Agent.core.contracts import ErrorCode
 
 from .connection import PersistenceConnectionPool
+from .planning_store import rows_with_isolation, storage_row
 
 __all__ = ["MySqlPlanStore"]
 
@@ -44,30 +45,34 @@ def _dump(value) -> str:
 
 
 def _row_to_plan(row) -> Plan:
+    # 结构投影（列数/顺序）在边界外：与 SELECT 不匹配是代码错误，不隔离。
     (plan_id, thread_id, owner_user_id,
      working_revision_id, latest_report_id) = row
-    return Plan(
-        plan_id=plan_id,
-        thread_id=thread_id,
-        owner_user_id=owner_user_id,
-        working_revision_id=working_revision_id,
-        latest_report_id=latest_report_id,
-    )
+    with storage_row("plans", plan_id):
+        return Plan(
+            plan_id=plan_id,
+            thread_id=thread_id,
+            owner_user_id=owner_user_id,
+            working_revision_id=working_revision_id,
+            latest_report_id=latest_report_id,
+        )
 
 
 def _row_to_revision(row) -> PlanRevision:
+    # 结构投影（列数/顺序）在边界外：与 SELECT 不匹配是代码错误，不隔离。
     (revision_id, plan_id, thread_id, based_on_revision_id, payload, status,
      created_by_user_id, created_at) = row
-    return PlanRevision(
-        revision_id=revision_id,
-        plan_id=plan_id,
-        thread_id=thread_id,
-        based_on_revision_id=based_on_revision_id,
-        payload=json.loads(payload),
-        status=RevisionStatus(status),
-        created_by_user_id=created_by_user_id,
-        created_at=created_at,
-    )
+    with storage_row("plan_revisions", revision_id, status):
+        return PlanRevision(
+            revision_id=revision_id,
+            plan_id=plan_id,
+            thread_id=thread_id,
+            based_on_revision_id=based_on_revision_id,
+            payload=json.loads(payload),
+            status=RevisionStatus(status),
+            created_by_user_id=created_by_user_id,
+            created_at=created_at,
+        )
 
 
 class MySqlPlanStore:
@@ -154,7 +159,7 @@ class MySqlPlanStore:
             "WHERE thread_id = %s AND owner_user_id = %s ORDER BY plan_id",
             (thread_id, actor_user_id),
         )
-        return [_row_to_plan(row) for row in cur.fetchall()]
+        return rows_with_isolation(cur.fetchall(), _row_to_plan)
 
     # ---- 协议方法 ---------------------------------------------------------
 
@@ -238,7 +243,7 @@ class MySqlPlanStore:
                     (actor_user_id,),
                 )
                 rows = cur.fetchall()
-        return [_row_to_plan(row) for row in rows]
+        return rows_with_isolation(rows, _row_to_plan)
 
     def list_plans_by_thread(self, thread_id: str, actor_user_id: str) -> list[Plan]:
         """归属指定 Thread 且 owner 一致的 Plan。
@@ -254,10 +259,15 @@ class MySqlPlanStore:
                     (thread_id, actor_user_id),
                 )
                 rows = cur.fetchall()
-        return [_row_to_plan(row) for row in rows]
+        return rows_with_isolation(rows, _row_to_plan)
 
 
     def list_revisions(self, plan_id: str, actor_user_id: str) -> list[PlanRevision]:
+        """Revision 历史（时间升序）。
+
+        行级异常隔离：单条无法反序列化的坏行（如旧状态词表残留/损坏
+        payload）告警后跳过，不阻断整个历史读取；编程错误原样抛出。
+        """
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 plan = self._fetch_plan_read(cur, plan_id)
@@ -273,6 +283,6 @@ class MySqlPlanStore:
                     (plan_id,),
                 )
                 rows = cur.fetchall()
-        return [_row_to_revision(row) for row in rows]
+        return rows_with_isolation(rows, _row_to_revision)
 
 

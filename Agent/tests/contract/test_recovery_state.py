@@ -27,21 +27,22 @@ class TestRecoveryStateSchema:
         base.update(overrides)
         return RecoveryState(**base)
 
-    def test_legacy_checkpoint_json_with_old_candidate_key_loads(self):
-        """旧 checkpoint JSON（含已更名的 candidate 键，含 null）可加载：
-        非空旧值映射到 working_revision_id，null 旧值仅丢弃不报错。"""
+    def test_legacy_candidate_key_no_longer_accepted(self):
+        """旧 ``candidate_revision_id`` 键不再被接受（兼容映射已随旧
+        checkpoint 数据清理退役）：旧键（含 null 值）按 extra="forbid"
+        一律拒绝，不再静默映射/丢弃——残留旧键的 checkpoint 必须显式
+        失败，而非被无声改写。"""
         tid = new_thread_id()
-        raw = {
-            "thread_id": tid,
-            "candidate_revision_id": "rev-legacy",
-            "pending_interaction_id": "int-z",
-        }
-        loaded = RecoveryState.model_validate(raw)
-        assert loaded.working_revision_id == "rev-legacy"
-        assert loaded.pending_interaction_id == "int-z"
-        raw_null = {"thread_id": tid, "candidate_revision_id": None}
-        loaded_null = RecoveryState.model_validate(raw_null)
-        assert loaded_null.working_revision_id is None
+        with pytest.raises(ValidationError):
+            RecoveryState.model_validate({
+                "thread_id": tid,
+                "candidate_revision_id": "rev-legacy",
+                "pending_interaction_id": "int-z",
+            })
+        with pytest.raises(ValidationError):
+            RecoveryState.model_validate(
+                {"thread_id": tid, "candidate_revision_id": None}
+            )
 
     def test_continuation_fields(self):
         s = self._state(
