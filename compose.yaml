@@ -1,9 +1,13 @@
-# Full stack for local development and demos:
-#   docker compose up --build
-# Web entry: http://localhost  (nginx -> frontend, Django, Agent)
-# Infrastructure credentials are centralized in the root .env (see
-# .env.example) and injected by compose; app credentials stay in
-# Agent/.env and backend/.env (never committed).
+# Shared service definitions for the Shaanxi heritage stack.
+#
+# Deployment (immutable images, no source mounts):
+#   docker compose -f compose.yaml -f compose.deploy.yaml up -d
+# Development (source mounts + dev build targets):
+#   docker compose -f compose.yaml -f compose.dev.yaml up --build
+#
+# Infrastructure credentials come from the root .env (see .env.example);
+# application credentials stay in Agent/.env and backend/.env (never committed).
+# This base file deliberately has no source bind mounts and no debug ports.
 
 name: shaanxi-heritage
 
@@ -25,8 +29,6 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?根 .env 未设置 MYSQL_ROOT_PASSWORD}
       MYSQL_APP_USER: ${MYSQL_APP_USER:-heritage}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?根 .env 未设置 MYSQL_APP_PASSWORD}
-    ports:
-      - "127.0.0.1:3307:3306"  # host-local only; 3306 stays with the host
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
@@ -50,8 +52,6 @@ services:
     restart: unless-stopped
     logging: *default-logging
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?根 .env 未设置 REDIS_PASSWORD}"]
-    ports:
-      - "127.0.0.1:6379:6379"
 
   neo4j:
     image: neo4j:5
@@ -59,9 +59,6 @@ services:
     logging: *default-logging
     environment:
       NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?根 .env 未设置 NEO4J_PASSWORD}
-    ports:
-      - "127.0.0.1:7687:7687"
-      - "127.0.0.1:7474:7474"
     volumes:
       - neo4j-data:/data
 
@@ -73,9 +70,6 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?根 .env 未设置 MINIO_ROOT_PASSWORD}
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
     volumes:
       - minio-data:/data
 
@@ -99,13 +93,8 @@ services:
       - backend-staticfiles:/writable/staticfiles
 
   agent:
+    image: ${AGENT_IMAGE:-shaanxi-heritage-agent:latest}
     logging: *default-logging
-    build:
-      context: .
-      dockerfile: docker/agent.Dockerfile
-      args:
-        # Full retrieval (BGE/Chroma) by default; set 0 for a slim image.
-        INSTALL_KNOWLEDGE: ${INSTALL_KNOWLEDGE:-1}
     restart: unless-stopped
     env_file:
       - Agent/.env
@@ -136,8 +125,6 @@ services:
       - ./Agent/logs:/app/Agent/logs
       - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
       - ${HERITAGE_PRIVATE_DIR:-./private-data}/eval:/private/eval:ro
-    ports:
-      - "127.0.0.1:8011:8010"  # direct agent access for debugging
     depends_on:
       mysql:
         condition: service_healthy
@@ -148,17 +135,17 @@ services:
       init-permissions:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "/app/Agent/.venv/bin/python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=5).status == 200 else 1)"]
+      # PATH 在 production（/app/Agent/.venv/bin）与 dev（/opt/agent-venv/bin）
+      # 两个 target 都指向已安装的虚拟环境。
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=5).status == 200 else 1)"]
       interval: 15s
       timeout: 5s
       retries: 10
       start_period: 60s
 
   backend:
+    image: ${BACKEND_IMAGE:-shaanxi-heritage-backend:latest}
     logging: *default-logging
-    build:
-      context: .
-      dockerfile: docker/backend.Dockerfile
     restart: unless-stopped
     env_file:
       - backend/.env
@@ -185,8 +172,6 @@ services:
       DISABLE_LOGIN_RATE_LIMIT: "${DISABLE_LOGIN_RATE_LIMIT:-False}"
       HERITAGE_TRUST_PROXY_SSL: "1"
       HERITAGE_SECURE_COOKIES: "1"
-    ports:
-      - "127.0.0.1:8001:8000"  # direct backend access for debugging
     # media 与宿主机同一目录(nginx 只读挂载同一路径对外服务);logs 落宿主机目录;
     # staticfiles 为命名卷,启动时 collectstatic 填充后由 nginx 只读服务。
     volumes:
@@ -217,29 +202,16 @@ services:
         condition: service_completed_successfully
 
   nginx:
+    image: ${NGINX_IMAGE:-shaanxi-heritage-nginx:latest}
     logging: *default-logging
-    image: nginx:1.27-alpine
     restart: unless-stopped
     volumes:
-      - ./docker/nginx/default.conf:/etc/nginx/nginx.conf:ro
-      - ./docker/nginx/locations.conf:/etc/nginx/locations.conf:ro
+      # 配置、访客站点、管理后台与错误页已烘入镜像；运行时仅挂载证书、
+      # 后端静态文件卷与媒体目录。开发态由 compose.dev.yaml 改用宿主前端目录。
       - ./docker/nginx/certs:/etc/nginx/certs:ro
-      # 仅挂载站点入口和浏览器资源，测试、样稿与本地文件留在宿主机。
-      - ./frontend/index.html:/srv/frontend/index.html:ro
-      - ./frontend/pages:/srv/frontend/pages:ro
-      - ./frontend/css:/srv/frontend/css:ro
-      - ./frontend/js:/srv/frontend/js:ro
-      - ./frontend/lib:/srv/frontend/lib:ro
       - backend-staticfiles:/srv/backend-staticfiles:ro
       - ./backend/media:/srv/backend-media:ro
-      - ./backend/admin_static:/srv/admin-static:ro
-      - ./html:/srv/errors:ro
       - nginx-logs:/var/log/nginx
-    # 仅本机可达(本机部署定位):Docker Desktop 下绑回环是唯一可靠的来源限制,
-    # nginx 内的 allow 名单为纵深第二层(见 docker/nginx/locations.conf)。
-    ports:
-      - "127.0.0.1:80:80"
-      - "127.0.0.1:443:443"
     depends_on:
       agent:
         condition: service_started

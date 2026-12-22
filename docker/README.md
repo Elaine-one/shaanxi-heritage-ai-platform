@@ -1,0 +1,62 @@
+# Docker 与运行环境
+
+本目录把**开发环境**和**部署环境**分开，避免把源码挂载带进部署，也避免为了改一行代码重建 Agent 镜像。
+
+## 文件布局
+
+```text
+compose.yaml                 共享基础：服务、依赖、健康检查、数据卷；只引用镜像，不挂源码、不开调试端口
+compose.dev.yaml             开发叠加：复用运行时镜像、源码 bind mount、调试端口、宿主前端挂载
+compose.deploy.yaml          部署叠加：镜像运行、restart: always、仅暴露 nginx 80/443
+docker/
+  agent/Dockerfile           Agent 运行时镜像（依赖层可按锁文件缓存）
+  backend/Dockerfile         Django 运行时镜像
+  nginx/
+    Dockerfile               生产 nginx 镜像：烘入配置、访客前端、错误页、管理端构建产物
+    Dockerfile.dockerignore  nginx 构建上下文白名单
+    default.conf             nginx 主配置
+    locations.conf           路由规则
+    certs/                   本地自签证书（运行时只读挂载）
+  mysql/init/                首次建库脚本
+  init-permissions.sh        启动前准备可写目录属主
+```
+
+## 开发环境
+
+开发态是混合模式：所有服务复用已构建的运行时镜像，Agent / Backend 源码通过 bind mount 挂入容器，nginx 挂载宿主前端与配置。源码改动无需重建 12.8 GB 的 Agent 镜像。
+
+```bash
+(cd admin-frontend && npm ci && npm run build)
+bash scripts/generate-local-cert.sh
+docker compose -f compose.yaml -f compose.dev.yaml up
+```
+
+- Agent 源码按子目录挂载到 `/app/Agent/...`，保留镜像内 `/app/Agent/.venv`，源码改动不需要重建镜像。
+- Backend 源码按 `manage.py` / `heritage_project` / `heritage_api` 挂载，保留镜像内 `/app/backend/.venv`。
+- nginx 使用官方 `nginx:1.27-alpine`，宿主 `frontend/`、nginx 配置、错误页、管理端构建产物以只读方式挂载，改前端刷新即可见。
+- 仅开发叠加暴露 MySQL `3307`、Redis `6379`、Neo4j `7474/7687`、MinIO `9000/9001`、Agent `8011`、Backend `8001`。
+- 修改 Python 依赖（`pyproject.toml` / `uv.lock`）后需要重建对应运行时镜像；仅改源码不需要重建镜像（Agent 需重启容器，Backend 由 runserver 自动重载）。新增 Agent 顶层模块目录时需同步 `compose.dev.yaml` 挂载列表。
+
+## 部署环境
+
+部署态只使用不可变镜像，不挂载任何源码，也不暴露数据库/Agent/Backend 调试端口。
+
+```bash
+# 先在 CI 或构建机构建并推送带版本 tag 的镜像
+docker build -f docker/agent/Dockerfile -t shaanxi-heritage-agent:latest .
+docker build -f docker/backend/Dockerfile -t shaanxi-heritage-backend:latest .
+(cd admin-frontend && npm ci && npm run build)
+docker build -f docker/nginx/Dockerfile -t shaanxi-heritage-nginx:latest .
+
+# 服务器上只拉镜像并启动
+docker compose -f compose.yaml -f compose.deploy.yaml up -d
+```
+
+- 镜像可通过 `AGENT_IMAGE`、`BACKEND_IMAGE`、`NGINX_IMAGE` 固定到具体版本 tag，避免服务器上漂移。
+- `docker/nginx/Dockerfile` 需要 `backend/admin_static/` 已由管理端构建生成；仓库不提交该构建产物。
+- 运行时仅挂载证书、数据目录、日志和 `backend-staticfiles` 卷；nginx 配置、访客前端、错误页、管理端静态资源都在镜像内。
+- 部署默认只绑定 `127.0.0.1:80/443`；如需对外监听，设置 `HERITAGE_BIND_ADDRESS=0.0.0.0`，并自行配置防火墙/反向代理。
+
+## 本地镜像重建说明
+
+Agent 镜像包含知识检索依赖（torch / CUDA / Chroma），完整重建耗时较长。仅修改业务代码时应使用开发态源码挂载；只有依赖或发布版本变化时才重建生产镜像。旧镜像可保留为 `shaanxi-heritage-agent:<old-tag>` 以便回滚。

@@ -1,0 +1,32 @@
+# Deployment overlay: consumes immutable images only (no build contexts, no
+# source bind mounts, no database/agent/backend debug ports).
+#
+#   docker compose -f compose.yaml -f compose.deploy.yaml up -d
+#
+# Image tags can be pinned via AGENT_IMAGE / BACKEND_IMAGE / NGINX_IMAGE.
+services:
+  mysql:
+    restart: always
+
+  redis:
+    restart: always
+
+  neo4j:
+    restart: always
+
+  minio:
+    restart: always
+
+  agent:
+    restart: always
+
+  backend:
+    restart: always
+
+  nginx:
+    restart: always
+    # Only the TLS entrypoint is published in deployment. Bind address is
+    # overridable for hosts that terminate traffic differently.
+    ports:
+      - "${HERITAGE_BIND_ADDRESS:-127.0.0.1}:80:80"
+      - "${HERITAGE_BIND_ADDRESS:-127.0.0.1}:443:443"

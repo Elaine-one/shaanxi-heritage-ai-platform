@@ -34,7 +34,7 @@ from Agent.runtime.profile import heritage_qa_policy
 #: - Django：backend/heritage_api/api/canonical_proxy.py
 #:   `_KNOWLEDGE_ANSWER_READ_TIMEOUT_SECONDS = 100`（非流式分支）；
 #:   SSE 分支 read=None（长连接流式，不按 HTTP 读取超时截断）。
-#: - gunicorn：docker/backend.Dockerfile `--timeout 120`。
+#: - gunicorn：docker/backend/Dockerfile `--timeout 120`。
 #: - nginx：docker/nginx/locations.conf `proxy_read_timeout 300s`。
 #: 前端 AbortController 110_000ms 略高于本层 90s，使服务端先产出 task_deadline
 #: 文案，而不是浏览器先断开；不要在本模块硬编码上层数值，测试读真实来源。

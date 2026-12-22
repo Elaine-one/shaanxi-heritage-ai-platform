@@ -30,6 +30,8 @@ jobs:
             git check-ignore -q "$path"
           done
           docker compose config --quiet
+          docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+          docker compose -f compose.yaml -f compose.deploy.yaml config --quiet
       - name: Check local certificate setup on fresh and partial directories
         run: |
           certs="$(mktemp -d)"

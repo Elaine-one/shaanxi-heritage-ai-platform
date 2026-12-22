@@ -42,7 +42,7 @@ def test_qa_deadline_chain_is_strictly_increasing():
     )
     gunicorn = _search(
         r'"--timeout"\s*,\s*"(\d+)"',
-        _read("docker/backend.Dockerfile"),
+        _read("docker/backend/Dockerfile"),
         label="gunicorn worker timeout",
     )
     nginx = _search(

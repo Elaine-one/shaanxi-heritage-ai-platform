@@ -1,0 +1,93 @@
+# Development overlay: reuse the built runtime images, bind-mount source
+# subdirectories individually (so the baked venvs stay visible), mount the
+# frontend/nginx config from the host, and expose debug ports.
+#
+#   docker compose -f compose.yaml -f compose.dev.yaml up
+#
+services:
+  mysql:
+    ports:
+      - "127.0.0.1:3307:3306"
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  neo4j:
+    ports:
+      - "127.0.0.1:7687:7687"
+      - "127.0.0.1:7474:7474"
+
+  minio:
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+
+  agent:
+    # Reuse the already-built runtime image; source subdirectories are mounted
+    # below, so code changes never require rebuilding the 12.8 GB Agent image.
+    image: ${AGENT_IMAGE:-shaanxi-heritage-agent:latest}
+    volumes:
+      # Mount source directories individually so the baked /app/Agent/.venv stays visible.
+      - ./Agent/__init__.py:/app/Agent/__init__.py
+      - ./Agent/api_v1:/app/Agent/api_v1
+      - ./Agent/bootstrap:/app/Agent/bootstrap
+      - ./Agent/context:/app/Agent/context
+      - ./Agent/core:/app/Agent/core
+      - ./Agent/domain:/app/Agent/domain
+      - ./Agent/infrastructure:/app/Agent/infrastructure
+      - ./Agent/knowledge:/app/Agent/knowledge
+      - ./Agent/observability:/app/Agent/observability
+      - ./Agent/orchestration:/app/Agent/orchestration
+      - ./Agent/personalization:/app/Agent/personalization
+      - ./Agent/prompts:/app/Agent/prompts
+      - ./Agent/runtime:/app/Agent/runtime
+      - ./Agent/scripts:/app/Agent/scripts
+      - ./Agent/threads:/app/Agent/threads
+      - ./Agent/tools:/app/Agent/tools
+      - ./Agent/skills:/app/Agent/skills:ro
+      - ./shared:/app/shared
+      - ./Agent/data:/app/Agent/data
+      - ./Agent/logs:/app/Agent/logs
+      - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
+      - ${HERITAGE_PRIVATE_DIR:-./private-data}/eval:/private/eval:ro
+    ports:
+      - "127.0.0.1:8011:8010"  # direct agent access for debugging
+
+  backend:
+    image: ${BACKEND_IMAGE:-shaanxi-heritage-backend:latest}
+    volumes:
+      # Mount source directories individually so the baked /app/backend/.venv stays visible.
+      - ./backend/manage.py:/app/backend/manage.py
+      - ./backend/heritage_project:/app/backend/heritage_project
+      - ./backend/heritage_api:/app/backend/heritage_api
+      - ./backend/static:/app/backend/static:ro
+      - ./shared:/app/shared
+      - ./backend/media:/app/backend/media
+      - ./backend/logs:/app/backend/logs
+      - backend-staticfiles:/app/backend/staticfiles
+      - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
+    ports:
+      - "127.0.0.1:8001:8000"  # direct backend access for debugging
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+      python manage.py collectstatic --noinput &&
+      python manage.py runserver 0.0.0.0:8000"
+
+  nginx:
+    # Dev uses stock nginx with host-mounted config/frontend so edits are visible
+    # without rebuilding the production nginx image.
+    image: nginx:1.27-alpine
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/locations.conf:/etc/nginx/locations.conf:ro
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+      - ./frontend:/srv/frontend:ro
+      - backend-staticfiles:/srv/backend-staticfiles:ro
+      - ./backend/media:/srv/backend-media:ro
+      - ./backend/admin_static:/srv/admin-static:ro
+      - ./html:/srv/errors:ro
+      - nginx-logs:/var/log/nginx
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"

@@ -1,0 +1,8 @@
+# Nginx image only needs nginx config, visitor frontend, error pages and the
+# built admin console. Everything else (source, secrets, local data) stays out.
+**
+!docker/nginx/default.conf
+!docker/nginx/locations.conf
+!frontend/**
+!html/**
+!backend/admin_static/**
