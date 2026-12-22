@@ -22,15 +22,17 @@ docker/
 ```
 
 说明：MinIO 使用官方镜像与命名卷 `shaanxi-heritage_minio-data`，没有自定义配置文件；
-`heritage-reports` bucket 由 Agent 首次使用时创建，报告归档对象保存在该卷中，不在仓库目录内。
+`heritage-reports` bucket 由 Agent 首次使用时创建，报告对象保存在该卷中，不在仓库目录内。
 
 ## 开发环境
 
-开发态是混合模式：所有服务复用已构建的运行时镜像，Agent / Backend 源码通过 bind mount 挂入容器，nginx 挂载宿主前端与配置。源码改动无需重建 12.8 GB 的 Agent 镜像。
+开发态是混合模式：所有服务复用本机构建的运行时镜像，Agent / Backend 源码通过 bind mount 挂入容器，nginx 挂载宿主前端与配置。源码改动复用运行时镜像。
 
 ```bash
 (cd admin-frontend && npm ci && npm run build)
 bash scripts/generate-local-cert.sh
+# 首次准备或依赖变更时构建，复用本机缓存；日常启动跳过此步
+docker compose -f compose.yaml -f compose.dev.yaml build agent backend
 docker compose -f compose.yaml -f compose.dev.yaml up
 ```
 
@@ -60,6 +62,12 @@ docker compose -f compose.yaml -f compose.deploy.yaml up -d
 - 运行时仅挂载证书、数据目录、日志和 `backend-staticfiles` 卷；nginx 配置、访客前端、错误页、管理端静态资源都在镜像内。
 - 部署默认只绑定 `127.0.0.1:80/443`；如需对外监听，设置 `HERITAGE_BIND_ADDRESS=0.0.0.0`，并自行配置防火墙/反向代理。
 
-## 本地镜像重建说明
+## 构建与传输
 
-Agent 镜像包含知识检索依赖（torch / CUDA / Chroma），完整重建耗时较长。仅修改业务代码时应使用开发态源码挂载；只有依赖或发布版本变化时才重建生产镜像。旧镜像可保留为 `shaanxi-heritage-agent:<old-tag>` 以便回滚。
+日常开发使用本地镜像和源码挂载。只有首次准备、依赖变更或制作发布版本时才构建，
+默认复用已有基础镜像与构建缓存。CI 运行测试和打包输入检查，不发布完整业务镜像。
+部署使用带版本标识的镜像，更新时只传输变化层。
+
+新报告正文写入私有 MinIO，数据库记录对象位置、摘要、版本和可编辑章节。
+上传或校验失败时不发布新版本，上一版仍可读取。旧 SQL 正文保持兼容读取。
+部署升级时须同时更新报告读写服务，并备份 MySQL 与 MinIO。
