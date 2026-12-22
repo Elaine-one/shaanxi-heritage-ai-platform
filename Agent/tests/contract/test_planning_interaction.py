@@ -197,6 +197,93 @@ class TestPlanningAnswerSink:
         asyncio.run(sink(_Harness(None), "r1", "自驾", _ACTOR))
         assert store.writes == []
 
+
+class TestWorkingPlanReconcileAfterAnswer:
+    """Ask 答案回写需求后同样做起工作稿影响核对（与 update_draft 同源）。"""
+
+    def test_single_answer_invokes_reconciler_with_previous_and_updated(self):
+        base = _draft()
+        store = _Store(base)
+        calls = []
+
+        def reconcile(**kwargs):
+            calls.append(kwargs)
+            return {"status": "reconciled"}
+
+        sink = build_interaction_answer_sink(
+            store, working_plan_reconciler=reconcile)
+        outcome = asyncio.run(sink(
+            _Harness(_interaction("travel_mode", ["自驾", "公共交通"])),
+            "r1", "自驾", _ACTOR,
+        ))
+        assert outcome == {"status": "reconciled"}
+        assert len(calls) == 1
+        assert calls[0]["previous_draft"] is base
+        assert calls[0]["draft"].version == base.version + 1
+        assert calls[0]["actor_user_id"] == _ACTOR
+        assert calls[0]["thread_id"] == _THREAD
+
+    def test_batch_answers_invoke_reconciler_once_after_atomic_update(self):
+        base = _draft()
+        store = _Store(base)
+        calls = []
+
+        def reconcile(**kwargs):
+            calls.append(kwargs)
+            return {"status": "reconciled"}
+
+        sink = build_interaction_answer_sink(
+            store, working_plan_reconciler=reconcile)
+        interaction = _batch_interaction([
+            {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+             "options": ["自驾", "公共交通"]},
+            {"id": "days", "prompt": "玩几天？", "field": "travel_days"},
+        ])
+        outcome = asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
+            {"id": "mode", "answer": "自驾"},
+            {"id": "days", "answer": "5"},
+        )))
+        assert outcome == {"status": "reconciled"}
+        assert len(store.writes) == 1
+        assert len(calls) == 1
+        assert calls[0]["draft"].requirements.value_of("travel_days") == 5
+
+    def test_reconciler_failure_does_not_undo_answer_write(self):
+        store = _Store(_draft())
+
+        def reconcile(**kwargs):
+            raise RuntimeError("plan store down")
+
+        sink = build_interaction_answer_sink(
+            store, working_plan_reconciler=reconcile)
+        outcome = asyncio.run(sink(
+            _Harness(_interaction("travel_mode", ["自驾", "公共交通"])),
+            "r1", "自驾", _ACTOR,
+        ))
+        assert outcome["status"] == "needs_itinerary_review"
+        assert outcome["reason"] == "RuntimeError"
+        assert len(store.writes) == 1
+        assert store.writes[0][0].requirements.value_of("travel_mode") == "self_driving"
+
+    def test_structural_answer_returns_review_outcome_for_resume_context(self):
+        store = _Store(_draft())
+
+        def reconcile(**kwargs):
+            return {
+                "status": "needs_itinerary_review",
+                "review_fields": ["travel_days"], "changed_fields": ["travel_days"],
+                "requirements_version": kwargs["draft"].version,
+                "next_step": "读取当前工作稿并局部调整保存。",
+            }
+
+        sink = build_interaction_answer_sink(
+            store, working_plan_reconciler=reconcile)
+        outcome = asyncio.run(sink(
+            _Harness(_interaction("travel_days")), "r1", "5", _ACTOR,
+        ))
+        assert outcome["status"] == "needs_itinerary_review"
+        assert outcome["review_fields"] == ["travel_days"]
+
 def _batch_interaction(questions):
     """批量现场：顶层 options 为空（与真实批量载荷一致，题目各自带 options）。"""
     return InteractionRequest.create(

@@ -284,6 +284,41 @@ class TestExplicitRequirementBoundary:
             assert req.entries[field]["basis"] == "model_assumption"
         assert "系统推测" in "".join(out["summary"])
 
+    def test_prior_ask_answers_stay_user_input_in_later_round(self):
+        """多轮 Ask 后才落草稿：早前轮次的用户回答不降级（回归）。
+
+        真实场景：第一轮 Ask（出发地/天数/方式/人数/人群）回答后草稿
+        尚未建立，第二轮 Ask 回答后模型才调 update_draft——证据域必须
+        是 Run 级累积的全部用户原话，否则用户明确条件会被误降级成
+        "系统推测"（inferred/model_assumption）。
+        """
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        first_round = (
+            "1. 你打算从哪里出发？\n回答：北京\n\n"
+            "2. 想玩几天？\n回答：6天\n\n"
+            "3. 偏好哪种出行方式？\n回答：公共交通\n\n"
+            "4. 几个人出行，和谁一起？\n回答：一个人")
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"departure_location": "北京", "travel_days": 6,
+                    "travel_mode": "public_transport", "companion_count": 1,
+                    "companion_group": "solo"},
+            actor_user_id="u1",
+            execution_context={
+                "_user_evidence_texts": ["我想规划一趟旅行", first_round],
+                "_original_user_input": "我想规划一趟旅行",
+                "_user_input": "美食、1W够吗、轻松悠闲",
+            },
+        ))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        for field in ("departure_location", "travel_days", "travel_mode",
+                      "companion_count", "companion_group"):
+            assert req.source_of(field) == "user_input", field
+        assert req.entries["departure_location"]["value"] == "北京"
+
     def test_negated_value_submission_is_still_rejected(self):
         """用户明确否定过的值提交 → 仍整体拒绝（不降级、不冒名）。"""
         draft = _make_draft()
@@ -470,6 +505,59 @@ class TestExplicitRequirementBoundary:
         assert out["ok"] is True
         assert store._draft.requirements.value_of("interests") == ("crafts",)
         assert store._draft.requirements.source_of("interests") == "user_input"
+
+    def test_budget_shorthand_units_match_normalized_amount_as_user_input(self):
+        """真实样本「1W预算吧」：1W/1w/1万/一万 与 1万元 归一为同一金额。"""
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+
+        for spoken, submitted in (
+            ("1W预算吧", "1万元"), ("1w预算吧", "10000"),
+            ("预算一万", "1万元"), ("预算 1.5 万", "15000"),
+            ("预算一万五", "1.5万元"), ("预算 1万5", "1.5万元"),
+            ("预算三千五", "3500"), ("预算两千五", "2500"),
+            ("预算一百五", "150"), ("预算三千五百", "3500"),
+            ("预算不超过1万", "1万元"), ("预算别超过1万", "10000"),
+            ("预算控制在1万", "1万元"), ("预算一万以内", "1万元"),
+        ):
+            assert field_evidence_state(
+                "budget_range", submitted, spoken) == "explicit", (spoken, submitted)
+        # 1万5 = 15000，不可被截断成 1万 = 10000 而误判用户确认。
+        assert field_evidence_state(
+            "budget_range", "1万元", "预算 1万5") != "explicit"
+        # 后缀否定同样拒绝（与时间意图公共否定语义一致）。
+        for spoken in ("预算1万不行", "预算1万不要"):
+            assert field_evidence_state(
+                "budget_range", "1万元", spoken) == "negated", spoken
+        draft = _make_draft()
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"budget_range": "1万元"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "1W预算吧"},
+        ))
+        assert out["ok"] is True
+        assert store._draft.requirements.entries["budget_range"] == {
+            "value": "1万元", "source": "user_input"}
+        assert "系统推测" not in "".join(out["summary"])
+
+    def test_pace_spoken_aliases_count_as_explicit_user_input(self):
+        """真实样本「节奏轻松」：口语同义表达归一到同一受控值，不标系统推测。"""
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+
+        assert field_evidence_state("pace", "relaxed", "节奏轻松") == "explicit"
+        assert field_evidence_state("pace", "intensive", "不轻松，要紧凑") == "explicit"
+        assert field_evidence_state("pace", "relaxed", "不轻松，要紧凑") == "negated"
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"pace": "relaxed"},
+            actor_user_id="u1",
+            execution_context={"_user_input": "节奏轻松，帮我安排两天"},
+        ))
+        assert out["ok"] is True
+        assert store._draft.requirements.entries["pace"] == {
+            "value": "relaxed", "source": "user_input"}
 
 
 class TestWeekendInferenceAndTimeIntent:
@@ -1018,6 +1106,12 @@ class TestToolDescriptors:
                       ["additionalProperties"]["properties"]["basis"]["enum"])
         assert set(basis_enum) == {
             "model_assumption", "weekend_range", "day_range", "relative_day"}
+        confirm = d.input_schema["properties"]["confirm_itinerary"]
+        assert confirm["type"] == "boolean"
+        assert "confirm_itinerary=true" in d.description
+        assert "reconciled" in d.description
+        assert "needs_itinerary_review" in d.description
+        assert "预算、节奏、同行人数" in d.description
 
     def test_start_planning_descriptor_shape(self):
         d = build_start_planning_descriptor()

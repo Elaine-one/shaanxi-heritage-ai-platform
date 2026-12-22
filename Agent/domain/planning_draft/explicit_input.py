@@ -33,6 +33,7 @@ from Agent.domain.planning_draft.planning import (
 )
 from Agent.domain.planning_draft.time_intent import (
     TimeIntent,
+    _is_negated,
     match_state,
     negated_time_targets,
     parse_time_intent,
@@ -44,6 +45,7 @@ __all__ = [
     "travel_days_supported",
     "travel_mode_supported",
     "plan_date_supported",
+    "budget_values_equivalent",
     "field_evidence_state",
     "parse_evidence_intent",
     "parse_evidence_negations",
@@ -169,14 +171,32 @@ def parse_evidence_negations(user_text: str, today: date) -> Mapping[str, Any] |
     return negated_time_targets(user_text, today)
 
 
+#: 受控枚举值在用户口语中的同义表达（只归一到**同一值**，不串用其他选项标签）。
+_ENUM_VALUE_ALIASES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
+    "pace": {
+        "relaxed": ("轻松", "悠闲", "慢节奏"),
+        "balanced": ("劳逸结合", "适中", "均衡"),
+        "intensive": ("紧凑", "高强度"),
+    },
+    "budget_tier": {
+        "economy": ("经济", "实惠", "省钱"),
+        "standard": ("标准", "适中"),
+        "comfort": ("舒适",),
+        "premium": ("品质", "高端", "豪华"),
+    },
+}
+
+
 def _enum_label_state(field: str, value: str, text: str) -> str:
-    """budget_tier/pace 等枚举字段：只判定**提交值自身**的标签/受控值。
+    """budget_tier/pace 等枚举字段：只判定**提交值自身**的标签/受控值/同义表达。
 
     不能拿同一字段的其他选项标签来证明当前值明确（否则用户说「节奏
     劳逸结合」时提交 raw 值 ``relaxed`` 会被别的标签误判为 explicit）。
+    口语同义表达（如「节奏轻松」→ relaxed）只属该值本身，可证明当前值。
     """
     label = dict(FIELD_CHOICE_OPTIONS.get(field, ())).get(value)
-    tokens = [token for token in (label, value) if token]
+    aliases = _ENUM_VALUE_ALIASES.get(field, {}).get(value, ())
+    tokens = [token for token in (label, value, *aliases) if token]
     states = [_match_state(re.compile(re.escape(token)), text)
               for token in tokens]
     if "positive" in states:
@@ -209,6 +229,268 @@ def _text_value_state(value: str, text: str) -> str:
 
 
 _LOCATION_SUFFIXES = ("自治区", "自治州", "地区", "省", "市", "县", "区", "镇")
+
+
+#: 预算金额口语写法归一：1W/1w/1万 = 10000，3k/3千 = 3000。
+_BUDGET_UNITS: Mapping[str, int] = {
+    "万": 10000, "w": 10000, "W": 10000, "千": 1000, "k": 1000, "K": 1000,
+}
+_BUDGET_AMOUNT_RE = re.compile(
+    r"(?<![\dA-Za-z])(\d+(?:\.\d+)?)\s*(万|[wW]|千|[kK])?\s*(?:块钱|块|元|rmb|RMB|￥|¥)?"
+)
+#: 「1万5」「1W5」口语：万后单个数字表示千位（15000）。
+_BUDGET_TEN_THOUSAND_TAIL_RE = re.compile(
+    r"(?<![\dA-Za-z])(\d+(?:\.\d+)?)\s*(万|[wW])\s*(\d)(?!\d)\s*"
+    r"(?:块钱|块|元|rmb|RMB|￥|¥)?"
+)
+_CN_BUDGET_RE = re.compile(r"[零一二两三四五六七八九十百千万]+")
+_CN_DIGITS: Mapping[str, int] = {
+    "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+
+
+def _cn_budget_value(raw: str) -> float | None:
+    """中文金额：一万/两万五/三千五/一百五 等口语；无单位纯中文数字不猜测。"""
+    if not raw or not any(ch in raw for ch in "十百千万"):
+        return None
+    total: int = 0
+    section: int = 0
+    number: int = 0
+    last_unit: int | None = None
+    tail_allowed = False
+    for ch in raw:
+        if ch in _CN_DIGITS:
+            number = _CN_DIGITS[ch]
+        elif ch == "零":
+            number = 0
+            tail_allowed = False
+        elif ch == "十":
+            section += (number or 1) * 10
+            number = 0
+            last_unit = 10
+            tail_allowed = True
+        elif ch in ("百", "千"):
+            if number == 0:
+                return None
+            unit = 100 if ch == "百" else 1000
+            section += number * unit
+            number = 0
+            last_unit = unit
+            tail_allowed = True
+        elif ch == "万":
+            amount = section + number
+            if amount == 0:
+                return None
+            total += amount * 10000
+            section = 0
+            number = 0
+            last_unit = 10000
+            tail_allowed = True
+        else:
+            return None
+    # 「一百五 / 三千五 / 一万五」口语尾数：末位数字表示下一级单位。
+    if number and tail_allowed and last_unit in (100, 1000, 10000):
+        total += number * (last_unit // 10)
+        number = 0
+    value = total + section + number
+    return float(value) if value > 0 else None
+
+
+_BUDGET_CAP_PREFIX = re.compile(
+    r"(?:不超过|不要超过|别超过|最多|至多|上限(?:是|为)?|封顶|不高于|别高于|控制在)$"
+)
+
+
+def _budget_negated(text: str, start: int, end: int) -> bool:
+    """预算否定复用时间意图的公共前后缀语义；上限/封顶表达不算否定。"""
+    prefix = text[max(0, start - 8):start]
+    if _BUDGET_CAP_PREFIX.search(prefix):
+        return False
+    return _is_negated(text, start, end)
+
+
+def _budget_amounts(text: str) -> tuple[set[float], set[float]]:
+    """用户原话中的预算金额（肯定 / 否定），统一为元。"""
+    text = _normalize_text(text)
+    positive: set[float] = set()
+    negative: set[float] = set()
+
+    def record(start: int, end: int, value: float) -> None:
+        if value <= 0:
+            return
+        bucket = negative if _budget_negated(text, start, end) else positive
+        bucket.add(round(value, 2))
+
+    tail_spans: list[tuple[int, int]] = []
+    for match in _BUDGET_TEN_THOUSAND_TAIL_RE.finditer(text):
+        try:
+            base = float(match.group(1))
+            tail = int(match.group(3))
+        except ValueError:
+            continue
+        record(match.start(), match.end(), base * 10000 + tail * 1000)
+        tail_spans.append((match.start(), match.end()))
+    for match in _BUDGET_AMOUNT_RE.finditer(text):
+        if any(start <= match.start() < end for start, end in tail_spans):
+            continue
+        raw = match.group(1)
+        unit = match.group(2)
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        if unit:
+            value *= _BUDGET_UNITS.get(unit, 1)
+        record(match.start(), match.end(), value)
+    for match in _CN_BUDGET_RE.finditer(text):
+        value = _cn_budget_value(match.group(0))
+        if value is not None:
+            record(match.start(), match.end(), value)
+    return positive, negative
+
+
+_BUDGET_SCOPE_PERSON_RE = re.compile(
+    r"(?:人均|每人|每个人|按人|人头|/人)")
+_BUDGET_SCOPE_DAY_RE = re.compile(r"(?:每天|每日|日均|每晚|/天)")
+_BUDGET_CAP_RE = re.compile(
+    r"(?:以内|以下|不超过|不要超过|别超过|最多|至多|上限(?:是|为)?|封顶|"
+    r"不高于|别高于|控制在)")
+_BUDGET_APPROX_RE = re.compile(r"(?:左右|上下|大约|大概|约莫|差不多)")
+_BUDGET_MIN_RE = re.compile(r"(?:(?<!一)起步|(?<!一)起(?!码))")
+_BUDGET_INCLUSION_RE = re.compile(
+    r"(不含|不包括|不包含|除去|去掉|除了|含|包含|包括)"
+    r"([^，,。；;、（）()【】\[\]\s|]+)")
+_BUDGET_INCLUSION_NOUNS: Mapping[str, tuple[str, ...]] = {
+    "traffic": ("交通", "车费", "油费", "路费", "往返"),
+    "lodging": ("住宿", "酒店", "住"),
+    "meals": ("餐饮", "吃饭", "用餐", "吃"),
+    "tickets": ("门票", "票价", "票"),
+    "experiences": ("体验", "活动"),
+    "shopping": ("购物", "买东西"),
+}
+_BUDGET_FILLER_RE = re.compile(
+    r"(?:预算|预计|花费|费用|开销|总计|总额|总|合计|人民币|rmb|RMB|整|吧|呢|啊|呀|的|了|"
+    r"人均|每人|每个人|按人|人头|每天|每日|日均|每晚|全程|全部|总共|"
+    r"以内|以下|不超过|不要超过|别超过|最多|至多|上限(?:是|为)?|封顶|不高于|别高于|控制在|"
+    r"大约|大概|约莫|差不多|左右|上下|约|起(?:步)?|预算内|总预算内)")
+_BUDGET_PUNCT_RE = re.compile(r"[\s|，,。；;、（）()【】\[\]{}<>《》\-—_~～/\\:：+]+")
+
+
+def _budget_amount_spans(text: str) -> list[tuple[int, int]]:
+    """金额表达在规范化文本中的区间（与 ``_budget_amounts`` 同一解析口径）。"""
+    spans: list[tuple[int, int]] = []
+    tail_spans: list[tuple[int, int]] = []
+    for match in _BUDGET_TEN_THOUSAND_TAIL_RE.finditer(text):
+        spans.append((match.start(), match.end()))
+        tail_spans.append((match.start(), match.end()))
+    for match in _BUDGET_AMOUNT_RE.finditer(text):
+        if any(start <= match.start() < end for start, end in tail_spans):
+            continue
+        spans.append((match.start(), match.end()))
+    for match in _CN_BUDGET_RE.finditer(text):
+        if _cn_budget_value(match.group(0)) is not None:
+            spans.append((match.start(), match.end()))
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _budget_qualifier_signature(text: str) -> tuple[str, ...] | None:
+    """预算限定词语义签名；无法归类或残留未知词时 fail-closed 返回 None。"""
+    normalized = _normalize_text(text)
+    spans = _budget_amount_spans(normalized)
+    if not spans:
+        return None
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        pieces.append(normalized[cursor:start])
+        pieces.append("|")
+        cursor = end
+    pieces.append(normalized[cursor:])
+    residual = "".join(pieces)
+
+    tags: set[str] = set()
+    per_person = bool(_BUDGET_SCOPE_PERSON_RE.search(residual))
+    per_day = bool(_BUDGET_SCOPE_DAY_RE.search(residual))
+    if per_person:
+        tags.add("scope:person")
+    if per_day:
+        tags.add("scope:day")
+    if not per_person and not per_day:
+        tags.add("scope:total")
+    cap = bool(_BUDGET_CAP_RE.search(residual))
+    approx = bool(_BUDGET_APPROX_RE.search(residual))
+    minimum = bool(_BUDGET_MIN_RE.search(residual))
+    if cap:
+        tags.add("bound:cap")
+    if approx:
+        tags.add("bound:approx")
+    if minimum:
+        tags.add("bound:min")
+    if not (cap or approx or minimum):
+        tags.add("bound:exact")
+
+    matches = list(_BUDGET_INCLUSION_RE.finditer(residual))
+    for match in matches:
+        prefix, phrase = match.group(1), match.group(2)
+        polarity = ("exclude"
+                    if prefix in {"不含", "不包括", "不包含", "除去", "去掉", "除了"}
+                    else "include")
+        nouns = [
+            canonical for canonical, aliases in _BUDGET_INCLUSION_NOUNS.items()
+            if any(alias in phrase for alias in aliases)
+        ]
+        if nouns:
+            for noun in nouns:
+                tags.add(f"{polarity}:{noun}")
+        else:
+            cleaned = _BUDGET_PUNCT_RE.sub("", _BUDGET_FILLER_RE.sub("", phrase))
+            if not cleaned:
+                return None
+            tags.add(f"{polarity}:{cleaned}")
+    kept: list[str] = []
+    cursor = 0
+    for match in matches:
+        kept.append(residual[cursor:match.start()])
+        cursor = match.end()
+    kept.append(residual[cursor:])
+    leftover = _BUDGET_PUNCT_RE.sub("", _BUDGET_FILLER_RE.sub("", "".join(kept)))
+    if leftover:
+        return None
+    return tuple(sorted(tags))
+
+
+def budget_values_equivalent(left: Any, right: Any) -> bool:
+    """预算表达等价：金额相同且语义限定词一致；限定词未知时 fail-closed。"""
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
+    left_values, _ = _budget_amounts(left)
+    right_values, _ = _budget_amounts(right)
+    if not left_values or not right_values or left_values != right_values:
+        return False
+    left_signature = _budget_qualifier_signature(left)
+    right_signature = _budget_qualifier_signature(right)
+    return (left_signature is not None and left_signature == right_signature)
+
+
+def _budget_value_state(value: str, text: str) -> str:
+    """预算金额类型化判定：1W/1万/1万5/一万 与 1万元/1.5万元 同额归一。"""
+    submitted, _ = _budget_amounts(_normalize_text(value))
+    positive, negative = _budget_amounts(text)
+    if submitted:
+        if submitted & positive:
+            return "positive"
+        if submitted & negative:
+            return "negated"
+    # 非金额预算描述（如「不设上限/经济型」）仍走原样包含判定。
+    return _text_value_state(value, text)
 
 
 def _location_variants(value: str) -> tuple[str, ...]:
@@ -347,6 +629,8 @@ def field_evidence_state(
     if isinstance(value, str):
         if field == "departure_location":
             state = _location_value_state(value, text)
+        elif field == "budget_range":
+            state = _budget_value_state(value, text)
         else:
             state = _text_value_state(value, text)
         if state == "positive":

@@ -480,6 +480,10 @@ class PersistentHeritageHarness:
             extra["error_message"] = error.error.message
         if status is RunStatus.WAITING_FOR_USER and interaction is not None:
             extra["pending_interaction"] = interaction
+        elif status in _TERMINAL_STATUSES:
+            # 终态不得继续持有可恢复的 pending interaction；否则已取消/
+            # 已结束的交互仍会被 find_by_interaction 命中并卡住旧卡。
+            extra["pending_interaction"] = None
         if status is RunStatus.COMPLETED:
             extra["completion_event"] = encode_completion(terminal_payload)
 
@@ -691,6 +695,8 @@ class PersistentHeritageHarness:
                 return True
             # 2) 跨实例取消传播：回读持久化 owner——另一实例已把 Run 行落
             #    为 CANCELLED 时，执行实例必须在最近检查点停止。
+            #    模型/工具等待期的 0.2s 级轮询由 model_provider 侧节流，
+            #    循环检查点仍即时回读，保证取消及时收敛。
             return self._persistent_cancelled(run_id, (execution_context or {}).get("_run_execution_token"))
 
         return ControlledLoop(
@@ -1574,22 +1580,40 @@ class PersistentHeritageHarness:
                 pass  # _finalize_run 已收集；此处只确保 task 已停
             current = self._load_run(run_id)
             if current.status not in _TERMINAL_STATUSES:
-                self._emit_terminal_error(
-                    run_id, current.thread_id,
-                    HarnessRuntimeError.from_error(
-                        code=ErrorCode.RUN_CANCELLED,
-                        message="Run 已被取消",
-                        run_id=run_id,
-                    ),
+                cancel_error = HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_CANCELLED,
+                    message="Run 已被取消",
+                    run_id=run_id,
                 )
-                self._finalize_run(
-                    run_id, RunStatus.CANCELLED,
-                    error=HarnessRuntimeError.from_error(
-                        code=ErrorCode.RUN_CANCELLED,
-                        message="Run 已被取消",
-                        run_id=run_id,
-                    ),
-                )
+                if current.status is RunStatus.WAITING_FOR_USER:
+                    # task 在 await 期间恰好完成“停放 WAITING”的 _finalize_run：
+                    # 它已进 _finalized 且把 pending_interaction 落库，不能再
+                    # 走 _finalize_run（会早退导致“发了终止帧但状态仍 waiting”）。
+                    # 对停放态做显式 WAITING→CANCELLED 原子推进并清 pending。
+                    transitioned = False
+                    for _ in range(3):
+                        current = self._load_run(run_id)
+                        if current.status in _TERMINAL_STATUSES:
+                            break
+                        try:
+                            self._transition(
+                                run_id, expected=current.status,
+                                target=RunStatus.CANCELLED,
+                                pending_interaction=None,
+                                error_code=ErrorCode.RUN_CANCELLED.value,
+                                error_message="Run 已被取消",
+                            )
+                            transitioned = True
+                            break
+                        except HarnessRuntimeError:
+                            continue
+                    if transitioned:
+                        self._emit_terminal_error(run_id, current.thread_id, cancel_error)
+                else:
+                    self._emit_terminal_error(run_id, current.thread_id, cancel_error)
+                    self._finalize_run(
+                        run_id, RunStatus.CANCELLED, error=cancel_error,
+                    )
         else:
             # 非本地执行（跨实例执行中/停放 waiting/重启后孤儿）：直接经
             # 乐观并发转换 current→CANCELLED（合法状态转换）；原执行进程的
@@ -1605,6 +1629,7 @@ class PersistentHeritageHarness:
                     self._transition(
                         run_id, expected=current.status,
                         target=RunStatus.CANCELLED,
+                        pending_interaction=None,
                         error_code=ErrorCode.RUN_CANCELLED.value,
                         error_message="Run 已被取消",
                     )

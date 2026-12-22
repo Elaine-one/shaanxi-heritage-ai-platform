@@ -16,7 +16,7 @@ from Agent.domain.itinerary.place_identity import (
 
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
             "place_coordinate_index", "route_endpoint_compatible", "coarse_route_endpoint",
-            "route_precision_issue",
+            "route_precision_issue", "route_endpoint_raw_text",
             "coordinate_evidence_rows", "coordinate_for_name", "coordinates_for_name",
             "record_evidence_texts", "record_evidence_text", "route_evidence_purpose",
             "COORDINATE_EVIDENCE_TOOLS"]
@@ -370,3 +370,18 @@ def route_endpoint_compatible(recorded, expected, records=None, *, index=None, l
         recorded_coord = resolve(recorded.strip())
     return (recorded_coord is not None and expected_coord is not None
             and recorded_coord == expected_coord)
+
+
+def route_endpoint_raw_text(row, side) -> str | None:
+    """路线记录中 provider 解析端点的查询原文（raw_text）；缺失返回 None。"""
+    if side not in {"origin", "destination"}:
+        return None
+    payload = _route_payload(row)
+    endpoints = payload.get("endpoints")
+    if not isinstance(endpoints, Mapping):
+        return None
+    node = endpoints.get(side)
+    if not isinstance(node, Mapping):
+        return None
+    value = node.get("raw_text")
+    return value.strip() if isinstance(value, str) and value.strip() else None

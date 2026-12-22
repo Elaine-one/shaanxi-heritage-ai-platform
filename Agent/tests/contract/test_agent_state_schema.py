@@ -123,6 +123,7 @@ class TestInitialStateParity:
             "tool_signature_record_ids": {},
             "total_tokens": 0,
             "user_input": user_input,
+            "user_evidence_texts": [user_input],
             "working_receipts": {},
         }
 

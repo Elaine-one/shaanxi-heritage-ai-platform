@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Mapping
 from typing import Any, Awaitable, Callable
 
 from Agent.core.contracts import ErrorCode, HarnessRuntimeError
@@ -127,6 +128,8 @@ def _answer_source(options: Any, answer: str) -> str:
 def build_interaction_answer_sink(
     planning_repo: Any,
     user_memory: Any = None,
+    *,
+    working_plan_reconciler: Callable[..., Any] | None = None,
 ) -> Callable[[Any, str, str, str], Awaitable[None]]:
     """构造 resume 前的答案落库处理器（由组合根装配进 ``CanonicalDeps``）。
 
@@ -137,44 +140,48 @@ def build_interaction_answer_sink(
     """
 
     async def _sink(harness: Any, run_id: str, answer: str | None, actor: str,
-                    *, answers: Any = None) -> None:
+                    *, answers: Any = None) -> dict[str, Any] | None:
         if planning_repo is None:
-            return
+            return None
         try:
             snapshot = await harness.get_run(run_id)
         except Exception:  # noqa: BLE001 — Run 不存在/越权交由 resume 端点按既有语义报错
-            return
+            return None
         interaction = getattr(snapshot, "interaction", None)
         if interaction is None:
-            return
+            return None
         if answers is not None:
             # 批量：逐题按 field 回写，**一次 update_draft 原子多字段提交**
             # （任一项解析/写入失败 → 整批不落，与 resume 的整批拒绝一致）。
-            applied = _apply_batch_answers(planning_repo, interaction, answers, actor,
-                                           run_id=run_id)
+            applied, outcome = _apply_batch_answers(
+                planning_repo, interaction, answers, actor, run_id=run_id,
+                working_plan_reconciler=working_plan_reconciler)
             await _emit_memory_facts(user_memory, actor, interaction, applied)
-            return
+            return outcome
         if answer is None:
-            return
+            return None
         field = str(getattr(interaction, "field", "") or "")
         if not field:
-            return
+            return None
         applied, value = resolve_field_answer(field, answer)
         if not applied and field != "selected_heritage_ids":
-            return
+            return None
+        outcome = None
         try:
             draft = planning_repo.get_by_thread(interaction.thread_id, actor)
             if draft is None:
-                return
+                return None
             if field == "selected_heritage_ids":
                 entries = selection_entries(draft, interaction, answer)
                 if entries is None:
-                    return
+                    return None
                 updated = TravelPlanningCoordinator.apply_updates(
                     draft, [], manual_entries=entries[0], favorite_entries=entries[1],
                 )
-                planning_repo.update(updated, expected_version=draft.version)
-                return
+                stored = planning_repo.update(updated, expected_version=draft.version)
+                return _reconcile_after_answer(
+                    working_plan_reconciler, previous=draft, updated=stored,
+                    actor=actor, run_id=run_id)
             updated = TravelPlanningCoordinator.apply_updates(
                 draft,
                 [{
@@ -184,15 +191,19 @@ def build_interaction_answer_sink(
                         getattr(interaction, "options", ()), answer),
                 }],
             )
-            planning_repo.update(updated, expected_version=draft.version)
+            stored = planning_repo.update(updated, expected_version=draft.version)
+            outcome = _reconcile_after_answer(
+                working_plan_reconciler, previous=draft, updated=stored,
+                actor=actor, run_id=run_id)
         except Exception as exc:  # noqa: BLE001 — 降级：草稿未写入不阻断 resume
             _LOGGER.warning(
                 "交互答案落库失败（已降级，不阻断 resume）：run=%s field=%s err=%s",
                 run_id, field, type(exc).__name__,
             )
-            return
+            return None
         await _emit_memory_facts(user_memory, actor, interaction,
                                  [(field, value, str(answer).strip())])
+        return outcome
 
     return _sink
 
@@ -243,21 +254,61 @@ async def _emit_memory_facts(
             )
 
 
+def _reconcile_after_answer(working_plan_reconciler: Any, *, previous: Any,
+                            updated: Any, actor: str, run_id: str) -> dict[str, Any] | None:
+    """交互答案更新需求后的工作稿影响核对（失败降级：答案已落库不阻断）。
+
+    软条件/来源变化由 reconciler 自动同步现有工作稿的最新需求版本；
+    结构性变化保持待核对。返回结论由端点带入 resume 执行上下文，供内核
+    写入 working_receipts / 收尾前核对，不依赖模型是否自行记得重读。
+    """
+    if working_plan_reconciler is None or updated is None:
+        return None
+    try:
+        outcome = working_plan_reconciler(
+            thread_id=updated.thread_id, actor_user_id=actor,
+            draft=updated, previous_draft=previous)
+        outcome = dict(outcome) if isinstance(outcome, Mapping) else None
+        if (isinstance(outcome, dict)
+                and outcome.get("status") not in {None, "no_change", "not_applicable", "reconciled"}):
+            _LOGGER.warning(
+                "交互答案更新后工作稿需核对：run=%s status=%s fields=%s",
+                run_id, outcome.get("status"),
+                ",".join(outcome.get("review_fields") or ()),
+            )
+        return outcome
+    except Exception as exc:  # noqa: BLE001 — 核对失败不阻断 resume
+        _LOGGER.warning(
+            "交互答案更新后工作稿核对失败（已降级）：run=%s err=%s",
+            run_id, type(exc).__name__,
+        )
+        return {
+            "status": "needs_itinerary_review",
+            "review_fields": [], "changed_fields": [],
+            "reason": type(exc).__name__,
+            "message": "答案已保存，但当前行程尚未完成最新条件核对。",
+            "next_step": "先读取当前工作稿核对/保存行程，再生成攻略。",
+        }
+
+
 def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
-                         actor: str, *, run_id: str) -> list[tuple[str, Any, str]]:
+                         actor: str, *, run_id: str,
+                         working_plan_reconciler: Any = None,
+                         ) -> tuple[list[tuple[str, Any, str]], dict[str, Any] | None]:
     """批量答案 → 一次原子多字段草稿提交。
 
     只有带 ``field`` 的题目参与回写。**解析粒度**：单题答案解析失败（无法
     映射为受控值）→ 跳过该题、其余照常（与单题路径"未识别则不写"一致）；
     **写入粒度**：一次 ``apply_updates`` + 一次 ``update(expected_version)``
     ——写入失败整批不落（原子）。降级语义与单题路径同（不阻断 resume）。
+    返回 ``(已写答案, 工作稿核对结论)``。
     """
     from Agent.runtime.interaction_batch import question_specs
 
     try:
         specs = {spec.id: spec for spec in question_specs(interaction)}
     except Exception:  # noqa: BLE001 — 题目形态非法交回 harness 校验报错
-        return []
+        return [], None
     entries: list[dict[str, Any]] = []
     manual: Any = None
     favorite: Any = None
@@ -294,7 +345,7 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
         entries.append({"field": spec.field, "value": value, "display": text,
                         "source": _answer_source(tuple(spec.options), text)})
     if not entries and manual is None:
-        return []
+        return [], None
     try:
         draft = planning_repo.get_by_thread(interaction.thread_id, actor)
         if draft is None:
@@ -304,7 +355,7 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
                 "批量答案未落库：草稿不存在（thread=%s run=%s 待写字段=%s）",
                 getattr(interaction, "thread_id", "") or "", run_id,
                 [entry["field"] for entry in entries])
-            return []
+            return [], None
         # display 只供记忆发射读用户原话,不进领域层契约({field,value,source})。
         apply_entries = [
             {"field": e["field"], "value": e["value"], "source": e["source"]}
@@ -317,11 +368,15 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
             # 批量回答普通条件后收藏快照即丢失。
             manual_entries=manual, favorite_entries=favorite,
         )
-        planning_repo.update(updated, expected_version=draft.version)
+        stored = planning_repo.update(updated, expected_version=draft.version)
+        outcome = _reconcile_after_answer(
+            working_plan_reconciler, previous=draft, updated=stored,
+            actor=actor, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 — 降级：草稿未写入不阻断 resume
         _LOGGER.warning(
             "批量答案落库失败（已降级，不阻断 resume）：run=%s fields=%d err=%s",
             run_id, len(entries), type(exc).__name__,
         )
-        return []
-    return [(entry["field"], entry["value"], entry["display"]) for entry in entries]
+        return [], None
+    return ([(entry["field"], entry["value"], entry["display"]) for entry in entries],
+            outcome)

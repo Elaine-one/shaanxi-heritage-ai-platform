@@ -855,6 +855,163 @@ class TestRetryAndCancellation:
             await model.step(ModelRequest(
                 thread_id=new_thread_id(), run_id=new_run_id(), user_input="hi"))
 
+    async def test_cooperative_cancel_interrupts_blocking_complete(
+        self, monkeypatch,
+    ):
+        """上游 HTTP 长时间不返回时，协作取消必须快速收敛而非等模型返回。"""
+        monkeypatch.setattr(
+            "Agent.runtime.model_provider._CANCEL_POLL_SECONDS", 0.01)
+        cancelled_flag = False
+        started = asyncio.Event()
+        released = asyncio.Event()
+
+        class BlockingProvider:
+            async def complete(self, request):
+                started.set()
+                try:
+                    await released.wait()
+                finally:
+                    released.set()
+                return ModelCallResult(content="late")
+
+            def stream(self, request):
+                raise NotImplementedError
+
+            async def aclose(self):
+                pass
+
+        async def _cancel_later():
+            nonlocal cancelled_flag
+            await started.wait()
+            cancelled_flag = True
+
+        model = self._model(BlockingProvider(), max_retries=3)
+        cancel_task = asyncio.create_task(_cancel_later())
+        try:
+            loop = asyncio.get_running_loop()
+            started_at = loop.time()
+            with pytest.raises(HarnessRuntimeError) as excinfo:
+                await model.step(ModelRequest(
+                    thread_id=new_thread_id(), run_id=new_run_id(),
+                    user_input="hi", is_cancelled=lambda: cancelled_flag))
+            elapsed = loop.time() - started_at
+        finally:
+            await cancel_task
+        assert excinfo.value.code is ErrorCode.RUN_CANCELLED
+        assert released.is_set()
+        assert elapsed < 1.0
+
+    async def test_cooperative_cancel_interrupts_blocking_stream(
+        self, monkeypatch,
+    ):
+        """流式响应长时间不产帧时，协作取消同样快速收敛并关闭上游流。"""
+        monkeypatch.setattr(
+            "Agent.runtime.model_provider._CANCEL_POLL_SECONDS", 0.01)
+        cancelled_flag = False
+        started = asyncio.Event()
+        released = asyncio.Event()
+
+        class BlockingStream:
+            def stream(self, request):
+                return self._events()
+
+            async def _events(self):
+                yield ModelStreamTextDelta(text="思考")
+                started.set()
+                try:
+                    await released.wait()
+                finally:
+                    released.set()
+                yield ModelStreamDone(finish_reason="stop")
+
+            async def complete(self, request):
+                raise NotImplementedError
+
+            async def aclose(self):
+                pass
+
+        async def _cancel_later():
+            nonlocal cancelled_flag
+            await started.wait()
+            cancelled_flag = True
+
+        model = ProviderRuntimeModel(
+            BlockingStream(), max_retries=2, retry_backoff_seconds=0.001,
+            use_streaming=True)
+        cancel_task = asyncio.create_task(_cancel_later())
+        try:
+            with pytest.raises(HarnessRuntimeError) as excinfo:
+                await model.step(ModelRequest(
+                    thread_id=new_thread_id(), run_id=new_run_id(),
+                    user_input="hi", is_cancelled=lambda: cancelled_flag))
+        finally:
+            await cancel_task
+        assert excinfo.value.code is ErrorCode.RUN_CANCELLED
+        assert released.is_set()
+
+    async def test_cooperative_cancel_interrupts_retry_backoff(self, monkeypatch):
+        monkeypatch.setattr(
+            "Agent.runtime.model_provider._CANCEL_POLL_SECONDS", 0.01)
+        cancelled_flag = False
+        calls = 0
+
+        class Unavailable:
+            async def complete(self, request):
+                nonlocal calls
+                calls += 1
+                raise ModelProviderFailureError(
+                    ModelProviderFailureKind.UNAVAILABLE)
+
+            def stream(self, request):
+                raise NotImplementedError
+
+            async def aclose(self):
+                pass
+
+        async def _cancel_soon():
+            nonlocal cancelled_flag
+            await asyncio.sleep(0.03)
+            cancelled_flag = True
+
+        model = ProviderRuntimeModel(
+            Unavailable(), max_retries=5, retry_backoff_seconds=10.0,
+            retry_jitter=False)
+        cancel_task = asyncio.create_task(_cancel_soon())
+        try:
+            loop = asyncio.get_running_loop()
+            started_at = loop.time()
+            with pytest.raises(HarnessRuntimeError) as excinfo:
+                await model.step(ModelRequest(
+                    thread_id=new_thread_id(), run_id=new_run_id(),
+                    user_input="hi", is_cancelled=lambda: cancelled_flag))
+            elapsed = loop.time() - started_at
+        finally:
+            await cancel_task
+        assert excinfo.value.code is ErrorCode.RUN_CANCELLED
+        assert calls == 1
+        assert elapsed < 1.0
+
+    async def test_pre_cancelled_request_never_reaches_provider(self):
+        class NeverCalled:
+            calls = 0
+
+            async def complete(self, request):
+                NeverCalled.calls += 1
+                return ModelCallResult(content="unexpected")
+
+            def stream(self, request):
+                raise NotImplementedError
+
+            async def aclose(self):
+                pass
+
+        with pytest.raises(HarnessRuntimeError) as excinfo:
+            await self._model(NeverCalled()).step(ModelRequest(
+                thread_id=new_thread_id(), run_id=new_run_id(), user_input="hi",
+                is_cancelled=lambda: True))
+        assert excinfo.value.code is ErrorCode.RUN_CANCELLED
+        assert NeverCalled.calls == 0
+
     async def test_remaining_wall_clock_bounds_full_retry_chain(self):
         class SlowUnavailable:
             calls = 0

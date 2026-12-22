@@ -1527,6 +1527,81 @@ async def test_edit_enriches_opening_hours_and_surfaces_conflict():
     assert gap is not None and "不开放" in gap
 
 
+@pytest.mark.asyncio
+async def test_edit_reuses_saved_opening_hours_and_only_fetches_new_place():
+    """局部编辑不得重查全量 POI 详情：已保存时段直接复用，只补新地点。"""
+    from Agent.domain.itinerary.travel_planning import (
+        CapabilityState, CapabilityStatus, PoiDetail, PoiHit)
+
+    requirements = (PlanningRequirements()
+                    .with_update("departure_location", "西安", "user_input")
+                    .with_update("plan_date", "2026-12-14", "user_input")
+                    .with_update("travel_days", 1, "user_input"))
+    draft = PlanningDraft(
+        draft_id=str(uuid4()), thread_id=THREAD, actor_user_id=ACTOR,
+        status=PlanningDraftStatus.COLLECTING, requirements=requirements,
+        manual_preferences=(), favorite_preferences=(), version=1,
+        created_at="2026-09-28T00:00:00+00:00", updated_at="2026-09-28T00:00:00+00:00")
+    store = DraftStore(draft)
+    comp = Composition(SimpleNamespace(
+        plan_store=InMemoryPlanRepository(requirements_reader=store.get_by_thread),
+        planning_store=store, research_store=ResearchStore()))
+
+    calls = []
+
+    class _Poi:
+        async def get_poi_detail(self, poi_id):
+            calls.append(poi_id)
+            return PoiDetail(
+                capability=CapabilityStatus(
+                    state=CapabilityState.AVAILABLE, provider="fake_poi"),
+                hit=PoiHit(poi_id=poi_id, name=poi_id,
+                           opening_hours=f"{poi_id} 09:00-17:00"))
+
+    tools = {tool.descriptor.name: tool for tool in build_edit_working_draft_tools(
+        lambda: comp, poi_provider=lambda: _Poi())}
+    replace = tools["replace_itinerary_days"]
+    update = tools["update_activity"]
+    add = tools["add_activities"]
+    common = dict(actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN,
+                  is_cancelled=lambda: False)
+
+    first = await replace.func(
+        expected_draft_version=1, expected_revision_id=None,
+        days=[{"day_index": 1, "items": [
+            {"kind": "poi", "title": "甲", "place": {"place_id": "P1", "name": "甲"},
+             "start_time": "09:00", "duration_minutes": 60},
+            {"kind": "poi", "title": "乙", "place": {"place_id": "P2", "name": "乙"},
+             "start_time": "10:00", "duration_minutes": 60},
+        ]}], **common)
+    assert sorted(calls) == ["P1", "P2"]
+    revision = comp.persistence.plan_store.get_revision(first["working_revision_id"], ACTOR)
+    item_id = ActivityPlan.from_payload(revision.payload).days[0].items[0].activity_id
+
+    calls.clear()
+    updated = await update.func(
+        expected_draft_version=1, expected_revision_id=revision.revision_id,
+        activity_id=item_id, title="甲改", **common)
+    assert calls == [], "修改活动标题不得重查已有地点的营业时间"
+    after_update = comp.persistence.plan_store.get_revision(
+        updated["working_revision_id"], ACTOR)
+    hours = {item.place.place_id: item.place.opening_hours
+             for item in ActivityPlan.from_payload(after_update.payload).days[0].items}
+    assert hours == {"P1": "P1 09:00-17:00", "P2": "P2 09:00-17:00"}
+
+    added = await add.func(
+        expected_draft_version=1, expected_revision_id=after_update.revision_id,
+        day_index=1, activities=[{
+            "kind": "poi", "title": "丙", "place": {"place_id": "P3", "name": "丙"},
+            "start_time": "11:00", "duration_minutes": 60}], **common)
+    assert calls == ["P3"], "新增活动只应查询新增地点的详情"
+    final = comp.persistence.plan_store.get_revision(added["working_revision_id"], ACTOR)
+    hours = {item.place.place_id: item.place.opening_hours
+             for item in ActivityPlan.from_payload(final.payload).days[0].items}
+    assert hours == {"P1": "P1 09:00-17:00", "P2": "P2 09:00-17:00",
+                     "P3": "P3 09:00-17:00"}
+
+
 def test_edit_descriptors_keep_version_optional_and_new_items_forbid_activity_id():
     """编辑工具契约：版本参数可选（服务端按 Run 快照对齐，执行期 CAS 不变）；
     新活动不暴露 activity_id（由服务端生成）。"""
@@ -1596,6 +1671,28 @@ async def test_new_item_activity_id_is_rejected_with_actionable_detail(compositi
     assert details["kind"] == "activity_id_not_allowed"
     assert details["activity"]["title"] == "渭南市区休整"
     assert "update_activity" in exc_info.value.error.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_day_index", [False, True])
+async def test_truncated_activity_id_reports_full_uuid_candidate(composition, with_day_index):
+    """模型截断 activity_id 时，错误应给出完整 UUID 候选而不是只说目标不存在。"""
+    first = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": "午间休息"}]}])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    full_id = ActivityPlan.from_payload(revision.payload).days[0].items[0].activity_id
+    arguments = {"activity_id": full_id[:8], "time_note": "午间休息改"}
+    if with_day_index:
+        arguments["day_index"] = 1
+    denied = await submit(composition, "update", revision=revision.revision_id,
+                          **arguments)
+    assert not denied.ok and denied.error_code is ErrorCode.VALIDATION_ERROR
+    details = denied.details
+    assert details["kind"] == "activity_id_incomplete"
+    assert details["candidate"]["activity_id"] == full_id
+    assert "完整 UUID" in details["next_step"]
+    assert full_id in denied.error_message
 
 
 def test_edit_operation_value_error_keeps_specific_reason(composition):
@@ -2630,6 +2727,74 @@ async def test_coordinate_route_evidence_wrong_endpoint_explicitly_rejected(comp
                                              route_record_id=route_id)]}])
     assert not denied.ok
     assert denied.details["kind"] == "route_observation_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_route_mismatch_reports_missing_coordinate_evidence_per_endpoint(composition):
+    """坐标路线绑定名称活动时，错误要指出哪一端缺少名称→坐标证据。"""
+    route_id = composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "108.947010,34.251573",
+               "destination": "108.932851,34.269615",
+               "transport_mode": "self_driving"},
+        result={"result": {
+            "endpoints": {
+                "origin": {"name": "108.947010,34.251573", "precision": "exact",
+                           "longitude": "108.947010", "latitude": "34.251573"},
+                "destination": {"name": "108.932851,34.269615", "precision": "exact",
+                                "longitude": "108.932851", "latitude": "34.269615"}},
+            "capability": {"state": "available"},
+            "distance_km": 2.1, "duration_minutes": 8}})
+    denied = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport(
+            "西安城墙永宁门城楼", "洒金桥", route_record_id=route_id)]}])
+    assert not denied.ok
+    details = denied.details
+    assert details["kind"] == "route_observation_mismatch"
+    rows = {row["endpoint"]: row for row in details["mismatched_endpoints"]}
+    assert set(rows) == {"origin", "destination"}
+    assert rows["origin"]["expected"] == "西安城墙永宁门城楼"
+    assert rows["origin"]["recorded"] == "108.947010,34.251573"
+    assert rows["origin"]["reason"] == "coordinate_evidence_missing"
+    assert "坐标证据" in rows["origin"]["next_step"]
+    assert "端点不一致" in denied.error_message
+    assert "起点" in denied.error_message
+
+
+@pytest.mark.asyncio
+async def test_route_mismatch_reports_provider_resolved_name_and_raw_text(composition):
+    """provider 解析名与查询原文不同（如西仓市集/西仓市集文创公园）时给出原因。"""
+    route_id = composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西仓市集文创公园", "destination": "易俗社文化街区",
+               "transport_mode": "self_driving"},
+        result={"result": {
+            "endpoints": {
+                "origin": {"name": "陕西省西安市莲湖区西仓市集",
+                           "raw_text": "西仓市集文创公园", "precision": "exact",
+                           "admin_region": "陕西省西安市莲湖区",
+                           "longitude": "108.935120", "latitude": "34.264428"},
+                "destination": {"name": "陕西省西安市新城区易俗社文化街区",
+                                "raw_text": "易俗社文化街区", "precision": "exact",
+                                "admin_region": "陕西省西安市新城区",
+                                "longitude": "108.948601", "latitude": "34.261727"}},
+            "capability": {"state": "available"},
+            "distance_km": 2.6, "duration_minutes": 12}})
+    denied = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport(
+            "西仓市集文创公园", "易俗社文化街区", route_record_id=route_id)]}])
+    assert not denied.ok
+    details = denied.details
+    assert details["kind"] == "route_observation_mismatch"
+    assert len(details["mismatched_endpoints"]) == 1
+    row = details["mismatched_endpoints"][0]
+    assert row["endpoint"] == "origin"
+    assert row["recorded"] == "陕西省西安市莲湖区西仓市集"
+    assert row["raw_text"] == "西仓市集文创公园"
+    assert row["reason"] == "provider_name_mismatch"
+    assert "provider 原文" in denied.error_message
 
 
 @pytest.mark.asyncio

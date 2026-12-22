@@ -251,7 +251,8 @@ class MySqlRunStore:
             with conn.cursor() as cur:
                 cur.execute(
                     f"SELECT {_COLUMNS} FROM runs "
-                    "WHERE pending_interaction IS NOT NULL "
+                    "WHERE status = 'waiting_for_user' "
+                    "AND pending_interaction IS NOT NULL "
                     "AND CONVERT(JSON_UNQUOTE(JSON_EXTRACT("
                     "pending_interaction, '$.interaction_id')) USING utf8mb4) = %s "
                     "LIMIT 1",

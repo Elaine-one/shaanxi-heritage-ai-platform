@@ -133,14 +133,18 @@ def _answer_question_if_any(page, *, default="西安市"):
         except Exception:  # noqa: BLE001
             pass
         items = page.locator(".agent-batch-item")
-        for index in range(items.count()):
+        confirm = page.locator(".agent-question.is-batch .agent-question-confirm")
+        total = items.count()
+        for index in range(total):
             item = items.nth(index)
             if item.locator(".agent-question-option").count():
                 item.locator(".agent-question-option").first.click()
             elif item.locator(".agent-question-custom-input").count():
                 # 「其他：输入框」直接可见，填入即选中该组。
                 item.locator(".agent-question-custom-input").fill(default)
-        page.locator(".agent-question.is-batch .agent-question-confirm").click()
+            if index < total - 1:
+                confirm.click()  # 下一题
+        confirm.click()  # 确认并继续
         _wait_idle(page)
         return True
     if state["question"]:

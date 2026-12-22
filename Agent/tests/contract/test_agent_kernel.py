@@ -508,6 +508,38 @@ class TestAskSuspendResume:
         notes2, _ = _progress_notes(state2, None)
         assert not any("共 33 次" in str(n.get("content") or "") for n in notes2)
 
+    def test_web_search_frequency_uses_earlier_review_threshold(self):
+        """联网检索换关键词不形成相同签名，4 次即提醒复用已有结果。"""
+        from Agent.runtime.loop.support import _progress_notes
+
+        state = {
+            "tool_call_signatures": {
+                "internet_search(query=甲)#a": 2,
+                "internet_search(query=乙)#b": 2,
+                "fetch_webpage(url=x)#c": 1,
+            },
+            "tool_signature_record_ids": {},
+            "no_progress_nudged": [],
+            "no_progress_rounds": 0,
+            "planning_active": False,
+        }
+        notes, nudged = _progress_notes(state, None)
+        contents = [str(note.get("content") or "") for note in notes]
+        assert any("internet_search 共 4 次" in text for text in contents)
+        assert "freq:internet_search" in nudged
+        assert not any("fetch_webpage" in text for text in contents)
+        assert "freq:fetch_webpage" not in nudged
+        fetch_state = {
+            **state,
+            "tool_call_signatures": {
+                "fetch_webpage(url=甲)#a": 2, "fetch_webpage(url=乙)#b": 2,
+            },
+        }
+        fetch_notes, fetch_nudged = _progress_notes(fetch_state, None)
+        assert any("fetch_webpage 共 4 次" in str(n.get("content") or "")
+                   for n in fetch_notes)
+        assert "freq:fetch_webpage" in fetch_nudged
+
     @pytest.mark.parametrize("repair", [False, True])
     def test_rejected_edit_and_visible_claim_reconciled_by_receipts(self, repair):
         """编辑失败后：无 gap nudge/不判失败；正文虚假成功声明由回执纠正。"""
@@ -632,6 +664,8 @@ class TestAskSuspendResume:
         assert seen_inputs == ["帮我规划", "3"]
         assert second["interaction_history"] == [{"prompt": "玩几天？", "answer": "3"}]
         assert second["interaction"] is None
+        # 用户原话证据累积：初始输入 + 本轮回答按时间序保留
+        assert second["user_evidence_texts"] == ["帮我规划", "3"]
         # 答案以 ToolMessage 回填（LC 配对）
         tool_messages = [m for m in second["messages"] if getattr(m, "tool_call_id", None)]
         assert any(m.content == "3" for m in tool_messages)
@@ -1675,6 +1709,112 @@ class TestPlanningGapFinishGuard:
                    and "不要仅保存粗糙框架就收尾" in str(note) for note in notes)
 
 
+class TestRequirementReviewFinishGuard:
+    """结构性需求更新后，模型不得未核对便直接收尾（服务端回执驱动一次提醒）。"""
+
+    def test_structural_update_receipt_nudges_once_before_final_answer(self):
+        async def update_draft(**kwargs):
+            return {
+                "version": 2,
+                "working_plan_sync": {
+                    "status": "needs_itinerary_review",
+                    "changed_fields": ["travel_days"],
+                    "review_fields": ["travel_days"],
+                    "requires_itinerary_review": True,
+                    "next_step": "读取当前工作稿，只调整受影响的日期/活动并保存，"
+                                 "再提示用户生成攻略；不要直接生成报告或声称行程已核对。",
+                },
+            }
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call(
+                "req", "update_draft", travel_days=2)], token_usage=1),
+            ModelResponse(content="条件已更新，可以直接生成攻略。",
+                          done=True, token_usage=1),
+            ModelResponse(content="我先按最新条件调整受影响的一天。",
+                          done=True, token_usage=1),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[
+            make_tool("update_draft", update_draft)])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        receipts = final["working_receipts"]
+        assert receipts["requirements_review"]["review_fields"] == ["travel_days"]
+        assert receipts["requirements_review"]["nudged"] is True
+        # 首次未核对的终答不投影；提醒后的第二次终答才可见。
+        assert final["content_parts"] == ["我先按最新条件调整受影响的一天。"]
+        notes = [entry.get("content") for entry in final.get("model_history") or []
+                 if entry.get("kind") == "system_note"]
+        assert any("最新条件需要核对当前行程" in str(note)
+                   and "travel_days" in str(note) for note in notes)
+
+    def test_successful_edit_clears_requirements_review_receipt(self):
+        async def update_draft(**kwargs):
+            return {"version": 2, "working_plan_sync": {
+                "status": "needs_itinerary_review",
+                "review_fields": ["travel_days"], "changed_fields": ["travel_days"],
+            }}
+
+        async def replace_itinerary_days(**kwargs):
+            return {"working_revision_id": "rev-2", "requirements_version": 2}
+
+        model = FakeModel([
+            ModelResponse(tool_calls=[tool_call(
+                "req", "update_draft", travel_days=2)], token_usage=1),
+            ModelResponse(tool_calls=[tool_call(
+                "edit", "replace_itinerary_days", days=[
+                    {"day_index": 2, "items": [{"kind": "rest", "title": "休息"}]}])],
+                token_usage=1),
+            ModelResponse(content="已按两天条件调整并保存。", done=True, token_usage=1),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model, tools=[
+            make_tool("update_draft", update_draft),
+            make_tool("replace_itinerary_days", replace_itinerary_days),
+        ])
+        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        assert "requirements_review" not in final["working_receipts"]
+        assert final["content_parts"] == ["已按两天条件调整并保存。"]
+
+
+class TestAskAnswerRequirementReviewGuard:
+    """Ask 答案改变结构条件后：核对结论进入 working_receipts 并在收尾前提醒。"""
+
+    def test_resume_with_structural_answer_sync_nudges_once(self):
+        from dataclasses import replace
+
+        model = FakeModel([
+            ModelResponse(content="想确认一下", request_interaction=True,
+                          interaction_prompt="玩几天？",
+                          interaction_options=["3", "5"], token_usage=3),
+            ModelResponse(content="已改为五天，可以直接生成攻略。",
+                          done=True, token_usage=4),
+            ModelResponse(content="我先按五天条件调整当前行程。",
+                          done=True, token_usage=4),
+        ])
+        graph, adapter, ctx, store = _make_kernel(model)
+        asyncio.run(graph.ainvoke(_initial("帮我规划"), _config(), context=ctx))
+        rt2 = replace(ctx.rt, execution_context={
+            "interaction_working_plan_sync": {
+                "status": "needs_itinerary_review",
+                "review_fields": ["travel_days"],
+                "changed_fields": ["travel_days"],
+                "requirements_version": 2,
+                "next_step": "读取当前工作稿，只调整受影响的日期/活动并保存。",
+            },
+        })
+        ctx2 = KernelContext(rt=rt2, run_id=ctx.run_id, thread_id=ctx.thread_id,
+                             resume_answer="5")
+        adapter.kernel = ctx2
+        final = asyncio.run(graph.ainvoke(Command(resume="5"), _config(), context=ctx2))
+        assert final["working_receipts"]["requirements_review"]["review_fields"] == ["travel_days"]
+        assert final["working_receipts"]["requirements_review"]["nudged"] is True
+        assert final["content_parts"][-1] == "我先按五天条件调整当前行程。"
+        assert "可以直接生成攻略" not in "".join(final["content_parts"])
+        notes = [entry.get("content") for entry in final.get("model_history") or []
+                 if entry.get("kind") == "system_note"]
+        assert any("最新条件需要核对当前行程" in str(note) and "travel_days" in str(note)
+                   for note in notes)
+
+
 class TestEmptyFinalDelivery:
     """模型提示一次后仍空终答：completed 不得留下空回复。"""
 
@@ -2201,3 +2341,148 @@ class TestPlanningSaveWindow:
             if isinstance(entry, dict))
         assert "先保存再研究" in history_text
         assert final["terminal_payload"] == {}
+
+
+class TestBudgetTightBeforeToolRound:
+    """非任务轮临近预算上限时提前收起工具面，避免再发起工具后无额度作答。"""
+
+    def test_helper_uses_real_prompt_and_requires_room_for_next_round(self):
+        from types import SimpleNamespace
+        from Agent.runtime.loop.agent_kernel.steps import (
+            _budget_tight_for_next_tool_round,
+        )
+
+        receipts = SimpleNamespace(last_settled_prompt_tokens=None)
+        rt = SimpleNamespace(usage_receipts=receipts, model=None)
+        assert _budget_tight_for_next_tool_round(
+            rt, token_budget=120000, segment_used=86000) is False
+        receipts.last_settled_prompt_tokens = 29596
+        # prompt_estimate=33692; next round needs input 33692 + min output 4096.
+        # remaining=34000 is not enough for one more call after this step.
+        assert _budget_tight_for_next_tool_round(
+            rt, token_budget=120000, segment_used=86000) is True
+        # remaining=80000 -> after this round 80000-37788=42212 >= 37788.
+        assert _budget_tight_for_next_tool_round(
+            rt, token_budget=120000, segment_used=40000) is False
+        # bool/<=0 prompt tokens are not real provider settled observations.
+        receipts.last_settled_prompt_tokens = True
+        assert _budget_tight_for_next_tool_round(
+            rt, token_budget=120000, segment_used=119000) is False
+
+    def test_kernel_hides_tools_and_nudges_final_answer_when_budget_tight(self):
+        from Agent.runtime.model_accounting import ModelUsageReceipts
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.support import LoopRuntimeContext
+
+        seen = []
+        model = FakeModel([
+            ModelResponse(content="基于已查资料给出完整回答。", done=True, token_usage=1),
+        ], on_step=seen.append)
+        store = InMemoryRuntimeEventStore()
+        receipts = ModelUsageReceipts()
+        receipts.record({"phase": "settled", "call_id": "c0",
+                         "actual_tokens": 30000, "prompt_tokens": 29596})
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([
+                make_tool("internet_search", lambda **kwargs: {"hits": []}),
+            ], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(store), limits=for_testing(),
+            is_cancelled=lambda: False, usage_receipts=receipts)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        state = {**_initial("现场"), "total_tokens": 86000}
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+        assert len(seen) == 1
+        assert seen[0].allowed_tools == ()
+        history_text = "".join(
+            str(entry.get("content") or "")
+            for entry in (seen[0].model_history or ())
+            if isinstance(entry, dict))
+        assert "本轮不提供工具调用" in history_text
+        assert "直接基于已经拿到的资料" in history_text
+        assert final["content_parts"][-1] == "基于已查资料给出完整回答。"
+        assert not final.get("budget_exhausted")
+
+    def test_budget_tight_suppresses_conflicting_deadline_notes(self):
+        from Agent.runtime.model_accounting import ModelUsageReceipts
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.support import LoopRuntimeContext
+
+        seen = []
+        model = FakeModel([
+            ModelResponse(content="直接给出已有资料结论。", done=True, token_usage=1),
+        ], on_step=seen.append)
+        receipts = ModelUsageReceipts()
+        receipts.record({"phase": "settled", "call_id": "c0",
+                         "actual_tokens": 30000, "prompt_tokens": 29596})
+        limits = for_testing().model_copy(
+            update={"model_token_budget": 128000, "planning_token_budget": 128000})
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([
+                make_tool("internet_search", lambda **kwargs: {"hits": []}),
+            ], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()), limits=limits,
+            is_cancelled=lambda: False, usage_receipts=receipts)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        # 普通问答且已用过工具：预算收紧与墙钟收尾提示本来会同时出现。
+        state = initial_agent_state(
+            user_input="直接回答", deadline_seconds=30)
+        state["total_tokens"] = 86000
+        state["tool_rounds"] = 1
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+        assert len(seen) == 1
+        assert seen[0].allowed_tools == ()
+        history_text = "".join(
+            str(entry.get("content") or "")
+            for entry in (seen[0].model_history or ())
+            if isinstance(entry, dict))
+        assert "本轮不提供工具调用" in history_text
+        for conflicting in ("剩余时间不多", "优先把已确认的安排保存下来"):
+            assert conflicting not in history_text
+        assert final["content_parts"][-1] == "直接给出已有资料结论。"
+
+    def test_planning_active_never_hides_tools_for_budget_tight(self):
+        """有状态规划/工作稿修改不能在预算收紧时被关闭保存与核对工具。"""
+        from Agent.runtime.model_accounting import ModelUsageReceipts
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.support import LoopRuntimeContext
+
+        seen = []
+        model = FakeModel([
+            ModelResponse(content="继续完成条件核对。", done=True, token_usage=1),
+        ], on_step=seen.append)
+        receipts = ModelUsageReceipts()
+        receipts.record({"phase": "settled", "call_id": "c0",
+                         "actual_tokens": 30000, "prompt_tokens": 29596})
+        limits = for_testing().model_copy(
+            update={"model_token_budget": 128000, "planning_token_budget": 128000})
+        rt = LoopRuntimeContext(
+            model=model, executor=ToolExecutor([
+                make_tool("update_draft", lambda **kwargs: {"ok": True, "version": 2}),
+            ], default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()), limits=limits,
+            is_cancelled=lambda: False, usage_receipts=receipts)
+        ctx = KernelContext(rt=rt, run_id="r1", thread_id="t1")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        state = initial_agent_state(
+            user_input="核对行程", deadline_seconds=600, planning_active=True)
+        state["total_tokens"] = 86000
+        final = asyncio.run(graph.ainvoke(state, _config(), context=ctx))
+
+        assert len(seen) == 1
+        assert (seen[0].allowed_tools is None
+                or "update_draft" in seen[0].allowed_tools)
+        history_text = "".join(
+            str(entry.get("content") or "")
+            for entry in (seen[0].model_history or ())
+            if isinstance(entry, dict))
+        assert "本轮不提供工具调用" not in history_text
+        assert final["content_parts"][-1] == "继续完成条件核对。"

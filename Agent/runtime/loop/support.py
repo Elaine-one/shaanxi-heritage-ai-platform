@@ -39,6 +39,12 @@ _REPEAT_CALL_THRESHOLD = 3
 _MAX_PROGRESS_NOTES_PER_RUN = 3
 # 同类工具变参高频兜底阈值（参数各不相同、形不成相同签名时按工具累计）
 _TOOL_FREQ_THRESHOLD = 30
+# 外部网页检索成本高且结果噪声大；按工具更早提示收敛，避免连续换词检索
+# 把普通会话的 token 预算耗尽。仍为提醒，不硬停。
+_TOOL_FREQ_THRESHOLDS = {
+    "internet_search": 4,
+    "fetch_webpage": 4,
+}
 # 出现即说明本轮可能要交工作稿（而非纯咨询）：这些工具成功执行过之后，
 # 「连续只有检索」提示按有交付义务处理。
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
@@ -442,7 +448,8 @@ def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], li
         freq_totals[tool_name] = freq_totals.get(tool_name, 0) + int(count)
     for tool_name, total in freq_totals.items():
         marker = f"freq:{tool_name}"
-        if total < _TOOL_FREQ_THRESHOLD or marker in nudged:
+        threshold = _TOOL_FREQ_THRESHOLDS.get(tool_name, _TOOL_FREQ_THRESHOLD)
+        if total < threshold or marker in nudged:
             continue
         if len(nudged) >= _MAX_PROGRESS_NOTES_PER_RUN:
             break

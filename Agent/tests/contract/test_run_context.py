@@ -25,11 +25,18 @@ from Agent.runtime.tools import ToolResult
 def test_run_policy_from_window_tightens_by_available(window, reserved, available):
     """执行压缩策略与 resolve_context_budgets 同口径（available 单一来源）。"""
     policy = RunContextPolicy.from_window(window, reserved_output_tokens=reserved)
-    assert policy.history_tokens == min(24000, available)
+    assert policy.history_tokens == min(max(24000, window // 8), 96000, available)
     assert policy.retain_tokens == min(8000, policy.history_tokens // 3)
     assert policy.summary_input_tokens == min(24000, available)
     assert policy.skill_tokens == min(8000, available)
     assert policy.completion_tokens == min(8192, max(1024, available // 4))
+
+
+def test_large_window_does_not_compact_early_at_24k_history():
+    """960k 窗口下 5 万级 prompt 不应触发昂贵压缩：阈值按窗口放大并封顶 96k。"""
+    policy = RunContextPolicy.from_window(960000)
+    assert policy.history_tokens == 96000
+    assert policy.history_tokens > 56000
 
 
 def test_run_policy_from_window_rejects_infeasible_window():
@@ -110,6 +117,28 @@ def test_invalid_candidate_preserves_view_and_suppresses_paid_retry_for_same_spa
     assert request.context_checkpoint["blocked_run_digest"]
     asyncio.run(manager(model).prepare(request))
     assert len(model.calls) == 1
+
+
+def test_rejected_compaction_waits_for_meaningful_input_growth():
+    """候选被拒后不同 digest 不能每步重新触发昂贵压缩；需输入显著增长再试。"""
+    request, model = fixture(), Model(invalid=True)
+    asyncio.run(manager(model).prepare(request))
+    assert len(model.calls) == 1
+    assert request.context_checkpoint["blocked_run_input_tokens"] > 0
+    small = replace(
+        request,
+        model_history=tuple([*request.model_history, assistant_entry("小增量" * 20)]),
+        raw_history_length=len(request.model_history) + 1,
+    )
+    asyncio.run(manager(model).prepare(small))
+    assert len(model.calls) == 1
+    large = replace(
+        request,
+        model_history=tuple([*request.model_history, assistant_entry("大增量" * 2000)]),
+        raw_history_length=len(request.model_history) + 1,
+    )
+    asyncio.run(manager(model).prepare(large))
+    assert len(model.calls) == 2
 
 
 def test_missing_archive_permission_never_launches_native_summary():

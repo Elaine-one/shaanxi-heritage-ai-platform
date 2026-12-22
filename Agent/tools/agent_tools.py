@@ -36,6 +36,10 @@ from Agent.domain.planning_draft.explicit_input import (
     parse_evidence_negations,
     unsupported_field_reason,
 )
+from Agent.domain.planning_draft.requirements_impact import (
+    SOFT_REQUIREMENT_FIELDS,
+    requirement_changes,
+)
 from Agent.domain.planning_draft.planning import (
     FIELD_CHOICE_OPTIONS,
     FIELD_LABELS,
@@ -89,14 +93,24 @@ def _normalize_numeric_fields(fields):
     return fields
 
 def _execution_user_text(execution_context) -> str:
-    """本轮用户原话（含 Ask 回答与最初请求），用于校验字段是否明确。"""
+    """本轮用户原话（含历次 Ask 回答与最初请求），用于校验字段是否明确。
+
+    证据域是 Run 级累积序列 ``_user_evidence_texts``（初始请求按时间序
+    + 每轮 Ask 回答）：多轮 Ask 后才落草稿时，早前轮次的回答同样是
+    用户明确输入，只看最后一轮会把用户决定误降级为"系统推测"。
+    ``_original_user_input`` / ``_user_input`` 作为兜底并入（旧现场无
+    累积键时维持既有口径），按出现顺序去重；行结构保留（时间意图的
+    问答对解析依赖行边界）。
+    """
     if not isinstance(execution_context, Mapping):
         return ""
     parts: list[str] = []
-    for key in ("_original_user_input", "_user_input"):
+    for key in ("_user_evidence_texts", "_original_user_input", "_user_input"):
         value = execution_context.get(key)
-        if isinstance(value, str) and value.strip() and value.strip() not in parts:
-            parts.append(value.strip())
+        values = value if isinstance(value, (list, tuple)) else (value,)
+        for item in values:
+            if isinstance(item, str) and item.strip() and item.strip() not in parts:
+                parts.append(item.strip())
     return "\n".join(parts)
 
 
@@ -464,6 +478,13 @@ _UPDATE_DRAFT_DESCRIPTION = (
     "显式声明：basis 取 model_assumption（常识假设）/ weekend_range（按周末安排）/ "
     "day_range（按天数范围）/ relative_day（按相对日期）。"
     "draft_id 使用引导文本中的当前草稿编号；非法更新会返回原因。"
+    "回执中的 working_plan_sync 是服务端对既有行程的影响核对："
+    "status=reconciled 表示仅需求来源/等值表达变化已同步，可直接生成或更新攻略；"
+    "status=needs_itinerary_review 表示需求值变化（含预算、节奏、同行人数等可能影响"
+    "行程取舍的条件，及出发地/天数/出行方式/日期/特殊限制/具体非遗兴趣等结构条件），"
+    "必须先读取当前工作稿核对：若现有行程仍符合最新条件、无需修改，单独调用"
+    " update_draft(confirm_itinerary=true, fields={}) 确认现有行程；若受影响，只局部调整"
+    "并保存受影响的内容，再提示用户生成攻略。不得直接生成或声称行程已按最新条件核对。"
     "用户没有明确表达变更意图时不要调用。"
 )
 
@@ -603,6 +624,15 @@ def build_update_draft_descriptor() -> ToolDescriptor:
                         "additionalProperties": False,
                     },
                 },
+                "confirm_itinerary": {
+                    "type": "boolean",
+                    "description": (
+                        "读取当前工作稿核对后，确认现有行程仍符合最新需求条件、"
+                        "无需修改时设为 true。必须单独调用（fields 传 {}），"
+                        "不能与 fields/assumptions/selected_heritage_ids 同批提交；"
+                        "若行程需要调整，请改用局部编辑工具保存。"
+                    ),
+                },
             },
             "required": ["draft_id", "fields"],
         },
@@ -612,8 +642,67 @@ def build_update_draft_descriptor() -> ToolDescriptor:
     )
 
 
+def _requirement_sync(impact: Mapping[str, Any], *, previous_draft: Any,
+                      draft: Any, actor_user_id: str,
+                      working_plan_reconciler: Callable[..., Mapping[str, Any]] | None,
+                      ) -> dict[str, Any] | None:
+    """需求变化后统一生成工作稿同步结论（仅来源/等值自动同步，其余待核对）。"""
+    if not impact.get("changed_fields") and not impact.get("source_only_fields"):
+        return None
+    if working_plan_reconciler is not None:
+        try:
+            return dict(working_plan_reconciler(
+                thread_id=draft.thread_id, actor_user_id=actor_user_id,
+                draft=draft, previous_draft=previous_draft))
+        except Exception as exc:  # noqa: BLE001 — 草稿已保存，核对失败不得伪装成功
+            return {
+                "status": "needs_itinerary_review",
+                **impact,
+                "reason": type(exc).__name__,
+                "message": "条件已保存，但当前行程尚未完成最新条件核对。",
+                "next_step": "先读取当前工作稿核对/保存行程，再生成攻略。",
+            }
+    if impact.get("requires_itinerary_review"):
+        fields = list(impact.get("review_fields") or ())
+        structural = list(impact.get("structural_review_fields") or ())
+        if not structural:
+            structural = [field for field in fields
+                          if field not in SOFT_REQUIREMENT_FIELDS]
+        if not structural:
+            return {
+                "status": "needs_itinerary_review", "review_kind": "soft",
+                **impact,
+                "message": (
+                    "最新条件变化（" + "、".join(fields)
+                    + "）可能影响现有行程，需要先核对。"),
+                "next_step": (
+                    "读取当前工作稿核对现有安排是否仍符合最新条件：若无需修改，"
+                    "调用 update_draft(confirm_itinerary=true, fields={}) 确认现有行程；"
+                    "若需要调整，只修改受影响的活动或日期并保存，再生成攻略；"
+                    "不要直接生成报告或声称行程已核对。"),
+            }
+        return {
+            "status": "needs_itinerary_review", "review_kind": "structural",
+            **impact,
+            "message": (
+                "最新条件影响了行程结构（" + "、".join(fields)
+                + "），需要按最新条件重新核对/局部调整行程后再生成攻略。"),
+            "next_step": (
+                "读取当前工作稿，只调整受影响的日期/活动并保存，"
+                "再提示用户生成攻略；不要直接生成报告或声称行程已核对。"),
+        }
+    return {
+        "status": "not_checked",
+        **impact,
+        "message": "条件已保存，但当前行程尚未完成最新条件核对。",
+        "next_step": "先读取当前工作稿核对/保存行程，再生成攻略。",
+    }
+
+
 def build_update_draft_tool(
     store_resolver: Callable[[], Any],
+    *,
+    working_plan_reconciler: Callable[..., Mapping[str, Any]] | None = None,
 ) -> AsyncTool:
     """构造 ``update_draft`` 可执行工具。
 
@@ -628,6 +717,7 @@ def build_update_draft_tool(
         assumptions: Mapping[str, Any] | None = None,
         actor_user_id: str | None = None,
         selected_heritage_ids: list[str] | None = None,
+        confirm_itinerary: bool | None = None,
         execution_context: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         store = store_resolver()
@@ -639,9 +729,21 @@ def build_update_draft_tool(
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="draft_id 不能为空",
             )
-        if not isinstance(fields, Mapping) or (not fields and selected_heritage_ids is None and not isinstance(assumptions, Mapping)):
+        confirm = confirm_itinerary is True
+        if confirm and (fields or assumptions is not None
+                        or selected_heritage_ids is not None):
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR, message="fields 必须是非空对象",
+                code=ErrorCode.VALIDATION_ERROR,
+                message=("confirm_itinerary 仅用于单独确认现有行程，"
+                         "不能与 fields/assumptions/selected_heritage_ids 同批提交"),
+            )
+        if not isinstance(fields, Mapping) or (
+                not fields and selected_heritage_ids is None
+                and not isinstance(assumptions, Mapping) and not confirm):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message=("fields 必须是非空对象"
+                         "（确认现有行程时传 confirm_itinerary=true 且 fields={}）"),
             )
         if assumptions is not None and not isinstance(assumptions, Mapping):
             raise HarnessRuntimeError.from_error(
@@ -652,6 +754,40 @@ def build_update_draft_tool(
                 code=ErrorCode.VALIDATION_ERROR, message="缺少执行身份，无法更新草稿",
             )
         current = store.get(draft_id, actor_user_id)
+        if confirm:
+            readiness = compute_readiness(current)
+            sync = None
+            if working_plan_reconciler is None:
+                sync = {
+                    "status": "not_checked",
+                    "message": "工作稿存储未装配，暂不能确认现有行程。",
+                    "next_step": "读取当前工作稿核对后再保存，随后生成攻略。",
+                }
+            else:
+                try:
+                    sync = dict(working_plan_reconciler(
+                        thread_id=current.thread_id, actor_user_id=actor_user_id,
+                        draft=current, previous_draft=current, confirm=True))
+                except Exception as exc:  # noqa: BLE001 — 核对失败不得伪装已确认
+                    sync = {
+                        "status": "needs_itinerary_review",
+                        "reason": type(exc).__name__,
+                        "message": "现有行程尚未完成最新条件核对。",
+                        "next_step": "读取当前工作稿核对/局部调整并保存，随后生成攻略。",
+                    }
+            return {
+                "ok": True,
+                "draft_id": current.draft_id,
+                "version": current.version,
+                "changed": False,
+                "status": getattr(current.status, "value", str(current.status)),
+                "ready": readiness.ready,
+                "readiness_stage": "requirements_collected" if readiness.ready else "collecting_requirements",
+                "summary": list(readiness.summary_lines),
+                "missing": list(planning_missing_labels(readiness)),
+                "note": "本次未修改需求条件，仅核对并确认现有行程。",
+                "working_plan_sync": sync,
+            }
         fields = _normalize_numeric_fields(fields)
         updates = _prepare_field_updates(fields, assumptions, execution_context, current)
         try:
@@ -672,7 +808,13 @@ def build_update_draft_tool(
         stored = store.update(updated, expected_version=current.version)
         readiness = compute_readiness(stored)
         changed = stored.version != current.version
-        return {
+        impact = requirement_changes(current, stored) if changed else None
+        sync = (_requirement_sync(
+            impact, previous_draft=current, draft=stored,
+            actor_user_id=actor_user_id,
+            working_plan_reconciler=working_plan_reconciler,
+        ) if impact is not None else None)
+        result = {
             "ok": True,
             "draft_id": stored.draft_id,
             "version": stored.version,
@@ -686,6 +828,11 @@ def build_update_draft_tool(
                 "note": "提交的字段值与当前草稿一致，内容未变化、版本未推进；无需重复提交相同字段。"
             }),
         }
+        if impact is not None:
+            result["requirements_impact"] = impact
+        if sync is not None:
+            result["working_plan_sync"] = sync
+        return result
 
     return AsyncTool(descriptor=descriptor, func=_update_draft)
 
@@ -731,6 +878,8 @@ def build_start_planning_descriptor() -> ToolDescriptor:
 
 def build_start_planning_tool(
     store_resolver: Callable[[], Any],
+    *,
+    working_plan_reconciler: Callable[..., Mapping[str, Any]] | None = None,
 ) -> AsyncTool:
     """构造 ``start_planning`` 可执行工具（模型自发起建草稿）。
 
@@ -790,9 +939,12 @@ def build_start_planning_tool(
             except FieldSpecError as error:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
         stored, created = store.create_or_get(draft, actor_user_id)
+        impact = None
+        sync = None
         if not created and updates:
             # 既有草稿：create_or_get 返回旧稿，不能静默丢掉本次更新。
             # 值/来源/依据都没变化的字段经 apply_updates 幂等跳过（版本不推进）。
+            previous = stored
             try:
                 updated = TravelPlanningCoordinator.apply_updates(stored, updates)
             except FieldSpecError as error:
@@ -800,8 +952,14 @@ def build_start_planning_tool(
                     code=ErrorCode.VALIDATION_ERROR, message=str(error)) from None
             if updated.version != stored.version:
                 stored = store.update(updated, expected_version=stored.version)
+                impact = requirement_changes(previous, stored)
+                sync = _requirement_sync(
+                    impact, previous_draft=previous, draft=stored,
+                    actor_user_id=actor_user_id,
+                    working_plan_reconciler=working_plan_reconciler,
+                )
         readiness = compute_readiness(stored)
-        return {
+        result = {
             "ok": True,
             "created": created,
             "draft_id": stored.draft_id,
@@ -812,6 +970,11 @@ def build_start_planning_tool(
             "summary": list(readiness.summary_lines),
             "missing": list(planning_missing_labels(readiness)),
         }
+        if impact is not None:
+            result["requirements_impact"] = impact
+        if sync is not None:
+            result["working_plan_sync"] = sync
+        return result
 
     return AsyncTool(descriptor=descriptor, func=_start_planning)
 

@@ -143,6 +143,7 @@ def build_fake_model():
             self.report_run_attempts = {}
             self.report_runs_seen = {}
             self.report_steps_seen = set()
+            self.report_views = {}
             self.slow_steps = {}
 
         def _task_operation_id(self, request):
@@ -213,6 +214,16 @@ def build_fake_model():
                         }},
                     )], token_usage=1)
                 if step == 2:
+                    # T2-5 工具目录晋升：编辑工具属延迟披露工具，必须先经
+                    # search_tools 确认可用才能调用（未晋升调用会被内核
+                    # fail-closed 拒绝，不静默放行）。
+                    result = request.pending_tool_results[0]
+                    assert result.ok, result.error_code
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "search-1", "search_tools",
+                        {"query": "replace_itinerary_days"},
+                    )], token_usage=1)
+                if step == 3:
                     # v13 交付门：报告卡生成入口只在工作稿修订（working
                     # revision）存在后出现——需求齐备后由模型用
                     # edit_working_draft 形成工作稿（与真实新流程一致：
@@ -223,19 +234,35 @@ def build_fake_model():
                         "edit-1", "replace_itinerary_days",
                         {"expected_draft_version": 2,
                          "expected_revision_id": None,
-                         "days": [{"day_index": 1, "theme": "城墙与传统技艺",
-                                   "items": [
-                                       {"kind": "transport", "title": "西安到西安城墙",
-                                        "origin": {"place_id": "西安", "name": "西安"},
-                                        "destination": {"place_id": "xian-city-wall",
-                                                        "name": "西安城墙"},
-                                        "mode": "driving", "start_time": "08:30",
-                                        "duration_minutes": 30},
-                                       {"kind": "poi", "title": "西安城墙",
-                                        "place": {"place_id": "xian-city-wall",
-                                                  "name": "西安城墙"},
-                                        "start_time": "09:00",
-                                        "duration_minutes": 120}]}]},
+                         "days": [
+                             {"day_index": 1, "theme": "城墙与传统技艺",
+                              "items": [
+                                  {"kind": "transport", "title": "西安到西安城墙",
+                                   "origin": {"place_id": "西安", "name": "西安"},
+                                   "destination": {"place_id": "xian-city-wall",
+                                                   "name": "西安城墙"},
+                                   "mode": "driving", "start_time": "08:30",
+                                   "duration_minutes": 30},
+                                  {"kind": "poi", "title": "西安城墙",
+                                   "place": {"place_id": "xian-city-wall",
+                                             "name": "西安城墙"},
+                                   "start_time": "09:00",
+                                   "duration_minutes": 120}]},
+                             {"day_index": 2, "theme": "博物馆与非遗",
+                              "items": [
+                                  {"kind": "poi", "title": "陕西历史博物馆",
+                                   "place": {"place_id": "shaanxi-history-museum",
+                                             "name": "陕西历史博物馆"},
+                                   "start_time": "09:00",
+                                   "duration_minutes": 150}]},
+                             {"day_index": 3, "theme": "古塔与市井",
+                              "items": [
+                                  {"kind": "poi", "title": "大雁塔",
+                                   "place": {"place_id": "xian-big-wild-goose-pagoda",
+                                             "name": "大雁塔"},
+                                   "start_time": "09:00",
+                                   "duration_minutes": 120}]},
+                         ]},
                     )], token_usage=1)
                 assert request.pending_tool_results[0].ok, (
                     request.pending_tool_results[0].error_code)
@@ -268,9 +295,26 @@ def build_fake_model():
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "rep-read", "read_working_draft", {})], token_usage=5)
                 if step == 1:
+                    # T2-5：报告工具属延迟披露工具，先经 search_tools 晋升。
                     read = request.pending_tool_results[-1]
                     assert read.ok, read.error_message
-                    view = read.content
+                    self.report_views[request.run_id] = read.content
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "rep-search-begin", "search_tools",
+                        {"query": "begin_report_task"},
+                    )], token_usage=5)
+                if step == 2:
+                    searched = request.pending_tool_results[-1]
+                    assert searched.ok, searched.error_message
+                    return ModelResponse(tool_calls=[ToolCallRequest(
+                        "rep-search-save", "search_tools",
+                        {"query": "save_travel_report"},
+                    )], token_usage=5)
+                if step == 3:
+                    searched = request.pending_tool_results[-1]
+                    assert searched.ok, searched.error_message
+                    view = self.report_views.get(request.run_id)
+                    assert view is not None, "缺少 read_working_draft 结果"
                     # 服务端已预建操作（typed action）时显式 rebase 绑定；
                     # 无预建操作（纯文字声明）时不传 supersedes（与真实模型
                     # 同一契约：该参数类型为 string，缺省即首次声明）。
@@ -284,7 +328,7 @@ def build_fake_model():
                         arguments["supersedes_operation_id"] = operation_id
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "rep-begin", "begin_report_task", arguments)], token_usage=5)
-                if step == 2:
+                if step == 4:
                     begin = request.pending_tool_results[-1]
                     assert begin.ok, begin.error_message
                     content = """## 总览

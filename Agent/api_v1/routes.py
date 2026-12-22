@@ -683,16 +683,17 @@ async def resume_interaction(
                 "交互答案校验跳过（校验器故障，不阻断 resume）：run=%s err=%s",
                 run_id, type(exc).__name__,
             )
+    sink_outcome = None
     if current_interaction and deps.interaction_answer_sink is not None:
         try:
             # 单题形态保持三参旧契约（既有 sink 实现/替身不受影响）；
             # 批量形态才传 answers 关键字（组合根装配的 sink 支持）。
             if answers_payload is None:
-                await deps.interaction_answer_sink(
+                sink_outcome = await deps.interaction_answer_sink(
                     deps.harness, run_id, body.answer, actor,
                 )
             else:
-                await deps.interaction_answer_sink(
+                sink_outcome = await deps.interaction_answer_sink(
                     deps.harness, run_id, None, actor,
                     answers=answers_payload,
                 )
@@ -701,12 +702,17 @@ async def resume_interaction(
                 "交互答案落库失败（已降级，不阻断 resume）：run=%s err=%s",
                 run_id, type(exc).__name__,
             )
+    execution_context = await planning_execution_context(deps, request, actor)
+    if isinstance(sink_outcome, Mapping) and sink_outcome.get("status"):
+        # 答案回写后的工作稿核对结论带入恢复执行上下文，由内核写入
+        # working_receipts（结构性变更时参与收尾前核对提醒）。
+        execution_context["interaction_working_plan_sync"] = dict(sink_outcome)
     handle = await deps.harness.resume_interaction(ResumeInteractionCommand(
         interaction_id=interaction_id,
         answer=body.answer,
         answers=answers_payload,
         actor_user_id=actor,
-        execution_context=await planning_execution_context(deps, request, actor),
+        execution_context=execution_context,
         run_id=run_id,  # harness 校验 interaction 所属 Run 与路径一致
     ))
     return RunResponse(

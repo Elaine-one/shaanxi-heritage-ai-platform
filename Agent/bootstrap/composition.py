@@ -93,6 +93,20 @@ from Agent.orchestration.planning_interaction import (
 )
 
 
+def _working_plan_reconciler(plan_store):
+    """需求写入路径（Ask/结构）共用的工作稿影响核对；依赖 plan_store。"""
+    from Agent.orchestration.requirements_reconcile import reconcile_working_plan
+
+    def reconcile(*, thread_id, actor_user_id, draft, previous_draft,
+                  confirm=False):
+        return reconcile_working_plan(
+            plan_store=plan_store, draft=draft,
+            previous_draft=previous_draft, actor_user_id=actor_user_id,
+            confirm=confirm,
+        )
+    return reconcile
+
+
 def _planning_snapshot_provider(planning_store, plan_store):
     """规划工作空间的 owner 只读快照（有界）。
 
@@ -409,6 +423,7 @@ def build_canonical_deps_from_env(
         ),
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store,
+            working_plan_reconciler=_working_plan_reconciler(persistence.plan_store),
         ),
         # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释）
         knowledge_retrieval=knowledge_retrieval,
@@ -698,6 +713,7 @@ def build_canonical_persistent_composition(
         favorites_provider=favorites_provider,
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store, user_memory=user_memory,
+            working_plan_reconciler=_working_plan_reconciler(persistence.plan_store),
         ),
         # 工具层从 CanonicalDeps 读检索器（见 deps.py 该字段注释）
         knowledge_retrieval=knowledge_retrieval,

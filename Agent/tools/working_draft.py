@@ -1,6 +1,7 @@
 """读取当前行程并按需求版本和工作修订提交逐项编辑。"""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from datetime import date, timedelta
 import json
@@ -17,9 +18,10 @@ from Agent.domain.itinerary.activity_plan import (
     REQUIRED_ROUTE_MEASUREMENT_MODES, _schedule_stop_compatible,
 )
 from Agent.domain.itinerary.route_timing import route_schedule_issues, schedule_evidence_issues
+from Agent.domain.itinerary.place_identity import normalize_coordinate_text
 from Agent.domain.research.usability import (coordinate_for_name, record_evidence_text,
-    route_endpoint_compatible, route_evidence_purpose, route_observation_usable,
-    route_precision_issue, route_query_endpoints)
+    route_endpoint_compatible, route_endpoint_raw_text, route_evidence_purpose,
+    route_observation_usable, route_precision_issue, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.runtime import HarnessRuntimeError
@@ -53,6 +55,79 @@ def _route_observation_usable(row) -> bool:
 def _cancel(check):
     if check():
         raise _error(ErrorCode.RUN_CANCELLED, "工作稿修改已取消")
+
+
+async def _enrich_opening_hours(by_day, current_plan, poi):
+    """按 place_id 补营业时间原文：只拉取新增或变化的 POI，已有值直接复用。
+
+    写路径不应为一次局部编辑重查全量地点：历史实现每次 update_activity
+    都顺序请求全部 place_id 的详情，单个编辑耗时 6–10 秒，并行编辑时
+    触发 15 秒工具超时。这里复用当前工作稿已保存的 provider 原文，只对
+    新出现/被改写的 place_id 并发补全，并设总预算；补全失败不阻断落稿。
+    """
+    known_hours: dict[str, str] = {}
+    for day in getattr(current_plan, "days", ()) or ():
+        for item in getattr(day, "items", ()) or ():
+            place = getattr(item, "place", None)
+            if place is None:
+                continue
+            pid = getattr(place, "place_id", None)
+            hours = getattr(place, "opening_hours", None)
+            if isinstance(pid, str) and pid.strip() and isinstance(hours, str) and hours:
+                known_hours.setdefault(pid.strip(), hours)
+
+    pending: dict[str, list[dict]] = {}
+    for day in by_day.values():
+        for item in day.get("items") or []:
+            place = item.get("place")
+            if not isinstance(place, dict):
+                continue
+            pid = place.get("place_id")
+            if not isinstance(pid, str) or not pid.strip():
+                continue
+            pid = pid.strip()
+            incoming = place.get("opening_hours")
+            known = known_hours.get(pid)
+            if known and (not incoming or incoming == known):
+                place["opening_hours"] = known
+                continue
+            pending.setdefault(pid, []).append(place)
+    if not pending:
+        return
+
+    semaphore = asyncio.Semaphore(6)
+
+    async def fetch(pid):
+        async with semaphore:
+            try:
+                detail = await asyncio.wait_for(poi.get_poi_detail(pid), timeout=3.0)
+            except Exception:  # noqa: BLE001 — 补时段失败不阻断落稿
+                return pid, ""
+            hit = getattr(detail, "hit", None)
+            hours = getattr(hit, "opening_hours", "") if hit is not None else ""
+            return pid, hours if isinstance(hours, str) else ""
+
+    tasks = [asyncio.create_task(fetch(pid)) for pid in pending]
+    try:
+        done, unfinished = await asyncio.wait(tasks, timeout=5.0)
+    except BaseException:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    for task in unfinished:
+        task.cancel()
+    if unfinished:
+        await asyncio.gather(*unfinished, return_exceptions=True)
+    for task in done:
+        try:
+            pid, hours = task.result()
+        except Exception:  # noqa: BLE001 — 单个详情失败不影响其它地点
+            continue
+        if hours:
+            for place in pending.get(pid, ()):
+                place["opening_hours"] = hours
 
 
 def read_working_draft_descriptor():
@@ -180,6 +255,9 @@ def edit_working_draft_descriptors():
             **base),
         ToolDescriptor(name="update_activity", description=(
             "修改单个活动：用 activity_id 定位，只为该活动提供变化字段；不要为改一处重建整天。"
+            "activity_id 必须是 read_working_draft 返回的完整 UUID，不要截断。"
+            "同一轮可并列提交多项互不冲突的编辑（如多个 update_activity、add_activities），"
+            "服务端按顺序串行应用并自动对齐版本；涉及同一活动的位置链前置条件时先改上游活动。"
             + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props, **properties,
@@ -428,6 +506,41 @@ def _heritage_source_error(item, *, day_index, position, available, provided):
     raise _error(ErrorCode.VALIDATION_ERROR, message, details=details)
 
 
+def _route_endpoint_mismatch_detail(record, side, expected, evidence):
+    """定位具体失败的路线端点并给出原因；不改变端点身份判定的严格性。"""
+    resolved = route_query_endpoints(record).get(side)
+    if route_endpoint_compatible(resolved, expected, lookup=evidence.coordinate):
+        return None
+    raw_text = route_endpoint_raw_text(record, side)
+    reason = "endpoint_mismatch"
+    next_step = "确认该端点的实际地点与活动一致；必要时重新查询与当前起终点一致的路线。"
+    resolved_coord = normalize_coordinate_text(resolved)
+    expected_coord = normalize_coordinate_text(expected)
+    if resolved_coord is not None and expected_coord is None:
+        expected_evidence = evidence.coordinate(expected)
+        if expected_evidence is None:
+            reason = "coordinate_evidence_missing"
+            next_step = (
+                f"「{expected}」缺少唯一坐标证据：先调用 amap_maps_search_detail 或 "
+                "lookup_travel_location 核实该地点坐标并与路线记录端点一致；"
+                "无法唯一核实就不要绑定该路线，保留未测量状态。")
+        else:
+            reason = "coordinate_mismatch"
+            next_step = (
+                f"活动地点「{expected}」核实坐标为 {expected_evidence}，与路线端点 "
+                f"{resolved} 不一致；请改用端点一致的路线记录，或不要绑定该路线。")
+    elif (isinstance(raw_text, str) and raw_text != resolved
+          and normalize_coordinate_text(raw_text) is None
+          and normalize_coordinate_text(resolved) is None):
+        reason = "provider_name_mismatch"
+        next_step = (
+            f"provider 将「{raw_text}」解析为「{resolved}」；若确为同一地点，"
+            "先通过 amap_maps_search_detail 或 lookup_travel_location 核实坐标一致，"
+            "或把活动端点改用 provider 解析后的地点名后再绑定。")
+    return {"endpoint": side, "expected": expected, "recorded": resolved,
+            "raw_text": raw_text, "reason": reason, "next_step": next_step}
+
+
 def _validate_observations(persistence, draft, actor, item, *, evidence,
                            day_index=None, position=None):
     store = persistence.research_store
@@ -477,21 +590,48 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                          "next_step": "用完整地点名或已核实的自驾 POI 坐标重查；也可不绑定路线，保留原地点和待核实状态。"})
         not_applicable = (record is not None and record["tool_name"] == "lookup_travel_route"
                           and expected_mode is None)
-        if (not record or record["tool_name"] != "lookup_travel_route"
-                or not route_endpoint_compatible(recorded["origin"], expected["origin"],
-                                                 lookup=evidence.coordinate)
-                or not route_endpoint_compatible(recorded["destination"], expected["destination"],
-                                                 lookup=evidence.coordinate)
-                or not_applicable
-                or recorded["transport_mode"] != expected_mode):
+        is_route = record is not None and record["tool_name"] == "lookup_travel_route"
+        origin_ok = (is_route and route_endpoint_compatible(
+            recorded["origin"], expected["origin"], lookup=evidence.coordinate))
+        destination_ok = (is_route and route_endpoint_compatible(
+            recorded["destination"], expected["destination"], lookup=evidence.coordinate))
+        if (not is_route or not origin_ok or not destination_ok
+                or not_applicable or recorded["transport_mode"] != expected_mode):
+            mismatched = []
+            if is_route:
+                for endpoint, ok in (("origin", origin_ok), ("destination", destination_ok)):
+                    if not ok:
+                        detail = _route_endpoint_mismatch_detail(
+                            record, endpoint, expected[endpoint], evidence)
+                        if detail:
+                            mismatched.append(detail)
+            reasons = []
+            if mismatched:
+                reasons.append("端点不一致：" + "；".join(
+                    f"{'起点' if row['endpoint'] == 'origin' else '终点'} "
+                    f"期望「{row['expected']}」记录「{row['recorded']}」"
+                    + (f"（provider 原文「{row['raw_text']}」）"
+                       if row.get("raw_text") and row.get("raw_text") != row.get("recorded")
+                       else "")
+                    for row in mismatched))
+            if not_applicable:
+                reasons.append(f"当前方式 {item.mode} 不适用 lookup_travel_route 测量")
+            elif recorded["transport_mode"] != expected_mode:
+                reasons.append(
+                    f"交通方式不一致：记录 {recorded['transport_mode']}，"
+                    f"当前 {expected_mode or item.mode}")
+            if not is_route:
+                reasons.append("路线记录不存在或类型不是 lookup_travel_route")
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
-                "路线观察与当前交通起终点、方式不一致：" + str(recorded),
+                "路线观察与当前交通起终点、方式不一致："
+                + ("；".join(reasons) if reasons else str(recorded)),
                 details={
                     "kind": "route_observation_mismatch",
                     "route_record_id": item.route_record_id,
                     "expected": expected,
                     "recorded": recorded,
+                    "mismatched_endpoints": mismatched,
                     "next_step": (
                         "用与当前 origin/destination/transport_mode 语义一致的 "
                         "lookup_travel_route 记录（provider 的省市前缀与活动自然名"
@@ -502,7 +642,8 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                         "若当前移动是步行/骑行/铁路/航班，不必绑定路线测量，"
                         "但必须显式写交通活动的两端与方式；铁路车次与时长请用 "
                         "12306 或权威公开资料核实并写入结构化 schedule 班次证据，"
-                        "不得绑定综合公交估算。"),
+                        "不得绑定综合公交估算。"
+                        "端点不一致时按 mismatched_endpoints 中对应端点的 next_step 修正。"),
                 })
         if not _route_observation_usable(record):
             record_result = record.get("result") if isinstance(record, Mapping) else {}
@@ -905,6 +1046,36 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 return matches[0][0], matches[0][1], []
             return None, None, matches
 
+        def activity_id_suggestion(requested_id):
+            """唯一前缀匹配：识别模型截断 UUID 的常见错误，不用于自动定位。"""
+            if not isinstance(requested_id, str):
+                return None
+            text = requested_id.strip()
+            if not text:
+                return None
+            matches = [
+                {"day_index": day.day_index, "activity_id": item.activity_id,
+                 "title": item.title}
+                for day in current.days for item in day.items
+                if item.activity_id != text and item.activity_id.startswith(text)
+            ]
+            return matches[0] if len(matches) == 1 else None
+
+        def raise_activity_id_incomplete(requested_id, suggestion):
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                f"activity_id 不完整：{requested_id} 匹配到完整编号 "
+                f"{suggestion['activity_id']}；请使用 read_working_draft 返回的完整 UUID",
+                details={
+                    "kind": "activity_id_incomplete",
+                    "requested_activity_id": requested_id,
+                    "candidate": suggestion,
+                    "next_step": (
+                        "activity_id 必须使用 read_working_draft 返回的完整 UUID"
+                        f"（{suggestion['activity_id']}，第 {suggestion['day_index']} 天"
+                        f"「{suggestion['title']}」），不要截断。"),
+                })
+
         if operation in {"update", "remove", "move"} \
                 and not (operation == "remove" and activity_ids):
             requested_title = (fields or {}).get("title") if operation == "update" else None
@@ -920,6 +1091,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                              "candidates": [{"day_index": day, "activity_id": item}
                                             for day, item in candidates[:8]],
                              "next_step": "从 read_working_draft 选择唯一 activity_id。"})
+            else:
+                suggestion = activity_id_suggestion(activity_id)
+                if suggestion:
+                    raise_activity_id_incomplete(activity_id, suggestion)
         # activity_id 全稿唯一：按 ID 更新/删除/移动时不必再让模型猜所属日序；
         # 真实会话曾因缺 day_index 得到“目标日期不合法”并连续失败。
         if operation in {"update", "remove", "move"} and day_index is None and activity_id:
@@ -927,6 +1102,9 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                               for item in day.items if item.activity_id == activity_id), None)
         if operation in {"update", "remove", "move"} and day_index is None \
                 and not (operation == "remove" and activity_ids):
+            suggestion = activity_id_suggestion(activity_id)
+            if suggestion:
+                raise_activity_id_incomplete(activity_id, suggestion)
             raise _error(ErrorCode.VALIDATION_ERROR,
                 "目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
         added_ids = []
@@ -1262,6 +1440,9 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                         (d["day_index"] for d in raw["days"] for item in d["items"]
                          if item["activity_id"] == requested_id), None)
                     if found_day is None:
+                        suggestion = activity_id_suggestion(requested_id)
+                        if suggestion:
+                            raise_activity_id_incomplete(requested_id, suggestion)
                         raise ValueError("目标活动不存在")
                     resolved.append((found_day, requested_id))
                 if len({aid for _dn, aid in resolved}) != len(resolved):
@@ -1284,6 +1465,9 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 else:
                     index = next((i for i, item in enumerate(items) if item["activity_id"] == activity_id), None)
                     if index is None:
+                        suggestion = activity_id_suggestion(activity_id)
+                        if suggestion:
+                            raise_activity_id_incomplete(activity_id, suggestion)
                         raise ValueError("目标活动不存在")
                     if operation == "update":
                         items[index] = proposal(fields, old=existing[activity_id],
@@ -1304,25 +1488,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             # 原值，都不阻断落稿，只影响后续时段冲突发现项。
             _poi = poi_provider() if callable(poi_provider) else poi_provider
             if _poi is not None:
-                _hours_cache: dict[str, str] = {}
-                for _day in by_day.values():
-                    for _item in _day.get("items") or []:
-                        _place = _item.get("place")
-                        if not isinstance(_place, dict):
-                            continue
-                        _pid = _place.get("place_id")
-                        if not isinstance(_pid, str) or not _pid.strip():
-                            continue
-                        if _pid not in _hours_cache:
-                            try:
-                                _detail = await _poi.get_poi_detail(_pid)
-                                _hours_cache[_pid] = (
-                                    _detail.hit.opening_hours
-                                    if _detail is not None and _detail.hit else "")
-                            except Exception:  # noqa: BLE001 — 补时段失败不阻断落稿
-                                _hours_cache[_pid] = ""
-                        if _hours_cache[_pid]:
-                            _place["opening_hours"] = _hours_cache[_pid]
+                await _enrich_opening_hours(by_day, current, _poi)
             # 多天提案先逐日校验并聚合错误：一处时间重叠不应让模型只知道
             # 第一个错误、反复重发整份提案。原子性不变——这里只提前报告，
             # 最终仍由 ActivityPlan 做整体校验，不提交任何部分内容。

@@ -128,8 +128,8 @@ def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = Non
     # 失败/未消解回执是权威事实：即使用户正文夹带“上一版/原稿/未保存”
     # 等词，也不能让虚假成功声明通过而不加事实说明。
     if isinstance(unresolved, (list, tuple)) and unresolved:
-        return ("（系统核对：本轮还有行程修改未成功保存，当前行程不包含这些未保存的改动；"
-                "请以实际保存的版本为准。）")
+        return ("（系统核对：本轮有部分行程修改未成功保存，当前行程不包含这些未保存的改动；"
+                "若上文提到“已保存”，仅指已成功落稿的部分，请以实际保存的版本为准。）")
     if data.get("write_status") == "failed":
         return ("（系统核对：本轮最后一次行程修改未保存成功，"
                 "当前行程仍以最近一次成功保存的版本为准。）")

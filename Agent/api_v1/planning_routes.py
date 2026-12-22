@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import date
 
@@ -51,6 +52,7 @@ from .schemas import (
 
 # 产品资源 router：统一错误响应文档——与 routes.product router 同一状态码
 # 集合约定，payload 形状唯一来源仍是 errors.py handlers。
+_LOGGER = logging.getLogger(__name__)
 planning_router = APIRouter(
     prefix="/api/v1", responses=OPENAPI_ERROR_RESPONSES,
 )
@@ -395,6 +397,19 @@ async def update_planning_draft(
     except PlanningFieldSpecError as error:
         raise _domain_value_error(error) from None
     stored = repo.update(updated, expected_version=current.version)
+    if stored.version != current.version and deps.plan_repo is not None:
+        # 需求经 PATCH 更新后与对话工具/Ask 写入口共用同一影响核对：
+        # 软条件自动同步既有工作稿，结构性变更保留待核对状态。
+        from Agent.orchestration.requirements_reconcile import reconcile_working_plan
+
+        try:
+            reconcile_working_plan(
+                plan_store=deps.plan_repo, draft=stored,
+                previous_draft=current, actor_user_id=actor)
+        except Exception as exc:  # noqa: BLE001 — 需求已保存，核对失败不伪装成功
+            _LOGGER.warning(
+                "规划需求更新后工作稿核对失败（需求已保存）：draft=%s err=%s",
+                stored.draft_id, type(exc).__name__)
     card_source = favorites if favorites is not None else (
         tuple(stored.manual_preferences) + tuple(stored.favorite_preferences)
     )

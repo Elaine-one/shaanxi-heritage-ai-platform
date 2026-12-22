@@ -39,6 +39,8 @@ def output_presentation(events, content, *, offset=0, length=None, status="compl
             item = tools.get(str(payload.get("tool_call_id") or ""))
             if item is not None:
                 item["status"] = "completed" if payload.get("ok") else "failed"
+                if payload.get("cached") is True:
+                    item["cached"] = True
         elif event.type is EventType.THINKING_DELTA:
             if offset <= position <= limit:
                 # 只使用展示开关已经公开投影的事件，不读取私有 continuation。
@@ -49,8 +51,12 @@ def output_presentation(events, content, *, offset=0, length=None, status="compl
     if not ranges and not tools and not thinking:
         return None
     duration = 0
-    if len(used_events) > 1:
-        duration = max(0, int((used_events[-1].timestamp - used_events[0].timestamp).total_seconds() * 1000))
+    for previous, current in zip(used_events, used_events[1:]):
+        if previous.type is EventType.INTERACTION_REQUEST:
+            # 挂起等用户回答不属于处理耗时：跳过提问到恢复首帧之间的间隔。
+            continue
+        duration += max(0, int(
+            (current.timestamp - previous.timestamp).total_seconds() * 1000))
     text = "".join(thinking)
     return {"version": 1, "commentary": ranges, "tools": list(tools.values()),
             "thinking": text[:32000], "thinking_truncated": len(text) > 32000,

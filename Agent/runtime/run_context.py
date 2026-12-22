@@ -166,7 +166,10 @@ class RunContextPolicy:
         spec = resolve_context_budgets(
             context_window_tokens, reserved_output_tokens=reserved_output_tokens)
         available = spec.available_tokens
-        history = min(24000, available)
+        # 历史压缩阈值随窗口自适应：小窗口维持 24000 保守档；大窗口（如
+        # 960k）按 1/8 窗口放大并封顶 96000，避免 5 万 token 就触发一次
+        # 40-50s 的压缩模型调用（压缩成本高于保留上下文）。
+        history = min(max(24000, context_window_tokens // 8), 96000, available)
         return cls(
             history_tokens=history,
             retain_tokens=min(8000, history // 3),
@@ -419,6 +422,13 @@ class RunContextManager:
         if request.context_checkpoint.get("blocked_run_digest") == digest and not force:
             emit(stage="deferred", reason="previously_rejected")
             return projected
+        # 上次压缩候选被拒后，按输入规模增长再试：每步 digest 都会变化，
+        # 只按 digest 去重会让“每步都新 digest”持续触发 40-50s 无效压缩。
+        blocked_input = request.context_checkpoint.get("blocked_run_input_tokens")
+        if (not force and isinstance(blocked_input, int)
+                and footprint.input_tokens < blocked_input + 4096):
+            emit(stage="deferred", reason="previously_rejected")
+            return projected
         payload = json.dumps({"previous_summary": previous_body,
                               "entries": selected}, ensure_ascii=False)
         reserve = footprint.input_tokens+request.budget.max_output_tokens
@@ -467,6 +477,7 @@ class RunContextManager:
                 raise HarnessRuntimeError.from_error(code=ErrorCode.RUN_CANCELLED, message="执行上下文整理已取消")
             request.context_checkpoint["run_summary"] = candidate.model_dump(mode="json")
             request.context_checkpoint.pop("blocked_run_digest", None)
+            request.context_checkpoint.pop("blocked_run_input_tokens", None)
             attempts = request.context_checkpoint.get("force_run_attempts")
             if isinstance(attempts, Mapping):
                 attempts = dict(attempts)
@@ -481,6 +492,7 @@ class RunContextManager:
         except (ValueError, ValidationError, AuxiliaryOutputUnavailable):
             reason = "invalid_candidate"
         request.context_checkpoint["blocked_run_digest"] = digest
+        request.context_checkpoint["blocked_run_input_tokens"] = footprint.input_tokens
         emit(stage="rejected", through_entry=through, reason=reason)
         return projected
 

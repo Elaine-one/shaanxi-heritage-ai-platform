@@ -37,6 +37,70 @@ def test_questions_stay_visible_and_suffix_ranges_are_local_to_the_message():
     assert output_presentation(rows, '问题。查询。回答。', offset=0, length=3) is None
 
 
+def test_cached_tool_result_is_flagged_without_removing_audit_event():
+    rows = events([
+        ('content_delta', {'text': '先看行程。'}),
+        ('tool_call', {'tool_call_id': 'one', 'name': 'read_working_draft'}),
+        ('tool_result', {'tool_call_id': 'one', 'ok': True, 'cached': True}),
+        ('content_delta', {'text': '继续。'}),
+    ])
+    result = output_presentation(rows, '先看行程。继续。')
+    assert result['tools'][0]['status'] == 'completed'
+    assert result['tools'][0]['cached'] is True
+
+
+def test_record_tool_result_marks_cache_hit_from_versioned_read_content():
+    from types import SimpleNamespace
+    from Agent.runtime.loop.agent_kernel.execution import record_tool_result
+    from Agent.runtime.tools import ToolResult
+
+    emitted = []
+
+    class _Projector:
+        def emit(self, **payload):
+            emitted.append(payload)
+
+    ctx = SimpleNamespace(
+        rt=SimpleNamespace(projector=_Projector()),
+        run_id='run', thread_id='thread',
+    )
+    record_tool_result(
+        ctx,
+        ToolResult(tool_call_id='one', name='read_working_draft', ok=True,
+                   content={'cache_hit': True, 'unchanged': True}),
+        round_index=1, emitted=set(),
+    )
+    assert emitted[0]['payload']['cached'] is True
+    emitted.clear()
+    record_tool_result(
+        ctx,
+        ToolResult(tool_call_id='two', name='read_working_draft', ok=True,
+                   content={'days': []}),
+        round_index=2, emitted=set(),
+    )
+    assert 'cached' not in emitted[0]['payload']
+
+
+def test_elapsed_excludes_user_waiting_gap_after_interaction_request():
+    base = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    rows = [
+        RuntimeEvent(run_id='run', thread_id='thread', event_id=1, type='context_status',
+                     timestamp=base, payload={}),
+        RuntimeEvent(run_id='run', thread_id='thread', event_id=2, type='interaction_request',
+                     timestamp=base + timedelta(seconds=5), payload={}),
+        RuntimeEvent(run_id='run', thread_id='thread', event_id=3, type='content_delta',
+                     timestamp=base + timedelta(seconds=75), payload={'text': '回答'}),
+        RuntimeEvent(run_id='run', thread_id='thread', event_id=4, type='tool_call',
+                     timestamp=base + timedelta(seconds=78),
+                     payload={'tool_call_id': 'one', 'name': 'lookup_travel_weather'}),
+        RuntimeEvent(run_id='run', thread_id='thread', event_id=5, type='content_delta',
+                     timestamp=base + timedelta(seconds=85), payload={'text': '完成'}),
+    ]
+    result = output_presentation(rows, '回答完成')
+    # 5s（提问前）+ 3s（恢复后工具前）+ 7s = 15s，不含 70s 等用户回答。
+    assert result['elapsed_ms'] == 15000
+
+
 def test_only_already_public_thinking_events_are_used_and_display_is_bounded():
     rows = events([('thinking_delta', {'text': '公开思考' * 10000}),
         ('content_delta', {'text': '回答'}), ('done', {})])

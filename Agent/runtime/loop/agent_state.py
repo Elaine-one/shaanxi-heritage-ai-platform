@@ -45,6 +45,10 @@ class AgentLoopState(AgentState, total=False):
     # ── 执行键（checkpoint 持久化；仅 JSON 兼容值） ───────────────────
     user_input: str
     initial_user_input: str
+    #: 本 Run 全部用户原话（初始输入 + 历次 Ask 回答，按时间序）：多轮
+    #: Ask 后模型才落草稿时，需求来源判定不能只看最后一轮回答——早前
+    #: 回答同样是用户明确输入，丢证据会把用户决定降级成"系统推测"。
+    user_evidence_texts: list[str]
     pending_tool_results: list[dict[str, Any]]
     prior_tool_calls: list[dict[str, Any]]
     pending_calls: list[dict[str, Any]]
@@ -151,6 +155,7 @@ def initial_agent_state(
         "messages": [HumanMessage(content=user_input)],
         "user_input": user_input,
         "initial_user_input": user_input,
+        "user_evidence_texts": [user_input],
         "pending_tool_results": [],
         "prior_tool_calls": [],
         "pending_calls": [],

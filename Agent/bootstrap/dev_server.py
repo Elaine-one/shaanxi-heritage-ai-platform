@@ -121,6 +121,23 @@ def _working_report_readiness_provider(composition_ref):
             thread_id, actor_user_id, plan_payload,
             event_store=getattr(persistence, "event_store", None))
     return provide
+
+
+def _working_plan_reconciler_provider(composition_ref):
+    """需求条件更新后按影响核对/同步既有工作稿（编排层能力经组合根注入）。"""
+    def reconcile(*, thread_id, actor_user_id, draft, previous_draft,
+                  confirm=False):
+        composition = composition_ref[0] if composition_ref else None
+        persistence = getattr(composition, "persistence", None)
+        if persistence is None:
+            return {"status": "not_checked",
+                    "message": "工作稿存储未就绪，暂不能核对既有行程。"}
+        from Agent.orchestration.requirements_reconcile import reconcile_working_plan
+        return reconcile_working_plan(
+            plan_store=persistence.plan_store, draft=draft,
+            previous_draft=previous_draft, actor_user_id=actor_user_id,
+            confirm=confirm)
+    return reconcile
 from Agent.tools.report_preparation import (
     build_report_task_tool, build_simplified_report_tool,
     report_task_descriptor, simplified_report_descriptor,
@@ -646,10 +663,12 @@ def build_dev_composition(env: dict[str, str] | None = None):
             "executor": ToolExecutor(
                 [
                     build_start_planning_tool(
-                        lambda: planning_store_ref[0] if planning_store_ref else None
+                        lambda: planning_store_ref[0] if planning_store_ref else None,
+                        working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
                     ),
                     build_update_draft_tool(
-                        lambda: planning_store_ref[0] if planning_store_ref else None
+                        lambda: planning_store_ref[0] if planning_store_ref else None,
+                        working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
                     ),
                     build_favorites_tool(),
                     *(capture_research_tool(tool, lambda: composition_ref[0])
@@ -791,10 +810,12 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         executor = ToolExecutor(
             [
                 build_start_planning_tool(
-                    lambda: planning_store_ref[0] if planning_store_ref else None
+                    lambda: planning_store_ref[0] if planning_store_ref else None,
+                    working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
                 ),
                 build_update_draft_tool(
-                    lambda: planning_store_ref[0] if planning_store_ref else None
+                    lambda: planning_store_ref[0] if planning_store_ref else None,
+                    working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
                 ),
                 build_favorites_tool(),
                 *(capture_research_tool(tool, lambda: composition_ref[0])
