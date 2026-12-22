@@ -1667,7 +1667,7 @@ class TestPersistentHarnessExecutionLease:
 
     跨实例取消只落业务状态（CANCELLED）；原执行 task 未收敛（租约仍在）
     前同 Thread 新 start_run 稳定 THREAD_BUSY，task 自身收敛（finally 经
-    CAS 释放租约）后才放行——B03 guard 语义在"Run 行落 terminal"之后由
+    CAS 释放租约）后才放行——运行守卫在"Run 行落 terminal"之后由
     租约维度延续。
     """
 

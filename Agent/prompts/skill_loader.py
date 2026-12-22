@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""技能目录加载器（对齐 Claude Code / DeerFlow 的技能规范）。
+"""技能目录加载器，负责校验技能定义并按需提供正文和附属资源。
 
 技能是**文件系统资产**：每个技能一个目录，内含 ``SKILL.md``（YAML frontmatter
 + markdown 正文），可选 ``references/``（按需读的文档）与 ``assets/``（产出物

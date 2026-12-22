@@ -1,16 +1,10 @@
 # -*- coding: utf-8 -*-
-"""ArtifactService 的 MySQL 实现。
+"""报告元数据的 MySQL 存储与私有正文读取。
 
-与 ``InMemoryArtifactService`` 保持同一语义：
-- ``request``：revision 须经 plan_repo.get_revision 存在且 owner 一致；
-  thread/plan 不一致 → PLAN_REVISION_CONFLICT；同 revision+format 幂等：
-  请求与 finalize 用 Plan 行锁串行，后到者回读已提交记录；
-- ``get``：不存在 → PLAN_REVISION_NOT_FOUND；owner 不符 → THREAD_FORBIDDEN；
-- ``get_content``：owner 语义与 ``get`` 一致；正文来自私有对象存储，
-  不进入 Artifact 域对象；无正文占位统一"报告内容不存在"；
-- ``mark_generating``/``mark_ready``/``mark_failed``：状态机校验
-  （ArtifactStateMachine），failed 写安全摘要；
-- Artifact 只绑定不可变 Revision，不改变 Revision 或 Plan（无此类写路径）。
+报告绑定不可变的行程版本，记录归属、状态、对象引用和结构化编辑内容。
+创建文件请求时校验版本与用户归属；重复请求按唯一约束返回既有记录。
+正文存放在 MinIO，读取前校验报告归属与线程可用性，再核对文件长度和摘要。
+完整的报告发布事务由报告操作存储负责，本模块提供状态转换和读取接口。
 """
 
 from __future__ import annotations

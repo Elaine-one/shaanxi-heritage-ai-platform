@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B03 核验修正测试：后台 Task 生命周期与取消竞态、Recovery 损坏传播。
+"""后台 Task 生命周期与取消竞态、Recovery 损坏传播。
 
 使用 ``pytest.mark.asyncio`` 单一事件循环，避免多次独立 ``asyncio.run()``
 启动后台 Task 后假等待。``GateModel`` 让 Run 可精确控制暂停/释放，稳定
@@ -362,7 +362,7 @@ class TestWaitingUserGuardAndResume:
 
 
 class TestRecoveryCorruptionPropagation:
-    """Recovery 数据损坏不得静默吞掉（B02 所有权规则 + B03 统一错误）。"""
+    """Recovery 数据损坏不得静默吞掉，遵循所有权与统一错误规则。"""
 
     def _seed_corrupt(self, harness, tid):
         # 直接往底层 provider 写入键 A / owner B 的损坏状态
@@ -509,7 +509,7 @@ class TestCancelPriorityAfterNormalModelDone:
 
 
 class TestStreamEventsSeam:
-    """B06 SSE 所需的 stream_events AsyncIterator seam 回归（B03 边界）。"""
+    """SSE 所需的 stream_events 异步迭代接口回归。"""
 
     async def _completed_run(self, harness, trepo):
         tid = _seed_thread(trepo)
@@ -559,7 +559,7 @@ class TestStreamEventsSeam:
 
 
 class TestResumeRunConsistencySeam:
-    """B06 需要的 resume run_id 一致性 seam 回归（B03 边界）。"""
+    """恢复执行时 run_id 一致性接口回归。"""
 
     async def test_resume_with_wrong_run_id_rejected(self):
         from Agent.runtime import ModelResponse as MR

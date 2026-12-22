@@ -1,42 +1,15 @@
 # -*- coding: utf-8 -*-
-"""canonical API 本地开发启动入口。
+"""Agent 服务的依赖装配、启动与关闭入口。
 
-**边界**：
-- 这是本地开发/验证用的 canonical 组合入口，不是生产进程管理配置；
- Nginx 的 Agent 路由使用 8010；此处只提供 canonical 入口，不提供旧
- ``Agent.api.app`` 兼容服务；
-- canonical 无默认模型路径（组合根 fail-closed，禁止伪生产化）：本地启动
- 必须显式提供 ``AGENT_DEV_MODEL_FACTORY`` 测试工厂，或统一的 ``LLM_*``
- 真实 provider 配置；
-- 身份复用既有 Django Session 验证（``DjangoSessionIdentityProvider``）：
- ``AGENT_DEV_IDENTITY_VERIFY_URL`` 必须是含主机名的 http(s) URL（dev 层
- 先做严格校验，provider 构造再兜底）；
-- 工具：交互工具 ``ask_user`` / ``update_draft`` / ``start_planning``
- 恒装配（目录与执行器同源）；非遗资料只读查询工具；在线项目事实与关系
- 读取来自人工维护的知识图谱；业务 MySQL 凭据只供显式维护命令使用；
-- 持久化：``build_canonical_persistent_composition``（MySQL
- ``heritage_agent_v1``，``AGENT_DB_*`` + ``AGENT_RUN_*`` 全部 fail-closed，
- 缺失即失败——环境变量清单见 ``Agent/.env.example``）；
-- 已发布知识库（可选）：三个 ``AGENT_DEV_PUBLISHED_*`` / knowledge 键齐备
- 时，组合根用同一个 MySQL pool 读取发布指针并装配独立新版索引；不扫描、
- 导入或发布任何语料，缺失三键则能力保持未装配。
+从仓库根目录运行 ``python -m Agent.bootstrap.dev_server``。
+Docker 中的 Agent 服务也使用此入口；进程重启策略由部署配置管理。
 
-用法（Agent 目录下）::
+装配包括模型、Django 身份验证、持久化、工具和按配置启用的知识检索。
+启动前校验必需配置；本模块不导入或发布知识语料。
 
- python -m Agent.bootstrap.dev_server
-
-**资源 ownership 与失败语义**：
-
-- 同步入口 :func:`build_dev_composition` / :func:`close_dev_composition`
- 仅适用于没有运行中事件循环的上下文（同步嵌入调用方）；在运行中的事件
- 循环内调用会在创建任何资源 / 执行任何部分清理之前 fail-closed 抛出；
-- 运行中的事件循环内必须使用 :func:`build_dev_composition_async` /
- :func:`close_dev_composition_async`：装配失败时局部创建的 HTTP client
- 经 ``await client.aclose()`` 在函数内真正关闭；成功时 ownership 交调用
- 方，退出时必须 ``await close_dev_composition_async(...)``；
-- 两条路径的装配失败都不留下连接池或 HTTP 客户端；清理步骤各自兜底，
- 清理失败向 stderr 输出一行类型名提示（不含内部异常文本），不掩盖调用方
- 正在传播的原始异常，也不阻断其余清理项。
+同步装配与关闭函数适用于没有运行中事件循环的调用方。异步调用方使用
+对应的异步函数，并负责在退出时关闭返回的资源。装配失败会清理已创建的
+资源，保留原始异常；单项清理失败不会阻断其余清理步骤。
 """
 
 from __future__ import annotations
@@ -438,8 +411,7 @@ def _load_dev_model_and_verify_url(
     # 延迟加载：低频工具的完整 input_schema 不进每步重发的工具列表，由模型经
     # search_tools 按需拉取。编辑/工作稿工具（6 个合计约 2.2 万字符）和
     # 高德 MCP 薄工具只在对应技能加载后经 allowed-tools 晋升，避免普通问答
-    # 每步为用不到的工具 schema 付费（对齐 Claude Code 的 deferred 工具、
-    # deepseek-harness 的 tool_search）。
+    # 每步重复传输当前任务用不到的工具描述。
     #
     # 判定口径是**使用频率与阶段**：核心工具（提问、收藏、开始/更新需求、
     # 取技能）常驻；规划/修订技能声明编辑工具后自动晋升。

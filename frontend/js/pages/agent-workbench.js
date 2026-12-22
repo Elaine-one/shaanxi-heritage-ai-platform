@@ -479,8 +479,7 @@
             return driver.height() - driver.top() - driver.client() < 96;
         }
 
-        /* 上翻阅读时显示「回到底部」；接近底部自动跟随新内容（deepseek-harness
-           ChatView 的 followingTail / toBottom 模式）。 */
+        /* 上翻阅读时显示返回底部按钮，接近底部时自动跟随新内容。 */
         function updateScrollToBottomButton() {
             if (!elements.scrollToBottom || !elements.messageList) return;
             const driver = scrollDriver();
@@ -1708,7 +1707,7 @@
             updateScrollToBottomButton();
         }
 
-        // ── /过程折叠行（对齐 deepseek-harness）─────────────
+        // 过程折叠行。
         // 思考与参考来源共用同一行形态：26px 行高、13px 低对比文字、无边框，
         // 默认折叠；流式期间只显示“思考中…”，不暴露原始思考正文，展开后
         // 才可查看全文。
@@ -1739,8 +1738,7 @@
             return { row, preview, dot, body };
         }
 
-        // 工具活动的固定文案（对齐 deepseek-harness 的
-        // “正在读取文件/正在搜索网页”活动行）：只映射成人类可读类别，
+        // 工具活动只显示可读的业务类别，
         // 不显示工具注册名等内部标识。
         function toolActivityLabel(name) {
             /* 进度只使用用户能理解的动作摘要；共享控制器统一映射，
@@ -2591,9 +2589,8 @@
             return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
         }
 
-        // //Run 终态后把思考行并入最后一条助手消息体内（对齐
-        // deepseek-harness：过程行与正文同一容器）。必须在 loadTranscript
-        // 之后调用——校准重建的节点才是最终形态。
+        // Run 结束后将过程行并入最后一条助手消息。必须在 loadTranscript
+        // 重建消息节点后调用。
         function insertSettledThinking(thinkingText, durationMs) {
             const text = (thinkingText || '').trim();
             if (!text) return;
@@ -3036,7 +3033,7 @@
             autosizeInput();
         }
         // 阅读位置按 Thread 保存：上翻阅读后切回/刷新仍停在原处；贴底则
-        // 恢复为继续跟随最新消息（学习 deepseek-harness 的 reading 状态）。
+        // 恢复时继续跟随最新消息。
         function scrollPositionKey(threadId) {
             return 'heritage-workbench-scroll:' + (threadId || '__new__');
         }

@@ -378,7 +378,7 @@
         }
     }
 
-    // ── /过程折叠行（与工作台同源，对齐 deepseek-harness）────
+    // 过程折叠行与完整工作台共用视觉规则。
     // 26px 行高、13px 低对比文字、无边框、默认折叠；折叠时以"末段首行"
     // 作预览（流式中带渐隐+呼吸动画），整行可点展开。
     function firstLine(text) {
@@ -541,7 +541,7 @@
             row.id = 'planning-compact-streaming';
             row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
             // /思考折叠行——默认折叠，靠末段首行预览 +
-            // 呼吸动画表达进行中（对齐 deepseek-harness）。首个增量到达前
+            // 呼吸动画表示正在执行。首个增量到达前
             // 整行隐藏（开关关闭时不投影思考，不留空行）。
             let thinkingText = '';
             // 思考时长（首末 thinking_delta 跨度），终态归档作预览前缀。

@@ -437,10 +437,8 @@ class TestCorePromptSplit:
 def test_descriptions_stay_bounded():
     """description 必须有长度上限——它是**每轮都付费**的常驻段。
 
- 四条 description 此前共 767 字符，其中 8 处是互相指向的互斥清单（同一
- 排除关系出现两次）。Claude Code 把 description + when_to_use 截断在
- 1536 字符；本仓只有 4 条，用更严的 256 字符/条，把成本从"每轮固定"
- 压到"按需加载正文"。互斥关系收敛为目录段头一行（见 skills/README.md）。
+ 技能目录常驻上下文，每条 description 限制为 256 字符。详细使用条件
+ 留在按需加载的技能正文中，减少每轮传输成本。
  """
     catalogue = FileSystemSkillLoader().catalogue()
     assert catalogue, "技能目录为空"

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B03 runtime 测试替身（fake model / fake tool）。
+"""运行时测试替身（fake model / fake tool）。
 
 仅用于确定性驱动受控循环测试；**绝不调用真实模型/工具**。文件名不以
 ``test_`` 开头，不会被 pytest 收集为测试。

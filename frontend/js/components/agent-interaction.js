@@ -136,7 +136,7 @@
         }
 
         // 未提交草稿持久化：刷新、切会话再回来时恢复当前题号/选项/自由文本。
-        // 与 deepseek-harness 的 question draft store 同思路；按 interaction_id
+        // 按 interaction_id
         // 隔离，成功提交或过期后清除。
         function draftStorageKey() {
             const id = payload && payload.interaction_id;

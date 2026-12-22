@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Harness Error Contract 测试（正式规格 §8 / B01 验收：Error HTTP/SSE mapping unit test）。
+"""Harness Error Contract 测试，覆盖错误码与 HTTP/SSE 映射。
 
-SSE 侧映射属 B06 adapter；本文件固化错误码词表与 HTTP 纯函数映射。
+SSE 侧映射属 SSE 适配层；本文件固化错误码词表与 HTTP 纯函数映射。
 """
 
 import pytest

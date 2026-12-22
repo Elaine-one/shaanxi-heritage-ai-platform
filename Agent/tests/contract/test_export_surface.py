@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""导出面完整性守卫（B07 结构批次）。
+"""导出面完整性守卫。
 
 ``Agent.runtime`` 自本批次起改为惰性 ``__getattr__`` 导出：未登记的名字
 从「包导入期的 ImportError」变为「访问时的 AttributeError」。为避免惰性化

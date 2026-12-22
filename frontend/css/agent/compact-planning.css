@@ -73,7 +73,7 @@
 .planning-compact-avatar.is-user { background-color: var(--shaanxi-red); background-image: var(--ph-user-avatar, none); }
 .planning-compact-avatar.is-user::after { content: var(--ph-user-initial, ""); }
 
-/* 助手消息不用背景气泡（/，对齐 deepseek-harness 与工作台）： 思考行/正文在同一消息体内按行堆叠，直接排版在页面背景上；只有用户 消息是气泡。 */
+/* 助手正文与过程行直接排版在页面背景上，用户消息使用气泡。 */
 .planning-compact-message { max-width: 100%; margin: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
 .planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; text-align: center; }
 /* 交互提问行——轻面板形态（与完整页同语言）。 */
@@ -203,7 +203,7 @@
     .planning-compact-actions > span:first-child { display: none; }
 }
 
-/* ── /过程折叠行（与工作台同源，对齐 deepseek-harness）── 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
+/* 过程折叠行与完整工作台共用视觉规则。 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
 .thinking-row { margin: 0; font-size: 13px; }
 .thinking-row > summary {
     display: flex; align-items: center; gap: 8px; min-height: 26px;

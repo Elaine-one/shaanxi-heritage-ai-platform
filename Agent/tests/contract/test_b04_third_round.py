@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B04 第三轮核验缺陷测试：
+"""上下文与知识边界回归测试：
 
 1. MappingProxyType 外部底层字典修改不泄漏（freeze 必须复制内容而非保留 proxy）；
 2. 完整 Transcript 正文伪装为引用必须被拒绝（MessageReference/SummaryReference 收窄）；
@@ -149,7 +149,7 @@ class TestCanonicalReferencesWork:
 
 
 class TestThreadOwnerIsolation:
-    """跨 Thread 引用必须被拒绝（B02 Transcript 隔离 + B04 Context owner 边界）。"""
+    """跨 Thread 引用必须被拒绝（Transcript 隔离与 Context 所有者边界）。"""
 
     def _budget(self):
         return AssemblyBudget(total_tokens=10000, per_source_tokens={})

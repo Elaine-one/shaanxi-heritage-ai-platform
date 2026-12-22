@@ -453,7 +453,8 @@ body.is-resizing * {
 .agent-workbench.is-sidebar-collapsed .conversation-back-label { display: none; }
 
 /* ── 右栏：对话 ──────────────────────────────────────────── */
-/* 对话列宽：正文、提示条、固定层、输入区共用同一条视觉列并居中。 不加约束时这些块会各自撑满右栏——2560 宽下输入胶囊是 2232×47，发送键 离正文约 2000px，卡片与消息也全挤在左上角，右侧留一大片空白。主流对话 界面（Claude / ChatGPT / Gemini）都用一条 ~768px 的居中列，本页取 860px（中文正文更吃宽度）。 **面板是宽度唯一 负责层**——正文、Ask、通知、报告卡、固定层与输入框共享 --wb-content-width 一条基准；滚动区只留固定内边距，各内容块以 width+auto margin 居中，不再用"反算 gutter"与"max-width"两套计算 叠加（旧 860 gutter 与 900 列叠加曾把正文挤到 ~612px）。 */
+/* 对话正文、提示、报告卡和输入区共用 --wb-content-width，
+   由面板统一控制列宽，避免嵌套宽度限制挤压正文。 */
 .conversation-panel {
     --wb-content-width: min(calc(100% - 36px), 900px);
     display: flex; min-width: 0; min-height: 0; flex-direction: column; background: rgba(255, 255, 255, .94);
@@ -484,7 +485,7 @@ body.is-resizing * {
 .message-scroll-area { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
 .message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px 0; }
 .message-list > * { max-width: var(--wb-content-width); width: 100%; margin-inline: auto; }
-/* 上翻阅读时不抢滚动；离开底部后提供一键回到底部（学习 deepseek-harness ChatView）。 */
+/* 上翻阅读时保持当前位置，离开底部后显示返回底部按钮。 */
 .scroll-to-bottom {
     position: absolute; left: 50%; bottom: 14px; z-index: 12;
     display: grid; place-items: center; width: 34px; height: 34px;
@@ -665,7 +666,7 @@ body.is-resizing * {
 /* 仅"无法可靠还原"的旧记录回退用：保留原始回答文本。 */
 .ask-lookup-answer { margin: 3px 0 0; font-size: 13px; color: #3c3629; }
 .sources-box:empty { display: none; }
-/* ── 过程折叠行（/，对齐 deepseek-harness）── 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
+/* 过程折叠行。 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
 .thinking-row { margin: 0; font-size: 13px; }
 .thinking-row > summary {
     display: flex; align-items: center; gap: 8px; min-height: 26px;

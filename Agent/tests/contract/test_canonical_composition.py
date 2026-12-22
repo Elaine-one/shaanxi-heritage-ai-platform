@@ -225,7 +225,7 @@ class TestDependencyBoundary:
             encoding="utf-8"
         )
         # 用词边界匹配：``Agent.api`` 不得误伤现行的 ``Agent.api_v1``；
-        # ``Agent.tools`` 自 B07 结构批次起是正式工具包，不再列为禁区。
+        # ``Agent.tools`` 是正式工具包，不再列为禁区。
         forbidden = re.compile(
             r"^\s*(?:from|import)\s+Agent\.(?:api|agent|memory|services)(?![\w_])",
             re.M,

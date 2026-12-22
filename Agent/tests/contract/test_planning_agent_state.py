@@ -1,4 +1,4 @@
-"""C39 权威状态、复合条件与认证收藏边界的运行期反例。"""
+"""规划权威状态、复合条件与认证收藏边界的运行期反例。"""
 import asyncio
 from datetime import date
 from types import SimpleNamespace
@@ -155,7 +155,7 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
 
 
 def test_forged_identity_arguments_are_rejected_and_tool_never_runs():
-    """C008 迁移：新边界显式拒绝伪造可信参数（不再静默覆盖）。
+    """执行边界显式拒绝伪造可信参数（不再静默覆盖）。
 
     必须同时证明：① 伪造参数被拒绝且工具未执行（无部分副作用）；
     ② 合法可信上下文正常执行，且调用方事后修改快照不影响结果。

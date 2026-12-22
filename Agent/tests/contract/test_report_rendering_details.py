@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """报告交付细节契约：时间状态、文本动线、非遗资料边界、Markdown 列表与裸 URL。
 
-覆盖第五阶段收尾的展示层行为约定；不改动事实、assessment 或规划模型。
+覆盖报告的展示层契约，事实、assessment 和规划模型保持独立。
 """
 from __future__ import annotations
 

@@ -158,15 +158,15 @@ def _segment(value: str) -> str:
 
 
 class MinioReportObjectStore:
-    """MinIO 实现：归档是发布后的旁路，不在构造时访问网络。
+    """MinIO 报告正文存储，构造时不访问网络。
 
-    Bucket 在首次写入前惰性确认/创建；MinIO 不可用只会让该次 ``put``
-    失败（由发布路径静默记录），不阻断 Agent 启动或报告发布。
+    首次写入前确认或创建 Bucket。写入失败由发布服务处理，不能发布缺少正文的
+    报告；读取失败也必须明确返回错误，避免产生空白成功页。
     """
 
     def __init__(self, *, endpoint: str, access_key: str, secret_key: str,
                  bucket: str = DEFAULT_BUCKET, secure: bool = False) -> None:
-        from minio import Minio  # 延迟导入：不归档的装配不依赖 SDK
+        from minio import Minio  # 延迟导入：未配置对象存储的装配不依赖 SDK
 
         self._bucket = bucket
         self._client = Minio(
@@ -246,7 +246,7 @@ class InMemoryReportObjectStore:
     def exists(self, key: str) -> bool:
         return key in self._objects
 
-    def get(self, key: str) -> bytes:  # 测试读取辅助（生产只写归档）
+    def get(self, key: str) -> bytes:  # 与生产适配器使用相同的正文读取协议
         if key not in self._objects:
             raise ObjectNotFound("对象不存在")
         return self._objects[key]
@@ -258,7 +258,7 @@ class InMemoryReportObjectStore:
 def build_report_object_store(
     env: Mapping[str, str] | None,
 ) -> ReportObjectStore | None:
-    """按 ``MINIO_*`` 装配归档存储；三键全缺返回 ``None``（不做归档）。
+    """按 ``MINIO_*`` 装配报告存储；三键全缺返回 ``None``，发布报告时会明确拒绝。
 
     半配置（给了地址缺凭据等）直接拒绝：不猜测、不静默降级。
     """

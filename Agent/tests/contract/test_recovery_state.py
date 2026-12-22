@@ -160,7 +160,7 @@ class TestMemoryRecoveryStore:
 
 class TestRecoveryStateNestedImmutability:
     """RecoveryState 嵌套字段（recent_message_window/active_skill_refs/
- run_coordination）的递归不可变（B02 核验修正）。"""
+ run_coordination）的递归不可变。"""
 
     def test_external_mutation_does_not_leak(self):
         window = [new_message_id()]
@@ -225,7 +225,7 @@ class TestRecoveryStateNestedImmutability:
 
 
 class TestRecoveryStoreOwnership:
-    """RecoveryStore 的 Thread 键与状态所有者一致性（B02 核验修正）。"""
+    """RecoveryStore 的 Thread 键与状态所有者一致性。"""
 
     def test_save_rejects_mismatched_thread(self):
         store = MemoryRecoveryStore()

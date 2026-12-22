@@ -1,4 +1,4 @@
-"""C71 runtime policy: early declaration, reserve, bounded finish and resume."""
+"""运行期任务策略，覆盖目标声明、预算预留、收尾和恢复。"""
 import asyncio
 import json
 from dataclasses import replace
@@ -98,7 +98,7 @@ def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
     loop, events = build_loop(model, policy)
     result = run(loop)
     assert result.content == "尚未保存" and model.steps_taken == 2
-    # C71：任务状态每步注入（请求尾部的激活注），持久历史中是完成提示
+    # 任务状态每步注入（请求尾部的激活注），持久历史中是完成提示
     # （一次 nudge）——两者文本同源但角色不同：激活注是临时投影，
     # nudge 是 checkpoint 内的可重放历史。
     assert "请完成发布" in model.requests[1].model_history[-1]["content"]

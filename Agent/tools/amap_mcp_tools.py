@@ -43,7 +43,7 @@ AMAP_MCP_READ_ALLOWLIST: dict[str, str] = {
     "maps_search_detail": "poi",
 }
 
-#: 模型可见命名空间前缀（deepseek-harness 式：远端名不可信、跨部署不唯一，
+#: 模型可见命名空间前缀（远端名不可信、跨部署不唯一，
 #: 不得静默改模型可见工具名；前缀在装配处统一加，MCP 原名只出现在调用侧）。
 AMAP_MCP_TOOL_PREFIX = "amap_"
 

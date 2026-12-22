@@ -1,5 +1,5 @@
 'use strict';
-/* 对话工作台通用交互回归：消息复制与回到底部按钮（学习 deepseek-harness ChatView）。 */
+/* 对话工作台通用交互回归：消息复制与回到底部按钮。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

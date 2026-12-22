@@ -88,10 +88,10 @@ class TestTranscriptMessageSchema:
 
 
 class TestTranscriptMessageNestedImmutability:
-    """structured_content / provenance 的递归不可变（B02 核验修正）。
+    """structured_content / provenance 的递归不可变。
 
  每个结构验证两个方向：构造前外部修改不泄漏；通过消息对象任意层级
- 修改被拒绝。复用 B01 freeze_immutable_value 规则。
+ 修改被拒绝。复用 freeze_immutable_value 规则。
  """
 
     def test_nested_dict_bidirectional(self):

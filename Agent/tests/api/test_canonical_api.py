@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Canonical API 契约测试（B06； 起前缀为 ``/api/v1``、认证为 Session+CSRF）。
+"""Canonical API 契约测试（接口前缀为 ``/api/v1``、认证为 Session+CSRF）。
 
 覆盖：唯一 actor 规则（身份只来自注入的身份验证能力：session cookie；
 unsafe 方法需 CSRF；``X-Actor-User-Id`` 被拒绝）、schema extra 拒绝、

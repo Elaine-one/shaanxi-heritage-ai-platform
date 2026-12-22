@@ -3,7 +3,7 @@
 
 覆盖：``build_persistence_from_env`` 在配置缺失时 fail-closed（无 InMemory
 fallback 伪生产化）、错误信息不含凭据、``PersistenceComponents.close()``
-显式生命周期委托、``recovery_store`` 所有权边界（B02 语义）与生产 store
+显式生命周期委托、``recovery_store`` 所有权边界与生产 store
 不暴露全表清空方法（无差别数据删除面）。
 
  扩展：连接池关闭幂等/关闭后 acquire fail-closed、建连失败文本
@@ -127,7 +127,7 @@ class TestRecoveryOwnershipBoundary:
         )
 
     def test_recovery_store_rejects_foreign_thread_id(self):
-        """recovery_store.save 拒绝 thread_id 不一致（B02 所有权语义）。"""
+        """recovery_store.save 拒绝 thread_id 不一致。"""
         components = self._components_with_memory_recovery()
         with pytest.raises(RecoveryStoreOwnershipError):
             components.recovery_store.save(

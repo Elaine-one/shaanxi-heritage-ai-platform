@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RuntimeLimitsConfig 测试（正式规格 §5 / B01 验收：缺失或非法 limit 时启动配置校验失败）。"""
+"""RuntimeLimitsConfig 测试，覆盖缺失或非法限制的启动校验。"""
 
 import pytest
 from pydantic import ValidationError

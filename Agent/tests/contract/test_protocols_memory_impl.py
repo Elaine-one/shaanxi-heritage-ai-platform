@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""最小协议与依赖注入容器测试（B01：protocols + memory_impl）。
+"""最小协议与依赖注入容器测试。
 
 覆盖：ToolDescriptor schema、CheckpointRecord、协议 structural typing、
 HarnessDependencies 注入边界（require/describe）与两个内存替身行为；
@@ -24,7 +24,7 @@ from Agent.core.contracts.protocols import freeze_immutable_value
 
 
 class TestToolDescriptor:
-    """工具描述符 schema（§7.2 的 B01 占位）。"""
+    """工具描述符 schema。"""
 
     def test_valid_descriptor(self):
         desc = ToolDescriptor(
