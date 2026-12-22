@@ -174,7 +174,7 @@ def _oracle(limit: int) -> int:
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT o.thread_id, o.assessment, a.content, a.metadata
+                """SELECT o.thread_id, o.assessment, a.metadata, a.metadata
                    FROM report_operations o
                    JOIN artifacts a ON a.artifact_id = o.result_artifact_id
                    WHERE o.status = 'saved' ORDER BY o.created_at DESC LIMIT %s""",
@@ -185,8 +185,11 @@ def _oracle(limit: int) -> int:
     rules = yaml.safe_load((ACCEPTANCE / "content_oracle.yaml").read_text(
         encoding="utf-8")) or {}
     checks = rules.get("checks") or []
+    from Agent.infrastructure.object_store import build_report_object_store
+    objects = build_report_object_store(dict(os.environ))
     reports = []
     for thread_id, assessment, content, metadata in rows:
+        content = objects.get(json.loads(content)["body_storage"]["key"]).decode("utf-8")
         text = re.sub(r"(?is)<(script|style).*?</>", "", content)
         text = re.sub(r"<[^>]+>", " ", text)
         text = re.sub(r"\s+", " ", text)

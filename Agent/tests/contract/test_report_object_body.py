@@ -57,7 +57,8 @@ def test_publish_keeps_only_object_reference_and_editable_source_in_sql():
     assert publish(store)["status"] == "saved"
     insert = next(c for c in pool.cur.execute.call_args_list if c.args[0].startswith("INSERT INTO artifacts"))
     args = insert.args[1]
-    assert args[9] is None
+    assert "updated_at,content" not in insert.args[0]
+    assert len(args) == 11
     metadata = json.loads(args[6])
     assert objects.get(metadata["body_storage"]["key"]) == "<html>攻略</html>".encode()
     assert json.loads(args[5])["commentary"]["overview"] == "保留的原文"
@@ -88,15 +89,16 @@ def test_saved_operation_retry_does_not_upload_again():
     objects.put.assert_not_called()
 
 
-def reader(objects, owner="u", content=None, metadata=None):
-    pool = Pool([(owner, "html", content, "thread", json.dumps(metadata or {}))])
+def reader(objects, owner="u", metadata=None):
+    pool = Pool([(owner, "html", "thread", json.dumps(metadata or {}))])
     store = MySqlArtifactStore(pool, Mock(), objects=objects)
     store._require_active_thread = Mock()
     return store
 
 
-def test_legacy_body_remains_readable():
-    assert reader(None, content="old").get_content("a", "u") == ("html", "old")
+def test_missing_object_reference_is_not_a_ready_report():
+    with pytest.raises(HarnessRuntimeError):
+        reader(None).get_content("a", "u")
 
 
 def test_private_object_read_checks_ownership_first():
@@ -119,35 +121,3 @@ def test_object_read_checks_digest(payload):
     else:
         with pytest.raises(HarnessRuntimeError):
             store.get_content("a", "u")
-
-
-def test_migration_preview_never_touches_object_store():
-    from Agent.scripts.migrate_report_bodies import migrate_batch
-    pool = Pool([])
-    pool.cur.fetchall.return_value = [("old",)]
-    objects = Mock()
-    assert migrate_batch(pool, objects)["migrated"] == 0
-    objects.put.assert_not_called()
-    assert not any(c.args[0].startswith("UPDATE") for c in pool.cur.execute.call_args_list)
-
-
-def test_migration_verifies_file_before_replacing_legacy_body():
-    from Agent.scripts.migrate_report_bodies import migrate_batch
-    pool = Pool([("旧攻略", "{}", "u", "2026-12-22T12:00:00Z", 1)])
-    pool.cur.fetchall.return_value = [("old",)]
-    objects = InMemoryReportObjectStore()
-    assert migrate_batch(pool, objects, apply=True)["migrated"] == 1
-    update = next(c for c in pool.cur.execute.call_args_list if c.args[0].startswith("UPDATE"))
-    storage = json.loads(update.args[1][0])["body_storage"]
-    assert objects.get(storage["key"]).decode() == "旧攻略"
-
-
-def test_migration_failure_keeps_legacy_body():
-    from Agent.scripts.migrate_report_bodies import migrate_batch
-    pool = Pool([("旧攻略", "{}", "u", "2026-12-22T12:00:00Z", 1)])
-    pool.cur.fetchall.return_value = [("old",)]
-    objects = Mock()
-    objects.put.side_effect = OSError("unavailable")
-    with pytest.raises(HarnessRuntimeError):
-        migrate_batch(pool, objects, apply=True)
-    assert not any(c.args[0].startswith("UPDATE") for c in pool.cur.execute.call_args_list)

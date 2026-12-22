@@ -230,7 +230,7 @@ uv run --project Agent --no-sync python -m Agent.bootstrap.dev_server
 | `AGENT_DEV_PUBLISHED_CORPUS_ID`、`AGENT_DEV_KNOWLEDGE_PERSIST_DIR`、`AGENT_DEV_KNOWLEDGE_MODEL_PATH` | 显式选择语料、索引目录及嵌入模型；三项同时提供 |
 | `NEO4J_*` | 在线图谱读取；在数据库支持权限划分时使用只读账号 |
 | `AGENT_DEV_TRAVEL_PROVIDER_FACTORY` | 装配规划及地图、路线、天气能力 |
-| `MINIO_*` | 新报告 HTML 正文的私有对象存储；未配置则不能发布新报告，旧版 SQL 正文兼容读取 |
+| `MINIO_*` | 报告 HTML 正文的私有对象存储；未配置则不能发布报告 |
 
 完整配置以模板和读取器为准。密钥、本地配置、日志与真实对话不提交。
 

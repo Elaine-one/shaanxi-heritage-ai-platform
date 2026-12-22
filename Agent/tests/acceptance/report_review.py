@@ -85,7 +85,7 @@ def load_reports(limit: int) -> list[dict]:
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT o.thread_id, o.assessment, a.content, o.created_at
+                """SELECT o.thread_id, o.assessment, a.metadata, o.created_at
                    FROM report_operations o
                    JOIN artifacts a ON a.artifact_id = o.result_artifact_id
                    WHERE o.status = 'saved'
@@ -93,9 +93,11 @@ def load_reports(limit: int) -> list[dict]:
             rows = cursor.fetchall()
     finally:
         connection.close()
+    from Agent.infrastructure.object_store import build_report_object_store
+    objects = build_report_object_store(dict(os.environ))
     return [{"thread_id": thread_id, "assessment": assessment,
-             "text": _plain_text(content), "created_at": created_at}
-            for thread_id, assessment, content, created_at in rows]
+             "text": _plain_text(objects.get(json.loads(metadata)["body_storage"]["key"]).decode("utf-8")), "created_at": created_at}
+            for thread_id, assessment, metadata, created_at in rows]
 
 
 def _chat(messages: list[dict], *, retries: int = 2) -> str:

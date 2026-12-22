@@ -93,7 +93,7 @@ class PersistenceComponents:
             else MySqlPlanningDraftStore(pool)
         )
         self.research_store = research_store if research_store is not None else MySqlThreadResearchStore(pool)
-        # 报告正文存入 MinIO；未配置时拒绝发布新报告，旧 SQL 报告仍可读取。
+        # 报告正文存入 MinIO；未配置时拒绝发布新报告。
         self.report_objects = report_objects
         self.report_store = MySqlReportStore(pool, objects=report_objects)
         self.conversation_summary_store = MySqlConversationSummaryStore(pool)

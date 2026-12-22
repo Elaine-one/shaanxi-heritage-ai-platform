@@ -479,10 +479,10 @@ class MySqlReportStore:
             bound_metadata = {**metadata, "operation_id": operation_id, "report_version": version,
                               "source_revision_id": operation["source_revision_id"],
                               "requirements_version": operation["requirements_version"], "assessment": assessment, "body_storage": storage}
-            cursor.execute("INSERT INTO artifacts (artifact_id,revision_id,plan_id,thread_id,owner_user_id,format,status,request_parameters,metadata,error_summary,created_at,updated_at,content,operation_id,report_version) "
-                           "VALUES (%s,%s,%s,%s,%s,'html','ready',%s,%s,NULL,%s,%s,%s,%s,%s)",
+            cursor.execute("INSERT INTO artifacts (artifact_id,revision_id,plan_id,thread_id,owner_user_id,format,status,request_parameters,metadata,error_summary,created_at,updated_at,operation_id,report_version) "
+                           "VALUES (%s,%s,%s,%s,%s,'html','ready',%s,%s,NULL,%s,%s,%s,%s)",
                            (artifact_id, operation["source_revision_id"], operation["plan_id"], operation["thread_id"], actor,
-                            _dump(request_parameters or {}), _dump(bound_metadata), now, now, None, operation_id, version))
+                            _dump(request_parameters or {}), _dump(bound_metadata), now, now, operation_id, version))
             cursor.execute("UPDATE report_operations SET status='saved',assessment=%s,result_artifact_id=%s,"
                            "updated_at=%s WHERE operation_id=%s",
                            (assessment, artifact_id, now, operation_id))
@@ -621,7 +621,7 @@ class MySqlReportStore:
                  # 无报告行放行（artifact 整行为 NULL）；有报告行保持原
                  # ready/html/非空正文门槛，不放宽任何报告可见性条件。
                  "(a.artifact_id IS NULL OR (a.owner_user_id=%s AND a.status='ready'"
-                 " AND a.format='html' AND (LENGTH(COALESCE(a.content,''))>0 OR JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.body_storage.backend'))='minio')))"]
+                 " AND a.format='html' AND JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.body_storage.backend'))='minio'))"]
         params = [actor, actor, actor]
         if cursor is not None:
             created_at, plan_id = self._report_cursor(cursor)

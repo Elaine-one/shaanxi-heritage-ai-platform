@@ -6,7 +6,7 @@
   thread/plan 不一致 → PLAN_REVISION_CONFLICT；同 revision+format 幂等：
   请求与 finalize 用 Plan 行锁串行，后到者回读已提交记录；
 - ``get``：不存在 → PLAN_REVISION_NOT_FOUND；owner 不符 → THREAD_FORBIDDEN；
-- ``get_content``：owner 语义与 ``get`` 一致；新正文来自私有对象存储，旧版兼容 ``content`` 列，
+- ``get_content``：owner 语义与 ``get`` 一致；正文来自私有对象存储，
   不进入 Artifact 域对象；无正文占位统一"报告内容不存在"；
 - ``mark_generating``/``mark_ready``/``mark_failed``：状态机校验
   （ArtifactStateMachine），failed 写安全摘要；
@@ -34,7 +34,7 @@ __all__ = ["MySqlArtifactStore"]
 _COLUMNS = (
     "artifact_id, revision_id, plan_id, thread_id, owner_user_id, format, "
     "status, request_parameters, metadata, error_summary, created_at, "
-    "updated_at, content"
+    "updated_at"
 )
 
 
@@ -49,8 +49,8 @@ def _dump(value) -> str:
 def _row_to_artifact(row) -> Artifact:
     (artifact_id, revision_id, plan_id, thread_id, owner_user_id, format_,
      status, request_parameters, metadata, error_summary,
-     created_at, updated_at, _content) = row
-    # content 正文不进入 Artifact 域对象（域边界：正文只在读取端点承载）。
+     created_at, updated_at) = row
+    # 正文不进入 Artifact 域对象，通过独立的受保护接口提供。
     return Artifact(
         artifact_id=artifact_id,
         revision_id=revision_id,
@@ -76,7 +76,7 @@ class MySqlArtifactStore:
                  plan_repo: MySqlPlanStore, objects=None) -> None:
         self._pool = pool
         self._plan_repo = plan_repo
-        # 对象标识在 metadata 中；历史 SQL 正文只用于兼容读取。
+        # 对象标识、长度和摘要记录在 metadata 中。
         self._objects = objects
 
     @staticmethod
@@ -160,7 +160,7 @@ class MySqlArtifactStore:
             try:
                 cur.execute(
                     f"INSERT INTO artifacts ({_COLUMNS}) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     (
                         artifact.artifact_id, artifact.revision_id,
                         artifact.plan_id, artifact.thread_id,
@@ -171,7 +171,6 @@ class MySqlArtifactStore:
                         if artifact.metadata is not None else None,
                         artifact.error_summary,
                         artifact.created_at, artifact.updated_at,
-                        None,  # content：占位请求无正文（v8 列；finalize 同步写入）
                     ),
                 )
             except pymysql.err.IntegrityError:
@@ -254,7 +253,7 @@ class MySqlArtifactStore:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT owner_user_id, format, content, thread_id, metadata "
+                    "SELECT owner_user_id, format, thread_id, metadata "
                     "FROM artifacts WHERE artifact_id = %s",
                     (artifact_id,),
                 )
@@ -264,23 +263,22 @@ class MySqlArtifactStore:
                 ErrorCode.PLAN_REVISION_NOT_FOUND,
                 f"Artifact 不存在: {artifact_id}",
             )
-        owner_user_id, format_, content, thread_id, metadata = row
+        owner_user_id, format_, thread_id, metadata = row
         self._require_owner(owner_user_id, actor_user_id)
         self._require_active_thread(thread_id, actor_user_id)
         storage = (json.loads(metadata) if isinstance(metadata, str) else metadata or {}).get("body_storage")
-        if storage:
-            import hashlib
-            try:
-                if storage["backend"] != "minio" or self._objects is None:
-                    raise ValueError("object storage unavailable")
-                data = self._objects.get(storage["key"])
-                if len(data) != storage["size"] or hashlib.sha256(data).hexdigest() != storage["sha256"]:
-                    raise ValueError("object integrity mismatch")
-                content = data.decode("utf-8")
-            except Exception as exc:
-                raise _err(ErrorCode.TOOL_ERROR, "报告文件暂不可读取，请稍后重试") from exc
-        if not content:
+        if not storage:
             raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "报告内容不存在")
+        import hashlib
+        try:
+            if storage["backend"] != "minio" or self._objects is None:
+                raise ValueError("object storage unavailable")
+            data = self._objects.get(storage["key"])
+            if len(data) != storage["size"] or hashlib.sha256(data).hexdigest() != storage["sha256"]:
+                raise ValueError("object integrity mismatch")
+            content = data.decode("utf-8")
+        except Exception as exc:
+            raise _err(ErrorCode.TOOL_ERROR, "报告文件暂不可读取，请稍后重试") from exc
         return format_, content
 
     def mark_generating(self, artifact_id: str, actor_user_id: str) -> Artifact:
