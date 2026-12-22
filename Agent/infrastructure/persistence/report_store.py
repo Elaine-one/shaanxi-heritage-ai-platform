@@ -546,7 +546,11 @@ class MySqlReportStore:
         try:
             raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
             created_at, plan_id = json.loads(raw.decode("utf-8"))
-            if not isinstance(created_at, str) or not created_at or not isinstance(plan_id, str) or not plan_id:
+            # created_at 允许空串：无报告 Plan 行以空 created_at 参与排序，
+            # 其游标为 ["", plan_id]；旧游标（有报告行）created_at 恒非空，
+            # 两段式格式不变、互相兼容。
+            if (not isinstance(created_at, str) or isinstance(plan_id, bool)
+                    or not isinstance(plan_id, str) or not plan_id):
                 raise ValueError
             return created_at, plan_id
         except Exception:
@@ -591,30 +595,40 @@ class MySqlReportStore:
         return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
 
     def list_latest_reports(self, actor, *, limit=20, cursor=None):
-        """每个 Plan 一条最新保存报告（owner 分页，keyset created_at+plan_id）。"""
+        """「我的规划」列表：每个有工作稿的 Plan 一行（无报告 Plan 也入列）。
+
+        入口以 ``plans.working_revision_id`` 为准——已持久化的规划即入列
+        （无报告行 artifact 相关字段为 NULL、created_at 为空，排序落在
+        有报告行之后）；有报告行仍以 ``plans.latest_report_id`` 为唯一
+        报告入口，语义不变（``report_outdated`` 表示工作稿在报告之后又有
+        修改，旧报告仍可查看）。keyset 分页键为 (created_at, plan_id)。
+        """
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
             raise _error(ErrorCode.VALIDATION_ERROR, "分页参数不合法")
-        where = ["p.owner_user_id=%s", "p.latest_report_id IS NOT NULL",
-                 "a.owner_user_id=%s", "a.status='ready'", "a.format='html'",
-                 "LENGTH(COALESCE(a.content,''))>0",
-                 "t.user_id=%s", "t.status='active'"]
+        where = ["p.owner_user_id=%s", "p.working_revision_id IS NOT NULL",
+                 "t.user_id=%s", "t.status='active'",
+                 # 无报告行放行（artifact 整行为 NULL）；有报告行保持原
+                 # ready/html/非空正文门槛，不放宽任何报告可见性条件。
+                 "(a.artifact_id IS NULL OR (a.owner_user_id=%s AND a.status='ready'"
+                 " AND a.format='html' AND LENGTH(COALESCE(a.content,''))>0))"]
         params = [actor, actor, actor]
         if cursor is not None:
             created_at, plan_id = self._report_cursor(cursor)
-            where.append("(a.created_at < %s OR (a.created_at = %s AND p.plan_id < %s))")
+            where.append("(COALESCE(a.created_at,'') < %s"
+                         " OR (COALESCE(a.created_at,'') = %s AND p.plan_id < %s))")
             params.extend([created_at, created_at, plan_id])
         params.append(limit + 1)
         with self._pool.transaction() as db:
             db.execute("SELECT p.plan_id,p.thread_id,p.working_revision_id,a.artifact_id,a.revision_id,"
                        "a.report_version,a.created_at,a.metadata FROM plans p "
-                       "JOIN artifacts a ON a.artifact_id=p.latest_report_id "
+                       "LEFT JOIN artifacts a ON a.artifact_id=p.latest_report_id "
                        "JOIN threads t ON t.thread_id=p.thread_id "
                        f"WHERE {' AND '.join(where)} "
-                       "ORDER BY a.created_at DESC,p.plan_id DESC LIMIT %s", tuple(params))
+                       "ORDER BY COALESCE(a.created_at,'') DESC,p.plan_id DESC LIMIT %s", tuple(params))
             rows = db.fetchall()
         has_more = len(rows) > limit
         rows = rows[:limit]
-        next_cursor = (self._encode_report_cursor(rows[-1][6], rows[-1][0])
+        next_cursor = (self._encode_report_cursor(rows[-1][6] or "", rows[-1][0])
                        if has_more and rows else None)
         records = []
         for row in rows:
@@ -622,19 +636,28 @@ class MySqlReportStore:
             records.append(dict(plan_id=row[0], thread_id=row[1], working_revision_id=row[2],
                 artifact_id=row[3], source_revision_id=row[4], report_version=row[5],
                 assessment=metadata.get("assessment"), created_at=row[6], metadata=metadata,
-                report_outdated=row[2] != row[4]))
+                # 无报告行不存在"报告过期"语义；报告行保持原判定。
+                report_outdated=row[3] is not None and row[2] != row[4]))
         return records, next_cursor
 
     def list_report_versions(self, plan_id, actor, *, limit=20, cursor=None):
-        """指定 Plan 的报告版本历史（report_version 倒序；历史行标未评估）。"""
+        """指定 Plan 的报告版本历史（report_version 倒序；历史行标未评估）。
+
+        每行随附来源 ``thread_id``/``thread_title``（plan↔thread 关联 +
+        threads.display_metadata.title）与报告 ``style``（artifact metadata），
+        供历史列表展示；无权/不存在 Plan 仍按原契约拒绝。
+        """
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
             raise _error(ErrorCode.VALIDATION_ERROR, "分页参数不合法")
         with self._pool.transaction() as db:
-            db.execute("SELECT plan_id,thread_id FROM plans WHERE plan_id=%s AND owner_user_id=%s", (plan_id, actor))
+            db.execute("SELECT p.plan_id,p.thread_id,th.display_metadata FROM plans p "
+                       "JOIN threads th ON th.thread_id=p.thread_id "
+                       "WHERE p.plan_id=%s AND p.owner_user_id=%s", (plan_id, actor))
             scope = db.fetchone()
             if not scope:
                 raise _error(ErrorCode.PLAN_REVISION_NOT_FOUND, "计划不存在")
             self._owned_thread(db, scope[1], actor)
+            thread_title = (_metadata(scope[2]) or {}).get("title")
             params = [plan_id, actor]
             where = ["plan_id=%s", "owner_user_id=%s", "format='html'", "status='ready'"]
             if cursor is not None:
@@ -662,7 +685,12 @@ class MySqlReportStore:
         rows = rows[:limit]
         next_cursor = (self._encode_versions_cursor(rows[-1][5], rows[-1][3], rows[-1][0])
                        if has_more and rows else None)
-        return [dict(artifact_id=row[0], source_revision_id=row[1],
-                     report_version=row[2], assessment=_metadata(row[4]).get("assessment"),
+        records = []
+        for row in rows:
+            metadata = _metadata(row[4])
+            records.append(dict(artifact_id=row[0], source_revision_id=row[1],
+                     report_version=row[2], assessment=metadata.get("assessment"),
                      legacy_unassessed=row[2] is None, created_at=row[3],
-                     metadata=_metadata(row[4])) for row in rows], next_cursor
+                     metadata=metadata, style=metadata.get("style"),
+                     thread_id=scope[1], thread_title=thread_title))
+        return records, next_cursor

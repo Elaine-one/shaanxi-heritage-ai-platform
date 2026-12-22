@@ -499,6 +499,9 @@ def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str,
                 "core_requirements": [requirement.model_dump() for requirement in action.core_requirements],
                 "expected_revision_id": current_revision_id,
                 "expected_draft_version": draft.version,
+                # 报告风格（schema 受控词表已校验；None=未声明，由目标侧
+                # 默认 professional-handbook）。
+                "style": action.style,
             },
             "report_request_key": f"ui:{uuid4().hex}:report"}
 
@@ -591,24 +594,31 @@ async def get_active_run(
     _require_thread_owner(deps, thread_id, actor)
     snapshot = await deps.harness.find_active_run(thread_id)
     pending = None
-    if snapshot is not None and snapshot.interaction is not None:
-        pending = PendingInteractionBrief(
-            interaction_id=snapshot.interaction.interaction_id,
-            run_id=snapshot.interaction.run_id,
-            prompt=snapshot.interaction.prompt,
-            options=list(snapshot.interaction.options),
-            multi_select=snapshot.interaction.multi_select,
-            allow_free_text=snapshot.interaction.allow_free_text,
-            # 批量题目与 field 随挂起现场返回（刷新恢复重建多题卡）。
-            questions=[dict(item) for item in
-                       (getattr(snapshot.interaction, "questions", ()) or ())],
-            field=str(getattr(snapshot.interaction, "field", "") or ""),
-        )
+    last_event_id = 0
+    if snapshot is not None:
+        # 断线续传游标：前端以 after_event_id/Last-Event-ID 从该 id 之后
+        # 订阅增量事件（事件持久化、Run 内单调，见 GET /runs/{id}/events）。
+        events = await deps.harness.stream_run(snapshot.run_id)
+        last_event_id = events[-1].event_id if events else 0
+        if snapshot.interaction is not None:
+            pending = PendingInteractionBrief(
+                interaction_id=snapshot.interaction.interaction_id,
+                run_id=snapshot.interaction.run_id,
+                prompt=snapshot.interaction.prompt,
+                options=list(snapshot.interaction.options),
+                multi_select=snapshot.interaction.multi_select,
+                allow_free_text=snapshot.interaction.allow_free_text,
+                # 批量题目与 field 随挂起现场返回（刷新恢复重建多题卡）。
+                questions=[dict(item) for item in
+                           (getattr(snapshot.interaction, "questions", ()) or ())],
+                field=str(getattr(snapshot.interaction, "field", "") or ""),
+            )
     return ThreadActiveRunResponse(
         run=None if snapshot is None else ActiveRunBrief(
             run_id=snapshot.run_id,
             status=snapshot.status,
             run_kind=snapshot.run_kind,
+            last_event_id=last_event_id,
             pending_interaction=pending,
         ),
     )
@@ -741,12 +751,14 @@ async def list_saved_plans(
     ),
     deps: CanonicalDeps = Depends(_deps),
 ):
-    """我的攻略列表：每 Plan 一条最新保存报告。
+    """我的规划列表：每个有工作稿的 Plan 一行（无报告 Plan 也入列）。
 
-    读取以 ``plans.latest_report_id`` 为唯一入口——新写链保存时推进该指针，
-    不依赖旧 committed/candidate 审批指针；``report_outdated`` 表示工作稿
-    在报告之后又有修改（旧报告仍可查看）；已删除 Thread 不入列；历史旧
-    Artifact 无 assessment 时如实为 null（历史未评估，不追认）。
+    读取以 ``plans.working_revision_id`` 为入口——已持久化规划即入列；
+    有报告行仍以 ``plans.latest_report_id`` 为唯一报告入口，报告相关
+    字段语义不变（``report_outdated`` 表示工作稿在报告之后又有修改，旧
+    报告仍可查看）；无报告行 artifact 相关字段为 null（前端安全降级）；
+    已删除 Thread 不入列；历史旧 Artifact 无 assessment 时如实为 null
+    （历史未评估，不追认）。
     """
     service = deps.report_service
     if service is None:
@@ -792,11 +804,15 @@ def _fallback_issue_counts(deps: CanonicalDeps, actor: str, thread_id: str, plan
 
 def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRowResponse:
     metadata = row["metadata"] or {}
+    artifact_id = row["artifact_id"]
+    # 无报告 Plan 行：摘要按当前工作稿读取（规划本身仍可展示）；报告行
+    # 保持原来源（报告冻结时点的 revision），不改变既有摘要语义。
+    revision_ref = row["source_revision_id"] or row["working_revision_id"]
     summary = dict(summary_available=True, origin_name=None, day_count=None,
                    stop_count=None, heritage_names=[], pending_count=None,
                    route_unmeasured_count=None, verification_count=None)
     try:
-        revision = deps.plan_repo.get_revision(row["source_revision_id"], actor)
+        revision = deps.plan_repo.get_revision(revision_ref, actor)
         plan = ActivityPlan.from_payload(revision.payload)
         names, seen = [], set()
         for day in plan.days:
@@ -820,12 +836,15 @@ def _report_row(deps: CanonicalDeps, actor: str, row: dict) -> PlanningReportRow
         summary["summary_available"] = False
     return PlanningReportRowResponse(
         plan_id=row["plan_id"], thread_id=row["thread_id"],
-        artifact_id=row["artifact_id"], source_revision_id=row["source_revision_id"],
+        artifact_id=artifact_id, source_revision_id=row["source_revision_id"],
         report_version=row["report_version"], assessment=row["assessment"],
         assessment_label=_report_assessment_label(row["assessment"], metadata),
         purpose=metadata.get("purpose"),
+        style=metadata.get("style"),
         report_outdated=row["report_outdated"], created_at=row["created_at"],
-        title=metadata.get("title"), content_url=f"/api/v1/artifacts/{row['artifact_id']}/content",
+        title=metadata.get("title"),
+        content_url=(f"/api/v1/artifacts/{artifact_id}/content"
+                     if artifact_id else None),
         **summary)
 
 
@@ -854,6 +873,9 @@ async def list_plan_reports(
         report_version=row["report_version"], assessment=row["assessment"],
         assessment_label=_report_assessment_label(row["assessment"], row["metadata"]),
         purpose=(row["metadata"] or {}).get("purpose"),
+        style=(row["metadata"] or {}).get("style"),
+        thread_id=row.get("thread_id"),
+        thread_title=row.get("thread_title"),
         legacy_unassessed=row["legacy_unassessed"],
         report_outdated=row["source_revision_id"] != plan.working_revision_id,
         created_at=row["created_at"],

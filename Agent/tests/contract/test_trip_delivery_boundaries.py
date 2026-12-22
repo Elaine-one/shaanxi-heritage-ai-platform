@@ -375,6 +375,115 @@ async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch, 
     assert len(writes) == 2
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ui_style,expected", [
+    ("travel-magazine", "travel-magazine"),
+    (None, "professional-handbook"),
+])
+async def test_ui_style_freezes_goal_and_survives_model_begin(monkeypatch, ui_style, expected):
+    """C：UI report action 的 style 经 ReportTaskPolicy.activate_run 透传，
+    目标形成时 UI style 优先；未声明时默认 professional-handbook；且模型
+    begin 未声明 style 时不覆盖 UI 已冻结的风格（模型声明仅在 UI 未选择
+    时生效）。"""
+    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.tools.report_preparation import build_report_task_tool
+
+    service, op, _, _, _ = _service()
+    op.update(assessment=None, reason_code=None, updated_at=op["created_at"],
+              result_artifact_id=None)
+    plan = ActivityPlan.from_payload(service.persistence.plan_store.get_revision("r", "u").payload)
+    monkeypatch.setattr("Agent.orchestration.report_delivery.working_snapshot", lambda *args: (
+        _draft(), SimpleNamespace(plan_id="p", latest_report_id=None),
+        SimpleNamespace(revision_id="r"), plan))
+    state = {"activated": False}
+
+    def find_request(*args):
+        # UI 首次激活时尚无请求键；模型 begin 在同一请求键上命中 pending 操作。
+        return op if state["activated"] else None
+
+    service.operations.find_request = find_request
+    service.operations.find_open_for_run = lambda *args: None
+    service.operations.latest_for_run = lambda *args: op
+
+    def begin(**kwargs):
+        op["goal_state"] = "pending"
+        op["goal"] = kwargs["goal"].model_dump(mode="json", exclude_none=True)
+        return op
+
+    service.operations.begin = begin
+
+    def form_goal(key, **kwargs):
+        op.update(goal_state="formed", goal=dict(
+            purpose=kwargs["purpose"], source_message_id="msg-run-u",
+            core_requirements=kwargs["core_requirements"],
+            edit_sections=kwargs.get("edit_sections"), style=kwargs["style"]))
+        return op
+
+    service.operations.form_goal = form_goal
+
+    action = {"purpose": "draft", "expected_revision_id": "r",
+              "expected_draft_version": 1}
+    if ui_style is not None:
+        action["style"] = ui_style
+    ReportTaskPolicy(service).activate_run(
+        run_id="run", thread_id="t", actor_user_id="u", execution_token="token",
+        execution_context={"report_action": action, "report_request_key": "k1"})
+    state["activated"] = True
+    # UI 风格已冻结进激活目标（UI 未声明时默认 professional-handbook）
+    assert op["goal_state"] == "pending"
+    assert op["goal"]["style"] == expected
+
+    # 模型 begin（style 省略）在同一请求上形成目标：不覆盖 UI 风格
+    def resolver():
+        return SimpleNamespace(deps=SimpleNamespace(report_service=service))
+
+    context = dict(actor_user_id="u", thread_id="t", run_id="run",
+                   is_cancelled=lambda: False,
+                   execution_context={"_run_execution_token": "token",
+                                      "report_request_key": "k1"})
+    receipt = await build_report_task_tool(resolver).func(
+        "r", 1, "draft", **context)
+    assert op["goal_state"] == "formed"
+    assert op["goal"]["style"] == expected
+    assert receipt["operation_id"] == op["operation_id"]
+
+
+@pytest.mark.asyncio
+async def test_model_may_declare_style_only_when_ui_did_not_choose(monkeypatch):
+    """UI 未选择风格时，模型显式声明 style=travel-magazine 生效（激活目标
+    直接携带）；与默认 professional-handbook 形成对照。"""
+    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.tools.report_preparation import build_report_task_tool
+
+    service, op, _, _, _ = _service()
+    op.update(assessment=None, reason_code=None, updated_at=op["created_at"],
+              result_artifact_id=None)
+    plan = ActivityPlan.from_payload(service.persistence.plan_store.get_revision("r", "u").payload)
+    monkeypatch.setattr("Agent.orchestration.report_delivery.working_snapshot", lambda *args: (
+        _draft(), SimpleNamespace(plan_id="p", latest_report_id=None),
+        SimpleNamespace(revision_id="r"), plan))
+    service.operations.find_request = lambda *args: None
+    service.operations.find_open_for_run = lambda *args: None
+    service.operations.latest_for_run = lambda *args: op
+
+    def begin(**kwargs):
+        op["goal_state"] = "formed"
+        op["goal"] = kwargs["goal"].model_dump(mode="json", exclude_none=True)
+        return op
+
+    service.operations.begin = begin
+
+    def resolver():
+        return SimpleNamespace(deps=SimpleNamespace(report_service=service))
+
+    context = dict(actor_user_id="u", thread_id="t", run_id="run",
+                   is_cancelled=lambda: False,
+                   execution_context={"_run_execution_token": "token"})
+    await build_report_task_tool(resolver).func(
+        "r", 1, "draft", style="travel-magazine", **context)
+    assert op["goal"]["style"] == "travel-magazine"
+
+
 def test_publication_binds_edit_input_to_the_artifact_and_checks_latest():
     import json
     from contextlib import nullcontext

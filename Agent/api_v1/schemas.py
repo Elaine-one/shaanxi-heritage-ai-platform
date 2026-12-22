@@ -160,6 +160,10 @@ class ReportActionRequest(BaseModel):
     core_requirements: list[ReportActionRequirement] = Field(default_factory=list)
     expected_revision_id: str | None = Field(default=None, min_length=1, max_length=64)
     expected_draft_version: int | None = Field(default=None, strict=True, ge=1)
+    # 报告风格受控词表：UI 显式选择时随动作透传；None=未声明（目标侧
+    # 默认 professional-handbook，模型声明仅在 UI 未选择时生效）。
+    style: str | None = Field(
+        default=None, pattern="^(professional-handbook|travel-magazine)$")
 
     @model_validator(mode="after")
     def require_source_pair(self):
@@ -249,6 +253,9 @@ class ActiveRunBrief(BaseModel):
     # Run 种类（generation=旅行候选生成；None/缺省=普通对话 Run），
     # 前端据此选择恢复路径（生成面板 vs 对话流订阅）。
     run_kind: str | None = None
+    # 该 Run 已持久化的最后一个事件 id（Run 内单调）：断线续传时前端以
+    # after_event_id/Last-Event-ID 从它之后订阅增量事件；无事件为 0。
+    last_event_id: int = 0
     # 挂起中的待答交互（waiting_for_user 时非空）。
     pending_interaction: PendingInteractionBrief | None = None
 
@@ -564,20 +571,27 @@ class PlanningSavedPlanArtifactResponse(BaseModel):
 
 
 class PlanningReportRowResponse(BaseModel):
-    """GET /plans 的报告行：每 Plan 一条最新保存报告。"""
+    """GET /plans 的规划行：每个有工作稿的 Plan 一条（无报告 Plan 也入列）。
+
+    ``artifact_id``/``source_revision_id``/``created_at``/``content_url``
+    为报告相关字段：无报告行为 ``None``（``content_url`` 为 null，前端
+    安全降级为纯规划展示），有报告行语义不变。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     plan_id: str
     thread_id: str
-    artifact_id: str
-    source_revision_id: str
+    artifact_id: str | None = None
+    source_revision_id: str | None = None
     report_version: int | None = None
     assessment: str | None = None
     assessment_label: str | None = None
     purpose: str | None = None
+    # 报告风格（artifact metadata.style；无报告/历史无声明为 None）。
+    style: str | None = None
     report_outdated: bool = False
-    created_at: str
+    created_at: str | None = None
     title: str | None = None
     summary_available: bool = True
     origin_name: str | None = None
@@ -587,11 +601,12 @@ class PlanningReportRowResponse(BaseModel):
     pending_count: int | None = None
     route_unmeasured_count: int | None = None
     verification_count: int | None = None
-    content_url: str
+    content_url: str | None = None
 
 
 class PlanningReportListResponse(BaseModel):
-    """GET /plans 响应（以 latest_report_id 为唯一列表入口）。"""
+    """GET /plans 响应：每个有工作稿的 Plan 一行（无报告 Plan 也入列，
+    报告相关字段为 null；有报告行以 latest_report_id 为报告入口）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -610,6 +625,11 @@ class PlanningReportVersionResponse(BaseModel):
     assessment: str | None = None
     assessment_label: str | None = None
     purpose: str | None = None
+    # 报告风格（artifact metadata.style；历史无声明为 None）。
+    style: str | None = None
+    # 来源会话（plan↔thread 关联 + threads.display_metadata.title）。
+    thread_id: str | None = None
+    thread_title: str | None = None
     legacy_unassessed: bool = False
     report_outdated: bool = False
     created_at: str

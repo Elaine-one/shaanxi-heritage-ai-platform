@@ -256,6 +256,9 @@ class ReportTaskPolicy:
             expected_requirements_version=action.get("expected_draft_version"),
             purpose=action.get("purpose"),
             core_requirements=core_requirements,
+            # UI 显式选择的报告风格（schema 受控词表；None=未声明）：目标
+            # 形成时 UI style 优先，模型未声明时默认 professional-handbook。
+            style=action.get("style"),
             request_key=(execution_context or {}).get("report_request_key"),
             # D2：UI 只声明用途时，任务先激活、目标留给模型首次声明形成；
             # UI 已携带用户核心要求时视为用户已形成，直接冻结。

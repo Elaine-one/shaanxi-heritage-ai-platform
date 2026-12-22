@@ -1,8 +1,9 @@
-""" report listing/history API against isolated MySQL (latest_report_id source).
+""" report listing/history API against isolated MySQL (working_revision_id entry).
 
-列表以 ``plans.latest_report_id`` 为唯一入口（不依赖旧 committed 审批指针）：
+列表以 ``plans.working_revision_id`` 为入口（已持久化规划即入列，无报告
+Plan 也列出）；有报告行仍以 ``plans.latest_report_id`` 为唯一报告入口：
 owner 隔离、已删除 Thread 排除、issue 历史版本 legacy_unassessed、keyset
-分页不重不漏、畸形历史 payload 降级、下载响应头。
+分页不重不漏、畸形历史 payload 降级、下载响应头、style/thread 溯源字段。
 """
 import asyncio
 import json
@@ -307,5 +308,114 @@ def test_other_owner_cannot_read_versions(listing):
                                   headers=_headers("c71-intruder"))
             assert response.status_code in {403, 404}
             assert "第一版" not in response.text
+    finally:
+        asyncio.run(composition.aclose())
+
+
+def test_plans_listing_includes_plans_without_report(listing):
+    """已持久化规划（有 working_revision_id）即使没有报告也入列。
+
+    无报告行 artifact 相关字段为 null（content_url=None），规划摘要按
+    工作稿可读；无报告行排在有报告行之后（空 created_at 落尾），keyset
+    分页跨过该边界仍不重不漏；有报告行语义不变。
+    """
+    with_report = listing["create_report"](day_title="有报告")
+    persistence = listing["persistence"]
+    actor = listing["actor"]
+    thread_id, plan_id = str(uuid4()), str(uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    persistence.thread_store.create(ThreadMetadata(thread_id=thread_id, user_id=actor))
+    persistence.planning_store.create_or_get(PlanningDraft(
+        draft_id=str(uuid4()), thread_id=thread_id, actor_user_id=actor,
+        status=PlanningDraftStatus.COLLECTING, requirements=PlanningRequirements(),
+        manual_preferences=(), favorite_preferences=(), version=1,
+        created_at=now, updated_at=now), actor)
+    persistence.plan_store.create_plan(plan_id, thread_id, actor)
+    revision = PlanRevision(revision_id=str(uuid4()), plan_id=plan_id,
+        thread_id=thread_id, status=RevisionStatus.WORKING,
+        payload=ActivityPlan.from_payload(dict(
+            schema_version=10, requirements_version=1, requested_days=1,
+            departure=dict(place_id="p-xian", name="西安"),
+            days=[dict(day_index=1, items=[dict(activity_id=str(uuid4()),
+                kind="heritage", title="无报告规划", heritage_id="heritage-1",
+                provenance={"source": "model"})])],
+        )).to_payload(), created_by_user_id=actor)
+    persistence.plan_store.append_working_revision(revision, actor,
+        expected_revision_id=None, expected_requirements_version=1)
+    listing["created"].append(thread_id)
+    composition, client = listing["client"]()
+    try:
+        with client:
+            headers = _headers(actor)
+            response = client.get("/api/v1/plans", headers=headers)
+            assert response.status_code == 200, response.text
+            rows = response.json()["reports"]
+            assert {row["plan_id"] for row in rows} == {
+                with_report["plan_id"], plan_id}
+            bare = next(row for row in rows if row["plan_id"] == plan_id)
+            assert bare["artifact_id"] is None
+            assert bare["source_revision_id"] is None
+            assert bare["content_url"] is None
+            assert bare["created_at"] is None
+            assert bare["report_version"] is None
+            assert bare["report_outdated"] is False
+            # 规划摘要按工作稿可读（无报告不阻塞「我的规划」展示）
+            assert bare["summary_available"] is True
+            assert bare["origin_name"] == "西安"
+            # 无报告行排在有报告行之后（空 created_at 落尾）
+            assert rows[-1]["plan_id"] == plan_id
+            # 有报告行语义不变
+            rich = next(row for row in rows
+                        if row["plan_id"] == with_report["plan_id"])
+            assert rich["artifact_id"]
+            assert rich["content_url"].endswith("/content")
+            assert rich["title"] == "有报告"
+            # 分页跨过空 created_at 边界仍不重不漏
+            seen, cursor = [], None
+            for _ in range(4):
+                params = {"limit": 1}
+                if cursor is not None:
+                    params["cursor"] = cursor
+                body = client.get("/api/v1/plans", headers=headers,
+                                  params=params).json()
+                seen.extend(row["plan_id"] for row in body["reports"])
+                cursor = body["next_cursor"]
+                if cursor is None:
+                    break
+            assert len(seen) == 2 and len(set(seen)) == 2
+            assert set(seen) == {with_report["plan_id"], plan_id}
+            assert seen[-1] == plan_id
+    finally:
+        asyncio.run(composition.aclose())
+
+
+def test_report_rows_and_versions_expose_style_and_thread(listing):
+    """报告列表行与版本历史返回 report style 与来源 Thread（id/标题）。"""
+    data = listing["create_report"](day_title="杂志风")
+    persistence = listing["persistence"]
+    with persistence.pool.transaction() as cursor:
+        cursor.execute(
+            "UPDATE artifacts SET metadata=%s WHERE artifact_id="
+            "(SELECT latest_report_id FROM plans WHERE plan_id=%s)",
+            (json.dumps({"title": "杂志风", "assessment": "partial",
+                         "style": "travel-magazine"}), data["plan_id"]))
+        cursor.execute("UPDATE threads SET display_metadata=%s WHERE thread_id=%s",
+                       (json.dumps({"title": "丝路会话"}), data["thread_id"]))
+    composition, client = listing["client"]()
+    try:
+        with client:
+            headers = _headers(listing["actor"])
+            rows = client.get("/api/v1/plans", headers=headers).json()["reports"]
+            row = next(r for r in rows if r["plan_id"] == data["plan_id"])
+            assert row["style"] == "travel-magazine"
+            assert row["thread_id"] == data["thread_id"]
+            versions = client.get(
+                f"/api/v1/plans/{data['plan_id']}/reports",
+                headers=headers)
+            assert versions.status_code == 200, versions.text
+            version_rows = versions.json()["reports"]
+            assert version_rows[0]["style"] == "travel-magazine"
+            assert version_rows[0]["thread_id"] == data["thread_id"]
+            assert version_rows[0]["thread_title"] == "丝路会话"
     finally:
         asyncio.run(composition.aclose())
