@@ -284,7 +284,7 @@ python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/te
 | 成功但证据为空 | 语料覆盖与相关性；先测召回，再查回答模型 |
 | 更新后内容仍旧 | 是否实际人工同步/发布；新 Run 会重读，已保存历史记录保持原样 |
 
-进一步阅读：[技能组织](skills/README.md) · [测试说明](tests/README.md) · [知识访问与人工发布契约](docs/v1.0/05-正式规格/知识访问与人工发布契约.md)。
+进一步阅读：[技能组织](skills/README.md) · [测试说明](tests/README.md) · [数据维护与验证](../docs/engineering.md#数据更新)。
 
 ## 授权
 

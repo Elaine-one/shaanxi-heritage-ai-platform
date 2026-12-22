@@ -82,6 +82,7 @@ media/*
 docker/nginx/certs/
 
 # IDE 和编辑器文件
+/.agent-local/
 .vscode/
 .idea/
 *.swp

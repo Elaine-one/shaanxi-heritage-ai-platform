@@ -85,7 +85,7 @@ flowchart TB
 
 ## 变更与验证
 
-下面是建议的开发顺序。只有图中标出的四项检查由当前 GitHub Actions 自动执行。
+下面是建议的开发顺序。图中展示四个测试任务；当前 GitHub Actions 还会单独检查 Compose 配置和镜像输入。
 
 ```mermaid
 flowchart TB

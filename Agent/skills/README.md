@@ -1,10 +1,8 @@
 # Agent 技能（skills）
 
-本目录按生态通行规范维护技能：**每个技能一个目录，内含 `SKILL.md`**（YAML
-frontmatter + markdown 正文），可选 `references/`（按需加载的文档）、`assets/`
-（模板等产出物）、`scripts/`（可执行脚本，只把输出交给模型，内容不进上下文）。
-参照 Claude Code（`.claude/skills/<name>/SKILL.md`）与 DeerFlow
-（`skills/public|custom/<name>/SKILL.md`，由 `parser.py`/`loader.py` 扫描）。
+每个技能单独建目录，内含 `SKILL.md`（YAML frontmatter + Markdown 正文）。可选
+`references/` 放按需读取的资料，`assets/` 放模板等产出物，`scripts/` 放可执行脚本。
+加载器读取技能目录并按当前任务选择正文与相关资料，避免将全部技能内容同时放入模型上下文。
 
 ## 三级渐进加载
 

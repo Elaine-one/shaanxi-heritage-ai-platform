@@ -34,7 +34,7 @@ python -m pytest Agent/tests/contract/test_heritage_tools.py Agent/tests/contrac
 | `evaluation` | 质量评估和明确 opt-in 的真实供应方探针 |
 | `fixtures` | 合成数据、固定题集与进程 worker |
 
-遵守[测试结构规范](../docs/v1.0/05-正式规格/测试结构规范.md)。行为变更需更新对应断言；失败要定位原因，不能通过删除断言或跳过测试掩盖。迁移须满足等价覆盖、可收集、实际运行和记录四项条件。
+新增测试按上面的分层选择目录。行为变更需更新对应断言；失败要定位原因，不能通过删除断言或跳过测试掩盖。移动旧测试时，先确认等价覆盖、可收集并实际运行。
 
 ## MySQL 集成
 
