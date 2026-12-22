@@ -77,7 +77,7 @@ def _record(row):
 class MySqlReportStore:
     def __init__(self, pool, objects=None):
         self._pool = pool
-        # 报告正文的对象存储（MinIO）；None 时正文留在 MySQL content 列。
+        # 报告正文存入 MinIO；未配置时拒绝发布新报告，旧 SQL 报告仍可读取。
         self._objects = objects
 
     @staticmethod
@@ -472,63 +472,47 @@ class MySqlReportStore:
             cursor.execute("SELECT COALESCE(MAX(report_version),0)+1 FROM artifacts WHERE plan_id=%s", (operation["plan_id"],))
             version = int(cursor.fetchone()[0])
             artifact_id, now = str(uuid4()), utc_now().isoformat()
+            storage = self._store_body(
+                owner=actor, created_at=now, content=content, artifact_id=artifact_id,
+                title=(metadata or {}).get("title") or "",
+                display_name=str(actor_display_name or ""), version=version)
             bound_metadata = {**metadata, "operation_id": operation_id, "report_version": version,
                               "source_revision_id": operation["source_revision_id"],
-                              "requirements_version": operation["requirements_version"], "assessment": assessment}
+                              "requirements_version": operation["requirements_version"], "assessment": assessment, "body_storage": storage}
             cursor.execute("INSERT INTO artifacts (artifact_id,revision_id,plan_id,thread_id,owner_user_id,format,status,request_parameters,metadata,error_summary,created_at,updated_at,content,operation_id,report_version) "
                            "VALUES (%s,%s,%s,%s,%s,'html','ready',%s,%s,NULL,%s,%s,%s,%s,%s)",
                            (artifact_id, operation["source_revision_id"], operation["plan_id"], operation["thread_id"], actor,
-                            _dump(request_parameters or {}), _dump(bound_metadata), now, now, content, operation_id, version))
+                            _dump(request_parameters or {}), _dump(bound_metadata), now, now, None, operation_id, version))
             cursor.execute("UPDATE report_operations SET status='saved',assessment=%s,result_artifact_id=%s,"
                            "updated_at=%s WHERE operation_id=%s",
                            (assessment, artifact_id, now, operation_id))
             cursor.execute("UPDATE plans SET latest_report_id=%s WHERE plan_id=%s", (artifact_id, operation["plan_id"]))
             result = {**operation, "status": "saved", "assessment": assessment,
                       "result_artifact_id": artifact_id, "updated_at": now}
-        # 发布已提交：旁路归档到对象存储（审计用，静默；失败不影响发布）。
-        self._archive_report(owner=actor, created_at=now, plan_id=operation["plan_id"],
-                             report_version=version, content=content,
-                             artifact_id=artifact_id,
-                             title=(metadata or {}).get("title") or "",
-                             display_name=str(actor_display_name or ""))
         return result
 
-    def _archive_report(self, *, owner, created_at, plan_id, report_version, content,
-                        artifact_id="", title="", display_name=""):
-        """静默归档：只记日志，绝不向发布路径抛错（审计副本非业务真相）。
-
-        现行键 ``出行报告/<用户名>_<用户ID>/<日期>/<标题_日期_V版本>.html``；
-        同名键已存在（另一份报告同用户同日同标题同版本）或探测失败时，
-        追加 artifact 短标识后缀——宁可键名加尾也不覆盖既有对象。归档
-        失败不阻断发布，仅记日志。
-        """
+    def _store_body(self, *, owner, created_at, content, artifact_id,
+                    title, display_name, version):
+        # The immutable artifact ID prevents concurrent reports from overwriting
+        # one another. A failed SQL commit may leave an unreferenced object;
+        # retain it for reconciliation rather than risk deleting a committed file.
+        from Agent.infrastructure.object_store import report_archive_object_key
+        import hashlib
         if self._objects is None:
-            return
-        from Agent.infrastructure.object_store import (
-            ObjectStoreError,
-            report_archive_object_key,
-        )
-
+            raise _error(ErrorCode.TOOL_ERROR, "报告文件存储尚未配置，未发布新版本")
+        key = report_archive_object_key(
+            owner_user_id=owner, display_name=display_name,
+            created_at=created_at, title=title, report_version=version,
+            artifact_id=artifact_id, suffix=artifact_id)
+        data = content.encode("utf-8")
         try:
-            key = report_archive_object_key(
-                owner_user_id=owner, display_name=display_name,
-                created_at=created_at, title=title,
-                report_version=report_version, artifact_id=artifact_id)
-            try:
-                taken = self._objects.exists(key)
-            except (AttributeError, ObjectStoreError):
-                # 探测不可用/失败：按"可能已被占用"保守处理，加区分后缀。
-                taken = True
-            if taken:
-                key = report_archive_object_key(
-                    owner_user_id=owner, display_name=display_name,
-                    created_at=created_at, title=title,
-                    report_version=report_version, artifact_id=artifact_id,
-                    suffix=str(artifact_id)[:8])
-            self._objects.put(key, content.encode("utf-8"),
-                              content_type="text/html; charset=utf-8")
-        except Exception as exc:  # noqa: BLE001 — 归档失败不阻断发布
-            _LOG.warning("report archive skipped (%s)", type(exc).__name__)
+            self._objects.put(key, data, content_type="text/html; charset=utf-8")
+            if self._objects.get(key) != data:
+                raise ValueError("object verification failed")
+        except Exception as exc:
+            raise _error(ErrorCode.TOOL_ERROR, "报告文件保存失败，请稍后重试") from exc
+        return {"backend": "minio", "key": key, "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data), "content_type": "text/html; charset=utf-8"}
 
     def bind_attempt(self, operation_id, *, actor, run_id, execution_token, allow_terminal=False):
         scope = self.get(operation_id, actor)
@@ -637,7 +621,7 @@ class MySqlReportStore:
                  # 无报告行放行（artifact 整行为 NULL）；有报告行保持原
                  # ready/html/非空正文门槛，不放宽任何报告可见性条件。
                  "(a.artifact_id IS NULL OR (a.owner_user_id=%s AND a.status='ready'"
-                 " AND a.format='html' AND LENGTH(COALESCE(a.content,''))>0))"]
+                 " AND a.format='html' AND (LENGTH(COALESCE(a.content,''))>0 OR JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.body_storage.backend'))='minio')))"]
         params = [actor, actor, actor]
         if cursor is not None:
             created_at, plan_id = self._report_cursor(cursor)

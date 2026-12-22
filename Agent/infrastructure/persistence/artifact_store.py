@@ -6,7 +6,7 @@
   thread/plan 不一致 → PLAN_REVISION_CONFLICT；同 revision+format 幂等：
   请求与 finalize 用 Plan 行锁串行，后到者回读已提交记录；
 - ``get``：不存在 → PLAN_REVISION_NOT_FOUND；owner 不符 → THREAD_FORBIDDEN；
-- ``get_content``：owner 语义与 ``get`` 一致；正文只存于 ``content`` 列，
+- ``get_content``：owner 语义与 ``get`` 一致；新正文来自私有对象存储，旧版兼容 ``content`` 列，
   不进入 Artifact 域对象；无正文占位统一"报告内容不存在"；
 - ``mark_generating``/``mark_ready``/``mark_failed``：状态机校验
   （ArtifactStateMachine），failed 写安全摘要；
@@ -76,7 +76,7 @@ class MySqlArtifactStore:
                  plan_repo: MySqlPlanStore, objects=None) -> None:
         self._pool = pool
         self._plan_repo = plan_repo
-        # 保留对象存储引用供装配对齐；读取链路始终走 MySQL content 列。
+        # 对象标识在 metadata 中；历史 SQL 正文只用于兼容读取。
         self._objects = objects
 
     @staticmethod
@@ -254,7 +254,7 @@ class MySqlArtifactStore:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT owner_user_id, format, content, thread_id "
+                    "SELECT owner_user_id, format, content, thread_id, metadata "
                     "FROM artifacts WHERE artifact_id = %s",
                     (artifact_id,),
                 )
@@ -264,9 +264,21 @@ class MySqlArtifactStore:
                 ErrorCode.PLAN_REVISION_NOT_FOUND,
                 f"Artifact 不存在: {artifact_id}",
             )
-        owner_user_id, format_, content, thread_id = row
+        owner_user_id, format_, content, thread_id, metadata = row
         self._require_owner(owner_user_id, actor_user_id)
         self._require_active_thread(thread_id, actor_user_id)
+        storage = (json.loads(metadata) if isinstance(metadata, str) else metadata or {}).get("body_storage")
+        if storage:
+            import hashlib
+            try:
+                if storage["backend"] != "minio" or self._objects is None:
+                    raise ValueError("object storage unavailable")
+                data = self._objects.get(storage["key"])
+                if len(data) != storage["size"] or hashlib.sha256(data).hexdigest() != storage["sha256"]:
+                    raise ValueError("object integrity mismatch")
+                content = data.decode("utf-8")
+            except Exception as exc:
+                raise _err(ErrorCode.TOOL_ERROR, "报告文件暂不可读取，请稍后重试") from exc
         if not content:
             raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "报告内容不存在")
         return format_, content

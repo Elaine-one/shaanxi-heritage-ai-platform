@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from Agent.infrastructure.object_store import InMemoryReportObjectStore
 from Agent.core.contracts import ErrorCode, RevisionStatus, RunStatus
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.plan import PlanRevision
@@ -28,7 +29,7 @@ pytestmark = [pytest.mark.integration, requires_mysql]
 
 @pytest.fixture
 def state():
-    persistence = build_persistence_components(load_persistence_config())
+    persistence = build_persistence_components(load_persistence_config(), report_objects=InMemoryReportObjectStore())
     actor, thread_id, run_id, token = (str(uuid4()) for _ in range(4))
     now = datetime.now(timezone.utc).isoformat()
     persistence.thread_store.create(ThreadMetadata(thread_id=thread_id, user_id=actor))
@@ -225,7 +226,7 @@ def test_database_failure_after_artifact_insert_rolls_back_body_operation_and_po
                         return cursor.fetchone()
                 yield Cursor()
     with pytest.raises(RuntimeError, match="injected"):
-        publish(state, operation, store=MySqlReportStore(FaultPool()))
+        publish(state, operation, store=MySqlReportStore(FaultPool(), objects=state.persistence.report_store._objects))
     assert artifact_count(state) == 1
     assert state.store.get(operation["operation_id"], state.actor)["status"] == "open"
     assert state.persistence.plan_store.get_plan(state.plan.plan_id, state.actor).latest_report_id == original["result_artifact_id"]
@@ -265,7 +266,7 @@ class CrashPool:
                     return result
                 def fetchone(self): return cur.fetchone()
             yield Cursor()
-MySqlReportStore(CrashPool()).publish(operation_id=data['operation_id'], actor=data['actor'], run_id=data['run_id'], execution_token=data['token'], content='<!doctype html><p>crash boundary</p>', metadata={}, assessment='complete')
+MySqlReportStore(CrashPool(), objects=__import__("Agent.infrastructure.object_store", fromlist=["InMemoryReportObjectStore"]).InMemoryReportObjectStore()).publish(operation_id=data['operation_id'], actor=data['actor'], run_id=data['run_id'], execution_token=data['token'], content='<!doctype html><p>crash boundary</p>', metadata={}, assessment='complete')
 os._exit(71)
 '''
     payload = dict(operation_id=operation["operation_id"], actor=state.actor, run_id=state.run_id, token=state.token, phase=phase)
@@ -288,21 +289,22 @@ os._exit(71)
 
 
 
-def test_report_body_archived_silently_after_publish(state):
-    """发布成功后静默归档审计副本：读取链路不变，对象按用户/日期/文件名分层。"""
+def test_report_body_stored_in_objects_before_publish(state):
+    """正文写入失败不能发布；读取接口从对象存储提供文件。"""
     import re
     from Agent.infrastructure.object_store import InMemoryReportObjectStore
     from Agent.infrastructure.object_store import ObjectStoreError
 
     objects = InMemoryReportObjectStore()
     writer = MySqlReportStore(state.persistence.pool, objects=objects)
+    state.persistence.artifact_store._objects = objects
     operation = begin(state)
     body = "<!doctype html><p>审计归档正文</p>"
     saved = publish(state, operation, store=writer, content=body,
                     metadata={"title": "关中非遗五日游"})
     artifact_id = saved["result_artifact_id"]
 
-    # 应用读取仍以 MySQL content 列为准（MinIO 只做审计旁路）
+    # 读取经原受保护接口查询私有对象。
     fmt, restored = state.persistence.artifact_store.get_content(
         artifact_id, state.actor)
     assert fmt == "html" and restored == body
@@ -317,7 +319,7 @@ def test_report_body_archived_silently_after_publish(state):
     assert len(parts) == 4, key
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[2]), key
     assert re.fullmatch(
-        rf"关中非遗五日游_{re.escape(parts[2])}_V1\.html", parts[3]), key
+        rf"关中非遗五日游_{re.escape(parts[2])}_V1_[a-f0-9-]+\.html", parts[3]), key
     assert objects.get(key) == body.encode("utf-8")
 
     # 归档失败静默：发布仍 saved，读取不受影响
@@ -328,10 +330,9 @@ def test_report_body_archived_silently_after_publish(state):
     broken = MySqlReportStore(state.persistence.pool, objects=_BrokenStore())
     second = begin(state, key="request-2",
                    expected_latest_report_id=saved["result_artifact_id"])
-    saved2 = publish(state, second, store=broken, content="<p>第二轮</p>")
-    assert saved2["status"] == "saved"
-    assert state.persistence.artifact_store.get_content(
-        saved2["result_artifact_id"], state.actor)[1] == "<p>第二轮</p>"
+    with pytest.raises(HarnessRuntimeError):
+        publish(state, second, store=broken, content="<p>第二轮</p>")
+    assert state.persistence.artifact_store.get_content(artifact_id, state.actor)[1] == body
 
 
 def test_archive_same_name_collision_gets_artifact_suffix_not_overwrite():
@@ -350,8 +351,8 @@ def test_archive_same_name_collision_gets_artifact_suffix_not_overwrite():
         title="关中非遗五日游", report_version=1)
     objects.put(existing, "既有归档".encode("utf-8"))
 
-    store._archive_report(owner="u1", created_at=created_at, plan_id="p1",
-                          report_version=1, content="<p>新报告</p>",
+    store._store_body(owner="u1", created_at=created_at,
+                          version=1, content="<p>新报告</p>",
                           artifact_id="abcdef1234567890",
                           title="关中非遗五日游", display_name="张三")
     keys = objects.keys()
@@ -359,6 +360,6 @@ def test_archive_same_name_collision_gets_artifact_suffix_not_overwrite():
     assert existing in keys
     new_key = [k for k in keys if k != existing][0]
     assert new_key.startswith("出行报告/张三_u1/2026-12-22/"), new_key
-    assert new_key.endswith("_abcdef12.html"), new_key
+    assert new_key.endswith("_abcdef1234567890.html"), new_key
     assert objects.get(existing) == "既有归档".encode("utf-8")
     assert objects.get(new_key) == "<p>新报告</p>".encode("utf-8")

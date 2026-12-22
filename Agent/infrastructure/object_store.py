@@ -1,28 +1,11 @@
 # -*- coding: utf-8 -*-
-"""报告正文的审计归档存储（MinIO）。
-
-MinIO 只承担**开发审计归档**：报告发布成功后静默上传一份原始 HTML，
-按「出行报告 / 用户 / 日期 / 报告文件名」分层，供日后在 MinIO 控制台
-直接查阅；应用自身的读取链路不变（仍读 MySQL ``content`` 列）。归档
-失败只记日志，不影响报告发布与用户可见结果。未配置 ``MINIO_*`` 时跳过
-归档。
-
-键方案分两代（历史对象不迁移、不删除，按原键保留可查）：
-
-- 现行（:func:`report_archive_object_key`）：
-  ``出行报告/<用户名>_<用户ID>/<YYYY-MM-DD>/<标题>_<YYYY-MM-DD>_V<版本>.html``；
-  文件名与用户下载名同源（:func:`report_display_basename`），日期按
-  北京时间归日。用户名取保存请求时的显示名快照——此后改名只影响新
-  归档，旧对象键不变；``用户ID`` 段稳定不变，是跨改名的检索锚点。
-- 历史（:func:`report_object_key`）：
-  ``reports/<用户ID>/<年>/<月>/<日>/<计划ID>/v<版本>.html``（UTC 归日），
-  仅用于核对既有对象，不再产生新归档。
-"""
+"""私有报告对象存储。新报告正文由对象存储提供，数据库保存版本与编辑源。"""
 
 import io
 import re
 from datetime import datetime, timedelta, timezone
 from threading import Lock
+import urllib3
 from typing import Mapping, Protocol, runtime_checkable
 
 __all__ = [
@@ -62,6 +45,7 @@ class ObjectNotFound(ObjectStoreError):
 class ReportObjectStore(Protocol):
     def put(self, key: str, data: bytes, *, content_type: str) -> None: ...
     def exists(self, key: str) -> bool: ...
+    def get(self, key: str) -> bytes: ...
 
 
 def beijing_date_text(created_at: str) -> str:
@@ -187,6 +171,7 @@ class MinioReportObjectStore:
         self._bucket = bucket
         self._client = Minio(
             endpoint, access_key=access_key, secret_key=secret_key, secure=secure,
+            http_client=urllib3.PoolManager(timeout=urllib3.Timeout(connect=3, read=10), retries=0),
         )
         self._bucket_ready = False
         self._bucket_lock = Lock()
@@ -215,6 +200,20 @@ class MinioReportObjectStore:
             )
         except Exception as exc:  # noqa: BLE001
             raise ObjectStoreError("报告归档写入失败") from exc
+
+    def get(self, key: str) -> bytes:
+        response = None
+        try:
+            response = self._client.get_object(self._bucket, key)
+            return response.read()
+        except Exception as exc:
+            if _is_not_found(exc):
+                raise ObjectNotFound("报告对象不存在") from exc
+            raise ObjectStoreError("报告对象读取失败") from exc
+        finally:
+            if response is not None:
+                response.close()
+                response.release_conn()
 
     def exists(self, key: str) -> bool:
         """同名冲突探测（归档防覆盖）；探测失败按"状态未知"上抛，由调用

@@ -22,6 +22,12 @@ class _Response:
     def __init__(self, data: bytes) -> None:
         self._data = data
 
+    def close(self):
+        pass
+
+    def release_conn(self):
+        pass
+
     def read(self) -> bytes:
         return self._data
 
@@ -31,7 +37,7 @@ class _FakeMinio:
 
     instances: list["_FakeMinio"] = []
 
-    def __init__(self, endpoint, access_key=None, secret_key=None, secure=False):
+    def __init__(self, endpoint, access_key=None, secret_key=None, secure=False, http_client=None):
         self.endpoint = endpoint
         self.secure = secure
         self.objects: dict[str, tuple[bytes, str]] = {}
@@ -45,6 +51,9 @@ class _FakeMinio:
 
     def make_bucket(self, bucket):
         self.buckets.append(bucket)
+
+    def get_object(self, bucket, key):
+        return _Response(self.objects[key][0])
 
     def put_object(self, bucket, key, data, length, content_type=None):
         assert bucket in self.buckets
@@ -187,6 +196,7 @@ class TestMinioPut:
         payload, content_type = client.objects[key]
         assert payload == "<p>报告</p>".encode("utf-8")
         assert content_type.startswith("text/html")
+        assert store.get(key) == payload
 
     def test_inmemory_store_matches_protocol(self):
         store = InMemoryReportObjectStore()

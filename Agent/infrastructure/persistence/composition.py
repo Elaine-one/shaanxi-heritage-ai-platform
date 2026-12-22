@@ -93,7 +93,7 @@ class PersistenceComponents:
             else MySqlPlanningDraftStore(pool)
         )
         self.research_store = research_store if research_store is not None else MySqlThreadResearchStore(pool)
-        # 报告正文的对象存储（MinIO）；None 时正文留在 MySQL content 列。
+        # 报告正文存入 MinIO；未配置时拒绝发布新报告，旧 SQL 报告仍可读取。
         self.report_objects = report_objects
         self.report_store = MySqlReportStore(pool, objects=report_objects)
         self.conversation_summary_store = MySqlConversationSummaryStore(pool)
@@ -118,7 +118,7 @@ def build_persistence_components(
     ``apply_migrations=True``（默认）时执行版本化迁移（幂等：已应用即跳过）。
     迁移器只执行前向安全 DDL，不 drop/truncate/重建表；受控的索引替换
     例外由 schema 迁移器单独限定。``report_objects`` 为报告正文的对象
-    存储实现（MinIO）；``None`` 时正文留在 MySQL content 列。
+    存储实现（MinIO）；未配置时不能发布新报告。
     """
     pool = PersistenceConnectionPool(config)
     try:
