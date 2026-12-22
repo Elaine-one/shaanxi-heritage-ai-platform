@@ -21,6 +21,9 @@ docker/
   init-permissions.sh        启动前准备可写目录属主
 ```
 
+说明：MinIO 使用官方镜像与命名卷 `shaanxi-heritage_minio-data`，没有自定义配置文件；
+`heritage-reports` bucket 由 Agent 首次使用时创建，报告归档对象保存在该卷中，不在仓库目录内。
+
 ## 开发环境
 
 开发态是混合模式：所有服务复用已构建的运行时镜像，Agent / Backend 源码通过 bind mount 挂入容器，nginx 挂载宿主前端与配置。源码改动无需重建 12.8 GB 的 Agent 镜像。
