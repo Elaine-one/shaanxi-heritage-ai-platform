@@ -105,11 +105,14 @@
 
         var getExternalThreadId = options && typeof options.getThreadId === 'function'
             ? options.getThreadId : null;
+        var isBusy = options && typeof options.isBusy === 'function'
+            ? options.isBusy : function () { return false; };
 
         var state = {
             threadId: null, draft: null,
             readiness: null, delivery: null,
             workingPlan: null,
+            reportOperation: null,
             conditionsExpanded: null, expandedDays: null,
             /* 本页会话内已因工作稿自动掀开过快照的 Thread（每个只掀开
              * 一次；用户手动关掉面板后同 Thread 的后续推进不再弹出）。
@@ -226,7 +229,7 @@
                 card.appendChild(value);
                 cards.appendChild(card);
             });
-            return { grid: cards, notes: notes };
+            return { grid: cards, notes: notes, pairs: pairs };
         }
 
         /* ── 右栏「规划快照」────────────────────────────────
@@ -234,10 +237,11 @@
          * 数据全部来自本面板已加载的草稿状态——同源数据，双处呈现一致。
          * 可见期间 2s 轮询草稿版本：版本未变不动任何 UI（用户可能正填
          * 问答卡输入框）；变了走 refreshDraft 全量校准。 */
-        var snapshotPanel = { node: null, active: false, busy: false, timer: null };
+        var snapshotPanel = { node: null, active: false, busy: false, timer: null, visibilityBound: false };
 
-        /* 只读快照：条件可折叠，逐日行程分开浏览；保留用户展开状态，
-         * 让后台刷新不会打断阅读。数据来自 readiness/working/candidate。 */
+        /* 只读旅行规划视图：按「行程概览 → 每日安排 → 待完善信息 → 生成攻略」
+         * 分层；内部校验信息不再整块堆在主视图，而是折叠并关联到具体日期。
+         * 保留用户展开状态，让后台刷新不会打断阅读。 */
         function renderSnapshot() {
             var node = snapshotPanel.node;
             if (!node || !snapshotPanel.active) return;
@@ -247,97 +251,128 @@
                 blank.appendChild(el('i', 'fa-solid fa-route'));
                 node.appendChild(blank);
                 node.appendChild(el('p', 'ph-plan-snapshot-blank-title',
-                    '还没有行程报告'));
+                    '还没有旅行规划'));
                 node.appendChild(el('p', 'ph-plan-snapshot-blank-text',
-                    '在对话中说出你的出行想法，补齐条件后即可生成行程；'
-                    + '已确认的报告会显示在这里，也可在「我的规划列表」里回看。'));
+                    '在对话中说出你的出行想法，补齐条件后这里会出现每日安排与待完善信息；'
+                    + '已保存的攻略也可在「我的规划列表」里回看。'));
                 return;
             }
-            var head = el('div', 'ph-plan-snapshot-head');
-            head.appendChild(el('span', 'ph-plan-snapshot-status',
-                state.readiness ? (state.readiness.ready ? '出行条件已记录' : '出行条件待补充')
-                    : '正在读取出行条件'));
-            if (state.readiness) {
-                var findings = !!(state.workingPlan && state.workingPlan.findings
-                    && state.workingPlan.findings.length);
-                var canReport = !!(state.delivery && state.delivery.can_generate_report);
-                head.appendChild(el('span',
-                    'ph-plan-snapshot-readiness' + (canReport
-                        ? ' is-ready' : ' is-waiting'),
-                    (state.delivery && state.delivery.state_label)
-                        || (findings ? '路线提示待处理（不阻断）' : (canReport ? '行程已保存' : '待形成行程'))));
-            }
-            node.appendChild(head);
-            if (state.readiness) {
-                var conditions = el('details', 'ph-plan-conditions');
-                conditions.open = state.conditionsExpanded === null
-                    ? !(state.workingPlan && state.workingPlan.working_revision_id) : state.conditionsExpanded;
-                conditions.appendChild(el('summary', 'ph-plan-section-title', '出行条件'));
-                conditions.addEventListener('toggle', function () {
-                    if (conditions.isConnected) state.conditionsExpanded = conditions.open;
-                });
-                var built = buildSummaryGrid(state.readiness);
-                conditions.appendChild(built.grid);
-                if (built.notes.length) {
-                    var noteList = el('ul', 'ph-plan-summary-notes');
-                    built.notes.forEach(function (line) {
-                        noteList.appendChild(el('li', null, line));
-                    });
-                    conditions.appendChild(noteList);
-                }
-                node.appendChild(conditions);
-                var delivery = state.delivery;
-                if (delivery && !delivery.can_generate_report) {
-                    var blockers = (delivery.blockers || []).map(function (item) {
-                        return item.message || item.code;
-                    });
-                    var gap = el('div', 'ph-plan-snapshot-gap');
-                    gap.appendChild(el('p', 'ph-plan-snapshot-gap-title',
-                        '还不能生成报告'));
-                    var row = el('div', 'ph-plan-missing-row');
-                    (blockers.length ? blockers : ['还没有当前行程']).forEach(function (label) {
-                        row.appendChild(el('span', 'ph-plan-missing-item', label));
-                    });
-                    gap.appendChild(row);
-                    node.appendChild(gap);
-                } else if (delivery && delivery.advisories && delivery.advisories.length) {
-                    /* 缺预算/偏好是 advisory：允许生成，报告如实标注。 */
-                    var advisory = el('div', 'ph-plan-snapshot-gap');
-                    advisory.appendChild(el('p', 'ph-plan-snapshot-gap-title',
-                        '报告会如实标注'));
-                    var advRow = el('div', 'ph-plan-missing-row');
-                    delivery.advisories.forEach(function (item) {
-                        advRow.appendChild(el('span', 'ph-plan-missing-item',
-                            item.label || item.message || item.code));
-                    });
-                    advisory.appendChild(advRow);
-                    node.appendChild(advisory);
-                } else if (!delivery && !state.readiness.ready) {
-                    /* 交付资格未加载时的兜底：只建议，不宣称“不能生成”。 */
-                    var missing = state.readiness.missing_labels.length
-                        ? state.readiness.missing_labels
-                        : ['出行偏好'];
-                    var soft = el('div', 'ph-plan-snapshot-gap');
-                    soft.appendChild(el('p', 'ph-plan-snapshot-gap-title',
-                        '建议补充（不阻塞报告）'));
-                    var missingRow = el('div', 'ph-plan-missing-row');
-                    missing.forEach(function (label) {
-                        missingRow.appendChild(el('span', 'ph-plan-missing-item', label));
-                    });
-                    soft.appendChild(missingRow);
-                    node.appendChild(soft);
-                }
-            }
             var working = state.workingPlan;
-            if (working && working.days && working.days.length) {
-                /* 工作稿就是候选：右侧逐日展示，对话继续用 edit_working_draft
-                   调整；完整报告仍由报告卡/我的规划生成。 */
+            var delivery = state.delivery;
+            var built = state.readiness ? buildSummaryGrid(state.readiness) : { grid: null, notes: [], pairs: [] };
+            var meta = {};
+            (built.pairs || []).forEach(function (pair) { meta[pair[0]] = pair[1]; });
+            /* 规划快照标题由当前工作稿事实派生，不复用会话主题标题：
+             * 会话标题可能滞后于行程修改（如仍写「两日」而行程已是三天），
+             * 或来自用户手动命名，不能冒充行程实际条件。摘要值可能带
+             * 「（系统推测…）」注释，标题只取条件本身。 */
+            var cleanMeta = function (value) {
+                return String(value || '').replace(/[（(][^）)]*[）)]/g, '').trim();
+            };
+            var requestedDays = parseInt(String(meta['行程天数'] || '').replace(/[^\d]/g, ''), 10) || 0;
+            var savedDays = (working && Array.isArray(working.days)) ? working.days.length : 0;
+            var planDays = savedDays || requestedDays;
+            var planDeparture = cleanMeta((working && working.departure
+                && (working.departure.name || working.departure.place_id))
+                || meta['出发地'] || '');
+            var planMode = cleanMeta(meta['出行方式'] || '');
+            var titleText = '旅行规划';
+            if (requestedDays && savedDays && requestedDays !== savedDays) {
+                titleText = (planDeparture ? planDeparture + '出发 · ' : '')
+                    + requestedDays + '日' + planMode + '行程（已保存 ' + savedDays + ' 天）';
+            } else if (planDeparture && planDays) {
+                titleText = planDeparture + '出发 · ' + planDays + '日' + planMode + '行程';
+            } else if (planDays) {
+                titleText = planDays + '日' + planMode + '行程';
+            } else if (planDeparture) {
+                titleText = planDeparture + '出发行程';
+            }
+            var head = el('div', 'ph-plan-snapshot-head');
+            var titleRow = el('div', 'ph-plan-snapshot-title-row');
+            titleRow.appendChild(el('h3', 'ph-plan-snapshot-title', titleText));
+            // 手动刷新入口并入头部：读取一时失败时需要用户可主动重试。
+            var refresh = el('button', 'ph-plan-snapshot-refresh', '刷新');
+            refresh.type = 'button';
+            refresh.title = '刷新旅行规划';
+            refresh.addEventListener('click', function () { load(); });
+            titleRow.appendChild(refresh);
+            head.appendChild(titleRow);
+            var metaParts = [meta['出发地'], meta['出行方式'], meta['同行人群']].filter(Boolean);
+            if (metaParts.length) {
+                head.appendChild(el('p', 'ph-plan-snapshot-meta', metaParts.join(' · ')));
+            }
+            var issueCounts = (working && working.delivery && working.delivery.issue_counts) || {};
+            var issueTotal = Number(issueCounts.pending_count || 0)
+                + Number(issueCounts.route_unmeasured_count || 0)
+                + Number(issueCounts.verification_count || 0);
+            var days = (working && working.days) || [];
+            var statusLine = el('div', 'ph-plan-snapshot-status-line');
+            if (days.length) {
+                statusLine.appendChild(el('span', 'ph-plan-snapshot-ok',
+                    '✓ ' + days.length + ' 天行程已安排'));
+                if (issueTotal > 0) {
+                    statusLine.appendChild(el('span', 'ph-plan-snapshot-risk-count',
+                        issueTotal + ' 项信息待核实'));
+                } else if (delivery && delivery.can_generate_report) {
+                    statusLine.appendChild(el('span', 'ph-plan-snapshot-ok', '可生成攻略'));
+                }
+            } else {
+                statusLine.appendChild(el('span', 'ph-plan-snapshot-status' + (state.readiness
+                    ? (state.readiness.ready ? ' is-ready' : ' is-waiting') : ''),
+                    state.readiness ? (state.readiness.ready ? '出行条件已记录' : '出行条件待补充')
+                        : '正在读取出行条件'));
+                if (state.delivery && state.delivery.state_label) {
+                    statusLine.appendChild(el('span', 'ph-plan-snapshot-readiness is-waiting',
+                        state.delivery.state_label));
+                }
+            }
+            head.appendChild(statusLine);
+            var summary = '';
+            if (state.readiness) {
+                if (delivery && !delivery.can_generate_report) {
+                    var firstBlocker = delivery.blockers && delivery.blockers[0];
+                    summary = '还不能生成攻略：'
+                        + ((firstBlocker && (firstBlocker.message || firstBlocker.code))
+                            || '还需补充出行条件');
+                } else if (!days.length) {
+                    if (delivery && delivery.can_generate_report) {
+                        summary = '可在对话中继续完善每日安排，再生成攻略。';
+                    } else if (!state.readiness.ready) {
+                        var missingLabels = state.readiness.missing_labels || [];
+                        summary = missingLabels.length
+                            ? '还有 ' + missingLabels.length + ' 项条件待补充：' + missingLabels.join('、')
+                            : '还有出行条件待补充。';
+                    }
+                }
+            } else {
+                summary = '正在读取规划状态…';
+            }
+            if (summary) head.appendChild(el('p', 'ph-plan-snapshot-summary', summary));
+            node.appendChild(head);
+
+            if (delivery && !delivery.can_generate_report) {
+                var blockers = (delivery.blockers || []).map(function (item) {
+                    return item.message || item.code;
+                });
+                var gap = el('div', 'ph-plan-snapshot-gap');
+                gap.appendChild(el('p', 'ph-plan-snapshot-gap-title', '还需要先完成'));
+                var row = el('div', 'ph-plan-missing-row');
+                (blockers.length ? blockers : ['还没有当前行程']).forEach(function (label) {
+                    row.appendChild(el('span', 'ph-plan-missing-item', label));
+                });
+                gap.appendChild(row);
+                node.appendChild(gap);
+            }
+
+            var allFindings = (working && working.findings) || [];
+            if (days.length) {
                 var workingCard = el('div', 'ph-plan-snapshot-candidate-card');
-                workingCard.appendChild(el('p', 'ph-plan-snapshot-candidate-title',
-                    state.delivery && state.delivery.can_generate_report ? '当前行程' : '已保存的行程（待核对）'));
                 var workingDays = el('div', 'ph-plan-working-days');
-                if (state.expandedDays === null) state.expandedDays = new Set([working.days[0].day_index]);
-                working.days.forEach(function (day) {
+                if (state.expandedDays === null) state.expandedDays = new Set([days[0].day_index]);
+                days.forEach(function (day) {
+                    var dayFindings = allFindings.filter(function (finding) {
+                        return Number(finding.day_index) === Number(day.day_index);
+                    });
                     var block = el('details', 'ph-plan-working-day');
                     block.open = state.expandedDays.has(day.day_index);
                     block.addEventListener('toggle', function () {
@@ -346,8 +381,22 @@
                         else state.expandedDays.delete(day.day_index);
                     });
                     var dayHead = el('summary', 'ph-plan-working-day-title');
-                    dayHead.appendChild(el('strong', null, '第 ' + day.day_index + ' 天'));
-                    dayHead.appendChild(el('span', 'ph-plan-working-day-theme', day.display_title || day.theme || day.plan_date || '当天安排'));
+                    dayHead.appendChild(el('span', 'ph-plan-working-day-index',
+                        String(day.day_index).padStart(2, '0')));
+                    var dayTexts = el('span', 'ph-plan-working-day-text');
+                    dayTexts.appendChild(el('strong', 'ph-plan-working-day-name',
+                        day.display_title || day.theme || day.plan_date || '当天安排'));
+                    var itemTitles = (day.items || []).map(function (item) {
+                        return item.title || KIND_LABELS[item.kind] || '';
+                    }).filter(Boolean).slice(0, 3);
+                    if (itemTitles.length) {
+                        dayTexts.appendChild(el('span', 'ph-plan-working-day-sub', itemTitles.join(' · ')));
+                    }
+                    dayHead.appendChild(dayTexts);
+                    if (dayFindings.length) {
+                        dayHead.appendChild(el('span', 'ph-plan-day-risk',
+                            dayFindings.length + ' 项待核实'));
+                    }
                     block.appendChild(dayHead);
                     var timeline = el('ol', 'ph-plan-working-timeline');
                     (day.items || []).forEach(function (item) {
@@ -365,58 +414,189 @@
                         timeline.appendChild(line);
                     });
                     block.appendChild(timeline);
+                    if (dayFindings.length) {
+                        var dayRisk = el('ul', 'ph-plan-day-findings');
+                        dayFindings.forEach(function (finding) {
+                            dayRisk.appendChild(el('li', null,
+                                String(finding.message || finding.code || '').replace(/^第\s*\d+\s*天[「：:，,\s]*/, '')));
+                        });
+                        block.appendChild(dayRisk);
+                    }
                     workingDays.appendChild(block);
                 });
                 workingCard.appendChild(workingDays);
-                /* 服务端工作稿 findings（时段冲突/缺地点/路线未测量等）：
-                   与逐日时间轴同卡呈现，文案自带天与活动定位。 */
-                if (working.findings && working.findings.length) {
-                    var findingsBox = el('div', 'ph-plan-working-findings');
-                    var counts = (working.delivery && working.delivery.issue_counts) || {};
-                    var countParts = [];
-                    if (counts.pending_count) {
-                        countParts.push('待确认 ' + counts.pending_count + ' 项');
-                    }
-                    if (counts.route_unmeasured_count) {
-                        countParts.push('未测量交通 ' + counts.route_unmeasured_count + ' 段');
-                    }
-                    if (counts.verification_count) {
-                        countParts.push('待核实 ' + counts.verification_count + ' 项');
-                    }
-                    findingsBox.appendChild(el('p', 'ph-plan-working-findings-title',
-                        countParts.length
-                            ? '待核实 / 待确认（' + countParts.join(' · ') + '）'
-                            : '待核实 / 待确认'));
-                    var findingList = el('ul', 'ph-plan-working-findings-list');
-                    working.findings.forEach(function (finding) {
-                        var prefix = finding.category === 'decision' ? '待确认：'
-                            : (finding.code === 'route_unmeasured' ? '未测量交通：'
-                                : (finding.category === 'info' ? '' : '待核实：'));
-                        findingList.appendChild(el('li', null,
-                            prefix + (finding.message || '')));
-                    });
-                    findingsBox.appendChild(findingList);
-                    workingCard.appendChild(findingsBox);
-                }
                 node.appendChild(workingCard);
             }
-            /* 手动刷新入口：原先是草稿条里那颗「刷新」，随草稿
-               条一并删除就没了手动兜底——可见期内虽有 2s 轮询，但轮询只在
-               版本真的变了才重绘，读取一时失败（如 Run 刚结束时的短暂 404）
-               会一直停在旧画面上，没有重试的地方。放快照底部。 */
-            var foot = el('div', 'ph-plan-snapshot-foot');
-            var refresh = el('button', 'ph-plan-button is-secondary', '刷新');
-            refresh.type = 'button';
-            refresh.addEventListener('click', function () { load(); });
-            foot.appendChild(refresh);
-            node.appendChild(foot);
+
+            if (state.readiness) {
+                var conditions = el('details', 'ph-plan-conditions');
+                conditions.open = state.conditionsExpanded === null
+                    ? !(working && working.working_revision_id) : state.conditionsExpanded;
+                conditions.appendChild(el('summary', 'ph-plan-section-title', '出行条件与偏好'));
+                conditions.addEventListener('toggle', function () {
+                    if (conditions.isConnected) state.conditionsExpanded = conditions.open;
+                });
+                if (built.grid) conditions.appendChild(built.grid);
+                if (built.notes.length) {
+                    var noteList = el('ul', 'ph-plan-summary-notes');
+                    built.notes.forEach(function (line) {
+                        noteList.appendChild(el('li', null, line));
+                    });
+                    conditions.appendChild(noteList);
+                }
+                node.appendChild(conditions);
+            }
+
+            var advisories = (delivery && delivery.advisories) || [];
+            if (allFindings.length || advisories.length) {
+                var riskTotal = issueTotal || (allFindings.length + advisories.length);
+                var riskBox = el('details', 'ph-plan-snapshot-risk');
+                var riskSummary = el('summary', 'ph-plan-snapshot-risk-title');
+                riskSummary.appendChild(el('span', null, '待完善的出行信息'));
+                riskSummary.appendChild(el('span', 'ph-plan-snapshot-risk-total', riskTotal + ' 项'));
+                riskBox.appendChild(riskSummary);
+                if (advisories.length) {
+                    var advLine = el('p', 'ph-plan-risk-advisories');
+                    advisories.forEach(function (item) {
+                        advLine.appendChild(el('span', null, item.label || item.message || item.code || ''));
+                    });
+                    riskBox.appendChild(advLine);
+                }
+                if (allFindings.length) {
+                    var groups = [
+                        {key: 'decision', label: '待确认', rows: []},
+                        {key: 'route', label: '未测量交通', rows: []},
+                        {key: 'verification', label: '待核实', rows: []},
+                    ];
+                    allFindings.forEach(function (finding) {
+                        var key = finding.category === 'decision' ? 'decision'
+                            : (finding.code === 'route_unmeasured' ? 'route' : 'verification');
+                        var group = groups.find(function (item) { return item.key === key; });
+                        group.rows.push(finding);
+                    });
+                    groups.forEach(function (group) {
+                        if (!group.rows.length) return;
+                        var section = el('div', 'ph-plan-risk-group');
+                        section.appendChild(el('p', 'ph-plan-risk-group-title',
+                            group.label + ' · ' + group.rows.length + ' 项'));
+                        var list = el('ul', 'ph-plan-risk-list');
+                        group.rows.forEach(function (finding) {
+                            list.appendChild(el('li', null, finding.message || finding.code || ''));
+                        });
+                        section.appendChild(list);
+                        riskBox.appendChild(section);
+                    });
+                }
+                node.appendChild(riskBox);
+            }
+
+            var action = state.workingPlan && window.C71Session && window.C71Session.reportActionFor
+                ? window.C71Session.reportActionFor({
+                    delivery: delivery,
+                    working_revision_id: state.workingPlan.working_revision_id,
+                    requirements_version: state.workingPlan.requirements_version || state.draft.version,
+                }) : null;
+            var reportView = window.C71Session && window.C71Session.reportSnapshotModel
+                ? window.C71Session.reportSnapshotModel({
+                    latest: state.reportOperation,
+                    workingRevisionId: state.workingPlan ? state.workingPlan.working_revision_id : null,
+                    delivery: delivery,
+                    reportAction: action,
+                    missingDays: (state.workingPlan && state.workingPlan.missing_day_indices) || [],
+                    requestedDays: (state.workingPlan && state.workingPlan.requested_days) || [],
+                    plannedDays: (state.workingPlan && state.workingPlan.planned_day_indices) || [],
+                    findings: (state.workingPlan && state.workingPlan.findings) || [],
+                }) : null;
+            if (reportView) {
+                var kind = reportView.kind || '';
+                var showBox = !!(reportView.primary || reportView.secondary
+                    || kind === 'generating'
+                    || kind.indexOf('saved') === 0
+                    || kind.indexOf('failed_with_saved') === 0);
+                if (showBox) {
+                    var actionBox = el('div', 'ph-plan-snapshot-actions');
+                    if (reportView.headline && kind !== 'none' && kind !== 'generating') {
+                        actionBox.appendChild(el('p', 'ph-plan-snapshot-report-state',
+                            reportView.headline
+                            + (reportView.outdated ? '（行程或条件有更新）' : '')));
+                    }
+                    function snapshotReportAction(spec, primary) {
+                        if (!spec) return null;
+                        var classes = 'ph-plan-button ph-plan-snapshot-generate'
+                            + (primary ? '' : ' is-secondary ph-plan-snapshot-secondary')
+                            + (spec.secondary ? ' is-secondary' : '');
+                        var button = el('button', classes, spec.label);
+                        button.type = 'button';
+                        if (spec.action === 'view') {
+                            button.addEventListener('click', function () {
+                                if (!window.WorkbenchReportPanel?.open(spec.url, '攻略')) {
+                                    window.open(spec.url, '_blank', 'noopener');
+                                }
+                            });
+                            return button;
+                        }
+                        button.dataset.reportGenerate = '1';
+                        button.dataset.idleTitle = spec.label;
+                        button.disabled = !!isBusy();
+                        button.addEventListener('click', function () {
+                            if (isBusy() || !action) return;
+                            var payloadAction = Object.assign({}, action);
+                            if (reportView.style && !payloadAction.style) {
+                                payloadAction.style = reportView.style;
+                            }
+                            button.disabled = true;
+                            Promise.resolve(window.HeritagePlanningDraft?.requestReport?.({
+                                threadId: state.threadId, text: spec.prompt,
+                                reportAction: payloadAction,
+                            })).catch(function (error) {
+                                button.disabled = !!isBusy();
+                                var line = actionBox.querySelector('.ph-plan-snapshot-action-error')
+                                    || actionBox.appendChild(el('p', 'ph-plan-snapshot-action-error'));
+                                line.textContent = (error && error.message) || '请求未能完成，请稍后重试。';
+                            });
+                        });
+                        return button;
+                    }
+                    if (kind === 'generating') {
+                        var generating = el('button',
+                            'ph-plan-button ph-plan-snapshot-generate is-secondary',
+                            '正在生成攻略…');
+                        generating.type = 'button';
+                        generating.disabled = true;
+                        actionBox.appendChild(generating);
+                        var generatingView = snapshotReportAction(reportView.secondary, false);
+                        if (generatingView) actionBox.appendChild(generatingView);
+                    } else {
+                        var primaryButton = snapshotReportAction(reportView.primary, true);
+                        if (primaryButton) actionBox.appendChild(primaryButton);
+                        var secondaryButton = snapshotReportAction(reportView.secondary, false);
+                        if (secondaryButton) actionBox.appendChild(secondaryButton);
+                    }
+                    node.appendChild(actionBox);
+                }
+            }
         }
 
         function pollSnapshotTick() {
             if (!snapshotPanel.active || !state.draft || snapshotPanel.busy) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
             snapshotPanel.busy = true;
             refreshDraft(true)
                 .finally(function () { snapshotPanel.busy = false; });
+        }
+
+        function stopSnapshotTimer() {
+            if (snapshotPanel.timer) {
+                window.clearInterval(snapshotPanel.timer);
+                snapshotPanel.timer = null;
+            }
+        }
+
+        function startSnapshotTimer() {
+            if (!snapshotPanel.active || snapshotPanel.timer) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            snapshotPanel.timer = window.setInterval(
+                pollSnapshotTick, SNAPSHOT_POLL_INTERVAL_MS);
         }
 
         function bindSnapshot(node) {
@@ -426,14 +606,23 @@
 
         function setSnapshotActive(active) {
             snapshotPanel.active = !!active;
-            if (snapshotPanel.timer) {
-                window.clearInterval(snapshotPanel.timer);
-                snapshotPanel.timer = null;
+            stopSnapshotTimer();
+            if (!snapshotPanel.visibilityBound && typeof document !== 'undefined') {
+                snapshotPanel.visibilityBound = true;
+                document.addEventListener('visibilitychange', function () {
+                    if (!snapshotPanel.active) return;
+                    if (document.visibilityState === 'hidden') {
+                        stopSnapshotTimer();
+                    } else {
+                        pollSnapshotTick();
+                        startSnapshotTimer();
+                    }
+                });
             }
             if (snapshotPanel.active) {
                 renderSnapshot();
-                snapshotPanel.timer = window.setInterval(
-                    pollSnapshotTick, SNAPSHOT_POLL_INTERVAL_MS);
+                if (state.draft) refreshDraft(true);
+                startSnapshotTimer();
             }
         }
 
@@ -449,24 +638,36 @@
 
         /* ── 候选行程（-E）：只渲染服务端事实，缺数据如实标注 ── */
 
+        function fetchLatestReportOperation(threadId) {
+            return request('/threads/' + encodeURIComponent(threadId) + '/report-operations/latest')
+                .catch(function () { return undefined; });
+        }
+
         function applyDraftResponse(draft, epoch, polling) {
             if (!draft || draft.thread_id !== state.threadId) return Promise.resolve(null);
             var threadId = draft.thread_id;
-            return request('/threads/' + encodeURIComponent(threadId) + '/working-plan')
-                .then(function (view) {
-                    if (epoch !== loadEpoch || threadId !== state.threadId) return null;
-                    // 条件和行程使用同一草稿及需求版本。
-                    if (view?.draft_id !== draft.draft_id || view.requirements_version !== draft.version) return null;
-                    if (polling && draft.version === state.draft?.version && draft.status === state.draft?.status
-                        && JSON.stringify(view) === JSON.stringify(state.workingPlan)) return state.delivery;
-                    state.draft = draft;
-                    state.readiness = draft.readiness;
-                    state.workingPlan = view || null;
-                    state.delivery = view?.delivery || null;
-                    renderDraftState();
-                    renderSnapshot();
-                    return state.delivery;
-                });
+            return Promise.all([
+                request('/threads/' + encodeURIComponent(threadId) + '/working-plan'),
+                fetchLatestReportOperation(threadId),
+            ]).then(function (results) {
+                var view = results[0];
+                var latestReport = results[1];
+                if (epoch !== loadEpoch || threadId !== state.threadId) return null;
+                // 条件和行程使用同一草稿及需求版本。
+                if (view?.draft_id !== draft.draft_id || view.requirements_version !== draft.version) return null;
+                var nextReport = latestReport === undefined ? state.reportOperation : latestReport;
+                if (polling && draft.version === state.draft?.version && draft.status === state.draft?.status
+                    && JSON.stringify(view) === JSON.stringify(state.workingPlan)
+                    && JSON.stringify(nextReport) === JSON.stringify(state.reportOperation)) return state.delivery;
+                state.draft = draft;
+                state.readiness = draft.readiness;
+                state.workingPlan = view || null;
+                state.delivery = view?.delivery || null;
+                state.reportOperation = nextReport;
+                renderDraftState();
+                renderSnapshot();
+                return state.delivery;
+            });
         }
 
         function refreshDraft(polling) {
@@ -522,6 +723,7 @@
                 state.readiness = null;
                 state.delivery = null;
                 state.workingPlan = null;
+                state.reportOperation = null;
                 renderDraftState();
                 renderSnapshot();
                 return null;
@@ -556,6 +758,7 @@
                 state.readiness = null;
                 state.delivery = null;
                 state.workingPlan = null;
+                state.reportOperation = null;
                 renderDraftState(true);
                 renderSnapshot();
                 return load();

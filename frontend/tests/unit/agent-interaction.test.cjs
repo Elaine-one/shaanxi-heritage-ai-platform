@@ -39,6 +39,9 @@ function makeDom() {
             this.value = '';
             this.type = '';
             this.placeholder = '';
+            this.offsetParent = {};
+            this._rect = {top: 0, bottom: 0, height: 0};
+            this.scrolled = null;
             const self = this;
             this.classList = {
                 add() {
@@ -110,6 +113,14 @@ function makeDom() {
             this.focused = true;
         }
 
+        getBoundingClientRect() {
+            return this._rect;
+        }
+
+        scrollIntoView(options) {
+            this.scrolled = options;
+        }
+
         remove() {
             this.removed = true;
             if (!this.parent) return;
@@ -120,11 +131,11 @@ function makeDom() {
     return { document: { createElement: tag => new Element(tag) } };
 }
 
-function loadComponent() {
+function loadComponent(extraWindow = {}) {
     const dom = makeDom();
     const context = vm.createContext({
         document: dom.document,
-        window: {},
+        window: Object.assign({}, extraWindow),
         console: { error() {} },
     });
     vm.runInContext(
@@ -157,12 +168,12 @@ function optionsIn(root) {
     return all(root, node => node.classList.contains('agent-question-option'));
 }
 
-function mount(payload, extra = {}) {
+function mount(payload, extra = {}, component = interaction) {
     // 组件只用 replaceChildren 写入，容器本身不需要 document 归属。
     const container = makeDom().document.createElement('div');
     const calls = [];
     const events = [];
-    const handle = interaction.mount(Object.assign({
+    const handle = component.mount(Object.assign({
         container,
         payload,
         onSubmit: async (...args) => { calls.push(args); },
@@ -278,22 +289,58 @@ test('多选：标注可多选；再次点击取消；提交值为取消后的�
     assert.deepStrictEqual(ctx.calls, [['西安、宝鸡']]);
 });
 
-test('批量：进度独立于主按钮，必答未齐禁用，提交按题配对 answers[]', async () => {
+test('批量：可自由前后切换与跳题，最后一题校验全部答案后提交 answers[]', async () => {
     const ctx = mount(batch());
     const confirm = byClass(ctx.container, 'agent-question-confirm');
-    assert.strictEqual(progressText(ctx.container), '已填写 0/2');
-    assert.strictEqual(confirm.disabled, true);
+    const prev = byClass(ctx.container, 'agent-question-prev');
+    const step = byClass(ctx.container, 'agent-question-step');
+    const tabs = byClass(ctx.container, 'agent-question-tabs');
+    const tabButtons = all(ctx.container, node => node.classList.contains('agent-question-tab'));
+    const days = byQuestionId(ctx.container, 'days');
+    const mode = byQuestionId(ctx.container, 'mode');
+    assert.strictEqual(step.textContent, '第 1 / 2 题');
+    assert.strictEqual(tabs.hidden, false);
+    assert.strictEqual(tabButtons.length, 2);
+    assert.strictEqual(tabButtons[0].getAttribute('aria-current'), 'step');
+    assert.strictEqual(tabButtons[1].getAttribute('aria-current'), 'false');
+    assert.strictEqual(days.hidden, false, '第一题应可见');
+    assert.strictEqual(mode.hidden, true, '第二题应先隐藏');
+    assert.strictEqual(prev.hidden, false, '上一题按钮位置固定');
+    assert.strictEqual(prev.disabled, true, '第一题不能回退');
+    assert.strictEqual(progressText(ctx.container), '已填写 0/2 · 还有 2 题未答');
+    assert.strictEqual(confirm.disabled, false, '未填写也可以向后切换');
+    assert.strictEqual(confirm.textContent, '下一题');
 
-    const buttons = options(ctx.container);
-    buttons[0].dispatch('click'); // 第一题 3 天
-    assert.strictEqual(progressText(ctx.container), '已填写 1/2');
-    assert.strictEqual(confirm.disabled, true, '第二题未答不能提交');
+    confirm.dispatch('click'); // 未作答也可进入第二题
+    assert.strictEqual(step.textContent, '第 2 / 2 题');
+    assert.strictEqual(days.hidden, true);
+    assert.strictEqual(mode.hidden, false);
+    assert.strictEqual(prev.disabled, false);
+    assert.strictEqual(confirm.disabled, true, '最后一题缺答不能提交');
     assert.strictEqual(confirm.textContent, '确认并继续');
 
-    buttons[2].dispatch('click'); // 第二题 自驾
+    tabButtons[0].dispatch('click'); // tab 直接跳回第一题
+    assert.strictEqual(step.textContent, '第 1 / 2 题');
+    assert.strictEqual(days.hidden, false);
+    optionsIn(days)[0].dispatch('click'); // 第一题 3 天
+    assert.strictEqual(progressText(ctx.container), '已填写 1/2 · 还有 1 题未答');
+    assert.strictEqual(tabButtons[0].classList.contains('is-answered'), true);
+    assert.strictEqual(tabButtons[0].textContent, '✓ 1');
+
+    tabButtons[1].dispatch('click'); // tab 直接跳到第二题
+    assert.strictEqual(step.textContent, '第 2 / 2 题');
+    assert.strictEqual(mode.hidden, false);
+    assert.strictEqual(confirm.disabled, true);
+    optionsIn(mode).find(button => button.dataset.option === '自驾').dispatch('click');
     assert.strictEqual(progressText(ctx.container), '已填写 2/2');
-    assert.strictEqual(byClass(ctx.container, 'agent-question-progress').hidden, true);
+    assert.strictEqual(tabButtons[1].classList.contains('is-answered'), true);
     assert.strictEqual(confirm.disabled, false);
+
+    prev.dispatch('click'); // 返回第一题，已选状态保留
+    assert.strictEqual(step.textContent, '第 1 / 2 题');
+    assert.strictEqual(days.hidden, false);
+    assert.strictEqual(confirm.textContent, '下一题');
+    confirm.dispatch('click'); // 再回到第二题
 
     await ctx.handle.submit();
     // vm 沙箱创建的对象与测试文件不同源，按序列化后的结构比较。
@@ -303,6 +350,78 @@ test('批量：进度独立于主按钮，必答未齐禁用，提交按题配�
             { id: 'mode', answer: '自驾' },
         ],
     }]]);
+});
+
+test('批量：上一题与下一题同处底部操作区，切题自动滚入视口', () => {
+    const component = loadComponent({ innerHeight: 600 });
+    const ctx = mount(batch(), {}, component);
+    const actions = byClass(ctx.container, 'agent-question-actions');
+    const prev = byClass(ctx.container, 'agent-question-prev');
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+    const card = byClass(ctx.container, 'agent-question');
+    assert.ok(actions.children.includes(prev), '上一题必须与下一题在同一操作区');
+    assert.ok(actions.children.indexOf(prev) < actions.children.indexOf(confirm));
+
+    // 切题后卡片整体落到视口上方：自动滚到最近可见位置。
+    card._rect = { top: -40, bottom: 240, height: 280 };
+    confirm.dispatch('click');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(card.scrolled)), { block: 'nearest', inline: 'nearest' });
+
+    // 卡片高于视口时优先把底部操作区滚入视野。
+    card.scrolled = null;
+    card._rect = { top: 0, bottom: 800, height: 800 };
+    actions._rect = { top: 700, bottom: 780, height: 80 };
+    prev.dispatch('click');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(actions.scrolled)), { block: 'nearest', inline: 'nearest' });
+});
+
+test('批量：滚动容器裁切卡片时也按容器可见范围滚入视口', () => {
+    const component = loadComponent({
+        innerHeight: 600,
+        getComputedStyle: node => node._style || {},
+    });
+    const ctx = mount(batch(), {}, component);
+    const card = byClass(ctx.container, 'agent-question');
+    const confirm = byClass(ctx.container, 'agent-question-confirm');
+    // 外层滚动容器只有 400px 可见高度；卡片在窗口内但超出容器底部。
+    ctx.container._style = { overflowY: 'auto' };
+    ctx.container._rect = { top: 0, bottom: 400, height: 400 };
+    card._rect = { top: 300, bottom: 580, height: 280 };
+    card.scrolled = null;
+    confirm.dispatch('click');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(card.scrolled)),
+        { block: 'nearest', inline: 'nearest' });
+});
+
+test('草稿持久化：刷新后恢复题号、选项与自定义文本，提交后清除', async () => {
+    const store = new Map();
+    const sessionStorage = {
+        getItem: key => store.has(key) ? store.get(key) : null,
+        setItem: (key, value) => store.set(key, String(value)),
+        removeItem: key => store.delete(key),
+    };
+    const component = loadComponent({ sessionStorage });
+    const payload = Object.assign(batch(), { interaction_id: 'i-persist' });
+    const first = mount(payload, {}, component);
+    optionsIn(byQuestionId(first.container, 'days'))[0].dispatch('click');
+    byClass(first.container, 'agent-question-confirm').dispatch('click');
+    const modeInput = byClass(
+        byQuestionId(first.container, 'mode'), 'agent-question-custom-input');
+    modeInput.value = '自驾';
+    modeInput.dispatch('input');
+    assert.ok(store.has('heritage-agent-question-draft:i-persist'));
+
+    const second = mount(payload, {}, component);
+    assert.strictEqual(
+        byClass(second.container, 'agent-question-step').textContent, '第 2 / 2 题');
+    assert.strictEqual(byQuestionId(second.container, 'mode').hidden, false);
+    assert.strictEqual(
+        byClass(byQuestionId(second.container, 'mode'),
+            'agent-question-custom-input').value, '自驾');
+    assert.strictEqual(
+        byClass(second.container, 'agent-question-progress').textContent, '已填写 2/2');
+    await second.handle.submit();
+    assert.strictEqual(store.has('heritage-agent-question-draft:i-persist'), false);
 });
 
 test('其他：与预设选项同组、输入框直接可见；输入即选中、提交自定义原文', async () => {
@@ -320,6 +439,77 @@ test('其他：与预设选项同组、输入框直接可见；输入即选中�
 
     await ctx.handle.submit();
     assert.deepStrictEqual(ctx.calls, [['从渭南出发']], '提交值是输入的原文');
+});
+
+test('开放题无预设选项：不显示「其他：」前缀，直接输入答案', () => {
+    const ctx = mount({
+        prompt: '从哪出发？',
+        questions: [{ id: 'departure', prompt: '你从哪儿出发？' }],
+        allow_free_text: true,
+    });
+    assert.strictEqual(byClass(ctx.container, 'agent-question-custom-chip'), null);
+    const input = byClass(ctx.container, 'agent-question-custom-input');
+    assert.ok(input && byClass(ctx.container, 'agent-question-custom-item')
+        .classList.contains('is-open-question'));
+    input.value = '武汉';
+    input.dispatch('input');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/1');
+    assert.strictEqual(byClass(ctx.container, 'agent-question-confirm').disabled, false);
+});
+
+test('输入框回车：非最后一题前进，最后一题全部答完提交', async () => {
+    const ctx = mount(batch());
+    const mode = byQuestionId(ctx.container, 'mode');
+    const step = byClass(ctx.container, 'agent-question-step');
+    // batch() 第一题有选项：用主输入框填入当前题，再按回车前进。
+    assert.strictEqual(ctx.handle.answer('3 天'), true);
+    assert.strictEqual(step.textContent, '第 2 / 2 题');
+    const modeInput = byClass(mode, 'agent-question-custom-input');
+    modeInput.value = '自驾';
+    modeInput.dispatch('input');
+    modeInput.dispatch('keydown', {
+        key: 'Enter', isComposing: false, preventDefault() {},
+    });
+    await Promise.resolve();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.calls)), [[null, {
+        answers: [
+            { id: 'days', answer: '3 天' },
+            { id: 'mode', answer: '自驾' },
+        ],
+    }]]);
+});
+
+test('多行输入与收起：Shift+Enter 不前进，Enter 前进；卡片可收起展开', () => {
+    const ctx = mount(batch());
+    const days = byQuestionId(ctx.container, 'days');
+    const input = byClass(days, 'agent-question-custom-input');
+    const step = byClass(ctx.container, 'agent-question-step');
+    assert.strictEqual(input.tagName, 'TEXTAREA');
+    input.value = '3 天';
+    input.dispatch('input');
+    input.dispatch('keydown', {
+        key: 'Enter', shiftKey: true, isComposing: false, preventDefault() {},
+    });
+    assert.strictEqual(step.textContent, '第 1 / 2 题');
+    input.dispatch('keydown', {
+        key: 'Enter', shiftKey: false, isComposing: false, preventDefault() {},
+    });
+    assert.strictEqual(step.textContent, '第 2 / 2 题');
+
+    const card = byClass(ctx.container, 'agent-question');
+    const collapse = byClass(ctx.container, 'agent-question-collapse');
+    assert.ok(card && collapse);
+    collapse.dispatch('click');
+    assert.ok(card.classList.contains('is-minimized'));
+    assert.strictEqual(collapse.getAttribute('aria-expanded'), 'false');
+    collapse.dispatch('click');
+    assert.ok(!card.classList.contains('is-minimized'));
+
+    const tabs = byClass(ctx.container, 'agent-question-tabs');
+    assert.strictEqual(tabs.getAttribute('role'), 'tablist');
+    const tabButtons = all(ctx.container, node => node.classList.contains('agent-question-tab'));
+    assert.strictEqual(tabButtons[1].getAttribute('aria-selected'), 'true');
+    assert.strictEqual(tabButtons[0].getAttribute('aria-selected'), 'false');
 });
 
 test('其他 chip：单选重复点击保持选中，多选再次点击取消', () => {
@@ -416,10 +606,12 @@ test('单选题卡：主输入框发送即提交（两页 sendMessage 的既有�
     assert.strictEqual(ctx.container.children.length, 0);
 });
 
-test('主输入逐题回复：填入第一道未答题，全部填完后提示改用确认按钮', () => {
+test('主输入逐题回复：填入当前题并前进，全部填完后提示改用确认按钮', () => {
     const ctx = mount(batch());
+    const step = byClass(ctx.container, 'agent-question-step');
     assert.strictEqual(ctx.handle.answer('3 天'), true);
-    assert.strictEqual(progressText(ctx.container), '已填写 1/2');
+    assert.strictEqual(progressText(ctx.container), '已填写 1/2 · 还有 1 题未答');
+    assert.strictEqual(step.textContent, '第 2 / 2 题', '答完当前题自动前进到下一题');
     assert.strictEqual(ctx.handle.answer('自驾'), true);
     assert.strictEqual(progressText(ctx.container), '已填写 2/2');
     assert.strictEqual(ctx.handle.answer('随便'), false);
@@ -561,6 +753,9 @@ test('批量卡内项目题按题启用：项目布局、收藏互斥与普通�
     projectButtons[0].dispatch('click');
 
     const modeRow = byQuestionId(ctx.container, 'mode');
+    assert.strictEqual(modeRow.hidden, true, '第二题在进入前保持隐藏');
+    byClass(ctx.container, 'agent-question-confirm').dispatch('click');
+    assert.strictEqual(modeRow.hidden, false, '答完项目题后进入下一题');
     optionsIn(modeRow).find(button => button.dataset.option === '自驾').dispatch('click');
 
     await ctx.handle.submit();

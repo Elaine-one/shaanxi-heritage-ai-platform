@@ -7,10 +7,10 @@
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <!-- 独立整页，不引入站点外壳样式表（css/base/common.css 的 main/header
          元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
-    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261213-panel2">
+    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261222-plan4">
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261219-product">
-    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261222-snapshot1">
-    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261215-process">
+    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261222-chatux16">
+    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261222-process2">
     <!-- 图标字体非阻塞加载：受限网络下 CDN 挂起不再阻塞渲染与脚本执行
          （真机教训：cdnjs 挂起导致页面停在 interactive、点击永久不稳定）。 -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet" media="print" onload="this.media='all'">
@@ -23,18 +23,19 @@
     <script src="../js/core/auth.js" defer></script>
     <script src="../js/shared/notice-copy.js?v=20261219-errors" defer></script>
     <script src="../js/shared/ask-review.js?v=20261108-ask4" defer></script>
-<script src="../js/shared/report-session.js?v=20261213-findings" defer></script>
+<script src="../js/shared/report-session.js?v=20261222-reason4" defer></script>
     <script src="../js/shared/transcript-merge.js?v=20261108-ask5" defer></script>
     <script src="../js/components/report-download.js?v=20261205-agent-evidence" defer></script>
     <script src="../js/core/sse-stream.js?v=20261027-rg" defer></script>
-    <script src="../js/components/agent-process.js?v=20261215-process" defer></script>
-    <script src="../js/pages/agent-workbench.js?v=20261222-snapshot1" defer></script>
-    <script src="../js/pages/planning-draft.js?v=20261221-cleanup1" defer></script>
-    <script src="../js/pages/planning-reports.js?v=20261219-product" defer></script>
-    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261205-agent-evidence">
-    <script src="../js/components/agent-interaction.js?v=20261205-agent-evidence" defer></script>
+    <script src="../js/components/agent-process.js?v=20261222-process5" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261222-chatux19" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261222-plan9" defer></script>
+    <script src="../js/pages/planning-reports.js?v=20261222-product2" defer></script>
+    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261222-askwizard12">
+    <script src="../js/components/agent-interaction.js?v=20261222-askwizard10" defer></script>
 </head>
 <body class="workbench-body">
+    <a class="skip-link" href="#message-list">跳到对话内容</a>
     <!-- 工作台是独立整页——不承载站点 header/nav/footer，
          高度占满视口（不再 calc(100vh - 站点外壳高度)）。
          面板根节点仍在 <main> 上，planning-draft.js 的 root.querySelector
@@ -81,6 +82,9 @@
                 <div id="thread-list" class="thread-list" aria-live="polite">
                     <div class="thread-placeholder">正在连接…</div>
                 </div>
+                <button class="thread-load-more" id="load-more-threads" type="button" hidden>
+                    加载更多历史对话
+                </button>
                 <!-- 我的规划已迁至右侧整幅面板：侧栏过窄，
                      420px 高的内嵌预览读不了正文；报告改在右侧以整幅
                      高度打开。展开态与收起态（rail-reports）各留一个入口。 -->
@@ -124,7 +128,8 @@
                  出主次。草稿与候选明细现只在右栏快照（#report-panel-snapshot）
                  呈现一处，入口是头部的右栏开关。 -->
 
-            <div class="message-list" id="message-list" aria-label="消息记录">
+            <div class="message-scroll-area">
+            <div class="message-list" id="message-list" tabindex="-1" aria-label="消息记录">
                 <section class="welcome-card" id="welcome-card">
                     <span class="welcome-seal"><i class="fa-solid fa-landmark"></i></span>
                     <p class="eyebrow">从一项非遗开始</p>
@@ -144,13 +149,18 @@
                      有工作稿而无报告时提供「生成攻略」；已保存后承载
                      查看/更新/下载；状态与右侧面板/列表同源。 -->
                 <div class="c71-report-card" id="c71-report-card" hidden></div>
+                <!-- 待答交互卡内联在消息流末尾：紧接上下文，不再悬在输入区上方。 -->
+                <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
+            </div>
+            <button type="button" class="scroll-to-bottom" id="scroll-to-bottom-button"
+                    hidden aria-label="回到底部" title="回到底部">
+                <i class="fa-solid fa-arrow-down" aria-hidden="true"></i>
+            </button>
             </div>
 
             <!-- 操作与提问固定在输入框上方，长对话滚动时仍可提交。 -->
             <div class="composer-annex" id="composer-annex">
                 <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
-                <!-- 每次只展示当前待答交互，刷新时从服务端恢复。 -->
-                <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
             </div>
 
             <form id="message-form" class="message-composer" novalidate>
@@ -166,7 +176,7 @@
                     </button>
                 </div>
                 <div class="composer-footer">
-                    <p><i class="fa-solid fa-shield-heart"></i> 对话自动保存</p>
+                    <p class="composer-save-hint"><i class="fa-solid fa-shield-heart"></i> 对话自动保存</p>
                     <span id="input-count">0 / 4000</span>
                 </div>
             </form>
@@ -216,6 +226,10 @@
                             title="返回上一视图">
                         <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> 返回
                     </button>
+                    <div class="report-panel-frame-state" id="report-panel-frame-state" hidden>
+                        <p class="report-panel-frame-message" id="report-panel-frame-message" role="status"></p>
+                        <button class="report-panel-retry" id="report-panel-retry" type="button">重新加载</button>
+                    </div>
                     <iframe class="report-panel-frame" id="report-panel-frame"
                             title="行程报告" sandbox="allow-scripts"></iframe>
                 </div>

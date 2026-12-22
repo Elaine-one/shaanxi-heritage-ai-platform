@@ -544,14 +544,26 @@
     .ph-plan-profile-row { grid-template-columns: 1fr; gap: 0; }
 }
 
-/* 规划快照：可展开的条件清单与逐日时间轴，共用现有只读数据。 */
-.ph-plan-snapshot-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 18px; }
-.ph-plan-snapshot-status { color:#8a8174; font-size:12px; }
+/* 旅行规划视图：概览 → 每日安排 → 待完善信息 → 生成攻略。 */
+.ph-plan-snapshot-head { display:flex; flex-direction:column; gap:6px; margin:0 0 16px; }
+.ph-plan-snapshot-title-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; width:100%; }
+.ph-plan-snapshot-title { margin:0; min-width:0; color:#3f382d; font-size:17px; font-weight:700; line-height:1.45; overflow-wrap:anywhere; }
+.ph-plan-snapshot-meta { margin:0; color:#8b7d6a; font-size:12px; line-height:1.55; }
+.ph-plan-snapshot-status-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:2px; font-size:12.5px; line-height:1.5; }
+.ph-plan-snapshot-ok { color:#2f6a4c; font-weight:600; }
+.ph-plan-snapshot-risk-count { color:#9a5a20; font-weight:600; }
+.ph-plan-snapshot-status { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px; background:#f3eee4; color:#5f5546; font-size:12px; font-weight:600; }
+.ph-plan-snapshot-status.is-ready { color:#2f6a4c; background:#e8f3ec; }
+.ph-plan-snapshot-status.is-waiting { color:#855a2b; background:#f7efe1; }
+.ph-plan-snapshot-refresh { flex:none; height:28px; padding:0 12px; border:1px solid #ddd4c4; border-radius:999px; background:#fff; color:#6b5c45; font-size:12px; cursor:pointer; }
+.ph-plan-snapshot-refresh:hover { border-color:#bfa77c; background:#faf6ee; }
+.ph-plan-snapshot-refresh:focus-visible { outline:2px solid #b89b64; outline-offset:2px; }
+.ph-plan-snapshot-summary { margin:0; color:#5a5245; font-size:13px; line-height:1.65; }
 .ph-plan-snapshot-readiness { padding:4px 9px; border-radius:5px; font-size:12px; font-weight:600; }
 .ph-plan-snapshot-readiness.is-ready { color:#37795a; background:#edf5ef; }
 .ph-plan-snapshot-readiness.is-waiting { color:#976a35; background:#f7f0e3; }
-.ph-plan-conditions { margin:0 0 20px; padding-bottom:16px; border-bottom:1px solid #eae5dc; }
-.ph-plan-section-title { cursor:pointer; padding:4px 0; color:#504b42; font-size:14px; font-weight:600; }
+.ph-plan-conditions { margin:16px 0 14px; padding:10px 0 4px; border-top:1px solid #eae5dc; border-bottom:0; }
+.ph-plan-section-title { cursor:pointer; padding:4px 0; color:#504b42; font-size:13.5px; font-weight:600; }
 .ph-plan-summary-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:0; margin:12px 0 0; padding:0; list-style:none; }
 .ph-plan-summary-card { display:grid; grid-template-columns:100px minmax(0,1fr); gap:14px; align-items:start; padding:9px 0; border-bottom:1px solid #f0ece5; background:transparent; }
 .ph-plan-summary-card:last-child { border-bottom:0; }
@@ -568,9 +580,15 @@
 .ph-plan-working-day-title::after { content:'⌄'; margin-left:auto; color:#9b907e; font-size:17px; transform:rotate(-90deg); }
 .ph-plan-working-day[open] > .ph-plan-working-day-title::after { transform:rotate(0); }
 .ph-plan-working-day[open] > .ph-plan-working-day-title { border-bottom:1px solid #efebe3; }
-.ph-plan-working-day-title strong { flex:none; font-weight:650; }
-.ph-plan-working-day-theme { min-width:0; color:#9b907e; font-size:12px; overflow-wrap:anywhere; }
-.ph-plan-working-timeline { margin:0; padding:14px; list-style:none; }
+.ph-plan-working-day-index { flex:none; width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:#f4efe6; color:#806e52; font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; }
+.ph-plan-working-day-text { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 auto; }
+.ph-plan-working-day-name { color:#4b4338; font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.ph-plan-working-day-sub { color:#958a7b; font-size:11.5px; line-height:1.45; overflow-wrap:anywhere; }
+.ph-plan-day-risk { flex:none; margin-left:6px; padding:3px 7px; border-radius:999px; background:#fbf1e3; color:#9a5a20; font-size:11px; font-weight:600; white-space:nowrap; }
+.ph-plan-day-findings { margin:0; padding:0 14px 13px 56px; color:#8b6a42; font-size:12px; line-height:1.6; list-style:disc; }
+.ph-plan-day-findings li { margin:3px 0; overflow-wrap:anywhere; }
+.ph-plan-working-day-title .ph-plan-working-day-theme { min-width:0; color:#9b907e; font-size:12px; overflow-wrap:anywhere; }
+.ph-plan-working-timeline { margin:0; padding:14px 14px 14px 21px; list-style:none; }
 .ph-plan-working-line { position:relative; display:grid; grid-template-columns:45px minmax(0,1fr); gap:17px; padding:0 0 17px; margin:0; color:#554f44; font-size:13px; line-height:1.65; }
 .ph-plan-working-line:last-child { padding-bottom:0; }
 .ph-plan-working-line:not(:last-child)::before { content:''; position:absolute; top:12px; bottom:0; left:53px; border-left:1px solid #e5ded1; }
@@ -578,7 +596,25 @@
 .ph-plan-working-time { color:#9a8972; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .ph-plan-working-activity { min-width:0; }
 .ph-plan-working-activity-title { margin:0; color:#554f44; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
-.ph-plan-working-place { margin:4px 0 0; color:#a09688; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+.ph-plan-working-place { margin:4px 0 0; color:#8f8373; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+
+/* 待完善信息：折叠汇总，按类别分组，不再把内部校验列表直接堆在行程底部。 */
+.ph-plan-snapshot-risk { margin:14px 0 0; padding:10px 12px; border:1px solid #eee4d4; border-radius:10px; background:#fffbf4; }
+.ph-plan-snapshot-risk > summary { display:flex; align-items:center; gap:8px; cursor:pointer; color:#6c5840; font-size:13px; font-weight:600; list-style:none; }
+.ph-plan-snapshot-risk > summary::-webkit-details-marker { display:none; }
+.ph-plan-snapshot-risk > summary::after { content:'⌄'; margin-left:auto; color:#a3937c; font-size:16px; transform:rotate(-90deg); transition:transform .15s ease; }
+.ph-plan-snapshot-risk[open] > summary::after { transform:rotate(0); }
+.ph-plan-snapshot-risk-total { margin-left:auto; padding:2px 8px; border-radius:999px; background:#f6ead9; color:#945a25; font-size:11.5px; font-weight:600; }
+.ph-plan-snapshot-risk > summary::after { order:99; }
+.ph-plan-risk-advisories { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 0; }
+.ph-plan-risk-advisories span { padding:3px 8px; border-radius:6px; background:#f7f1e6; color:#78674f; font-size:11.5px; line-height:1.5; }
+.ph-plan-risk-group { margin:12px 0 0; }
+.ph-plan-risk-group-title { margin:0 0 4px; color:#7c6244; font-size:12px; font-weight:650; }
+.ph-plan-risk-list { margin:0; padding-left:18px; color:#8b7357; font-size:12px; line-height:1.65; }
+.ph-plan-risk-list li { margin:3px 0; overflow-wrap:anywhere; }
+.ph-plan-snapshot-actions { margin:16px 0 4px; }
+.ph-plan-snapshot-generate { width:100%; min-height:42px; justify-content:center; font-size:13.5px; font-weight:600; }
+.ph-plan-snapshot-action-error { margin:8px 0 0; color:#a62d2d; font-size:12px; line-height:1.55; }
 
 /* 快照底部的手动刷新：原先那颗长在草稿条里，改挂快照后与
  上方卡片拉开一点，按钮本身复用既有的 .ph-plan-button.is-secondary。 */
@@ -727,3 +763,8 @@
  一并删除后改挂固定操作条）。 */
     .ph-plan-action-bar .ph-plan-button { flex: 1 1 auto; }
 }
+
+/* 快照报告状态与操作：与左侧报告卡共用服务端报告状态判定。 */
+.ph-plan-snapshot-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.ph-plan-snapshot-actions .ph-plan-snapshot-generate { flex:1 1 150px; width:auto; }
+.ph-plan-snapshot-report-state { flex:1 1 100%; margin:0 0 2px; color:#6f6250; font-size:12.5px; line-height:1.55; }

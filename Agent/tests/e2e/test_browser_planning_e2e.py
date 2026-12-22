@@ -412,7 +412,9 @@ def test_browser_planning_full_journey(e2e_env):
             "报告卡必须位于会话列，不得回到输入框上方")
         assert page.locator('#composer-annex #c71-report-card').count() == 0, (
             "报告卡必须位于会话列，不得回到输入框上方")
-        generate = page.locator('#c71-report-card button', has_text="生成攻略")
+        # 工作稿覆盖三天但含未测量交通等 advisory 时，报告入口按服务端
+        # report_readiness 呈现为「生成预览稿」；统一匹配“生成…”按钮。
+        generate = page.locator('#c71-report-card button').filter(has_text="生成")
         generate.wait_for(timeout=30000)
         requests = calls[before:]
         assert len([c for c in requests if c[0] == "POST"
@@ -421,7 +423,7 @@ def test_browser_planning_full_journey(e2e_env):
 
         # 刷新恢复：工作稿与生成入口都从服务端找回。
         page.reload(wait_until="commit")
-        page.locator('#c71-report-card button', has_text="生成攻略").wait_for(timeout=30000)
+        page.locator('#c71-report-card button').filter(has_text="生成").wait_for(timeout=30000)
         assert page.locator(".ph-plan-question").count() == 0
         # 有草稿也必须走正常 Run，不能拦截非遗问答。
         page.fill("#message-input", "皮影戏有哪些艺术特色？")
@@ -433,13 +435,15 @@ def test_browser_planning_full_journey(e2e_env):
 
         # ── 显式生成（typed action）：一次点击 → 自动保存，无最终保存按钮。
         before_generate = len(calls)
-        page.locator('#c71-report-card button', has_text="生成攻略").click()
+        page.locator('#c71-report-card button').filter(has_text="生成").click()
         headline = page.locator('#c71-report-card .c71-report-headline')
         headline.wait_for(timeout=30000)
         try:
             page.wait_for_function(
                 "() => { const el = document.querySelector('#c71-report-card .c71-report-headline');"
-                " return el && el.textContent.includes('已保存'); }", timeout=60000)
+                " const sub = document.querySelector('#c71-report-card .c71-report-assessment');"
+                " return el && el.textContent.includes('第 1 版')"
+                " && sub && sub.textContent.includes('已保存'); }", timeout=60000)
         except Exception:
             print("[E2E-DIAG] headline now:", page.evaluate(
                 "() => document.querySelector('#c71-report-card .c71-report-headline')?.textContent"))
@@ -480,7 +484,7 @@ def test_browser_planning_full_journey(e2e_env):
                           if c[0] == "POST" and urlparse(c[1]).path.endswith("/runs")]
         assert len(generate_calls) == 1
         # 保存后卡片提供查看/下载/更新。
-        for label in ("查看攻略", "更新攻略"):
+        for label in ("查看攻略", "生成新版本"):
             page.locator('#c71-report-card :is(button, a)', has_text=label).first.wait_for(timeout=30000)
         assert page.locator('#c71-report-card a[href*="download=1"]').count() == 1
 
@@ -501,7 +505,7 @@ def test_browser_planning_full_journey(e2e_env):
         # 已知案例：假模型的三天计划有 1 条未测量交通 findings；
         # 它是服务端核实状态、不需用户动作，按新口径不计数，故为 0。
         assert latest.get("pending_count") == 0, latest
-        page.locator('#c71-report-card button', has_text="更新攻略").click()
+        page.locator('#c71-report-card button', has_text="生成新版本").click()
         page.wait_for_function(
             "() => { const el = document.querySelector('#c71-report-card .c71-report-headline');"
             " return el && el.textContent.includes('第 2 版'); }", timeout=60000)
@@ -524,7 +528,7 @@ def test_browser_planning_full_journey(e2e_env):
         assert v2_artifact["artifact_id"] in download_href, "下载入口必须指向当前最新版本"
 
         # ── 第三次更新业务未完成 → 最新成功版本（v2）保留，入口可恢复。
-        page.locator('#c71-report-card button', has_text="更新攻略").click()
+        page.locator('#c71-report-card button', has_text="生成新版本").click()
         page.wait_for_function(
             "() => { const el = document.querySelector('#c71-report-card .c71-report-headline');"
             " return el && el.textContent.includes('未完成保存'); }", timeout=60000)
@@ -1330,7 +1334,8 @@ def test_workbench_waiting_during_loss_restores_original_interaction(e2e_env):
         assert page.locator(".agent-question-cancel",
                             has_text="停止本次处理").count() == 1, (
             "挂起恢复后交互卡必须保留「停止本次处理」入口")
-        page.fill("#message-input", "回答前先留一句草稿")
+        assert not page.locator("#message-form").is_visible(), (
+            "待回答时由 Ask 卡接管输入区，普通输入框隐藏")
         start = len(api_calls)
         page.locator(".agent-question-option").nth(0).click()
         # 统一交互：点选不自动提交，需点「确认并继续」。
@@ -1345,8 +1350,6 @@ def test_workbench_waiting_during_loss_restores_original_interaction(e2e_env):
         assert len(_resume_posts(api_calls, start)) == 1, (
             f"答案只能消费一次（实际 {_resume_posts(api_calls, start)}）")
         assert not _post_runs(api_calls, start), "回答交互问题不得新建普通 Run"
-        assert page.input_value("#message-input") == "回答前先留一句草稿", (
-            "回答交互问题时不得清空用户草稿")
         # 订阅仍然不可用：如实停在「未核实/原 Run」而不是宣告已结束。
         state = wait_workbench_state(
             page,
@@ -1516,16 +1519,20 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             ]
             assert "从哪出发" in legends[0] and "玩几天" in legends[1]
             assert "偏好" in legends[2]
-            # 每题的选项与输入入口按题目定义渲染（自定义填写
-            # 是同组的「其他：[输入框]」选项，输入框直接可见）。
+            assert page.locator(".agent-question-step").text_content() == "第 1 / 3 题"
+            assert items.nth(0).is_visible(), "批量卡应一次只显示当前题"
+            assert not items.nth(1).is_visible(), "后续题目在进入前保持隐藏"
+            # 每题的选项与输入入口按题目定义渲染：有预设选项时显示
+            # 「其他：[输入框]」，纯开放题直接显示输入框（无「其他：」前缀）。
             assert items.nth(0).locator(".agent-question-option").count() == 2
-            assert items.nth(1).locator(".agent-question-custom-chip").count() == 1
+            assert items.nth(0).locator(".agent-question-custom-chip").count() == 1
+            assert items.nth(1).locator(".agent-question-custom-chip").count() == 0
             assert items.nth(1).locator(".agent-question-custom-input").count() == 1
-            assert items.nth(1).locator(".agent-question-custom-input").is_visible()
+            assert not items.nth(1).locator(".agent-question-custom-input").is_visible()
             # 第 3 题 allow_free_text=False：只有选项、无「其他」入口
             assert items.nth(2).locator(".agent-question-custom-chip").count() == 0
             assert items.nth(2).locator(".agent-question-custom-input").count() == 0
-            return "3 题按定义渲染；仅限选项题无「其他」入口"
+            return "3 题按定义渲染；单题分步；仅限选项题无「其他」入口"
 
         record("T3-①", "批量卡渲染 N 题（选项/自由输入入口/仅选项）",
                check_batch_renders)
@@ -1533,16 +1540,24 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         # ── 二 逐题校验：缺答不能提交 ──────────────────────────────
         def check_missing_answer_blocked():
             items = page.locator(".agent-batch-item")
-            # 只答第 1 题 → 确认键必须禁用，且不发 resume
-            items.nth(0).locator(".agent-question-option").first.click()
             confirm = page.locator(
                 ".agent-question.is-batch .agent-question-confirm")
-            assert not confirm.is_enabled(), "缺答时「确认并继续」必须禁用"
+            # 未作答也可自由向后切换：第 1 题答完后进入第 2 题，第 2 题
+            # 不答继续进入第 3 题；最后一题才校验全部答案并禁用提交。
+            items.nth(0).locator(".agent-question-option").first.click()
+            assert confirm.text_content() == "下一题"
+            confirm.click()
+            assert items.nth(1).is_visible()
+            assert confirm.is_enabled(), "非最后一题应允许跳过未答题继续向后切换"
+            confirm.click()
+            assert items.nth(2).is_visible()
+            assert not confirm.is_enabled(), "最后一题缺答时提交按钮必须禁用"
             assert len(resume_posts()) == 0, "缺答时不得提交"
             progress = page.locator(
                 ".agent-question.is-batch .agent-question-progress").text_content()
             assert "1/3" in (progress or ""), progress
-            return "缺答时确认键禁用、进度 1/3；零 resume"
+            assert "还有 2 题未答" in (progress or ""), progress
+            return "可自由向后切换；最后一题缺答时提交禁用并提示缺口；零 resume"
 
         record("T3-②", "逐题校验：缺答不可提交（禁止默认作答）",
                check_missing_answer_blocked)
@@ -1558,43 +1573,58 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
                 "刷新后退化为单题卡（T3 P1-1 回归：questions 未随 "
                 "pending_interaction 返回）")
             assert page.locator(".agent-batch-item").count() == 3
-            return "刷新后仍为 3 题批量卡（runs/active 携带 questions）"
+            step_text = page.locator(
+                ".agent-question.is-batch .agent-question-step").text_content()
+            assert "第 3 / 3 题" in (step_text or ""), (
+                "刷新后应恢复上次停留的题号（Ask 草稿持久化）")
+            # 清掉本交互的草稿，后续步骤从第 1 题开始（避免依赖内部键格式）。
+            page.evaluate("sessionStorage.clear()")
+            page.reload(wait_until="commit")
+            page.wait_for_function(
+                "() => document.documentElement.dataset.workbenchReady === '1'",
+                timeout=30000)
+            page.wait_for_selector(".agent-question", timeout=15000)
+            assert page.locator(".agent-question.is-batch").count() == 1
+            assert page.locator(".agent-batch-item").count() == 3
+            return "刷新后仍为 3 题批量卡并恢复草稿题号（runs/active 携带 questions）"
 
         record("T3-③", "中途刷新：重建为多题卡（P1-1 回归）",
                check_refresh_keeps_batch)
 
-        # ── 四 主输入框逐条回复（-2 回归） ────────────────────────
+        # ── 四 Ask 卡唯一输入所有权（-2 回归） ──────────────────────
         def check_main_input_fills_first_unanswered():
-            # 刷新后已答题目丢失（未提交）——用主输入框依次填两题，
-            # 若组件缺 answer() 会在此抛 TypeError 且卡片无变化。
-            page.fill("#message-input", "4天")
-            page.click("#send-button")
+            # 待回答时普通输入框隐藏，Ask 卡输入框是唯一输入入口；
+            # 在卡片内填写当前题后按 Enter 前进到下一题，且不误提交。
+            assert not page.locator("#message-form").is_visible(), (
+                "待回答时普通输入框必须隐藏，Ask 卡接管输入区")
+            items = page.locator(".agent-batch-item")
+            input_box = items.nth(0).locator(".agent-question-custom-input")
+            input_box.fill("4天")
+            input_box.press("Enter")
             page.wait_for_function(
-                """() => {
-                    const inputs = document.querySelectorAll(
-                        '.agent-batch-item .agent-question-custom-input');
-                    return Array.from(inputs).some(
-                        i => i.value && i.value.includes('4天'));
-                }""",
+                "() => (document.querySelector('.agent-question-step') || {}).textContent === '第 2 / 3 题'",
                 timeout=15000)
-            # 批量卡由主输入框逐题填充；卡片仍在（未误提交）
             assert page.locator(".agent-question.is-batch").count() == 1
-            assert len(resume_posts()) == 0, "逐条回复不应直接提交"
-            return "主输入框文本填入第一个未答题目（自己填写入口展开）；未误提交"
+            assert len(resume_posts()) == 0, "填写当前题不应直接提交"
+            return "Ask 卡输入框唯一入口；填写当前题按 Enter 前进且未误提交"
 
-        record("T3-④", "主输入框逐条回复（P1-2 回归）",
+        record("T3-④", "Ask 卡唯一输入所有权（P1-2 回归）",
                check_main_input_fills_first_unanswered)
 
         # ── 五 统一提交 → answers[] → 终态 ─────────────────────────
         def check_batch_submit():
             items = page.locator(".agent-batch-item")
-            # 补齐三题：第 1 题选项、第 2 题「自己填写」、第 3 题选项。
-            # （主输入框在第 ④ 步填的是**第一个未答题**即第 1 题，故这里
-            # 显式覆盖第 1 题并单独填第 2 题，不依赖上一步的落点。）
+            confirm = page.locator(".agent-question.is-batch .agent-question-confirm")
+            # 主输入框在第 ④ 步填入第 1 题并自动前进到第 2 题；这里返回
+            # 第 1 题改选预设，再逐题前进补齐三题。
+            page.locator(".agent-question.is-batch .agent-question-prev").click()
             items.nth(0).locator(".agent-question-option").first.click()
+            confirm.click()  # 第 1 题 → 第 2 题
             items.nth(1).locator(".agent-question-custom-input").fill("4天")
+            confirm.click()  # 第 2 题 → 第 3 题
             items.nth(2).locator(".agent-question-option").first.click()
-            page.locator(".agent-question.is-batch .agent-question-confirm").click()
+            assert confirm.text_content() == "确认并继续"
+            confirm.click()
             page.wait_for_function(
                 """() => {
                     const msgs = document.querySelectorAll(

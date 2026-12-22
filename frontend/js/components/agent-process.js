@@ -50,6 +50,17 @@
         const seconds = Number.isFinite(value) ? Math.max(0, Math.floor(value / 1000)) : 0;
         return seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
     }
+    function isUserFacingCommentary(text) {
+        const raw = String(text || '').trim();
+        if (!raw) return false;
+        // 工具之间夹杂的英文内部旁白不属于面向用户的过程表达：含中文才展示，
+        // 纯英文过程说明留在审计记录中，不进入过程面板。
+        return !(!/[\u3400-\u9fff]/.test(raw) && /[A-Za-z]{3,}/.test(raw));
+    }
+    function visibleToolStatuses(statuses) {
+        // 缓存复用命中（cached）保留审计事件但不计入可见执行次数。
+        return Array.from(statuses || []).filter(status => status !== 'cached');
+    }
     function create({paint, labelForTool}) {
         const root = document.createElement('details');
         root.className = 'agent-process is-running';
@@ -59,58 +70,75 @@
         const body = document.createElement('div');
         body.className = 'agent-process-body';
         root.append(summary, body);
-        const tools = new Map();
+        const groups = new Map();
+        const toolGroups = new Map();
         const started = Date.now();
         let commentaryCount = 0;
         function commentary(text) {
-            if (!String(text || '').trim()) return;
+            const raw = String(text || '').trim();
+            if (!isUserFacingCommentary(raw)) return;
             const block = document.createElement('div');
             block.className = 'agent-process-commentary';
-            paint(block, text);
+            paint(block, raw);
             body.append(block);
             commentaryCount++;
         }
+        function paintGroup(group) {
+            const statuses = visibleToolStatuses(group.ids.values());
+            if (!statuses.length) {
+                group.line.hidden = true;
+                return;
+            }
+            group.line.hidden = false;
+            const running = statuses.filter(status => status === 'running').length;
+            const failed = statuses.filter(status => status === 'failed').length;
+            const status = running ? 'running' : (failed ? 'failed' : 'completed');
+            const rawLabel = group.label;
+            const settledLabel = rawLabel.replace(/^正在/, '').replace(/[….]+$/, '');
+            const display = status === 'running' ? rawLabel : settledLabel;
+            const count = statuses.length;
+            group.line.dataset.status = status;
+            group.line.textContent = count > 1
+                ? `${display} ×${count}${failed ? `（${failed} 项未成功）` : ''}`
+                : display;
+            group.line.title = status === 'failed' ? '部分操作未成功'
+                : status === 'running' ? '进行中' : '已完成';
+        }
         function tool(payload, finished = false) {
             const id = String(payload.id || payload.tool_call_id || '');
-            if (!id) return;
-            let line = tools.get(id);
-            if (!line) {
-                line = document.createElement('div');
-                line.className = 'agent-process-tool';
-                body.append(line);
-                tools.set(id, line);
+            const name = String(payload.name || '');
+            if (!id || !name) return;
+            let group = toolGroups.get(id);
+            if (!group) {
+                const label = labelForTool(name);
+                group = groups.get(label);
+                if (!group) {
+                    const line = document.createElement('div');
+                    line.className = 'agent-process-tool';
+                    line.dataset.name = name;
+                    body.append(line);
+                    group = {line, label, ids: new Map()};
+                    groups.set(label, group);
+                }
+                group.ids.set(id, 'running');
+                toolGroups.set(id, group);
             }
-            line.dataset.status = payload.status || (finished ? (payload.ok ? 'completed' : 'failed') : 'running');
-            const label = labelForTool(payload.name || line.dataset.name);
-            line.textContent = line.dataset.status === 'running' ? label
-                : label.replace(/^正在/, '').replace(/[….]+$/, '');
-            line.dataset.name = payload.name || line.dataset.name || '';
-            line.title = line.dataset.status === 'failed' ? '本次操作未成功' : line.dataset.status === 'running' ? '进行中' : '已完成';
+            const status = payload.cached === true ? 'cached'
+                : (payload.status
+                    || (finished ? (payload.ok ? 'completed' : 'failed') : 'running'));
+            group.ids.set(id, status);
+            if (group.line.dataset.name && !group.line.dataset.name.includes(name)) {
+                group.line.dataset.name = `${group.line.dataset.name} ${name}`;
+            }
+            paintGroup(group);
         }
         function finish(status = 'completed', elapsed) {
-            /* 收尾时把同名工具的重复行合并计数，避免长列表刷屏。 */
-            const lines = [...body.querySelectorAll('.agent-process-tool')];
-            if (lines.length > 1) {
-                const summaries = summarizeToolLines(lines.map(line => ({
-                    name: line.dataset.name || '', label: line.textContent,
-                    status: line.dataset.status,
-                })));
-                const byKey = new Map(summaries.map(s => [s.label || s.name, s]));
-                const seen = new Set();
-                for (const line of lines) {
-                    const key = line.textContent;
-                    const summary = byKey.get(key);
-                    if (!summary || summary.count < 2) continue;
-                    if (seen.has(key)) { line.remove(); continue; }
-                    seen.add(key);
-                    line.textContent = summary.failed
-                        ? `${summary.label} ×${summary.count}（${summary.failed} 次未成功）`
-                        : `${summary.label} ×${summary.count}`;
-                    if (summary.failed) {
-                        line.dataset.status = 'failed';
-                        line.title = '部分操作未成功';
-                    }
+            // 收尾时把仍在运行的阶段标记完成（取消/停止不是单项工具失败）。
+            for (const group of groups.values()) {
+                for (const [id, state] of group.ids) {
+                    if (state === 'running') group.ids.set(id, 'completed');
                 }
+                paintGroup(group);
             }
             root.classList.remove('is-running');
             root.classList.add('is-settled');
@@ -118,9 +146,13 @@
             summary.classList.remove('streaming-hint');
             const label = status === 'waiting_for_user' ? '等待你的回答' : status === 'completed' ? '处理完成' : '处理已停止';
             summary.textContent = `${label} · ${duration(elapsed ?? Date.now() - started)}`;
-            root.hidden = !tools.size && !commentaryCount && !body.querySelector('.thinking-text:not(:empty)');
+            const hasVisibleGroup = Array.from(groups.values()).some(
+                group => visibleToolStatuses(group.ids.values()).length > 0);
+            root.hidden = !hasVisibleGroup && !commentaryCount
+                && !body.querySelector('.thinking-text:not(:empty)');
         }
         return {root, summary, body, commentary, tool, finish};
     }
-    return {split, duration, create, summarizeToolLines};
+    return {split, duration, create, summarizeToolLines,
+            isUserFacingCommentary, visibleToolStatuses};
 });

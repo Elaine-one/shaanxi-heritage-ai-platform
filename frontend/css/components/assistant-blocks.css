@@ -129,7 +129,7 @@ mark.hl { padding: 0 4px; border-radius: 4px; background: #fdeeea; color: #8d292
 .agent-process[open] > summary::after { transform:rotate(90deg); }
 .agent-process > summary:hover { color:#625747; }
 .agent-process > summary:focus-visible { outline:2px solid #c7b383; outline-offset:3px; border-radius:4px; }
-.agent-process-body { margin:9px 0 0 5px; padding:2px 0 4px 17px; border-left:1px solid #e6dfd2; max-height:420px; overflow:auto; overflow-wrap:anywhere; }
+.agent-process-body { margin:9px 0 0 5px; padding:2px 0 4px 17px; border-left:1px solid #e6dfd2; overflow-wrap:anywhere; }
 .agent-process-commentary { margin:0 0 12px; color:#8b8172; font-size:13px; line-height:1.75; }
 .agent-process-commentary p { margin:0 0 8px; }
 .agent-process-tool { display:flex; align-items:center; gap:8px; min-height:28px; font-size:12px; }

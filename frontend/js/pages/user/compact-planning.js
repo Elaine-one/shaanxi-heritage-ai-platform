@@ -748,18 +748,13 @@
                 if (!isCurrent()) return;
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
-                    const follow = nearBottom(box);
+                    // 与完整工作台一致：流式期间只累计，不把内部思考正文或
+                    // 首行预览直接展示在过程中；终态归档为默认折叠的思考行。
                     clearWaiting();
                     thinkingText += p.text;
                     const now = Date.now();
                     if (!thinkingFirstAt) thinkingFirstAt = now;
                     thinkingLastAt = now;
-                    if (thinking.row.style.display === 'none') thinking.row.style.display = '';
-                    thinking.preview.textContent = firstLineOfLastParagraph(thinkingText);
-                    thinking.dot.style.display = thinking.preview.textContent ? '' : 'none';
-                    thinking.body.textContent = thinkingText;
-                    // 不强制展开：默认折叠，用户点开才看全文。
-                    if (follow) box.scrollTop = box.scrollHeight;
                 }
             });
             es.addEventListener('content_delta', (event) => {
@@ -905,8 +900,10 @@
             if (body) {
                 const settled = buildThinkingRow();
                 settled.row.classList.add('is-settled');
+                settled.row.open = false;
                 const duration = formatThinkingDuration(run?.thinkingDurationMs);
-                settled.preview.textContent = duration ? `${duration} · ${firstLine(think)}` : firstLine(think);
+                settled.preview.textContent = duration
+                    ? `${duration} · 查看思考过程` : '查看思考过程';
                 settled.dot.style.display = '';
                 settled.body.textContent = think;
                 body.prepend(settled.row);
@@ -930,8 +927,10 @@
             .forEach(item => process.tool(item, true));
         if (typeof presentation.thinking === 'string' && presentation.thinking) {
             const thinking = buildThinkingRow();
+            thinking.row.open = false;
             thinking.body.textContent = presentation.thinking;
-            thinking.preview.textContent = presentation.thinking_truncated ? '部分内容已省略' : '';
+            thinking.preview.textContent = presentation.thinking_truncated
+                ? '查看思考过程 · 部分内容已省略' : '查看思考过程';
             process.body.prepend(thinking.row);
         }
         process.finish(presentation.status || 'completed', presentation.elapsed_ms);
@@ -993,12 +992,14 @@
                             .forEach(item => process.tool(item, true));
                         if (typeof presentation.thinking === 'string' && presentation.thinking) {
                             const thinking = buildThinkingRow();
+                            thinking.row.open = false;
                             thinking.body.textContent = presentation.thinking;
-                            thinking.preview.textContent = presentation.thinking_truncated ? '部分内容已省略' : '';
+                            thinking.preview.textContent = presentation.thinking_truncated
+                                ? '查看思考过程 · 部分内容已省略' : '查看思考过程';
                             process.body.prepend(thinking.row);
                         }
                         process.finish(presentation.status || 'failed', presentation.elapsed_ms);
-                        process.root.open = true;
+                        process.root.open = false;
                         bubble.parentElement?.append(process.root);
                     }
                 } else if (role === 'assistant' && m.provenance?.presentation) {

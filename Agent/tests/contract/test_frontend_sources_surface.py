@@ -48,8 +48,12 @@ def _extract_function(source: str, name: str) -> str:
 
 def test_workbench_registers_sources_listener():
     source = _read(WORKBENCH_JS)
-    assert "source.addEventListener('sources'" in source, (
-        "agent-workbench.js 未注册 sources 命名帧监听"
+    named = ("source.addEventListener('sources'" in source
+             or ("bind('sources'" in source
+                 and "activeSource.addEventListener(type" in source))
+    assert named, "agent-workbench.js 未注册 sources 命名帧监听"
+    assert "handlers.onSources?.(payload)" in source, (
+        "openRunStream sources 处理器未派发到 onSources"
     )
     assert "onSources" in source, "openRunStream 处理器契约缺 onSources"
     assert "onSources/onDone" in source.replace(

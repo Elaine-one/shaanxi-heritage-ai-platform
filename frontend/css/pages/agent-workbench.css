@@ -6,6 +6,12 @@ body.workbench-body {
     --dark-gold: #d4b96a;
     --dark-text: #333;
 }
+.skip-link {
+    position: fixed; left: 12px; top: -60px; z-index: 120;
+    padding: 8px 12px; border-radius: 8px;
+    color: #fff; background: #8c2e2e; font-size: 13px; text-decoration: none;
+}
+.skip-link:focus { top: 12px; }
 
 body.workbench-body *,
 body.workbench-body *::before,
@@ -203,6 +209,21 @@ body.is-resizing * {
 
 .report-panel-back:hover { color: #a62d2d; }
 
+.report-panel-frame-state {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; border: 1px solid #eee3cf; border-radius: 8px;
+    color: #765a2e; background: #fff9ea; font-size: 12px; line-height: 1.5;
+}
+.report-panel-frame-state[hidden] { display: none; }
+.report-panel-frame-state[data-state="error"] { border-color: #efc9c2; color: #8b2b2b; background: #fff1ef; }
+.report-panel-frame-message { margin: 0; }
+.report-panel-retry {
+    flex: 0 0 auto; padding: 5px 10px; border: 1px solid currentColor; border-radius: 6px;
+    color: inherit; background: transparent; font: inherit; cursor: pointer;
+}
+.report-panel-retry:hover { background: rgba(255, 255, 255, .55); }
+.report-panel-retry[hidden] { display: none; }
+
 .report-panel-frame {
     flex: 1 1 auto;
     min-height: 0;
@@ -238,12 +259,21 @@ body.is-resizing * {
 }
 .new-thread-button { flex: 0 0 auto; padding: 10px 12px; border-radius: 6px; box-shadow: 0 3px 8px rgba(140, 46, 46, .18); font-size: 14px; }
 .new-thread-button:hover, .send-button:hover { background: #a82626; transform: translateY(-1px); }
-.new-thread-button:focus-visible, .send-button:focus-visible, .suggestion:focus-visible, .thread-item:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
+.new-thread-button:focus-visible, .suggestion:focus-visible, .thread-item:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
+.send-button:focus-visible { outline: 2px solid #c9a75c; outline-offset: 2px; }
 
 .thread-heading { display: flex; flex: 0 0 auto; justify-content: space-between; align-items: center; margin: 17px 7px 8px; color: #555; font-size: 12px; font-weight: 700; }
 .icon-button { border: 0; padding: 5px; color: #826d42; background: transparent; cursor: pointer; border-radius: 4px; }
 .icon-button:hover { color: var(--shaanxi-red); background: rgba(193, 48, 48, .08); }
 .thread-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; padding: 2px 4px; }
+.thread-load-more {
+    flex: 0 0 auto; margin: 4px 8px 2px; padding: 7px 10px;
+    border: 1px dashed #d8c9aa; border-radius: 8px;
+    color: #756851; background: transparent; font: inherit; font-size: 12px; cursor: pointer;
+}
+.thread-load-more:hover { color: #8c2e2e; border-color: #c8a96a; background: #fff8ec; }
+.thread-load-more:disabled { opacity: .55; cursor: wait; }
+.thread-load-more[hidden] { display: none; }
 .thread-placeholder, .thread-empty { padding: 18px 12px; color: #857860; font-size: 13px; line-height: 1.65; text-align: center; }
 .thread-list .thread-section-label {
     margin: 8px 8px 4px;
@@ -451,28 +481,44 @@ body.is-resizing * {
 .conversation-notice.is-error { border-left-color: var(--shaanxi-red); color: #8b2b2b; background: #fff1ef; }
 
 /* dsh 式（ChatView.module.css）：滚动区全宽（左右 padding 0），内容列 由子元素 max-width + auto margin 居中（与输入框同一基准轴）。 --wb-content-width 的 36px 间隙由变量本身提供（100%-36px）。 */
+.message-scroll-area { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
 .message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px 0; }
 .message-list > * { max-width: var(--wb-content-width); width: 100%; margin-inline: auto; }
+/* 上翻阅读时不抢滚动；离开底部后提供一键回到底部（学习 deepseek-harness ChatView）。 */
+.scroll-to-bottom {
+    position: absolute; left: 50%; bottom: 14px; z-index: 12;
+    display: grid; place-items: center; width: 34px; height: 34px;
+    border: 1px solid #e2d7c0; border-radius: 50%;
+    color: #7a6540; background: rgba(255, 253, 247, .96);
+    box-shadow: 0 4px 12px rgba(64, 48, 24, .12);
+    font-size: 13px; cursor: pointer; transform: translateX(-50%);
+    transition: color .18s ease, border-color .18s ease, background .18s ease;
+}
+.scroll-to-bottom:hover { color: var(--shaanxi-red); border-color: #d9b9ac; background: #fff6f4; }
+.scroll-to-bottom[hidden] { display: none; }
 .transcript { display: flex; flex-direction: column; gap: 12px; }
 
 /* ── 输入框上方固定层 ────────────────────────
    生成状态条、建议确认卡、常驻规划入口、动作按钮条与一问一答卡片统一固定在
-   message-list 与 composer 之间：与输入框同列对齐、贴输入框上方，不随消息流
-   滚动。内容超高时层内自滚（上限 420px，与右栏快照同档，一屏内不同时滚两个
-   深容器）。 */
+   message-list 与 composer 之间：与输入框同列同轴、贴输入框上方，不随消息流
+   滚动。批量 Ask 通常有 2-4 题，桌面端留出足够高度完整展开；只有超出时才
+   层内滚动，且新卡从顶部开始显示（不再自动滚到底部裁掉第一题）。 */
 .composer-annex {
     flex: 0 0 auto;
     display: flex;
-    max-height: min(46dvh, 420px);
     flex-direction: column;
     gap: 8px;
-    overflow-y: auto;
     width: var(--wb-content-width);
     margin: 0 auto;
-    padding: 2px;
+    padding: 2px 0;
 }
 .composer-annex > .ph-plan-status:empty { display: none; }
 .composer-annex > .interaction-card-box:empty { display: none; }
+/* 待回答时 Ask 卡内联在消息流末尾并接管输入：普通输入框隐藏，保证
+   唯一输入所有权；卡片与助手消息共用头像列，紧接对话上下文。 */
+.agent-workbench.has-pending-question .message-composer,
+.agent-workbench.has-pending-question .composer-annex { display: none; }
+.message-list > .interaction-card-box { flex: 0 0 auto; }
 /* 模型 ask_user 交互卡：与一问一答卡同一位置语言（贴输入框上方、不随消息流滚动），答案经 resume 回注后转已答态。 */
 .interaction-card {
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
@@ -516,7 +562,7 @@ body.is-resizing * {
 .planning-entry-chip:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
 .planning-entry-chip:active { transform: translateY(1px) scale(.985); }
 .planning-entry-chip[hidden] { display: none; }
-.welcome-card { max-width: 620px; margin: auto; padding: 20px; border: 1px solid rgba(212, 185, 106, .42); border-radius: 10px; color: #544b3c; background: #fffdf8; text-align: center; }
+.welcome-card { width: 100%; margin: 4vh auto auto; padding: 20px; border: 1px solid rgba(212, 185, 106, .42); border-radius: 10px; color: #544b3c; background: #fffdf8; text-align: center; }
 .welcome-card[hidden] { display: none; }
 /* 已建立草稿：欢迎卡（含其「开始规划」入口）让位于问答卡与固定操作条。 状态由 planning-draft.js 写在面板根节点的 has-draft 类上。 */
 .agent-workbench.has-draft .welcome-card { display: none; }
@@ -568,11 +614,22 @@ body.is-resizing * {
 .message-content > :last-child { margin-bottom: 0; }
 .message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; text-align: center; }
 /* 提问就是一条普通助手消息（自然问答）； is-question 仅保留为语义标记，不再有面板特形。 */
-.message-meta { display: block; margin-top: 5px; color: #9a8d73; font-size: 11px; }
+.message-meta { display: block; margin-top: 5px; color: #7d705b; font-size: 11px; }
 .message.is-user .message-meta { text-align: right; }
+.message-meta-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.message-meta-row .message-meta { margin-top: 0; }
+.message.is-user .message-meta-row { justify-content: flex-end; }
+.message-copy {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+    color: #7d705b; background: transparent; font-size: 12px; cursor: pointer;
+    opacity: .65; transition: color .15s ease, background .15s ease, opacity .15s ease;
+}
+.message-copy:hover { color: #544b3c; background: #f4ede0; opacity: 1; }
+.message-copy.is-copied { color: #256a46; opacity: 1; }
 /* 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */
 .message.is-streaming .message-content { min-height: 38px; }
-.streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #a89a7d; font-size: 13px; min-height: 22px; }
+.streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #85775d; font-size: 13px; min-height: 22px; }
 .streaming-text:empty { display:none; }
 .message-content:empty { display:none; }
 .streaming-status-spinner { width:13px; height:13px; flex:0 0 13px; border:1.5px solid #ddd3c0; border-top-color:#a58b5a; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
@@ -612,7 +669,7 @@ body.is-resizing * {
 .thinking-row { margin: 0; font-size: 13px; }
 .thinking-row > summary {
     display: flex; align-items: center; gap: 8px; min-height: 26px;
-    color: #9a8d73; cursor: pointer; user-select: none; list-style: none;
+    color: #7d705b; cursor: pointer; user-select: none; list-style: none;
     transition: color .15s ease;
 }
 .thinking-row > summary::-webkit-details-marker { display: none; }
@@ -639,7 +696,7 @@ body.is-resizing * {
 @media (prefers-reduced-motion: reduce) {
     .thinking-row.is-running > summary { animation: none; }
 }
-.thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+.thinking-text { padding: 2px 0 6px 24px; color: #6f654f; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── /参考来源 chips（修订 折叠行：底部一行小胶囊）── */
 .sources-box { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -661,10 +718,10 @@ body.is-resizing * {
 .message-composer { flex: 0 0 auto; width: var(--wb-content-width); margin: 0 auto 14px; }
 /* 圆角输入容器：单行起、随输入增高，到上限后容器内滚动（上限见下面 textarea 的 max-height，与 agent-workbench.js 的 INPUT_MAX_HEIGHT 一致）； 发送键是容器内右下角的小圆钮。与个人中心简略对话同一套口径。 */
 .composer-box { display: flex; gap: 8px; align-items: flex-end; padding: 5px 5px 5px 16px; border: 1px solid #dfcfad; border-radius: 24px; background: rgba(255,253,249,.98); box-shadow: 0 4px 12px rgba(64, 48, 24, .08); transition: border-color .2s ease, box-shadow .2s ease; }
-.composer-box:focus-within { border-color: var(--shaanxi-red); box-shadow: 0 0 0 3px rgba(193, 48, 48, .1); }
+.composer-box:focus-within { border-color: #c9a75c; box-shadow: 0 0 0 3px rgba(201, 167, 92, .16), 0 4px 12px rgba(64, 48, 24, .08); }
 .composer-box textarea { display: block; width: 100%; min-height: 24px; max-height: 168px; padding: 7px 0; resize: none; border: 0; outline: 0; color: var(--dark-text); background: transparent; font: inherit; font-size: 14px; line-height: 1.5; overflow-y: auto; }
-.composer-box textarea::placeholder { color: #a59a87; }
-.composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 0; color: #9a8d73; font-size: 12px; }
+.composer-box textarea::placeholder { color: #8d806a; }
+.composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 0; color: #7d705b; font-size: 12px; }
 .composer-footer p { margin: 0; color: #8d806a; font-size: 12px; }
 .send-button { display: inline-flex; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 50%; font-size: 13px; }
 /* 停止态：同一位置同一颗红色圆钮，图标换成实心方块。底色压深一档，
@@ -847,7 +904,7 @@ body.is-resizing * {
     .thread-item { display: grid; align-content: center; gap: 1px; min-height: 50px; }
     .thread-item-time, .thread-item-status { line-height: 1.35; }
     .thread-actions-trigger { width: 40px; height: 44px; }
-    .report-panel-list .ph-reports-list { max-height: 190px; }
+    .report-panel-list .ph-reports-list { max-height: none; }
     .conversation-panel {
         min-height: 0;
         /* 窄屏内容列与粘性输入框同一基准：两侧 12px。 */
@@ -857,6 +914,8 @@ body.is-resizing * {
     .conversation-header h1 { font-size: 19px; }
     .connection-state { font-size: 11px; }
     .message-list { min-height: 58dvh; padding: 16px 0; }
+    /* 窄屏整页滚动：回到底部按钮固定在视口内，悬浮在贴底输入区上方。 */
+    .scroll-to-bottom { position: fixed; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 35; }
     /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
     .conversation-notice { margin: 12px auto 0; }
     .composer-annex { margin: 0 auto; }
@@ -875,9 +934,9 @@ body.is-resizing * {
 }
 .composer-footer .composer-save-hint {
     display: block !important;
-    color: #b3a78f; font-size: 11px;
+    color: #6b6254; font-size: 11px;
 }
-    .composer-footer { justify-content: flex-end; }
+    .composer-footer { justify-content: space-between; }
 }
 
 @media (max-width: 520px) {
@@ -896,7 +955,7 @@ body.is-resizing * {
 .message-content pre { background: #f6efe0; padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
 
 /* 攻略成果卡：独立于输入框，查看与下载清晰，新版本操作降为次要。 */
-.c71-report-card { width:min(100%,640px); margin:18px auto 26px; padding:18px 20px; border:1px solid #e7e1d7; border-radius:12px; background:#fffefa; box-shadow:0 3px 14px #5e4c2510; }
+.c71-report-card { width:100%; margin:18px auto 26px; padding:18px 20px; border:1px solid #e7e1d7; border-radius:12px; background:#fffefa; box-shadow:0 3px 14px #5e4c2510; }
 .c71-report-card[hidden] { display:none; }
 .c71-report-heading { display:flex; gap:11px; align-items:center; margin-bottom:10px; }
 .c71-report-mark { position:relative; display:grid; place-items:center; flex:none; width:34px; height:40px; border:1px solid #dcd3c4; border-radius:5px 10px 5px 5px; background:#f3eee5; color:#9b8358; font-size:17px; }
@@ -910,15 +969,17 @@ body.is-resizing * {
 .c71-report-actions .ph-plan-button { display:inline-flex; align-items:center; justify-content:center; min-height:36px; padding:7px 12px; border-radius:7px; font-size:12px; font-weight:500; line-height:1.4; text-decoration:none; }
 .c71-report-actions .c71-report-view { border:1px solid #9b4237; background:#a84b3f; color:#fff; }
 .c71-report-actions .c71-report-download { border:1px solid #dbd3c5; background:#fff; color:#665744; }
-.c71-report-actions .c71-report-regenerate { margin-left:auto; color:#988771; background:transparent; border-color:transparent; }
+.c71-report-actions .c71-report-regenerate { margin-left:auto; color:#86672f; background:#fffaf0; border:1px solid #d9c49a; border-radius:7px; }
+.c71-report-actions .c71-report-regenerate:hover:not(:disabled) { color:#9a382e; background:#fff5ef; border-color:#caa08c; }
 .c71-report-action-note { margin:10px 0 0; font-size:11px; color:#a2998b; line-height:1.5; }
 #conversation-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:17px; font-weight:600; }
 .conversation-header-tools { flex:none; }
 .thread-item-status { display:inline-flex; align-items:center; gap:5px; flex:none; font-size:10.5px; color:#9b8259; white-space:nowrap; }
 .thread-item-status.is-running::before { content:''; width:12px; height:12px; border:1.6px solid #d8cebc; border-top-color:#a38a5c; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
+.thread-item-status.is-stopping::before { content:''; width:12px; height:12px; border:1.6px solid #d8cebc; border-top-color:#a38a5c; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
 .thread-item-status.is-waiting::before { content:''; width:5px; height:5px; border-radius:50%; background:#bf9c5e; }
 @keyframes wb-status-spin { to { transform:rotate(360deg); } }
-@media(prefers-reduced-motion:reduce) { .thread-item-status.is-running::before, .c71-report-card[data-state='generating'] .c71-report-mark::after { animation:none; } }
+@media(prefers-reduced-motion:reduce) { .thread-item-status.is-running::before, .thread-item-status.is-stopping::before, .c71-report-card[data-state='generating'] .c71-report-mark::after { animation:none; } }
 @media(max-width:520px) { .c71-report-card { padding:14px; } .c71-report-actions .c71-report-regenerate { margin-left:0; } #conversation-title { font-size:15px; } }
 /* ── 三级层次、低强调气泡、稳定内容列 ── */
 /* 内容列宽度由 .conversation-panel 的 --wb-content-width 统一负责。 */

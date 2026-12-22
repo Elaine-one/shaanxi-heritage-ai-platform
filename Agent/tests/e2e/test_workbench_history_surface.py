@@ -153,14 +153,19 @@ def test_history_actions_keep_rows_readable_and_restore_preferences(tmp_path):
             }""")
             card = page.locator(".agent-question")
             footer = card.locator(".agent-question-actions")
-            confirm = footer.get_by_role("button", name="确认并继续")
+            confirm = footer.locator(".agent-question-confirm")
             stop = footer.get_by_role("button", name="停止本次处理")
             progress = footer.locator(".agent-question-progress")
-            playwright.expect(progress).to_have_text("已填写 0/4")
-            playwright.expect(confirm).to_be_disabled()
-            for choice in ("渭南市", "5 天", "自驾", "3 人"):
+            playwright.expect(progress).to_have_text("已填写 0/4 · 还有 4 题未答")
+            playwright.expect(confirm).to_have_text("下一题")
+            playwright.expect(confirm).to_be_enabled()
+            playwright.expect(card.locator(".agent-question-tab")).to_have_count(4)
+            for index, choice in enumerate(("渭南市", "5 天", "自驾", "3 人")):
                 card.get_by_role("button", name=choice, exact=True).tap()
-            playwright.expect(progress).to_be_hidden()
+                if index < 3:
+                    confirm.tap()
+            playwright.expect(confirm).to_have_text("确认并继续")
+            playwright.expect(progress).to_have_text("已填写 4/4")
             playwright.expect(confirm).to_be_enabled()
             assert abs(confirm.bounding_box()["y"] - stop.bounding_box()["y"]) < 2
             footer.screenshot(path=tmp_path / "ask-footer-mobile.png")

@@ -21,7 +21,17 @@ function extractFunction(source, name) {
   const marker = `function ${name}(`;
   const start = source.indexOf(marker);
   assert.notEqual(start, -1, `${name} must exist`);
-  const open = source.indexOf('{', start);
+  // 函数签名可能带默认对象参数（options = {}）：先配对参数括号，再找函数体。
+  let parenDepth = 0;
+  let open = -1;
+  for (let i = source.indexOf('(', start); i < source.length; i += 1) {
+    if (source[i] === '(') parenDepth += 1;
+    if (source[i] === ')') {
+      parenDepth -= 1;
+      if (parenDepth === 0) { open = source.indexOf('{', i); break; }
+    }
+  }
+  assert.notEqual(open, -1, `${name} must have a body`);
   let depth = 0;
   let quote = null;
   let escaped = false;
@@ -72,12 +82,25 @@ function workbenchOpen(helpers) {
   const source = fs.readFileSync(
     path.join(root, 'frontend/js/pages/agent-workbench.js'), 'utf8');
   const code = extractFunction(source, 'openRunStream');
-  return vm.runInNewContext(`(${code})`, {
+  const timers = [];
+  const open = vm.runInNewContext(`(${code})`, {
     window: { C71SseStream: helpers },
     EventSource: FakeEventSource,
     STREAM_ERROR_LIMIT: 8,
     API_BASE: '/api/v1',
+    setTimeout: (fn) => {
+      timers.push(fn);
+      return timers.length;
+    },
+    clearTimeout: () => {},
   });
+  open.flushTimers = () => {
+    while (timers.length) {
+      const fn = timers.shift();
+      fn();
+    }
+  };
+  return open;
 }
 
 function counters() {
@@ -121,16 +144,23 @@ test('workbench: native error reaches onLost instead of closing silently', () =>
   assert.equal(es.closed, true);
 });
 
-test('workbench: transient native error reconnects without closing', () => {
+test('workbench: transient native error reconnects with updated cursor', () => {
   const open = workbenchOpen(loadHelpers());
   const { value, handlers } = counters();
   open('run-2', handlers);
   const es = FakeEventSource.last;
+  es.readyState = FakeEventSource.OPEN;
+  es.emit('content_delta', { data: '{"text":"a"}', lastEventId: '5' });
   es.readyState = FakeEventSource.CONNECTING;
   es.emit('error', { type: 'error' });
   es.onerror({ type: 'error' });
   assert.deepEqual(value, { error: 0, lost: 0, reconnect: 1, done: 0 });
-  assert.equal(es.closed, false);
+  assert.equal(es.closed, true);
+  open.flushTimers();
+  const reconnected = FakeEventSource.last;
+  assert.notEqual(reconnected, es);
+  assert.ok(reconnected.url.includes('after_event_id=5'), reconnected.url);
+  assert.equal(reconnected.closed, false);
 });
 
 test('workbench: named error frame is handled once and not by onerror', () => {

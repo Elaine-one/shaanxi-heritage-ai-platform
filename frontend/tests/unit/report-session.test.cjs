@@ -194,19 +194,23 @@ test('unified submit guard prevents double submit and second run', () => {
   session.endSend(entry);
 });
 
-test('progress phrases use user semantics without internal names', () => {
+test('progress phrases use business stages without internal names', () => {
   const cases = {
     prepare_travel_report: '正在整理攻略…',
     begin_report_task: '正在整理攻略…',
-    replace_itinerary_days: '正在核对行程安排…',
-    update_activity: '正在核对行程安排…',
-    lookup_travel_route: '正在核对交通…',
-    amap_maps_direction_walking: '正在核对交通…',
-    lookup_travel_weather: '正在查询天气…',
-    fetch_webpage: '正在阅读原文…',
-    internet_search: '正在查阅资料…',
-    query_heritage_graph: '正在查阅非遗资料…',
-    get_favorites: '正在读取你的收藏…',
+    replace_itinerary_days: '正在完善行程安排…',
+    update_activity: '正在完善行程安排…',
+    start_planning: '正在确认出行需求…',
+    update_draft: '正在确认出行需求…',
+    lookup_travel_route: '正在核查交通衔接…',
+    amap_maps_direction_walking: '正在核查交通衔接…',
+    lookup_travel_weather: '正在核实天气信息…',
+    fetch_webpage: '正在核实地点与开放信息…',
+    amap_maps_search_detail: '正在核实地点与开放信息…',
+    internet_search: '正在核实地点与开放信息…',
+    query_heritage_graph: '正在筛选非遗体验…',
+    get_favorites: '正在整理偏好与资料…',
+    load_skill: '正在整理偏好与资料…',
     unknown_internal_name: '正在准备回复…',
     '': '正在准备回复…',
   };
@@ -422,4 +426,111 @@ test('draft report card distinguishes preview, decision and complete states', ()
     delivery: { itinerary_state: 'partial' }, missingDays: [2],
   });
   assert.equal(fallback.readiness, 'partial');
+});
+
+test('waiting/unverified confirmation clears a stale cancelling flag', () => {
+  const entry = session.stateFor(session.createSessionState(), 't-cancel');
+  session.beginRun(entry, 'run-c');
+  session.markRunCancelling(entry, 'run-c');
+  assert.deepEqual(session.entryStatusView(entry), {kind: 'stopping', label: '正在停止'});
+  assert.equal(session.canStop(entry), false);
+  session.markRunUnverified(entry, 'run-c');
+  assert.equal(entry.cancelling, false);
+  assert.equal(session.canStop(entry), true);
+  assert.equal(session.entryStatusLabel(entry), '处理中');
+  session.markRunCancelling(entry, 'run-c');
+  session.markRunWaiting(entry, 'run-c');
+  assert.equal(entry.cancelling, false);
+  assert.equal(session.entryStatusLabel(entry), '待回答');
+});
+
+test('report snapshot model unifies generation, view, update and version actions', () => {
+  const action = {working_revision_id: 'rev-2', requirements_version: 3,
+    delivery: {can_generate_report: true}};
+  const saved = {
+    operation_id: 'op-saved', status: 'saved', assessment: 'partial',
+    report_version: 2, content_url: '/api/v1/artifacts/a2/content',
+    source_revision_id: 'rev-2',
+  };
+  const base = {
+    workingRevisionId: 'rev-2', reportAction: action,
+    delivery: {can_generate_report: true, report_readiness: 'complete'},
+  };
+
+  const current = session.reportSnapshotModel({...base, latest: saved});
+  assert.equal(current.kind, 'saved_current');
+  assert.equal(current.primary.action, 'view');
+  assert.equal(current.primary.label, '查看攻略');
+  assert.equal(current.secondary.action, 'generate');
+  assert.equal(current.secondary.label, '生成新版本');
+
+  const outdated = session.reportSnapshotModel({
+    ...base, latest: {...saved, source_revision_id: 'rev-1'},
+  });
+  assert.equal(outdated.kind, 'saved_outdated');
+  assert.equal(outdated.outdated, true);
+  assert.equal(outdated.primary.action, 'generate');
+  assert.equal(outdated.primary.label, '更新攻略');
+  assert.equal(outdated.secondary.action, 'view');
+  assert.equal(outdated.secondary.label, '查看当前攻略');
+
+  const blocked = session.reportSnapshotModel({
+    ...base, latest: {...saved, source_revision_id: 'rev-1'},
+    reportAction: null,
+    delivery: {can_generate_report: false, blockers: [{code: 'requirements_changed'}]},
+  });
+  assert.equal(blocked.kind, 'saved_outdated_blocked');
+  assert.equal(blocked.primary.label, '查看攻略');
+  assert.equal(blocked.primary.action, 'view');
+  assert.equal(blocked.secondary, null);
+
+  const generating = session.reportSnapshotModel({
+    ...base, latest: {operation_id: 'op-open', status: 'open', run: {status: 'running'}},
+  });
+  assert.equal(generating.kind, 'generating');
+  assert.equal(generating.primary, null);
+  assert.match(generating.headline, /正在生成攻略/);
+
+  const regenerating = session.reportSnapshotModel({
+    ...base, latest: {
+      operation_id: 'op-open-prev', status: 'open', run: {status: 'running'},
+      last_saved: {
+        artifact_id: 'a2', report_version: 2, assessment: 'partial',
+        source_revision_id: 'rev-2', content_url: '/api/v1/artifacts/a2/content',
+      },
+    },
+  });
+  assert.equal(regenerating.kind, 'generating');
+  assert.equal(regenerating.primary, null);
+  assert.equal(regenerating.contentUrl, '/api/v1/artifacts/a2/content');
+  assert.equal(regenerating.secondary.action, 'view');
+  assert.equal(regenerating.secondary.label, '查看上一份攻略');
+
+  const failedWithSaved = session.reportSnapshotModel({
+    ...base,
+    latest: {operation_id: 'op-failed-saved', status: 'failed', last_saved: {
+      artifact_id: 'a2', report_version: 2, assessment: 'partial',
+      source_revision_id: 'rev-2', content_url: '/api/v1/artifacts/a2/content'}},
+  });
+  assert.equal(failedWithSaved.kind, 'failed_with_saved');
+  assert.equal(failedWithSaved.primary.label, '重新生成攻略');
+  assert.equal(failedWithSaved.secondary.label, '查看已有攻略');
+
+  const failedNoSaved = session.reportSnapshotModel({
+    ...base, latest: {operation_id: 'op-failed', status: 'failed'},
+  });
+  assert.equal(failedNoSaved.kind, 'failed');
+  assert.equal(failedNoSaved.primary.action, 'generate');
+
+  const none = session.reportSnapshotModel({...base, latest: null});
+  assert.equal(none.kind, 'none');
+  assert.equal(none.primary.label, '生成攻略');
+
+  const noAction = session.reportSnapshotModel({
+    ...base, latest: null, reportAction: null,
+    delivery: {can_generate_report: false, blockers: [{code: 'requirements_changed'}]},
+  });
+  assert.equal(noAction.kind, 'blocked');
+  assert.equal(noAction.primary, null);
+  assert.equal(noAction.blockers.length, 1);
 });

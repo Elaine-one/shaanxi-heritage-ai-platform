@@ -43,7 +43,18 @@ def workbench():
             (2, "手作与乡土艺术", "农民画体验", "户县农民画博物馆"),
             (3, "古城漫步与返程", "古城参观", "韩城古城"),
         ]
-    ], "delivery": {"can_generate_report": True, "state_label": "行程已保存"}}
+    ], "findings": [
+        {"code": "route_unmeasured", "category": "verification", "day_index": 1,
+         "message": "第 1 天「咸阳到西安」尚无有效路线测量依据"},
+        {"code": "opening_unverified", "category": "verification", "day_index": 2,
+         "message": "第 2 天「农民画体验」场馆是否开放尚未核实"},
+    ], "delivery": {
+        "can_generate_report": True, "state_label": "行程已保存",
+        "report_readiness": "complete",
+        "issue_counts": {"pending_count": 0, "route_unmeasured_count": 1,
+                         "verification_count": 1},
+        "advisories": [{"label": "1 段交通路线未测量"}],
+    }}
 
     def respond(route):
         request = route.request
@@ -174,11 +185,13 @@ def test_switching_detaches_stream_and_restores_waiting_state(workbench, tmp_pat
     page.set_viewport_size({"width": 390, "height": 844})
     page.locator(".agent-question").screenshot(path=tmp_path / "questions-mobile.png")
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    # 单选互斥，多选并存；样式调整不得损坏选择语义。
+    # 单选互斥，多选并存；批量卡逐题展示，样式调整不得损坏选择语义。
     rows = page.locator(".agent-batch-item")
     rows.nth(0).get_by_role("button", name="西安市", exact=True).click()
     rows.nth(0).get_by_role("button", name="咸阳市", exact=True).click()
     api.expect(rows.nth(0).locator('[aria-pressed="true"]')).to_have_count(1)
+    page.locator(".agent-question-confirm").click()
+    api.expect(rows.nth(1)).to_be_visible()
     rows.nth(1).get_by_role("checkbox", name="现场演出", exact=True).click()
     rows.nth(1).get_by_role("checkbox", name="手工技艺体验", exact=True).click()
     api.expect(rows.nth(1).locator('[aria-checked="true"]')).to_have_count(2)
@@ -216,6 +229,33 @@ def test_running_spinner_and_no_recovery_banner(workbench):
     api.expect(status).to_have_count(0, timeout=8000)
 
 
+def test_process_groups_repeated_tool_phases_live(workbench):
+    page, state, api = workbench
+    state["run"] = {"run_id": RUN, "run_kind": "conversation", "status": "running"}
+    page.goto(f"{ORIGIN}/pages/agent-workbench.html?thread={THREAD}")
+    page.wait_for_function("testStreams.length === 1")
+
+    def emit(name, payload):
+        page.evaluate("([name, payload]) => testStreams[0].emit(name, payload)", [name, payload])
+
+    emit("tool_call", {"tool_call_id": "route-1", "name": "lookup_travel_route"})
+    emit("tool_call", {"tool_call_id": "route-2", "name": "lookup_travel_route"})
+    lines = page.locator("#streaming-message .agent-process-tool")
+    api.expect(lines).to_have_count(1)
+    api.expect(lines.first).to_contain_text("正在核查交通衔接… ×2")
+    emit("tool_result", {"tool_call_id": "route-1", "name": "lookup_travel_route", "ok": True})
+    emit("tool_result", {"tool_call_id": "route-2", "name": "lookup_travel_route", "ok": True})
+    api.expect(lines.first).to_have_text("核查交通衔接 ×2")
+    emit("tool_call", {"tool_call_id": "graph-1", "name": "query_heritage_graph"})
+    emit("tool_call", {"tool_call_id": "graph-2", "name": "query_heritage_graph"})
+    emit("tool_call", {"tool_call_id": "graph-3", "name": "query_heritage_graph"})
+    api.expect(lines).to_have_count(2)
+    api.expect(lines.nth(1)).to_contain_text("正在筛选非遗体验… ×3")
+    emit("tool_call", {"tool_call_id": "edit-1", "name": "update_activity"})
+    api.expect(lines).to_have_count(3)
+    api.expect(lines.nth(2)).to_contain_text("正在完善行程安排…")
+
+
 def test_tool_progress_reuses_the_same_status_line_without_layout_drift(workbench):
     page, state, api = workbench
     state["run"] = {"run_id": RUN, "run_kind": "conversation", "status": "running"}
@@ -237,7 +277,7 @@ def test_tool_progress_reuses_the_same_status_line_without_layout_drift(workbenc
         assert abs(before["x"] - bounds["x"]) < 1
         assert abs(before["y"] - bounds["y"]) < 1
     api.expect(page.locator("#streaming-message .activity-row")).to_have_count(0)
-    api.expect(hint).to_have_text("正在整理回复…")
+    api.expect(hint).to_contain_text("正在整理回复…")
 
 
 def test_markdown_headings_render_during_stream_and_history_reload(workbench, tmp_path):
@@ -282,7 +322,8 @@ def test_process_is_live_expandable_then_collapsed_after_answer_and_reload(workb
     emit("tool_call", {"tool_call_id": "weather", "name": "lookup_travel_weather"})
     process = page.locator("#streaming-message .agent-process")
     api.expect(process).to_have_attribute("open", "")
-    api.expect(process.locator(".thinking-row")).to_have_attribute("open", "")
+    # 运行期只有一条过程折叠行，不再嵌套第二条“思考”折叠行。
+    api.expect(process.locator(".thinking-row")).to_have_count(0)
     api.expect(process).to_contain_text(preface.strip())
     api.expect(page.locator("#streaming-message .streaming-text")).not_to_contain_text(preface.strip())
     process.locator(":scope > summary").click()
@@ -356,6 +397,22 @@ def test_report_actions_and_readable_snapshot(workbench, tmp_path):
     assert download.value.suggested_filename == DOWNLOAD_NAME, state.get("download_headers")
     snapshot = page.locator("#report-panel-snapshot")
     api.expect(snapshot).to_be_visible()
+    api.expect(snapshot.locator(".ph-plan-snapshot-title")).to_have_text("咸阳市出发 · 3日行程")
+    api.expect(snapshot.locator(".ph-plan-snapshot-meta")).to_contain_text("咸阳市")
+    api.expect(snapshot.locator(".ph-plan-snapshot-status-line")).to_contain_text("3 天行程已安排")
+    api.expect(snapshot.locator(".ph-plan-snapshot-status-line")).to_contain_text("2 项信息待核实")
+    api.expect(snapshot.locator(".ph-plan-working-day-index")).to_have_text(["01", "02", "03"])
+    api.expect(snapshot.locator(".ph-plan-day-risk")).to_have_count(2)
+    risk = snapshot.locator(".ph-plan-snapshot-risk")
+    api.expect(risk).not_to_have_attribute("open", "")
+    api.expect(risk.locator(".ph-plan-snapshot-risk-total")).to_have_text("2 项")
+    risk.locator("summary").click()
+    api.expect(risk.locator(".ph-plan-risk-group")).to_have_count(2)
+    api.expect(risk).to_contain_text("未测量交通 · 1 项")
+    api.expect(risk).to_contain_text("待核实 · 1 项")
+    api.expect(snapshot.locator(".ph-plan-snapshot-report-state")).to_contain_text("攻略已保存")
+    api.expect(snapshot.locator(".ph-plan-snapshot-generate").nth(0)).to_have_text("查看攻略")
+    api.expect(snapshot.locator(".ph-plan-snapshot-generate").nth(1)).to_have_text("生成新版本")
     api.expect(snapshot.locator(".ph-plan-working-day[open]")).to_have_count(1)
     conditions = snapshot.locator(".ph-plan-conditions")
     api.expect(conditions).not_to_have_attribute("open", "")
@@ -372,6 +429,9 @@ def test_report_actions_and_readable_snapshot(workbench, tmp_path):
         page.get_by_role("button", name="下载已保存 HTML", exact=True).click()
     assert viewer_download.value.suggested_filename == DOWNLOAD_NAME
     page.locator("#report-panel-back").click()
+    # 从快照进入的报告，返回按来源回到快照；再显式进入跨 Thread 的规划列表。
+    api.expect(page.locator("#report-panel-snapshot")).to_be_visible()
+    page.locator("#report-panel-list-link").click()
     report = page.locator(".ph-reports-item").first
     api.expect(report.locator(".ph-reports-item-title")).to_have_text("咸阳市出发 · 3日行程")
     api.expect(report.locator(".ph-reports-summary")).not_to_have_attribute("open", "")
@@ -391,7 +451,8 @@ def test_report_actions_and_readable_snapshot(workbench, tmp_path):
     runs = [r for r in state["requests"] if r[0] == "POST" and r[1].endswith("/runs")]
     assert len(runs) == 1
     assert runs[0][2]["report_action"] == {
-        "purpose": "draft", "expected_revision_id": "revision-1", "expected_draft_version": 1,
+        "purpose": "draft", "expected_revision_id": "revision-1",
+        "expected_draft_version": 1, "style": None,
     }
 
 
@@ -403,12 +464,12 @@ def test_report_conflict_refreshes_the_source_before_another_click(workbench):
     page.locator("#message-input").fill("正在编辑下一条消息")
     card.get_by_role("button", name="生成新版本").click()
     api.expect(page.get_by_text("行程或出行条件已更新，请刷新规划后再生成攻略。")).to_be_visible()
-    api.expect(card.get_by_text("行程已有修改", exact=False)).to_be_visible()
+    api.expect(card.get_by_text("行程或出行条件", exact=False)).to_be_visible()
     api.expect(card.get_by_role("button", name="查看攻略")).to_be_visible()
     api.expect(page.locator("#message-input")).to_have_value("正在编辑下一条消息")
     assert page.evaluate("testStreams.length") == 0
 
-    card.get_by_role("button", name="生成新版本").click()
+    card.get_by_role("button", name="更新攻略").click()
     page.wait_for_function("testStreams.length === 1")
     actions = [body["report_action"] for method, path, body in state["requests"]
                if method == "POST" and path.endswith("/runs")]

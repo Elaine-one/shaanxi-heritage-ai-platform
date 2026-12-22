@@ -1,8 +1,9 @@
 /*
  * canonical 非遗对话工作台。
  *
- * Thread 与 Transcript 是唯一对话历史来源。前端只在 URL 中保存当前 thread，
- * 从不把消息正文写入 localStorage/sessionStorage；旧 floating assistant 也不参与此链路。
+ * Thread 与 Transcript 是唯一对话历史来源。前端只在 URL 中保存当前 thread；
+ * 对话正文不写入浏览器存储，仅按用户与 Thread 保存未发送的输入草稿与
+ * 阅读位置（登出时清理），避免共享设备跨账号泄漏。
  */
 (function () {
     'use strict';
@@ -60,7 +61,7 @@
                 credentials: 'include',
             });
         } catch (_) {
-            throw new CanonicalRequestError('暂时无法连接，请稍后重试，请稍后重试。', 0, 'NETWORK_UNAVAILABLE');
+            throw new CanonicalRequestError('暂时无法连接，请稍后重试。', 0, 'NETWORK_UNAVAILABLE');
         }
 
         if (!response.ok) {
@@ -91,6 +92,7 @@
         const c71 = { state: window.C71Session.createSessionState() };
         const elements = {
             threadList: document.getElementById('thread-list'),
+            loadMoreThreads: document.getElementById('load-more-threads'),
             threadActions: document.getElementById('thread-actions'),
             renameAction: document.getElementById('thread-action-rename'),
             pinAction: document.getElementById('thread-action-pin'),
@@ -110,6 +112,7 @@
             input: document.getElementById('message-input'),
             inputCount: document.getElementById('input-count'),
             send: document.getElementById('send-button'),
+            scrollToBottom: document.getElementById('scroll-to-bottom-button'),
             root: document.querySelector('.agent-workbench'),
             sidebarToggle: document.getElementById('sidebar-toggle'),
             railNew: document.getElementById('rail-new'),
@@ -132,6 +135,9 @@
             reportPanelList: document.getElementById('report-panel-list'),
             reportPanelViewer: document.getElementById('report-panel-viewer'),
             reportPanelFrame: document.getElementById('report-panel-frame'),
+            reportFrameState: document.getElementById('report-panel-frame-state'),
+            reportFrameMessage: document.getElementById('report-panel-frame-message'),
+            reportRetry: document.getElementById('report-panel-retry'),
             reportPanelToggle: document.getElementById('report-panel-toggle'),
             /* 输入区上方的报告卡（查看/更新/下载；报告操作不在
                输入框区域堆按钮，卡片只承载成果入口）。 */
@@ -143,15 +149,20 @@
         };
         const state = {
             activeThreadId: null, running: false, threads: [],
+            threadsNextCursor: null, threadsLoading: false,
             transcriptThreadId: null,
             activeRunId: null, cancelling: false,
             // 正在做「权威核对」的恢复订阅：同一条断流链只允许一次，
             // 避免恢复失败后自己再触发恢复而无限重试。
             reconciling: false,
             answeredQuestions: new Set(), pendingQuestionKey: null,
+            pendingInteractionId: null,
             snapshotAutoOpenedFor: new Set(),
             planningPanelSignals: new Set(),
             reportRefreshEpoch: 0,
+            reportFrameEpoch: 0,
+            reportFrameController: null,
+            reportFrameCleanup: null,
             reportOperation: null,
             reportOperationThreadId: null,
             // 发送键形态：'send'（↑ 发送）/ 'waiting'（请求在途、尚无
@@ -239,13 +250,31 @@
 
         /* 唯一的选择权声明点：activeThreadId、URL 与代际同时推进。 */
         function claimThread(threadId) {
-            if (state.activeThreadId !== threadId) {
+            const previousThreadId = state.activeThreadId;
+            // 空会话（无 thread）里已输入的草稿属于“下一条要发的消息”：
+            // 新建/选中首个 Thread 时迁移过去，而不是被空草稿覆盖。
+            const carryDraft = previousThreadId === null && threadId
+                ? elements.input.value : '';
+            if (previousThreadId !== threadId) {
+                writeInputDraft(previousThreadId, elements.input.value);
+                saveScrollPosition(previousThreadId);
                 state.streamBinding?.detach();
                 resetReportPanelForThreadSwitch();
             }
             selectionEpoch += 1;
             state.reportRefreshEpoch += 1;
+            state.reconciling = false;
+            state.cancelling = false;
             state.activeThreadId = threadId;
+            if (previousThreadId !== threadId) {
+                if (carryDraft && !readInputDraft(threadId)) {
+                    writeInputDraft(threadId, carryDraft);
+                }
+                restoreInputDraft(threadId);
+                // 空态草稿已迁移到首个 Thread：清掉 __new__ 槽，避免下次
+                // 以空态进入工作台时把已发送的旧文本重新填回输入框。
+                if (previousThreadId === null && threadId) writeInputDraft(null, '');
+            }
             updateUrl(threadId);
             syncConversationTitle();
             return selectionEpoch;
@@ -273,17 +302,38 @@
            原先是一个发送钮 + 一个独立的「取消生成」文字钮，窄屏下后者会
            被挤成两行。 */
         function setSendMode(mode) {
+            // 取消中是不可被等待/停止覆盖的独立状态；只有权威终态或显式
+            // 复位 state.cancelling 后才能退出。
+            if (state.cancelling && mode !== 'cancelling') return;
             state.sendMode = mode;
             const stop = mode === 'stop';
-            elements.send.disabled = mode === 'waiting';
+            const cancelling = mode === 'cancelling';
+            elements.send.disabled = mode === 'waiting' || cancelling;
             elements.send.classList.toggle('is-stop', stop);
-            elements.send.title = stop ? '停止生成' : '发送';
-            elements.send.setAttribute('aria-label', stop ? '停止生成' : '发送');
+            elements.send.classList.toggle('is-cancelling', cancelling);
+            elements.send.title = cancelling ? '正在取消…' : (stop ? '停止生成' : '发送');
+            elements.send.setAttribute('aria-label', elements.send.title);
             const icon = document.createElement('i');
-            icon.className = stop ? 'fa-solid fa-stop'
-                : (mode === 'waiting' ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-arrow-up');
+            icon.className = (cancelling || mode === 'waiting')
+                ? 'fa-solid fa-circle-notch fa-spin'
+                : (stop ? 'fa-solid fa-stop' : 'fa-solid fa-arrow-up');
             icon.setAttribute('aria-hidden', 'true');
             elements.send.replaceChildren(icon);
+        }
+
+        function reportActionsBusy() {
+            return !!(state.running || state.cancelling || state.pendingQuestion);
+        }
+
+        /* 生成类入口（报告卡/规划面板）在运行期间统一禁用：快照轮询或
+           报告刷新可能在运行中重绘按钮，不能让它变成可重复触发状态。 */
+        function syncReportEntryAvailability() {
+            const busy = reportActionsBusy();
+            document.querySelectorAll('[data-report-generate="1"]').forEach((button) => {
+                button.disabled = busy;
+                button.classList.toggle('is-busy-blocked', busy);
+                button.title = busy ? '当前对话正在处理中，请稍候' : (button.dataset.idleTitle || '');
+            });
         }
 
         function setBusy(busy) {
@@ -292,6 +342,7 @@
                由共享会话条目的 beginRun/markRunUnverified/endRun 管理。 */
             state.running = busy;
             setSendMode(busy ? 'waiting' : 'send');
+            syncReportEntryAvailability();
         }
 
         function runEntry(threadId = state.activeThreadId) {
@@ -305,12 +356,14 @@
             else window.C71Session.beginRun(entry, runId);
             if (state.activeThreadId === threadId) {
                 state.running = true;
+                state.cancelling = false;
                 state.activeRunId = runId;
                 // 断流后的再次核对不把「未核实」改写成「运行中」：订阅还没
                 // 建立，这不是新的权威状态。连通后由流的 onOpen 转回。
                 if (!reclaim) state.executionState = 'running';
                 setSendMode('stop');
             }
+            syncReportEntryAvailability();
             renderThreads();
         }
 
@@ -328,6 +381,7 @@
                 state.executionState = stateName;
                 setSendMode('stop');
             }
+            syncReportEntryAvailability();
             renderThreads();
         }
 
@@ -343,11 +397,13 @@
                     && (!runId || state.activeRunId === runId
                         || state.activeRunId == null)) {
                 state.running = false;
+                state.cancelling = false;
                 state.activeRunId = null;
                 state.executionState = null;
                 setSendMode('send');
                 elements.input.disabled = false;
             }
+            syncReportEntryAvailability();
             renderThreads();
         }
 
@@ -357,6 +413,8 @@
            「未核实」，不伪造终态，也不在同一链上反复重试。 */
         function acceptStreamLoss(threadId, runId, error) {
             const waiting = error?.code === 'STREAM_LOST_WAITING';
+            // 断流不是取消结果：清掉“正在取消”的转圈，回到可重试的停止入口。
+            if (state.activeThreadId === threadId) state.cancelling = false;
             markRunUnverifiedFor(threadId, runId,
                 waiting ? 'waiting_for_user' : 'unverified');
             if (state.activeThreadId !== threadId) return;
@@ -376,15 +434,76 @@
             }
         }
 
-        function messageListNearBottom() {
+        function isNarrowLayout() {
+            return typeof window.matchMedia === 'function'
+                && window.matchMedia('(max-width: 820px)').matches;
+        }
+
+        /* 窄屏滚动容器是页面本身（body/documentElement），桌面才是
+           .message-list 内部滚动。跟随、回到底部与阅读位置统一走这里，
+           避免窄屏把 scrollTop 写给不滚动的元素导致三项能力同时失效。 */
+        function scrollDriver() {
+            if (isNarrowLayout()) {
+                const root = document.scrollingElement || document.documentElement;
+                return {
+                    top: () => Number(window.scrollY ?? root.scrollTop ?? 0),
+                    height: () => root.scrollHeight,
+                    client: () => window.innerHeight || root.clientHeight || 0,
+                    setTop: (top, smooth) => {
+                        if (typeof window.scrollTo === 'function') {
+                            window.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+                        } else {
+                            root.scrollTop = top;
+                        }
+                    },
+                };
+            }
             const list = elements.messageList;
-            return list.scrollHeight - list.scrollTop - list.clientHeight < 96;
+            return {
+                top: () => (list ? list.scrollTop : 0),
+                height: () => (list ? list.scrollHeight : 0),
+                client: () => (list ? list.clientHeight : 0),
+                setTop: (top, smooth) => {
+                    if (!list) return;
+                    if (typeof list.scrollTo === 'function') {
+                        list.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+                    } else {
+                        list.scrollTop = top;
+                    }
+                },
+            };
+        }
+
+        function messageListNearBottom() {
+            const driver = scrollDriver();
+            return driver.height() - driver.top() - driver.client() < 96;
+        }
+
+        /* 上翻阅读时显示「回到底部」；接近底部自动跟随新内容（deepseek-harness
+           ChatView 的 followingTail / toBottom 模式）。 */
+        function updateScrollToBottomButton() {
+            if (!elements.scrollToBottom || !elements.messageList) return;
+            const driver = scrollDriver();
+            const scrollable = driver.height() - driver.client() > 96;
+            elements.scrollToBottom.hidden = !scrollable || messageListNearBottom();
         }
 
         /* 只在用户本来就贴近底部时跟随新内容；用户上翻阅读时不抢滚动。 */
         function scrollMessagesToBottom() {
-            if (!messageListNearBottom()) return;
-            elements.messageList.scrollTop = elements.messageList.scrollHeight;
+            if (!messageListNearBottom()) {
+                updateScrollToBottomButton();
+                return;
+            }
+            const driver = scrollDriver();
+            driver.setTop(driver.height(), false);
+            updateScrollToBottomButton();
+        }
+
+        function jumpMessagesToBottom() {
+            if (!elements.messageList) return;
+            const driver = scrollDriver();
+            driver.setTop(driver.height(), true);
+            updateScrollToBottomButton();
         }
 
         /* 问答原貌（按需查看）：用持久化 provenance 逐题对应——
@@ -419,7 +538,10 @@
             const details = document.createElement('details');
             details.className = 'ask-lookup';
             const summary = document.createElement('summary');
-            summary.textContent = '查看当时的问题与选项';
+            // 历史里的 Ask 以“已确认的 N 项条件”收拢展示：主气泡保留第一条
+            // 提问与合并答案，逐题选项/原文按需展开，不把多题逐条铺开。
+            summary.textContent = questions.length > 1
+                ? `查看已确认的 ${questions.length} 项条件` : '查看当时的问题与选项';
             details.append(summary);
             items.forEach((item, index) => {
                 const block = document.createElement('div');
@@ -472,6 +594,29 @@
             return details;
         }
 
+        async function copyTextToClipboard(text) {
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                }
+            } catch (_) { /* 回退到 execCommand */ }
+            try {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', '');
+                area.style.position = 'fixed';
+                area.style.opacity = '0';
+                document.body.append(area);
+                area.select();
+                const ok = document.execCommand('copy');
+                area.remove();
+                return ok;
+            } catch (_) {
+                return false;
+            }
+        }
+
         function messageElement(message, { answered = false, answers = null, fallbackAnswer = '' } = {}) {
             const role = String(message.role || 'assistant').toLowerCase();
             const isUser = role === 'user';
@@ -519,7 +664,40 @@
                 ? `你 · ${formatTime(message.created_at)}`
                 : isNotice ? `系统通知 · ${formatTime(message.created_at)}`
                     : `非遗助手 · ${formatTime(message.created_at)}`;
-            body.append(content, meta);
+            const metaRow = document.createElement('div');
+            metaRow.className = 'message-meta-row';
+            metaRow.append(meta);
+            if (!isNotice && rawContent) {
+                const copy = document.createElement('button');
+                copy.type = 'button';
+                copy.className = 'message-copy';
+                copy.title = '复制消息';
+                copy.setAttribute('aria-label', '复制消息');
+                copy.innerHTML = '<i class="fa-solid fa-copy" aria-hidden="true"></i>';
+                let copying = false;
+                let timer = null;
+                copy.addEventListener('click', async () => {
+                    if (copying) return;
+                    copying = true;
+                    const ok = await copyTextToClipboard(rawContent);
+                    copying = false;
+                    copy.classList.toggle('is-copied', ok);
+                    copy.title = ok ? '已复制' : '复制失败';
+                    copy.setAttribute('aria-label', copy.title);
+                    copy.innerHTML = ok
+                        ? '<i class="fa-solid fa-check" aria-hidden="true"></i>'
+                        : '<i class="fa-solid fa-copy" aria-hidden="true"></i>';
+                    if (timer) clearTimeout(timer);
+                    timer = setTimeout(() => {
+                        copy.classList.remove('is-copied');
+                        copy.title = '复制消息';
+                        copy.setAttribute('aria-label', '复制消息');
+                        copy.innerHTML = '<i class="fa-solid fa-copy" aria-hidden="true"></i>';
+                    }, 1500);
+                });
+                metaRow.append(copy);
+            }
+            body.append(content, metaRow);
             if (!isUser && !isNotice && message.provenance?.presentation) {
                 applyPresentation(body, content, rawContent, message.provenance.presentation);
             }
@@ -532,13 +710,13 @@
                     .forEach(item => process.tool(item, true));
                 if (typeof presentation.thinking === 'string' && presentation.thinking) {
                     const thinking = buildThinkingRow();
+                    thinking.row.open = false;
                     thinking.body.textContent = presentation.thinking;
                     thinking.preview.textContent = presentation.thinking_truncated
-                        ? '部分内容已省略' : '';
+                        ? '查看思考过程 · 部分内容已省略' : '查看思考过程';
                     process.body.prepend(thinking.row);
                 }
                 process.finish(presentation.status || 'failed', presentation.elapsed_ms);
-                process.root.open = true;
                 body.append(process.root);
             }
             wrapper.append(avatar, body);
@@ -562,8 +740,10 @@
             (Array.isArray(presentation.tools) ? presentation.tools : []).forEach(item => process.tool(item, true));
             if (typeof presentation.thinking === 'string' && presentation.thinking) {
                 const thinking = buildThinkingRow();
+                thinking.row.open = false;
                 thinking.body.textContent = presentation.thinking;
-                thinking.preview.textContent = presentation.thinking_truncated ? '部分内容已省略' : '';
+                thinking.preview.textContent = presentation.thinking_truncated
+                    ? '查看思考过程 · 部分内容已省略' : '查看思考过程';
                 process.body.prepend(thinking.row);
             }
             if (window.AssistantMarkdown) {
@@ -585,6 +765,13 @@
         }
 
         function renderTranscript(rawMessages) {
+            const pendingInteractionId = state.pendingInteractionId
+                ? String(state.pendingInteractionId) : null;
+            const visibleMessages = pendingInteractionId
+                ? (rawMessages || []).filter((message) => !(
+                    message?.provenance?.kind === 'interaction_question'
+                    && String(message.provenance.interaction_id || '') === pendingInteractionId))
+                : (rawMessages || []);
             // 逐题答案映射取自**合并前**的原始消息（共享模块，Node 可测）：
             // 展示合并只保留首条 question_id，合并后建映射会把合并文本
             // 全挂到第一题。
@@ -602,8 +789,22 @@
                         `${message.run_id}:${provenance.interaction_id}`);
                 }
             });
-            const messages = mergeInteractionAnswers(rawMessages);
-            const existing = Array.from(elements.transcript.children);
+            const messages = mergeInteractionAnswers(visibleMessages);
+            const existing = Array.from(elements.transcript.children).filter((node) => {
+                // 等待气泡只是挂起态占位；权威 Transcript 到达后由正式问答
+                // 消息替代，不能作为历史残留。
+                if (node.dataset.waitingBubble === '1') {
+                    node.remove();
+                    return false;
+                }
+                // 待回答的问题由输入区 Ask 卡唯一呈现；消息流不再重复显示。
+                if (pendingInteractionId
+                        && node.dataset.interactionId === pendingInteractionId) {
+                    node.remove();
+                    return false;
+                }
+                return true;
+            });
             const transcriptReset = state.transcriptThreadId !== state.activeThreadId;
             if (transcriptReset) {
                 elements.transcript.replaceChildren();
@@ -689,8 +890,16 @@
             });
             Array.from(elements.transcript.children).slice(ordered.length).forEach(node => node.remove());
             if (transcriptReset) {
-                elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                const savedScroll = readScrollPosition(state.activeThreadId);
+                const driver = scrollDriver();
+                if (savedScroll && !savedScroll.atBottom) {
+                    const maxTop = Math.max(0, driver.height() - driver.client());
+                    driver.setTop(Math.min(savedScroll.top, maxTop), false);
+                } else {
+                    driver.setTop(driver.height(), false);
+                }
             }
+            updateScrollToBottomButton();
         }
 
         let threadAction = null;
@@ -824,6 +1033,7 @@
                 empty.className = 'thread-empty';
                 empty.textContent = '还没有历史对话。可以从右侧开始提问。';
                 elements.threadList.replaceChildren(empty);
+                syncThreadLoadMore();
                 return;
             }
             const pinnedRows = [];
@@ -891,15 +1101,53 @@
             if (menuThreadId) focusThreadControl(menuThreadId);
             else if (focusedRow) focusThreadControl(focusedRow.dataset.threadId,
                 activeControl.classList.contains('thread-item') ? 'thread-item' : 'thread-actions-trigger');
+            syncThreadLoadMore();
         }
 
-        async function loadThreads() {
-            setConnection('checking', '正在加载历史');
-            const response = await canonicalRequest('/threads?limit=50');
-            const payload = await response.json();
-            state.threads = Array.isArray(payload.threads) ? payload.threads : [];
-            renderThreads();
-            setConnection('ready', '已连接');
+        function syncThreadLoadMore() {
+            const button = elements.loadMoreThreads;
+            if (!button) return;
+            button.hidden = !state.threadsNextCursor;
+            button.disabled = state.threadsLoading;
+            button.textContent = state.threadsLoading ? '正在加载…' : '加载更多历史对话';
+        }
+
+        async function loadThreads({ append = false } = {}) {
+            if (append && (!state.threadsNextCursor || state.threadsLoading)) return;
+            if (append) {
+                state.threadsLoading = true;
+                syncThreadLoadMore();
+            } else {
+                setConnection('checking', '正在加载历史');
+            }
+            try {
+                const query = new URLSearchParams({ limit: '50' });
+                if (append) query.set('cursor', state.threadsNextCursor);
+                const response = await canonicalRequest('/threads?' + query.toString());
+                const payload = await response.json();
+                const incoming = Array.isArray(payload.threads) ? payload.threads : [];
+                if (append) {
+                    const seen = new Set(state.threads.map(item => item.thread_id));
+                    state.threads = state.threads.concat(
+                        incoming.filter(item => !seen.has(item.thread_id)));
+                } else {
+                    state.threads = incoming;
+                }
+                state.threadsNextCursor = payload.next_cursor || null;
+                renderThreads();
+                if (!append) setConnection('ready', '已连接');
+            } catch (error) {
+                if (append) {
+                    setNotice(userErrorText(error, '加载更多历史对话失败，请稍后重试。'), true);
+                } else {
+                    throw error;
+                }
+            } finally {
+                if (append) {
+                    state.threadsLoading = false;
+                    syncThreadLoadMore();
+                }
+            }
         }
 
         function syncConversationTitle() {
@@ -910,6 +1158,9 @@
             elements.title.textContent = title;
             elements.title.title = title;
             document.title = title + ' · 非遗工作台';
+            if (state.reportPanelView === 'snapshot' && elements.reportPanel && !elements.reportPanel.hidden) {
+                window.HeritagePlanningDraft?.bindSnapshot?.(elements.reportPanelSnapshot);
+            }
         }
 
         async function refreshBackgroundRuns() {
@@ -1045,18 +1296,37 @@
             const canGenerate = !!reportAction;
             // 更新/重出攻略继承当前已保存报告的呈现风格；动作未显式
             // 指定风格时不把已选的杂志风退回默认专业手册。
-            const requestReport = (text) => sendMessage(text, {
-                reportAction: reportAction && model?.style && !reportAction.style
-                    ? { ...reportAction, style: model.style }
-                    : reportAction,
-            });
+            const requestReport = (text, button) => {
+                if (reportActionsBusy()) return;
+                // 同步锁住按钮：requestReport 的微任务尚未进入运行态时，
+                // 连续点击不得排队触发第二次报告生成/更新。
+                if (button) {
+                    button.disabled = true;
+                    button.classList.add('is-busy-blocked');
+                }
+                Promise.resolve(sendMessage(text, {
+                    reportAction: reportAction && model?.style && !reportAction.style
+                        ? { ...reportAction, style: model.style }
+                        : reportAction,
+                })).catch(error => {
+                    setNotice(userErrorText(error, '请求未能完成，请稍后重试。'), true);
+                }).finally(() => syncReportEntryAvailability());
+            };
             box.replaceChildren();
             // 后端是唯一判定：没有「可生成」资格时不出现生成入口；但若有
             // 明确的阻塞原因（如需求已更新、工作稿需重校验），要显示原因，
             // 否则用户看不到卡片、也不知道为什么不能生成。
             if (!model && !canGenerate) {
                 const blockers = delivery?.blockers || [];
-                if (!blockers.length) { box.hidden = true; return; }
+                // 尚无工作稿/报告时，不把“还没有当前行程”的占位阻塞
+                // 当作错误卡提前占在消息流里；其它可操作阻塞仍如实显示。
+                const onlyMissingRevision = blockers.length
+                    && blockers.every(item => item && item.code === 'working_revision_missing');
+                if (!blockers.length
+                        || (onlyMissingRevision && !options.workingRevisionId && !latest)) {
+                    box.hidden = true;
+                    return;
+                }
                 box.hidden = false;
                 box.replaceChildren();
                 const blocked = document.createElement('p');
@@ -1107,11 +1377,13 @@
                 generate.type = 'button';
                 generate.className = 'ph-plan-button' + (card.secondary ? ' is-secondary' : '');
                 generate.textContent = card.buttonText;
-                generate.disabled = state.running;
+                generate.dataset.reportGenerate = '1';
+                generate.dataset.idleTitle = generate.title || '';
+                generate.disabled = reportActionsBusy();
                 generate.addEventListener('click', () => {
                     // 对话里呈现的是用户自己的动作；机器任务说明走结构化
                     // report_action，不再代发一段内部流程描述。
-                    requestReport(card.prompt);
+                    requestReport(card.prompt, generate);
                 });
                 actions.append(generate);
                 box.append(actions);
@@ -1123,7 +1395,7 @@
             if (model.outdated) {
                 const outdated = document.createElement('p');
                 outdated.className = 'c71-report-advisory';
-                outdated.textContent = '行程已有修改；这份攻略保留的是之前的安排。';
+                outdated.textContent = '行程或出行条件在报告后有更新；这份攻略保留的是之前的安排。';
                 box.append(outdated);
             }
             if (!canGenerate && delivery?.blockers?.length) {
@@ -1171,15 +1443,21 @@
                 const update = document.createElement('button');
                 update.type = 'button';
                 update.className = 'ph-plan-button is-ghost c71-report-regenerate';
-                update.textContent = model.saved ? '生成新版本' : '重新生成攻略';
-                update.title = '根据当前行程重新生成并保存一版攻略，已保存的版本会保留。';
-                update.disabled = state.running;
+                update.textContent = model.saved
+                    ? (model.outdated ? '更新攻略' : '生成新版本') : '重新生成攻略';
+                update.title = model.outdated
+                    ? '行程或出行条件有更新，按当前行程生成并保存新一版攻略，原版本保留。'
+                    : '根据当前行程重新生成并保存一版攻略，已保存的版本会保留。';
+                update.dataset.reportGenerate = '1';
+                update.dataset.idleTitle = update.title;
+                update.disabled = reportActionsBusy();
                 update.addEventListener('click', () => {
-                    requestReport(model.saved ? '根据最新行程更新攻略' : '帮我生成攻略');
+                    requestReport(model.saved ? '根据最新行程更新攻略' : '帮我生成攻略', update);
                 });
                 actions.append(update);
             }
             box.append(actions);
+            syncReportEntryAvailability();
             if (canGenerate && model.saved) {
                 const hint = document.createElement('p');
                 hint.className = 'c71-report-action-note';
@@ -1274,7 +1552,6 @@
            保持 waiting——没有 run_id 的取消请求只会打到 /runs/null/cancel。 */
         function setStopAction(active) {
             if (active) {
-                state.cancelling = false;
                 setSendMode('stop');
             } else if (state.sendMode === 'stop') {
                 setSendMode(state.running ? 'waiting' : 'send');
@@ -1307,6 +1584,7 @@
                     : status === 'running' || status === 'queued' ? 'running'
                     : 'unknown');
             if (kind === 'completed' || kind === 'failed' || kind === 'cancelled') {
+                if (state.activeThreadId === threadId) state.cancelling = false;
                 endRunFor(threadId, runId);
                 if (state.activeThreadId !== threadId) return kind;
                 setStopAction(false);
@@ -1348,15 +1626,12 @@
             const runId = state.activeRunId;
             if (!runId || state.cancelling) return;
             state.cancelling = true;
-            // 置为「正在取消」：禁用 + 转圈，不提前伪造已取消。固定文案
-            // 落在 title/aria-label 上（键内仍只有图标，无文字节点）。
-            elements.send.disabled = true;
-            elements.send.title = '正在取消…';
-            elements.send.setAttribute('aria-label', '正在取消…');
-            const icon = document.createElement('i');
-            icon.className = 'fa-solid fa-circle-notch fa-spin';
-            icon.setAttribute('aria-hidden', 'true');
-            elements.send.replaceChildren(icon);
+            window.C71Session.markRunCancelling?.(runEntry(threadId), runId);
+            if (state.activeThreadId === threadId) {
+                setNotice('正在停止当前处理…', false);
+                setSendMode('cancelling');
+                renderThreads();
+            }
             try {
                 const response = await canonicalRequest(`/runs/${encodeURIComponent(runId)}/cancel`, {
                     method: 'POST', body: JSON.stringify({}),
@@ -1365,18 +1640,21 @@
                 // 取消响应与终态事件来自同一 Run owner。等待作答时订阅可能
                 // 已结束，响应中的终态同样应释放提问卡与发送守卫。
                 if (['completed', 'failed', 'cancelled'].includes(snapshot.status)) {
+                    if (state.activeThreadId === threadId) state.cancelling = false;
                     await applyAuthoritativeStatus(threadId, runId, snapshot.status);
                     return;
                 }
-                // 取消收敛是异步的：终态帧到达后由流程统一恢复。若订阅已
-                // 断（unverified），响应成功但终态帧永远不到，必须有界核对，
-                // 不能停在「正在取消」。
-                if (state.executionState === 'unverified') {
+                // 取消收敛是异步的：终态帧到达后由流程统一恢复。若当前
+                // 没有可送达终态帧的订阅（断流未核实 / 等待态恢复路径），
+                // 必须有界核对，不能停在「正在取消」。
+                const needsReconcile = state.executionState === 'unverified'
+                    || state.executionState === 'waiting_for_user';
+                if (needsReconcile) {
+                    if (state.activeThreadId === threadId) state.cancelling = false;
                     const status = await fetchRunStatus(runId);
                     const kind = await applyAuthoritativeStatus(threadId, runId, status);
                     if (kind === 'running' || kind === 'waiting' || kind === 'unknown') {
                         if (state.activeThreadId === threadId) {
-                            state.cancelling = false;
                             setSendMode('stop');
                             setNotice(kind === 'unknown'
                                 ? '取消请求已发送，任务状态未核实；可刷新查看。'
@@ -1427,30 +1705,13 @@
             elements.welcome.hidden = true;
             // 用户主动发出的消息必须进入视野，不因上翻阅读被留在视口外。
             elements.messageList.scrollTop = elements.messageList.scrollHeight;
+            updateScrollToBottomButton();
         }
 
         // ── /过程折叠行（对齐 deepseek-harness）─────────────
         // 思考与参考来源共用同一行形态：26px 行高、13px 低对比文字、无边框，
-        // 默认折叠；折叠时用"末段首行"作预览（流式中带渐隐+呼吸动画），
-        // 整行可点展开。摘要取"最后一个非空段落的非空首行"——思考常以
-        // 空行分段，末段未完成的换行不该把预览刷成空白。
-        function firstLine(text) {
-            const lines = String(text || '').split('\n');
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (trimmed) return trimmed;
-            }
-            return '';
-        }
-
-        function firstLineOfLastParagraph(text) {
-            const paragraphs = String(text || '').split(/\n\s*\n/);
-            for (let i = paragraphs.length - 1; i >= 0; i -= 1) {
-                const line = firstLine(paragraphs[i]);
-                if (line) return line;
-            }
-            return '';
-        }
+        // 默认折叠；流式期间只显示“思考中…”，不暴露原始思考正文，展开后
+        // 才可查看全文。
 
         function buildThinkingRow() {
             const row = document.createElement('details');
@@ -1478,13 +1739,6 @@
             return { row, preview, dot, body };
         }
 
-        // 预览为空（思考尚无完整行）时收起圆点，不让行上留一个孤零的“·”。
-        function setThinkingPreview(bubble, line) {
-            if (!bubble?.thinkingPreview) return;
-            bubble.thinkingPreview.textContent = line;
-            if (bubble.thinkingDot) bubble.thinkingDot.style.display = line ? '' : 'none';
-        }
-
         // 工具活动的固定文案（对齐 deepseek-harness 的
         // “正在读取文件/正在搜索网页”活动行）：只映射成人类可读类别，
         // 不显示工具注册名等内部标识。
@@ -1508,20 +1762,13 @@
             body.className = 'message-body';
             const sourcesBox = document.createElement('div');
             sourcesBox.className = 'sources-box';
-            // /思考折叠行——默认折叠（对齐 deepseek-harness），
-            // 靠末段首行预览 + 呼吸动画表达进行中。首个增量到达前整行隐藏
-            // （AGENT_STREAM_THINKING=0 时服务端不投影，不留空行）。
-            const thinking = buildThinkingRow();
-            thinking.row.classList.add('is-running');
-            thinking.row.style.display = 'none';
-            // 执行阶段共用下方唯一状态行，不为工具调用新增一行。
+            // 运行期只保留一条过程折叠行（工具/阶段状态），不再嵌套第二条
+            // 思考折叠行；思考内容在终态由 insertSettledThinking 归档展示。
             const content = document.createElement('div');
             content.className = 'message-content streaming-text';
             const process = processView();
             const hint = process.summary;
             setStreamingHint(hint, '正在回复…');
-            // 固定在正文下方的同一行，只换文案；思考折叠块是独立信息。
-            process.body.prepend(thinking.row);
             body.append(process.root, content, sourcesBox);
             wrapper.append(avatar, body);
             elements.transcript.append(wrapper);
@@ -1529,8 +1776,6 @@
             scrollMessagesToBottom();
             return {
                 content, hint, sourcesBox, raw: '',
-                thinkingRow: thinking.row, thinkingPreview: thinking.preview,
-                thinkingDot: thinking.dot, thinkingBody: thinking.body,
                 inflightCalls: new Map(), process, pendingText: '',
             };
         }
@@ -1591,6 +1836,12 @@
             const node = bubble.content.closest('.message');
             if (!node || !node.isConnected) return;
             const content = bubble.raw ?? bubble.content.textContent;
+            // 挂起等答时 Ask 卡是唯一呈现：没有真实助手正文的占位气泡
+            // （只有过程/思考）直接移除，避免与 Ask 卡形成双头像/双提示。
+            if (status === 'waiting_for_user' && !String(content || '').trim()) {
+                node.remove();
+                return;
+            }
             const hasProcess = !!node.querySelector('.agent-process-tool, .agent-process-commentary')
                 || !!node.querySelector('.thinking-text')?.textContent;
             if (!content && !hasProcess) { node.remove(); return; }
@@ -1610,6 +1861,8 @@
                 } else bubble.hint?.remove();
             }
             node.dataset.transcriptRole = 'assistant';
+            if (status === 'waiting_for_user') node.dataset.waitingBubble = '1';
+            else delete node.dataset.waitingBubble;
             // dataset 存源文本（流式渲染后 textContent 是渲染近似，
             // 不能回写覆盖源文本语义）。
             node.dataset.transcriptContent = content;
@@ -1622,6 +1875,11 @@
             }
             const activity = node.querySelector('.activity-row');
             if (activity) activity.style.display = 'none';
+        }
+
+        function removeWaitingBubbles() {
+            document.querySelectorAll('#transcript .message[data-waiting-bubble="1"]')
+                .forEach((node) => node.remove());
         }
 
         // 流式节流增量 Markdown 渲染：~100ms 合并一帧，重跑统一渲染
@@ -1659,21 +1917,32 @@
 
         // 打开单条 Run 的事件流。返回 close 函数供取消/终态外收尾。
         // 处理器契约：onDelta/onProgress/onSources/onDone/onError/onInteraction/onOpen/onReconnecting/onLost。
-        function openRunStream(runId, handlers) {
-            const source = new EventSource(`${API_BASE}/runs/${encodeURIComponent(runId)}/events`);
-            let lastEventId = 0;
+        function openRunStream(runId, handlers, options = {}) {
+            let lastEventId = Math.max(0, Number(options.afterEventId) || 0);
             let errorStreak = 0;
             let closed = false;
+            let source = null;
+            let reconnectTimer = null;
+            let stableTimer = null;
             const streamErrorLimit = Math.max(
                 1, Number(window.__C71_STREAM_ERROR_LIMIT) || STREAM_ERROR_LIMIT);
+            const setTimer = (fn, ms) => (
+                typeof setTimeout === 'function' ? setTimeout(fn, ms) : null);
+            const clearTimer = (timer) => {
+                if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+            };
             const close = () => {
                 if (closed) return;
                 closed = true;
-                source.close();
+                clearTimer(reconnectTimer);
+                clearTimer(stableTimer);
+                reconnectTimer = null;
+                stableTimer = null;
+                try { source?.close(); } catch (_) { /* ignore */ }
+                source = null;
             };
             // 服务器命名帧是 MessageEvent（有 data）；原生网络错误是无 data 的
-            // Event——两者同名 "error"。分类与关闭决策统一走共享 helpers，
-            // 原生错误必须留给 onerror 做有界重连/停连，不能在这里先 close。
+            // Event——两者同名 "error"。分类与关闭决策统一走共享 helpers。
             const isNamedErrorFrame = (event) => (
                 window.C71SseStream?.isNamedErrorFrame(event)
                 ?? (typeof event?.data === 'string')
@@ -1698,82 +1967,121 @@
                 const id = Number(event.lastEventId);
                 if (!Number.isFinite(id) || id <= lastEventId) return null;
                 lastEventId = id;
+                errorStreak = 0;
+                handlers.onEventId?.(id);
                 try {
                     const value = JSON.parse(event.data);
                     return value && typeof value === 'object' ? value : null;
                 } catch (_) { return null; }
             };
-            source.addEventListener('content_delta', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onDelta?.(payload);
-            });
-            source.addEventListener('thinking_delta', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onThinkingDelta?.(payload);
-            });
-            source.addEventListener('progress', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onProgress?.(payload);
-            });
-            source.addEventListener('tool_call', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onToolCall?.(payload);
-            });
-            source.addEventListener('tool_result', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onToolResult?.(payload);
-            });
-            source.addEventListener('sources', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onSources?.(payload);
-            });
-            // 模型经 ask_user 发起结构化提问，Run 挂起等答。
-            source.addEventListener('interaction_request', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onInteraction?.(payload);
-            });
-            // 保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
-            source.addEventListener('report_saved', (event) => {
-                const payload = accept(event);
-                if (payload) handlers.onReportSaved?.(payload);
-            });
-            source.addEventListener('done', (event) => {
-                if (closed) return;
-                const payload = accept(event);
-                close();
-                if (payload) handlers.onDone?.(payload);
-                else handlers.onLost?.();  // malformed/duplicate terminal: reconcile, never hang
-            });
-            source.addEventListener('error', (event) => {
-                if (closed) return;
-                // Native transport errors have no data; onerror below owns them.
-                if (!isNamedErrorFrame(event)) return;
-                const payload = accept(event);
-                close();
-                if (payload) handlers.onError?.(payload);
-                else handlers.onLost?.();
-            });
-            source.onopen = () => {
-                errorStreak = 0;
-                if (!closed) handlers.onOpen?.();
+            const scheduleReconnect = () => {
+                if (closed || reconnectTimer) return;
+                const delay = Math.min(1200, 120 * errorStreak);
+                const timer = setTimer(() => {
+                    if (reconnectTimer === timer) reconnectTimer = null;
+                    if (!closed) connect();
+                }, delay);
+                reconnectTimer = timer;
             };
-            source.onerror = (event) => {
-                // Server error frames are MessageEvents with data; the named
-                // listener handles them once. This branch is transport-only.
-                if (isNamedErrorFrame(event)) return;
-                errorStreak += 1;
-                const action = nativeErrorAction({
-                    closed, readyState: source.readyState,
-                    errorStreak, limit: streamErrorLimit,
+            const connect = () => {
+                if (closed) return;
+                clearTimer(stableTimer);
+                stableTimer = null;
+                // 每次重连都新建 EventSource 并携带最新游标：浏览器原生自动重连
+                // 会同时发送 Last-Event-ID 与 URL 里旧的 after_event_id，两者不
+                // 一致时服务端按契约 422 拒绝，导致续传路径实际失效。
+                const cursorQuery = lastEventId > 0 ? `?after_event_id=${lastEventId}` : '';
+                const activeSource = new EventSource(
+                    `${API_BASE}/runs/${encodeURIComponent(runId)}/events${cursorQuery}`);
+                source = activeSource;
+                const current = () => !closed && source === activeSource;
+                const bind = (type, handler) => {
+                    activeSource.addEventListener(type, (event) => {
+                        if (!current()) return;
+                        handler(event);
+                    });
+                };
+                bind('content_delta', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onDelta?.(payload);
                 });
-                if (action === 'ignore') return;
-                if (action === 'lost') {
+                bind('thinking_delta', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onThinkingDelta?.(payload);
+                });
+                bind('progress', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onProgress?.(payload);
+                });
+                bind('tool_call', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onToolCall?.(payload);
+                });
+                bind('tool_result', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onToolResult?.(payload);
+                });
+                bind('sources', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onSources?.(payload);
+                });
+                // 模型经 ask_user 发起结构化提问，Run 挂起等答。
+                bind('interaction_request', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onInteraction?.(payload);
+                });
+                // 保存完成后刷新报告卡；迟到重复帧已被 lastEventId 去重。
+                bind('report_saved', (event) => {
+                    const payload = accept(event);
+                    if (payload) handlers.onReportSaved?.(payload);
+                });
+                bind('done', (event) => {
+                    const payload = accept(event);
                     close();
-                    handlers.onLost?.();
-                    return;
-                }
-                handlers.onReconnecting?.();
+                    if (payload) handlers.onDone?.(payload);
+                    else handlers.onLost?.();  // malformed/duplicate terminal: reconcile, never hang
+                });
+                bind('error', (event) => {
+                    // Native transport errors have no data; onerror below owns them.
+                    if (!isNamedErrorFrame(event)) return;
+                    const payload = accept(event);
+                    close();
+                    if (payload) handlers.onError?.(payload);
+                    else handlers.onLost?.();
+                });
+                activeSource.onopen = () => {
+                    if (!current()) return;
+                    handlers.onOpen?.();
+                    // 连接稳定存活 1s 才清零连续错误计数：服务端“建立即关闭”
+                    // 的坏流不会因 onopen 重置计数而无限重连。
+                    clearTimer(stableTimer);
+                    stableTimer = setTimer(() => {
+                        if (current()) errorStreak = 0;
+                    }, 1000);
+                };
+                activeSource.onerror = (event) => {
+                    if (!current()) return;
+                    // Server error frames are MessageEvents with data; the named
+                    // listener handles them once. This branch is transport-only.
+                    if (isNamedErrorFrame(event)) return;
+                    errorStreak += 1;
+                    const action = nativeErrorAction({
+                        closed, readyState: activeSource.readyState,
+                        errorStreak, limit: streamErrorLimit,
+                    });
+                    if (action === 'ignore') return;
+                    if (action === 'lost') {
+                        close();
+                        handlers.onLost?.();
+                        return;
+                    }
+                    handlers.onReconnecting?.();
+                    try { activeSource.close(); } catch (_) { /* ignore */ }
+                    source = null;
+                    scheduleReconnect();
+                };
             };
+            connect();
             return close;
         }
 
@@ -1797,7 +2105,12 @@
             state.pendingQuestion?.destroy();
             state.pendingQuestion = null;
             state.pendingQuestionKey = null;
+            state.pendingInteractionId = null;
+            elements.root?.classList.remove('has-pending-question');
             if (elements.interactionCardBox) elements.interactionCardBox.replaceChildren();
+            // 输入框在待答期间被隐藏；恢复显示后按真实宽度重算高度，
+            // 避免隐藏态 scrollHeight=0 把多行草稿压成单行。
+            autosizeInput();
         }
 
         // 渲染 ask_user 交互卡：问题 + 选项（单选点选即答/多选勾选后提交）
@@ -1806,11 +2119,21 @@
         // getBusy()（恢复路径标记运行态）。
         function renderInteractionCard(runId, payload, callbacks = {}) {
             if (!elements.interactionCardBox) return;
-            markRunUnverifiedFor(state.activeThreadId, runId, 'waiting_for_user');
             const key = runId + ':' + payload.interaction_id;
             if (state.answeredQuestions.has(key) || state.pendingQuestionKey === key) return;
+            markRunUnverifiedFor(state.activeThreadId, runId, 'waiting_for_user');
             dismissInteractionCard();
             state.pendingQuestionKey = key;
+            state.pendingInteractionId = payload.interaction_id || null;
+            elements.root?.classList.add('has-pending-question');
+            if (state.pendingInteractionId) {
+                // 消息流中同一条待回答提问交给输入区 Ask 卡唯一呈现。
+                Array.from(elements.transcript.children).forEach((node) => {
+                    if (node.dataset.interactionId === String(state.pendingInteractionId)) {
+                        node.remove();
+                    }
+                });
+            }
         state.pendingQuestion = window.AgentInteraction.mount({
             container: elements.interactionCardBox, payload,
             onSubmit: (answer, meta) => submitInteractionAnswer(
@@ -1837,6 +2160,14 @@
                     state.answeredQuestions.add(key);
                     state.pendingQuestionKey = null;
                     state.pendingQuestion = null;
+                    state.pendingInteractionId = null;
+                    elements.root?.classList.remove('has-pending-question');
+                    // 答案已被服务端接受：旧的等待占位立即失效，恢复运行后
+                    // 显示真实的流式状态（只清等待相关提示，不误伤其他错误）。
+                    removeWaitingBubbles();
+                    if ((elements.notice?.textContent || '').includes('等待你的回答')) {
+                        setNotice('');
+                    }
                     // 答案已被服务端接受；输入框立即恢复可编辑（ canEdit
                     // 恒真）。此前这里置 true 后无人复位，Run 结束后输入框
                     // 会一直锁死，直到刷新页面。
@@ -1905,16 +2236,42 @@
             } else {
                 setSendMode('send');
             }
-            const annex = elements.interactionCardBox.closest('.composer-annex');
-            if (annex) annex.scrollTop = annex.scrollHeight;
-            if (!elements.input.disabled) elements.input.focus();
+            // 待回答时 Ask 卡内联在消息流末尾并接管输入区（主输入框隐藏）；
+            // 新卡出现后滚到可见位置，焦点进入卡片内当前题的可交互控件。
+            // 窄屏页面整体滚动（message-list 不内部滚动），必须按卡片位置
+            // 滚动视口，否则长对话里新卡可能在视口外且输入区已隐藏。
+            const cardBox = elements.interactionCardBox;
+            const narrow = typeof window.matchMedia === 'function'
+                && window.matchMedia('(max-width: 820px)').matches;
+            if (narrow && cardBox && typeof cardBox.scrollIntoView === 'function') {
+                const rect = cardBox.getBoundingClientRect();
+                const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+                if (!viewportHeight || rect.top < 0 || rect.bottom > viewportHeight) {
+                    cardBox.scrollIntoView({ block: 'end', behavior: 'auto' });
+                }
+            } else if (elements.messageList) {
+                elements.messageList.scrollTop = elements.messageList.scrollHeight;
+                updateScrollToBottomButton();
+            }
+            // 焦点进入卡片内当前题的可交互控件。
+            const focusTarget = elements.interactionCardBox.querySelector(
+                '.agent-batch-item:not([hidden]) .agent-question-custom-input:not([disabled]), '
+                + '.agent-question-single-item .agent-question-custom-input:not([disabled]), '
+                + '.agent-batch-item:not([hidden]) .agent-question-option:not([disabled]), '
+                + '.agent-question-single-item .agent-question-option:not([disabled])');
+            if (focusTarget && typeof focusTarget.focus === 'function') {
+                focusTarget.focus({ preventScroll: true });
+            } else if (!elements.input.disabled) {
+                elements.input.focus({ preventScroll: true });
+            }
         }
 
         // 订阅一条 Run 直到终态。error 终态也 resolve（带 payload），只有
         // 连接层停连才 reject——调用方据此区分"服务端失败"与"连接中断"。
         function streamRun(runId, persistedOutputEnd = 0, lostRetries = 0,
-                           threadId = null, initialBubble = null) {
+                           threadId = null, initialBubble = null, options = {}) {
             threadId = threadId || state.activeThreadId;
+            let replayCursor = Math.max(0, Number(options.afterEventId) || 0);
             let binding;
             function revealPlanningSurface(phase) {
                 if (state.activeThreadId !== threadId) return;
@@ -1941,11 +2298,20 @@
                 let thinkingLastAt = 0;
                 let lastSources = [];
                 const startedAt = Date.now();
+                // 等用户回答 Ask 的时间不计入“已用时”：挂起期间暂停计时，
+                // 提交答案恢复后继续累计，与后端 presentation.elapsed_ms 同口径。
+                let waitingStartedAt = 0;
+                let waitingPausedMs = 0;
+                const elapsedMs = () => {
+                    const now = Date.now();
+                    const waitingNow = waitingStartedAt ? now - waitingStartedAt : 0;
+                    return Math.max(0, now - startedAt - waitingPausedMs - waitingNow);
+                };
                 let currentHint = '正在回复…';
                 const hintWithElapsed = (text) => {
                     const elapsed = window.AgentProcess?.duration
-                        ? window.AgentProcess.duration(Date.now() - startedAt)
-                        : `${Math.max(0, Math.floor((Date.now() - startedAt) / 1000))} 秒`;
+                        ? window.AgentProcess.duration(elapsedMs())
+                        : `${Math.max(0, Math.floor(elapsedMs() / 1000))} 秒`;
                     return `${text} · 已用时 ${elapsed}`;
                 };
                 const setActiveHint = (text) => {
@@ -1975,6 +2341,7 @@
                     onReportSaved: () => {
                         revealPlanningSurface('report');
                         refreshReportCard(threadId);
+                        window.HeritagePlanningDraft?.sync(threadId).catch(showCanonicalError);
                         window.PlanningReports?.refresh();
                     },
                     onToolResult: (payload) => {
@@ -2002,20 +2369,14 @@
                         scrollMessagesToBottom();
                     },
                     onThinkingDelta: (payload) => {
-                        // /思考流式增量（AGENT_STREAM_THINKING=true
-                        // 时服务端才投影）；折叠行只更新末段首行预览，不强制
-                        // 展开（对齐 deepseek-harness：默认折叠，点开才看全文）。
+                        // 思考流式增量只累计（终态归档为可展开的思考行）；
+                        // 运行期共用外层过程状态行，避免嵌套双折叠/双 spinner。
                         if (!bubble || typeof payload.text !== 'string' || !payload.text) return;
                         thinkingText += payload.text;
                         const now = Date.now();
                         if (!thinkingFirstAt) thinkingFirstAt = now;
                         thinkingLastAt = now;
-                        if (bubble.thinkingRow && bubble.thinkingRow.style.display === 'none') {
-                            bubble.thinkingRow.style.display = '';
-                            bubble.thinkingRow.open = true;
-                        }
-                        setThinkingPreview(bubble, firstLineOfLastParagraph(thinkingText));
-                        bubble.thinkingBody.textContent = thinkingText;
+                        if (!bubble.raw && !bubble.inflightCalls.size) setActiveHint('正在思考…');
                         scrollMessagesToBottom();
                     },
                     onDelta: (payload) => {
@@ -2036,6 +2397,9 @@
                         }
                     },
                     onInteraction: (payload) => {
+                        // 历史事件回放不得把已作答的交互重新投影成等待态。
+                        const interactionKey = runId + ':' + (payload?.interaction_id || '');
+                        if (state.answeredQuestions.has(interactionKey)) return;
                         window.C71Session.markRunWaiting(runEntry(threadId), runId);
                         renderThreads();
                         if (state.activeThreadId !== threadId) return;
@@ -2058,8 +2422,13 @@
                         }
                         preserveStreamingBubble(bubble, {status: 'waiting_for_user'});
                         bubble = null;
+                        if (!waitingStartedAt) waitingStartedAt = Date.now();
                         renderInteractionCard(runId, payload, {
                             onAnswered: () => {
+                                if (waitingStartedAt) {
+                                    waitingPausedMs += Date.now() - waitingStartedAt;
+                                    waitingStartedAt = 0;
+                                }
                                 bubble = appendStreamingBubble();
                                 setActiveHint('正在继续…');
                             },
@@ -2079,6 +2448,7 @@
                         // 的再次核对只是核对，不算回到运行中。
                         if (threadId && state.activeThreadId === threadId
                                 && state.activeRunId === runId) {
+                            markConnectedFor(threadId);
                             const entry = runEntry(threadId);
                             if (entry && entry.activeRunId === runId) {
                                 window.C71Session.markRunRunning(entry, runId);
@@ -2136,7 +2506,9 @@
                             // bounded, truthful notice below.
                             removeStreamingBubble();
                             try {
-                                resolve(await streamRun(runId, persistedOutputEnd, lostRetries + 1, threadId));
+                                resolve(await streamRun(
+                                    runId, persistedOutputEnd, lostRetries + 1, threadId,
+                                    null, { afterEventId: replayCursor }));
                             } catch (error) {
                                 reject(error);
                             }
@@ -2169,6 +2541,9 @@
                             sources: lastSources,
                         });
                     },
+                }, {
+                    afterEventId: replayCursor,
+                    onEventId: (id) => { replayCursor = id; },
                 });
                 binding = { threadId, runId, detach: () => {
                     closeStream();
@@ -2228,7 +2603,8 @@
             const duration = formatThinkingDuration(durationMs);
             const thinking = buildThinkingRow();
             thinking.row.classList.add('is-settled');
-            thinking.preview.textContent = duration ? `${duration} · ${firstLine(text)}` : firstLine(text);
+            thinking.row.open = false;
+            thinking.preview.textContent = duration ? `${duration} · 查看思考过程` : '查看思考过程';
             thinking.dot.style.display = '';
             thinking.body.textContent = text;
             const processBody = body.querySelector('.agent-process-body');
@@ -2351,11 +2727,12 @@
                 endRunFor(threadId, state.activeRunId);
                 setBusy(false);
                 setStopAction(false);
-                if (hadGuard) {
+                if (hadGuard || force) {
                     try { await loadTranscript(threadId); markConnectedFor(threadId); } catch (_) { /* 保留现状 */ }
                     clearStreamingIndicators();
                     refreshReportCard();
                 }
+                if (!state.pendingQuestionKey) setNotice('');
                 return;
             }
             // 核对期间用户可能已切到别的 Thread：不要再为旧 Thread 订阅或
@@ -2363,14 +2740,22 @@
             if (state.activeThreadId !== threadId) return;
             if (run.status === 'waiting_for_user' && run.pending_interaction) {
                 markRunUnverifiedFor(threadId, run.run_id, 'waiting_for_user');
+                // 已由服务端权威状态确认等待现场：清掉断流/核对期间的
+                // 顶部残留提示，避免「连接中断」与可作答的 Ask 卡同时出现。
+                if (state.activeThreadId === threadId) {
+                    setNotice('');
+                    markConnectedFor(threadId);
+                }
                 setBusy(true);
                 setStopAction(true);
+                const resumeCursor = Math.max(0, Number(run.last_event_id) || 0);
                 renderInteractionCard(run.run_id, run.pending_interaction, {
                     onAnswered: () => {
                         let keep = false;
                         let settled = false;
                         streamRun(run.run_id,
-                                  persistedOutputEnds.get(String(run.run_id)) || 0)
+                                  persistedOutputEnds.get(String(run.run_id)) || 0,
+                                  0, threadId, null, { afterEventId: resumeCursor })
                             .then(async (outcome) => {
                                 settled = true;
                                 if (state.activeThreadId === threadId) {
@@ -2413,6 +2798,7 @@
                     onStale: () => {
                         // 过期卡不保留本地执行占位；按服务端 active-run 重查，
                         // 仍在等待则重建原卡，已终态则释放。
+                        setNotice('');
                         setBusy(false);
                         setStopAction(false);
                         dismissInteractionCard();
@@ -2420,7 +2806,6 @@
                         recoverActiveRun(threadId, { force: true });
                     },
                 });
-                setNotice('助手有一个问题等待你的回答。');
                 return;
             }
             // 从「未核实」再次核对时沿用原状态，不假装已重新连通。
@@ -2619,18 +3004,109 @@
             }
         }
 
+        // 输入草稿按 Thread 持久化：切会话/刷新不丢字；发送成功或清空时清除。
+        function storageOwnerKey() {
+            try {
+                const raw = window.localStorage.getItem('user');
+                if (!raw) return 'anon';
+                const user = JSON.parse(raw) || {};
+                const id = user.id ?? user.username;
+                return id == null || id === '' ? 'anon' : String(id);
+            } catch (_) { return 'anon'; }
+        }
+        function inputDraftKey(threadId) {
+            return 'heritage-workbench-input-draft:' + storageOwnerKey()
+                + ':' + (threadId || '__new__');
+        }
+        function writeInputDraft(threadId, text) {
+            try {
+                const key = inputDraftKey(threadId);
+                if (text) localStorage.setItem(key, String(text));
+                else localStorage.removeItem(key);
+            } catch (_) { /* 存储不可用时仅保留内存态 */ }
+        }
+        function readInputDraft(threadId) {
+            try { return localStorage.getItem(inputDraftKey(threadId)) || ''; }
+            catch (_) { return ''; }
+        }
+        function restoreInputDraft(threadId) {
+            const text = readInputDraft(threadId);
+            elements.input.value = text;
+            elements.inputCount.textContent = `${text.length} / ${MAX_INPUT_LENGTH}`;
+            autosizeInput();
+        }
+        // 阅读位置按 Thread 保存：上翻阅读后切回/刷新仍停在原处；贴底则
+        // 恢复为继续跟随最新消息（学习 deepseek-harness 的 reading 状态）。
+        function scrollPositionKey(threadId) {
+            return 'heritage-workbench-scroll:' + (threadId || '__new__');
+        }
+        function saveScrollPosition(threadId) {
+            if (!threadId || !elements.messageList) return;
+            try {
+                const driver = scrollDriver();
+                localStorage.setItem(scrollPositionKey(threadId), JSON.stringify({
+                    top: Math.max(0, Math.round(driver.top())),
+                    atBottom: messageListNearBottom(),
+                }));
+            } catch (_) { /* 存储不可用不阻断阅读 */ }
+        }
+        let scrollSaveTimer = null;
+        function scheduleSaveScrollPosition(threadId) {
+            if (!threadId) return;
+            if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+            scrollSaveTimer = setTimeout(() => {
+                scrollSaveTimer = null;
+                saveScrollPosition(threadId);
+            }, 160);
+        }
+        function readScrollPosition(threadId) {
+            if (!threadId) return null;
+            try {
+                const saved = JSON.parse(localStorage.getItem(scrollPositionKey(threadId)) || 'null');
+                if (!saved || typeof saved !== 'object') return null;
+                const top = Number(saved.top);
+                if (!Number.isFinite(top) || top < 0) return null;
+                return { top, atBottom: saved.atBottom === true };
+            } catch (_) {
+                return null;
+            }
+        }
         // 输入区自增高：单行起、随输入增高，到 INPUT_MAX_HEIGHT 后容器内滚动。
         function autosizeInput() {
+            if (!elements.input) return;
+            // 待答期间主输入框 display:none：隐藏态量不到真实宽度，写高度
+            // 会把多行草稿压成 0；等 dismissInteractionCard 重新显示后再算。
+            if (elements.input.offsetParent === null) {
+                elements.input.style.height = '';
+                return;
+            }
             elements.input.style.height = 'auto';
             elements.input.style.height = `${Math.min(elements.input.scrollHeight, INPUT_MAX_HEIGHT)}px`;
         }
         // 发送/接管后清空的统一出口：计数与高度一起归位，避免留下一个撑高的空框。
         function clearInput() {
             elements.input.value = '';
+            writeInputDraft(state.activeThreadId, '');
             elements.inputCount.textContent = `0 / ${MAX_INPUT_LENGTH}`;
             autosizeInput();
         }
+        elements.messageList?.addEventListener('scroll', () => {
+            updateScrollToBottomButton();
+            if (state.transcriptThreadId === state.activeThreadId) {
+                scheduleSaveScrollPosition(state.activeThreadId);
+            }
+        }, { passive: true });
+        window.addEventListener('scroll', () => {
+            if (!isNarrowLayout()) return;
+            updateScrollToBottomButton();
+            if (state.transcriptThreadId === state.activeThreadId) {
+                scheduleSaveScrollPosition(state.activeThreadId);
+            }
+        }, { passive: true });
+        elements.scrollToBottom?.addEventListener('click', jumpMessagesToBottom);
+        window.addEventListener('resize', updateScrollToBottomButton);
         elements.input.addEventListener('input', () => {
+            writeInputDraft(state.activeThreadId, elements.input.value);
             elements.inputCount.textContent = `${elements.input.value.length} / ${MAX_INPUT_LENGTH}`;
             autosizeInput();
         });
@@ -2731,6 +3207,8 @@
 
         function closeReportPanel({ restoreFocus = true } = {}) {
             if (!elements.reportPanel || elements.reportPanel.hidden) return;
+            clearReportDownload();
+            clearReportFrameLoad();
             setReportPanelOpen(false, { restoreFocus });
             window.HeritagePlanningDraft?.setSnapshotActive?.(false);
         }
@@ -2878,9 +3356,112 @@
         }
 
         var disposeReportDownload = null;
+        var reportFrameTimer = null;
         function clearReportDownload() {
             if (disposeReportDownload) disposeReportDownload();
             disposeReportDownload = null;
+        }
+        function setReportFrameState(kind, message) {
+            const box = elements.reportFrameState;
+            if (!box) return;
+            if (!kind) {
+                box.hidden = true;
+                box.removeAttribute('data-state');
+                if (elements.reportFrameMessage) elements.reportFrameMessage.textContent = '';
+                return;
+            }
+            box.hidden = false;
+            box.dataset.state = kind;
+            if (elements.reportFrameMessage) elements.reportFrameMessage.textContent = message || '';
+            if (elements.reportRetry) elements.reportRetry.hidden = kind !== 'error';
+        }
+        function clearReportFrameLoad() {
+            state.reportFrameEpoch += 1;
+            if (state.reportFrameController) {
+                try { state.reportFrameController.abort(); } catch (_) { /* ignore */ }
+                state.reportFrameController = null;
+            }
+            if (typeof state.reportFrameCleanup === 'function') {
+                state.reportFrameCleanup();
+                state.reportFrameCleanup = null;
+            }
+            if (reportFrameTimer) {
+                clearTimeout(reportFrameTimer);
+                reportFrameTimer = null;
+            }
+            setReportFrameState(null);
+        }
+        async function loadReportFrame(url) {
+            clearReportFrameLoad();
+            const epoch = state.reportFrameEpoch;
+            setReportFrameState('loading', '正在加载报告…');
+            if (!elements.reportPanelFrame) return;
+            // 先清空旧报告画面，避免加载失败时错误提示下面仍显示上一份报告。
+            elements.reportPanelFrame.src = 'about:blank';
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            state.reportFrameController = controller;
+            let timedOut = false;
+            const abortTimer = controller ? setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+            }, 15000) : null;
+            try {
+                const response = await fetch(url, {
+                    credentials: 'include', cache: 'no-store',
+                    signal: controller ? controller.signal : undefined,
+                });
+                if (epoch !== state.reportFrameEpoch) return;
+                if (!response.ok) {
+                    try { await response.body?.cancel?.(); } catch (_) { /* ignore */ }
+                    setReportFrameState('error', `报告加载失败（${response.status}），请重试。`);
+                    return;
+                }
+                try { await response.body?.cancel?.(); } catch (_) { /* ignore */ }
+            } catch (_) {
+                if (epoch !== state.reportFrameEpoch) return;
+                setReportFrameState('error',
+                    timedOut ? '报告加载超时，请重试。' : '报告加载失败，请重试。');
+                return;
+            } finally {
+                if (abortTimer) clearTimeout(abortTimer);
+                if (state.reportFrameController === controller) state.reportFrameController = null;
+            }
+            if (epoch !== state.reportFrameEpoch) return;
+            const frame = elements.reportPanelFrame;
+            const cleanup = () => {
+                frame.removeEventListener('load', onLoad);
+                frame.removeEventListener('error', onError);
+                if (state.reportFrameCleanup === cleanup) state.reportFrameCleanup = null;
+            };
+            const onLoad = () => {
+                cleanup();
+                if (epoch !== state.reportFrameEpoch) return;
+                if (reportFrameTimer) {
+                    clearTimeout(reportFrameTimer);
+                    reportFrameTimer = null;
+                }
+                setReportFrameState(null);
+            };
+            const onError = () => {
+                cleanup();
+                if (epoch !== state.reportFrameEpoch) return;
+                if (reportFrameTimer) {
+                    clearTimeout(reportFrameTimer);
+                    reportFrameTimer = null;
+                }
+                setReportFrameState('error', '报告加载失败，请重试。');
+            };
+            // 每次导航单独绑定一次性 load/error：旧导航（about:blank 或上一份
+            // 报告）迟到的 load 事件不会提前清掉本次加载的等待/错误态。
+            state.reportFrameCleanup = cleanup;
+            frame.addEventListener('load', onLoad);
+            frame.addEventListener('error', onError);
+            frame.src = url;
+            reportFrameTimer = setTimeout(() => {
+                reportFrameTimer = null;
+                if (epoch !== state.reportFrameEpoch) return;
+                setReportFrameState('error', '报告加载超时，请重试。');
+            }, 15000);
         }
         /* 头部互跳按钮：快照态显示「我的规划列表」；列表态且当前会话有
            草稿时显示「当前会话规划」，让用户主动进入规划快照，而不是只能
@@ -2898,11 +3479,12 @@
 
         function showSnapshot() {
             clearReportDownload();
+            clearReportFrameLoad();
             if (!elements.reportPanelSnapshot) { showReportList(); return; }
             elements.reportPanelViewer.hidden = true;
             if (elements.reportPanelList) elements.reportPanelList.hidden = true;
             elements.reportPanelSnapshot.hidden = false;
-            if (elements.reportPanelTitle) elements.reportPanelTitle.textContent = '规划快照';
+            if (elements.reportPanelTitle) elements.reportPanelTitle.textContent = '我的旅行规划';
             if (elements.reportPanelFrame) elements.reportPanelFrame.removeAttribute('src');
             state.reportPanelView = 'snapshot';
             syncReportPanelNav();
@@ -2911,6 +3493,7 @@
 
         function showReportList() {
             clearReportDownload();
+            clearReportFrameLoad();
             if (!elements.reportPanelViewer) return;
             elements.reportPanelViewer.hidden = true;
             if (elements.reportPanelSnapshot) elements.reportPanelSnapshot.hidden = true;
@@ -2938,7 +3521,9 @@
             }
             // 记录来源视图与 Thread：面板当时落在快照态则返回快照，其余
             // （列表态/面板未开）返回列表；返回与重开都不得跨 Thread。
-            const from = state.reportPanelView === 'snapshot' ? 'snapshot' : 'list';
+            const from = state.reportPanelView === 'report' && state.reportPanelReport
+                ? state.reportPanelReport.from
+                : state.reportPanelView === 'snapshot' ? 'snapshot' : 'list';
             setReportPanelOpen(true);
             if (elements.reportPanelSnapshot) elements.reportPanelSnapshot.hidden = true;
             window.HeritagePlanningDraft?.setSnapshotActive?.(false);
@@ -2947,12 +3532,12 @@
             }
             if (elements.reportPanelList) elements.reportPanelList.hidden = true;
             if (elements.reportPanelViewer) elements.reportPanelViewer.hidden = false;
-            elements.reportPanelFrame.src = url;
             state.reportPanelView = 'report';
             state.reportPanelReport = {
                 url, title: title || '',
                 threadId: state.activeThreadId, from,
             };
+            loadReportFrame(url);
             syncReportPanelNav();
             return true;
         }
@@ -2967,6 +3552,8 @@
             state.reportOperation = null;
             state.reportOperationThreadId = null;
             if (state.reportPanelView === 'report') {
+                clearReportDownload();
+                clearReportFrameLoad();
                 if (elements.reportPanel && !elements.reportPanel.hidden) {
                     showReportList();
                 } else {
@@ -3020,6 +3607,10 @@
 
         elements.reportPanelClose?.addEventListener('click', () => { closeReportPanel(); });
         elements.reportPanelBack?.addEventListener('click', () => { closeReportViewer(); });
+        elements.reportRetry?.addEventListener('click', () => {
+            const report = state.reportPanelReport;
+            if (report?.url) openReport(report.url, report.title);
+        });
         document.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape') return;
             if (!elements.reportPanel || elements.reportPanel.hidden) return;
@@ -3083,7 +3674,7 @@
             event.preventDefault();
             // 停止态下这个按钮是「取消当前生成」，不提交（点击已由下面的
             // click 拦截 preventDefault，这里是二重兜底：回车提交也不误发）。
-            if (state.sendMode === 'stop') return;
+            if (state.sendMode !== 'send') return;
             const text = elements.input.value;
             // 入口即读即清：双击/回车连击不会把同一段文本读两次；
             // 失败回填由 settleRunOutcome 的 retry 路径负责。
@@ -3102,6 +3693,9 @@
         elements.refreshThreads.addEventListener('click', async () => {
             try { await loadThreads(); }
             catch (error) { showCanonicalError(error); }
+        });
+        elements.loadMoreThreads?.addEventListener('click', () => {
+            loadThreads({ append: true }).catch(showCanonicalError);
         });
         // 同一个发送键：停止态下点击走取消，并阻止它提交表单。
         elements.send.addEventListener('click', (event) => {
@@ -3122,7 +3716,11 @@
         // autoLoad:false 避免在 Thread 未定时按"最近草稿"误选）。
         window.HeritagePlanningDraft?.init(
             document.querySelectorAll('[data-ph-plan-panel="1"]'),
-            { autoLoad: false, getThreadId: () => state.activeThreadId },
+            {
+                autoLoad: false,
+                getThreadId: () => state.activeThreadId,
+                isBusy: () => reportActionsBusy(),
+            },
         );
         // 右栏规划快照：渲染委托给规划模块（数据同源），
         // 显隐与轮询启停由本模块的三态切换驱动。
@@ -3158,6 +3756,7 @@
                 else {
                     if (requested) updateUrl(null); // URL 带了已失效的 thread：清掉，避免"URL 有会话、页面是空态"
                     renderTranscript([]);
+                    restoreInputDraft(null);
                     window.HeritagePlanningDraft?.sync(null);
                 }
             } catch (error) {

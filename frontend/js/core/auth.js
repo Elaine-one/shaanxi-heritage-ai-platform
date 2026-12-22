@@ -210,6 +210,30 @@ function getCsrfToken(name = 'csrftoken') {
 /**
  * 用户登出
  */
+function clearWorkbenchLocalDrafts() {
+    try {
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i += 1) {
+            const key = localStorage.key(i);
+            if (key && (key.startsWith('heritage-workbench-input-draft:')
+                    || key.startsWith('heritage-workbench-scroll:'))) {
+                keys.push(key);
+            }
+        }
+        keys.forEach((key) => localStorage.removeItem(key));
+        const sessionKeys = [];
+        for (let i = 0; i < sessionStorage.length; i += 1) {
+            const key = sessionStorage.key(i);
+            if (key && key.startsWith('heritage-agent-question-draft:')) {
+                sessionKeys.push(key);
+            }
+        }
+        sessionKeys.forEach((key) => sessionStorage.removeItem(key));
+    } catch (error) {
+        console.warn('[auth.js] 清理本地草稿失败:', error);
+    }
+}
+
 function logout() {
     fetch('/api/auth/logout/', {
         method: 'POST',
@@ -220,12 +244,14 @@ function logout() {
         credentials: 'include'
     })
     .then(response => {
+        clearWorkbenchLocalDrafts();
         localStorage.removeItem('user');
         // 无论成功与否，都跳转页面，不再使用localStorage
         window.location.href = window.location.pathname.includes('/pages/') ? '../index.html' : 'index.html';
     })
     .catch(error => {
         console.error('登出错误:', error);
+        clearWorkbenchLocalDrafts();
         localStorage.removeItem('user');
         // 即使API调用失败，也跳转页面
         window.location.href = window.location.pathname.includes('/pages/') ? '../index.html' : 'index.html';

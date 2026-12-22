@@ -122,6 +122,7 @@
   function markRunWaiting(entry, runId) {
     if (!entry) return;
     entry.running = true;
+    entry.cancelling = false;
     entry.executionState = 'waiting_for_user';
     if (runId) entry.activeRunId = runId;
   }
@@ -129,6 +130,7 @@
   function markRunUnverified(entry, runId) {
     if (!entry) return;
     entry.running = true;
+    entry.cancelling = false;
     entry.executionState = 'unverified';
     if (runId) entry.activeRunId = runId;
   }
@@ -149,6 +151,14 @@
     if (!entry) return;
     entry.running = true;
     entry.executionState = 'running';
+    entry.cancelling = false;
+    if (runId) entry.activeRunId = runId;
+  }
+
+  function markRunCancelling(entry, runId) {
+    if (!entry) return;
+    entry.running = true;
+    entry.cancelling = true;
     if (runId) entry.activeRunId = runId;
   }
 
@@ -172,6 +182,7 @@
   /* 侧栏状态标记：运行中 / 待回答 / 已保存。 */
   function entryStatusLabel(entry) {
     if (!entry) return null;
+    if (entry.cancelling) return '正在停止';
     if (entry.executionState === 'waiting_for_user') return '待回答';
     if (entry.running) return '处理中';
     return null;
@@ -184,7 +195,8 @@
 
   function entryStatusView(entry) {
     const label = entryStatusLabel(entry);
-    return label ? { label, kind: entry.executionState === 'waiting_for_user' ? 'waiting' : 'running' } : null;
+    return label ? { label, kind: entry.cancelling ? 'stopping'
+      : (entry.executionState === 'waiting_for_user' ? 'waiting' : 'running') } : null;
   }
 
   /* 点击发送 / Enter / 输入法统一走这一个守卫：提交中或运行中一律拒绝，
@@ -199,21 +211,33 @@
     if (entry) entry.submitting = false;
   }
 
-  /* 用户语义进度：不出现工具注册名、技能加载或内部记账词汇。
-     未知过程使用简洁通用状态，绝不显示"正在调用工具/加载技能"。 */
+  /* 用户语义进度：按业务阶段聚合，不出现工具注册名、技能加载或内部记账词汇。
+     同阶段多次工具调用由过程组件合并计数，未知过程使用简洁通用状态。 */
   function progressLabel(toolName) {
     var value = String(toolName || '');
-    if (value === 'ask_user') return '正在向你确认…';
+    if (!value) return '正在准备回复…';
+    if (value === 'ask_user') return '正在等待你的确认…';
+    if (value === 'start_planning' || value === 'update_draft') return '正在确认出行需求…';
     if (value === 'prepare_travel_report' || value === 'begin_report_task') return '正在整理攻略…';
+    if (value === 'save_travel_report') return '正在保存攻略…';
     if (['replace_itinerary_days', 'add_activities', 'update_activity',
-         'remove_activities', 'reorder_activities', 'move_activity',
-         'read_working_draft'].includes(value)) return '正在核对行程安排…';
-    if (value.indexOf('route') >= 0 || value.indexOf('direction') >= 0 || value.indexOf('distance') >= 0) return '正在核对交通…';
-    if (value.indexOf('weather') >= 0) return '正在查询天气…';
-    if (value.indexOf('webpage') >= 0) return '正在阅读原文…';
-    if (value.indexOf('internet') >= 0 || value.indexOf('search') >= 0) return '正在查阅资料…';
-    if (value.indexOf('graph') >= 0 || value.indexOf('knowledge') >= 0 || value.indexOf('heritage') >= 0) return '正在查阅非遗资料…';
-    if (value.indexOf('favorites') >= 0) return '正在读取你的收藏…';
+         'remove_activities', 'reorder_activities', 'move_activity'].includes(value)) {
+      return '正在完善行程安排…';
+    }
+    if (value === 'read_working_draft') return '正在核对当前行程…';
+    if (['read_thread_research', 'get_favorites', 'load_skill', 'search_tools',
+         'read_execution_history'].includes(value)) return '正在整理偏好与资料…';
+    if (value.indexOf('route') >= 0 || value.indexOf('direction') >= 0
+        || value.indexOf('distance') >= 0 || value.indexOf('transit') >= 0) {
+      return '正在核查交通衔接…';
+    }
+    if (value.indexOf('graph') >= 0 || value.indexOf('knowledge') >= 0
+        || value.indexOf('heritage') >= 0) return '正在筛选非遗体验…';
+    if (value.indexOf('weather') >= 0) return '正在核实天气信息…';
+    if (value.indexOf('webpage') >= 0 || value.indexOf('internet') >= 0
+        || value.indexOf('search') >= 0 || value.indexOf('maps_') >= 0) {
+      return '正在核实地点与开放信息…';
+    }
     return '正在准备回复…';
   }
 
@@ -399,6 +423,114 @@
     return result;
   }
 
+  /* 规划快照的报告状态投影：与左侧报告卡共用 reportCardModel /
+   * draftReportCard，不复写第二套业务判断。两侧唯一状态来源是服务端
+   * 最新报告操作 + 当前工作稿 revision。 */
+  function reportSnapshotModel(options) {
+    var opts = options || {};
+    var latest = opts.latest || null;
+    var workingRevisionId = opts.workingRevisionId || null;
+    var delivery = opts.delivery || null;
+    var reportAction = opts.reportAction || null;
+    var canGenerate = !!reportAction;
+    var model = reportCardModel(latest, workingRevisionId);
+    var blockers = Array.isArray(delivery && delivery.blockers) ? delivery.blockers : [];
+    if (latest && latest.status === 'open') {
+      var previousUrl = model && model.contentUrl ? model.contentUrl : null;
+      return {
+        kind: 'generating', headline: '正在生成攻略…', assessmentText: '',
+        outdated: false, style: model && model.style ? model.style : null,
+        primary: null,
+        secondary: previousUrl
+          ? {action: 'view', label: '查看上一份攻略', url: previousUrl}
+          : null,
+        blockers: [], reportVersion: null,
+        contentUrl: previousUrl,
+      };
+    }
+    if (model && model.saved) {
+      if (model.outdated) {
+        if (canGenerate) {
+          return {
+            kind: 'saved_outdated', headline: model.headline,
+            assessmentText: model.assessmentText, outdated: true,
+            style: model.style, reportVersion: model.reportVersion,
+            contentUrl: model.contentUrl,
+            primary: {action: 'generate', label: '更新攻略',
+                      prompt: '根据最新行程更新攻略'},
+            secondary: model.contentUrl
+              ? {action: 'view', label: '查看当前攻略', url: model.contentUrl}
+              : null,
+            blockers: [],
+          };
+        }
+        return {
+          kind: 'saved_outdated_blocked', headline: model.headline,
+          assessmentText: model.assessmentText, outdated: true,
+          style: model.style, reportVersion: model.reportVersion,
+          contentUrl: model.contentUrl,
+          primary: model.contentUrl
+            ? {action: 'view', label: '查看攻略', url: model.contentUrl} : null,
+          secondary: null, blockers: blockers,
+        };
+      }
+      return {
+        kind: 'saved_current', headline: model.headline,
+        assessmentText: model.assessmentText, outdated: false,
+        style: model.style, reportVersion: model.reportVersion,
+        contentUrl: model.contentUrl,
+        primary: model.contentUrl
+          ? {action: 'view', label: '查看攻略', url: model.contentUrl} : null,
+        secondary: canGenerate && model.contentUrl
+          ? {action: 'generate', label: '生成新版本',
+             prompt: '根据最新行程更新攻略'} : null,
+        blockers: canGenerate ? [] : blockers,
+      };
+    }
+    if (model && model.hasRecoverableReport) {
+      return {
+        kind: canGenerate ? 'failed_with_saved' : 'failed_with_saved_blocked',
+        headline: model.headline, assessmentText: '', outdated: !!model.outdated,
+        style: model.style, reportVersion: model.reportVersion,
+        contentUrl: model.contentUrl,
+        primary: canGenerate
+          ? {action: 'generate', label: '重新生成攻略', prompt: '帮我生成攻略'}
+          : (model.contentUrl
+            ? {action: 'view', label: '查看已有攻略', url: model.contentUrl} : null),
+        secondary: canGenerate && model.contentUrl
+          ? {action: 'view', label: '查看已有攻略', url: model.contentUrl} : null,
+        blockers: canGenerate ? [] : blockers,
+      };
+    }
+    if (!canGenerate) {
+      return {
+        kind: 'blocked', headline: '', assessmentText: '', outdated: false,
+        style: null, primary: null, secondary: null, blockers: blockers,
+      };
+    }
+    if (model) {
+      var failDraft = draftReportCard(opts);
+      return {
+        kind: 'failed', headline: model.headline || failDraft.headline,
+        note: failDraft.note, assessmentText: '', outdated: !!model.outdated,
+        style: model.style, reportVersion: null, contentUrl: null,
+        primary: failDraft.buttonText
+          ? {action: 'generate', label: failDraft.buttonText,
+             prompt: failDraft.prompt, secondary: !!failDraft.secondary} : null,
+        secondary: null, blockers: [],
+      };
+    }
+    var draft = draftReportCard(opts);
+    return {
+      kind: 'none', headline: draft.headline, note: draft.note, assessmentText: '',
+      outdated: false, style: null, reportVersion: null, contentUrl: null,
+      primary: draft.buttonText
+        ? {action: 'generate', label: draft.buttonText,
+           prompt: draft.prompt, secondary: !!draft.secondary} : null,
+      secondary: null, blockers: [],
+    };
+  }
+
   /* SSE 事件去重：按 run 维护已见 event_id；迟到重复帧直接丢弃。 */
   function createEventTracker() {
     var seen = {};
@@ -446,11 +578,13 @@
     markRunUnverified: markRunUnverified,
     reclaimRun: reclaimRun,
     markRunRunning: markRunRunning,
+    markRunCancelling: markRunCancelling,
     endRun: endRun,
     tryBeginSend: tryBeginSend,
     endSend: endSend,
     progressLabel: progressLabel,
     reportCardModel: reportCardModel,
+    reportSnapshotModel: reportSnapshotModel,
     reportActionFor: reportActionFor,
     draftReportCard: draftReportCard,
     createEventTracker: createEventTracker,

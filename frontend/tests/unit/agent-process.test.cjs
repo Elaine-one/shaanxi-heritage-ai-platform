@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {split, duration, summarizeToolLines} = require('../../js/components/agent-process.js');
+const {split, duration, summarizeToolLines,
+       isUserFacingCommentary, visibleToolStatuses} =
+  require('../../js/components/agent-process.js');
 
 test('only marked tool commentary is folded; final text and Unicode survive', () => {
   const text = '查询🙂完成。最终回答：皮影与历史。';
@@ -46,4 +48,20 @@ test('elapsed labels are bounded and do not fabricate a thinking duration', () =
   assert.equal(duration(543000), '9 分 3 秒');
   assert.equal(duration(-1), '0 秒');
   assert.equal(duration('invalid'), '0 秒');
+});
+test('english-only process narration is filtered while user-facing commentary survives', () => {
+  assert.equal(isUserFacingCommentary('I see the issue — the budget condition was updated.'), false);
+  assert.equal(isUserFacingCommentary('Itinerary re-confirmed and saved.'), false);
+  assert.equal(isUserFacingCommentary(''), false);
+  assert.equal(isUserFacingCommentary('正在核对行程安排'), true);
+  assert.equal(isUserFacingCommentary('预算已记入计划，可以生成攻略。'), true);
+  assert.equal(isUserFacingCommentary('第1天 西安 → 华阴'), true);
+});
+test('cached read results are excluded from visible execution counts', () => {
+  assert.deepEqual(
+    visibleToolStatuses(['completed', 'cached', 'running', 'cached', 'failed']),
+    ['completed', 'running', 'failed'],
+  );
+  assert.deepEqual(visibleToolStatuses(['cached']), []);
+  assert.deepEqual(visibleToolStatuses([]), []);
 });

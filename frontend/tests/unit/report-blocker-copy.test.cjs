@@ -79,6 +79,7 @@ function render(latest, model, blockers) {
       },
     },
     sendMessage() {},
+    syncReportEntryAvailability() {},
   };
   const fn = vm.runInNewContext(`(${extractFunction(source, 'renderReportCard')})`, context);
   fn(latest, { delivery: { blockers }, reportAction: undefined });

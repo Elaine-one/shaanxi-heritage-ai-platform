@@ -138,7 +138,7 @@
         if (version.is_latest) tags.push('当前');
         if (version.legacy_unassessed) tags.push('未评估');
         else if (versionAssessmentLabel(version)) tags.push(versionAssessmentLabel(version));
-        if (version.report_outdated) tags.push('基于旧行程');
+        if (version.report_outdated) tags.push('基于旧版本');
         info.appendChild(el('p', 'ph-reports-version-title', tags.join(' · ')));
         var metaParts = [formatSavedAt(version.created_at) + ' 保存'];
         // 风格：接口未提供或未知值显示「—」，不猜测默认风格。
