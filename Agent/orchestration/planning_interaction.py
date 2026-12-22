@@ -113,13 +113,15 @@ def build_interaction_answer_validator(
     return _validate
 
 
-def _answer_source(interaction: Any, answer: str) -> str:
+def _answer_source(options: Any, answer: str) -> str:
     """答案来源标注：点选卡片 vs 自由输入（受控值域见 ``_FIELD_SOURCES``）。
 
-    仅用于审计语义，不参与值校验——值本身仍由领域校验把关。
+    仅用于审计语义，不参与值校验——值本身仍由领域校验把关。``options``
+    必须是**本题**的选项：批量题的选项在 ``spec.options``（顶层 options
+    为空，用顶层会把点选答案误标成自由输入）；旧单题现场的题目选项即
+    顶层 ``interaction.options``。
     """
-    options = getattr(interaction, "options", None) or ()
-    return "choice_card" if answer in options else "user_input"
+    return "choice_card" if answer in tuple(options or ()) else "user_input"
 
 
 def build_interaction_answer_sink(
@@ -178,7 +180,8 @@ def build_interaction_answer_sink(
                 [{
                     "field": field,
                     "value": value,
-                    "source": _answer_source(interaction, answer),
+                    "source": _answer_source(
+                        getattr(interaction, "options", ()), answer),
                 }],
             )
             planning_repo.update(updated, expected_version=draft.version)
@@ -272,6 +275,13 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
         if spec.field == "selected_heritage_ids":
             draft = planning_repo.get_by_thread(interaction.thread_id, actor)
             if draft is None:
+                # 草稿缺失不是"本题无选择"：静默 continue 会把用户答案
+                # 无声丢掉，必须留下可诊断的记录（降级语义不变）。
+                _LOGGER.warning(
+                    "批量项目答案落库跳过：草稿不存在 thread=%s run=%s "
+                    "question=%s field=%s",
+                    getattr(interaction, "thread_id", "") or "",
+                    run_id, question_id, spec.field)
                 continue
             # 按**本题**的 options 校验（批量题各自携带 options；顶层
             # options 为空，用顶层会把合法选择全判非法）。
@@ -282,12 +292,18 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
             manual, favorite = pairs
             continue
         entries.append({"field": spec.field, "value": value, "display": text,
-                        "source": _answer_source(interaction, text)})
+                        "source": _answer_source(tuple(spec.options), text)})
     if not entries and manual is None:
         return []
     try:
         draft = planning_repo.get_by_thread(interaction.thread_id, actor)
         if draft is None:
+            # 草稿缺失时答案无法落库：记录明确告警（含待写字段），不留
+            # "响应成功但草稿没变"的无痕丢失。降级语义不变，不阻断 resume。
+            _LOGGER.warning(
+                "批量答案未落库：草稿不存在（thread=%s run=%s 待写字段=%s）",
+                getattr(interaction, "thread_id", "") or "", run_id,
+                [entry["field"] for entry in entries])
             return []
         # display 只供记忆发射读用户原话,不进领域层契约({field,value,source})。
         apply_entries = [

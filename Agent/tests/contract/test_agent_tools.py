@@ -801,6 +801,86 @@ class TestWeekendInferenceAndTimeIntent:
         assert req.source_of("plan_date") == "inferred"
 
 
+class TestBatchAskAnswerEvidence:
+    """复现 Thread（武汉/9/3人）：批量 Ask 答案必须按用户明确来源落库。
+
+    根因：批量答案渲染成问答对后，裸数字「9」没有「天」单位，天数证据
+    判不出 → ``travel_days`` 被降级 ``inferred/model_assumption``，readiness
+    摘要显示「系统推测」。修复双管齐下：渲染侧按题干补单位
+    （``runtime.interaction_batch``），证据侧把「天数问题的裸数字回答」
+    识别为明确天数（``time_intent`` 问答对规则）；其它数量问题的裸数字
+    回答不提升（不做全局裸数字解读）。
+    """
+
+    _ORIGINAL = "想去西安看非遗，帮我安排一下"
+
+    def _update(self, store, user_text, fields=None):
+        tool = build_update_draft_tool(lambda: store)
+        return asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields=fields if fields is not None else {
+                "travel_days": 9, "departure_location": "武汉",
+                "companion_count": 3},
+            actor_user_id="u1",
+            execution_context={
+                "_original_user_input": self._ORIGINAL,
+                "_user_input": user_text,
+                "_today": "2026-12-21"},
+        ))
+
+    def test_rendered_answers_with_units_are_user_input(self):
+        """复现 Thread 等价现场（渲染补单位后的问答对）：三字段全
+        user_input，readiness 摘要不再标「系统推测」。"""
+        store = FakeDraftStore(_make_draft())
+        out = self._update(store, (
+            "1. 这次想玩几天？\n回答：9天\n\n"
+            "2. 从哪里出发？\n回答：武汉\n\n"
+            "3. 同行几个人？\n回答：3人"))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        for field in ("travel_days", "departure_location", "companion_count"):
+            assert req.source_of(field) == "user_input", field
+        assert req.value_of("travel_days") == 9
+        assert req.value_of("companion_count") == 3
+        assert req.value_of("departure_location") == "武汉"
+        assert "系统推测" not in "".join(out["summary"])
+
+    def test_bare_day_answer_after_day_question_is_user_input(self):
+        """未补单位的裸数字回答（旧现场/中文数词）：紧跟天数问题 →
+        仍按用户明确天数落 user_input。"""
+        store = FakeDraftStore(_make_draft())
+        out = self._update(store, (
+            "1. 这次想玩几天？\n回答：9\n\n"
+            "2. 从哪里出发？\n回答：武汉\n\n"
+            "3. 同行几个人？\n回答：3人"))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.source_of("travel_days") == "user_input"
+        assert req.value_of("travel_days") == 9
+        assert "basis" not in req.entries["travel_days"]
+        assert req.source_of("departure_location") == "user_input"
+        assert req.source_of("companion_count") == "user_input"
+
+    def test_bare_number_from_non_day_question_stays_inferred(self):
+        """非天数问题（预算）的裸数字回答不是天数：travel_days 保持
+        inferred/model_assumption，不把任意裸数字提升为 user_input。"""
+        store = FakeDraftStore(_make_draft())
+        self._update(store, "1. 预算大概多少？\n回答：9")
+        entry = store._draft.requirements.entries["travel_days"]
+        assert entry == {"value": 9, "source": "inferred",
+                         "basis": "model_assumption"}
+
+    def test_people_question_bare_number_answer_is_user_input(self):
+        """人数题的裸数字回答（渲染补单位成「3人」）→ companion_count
+        按用户明确人数落库。"""
+        store = FakeDraftStore(_make_draft())
+        self._update(store, "1. 同行几个人？\n回答：3人",
+                     fields={"companion_count": 3})
+        req = store._draft.requirements
+        assert req.value_of("companion_count") == 3
+        assert req.source_of("companion_count") == "user_input"
+
+
 class TestPlanningToolReadiness:
     def test_update_draft_ready_depends_only_on_critical_route_fields(self):
         """关键路线条件齐备即 ready；预算/偏好/同行人数等只留作建议补充项。"""

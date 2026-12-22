@@ -254,10 +254,13 @@ def field_evidence_state(
     text = _normalize_text(user_text)
     if not text:
         return "unsupported"
+    # 就地解析传**原始文本**而非去空白副本：时间意图/否定目标的多行
+    # 逻辑（原始请求 + Ask 问答对）依赖行结构，去空白会把问答对压成
+    # 一段并使裸数字与题号粘连。
     if intent is None:
-        intent = parse_time_intent(text, date.today())
+        intent = parse_time_intent(user_text, date.today())
     if negated is None:
-        negated = negated_time_targets(text, date.today())
+        negated = negated_time_targets(user_text, date.today())
 
     if field == "travel_days":
         if isinstance(value, bool) or not isinstance(value, int):

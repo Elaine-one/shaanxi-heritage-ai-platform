@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import date
 from types import SimpleNamespace
 
@@ -389,3 +390,86 @@ class TestBatchFieldAnswersPreservePreferences:
         _apply(store, "interests", "演艺演出、手作工艺")
         assert store.writes[0][0].requirements.value_of("interests") == (
             "performance", "crafts")
+
+
+class TestBatchChoiceAnswerSourceByQuestionOptions:
+    """批量题的点选答案来源按**本题 spec.options** 判定。
+
+    顶层 options 在批量现场为空：用顶层判定会把点选答案误标成自由输入
+    （user_input），来源审计失真。
+    """
+
+    def test_choice_answer_is_choice_card_not_user_input(self):
+        store = _Store(_draft())
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction([
+            {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+             "options": ["自驾", "公共交通"]},
+            {"id": "days", "prompt": "玩几天？", "field": "travel_days"},
+        ])
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
+            {"id": "mode", "answer": "自驾"},
+            {"id": "days", "answer": "5"},
+        )))
+        entries = store.writes[0][0].requirements.entries
+        assert entries["travel_mode"]["source"] == "choice_card"
+        # 无选项题的答案不是点选：仍标自由输入。
+        assert entries["travel_days"]["source"] == "user_input"
+
+    def test_free_text_answer_outside_options_stays_user_input(self):
+        store = _Store(_draft())
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction([
+            {"id": "from", "prompt": "从哪里出发？", "field": "departure_location",
+             "options": ["西安市", "宝鸡市"]},
+        ])
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
+            {"id": "from", "answer": "武汉"},
+        )))
+        entry = store.writes[0][0].requirements.entries["departure_location"]
+        assert entry == {"value": "武汉", "source": "user_input"}
+
+
+class TestBatchMissingDraftIsNotSilent:
+    """缺口：批量答案遇「草稿不存在」曾静默 return []——用户答案无声
+    丢失且无迹可查。降级语义不变（不阻断 resume、不抛），但必须留下
+    指明 thread/run 与待写字段的告警记录。"""
+
+    _QUESTIONS = [
+        {"id": "days", "prompt": "玩几天？", "field": "travel_days"},
+        {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+         "options": ["自驾", "公共交通"]},
+        {"id": "items", "prompt": "想看哪些项目？",
+         "field": "selected_heritage_ids", "multi_select": True,
+         "allow_free_text": False,
+         "options": ["陕西皮影戏 · 传统戏剧 · 陕西", "按我的收藏推荐"]},
+    ]
+
+    def _run(self, store, answers):
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction(self._QUESTIONS)
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR,
+                         answers=tuple(answers)))
+
+    def test_missing_draft_logs_warning_and_writes_nothing(self, caplog):
+        store = _Store(None)
+        with caplog.at_level(logging.WARNING,
+                             logger="Agent.orchestration.planning_interaction"):
+            self._run(store, [{"id": "days", "answer": "5"},
+                              {"id": "mode", "answer": "自驾"}])
+        assert store.writes == []
+        warnings = [record.getMessage() for record in caplog.records]
+        assert any("草稿不存在" in message and "travel_days" in message
+                   for message in warnings)
+
+    def test_missing_draft_with_selection_answer_logs_warning(self, caplog):
+        """项目题在草稿缺失时同样不得静默跳过。"""
+        store = _Store(None)
+        with caplog.at_level(logging.WARNING,
+                             logger="Agent.orchestration.planning_interaction"):
+            self._run(store, [{"id": "items",
+                               "answer": "陕西皮影戏 · 传统戏剧 · 陕西"}])
+        assert store.writes == []
+        warnings = [record.getMessage() for record in caplog.records]
+        assert any("草稿不存在" in message and "selected_heritage_ids" in message
+                   for message in warnings)

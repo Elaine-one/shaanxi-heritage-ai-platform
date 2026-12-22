@@ -234,6 +234,37 @@ _DAY_RANGE = re.compile(
 _ADJACENT_NUM_RANGE = re.compile(r"(?<!第)([一二两三四五六七八九])([一二两三四五六七八九])\s*天(?!之?内)")
 _DAY_COUNT = re.compile(rf"(?<!第)({_NUM})\s*天(?!之?内)")
 
+# ── 批量 Ask 问答对（渲染契约见 runtime.interaction_batch） ──────────────
+# 多题答案渲染为「1. 这次想玩几天？\n回答：9」的问答对。答行的裸数字
+# 只有**紧邻**天数问题时才表达天数（用户对「玩几天」的直接回答）；
+# 不做全局裸数字解读——「预算多少？回答：9」「几个人？回答：3」都
+# 不是天数。渲染侧会把数量题的裸数字回答补上单位（「9天」），此处
+# 规则覆盖未补单位/中文数词回答的形态，两条路径语义一致。
+_ANSWER_LINE = re.compile(r"^回答[:：]\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})$")
+_DAY_QUESTION_PROMPT = re.compile(r"(?<!第)(?:几|多少)\s*天")
+
+
+def _paired_day_count(text: str) -> int | None:
+    """问答对中天数问题的裸数字回答（「这次想玩几天？」→「回答：9」）。
+
+    只认「回答：」答行且**紧邻上一行**（同一渲染块内）是天数问题的
+    形态；答行带单位（「9天」）由常规天数扫描处理、非裸数字（「3人」
+    「12月3日」）不是天数。取最后一处匹配（最新回答生效）。按行解析，
+    不在去空白后的整段文本上匹配——行结构丢了之后裸数字会与下一题的
+    题号粘连（「回答：9」「2. …」→「92」）。
+    """
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    for index in range(len(lines) - 1, 0, -1):
+        match = _ANSWER_LINE.match(lines[index])
+        if match is None:
+            continue
+        value = _to_int(match.group(1))
+        if value is None or value < 1:
+            continue
+        if _DAY_QUESTION_PROMPT.search(lines[index - 1]):
+            return value
+    return None
+
 
 def _cn_to_int(raw: str) -> int | None:
     """解析单个中文数词（一..九十九；支持「两」「十一」「二十」「二十三」）。"""
@@ -581,6 +612,13 @@ def parse_time_intent(text: str, today: date) -> TimeIntent:
     """
     raw_text = str(text or "")
     date_signal, count_signal = _parse_parts(raw_text, today)
+    # 批量 Ask 问答对：用户对天数问题的裸数字回答是本轮最新决定，覆盖
+    # 前文的天数信号（含「3到5天」这类范围建议）。后文最后一段若另有
+    # 时间信号/否定，仍按下方多行逻辑以后段为准。
+    paired_day = _paired_day_count(raw_text)
+    if paired_day is not None:
+        count_signal = {"day_min": None, "day_max": None,
+                        "day_count": paired_day, "day_count_explicit": True}
     segments = [segment for segment in raw_text.splitlines() if segment.strip()]
     if len(segments) > 1:
         last_segment = segments[-1]

@@ -557,6 +557,33 @@ class TestReadiness:
         assert line == "出发日期：2026-10-01"
         assert "暂按默认安排" not in line
 
+    def test_user_input_travel_days_summary_has_no_system_note(self):
+        """复现 Thread 回归：travel_days 来源为用户明确输入时，摘要不得标
+        「系统推测」——来源展示只按 source/basis，compute_readiness 不
+        自行把明确来源改判成系统推测。"""
+        draft = _draft(favorites=[_entry()])
+        draft = apply_field_updates(draft, [
+            {"field": "travel_days", "value": 9, "source": "user_input"},
+        ])
+        line = next(
+            line for line in compute_readiness(draft).summary_lines
+            if line.startswith("行程天数")
+        )
+        assert line == "行程天数：9"
+
+    def test_inferred_travel_days_summary_keeps_system_note(self):
+        """对照：同一字段来源 inferred 时摘要保留「系统推测」标注。"""
+        draft = _draft(favorites=[_entry()])
+        draft = apply_field_updates(draft, [
+            {"field": "travel_days", "value": 9, "source": "inferred",
+             "basis": "model_assumption"},
+        ])
+        line = next(
+            line for line in compute_readiness(draft).summary_lines
+            if line.startswith("行程天数")
+        )
+        assert "系统推测" in line
+
 
 # ── 受控选择卡目录 ───────────────────────────────────────────────────────
 

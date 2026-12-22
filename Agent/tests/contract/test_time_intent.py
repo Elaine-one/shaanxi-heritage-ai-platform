@@ -320,6 +320,53 @@ class TestMultiTurnCorrections:
         assert negated_time_targets(text, SAT)["weekend"] is False
 
 
+class TestBatchAskPairedDayAnswer:
+    """批量 Ask 问答对：「这次想玩几天？」+「回答：9」表达天数 9。
+
+    复现 Thread 的根因之一：批量答案渲染为问答对后，裸数字「9」没有
+    「天」单位，天数证据判不出 → 被降级 inferred。裸数字只有**紧邻**
+    天数问题时才是天数（渲染契约见 ``runtime.interaction_batch``），
+    其它数量问题（预算/人数）的裸数字回答不做全局天数解读。
+    """
+
+    def test_bare_answer_after_day_question_pins_day_count(self):
+        intent = _parse("想去西安看非遗\n1. 这次想玩几天？\n回答：9")
+        assert intent.pins_day_count(9) is True
+        assert intent.day_count == 9 and intent.day_count_explicit is True
+
+    def test_annotated_answer_with_unit_still_pins(self):
+        """渲染补单位后的形态（「回答：9天」）走常规天数扫描。"""
+        intent = _parse("1. 这次想玩几天？\n回答：9天")
+        assert intent.pins_day_count(9) is True
+
+    def test_chinese_numeral_bare_answer_pins(self):
+        assert _parse("1. 这次想玩几天？\n回答：九").pins_day_count(9) is True
+
+    def test_budget_question_bare_answer_is_not_days(self):
+        intent = _parse("1. 预算大概多少？\n回答：9")
+        assert intent.pins_day_count(9) is False
+        assert intent.day_count is None
+
+    def test_people_question_bare_answer_is_not_days(self):
+        assert _parse("1. 同行几个人？\n回答：3").pins_day_count(3) is False
+
+    def test_paired_answer_overrides_earlier_range(self):
+        """用户对提问的直接回答是最新决定：覆盖前文「3到5天」范围。"""
+        intent = _parse("玩3到5天吧\n1. 这次想玩几天？\n回答：9")
+        assert intent.pins_day_count(9) is True
+        assert intent.pins_day_count(3) is False
+        assert intent.needs_confirmation is False
+
+    def test_paired_answer_keeps_date_dimension_of_original_request(self):
+        intent = _parse("12月25日出发\n1. 这次想玩几天？\n回答：9")
+        assert intent.start_date == "2026-12-25"
+        assert intent.pins_day_count(9) is True
+
+    def test_later_negated_day_still_clears_paired_answer(self):
+        text = "1. 这次想玩几天？\n回答：9\n不要9天了"
+        assert _parse(text).pins_day_count(9) is False
+
+
 class TestTimeIntentValueObject:
     def test_immutable(self):
         intent = _parse("明天出发")

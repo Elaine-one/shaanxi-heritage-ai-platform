@@ -19,6 +19,10 @@
   ``prompt`` 由第一题派生（旧消费者——SSE 渲染、Transcript 摘要——仍可读）；
 - **答案形态互斥**：``answer``（单题旧形态）与 ``answers``（批量新形态）
   只能取一，同时提供 → VALIDATION_ERROR；
+- **题干语义保留**：渲染给模型/下一模型步的答案文本按题干补计量单位——
+  数量题（几/多少天、几/多少人）的裸数字回答渲染为「9天」「3人」，
+  使「这次想玩几天？」+「回答：9」能读出天数 9；落库与 Transcript 仍用
+  用户原始答案文本，不改写；
 - **幂等键** = ``(interaction_id, answer_hash)``：``answer_hash`` 是规范化
   答案的 SHA-256（键排序、UTF-8、无空白 JSON），同批重复 resume 返回首次
   结果而不重复落 Transcript；
@@ -30,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -298,16 +303,52 @@ def answers_from_payload(
     return tuple((spec.id, collected[spec.id]) for spec in specs)
 
 
+#: 数量题题干的计量信号：题干以「几/多少」+ 单位字提问。ask_user 的数字
+#: 字段约定用纯数字选项/回答（不带单位），渲染文本若照搬裸数字会丢失
+#: 题干语义——「这次想玩几天？」+「回答：9」必须能读出「9 天」，否则
+#: 模型与下游按用户原话做的证据判定（天数须带「天」）都拿不到语义。
+_DAY_PROMPT = re.compile(r"(?<!第)(?:几|多少)\s*天")
+_PEOPLE_PROMPT = re.compile(r"(?:几|多少)\s*个?\s*(?:人|位|名)")
+#: 裸数字回答（纯阿拉伯数字或中文数词；带单位的回答原样保留）。
+_BARE_NUMBER = re.compile(r"^(\d{1,2}|[一二两三四五六七八九十]{1,3})$")
+
+
+def _quantity_unit(prompt: str) -> str:
+    """题干问的单一数量单位（天/人）；题干未问数量或同时问多种数量时不猜。"""
+    units = set()
+    if _DAY_PROMPT.search(prompt):
+        units.add("天")
+    if _PEOPLE_PROMPT.search(prompt):
+        units.add("人")
+    return units.pop() if len(units) == 1 else ""
+
+
+def _render_answer_with_prompt_semantics(spec: "QuestionSpec | None",
+                                         answer: str) -> str:
+    """按题干语义渲染答案：数量题的裸数字回答补上题干要求的单位。
+
+    只在题干明确问**单一**数量（天数/人数）且回答是裸数字时补单位；
+    其余答案（带单位、非数字、未知题干）原样保留——这是保留题干语义，
+    不是改写用户原话，也不做全局裸数字补单位。
+    """
+    if spec is None or not _BARE_NUMBER.match(answer):
+        return answer
+    unit = _quantity_unit(spec.prompt)
+    return answer + unit if unit else answer
+
+
 def format_answers_for_model(pairs: Sequence[tuple[str, str]], *,
                              questions: Sequence[QuestionSpec] = ()) -> str:
     """批量答案保留题干与对应关系；单题和无题干的旧调用保留原形。"""
     values = [(str(question_id), str(answer)) for question_id, answer in pairs]
+    specs = {spec.id: spec for spec in questions}
     if len(values) == 1:
-        return values[0][1]
-    prompts = {spec.id: spec.prompt for spec in questions}
-    if prompts:
+        return _render_answer_with_prompt_semantics(
+            specs.get(values[0][0]), values[0][1])
+    if specs:
         return "\n\n".join(
-            f"{index}. {prompts.get(question_id, question_id)}\n回答：{answer}"
+            f"{index}. {specs[question_id].prompt if question_id in specs else question_id}"
+            f"\n回答：{_render_answer_with_prompt_semantics(specs.get(question_id), answer)}"
             for index, (question_id, answer) in enumerate(values, 1))
     return "\n".join(f"{index}. {answer}"
                      for index, (_question_id, answer) in enumerate(values, 1))
