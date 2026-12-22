@@ -498,6 +498,36 @@ class PersistentHeritageHarness:
             self._cleanup_local(run_id)
             return
 
+        if status is RunStatus.WAITING_FOR_USER and interaction is not None:
+            # pending interaction 已随状态转换原子持久化：此刻才投影
+            # interaction_request（事件顺序契约 = 持久化 → 事件）。持久化
+            # 失败/并发收敛路径不会产生该事件，前端等待态不会早于可恢复
+            # 的交互现场。投影失败不回滚已提交的 WAITING 状态（WAITING→
+            # FAILED 非法转换）：客户端经 active-run 读取重建等待态，
+            # 与 _persist_failure_notice 同一"已提交事实不受投影失败影响"
+            # 语义。
+            try:
+                self._projector.emit(
+                    run_id=run_id, thread_id=run.thread_id,
+                    type=EventType.INTERACTION_REQUEST,
+                    payload={
+                        "interaction_id": interaction.interaction_id,
+                        "prompt": interaction.prompt,
+                        "options": list(interaction.options),
+                        "multi_select": interaction.multi_select,
+                        "allow_free_text": interaction.allow_free_text,
+                        "field": getattr(interaction, "field", "") or "",
+                        # T3：多题卡渲染载荷（空=单题，前端走旧卡）。
+                        "questions": [
+                            dict(item) for item in
+                            (getattr(interaction, "questions", ()) or ())
+                        ],
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 — 交互已持久化，投影失败不反向影响 Run
+                _LOG.warning("interaction_request 投影失败(交互已持久化): "
+                             "run=%s err=%s", run_id, type(exc).__name__)
+
         self._finalized.add(run_id)
         self._cleanup_local(run_id)
         # 状态推进成功即刷新 Thread 活动时间（WAITING/terminal 全覆盖）。
@@ -1250,11 +1280,19 @@ class PersistentHeritageHarness:
         """
         run = self._run_store.find_by_interaction(command.interaction_id)
         if run is None:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.INTERACTION_NOT_FOUND,
-                message="待处理交互不存在",
-                details={"interaction_id": command.interaction_id},
-            )
+            if command.run_id is None:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.INTERACTION_NOT_FOUND,
+                    message="待处理交互不存在",
+                    details={"interaction_id": command.interaction_id},
+                )
+            # pending 已被消费（acquire_resume 原子准入成功即清）。唯一现实
+            # 场景是同一交互的重复 resume（网络重试/双击）：以 Transcript
+            # 答案行为幂等凭据——同一 Run、同一交互且答案完全一致 → 已应用，
+            # 返回当前 Run 状态，不重复消费答案、不重复落库；否则维持
+            # INTERACTION_NOT_FOUND（不同答案的重复提交不得命中，也不得
+            # 覆盖任何新现场）。
+            return self._resume_after_consumed(command)
         if run.user_id != command.actor_user_id:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_FORBIDDEN,
@@ -1423,6 +1461,83 @@ class PersistentHeritageHarness:
                     and provenance.get("answer_hash") == digest):
                 return True
         return False
+
+    def _interaction_answer_rows(self, thread_id: str, interaction_id: str):
+        """按交互 id 过滤 Transcript 答案行（provenance 精确匹配）。"""
+        try:
+            messages = self._transcript_repo.list_messages(thread_id)
+        except Exception:  # noqa: BLE001 — 读取失败按无记录处理（保守拒绝）
+            return []
+        rows = []
+        for message in messages:
+            provenance = getattr(message, "provenance", None) or {}
+            if (isinstance(provenance, Mapping)
+                    and provenance.get("kind") == "interaction_answer"
+                    and provenance.get("interaction_id") == interaction_id
+                    and provenance.get("question_id")):
+                rows.append(message)
+        return rows
+
+    def _resume_after_consumed(
+        self, command: ResumeInteractionCommand
+    ) -> RunHandle:
+        """pending interaction 已被消费后的重复 resume 幂等兜底。
+
+        准入（``acquire_resume``）成功即清 pending，``find_by_interaction``
+        随之落空——此时只能以 Transcript 答案行（含 interaction_id 的
+        provenance）判定是否为同一批答案的重复提交：
+
+        - owner 不一致 → THREAD_FORBIDDEN（与 cancel_run 对他人 Run 的
+          授权口径一致；caller 自报 run_id，越权探测不因幂等兜底放宽）；
+        - Transcript 已记录同一交互的同一批答案（逐题 question_id 与
+          strip 后文本完全一致）→ 幂等返回当前 Run 状态（不重复消费、
+          不重复写库）；
+        - 其余（无答案行/答案不一致/形态不合法）→ INTERACTION_NOT_FOUND。
+        """
+        run = self._load_run(command.run_id)
+        if run.user_id != command.actor_user_id:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.THREAD_FORBIDDEN,
+                message="无权恢复该交互",
+            )
+        rows = self._interaction_answer_rows(
+            run.thread_id, command.interaction_id)
+        recorded = {row.provenance["question_id"]:
+                    str(row.content or "").strip() for row in rows}
+        if not recorded:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.INTERACTION_NOT_FOUND,
+                message="待处理交互不存在",
+                details={"interaction_id": command.interaction_id},
+            )
+        submitted: dict[str, str] | None = None
+        has_single = command.answer is not None
+        has_batch = command.answers is not None
+        if has_batch and not has_single:
+            submitted = {}
+            for item in command.answers:
+                if not isinstance(item, Mapping) or set(item) != {"id", "answer"}:
+                    submitted = None
+                    break
+                question_id = str(item.get("id") or "").strip()
+                text = item.get("answer")
+                if not question_id or not isinstance(text, str):
+                    submitted = None
+                    break
+                submitted[question_id] = text.strip()
+        elif has_single and not has_batch and len(rows) == 1:
+            # 旧单题形态：question_id 取唯一答案行的题目标识（单题兼容
+            # 投影下答案行与题一一对应）。
+            submitted = {rows[0].provenance["question_id"]:
+                         str(command.answer or "").strip()}
+        if submitted != recorded:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.INTERACTION_NOT_FOUND,
+                message="待处理交互不存在",
+                details={"interaction_id": command.interaction_id},
+            )
+        return RunHandle(run_id=run.run_id, thread_id=run.thread_id,
+                         status=run.status)
 
     async def cancel_run(self, run_id: str, actor_user_id: str) -> RunSnapshot:
         """幂等取消；terminal Run 不重新执行。

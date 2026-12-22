@@ -1969,18 +1969,13 @@ class AgentStepsMiddleware(AgentMiddleware):
                 field=str(ask_args.get("field") or ""),
                 questions=questions_payload,
             )
-            rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                type=EventType.INTERACTION_REQUEST,
-                payload={
-                    "interaction_id": interaction.interaction_id,
-                    "prompt": interaction.prompt,
-                    "options": interaction.options,
-                    "multi_select": interaction.multi_select,
-                    "allow_free_text": interaction.allow_free_text,
-                    "field": interaction.field,
-                    # T3：多题卡渲染载荷（空=单题，前端走旧卡）。
-                    "questions": [dict(item) for item in interaction.questions],
-                })
+            # interaction_request 事件不在此处投影：步骤函数先于 WAITING
+            # 状态转换执行，若在挂起前先发事件而随后持久化失败/并发收敛，
+            # 前端会进入"无交互可答"的提前等待态。事件由 harness 在
+            # pending interaction 随状态转换持久化成功后统一投影
+            # （_finalize_run），交互载荷经 interrupt 现场随 LoopResult 交给
+            # finalize，事件顺序契约 = 持久化 → interaction_request →
+            # transcript/其他既有事件。
             updates["pending_interaction_content"] = str(view["content"] or "")
             updates["interaction"] = _interaction_to_dict(interaction)
             updates["interaction_count"] = interaction_count + 1

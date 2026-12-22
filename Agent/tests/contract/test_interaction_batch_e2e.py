@@ -3,7 +3,8 @@
 
 锁定：
 1. 模型一次 ask_user 传 ``questions[]`` → 挂起现场的 interaction 带题目、
- INTERACTION_REQUEST 事件带 questions、顶层 prompt 由首题派生；
+ 顶层 prompt 由首题派生（交互事件由 harness 在持久化后按同一载荷投影，
+ 内核挂起时不提前发事件）；
 2. 批量答案经门面 ``resume_answers`` 校验后渲染为编号文本喂下一模型步；
 3. 数量不符/未知 id → VALIDATION_ERROR 且现场保持挂起（可重试）；
 4. ``answer`` 与 ``answers`` 同时提供 → VALIDATION_ERROR；
@@ -55,7 +56,7 @@ def _run(graph, ctx, state=None, input_=None):
 
 
 class TestMultiQuestionSuspend:
-    def test_questions_reach_interaction_and_event(self):
+    def test_questions_reach_interaction_suspend_payload(self):
         questions = (
             {"id": "departure", "prompt": "从哪出发？", "options": ["西安", "宝鸡"],
              "field": "departure_location"},
@@ -75,9 +76,11 @@ class TestMultiQuestionSuspend:
         assert interaction["questions"][1]["prompt"] == "玩几天？"
         # 顶层 prompt 由首题派生（旧消费者可读）
         assert interaction["prompt"] == "从哪出发？"
+        # 内核不投影交互事件（挂起载荷经 interrupt 现场交给 harness，
+        # 事件由 harness 在持久化后按同一字段投影）；挂起即发即失败。
         events = [e for e in projector.list_after("r-t3")
                   if e.type.value == "interaction_request"]
-        assert events and len(events[0].payload["questions"]) == 2
+        assert events == []
 
     def test_batch_limit_rejects_before_suspend(self):
         questions = tuple({"id": f"q{i}", "prompt": f"问题{i}"} for i in range(5))

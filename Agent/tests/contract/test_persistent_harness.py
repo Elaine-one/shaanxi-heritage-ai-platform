@@ -1178,6 +1178,159 @@ class TestPersistentHarnessInteraction:
         assert exc.value.code is ErrorCode.INVALID_RESUME
         assert store.get(handle.run_id).status is RunStatus.WAITING_FOR_USER
 
+    def test_interaction_event_projected_after_persistence(self):
+        """事件顺序契约：interaction_request 在 pending interaction 随
+        WAITING 状态转换**持久化成功之后**才投影（持久化 → 事件）。
+
+        内核步骤不再提前发事件（失败时不产生前端等待态）；事件载荷与
+        挂起现场一致（多题卡字段齐全），且是挂起时刻的最后一条事件。
+        """
+        harness, store, trepo, _, _ = _build_harness(_interaction_script())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        events = harness._deps.require("event_store").list_events(handle.run_id)
+        interaction_events = [event for event in events
+                              if event.type is EventType.INTERACTION_REQUEST]
+        assert len(interaction_events) == 1
+        payload = interaction_events[0].payload
+        assert payload["interaction_id"] == snapshot.interaction.interaction_id
+        assert payload["prompt"] == "请确认行程"
+        assert list(payload["options"]) == ["确认", "取消"]
+        assert payload["questions"] == []
+        # 挂起时刻事件即最后一条（先于 resume 阶段的任何事件）
+        assert events[-1].type is EventType.INTERACTION_REQUEST
+        # 且此刻 pending interaction 已随状态转换持久化（原子提交在前）
+        assert store.get(handle.run_id).interaction is not None
+
+    def test_interaction_event_absent_when_persistence_fails(self):
+        """持久化失败（WAITING 转换被拒）不得推送 interaction_request：
+        前端等待态不早于可恢复的交互现场，Run 安全落 FAILED。"""
+
+        class RejectWaitingStore(FakeRunLifecycleStore):
+            def transition(self, run_id, *, expected_status, target_status,
+                           **kwargs):
+                if target_status is RunStatus.WAITING_FOR_USER:
+                    return False  # 模拟持久化 owner 拒绝 WAITING 转换
+                return super().transition(
+                    run_id, expected_status=expected_status,
+                    target_status=target_status, **kwargs)
+
+        harness, store, trepo, _, _ = _build_harness(
+            _interaction_script(), store=RejectWaitingStore())
+        tid = _seed_thread(trepo)
+        # start 与等待必须在同一事件循环（后台 task 随旧 loop 关闭被取消）
+        handle, snapshot = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input="帮我规划", actor_user_id="u1")))
+        assert snapshot.status is RunStatus.FAILED
+        assert snapshot.interaction is None
+        assert store.get(handle.run_id).interaction is None
+        events = harness._deps.require("event_store").list_events(handle.run_id)
+        assert [event for event in events
+                if event.type is EventType.INTERACTION_REQUEST] == []
+
+    def test_repeated_resume_same_answers_is_idempotent(self):
+        """重复 resume 幂等：pending 已被消费（acquire_resume 原子准入即清）
+        后，同一交互的同一批答案（逐题一致、strip 等价、顺序无关）幂等
+        返回当前 Run 状态，不重复消费答案、不重复落库。"""
+        questions = (
+            {"id": "departure", "prompt": "从哪出发？", "options": ["西安", "宝鸡"]},
+            {"id": "days", "prompt": "玩几天？"},
+        )
+        script = [
+            ModelResponse(request_interaction=True,
+                          interaction_prompt=questions[0]["prompt"],
+                          interaction_questions=questions, token_usage=3),
+            ModelResponse(content="已记录", done=True, token_usage=3),
+        ]
+        harness, _, trepo, transcript, _ = _build_harness(script)
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _, final = _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answers=({"id": "departure", "answer": "西安"},
+                     {"id": "days", "answer": " 4天 "}),
+            actor_user_id="u1", run_id=handle.run_id)))
+        assert final.status is RunStatus.COMPLETED
+        # 乱序 + strip 等价的重复提交：幂等返回当前状态（不抛错）
+        replay = _run(harness.resume_interaction(ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answers=({"id": "days", "answer": "4天"},
+                     {"id": "departure", "answer": "西安"}),
+            actor_user_id="u1", run_id=handle.run_id)))
+        assert replay.run_id == handle.run_id
+        assert replay.status is RunStatus.COMPLETED
+        answers = [message for message in transcript.list_messages(tid)
+                   if (message.provenance or {}).get("kind")
+                   == "interaction_answer"]
+        assert len(answers) == 2  # 答案行未重复落库
+
+    def test_repeated_resume_same_single_answer_is_idempotent(self):
+        """单题形态重复 resume：同答案幂等返回当前状态。"""
+        harness, _, trepo, transcript, _ = _build_harness(_interaction_script())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answer="确认", actor_user_id="u1", run_id=handle.run_id)))
+        replay = _run(harness.resume_interaction(ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answer="确认", actor_user_id="u1", run_id=handle.run_id)))
+        assert replay.run_id == handle.run_id
+        assert replay.status is RunStatus.COMPLETED
+        answers = [message for message in transcript.list_messages(tid)
+                   if (message.provenance or {}).get("kind")
+                   == "interaction_answer"]
+        assert len(answers) == 1  # 答案行未重复落库
+
+    def test_repeated_resume_with_different_answers_rejected(self):
+        """不同答案的重复提交不命中幂等：维持 INTERACTION_NOT_FOUND，
+        不得覆盖任何（可能已重建的）新现场。"""
+        harness, _, trepo, transcript, _ = _build_harness(_interaction_script())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answer="确认", actor_user_id="u1", run_id=handle.run_id)))
+        with pytest.raises(HarnessRuntimeError) as exc:
+            _run(harness.resume_interaction(ResumeInteractionCommand(
+                interaction_id=snapshot.interaction.interaction_id,
+                answer="取消", actor_user_id="u1", run_id=handle.run_id)))
+        assert exc.value.code is ErrorCode.INTERACTION_NOT_FOUND
+        answers = [message for message in transcript.list_messages(tid)
+                   if (message.provenance or {}).get("kind")
+                   == "interaction_answer"]
+        assert len(answers) == 1  # 原答案未被改写/重复
+
+    def test_replayed_resume_rejects_cross_owner(self):
+        """幂等兜底不放宽授权面：他人重放同答案 → THREAD_FORBIDDEN
+        （caller 自报 run_id，越权探测不得借幂等路径读取状态）。"""
+        harness, _, trepo, _, _ = _build_harness(_interaction_script())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id,
+            answer="确认", actor_user_id="u1", run_id=handle.run_id)))
+        with pytest.raises(HarnessRuntimeError) as exc:
+            _run(harness.resume_interaction(ResumeInteractionCommand(
+                interaction_id=snapshot.interaction.interaction_id,
+                answer="确认", actor_user_id="intruder",
+                run_id=handle.run_id)))
+        assert exc.value.code is ErrorCode.THREAD_FORBIDDEN
 
     def test_expired_interaction_is_rejected_as_gone(self):
         """§6：interaction 携带 expiry policy；到期即 INTERACTION_EXPIRED（410）。

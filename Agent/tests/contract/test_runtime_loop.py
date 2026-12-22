@@ -149,7 +149,8 @@ class TestLoopCancellation:
         assert result.interaction.run_id == "r1"
         assert result.interaction.thread_id == "t1"
         types = [e.type for e in store.list_events("r1")]
-        assert EventType.INTERACTION_REQUEST in types
+        # 内核不投影交互事件（harness 在 pending interaction 持久化后投影）
+        assert EventType.INTERACTION_REQUEST not in types
 
     def test_interaction_payload_safe(self):
         """§6：interaction 不包含思维链/内部 prompt 之外的敏感字段。"""

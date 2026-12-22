@@ -524,6 +524,40 @@ class TestResumeAnswerSinkWiring:
             assert repeated.status_code in (404, 409)
             assert writes == ["西安市"]
 
+    def test_repeated_resume_same_answer_is_idempotent(self):
+        """重复提交同一答案（网络重试/双击）→ 幂等 200：答案不被重复消费
+        （sink 只调一次），响应为当前 Run 状态（completed）。"""
+        calls = []
+
+        async def sink(harness, run_id, answer, actor):
+            calls.append(answer)
+
+        with TestClient(_build_app(
+            self._InteractionThenDoneModel(), interaction_answer_sink=sink,
+        )) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            run_id, interaction_id = self._suspend(c, headers)
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert r.status_code == 200
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}", headers=headers).json()
+                if snap["status"] == "completed":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未完成")
+            replay = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "西安市"}, headers=headers,
+            )
+            assert replay.status_code == 200, replay.text
+            assert replay.json()["run_id"] == run_id
+            assert replay.json()["status"] == "completed"
+        assert calls == ["西安市"]  # 答案未被重复消费/重复落库
+
     def test_resume_unaffected_when_sink_absent(self):
         """未装配处理器（未启用规划能力的 app）时端点行为不变。"""
         with TestClient(_build_app(self._InteractionThenDoneModel())) as c:
@@ -713,6 +747,67 @@ class TestActiveRunPendingInteraction:
             assert body["run"] is None
 
         self._run_with_interaction_model(None, scenario)
+
+    def test_active_run_includes_last_event_id_as_replay_cursor(self):
+        """active run 携带 ``last_event_id``（已持久化的最后事件 id）：
+        挂起时 >0（interaction_request 已随持久化投影），且作为
+        Last-Event-ID 游标只重放其后的事件（B：断线续传增量语义）。"""
+        import re
+
+        from Agent.runtime import ModelResponse as MR
+
+        class InteractionThenDoneModel:
+            def __init__(self):
+                self._step = 0
+
+            async def step(self, request):
+                self._step += 1
+                if self._step == 1:
+                    return MR(request_interaction=True,
+                              interaction_prompt="确认？",
+                              interaction_options=["是"], token_usage=1)
+                return MR(content="好的", token_usage=1) \
+                    if self._step == 2 else MR(done=True, token_usage=1)
+
+        with TestClient(_build_app(InteractionThenDoneModel())) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            tid = _create_thread(c)
+            r = c.post(f"/api/v1/threads/{tid}/runs",
+                       json={"user_input": "规划"}, headers=headers)
+            run_id = r.json()["run_id"]
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}", headers=headers).json()
+                if snap["status"] == "waiting_for_user" and snap["interaction_id"]:
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未进入 waiting_for_user")
+            body = c.get(f"/api/v1/threads/{tid}/runs/active",
+                         headers=headers).json()
+            cursor = body["run"]["last_event_id"]
+            assert cursor > 0
+            # resume 到完成后再取事件流：cursor 是流内真实事件 id，
+            # 以它为 Last-Event-ID 只重放其后的事件（含 done）。
+            r = c.post(f"/api/v1/runs/{run_id}/interactions/{snap['interaction_id']}/resume",
+                       json={"answer": "是"}, headers=headers)
+            assert r.status_code == 200
+            for _ in range(50):
+                snap = c.get(f"/api/v1/runs/{run_id}", headers=headers).json()
+                if snap["status"] == "completed":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("未完成")
+            full = c.get(f"/api/v1/runs/{run_id}/events", headers=headers).text
+            full_ids = [int(m) for m in re.findall(r"^id: (\d+)$", full, re.M)]
+            assert cursor in full_ids
+            replayed = c.get(
+                f"/api/v1/runs/{run_id}/events",
+                headers={**headers, "Last-Event-ID": str(cursor)}).text
+            replayed_ids = [int(m) for m in re.findall(r"^id: (\d+)$",
+                                                       replayed, re.M)]
+            assert replayed_ids and all(i > cursor for i in replayed_ids)
+            assert "event: done" in replayed
 
 
 class TestLegacyAdapterBoundary:

@@ -97,9 +97,9 @@ class TestInteractionSuspendResume:
         assert second.total_tokens == 7
         assert model.steps_taken == 2
         assert seen == ["帮我规划", "西安"]
-        # 挂起请求只投影一次：恢复不重发交互事件，终态为 done。
+        # 内核不再投影交互事件（harness 在持久化后投影）；恢复不重发。
         types = _types(store)
-        assert types.count(EventType.INTERACTION_REQUEST) == 1
+        assert types.count(EventType.INTERACTION_REQUEST) == 0
         assert types[-1] is EventType.DONE
 
     def test_resume_keeps_tool_round_site(self):
@@ -330,7 +330,7 @@ class TestCancellationThroughGraph:
 
     # ── 二期：ask_user 呈现元数据与交互轮数上限 ────────────────
 
-    def test_interaction_metadata_roundtrip_and_event_payload(self):
+    def test_interaction_metadata_roundtrip_and_suspend_payload(self):
         model = FakeModel([
             ModelResponse(
                 request_interaction=True,
@@ -353,13 +353,11 @@ class TestCancellationThroughGraph:
         assert first.interaction.multi_select is True
         assert first.interaction.allow_free_text is False
         assert first.interaction.field == "interests"
-        payload = next(
-            e.payload for e in store.list_events("r1")
-            if e.type is EventType.INTERACTION_REQUEST
-        )
-        assert payload["multi_select"] is True
-        assert payload["allow_free_text"] is False
-        assert payload["field"] == "interests"
+        # 呈现元数据随挂起现场保存（未来事件的载荷来源——事件由 harness
+        # 在持久化后按同一字段投影）；内核挂起时不产生事件。
+        events = [e for e in store.list_events("r1")
+                  if e.type is EventType.INTERACTION_REQUEST]
+        assert events == []
 
         second = asyncio.run(
             loop.run(run_id="r1", thread_id="t1", user_input="", resume_answer="民俗")
@@ -415,9 +413,10 @@ class TestCancellationThroughGraph:
         )
         assert ninth.status is RunStatus.FAILED
         assert "交互轮数上限" in ninth.error.error.message
-        # 第 9 次请求未挂起：交互事件恰好 8 个。
+        # 第 9 次请求未挂起（8 次 WAITING 断言已验证）；内核不投影交互
+        # 事件（harness 在持久化后投影），事件计数恒为 0。
         types = _types(store, "r1")
-        assert types.count(EventType.INTERACTION_REQUEST) == 8
+        assert types.count(EventType.INTERACTION_REQUEST) == 0
 
 
 class TestGraphProjectionSemantics:

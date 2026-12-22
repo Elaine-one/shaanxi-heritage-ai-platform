@@ -611,13 +611,14 @@ class TestAskSuspendResume:
         ], on_step=lambda req: seen_inputs.append(req.user_input))
         graph, adapter, ctx, store = _make_kernel(model)
         first = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
-        # 挂起：interrupt 载荷是我们的事件字段；交互事件已投影一次
+        # 挂起：interrupt 载荷是我们的事件字段；内核步不再提前投影交互
+        # 事件（事件由 harness 在 pending interaction 持久化后投影）。
         assert first.get("__interrupt__")
         payload = first["__interrupt__"][0].value
         assert payload["prompt"] == "玩几天？"
         assert payload["options"] == ["3", "5"]
         assert payload["interaction_id"]
-        assert _events(store).count(EventType.INTERACTION_REQUEST) == 1
+        assert _events(store).count(EventType.INTERACTION_REQUEST) == 0
         assert model.steps_taken == 1
 
         # resume：新 ctx 携带答案；提问步不重跑
@@ -634,7 +635,8 @@ class TestAskSuspendResume:
         # 答案以 ToolMessage 回填（LC 配对）
         tool_messages = [m for m in second["messages"] if getattr(m, "tool_call_id", None)]
         assert any(m.content == "3" for m in tool_messages)
-        assert _events(store).count(EventType.INTERACTION_REQUEST) == 1
+        # 恢复不重发交互事件（内核从不投影；harness 幂等由其自身契约测试覆盖）
+        assert _events(store).count(EventType.INTERACTION_REQUEST) == 0
 
     def test_resume_without_answer_fails_closed(self):
         model = FakeModel([
