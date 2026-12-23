@@ -115,6 +115,35 @@ class CreationWorkflowTests(TestCase):
         self.work.refresh_from_db()
         self.assertEqual(self.work.like_count, 1)
 
+    def test_like_create_rejects_other_user_id(self):
+        """显式代他人点赞一律 400：request.user 是唯一身份权威。"""
+        response = self.client.post("/api/creation-likes/", {
+            "user_id": self.other.id, "creation_id": self.work.id,
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("不能为其他用户点赞", response.content.decode())
+        self.assertFalse(CreationLike.objects.filter(creation=self.work).exists())
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.like_count, 0)
+
+    def test_like_create_without_user_id_binds_request_user(self):
+        """正常点赞不带 user_id：归属当前登录用户；重复提交幂等不重复计数。"""
+        response = self.client.post(
+            "/api/creation-likes/", {"creation_id": self.work.id}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()["user"]["id"], self.owner.id)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.like_count, 1)
+
+        # get_or_create 语义：重复 POST 同一（用户, 作品）不产生第二行/重复计数。
+        response = self.client.post(
+            "/api/creation-likes/", {"creation_id": self.work.id}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(
+            CreationLike.objects.filter(user=self.owner, creation=self.work).count(), 1)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.like_count, 1)
+
     def test_favorite_toggle_and_history_record_idempotent(self):
         response = self.client.post("/api/creation-favorites/toggle/", {"creation_id": self.work.id}, format="json")
         self.assertEqual(response.status_code, 200)

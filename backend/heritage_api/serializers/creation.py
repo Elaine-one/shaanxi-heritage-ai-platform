@@ -5,7 +5,6 @@
 计数类副作用统一由 ``services.counters`` 承担。
 """
 from rest_framework import serializers
-from django.contrib.auth.models import User
 from django.db.models import F
 
 from ..creation_models import (
@@ -163,7 +162,9 @@ class CreationLikeSerializer(serializers.ModelSerializer):
     """创作点赞序列化器"""
     user = PublicUserSerializer(read_only=True)
     creation = UserCreationSerializer(read_only=True)
-    user_id = serializers.IntegerField(write_only=True)
+    # 点赞身份以 request.user 为唯一权威；user_id 仅作旧调用兼容的
+    # 可选字段，显式传入他人 user_id 一律拒绝（防历史代建漏洞）。
+    user_id = serializers.IntegerField(write_only=True, required=False)
     creation_id = serializers.IntegerField(write_only=True)
 
     class Meta:
@@ -172,12 +173,20 @@ class CreationLikeSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'creation', 'created_at']
 
     def create(self, validated_data):
-        # 视图通过 serializer.save(user=当前用户) 注入 user；兼容旧调用的 user_id。
+        # 视图通过 serializer.save(user=当前用户) 注入 user。
         user = validated_data.pop('user', None)
-        user_id = validated_data.pop('user_id', None)
-        creation_id = validated_data.pop('creation_id')
         if user is None:
-            user = User.objects.get(id=user_id)
+            request = self.context.get('request')
+            user = request.user if request is not None else None
+        explicit_user_id = validated_data.pop('user_id', None)
+        if explicit_user_id is not None and (user is None
+                                             or explicit_user_id != user.id):
+            raise serializers.ValidationError('不能为其他用户点赞')
+        if user is None or not getattr(user, 'is_authenticated', False):
+            # 视图层 IsAuthenticated + save(user=) 恒注入当前用户；此分支
+            # 为防御性兜底，直调序列化器时不落半截数据。
+            raise serializers.ValidationError('缺少点赞用户')
+        creation_id = validated_data.pop('creation_id')
         creation = UserCreation.objects.get(id=creation_id)
         like, _created = CreationLike.objects.get_or_create(user=user, creation=creation)
         if _created:
