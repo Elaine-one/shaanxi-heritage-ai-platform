@@ -11,8 +11,8 @@ import logging
 from collections.abc import Mapping
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import JSONResponse
 
 from Agent.runtime import HarnessRuntimeError
 from Agent.core.contracts import (
@@ -30,14 +30,11 @@ from Agent.domain.planning_draft.planning import rebuild_preference_snapshot
 from .deps import CanonicalDeps
 from .errors import OPENAPI_ERROR_RESPONSES
 from .routes import (
-    _artifact_svc,
     _deps,
     _fallback_issue_counts,
-    _find_plan_by_thread,
     _plan_repo,
     _require_thread_owner,
     require_actor,
-    _report_csp,
 )
 from .schemas import (
     PlanningBootstrapResponse,

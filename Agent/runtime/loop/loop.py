@@ -125,7 +125,7 @@ class ControlledLoop:
         self._tool_journal = tool_journal
         self._spill_store = spill_store
         self._tool_catalog = tool_catalog
-        # C-a：本会话已查资料摘要的提供者 (thread_id, actor) -> str | None；
+        # 本会话已查资料摘要的提供者 (thread_id, actor) -> str | None；
         # 运行期在前 3 个模型步注入请求级注记，消除跨 Run 重查。
         self._research_digest_provider = research_digest_provider
         if execution_archive is not None and getattr(tool_journal, "stage_receipts", None) is None:
@@ -387,7 +387,7 @@ class ControlledLoop:
         if version is not None and (type(version) is not int or version != STAGE_VERSION):
             raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
                 message="执行阶段协议版本不受支持，未重新调用", details={"reason": "unsupported_recovery_stage"})
-        # 阶段恢复位点仅在协议版本确认时放宽（与旧图同语义）。
+        # 阶段恢复位点仅在协议版本确认时放宽。
         allowed_next = self._tool_site_recoverable(
             values, snapshot,
             allow_stages=(allow_stages and version == STAGE_VERSION))
@@ -480,7 +480,7 @@ class ControlledLoop:
                 graph_input["execution_archive_version"] = 1
         else:
             await self._require_pending(config, run_id, expected_scope=scope)
-            # T3：批量答案在**进入执行前**校验（数量/id 配对/上限/互斥）——
+            # 批量答案在**进入执行前**校验（数量/id 配对/上限/互斥）——
             # 失败即 VALIDATION_ERROR 且现场保持挂起（同批可重试）；通过后
             # 以渲染文本进入 Command(resume=...)，中间件与答案消费路径不变。
             resume_value: Any = resume_answer

@@ -1193,16 +1193,6 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                     "reason": "route_record_missing",
                 })
                 continue
-            if (not item.route_record_id
-                    and item.mode not in REQUIRED_ROUTE_MEASUREMENT_MODES):
-                advisory.append({
-                    "day": day.day_index, "activity_id": item.activity_id,
-                    "title": item.title,
-                    "origin": item.origin.name if item.origin else None,
-                    "destination": item.destination.name if item.destination else None,
-                    "reason": "route_record_missing",
-                })
-                continue
             route, reason = _route_fact({
                 "route_record_id": item.route_record_id,
                 "mode": item.mode,
@@ -1574,12 +1564,6 @@ def _performance_schedule_state(item: dict, records: Mapping,
                                 plan_date: str | None = None) -> tuple[str, bool]:
     kind, confirmed = _performance_schedule_kind(item, records, plan_date)
     return _PERFORMANCE_STATE_NOTES.get(kind, ""), confirmed
-
-
-def _performance_schedule_note(item: dict, records: dict,
-                               plan_date: str | None = None) -> str:
-    """演出类活动只查到场馆营业时间时，明确场次仍未核实。"""
-    return _performance_schedule_state(item, records, plan_date)[0]
 
 
 def build_report_days(plan_payload: dict, research_records, facts: dict | None = None) -> list[dict]:

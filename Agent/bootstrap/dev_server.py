@@ -459,9 +459,9 @@ def _load_dev_knowledge_retrieval_factory(
 ) -> Callable[[PersistenceComponents], tuple[object, Callable[[], None]]] | None:
     """可选装配已发布知识库，三键必须同时给出。
 
- 这是本地开发的显式 opt-in：不扫描目录、不选择任意 ready revision，必须
- 指定 corpus id；实际 active revision 仍由 MySQL 发布指针裁决。缺省时
- 延续 canonical "知识能力未装配"语义，而不是回退旧 Chroma。
+    这是本地开发的显式 opt-in：不扫描目录、不选择任意 ready revision，必须
+    指定 corpus id；实际 active revision 仍由 MySQL 发布指针裁决。缺省时
+    保持 canonical "知识能力未装配"语义。
  """
     values = {key: env.get(key, "").strip() for key in _DEV_KNOWLEDGE_KEYS}
     present = [key for key, value in values.items() if value]
@@ -579,15 +579,15 @@ def _favorites_url_from_verify_url(verify_url: str) -> str:
 def build_dev_composition(env: dict[str, str] | None = None):
     """按 dev 环境装配 canonical 组合根（同步入口，fail-closed）。
 
- **仅用于没有运行中事件循环的上下文**（同步嵌入调用方）：
- 创建任何资源之前断言当前无运行中的事件循环，否则抛
- :class:`DevServerConfigError`——异步调用方必须改用
- :func:`build_dev_composition_async`。
+    **仅用于没有运行中事件循环的上下文**（同步嵌入调用方）：
+    创建任何资源之前断言当前无运行中的事件循环，否则抛
+    :class:`DevServerConfigError`——异步调用方必须改用
+    :func:`build_dev_composition_async`。
 
- 返回 ``(app, composition, http_client)``；调用方负责在退出时
- :func:`close_dev_composition`。装配路径上任何一步失败都不留下
- 连接池或 HTTP 客户端（组合根失败时其内部已释放池；create_app
- 失败时本入口释放 composition 与客户端）。
+    返回 ``(app, composition, http_client)``；调用方负责在退出时
+    :func:`close_dev_composition`。装配路径上任何一步失败都不留下
+    连接池或 HTTP 客户端（组合根失败时其内部已释放池；create_app
+    失败时本入口释放 composition 与客户端）。
  """
     # 归一在前：CLI 路径以 ``env=None`` 调用本入口，而只读工具装配要读
     # 具体键；先取快照再装配，后续各 _load_* 收到的一律是 dict。
@@ -887,8 +887,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             _ACTIVE_MCP_REFRESH.append((refresh_task, stop))
     except Exception:
         # 装配失败即释放已构造的资源（清理失败不掩盖原始装配异常）。
-        # -1（ 复核）：已启动的自动退休调度必须一并停止——否则它持有
-        # 已关闭的 harness 继续周期扫描，且注册表残留到下一次任意 close。
+        # 已启动的自动退休调度必须一并停止，否则会继续扫描已关闭的 harness。
         while _ACTIVE_AUTO_RETIREMENT:
             scheduler = _ACTIVE_AUTO_RETIREMENT.pop()
             try:

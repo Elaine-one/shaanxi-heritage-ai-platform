@@ -263,7 +263,7 @@ class ReportDeliveryService:
         request_key = request_key or f"message:{source_message_id}:report"
         if supersedes_operation_id:
             if parent["goal_state"] == "pending":
-                # D2：pending 父操作尚未形成目标；rebase 同时完成首次形成，
+                # pending 父操作尚未形成目标；rebase 同时完成首次形成，
                 # 但用户选定的用途不能改，且终态 pending 不能被补形成。
                 if parent["status"] != "open" or parent["goal"].get("purpose") != purpose:
                     fixed = (parent.get("goal") or {}).get("purpose")

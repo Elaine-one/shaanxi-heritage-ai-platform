@@ -11,7 +11,7 @@ after_model 读取已检查点化的响应，决定提问、调度工具或结�
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Mapping
 
 from langchain.agents.middleware import AgentMiddleware
@@ -148,7 +148,7 @@ def _check_cancelled(ctx: KernelContext) -> None:
 
 
 async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
-    """阶段异常的成本保留（旧 retain_costs 的等价物）。
+    """阶段异常的成本保留。
 
     从事件流读取本模型步已发生的真实费用（reserved/unknown/settled 全相，
     辅助调用按 phase 前缀排除），并入 pending 账本——门面的异常路径统一
@@ -181,7 +181,7 @@ async def _retain_stage_costs(ctx: KernelContext, model_step: int) -> None:
     tokens = receipts.total_tokens
     if tokens <= 0:
         return
-    # 补差入账（与旧 retain_costs 同式）：账本已被 budget 闭包直写的部分
+    # 补差入账：账本已被 budget 闭包直写的部分
     # 不重复收取。
     existing_tokens = int(getattr(rt.pending_model_usage, "tokens", 0) or 0)
     existing_steps = int(getattr(rt.pending_model_usage, "model_steps", 0) or 0)
@@ -398,9 +398,8 @@ def _lookup_task(ctx: KernelContext):
 
 
 def _scope_stage(ctx: KernelContext, state: Mapping[str, Any], node: str, step: int) -> None:
-    """把 ctx.rt 的 projector 作用域化为当前阶段（旧 recorded_stage 的
-    ``with_stage`` 等价物）：阶段/用量事件携带 execution_stage_id，供
-    stage_usage 记账与恢复归因。仅在回执协议激活时生效。"""
+    """把 ctx.rt 的 projector 作用域化为当前阶段：阶段/用量事件携带
+    execution_stage_id，供 stage_usage 记账与恢复归因。仅在回执协议激活时生效。"""
     rt = ctx.rt
     receipts = getattr(rt.tool_journal, "stage_receipts", None) if rt.tool_journal else None
     version = state.get("stage_journal_version")
@@ -416,7 +415,7 @@ def _scope_stage(ctx: KernelContext, state: Mapping[str, Any], node: str, step: 
 
 
 async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
-    """context 阶段异常的辅助成本保留（旧 retain_costs 的 context 分支）。
+    """context 阶段异常的辅助成本保留。
 
     事件按阶段身份过滤（身份跨 attempt 稳定），经 ``stage_usage`` 去重
     计量（终态回执替换预扣、invocations 计步），补差入 auxiliary 账本。"""
@@ -438,7 +437,7 @@ async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
         return
     if tokens <= 0 and steps <= 0:
         return
-    # 补差入账（与旧 retain_costs 同式）：账本已有部分不重复收取。
+    # 补差入账：账本已有部分不重复收取。
     existing_tokens = int(getattr(rt.auxiliary, "tokens", 0) or 0)
     existing_steps = int(getattr(rt.auxiliary, "model_steps", 0) or 0)
     rt.auxiliary.charge(max(0, tokens - existing_tokens), max(0, steps - existing_steps))
@@ -446,7 +445,7 @@ async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
 
 def _validate_stage_output(state: Mapping[str, Any], output: Mapping[str, Any],
                            *, node: str) -> None:
-    """重放回执输出的完整性校验（旧 recorded_stage.validate 的收窄版）：
+    """重放回执输出的完整性校验：
     计数器单调、历史只追加、完整性字段不变。违反即 stage_receipt_invalid。"""
     from Agent.runtime.stage_journal import stage_error
 
@@ -546,10 +545,9 @@ def _continuation_reserve_seconds(rt) -> float:
 def _wall_clock_call_limits(rt, deadline, base_output_limit: int) -> tuple[bool, int]:
     """墙钟闸门：剩余不足安全下限则不发起下一次模型调用。
 
-    只做“是否还有时间发起一次调用”的闸门，不再按保守吞吐压缩单步输出
-    上限。旧实现用 ``35 tok/s * 剩余时间`` 压低输出额度，遇到慢推理模型时
-    额度很快被 reasoning 吃掉，造成正文截断与工具参数截断；单步输出由
-    预算派生的 ``base_output_limit`` 决定。
+    只做“是否还有时间发起一次调用”的闸门，不按保守吞吐压缩单步输出
+    上限；单步输出由预算派生的 ``base_output_limit`` 决定，避免慢推理模型
+    的 reasoning 挤占正文或工具参数额度。
     """
     wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
     # 极小墙钟（测试/受控场景）下限不得高于总预算的一半，否则首次调用即被拦。
@@ -868,7 +866,6 @@ class AgentStepsMiddleware(AgentMiddleware):
                     and isinstance(result.content, dict)
                     and result.content.get("working_revision_id")):
                 planning_has_revision = True
-            descriptor = rt.executor.get_descriptor(result.name)
         # 工具回执：只记本 Run 真实执行过的读/写结果，不把模型文字或历史
         # 轮次当成凭证。写入失败同样记录（最后一次尝试失败时，旧成功不能
         # 冒充最终保存）；下游据此核对用户可见结果与报告前置条件。
@@ -1131,7 +1128,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         return updates
 
     def _consume_ask_answer(self, working: dict, ctx: KernelContext) -> dict[str, Any]:
-        """挂起答案消费（旧 ask_user 节点 resume 分支的等价物）。
+        """挂起答案消费。
 
         答案唯一来源是门面注入的 ``ctx.resume_answer``（新现场经
         Command(resume)、迁移现场经普通 invoke，同一入口）。缺失即
@@ -1236,8 +1233,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 cached = await stage_receipts.begin(
                     receipt_key, fingerprint=fingerprint, attempt_id=rt.execution_attempt)
             except HarnessRuntimeError:
-                # kill 后开放回执：保留本阶段已发生的辅助费用（旧
-                # retain_costs 的 context_step 分支——目标账本是 auxiliary）。
+                # kill 后开放回执：保留本阶段已发生的辅助费用（入 auxiliary 账本）。
                 await _retain_context_costs(ctx, receipt_key[2])
                 raise
             if cached is not None:
@@ -1368,15 +1364,15 @@ class AgentStepsMiddleware(AgentMiddleware):
                       model_step_limit=model_step_limit, deadline=deadline,
                       total_tokens=int(state.get("total_tokens", 0)),
                       check_wall_clock=False)
-        # 归档前置同步 + ahead 检查（旧 recorded_stage 对 durable 阶段的
-        # 语义：归档领先于状态即 corruption，先于模型调用拦截）。
+        # 归档前置同步 + ahead 检查：归档领先于状态即 corruption，
+        # 先于模型调用拦截。
         archived = sync_execution_archive(ctx, state,
                                           state.get("model_history") or [])
         if archived > len(state.get("model_history") or []):
             from Agent.runtime.execution_archive import archive_error
 
             raise archive_error("archive_ahead")
-        # 阶段回执（旧 recorded_stage 的 model_step 事务收口）：协议版本
+        # 阶段回执：协议版本
         # fail-closed；begin 命中缓存 → 重放响应（不重调模型）；finish 失败
         # → 保留已发生成本并归一为 stage_commit_failed（不泄漏底层异常）。
         stage_receipts = getattr(rt.tool_journal, "stage_receipts", None) if rt.tool_journal else None
@@ -1551,7 +1547,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         request_notes = _current_task_note(task) + request_notes
         planning_active = bool(state.get("planning_active"))
         stream_visible = _visible_stream_active(task=task, planning_active=planning_active)
-        # C-a：已查资料摘要（跨 Run 研究记录的紧凑索引）。规划阶段每步
+        # 已查资料摘要（跨 Run 研究记录的紧凑索引）。规划阶段每步
         # 注入，让模型直接复用已有查询与 record_id，避免反复 read_thread_research；
         # 摘要折叠重复查询并保留可用性/时间，rt 缓存会在新研究记录落库后失效。
         model_steps_now = int(state.get("model_steps", 0))
@@ -1562,7 +1558,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             digest_note = None
         if digest_note:
             request_notes.append(system_note_entry(digest_note))
-        # A′执行事实（纯回执派生）：当前工作成果/本轮写入与未消解失败/剩余
+        # 执行事实（纯回执派生）：当前工作成果/本轮写入与未消解失败/剩余
         # 时间。让模型不回读自身记录也知道进度，资源有限时优先保住已有价值。
         facts_note = (None if task is not None or budget_tight
                       else _execution_facts_note(state, deadline))
@@ -1750,8 +1746,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "task_output_tokens": task.output_tokens,
             })
         # 阶段回执提交：产出与 Command **同一份**状态增量 + 响应信封；
-        # finish 失败保留已发生成本并归一为 stage_commit_failed（与旧
-        # recorded_stage 同 containment 语义）。
+        # finish 失败保留已发生成本并归一为 stage_commit_failed。
         pending_receipt = getattr(ctx, "stage_receipt_pending", None)
         if pending_receipt is not None and stage_receipts is not None:
             receipt_key, fingerprint = pending_receipt
@@ -1782,8 +1777,7 @@ class AgentStepsMiddleware(AgentMiddleware):
     async def aafter_model(self, state, runtime):
         """模型后投影/分支 + 归档尾同步。
 
-        尾同步对齐旧图每个 durable 阶段各同步一次的节奏（本步写入的
-        model_history 落归档；ask/tools 早退分支同步既有历史——幂等）。
+        每步把 model_history 写入归档；ask/tools 早退分支同步既有历史（幂等）。
         """
         updates = await self._after_model(state, runtime) or {}
         ctx: KernelContext = runtime.context
@@ -1813,7 +1807,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         stream_visible = _visible_stream_active(
             task=task, planning_active=planning_active)
         streamed_to_user = bool(view["streamed"]) and stream_visible
-        # 迁移投影的结构消息（heritage_projected）已由旧 model_step 投影过同文。
+        # 迁移投影的结构消息（heritage_projected）已在先前步骤投影。
         projected = bool(meta.get("heritage_projected"))
 
         # 模型节点可在实际调用之前结束，此时沿用节点附带的终态。
@@ -1846,7 +1840,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             if meta.get("heritage_budget_exhausted"):
                 updates["budget_exhausted"] = True
             # 预算耗尽分支做业务结算（incomplete）；任务阻断分支不做——
-            # 阻断是权威业务停止，非预算事件（与旧图两分支语义一致）。
+            # 阻断是权威业务停止，非预算事件。
             if task and meta.get("heritage_budget_exhausted"):
                 rt.task_policy.settle(run_id=ctx.run_id, actor_user_id=rt.actor_user_id,
                     execution_token=(rt.execution_context or {}).get("_run_execution_token"),
@@ -1875,7 +1869,7 @@ class AgentStepsMiddleware(AgentMiddleware):
 
         # 一次响应的 assistant 文本可能和 tool_calls / interaction 同时存在；
         # 先保存并投影文本（流式已发增量则不重发）。迁移投影的结构消息
-        # （heritage_projected）不再投影——旧 model_step 已投影过同文。
+        # （heritage_projected）不再重复投影。
         if (view["content"] and not projected and not planning_wait_pending
                 and (task is None or view["request_interaction"])
                 and not (truncated and (planning_active or task))):
@@ -2052,7 +2046,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     message=(f"达到单 Run 交互轮数上限 {_MAX_INTERACTIONS_PER_RUN}"),
                     run_id=ctx.run_id,
                 )
-            # T3：题目列表（空=单题旧形态）+ 两道护栏（每批/每 Run 题数）。
+            # 题目列表（空=单题旧形态）+ 两道护栏（每批/每 Run 题数）。
             raw_questions = list(ask_args.get("questions") or [])
             if raw_questions:
                 try:

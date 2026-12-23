@@ -260,7 +260,7 @@ class ReportTaskPolicy:
             # 形成时 UI style 优先，模型未声明时默认 professional-handbook。
             style=action.get("style"),
             request_key=(execution_context or {}).get("report_request_key"),
-            # D2：UI 只声明用途时，任务先激活、目标留给模型首次声明形成；
+            # UI 只声明用途时，任务先激活、目标留给模型首次声明形成；
             # UI 已携带用户核心要求时视为用户已形成，直接冻结。
             goal_pending=not core_requirements)
 

@@ -40,7 +40,6 @@ from Agent.runtime.execution_archive import ARCHIVE_VERSION, archive_error
 from ..model_history import history_from_state
 from ..support import (
     _deadline,
-    _segment_budget,
     _tool_call_from_dict,
     _tool_result_from_dict,
     _tool_result_to_dict,
@@ -112,17 +111,6 @@ def build_tool_execution_context(
     return tool_execution_context
 
 
-def _segment_state(rt, state: Mapping[str, Any]) -> tuple[int, int]:
-    """（段内已用量，段预算）——任务段按全额（与旧图口径一致）。"""
-    total_tokens = int(state.get("total_tokens", 0))
-    segment_used = max(0, total_tokens - int(state.get("segment_token_base", 0)))
-    token_budget = int(state.get("task_token_budget")
-                       or _segment_budget(rt, state, None))
-    if state.get("task_policy_key"):
-        segment_used = total_tokens
-    return segment_used, token_budget
-
-
 def _check_cancelled(ctx) -> None:
     if ctx.rt.is_cancelled():
         raise HarnessRuntimeError.from_error(
@@ -130,7 +118,7 @@ def _check_cancelled(ctx) -> None:
 
 
 def resolve_archive(ctx, state: Mapping[str, Any]):
-    """按现场标记解析执行归档（旧 recorded_stage 的版本门 + 装配门）。"""
+    """按现场标记解析执行归档（版本门 + 装配门）。"""
     rt = ctx.rt
     version = state.get("execution_archive_version")
     if version is None:
@@ -523,7 +511,7 @@ async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,
 
 async def prior_round_usage(ctx, *, round_index: int, prior_events: list,
                             charge: bool = True) -> dict[str, tuple[int, int]]:
-    """已付费先于可见：上一现场同轮的辅助用量并账（与旧图一致）。
+    """已付费先于可见：上一现场同轮的辅助用量并账。
 
     ``charge=False`` 只计算不入账——恢复路径的委托按**调用**入账各自的
     份额（整轮一次性入账会因逐调用重算而翻倍）。

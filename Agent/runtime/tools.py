@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 from jsonschema import FormatChecker, validators
 
-from Agent.core.contracts import ErrorCode, ToolDescriptor, utc_now
+from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 
 from .errors import HarnessRuntimeError

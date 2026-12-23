@@ -8,7 +8,7 @@ import math
 from typing import Any, Callable
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_graph_reader
+from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_graph_reader  # noqa: F401 - re-exported for callers
 from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
 from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
 from Agent.domain.itinerary.travel_planning import rank_by_distance

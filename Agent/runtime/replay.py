@@ -24,12 +24,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from Agent.runtime.tool_names import EDIT_TOOL_NAMES
 
@@ -110,8 +108,6 @@ RECORDINGS_ROOT = Path("Agent/data/runtime/recordings")
 
 #: 冻结 fixture 根（只读；不随 Thread 删除）。
 REPLAY_FIXTURES_ROOT = Path("tests/fixtures/replay")
-
-_READ_ONLY_PREFIXES = ("query_", "lookup_", "read_", "search_", "get_")
 
 #: 脱敏：邮箱 / 手机号 / 形似 UUID 的用户标识 / 纯日期时间的“今天”锚点。
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")

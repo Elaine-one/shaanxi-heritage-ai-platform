@@ -6,9 +6,9 @@ checkpoint）的单 Run 包装：新增 resume 答案与少数跨钩子槽位。
 ``create_agent`` 的官方 context 通道注入（``ainvoke(..., context=ctx)``），
 所有中间件经 ``runtime.context`` / ``request.runtime.context`` 读取。
 
-生命周期：**每次 ``ControlledLoop.run()``（含 resume）新建一个**——与旧图
-``LoopRuntimeContext`` 每次执行新建的口径一致（auxiliary 账本、execution
-attempt 都随之换新）。槽位（``current_model_request``/``visible``）只在同
+生命周期：**每次 ``ControlledLoop.run()``（含 resume）新建一个**，
+auxiliary 账本与 execution attempt 都随之换新。槽位
+（``current_model_request``/``visible``）只在同
 一次 invoke 内有效，**不得**作为跨节点崩溃恢复的依据；所有需要跨节点存活
 的语义一律走 state 通道（checkpoint 持久化）。
 """

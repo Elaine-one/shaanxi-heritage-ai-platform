@@ -14,7 +14,6 @@ from .model_accounting import ModelBudget, ModelUsageReceipts
 from .model_capabilities import model_capabilities, resolve_provider_output_tokens
 
 AUXILIARY_MAX_SECONDS = 90
-AUXILIARY_PUBLISH_GRACE_SECONDS = 5
 #: 辅助调用相对模型单次请求超时的宽限（覆盖一次完整请求 + 少量收尾）。
 AUXILIARY_TIMEOUT_GRACE_SECONDS = 30
 

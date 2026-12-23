@@ -136,9 +136,7 @@ class PersistentHeritageHarness:
         deps.require("context_assembler")
         deps.require("tool_catalog")
         self._deps = deps
-        # C-a：已查资料摘要提供者。store 由组合根通过构造函数显式传入；
-        # 旧实现读 ``self._deps.research_store``（HarnessDependencies 没有该
-        # 字段）导致 provider 恒为 None，规划侧摘要从未生效（E3 修复）。
+        # 已查资料摘要提供者：store 由组合根通过构造函数显式传入。
         self._research_store = research_store
         self._research_digest_provider = (
             (lambda thread_id, actor_user_id: build_research_digest(
@@ -521,7 +519,7 @@ class PersistentHeritageHarness:
                         "multi_select": interaction.multi_select,
                         "allow_free_text": interaction.allow_free_text,
                         "field": getattr(interaction, "field", "") or "",
-                        # T3：多题卡渲染载荷（空=单题，前端走旧卡）。
+                        # 多题卡渲染载荷（空=单题，前端走旧卡）。
                         "questions": [
                             dict(item) for item in
                             (getattr(interaction, "questions", ()) or ())
@@ -565,10 +563,9 @@ class PersistentHeritageHarness:
                             f"msg-{run_id}-p-{uuid.uuid4().hex[:8]}"
                         ),
                         thread_id=run.thread_id,
-                        sequence=self._transcript_repo.list_messages(
+                        sequence=len(self._transcript_repo.list_messages(
                             run.thread_id
-                        ).__len__()
-                        + 1,
+                        )) + 1,
                         role=MessageRole.ASSISTANT,
                         content=interaction.prompt,
                         run_id=run_id,
@@ -1136,10 +1133,9 @@ class PersistentHeritageHarness:
                 TranscriptMessage(
                     message_id=f"msg-{run_id}-u",
                     thread_id=command.thread_id,
-                    sequence=self._transcript_repo.list_messages(
+                    sequence=len(self._transcript_repo.list_messages(
                         command.thread_id
-                    ).__len__()
-                    + 1,
+                    )) + 1,
                     role=MessageRole.USER,
                     content=command.user_input,
                     run_id=run_id,
@@ -1328,7 +1324,7 @@ class PersistentHeritageHarness:
                 message="该交互不在等待恢复状态",
                 details={"interaction_id": command.interaction_id},
             )
-        # T3：答案先校验（数量/id 配对/互斥/上限）再准入——非法答案不得把
+        # 答案先校验（数量/id 配对/互斥/上限）再准入——非法答案不得把
         # Run 从 WAITING 推进（同批可重试）。
         answer_pairs = self._validate_resume_answers(run, command)
         # 重复提交防护：**不重复落 Transcript
@@ -1417,7 +1413,7 @@ class PersistentHeritageHarness:
         )
 
     def _validate_resume_answers(self, run, command) -> tuple:
-        """T3：校验 resume 答案（互斥/数量/id 配对/上限），失败 VALIDATION_ERROR。
+        """校验 resume 答案（互斥/数量/id 配对/上限），失败 VALIDATION_ERROR。
 
         失败时 Run 仍保持 WAITING（本方法在 ``acquire_resume`` 之前调用）——
         用户可修答案后重试同一批。

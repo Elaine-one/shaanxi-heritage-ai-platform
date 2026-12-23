@@ -31,7 +31,6 @@ from Agent.core.contracts import (
     MessageReference,
     ResolvedTranscriptMessage,
     ThreadStatus,
-    TranscriptContextResolver,
     TranscriptResolutionError,
 )
 

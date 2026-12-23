@@ -10,7 +10,6 @@ from Agent.core.contracts.immutable import unfreeze_json
 from .model_accounting import ModelUsageReceipts
 
 STAGE_VERSION = 1
-RECORDED_STAGES = frozenset({"context_step", "model_step"})
 STAGE_RECOVERY_REASONS = frozenset({"stage_outcome_unknown", "stage_identity_mismatch", "stage_receipt_invalid",
     "stage_attempt_stale", "stage_commit_failed", "stage_execution_failed", "stage_accounting_unavailable"})
 

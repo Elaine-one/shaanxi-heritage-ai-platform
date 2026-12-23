@@ -217,8 +217,8 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     分清几个维度：
     - 保存成功/日期覆盖：由 revision 存在、``itinerary_state`` 与缺失日期表达；
     - 安排确定性/事实核实：由 findings 分类（decision / verification）表达；
-    - 报告就绪：``report_readiness`` 镜像报告三态预测（blocked / needs_decision /
-      partial / complete），``can_generate_report`` 仍表示“可开始报告任务（含预览）”；
+    - 报告就绪：``report_readiness`` 镜像报告就绪预测（blocked / needs_decision /
+      partial / complete），``can_generate_report`` 表示“可开始报告任务（含预览）”；
     - 预算/偏好等建议项缺失只是 advisory，不阻塞规划推进或预览。
 
     前端只显示本结果，不再各自推导完整性。

@@ -28,10 +28,10 @@ __all__ = [
     "SYNCED_FIELDS",
 ]
 
-#: 地球半径（与旧实现一致；改动会改变全部 distance_km）。
+#: 地球半径（沿用既有距离口径；改动会改变全部 distance_km）。
 EARTH_RADIUS_KM = 6371
 
-#: NEAR 阈值（含边界：``<=``），与旧实现 ``max_distance_km=100`` 一致。
+#: NEAR 阈值（含边界：``<=``），沿用既有距离阈值 ``max_distance_km=100``。
 NEAR_MAX_DISTANCE_KM = 100.0
 
 #: 参与同步的 Heritage 字段（写入器 SET 的属性全集；指纹覆盖同一集合）。
@@ -88,7 +88,7 @@ def iter_near_pairs(
     """按 id 升序、两两单向（小 id → 大 id）计算邻近对。
 
     确定性：输入顺序不影响结果（内部按 int(id) 排序）；距离四舍五入到
-    两位小数（与旧实现 ``round(distance, 2)`` 一致）；缺坐标的行不参与。
+    两位小数（沿用既有 ``round(distance, 2)`` 口径）；缺坐标的行不参与。
     """
     ordered = sorted(rows, key=lambda row: int(row["id"]))
     points: list[tuple[int, float, float]] = []

@@ -1,5 +1,6 @@
 """Capture actual read-tool results and expose owner-scoped cross-Run lookup."""
 import json
+import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -11,6 +12,8 @@ from Agent.runtime.errors import HarnessRuntimeError
 from Agent.domain.research.projection import project_record, encoded, heritage_ids
 
 RESEARCH_TOOL = "read_thread_research"
+
+_LOG = logging.getLogger(__name__)
 
 
 def research_descriptor():
@@ -209,9 +212,12 @@ def capture_research_tool(tool: AsyncTool, composition_resolver: Callable) -> As
                         run_id=run_id, tool_name=tool.descriptor.name,
                         query=kwargs, result=stored_result,
                     )
-            except Exception:
+            except Exception as exc:
                 # The live provider answer remains usable; make loss of durable
                 # continuity explicit without returning storage exception text.
+                _LOG.warning(
+                    "研究记录落库失败(按未持久化继续): run=%s thread=%s tool=%s err=%s",
+                    run_id, thread_id, tool.descriptor.name, type(exc).__name__)
                 status = {"status": "not_persisted", "reason": "research_store_unavailable"}
             else:
                 status = {"status": "persisted", "record_id": record_id}

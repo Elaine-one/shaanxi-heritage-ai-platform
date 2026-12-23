@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Run 执行上下文中的规划收藏读取（自 api_v1/planning_execution.py 拆出）。
+"""Run 执行上下文中的规划收藏读取。
 
 写入方是传输层（``api_v1.planning_execution.planning_execution_context``：
 认证请求 → 公开收藏投影，不保留 Request 或凭据），读取方是工具实装。
 本模块只做**形状校验与领域对象还原**，不接触 HTTP、不持有 Request。
 
-归属说明：读取方只有工具实装，而编排层依赖工具层
-（``orchestration → tools``），故本 helper 置于工具包内——放在编排层会
-形成 ``tools → orchestration → tools`` 环。
+本模块位于工具包内：编排层依赖工具层（``orchestration → tools``），
+放在编排层会形成 ``tools → orchestration → tools`` 环。
 """
 
 from __future__ import annotations

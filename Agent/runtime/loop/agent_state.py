@@ -117,7 +117,7 @@ class AgentLoopState(AgentState, total=False):
     loop_warning_pending: str
     # 已记录指纹的轮次（幂等键：崩溃重入同轮不重复计数）
     loop_recorded_round: int
-    # T3：本 Run 累计提问数（多题批次按题数累计；挂起前校验每 Run 上限）。
+    # 本 Run 累计提问数（多题批次按题数累计；挂起前校验每 Run 上限）。
     question_count: int
     # ── 工具目录晋升 ─────────────────────────────────────────────
     # {"catalog_hash": str, "tools": [name, ...]}：已确认可用的延迟披露工具；

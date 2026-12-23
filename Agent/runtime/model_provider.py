@@ -107,7 +107,7 @@ CANONICAL_LLM_ENV_KEYS: dict[str, str] = {
     "LLM_MODEL": "model",
 }
 
-#: 第一版唯一支持的 provider 形态（通用 OpenAI-compatible HTTP）。
+#: 支持的 provider 形态（OpenAI-compatible HTTP；Responses 由 base_url 后缀选择）。
 SUPPORTED_LLM_PROVIDER_KIND = "openai_compatible"
 
 #: 流式开关键（可选键，不进模型主键事实表——缺省开启，非法值
@@ -296,7 +296,7 @@ class CanonicalLlmConfig:
     fallback_model: str | None = None
     breaker_threshold: int = 5
     breaker_recovery_seconds: float = 60.0
-    # fallback 独立能力（load 时已完成继承解析；None=字段缺省，工厂再继承主值）。
+    # fallback 独立能力（load 时已完成继承解析；构造 CanonicalLlmConfig 时留空可继承主值）。
     # 与异构 fallback 的窗口/输出/推理口径分离，避免沿用主模型能力而误判/截断。
     fallback_max_tokens: int | None = None
     fallback_context_window_tokens: int | None = None
@@ -2806,7 +2806,7 @@ class ProviderRuntimeModel:
         batch = self._extract_ask_user_questions(
             call.arguments, max_questions=self._max_questions_per_batch)
         if batch is not None:
-            # T3：批量形态（一次中断 N 题）；顶层 prompt 由第一题派生，
+            # 批量形态（一次中断 N 题）；顶层 prompt 由第一题派生，
             # 旧消费者（SSE/Transcript 摘要）仍可读。
             return ModelCallResult(
                 content=result.content,
@@ -2859,7 +2859,7 @@ class ProviderRuntimeModel:
     def _extract_ask_user_questions(
         arguments: Any, *, max_questions: int = 4,
     ) -> tuple[dict[str, Any], ...] | None:
-        """``ask_user`` 的 ``questions[]`` 归一化（T3）；无数组返回 None。
+        """``ask_user`` 的 ``questions[]`` 归一化；无数组返回 None。
 
         任何非法（未知字段/缺 id/空正文/重复 id/超每批上限/选项非法）→
         返回 None（降级为单题路径；单题也非法则整条调用保留为普通工具
@@ -3099,7 +3099,7 @@ class ProviderRuntimeModel:
                 interaction_multi_select=result.interaction.multi_select,
                 interaction_allow_free_text=result.interaction.allow_free_text,
                 interaction_field=result.interaction.field,
-            # T3：批量题目透传（空元组=单题旧形态）。
+            # 批量题目透传（空元组=单题旧形态）。
             interaction_questions=tuple(
                 dict(item) for item in result.interaction.questions),
                 done=False,

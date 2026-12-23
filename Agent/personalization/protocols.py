@@ -54,7 +54,7 @@ class UserMemory(Protocol):
     """长期用户记忆协议（仅 profile/偏好事实，不保存对话原文）。"""
 
     async def get_facts(self, user_id: str) -> list[UserMemoryFact]:
-        """返回用户 profile 事实（内存实现；真实 backend 由后续实现）。"""
+        """返回用户 profile 事实。"""
         ...  # pragma: no cover
 
     async def put_fact(self, fact: UserMemoryFact) -> UserMemoryFact:

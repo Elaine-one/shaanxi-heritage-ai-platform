@@ -4,8 +4,7 @@
 职责（通用机制，不含针对单个查询案例的特判）：
 
 - **目录来源**：治理 JSON（env ``AGENT_KNOWLEDGE_ENTITY_CATALOG``，
-  私有数据，不进仓库）；未配置时目录为空，检索退回旧的通用语义
-  （不构建基础目录）。
+  私有数据，不进仓库）；未配置时目录为空，检索使用通用语义。
 - **轻量规范化**：全半角（NFKC）、大小写、空白与常见标点剔除；只做
   形态层规范化，不做任何单案例硬编码改写。
 - **主体识别**：对查询片段做实体消解（整片别名/官方名匹配 > 项目官方
@@ -32,7 +31,6 @@ __all__ = [
     "SubjectMatch",
     "SubjectAnalysis",
     "EntityCatalog",
-    "build_entity_catalog_from_env",
     "normalize_name",
 ]
 
@@ -228,11 +226,6 @@ class EntityCatalog:
         if not path:
             return cls()
         return cls.from_json(path)
-
-
-#: 组合根可用的显式构造入口（语义与 from_env 一致，命名面向装配层）。
-def build_entity_catalog_from_env(env: Mapping[str, str]) -> EntityCatalog:
-    return EntityCatalog.from_env(env)
 
 
 # ── 查询分析 ────────────────────────────────────────────────────────────

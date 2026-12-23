@@ -9,8 +9,11 @@
 | ``sync_heritage_corpus`` | 知识语料索引的查看 / 同步 / 重建 / 下架 |
 | ``ops_log`` | 上述命令共用的运行留痕（``Agent/logs/ops/*.jsonl``） |
 | ``audit_runtime_lifecycle`` | 只读审计 Run/Checkpoint/报告生命周期异常；显式 ``--compact-checkpoint --apply`` 压实 checkpoint.db |
+| ``base_data_pack`` | 基础数据包的查看/校验/构建/导入等维护子命令 |
+| ``index_provenance`` | 只读输出已发布索引的溯源 JSON |
 | ``download_model`` | 下载本地嵌入模型 |
 
-约定：所有命令**默认只读预览**，写入必须显式 ``--apply``；命令不读取除
+约定：同步/清理/导入类命令默认只读预览，写入须显式 ``--apply``；
+``download_model`` 与 ``index_provenance`` 为显式输出工具。命令不读取除
 既有配置键以外的环境变量，也不在 import 期产生任何副作用。
 """

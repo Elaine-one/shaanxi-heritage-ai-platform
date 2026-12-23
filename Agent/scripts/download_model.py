@@ -5,8 +5,6 @@
 用于下载嵌入模型到本地，避免每次启动时从网络下载
 """
 
-import os
-import sys
 from pathlib import Path
 from loguru import logger
 

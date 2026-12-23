@@ -250,7 +250,7 @@ class InMemoryHeritageHarness:
             TranscriptMessage(
                 message_id=f"msg-{run_id}-u",
                 thread_id=command.thread_id,
-                sequence=self._transcript_repo.list_messages(command.thread_id).__len__() + 1,
+                sequence=len(self._transcript_repo.list_messages(command.thread_id)) + 1,
                 role=MessageRole.USER,
                 content=command.user_input,
                 run_id=run_id,
@@ -362,7 +362,7 @@ class InMemoryHeritageHarness:
                             "multi_select": interaction.multi_select,
                             "allow_free_text": interaction.allow_free_text,
                             "field": getattr(interaction, "field", "") or "",
-                            # T3：多题卡渲染载荷（空=单题，前端走旧卡）。
+                            # 多题卡渲染载荷（空=单题，前端走旧卡）。
                             "questions": [
                                 dict(item) for item in
                                 (getattr(interaction, "questions", ()) or ())

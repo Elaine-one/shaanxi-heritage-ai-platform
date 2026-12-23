@@ -185,11 +185,7 @@ def build_dynasty_verify_prompt(history_text: str, rule_matched: set[str]) -> st
 
 
 def parse_inheritors(text: str) -> list[dict]:
-    """Extract inheritor facts using the legacy synchronizer's established rules.
-
-    This is intentionally kept as pure parsing code beside the maintenance writer,
-    so graph writes no longer require constructing the legacy graph facade.
-    """
+    """Extract inheritor facts from LLM review text using established delimiter rules."""
     if not text or not text.strip():
         return []
     original = text.strip()

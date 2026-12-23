@@ -1,6 +1,6 @@
 """Activate a report operation and save the model-written guide inside the Run."""
 import logging
-from typing import Any, Mapping
+from typing import Mapping
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
