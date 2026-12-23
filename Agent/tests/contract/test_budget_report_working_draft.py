@@ -11,7 +11,7 @@ from test_working_draft import (
 )
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
 from Agent.domain.planning_draft.planning import FavoritePreference
-from Agent.runtime.tools import ToolCallRequest
+from Agent.runtime.tooling.tools import ToolCallRequest
 
 
 def _copy_draft(draft, **changes):

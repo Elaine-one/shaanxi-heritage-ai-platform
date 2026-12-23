@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from Agent.runtime.tool_names import EDIT_TOOL_NAMES
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES
 
 __all__ = [
     "LoopDetectionConfig",

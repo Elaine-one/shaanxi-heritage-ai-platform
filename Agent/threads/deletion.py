@@ -6,7 +6,7 @@
 projection、清理 checkpoint 与 pending interaction，并重新评估/失效化不再
 拥有任何有效 provenance 的记忆事实。
 
-生产协调器见 ``Agent.runtime.thread_deletion``；本模块保留语义边界与内存
+生产协调器见 ``Agent.runtime.lifecycle.thread_deletion``；本模块保留语义边界与内存
 测试替身，不承担生产持久化清理。跨系统清理的完整落地（L2/L3、向量索引、
 归档等外部 owner）由运行时协调器负责。
 """

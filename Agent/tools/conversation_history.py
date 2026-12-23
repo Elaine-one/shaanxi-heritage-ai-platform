@@ -2,7 +2,7 @@
 import json
 from Agent.core.contracts import ToolDescriptor, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.threads.context_checkpoint import require_thread_owner, transcript_body
 
 

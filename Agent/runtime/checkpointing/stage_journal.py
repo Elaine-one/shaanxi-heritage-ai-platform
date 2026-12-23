@@ -7,7 +7,7 @@ from typing import Protocol
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.immutable import unfreeze_json
-from .model_accounting import ModelUsageReceipts
+from Agent.runtime.models.model_accounting import ModelUsageReceipts
 
 STAGE_VERSION = 1
 STAGE_RECOVERY_REASONS = frozenset({"stage_outcome_unknown", "stage_identity_mismatch", "stage_receipt_invalid",

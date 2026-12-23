@@ -47,26 +47,26 @@ from Agent.threads import (
 )
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
-from Agent.runtime.research_digest import build_research_digest
+from Agent.runtime.session.research_digest import build_research_digest
 
-from .context_binding import prepare_run_binding
-from .checkpoint import open_sqlite_checkpointer
-from .interaction_batch import answer_hash, render_answer_for_model
-from .transcript_output import persist_failure_notice, persist_visible_output
-from .errors import HarnessRuntimeError
-from .events import RuntimeEventProjector
+from Agent.runtime.session.context_binding import prepare_run_binding
+from Agent.runtime.checkpointing.checkpoint import open_sqlite_checkpointer
+from Agent.runtime.execution.interaction_batch import answer_hash, render_answer_for_model
+from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.events import RuntimeEventProjector
 from Agent.core.contracts.completion import encode_completion, reconcile_completion
-from .loop import ControlledLoop
-from .model import RuntimeModel
-from .source_projection import emit_sources_event
-from .run_lifecycle import (
+from ..loop import ControlledLoop
+from Agent.runtime.models.model import RuntimeModel
+from Agent.runtime.presentation.source_projection import emit_sources_event
+from Agent.runtime.execution.run_lifecycle import (
     PersistedRun,
     RunLifecycleStore,
     ThreadCounters,
 )
-from .states import RunStateMachine
-from .tools import PermissionProvider, ToolExecutor
-from .types import (
+from Agent.runtime.execution.states import RunStateMachine
+from Agent.runtime.tooling.tools import PermissionProvider, ToolExecutor
+from Agent.runtime.execution.types import (
     RecoverySnapshot,
     ResumeInteractionCommand,
     RunHandle,
@@ -843,7 +843,7 @@ class PersistentHeritageHarness:
             import logging as _logging
             import traceback as _traceback
             # 只记类型与栈帧：异常消息可能含用户正文片段。
-            _logging.getLogger("Agent.runtime.harness").error(
+            _logging.getLogger("Agent.runtime.execution.harness").error(
                 "run execution crashed run_id=%s: %s\n%s", run_id,
                 type(exc).__name__,
                 "".join(_traceback.format_tb(exc.__traceback__))[-2000:])
@@ -1373,7 +1373,7 @@ class PersistentHeritageHarness:
         失败时 Run 仍保持 WAITING（本方法在 ``acquire_resume`` 之前调用）——
         用户可修答案后重试同一批。
         """
-        from .interaction_batch import (
+        from Agent.runtime.execution.interaction_batch import (
             InteractionAnswersInvalid,
             answers_from_payload,
         )
@@ -1399,7 +1399,7 @@ class PersistentHeritageHarness:
         以 Transcript 的答案行作为幂等凭据（不新增表）：上一次成功 resume 已
         把答案落库，重复提交同一批直接返回当前 Run 状态，不重复写入。
         """
-        from .interaction_batch import answer_hash
+        from Agent.runtime.execution.interaction_batch import answer_hash
 
         interaction = getattr(run, "interaction", None)
         interaction_id = getattr(interaction, "interaction_id", None)
@@ -1633,7 +1633,7 @@ class PersistentHeritageHarness:
 
     # ── 执行现场退休 ────────────────────────────────────────────────────
     def _retirement_coordinator(self, checkpointer):
-        from .retirement import RunRetirementCoordinator
+        from Agent.runtime.lifecycle.retirement import RunRetirementCoordinator
         if (self._retirement_ledger is None or self._execution_archive is None
                 or not getattr(self._tool_journal, "durable", False)):
             return None
@@ -1649,7 +1649,7 @@ class PersistentHeritageHarness:
             return await checkpointer.aget_tuple(
                 {"configurable": {"thread_id": thread_id}}) is None
 
-        from .checkpoint_journal import SqliteRetirementSite
+        from Agent.runtime.checkpointing.checkpoint_journal import SqliteRetirementSite
         return RunRetirementCoordinator(
             run_store=self._run_store, thread_repo=self._thread_repo,
             transcript_repo=self._transcript_repo,
@@ -1666,7 +1666,7 @@ class PersistentHeritageHarness:
         Never changes Run state, leases, completion receipts, events, fees,
         transcripts, archives or report results.
         """
-        from .retirement import retirement_error
+        from Agent.runtime.lifecycle.retirement import retirement_error
         self._ensure_open()
         run = self._load_run(run_id)
         if run.user_id != actor_user_id:
@@ -1677,7 +1677,7 @@ class PersistentHeritageHarness:
         if not callable(getattr(checkpointer, "adelete_thread", None)):
             raise retirement_error(
                 "site_missing", message="当前执行站点不支持按 Run 退休")
-        from .checkpoint_journal import checkpoint_site_matches
+        from Agent.runtime.checkpointing.checkpoint_journal import checkpoint_site_matches
         site_path = getattr(self._tool_journal, "path", None)
         if site_path is not None and not await checkpoint_site_matches(checkpointer, site_path):
             raise retirement_error(
@@ -1690,8 +1690,8 @@ class PersistentHeritageHarness:
 
     # ── Thread 删除 ─────────────────────────────────────────────────────
     def _thread_deletion_coordinator(self, checkpointer):
-        from .thread_deletion import ThreadDeletionCoordinator, ThreadDeletionOwners
-        from .checkpoint_journal import checkpoint_site_matches
+        from Agent.runtime.lifecycle.thread_deletion import ThreadDeletionCoordinator, ThreadDeletionOwners
+        from Agent.runtime.checkpointing.checkpoint_journal import checkpoint_site_matches
         if self._thread_deletion_store is None:
             return None
 

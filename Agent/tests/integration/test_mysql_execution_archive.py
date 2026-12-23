@@ -9,11 +9,11 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from Agent.core.contracts import ContextOutput, RunStatus, for_testing
 from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor, HarnessRuntimeError
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 from Agent.core.contracts.execution_archive import ArchiveHead
 from Agent.runtime.loop.loop import checkpoint_thread_id
 from Agent.runtime.loop.model_history import assistant_entry
-from Agent.runtime.run_context import ExecutionHistoryReader
+from Agent.runtime.execution.run_context import ExecutionHistoryReader
 from Agent.infrastructure.persistence.execution_archive_store import MySqlExecutionArchive
 from Agent.tests.integration.test_mysql_report_operations import state
 from Agent.tests.integration.test_mysql_stage_recovery import killed_stage

@@ -21,9 +21,9 @@ from Agent.domain.planning_draft.planning import (
     validate_status_transition,
 )
 from Agent.domain.itinerary.activity_plan import ActivityPlan
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.tool_names import EDIT_TOOL_BY_OPERATION
-from Agent.runtime.tools import ToolCallRequest, ToolExecutor
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_BY_OPERATION
+from Agent.runtime.tooling.tools import ToolCallRequest, ToolExecutor
 
 
 ACTOR, THREAD, RUN = str(uuid4()), str(uuid4()), str(uuid4())
@@ -1451,7 +1451,7 @@ def test_iter_history_entries_reads_truncated_entry_across_segments():
  拿到截断 JSON（解析失败、基线/已读进度丢失）。这里用真实 reader 与
  超长条目验证跨段拼接，同时确认读取有界。
  """
-    from Agent.runtime.run_context import ExecutionHistoryReader, iter_history_entries
+    from Agent.runtime.execution.run_context import ExecutionHistoryReader, iter_history_entries
 
     big = {"calls": [{"name": "read_working_draft", "arguments": {}}],
            "results": [{"ok": True, "content": {

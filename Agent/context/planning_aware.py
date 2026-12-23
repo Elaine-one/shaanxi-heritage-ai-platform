@@ -14,7 +14,7 @@ from Agent.core.contracts.context import (
     ContextRequest,
     ContextSource,
 )
-from Agent.runtime.token_estimation import estimate_text_tokens
+from Agent.runtime.models.token_estimation import estimate_text_tokens
 
 __all__ = ["PlanningAwareContextAssembler"]
 

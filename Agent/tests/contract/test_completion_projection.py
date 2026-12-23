@@ -8,7 +8,7 @@ import pytest
 
 from Agent.core.contracts import EventType, InMemoryRuntimeEventStore, RunStatus, RuntimeEvent, utc_now
 from Agent.runtime import HarnessRuntimeError, ModelResponse, StartRunCommand
-from Agent.runtime.run_lifecycle import PersistedRun
+from Agent.runtime.execution.run_lifecycle import PersistedRun
 from _runtime_fakes import FakeModel
 from test_persistent_harness import (
     SharedComponents, _seed_thread, _wait_run_converged, _wait_terminal)

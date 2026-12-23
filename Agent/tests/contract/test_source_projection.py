@@ -27,8 +27,8 @@ from Agent.core.contracts.enums import EventType
 from Agent.core.contracts.memory_impl import InMemoryRuntimeEventStore
 from Agent.api_v1.sse import _sse_frame
 from Agent.knowledge.protocols import EvidenceStatus, KnowledgeEvidence
-from Agent.runtime.events import RuntimeEventProjector
-from Agent.runtime.source_projection import (
+from Agent.runtime.execution.events import RuntimeEventProjector
+from Agent.runtime.presentation.source_projection import (
     MAX_SOURCES_PER_EVENT,
     RAG_SEARCH_TOOL_NAME,
     build_sources_payload,

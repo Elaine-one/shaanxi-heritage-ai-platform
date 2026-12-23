@@ -48,14 +48,14 @@ def test_context_assembly_budget_matches_capability_reserved_single_source():
     from uuid import uuid4
 
     from Agent.core.contracts import for_testing
-    from Agent.runtime.context_binding import build_context_request
-    from Agent.runtime.conversation_context import ConversationContextPolicy
-    from Agent.runtime.model_capabilities import (
+    from Agent.runtime.session.context_binding import build_context_request
+    from Agent.runtime.session.conversation_context import ConversationContextPolicy
+    from Agent.runtime.models.model_capabilities import (
         ModelCapabilities,
         context_reserved_output_tokens,
     )
-    from Agent.runtime.run_context import RunContextPolicy
-    from Agent.runtime.token_estimation import resolve_context_budgets
+    from Agent.runtime.execution.run_context import RunContextPolicy
+    from Agent.runtime.models.token_estimation import resolve_context_budgets
     from Agent.threads.memory_repository import InMemoryTranscriptRepository
 
     caps = ModelCapabilities(reasoning_output=True, reasoning_reserve_tokens=8192)

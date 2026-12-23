@@ -81,7 +81,7 @@ def build_interaction_answer_validator(
                 return
             pairs: list[tuple[tuple[str, ...], str]] = []
             if answers is not None:
-                from Agent.runtime.interaction_batch import question_specs
+                from Agent.runtime.execution.interaction_batch import question_specs
 
                 specs = {spec.id: spec for spec in question_specs(interaction)}
                 for item in answers:
@@ -303,7 +303,7 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
     ——写入失败整批不落（原子）。降级语义与单题路径同（不阻断 resume）。
     返回 ``(已写答案, 工作稿核对结论)``。
     """
-    from Agent.runtime.interaction_batch import question_specs
+    from Agent.runtime.execution.interaction_batch import question_specs
 
     try:
         specs = {spec.id: spec for spec in question_specs(interaction)}

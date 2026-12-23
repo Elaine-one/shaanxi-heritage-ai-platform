@@ -55,9 +55,9 @@ from Agent.bootstrap.dev_server import (
     parse_dev_port,
 )
 from Agent.runtime import StaticToolCatalog
-from Agent.runtime.tool_names import EDIT_TOOL_NAMES
-from Agent.runtime.tools import ToolExecutor
-from Agent.runtime.model import ToolCallRequest
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES
+from Agent.runtime.tooling.tools import ToolExecutor
+from Agent.runtime.models.model import ToolCallRequest
 
 _BASE_ENV = {
     "AGENT_DEV_MODEL_FACTORY": "json:dumps",

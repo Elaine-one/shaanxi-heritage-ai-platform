@@ -20,15 +20,15 @@ import asyncio
 import pytest
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model import ToolCallRequest
-from Agent.runtime.replay import (
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.models.model import ToolCallRequest
+from Agent.runtime.execution.replay import (
     EXPLICIT_WRITE_TOOLS,
     ReplayToolExecutor,
     assert_scenario_labels_match,
     is_read_only_tool,
 )
-from Agent.runtime.tools import ToolExecutor, ToolResult
+from Agent.runtime.tooling.tools import ToolExecutor, ToolResult
 
 
 def _descriptor(name, *, mutation_scope=None, idempotent=True):

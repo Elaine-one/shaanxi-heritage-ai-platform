@@ -13,8 +13,8 @@ from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.infrastructure.travel.amap_mcp_client import McpToolSpec
 from Agent.infrastructure.travel.local_assembly import LocalTravelProviderBundle
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.tools import ToolExecutor
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import ToolExecutor
 
 from _runtime_fakes import make_tool, tool_call
 

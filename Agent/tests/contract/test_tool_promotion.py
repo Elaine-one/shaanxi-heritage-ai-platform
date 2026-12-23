@@ -26,7 +26,7 @@ from Agent.runtime.middlewares.tool_promotion import (
     promotion_state,
     unproven_calls,
 )
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 
 
 def _descriptor(name, schema=None):

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from Agent.orchestration.planning_interaction import build_interaction_answer_sink
 from Agent.domain.planning_draft.planning import TravelPlanningCoordinator, UserFavoriteEntry
-from Agent.runtime.types import InteractionRequest
+from Agent.runtime.execution.types import InteractionRequest
 
 _THREAD = "11111111-1111-1111-1111-111111111111"
 _ACTOR = "u1"

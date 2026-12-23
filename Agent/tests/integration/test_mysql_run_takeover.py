@@ -12,11 +12,11 @@ import httpx
 
 from Agent.core.contracts import HarnessDependencies, RunStatus, ErrorCode, for_testing
 from Agent.runtime import PersistentHeritageHarness, ToolExecutor
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.model import ModelResponse
-from Agent.runtime.tools import AsyncTool, InMemoryPermissionProvider
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.context_binding import default_context_assembler, default_transcript_resolver
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.models.model import ModelResponse
+from Agent.runtime.tooling.tools import AsyncTool, InMemoryPermissionProvider
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.session.context_binding import default_context_assembler, default_transcript_resolver
 from Agent.tests.fixtures.tool_recovery_worker import fixture_descriptors
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.integration.test_mysql_report_operations import state as report_state
@@ -130,7 +130,7 @@ def test_process_death_then_production_harness_takeover_same_run(state, tmp_path
 
 def test_takeover_api_and_concurrent_service_refusal_then_shutdown(state, tmp_path):
     from Agent.api_v1 import CanonicalDeps, create_app
-    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.execution.errors import HarnessRuntimeError
     crash_worker(state, tmp_path)
     async def scenario():
         gate = asyncio.Event()
@@ -184,7 +184,7 @@ def test_recovery_lease_cas_and_stale_finalizer_cannot_stop_new_attempt(state, t
 
 
 def test_production_takeover_refuses_still_live_original_process(state, tmp_path):
-    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.execution.errors import HarnessRuntimeError
     with live_worker(state, tmp_path):
         async def scenario():
             value, journal, observed = harness(state, tmp_path)
@@ -212,7 +212,7 @@ def test_interaction_cannot_resume_until_old_execution_has_fully_released(state)
 async def seed_site(value, journal, state, *, change=None):
     from datetime import timedelta
     from Agent.core.contracts import utc_now
-    from Agent.runtime.checkpoint import checkpoint_thread_id
+    from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
     from Agent.runtime.loop.agent_state import initial_agent_state
     from langchain_core.messages import AIMessage
     point = initial_agent_state(user_input="初始指令", deadline_seconds=300)
@@ -239,7 +239,7 @@ async def seed_site(value, journal, state, *, change=None):
 @pytest.mark.parametrize("change,code", [("scope", ErrorCode.CHECKPOINT_FAILURE),
     ("phase", ErrorCode.INVALID_RESUME), ("expired", ErrorCode.RUN_LIMIT_EXCEEDED)])
 def test_takeover_preflight_refusal_cannot_rotate_token_or_call_model(state, tmp_path, change, code):
-    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.execution.errors import HarnessRuntimeError
     async def scenario():
         value, journal, observed = harness(state, tmp_path)
         try:
@@ -261,7 +261,7 @@ def test_takeover_preflight_refusal_cannot_rotate_token_or_call_model(state, tmp
 
 def test_cancel_during_takeover_preflight_releases_proven_abandoned_lease(state, tmp_path, monkeypatch):
     from Agent.runtime import ControlledLoop
-    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.execution.errors import HarnessRuntimeError
     async def scenario():
         value, journal, observed = harness(state, tmp_path)
         canceller, other_journal, _ = harness(state, tmp_path)

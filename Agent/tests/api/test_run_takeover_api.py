@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from Agent.tests.api.test_canonical_api import _build_app, _create_thread
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
-from Agent.runtime.types import RunHandle
+from Agent.runtime.execution.types import RunHandle
 from Agent.core.contracts import RunStatus
 
 

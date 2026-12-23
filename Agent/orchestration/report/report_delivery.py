@@ -36,7 +36,7 @@ from Agent.orchestration.report.simplified_report import (
     supplementary_conflicts as detect_supplementary_conflicts,
 )
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.events import RuntimeEventProjector
+from Agent.runtime.execution.events import RuntimeEventProjector
 
 _LOG = logging.getLogger(__name__)
 
@@ -431,7 +431,7 @@ class ReportDeliveryService:
             records, getattr(self.persistence, "event_store", None))
 
     def _supplementary_citations(self, records) -> list[dict]:
-        from Agent.runtime.research_digest import record_citation
+        from Agent.runtime.session.research_digest import record_citation
         citations, seen = [], set()
         for row in records or ():
             citation = record_citation(row)

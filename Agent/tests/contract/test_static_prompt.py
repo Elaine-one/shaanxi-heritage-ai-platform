@@ -21,7 +21,7 @@ import pytest
 
 from Agent.core.contracts import ContextOutput, ContextSource
 from Agent.context.step_context import assemble_step
-from Agent.runtime.model import ModelRequest, ModelResponse
+from Agent.runtime.models.model import ModelRequest, ModelResponse
 from Agent.runtime.model_provider import (
     ModelProviderFailureError,
     ModelProviderFailureKind,

@@ -5,9 +5,9 @@ import logging
 from Agent.core.contracts import ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.threads.context_checkpoint import require_thread_owner
-from .auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
-from .model_capabilities import resolve_provider_output_tokens
-from .model_provider import estimate_wire_tokens
+from Agent.runtime.models.auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
+from Agent.runtime.models.model_capabilities import resolve_provider_output_tokens
+from ..model_provider import estimate_wire_tokens
 
 _LOG = logging.getLogger(__name__)
 #: 标题是短展示投影：可见内容预算 512 tokens（推理预留由模型能力层叠加）。

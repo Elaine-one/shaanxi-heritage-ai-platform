@@ -410,7 +410,7 @@ class TestDanglingToolCallFailFast:
 
         from Agent.core.contracts import ErrorCode, InMemoryRuntimeEventStore, for_testing
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.execution.errors import HarnessRuntimeError
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext

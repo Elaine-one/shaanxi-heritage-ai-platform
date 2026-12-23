@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Tuple
 
 from Agent.domain.plan_artifacts.artifact import ArtifactService
 from Agent.domain.plan_artifacts.plan import PlanRepository
-from Agent.runtime.harness import HeritageHarness
+from Agent.runtime.execution.harness import HeritageHarness
 from Agent.threads.repository import ThreadRepository, TranscriptRepository
 
 from .auth import IdentityProvider

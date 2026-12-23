@@ -16,10 +16,10 @@ from Agent.bootstrap.composition import build_canonical_persistent_composition
 from Agent.core.contracts import ToolDescriptor, load_runtime_limits
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.runtime import StartRunCommand, ToolExecutor
-from Agent.runtime.model import ModelResponse, ToolCallRequest
+from Agent.runtime.models.model import ModelResponse, ToolCallRequest
 from Agent.runtime.model_provider import build_canonical_production_model
-from Agent.runtime.tools import AsyncTool
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import AsyncTool
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 from Agent.tools.execution_history import build_execution_history_reader
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.support import e2e_support as support

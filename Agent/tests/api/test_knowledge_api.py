@@ -39,7 +39,7 @@ from Agent.knowledge import (
     RetrievalMode,
 )
 from Agent.orchestration.knowledge_answer import KnowledgeAnswerPolicy, KnowledgeAnswerService
-from Agent.runtime.model_capabilities import ModelCapabilities
+from Agent.runtime.models.model_capabilities import ModelCapabilities
 from Agent.runtime.model_provider import (
     ModelCallResult,
     ModelProviderFailureError,

@@ -26,7 +26,7 @@ from Agent.infrastructure.persistence import (
     build_persistence_components,
     load_persistence_config,
 )
-from Agent.runtime.run_lifecycle import PersistedRun, ThreadCounters
+from Agent.runtime.execution.run_lifecycle import PersistedRun, ThreadCounters
 from Agent.threads.models import ThreadMetadata
 
 pytestmark = [pytest.mark.skipif(

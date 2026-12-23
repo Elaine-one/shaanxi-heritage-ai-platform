@@ -10,11 +10,11 @@ from Agent.core.contracts import ContextOutput, ContextSource, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.context.step_context import project_history
-from .auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
-from .loop.model_history import decode_history_messages
-from .model_capabilities import resolve_provider_output_tokens
-from .model_provider import estimate_wire_tokens
-from .tool_catalog import discovered_tools
+from Agent.runtime.models.auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
+from ..loop.model_history import decode_history_messages
+from Agent.runtime.models.model_capabilities import resolve_provider_output_tokens
+from ..model_provider import estimate_wire_tokens
+from Agent.runtime.tooling.tool_catalog import discovered_tools
 
 ARCHIVE_READER = "read_execution_history"
 
@@ -158,7 +158,7 @@ class RunContextPolicy:
         可用量与 resolve_context_budgets 同口径（窗口−预留−安全余量），
         本层独立的对象构造、共享同一公式语义。
         """
-        from .token_estimation import resolve_context_budgets
+        from Agent.runtime.models.token_estimation import resolve_context_budgets
 
         if context_window_tokens is None:
             return cls()

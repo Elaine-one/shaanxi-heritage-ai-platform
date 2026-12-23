@@ -65,22 +65,22 @@ from Agent.infrastructure.persistence import (
 )
 # 经包级导入：子模块名的字面拼写会被"不绑定端口"守卫的子串检查无辜命中
 from Agent.runtime import default_context_assembler, default_transcript_resolver
-from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
-from Agent.runtime.run_context import RunContextPolicy
-from Agent.runtime.model_capabilities import context_reserved_output_tokens
-from Agent.runtime.token_estimation import resolve_context_budgets
-from Agent.runtime.checkpoint import resolve_checkpoint_db
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.replay import (
+from Agent.runtime.session.conversation_context import ConversationContextModel, ConversationContextPolicy
+from Agent.runtime.execution.run_context import RunContextPolicy
+from Agent.runtime.models.model_capabilities import context_reserved_output_tokens
+from Agent.runtime.models.token_estimation import resolve_context_budgets
+from Agent.runtime.checkpointing.checkpoint import resolve_checkpoint_db
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.execution.replay import (
     JsonlRecording,
     RecordingModel,
     ReplayModel,
     resolve_replay_mode,
 )
-from Agent.runtime.spill_store import DEFAULT_SPILL_ROOT, build_spill_store
-from Agent.runtime.harness import HeritageHarness
-from Agent.runtime.model import RuntimeModel
-from Agent.runtime.persistent_harness import PersistentHeritageHarness
+from Agent.runtime.checkpointing.spill_store import DEFAULT_SPILL_ROOT, build_spill_store
+from Agent.runtime.execution.harness import HeritageHarness
+from Agent.runtime.models.model import RuntimeModel
+from Agent.runtime.execution.persistent_harness import PersistentHeritageHarness
 
 from Agent.context.planning_aware import PlanningAwareContextAssembler
 from Agent.domain.planning_draft.planning import (
@@ -120,7 +120,7 @@ def _planning_snapshot_provider(planning_store, plan_store):
         working_snapshot,
     )
     from Agent.core.contracts import HarnessRuntimeError
-    from Agent.runtime.stage_journal import digest
+    from Agent.runtime.checkpointing.stage_journal import digest
 
     def snapshot(thread_id, actor_user_id):
         try:
@@ -250,10 +250,10 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
     return provider
 
 
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.tools import PermissionProvider, ToolExecutor
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import PermissionProvider, ToolExecutor
 
-from Agent.runtime.planning_model import PlanningStateModel
+from Agent.runtime.session.planning_model import PlanningStateModel
 from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
 from Agent.orchestration.report.report_delivery import ReportDeliveryService
 from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
@@ -541,17 +541,17 @@ def build_canonical_persistent_composition(
         tool_catalog if tool_catalog is not None else StaticToolCatalog()
     )
     if replay_path is not None and replay_mode == "record":
-        from Agent.runtime.replay import RecordingToolExecutor
+        from Agent.runtime.execution.replay import RecordingToolExecutor
         executor = RecordingToolExecutor(executor, replay_path)
     elif replay_path is not None and replay_mode == "replay":
-        from Agent.runtime.replay import ReplayToolExecutor
+        from Agent.runtime.execution.replay import ReplayToolExecutor
         executor = ReplayToolExecutor(
             executor, JsonlRecording(replay_path).read_all())
     else:
         # Run 内结果复用（：同一地图查询换三种写法查了 3 次，
         # 48 次工具调用耗尽 409,600 token 预算）。record/replay 模式不启用：
         # 回放要求每次都命中录制序列，缓存会打乱。
-        from Agent.runtime.tool_cache import CachingToolExecutor
+        from Agent.runtime.tooling.tool_cache import CachingToolExecutor
         executor = CachingToolExecutor(executor, catalog=resolved_tool_catalog)
     config = load_persistence_config(env)
     persistence = build_persistence_components(

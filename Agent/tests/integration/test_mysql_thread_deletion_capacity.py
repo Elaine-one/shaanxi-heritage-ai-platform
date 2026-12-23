@@ -13,7 +13,7 @@ from uuid import uuid4
 import pytest
 
 from Agent.core.contracts import utc_now
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 from Agent.tests.fixtures.archive_cleanup import clear_fixture_archives
 from Agent.tests.integration.test_mysql_report_operations import state  # noqa: F401
 from Agent.tests.integration.test_mysql_thread_deletion import (
@@ -270,7 +270,7 @@ def test_purged_scope_row_without_marker_blocks_completion(state, tmp_path):
 
 
 def test_completion_refuses_a_run_outside_the_purged_scope(state):
-    from Agent.runtime.thread_deletion import CompletionBlocked
+    from Agent.runtime.lifecycle.thread_deletion import CompletionBlocked
 
     target = _new_thread(state.persistence)
     runs = _bulk_runs(state.persistence, target.thread_id, target.actor, 1)

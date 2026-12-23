@@ -2,7 +2,7 @@
 """ 契约：token 估算单一入口与两口径差异表。
 
 锁定的语义：
-1. CJK 校准只有一个来源（``Agent.runtime.token_estimation``）——CJK 标点与
+1. CJK 校准只有一个来源（``Agent.runtime.models.token_estimation``）——CJK 标点与
  全角字符（U+2E80 起）在**两个口径里都**按 1 token/字计价；旧实现
  （U+4E00–U+9FFF）会低估标点，已随统一修正。
 2. 两个口径只在**非 CJK 部分的取整方向**上不同：wire 向上取整（保守，
@@ -17,7 +17,7 @@ from __future__ import annotations
 import pytest
 
 from Agent.runtime.model_provider import estimate_wire_tokens as reexported
-from Agent.runtime.token_estimation import (
+from Agent.runtime.models.token_estimation import (
     CJK_MIN_CODEPOINT,
     count_cjk,
     estimate_text_tokens,

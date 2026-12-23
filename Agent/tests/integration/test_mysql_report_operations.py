@@ -20,7 +20,7 @@ from Agent.domain.planning_draft.planning import PlanningDraft, PlanningDraftSta
 from Agent.infrastructure.persistence import build_persistence_components, load_persistence_config
 from Agent.infrastructure.persistence.report_store import MySqlReportStore
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.run_lifecycle import PersistedRun
+from Agent.runtime.execution.run_lifecycle import PersistedRun
 from Agent.threads.models import MessageRole, ThreadMetadata, TranscriptMessage
 from conftest import requires_mysql
 

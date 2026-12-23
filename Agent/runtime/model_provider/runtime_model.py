@@ -22,19 +22,19 @@ from Agent.core.contracts import (
     ToolCatalog,
     ToolDescriptor,
 )
-from Agent.runtime.errors import wall_clock_deadline_error
+from Agent.runtime.execution.errors import wall_clock_deadline_error
 # 保持顶层导入原样：本模块需要 loop 包的叶子模块 model_history；loop 的
 # 对 model_provider 侧依赖保持惰性（见 loop/loop.py），首导入不成环。
 from Agent.runtime.loop.model_history import decode_history_messages
-from Agent.runtime.model import (
+from Agent.runtime.models.model import (
     ModelRequest,
     ModelResponse,
     ToolCallRequest,
 )
-from Agent.runtime.model_accounting import AttemptAccounting
-from Agent.runtime.model_capabilities import ModelCapabilities
-from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现，本模块再导出
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.models.model_accounting import AttemptAccounting
+from Agent.runtime.models.model_capabilities import ModelCapabilities
+from Agent.runtime.models.token_estimation import estimate_wire_tokens  # 单一实现，本模块再导出
+from Agent.runtime.tooling.tools import ToolResult
 
 from Agent.runtime.model_provider.cancellation import (
     _raise_if_cancelled,
@@ -81,7 +81,7 @@ _TOOL_SPEC_INVALID_MESSAGE = "模型工具契约非法，运行已安全终止"
 
 
 class ProviderRuntimeModel:
-    """:class:`Agent.runtime.model.RuntimeModel` 的生产适配实现。
+    """:class:`Agent.runtime.models.model.RuntimeModel` 的生产适配实现。
 
     职责与不变量：
 
@@ -434,7 +434,7 @@ class ProviderRuntimeModel:
         ``ModelCallRequest``，再由本函数序列化计量；否则上下文事件与真正
         发出的请求可能因消息/工具组装差异而口径漂移。
         """
-        from Agent.runtime.model import ModelInputFootprint
+        from Agent.runtime.models.model import ModelInputFootprint
         payload = serialize_chat_payload(request)
         return ModelInputFootprint(
             input_tokens=estimate_wire_tokens(json.dumps(payload, ensure_ascii=False)) + 1024,
@@ -694,7 +694,7 @@ class ProviderRuntimeModel:
         用 ``isinstance(..., dict)`` 会让批量形态**永远**解析失败、退化为
         普通工具调用，无法进入等待用户回答的分支。
         """
-        from Agent.runtime.interaction_batch import (
+        from Agent.runtime.execution.interaction_batch import (
             InteractionAnswersInvalid,
             normalize_questions,
         )
@@ -756,7 +756,7 @@ class ProviderRuntimeModel:
         退避（初始 ``LLM_RETRY_BACKOFF_SECONDS``、倍率 2、上限
         ``LLM_RETRY_MAX_DELAY_SECONDS`` 默认 8 秒）+ 可选抖动。
         """
-        from Agent.runtime.retry import retry_delay_seconds
+        from Agent.runtime.execution.retry import retry_delay_seconds
 
         hinted = getattr(exc, "retry_after_seconds", None)
         if isinstance(hinted, int) and hinted > 0:

@@ -27,7 +27,7 @@ from Agent.runtime.middlewares.error_resilience import (
     BREAKER_STATE_OPEN,
     ProviderCircuitBreaker,
 )
-from Agent.runtime.model import ModelRequest
+from Agent.runtime.models.model import ModelRequest
 from Agent.runtime.model_provider import (
     CanonicalLlmConfigError,
     ModelProviderFailureError,
@@ -194,8 +194,8 @@ class TestFallbackDegrade:
         不发起 fallback 网络请求（按 CONTEXT_OVERFLOW 语义，不静默截断）。"""
         from dataclasses import replace as _replace
 
-        from Agent.runtime.model_accounting import ModelBudget
-        from Agent.runtime.model_capabilities import ModelCapabilities
+        from Agent.runtime.models.model_accounting import ModelBudget
+        from Agent.runtime.models.model_capabilities import ModelCapabilities
         from Agent.runtime.model_provider import ProviderRuntimeModel
 
         fallback_provider = _FakeProvider([_ok("不应到达")])
@@ -228,7 +228,7 @@ class TestKernelDegradedTerminal:
 
         from Agent.core.contracts import InMemoryRuntimeEventStore
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.execution.errors import HarnessRuntimeError
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext
@@ -472,7 +472,7 @@ class TestDegradeBudgetAndClock:
         assert captured["remaining"] == pytest.approx(40.0)
         # 超出窗口 → 钳到 0，次模型零网络调用即按 Run 执行上限失败（不越截止）
         from Agent.core.contracts import ErrorCode
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.execution.errors import HarnessRuntimeError
 
         with pytest.raises(HarnessRuntimeError) as exc:
             asyncio.run(model._degraded_call(base, elapsed=60.0))
@@ -482,12 +482,12 @@ class TestDegradeBudgetAndClock:
     def test_carry_charged_counts_toward_reservation(self):
         """结转预留计入预算门：剩余额度不足时 reserve 被拦截（而非放行）。"""
         from Agent.core.contracts import ErrorCode
-        from Agent.runtime.model_accounting import (
+        from Agent.runtime.models.model_accounting import (
             RESERVATION_SHORTFALL_MESSAGE,
             ModelBudget,
         )
         from Agent.runtime.model_provider import ProviderRuntimeModel
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.execution.errors import HarnessRuntimeError
 
         class Ok:
             async def complete(self, payload):
@@ -511,7 +511,7 @@ class TestDegradeBudgetAndClock:
 
     def test_retry_reservation_shortfall_preserves_provider_failure(self):
         """重试因预留不足无法发起时，保留供应商失败语义而非误报执行上限。"""
-        from Agent.runtime.model_accounting import ModelBudget
+        from Agent.runtime.models.model_accounting import ModelBudget
         from Agent.runtime.model_provider import ProviderRuntimeModel
 
         provider = _FakeProvider([

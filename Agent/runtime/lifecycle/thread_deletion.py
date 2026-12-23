@@ -42,7 +42,7 @@ from typing import Protocol
 
 from Agent.core.contracts import ErrorCode, RunStatus
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.checkpoint import checkpoint_thread_id
+from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
 
 _LOG = logging.getLogger(__name__)
 

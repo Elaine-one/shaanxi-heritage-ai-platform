@@ -117,7 +117,7 @@ def build_fake_model():
     import json as _json
     import re as _re
 
-    from Agent.runtime.model import ModelResponse, ToolCallRequest
+    from Agent.runtime.models.model import ModelResponse, ToolCallRequest
 
     _ASK_TRIGGER = "给我一个行程推荐"
     # 批量提问触发（浏览器多题卡 E2E）：一次中断问 3 题。

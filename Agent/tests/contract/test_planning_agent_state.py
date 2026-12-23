@@ -8,15 +8,15 @@ import pytest
 from Agent.tools.agent_tools import build_start_planning_tool, build_update_draft_tool, build_favorites_tool
 from Agent.api_v1.favorites import UserFavoritesSnapshot
 from Agent.api_v1.planning_execution import planning_execution_context
-from Agent.runtime.planning_model import PlanningStateModel
+from Agent.runtime.session.planning_model import PlanningStateModel
 from Agent.bootstrap.composition import _planning_guidance_provider
 from Agent.core.contracts import ErrorCode, ContextOutput
 from Agent.domain.planning_draft.planning import (TravelPlanningCoordinator, UserFavoriteEntry, compute_readiness,
                                    render_planning_guidance, resolve_field_answer)
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
-from Agent.runtime.tools import ToolExecutor
-from Agent.runtime.types import StartRunCommand
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.models.model import ModelRequest, ModelResponse, ToolCallRequest
+from Agent.runtime.tooling.tools import ToolExecutor
+from Agent.runtime.execution.types import StartRunCommand
 from Agent.tests.contract.test_agent_tools import FakeDraftStore
 
 

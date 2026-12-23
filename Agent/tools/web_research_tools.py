@@ -2,7 +2,7 @@
 from dataclasses import asdict
 import httpx
 from Agent.core.contracts import ToolDescriptor
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.infrastructure.web.search import (
     BingHtmlSearchProvider, DuckDuckGoHtmlSearchProvider, FallbackSearchProvider,
 )

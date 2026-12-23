@@ -11,7 +11,7 @@ from Agent.core.contracts import ErrorCode
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.orchestration.report.report_delivery import ReportDeliveryService
 from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 
 
 def test_rebind_open_operations_binds_each_open_op():

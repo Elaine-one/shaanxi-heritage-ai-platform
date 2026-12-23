@@ -4,7 +4,7 @@ import pytest
 
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import ModelRequest, HarnessRuntimeError
-from Agent.runtime.model_accounting import ModelBudget
+from Agent.runtime.models.model_accounting import ModelBudget
 from Agent.runtime.model_provider import (ModelCallResult, ModelTokenUsage, ModelProviderFailureError,
     ModelProviderFailureKind, ModelStreamTextDelta, ModelStreamDone, ProviderRuntimeModel,
     OpenAICompatibleProvider, OpenAICompatibleTransport, ModelCallRequest, ModelCallMessage)

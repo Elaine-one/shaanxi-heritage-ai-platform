@@ -23,16 +23,16 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from Agent.core.contracts import ContextOutput
-from Agent.runtime.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
 from Agent.runtime.loop.model_history import (
     assistant_entry,
     interaction_entry,
     tool_exchange_entry,
 )
-from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
-from Agent.runtime.model_accounting import ModelBudget, ModelUsageReceipts
-from Agent.runtime.run_context import RunContextManager, RunContextPolicy
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.models.model import ModelRequest, ModelResponse, ToolCallRequest
+from Agent.runtime.models.model_accounting import ModelBudget, ModelUsageReceipts
+from Agent.runtime.execution.run_context import RunContextManager, RunContextPolicy
+from Agent.runtime.tooling.tools import ToolResult
 
 ARCHIVE_READER = "read_execution_history"
 
@@ -210,7 +210,7 @@ class TestAbandonedReservationAccounting:
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext
-        from Agent.runtime.model_accounting import AttemptAccounting
+        from Agent.runtime.models.model_accounting import AttemptAccounting
         from Agent.runtime.model_provider import (
             ModelProviderFailureError,
             ModelProviderFailureKind,
@@ -269,7 +269,7 @@ class TestAbandonedReservationAccounting:
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext
-        from Agent.runtime.model_accounting import AttemptAccounting
+        from Agent.runtime.models.model_accounting import AttemptAccounting
         from Agent.runtime.model_provider import (
             ModelProviderFailureError,
             ModelProviderFailureKind,

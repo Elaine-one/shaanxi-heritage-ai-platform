@@ -21,7 +21,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from Agent.core.contracts import ErrorCode, InMemoryRuntimeEventStore, for_testing
 from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
 from Agent.runtime.loop.agent_state import initial_agent_state
 from Agent.runtime.loop.support import LoopRuntimeContext
@@ -226,7 +226,7 @@ class TestToolRoundRecoveryGuard:
     def test_mixed_recovery_hits_dedicated_guard_with_journal(self):
         """带 tool_journal 时走到专门的混用护栏（而非站点缺失门）。"""
         from Agent.runtime.loop.loop import ControlledLoop
-        from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
+        from Agent.runtime.checkpointing.tool_journal import InMemoryToolExecutionJournal
 
         loop = ControlledLoop(
             model=FakeModel([]), executor=ToolExecutor([], default_timeout_seconds=10),

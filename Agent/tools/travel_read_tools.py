@@ -20,7 +20,7 @@ from Agent.domain.itinerary.travel_planning import (
     provider_unavailable_error,
 )
 from Agent.domain.research.usability import coarse_route_endpoint
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.tools import ReadToolBundle
 
 

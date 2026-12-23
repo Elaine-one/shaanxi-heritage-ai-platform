@@ -18,10 +18,10 @@ from Agent.domain.itinerary.travel_planning import (
     LocationRef, LocationResolution, LocationSource, WeatherSnapshot, WeatherWindow,
 )
 from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
-from Agent.runtime.model import ModelRequest
+from Agent.runtime.models.model import ModelRequest
 from Agent.runtime.model_provider import build_canonical_production_model
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.tools import ToolExecutor
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import ToolExecutor
 
 
 @pytest.fixture(autouse=True)

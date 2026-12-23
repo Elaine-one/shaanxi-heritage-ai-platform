@@ -18,7 +18,7 @@ Harness 投影，模型响应无法分配事件 ID 或写入规划状态。
 from __future__ import annotations
 
 from Agent.core.llm_defaults import PROVIDER_DEFAULTS
-from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现，本包再导出
+from Agent.runtime.models.token_estimation import estimate_wire_tokens  # 单一实现，本包再导出
 
 from Agent.runtime.model_provider.config import (
     CANONICAL_LLM_ENV_KEYS,

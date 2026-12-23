@@ -25,24 +25,24 @@ _LOG = logging.getLogger(__name__)
 from Agent.core.contracts import ErrorCode, EventType, utc_now
 
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.model import ModelRequest, ToolCallRequest
-from Agent.runtime.model_capabilities import resolve_provider_output_tokens
-from Agent.runtime.model_accounting import (
+from Agent.runtime.models.model import ModelRequest, ToolCallRequest
+from Agent.runtime.models.model_capabilities import resolve_provider_output_tokens
+from Agent.runtime.models.model_accounting import (
     RESERVATION_SHORTFALL_MESSAGE,
     ModelBudget,
     ModelUsageReceipts,
 )
-from Agent.runtime.stage_journal import STAGE_VERSION, digest
-from Agent.runtime.tools import ToolResult
-from Agent.runtime.task_policy import (
+from Agent.runtime.checkpointing.stage_journal import STAGE_VERSION, digest
+from Agent.runtime.tooling.tools import ToolResult
+from Agent.runtime.execution.task_policy import (
     SAVED_TASK_STATUSES,
     task_saved_before_provider_failure,
     task_terminal_content,
     visible_claim_correction,
 )
-from Agent.runtime.visible_text import VisibleTextRedactor, redact_visible_text
-from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
-from Agent.runtime.types import InteractionRequest
+from Agent.runtime.presentation.visible_text import VisibleTextRedactor, redact_visible_text
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
+from Agent.runtime.execution.types import InteractionRequest
 from ..support import (
     _MAX_INTERACTIONS_PER_RUN,
     _budget_exhausted_note,
@@ -73,7 +73,7 @@ from ..model_history import (
 )
 from .spill import apply_tool_spill
 from Agent.runtime.model_provider import ModelProviderFailureKind
-from Agent.runtime.interaction_batch import (
+from Agent.runtime.execution.interaction_batch import (
     InteractionAnswersInvalid,
     normalize_questions,
 )
@@ -407,7 +407,7 @@ def _scope_stage(ctx: KernelContext, state: Mapping[str, Any], node: str, step: 
         return
     from dataclasses import replace as dataclass_replace
 
-    from Agent.runtime.stage_journal import stage_id
+    from Agent.runtime.checkpointing.stage_journal import stage_id
 
     identity = stage_id(rt.tool_journal.namespace, (ctx.run_id, node, step))
     ctx.rt = dataclass_replace(rt, projector=rt.projector.with_stage(
@@ -426,7 +426,7 @@ async def _retain_context_costs(ctx: KernelContext, step: int) -> None:
     if receipts_attr is None:
         return
     try:
-        from Agent.runtime.stage_journal import stage_id, stage_usage
+        from Agent.runtime.checkpointing.stage_journal import stage_id, stage_usage
 
         identity = stage_id(rt.tool_journal.namespace, (ctx.run_id, "context_step", step))
         events = rt.projector.list_after(ctx.run_id)
@@ -447,7 +447,7 @@ def _validate_stage_output(state: Mapping[str, Any], output: Mapping[str, Any],
                            *, node: str) -> None:
     """重放回执输出的完整性校验：
     计数器单调、历史只追加、完整性字段不变。违反即 stage_receipt_invalid。"""
-    from Agent.runtime.stage_journal import stage_error
+    from Agent.runtime.checkpointing.stage_journal import stage_error
 
     if not isinstance(output, Mapping):
         raise stage_error("stage_receipt_invalid")
@@ -1092,7 +1092,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 归一）。catalog 未装配时短路（兼容直接构造）。
         catalog = getattr(rt, "tool_catalog", None)
         if catalog is not None:
-            from Agent.runtime.tool_catalog import discovered_tools as _discovered
+            from Agent.runtime.tooling.tool_catalog import discovered_tools as _discovered
 
             current_hash = catalog_hash(catalog)
             merged = merge_promotions(
@@ -1237,7 +1237,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 await _retain_context_costs(ctx, receipt_key[2])
                 raise
             if cached is not None:
-                from Agent.runtime.stage_journal import unpack_output
+                from Agent.runtime.checkpointing.stage_journal import unpack_output
 
                 output = unpack_output(dict(working), cached)
                 _validate_stage_output(dict(working), output, node="context_step")
@@ -1248,7 +1248,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 return output
         output = await self._run_prepare_context(working, ctx)
         if receipt_key is not None:
-            from Agent.runtime.stage_journal import pack_output
+            from Agent.runtime.checkpointing.stage_journal import pack_output
 
             try:
                 await stage_receipts.finish(receipt_key, fingerprint=fingerprint,
@@ -1256,7 +1256,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             except HarnessRuntimeError:
                 raise
             except Exception:
-                from Agent.runtime.stage_journal import stage_error
+                from Agent.runtime.checkpointing.stage_journal import stage_error
 
                 raise stage_error("stage_commit_failed") from None
         return output
@@ -1379,12 +1379,12 @@ class AgentStepsMiddleware(AgentMiddleware):
         stage_version = state.get("stage_journal_version")
         if stage_receipts is not None and stage_version is not None and (
                 type(stage_version) is not int or stage_version != STAGE_VERSION):
-            from Agent.runtime.stage_journal import stage_error
+            from Agent.runtime.checkpointing.stage_journal import stage_error
 
             raise stage_error("stage_identity_mismatch")
         receipt_key = None
         if stage_receipts is not None and stage_version == STAGE_VERSION:
-            from Agent.runtime.stage_journal import stage_error
+            from Agent.runtime.checkpointing.stage_journal import stage_error
 
             receipt_key = (ctx.run_id, "model_step", model_steps)
             fingerprint = _digest_state(state)
@@ -1396,7 +1396,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 raise
             if cached is not None:
                 # 只重放通过校验的回执，损坏时保留用量并停止。
-                from Agent.runtime.stage_journal import stage_error, unpack_output
+                from Agent.runtime.checkpointing.stage_journal import stage_error, unpack_output
 
                 replay_state = dict(state)
                 try:
@@ -1762,7 +1762,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 raise
             except Exception:
                 await _retain_stage_costs(ctx, model_steps + 1)
-                from Agent.runtime.stage_journal import stage_error
+                from Agent.runtime.checkpointing.stage_journal import stage_error
 
                 raise stage_error("stage_commit_failed") from None
         return ExtendedModelResponse(
@@ -2550,7 +2550,7 @@ def _answer_text(value: Any) -> str:
 def _pack_stage_output(state: Mapping[str, Any], output: Mapping[str, Any]) -> dict[str, Any]:
     """阶段产出 → 回执信封（``pack_output`` 增量 + 单值变更，统一经
     seal 校验的 ``{"version", "changes"}`` 形态）。"""
-    from Agent.runtime.stage_journal import pack_output
+    from Agent.runtime.checkpointing.stage_journal import pack_output
 
     packed = pack_output(dict(state), dict(output))
     return packed

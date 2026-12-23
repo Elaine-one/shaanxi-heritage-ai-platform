@@ -136,7 +136,7 @@ def llm_extract(heritage_list, regex_results, skip_ids=None):
 async def _llm_extract(heritage_list, regex_results, skip_ids=None):
     from Agent.infrastructure.local_environment import load_local_dev_environment
     from Agent.core.contracts.limits import load_runtime_limits
-    from Agent.runtime.model import ModelRequest
+    from Agent.runtime.models.model import ModelRequest
     from Agent.runtime.model_provider import build_canonical_production_model
 
     skip_ids = skip_ids or set()

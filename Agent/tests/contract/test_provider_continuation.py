@@ -6,8 +6,8 @@ from Agent.runtime import ControlledLoop, RuntimeEventProjector, ToolExecutor
 from Agent.runtime.model_provider import (ModelCallResult, ModelStreamThinkingDelta, ModelStreamDone,
     ModelStreamToolCall, ModelTokenUsage, ModelToolCall, ProviderRuntimeModel,
     OpenAICompatibleProvider, accumulate_stream_events, serialize_chat_payload)
-from Agent.runtime.planning_model import PlanningStateModel
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.session.planning_model import PlanningStateModel
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 from _runtime_fakes import make_tool
 
 

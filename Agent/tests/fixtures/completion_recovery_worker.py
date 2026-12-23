@@ -7,8 +7,8 @@ from pathlib import Path
 from langgraph.checkpoint.memory import InMemorySaver
 from Agent.core.contracts import EventType, HarnessDependencies, RunStatus, for_testing
 from Agent.runtime import PersistentHeritageHarness, ToolExecutor
-from Agent.runtime.context_binding import default_context_assembler, default_transcript_resolver
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.session.context_binding import default_context_assembler, default_transcript_resolver
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 from Agent.tests.support.e2e_support import authorized_components, isolated_db_env
 
 

@@ -18,7 +18,7 @@ from Agent.core.contracts.limits import (
     validate_context_window,
 )
 from Agent.core.llm_defaults import PROVIDER_DEFAULTS
-from Agent.runtime.model_capabilities import CONTENT_STEP_CAP_TOKENS
+from Agent.runtime.models.model_capabilities import CONTENT_STEP_CAP_TOKENS
 
 __all__ = [
     "CANONICAL_LLM_ENV_KEYS",

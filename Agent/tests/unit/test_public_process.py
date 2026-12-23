@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from Agent.core.contracts import RuntimeEvent
-from Agent.runtime.public_process import output_presentation
+from Agent.runtime.presentation.public_process import output_presentation
 
 
 def events(rows):
@@ -52,7 +52,7 @@ def test_cached_tool_result_is_flagged_without_removing_audit_event():
 def test_record_tool_result_marks_cache_hit_from_versioned_read_content():
     from types import SimpleNamespace
     from Agent.runtime.loop.agent_kernel.execution import record_tool_result
-    from Agent.runtime.tools import ToolResult
+    from Agent.runtime.tooling.tools import ToolResult
 
     emitted = []
 
@@ -142,7 +142,7 @@ def test_thinking_duration_is_zero_without_thinking_events():
 
 def test_presentation_is_persisted_without_rewriting_audited_text_or_duplicating_it():
     from types import SimpleNamespace
-    from Agent.runtime.transcript_output import persist_visible_output
+    from Agent.runtime.presentation.transcript_output import persist_visible_output
     from Agent.core.contracts import RunStatus
     from Agent.threads.memory_repository import InMemoryTranscriptRepository
     rows = events([('content_delta', {'text': '公开过程。'}),

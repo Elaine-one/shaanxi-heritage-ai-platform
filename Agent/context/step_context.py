@@ -11,11 +11,11 @@ from dataclasses import replace
 from Agent.core.contracts import ContextOutput
 from Agent.core.contracts.context import ContextSource
 from Agent.core.contracts.immutable import unfreeze_json
-from Agent.runtime.token_estimation import estimate_text_tokens
+from Agent.runtime.models.token_estimation import estimate_text_tokens
 from Agent.runtime.loop.model_history import research_record_id, tool_call_signature
 from Agent.domain.research.projection import project_record, encoded
-from Agent.runtime.tool_catalog import discovered_tools
-from Agent.runtime.tool_names import WORKING_VIEW_MUTATION_TOOLS
+from Agent.runtime.tooling.tool_catalog import discovered_tools
+from Agent.runtime.tooling.tool_names import WORKING_VIEW_MUTATION_TOOLS
 
 #: 单条省略注的字符上限（保留调用签名与**完整**回读引用，不保留工具正文）。
 _NOTE_MAX_CHARS = 600

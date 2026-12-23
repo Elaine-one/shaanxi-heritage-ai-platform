@@ -9,7 +9,7 @@ import pytest
 
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import ModelRequest
-from Agent.runtime.model_accounting import ModelBudget
+from Agent.runtime.models.model_accounting import ModelBudget
 from Agent.runtime.model_provider import (
     ModelCallMessage,
     ModelCallRequest,

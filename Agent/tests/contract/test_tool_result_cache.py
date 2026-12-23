@@ -18,8 +18,8 @@ from dataclasses import dataclass
 import pytest
 
 from Agent.core.contracts import ToolDescriptor
-from Agent.runtime.tool_cache import CachingToolExecutor
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.tooling.tool_cache import CachingToolExecutor
+from Agent.runtime.tooling.tools import ToolResult
 
 
 @dataclass
@@ -426,7 +426,7 @@ async def test_load_skill_resource_and_citylimit_change_cache_identity():
 @pytest.mark.asyncio
 async def test_search_tools_cache_separates_allowed_tools_and_catalog_revision():
     from Agent.core.contracts import ToolDescriptor
-    from Agent.runtime.tool_catalog import StaticToolCatalog
+    from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 
     def tool(name):
         return ToolDescriptor(name=name, description=f"{name} 测试能力",

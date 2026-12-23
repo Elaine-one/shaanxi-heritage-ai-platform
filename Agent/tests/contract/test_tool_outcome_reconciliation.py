@@ -4,10 +4,10 @@ import pytest
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime import HarnessRuntimeError, ToolExecutor
-from Agent.runtime.tools import AsyncTool, InMemoryPermissionProvider, ProvenToolOutcome
-from Agent.runtime.model import ToolCallRequest
-from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.tooling.tools import AsyncTool, InMemoryPermissionProvider, ProvenToolOutcome
+from Agent.runtime.models.model import ToolCallRequest
+from Agent.runtime.checkpointing.tool_journal import InMemoryToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])
@@ -80,7 +80,7 @@ def test_reconciliation_uses_current_authority_never_the_write_or_retry(case):
 def test_unknown_batch_reconciles_before_siblings_and_retains_prior_costs(case):
     from Agent.core.contracts import EventType
     from Agent.tests.contract.test_tool_execution_journal import kernel, seed_round
-    from Agent.runtime.tool_journal import call_fingerprint
+    from Agent.runtime.checkpointing.tool_journal import call_fingerprint
     async def scenario():
         journal = InMemoryToolExecutionJournal()
         loop, model, events = kernel(journal)

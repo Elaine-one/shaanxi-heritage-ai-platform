@@ -18,9 +18,9 @@ import asyncio
 import pytest
 
 from Agent.core.contracts import ErrorCode
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model import ModelResponse, ToolCallRequest
-from Agent.runtime.replay import (
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.models.model import ModelResponse, ToolCallRequest
+from Agent.runtime.execution.replay import (
     JsonlRecording,
     RecordingModel,
     ReplayModel,

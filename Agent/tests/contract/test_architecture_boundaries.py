@@ -96,12 +96,12 @@ def _importfrom_targets(path: Path, prefix: str) -> set[str]:
 #: 守卫只拦"超出白名单的新增边"；例外边被下沉清零后请同步收缩白名单。
 INFRA_RUNTIME_EXCEPTIONS = {
     "infrastructure/persistence/retirement_store.py":
-        {"Agent.runtime.retirement"},
+        {"Agent.runtime.lifecycle.retirement"},
     "infrastructure/persistence/run_store.py": {
-        "Agent.runtime.run_lifecycle", "Agent.runtime.types",
+        "Agent.runtime.execution.run_lifecycle", "Agent.runtime.execution.types",
     },
     "infrastructure/persistence/thread_deletion_store.py":
-        {"Agent.runtime.thread_deletion"},
+        {"Agent.runtime.lifecycle.thread_deletion"},
 }
 
 
@@ -124,17 +124,17 @@ def test_infrastructure_runtime_edges_match_registered_allowlist():
 #: 工具目录/名称表/历史模型支撑上下文组装。解依赖需搬迁行为模块，
 #: 本阶段以登记+精确锁定防扩大，解环留待后续专项。
 CONTEXT_RUNTIME_EXCEPTIONS = {
-    "context/planning_aware.py": {"Agent.runtime.token_estimation"},
+    "context/planning_aware.py": {"Agent.runtime.models.token_estimation"},
     "context/step_context.py": {
-        "Agent.runtime.token_estimation", "Agent.runtime.loop.model_history",
-        "Agent.runtime.tool_catalog", "Agent.runtime.tool_names",
+        "Agent.runtime.models.token_estimation", "Agent.runtime.loop.model_history",
+        "Agent.runtime.tooling.tool_catalog", "Agent.runtime.tooling.tool_names",
     },
-    "context/v1_context.py": {"Agent.runtime.token_estimation"},
-    "runtime/context_binding.py": {
+    "context/v1_context.py": {"Agent.runtime.models.token_estimation"},
+    "runtime/session/context_binding.py": {
         "Agent.context.transcript_resolver", "Agent.context.v1_context",
     },
-    "runtime/planning_model.py": {"Agent.context.step_context"},
-    "runtime/run_context.py": {"Agent.context.step_context"},
+    "runtime/session/planning_model.py": {"Agent.context.step_context"},
+    "runtime/execution/run_context.py": {"Agent.context.step_context"},
 }
 
 

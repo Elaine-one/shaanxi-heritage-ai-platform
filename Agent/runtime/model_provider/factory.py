@@ -12,7 +12,7 @@ from collections.abc import Mapping
 import httpx
 
 from Agent.core.contracts import RuntimeLimitsConfig, ToolCatalog
-from Agent.runtime.model_capabilities import ModelCapabilities
+from Agent.runtime.models.model_capabilities import ModelCapabilities
 
 from Agent.runtime.model_provider.config import (
     CanonicalLlmConfigError,

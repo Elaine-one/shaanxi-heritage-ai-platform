@@ -25,7 +25,7 @@ from typing import ClassVar
 
 from Agent.core.contracts import ErrorCode, RunStatus
 
-from .errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 
 __all__ = ["RunStateMachine", "InvalidTransitionError"]
 

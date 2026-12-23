@@ -1,7 +1,7 @@
 """Report business policy; the generic runtime never inspects report tool names."""
 import logging
 
-from Agent.runtime.task_policy import TaskContract
+from Agent.runtime.execution.task_policy import TaskContract
 
 _LOG = logging.getLogger(__name__)
 from Agent.domain.itinerary.activity_plan import DELIVERY_GAP_LABELS
@@ -304,7 +304,7 @@ class ReportTaskPolicy:
         if key in cache:
             return cache[key]
         try:
-            from Agent.runtime.research_digest import build_research_digest
+            from Agent.runtime.session.research_digest import build_research_digest
             digest = build_research_digest(research_store, thread_id, actor_user_id) or ""
         except Exception as error:  # noqa: BLE001 — 摘要失败不阻断任务
             _LOG.warning("research digest skipped: %s", type(error).__name__)

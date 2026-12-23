@@ -121,13 +121,13 @@ from Agent.tools.research_records import (
 from Agent.tools.spill_read import build_read_spill_descriptor, build_read_spill_tool
 from Agent.runtime.model_provider import build_canonical_production_model
 from Agent.prompts.skill_loader import FileSystemSkillLoader
-from Agent.runtime.profile import default_workbench_policy
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.execution.profile import default_workbench_policy
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 from Agent.tools.conversation_history import (
     conversation_history_descriptor, build_conversation_history_reader,
 )
 from Agent.tools.execution_history import execution_history_descriptor, build_execution_history_reader
-from Agent.runtime.tools import ToolExecutor
+from Agent.runtime.tooling.tools import ToolExecutor
 
 #: 活跃的自动退休调度器（dev_server 单实例语义；close 时统一停止）。
 _ACTIVE_AUTO_RETIREMENT: list = []
@@ -414,7 +414,7 @@ def _load_dev_model_and_verify_url(
     #
     # 判定口径是**使用频率与阶段**：核心工具（提问、收藏、开始/更新需求、
     # 取技能）常驻；规划/修订技能声明编辑工具后自动晋升。
-    from Agent.runtime.tool_names import EDIT_TOOL_NAMES as _EDIT_TOOL_NAMES
+    from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES as _EDIT_TOOL_NAMES
     _DEFERRED_TOOLS = frozenset({
         "query_heritage_graph",
         "search_heritage_knowledge", "lookup_travel_location",
@@ -712,7 +712,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
         composition_ref.append(composition)
         # 启动扫描：装配完成、HTTP 就绪前。report（默认）只读并写报告，
         # enforce 才按孤儿策略落终态——清理是不可逆动作，默认不自动执行。
-        from Agent.runtime.startup_reconcile import (
+        from Agent.runtime.execution.startup_reconcile import (
             reconcile_startup,
             resolve_startup_mode,
         )
@@ -823,7 +823,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         planning_store_ref.append(composition.persistence.planning_store)
         # 与同步入口保持同一时序：工具在 reconcile 前即可解析 composition。
         composition_ref.append(composition)
-        from Agent.runtime.startup_reconcile import (
+        from Agent.runtime.execution.startup_reconcile import (
             reconcile_startup,
             resolve_startup_mode,
         )
@@ -831,7 +831,7 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         reconcile_startup(getattr(composition.deps, "harness", None),
                           mode=resolve_startup_mode(env))
         # 自动退休：异步入口在这里真正启动调度。
-        from Agent.runtime.auto_retirement import (
+        from Agent.runtime.lifecycle.auto_retirement import (
             AutoRetirementScheduler,
             load_auto_retirement_config,
         )

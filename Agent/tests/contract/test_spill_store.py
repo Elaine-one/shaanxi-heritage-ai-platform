@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from Agent.runtime.spill_store import (
+from Agent.runtime.checkpointing.spill_store import (
     PREVIEW_HEAD_CHARS,
     PREVIEW_TAIL_CHARS,
     SpillStore,

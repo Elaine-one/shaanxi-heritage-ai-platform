@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from inspect import signature
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.core.contracts import HarnessRuntimeError
 from Agent.domain.research.projection import project_record, encoded, heritage_ids
 
@@ -52,7 +52,7 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
         处理（不阻断）。
         """
         best = 0
-        from Agent.runtime.run_context import iter_history_entries
+        from Agent.runtime.execution.run_context import iter_history_entries
         try:
             for _index, body in iter_history_entries(
                     reader, run_id=run_id, thread_id=thread_id,

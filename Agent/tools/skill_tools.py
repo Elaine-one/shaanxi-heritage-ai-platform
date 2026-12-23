@@ -17,8 +17,8 @@ from typing import Any
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.tool_discovery_index import TOOL_DISCOVERY_TERMS
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tool_discovery_index import TOOL_DISCOVERY_TERMS
+from Agent.runtime.tooling.tools import AsyncTool
 
 #: 检索词元分隔：空白与常见中英文标点。逐词匹配，不要求整串出现。
 _QUERY_SEPARATOR = re.compile(r"[\s,，、;；:：/\\|()（）\[\]【】]+")

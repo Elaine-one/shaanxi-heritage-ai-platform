@@ -76,7 +76,7 @@ def _minimal_call(env: dict[str, str]) -> tuple[bool, str]:
         from Agent.runtime.model_provider import (
             build_canonical_production_model,
         )
-        from Agent.runtime.model import ModelRequest
+        from Agent.runtime.models.model import ModelRequest
 
         import asyncio
 

@@ -18,12 +18,12 @@ from Agent.core.contracts.immutable import unfreeze_json
 from Agent.threads.context_checkpoint import (
     ConversationSummary, SummaryContent, require_thread_owner, transcript_digest, transcript_body,
 )
-from .auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
-from .model_capabilities import resolve_provider_output_tokens
-from .model_provider import estimate_wire_tokens
-from .run_context import MAX_FORCE_ATTEMPTS_PER_SPAN as _MAX_FORCE_ATTEMPTS_PER_SPAN
-from .run_context import RunContextManager
-from .conversation_titles import ConversationTitleGenerator
+from Agent.runtime.models.auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
+from Agent.runtime.models.model_capabilities import resolve_provider_output_tokens
+from ..model_provider import estimate_wire_tokens
+from Agent.runtime.execution.run_context import MAX_FORCE_ATTEMPTS_PER_SPAN as _MAX_FORCE_ATTEMPTS_PER_SPAN
+from Agent.runtime.execution.run_context import RunContextManager
+from Agent.runtime.session.conversation_titles import ConversationTitleGenerator
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ class ConversationContextPolicy:
         ``summary_output_tokens`` 参考 RunContextPolicy.from_window 按可用量
         收紧（固定 8192 在小窗口预留过大），与装配/投影同口径。
         """
-        from .token_estimation import resolve_context_budgets
+        from Agent.runtime.models.token_estimation import resolve_context_budgets
 
         if context_window_tokens is None:
             return cls()

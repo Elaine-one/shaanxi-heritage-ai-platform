@@ -2,7 +2,7 @@
 """模型工具实装（canonical v1）。
 
 本包只放**模型可调用的工具实现**：把领域/基础设施能力包装为
-``Agent.runtime.tools.AsyncTool``（描述符 + 异步实现），由组合根显式装配进
+``Agent.runtime.tooling.tools.AsyncTool``（描述符 + 异步实现），由组合根显式装配进
 工具目录（``ToolCatalog``）与执行器（``ToolExecutor``）。
 
 边界：
@@ -14,7 +14,7 @@
 from dataclasses import dataclass
 
 from Agent.core.contracts import ToolDescriptor
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 
 
 @dataclass(frozen=True)

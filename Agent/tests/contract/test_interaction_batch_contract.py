@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from Agent.runtime.interaction_batch import (
+from Agent.runtime.execution.interaction_batch import (
     DEFAULT_MAX_QUESTIONS_PER_BATCH,
     DEFAULT_MAX_QUESTIONS_PER_RUN,
     InteractionAnswersInvalid,
@@ -28,7 +28,7 @@ from Agent.runtime.interaction_batch import (
     normalize_questions,
     question_specs,
 )
-from Agent.runtime.types import InteractionRequest, ResumeInteractionCommand
+from Agent.runtime.execution.types import InteractionRequest, ResumeInteractionCommand
 
 
 def _interaction(*questions, field=""):

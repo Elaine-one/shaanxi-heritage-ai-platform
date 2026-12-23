@@ -12,8 +12,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ..model import ToolCallRequest
-from ..tools import ToolResult
+from Agent.runtime.models.model import ToolCallRequest
+from Agent.runtime.tooling.tools import ToolResult
 
 __all__ = [
     "assistant_entry",

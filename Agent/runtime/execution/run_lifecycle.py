@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from Agent.core.contracts import RunStatus
-from Agent.runtime.types import InteractionRequest
+from Agent.runtime.execution.types import InteractionRequest
 
 __all__ = ["PersistedRun", "RunLifecycleStore", "ThreadCounters"]
 

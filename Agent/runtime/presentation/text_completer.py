@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import asyncio
 
-from Agent.runtime.auxiliary_model import AuxiliaryOutputUnavailable
-from Agent.runtime.model_capabilities import resolve_provider_output_tokens
+from Agent.runtime.models.auxiliary_model import AuxiliaryOutputUnavailable
+from Agent.runtime.models.model_capabilities import resolve_provider_output_tokens
 from Agent.runtime.model_provider import (
     ModelCallMessage,
     ModelCallRequest,

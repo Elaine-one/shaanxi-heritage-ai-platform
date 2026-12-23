@@ -39,12 +39,12 @@ import pymysql
 
 from Agent.core.contracts import ErrorCode, RunStatus, utc_now
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.run_lifecycle import (
+from Agent.runtime.execution.run_lifecycle import (
     PersistedRun,
     RunLifecycleStore,
     ThreadCounters,
 )
-from Agent.runtime.types import InteractionRequest
+from Agent.runtime.execution.types import InteractionRequest
 
 from .connection import PersistenceConnectionPool
 

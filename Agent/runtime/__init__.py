@@ -25,28 +25,28 @@ from typing import TYPE_CHECKING
 #: runtime 是唯一接触 langgraph/httpx 的包，惰性化后 domain/infrastructure
 #: 仅导入 core 错误契约时不再连带加载厂商 SDK。
 _LAZY_EXPORTS: dict[str, str] = {
-    "CHECKPOINT_DB_ENV": "checkpoint",
-    "checkpoint_thread_id": "checkpoint",
-    "open_sqlite_checkpointer": "checkpoint",
-    "resolve_checkpoint_db": "checkpoint",
-    "assemble_run_context": "context_binding",
-    "build_context_request": "context_binding",
-    "default_context_assembler": "context_binding",
-    "default_transcript_resolver": "context_binding",
-    "resolve_allowed_tools": "context_binding",
-    "retrieve_run_knowledge": "context_binding",
-    "HarnessRuntimeError": "errors",
-    "RuntimeEventProjector": "events",
-    "ThreadRunGuard": "guard",
-    "HeritageHarness": "harness",
-    "InMemoryHeritageHarness": "harness",
-    "RunRecord": "harness",
+    "CHECKPOINT_DB_ENV": "checkpointing.checkpoint",
+    "checkpoint_thread_id": "checkpointing.checkpoint",
+    "open_sqlite_checkpointer": "checkpointing.checkpoint",
+    "resolve_checkpoint_db": "checkpointing.checkpoint",
+    "assemble_run_context": "session.context_binding",
+    "build_context_request": "session.context_binding",
+    "default_context_assembler": "session.context_binding",
+    "default_transcript_resolver": "session.context_binding",
+    "resolve_allowed_tools": "session.context_binding",
+    "retrieve_run_knowledge": "session.context_binding",
+    "HarnessRuntimeError": "execution.errors",
+    "RuntimeEventProjector": "execution.events",
+    "ThreadRunGuard": "execution.guard",
+    "HeritageHarness": "execution.harness",
+    "InMemoryHeritageHarness": "execution.harness",
+    "RunRecord": "execution.harness",
     "ControlledLoop": "loop.loop",
     "LoopResult": "loop.loop",
-    "ModelRequest": "model",
-    "ModelResponse": "model",
-    "RuntimeModel": "model",
-    "ToolCallRequest": "model",
+    "ModelRequest": "models.model",
+    "ModelResponse": "models.model",
+    "RuntimeModel": "models.model",
+    "ToolCallRequest": "models.model",
     "CANONICAL_LLM_ENV_KEYS": "model_provider",
     "CanonicalLlmConfig": "model_provider",
     "CanonicalLlmConfigError": "model_provider",
@@ -70,37 +70,37 @@ _LAZY_EXPORTS: dict[str, str] = {
     "accumulate_stream_events": "model_provider",
     "build_canonical_production_model": "model_provider",
     "load_canonical_llm_config": "model_provider",
-    "PersistentHeritageHarness": "persistent_harness",
-    "AgentProfilePolicy": "profile",
-    "default_workbench_policy": "profile",
-    "heritage_qa_policy": "profile",
-    "PersistedRun": "run_lifecycle",
-    "RunLifecycleStore": "run_lifecycle",
-    "InvalidTransitionError": "states",
-    "RunStateMachine": "states",
-    "StaticToolCatalog": "tool_catalog",
-    "AsyncTool": "tools",
-    "InMemoryPermissionProvider": "tools",
-    "PermissionProvider": "tools",
-    "ToolExecutor": "tools",
-    "ToolResult": "tools",
-    "InteractionRequest": "types",
-    "interaction_expired": "types",
-    "RecoverySnapshot": "types",
-    "ResumeInteractionCommand": "types",
-    "RunHandle": "types",
-    "RunSnapshot": "types",
-    "StartRunCommand": "types",
+    "PersistentHeritageHarness": "execution.persistent_harness",
+    "AgentProfilePolicy": "execution.profile",
+    "default_workbench_policy": "execution.profile",
+    "heritage_qa_policy": "execution.profile",
+    "PersistedRun": "execution.run_lifecycle",
+    "RunLifecycleStore": "execution.run_lifecycle",
+    "InvalidTransitionError": "execution.states",
+    "RunStateMachine": "execution.states",
+    "StaticToolCatalog": "tooling.tool_catalog",
+    "AsyncTool": "tooling.tools",
+    "InMemoryPermissionProvider": "tooling.tools",
+    "PermissionProvider": "tooling.tools",
+    "ToolExecutor": "tooling.tools",
+    "ToolResult": "tooling.tools",
+    "InteractionRequest": "execution.types",
+    "interaction_expired": "execution.types",
+    "RecoverySnapshot": "execution.types",
+    "ResumeInteractionCommand": "execution.types",
+    "RunHandle": "execution.types",
+    "RunSnapshot": "execution.types",
+    "StartRunCommand": "execution.types",
 }
 
 if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执行
-    from .checkpoint import (
+    from .checkpointing.checkpoint import (
         CHECKPOINT_DB_ENV,
         checkpoint_thread_id,
         open_sqlite_checkpointer,
         resolve_checkpoint_db,
     )
-    from .context_binding import (
+    from .session.context_binding import (
         assemble_run_context,
         build_context_request,
         default_context_assembler,
@@ -108,16 +108,16 @@ if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执�
         resolve_allowed_tools,
         retrieve_run_knowledge,
     )
-    from .errors import (
+    from .execution.errors import (
         HarnessRuntimeError,
     )
-    from .events import (
+    from .execution.events import (
         RuntimeEventProjector,
     )
-    from .guard import (
+    from .execution.guard import (
         ThreadRunGuard,
     )
-    from .harness import (
+    from .execution.harness import (
         HeritageHarness,
         InMemoryHeritageHarness,
         RunRecord,
@@ -126,7 +126,7 @@ if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执�
         ControlledLoop,
         LoopResult,
     )
-    from .model import (
+    from .models.model import (
         ModelRequest,
         ModelResponse,
         RuntimeModel,
@@ -157,33 +157,33 @@ if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执�
         build_canonical_production_model,
         load_canonical_llm_config,
     )
-    from .persistent_harness import (
+    from .execution.persistent_harness import (
         PersistentHeritageHarness,
     )
-    from .profile import (
+    from .execution.profile import (
         AgentProfilePolicy,
         default_workbench_policy,
         heritage_qa_policy,
     )
-    from .run_lifecycle import (
+    from .execution.run_lifecycle import (
         PersistedRun,
         RunLifecycleStore,
     )
-    from .states import (
+    from .execution.states import (
         InvalidTransitionError,
         RunStateMachine,
     )
-    from .tool_catalog import (
+    from .tooling.tool_catalog import (
         StaticToolCatalog,
     )
-    from .tools import (
+    from .tooling.tools import (
         AsyncTool,
         InMemoryPermissionProvider,
         PermissionProvider,
         ToolExecutor,
         ToolResult,
     )
-    from .types import (
+    from .execution.types import (
         InteractionRequest,
         RecoverySnapshot,
         ResumeInteractionCommand,

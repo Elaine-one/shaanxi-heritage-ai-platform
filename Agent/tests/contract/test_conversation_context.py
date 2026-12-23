@@ -8,14 +8,14 @@ from uuid import uuid4
 import pytest
 
 from Agent.core.contracts import ContextOutput, ErrorCode
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model import ModelRequest, ModelResponse
-from Agent.runtime.model_accounting import ModelBudget
-from Agent.runtime.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.models.model import ModelRequest, ModelResponse
+from Agent.runtime.models.model_accounting import ModelBudget
+from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.threads.memory_repository import InMemoryThreadRepository, InMemoryTranscriptRepository
 from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
-from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
+from Agent.runtime.session.conversation_context import ConversationContextModel, ConversationContextPolicy
 
 
 @pytest.mark.parametrize("window,reserved,available", [
@@ -346,7 +346,7 @@ def test_structured_original_and_escaped_text_are_bounded_and_recoverable():
 def test_full_wire_measurement_includes_private_continuation_and_schema():
     from Agent.core.contracts import ToolDescriptor
     from Agent.runtime.model_provider import ProviderRuntimeModel
-    from Agent.runtime.tool_catalog import StaticToolCatalog
+    from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
     threads, transcript, store, request = fixture()
     provider = ProviderRuntimeModel(object(), context_window_tokens=32000,
         tool_catalog=StaticToolCatalog([ToolDescriptor(name="read_state", description="状态说明"*500,
@@ -511,7 +511,7 @@ def test_compaction_installs_candidate_over_old_24_cap():
 def test_degrade_summary_items_drops_lowest_priority_and_never_user_critical():
     """确定性降级：fact/evidence 最先淘汰，goal/constraint 不淘汰；超字数
     从最旧开始截断文本；产出始终 ≤32 项且 ≤max_chars。"""
-    from Agent.runtime.conversation_context import _degrade_summary_items
+    from Agent.runtime.session.conversation_context import _degrade_summary_items
     from Agent.threads.context_checkpoint import SummaryItem
 
     items = (
@@ -536,7 +536,7 @@ def test_degrade_summary_items_terminates_on_all_protected_over_capacity():
     卡死事件循环。这里用带超时的线程把「不收敛」变成断言失败而非挂起。
     """
     import threading
-    from Agent.runtime.conversation_context import _degrade_summary_items
+    from Agent.runtime.session.conversation_context import _degrade_summary_items
     from Agent.threads.context_checkpoint import SummaryItem
 
     for count in (7, 15):
@@ -559,7 +559,7 @@ def test_degrade_summary_items_terminates_on_all_protected_over_capacity():
 
 def test_user_layer_gives_latest_message_priority_share():
     """长会话下最新用户原文不能被均摊成几十字：它拿到优先份额。"""
-    from Agent.runtime.conversation_context import _user_layer_text
+    from Agent.runtime.session.conversation_context import _user_layer_text
     messages = [SimpleNamespace(role=SimpleNamespace(value="user"), sequence=seq,
                                 content=f"消息{seq}：" + "内容" * 200,
                                 structured_content=None)

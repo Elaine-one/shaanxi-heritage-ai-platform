@@ -18,7 +18,7 @@ from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
 from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
 from Agent.domain.planning_draft.requirements_impact import requirement_changes
 from Agent.orchestration.requirements_reconcile import reconcile_working_plan
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.tools.agent_tools import (
     build_start_planning_tool, build_update_draft_tool,
 )

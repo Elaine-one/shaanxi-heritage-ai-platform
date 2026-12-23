@@ -32,7 +32,7 @@ from Agent.core.contracts import (
     for_testing,
 )
 from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.loop.agent_kernel import (
     KernelContext,
     ToolDelegateMiddleware,
@@ -823,7 +823,7 @@ class TestFailClosed:
         class AskOnlyModel(FakeModel):
             async def step(self, request):
                 # 合成形态的 id 前缀（adapter 生成 ask_user_<hex>）
-                from Agent.runtime.model import ToolCallRequest as TCR
+                from Agent.runtime.models.model import ToolCallRequest as TCR
 
                 return ModelResponse(content="", tool_calls=[
                     TCR(tool_call_id="ask_user_deadbeef", name="ask_user",
@@ -912,7 +912,7 @@ class TestDirectAskUserIsCorrectable:
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext
-        from Agent.runtime.model import ToolCallRequest as TCR
+        from Agent.runtime.models.model import ToolCallRequest as TCR
         from _runtime_fakes import FakeModel
 
         class AskThenDone(FakeModel):
@@ -959,7 +959,7 @@ class TestDirectAskUserIsCorrectable:
         """合成调用（ask_user_ 前缀）缺现场 = 真装配错误 → CHECKPOINT_FAILURE。"""
         import pytest as _pytest
 
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.execution.errors import HarnessRuntimeError
 
         with _pytest.raises(HarnessRuntimeError) as exc:
             self._run(call_id="ask_user_abc123", arguments={"prompt": "x"},
@@ -1438,7 +1438,7 @@ class TestWallClockMidCallDeadline:
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
-        from Agent.runtime.auxiliary_model import AuxiliaryUsage
+        from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
 
         model = TestWallClockMidCallDeadline._DeadlineModel([])
         store = InMemoryRuntimeEventStore()
@@ -1484,7 +1484,7 @@ class TestSavedTaskWallClockUsage:
 
     @staticmethod
     def _task():
-        from Agent.runtime.task_policy import TaskContract
+        from Agent.runtime.execution.task_policy import TaskContract
         return TaskContract(
             key="report", token_budget=600000, model_steps=35, tool_rounds=30,
             wall_seconds=900, reserve_tokens=64000, reserve_steps=3,
@@ -1519,7 +1519,7 @@ class TestSavedTaskWallClockUsage:
     @classmethod
     def _run(cls, *, deadline_seconds, mid_call):
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
-        from Agent.runtime.auxiliary_model import AuxiliaryUsage
+        from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
 
@@ -1579,7 +1579,7 @@ class TestReportTruncatedToolCallRetry:
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
-        from Agent.runtime.task_policy import TaskContract
+        from Agent.runtime.execution.task_policy import TaskContract
 
         task = TaskContract(
             key="report", token_budget=600000, model_steps=35, tool_rounds=30,
@@ -1626,7 +1626,7 @@ class TestReportTruncatedToolCallRetry:
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
-        from Agent.runtime.task_policy import TaskContract
+        from Agent.runtime.execution.task_policy import TaskContract
 
         task = TaskContract(
             key="report", token_budget=600000, model_steps=35, tool_rounds=30,
@@ -1950,8 +1950,8 @@ def test_working_plan_chain_replay_reuses_effective_args_and_journal_receipts():
     from datetime import datetime, timedelta, timezone
     from Agent.runtime.loop.agent_kernel.execution import execute_working_plan_chain
     from Agent.runtime.loop.support import LoopRuntimeContext
-    from Agent.runtime.model import ToolCallRequest
-    from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
+    from Agent.runtime.models.model import ToolCallRequest
+    from Agent.runtime.checkpointing.tool_journal import InMemoryToolExecutionJournal
 
     calls = []
 
@@ -2399,7 +2399,7 @@ class TestBudgetTightBeforeToolRound:
             rt, token_budget=120000, segment_used=119000) is False
 
     def test_kernel_hides_tools_and_nudges_final_answer_when_budget_tight(self):
-        from Agent.runtime.model_accounting import ModelUsageReceipts
+        from Agent.runtime.models.model_accounting import ModelUsageReceipts
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
 
@@ -2435,7 +2435,7 @@ class TestBudgetTightBeforeToolRound:
         assert not final.get("budget_exhausted")
 
     def test_budget_tight_suppresses_conflicting_deadline_notes(self):
-        from Agent.runtime.model_accounting import ModelUsageReceipts
+        from Agent.runtime.models.model_accounting import ModelUsageReceipts
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext
@@ -2478,7 +2478,7 @@ class TestBudgetTightBeforeToolRound:
 
     def test_planning_active_never_hides_tools_for_budget_tight(self):
         """有状态规划/工作稿修改不能在预算收紧时被关闭保存与核对工具。"""
-        from Agent.runtime.model_accounting import ModelUsageReceipts
+        from Agent.runtime.models.model_accounting import ModelUsageReceipts
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext

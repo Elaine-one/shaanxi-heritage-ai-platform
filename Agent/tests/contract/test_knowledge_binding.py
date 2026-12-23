@@ -53,8 +53,8 @@ from Agent.runtime import (
     resolve_allowed_tools,
     retrieve_run_knowledge,
 )
-from Agent.runtime.context_binding import _KNOWLEDGE_FAILURE_MESSAGE
-from Agent.runtime.profile import (
+from Agent.runtime.session.context_binding import _KNOWLEDGE_FAILURE_MESSAGE
+from Agent.runtime.execution.profile import (
     DEFAULT_WORKBENCH_PROFILE_ID,
     HERITAGE_QA_PROFILE_ID,
     default_workbench_policy,

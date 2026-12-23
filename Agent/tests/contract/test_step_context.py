@@ -9,9 +9,9 @@ from Agent.core.contracts import ContextOutput
 from Agent.runtime import ModelRequest, ModelResponse
 from Agent.runtime.loop.model_history import tool_exchange_entry
 from Agent.runtime.loop.model_history import decode_history_messages
-from Agent.runtime.model import ToolCallRequest
-from Agent.runtime.tools import ToolResult
-from Agent.runtime.planning_model import PlanningStateModel
+from Agent.runtime.models.model import ToolCallRequest
+from Agent.runtime.tooling.tools import ToolResult
+from Agent.runtime.session.planning_model import PlanningStateModel
 from Agent.domain.research.projection import encoded
 
 

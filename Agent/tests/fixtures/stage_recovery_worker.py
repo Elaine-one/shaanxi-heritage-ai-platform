@@ -7,8 +7,8 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from Agent.core.contracts import ContextOutput, for_testing
 from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.auxiliary_model import BoundedAuxiliaryGateway
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.models.auxiliary_model import BoundedAuxiliaryGateway
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 from Agent.tests.support.e2e_support import authorized_components, isolated_db_env
 
 

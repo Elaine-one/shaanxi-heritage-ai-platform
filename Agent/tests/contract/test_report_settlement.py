@@ -12,7 +12,7 @@ from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.domain.plan_artifacts.report_operation import (
     settlement_operation_outcome, terminal_operation_outcome)
 from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
-from Agent.runtime.model_accounting import AttemptAccounting
+from Agent.runtime.models.model_accounting import AttemptAccounting
 
 
 def test_budget_incomplete_settlement_maps_to_budget_exhausted():

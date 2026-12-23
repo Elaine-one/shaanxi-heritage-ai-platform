@@ -4,8 +4,8 @@ import asyncio
 from Agent.core.contracts import ContextOutput, RunStatus
 from .loop import ControlledLoop
 from ..model_provider import ProviderRuntimeModel, load_canonical_llm_config
-from ..tool_catalog import StaticToolCatalog
-from ..tools import ToolExecutor
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import ToolExecutor
 
 
 def _dispatch_model(model, catalog, streaming: bool):

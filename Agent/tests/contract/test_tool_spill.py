@@ -25,14 +25,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from Agent.core.contracts import ErrorCode, InMemoryRuntimeEventStore, for_testing
 from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
 from Agent.runtime.loop.agent_kernel.spill import apply_tool_spill
 from Agent.runtime.loop.agent_state import initial_agent_state
 from Agent.runtime.loop.support import LoopRuntimeContext
-from Agent.runtime.spill_store import SpillStore
+from Agent.runtime.checkpointing.spill_store import SpillStore
 from Agent.tools.spill_read import build_read_spill_descriptor, build_read_spill_tool
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.tooling.tools import ToolResult
 
 from _runtime_fakes import FakeModel, make_tool, tool_call
 
@@ -120,7 +120,7 @@ class TestApplyToolSpill:
         files = list((store.root / "t1" / "r1").glob("*.txt"))
         assert len(files) == 1 and files[0].stem in content["preview"]
 
-        from Agent.runtime.tool_catalog import discovered_tools
+        from Agent.runtime.tooling.tool_catalog import discovered_tools
 
         history = [{"kind": "tool_exchange", "results": [{
             "name": "search_tools", "ok": True, "content": content}]}]
@@ -143,7 +143,7 @@ class TestApplyToolSpill:
     def test_capture_preview_mid_window_no_tail_duplication(self, tmp_path):
         """组二第三轮 -3：capture 预览中窗（原文 ≤ head+tail）给全文 +
  指引，不切尾窗（与 SpillStore 预览口径同型）。"""
-        from Agent.runtime.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
+        from Agent.runtime.checkpointing.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
 
         store = _store(tmp_path)
         body = "R" * (PREVIEW_HEAD_CHARS + 500)  # 2500 字符（中窗）
@@ -341,7 +341,7 @@ class TestStoreFactory:
 
     def test_zero_threshold_builds_none(self):
         from Agent.core.contracts import for_testing as _ft
-        from Agent.runtime.spill_store import build_spill_store
+        from Agent.runtime.checkpointing.spill_store import build_spill_store
 
         limits = _ft().model_copy(update={"tool_spill_threshold_chars": 0})
         assert build_spill_store("data/runtime/spill", limits) is None
@@ -384,9 +384,9 @@ class TestLoadSkillRescue:
             context=ctx, durability="sync"))
         assert not (store.root / "t1").exists()  # 技能正文不落盘
         # 经 RunContextManager 投影：资产区一份、历史零份重复
-        from Agent.runtime.model import ModelRequest
+        from Agent.runtime.models.model import ModelRequest
         from Agent.core.contracts import ContextOutput
-        from Agent.runtime.run_context import RunContextManager
+        from Agent.runtime.execution.run_context import RunContextManager
 
         request = ModelRequest(thread_id="t1", run_id="r1", actor_user_id="u1",
             context=ContextOutput(thread_id="t1", sections=[], total_tokens=0),
@@ -431,9 +431,9 @@ class TestLoadSkillRescue:
             context=ctx, durability="sync"))
         assert not (store.root / "t1").exists()
         assert body in str(final["model_history"])  # 历史可读
-        from Agent.runtime.model import ModelRequest
+        from Agent.runtime.models.model import ModelRequest
         from Agent.core.contracts import ContextOutput
-        from Agent.runtime.run_context import RunContextManager
+        from Agent.runtime.execution.run_context import RunContextManager
 
         request = ModelRequest(thread_id="t1", run_id="r1", actor_user_id="u1",
             context=ContextOutput(thread_id="t1", sections=[], total_tokens=0),

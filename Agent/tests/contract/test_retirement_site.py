@@ -6,10 +6,10 @@ import pytest
 from langgraph.graph import END, StateGraph
 from typing import TypedDict
 
-from Agent.runtime.checkpoint import checkpoint_thread_id, open_sqlite_checkpointer
-from Agent.runtime.checkpoint_journal import (SqliteToolExecutionJournal,
+from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id, open_sqlite_checkpointer
+from Agent.runtime.checkpointing.checkpoint_journal import (SqliteToolExecutionJournal,
                                                checkpoint_site_matches)
-from Agent.runtime.stage_journal import pack_output
+from Agent.runtime.checkpointing.stage_journal import pack_output
 
 
 class State(TypedDict):

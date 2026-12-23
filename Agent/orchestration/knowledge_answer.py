@@ -17,13 +17,13 @@ from Agent.core.contracts import ErrorCode
 from shared.fact_policy import sanitize_heritage_evidence_text
 from shared.fact_policy import credibility_metadata_for_payload
 from Agent.knowledge.protocols import KnowledgeEvidence, KnowledgeRetrieval
-from Agent.runtime.auxiliary_model import AuxiliaryOutputUnavailable, AuxiliaryUsage, BoundedAuxiliaryGateway
-from Agent.runtime.context_binding import retrieve_run_knowledge_result
+from Agent.runtime.models.auxiliary_model import AuxiliaryOutputUnavailable, AuxiliaryUsage, BoundedAuxiliaryGateway
+from Agent.runtime.session.context_binding import retrieve_run_knowledge_result
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.model import RuntimeModel
-from Agent.runtime.model_capabilities import model_capabilities, resolve_provider_output_tokens
+from Agent.runtime.models.model import RuntimeModel
+from Agent.runtime.models.model_capabilities import model_capabilities, resolve_provider_output_tokens
 from Agent.observability.ops_log import record_ops_run
-from Agent.runtime.profile import heritage_qa_policy
+from Agent.runtime.execution.profile import heritage_qa_policy
 
 
 #: ── 问答时限链条（跨层不变量；test_knowledge_deadline_chain.py 从各层常量/

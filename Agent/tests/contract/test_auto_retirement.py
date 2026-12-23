@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from Agent.runtime.auto_retirement import (
+from Agent.runtime.lifecycle.auto_retirement import (
     AutoRetirementConfig,
     AutoRetirementScheduler,
     load_auto_retirement_config,

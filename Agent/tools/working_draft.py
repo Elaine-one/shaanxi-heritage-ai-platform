@@ -25,8 +25,8 @@ from Agent.domain.research.usability import (coordinate_for_name, record_evidenc
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.tool_names import READ_WORKING_DRAFT
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tool_names import READ_WORKING_DRAFT
+from Agent.runtime.tooling.tools import AsyncTool
 
 _LOG = logging.getLogger(__name__)
 
@@ -782,7 +782,7 @@ def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
     """
     if reader is None:
         return None
-    from Agent.runtime.run_context import iter_history_entries
+    from Agent.runtime.execution.run_context import iter_history_entries
     try:
         for _index, body in iter_history_entries(
                 reader, run_id=run_id, thread_id=thread_id,

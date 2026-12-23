@@ -6,10 +6,10 @@ from uuid import uuid4
 import pytest
 
 from Agent.core.contracts import ContextOutput
-from Agent.runtime.auxiliary_model import AuxiliaryUsage
-from Agent.runtime.conversation_titles import ConversationTitleGenerator
-from Agent.runtime.model import ModelRequest, ModelResponse
-from Agent.runtime.model_accounting import ModelBudget
+from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.session.conversation_titles import ConversationTitleGenerator
+from Agent.runtime.models.model import ModelRequest, ModelResponse
+from Agent.runtime.models.model_accounting import ModelBudget
 from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.threads.memory_repository import InMemoryThreadRepository, InMemoryTranscriptRepository
 

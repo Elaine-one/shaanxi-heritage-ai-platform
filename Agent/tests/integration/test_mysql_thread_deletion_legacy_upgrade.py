@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from Agent.core.contracts import utc_now
-from Agent.runtime.thread_deletion import deletion_id
+from Agent.runtime.lifecycle.thread_deletion import deletion_id
 from Agent.tests.integration.test_mysql_report_operations import state  # noqa: F401
 from Agent.tests.integration.test_mysql_run_retirement import prepare
 from Agent.tests.integration.test_mysql_thread_deletion import (

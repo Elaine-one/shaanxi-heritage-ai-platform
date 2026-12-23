@@ -29,7 +29,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from Agent.runtime.tool_names import EDIT_TOOL_NAMES
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES
 
 __all__ = [
     "REPLAY_MODE_ENV",
@@ -308,8 +308,8 @@ class ReplayModel:
         return max(0, len(self._records) - self._cursor)
 
     async def step(self, request: Any):
-        from Agent.runtime.model import ModelResponse
-        from Agent.runtime.model import ToolCallRequest
+        from Agent.runtime.models.model import ModelResponse
+        from Agent.runtime.models.model import ToolCallRequest
 
         if self._cursor >= len(self._records):
             from Agent.core.contracts import ErrorCode
@@ -403,7 +403,7 @@ class ReplayToolExecutor:
     async def execute_one(self, call: Any, **kwargs: Any):
         from Agent.core.contracts import ErrorCode
         from Agent.core.contracts import HarnessRuntimeError
-        from Agent.runtime.tools import ToolResult
+        from Agent.runtime.tooling.tools import ToolResult
 
         descriptor = self._inner.get_descriptor(getattr(call, "name", ""))
         if not is_read_only_tool(str(getattr(call, "name", "") or ""), descriptor):

@@ -26,8 +26,8 @@ import dataclasses
 import json
 from collections.abc import Mapping
 
-from Agent.runtime.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.checkpointing.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
+from Agent.runtime.tooling.tools import ToolResult
 
 from ..model_history import research_record_id
 

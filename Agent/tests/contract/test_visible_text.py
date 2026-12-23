@@ -1,5 +1,5 @@
 """User-visible vocabulary guard: internal terms never reach the chat."""
-from Agent.runtime.visible_text import (
+from Agent.runtime.presentation.visible_text import (
     VisibleTextRedactor,
     redact_visible_text,
     strip_leading_narration,

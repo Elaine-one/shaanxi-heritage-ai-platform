@@ -45,7 +45,7 @@ from collections.abc import Mapping, MutableMapping
 from typing import Any
 
 from Agent.runtime.middlewares.loop_detection import extract_fingerprint
-from Agent.runtime.tool_names import WORKING_VIEW_MUTATION_TOOLS
+from Agent.runtime.tooling.tool_names import WORKING_VIEW_MUTATION_TOOLS
 
 __all__ = [
     "CachingToolExecutor", "CACHEABLE_TOOLS", "VERSIONED_READ_TOOLS",

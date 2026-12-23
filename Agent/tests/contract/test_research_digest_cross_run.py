@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from Agent.runtime.research_digest import build_research_digest
+from Agent.runtime.session.research_digest import build_research_digest
 
 
 def _route_row(record_id, queried_at, origin="西安", destination="华阴", state="available"):
@@ -217,7 +217,7 @@ def test_digest_shows_weather_window_dates_and_route_mode():
     assert "西安→宝鸡（自驾）" in text and "西安→宝鸡（公交）" in text
 
 def test_record_citation_formats_webpage_url_without_raw_json():
-    from Agent.runtime.research_digest import record_citation
+    from Agent.runtime.session.research_digest import record_citation
     citation = record_citation({
         "record_id": "eeeeeeee-5555", "source": "fetch_webpage",
         "query": {"url": "https://example.com/heritage"},

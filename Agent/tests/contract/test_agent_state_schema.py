@@ -203,8 +203,8 @@ class TestMessagesProjection:
 
     def test_tool_exchange_pairs_calls_with_results(self):
         from Agent.runtime.loop.model_history import tool_exchange_entry as entry
-        from Agent.runtime.model import ToolCallRequest
-        from Agent.runtime.tools import ToolResult
+        from Agent.runtime.models.model import ToolCallRequest
+        from Agent.runtime.tooling.tools import ToolResult
 
         calls = [ToolCallRequest(tool_call_id="c1", name="weather",
                                  arguments={"city": "西安"})]

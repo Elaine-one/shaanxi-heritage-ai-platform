@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from Agent.domain.research.freshness import FRESHNESS_TTL_HOURS, record_freshness
 from Agent.domain.research.projection import project_record
-from Agent.runtime.research_digest import build_research_digest
+from Agent.runtime.session.research_digest import build_research_digest
 
 
 def _utc_now() -> datetime:

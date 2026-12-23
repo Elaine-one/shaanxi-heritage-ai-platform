@@ -12,7 +12,7 @@ import threading
 
 from Agent.core.contracts import ErrorCode
 
-from .errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 
 __all__ = ["ThreadRunGuard"]
 

@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 from Agent.tests.support.e2e_support import authorized_components, isolated_db_env
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness
 

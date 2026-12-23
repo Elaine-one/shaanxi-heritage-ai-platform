@@ -9,9 +9,9 @@ from uuid import uuid4
 
 from Agent.core.contracts import ContextOutput, ContextSource, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
-from .model import ModelRequest
-from .model_accounting import ModelBudget, ModelUsageReceipts
-from .model_capabilities import model_capabilities, resolve_provider_output_tokens
+from Agent.runtime.models.model import ModelRequest
+from Agent.runtime.models.model_accounting import ModelBudget, ModelUsageReceipts
+from Agent.runtime.models.model_capabilities import model_capabilities, resolve_provider_output_tokens
 
 AUXILIARY_MAX_SECONDS = 90
 #: 辅助调用相对模型单次请求超时的宽限（覆盖一次完整请求 + 少量收尾）。

@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from Agent.runtime.thread_deletion import ThreadDeletionResult
+from Agent.runtime.lifecycle.thread_deletion import ThreadDeletionResult
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.api.test_canonical_api import _build_app, _create_thread
 

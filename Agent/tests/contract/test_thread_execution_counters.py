@@ -19,8 +19,8 @@ import inspect
 import pytest
 
 from Agent.core.contracts import ErrorCode, for_testing
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.run_lifecycle import ThreadCounters
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.run_lifecycle import ThreadCounters
 
 
 class TestThreadCounters:
@@ -164,8 +164,8 @@ class TestFinalizeSettlement:
     """``_finalize_run`` 的 counters 传递语义（waiting 不结算）。"""
 
     def _finalize_capture(self, *, status, counters):
-        from Agent.runtime.persistent_harness import PersistentHeritageHarness
-        from Agent.runtime.run_lifecycle import PersistedRun
+        from Agent.runtime.execution.persistent_harness import PersistentHeritageHarness
+        from Agent.runtime.execution.run_lifecycle import PersistedRun
         from Agent.core.contracts import RunStatus  # noqa: F401 —— 局部使用
 
         store = _FakeCounterStore()
@@ -218,7 +218,7 @@ class TestFinalizeSettlement:
 
 
 def _terminal_run(status):
-    from Agent.runtime.run_lifecycle import PersistedRun
+    from Agent.runtime.execution.run_lifecycle import PersistedRun
 
     return PersistedRun(run_id="r", thread_id="t", user_id="u", status=status,
                         created_at="2026-01-01T00:00:00+00:00",
@@ -262,7 +262,7 @@ class TestStartRunEnforcementWiring:
         from dataclasses import replace as _replace
 
         from Agent.core.contracts import for_testing
-        from Agent.runtime.types import StartRunCommand
+        from Agent.runtime.execution.types import StartRunCommand
         from Agent.tests.contract.test_persistent_harness import (
             _build_harness, _run, _seed_thread, _start_and_wait,
         )
@@ -290,7 +290,7 @@ class TestStartRunEnforcementWiring:
         from dataclasses import replace as _replace
 
         from Agent.core.contracts import for_testing
-        from Agent.runtime.types import StartRunCommand
+        from Agent.runtime.execution.types import StartRunCommand
         from Agent.tests.contract.test_persistent_harness import (
             _build_harness, _interaction_script, _run, _seed_thread,
             _start_and_wait_status,

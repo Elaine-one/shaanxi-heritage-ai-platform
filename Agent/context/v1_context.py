@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from Agent.runtime.token_estimation import estimate_text_tokens
+from Agent.runtime.models.token_estimation import estimate_text_tokens
 from Agent.core.contracts.context import (
     AssemblyBudget,
     ContextAssembler,

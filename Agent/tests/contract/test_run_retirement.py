@@ -7,13 +7,13 @@ import pytest
 from Agent.core.contracts import (ErrorCode, EventType, InMemoryRuntimeEventStore,
                                   RunStatus, RuntimeEvent)
 from Agent.core.contracts.completion import encode_completion, reconcile_completion
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.events import RuntimeEventProjector
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.events import RuntimeEventProjector
 from Agent.core.contracts.execution_archive import InMemoryExecutionArchive
-from Agent.runtime.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
+from Agent.runtime.lifecycle.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
                                       RunRetirementCoordinator, SiteCounts, SiteMarker,
                                       retirement_error)
-from Agent.runtime.run_lifecycle import PersistedRun
+from Agent.runtime.execution.run_lifecycle import PersistedRun
 from Agent.threads import MessageRole, ThreadMetadata, TranscriptMessage
 from Agent.threads.models import ThreadStatus
 
@@ -175,7 +175,7 @@ def test_non_terminal_or_leased_run_is_refused(status, extra, expected):
 
 def test_terminal_run_with_stale_pending_interaction_is_refused():
     from datetime import datetime, timezone
-    from Agent.runtime.types import InteractionRequest
+    from Agent.runtime.execution.types import InteractionRequest
     interaction = InteractionRequest(interaction_id="i-1", run_id=RUN, thread_id=THREAD,
                                      type="confirm", prompt="确认？",
                                      created_at=datetime.now(timezone.utc))

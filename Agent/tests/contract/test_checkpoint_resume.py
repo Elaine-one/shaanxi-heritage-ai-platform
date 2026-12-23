@@ -27,7 +27,7 @@ from Agent.runtime import (
     RuntimeEventProjector,
     ToolExecutor,
 )
-from Agent.runtime.checkpoint import (
+from Agent.runtime.checkpointing.checkpoint import (
     CHECKPOINT_DB_ENV,
     checkpoint_thread_id,
     open_sqlite_checkpointer,

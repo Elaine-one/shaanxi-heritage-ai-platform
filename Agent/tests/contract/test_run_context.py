@@ -8,13 +8,13 @@ import pytest
 
 from Agent.core.contracts import ContextOutput, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.auxiliary_model import AuxiliaryUsage
-from Agent.runtime.model import ModelRequest, ModelResponse, ToolCallRequest
-from Agent.runtime.model_accounting import ModelBudget
+from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.models.model import ModelRequest, ModelResponse, ToolCallRequest
+from Agent.runtime.models.model_accounting import ModelBudget
 from Agent.runtime.loop.model_history import assistant_entry, interaction_entry, tool_exchange_entry, decode_history_messages
-from Agent.runtime.run_context import (MAX_FORCE_ATTEMPTS_PER_SPAN, ExecutionHistoryReader,
+from Agent.runtime.execution.run_context import (MAX_FORCE_ATTEMPTS_PER_SPAN, ExecutionHistoryReader,
                                        RunContextManager, RunContextPolicy)
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.tooling.tools import ToolResult
 
 
 @pytest.mark.parametrize("window,reserved,available", [
@@ -224,7 +224,7 @@ def test_skill_restore_uses_current_canonical_asset_and_fails_closed_if_missing(
 
 def test_archive_tool_executor_rejects_forged_identity_and_scope():
     from Agent.tools.execution_history import build_execution_history_reader
-    from Agent.runtime.tools import ToolExecutor
+    from Agent.runtime.tooling.tools import ToolExecutor
     request = fixture()
     reader = ExecutionHistoryReader(request.model_history, run_id="run", thread_id="thread", actor_user_id="owner")
     executor = ToolExecutor([build_execution_history_reader()], default_timeout_seconds=10)
@@ -239,7 +239,7 @@ def test_archive_tool_executor_rejects_forged_identity_and_scope():
 
 @pytest.mark.parametrize("entry_count", [40, 160, 400])
 def test_long_execution_pressure_is_monotonic_bounded_and_preserves_archive(entry_count):
-    from Agent.runtime.run_context import history_digest
+    from Agent.runtime.execution.run_context import history_digest
     request, model = fixture(), Model()
     entries = [request.model_history[0]]
     entries.extend(assistant_entry(f"公开背景{index}："+"旧资料尚未核实。"*100,
@@ -276,7 +276,7 @@ def test_long_execution_pressure_is_monotonic_bounded_and_preserves_archive(entr
 
 
 def test_merge_previous_body_preserves_dropped_key_items_and_rewrites():
-    from Agent.runtime.run_context import RunSummaryBody, _merge_previous_body
+    from Agent.runtime.execution.run_context import RunSummaryBody, _merge_previous_body
 
     previous = RunSummaryBody.model_validate({"items": [
         {"kind": "user_constraint", "text": "第6天回西安", "source_entries": [0]},
@@ -376,8 +376,8 @@ def test_sqlite_summary_is_durable_before_main_and_survives_new_runtime(tmp_path
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
     from Agent.core.contracts import InMemoryRuntimeEventStore, RunStatus, for_testing
     from Agent.runtime import ControlledLoop, RuntimeEventProjector, ToolExecutor
-    from Agent.runtime.conversation_context import ConversationContextModel
-    from Agent.runtime.checkpoint import checkpoint_thread_id
+    from Agent.runtime.session.conversation_context import ConversationContextModel
+    from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
     from Agent.threads.models import ThreadMetadata
     from Agent.threads.memory_repository import InMemoryThreadRepository, InMemoryTranscriptRepository
     from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
@@ -492,7 +492,7 @@ def test_force_attempts_are_capped_per_span():
 
 def test_merge_previous_body_keeps_source_entries_within_schema_bound():
     """合并后 source_entries 仍须 ≤32：超出会导致恢复读取校验失败。"""
-    from Agent.runtime.run_context import (
+    from Agent.runtime.execution.run_context import (
         RunSummaryBody, RunSummaryItem, _merge_previous_body,
     )
 

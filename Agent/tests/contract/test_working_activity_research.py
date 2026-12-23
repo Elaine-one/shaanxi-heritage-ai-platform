@@ -13,8 +13,8 @@ from Agent.tools.research_records import (
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository, PlanRevision
 from Agent.domain.itinerary.travel_planning import InformationStatus, LocationPrecision, LocationRef, LocationSource
-from Agent.runtime.tools import AsyncTool, ToolCallRequest, ToolExecutor
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.tooling.tools import AsyncTool, ToolCallRequest, ToolExecutor
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.infrastructure.persistence.research_store import MySqlThreadResearchStore
 
 
@@ -39,7 +39,7 @@ class FakeResearchStore:
                         record_ids=None, query_text=None, target_date=None,
                         targets=(), offset=0):
         if actor_user_id != ACTOR or thread_id != THREAD:
-            from Agent.runtime.errors import HarnessRuntimeError
+            from Agent.runtime.execution.errors import HarnessRuntimeError
             from Agent.core.contracts import ErrorCode
             raise HarnessRuntimeError.from_error(code=ErrorCode.THREAD_FORBIDDEN,
                                                   message="无权读取该会话研究结果")

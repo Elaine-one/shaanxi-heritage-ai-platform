@@ -55,7 +55,7 @@ class TestDeferredToolCatalog:
  """
 
     def test_core_tools_always_expose_full_schema(self):
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         from Agent.tools.agent_tools import (
             build_ask_user_descriptor, build_update_draft_descriptor,
         )
@@ -72,7 +72,7 @@ class TestDeferredToolCatalog:
         assert all(getattr(e, "name", None) != "update_draft" for e in entries)
 
     def test_deferred_tool_schema_is_still_fetchable(self):
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         from Agent.tools.agent_tools import build_update_draft_descriptor
 
         catalog = StaticToolCatalog(
@@ -82,12 +82,12 @@ class TestDeferredToolCatalog:
         assert descriptor.input_schema  # schema 仍可取，只是不常驻
 
     def test_unknown_tool_returns_none(self):
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         assert StaticToolCatalog([]).get("no-such-tool") is None
 
     def test_duplicate_names_rejected(self):
         import pytest
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         from Agent.tools.agent_tools import build_ask_user_descriptor
 
         with pytest.raises(Exception, match="重复名称"):
@@ -104,7 +104,7 @@ class TestSearchToolsTool:
  否则延迟加载的工具事实上不可发现，模型会放弃继续（实测放弃落稿）。
  """
         from Agent.core.contracts import ToolDescriptor
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         from Agent.tools.skill_tools import build_search_tools_tool
 
         def descriptor(name, description):
@@ -126,7 +126,7 @@ class TestSearchToolsTool:
         assert "query_heritage" not in names, names
 
     def test_returns_matching_schema(self):
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         from Agent.tools.agent_tools import build_update_draft_descriptor
         from Agent.tools.skill_tools import build_search_tools_tool
 
@@ -139,7 +139,7 @@ class TestSearchToolsTool:
         assert result["matches"][0]["input_schema"]
 
     def test_no_match_returns_empty_list(self):
-        from Agent.runtime.tool_catalog import StaticToolCatalog
+        from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
         from Agent.tools.skill_tools import build_search_tools_tool
 
         result = asyncio.run(
@@ -159,7 +159,7 @@ class TestSearchToolsTool:
 def test_search_tools_in_mixed_catalog_only_searches_deferred_tools():
     """带延迟目录时，常驻工具已在工具列表里，search_tools 不再重复返回其 schema。"""
     from Agent.core.contracts import ToolDescriptor
-    from Agent.runtime.tool_catalog import StaticToolCatalog
+    from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
     from Agent.tools.skill_tools import build_search_tools_tool
 
     def descriptor(name, description):

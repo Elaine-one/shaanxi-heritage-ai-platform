@@ -22,7 +22,7 @@ from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
 from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
 from Agent.runtime.loop.agent_state import initial_agent_state
 from Agent.runtime.loop.support import LoopRuntimeContext, _planning_stop_clause, _budget_exhausted_note
-from Agent.runtime.tools import ToolCallRequest
+from Agent.runtime.tooling.tools import ToolCallRequest
 from Agent.tools.report_preparation import build_report_task_tool, report_task_descriptor
 from Agent.tools.working_draft import (
     build_edit_working_draft_tools, build_read_working_draft_tool,

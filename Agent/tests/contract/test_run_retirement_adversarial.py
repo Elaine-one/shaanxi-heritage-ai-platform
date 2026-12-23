@@ -5,7 +5,7 @@ import pytest
 
 from Agent.core.contracts import RunStatus
 from Agent.core.contracts.execution_archive import ArchivePage, InMemoryExecutionArchive
-from Agent.runtime.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
+from Agent.runtime.lifecycle.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
                                       RetirementRecord, SiteCounts, SiteMarker,
                                       retirement_error)
 from Agent.tests.contract.test_run_retirement import (
@@ -254,7 +254,7 @@ def test_post_delete_marker_must_be_bound_to_the_intent(field, value, expected):
 
 
 def test_consistent_proof_for_another_site_is_refused_before_deletion():
-    from Agent.runtime.retirement import binding_payload, canonical, digest
+    from Agent.runtime.lifecycle.retirement import binding_payload, canonical, digest
     import hashlib
     site = CrashBeforeSite({RUN: SiteCounts(3, 1, 2, 1)})
     rig = Rig(site=site)

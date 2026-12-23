@@ -29,7 +29,7 @@ from Agent.runtime import (
     default_context_assembler,
     default_transcript_resolver,
 )
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.threads import (
     InMemoryThreadRepository,
     InMemoryTranscriptRepository,

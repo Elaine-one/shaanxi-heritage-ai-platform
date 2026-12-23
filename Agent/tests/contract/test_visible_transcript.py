@@ -3,12 +3,12 @@ import asyncio
 from types import SimpleNamespace
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus
-from Agent.runtime.transcript_output import (
+from Agent.runtime.presentation.transcript_output import (
     failure_notice_text, persist_failure_notice, persist_visible_output,
 )
 from Agent.threads import InMemoryTranscriptRepository
 from Agent.runtime import HarnessRuntimeError, ModelResponse
-from Agent.runtime.types import StartRunCommand, ResumeInteractionCommand
+from Agent.runtime.execution.types import StartRunCommand, ResumeInteractionCommand
 from test_persistent_harness import (
     _build_harness, _seed_thread, _start_and_wait_status, _resume_and_wait,
 )
@@ -71,8 +71,8 @@ def test_partial_stream_cancelled_is_persisted_once():
 def test_domain_tool_failure_keeps_actionable_code_and_does_not_retry():
     from Agent.core.contracts import ErrorCode, ToolDescriptor
     from Agent.runtime import HarnessRuntimeError, ToolExecutor
-    from Agent.runtime.model import ToolCallRequest
-    from Agent.runtime.tools import AsyncTool
+    from Agent.runtime.models.model import ToolCallRequest
+    from Agent.runtime.tooling.tools import AsyncTool
     calls = []
 
     async def edit():

@@ -17,7 +17,7 @@ from typing import Callable
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 
 __all__ = ["build_read_spill_descriptor", "build_read_spill_tool"]
 
@@ -46,7 +46,7 @@ def build_read_spill_tool(store_resolver: Callable) -> AsyncTool:
 
     async def read_spill(locator: str, *, actor_user_id=None, thread_id=None,
                          run_id=None):
-        from Agent.runtime.spill_store import is_valid_locator
+        from Agent.runtime.checkpointing.spill_store import is_valid_locator
 
         if not actor_user_id or not thread_id or not run_id:
             raise HarnessRuntimeError.from_error(

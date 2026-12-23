@@ -24,7 +24,7 @@ from Agent.domain.planning_draft.planning import (
 )
 from Agent.infrastructure.object_store import InMemoryReportObjectStore
 from Agent.infrastructure.persistence import build_persistence_components, load_persistence_config
-from Agent.runtime.run_lifecycle import PersistedRun
+from Agent.runtime.execution.run_lifecycle import PersistedRun
 from Agent.threads.models import MessageRole, ThreadMetadata, TranscriptMessage
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from conftest import requires_mysql

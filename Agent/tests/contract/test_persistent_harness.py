@@ -38,7 +38,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.base import empty_checkpoint
 
-from Agent.runtime.run_lifecycle import ThreadCounters
+from Agent.runtime.execution.run_lifecycle import ThreadCounters
 from Agent.core.contracts import (
     ErrorCode,
     EventType,
@@ -1954,7 +1954,7 @@ class TestFindActiveRun:
 
 class TestPersistentHeritageHarnessShutdown:
     def test_owned_sqlite_checkpoint_closes_and_preserves_checkpoint(self, tmp_path):
-        from Agent.runtime.checkpoint import open_sqlite_checkpointer
+        from Agent.runtime.checkpointing.checkpoint import open_sqlite_checkpointer
 
         db_path = tmp_path / "owned-checkpoint.sqlite"
         harness, _, _, _, _ = _build_harness(checkpoint_db=str(db_path))
@@ -2102,7 +2102,7 @@ def test_ask_resume_tool_surface_through_harness():
     是否可调用由阶段/权限与业务前置条件决定）；报告任务仍按任务白名单收窄。
     """
     from Agent.core.contracts import ToolDescriptor
-    from Agent.runtime.task_policy import TaskContract
+    from Agent.runtime.execution.task_policy import TaskContract
 
     def _descriptor(name):
         return ToolDescriptor(name=name, description=f"{name} tool",
@@ -2323,7 +2323,7 @@ def test_research_digest_formats_route_queries_as_readable_terms():
     ``{"origin": "太平国家森林公园", "destination": ...}`` 整体 dump 截
     60 字符，模型看到的是 JSON 碎片，识别不出"太平→西安已查过"。
     """
-    from Agent.runtime.research_digest import build_research_digest
+    from Agent.runtime.session.research_digest import build_research_digest
 
     class _Store:
         def list_for_thread(self, **kwargs):
@@ -2353,7 +2353,7 @@ def test_research_digest_formats_route_queries_as_readable_terms():
 def test_research_digest_includes_record_ids_and_unusable_marker():
     """摘要带 record_id 与路线可用性标记：模型直接引用/按需回读，不再
     为定位记录反复 read_thread_research，也不把失败查询当可用测量。"""
-    from Agent.runtime.research_digest import build_research_digest
+    from Agent.runtime.session.research_digest import build_research_digest
 
     class _Store:
         def list_for_thread(self, **kwargs):

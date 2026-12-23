@@ -317,15 +317,15 @@ async def get_transcript(
     协议不变），``next_after=None`` 表示已到末尾。"""
     validate_id("thread_id", thread_id)
     _require_thread_owner(deps, thread_id, actor)
-    from Agent.runtime.visible_text import redact_visible_text
+    from Agent.runtime.presentation.visible_text import redact_visible_text
     messages = deps.transcript_repo.list_messages(thread_id)
     remaining = [m for m in messages if m.sequence > after]
     page = remaining[:limit]
     has_more = len(remaining) > limit
 
     # 老消息不改写；在仍有公开事件可用时，按同一投影恢复过程展示。
-    from Agent.runtime.public_process import output_presentation
-    from Agent.runtime.transcript_output import failure_phase_presentation
+    from Agent.runtime.presentation.public_process import output_presentation
+    from Agent.runtime.presentation.transcript_output import failure_phase_presentation
     presentations = {}
     run_events = {}
 
@@ -658,7 +658,7 @@ async def resume_interaction(
     )
     # 拒绝过期卡片、错配/缺题和单选多值后才允许答案写入需求。
     # Harness 仍负责原子恢复准入；此处只防非法请求先改变草稿。
-    from Agent.runtime.interaction_batch import answers_from_payload, InteractionAnswersInvalid
+    from Agent.runtime.execution.interaction_batch import answers_from_payload, InteractionAnswersInvalid
     current_interaction = (snapshot.interaction is not None
                            and snapshot.interaction.interaction_id == interaction_id
                            and snapshot.status is RunStatus.WAITING_FOR_USER)

@@ -1,8 +1,8 @@
 """Persist user-visible run output across interruptions, without replay duplicates."""
 from Agent.core.contracts import EventType, RunStatus
 from Agent.threads.models import MessageRole, TranscriptMessage
-from .visible_text import redact_visible_text
-from .public_process import output_presentation
+from Agent.runtime.presentation.visible_text import redact_visible_text
+from Agent.runtime.presentation.public_process import output_presentation
 
 # 通知只讲游客能理解的话——停了、什么还在、下一步；执行轮次、模型错误码、
 # 内部对象名留在诊断记录，不进用户可见文案。

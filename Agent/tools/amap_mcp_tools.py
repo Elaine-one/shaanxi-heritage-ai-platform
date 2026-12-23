@@ -26,7 +26,7 @@ import logging
 from Agent.core.contracts import ToolDescriptor, utc_now, HarnessRuntimeError
 from Agent.domain.itinerary.travel_planning import provider_unavailable_error
 from Agent.infrastructure.travel.amap_mcp_client import MCP_CALL_TIMEOUT_SECONDS
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.tools import ReadToolBundle
 
 __all__ = ["AMAP_MCP_READ_ALLOWLIST", "AMAP_MCP_TOOL_PREFIX", "build_amap_mcp_tools"]

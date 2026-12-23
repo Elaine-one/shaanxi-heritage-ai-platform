@@ -5,8 +5,8 @@ import pytest
 
 from Agent.core.contracts import ErrorCode
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.tool_journal import InMemoryToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 
 
 
@@ -36,7 +36,7 @@ def test_stage_intent_result_and_fingerprint_are_fenced(tmp_path, backend):
 
 
 def test_stage_output_stores_append_delta_and_checks_its_base():
-    from Agent.runtime.stage_journal import pack_output, unpack_output
+    from Agent.runtime.checkpointing.stage_journal import pack_output, unpack_output
     base = {"model_history": [{"content": "x" * 50000}], "total_tokens": 100}
     output = {"model_history": base["model_history"] + [{"content": "next"}], "total_tokens": 107}
     packed = pack_output(base, output)
@@ -47,7 +47,7 @@ def test_stage_output_stores_append_delta_and_checks_its_base():
 
 
 def test_stage_usage_is_net_per_attempt_and_logical_call():
-    from Agent.runtime.stage_journal import stage_usage
+    from Agent.runtime.checkpointing.stage_journal import stage_usage
     from Agent.core.contracts import EventType, RuntimeEvent
     rows = [dict(call_id="first", phase="reserved", reserved_tokens=100, logical_call_id="main"),
             dict(call_id="first", phase="unknown", reserved_tokens=100, logical_call_id="main"),
@@ -82,7 +82,7 @@ def test_error_after_model_response_keeps_costs_even_after_branching(monkeypatch
 
 @pytest.mark.parametrize("invalid", [None, [], {}, {"version": 1, "changes": []}])
 def test_invalid_completed_stage_cannot_be_confused_with_no_intent(invalid):
-    from Agent.runtime.stage_journal import seal, unseal, digest
+    from Agent.runtime.checkpointing.stage_journal import seal, unseal, digest
     with pytest.raises(HarnessRuntimeError):
         seal(invalid)
     with pytest.raises(HarnessRuntimeError):
@@ -129,7 +129,7 @@ def test_legacy_or_unknown_model_phase_protocol_never_starts_a_new_call(version)
         loop, model, _ = kernel(journal)
         await seed_round(loop, journal, route="again")
         if version is not None:
-            from Agent.runtime.checkpoint import checkpoint_thread_id
+            from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
             # A：版本种子经 __start__ 写入（next 落在模型前钩子位点）。
             await loop._graph.aupdate_state({"configurable": {"thread_id": checkpoint_thread_id("run")}},
                 {"stage_journal_version": version}, as_node="__start__")

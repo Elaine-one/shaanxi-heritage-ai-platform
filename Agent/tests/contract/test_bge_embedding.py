@@ -49,7 +49,7 @@ from Agent.knowledge import (
 )
 from Agent.core.contracts import ContextSource, ErrorCode, RunStatus
 from Agent.runtime import ModelResponse, StartRunCommand
-from Agent.runtime.context_binding import _KNOWLEDGE_FAILURE_MESSAGE
+from Agent.runtime.session.context_binding import _KNOWLEDGE_FAILURE_MESSAGE
 from Agent.threads import MessageRole
 
 from _runtime_fakes import FakeModel

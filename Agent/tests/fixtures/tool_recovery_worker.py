@@ -15,10 +15,10 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from Agent.core.contracts import ContextOutput, InMemoryRuntimeEventStore, ToolDescriptor, for_testing
 from Agent.runtime import ControlledLoop, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.model import ModelResponse, ToolCallRequest
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.models.model import ModelResponse, ToolCallRequest
+from Agent.runtime.tooling.tools import AsyncTool
 
 
 def fixture_descriptors():
@@ -77,7 +77,7 @@ async def work(root, *, restore, unknown_write=False, output="result.json", deny
         return {"source": "synthetic", "read_after_restart": True}
 
     write_descriptor, read_descriptor = fixture_descriptors()
-    from Agent.runtime.tools import InMemoryPermissionProvider
+    from Agent.runtime.tooling.tools import InMemoryPermissionProvider
     executor = ToolExecutor([AsyncTool(write_descriptor, write), AsyncTool(read_descriptor, read)],
         default_timeout_seconds=240, permission_provider=InMemoryPermissionProvider({actor: [] if deny_write else ["write"]}))
     evidence = {}

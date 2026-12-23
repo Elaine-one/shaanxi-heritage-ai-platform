@@ -1,7 +1,7 @@
 """Read the currently authorized Run archive through its runtime-owned capability."""
 from Agent.core.contracts import ToolDescriptor, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 
 
 def execution_history_descriptor():
@@ -17,7 +17,7 @@ def execution_history_descriptor():
 def build_execution_history_reader():
     async def read(start_index=0, text_offset=0, limit=3, *, actor_user_id=None, thread_id=None,
                    run_id=None, execution_context=None):
-        from Agent.runtime.run_context import ExecutionHistoryReader
+        from Agent.runtime.execution.run_context import ExecutionHistoryReader
         reader = (execution_context or {}).get("_execution_history_reader")
         if not isinstance(reader, ExecutionHistoryReader):
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,

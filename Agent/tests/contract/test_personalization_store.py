@@ -18,7 +18,7 @@ from Agent.core.contracts import ContextSource
 from Agent.personalization.memory_impl import InMemoryUserMemory
 from Agent.personalization.protocols import UserMemory, UserMemoryFact
 from Agent.personalization.store_memory import BaseStoreUserMemory
-from Agent.runtime.context_binding import load_user_memory_facts
+from Agent.runtime.session.context_binding import load_user_memory_facts
 
 pytestmark = pytest.mark.asyncio
 
@@ -97,7 +97,7 @@ async def test_memory_facts_reach_the_context():
     await memory.put_fact(_fact("u1", "f1", "偏好慢节奏，每天两个景点"))
     facts = await load_user_memory_facts(user_memory=memory, actor_user_id="u1")
 
-    from Agent.runtime.context_binding import build_context_request
+    from Agent.runtime.session.context_binding import build_context_request
 
     request = build_context_request(
         thread_id=tid, actor_user_id="u1", user_input="帮我排行程",
@@ -108,7 +108,7 @@ async def test_memory_facts_reach_the_context():
     assert request.memory_facts[0].content == "偏好慢节奏，每天两个景点"
 
     # 装配输出里 USER_MEMORY 源确实渲染了该 fact
-    from Agent.runtime.context_binding import assemble_run_context
+    from Agent.runtime.session.context_binding import assemble_run_context
     from Agent.runtime import default_context_assembler, default_transcript_resolver
 
     assembler = default_context_assembler(

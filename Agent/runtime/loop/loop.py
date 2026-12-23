@@ -41,18 +41,18 @@ except ImportError:  # langgraph < 1.2：无该包装类型；兜底为永不抛
 
 from Agent.core.contracts import ErrorCode, EventType, RunStatus, utc_now
 
-from ..checkpoint import checkpoint_thread_id, execution_scope
-from ..errors import HarnessRuntimeError
-from ..events import RuntimeEventProjector, project_done_once
+from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id, execution_scope
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.events import RuntimeEventProjector, project_done_once
 from .agent_state import initial_agent_state
 from .support import LoopRuntimeContext, interaction_from_value
-from ..model import RuntimeModel
-from ..auxiliary_model import AuxiliaryUsage
-from ..model_accounting import ModelUsageReceipts
-from ..stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
+from Agent.runtime.models.model import RuntimeModel
+from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.models.model_accounting import ModelUsageReceipts
+from Agent.runtime.checkpointing.stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
 from Agent.core.contracts.execution_archive import ARCHIVE_REASONS
-from ..tools import ToolExecutor
-from ..types import InteractionRequest
+from Agent.runtime.tooling.tools import ToolExecutor
+from Agent.runtime.execution.types import InteractionRequest
 
 __all__ = ["LoopResult", "ControlledLoop"]
 
@@ -213,7 +213,7 @@ class ControlledLoop:
                                answers: "tuple[Mapping[str, Any], ...]",
                                *, run_id: str) -> str:
         """校验批量答案并渲染为下一模型步文本（fail-closed）。"""
-        from ..interaction_batch import (
+        from Agent.runtime.execution.interaction_batch import (
             InteractionAnswersInvalid,
             answers_from_payload,
             format_answers_for_model,
@@ -525,7 +525,7 @@ class ControlledLoop:
             )
         except HarnessRuntimeError as exc:
             # 取消/限制耗尽：归一化 terminal error，并发出 error 事件。
-            from ..tool_journal import RECOVERY_REASONS
+            from Agent.runtime.checkpointing.tool_journal import RECOVERY_REASONS
             reason = (exc.error.details or {}).get("reason")
             self._projector.emit(
                 run_id=run_id, thread_id=thread_id, type=EventType.ERROR,

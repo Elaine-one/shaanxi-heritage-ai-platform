@@ -15,7 +15,7 @@ from typing import Sequence
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 
-from .errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from collections.abc import Mapping
 
 __all__ = ["StaticToolCatalog", "ToolCatalog"]

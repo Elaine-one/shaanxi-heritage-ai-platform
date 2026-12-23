@@ -19,7 +19,7 @@ from shared.fact_policy import (
 )
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.tools import AsyncTool
+from Agent.runtime.tooling.tools import AsyncTool
 from Agent.tools import ReadToolBundle
 
 GRAPH_TOOL_NAME = "query_heritage_graph"

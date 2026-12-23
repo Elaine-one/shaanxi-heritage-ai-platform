@@ -11,8 +11,8 @@ import pytest
 
 from Agent.core.contracts import ErrorCode, RunStatus
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.run_lifecycle import PersistedRun
-from Agent.runtime.thread_deletion import (CompletionBlocked, ThreadDeletionCoordinator,
+from Agent.runtime.execution.run_lifecycle import PersistedRun
+from Agent.runtime.lifecycle.thread_deletion import (CompletionBlocked, ThreadDeletionCoordinator,
                                            ThreadDeletionOwners, ThreadDeletionRecord,
                                            ThreadSitePurge, ThreadSiteReceipt,
                                            deletion_id)

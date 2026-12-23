@@ -20,13 +20,13 @@ from Agent.core.contracts import (
 )
 from Agent.core.contracts.immutable import unfreeze_json
 
-from ..errors import HarnessRuntimeError
-from ..events import RuntimeEventProjector
-from ..model import RuntimeModel, ToolCallRequest
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.events import RuntimeEventProjector
+from Agent.runtime.models.model import RuntimeModel, ToolCallRequest
 
 from .model_history import system_note_entry
-from ..tools import ToolExecutor, ToolResult
-from ..types import InteractionRequest
+from Agent.runtime.tooling.tools import ToolExecutor, ToolResult
+from Agent.runtime.execution.types import InteractionRequest
 
 
 _MAX_INTERACTIONS_PER_RUN = 8
@@ -47,7 +47,7 @@ _TOOL_FREQ_THRESHOLDS = {
 }
 # 出现即说明本轮可能要交工作稿（而非纯咨询）：这些工具成功执行过之后，
 # 「连续只有检索」提示按有交付义务处理。
-from Agent.runtime.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 
 _PLANNING_TOOL_NAMES = frozenset({
     "start_planning", "update_draft",
@@ -199,7 +199,7 @@ def derived_output_limit(remaining_tokens: int) -> int:
     """
     if remaining_tokens <= 0:
         return 4096
-    from Agent.runtime.model_capabilities import CONTENT_STEP_CAP_TOKENS
+    from Agent.runtime.models.model_capabilities import CONTENT_STEP_CAP_TOKENS
     return max(4096, min(CONTENT_STEP_CAP_TOKENS, int(remaining_tokens) // 4))
 
 
@@ -400,7 +400,7 @@ def _budget_exhausted_note(task: Any, state: Mapping[str, Any] | None = None) ->
     # 不再把执行限制说成"预算/额度耗尽"；
     # 上限、保留物与下一步用游客能理解的话说明。
     if task:
-        from Agent.runtime.task_policy import SAVED_TASK_STATUSES
+        from Agent.runtime.execution.task_policy import SAVED_TASK_STATUSES
         if getattr(task, "status", None) in SAVED_TASK_STATUSES:
             summary = str(getattr(task, "summary", "") or "").strip()
             return ((summary + " ") if summary else "") + (

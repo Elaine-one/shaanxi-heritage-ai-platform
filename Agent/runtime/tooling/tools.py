@@ -28,9 +28,9 @@ from jsonschema import FormatChecker, validators
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 
-from .errors import HarnessRuntimeError
-from .model import ToolCallRequest
-from .retry import retry_delay_seconds  # noqa: F401 — 单一退避实现，本模块再导出
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.models.model import ToolCallRequest
+from Agent.runtime.execution.retry import retry_delay_seconds  # noqa: F401 — 单一退避实现，本模块再导出
 
 __all__ = [
     "AsyncTool",
@@ -430,7 +430,7 @@ class ToolExecutor:
                 # 非领域异常可能携带用户正文。日志只记录异常类型和栈帧。
                 import logging as _logging
                 import traceback as _traceback
-                _logging.getLogger("Agent.runtime.tools").error(
+                _logging.getLogger("Agent.runtime.tooling.tools").error(
                     "tool %s raised unexpected exception: %s\n%s", call.name,
                     type(exc).__name__,
                     "".join(_traceback.format_tb(exc.__traceback__))[-2000:])

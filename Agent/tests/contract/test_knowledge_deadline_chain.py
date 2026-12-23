@@ -68,7 +68,7 @@ def test_qa_ceiling_is_below_llm_request_default_timeout():
     qa_ceiling = float(KnowledgeAnswerPolicy.task_timeout_ceiling_seconds)
     default_request_timeout = _search(
         r"request_timeout_seconds:\s*int\s*=\s*(\d+)",
-        _read("Agent/runtime/model_capabilities.py"),
+        _read("Agent/runtime/models/model_capabilities.py"),
         label="模型默认请求超时",
     )
     assert qa_ceiling < default_request_timeout

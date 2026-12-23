@@ -15,7 +15,7 @@ import pymysql
 
 from Agent.core.contracts import utc_now
 from Agent.core.contracts.errors import HarnessRuntimeError
-from Agent.runtime.retirement import (SiteCounts, retirement_error,
+from Agent.runtime.lifecycle.retirement import (SiteCounts, retirement_error,
                                       validate_record)
 
 from .connection import PersistenceConnectionPool
@@ -30,7 +30,7 @@ _TERMINAL = ("completed", "failed", "cancelled")
 def _record(row):
     if row is None:
         return None
-    from Agent.runtime.retirement import RetirementRecord
+    from Agent.runtime.lifecycle.retirement import RetirementRecord
     counts = None
     if row[6] is not None:
         counts = SiteCounts(checkpoints=int(row[6]), writes=int(row[7]),
@@ -141,7 +141,7 @@ class MySqlRunRetirementStore:
                     raise retirement_error("retirement_conflict")
                 if current.phase == "retired":
                     return current
-                from Agent.runtime.retirement import RetirementProof
+                from Agent.runtime.lifecycle.retirement import RetirementProof
                 proof = RetirementProof(payload=current.proof, binding_digest=current.binding_digest,
                                         digest=current.proof_digest, retirement_id=current.retirement_id)
                 self._verify_bound(cursor, proof)

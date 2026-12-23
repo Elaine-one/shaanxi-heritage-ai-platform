@@ -16,9 +16,9 @@ from uuid import uuid4
 import pytest
 
 from Agent.core.contracts import RunStatus, utc_now
-from Agent.runtime.checkpoint import checkpoint_thread_id
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.run_lifecycle import PersistedRun
+from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.execution.run_lifecycle import PersistedRun
 from Agent.tests.integration.test_mysql_report_operations import (  # noqa: F401
     begin, publish, state)
 from Agent.tests.integration.test_mysql_run_retirement import prepare

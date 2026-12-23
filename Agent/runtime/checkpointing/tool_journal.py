@@ -11,7 +11,7 @@ from uuid import uuid4
 from Agent.core.contracts import ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.immutable import unfreeze_json
-from .stage_journal import InMemoryStageJournal
+from Agent.runtime.checkpointing.stage_journal import InMemoryStageJournal
 
 RECOVERY_REASONS = frozenset({"tool_receipt_identity_mismatch", "tool_execution_outcome_unknown",
     "tool_receipt_attempt_stale", "tool_receipt_invalid", "execution_site_closed", "execution_site_busy",

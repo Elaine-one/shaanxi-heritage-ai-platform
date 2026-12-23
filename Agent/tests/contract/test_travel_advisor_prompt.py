@@ -3,10 +3,10 @@ import asyncio
 import json
 from dataclasses import replace
 
-from Agent.runtime.planning_model import PlanningStateModel
+from Agent.runtime.session.planning_model import PlanningStateModel
 from Agent.core.contracts import ContextOutput
 from Agent.domain.itinerary.travel_planning import WeatherWindow, InformationStatus
-from Agent.runtime.model import ModelRequest, ModelResponse
+from Agent.runtime.models.model import ModelRequest, ModelResponse
 from Agent.domain.planning_draft.planning import (
     PlanningDraft, PlanningDraftStatus, PlanningRequirements, compute_readiness,
 )

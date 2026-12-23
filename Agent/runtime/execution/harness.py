@@ -53,18 +53,18 @@ from Agent.threads import (
     TranscriptMessage,
 )
 
-from .context_binding import prepare_run_binding
-from .errors import HarnessRuntimeError
-from .events import RuntimeEventProjector, project_done_once
-from .interaction_batch import render_answer_for_model
-from .transcript_output import persist_failure_notice, persist_visible_output
-from .guard import ThreadRunGuard
-from .loop import ControlledLoop
-from .model import RuntimeModel
-from .source_projection import emit_sources_event
-from .states import RunStateMachine
-from .tools import PermissionProvider, ToolExecutor
-from .types import (
+from Agent.runtime.session.context_binding import prepare_run_binding
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.events import RuntimeEventProjector, project_done_once
+from Agent.runtime.execution.interaction_batch import render_answer_for_model
+from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
+from Agent.runtime.execution.guard import ThreadRunGuard
+from ..loop import ControlledLoop
+from Agent.runtime.models.model import RuntimeModel
+from Agent.runtime.presentation.source_projection import emit_sources_event
+from Agent.runtime.execution.states import RunStateMachine
+from Agent.runtime.tooling.tools import PermissionProvider, ToolExecutor
+from Agent.runtime.execution.types import (
     RecoverySnapshot,
     ResumeInteractionCommand,
     RunHandle,
@@ -793,7 +793,7 @@ class InMemoryHeritageHarness:
 
         失败时 Run 仍保持 WAITING（本方法在状态改写之前调用）。
         """
-        from .interaction_batch import (
+        from Agent.runtime.execution.interaction_batch import (
             InteractionAnswersInvalid,
             answers_from_payload,
         )
@@ -907,7 +907,7 @@ class InMemoryHeritageHarness:
 
     async def retire_run(self, run_id: str, actor_user_id: str):
         """内存站点没有可证明的持久执行现场（fail-closed）。"""
-        from .retirement import retirement_error
+        from Agent.runtime.lifecycle.retirement import retirement_error
         run = self._get_run(run_id)
         if run.user_id != actor_user_id:
             raise HarnessRuntimeError.from_error(
@@ -917,7 +917,7 @@ class InMemoryHeritageHarness:
 
     async def delete_thread(self, thread_id: str, actor_user_id: str):
         """内存装配的会话删除（测试/本地；不冒充持久 owner 清理）。"""
-        from .thread_deletion import ThreadDeletionResult, deletion_id
+        from Agent.runtime.lifecycle.thread_deletion import ThreadDeletionResult, deletion_id
         thread = self._thread_repo.get(thread_id)
         if thread is None:
             raise HarnessRuntimeError.from_error(

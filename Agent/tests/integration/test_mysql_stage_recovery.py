@@ -10,9 +10,9 @@ import sqlite3
 import pytest
 from Agent.core.contracts import EventType, HarnessDependencies, RunStatus, for_testing
 from Agent.runtime import ControlledLoop, ModelResponse, PersistentHeritageHarness, ToolExecutor
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.context_binding import default_context_assembler, default_transcript_resolver
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.session.context_binding import default_context_assembler, default_transcript_resolver
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 from Agent.tests.evaluation.c71_spend_quota import summarize_receipts
 from Agent.tests.integration.test_mysql_report_operations import state as report_state
 from conftest import requires_mysql
@@ -54,7 +54,7 @@ def killed_stage(state, root, mode, *, archive=False):
 def test_owner_takeover_preserves_phase_costs_and_never_repeats_unknown_calls(state, tmp_path, monkeypatch, mode, tokens, main_calls, corrupt):
     killed_stage(state, tmp_path, mode)
     if corrupt:
-        from Agent.runtime.stage_journal import seal, unseal
+        from Agent.runtime.checkpointing.stage_journal import seal, unseal
         with sqlite3.connect(tmp_path / "execution.db") as connection:
             text = connection.execute("SELECT output FROM heritage_stage_receipts WHERE node='model_step'").fetchone()[0]
             packed = unseal(text)

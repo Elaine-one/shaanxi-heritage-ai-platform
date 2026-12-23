@@ -28,7 +28,7 @@ import pymysql
 from Agent.core.contracts import ErrorCode, ThreadStatus, utc_now
 from Agent.core.contracts.errors import HarnessRuntimeError
 
-from Agent.runtime.thread_deletion import (DELETION_BLOCKED_REASONS, DELETION_PHASES,
+from Agent.runtime.lifecycle.thread_deletion import (DELETION_BLOCKED_REASONS, DELETION_PHASES,
                                            DELETION_VERSION, SCOPE_BATCH,
                                            SCOPE_KIND_DETAIL, SCOPE_PAGE_LIMIT,
                                            CompletionBlocked, ThreadDeletionRecord,

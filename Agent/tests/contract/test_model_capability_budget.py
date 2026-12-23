@@ -29,14 +29,14 @@ from Agent.runtime import (
     RuntimeEventProjector,
     ToolExecutor,
 )
-from Agent.runtime.auxiliary_model import (
+from Agent.runtime.models.auxiliary_model import (
     AuxiliaryOutputUnavailable,
     AuxiliaryUsage,
     BoundedAuxiliaryGateway,
 )
-from Agent.runtime.conversation_titles import ConversationTitleGenerator
-from Agent.runtime.model_accounting import ModelBudget
-from Agent.runtime.model_capabilities import (
+from Agent.runtime.session.conversation_titles import ConversationTitleGenerator
+from Agent.runtime.models.model_accounting import ModelBudget
+from Agent.runtime.models.model_capabilities import (
     ModelCapabilities,
     context_reserved_output_tokens,
     resolve_provider_output_tokens,
@@ -305,7 +305,7 @@ def test_auxiliary_gateway_parent_deadline_degrades_without_provider_error():
 
 
 def test_auxiliary_cap_seconds_scales_with_model_request_timeout():
-    from Agent.runtime.auxiliary_model import _auxiliary_cap_seconds
+    from Agent.runtime.models.auxiliary_model import _auxiliary_cap_seconds
 
     assert _auxiliary_cap_seconds(_GatewayModel(
         capabilities=ModelCapabilities(request_timeout_seconds=60))) == 90.0
@@ -316,7 +316,7 @@ def test_auxiliary_cap_seconds_scales_with_model_request_timeout():
 
 
 def test_auxiliary_gateway_own_timeout_degrades_without_provider_error(monkeypatch):
-    from Agent.runtime import auxiliary_model
+    from Agent.runtime.models import auxiliary_model
 
     monkeypatch.setattr(auxiliary_model, "_auxiliary_cap_seconds", lambda _m: 0.05)
     model = _GatewayModel(delay=0.2)
@@ -567,7 +567,7 @@ def test_title_admission_and_budget_include_reasoning_reserve():
 
 def test_run_summary_budget_includes_reasoning_reserve():
     from Agent.runtime.loop.model_history import assistant_entry, interaction_entry
-    from Agent.runtime.run_context import RunContextManager, RunContextPolicy
+    from Agent.runtime.execution.run_context import RunContextManager, RunContextPolicy
 
     class SummaryModel:
         capabilities = ModelCapabilities(
@@ -607,7 +607,7 @@ def test_run_summary_budget_includes_reasoning_reserve():
 
 
 def test_text_completers_apply_capability_output_budget():
-    from Agent.runtime.text_completer import ModelStreamTextCompleter, ModelTextCompleter
+    from Agent.runtime.presentation.text_completer import ModelStreamTextCompleter, ModelTextCompleter
 
     class Provider:
         capabilities = ModelCapabilities(
@@ -636,7 +636,7 @@ def test_text_completers_apply_capability_output_budget():
 
 @pytest.mark.parametrize("stream", [False, True])
 def test_text_completers_reject_truncated_output(stream):
-    from Agent.runtime.text_completer import ModelStreamTextCompleter, ModelTextCompleter
+    from Agent.runtime.presentation.text_completer import ModelStreamTextCompleter, ModelTextCompleter
 
     class TruncatedProvider:
         capabilities = ModelCapabilities(
@@ -693,8 +693,8 @@ def test_direct_completer_preflight_rejects_context_overflow(stream):
 def test_conversation_summary_budget_includes_reasoning_reserve():
     from uuid import uuid4
 
-    from Agent.runtime.auxiliary_model import AuxiliaryUsage
-    from Agent.runtime.conversation_context import (
+    from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
+    from Agent.runtime.session.conversation_context import (
         ConversationContextModel,
         ConversationContextPolicy,
     )

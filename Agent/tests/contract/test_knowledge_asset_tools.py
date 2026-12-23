@@ -24,7 +24,7 @@ from Agent.knowledge.protocols import (
     RetrievalMode,
     RetrievalResult,
 )
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 
 
 class _Tx:

@@ -84,7 +84,7 @@ def test_stage_whitelist_blocks_execution_not_just_schema():
     from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
     from Agent.runtime.loop.agent_state import initial_agent_state
     from Agent.runtime.loop.support import LoopRuntimeContext
-    from Agent.runtime.task_policy import TaskContract
+    from Agent.runtime.execution.task_policy import TaskContract
     from _runtime_fakes import FakeModel, make_tool, tool_call
 
     executed: list[dict] = []
@@ -177,7 +177,7 @@ def test_fatal_tool_error_stops_the_run():
 
     from Agent.core.contracts import ErrorCode, InMemoryRuntimeEventStore, for_testing
     from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.runtime.execution.errors import HarnessRuntimeError
     from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
     from Agent.runtime.loop.agent_state import initial_agent_state
     from Agent.runtime.loop.support import LoopRuntimeContext
@@ -217,7 +217,7 @@ def test_fatal_tool_error_stops_the_run():
 def test_recovery_reject_helper_marks_stage_foreign_calls():
     """恢复批次的 scheduled 调用与 planner 共用同一拒绝规则（-1 回归）。"""
     from Agent.runtime.loop.agent_kernel.steps import _reject_disallowed_calls
-    from Agent.runtime.model import ToolCallRequest
+    from Agent.runtime.models.model import ToolCallRequest
 
     calls = [ToolCallRequest("c1", "update_draft", {}),
              ToolCallRequest("c2", "read_working_draft", {})]
@@ -291,8 +291,8 @@ def test_same_batch_activation_re_gates_remaining_calls():
     from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
     from Agent.runtime.loop.agent_state import initial_agent_state
     from Agent.runtime.loop.support import LoopRuntimeContext
-    from Agent.runtime.task_policy import TaskContract
-    from Agent.runtime.tools import AsyncTool
+    from Agent.runtime.execution.task_policy import TaskContract
+    from Agent.runtime.tooling.tools import AsyncTool
     from _runtime_fakes import FakeModel, make_tool, tool_call
 
     executed: list[dict] = []
@@ -382,8 +382,8 @@ def test_same_batch_activation_with_empty_stage_whitelist_does_not_crash():
     from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
     from Agent.runtime.loop.agent_state import initial_agent_state
     from Agent.runtime.loop.support import LoopRuntimeContext
-    from Agent.runtime.task_policy import TaskContract
-    from Agent.runtime.tools import AsyncTool
+    from Agent.runtime.execution.task_policy import TaskContract
+    from Agent.runtime.tooling.tools import AsyncTool
     from _runtime_fakes import FakeModel, make_tool, tool_call
 
     executed: list[dict] = []

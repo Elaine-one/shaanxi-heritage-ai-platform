@@ -6,7 +6,7 @@ import pytest
 
 from Agent.core.contracts import ToolDescriptor, ErrorCode
 from Agent.runtime import AsyncTool, ToolExecutor, HarnessRuntimeError
-from Agent.runtime.model import ToolCallRequest
+from Agent.runtime.models.model import ToolCallRequest
 from Agent.tools.amap_mcp_tools import build_amap_mcp_tools
 from Agent.infrastructure.travel.amap_mcp_client import McpToolSpec
 from Agent.domain.itinerary.travel_planning import provider_unavailable_error

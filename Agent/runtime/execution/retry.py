@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """重试退避曲线的单一实现。
 
-工具重试（``Agent.runtime.tools``）与模型 provider 重试
+工具重试（``Agent.runtime.tooling.tools``）与模型 provider 重试
 （``Agent.runtime.model_provider``）必须用同一条曲线：指数增长、±25%
 确定性抖动、硬封顶。分散实现早晚会漂移，因此收敛到本模块，两个调用方
 各自只决定 ``initial/factor/max_delay`` 的取值来源。

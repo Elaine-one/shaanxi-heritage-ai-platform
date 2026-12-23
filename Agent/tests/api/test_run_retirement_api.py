@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from Agent.runtime.retirement import SiteCounts, RetirementResult, retirement_error
+from Agent.runtime.lifecycle.retirement import SiteCounts, RetirementResult, retirement_error
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.api.test_canonical_api import _build_app, _create_thread
 

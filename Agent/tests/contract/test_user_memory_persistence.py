@@ -129,7 +129,7 @@ class TestDeletionCoordinatorWiring:
 
     def _run(self, owners, thread_id="th-1"):
         from types import SimpleNamespace
-        from Agent.runtime.thread_deletion import ThreadDeletionCoordinator
+        from Agent.runtime.lifecycle.thread_deletion import ThreadDeletionCoordinator
 
         steps: dict = {}
         coordinator = SimpleNamespace(_owners=owners)

@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from Agent.context.step_context import project_history
-from Agent.runtime.token_estimation import estimate_text_tokens
+from Agent.runtime.models.token_estimation import estimate_text_tokens
 
 __all__ = ["build_session_entries", "measure", "main"]
 

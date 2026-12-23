@@ -17,7 +17,7 @@ import asyncio
 import pytest
 
 from Agent.core.contracts import ErrorCode
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.middlewares.error_resilience import (
     BREAKER_STATE_CLOSED,
     BREAKER_STATE_HALF_OPEN,

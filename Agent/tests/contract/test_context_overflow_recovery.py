@@ -62,7 +62,7 @@ class TestForceCompaction:
 
  完整的压缩决策链路在集成门覆盖（真实 ConversationContextModel）；
  此处锁内核调用的接口形态。"""
-        from Agent.runtime.conversation_context import ConversationContextModel
+        from Agent.runtime.session.conversation_context import ConversationContextModel
         import inspect
 
         sig = inspect.signature(ConversationContextModel.prepare_context)
@@ -129,7 +129,7 @@ class TestKernelOverflowRetry:
             for_testing,
         )
         from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.runtime.execution.errors import HarnessRuntimeError
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.agent_state import initial_agent_state
         from Agent.runtime.loop.support import LoopRuntimeContext
@@ -173,7 +173,7 @@ class TestProductionWrapperChain:
         import asyncio as _asyncio
 
         from Agent.runtime import ModelResponse
-        from Agent.runtime.planning_model import PlanningStateModel
+        from Agent.runtime.session.planning_model import PlanningStateModel
         from _runtime_fakes import FakeModel
 
         seen = []
@@ -197,8 +197,8 @@ class TestProductionWrapperChain:
  TypeError（组二审核 -1）。"""
         import inspect
 
-        from Agent.runtime.conversation_context import ConversationContextModel
-        from Agent.runtime.planning_model import PlanningStateModel
+        from Agent.runtime.session.conversation_context import ConversationContextModel
+        from Agent.runtime.session.planning_model import PlanningStateModel
 
         assert "force" in inspect.signature(
             PlanningStateModel.prepare_context).parameters
@@ -212,7 +212,7 @@ class TestProductionWrapperChain:
 
 def _isolated_request():
     from Agent.core.contracts import ContextOutput
-    from Agent.runtime.model import ModelRequest
+    from Agent.runtime.models.model import ModelRequest
 
     return ModelRequest(thread_id="t", run_id="r", actor_user_id="owner",
         context=ContextOutput(thread_id="t", sections=[], total_tokens=0),

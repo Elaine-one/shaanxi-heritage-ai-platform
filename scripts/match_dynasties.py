@@ -54,7 +54,7 @@ async def _llm_verify(results):
     from Agent.infrastructure.knowledge_graph.sync_service import build_dynasty_verify_prompt
     from Agent.infrastructure.local_environment import load_local_dev_environment
     from Agent.core.contracts.limits import load_runtime_limits
-    from Agent.runtime.model import ModelRequest
+    from Agent.runtime.models.model import ModelRequest
     from Agent.runtime.model_provider import build_canonical_production_model
 
     env = load_local_dev_environment()

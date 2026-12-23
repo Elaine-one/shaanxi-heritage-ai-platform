@@ -19,7 +19,7 @@ from Agent.core.contracts import load_runtime_limits
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.runtime import StartRunCommand, ToolExecutor
 from Agent.runtime.model_provider import build_canonical_production_model
-from Agent.runtime.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.support import e2e_support as support
 from Agent.tests.evaluation.c71_spend_quota import summarize_receipts

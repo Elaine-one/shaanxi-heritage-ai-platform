@@ -9,16 +9,16 @@ import pytest
 from pydantic import ValidationError
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.runtime.errors import HarnessRuntimeError
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
+from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.tool_journal import InMemoryToolExecutionJournal
 
 
 def kernel(journal, *, actor="owner"):
     from langgraph.checkpoint.memory import InMemorySaver
     from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
     from Agent.runtime import ControlledLoop, RuntimeEventProjector, ToolExecutor
-    from Agent.runtime.model import ModelResponse
+    from Agent.runtime.models.model import ModelResponse
     class Model:
         calls = []
         async def step(self, request):
@@ -41,7 +41,7 @@ async def seed_round(loop, journal, *, scope_change=None, expired=False, route="
  """
     from datetime import timedelta
     from Agent.core.contracts import utc_now
-    from Agent.runtime.checkpoint import checkpoint_thread_id
+    from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
     from Agent.runtime.loop.agent_state import initial_agent_state
     from langchain_core.messages import AIMessage
 
@@ -97,7 +97,7 @@ def test_interaction_resume_cannot_bypass_tool_round_recovery_admission():
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])
 def test_recovery_site_requires_live_exact_capability(tmp_path, backend):
-    from Agent.runtime.tool_journal import ExecutionSiteLease
+    from Agent.runtime.checkpointing.tool_journal import ExecutionSiteLease
     async def scenario():
         journal = InMemoryToolExecutionJournal() if backend == "memory" else SqliteToolExecutionJournal(tmp_path / "site.db")
         loop, model, _ = kernel(journal)
@@ -123,9 +123,9 @@ def test_recovery_site_requires_live_exact_capability(tmp_path, backend):
 @pytest.mark.parametrize("settled,expected", [(False, 103), (True, 73)])
 def test_unknown_tool_retains_auxiliary_reservation_or_actual_usage_before_refusing(settled, expected):
     from Agent.core.contracts import EventType
-    from Agent.runtime.model import ToolCallRequest
-    from Agent.runtime.tools import AsyncTool, ToolExecutor
-    from Agent.runtime.tool_journal import call_fingerprint
+    from Agent.runtime.models.model import ToolCallRequest
+    from Agent.runtime.tooling.tools import AsyncTool, ToolExecutor
+    from Agent.runtime.checkpointing.tool_journal import call_fingerprint
     async def scenario():
         journal = InMemoryToolExecutionJournal()
         loop, model, _ = kernel(journal)
@@ -234,8 +234,8 @@ def test_expanded_lock_path_can_exceed_windows_legacy_limit_without_changing_ide
 
 def test_fingerprint_covers_scope_call_parameters_and_tool_contract():
     from dataclasses import replace
-    from Agent.runtime.model import ToolCallRequest
-    from Agent.runtime.tool_journal import call_fingerprint
+    from Agent.runtime.models.model import ToolCallRequest
+    from Agent.runtime.checkpointing.tool_journal import call_fingerprint
     descriptor = ToolDescriptor(name="read", description="test", input_schema={"type": "object"}, timeout_seconds=10)
     call = ToolCallRequest("id", "read", {"query": "甲"})
     original = dict(run_id="run", thread_id="thread", actor_user_id="owner", round_index=0, call=call, descriptor=descriptor)
@@ -252,7 +252,7 @@ def test_fingerprint_covers_scope_call_parameters_and_tool_contract():
 
 
 def test_unknown_tool_is_a_tool_result_instead_of_dispatcher_attribute_error():
-    from Agent.runtime.model import ModelResponse, ToolCallRequest
+    from Agent.runtime.models.model import ModelResponse, ToolCallRequest
     async def scenario():
         journal = InMemoryToolExecutionJournal()
         loop, model, _ = kernel(journal)
@@ -270,9 +270,9 @@ def test_unknown_tool_is_a_tool_result_instead_of_dispatcher_attribute_error():
 
 
 def test_parallel_failure_waits_for_siblings_and_blocks_uncertain_replay():
-    from Agent.runtime.model import ModelResponse, ToolCallRequest
-    from Agent.runtime.tools import AsyncTool, ToolExecutor
-    from Agent.runtime.tool_journal import journal_error
+    from Agent.runtime.models.model import ModelResponse, ToolCallRequest
+    from Agent.runtime.tooling.tools import AsyncTool, ToolExecutor
+    from Agent.runtime.checkpointing.tool_journal import journal_error
     async def scenario():
         entered, cleaned = asyncio.Event(), []
         class BrokenFinish(InMemoryToolExecutionJournal):

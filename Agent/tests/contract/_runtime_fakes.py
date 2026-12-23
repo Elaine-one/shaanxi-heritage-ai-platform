@@ -12,8 +12,8 @@ from typing import Any, Awaitable, Callable
 
 from Agent.core.contracts import MessageReference, ToolDescriptor, new_run_id
 from Agent.runtime import AsyncTool, ModelRequest, ModelResponse, RuntimeModel, ToolCallRequest
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.tools import ToolExecutor
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import ToolExecutor
 from Agent.threads.memory_repository import (
     InMemoryThreadRepository,
     InMemoryTranscriptRepository,

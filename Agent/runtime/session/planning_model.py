@@ -1,6 +1,6 @@
 """每个模型步骤刷新规划引导；草稿仓储仍是唯一权威状态。"""
 from Agent.core.contracts import ContextOutput, ErrorCode
-from .errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.prompts.travel_assistant_v1 import (
     travel_assistant_core_instruction,
     travel_assistant_date_reminder,

@@ -11,10 +11,10 @@ import pytest
 from Agent.core.contracts import ContextOutput
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.infrastructure.persistence.conversation_summary_store import MySqlConversationSummaryStore
-from Agent.runtime.conversation_context import ConversationContextModel, ConversationContextPolicy
-from Agent.runtime.model import ModelRequest, ModelResponse
-from Agent.runtime.model_accounting import ModelBudget
-from Agent.runtime.auxiliary_model import AuxiliaryUsage
+from Agent.runtime.session.conversation_context import ConversationContextModel, ConversationContextPolicy
+from Agent.runtime.models.model import ModelRequest, ModelResponse
+from Agent.runtime.models.model_accounting import ModelBudget
+from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
 from Agent.threads.models import TranscriptMessage
 from Agent.threads.context_checkpoint import transcript_digest
 from Agent.tools.conversation_history import build_conversation_history_reader

@@ -6,11 +6,11 @@ import pytest
 
 from Agent.core.contracts import ContextOutput, ToolDescriptor
 from Agent.prompts.skill_loader import FileSystemSkillLoader
-from Agent.runtime.model import ModelRequest, ToolCallRequest
+from Agent.runtime.models.model import ModelRequest, ToolCallRequest
 from Agent.runtime.model_provider import ProviderRuntimeModel, serialize_chat_payload
 from Agent.runtime.loop.model_history import tool_exchange_entry
-from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
+from Agent.runtime.tooling.tools import ToolResult
 from Agent.context.step_context import assemble_step
 from Agent.tools.skill_tools import build_load_skill_descriptor, build_load_skill_tool, build_search_tools_descriptor, build_search_tools_tool
 

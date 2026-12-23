@@ -36,7 +36,7 @@ from Agent.core.contracts import (
 )
 from Agent.core.contracts.errors import http_status_for
 from Agent.runtime import ModelRequest, ToolCallRequest
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.model_provider import (
     ModelStreamThinkingDelta,
     CANONICAL_LLM_ENV_KEYS,
@@ -62,7 +62,7 @@ from Agent.runtime.model_provider import (
     load_canonical_llm_config,
     validate_model_call_result,
 )
-from Agent.runtime.tools import ToolResult
+from Agent.runtime.tooling.tools import ToolResult
 
 pytestmark = pytest.mark.asyncio
 

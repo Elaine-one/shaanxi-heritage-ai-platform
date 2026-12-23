@@ -13,11 +13,11 @@ from typing import TypedDict
 
 from Agent.core.contracts import ContextOutput, RunStatus, for_testing
 from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.checkpoint import (checkpoint_thread_id, execution_scope,
+from Agent.runtime.checkpointing.checkpoint import (checkpoint_thread_id, execution_scope,
                                        open_sqlite_checkpointer)
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 from Agent.core.contracts.completion import encode_completion
-from Agent.runtime.model import ToolCallRequest
+from Agent.runtime.models.model import ToolCallRequest
 from Agent.tools.execution_history import build_execution_history_reader
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness
 from Agent.tests.integration.test_mysql_report_operations import begin, publish, state  # noqa: F401

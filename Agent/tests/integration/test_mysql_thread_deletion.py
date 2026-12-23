@@ -14,9 +14,9 @@ import pytest
 from Agent.core.contracts import (EventType, RunStatus, RuntimeEvent, ThreadStatus,
                                   utc_now)
 from Agent.infrastructure.persistence.event_store import MySqlRuntimeEventStore
-from Agent.runtime.checkpoint import checkpoint_thread_id
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.thread_deletion import ThreadDeletionResult
+from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.lifecycle.thread_deletion import ThreadDeletionResult
 from Agent.tests.evaluation.c71_spend_quota import summarize_receipts
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness
 from Agent.tests.integration.test_mysql_report_operations import begin, publish, state  # noqa: F401

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from Agent.core.contracts import ErrorCode, EventType, InMemoryRuntimeEventStore, RunStatus, for_testing
 from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
-from Agent.runtime.task_policy import TaskContract
+from Agent.runtime.execution.task_policy import TaskContract
 from _runtime_fakes import FakeModel as BaseFakeModel, make_tool, tool_call
 
 
@@ -450,7 +450,7 @@ class _ReservingModel(BaseFakeModel):
         self.input_estimate = input_estimate
 
     async def step(self, request):
-        from Agent.runtime.model_accounting import AttemptAccounting
+        from Agent.runtime.models.model_accounting import AttemptAccounting
         AttemptAccounting(request.budget, self.input_estimate).reserve()
         return await super().step(request)
 
@@ -473,7 +473,7 @@ def test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete():
 
 
 def test_task_terminal_content_preserves_model_explanation():
-    from Agent.runtime.task_policy import TaskContract, task_terminal_content
+    from Agent.runtime.execution.task_policy import TaskContract, task_terminal_content
 
     pending = TaskContract(
         key="report", token_budget=1, model_steps=1, tool_rounds=1,
@@ -493,7 +493,7 @@ def test_task_terminal_content_preserves_model_explanation():
 
 
 def test_visible_claim_guard_handles_context_words_and_failed_receipts():
-    from Agent.runtime.task_policy import visible_claim_correction
+    from Agent.runtime.execution.task_policy import visible_claim_correction
 
     # 上下文词（上一版/原稿/历史）不再免检虚假成功声明。
     note = visible_claim_correction("已按上一版建议帮你改好了，已保存。", {})
@@ -520,7 +520,7 @@ def test_provider_failure_after_saved_task_keeps_business_outcome():
     from types import SimpleNamespace
 
     from Agent.core.contracts import ErrorCode
-    from Agent.runtime.task_policy import (
+    from Agent.runtime.execution.task_policy import (
         TaskContract, task_saved_before_provider_failure,
     )
 

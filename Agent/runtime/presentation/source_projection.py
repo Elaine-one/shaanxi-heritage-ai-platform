@@ -29,7 +29,7 @@ from Agent.core.contracts.enums import EventType
 from Agent.knowledge.protocols import KnowledgeEvidence
 
 if TYPE_CHECKING:  # 循环导入防护：仅类型引用
-    from Agent.runtime.events import RuntimeEventProjector
+    from Agent.runtime.execution.events import RuntimeEventProjector
 
 __all__ = [
     "MAX_SOURCES_PER_EVENT",

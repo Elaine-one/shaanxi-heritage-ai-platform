@@ -101,7 +101,7 @@ def _fake_model():
 
 
 def _build_persistent(monkeypatch, *, env: dict, tmp_path: Path):
-    import Agent.runtime.persistent_harness as ph
+    import Agent.runtime.execution.persistent_harness as ph
 
     monkeypatch.setattr(comp, "load_persistence_config",
                         lambda env=None: {"fake": True})

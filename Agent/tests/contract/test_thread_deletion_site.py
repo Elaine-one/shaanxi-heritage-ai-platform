@@ -4,8 +4,8 @@ import sqlite3
 
 import pytest
 
-from Agent.runtime.checkpoint import checkpoint_thread_id
-from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
+from Agent.runtime.checkpointing.checkpoint import checkpoint_thread_id
+from Agent.runtime.checkpointing.checkpoint_journal import SqliteToolExecutionJournal
 
 
 def _run(tmp_path, body):

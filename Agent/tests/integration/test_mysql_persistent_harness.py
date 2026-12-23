@@ -68,7 +68,7 @@ from Agent.runtime import (  # noqa: E402
     default_context_assembler,
     default_transcript_resolver,
 )
-from Agent.runtime.run_lifecycle import RunLifecycleStore  # noqa: E402
+from Agent.runtime.execution.run_lifecycle import RunLifecycleStore  # noqa: E402
 from Agent.threads.models import ThreadMetadata  # noqa: E402
 
 from _runtime_fakes import (  # noqa: E402
