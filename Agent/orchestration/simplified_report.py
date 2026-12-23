@@ -1050,8 +1050,46 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
 
 def _collect_heritage_and_route_refs(plan, records, route_rows):
     """汇总报告所需非遗项目事实、被引用研究记录与已核实路线记录。"""
-    heritage_facts, referenced_observations, verified_route_records = (
-        _collect_heritage_and_route_refs(plan, records, route_rows))
+    heritage_facts = []
+    seen_heritage = set()
+    referenced_observations = set()
+    verified_route_records: dict[str, str] = {}
+    for day in plan.days:
+        for item in day.items:
+            referenced_observations.update(item.observation_ids)
+            if item.kind != "heritage" or not item.heritage_id:
+                continue
+            if item.heritage_id in seen_heritage:
+                continue
+            info = _collect_heritage_info(records, item.heritage_id)
+            if not info or not str(info.get("name") or "").strip():
+                continue
+            seen_heritage.add(item.heritage_id)
+            info["heritage_id"] = item.heritage_id
+            heritage_facts.append(_heritage_fact_entry(info))
+    # 行程把非遗项目写成 poi（如“延安曲艺馆 · 陕北说书”）时，项目资料
+    # 不会通过 heritage_id 绑定：只要研究记录里的项目名称出现在行程活动
+    # 文本中，就纳入报告事实；名称匹配是通用规则，不针对具体项目。
+    activity_texts = _plan_activity_texts(plan)
+    for heritage_id, name in _research_heritage_catalog(records).items():
+        if heritage_id in seen_heritage or len(name) < 2:
+            continue
+        if not any(name in text for text in activity_texts):
+            continue
+        info = _collect_heritage_info(records, heritage_id)
+        if not info or not str(info.get("name") or "").strip():
+            continue
+        seen_heritage.add(heritage_id)
+        info["heritage_id"] = heritage_id
+        heritage_facts.append(_heritage_fact_entry(info))
+    for day in plan.days:
+        for item in day.items:
+            if item.kind == "transport" and item.route_record_id:
+                row = next((r for r in route_rows
+                            if r.get("activity_id") == item.activity_id), None)
+                if row is not None:
+                    verified_route_records[item.route_record_id] = str(
+                        row.get("provenance") or "")
     return heritage_facts, referenced_observations, verified_route_records
 
 
@@ -1232,46 +1270,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         route_status = "mixed_provenance"
     delivery_gaps = list(plan.delivery_gaps())
     optional_dependencies = list(plan.optional_dependencies())
-    heritage_facts = []
-    seen_heritage = set()
-    referenced_observations = set()
-    verified_route_records: dict[str, str] = {}
-    for day in plan.days:
-        for item in day.items:
-            referenced_observations.update(item.observation_ids)
-            if item.kind != "heritage" or not item.heritage_id:
-                continue
-            if item.heritage_id in seen_heritage:
-                continue
-            info = _collect_heritage_info(records, item.heritage_id)
-            if not info or not str(info.get("name") or "").strip():
-                continue
-            seen_heritage.add(item.heritage_id)
-            info["heritage_id"] = item.heritage_id
-            heritage_facts.append(_heritage_fact_entry(info))
-    # 行程把非遗项目写成 poi（如“延安曲艺馆 · 陕北说书”）时，项目资料
-    # 不会通过 heritage_id 绑定：只要研究记录里的项目名称出现在行程活动
-    # 文本中，就纳入报告事实；名称匹配是通用规则，不针对具体项目。
-    activity_texts = _plan_activity_texts(plan)
-    for heritage_id, name in _research_heritage_catalog(records).items():
-        if heritage_id in seen_heritage or len(name) < 2:
-            continue
-        if not any(name in text for text in activity_texts):
-            continue
-        info = _collect_heritage_info(records, heritage_id)
-        if not info or not str(info.get("name") or "").strip():
-            continue
-        seen_heritage.add(heritage_id)
-        info["heritage_id"] = heritage_id
-        heritage_facts.append(_heritage_fact_entry(info))
-    for day in plan.days:
-        for item in day.items:
-            if item.kind == "transport" and item.route_record_id:
-                row = next((r for r in route_rows
-                            if r.get("activity_id") == item.activity_id), None)
-                if row is not None:
-                    verified_route_records[item.route_record_id] = str(
-                        row.get("provenance") or "")
+    heritage_facts, referenced_observations, verified_route_records = (
+        _collect_heritage_and_route_refs(plan, records, route_rows))
     place_coordinates = _place_coordinates(plan, records, verified_route_records)
     dining_days = [day.day_index for day in plan.days
                    if any(item.kind == "dining" for item in day.items)]
