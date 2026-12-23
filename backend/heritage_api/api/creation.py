@@ -31,6 +31,17 @@ def _positive_int(value):
     return parsed if parsed > 0 else None
 
 
+def _visible_creations(user):
+    """返回用户可见的创作：公开只读、作者可见自己的全部、staff 可见全部。"""
+    queryset = UserCreation.objects.all()
+    authenticated = bool(getattr(user, "is_authenticated", False))
+    if authenticated and (getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)):
+        return queryset
+    if authenticated:
+        return queryset.filter(Q(status="published", is_public=True) | Q(author=user))
+    return queryset.filter(status="published", is_public=True)
+
+
 class UserCreationViewSet(viewsets.ModelViewSet):
     """
     用户创作视图集
@@ -69,7 +80,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         return [permission() for permission in permission_classes]
 
     def get_queryset(self):
-        queryset = UserCreation.objects.all()
+        queryset = _visible_creations(self.request.user)
 
         # 用户筛选（对外参数 user_id；非法值返回空集）
         user_filter = self.request.query_params.get('user_id')
@@ -230,7 +241,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             user=request.user
         ).values_list('creation_id', flat=True)
 
-        queryset = UserCreation.objects.filter(id__in=favorite_creation_ids)
+        queryset = _visible_creations(request.user).filter(id__in=favorite_creation_ids)
 
         page = self.paginate_queryset(queryset.order_by('-created_at'))
         if page is not None:
@@ -259,12 +270,13 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         """获取创作统计数据"""
         try:
             # 总创作数量
-            total_creations = UserCreation.objects.filter(status='published').count()
+            total_creations = UserCreation.objects.filter(status='published', is_public=True).count()
 
             # 今日创作数量
             today = timezone.now().date()
             today_creations = UserCreation.objects.filter(
                 status='published',
+                is_public=True,
                 created_at__date=today
             ).count()
 
@@ -272,6 +284,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             week_start = today - timedelta(days=today.weekday())
             week_creations = UserCreation.objects.filter(
                 status='published',
+                is_public=True,
                 created_at__date__gte=week_start
             ).count()
 
@@ -279,11 +292,12 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             month_start = today.replace(day=1)
             month_creations = UserCreation.objects.filter(
                 status='published',
+                is_public=True,
                 created_at__date__gte=month_start
             ).count()
 
             # 各类型创作数量
-            type_stats = UserCreation.objects.filter(status='published').values('type').annotate(
+            type_stats = UserCreation.objects.filter(status='published', is_public=True).values('type').annotate(
                 count=Count('id')
             ).order_by('-count')
 
@@ -310,7 +324,8 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             # 获取所有标签并统计使用次数
             creations = UserCreation.objects.filter(
                 created_at__gte=thirty_days_ago,
-                status='published'
+                status='published',
+                is_public=True
             ).values_list('tags', flat=True)
 
             # 统计标签使用次数
@@ -395,7 +410,7 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
             return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            creation = UserCreation.objects.get(id=creation_id)
+            creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
             return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -467,8 +482,8 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
                 return queryset.none()
             queryset = queryset.filter(user_id=user_id)
 
-        # 只显示活跃评论
-        queryset = queryset.filter(is_active=True)
+        # 只显示活跃评论，且作品本身对当前用户可见
+        queryset = queryset.filter(is_active=True, creation__in=_visible_creations(self.request.user))
 
         return queryset.order_by('-created_at')
 
@@ -478,7 +493,7 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
         if creation_id is None:
             return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            creation = UserCreation.objects.get(id=creation_id)
+            creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
             return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -573,7 +588,7 @@ class CreationViewHistoryViewSet(viewsets.ModelViewSet):
         if creation_id is None:
             return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            creation = UserCreation.objects.get(id=creation_id)
+            creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
             return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -622,7 +637,7 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         if creation_id is None:
             return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            creation = UserCreation.objects.get(id=creation_id)
+            creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
             return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
 

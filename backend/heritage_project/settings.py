@@ -266,6 +266,28 @@ REDIS_DB = int(os.getenv('REDIS_DB')) if os.getenv('REDIS_DB') else 0
 # Redis密码
 REDIS_PASSWORD = os.getenv('REDIS_PASSWORD')  # 如果Redis设置了密码，在这里配置
 
+# 共享缓存：生产/容器环境（REDIS_HOST 存在）使用 Redis，保证多 worker
+# 共享密码重置令牌等一次性数据；无 Redis 的本地测试由 test_settings 覆盖。
+if REDIS_HOST:
+    from urllib.parse import quote as _urlquote
+
+    _redis_auth = (
+        f":{_urlquote(str(REDIS_PASSWORD), safe='')}@" if REDIS_PASSWORD else ""
+    )
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': f"redis://{_redis_auth}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}",
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'heritage-local',
+        }
+    }
+
 # 开发环境配置
 # 是否禁用登录失败次数限制 (开发环境建议True，生产环境必须False)
 DISABLE_LOGIN_RATE_LIMIT = os.getenv('DISABLE_LOGIN_RATE_LIMIT', 'False').lower() == 'true'

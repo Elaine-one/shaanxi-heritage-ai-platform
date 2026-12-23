@@ -70,6 +70,11 @@ def admin_login(request):
             )
         rate = redis_client.check_rate_limit('admin_login', ip, 5, 60)
         if not rate['allowed']:
+            if rate.get('unavailable'):
+                return Response(
+                    {'message': '登录服务暂时不可用，请稍后再试'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE
+                )
             return Response(
                 {'message': '登录尝试次数过多，请1分钟后再试'},
                 status=status.HTTP_429_TOO_MANY_REQUESTS

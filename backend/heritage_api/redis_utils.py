@@ -322,7 +322,8 @@ class RedisClient:
             速率限制状态字典，包含allowed和remaining字段
         """
         if not self.is_available():
-            return {'allowed': True, 'remaining': max_requests}
+            logger.error("速率限制服务不可用，按失败关闭处理: endpoint=%s", endpoint)
+            return {'allowed': False, 'remaining': 0, 'unavailable': True}
             
         try:
             key = f"rate_limit:{endpoint}:{ip_address}"
@@ -349,7 +350,7 @@ class RedisClient:
                 }
         except Exception as e:
             logger.error(f"Redis检查速率限制失败: {e}")
-            return {'allowed': True, 'remaining': max_requests}
+            return {'allowed': False, 'remaining': 0, 'unavailable': True}
 
 # 全局Redis客户端实例
 redis_client = RedisClient()

@@ -24,3 +24,11 @@ DATABASES = {
 
 # 测试加速：弱哈希仅用于内存测试用户，不涉及被测行为
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+# 单元测试不依赖 Redis；生产/容器配置见 settings.py 的 RedisCache。
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "heritage-test",
+    }
+}

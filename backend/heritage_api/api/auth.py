@@ -23,6 +23,19 @@ from ..redis_utils import redis_client
 logger = logging.getLogger(__name__)
 
 
+def _rate_limit_response(rate_limit_status):
+    """统一速率限制响应：Redis 不可用返回 503，超限返回 429（均 fail-closed）。"""
+    if rate_limit_status.get('unavailable'):
+        return Response(
+            {'message': '服务暂时不可用，请稍后再试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    return Response(
+        {'message': '请求过于频繁，请稍后再试'},
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
+    )
+
+
 def _normalized_origin(value):
     if not isinstance(value, str) or not value.strip():
         return None
@@ -93,10 +106,7 @@ def register_user(request):
         ip_address = get_client_ip(request) or 'unknown'
         rate_limit_status = redis_client.check_rate_limit('register', ip_address, 10, 60)
         if not rate_limit_status['allowed']:
-            return Response(
-                {'message': '请求过于频繁，请稍后再试'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
+            return _rate_limit_response(rate_limit_status)
     email = request.data.get('email')
     password = request.data.get('password')
     captcha_key = request.data.get('captcha_key')
@@ -228,10 +238,7 @@ def login_user(request):
         ip_address = get_client_ip(request) or 'unknown'
         rate_limit_status = redis_client.check_rate_limit('login', ip_address, 10, 60)
         if not rate_limit_status['allowed']:
-            return Response(
-                {'message': '请求过于频繁，请稍后再试'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
+            return _rate_limit_response(rate_limit_status)
     email = request.data.get('email')
     password = request.data.get('password')
     remember_me = request.data.get('remember_me', False)
@@ -368,10 +375,7 @@ def request_password_reset(request):
     if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
         rate_limit_status = redis_client.check_rate_limit('password_reset', ip_address, 5, 3600)
         if not rate_limit_status['allowed']:
-            return Response(
-                {'message': '请求过于频繁，请稍后再试'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
+            return _rate_limit_response(rate_limit_status)
     email = request.data.get('email')
     
     if not email:
@@ -384,12 +388,19 @@ def request_password_reset(request):
         reset_token = get_random_string(32)
         reset_key = f'password_reset:{reset_token}'
         
-        # 存储重置信息（15分钟有效）
-        cache.set(reset_key, {
-            'user_id': user.id,
-            'email': user.email,
-            'timestamp': datetime.now().timestamp()
-        }, 900)
+        # 存储重置信息（15分钟有效）；写入共享缓存失败时 fail-closed。
+        try:
+            cache.set(reset_key, {
+                'user_id': user.id,
+                'email': user.email,
+                'timestamp': datetime.now().timestamp()
+            }, 900)
+        except Exception:
+            logger.error('密码重置令牌存储失败')
+            return Response(
+                {'message': '服务暂时不可用，请稍后再试'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         
         # 发送密码重置邮件
         try:
@@ -453,7 +464,14 @@ def reset_password(request):
         return Response({'message': '请提供重置令牌和新密码'}, status=status.HTTP_400_BAD_REQUEST)
     
     reset_key = f'password_reset:{token}'
-    reset_data = cache.get(reset_key)
+    try:
+        reset_data = cache.get(reset_key)
+    except Exception:
+        logger.error('密码重置令牌读取失败')
+        return Response(
+            {'message': '服务暂时不可用，请稍后再试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     
     if not reset_data:
         return Response({'message': '重置令牌无效或已过期'}, status=status.HTTP_400_BAD_REQUEST)
@@ -472,8 +490,11 @@ def reset_password(request):
         user.set_password(new_password)
         user.save()
         
-        # 删除重置令牌
-        cache.delete(reset_key)
+        # 删除重置令牌；删除失败不影响已完成的密码更新，但记录告警。
+        try:
+            cache.delete(reset_key)
+        except Exception:
+            logger.warning('密码重置令牌删除失败（令牌将按 TTL 过期）')
         
         # 记录密码重置日志
         logger.info(f'密码重置成功: {user.username}', extra={
@@ -534,10 +555,7 @@ def generate_captcha_view(request):
     if not getattr(settings, 'DISABLE_LOGIN_RATE_LIMIT', False):
         rate_limit_status = redis_client.check_rate_limit('captcha', ip_address, 20, 60)
         if not rate_limit_status['allowed']:
-            return Response(
-                {'message': '请求过于频繁，请稍后再试'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
+            return _rate_limit_response(rate_limit_status)
     # 生成验证码图片和验证码文本
     captcha_text, buffer = generate_captcha()
     
