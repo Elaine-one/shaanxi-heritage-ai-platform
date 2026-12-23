@@ -28,18 +28,19 @@ class Sanitizer {
 
     static sanitizeURL(url) {
         if (!url) return '';
-        url = url.trim().toLowerCase();
-        if (url.startsWith('javascript:') || url.startsWith('data:') || url.startsWith('vbscript:')) {
+        const value = url.trim();
+        const lower = value.toLowerCase();
+        if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
             return '';
         }
-        const colonIdx = url.indexOf(':');
+        const colonIdx = value.indexOf(':');
         if (colonIdx > 0) {
-            const protocol = url.substring(0, colonIdx + 1);
+            const protocol = value.substring(0, colonIdx + 1).toLowerCase();
             if (!Sanitizer.ALLOWED_PROTOCOLS.has(protocol)) {
                 return '';
             }
         }
-        return url;
+        return value;
     }
 
     static sanitizeStyle(style) {
