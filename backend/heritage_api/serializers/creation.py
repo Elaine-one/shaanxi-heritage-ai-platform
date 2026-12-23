@@ -7,7 +7,7 @@
 from rest_framework import serializers
 from django.db.models import F
 
-from ..creation_models import (
+from ..models.creation import (
     UserCreation, CreationLike, CreationComment,
     CreationViewHistory, CreationFavorite,
 )

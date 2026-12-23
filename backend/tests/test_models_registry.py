@@ -14,7 +14,7 @@ from django.db.migrations.state import ProjectState
 from django.test import TestCase
 
 from heritage_api import models as heritage_models
-from heritage_api import creation_models
+from heritage_api.models import creation as creation_models
 
 
 EXPECTED_MODEL_NAMES = frozenset({

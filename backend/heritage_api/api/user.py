@@ -7,9 +7,9 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Sum
-from ..user_models import UserProfile
+from ..models.user import UserProfile
 from ..serializers.user import UserAccountSerializer, UserProfileSerializer
-from ..creation_models import UserCreation, CreationLike, CreationComment, CreationViewHistory
+from ..models.creation import UserCreation, CreationLike, CreationComment, CreationViewHistory
 from ..models import UserFavorite, UserHistory
 import zipfile
 import io
@@ -363,7 +363,7 @@ class UserStatsView(APIView):
         visits_count = UserHistory.objects.filter(user=user).count()
         comments_count = CreationComment.objects.filter(user=user).count()
         
-        from ..forum_models import ForumUserFollow
+        from ..models.forum import ForumUserFollow
         following_count = ForumUserFollow.objects.filter(follower=user).count()
         followers_count = ForumUserFollow.objects.filter(following=user).count()
         

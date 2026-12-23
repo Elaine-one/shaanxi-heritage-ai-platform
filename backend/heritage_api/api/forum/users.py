@@ -8,7 +8,7 @@ from rest_framework import permissions, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from ...forum_models import ForumComment, ForumPost, ForumPostFavorite, ForumUserFollow
+from ...models.forum import ForumComment, ForumPost, ForumPostFavorite, ForumUserFollow
 from ...serializers.forum import ForumPostListSerializer
 from ...services import counters
 from .posts import ForumPagination

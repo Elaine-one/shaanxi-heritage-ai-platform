@@ -17,7 +17,7 @@ from django.db import connection, connections
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
-from heritage_api.forum_models import (
+from heritage_api.models.forum import (
     ForumComment, ForumPost, ForumPostFavorite, ForumPostLike, ForumTag,
     ForumUserFollow, ForumUserStats,
 )

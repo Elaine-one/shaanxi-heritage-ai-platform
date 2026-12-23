@@ -9,7 +9,7 @@ from rest_framework import permissions, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from ...forum_models import ForumComment, ForumPost
+from ...models.forum import ForumComment, ForumPost
 from ...serializers.forum import ForumReportSerializer
 from ...services import counters
 

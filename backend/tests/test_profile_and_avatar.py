@@ -4,8 +4,8 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from heritage_api.creation_models import CreationViewHistory, UserCreation
-from heritage_api.user_models import UserProfile
+from heritage_api.models.creation import CreationViewHistory, UserCreation
+from heritage_api.models.user import UserProfile
 
 
 class ProfileSignalTests(TestCase):

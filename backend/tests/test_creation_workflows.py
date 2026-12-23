@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from heritage_api.creation_models import (
+from heritage_api.models.creation import (
     CreationComment, CreationFavorite, CreationLike, UserCreation,
 )
 

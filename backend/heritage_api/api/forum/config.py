@@ -5,7 +5,7 @@ from rest_framework import permissions
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from ...forum_models import ForumAnnouncement, ForumRule, ForumTag
+from ...models.forum import ForumAnnouncement, ForumRule, ForumTag
 from ...serializers.forum import ForumAnnouncementSerializer, ForumRuleSerializer, ForumTagSerializer
 
 

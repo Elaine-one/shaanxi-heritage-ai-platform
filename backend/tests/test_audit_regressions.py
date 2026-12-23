@@ -6,8 +6,8 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from heritage_api.creation_models import UserCreation
-from heritage_api.forum_models import ForumPost
+from heritage_api.models.creation import UserCreation
+from heritage_api.models.forum import ForumPost
 from heritage_api.models import Heritage, UserFavorite
 
 
@@ -88,7 +88,7 @@ class CreationApiRegressionTests(TestCase):
         self.assertIn(self.work.pk, ids)
 
     def test_my_favorites_returns_favorited_creations(self):
-        from heritage_api.creation_models import CreationFavorite
+        from heritage_api.models.creation import CreationFavorite
         CreationFavorite.objects.create(user=self.user, creation=self.work)
         response = self.client.get("/api/creations/my_favorites/")
         self.assertEqual(response.status_code, 200)

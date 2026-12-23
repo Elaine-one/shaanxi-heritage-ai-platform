@@ -16,7 +16,7 @@ from django.db import connection, connections
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
-from heritage_api.creation_models import (
+from heritage_api.models.creation import (
     CreationComment, CreationFavorite, CreationLike, UserCreation,
 )
 

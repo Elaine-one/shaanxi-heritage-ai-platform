@@ -6,7 +6,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
-from ...creation_models import UserCreation
+from ...models.creation import UserCreation
 from .common import AdminUserPagination, log_admin_operation
 
 

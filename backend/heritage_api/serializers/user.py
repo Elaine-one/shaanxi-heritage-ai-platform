@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User
-from ..user_models import UserProfile
+from ..models.user import UserProfile
 
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
@@ -59,7 +59,7 @@ class PublicUserSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             # 使用ForumUserFollow模型检查关注状态
-            from ..forum_models import ForumUserFollow
+            from ..models.forum import ForumUserFollow
             return ForumUserFollow.objects.filter(
                 follower=request.user,
                 following=obj

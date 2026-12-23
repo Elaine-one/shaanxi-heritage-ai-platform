@@ -14,7 +14,7 @@ from heritage_api.api.auth import account as auth_account
 from heritage_api.api.auth import captcha as auth_captcha
 from heritage_api.api.auth import password_reset as auth_password_reset
 from heritage_api.models import Heritage, News, Policy
-from heritage_api.creation_models import UserCreation
+from heritage_api.models.creation import UserCreation
 from heritage_api.redis_utils import RedisClient
 
 

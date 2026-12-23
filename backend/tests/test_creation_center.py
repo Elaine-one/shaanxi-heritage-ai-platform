@@ -3,7 +3,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from heritage_api.creation_models import (
+from heritage_api.models.creation import (
     CreationComment, CreationFavorite, CreationLike, UserCreation,
 )
 

@@ -3,8 +3,8 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from heritage_api.forum_models import ForumPost, ForumComment, ForumReport
-from heritage_api.creation_models import UserCreation
+from heritage_api.models.forum import ForumPost, ForumComment, ForumReport
+from heritage_api.models.creation import UserCreation
 from heritage_api.models import News, Policy, Heritage, AdminOperationLog
 from django.utils import timezone
 

@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q, Count, F
 from django.utils import timezone
 
-from ..creation_models import (
+from ..models.creation import (
     UserCreation, CreationLike, CreationComment,
     CreationViewHistory, CreationFavorite,
 )

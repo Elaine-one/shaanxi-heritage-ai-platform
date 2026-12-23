@@ -14,7 +14,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from ..forum_models import (
+from ..models.forum import (
     ForumComment, ForumCommentLike, ForumPost, ForumPostFavorite,
     ForumPostLike, ForumTag, ForumUserFollow, ForumUserStats,
 )

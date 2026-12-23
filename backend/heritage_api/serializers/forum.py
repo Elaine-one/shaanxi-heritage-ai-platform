@@ -7,7 +7,7 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User
 from django.db import transaction
-from ..forum_models import (
+from ..models.forum import (
     ForumPost, ForumComment, ForumTag, ForumReport,
     ForumUserStats, ForumAnnouncement, ForumRule
 )
@@ -39,7 +39,7 @@ class UserBasicSerializer(serializers.ModelSerializer):
     def get_is_followed(self, obj):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
-            from ..forum_models import ForumUserFollow
+            from ..models.forum import ForumUserFollow
             return ForumUserFollow.objects.filter(
                 follower=request.user,
                 following=obj

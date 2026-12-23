@@ -3,12 +3,12 @@ from django.contrib.auth.models import User
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
 from .models import Heritage, UserFavorite, UserHistory, News, Policy, AdminOperationLog
-from .user_models import UserProfile
-from .creation_models import (
+from .models.user import UserProfile
+from .models.creation import (
     UserCreation, CreationLike, CreationComment,
     CreationViewHistory, CreationFavorite
 )
-from .forum_models import (
+from .models.forum import (
     ForumPost, ForumComment, ForumTag, ForumPostLike, ForumCommentLike,
     ForumPostFavorite, ForumUserFollow, ForumReport,
     ForumAnnouncement, ForumRule, ForumUserStats

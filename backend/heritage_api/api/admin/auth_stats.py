@@ -10,8 +10,8 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.response import Response
 
-from ...creation_models import UserCreation
-from ...forum_models import ForumPost, ForumReport
+from ...models.creation import UserCreation
+from ...models.forum import ForumPost, ForumReport
 from ...redis_utils import redis_client
 from ...utils import get_client_ip
 from .common import log_admin_operation

@@ -14,7 +14,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from ...forum_models import ForumComment, ForumPost, ForumTag, ForumUserStats
+from ...models.forum import ForumComment, ForumPost, ForumTag, ForumUserStats
 from ...serializers.forum import (
     ForumCommentSerializer, ForumPostCreateSerializer, ForumPostDetailSerializer,
     ForumPostListSerializer, ForumTagSerializer, ForumUserStatsSerializer,
