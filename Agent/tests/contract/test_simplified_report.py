@@ -9,14 +9,14 @@ import pytest
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import CoreRequirement, ReportGoal
 from shared.fact_policy import UNVERIFIED_INHERITORS_PLACEHOLDER
-from Agent.orchestration.professional_report import (
+from Agent.orchestration.report.professional_report import (
     PROFESSIONAL_REPORT_SCRIPT,
     PROFESSIONAL_TEMPLATE_PATH,
     PROFESSIONAL_TEMPLATE_VERSION,
     professional_report_script_csp_source,
     render_professional_report_html,
 )
-from Agent.orchestration.simplified_report import (
+from Agent.orchestration.report.simplified_report import (
     assess_report, build_report_days, build_trip_facts, parse_commentary,
 )
 
@@ -296,7 +296,7 @@ def test_museum_with_listening_wording_is_not_treated_as_performance():
 
 
 def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
-    from Agent.orchestration.simplified_report import build_report_days
+    from Agent.orchestration.report.simplified_report import build_report_days
     payload = _payload(start="09:30", duration=90, heritage=False)
     item = payload["days"][0]["items"][0]
     item["title"] = "安塞区文化文物馆（腰鼓展陈）"
@@ -358,7 +358,7 @@ def test_participation_is_distinct_from_exhibition_and_project_background():
 
 
 def test_performance_schedule_kind_distinguishes_evidence_states():
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.simplified_report import (
         _performance_schedule_kind, _performance_schedule_state,
     )
     date = "2026-12-20"
@@ -413,7 +413,7 @@ def test_performance_schedule_kind_distinguishes_evidence_states():
 
 def test_report_issue_counts_includes_opening_and_supplementary_conflicts():
     from Agent.domain.itinerary.activity_plan import ActivityPlan
-    from Agent.orchestration.report_delivery import _report_issue_counts
+    from Agent.orchestration.report.report_delivery import _report_issue_counts
     payload = _payload(start="09:30", duration=90, heritage=False)
     plan = ActivityPlan.from_payload(payload)
     item_id = payload["days"][0]["items"][0]["activity_id"]
@@ -435,7 +435,7 @@ def test_save_simplified_does_not_report_success_when_publish_is_superseded():
     from types import SimpleNamespace
 
     from Agent.core.contracts import ErrorCode
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
     from Agent.runtime import HarnessRuntimeError
 
     payload = _payload(start="14:00", duration=30)
@@ -478,7 +478,7 @@ def test_save_simplified_rejects_empty_content_before_publish():
     from types import SimpleNamespace
 
     from Agent.core.contracts import ErrorCode
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
     from Agent.runtime import HarnessRuntimeError
 
     published = []
@@ -506,7 +506,7 @@ def test_save_simplified_rejects_empty_content_before_publish():
 def test_report_guard_is_receipt_driven_not_user_text_based():
     """报告前置条件只看本 Run 真实失败回执的目标覆盖，不再从用户措辞猜意图。"""
     from Agent.core.contracts import ErrorCode
-    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
     from Agent.runtime import HarnessRuntimeError
 
     # 部分成功（一个目标失败未被覆盖）→ 拒绝
@@ -632,7 +632,7 @@ def _complete_area_lodging(payload: dict) -> dict:
 
 
 def test_trip_facts_distinguishes_estimated_nights_and_unconfirmed_lodging():
-    from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
+    from Agent.orchestration.report.simplified_report import build_trip_facts, build_report_meta
     payload, records = _trip_payload()
     facts = build_trip_facts(payload, records)
     assert facts["nights"] == {"value": 4, "status": "estimated_from_return"}
@@ -648,7 +648,7 @@ def test_trip_facts_distinguishes_estimated_nights_and_unconfirmed_lodging():
 
 
 def test_trip_facts_excludes_reversed_route_from_verified_total():
-    from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
+    from Agent.orchestration.report.simplified_report import build_trip_facts, build_report_meta
     payload, records = _trip_payload(reverse_day4=True)
     facts = build_trip_facts(payload, records)
     assert facts["route"]["status"] == "partial"
@@ -758,10 +758,10 @@ def test_workbench_and_report_share_route_unmeasured_count():
 
     from Agent.domain.itinerary.activity_plan import ActivityPlan
     from Agent.domain.itinerary.working_plan import working_view
-    from Agent.orchestration.professional_report import _route_summary
-    from Agent.orchestration.report_delivery import _report_issue_counts
-    from Agent.orchestration.report_readiness import predict_report_readiness
-    from Agent.orchestration.simplified_report import route_coverage_summary
+    from Agent.orchestration.report.professional_report import _route_summary
+    from Agent.orchestration.report.report_delivery import _report_issue_counts
+    from Agent.orchestration.report.report_readiness import predict_report_readiness
+    from Agent.orchestration.report.simplified_report import route_coverage_summary
 
     payload, records = _route_coverage_payload_and_records()
     facts = build_trip_facts(payload, records)
@@ -806,8 +806,8 @@ def test_workbench_and_report_share_route_unmeasured_count():
 
 
 def test_route_stats_never_present_partial_segments_as_full_total():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import (
         build_report_days, build_report_meta, build_trip_facts,
     )
     payload, records = _partial_route_payload_and_records()
@@ -848,9 +848,9 @@ def test_route_stats_never_present_partial_segments_as_full_total():
 
 
 def test_mixed_provenance_route_uses_measured_totals_and_discloses_sources():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import (
         build_report_days, build_report_meta, build_trip_facts,
     )
     payload, records = _partial_route_payload_and_records()
@@ -882,7 +882,7 @@ def test_mixed_provenance_route_uses_measured_totals_and_discloses_sources():
 
 
 def test_rail_duration_does_not_render_estimated_end_time():
-    from Agent.orchestration.simplified_report import build_report_days, build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_report_days, build_trip_facts
     payload, records = _partial_route_payload_and_records()
     facts = build_trip_facts(payload, records)
     days = build_report_days(payload, records, facts=facts)
@@ -893,7 +893,7 @@ def test_rail_duration_does_not_render_estimated_end_time():
 
 
 def test_bound_route_duration_drives_end_time_and_conflict_assessment():
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.simplified_report import (
         assess_report, build_report_days, build_trip_facts,
     )
     payload = {
@@ -946,7 +946,7 @@ def test_bound_route_duration_drives_end_time_and_conflict_assessment():
     assessment, details = assess_report(plan, days, facts=facts)
     assert assessment == "needs_decision"
     assert details["reason"] == "route_time_conflict"
-    from Agent.orchestration.report_readiness import predict_report_readiness
+    from Agent.orchestration.report.report_readiness import predict_report_readiness
     prediction = predict_report_readiness(payload, records)
     assert prediction["readiness"] == "needs_decision"
     assert prediction["reason"] == "route_time_conflict"
@@ -963,7 +963,7 @@ def test_bound_route_duration_drives_end_time_and_conflict_assessment():
 
 
 def test_route_duration_mismatch_with_activity_duration_is_reported():
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload, records = _partial_route_payload_and_records()
     # dr1 路线 40 分钟，把活动时长改成 20 分钟应被识别为不一致。
     day2 = payload["days"][1]["items"]
@@ -974,7 +974,7 @@ def test_route_duration_mismatch_with_activity_duration_is_reported():
 
 
 def test_route_arrival_at_or_past_midnight_is_overflow():
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 1,
         "departure": {"name": "西安", "place_id": "西安"},
@@ -1008,7 +1008,7 @@ def test_route_arrival_at_or_past_midnight_is_overflow():
 
 
 def test_destination_label_excludes_departure_and_strips_ethnic_suffix():
-    from Agent.orchestration.professional_report import _city_from_region, _destination_label
+    from Agent.orchestration.report.professional_report import _city_from_region, _destination_label
     assert _city_from_region("甘肃省临夏回族自治州") == "临夏"
     assert _city_from_region("吉林省延边朝鲜族自治州") == "延边"
     facts = {
@@ -1025,7 +1025,7 @@ def test_destination_label_excludes_departure_and_strips_ethnic_suffix():
 
 
 def test_report_title_strips_status_markers_anywhere():
-    from Agent.orchestration.report_delivery import _clean_report_title
+    from Agent.orchestration.report.report_delivery import _clean_report_title
     assert _clean_report_title("延安两日（意向预览）") == "延安两日"
     assert _clean_report_title("（意向预览）延安两日") == "延安两日"
     assert _clean_report_title("意向预览：延安两日") == "延安两日"
@@ -1036,8 +1036,8 @@ def test_report_title_strips_status_markers_anywhere():
 
 
 def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 1,
         "departure": {"name": "西安", "place_id": "西安"},
@@ -1102,7 +1102,7 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
 
 
 def test_heritage_facts_include_projects_mentioned_in_poi_activities():
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 1,
         "departure": {"name": "西安", "place_id": "西安"},
@@ -1131,7 +1131,7 @@ def test_heritage_facts_include_projects_mentioned_in_poi_activities():
 
 
 def test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects():
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 1,
         "departure": {"name": "西安", "place_id": "西安"},
@@ -1156,7 +1156,7 @@ def test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects():
 
 
 def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.simplified_report import (
         assess_report, build_report_days, build_report_meta, build_trip_facts,
     )
     payload, records = _trip_payload()
@@ -1179,7 +1179,7 @@ def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
 
 
 def test_plain_run_id_without_execution_evidence_is_not_provider():
-    from Agent.orchestration.simplified_report import build_trip_facts, build_report_meta
+    from Agent.orchestration.report.simplified_report import build_trip_facts, build_report_meta
     payload, records = _trip_payload()
     for record in records:
         record["run_id"] = "6a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d"
@@ -1197,7 +1197,7 @@ def test_execution_events_can_verify_research_provider_source():
     from types import SimpleNamespace
 
     from Agent.core.contracts import EventType
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
 
     base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
 
@@ -1216,7 +1216,7 @@ def test_execution_events_can_verify_research_provider_source():
         {"run_id": "run-1", "source": "amap_maps_search_detail",
          "queried_at": base.isoformat()},
     ]
-    from Agent.orchestration.report_readiness import verify_provider_records
+    from Agent.orchestration.report.report_readiness import verify_provider_records
     verify_provider_records(records, service.persistence.event_store)
     assert records[0]["provider_verified"] is True
     assert records[0]["provider_tool_call_id"] == "call-1"
@@ -1229,7 +1229,7 @@ def test_same_tool_records_pair_to_distinct_tool_call_ids():
     from types import SimpleNamespace
 
     from Agent.core.contracts import EventType
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
 
     base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
 
@@ -1251,7 +1251,7 @@ def test_same_tool_records_pair_to_distinct_tool_call_ids():
         {"run_id": "run-1", "source": "lookup_travel_route",
          "queried_at": (base + timedelta(seconds=0.01)).isoformat()},
     ]
-    from Agent.orchestration.report_readiness import verify_provider_records
+    from Agent.orchestration.report.report_readiness import verify_provider_records
     verify_provider_records(records, service.persistence.event_store)
     assert [row["provider_tool_call_id"] for row in records] == ["call-1", "call-2"]
 
@@ -1261,7 +1261,7 @@ def test_ambiguous_same_tool_events_are_not_claimed_as_verified():
     from types import SimpleNamespace
 
     from Agent.core.contracts import EventType
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
 
     base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
     event = SimpleNamespace(
@@ -1273,14 +1273,14 @@ def test_ambiguous_same_tool_events_are_not_claimed_as_verified():
         event_store=SimpleNamespace(list_events=lambda run_id: [event, event])))
     records = [{"run_id": "run-1", "source": "lookup_travel_route",
                 "queried_at": base.isoformat()}]
-    from Agent.orchestration.report_readiness import verify_provider_records
+    from Agent.orchestration.report.report_readiness import verify_provider_records
     verify_provider_records(records, service.persistence.event_store)
     assert records[0]["provider_verified"] is False
     assert records[0]["provider_tool_call_id"] is None
 
 
 def test_trip_facts_confirms_lodging_only_from_explicit_lodging_activities():
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload, records = _trip_payload(lodging=True)
     facts = build_trip_facts(payload, records)
     assert facts["lodging"]["status"] == "confirmed"
@@ -1288,16 +1288,16 @@ def test_trip_facts_confirms_lodging_only_from_explicit_lodging_activities():
     assert facts["lodging"]["area_only"] is True
     assert {row["city"]: row["nights"] for row in facts["lodging"]["by_city"]} == {
         "宝鸡市凤翔区": 1, "宝鸡市陈仓区": 2, "宝鸡市陇县": 1}
-    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
     facts_text = _trip_facts_text(facts)
     assert "住宿仅锁定区域与晚数" in facts_text
     assert "已确认酒店" in facts_text and "不要写成已确认酒店" in facts_text
 
 
 def test_unplaced_lodging_is_partial_and_never_renders_unknown():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 3,
         "departure": {"name": "西安", "place_id": "西安"},
@@ -1344,7 +1344,7 @@ def test_unplaced_lodging_is_partial_and_never_renders_unknown():
 
 
 def test_budget_unspecified_is_not_rendered_as_approximate_amount():
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.simplified_report import build_report_meta
     payload = _payload(start="14:00", duration=30)
     meta = build_report_meta(payload, {"budget_range": {"value": "暂不确定"}})
     assert "预算暂不确定" in meta and "暂不确定 左右" not in meta
@@ -1388,8 +1388,8 @@ def test_optional_candidate_without_place_does_not_downgrade_complete():
 
 
 def test_area_lodging_is_not_rendered_as_confirmed_hotel_booking():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import build_report_meta
     payload = {
         "schema_version": 10, "requested_days": 2,
         "departure": {"name": "西安", "place_id": "西安"},
@@ -1433,8 +1433,8 @@ def test_area_lodging_is_not_rendered_as_confirmed_hotel_booking():
 
 
 def test_optional_activity_dependency_is_surfaced_and_prevents_complete():
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import build_report_meta
     payload = {
         "schema_version": 10, "requested_days": 1,
         "departure": {"name": "西安市", "place_id": "西安市"},
@@ -1474,7 +1474,7 @@ def test_optional_activity_dependency_is_surfaced_and_prevents_complete():
 
 
 def test_heritage_facts_and_practical_coverage_are_grounded_in_records():
-    from Agent.orchestration.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
     payload = {
         "schema_version": 10, "requested_days": 2,
         "departure": {"name": "西安市", "place_id": "西安市"},
@@ -1562,7 +1562,7 @@ def test_heritage_facts_consume_rag_evidence_without_fabricating_missing_fields(
 
 
 def test_route_verification_failure_makes_report_partial_not_needs_decision():
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.simplified_report import (
         assess_report, build_report_days, build_trip_facts,
     )
     payload, records = _trip_payload(reverse_day4=True)
@@ -1579,7 +1579,7 @@ def test_route_verification_failure_makes_report_partial_not_needs_decision():
 
 
 def test_missing_route_measurement_is_not_marked_unexecutable():
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.simplified_report import (
         assess_report, build_report_days, build_trip_facts,
     )
     payload, records = _trip_payload()
@@ -1599,7 +1599,7 @@ def test_verification_uses_filtered_tool_result_reader_when_available():
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     from Agent.core.contracts import EventType
-    from Agent.orchestration.report_readiness import verify_provider_records
+    from Agent.orchestration.report.report_readiness import verify_provider_records
     base = datetime(2026, 11, 4, 8, 0, tzinfo=timezone.utc)
     event = SimpleNamespace(
         type=EventType.TOOL_RESULT,
@@ -1630,7 +1630,7 @@ def test_readiness_prediction_verifies_provider_records_from_tool_events():
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     from Agent.core.contracts import EventType
-    from Agent.orchestration.report_readiness import (
+    from Agent.orchestration.report.report_readiness import (
         predict_thread_report_readiness, verify_provider_records,
     )
     payload, records = _trip_payload()
@@ -1672,7 +1672,7 @@ def test_readiness_prediction_verifies_provider_records_from_tool_events():
 
 
 def test_public_transit_duration_only_route_is_verified_without_zero_km_claim():
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.simplified_report import build_report_meta
     payload, records = _trip_payload()
     payload["days"] = payload["days"][:1]
     payload["requested_days"] = 1
@@ -1699,9 +1699,9 @@ def test_public_transit_duration_only_route_is_verified_without_zero_km_claim():
 
 
 def test_region_level_duration_route_is_labelled_estimate_not_verified():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import build_report_meta
     payload, records = _trip_payload()
     payload["days"] = payload["days"][:1]
     payload["requested_days"] = 1
@@ -1863,7 +1863,7 @@ def test_report_css_wraps_long_evidence_text_on_mobile():
 
 def test_professional_without_precise_coordinates_uses_text_movement_not_svg():
     """精确坐标不足时不再画装饰性路线 SVG，改为文本动线列表。"""
-    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.report.professional_report import render_professional_report_html
     days = [{
         "day": 1, "date": "2026-12-18",
         "display_title": "西安出发 · 抵达华州区 · 休整",
@@ -1886,7 +1886,7 @@ def test_professional_without_precise_coordinates_uses_text_movement_not_svg():
 
 
 def test_route_map_labels_stay_inside_viewbox_and_wrap_naturally():
-    from Agent.orchestration.professional_report import _route_map_svg, _svg_label
+    from Agent.orchestration.report.professional_report import _route_map_svg, _svg_label
     long_theme = ("西安出发经过咸阳机场换乘前往宝鸡凤翔六营村体验泥塑手作然后返回西安老城"
                   "并品尝西府臊子面再顺路看看城墙夜景和回民街最后在钟楼附近轻松散步收尾")
     lines, raw = _svg_label({"day": 1, "theme": long_theme, "items": []})
@@ -2005,9 +2005,9 @@ def test_report_summaries_do_not_claim_verified_route_or_all_lodging():
 
 
 def test_lodging_coverage_counts_unplaced_and_missing_nights():
-    from Agent.orchestration.professional_report import _lodging_summary
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.professional_report import _lodging_summary
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload, records = _trip_payload()
     payload["days"][0]["items"].append({
         "activity_id": "l1", "kind": "lodging", "title": "住宿（地点待核实）",
@@ -2037,8 +2037,8 @@ def test_lodging_coverage_counts_unplaced_and_missing_nights():
 
 
 def test_lodging_coverage_distinguishes_hotel_area_and_self_arranged_nights():
-    from Agent.orchestration.professional_report import _lodging_summary
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.professional_report import _lodging_summary
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 3,
         "departure": {"name": "西安市", "place_id": "西安市"},
@@ -2077,7 +2077,7 @@ def test_lodging_coverage_distinguishes_hotel_area_and_self_arranged_nights():
 
 
 def test_lodging_no_items_is_missing_and_does_not_claim_hotel_or_booking():
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload, records = _trip_payload()
     for record in records:
         record["provider_verified"] = True
@@ -2090,7 +2090,7 @@ def test_lodging_no_items_is_missing_and_does_not_claim_hotel_or_booking():
 
 
 def test_report_day_titles_and_maps_follow_current_items_not_stale_theme():
-    from Agent.orchestration.magazine_report import render_magazine_report_html
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
     payload = {
         "schema_version": 10, "requested_days": 1,
         "departure": {"name": "西安市", "place_id": "西安市"},
@@ -2128,7 +2128,7 @@ def test_report_day_titles_and_maps_follow_current_items_not_stale_theme():
 
 
 def test_magazine_renderer_keeps_alternatives_and_schedule_note():
-    from Agent.orchestration.magazine_report import render_magazine_report_html
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
 
     days = [{
         "day": 1, "date": "2026-11-06", "theme": "古城慢逛",
@@ -2161,7 +2161,7 @@ def test_magazine_renderer_keeps_alternatives_and_schedule_note():
 
 
 def test_magazine_renderer_uses_generic_copy_and_full_schedule():
-    from Agent.orchestration.magazine_report import render_magazine_report_html
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
 
     days = [{
         "day": 1, "date": "2026-11-06", "theme": "首日主题",
@@ -2186,7 +2186,7 @@ def test_magazine_renderer_uses_generic_copy_and_full_schedule():
 
 
 def test_magazine_overview_split_preserves_non_paragraph_blocks():
-    from Agent.orchestration.magazine_report import _split_overview
+    from Agent.orchestration.report.magazine_report import _split_overview
 
     first, rest = _split_overview("第一段导语。\n\n- 路线取舍\n\n> 引用说明")
     assert "第一段导语" in first
@@ -2197,7 +2197,7 @@ def test_magazine_overview_split_preserves_non_paragraph_blocks():
 def test_save_simplified_uses_magazine_renderer_and_records_style():
     from types import SimpleNamespace
 
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
 
     payload = _payload(start="14:00", duration=30)
     goal = ReportGoal(purpose="executable", source_message_id="msg-u",
@@ -2264,7 +2264,7 @@ def test_public_operation_projects_style():
 
 @pytest.mark.parametrize("style", ["professional", "magazine"])
 def test_public_practical_facts_and_source_notes_survive_parsing_and_rendering(style):
-    from Agent.orchestration.magazine_report import render_magazine_report_html
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
     text = ("## 总览\n行程概述\n### 第 1 天\n参观与体验\n"
             "## 实用信息\n场馆通常周二至周日开放，预约通过官方页面办理。\n\n"
             "> 来源：[场馆接待公告](https://example.org/official)；查询：2026-12-05；临时闭馆以公告为准。\n"
@@ -2326,7 +2326,7 @@ def test_matching_date_in_search_snippet_is_performance_schedule_evidence():
 
 def _report_service_with_operation(published, operation=None):
     from types import SimpleNamespace
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
     payload = _payload(start="14:00", duration=30)
     operation = operation or {
         "operation_id": "op-1", "thread_id": "t-1", "plan_id": "p-1",
@@ -2417,7 +2417,7 @@ class _FakeResearchStore:
 
 def _report_service_with_research(rows, *, created_at="2026-12-19T09:00:00+00:00"):
     from types import SimpleNamespace
-    from Agent.orchestration.report_delivery import ReportDeliveryService
+    from Agent.orchestration.report.report_delivery import ReportDeliveryService
 
     payload = _payload(start="14:00", duration=30)
     operation = {
@@ -2469,7 +2469,7 @@ def _supplementary_record():
 
 def test_supplementary_research_conflict_is_traceable_and_keeps_frozen_facts():
     """报告阶段补查与冻结安排冲突：冻结时间不变、状态降为待确认、来源/时间/版本归档。"""
-    from Agent.orchestration.simplified_report import supplementary_conflicts
+    from Agent.orchestration.report.simplified_report import supplementary_conflicts
 
     payload = _payload(start="14:00", duration=30)
     conflict_rows = supplementary_conflicts(
@@ -2522,7 +2522,7 @@ def test_report_without_supplementary_research_renders_no_supplement_section():
 
 
 def test_load_supplementary_research_records_only_after_cutoff():
-    from Agent.orchestration.report_readiness import (
+    from Agent.orchestration.report.report_readiness import (
         load_supplementary_research_records,
     )
     store = _FakeResearchStore([_frozen_record(), _supplementary_record()])
@@ -2546,8 +2546,8 @@ def test_legacy_goal_with_edit_outcome_still_loads():
 
 
 def test_meal_coverage_is_per_day_and_free_dining_is_not_a_place_gap():
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 3,
         "departure": {"name": "西安市", "place_id": "西安市"},
@@ -2589,8 +2589,8 @@ def test_meal_coverage_is_per_day_and_free_dining_is_not_a_place_gap():
 
 
 def test_cross_city_implicit_move_enters_delivery_assessment():
-    from Agent.orchestration.report_task_policy import _trip_facts_text
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload = {
         "schema_version": 10, "requested_days": 2,
         "departure": {"name": "西安市", "place_id": "西安市"},
@@ -2676,7 +2676,7 @@ def _coordinate_route_record(origin, destination):
 
 def test_trip_facts_binds_coordinate_route_to_verified_places():
     """POI 详情坐标 → 路线端点坐标 → 报告事实：同名关联可核验该段路线。"""
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload, _ = _coordinate_route_payload([
         _coordinate_route_record("108.939645,34.343207", "107.195212,34.347405"),
         {"record_id": "d1", "source": "amap_maps_search_detail",
@@ -2693,7 +2693,7 @@ def test_trip_facts_binds_coordinate_route_to_verified_places():
 
 def test_trip_facts_rejects_coordinate_route_for_unverified_place():
     """端点坐标没有对应的 POI 证据时，报告不得采信该段路线测量。"""
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     payload, records = _coordinate_route_payload([
         _coordinate_route_record("108.939645,34.343207", "107.195212,34.347405"),
         {"record_id": "d1", "source": "amap_maps_search_detail",
@@ -2707,7 +2707,7 @@ def test_trip_facts_rejects_coordinate_route_for_unverified_place():
 
 def test_trip_facts_rejects_route_after_mode_change():
     """出行方式改变后旧路线证据在报告侧同样失效。"""
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
     record = _coordinate_route_record("咸阳市", "宝鸡市凤翔区")
     record["query"]["transport_mode"] = "public_transport"
     record["result"]["result"]["transport_mode"] = "public_transport"
@@ -2770,7 +2770,7 @@ def _window_payload():
 
 def test_report_records_keep_referenced_evidence_beyond_window():
     """已冻结工作稿引用的路线与其坐标证据不在最新 200 条内，也必须取回。"""
-    from Agent.orchestration.report_readiness import (
+    from Agent.orchestration.report.report_readiness import (
         load_report_research_records, load_thread_research_records)
 
     payload, route, evidence = _window_payload()
@@ -2790,7 +2790,7 @@ def test_report_records_keep_referenced_evidence_beyond_window():
 
 def test_report_records_exclude_post_freeze_research():
     """冻结之后新增的同名异地记录不得改变已冻结报告的事实依据。"""
-    from Agent.orchestration.report_readiness import load_report_research_records
+    from Agent.orchestration.report.report_readiness import load_report_research_records
 
     payload, route, evidence = _window_payload()
     conflict = {"record_id": "d3", "source": "amap_maps_search_detail",
@@ -2809,7 +2809,7 @@ def test_report_records_exclude_post_freeze_research():
 
 def test_report_records_supplement_scan_is_bounded():
     """冻结时点过滤不得退化为无界扫描：原始读取量有上限。"""
-    from Agent.orchestration.report_readiness import load_report_research_records
+    from Agent.orchestration.report.report_readiness import load_report_research_records
 
     payload = _payload()
     rows = [{"record_id": f"x{index}", "source": "amap_maps_text_search",
@@ -2828,7 +2828,7 @@ def test_report_records_supplement_scan_is_bounded():
 
 def test_report_records_cutoff_fails_closed_on_missing_timestamps():
     """冻结时点过滤：缺失/非法 queried_at 无法证明早于冻结点 → 不纳入。"""
-    from Agent.orchestration.report_readiness import load_report_research_records
+    from Agent.orchestration.report.report_readiness import load_report_research_records
 
     payload = _payload()
     rows = [
@@ -2865,7 +2865,7 @@ def test_route_record_without_explicit_mode_defaults_to_self_driving():
 
 def test_coordinate_evidence_names_are_bidirectional():
     """工作稿坐标/路线地名与反向组合都定向取回坐标证据。"""
-    from Agent.orchestration.report_readiness import _coordinate_evidence_names
+    from Agent.orchestration.report.report_readiness import _coordinate_evidence_names
 
     payload, records = _trip_payload()
     payload["days"] = payload["days"][:1]
@@ -2908,8 +2908,8 @@ def test_non_measurable_transport_does_not_use_stale_driving_measurement(mode):
 
 def test_single_day_explicit_lodging_is_not_reported_as_not_needed():
     """单日行程含显式住宿活动时不得写“本行程无需住宿”。"""
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import build_report_meta
 
     payload = _payload()
     payload["days"][0]["items"].append({
@@ -2929,7 +2929,7 @@ def test_single_day_explicit_lodging_is_not_reported_as_not_needed():
 
 
 def test_cover_requirement_enums_and_trip_end_note_are_readable():
-    from Agent.orchestration.simplified_report import _human_value
+    from Agent.orchestration.report.simplified_report import _human_value
     assert _human_value("companion_group", "couple") == "情侣/夫妻"
     assert _human_value("travel_mode", "public_transport") == "公共交通"
     payload = {
@@ -2948,7 +2948,7 @@ def test_cover_requirement_enums_and_trip_end_note_are_readable():
     assert entry["structure_gaps"] == []
     assert entry["warning"] == ""
 
-    from Agent.orchestration.professional_report import _cover_meta
+    from Agent.orchestration.report.professional_report import _cover_meta
     default_cover = _cover_meta(
         {"plan_date": {"value": "2026-12-21", "source": "default"}}, days)
     assert "建议日期" in default_cover
@@ -2960,8 +2960,8 @@ def test_cover_requirement_enums_and_trip_end_note_are_readable():
 def test_cover_meta_marks_inferred_values_as_not_user_confirmed():
     """封面推测值（source=inferred）必须标注“系统推测，尚未确认”，
     不能被当成用户确认；magazine 复用同一 _cover_meta 口径。"""
-    from Agent.orchestration.magazine_report import render_magazine_report_html
-    from Agent.orchestration.professional_report import _cover_meta
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
+    from Agent.orchestration.report.professional_report import _cover_meta
     days = build_report_days(_payload(), [])
     inferred = {
         "plan_date": {"value": "2026-12-21", "source": "inferred"},
@@ -2993,8 +2993,8 @@ def test_cover_meta_marks_inferred_values_as_not_user_confirmed():
 
 
 def test_no_lodging_section_does_not_repeat_the_same_sentence():
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import build_report_meta
 
     payload = _payload()
     facts = build_trip_facts(payload, [])
@@ -3010,8 +3010,8 @@ def test_no_lodging_section_does_not_repeat_the_same_sentence():
 
 def test_heritage_binding_stays_in_facts_without_a_project_profile_in_the_handbook():
     """项目资料保留在事实层，出行手册只展示已安排的活动。"""
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.simplified_report import build_report_meta
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import build_report_meta
 
     payload = _payload()
     payload["days"][0]["items"][0]["observation_ids"] = ["h1"]
@@ -3036,7 +3036,7 @@ def test_heritage_binding_stays_in_facts_without_a_project_profile_in_the_handbo
 
 def test_report_map_links_and_atlas_follow_verified_coordinates():
     """地图跳转与示意图只用已核实坐标；无坐标不给假链接或伪造点位。"""
-    from Agent.orchestration.professional_report import (
+    from Agent.orchestration.report.professional_report import (
         _amap_marker_url, _amap_navigation_url, _cover_route_board_html,
         _map_atlas_html,
     )
@@ -3082,7 +3082,7 @@ def test_report_map_links_and_atlas_follow_verified_coordinates():
     assert _map_atlas_html(days, {"places": {"测试馆": {**place}}}) == ""
     board = _cover_route_board_html(days)
     assert "cover-board" in board and "DAY 01" in board and "<svg" not in board
-    from Agent.orchestration.professional_report import _day_stops
+    from Agent.orchestration.report.professional_report import _day_stops
     assert _day_stops(days[0]) == ["测试馆", "测试公园", "未定位点"]
     ordered = {"items": [
         {"kind": "heritage", "title": "展馆", "place": "展馆"},
@@ -3098,7 +3098,7 @@ def test_report_map_links_and_atlas_follow_verified_coordinates():
 
 
 def test_rag_heritage_notes_are_structured_and_not_truncated_mid_sentence():
-    from Agent.orchestration.simplified_report import _rag_heritage_notes
+    from Agent.orchestration.report.simplified_report import _rag_heritage_notes
 
     content = ("特征】西府社火以“万人空巷”为特色。一、12种形式；二、全民参与。"
                "【重要价值】西府社火是北方社火民俗核心代表。承载三千余年传统。"
@@ -3112,7 +3112,7 @@ def test_rag_heritage_notes_are_structured_and_not_truncated_mid_sentence():
 
 
 def test_supplementary_html_escapes_injection_and_hides_internal_terms():
-    from Agent.orchestration.professional_report import _supplementary_html
+    from Agent.orchestration.report.professional_report import _supplementary_html
 
     html = _supplementary_html({
         "conflicts": [{
@@ -3132,10 +3132,10 @@ def test_supplementary_html_escapes_injection_and_hides_internal_terms():
 
 
 def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
-    from Agent.orchestration.simplified_report import (
+    from Agent.orchestration.report.simplified_report import (
         build_report_days, build_report_meta, build_trip_facts, parse_commentary,
     )
-    from Agent.orchestration.professional_report import render_professional_report_html
+    from Agent.orchestration.report.professional_report import render_professional_report_html
 
     payload, _ = _coordinate_route_payload([
         _coordinate_route_record("108.939645,34.343207", "107.195212,34.347405"),
@@ -3184,7 +3184,7 @@ def test_complete_label_and_distance_rounding_do_not_overclaim():
     from Agent.domain.plan_artifacts.report_operation import (
         _ASSESSMENT_LABELS, assessment_label,
     )
-    from Agent.orchestration.simplified_report import _format_distance
+    from Agent.orchestration.report.simplified_report import _format_distance
     assert _ASSESSMENT_LABELS["complete"] == "行程攻略 · 内容已保存"
     assert "最终" not in _ASSESSMENT_LABELS["complete"]
     assert assessment_label("complete", "draft") == "意向预览 · 内容已保存"

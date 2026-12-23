@@ -105,7 +105,7 @@ async def test_tools_forward_working_receipts_to_service():
 @pytest.mark.asyncio
 async def test_unresolved_edit_failure_blocks_begin_and_save():
     """服务层守卫：未解决失败回执拒绝生成/保存（工具透传 receipts）。"""
-    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
     service, resolver = _service()
     receipts = {
         "edit_attempts": 2, "edit_successes": 1, "edit_failures": 1,

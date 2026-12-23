@@ -15,7 +15,7 @@ from Agent.core.contracts import EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.place_identity import normalize_coordinate_text
 from Agent.domain.research.usability import coordinate_evidence_rows, route_query_endpoints
-from Agent.orchestration.simplified_report import (
+from Agent.orchestration.report.simplified_report import (
     point_route_durations,
     assess_report,
     build_report_days,

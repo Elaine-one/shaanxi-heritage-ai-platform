@@ -26,7 +26,7 @@ from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import assessment_label
 from Agent.orchestration.knowledge_answer import KnowledgeAnswer
-from Agent.orchestration.professional_report import (
+from Agent.orchestration.report.professional_report import (
     professional_report_script_csp_source,
 )
 from Agent.runtime import (

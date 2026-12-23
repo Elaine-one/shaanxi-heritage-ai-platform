@@ -6,12 +6,12 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from Agent.orchestration.professional_report import (
+from Agent.orchestration.report.professional_report import (
     _destination_label,
     _naturalize_placeholders,
     render_professional_report_html,
 )
-from Agent.orchestration.simplified_report import (
+from Agent.orchestration.report.simplified_report import (
     _dedupe_heritage_notes,
     _rag_heritage_notes,
     _smart_excerpt,
@@ -362,7 +362,7 @@ def test_date_in_evidence_respects_digit_and_year_boundaries():
 
 
 def test_periodic_closed_weekdays_handles_listed_days_without_cross_sentence_leak():
-    from Agent.orchestration.simplified_report import _closed_evidence
+    from Agent.orchestration.report.simplified_report import _closed_evidence
 
     assert _closed_evidence("某某博物馆周一、周二闭馆。", "2026-12-21",
                             "某某博物馆", "博物馆")
@@ -418,7 +418,7 @@ def test_prepare_priority_omits_lodging_when_itinerary_has_no_lodging():
 
 def test_invalid_schedule_on_public_transit_is_fail_closed_without_end_time():
     from Agent.domain.itinerary.activity_plan import ActivityPlan
-    from Agent.orchestration.simplified_report import assess_report
+    from Agent.orchestration.report.simplified_report import assess_report
 
     payload = _schedule_payload(basis="target_date", service_date="2026-12-26")
     payload["days"][0]["items"][0]["mode"] = "public_transit"

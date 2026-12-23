@@ -88,7 +88,7 @@ def _working_report_readiness_provider(composition_ref):
     def provide(*, thread_id, actor_user_id, plan_payload):
         composition = composition_ref[0] if composition_ref else None
         persistence = getattr(composition, "persistence", None)
-        from Agent.orchestration.report_readiness import predict_thread_report_readiness
+        from Agent.orchestration.report.report_readiness import predict_thread_report_readiness
         return predict_thread_report_readiness(
             getattr(persistence, "research_store", None),
             thread_id, actor_user_id, plan_payload,

@@ -2143,7 +2143,7 @@ def test_unknown_travel_days_never_claims_complete(composition):
 
 def test_report_readiness_uses_report_layer_prediction_for_records_and_routes():
     """P1 跨层对齐：记录中的开放时间与无效路线记录与报告层判定一致。"""
-    from Agent.orchestration.report_readiness import predict_report_readiness
+    from Agent.orchestration.report.report_readiness import predict_report_readiness
     from Agent.domain.planning_draft.planning import (
         PlanningDraft, PlanningDraftStatus, PlanningRequirements,
     )
@@ -2912,7 +2912,7 @@ async def test_coordinate_evidence_reads_are_targeted_and_bounded(composition):
 @pytest.mark.asyncio
 async def test_coordinate_evidence_flows_from_research_to_saved_draft_and_report(composition):
     """贯通：POI 详情坐标 → 路线记录 → 自动绑定 → 工作稿保存 → 报告事实消费。"""
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
 
     _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
     composition.persistence.research_store.record(
@@ -2992,9 +2992,9 @@ async def test_coordinate_evidence_queries_cached_across_activities(composition)
 @pytest.mark.asyncio
 async def test_coordinate_evidence_survives_long_history_into_report(composition):
     """>200 条后续记录后：工作稿绑定有效，报告读取仍取回该证据并消费。"""
-    from Agent.orchestration.report_readiness import (
+    from Agent.orchestration.report.report_readiness import (
         load_report_research_records, load_thread_research_records)
-    from Agent.orchestration.simplified_report import build_trip_facts
+    from Agent.orchestration.report.simplified_report import build_trip_facts
 
     _record_detail(composition, "陇县社火广场", "106.872525,34.890975", record_id="LX")
     composition.persistence.research_store.record(

@@ -214,7 +214,7 @@ async def test_begin_rejects_unresolved_failures_before_run_facts():
     门槛本身在 test_report_intent_boundary/test_simplified_report 有直接覆盖；
     这里锁住工具层的真实拒绝路径（不再用绕过门槛的桩服务制造不可达分支）。
     """
-    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
     from Agent.runtime import HarnessRuntimeError as RuntimeError
 
     receipts = {"write_status": "failed",

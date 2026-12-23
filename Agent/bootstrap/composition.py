@@ -197,7 +197,7 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                 from Agent.orchestration.place_scope import (
                     load_place_scope_records, working_place_scope,
                 )
-                from Agent.orchestration.report_readiness import (
+                from Agent.orchestration.report.report_readiness import (
                     predict_report_readiness, load_report_research_records,
                     load_thread_research_records, verify_provider_records,
                 )
@@ -255,8 +255,8 @@ from Agent.runtime.tools import PermissionProvider, ToolExecutor
 
 from Agent.runtime.planning_model import PlanningStateModel
 from Agent.orchestration.knowledge_answer import KnowledgeAnswerService
-from Agent.orchestration.report_delivery import ReportDeliveryService
-from Agent.orchestration.report_task_policy import ReportTaskPolicy
+from Agent.orchestration.report.report_delivery import ReportDeliveryService
+from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
 from Agent.api_v1.auth import IdentityProvider
 from Agent.api_v1.deps import CanonicalDeps
 

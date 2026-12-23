@@ -20,8 +20,8 @@ from shared.fact_policy import (
     UNVERIFIED_PROTECTION_PLACEHOLDER,
 )
 from Agent.domain.plan_artifacts.report_operation import assessment_label
-from Agent.orchestration.report_html import _markdown_html
-from Agent.orchestration.simplified_report import (
+from Agent.orchestration.report.report_html import _markdown_html
+from Agent.orchestration.report.simplified_report import (
     _human_value,
     _requirement_value,
     ReportSections,
@@ -74,7 +74,7 @@ def _public_text(text) -> str:
 def _public_markdown(text: str) -> str:
     return _markdown_html(_public_text(text))
 PROFESSIONAL_TEMPLATE_PATH = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "infrastructure" / "rendering" / "templates" / "professional_report.html"
 )
 PROFESSIONAL_SCRIPT_PATH = PROFESSIONAL_TEMPLATE_PATH.with_suffix(".js")

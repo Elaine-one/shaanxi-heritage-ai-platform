@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
-from Agent.orchestration.professional_report import (
+from Agent.orchestration.report.professional_report import (
     _budget_total,
     _cover_meta,
     _day_primary,
@@ -29,7 +29,7 @@ from Agent.domain.plan_artifacts.report_operation import assessment_label
 
 MAGAZINE_TEMPLATE_VERSION = "travel-magazine-1"
 MAGAZINE_TEMPLATE_PATH = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "infrastructure" / "rendering" / "templates" / "magazine_report.html"
 )
 

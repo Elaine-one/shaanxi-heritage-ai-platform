@@ -12,13 +12,13 @@ from shared.fact_policy import (
     UNVERIFIED_NUMBER_PLACEHOLDER,
     UNVERIFIED_PROTECTION_PLACEHOLDER,
 )
-from Agent.orchestration.magazine_report import render_magazine_report_html
-from Agent.orchestration.professional_report import (
+from Agent.orchestration.report.magazine_report import render_magazine_report_html
+from Agent.orchestration.report.professional_report import (
     _movement_list_html,
     _public_markdown,
     render_professional_report_html,
 )
-from Agent.orchestration.simplified_report import (
+from Agent.orchestration.report.simplified_report import (
     _dedupe_heritage_notes,
     _smart_excerpt,
     build_report_days,

@@ -9,8 +9,8 @@ import pytest
 
 from Agent.core.contracts import ErrorCode
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
-from Agent.orchestration.report_delivery import ReportDeliveryService
-from Agent.orchestration.report_task_policy import ReportTaskPolicy
+from Agent.orchestration.report.report_delivery import ReportDeliveryService
+from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
 from Agent.runtime.errors import HarnessRuntimeError
 
 
@@ -136,7 +136,7 @@ def test_explicit_rebase_not_blocked_by_open_op_fallback():
 
     persistence = SimpleNamespace(
         report_store=_Ops(), planning_store=None, plan_store=None)
-    from Agent.orchestration import report_delivery as rd
+    from Agent.orchestration.report import report_delivery as rd
 
     service = ReportDeliveryService(persistence)
     # 不提供 working_snapshot 依赖路径:仅断言兜底未被调用即提前返回错误

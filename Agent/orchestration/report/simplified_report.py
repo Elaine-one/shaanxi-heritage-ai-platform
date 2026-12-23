@@ -8,7 +8,7 @@
 - 不引入 ReportNotes、逐句证据 JSON、独立审阅或新的状态机。
 - 本模块不再承载展示层；HTML/CSS 由 ``professional_report`` 与
   ``magazine_report`` 按报告目标 style 渲染，Markdown→安全 HTML 辅助由
-  ``Agent.orchestration.report_html`` 提供。
+  ``Agent.orchestration.report.report_html`` 提供。
 """
 from __future__ import annotations
 

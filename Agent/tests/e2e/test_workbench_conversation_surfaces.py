@@ -512,9 +512,9 @@ def test_recovered_run_refreshes_report_status_without_a_save_receipt(workbench)
 
 @pytest.mark.parametrize("style", ["professional", "magazine"])
 def test_practical_information_renders_sources_as_readable_small_notes(workbench, tmp_path, style):
-    from Agent.orchestration.simplified_report import ReportSections
-    from Agent.orchestration.professional_report import render_professional_report_html
-    from Agent.orchestration.magazine_report import render_magazine_report_html
+    from Agent.orchestration.report.simplified_report import ReportSections
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
     page, _, api = workbench
     sections = ReportSections(overview="隔离测试样例", day_notes={}, practical=(
         "场馆接待规则与预约方式来自已读取的公开页面。\n\n"

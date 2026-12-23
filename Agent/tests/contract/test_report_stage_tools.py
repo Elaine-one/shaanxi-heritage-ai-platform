@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from Agent.orchestration.report_task_policy import REPORT_STAGE_TOOLS
+from Agent.orchestration.report.report_task_policy import REPORT_STAGE_TOOLS
 from Agent.runtime.loop.agent_kernel.steps import _stage_allowed_tools
 
 
@@ -143,7 +143,7 @@ def test_stage_whitelist_blocks_execution_not_just_schema():
 # ── B2b：任务注记注入"本会话已查资料摘要"（消 28 次跨 Run 重查）────────
 
 def _policy_with(rows):
-    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
 
     class _Ops:
         def latest_for_run(self, run_id, actor):
@@ -253,7 +253,7 @@ def test_research_digest_empty_store_means_no_injection():
 
 
 def test_research_digest_failure_does_not_block_task():
-    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
 
     class _Broken:
         persistence = SimpleNamespace(research_store=SimpleNamespace(

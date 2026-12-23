@@ -2136,7 +2136,7 @@ def test_replace_tool_level_failure_resolved_by_same_tool_success():
 
 def test_update_draft_success_marks_old_failures_stale_and_unblocks_report():
     """需求版本更新成功后旧失败标 stale：不阻断报告门槛与停止文案。"""
-    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
 
     async def update_activity(**kwargs):
         raise HarnessRuntimeError.from_error(
@@ -2224,7 +2224,7 @@ def test_idempotent_update_draft_same_version_does_not_hide_failure():
 
 def test_nonexistent_update_activity_target_resolved_by_later_success():
     """无效 activity_id 的失败不永久阻断：同工具后续成功修正后报告门槛放行。"""
-    from Agent.orchestration.report_delivery import ensure_no_unresolved_edits
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
 
     async def update_activity(**kwargs):
         if kwargs.get("activity_id") == "ghost":

@@ -7,7 +7,7 @@ import pytest
 from Agent.domain.research.projection import project_record
 from Agent.knowledge.protocols import KnowledgeEvidence
 from Agent.orchestration.knowledge_answer import _safe_evidence_text, _to_source
-from Agent.orchestration.simplified_report import _collect_heritage_info
+from Agent.orchestration.report.simplified_report import _collect_heritage_info
 from Agent.tools.knowledge_tools import build_graph_tool
 from shared.fact_policy import sanitize_heritage_payload
 

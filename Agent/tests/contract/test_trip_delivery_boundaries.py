@@ -7,9 +7,9 @@ import pytest
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.working_plan import delivery_status
 from Agent.domain.planning_draft.planning import PlanningRequirements
-from Agent.orchestration.report_delivery import ReportDeliveryService
-from Agent.orchestration.report_readiness import predict_report_readiness
-from Agent.orchestration.simplified_report import assess_report, build_report_days, build_trip_facts
+from Agent.orchestration.report.report_delivery import ReportDeliveryService
+from Agent.orchestration.report.report_readiness import predict_report_readiness
+from Agent.orchestration.report.simplified_report import assess_report, build_report_days, build_trip_facts
 from Agent.runtime import HarnessRuntimeError
 
 
@@ -314,7 +314,7 @@ def test_scoped_edit_rejects_unrelated_publishing_operation():
 @pytest.mark.parametrize("pending", [False, True])
 async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch, pending):
     from Agent.core.contracts.immutable import freeze_immutable_value
-    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
     from Agent.tools.report_preparation import build_report_task_tool, build_simplified_report_tool
 
     service, op, base, _, writes = _service()
@@ -328,7 +328,7 @@ async def test_scoped_tool_round_trip_with_frozen_inputs_and_retry(monkeypatch, 
     service.operations.get = lambda key, actor: previous if key == "one" else op
     op.update(assessment=None, reason_code=None, updated_at=op["created_at"], result_artifact_id=None)
     plan = ActivityPlan.from_payload(service.persistence.plan_store.get_revision("r", "u").payload)
-    monkeypatch.setattr("Agent.orchestration.report_delivery.working_snapshot", lambda *args: (
+    monkeypatch.setattr("Agent.orchestration.report.report_delivery.working_snapshot", lambda *args: (
         _draft(), SimpleNamespace(plan_id="p", latest_report_id="a"),
         SimpleNamespace(revision_id="r"), plan))
     service.operations.find_request = lambda *args: None
@@ -385,14 +385,14 @@ async def test_ui_style_freezes_goal_and_survives_model_begin(monkeypatch, ui_st
     目标形成时 UI style 优先；未声明时默认 professional-handbook；且模型
     begin 未声明 style 时不覆盖 UI 已冻结的风格（模型声明仅在 UI 未选择
     时生效）。"""
-    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
     from Agent.tools.report_preparation import build_report_task_tool
 
     service, op, _, _, _ = _service()
     op.update(assessment=None, reason_code=None, updated_at=op["created_at"],
               result_artifact_id=None)
     plan = ActivityPlan.from_payload(service.persistence.plan_store.get_revision("r", "u").payload)
-    monkeypatch.setattr("Agent.orchestration.report_delivery.working_snapshot", lambda *args: (
+    monkeypatch.setattr("Agent.orchestration.report.report_delivery.working_snapshot", lambda *args: (
         _draft(), SimpleNamespace(plan_id="p", latest_report_id=None),
         SimpleNamespace(revision_id="r"), plan))
     state = {"activated": False}
@@ -452,14 +452,14 @@ async def test_ui_style_freezes_goal_and_survives_model_begin(monkeypatch, ui_st
 async def test_model_may_declare_style_only_when_ui_did_not_choose(monkeypatch):
     """UI 未选择风格时，模型显式声明 style=travel-magazine 生效（激活目标
     直接携带）；与默认 professional-handbook 形成对照。"""
-    from Agent.orchestration.report_task_policy import ReportTaskPolicy
+    from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
     from Agent.tools.report_preparation import build_report_task_tool
 
     service, op, _, _, _ = _service()
     op.update(assessment=None, reason_code=None, updated_at=op["created_at"],
               result_artifact_id=None)
     plan = ActivityPlan.from_payload(service.persistence.plan_store.get_revision("r", "u").payload)
-    monkeypatch.setattr("Agent.orchestration.report_delivery.working_snapshot", lambda *args: (
+    monkeypatch.setattr("Agent.orchestration.report.report_delivery.working_snapshot", lambda *args: (
         _draft(), SimpleNamespace(plan_id="p", latest_report_id=None),
         SimpleNamespace(revision_id="r"), plan))
     service.operations.find_request = lambda *args: None

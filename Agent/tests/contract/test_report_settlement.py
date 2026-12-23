@@ -11,7 +11,7 @@ from Agent.core.contracts import ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.domain.plan_artifacts.report_operation import (
     settlement_operation_outcome, terminal_operation_outcome)
-from Agent.orchestration.report_task_policy import ReportTaskPolicy
+from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
 from Agent.runtime.model_accounting import AttemptAccounting
 
 

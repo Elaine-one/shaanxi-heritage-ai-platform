@@ -69,7 +69,7 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
     from Agent.orchestration.place_scope import working_place_scope
     research_store = getattr(deps, "research_store", None)
     from Agent.orchestration.place_scope import load_place_scope_records
-    from Agent.orchestration.report_readiness import (
+    from Agent.orchestration.report.report_readiness import (
         load_report_research_records, load_thread_research_records,
         predict_report_readiness,
     )

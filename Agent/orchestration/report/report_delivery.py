@@ -16,15 +16,15 @@ from Agent.domain.itinerary.working_plan import (
 from Agent.domain.plan_artifacts.report_operation import (
     ReportGoal, assessment_label, public_operation,
 )
-from Agent.orchestration.magazine_report import (
+from Agent.orchestration.report.magazine_report import (
     MAGAZINE_TEMPLATE_VERSION,
     render_magazine_report_html,
 )
-from Agent.orchestration.professional_report import (
+from Agent.orchestration.report.professional_report import (
     PROFESSIONAL_TEMPLATE_VERSION,
     render_professional_report_html,
 )
-from Agent.orchestration.simplified_report import (
+from Agent.orchestration.report.simplified_report import (
     point_route_durations,
     commentary_snapshot,
     edit_commentary,
@@ -397,7 +397,7 @@ class ReportDeliveryService:
         有冻结来源时按“引用证据优先、冻结时点补充”读取（长会话下引用证据
         不会因最新记录窗口而丢失，后续新增记录也不改变事实依据）。
         """
-        from Agent.orchestration.report_readiness import (
+        from Agent.orchestration.report.report_readiness import (
             load_report_research_records, load_thread_research_records,
             verify_provider_records,
         )
@@ -418,7 +418,7 @@ class ReportDeliveryService:
         与冻结记录同一来源核验口径：用同 Run 成功 TOOL_RESULT 事件配对，
         元数据显式记录是否完成 provider 核验。
         """
-        from Agent.orchestration.report_readiness import (
+        from Agent.orchestration.report.report_readiness import (
             load_supplementary_research_records,
             verify_provider_records,
         )
