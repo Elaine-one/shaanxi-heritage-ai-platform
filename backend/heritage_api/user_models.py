@@ -12,13 +12,7 @@ class UserProfile(models.Model):
     def __str__(self):
         return f"{self.user.username}'s profile"
 
-# 当创建User时自动创建关联的UserProfile
+# 用户保存后确保资料行存在（历史用户缺少 Profile 时自愈）；字段更新由各入口自行保存。
 @receiver(post_save, sender=User)
-def create_user_profile(sender, instance, created, **kwargs):
-    if created:
-        UserProfile.objects.create(user=instance)
-
-# 当保存User时自动保存关联的UserProfile
-@receiver(post_save, sender=User)
-def save_user_profile(sender, instance, **kwargs):
-    instance.profile.save()
+def ensure_user_profile(sender, instance, **kwargs):
+    UserProfile.objects.get_or_create(user=instance)

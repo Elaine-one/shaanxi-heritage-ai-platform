@@ -6,7 +6,8 @@ from rest_framework.permissions import IsAuthenticated
 from django.contrib.auth.models import User
 from django.utils import timezone
 from datetime import timedelta
-from django.db.models import Count
+from django.db.models import Count, Sum
+from ..user_models import UserProfile
 from ..serializers.user import UserSerializer, UserProfileSerializer
 from ..creation_models import UserCreation, CreationLike, CreationComment, CreationViewHistory
 from ..models import UserFavorite, UserHistory
@@ -62,7 +63,7 @@ class UserProfileViewSet(viewsets.ModelViewSet):
             return Response({'error': '没有提供头像文件'}, status=status.HTTP_400_BAD_REQUEST)
         
         user = request.user
-        profile = user.profile
+        profile, _ = UserProfile.objects.get_or_create(user=user)
         
         # 删除旧头像（如果存在）
         if profile.avatar:
@@ -79,7 +80,7 @@ class UserProfileViewSet(viewsets.ModelViewSet):
     def clear_avatar(self, request):
         """清除用户头像（设置为默认头像）"""
         user = request.user
-        profile = user.profile
+        profile, _ = UserProfile.objects.get_or_create(user=user)
         
         # 删除现有头像文件（如果存在）
         if profile.avatar:
@@ -119,6 +120,7 @@ class UserAnalyticsView(APIView):
                 days = int(range_param)
             except ValueError:
                 days = 7
+            days = max(1, min(days, 365))
                 
             # 根据天数确定日期
             start_date = timezone.now().date() - timedelta(days=days)
@@ -168,7 +170,8 @@ class UserAnalyticsView(APIView):
             # 互动统计
             total_likes = CreationLike.objects.filter(creation__author=user).count()
             total_comments = CreationComment.objects.filter(creation__author=user).count()
-            total_shares = CreationViewHistory.objects.filter(creation__author=user).count()
+            total_shares = (UserCreation.objects.filter(author=user)
+                            .aggregate(total=Sum('share_count'))['total'] or 0)
             
             analytics_data = {
                 'views': {
@@ -189,8 +192,9 @@ class UserAnalyticsView(APIView):
             
             return Response(analytics_data)
             
-        except Exception as e:
-            return Response({'error': f'获取分析数据失败: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("获取分析数据失败")
+            return Response({'error': '获取分析数据失败，请稍后重试'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     def post(self, request):
         """导出用户数据"""
@@ -300,8 +304,9 @@ class UserAnalyticsView(APIView):
             
             return response
             
-        except Exception as e:
-            return Response({'error': f'导出数据失败: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("导出用户数据失败")
+            return Response({'error': '导出数据失败，请稍后重试'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     def delete(self, request):
         """删除用户账户"""
@@ -335,8 +340,9 @@ class UserAnalyticsView(APIView):
             
             return Response({'message': '账户删除成功'})
             
-        except Exception as e:
-            return Response({'error': f'删除账户失败: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("删除用户账户失败")
+            return Response({'error': '删除账户失败，请稍后重试'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class UserStatsView(APIView):

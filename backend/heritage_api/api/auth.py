@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from django.views.decorators.csrf import ensure_csrf_cookie
 import re
 from datetime import datetime
+from urllib.parse import urlparse
 import logging
 import base64
 
@@ -20,6 +21,40 @@ from ..utils import generate_captcha, get_client_ip
 from ..redis_utils import redis_client
 
 logger = logging.getLogger(__name__)
+
+
+def _normalized_origin(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    return f'{parsed.scheme.lower()}://{parsed.netloc.lower()}'
+
+
+def _trusted_frontend_origin(request):
+    """仅接受配置的前端/可信来源或当前同源，防重置链接被请求头投毒。"""
+    allowed = set()
+    for candidate in [getattr(settings, 'FRONTEND_URL', None),
+                      *(getattr(settings, 'CSRF_TRUSTED_ORIGINS', []) or [])]:
+        origin = _normalized_origin(candidate)
+        if origin:
+            allowed.add(origin)
+    try:
+        same_origin = _normalized_origin(request.build_absolute_uri('/'))
+    except Exception:
+        same_origin = None
+    if same_origin:
+        allowed.add(same_origin)
+    for header in ('HTTP_ORIGIN', 'HTTP_REFERER'):
+        candidate = _normalized_origin(request.META.get(header))
+        if candidate and candidate in allowed:
+            return candidate
+    return (_normalized_origin(getattr(settings, 'FRONTEND_URL', None))
+            or 'http://localhost')
+
 
 def validate_password_strength(password):
     """验证密码强度"""
@@ -164,12 +199,12 @@ def register_user(request):
             'email': user.email,
             'message': '注册成功'
         }, status=status.HTTP_201_CREATED)
-    except Exception as e:
-        logger.error(f'用户注册失败: {str(e)}', extra={
+    except Exception:
+        logger.exception("用户注册失败", extra={
             'email': email,
             'ip_address': get_client_ip(request) or 'unknown'
         })
-        return Response({'message': f'注册失败: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({'message': '注册失败，请稍后重试'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 def check_login_attempts(username, ip_address):
     """检查登录尝试次数"""
@@ -358,15 +393,7 @@ def request_password_reset(request):
         
         # 发送密码重置邮件
         try:
-            # 优先从请求头获取前端地址（支持局域网访问）
-            origin = request.META.get('HTTP_ORIGIN') or request.META.get('HTTP_REFERER')
-            if origin:
-                # 从 Origin 或 Referer 中提取基础 URL
-                from urllib.parse import urlparse
-                parsed = urlparse(origin)
-                frontend_url = f"{parsed.scheme}://{parsed.netloc}"
-            else:
-                frontend_url = getattr(settings, 'FRONTEND_URL', None) or 'http://localhost'
+            frontend_url = _trusted_frontend_origin(request)
             reset_url = f'{frontend_url}/pages/reset-password.html?token={reset_token}'
             
             send_mail(
