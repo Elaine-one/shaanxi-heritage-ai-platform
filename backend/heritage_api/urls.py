@@ -1,8 +1,10 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .api.heritage import HeritageViewSet, UserFavoriteViewSet, NewsViewSet, PolicyViewSet
-from .api.heritage import UserCreationViewSet, CreationLikeViewSet, CreationCommentViewSet
-from .api.heritage import CreationViewHistoryViewSet, CreationFavoriteViewSet
+from .api.creation import (
+    UserCreationViewSet, CreationLikeViewSet, CreationCommentViewSet,
+    CreationViewHistoryViewSet, CreationFavoriteViewSet,
+)
 from django.http import HttpResponseNotFound
 from .map_config import get_map_config
 from .api.auth import register_user, login_user, logout_user, get_user_info, get_csrf_token, request_password_reset, reset_password, get_security_status, generate_captcha_view, verify_captcha
@@ -138,7 +140,7 @@ urlpatterns = [
     path('analytics/', UserAnalyticsView.as_view(), name='user-analytics'),
     path('export-data/', UserAnalyticsView.as_view(), name='export-user-data'),
     path('delete-account/', UserAnalyticsView.as_view(), name='delete-user-account'),
-    path('clear-avatar/', UserAnalyticsView.as_view(), name='clear-avatar'),
+    path('clear-avatar/', UserProfileViewSet.as_view({'post': 'clear_avatar'}), name='clear-avatar'),
     path('user/stats/', UserStatsView.as_view(), name='user-stats'),
     
     path('forum/', include('heritage_api.forum_urls')),

@@ -6,6 +6,7 @@ from ..creation_models import (
     CreationViewHistory, CreationFavorite
 )
 from django.contrib.auth.models import User
+from django.db.models import F
 from ..utils import format_datetime
 
 class HeritageSerializer(serializers.ModelSerializer):
@@ -294,11 +295,16 @@ class CreationLikeSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'creation', 'created_at']
     
     def create(self, validated_data):
-        user_id = validated_data.pop('user_id')
+        # 视图通过 serializer.save(user=当前用户) 注入 user；兼容旧调用的 user_id。
+        user = validated_data.pop('user', None)
+        user_id = validated_data.pop('user_id', None)
         creation_id = validated_data.pop('creation_id')
-        user = User.objects.get(id=user_id)
+        if user is None:
+            user = User.objects.get(id=user_id)
         creation = UserCreation.objects.get(id=creation_id)
-        like = CreationLike.objects.create(user=user, creation=creation, **validated_data)
+        like, _created = CreationLike.objects.get_or_create(user=user, creation=creation)
+        if _created:
+            UserCreation.objects.filter(pk=creation.pk).update(like_count=F('like_count') + 1)
         return like
 
 
@@ -308,8 +314,9 @@ class CreationCommentSerializer(serializers.ModelSerializer):
     creation = UserCreationSerializer(read_only=True)
     
     # 回复相关字段
-    parent_comment = serializers.PrimaryKeyRelatedField(queryset=CreationComment.objects.all(), required=False)
-    reply_to_user = UserSerializer(read_only=True)
+    parent_comment = serializers.PrimaryKeyRelatedField(
+        source='parent', queryset=CreationComment.objects.all(), required=False, allow_null=True)
+    reply_to_user = serializers.SerializerMethodField()
     
     # 格式化时间
     created_at_formatted = serializers.SerializerMethodField()
@@ -326,7 +333,13 @@ class CreationCommentSerializer(serializers.ModelSerializer):
     def get_created_at_formatted(self, obj):
         """返回格式化的评论时间"""
         return format_datetime(obj.created_at)
-    
+
+    def get_reply_to_user(self, obj):
+        parent = getattr(obj, 'parent', None)
+        if parent is not None and parent.user_id:
+            return UserSerializer(parent.user, context=self.context).data
+        return None
+
     def create(self, validated_data):
         # 视图已经通过serializer.save(user=self.request.user, creation=creation)传入了user和creation
         comment = CreationComment.objects.create(**validated_data)
