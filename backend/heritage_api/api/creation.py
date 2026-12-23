@@ -7,6 +7,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q, Count, F
 from django.utils import timezone
@@ -154,6 +155,18 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         # 创建创作时，自动将当前登录用户设置为作者
         serializer.save(author=self.request.user)
+
+    def _authorize_owner_or_staff(self, instance):
+        if instance.author != self.request.user and not self.request.user.is_staff:
+            raise PermissionDenied('没有权限操作此创作')
+
+    def perform_update(self, serializer):
+        self._authorize_owner_or_staff(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._authorize_owner_or_staff(instance)
+        instance.delete()
 
     @action(detail=True, methods=['post'])
     def publish(self, request, pk=None):

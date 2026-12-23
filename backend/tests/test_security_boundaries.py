@@ -128,6 +128,27 @@ class CreationVisibilityTests(TestCase):
         staff.force_authenticate(self.staff)
         self.assertEqual(self._ids(staff), {self.public.pk, self.private_published.pk, self.draft.pk})
 
+    def test_other_user_cannot_update_or_delete_public_work(self):
+        other = APIClient()
+        other.force_authenticate(self.other)
+        response = other.patch(
+            f"/api/creations/{self.public.pk}/", {"title": "越权修改"}, format="json")
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(
+            other.delete(f"/api/creations/{self.public.pk}/").status_code, 403)
+        self.public.refresh_from_db()
+        self.assertEqual(self.public.title, "公开作品")
+        owner = APIClient()
+        owner.force_authenticate(self.owner)
+        self.assertEqual(
+            owner.patch(f"/api/creations/{self.public.pk}/", {"title": "作者修改"}, format="json").status_code,
+            200)
+        staff = APIClient()
+        staff.force_authenticate(self.staff)
+        self.assertEqual(
+            staff.patch(f"/api/creations/{self.public.pk}/", {"title": "管理员修改"}, format="json").status_code,
+            200)
+
     def test_private_work_id_cannot_be_used_for_interactions(self):
         other = APIClient()
         other.force_authenticate(self.other)
