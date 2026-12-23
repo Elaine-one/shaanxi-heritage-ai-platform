@@ -99,6 +99,11 @@ class ForumCommentSerializer(serializers.ModelSerializer):
         validated_data['author'] = request.user
 
         with transaction.atomic():
+            # 先锁目标帖子再插入评论：并发评论时避免子行外键共享锁升级为父行
+            # 排他锁导致 InnoDB 死锁（与创作评论路径同一顺序）。
+            post = validated_data.get('post')
+            if post is not None:
+                ForumPost.objects.select_for_update().get(pk=post.pk)
             comment = super().create(validated_data)
             # 帖子评论数重算/最后回复时间与作者统计由计数服务在事务内完成
             counters.on_forum_comment_created(comment)
