@@ -76,11 +76,12 @@
         return response;
     }
 
-    function formatTime(value) {
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime())) return '刚刚';
-        return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
-    }
+    const conversationFormat = window.C71ConversationFormat;
+    const formatTime = conversationFormat.formatTime;
+    const rememberTranscriptOutputEnds = conversationFormat.rememberTranscriptOutputEnds;
+    const skipPersistedDeltaPrefix = conversationFormat.skipPersistedDeltaPrefix;
+    const formatThinkingDuration = conversationFormat.formatThinkingDuration;
+    const fetchRunStatus = conversationFormat.createFetchRunStatus(canonicalRequest);
 
     function isTerminal(status) {
         return ['completed', 'failed', 'cancelled'].includes(String(status).toLowerCase());
@@ -183,16 +184,6 @@
            可以继续写 DOM/URL；旧代际的 await 完成后必须静默退场。 */
         let selectionEpoch = 0;
         const persistedOutputEnds = new Map();
-
-        function rememberTranscriptOutputEnds(messages, offsets = persistedOutputEnds) {
-            (messages || []).forEach((message) => {
-                const runId = message?.run_id;
-                const outputEnd = Number(message?.provenance?.output_end);
-                if (!runId || !Number.isFinite(outputEnd) || outputEnd < 0) return;
-                const key = String(runId);
-                offsets.set(key, Math.max(offsets.get(key) || 0, outputEnd));
-            });
-        }
 
         function setConnection(kind, text) {
             elements.state.dataset.state = kind;
@@ -811,7 +802,7 @@
                 persistedOutputEnds.clear();
                 state.transcriptThreadId = state.activeThreadId;
             }
-            rememberTranscriptOutputEnds(messages);
+            rememberTranscriptOutputEnds(messages, persistedOutputEnds);
             // 刷新后提问按自然问答呈现：提问一条普通助手消息 + 用户答案
             // 气泡，原选项按需查看。
             const queues = new Map();
@@ -1557,23 +1548,6 @@
             }
         }
 
-        async function fetchRunStatus(runId, attempts = 3) {
-            for (let attempt = 0; attempt < attempts; attempt += 1) {
-                try {
-                    const response = await canonicalRequest(
-                        `/runs/${encodeURIComponent(runId)}`);
-                    const payload = await response.json();
-                    if (payload && typeof payload.status === 'string') {
-                        return payload.status;
-                    }
-                } catch (_) { /* bounded retry below */ }
-                if (attempt < attempts - 1) {
-                    await new Promise((resolve) => setTimeout(resolve, 200));
-                }
-            }
-            return null;
-        }
-
         async function applyAuthoritativeStatus(threadId, runId, status) {
             const kind = window.C71SseStream?.terminalOutcome(status)
                 ?? (status === 'completed' ? 'completed'
@@ -1895,14 +1869,6 @@
                 return;
             }
             contentEl.textContent = rawText;
-        }
-
-        // A fresh EventSource starts replay at event 0. The active Run exposes
-        // the already-persisted visible prefix length (Python code points).
-        function skipPersistedDeltaPrefix(text, remaining) {
-            const chars = Array.from(text);
-            const skipped = Math.min(chars.length, Math.max(0, remaining));
-            return { text: chars.slice(skipped).join(''), remaining: remaining - skipped };
         }
 
         function setStreamingHint(hint, text) {
@@ -2558,7 +2524,7 @@
             });
         }
 
-        // 终态归档辅助（ 重构）：交互挂起会把一轮拆成多段助手消息、
+        // 终态归档辅助：交互挂起会把一轮拆成多段助手消息、
         // 各段留有局部流式元素；归档前先按"最后一条用户消息之后"清理同轮
         // 旧副本，再统一并入最后一条助手消息体内。
         function pruneTurnElements(selector) {
@@ -2578,15 +2544,6 @@
             const assistantNodes = elements.transcript.querySelectorAll('.message.is-assistant');
             const last = assistantNodes[assistantNodes.length - 1];
             return last ? last.querySelector('.message-body') : null;
-        }
-
-        // 思考时长展示：秒级取整，≥60 秒用"X 分 Y 秒"；无跨度不显示。
-        function formatThinkingDuration(durationMs) {
-            const ms = Number(durationMs) || 0;
-            if (ms <= 0) return '';
-            const total = Math.max(1, Math.round(ms / 1000));
-            if (total < 60) return `${total} 秒`;
-            return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
         }
 
         // Run 结束后将过程行并入最后一条助手消息。必须在 loadTranscript
@@ -3740,7 +3697,7 @@
                 // 让位，否则它会在稍后把 URL/activeThreadId 覆盖回旧线程。
                 if (state.activeThreadId) return;
                 const requested = new URL(window.location.href).searchParams.get('thread');
-                // 入口语义（用户裁定）：
+                // 入口语义：
                 // - 显式 ?thread=（且确实存在）→ 打开该会话（刷新恢复同路径）；
                 // - 未指定 → **新会话空态**，不自动选中最近或待回答的旧会话；
                 // 旧任务（含挂起交互）保留在历史列表里，点选历史即恢复。
@@ -3764,7 +3721,7 @@
                 const requiresLogin = showCanonicalError(error);
                 message.textContent = requiresLogin
                     ? '登录后可查看历史对话。'
-                    : '暂时无法连接。待部署入口接通后，可在这里查看历史对话。';
+                    : '暂时无法连接，请稍后重试。';
                 elements.threadList.append(message);
                 if (!requiresLogin) setConnection('error', '服务尚未连接');
                 // 面板显示自身错误态（收藏/草稿读取失败文案），避免打开后全空白。

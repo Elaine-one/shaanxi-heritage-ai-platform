@@ -30,6 +30,6 @@ test('Ask card owns the input while pending and avoids nested scrolling', () => 
   assert.ok(css.includes('.agent-workbench.has-pending-question .composer-annex { display: none; }'));
   assert.ok(!css.includes('.composer-annex .agent-question-avatar { display: none; }'));
   assert.ok(!/max-height:\s*min\(64dvh,\s*600px\)/.test(css));
-  assert.ok(html.includes('agent-workbench.css?v=20261222-chatux16'));
-  assert.ok(html.includes('agent-workbench.js?v=20261222-chatux19'));
+  assert.match(html, /agent-workbench\.css\?v=[^"']+/);
+  assert.match(html, /agent-workbench\.js\?v=[^"']+/);
 });

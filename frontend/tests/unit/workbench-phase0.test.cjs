@@ -14,6 +14,8 @@ const html = fs.readFileSync(
   path.join(root, 'frontend/pages/agent-workbench.html'), 'utf8');
 const planning = fs.readFileSync(
   path.join(root, 'frontend/js/pages/planning-draft.js'), 'utf8');
+const compact = fs.readFileSync(
+  path.join(root, 'frontend/js/pages/user/compact-planning.js'), 'utf8');
 
 test('thread history consumes next_cursor and exposes load-more', () => {
   assert.ok(html.includes('id="load-more-threads"'));
@@ -62,6 +64,7 @@ test('empty working-revision report blocker is suppressed until actionable', () 
 
 test('recovery details: network copy, report frame retry, hidden polling', () => {
   assert.ok(!js.includes('请稍后重试，请稍后重试'));
+  assert.ok(!compact.includes('请稍后重试，请稍后重试'));
   assert.ok(html.includes('id="report-panel-frame-state"'));
   assert.ok(html.includes('id="report-panel-retry"'));
   assert.ok(js.includes('function loadReportFrame('));

@@ -15,6 +15,12 @@
     // 与 compact-planning.css 中 .planning-compact-composer textarea 的
     // max-height 保持一致：到顶后不再增高，改为容器内滚动。
     const INPUT_MAX_HEIGHT = 168;
+    const conversationFormat = window.C71ConversationFormat;
+    const formatTime = conversationFormat.formatTime;
+    const rememberTranscriptOutputEnds = conversationFormat.rememberTranscriptOutputEnds;
+    const skipPersistedDeltaPrefix = conversationFormat.skipPersistedDeltaPrefix;
+    const formatThinkingDuration = conversationFormat.formatThinkingDuration;
+    const fetchRunStatus = conversationFormat.createFetchRunStatus(request);
     const state = { threadId: null, running: false, activeRunId: null, executionState: null, answeredQuestions: new Set(), pendingQuestionKey: null, sendMode: 'send' };
     const sessionState = window.C71Session?.createSessionState
         ? window.C71Session.createSessionState() : null;
@@ -84,15 +90,6 @@
     }
     let transcriptThreadId = null;
     const persistedOutputEnds = new Map();
-    function rememberTranscriptOutputEnds(messages, offsets = persistedOutputEnds) {
-        (messages || []).forEach(message => {
-            const runId = message?.run_id;
-            const outputEnd = Number(message?.provenance?.output_end);
-            if (!runId || !Number.isFinite(outputEnd) || outputEnd < 0) return;
-            const key = String(runId);
-            offsets.set(key, Math.max(offsets.get(key) || 0, outputEnd));
-        });
-    }
     const threads = { items: [], activeId: null };
     const $ = (id) => document.getElementById(id);
     const token = () => document.cookie.split(';').map(v => v.trim()).find(v => v.startsWith('csrftoken='))?.slice(10) || '';
@@ -105,7 +102,7 @@
             r = await fetch(api + path, { ...options, headers, credentials: 'include' });
         } catch (_) {
             // 与工作台同口径：网络中断给中文兜底。
-            throw new Error('暂时无法连接，请稍后重试，请稍后重试。');
+            throw new Error('暂时无法连接，请稍后重试。');
         }
         if (!r.ok) {
             let p = {}; try { p = await r.json(); } catch (_) {}
@@ -201,11 +198,6 @@
     }
 
     // ── 对话历史（与完整工作台同源，只读同一份 /threads）──────────
-    function formatTime(value) {
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime())) return '刚刚';
-        return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
-    }
 
     function renderThreads() {
         const list = $('planning-compact-thread-list');
@@ -356,13 +348,6 @@
             ? window.C71NoticeCopy.statusCopy(code)
             : '对话暂时无法继续，请稍后重试';
     }
-    // Python output_end counts Unicode code points; Array.from mirrors that
-    // when trimming replay deltas split across multiple SSE frames.
-    function skipPersistedDeltaPrefix(text, remaining) {
-        const chars = Array.from(text);
-        const skipped = Math.min(chars.length, Math.max(0, remaining));
-        return { text: chars.slice(skipped).join(''), remaining: remaining - skipped };
-    }
     // 流式渲染走统一管线（围栏悬置闭合、中文修复、受控块组件都在
     // AssistantMarkdown 内；非终稿 final:false）。节流器在共享库里，两页
     // 同一实现——本地不再维护副本。
@@ -399,14 +384,6 @@
         return '';
     }
 
-    // 思考时长展示（，与工作台同源）：秒级取整，≥60 秒用"X 分 Y 秒"。
-    function formatThinkingDuration(durationMs) {
-        const ms = Number(durationMs) || 0;
-        if (ms <= 0) return '';
-        const total = Math.max(1, Math.round(ms / 1000));
-        if (total < 60) return `${total} 秒`;
-        return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
-    }
 
     // 工具活动固定文案（与工作台同源）：只映射人类可读类别，不显示
     // 工具注册名等内部标识。
@@ -447,19 +424,6 @@
         if (!state.setSendMode) return;
         if (visible) state.setSendMode('stop');
         else if (!state.running) state.setSendMode('send');
-    }
-    async function fetchRunStatus(runId, attempts = 3) {
-        for (let attempt = 0; attempt < attempts; attempt += 1) {
-            try {
-                const response = await request(`/runs/${encodeURIComponent(runId)}`);
-                const payload = await response.json();
-                if (payload && typeof payload.status === 'string') return payload.status;
-            } catch (_) { /* bounded retry below */ }
-            if (attempt < attempts - 1) {
-                await new Promise((resolve) => setTimeout(resolve, 200));
-            }
-        }
-        return null;
     }
     async function applyAuthoritativeStatus(threadId, runId, status) {
         const kind = window.C71SseStream?.terminalOutcome(status)
@@ -956,7 +920,7 @@
             box.replaceChildren(); existing = []; transcriptThreadId = threadId;
             persistedOutputEnds.clear();
         }
-        rememberTranscriptOutputEnds(messages);
+        rememberTranscriptOutputEnds(messages, persistedOutputEnds);
         const queues = new Map();
         existing.forEach(node => {
             const key = `${node.dataset.transcriptRole || ''}\u0000${node.dataset.transcriptContent || ''}`;
