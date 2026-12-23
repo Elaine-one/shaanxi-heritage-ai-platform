@@ -8,11 +8,47 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from heritage_api.api.admin import auth_stats as admin_auth_stats
 from heritage_api.api.auth import account as auth_account
+from heritage_api.api.auth import captcha as auth_captcha
 from heritage_api.api.auth import password_reset as auth_password_reset
 from heritage_api.models import Heritage, News, Policy
 from heritage_api.creation_models import UserCreation
 from heritage_api.redis_utils import RedisClient
+
+
+class _MemoryRedis:
+    """进程内 Redis 替身：覆盖限流/验证码实际用到的命令与 TTL 语义。"""
+
+    def __init__(self):
+        self.store = {}
+        self.ttl = {}
+
+    def ping(self):
+        return True
+
+    def get(self, key):
+        return self.store.get(key)
+
+    def setex(self, key, ttl, value):
+        self.store[key] = str(value)
+        self.ttl[key] = ttl
+        return True
+
+    def incr(self, key):
+        value = int(self.store.get(key, 0)) + 1
+        self.store[key] = str(value)
+        return value
+
+    def expire(self, key, ttl):
+        self.ttl[key] = ttl
+        return key in self.store
+
+    def delete(self, *keys):
+        for key in keys:
+            self.store.pop(key, None)
+            self.ttl.pop(key, None)
+        return len(keys)
 
 
 class PublicContentPermissionTests(TestCase):
@@ -37,6 +73,14 @@ class PublicContentPermissionTests(TestCase):
         for endpoint in ("items", "news", "policies"):
             with self.subTest(endpoint=endpoint):
                 response = self.client.get(f"/api/{endpoint}/")
+                self.assertEqual(response.status_code, 200, response.content)
+        for endpoint, pk in (
+            ("items", self.heritage.pk),
+            ("news", self.news.pk),
+            ("policies", self.policy.pk),
+        ):
+            with self.subTest(endpoint=endpoint, detail=True):
+                response = self.client.get(f"/api/{endpoint}/{pk}/")
                 self.assertEqual(response.status_code, 200, response.content)
 
     def test_anonymous_writes_are_rejected_on_public_content(self):
@@ -79,6 +123,60 @@ class PublicContentPermissionTests(TestCase):
         self.assertEqual(self.client.patch(
             f"/api/admin/policies/{self.policy.pk}/", {"title": "管理员更新政策"}, format="json"
         ).status_code, 200)
+
+    def test_admin_content_full_crud_lifecycle(self):
+        self.client.force_authenticate(self.staff)
+        cases = (
+            ("items", Heritage, "/api/admin/items/",
+             {"name": "管理端新建项目", "category": "传统技艺", "level": "国家级",
+              "region": "西安市", "description": "新建说明"},
+             {"description": "管理员修订说明"}),
+            ("news", News, "/api/admin/news/",
+             {"title": "管理端新建资讯", "content": "资讯正文",
+              "publish_date": timezone.now().isoformat()},
+             {"title": "管理员修订资讯"}),
+            ("policies", Policy, "/api/admin/policies/",
+             {"title": "管理端新建政策", "content": "政策正文",
+              "issuing_authority": "测试机构",
+              "publish_date": timezone.localdate().isoformat()},
+             {"title": "管理员修订政策"}),
+        )
+        for label, model, endpoint, create_payload, patch_payload in cases:
+            with self.subTest(endpoint=label):
+                created = self.client.post(endpoint, create_payload, format="json")
+                self.assertEqual(created.status_code, 201, created.content)
+                pk = created.json()["id"]
+                self.assertTrue(model.objects.filter(pk=pk).exists())
+                detail = self.client.get(f"{endpoint}{pk}/")
+                self.assertEqual(detail.status_code, 200, detail.content)
+                updated = self.client.patch(
+                    f"{endpoint}{pk}/", patch_payload, format="json")
+                self.assertEqual(updated.status_code, 200, updated.content)
+                self.assertEqual(
+                    self.client.delete(f"{endpoint}{pk}/").status_code, 204)
+                self.assertFalse(model.objects.filter(pk=pk).exists())
+
+    def test_admin_content_crud_requires_staff(self):
+        user = User.objects.create_user(
+            username="content-normal", password="test-only-pass")
+        self.client.force_authenticate(user)
+        self.assertEqual(
+            self.client.post("/api/admin/items/", {
+                "name": "越权项目", "category": "传统技艺", "level": "国家级",
+                "region": "西安市", "description": "说明",
+            }, format="json").status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/admin/news/{self.news.pk}/", {"title": "越权修改"}, format="json"
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/admin/policies/{self.policy.pk}/").status_code, 403)
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.title, "权限测试政策")
 
 
 class CreationVisibilityTests(TestCase):
@@ -203,6 +301,80 @@ class AuthFailClosedTests(TestCase):
                     else:
                         response = api.post(path, payload, format="json")
                     self.assertEqual(response.status_code, 503, response.content)
+
+    @override_settings(DISABLE_LOGIN_RATE_LIMIT=False)
+    def test_redis_runtime_exception_returns_503(self):
+        redis = RedisClient()
+        redis.redis_client = mock.Mock()
+        redis.redis_client.ping.return_value = True
+        redis.redis_client.get.side_effect = RuntimeError("redis down")
+        api = APIClient()
+        with mock.patch.object(auth_account, "redis_client", redis):
+            response = api.post(
+                "/api/auth/login/", {"email": "user@example.com"}, format="json")
+        self.assertEqual(response.status_code, 503, response.content)
+
+    @override_settings(DISABLE_LOGIN_RATE_LIMIT=False)
+    def test_redis_normal_rate_limit_allows_then_returns_429(self):
+        redis = RedisClient()
+        redis.redis_client = _MemoryRedis()
+        api = APIClient()
+        cases = (
+            ("post", "/api/auth/login/", {"email": "user@example.com"}, 10),
+            ("post", "/api/auth/register/", {"email": "user@example.com"}, 10),
+            ("post", "/api/auth/request-password-reset/",
+             {"email": "user@example.com"}, 5),
+            ("get", "/api/auth/captcha/generate/", {}, 20),
+        )
+        with mock.patch.object(auth_account, "redis_client", redis), \
+             mock.patch.object(auth_password_reset, "redis_client", redis), \
+             mock.patch.object(auth_captcha, "redis_client", redis), \
+             mock.patch.object(auth_captcha, "generate_captcha",
+                               return_value=("AB12", mock.Mock(getvalue=lambda: b"png"))):
+            for method, path, payload, limit in cases:
+                with self.subTest(path=path):
+                    for _ in range(limit):
+                        response = (getattr(api, method)(path)
+                                    if method == "get"
+                                    else getattr(api, method)(path, payload, format="json"))
+                        self.assertNotIn(response.status_code, (429, 503), response.content)
+                    blocked = (api.get(path) if method == "get"
+                               else api.post(path, payload, format="json"))
+                    self.assertEqual(blocked.status_code, 429, blocked.content)
+
+    @override_settings(DISABLE_LOGIN_RATE_LIMIT=False)
+    def test_admin_login_uses_working_redis_rate_limit(self):
+        redis = RedisClient()
+        redis.redis_client = _MemoryRedis()
+        api = APIClient()
+        with mock.patch.object(admin_auth_stats, "redis_client", redis):
+            for _ in range(5):
+                response = api.post(
+                    "/api/admin/login/",
+                    {"username": "missing-admin", "password": "wrong"}, format="json")
+                self.assertEqual(response.status_code, 401, response.content)
+            blocked = api.post(
+                "/api/admin/login/",
+                {"username": "missing-admin", "password": "wrong"}, format="json")
+            self.assertEqual(blocked.status_code, 429, blocked.content)
+
+    @override_settings(DISABLE_LOGIN_RATE_LIMIT=False)
+    def test_login_success_with_working_redis_and_captcha(self):
+        user = User.objects.create_user(
+            username="redis-login", email="redis-login@example.com",
+            password="StrongPass1!",
+        )
+        redis = RedisClient()
+        redis.redis_client = _MemoryRedis()
+        redis.redis_client.setex("captcha:ck-ok", 300, "AB12")
+        api = APIClient()
+        with mock.patch.object(auth_account, "redis_client", redis):
+            response = api.post("/api/auth/login/", {
+                "email": user.email, "password": "StrongPass1!",
+                "captcha_key": "ck-ok", "captcha_value": "ab12",
+            }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIsNone(redis.redis_client.store.get("captcha:ck-ok"))
 
 
 @override_settings(
