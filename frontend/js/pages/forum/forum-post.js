@@ -1316,8 +1316,8 @@ class ForumPostManager {
     showError(message) {
         if (typeof NotificationManager !== 'undefined') {
             NotificationManager.error(message);
-        } else if (window.apiUtils && window.apiUtils.showErrorMessage) {
-            window.apiUtils.showErrorMessage('错误: ' + message);
+        } else if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
+            window.Notify.showErrorMessage('错误: ' + message);
         } else {
             alert('错误: ' + message);
         }

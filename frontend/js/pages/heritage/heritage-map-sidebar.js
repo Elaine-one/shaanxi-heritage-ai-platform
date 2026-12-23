@@ -554,12 +554,12 @@ async function toggleCollection(itemId, event) {
 // 标签系统和旅游规划功能相关代码已移除
 
 /**
- * 使用全局api-utils中的showErrorMessage函数
+ * 使用 utils/notify.js 暴露的错误提示函数
  * @param {string} message 错误消息
  */
 function showErrorMessage(message) {
-    if (window.apiUtils && window.apiUtils.showErrorMessage) {
-        window.apiUtils.showErrorMessage(message, 'heritage-preview');
+    if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
+        window.Notify.showErrorMessage(message, 'heritage-preview');
     } else {
         // 回退到原有实现
         const previewElement = document.getElementById('heritage-preview');

@@ -52,10 +52,10 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-// 使用全局api-utils中的showErrorMessage函数
+// 使用 utils/notify.js 暴露的错误提示函数
 function showErrorMessage(message) {
-    if (window.apiUtils && window.apiUtils.showErrorMessage) {
-        window.apiUtils.showErrorMessage(message, 'heritage-detail-container');
+    if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
+        window.Notify.showErrorMessage(message, 'heritage-detail-container');
     } else {
         // 回退到原有实现
         const detailContainer = document.querySelector('.heritage-detail-container');

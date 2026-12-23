@@ -1,7 +1,7 @@
 const escapeHtml = (value) => Sanitizer.escapeText(value);
 const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
 
-// API会通过apiUtils在DOMContentLoaded事件中自动初始化
+// API由 core/api.js 在加载时初始化
 // 此处无需额外初始化
 
 // 分页变量
@@ -47,7 +47,9 @@ async function initPage() {
         initMap(data);
     } catch (error) {
         console.error('页面初始化失败:', error);
-        window.apiUtils.showErrorMessage('加载数据失败，请刷新页面重试');
+        if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
+            window.Notify.showErrorMessage('加载数据失败，请刷新页面重试');
+        }
     }
 }
 
@@ -75,7 +77,7 @@ function updateCurrentDate() {
     }
 }
 
-// 使用全局api-utils中的showErrorMessage函数
+// 使用 utils/notify.js 暴露的错误提示函数
 
 /**
  * 加载非遗数据

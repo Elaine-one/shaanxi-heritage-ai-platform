@@ -1,4 +1,4 @@
-// API会通过apiUtils在DOMContentLoaded事件中自动初始化
+// API由 core/api.js 在加载时初始化
 // 此处无需额外初始化
 
 // 请求缓存对象
@@ -164,10 +164,10 @@ function updateCurrentDate() {
 // 显示错误消息
 function showErrorMessage(message) {
     // 使用公共API工具模块显示错误消息
-    if (window.apiUtils) {
-        window.apiUtils.showErrorMessage(message, 'heritage-list');
+    if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
+        window.Notify.showErrorMessage(message, 'heritage-list');
     } else {
-        // 兼容处理：如果apiUtils模块未加载，使用原始方法
+        // 兼容处理：如果 notify.js 未加载，使用原始方法
         const listContainer = document.getElementById('heritage-list');
         if (listContainer) {
             listContainer.innerHTML = `<div class="error-message">${message}</div>`;

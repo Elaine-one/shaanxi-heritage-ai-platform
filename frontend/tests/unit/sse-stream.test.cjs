@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '../../..');
 
 function loadHelpers() {
   const source = fs.readFileSync(
-    path.join(root, 'frontend/js/core/sse-stream.js'), 'utf8');
+    path.join(root, 'frontend/js/shared/sse-stream.js'), 'utf8');
   const windowObject = {};
   vm.runInNewContext(source, { window: windowObject, globalThis: windowObject });
   assert.ok(windowObject.C71SseStream, 'shared SSE helpers must load');
