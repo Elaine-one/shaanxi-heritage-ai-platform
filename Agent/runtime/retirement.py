@@ -27,7 +27,7 @@ from Agent.core.contracts import ErrorCode, EventType, RunStatus, ThreadStatus
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.immutable import unfreeze_json
 from .checkpoint import checkpoint_thread_id, execution_scope
-from .completion import decode_completion
+from Agent.core.contracts.completion import decode_completion
 
 _LOG = logging.getLogger(__name__)
 

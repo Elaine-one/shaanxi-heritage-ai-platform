@@ -3,7 +3,7 @@ import json
 from contextlib import contextmanager
 from Agent.core.contracts.errors import HarnessRuntimeError
 
-from Agent.runtime.execution_archive import (ArchiveAudit, ArchiveHead, ArchivePage, EMPTY_DIGEST,
+from Agent.core.contracts.execution_archive import (ArchiveAudit, ArchiveHead, ArchivePage, EMPTY_DIGEST,
     archive_error, forbidden, encode_entries, entry_digest, chain, validate_metadata)
 
 

@@ -20,7 +20,7 @@ from Agent.bootstrap.dev_server import build_dev_composition_async, close_dev_co
 from Agent.core.contracts import RunStatus
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.infrastructure.local_environment import load_local_dev_environment
-from Agent.runtime.completion import decode_completion
+from Agent.core.contracts.completion import decode_completion
 from Agent.runtime.types import ResumeInteractionCommand, StartRunCommand
 from Agent.tests.support import e2e_support as support
 from Agent.threads.models import ThreadMetadata

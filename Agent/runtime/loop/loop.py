@@ -50,7 +50,7 @@ from ..model import RuntimeModel
 from ..auxiliary_model import AuxiliaryUsage
 from ..model_accounting import ModelUsageReceipts
 from ..stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
-from ..execution_archive import ARCHIVE_REASONS
+from Agent.core.contracts.execution_archive import ARCHIVE_REASONS
 from ..tools import ToolExecutor
 from ..types import InteractionRequest
 
@@ -285,7 +285,7 @@ class ControlledLoop:
             )
 
     def _require_archive(self, snapshot, config):
-        from ..execution_archive import ARCHIVE_VERSION, archive_error
+        from Agent.core.contracts.execution_archive import ARCHIVE_VERSION, archive_error
         values = dict(getattr(snapshot, "values", None) or {})
         marker = values.get("execution_archive_version")
         if marker is None:

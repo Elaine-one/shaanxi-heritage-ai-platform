@@ -12,13 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 from Agent.core.contracts import EventType, RuntimeEvent, RuntimeEventStore, utc_now
+from Agent.core.contracts.events import project_done_once
 
-__all__ = ["RuntimeEventProjector"]
-
-
-def project_done_once(projector, *, run_id, thread_id, payload=None):
-    """Completion projection belongs after its owner has committed success."""
-    return projector.emit(run_id=run_id, thread_id=thread_id, type=EventType.DONE, payload=payload or {})
+__all__ = ["RuntimeEventProjector", "project_done_once"]
 
 
 class RuntimeEventProjector:

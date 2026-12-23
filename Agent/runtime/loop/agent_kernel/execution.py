@@ -36,7 +36,7 @@ from Agent.runtime.tool_cache import VERSIONED_READ_TOOLS
 from Agent.runtime.tool_journal import call_fingerprint, journal_error
 from Agent.runtime.tools import ToolResult
 
-from Agent.runtime.execution_archive import ARCHIVE_VERSION, archive_error
+from Agent.core.contracts.execution_archive import ARCHIVE_VERSION, archive_error
 from ..model_history import history_from_state
 from ..support import (
     _deadline,

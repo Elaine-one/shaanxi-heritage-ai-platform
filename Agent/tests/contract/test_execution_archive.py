@@ -8,7 +8,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from Agent.core.contracts import ContextOutput, EventType, InMemoryRuntimeEventStore, RunStatus, for_testing
 from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor, HarnessRuntimeError
 from Agent.runtime.model import ToolCallRequest
-from Agent.runtime.execution_archive import InMemoryExecutionArchive, archive_error, chain, EMPTY_DIGEST, entry_digest, validate_metadata
+from Agent.core.contracts.execution_archive import InMemoryExecutionArchive, archive_error, chain, EMPTY_DIGEST, entry_digest, validate_metadata
 from Agent.runtime.run_context import ExecutionHistoryReader
 from Agent.runtime.tool_journal import InMemoryToolExecutionJournal
 from Agent.runtime.loop.loop import checkpoint_thread_id

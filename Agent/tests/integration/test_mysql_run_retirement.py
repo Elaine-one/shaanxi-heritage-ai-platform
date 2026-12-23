@@ -16,7 +16,7 @@ from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, 
 from Agent.runtime.checkpoint import (checkpoint_thread_id, execution_scope,
                                        open_sqlite_checkpointer)
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.runtime.completion import encode_completion
+from Agent.core.contracts.completion import encode_completion
 from Agent.runtime.model import ToolCallRequest
 from Agent.tools.execution_history import build_execution_history_reader
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness

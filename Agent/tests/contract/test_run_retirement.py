@@ -6,10 +6,10 @@ import pytest
 
 from Agent.core.contracts import (ErrorCode, EventType, InMemoryRuntimeEventStore,
                                   RunStatus, RuntimeEvent)
-from Agent.runtime.completion import encode_completion, reconcile_completion
+from Agent.core.contracts.completion import encode_completion, reconcile_completion
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.events import RuntimeEventProjector
-from Agent.runtime.execution_archive import InMemoryExecutionArchive
+from Agent.core.contracts.execution_archive import InMemoryExecutionArchive
 from Agent.runtime.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
                                       RunRetirementCoordinator, SiteCounts, SiteMarker,
                                       retirement_error)

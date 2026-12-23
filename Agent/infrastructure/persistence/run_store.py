@@ -116,7 +116,7 @@ def _row_to_run(row) -> PersistedRun:
 
 def _insert(cur, run: PersistedRun) -> None:
     if run.completion_event is not None:
-        from Agent.runtime.completion import decode_completion
+        from Agent.core.contracts.completion import decode_completion
         if run.status is not RunStatus.COMPLETED:
             raise ValueError("Completion intent requires completed state")
         decode_completion(run.completion_event)
@@ -322,7 +322,7 @@ class MySqlRunStore:
         sets = ["status = %s", "updated_at = %s"]
         params: list = [target_status.value, utc_now().isoformat()]
         if completion_event is not _UNSET:
-            from Agent.runtime.completion import decode_completion
+            from Agent.core.contracts.completion import decode_completion
             if target_status is not RunStatus.COMPLETED or completion_event is None:
                 raise ValueError("Completion intent requires completed state")
             decode_completion(completion_event)

@@ -68,3 +68,8 @@ class RuntimeEvent(BaseModel):
     def with_event_id(self, event_id: int) -> "RuntimeEvent":
         """返回分配了 ``event_id`` 的事件副本（保持不可变语义）。"""
         return self.model_copy(update={"event_id": event_id})
+
+
+def project_done_once(projector, *, run_id: str, thread_id: str, payload: dict | None = None):
+    """Completion projection belongs after its owner has committed success."""
+    return projector.emit(run_id=run_id, thread_id=thread_id, type=EventType.DONE, payload=payload or {})

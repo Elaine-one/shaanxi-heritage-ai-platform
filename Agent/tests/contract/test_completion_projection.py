@@ -26,7 +26,7 @@ def test_completion_event_is_atomic_in_the_event_owner():
 
 
 def test_v2_resume_kind_roundtrip_and_v1_compat():
-    from Agent.runtime.completion import decode_completion, encode_completion
+    from Agent.core.contracts.completion import decode_completion, encode_completion
 
     encoded = encode_completion({"business_outcome": "incomplete",
                                  "resume_kind": "planning_continue"})
@@ -42,7 +42,7 @@ def test_v2_resume_kind_roundtrip_and_v1_compat():
     '{"version":1,"payload":{"assessment":5}}',
     '{"version":2,"payload":{"resume_kind":"bogus"}}'])
 def test_invalid_completion_receipt_does_not_produce_success(bad):
-    from Agent.runtime.completion import decode_completion
+    from Agent.core.contracts.completion import decode_completion
     with pytest.raises(HarnessRuntimeError) as error:
         decode_completion(bad)
     assert error.value.error.details["reason"] == "completion_receipt_invalid"
@@ -108,7 +108,7 @@ def test_legacy_completed_run_does_not_invent_a_receipt():
 
 @pytest.mark.parametrize("status", [RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.WAITING_FOR_USER])
 def test_noncompleted_state_cannot_be_upgraded_by_a_completion_receipt(status):
-    from Agent.runtime.completion import encode_completion, reconcile_completion
+    from Agent.core.contracts.completion import encode_completion, reconcile_completion
     from Agent.runtime import RuntimeEventProjector
     shared, run = prepared()
     row = replace(run, status=status, completion_event=encode_completion({"business_outcome": "saved"}))

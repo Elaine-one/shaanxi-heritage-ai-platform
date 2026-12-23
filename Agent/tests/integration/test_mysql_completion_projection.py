@@ -14,7 +14,7 @@ from Agent.api_v1 import CanonicalDeps, create_app
 from Agent.core.contracts import EventType, RunStatus, RuntimeEvent
 from Agent.infrastructure.persistence.event_store import MySqlRuntimeEventStore
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.completion import encode_completion
+from Agent.core.contracts.completion import encode_completion
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.fixtures.completion_recovery_worker import PAYLOAD, harness
 from Agent.tests.integration.test_mysql_report_operations import state

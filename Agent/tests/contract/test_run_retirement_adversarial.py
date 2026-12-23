@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from Agent.core.contracts import RunStatus
-from Agent.runtime.execution_archive import ArchivePage, InMemoryExecutionArchive
+from Agent.core.contracts.execution_archive import ArchivePage, InMemoryExecutionArchive
 from Agent.runtime.retirement import (InMemoryRetirementLedger, InMemoryRetirementSite,
                                       RetirementRecord, SiteCounts, SiteMarker,
                                       retirement_error)

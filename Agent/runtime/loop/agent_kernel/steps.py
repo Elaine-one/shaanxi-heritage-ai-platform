@@ -732,7 +732,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         history_now = working.get("model_history") or []
         archived = sync_execution_archive(ctx, working, history_now)
         if archived > len(history_now):
-            from Agent.runtime.execution_archive import archive_error
+            from Agent.core.contracts.execution_archive import archive_error
 
             raise archive_error("archive_ahead")
         updates: dict[str, Any] = {}
@@ -1369,7 +1369,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         archived = sync_execution_archive(ctx, state,
                                           state.get("model_history") or [])
         if archived > len(state.get("model_history") or []):
-            from Agent.runtime.execution_archive import archive_error
+            from Agent.core.contracts.execution_archive import archive_error
 
             raise archive_error("archive_ahead")
         # 阶段回执：协议版本

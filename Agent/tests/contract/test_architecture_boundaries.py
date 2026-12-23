@@ -89,17 +89,16 @@ def _importfrom_targets(path: Path, prefix: str) -> set[str]:
     return found
 
 
-#: infrastructure→runtime 已登记例外（4 文件 9 条 ImportFrom，全部为
-#: 持久化 DTO/值模型/常量/校验器——阶段三遗留，见审计 13 号 D1）。
+#: infrastructure→runtime 已登记例外（2 文件 4 条 ImportFrom，全部为
+#: 持久化 DTO/值模型/常量/校验器——阶段三遗留，见审计 13 号 D1；
+#: completion/execution_archive 两模块已于第四阶段下沉 core/contracts，
+#: 对应 5 条边与 execution_archive_store 条目随之清零收缩）。
 #: 守卫只拦"超出白名单的新增边"；例外边被下沉清零后请同步收缩白名单。
 INFRA_RUNTIME_EXCEPTIONS = {
-    "infrastructure/persistence/execution_archive_store.py":
-        {"Agent.runtime.execution_archive"},
     "infrastructure/persistence/retirement_store.py":
         {"Agent.runtime.retirement"},
     "infrastructure/persistence/run_store.py": {
         "Agent.runtime.run_lifecycle", "Agent.runtime.types",
-        "Agent.runtime.completion",
     },
     "infrastructure/persistence/thread_deletion_store.py":
         {"Agent.runtime.thread_deletion"},

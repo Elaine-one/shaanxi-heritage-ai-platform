@@ -55,7 +55,7 @@ from .interaction_batch import answer_hash, render_answer_for_model
 from .transcript_output import persist_failure_notice, persist_visible_output
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector
-from .completion import encode_completion, reconcile_completion
+from Agent.core.contracts.completion import encode_completion, reconcile_completion
 from .loop import ControlledLoop
 from .model import RuntimeModel
 from .source_projection import emit_sources_event

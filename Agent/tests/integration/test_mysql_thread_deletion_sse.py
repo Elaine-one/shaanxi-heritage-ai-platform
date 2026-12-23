@@ -13,7 +13,7 @@ from Agent.core.contracts import EventType, RunStatus, RuntimeEvent
 from Agent.api_v1.app import create_app
 from Agent.api_v1.deps import CanonicalDeps
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
-from Agent.runtime.completion import encode_completion
+from Agent.core.contracts.completion import encode_completion
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness
 from Agent.tests.integration.test_mysql_report_operations import state  # noqa: F401
