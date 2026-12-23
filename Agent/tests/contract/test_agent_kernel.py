@@ -34,14 +34,11 @@ from Agent.core.contracts import (
 from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
 from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.loop.agent_kernel import (
-    AgentStepsMiddleware,
-    AskInterceptMiddleware,
     KernelContext,
     ToolDelegateMiddleware,
     build_agent_loop_graph,
 )
 from Agent.runtime.loop.agent_state import initial_agent_state
-from Agent.runtime.loop.agent_kernel.adapter import RuntimeModelChatAdapter
 
 from _runtime_fakes import FakeModel, make_tool, tool_call
 
@@ -81,7 +78,7 @@ def _events(store, run_id="r1"):
 
 
 class TestPlanningBudgetAtModelCallBoundary:
-    """预算档位分段验证（真机 2026-11-07 复核）。
+    """预算档位分段验证。
 
     用受控模型桩在**模型调用边界**读取实际 budget：同一未完成规划会话的
     两种请求，预置规划档只在「上一 Run 预算收尾后的继续」生效；转问普通
@@ -729,7 +726,7 @@ class TestAskSuspendResume:
         """咨询类 Ask 恢复只保留防重复研究一句（不引导建稿/改稿）。
 
         Ask 也用于咨询、报告澄清——挂起前没有规划活动时，恢复注记不得把
-        对话引导成 read_working_draft/start_planning（真机 2026-11-07 复核）。
+        对话引导成 read_working_draft/start_planning。
         """
         model = FakeModel([
             ModelResponse(content="想先确认方向", request_interaction=True,
@@ -1165,7 +1162,7 @@ class TestReceiptBasedCompletion:
             ModelResponse(content="", done=True, token_usage=1),
         ])
         graph, adapter, ctx, store = _make_kernel(model, tools=[make_tool("update_activity", edit)])
-        final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+        asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
         visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
                           if e.type is EventType.CONTENT_DELTA)
         assert "已把第2天调整为轻松参观" in visible
@@ -1174,8 +1171,6 @@ class TestReceiptBasedCompletion:
 class TestPlanningSaveWrapup:
     def test_successful_edit_clears_stale_other_edit_failure_streak(self):
         """最后一次编辑成功即已保存，不得被先前其它编辑工具的失败计数反判。"""
-        from dataclasses import replace
-
         async def fail_update(**kwargs):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="字段不合法")
@@ -1209,8 +1204,6 @@ class TestPlanningSaveWrapup:
 
     def test_complete_save_keeps_tools_available_for_incremental_refinement(self):
         """保存不结束执行：完整覆盖后仍允许研究/继续编辑，不隐藏工具。"""
-        from dataclasses import replace
-
         saved, refined, research_calls = [], [], []
 
         async def save_replace(**kwargs):
@@ -1250,8 +1243,6 @@ class TestPlanningSaveWrapup:
 
     def test_edit_after_complete_save_executes_without_hidden_tools(self):
         """完整保存后的下一轮编辑仍正常执行并产生新版本。"""
-        from dataclasses import replace
-
         update_calls = []
 
         async def save_replace(**kwargs):
@@ -1368,8 +1359,6 @@ class TestWallClockGateBehavior:
     """墙钟收尾闸门：剩余不足安全下限不发起下一次模型调用；余量偏紧时压低输出上限。"""
 
     def test_near_deadline_stops_before_model_and_keeps_saved_write_notice(self):
-        from datetime import datetime, timedelta, timezone
-
         model = FakeModel([ModelResponse(content="不应被调用", done=True)])
         graph, adapter, ctx, store = _make_kernel(model)
         state = initial_agent_state(user_input="继续完善行程", deadline_seconds=10)

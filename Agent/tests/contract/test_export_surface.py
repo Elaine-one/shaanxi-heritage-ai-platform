@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """导出面完整性守卫。
 
-``Agent.runtime`` 自本批次起改为惰性 ``__getattr__`` 导出：未登记的名字
+``Agent.runtime`` 使用惰性 ``__getattr__`` 导出：未登记的名字
 从「包导入期的 ImportError」变为「访问时的 AttributeError」。为避免惰性化
 把问题推迟到请求期，本守卫遍历各包 ``__all__`` 逐个取值，缺名即红。
 

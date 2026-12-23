@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""回放工具执行契约（，方案 §8.1）。
+"""回放工具执行契约。
 
 锁定：
 1. **只读工具走 fixture 回放**：命中返回录制结果、**不触发真实读工具**；
@@ -24,7 +24,6 @@ from Agent.runtime.errors import HarnessRuntimeError
 from Agent.runtime.model import ToolCallRequest
 from Agent.runtime.replay import (
     EXPLICIT_WRITE_TOOLS,
-    READ_ONLY_TOOL_ALLOWLIST,
     ReplayToolExecutor,
     assert_scenario_labels_match,
     is_read_only_tool,

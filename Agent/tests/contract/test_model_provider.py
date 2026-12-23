@@ -1154,7 +1154,6 @@ class TestStreamingProtocol:
 
     async def test_thinking_deltas_route_to_callback_not_content(self):
         """思考增量走 on_thinking_delta 回调，**不进 content 聚合**。"""
-        events = []
         async def gen():
             yield ModelStreamThinkingDelta(text="思考一")
             yield ModelStreamThinkingDelta(text="思考二")
@@ -1862,7 +1861,7 @@ class TestProviderRuntimeModelAdapter:
         response = await model.step(self._model_request())
         assert response.request_interaction is False
 
-    # ── T3 批量形态（真实参数容器：ModelToolCall 冻结成 mappingproxy） ──
+    # ── 批量形态（真实参数容器：ModelToolCall 冻结成 mappingproxy） ──
 
     async def test_ask_user_batch_questions_become_interaction(self):
         """批量题在**生产参数形态**下必须被识别为交互。

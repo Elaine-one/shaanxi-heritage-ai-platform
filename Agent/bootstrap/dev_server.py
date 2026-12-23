@@ -315,11 +315,10 @@ def _validate_verify_url(url: str) -> None:
 def _assert_no_running_loop() -> None:
     """同步资源入口的安全前提：当前没有运行中的事件循环。
 
- 同步路径无法 ``await`` ``aclose``——在运行中的事件循环内装配一旦
- 失败，局部创建的 HTTP 客户端将无人持有且无法关闭（C3.6 确认的泄漏
- 形态）。因此同步入口在此 fail-closed（在创建任何资源之前），异步
- 调用方必须改用 ``build_dev_composition_async`` /
- ``close_dev_composition_async``。
+    同步路径无法 ``await`` ``aclose``；在运行中的事件循环内装配失败
+    会使局部 HTTP 客户端无法关闭。因此同步入口在创建任何资源之前
+    fail-closed，异步调用方必须改用 ``build_dev_composition_async`` /
+    ``close_dev_composition_async``。
  """
     try:
         asyncio.get_running_loop()
@@ -731,12 +730,11 @@ def build_dev_composition(env: dict[str, str] | None = None):
 
 
 async def build_dev_composition_async(env: dict[str, str] | None = None):
-    """按 dev 环境装配 canonical 组合根（异步入口，）。
+    """按 dev 环境装配 canonical 组合根（异步入口）。
 
- fail-closed 校验与装配顺序与 :func:`build_dev_composition` 一致；
- 差异仅在资源失败路径——局部创建的 HTTP 客户端经
- ``await http_client.aclose()`` **在本函数内真正关闭**（C3.6 缺陷
- 修正：不再跳过、不依赖调用方取得未返回的局部对象）。
+    fail-closed 校验与装配顺序与 :func:`build_dev_composition` 一致；
+    差异仅在资源失败路径——局部创建的 HTTP 客户端经
+    ``await http_client.aclose()`` 在本函数内真正关闭。
 
  返回 ``(app, composition, http_client)``；成功后 ownership 交调用方，
  退出时必须 ``await close_dev_composition_async(composition,
@@ -916,10 +914,9 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
 def _close_http_client_sync(client: httpx.AsyncClient) -> None:
     """同步上下文关闭 ``httpx.AsyncClient``。
 
- 运行中的事件循环内**抛出**（fail-closed，C3.7 修正：不再静默跳过
- ——跳过即泄漏）。C3.7.1 起同步 :func:`close_dev_composition` 在
- 入口处即断言无运行中事件循环（零部分清理），loop 内不会到达此处；
- 保留本断言作为内部函数自身的安全前提（直接调用者仍受保护）。
+    运行中的事件循环内抛出（fail-closed，避免静默跳过造成连接泄漏）。
+    同步 :func:`close_dev_composition` 在入口处即断言无运行中事件循环；
+    保留本断言作为直接调用者的安全前提。
  """
     _assert_no_running_loop()
     asyncio.run(client.aclose())
@@ -929,11 +926,10 @@ def close_dev_composition(composition, http_client: httpx.AsyncClient) -> None:
     """退出清理（同步入口，幂等可重复）。
 
  **仅适用于没有运行中事件循环的上下文**（同步嵌入调用方）：
- 入口处在执行**任何部分清理之前**断言当前无运行中的事件循环，命中
- 即抛 :class:`DevServerConfigError`——否则会出现"组合根已关闭、
- HTTP 客户端未关闭"的半完成状态（C3.7 曾把该形态当"stderr 警告后
- 返回"处理，C3.7.1 修正为零清理 fail-closed）。异步调用方必须改用
- :func:`close_dev_composition_async`。
+    入口处在执行任何部分清理之前断言当前无运行中的事件循环，命中
+    即抛 :class:`DevServerConfigError`，避免出现"组合根已关闭、
+    HTTP 客户端未关闭"的半完成状态。异步调用方必须改用
+    :func:`close_dev_composition_async`。
 
  通过入口断言后，连接池与 HTTP 客户端各自兜底释放：任一清理失败不
  掩盖调用方正在传播的原始异常，也不阻断其余清理项（仅向 stderr 输出

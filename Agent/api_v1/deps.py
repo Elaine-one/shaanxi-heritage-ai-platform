@@ -67,9 +67,7 @@ class CanonicalDeps:
     # 经此取检索器），harness 从自己的依赖包读。默认 None = 知识能力未
     # 装配（工具如实返回 KNOWLEDGE_DEGRADED，不伪造空结果）。
     #
-    # 两处依赖形状不同（本容器 vs HarnessDependencies），装配时不要只注入
-    # 其中一个；回归守卫见
-    # ``test_knowledge_capability.py::test_canonical_deps_declares_the_field``。
+    # 两处依赖形状不同（本容器 vs HarnessDependencies），装配时两处都要注入。
     knowledge_retrieval: Any = None
     report_service: Any = None  # 报告交付服务；HTTP 报告路由与工具共用
     # 工作稿读模型的地点归属来源：生产组合根必须注入，否则

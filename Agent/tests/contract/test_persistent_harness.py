@@ -2095,7 +2095,7 @@ def test_research_digest_provider_wires_from_constructor_store():
 
 
 def test_ask_resume_tool_surface_through_harness():
-    """Ask 恢复入口的实际工具面（真机 2026-11-07 复核）。
+    """Ask 恢复入口的实际工具面。
 
     经 Harness 挂起→恢复现场，捕获恢复后模型请求的真实 allowed_tools：
     普通规划 Ask 回答不再按措辞剥离报告工具（模型自主决定是否使用，工具

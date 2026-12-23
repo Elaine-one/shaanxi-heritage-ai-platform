@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""上一轮独立审查确认的测试缺口补齐（P6-a）。
+"""链式编辑、停止文案与复合请求事实交付的回归覆盖。
 
 覆盖：
 1. 真实工具 + 内核的同批链式编辑（非 fake 工具桩）。
@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
-from Agent.core.contracts import InMemoryRuntimeEventStore, ErrorCode, for_testing
+from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
 from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor

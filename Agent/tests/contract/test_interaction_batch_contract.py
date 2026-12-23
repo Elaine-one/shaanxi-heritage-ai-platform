@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-""" 多问题批量交互契约。
+"""多问题批量交互契约。
 
-锁定（方案 §6）：
+锁定：
 1. ``questions[]`` 字段冻结（``id/prompt/options/multi_select/allow_free_text
  /field``）；未知字段/缺 id/空正文/重复 id/超每批上限 → 整批拒绝；
 2. 单题兼容：``questions`` 为空时合成 ``q1``（旧单题现场），**不是**默认作答；

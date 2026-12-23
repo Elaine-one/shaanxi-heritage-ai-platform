@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""回放模型层契约（，方案 §8.1）。
+"""回放模型层契约。
 
 锁定：
 1. ``ReplayModel`` **包装最内层**：``measure_input`` 委托内层（估算口径
@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 import pytest
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""本地开发启动入口契约测试（；C3.6 故障边界；C3.7 异步资源生命周期）。
+"""本地开发启动入口契约测试（fail-closed 边界；异步资源生命周期）。
 
 只测接缝逻辑（fail-closed 校验、工厂路径解析、组合根参数透传）；
 MySQL 全链路已由 integration e2e 覆盖，本文件不连真实数据库/Django。
@@ -700,9 +700,7 @@ class TestCloseDevComposition:
         assert "http_client.aclose" in captured.err
 
     def test_sync_client_close_fails_closed_inside_running_loop(self):
-        """ 修正：运行中的事件循环内同步关闭必须显式失败——
- C3.6 曾把"静默跳过、client 未关闭"断言为通过（错误契约已删除），
- 跳过即泄漏，不得伪装资源已释放。"""
+        """运行中的事件循环内同步关闭必须显式失败，不得伪装资源已释放。"""
         closed = {"flag": False}
 
         class _Client:
@@ -720,11 +718,9 @@ class TestCloseDevComposition:
 
     def test_sync_close_inside_loop_fails_closed_before_any_cleanup(
             self, capsys):
-        """.1 修正：loop 内误用同步 close_dev_composition 必须
- 在执行任何部分清理之前 fail-closed——C3.7 曾把"组合根已关闭 +
- client 未关闭 + stderr 警告后返回"断言为通过（半完成状态的错误
- 契约）。现契约：直接抛出、两个资源均未触碰；调用方随后用异步
- 入口在同一事件循环内真正完成清理。"""
+        """loop 内误用同步 close_dev_composition 必须在任何部分清理前
+ fail-closed：直接抛出、两个资源均未触碰；调用方随后用异步入口
+ 在同一事件循环内完成清理。"""
         calls = []
         composition = _FakeComposition(calls)
         client = _FakeAsyncClient(calls)
@@ -1204,8 +1200,7 @@ def _patch_async_env(monkeypatch, *, composition_calls=None,
 
 
 class TestSyncEntrypointsRejectRunningLoop:
-    """同步入口在运行中的事件循环内零资源 fail-closed——
- C3.6 的"静默跳过"泄漏形态从源头堵死。"""
+    """同步入口在运行中的事件循环内零资源 fail-closed，避免静默跳过造成泄漏。"""
 
     def test_sync_build_rejects_running_loop_before_creating_client(
             self, monkeypatch):
@@ -1242,7 +1237,7 @@ class TestAsyncBuildResourceLifecycle:
         async def _scenario():
             with pytest.raises(RuntimeError, match="组合根装配失败"):
                 await build_dev_composition_async(_BASE_ENV)
-            # 失败后 client 已真正关闭（C3.6 缺陷反例的修复态）
+            # 失败后 client 已真正关闭
             assert created_clients and created_clients[0].closed is True
             _assert_no_pending_tasks()
 
