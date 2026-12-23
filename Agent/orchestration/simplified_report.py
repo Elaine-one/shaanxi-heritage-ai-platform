@@ -1048,6 +1048,13 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
     return result
 
 
+def _collect_heritage_and_route_refs(plan, records, route_rows):
+    """汇总报告所需非遗项目事实、被引用研究记录与已核实路线记录。"""
+    heritage_facts, referenced_observations, verified_route_records = (
+        _collect_heritage_and_route_refs(plan, records, route_rows))
+    return heritage_facts, referenced_observations, verified_route_records
+
+
 def build_trip_facts(plan_payload: dict, research_records) -> dict:
     """轻量只读聚合：晚数/住宿确认/路线可信度；不持久化、不推断住宿城市。"""
     plan = ActivityPlan.from_payload(plan_payload)

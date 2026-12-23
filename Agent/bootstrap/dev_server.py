@@ -575,6 +575,53 @@ def _favorites_url_from_verify_url(verify_url: str) -> str:
     return verify_url[: -len(marker)] + "/agent-auth/favorites/"
 
 
+def _dev_tool_executor(
+    composition_ref, planning_store_ref, graph_read, travel_read, mcp_read,
+    rag_read, web_research, travel_generation, skill_loader, tool_catalog,
+):
+    """同步/异步启动入口共用的工具执行器装配（工具清单与 executor 绑定）。"""
+    return ToolExecutor(
+        [
+            build_start_planning_tool(
+                lambda: planning_store_ref[0] if planning_store_ref else None,
+                working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
+            ),
+            build_update_draft_tool(
+                lambda: planning_store_ref[0] if planning_store_ref else None,
+                working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
+            ),
+            build_favorites_tool(),
+            *(capture_research_tool(tool, lambda: composition_ref[0])
+              for tool in (*graph_read.tools,
+                           *travel_read.tools, *mcp_read.tools,
+                           *rag_read.tools,
+                           *web_research.tools)),
+            build_research_reader(lambda: composition_ref[0]),
+            build_conversation_history_reader(lambda: composition_ref[0]),
+            build_execution_history_reader(),
+            # 读回工具：组合根惰性解析（composition_ref 装配后
+            # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
+            build_read_spill_tool(
+                lambda: getattr(composition_ref[0], "spill_store", None)
+                if composition_ref else None),
+            build_load_skill_tool(skill_loader),
+            build_search_tools_tool(tool_catalog),
+            build_read_working_draft_tool(
+                lambda: composition_ref[0] if composition_ref else None,
+                _working_place_scope_provider(composition_ref),
+                _working_report_readiness_provider(composition_ref)),
+            *build_edit_working_draft_tools(
+                lambda: composition_ref[0] if composition_ref else None,
+                _working_place_scope_provider(composition_ref),
+                poi_provider=lambda: getattr(travel_generation, "poi", None),
+                report_readiness_provider=_working_report_readiness_provider(
+                    composition_ref)),
+            build_report_task_tool(lambda: composition_ref[0]),
+            build_simplified_report_tool(lambda: composition_ref[0]),
+        ],
+        default_timeout_seconds=10,
+    )
+
 def build_dev_composition(env: dict[str, str] | None = None):
     """按 dev 环境装配 canonical 组合根（同步入口，fail-closed）。
 
@@ -631,46 +678,10 @@ def build_dev_composition(env: dict[str, str] | None = None):
         composition_kwargs = {
             "env": env,
             "model": model,
-            "executor": ToolExecutor(
-                [
-                    build_start_planning_tool(
-                        lambda: planning_store_ref[0] if planning_store_ref else None,
-                        working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
-                    ),
-                    build_update_draft_tool(
-                        lambda: planning_store_ref[0] if planning_store_ref else None,
-                        working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
-                    ),
-                    build_favorites_tool(),
-                    *(capture_research_tool(tool, lambda: composition_ref[0])
-                      for tool in (*graph_read.tools,
-                                   *travel_read.tools, *mcp_read.tools,
-                                   *rag_read.tools,
-                                   *web_research.tools)),
-                    build_research_reader(lambda: composition_ref[0]),
-                    build_conversation_history_reader(lambda: composition_ref[0]),
-                    build_execution_history_reader(),
-                    # 读回工具：组合根惰性解析（composition_ref 装配后
-                    # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
-                    build_read_spill_tool(
-                        lambda: getattr(composition_ref[0], "spill_store", None)
-                        if composition_ref else None),
-                    build_load_skill_tool(skill_loader),
-                    build_search_tools_tool(tool_catalog),
-                    build_read_working_draft_tool(
-                        lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref),
-                        _working_report_readiness_provider(composition_ref)),
-                    *build_edit_working_draft_tools(
-                        lambda: composition_ref[0] if composition_ref else None,
-                        _working_place_scope_provider(composition_ref),
-                        poi_provider=lambda: getattr(travel_generation, "poi", None),
-                        report_readiness_provider=_working_report_readiness_provider(
-                            composition_ref)),
-                    build_report_task_tool(lambda: composition_ref[0]),
-                    build_simplified_report_tool(lambda: composition_ref[0]),
-                ],
-                default_timeout_seconds=10,
+            "executor": _dev_tool_executor(
+                composition_ref, planning_store_ref, graph_read, travel_read,
+                mcp_read, rag_read, web_research, travel_generation,
+                skill_loader, tool_catalog,
             ),
             "tool_catalog": tool_catalog,
             "identity_provider": identity,
@@ -777,46 +788,10 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         # update_draft 的存储依赖在组合根构建 persistence 后才存在：
         # 惰性解析（首次工具调用时取值），组合根成功后立即填充。
         planning_store_ref: list = []
-        executor = ToolExecutor(
-            [
-                build_start_planning_tool(
-                    lambda: planning_store_ref[0] if planning_store_ref else None,
-                    working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
-                ),
-                build_update_draft_tool(
-                    lambda: planning_store_ref[0] if planning_store_ref else None,
-                    working_plan_reconciler=_working_plan_reconciler_provider(composition_ref),
-                ),
-                build_favorites_tool(),
-                *(capture_research_tool(tool, lambda: composition_ref[0])
-                  for tool in (*graph_read.tools,
-                               *travel_read.tools, *mcp_read.tools,
-                               *rag_read.tools,
-                               *web_research.tools)),
-                build_research_reader(lambda: composition_ref[0]),
-                build_conversation_history_reader(lambda: composition_ref[0]),
-                build_execution_history_reader(),
-                # 读回工具：组合根惰性解析（composition_ref 装配后
-                # 才有 spill_store；模型只读本 Run 自己的落盘内容）。
-                build_read_spill_tool(
-                    lambda: getattr(composition_ref[0], "spill_store", None)
-                    if composition_ref else None),
-                build_load_skill_tool(skill_loader),
-                build_search_tools_tool(tool_catalog),
-                build_read_working_draft_tool(
-                    lambda: composition_ref[0] if composition_ref else None,
-                    _working_place_scope_provider(composition_ref),
-                    _working_report_readiness_provider(composition_ref)),
-                *build_edit_working_draft_tools(
-                    lambda: composition_ref[0] if composition_ref else None,
-                    _working_place_scope_provider(composition_ref),
-                    poi_provider=lambda: getattr(travel_generation, "poi", None),
-                    report_readiness_provider=_working_report_readiness_provider(
-                        composition_ref)),
-                build_report_task_tool(lambda: composition_ref[0]),
-                build_simplified_report_tool(lambda: composition_ref[0]),
-            ],
-            default_timeout_seconds=10,
+        executor = _dev_tool_executor(
+            composition_ref, planning_store_ref, graph_read, travel_read,
+            mcp_read, rag_read, web_research, travel_generation,
+            skill_loader, tool_catalog,
         )
         composition_kwargs = {
             "env": env,
@@ -846,6 +821,8 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
             )
         composition = build_canonical_persistent_composition(**composition_kwargs)
         planning_store_ref.append(composition.persistence.planning_store)
+        # 与同步入口保持同一时序：工具在 reconcile 前即可解析 composition。
+        composition_ref.append(composition)
         from Agent.runtime.startup_reconcile import (
             reconcile_startup,
             resolve_startup_mode,
@@ -865,7 +842,6 @@ async def build_dev_composition_async(env: dict[str, str] | None = None):
         if scheduler.enabled:
             await scheduler.start()
             _ACTIVE_AUTO_RETIREMENT.append(scheduler)
-        composition_ref.append(composition)
         app = create_app(composition.deps)
         # 装配期 MCP 发现失败（mcp_read_specs 仍是 None）时，后台重试并在
         # 恢复后追加薄工具；不阻断启动，也不需要重启进程。

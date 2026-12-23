@@ -588,6 +588,12 @@ def build_canonical_persistent_composition(
         # 很小（如 4096）的合法配置不再被 16384 硬编码误拒，但窗口确实不足时
         # 仍在启动期一次拒绝，不放宽为不校验。
         validate_runtime_limits(limits, reserved_output_tokens=reserved_output_tokens)
+        planning_guidance_provider = _planning_guidance_provider(
+            persistence.planning_store, persistence.plan_store,
+            itinerary_refresh_available=travel_generation is not None,
+            research_store=getattr(persistence, "research_store", None),
+            event_store=getattr(persistence, "event_store", None),
+        )
         deps_bundle = HarnessDependencies(
             limits=limits,
             event_store=persistence.event_store,
@@ -603,12 +609,7 @@ def build_canonical_persistent_composition(
                             transcript_repo=persistence.transcript_store,
                         )
                     ),
-                    guidance_provider=_planning_guidance_provider(
-                        persistence.planning_store, persistence.plan_store,
-                        itinerary_refresh_available=travel_generation is not None,
-                        research_store=getattr(persistence, "research_store", None),
-                        event_store=getattr(persistence, "event_store", None),
-                    ),
+                    guidance_provider=planning_guidance_provider,
                 )
             ),
             knowledge_retrieval=knowledge_retrieval,
@@ -654,12 +655,7 @@ def build_canonical_persistent_composition(
                 generate_titles=env.get("AGENT_GENERATE_TITLES") == "1",
                 trip_reader=_conversation_trip_topic_provider(
                     getattr(persistence, "plan_store", None))),
-                _planning_guidance_provider(
-                persistence.planning_store, persistence.plan_store,
-                itinerary_refresh_available=travel_generation is not None,
-                research_store=getattr(persistence, "research_store", None),
-                event_store=getattr(persistence, "event_store", None),
-                ),
+                planning_guidance_provider,
                 character_limit=resolve_context_budgets(
                     deps_bundle.limits.context_window_tokens,
                     reserved_output_tokens=reserved_output_tokens).project_characters),
