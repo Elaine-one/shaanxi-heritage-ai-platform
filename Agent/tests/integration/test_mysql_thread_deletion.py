@@ -20,7 +20,8 @@ from Agent.runtime.thread_deletion import ThreadDeletionResult
 from Agent.tests.evaluation.c71_spend_quota import summarize_receipts
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness
 from Agent.tests.integration.test_mysql_report_operations import begin, publish, state  # noqa: F401
-from Agent.tests.integration.test_mysql_run_retirement import prepare
+from Agent.tests.integration.test_mysql_run_retirement import (prepare,
+    wait_checkpoint_reopen)
 from Agent.threads import MessageRole, ThreadMetadata, TranscriptMessage
 from conftest import requires_mysql
 
@@ -81,6 +82,7 @@ def _spawn(root, mode, env):
                     "upgrade-committed"}:
             process.kill()
             process.wait(timeout=10)
+            wait_checkpoint_reopen(root)
     return process
 
 

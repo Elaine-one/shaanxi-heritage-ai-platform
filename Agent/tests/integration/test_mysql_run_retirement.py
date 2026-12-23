@@ -162,6 +162,29 @@ def test_open_report_operation_must_be_settled_by_its_owner_first(state, tmp_pat
     assert sqlite_counts(path, checkpoint_thread_id(state.run_id), state.run_id) == (0, 0, 0, 0)
 
 
+def wait_checkpoint_reopen(root):
+    """Wait for the production checkpointer to reopen a killed worker's site.
+
+    On Windows, the DB file is briefly still held after process termination;
+    the production opener already retries WAL setup, so reusing it both
+    synchronizes the test and verifies that the real recovery path succeeds.
+    """
+    fixture = json.loads((root / "fixture.json").read_text(encoding="utf-8"))
+    path = fixture.get("checkpoint_db")
+    if not path or not os.path.exists(path):
+        return
+
+    async def reopen():
+        saver = await open_sqlite_checkpointer(path)
+        try:
+            await saver.aget_tuple(
+                {"configurable": {"thread_id": checkpoint_thread_id("reopen-probe")}})
+        finally:
+            await saver.conn.close()
+
+    asyncio.run(reopen())
+
+
 def _spawn_worker(root, mode, env):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with (root / f"out-{mode}.log").open("wb") as out, (root / f"err-{mode}.log").open("wb") as err:
@@ -178,6 +201,7 @@ def _spawn_worker(root, mode, env):
             encoding="utf-8", errors="replace")
         process.kill()
         process.wait(timeout=10)
+    wait_checkpoint_reopen(root)
     return process
 
 
