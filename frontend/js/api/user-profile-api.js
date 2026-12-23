@@ -1,10 +1,22 @@
 // 用户资料API模块
+(function () {
+    'use strict';
+
 const USER_PROFILE_API_BASE_URL = '/api/profile/';
 
 /**
  * 获取当前登录用户的详细信息，包括头像
  * @returns {Promise<Object>} 用户信息对象
  */
+function readCsrfToken() {
+    if (typeof window.getCsrfToken === 'function') return window.getCsrfToken();
+    const cookieValue = document.cookie
+        .split('; ')
+        .find(row => row.startsWith('csrftoken='))
+        ?.split('=')[1];
+    return cookieValue || '';
+}
+
 async function getUserProfile() {
     try {
         const response = await fetch(`${USER_PROFILE_API_BASE_URL}me/`, {
@@ -38,7 +50,7 @@ async function updateUserProfile(profileData) {
             method: 'PATCH',
             headers: {
                 'Content-Type': 'application/json',
-                'X-CSRFToken': getCsrfToken()
+                'X-CSRFToken': readCsrfToken()
             },
             body: JSON.stringify(profileData),
             credentials: 'include'
@@ -69,7 +81,7 @@ async function uploadUserAvatar(avatarFile) {
         const response = await fetch(`${USER_PROFILE_API_BASE_URL}upload-avatar/`, {
             method: 'POST',
             headers: {
-                'X-CSRFToken': getCsrfToken()
+                'X-CSRFToken': readCsrfToken()
             },
             body: formData,
             credentials: 'include'
@@ -97,7 +109,7 @@ async function clearUserAvatar() {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'X-CSRFToken': getCsrfToken()
+                'X-CSRFToken': readCsrfToken()
             },
             credentials: 'include'
         });
@@ -114,18 +126,6 @@ async function clearUserAvatar() {
     }
 }
 
-/**
- * 获取CSRF令牌
- * @returns {string} CSRF令牌
- */
-function getCsrfToken() {
-    const cookieValue = document.cookie
-        .split('; ')
-        .find(row => row.startsWith('csrftoken='))
-        ?.split('=')[1];
-    return cookieValue || '';
-}
-
 // 导出API函数
 window.API = window.API || {};
 window.API.userProfile = {
@@ -134,3 +134,4 @@ window.API.userProfile = {
     uploadUserAvatar,
     clearUserAvatar
 };
+})();

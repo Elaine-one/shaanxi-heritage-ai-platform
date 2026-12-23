@@ -96,7 +96,11 @@
     async function csrf() { if (token()) return token(); await fetch('/api/auth/csrf/', { credentials: 'include' }); return token(); }
     async function request(path, options = {}) {
         const headers = new Headers(options.headers || {});
-        if (options.body) { headers.set('Content-Type', 'application/json'); headers.set('X-CSRFToken', await csrf()); }
+        const method = (options.method || 'GET').toUpperCase();
+        if (options.body) headers.set('Content-Type', 'application/json');
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+            headers.set('X-CSRFToken', await csrf());
+        }
         let r;
         try {
             r = await fetch(api + path, { ...options, headers, credentials: 'include' });
